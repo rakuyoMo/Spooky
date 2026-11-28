@@ -86,6 +86,7 @@ Spooky posts a notification when:
 
 - A clone finishes. It shows the remote address, without any username or password in it, and where the repository was cloned to. See [Clone a repository](/guide/repositories/manager/#clone).
 - Branches are archived automatically. It shows how many. See [Archive automatically](/guide/branches/review/#auto-archive).
+- A toolbar button’s script asks for one with `spooky notify`. See [Toolbar buttons](/guide/settings/integration/#toolbar-buttons).
 
 Spooky doesn’t ask for permission, so macOS delivers them quietly to **Notification Center** at first. To choose how they appear, choose **Apple menu › System Settings**, click **Notifications** in the sidebar, then click **Spooky**. Clicking a notification brings Spooky to the front.
 

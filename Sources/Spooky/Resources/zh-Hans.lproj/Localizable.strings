@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "请在 “设置 › 集成” 中检查这个按钮的脚本。详细信息见下方。";
 "toolbarButtons.error.status" = "退出状态为 %d。";
 "toolbarButtons.error.signal" = "被信号 %d 终止。";
+"toolbarButtons.dialog.details" = "详细信息";

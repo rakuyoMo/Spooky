@@ -86,6 +86,7 @@ Spooky 为了让窗口保持最新而自己做的读取不会列出。
 
 - 克隆完成。通知写着远端地址（去掉了其中的用户名和密码）和克隆到的位置。见 [克隆仓库](/guide/repositories/manager/#clone)。
 - 自动归档了分支。通知写着归档了几个。见 [自动归档](/guide/branches/review/#auto-archive)。
+- 工具栏按钮的脚本用 `spooky notify` 要求发通知。见 [工具栏按钮](/guide/settings/integration/#toolbar-buttons)。
 
 Spooky 不会问你要不要允许通知，所以一开始 macOS 会把通知悄悄放进 **通知中心**。想改变通知的显示方式，选 **苹果菜单 › 系统设置**，点边栏中的 **通知**，再点 **Spooky**。点通知会把 Spooky 带到前面。
 

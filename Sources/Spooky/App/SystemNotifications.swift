@@ -4,7 +4,7 @@ import UserNotifications
 
 // MARK: - SystemNotifications
 
-/// 克隆完成与自动归档分支之后发出的系统通知。
+/// 克隆完成、自动归档分支之后，以及自定义按钮的脚本经 `spooky notify` 要求时发出的系统通知。
 ///
 /// 启动时以 provisional 申请授权，不弹询问，通知先安静地进通知中心；发送前只看已有的授权，没有授权或出错时不发，App 内的反馈照常。
 @MainActor
@@ -104,7 +104,12 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// 有授权时立即发送，不带声音与角标；没有授权或出错时不发。
-    private func post(title: String, subtitle: String, body: String? = nil) {
+    ///
+    /// - Parameters:
+    ///   - title: 标题。
+    ///   - subtitle: 副标题；为空时没有这一行。
+    ///   - body: 正文。
+    func post(title: String, subtitle: String = "", body: String? = nil) {
         guard let center else {
             return
         }

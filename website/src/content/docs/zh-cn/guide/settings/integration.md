@@ -43,9 +43,13 @@ Spooky 上次意外退出时，下次启动会问要不要报告这次崩溃。�
 
 工具栏按钮点一下就运行你自己写的脚本。:ui[toolbarButtons.title] 列出你建的按钮。
 
+::screenshot[设置窗口集成页里的工具栏按钮。表格列出 “部署到预发布环境” “运行测试” 与 “在浏览器中打开”，每一行有按钮的图标与脚本的第一行。表格下方有添加与移除按钮，右边是 “编辑…” 按钮。]{name="settings-toolbar-buttons" frame="closeup"}
+
 - 想建一个，点添加按钮，选个图标，起个名称，再写上脚本。
 - 想改一个，连按它，或者选中它再点 :ui[toolbarButtons.edit]。
 - 想删一个，选中它再点移除按钮。每个窗口的工具栏里都不会再有它。
+
+::screenshot[“部署到预发布环境” 的编辑工具栏按钮对话框。图标是一架纸飞机。脚本先运行 make deploy，成功时调用 spooky notify，失败时调用 spooky dialog。按钮是 “取消” 与 “保存”。]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
 想把按钮放进工具栏，选 :ui[menu.view > menu.customizeToolbar]，把它拖到想放的位置。名称太长时，工具栏只显示前面一段，末尾加 “…”。把指针停在按钮上，可以看到完整的名称。
 
@@ -54,7 +58,7 @@ Spooky 上次意外退出时，下次启动会问要不要报告这次崩溃。�
 - 脚本在这台 Mac 上运行，工作目录是仓库文件夹。
 - 脚本交给 zsh 运行。第一行以 `#!` 开头时，改由这一行选程序，比如 `#!/usr/bin/env python3`。想运行已有的脚本文件，就写一条运行它的命令，比如 `sh ~/bin/deploy.sh`。
 - 脚本拿到的变量与本机的 Git 相同，见 [本机的变量](/guide/settings/general/#local-variables)。
-- 成功时什么也不显示。失败时，Spooky 显示脚本的输出与退出状态。
+- 成功时什么也不显示，除非脚本要 Spooky 显示点什么。失败时，Spooky 显示脚本的输出与退出状态。
 
 脚本还会拿到下面这些描述仓库的变量。没有值的变量不设。
 
@@ -68,6 +72,30 @@ Spooky 上次意外退出时，下次启动会问要不要报告这次崩溃。�
 | `SPOOKY_UPSTREAM` | 当前分支的上游，比如 `origin/main` |
 | `SPOOKY_REMOTE` | 上游所在的远端。没有远端上的上游时是 `origin`。 |
 | `SPOOKY_REMOTE_URL` | 这个远端的获取地址 |
+
+脚本还可以用 `spooky` 命令，让 Spooky 显示点东西：
+
+| 命令 | 作用 |
+|---|---|
+| `spooky notify <标题> [<正文>]` | Spooky 发一条通知。见 [系统通知](/guide/advanced/queue-activity/#notifications)。 |
+| `spooky dialog <标题> [<说明>] [<内容>]` | 仓库窗口上弹出一个对话框。内容显示在 :ui[toolbarButtons.dialog.details] 里，可以滚动和复制。 |
+
+- 每一项都用引号括起来。只想显示内容、不要说明时，说明留空，比如 `spooky dialog "完成" "" "$log"`。
+- 通知或对话框显示时，脚本照常往下运行。
+- 它是个普通的命令，别的语言写的脚本也能运行它。比如 Python 里：`subprocess.run(["spooky", "notify", "完成"])`。
+- 用法不对时，命令会写出正确的用法，并以状态 2 退出。
+
+比如下面这个脚本先部署，再报告结果：
+
+```sh
+if make deploy > deploy.log 2>&1; then
+  spooky notify "部署完成" "$SPOOKY_BRANCH 已部署到预发布环境"
+else
+  spooky dialog "部署失败" "make deploy 出错停下了。" "$(cat deploy.log)"
+fi
+```
+
+::screenshot[部署失败时脚本弹出的对话框，带 Spooky 的图标。标题是 “部署失败”，说明是 make deploy 出错停下了，“详细信息” 里是部署的日志。只有一个 “关闭” 按钮。]{name="settings-toolbar-buttons-result" frame="dialog"}
 
 :::note[服务器仓库]
 脚本同样在这台 Mac 上运行，工作目录是个人文件夹。想在服务器上执行命令，就用 ssh 加上面的变量。例如：

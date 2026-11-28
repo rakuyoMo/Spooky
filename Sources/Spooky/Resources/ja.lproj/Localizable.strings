@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "「設定 › 連携」でこのボタンのスクリプトを確認してください。詳細は以下のとおりです。";
 "toolbarButtons.error.status" = "終了ステータス %d で終了しました。";
 "toolbarButtons.error.signal" = "シグナル %d で終了しました。";
+"toolbarButtons.dialog.details" = "詳細";

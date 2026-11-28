@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "Vérifiez le script du bouton dans Réglages › Intégration. Les détails figurent ci-dessous.";
 "toolbarButtons.error.status" = "Terminé avec le code de sortie %d.";
 "toolbarButtons.error.signal" = "Interrompu par le signal %d.";
+"toolbarButtons.dialog.details" = "Détails";

@@ -43,9 +43,13 @@ Consulta en [Informes de fallos](/reference/data-privacy/#crash-reports) qué co
 
 Un botón de la barra de herramientas ejecuta un script tuyo con un clic. :ui[toolbarButtons.title] muestra los botones que has creado.
 
+::screenshot[Los botones de la barra de herramientas en la página Integración de la ventana de ajustes. La tabla muestra Desplegar en preproducción, Ejecutar pruebas y Abrir en el navegador, cada uno con su icono y la primera línea de su script. Debajo de la tabla están los botones de añadir y de eliminar, y a la derecha hay un botón para editar.]{name="settings-toolbar-buttons" frame="closeup"}
+
 - Para crear uno, haz clic en el botón de añadir. Elige un icono, ponle un nombre y escribe el script.
 - Para cambiar uno, haz doble clic en él, o selecciónalo y haz clic en :ui[toolbarButtons.edit].
 - Para eliminar uno, selecciónalo y haz clic en el botón de eliminar. Desaparece de la barra de herramientas de todas las ventanas.
+
+::screenshot[El diálogo Editar botón de la barra de herramientas de Desplegar en preproducción. El icono es un avión de papel. El script ejecuta make deploy y después llama a spooky notify si sale bien o a spooky dialog si falla. Los botones son para cancelar y guardar.]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
 Para poner un botón en la barra de herramientas, selecciona :ui[menu.view > menu.customizeToolbar] y arrástralo adonde quieras. Si el nombre es demasiado largo, la barra de herramientas lo acorta con “…”. Deja el puntero sobre el botón para ver el nombre completo.
 
@@ -54,7 +58,7 @@ Al hacer clic en el botón:
 - El script se ejecuta en este Mac, en la carpeta del repositorio.
 - Se ejecuta con zsh. Si la primera línea empieza por `#!`, es esa línea la que elige el programa, por ejemplo `#!/usr/bin/env python3`. Para ejecutar un archivo de script que ya tienes, escribe un comando que lo ejecute, por ejemplo `sh ~/bin/deploy.sh`.
 - Recibe las mismas variables que el Git de este Mac. Consulta [Variables en este Mac](/guide/settings/general/#local-variables).
-- Si sale bien, no se muestra nada. Si falla, Spooky muestra lo que ha escrito el script y su código de salida.
+- Si sale bien, no se muestra nada, salvo que el script le pida a Spooky que muestre algo. Si falla, Spooky muestra lo que ha escrito el script y su código de salida.
 
 El script recibe además estas variables sobre el repositorio. Una variable sin valor no se define.
 
@@ -68,6 +72,30 @@ El script recibe además estas variables sobre el repositorio. Una variable sin 
 | `SPOOKY_UPSTREAM` | El upstream de la rama actual, por ejemplo `origin/main` |
 | `SPOOKY_REMOTE` | El remoto en el que está el upstream. `origin` cuando no hay un upstream en un remoto. |
 | `SPOOKY_REMOTE_URL` | La URL de fetch de ese remoto |
+
+El script también puede pedirle a Spooky que muestre algo, con el comando `spooky`:
+
+| Comando | Qué hace |
+|---|---|
+| `spooky notify <título> [<texto>]` | Spooky envía una notificación. Consulta [Notificaciones del sistema](/guide/advanced/queue-activity/#notifications). |
+| `spooky dialog <título> [<mensaje>] [<contenido>]` | Se abre un cuadro de diálogo sobre la ventana del repositorio. El contenido aparece en :ui[toolbarButtons.dialog.details], donde puedes desplazarte por él y copiarlo. |
+
+- Pon cada parte entre comillas. Para mostrar contenido sin mensaje, deja el mensaje vacío, como en `spooky dialog "Listo" "" "$log"`.
+- El script sigue ejecutándose mientras se muestra la notificación o el cuadro de diálogo.
+- Es un comando normal, así que los scripts en otros lenguajes también pueden ejecutarlo. En Python, por ejemplo: `subprocess.run(["spooky", "notify", "Listo"])`.
+- Si el comando se usa mal, muestra cómo usarlo y termina con el código 2.
+
+Por ejemplo, este script despliega y después avisa de cómo ha ido:
+
+```sh
+if make deploy > deploy.log 2>&1; then
+  spooky notify "Desplegado" "$SPOOKY_BRANCH ya está en preproducción"
+else
+  spooky dialog "Ha fallado el despliegue" "make deploy se ha detenido con un error." "$(cat deploy.log)"
+fi
+```
+
+::screenshot[El diálogo que abre el script cuando falla el despliegue, con el icono de Spooky. El título es Ha fallado el despliegue y el mensaje, make deploy se ha detenido con un error. En Detalles aparece el registro del despliegue. El único botón es para cerrar.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
 :::note[Repositorios de servidor]
 El script también se ejecuta en este Mac, en tu carpeta de inicio. Para ejecutar comandos en el servidor, usa ssh con las variables de arriba. Por ejemplo:

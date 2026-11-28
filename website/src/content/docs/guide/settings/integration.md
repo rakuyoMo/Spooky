@@ -43,9 +43,13 @@ See [Crash reports](/reference/data-privacy/#crash-reports) for what the report 
 
 A toolbar button runs a script of your own with one click. :ui[toolbarButtons.title] lists the buttons you’ve made.
 
+::screenshot[The toolbar buttons on the Integration page of the Settings window. The table lists Deploy to Staging, Run Tests, and Open in Browser, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="closeup"}
+
 - To make one, click the add button. Pick an icon, give it a name, and type the script.
 - To change one, double-click it, or select it and click :ui[toolbarButtons.edit].
 - To delete one, select it and click the remove button. It disappears from the toolbar of every window.
+
+::screenshot[The Edit Toolbar Button dialog for Deploy to Staging. The icon is a paper plane. The script runs make deploy, then calls spooky notify if it succeeds or spooky dialog if it fails. The buttons are Cancel and Save.]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
 To put a button in the toolbar, choose :ui[menu.view > menu.customizeToolbar] and drag it anywhere you like. If the name is too long, the toolbar cuts it short with “…”. Hold the pointer over the button to see the whole name.
 
@@ -54,7 +58,7 @@ When you click the button:
 - The script runs on this Mac, in the repository folder.
 - It runs in zsh. If the first line starts with `#!`, that line picks the program instead, such as `#!/usr/bin/env python3`. To run a script file you already have, type a command that runs it, such as `sh ~/bin/deploy.sh`.
 - It gets the same variables as Git on this Mac. See [Variables on this Mac](/guide/settings/general/#local-variables).
-- Nothing is shown if it succeeds. If it fails, Spooky shows its output and exit status.
+- Nothing is shown if it succeeds, unless the script asks Spooky to show something. If it fails, Spooky shows its output and exit status.
 
 The script also gets these variables about the repository. A variable without a value isn’t set.
 
@@ -68,6 +72,30 @@ The script also gets these variables about the repository. A variable without a 
 | `SPOOKY_UPSTREAM` | The upstream of the current branch, such as `origin/main` |
 | `SPOOKY_REMOTE` | The remote the upstream is on. `origin` when there’s no upstream on a remote. |
 | `SPOOKY_REMOTE_URL` | The fetch URL of that remote |
+
+The script can also ask Spooky to show something, with the `spooky` command:
+
+| Command | What it does |
+|---|---|
+| `spooky notify <title> [<body>]` | Spooky posts a notification. See [System notifications](/guide/advanced/queue-activity/#notifications). |
+| `spooky dialog <title> [<message>] [<content>]` | A dialog opens over the repository window. The content is shown under :ui[toolbarButtons.dialog.details], where you can scroll and copy it. |
+
+- Put each part in quotes. To show content without a message, leave the message empty, as in `spooky dialog "Done" "" "$log"`.
+- The script goes on running while the notification or dialog is shown.
+- It’s an ordinary command, so scripts in other languages run it too. In Python, for example: `subprocess.run(["spooky", "notify", "Done"])`.
+- If the command is used the wrong way, it prints how to use it and exits with status 2.
+
+For example, this script deploys, then reports how it went:
+
+```sh
+if make deploy > deploy.log 2>&1; then
+  spooky notify "Deployed" "$SPOOKY_BRANCH is on staging"
+else
+  spooky dialog "Deploy failed" "make deploy stopped with an error." "$(cat deploy.log)"
+fi
+```
+
+::screenshot[The dialog the script opens when the deploy fails, with the Spooky icon. The title is Deploy failed and the message is make deploy stopped with an error. Details shows the deploy log. The only button is Close.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
 :::note[Server repositories]
 The script runs on this Mac too, in your home folder. To run commands on the server, use ssh with the variables above. For example:

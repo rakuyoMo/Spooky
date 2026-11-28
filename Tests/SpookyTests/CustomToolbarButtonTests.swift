@@ -26,7 +26,7 @@ struct CustomToolbarButtonTests {
             #"print -r -- "$ZSH_VERSION|$(pwd -P)|$SPOOKY_REPOSITORY_PATH" > zsh.txt"#,
             variables: variables,
             location: location
-        )
+        ) { _ in }
 
         let zsh = try String(contentsOf: directory.appending(path: "zsh.txt"), encoding: .utf8)
 
@@ -51,23 +51,69 @@ struct CustomToolbarButtonTests {
             "#!/bin/bash\nprintf '%s' \"$BASH_VERSION\" > bash.txt\n",
             variables: variables,
             location: location
-        )
+        ) { _ in }
 
         #expect(try !String(contentsOf: directory.appending(path: "bash.txt"), encoding: .utf8).isEmpty)
 
         // 以非零状态退出：原文是输出，空一行后是退出状态
         let failure = await #expect(throws: CustomToolbarScriptError.self) {
-            try await CustomToolbarScript.run("echo broken\nexit 3", variables: variables, location: location)
+            try await CustomToolbarScript.run(
+                "echo broken\nexit 3",
+                variables: variables,
+                location: location
+            ) { _ in }
         }
 
         #expect(failure?.diagnostic == "broken\n\n" + AppLocalization.text("toolbarButtons.error.status", Int32(3)))
 
         // 解释器不存在时启动失败，原文先写 #! 这一行
         let missing = await #expect(throws: CustomToolbarScriptError.self) {
-            try await CustomToolbarScript.run("#!/nonexistent/interpreter\n", variables: variables, location: location)
+            try await CustomToolbarScript.run(
+                "#!/nonexistent/interpreter\n",
+                variables: variables,
+                location: location
+            ) { _ in }
         }
 
         #expect(try #require(missing).diagnostic.hasPrefix("#!/nonexistent/interpreter\n"))
+    }
+
+    /// 脚本用 `spooky` 命令要 Spooky 发通知、弹对话框：参数里的换行、引号与反斜杠原样传到，请求按调用的先后到达；
+    /// 用错时写出用法、以 2 退出，脚本照常往下走，用法会出现在失败时的输出里。
+    @Test("spooky 命令：参数原样传到、按先后到达，用错时写出用法并以 2 退出")
+    func commands() async throws {
+        let directory = try FileViewsTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let recorder = RequestRecorder()
+
+        try await CustomToolbarScript.run(
+            """
+            spooky notify "Deployed" "main → staging"
+            spooky dialog "Result" "" $'line 1\\nline "2" \\\\ back'
+            spooky dialog "Only title"
+            spooky notify 2> usage.txt
+            print -r -- $? >> usage.txt
+            """,
+            variables: [:],
+            location: .local(path: directory.path)
+        ) { recorder.requests.append($0) }
+
+        await until { recorder.requests.count == 3 }
+
+        #expect(
+            recorder.requests == [
+                .notify(title: "Deployed", body: "main → staging"),
+                .dialog(title: "Result", message: "", content: "line 1\nline \"2\" \\ back"),
+                .dialog(title: "Only title", message: "", content: ""),
+            ]
+        )
+
+        // 没有标题：用法写到标准错误，退出状态是 2
+        let usage = try String(contentsOf: directory.appending(path: "usage.txt"), encoding: .utf8)
+
+        #expect(usage.hasPrefix("usage: spooky notify <title> [<body>]\n"))
+        #expect(usage.hasSuffix("\n2\n"))
     }
 
     /// 变量让脚本不必写死仓库的位置、主机与远端：上游所在的远端名里可能有 “/”，要取对得上的最长的名字；
@@ -212,5 +258,16 @@ struct CustomToolbarButtonTests {
         ] {
             #expect(!CustomToolbarButtonDialog.canSave(invalid))
         }
+    }
+}
+
+// MARK: CustomToolbarButtonTests.RequestRecorder
+
+extension CustomToolbarButtonTests {
+    /// 记下脚本发来的请求。
+    @MainActor
+    final class RequestRecorder {
+        /// 按到达的先后记下的请求。
+        var requests: [CustomToolbarScript.Request] = []
     }
 }

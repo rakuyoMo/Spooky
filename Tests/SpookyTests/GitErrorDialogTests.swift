@@ -47,6 +47,28 @@ struct GitErrorDialogTests {
         #expect(abs(scroll.frame.width - original.width - 100) <= 1)
     }
 
+    /// 脚本经 `spooky dialog` 给的内容写在原文区里；没给内容时没有原文区，不显示一个空框。
+    @Test("脚本的对话框：有内容时写进原文区，没有内容时没有原文区")
+    func scriptDialog() {
+        for details in ["deploy.log", ""] {
+            let dialog = GitErrorDialog(
+                title: "Deploy",
+                message: "Done",
+                icon: nil,
+                detailsTitle: AppLocalization.text("toolbarButtons.dialog.details"),
+                details: details,
+                close: { },
+                chooseAnother: nil
+            )
+
+            let hosting = NSHostingView(rootView: dialog)
+            hosting.frame.size = hosting.fittingSize
+            hosting.layoutSubtreeIfNeeded()
+
+            #expect(Self.textView(in: hosting)?.string == (details.isEmpty ? nil : details))
+        }
+    }
+
     /// 其余失败的底栏只有 Close；打开失败时 Close 左侧另有 Choose Another Folder…；说明后空一行是类别与仓库，
     /// “Git Error Message” 默认展开。
     @Test("错误框的按钮与原文区", .enabled(if: AXIsProcessTrusted(), "需要辅助功能权限"))

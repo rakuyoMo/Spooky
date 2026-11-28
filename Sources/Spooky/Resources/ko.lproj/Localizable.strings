@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "설정 › 통합에서 이 버튼의 스크립트를 확인하세요. 자세한 내용은 아래와 같습니다.";
 "toolbarButtons.error.status" = "종료 상태 %d(으)로 끝났습니다.";
 "toolbarButtons.error.signal" = "시그널 %d(으)로 종료되었습니다.";
+"toolbarButtons.dialog.details" = "세부 정보";

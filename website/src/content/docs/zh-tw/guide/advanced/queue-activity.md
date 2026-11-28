@@ -86,6 +86,7 @@ Spooky 為了讓視窗保持最新而自己做的讀取不會列出。
 
 - 複製完成。通知寫著遠端位址（去掉了其中的使用者名稱和密碼）和複製到的位置。見 [複製儲存庫](/guide/repositories/manager/#clone)。
 - 自動封存了分支。通知寫著封存了幾個。見 [自動封存](/guide/branches/review/#auto-archive)。
+- 工具列按鈕的腳本用 `spooky notify` 要求發出通知。見 [工具列按鈕](/guide/settings/integration/#toolbar-buttons)。
 
 Spooky 不會問你要不要允許通知，所以一開始 macOS 會把通知悄悄放進 **通知中心**。想改變通知的顯示方式，選 **蘋果選單 › 系統設定**，按一下側邊欄中的 **通知**，再按一下 **Spooky**。按一下通知會把 Spooky 帶到最前面。
 

@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "Comprueba el script del botón en Ajustes › Integración. Los detalles se muestran abajo.";
 "toolbarButtons.error.status" = "Ha terminado con el código de salida %d.";
 "toolbarButtons.error.signal" = "Lo ha detenido la señal %d.";
+"toolbarButtons.dialog.details" = "Detalles";

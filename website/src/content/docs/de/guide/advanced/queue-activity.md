@@ -86,6 +86,7 @@ Spooky sendet eine Mitteilung, wenn:
 
 - Ein Klonvorgang fertig ist. Sie zeigt die Remote-Adresse, ohne Benutzernamen oder Passwort darin, und wohin das Repository geklont wurde. Siehe [Ein Repository klonen](/guide/repositories/manager/#clone).
 - Branches automatisch archiviert werden. Sie zeigt, wie viele. Siehe [Automatisch archivieren](/guide/branches/review/#auto-archive).
+- Das Skript einer Symbolleistentaste mit `spooky notify` darum bittet. Siehe [Symbolleistentasten](/guide/settings/integration/#toolbar-buttons).
 
 Spooky fragt nicht nach einer Erlaubnis, deshalb stellt macOS die Mitteilungen zunächst still in der **Mitteilungszentrale** zu. Um festzulegen, wie sie erscheinen, wählen Sie **Apple-Menü › Systemeinstellungen**, klicken Sie in der Seitenleiste auf **Mitteilungen** und dann auf **Spooky**. Ein Klick auf eine Mitteilung holt Spooky nach vorn.
 

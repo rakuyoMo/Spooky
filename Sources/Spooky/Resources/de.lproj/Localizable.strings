@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "Prüfen Sie das Skript der Taste unter „Einstellungen › Integration“. Details stehen unten.";
 "toolbarButtons.error.status" = "Mit Status %d beendet.";
 "toolbarButtons.error.signal" = "Durch Signal %d beendet.";
+"toolbarButtons.dialog.details" = "Details";

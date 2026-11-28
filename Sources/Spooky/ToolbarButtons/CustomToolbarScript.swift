@@ -15,6 +15,7 @@ struct CustomToolbarScriptError: Error {
 ///
 /// 脚本先写进临时目录里的一个文件再执行：第一行以 `#!` 开头时由系统按这一行选解释器，否则交给 `/bin/zsh`。
 /// 本机仓库在仓库根目录运行，服务器仓库在家目录运行；标准输入是空的，标准输出与标准错误合在一起，只在失败时显示。
+/// 脚本可以运行 `spooky` 命令，要 Spooky 发通知或弹出对话框。
 enum CustomToolbarScript {
     /// 交给脚本、描述仓库的环境变量；没有值的不设。
     enum Variable: String, CaseIterable {
@@ -102,17 +103,19 @@ enum CustomToolbarScript {
         return environment
     }
 
-    /// 运行脚本并等它结束。
+    /// 运行脚本并等它结束；脚本运行期间经 `spooky` 命令发来的请求，按到达的先后在主线程上交给 `requests`。
     ///
     /// - Parameters:
     ///   - script: 脚本的内容。
     ///   - variables: 描述仓库的变量。
     ///   - location: 窗口里的仓库，决定脚本的工作目录。
+    ///   - requests: 处理脚本发来的请求。
     /// - Throws: 脚本没能启动或没有以 0 退出时抛出 ``CustomToolbarScriptError``。
     static func run(
         _ script: String,
         variables: [Variable: String],
-        location: RepositoryLocation
+        location: RepositoryLocation,
+        requests: @escaping @MainActor @Sendable (Request) -> Void
     ) async throws {
         let environment = environment(
             inherited: ProcessInfo.processInfo.environment,
@@ -124,7 +127,7 @@ enum CustomToolbarScript {
         let directory = location.localURL ?? FileManager.default.homeDirectoryForCurrentUser
 
         try await Task.detached {
-            try execute(script, environment: environment, directory: directory)
+            try execute(script, environment: environment, directory: directory, requests: requests)
         }.value
     }
 }
@@ -132,43 +135,55 @@ enum CustomToolbarScript {
 // MARK: - Private
 
 extension CustomToolbarScript {
-    /// 把脚本写进只有自己能读的临时目录，执行并等它结束，最后删掉临时目录。
+    /// 把脚本与 `spooky` 命令写进只有自己能读的临时目录，执行并等它结束，读完它发来的请求，最后删掉临时目录。
     ///
     /// - Parameters:
     ///   - script: 脚本的内容。
     ///   - environment: 脚本的环境。
     ///   - directory: 脚本的工作目录。
-    private static func execute(_ script: String, environment: [String: String], directory: URL) throws {
+    ///   - requests: 处理脚本发来的请求。
+    private static func execute(
+        _ script: String,
+        environment: [String: String],
+        directory: URL,
+        requests: @escaping @MainActor @Sendable (Request) -> Void
+    ) throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Spooky-" + UUID().uuidString)
 
         defer {
             try? FileManager.default.removeItem(at: folder)
         }
 
-        let file = folder.appending(path: "script")
+        let files: (script: URL, commands: URL)
+        let channel: Channel
 
         do {
-            try FileManager.default.createDirectory(
-                at: folder,
-                withIntermediateDirectories: false,
-                attributes: [.posixPermissions: 0o700]
-            )
-
-            try Data(script.utf8).write(to: file)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            files = try prepare(script, in: folder)
+            channel = try Channel(in: folder, deliver: requests)
         } catch {
             throw CustomToolbarScriptError(diagnostic: error.localizedDescription)
+        }
+
+        // 后声明的先执行：读完请求、关掉管道之后才删掉临时目录
+        defer {
+            channel.finish()
         }
 
         let process = Process()
 
         // 以 #! 开头的脚本直接执行，由系统按这一行选解释器
         if script.hasPrefix("#!") {
-            process.executableURL = file
+            process.executableURL = files.script
         } else {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = [file.path]
+            process.arguments = [files.script.path]
         }
+
+        // spooky 命令所在的目录排在 PATH 的最前面
+        var environment = environment
+        environment["PATH"] = [files.commands.path, environment["PATH"]]
+            .compactMap { $0 }
+            .joined(separator: ":")
 
         process.currentDirectoryURL = directory
         process.environment = environment
@@ -205,6 +220,36 @@ extension CustomToolbarScript {
         }
 
         throw CustomToolbarScriptError(diagnostic: text.isEmpty ? status : text + "\n\n" + status)
+    }
+
+    /// 建好只有自己能读的临时目录，写进脚本与 `bin/spooky`，两个都能执行。
+    ///
+    /// - Parameters:
+    ///   - script: 脚本的内容。
+    ///   - folder: 这次运行的临时目录。
+    /// - Returns: 脚本文件，与 `spooky` 命令所在的目录。
+    private static func prepare(_ script: String, in folder: URL) throws -> (script: URL, commands: URL) {
+        let file = folder.appending(path: "script")
+        let commands = folder.appending(path: "bin")
+
+        // 临时目录与 bin 都是 0700
+        try FileManager.default.createDirectory(
+            at: commands,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        let contents = [
+            (file, script),
+            (commands.appending(path: "spooky"), commandScript(in: folder)),
+        ]
+
+        for (url, text) in contents {
+            try Data(text.utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+
+        return (file, commands)
     }
 
     /// 读到管道关闭，只留最后 ``outputLimit`` 字节。

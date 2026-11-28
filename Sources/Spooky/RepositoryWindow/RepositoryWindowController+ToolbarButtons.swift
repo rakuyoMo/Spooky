@@ -94,6 +94,7 @@ extension RepositoryWindowController {
     }
 
     /// 自定义按钮：在本机运行它的脚本；没能运行或没有正常结束时，在本窗口弹出错误框。
+    /// 脚本运行期间经 `spooky` 命令要的通知与对话框随到随发。
     ///
     /// - Parameter sender: 工具栏里的按钮，或按钮在溢出菜单里的一项。
     @objc
@@ -125,7 +126,13 @@ extension RepositoryWindowController {
             let variables = CustomToolbarScript.variables(location: location, branch: branch, remotes: remotes)
 
             do {
-                try await CustomToolbarScript.run(button.script, variables: variables, location: location)
+                try await CustomToolbarScript.run(
+                    button.script,
+                    variables: variables,
+                    location: location
+                ) { [weak self] request in
+                    Self.respond(to: request, in: self)
+                }
             } catch {
                 self?.showFailure(AppFailure(error: error, opening: false, location: location))
             }
@@ -152,6 +159,24 @@ extension RepositoryWindowController {
 // MARK: - Private
 
 extension RepositoryWindowController {
+    /// 脚本经 `spooky` 命令发来的请求：通知由 Spooky 发出，窗口已经关掉也照发；对话框挂在点按按钮的窗口上。
+    ///
+    /// - Parameters:
+    ///   - request: 脚本发来的请求。
+    ///   - controller: 点按按钮的窗口；已经关掉时为 nil。
+    private static func respond(
+        to request: CustomToolbarScript.Request,
+        in controller: RepositoryWindowController?
+    ) {
+        switch request {
+        case .notify(let title, let body):
+            SystemNotifications.shared.post(title: title, body: body)
+
+        case .dialog(let title, let message, let content):
+            controller?.showScriptDialog(title: title, message: message, content: content)
+        }
+    }
+
     /// 按按钮写入工具栏项：截短的名称作标签、面板里的名字与溢出菜单里的标题，提示写完整的名称，系统符号作图标。
     ///
     /// 这台 Mac 上没有的符号换成新按钮的默认图标。
@@ -174,6 +199,29 @@ extension RepositoryWindowController {
         menuItem.representedObject = button.id
         menuItem.image = item.image
         item.menuFormRepresentation = menuItem
+    }
+
+    /// 脚本要的对话框：复用 Git 错误框，头部是应用图标；窗口已有 sheet 时叠在它上面。
+    ///
+    /// 有内容时可以拉大，与 Git 错误框共用记住的尺寸；没有内容时只有头部与 Close。
+    private func showScriptDialog(title: String, message: String, content: String) {
+        guard let window else {
+            return
+        }
+
+        let autosaveName = content.isEmpty ? nil : "GitErrorDialog"
+
+        DialogWindow.present(on: window.attachedSheet ?? window, autosaveName: autosaveName) { close in
+            GitErrorDialog(
+                title: title,
+                message: message,
+                icon: nil,
+                detailsTitle: AppLocalization.text("toolbarButtons.dialog.details"),
+                details: content,
+                close: close,
+                chooseAnother: nil
+            )
+        }
     }
 
     /// 让工具栏里的自定义按钮跟上按钮的现状。
