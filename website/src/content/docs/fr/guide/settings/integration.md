@@ -82,7 +82,8 @@ Le script peut aussi demander à Spooky d’afficher quelque chose, avec la comm
 
 - Mettez chaque partie entre guillemets. Pour afficher du contenu sans message, laissez le message vide, comme dans `spooky dialog "Terminé" "" "$log"`.
 - Le script continue de s’exécuter pendant que la notification ou la zone de dialogue est affichée.
-- C’est une commande ordinaire, donc les scripts dans d’autres langages peuvent aussi l’exécuter. En Python, par exemple : `subprocess.run(["spooky", "notify", "Terminé"])`.
+- Comme les variables ci-dessus, la commande n’est disponible que pour le script et les programmes qu’il lance. Dans un terminal, vous obtenez « command not found ».
+- Les scripts dans d’autres langages peuvent aussi l’exécuter. En Python, par exemple : `subprocess.run(["spooky", "notify", "Terminé"])`.
 - Si la commande est mal utilisée, elle indique comment l’utiliser et se termine avec le code 2.
 
 Par exemple, ce script déploie, puis indique comment cela s’est passé :

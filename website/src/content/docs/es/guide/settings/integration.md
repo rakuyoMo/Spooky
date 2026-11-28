@@ -82,7 +82,8 @@ El script también puede pedirle a Spooky que muestre algo, con el comando `spoo
 
 - Pon cada parte entre comillas. Para mostrar contenido sin mensaje, deja el mensaje vacío, como en `spooky dialog "Listo" "" "$log"`.
 - El script sigue ejecutándose mientras se muestra la notificación o el cuadro de diálogo.
-- Es un comando normal, así que los scripts en otros lenguajes también pueden ejecutarlo. En Python, por ejemplo: `subprocess.run(["spooky", "notify", "Listo"])`.
+- Al igual que las variables de arriba, el comando solo está disponible para el script y los programas que este inicia. En un terminal, aparece “command not found”.
+- Los scripts en otros lenguajes también pueden ejecutarlo. En Python, por ejemplo: `subprocess.run(["spooky", "notify", "Listo"])`.
 - Si el comando se usa mal, muestra cómo usarlo y termina con el código 2.
 
 Por ejemplo, este script despliega y después avisa de cómo ha ido:

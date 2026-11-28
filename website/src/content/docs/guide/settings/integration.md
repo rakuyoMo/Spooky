@@ -82,7 +82,8 @@ The script can also ask Spooky to show something, with the `spooky` command:
 
 - Put each part in quotes. To show content without a message, leave the message empty, as in `spooky dialog "Done" "" "$log"`.
 - The script goes on running while the notification or dialog is shown.
-- It’s an ordinary command, so scripts in other languages run it too. In Python, for example: `subprocess.run(["spooky", "notify", "Done"])`.
+- Like the variables above, the command is only available to the script and the programs it starts. In a terminal, you get “command not found”.
+- Scripts in other languages run it too. In Python, for example: `subprocess.run(["spooky", "notify", "Done"])`.
 - If the command is used the wrong way, it prints how to use it and exits with status 2.
 
 For example, this script deploys, then reports how it went:

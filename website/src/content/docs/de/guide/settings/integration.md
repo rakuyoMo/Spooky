@@ -82,7 +82,8 @@ Mit dem Befehl `spooky` kann das Skript Spooky außerdem bitten, etwas anzuzeige
 
 - Setzen Sie jeden Teil in Anführungszeichen. Um Inhalt ohne Beschreibung zu zeigen, lassen Sie die Beschreibung leer, etwa `spooky dialog "Fertig" "" "$log"`.
 - Während die Mitteilung oder der Dialog zu sehen ist, läuft das Skript weiter.
-- Es ist ein gewöhnlicher Befehl, also können ihn auch Skripte in anderen Sprachen ausführen. In Python etwa: `subprocess.run(["spooky", "notify", "Fertig"])`.
+- Wie die Variablen oben steht der Befehl nur dem Skript und den Programmen zur Verfügung, die es startet. Im Terminal erscheint „command not found“.
+- Auch Skripte in anderen Sprachen können ihn ausführen. In Python etwa: `subprocess.run(["spooky", "notify", "Fertig"])`.
 - Wird der Befehl falsch verwendet, gibt er aus, wie er richtig verwendet wird, und endet mit Status 2.
 
 Dieses Skript zum Beispiel stellt bereit und meldet dann, wie es gelaufen ist:
