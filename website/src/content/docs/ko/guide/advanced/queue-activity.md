@@ -86,6 +86,7 @@ Spooky는 다음 경우에 알림을 보냅니다.
 
 - 복제가 끝났을 때. 사용자 이름이나 암호를 뺀 원격 주소와 저장소가 복제된 위치가 표시됩니다. [저장소 복제하기](/guide/repositories/manager/#clone)를 참고하세요.
 - 브랜치가 자동으로 보관되었을 때. 개수가 표시됩니다. [자동으로 보관하기](/guide/branches/review/#auto-archive)를 참고하세요.
+- 도구 막대 버튼의 스크립트가 `spooky notify`로 알림을 요청했을 때. [도구 막대 버튼](/guide/settings/integration/#toolbar-buttons)을 참고하세요.
 
 Spooky는 권한을 요청하지 않으므로, 처음에는 macOS가 알림을 **알림 센터**에 조용히 전달합니다. 표시 방식을 고르려면 **Apple 메뉴 › 시스템 설정**을 선택하고 사이드바에서 **알림**을 클릭한 다음 **Spooky**를 클릭합니다. 알림을 클릭하면 Spooky가 맨 앞으로 나옵니다.
 

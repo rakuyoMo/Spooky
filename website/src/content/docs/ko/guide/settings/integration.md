@@ -43,9 +43,13 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 
 도구 막대 버튼은 직접 작성한 스크립트를 클릭 한 번으로 실행합니다. :ui[toolbarButtons.title]에 만든 버튼이 나열됩니다.
 
+::screenshot[설정 윈도우 통합 페이지의 도구 막대 버튼. 표에는 스테이징에 배포, 테스트 실행, 브라우저에서 열기가 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="closeup"}
+
 - 버튼을 만들려면 추가 버튼을 클릭합니다. 아이콘을 고르고, 이름을 붙이고, 스크립트를 입력합니다.
 - 버튼을 바꾸려면 이중 클릭하거나, 선택한 다음 :ui[toolbarButtons.edit]을 클릭합니다.
 - 버튼을 삭제하려면 선택한 다음 제거 버튼을 클릭합니다. 모든 윈도우의 도구 막대에서 사라집니다.
+
+::screenshot[스테이징에 배포 버튼의 도구 막대 버튼 편집 대화상자. 아이콘은 종이비행기입니다. 스크립트는 make deploy를 실행한 다음, 성공하면 spooky notify를, 실패하면 spooky dialog를 호출합니다. 버튼은 취소와 저장입니다.]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
 버튼을 도구 막대에 놓으려면 :ui[menu.view > menu.customizeToolbar]를 선택하고 원하는 위치로 드래그합니다. 이름이 너무 길면 도구 막대에서는 뒷부분이 잘리고 “…”가 붙습니다. 버튼에 포인터를 올려 두면 전체 이름이 표시됩니다.
 
@@ -54,7 +58,7 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 - 스크립트는 이 Mac의 저장소 폴더에서 실행됩니다.
 - zsh로 실행됩니다. 첫 줄이 `#!`로 시작하면 그 줄이 고른 프로그램으로 실행됩니다. 예를 들면 `#!/usr/bin/env python3`입니다. 이미 있는 스크립트 파일을 실행하려면 `sh ~/bin/deploy.sh`처럼 그 파일을 실행하는 명령을 입력합니다.
 - 이 Mac의 Git과 같은 변수를 받습니다. [이 Mac의 변수](/guide/settings/general/#local-variables)를 참고하세요.
-- 성공하면 아무것도 표시되지 않습니다. 실패하면 Spooky가 스크립트의 출력과 종료 상태를 보여 줍니다.
+- 성공하면 스크립트가 Spooky에 표시를 요청하지 않는 한 아무것도 표시되지 않습니다. 실패하면 Spooky가 스크립트의 출력과 종료 상태를 보여 줍니다.
 
 스크립트는 저장소에 관한 다음 변수도 받습니다. 값이 없는 변수는 설정되지 않습니다.
 
@@ -68,6 +72,30 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 | `SPOOKY_UPSTREAM` | 현재 브랜치의 업스트림입니다. 예를 들면 `origin/main`입니다. |
 | `SPOOKY_REMOTE` | 업스트림이 있는 원격입니다. 원격에 업스트림이 없으면 `origin`입니다. |
 | `SPOOKY_REMOTE_URL` | 그 원격의 가져오기 URL |
+
+스크립트는 `spooky` 명령으로 Spooky에 알림이나 대화상자를 띄워 달라고 요청할 수도 있습니다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `spooky notify <제목> [<본문>]` | Spooky가 알림을 보냅니다. [시스템 알림](/guide/advanced/queue-activity/#notifications)을 참고하세요. |
+| `spooky dialog <제목> [<설명>] [<내용>]` | 저장소 윈도우에 대화상자가 열립니다. 내용은 :ui[toolbarButtons.dialog.details]에 표시되며, 스크롤하거나 복사할 수 있습니다. |
+
+- 각 항목은 따옴표로 감쌉니다. 설명 없이 내용만 보여 주려면 `spooky dialog "완료" "" "$log"`처럼 설명을 비워 둡니다.
+- 알림이나 대화상자가 표시되는 동안에도 스크립트는 계속 실행됩니다.
+- 평범한 명령이므로 다른 언어로 작성한 스크립트에서도 실행할 수 있습니다. 예를 들어 Python에서는 `subprocess.run(["spooky", "notify", "완료"])`입니다.
+- 사용법이 틀리면 올바른 사용법을 출력하고 상태 2로 종료합니다.
+
+예를 들어 다음 스크립트는 배포한 다음 결과를 알려 줍니다.
+
+```sh
+if make deploy > deploy.log 2>&1; then
+  spooky notify "배포 완료" "$SPOOKY_BRANCH 브랜치를 스테이징에 배포했습니다"
+else
+  spooky dialog "배포 실패" "make deploy가 오류로 멈췄습니다." "$(cat deploy.log)"
+fi
+```
+
+::screenshot[배포에 실패했을 때 스크립트가 여는 대화상자로, Spooky 아이콘이 있습니다. 제목은 배포 실패, 설명은 make deploy가 오류로 멈췄습니다이고, 세부 정보에 배포 로그가 표시됩니다. 버튼은 닫기 하나뿐입니다.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
 :::note[서버 저장소]
 이때도 스크립트는 이 Mac의 홈 폴더에서 실행됩니다. 서버에서 명령을 실행하려면 위의 변수와 함께 ssh를 사용합니다. 예를 들면 다음과 같습니다.

@@ -103,7 +103,7 @@ public struct GitRunner: Sendable {
     }
 
     /// 按 POSIX shell 的规则给参数加单引号，参数里的单引号写成 `'\''`
-    static func shellQuoted(_ argument: String) -> String {
+    public static func shellQuoted(_ argument: String) -> String {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

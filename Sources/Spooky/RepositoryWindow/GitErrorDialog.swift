@@ -8,9 +8,24 @@ import SwiftUI
 /// 头部是系统的警告图标、错误标题，说明是原因与恢复步骤，空一行后是类别与仓库位置；
 /// Git 原文在默认展开的 “Git Error Message” 区里，随窗口拉大而变大。
 /// 底栏只有 Close，打开仓库失败时 Close 左侧另有 Choose Another Folder…。
+///
+/// 自定义按钮的脚本经 `spooky dialog` 也用它显示结果：头部是应用图标，标题、说明与原文区里的内容都由脚本给出；
+/// 没有内容时没有原文区，窗口不能拉大。
 struct GitErrorDialog: View {
-    /// 要报告的错误。
-    let failure: AppFailure
+    /// 标题。
+    let title: String
+
+    /// 标题下方的说明。
+    let message: String
+
+    /// 头部图标；为 nil 时是应用图标。
+    let icon: NSImage?
+
+    /// 原文区开关的文字。
+    let detailsTitle: String
+
+    /// 原文区里的文字；为空时没有原文区。
+    let details: String
 
     /// 关掉对话框。
     let close: () -> Void
@@ -21,9 +36,9 @@ struct GitErrorDialog: View {
     /// 头部、默认展开的原文区与底栏。
     var body: some View {
         DialogLayout(
-            title: failure.title,
-            message: failure.message + "\n\n" + failure.context,
-            icon: NSImage(named: NSImage.cautionName),
+            title: title,
+            message: message,
+            icon: icon,
             submitTitle: AppLocalization.text("action.close"),
             alternate: chooseAnother.map { choose in
                 (AppLocalization.text("action.chooseAnother"), {
@@ -31,20 +46,71 @@ struct GitErrorDialog: View {
                     choose()
                 })
             },
-            optionsTitle: AppLocalization.text("error.gitMessage"),
+            optionsTitle: detailsTitle,
             optionsExpanded: true,
-            resizable: true,
+            resizable: !details.isEmpty,
             cancel: nil,
             submit: close,
-            options: {
-                // 首选高 175：四周各留 20，中间是原文区；1 pt 的边框是露在原文区四周的边框色
-                GitErrorText(text: failure.details)
-                    .frame(minHeight: 135, idealHeight: 135, maxHeight: .infinity)
-                    .padding(1)
-                    .background(AppPalette.color("general_border_color"))
-                    .padding(20)
-            }
+            options: detailsArea
         )
+    }
+}
+
+// MARK: - Failure
+
+extension GitErrorDialog {
+    /// 报告错误：系统的警告图标，说明之后空一行写出类别与仓库位置，原文区是 Git 原文。
+    ///
+    /// - Parameters:
+    ///   - failure: 要报告的错误。
+    ///   - close: 关掉对话框。
+    ///   - chooseAnother: 打开仓库失败时重新选择；为 nil 时底栏只有 Close。
+    init(
+        failure: AppFailure,
+        close: @escaping () -> Void,
+        chooseAnother: (() -> Void)?
+    ) {
+        self.init(
+            title: failure.title,
+            message: failure.message + "\n\n" + failure.context,
+            icon: NSImage(named: NSImage.cautionName),
+            detailsTitle: AppLocalization.text("error.gitMessage"),
+            details: failure.details,
+            close: close,
+            chooseAnother: chooseAnother
+        )
+    }
+}
+
+// MARK: - Private
+
+extension GitErrorDialog {
+    /// 原文区；没有原文时为 nil，对话框里没有原文区。
+    private var detailsArea: (() -> GitErrorDetails)? {
+        guard !details.isEmpty else {
+            return nil
+        }
+
+        return { [details] in
+            GitErrorDetails(text: details)
+        }
+    }
+}
+
+// MARK: - GitErrorDetails
+
+/// 原文区：首选高 175，四周各留 20，中间是原文；1 pt 的边框是露在原文四周的边框色。
+private struct GitErrorDetails: View {
+    /// 原文。
+    let text: String
+
+    /// 带边框、随对话框变高的原文。
+    var body: some View {
+        GitErrorText(text: text)
+            .frame(minHeight: 135, idealHeight: 135, maxHeight: .infinity)
+            .padding(1)
+            .background(AppPalette.color("general_border_color"))
+            .padding(20)
     }
 }
 

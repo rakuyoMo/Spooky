@@ -43,9 +43,13 @@ Was der Bericht enthält, lesen Sie unter [Absturzberichte](/reference/data-priv
 
 Eine Symbolleistentaste führt mit einem Klick ein eigenes Skript aus. :ui[toolbarButtons.title] listet die Tasten auf, die Sie angelegt haben.
 
+::screenshot[Die Symbolleistentasten auf der Seite „Integration“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“ und „Im Browser öffnen“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="closeup"}
+
 - Zum Anlegen klicken Sie auf die Hinzufügen-Taste. Wählen Sie ein Symbol, geben Sie einen Namen ein und schreiben Sie das Skript.
 - Zum Ändern doppelklicken Sie auf die Taste, oder wählen Sie sie aus und klicken Sie auf :ui[toolbarButtons.edit].
 - Zum Löschen wählen Sie die Taste aus und klicken auf die Entfernen-Taste. Sie verschwindet aus der Symbolleiste jedes Fensters.
+
+::screenshot[Das Dialogfenster „Taste bearbeiten“ für „Auf Staging bereitstellen“. Das Symbol ist ein Papierflieger. Das Skript führt make deploy aus und ruft danach bei Erfolg spooky notify auf, sonst spooky dialog. Die Tasten dienen zum Abbrechen und zum Sichern.]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
 Um eine Taste in die Symbolleiste zu legen, wählen Sie :ui[menu.view > menu.customizeToolbar] und ziehen sie an die gewünschte Stelle. Ist der Name zu lang, kürzt die Symbolleiste ihn mit „…“. Bewegen Sie den Zeiger über die Taste, um den ganzen Namen zu sehen.
 
@@ -54,7 +58,7 @@ Wenn Sie auf die Taste klicken:
 - Das Skript läuft auf diesem Mac, im Ordner des Repositorys.
 - Es läuft mit zsh. Beginnt die erste Zeile mit `#!`, wählt stattdessen diese Zeile das Programm, etwa `#!/usr/bin/env python3`. Um eine vorhandene Skriptdatei auszuführen, geben Sie einen Befehl ein, der sie startet, etwa `sh ~/bin/deploy.sh`.
 - Es erhält dieselben Variablen wie Git auf diesem Mac. Siehe [Variablen auf diesem Mac](/guide/settings/general/#local-variables).
-- Bei Erfolg wird nichts angezeigt. Schlägt es fehl, zeigt Spooky die Ausgabe des Skripts und den Status, mit dem es beendet wurde.
+- Bei Erfolg wird nichts angezeigt, es sei denn, das Skript bittet Spooky darum. Schlägt es fehl, zeigt Spooky die Ausgabe des Skripts und den Status, mit dem es beendet wurde.
 
 Das Skript erhält außerdem diese Variablen zum Repository. Eine Variable ohne Wert wird nicht gesetzt.
 
@@ -68,6 +72,30 @@ Das Skript erhält außerdem diese Variablen zum Repository. Eine Variable ohne 
 | `SPOOKY_UPSTREAM` | Der Upstream des aktuellen Branches, etwa `origin/main` |
 | `SPOOKY_REMOTE` | Das Remote, auf dem der Upstream liegt. `origin`, wenn es keinen Upstream auf einem Remote gibt. |
 | `SPOOKY_REMOTE_URL` | Die URL dieses Remotes zum Abrufen |
+
+Mit dem Befehl `spooky` kann das Skript Spooky außerdem bitten, etwas anzuzeigen:
+
+| Befehl | Wirkung |
+|---|---|
+| `spooky notify <Titel> [<Text>]` | Spooky sendet eine Mitteilung. Siehe [Systemmitteilungen](/guide/advanced/queue-activity/#notifications). |
+| `spooky dialog <Titel> [<Beschreibung>] [<Inhalt>]` | Über dem Repository-Fenster öffnet sich ein Dialog. Der Inhalt steht unter :ui[toolbarButtons.dialog.details], wo Sie ihn scrollen und kopieren können. |
+
+- Setzen Sie jeden Teil in Anführungszeichen. Um Inhalt ohne Beschreibung zu zeigen, lassen Sie die Beschreibung leer, etwa `spooky dialog "Fertig" "" "$log"`.
+- Während die Mitteilung oder der Dialog zu sehen ist, läuft das Skript weiter.
+- Es ist ein gewöhnlicher Befehl, also können ihn auch Skripte in anderen Sprachen ausführen. In Python etwa: `subprocess.run(["spooky", "notify", "Fertig"])`.
+- Wird der Befehl falsch verwendet, gibt er aus, wie er richtig verwendet wird, und endet mit Status 2.
+
+Dieses Skript zum Beispiel stellt bereit und meldet dann, wie es gelaufen ist:
+
+```sh
+if make deploy > deploy.log 2>&1; then
+  spooky notify "Bereitgestellt" "$SPOOKY_BRANCH läuft jetzt auf Staging"
+else
+  spooky dialog "Bereitstellung fehlgeschlagen" "make deploy ist mit einem Fehler abgebrochen." "$(cat deploy.log)"
+fi
+```
+
+::screenshot[Das Dialogfenster, das das Skript öffnet, wenn die Bereitstellung fehlschlägt, mit dem Spooky-Symbol. Der Titel ist „Bereitstellung fehlgeschlagen“, die Beschreibung „make deploy ist mit einem Fehler abgebrochen.“ Unter „Details“ steht das Protokoll der Bereitstellung. Die einzige Taste dient zum Schließen.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
 :::note[Server-Repositorys]
 Auch dann läuft das Skript auf diesem Mac, in Ihrem Benutzerordner. Um Befehle auf dem Server auszuführen, verwenden Sie ssh mit den Variablen oben. Zum Beispiel:

@@ -2972,3 +2972,4 @@
 "toolbarButtons.error.help" = "請在「設定 › 整合」中檢查這個按鈕的腳本。詳細資訊見下方。";
 "toolbarButtons.error.status" = "結束狀態為 %d。";
 "toolbarButtons.error.signal" = "被訊號 %d 終止。";
+"toolbarButtons.dialog.details" = "詳細資訊";

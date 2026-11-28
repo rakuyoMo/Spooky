@@ -86,6 +86,7 @@ Spooky envoie une notification quand :
 
 - Un clonage se termine. Elle affiche l’adresse distante, sans nom d’utilisateur ni mot de passe, et l’endroit où le dépôt a été cloné. Consultez [Cloner un dépôt](/guide/repositories/manager/#clone).
 - Des branches sont archivées automatiquement. Elle indique combien. Consultez [Archiver automatiquement](/guide/branches/review/#auto-archive).
+- Le script d’un bouton de la barre d’outils en demande une avec `spooky notify`. Consultez [Boutons de la barre d’outils](/guide/settings/integration/#toolbar-buttons).
 
 Spooky ne demande pas d’autorisation, donc macOS les distribue d’abord discrètement dans le **Centre de notifications**. Pour choisir comment elles apparaissent, choisissez **menu Pomme › Réglages Système**, cliquez sur **Notifications** dans la barre latérale, puis sur **Spooky**. Un clic sur une notification fait passer Spooky au premier plan.
 

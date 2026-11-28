@@ -43,9 +43,13 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 
 工具列按鈕按一下就執行你自己寫的腳本。:ui[toolbarButtons.title] 列出你建立的按鈕。
 
+::screenshot[設定視窗整合頁裡的工具列按鈕。表格列出「部署到預備環境」「執行測試」與「在瀏覽器中開啟」，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是「編輯…」按鈕。]{name="settings-toolbar-buttons" frame="closeup"}
+
 - 想建立一個，按一下加入按鈕，選個圖示，取個名稱，再寫上腳本。
 - 想修改一個，按兩下它，或選取它再按一下 :ui[toolbarButtons.edit]。
 - 想刪除一個，選取它再按一下移除按鈕。每個視窗的工具列裡都不會再有它。
+
+::screenshot[「部署到預備環境」的編輯工具列按鈕對話框。圖示是一架紙飛機。腳本先執行 make deploy，成功時呼叫 spooky notify，失敗時呼叫 spooky dialog。按鈕是「取消」與「儲存」。]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
 想把按鈕放進工具列，選 :ui[menu.view > menu.customizeToolbar]，把它拖到想放的位置。名稱太長時，工具列只顯示前面一段，末尾加上 “…”。把指標停在按鈕上，可以看到完整的名稱。
 
@@ -54,7 +58,7 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 - 腳本在這台 Mac 上執行，工作目錄是儲存庫資料夾。
 - 腳本交給 zsh 執行。第一行以 `#!` 開頭時，改由這一行選程式，例如 `#!/usr/bin/env python3`。想執行現有的腳本檔，就寫一條執行它的指令，例如 `sh ~/bin/deploy.sh`。
 - 腳本拿到的變數與本機的 Git 相同，見 [本機的變數](/guide/settings/general/#local-variables)。
-- 成功時什麼也不顯示。失敗時，Spooky 會顯示腳本的輸出與結束狀態。
+- 成功時什麼也不顯示，除非腳本要 Spooky 顯示點什麼。失敗時，Spooky 會顯示腳本的輸出與結束狀態。
 
 腳本還會拿到下面這些描述儲存庫的變數。沒有值的變數不設定。
 
@@ -68,6 +72,30 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 | `SPOOKY_UPSTREAM` | 目前分支的上游，例如 `origin/main` |
 | `SPOOKY_REMOTE` | 上游所在的遠端。沒有遠端上的上游時是 `origin`。 |
 | `SPOOKY_REMOTE_URL` | 這個遠端的擷取位址 |
+
+腳本還可以用 `spooky` 指令，讓 Spooky 顯示一些東西：
+
+| 指令 | 作用 |
+|---|---|
+| `spooky notify <標題> [<內文>]` | Spooky 發出一則通知。見 [系統通知](/guide/advanced/queue-activity/#notifications)。 |
+| `spooky dialog <標題> [<說明>] [<內容>]` | 儲存庫視窗上會跳出一個對話框。內容顯示在 :ui[toolbarButtons.dialog.details] 裡，可以捲動和拷貝。 |
+
+- 每一項都用引號括起來。只想顯示內容、不要說明時，說明留空，例如 `spooky dialog "完成" "" "$log"`。
+- 通知或對話框顯示時，腳本照常繼續執行。
+- 它是個普通的指令，其他語言寫的腳本也能執行它。例如在 Python 裡：`subprocess.run(["spooky", "notify", "完成"])`。
+- 用法不對時，指令會寫出正確的用法，並以狀態 2 結束。
+
+例如下面這個腳本先部署，再回報結果：
+
+```sh
+if make deploy > deploy.log 2>&1; then
+  spooky notify "部署完成" "$SPOOKY_BRANCH 已部署到預備環境"
+else
+  spooky dialog "部署失敗" "make deploy 出錯停下了。" "$(cat deploy.log)"
+fi
+```
+
+::screenshot[部署失敗時腳本跳出的對話框，帶有 Spooky 的圖示。標題是「部署失敗」，說明是 make deploy 出錯停下了，「詳細資訊」裡是部署的記錄。只有一個「關閉」按鈕。]{name="settings-toolbar-buttons-result" frame="dialog"}
 
 :::note[伺服器儲存庫]
 腳本同樣在這台 Mac 上執行，工作目錄是個人資料夾。想在伺服器上執行指令，就用 ssh 加上上面的變數。例如：
