@@ -180,6 +180,7 @@ extension CustomToolbarScript {
         }
 
         // spooky 命令所在的目录排在 PATH 的最前面
+        // 只改交给脚本的环境：与 SPOOKY_* 变量一样，只有脚本与它启动的程序找得到这个命令
         var environment = environment
         environment["PATH"] = [files.commands.path, environment["PATH"]]
             .compactMap { $0 }

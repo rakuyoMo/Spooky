@@ -79,8 +79,9 @@ struct CustomToolbarButtonTests {
     }
 
     /// 脚本用 `spooky` 命令要 Spooky 发通知、弹对话框：参数里的换行、引号与反斜杠原样传到，请求按调用的先后到达；
-    /// 用错时写出用法、以 2 退出，脚本照常往下走，用法会出现在失败时的输出里。
-    @Test("spooky 命令：参数原样传到、按先后到达，用错时写出用法并以 2 退出")
+    /// 用错时写出用法、以 2 退出，脚本照常往下走，用法会出现在失败时的输出里；
+    /// 命令与 `SPOOKY_*` 变量一样只在脚本的环境里，终端等别的环境用不了它。
+    @Test("spooky 命令：参数原样传到、按先后到达，用错时写出用法并以 2 退出，只在脚本的环境里")
     func commands() async throws {
         let directory = try FileViewsTests.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -94,6 +95,7 @@ struct CustomToolbarButtonTests {
             spooky dialog "Only title"
             spooky notify 2> usage.txt
             print -r -- $? >> usage.txt
+            command -v spooky > command.txt
             """,
             variables: [:],
             location: .local(path: directory.path)
@@ -114,6 +116,21 @@ struct CustomToolbarButtonTests {
 
         #expect(usage.hasPrefix("usage: spooky notify <title> [<body>]\n"))
         #expect(usage.hasSuffix("\n2\n"))
+
+        // 只在脚本的环境里：Spooky 自己的 PATH 里没有命令所在的目录，脚本结束后命令也不在了
+        let command = try String(contentsOf: directory.appending(path: "command.txt"), encoding: .utf8)
+            .trimmingCharacters(in: .newlines)
+
+        try #require(command.hasSuffix("/bin/spooky"))
+
+        let commands = URL(fileURLWithPath: command).deletingLastPathComponent().path
+
+        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+            .split(separator: ":")
+            .map(String.init)
+
+        #expect(!path.contains(commands))
+        #expect(!FileManager.default.fileExists(atPath: command))
     }
 
     /// 变量让脚本不必写死仓库的位置、主机与远端：上游所在的远端名里可能有 “/”，要取对得上的最长的名字；
