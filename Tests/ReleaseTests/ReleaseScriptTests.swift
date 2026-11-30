@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - ReleaseScriptTests
 
-/// `scripts/release.sh`：检查通过后切出发布分支、写入版本号与构建号并开 release PR。
+/// `scripts/release/release.sh`：检查通过后切出发布分支、写入版本号与构建号并开 release PR。
 ///
 /// `gh` 换成测试目录里的替身：登录检查与仓库查询总是通过，开 PR 按环境变量成功或失败，调用参数记进日志。
 struct ReleaseScriptTests {
@@ -126,7 +126,7 @@ struct ReleaseScriptTests {
         overrides["GH_LOG"] = fixture.root.appending(path: "gh.log").path
 
         return try await ReleaseFixture.run(
-            fixture.workTree.appending(path: "scripts/release.sh").path,
+            fixture.workTree.appending(path: "scripts/release/release.sh").path,
             arguments,
             in: fixture.workTree,
             environment: overrides

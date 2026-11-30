@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # 从脚本位置定位仓库根目录，相对路径都以它为基准。
-project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
 # 版本号与构建号所在的 Info.plist
@@ -54,7 +54,7 @@ readonly branch="release/$version"
 readonly notes_directory="docs/release-notes/$version"
 
 # 1. 共用检查：版本号的格式、当前构建号、更新说明与远端标签
-scripts/check-release.sh "$version"
+scripts/release/check-release.sh "$version"
 
 # 2. 发布分支从 main 切出
 current_branch="$(git branch --show-current)"

@@ -1,0 +1,89 @@
+# 测试
+
+## 自动测试
+
+`mise run test` 运行默认开启的测试：
+
+- `Tests/SpookyKitTests/`：核心库的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
+- `Tests/SpookyTests/`：App 的会话、窗口、导航、设置、本地化等测试
+- `Tests/ReleaseTests/`：发布检查、发版脚本与更新清单合成的测试，在临时仓库与临时目录里运行 `scripts/release/` 下的脚本
+
+`Tests/TestSupport/` 是两个测试目标共用的工具：等待主线程状态的 `until`、让脚本里的命令停在闸门上的 `ProcessGate`、直接写出空仓库 `.git` 的 `RepositoryTemplate`。App 测试还链接 `Tests/InvisibleWindows/`：测试进程里的窗口一律透明、sheet 不播动画，运行期间屏幕上不出现窗口。
+
+测试不给单项测试或等待设时间上限；某个测试卡住时，CI 的测试 job 在 30 min 后结束。本机运行时，输出里只有开始、没有结束的测试就是卡住的那一项。
+
+Git LFS 的测试只在 `PATH` 或 Homebrew 的目录里找得到 `git-lfs` 时运行，找不到时跳过。
+
+经辅助功能接口读本进程窗口的测试（表单行的名称、对话框底栏的进度文字、对话框头部与错误文字的位置、应用图标一行的名称与图标的选中），只在运行测试的进程有辅助功能权限时运行，没有时跳过；在终端里运行时，权限跟随终端程序。
+
+CI 把测试的事件流存成产物 `test-events-<第几次运行>`，测试失败或超时被取消时同样存下：
+
+```sh
+gh run download <运行编号> -n test-events-1
+```
+
+- 测试跑完时，产物里是合并好的一份 `test-events.jsonl`；超时被取消时 `swift test` 来不及合并，产物里是 `test-events-unmerged/` 下每个测试目标各自的一份
+- 每个测试开始与结束的事件都带着发生的时间（`instant.since1970`）；超时被取消的 job 里，卡住的测试在只有开始、没有结束的那几项中
+- CI 日志里每行的时间是这行输出写出的时间，测试的输出会攒成整块再写，看先后与停顿以事件流为准
+
+## 显式开启的测试
+
+以下测试默认跳过，用环境变量开启。
+
+### 服务器
+
+需要一台测试专用的服务器：
+
+- `~/.ssh/config` 中有主机别名 `spooky-test`
+- 使用测试专用的密钥 `~/.ssh/spooky-test_ed25519` 认证
+- 可以读写服务器上的 `/Users/wgy/spooky-test/`
+- 服务器的非交互 shell 的 `PATH` 或 Homebrew 的默认位置（`/opt/homebrew/bin`、`/usr/local/bin`）里有 `git-lfs`，LFS 的测试要用
+
+每次运行只在这个目录下新建并清理自己的子目录，不修改双方的 SSH 配置、`known_hosts` 与全局 Git 配置。
+
+`SPOOKY_REMOTE_TESTS=1 swift test` 运行全部测试，包括服务器测试；只运行其中一组时加上 `--filter`：
+
+```sh
+SPOOKY_REMOTE_TESTS=1 swift test --filter RemoteConnectionTests
+```
+
+服务器测试会同时新建多条 SSH 连接；服务器往返延迟高时，这些连接可能超出 sshd 默认的 `MaxStartups` 而被断开，这时加 `--no-parallel` 串行运行。
+
+| 测试套件 | 覆盖 |
+|---|---|
+| `RemoteConnectionTests` | 连接、连接体检、包装器的安装与复用、常驻通道、断线恢复与回调 |
+| `RemoteWorkingCopyTests` | 服务器文件的读写与替换写入、服务器提交与服务器文件缓存 |
+| `RemoteHistorySyncTests` | 历史、同步与取消，以及 Sync、变基、安全强推、Push To、不询问用户的获取与停在冲突上的合并 |
+| `RemoteBranchSyncTests` | 分支的新建、跟踪、改名与删除，两种获取映射的清理，只有未跟踪文件的拉取与合并，租约拒绝，自动储藏，获取的取消与断线，自动获取的远端筛选 |
+| `RemoteWorkingCopyFilesTests` | 文件操作与应用补丁 |
+| `RemoteDiffTests` | Diff 选项与图片 |
+| `RemoteStashTests` | 储藏与 Auto Stash 的断线 |
+| `RemoteConflictTests` | 冲突向导、合并工具结果的写回、进行中操作的分类、用编辑后的信息继续、空提交与断线 |
+| `RemoteFileViewsTests` | 文件历史、Blame、原文与 NFD 路径 |
+| `RemoteCommitSigningTests` | 提交签名 |
+| `RemoteHistorySearchTests` | 历史搜索、计数与可达性 |
+| `RemoteHistoryDetailsTests` | 合并 Diff、文件树、比较、签名与导出 |
+| `RemoteSidebarTests` | 标签说明、分支状态、置顶归档与标签检出 |
+| `RemoteReferenceManagementTests` | 分支、标签与远端管理，同名分支的跟踪检出、父分支、归档与撤销、非 HEAD 分支的安全强推与单分支推送 |
+| `RemoteRewriteTests` | 反转、摘取、重置、交互式变基与修补旧提交 |
+| `RemoteBranchesReviewTests` | 分支比较、分叉点、归档标记与 Update Branch |
+| `RemoteReflogUndoTests` | Reflog 与撤销、重做 |
+| `RemoteHostOperationsTests` | 列目录、新建、扫描与克隆，以及带 LFS 的克隆 |
+| `RemoteRepositoryExtensionsTests` | 子模块、工作树与 Git LFS |
+| `RemotePullRequestsTests` | Pull Request 与 Merge Request 的取回与检出 |
+
+### github.com
+
+在测试仓库里推送临时分支，新建、评论、修改、检出、合并与关闭 Pull Request，结束后删掉这些分支：
+
+```sh
+SPOOKY_GITHUB_TESTS=1 SPOOKY_GITHUB_TOKEN=<令牌> SPOOKY_GITHUB_REPOSITORY=<owner/repo> swift test --filter GitHubLiveTests
+```
+
+### 性能
+
+生成一个包含 10 万个文件、6 万个提交的临时仓库，检查首屏、历史分页的耗时与内存占用；须使用发布构建测量（调试构建的数字不能作为验收结果）；服务器上的场景另需 `SPOOKY_REMOTE_TESTS=1`：
+
+```sh
+SPOOKY_PERFORMANCE_TESTS=1 swift test -c release -Xswiftc -enable-testing --filter PerformanceTests
+```

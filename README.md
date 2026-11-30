@@ -79,7 +79,7 @@ Build a development app when you need any of these, or when you want to open Spo
 
 ```sh
 # Build .build/Spooky.app
-./scripts/build-app.sh
+./scripts/bundle/build-app.sh
 
 # Launch the built app
 open .build/Spooky.app
@@ -146,7 +146,7 @@ Tests that need a server, github.com, or a large repository are skipped unless y
 | `SPOOKY_GITHUB_TESTS=1` | Pull request tests on a github.com test repository, together with `SPOOKY_GITHUB_TOKEN` and `SPOOKY_GITHUB_REPOSITORY` |
 | `SPOOKY_PERFORMANCE_TESTS=1` | Performance tests on a generated repository with 100,000 files and 60,000 commits |
 
-[Testing](docs/testing/README.md) (in Chinese) explains how to set them up, and has manual acceptance steps for each milestone.
+[Testing](docs/testing.md) (in Chinese) explains how to set them up and how to inspect CI test events.
 
 ## Debugging
 
@@ -224,7 +224,7 @@ mise run website:dev
 mise run website:build
 ```
 
-Pages quote the app's labels from `Localizable.strings` by resource key, so renaming or removing a key that the website uses breaks its build. The simulated window on the home page also takes its colors from `BuiltinThemes.json` and `NamedColors.json`. The app icon and the ghosts on the home page and the 404 page are drawn at build time by the app icon scripts in `scripts/make-icon/`. Screenshots are stored with [Git LFS](https://git-lfs.com); install it before cloning to get them.
+Pages quote the app's labels from `Localizable.strings` by resource key, so renaming or removing a key that the website uses breaks its build. The simulated window on the home page also takes its colors from `BuiltinThemes.json` and `NamedColors.json`. The app icon and the ghosts on the home page and the 404 page are drawn at build time by the app icon scripts in `scripts/icons/make-icon/`. Screenshots are stored with [Git LFS](https://git-lfs.com); install it before cloning to get them.
 
 When the home page is opened on your machine (the development server, or a preview of the built site), a numbered grid covers the page and the header reads out where the top of the viewport and the ghost's center are, in grid cells, so you can point at where the scrolling ghost should do what. The published site doesn't show the grid.
 
@@ -248,7 +248,7 @@ SwiftLint runs in strict mode, so warnings fail the check too. The other coding 
 
 - Before opening a pull request, run `mise run swift:lint`, `mise run build`, and `mise run test`, and make sure they all pass. CI runs the same checks on every pull request and push to `main`, and bundles the app as well
 
-- If you change the app, launch it and check that your change works. [M1](docs/testing/M1.md) has the basic steps
+- If you change the app, launch it and check that your change works
 
 - [AGENTS.md](AGENTS.md) has the conventions for code, comments, logs, tests, branch names, commit messages, and pull requests. Coding agents such as Claude Code and Codex follow it too. It's in Chinese
 

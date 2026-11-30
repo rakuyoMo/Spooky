@@ -31,7 +31,7 @@
 3. 检查通过后，脚本切出 `release/<版本号>` 分支，把 Info.plist 的版本号改成这一版、构建号增加 `1`，连同这一版的更新说明一起提交并推送，再向 `main` 开 release PR
    - PR 标题为 `release: <版本号>`
    - 推送或开 PR 失败时，脚本删掉本机与远端的发布分支，更新说明留在工作区
-4. 标题以 `release:` 开头的 PR 由 “发布检查” workflow 运行 `scripts/check-release.sh`：标题格式、Info.plist 的版本号与标题一致、构建号比 `main` 增加 `1`、更新说明齐全、远端没有同名标签；改标题时也会重新检查
+4. 标题以 `release:` 开头的 PR 由 “发布检查” workflow 运行 `scripts/release/check-release.sh`：标题格式、Info.plist 的版本号与标题一致、构建号比 `main` 增加 `1`、更新说明齐全、远端没有同名标签；改标题时也会重新检查
 5. 检查通过后合并 PR；“发布” workflow 对合并提交再做一次同样的检查，然后：
    - 打包并压缩为 `Spooky-<版本号>.zip`，生成签名的更新清单，每种语言的更新说明都嵌在清单里
    - 在合并提交上打标签 `v<版本号>`，创建同名的 GitHub Release：正文是这一版的 `en.md`，附上 zip 与更新清单；稳定版标为 latest，公测版与内测版标为 pre-release
@@ -40,7 +40,7 @@
 
 失败时到仓库的 Actions 页面查看原因，修好后再运行一次 `mise run release <版本号>`。只有最后换清单的一步失败时，Release 已经建好：从它取下 `appcast.xml`，按 workflow 里同一步的命令换到最新的稳定版上。
 
-也可以对 Claude Code 说 “发布 1.2.0” “发布 1.2.0-beta.1”，由 [`release` skill](../.claude/skills/release/SKILL.md) 走完起草更新说明、开 PR、等检查、合并、等发布的全过程。
+也可以对协作 Agent（Claude Code、Codex、Antigravity 等）说 “发布 1.2.0” “发布 1.2.0-beta.1”，由 [`release` skill](../.agents/skills/release/SKILL.md) 走完起草更新说明、开 PR、等检查、合并、等发布的全过程。
 
 ## 更新签名
 
@@ -56,7 +56,7 @@
 - `mise run appcast` 把每份说明嵌进签名的更新清单，App 的更新窗口按用户的语言显示其中一份
 - 打包时 `docs/release-notes/` 下各版本的说明都放进 App，Help › What's New 按版本从新到旧列出，所以发过的版本的说明一直留在仓库里；同一个 `X.Y.Z` 的稳定版排在它的公测版与内测版之前
 - `en.md` 同时是 GitHub Release 的正文
-- `scripts/check-release.sh` 检查每份都存在且有内容：发版脚本、“发布检查” 与 “发布” 两个 workflow 都调用它
+- `scripts/release/check-release.sh` 检查每份都存在且有内容：发版脚本、“发布检查” 与 “发布” 两个 workflow 都调用它
 
 ### 写法
 

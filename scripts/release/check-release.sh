@@ -6,16 +6,16 @@
 # 版本号决定通道：稳定版 X.Y.Z 发往 stable，公测版 X.Y.Z-beta.N 发往 beta，内测版 X.Y.Z-alpha.N 发往 development
 #
 # 用法：
-#   scripts/check-release.sh <版本号>
+#   scripts/release/check-release.sh <版本号>
 #     开 release PR 之前：Info.plist 里当前的构建号须是正整数
-#   scripts/check-release.sh --title '<PR 标题>' --base <提交>
+#   scripts/release/check-release.sh --title '<PR 标题>' --base <提交>
 #     release PR 与发布工作流：从标题取出版本号；Info.plist 的版本号须与标题一致，
 #     构建号须比基准提交里的增加 1；通过后向标准输出写出 VERSION=… 与 CHANNEL=… 两行
 
 set -euo pipefail
 
 # 从脚本位置定位仓库根目录，相对路径都以它为基准。
-project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
 # 版本号与构建号所在的 Info.plist
@@ -52,7 +52,7 @@ base=""
 
 if [[ "${1:-}" == "--title" ]]; then
     if [[ $# -ne 4 || "$3" != "--base" ]]; then
-        fail "用法：scripts/check-release.sh --title '<PR 标题>' --base <提交>"
+        fail "用法：scripts/release/check-release.sh --title '<PR 标题>' --base <提交>"
     fi
 
     title="$2"
@@ -65,7 +65,7 @@ if [[ "${1:-}" == "--title" ]]; then
     version="${BASH_REMATCH[1]}"
 else
     if [[ $# -ne 1 ]]; then
-        fail "用法：scripts/check-release.sh <版本号>"
+        fail "用法：scripts/release/check-release.sh <版本号>"
     fi
 
     version="$1"

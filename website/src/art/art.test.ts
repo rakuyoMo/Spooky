@@ -22,7 +22,7 @@ import { createTrailArt } from './trail.ts';
  * 在 `website/` 下运行：`node --test src/art/art.test.ts`
  */
 
-const scripts = fileURLToPath(new URL('../../../scripts/make-icon', import.meta.url));
+const scripts = fileURLToPath(new URL('../../../scripts/icons/make-icon', import.meta.url));
 const kit = createIconKit(readIconScripts(scripts));
 
 test('id 换成带前缀的序号，引用跟着换；重复定义与悬空引用都报错', () => {

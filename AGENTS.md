@@ -18,13 +18,13 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 |---|---|
 | [README.md](README.md)、[README-ZH.md](README-ZH.md) | 写给开发者：简介、环境要求、构建与运行、架构概览、测试、调试、本地化、代码规范、发布与贡献 |
 | [docs/architecture.md](docs/architecture.md) | 模块划分与跨模块的设计 |
-| [docs/testing/](docs/testing/README.md) | 自动测试的开启方式，各里程碑的手动验收步骤 |
+| [docs/testing.md](docs/testing.md) | 自动测试、CI 测试事件与显式开启的测试 |
 | [docs/releasing.md](docs/releasing.md) | 版本号、发布流程与更新说明的写法 |
 
 - 改动一个模块前，先读 `docs/architecture.md` 里相关的节
 - 内容按归属写：
   - 本文件：协作与编码的规范，以及写代码时必须遵守的约束
-  - `docs/`：模块与设计的变化写进 `architecture.md`，测试方式的变化写进 `testing/`，发布方式的变化写进 `releasing.md`
+  - `docs/`：模块与设计的变化写进 `architecture.md`，测试方式的变化写进 `testing.md`，发布方式的变化写进 `releasing.md`
   - README：开发与运行环境，构建、测试、调试与发布的方式，贯穿全局的设计，Developer 菜单，数据存放的位置，支持的语言或第三方软件变化时修改，`README.md` 与 `README-ZH.md` 同步修改
   - 代码注释：Git 或其它工具在某处实现里的特殊行为与绕开的办法，写在处理它的代码旁，不写进文档
 - README 写给开发者，不写功能介绍与使用方法：功能列表、快速上手、操作步骤、快捷键与权限说明都由项目的专门网站介绍
@@ -42,7 +42,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 - 自动更新使用 [Sparkle 2](https://github.com/sparkle-project/Sparkle)
 - 单元测试使用 Swift Testing（`import Testing`），不使用 XCTest
 - `Spooky` executable target 使用 AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
-- App 的 Bundle Identifier 为 `com.rakuyo.spooky`；`Info.plist` 嵌入可执行文件，开发 Bundle 由 `scripts/build-app.sh` 生成，发布 Bundle 由 `scripts/bundle.sh` 生成
+- App 的 Bundle Identifier 为 `com.rakuyo.spooky`；`Info.plist` 嵌入可执行文件，开发 Bundle 由 `scripts/bundle/build-app.sh` 生成，发布 Bundle 由 `scripts/bundle/bundle.sh` 生成
 - 界面资源位于 `Sources/Spooky/Resources/`，支持 `en`、`zh-Hans`、`zh-Hant`、`ja`、`ko`、`de`、`fr`、`es`，默认跟随系统并以英文回退
 
 ### `mise`
@@ -65,14 +65,14 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 | `mise run swift:format` | 按代码规范格式化，并自动修复可修复的问题 |
 | `swift build --product Spooky` | 编译可执行 App product |
 | `swift run Spooky` | 启动 App 的仓库管理窗口 |
-| `./scripts/build-app.sh` | 生成开发用 `.build/Spooky.app` |
+| `./scripts/bundle/build-app.sh` | 生成开发用 `.build/Spooky.app` |
 | `mise run bundle` | release 构建并生成 `build/Spooky.app`，拷贝资源、图标与更新框架后由内向外 ad-hoc 签名并校验 |
-| `swift scripts/make-icon.swift Sources/Spooky/AppIcon/Icons` | 重新生成探身、身前、藏身、显形、午夜、栖枝、采撷与满怀八组、共三十二份应用图标 |
-| `swift scripts/make-transfer-icons.swift Sources/Spooky/Resources` | 重新生成工具栏 Fetch、Pull、Push、Push To 与 Force Push 的模板图，Activity 里获取、拉取、推送的记录共用前三张 |
+| `swift scripts/icons/make-icon.swift Sources/Spooky/AppIcon/Icons` | 重新生成探身、身前、藏身、显形、午夜、栖枝、采撷与满怀八组、共三十二份应用图标 |
+| `swift scripts/icons/make-transfer-icons.swift Sources/Spooky/Resources` | 重新生成工具栏 Fetch、Pull、Push、Push To 与 Force Push 的模板图，Activity 里获取、拉取、推送的记录共用前三张 |
 | `mise run website:dev` | 安装官网的依赖并启动开发服务器 |
 | `mise run website:build` | 按锁文件安装官网的依赖，运行官网的自测，检查类型与站内链接并构建到 `website/dist/` |
 
-需要服务器、github.com 或大仓库的测试默认跳过，开启方式见 [测试](docs/testing/README.md)；`mise run release` 与 `mise run appcast` 见 [发布](docs/releasing.md)。
+需要服务器、github.com 或大仓库的测试默认跳过，开启方式见 [测试](docs/testing.md)；`mise run release` 与 `mise run appcast` 见 [发布](docs/releasing.md)。
 
 ## 目录结构
 
@@ -85,10 +85,11 @@ Tests/SpookyTests/       App 的会话、窗口、导航、设置与本地化等
 Tests/ReleaseTests/      发布检查、发版脚本与更新清单合成的测试
 Tests/TestSupport/       测试共用的等待、进程闸门与空仓库模板
 Tests/InvisibleWindows/  App 测试进程里的窗口透明、sheet 不播动画
-scripts/                 App Bundle、应用图标、发布检查、发版与更新清单的脚本
+scripts/                 按功能分目录：bundle/ 打包、icons/ 图标生成、release/ 发布与更新清单
 docs/                    架构、测试与发布的文档
 website/                 官网：首页与写给使用者的手册
 artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是共用的字体
+.agents/skills/          通用 Agent skills（Claude Code 经 .claude/skills/ 软链接复用）
 .github/workflows/       CI、发布检查、发布与官网
 ```
 
@@ -148,7 +149,7 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
   - 参数化测试只取边界与典型的参数，不做全排列；对象格式只在与 SHA-256 相关的行为上同时测两种
   - 不写只核对常量、文案拼接或简单映射的测试；核心库已验证的 Git 结果，App 测试不再核对，只核对会话状态与界面规则
 - 新建空仓库用 `TemporaryRepository.initialize` 或 `FileViewsTests.initializeRepository`，它们由 `RepositoryTemplate` 直接写出 `.git`，不逐个执行 `git init` 与 `git config`
-- 改动 App 时还须运行 `swift build --product Spooky`，按 [M1 验收步骤](docs/testing/M1.md) 实际启动、操作并截图；未执行的检查明确记录为未验证
+- 改动 App 时还须运行 `swift build --product Spooky`（需要 App 包能力时运行 `./scripts/bundle/build-app.sh`），实际启动、操作相关界面并截图；未执行的检查明确记录为未验证
 - 远端实测只使用 `spooky-test` 和测试专用密钥，写入仅限 `/Users/wgy/spooky-test/`、`~/.spooky/` 与会话临时目录；不分配 PTY，不转发 agent，不修改双方 SSH 和全局 Git 配置
 
 ### 官网
@@ -170,7 +171,7 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
   - 暂存、提交、推送等规则是不碰页面的纯函数，由 `demo.test.ts` 核对；改了之后在 `website/` 下运行 `npm test`
   - App 里它演示到的界面变了，演示窗口跟着改
   - 演示窗口与 App 一样有常规与极窄两种版式，界线同为 820；工具栏各项收进 » 的宽度（`data-regular`、`data-narrow`）量自 App，App 的工具栏排布或可见优先级变了要重新量
-- 首页与 404 页上的应用图标、幽灵等几幅画是构建时画出的 SVG：执行 `scripts/make-icon/` 里应用图标的绘制脚本，取出 SVG 片段写进页面，代码在 `website/src/art/`
+- 首页与 404 页上的应用图标、幽灵等几幅画是构建时画出的 SVG：执行 `scripts/icons/make-icon/` 里应用图标的绘制脚本，取出 SVG 片段写进页面，代码在 `website/src/art/`
   - 绘制脚本改了，这几幅画跟着变；脚本里的函数或常量改名、拼画面的方式变了，官网的构建会失败，这时改 `website/src/art/kit.ts`
   - 拆层、收短数字等处理由 `art.test.ts` 核对，同样用 `npm test` 运行
 - 首页有一只跟着滚动的小幽灵：从顶部图标的机架身后飘出来，一路停在演示窗口边、示意图的服务器身前与冲突向导旁那台服务器投出的光里，最后摘到樱桃、落在收尾的标语上方，代码在 `website/src/trail/`

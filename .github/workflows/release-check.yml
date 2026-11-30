@@ -46,4 +46,4 @@ jobs:
           persist-credentials: false
 
       - name: 发布检查
-        run: ./scripts/check-release.sh --title "$PR_TITLE" --base HEAD^
+        run: ./scripts/release/check-release.sh --title "$PR_TITLE" --base HEAD^

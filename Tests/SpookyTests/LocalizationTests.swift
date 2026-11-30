@@ -296,7 +296,7 @@ struct LocalizationTests {
 
         let pattern = try NSRegularExpression(pattern: "^for locale in (.+); do$", options: .anchorsMatchLines)
 
-        for script in ["scripts/build-app.sh", "scripts/bundle.sh"] {
+        for script in ["scripts/bundle/build-app.sh", "scripts/bundle/bundle.sh"] {
             let content = try String(contentsOf: Self.package.appending(path: script), encoding: .utf8)
             let match = try #require(
                 pattern.firstMatch(in: content, range: NSRange(content.startIndex..., in: content))

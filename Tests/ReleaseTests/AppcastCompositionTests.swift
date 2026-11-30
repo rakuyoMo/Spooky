@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - AppcastCompositionTests
 
-/// `scripts/compose-appcast.swift`：把更新说明嵌进新条目，并从上一份清单带上更稳定的各通道里最新的条目。
+/// `scripts/release/compose-appcast.swift`：把更新说明嵌进新条目，并从上一份清单带上更稳定的各通道里最新的条目。
 ///
 /// 已安装的 App 只读固定地址的那一份清单：每个通道的用户都要能在里面找到自己通道里最新的版本。
 struct AppcastCompositionTests {
@@ -16,7 +16,7 @@ struct AppcastCompositionTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         // 先编译到临时文件名，再整体换上，其它进程不会读到写了一半的程序
-        let source = ReleaseFixture.package.appending(path: "scripts/compose-appcast.swift")
+        let source = ReleaseFixture.package.appending(path: "scripts/release/compose-appcast.swift")
 
         let result = try await ReleaseFixture.run(
             "/usr/bin/xcrun",
@@ -113,12 +113,12 @@ struct AppcastCompositionTests {
         let declared = try #require(plist?["CFBundleLocalizations"] as? [String])
 
         let check = try String(
-            contentsOf: ReleaseFixture.package.appending(path: "scripts/check-release.sh"),
+            contentsOf: ReleaseFixture.package.appending(path: "scripts/release/check-release.sh"),
             encoding: .utf8
         )
 
         let compose = try String(
-            contentsOf: ReleaseFixture.package.appending(path: "scripts/compose-appcast.swift"),
+            contentsOf: ReleaseFixture.package.appending(path: "scripts/release/compose-appcast.swift"),
             encoding: .utf8
         )
 

@@ -50,13 +50,13 @@ struct ReleaseFixture {
     init(version: String = "1.1.0", build: String = "7", repository: Bool = true) async throws {
         root = FileManager.default.temporaryDirectory.appending(path: "spooky-release-\(UUID().uuidString)")
 
-        let scripts = workTree.appending(path: "scripts")
+        let scripts = workTree.appending(path: "scripts/release")
         try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
 
         // 1. 发布脚本与 Info.plist
         for script in ["check-release.sh", "release.sh"] {
             try FileManager.default.copyItem(
-                at: Self.package.appending(path: "scripts/\(script)"),
+                at: Self.package.appending(path: "scripts/release/\(script)"),
                 to: scripts.appending(path: script)
             )
         }
@@ -164,7 +164,7 @@ struct ReleaseFixture {
     /// 在工作区运行一个发布脚本。
     func script(_ name: String, _ arguments: String..., environment: [String: String] = [:]) async throws -> CommandResult {
         try await Self.run(
-            workTree.appending(path: "scripts/\(name)").path,
+            workTree.appending(path: "scripts/release/\(name)").path,
             arguments,
             in: workTree,
             environment: environment

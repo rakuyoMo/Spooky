@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 
 /*
- * 在 Node 里执行 App 应用图标的绘制脚本（仓库的 `scripts/make-icon/`），取出拼 SVG 片段的函数与常量。
+ * 在 Node 里执行 App 应用图标的绘制脚本（仓库的 `scripts/icons/make-icon/`），取出拼 SVG 片段的函数与常量。
  *
  * 绘制脚本是接在一起执行的普通脚本：拼 SVG 的函数都是纯函数，只有把画面画进 Canvas 的两步要用浏览器。
  * 这里垫一个空的 `Path2D`，把那两步换成记下画面，各组图标交给贴纸画法的配色、背景与贴纸就都能原样取出。
@@ -417,7 +417,7 @@ const sharedScripts = ['kit.js', 'sticker.js', 'armful.js'];
 /**
  * 读取绘制脚本目录里的全部脚本，按执行的先后排好。
  *
- * `directory` 是仓库的 `scripts/make-icon/`。
+ * `directory` 是仓库的 `scripts/icons/make-icon/`。
  */
 export function readIconScripts(directory: string): IconScript[] {
     const groups = readdirSync(directory)

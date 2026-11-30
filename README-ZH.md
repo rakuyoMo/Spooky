@@ -79,7 +79,7 @@ swift run Spooky
 
 ```sh
 # 生成 .build/Spooky.app
-./scripts/build-app.sh
+./scripts/bundle/build-app.sh
 
 # 启动生成的 App
 open .build/Spooky.app
@@ -146,7 +146,7 @@ swift test --filter LocalizationTests
 | `SPOOKY_GITHUB_TESTS=1` | 在 github.com 测试仓库上进行的 Pull Request 测试，另需 `SPOOKY_GITHUB_TOKEN` 与 `SPOOKY_GITHUB_REPOSITORY` |
 | `SPOOKY_PERFORMANCE_TESTS=1` | 在生成的 10 万个文件、6 万个提交的仓库上进行的性能测试 |
 
-准备方法见 [测试](docs/testing/README.md)，那里还有各里程碑的手动验收步骤。
+准备方法与 CI 测试事件的排查见 [测试](docs/testing.md)。
 
 ## 调试
 
@@ -224,7 +224,7 @@ mise run website:dev
 mise run website:build
 ```
 
-页面里的界面叫法按资源键取自 `Localizable.strings`，官网用到的资源键改名或删除时，官网的构建会失败。首页的模拟窗口还从 `BuiltinThemes.json` 与 `NamedColors.json` 取颜色。首页与 404 页上的应用图标和幽灵，构建时由 `scripts/make-icon/` 里应用图标的绘制脚本画出。截图存在 [Git LFS](https://git-lfs.com) 里，克隆前先装好它才能取到截图。
+页面里的界面叫法按资源键取自 `Localizable.strings`，官网用到的资源键改名或删除时，官网的构建会失败。首页的模拟窗口还从 `BuiltinThemes.json` 与 `NamedColors.json` 取颜色。首页与 404 页上的应用图标和幽灵，构建时由 `scripts/icons/make-icon/` 里应用图标的绘制脚本画出。截图存在 [Git LFS](https://git-lfs.com) 里，克隆前先装好它才能取到截图。
 
 在本机打开首页时（开发服务器或预览构建出的站点），页面上铺一层带序号的网格，页头读出视口顶边与幽灵中心所在的格，方便按坐标说明跟着滚动的小幽灵在哪里该做什么；发布的站点上不显示这层网格。
 
@@ -248,7 +248,7 @@ SwiftLint 以严格模式运行，警告同样算不通过。其余编码约定�
 
 - 提交 PR 前，请运行 `mise run swift:lint`、`mise run build` 和 `mise run test`，确认都能通过；CI 会在每个 PR 与推送到 `main` 时运行同样的检查，并打包 App
 
-- 改动 App 时，还要实际启动 App，确认改动的效果，基本步骤见 [M1](docs/testing/M1.md)
+- 改动 App 时，还要实际启动 App，确认改动的效果
 
 - 代码、注释、日志、测试、分支命名、提交信息与 PR 的约定见 [AGENTS.md](AGENTS.md)，Claude Code、Codex 等编程 Agent 同样遵循它
 

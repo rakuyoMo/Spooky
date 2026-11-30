@@ -1,8 +1,8 @@
 // 合成这一版的更新清单：把每种语言的更新说明嵌进 generate_appcast 生成的条目，
 // 再从上一份清单带上比这一版更稳定的各通道里最新的条目
 //
-// 由 scripts/appcast.sh 调用；改写会让清单原有的签名失效，之后须用 sign_update 重签
-// 用法：swift scripts/compose-appcast.swift <appcast.xml> <说明目录> [<上一份更新清单>]
+// 由 scripts/release/appcast.sh 调用；改写会让清单原有的签名失效，之后须用 sign_update 重签
+// 用法：swift scripts/release/compose-appcast.swift <appcast.xml> <说明目录> [<上一份更新清单>]
 
 import Foundation
 
@@ -24,7 +24,7 @@ let channels: [String?] = [nil, "beta", "development"]
 let arguments = CommandLine.arguments
 
 guard arguments.count == 3 || arguments.count == 4 else {
-    fail("用法：swift scripts/compose-appcast.swift <appcast.xml> <说明目录> [<上一份更新清单>]")
+    fail("用法：swift scripts/release/compose-appcast.swift <appcast.xml> <说明目录> [<上一份更新清单>]")
 }
 
 composeAppcast(

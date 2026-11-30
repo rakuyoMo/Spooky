@@ -29,7 +29,7 @@
 ## 画面的来源
 
 - 幽灵、服务器、光束、星星与片尾的应用图标
-  - 由仓库的 `scripts/make-icon/` 画出，与应用图标是同一套绘制脚本
+  - 由仓库的 `scripts/icons/make-icon/` 画出，与应用图标是同一套绘制脚本
   - 绘制脚本改了，重新渲染后成片跟着变
 - 截图
   - 官网简体中文、暗色的一套：`website/src/assets/screenshots/zh-cn/dark/`
