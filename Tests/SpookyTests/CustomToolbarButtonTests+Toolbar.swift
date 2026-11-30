@@ -55,6 +55,14 @@ extension CustomToolbarButtonTests {
         #expect(longItem.toolTip == long.name)
         #expect(controller.validateUserInterfaceItem(runItem))
 
+        // 自定义图标和默认图标都能绘制，Sequoia 的自定义按钮也和内置单项按钮一样带边框。
+        #expect(runItem.image?.isValid ?? false)
+        #expect(longItem.image?.isValid ?? false)
+
+        if #unavailable(macOS 26.0) {
+            #expect(runItem.isBordered && longItem.isBordered)
+        }
+
         // 点按与溢出菜单里的一项都运行脚本，脚本拿到窗口里仓库的分支与 HEAD
         let branch = try #require(controller.session.status?.branch)
         let expected = (branch.head ?? "") + "|" + (branch.oid ?? "") + "\n"

@@ -83,6 +83,19 @@ enum RepositoryToolbar {
     /// 不能移除或移动的项：父仓库在仓库是子模块时出现，主机前缀标明服务器仓库，
     /// 跟随内层分栏的分隔符在有内层分栏时出现，不显示时都隐藏而不移除。
     static let immovableItems: Set<NSToolbarItem.Identifier> = [parentRepository, host, detailSeparator]
+
+    /// 创建单项动作按钮，Sequoia 显式启用边框以和旁边的分段控件对齐。
+    @MainActor
+    static func actionItem(_ identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+
+        // Liquid Glass 会根据工具栏项自动提供底衬。
+        if #unavailable(macOS 26.0) {
+            item.isBordered = true
+        }
+
+        return item
+    }
 }
 
 // MARK: - Toolbar
@@ -111,7 +124,7 @@ extension RepositoryWindowController {
             "toolbar.pushTo", "toolbar.pushTo", .image(TransferIcon.pushTo), #selector(pushRevision)
         ),
         RepositoryToolbar.finder: (
-            "toolbar.finder", "action.revealFinder", .symbol("finder"), #selector(revealInFinder)
+            "toolbar.finder", "action.revealFinder", .symbol(AppSymbol.finder), #selector(revealInFinder)
         ),
         RepositoryToolbar.terminal: (
             "toolbar.terminal", "action.openTerminal", .symbol("apple.terminal"), #selector(openInTerminal)
@@ -402,7 +415,7 @@ extension RepositoryWindowController {
     ///
     /// - Parameter inToolbar: 这一份是否放进工具栏。
     private func makeCloneItem(inToolbar: Bool) -> NSToolbarItem {
-        let item = NSToolbarItem(itemIdentifier: RepositoryToolbar.clone)
+        let item = RepositoryToolbar.actionItem(RepositoryToolbar.clone)
         item.label = AppLocalization.text("toolbar.clone")
         item.paletteLabel = item.label
         item.toolTip = item.label
@@ -432,7 +445,7 @@ extension RepositoryWindowController {
 
     /// 父仓库：排在标题之前，本仓库不是子模块时隐藏，窗口变窄时最后才进溢出菜单。
     private func makeParentRepositoryItem() -> NSToolbarItem {
-        let item = NSToolbarItem(itemIdentifier: RepositoryToolbar.parentRepository)
+        let item = RepositoryToolbar.actionItem(RepositoryToolbar.parentRepository)
         item.label = AppLocalization.text("toolbar.parentRepository")
         item.paletteLabel = item.label
         item.toolTip = AppLocalization.text("toolbar.parentRepository.tip")
@@ -527,7 +540,7 @@ extension RepositoryWindowController {
             return nil
         }
 
-        let item = NSToolbarItem(itemIdentifier: identifier)
+        let item = RepositoryToolbar.actionItem(identifier)
         item.label = AppLocalization.text(button.label)
         item.paletteLabel = AppLocalization.text(button.palette)
 
