@@ -364,7 +364,6 @@ private struct PullRequestAccountChoice: View {
                         Text(account.username).tag(Optional(account.id))
                     }
                 }
-                .fixedSize()
 
                 EmptyStateButton(AppLocalization.text("pullRequests.chooseAccount.submit")) {
                     guard let selection, let url = session.pullRequests.remoteURL else { return }
