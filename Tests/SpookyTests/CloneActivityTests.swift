@@ -1,4 +1,7 @@
+import AppKit
+import ApplicationServices
 import Foundation
+import SwiftUI
 import Testing
 import TestSupport
 
@@ -169,5 +172,122 @@ struct CloneActivityTests {
         clones.clear()
         #expect(clones.isEmpty)
         #expect(bookmarks.bookmark(for: destination) == nil)
+    }
+
+    /// 文件夹路径与服务器主机别名很长时，表单与克隆对话框都不超出默认宽度 480；目标已存在时错误区同样保持宽度。
+    @Test("长路径与长主机别名下克隆对话框保持默认宽度")
+    func longPathAndHostKeepDialogWidth() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-clone-very-long-folder-name-without-spaces-" + UUID().uuidString)
+            .appending(path: "AnotherVeryLongNestedDirectoryNameForLayoutCheck")
+
+        let existing = root.appending(path: "Spooky")
+        try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: existing.appending(path: "file.txt"))
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+
+        let longHost = "very-long-production-server-hostname-for-testing-picker-overflow.example.com"
+        let longParent = RepositoryLocation.local(path: root.path)
+        let longURL = "https://github.com/organization-with-very-long-name/Spooky.git"
+
+        // 表单里的机器菜单与路径行在 480 宽内排版，不被长主机别名或长路径撑宽
+        let form = DialogForm {
+            HostDirectoryPicker(
+                label: AppLocalization.text("clone.to"),
+                hosts: [longHost],
+                directory: .constant(longParent)
+            )
+        }
+
+        let formSize = NSHostingController(rootView: form)
+            .sizeThatFits(in: CGSize(width: 480, height: 10_000))
+
+        #expect(formSize.width <= 480)
+
+        // 挂进对话框窗口后，长路径、长主机别名与带长路径的错误区都不会把窗口撑宽
+        let parent = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+
+        parent.isReleasedWhenClosed = false
+        parent.orderFront(nil)
+        defer { parent.close() }
+
+        DialogWindow.present(on: parent) { close in
+            CloneRepositoryDialog(
+                url: longURL,
+                parent: longParent,
+                hosts: [longHost],
+                close: close,
+                submit: { _ in }
+            )
+        }
+
+        let sheet = try await PromptDialogTests.attachedSheet(of: parent)
+
+        // 等 SwiftUI 完成几何回传，确认尺寸跟随没有把窗口撑宽
+        await runLoopTurns(2) { sheet.contentView?.layoutSubtreeIfNeeded() }
+
+        #expect(sheet.contentRect(forFrameRect: sheet.frame).width == 480)
+
+        parent.endSheet(sheet)
+        await until { parent.attachedSheet == nil }
+    }
+
+    /// 填了远端地址并修改文件夹后，“克隆到” 菜单仍只显示机器名，不随文件夹路径变化；所有控件留在 20 pt 右边距内。
+    @Test("克隆到菜单只显示机器名且控件不贴近右缘", .enabled(if: AXIsProcessTrusted(), "需要辅助功能权限"))
+    func cloneToShowsMachineOnlyAndFitsRightMargin() async throws {
+        let longHost = "very-long-production-server-hostname-for-testing-picker-overflow.example.com"
+        let longPath = "/Users/example/Documents/WorkSpace/VeryLongFolderNameWithoutSpaces/SubFolder"
+        let url = "https://github.com/rakuyoMo/Spooky.git"
+
+        // 本机目标：即使已有可用地址与长文件夹路径，“克隆到” 仍显示 “这台 Mac”
+        let localElements = await AccessibilityProbe.elements(
+            until: { elements in
+                elements.contains { $0.role == "AXPopUpButton" }
+                    && elements.contains { $0.role == "AXTextField" }
+            }
+        ) {
+            CloneRepositoryDialog(
+                url: url,
+                parent: .local(path: longPath),
+                hosts: [longHost],
+                close: { },
+                submit: { _ in }
+            )
+        }
+
+        let localPicker = try #require(localElements.first { $0.role == "AXPopUpButton" })
+        #expect(localPicker.value == AppLocalization.text("clone.machine.local"))
+
+        // 排除探测窗口自己的标题栏文字，核对对话框内全部控件不超出 20 pt 右边距
+        for element in localElements
+            where ["AXTextField", "AXPopUpButton", "AXButton", "AXStaticText"].contains(element.role)
+            && !element.value.hasPrefix("spooky-accessibility-")
+        {
+            #expect(element.frame.maxX <= 480 - 20 + 1, "\(element.role) \(element.name) \(element.value)")
+        }
+
+        // 服务器目标：即使已有可用地址与长目录路径，“克隆到” 仍只显示主机别名
+        let remoteElements = await AccessibilityProbe.elements(
+            until: { elements in
+                elements.contains { $0.role == "AXPopUpButton" }
+                    && elements.contains { $0.role == "AXTextField" }
+            }
+        ) {
+            CloneRepositoryDialog(
+                url: url,
+                parent: .remote(host: "nas", path: "/srv/very/long/folder/name"),
+                hosts: ["nas"],
+                close: { },
+                submit: { _ in }
+            )
+        }
+
+        let remotePicker = try #require(remoteElements.first { $0.role == "AXPopUpButton" })
+        #expect(remotePicker.value == "nas")
     }
 }

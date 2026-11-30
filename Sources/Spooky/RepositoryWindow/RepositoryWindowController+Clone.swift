@@ -15,11 +15,18 @@ extension RepositoryWindowController {
             return
         }
 
-        let hosts = ServerCloneDirectories.hosts(in: coordinator.bookmarks)
+        // 退出当前事件或 SwiftUI 按钮手势的分发后再进入模态循环，避免弹窗里的按钮与下拉菜单被外层手势拦住
+        DispatchQueue.main.async { [weak coordinator] in
+            guard let coordinator, NSApp.modalWindow == nil else {
+                return
+            }
 
-        DialogWindow.present(on: nil) { close in
-            CloneRepositoryDialog(url: url, hosts: hosts, close: close) { clone in
-                coordinator.clones.start(clone, into: folder)
+            let hosts = ServerCloneDirectories.hosts(in: coordinator.bookmarks)
+
+            DialogWindow.present(on: nil) { close in
+                CloneRepositoryDialog(url: url, hosts: hosts, close: close) { clone in
+                    coordinator.clones.start(clone, into: folder)
+                }
             }
         }
     }
