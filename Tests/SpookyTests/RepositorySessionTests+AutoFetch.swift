@@ -38,6 +38,7 @@ extension RepositorySessionTests {
         try await perRemoteTimes(scheduler, conditions: conditions, session: session, defaults: defaults)
         try await skippedChecks(conditions: conditions, session: session, runner: runner, defaults: defaults)
         try await yielding(scheduler, conditions: conditions, session: session, gate: gate, defaults: defaults)
+        try await enterRepositoryFetch(scheduler, conditions: conditions, session: session, runner: runner, defaults: defaults)
         await rescheduling(scheduler, conditions: conditions, session: session, defaults: defaults)
     }
 }
@@ -191,6 +192,61 @@ extension RepositorySessionTests {
 
         #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) == started)
         #expect(RemoteFetchTimes.lastFetch(of: "second", in: repository, defaults: defaults) == old)
+    }
+
+    /// 每次进入仓库视图的获取：默认打开、忽略上次获取时间且不受周期 Never 限制；
+    /// 仓库还没读出远端时保留待执行状态，读出后立即获取；关闭开关后回到仅按间隔判断。
+    private func enterRepositoryFetch(
+        _ scheduler: RepositoryAutoFetch,
+        conditions: AutoFetchConditions,
+        session: RepositorySession,
+        runner: GitRunner,
+        defaults: UserDefaults
+    ) async throws {
+        let repository = runner.location
+        let now = conditions.now
+
+        // 两个远端刚获取过，正常周期检查不触发
+        RemoteFetchTimes.record("origin", in: repository, at: now, defaults: defaults)
+        RemoteFetchTimes.record("second", in: repository, at: now, defaults: defaults)
+
+        #expect(scheduler.fetchesOnEnter)
+
+        // 周期设为 Never 时，进入仓库视图仍立即获取全部符合条件的远端，结束后不排下一次周期检查
+        defaults.set(0, forKey: RepositoryAutoFetch.intervalKey)
+        scheduler.entered()
+
+        #expect(scheduler.isPendingEnterFetch)
+        #expect(scheduler.nextCheck == now)
+
+        try #require(await expectCheck(scheduler, now: now, fetches: ["origin", "second"], session: session, defaults: defaults))
+        #expect(!scheduler.isPendingEnterFetch)
+        #expect(scheduler.nextCheck == nil)
+
+        // 仓库还没读出快照时，进入获取保留待执行状态，不提前放弃
+        let unloaded = RepositorySession()
+        unloaded.display(repository)
+        defer { unloaded.close() }
+
+        let waiting = conditions.scheduler(for: unloaded, defaults: defaults)
+        waiting.entered()
+        #expect(await waiting.check(now: now).isEmpty)
+        #expect(waiting.isPendingEnterFetch)
+        #expect(waiting.nextCheck == now)
+
+        // 关闭 “进入时获取” 后，进入仓库视图只按周期重新计时，不忽略上次获取时刻
+        defaults.set(300, forKey: RepositoryAutoFetch.intervalKey)
+        defaults.set(false, forKey: RepositoryAutoFetch.fetchOnEnterKey)
+        #expect(!scheduler.fetchesOnEnter)
+
+        scheduler.entered()
+        #expect(!scheduler.isPendingEnterFetch)
+        #expect(scheduler.nextCheck == now.addingTimeInterval(RepositoryAutoFetch.initialDelay))
+
+        await expectCheck(scheduler, now: now.addingTimeInterval(10), fetches: [], session: session, defaults: defaults)
+
+        // 恢复默认开关，后续步骤继续在开启状态下测试重新计时
+        defaults.removeObject(forKey: RepositoryAutoFetch.fetchOnEnterKey)
     }
 
     /// 暂停后不排检查，重新计时排在 10 s 后；开始计时后改了间隔重新计时，改成 Never 停止。

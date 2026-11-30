@@ -205,9 +205,11 @@
 "action.search" = "搜索";
 "action.find" = "查找…";
 "menu.find" = "查找";
-"remote.form.help" = "输入 SSH 配置中的主机别名及该服务器上的绝对路径。";
+"remote.form.help" = "选择或输入 SSH 配置中的主机别名及该服务器上的绝对路径。";
 "remote.form.title" = "添加服务器仓库";
 "remote.host" = "主机别名：";
+"remote.host.other" = "其他…";
+"remote.host.placeholder" = "主机别名";
 "remote.path" = "仓库路径：";
 "remote.mount" = "挂载到这台 Mac：";
 "remote.mount.none" = "不挂载";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "从不（仅手动）";
 "settings.autoFetch.minutes" = "每 %d 分钟";
 "settings.autoFetch.hour" = "每小时";
+"settings.fetchOnEnter" = "每次进入仓库视图时获取远端";
 "sync.syncMenu" = "同步…";
 "sync.rebaseMenu" = "变基…";
 "sync.forcePushMenu" = "安全强推…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "没有主机别名";
 "sshHosts.add" = "添加主机别名";
 "sshHosts.edit" = "编辑…";
+"sshHosts.manage" = "管理 SSH 主机…";
 "sshHosts.column.alias" = "别名";
 "sshHosts.column.hostName" = "服务器地址";
 "sshHosts.column.user" = "用户名";

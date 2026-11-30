@@ -205,9 +205,11 @@
 "action.search" = "検索";
 "action.find" = "検索…";
 "menu.find" = "検索";
-"remote.form.help" = "SSH 設定のホストエイリアスとサーバ上の絶対パスを入力してください。";
+"remote.form.help" = "SSH 設定のホストエイリアスとサーバ上の絶対パスを指定してください。";
 "remote.form.title" = "サーバリポジトリを追加";
 "remote.host" = "ホストエイリアス：";
+"remote.host.other" = "その他…";
+"remote.host.placeholder" = "ホストエイリアス";
 "remote.path" = "リポジトリのパス：";
 "remote.mount" = "この Mac にマウント：";
 "remote.mount.none" = "マウントしない";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "しない（手動のみ）";
 "settings.autoFetch.minutes" = "%d 分ごと";
 "settings.autoFetch.hour" = "1 時間ごと";
+"settings.fetchOnEnter" = "リポジトリ表示に入るたびにリモートをフェッチ";
 "sync.syncMenu" = "同期…";
 "sync.rebaseMenu" = "リベース…";
 "sync.forcePushMenu" = "リース付き強制プッシュ…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "ホストエイリアスがありません";
 "sshHosts.add" = "ホストエイリアスを追加";
 "sshHosts.edit" = "編集…";
+"sshHosts.manage" = "SSH ホストを管理…";
 "sshHosts.column.alias" = "エイリアス";
 "sshHosts.column.hostName" = "サーバのアドレス";
 "sshHosts.column.user" = "ユーザ名";

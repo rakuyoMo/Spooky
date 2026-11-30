@@ -205,9 +205,11 @@
 "action.search" = "搜尋";
 "action.find" = "尋找…";
 "menu.find" = "尋找";
-"remote.form.help" = "輸入 SSH 設定中的主機別名及該伺服器上的絕對路徑。";
+"remote.form.help" = "選擇或輸入 SSH 設定中的主機別名及該伺服器上的絕對路徑。";
 "remote.form.title" = "加入伺服器儲存庫";
 "remote.host" = "主機別名：";
+"remote.host.other" = "其他…";
+"remote.host.placeholder" = "主機別名";
 "remote.path" = "儲存庫路徑：";
 "remote.mount" = "掛載到這台 Mac：";
 "remote.mount.none" = "不掛載";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "永不（僅手動）";
 "settings.autoFetch.minutes" = "每 %d 分鐘";
 "settings.autoFetch.hour" = "每小時";
+"settings.fetchOnEnter" = "每次進入儲存庫檢視時擷取遠端";
 "sync.syncMenu" = "同步…";
 "sync.rebaseMenu" = "重定基底…";
 "sync.forcePushMenu" = "安全強制推送…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "沒有主機別名";
 "sshHosts.add" = "加入主機別名";
 "sshHosts.edit" = "編輯…";
+"sshHosts.manage" = "管理 SSH 主機…";
 "sshHosts.column.alias" = "別名";
 "sshHosts.column.hostName" = "伺服器位址";
 "sshHosts.column.user" = "使用者名稱";

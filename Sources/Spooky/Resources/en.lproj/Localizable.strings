@@ -208,6 +208,8 @@
 "remote.form.help" = "Use a host alias from your SSH configuration and an absolute path on that server.";
 "remote.form.title" = "Add Server Repository";
 "remote.host" = "Host alias:";
+"remote.host.other" = "Other…";
+"remote.host.placeholder" = "Host alias";
 "remote.path" = "Repository path:";
 "remote.mount" = "Mount on This Mac:";
 "remote.mount.none" = "Don’t Mount";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "Never (only manually)";
 "settings.autoFetch.minutes" = "Every %d Minutes";
 "settings.autoFetch.hour" = "Every hour";
+"settings.fetchOnEnter" = "Fetch remotes when entering a repository";
 "sync.syncMenu" = "Sync…";
 "sync.rebaseMenu" = "Rebase…";
 "sync.forcePushMenu" = "Force Push with Lease…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "No Host Aliases";
 "sshHosts.add" = "Add Host Alias";
 "sshHosts.edit" = "Edit…";
+"sshHosts.manage" = "Manage SSH Hosts…";
 "sshHosts.column.alias" = "Alias";
 "sshHosts.column.hostName" = "Server Address";
 "sshHosts.column.user" = "User Name";
