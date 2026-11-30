@@ -250,10 +250,10 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         updateSubtitle()
         window?.representedURL = repository.localURL
 
-        // 仓库视图进入窗口或换了仓库时，自动获取重新计时
+        // 仓库视图进入窗口或换了仓库时，按 “进入时获取” 开关触发获取或重新计时
         if !sameRepositoryView {
             configureRepositoryView()
-            autoFetch.restart()
+            autoFetch.entered()
         }
 
         showWindow(nil)

@@ -208,6 +208,8 @@
 "remote.form.help" = "Utilisez un alias d’hôte de votre configuration SSH et un chemin absolu sur ce serveur.";
 "remote.form.title" = "Ajouter un dépôt sur un serveur";
 "remote.host" = "Alias d’hôte :";
+"remote.host.other" = "Autre…";
+"remote.host.placeholder" = "Alias d’hôte";
 "remote.path" = "Chemin du dépôt :";
 "remote.mount" = "Monter sur ce Mac :";
 "remote.mount.none" = "Ne pas monter";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "Jamais (manuellement uniquement)";
 "settings.autoFetch.minutes" = "Toutes les %d minutes";
 "settings.autoFetch.hour" = "Toutes les heures";
+"settings.fetchOnEnter" = "Récupérer les dépôts distants à chaque ouverture de la vue du dépôt";
 "sync.syncMenu" = "Synchroniser…";
 "sync.rebaseMenu" = "Rebaser…";
 "sync.forcePushMenu" = "Pousser de force avec bail…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "Aucun alias d’hôte";
 "sshHosts.add" = "Ajouter un alias d’hôte";
 "sshHosts.edit" = "Modifier…";
+"sshHosts.manage" = "Gérer les hôtes SSH…";
 "sshHosts.column.alias" = "Alias";
 "sshHosts.column.hostName" = "Adresse du serveur";
 "sshHosts.column.user" = "Nom d’utilisateur";

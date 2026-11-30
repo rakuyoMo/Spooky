@@ -205,9 +205,11 @@
 "action.search" = "검색";
 "action.find" = "찾기…";
 "menu.find" = "찾기";
-"remote.form.help" = "SSH 설정의 호스트 별칭과 서버의 절대 경로를 입력하세요.";
+"remote.form.help" = "SSH 설정의 호스트 별칭과 서버의 절대 경로를 지정하세요.";
 "remote.form.title" = "서버 저장소 추가";
 "remote.host" = "호스트 별칭:";
+"remote.host.other" = "기타…";
+"remote.host.placeholder" = "호스트 별칭";
 "remote.path" = "저장소 경로:";
 "remote.mount" = "이 Mac에 마운트:";
 "remote.mount.none" = "마운트 안 함";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "안 함(수동으로만)";
 "settings.autoFetch.minutes" = "%d분마다";
 "settings.autoFetch.hour" = "1시간마다";
+"settings.fetchOnEnter" = "저장소 보기에 들어갈 때마다 원격 가져오기";
 "sync.syncMenu" = "동기화…";
 "sync.rebaseMenu" = "리베이스…";
 "sync.forcePushMenu" = "리스 기반 강제 푸시…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "호스트 별칭 없음";
 "sshHosts.add" = "호스트 별칭 추가";
 "sshHosts.edit" = "편집…";
+"sshHosts.manage" = "SSH 호스트 관리…";
 "sshHosts.column.alias" = "별칭";
 "sshHosts.column.hostName" = "서버 주소";
 "sshHosts.column.user" = "사용자 이름";

@@ -22,6 +22,10 @@ struct GeneralSettingsView: View {
     @AppStorage("cleanRefNames")
     private var cleanRefNames = true
 
+    /// 每次进入仓库视图时自动获取远端。
+    @AppStorage(RepositoryAutoFetch.fetchOnEnterKey)
+    private var fetchesOnEnter = true
+
     /// 检出、拉取与合并被本地改动挡住时询问是否先储藏。
     @AppStorage("offerAutoStash")
     private var offerAutoStash = true
@@ -94,14 +98,17 @@ extension GeneralSettingsView {
     /// 大 Diff 警告阈值组合框里的预设值，单位为 1000 字节。
     private static let diffWarningChoices = [20, 50, 500, 1000, 5000, 10_000]
 
-    /// 操作相关的设置：自动获取的间隔、被本地改动挡住时询问储藏、自动更新子模块、输入时规范引用名、自动归档分支。
+    /// 操作相关的设置：自动获取的间隔、进入仓库视图时获取远端、被本地改动挡住时询问储藏、自动更新子模块、输入时规范引用名、自动归档分支。
     @ViewBuilder
     private var operationRows: some View {
         AutoFetchSettingsRow()
 
         // 勾选框组与上方的弹出菜单相隔 12，组内相隔 6
-        toggleRow("stash.offerAutoStash", isOn: $offerAutoStash)
+        toggleRow("settings.fetchOnEnter", isOn: $fetchesOnEnter)
             .padding(.top, SettingsFormLayout.checkboxGroupSpacing)
+
+        toggleRow("stash.offerAutoStash", isOn: $offerAutoStash)
+            .padding(.top, SettingsFormLayout.checkboxSpacing)
 
         toggleRow("settings.autoUpdateSubmodules", isOn: $alwaysUpdateSubmodules)
             .padding(.top, SettingsFormLayout.checkboxSpacing)

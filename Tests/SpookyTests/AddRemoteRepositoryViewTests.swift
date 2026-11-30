@@ -43,6 +43,87 @@ struct AddRemoteRepositoryViewTests {
         #expect(!AddRemoteRepositoryView.canCreateRepository(after: nil))
     }
 
+    /// 添加服务器仓库的主机别名选择：读取 `~/.ssh/config` 里的可管理别名，无别名时展开手动输入，
+    /// 切换预设 / 手动输入 / 管理项，以及配置文件变化后重新加载的同步规则。
+    @Test("主机别名选择：加载、切换与重载同步")
+    func hostChoice() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "spooky-host-choice-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let configURL = directory.appending(path: "config")
+
+        // 配置文件不存在时没有候选，默认切到手动输入
+        let emptyChoice = AddRemoteHostChoice(url: configURL)
+        #expect(emptyChoice.aliases.isEmpty)
+        #expect(emptyChoice.usesCustomHost)
+        #expect(emptyChoice.host.isEmpty)
+        #expect(emptyChoice.selectedTag == AddRemoteHostChoice.otherTag)
+
+        // 写入配置后重载：原本没有别名且未手填时自动选中第一个，并过滤通配符与多主机行
+        let initialConfig = """
+            Host alpha
+                HostName 10.0.0.1
+
+            Host beta
+                HostName 10.0.0.2
+
+            Host alpha
+                User duplicate
+
+            Host foo bar
+                HostName 10.0.0.3
+
+            Host *
+                ServerAliveInterval 60
+            """
+        try Data(initialConfig.utf8).write(to: configURL)
+
+        #expect(emptyChoice.reload())
+        #expect(emptyChoice.aliases == ["alpha", "beta"])
+        #expect(!emptyChoice.usesCustomHost)
+        #expect(emptyChoice.host == "alpha")
+        #expect(emptyChoice.selectedTag == "alpha")
+
+        // 切换到另一个别名、切到手动输入、点击管理项不改动当前选择
+        emptyChoice.select("beta")
+        #expect(emptyChoice.host == "beta")
+        #expect(!emptyChoice.usesCustomHost)
+
+        emptyChoice.select(AddRemoteHostChoice.manageTag)
+        #expect(emptyChoice.host == "beta")
+        #expect(!emptyChoice.usesCustomHost)
+
+        emptyChoice.select(AddRemoteHostChoice.otherTag)
+        #expect(emptyChoice.usesCustomHost)
+        #expect(emptyChoice.host.isEmpty)
+        #expect(emptyChoice.selectedTag == AddRemoteHostChoice.otherTag)
+
+        emptyChoice.host = "gamma"
+        #expect(emptyChoice.selectedTag == AddRemoteHostChoice.otherTag)
+
+        // 手填的别名加入配置后重载，切回列表选中它
+        let addedGamma = initialConfig + "\n\nHost gamma\n    HostName 10.0.0.4\n"
+        try Data(addedGamma.utf8).write(to: configURL)
+
+        #expect(emptyChoice.reload())
+        #expect(!emptyChoice.usesCustomHost)
+        #expect(emptyChoice.host == "gamma")
+        #expect(emptyChoice.selectedTag == "gamma")
+
+        // 当前选中的别名被删掉后回退到第一个，全部删掉后切回手动输入
+        try Data("Host beta\n    HostName 10.0.0.2\n".utf8).write(to: configURL)
+        #expect(emptyChoice.reload())
+        #expect(emptyChoice.host == "beta")
+        #expect(!emptyChoice.usesCustomHost)
+
+        try Data("".utf8).write(to: configURL)
+        #expect(emptyChoice.reload())
+        #expect(emptyChoice.aliases.isEmpty)
+        #expect(emptyChoice.usesCustomHost)
+        #expect(emptyChoice.host.isEmpty)
+    }
+
     /// 环境变量提醒的底栏只有 Close，说明写出主机与变量名。
     @Test("环境变量提醒是提示版", .enabled(if: AXIsProcessTrusted(), "需要辅助功能权限"))
     func environmentNotice() async throws {

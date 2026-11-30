@@ -208,6 +208,8 @@
 "remote.form.help" = "Usa un alias de host de la configuración de SSH y una ruta absoluta en ese servidor.";
 "remote.form.title" = "Añadir repositorio de servidor";
 "remote.host" = "Alias del host:";
+"remote.host.other" = "Otro…";
+"remote.host.placeholder" = "Alias del host";
 "remote.path" = "Ruta del repositorio:";
 "remote.mount" = "Montar en este Mac:";
 "remote.mount.none" = "No montar";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "Nunca (solo manualmente)";
 "settings.autoFetch.minutes" = "Cada %d minutos";
 "settings.autoFetch.hour" = "Cada hora";
+"settings.fetchOnEnter" = "Hacer fetch de los remotos al entrar en la vista del repositorio";
 "sync.syncMenu" = "Sincronizar…";
 "sync.rebaseMenu" = "Hacer rebase…";
 "sync.forcePushMenu" = "Push forzado con lease…";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "No hay alias de host";
 "sshHosts.add" = "Añadir alias de host";
 "sshHosts.edit" = "Editar…";
+"sshHosts.manage" = "Gestionar hosts SSH…";
 "sshHosts.column.alias" = "Alias";
 "sshHosts.column.hostName" = "Dirección del servidor";
 "sshHosts.column.user" = "Nombre de usuario";

@@ -1,3 +1,4 @@
+import AppKit
 import SpookyKit
 import SwiftUI
 
@@ -5,6 +6,7 @@ import SwiftUI
 
 /// 添加服务器仓库的体检表单；失败时保留输入，错误区写出修复方向与原始输出。
 ///
+/// 主机别名从 `~/.ssh/config` 中选择，也支持手动输入或打开 SSH Hosts 设置管理；
 /// 路径可以手填，也可以浏览 B 上的目录；路径不存在或还不是 Git 工作区时换成备选底栏，可以在那里新建仓库再打开。
 /// 可以选挂载到本机的方式，仓库打开后记下并挂载。
 struct AddRemoteRepositoryView: View {
@@ -14,9 +16,9 @@ struct AddRemoteRepositoryView: View {
     /// 关闭表单而不添加记录。
     let cancelled: () -> Void
 
-    /// SSH 主机别名不拆解成用户、地址和端口。
+    /// SSH 主机别名的候选列表与当前选择。
     @State
-    private var host = ""
+    private var hostChoice: AddRemoteHostChoice
 
     /// B 上工作区的绝对路径。
     @State
@@ -71,8 +73,14 @@ struct AddRemoteRepositoryView: View {
             form
         }
         .onDisappear { task?.cancel() }
-        .onChange(of: host) {
+        .onChange(of: host, initial: true) {
             mount.setHost(host)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            reloadHosts()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            reloadHosts()
         }
         .sheet(isPresented: $isBrowsing) {
             ServerDirectoryBrowser(host: host, path: path) { chosen in
@@ -90,13 +98,63 @@ struct AddRemoteRepositoryView: View {
         }
     }
 
-    /// 主机别名、路径与挂载到本机几行；路径可以浏览 B 上的目录，选 sshfs 时多出挂载到的文件夹一行。体检进行中禁用。
+    /// 创建添加服务器仓库表单。
+    ///
+    /// - Parameters:
+    ///   - sshConfigURL: 读取 SSH 主机别名的配置文件位置；测试传入临时文件。
+    ///   - opened: 体检通过后打开仓库的回调。
+    ///   - cancelled: 取消表单的回调。
+    init(
+        sshConfigURL: URL = SSHConfigFile.userFile,
+        opened: @escaping (RepositoryLocation, ServerLocalLocation?) -> Void,
+        cancelled: @escaping () -> Void
+    ) {
+        self.opened = opened
+        self.cancelled = cancelled
+        _hostChoice = State(initialValue: AddRemoteHostChoice(url: sshConfigURL))
+    }
+
+    /// 错误区的文字：体检失败的修复方向，空一行后是原始输出；没有失败时为 nil。
+    static func notice(for failure: AppFailure?) -> String? {
+        failure.map { $0.message + "\n\n" + $0.details }
+    }
+
+    /// 体检失败后能否在那个路径新建仓库：路径不存在或还不是 Git 工作区时可以。
+    static func canCreateRepository(after kind: RemoteConnectionError.Kind?) -> Bool {
+        kind == .pathUnavailable || kind == .notWorkingTree
+    }
+}
+
+// MARK: - Private
+
+extension AddRemoteRepositoryView {
+    /// 当前选中或手动输入的主机别名。
+    private var host: String {
+        hostChoice.host
+    }
+
+    /// 弹出菜单的绑定：选 “管理 SSH 主机…” 打开设置页并保持原选择，其余同步到选择状态并带动表单高度变化。
+    private var hostSelection: Binding<String> {
+        Binding(
+            get: { hostChoice.selectedTag },
+            set: { tag in
+                guard tag != AddRemoteHostChoice.manageTag else {
+                    SettingsWindowController.show(.sshHosts)
+                    return
+                }
+
+                DialogAnimation.perform {
+                    hostChoice.select(tag)
+                }
+            }
+        )
+    }
+
+    /// 主机别名、路径与挂载到本机几行；选 “其他…” 时下方展开手动输入框，路径可以浏览 B 上的目录，
+    /// 选 sshfs 时多出挂载到的文件夹一行。体检进行中禁用。
     private var form: some View {
         DialogForm {
-            DialogFormRow(label: AppLocalization.text("remote.host")) {
-                TextField("", text: $host)
-                    .accessibilityIdentifier("remote-host")
-            }
+            hostRows
 
             DialogFormRow(label: AppLocalization.text("remote.path")) {
                 HStack(spacing: 8) {
@@ -130,6 +188,37 @@ struct AddRemoteRepositoryView: View {
         .disabled(task != nil)
     }
 
+    /// 主机别名选择行，以及选 “其他…” 时在输入列下方展开的手动输入框。
+    @ViewBuilder
+    private var hostRows: some View {
+        DialogFormRow(label: AppLocalization.text("remote.host")) {
+            Picker("", selection: hostSelection) {
+                ForEach(hostChoice.aliases, id: \.self) { alias in
+                    Text(alias).tag(alias)
+                }
+
+                if !hostChoice.aliases.isEmpty {
+                    Divider()
+                }
+
+                Text(AppLocalization.text("remote.host.other")).tag(AddRemoteHostChoice.otherTag)
+
+                Divider()
+
+                Text(AppLocalization.text("sshHosts.manage")).tag(AddRemoteHostChoice.manageTag)
+            }
+            .labelsHidden()
+            .accessibilityIdentifier("remote-host-picker")
+        }
+
+        if hostChoice.usesCustomHost {
+            DialogFormField {
+                TextField("", text: $hostChoice.host, prompt: Text(AppLocalization.text("remote.host.placeholder")))
+                    .accessibilityIdentifier("remote-host")
+            }
+        }
+    }
+
     /// 错误区的文字：选 sshfs 时挂载到的文件夹不空的说明在先，其次是体检失败的说明。
     private var errorNotice: String? {
         if mount.method == .sshfsMount, let problem = mount.mountFolderProblem {
@@ -148,14 +237,15 @@ struct AddRemoteRepositoryView: View {
         return (title: AppLocalization.text("bookmarks.noRepository.create"), action: createRepository)
     }
 
-    /// 错误区的文字：体检失败的修复方向，空一行后是原始输出；没有失败时为 nil。
-    static func notice(for failure: AppFailure?) -> String? {
-        failure.map { $0.message + "\n\n" + $0.details }
-    }
+    /// 表单未在体检时重新读取 SSH 配置，同步最新的主机别名列表。
+    private func reloadHosts() {
+        guard task == nil else {
+            return
+        }
 
-    /// 体检失败后能否在那个路径新建仓库：路径不存在或还不是 Git 工作区时可以。
-    static func canCreateRepository(after kind: RemoteConnectionError.Kind?) -> Bool {
-        kind == .pathUnavailable || kind == .notWorkingTree
+        DialogAnimation.perform {
+            _ = hostChoice.reload()
+        }
     }
 
     /// 取消体检并关闭表单。

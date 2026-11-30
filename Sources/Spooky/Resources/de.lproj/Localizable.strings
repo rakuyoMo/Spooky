@@ -208,6 +208,8 @@
 "remote.form.help" = "Verwenden Sie einen Host-Alias aus Ihrer SSH-Konfiguration und einen absoluten Pfad auf diesem Server.";
 "remote.form.title" = "Server-Repository hinzufügen";
 "remote.host" = "Host-Alias:";
+"remote.host.other" = "Anderer …";
+"remote.host.placeholder" = "Host-Alias";
 "remote.path" = "Repository-Pfad:";
 "remote.mount" = "Auf diesem Mac einbinden:";
 "remote.mount.none" = "Nicht einbinden";
@@ -1348,6 +1350,7 @@
 "settings.autoFetch.never" = "Nie (nur manuell)";
 "settings.autoFetch.minutes" = "Alle %d Minuten";
 "settings.autoFetch.hour" = "Jede Stunde";
+"settings.fetchOnEnter" = "Beim Öffnen der Repository-Ansicht Remotes abrufen";
 "sync.syncMenu" = "Synchronisieren …";
 "sync.rebaseMenu" = "Rebase …";
 "sync.forcePushMenu" = "Force-Push mit Lease …";
@@ -2920,6 +2923,7 @@
 "sshHosts.empty" = "Keine Host-Aliasse";
 "sshHosts.add" = "Host-Alias hinzufügen";
 "sshHosts.edit" = "Bearbeiten …";
+"sshHosts.manage" = "SSH-Hosts verwalten …";
 "sshHosts.column.alias" = "Alias";
 "sshHosts.column.hostName" = "Serveradresse";
 "sshHosts.column.user" = "Benutzername";
