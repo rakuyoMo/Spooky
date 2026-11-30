@@ -22,6 +22,18 @@ enum AppSymbol {
     /// 自绘的请求图形：左边一根两端带圆环的竖线；右边一根竖线下端是圆环，上端向左折成实心箭头，指向左边那根线的上端。
     static let pullRequest = "spooky.pullRequest"
 
+    /// Finder 的双面笑脸：macOS 26 起使用系统符号，较早的系统使用同一网格上的模板图。
+    static var finder: String {
+        if #available(macOS 26.0, *) {
+            "finder"
+        } else {
+            finderFallback
+        }
+    }
+
+    /// 自绘的 Finder 模板图名称。
+    private static let finderFallback = "spooky.finder"
+
     /// AppKit 用的符号图：系统符号原样取出，大小由调用处的符号配置决定；自绘的图形画成给定边长的模板图。
     ///
     /// - Parameters:
@@ -84,6 +96,9 @@ enum AppSymbol {
 
         case pullRequest:
             pullRequestOutline(in: SymbolGrid(square: square))
+
+        case finderFallback:
+            finderOutline(in: SymbolGrid(square: square))
 
         default:
             nil
@@ -166,6 +181,35 @@ extension AppSymbol {
             .union(grid.ring(4.2, 14.1))
             .union(grid.ring(13.8, 14.1))
             .union(grid.arrowhead(tip: (9.1, 4.2), pointsLeft: true))
+    }
+
+    /// Finder 的圆角外框、双眼、鼻梁与笑弧，沿用工具栏模板图的线宽与圆角。
+    private static func finderOutline(in grid: SymbolGrid) -> Path {
+        let unit = grid.square.width / 18
+        let frame = Path(
+            roundedRect: grid.square.insetBy(dx: 2 * unit, dy: 2 * unit),
+            cornerSize: CGSize(width: 3.6 * unit, height: 3.6 * unit)
+        )
+
+        // 鼻梁从上缘斜下，转到右侧脸颊，再收进外框底边。
+        var face = Path()
+        face.move(to: grid.point(9.4, 2))
+        face.addLine(to: grid.point(7.3, 9.3))
+        face.addQuadCurve(to: grid.point(8, 10.2), control: grid.point(7, 10.2))
+        face.addLine(to: grid.point(9.5, 10.2))
+        face.addLine(to: grid.point(9.5, 14.5))
+        face.addQuadCurve(to: grid.point(10.4, 16), control: grid.point(9.5, 15.7))
+
+        // 两只眼位于鼻梁两侧，单条笑弧跨过两张脸。
+        var features = Path()
+        features.move(to: grid.point(5.3, 5.7))
+        features.addLine(to: grid.point(5.3, 7.2))
+        features.move(to: grid.point(12.7, 5.7))
+        features.addLine(to: grid.point(12.7, 7.2))
+        features.move(to: grid.point(5.1, 12))
+        features.addQuadCurve(to: grid.point(12.9, 12), control: grid.point(9, 15.5))
+
+        return grid.stroked(frame).union(grid.stroked(face)).union(grid.stroked(features))
     }
 }
 

@@ -170,7 +170,7 @@ extension RepositoryWindowController {
             )
 
         case "synchronize":
-            let item = NSToolbarItem(itemIdentifier: identifier)
+            let item = RepositoryToolbar.actionItem(identifier)
             item.label = AppLocalization.text("sync.sync")
             item.paletteLabel = AppLocalization.text("toolbar.synchronize")
             item.image = NSImage(

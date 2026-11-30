@@ -85,7 +85,7 @@ extension RepositoryWindowController {
             let button = toolbarButtons.button(id)
         else { return nil }
 
-        let item = NSToolbarItem(itemIdentifier: identifier)
+        let item = RepositoryToolbar.actionItem(identifier)
         item.target = self
         item.action = #selector(runCustomButton(_:))
         configure(item, with: button)

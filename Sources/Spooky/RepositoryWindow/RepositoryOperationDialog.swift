@@ -465,15 +465,18 @@ extension RepositoryOperationDialog {
 
     /// 远端从配置快照中选择，不在 UI 接受未经验证的 URL；获取全部远端时不可用。
     ///
-    /// 获取的下拉排在 20 pt 高的位置里，24 pt 的边框上下各伸出 2 pt。
+    /// Liquid Glass 的获取下拉排在 20 pt 高的位置里，24 pt 的边框上下各伸出 2 pt。
     private var remotePicker: some View {
-        RepositoryDialogRows.row(AppLocalization.text("sync.remote")) {
+        // 这段收边按 Liquid Glass 的尺寸量出，Sequoia 交给系统决定控件高度。
+        let height: CGFloat? = if #available(macOS 26.0, *), request.kind == .fetch { 20 } else { nil }
+
+        return RepositoryDialogRows.row(AppLocalization.text("sync.remote")) {
             Picker("", selection: $remote) {
                 ForEach(session.orderedRemoteNames, id: \.self) { Text($0).tag($0) }
             }
             .labelsHidden()
             .flexibleButtonSizing()
-            .frame(height: request.kind == .fetch ? 20 : nil)
+            .frame(height: height)
             .dialogFieldWidth(fieldWidth)
             .disabled(request.kind == .fetch && allRemotes)
         }

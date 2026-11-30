@@ -155,6 +155,30 @@ extension WindowChromeTests {
                 }
 
                 #expect(controller.responds(to: action), "没有响应者：\(identifier.rawValue)")
+
+                // 搜索框由 AppKit 绘制图标，工具栏项的 image 不参与渲染。
+                if subitem is NSSearchToolbarItem {
+                    continue
+                }
+
+                let image = try #require(subitem.image, "缺少工具栏图标：\(identifier.rawValue)")
+                #expect(image.isValid, "空的工具栏图标：\(identifier.rawValue)")
+
+                // 分段控件由 AppKit 提供外框，Sequoia 的单项动作按钮要自己启用边框。
+                if #unavailable(macOS 26.0), !(item is NSToolbarItemGroup) {
+                    #expect(item.isBordered, "单项按钮缺少边框：\(identifier.rawValue)")
+                }
+
+                // Finder 在 Liquid Glass 下是系统符号，旧系统上是同尺寸的自绘模板图。
+                if identifier == RepositoryToolbar.finder {
+                    if #available(macOS 26.0, *) {
+                        let finder = NSImage(systemSymbolName: "finder", accessibilityDescription: nil)
+                        let pixels = try #require(finder?.tiffRepresentation)
+                        #expect(image.tiffRepresentation == pixels)
+                    } else {
+                        #expect(image.isTemplate && image.size == NSSize(width: 18, height: 18))
+                    }
+                }
             }
         }
 
