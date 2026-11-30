@@ -285,7 +285,6 @@ struct AssociateRemoteDialog: View {
                         }
                     }
                     .labelsHidden()
-                    .fixedSize()
                 }
 
                 DialogFormRow(label: AppLocalization.text("pullRequests.project")) {
