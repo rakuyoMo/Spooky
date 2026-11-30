@@ -1,7 +1,7 @@
 // 生成 Spooky 的八组应用图标：在无窗口的 WebKit 中运行 make-icon/ 目录下的 Canvas 绘制，
 // 为每组的默认图标与深色图标的指示灯灭着、亮着两版各导出全部尺寸，再由 iconutil 合成三十二份 .icns，每组放进输出目录下自己的文件夹。
 //
-// 用法：swift scripts/make-icon.swift <输出目录>
+// 用法：swift scripts/icons/make-icon.swift <输出目录>
 
 import WebKit
 
@@ -40,7 +40,7 @@ let variants: [(name: String, pixels: Int)] = [
 ]
 
 guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: swift scripts/make-icon.swift <output directory>\n".utf8))
+    FileHandle.standardError.write(Data("usage: swift scripts/icons/make-icon.swift <output directory>\n".utf8))
     exit(64)
 }
 

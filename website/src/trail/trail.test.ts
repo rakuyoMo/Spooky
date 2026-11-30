@@ -47,7 +47,7 @@ const metrics: TrailMetrics = {
 };
 
 /** 应用图标的绘制脚本所在的目录。 */
-const scripts = fileURLToPath(new URL('../../../scripts/make-icon', import.meta.url));
+const scripts = fileURLToPath(new URL('../../../scripts/icons/make-icon', import.meta.url));
 
 /** 跟着滚动的画：排滚动时间线的关键帧时用到。 */
 const art = createTrailArt(createIconKit(readIconScripts(scripts)));

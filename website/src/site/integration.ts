@@ -42,7 +42,7 @@ export function spookySite(): AstroIntegration {
                 const i18nDirectory = join(projectRoot, 'src', 'content', 'i18n');
                 const siteTexts = loadSiteTexts(i18nDirectory);
 
-                const iconDirectory = join(projectRoot, '..', 'scripts', 'make-icon');
+                const iconDirectory = join(projectRoot, '..', 'scripts', 'icons', 'make-icon');
                 const iconScripts = readIconScripts(iconDirectory);
 
                 // App 的文案、绘制脚本与站点自己的文字改了，开发服务器重启后重新读取

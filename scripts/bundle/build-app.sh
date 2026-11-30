@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # 从脚本位置定位仓库根目录，Swift 命令与相对路径都以它为基准。
-project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
 swift build --product Spooky
@@ -22,7 +22,7 @@ rm -f "$app_directory/Contents/Resources/"AppIcon*.icns
 cp Sources/Spooky/AppIcon/Icons/*/*.icns "$app_directory/Contents/Resources/"
 
 # 每个图标组各有一个只装图标的壳 App，App 取它的系统图标作为该组的底。
-scripts/make-icon-shells.sh "$app_directory"
+scripts/bundle/make-icon-shells.sh "$app_directory"
 
 ditto "$binary_directory/Spooky_Spooky.bundle" "$app_directory/Contents/Resources/Spooky_Spooky.bundle"
 

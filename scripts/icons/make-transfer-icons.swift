@@ -1,7 +1,7 @@
 // 生成获取、拉取、推送、推送任意版本与强推五个工具栏图标：在无窗口的 WebKit 中运行同目录 make-transfer-icons.js 的 Canvas 绘制，
 // 每个图标导出 @1x 与 @2x 两张模板图，如 FetchTemplate.png、FetchTemplate@2x.png。
 //
-// 用法：swift scripts/make-transfer-icons.swift <输出目录>
+// 用法：swift scripts/icons/make-transfer-icons.swift <输出目录>
 
 import WebKit
 
@@ -24,7 +24,7 @@ let variants: [(suffix: String, scale: Int)] = [
 ]
 
 guard CommandLine.arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: swift scripts/make-transfer-icons.swift <output directory>\n".utf8))
+    FileHandle.standardError.write(Data("usage: swift scripts/icons/make-transfer-icons.swift <output directory>\n".utf8))
     exit(64)
 }
 

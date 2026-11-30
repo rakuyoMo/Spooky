@@ -28,5 +28,8 @@ website/.astro/
 artifacts/promo/*/node_modules/
 artifacts/promo/*/out/*.mp4
 
-# Claude Code 目录
-.claude/
+# Claude Code 目录；通用 skill 以链接挂在这里供 Claude Code 发现
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/release

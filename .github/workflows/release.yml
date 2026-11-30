@@ -45,7 +45,7 @@ jobs:
 
       # 与本机发版、release PR 共用一份检查：标题、版本号、构建号、更新说明与远端标签；通过后记下版本号与通道
       - name: 发布检查
-        run: ./scripts/check-release.sh --title "$PR_TITLE" --base "${MERGE_COMMIT_SHA}^" >> "$GITHUB_ENV"
+        run: ./scripts/release/check-release.sh --title "$PR_TITLE" --base "${MERGE_COMMIT_SHA}^" >> "$GITHUB_ENV"
 
       - name: 安装 mise
         uses: jdx/mise-action@v4

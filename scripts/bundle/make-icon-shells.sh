@@ -1,18 +1,18 @@
 #!/bin/bash
 
 # 在 App 包里写出每个图标组的壳 App：只装该组的默认图标，App 取它的系统图标作为该组运行时图标与自定义图标的底
-# `scripts/build-app.sh` 与 `scripts/bundle.sh` 拷完 icns 之后调用
+# `scripts/bundle/build-app.sh` 与 `scripts/bundle/bundle.sh` 拷完 icns 之后调用
 #
 # 壳 App 放在 Contents/Resources/ 下：聚焦不收录这个位置的 App，壳 App 也作为资源封进外层签名，不必单独签名；
 # 它不声明文稿类型，不出现在 “打开方式” 里
 #
 # 用法：
-#   scripts/make-icon-shells.sh <App 包>
+#   scripts/bundle/make-icon-shells.sh <App 包>
 
 set -euo pipefail
 
 # 从脚本位置定位仓库根目录，相对路径都以它为基准。
-project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
 app_directory="$1"

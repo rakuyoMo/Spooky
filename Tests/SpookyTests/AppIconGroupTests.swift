@@ -26,7 +26,7 @@ struct AppIconGroupTests {
         )
 
         let shells = try String(
-            contentsOf: root.appending(path: "scripts/make-icon-shells.sh", directoryHint: .notDirectory),
+            contentsOf: root.appending(path: "scripts/bundle/make-icon-shells.sh", directoryHint: .notDirectory),
             encoding: .utf8
         )
 

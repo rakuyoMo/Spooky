@@ -6,7 +6,7 @@ import AppKit
 /// 推送任意版本与强推在推送的右下角加角标，前者是圆环套着圆点，后者是挖出感叹号的实心圆。
 /// 工具栏的 Fetch | Pull | Push 三段与 Activity 里按传输方向的记录共用前三个，工具栏的 Push To 与 Force Push 用后两个。
 ///
-/// 图片由 `scripts/make-transfer-icons.swift` 绘制，每个图标的 @1x 与 @2x 两张放在资源目录。
+/// 图片由 `scripts/icons/make-transfer-icons.swift` 绘制，每个图标的 @1x 与 @2x 两张放在资源目录。
 @MainActor
 enum TransferIcon {
     /// 推送任意版本的模板图。

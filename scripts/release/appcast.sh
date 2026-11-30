@@ -2,7 +2,7 @@
 
 # 把打包好的 build/Spooky.app 压缩成更新包，生成签名的更新清单，都输出到 build/updates/
 # 通道取自 App 的版本号；清单里嵌入这一版每种语言的更新说明，并从上一份清单带上比这一版更稳定的各通道里最新的条目
-# 用法：scripts/appcast.sh [<上一份更新清单>]
+# 用法：scripts/release/appcast.sh [<上一份更新清单>]
 #
 # 私钥在 CI 里经环境变量 SPARKLE_PRIVATE_KEY 传入，再经标准输入交给 Sparkle 的工具，不写进参数或文件；
 # 本机没有这个变量时，从钥匙串里 com.rakuyo.spooky 账户的项目读取
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # 从脚本位置定位仓库根目录，相对路径都以它为基准。
-project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
 readonly app_directory="build/Spooky.app"
@@ -19,7 +19,7 @@ readonly sparkle_tools=".build/artifacts/sparkle/Sparkle/bin"
 readonly releases_url="https://github.com/rakuyoMo/Spooky/releases"
 
 if [[ $# -gt 1 ]]; then
-    echo "错误：用法：scripts/appcast.sh [<上一份更新清单>]" >&2
+    echo "错误：用法：scripts/release/appcast.sh [<上一份更新清单>]" >&2
     exit 1
 fi
 
@@ -66,7 +66,7 @@ printf '%s' "${SPARKLE_PRIVATE_KEY:-}" | "$sparkle_tools/generate_appcast" \
     "$updates_directory"
 
 # 嵌入每种语言的更新说明，带上更稳定的通道里最新的条目
-swift scripts/compose-appcast.swift \
+swift scripts/release/compose-appcast.swift \
     "$updates_directory/appcast.xml" \
     "docs/release-notes/$version" \
     ${previous_feed:+"$previous_feed"}

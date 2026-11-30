@@ -3,7 +3,7 @@ import Testing
 
 // MARK: - ReleaseCheckTests
 
-/// `scripts/check-release.sh`：本机开 release PR、release PR 的检查与发布工作流共用的发布前检查。
+/// `scripts/release/check-release.sh`：本机开 release PR、release PR 的检查与发布工作流共用的发布前检查。
 ///
 /// 任何一项不满足都要以非零状态退出，并说明是哪一项，发布才不会带着错误的版本号、构建号或缺失的更新说明进行。
 struct ReleaseCheckTests {

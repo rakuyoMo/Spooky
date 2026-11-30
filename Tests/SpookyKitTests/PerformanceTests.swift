@@ -7,7 +7,7 @@ import Testing
 /// 大仓库验收：本机 2 秒、服务器 5 秒内读出首屏状态，历史逐页读到根提交时内存仍在 512 MB 以内。
 ///
 /// 生成代表性仓库需要数十秒，默认跳过；以 `SPOOKY_PERFORMANCE_TESTS=1` 显式开启，
-/// 服务器场景另需 `SPOOKY_REMOTE_TESTS=1`。发布构建的测量方法见 docs/testing/M5.md。
+/// 服务器场景另需 `SPOOKY_REMOTE_TESTS=1`。发布构建的测量方法见 docs/testing.md。
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SPOOKY_PERFORMANCE_TESTS"] == "1"))
 struct PerformanceTests {
     /// 工作区中的文件数。
