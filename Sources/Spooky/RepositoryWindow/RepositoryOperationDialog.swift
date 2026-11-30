@@ -350,7 +350,7 @@ extension RepositoryOperationDialog {
                 Text(AppLocalization.text("branch.parentOption.none")).tag("")
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .disabled(parentCandidate == nil)
         }
 
@@ -436,7 +436,7 @@ extension RepositoryOperationDialog {
                 ForEach(branches.filter(\.isLocal)) { Text($0.name).tag($0.name) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .dialogFieldWidth(fieldWidth)
         }
 
@@ -472,7 +472,7 @@ extension RepositoryOperationDialog {
                 ForEach(session.orderedRemoteNames, id: \.self) { Text($0).tag($0) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .frame(height: request.kind == .fetch ? 20 : nil)
             .dialogFieldWidth(fieldWidth)
             .disabled(request.kind == .fetch && allRemotes)
@@ -540,7 +540,7 @@ extension RepositoryOperationDialog {
                 ForEach(references) { Text($0.name).tag($0.id) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .dialogFieldWidth(fieldWidth)
         }
     }

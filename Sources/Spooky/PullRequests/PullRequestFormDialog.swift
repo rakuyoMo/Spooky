@@ -239,7 +239,7 @@ extension PullRequestFormDialog {
             }
             .labelsHidden()
         }
-        .buttonSizing(.flexible)
+        .flexibleButtonSizing()
         .frame(maxWidth: .infinity)
         .disabled(true)
     }
@@ -262,7 +262,7 @@ extension PullRequestFormDialog {
             }
             .labelsHidden()
         }
-        .buttonSizing(.flexible)
+        .flexibleButtonSizing()
         .frame(maxWidth: .infinity)
     }
 

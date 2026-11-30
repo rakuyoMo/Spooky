@@ -213,7 +213,7 @@ extension AccountDialog {
                 }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .disabled(isBusy)
         }
     }

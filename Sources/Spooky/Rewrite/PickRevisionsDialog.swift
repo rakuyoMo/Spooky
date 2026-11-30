@@ -116,7 +116,7 @@ extension PickRevisionsDialog {
                 }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
         }
         .disabled(parents.count < 2)
 

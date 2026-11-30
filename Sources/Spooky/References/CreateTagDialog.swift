@@ -124,7 +124,7 @@ extension CreateTagDialog {
                 ForEach(keys, id: \.value) { Text(UserProfiles.title(of: $0)).tag($0.value) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .disabled(!sign)
             .padding(.top, 12)
         }

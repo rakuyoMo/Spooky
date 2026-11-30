@@ -14,7 +14,7 @@ final class QuickActionPanel: NSPanel {
 
 // MARK: - QuickActionWindowController
 
-/// 全局唯一的快捷操作面板：没有标题栏的玻璃浮窗，水平居中、上沿在屏幕可见区域顶端往下 1/5 处。
+/// 全局唯一的快捷操作面板：没有标题栏的材质浮窗，水平居中、上沿在屏幕可见区域顶端往下 1/5 处。
 ///
 /// 失去焦点即关闭；再次为同一个窗口的同一个仓库打开时保留输入与动作模式，换了窗口或仓库时从空白开始。
 @MainActor
@@ -34,7 +34,7 @@ final class QuickActionWindowController: NSWindowController, NSWindowDelegate {
     /// 上次打开面板时窗口里的仓库。
     private var repository: RepositoryLocation?
 
-    /// 创建透明标题栏、隐藏红绿灯的面板，内容放进玻璃效果视图。
+    /// 创建透明标题栏、隐藏红绿灯的面板，内容放进圆角材质视图。
     init() {
         let panel = QuickActionPanel(
             contentRect: NSRect(origin: .zero, size: Self.contentSize),
@@ -55,10 +55,35 @@ final class QuickActionWindowController: NSWindowController, NSWindowDelegate {
             panel.standardWindowButton(button)?.isHidden = true
         }
 
-        let glass = NSGlassEffectView()
-        glass.cornerRadius = 16
-        glass.contentView = content.view
-        panel.contentView = glass
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 16
+            glass.contentView = content.view
+            panel.contentView = glass
+        } else {
+            // 透明面板取窗口背后的内容混合材质，圆角同时裁切材质与内容
+            let background = NSVisualEffectView()
+            background.material = .popover
+            background.blendingMode = .behindWindow
+            background.state = .active
+            background.wantsLayer = true
+            background.layer?.cornerRadius = 16
+            background.layer?.masksToBounds = true
+            panel.contentView = background
+
+            let contentView = content.view
+            contentView.translatesAutoresizingMaskIntoConstraints = false
+            background.addSubview(contentView)
+
+            // 内容随窗口尺寸铺满材质容器
+            NSLayoutConstraint.activate([
+                contentView.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+                contentView.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+                contentView.topAnchor.constraint(equalTo: background.topAnchor),
+                contentView.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            ])
+        }
+
         panel.setAccessibilityTitle(AppLocalization.text("quickActions.placeholder"))
 
         super.init(window: panel)

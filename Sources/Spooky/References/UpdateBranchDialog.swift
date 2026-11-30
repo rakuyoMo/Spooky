@@ -99,7 +99,7 @@ extension UpdateBranchDialog {
                 ForEach(candidates) { Text($0.name).tag($0.id) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .frame(maxWidth: .infinity)
         }
 

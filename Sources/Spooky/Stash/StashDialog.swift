@@ -108,7 +108,7 @@ extension StashDialog {
                 ForEach(session.stashes.entries) { Text($0.subject).tag($0.id) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .dialogFieldWidth(350)
             .disabled(session.stashes.entries.isEmpty)
         }

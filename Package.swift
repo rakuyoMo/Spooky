@@ -14,7 +14,7 @@ let package = Package(
     name: "Spooky",
     defaultLocalization: "en",
     platforms: [
-        .macOS(.v26),
+        .macOS(.v15),
     ],
     products: [
         .library(

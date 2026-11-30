@@ -158,12 +158,18 @@ extension RepositorySidebarView {
     ) -> some View {
         Section(isExpanded: isExpanded(group)) {
             // 列表固定在 `listSize` 的档位，这里的修饰分到每一行（包括文件夹与远端展开出的行）：
-            // 换回系统的档位与字体，图标随之还原，再去掉上下插距定成这一档的行高
-            Group(content: content)
+            // 换回系统的档位与字体，图标随之还原
+            let rows = Group(content: content)
                 .environment(\.sidebarRowSize, rowSize)
                 .font(rowSize.rowFont)
                 .frame(height: rowSize.rowHeight)
-                .listRowInsets(.vertical, 0)
+
+            // macOS 15 保留系统插距，以保留水平缩进与披露三角的位置
+            if #available(macOS 26.0, *) {
+                rows.listRowInsets(.vertical, 0)
+            } else {
+                rows
+            }
         } header: {
             // 列表给标题留出的左边距是 14 pt，再让出 6 pt
             header()

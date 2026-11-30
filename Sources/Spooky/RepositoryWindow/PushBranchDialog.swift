@@ -84,7 +84,7 @@ struct PushBranchDialog: View {
                 ForEach(references) { Text($0.name).tag($0.id) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .dialogFieldWidth(320)
         }
     }

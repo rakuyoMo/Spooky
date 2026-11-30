@@ -366,7 +366,7 @@ struct RelocateWorktreeDialog: View {
                 .tag(Self.chooseTag)
         }
         .labelsHidden()
-        .buttonSizing(.flexible)
+        .flexibleButtonSizing()
         .accessibilityLabel(AppLocalization.text("worktree.location"))
         .accessibilityIdentifier("worktree-path")
     }

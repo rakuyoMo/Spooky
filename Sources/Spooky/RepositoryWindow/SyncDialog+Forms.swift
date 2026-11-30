@@ -175,7 +175,7 @@ extension SyncDialog {
                 ForEach(session.history.snapshot?.remotes ?? []) { Text($0.name).tag($0.name) }
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .padding(.bottom, 4)
         }
     }
@@ -297,7 +297,7 @@ extension SyncDialog {
             ForEach(references) { Text($0.name).tag($0.id) }
         }
         .labelsHidden()
-        .buttonSizing(.flexible)
+        .flexibleButtonSizing()
         .accessibilityLabel(AppLocalization.text(label))
     }
 }

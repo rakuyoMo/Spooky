@@ -85,7 +85,7 @@ struct AddSubmoduleDialog: View {
                 .tag(Self.chooseTag)
         }
         .labelsHidden()
-        .buttonSizing(.flexible)
+        .flexibleButtonSizing()
         .accessibilityLabel(AppLocalization.text("submodule.path"))
         .accessibilityIdentifier("submodule-path")
     }
@@ -269,7 +269,7 @@ extension SubmoduleOperationDialog {
                     }
                 }
                 .labelsHidden()
-                .buttonSizing(.flexible)
+                .flexibleButtonSizing()
                 .disabled(all)
             }
 
