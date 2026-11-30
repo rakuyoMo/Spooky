@@ -28,7 +28,7 @@ Pasa el puntero sobre un icono para verlo en grande a la izquierda. Debajo está
 El nuevo icono aparece en el Dock, en el selector de apps (<kbd>⌘Tab</kbd>) y en el Finder, incluso cuando Spooky no está abierto. Algunas cosas que conviene saber:
 
 - Mientras hay un repositorio de servidor conectado, el icono se ilumina. En los iconos de :ui[appIcon.series.hideAndSeek], se encienden las luces del servidor. En los de :ui[appIcon.series.cherryPick], los ojos del fantasma se convierten en estrellas brillantes.
-- La versión oscura aparece cuando el estilo de iconos y widgets de **Ajustes del Sistema › Apariencia** es oscuro, o es automático mientras Spooky está en oscuro. Con un estilo transparente o tintado, el icono no se ilumina.
+- En macOS 26 o posterior, la versión oscura aparece cuando el estilo de iconos y widgets de **Ajustes del Sistema › Apariencia** es oscuro, o es automático mientras Spooky está en oscuro. Con un estilo transparente o tintado, el icono no se ilumina.
 - Cuando cambias a :ui[appIcon.rise] o desde él, el Dock se reinicia una vez. De lo contrario, un Spooky fijado en el Dock seguiría mostrando el icono anterior.
 - Spooky guarda cualquier otro icono dentro de `Spooky.app`. Si no puede escribir ahí, la página indica el motivo, y el icono no cambia.
 

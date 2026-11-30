@@ -7,7 +7,7 @@ description: "시스템 요구 사항을 확인하고, Spooky를 다운로드하
 
 ## 시스템 요구 사항 {#requirements}
 
-- macOS 26 이상
+- macOS 15 이상
 - Git 2.41 이상
 
 다른 Git을 고르지 않으면 Spooky는 `/usr/bin/git`의 Git을 사용합니다. 다른 Git을 고르려면 :ui[app.name > settings.title](<kbd>⌘,</kbd>)을 열고 :ui[settings.gitConfig]을 클릭한 다음, :ui[settings.gitProgram] 메뉴에서 프로그램을 선택합니다. 이 메뉴에는 Spooky가 찾은 Git 프로그램 중 버전이 충분히 높은 것이 나옵니다. 다른 위치의 Git을 쓰려면 :ui[settings.gitProgram.choose]을 선택합니다. 최소 버전은 메뉴 아래에 표시됩니다. [Git 프로그램](/guide/settings/identity/#git-program)을 참고하세요.

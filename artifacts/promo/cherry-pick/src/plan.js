@@ -217,7 +217,7 @@ export const TEXTS = [
         id: 'finale-note',
         kind: 'note',
         top: 802,
-        lines: ['免费开源 · macOS 26 或更高版本'],
+        lines: ['免费开源 · macOS 15 或更高版本'],
         enter: ARMFUL.lockup + 0.55,
         exit: LAST,
     },

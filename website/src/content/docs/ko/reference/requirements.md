@@ -9,8 +9,8 @@ description: "Spooky가 macOS, Git, 서버에 요구하는 사항을 확인합�
 
 | 항목 | 요구 사항 |
 |---|---|
-| macOS | macOS 26 이상 |
-| Git | Git 2.41.0 이상. :ui[app.name > settings.title] › :ui[settings.gitConfig]의 :ui[settings.gitProgram] 옆에서 다른 것을 선택하지 않으면 Spooky는 `/usr/bin/git`을 사용합니다. [Git 프로그램](/guide/settings/identity/#git-program)을 참고하세요. |
+| macOS | macOS 15 이상 |
+| Git | Git 2.41.0 이상. :ui[app.name > settings.title] › :ui[settings.gitConfig]의 :ui[settings.gitProgram] 옆에서 다른 것을 선택하지 않으면 Spooky는 `/usr/bin/git`을 사용합니다. macOS 15의 시스템 Git이 2.41.0보다 오래된 경우 `brew install git` 등으로 최신 버전을 설치한 뒤 해당 설정에서 선택하세요. [Git 프로그램](/guide/settings/identity/#git-program)을 참고하세요. |
 | SSH | macOS에 포함된 SSH. 서버 저장소가 이것으로 연결합니다. |
 
 Spooky는 Git 2.41.0에서 추가된 기능을 사용하므로 그보다 오래된 버전에서는 동작하지 않습니다.

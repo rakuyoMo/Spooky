@@ -28,7 +28,7 @@ Pointez une icône pour la voir en grand à gauche. En dessous figurent ses quat
 La nouvelle icône apparaît dans le Dock, le sélecteur d’apps (<kbd>⌘Tab</kbd>) et le Finder, même quand Spooky n’est pas lancé. Quelques points à connaître :
 
 - Tant qu’un dépôt sur un serveur est connecté, l’icône s’illumine. Dans les icônes :ui[appIcon.series.hideAndSeek], les voyants du serveur s’allument. Dans les icônes :ui[appIcon.series.cherryPick], les yeux du fantôme deviennent des étoiles brillantes.
-- La version sombre s’affiche quand le style des icônes et des widgets, dans **Réglages Système › Apparence**, est sombre, ou automatique alors que Spooky est en mode sombre. Avec un style transparent ou teinté, l’icône ne s’illumine pas.
+- À partir de macOS 26, la version sombre s’affiche quand le style des icônes et des widgets, dans **Réglages Système › Apparence**, est sombre, ou automatique alors que Spooky est en mode sombre. Avec un style transparent ou teinté, l’icône ne s’illumine pas.
 - Quand vous passez à :ui[appIcon.rise] ou que vous la quittez, le Dock redémarre une fois. Sinon, un Spooky gardé dans le Dock afficherait encore l’ancienne icône.
 - Spooky enregistre toute autre icône dans `Spooky.app`. S’il ne peut pas y écrire, la page indique pourquoi, et l’icône ne change pas.
 

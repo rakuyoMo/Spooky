@@ -26,6 +26,12 @@ gh run download <运行编号> -n test-events-1
 - 每个测试开始与结束的事件都带着发生的时间（`instant.since1970`）；超时被取消的 job 里，卡住的测试在只有开始、没有结束的那几项中
 - CI 日志里每行的时间是这行输出写出的时间，测试的输出会攒成整块再写，看先后与停顿以事件流为准
 
+## macOS 15 回归
+
+CI 与发布在 `xcode-27` 上使用同一版 Xcode，构建的 App 最低部署版本为 macOS 15。GitHub Actions 的 `macos-15` 镜像提供 Xcode 26.3 和 Swift 6.2，当前 CI 固定的 Xcode 27.2 需要 macOS 26.6 或更高版本。[GitHub Actions 镜像](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md#xcode) · [Xcode 系统要求](https://developer.apple.com/support/xcode/)
+
+macOS 15 的运行期回归用发布构建，在真机或虚拟机上核对。用浅色和深色外观各走查启动窗口、仓库管理、仓库窗口两种版式的工具栏与侧边栏、快捷操作、代表性的 Git 对话框、设置各页及独立窗口，并截图核对。另检查 Dock 与 ⌘Tab 的换组和连接状态，以及系统 Git 版本过低时的提示。
+
 ## 显式开启的测试
 
 以下测试默认跳过，用环境变量开启。

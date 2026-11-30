@@ -7,7 +7,7 @@ Diese Seite führt Sie vom Laden von Spooky bis zum ersten Öffnen. Sie behandel
 
 ## Systemanforderungen {#requirements}
 
-- macOS 26 oder neuer
+- macOS 15 oder neuer
 - Git 2.41 oder neuer
 
 Spooky verwendet das Git unter `/usr/bin/git`, solange Sie kein anderes wählen. Um eines zu wählen, öffnen Sie :ui[app.name > settings.title] (<kbd>⌘,</kbd>), klicken Sie auf :ui[settings.gitConfig] und wählen Sie ein Programm aus dem Menü :ui[settings.gitProgram]. Das Menü führt die Git-Programme auf, die Spooky gefunden hat und die neu genug sind. Wählen Sie :ui[settings.gitProgram.choose], um eines von einem anderen Ort zu verwenden. Die Mindestversion steht unter dem Menü. Siehe [Git-Programm](/guide/settings/identity/#git-program).
