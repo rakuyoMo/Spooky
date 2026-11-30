@@ -53,7 +53,7 @@ struct PublishTagDialog: View {
                     ForEach(session.tags) { Text($0.name).tag($0.name) }
                 }
                 .labelsHidden()
-                .buttonSizing(.flexible)
+                .flexibleButtonSizing()
                 .padding(.bottom, -3)
             }
 
@@ -62,7 +62,7 @@ struct PublishTagDialog: View {
                     ForEach(session.orderedRemoteNames, id: \.self) { Text($0).tag($0) }
                 }
                 .labelsHidden()
-                .buttonSizing(.flexible)
+                .flexibleButtonSizing()
                 .padding(.top, -3)
             }
         } options: {

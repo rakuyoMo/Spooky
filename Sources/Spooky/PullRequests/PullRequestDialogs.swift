@@ -159,7 +159,7 @@ extension MergePullRequestDialog {
                     }
                 }
                 .labelsHidden()
-                .buttonSizing(.flexible)
+                .flexibleButtonSizing()
                 .frame(width: 180)
             }
         }

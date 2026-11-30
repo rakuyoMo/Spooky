@@ -137,7 +137,7 @@ extension PublishRepositoryDialog {
     private var accountRow: some View {
         DialogFormRow(label: AppLocalization.text("pullRequests.account")) {
             accountPicker
-                .buttonSizing(.flexible)
+                .flexibleButtonSizing()
                 .frame(maxWidth: popUpWidth, alignment: .leading)
                 .disabled(items.isEmpty)
                 .background(alignment: .leading) {
@@ -172,7 +172,7 @@ extension PublishRepositoryDialog {
 
         DialogFormRow(label: AppLocalization.text("publish.visibility")) {
             accessPicker
-                .buttonSizing(.flexible)
+                .flexibleButtonSizing()
                 .frame(maxWidth: popUpWidth, alignment: .leading)
         }
     }

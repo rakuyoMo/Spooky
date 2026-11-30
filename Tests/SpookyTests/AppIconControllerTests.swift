@@ -269,8 +269,11 @@ struct AppIconControllerTests {
         }
 
         // 换组排进队列后挂起；主线程照常往下走，组与偏好都还没变
-        let selecting = Task.immediate {
-            try await controller.select(.defaultGroup)
+        let selecting = await Self.enqueueSelection(.defaultGroup, with: controller, pending: 1)
+
+        guard controller.pendingRequests == 1 else {
+            gate.signal()
+            return try await selecting.value
         }
 
         #expect(controller.group == .midnight)
@@ -305,32 +308,14 @@ struct AppIconControllerTests {
 
         let defaultIcon = try #require(icon.image)
 
-        // 换到午夜又换回默认的一组，两次都在主线程让出之前排进队列：包上最后与之前相同，不重启
-        let toMidnight = Task.immediate {
-            try await controller.select(.midnight)
-        }
-
-        let back = Task.immediate {
-            try await controller.select(.defaultGroup)
-        }
-
-        try await toMidnight.value
-        try await back.value
+        // 两次换组按顺序排队：包上最后与之前相同，不重启
+        try await Self.selectInOrder(.midnight, .defaultGroup, with: controller)
 
         #expect(controller.group == .defaultGroup)
         #expect(dockRestarts == 1)
 
         // 连续两次换到午夜：包上写进了自定义图标，两次都写完后重启一次
-        let first = Task.immediate {
-            try await controller.select(.midnight)
-        }
-
-        let second = Task.immediate {
-            try await controller.select(.midnight)
-        }
-
-        try await first.value
-        try await second.value
+        try await Self.selectInOrder(.midnight, .midnight, with: controller)
 
         #expect(controller.group == .midnight)
         #expect(Self.hasCustomIcon(app))
@@ -670,6 +655,58 @@ extension AppIconControllerTests {
     private static func hasCustomIcon(_ app: URL) -> Bool {
         let iconFile = app.appending(path: "Icon\r", directoryHint: .notDirectory)
         return FileManager.default.fileExists(atPath: iconFile.path(percentEncoded: false))
+    }
+
+    /// 按顺序排入两次换组，两个请求都入队后才一起放行。
+    private static func selectInOrder(
+        _ first: AppIconGroup,
+        _ second: AppIconGroup,
+        with controller: AppIconController
+    ) async throws {
+        let gate = DispatchSemaphore(value: 0)
+
+        AppIconController.writeQueue.async {
+            gate.wait()
+        }
+
+        // 第一次换组入队后再发出第二次，固定两次写入的先后
+        let firstSelection = await enqueueSelection(first, with: controller, pending: 1)
+
+        guard controller.pendingRequests == 1 else {
+            gate.signal()
+            return try await firstSelection.value
+        }
+
+        // 写入前保留两个待结算的请求，核对整批写完后的 Dock 状态
+        let secondSelection = await enqueueSelection(second, with: controller, pending: 2)
+
+        gate.signal()
+
+        let firstResult = await firstSelection.result
+        let secondResult = await secondSelection.result
+
+        try firstResult.get()
+        try secondResult.get()
+    }
+
+    /// 发出一次换组，等请求入队或图标准备失败，交回任务供调用方在放行队列后取结果。
+    private static func enqueueSelection(
+        _ group: AppIconGroup,
+        with controller: AppIconController,
+        pending: Int
+    ) async -> Task<Void, any Error> {
+        var finished = false
+
+        let selection = Task {
+            defer { finished = true }
+
+            try await controller.select(group)
+        }
+
+        // 写入队列被拦住时，任务提前结束说明图标准备失败，待结算计数不会增加
+        await until { controller.pendingRequests == pending || finished }
+
+        return selection
     }
 
     /// 等写入队列里已经排着的写入全部做完：队列串行，排在最后的这一项执行时，前面的都已写完。

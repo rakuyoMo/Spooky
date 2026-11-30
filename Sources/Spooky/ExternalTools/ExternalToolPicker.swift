@@ -77,7 +77,7 @@ struct ConfigureExternalToolDialog: View {
                     )
                 ) {
                     ExternalToolPopUp(selection: $selection, merge: merge)
-                        .buttonSizing(.flexible)
+                        .flexibleButtonSizing()
                 }
             }
         }

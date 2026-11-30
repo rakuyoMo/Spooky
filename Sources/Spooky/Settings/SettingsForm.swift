@@ -248,7 +248,7 @@ private struct SettingsColumnWidth: ViewModifier {
     /// 弹出菜单按列宽拉宽，其余控件在列宽内左对齐。
     func body(content: Content) -> some View {
         content
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .frame(width: layout.controlWidth, alignment: .leading)
     }
 }

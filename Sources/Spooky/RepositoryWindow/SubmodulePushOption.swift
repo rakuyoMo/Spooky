@@ -32,7 +32,7 @@ struct SubmodulePushOption: View {
                     .tag(SubmodulePushMode.check.rawValue)
             }
             .labelsHidden()
-            .buttonSizing(.flexible)
+            .flexibleButtonSizing()
             .padding(.leading, 19)
             .disabled(!enabled)
             .accessibilityLabel(AppLocalization.text("sync.pushSubmodules"))

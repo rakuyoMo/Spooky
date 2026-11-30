@@ -27,9 +27,9 @@ struct LaunchView: View {
     @State
     private var selection: Bookmark.ID?
 
-    /// 左右两栏铺在系统的玻璃材质上，整块可以拖动窗口。
+    /// 左右两栏铺在系统材质上，整块可以拖动窗口。
     var body: some View {
-        HStack(spacing: 0) {
+        let content = HStack(spacing: 0) {
             introduction
                 .frame(width: 260)
 
@@ -39,7 +39,21 @@ struct LaunchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: LaunchWindowController.size.width, height: LaunchWindowController.size.height)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 20))
+        } else {
+            let shape = RoundedRectangle(cornerRadius: 20)
+
+            // 描边让透明窗口在深浅背景上都有边界，同时保留背景拖动与控件点击
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay {
+                    shape
+                        .strokeBorder(.primary.opacity(0.18), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+        }
     }
 
     /// 左栏：图标、名称、版本与两个打开入口；图标随换组更新。
