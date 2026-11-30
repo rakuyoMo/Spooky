@@ -23,7 +23,7 @@ struct CloneRepositoryDialog: View {
 
     /// 克隆到的目录，仓库在它下面以地址里的仓库名建目录。
     @State
-    private var parent = RepositoryLocation.local(path: CloneDirectory.current)
+    private var parent: RepositoryLocation
 
     /// 克隆后初始化并检出子模块，默认勾上。
     @State
@@ -60,12 +60,10 @@ struct CloneRepositoryDialog: View {
                         .accessibilityIdentifier("clone-url")
                 }
 
-                // 地址可用时机器菜单的当前项直接写出将要建的目录
                 HostDirectoryPicker(
                     label: AppLocalization.text("clone.to"),
                     hosts: hosts,
-                    directory: $parent.animation(DialogAnimation.current),
-                    destination: destination
+                    directory: $parent.animation(DialogAnimation.current)
                 )
 
                 // 两个勾选框与上一行相隔 10，彼此相隔 8
@@ -85,11 +83,19 @@ struct CloneRepositoryDialog: View {
     ///
     /// - Parameters:
     ///   - url: 预填的远端地址。
+    ///   - parent: 默认克隆到的目录，默认为偏好里的克隆目录。
     ///   - hosts: 菜单里列出的服务器主机别名。
     ///   - close: 关闭对话框。
     ///   - submit: 开始克隆。
-    init(url: String = "", hosts: [String], close: @escaping () -> Void, submit: @escaping (RepositoryClone) -> Void) {
+    init(
+        url: String = "",
+        parent: RepositoryLocation = .local(path: CloneDirectory.current),
+        hosts: [String],
+        close: @escaping () -> Void,
+        submit: @escaping (RepositoryClone) -> Void
+    ) {
         _url = State(initialValue: url)
+        _parent = State(initialValue: parent)
         self.hosts = hosts
         self.close = close
         self.submit = submit

@@ -48,9 +48,6 @@ struct HostDirectoryPicker: View {
     @Binding
     var directory: RepositoryLocation
 
-    /// 将要在选中的目录下建的目录；有时机器菜单的当前项写它，本机缩写成 “~”，服务器带主机前缀。
-    var destination: RepositoryLocation? = nil
-
     /// 选了 “Other Server…”，主机别名手填。
     @State
     private var choosesOtherHost = false
@@ -63,22 +60,21 @@ struct HostDirectoryPicker: View {
     var body: some View {
         DialogFormRow(label: label) {
             Picker("", selection: machine) {
-                Text(title(of: Self.localTag, AppLocalization.text("clone.machine.local"))).tag(Self.localTag)
+                Text(AppLocalization.text("clone.machine.local")).tag(Self.localTag)
 
                 if !hosts.isEmpty {
                     Divider()
                 }
 
                 ForEach(hosts, id: \.self) { host in
-                    Text(title(of: host, host)).tag(host)
+                    Text(host).tag(host)
                 }
 
                 Divider()
 
-                Text(title(of: Self.otherTag, AppLocalization.text("clone.machine.other"))).tag(Self.otherTag)
+                Text(AppLocalization.text("clone.machine.other")).tag(Self.otherTag)
             }
             .labelsHidden()
-            .fixedSize()
         }
 
         if choosesOtherHost {
@@ -179,19 +175,6 @@ extension HostDirectoryPicker {
         )
     }
 
-    /// 机器菜单一项的标题：选中的一项在有目标目录时写目标目录，其余写机器名。
-    ///
-    /// - Parameters:
-    ///   - tag: 这一项的标记。
-    ///   - name: 机器名。
-    private func title(of tag: String, _ name: String) -> String {
-        guard let destination, machine.wrappedValue == tag else {
-            return name
-        }
-
-        return destination.host == nil ? HomePath.abbreviated(destination.path) : destination.displayPath
-    }
-
     /// 换到一台已知主机：填入它记住的目录；没有记住的目录时连接这台主机，取 B 上用户的主目录。
     private func select(host: String) {
         guard let remembered = ServerCloneDirectories.directory(for: host) else {
@@ -222,7 +205,8 @@ extension HostDirectoryPicker {
         panel.directoryURL = URL(fileURLWithPath: directory.path)
         panel.prompt = AppLocalization.text("bookmarks.create.choosePrompt")
 
-        guard let window = NSApp.keyWindow else {
+        // 应用级模态对话框里优先挂在模态窗口上，避免附到下层窗口
+        guard let window = NSApp.modalWindow ?? NSApp.keyWindow else {
             return
         }
 

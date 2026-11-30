@@ -103,7 +103,7 @@ struct OpenFilesTests {
         #expect(window.session.repository?.name == fixture.location.name)
     }
 
-    /// 经克隆链接启动时只开一个窗口，不另开仓库管理窗口；克隆对话框是应用级的模态窗口，不挂在窗口上。
+    /// 经克隆链接启动时只开一个窗口，不另开仓库管理窗口；克隆对话框排在当前事件之后再进入应用级模态循环，不挂在窗口上。
     @Test("经克隆链接启动只开一个窗口")
     func launchWithCloneLink() async throws {
         let fixture = try await NavigationTests.makeCoordinator()
@@ -116,7 +116,7 @@ struct OpenFilesTests {
         Self.beginLaunching(coordinator)
         coordinator.application(NSApplication.shared, open: [url])
 
-        // 启动收尾同步开出窗口并进入克隆对话框的模态循环；在模态循环里记下当时的窗口，再关掉对话框结束循环
+        // 克隆对话框在主队列下一轮再进入模态循环，避免阻塞外层事件与按钮手势；在模态循环里记下当时的窗口，再关掉对话框结束循环
         let observation = ModalObservation()
 
         RunLoop.main.perform(inModes: [.modalPanel]) {
@@ -128,6 +128,11 @@ struct OpenFilesTests {
         }
 
         coordinator.finishLaunchOpenings()
+
+        // 发起调用先返回，下一轮主队列再进入模态循环
+        #expect(observation.dialog == nil)
+
+        await until { observation.dialog != nil }
 
         #expect(observation.windowCount == 1)
 
