@@ -195,9 +195,6 @@ struct PullRequestConversationCommitRow: View {
     /// 窗口的签名结果。
     let signatures: CommitSignatureStore
 
-    /// 校验签名用的执行器。
-    let runner: GitRunner?
-
     /// 头像后 8 是等宽的短哈希，再后 4 是标题；签名按钮距右 16，没有有效签名时留空。
     var body: some View {
         HStack(spacing: 0) {
@@ -219,7 +216,7 @@ struct PullRequestConversationCommitRow: View {
 
             Spacer(minLength: 8)
 
-            CommitSignatureButton(store: signatures, commit: commit.id, runner: runner, small: false)
+            CommitSignatureButton(store: signatures, commit: commit.id, small: false)
                 .frame(width: 16, height: 16)
         }
         .padding(.leading, 44)

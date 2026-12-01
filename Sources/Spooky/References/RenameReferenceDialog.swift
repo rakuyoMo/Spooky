@@ -124,21 +124,20 @@ extension RenameReferenceDialog {
         isValid = false
 
         // 输入停顿期间保留上一次的错误，新结果出来后一次替换；名字为空或未变时没有错误
-        guard !name.isEmpty, name != originalName, let runner = session.runner else {
+        guard !name.isEmpty, name != originalName, session.isConnected else {
             error = ""
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            let references = RepositoryReferences(runner: runner)
 
             switch target {
             case .branch:
-                try await references.validate(name: name)
+                try await session.validateBranchName(name)
 
             case .remote:
-                try await references.validate(remote: name)
+                try await session.validateRemoteName(name)
             }
 
             try Task.checkCancellation()
@@ -184,49 +183,26 @@ extension RenameReferenceDialog {
 
     /// 捕获表单值后开始写入；服务器已断开或仓库已切换时表单保持打开。
     private func submit() {
-        let name = name
         let title = AppLocalization.text(keys.title)
 
         guard session.repository == repository else {
             return
         }
 
-        let started: Bool =
+        let command: RepositoryCommand =
             switch target {
             case .branch(let reference):
                 if let parts = session.remoteParts(of: reference) {
-                    session.performGit(
-                        { runner, output in
-                            try await RepositoryReferences(runner: runner)
-                                .renameRemoteBranch(parts.branch, on: parts.remote, to: name, onOutput: output.receive)
-                        },
-                        title: title,
-                        target: .push(parts.remote),
-                        touchesWorkingCopy: false,
-                        undo: .renamingRemoteBranch(parts.branch, on: parts.remote, to: name)
-                    )
+                    .renameRemoteBranch(branch: parts.branch, on: parts.remote, to: name, title: title)
                 } else {
-                    session.performGit(
-                        { runner, _ in try await RepositoryReferences(runner: runner).rename(reference.id, to: name) },
-                        title: title,
-                        touchesWorkingCopy: false,
-                        undo: .reversible
-                    )
+                    .renameLocalBranch(referenceID: reference.id, to: name, title: title)
                 }
 
             case .remote(let remote):
-                session.performGit(
-                    { runner, _ in try await RepositoryRemotes(runner: runner).rename(remote, to: name) },
-                    title: title,
-                    touchesWorkingCopy: false,
-                    undo: .renamingRemote(remote, to: name),
-                    success: { [session] in
-                        if session.selectedRemote == remote { session.selectedRemote = name }
-                    }
-                )
+                .renameRemote(remote: remote, to: name, title: title)
             }
 
-        if started {
+        if session.perform(command) {
             close()
         }
     }

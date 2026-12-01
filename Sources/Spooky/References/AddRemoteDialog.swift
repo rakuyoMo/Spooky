@@ -111,14 +111,14 @@ extension AddRemoteDialog {
         validName = false
 
         // 输入停顿期间保留上一次的错误，新结果出来后一次替换；名字为空时没有错误
-        guard !name.isEmpty, let runner = session.runner else {
+        guard !name.isEmpty, session.isConnected else {
             nameError = ""
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            try await RepositoryReferences(runner: runner).validate(remote: name)
+            try await session.validateRemoteName(name)
             try Task.checkCancellation()
             nameError = ""
             validName = true

@@ -25,6 +25,9 @@ final class SpookyEngine {
     /// 托管账号及其 API 客户端共用的运行环境。
     let accounts: HostingAccounts
 
+    /// 托管账号认证与校验服务。
+    let accountEngine: HostingAccountEngine
+
     /// Git 回调使用同一份账号回答凭据。
     let credentials: AccountGitCredentials
 
@@ -56,6 +59,7 @@ final class SpookyEngine {
         self.bookmarks = bookmarks
         self.accounts = accounts
         self.activities = activities
+        accountEngine = HostingAccountEngine(accounts: accounts, activities: activities)
         callbacks = presenter
         hosts = HostEngine(transport: transport) { await presenter.respond(to: $0) }
 

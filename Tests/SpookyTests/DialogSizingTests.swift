@@ -105,8 +105,9 @@ struct DialogSizingTests {
         // 账号：偏好是没有内容的临时域，令牌存在内存里
         let defaults = try #require(UserDefaults(suiteName: "spooky-dialog-sizing-" + UUID().uuidString))
         let accounts = HostingAccounts(defaults: defaults, credentials: MemoryCredentials())
+        let accountEngine = HostingAccountEngine(accounts: accounts, activities: RepositoryActivities())
 
-        AccountDialog.present(.add(.github), accounts: accounts, activities: RepositoryActivities(), in: parent)
+        AccountDialog.present(.add(.github), accountEngine: accountEngine, in: parent)
 
         try await Self.expectDialogWindow(on: parent)
 
@@ -115,7 +116,7 @@ struct DialogSizingTests {
             UserProfile(title: "Work", name: "", email: ""),
             profiles: [],
             keys: [],
-            transport: TransportRuntime(),
+            hosts: HostEngine(),
             in: parent,
             callbacks: ({ _ in }, { })
         )

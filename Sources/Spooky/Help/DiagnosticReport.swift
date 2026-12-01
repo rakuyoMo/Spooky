@@ -24,13 +24,13 @@ enum DiagnosticReport {
     static func make(
         bookmarks: RepositoryBookmarks,
         activities: [RepositoryActivity],
-        transport: TransportRuntime
+        hosts: HostEngine
     ) async -> String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = (info["CFBundleShortVersionString"] as? String ?? "?") + " (" +
             (info["CFBundleVersion"] as? String ?? "?") +
             ")"
-        let git = await gitVersion(transport: transport)
+        let git = await gitVersion(hosts: hosts)
         let locations = bookmarks.repositories.compactMap(\.location)
 
         let preferences = preferenceKeys.map { key in
@@ -72,14 +72,15 @@ enum DiagnosticReport {
     }
 
     /// 本机选用的 Git 程序与它的版本；读不到时写明原因。
-    private static func gitVersion(transport: TransportRuntime) async -> String {
-        let executable = transport.localSettings.gitExecutable
+    private static func gitVersion(hosts: HostEngine) async -> String {
+        let result = await hosts.localGitVersion()
 
-        do {
-            let output = try await GitRunner(location: .local(path: NSHomeDirectory()), transport: transport).run(["--version"])
-            return executable + ", " + String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch {
-            return executable + ", " + AppFailure(error: error, opening: false, location: nil).title
+        switch result.version {
+        case .success(let version):
+            return result.executable + ", " + version
+
+        case .failure(let error):
+            return result.executable + ", " + AppFailure(error: error, opening: false, location: nil).title
         }
     }
 

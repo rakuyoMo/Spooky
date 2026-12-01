@@ -74,21 +74,22 @@ extension RepositoryWindowController {
     func configureFileHistorySearch(_ field: NSSearchField) {
         let scope = session.fileHistory.scope
         let menu = NSMenu()
-        let state = session.fileHistory
-        let suggestions = session.history.suggestions
+        let session = session
 
         // 作者与提交人来自会话在后台维护的贡献者，说明来自已读出的时间线
         contributorCompletion.attach(
             to: field,
-            suggestions: { [weak state] query in
-                guard let state, state.scope != .hash, let runner = state.runner, let head = state.head else {
+            suggestions: { [weak session] query in
+                guard
+                    let session,
+                    session.fileHistory.scope != .hash,
+                    let contributors = await session.fileHistoryContributors()
+                else {
                     return []
                 }
 
-                let contributors = await suggestions.contributors(runner: runner, head: head)
-
                 return ContributorSuggestion.matches(query, in: contributors.authors, group: .authors)
-                    + ContributorSuggestion.messages(query, in: state.commits.map(\.subject))
+                    + ContributorSuggestion.messages(query, in: session.fileHistory.commits.map(\.subject))
                     + ContributorSuggestion.matches(query, in: contributors.committers, group: .committers)
             },
             apply: { [weak self] in self?.acceptFileHistorySuggestion($0) }

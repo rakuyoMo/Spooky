@@ -135,16 +135,7 @@ private struct HistorySearchConditionRow: View {
             text: condition.text,
             focused: focused == condition.id,
             suggestions: { [history, kind = condition.kind] query in
-                guard let runner = history.runner, let head = history.branch?.oid else {
-                    return []
-                }
-
-                return await history.suggestions.suggestions(
-                    for: kind,
-                    matching: query,
-                    runner: runner,
-                    head: head
-                )
+                await history.searchSuggestions(for: kind, matching: query)
             },
             onChange: { text in
                 var updated = condition

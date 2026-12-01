@@ -138,18 +138,15 @@ extension RepositorySettingsView {
 
     /// 读取本地配置、规则文件、概况与 Git LFS 的情况；写入进行中时等它结束后再读。
     private func load() async {
-        guard let runner = session.runner, !session.isWriting else {
+        guard session.isConnected, !session.isWriting else {
             return
         }
 
         do {
-            async let settings = runner.repositorySettings()
-            async let summary = runner.repositorySummary()
-            async let lfs = RepositoryLFS(runner: runner).status()
-            let loaded = try await (settings, summary, lfs)
+            let loaded = try await session.loadRepositorySettingsSnapshot()
 
             try Task.checkCancellation()
-            (self.settings, self.summary, self.lfs) = loaded
+            (settings, summary, lfs) = loaded
             failure = nil
         } catch {
             guard !Task.isCancelled else { return }

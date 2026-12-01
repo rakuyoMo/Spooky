@@ -62,7 +62,7 @@ extension RepositorySidebarView {
             .onDrag { dragProvider(kind: .tag, reference: ref.id) }
             .contextMenu { tagMenu(ref) }
             .popover(isPresented: signaturePresented(ref), arrowEdge: .leading) {
-                TagSignaturePopover(reference: ref.id, runner: session.runner)
+                TagSignaturePopover(reference: ref.id, signatures: session.signatures)
             }
     }
 
@@ -109,7 +109,7 @@ extension RepositorySidebarView {
             }
 
             Button(AppLocalization.text("signature.show")) { signatureTag = ref.id }
-                .disabled(session.runner == nil)
+                .disabled(!session.signatures.canVerify)
 
             Divider()
 

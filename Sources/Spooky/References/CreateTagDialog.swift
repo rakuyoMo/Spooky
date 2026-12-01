@@ -78,7 +78,7 @@ struct CreateTagDialog: View {
             }
         }
         .task(id: name) { await validateName() }
-        .task { keys = await SigningKeys.local(settings: session.engine.transport.localSettings) }
+        .task { keys = await session.localSigningKeys() }
     }
 }
 
@@ -169,14 +169,14 @@ extension CreateTagDialog {
         validName = false
 
         // 输入停顿期间保留上一次的错误，新结果出来后一次替换；名字为空时没有错误
-        guard !name.isEmpty, let runner = session.runner else {
+        guard !name.isEmpty, session.isConnected else {
             nameError = ""
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            try await RepositoryReferences(runner: runner).validate(tag: name)
+            try await session.validateTagName(name)
             try Task.checkCancellation()
             nameError = ""
             validName = true
@@ -189,25 +189,18 @@ extension CreateTagDialog {
 
     /// 捕获表单值后开始写入；服务器已断开或仓库已切换时表单保持打开。
     private func submit() {
-        let name = name
-        let revision = session.revision(for: target)
-        let message = message
-        let sign = sign
-        let key = signingKey.isEmpty ? nil : signingKey
-
         guard session.repository == repository else {
             return
         }
 
-        let started = session.performGit(
-            { runner, _ in
-                try await RepositoryTags(runner: runner)
-                    .create(name: name, revision: revision, message: message, sign: sign, signingKey: key)
-            },
-            title: AppLocalization.text("tag.create.submit"),
-            touchesWorkingCopy: false,
-            undo: .reversible,
-            available: { $0.canCreateTag }
+        let started = session.perform(
+            .createTag(
+                name: name,
+                revision: session.revision(for: target),
+                message: message,
+                sign: sign,
+                signingKey: signingKey.isEmpty ? nil : signingKey
+            )
         )
 
         if started {

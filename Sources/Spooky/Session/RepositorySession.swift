@@ -428,7 +428,9 @@ extension RepositorySession {
 
         close()
         self.repository = repository
-        fileCache = RepositoryFileCache(runner: makeRunner(repository))
+        let runner = makeRunner(repository)
+        fileCache = RepositoryFileCache(runner: runner)
+        bindSignatures(for: runner)
 
         // 工作区列表用这个仓库记下的显示模式
         listMode = WorkingCopyListMode.stored(for: repository)
@@ -561,7 +563,7 @@ extension RepositorySession {
         reflog.close()
         fileHistory.close()
         fileContent.close()
-        signatures.reset()
+        clearSignatures()
         comparison.close()
         branchesReview.close()
         fileMonitor?.stop()

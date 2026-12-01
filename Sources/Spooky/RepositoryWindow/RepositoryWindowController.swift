@@ -295,7 +295,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         detail.sizingOptions = [.minSize]
 
         installManager(sidebar: BookmarkSidebarController(manager: manager), detail: detail)
-        coordinator.bookmarks.validate(transport: coordinator.engine.transport)
+        coordinator.bookmarks.validate(hosts: coordinator.engine.hosts)
         didChangeView()
     }
 

@@ -28,8 +28,12 @@ struct CommitDetailsSessionTests {
         try await checkTree(runner, commit: nested)
 
         let store = CommitSignatureStore()
-        store.request(base, runner: runner)
-        store.request(target, runner: runner)
+        store.bind(
+            commitVerifier: { try await RepositoryHistory(runner: runner).signatures(of: $0) },
+            tagVerifier: { try await RepositoryReferences(runner: runner).signature(ofTag: $0) }
+        )
+        store.request(base)
+        store.request(target)
 
         // 签名查询的任务不对外暴露，只能等结果到达
         await until { store.signatures.count == 2 }
@@ -127,16 +131,20 @@ extension CommitDetailsSessionTests {
         let commit = try #require(page.commits.first)
 
         let tree = CommitTreeState()
-        await tree.open(commit, runner: runner)
+        let loadEntries: (String, String) async throws -> [TreeEntry] = { objectID, directory in
+            try await RepositoryFileViews(runner: runner).entries(ofTree: objectID, in: directory)
+        }
+
+        await tree.open(commit, location: runner.location, loadEntries: loadEntries)
         #expect(tree.rows.map(\.entry.path) == ["目录 一"])
 
         let folder = try #require(tree.rows.first?.entry)
-        await tree.toggle(folder, runner: runner)
+        await tree.toggle(folder, location: runner.location, loadEntries: loadEntries)
 
         #expect(tree.rows.map(\.depth) == [0, 1])
         #expect(tree.rows.last?.entry.path == "目录 一/文件 '二'.txt")
 
-        await tree.toggle(folder, runner: runner)
+        await tree.toggle(folder, location: runner.location, loadEntries: loadEntries)
         #expect(tree.rows.count == 1)
     }
 }

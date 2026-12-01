@@ -235,18 +235,19 @@ extension RepositoryWindowController {
 
     /// 读出提交的变更集后用外部比较工具查看；读取失败时显示错误。
     private func openDiffTool(for commit: HistoryCommit) {
-        guard let runner = session.runner else {
+        guard session.isConnected else {
             return
         }
 
+        let location = session.repository
+
         Task { [weak self] in
             do {
-                let changes = try await RepositoryHistory(runner: runner).changes(in: commit.id)
-
                 guard let self else { return }
+                let changes = try await session.commitChanges(in: commit.id)
                 session.openDiffTool(for: commit, files: RepositorySession.comparedFiles(changes))
             } catch {
-                self?.showFailure(AppFailure(error: error, opening: false, location: runner.location))
+                self?.showFailure(AppFailure(error: error, opening: false, location: location))
             }
         }
     }

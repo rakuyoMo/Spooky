@@ -25,11 +25,10 @@ struct AccountDialogTests {
         let instance = try #require(HostingInstance.gitlab(address: "https://git.example.com"))
         let other = try #require(HostingInstance.gitlab(address: "https://other.example.com"))
         let account = HostingAccount(instance: instance, username: "me", authentication: .personalAccessToken)
-        let add = AccountDialog.Purpose.add(.gitlabSelfManaged)
 
-        #expect(AccountDialog.isExisting("me", on: instance, for: add, among: [account]))
-        #expect(!AccountDialog.isExisting("me", on: other, for: add, among: [account]))
-        #expect(!AccountDialog.isExisting("you", on: instance, for: add, among: [account]))
-        #expect(!AccountDialog.isExisting("me", on: instance, for: .reauthenticate(account), among: [account]))
+        #expect(HostingAccountEngine.isExisting("me", on: instance, reauthenticating: nil, among: [account]))
+        #expect(!HostingAccountEngine.isExisting("me", on: other, reauthenticating: nil, among: [account]))
+        #expect(!HostingAccountEngine.isExisting("you", on: instance, reauthenticating: nil, among: [account]))
+        #expect(!HostingAccountEngine.isExisting("me", on: instance, reauthenticating: account, among: [account]))
     }
 }

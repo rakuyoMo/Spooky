@@ -196,8 +196,7 @@ extension HistoryListTests {
                 unpulled: false,
                 isParent: false,
                 selected: false,
-                signatures: CommitSignatureStore(),
-                runner: nil
+                signatures: CommitSignatureStore()
             )
             .frame(height: 24)
         }

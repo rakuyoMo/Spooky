@@ -66,7 +66,7 @@ extension SpookyApplicationController {
             let report = await DiagnosticReport.make(
                 bookmarks: bookmarks,
                 activities: engine.activities.items,
-                transport: engine.transport
+                hosts: engine.hosts
             )
 
             do {

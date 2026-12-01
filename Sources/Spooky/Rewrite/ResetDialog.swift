@@ -120,14 +120,14 @@ extension ResetDialog {
         let input = target
 
         // 输入停顿期间保留上一次的提交列表与错误，新结果出来后一次替换
-        guard !input.isEmpty, let runner = session.runner else {
+        guard !input.isEmpty, session.isConnected else {
             DialogAnimation.perform { leaving.show(nil, for: input) }
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            let commits = try await RepositoryRewrite(runner: runner).commitsLeaving(to: input)
+            let commits = try await session.commitsLeaving(to: input)
             try Task.checkCancellation()
 
             DialogAnimation.perform { leaving.show(commits, for: input) }

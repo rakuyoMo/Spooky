@@ -16,6 +16,17 @@ final class CommitSignatureStore {
     /// 已校验的提交签名，键是提交的完整哈希。
     private(set) var signatures: [String: CommitSignature] = [:]
 
+    /// 当前是否绑定了可执行签名校验的仓库。
+    private(set) var canVerify = false
+
+    /// 批量校验提交签名的委托。
+    @ObservationIgnored
+    private var commitVerifier: (@Sendable ([String]) async throws -> [String: CommitSignature])? = nil
+
+    /// 校验标签签名的委托。
+    @ObservationIgnored
+    private var tagVerifier: (@Sendable (String) async throws -> CommitSignature)? = nil
+
     /// 等待合并查询的提交。
     @ObservationIgnored
     private var pending = Set<String>()
@@ -32,9 +43,19 @@ final class CommitSignatureStore {
     @ObservationIgnored
     private var generation = 0
 
-    /// 请求校验一个提交；已有结果或已在查询中时不重复请求。
-    func request(_ commit: String, runner: GitRunner) {
-        guard !requested.contains(commit) else {
+    /// 绑定当前仓库的签名校验器；关闭或切换仓库时传入 nil。
+    func bind(
+        commitVerifier: (@Sendable ([String]) async throws -> [String: CommitSignature])?,
+        tagVerifier: (@Sendable (String) async throws -> CommitSignature)?
+    ) {
+        self.commitVerifier = commitVerifier
+        self.tagVerifier = tagVerifier
+        canVerify = commitVerifier != nil
+    }
+
+    /// 请求校验一个提交；没有绑定仓库、已有结果或已在查询中时不重复请求。
+    func request(_ commit: String) {
+        guard let commitVerifier, !requested.contains(commit) else {
             return
         }
 
@@ -60,7 +81,7 @@ final class CommitSignatureStore {
             batch = nil
 
             do {
-                let result = try await RepositoryHistory(runner: runner).signatures(of: commits)
+                let result = try await commitVerifier(commits)
 
                 guard generation == request else {
                     return
@@ -76,6 +97,21 @@ final class CommitSignatureStore {
                 requested.subtract(commits)
             }
         }
+    }
+
+    /// 校验一个标签的签名；没有绑定仓库时返回 nil，校验失败按无法校验返回。
+    func verifyTag(_ reference: String) async -> CommitSignature? {
+        guard let tagVerifier else {
+            return nil
+        }
+
+        let result = try? await tagVerifier(reference)
+
+        guard !Task.isCancelled else {
+            return nil
+        }
+
+        return result ?? CommitSignature(status: .cannotCheck)
     }
 
     /// 清空全部结果与进行中的请求。

@@ -71,10 +71,10 @@ extension UndoSessionTests {
         // 删掉选中的远端：选下一个，删的是最后一个时选上一个，一个不剩时没有
         let order = ["a", "b", "c"]
 
-        #expect(DeleteReferencesDialog.neighbor(of: "b", removing: ["b"], in: order) == "c")
-        #expect(DeleteReferencesDialog.neighbor(of: "c", removing: ["c"], in: order) == "b")
-        #expect(DeleteReferencesDialog.neighbor(of: "b", removing: ["b", "c"], in: order) == "a")
-        #expect(DeleteReferencesDialog.neighbor(of: "a", removing: order, in: order) == nil)
+        #expect(RepositorySession.neighborRemote(of: "b", removing: ["b"], in: order) == "c")
+        #expect(RepositorySession.neighborRemote(of: "c", removing: ["c"], in: order) == "b")
+        #expect(RepositorySession.neighborRemote(of: "b", removing: ["b", "c"], in: order) == "a")
+        #expect(RepositorySession.neighborRemote(of: "a", removing: order, in: order) == nil)
 
         // 前提不符：添加的远端在外部被删掉后撤销添加
         try await fixture.perform { Self.addRemote("origin", url: bare, in: session) }

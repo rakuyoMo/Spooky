@@ -4,6 +4,15 @@ import SpookyKit
 // MARK: - Terminology
 
 extension RepositorySession {
+    /// 发布仓库前的托管服务查询。
+    var publishService: PublishRepositoryService {
+        PublishRepositoryService(
+            accounts: pullRequests.accounts,
+            activities: activities,
+            repository: repository
+        )
+    }
+
     /// 选中远端对应 GitLab 时界面叫 Merge Request，其余叫 Pull Request。
     var usesMergeRequests: Bool {
         pullRequests.service(in: repository) == .gitlab

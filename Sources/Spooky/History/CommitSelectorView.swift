@@ -41,7 +41,7 @@ struct CommitSelectorView: View {
         }
         .frame(width: 480, height: 272)
         .onAppear {
-            state.open(runner: session.runner, head: session.status?.branch.oid)
+            session.openCommitSelector(state)
 
             // 第一页读完后当前版本仍在列表里就保留高亮，否则高亮第一行
             if let current {

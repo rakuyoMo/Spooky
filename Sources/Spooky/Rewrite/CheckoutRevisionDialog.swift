@@ -104,14 +104,14 @@ extension CheckoutRevisionDialog {
         let input = target
 
         // 输入停顿期间保留上一次的去向与错误，新结果出来后一次替换
-        guard !input.isEmpty, let runner = session.runner else {
+        guard !input.isEmpty, session.isConnected else {
             DialogAnimation.perform { destination.show(nil, for: input) }
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            let found = try await RepositoryRewrite(runner: runner).checkoutTarget(for: input)
+            let found = try await session.checkoutTarget(for: input)
             try Task.checkCancellation()
 
             DialogAnimation.perform { destination.show(found, for: input) }

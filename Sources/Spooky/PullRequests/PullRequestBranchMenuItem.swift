@@ -20,10 +20,10 @@ struct PullRequestBranchMenuItem: View {
 
         if let existing = session.pullRequest(forBranch: branch) {
             Button(session.pullRequestText("forBranch.show", branch)) {
-                guard let runner = session.runner else { return }
+                guard session.isConnected else { return }
 
                 session.showPullRequests()
-                session.pullRequests.select(existing.id, runner: runner)
+                session.selectPullRequest(existing.id)
             }
         } else {
             Button(session.pullRequestText("forBranch.create", reference.name)) {

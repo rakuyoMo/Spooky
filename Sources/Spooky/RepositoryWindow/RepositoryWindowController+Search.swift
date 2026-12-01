@@ -152,16 +152,7 @@ extension RepositoryWindowController {
                     return since + Self.messageScopeSuggestions(for: query)
                 }
 
-                guard let runner = history.runner, let head = history.branch?.oid else {
-                    return since
-                }
-
-                let others = await history.suggestions.suggestions(
-                    for: history.primarySearchKind,
-                    matching: query,
-                    runner: runner,
-                    head: head
-                )
+                let others = await history.searchSuggestions(for: history.primarySearchKind, matching: query)
 
                 return since + others
             },

@@ -68,12 +68,12 @@ extension SettingsPage {
 
     /// 身份档案。
     static let userProfiles = SettingsPage(key: "settings.profiles", symbol: "rectangle.stack.person.crop") { engine in
-        AnyView(UserProfilesSettingsView(transport: engine.transport))
+        AnyView(UserProfilesSettingsView(hosts: engine.hosts))
     }
 
     /// github.com、GitLab.com 与私有部署 GitLab 的账号。
     static let accounts = SettingsPage(key: "settings.accounts", symbol: "person.crop.circle") { engine in
-        AnyView(AccountsSettingsView(accounts: engine.accounts, activities: engine.activities))
+        AnyView(AccountsSettingsView(accountEngine: engine.accountEngine))
     }
 
     /// `~/.ssh/config` 里的主机别名。

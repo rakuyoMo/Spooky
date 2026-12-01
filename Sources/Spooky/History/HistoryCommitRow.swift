@@ -51,9 +51,6 @@ struct HistoryCommitRow: View {
     /// 窗口的签名结果，开启签名校验时行末显示签名按钮。
     let signatures: CommitSignatureStore
 
-    /// 校验签名与标签签名用的执行器。
-    let runner: GitRunner?
-
     /// 选中底是否为强调色：列表有焦点、窗口是 key window 时才是；历史列表的行视图随焦点更新，其它地方按强调色。
     var emphasized = true
 
@@ -236,7 +233,7 @@ extension HistoryCommitRow {
                 references: references,
                 isHead: isHead,
                 selected: showsSelectedColors,
-                runner: runner
+                signatures: signatures
             )
             .padding(.leading, small ? 4 : 0)
             .layoutPriority(0.5)
@@ -245,7 +242,7 @@ extension HistoryCommitRow {
 
     /// 开启签名校验时的签名按钮。
     private var signatureButton: some View {
-        CommitSignatureButton(store: signatures, commit: commit.id, runner: runner, small: small)
+        CommitSignatureButton(store: signatures, commit: commit.id, small: small)
     }
 
     /// 未推送的提交是上箭头，未拉取的是下箭头；中号行的箭头位始终占 12 × 12 pt，没有箭头时空着。

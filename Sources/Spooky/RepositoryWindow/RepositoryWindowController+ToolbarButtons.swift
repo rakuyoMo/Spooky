@@ -114,14 +114,14 @@ extension RepositoryWindowController {
 
         // 服务器断开时读不到远端配置，不等连接，不设远端的变量
         let readsRemotes = location.host == nil || session.connectionState == .connected
-        let runner = readsRemotes ? session.runner : nil
+        let session = session
         let transport = session.engine.transport
 
         Task { [weak self] in
             var remotes: [RemoteConfiguration] = []
 
-            if let runner {
-                remotes = (try? await RepositoryRemotes(runner: runner).configurations()) ?? []
+            if readsRemotes, session.isConnected {
+                remotes = (try? await session.remoteConfigurations()) ?? []
             }
 
             let variables = CustomToolbarScript.variables(location: location, branch: branch, remotes: remotes)

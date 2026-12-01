@@ -42,7 +42,7 @@ extension CustomToolbarScript {
     ///
     /// - Parameter folder: 这次运行的临时目录。
     static func commandScript(in folder: URL) -> String {
-        let quoted = GitRunner.shellQuoted(folder.path)
+        let quoted = "'" + folder.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
 
         return """
             #!/bin/sh

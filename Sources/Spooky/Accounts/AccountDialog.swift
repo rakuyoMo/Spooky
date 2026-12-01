@@ -66,20 +66,14 @@ struct AccountDialog: View {
         case validating
 
         /// 正在等用户在浏览器里授权；还没取到验证码时为 nil。
-        case authorizing(GitHubDeviceFlow.Authorization?)
+        case authorizing(DeviceAuthorization?)
     }
-
-    /// 要添加的账号已经在列表里：错误区写明，不弹提示框。
-    private struct ExistingAccount: Error { }
 
     /// 对话框的用途。
     let purpose: Purpose
 
-    /// 保存账号的地方。
-    let accounts: HostingAccounts
-
-    /// 所属应用的账号活动列表。
-    let activities: RepositoryActivities
+    /// 托管账号认证与校验服务。
+    let accountEngine: HostingAccountEngine
 
     /// 关闭对话框。
     let close: () -> Void
@@ -169,12 +163,11 @@ struct AccountDialog: View {
     ///
     /// - Parameters:
     ///   - purpose: 对话框的用途。
-    ///   - accounts: 保存账号的地方。
+    ///   - accountEngine: 托管账号认证与校验服务。
     ///   - close: 关闭对话框。
-    init(purpose: Purpose, accounts: HostingAccounts, activities: RepositoryActivities, close: @escaping () -> Void) {
+    init(purpose: Purpose, accountEngine: HostingAccountEngine, close: @escaping () -> Void) {
         self.purpose = purpose
-        self.accounts = accounts
-        self.activities = activities
+        self.accountEngine = accountEngine
         self.close = close
 
         switch purpose {
@@ -192,15 +185,15 @@ extension AccountDialog {
     ///
     /// - Parameters:
     ///   - purpose: 对话框的用途。
-    ///   - accounts: 保存账号的地方。
+    ///   - accountEngine: 托管账号认证与校验服务。
     ///   - window: 设置窗口。
-    static func present(_ purpose: Purpose, accounts: HostingAccounts, activities: RepositoryActivities, in window: NSWindow?) {
+    static func present(_ purpose: Purpose, accountEngine: HostingAccountEngine, in window: NSWindow?) {
         guard let window else {
             return
         }
 
         DialogWindow.present(on: window) { close in
-            AccountDialog(purpose: purpose, accounts: accounts, activities: activities, close: close)
+            AccountDialog(purpose: purpose, accountEngine: accountEngine, close: close)
         }
     }
 }
@@ -284,6 +277,11 @@ extension AccountDialog {
     /// 是重新认证。
     private var isReauthentication: Bool {
         if case .reauthenticate = purpose { true } else { false }
+    }
+
+    /// 重新认证时的原账号；添加新账号时为 nil。
+    private var reauthenticatingAccount: HostingAccount? {
+        if case .reauthenticate(let account) = purpose { account } else { nil }
     }
 
     /// 下拉里的认证方式。
@@ -393,30 +391,17 @@ extension AccountDialog {
             return
         }
 
+        let target = reauthenticatingAccount
+
         isExisting = false
 
         task = Task {
             do {
-                switch authentication {
-                case .oauth:
-                    DialogAnimation.perform { progress = .authorizing(nil) }
-                    let credential = try await authorize()
-                    DialogAnimation.perform { progress = .validating }
-                    try await save(credential, on: instance)
-
-                case .personalAccessToken:
-                    DialogAnimation.perform { progress = .validating }
-                    try await save(token.trimmingCharacters(in: .whitespacesAndNewlines), on: instance)
-
-                case .password:
-                    DialogAnimation.perform { progress = .validating }
-                    try await signIn(on: instance)
-                }
-
+                try await performSubmit(on: instance, target: target)
                 close()
             } catch is CancellationError {
                 DialogAnimation.perform { progress = .idle }
-            } catch is ExistingAccount {
+            } catch is HostingAccountEngine.ExistingAccountError {
                 DialogAnimation.perform { progress = .idle }
                 isExisting = true
             } catch {
@@ -426,87 +411,52 @@ extension AccountDialog {
         }
     }
 
-    /// 浏览器授权：取验证码、复制它并打开 GitHub 的验证页，再等用户授权。
-    private func authorize() async throws -> OAuthToken {
-        let flow = GitHubDeviceFlow(clientID: try HostingAccounts.githubClientID(), session: accounts.runtime.session)
-        let authorization = try await flow.start()
+    /// 按当前选中的认证方式调用托管账号服务完成认证与校验。
+    private func performSubmit(on instance: HostingInstance, target: HostingAccount?) async throws {
+        switch authentication {
+        case .oauth:
+            DialogAnimation.perform { progress = .authorizing(nil) }
 
-        DialogAnimation.perform { progress = .authorizing(authorization) }
-        openVerificationPage(authorization)
-
-        return try await flow.token(for: authorization)
-    }
-
-    /// 校验个人访问令牌对应的用户，能保存时保存。校验记进 Activity 的 Service 页，不属于任何仓库。
-    private func save(_ token: String, on instance: HostingInstance) async throws {
-        let user = try await verify(token, on: instance)
-        try accounts.save(user, on: instance, authentication: .personalAccessToken, token: token)
-    }
-
-    /// 校验浏览器授权换来的 OAuth 令牌并保存，连同刷新令牌与到期时间一起写进钥匙串。
-    private func save(_ token: OAuthToken, on instance: HostingInstance) async throws {
-        let user = try await verify(token.accessToken, on: instance)
-        try accounts.save(user, on: instance, authentication: .oauth, token: token)
-    }
-
-    /// 经 API 校验访问令牌对应的用户，并核对当前场景下可以保存。
-    private func verify(_ accessToken: String, on instance: HostingInstance) async throws -> HostingUser {
-        let user = try await activities.recordHosting(
-            title: AppLocalization.text("accounts.verify.title"),
-            repository: nil
-        ) {
-            try await HostingClient(instance: instance, token: accessToken, runtime: accounts.runtime).currentUser()
-        }
-
-        try requireSavable(user, on: instance)
-        return user
-    }
-
-    /// 用用户名与密码换令牌，再用换来的令牌读到对应的用户后保存；两步记在同一条 Activity 里，密码不保存。
-    private func signIn(on instance: HostingInstance) async throws {
-        let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let password = password
-
-        let (user, token) = try await activities.recordHosting(
-            title: AppLocalization.text("accounts.verify.title"),
-            repository: nil
-        ) {
-            let token = try await GitLabPasswordGrant(instance: instance, session: accounts.runtime.session).token(
-                username: username,
-                password: password
+            try await accountEngine.authorizeGitHub(
+                reauthenticating: target,
+                onAuthorization: { authorization in
+                    DialogAnimation.perform { progress = .authorizing(authorization) }
+                    openVerificationPage(authorization)
+                },
+                onValidating: {
+                    DialogAnimation.perform { progress = .validating }
+                }
             )
-            let client = HostingClient(instance: instance, authentication: .password, runtime: accounts.runtime) {
-                token.accessToken
-            }
 
-            return (try await client.currentUser(), token)
-        }
+        case .personalAccessToken:
+            DialogAnimation.perform { progress = .validating }
 
-        try requireSavable(user, on: instance)
-        try accounts.save(user, on: instance, authentication: .password, token: token)
-    }
+            try await accountEngine.savePersonalAccessToken(
+                token.trimmingCharacters(in: .whitespacesAndNewlines),
+                on: instance,
+                reauthenticating: target
+            )
 
-    /// 读到的用户能否保存：校验期间按了取消的不保存；重新认证时必须是原来的用户；添加时同一实例上不能已有这个用户名的账号。
-    private func requireSavable(_ user: HostingUser, on instance: HostingInstance) throws {
-        try Task.checkCancellation()
+        case .password:
+            DialogAnimation.perform { progress = .validating }
 
-        if case .reauthenticate(let account) = purpose, account.username != user.username {
-            throw HostingError.differentUser(user.username)
-        }
-
-        if Self.isExisting(user.username, on: instance, for: purpose, among: accounts.items) {
-            throw ExistingAccount()
+            try await accountEngine.signInGitLab(
+                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password,
+                on: instance,
+                reauthenticating: target
+            )
         }
     }
 
     /// 把验证码放进剪贴板并打开验证页。
-    private func openVerificationPage(_ authorization: GitHubDeviceFlow.Authorization) {
+    private func openVerificationPage(_ authorization: DeviceAuthorization) {
         copyCode(authorization)
         NSWorkspace.shared.open(authorization.verificationURL)
     }
 
     /// 把验证码放进剪贴板。
-    private func copyCode(_ authorization: GitHubDeviceFlow.Authorization) {
+    private func copyCode(_ authorization: DeviceAuthorization) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(authorization.userCode, forType: .string)
     }
@@ -534,25 +484,5 @@ extension AccountDialog {
         }
 
         return AppLocalization.text("accounts.host.invalid")
-    }
-
-    /// 添加时同一实例上已有这个用户名的账号；重新认证换的就是已有账号的令牌，不算。
-    ///
-    /// - Parameters:
-    ///   - username: 令牌对应的用户名。
-    ///   - instance: 账号所在的实例。
-    ///   - purpose: 对话框的用途。
-    ///   - accounts: 已登录的账号。
-    static func isExisting(
-        _ username: String,
-        on instance: HostingInstance,
-        for purpose: Purpose,
-        among accounts: [HostingAccount]
-    ) -> Bool {
-        guard case .add = purpose else {
-            return false
-        }
-
-        return accounts.contains { $0.instance == instance && $0.username == username }
     }
 }

@@ -204,88 +204,14 @@ extension DeleteReferencesDialog {
             )
 
         case .remoteBranches(let items):
-            // 按所属远端分组，每个远端一次推送
-            let groups = Dictionary(grouping: items.compactMap(session.remoteParts(of:)), by: \.remote)
-                .mapValues { $0.map { "refs/heads/" + $0.branch } }
-
-            return session.performGit(
-                { runner, output in
-                    for (remote, branches) in groups.sorted(by: { $0.key < $1.key }) {
-                        try await RepositoryReferences(runner: runner)
-                            .deleteRemoteBranches(branches, on: remote, onOutput: output.receive)
-                    }
-                },
-                title: title,
-                target: .push(groups.count == 1 ? groups.keys.first : nil),
-                touchesWorkingCopy: false,
-                available: { $0.canDeleteRemoteBranches(items) }
-            )
+            return session.perform(.deleteRemoteBranches(items: items, title: title))
 
         case .tags(let names):
             let remote = deletesRemoteTags && !remote.isEmpty ? remote : nil
-
-            return session.performGit(
-                { runner, output in
-                    let tags = RepositoryTags(runner: runner)
-                    try await tags.delete(names)
-
-                    if let remote {
-                        try await tags.deleteRemote(names, on: remote, onOutput: output.receive)
-                    }
-                },
-                title: title,
-                target: remote.map { .push($0) },
-                touchesWorkingCopy: false,
-                undo: remote == nil ? .reversible : .irreversible
-            )
+            return session.perform(.deleteTags(names: names, remote: remote, title: title))
 
         case .remotes(let names):
-            let order = session.history.snapshot?.remotes.map(\.name) ?? []
-
-            return session.performGit(
-                { runner, _ in
-                    for name in names {
-                        try await RepositoryRemotes(runner: runner).remove(name)
-                    }
-                },
-                title: AppLocalization.text(keys.submit),
-                touchesWorkingCopy: false,
-                undo: .removingRemotes(names),
-                success: { [session] in
-                    guard let selected = session.selectedRemote, names.contains(selected) else {
-                        return
-                    }
-
-                    // 删掉了选中的远端：选中同一分组里的下一个远端，没有时选上一个，一个都不剩时回到历史
-                    if let neighbor = Self.neighbor(of: selected, removing: names, in: order) {
-                        session.selectedRemote = neighbor
-                    } else {
-                        session.activeView = .history
-                        session.onActiveViewChange?()
-                    }
-                }
-            )
+            return session.perform(.removeRemotes(names: names, title: AppLocalization.text(keys.submit)))
         }
-    }
-}
-
-// MARK: - Helpers
-
-extension DeleteReferencesDialog {
-    /// 删掉一组远端后接替选中的远端：侧边栏顺序里选中项之后第一个没被删的，没有时取之前最近的一个。
-    ///
-    /// - Parameters:
-    ///   - selected: 被删掉的选中远端。
-    ///   - removed: 这次删掉的远端。
-    ///   - order: 删除前侧边栏里远端的顺序。
-    static func neighbor(of selected: String, removing removed: [String], in order: [String]) -> String? {
-        guard let index = order.firstIndex(of: selected) else {
-            return nil
-        }
-
-        let remaining = { (name: String) in !removed.contains(name) }
-
-        return order[(index + 1)...].first(where: remaining)
-            ?? order[..<index].last(where: remaining)
     }
 }

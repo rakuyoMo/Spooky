@@ -188,20 +188,11 @@ extension RepositoryWindowController {
                 session: session,
                 request: request,
                 cancel: close,
-                submit: { [weak self] title, progress, target, undo, action in
+                submit: { command in
                     // 只有写操作真正开始或转为询问才关闭表单；服务器已断开时保留未发送的参数
-                    guard
-                        let self,
-                        session.repository == repository,
-                        startOperation(
-                            request.kind,
-                            title: title,
-                            progress: progress,
-                            target: target,
-                            undo: undo,
-                            action: action
-                        )
-                    else { return false }
+                    guard session.repository == repository, session.perform(command) else {
+                        return false
+                    }
 
                     close()
                     return true
@@ -376,60 +367,5 @@ extension RepositoryWindowController {
         }
 
         return (showsManager ? session.selectedRecentLocation : session.repository) != nil
-    }
-}
-
-// MARK: - Private
-
-extension RepositoryWindowController {
-    /// 开始操作对话框提交的写操作：勾选了检出的新建与跟踪分支带整页进度，有本地修改时先询问是否储藏，
-    /// 执行时被本地改动挡住不再询问；拉取与合并被本地改动挡住时按设置询问是否先储藏。
-    ///
-    /// - Returns: 是否已开始执行或已转为询问。
-    private func startOperation(
-        _ kind: RepositoryActionRequest.Kind,
-        title: String,
-        progress: String?,
-        target: ActivityTarget?,
-        undo: UndoRecording,
-        action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void
-    ) -> Bool {
-        // 轮到时按打开对话框的入口规则再核对
-        let available: @MainActor (RepositorySession) -> Bool = { session in
-            switch kind {
-            case .create, .track: session.canCreateBranchFromReference
-            case .fetch: session.canFetch
-            case .pull: session.canPull
-            case .push: session.canPush
-            case .publish: session.canPublish
-            case .merge: session.canMerge
-            }
-        }
-
-        if let progress, [.create, .track].contains(kind) {
-            return session.performCheckout(
-                action,
-                title: title,
-                progress: progress,
-                target: target,
-                offersAutoStash: false,
-                undo: undo,
-                available: available
-            )
-        }
-
-        // 不检出的新建与跟踪分支、获取、推送与发布只改动引用
-        let touchesWorkingCopy = [.pull, .merge].contains(kind)
-
-        return session.performGit(
-            action,
-            title: title,
-            progress: progress,
-            target: target,
-            offersAutoStash: touchesWorkingCopy,
-            touchesWorkingCopy: touchesWorkingCopy,
-            undo: undo,
-            available: available
-        )
     }
 }

@@ -132,6 +132,23 @@ extension RepositoryHistoryState {
     func row(of id: String) -> Int? {
         rows.firstIndex { $0.commit?.id == id }
     }
+
+    /// 按条件类型与查询文本读取历史搜索框的补全候选。
+    func searchSuggestions(
+        for kind: HistorySearchCondition.Kind,
+        matching query: String
+    ) async -> [ContributorSuggestion] {
+        guard let runner, let head = branch?.oid else {
+            return []
+        }
+
+        return await suggestions.suggestions(
+            for: kind,
+            matching: query,
+            runner: runner,
+            head: head
+        )
+    }
 }
 
 // MARK: - Private

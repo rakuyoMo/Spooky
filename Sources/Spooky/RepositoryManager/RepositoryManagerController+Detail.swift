@@ -75,8 +75,8 @@ extension RepositoryManagerController {
 
         window?.presentDialog { [weak self] close in
             EditDescriptionDialog(text: summary.description ?? "", close: close) { text in
-                self?.write(location, title: AppLocalization.text("bookmarks.description.edit")) {
-                    try await $0.setRepositoryDescription(text)
+                self?.write(location, title: AppLocalization.text("bookmarks.description.edit")) { hosts in
+                    try await hosts.setRepositoryDescription(text, at: location)
                 }
             }
         }
@@ -94,8 +94,8 @@ extension RepositoryManagerController {
                 email: summary.committer?.email ?? "",
                 close: close
             ) { name, email in
-                self?.write(location, title: AppLocalization.text("bookmarks.identity.edit")) {
-                    try await WorkingCopyOperations(runner: $0).applyIdentity(name: name, email: email, signingKey: nil)
+                self?.write(location, title: AppLocalization.text("bookmarks.identity.edit")) { hosts in
+                    try await hosts.applyIdentity(name: name, email: email, signingKey: nil, at: location)
                 }
             }
         }
@@ -107,8 +107,8 @@ extension RepositoryManagerController {
             return
         }
 
-        write(location, title: AppLocalization.text("bookmarks.detail.unset")) {
-            try await WorkingCopyOperations(runner: $0).clearIdentity()
+        write(location, title: AppLocalization.text("bookmarks.detail.unset")) { hosts in
+            try await hosts.clearIdentity(at: location)
         }
     }
 
@@ -146,9 +146,13 @@ extension RepositoryManagerController {
             submitTitle: AppLocalization.text("profiles.apply.submit"),
             close: close
         ) { [weak self] _ in
-            self?.write(location, title: AppLocalization.text("profiles.apply")) {
-                try await WorkingCopyOperations(runner: $0)
-                    .applyIdentity(name: profile.name, email: profile.email, signingKey: profile.signingKey)
+            self?.write(location, title: AppLocalization.text("profiles.apply")) { hosts in
+                try await hosts.applyIdentity(
+                    name: profile.name,
+                    email: profile.email,
+                    signingKey: profile.signingKey,
+                    at: location
+                )
             }
         }
     }
@@ -159,11 +163,11 @@ extension RepositoryManagerController {
     /// - Parameters:
     ///   - location: 详情区的仓库。
     ///   - title: 已本地化的操作名称。
-    ///   - operation: 经连接检查后的执行器完成的写入。
+    ///   - operation: 经主机引擎完成的写入。
     private func write(
         _ location: RepositoryLocation,
         title: String,
-        operation: @escaping @Sendable (GitRunner) async throws -> Void
+        operation: @escaping @Sendable (HostEngine) async throws -> Void
     ) {
         let write = RepositoryWrite(location: location, session: nil, title: title, touchesWorkingCopy: false)
 
@@ -176,8 +180,7 @@ extension RepositoryManagerController {
 
         Task { [weak self] in
             do {
-                let runner = try await hosts.openedRunner(for: location)
-                try await operation(runner)
+                try await operation(hosts)
             } catch {
                 self?.window?.showFailure(AppFailure(error: error, opening: false, location: location, writing: true))
             }

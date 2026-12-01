@@ -47,11 +47,11 @@ struct QuickActionCatalog {
 
     /// HEAD 树中的全部文件；结果只由 HEAD 的哈希决定，调用方按哈希复用。HEAD 未出生时为 nil。
     func headFiles() async throws -> (head: String, paths: [String])? {
-        guard let runner = session.runner, let head = session.status?.branch.oid else {
+        guard session.isConnected, let head = session.status?.branch.oid else {
             return nil
         }
 
-        let entries = try await RepositoryFileViews(runner: runner).files(in: head)
+        let entries = try await session.files(in: head)
 
         return (head, entries.filter { !$0.isSubmodule && !$0.isDirectory }.map(\.path))
     }
@@ -60,29 +60,14 @@ struct QuickActionCatalog {
     func commits(matching query: String) async throws -> [QuickActionObject] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard let runner = session.runner, let head = session.status?.branch.oid, !text.isEmpty else {
+        guard session.isConnected, !text.isEmpty else {
             return []
         }
 
-        let history = RepositoryHistory(runner: runner)
+        let isHash = text.wholeMatch(of: Self.hashPattern) != nil
+        let matches = try await session.searchQuickActionCommits(matching: text, isHash: isHash)
 
-        guard text.wholeMatch(of: Self.hashPattern) != nil else {
-            let message = HistoryQuery(conditions: [HistorySearchCondition(kind: .message, text: text)])
-            let page = try await history.page(roots: [head], query: message, limit: 100)
-
-            return page.commits.map { QuickActionObject.commit($0, onHead: true) }
-        }
-
-        // 哈希在所有引用与 HEAD 可达的提交里解析，再判断它能否从 HEAD 到达
-        let tips = session.history.snapshot?.references.filter { $0.objectType == "commit" }.map(\.objectID) ?? []
-        let roots = Array(Set(tips + [head])).sorted()
-        let lookup = HistoryQuery(conditions: [HistorySearchCondition(kind: .hash, text: text)])
-
-        guard let commit = try await history.page(roots: roots, query: lookup, limit: 1).commits.first else {
-            return []
-        }
-
-        return [.commit(commit, onHead: try await history.contains(commit.id, roots: [head]))]
+        return matches.map { QuickActionObject.commit($0.commit, onHead: $0.onHead) }
     }
 }
 
@@ -312,7 +297,7 @@ extension QuickActionCatalog {
     private func isAvailable(locationAction action: QuickAction) -> Bool {
         switch action {
         case .createSnapshot: session.canSaveStash
-        case .showFile, .showFileHistory, .showBlame, .openInEditor: session.runner != nil
+        case .showFile, .showFileHistory, .showBlame, .openInEditor: session.isConnected
         default: true
         }
     }

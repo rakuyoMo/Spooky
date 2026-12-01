@@ -160,18 +160,16 @@ extension RebaseOntoDialog {
         let (current, new) = (currentBase, newBase)
 
         // 参数变化后保留上一次的影响范围与错误，新结果出来后一次替换
-        guard let runner = session.runner, !new.isEmpty, partial || !current.isEmpty else {
+        guard session.isConnected, !new.isEmpty, partial || !current.isEmpty else {
             show(nil, error: AppLocalization.text("rewrite.rebaseOnto.missing"), for: input)
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            let rewrite = RepositoryRewrite(runner: runner)
-            let references = RepositoryReferences(runner: runner)
             let head = session.status?.branch.oid
 
-            if try await references.resolve(new) == head {
+            if try await session.resolveRevision(new) == head {
                 show(nil, error: AppLocalization.text("rewrite.rebaseOnto.newIsHead"), for: input)
                 return
             }
@@ -179,12 +177,12 @@ extension RebaseOntoDialog {
             let found: Scope
 
             if partial {
-                found = try await .plan(rewrite.plan(.rebase(commits, onto: new)))
-            } else if try await references.resolve(current) == head {
+                found = try await .plan(session.rewritePlan(.rebase(commits, onto: new)))
+            } else if try await session.resolveRevision(current) == head {
                 show(nil, error: AppLocalization.text("rewrite.rebaseOnto.currentIsHead"), for: input)
                 return
             } else {
-                found = try await .range(rewrite.rebasePreview(from: current))
+                found = try await .range(session.rebasePreview(from: current))
             }
 
             try Task.checkCancellation()

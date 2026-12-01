@@ -157,17 +157,17 @@ struct FileSelectorView: View {
     private func load() async {
         failure = nil
 
-        guard let runner = session.runner, let revision = revision ?? session.status?.branch.oid else {
+        guard session.isConnected, let revision = revision ?? session.status?.branch.oid else {
             paths = []
             return
         }
 
         do {
-            paths = try await RepositoryFileViews(runner: runner).files(in: revision)
+            paths = try await session.files(in: revision)
                 .filter { !$0.isSubmodule }
                 .map(\.path)
         } catch {
-            failure = AppFailure(error: error, opening: false, location: runner.location)
+            failure = AppFailure(error: error, opening: false, location: session.repository)
         }
     }
 }

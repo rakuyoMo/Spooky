@@ -12,9 +12,6 @@ struct CommitSignatureButton: View {
     /// 这一行的提交。
     let commit: String
 
-    /// 校验用的执行器；没有仓库时为空。
-    let runner: GitRunner?
-
     /// 小号行用 10 pt 图标，中号行用 12 pt。
     let small: Bool
 
@@ -40,11 +37,11 @@ struct CommitSignatureButton: View {
             .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
                 SignaturePopover(signature: signature)
             }
-        } else if verifies, let runner {
+        } else if verifies, store.canVerify {
             // 还没有结果时登记请求，结果到达后按钮随之出现
             Color.clear
                 .frame(width: 0, height: 0)
-                .task(id: commit) { store.request(commit, runner: runner) }
+                .task(id: commit) { store.request(commit) }
         }
     }
 }
@@ -212,8 +209,8 @@ struct TagBadgeButton<Label: View>: View {
     /// 标签的完整引用名。
     let reference: String
 
-    /// 校验用的执行器；没有仓库时点击无效。
-    let runner: GitRunner?
+    /// 窗口的签名校验入口。
+    let signatures: CommitSignatureStore
 
     /// 是否带 Show Signature 的操作提示；提交行把整行合成一个读屏元素，同一行只有第一个标签带。
     let showsHint: Bool
@@ -236,7 +233,7 @@ struct TagBadgeButton<Label: View>: View {
         .buttonStyle(.plain)
         .accessibilityHint(showsHint ? AppLocalization.text("signature.show") : "")
         .popover(isPresented: $showsPopover, arrowEdge: .top) {
-            TagSignaturePopover(reference: reference, runner: runner)
+            TagSignaturePopover(reference: reference, signatures: signatures)
         }
     }
 }
@@ -250,8 +247,8 @@ struct TagSignaturePopover: View {
     /// 标签的完整引用名。
     let reference: String
 
-    /// 校验用的执行器；没有仓库时弹窗一直是空的。
-    let runner: GitRunner?
+    /// 窗口的签名校验入口。
+    let signatures: CommitSignatureStore
 
     /// 校验结果；正在校验时为空。
     @State
@@ -265,16 +262,10 @@ struct TagSignaturePopover: View {
 
     /// 校验标签签名；校验失败按无法校验显示。
     private func verify() async {
-        guard let runner else {
+        guard let result = await signatures.verifyTag(reference) else {
             return
         }
 
-        let result = try? await RepositoryReferences(runner: runner).signature(ofTag: reference)
-
-        guard !Task.isCancelled else {
-            return
-        }
-
-        signature = result ?? CommitSignature(status: .cannotCheck)
+        signature = result
     }
 }

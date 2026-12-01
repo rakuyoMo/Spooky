@@ -500,12 +500,12 @@ extension RepositorySidebarView {
 extension RepositorySidebarView {
     /// 读出各远端的设置；读取失败或仓库已断开时清空，提示只写远端名。
     private func loadRemoteConfigurations() async {
-        guard let runner = session.runner else {
+        guard session.isConnected else {
             remoteConfigurations = [:]
             return
         }
 
-        let configurations = try? await RepositoryRemotes(runner: runner).configurations()
+        let configurations = try? await session.remoteConfigurations()
 
         // 读取期间换了仓库或设置又变了时，这次的结果交给新的读取覆盖
         guard !Task.isCancelled else {

@@ -91,12 +91,12 @@ extension SetParentBranchDialog {
         repository = session.repository
         parent = candidates.first?.id ?? ""
 
-        guard let runner = session.runner else {
+        guard session.isConnected else {
             return
         }
 
         do {
-            currentParent = try await RepositoryReferences(runner: runner).metadata()[branch.id]?.parent
+            currentParent = try await session.branchMetadata()[branch.id]?.parent
 
             if let currentParent, candidates.contains(where: { $0.id == currentParent }) {
                 parent = currentParent

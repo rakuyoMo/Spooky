@@ -83,44 +83,6 @@ struct PublishRepositoryDialog: View {
     }
 }
 
-// MARK: - Rules
-
-extension PublishRepositoryDialog {
-    /// 预填的远端名：`origin` 没被占用时用它，否则依次试 `origin-2`、`origin-3`……，取第一个没被占用的。
-    ///
-    /// - Parameter names: 仓库已有的远端名。
-    static func remoteName(avoiding names: [String]) -> String {
-        guard names.contains("origin") else {
-            return "origin"
-        }
-
-        var suffix = 2
-
-        while names.contains("origin-" + String(suffix)) {
-            suffix += 1
-        }
-
-        return "origin-" + String(suffix)
-    }
-
-    /// Account 下拉的项：按账号列表的顺序，每个账号先是本人，再是它的组织，组织按路径升序；还没读到所有者的账号没有项。
-    ///
-    /// - Parameters:
-    ///   - accounts: 已登录的账号。
-    ///   - owners: 已读到的各账号的所有者。
-    static func items(of accounts: [HostingAccount], owners: [UUID: [HostingOwner]]) -> [PublishOwner] {
-        accounts.flatMap { account in
-            let loaded = owners[account.id] ?? []
-            let users = loaded.filter(\.isUser)
-            let organizations = loaded
-                .filter { !$0.isUser }
-                .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-
-            return (users + organizations).map { PublishOwner(account: account, owner: $0) }
-        }
-    }
-}
-
 // MARK: - Layout
 
 extension PublishRepositoryDialog {
@@ -249,7 +211,7 @@ extension PublishRepositoryDialog {
 
     /// Account 下拉的项。
     private var items: [PublishOwner] {
-        Self.items(of: accounts, owners: owners)
+        PublishRepositoryService.items(of: accounts, owners: owners)
     }
 
     /// 选中项：用户选过且还在下拉里时是它，否则是下拉的第一项。
@@ -317,7 +279,7 @@ extension PublishRepositoryDialog {
     /// 远端名避开已有的远端，仓库名取工作区的目录名。
     private func prepare() {
         if remote.isEmpty {
-            remote = Self.remoteName(avoiding: session.history.snapshot?.remotes.map(\.name) ?? [])
+            remote = PublishRepositoryService.remoteName(avoiding: session.history.snapshot?.remotes.map(\.name) ?? [])
         }
 
         if name.isEmpty {
@@ -327,29 +289,14 @@ extension PublishRepositoryDialog {
 
     /// 为每个账号并发读一次可以在其下新建仓库的所有者，读到一个账号就把它的项加进下拉；失败的账号没有项。
     private func loadOwners() async {
-        let repository = session.repository
-        let title = AppLocalization.text("publish.loadOwners.title")
-        let activities = session.activities
-        let clients = accounts.compactMap { account in
-            session.pullRequests.accounts.client(for: account).map { (account.id, $0) }
-        }
+        await session.publishService.loadOwners(for: accounts) { id, result in
+            switch result {
+            case .success(let loaded):
+                owners[id] = loaded
 
-        await withTaskGroup(of: (UUID, Result<[HostingOwner], any Error>).self) { group in
-            for (id, client) in clients {
-                group.addTask {
-                    await (id, Self.owners(using: client, title: title, repository: repository, activities: activities))
-                }
-            }
-
-            for await (id, result) in group {
-                switch result {
-                case .success(let loaded):
-                    owners[id] = loaded
-
-                case .failure(let error):
-                    guard !Task.isCancelled else { continue }
-                    ownerFailures[id] = AppFailure(error: error, opening: false, location: nil).details
-                }
+            case .failure(let error):
+                guard !Task.isCancelled else { return }
+                ownerFailures[id] = AppFailure(error: error, opening: false, location: nil).details
             }
         }
     }
@@ -359,23 +306,17 @@ extension PublishRepositoryDialog {
         exists = false
         checkFailure = ""
 
-        guard
-            let selection,
-            !name.isEmpty,
-            let client = session.pullRequests.accounts.client(for: selection.account)
-        else {
+        guard let selection, !name.isEmpty else {
             return
         }
 
         do {
             try await Task.sleep(for: .milliseconds(400))
 
-            exists = try await session.activities.recordHosting(
-                title: AppLocalization.text("publish.checkName.title"),
-                repository: session.repository
-            ) {
-                try await client.repositoryExists(selection.owner.path + "/" + name)
-            }
+            exists = try await session.publishService.repositoryExists(
+                path: selection.owner.path + "/" + name,
+                account: selection.account
+            )
         } catch {
             guard !Task.isCancelled else { return }
             checkFailure = AppFailure(error: error, opening: false, location: nil).details
@@ -398,53 +339,5 @@ extension PublishRepositoryDialog {
         )
 
         if started { close() }
-    }
-}
-
-// MARK: - Owner Loading
-
-extension PublishRepositoryDialog {
-    /// 用一个账号的客户端读所有者，记一条 Activity；失败作为结果返回，供并发读取时按账号收集。
-    ///
-    /// - Parameters:
-    ///   - client: 账号的 API 客户端。
-    ///   - title: Activity 的标题。
-    ///   - repository: Activity 所属的仓库。
-    private static func owners(
-        using client: HostingClient,
-        title: String,
-        repository: RepositoryLocation?,
-        activities: RepositoryActivities
-    ) async -> Result<[HostingOwner], any Error> {
-        do {
-            let owners = try await activities.recordHosting(title: title, repository: repository) {
-                try await client.owners()
-            }
-
-            return .success(owners)
-        } catch {
-            return .failure(error)
-        }
-    }
-}
-
-// MARK: - PublishOwner
-
-/// Account 下拉的一项：新建仓库用的账号，与仓库建在其下的所有者。
-struct PublishOwner: Hashable, Identifiable {
-    /// 新建仓库用的账号。
-    let account: HostingAccount
-
-    /// 账号本人或它的组织。
-    let owner: HostingOwner
-
-    /// 账号与所有者合起来的标识。
-    var id: String {
-        account.id.uuidString + "/" + owner.id
-    }
-
-    /// 本人写 “用户名 – 实例”，组织写路径。
-    var title: String {
-        owner.isUser ? account.username + " – " + account.instance.displayName : owner.path
     }
 }
