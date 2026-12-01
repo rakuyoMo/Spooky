@@ -325,25 +325,14 @@ extension UserProfilesSettingsView {
 
     /// 在设置窗口上打开编辑框；关闭后重新列出密钥，agent 里的密钥可能在编辑期间增减。
     private func edit(_ profile: UserProfile) {
-        guard let window = NSApp.keyWindow else {
-            return
-        }
-
-        let profiles = profiles
-
-        DialogWindow.present(on: window) { close in
-            UserProfileEditor(
-                profile: profile,
-                isNew: !profiles.contains { $0.id == profile.id },
-                profiles: profiles,
-                keys: keys,
-                transport: transport,
-                onSave: save
-            ) {
-                close()
-                Task { keys = await SigningKeys.local(settings: transport.localSettings) }
-            }
-        }
+        UserProfileEditor.present(
+            profile,
+            profiles: profiles,
+            keys: keys,
+            transport: transport,
+            in: NSApp.keyWindow,
+            callbacks: (save, { Task { keys = await SigningKeys.local(settings: transport.localSettings) } })
+        )
     }
 
     /// 新建的档案追加到列表末尾，已有的档案原位更新，并选中它。
@@ -452,6 +441,38 @@ struct UserProfileEditor: View {
         self.onSave = onSave
         self.close = close
         configuredKey = profile.signingKey
+    }
+}
+
+// MARK: - UserProfileEditor Presenting
+
+extension UserProfileEditor {
+    /// 以 sheet 编辑档案；保存交回设置页，关窗时由设置页重新读取签名密钥。
+    static func present(
+        _ profile: UserProfile,
+        profiles: [UserProfile],
+        keys: [SigningKey],
+        transport: TransportRuntime,
+        in window: NSWindow?,
+        callbacks: (save: (UserProfile) -> Void, closed: () -> Void)
+    ) {
+        guard let window else {
+            return
+        }
+
+        DialogWindow.present(on: window) { close in
+            UserProfileEditor(
+                profile: profile,
+                isNew: !profiles.contains { $0.id == profile.id },
+                profiles: profiles,
+                keys: keys,
+                transport: transport,
+                onSave: callbacks.save
+            ) {
+                close()
+                callbacks.closed()
+            }
+        }
     }
 }
 

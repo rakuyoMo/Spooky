@@ -115,9 +115,9 @@ struct DialogSizingTests {
             UserProfile(title: "Work", name: "", email: ""),
             profiles: [],
             keys: [],
+            transport: TransportRuntime(),
             in: parent,
-            save: { _ in },
-            closed: { }
+            callbacks: ({ _ in }, { })
         )
 
         try await Self.expectDialogWindow(on: parent)
