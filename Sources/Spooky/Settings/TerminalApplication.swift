@@ -225,3 +225,34 @@ enum TerminalLauncher {
         }.value
     }
 }
+
+// MARK: - RepositoryLocation + Terminal
+
+extension RepositoryLocation {
+    /// macOS 终端中的本机 `cd` 或交互式 SSH 命令，每层 shell 的数据各自按 POSIX 规则转义。
+    var terminalCommand: String {
+        switch self {
+        case .local(let path):
+            return "cd -- " + Self.posixShellQuoted(path)
+
+        case .remote(let host, let path):
+            let enter = "cd -- " + Self.posixShellQuoted(path) + " && exec \"$SHELL\" -l"
+            let options = ["-a", "-o", "ForwardAgent=no", "-o", "StrictHostKeyChecking=yes", "--", host]
+
+            // 每个参数各自转义后拼成一条 ssh 命令
+            let ssh = { (arguments: [String]) in
+                (["/usr/bin/ssh"] + arguments).map(Self.posixShellQuoted).joined(separator: " ")
+            }
+
+            // 服务器不给终端时（如公钥带 no-pty 限制），带 -t 的 ssh 不执行命令、以 255 退出；
+            // 这时不要终端再连一次，登录 shell 加 -i 才显示提示符
+            return ssh(["-t"] + options + [enter])
+                + " || { [ $? -eq 255 ] && " + ssh(["-T"] + options + [enter + " -i"]) + "; }"
+        }
+    }
+
+    /// 用单引号包裹单个 POSIX shell 参数，转义内部单引号。
+    private static func posixShellQuoted(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}

@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SpookyDomain
 import Subprocess
 
 // MARK: - GitRunner
@@ -161,7 +162,7 @@ public struct GitRunner: Sendable {
                 onOutput: onOutput
             ).value
         } catch let error as GitError {
-            let command = RepositoryOperationQueue.command(in: arguments) ?? "git"
+            let command = GitCommand.command(in: arguments) ?? "git"
             let exitCode = error.exitCode.map(String.init) ?? "-"
             let category = String(describing: error.category)
 
@@ -176,7 +177,7 @@ public struct GitRunner: Sendable {
 
             throw error
         } catch is CancellationError {
-            let command = RepositoryOperationQueue.command(in: arguments) ?? "git"
+            let command = GitCommand.command(in: arguments) ?? "git"
             Self.logger.info("Git 子命令 \(command, privacy: .public) 在排队或执行中被取消")
 
             // 保留 M1 的取消错误语义，排队取消同样携带原始业务参数。
@@ -217,7 +218,7 @@ public struct GitRunner: Sendable {
         return GitOperation { event in
             try await transport.queue.perform(
                 at: location,
-                writing: !RepositoryOperationQueue.isReadOnly(arguments),
+                writing: !GitCommand.isReadOnly(arguments),
                 transaction: transaction
             ) {
                 event(.started)
@@ -260,9 +261,32 @@ public struct GitRunner: Sendable {
 
 }
 
+// MARK: GitTransportPort
+
+extension GitRunner: GitTransportPort {
+    /// 用传入的选项选择当前运行环境的本机或 SSH 执行路径。
+    package func execute(
+        _ arguments: [String],
+        input: Data?,
+        options: ExecutionOptions,
+        onOutput: (@Sendable (GitOutputEvent) -> Void)?
+    ) async throws -> GitCommandResult {
+        try await allowingInteraction(options.allowsInteraction).execute(
+            arguments,
+            input: input,
+            acceptedExitCodes: options.acceptedExitCodes,
+            outputMode: options.outputMode,
+            onOutput: onOutput
+        )
+    }
+}
+
 // MARK: - Execution Configuration
 
 extension GitRunner {
+    /// 当前 Git 执行环境中的空设备。
+    var nullDevicePath: String { "/dev/null" }
+
     /// 给同一仓库的一组命令指定交互方式，同时保留连接、凭据与写操作记录。
     public func allowingInteraction(_ allowed: Bool) -> Self {
         var runner = self
@@ -311,11 +335,11 @@ extension GitRunner {
 
         // 网络命令需要 askpass，本机 SSH 解锁后由系统 agent 保留密钥；会生成提交与标签的命令可能经 ssh-keygen 签名，私钥口令同样经中继询问。
         // 添加与更新子模块会克隆或获取子模块仓库，Git LFS 的传输要向 LFS 服务器认证，读取以外的 submodule 与 lfs 子命令同样经中继执行。
-        let command = RepositoryOperationQueue.command(in: arguments) ?? ""
+        let command = GitCommand.command(in: arguments) ?? ""
         let authenticates =
             ["fetch", "push", "ls-remote", "clone", "commit", "merge", "rebase", "cherry-pick", "revert", "tag"]
                 .contains(command)
-                || (["submodule", "lfs"].contains(command) && !RepositoryOperationQueue.isReadOnly(arguments))
+                || (["submodule", "lfs"].contains(command) && !GitCommand.isReadOnly(arguments))
 
         if let credentialHandler, authenticates {
             return try await LocalGitAuthentication.execute(
@@ -368,107 +392,5 @@ extension GitRunner {
             .updating(Self.environmentOverrides)
 
         return (settings.gitExecutable, environment)
-    }
-}
-
-// MARK: - Error Category
-
-extension GitRunner {
-    /// 固定 locale 下区分仓库、分支与网络失败，原始输出仍保留在结果中。
-    static func category(for result: GitCommandResult) -> GitError.Category {
-        let stderr = String(decoding: result.standardError, as: UTF8.self).lowercased()
-        let stdout = String(decoding: result.standardOutput, as: UTF8.self).lowercased()
-        let command = RepositoryOperationQueue.command(in: result.arguments)
-
-        // 网络错误按具体诊断分类；凭据与仓库权限错误不使用宽泛的 “not found” 匹配。
-        if
-            stderr.contains("has no upstream branch") || stderr.contains("no upstream configured")
-            || stderr.contains("no tracking information")
-        {
-            return .noUpstream
-        }
-        if stderr.contains("is not fully merged") { return .branchNotMerged }
-
-        // 变基开始前检查已跟踪的文件，有改动时以 “cannot rebase: You have …” 或 “… Your index …” 拒绝
-        if stderr.contains("would be overwritten by") || stderr.contains("cannot rebase: you") { return .localChanges }
-        if
-            command == "push",
-            stderr.contains("[rejected]") || stderr.contains("[remote rejected]")
-            || stdout.split(separator: "\n").contains(where: { $0.hasPrefix("!\t") })
-        {
-            return .pushRejected
-        }
-        if stderr.contains("connection timed out") || stderr.contains("operation timed out") {
-            return .connectionTimedOut
-        }
-        if
-            stderr.contains("authentication failed") || stderr.contains("permission denied (publickey")
-            || stderr.contains("too many authentication failures")
-            || stderr.contains("could not read username")
-            || stderr.contains("could not read password")
-        {
-            return .authenticationFailed
-        }
-        if
-            stderr.contains("does not appear to be a git repository")
-            || stderr.contains("repository not found")
-            || (stderr.contains("repository '") && stderr.contains("' not found"))
-        {
-            return .remoteNotFound
-        }
-        if
-            [
-                "connection refused", "could not resolve hostname", "could not resolve host:",
-                "connection reset", "connection closed", "network is unreachable", "broken pipe",
-            ]
-                .contains(where: stderr.contains)
-        {
-            return .connectionUnavailable
-        }
-
-        if stderr.contains("index.lock"), stderr.contains("file exists") {
-            return .indexLocked
-        }
-
-        // OpenPGP 签名失败有固定文案；SSH 签名只转述 ssh-keygen 的输出，随后以无法写入提交对象结束，标签则报无法签名。
-        if
-            stderr.contains("gpg failed to sign the data")
-            || stderr.contains("unable to sign the tag")
-            || stderr.contains("failed to write commit object")
-            && [
-                "ssh-keygen", "load key", "public key", "private key", "signingkey", "signing key",
-                "sign message", "fingerprint",
-            ]
-            .contains(where: stderr.contains)
-        {
-            return .signingFailed
-        }
-
-        // Git 经 /bin/sh 启动 LFS 过滤器，找不到 git-lfs 时 bash 报 “git-lfs: command not found”，dash 报 “git-lfs: not found”
-        if stderr.contains(/git-lfs: (command )?not found/) {
-            return .lfsUnavailable
-        }
-
-        guard result.exitCode == 128 else {
-            return .commandFailed
-        }
-
-        if stderr.hasPrefix("fatal: not a git repository") {
-            return .notRepository
-        }
-
-        if stderr.hasPrefix("fatal: this operation must be run in a work tree") {
-            return .notWorkingTree
-        }
-
-        if stderr.hasPrefix("fatal: cannot change to") {
-            return .pathUnavailable
-        }
-
-        if stderr.hasPrefix("fatal: detected dubious ownership") {
-            return .unsafeRepository
-        }
-
-        return .commandFailed
     }
 }

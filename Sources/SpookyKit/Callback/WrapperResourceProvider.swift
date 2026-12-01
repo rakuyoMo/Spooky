@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SpookyDomain
 
 /// 本机回调、签名校验与服务器会话使用同一份包装器资源。
 enum WrapperResourceProvider {

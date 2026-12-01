@@ -1,8 +1,9 @@
 # 架构
 
-Spooky 由两个 target 组成：
+Spooky 由三个 target 组成：
 
-- 核心库 `SpookyKit`：在本机或服务器上执行 Git、读写仓库文件并解析输出
+- 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义与平台端口协议
+- 核心库 `SpookyKit`：面向本机与服务器的平台端口实现、Git 与 SSH 执行以及仓库服务
 - App `Spooky`：AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 
 下文的 A 指运行 Spooky 的 Mac，B 指服务器仓库所在的机器。

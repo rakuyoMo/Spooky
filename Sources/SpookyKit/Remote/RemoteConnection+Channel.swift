@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Subprocess
 
 // MARK: - Channel

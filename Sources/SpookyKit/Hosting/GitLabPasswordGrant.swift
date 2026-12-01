@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - GitLabOAuthToken
 
@@ -49,7 +50,7 @@ public struct GitLabPasswordGrant: Sendable {
     public let instance: HostingInstance
 
     /// 发请求用的会话；测试换成返回固定响应的会话。
-    private let session: URLSession
+    private let http: any HTTPTransportPort
 
     /// 创建授权，不立即发请求。
     ///
@@ -58,7 +59,7 @@ public struct GitLabPasswordGrant: Sendable {
     ///   - session: 发请求用的会话。
     public init(instance: HostingInstance, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.instance = instance
-        self.session = session
+        http = URLSessionHTTPTransport(session: session)
     }
 
     /// 用用户名与密码换令牌。
@@ -114,9 +115,9 @@ extension GitLabPasswordGrant {
 
     /// 以表单提交到 `<实例网页地址>/oauth/token`；到期时间按收到响应时的本机时间推算，不受两边时钟差的影响。
     private func post(_ fields: [String: String]) async throws -> GitLabOAuthToken {
-        var request = URLRequest(
+        var request = HTTPRequest(
             url: instance.webURL.appending(path: "oauth/token"),
-            cachePolicy: .reloadIgnoringLocalCacheData
+            reloadsCache: true
         )
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -124,23 +125,13 @@ extension GitLabPasswordGrant {
         request.setValue("Spooky", forHTTPHeaderField: "User-Agent")
         request.httpBody = HostingClient.formBody(fields)
 
-        let data: Data
-        let response: URLResponse
-
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch let error as URLError {
-            throw HostingClient.classify(error)
-        }
+        let response = try await http.send(request)
+        let data = response.data
 
         let received = Date()
 
-        guard let http = response as? HTTPURLResponse else {
-            throw HostingError.incompatible(String(describing: type(of: response)))
-        }
-
-        guard (200 ..< 300).contains(http.statusCode) else {
-            throw Self.classify(status: http.statusCode, data: data, response: http)
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw Self.classify(status: response.statusCode, data: data, response: response)
         }
 
         guard let token = try? HostingClient.decoder.decode(TokenResponse.self, from: data) else {
@@ -159,7 +150,7 @@ extension GitLabPasswordGrant {
 
 extension GitLabPasswordGrant {
     /// 三种授权错误码各自分类，带服务端的说明；其余按状态码分类。
-    private static func classify(status: Int, data: Data, response: HTTPURLResponse) -> HostingError {
+    private static func classify(status: Int, data: Data, response: HTTPResponse) -> HostingError {
         let reply = try? HostingClient.decoder.decode(ErrorResponse.self, from: data)
         let message = reply?.errorDescription ?? reply?.error ?? ""
 

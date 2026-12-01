@@ -67,7 +67,7 @@ struct RemoteAddressTests {
         )
 
         // 只读出远端地址的 remote 子命令按读取调度
-        #expect(RepositoryOperationQueue.isReadOnly(["remote", "get-url", "web"]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["remote", "remove", "web"]))
+        #expect(GitCommand.isReadOnly(["remote", "get-url", "web"]))
+        #expect(!GitCommand.isReadOnly(["remote", "remove", "web"]))
     }
 }

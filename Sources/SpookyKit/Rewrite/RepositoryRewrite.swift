@@ -1,90 +1,12 @@
 import Foundation
-
-// MARK: - RewriteError
-
-/// 改写操作在执行前或执行中发现、Git 自己不会报告的问题。
-public enum RewriteError: Error, Sendable {
-    /// Git 给出的提交序列与计划时读到的不一致：分支在这期间被其它操作改变，变基没有开始；结果是 Git 的原始输出。
-    case sequenceChanged(GitCommandResult?)
-
-    /// 要改写的范围里有合并提交；交互式变基重放时会把它们拍平。
-    case mergeCommitsInRange
-
-    /// 所选提交不在当前 HEAD 的历史里，或不在同一条线上。
-    case notInHead
-
-    /// 根提交没有父提交，不能撤回到工作区编辑。
-    case rootCommit
-
-    /// 没有带 `fixup!`、`squash!` 或 `amend!` 标记、并能找到目标的提交。
-    case nothingToAutosquash
-
-    /// 所选动作缺少必要的提交，或目标与所选提交重合。
-    case invalidSelection
-}
-
-// MARK: - PickOptions
-
-/// 反转与摘取的选项。
-public struct PickOptions: Sendable, Equatable {
-    /// 直接提交；关闭时只把改动写进工作区与暂存区（`--no-commit`）。
-    public var commit = true
-
-    /// 合并提交的主线父提交序号，从 1 开始；不涉及合并提交时为 nil。
-    public var mainline: Int? = nil
-
-    /// 能快进时直接快进（`--ff`），只对直接提交的摘取有效。
-    public var fastForward = false
-
-    /// 默认直接提交、不指定主线、不快进。
-    public init() { }
-}
-
-// MARK: - ResetMode
-
-/// 重置 HEAD 的三档：决定暂存区与工作区是否跟着回到目标版本。
-public enum ResetMode: String, Sendable, CaseIterable {
-    /// 只移动 HEAD，被撤下的提交的改动留在暂存区。
-    case soft
-
-    /// 移动 HEAD 并重置暂存区，改动留在工作区。
-    case mixed
-
-    /// 移动 HEAD 并让暂存区、工作区都回到目标版本，未提交的改动会被丢弃。
-    case hard
-}
-
-// MARK: - CheckoutTarget
-
-/// 检出版本的去向：切换到本地分支，或让 HEAD 分离在某个提交上。
-public enum CheckoutTarget: Sendable, Equatable {
-    /// 本地分支的完整引用名。
-    case branch(String)
-
-    /// 分离 HEAD 所在的提交。
-    case detached(String)
-}
-
-// MARK: - RewriteImpact
-
-/// 改写前的影响范围：会被改写的提交，以及其中已推送到上游或已并入其它分支的提交。
-public struct RewriteImpact: Sendable {
-    /// 会被改写的提交，从新到旧。
-    public let commits: [HistoryCommit]
-
-    /// 已在上游分支中的提交。
-    public let pushed: Set<String>
-
-    /// 已并入其它分支的提交。
-    public let merged: Set<String>
-}
+import SpookyDomain
 
 // MARK: - RepositoryRewrite
 
 /// 反转、摘取、重置、检出版本、变基到别处与交互式变基；写入都经 Git 在仓库所在的机器上执行。
 public struct RepositoryRewrite: Sendable {
     /// 交互式变基中止时，序列编辑器写到标准错误的标记。
-    static let sequenceChangedMarker = "spooky-rewrite: commit sequence changed"
+    static let sequenceChangedMarker = RewritePlan.sequenceChangedMarker
 
     /// 目标仓库的执行器。
     let runner: GitRunner

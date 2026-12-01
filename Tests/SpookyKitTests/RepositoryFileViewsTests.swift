@@ -277,9 +277,9 @@ struct RepositoryFileViewsTests {
         }
 
         // 三种查询都登记为只读
-        #expect(RepositoryOperationQueue.isReadOnly(RepositoryFileViews.storedPathOptions + ["blame", "--porcelain"]))
-        #expect(RepositoryOperationQueue.isReadOnly(["ls-tree", "-r", "-z"]))
-        #expect(RepositoryOperationQueue.isReadOnly(RepositoryHistory.logOptions + ["shortlog", "-n", "-s"]))
+        #expect(GitCommand.isReadOnly(RepositoryFileViews.storedPathOptions + ["blame", "--porcelain"]))
+        #expect(GitCommand.isReadOnly(["ls-tree", "-r", "-z"]))
+        #expect(GitCommand.isReadOnly(RepositoryHistory.logOptions + ["shortlog", "-n", "-s"]))
     }
 
     /// 以指定身份与时间提交全部改动，作者与提交人可以不同。

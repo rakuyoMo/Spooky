@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - Interactive Rebase
 
@@ -174,32 +175,19 @@ extension RepositoryRewrite {
         }
     }
 
-    /// 内联的序列编辑器：先核对 Git 生成的 todo 里的提交，一致时整份换成事先算好的指令。
-    ///
-    /// 核对按前缀比对，Git 写的缩写哈希也能对上；`ordered` 为假时只比集合，供 Git 自己重排的 Autosquash 使用。
-    /// 不一致时把标记写到标准错误并以 1 退出，Git 随即中止变基、不改动任何提交。
+    /// 内联的序列编辑器：委托平台脚本构建器生成核对与覆写 todo 的脚本。
     static func sequenceEditor(expected: [String], instructions: [RebaseInstruction], ordered: Bool) -> String {
-        let program = [
-            #"BEGIN { n = split(e, x, " ") }"#,
-            #"/^[[:space:]]*(#|$)/ { next }"#,
-            #"{ h = ($2 ~ /^-/) ? $3 : $2; c++; m = 0"#,
-            #"for (k = 1; k <= n; k++) if (!u[k] && (!o || k == c) && length(h) >= 4 && index(x[k], h) == 1) { u[k] = 1; m = 1; break }"#,
-            #"if (!m) f = 1 }"#,
-            #"END { exit (f || c != n) }"#,
-        ]
-        .joined(separator: "\n")
-
-        let check = "awk -v o=\(ordered ? 1 : 0) -v e='\(expected.joined(separator: " "))' '\(program)' \"$1\""
-        let failure = "{ echo '\(sequenceChangedMarker)' >&2; return 1; }"
-        let lines = instructions.map { GitRunner.shellQuoted($0.line) }.joined(separator: " ")
-        let write = instructions.isEmpty ? "" : "; printf '%s\\n' \(lines) > \"$1\""
-
-        return "spooky_todo() { \(check) || \(failure)\(write); }; spooky_todo"
+        POSIXGitEditorScriptBuilder().sequenceEditor(
+            expected: expected,
+            instructions: instructions,
+            ordered: ordered,
+            marker: sequenceChangedMarker
+        )
     }
 
     /// 是否是序列编辑器发现提交序列被改变而中止的失败。
     static func isSequenceChange(_ result: GitCommandResult) -> Bool {
-        String(decoding: result.standardError, as: UTF8.self).contains(sequenceChangedMarker)
+        RewritePlan.isSequenceChange(result)
     }
 }
 

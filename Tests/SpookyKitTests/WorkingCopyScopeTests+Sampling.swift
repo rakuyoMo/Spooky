@@ -112,8 +112,8 @@ extension WorkingCopyScopeTests {
             let start = try #require(arguments.firstIndex(of: "--no-literal-pathspecs"))
             let query = Array(arguments[start...])
 
-            #expect(RepositoryOperationQueue.command(in: query) == command)
-            #expect(RepositoryOperationQueue.isReadOnly(query))
+            #expect(GitCommand.command(in: query) == command)
+            #expect(GitCommand.isReadOnly(query))
         }
     }
 

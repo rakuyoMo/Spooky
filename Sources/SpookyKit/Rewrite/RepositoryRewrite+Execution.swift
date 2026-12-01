@@ -1,50 +1,16 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - Execution
 
 extension RepositoryRewrite {
-    /// 交互式变基的完整参数：内联的序列编辑器与信息编辑器，并固定会改变 todo 形态的配置，不受用户配置影响。
-    static func rebaseArguments(_ plan: RewritePlan, skipHooks: Bool) -> [String] {
-        let autosquash = plan.action == .autosquash
-
-        // 改信息时编辑器把文件整个换成新信息；其余步骤沿用 Git 准备好的信息，不打开编辑器
-        let editor =
-            if case .reword(_, let message) = plan.action {
-                "printf '%s' " + GitRunner.shellQuoted(message) + " >"
-            } else {
-                ":"
-            }
-
-        let sequence = sequenceEditor(
-            expected: plan.commits.map(\.id),
-            instructions: plan.instructions,
-            ordered: !autosquash
-        )
-
-        var arguments = [
-            "-c", "core.trustctime=false",
-            "-c", "core.commentChar=#",
-            "-c", "rebase.updateRefs=false",
-            "-c", "rebase.rebaseMerges=false",
-            "-c", "sequence.editor=" + sequence,
-            "-c", "core.editor=" + editor,
-        ]
-
-        // 新信息已按提交区的规则处理过注释行，只整理空白
-        if case .reword = plan.action { arguments += ["-c", "commit.cleanup=whitespace"] }
-
-        arguments += [
-            "rebase", "--interactive",
-            autosquash ? "--autosquash" : "--no-autosquash",
-            "--no-autostash",
-        ]
-
-        if skipHooks { arguments.append("--no-verify") }
-
-        if let onto = plan.onto { arguments += ["--onto", onto] }
-
-        arguments.append(plan.base ?? "--root")
-        return arguments
+    /// 交互式变基的完整参数：通过平台脚本构建器生成序列编辑器与信息编辑器，并固定会改变 todo 形态的配置。
+    static func rebaseArguments(
+        _ plan: RewritePlan,
+        skipHooks: Bool,
+        editorBuilder: any GitEditorScriptBuilder = POSIXGitEditorScriptBuilder()
+    ) -> [String] {
+        plan.rebaseArguments(skipHooks: skipHooks, editorBuilder: editorBuilder)
     }
 
     /// 解析 `for-each-ref` 的四个 NUL 分隔字段：引用名、上游、符号引用的目标与是否为当前分支。
@@ -111,23 +77,6 @@ extension RepositoryRewrite {
 
         _ = try await runner.run(["reset", "-q", "HEAD^", "--"])
     }
-}
-
-// MARK: - ContainingReference
-
-/// 包含某个提交的分支。
-struct ContainingReference: Equatable {
-    /// 完整引用名。
-    let name: String
-
-    /// 上游的完整引用名；没有上游时为空。
-    let upstream: String
-
-    /// 是否是指向别的引用的符号引用，如远端的 HEAD。
-    let isSymbolic: Bool
-
-    /// 是否是当前检出的分支。
-    let isHead: Bool
 }
 
 // MARK: - Private

@@ -24,13 +24,13 @@ struct RepositoryOperationQueueTests {
             let prefix = ["-c", "core.quotepath=false", option, "-C", "directory"]
 
             for (arguments, readOnly) in cases {
-                #expect(RepositoryOperationQueue.command(in: prefix + arguments) == arguments.first, "\(option)")
-                #expect(RepositoryOperationQueue.isReadOnly(prefix + arguments) == readOnly, "\(option) \(arguments)")
+                #expect(GitCommand.command(in: prefix + arguments) == arguments.first, "\(option)")
+                #expect(GitCommand.isReadOnly(prefix + arguments) == readOnly, "\(option) \(arguments)")
             }
 
-            #expect(RepositoryOperationQueue.command(in: [option]) == nil, "\(option)")
-            #expect(!RepositoryOperationQueue.isReadOnly([option]), "\(option)")
-            #expect(!RepositoryOperationQueue.isReadOnly([option, "-C"]), "\(option)")
+            #expect(GitCommand.command(in: [option]) == nil, "\(option)")
+            #expect(!GitCommand.isReadOnly([option]), "\(option)")
+            #expect(!GitCommand.isReadOnly([option, "-C"]), "\(option)")
         }
     }
 

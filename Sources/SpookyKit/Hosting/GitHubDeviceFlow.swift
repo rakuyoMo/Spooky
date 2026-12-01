@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - GitHubDeviceFlow
 
@@ -31,7 +32,7 @@ public struct GitHubDeviceFlow: Sendable {
     public let clientID: String
 
     /// 发请求用的会话；测试换成返回固定响应的会话。
-    private let session: URLSession
+    private let http: any HTTPTransportPort
 
     /// 两次轮询之间的等待；测试换成不等待。
     private let sleep: @Sendable (Duration) async throws -> Void
@@ -48,7 +49,7 @@ public struct GitHubDeviceFlow: Sendable {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.clientID = clientID
-        self.session = session
+        http = URLSessionHTTPTransport(session: session)
         self.sleep = sleep
     }
 
@@ -156,24 +157,18 @@ extension GitHubDeviceFlow {
 
     /// 以表单提交到 github.com，要求 JSON 结果；网络失败与 HTTP 错误按 ``HostingError`` 分类。
     private func post<Value: Decodable & Sendable>(_ path: String, _ fields: [String: String]) async throws -> Value {
-        var request = URLRequest(url: HostingInstance.github.webURL.appending(path: path))
+        var request = HTTPRequest(url: HostingInstance.github.webURL.appending(path: path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("Spooky", forHTTPHeaderField: "User-Agent")
         request.httpBody = HostingClient.formBody(fields)
 
-        let data: Data
-        let response: URLResponse
+        let response = try await http.send(request)
+        let data = response.data
 
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch let error as URLError {
-            throw HostingClient.classify(error)
-        }
-
-        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
-            throw HostingClient.classify(status: http.statusCode, data: data, response: http)
+        if !(200 ..< 300).contains(response.statusCode) {
+            throw HostingClient.classify(status: response.statusCode, data: data, response: response)
         }
 
         do {

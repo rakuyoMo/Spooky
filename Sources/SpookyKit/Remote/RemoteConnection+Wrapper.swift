@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - Wrapper
 
@@ -80,7 +81,7 @@ extension RemoteConnection {
     ///   - arguments: Git 的参数，不含程序本身。
     ///   - executable: 体检找到的 Git 的绝对路径；没有时为 nil。
     static func gitCommand(for arguments: [String], executable: String?) -> String {
-        guard let executable, RepositoryOperationQueue.isReadOnly(arguments) else { return "git" }
+        guard let executable, GitCommand.isReadOnly(arguments) else { return "git" }
 
         return executable
     }

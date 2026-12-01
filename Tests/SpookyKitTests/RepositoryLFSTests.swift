@@ -253,7 +253,7 @@ extension RepositoryLFSTests {
             isCancelled: false
         )
 
-        #expect(GitRunner.category(for: dash) == .lfsUnavailable)
+        #expect(GitError.category(for: dash) == .lfsUnavailable)
     }
 
     /// 全局配置只登记 LFS 过滤器时选了 LFS 的克隆，检出的是文件内容。

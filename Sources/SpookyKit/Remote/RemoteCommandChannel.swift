@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Subprocess
 import Synchronization
 import System

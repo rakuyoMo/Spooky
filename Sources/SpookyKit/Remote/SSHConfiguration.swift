@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 /// 系统 SSH 的连接选项；测试可使用临时配置和 known_hosts，不修改用户配置。
 struct SSHConfiguration: Sendable {

@@ -1,5 +1,5 @@
-import CryptoKit
 import Foundation
+import SpookyDomain
 
 // MARK: - ReferenceDivergence
 
@@ -336,7 +336,7 @@ public struct RepositoryReferences: Sendable {
         async let branchMetadata = metadata()
         let references = try RepositoryReference.parse(await refs)
         let configuration = try await config.standardOutput
-        var settings: [String: SHA256] = [:]
+        var settings: [String: [Data]] = [:]
 
         // 配置键的第一和最后一个点包住远端名，名字本身可含点。
         for record in configuration.split(separator: 0) {
@@ -350,15 +350,15 @@ public struct RepositoryReferences: Sendable {
             guard let name = RemoteConfiguration.remoteName(inKey: key) else { continue }
 
             // 每条配置连同结尾的分隔一起计入所属远端的摘要，相邻两条的边界不会混淆
-            settings[name, default: SHA256()].update(data: record + [0])
+            settings[name, default: []].append(record + [0])
         }
 
         return try await ReferenceSnapshot(
             references: references,
             remotes: settings.keys.sorted().map { RepositoryRemote(name: $0) },
             metadata: branchMetadata,
-            remoteSettingsDigests: settings.mapValues { hash in
-                hash.finalize().map { String(format: "%02x", $0) }.joined()
+            remoteSettingsDigests: settings.mapValues { chunks in
+                runner.transport.crypto.sha256Hex(chunks)
             }
         )
     }

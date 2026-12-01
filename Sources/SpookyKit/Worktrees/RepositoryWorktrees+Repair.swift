@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - WorktreeRepairProblem
 
@@ -87,17 +88,11 @@ extension RepositoryWorktrees {
 
     /// 仓库所在机器上的路径是否存在。
     private func exists(_ path: String) async throws -> Bool {
-        guard let remote = runner.remote else {
-            return FileManager.default.fileExists(atPath: path)
-        }
-
-        return try await remote.inspect([path]) == [true]
+        try await RepositoryFiles(runner: runner).inspect([path], checking: .exists) == [true]
     }
 
     /// 比较用的路径：去掉 `.` 与 `..` 一级；本机路径另解析符号链接，Git 写下的路径与面板选中的可能经过不同的链接。
     private func normalized(_ path: String) -> String {
-        let url = URL(filePath: path)
-
-        return runner.remote == nil ? url.resolvingSymlinksInPath().path : url.standardized.path
+        RepositoryFiles(runner: runner).normalized(path)
     }
 }

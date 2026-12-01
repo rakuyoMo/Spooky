@@ -1,31 +1,7 @@
 import Foundation
+import SpookyDomain
 import Subprocess
 import System
-
-// MARK: - OutputMode
-
-/// 每条命令独立选择标准输出的去向，标准错误始终保留作诊断。
-public enum OutputMode: Sendable {
-    /// 在大小上限内保留完整结果。
-    case buffered
-
-    /// 连续向订阅者发送数据块，结果中不再保留标准输出。
-    case streamed
-}
-
-// MARK: - ExecutionOptions
-
-/// 每条命令的退出码、输出去向与回调交互方式，随请求传入本机或服务器。
-struct ExecutionOptions: Sendable {
-    /// 视为成功的退出码。
-    var acceptedExitCodes: Set<Int32>
-
-    /// 标准输出的去向。
-    var outputMode: OutputMode
-
-    /// 操作是否可以发出需要用户回答的回调。
-    var allowsInteraction: Bool
-}
 
 // MARK: - CommandExecutor
 
@@ -106,7 +82,7 @@ enum CommandExecutor {
         }
 
         guard let code = result.exitCode, acceptedExitCodes.contains(code) else {
-            throw GitError(result: result, category: GitRunner.category(for: result), diagnostic: nil)
+            throw GitError(result: result, category: GitError.category(for: result), diagnostic: nil)
         }
 
         return result

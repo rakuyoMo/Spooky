@@ -156,7 +156,7 @@ extension ServerDirectoryBrowser {
 extension ServerDirectoryBrowser {
     /// 上一级目录；根目录的上一级仍是根目录。
     private func parent(of path: String) -> String {
-        let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        let parent = RemotePosixPath(path).parent.value
         return parent.isEmpty ? "/" : parent
     }
 
