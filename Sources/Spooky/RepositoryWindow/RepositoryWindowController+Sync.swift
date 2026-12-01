@@ -173,9 +173,8 @@ extension RepositoryWindowController {
             let item = RepositoryToolbar.actionItem(identifier)
             item.label = AppLocalization.text("sync.sync")
             item.paletteLabel = AppLocalization.text("toolbar.synchronize")
-            item.image = NSImage(
-                systemSymbolName: "arrow.triangle.2.circlepath",
-                accessibilityDescription: item.label
+            item.image = RepositoryToolbar.image(
+                NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: item.label)
             )
             item.target = self
             item.action = #selector(sync)
@@ -207,7 +206,7 @@ extension RepositoryWindowController {
     ) -> NSToolbarItemGroup {
         let group = NSToolbarItemGroup(
             itemIdentifier: identifier,
-            images: segments.map(\.image),
+            images: segments.map { RepositoryToolbar.image($0.image) ?? $0.image },
             selectionMode: .momentary,
             labels: segments.map { AppLocalization.text($0.label) },
             target: self,
