@@ -129,8 +129,9 @@ struct RepositoryWriteQueueTests {
         await second.writeTask?.value
 
         #expect(await order.items == ["First", "Second"])
-        #expect(first.activities.items.filter { $0.kind == .repository }.map(\.title) == ["First"])
-        #expect(second.activities.items.filter { $0.kind == .repository }.map(\.title) == ["Second"])
+        let titles: Set<String> = ["First", "Second"]
+        #expect(first.activities.items.map(\.title).filter(titles.contains) == ["First"])
+        #expect(second.activities.items.map(\.title).filter(titles.contains) == ["Second"])
 
         // 一个引擎里的撤销记录与关闭操作都由其拥有的服务处理。
         first.undoHistory?.recordIrreversible("Previous")
