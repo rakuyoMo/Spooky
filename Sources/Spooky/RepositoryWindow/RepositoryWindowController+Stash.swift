@@ -56,8 +56,9 @@ extension RepositoryWindowController {
             itemIdentifier: identifier,
             images: segments.map {
                 // 取不到符号时以空图占位，分段数与标签保持一致；辅助功能读段名
-                NSImage(systemSymbolName: $0.symbol, accessibilityDescription: AppLocalization.text($0.label))
-                    ?? NSImage()
+                RepositoryToolbar.image(
+                    NSImage(systemSymbolName: $0.symbol, accessibilityDescription: AppLocalization.text($0.label))
+                ) ?? NSImage()
             },
             selectionMode: .momentary,
             labels: segments.map { AppLocalization.text($0.label) },

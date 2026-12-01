@@ -185,8 +185,10 @@ extension RepositoryWindowController {
         item.paletteLabel = item.label
         item.toolTip = button.name
 
-        item.image = AppSymbol.image(button.symbol, side: 18, accessibilityDescription: button.name)
+        let image = AppSymbol.image(button.symbol, side: 18, accessibilityDescription: button.name)
             ?? AppSymbol.image(CustomToolbarButton.defaultSymbol, side: 18, accessibilityDescription: button.name)
+
+        item.image = RepositoryToolbar.image(image)
 
         // 溢出菜单里的一项以按钮的标识认出是哪个按钮
         let menuItem = NSMenuItem(
@@ -197,7 +199,7 @@ extension RepositoryWindowController {
 
         menuItem.target = self
         menuItem.representedObject = button.id
-        menuItem.image = item.image
+        menuItem.image = image
         item.menuFormRepresentation = menuItem
     }
 
