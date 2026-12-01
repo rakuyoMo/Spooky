@@ -81,11 +81,11 @@ final class HostingAccounts {
 
     /// 用刷新令牌换新的令牌；测试换成不联网的实现。
     @ObservationIgnored
-    private let renewToken: @Sendable (HostingInstance, String) async throws -> GitLabOAuthToken
+    private let renewToken: @Sendable (HostingInstance, String) async throws -> OAuthToken
 
     /// 进行中的续期，按账号标识存放；同一账号同时只有一个续期，其它取令牌的调用等它的结果。
     @ObservationIgnored
-    private var renewals: [UUID: Task<GitLabOAuthToken, any Error>] = [:]
+    private var renewals: [UUID: Task<OAuthToken, any Error>] = [:]
 
     /// 读出偏好里的账号；内容损坏时视为没有账号。
     ///
@@ -98,13 +98,20 @@ final class HostingAccounts {
         defaults: UserDefaults = .standard,
         credentials: any HostingCredentialStore = KeychainHostingCredentials(),
         session: URLSession = URLSession(configuration: .ephemeral),
-        renewToken: (@Sendable (HostingInstance, String) async throws -> GitLabOAuthToken)? = nil
+        renewToken: (@Sendable (HostingInstance, String) async throws -> OAuthToken)? = nil
     ) {
         self.defaults = defaults
         self.credentials = credentials
         runtime = HostingRuntime(session: session)
-        self.renewToken = renewToken ?? {
-            try await GitLabPasswordGrant(instance: $0, session: session).refresh($1)
+        self.renewToken = renewToken ?? { instance, refreshToken in
+            switch instance.service {
+            case .github:
+                try await GitHubDeviceFlow(clientID: try Self.githubClientID(), session: session)
+                    .refresh(refreshToken)
+
+            case .gitlab:
+                try await GitLabPasswordGrant(instance: instance, session: session).refresh(refreshToken)
+            }
         }
         items = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([HostingAccount].self, from: $0) } ?? []
     }
@@ -116,23 +123,29 @@ final class HostingAccounts {
 
     /// 账号的 API 客户端；令牌不在钥匙串里时为 nil。
     ///
-    /// 用户名与密码登录的账号每次请求前经 ``token(for:)`` 取令牌，到期前先续期。
+    /// 浏览器授权与用户名和密码登录的 OAuth 账号每次请求前经 ``token(for:)`` 取令牌，到期前先续期。
     func client(for account: HostingAccount) -> HostingClient? {
         guard let stored = credentials.token(for: account) else {
             return nil
         }
 
-        guard account.authentication == .password else {
+        switch account.authentication {
+        case .personalAccessToken:
             return HostingClient(instance: account.instance, token: stored, runtime: runtime)
-        }
 
-        return HostingClient(instance: account.instance, authentication: .password, runtime: runtime) { [self] in
-            // 请求之间账号被移除时，钥匙串里已经没有令牌
-            guard let accessToken = try await token(for: account) else {
-                throw HostingError.unauthorized("")
+        case .oauth, .password:
+            return HostingClient(
+                instance: account.instance,
+                authentication: account.authentication,
+                runtime: runtime
+            ) { [self] in
+                // 请求之间账号被移除时，钥匙串里已经没有令牌
+                guard let accessToken = try await token(for: account) else {
+                    throw HostingError.unauthorized("")
+                }
+
+                return accessToken
             }
-
-            return accessToken
         }
     }
 
@@ -177,16 +190,22 @@ final class HostingAccounts {
         return account
     }
 
-    /// 保存用户名与密码换来、校验过的令牌：钥匙串里存访问令牌、刷新令牌与到期时间的 JSON，不存密码。
+    /// 保存 OAuth 授权换来、校验过的令牌：钥匙串里存访问令牌、刷新令牌与到期时间的 JSON。
     ///
     /// - Parameters:
     ///   - user: 令牌对应的用户。
-    ///   - instance: 账号所在的私有部署 GitLab。
+    ///   - instance: 账号所在的实例。
+    ///   - authentication: 认证方式（浏览器授权或用户名与密码）。
     ///   - token: 换来的令牌。
     /// - Returns: 保存后的账号。
     @discardableResult
-    func save(_ user: HostingUser, on instance: HostingInstance, token: GitLabOAuthToken) throws -> HostingAccount {
-        try save(user, on: instance, authentication: .password, token: Self.encode(token))
+    func save(
+        _ user: HostingUser,
+        on instance: HostingInstance,
+        authentication: HostingAuthentication,
+        token: OAuthToken
+    ) throws -> HostingAccount {
+        try save(user, on: instance, authentication: authentication, token: Self.encode(token))
     }
 
     /// 移除账号并删除它的令牌。
@@ -221,7 +240,19 @@ final class HostingAccounts {
 // MARK: - Token
 
 extension HostingAccounts {
-    /// 账号当前可用的令牌；用户名与密码登录的账号距到期不到 60 秒时先续期，同一账号的续期串行进行。
+    /// 读取应用配置里的 GitHub OAuth Client ID；缺失或为空时报 ``HostingError/incompatible(_:)``。
+    nonisolated static func githubClientID() throws -> String {
+        guard
+            let clientID = Bundle.main.object(forInfoDictionaryKey: "SpookyGitHubClientID") as? String,
+            !clientID.isEmpty
+        else {
+            throw HostingError.incompatible("SpookyGitHubClientID")
+        }
+
+        return clientID
+    }
+
+    /// 账号当前可用的令牌；支持刷新的 OAuth 账号距到期不到 60 秒时先续期，同一账号的续期串行进行。
     ///
     /// 刷新令牌被拒时把账号标为需要重新认证，再报 ``HostingError/unauthorized(_:)``；网络等其它失败只报错，不标记。
     ///
@@ -236,12 +267,9 @@ extension HostingAccounts {
             return nil
         }
 
-        guard account.authentication == .password else {
-            return stored
-        }
-
-        guard let token = try? JSONDecoder().decode(GitLabOAuthToken.self, from: Data(stored.utf8)) else {
-            return nil
+        guard let token = Self.storedOAuthToken(from: stored, for: account.authentication) else {
+            // 个人访问令牌存原文；浏览器授权兼容旧版纯文本令牌，密码登录读不出 JSON 时视为损坏返回 nil
+            return account.authentication == .password ? nil : stored
         }
 
         guard token.needsRefresh(), let refreshToken = token.refreshToken else {
@@ -256,7 +284,7 @@ extension HostingAccounts {
     }
 
     /// 续期并把新令牌写回钥匙串；刷新令牌被拒时把账号标为需要重新认证。
-    private func renew(_ account: HostingAccount, refreshToken: String) async throws -> GitLabOAuthToken {
+    private func renew(_ account: HostingAccount, refreshToken: String) async throws -> OAuthToken {
         do {
             let renewed = try await renewToken(account.instance, refreshToken)
             try credentials.setToken(Self.encode(renewed), for: account)
@@ -272,7 +300,18 @@ extension HostingAccounts {
 
 extension HostingAccounts {
     /// 钥匙串里存的令牌 JSON。
-    private static func encode(_ token: GitLabOAuthToken) throws -> String {
+    private static func encode(_ token: OAuthToken) throws -> String {
         String(decoding: try JSONEncoder().encode(token), as: UTF8.self)
+    }
+
+    /// 从钥匙串内容解出 OAuth 令牌；个人访问令牌直接按原文处理，浏览器授权解不出 JSON 时由调用方回退到纯文本。
+    private static func storedOAuthToken(from stored: String, for authentication: HostingAuthentication) -> OAuthToken? {
+        switch authentication {
+        case .personalAccessToken:
+            nil
+
+        case .oauth, .password:
+            try? JSONDecoder().decode(OAuthToken.self, from: Data(stored.utf8))
+        }
     }
 }

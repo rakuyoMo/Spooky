@@ -1,41 +1,6 @@
 import Foundation
 import SpookyDomain
 
-// MARK: - GitLabOAuthToken
-
-/// 私有部署 GitLab 用用户名与密码换来的 OAuth 令牌：接口请求用的访问令牌、续期用的刷新令牌与到期时间。
-public struct GitLabOAuthToken: Codable, Sendable, Equatable {
-    /// 接口请求用的访问令牌。
-    public let accessToken: String
-
-    /// 续期用的刷新令牌；服务端没有给出时为 nil。
-    public let refreshToken: String?
-
-    /// 访问令牌到期的时间；服务端没有给出有效期时为 nil，当作不过期。
-    public let expiresAt: Date?
-
-    /// 创建令牌；解析与测试使用。
-    ///
-    /// - Parameters:
-    ///   - accessToken: 访问令牌。
-    ///   - refreshToken: 刷新令牌。
-    ///   - expiresAt: 到期时间。
-    public init(accessToken: String, refreshToken: String?, expiresAt: Date?) {
-        self.accessToken = accessToken
-        self.refreshToken = refreshToken
-        self.expiresAt = expiresAt
-    }
-
-    /// 在 `date` 时距到期已不到 60 秒，要先续期；不过期或没有刷新令牌时不续期。
-    public func needsRefresh(at date: Date = Date()) -> Bool {
-        guard let expiresAt, refreshToken != nil else {
-            return false
-        }
-
-        return expiresAt.timeIntervalSince(date) < 60
-    }
-}
-
 // MARK: - GitLabPasswordGrant
 
 /// 私有部署 GitLab 的 OAuth 密码授权：用用户名与密码换 API 令牌，到期前用刷新令牌续期。
@@ -67,7 +32,7 @@ public struct GitLabPasswordGrant: Sendable {
     /// - Parameters:
     ///   - username: GitLab 或 LDAP 的用户名，也可以是邮箱。
     ///   - password: 密码。
-    public func token(username: String, password: String) async throws -> GitLabOAuthToken {
+    public func token(username: String, password: String) async throws -> OAuthToken {
         try await post([
             "grant_type": "password",
             "username": username,
@@ -79,7 +44,7 @@ public struct GitLabPasswordGrant: Sendable {
     /// 用刷新令牌换新的令牌；刷新令牌过期或被撤销时报 ``HostingError/unauthorized(_:)``。
     ///
     /// - Parameter refreshToken: 上一次得到的刷新令牌。
-    public func refresh(_ refreshToken: String) async throws -> GitLabOAuthToken {
+    public func refresh(_ refreshToken: String) async throws -> OAuthToken {
         do {
             return try await post(["grant_type": "refresh_token", "refresh_token": refreshToken])
         } catch HostingError.passwordRejected(let message) {
@@ -114,7 +79,7 @@ extension GitLabPasswordGrant {
     }
 
     /// 以表单提交到 `<实例网页地址>/oauth/token`；到期时间按收到响应时的本机时间推算，不受两边时钟差的影响。
-    private func post(_ fields: [String: String]) async throws -> GitLabOAuthToken {
+    private func post(_ fields: [String: String]) async throws -> OAuthToken {
         var request = HTTPRequest(
             url: instance.webURL.appending(path: "oauth/token"),
             reloadsCache: true
@@ -138,7 +103,7 @@ extension GitLabPasswordGrant {
             throw HostingError.incompatible(HostingClient.message(in: data))
         }
 
-        return GitLabOAuthToken(
+        return OAuthToken(
             accessToken: token.accessToken,
             refreshToken: token.refreshToken,
             expiresAt: token.expiresIn.map { received.addingTimeInterval(TimeInterval($0)) }

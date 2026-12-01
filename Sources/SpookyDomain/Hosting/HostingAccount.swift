@@ -4,7 +4,7 @@ import Foundation
 
 /// 账号的认证方式；令牌本身只存在系统钥匙串里。
 public enum HostingAuthentication: String, Codable, Sendable {
-    /// 经浏览器授权得到的 OAuth 令牌，只用于 github.com。
+    /// 经浏览器授权得到的 OAuth 令牌，只用于 github.com；钥匙串里存访问令牌、刷新令牌与到期时间，兼容旧版纯文本令牌。
     case oauth
 
     /// 用户在托管服务上创建的个人访问令牌。
@@ -12,6 +12,41 @@ public enum HostingAuthentication: String, Codable, Sendable {
 
     /// 用用户名与密码换来的 OAuth 令牌，只用于私有部署的 GitLab；钥匙串里存访问令牌、刷新令牌与到期时间。
     case password
+}
+
+// MARK: - OAuthToken
+
+/// 托管服务的 OAuth 令牌：接口请求用的访问令牌、续期用的刷新令牌与到期时间。
+public struct OAuthToken: Codable, Sendable, Equatable {
+    /// 接口请求用的访问令牌。
+    public let accessToken: String
+
+    /// 续期用的刷新令牌；服务端没有给出时为 nil。
+    public let refreshToken: String?
+
+    /// 访问令牌到期的时间；服务端没有给出有效期时为 nil，当作不过期。
+    public let expiresAt: Date?
+
+    /// 创建令牌；解析与测试使用。
+    ///
+    /// - Parameters:
+    ///   - accessToken: 访问令牌。
+    ///   - refreshToken: 刷新令牌。
+    ///   - expiresAt: 到期时间。
+    public init(accessToken: String, refreshToken: String?, expiresAt: Date?) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresAt = expiresAt
+    }
+
+    /// 在 `date` 时距到期已不到 60 秒，要先续期；不过期或没有刷新令牌时不续期。
+    public func needsRefresh(at date: Date = Date()) -> Bool {
+        guard let expiresAt, refreshToken != nil else {
+            return false
+        }
+
+        return expiresAt.timeIntervalSince(date) < 60
+    }
 }
 
 // MARK: - HostingAccount

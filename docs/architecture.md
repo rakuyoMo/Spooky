@@ -304,9 +304,9 @@ Spooky 由三个 target 组成：
   - 令牌只放在请求头：GitHub 与用户名和密码登录的 GitLab 账号用 `Authorization: Bearer`，其余 GitLab 账号用 `PRIVATE-TOKEN`
   - 请求经只在内存里缓存的会话发出，响应与 Cookie 不写进磁盘，也不用 URLCache 里的旧响应；失败按 `HostingError` 分类并保留服务端原文
 - 令牌只存在钥匙串，服务名 `com.rakuyo.spooky.hosting.<实例网页地址>`，账户名是账号 UUID
-  - 个人访问令牌与浏览器授权的令牌存原文
-  - 私有部署 GitLab 的用户名与密码经 `GitLabPasswordGrant` 换成 OAuth 令牌，钥匙串存访问令牌、刷新令牌与到期时间的 JSON，密码不保存
-  - 这种账号的客户端在每次请求前经 `HostingAccounts.token(for:)` 取令牌：距到期不到 60 秒时先用刷新令牌续期，同一账号的续期串行进行；刷新令牌被拒时账号标为需要重新认证
+  - 个人访问令牌存原文
+  - github.com 的浏览器授权（`GitHubDeviceFlow`）与私有部署 GitLab 的用户名和密码登录（`GitLabPasswordGrant`）换来 `OAuthToken`，钥匙串存访问令牌、刷新令牌与到期时间的 JSON，密码不保存；github.com 浏览器授权兼容旧版存进钥匙串的纯文本令牌
+  - 这两类账号的客户端在每次请求前经 `HostingAccounts.token(for:)` 取令牌：距到期不到 60 秒时先用刷新令牌续期并写回轮换后的新令牌，同一账号的续期串行进行；刷新令牌被拒时账号标为需要重新认证
 - Pull Request 与 Merge Request 的叫法按选中远端对应的服务取（`RepositorySession.usesMergeRequests`）；认出的服务按仓库记在偏好 `hostingServices` 里（`PullRequestServices`），再打开这个仓库时，远端读出之前先按它取
 - 请求的提交与改动在仓库所在的机器上比较：源分支提交不在仓库里时，从目标远端的 `refs/pull/<编号>/head`（GitLab 是 `refs/merge-requests/<编号>/head`）取到 `FETCH_HEAD`；合并时带上源分支提交让服务端核对，合并后在仓库所在的机器上获取目标远端
   - 取不回来而远端已没有这个引用时（`ls-remote --exit-code` 以 2 退出），报 `PullRequestFetchError.headUnavailable`：GitLab 在请求关闭或合并 14 天后删掉引用，GitHub 一直保留
