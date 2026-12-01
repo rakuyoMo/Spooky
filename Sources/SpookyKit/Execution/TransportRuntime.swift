@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 
 // MARK: - TransportRuntime
@@ -13,6 +14,12 @@ public final class TransportRuntime: Sendable {
 
     /// 只由对象哈希决定的输出缓存。
     let immutableReads = ImmutableReadCache(byteCapacity: 64 * 1024 * 1024, countCapacity: 4096)
+
+    /// 领域层与执行层共用的摘要、安全随机、解压与正则校验端口。
+    package let crypto: any CryptoAndRandomPort
+
+    /// 核心层结构化诊断日志端口。
+    package let diagnostics: any DiagnosticsPort
 
     /// 按工作区位置登记的连接。别名路径经体检后归到规范位置。
     private let connections = Mutex<[RepositoryLocation: RemoteConnection]>([:])
@@ -33,7 +40,19 @@ public final class TransportRuntime: Sendable {
     }
 
     /// 创建隔离的执行环境，首次访问仓库或主机时才建立连接。
-    public init() { }
+    public init() {
+        crypto = AppleCryptoAndRandom()
+        diagnostics = OSLogDiagnostics()
+    }
+
+    /// 注入平台加密与诊断端口，供测试替换默认实现。
+    package init(
+        crypto: any CryptoAndRandomPort,
+        diagnostics: any DiagnosticsPort
+    ) {
+        self.crypto = crypto
+        self.diagnostics = diagnostics
+    }
 
     /// 取得工作区连接，本机仓库由本机执行。
     public func connection(for location: RepositoryLocation) -> RemoteConnection? {

@@ -75,7 +75,15 @@ enum SpookyURL: Equatable {
 extension SpookyURL {
     /// `open` 的参数：位置必填，`branch` 与 `commit` 是视图引用的简写。
     private static func open(_ parameters: [String: [String]]) -> Self? {
-        guard let location = parameters["repository"]?.first.flatMap(RepositoryLocation.init(displayPath:)) else {
+        guard
+            let location = parameters["repository"]?.first.flatMap({
+                RepositoryLocation(
+                    displayPath: $0,
+                    kind: parameters["repositoryKind"]?.first.flatMap(RepositoryLocation.Kind.init(rawValue:)),
+                    legacyPOSIX: true
+                )
+            })
+        else {
             return nil
         }
 

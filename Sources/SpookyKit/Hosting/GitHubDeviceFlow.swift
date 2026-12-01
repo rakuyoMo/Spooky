@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - GitHubDeviceFlow
 
@@ -31,7 +32,7 @@ public struct GitHubDeviceFlow: Sendable {
     public let clientID: String
 
     /// 发请求用的会话；测试换成返回固定响应的会话。
-    private let session: URLSession
+    private let http: any HTTPTransportPort
 
     /// 两次轮询之间的等待；测试换成不等待。
     private let sleep: @Sendable (Duration) async throws -> Void
@@ -48,7 +49,7 @@ public struct GitHubDeviceFlow: Sendable {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.clientID = clientID
-        self.session = session
+        http = URLSessionHTTPTransport(session: session)
         self.sleep = sleep
     }
 
@@ -222,10 +223,10 @@ extension GitHubDeviceFlow {
     }
 
     /// 以表单提交到 github.com，返回原始响应体、HTTP 响应与收到响应时的本机时间；网络失败按 ``HostingError`` 分类。
-    private func postData(_ path: String, _ fields: [String: String]) async throws -> (Data, HTTPURLResponse, Date) {
-        var request = URLRequest(
+    private func postData(_ path: String, _ fields: [String: String]) async throws -> (Data, HTTPResponse, Date) {
+        var request = HTTPRequest(
             url: HostingInstance.github.webURL.appending(path: path),
-            cachePolicy: .reloadIgnoringLocalCacheData
+            reloadsCache: true
         )
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -233,22 +234,10 @@ extension GitHubDeviceFlow {
         request.setValue("Spooky", forHTTPHeaderField: "User-Agent")
         request.httpBody = HostingClient.formBody(fields)
 
-        let data: Data
-        let response: URLResponse
-
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch let error as URLError {
-            throw HostingClient.classify(error)
-        }
-
+        let response = try await http.send(request)
         let received = Date()
 
-        guard let http = response as? HTTPURLResponse else {
-            throw HostingError.incompatible(String(describing: type(of: response)))
-        }
-
-        return (data, http, received)
+        return (response.data, response, received)
     }
 
     /// 以表单提交到 github.com，要求 JSON 结果；网络失败与 HTTP 错误按 ``HostingError`` 分类。
@@ -256,10 +245,10 @@ extension GitHubDeviceFlow {
         _ path: String,
         _ fields: [String: String]
     ) async throws -> (Value, Date) {
-        let (data, http, received) = try await postData(path, fields)
+        let (data, response, received) = try await postData(path, fields)
 
-        guard (200 ..< 300).contains(http.statusCode) else {
-            throw HostingClient.classify(status: http.statusCode, data: data, response: http)
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw HostingClient.classify(status: response.statusCode, data: data, response: response)
         }
 
         do {

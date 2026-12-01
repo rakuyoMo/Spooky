@@ -78,8 +78,8 @@ struct CoreWorkflowTests {
         #expect(try await working.worktreeHash(of: entry) == nil)
 
         // 读写调度
-        #expect(RepositoryOperationQueue.isReadOnly(["hash-object", "--no-filters", "--", "file"]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["hash-object", "-w", "-t", "tree", "--stdin"]))
+        #expect(GitCommand.isReadOnly(["hash-object", "--no-filters", "--", "file"]))
+        #expect(!GitCommand.isReadOnly(["hash-object", "-w", "-t", "tree", "--stdin"]))
 
         // 未出生分支
         let context = try await working.context(head: nil)

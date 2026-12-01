@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SpookyDomain
 
 // MARK: - HostingResponse
 
@@ -112,13 +113,14 @@ public struct HostingClient: Sendable {
         var request = try makeRequest("GET", knownGitLabProjectPath(path), query: [], body: nil, token: try await token())
         request.setValue("*/*", forHTTPHeaderField: "Accept")
 
-        var (data, http) = try await load(request, delegate: RedirectRefusal())
+        request.followsRedirects = false
+        var (data, http) = try await load(request)
 
         if
             (300 ..< 400).contains(http.statusCode),
             let location = http.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: request.url) })
         {
-            (data, http) = try await load(URLRequest(url: location, cachePolicy: .reloadIgnoringLocalCacheData))
+            (data, http) = try await load(HTTPRequest(url: location, reloadsCache: true))
         }
 
         guard (200 ..< 300).contains(http.statusCode) else {
@@ -187,7 +189,7 @@ extension HostingClient {
         _ path: String,
         query: [URLQueryItem],
         body: Data?
-    ) async throws -> (Data, HTTPURLResponse) {
+    ) async throws -> (Data, HTTPResponse) {
         // 之前按编号重发过的项目直接用编号
         let path = knownGitLabProjectPath(path)
 
@@ -209,7 +211,7 @@ extension HostingClient {
         _ path: String,
         query: [URLQueryItem],
         body: Data?
-    ) async throws -> (Data, HTTPURLResponse) {
+    ) async throws -> (Data, HTTPResponse) {
         let request = try makeRequest(method, path, query: query, body: body, token: try await token())
         let (data, http) = try await load(request)
 
@@ -222,29 +224,10 @@ extension HostingClient {
         return (data, http)
     }
 
-    /// 发出一个请求，返回响应体与 HTTP 响应；网络失败按类别抛出，状态码由调用方判断。
-    ///
-    /// - Parameters:
-    ///   - request: 要发出的请求。
-    ///   - delegate: 这一个请求的代理。
-    private func load(
-        _ request: URLRequest,
-        delegate: (any URLSessionTaskDelegate)? = nil
-    ) async throws -> (Data, HTTPURLResponse) {
-        let data: Data
-        let response: URLResponse
-
-        do {
-            (data, response) = try await runtime.session.data(for: request, delegate: delegate)
-        } catch let error as URLError {
-            throw Self.classify(error)
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw HostingError.incompatible(String(describing: type(of: response)))
-        }
-
-        return (data, http)
+    /// 托管协议只解释原始 HTTP 响应，重定向策略随请求传给传输端口。
+    private func load(_ request: HTTPRequest) async throws -> (Data, HTTPResponse) {
+        let response = try await runtime.http.send(request)
+        return (response.data, response)
     }
 
     /// 组装请求：认证头按服务与认证方式取，GitHub 固定 API 版本。
@@ -254,7 +237,7 @@ extension HostingClient {
         query: [URLQueryItem],
         body: Data?,
         token: String
-    ) throws -> URLRequest {
+    ) throws -> HTTPRequest {
         guard var components = URLComponents(url: instance.apiURL, resolvingAgainstBaseURL: false) else {
             throw HostingError.incompatible(instance.displayName)
         }
@@ -273,7 +256,7 @@ extension HostingClient {
         }
 
         // 列表与详情随时在变，不用 URLCache 里按 Cache-Control 留下的旧响应
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        var request = HTTPRequest(url: url, reloadsCache: true)
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -305,7 +288,7 @@ extension HostingClient {
 
 extension HostingClient {
     /// 按状态码与响应头分类失败；403 与 429 里的速率限制单独分出。
-    static func classify(status: Int, data: Data, response: HTTPURLResponse) -> HostingError {
+    static func classify(status: Int, data: Data, response: HTTPResponse) -> HostingError {
         let message = message(in: data)
         let remaining = response.value(forHTTPHeaderField: "x-ratelimit-remaining")
         let rateLimited = status == 429 || (status == 403 && (remaining == "0" || message.lowercased().contains("rate limit")))
@@ -370,7 +353,7 @@ extension HostingClient {
     }
 
     /// 速率限制解除的时间：GitHub 的 `x-ratelimit-reset` 与 GitLab 的 `RateLimit-Reset` 是秒级时间戳，`Retry-After` 是秒数。
-    static func resetDate(_ response: HTTPURLResponse, now: Date = Date()) -> Date? {
+    static func resetDate(_ response: HTTPResponse, now: Date = Date()) -> Date? {
         for header in ["x-ratelimit-reset", "RateLimit-Reset"] {
             if let seconds = response.value(forHTTPHeaderField: header).flatMap(TimeInterval.init) {
                 return Date(timeIntervalSince1970: seconds)
@@ -383,7 +366,7 @@ extension HostingClient {
     }
 
     /// `Link` 头里 `rel="next"` 的页码；GitHub 与 GitLab 都用这种写法分页。
-    static func nextPage(_ response: HTTPURLResponse) -> Int? {
+    static func nextPage(_ response: HTTPResponse) -> Int? {
         guard let link = response.value(forHTTPHeaderField: "Link") else {
             return nil
         }
@@ -419,21 +402,6 @@ extension HostingClient {
         @unknown default:
             return String(describing: error)
         }
-    }
-}
-
-// MARK: - RedirectRefusal
-
-/// 不跟随跳转的请求代理：跳转的响应原样交回，由调用方决定怎么取跳转到的地址。
-private final class RedirectRefusal: NSObject, URLSessionTaskDelegate {
-    /// 不发出跳转后的请求。
-    func urlSession(
-        _: URLSession,
-        task _: URLSessionTask,
-        willPerformHTTPRedirection _: HTTPURLResponse,
-        newRequest _: URLRequest
-    ) async -> URLRequest? {
-        nil
     }
 }
 

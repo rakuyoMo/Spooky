@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 
 // MARK: - RevisionExport
@@ -66,7 +67,7 @@ public struct RevisionExport: Sendable {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await Self.replacing(destination) { temporary in
+        try await LocalArchiveFiles.replacing(destination) { temporary in
             try await runner.stream(archiveArguments(revision, paths: paths, format: format), to: temporary)
         }
     }
@@ -79,19 +80,14 @@ public struct RevisionExport: Sendable {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await Self.replacing(destination) { folder in
+        try await LocalArchiveFiles.replacing(destination) { folder in
             let tarball = folder.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tar")
             defer { try? FileManager.default.removeItem(at: tarball) }
 
             try await runner.stream(archiveArguments(revision, paths: [], format: .tar), to: tarball)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
 
-            // 本机的 bsdtar 默认拒绝绝对路径、“..” 与经由符号链接写到目录外
-            _ = try await CommandExecutor.execute(
-                executable: "/usr/bin/tar",
-                processArguments: ["-x", "-f", tarball.path, "-C", folder.path],
-                arguments: ["tar"]
-            )
+            try await LocalArchiveFiles.extractTar(at: tarball.path, into: folder.path)
         }
     }
 
@@ -124,12 +120,7 @@ public struct RevisionExport: Sendable {
         try await runner.stream(archiveArguments(revision, paths: paths, format: .tar), to: tarball)
         try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: false)
 
-        // 本机的 bsdtar 默认拒绝绝对路径、“..” 与经由符号链接写到目录外
-        _ = try await CommandExecutor.execute(
-            executable: "/usr/bin/tar",
-            processArguments: ["-x", "-f", tarball.path, "-C", unpacked.path],
-            arguments: ["tar"]
-        )
+        try await LocalArchiveFiles.extractTar(at: tarball.path, into: unpacked.path)
 
         try Task.checkCancellation()
 
@@ -143,7 +134,7 @@ public struct RevisionExport: Sendable {
 
         for path in roots {
             do {
-                try Self.move(unpacked.appending(path: path), to: folder.appending(path: path))
+                try LocalArchiveFiles.move(unpacked.appending(path: path), to: folder.appending(path: path))
             } catch {
                 failures.append(RevisionExportFailure.Item(path: path, reason: error.localizedDescription))
             }
@@ -288,42 +279,6 @@ public struct RevisionExport: Sendable {
 // MARK: - Private
 
 extension RevisionExport {
-    /// 把解包出的一个条目移到目标位置，缺少的上层目录随之创建，已有的同名文件或目录被替换。
-    private static func move(_ source: URL, to destination: URL) throws {
-        try FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-
-        if (try? FileManager.default.attributesOfItem(atPath: destination.path)) != nil {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: source)
-        } else {
-            try FileManager.default.moveItem(at: source, to: destination)
-        }
-    }
-
-    /// 在目标所在卷上的临时目录里写好，再替换目标；临时目录无论成败都删除。
-    private static func replacing(_ destination: URL, write: (URL) async throws -> Void) async throws {
-        let staging = try FileManager.default.url(
-            for: .itemReplacementDirectory,
-            in: .userDomainMask,
-            appropriateFor: destination.deletingLastPathComponent(),
-            create: true
-        )
-
-        defer { try? FileManager.default.removeItem(at: staging) }
-
-        let item = staging.appendingPathComponent(destination.lastPathComponent)
-        try await write(item)
-        try Task.checkCancellation()
-
-        if FileManager.default.fileExists(atPath: destination.path) {
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: item)
-        } else {
-            try FileManager.default.moveItem(at: item, to: destination)
-        }
-    }
-
     /// 把两封邮件在第二封的 `From <哈希> Mon Sep 17 00:00:00 2001` 一行拆开：之前的替换封面信，其余写进补丁。
     ///
     /// 两封的这一行都写这个提交的哈希，第一封从文件开头开始；文件按映射读取，不整段载入内存。
@@ -346,7 +301,7 @@ extension RevisionExport {
         // 分界的换行属于封面信
         let start = separator.lowerBound + 1
 
-        try await replacing(coverLetter) { temporary in
+        try await LocalArchiveFiles.replacing(coverLetter) { temporary in
             try content[..<start].write(to: temporary)
         }
 
@@ -367,7 +322,7 @@ extension RevisionExport {
     ) async throws -> URL? {
         var written: URL? = nil
 
-        try await Self.replacing(destination) { temporary in
+        try await LocalArchiveFiles.replacing(destination) { temporary in
             guard let coverLetter else {
                 try await runner.stream(arguments, to: temporary)
                 return

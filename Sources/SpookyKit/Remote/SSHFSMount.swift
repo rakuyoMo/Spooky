@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SpookyDomain
 import Subprocess
 import Synchronization
 

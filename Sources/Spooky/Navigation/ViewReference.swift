@@ -38,7 +38,8 @@ enum ViewReference: Hashable {
             return Kind.repositories.rawValue
 
         case .repository(let location, let destination):
-            let parameters = [("location", location.displayPath)] + destination.parameters
+            let kind = location.host == nil && LocalPath(location.path).hasDriveRoot ? [("locationKind", "local")] : []
+            let parameters = [("location", location.displayPath)] + kind + destination.parameters
 
             let query = parameters
                 .map { name, value in
@@ -70,7 +71,13 @@ enum ViewReference: Hashable {
             }
 
             guard
-                let location = parameters["location"]?.first.flatMap(RepositoryLocation.init(displayPath:)),
+                let location = parameters["location"]?.first.flatMap({
+                    RepositoryLocation(
+                        displayPath: $0,
+                        kind: parameters["locationKind"]?.first.flatMap(RepositoryLocation.Kind.init(rawValue:)),
+                        legacyPOSIX: true
+                    )
+                }),
                 let destination = RepositoryDestination(parameters: parameters)
             else { return nil }
 
@@ -266,33 +273,5 @@ enum RepositoryDestination: Hashable {
             guard let path = value("path") else { return nil }
             self = .file(path: path, revision: value("revision"), mode: value("mode") == "blame" ? .blame : .raw)
         }
-    }
-}
-
-// MARK: - RepositoryLocation + Display Path
-
-extension RepositoryLocation {
-    /// 由 `displayPath` 的写法还原位置：以 `/` 开头的是本机绝对路径，其余按第一个 `:` 拆成主机别名与远端路径。
-    ///
-    /// 主机别名以 `-` 开头或含空白、`/` 时不接受：它会作为 ssh 的参数传出，不能被当成选项。
-    init?(displayPath: String) {
-        if displayPath.hasPrefix("/") {
-            self = .local(path: displayPath)
-            return
-        }
-
-        guard let separator = displayPath.firstIndex(of: ":") else {
-            return nil
-        }
-
-        let host = String(displayPath[..<separator])
-        let path = String(displayPath[displayPath.index(after: separator)...])
-
-        guard
-            !host.isEmpty, !path.isEmpty, !host.hasPrefix("-"),
-            !host.contains(where: { $0.isWhitespace || $0 == "/" })
-        else { return nil }
-
-        self = .remote(host: host, path: path)
     }
 }

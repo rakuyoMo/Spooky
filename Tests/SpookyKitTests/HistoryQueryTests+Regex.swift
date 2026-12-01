@@ -32,8 +32,8 @@ extension HistoryQueryTests {
             "^grep\\.(patterntype|extendedregexp)$",
         ]
 
-        #expect(RepositoryOperationQueue.isReadOnly(read))
-        #expect(!RepositoryOperationQueue.isReadOnly(["config", "--local", "grep.patternType", "perl"]))
+        #expect(GitCommand.isReadOnly(read))
+        #expect(!GitCommand.isReadOnly(["config", "--local", "grep.patternType", "perl"]))
     }
 
     /// 配了 Perl 正则时按它匹配；编译不了的条件没有结果、不报错，与其它写法相同。

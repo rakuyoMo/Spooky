@@ -107,7 +107,7 @@ struct NavigationTests {
         let server = ViewReference.repository(.remote(host: "b", path: "/srv/app"), .workingCopy)
 
         #expect(server.string == "repository?location=b:/srv/app&view=workingCopy")
-        #expect(RepositoryLocation(displayPath: "b:/srv/app") == .remote(host: "b", path: "/srv/app"))
+        #expect(RepositoryLocation(displayPath: "b:/srv/app", legacyPOSIX: true) == .remote(host: "b", path: "/srv/app"))
         #expect(RepositoryLocation(displayPath: "/Users/me/app") == .local(path: "/Users/me/app"))
     }
 

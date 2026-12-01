@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - Structure
 
@@ -249,10 +250,6 @@ extension RepositorySubmodules {
 
     /// 仓库所在机器上的路径是否存在。
     func exists(_ path: String) async throws -> Bool {
-        guard let remote = runner.remote else {
-            return FileManager.default.fileExists(atPath: path)
-        }
-
-        return try await remote.inspect([path]) == [true]
+        try await RepositoryFiles(runner: runner).inspect([path], checking: .exists) == [true]
     }
 }

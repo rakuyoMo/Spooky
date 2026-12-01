@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import NetFS
+import SpookyDomain
 import Synchronization
 
 // MARK: - SMBMount

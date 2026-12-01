@@ -1,3 +1,4 @@
+import SpookyDomain
 /// 交给 Spooky 回答凭据的 HTTPS 地址前缀，如已登录账号的实例与手动关联的远端。
 ///
 /// 这些地址上 Git 的凭据助手只有包装器的 `credential` 入口，由 App 经回调中继用账号的令牌回答，回答不了时 Git 再问 askpass；

@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - DiffContents
 
@@ -69,7 +70,7 @@ extension WorkingCopyOperations {
 
             // no-index 接收文件名而非路径规格，有差异时退出码为 1。
             return try await runner.execute(
-                ["diff", "--no-index"] + arguments + ["--", "/dev/null", entry.path],
+                ["diff", "--no-index"] + arguments + ["--", runner.nullDevicePath, entry.path],
                 acceptedExitCodes: [0, 1]
             ).standardOutput
         }

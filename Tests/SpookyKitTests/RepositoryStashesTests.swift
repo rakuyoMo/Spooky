@@ -256,8 +256,8 @@ extension RepositoryStashesTests {
 
     /// 只有列出与查看储藏越过写队列；保存、应用、删除、登记与生成储藏提交都按写操作排队。
     private static func expectWriteClassification() {
-        #expect(RepositoryOperationQueue.isReadOnly(["-c", "log.date=default", "stash", "list", "-z"]))
-        #expect(RepositoryOperationQueue.isReadOnly(["stash", "show", "-p", "stash@{0}"]))
+        #expect(GitCommand.isReadOnly(["-c", "log.date=default", "stash", "list", "-z"]))
+        #expect(GitCommand.isReadOnly(["stash", "show", "-p", "stash@{0}"]))
 
         let writes = [
             ["stash"],
@@ -271,7 +271,7 @@ extension RepositoryStashesTests {
         ]
 
         for arguments in writes {
-            #expect(!RepositoryOperationQueue.isReadOnly(arguments))
+            #expect(!GitCommand.isReadOnly(arguments))
         }
     }
 

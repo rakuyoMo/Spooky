@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 extension RemoteConnection {
     /// 依次检查 Git、路径权限、工作区与状态格式，返回 Git 确认的工作区根；

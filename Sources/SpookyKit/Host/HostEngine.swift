@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 /// 新建、扫描与打开工作区共用的主机操作。连接与认证在所属引擎内复用。
 public struct HostEngine: Sendable {

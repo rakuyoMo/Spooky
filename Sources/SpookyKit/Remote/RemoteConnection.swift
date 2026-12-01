@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SpookyDomain
 import Subprocess
 import System
 
@@ -394,7 +395,7 @@ extension RemoteConnection {
 
         let path = repository?.path ?? requestedPath
         let location = RepositoryLocation.remote(host: host, path: path)
-        let writing = !RepositoryOperationQueue.isReadOnly(arguments)
+        let writing = !GitCommand.isReadOnly(arguments)
 
         return try await queue.perform(at: location, writing: writing, transaction: transaction) {
             try await self.runConnected(
@@ -588,7 +589,7 @@ extension RemoteConnection {
         self.wrapper = wrapper
         self.remoteDirectory = remoteDirectory
 
-        let filename = URL(fileURLWithPath: wrapper).lastPathComponent
+        let filename = RemotePosixPath(wrapper).name
         Self.logger.info("远端包装器已就绪：\(filename, privacy: .public)")
     }
 
@@ -641,7 +642,7 @@ extension RemoteConnection {
             let result = redactor.result(try output.completed(raw))
 
             guard let code = result.exitCode, acceptedExitCodes.contains(code) else {
-                throw GitError(result: result, category: GitRunner.category(for: result), diagnostic: nil)
+                throw GitError(result: result, category: GitError.category(for: result), diagnostic: nil)
             }
 
             return result

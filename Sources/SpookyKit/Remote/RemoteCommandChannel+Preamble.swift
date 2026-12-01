@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 
 // MARK: - Preamble
@@ -96,7 +97,7 @@ extension RemoteCommandChannel {
                 if cancelled {
                     resolve(.failure(GitError(result: result, category: .cancelled, diagnostic: nil)))
                 } else if result.exitCode == nil {
-                    resolve(.failure(GitError(result: result, category: GitRunner.category(for: result), diagnostic: nil)))
+                    resolve(.failure(GitError(result: result, category: GitError.category(for: result), diagnostic: nil)))
                 } else {
                     resolve(.success(result))
                 }

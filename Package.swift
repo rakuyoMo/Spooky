@@ -72,9 +72,11 @@ let package = Package(
         ),
     ],
     targets: [
+        .target(name: "SpookyDomain"),
         .target(
             name: "SpookyKit",
             dependencies: [
+                "SpookyDomain",
                 .product(name: "Subprocess", package: "swift-subprocess"),
             ],
             resources: [.copy("Resources/spooky-remote.pl")]

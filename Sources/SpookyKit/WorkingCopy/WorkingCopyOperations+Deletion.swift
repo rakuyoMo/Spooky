@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - TrackedIndexEntries
 
@@ -221,14 +222,8 @@ extension WorkingCopyOperations {
         let root = runner.location.path
         let absolute = paths.map { root + "/" + ($0.hasSuffix("/") ? String($0.dropLast()) : $0) }
 
-        guard let remote = runner.remote else {
-            // 符号链接本身就是删除的项，按链接自身判断是否存在
-            return zip(paths, absolute)
-                .filter { (try? FileManager.default.attributesOfItem(atPath: $0.1)) == nil }
-                .map(\.0)
-        }
-
-        let check = Task { try await remote.inspect(absolute) }
+        let files = RepositoryFiles(runner: runner)
+        let check = Task { try await files.inspect(absolute, checking: .directoryEntry) }
 
         guard let flags = try? await check.value else {
             return nil

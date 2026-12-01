@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Subprocess
 
 /// 本机网络操作与提交签名复用凭据中继；网络连接解锁的私钥由 OpenSSH 加入当前 SSH agent。

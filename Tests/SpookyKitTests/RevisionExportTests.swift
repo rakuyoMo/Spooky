@@ -208,8 +208,8 @@ struct RevisionExportTests {
         #expect(patches == (expected + ["0001-second-two.patch", "0002-side.patch"]).sorted())
 
         // 写文件的 format-patch 与其它写操作一样排队，只输出到标准输出的仍是读取
-        #expect(RepositoryOperationQueue.isReadOnly(["format-patch", "--stdout", "-1", first]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["format-patch", "-o", root, "-1", first]))
+        #expect(GitCommand.isReadOnly(["format-patch", "--stdout", "-1", first]))
+        #expect(!GitCommand.isReadOnly(["format-patch", "-o", root, "-1", first]))
 
         // 没有提交时不执行 Git
         await #expect(throws: RepositoryReadError.self) {

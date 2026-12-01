@@ -1,5 +1,5 @@
-import CryptoKit
 import Foundation
+import SpookyDomain
 
 // MARK: - WorkingCopyDiffScope
 
@@ -47,14 +47,12 @@ extension WorkingCopyOperations {
             guard before.status == after.status else { throw WorkingCopyError.staleSnapshot }
             guard before.hasSamePaths(as: after) else { continue }
 
-            var hash = SHA256()
+            var chunks = [Data(options.arguments.joined(separator: " ").utf8)]
 
             // 选项不同的快照即使补丁恰好相同也不互相冒充。
-            hash.update(data: Data(options.arguments.joined(separator: " ").utf8))
-
             for data in [before.status, staged, unstaged] + (options.ignoresWhitespace ? [shown.staged, shown.unstaged] : []) {
-                hash.update(data: Data("\(data.count):".utf8))
-                hash.update(data: data)
+                chunks.append(Data("\(data.count):".utf8))
+                chunks.append(data)
             }
 
             return DiffContents(
@@ -62,7 +60,7 @@ extension WorkingCopyOperations {
                 unstaged: shown.unstaged,
                 exactStaged: staged,
                 exactUnstaged: unstaged,
-                fingerprint: Data(hash.finalize())
+                fingerprint: runner.transport.crypto.sha256(chunks)
             )
         }
 

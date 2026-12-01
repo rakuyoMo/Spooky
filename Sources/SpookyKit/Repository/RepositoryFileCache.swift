@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 
 // MARK: - RepositoryFileCache

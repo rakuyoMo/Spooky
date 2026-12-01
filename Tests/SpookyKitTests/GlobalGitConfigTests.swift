@@ -66,9 +66,9 @@ struct GlobalGitConfigTests {
 
         // 读取登记为只读，写入与删除不是
         let read = ["config", "--global", "--includes", "-z", "--get-regexp", GlobalGitConfiguration.pattern]
-        #expect(RepositoryOperationQueue.isReadOnly(read))
-        #expect(!RepositoryOperationQueue.isReadOnly(["config", "--global", "--replace-all", "--", "user.name", "x"]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["config", "--global", "--unset-all", "--", "user.name"]))
+        #expect(GitCommand.isReadOnly(read))
+        #expect(!GitCommand.isReadOnly(["config", "--global", "--replace-all", "--", "user.name", "x"]))
+        #expect(!GitCommand.isReadOnly(["config", "--global", "--unset-all", "--", "user.name"]))
     }
 
     /// 写入、读回、删除都落在临时 HOME 的 ~/.gitconfig，不存在的文件与键都按未配置处理；

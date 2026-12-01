@@ -350,13 +350,13 @@ extension RepositorySubmodulesTests {
         // 命令的调度
         let statusCommand = RepositorySubmodules.statusCommand
 
-        #expect(RepositoryOperationQueue.isReadOnly(statusCommand))
-        #expect(RepositoryOperationQueue.isReadOnly(["--literal-pathspecs"] + statusCommand + ["--", "lib"]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["submodule", "update", "--init"]))
-        #expect(RepositoryOperationQueue.isReadOnly(["-C", "config", "config", "-z", "--local", "--get-regexp", "x"]))
-        #expect(RepositoryOperationQueue.isReadOnly(["-C", "lib", "status", "--porcelain=v2"]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["-C", "lib", "checkout", "main"]))
-        #expect(RepositoryOperationQueue.command(in: ["-C", "lib", "fetch", "--all"]) == "fetch")
+        #expect(GitCommand.isReadOnly(statusCommand))
+        #expect(GitCommand.isReadOnly(["--literal-pathspecs"] + statusCommand + ["--", "lib"]))
+        #expect(!GitCommand.isReadOnly(["submodule", "update", "--init"]))
+        #expect(GitCommand.isReadOnly(["-C", "config", "config", "-z", "--local", "--get-regexp", "x"]))
+        #expect(GitCommand.isReadOnly(["-C", "lib", "status", "--porcelain=v2"]))
+        #expect(!GitCommand.isReadOnly(["-C", "lib", "checkout", "main"]))
+        #expect(GitCommand.command(in: ["-C", "lib", "fetch", "--all"]) == "fetch")
     }
 
     /// 分支在前、按名称排序；停在分支上时只有它是当前版本，分离 HEAD 时所指提交等于检出的提交的标签是当前版本，

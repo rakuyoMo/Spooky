@@ -92,9 +92,9 @@ struct RepositorySummaryTests {
         #expect(RepositorySummary.identity(from: Data("broken".utf8)) == nil)
 
         // 读取越过写队列，同一子命令的写入仍然排队
-        #expect(RepositoryOperationQueue.isReadOnly(["branch", "--show-current"]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["branch", "-D", "topic"]))
-        #expect(RepositoryOperationQueue.isReadOnly(["config", "-z", "--local", "--get-regexp", "^user\\."]))
-        #expect(!RepositoryOperationQueue.isReadOnly(["config", "--local", "--unset-all", "user.name"]))
+        #expect(GitCommand.isReadOnly(["branch", "--show-current"]))
+        #expect(!GitCommand.isReadOnly(["branch", "-D", "topic"]))
+        #expect(GitCommand.isReadOnly(["config", "-z", "--local", "--get-regexp", "^user\\."]))
+        #expect(!GitCommand.isReadOnly(["config", "--local", "--unset-all", "user.name"]))
     }
 }
