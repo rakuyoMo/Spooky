@@ -158,14 +158,15 @@ struct HostingClientTests {
         }
     }
 
-    /// 设备授权：申请验证码后按间隔轮询，等待中与放慢时继续，拿到令牌即返回，表单里带 Client ID；
-    /// 用户拒绝或验证码过期时停止轮询并报出原因。
+    /// 设备授权：申请验证码后按间隔轮询，等待中与放慢时继续，拿到令牌即返回（含刷新令牌与到期时间），表单里带 Client ID；
+    /// 没有返回刷新令牌与有效期时当作不过期；用户拒绝或验证码过期时停止轮询并报出原因。
     @Test("设备授权：轮询到令牌，被拒绝或过期")
     func deviceFlow() async throws {
         let replies = Mutex([
             #"{"error":"authorization_pending"}"#,
             #"{"error":"slow_down","interval":10}"#,
-            #"{"access_token":"gho_token","token_type":"bearer","scope":"repo,read:org"}"#,
+            #"{"access_token":"ghu_token","expires_in":28800,"refresh_token":"ghr_token","#
+                + #""refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}"#,
         ])
 
         let requests = HostingStub.respond { request in
@@ -191,14 +192,31 @@ struct HostingClientTests {
         #expect(authorization.userCode == "WDJB-MJHT")
         #expect(authorization.verificationURL.absoluteString == "https://github.com/login/device")
 
+        let before = Date()
         let token = try await flow.token(for: authorization)
+        let after = Date()
 
-        #expect(token == "gho_token")
+        #expect(token.accessToken == "ghu_token")
+        #expect(token.refreshToken == "ghr_token")
+
+        let expiresAt = try #require(token.expiresAt)
+
+        #expect(expiresAt >= before.addingTimeInterval(28_800) && expiresAt <= after.addingTimeInterval(28_800))
         #expect(waits.withLock { $0 } == [.seconds(5), .seconds(5), .seconds(10)])
 
         let form = String(decoding: HostingStub.body(of: try #require(requests.withLock { $0.first })), as: UTF8.self)
 
         #expect(form == "client_id=Ov23liMkZicKtgDk5XnB&scope=repo%20read%3Aorg")
+
+        // 响应不带 refresh_token 与 expires_in 时按不过期令牌解析
+        _ = HostingStub.respond { _ in
+            (200, [:], Data(#"{"access_token":"gho_token","token_type":"bearer","scope":"repo,read:org"}"#.utf8))
+        }
+
+        let plain = try await flow.token(for: authorization)
+
+        #expect(plain == OAuthToken(accessToken: "gho_token", refreshToken: nil, expiresAt: nil))
+        #expect(!plain.needsRefresh())
 
         // 用户拒绝与验证码过期
         _ = HostingStub.respond { _ in (200, [:], Data(#"{"error":"access_denied"}"#.utf8)) }
@@ -208,6 +226,103 @@ struct HostingClientTests {
         _ = HostingStub.respond { _ in (200, [:], Data(#"{"error":"expired_token"}"#.utf8)) }
 
         await #expect(throws: HostingError.authorizationExpired) { try await flow.token(for: authorization) }
+    }
+}
+
+// MARK: - GitHub Device Flow Refresh
+
+extension HostingClientTests {
+    /// GitHub Device Flow 续期：只发 client_id、grant_type 与 refresh_token，不带 client_secret，解析轮换后的新令牌与到期时间；
+    /// 刷新令牌失效（HTTP 200 或 400 的 `bad_refresh_token`、`invalid_grant`，以及 401）转为 unauthorized；
+    /// 其它错误与网络故障各自归类，不触发重新认证，也不重试。
+    @Test("GitHub 设备授权续期与失败分类")
+    func deviceFlowRefresh() async throws {
+        let flow = GitHubDeviceFlow(clientID: "Ov23liMkZicKtgDk5XnB", session: HostingStub.session())
+
+        // 成功续期并轮换刷新令牌
+        let reply = #"{"access_token":"ghu_new","expires_in":28800,"refresh_token":"ghr_new","#
+            + #""refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}"#
+        let requests = HostingStub.respond { _ in (200, [:], Data(reply.utf8)) }
+
+        let before = Date()
+        let renewed = try await flow.refresh("ghr_old")
+        let after = Date()
+
+        #expect(renewed.accessToken == "ghu_new")
+        #expect(renewed.refreshToken == "ghr_new")
+
+        let expiresAt = try #require(renewed.expiresAt)
+
+        #expect(expiresAt >= before.addingTimeInterval(28_800) && expiresAt <= after.addingTimeInterval(28_800))
+
+        let request = try #require(requests.withLock { $0.first })
+
+        #expect(request.url?.absoluteString == "https://github.com/login/oauth/access_token")
+        #expect(request.httpMethod == "POST")
+        #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(
+            String(decoding: HostingStub.body(of: request), as: UTF8.self)
+                == "client_id=Ov23liMkZicKtgDk5XnB&grant_type=refresh_token&refresh_token=ghr_old"
+        )
+
+        // 刷新令牌失效：HTTP 200 与 HTTP 400 的 bad_refresh_token / invalid_grant 以及 401 都转为 unauthorized
+        let unauthorizedCases: [(Int, String, String)] = [
+            (
+                200,
+                #"{"error":"bad_refresh_token","error_description":"The refresh token passed is incorrect or expired."}"#,
+                "The refresh token passed is incorrect or expired."
+            ),
+            (
+                400,
+                #"{"error":"bad_refresh_token","error_description":"expired"}"#,
+                "expired"
+            ),
+            (
+                200,
+                #"{"error":"invalid_grant","error_description":"revoked"}"#,
+                "revoked"
+            ),
+            (
+                400,
+                #"{"error":"invalid_grant","error_description":"invalid"}"#,
+                "invalid"
+            ),
+            (401, #"{"message":"Bad credentials"}"#, "Bad credentials"),
+        ]
+
+        for (status, body, expectedMessage) in unauthorizedCases {
+            _ = HostingStub.respond { _ in (status, [:], Data(body.utf8)) }
+
+            await #expect(throws: HostingError.unauthorized(expectedMessage), "\(status) \(body)") {
+                try await flow.refresh("ghr_old")
+            }
+        }
+
+        // 其它业务错误、空响应、5xx 与网络故障都不误判为 unauthorized，且只发一次请求
+        _ = HostingStub.respond { _ in
+            (200, [:], Data(#"{"error":"incorrect_client_credentials","error_description":"bad client"}"#.utf8))
+        }
+
+        await #expect(throws: HostingError.rejected(status: 400, message: "bad client")) {
+            try await flow.refresh("ghr_old")
+        }
+
+        _ = HostingStub.respond { _ in (200, [:], Data("{}".utf8)) }
+
+        await #expect(throws: HostingError.incompatible("")) { try await flow.refresh("ghr_old") }
+
+        let failing = HostingStub.respond { _ in (502, [:], Data("Bad Gateway".utf8)) }
+
+        await #expect(throws: HostingError.server(status: 502, message: "Bad Gateway")) {
+            try await flow.refresh("ghr_old")
+        }
+        #expect(failing.withLock { $0.count } == 1)
+
+        let offline = HostingStub.respond { _ in throw URLError(.timedOut) }
+        let unreachable = await #expect(throws: HostingError.self) { try await flow.refresh("ghr_old") }
+
+        #expect({ if case .unreachable = unreachable { true } else { false } }())
+        #expect(offline.withLock { $0.count } == 1)
     }
 }
 

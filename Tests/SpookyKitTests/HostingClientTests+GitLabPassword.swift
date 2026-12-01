@@ -55,7 +55,7 @@ extension HostingClientTests {
 
         let renewed = try await GitLabPasswordGrant(instance: local, session: HostingStub.session()).refresh("rt")
 
-        #expect(renewed == GitLabOAuthToken(accessToken: "at2", refreshToken: "rt2", expiresAt: nil))
+        #expect(renewed == OAuthToken(accessToken: "at2", refreshToken: "rt2", expiresAt: nil))
         #expect(!renewed.needsRefresh())
 
         let refresh = try #require(refreshed.withLock { $0.first })
@@ -75,7 +75,7 @@ extension HostingClientTests {
             (now, nil, false),
             (nil, "r", false),
         ] as [(Date?, String?, Bool)] {
-            let candidate = GitLabOAuthToken(accessToken: "a", refreshToken: refreshToken, expiresAt: expiresAt)
+            let candidate = OAuthToken(accessToken: "a", refreshToken: refreshToken, expiresAt: expiresAt)
             let label = "\(String(describing: expiresAt)) \(String(describing: refreshToken))"
 
             #expect(candidate.needsRefresh(at: now) == expected, "\(label)")

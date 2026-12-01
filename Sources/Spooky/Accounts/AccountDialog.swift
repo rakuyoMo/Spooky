@@ -402,15 +402,11 @@ extension AccountDialog {
                     DialogAnimation.perform { progress = .authorizing(nil) }
                     let credential = try await authorize()
                     DialogAnimation.perform { progress = .validating }
-                    try await save(credential, on: instance, authentication: .oauth)
+                    try await save(credential, on: instance)
 
                 case .personalAccessToken:
                     DialogAnimation.perform { progress = .validating }
-                    try await save(
-                        token.trimmingCharacters(in: .whitespacesAndNewlines),
-                        on: instance,
-                        authentication: .personalAccessToken
-                    )
+                    try await save(token.trimmingCharacters(in: .whitespacesAndNewlines), on: instance)
 
                 case .password:
                     DialogAnimation.perform { progress = .validating }
@@ -431,12 +427,8 @@ extension AccountDialog {
     }
 
     /// 浏览器授权：取验证码、复制它并打开 GitHub 的验证页，再等用户授权。
-    private func authorize() async throws -> String {
-        guard let clientID = Bundle.main.object(forInfoDictionaryKey: "SpookyGitHubClientID") as? String else {
-            throw HostingError.incompatible("SpookyGitHubClientID")
-        }
-
-        let flow = GitHubDeviceFlow(clientID: clientID, session: accounts.runtime.session)
+    private func authorize() async throws -> OAuthToken {
+        let flow = GitHubDeviceFlow(clientID: try HostingAccounts.githubClientID(), session: accounts.runtime.session)
         let authorization = try await flow.start()
 
         DialogAnimation.perform { progress = .authorizing(authorization) }
@@ -445,17 +437,29 @@ extension AccountDialog {
         return try await flow.token(for: authorization)
     }
 
-    /// 校验令牌对应的用户，能保存时保存。校验记进 Activity 的 Service 页，不属于任何仓库。
-    private func save(_ token: String, on instance: HostingInstance, authentication: HostingAuthentication) async throws {
+    /// 校验个人访问令牌对应的用户，能保存时保存。校验记进 Activity 的 Service 页，不属于任何仓库。
+    private func save(_ token: String, on instance: HostingInstance) async throws {
+        let user = try await verify(token, on: instance)
+        try accounts.save(user, on: instance, authentication: .personalAccessToken, token: token)
+    }
+
+    /// 校验浏览器授权换来的 OAuth 令牌并保存，连同刷新令牌与到期时间一起写进钥匙串。
+    private func save(_ token: OAuthToken, on instance: HostingInstance) async throws {
+        let user = try await verify(token.accessToken, on: instance)
+        try accounts.save(user, on: instance, authentication: .oauth, token: token)
+    }
+
+    /// 经 API 校验访问令牌对应的用户，并核对当前场景下可以保存。
+    private func verify(_ accessToken: String, on instance: HostingInstance) async throws -> HostingUser {
         let user = try await activities.recordHosting(
             title: AppLocalization.text("accounts.verify.title"),
             repository: nil
         ) {
-            try await HostingClient(instance: instance, token: token, runtime: accounts.runtime).currentUser()
+            try await HostingClient(instance: instance, token: accessToken, runtime: accounts.runtime).currentUser()
         }
 
         try requireSavable(user, on: instance)
-        try accounts.save(user, on: instance, authentication: authentication, token: token)
+        return user
     }
 
     /// 用用户名与密码换令牌，再用换来的令牌读到对应的用户后保存；两步记在同一条 Activity 里，密码不保存。
@@ -479,7 +483,7 @@ extension AccountDialog {
         }
 
         try requireSavable(user, on: instance)
-        try accounts.save(user, on: instance, token: token)
+        try accounts.save(user, on: instance, authentication: .password, token: token)
     }
 
     /// 读到的用户能否保存：校验期间按了取消的不保存；重新认证时必须是原来的用户；添加时同一实例上不能已有这个用户名的账号。
