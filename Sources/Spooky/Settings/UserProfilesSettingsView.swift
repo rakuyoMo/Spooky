@@ -140,8 +140,8 @@ enum UserProfiles {
 
 /// User Profiles 设置页：左侧档案列表与增删按钮，右侧所选档案的详情与编辑入口。
 struct UserProfilesSettingsView: View {
-    /// 签名密钥从本应用选择的 SSH agent 读取。
-    let transport: TransportRuntime
+    /// 读取本机签名密钥的主机引擎。
+    let hosts: HostEngine
 
     /// 全部档案的 JSON。
     @AppStorage(UserProfiles.key)
@@ -187,7 +187,7 @@ struct UserProfilesSettingsView: View {
             Text(AppLocalization.text("profiles.delete.message", profile.title))
         }
         .task {
-            keys = await SigningKeys.local(settings: transport.localSettings)
+            keys = await hosts.localSigningKeys()
         }
     }
 }
@@ -329,9 +329,9 @@ extension UserProfilesSettingsView {
             profile,
             profiles: profiles,
             keys: keys,
-            transport: transport,
+            hosts: hosts,
             in: NSApp.keyWindow,
-            callbacks: (save, { Task { keys = await SigningKeys.local(settings: transport.localSettings) } })
+            callbacks: (save, { Task { keys = await hosts.localSigningKeys() } })
         )
     }
 
@@ -356,8 +356,8 @@ extension UserProfilesSettingsView {
 ///
 /// 标题、姓名与邮箱都不能为空；标题不能与其它档案重名，姓名与邮箱不能同时与其它档案相同。
 struct UserProfileEditor: View {
-    /// 刷新密钥时读取本应用当前的 SSH agent。
-    let transport: TransportRuntime
+    /// 刷新本机签名密钥的主机引擎。
+    let hosts: HostEngine
 
     /// 编辑中的副本。
     @State
@@ -411,7 +411,7 @@ struct UserProfileEditor: View {
             .padding(.vertical, 20)
         }
         .task {
-            keys = await SigningKeys.local(settings: transport.localSettings)
+            keys = await hosts.localSigningKeys()
         }
     }
 
@@ -422,6 +422,7 @@ struct UserProfileEditor: View {
     ///   - isNew: 是否新建档案。
     ///   - profiles: 已有的全部档案。
     ///   - keys: 已列出的签名密钥。
+    ///   - hosts: 读取本机签名密钥的主机引擎。
     ///   - onSave: 保存回调。
     ///   - close: 关闭对话框。
     init(
@@ -429,11 +430,11 @@ struct UserProfileEditor: View {
         isNew: Bool,
         profiles: [UserProfile],
         keys: [SigningKey],
-        transport: TransportRuntime,
+        hosts: HostEngine,
         onSave: @escaping (UserProfile) -> Void,
         close: @escaping () -> Void
     ) {
-        self.transport = transport
+        self.hosts = hosts
         _profile = State(initialValue: profile)
         _keys = State(initialValue: keys)
         self.isNew = isNew
@@ -452,7 +453,7 @@ extension UserProfileEditor {
         _ profile: UserProfile,
         profiles: [UserProfile],
         keys: [SigningKey],
-        transport: TransportRuntime,
+        hosts: HostEngine,
         in window: NSWindow?,
         callbacks: (save: (UserProfile) -> Void, closed: () -> Void)
     ) {
@@ -466,7 +467,7 @@ extension UserProfileEditor {
                 isNew: !profiles.contains { $0.id == profile.id },
                 profiles: profiles,
                 keys: keys,
-                transport: transport,
+                hosts: hosts,
                 onSave: callbacks.save
             ) {
                 close()

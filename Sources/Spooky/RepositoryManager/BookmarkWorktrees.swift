@@ -54,14 +54,7 @@ final class BookmarkWorktrees {
     ///
     /// - Parameter location: 仓库的位置。
     static func read(_ location: RepositoryLocation, allowsInteraction: Bool, hosts: HostEngine) async throws -> [Worktree] {
-        let runner =
-            if location.host == nil {
-                GitRunner(location: location)
-            } else {
-                try await hosts.openedRunner(for: location, allowsInteraction: allowsInteraction)
-            }
-
-        return try await RepositoryWorktrees(runner: runner.allowingInteraction(allowsInteraction)).list()
+        try await hosts.listWorktrees(at: location, allowsInteraction: allowsInteraction)
     }
 
     /// 读取还没有结果的仓库：正在读的不重复读，读取失败的下次再读。

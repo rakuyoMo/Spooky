@@ -122,13 +122,13 @@ extension RemoteDetailView {
 
     /// 读出所选远端的设置；远端已不存在时显示空状态。
     private func load() async {
-        guard let remote = session.selectedRemote, let runner = session.runner else {
+        guard let remote = session.selectedRemote, session.isConnected else {
             configuration = nil
             return
         }
 
         do {
-            configuration = try await RepositoryRemotes(runner: runner).configurations().first { $0.name == remote }
+            configuration = try await session.remoteConfiguration(named: remote)
             error = configuration == nil ? AppLocalization.text("remote.missing.message", remote) : ""
         } catch {
             if !Task.isCancelled {

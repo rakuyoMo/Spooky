@@ -103,13 +103,6 @@ public struct HostEngine: Sendable {
         clone.start(transport: transport, credentialHandler: callbacks, onProgress: onProgress)
     }
 
-    /// 仅在仓库或主机打开前安装应用提供的凭据处理器。
-    private func connectCallbacks(to remote: RemoteConnection) async {
-        if let callbacks {
-            await remote.setCallbackHandler(callbacks)
-        }
-    }
-
     /// 先完成原生仓库检查，再把已连接的执行器交给仓库会话。
     public func openedRunner(for location: RepositoryLocation, allowsInteraction: Bool = true) async throws -> GitRunner {
         let runner = GitRunner(location: location, transport: transport).allowingInteraction(allowsInteraction)
@@ -122,5 +115,75 @@ public struct HostEngine: Sendable {
         }
 
         return runner
+    }
+
+    /// 读取当前配置的本机 Git 程序路径及其版本输出。
+    public func localGitVersion() async -> (executable: String, version: Result<String, any Error>) {
+        let executable = transport.localSettings.gitExecutable
+
+        do {
+            let output = try await GitRunner(location: .local(path: NSHomeDirectory()), transport: transport).run(["--version"])
+            let version = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (executable, .success(version))
+        } catch {
+            return (executable, .failure(error))
+        }
+    }
+
+    /// 检查本机仓库目录是否仍可打开。
+    public func isLocalRepositoryAvailable(_ location: RepositoryLocation) async -> Bool {
+        do {
+            _ = try await GitRunner(location: location, transport: transport).openLocalRepository()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 列出指定仓库的全部工作树；本机仓库直接读取，服务器仓库按打开检查经主连接读取。
+    public func listWorktrees(at location: RepositoryLocation, allowsInteraction: Bool = true) async throws -> [Worktree] {
+        let runner: GitRunner =
+            if location.host == nil {
+                GitRunner(location: location, transport: transport).allowingInteraction(allowsInteraction)
+            } else {
+                try await openedRunner(for: location, allowsInteraction: allowsInteraction)
+            }
+
+        return try await RepositoryWorktrees(runner: runner).list()
+    }
+
+    /// 列出本机可用的 OpenPGP 与 SSH 签名密钥。
+    public func localSigningKeys() async -> [SigningKey] {
+        await SigningKeys.local(settings: transport.localSettings)
+    }
+
+    /// 修改指定仓库的 `.git/description` 描述。
+    public func setRepositoryDescription(_ text: String, at location: RepositoryLocation) async throws {
+        let runner = try await openedRunner(for: location)
+        try await runner.setRepositoryDescription(text)
+    }
+
+    /// 将指定姓名、邮箱与可选签名密钥写入仓库本地配置。
+    public func applyIdentity(
+        name: String,
+        email: String,
+        signingKey: String?,
+        at location: RepositoryLocation
+    ) async throws {
+        let runner = try await openedRunner(for: location)
+        try await WorkingCopyOperations(runner: runner).applyIdentity(name: name, email: email, signingKey: signingKey)
+    }
+
+    /// 清除指定仓库本地配置中的提交人身份。
+    public func clearIdentity(at location: RepositoryLocation) async throws {
+        let runner = try await openedRunner(for: location)
+        try await WorkingCopyOperations(runner: runner).clearIdentity()
+    }
+
+    /// 仅在仓库或主机打开前安装应用提供的凭据处理器。
+    private func connectCallbacks(to remote: RemoteConnection) async {
+        if let callbacks {
+            await remote.setCallbackHandler(callbacks)
+        }
     }
 }

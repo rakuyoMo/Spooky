@@ -206,7 +206,7 @@ extension OperationDialogTests {
                 session: fixture.session,
                 request: RepositoryActionRequest(kind: .merge, reference: "refs/heads/clash"),
                 cancel: { },
-                submit: { _, _, _, _, _ in false }
+                submit: { _ in false }
             )
         }
 
@@ -233,7 +233,7 @@ extension OperationDialogTests {
                 session: session,
                 request: request,
                 cancel: { },
-                submit: { _, _, _, _, _ in false }
+                submit: { _ in false }
             )
         }
     }

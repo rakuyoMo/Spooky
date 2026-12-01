@@ -8,11 +8,8 @@ import SwiftUI
 ///
 /// 令牌被托管服务拒绝过的账号在用户名旁标出，需要重新认证。
 struct AccountsSettingsView: View {
-    /// App 共用的账号。
-    let accounts: HostingAccounts
-
-    /// 账号认证与验证写入的活动列表。
-    let activities: RepositoryActivities
+    /// 托管账号管理与认证服务。
+    let accountEngine: HostingAccountEngine
 
     /// 选中的账号。
     @State
@@ -21,6 +18,11 @@ struct AccountsSettingsView: View {
     /// 等待确认移除的账号。
     @State
     private var removing: HostingAccount?
+
+    /// App 共用的账号存储。
+    private var accounts: HostingAccounts {
+        accountEngine.accounts
+    }
 
     /// 表格、操作条与说明。
     var body: some View {
@@ -98,7 +100,7 @@ extension AccountsSettingsView {
             Menu {
                 ForEach(AccountDialog.Kind.allCases, id: \.self) { kind in
                     Button(kind.menuTitle) {
-                        AccountDialog.present(.add(kind), accounts: accounts, activities: activities, in: NSApp.keyWindow)
+                        AccountDialog.present(.add(kind), accountEngine: accountEngine, in: NSApp.keyWindow)
                     }
                 }
             } label: {
@@ -120,7 +122,7 @@ extension AccountsSettingsView {
 
             Button(AppLocalization.text("accounts.reauthenticate")) {
                 selected.map {
-                    AccountDialog.present(.reauthenticate($0), accounts: accounts, activities: activities, in: NSApp.keyWindow)
+                    AccountDialog.present(.reauthenticate($0), accountEngine: accountEngine, in: NSApp.keyWindow)
                 }
             }
             .disabled(selected == nil)

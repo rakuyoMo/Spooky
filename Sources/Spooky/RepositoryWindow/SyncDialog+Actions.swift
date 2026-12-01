@@ -141,7 +141,7 @@ extension SyncDialog {
         guard
             source.hasPrefix("refs/heads/"),
             destination.hasPrefix("refs/remotes/"),
-            let runner = session.runner
+            session.isConnected
         else {
             DialogAnimation.perform {
                 lease = nil
@@ -158,8 +158,7 @@ extension SyncDialog {
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            let result = try await RepositorySync(runner: runner)
-                .forcePushPreview(branch: source, destination: destination)
+            let result = try await session.previewForcePush(branch: source, destination: destination)
 
             try Task.checkCancellation()
             DialogAnimation.perform { lease = result }
@@ -215,20 +214,7 @@ extension SyncDialog {
 
     /// 把当前分支变基到所选分支上；被本地改动挡住时按设置询问先储藏。
     private func startRebase() -> Bool {
-        let target = source
-        let skipHooks = skipHooks
-
-        return session.performGit(
-            { runner, output in
-                try await RepositorySync(runner: runner)
-                    .rebase(onto: target, skipHooks: skipHooks, onOutput: output.receive)
-            },
-            title: AppLocalization.text("sync.rebaseHead"),
-            progress: AppLocalization.text("workspaceProgress.rebase"),
-            offersAutoStash: true,
-            undo: .reversible,
-            available: { $0.canRebase }
-        )
+        session.perform(.rebase(onto: source, skipHooks: skipHooks))
     }
 
     /// 以对话框里核对过的远端版本为期望值，强推所选的本地分支。
@@ -246,27 +232,13 @@ extension SyncDialog {
 
     /// 把所填版本推到所选远端的目标引用。
     private func startPushRevision() -> Bool {
-        let revision = source.trimmingCharacters(in: .whitespaces)
-        let target = destination.trimmingCharacters(in: .whitespaces)
-        let remote = remote
-        let skipHooks = skipHooks
-
-        return session.performGit(
-            { runner, output in
-                _ = try await RepositorySync(runner: runner)
-                    .push(
-                        revision: revision,
-                        remote: remote,
-                        to: target,
-                        skipHooks: skipHooks,
-                        onOutput: output.receive
-                    )
-            },
-            title: AppLocalization.text("sync.pushRevision"),
-            target: .push(remote),
-            touchesWorkingCopy: false,
-            undo: .unrecorded,
-            available: { $0.canPushRevision }
+        session.perform(
+            .pushRevision(
+                revision: source.trimmingCharacters(in: .whitespaces),
+                remote: remote,
+                destination: destination.trimmingCharacters(in: .whitespaces),
+                skipHooks: skipHooks
+            )
         )
     }
 }

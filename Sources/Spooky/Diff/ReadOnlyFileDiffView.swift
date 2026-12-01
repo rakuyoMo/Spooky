@@ -7,9 +7,6 @@ import SwiftUI
 ///
 /// 提交详情、储藏详情与文件历史的补丁都出自某个提交里的一个文件，共用这一来源。
 struct CommitFileDiffSource: Sendable {
-    /// 仓库的命令执行器，服务器仓库在服务器上生成补丁与读取对象。
-    let runner: GitRunner
-
     /// 补丁所在的提交。
     let commit: String
 
@@ -17,10 +14,41 @@ struct CommitFileDiffSource: Sendable {
     let file: CommitFileChange
 
     /// 比较两个版本时的基准提交，补丁从它到 ``commit``；为空时与提交的父提交比较。
-    var base: String? = nil
+    let base: String?
 
     /// 合并提交的 Diff 方式，与显示的补丁一致。
-    var mergeMode = MergeDiffMode.firstParent
+    let mergeMode: MergeDiffMode
+
+    /// 按需读取完整文件补丁的加载器。
+    private let fullDiffLoader: @Sendable (DiffOptions, Int) async -> CommitDiff?
+
+    /// 按需读取图片两侧对象内容的加载器。
+    private let imageLoader: @Sendable (DiffFile) async throws -> (old: Data?, new: Data?)
+
+    /// 创建只读补丁来源。
+    ///
+    /// - Parameters:
+    ///   - commit: 补丁所在的提交。
+    ///   - file: 提交里的变更文件。
+    ///   - base: 比较两个版本时的基准提交；为空时与提交的父提交比较。
+    ///   - mergeMode: 合并提交的 Diff 方式。
+    ///   - fullDiffLoader: 按需读取完整文件补丁的加载器。
+    ///   - imageLoader: 按需读取图片两侧对象内容的加载器。
+    init(
+        commit: String,
+        file: CommitFileChange,
+        base: String? = nil,
+        mergeMode: MergeDiffMode = .firstParent,
+        fullDiffLoader: @escaping @Sendable (DiffOptions, Int) async -> CommitDiff?,
+        imageLoader: @escaping @Sendable (DiffFile) async throws -> (old: Data?, new: Data?)
+    ) {
+        self.commit = commit
+        self.file = file
+        self.base = base
+        self.mergeMode = mergeMode
+        self.fullDiffLoader = fullDiffLoader
+        self.imageLoader = imageLoader
+    }
 
     /// 开着 Diff 着色时为显示的补丁着色；全文补丁只由提交决定，按哈希复用。
     ///
@@ -43,19 +71,7 @@ struct CommitFileDiffSource: Sendable {
         if !DiffSyntax.isEntireFile(diff, options: DiffPreferences.options()) {
             let options = DiffOptions(showsEntireFile: true)
             let threshold = RepositorySession.diffWarningBytes / 1000
-            let result: CommitDiff? =
-                if let base {
-                    try? await RevisionComparison(runner: runner, base: base, target: commit)
-                        .diff(of: file, options: options, warningKilobytes: threshold)
-                } else {
-                    try? await RepositoryHistory(runner: runner).diff(
-                        in: commit,
-                        file: file,
-                        mergeMode: mergeMode,
-                        options: options,
-                        warningKilobytes: threshold
-                    )
-                }
+            let result = await fullDiffLoader(options, threshold)
 
             guard let parsed = result?.diff else {
                 return nil
@@ -71,11 +87,7 @@ struct CommitFileDiffSource: Sendable {
     /// 图片两侧的内容，都取自对象库。
     @MainActor
     func imageContents(of diffFile: DiffFile) async throws -> (old: Data?, new: Data?) {
-        try await DiffImageSource(runner: runner).contents(
-            of: diffFile,
-            path: file.path,
-            newFromWorkingTree: false
-        )
+        try await imageLoader(diffFile)
     }
 }
 

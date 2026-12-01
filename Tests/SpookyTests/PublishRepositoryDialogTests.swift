@@ -15,10 +15,10 @@ struct PublishRepositoryDialogTests {
     /// 本人写出实例，组织写路径，还没读到的账号没有项。
     @Test("预填的远端名与 Account 下拉的项")
     func prefill() throws {
-        #expect(PublishRepositoryDialog.remoteName(avoiding: []) == "origin")
-        #expect(PublishRepositoryDialog.remoteName(avoiding: ["upstream"]) == "origin")
-        #expect(PublishRepositoryDialog.remoteName(avoiding: ["origin"]) == "origin-2")
-        #expect(PublishRepositoryDialog.remoteName(avoiding: ["origin", "origin-2"]) == "origin-3")
+        #expect(PublishRepositoryService.remoteName(avoiding: []) == "origin")
+        #expect(PublishRepositoryService.remoteName(avoiding: ["upstream"]) == "origin")
+        #expect(PublishRepositoryService.remoteName(avoiding: ["origin"]) == "origin-2")
+        #expect(PublishRepositoryService.remoteName(avoiding: ["origin", "origin-2"]) == "origin-3")
 
         // Account 下拉
         let github = HostingAccount(instance: .github, username: "rakuyo", authentication: .oauth)
@@ -44,7 +44,7 @@ struct PublishRepositoryDialogTests {
             ],
         ]
 
-        let items = PublishRepositoryDialog.items(of: [github, pending, gitlab], owners: owners)
+        let items = PublishRepositoryService.items(of: [github, pending, gitlab], owners: owners)
 
         #expect(
             items.map(\.title) == [

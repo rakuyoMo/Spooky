@@ -19,8 +19,8 @@ struct HistoryRefBadges: View {
     /// 选中行里的标记一律用选中配色。
     let selected: Bool
 
-    /// 校验标签签名用的执行器。
-    let runner: GitRunner?
+    /// 窗口的签名校验入口。
+    let signatures: CommitSignatureStore
 
     /// 一行标记的最大宽度：提交行 300 pt；详情头部的 Refs 行不设上限，按可用宽度排。
     var maxWidth = Self.defaultMaxWidth
@@ -61,7 +61,7 @@ struct HistoryRefBadges: View {
                 } else if ref.isStash {
                     badge("stash", color: "red")
                 } else {
-                    TagBadgeButton(reference: ref.id, runner: runner, showsHint: ref.id == hintedTag) {
+                    TagBadgeButton(reference: ref.id, signatures: signatures, showsHint: ref.id == hintedTag) {
                         badge(ref.name, color: "yellow")
                     }
                 }

@@ -89,7 +89,8 @@ Spooky 由三个 target 组成：
   - 一轮采样中的两侧逐字节补丁和忽略空白的显示补丁共用范围。前后目标状态不同立即拒绝；仅排除范围改变时丢弃整轮结果，最多完整重读一次。指纹只包含选项、所选原始状态及补丁，不包含旁支状态或排除计划
   - 重命名后旧路径新建的独立未跟踪文件，其出现、消失或暂存使旧快照失效；只改内容不改变重命名指纹。按块 / 行写入只生成新路径补丁，不覆盖该独立文件
   - 按块 / 行写入在仓库锁内两次核对快照，并经 `git apply --check` 与正式写入检查。此锁只串行 App 内的写操作；外部 Git 和编辑器仍可改动仓库，因此属于乐观校验，不是跨进程原子快照
-- 应用启动时创建 `SpookyEngine`，窗口共享引擎内的写队列、按仓库登记的撤销栈、书签、主题、托管账号与 Activity 列表。Git 与 SSH 的设置、凭据范围、连接池、调度器和只读结果缓存归该引擎的运行环境。
+- 应用启动时创建 `SpookyEngine`，窗口共享引擎内的写队列、按仓库登记的撤销栈、书签、主题、托管账号、账号认证服务（`HostingAccountEngine`）与 Activity 列表。Git 与 SSH 的设置、凭据范围、连接池、调度器和只读结果缓存归该引擎的运行环境。
+- 表现层视图与对话框不直接构造或持有 `GitRunner`、`HostingClient` 与 `RemoteConnection`：仓库写入经 `RepositorySession.perform(_:)` 提交结构化 `RepositoryCommand`，只读查询经会话查询接口发起，仓库打开前与本机工具查询经 `HostEngine` 发起，托管账号认证与发布前查询经 `HostingAccountEngine` 与 `PublishRepositoryService` 发起。
 - App 内每个仓库一条写队列（`RepositoryWriteQueue`），全部窗口共用，只在内存里：同一时刻只执行一个写操作，其余的按提交的先后等待
   - `performGit` 在仓库空闲时立即执行；正有写操作时排进队列并返回真，调用方照 “已接受” 处理，排队期间在 Activity 列出等待中的记录，它的停止按钮把这一项移出队列
   - 等待中的记录不论哪一页都列在侧边栏底部的活动区（`SidebarActivityView.items`），接在进行中与刚结束的行下面，按排队的先后；Repository 页的记录开始执行后离开活动区，在队列里取消或跳过的记下 `endedWhileWaiting`，与结束的远程操作一样再列 4 s

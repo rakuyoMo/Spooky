@@ -66,8 +66,8 @@ struct CommitMetadataView: View {
     /// HEAD 是否指向这个提交。
     let isHead: Bool
 
-    /// 校验标签签名用的执行器。
-    let runner: GitRunner?
+    /// 窗口的签名校验入口。
+    let signatures: CommitSignatureStore
 
     /// 展开时显示全部字段；没有保存过时展开。
     @AppStorage(Self.expandedKey)
@@ -232,7 +232,7 @@ struct CommitMetadataView: View {
                     references: references,
                     isHead: isHead,
                     selected: false,
-                    runner: runner,
+                    signatures: signatures,
                     maxWidth: .infinity
                 )
                 .frame(height: 16)

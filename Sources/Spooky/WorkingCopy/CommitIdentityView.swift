@@ -45,7 +45,7 @@ struct CommitIdentityView: View {
             .help(signingStatus)
             .accessibilityLabel(AppLocalization.text("profiles.menu"))
         }
-        .task { keys = await SigningKeys.local(settings: session.engine.transport.localSettings) }
+        .task { keys = await session.localSigningKeys() }
     }
 }
 

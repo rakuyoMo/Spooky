@@ -181,7 +181,7 @@ struct CommitFileListView: View {
 
             Spacer(minLength: 0)
 
-            CommitSignatureButton(store: session.signatures, commit: commit.id, runner: session.runner, small: false)
+            CommitSignatureButton(store: session.signatures, commit: commit.id, small: false)
         }
         .padding(.leading, 8)
         .padding(.trailing, 12)

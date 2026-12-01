@@ -127,7 +127,7 @@ struct MergeabilityPreview: View {
     ///
     /// 检查中一行与结果的切换都经 `DialogAnimation`，对话框高度随之同步变化。
     private func load() async {
-        guard !revision.isEmpty, let runner = session.runner else {
+        guard !revision.isEmpty, session.isConnected else {
             DialogAnimation.perform {
                 preview = nil
                 checking = false
@@ -143,7 +143,7 @@ struct MergeabilityPreview: View {
 
         do {
             try await Task.sleep(for: .milliseconds(150))
-            let result = try await RepositorySync(runner: runner).previewMerge(revision)
+            let result = try await session.previewMerge(revision)
             try Task.checkCancellation()
             DialogAnimation.perform { preview = result }
         } catch {

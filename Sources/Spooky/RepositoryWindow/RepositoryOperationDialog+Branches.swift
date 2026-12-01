@@ -46,12 +46,12 @@ extension RepositoryOperationDialog {
         remote: String,
         in session: RepositorySession
     ) async -> (isValid: Bool, error: String) {
-        guard !name.isEmpty, let runner = session.runner else {
+        guard !name.isEmpty, session.isConnected else {
             return (false, "")
         }
 
         do {
-            try await RepositoryReferences(runner: runner).validate(name: name)
+            try await session.validateBranchName(name)
         } catch {
             return (false, RepositoryDialogRows.validationMessage(error, in: session))
         }

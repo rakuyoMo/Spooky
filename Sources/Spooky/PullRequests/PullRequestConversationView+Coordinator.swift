@@ -191,8 +191,7 @@ extension PullRequestConversationView {
             case .commit(let commit):
                 let row = PullRequestConversationCommitRow(
                     commit: commit,
-                    signatures: parent.session.signatures,
-                    runner: parent.session.runner
+                    signatures: parent.session.signatures
                 )
 
                 return Self.fill(outlineView.hostingView(row, identifier: "conversation-commit"))

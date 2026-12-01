@@ -83,11 +83,9 @@ extension RepositoryLocalLocationRow {
 
     /// 以 sheet 在仓库窗口上打开本机位置对话框。
     private func showDialog() {
-        guard let host = session.repository?.host, let runner = session.runner else {
+        guard let form = session.makeLocalLocationForm() else {
             return
         }
-
-        let form = LocalLocationForm(mounts: session.mounts, host: host, runner: runner)
 
         DialogWindow.present(on: session.presentingWindow) { close in
             LocalLocationDialog(form: form) { _ in close() }
@@ -96,12 +94,8 @@ extension RepositoryLocalLocationRow {
 
     /// 用户发起的重新挂载：允许系统的登录框与口令询问，结果写回这一行。
     private func mountAgain() {
-        guard let host = session.repository?.host, let runner = session.runner else {
-            return
-        }
-
         Task {
-            await session.mounts.mountRepository(host: host, runner: runner, interactive: true)
+            await session.mountRepositoryInteractively()
         }
     }
 }

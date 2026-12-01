@@ -109,24 +109,11 @@ extension PublishTagDialog {
 
     /// 捕获表单值后开始推送；服务器已断开或仓库已切换时表单保持打开。
     private func submit() {
-        let tag = selectedTag
-        let remote = remote
-        let skipHooks = skipHooks
-
         guard session.repository == repository else {
             return
         }
 
-        let started = session.performGit(
-            { runner, output in
-                try await RepositoryTags(runner: runner).publish(tag, to: remote, skipHooks: skipHooks, onOutput: output.receive)
-            },
-            title: AppLocalization.text("tag.publish"),
-            target: .push(remote),
-            touchesWorkingCopy: false,
-            undo: .publishingTag(tag, to: remote),
-            available: { $0.canPublishTag }
-        )
+        let started = session.perform(.publishTag(name: selectedTag, remote: remote, skipHooks: skipHooks))
 
         if started {
             close()

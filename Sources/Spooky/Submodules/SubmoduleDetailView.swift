@@ -265,22 +265,22 @@ private struct SubmoduleGeneralSettings: View {
 
     /// 读出子模块仓库里远端的地址，与本地配置里的对照。
     private func loadRemoteURL() async {
-        guard submodule.isPopulated, let runner = session.runner else {
+        guard submodule.isPopulated else {
             return
         }
 
-        remoteURL = try? await RepositorySubmodules(runner: runner).remoteURL(of: submodule)
+        remoteURL = await session.submoduleRemoteURL(of: submodule)
     }
 
     /// 在子模块仓库里读出一个提交的名字；子模块没有检出或读不到时为 nil。
     ///
     /// - Parameter commit: 检出的版本或指针；为 nil 时不读取。
     private func revisionName(of commit: String?) async -> String? {
-        guard let commit, submodule.isPopulated, let runner = session.runner else {
+        guard let commit, submodule.isPopulated else {
             return nil
         }
 
-        return try? await RepositorySubmodules(runner: runner).revisionName(of: submodule, commit: commit)
+        return await session.submoduleRevisionName(of: submodule, commit: commit)
     }
 }
 

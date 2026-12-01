@@ -152,16 +152,15 @@ extension PickRevisionsDialog {
 extension PickRevisionsDialog {
     /// 读取所选提交；多个提交里有合并提交时不允许，只有一个合并提交时再读取它的父提交供选择主线。
     private func load() async {
-        guard let runner = session.runner else { return }
+        guard session.isConnected else { return }
 
         do {
-            let rewrite = RepositoryRewrite(runner: runner)
-            let loaded = try await rewrite.commits(commits)
+            let loaded = try await session.rewriteCommits(commits)
 
             if loaded.count > 1, loaded.contains(where: { $0.parents.count > 1 }) {
                 error = AppLocalization.text("rewrite.error.multipleMerges")
             } else if let merge = loaded.first, merge.parents.count > 1 {
-                parents = try await rewrite.commits(merge.parents)
+                parents = try await session.rewriteCommits(merge.parents)
             }
         } catch {
             if !Task.isCancelled { self.error = AppLocalization.text("rewrite.error.loadCommits") }

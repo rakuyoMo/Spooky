@@ -233,24 +233,23 @@ extension RepositoryOperationDrop {
     @MainActor
     private static func rename(_ branch: RepositoryReference, to name: String, in session: RepositorySession) {
         guard let parts = session.remoteParts(of: branch) else {
-            session.performGit(
-                { runner, _ in try await RepositoryReferences(runner: runner).rename(branch.id, to: name) },
-                title: AppLocalization.text("branch.rename"),
-                touchesWorkingCopy: false,
-                undo: .reversible
+            session.perform(
+                .renameLocalBranch(
+                    referenceID: branch.id,
+                    to: name,
+                    title: AppLocalization.text("branch.rename")
+                )
             )
             return
         }
 
-        session.performGit(
-            { runner, output in
-                try await RepositoryReferences(runner: runner)
-                    .renameRemoteBranch(parts.branch, on: parts.remote, to: name, onOutput: output.receive)
-            },
-            title: AppLocalization.text("branch.renameRemote"),
-            target: .push(parts.remote),
-            touchesWorkingCopy: false,
-            undo: .renamingRemoteBranch(parts.branch, on: parts.remote, to: name)
+        session.perform(
+            .renameRemoteBranch(
+                branch: parts.branch,
+                on: parts.remote,
+                to: name,
+                title: AppLocalization.text("branch.renameRemote")
+            )
         )
     }
 }

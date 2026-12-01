@@ -97,9 +97,7 @@ struct CommitDetailView: View {
             .onChange(of: mergeMode) { history.loadChanges() }
             .task(id: commit.id) {
                 // 详情总是校验所选提交的签名，结果与列表共用
-                if let runner = session.runner {
-                    session.signatures.request(commit.id, runner: runner)
-                }
+                session.signatures.request(commit.id)
             }
 
         case .selection:
@@ -136,7 +134,7 @@ struct CommitDetailView: View {
                 signature: session.signatures.signatures[commit.id],
                 references: history.decorations(of: commit.id),
                 isHead: history.isHead(commit.id),
-                runner: session.runner
+                signatures: session.signatures
             )
 
             actionDivider(commit)

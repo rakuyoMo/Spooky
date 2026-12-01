@@ -22,9 +22,7 @@ struct ReflogListView: View {
             content
         }
         .task(id: session.repository) {
-            guard let runner = session.runner, let repository = session.repository else { return }
-
-            session.reflog.load(runner: runner, location: repository)
+            session.loadReflog()
         }
         .task(id: session.searchText) {
             // 输入停顿后再搜索，连续输入只读一次

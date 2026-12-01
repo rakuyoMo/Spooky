@@ -134,12 +134,12 @@ extension PullRequestTextDialog {
         for request: PullRequest,
         in session: RepositorySession
     ) async -> BranchNameProblem? {
-        guard !name.isEmpty, let runner = session.runner else {
+        guard !name.isEmpty, session.isConnected else {
             return nil
         }
 
         do {
-            try await RepositoryReferences(runner: runner).validate(name: name)
+            try await session.validateBranchName(name)
         } catch {
             return .invalid(RepositoryDialogRows.validationMessage(error, in: session))
         }

@@ -201,7 +201,7 @@ extension UpdateBranchDialog {
         previewFailed = false
 
         guard
-            let runner = session.runner,
+            session.isConnected,
             let selectedBranch,
             let parent = session.parentBranch(of: selectedBranch)
         else {
@@ -212,14 +212,13 @@ extension UpdateBranchDialog {
         comparison = HistoryBaseComparison(branch: selectedBranch, base: parent)
 
         do {
-            let result = try await RepositoryReferences(runner: runner)
-                .compare([selectedBranch.id: selectedBranch.objectID], toBase: parent.objectID)
+            let result = try await session.compareBranch(selectedBranch, toBase: parent.objectID)
 
             guard !Task.isCancelled else {
                 return
             }
 
-            comparison?.comparison = result[selectedBranch.id]
+            comparison?.comparison = result
         } catch {
             previewFailed = !Task.isCancelled
         }

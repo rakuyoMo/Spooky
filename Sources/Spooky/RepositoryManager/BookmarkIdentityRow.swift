@@ -33,7 +33,7 @@ struct BookmarkIdentityRow: View {
                 apply: manager.applyProfile
             )
         }
-        .task { keys = await SigningKeys.local(settings: manager.session.engine.transport.localSettings) }
+        .task { keys = await manager.session.localSigningKeys() }
     }
 }
 

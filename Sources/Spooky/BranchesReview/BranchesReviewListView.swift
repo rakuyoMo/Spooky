@@ -64,16 +64,7 @@ struct BranchesReviewListView: View {
             list(items)
         }
         .task(id: snapshotKey) {
-            state.update(
-                snapshot: session.history.snapshot,
-                head: session.status?.branch.head,
-                runner: session.runner
-            )
-
-            // 托管服务上的请求状态一分钟内不重复读取
-            if let runner = session.runner {
-                await session.pullRequests.loadBranchRequests(runner: runner, upstreamRemote: session.headBranch?.upstreamRemote)
-            }
+            await session.updateBranchesReview(state)
         }
     }
 

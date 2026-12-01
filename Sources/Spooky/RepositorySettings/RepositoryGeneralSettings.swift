@@ -111,7 +111,7 @@ extension RepositoryGeneralSettings {
         ) {
             signingKeyPicker
         }
-        .task { keys = await SigningKeys.local(settings: session.engine.transport.localSettings) }
+        .task { keys = await session.localSigningKeys() }
 
         RepositorySettingMenu(
             label: AppLocalization.text("repositorySettings.allowedSigners"),
@@ -133,16 +133,7 @@ extension RepositoryGeneralSettings {
         let selection = Binding<String?>(
             get: { configured.map { value in keys.first { $0.matches(value) }?.value ?? value } },
             set: { key in
-                write {
-                    try await $0.setLocalConfig(RepositorySettings.Key.signingKey, to: key)
-
-                    if let key {
-                        try await $0.setLocalConfig(
-                            RepositorySettings.Key.signingFormat,
-                            to: SigningFormat(key: key).rawValue
-                        )
-                    }
-                }
+                session.perform(.setSigningKey(key))
             }
         )
 
@@ -227,7 +218,7 @@ extension RepositoryGeneralSettings {
         switch editor {
         case .description:
             EditDescriptionDialog(text: summary.description ?? "", close: close) { text in
-                write { try await $0.setRepositoryDescription(text) }
+                session.perform(.setRepositoryDescription(text))
             }
 
         case .identity:
@@ -236,9 +227,7 @@ extension RepositoryGeneralSettings {
                 email: summary.committer?.email ?? "",
                 close: close
             ) { name, email in
-                write {
-                    try await WorkingCopyOperations(runner: $0).applyIdentity(name: name, email: email, signingKey: nil)
-                }
+                session.perform(.applyIdentity(name: name, email: email))
             }
 
         case .allowedSigners:
@@ -264,16 +253,7 @@ extension RepositoryGeneralSettings {
 
     /// 写入或删除本地配置的一项。
     private func setConfig(_ key: String, to value: String?) {
-        write { try await $0.setLocalConfig(key, to: value) }
-    }
-
-    /// 在仓库写队列里执行一次写入；结束后会话完整刷新，设置页随之重新读取。
-    private func write(_ operation: @escaping @Sendable (GitRunner) async throws -> Void) {
-        _ = session.performGit(
-            { runner, _ in try await operation(runner) },
-            title: AppLocalization.text("repositorySettings.write"),
-            touchesWorkingCopy: false
-        )
+        session.perform(.setLocalConfig(key: key, value: value))
     }
 }
 

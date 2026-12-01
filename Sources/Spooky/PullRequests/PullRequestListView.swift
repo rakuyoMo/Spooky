@@ -227,20 +227,17 @@ extension PullRequestListView {
 extension PullRequestListView {
     /// 换一个远端。
     private func selectRemote(_ name: String) {
-        guard let runner = session.runner, !name.isEmpty else { return }
-        state.select(remote: name, runner: runner)
+        session.selectPullRequestRemote(name)
     }
 
     /// 换一种状态筛选。
     private func select(includesClosed: Bool) {
-        guard let runner = session.runner else { return }
-        state.select(includesClosed: includesClosed, runner: runner)
+        session.selectPullRequests(includesClosed: includesClosed)
     }
 
     /// 选中一个请求。
     private func select(_ id: PullRequestID?) {
-        guard let runner = session.runner else { return }
-        state.select(id, runner: runner)
+        session.selectPullRequest(id)
     }
 
     /// 手动关联选中的远端。

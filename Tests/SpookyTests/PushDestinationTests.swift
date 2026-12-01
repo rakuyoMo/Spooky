@@ -240,31 +240,35 @@ extension PushDestinationTests {
                 AppLocalization.text("sync.forcePush"),
                 AppLocalization.text("sync.pushHead"),
             ],
-            until: { _ in captured.operation != nil }
+            until: { _ in captured.command != nil }
         ) {
             RepositoryOperationDialog(
                 session: fixture.session,
                 request: RepositoryActionRequest(kind: .push),
                 cancel: { }
-            ) { _, _, target, _, operation in
-                captured.target = target
-                captured.operation = operation
+            ) { command in
+                captured.command = command
                 return true
             }
         }
 
-        let operation = try #require(captured.operation)
+        let command = try #require(captured.command)
 
-        #expect(captured.target?.remote == "origin")
-        #expect(captured.target?.refspec == "refs/heads/main:refs/heads/main")
+        #expect(command.activityTarget?.remote == "origin")
+        #expect(command.activityTarget?.refspec == "refs/heads/main:refs/heads/main")
 
-        do {
-            try await operation(runner, WriteContext(send: { _ in }))
-            Issue.record("远端已不是期望值时必须拒绝")
-        } catch let error as GitError {
-            #expect(error.category == .pushRejected)
-            #expect(String(decoding: error.result.standardOutput, as: UTF8.self).contains("stale info"))
-        }
+        var reported: AppFailure? = nil
+        let previousFailureHandler = fixture.session.onFailure
+        fixture.session.onFailure = { reported = $0 }
+        defer { fixture.session.onFailure = previousFailureHandler }
+
+        #expect(fixture.session.perform(command))
+        await fixture.session.writeTask?.value
+
+        let failure = try #require(reported)
+
+        #expect(failure.message.contains(AppLocalization.text("sync.error.rejected")))
+        #expect(failure.details.contains("stale info"))
     }
 
     /// 打开时预选上游 origin/main；删掉它后改选 backup 上的第一个远端分支；backup 的远端分支也删掉后说明没有远端分支，
@@ -289,7 +293,7 @@ extension PushDestinationTests {
                 session: session,
                 request: RepositoryActionRequest(kind: .push),
                 cancel: { },
-                submit: { _, _, _, _, _ in false }
+                submit: { _ in false }
             )
         }
 
@@ -301,14 +305,11 @@ extension PushDestinationTests {
 // MARK: - Helpers
 
 extension PushDestinationTests {
-    /// 对话框交给 `submit` 的 Activity 对象与业务操作。
+    /// 对话框交给 `submit` 的结构化仓库命令。
     @MainActor
     final class CapturedSubmission {
-        /// Activity 记录连接的对象。
-        var target: ActivityTarget? = nil
-
-        /// 按表单值执行推送的操作。
-        var operation: (@Sendable (GitRunner, WriteContext) async throws -> Void)? = nil
+        /// 按表单值构建的仓库命令。
+        var command: RepositoryCommand? = nil
     }
 
     /// 读到 Destination 的选择后依次删除远端分支，等对话框改选或进入空状态。

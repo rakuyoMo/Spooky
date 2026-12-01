@@ -50,7 +50,7 @@ extension StashListView {
         if let failure = stashes.failure {
             ScrollView {
                 FailureDetailsView(failure: failure) {
-                    if let runner = session.runner { stashes.refresh(runner: runner) }
+                    session.refreshStashes()
                 }
                 .padding(12)
             }

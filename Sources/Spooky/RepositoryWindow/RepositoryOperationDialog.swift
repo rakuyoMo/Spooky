@@ -14,16 +14,8 @@ struct RepositoryOperationDialog: View {
     /// 取消只关闭表单。
     let cancel: () -> Void
 
-    /// 提交交付操作名称、工作区整页进度的标题、Activity 记录连接的对象、与撤销记录的关系和显式参数对应的业务操作；
-    /// 返回 false 表示仓库暂不可写，表单保持打开。
-    let submit:
-        (
-            String,
-            String?,
-            ActivityTarget?,
-            UndoRecording,
-            @escaping @Sendable (GitRunner, WriteContext) async throws -> Void
-        ) -> Bool
+    /// 提交交付结构化仓库命令；返回 false 表示仓库暂不可写，表单保持打开。
+    let submit: (RepositoryCommand) -> Bool
 
     /// 名称输入在确认前经过 Git 校验。
     @State
@@ -656,52 +648,29 @@ extension RepositoryOperationDialog {
         error = result.error
     }
 
-    /// 新建与跟踪分支的写入，捕获当前表单值：勾选检出时先建分支再检出，检出被拒绝时分支保留；
-    /// 新建与检出各记一步撤销，先撤销检出时分支还在。跟踪远端分支总是跟踪所选分支。
+    /// 按当前表单构建新建或跟踪分支命令。
     ///
     /// - Parameter revision: 新分支的起点。
-    private func branchCreation(startingAt revision: String) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
-        let name = name
+    private func branchCreationCommand(startingAt revision: String) -> RepositoryCommand.BranchCreation {
         let creating = request.kind == .create
-        let track = !creating || track
-        let pinned = creating && pin
         let checksOut = creating ? checkout : trackCheckout
 
         // 提交时再核对一次，父分支必须仍是当前起点下的候选
-        let parent =
+        let parentBranch =
             creating && !parent.isEmpty && parent == parentCandidate?.id
                 ? parent
                 : nil
 
-        return { runner, context in
-            let references = RepositoryReferences(runner: runner)
-
-            guard checksOut else {
-                try await references.create(
-                    name: name,
-                    startingAt: revision,
-                    track: track,
-                    checkout: false,
-                    pinned: pinned,
-                    parent: parent
-                )
-
-                return
-            }
-
-            // 分两步时检出失败的说明写明已创建、未检出
-            try await references.createThenCheckOut(
-                name: name,
-                startingAt: revision,
-                track: track,
-                pinned: pinned,
-                parent: parent
-            ) { runner in
-                await context.steps?.mark(AppLocalization.text("branch.create"), runner: runner)
-            }
-
-            context.steps?.rename(AppLocalization.text("rewrite.checkout"))
-        }
+        return RepositoryCommand.BranchCreation(
+            name: name,
+            startingAt: revision,
+            track: !creating || track,
+            checkout: checksOut,
+            pinned: creating && pin,
+            parent: parentBranch,
+            title: AppLocalization.text(request.kind.rawValue),
+            progress: workspaceProgressTitle
+        )
     }
 
     /// 推送与发布的目标远端、远端上的分支名与强推的期望值：Push HEAD 取 Destination 所选的远端分支；
@@ -745,42 +714,6 @@ extension RepositoryOperationDialog {
         return options
     }
 
-    /// Activity 记录连接的对象：获取写所选的远端，获取全部远端时由获取逐个补上；拉取写远端分支；
-    /// 推送与发布写传给 git 的 refspec；不连接远端的动作没有。
-    ///
-    /// - Parameters:
-    ///   - pullRemote: 拉取来源所属的远端。
-    ///   - pullBranch: 拉取来源在远端上的完整分支引用名。
-    private func activityTarget(pullRemote: String?, pullBranch: String?) -> ActivityTarget? {
-        let push = pushTarget()
-
-        return request.kind.transfer.map { transfer in
-            switch transfer {
-            case .fetch:
-                ActivityTarget(transfer: transfer, remote: allRemotes ? nil : remote, refspec: nil)
-
-            case .pull:
-                ActivityTarget(transfer: transfer, remote: pullRemote, refspec: pullBranch)
-
-            case .push:
-                ActivityTarget(
-                    transfer: transfer,
-                    remote: push.remote,
-                    refspec: "refs/heads/" + localBranch + ":refs/heads/" + push.branch
-                )
-            }
-        }
-    }
-
-    /// 与撤销记录的关系：新建分支与合并靠快照撤销，发布分支靠反向操作撤销，获取、拉取与推送不进撤销记录。
-    private func undoRecording() -> UndoRecording {
-        switch request.kind {
-        case .create, .track, .merge: .reversible
-        case .publish: .publishingBranch(localBranch, to: remote, as: name, setsUpstream: upstream)
-        case .fetch, .pull, .push: .unrecorded
-        }
-    }
-
     /// 远端分支短名按所属远端切除前缀，兼容远端名中的斜杠。
     private func remoteBranchName(_ reference: String) -> String {
         guard
@@ -790,83 +723,99 @@ extension RepositoryOperationDialog {
         return String(reference.dropFirst(("refs/remotes/" + remote.name + "/").count))
     }
 
-    /// 捕获表单值后关闭 sheet，再运行核心库动作。
+    /// 按表单构建结构化仓库命令并提交；仓库暂不可写时表单保持打开，已填写的参数原样保留。
     private func perform() {
-        let destination = pushTarget()
-
-        // 不与属性 source 同名：闭包里引用同名属性会让 Swift 6.3 的类型推断失败
+        let title = AppLocalization.text(request.kind.rawValue)
         let revision = session.revision(for: source)
-        let remote = remote
-        let localBranch = localBranch
-        let upstream = upstream
-        let allRemotes = allRemotes
-        let prune = prune
-        let allTags = allTags
-        let submodules = fetchSubmodules
-        let fetching = session.fetchingRemote()
-        let rebase = rebase
-        let verify = pullVerify
-        let skipHooks = skipHooks
-        let kind = request.kind
-        let selected = branches.first { $0.id == revision }
-        let pullRemote = selected.flatMap { session.history.snapshot?.remote(for: $0) }
-        let pullBranch = selected.map { "refs/heads/" + remoteBranchName($0.id) }
-        let push = pushConfiguration()
-        let merge = session.mergeAction(revision, options: mergeConfiguration())
-        let createBranch = branchCreation(startingAt: revision)
 
-        /// 按动作种类调用核心库，只读取上面复制的表单值。
-        @Sendable
-        func run(
-            _ runner: GitRunner,
-            _ output: WriteContext
-        ) async throws {
-            switch kind {
+        let command: RepositoryCommand =
+            switch request.kind {
             case .create, .track:
-                try await createBranch(runner, output)
+                .createBranch(branchCreationCommand(startingAt: revision))
 
             case .fetch:
-                _ = try await RepositorySync(runner: runner)
-                    .fetch(
+                .fetch(
+                    RepositoryCommand.Fetch(
                         remote: allRemotes ? nil : remote,
                         prune: prune,
                         allTags: allTags,
-                        submodules: submodules,
-                        onRemote: { fetching($0, output) },
-                        onOutput: output.receive
+                        submodules: fetchSubmodules,
+                        title: title
                     )
+                )
 
             case .pull:
-                try await RepositorySync(runner: runner)
-                    .pull(
-                        remote: pullRemote?.name,
-                        branch: pullBranch,
-                        rebase: rebase,
-                        verifySignatures: verify,
-                        skipHooks: skipHooks,
-                        onOutput: output.receive
-                    )
+                pullCommand(revision: revision, title: title)
 
-            case .push, .publish:
-                _ = try await RepositorySync(runner: runner)
-                    .push(
-                        branch: localBranch,
-                        remote: destination.remote,
-                        destination: destination.branch,
-                        setUpstream: kind == .publish && upstream,
-                        options: push.options,
-                        lease: push.lease,
-                        onOutput: output.receive
-                    )
+            case .push:
+                pushCommand(title: title)
+
+            case .publish:
+                publishCommand(title: title)
 
             case .merge:
-                try await merge(runner, output)
+                .merge(
+                    RepositoryCommand.Merge(
+                        revision: revision,
+                        options: mergeConfiguration(),
+                        title: title,
+                        progress: workspaceProgressTitle
+                    )
+                )
             }
-        }
 
-        let target = activityTarget(pullRemote: pullRemote?.name, pullBranch: pullBranch)
+        _ = submit(command)
+    }
 
-        // 仓库在点击瞬间变为不可写时表单不关闭，原因显示在表单内，已填写的参数原样保留。
-        _ = submit(AppLocalization.text(kind.rawValue), workspaceProgressTitle, target, undoRecording(), run)
+    /// 按表单构建拉取命令。
+    private func pullCommand(revision: String, title: String) -> RepositoryCommand {
+        let selected = branches.first { $0.id == revision }
+        let pullRemote = selected.flatMap { session.history.snapshot?.remote(for: $0) }
+        let pullBranch = selected.map { "refs/heads/" + remoteBranchName($0.id) }
+
+        return .pull(
+            RepositoryCommand.Pull(
+                remote: pullRemote?.name,
+                branch: pullBranch,
+                rebase: rebase,
+                verifySignatures: pullVerify,
+                skipHooks: skipHooks,
+                title: title,
+                progress: workspaceProgressTitle
+            )
+        )
+    }
+
+    /// 按表单构建推送命令。
+    private func pushCommand(title: String) -> RepositoryCommand {
+        let destination = pushTarget()
+        let push = pushConfiguration()
+
+        return .push(
+            RepositoryCommand.Push(
+                branch: localBranch,
+                remote: destination.remote,
+                destination: destination.branch,
+                options: push.options,
+                lease: push.lease,
+                title: title
+            )
+        )
+    }
+
+    /// 按表单构建发布分支命令。
+    private func publishCommand(title: String) -> RepositoryCommand {
+        let destination = pushTarget()
+
+        return .publishBranch(
+            RepositoryCommand.PublishBranch(
+                branch: localBranch,
+                remote: destination.remote,
+                destination: destination.branch,
+                setUpstream: upstream,
+                skipHooks: skipHooks,
+                title: title
+            )
+        )
     }
 }

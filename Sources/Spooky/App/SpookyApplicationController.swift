@@ -725,10 +725,7 @@ extension SpookyApplicationController {
             return true
         }
 
-        let worktrees = try? await RepositoryWorktrees(
-            runner: GitRunner(location: location, transport: engine.transport)
-                .allowingInteraction(allowsInteraction)
-        ).list()
+        let worktrees = try? await engine.hosts.listWorktrees(at: location, allowsInteraction: allowsInteraction)
 
         return worktrees?.first(where: \.isCurrent)?.isMain ?? true
     }

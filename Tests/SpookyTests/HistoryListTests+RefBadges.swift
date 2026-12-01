@@ -126,8 +126,7 @@ extension HistoryListTests {
                 unpulled: false,
                 isParent: false,
                 selected: false,
-                signatures: CommitSignatureStore(),
-                runner: nil
+                signatures: CommitSignatureStore()
             )
             .frame(height: 24)
         }
@@ -168,7 +167,12 @@ extension HistoryListTests {
     ///   - proposal: 行里提议的宽度。
     private static func badgesWidth(_ references: [RepositoryReference], proposal: CGFloat) throws -> CGFloat {
         let renderer = ImageRenderer(
-            content: HistoryRefBadges(references: references, isHead: true, selected: false, runner: nil)
+            content: HistoryRefBadges(
+                references: references,
+                isHead: true,
+                selected: false,
+                signatures: CommitSignatureStore()
+            )
         )
 
         renderer.proposedSize = ProposedViewSize(width: proposal, height: nil)
@@ -226,8 +230,7 @@ extension HistoryListTests {
             unpulled: false,
             isParent: false,
             selected: false,
-            signatures: CommitSignatureStore(),
-            runner: nil
+            signatures: CommitSignatureStore()
         )
 
         let renderer = ImageRenderer(content: row.frame(width: width, height: small ? 24 : 46))

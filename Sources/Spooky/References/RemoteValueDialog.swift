@@ -126,13 +126,12 @@ extension RemoteValueDialog {
             value = self.original
 
         case .url(let remote, let push):
-            guard let runner = session.runner else {
+            guard session.isConnected else {
                 return
             }
 
             do {
-                let configuration = try await RepositoryRemotes(runner: runner).configurations()
-                    .first { $0.name == remote }
+                let configuration = try await session.remoteConfiguration(named: remote)
                 original = (push ? configuration?.pushURLs.first : configuration?.url) ?? ""
                 value = original
             } catch {
@@ -146,7 +145,7 @@ extension RemoteValueDialog {
         isValid = false
 
         // 输入停顿期间保留上一次的错误，新结果出来后一次替换；值为空或未变时没有错误
-        guard !value.isEmpty, value != original, let runner = session.runner else {
+        guard !value.isEmpty, value != original, session.isConnected else {
             error = ""
             return
         }
@@ -158,7 +157,7 @@ extension RemoteValueDialog {
 
             case .refspec(_, let push, _):
                 try await Task.sleep(for: .milliseconds(150))
-                try await RepositoryReferences(runner: runner).validate(refspec: value, push: push)
+                try await session.validateRefspec(value, push: push)
                 try Task.checkCancellation()
             }
 
@@ -173,7 +172,6 @@ extension RemoteValueDialog {
 
     /// 捕获表单值后开始写入；服务器已断开或仓库已切换时表单保持打开。修改 refspec 开始后即关闭，修改地址见 ``submitURL(remote:push:)``。
     private func submit() {
-        let value = value
         let title = AppLocalization.text(keys.title)
 
         guard session.repository == repository else {
@@ -185,22 +183,14 @@ extension RemoteValueDialog {
             submitURL(remote: remote, push: push)
 
         case .refspec(let remote, let push, let original):
-            let started = session.performGit(
-                { runner, _ in
-                    let remotes = RepositoryRemotes(runner: runner)
+            let command: RepositoryCommand =
+                if let original {
+                    .replaceRemoteRefspec(original: original, value: value, remote: remote, push: push, title: title)
+                } else {
+                    .addRemoteRefspec(value: value, remote: remote, push: push, title: title)
+                }
 
-                    if let original {
-                        try await remotes.replaceRefspec(original, with: value, in: remote, push: push)
-                    } else {
-                        try await remotes.addRefspec(value, to: remote, push: push)
-                    }
-                },
-                title: title,
-                touchesWorkingCopy: false,
-                undo: .changingRemote(remote)
-            )
-
-            if started {
+            if session.perform(command) {
                 close()
             }
         }
@@ -209,18 +199,12 @@ extension RemoteValueDialog {
     /// 开始修改地址，表单留到写操作结束：成功时关闭，失败时错误框已叠在表单上，表单留着；
     /// 仓库正有写操作时排进队列，表单随即关闭；服务器已断开时什么都不做。
     private func submitURL(remote: String, push: Bool) {
-        let value = value
         let queued = session.repository.map { !session.engine.writeQueue.isIdle($0) } ?? false
         succeeded = false
 
-        let started = session.performGit(
-            { runner, output in
-                try await RepositoryRemotes(runner: runner).setURL(value, of: remote, push: push, onOutput: output.receive)
-            },
-            title: AppLocalization.text(keys.title),
-            touchesWorkingCopy: false,
-            undo: .changingRemote(remote),
-            success: { succeeded = true }
+        let started = session.perform(
+            .setRemoteURL(value: value, remote: remote, push: push, title: AppLocalization.text(keys.title)),
+            onSuccess: { succeeded = true }
         )
 
         guard started else {

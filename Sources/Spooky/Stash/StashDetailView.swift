@@ -90,7 +90,7 @@ extension StashDetailView {
                 signature: nil,
                 references: [.stash(objectID: stash.id)],
                 isHead: false,
-                runner: session.runner
+                signatures: session.signatures
             )
 
             ZStack {

@@ -242,7 +242,7 @@ extension RevisionDialog {
 
     /// 解析输入的版本，成功后关闭对话框并执行。
     private func submit() {
-        guard canSubmit, let runner = session.runner else {
+        guard canSubmit, session.isConnected else {
             return
         }
 
@@ -252,12 +252,12 @@ extension RevisionDialog {
             session.savePatches(commits, omitsPrefixes: omitsPrefixes)
 
         case .export(_, let paths, _):
-            resolve([revision], runner: runner) { ids in
+            resolve([revision]) { ids in
                 session.export(ids[0], paths: paths, archive: createsArchive)
             }
 
         case .compare:
-            resolve([revision, other], runner: runner) { ids in
+            resolve([revision, other]) { ids in
                 session.compare(
                     base: RevisionComparisonState.Side(id: ids[0], title: revision),
                     target: RevisionComparisonState.Side(id: ids[1], title: other)
@@ -267,7 +267,7 @@ extension RevisionDialog {
     }
 
     /// 把输入解析成提交；任一个解析不了时在错误区说明，对话框保持打开。
-    private func resolve(_ inputs: [String], runner: GitRunner, then action: @escaping ([String]) -> Void) {
+    private func resolve(_ inputs: [String], then action: @escaping ([String]) -> Void) {
         isResolving = true
 
         Task {
@@ -276,7 +276,7 @@ extension RevisionDialog {
             for input in inputs {
                 let value = input.trimmingCharacters(in: .whitespaces)
 
-                guard let id = try? await RepositoryReferences(runner: runner).resolve(value) else {
+                guard let id = try? await session.resolveRevision(value) else {
                     error = AppLocalization.text("revision.invalid", value)
                     isResolving = false
                     return
