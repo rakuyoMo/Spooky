@@ -28,7 +28,7 @@ Zeigen Sie auf ein Symbol, um es links groß zu sehen. Darunter stehen die vier 
 Das neue Symbol erscheint im Dock, im App-Umschalter (<kbd>⌘Tab</kbd>) und im Finder, auch wenn Spooky nicht läuft. Einige Dinge, die Sie wissen sollten:
 
 - Solange ein Server-Repository verbunden ist, leuchtet das Symbol. Bei den Symbolen der Serie :ui[appIcon.series.hideAndSeek] gehen die Lichter des Servers an. Bei den Symbolen der Serie :ui[appIcon.series.cherryPick] werden die Augen des Geists zu leuchtenden Sternen.
-- Die dunkle Version erscheint, wenn der Symbol- und Widgetstil unter **Systemeinstellungen › Erscheinungsbild** dunkel ist oder automatisch ist, während Spooky dunkel ist. Bei einem transparenten oder getönten Stil leuchtet das Symbol nicht.
+- Ab macOS 26 erscheint die dunkle Version, wenn der Symbol- und Widgetstil unter **Systemeinstellungen › Erscheinungsbild** dunkel ist oder automatisch ist, während Spooky dunkel ist. Bei einem transparenten oder getönten Stil leuchtet das Symbol nicht.
 - Wenn Sie zu :ui[appIcon.rise] oder davon weg wechseln, startet das Dock einmal neu. Sonst würde ein im Dock behaltenes Spooky weiter das alte Symbol zeigen.
 - Jedes andere Symbol sichert Spooky in `Spooky.app`. Wenn es dort nicht schreiben kann, nennt die Seite den Grund, und das Symbol ändert sich nicht.
 

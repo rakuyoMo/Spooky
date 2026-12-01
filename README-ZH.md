@@ -7,7 +7,7 @@
 macOS 原生 Git 客户端，本机仓库和服务器上的仓库都能直接操作。
 
 [![CI](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml/badge.svg)](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml)
-![macOS 26+](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple&logoColor=white)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
@@ -28,11 +28,11 @@ Spooky 既能打开本机的 Git 仓库，也能经 SSH 直接操作另一台机
 
 ## 环境要求
 
+Spooky 可在 macOS 15 或更高版本上运行。
+
 ### 开发环境
 
-- macOS 26 或更高版本
-
-- 带 Swift 6.2 或更高版本的 Xcode。CI 与发布使用 [`ci.yml`](.github/workflows/ci.yml) 里 `DEVELOPER_DIR` 指定的 Xcode，想得到与 CI 相同的结果时用同一版
+- 带 Swift 6.2 或更高版本的 Xcode，开发机的 macOS 须满足所用 Xcode 的系统要求。CI 与发布使用 [`ci.yml`](.github/workflows/ci.yml) 里 `DEVELOPER_DIR` 指定的 Xcode，复现这些构建时用同一版
 
 - [mise](https://mise.jdx.dev)，用来执行 `mise.toml` 里定义的构建、测试、代码规范、发布与官网任务
 

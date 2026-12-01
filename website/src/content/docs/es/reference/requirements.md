@@ -9,8 +9,8 @@ Esta página recoge lo que Spooky necesita en tu Mac y en los servidores a los q
 
 | Qué | Requisito |
 |---|---|
-| macOS | macOS 26 o posterior |
-| Git | Git 2.41.0 o posterior. Spooky usa `/usr/bin/git` salvo que elijas otro junto a :ui[settings.gitProgram] en :ui[app.name > settings.title] › :ui[settings.gitConfig]. Consulta [Programa de Git](/guide/settings/identity/#git-program). |
+| macOS | macOS 15 o posterior |
+| Git | Git 2.41.0 o posterior. Spooky usa `/usr/bin/git` salvo que elijas otro junto a :ui[settings.gitProgram] en :ui[app.name > settings.title] › :ui[settings.gitConfig]. Si el Git del sistema en macOS 15 es anterior a 2.41.0, instala una versión más reciente (por ejemplo, con `brew install git`) y selecciónala ahí. Consulta [Programa de Git](/guide/settings/identity/#git-program). |
 | SSH | El SSH que viene con macOS. Los repositorios de servidor lo usan para conectarse. |
 
 Spooky depende de funciones de Git añadidas en la versión 2.41.0, así que las versiones anteriores no sirven.

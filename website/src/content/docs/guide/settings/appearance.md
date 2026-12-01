@@ -28,7 +28,7 @@ Point at an icon to see it large on the left. Under it are the four ways it show
 The new icon shows up in the Dock, the app switcher (<kbd>⌘Tab</kbd>), and Finder, even while Spooky isn’t running. A few things to know:
 
 - While a server repository is connected, the icon lights up. In the :ui[appIcon.series.hideAndSeek] icons, the server’s lights come on. In the :ui[appIcon.series.cherryPick] icons, the ghost’s eyes turn into glowing stars.
-- The dark version shows when the icon and widget style in **System Settings › Appearance** is dark, or is automatic while Spooky is dark. With a clear or tinted style, the icon doesn’t light up.
+- On macOS 26 or later, the dark version shows when the icon and widget style in **System Settings › Appearance** is dark, or is automatic while Spooky is dark. With a clear or tinted style, the icon doesn’t light up.
 - When you switch to or away from :ui[appIcon.rise], the Dock restarts once. Otherwise, a Spooky kept in the Dock would still show the old icon.
 - Spooky saves any other icon into `Spooky.app`. If it can’t write there, the page says why, and the icon doesn’t change.
 

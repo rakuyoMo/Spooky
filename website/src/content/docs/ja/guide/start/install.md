@@ -7,7 +7,7 @@ description: "システム要件の確認、Spooky のダウンロード、初�
 
 ## システム要件 {#requirements}
 
-- macOS 26 以降
+- macOS 15 以降
 - Git 2.41 以降
 
 別の Git を選ばない限り、Spooky は `/usr/bin/git` の Git を使います。変更するには、:ui[app.name > settings.title]（<kbd>⌘,</kbd>）を開いて :ui[settings.gitConfig] をクリックし、:ui[settings.gitProgram] メニューからプログラムを選びます。メニューには、Spooky が見つけた Git のうちバージョンが十分に新しいものが並びます。ほかの場所にある Git を使うときは :ui[settings.gitProgram.choose] を選びます。最低バージョンはメニューの下に表示されます。[Git プログラム](/guide/settings/identity/#git-program) を参照してください。

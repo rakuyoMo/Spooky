@@ -7,7 +7,7 @@ English | [简体中文](README-ZH.md)
 A native Git client for macOS that works with repositories on your Mac and on your servers.
 
 [![CI](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml/badge.svg)](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml)
-![macOS 26+](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)
+![macOS 15+](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple&logoColor=white)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
@@ -28,11 +28,11 @@ This README is for developers. It covers the tools you need, how to build, run, 
 
 ## Requirements
 
+Spooky runs on macOS 15 or later.
+
 ### Development
 
-- macOS 26 or later
-
-- Xcode with Swift 6.2 or later. CI and releases build with the Xcode set by `DEVELOPER_DIR` in [`ci.yml`](.github/workflows/ci.yml); use the same version to get the same results
+- Xcode with Swift 6.2 or later, on a macOS version supported by that Xcode. CI and releases build with the Xcode set by `DEVELOPER_DIR` in [`ci.yml`](.github/workflows/ci.yml). Use the same version to reproduce those builds
 
 - [mise](https://mise.jdx.dev), which runs the build, test, code style, release, and website tasks defined in `mise.toml`
 

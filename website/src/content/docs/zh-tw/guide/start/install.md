@@ -7,7 +7,7 @@ description: "查看系統需求、下載並第一次開啟 Spooky、保持更�
 
 ## 系統需求 {#requirements}
 
-- macOS 26 或以上版本
+- macOS 15 或以上版本
 - Git 2.41 或以上版本
 
 Spooky 預設用 `/usr/bin/git`。想換成別的 Git，開啟 :ui[app.name > settings.title]（<kbd>⌘,</kbd>），按一下 :ui[settings.gitConfig]，在 :ui[settings.gitProgram] 選單裡選一個。選單裡列的是 Spooky 找到的、版本夠新的 Git。Git 裝在別處的話，選 :ui[settings.gitProgram.choose] 自己挑。選單下方寫著最低需求的版本。見 [Git 程式](/guide/settings/identity/#git-program)。
