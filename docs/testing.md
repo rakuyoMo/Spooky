@@ -47,6 +47,8 @@ macOS 15 的运行期回归用发布构建，在真机或虚拟机上核对。�
 
 每次运行只在这个目录下新建并清理自己的子目录，不修改双方的 SSH 配置、`known_hosts` 与全局 Git 配置。
 
+也可用 `SPOOKY_TEST_SSH_CONFIG` 指向单独的 SSH 配置文件，在其中定义同一个 `spooky-test` 别名。服务器测试和指纹失败用例都从这份配置解析测试主机。
+
 `SPOOKY_REMOTE_TESTS=1 swift test` 运行全部测试，包括服务器测试；只运行其中一组时加上 `--filter`：
 
 ```sh
@@ -93,3 +95,10 @@ SPOOKY_GITHUB_TESTS=1 SPOOKY_GITHUB_TOKEN=<令牌> SPOOKY_GITHUB_REPOSITORY=<own
 ```sh
 SPOOKY_PERFORMANCE_TESTS=1 swift test -c release -Xswiftc -enable-testing --filter PerformanceTests
 ```
+
+Swift 核心解耦前的 Release 基线取自 `119f0669` 的应用与核心库，客户端为 Apple M4、macOS 27.0.1、Xcode 27.2。两个场景在同一次运行中测量。
+
+| 场景 | 首屏 | 加载 6 万条历史 | 持有全部历史后的内存增量 |
+|---|---:|---:|---:|
+| 本机 | 0.191 s | 14.561 s | 29 MiB |
+| SSH 服务器 | 1.588 s | — | — |

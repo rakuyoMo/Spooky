@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import TestSupport
 
 @testable import SpookyKit
 
@@ -27,7 +26,7 @@ extension RemoteConnectionTests {
             _ = try await connection.open()
 
             // 外部 Diff 程序在 B 上登记自己并写出此刻登记着的条数，报到后停在闸门上，放行后注销
-            let gate = try ProcessGate(in: URL(fileURLWithPath: fixture.root))
+            let gate = try await RemoteProcessGate(in: fixture)
             let registry = GitRunner.shellQuoted(fixture.root + "/running")
             let program = "mkdir \(registry)/$$ && ls \(registry) | wc -l && \(gate.command); rmdir \(registry)/$$; :"
             let limit = RepositoryOperationQueue.maximumConnectionSessions
@@ -36,9 +35,7 @@ extension RemoteConnectionTests {
                 connection.operation(["-c", "diff.external=" + program, "diff"])
             }
 
-            for _ in 0 ..< limit {
-                await gate.arrival()
-            }
+            try await gate.wait(for: limit)
 
             // 占住主机的取消名额：被取消的读取如果发出取消，就会一直等这个名额
             let (held, hold) = AsyncStream<Void>.makeStream()
@@ -67,9 +64,9 @@ extension RemoteConnectionTests {
             try await holder.value
 
             // 放行全部读取：先报到的结束之后，其余的才在 B 上开始
-            for _ in reads {
-                gate.release()
-            }
+            try await gate.release(limit)
+            try await gate.wait(for: reads.count - limit)
+            try await gate.release(reads.count - limit)
 
             var counts: [Int] = []
 

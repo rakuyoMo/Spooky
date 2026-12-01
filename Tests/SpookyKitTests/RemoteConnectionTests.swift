@@ -158,7 +158,7 @@ struct RemoteConnectionTests {
         )
         let resolved = try await CommandExecutor.execute(
             executable: "/usr/bin/ssh",
-            processArguments: ["-G", "--", "spooky-test"]
+            processArguments: RemoteFixture.configuration.options + ["-G", "--", "spooky-test"]
         )
         let values = Dictionary(
             uniqueKeysWithValues: String(decoding: resolved.standardOutput, as: UTF8.self)
@@ -328,6 +328,7 @@ struct RemoteFixture: Sendable {
     /// 固定测试别名对应的专用认证和隔离 Git 环境。
     static var configuration: SSHConfiguration {
         SSHConfiguration(
+            file: ProcessInfo.processInfo.environment["SPOOKY_TEST_SSH_CONFIG"],
             identity: FileManager.default.homeDirectoryForCurrentUser
                 .appending(path: ".ssh/spooky-test_ed25519").path,
             remoteEnvironment: [
