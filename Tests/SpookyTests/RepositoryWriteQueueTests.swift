@@ -119,7 +119,13 @@ struct RepositoryWriteQueueTests {
         let release = await startBlocking(in: first, title: "First", order: order)
         defer { release.finish() }
 
-        #expect(second.performGit({ _, _ in await order.append("Second") }, title: "Second", undo: .unrecorded))
+        let accepted = second.performGit(
+            { _, _ in await order.append("Second") },
+            title: "Second",
+            undo: .unrecorded
+        )
+
+        #expect(accepted)
         await second.writeTask?.value
 
         #expect(await order.items == ["First", "Second"])
