@@ -143,9 +143,9 @@ extension RepositorySession {
                 let lfs = RepositoryLFS(runner: runner)
 
                 switch transfer {
-                case .fetch: try await lfs.fetch(from: remote, onOutput: output)
-                case .pull: try await lfs.pull(from: remote, onOutput: output)
-                case .push: try await lfs.push(to: remote, onOutput: output)
+                case .fetch: try await lfs.fetch(from: remote, onOutput: output.receive)
+                case .pull: try await lfs.pull(from: remote, onOutput: output.receive)
+                case .push: try await lfs.push(to: remote, onOutput: output.receive)
                 }
             },
             title: transfer.title,

@@ -8,11 +8,14 @@ struct CommitPageDiffView: View {
     /// 与左侧列表共享选择。
     let history: RepositoryHistoryState
 
+    /// 主题跟随仓库窗口的外观。
+    let themes: ThemeStore
+
     /// 未选择文件时保持明确的空状态。
     var body: some View {
         if let path = history.selectedPath {
             ScrollView {
-                CommitFileDiffView(history: history, path: path, presentation: .standalone)
+                CommitFileDiffView(history: history, themes: themes, path: path, presentation: .standalone)
             }
             .reloadsOnDiffPreferenceChange { history.reloadDiffs() }
         } else {
@@ -256,7 +259,7 @@ struct CommitDetailView: View {
                 ChangesetFileMenu(session: session, files: affectedFiles(file), commit: commit)
             }
         } diff: {
-            CommitFileDiffView(history: history, path: file.path)
+            CommitFileDiffView(history: history, themes: session.engine.themes, path: file.path)
         }
     }
 
@@ -371,6 +374,9 @@ struct CommitFileDiffView: View {
     /// 当前提交的加载状态。
     let history: RepositoryHistoryState
 
+    /// 主题跟随仓库窗口的外观。
+    let themes: ThemeStore
+
     /// 已选择或展开的文件路径。
     let path: String
 
@@ -384,7 +390,7 @@ struct CommitFileDiffView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if let result = history.diffs[path], let source = history.diffSource(path: path) {
-            ReadOnlyFileDiffView(result: result, source: source, presentation: presentation) {
+            ReadOnlyFileDiffView(result: result, source: source, presentation: presentation, themes: themes) {
                 history.loadDiff(path, showLarge: true)
             }
         } else {

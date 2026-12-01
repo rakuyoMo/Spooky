@@ -25,9 +25,6 @@ actor ImmutableReadCache {
         }
     }
 
-    /// 应用进程内共享的缓存，最多占用 64 MiB 输出与 4096 条结果。
-    static let shared = ImmutableReadCache(byteCapacity: 64 * 1024 * 1024, countCapacity: 4096)
-
     /// 输出字节总量上限。
     private let byteCapacity: Int
 
@@ -102,12 +99,12 @@ extension GitRunner {
     func immutableRun(_ arguments: [String], input: Data? = nil) async throws -> Data {
         let key = ImmutableReadCache.Key(location: location, arguments: arguments, input: input)
 
-        if let cached = await ImmutableReadCache.shared.value(for: key) {
+        if let cached = await transport.immutableReads.value(for: key) {
             return cached
         }
 
         let output = try await run(arguments, input: input)
-        await ImmutableReadCache.shared.store(output, for: key)
+        await transport.immutableReads.store(output, for: key)
         return output
     }
 }

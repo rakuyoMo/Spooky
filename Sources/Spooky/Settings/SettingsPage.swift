@@ -14,7 +14,7 @@ struct SettingsPage {
     let symbol: String
 
     /// 生成这一页的内容视图。
-    let content: () -> AnyView
+    let content: (SpookyEngine) -> AnyView
 }
 
 // MARK: - Pages
@@ -37,62 +37,66 @@ extension SettingsPage {
     ]
 
     /// 克隆目录、终端、自动获取、历史、工作区列表与窗口恢复等通用设置。
-    static let general = SettingsPage(key: "settings.general", symbol: "gearshape") {
+    static let general = SettingsPage(key: "settings.general", symbol: "gearshape") { _ in
         AnyView(GeneralSettingsView())
     }
 
     /// App 的浅色、深色或跟随系统外观。
-    static let appearance = SettingsPage(key: "settings.appearance", symbol: "paintpalette") {
+    static let appearance = SettingsPage(key: "settings.appearance", symbol: "paintpalette") { _ in
         AnyView(AppearanceSettingsView())
     }
 
     /// 本机全局 Git 配置里的提交人身份与提交签名。
-    static let gitConfig = SettingsPage(key: "settings.gitConfig", symbol: AppSymbol.branch) {
-        AnyView(GitConfigSettingsView())
+    static let gitConfig = SettingsPage(key: "settings.gitConfig", symbol: AppSymbol.branch) { engine in
+        AnyView(GitConfigSettingsView(engine: engine))
     }
 
     /// 语法着色、不可见字符与 Tab 宽度。
-    static let text = SettingsPage(key: "settings.text", symbol: "note.text") {
+    static let text = SettingsPage(key: "settings.text", symbol: "note.text") { _ in
         AnyView(TextSettingsView())
     }
 
     /// 提交信息编辑器的字数、折行与注释行。
-    static let editor = SettingsPage(key: "settings.editor", symbol: "square.and.pencil") {
+    static let editor = SettingsPage(key: "settings.editor", symbol: "square.and.pencil") { _ in
         AnyView(EditorSettingsView())
     }
 
     /// 文本区主题。
-    static let themes = SettingsPage(key: "settings.themes", symbol: "paintbrush") {
-        AnyView(ThemesSettingsView())
+    static let themes = SettingsPage(key: "settings.themes", symbol: "paintbrush") { engine in
+        AnyView(ThemesSettingsView(store: engine.themes))
     }
 
     /// 身份档案。
-    static let userProfiles = SettingsPage(key: "settings.profiles", symbol: "rectangle.stack.person.crop") {
-        AnyView(UserProfilesSettingsView())
+    static let userProfiles = SettingsPage(key: "settings.profiles", symbol: "rectangle.stack.person.crop") { engine in
+        AnyView(UserProfilesSettingsView(transport: engine.transport))
     }
 
     /// github.com、GitLab.com 与私有部署 GitLab 的账号。
-    static let accounts = SettingsPage(key: "settings.accounts", symbol: "person.crop.circle") {
-        AnyView(AccountsSettingsView())
+    static let accounts = SettingsPage(key: "settings.accounts", symbol: "person.crop.circle") { engine in
+        AnyView(AccountsSettingsView(accounts: engine.accounts, activities: engine.activities))
     }
 
     /// `~/.ssh/config` 里的主机别名。
-    static let sshHosts = SettingsPage(key: "settings.sshHosts", symbol: "server.rack") {
+    static let sshHosts = SettingsPage(key: "settings.sshHosts", symbol: "server.rack") { _ in
         AnyView(SSHHostsSettingsView())
     }
 
     /// github.com 链接、SSH agent 与崩溃报告等与外部服务和工具的集成。
-    static let integration = SettingsPage(key: "settings.integration", symbol: "gearshape.2") {
-        AnyView(IntegrationSettingsView())
+    static let integration = SettingsPage(key: "settings.integration", symbol: "gearshape.2") { engine in
+        AnyView(IntegrationSettingsView(preferences: engine.executionPreferences))
     }
 
     /// 本机执行 Git 时附加的环境变量。
-    static let environment = SettingsPage(key: "settings.environment", symbol: "apple.terminal") {
-        AnyView(EnvironmentSettingsView())
+    static let environment = SettingsPage(key: "settings.environment", symbol: "apple.terminal") { engine in
+        AnyView(EnvironmentSettingsView(
+            preferences: engine.executionPreferences,
+            bookmarks: engine.bookmarks,
+            hosts: engine.hosts
+        ))
     }
 
     /// 更新通道、自动检查与下载、检查间隔与最近一次检查。
-    static let updates = SettingsPage(key: "settings.updates", symbol: "arrow.down.circle") {
+    static let updates = SettingsPage(key: "settings.updates", symbol: "arrow.down.circle") { _ in
         AnyView(UpdatesSettingsView())
     }
 }

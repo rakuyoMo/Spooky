@@ -25,7 +25,7 @@ extension RepositoryStashesTests {
             try await RepositorySync(runner: runner).merge("refs/heads/feature")
         }
 
-        try await stashes.stashingLocalChanges(message: "auto", reapply: true) {
+        try await stashes.stashingLocalChanges(message: "auto", reapply: true) { runner in
             try await RepositorySync(runner: runner).merge("refs/heads/feature")
         }
 
@@ -38,7 +38,7 @@ extension RepositoryStashesTests {
 
         // 储藏之后原操作被取消
         await #expect(throws: CancellationError.self) {
-            try await stashes.stashingLocalChanges(message: "cancelled", reapply: true) {
+            try await stashes.stashingLocalChanges(message: "cancelled", reapply: true) { _ in
                 throw CancellationError()
             }
         }
@@ -48,7 +48,7 @@ extension RepositoryStashesTests {
         // 不恢复：已经合并过的分支再合并一次照常完成，储藏留着
         try write("kept\n", to: "tracked x.txt", in: repository)
 
-        try await stashes.stashingLocalChanges(message: "kept", reapply: false) {
+        try await stashes.stashingLocalChanges(message: "kept", reapply: false) { runner in
             try await RepositorySync(runner: runner).merge("refs/heads/feature")
         }
 
@@ -73,7 +73,7 @@ extension RepositoryStashesTests {
 
         // 拉取里的合并把冲突当作失败抛出
         do {
-            try await stashes.stashingLocalChanges(message: "failed", reapply: true) {
+            try await stashes.stashingLocalChanges(message: "failed", reapply: true) { runner in
                 try await RepositorySync(runner: runner)
                     .performMerge("refs/heads/feature", options: MergeOptions(), onOutput: nil)
             }
@@ -91,7 +91,7 @@ extension RepositoryStashesTests {
         try write("local\n", to: "tracked x.txt", in: repository)
 
         do {
-            try await stashes.stashingLocalChanges(message: "auto", reapply: true) {
+            try await stashes.stashingLocalChanges(message: "auto", reapply: true) { runner in
                 let outcome = try await RepositorySync(runner: runner)
                     .merge("refs/heads/feature")
 
@@ -121,7 +121,7 @@ extension RepositoryStashesTests {
         _ = try await runner.run(["--literal-pathspecs", "add", "--", "tracked x.txt"])
 
         do {
-            try await stashes.stashingLocalChanges(message: "auto", reapply: true) {
+            try await stashes.stashingLocalChanges(message: "auto", reapply: true) { runner in
                 try await RepositorySync(runner: runner).merge("refs/heads/feature")
             }
 

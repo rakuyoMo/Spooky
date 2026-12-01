@@ -130,7 +130,7 @@ extension RewriteSessionTests {
             commits.append(try await RepositoryRewrite(runner: runner).resolve("HEAD"))
         }
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         session.display(location)
         session.refresh()
         await session.waitForRefresh()

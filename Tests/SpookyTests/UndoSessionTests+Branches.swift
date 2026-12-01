@@ -223,16 +223,16 @@ extension UndoSessionTests {
     /// 像新建分支的对话框勾选检出时一样经写队列新建并检出分支：新建单独记一步，检出一步名为 Checkout Revision。
     static func createAndCheckOut(_ name: String, in session: RepositorySession) {
         session.performGit(
-            { runner, _ in
+            { runner, context in
                 try await RepositoryReferences(runner: runner).createThenCheckOut(
                     name: name,
                     startingAt: "HEAD",
                     track: false
-                ) {
-                    await UndoSteps.current?.mark(AppLocalization.text("branch.create"), runner: runner)
+                ) { runner in
+                    await context.steps?.mark(AppLocalization.text("branch.create"), runner: runner)
                 }
 
-                UndoSteps.current?.rename(AppLocalization.text("rewrite.checkout"))
+                context.steps?.rename(AppLocalization.text("rewrite.checkout"))
             },
             title: AppLocalization.text("branch.create"),
             undo: .reversible

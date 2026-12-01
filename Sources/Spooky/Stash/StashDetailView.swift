@@ -167,7 +167,7 @@ extension StashDetailView {
                 session.openDiffTool(for: stash, changes: [change])
             }
         } diff: {
-            StashFileDiffView(stashes: stashes, path: change.id)
+            StashFileDiffView(stashes: stashes, path: change.id, themes: session.engine.themes)
         }
     }
 
@@ -197,6 +197,9 @@ private struct StashFileDiffView: View {
     /// 展开的文件路径。
     let path: String
 
+    /// 主题跟随仓库窗口的外观。
+    let themes: ThemeStore
+
     /// 失败可重试，补丁读取完成前显示进度。
     var body: some View {
         if let failure = stashes.diffFailures[path] {
@@ -204,7 +207,7 @@ private struct StashFileDiffView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if let result = stashes.diffs[path], let source = stashes.diffSource(path: path) {
-            ReadOnlyFileDiffView(result: result, source: source) {
+            ReadOnlyFileDiffView(result: result, source: source, themes: themes) {
                 stashes.loadDiff(path, showLarge: true)
             }
         } else {

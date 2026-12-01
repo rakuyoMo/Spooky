@@ -47,10 +47,10 @@ struct UndoInverse: Sendable {
 
     /// 撤销时执行，输出经第二个参数送进 Activity：先核对前提，仓库已不是操作后的样子时抛出
     /// ``RepositoryUndoError/repositoryChanged``，不做任何改动。
-    let undo: @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+    let undo: @Sendable (GitRunner, WriteContext) async throws -> Void
 
     /// 重做时代替原操作执行，如复用撤销时留下的子模块 Git 目录重新添加；为 nil 时再执行一次原操作。
-    var redo: (@Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void)? = nil
+    var redo: (@Sendable (GitRunner, WriteContext) async throws -> Void)? = nil
 
     /// 撤销成功后调整窗口的选中，如让选中跟着改回的远端名走；为 nil 时不调整。
     var afterUndo: (@MainActor @Sendable (RepositorySession) -> Void)? = nil
@@ -74,7 +74,7 @@ struct RepositoryUndoEntry: Identifiable, Sendable {
         /// `target` 是原操作记在 Activity 的 Remote 页的对象，重做时同样记在那里；为 nil 时记在 Repository 页。
         case inverse(
             prepare: @Sendable (GitRunner) async throws -> UndoInverse?,
-            action: @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+            action: @Sendable (GitRunner, WriteContext) async throws -> Void,
             target: ActivityTarget?,
             inverse: UndoInverse
         )
@@ -99,9 +99,6 @@ struct RepositoryUndoEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 final class RepositoryUndoHistory {
-    /// 应用内按仓库位置登记的撤销栈。
-    private static var histories: [RepositoryLocation: RepositoryUndoHistory] = [:]
-
     /// 可以撤销的操作，最近的在最后。
     private(set) var undoEntries: [RepositoryUndoEntry] = []
 
@@ -110,17 +107,6 @@ final class RepositoryUndoHistory {
 
     /// 上一个写操作不能撤销时它的名称；记下新的可撤销操作后清除。
     private(set) var irreversibleTitle: String? = nil
-
-    /// 取得仓库的撤销栈，第一次用到时创建。
-    static func shared(for location: RepositoryLocation) -> RepositoryUndoHistory {
-        if let history = histories[location] {
-            return history
-        }
-
-        let history = RepositoryUndoHistory()
-        histories[location] = history
-        return history
-    }
 
     /// 记下一次可撤销的操作；新的操作让之前撤销过的操作不能再重做。
     func record(_ entry: RepositoryUndoEntry) {

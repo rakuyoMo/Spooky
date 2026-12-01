@@ -19,7 +19,7 @@ struct QuickActionCatalog {
     var defaults = UserDefaults.standard
 
     /// 主题与两种外观的主题选择。
-    var themes = ThemeStore.shared
+    var themes: ThemeStore { session.engine.themes }
 
     /// 不需要执行 Git 的对象，按种类与各自的自然顺序：导航、分支（HEAD 在前）、远端、远端分支、标签、储藏、身份档案、外观与主题，
     /// 以及会话已经读到的子模块与本窗口仓库之外的工作树。

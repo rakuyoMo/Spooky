@@ -11,7 +11,7 @@ extension RepositoryManagerController {
             return false
         }
 
-        return RepositoryWriteQueue.shared.isIdle(detailLocation)
+        return session.engine.writeQueue.isIdle(detailLocation)
     }
 
     /// 编辑位置的对话框，预填书签现在的位置。
@@ -20,8 +20,10 @@ extension RepositoryManagerController {
             return
         }
 
+        let hosts = session.engine.hosts
+
         window?.presentDialog { [weak self] close in
-            EditLocationDialog(location: location, close: close) { edited in
+            EditLocationDialog(location: location, hosts: hosts, close: close) { edited in
                 await self?.relocate(bookmark.id, to: edited)
             }
         }
@@ -38,7 +40,7 @@ extension RepositoryManagerController {
 
         // 与打开仓库相同的验证；没通过或被取消时交还为它建立的连接
         do {
-            repository = try await SpookyApplicationController.verifiedLocation(of: location)
+            repository = try await session.engine.hosts.verify(location)
             try Task.checkCancellation()
         } catch {
             coordinator?.releaseConnection(location)
@@ -165,19 +167,22 @@ extension RepositoryManagerController {
     ) {
         let write = RepositoryWrite(location: location, session: nil, title: title, touchesWorkingCopy: false)
 
-        guard RepositoryWriteQueue.shared.begin(write) else {
+        let queue = session.engine.writeQueue
+        let hosts = session.engine.hosts
+
+        guard queue.begin(write) else {
             return
         }
 
         Task { [weak self] in
             do {
-                let runner = try await Self.openedRunner(for: location)
+                let runner = try await hosts.openedRunner(for: location)
                 try await operation(runner)
             } catch {
                 self?.window?.showFailure(AppFailure(error: error, opening: false, location: location, writing: true))
             }
 
-            RepositoryWriteQueue.shared.finish(write)
+            queue.finish(write)
 
             guard let self else {
                 return

@@ -115,19 +115,21 @@ extension RepositorySubmodules {
     ///
     /// - Throws: 子模块里有改动或未跟踪的文件时抛出 ``SubmoduleError/localModifications``，不做任何改动。
     public func undoAdd(_ addition: SubmoduleAddition) async throws {
-        try await runner.writeTransaction {
-            let toplevel = try await toplevel()
-            let file = try await fileState(toplevel: toplevel)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let toplevel = try await service.toplevel()
+            let file = try await service.fileState(toplevel: toplevel)
 
             guard
-                let submodule = try await list().first(where: { $0.path == addition.path && $0.isValid }),
+                let submodule = try await service.list().first(where: { $0.path == addition.path && $0.isValid }),
                 file.entries(excluding: submodule.name) == addition.file.entries(excluding: submodule.name)
             else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await delete(submodule, keepsWorkingTree: false, force: false)
-            try await restore(addition.file, toplevel: toplevel)
+            try await service.delete(submodule, keepsWorkingTree: false, force: false)
+            try await service.restore(addition.file, toplevel: toplevel)
         }
     }
 
@@ -169,21 +171,23 @@ extension RepositorySubmodules {
     /// 前提是路径上没有已跟踪的内容，`.gitmodules` 除了这一段与删除之前相同，本地配置里没有这个名称的段；
     /// 删掉了工作区时路径上也没有未跟踪的内容，要重新检出的子模块的 Git 目录还在。
     public func undoDelete(_ removal: SubmoduleRemoval) async throws {
-        try await runner.writeTransaction {
-            let toplevel = try await toplevel()
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
 
-            guard try await canRestore(removal, toplevel: toplevel) else {
+            let toplevel = try await service.toplevel()
+
+            guard try await service.canRestore(removal, toplevel: toplevel) else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await restoreWorktree(of: removal, toplevel: toplevel)
+            try await service.restoreWorktree(of: removal, toplevel: toplevel)
 
             if let pointer = removal.pointer {
                 let record = Self.gitlinkMode + " " + pointer + "\t" + removal.path + "\0"
                 _ = try await runner.run(["update-index", "-z", "--index-info"], input: Data(record.utf8))
             }
 
-            try await restore(removal.file, toplevel: toplevel)
+            try await service.restore(removal.file, toplevel: toplevel)
 
             // 只写键不写值的项写回为 true，Git 对布尔项按同样的意思读取
             for entry in removal.localSettings {
@@ -201,12 +205,14 @@ extension RepositorySubmodules {
     ///   - newPath: 移动到的路径。
     ///   - renamesSubmodule: 移动时是否把名称改成了新路径。
     public func undoMove(_ submodule: Submodule, to newPath: String, renamesSubmodule: Bool) async throws {
-        try await runner.writeTransaction {
-            let toplevel = try await toplevel()
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let toplevel = try await service.toplevel()
             let movedName = renamesSubmodule ? newPath : submodule.name
-            let current = try await list()
-            let occupied = try await exists(toplevel + "/" + submodule.path)
-            let nameTaken = movedName == submodule.name ? false : try await isNameTaken(submodule.name, in: current)
+            let current = try await service.list()
+            let occupied = try await service.exists(toplevel + "/" + submodule.path)
+            let nameTaken = movedName == submodule.name ? false : try await service.isNameTaken(submodule.name, in: current)
 
             guard
                 let moved = current.first(where: { $0.path == newPath && $0.isValid }),
@@ -220,11 +226,11 @@ extension RepositorySubmodules {
 
             // 改名对 `.gitmodules` 的改动没有暂存，git mv 遇到它会拒绝，所以先改回名称再移回原路径
             if movedName != submodule.name {
-                try await rename(name: movedName, path: newPath, to: submodule.name, toplevel: toplevel)
+                try await service.rename(name: movedName, path: newPath, to: submodule.name, toplevel: toplevel)
             }
 
             // 不改名的移动只用到子模块的路径
-            try await move(moved, to: submodule.path, renamesSubmodule: false)
+            try await service.move(moved, to: submodule.path, renamesSubmodule: false)
         }
     }
 
@@ -234,17 +240,24 @@ extension RepositorySubmodules {
     ///   - submodule: 改名之前的子模块。
     ///   - newName: 改成的名称。
     public func undoRename(_ submodule: Submodule, to newName: String) async throws {
-        try await runner.writeTransaction {
-            let current = try await list()
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let current = try await service.list()
 
             guard
                 current.contains(where: { $0.name == newName && $0.path == submodule.path && $0.isValid }),
-                try await !isNameTaken(submodule.name, in: current)
+                try await !service.isNameTaken(submodule.name, in: current)
             else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await rename(name: newName, path: submodule.path, to: submodule.name, toplevel: try await toplevel())
+            try await service.rename(
+                name: newName,
+                path: submodule.path,
+                to: submodule.name,
+                toplevel: try await service.toplevel()
+            )
         }
     }
 }
@@ -277,8 +290,10 @@ extension RepositorySubmodules {
 
     /// 撤销修改本地配置里子模块的一项设置：写回原值，原来没有设置的删掉；前提是这一项仍是修改之后的值。
     public func undoSettingChange(_ change: SubmoduleSettingChange) async throws {
-        try await runner.writeTransaction {
-            guard try await localValue(of: change.key) == change.current else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await service.localValue(of: change.key) == change.current else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
@@ -321,8 +336,10 @@ extension RepositorySubmodules {
     /// 前提是子模块的 HEAD 仍是检出之后的样子。子模块里的改动与检出时一样交给 Git：不冲突的带到原来的版本上，
     /// 冲突时 Git 拒绝检出、子模块不变。
     public func undoCheckout(_ checkout: SubmoduleCheckout) async throws {
-        try await runner.writeTransaction {
-            guard try await head(of: checkout.path) == checkout.current else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await service.head(of: checkout.path) == checkout.current else {
                 throw RepositoryUndoError.repositoryChanged
             }
 

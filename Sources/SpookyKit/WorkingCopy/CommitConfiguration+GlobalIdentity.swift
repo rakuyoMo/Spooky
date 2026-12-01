@@ -10,7 +10,7 @@ extension WorkingCopyOperations {
     ///   - email: 写入 `user.email` 的邮箱。
     public func applyGlobalIdentity(name: String, email: String) async throws {
         // 两项在同一写锁中依次写入，值经独立参数传递，以短横线开头也不会被当作选项
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             for (key, value) in [("user.name", name), ("user.email", email)] {
                 _ = try await runner.run(["config", "--global", "--replace-all", "--", key, value])
             }

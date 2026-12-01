@@ -162,7 +162,7 @@ extension RepositorySession {
 
         return performGit(
             { runner, output in
-                try await RepositoryRewrite(runner: runner).revert(commits, options: options, onOutput: output)
+                try await RepositoryRewrite(runner: runner).revert(commits, options: options, onOutput: output.receive)
             },
             title: AppLocalization.text("rewrite.revert.title"),
             offersAutoStash: true,
@@ -178,7 +178,7 @@ extension RepositorySession {
 
         return performGit(
             { runner, output in
-                try await RepositoryRewrite(runner: runner).cherryPick(commits, options: options, onOutput: output)
+                try await RepositoryRewrite(runner: runner).cherryPick(commits, options: options, onOutput: output.receive)
             },
             title: AppLocalization.text("rewrite.cherryPick"),
             offersAutoStash: true,
@@ -216,7 +216,7 @@ extension RepositorySession {
         performGit(
             { runner, output in
                 try await RepositoryRewrite(runner: runner)
-                    .rebase(onto: newBase, from: currentBase, skipHooks: skipHooks, onOutput: output)
+                    .rebase(onto: newBase, from: currentBase, skipHooks: skipHooks, onOutput: output.receive)
             },
             title: AppLocalization.text("rewrite.rebaseOnto"),
             progress: AppLocalization.text("workspaceProgress.rebase"),
@@ -238,7 +238,7 @@ extension RepositorySession {
         return performGit(
             { [weak self] runner, output in
                 let rewrite = RepositoryRewrite(runner: runner)
-                try await rewrite.perform(plan, skipHooks: skipHooks, onOutput: output)
+                try await rewrite.perform(plan, skipHooks: skipHooks, onOutput: output.receive)
 
                 // 写操作结束后的刷新保留这个选中
                 if let rewritten = try? await rewrite.rewrittenCommit(of: plan) {
@@ -271,7 +271,7 @@ extension RepositorySession {
             progress: AppLocalization.text("workspaceProgress.rebase"),
             error: nil,
             action: { runner, output in
-                try await RepositoryRewrite(runner: runner).perform(plan, onOutput: output)
+                try await RepositoryRewrite(runner: runner).perform(plan, onOutput: output.receive)
             },
             undo: .reversible,
             keepsStash: true

@@ -10,6 +10,9 @@ struct EditLocationDialog: View {
     /// 书签现在的位置。
     let location: RepositoryLocation
 
+    /// 书签所指服务器的目录浏览服务。
+    let hosts: HostEngine
+
     /// 关闭对话框。
     let close: () -> Void
 
@@ -52,7 +55,7 @@ struct EditLocationDialog: View {
         }
         .onDisappear { task?.cancel() }
         .sheet(isPresented: $isBrowsing) {
-            ServerDirectoryBrowser(host: host, path: path) { chosen in
+            ServerDirectoryBrowser(host: host, path: path, hosts: hosts) { chosen in
                 isBrowsing = false
 
                 if let chosen {
@@ -70,10 +73,12 @@ struct EditLocationDialog: View {
     ///   - relocate: 验证新位置并让书签改指过去。
     init(
         location: RepositoryLocation,
+        hosts: HostEngine,
         close: @escaping () -> Void,
         relocate: @escaping (RepositoryLocation) async -> String?
     ) {
         self.location = location
+        self.hosts = hosts
         self.close = close
         self.relocate = relocate
         _host = State(initialValue: location.host ?? "")

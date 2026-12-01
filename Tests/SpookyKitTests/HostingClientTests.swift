@@ -17,7 +17,11 @@ struct HostingClientTests {
     @Test("GitHub 与 GitLab 的当前用户：请求头、地址与没有 API v4")
     func currentUser() async throws {
         let requests = HostingStub.respond { _ in (200, [:], Data(#"{"login":"rakuyo","name":"鸡翅"}"#.utf8)) }
-        let client = HostingClient(instance: .github, token: "secret-token", session: HostingStub.session())
+        let client = HostingClient(
+            instance: .github,
+            token: "secret-token",
+            runtime: HostingRuntime(session: HostingStub.session())
+        )
 
         #expect(try await client.currentUser() == HostingUser(username: "rakuyo", name: "鸡翅"))
 
@@ -35,8 +39,12 @@ struct HostingClientTests {
         let instance = try #require(HostingInstance.gitlab(address: "https://git.example.com:8443/gitlab"))
         let gitlab = HostingStub.respond { _ in (200, [:], Data(#"{"username":"rakuyo","name":null}"#.utf8)) }
 
-        let user = try await HostingClient(instance: instance, token: "glpat", session: HostingStub.session())
-            .currentUser()
+        let user = try await HostingClient(
+            instance: instance,
+            token: "glpat",
+            runtime: HostingRuntime(session: HostingStub.session())
+        )
+        .currentUser()
 
         #expect(user == HostingUser(username: "rakuyo", name: nil))
         #expect(
@@ -50,7 +58,11 @@ struct HostingClientTests {
         // 用户名与密码登录的账号
         let calls = Mutex(0)
 
-        let password = HostingClient(instance: instance, authentication: .password, session: HostingStub.session()) {
+        let password = HostingClient(
+            instance: instance,
+            authentication: .password,
+            runtime: HostingRuntime(session: HostingStub.session())
+        ) {
             calls.withLock { $0 += 1 }
             return "oauth-token"
         }
@@ -69,7 +81,7 @@ struct HostingClientTests {
         // 没有 API v4 的旧版 GitLab
         let old = try #require(HostingInstance.gitlab(address: "https://old.example.com/gitlab"))
         let missing = HostingStub.respond { _ in (404, [:], Data("<html>Not Found</html>".utf8)) }
-        let oldClient = HostingClient(instance: old, token: "glpat", session: HostingStub.session())
+        let oldClient = HostingClient(instance: old, token: "glpat", runtime: HostingRuntime(session: HostingStub.session()))
 
         await #expect(throws: HostingError.incompatible(old.displayName)) { try await oldClient.currentUser() }
 
@@ -91,7 +103,7 @@ struct HostingClientTests {
         let client = HostingClient(
             instance: try #require(instance),
             token: "secret-token",
-            session: HostingStub.session()
+            runtime: HostingRuntime(session: HostingStub.session())
         )
 
         var errors: [any Error] = []

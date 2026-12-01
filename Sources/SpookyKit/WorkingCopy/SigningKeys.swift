@@ -85,9 +85,12 @@ public enum SigningKeys {
     /// 本机的 OpenPGP 签名私钥在前，SSH agent 里的密钥在后；程序缺失或读取失败的一类为空。
     ///
     /// - Parameter searchPaths: 依次查找 gpg 的目录。
-    public static func local(searchPaths: [String] = searchPaths) async -> [SigningKey] {
+    public static func local(
+        searchPaths: [String] = searchPaths,
+        settings: LocalExecutionSettings = LocalExecutionSettings()
+    ) async -> [SigningKey] {
         async let openPGP = secretKeys(searchPaths: searchPaths)
-        async let ssh = agentKeys()
+        async let ssh = agentKeys(settings: settings)
 
         return await openPGP + ssh
     }
@@ -236,12 +239,12 @@ extension SigningKeys {
     }
 
     /// 列出所选 SSH agent 里的公钥；agent 没有密钥时 ssh-add 以 1 退出，连不上 agent 时以 2 退出，都视为没有。
-    private static func agentKeys() async -> [SigningKey] {
+    private static func agentKeys(settings: LocalExecutionSettings) async -> [SigningKey] {
         let result = try? await CommandExecutor.execute(
             executable: "/usr/bin/ssh-add",
             processArguments: ["-L"],
             arguments: ["ssh-add", "-L"],
-            environment: .inherit.updating(LocalExecutionSettings.current.sshOverrides),
+            environment: .inherit.updating(settings.sshOverrides),
             acceptedExitCodes: [0, 1]
         )
 

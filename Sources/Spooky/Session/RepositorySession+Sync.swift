@@ -107,7 +107,7 @@ final class SyncProgress {
     /// 记下开始的步骤，把正在写入的 Activity 记录的状态换成这一步。
     ///
     /// 获取与拉取写在同步开始时的拉取记录里，推送另起一条推送记录。
-    func begin(_ step: SyncStep) {
+    func begin(_ step: SyncStep, context: WriteContext) {
         self.step = step
 
         let state =
@@ -118,10 +118,10 @@ final class SyncProgress {
             }
 
         if step == .push {
-            ActivityRecording.send?(.next(push))
+            context.send(.next(push))
         }
 
-        ActivityRecording.send?(.state(state))
+        context.send(.state(state))
     }
 }
 
@@ -172,7 +172,7 @@ extension RepositorySession {
                         branch: branch,
                         options: options,
                         onStep: { step in
-                            await progress.begin(step)
+                            await progress.begin(step, context: output)
 
                             // 整页进度只在拉取这一步显示，获取与推送不改动工作区
                             await session?.showWorkspaceProgress(
@@ -180,7 +180,7 @@ extension RepositorySession {
                                 request: request
                             )
                         },
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("sync.sync"),
@@ -228,7 +228,7 @@ extension RepositorySession {
                         setUpstream: false,
                         options: options,
                         lease: lease,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("sync.forcePush"),
@@ -265,7 +265,7 @@ extension RepositorySession {
                         setUpstream: false,
                         options: PushOptions(),
                         lease: nil,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("sync.push"),
@@ -309,7 +309,7 @@ extension RepositorySession {
                         branch: branch,
                         rebase: rebase,
                         verifySignatures: verify,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("sync.quickPull"),
@@ -345,7 +345,7 @@ extension RepositorySession {
                         destination: String(upstream.dropFirst("refs/heads/".count)),
                         setUpstream: false,
                         options: options,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("sync.quickPush"),
@@ -402,7 +402,7 @@ extension RepositorySession {
 
         performGit(
             { runner, output in
-                try await RepositorySync(runner: runner).rebase(onto: target, onOutput: output)
+                try await RepositorySync(runner: runner).rebase(onto: target, onOutput: output.receive)
             },
             title: AppLocalization.text("sync.quickRebase"),
             progress: AppLocalization.text("workspaceProgress.rebase"),
@@ -418,10 +418,10 @@ extension RepositorySession {
     func mergeAction(
         _ revision: String,
         options: MergeOptions
-    ) -> @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void {
+    ) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
         { [weak self] runner, output in
             let outcome = try await RepositorySync(runner: runner)
-                .merge(revision, options: options, onOutput: output)
+                .merge(revision, options: options, onOutput: output.receive)
 
             guard outcome == .conflicts else {
                 return

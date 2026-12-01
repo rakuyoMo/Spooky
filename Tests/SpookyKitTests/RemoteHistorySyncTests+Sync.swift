@@ -76,9 +76,7 @@ extension RemoteHistorySyncTests {
             #expect(try await refs.resolve("HEAD~1") == refs.resolve("refs/heads/main"))
 
             // 后台获取不询问用户：B 上的 Git 经中继发起的请求都标明不能询问
-            _ = try await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-                try await sync.fetch(remote: "origin", prune: true)
-            }
+            _ = try await RepositorySync(runner: runner.allowingInteraction(false)).fetch(remote: "origin", prune: true)
 
             await otherRemote.close()
             await remote.close()

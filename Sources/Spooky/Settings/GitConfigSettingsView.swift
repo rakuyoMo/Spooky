@@ -5,14 +5,17 @@ import SwiftUI
 
 /// Git Config 页：本机使用的 Git 程序、本机全局配置里的提交人身份、提交签名，以及外部比较、合并工具，组间以分隔线隔开；修改立即生效。
 struct GitConfigSettingsView: View {
+    /// 本机 Git 程序的选择与全局配置使用同一运行环境。
+    let preferences: LocalExecutionPreferences
+
     /// 全局配置的读写状态。
     @State
-    private var model = GlobalGitConfigModel()
+    private var model: GlobalGitConfigModel
 
     /// 标签右对齐、控件列宽 310 pt 的表单，读写失败时在底部说明。
     var body: some View {
         SettingsForm(layout: .gitConfig) {
-            GitProgramSettingsRow()
+            GitProgramSettingsRow(preferences: preferences)
 
             SettingsSeparator()
 
@@ -37,5 +40,11 @@ struct GitConfigSettingsView: View {
             await model.reload()
             await model.reloadKeys()
         }
+    }
+
+    /// 创建与应用执行环境相连的配置页。
+    init(engine: SpookyEngine) {
+        preferences = engine.executionPreferences
+        _model = State(initialValue: GlobalGitConfigModel(transport: engine.transport))
     }
 }

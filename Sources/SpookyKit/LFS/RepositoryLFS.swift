@@ -142,12 +142,14 @@ public struct RepositoryLFS: Sendable {
 
     /// 撤销在仓库本地启用 Git LFS：去掉本地配置里的过滤器与 LFS 装上的钩子；前提是本地配置里还登记着过滤器。
     public func undoInstall() async throws {
-        try await runner.writeTransaction {
-            guard try await isInstalledLocally() else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await service.isInstalledLocally() else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await run(["lfs", "uninstall", "--local"])
+            try await service.run(["lfs", "uninstall", "--local"])
         }
     }
 

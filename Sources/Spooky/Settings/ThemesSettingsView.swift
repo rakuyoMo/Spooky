@@ -59,7 +59,7 @@ struct ThemesSettingsView: View {
     }
 
     /// 使用给定的主题存储；App 用共享的存储，进程内检查界面时传入使用临时目录的实例。
-    init(store: ThemeStore = .shared) {
+    init(store: ThemeStore) {
         self.store = store
     }
 }

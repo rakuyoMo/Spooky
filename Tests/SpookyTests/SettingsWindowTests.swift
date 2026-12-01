@@ -91,7 +91,7 @@ struct SettingsWindowTests {
         preferences.saveCustomVariables([CustomEnvironmentVariable(name: "TOKEN", value: "旧值")])
         preferences.setUsesLoginShell(true)
 
-        let window = Self.host(EnvironmentSettingsView(preferences: preferences))
+        let window = Self.host(EnvironmentSettingsView(preferences: preferences, bookmarks: RepositoryBookmarks()))
         defer { window.close() }
 
         let content = try #require(window.contentView)

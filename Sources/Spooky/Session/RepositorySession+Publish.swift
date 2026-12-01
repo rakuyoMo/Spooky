@@ -56,9 +56,9 @@ extension RepositorySession {
     private func addPublishedRemote(_ remote: String, url: String) {
         performGit(
             { runner, output in
-                try await RepositoryRemotes(runner: runner).add(name: remote, url: url, onOutput: output)
+                try await RepositoryRemotes(runner: runner).add(name: remote, url: url, onOutput: output.receive)
 
-                _ = try await RepositorySync(runner: runner).pushBranchesAndTags(to: remote, onOutput: output)
+                _ = try await RepositorySync(runner: runner).pushBranchesAndTags(to: remote, onOutput: output.receive)
             },
             title: AppLocalization.text("publish.push.title"),
             target: .push(remote),

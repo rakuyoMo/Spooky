@@ -26,7 +26,10 @@ public enum RepositoryScan {
     ///
     /// - Parameter directory: 用户选定的本机或服务器目录，必须是绝对路径。
     /// - Returns: 结束时正常完成；根目录不存在或不能读取时以 ``HostOperationError`` 结束。
-    public static func repositories(in directory: RepositoryLocation) -> AsyncThrowingStream<RepositoryLocation, Error> {
+    public static func repositories(
+        in directory: RepositoryLocation,
+        transport: TransportRuntime = TransportRuntime()
+    ) -> AsyncThrowingStream<RepositoryLocation, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -36,6 +39,7 @@ public enum RepositoryScan {
                     _ = try await HostExecution.run(
                         ["/bin/sh", "-c", script, "spooky-scan", root],
                         at: directory.host.map { .remote(host: $0, path: root) } ?? .local(path: root),
+                        transport: transport,
                         acceptedExitCodes: [0, 1]
                     ) { output in
                         guard case .standardOutput(let data) = output else { return }

@@ -132,7 +132,7 @@ extension HostingClientTests {
             return path.hasSuffix("/projects") ? (200, [:], Data(search.utf8)) : (200, [:], detail)
         }
 
-        let client = HostingClient(instance: instance, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: instance, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let id = PullRequestID(instance: instance, project: "group/sub/project", number: 3)
         let api = "https://proxy.example.com/gitlab/api/v4/"
 
@@ -173,7 +173,7 @@ extension HostingClientTests {
     @Test("GitLab 合并失败、冲突与 401")
     func gitlabMergeFailures() async throws {
         let request = try Self.decodeLegacy(Self.legacyRequest())
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let failed = try JSONSerialization.data(
             withJSONObject: Self.legacyRequest(["merge_error": "Something went wrong"])
         )
@@ -238,7 +238,7 @@ extension HostingClientTests {
     @Test("GitLab 合并时取消压缩")
     func gitlabMergeWithoutSquash() async throws {
         let request = try Self.decodeLegacy(Self.legacyRequest())
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let squashed = try JSONSerialization.data(withJSONObject: Self.legacyRequest(["squash": true]))
         let merged = try JSONSerialization.data(withJSONObject: Self.legacyRequest([
             "state": "merged",
@@ -358,7 +358,7 @@ extension HostingClientTests {
             return (200, [:], path.hasSuffix("/merge_requests/3") ? request : settings)
         }
 
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         return try await client.mergeOptions(for: decodeLegacy(fields))
     }
 }

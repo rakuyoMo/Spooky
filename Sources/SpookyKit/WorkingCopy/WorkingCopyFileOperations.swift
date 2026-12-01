@@ -120,10 +120,11 @@ extension WorkingCopyOperations {
     public func addIgnorePatterns(_ patterns: [String], to file: IgnoreFile) async throws {
         guard !patterns.isEmpty else { return }
 
-        let files = RepositoryFiles(runner: runner)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
 
-        try await runner.writeTransaction {
-            let path = try await ignoreFilePath(file)
+            let files = RepositoryFiles(runner: runner)
+            let path = try await service.ignoreFilePath(file)
             let existing = try await files.read([path])[path] ?? Data()
 
             // 服务器上列出的文件名可能是 NFD，比较前统一成 NFC；CRLF 文件的行尾 CR 不参与比较
@@ -165,9 +166,11 @@ extension WorkingCopyOperations {
     ///
     /// - Parameter patch: 补丁文件的原始字节。
     public func applyPatch(_ patch: Data) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             _ = try await runner.run(["apply", "--check", "-"], input: patch)
-            try await verifyPreimages(PatchPreimage.preimages(in: patch))
+            try await service.verifyPreimages(PatchPreimage.preimages(in: patch))
             _ = try await runner.run(["apply", "-"], input: patch)
         }
     }

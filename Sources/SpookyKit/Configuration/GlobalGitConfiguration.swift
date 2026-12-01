@@ -105,8 +105,8 @@ public struct GlobalGitConfig: Sendable {
     let runner: GitRunner
 
     /// 在用户主目录执行 git。
-    public init() {
-        runner = GitRunner(location: .local(path: NSHomeDirectory()))
+    public init(transport: TransportRuntime = TransportRuntime()) {
+        runner = GitRunner(location: .local(path: NSHomeDirectory()), transport: transport)
     }
 
     /// 使用指定的执行器，测试以此隔离用户的配置。
@@ -158,7 +158,7 @@ public struct GlobalGitConfig: Sendable {
     ///
     /// - Parameter entries: 键与新值。
     public func set(_ entries: [(key: String, value: String?)]) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             for (key, value) in entries {
                 if let value {
                     _ = try await runner.run(["config", "--global", "--replace-all", "--", key, value])

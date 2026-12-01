@@ -78,7 +78,7 @@ struct CreateTagDialog: View {
             }
         }
         .task(id: name) { await validateName() }
-        .task { keys = await SigningKeys.local() }
+        .task { keys = await SigningKeys.local(settings: session.engine.transport.localSettings) }
     }
 }
 

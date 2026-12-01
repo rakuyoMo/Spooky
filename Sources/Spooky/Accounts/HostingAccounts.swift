@@ -55,9 +55,6 @@ extension KeychainHostingCredentials {
 @MainActor
 @Observable
 final class HostingAccounts {
-    /// App 共用的账号。
-    static let shared = HostingAccounts()
-
     /// 偏好键，值为账号数组的 JSON。
     static let key = "hostingAccounts"
 
@@ -80,7 +77,7 @@ final class HostingAccounts {
 
     /// 账号的 API 客户端发请求用的会话；测试换成只送回固定响应的会话。
     @ObservationIgnored
-    private let session: URLSession
+    let runtime: HostingRuntime
 
     /// 用刷新令牌换新的令牌；测试换成不联网的实现。
     @ObservationIgnored
@@ -100,15 +97,15 @@ final class HostingAccounts {
     init(
         defaults: UserDefaults = .standard,
         credentials: any HostingCredentialStore = KeychainHostingCredentials(),
-        session: URLSession = .hosting,
-        renewToken: @escaping @Sendable (HostingInstance, String) async throws -> GitLabOAuthToken = {
-            try await GitLabPasswordGrant(instance: $0).refresh($1)
-        }
+        session: URLSession = URLSession(configuration: .ephemeral),
+        renewToken: (@Sendable (HostingInstance, String) async throws -> GitLabOAuthToken)? = nil
     ) {
         self.defaults = defaults
         self.credentials = credentials
-        self.session = session
-        self.renewToken = renewToken
+        runtime = HostingRuntime(session: session)
+        self.renewToken = renewToken ?? {
+            try await GitLabPasswordGrant(instance: $0, session: session).refresh($1)
+        }
         items = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([HostingAccount].self, from: $0) } ?? []
     }
 
@@ -126,10 +123,10 @@ final class HostingAccounts {
         }
 
         guard account.authentication == .password else {
-            return HostingClient(instance: account.instance, token: stored, session: session)
+            return HostingClient(instance: account.instance, token: stored, runtime: runtime)
         }
 
-        return HostingClient(instance: account.instance, authentication: .password, session: session) { [self] in
+        return HostingClient(instance: account.instance, authentication: .password, runtime: runtime) { [self] in
             // 请求之间账号被移除时，钥匙串里已经没有令牌
             guard let accessToken = try await token(for: account) else {
                 throw HostingError.unauthorized("")

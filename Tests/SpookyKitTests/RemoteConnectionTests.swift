@@ -29,7 +29,8 @@ struct RemoteConnectionTests {
             let child = RemoteConnection(
                 host: "spooky-test",
                 path: fixture.repository + "/nested",
-                configuration: RemoteFixture.configuration
+                configuration: RemoteFixture.configuration,
+                runtime: fixture.transport
             )
             #expect(try await child.open().location == repository.location)
             let transfer = try await connection.sftpCommand()
@@ -339,6 +340,9 @@ struct RemoteFixture: Sendable {
         )
     }
 
+    /// 同一夹具的连接共享规范仓库身份及并发上限。
+    let transport = TransportRuntime()
+
     /// B 上本次测试的根目录。
     let root: String
 
@@ -399,7 +403,7 @@ struct RemoteFixture: Sendable {
 
     /// 使用生产连接实现，测试选项仅隔离认证和全局配置。
     func connection(configuration: SSHConfiguration = Self.configuration) -> RemoteConnection {
-        RemoteConnection(host: "spooky-test", path: repository, configuration: configuration)
+        RemoteConnection(host: "spooky-test", path: repository, configuration: configuration, runtime: transport)
     }
 
     /// 仅删除本测试刚创建的目录。

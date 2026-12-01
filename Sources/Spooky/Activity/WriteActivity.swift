@@ -15,19 +15,19 @@ enum ActivityEvent: Sendable {
     case next(ActivityTarget)
 }
 
-// MARK: - ActivityRecording
+// MARK: - WriteContext
 
-/// 写操作执行期间送出 Activity 事件的入口，由 `performGit` 在执行动作时设置。
-///
-/// 动作里的回调（获取到下一个远端、同步到下一步）与 Git 输出在同一个任务里先后发生，经它送出的事件因此排在对应的输出之间。
-enum ActivityRecording {
-    /// 当前写操作的入口；不在写操作里时为 nil。
-    @TaskLocal
-    static var send: (@Sendable (ActivityEvent) -> Void)? = nil
+/// 本次写操作的活动事件入口与快照撤销步骤，排队、重试与重做各用执行时的上下文。
+struct WriteContext: Sendable {
+    /// 发送输出、状态或下一条活动记录。
+    let send: @Sendable (ActivityEvent) -> Void
 
-    /// 获取全部远端时，每开始获取一个远端就另起一条记录。
-    static let fetching: @Sendable (String) -> Void = { remote in
-        send?(.next(.fetch(remote)))
+    /// 按快照记录撤销时，用它标记已完成的步骤。
+    var steps: UndoSteps?
+
+    /// Git 输出与步骤变化沿同一条事件流按发生顺序到达窗口。
+    func receive(_ event: GitOutputEvent) {
+        send(.output(event))
     }
 }
 

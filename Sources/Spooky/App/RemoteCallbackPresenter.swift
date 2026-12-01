@@ -7,8 +7,8 @@ import SpookyKit
 /// 在 A 上串行呈现远端凭据与编辑器请求，取消或超时立即结束输入。
 @MainActor
 final class RemoteCallbackPresenter {
-    /// 多窗口共用一个输入队列。
-    static let shared = RemoteCallbackPresenter()
+    /// 托管账号范围内，先用已有令牌回答 Git 的请求。
+    private let credentials: AccountGitCredentials
 
     /// 等待呈现的请求与一次性应答。
     private var pending: [(RemoteCallbackRequest, CheckedContinuation<String?, Never>)] = []
@@ -23,13 +23,18 @@ final class RemoteCallbackPresenter {
     /// 当前输入的超时任务，与 B 侧的 120 秒上限一致。
     private var timeout: Task<Void, Never>? = nil
 
+    /// 每个应用只排自己的回调请求，令牌来源与该应用的账号一致。
+    init(credentials: AccountGitCredentials) {
+        self.credentials = credentials
+    }
+
     /// 已存凭据直接从 A 的钥匙串取出，其余请求排队呈现；凭据助手的请求交给账号令牌回答。
     func respond(to request: RemoteCallbackRequest) async -> String? {
         guard !Task.isCancelled else { return nil }
 
         // 账号令牌不经弹框，不能询问用户的操作同样回答；对不上账号时 Git 接着问 askpass
         if request.kind == .credential {
-            return await AccountGitCredentials.shared.respond(to: request)
+            return await credentials.respond(to: request)
         }
 
         if request.kind != .editor, let saved = credential(for: request) { return saved }
@@ -60,7 +65,8 @@ final class RemoteCallbackPresenter {
             return
         }
 
-        let prompt = RemoteCallbackPrompt(request: request)
+        let rejected = request.kind == .askpass ? credentials.rejectedAccount(forPrompt: request.prompt) : nil
+        let prompt = RemoteCallbackPrompt(request: request, rejected: rejected)
         var close: () -> Void = { }
 
         // 挂成 sheet 时立即返回，关掉对话框的动作留给超时与取消
@@ -147,14 +153,3 @@ extension RemoteCallbackPresenter {
 }
 
 // MARK: - Host Connections
-
-extension RemoteConnection {
-    /// 新建、克隆、扫描与目录浏览用的主机连接：凭据与口令经界面询问，处理器在第一次连接前装上。
-    ///
-    /// - Parameter alias: `~/.ssh/config` 里的主机别名。
-    static func presentingHost(_ alias: String) async -> RemoteConnection {
-        let connection = RemoteConnection.host(alias)
-        await connection.setCallbackHandler { await RemoteCallbackPresenter.shared.respond(to: $0) }
-        return connection
-    }
-}

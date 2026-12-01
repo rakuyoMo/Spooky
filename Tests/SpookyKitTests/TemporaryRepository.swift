@@ -12,6 +12,9 @@ struct TemporaryRepository: Sendable {
     /// 忽略用户配置的测试命令执行器。
     var runner: GitRunner { runner(at: directory.path) }
 
+    /// 同一临时仓库的执行器共享调度与只读缓存。
+    let transport = TransportRuntime()
+
     /// 路径同时覆盖空格、中文、单双引号、反斜杠及通配符。
     init() throws {
         directory = FileManager.default.temporaryDirectory
@@ -31,7 +34,8 @@ struct TemporaryRepository: Sendable {
                 "GIT_CONFIG_PARAMETERS": nil,
                 "GIT_CONFIG_COUNT": nil,
                 "GIT_ATTR_NOSYSTEM": "1",
-            ])
+            ]),
+            transport: transport
         )
     }
 

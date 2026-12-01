@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 // MARK: - HostCommand
 
@@ -22,49 +21,6 @@ enum HostCommand: Sendable {
 // MARK: - Host
 
 extension RemoteConnection {
-    /// App 内按主机别名登记的主机连接，与工作区连接分开登记。
-    ///
-    /// 别名按 UTF-8 字节区分：ssh 收到的是别名的原始字节，规范等价、字节不同的两个别名可能对应不同的主机。
-    private static let hosts = Mutex<[[UInt8]: RemoteConnection]>([:])
-
-    /// 取得某台主机不绑定仓库的连接；同一别名在 App 内共用一条专属主连接，第一次执行命令时才建立。
-    ///
-    /// 新建、克隆、扫描与目录浏览在仓库存在之前使用它，主连接、包装器、进程组、回调中继、取消与断线规则都与工作区连接相同。
-    ///
-    /// - Parameter alias: `~/.ssh/config` 里的主机别名。
-    public nonisolated static func host(_ alias: String) -> RemoteConnection {
-        host(alias, configuration: SSHConfiguration())
-    }
-
-    /// 以指定的 SSH 配置登记主机连接，测试据此使用专用密钥；别名已登记时返回已有的连接。
-    nonisolated static func host(_ alias: String, configuration: SSHConfiguration) -> RemoteConnection {
-        hosts.withLock { hosts in
-            let key = Array(alias.utf8)
-
-            if let connection = hosts[key] { return connection }
-
-            let connection = RemoteConnection(
-                host: alias,
-                path: "",
-                hostScoped: true,
-                configuration: configuration
-            )
-            hosts[key] = connection
-            return connection
-        }
-    }
-
-    /// 关闭并移除全部主机连接，App 退出时由 ``closeAll()`` 调用。
-    static func closeHosts() async {
-        let existing = hosts.withLock { hosts in
-            let values = Array(hosts.values)
-            hosts.removeAll()
-            return values
-        }
-
-        for connection in existing { await connection.close() }
-    }
-
     /// 建立主机连接并返回体检读到的 B 端环境，其中有 B 上用户的主目录；已连接时直接返回。
     ///
     /// 凭据与口令请求经 ``setCallbackHandler(_:)`` 安装的处理器回到 A，处理器要在第一次连接前安装。
@@ -114,7 +70,7 @@ extension RemoteConnection {
         _ = try await connectHost()
         let location = RepositoryLocation.remote(host: host, path: path)
 
-        return try await RepositoryOperationQueue.shared.perform(at: location, writing: writing) {
+        return try await queue.perform(at: location, writing: writing) {
             try await self.runHostConnected(command, acceptedExitCodes: acceptedExitCodes, event: event)
         }
     }
@@ -137,7 +93,7 @@ extension RemoteConnection {
             case .git(let arguments):
                 [Self.gitCommand(for: arguments, executable: gitExecutable)]
                     + GitRunner.globalOptions
-                    + Self.callbackOptions(wrapper: wrapper)
+                    + Self.callbackOptions(wrapper: wrapper, scopes: transportConfiguration.scopes.withLock { $0 })
                     + arguments
 
             case .program(let program):

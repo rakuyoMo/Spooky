@@ -63,7 +63,11 @@ extension SpookyApplicationController {
         }
 
         Task {
-            let report = await DiagnosticReport.make(bookmarks: bookmarks, activities: RepositoryActivities.shared.items)
+            let report = await DiagnosticReport.make(
+                bookmarks: bookmarks,
+                activities: engine.activities.items,
+                transport: engine.transport
+            )
 
             do {
                 try Data(report.utf8).write(to: url, options: .atomic)

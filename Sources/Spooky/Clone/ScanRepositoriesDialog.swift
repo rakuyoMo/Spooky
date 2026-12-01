@@ -10,6 +10,9 @@ struct ScanRepositoriesDialog: View {
     /// 菜单里列出的服务器主机别名。
     let hosts: [String]
 
+    /// 浏览与扫描所选机器的目录。
+    let hostEngine: HostEngine
+
     /// 已有书签的仓库，不再列出。
     let existing: Set<RepositoryLocation>
 
@@ -63,7 +66,12 @@ struct ScanRepositoriesDialog: View {
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 DialogForm {
-                    HostDirectoryPicker(label: AppLocalization.text("scan.in"), hosts: hosts, directory: $directory)
+                    HostDirectoryPicker(
+                        label: AppLocalization.text("scan.in"),
+                        hosts: hosts,
+                        hostEngine: hostEngine,
+                        directory: $directory
+                    )
 
                     DialogFormRow(label: "") {
                         Button(AppLocalization.text(scan == nil ? "scan.start" : "scan.stop"), action: toggleScan)
@@ -223,12 +231,8 @@ extension ScanRepositoriesDialog {
 
         scan = Task {
             // 服务器的主机连接先装上询问凭据与口令的处理器
-            if let host = target.host {
-                _ = await RemoteConnection.presentingHost(host)
-            }
-
             do {
-                for try await location in RepositoryScan.repositories(in: target)
+                for try await location in await hostEngine.repositories(in: target)
                     where !existing.contains(location) && !results.contains(location)
                 {
                     results.append(location)

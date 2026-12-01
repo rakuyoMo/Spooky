@@ -73,7 +73,7 @@ extension RepositorySessionTests {
         try #require(await expectCheck(scheduler, now: first, fetches: both, session: session, defaults: defaults))
         #expect(try await tracking(runner) == pushed)
 
-        let records = Array(remoteRecords(runner).prefix(2))
+        let records = Array(remoteRecords(runner, in: session.activities).prefix(2))
         let title = AppLocalization.text("sync.autoFetch")
 
         #expect(records.map(\.target) == [.fetch("second"), .fetch("origin")])
@@ -180,10 +180,10 @@ extension RepositorySessionTests {
         session.quickFetch(remote: "nearby", defaults: defaults)
 
         #expect(await checking.value == ["origin"])
-        await until { RepositoryWriteQueue.shared.isIdle(repository) }
+        await until { session.engine.writeQueue.isIdle(repository) }
 
         // 新的在前：手动获取 nearby 完成，origin 的自动获取写明让给了它
-        let records = Array(remoteRecords(runner).prefix(2))
+        let records = Array(remoteRecords(runner, in: session.activities).prefix(2))
         let quickFetch = AppLocalization.text("sync.quickFetch")
 
         #expect(records.map(\.target) == [.fetch("nearby"), .fetch("origin")])

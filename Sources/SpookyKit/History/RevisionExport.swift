@@ -459,11 +459,9 @@ extension GitRunner {
         let sink = try OutputFileSink(destination)
 
         do {
-            _ = try await CommandExecutor.$streamsStandardOutput.withValue(true) {
-                try await execute(arguments) { event in
-                    if case .standardOutput(let data) = event {
-                        sink.write(data)
-                    }
+            _ = try await execute(arguments, outputMode: .streamed) { event in
+                if case .standardOutput(let data) = event {
+                    sink.write(data)
                 }
             }
 

@@ -36,7 +36,7 @@ final class RepositoryWorktreeState {
 
     /// 清单的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
-    var activities = RepositoryActivities.shared
+    var activities = RepositoryActivities()
 
     /// 除本窗口仓库之外的工作树，按名称排序；侧边栏与快捷操作列出这些。
     var others: [Worktree] {

@@ -63,9 +63,9 @@ struct RepositoryManagerListTests {
         let reads = WorktreeReads()
 
         // 本机仓库读到自己与另一个工作树，服务器仓库连不上
-        sidebar.worktrees.reader = { location in
+        sidebar.worktrees.reader = { location, allowsInteraction in
             reads.locations.append(location)
-            reads.interactive.append(RemoteCallbackRequest.allowsInteraction)
+            reads.interactive.append(allowsInteraction)
 
             guard location.host == nil else {
                 throw CocoaError(.fileReadNoPermission)
@@ -342,7 +342,7 @@ extension RepositoryManagerListTests {
     ) async -> BookmarkSidebarController {
         let sidebar = BookmarkSidebarController(manager: manager, defaults: defaults)
 
-        sidebar.worktrees.reader = { _ in
+        sidebar.worktrees.reader = { _, _ in
             try await RepositoryWorktrees(runner: runner).list()
         }
 

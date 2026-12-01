@@ -32,7 +32,7 @@ extension SpookyApplicationController {
             let window = settingsWindow?.window.flatMap { $0.isVisible ? $0 : nil }
 
             tasks.append(Task {
-                await ThemeTransfer.importThemes(themes, into: ThemeStore.shared, window: window)
+                await ThemeTransfer.importThemes(themes, into: engine.themes, window: window)
             })
         }
 
@@ -83,10 +83,10 @@ extension SpookyApplicationController {
 
             for url in urls {
                 do {
-                    let repository = try await GitRunner(location: .local(path: url.path)).openLocalRepository()
+                    let repository = try await engine.hosts.verify(.local(path: url.path))
                     try Task.checkCancellation()
 
-                    await openRepository(at: repository.location, from: activeWindow, inNewWindow: false)?.value
+                    await openRepository(at: repository, from: activeWindow, inNewWindow: false)?.value
                 } catch {
                     guard !Task.isCancelled else {
                         return

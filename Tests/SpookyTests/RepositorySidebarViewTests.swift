@@ -29,8 +29,7 @@ struct RepositorySidebarViewTests {
         let runners = [plain.location: plain.runner, withRemote.location: withRemote.runner]
 
         let session = RepositorySession(
-            makeRunner: { runners[$0] ?? plain.runner },
-            activities: RepositoryActivities()
+            makeRunner: { runners[$0] ?? plain.runner }
         )
 
         defer { session.close() }
@@ -84,8 +83,7 @@ struct RepositorySidebarViewTests {
         _ = try await fixture.runner.run(["switch", "-q", "--detach"])
 
         let session = RepositorySession(
-            makeRunner: { _ in fixture.runner },
-            activities: RepositoryActivities()
+            makeRunner: { _ in fixture.runner }
         )
 
         defer { session.close() }

@@ -38,9 +38,7 @@ struct CallbackInteractionTests {
         let quiet = runner
 
         await #expect(throws: GitError.self) {
-            try await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-                _ = try await quiet.execute(["fetch", "--porcelain"])
-            }
+            _ = try await quiet.allowingInteraction(false).execute(["fetch", "--porcelain"])
         }
 
         #expect(requests.withLock { $0 } == [true, false])

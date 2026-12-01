@@ -84,8 +84,7 @@ struct HistoryVanishedReferenceTests {
         }
 
         let session = RepositorySession(
-            makeRunner: { _ in repository.runner },
-            activities: RepositoryActivities()
+            makeRunner: { _ in repository.runner }
         )
 
         defer { session.close() }

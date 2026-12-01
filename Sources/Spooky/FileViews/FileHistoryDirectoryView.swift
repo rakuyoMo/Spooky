@@ -49,7 +49,7 @@ struct FileHistoryDirectoryView: View {
             FailureDetailsView(failure: failure) { state.load(file.path, retry: true) }
                 .padding(20)
         } else if let result = state.diffs[file.path], let source = state.source(for: file) {
-            ReadOnlyFileDiffView(result: result, source: source) {
+            ReadOnlyFileDiffView(result: result, source: source, themes: session.engine.themes) {
                 state.load(file.path, showLarge: true)
             }
             .id(state.requests[file.path])

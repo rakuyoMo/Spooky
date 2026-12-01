@@ -197,7 +197,7 @@ struct FileContentView: View {
     /// 原文或逐行追溯的正文；逐行追溯读取完成前留空。
     @ViewBuilder
     private func text(_ content: FileRevisionContent) -> some View {
-        let theme = TextTheme.current(dark: colorScheme == .dark)
+        let theme = TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes)
         let identity = content.path + "@" + (state.resolvedRevision ?? "")
 
         if state.mode == .raw {

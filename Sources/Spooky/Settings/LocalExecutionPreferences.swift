@@ -52,9 +52,6 @@ final class LocalExecutionPreferences {
     /// 本机 Git 程序路径的偏好键。
     static let gitExecutableKey = "gitExecutable"
 
-    /// App 使用的偏好与核心库的全局设置。
-    static let shared = LocalExecutionPreferences(defaults: .standard)
-
     /// 是否读取登录 shell 环境；没有改过这项设置时为真。
     private(set) var usesLoginShell: Bool
 
@@ -118,7 +115,7 @@ final class LocalExecutionPreferences {
     init(
         defaults: UserDefaults,
         readLoginShell: @escaping @Sendable () async throws -> [String: String] = { try await LoginShellEnvironment.read() },
-        apply: @escaping @MainActor (LocalExecutionSettings) -> Void = { LocalExecutionSettings.current = $0 }
+        apply: @escaping @MainActor (LocalExecutionSettings) -> Void = { _ in }
     ) {
         self.defaults = defaults
         self.readLoginShell = readLoginShell

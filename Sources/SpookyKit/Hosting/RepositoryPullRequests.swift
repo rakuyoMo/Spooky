@@ -124,19 +124,21 @@ public struct RepositoryPullRequests: Sendable {
         as name: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let references = RepositoryReferences(runner: runner)
             try await references.validate(name: name)
 
             do {
-                try await fetchHead(of: request.id, from: remote, onOutput: onOutput)
+                try await service.fetchHead(of: request.id, from: remote, onOutput: onOutput)
             } catch let error as PullRequestFetchError {
-                guard try await hasCommit(request.source.sha) else {
+                guard try await service.hasCommit(request.source.sha) else {
                     throw error
                 }
             }
 
-            if let existing = try await commit(of: "refs/heads/" + name) {
+            if let existing = try await service.commit(of: "refs/heads/" + name) {
                 guard existing == request.source.sha else {
                     throw PullRequestCheckoutError.branchMismatch(name)
                 }
@@ -146,7 +148,7 @@ public struct RepositoryPullRequests: Sendable {
             }
 
             let tracking = "refs/remotes/" + remote + "/" + request.source.branch
-            let tracks = !request.isFromFork ? try await commit(of: tracking) == request.source.sha : false
+            let tracks = !request.isFromFork ? try await service.commit(of: tracking) == request.source.sha : false
 
             _ = try await runner.execute(
                 ["switch", "-c", name] + (tracks ? ["--track=direct", tracking] : ["--no-track", request.source.sha]),
@@ -170,12 +172,10 @@ public struct RepositoryPullRequests: Sendable {
     ///
     /// 这是获取失败后的核对，不再询问凭据。
     private func isMissing(_ reference: String, on remote: String) async -> Bool {
-        let result = try? await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-            try await runner.execute(
-                ["ls-remote", "--exit-code", "--", remote, reference],
-                acceptedExitCodes: [0, 2]
-            )
-        }
+        let result = try? await runner.allowingInteraction(false).execute(
+            ["ls-remote", "--exit-code", "--", remote, reference],
+            acceptedExitCodes: [0, 2]
+        )
 
         return result?.exitCode == 2
     }

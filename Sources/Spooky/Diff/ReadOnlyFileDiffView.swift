@@ -94,6 +94,9 @@ struct ReadOnlyFileDiffView: View {
     /// 变更集默认内嵌，独立文件由调用方明确启用吸顶块头。
     var presentation = DiffPresentation.embedded
 
+    /// 只读补丁沿用所属窗口的主题选择。
+    var themes: ThemeStore? = nil
+
     /// 放行大 Diff 后重新读取。
     let showLarge: () -> Void
 
@@ -128,7 +131,7 @@ struct ReadOnlyFileDiffView: View {
     /// 补丁较长时只排版可见的行。
     var body: some View {
         let style = TextStyle(
-            theme: TextTheme.current(dark: colorScheme == .dark),
+            theme: TextTheme.current(dark: colorScheme == .dark, in: themes),
             tabWidth: tabWidth,
             showsInvisibles: showsInvisibles
         )

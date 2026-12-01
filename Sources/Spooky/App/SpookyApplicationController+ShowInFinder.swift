@@ -40,7 +40,7 @@ extension SpookyApplicationController {
     /// 没有窗口开着的服务器仓库：读入偏好里记下的本机位置，指定的文件夹在、或 sshfs 挂载到的文件夹正挂着时直接打开；
     /// 否则流程按添加服务器仓库的体检建立连接。
     private func showUnopened(_ location: RepositoryLocation, from source: RepositoryWindowController) async {
-        guard let host = location.host, let remote = GitRunner(location: location).remote else {
+        guard let host = location.host, let remote = engine.transport.connection(for: location) else {
             return
         }
 
@@ -60,7 +60,7 @@ extension SpookyApplicationController {
             isConnected: await remote.state == .connected
         ) {
             do {
-                return try await .connected(RepositoryManagerController.openedRunner(for: location))
+                return try await .connected(self.engine.hosts.openedRunner(for: location))
             } catch {
                 return .failed(AppFailure(error: error, opening: true, location: location))
             }

@@ -45,7 +45,7 @@ extension DiffSelectionSessionTests {
         defer { gate.release() }
 
         let runner = try gatedRunner(fixture, gate: gate, tools: tools)
-        let display = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let display = RepositorySession(makeRunner: { _ in runner })
         display.display(fixture.location)
         defer { display.close() }
 

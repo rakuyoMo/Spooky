@@ -16,7 +16,7 @@ extension HostingClientTests {
                 : (200, [:], Data(#"[{"login":"acme"}]"#.utf8))
         }
 
-        let client = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
 
         #expect(try await client.owners() == [
             HostingOwner(id: "rakuyo", path: "rakuyo", isUser: true),
@@ -66,7 +66,7 @@ extension HostingClientTests {
             return (200, [:], Data(namespaces.utf8))
         }
 
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
 
         #expect(try await client.owners().map(\.path) == ["me", "group/sub"])
 

@@ -514,8 +514,8 @@ extension NavigationTests {
     ) async {
         let interactions = Mutex<[Bool]>([])
 
-        let task = fixture.coordinator.retryMissingRepository(fixture.location, in: controller) { _ in
-            interactions.withLock { $0.append(RemoteCallbackRequest.allowsInteraction) }
+        let task = fixture.coordinator.retryMissingRepository(fixture.location, in: controller) { _, allowsInteraction in
+            interactions.withLock { $0.append(allowsInteraction) }
             throw CocoaError(.fileNoSuchFile)
         }
 
@@ -535,7 +535,7 @@ extension NavigationTests {
         of fixture: CoordinatorFixture
     ) async {
         // 先发起一次重试占住窗口，页面出现时的重试就不会抢先换回仓库；验证要等测试让出主线程才开始
-        let task = fixture.coordinator.retryMissingRepository(fixture.location, in: controller) { $0 }
+        let task = fixture.coordinator.retryMissingRepository(fixture.location, in: controller) { location, _ in location }
 
         controller.showMissingRepository(fixture.location, reason: .notFound)
         #expect(controller.missingLocation == fixture.location)

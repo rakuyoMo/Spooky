@@ -22,7 +22,7 @@ struct RepositoryOperationDialog: View {
             String?,
             ActivityTarget?,
             UndoRecording,
-            @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+            @escaping @Sendable (GitRunner, WriteContext) async throws -> Void
         ) -> Bool
 
     /// 名称输入在确认前经过 Git 校验。
@@ -660,7 +660,7 @@ extension RepositoryOperationDialog {
     /// 新建与检出各记一步撤销，先撤销检出时分支还在。跟踪远端分支总是跟踪所选分支。
     ///
     /// - Parameter revision: 新分支的起点。
-    private func branchCreation(startingAt revision: String) -> @Sendable (GitRunner) async throws -> Void {
+    private func branchCreation(startingAt revision: String) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
         let name = name
         let creating = request.kind == .create
         let track = !creating || track
@@ -673,7 +673,7 @@ extension RepositoryOperationDialog {
                 ? parent
                 : nil
 
-        return { runner in
+        return { runner, context in
             let references = RepositoryReferences(runner: runner)
 
             guard checksOut else {
@@ -696,11 +696,11 @@ extension RepositoryOperationDialog {
                 track: track,
                 pinned: pinned,
                 parent: parent
-            ) {
-                await UndoSteps.current?.mark(AppLocalization.text("branch.create"), runner: runner)
+            ) { runner in
+                await context.steps?.mark(AppLocalization.text("branch.create"), runner: runner)
             }
 
-            UndoSteps.current?.rename(AppLocalization.text("rewrite.checkout"))
+            context.steps?.rename(AppLocalization.text("rewrite.checkout"))
         }
     }
 
@@ -819,11 +819,11 @@ extension RepositoryOperationDialog {
         @Sendable
         func run(
             _ runner: GitRunner,
-            _ output: @escaping @Sendable (GitOutputEvent) -> Void
+            _ output: WriteContext
         ) async throws {
             switch kind {
             case .create, .track:
-                try await createBranch(runner)
+                try await createBranch(runner, output)
 
             case .fetch:
                 _ = try await RepositorySync(runner: runner)
@@ -832,8 +832,8 @@ extension RepositoryOperationDialog {
                         prune: prune,
                         allTags: allTags,
                         submodules: submodules,
-                        onRemote: fetching,
-                        onOutput: output
+                        onRemote: { fetching($0, output) },
+                        onOutput: output.receive
                     )
 
             case .pull:
@@ -844,7 +844,7 @@ extension RepositoryOperationDialog {
                         rebase: rebase,
                         verifySignatures: verify,
                         skipHooks: skipHooks,
-                        onOutput: output
+                        onOutput: output.receive
                     )
 
             case .push, .publish:
@@ -856,7 +856,7 @@ extension RepositoryOperationDialog {
                         setUpstream: kind == .publish && upstream,
                         options: push.options,
                         lease: push.lease,
-                        onOutput: output
+                        onOutput: output.receive
                     )
 
             case .merge:

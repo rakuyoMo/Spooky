@@ -136,11 +136,13 @@ extension RepositoryReferences {
     ///
     /// 取消归档同时清除待审阅标记；自动归档传入 `review` 为 true，给这批分支记上待审阅。
     public func setArchived(_ archived: Bool, branches: [String], review: Bool = false) async throws {
-        try await runner.writeTransaction {
-            try await setFlag(BranchMetadata.archivedKey, to: archived, branches: branches)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.setFlag(BranchMetadata.archivedKey, to: archived, branches: branches)
 
             if !archived || review {
-                try await setFlag(BranchMetadata.archiveReviewKey, to: archived && review, branches: branches)
+                try await service.setFlag(BranchMetadata.archiveReviewKey, to: archived && review, branches: branches)
             }
         }
     }
@@ -177,12 +179,14 @@ extension RepositoryReferences {
 
         guard !keys.isEmpty else { throw RepositoryReadError.invalidQuery }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             for key in keys {
                 if value {
                     _ = try await runner.run(["config", "--local", key, "true"])
                 } else {
-                    try await unset(key)
+                    try await service.unset(key)
                 }
             }
         }

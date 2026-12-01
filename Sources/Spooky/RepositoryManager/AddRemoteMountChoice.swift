@@ -48,7 +48,7 @@ final class AddRemoteMountChoice {
 
     /// 检测可用条件；测试换成不做真实检测的实现。
     @ObservationIgnored
-    var mounter = RemoteMounter.live
+    var mounter: RemoteMounter
 
     /// 现在的主机别名。
     @ObservationIgnored
@@ -87,6 +87,11 @@ final class AddRemoteMountChoice {
 
     /// 主机别名变了：回到不挂载，检测结果作废。
     ///
+    /// 从所在引擎取得挂载检测与执行入口。
+    init(mounter: RemoteMounter = .live(transport: TransportRuntime())) {
+        self.mounter = mounter
+    }
+
     /// - Parameter host: 新的主机别名。
     func setHost(_ host: String) {
         guard host != self.host else {

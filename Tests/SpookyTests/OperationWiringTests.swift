@@ -149,7 +149,7 @@ extension OperationWiringTests {
         _ = try await runner.run(["config", "--local", "branch.main.remote", "origin"])
         _ = try await runner.run(["config", "--local", "branch.main.merge", "refs/heads/main"])
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         session.display(location)
         session.refresh(full: true)
 

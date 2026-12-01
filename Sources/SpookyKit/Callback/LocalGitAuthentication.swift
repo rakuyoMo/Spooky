@@ -5,16 +5,19 @@ import Subprocess
 enum LocalGitAuthentication {
     /// 私有临时会话仅存随机令牌；口令通过 socket 返回，不写文件、参数或日志。
     static func execute(
-        executable: String,
+        _ process: (executable: String, environment: Environment),
         location: RepositoryLocation,
         arguments: [String],
-        environment: Environment,
         input: Data? = nil,
-        acceptedExitCodes: Set<Int32> = [0],
-        handler: @escaping RemoteCallbackHandler,
+        options: ExecutionOptions,
+        credentials: (scopes: [String], handler: RemoteCallbackHandler),
         onOutput: @escaping @Sendable (GitOutputEvent) -> Void
     ) async throws -> GitCommandResult {
-        let session = try LocalCallbackSession(host: location.displayPath, handler: handler)
+        let session = try LocalCallbackSession(
+            host: location.displayPath,
+            allowsInteraction: options.allowsInteraction,
+            handler: credentials.handler
+        )
         defer { session.close() }
 
         let relay = session.relay
@@ -26,7 +29,10 @@ enum LocalGitAuthentication {
         ]) { $1 }
 
         // 账号实例与手动关联的 HTTPS 地址只问包装器的凭据入口，其余地址仍先问用户自己的凭据助手。
-        let callbackOptions = GitCredentialScopes.options(callback: GitRunner.shellQuoted(session.wrapper.path)) + [
+        let callbackOptions = GitCredentialScopes.options(
+            for: credentials.scopes,
+            callback: GitRunner.shellQuoted(session.wrapper.path)
+        ) + [
             "-c", "core.askPass=" + GitRunner.shellQuoted(gitAskpass),
             "-c",
             "core.sshCommand=/usr/bin/ssh -o BatchMode=no -o ForwardAgent=no -o StrictHostKeyChecking=yes -o AddKeysToAgent=yes",
@@ -42,12 +48,13 @@ enum LocalGitAuthentication {
 
         do {
             let result = try await CommandExecutor.execute(
-                executable: executable,
+                executable: process.executable,
                 processArguments: ["-C", location.path] + GitRunner.globalOptions + callbackOptions + arguments,
                 arguments: arguments,
-                environment: environment.updating(overrides),
+                environment: process.environment.updating(overrides),
                 input: input,
-                acceptedExitCodes: acceptedExitCodes,
+                acceptedExitCodes: options.acceptedExitCodes,
+                outputMode: options.outputMode,
                 onOutput: { redactor.receive($0) }
             )
             return redactor.result(result)

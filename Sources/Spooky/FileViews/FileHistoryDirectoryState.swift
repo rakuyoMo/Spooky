@@ -42,7 +42,7 @@ final class FileHistoryDirectoryState {
     private var records = true
 
     /// 会话所属的 Activity 存储。
-    private var activities = RepositoryActivities.shared
+    private var activities = RepositoryActivities()
 
     /// 逐文件任务，替换时必须先取消旧任务。
     private var tasks: [String: Task<Void, Never>] = [:]
@@ -123,12 +123,10 @@ final class FileHistoryDirectoryState {
 
         tasks[path] = Task { [weak self] in
             do {
-                let result = try await RemoteCallbackRequest.$allowsInteraction.withValue(records) {
-                    try await Self.read(
-                        file, commit: commit, runner: runner,
-                        activity: (activities, records), display: (options, threshold, showLarge)
-                    )
-                }
+                let result = try await Self.read(
+                    file, commit: commit, runner: runner.allowingInteraction(records),
+                    activity: (activities, records), display: (options, threshold, showLarge)
+                )
 
                 guard let self, requests[path] == request, !Task.isCancelled else { return }
                 targets[path] = result.0

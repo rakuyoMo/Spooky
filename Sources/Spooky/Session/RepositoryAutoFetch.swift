@@ -195,7 +195,7 @@ final class RepositoryAutoFetch {
 
         guard
             session.canFetch,
-            RepositoryWriteQueue.shared.isIdle(repository)
+            session.engine.writeQueue.isIdle(repository)
         else {
             return []
         }

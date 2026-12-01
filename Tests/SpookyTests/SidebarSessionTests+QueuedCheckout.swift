@@ -32,8 +32,8 @@ extension SidebarSessionTests {
     /// 另一个写操作占着仓库时，检出、合并、拉取、推送、新建分支、删除分支与储藏的入口都可用。
     private func checkBusyRules(in session: RepositorySession, location: RepositoryLocation) throws {
         let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
-        defer { RepositoryWriteQueue.shared.finish(holder) }
+        #expect(session.engine.writeQueue.begin(holder))
+        defer { session.engine.writeQueue.finish(holder) }
 
         let branches = session.history.branches
         let main = try #require(branches.first { $0.id == "refs/heads/main" })
@@ -69,7 +69,7 @@ extension SidebarSessionTests {
         }
 
         let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
+        #expect(session.engine.writeQueue.begin(holder))
 
         // 确认在点的时候出现，确认后排进队列
         let remote = try #require(session.history.snapshot?.references.first { $0.id == "refs/remotes/origin/solo" })
@@ -85,16 +85,16 @@ extension SidebarSessionTests {
         let after = try #require(session.activities.items.first { $0.title == "After" })
 
         // 轮到时询问储藏，占着轮次
-        RepositoryWriteQueue.shared.finish(holder)
+        session.engine.writeQueue.finish(holder)
         await until { !requests.isEmpty }
         let turn = try #require(requests.first?.turn)
 
-        #expect(RepositoryWriteQueue.shared.executing(in: location) == nil)
+        #expect(session.engine.writeQueue.executing(in: location) == nil)
         #expect(checkout.state == "activity.waiting")
         #expect(after.state == "activity.waiting")
 
         // 中止询问：检出取消，后面的接着执行
-        RepositoryWriteQueue.shared.cancel(turn)
+        session.engine.writeQueue.cancel(turn)
         #expect(checkout.state == "activity.cancelled")
 
         await until { after.state == "activity.finished" }
@@ -114,7 +114,7 @@ extension SidebarSessionTests {
         session.onStashRequest = { _ in Issue.record("跳过的检出不询问储藏") }
 
         let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
+        #expect(session.engine.writeQueue.begin(holder))
 
         let main = try #require(session.history.branches.first { $0.id == "refs/heads/main" })
         session.doubleClick(main, in: .currentWindow) { Issue.record("正在写入时不响铃") }
@@ -128,7 +128,7 @@ extension SidebarSessionTests {
         defer { try? FileManager.default.removeItem(at: mergeHead) }
 
         session.refresh(full: true)
-        RepositoryWriteQueue.shared.finish(holder)
+        session.engine.writeQueue.finish(holder)
         await until { checkout.state != "activity.waiting" }
 
         #expect(checkout.state == "activity.skipped")

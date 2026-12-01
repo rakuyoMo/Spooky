@@ -23,12 +23,12 @@ extension RepositorySession {
 
     /// 这个仓库有用户发起的写操作在执行或排队，不论是哪个窗口提交的；只有后台自动获取在执行时为假。
     var hasUserWrite: Bool {
-        repository.map(RepositoryWriteQueue.shared.hasUserWrite(in:)) ?? false
+        repository.map(engine.writeQueue.hasUserWrite(in:)) ?? false
     }
 
     /// 改动工作区或索引的写操作正在执行（含别的窗口提交的），又不是本会话正在合并请求的暂存；文件列表的图标与文件名随之变灰。
     var isWorkingCopyLocked: Bool {
-        guard let repository, let write = RepositoryWriteQueue.shared.executing(in: repository) else {
+        guard let repository, let write = engine.writeQueue.executing(in: repository) else {
             return false
         }
 

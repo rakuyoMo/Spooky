@@ -1,25 +1,15 @@
 import Foundation
 import Subprocess
-import Synchronization
 
 // MARK: - LocalExecutionSettings
 
 /// 在本机启动 Git、SSH 与工具栏按钮的脚本时使用的程序与环境：所选的 Git 程序、登录 shell 的变量、自定义变量与所选 SSH agent 的 socket。
 ///
 /// 只作用于本机：服务器仓库的 Git 在对方机器上执行，用那台机器自己的程序与环境。
-/// App 在启动和设置变化时写入 ``current``；变量的值可能含有令牌，不进日志、错误对象与 Activity。
+/// 变量的值可能含有令牌，不进日志、错误对象与 Activity。
 public struct LocalExecutionSettings: Sendable, Equatable {
     /// 没有选择其它程序时使用的系统 Git。
     public static let defaultGitExecutable = "/usr/bin/git"
-
-    /// 记录当前设置；读写都加锁，任何线程都可以读取。
-    private static let stored = Mutex(Self())
-
-    /// 本机命令此刻使用的设置；每条命令启动时读取一次，设置变化后的下一条命令即生效。
-    public static var current: Self {
-        get { stored.withLock { $0 } }
-        set { stored.withLock { $0 = newValue } }
-    }
 
     /// 本机 Git 程序的绝对路径。
     public var gitExecutable: String

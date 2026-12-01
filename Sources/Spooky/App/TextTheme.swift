@@ -61,9 +61,14 @@ struct TextTheme: Codable, Identifiable, Sendable, Equatable {
     ///   - dark: 是否为深色外观。
     ///   - store: 主题存储，测试传入使用临时目录的实例。
     @MainActor
-    static func current(dark: Bool, in store: ThemeStore = .shared) -> Self {
-        let selected = dark ? store.darkThemeID : store.lightThemeID
+    static func current(dark: Bool, in store: ThemeStore?) -> Self {
         let fallback = builtin[dark ? 1 : 0]
+
+        guard let store else {
+            return fallback
+        }
+
+        let selected = dark ? store.darkThemeID : store.lightThemeID
 
         // 先按标识找所选主题，再按名称找启动时写入目录的那份，最后才用资源里的版本。
         return store.themes.first { $0.id == selected }

@@ -37,7 +37,7 @@ extension RepositorySessionTests {
         #expect(session.sync(remote: "origin", branch: "refs/heads/main", options: SyncOptions()))
         await session.writeTask?.value
 
-        let records = remoteRecords(runner)
+        let records = remoteRecords(runner, in: session.activities)
 
         #expect(records.map(\.target) == [
             .push("origin", refspec: "refs/heads/main"),
@@ -113,7 +113,7 @@ extension RepositorySessionTests {
         #expect(failures.first?.message.hasPrefix(note) ?? false)
 
         // 新的在前：推送记录在拉取记录之前
-        let records = Array(remoteRecords(runner).prefix(2))
+        let records = Array(remoteRecords(runner, in: session.activities).prefix(2))
 
         #expect(records.map(\.target) == [
             .push("origin", refspec: "refs/heads/main"),
@@ -170,9 +170,9 @@ extension RepositorySessionTests {
     /// - Parameter activities: 记录写入的列表；核对 Repository 页的记录时传独立的一份，免得被并行测试的记录挤出上限。
     func openSession(
         _ runner: GitRunner,
-        activities: RepositoryActivities = .shared
+        activities: RepositoryActivities = RepositoryActivities()
     ) async throws -> RepositorySession {
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: activities)
+        let session = RepositorySession(makeRunner: { _ in runner }, engine: SpookyEngine(activities: activities))
         session.display(runner.location)
         session.refresh()
         await session.waitForRefresh()
@@ -183,7 +183,7 @@ extension RepositorySessionTests {
     }
 
     /// 本地仓库在 Activity 的 Remote 页上的记录，新的在前。
-    func remoteRecords(_ runner: GitRunner, in activities: RepositoryActivities = .shared) -> [RepositoryActivity] {
+    func remoteRecords(_ runner: GitRunner, in activities: RepositoryActivities) -> [RepositoryActivity] {
         activities.items.filter {
             $0.repository == runner.location && $0.kind == .remote
         }

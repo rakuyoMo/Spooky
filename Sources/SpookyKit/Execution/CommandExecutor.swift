@@ -2,16 +2,37 @@ import Foundation
 import Subprocess
 import System
 
+// MARK: - OutputMode
+
+/// 每条命令独立选择标准输出的去向，标准错误始终保留作诊断。
+public enum OutputMode: Sendable {
+    /// 在大小上限内保留完整结果。
+    case buffered
+
+    /// 连续向订阅者发送数据块，结果中不再保留标准输出。
+    case streamed
+}
+
+// MARK: - ExecutionOptions
+
+/// 每条命令的退出码、输出去向与回调交互方式，随请求传入本机或服务器。
+struct ExecutionOptions: Sendable {
+    /// 视为成功的退出码。
+    var acceptedExitCodes: Set<Int32>
+
+    /// 标准输出的去向。
+    var outputMode: OutputMode
+
+    /// 操作是否可以发出需要用户回答的回调。
+    var allowsInteraction: Bool
+}
+
 // MARK: - CommandExecutor
 
 /// Git 与 SSH 共用的异步进程边界，保留原始输出并响应任务取消。
 enum CommandExecutor {
     /// 取消时 TERM 与 KILL 之间的宽限期，与服务器包装器的默认宽限期一致。
     static let cancellationGrace = Duration.seconds(2)
-
-    /// 为 true 时标准输出只交给输出回调，不收集进结果，也不受单次输出上限约束；导出与保存补丁据此边读边写盘。
-    @TaskLocal
-    static var streamsStandardOutput = false
 
     /// 同时排空两条管道；公开结果只包含业务参数，不记录环境和输入。
     ///
@@ -27,10 +48,11 @@ enum CommandExecutor {
         input: Data? = nil,
         inputFile: URL? = nil,
         acceptedExitCodes: Set<Int32> = [0],
+        outputMode: OutputMode = .buffered,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> GitCommandResult {
         let command = (executable: executable, arguments: processArguments)
-        let collector = GitOutputCollector(onOutput: onOutput)
+        let collector = GitOutputCollector(outputMode: outputMode, onOutput: onOutput)
         let termination: GitTerminationStatus
 
         do {
@@ -147,10 +169,11 @@ actor GitOutputCollector {
     private let onOutput: (@Sendable (GitOutputEvent) -> Void)?
 
     /// 标准输出只转交订阅者，不收集。
-    private let streamsStandardOutput = CommandExecutor.streamsStandardOutput
+    private let outputMode: OutputMode
 
     /// 创建一次命令专用的输出收集器。
-    init(onOutput: (@Sendable (GitOutputEvent) -> Void)?) {
+    init(outputMode: OutputMode = .buffered, onOutput: (@Sendable (GitOutputEvent) -> Void)?) {
+        self.outputMode = outputMode
         self.onOutput = onOutput
     }
 
@@ -168,7 +191,7 @@ actor GitOutputCollector {
     ///   - isError: 是否来自标准错误。
     func receive(_ data: Data, isError: Bool) throws {
         // 写盘的输出可能远超内存上限，原样转交后不再保留
-        if !isError, streamsStandardOutput {
+        if !isError, outputMode == .streamed {
             onOutput?(.standardOutput(data))
             return
         }

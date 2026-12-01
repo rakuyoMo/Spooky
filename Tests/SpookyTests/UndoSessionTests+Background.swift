@@ -43,7 +43,7 @@ extension UndoSessionTests {
         session.undoLastOperation()
         #expect(session.undoMenuState(redo: false) == .blocked("Branch", reason: "undo.reason.busy"))
 
-        await until { RepositoryWriteQueue.shared.isIdle(fixture.location) }
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
         await fixture.refresh()
 
         // 自动获取记为取消并写明让给了撤销；撤销删掉了分支

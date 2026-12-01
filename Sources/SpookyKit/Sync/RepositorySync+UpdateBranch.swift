@@ -24,7 +24,9 @@ extension RepositorySync {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let status = try await runner.status()
 
             guard status.entries.isEmpty else {
@@ -40,9 +42,9 @@ extension RepositorySync {
             }
 
             if rebase {
-                try await rebaseCurrentBranch(onto: target, skipHooks: options.skipHooks, onOutput: onOutput)
+                try await service.rebaseCurrentBranch(onto: target, skipHooks: options.skipHooks, onOutput: onOutput)
             } else {
-                try await performMerge(parent, options: options, onOutput: onOutput)
+                try await service.performMerge(parent, options: options, onOutput: onOutput)
             }
         }
     }

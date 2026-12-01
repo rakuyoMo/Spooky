@@ -141,7 +141,7 @@ extension InvalidWorktreeTests {
         _ = try await runner.run(["worktree", "add", "-q", "-b", "gone", parent.appending(path: "gone").path])
         try FileManager.default.removeItem(at: parent.appending(path: "gone"))
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         session.display(location)
         session.refresh(full: true)
 

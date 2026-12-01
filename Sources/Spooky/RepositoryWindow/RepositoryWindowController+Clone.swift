@@ -24,7 +24,7 @@ extension RepositoryWindowController {
             let hosts = ServerCloneDirectories.hosts(in: coordinator.bookmarks)
 
             DialogWindow.present(on: nil) { close in
-                CloneRepositoryDialog(url: url, hosts: hosts, close: close) { clone in
+                CloneRepositoryDialog(url: url, hosts: hosts, hostEngine: coordinator.engine.hosts, close: close) { clone in
                     coordinator.clones.start(clone, into: folder)
                 }
             }

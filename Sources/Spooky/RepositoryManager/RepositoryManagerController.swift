@@ -74,7 +74,7 @@ final class RepositoryManagerController {
 
     /// 删除书签时把仓库文件夹移进废纸篓的入口；测试换成记录调用的假实现。
     @ObservationIgnored
-    var folderTrash = RepositoryFolderTrash.system
+    var folderTrash: RepositoryFolderTrash
 
     /// 最近一次删除书签后在后台移动仓库文件夹的任务，结果是没能移走的仓库与原因。
     @ObservationIgnored
@@ -92,6 +92,7 @@ final class RepositoryManagerController {
     init(bookmarks: RepositoryBookmarks, session: RepositorySession) {
         self.bookmarks = bookmarks
         self.session = session
+        folderTrash = .system(hosts: session.engine.hosts)
 
         if let location = session.selectedRecentLocation, let bookmark = bookmarks.bookmark(for: location) {
             selection = [bookmark.id]
@@ -149,23 +150,6 @@ extension RepositoryManagerController {
 // MARK: - Detail
 
 extension RepositoryManagerController {
-    /// 与打开仓库相同的检查：本机先确认 Git 版本与工作区，服务器先接入回调再完成连接体检。
-    static func openedRunner(for location: RepositoryLocation) async throws -> GitRunner {
-        let runner = GitRunner(location: location)
-
-        if let remote = runner.remote {
-            await remote.setCallbackHandler { request in
-                await RemoteCallbackPresenter.shared.respond(to: request)
-            }
-
-            _ = try await remote.open()
-        } else {
-            _ = try await runner.openLocalRepository()
-        }
-
-        return runner
-    }
-
     /// 失败是否说明服务器上已没有仓库的目录：路径不存在或不是目录。
     static func isDirectoryGone(_ error: any Error) -> Bool {
         (error as? RemoteConnectionError)?.kind == .pathUnavailable
@@ -224,9 +208,11 @@ extension RepositoryManagerController {
             detailState = .loading
         }
 
+        let hosts = session.engine.hosts
+
         detailTask = Task { [weak self] in
             do {
-                let runner = try await Self.openedRunner(for: location)
+                let runner = try await hosts.openedRunner(for: location)
 
                 // 概况与工作区状态同时读取，状态只用来数有改动的文件
                 async let summary = runner.repositorySummary()

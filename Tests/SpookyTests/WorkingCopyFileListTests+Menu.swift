@@ -15,7 +15,7 @@ extension WorkingCopyFileListTests {
     func contextMenuTargets() async throws {
         let root = "/temporary/menu-" + UUID().uuidString
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: root))
@@ -101,7 +101,7 @@ extension WorkingCopyFileListTests {
     @Test("冲突与比较子菜单")
     func conflictAndCompareMenus() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/compare-" + UUID().uuidString))
@@ -189,8 +189,7 @@ extension WorkingCopyFileListTests {
         let source = StatusSource()
         let session = RepositorySession(
             makeRunner: { _ in runner },
-            loadStatus: { _ in await source.status },
-            activities: RepositoryActivities()
+            loadStatus: { _ in await source.status }
         )
         defer { session.close() }
 

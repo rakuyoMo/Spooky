@@ -50,7 +50,7 @@ final class LocalCallbackSession {
     /// - Parameters:
     ///   - host: 询问界面里显示的位置，如仓库的显示路径。
     ///   - handler: 处理口令与凭据请求。
-    init(host: String, handler: @escaping RemoteCallbackHandler) throws {
+    init(host: String, allowsInteraction: Bool = true, handler: @escaping RemoteCallbackHandler) throws {
         directory = URL(fileURLWithPath: "/tmp/spooky-local-" + UUID().uuidString.lowercased())
 
         try FileManager.default.createDirectory(
@@ -75,7 +75,7 @@ final class LocalCallbackSession {
         // 中途失败时同样撤销登记、停止中继并删掉临时目录
         do {
             try relay.start()
-            relay.register(operation)
+            relay.register(operation, allowsInteraction: allowsInteraction)
             try installWrapper()
         } catch {
             close()
@@ -97,7 +97,7 @@ extension LocalCallbackSession {
     /// 放好包装器、它的几个入口与只含令牌的会话文件。
     private func installWrapper() throws {
         // 与远端使用相同的一次性协议，脚本内容来自项目自身资源。
-        guard let source = Bundle.module.url(forResource: "spooky-remote", withExtension: "pl") else {
+        guard let source = WrapperResourceProvider.url else {
             throw RemoteConnectionError(.deployment)
         }
 

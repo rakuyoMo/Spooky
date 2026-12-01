@@ -5,7 +5,7 @@ import Synchronization
 
 /// 按快照记录撤销的写操作在执行中对撤销记录的说明：先做完的部分单独记一步，或按实际结果改写最后一步的名称。
 ///
-/// 经任务本地值交给操作；写操作不按快照记录撤销时为 nil。
+/// 经写操作上下文交给操作；写操作不按快照记录撤销时为 nil。
 final class UndoSteps: Sendable {
     /// 先做完、单独记一步的部分。
     struct Mark: Sendable {
@@ -18,10 +18,6 @@ final class UndoSteps: Sendable {
         /// 做完这一步时移进废纸篓的项数：此前的项属于这一步与更早的步。
         let trashed: Int
     }
-
-    /// 当前写操作的说明。
-    @TaskLocal
-    static var current: UndoSteps?
 
     /// 单独记下的部分，按先后排列。
     private let storedMarks = Mutex<[Mark]>([])
@@ -42,7 +38,7 @@ final class UndoSteps: Sendable {
     /// 把到此为止的改动单独记成名为 `title` 的一步。
     func mark(_ title: String, runner: GitRunner) async {
         let state = try? await RepositoryUndo(runner: runner).capture()
-        let trashed = TrashLog.current?.items.count ?? 0
+        let trashed = runner.trashLog?.items.count ?? 0
 
         storedMarks.withLock { $0.append(Mark(title: title, state: state, trashed: trashed)) }
     }

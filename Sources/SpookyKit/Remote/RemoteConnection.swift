@@ -1,7 +1,6 @@
 import Foundation
 import os
 import Subprocess
-import Synchronization
 import System
 
 // MARK: - RemoteConnection
@@ -17,11 +16,17 @@ public actor RemoteConnection {
     /// 重连失败后的重试间隔。
     public static let reconnectInterval = Duration.seconds(5)
 
-    /// 多个执行器复用同一工作区会话。
-    private static let connections = Mutex<[RepositoryLocation: RemoteConnection]>([:])
-
     /// 连接状态、远端会话、常驻通道与取消结果的日志；主机别名按私有记录。
     static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "RemoteConnection")
+
+    /// 此连接的调度器也负责同一仓库上的组合写操作。
+    nonisolated let queue: RepositoryOperationQueue
+
+    /// 在已有连接上使用最新的执行设置和凭据范围。
+    nonisolated let transportConfiguration: TransportConfiguration
+
+    /// 体检后重新登记子目录别名，连接自身持有执行需要的配置。
+    private weak var runtime: TransportRuntime? = nil
 
     /// SSH 配置中的主机别名。
     public nonisolated let host: String
@@ -124,44 +129,22 @@ public actor RemoteConnection {
         host: String,
         path: String,
         hostScoped: Bool = false,
-        configuration: SSHConfiguration = SSHConfiguration()
+        configuration: SSHConfiguration = SSHConfiguration(),
+        runtime: TransportRuntime? = nil
     ) {
         self.host = host
         requestedPath = path
         isHostScoped = hostScoped
         self.configuration = configuration
+        self.runtime = runtime
+        transportConfiguration = runtime?.configuration ?? TransportConfiguration()
+        queue = runtime?.queue ?? RepositoryOperationQueue()
     }
 
     /// 释放别名执行器时结束状态转发；失去本机中继后 B 的会话看守会自行清理。
     deinit {
         monitor?.cancel()
         relay?.stop()
-    }
-
-    /// App 退出时只关闭自己创建的连接。
-    public static func closeAll() async {
-        let existing = connections.withLock { connections in
-            let values = Array(connections.values)
-            connections.removeAll()
-            return values
-        }
-
-        for connection in existing { await connection.close() }
-
-        // 主机连接另行登记，同样只关闭自己创建的
-        await closeHosts()
-    }
-
-    /// 为现有 GitRunner API 提供按仓库共享的远端执行服务。
-    nonisolated static func forLocation(_ location: RepositoryLocation) -> RemoteConnection? {
-        guard case .remote(let host, let path) = location else { return nil }
-
-        return connections.withLock {
-            if let connection = $0[location] { return connection }
-            let connection = RemoteConnection(host: host, path: path)
-            $0[location] = connection
-            return connection
-        }
     }
 
     /// 在连接建立前安装 UI 回调，测试可以提供受控应答。
@@ -277,13 +260,21 @@ public actor RemoteConnection {
         _ arguments: [String],
         input: Data? = nil,
         acceptedExitCodes: Set<Int32> = [0],
+        outputMode: OutputMode = .buffered,
+        allowsInteraction: Bool = true,
+        transaction: RepositoryWriteHandle? = nil,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) -> GitOperation {
         GitOperation { event in
             try await self.perform(
                 arguments,
                 input: input,
-                acceptedExitCodes: acceptedExitCodes
+                options: ExecutionOptions(
+                    acceptedExitCodes: acceptedExitCodes,
+                    outputMode: outputMode,
+                    allowsInteraction: allowsInteraction
+                ),
+                transaction: transaction
             ) {
                 event($0)
                 if case .output(let output) = $0 { onOutput?(output) }
@@ -348,7 +339,7 @@ public actor RemoteConnection {
 
         let location = repository?.location ?? .remote(host: host, path: requestedPath)
 
-        return try await RepositoryOperationQueue.shared.perform(at: location, writing: false) {
+        return try await queue.perform(at: location, writing: false) {
             try await self.sessions.withPermit { try await self.runSFTP(input) }
         }
     }
@@ -384,7 +375,8 @@ extension RemoteConnection {
     private func perform(
         _ arguments: [String],
         input: Data?,
-        acceptedExitCodes: Set<Int32>,
+        options: ExecutionOptions,
+        transaction: RepositoryWriteHandle?,
         event: @escaping @Sendable (GitOperationEvent) -> Void
     ) async throws -> GitCommandResult {
         try Task.checkCancellation()
@@ -394,7 +386,8 @@ extension RemoteConnection {
             return try await canonical.perform(
                 arguments,
                 input: input,
-                acceptedExitCodes: acceptedExitCodes,
+                options: options,
+                transaction: transaction,
                 event: event
             )
         }
@@ -403,11 +396,11 @@ extension RemoteConnection {
         let location = RepositoryLocation.remote(host: host, path: path)
         let writing = !RepositoryOperationQueue.isReadOnly(arguments)
 
-        return try await RepositoryOperationQueue.shared.perform(at: location, writing: writing) {
+        return try await queue.perform(at: location, writing: writing, transaction: transaction) {
             try await self.runConnected(
                 arguments,
                 input: input,
-                acceptedExitCodes: acceptedExitCodes,
+                options: options,
                 writing: writing,
                 event: event
             )
@@ -420,7 +413,7 @@ extension RemoteConnection {
     private func runConnected(
         _ arguments: [String],
         input: Data?,
-        acceptedExitCodes: Set<Int32>,
+        options: ExecutionOptions,
         writing: Bool,
         event: @escaping @Sendable (GitOperationEvent) -> Void
     ) async throws -> GitCommandResult {
@@ -436,7 +429,9 @@ extension RemoteConnection {
         return try await runWrapped(
             arguments,
             input: input,
-            acceptedExitCodes: acceptedExitCodes,
+            acceptedExitCodes: options.acceptedExitCodes,
+            outputMode: options.outputMode,
+            allowsInteraction: options.allowsInteraction,
             writing: writing,
             onOutput: { event(.output($0)) }
         )
@@ -457,7 +452,7 @@ extension RemoteConnection {
                 processArguments: command.arguments,
                 arguments: ["sftp"],
                 environment: .inherit
-                    .updating(LocalExecutionSettings.current.sshOverrides)
+                    .updating(transportConfiguration.local.withLock { $0 }.sshOverrides)
                     .updating(["LC_ALL": "en_US.UTF-8"]),
                 input: input
             )
@@ -527,15 +522,11 @@ extension RemoteConnection {
         }
 
         let repository = try await verifyWhileChecking { try await verifyRepository() }
-        let existing = Self.connections.withLock { connections -> RemoteConnection? in
-            if let existing = connections[repository.location], existing !== self {
-                connections[.remote(host: host, path: requestedPath)] = existing
-                return existing
-            }
-
-            connections[repository.location] = self
-            return nil
-        }
+        let existing = runtime?.canonical(
+            repository.location,
+            requested: .remote(host: host, path: requestedPath),
+            connection: self
+        )
 
         if let existing {
             // 子目录和根目录指向同一个工作区，关闭额外的体检连接与体检新建的会话后共享规范会话。
@@ -601,31 +592,6 @@ extension RemoteConnection {
         Self.logger.info("远端包装器已就绪：\(filename, privacy: .public)")
     }
 
-    /// 在本工作区执行 Git：带上全局选项与回调配置，交给包装器在独立进程组里运行。
-    func runWrapped(
-        _ arguments: [String],
-        input: Data?,
-        acceptedExitCodes: Set<Int32>,
-        writing: Bool,
-        onOutput: @escaping @Sendable (GitOutputEvent) -> Void
-    ) async throws -> GitCommandResult {
-        guard let wrapper else { throw RemoteConnectionError(.unavailable) }
-
-        let git = Self.gitCommand(for: arguments, executable: gitExecutable)
-
-        return try await runOperation(
-            [git, "-C", repository?.path ?? requestedPath]
-                + GitRunner.globalOptions
-                + Self.callbackOptions(wrapper: wrapper)
-                + arguments,
-            arguments: arguments,
-            input: input,
-            acceptedExitCodes: acceptedExitCodes,
-            writing: writing,
-            onOutput: onOutput
-        )
-    }
-
     /// 远端输出携带操作专属的结束标记，Git 返回 255 时仍保留 Git 错误身份。
     ///
     /// - Parameters:
@@ -639,6 +605,8 @@ extension RemoteConnection {
         input: Data? = nil,
         inputFile: URL? = nil,
         acceptedExitCodes: Set<Int32> = [0],
+        outputMode: OutputMode = .buffered,
+        allowsInteraction: Bool = true,
         writing: Bool,
         onOutput: @escaping @Sendable (GitOutputEvent) -> Void
     ) async throws -> GitCommandResult {
@@ -647,7 +615,7 @@ extension RemoteConnection {
         }
 
         let operation = UUID().uuidString.lowercased()
-        relay.register(operation)
+        relay.register(operation, allowsInteraction: allowsInteraction)
         defer { relay.unregister(operation) }
         let command = [
             wrapper, "run", remoteDirectory, operation, String(configuration.cancellationGrace),
@@ -661,7 +629,13 @@ extension RemoteConnection {
         defer { redactor.finish() }
 
         do {
-            let raw = try await commandChannel(command, input: input, inputFile: inputFile, arguments: arguments) {
+            let raw = try await commandChannel(
+                command,
+                input: input,
+                inputFile: inputFile,
+                arguments: arguments,
+                outputMode: outputMode
+            ) {
                 output.receive($0)
             }
             let result = redactor.result(try output.completed(raw))
@@ -758,6 +732,7 @@ extension RemoteConnection {
         inputFile: URL? = nil,
         arguments: [String],
         cancelling: Bool = false,
+        outputMode: OutputMode = .buffered,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> GitCommandResult {
         activeChannels += 1
@@ -771,6 +746,7 @@ extension RemoteConnection {
             input: input,
             inputFile: inputFile,
             arguments: arguments,
+            outputMode: outputMode,
             onOutput: onOutput
         )
 
@@ -788,6 +764,7 @@ extension RemoteConnection {
                 input: input,
                 inputFile: inputFile,
                 arguments: arguments,
+                outputMode: outputMode,
                 onOutput: onOutput
             )
         }
@@ -796,7 +773,7 @@ extension RemoteConnection {
         guard cancelling else { return try await sessions.withPermit(separate) }
 
         // 被取消的命令在 B 上结束之前仍占着会话，另开会话的取消按主机限量，B 才不会拒绝开新会话
-        return try await RepositoryOperationQueue.shared.performCancellation(on: host, action: separate)
+        return try await queue.performCancellation(on: host, action: separate)
     }
 
     /// 本机 SSH 进程固定 locale，原始输出与业务参数分开收集。
@@ -808,6 +785,7 @@ extension RemoteConnection {
         input: Data? = nil,
         inputFile: URL? = nil,
         arguments: [String],
+        outputMode: OutputMode = .buffered,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> GitCommandResult {
         guard let localDirectory else { throw RemoteConnectionError(.unavailable) }
@@ -821,7 +799,7 @@ extension RemoteConnection {
             let result = try await Subprocess.run(
                 .path(FilePath("/usr/bin/ssh")),
                 arguments: Arguments(["-E", log.path] + processArguments),
-                environment: Self.sshEnvironment,
+                environment: sshEnvironment,
                 input: .none,
                 output: .discarded,
                 error: .discarded
@@ -845,10 +823,11 @@ extension RemoteConnection {
             executable: "/usr/bin/ssh",
             processArguments: processArguments,
             arguments: arguments,
-            environment: Self.sshEnvironment,
+            environment: sshEnvironment,
             input: input,
             inputFile: inputFile,
             acceptedExitCodes: Set(0 ... 255),
+            outputMode: outputMode,
             onOutput: onOutput
         )
     }

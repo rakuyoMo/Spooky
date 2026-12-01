@@ -79,7 +79,7 @@ extension RemoteConnection {
     /// 体检的会话在全部步骤成功之后转成常驻通道，记作还没启用的通道，由 ``startSession()`` 启用。
     /// 逐条执行时令牌经脚本的标准输入交给最后的 ``RemoteHealthCheck/Step/token``，体检之后才转发中继。
     private func runHealthCheck(_ steps: [RemoteHealthCheck.Step]) async throws -> RemoteHealthCheck {
-        guard let bundled = Self.bundledWrapper else { throw RemoteConnectionError(.deployment) }
+        guard let bundled = transportConfiguration.bundledWrapper() else { throw RemoteConnectionError(.deployment) }
 
         let entersChannel = configuration.usesResidentChannel
         let steps = entersChannel ? steps : steps + [.token]

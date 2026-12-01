@@ -23,7 +23,7 @@ enum UndoMenuState: Equatable {
 extension RepositorySession {
     /// 本窗口仓库的撤销栈；没有打开仓库时为 nil。
     var undoHistory: RepositoryUndoHistory? {
-        repository.map(RepositoryUndoHistory.shared(for:))
+        repository.map(engine.undoHistory(for:))
     }
 
     /// 撤销或重做此刻能否执行；不能执行时给出原因，菜单据此显示。
@@ -143,10 +143,8 @@ extension RepositorySession {
 
             performGit(
                 { runner, _ in
-                    try await TrashLog.$current.withValue(log) {
-                        try await RepositoryUndo(runner: runner)
-                            .restore(after, expecting: before, message: "redo", trashing: trashed)
-                    }
+                    try await RepositoryUndo(runner: runner.recording(trash: log))
+                        .restore(after, expecting: before, message: "redo", trashing: trashed)
                 },
                 title: title,
                 undo: .unrecorded
@@ -198,11 +196,11 @@ extension RepositorySession {
     ///
     /// - Parameter target: 操作记在 Activity 的 Remote 页的对象，随反向操作记录保存，重做时记在同一页。
     func recordingUndo(
-        _ action: @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
         title: String,
         target: ActivityTarget?,
         recording: UndoRecording
-    ) -> @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void {
+    ) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
         guard let history = undoHistory else {
             return action
         }
@@ -314,12 +312,12 @@ extension RepositorySession {
     ///
     /// - Parameter asksToStash: 撤销时工作区有已跟踪文件的改动，先询问是否储藏；记在最后一步上。
     private func recordingSnapshots(
-        _ action: @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
         title: String,
         target: ActivityTarget?,
         asksToStash: Bool,
         history: RepositoryUndoHistory
-    ) -> @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void {
+    ) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
         { runner, output in
             let undo = RepositoryUndo(runner: runner)
             let before = try? await undo.capture()
@@ -335,9 +333,9 @@ extension RepositorySession {
             )
 
             do {
-                try await UndoSteps.$current.withValue(recording.steps) {
-                    try await TrashLog.$current.withValue(log) { try await action(runner, output) }
-                }
+                var context = output
+                context.steps = recording.steps
+                try await action(runner.recording(trash: log), context)
             } catch {
                 // 停在冲突上的反转以失败结束，同样记成放弃它的反向操作，失败照常报告
                 if before != nil, let entry = await recording.stopped() {
@@ -364,7 +362,7 @@ extension RepositorySession {
 /// 一次按快照记录撤销的写操作：结束后把前后状态与中间单独记下的状态切成各步撤销记录。
 private struct SnapshotRecording {
     /// 写操作本身，停在冲突上的合并与反转重做时再执行它。
-    let action: @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+    let action: @Sendable (GitRunner, WriteContext) async throws -> Void
 
     /// 写操作的名称。
     let title: String
@@ -513,9 +511,9 @@ private enum PreparedInverse {
 
     /// 执行原操作：推送的逐条结果记进 `log`；反向操作带着废纸篓记录时，原操作移进废纸篓的项记进它。
     func perform(
-        _ action: @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        _ action: @Sendable (GitRunner, WriteContext) async throws -> Void,
         runner: GitRunner,
-        output: @escaping @Sendable (GitOutputEvent) -> Void,
+        output: WriteContext,
         pushes log: PushLog
     ) async throws {
         let trashLog: TrashLog? =
@@ -525,9 +523,7 @@ private enum PreparedInverse {
                 nil
             }
 
-        try await TrashLog.$current.withValue(trashLog) {
-            try await PushLog.$current.withValue(log) { try await action(runner, output) }
-        }
+        try await action(runner.recording(trash: trashLog, pushes: log), output)
     }
 
     /// 原操作结束后核对：移进废纸篓的项有的不知道位置时撤销不了；反向操作要撤销的是推送新建的引用时，

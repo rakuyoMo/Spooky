@@ -210,12 +210,12 @@ extension RemoteValueDialog {
     /// 仓库正有写操作时排进队列，表单随即关闭；服务器已断开时什么都不做。
     private func submitURL(remote: String, push: Bool) {
         let value = value
-        let queued = session.repository.map { !RepositoryWriteQueue.shared.isIdle($0) } ?? false
+        let queued = session.repository.map { !session.engine.writeQueue.isIdle($0) } ?? false
         succeeded = false
 
         let started = session.performGit(
             { runner, output in
-                try await RepositoryRemotes(runner: runner).setURL(value, of: remote, push: push, onOutput: output)
+                try await RepositoryRemotes(runner: runner).setURL(value, of: remote, push: push, onOutput: output.receive)
             },
             title: AppLocalization.text(keys.title),
             touchesWorkingCopy: false,

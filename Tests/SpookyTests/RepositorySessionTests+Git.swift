@@ -21,10 +21,7 @@ extension RepositorySessionTests {
 
         let session = RepositorySession(makeRunner: { _ in runner })
 
-        defer {
-            session.close()
-            RepositoryActivities.shared.items.removeAll { $0.repository == location }
-        }
+        defer { session.close() }
 
         session.display(location)
         session.refresh()
@@ -157,7 +154,7 @@ extension RepositorySessionTests {
     /// 经会话执行写操作，等写入、随后的完整刷新与它带起的 History 读取都结束。
     private func performAndRead(
         _ session: RepositorySession,
-        _ action: @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+        _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void
     ) async {
         #expect(session.performGit(action, title: "Write"))
 

@@ -11,6 +11,9 @@ struct CloneRepositoryDialog: View {
     /// 菜单里列出的服务器主机别名。
     let hosts: [String]
 
+    /// 校验克隆地址与浏览远端目录的服务。
+    let hostEngine: HostEngine
+
     /// 关闭对话框。
     let close: () -> Void
 
@@ -63,6 +66,7 @@ struct CloneRepositoryDialog: View {
                 HostDirectoryPicker(
                     label: AppLocalization.text("clone.to"),
                     hosts: hosts,
+                    hostEngine: hostEngine,
                     directory: $parent.animation(DialogAnimation.current)
                 )
 
@@ -91,12 +95,14 @@ struct CloneRepositoryDialog: View {
         url: String = "",
         parent: RepositoryLocation = .local(path: CloneDirectory.current),
         hosts: [String],
+        hostEngine: HostEngine = HostEngine(),
         close: @escaping () -> Void,
         submit: @escaping (RepositoryClone) -> Void
     ) {
         _url = State(initialValue: url)
         _parent = State(initialValue: parent)
         self.hosts = hosts
+        self.hostEngine = hostEngine
         self.close = close
         self.submit = submit
     }
@@ -138,7 +144,7 @@ extension CloneRepositoryDialog {
 
         task = Task {
             do {
-                try await clone.checkConnection { await RemoteCallbackPresenter.shared.respond(to: $0) }
+                try await hostEngine.checkClone(clone)
             } catch {
                 task = nil
 

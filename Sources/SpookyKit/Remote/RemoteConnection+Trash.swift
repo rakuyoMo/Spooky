@@ -70,9 +70,9 @@ extension RemoteConnection {
     ///
     /// - Parameter paths: B 上的绝对路径。
     /// - Throws: B 上没有可用的废纸篓时抛出 ``RepositoryFileError/trashUnavailable``。
-    func moveToTrash(_ paths: [String]) async throws -> [TrashedItem] {
+    func moveToTrash(_ paths: [String], transaction: RepositoryWriteHandle? = nil) async throws -> [TrashedItem] {
         if repository == nil { _ = try await open() }
-        if let canonical { return try await canonical.moveToTrash(paths) }
+        if let canonical { return try await canonical.moveToTrash(paths, transaction: transaction) }
 
         guard let trash = environment?.trash else {
             throw RepositoryFileError.trashUnavailable
@@ -80,18 +80,18 @@ extension RemoteConnection {
 
         switch trash {
         case .macOS:
-            let result = try await performWrite(arguments: ["trash"]) { _ in
+            let result = try await performWrite(transaction: transaction, arguments: ["trash"]) { _ in
                 ["/bin/sh", "-c", Self.trashScript, "spooky-trash"] + paths
             }
 
             return Self.trashedItems(paths, output: result.standardOutput)
 
         case .gio(let program):
-            _ = try await performWrite(arguments: ["trash"]) { _ in [program, "trash"] + paths }
+            _ = try await performWrite(transaction: transaction, arguments: ["trash"]) { _ in [program, "trash"] + paths }
             return paths.map { TrashedItem(path: $0, location: nil) }
 
         case .trashPut(let program):
-            _ = try await performWrite(arguments: ["trash"]) { _ in [program] + paths }
+            _ = try await performWrite(transaction: transaction, arguments: ["trash"]) { _ in [program] + paths }
             return paths.map { TrashedItem(path: $0, location: nil) }
         }
     }
@@ -126,16 +126,18 @@ extension RemoteConnection {
     ///
     /// - Parameter moves: 每一项在废纸篓里的位置与原来的路径，都是 B 上的绝对路径。
     /// - Throws: 有的项已不在废纸篓里或原位置已被占用时抛出 ``RepositoryFileError/trashedItemsUnavailable``。
-    func putBack(_ moves: [(from: String, to: String)]) async throws {
+    func putBack(_ moves: [(from: String, to: String)], transaction: RepositoryWriteHandle? = nil) async throws {
         if repository == nil { _ = try await open() }
 
         if let canonical {
-            try await canonical.putBack(moves)
+            try await canonical.putBack(moves, transaction: transaction)
             return
         }
 
         let program = ["/bin/sh", "-c", Self.putBackScript, "spooky-put-back"] + moves.flatMap { [$0.from, $0.to] }
-        let result = try await performWrite(arguments: ["trash"], acceptedExitCodes: [0, 3]) { _ in program }
+        let result = try await performWrite(transaction: transaction, arguments: ["trash"], acceptedExitCodes: [0, 3]) { _ in
+            program
+        }
 
         guard result.exitCode == 0 else {
             throw RepositoryFileError.trashedItemsUnavailable

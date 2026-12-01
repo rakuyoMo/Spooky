@@ -141,7 +141,7 @@ extension RepositoryBookmarks {
     }
 
     /// 检查本机仓库是否仍可打开；服务器仓库只在用户选中或打开时检查，不在后台批量连接。
-    func validate() {
+    func validate(transport: TransportRuntime = TransportRuntime()) {
         validationTask?.cancel()
         let locations = repositories.compactMap(\.location).filter { $0.host == nil }
 
@@ -150,7 +150,7 @@ extension RepositoryBookmarks {
                 let available: Bool
 
                 do {
-                    _ = try await GitRunner(location: location).openLocalRepository()
+                    _ = try await GitRunner(location: location, transport: transport).openLocalRepository()
                     available = true
                 } catch {
                     available = false

@@ -49,7 +49,9 @@ extension RepositorySync {
         skipHooks: Bool = false,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let status = try await runner.status()
 
             guard status.branch.head != nil, status.branch.oid != nil else {
@@ -61,7 +63,7 @@ extension RepositorySync {
             }
 
             let target = try await RepositoryReferences(runner: runner).resolve(revision)
-            try await rebaseCurrentBranch(onto: target, skipHooks: skipHooks, onOutput: onOutput)
+            try await service.rebaseCurrentBranch(onto: target, skipHooks: skipHooks, onOutput: onOutput)
         }
     }
 
@@ -79,7 +81,9 @@ extension RepositorySync {
         onStep: @escaping @Sendable (SyncStep) async -> Void = { _ in },
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let status = try await runner.status()
 
             guard let current = status.branch.head, status.branch.oid != nil else {
@@ -91,13 +95,13 @@ extension RepositorySync {
                 throw RepositorySyncError.dirtyWorkingCopy(rebase: options.rebase)
             }
 
-            let target = try await pullTarget(remote: remote, branch: branch, current: current)
+            let target = try await service.pullTarget(remote: remote, branch: branch, current: current)
 
             await onStep(.fetch)
-            _ = try await fetch(remote: target.remote, onOutput: onOutput)
+            _ = try await service.fetch(remote: target.remote, onOutput: onOutput)
 
             await onStep(.pull)
-            try await pull(
+            try await service.pull(
                 remote: target.remote,
                 branch: target.branch,
                 rebase: options.rebase,
@@ -107,7 +111,7 @@ extension RepositorySync {
             )
 
             await onStep(.push)
-            _ = try await push(
+            _ = try await service.push(
                 branch: current,
                 remote: target.remote,
                 destination: String(target.branch.dropFirst("refs/heads/".count)),

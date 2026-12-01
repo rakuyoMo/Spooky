@@ -221,7 +221,7 @@ extension SyncDialog {
         return session.performGit(
             { runner, output in
                 try await RepositorySync(runner: runner)
-                    .rebase(onto: target, skipHooks: skipHooks, onOutput: output)
+                    .rebase(onto: target, skipHooks: skipHooks, onOutput: output.receive)
             },
             title: AppLocalization.text("sync.rebaseHead"),
             progress: AppLocalization.text("workspaceProgress.rebase"),
@@ -259,7 +259,7 @@ extension SyncDialog {
                         remote: remote,
                         to: target,
                         skipHooks: skipHooks,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("sync.pushRevision"),

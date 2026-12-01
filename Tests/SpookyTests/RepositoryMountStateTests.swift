@@ -69,14 +69,14 @@ struct RepositoryMountStateTests {
         state.mounter = RemoteMounter(
             methods: { _ in [.smb, .sshfs] },
             mountSMB: { _, _, allowsInteraction in
-                let asks = allowsInteraction || RemoteCallbackRequest.allowsInteraction
+                let asks = allowsInteraction
                 calls.withLock { $0.append("smb \(asks)") }
                 site.volumes.withLock { $0 = [site.mount] }
 
                 return .success(())
             },
             mountSSHFS: { _, _, _, handler in
-                calls.withLock { $0.append("sshfs \(handler != nil || RemoteCallbackRequest.allowsInteraction)") }
+                calls.withLock { $0.append("sshfs \(handler != nil)") }
 
                 return .failure(.sshfs(status: 1, standardError: "read: Connection reset by peer"))
             }

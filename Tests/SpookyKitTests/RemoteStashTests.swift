@@ -78,7 +78,7 @@ struct RemoteStashTests {
             try await files.write(Data("local\n".utf8), to: path)
 
             await #expect(throws: RemoteConnectionError.self) {
-                try await stashes.stashingLocalChanges(message: "auto", reapply: true) {
+                try await stashes.stashingLocalChanges(message: "auto", reapply: true) { runner in
                     try await remote.interruptMaster()
                     try await RepositorySync(runner: runner).merge("refs/heads/feature")
                 }

@@ -77,7 +77,7 @@ extension PullRequestListTests {
         let location = fixture.runner.location
         let gate = RefreshGate()
         let title = AppLocalization.text("pullRequests.loadChecks.title")
-        let recorded = { RepositoryActivities.shared.items.count { $0.repository == location && $0.title == title } }
+        let recorded = { fixture.session.activities.items.count { $0.repository == location && $0.title == title } }
 
         checks.wait = { await gate.wait() }
         RequestServer.update(fixture.host) { $0.entries[0].pipeline = "running" }

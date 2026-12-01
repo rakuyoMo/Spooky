@@ -46,7 +46,7 @@ extension WorkingCopyFileListTests {
     @Test("停止跟踪后的同一路径合成一行")
     func untrackedCopyRow() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/untrack-" + UUID().uuidString))
@@ -84,7 +84,7 @@ extension WorkingCopyFileListTests {
     @Test("搜索时树形按平铺显示")
     func filteredTree() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/filter-" + UUID().uuidString))
@@ -114,7 +114,7 @@ extension WorkingCopyFileListTests {
     @Test("暂存勾选框的辅助功能")
     func stagingCheckboxAccessibility() {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         let coordinator = WorkingCopyFileList.Coordinator(session: session)

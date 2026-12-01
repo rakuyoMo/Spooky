@@ -283,9 +283,6 @@ extension RepositoryActivity {
 @MainActor
 @Observable
 final class RepositoryActivities {
-    /// App 内唯一活动列表。
-    static let shared = RepositoryActivities()
-
     /// Repository 页保留的条数上限，超出时先删最早的已结束记录。
     static let repositoryLimit = 100
 

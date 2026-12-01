@@ -96,7 +96,7 @@ final class RepositoryHistoryState {
 
     /// 引用、历史分页与提交数的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
-    var activities = RepositoryActivities.shared
+    var activities = RepositoryActivities()
 
     /// 作者与文件补全的数据，同一 HEAD 只读取一次。
     let suggestions = HistorySearchSuggestions()

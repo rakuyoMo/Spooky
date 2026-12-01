@@ -31,13 +31,9 @@ extension RemoteReferenceUpdate {
 
 // MARK: - PushLog
 
-/// 一次写操作里推送分支与标签的逐条结果，按推送的先后排列；撤销记录经任务本地值收集，
+/// 一次写操作里推送分支与标签的逐条结果，按推送的先后排列；由写操作的执行器收集，
 /// 撤销发布时据此判断推送是否新建了远端引用，不必为此另外连接远端。
 public final class PushLog: Sendable {
-    /// 当前写操作的记录；不在收集时为 nil。
-    @TaskLocal
-    public static var current: PushLog?
-
     /// 已记下的结果与推送到的远端名。
     private let storage = Mutex<[(remote: String, update: RemoteReferenceUpdate)]>([])
 

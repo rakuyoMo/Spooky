@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // MARK: - OperationPermitPool
 
@@ -68,17 +69,36 @@ actor OperationPermitPool {
     }
 }
 
+// MARK: - RepositoryWriteHandle
+
+/// 组合写操作已经持有的仓库写锁。事务结束后，同一执行器的后续命令仍须重新排队。
+public final class RepositoryWriteHandle: Sendable {
+    /// 远端子目录使用体检得出的规范仓库位置。
+    let location: RepositoryLocation
+
+    /// 持锁区间结束后使派生执行器上的句柄失效。
+    private let active = Mutex(true)
+
+    /// 仅在成功取得写锁后创建。
+    init(location: RepositoryLocation) {
+        self.location = location
+    }
+
+    /// 是否仍持有目标仓库的写锁。
+    func holds(_ target: RepositoryLocation) -> Bool {
+        location == target && active.withLock { $0 }
+    }
+
+    /// 释放写锁之前关闭重入权限。
+    func finish() {
+        active.withLock { $0 = false }
+    }
+}
+
 // MARK: - RepositoryOperationQueue
 
 /// 同一主机的通道上限与同一工作区的写锁跨执行器共享。
 actor RepositoryOperationQueue {
-    /// 组合写操作持有的仓库锁，让内部命令继续共享同一临界区。
-    @TaskLocal
-    static var transaction: RepositoryLocation?
-
-    /// 应用进程中的统一调度器。
-    static let shared = RepositoryOperationQueue()
-
     /// 同一服务器同时执行的命令数：经常驻通道执行的命令不另开会话，另开的会话由 ``maximumConnectionSessions`` 限量。
     static let maximumHostCommands = 16
 
@@ -220,10 +240,11 @@ actor RepositoryOperationQueue {
     func perform<T: Sendable>(
         at location: RepositoryLocation,
         writing: Bool,
+        transaction: RepositoryWriteHandle? = nil,
         action: @Sendable () async throws -> T
     ) async throws -> T {
         let pools = permits(for: location)
-        let ownsWrite = writing && Self.transaction != location
+        let ownsWrite = writing && transaction?.holds(location) != true
 
         if ownsWrite { try await pools.write.acquire() }
 

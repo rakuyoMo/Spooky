@@ -147,11 +147,13 @@ public struct WorkingCopyOperations: Sendable {
 
     /// 操作全部改动时先取得当前条目，不把忽略文件或其它仓库纳入范围。
     public func stageAll(staged: Bool) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let entries = try await runner.status().entries.filter {
                 staged ? $0.hasUnstagedChanges : $0.hasStagedChanges
             }
-            try await stage(entries, staged: staged)
+            try await service.stage(entries, staged: staged)
         }
     }
 
@@ -170,13 +172,15 @@ public struct WorkingCopyOperations: Sendable {
 
         let reverse = discard || snapshot.side == .staged
 
-        try await runner.writeTransaction {
-            guard try await isCurrent(snapshot) else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await service.isCurrent(snapshot) else {
                 throw WorkingCopyError.staleSnapshot
             }
 
             // 补丁在写锁内生成：忽略空白时要读取同一时刻的逐字节 Diff。
-            let patch = try await writablePatch(
+            let patch = try await service.writablePatch(
                 snapshot,
                 file: file,
                 hunk: hunk,
@@ -190,7 +194,7 @@ public struct WorkingCopyOperations: Sendable {
 
             // 不放宽空白或上下文匹配；预检失败保留 Git 原始输出。
             _ = try await runner.run(arguments + ["--check", "-"], input: patch)
-            guard try await isCurrent(snapshot) else {
+            guard try await service.isCurrent(snapshot) else {
                 throw WorkingCopyError.staleSnapshot
             }
 
@@ -208,7 +212,9 @@ public struct WorkingCopyOperations: Sendable {
     public func discard(_ entries: [StatusEntry], removal: FileRemoval = .trash) async throws -> [TrashedItem] {
         guard !entries.isEmpty else { return [] }
 
-        return try await runner.writeTransaction {
+        return try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let status = try await runner.status()
             var current = status.entries
 
@@ -245,7 +251,7 @@ public struct WorkingCopyOperations: Sendable {
             let trackedPaths = Set(tracked.map(\.path))
             let deletions = Set(untracked.map(\.path)).subtracting(trackedPaths).sorted()
 
-            return try await remove(deletions, removal: removal)
+            return try await service.remove(deletions, removal: removal)
         }
     }
 
@@ -305,7 +311,9 @@ public struct WorkingCopyOperations: Sendable {
     ///   - entries: 要解决的文件，其中不是冲突的条目被忽略。
     ///   - theirs: 采用对方版本；否则采用我方版本。
     public func resolve(_ entries: [StatusEntry], theirs: Bool) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let paths = Set(entries.map(\.path))
             let targets = try await runner.status().entries.filter { $0.kind == .conflicted && paths.contains($0.path) }
 
@@ -319,7 +327,7 @@ public struct WorkingCopyOperations: Sendable {
                     input: Self.pathInput(kept.map(\.path))
                 )
 
-                try await stage(kept, staged: true)
+                try await service.stage(kept, staged: true)
             }
 
             // 采用的一侧删除了文件，解决的结果就是删除
@@ -356,8 +364,10 @@ public struct WorkingCopyOperations: Sendable {
 
         // 序列的继续与跳过会接着处理后面的步骤，下一步停在冲突上不算失败
         if operation != .merge, action != "abort" {
-            try await runner.writeTransaction {
-                try await proceedSequence(operation, action: action)
+            try await runner.writeTransaction { runner in
+                let service = Self(runner: runner)
+
+                try await service.proceedSequence(operation, action: action)
             }
 
             return

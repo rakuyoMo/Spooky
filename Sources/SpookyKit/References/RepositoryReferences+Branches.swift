@@ -16,7 +16,9 @@ extension RepositoryReferences {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let name = String(branch.dropFirst("refs/heads/".count))
 
             // `@{upstream}` 前只认分支短名；没有上游时 Git 报 “no upstream configured”，归为无上游的错误
@@ -32,7 +34,7 @@ extension RepositoryReferences {
                 throw ReferenceError.currentBranch(name)
             }
 
-            let counts = try await divergence(local: resolve(branch), upstream: resolve(upstream))
+            let counts = try await service.divergence(local: service.resolve(branch), upstream: service.resolve(upstream))
 
             guard counts.ahead == 0 else {
                 throw ReferenceError.diverged(branch: name, upstream: upstream)
@@ -82,7 +84,9 @@ extension RepositoryReferences {
 
         let name = String(branch.dropFirst("refs/heads/".count))
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             // 在别的工作树检出的分支 Git 不许再检出，这时先写上游只会留下改了一半的结果
             let worktrees = try await RepositoryWorktrees(runner: runner).list()
 
@@ -90,10 +94,10 @@ extension RepositoryReferences {
                 throw ReferenceError.checkedOutInWorktree(name, path: occupied.path)
             }
 
-            try await setUpstream(upstream, for: branch)
+            try await service.setUpstream(upstream, for: branch)
 
             do {
-                try await checkout(branch)
+                try await service.checkout(branch)
             } catch let error as GitError where !error.isCancelled {
                 throw ReferenceError.trackingCheckoutFailed(name, upstream: upstream, error)
             }
@@ -119,14 +123,16 @@ extension RepositoryReferences {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await runner.writeTransaction {
-            try await validate(name: name)
-            let children = try await metadata().filter { $0.value.parent == branch }.map(\.key)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.validate(name: name)
+            let children = try await service.metadata().filter { $0.value.parent == branch }.map(\.key)
 
             _ = try await runner.run(["branch", "-m", "--", String(branch.dropFirst("refs/heads/".count)), name])
 
             for child in children {
-                try await setParent("refs/heads/" + name, of: child)
+                try await service.setParent("refs/heads/" + name, of: child)
             }
         }
     }
@@ -143,12 +149,14 @@ extension RepositoryReferences {
         deletingUpstream: Bool,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
-            let upstream = deletingUpstream ? try await remoteUpstream(of: branch) : nil
-            try await delete([branch], force: force)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let upstream = deletingUpstream ? try await service.remoteUpstream(of: branch) : nil
+            try await service.delete([branch], force: force)
 
             if let upstream {
-                try await deleteRemoteBranches([upstream.branch], on: upstream.remote, onOutput: onOutput)
+                try await service.deleteRemoteBranches([upstream.branch], on: upstream.remote, onOutput: onOutput)
             }
         }
     }
@@ -167,8 +175,10 @@ extension RepositoryReferences {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await runner.writeTransaction {
-            try await validate(remote: remote)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.validate(remote: remote)
 
             _ = try await runner.execute(
                 Self.pushCommand(remote: remote) + ["--", remote] + branches.map { ":" + $0 },
@@ -192,11 +202,13 @@ extension RepositoryReferences {
         to newName: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
-            try await validate(remote: remote)
-            try await validate(name: name)
-            try await validate(name: newName)
-            let object = try await resolve("refs/remotes/" + remote + "/" + name)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.validate(remote: remote)
+            try await service.validate(name: name)
+            try await service.validate(name: newName)
+            let object = try await service.resolve("refs/remotes/" + remote + "/" + name)
             let push = Self.pushCommand(remote: remote)
 
             // 新名字与原名字指向同一提交时推送只算 “已是最新”，lease 拦不住，先按本机记录拒绝

@@ -29,7 +29,11 @@ extension HostingClientTests {
             return (200, [:], Data((isRuns ? runs : #"{"state":"success","statuses":[]}"#).utf8))
         }
 
-        let client = HostingClient(instance: .github, token: "secret-token", session: HostingStub.session())
+        let client = HostingClient(
+            instance: .github,
+            token: "secret-token",
+            runtime: HostingRuntime(session: HostingStub.session())
+        )
         let checks = try await client.checks(for: Self.githubRequest(fork: false))
 
         #expect(checks.items.map(\.logPath) == ["repos/o/r/actions/jobs/12/logs", nil, nil, nil])
@@ -101,7 +105,7 @@ extension HostingClientTests {
             + "2026-11-24T09:50:37.354420Z 00O \(esc)[32;1mJob succeeded\(esc)[0;m\n"
 
         let requests = HostingStub.respond { _ in (200, [:], Data(raw.utf8)) }
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let check = PullRequestCheck(
             id: "job-34",
             name: "lint",
@@ -156,7 +160,7 @@ extension HostingClientTests {
                 : (200, [:], Data(#"[{"name":"help wanted","color":"008672","description":null}]"#.utf8))
         }
 
-        let github = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let github = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let id = PullRequestID(instance: .github, project: "o/r", number: 7)
 
         #expect(
@@ -187,7 +191,7 @@ extension HostingClientTests {
             (200, [:], Data(##"[{"id":1,"name":"bug","color":"#d73a4a","description":null,"text_color":"#FFFFFF"}]"##.utf8))
         }
 
-        let gitlab = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let gitlab = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let request = PullRequestID(instance: .gitlabCom, project: "group/project", number: 3)
 
         #expect(try await gitlab.labels(in: "group/project") == [PullRequestLabel(name: "bug", color: "d73a4a")])
@@ -220,7 +224,7 @@ extension HostingClientTests {
                 : (200, [:], Data(#"[{"login":"sam","avatar_url":null}]"#.utf8))
         }
 
-        let github = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let github = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
 
         #expect(
             try await github.members(of: "o/r") == [
@@ -244,7 +248,7 @@ extension HostingClientTests {
             return (200, [:], Data(users.utf8))
         }
 
-        let gitlab = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let gitlab = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
 
         #expect(try await gitlab.members(of: "group/project") == [HostingUser(username: "alex", name: "Alex 李")])
         #expect(

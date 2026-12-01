@@ -403,14 +403,20 @@ struct FileHistoryDetailView: View {
             ScrollView {
                 FileHistoryDirectoryView(session: session, state: state.directory)
             }
-            .background(TextTheme.current(dark: colorScheme == .dark).colors["background"]?.calibratedColor ?? .clear)
+            .background(
+                TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes).colors["background"]?
+                    .calibratedColor ?? .clear
+            )
         } else if state.detailMode == .diff, let diff = state.diff, let source = state.detailSource {
             ScrollView {
-                ReadOnlyFileDiffView(result: diff, source: source, presentation: .standalone) {
+                ReadOnlyFileDiffView(result: diff, source: source, presentation: .standalone, themes: session.engine.themes) {
                     state.loadDetail(showLarge: true)
                 }
             }
-            .background(TextTheme.current(dark: colorScheme == .dark).colors["background"]?.calibratedColor ?? .clear)
+            .background(
+                TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes).colors["background"]?
+                    .calibratedColor ?? .clear
+            )
         } else if state.detailMode == .raw, let content = state.content {
             raw(content, commit: commit)
         } else {
@@ -437,7 +443,7 @@ struct FileHistoryDetailView: View {
                 path: content.path,
                 lines: content.lines,
                 source: content.source,
-                theme: TextTheme.current(dark: colorScheme == .dark)
+                theme: TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes)
             )
         }
     }

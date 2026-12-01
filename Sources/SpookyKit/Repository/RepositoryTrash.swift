@@ -49,12 +49,8 @@ public enum FileRemoval: Sendable {
 
 // MARK: - TrashLog
 
-/// 一次写操作里移进废纸篓的项，按移进的先后排列；撤销记录经任务本地值收集，撤销时据此移回。
+/// 一次写操作里移进废纸篓的项，按移进的先后排列；由写操作的执行器收集，撤销时据此移回。
 public final class TrashLog: Sendable {
-    /// 当前写操作的记录；不在收集时为 nil。
-    @TaskLocal
-    public static var current: TrashLog?
-
     /// 已记下的项。
     private let storage = Mutex<[TrashedItem]>([])
 
@@ -88,7 +84,7 @@ extension RepositoryFiles {
 
         let items: [TrashedItem] =
             if let remote = runner.remote {
-                try await remote.moveToTrash(paths)
+                try await remote.moveToTrash(paths, transaction: runner.transaction)
             } else {
                 try paths.map { path in
                     // trashItem 只接受 NSURL 的输出参数
@@ -100,7 +96,7 @@ extension RepositoryFiles {
                 }
             }
 
-        TrashLog.current?.append(items)
+        runner.trashLog?.append(items)
         return items
     }
 
@@ -119,7 +115,7 @@ extension RepositoryFiles {
         guard !moves.isEmpty else { return }
 
         if let remote = runner.remote {
-            try await remote.putBack(moves)
+            try await remote.putBack(moves, transaction: runner.transaction)
             return
         }
 

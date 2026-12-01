@@ -44,6 +44,9 @@ struct HostDirectoryPicker: View {
     /// 菜单里列出的服务器主机别名。
     let hosts: [String]
 
+    /// 切换主机时据此读取家目录。
+    var hostEngine = HostEngine()
+
     /// 选中的目录：本机或某台服务器上的绝对路径。
     @Binding
     var directory: RepositoryLocation
@@ -89,7 +92,7 @@ struct HostDirectoryPicker: View {
         }
         .sheet(isPresented: $isBrowsing) {
             if let host = directory.host {
-                ServerDirectoryBrowser(host: host, path: directory.path) { chosen in
+                ServerDirectoryBrowser(host: host, path: directory.path, hosts: hostEngine) { chosen in
                     isBrowsing = false
 
                     if let chosen {
@@ -181,7 +184,7 @@ extension HostDirectoryPicker {
             directory = .remote(host: host, path: "")
 
             Task {
-                let environment = try? await RemoteConnection.presentingHost(host).connectHost()
+                let environment = try? await hostEngine.environment(on: host)
 
                 // 等待期间用户可能已换了机器或填了路径
                 if directory == .remote(host: host, path: ""), let home = environment?.homeDirectory {

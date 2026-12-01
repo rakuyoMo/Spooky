@@ -24,12 +24,6 @@ enum ThemeStoreError: Error, Equatable {
 @MainActor
 @Observable
 final class ThemeStore {
-    /// App 使用的存储：Application Support 下的 `Spooky/Themes` 与标准偏好。
-    static let shared = ThemeStore(
-        directory: URL.applicationSupportDirectory.appending(path: "Spooky/Themes", directoryHint: .isDirectory),
-        defaults: .standard
-    )
-
     /// 主题所在的目录，首次写入时创建。
     let directory: URL
 

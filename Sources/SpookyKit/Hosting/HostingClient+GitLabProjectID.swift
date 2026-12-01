@@ -1,13 +1,9 @@
 import Foundation
-import Synchronization
 
 // MARK: - GitLab Project ID
 
 /// 有的反向代理会把 `%2F` 解码，使编码的 GitLab 项目路径 404：这时按名称搜出项目编号，换成编号重发。
 extension HostingClient {
-    /// 按实例与项目完整路径记下的项目编号；`HostingClient` 每次取用都新建，所以记在进程里。
-    private static let gitlabProjectIDs = Mutex<[HostingInstance: [String: Int]]>([:])
-
     /// 路径开头编码的 GitLab 项目：解码后的完整路径，以及其后的部分；编号形式的项目不算。
     private static func encodedGitLabProject(in path: String) -> (project: String, rest: String)? {
         guard path.hasPrefix("projects/") else {
@@ -31,7 +27,7 @@ extension HostingClient {
         guard
             instance.service == .gitlab,
             let (project, rest) = Self.encodedGitLabProject(in: path),
-            let id = Self.gitlabProjectIDs.withLock({ $0[instance]?[project] })
+            let id = runtime.gitlabProjectIDs.withLock({ $0[instance]?[project] })
         else {
             return path
         }
@@ -67,7 +63,7 @@ extension HostingClient {
             return nil
         }
 
-        Self.gitlabProjectIDs.withLock { $0[instance, default: [:]][project] = id }
+        runtime.gitlabProjectIDs.withLock { $0[instance, default: [:]][project] = id }
         return "projects/\(id)" + rest
     }
 }

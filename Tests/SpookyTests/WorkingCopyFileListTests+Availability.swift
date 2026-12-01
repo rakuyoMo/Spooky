@@ -15,7 +15,7 @@ extension WorkingCopyFileListTests {
     @Test("右键菜单各项的可用条件")
     func contextMenuAvailability() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/availability-" + UUID().uuidString))

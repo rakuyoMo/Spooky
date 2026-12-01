@@ -10,7 +10,7 @@ final class SettingsWindowController: NSWindowController {
     private var selectionObservation: NSKeyValueObservation?
 
     /// 按 ``SettingsPage/all`` 的顺序建立页签，窗口先按第一页的大小显示，屏幕放不下时缩到可用区域的高度。
-    init() {
+    init(engine: SpookyEngine = SpookyEngine()) {
         let tabs = SettingsTabViewController()
         tabs.tabStyle = .toolbar
         tabs.transitionOptions = []
@@ -19,7 +19,7 @@ final class SettingsWindowController: NSWindowController {
             // 窗口比页面矮时页面在窗口里上下滚动；放得下时不随触控板回弹
             let content = NSHostingController(
                 rootView: ScrollView(.vertical) {
-                    page.content()
+                    page.content(engine)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             )

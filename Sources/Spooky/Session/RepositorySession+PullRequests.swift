@@ -202,7 +202,7 @@ extension RepositorySession {
 
         performGit(
             { runner, output in
-                try await RepositoryPullRequests(runner: runner).fetchHead(of: request.id, from: remote, onOutput: output)
+                try await RepositoryPullRequests(runner: runner).fetchHead(of: request.id, from: remote, onOutput: output.receive)
             },
             title: pullRequestText("fetchHead.title", request.id.reference),
             target: .fetch(remote),
@@ -222,7 +222,12 @@ extension RepositorySession {
 
         return performCheckout(
             { runner, output in
-                try await RepositoryPullRequests(runner: runner).checkout(request, remote: remote, as: name, onOutput: output)
+                try await RepositoryPullRequests(runner: runner).checkout(
+                    request,
+                    remote: remote,
+                    as: name,
+                    onOutput: output.receive
+                )
             },
             title: pullRequestText("checkout.title"),
             progress: AppLocalization.text("workspaceProgress.checkoutBranch", name),

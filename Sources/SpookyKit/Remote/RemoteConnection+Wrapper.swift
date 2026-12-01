@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 // MARK: - Wrapper
@@ -9,20 +8,6 @@ extension RemoteConnection {
 
     /// 部署新版本时，删掉超过这么多天没有新建过会话的旧版本。
     static let wrapperRetentionDays = 30
-
-    /// 随 App 分发的包装器：源码与按内容摘要生成的版本化文件名；资源缺失时为 nil。
-    static let bundledWrapper: (source: Data, filename: String)? = {
-        guard
-            let resource = Bundle.module.url(forResource: "spooky-remote", withExtension: "pl"),
-            let source = try? Data(contentsOf: resource)
-        else { return nil }
-
-        let version = SHA256.hash(data: source).map { String(format: "%02x", $0) }.joined()
-        return (source, wrapperPrefix + String(version.prefix(16)))
-    }()
-
-    /// 包装器文件名的前缀，后接内容摘要。
-    private static let wrapperPrefix = "spooky-remote-v1-"
 
     /// 在 B 上原子安装包装器与全部回调入口并输出包装器的绝对路径，再由包装器新建会话、写入令牌并输出会话目录。
     ///
@@ -60,7 +45,7 @@ extension RemoteConnection {
 
         // 别的客户端可能还在用旧版本：每次新建会话都会更新包装器的访问时间，按它只删掉长期没人用的版本；
         // 回调入口是同一文件的硬链接，访问时间相同，随之一起删掉。清理失败不影响部署
-        let cleaning = "find \"$HOME/.spooky/bin\" -maxdepth 1 -type f -name '\(wrapperPrefix)*'"
+        let cleaning = "find \"$HOME/.spooky/bin\" -maxdepth 1 -type f -name '\(WrapperResourceProvider.prefix)*'"
             + " -atime +\(wrapperRetentionDays) -exec rm -f {} + || :"
 
         return """
@@ -104,10 +89,10 @@ extension RemoteConnection {
     ///
     /// 编辑器、SSH 命令与凭据助手由 Git 交给 shell 执行，需要转义；askpass 与签名程序直接执行，路径原样传入。
     /// B 上的凭据助手先全部清空，``GitCredentialScopes`` 里的地址再交给包装器，由 A 用账号令牌回答。
-    static func callbackOptions(wrapper: String) -> [String] {
+    static func callbackOptions(wrapper: String, scopes: [String]) -> [String] {
         let callback = GitRunner.shellQuoted(wrapper)
 
-        return ["-c", "credential.helper="] + GitCredentialScopes.options(callback: callback) + [
+        return ["-c", "credential.helper="] + GitCredentialScopes.options(for: scopes, callback: callback) + [
             "-c", "core.askPass=\(wrapper)-git-askpass",
             "-c", "core.editor=\(callback) editor",
             "-c", "sequence.editor=\(callback) editor",
@@ -115,6 +100,35 @@ extension RemoteConnection {
             "-c", "gpg.program=\(wrapper)-gpg",
             "-c", "gpg.ssh.program=\(wrapper)-ssh-keygen",
         ]
+    }
+
+    /// 在本工作区执行 Git：带上全局选项与回调配置，交给包装器在独立进程组里运行。
+    func runWrapped(
+        _ arguments: [String],
+        input: Data?,
+        acceptedExitCodes: Set<Int32>,
+        outputMode: OutputMode = .buffered,
+        allowsInteraction: Bool = true,
+        writing: Bool,
+        onOutput: @escaping @Sendable (GitOutputEvent) -> Void
+    ) async throws -> GitCommandResult {
+        guard let wrapper else { throw RemoteConnectionError(.unavailable) }
+
+        let git = Self.gitCommand(for: arguments, executable: gitExecutable)
+
+        return try await runOperation(
+            [git, "-C", repository?.path ?? requestedPath]
+                + GitRunner.globalOptions
+                + Self.callbackOptions(wrapper: wrapper, scopes: transportConfiguration.scopes.withLock { $0 })
+                + arguments,
+            arguments: arguments,
+            input: input,
+            acceptedExitCodes: acceptedExitCodes,
+            outputMode: outputMode,
+            allowsInteraction: allowsInteraction,
+            writing: writing,
+            onOutput: onOutput
+        )
     }
 
     /// 写入会话的令牌：本机中继的令牌一行，只经标准输入交给 B。
@@ -125,7 +139,7 @@ extension RemoteConnection {
 
     /// 在 B 上安装包装器并新建会话：包装器源码与会话令牌先后经标准输入交给部署脚本。
     func deployWrapper() async throws {
-        guard let bundled = Self.bundledWrapper else { throw RemoteConnectionError(.deployment) }
+        guard let bundled = transportConfiguration.bundledWrapper() else { throw RemoteConnectionError(.deployment) }
 
         let deployed = try await probe(
             [

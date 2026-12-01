@@ -14,7 +14,7 @@ extension RepositorySession {
     ///   - recordsActivity: 网络与引用操作记入 Activity；工作区的高频写入只用于核对报告，排队期间仍列出等待中的记录，
     ///     开始执行时移除。
     ///   - target: 要连接远端传输对象或引用的操作传入连接的对象，记在 Activity 的 Remote 页，写进记录的图标与标题；
-    ///     不传时记在 Repository 页。动作里经 `ActivityRecording` 另起的记录接在后面。
+    ///     不传时记在 Repository 页。动作里经 `WriteContext` 另起的记录接在后面。
     ///   - offersAutoStash: 被本地改动挡住时是否按设置询问先储藏，检出、拉取与合并使用。
     ///   - background: 不由用户直接发起的写操作（自动获取）：仓库不空闲时不执行也不排队，用户发起的写操作排进来时停下让路，
     ///     失败只记进 Activity。
@@ -32,7 +32,7 @@ extension RepositorySession {
     @discardableResult
     func performGit(
         _ action:
-        @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
         title: String,
         progress: String? = nil,
         recordsActivity: Bool = true,
@@ -66,7 +66,7 @@ extension RepositorySession {
             failureNote: failureNote
         )
 
-        let queue = RepositoryWriteQueue.shared
+        let queue = engine.writeQueue
 
         // 询问得到答复：仍占着轮次时在这个轮次上执行
         if let turn {
@@ -124,6 +124,28 @@ extension RepositorySession {
         return true
     }
 
+    /// 写操作的 Activity 记录：排过队的接着用等待中的记录；不记 Activity 的写操作开始时移除等待中的记录。
+    func activityRecord(for operation: GitWriteOperation, write: RepositoryWrite) -> WriteActivity? {
+        let waiting = write.waiting?.record
+        write.waiting = nil
+
+        guard operation.recordsActivity else {
+            if let waiting {
+                activities.items.removeAll { $0 === waiting }
+            }
+
+            return nil
+        }
+
+        return WriteActivity(
+            activities: activities,
+            repository: write.location,
+            title: operation.title,
+            target: operation.target,
+            waiting: waiting
+        )
+    }
+
     /// 写操作失败时的处理：后台写入只记进 Activity；被本地改动挡住的检出、拉取与合并改为询问是否先储藏，
     /// 用户不储藏时再报告失败。
     ///
@@ -175,7 +197,7 @@ extension RepositorySession {
 /// `performGit` 收下的一次写操作：动作与执行时的选项，立即执行或排到轮到时再执行。
 struct GitWriteOperation {
     /// 写操作的动作。
-    let action: @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+    let action: @Sendable (GitRunner, WriteContext) async throws -> Void
 
     /// 已本地化的操作名称。
     let title: String

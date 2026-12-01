@@ -143,7 +143,7 @@ extension WorkingCopyOperations {
         let entries = [("user.name", name), ("user.email", email)] + (signing ?? [])
 
         // 几项配置在同一仓库写锁中依次写入，值经独立参数传递，以短横线开头也不会被当作选项。
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             for (key, value) in entries {
                 _ = try await runner.run(["config", "--local", "--replace-all", "--", key, value])
             }

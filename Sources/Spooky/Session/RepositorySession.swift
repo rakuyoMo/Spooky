@@ -43,10 +43,10 @@ final class RepositorySession {
     let worktrees = RepositoryWorktreeState()
 
     /// 托管服务上的请求列表与所选请求的详情。
-    let pullRequests = RepositoryPullRequestState()
+    let pullRequests: RepositoryPullRequestState
 
     /// 服务器仓库与工作树在这台 Mac 上的挂载位置。
-    let mounts = RepositoryMountState()
+    let mounts: RepositoryMountState
 
     /// 窗口负责呈现导出、保存补丁与比较版本的对话框。
     var onRevisionRequest: ((RevisionRequest) -> Void)? = nil
@@ -342,6 +342,9 @@ final class RepositorySession {
     /// 快照读取边界，测试可控制响应顺序和失败。
     private let loadStatus: @Sendable (RepositoryLocation) async throws -> WorkingCopyStatus
 
+    /// 所属引擎决定会话与哪些窗口共享仓库服务。
+    let engine: SpookyEngine
+
     /// 写操作与读取记进的 Activity 列表；测试注入自己的列表，不碰 App 内共享的那一份。
     let activities: RepositoryActivities
 
@@ -365,18 +368,26 @@ final class RepositorySession {
 
     /// 创建窗口状态；生产环境的所有 Git 读取都经过核心命令层。
     ///
-    /// - Parameter activities: 写操作与读取记进的 Activity 列表，默认是 App 内唯一的活动列表。
+    /// - Parameter engine: 同一应用各窗口共享的仓库服务。
     init(
-        makeRunner: @escaping @Sendable (RepositoryLocation) -> GitRunner = {
-            var runner = GitRunner(location: $0)
-            runner.credentialHandler = { await RemoteCallbackPresenter.shared.respond(to: $0) }
-            return runner
-        },
+        makeRunner: (@Sendable (RepositoryLocation) -> GitRunner)? = nil,
         loadStatus: (@Sendable (RepositoryLocation) async throws -> WorkingCopyStatus)? = nil,
-        activities: RepositoryActivities = .shared
+        engine: SpookyEngine = SpookyEngine()
     ) {
+        let transport = engine.transport
+        let presenter = engine.callbacks
+        let makeRunner: @Sendable (RepositoryLocation) -> GitRunner = makeRunner ?? { location in
+            var runner = GitRunner(location: location, transport: transport)
+            runner.credentialHandler = { await presenter.respond(to: $0) }
+            return runner
+        }
+
         self.makeRunner = makeRunner
         self.loadStatus = loadStatus ?? { try await makeRunner($0).status(collapsesUntrackedDirectories: true) }
+        let activities = engine.activities
+        self.engine = engine
+        mounts = RepositoryMountState(transport: transport, callbackHandler: { await presenter.respond(to: $0) })
+        pullRequests = RepositoryPullRequestState(activities: activities, accounts: engine.accounts)
         self.activities = activities
         loadsRepositoryDetails = loadStatus == nil
 
@@ -404,6 +415,11 @@ final class RepositorySession {
         history.onSlowLookup = { [weak self] in self?.onConfirm?($0) }
     }
 
+}
+
+// MARK: - Repository Display
+
+extension RepositorySession {
     /// 切换工作区；同一仓库保留选区和视图，切回打开过的仓库时恢复它的视图状态。
     func display(_ repository: RepositoryLocation) {
         guard self.repository != repository else {
@@ -530,7 +546,7 @@ extension RepositorySession {
             viewStates.store(captureViewState(), for: repository)
 
             // 本窗口排着的写操作随窗口关闭或换仓库取消，别的窗口提交的照常
-            RepositoryWriteQueue.shared.closed(self, in: repository)
+            engine.writeQueue.closed(self, in: repository)
         }
 
         generation += 1
@@ -629,7 +645,7 @@ extension RepositorySession {
         guard
             reconnectTask == nil,
             let repository,
-            let remote = GitRunner(location: repository).remote
+            let remote = engine.transport.connection(for: repository)
         else { return }
 
         let request = generation
@@ -720,12 +736,11 @@ extension RepositorySession {
         let recorded = recordingUndo(checked, title: title, target: operation.target, recording: operation.undo)
         let collector = collect(events, into: record, request: request)
 
-        writeTask = Task { [weak self] in
+        writeTask = Task { [weak self, engine] in
             // 状态与失败说明同样经流送出，落在最后一条记录上
             do {
-                try await ActivityRecording.$send.withValue({ continuation.yield($0) }) {
-                    try await recorded(runner) { continuation.yield(.output($0)) }
-                }
+                let context = WriteContext(send: { continuation.yield($0) })
+                try await recorded(runner, context)
 
                 continuation.yield(.state(Task.isCancelled ? "activity.cancelled" : "activity.finished"))
                 Self.logger.info("写操作\(Task.isCancelled ? "已取消" : "完成", privacy: .public)：\(title, privacy: .public)")
@@ -744,9 +759,9 @@ extension RepositorySession {
                 // 失败后排着的写操作不在失败后的状态上继续，断线中断的按断线取消；停掉的只停这一个
                 if !cancelled {
                     if error is RemoteConnectionError {
-                        RepositoryWriteQueue.shared.disconnected(repository)
+                        engine.writeQueue.disconnected(repository)
                     } else {
-                        RepositoryWriteQueue.shared.failed(write)
+                        engine.writeQueue.failed(write)
                     }
                 }
 
@@ -761,7 +776,7 @@ extension RepositorySession {
 
             finished?(repository)
             self?.endWriting(request: request)
-            RepositoryWriteQueue.shared.finish(write)
+            engine.writeQueue.finish(write)
         }
 
         let task = writeTask
@@ -812,27 +827,6 @@ extension RepositorySession {
         offerSubmoduleUpdate()
     }
 
-    /// 写操作的 Activity 记录：排过队的接着用等待中的记录；不记 Activity 的写操作开始时移除等待中的记录。
-    private func activityRecord(for operation: GitWriteOperation, write: RepositoryWrite) -> WriteActivity? {
-        let waiting = write.waiting?.record
-        write.waiting = nil
-
-        guard operation.recordsActivity else {
-            if let waiting {
-                activities.items.removeAll { $0 === waiting }
-            }
-
-            return nil
-        }
-
-        return WriteActivity(
-            activities: activities,
-            repository: write.location,
-            title: operation.title,
-            target: operation.target,
-            waiting: waiting
-        )
-    }
 }
 
 // MARK: - Private
@@ -1124,7 +1118,7 @@ extension RepositorySession {
 
     /// 状态事件由主连接检测产生，即使没有手动刷新也能观察断线与其它窗口发起的重连。
     private func observeConnection(_ repository: RepositoryLocation) {
-        guard let remote = GitRunner(location: repository).remote else { return }
+        guard let remote = engine.transport.connection(for: repository) else { return }
         let request = generation
 
         connectionTask = Task { [weak self] in

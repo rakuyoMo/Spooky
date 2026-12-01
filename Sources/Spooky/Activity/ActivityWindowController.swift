@@ -15,7 +15,7 @@ final class ActivityWindowController: NSWindowController, NSToolbarDelegate {
     /// 551 × 299 pt 的初始内容分为活动列表与日志两栏，清除、分页与搜索放在工具栏；列表与日志延伸到工具栏下面滚动。
     ///
     /// - Parameter activities: 窗口列出的记录，默认是 App 内唯一的活动列表。
-    init(activities: RepositoryActivities = .shared) {
+    init(activities: RepositoryActivities) {
         let state = ActivityWindowState()
         self.activities = activities
         self.state = state

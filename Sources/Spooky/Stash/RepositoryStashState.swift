@@ -76,7 +76,7 @@ final class RepositoryStashState {
 
     /// 列表的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
-    var activities = RepositoryActivities.shared
+    var activities = RepositoryActivities()
 
     /// 只有一个储藏被选中时的详情对象。
     var selectedStash: StashEntry? {

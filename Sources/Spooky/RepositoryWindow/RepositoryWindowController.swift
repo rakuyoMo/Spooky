@@ -104,11 +104,12 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     ///   - toolbarButtons: 工具栏上可以放的自定义按钮；测试传入读写独立偏好域的存取。
     init(
         coordinator: SpookyApplicationController,
-        session: RepositorySession = RepositorySession(),
+        session: RepositorySession? = nil,
         toolbarIdentifier: NSToolbar.Identifier = RepositoryToolbar.identifier,
         toolbarButtons: CustomToolbarButtonStore = .shared
     ) {
         self.coordinator = coordinator
+        let session = session ?? RepositorySession(engine: coordinator.engine)
         self.session = session
         self.toolbarButtons = toolbarButtons
 
@@ -294,7 +295,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         detail.sizingOptions = [.minSize]
 
         installManager(sidebar: BookmarkSidebarController(manager: manager), detail: detail)
-        coordinator.bookmarks.validate()
+        coordinator.bookmarks.validate(transport: coordinator.engine.transport)
         didChangeView()
     }
 
@@ -417,6 +418,8 @@ extension RepositoryWindowController {
     func addRemoteRepository() {
         presentDialog { close in
             AddRemoteRepositoryView(
+                hosts: session.engine.hosts,
+                transport: session.engine.transport,
                 opened: { [weak self] repository, mount in
                     close()
 
@@ -864,7 +867,7 @@ extension RepositoryWindowController {
             controller.sizingOptions = [.minSize]
             list = controller
 
-            let diff = NSHostingController(rootView: CommitPageDiffView(history: session.history))
+            let diff = NSHostingController(rootView: CommitPageDiffView(history: session.history, themes: session.engine.themes))
             diff.sizingOptions = [.minSize]
             content = diff
         } else {

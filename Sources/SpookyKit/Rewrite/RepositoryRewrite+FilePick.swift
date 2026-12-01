@@ -23,7 +23,7 @@ extension RepositoryRewrite {
                 + [commit, "--"]
                 + paths
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             let patch = try await runner.run(arguments)
 
             guard !patch.isEmpty else {

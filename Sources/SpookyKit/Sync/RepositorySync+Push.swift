@@ -65,7 +65,9 @@ extension RepositorySync {
             throw RepositoryReadError.invalidQuery
         }
 
-        return try await runner.writeTransaction {
+        return try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let references = RepositoryReferences(runner: runner)
             try await references.validate(name: branch)
             try await references.validate(name: destination)
@@ -84,7 +86,7 @@ extension RepositorySync {
                 "--force-with-lease=refs/heads/" + destination + ":" + expected
             }
 
-            var arguments = pushPrefix(remote: remote) + [force ?? "--no-force"] + pushArguments(options)
+            var arguments = service.pushPrefix(remote: remote) + [force ?? "--no-force"] + service.pushArguments(options)
 
             if setUpstream {
                 arguments.append("--set-upstream")
@@ -96,7 +98,7 @@ extension RepositorySync {
             let updates = try RemoteReferenceUpdate.parsePush(result.standardOutput)
 
             // 撤销发布分支据此判断推送是否新建了远端分支
-            PushLog.current?.append(updates, on: remote)
+            runner.pushLog?.append(updates, on: remote)
             return updates
         }
     }
@@ -164,7 +166,9 @@ extension RepositorySync {
             throw RepositoryReadError.invalidQuery
         }
 
-        return try await runner.writeTransaction {
+        return try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let references = RepositoryReferences(runner: runner)
             _ = try await runner.run(["check-ref-format", target])
 
@@ -173,11 +177,11 @@ extension RepositorySync {
             }
 
             // 来源先解析成对象哈希，refspec 两侧都不会被当成选项或强推标记
-            let object = try await pushedObject(revision, to: target)
+            let object = try await service.pushedObject(revision, to: target)
             var options = PushOptions()
             options.skipHooks = skipHooks
 
-            let arguments = pushPrefix(remote: remote) + ["--no-force"] + pushArguments(options)
+            let arguments = service.pushPrefix(remote: remote) + ["--no-force"] + service.pushArguments(options)
                 + ["--", remote, object + ":" + target]
 
             let result = try await runner.execute(arguments, onOutput: onOutput)
@@ -195,7 +199,9 @@ extension RepositorySync {
         to remote: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> [RemoteReferenceUpdate] {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let references = RepositoryReferences(runner: runner)
             let snapshot = try await references.snapshot()
 
@@ -203,7 +209,7 @@ extension RepositorySync {
                 throw RepositorySyncError.missingRemote
             }
 
-            let arguments = pushPrefix(remote: remote) + ["--no-force"] + pushArguments(PushOptions())
+            let arguments = service.pushPrefix(remote: remote) + ["--no-force"] + service.pushArguments(PushOptions())
                 + ["--", remote, "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"]
 
             let result = try await runner.execute(arguments, onOutput: onOutput)

@@ -39,7 +39,7 @@ struct RemoteCallbackPrompt {
     ///
     /// - Parameter request: 回调中继交来的请求。
     @MainActor
-    init(request: RemoteCallbackRequest) {
+    init(request: RemoteCallbackRequest, rejected: HostingAccount? = nil) {
         let prompt = request.prompt.lowercased()
         let privateKey = request.kind == .sshAskpass && prompt.contains("passphrase")
 
@@ -63,7 +63,7 @@ struct RemoteCallbackPrompt {
             input = .password
         }
 
-        message = Self.message(for: request, privateKey: privateKey)
+        message = Self.message(for: request, privateKey: privateKey, rejected: rejected)
         text = request.content ?? ""
     }
 
@@ -79,16 +79,12 @@ extension RemoteCallbackPrompt {
     /// 说明：主机或本机仓库的路径一行，私钥口令下一行是私钥路径，其余是提示原文；
     /// 本机的私钥口令另起一段说明私钥会加入 agent，账号令牌被拒过的地址另起一段写明原因。
     @MainActor
-    private static func message(for request: RemoteCallbackRequest, privateKey: Bool) -> String {
+    private static func message(for request: RemoteCallbackRequest, privateKey: Bool, rejected: HostingAccount?) -> String {
         var text = request.host + "\n" + (privateKey ? keyPath(in: request.prompt) : request.prompt)
 
         if privateKey, request.host.hasPrefix("/") {
             text += "\n\n" + AppLocalization.text("callback.privateKey.help")
         }
-
-        let rejected = request.kind == .askpass
-            ? AccountGitCredentials.shared.rejectedAccount(forPrompt: request.prompt)
-            : nil
 
         if let rejected {
             text += "\n\n" + AppLocalization.text("callback.accountTokenRejected", rejected.username)

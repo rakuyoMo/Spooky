@@ -106,7 +106,7 @@ struct DialogSizingTests {
         let defaults = try #require(UserDefaults(suiteName: "spooky-dialog-sizing-" + UUID().uuidString))
         let accounts = HostingAccounts(defaults: defaults, credentials: MemoryCredentials())
 
-        AccountDialog.present(.add(.github), accounts: accounts, in: parent)
+        AccountDialog.present(.add(.github), accounts: accounts, activities: RepositoryActivities(), in: parent)
 
         try await Self.expectDialogWindow(on: parent)
 
@@ -115,9 +115,9 @@ struct DialogSizingTests {
             UserProfile(title: "Work", name: "", email: ""),
             profiles: [],
             keys: [],
+            transport: TransportRuntime(),
             in: parent,
-            save: { _ in },
-            closed: { }
+            callbacks: ({ _ in }, { })
         )
 
         try await Self.expectDialogWindow(on: parent)

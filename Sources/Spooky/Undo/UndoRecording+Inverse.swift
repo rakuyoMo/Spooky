@@ -72,7 +72,7 @@ extension UndoRecording {
                 .publication(of: branch, to: remote, as: destination, setsUpstream: setsUpstream)
 
             return UndoInverse(target: .push(remote), pushedReference: (remote, "refs/heads/" + destination)) {
-                try await RepositorySync(runner: $0).undoPublish(publication, onOutput: $1)
+                try await RepositorySync(runner: $0).undoPublish(publication, onOutput: $1.receive)
             }
         }
     }
@@ -83,7 +83,7 @@ extension UndoRecording {
             let object = try await RepositoryTags(runner: runner).publicationLease(of: name)
 
             return UndoInverse(target: .push(remote), pushedReference: (remote, "refs/tags/" + name)) {
-                try await RepositoryTags(runner: $0).undoPublish(name, on: remote, object: object, onOutput: $1)
+                try await RepositoryTags(runner: $0).undoPublish(name, on: remote, object: object, onOutput: $1.receive)
             }
         }
     }
@@ -97,7 +97,7 @@ extension UndoRecording {
             let deletion = try await RepositoryReferences(runner: runner).deletion(of: branch)
 
             return UndoInverse(target: deletion.upstream.map { .push($0.remote) }) {
-                try await RepositoryReferences(runner: $0).undoDelete(deletion, onOutput: $1)
+                try await RepositoryReferences(runner: $0).undoDelete(deletion, onOutput: $1.receive)
             }
         }
     }
@@ -107,7 +107,7 @@ extension UndoRecording {
         .inverse { _ in
             UndoInverse(target: .push(remote)) {
                 try await RepositoryReferences(runner: $0)
-                    .undoRenameRemoteBranch(name, on: remote, to: newName, onOutput: $1)
+                    .undoRenameRemoteBranch(name, on: remote, to: newName, onOutput: $1.receive)
             }
         }
     }
@@ -129,7 +129,7 @@ extension UndoRecording {
                 try await RepositorySubmodules(runner: runner).undoAdd(addition)
             } redo: { runner, output in
                 try await RepositorySubmodules(runner: runner)
-                    .add(url: url, path: path, reusesGitDirectory: true, onOutput: output)
+                    .add(url: url, path: path, reusesGitDirectory: true, onOutput: output.receive)
             }
         }
     }

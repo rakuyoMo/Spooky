@@ -35,7 +35,7 @@ public struct RepositoryTags: Sendable {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             let references = RepositoryReferences(runner: runner)
             try await references.validate(tag: name)
             let object = try await references.resolve(revision)
@@ -96,7 +96,7 @@ public struct RepositoryTags: Sendable {
             onOutput: onOutput
         )
 
-        PushLog.current?.append(try RemoteReferenceUpdate.parsePush(output), on: remote)
+        runner.pushLog?.append(try RemoteReferenceUpdate.parsePush(output), on: remote)
     }
 
     /// 把全部本地标签推送到远端，不推送分支。
@@ -120,7 +120,7 @@ public struct RepositoryTags: Sendable {
         to remote: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)?
     ) async throws -> Data {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             try await RepositoryReferences(runner: runner).validate(remote: remote)
 
             return try await runner.execute(

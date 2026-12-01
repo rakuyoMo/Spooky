@@ -37,7 +37,7 @@ struct PushDestinationTests {
 
         _ = try await runner.run(["remote", "add", "origin", directory.path])
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
         session.display(location)
@@ -259,7 +259,7 @@ extension PushDestinationTests {
         #expect(captured.target?.refspec == "refs/heads/main:refs/heads/main")
 
         do {
-            try await operation(runner) { _ in }
+            try await operation(runner, WriteContext(send: { _ in }))
             Issue.record("远端已不是期望值时必须拒绝")
         } catch let error as GitError {
             #expect(error.category == .pushRejected)
@@ -308,7 +308,7 @@ extension PushDestinationTests {
         var target: ActivityTarget? = nil
 
         /// 按表单值执行推送的操作。
-        var operation: (@Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void)? = nil
+        var operation: (@Sendable (GitRunner, WriteContext) async throws -> Void)? = nil
     }
 
     /// 读到 Destination 的选择后依次删除远端分支，等对话框改选或进入空状态。

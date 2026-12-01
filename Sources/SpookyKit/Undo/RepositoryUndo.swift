@@ -73,15 +73,17 @@ public struct RepositoryUndo: Sendable {
         puttingBack: [TrashedItem] = [],
         trashing: [TrashedItem] = []
     ) async throws {
-        try await runner.writeTransaction {
-            let current = try await capture()
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let current = try await service.capture()
 
             guard current == expected else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            let plan = try await plan(from: current, to: target, trashed: puttingBack + trashing)
-            try await checkHiddenChanges()
+            let plan = try await service.plan(from: current, to: target, trashed: puttingBack + trashing)
+            try await service.checkHiddenChanges()
 
             // 废纸篓里的文件先移回原处，要重新移进废纸篓的先移走，其余文件再按快照恢复
             let files = RepositoryFiles(runner: runner)
@@ -95,10 +97,10 @@ public struct RepositoryUndo: Sendable {
             try await files.moveToTrash(trashing.map(\.path))
 
             // 文件最容易失败，先恢复；引用、分支配置与储藏随后更新
-            try await restoreFiles(target, plan: plan)
-            try await restoreReferences(from: current, to: target, message: message)
-            try await restoreBranchSettings(from: current.branchSettings, to: target.branchSettings)
-            try await restoreStashes(from: current, to: target)
+            try await service.restoreFiles(target, plan: plan)
+            try await service.restoreReferences(from: current, to: target, message: message)
+            try await service.restoreBranchSettings(from: current.branchSettings, to: target.branchSettings)
+            try await service.restoreStashes(from: current, to: target)
         }
     }
 
@@ -137,13 +139,15 @@ extension RepositoryUndo {
         message: String,
         stashing stashMessage: String
     ) async throws {
-        try await runner.writeTransaction {
-            guard try await capture() == expected else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await service.capture() == expected else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
             _ = try await RepositoryStashes(runner: runner).save(message: stashMessage, includeUntracked: false)
-            let stashed = try await capture()
+            let stashed = try await service.capture()
 
             // 储藏列表以储藏后的为准，恢复时不删掉新储藏
             let kept = RepositoryState(
@@ -158,7 +162,7 @@ extension RepositoryUndo {
                 entries: target.entries
             )
 
-            try await restore(kept, expecting: stashed, message: message)
+            try await service.restore(kept, expecting: stashed, message: message)
         }
     }
 }
@@ -189,7 +193,7 @@ extension RepositoryUndo {
     ///
     /// - Throws: 已没有进行中的操作或换成了别的操作时抛出 ``RepositoryUndoError/repositoryChanged``，不做任何改动。
     public func abort(_ operation: RepositoryOperationState) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             let operations = WorkingCopyOperations(runner: runner)
 
             async let loadedStatus = runner.status()

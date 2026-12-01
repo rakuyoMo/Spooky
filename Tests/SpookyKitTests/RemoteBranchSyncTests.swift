@@ -226,7 +226,7 @@ extension RemoteBranchSyncTests {
         _ = try await runner.run(["branch", "-f", "stash-target", "main"])
 
         try await files.write(Data("kept\n".utf8), to: notes)
-        try await stashes.stashingLocalChanges(message: "kept", reapply: false) {
+        try await stashes.stashingLocalChanges(message: "kept", reapply: false) { runner in
             try await RepositoryReferences(runner: runner).checkout("refs/heads/stash-target")
         }
 
@@ -234,7 +234,7 @@ extension RemoteBranchSyncTests {
         #expect(try await files.read([notes])[notes] == Data("base\n".utf8))
 
         try await files.write(Data("reapplied\n".utf8), to: notes)
-        try await stashes.stashingLocalChanges(message: "reapplied", reapply: true) {
+        try await stashes.stashingLocalChanges(message: "reapplied", reapply: true) { runner in
             try await RepositoryReferences(runner: runner).checkout("refs/heads/main")
         }
 

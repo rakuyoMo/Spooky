@@ -116,7 +116,7 @@ extension RepositorySession {
 
         performGit(
             { runner, output in
-                try await RepositoryReferences(runner: runner).fastForward(reference.id, onOutput: output)
+                try await RepositoryReferences(runner: runner).fastForward(reference.id, onOutput: output.receive)
             },
             title: AppLocalization.text("branch.fastForward", reference.name),
             undo: .reversible,
@@ -225,7 +225,7 @@ extension RepositorySession {
 
                 do {
                     if tracked, let branch = branches.first {
-                        try await references.delete(branch, force: force, deletingUpstream: true, onOutput: output)
+                        try await references.delete(branch, force: force, deletingUpstream: true, onOutput: output.receive)
                     } else {
                         try await references.delete(branches, force: force)
                     }
@@ -240,7 +240,7 @@ extension RepositorySession {
                     pending.offer.withLock { $0 = offer }
 
                     let key = branches.count - names.count == 1 ? "branch.delete" : "branch.deleteMultiple"
-                    UndoSteps.current?.rename(AppLocalization.text(key))
+                    output.steps?.rename(AppLocalization.text(key))
                 }
             },
             title: AppLocalization.text(branches.count == 1 ? "branch.delete" : "branch.deleteMultiple"),
@@ -280,7 +280,7 @@ extension RepositorySession {
     func pushAllTags(to remote: String) {
         performGit(
             { runner, output in
-                try await RepositoryTags(runner: runner).pushAll(to: remote, onOutput: output)
+                try await RepositoryTags(runner: runner).pushAll(to: remote, onOutput: output.receive)
             },
             title: AppLocalization.text("tag.pushAll", remote),
             target: .push(remote),

@@ -70,11 +70,9 @@ struct RevisionExportTests {
         // 输出流式交给回调，不收集进结果
         let received = Mutex(0)
 
-        let result = try await CommandExecutor.$streamsStandardOutput.withValue(true) {
-            try await runner.execute(["archive", "--format=tar", revision]) { event in
-                if case .standardOutput(let data) = event {
-                    received.withLock { $0 += data.count }
-                }
+        let result = try await runner.execute(["archive", "--format=tar", revision], outputMode: .streamed) { event in
+            if case .standardOutput(let data) = event {
+                received.withLock { $0 += data.count }
             }
         }
 

@@ -191,13 +191,11 @@ extension RepositoryMountState {
         backgroundMountPending = false
 
         Task {
-            await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-                guard await needsBackgroundMount(of: path), await isAvailable(on: host) else {
-                    return
-                }
-
-                await mountRepository(host: host, runner: runner, interactive: false)
+            guard await needsBackgroundMount(of: path), await isAvailable(on: host) else {
+                return
             }
+
+            await mountRepository(host: host, runner: runner.allowingInteraction(false), interactive: false)
         }
     }
 }
@@ -266,7 +264,7 @@ extension RepositoryMountState {
 
         // 用户发起时经 askpass 询问私钥口令
         if interactive {
-            handler = { await RemoteCallbackPresenter.shared.respond(to: $0) }
+            handler = callbackHandler
         }
 
         if case .failure(let failure) = await mounter.mountSSHFS(host, path, folder, handler) {
