@@ -144,6 +144,48 @@ struct RepositoryWriteQueueTests {
 
 /// 断线、换仓库与退出时，排着的写操作取消，不再轮到。
 extension RepositoryWriteQueueTests {
+    /// 第一项确认取消后，迟到的答复不能恢复旧操作，也不能放掉下一项正在等待确认的轮次。
+    @Test("取消确认后，旧答复不影响下一个写操作")
+    func staleConfirmation() async throws {
+        let queue = RepositoryWriteQueue()
+        let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
+        let status = try Self.snapshot("file.txt")
+        let session = RepositorySession(loadStatus: { _ in status }, activities: RepositoryActivities())
+
+        session.display(location)
+        defer { session.close() }
+
+        // 两个操作先后排在占用者之后，轮到时各自挂起等待答复。
+        let running = RepositoryWrite(location: location, session: session, title: "Running")
+        try #require(queue.begin(running))
+
+        var asked: [String] = []
+        let waiting = ["First", "Second"].map { title in
+            RepositoryWrite(location: location, session: session, title: title) { _ in
+                asked.append(title)
+                return false
+            }
+        }
+
+        for write in waiting {
+            queue.enqueue(write)
+        }
+
+        queue.finish(running)
+        await until { asked == ["First"] }
+        queue.cancel(waiting[0])
+        await until { asked == ["First", "Second"] }
+
+        // 旧操作收到答复和结束通知时，当前轮次仍由第二项持有，且只能恢复一次。
+        #expect(!queue.resume(waiting[0]))
+        queue.finish(waiting[0])
+        #expect(queue.resume(waiting[1]))
+        #expect(!queue.resume(waiting[1]))
+
+        queue.finish(waiting[1])
+        #expect(queue.isIdle(location))
+    }
+
     /// 服务器仓库断开：排着的两项都取消，记录写明连接断开；执行中的一项照常结束，重连后排过的都不执行。
     @Test("服务器仓库断开时取消排着的写操作")
     func cancelledOnDisconnect() async throws {
