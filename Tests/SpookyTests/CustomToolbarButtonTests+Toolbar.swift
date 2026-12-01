@@ -60,7 +60,18 @@ extension CustomToolbarButtonTests {
         #expect(longItem.image?.isValid ?? false)
 
         if #unavailable(macOS 26.0) {
+            // 从同一代理入口取面板里的按钮，核对它和已放入工具栏的项共用图标尺寸。
+            let paletteItem = controller.toolbar(
+                toolbar,
+                itemForItemIdentifier: identifiers[0],
+                willBeInsertedIntoToolbar: false
+            )
+
+            let size = NSSize(width: 18, height: 18)
+
             #expect(runItem.isBordered && longItem.isBordered)
+            #expect([runItem, longItem, paletteItem].allSatisfy { $0?.image?.size == size })
+            #expect(runItem.image?.isTemplate ?? false)
         }
 
         // 点按与溢出菜单里的一项都运行脚本，脚本拿到窗口里仓库的分支与 HEAD

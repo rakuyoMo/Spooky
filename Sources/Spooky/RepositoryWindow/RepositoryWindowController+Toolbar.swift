@@ -96,6 +96,42 @@ enum RepositoryToolbar {
 
         return item
     }
+
+    /// Sequoia 的工具栏与自定义面板用同一尺寸的模板图。新版系统自行排版原始图标。
+    @MainActor
+    static func image(_ source: NSImage?) -> NSImage? {
+        guard #unavailable(macOS 26.0), let source else {
+            return source
+        }
+
+        let sourceSize = source.size
+
+        guard sourceSize.width > 0, sourceSize.height > 0 else {
+            return source
+        }
+
+        // 系统符号与自绘图的固有尺寸不同，统一长边，按原比例缩放后居中。
+        let side: CGFloat = 18
+        let scale = side / max(sourceSize.width, sourceSize.height)
+        let size = NSSize(width: side, height: side)
+        let artwork = NSSize(width: sourceSize.width * scale, height: sourceSize.height * scale)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let frame = NSRect(
+                x: rect.midX - artwork.width / 2,
+                y: rect.midY - artwork.height / 2,
+                width: artwork.width,
+                height: artwork.height
+            )
+
+            source.draw(in: frame)
+            return true
+        }
+
+        image.isTemplate = source.isTemplate
+        image.accessibilityDescription = source.accessibilityDescription
+
+        return image
+    }
 }
 
 // MARK: - Toolbar
@@ -384,21 +420,18 @@ extension RepositoryWindowController {
     /// 仓库管理入口 Bookmarks：单段的分段控件，显示仓库管理时选中；单选模式不能取消选中，按多选模式逐段设置。
     /// 窗口变窄时最后才进溢出菜单。
     private func makeRepositoriesItem() -> NSToolbarItem {
+        let label = AppLocalization.text("toolbar.bookmarks")
+        let image = NSImage(systemSymbolName: "externaldrive", accessibilityDescription: label)
         let group = NSToolbarItemGroup(
             itemIdentifier: RepositoryToolbar.repositories,
-            images: [
-                NSImage(
-                    systemSymbolName: "externaldrive",
-                    accessibilityDescription: AppLocalization.text("toolbar.bookmarks")
-                ) ?? NSImage(),
-            ],
+            images: [RepositoryToolbar.image(image) ?? NSImage()],
             selectionMode: .selectAny,
-            labels: [AppLocalization.text("toolbar.bookmarks")],
+            labels: [label],
             target: self,
             action: nil
         )
         group.controlRepresentation = .expanded
-        group.paletteLabel = AppLocalization.text("toolbar.bookmarks")
+        group.paletteLabel = label
         group.visibilityPriority = .high
         group.setSelected(showsManager, at: 0)
 
@@ -419,7 +452,9 @@ extension RepositoryWindowController {
         item.label = AppLocalization.text("toolbar.clone")
         item.paletteLabel = item.label
         item.toolTip = item.label
-        item.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: item.label)
+        item.image = RepositoryToolbar.image(
+            NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: item.label)
+        )
         item.target = self
         item.action = #selector(toggleRecentClones(_:))
         item.isHidden = inToolbar && coordinator?.clones.isEmpty ?? true
@@ -449,7 +484,9 @@ extension RepositoryWindowController {
         item.label = AppLocalization.text("toolbar.parentRepository")
         item.paletteLabel = item.label
         item.toolTip = AppLocalization.text("toolbar.parentRepository.tip")
-        item.image = NSImage(systemSymbolName: "arrow.turn.left.up", accessibilityDescription: item.label)
+        item.image = RepositoryToolbar.image(
+            NSImage(systemSymbolName: "arrow.turn.left.up", accessibilityDescription: item.label)
+        )
         item.visibilityPriority = .high
         item.isNavigational = true
         item.target = self
@@ -487,8 +524,9 @@ extension RepositoryWindowController {
             itemIdentifier: RepositoryToolbar.navigation,
             images: segments.map {
                 // 取不到符号时以空图占位，分段数与标签保持一致；辅助功能读段名
-                NSImage(systemSymbolName: $0.symbol, accessibilityDescription: AppLocalization.text($0.label))
-                    ?? NSImage()
+                RepositoryToolbar.image(
+                    NSImage(systemSymbolName: $0.symbol, accessibilityDescription: AppLocalization.text($0.label))
+                ) ?? NSImage()
             },
             selectionMode: .momentary,
             labels: segments.map { AppLocalization.text($0.label) },
@@ -544,14 +582,16 @@ extension RepositoryWindowController {
         item.label = AppLocalization.text(button.label)
         item.paletteLabel = AppLocalization.text(button.palette)
 
-        switch button.icon {
-        case .symbol(let name):
-            item.image = AppSymbol.image(name, side: 18, accessibilityDescription: item.paletteLabel)
+        let image: NSImage? =
+            switch button.icon {
+            case .symbol(let name):
+                AppSymbol.image(name, side: 18, accessibilityDescription: item.paletteLabel)
 
-        case .image(let image):
-            item.image = image
-        }
+            case .image(let image):
+                image
+            }
 
+        item.image = RepositoryToolbar.image(image)
         item.target = self
         item.action = button.action
         updateTip(of: item)

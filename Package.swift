@@ -9,6 +9,33 @@ let appInfoPlist = URL(fileURLWithPath: #filePath)
     .appending(path: "Sources/Spooky/Info.plist")
     .path
 
+/// 将当前 macOS SDK 交给 Clang 的链接驱动，系统据此选择 AppKit 的原生外观。
+let appSDKLinkerFlags: [String] = {
+    #if os(macOS)
+    let sdk = Process()
+    let output = Pipe()
+    sdk.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    sdk.arguments = ["--sdk", "macosx", "--show-sdk-path"]
+    sdk.standardOutput = output
+
+    do {
+        try sdk.run()
+    } catch {
+        fatalError("无法查询 macOS SDK：\(error)")
+    }
+
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    sdk.waitUntilExit()
+    let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    precondition(sdk.terminationStatus == 0 && !path.isEmpty, "找不到 macOS SDK")
+
+    // SwiftBuild 经 Swift 驱动传递的 --sysroot 不会让 Clang 读取 SDK 版本，链接时版本会落到最低部署版本。
+    return ["-Xclang-linker", "-isysroot", "-Xclang-linker", path]
+    #else
+    return []
+    #endif
+}()
+
 /// 核心库、桌面应用及各自的验证目标。
 let package = Package(
     name: "Spooky",
@@ -81,7 +108,7 @@ let package = Package(
                     // App Bundle 从自身的 Frameworks 目录加载更新框架
                     "-Xlinker", "-rpath",
                     "-Xlinker", "@executable_path/../Frameworks",
-                ]),
+                ] + appSDKLinkerFlags),
             ]
         ),
         .testTarget(
