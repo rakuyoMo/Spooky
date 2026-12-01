@@ -95,3 +95,10 @@ SPOOKY_GITHUB_TESTS=1 SPOOKY_GITHUB_TOKEN=<令牌> SPOOKY_GITHUB_REPOSITORY=<own
 ```sh
 SPOOKY_PERFORMANCE_TESTS=1 swift test -c release -Xswiftc -enable-testing --filter PerformanceTests
 ```
+
+Swift 核心解耦前的 Release 基线取自 `119f0669` 的应用与核心库，客户端为 Apple M4、macOS 27.0.1、Xcode 27.2。两个场景在同一次运行中测量。
+
+| 场景 | 首屏 | 加载 6 万条历史 | 持有全部历史后的内存增量 |
+|---|---:|---:|---:|
+| 本机 | 0.191 s | 14.561 s | 29 MiB |
+| SSH 服务器 | 1.588 s | — | — |

@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import TestSupport
 
 @testable import SpookyKit
 
@@ -72,7 +71,7 @@ extension RemoteConnectionTests {
     @Test("体检期间开始转发，检查成功之后才分出看守，失败时关掉会话")
     func sessionDuringHealthCheck() async throws {
         let fixture = try await RemoteFixture.create()
-        let gate = try ProcessGate(in: URL(fileURLWithPath: fixture.root))
+        let gate = try await RemoteProcessGate(in: fixture)
         let configuration = try await gatedConfiguration(fixture, gate: gate)
         let connection = fixture.connection(configuration: configuration)
 
@@ -83,9 +82,9 @@ extension RemoteConnectionTests {
 
             // 状态检查停住时转发就能完成：会话已经记下，B 的会话目录里已有 relay.sock；
             // 会话还没有开始，状态检查再慢也没有看守会清理它
-            try gate.arm()
+            try await gate.arm()
             let opening = Task { try await connection.open() }
-            await gate.arrival()
+            try await gate.wait()
 
             try await #require(await connection.sessionSetup).forward.value
             let session = try #require(await connection.remoteDirectory)
@@ -94,7 +93,7 @@ extension RemoteConnectionTests {
             #expect(try await watchers(of: session) == 0)
 
             // 放行之后：常驻通道是体检的会话，令牌经它写入，同时分出看守
-            gate.release()
+            try await gate.release()
             _ = try await opening.value
             let token = try #require(await connection.relay?.token)
             let written = try await RemoteFixture.raw(["/bin/cat", session + "/session.json"]).standardOutput
@@ -108,13 +107,13 @@ extension RemoteConnectionTests {
 
             // 状态检查失败：停住时会话已经建好，连接失败之后它被关掉
             _ = try await RemoteFixture.raw(["/usr/bin/touch", fixture.root + "/malformed"])
-            try gate.arm()
+            try await gate.arm()
             let failing = Task { try await connection.open() }
-            await gate.arrival()
+            try await gate.wait()
 
             try await #require(await connection.sessionSetup).forward.value
             let created = try #require(await connection.remoteDirectory)
-            gate.release()
+            try await gate.release()
 
             let error = await #expect(throws: RemoteConnectionError.self) { try await failing.value }
             #expect(error?.kind == .statusFormat)
@@ -186,13 +185,13 @@ extension RemoteConnectionTests {
 
     /// 主目录换成测试目录里的空目录，PATH 最前面放一个代理 Git：状态命令在闸门武装时停住，
     /// 测试目录里有 `malformed` 文件时输出格式不对的状态，其余命令交给真正的 Git。
-    private func gatedConfiguration(_ fixture: RemoteFixture, gate: ProcessGate) async throws -> SSHConfiguration {
+    private func gatedConfiguration(_ fixture: RemoteFixture, gate: RemoteProcessGate) async throws -> SSHConfiguration {
         let malformed = GitRunner.shellQuoted(fixture.root + "/malformed")
         let script = """
             #!/bin/sh
             for spooky_argument in "$@"; do
                 if test "$spooky_argument" = status; then
-                    if \(gate.claim); then \(gate.hold); fi
+                    if \(gate.claim); then \(gate.command); fi
                     if test -e \(malformed); then printf '? missing NUL'; exit 0; fi
                     break
                 fi

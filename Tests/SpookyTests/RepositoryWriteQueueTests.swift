@@ -161,10 +161,15 @@ extension RepositoryWriteQueueTests {
 
         var asked: [String] = []
         let waiting = ["First", "Second"].map { title in
-            RepositoryWrite(location: location, session: session, title: title) { _ in
-                asked.append(title)
-                return false
-            }
+            RepositoryWrite(
+                location: location,
+                session: session,
+                title: title,
+                start: { _ in
+                    asked.append(title)
+                    return false
+                }
+            )
         }
 
         for write in waiting {

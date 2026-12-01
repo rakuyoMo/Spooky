@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import TestSupport
 
 @testable import SpookyKit
 
@@ -222,15 +221,13 @@ extension RemoteConnectionTests {
             #expect(await !connection.requiresReconciliation)
 
             // 外部 Diff 程序报到后停在闸门上：每条读取都报到，说明它们同时在 B 上执行
-            let gate = try ProcessGate(in: URL(fileURLWithPath: fixture.root))
+            let gate = try await RemoteProcessGate(in: fixture)
 
             let reads = (0 ..< RepositoryOperationQueue.maximumHostCommands).map { _ in
                 connection.operation(["-c", "diff.external=" + gate.command + "; :", "diff"])
             }
 
-            for _ in reads {
-                await gate.arrival()
-            }
+            try await gate.wait(for: reads.count)
 
             // 一起取消后马上写入：写入要等某条取消得到确认、放出执行名额才开始
             for read in reads {
