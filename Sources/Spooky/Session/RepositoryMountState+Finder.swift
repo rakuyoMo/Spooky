@@ -4,9 +4,8 @@ import SpookyKit
 // MARK: - Finder
 
 extension RepositoryMountState {
-    /// 仓库目录不能直接在 Finder 中显示的原因：还没连上 B 或还没有查找结果、没有挂载、指定的文件夹不在，或 Spooky 上次挂载失败的原因；
-    /// 能直接显示与没有打开服务器仓库时为 nil。
-    var unavailableReason: String? {
+    /// 仓库目录不能直接在 Finder 中显示的结构化原因；能直接显示或没有打开服务器仓库时为 nil。
+    var unavailableIssue: RevealFinderIssue? {
         guard let repository, let host = repository.host else {
             return nil
         }
@@ -16,16 +15,16 @@ extension RepositoryMountState {
             return nil
 
         case .folderMissing(let folder):
-            return AppLocalization.text("action.revealFinder.folderMissing", HomePath.abbreviated(folder.path))
+            return .folderMissing(abbreviatedPath: HomePath.abbreviated(folder.path))
 
         case .failed(let failure):
-            return failure.reason
+            return .failed(failure.reasonKind)
 
         case .notMounted, .mounting:
-            return AppLocalization.text("action.revealFinder.notMounted", repository.displayPath)
+            return .notMounted(repositoryDisplayPath: repository.displayPath)
 
         case .unknown, .searching:
-            return AppLocalization.text("action.revealFinder.notConnected", host)
+            return .notConnected(host: host)
         }
     }
 

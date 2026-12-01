@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -33,8 +34,8 @@ struct ConfirmationTests {
     func discardMessages() {
         let local = RepositoryLocation.local(path: "/tmp/仓 库")
         let server = RepositoryLocation.remote(host: "spooky-test", path: "/tmp/仓 库")
-        let one = [StatusEntry(kind: .unchanged, path: "目录/文件 [x].txt")]
-        let two = one + [StatusEntry(kind: .unchanged, path: "b.txt")]
+        let one = ["目录/文件 [x].txt"]
+        let two = one + ["b.txt"]
 
         let cases: [(RepositoryLocation, FileRemoval, single: String, multiple: String)] = [
             (local, .trash, "working.discard.message.single", "working.discard.message"),
@@ -43,8 +44,12 @@ struct ConfirmationTests {
         ]
 
         for (location, removal, single, multiple) in cases {
-            let named = RepositorySession.discardMessage(one, in: location, removal: removal)
-            let counted = RepositorySession.discardMessage(two, in: location, removal: removal)
+            let named = PromptLocalizer.confirmation(
+                for: .discardChanges(all: false, paths: one, location: location, removal: removal)
+            ).message
+            let counted = PromptLocalizer.confirmation(
+                for: .discardChanges(all: false, paths: two, location: location, removal: removal)
+            ).message
 
             #expect(named == AppLocalization.text(single, "文件 [x].txt", location.displayPath))
             #expect(counted == AppLocalization.text(multiple, 2, location.displayPath))

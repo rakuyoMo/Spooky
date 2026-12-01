@@ -37,15 +37,6 @@ struct HistoryBaseComparison: Equatable {
         case .conflicts, .unavailable: return false
         }
     }
-
-    /// 落后徽标的悬停提示：分支落后基准多少个提交，按单复数取文案。
-    ///
-    /// - Parameter behind: 落后的提交数。
-    func behindHelp(_ behind: Int) -> String {
-        behind == 1
-            ? AppLocalization.text("history.behindBase.one", branch.name, base.name)
-            : AppLocalization.text("history.behindBase", branch.name, behind, base.name)
-    }
 }
 
 // MARK: - Compare Branches
@@ -56,7 +47,7 @@ extension RepositoryHistoryState {
 
     /// 是否打开了 Compare Branches。
     var comparesBranches: Bool {
-        preferences.bool(forKey: Self.comparesBranchesKey)
+        persistence.bool(forKey: Self.comparesBranchesKey) ?? false
     }
 
     /// 单选的本地分支；多选、全部历史或分离 HEAD 时为 nil。

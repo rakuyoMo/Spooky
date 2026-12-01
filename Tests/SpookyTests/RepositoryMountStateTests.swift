@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 import Testing
 import TestSupport
@@ -93,7 +94,7 @@ struct RepositoryMountStateTests {
         await until { state.status == .available(URL(filePath: site.mounted)) && !state.isMounting }
 
         #expect(calls.withLock { $0 } == ["smb false"])
-        #expect(ServerLocalLocation.stored(for: location, defaults: state.defaults) == .smbMount(share: share))
+        #expect(ServerLocalLocation.stored(for: location, persistence: state.persistence) == .smbMount(share: share))
 
         // 已经做过的后台挂载不再做
         state.mountInBackground(host: "spooky-test", runner: site.runner)
@@ -109,8 +110,13 @@ struct RepositoryMountStateTests {
         await until { state.failure != nil }
 
         #expect(calls.withLock { $0 } == ["smb false", "sshfs false"])
-        #expect(state.status == .failed(LocalLocationFailure(reason: "read: Connection reset by peer")))
-        #expect(ServerLocalLocation.stored(for: location, defaults: state.defaults) == .smbMount(share: share))
+        #expect(
+            state.status == .failed(
+                LocalLocationFailure(reasonKind: .sshfs(status: 1, standardError: "read: Connection reset by peer"))
+            )
+        )
+        #expect(state.failure?.reason == "read: Connection reset by peer")
+        #expect(ServerLocalLocation.stored(for: location, persistence: state.persistence) == .smbMount(share: share))
     }
 
     /// 服务器仓库不能直接打开时，Show in Finder 的提示写原因：还没有查找结果是没有连上，没有挂载、Spooky 挂载失败与指定的文件夹不在各写各的；
@@ -123,7 +129,7 @@ struct RepositoryMountStateTests {
         let session = RepositorySession(loadStatus: { _ in throw CancellationError() })
         defer { session.close() }
 
-        session.mounts.defaults = MemoryDefaults()
+        session.mounts.persistence = InMemoryPersistence()
         session.mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
         session.display(.remote(host: "spooky-test", path: "/srv/仓 库"))
 
@@ -263,8 +269,7 @@ extension RepositoryMountStateTests {
 
     /// 在给定卷里查找、偏好只在内存里的状态。
     static func makeState(site: Site) -> RepositoryMountState {
-        let state = RepositoryMountState()
-        state.defaults = MemoryDefaults()
+        let state = RepositoryMountState(persistence: InMemoryPersistence())
         state.makeLocator = { _ in RemoteMountLocator(volumes: { site.volumes.withLock { $0 } }) }
 
         return state

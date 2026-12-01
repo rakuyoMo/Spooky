@@ -97,7 +97,7 @@ final class RepositoryPullRequestState {
     private(set) var isLoaded = false
 
     /// 读取远端或列表的失败。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 读取列表失败时的原始错误，用来判断是否提供重新认证。
     private(set) var failureError: HostingError? = nil
@@ -115,7 +115,7 @@ final class RepositoryPullRequestState {
     private(set) var isLoadingDetail = false
 
     /// 读取详情的失败。
-    private(set) var detailFailure: AppFailure? = nil
+    private(set) var detailFailure: CoreFailure? = nil
 
     /// 详情读到的次数；CI/CD 一段按它重新读取所选请求的状态。
     private(set) var detailRevision = 0
@@ -133,7 +133,7 @@ final class RepositoryPullRequestState {
     private(set) var branchRequests: [String: PullRequest]? = nil
 
     /// 读取分支对应的请求的失败。
-    private(set) var branchRequestsFailure: AppFailure? = nil
+    private(set) var branchRequestsFailure: CoreFailure? = nil
 
     /// 提交与改动两段共用的比较。
     let comparison = RevisionComparisonState()
@@ -155,9 +155,9 @@ final class RepositoryPullRequestState {
     @ObservationIgnored
     var accounts: HostingAccounts
 
-    /// 记下各仓库服务的偏好；测试使用独立的偏好域。
+    /// 记下各仓库服务与关联的持久化端口；测试可注入内存态实现。
     @ObservationIgnored
-    var defaults = UserDefaults.standard
+    var persistence: any PersistencePort
 
     /// 列表读取任务。
     @ObservationIgnored
@@ -212,9 +212,14 @@ final class RepositoryPullRequestState {
     }
 
     /// 列表、详情和检查日志都归属打开此仓库的引擎。
-    init(activities: RepositoryActivities, accounts: HostingAccounts) {
+    init(
+        activities: RepositoryActivities,
+        accounts: HostingAccounts,
+        persistence: any PersistencePort = UserDefaultsPersistence()
+    ) {
         self.accounts = accounts
         self.activities = activities
+        self.persistence = persistence
         checks = PullRequestChecksState(activities: activities)
     }
 
@@ -271,14 +276,14 @@ final class RepositoryPullRequestState {
         let request = generation
         isLoading = true
 
-        let title = Self.loadingTitle("load.title", service: client.instance.service)
+        let operation = OperationDescriptor.hosting(.pullRequest(.load, service: client.instance.service))
         let location = location
         let includesClosed = includesClosed
 
         listTask = Task { [weak self, activities] in
             do {
                 let result = try await activities.recordHosting(
-                    title: title,
+                    operation: operation,
                     repository: location
                 ) {
                     try await client.pullRequests(in: project, page: page, includesClosed: includesClosed)
@@ -330,7 +335,7 @@ final class RepositoryPullRequestState {
         }
 
         return try await activities.recordHosting(
-            title: AppLocalization.text("pullRequests.loadLabels.title"),
+            operation: .hosting(.loadLabels),
             repository: location
         ) {
             try await client.labels(in: project)
@@ -358,7 +363,7 @@ final class RepositoryPullRequestState {
         }
 
         let issues = try? await activities.recordHosting(
-            title: AppLocalization.text("pullRequests.loadIssues.title"),
+            operation: .hosting(.loadIssues),
             repository: runner.location
         ) {
             try await client.openIssues(in: project)
@@ -370,61 +375,6 @@ final class RepositoryPullRequestState {
 
         issueCache = (project, issues, Date())
         return issues
-    }
-
-    /// 读取分支整理用的各分支对应的请求：最近的三页，同一项目里每个源分支取最近的一个；一分钟内不重复读取。
-    ///
-    /// - Parameters:
-    ///   - runner: 仓库的执行器，读取远端地址。
-    ///   - upstreamRemote: HEAD 跟踪的远端。
-    func loadBranchRequests(runner: GitRunner, upstreamRemote: String?) async {
-        if let date = branchRequestsDate, Date().timeIntervalSince(date) < 60 {
-            return
-        }
-
-        branchRequestsDate = Date()
-
-        guard let (_, project, client) = await mainTarget(runner: runner, upstreamRemote: upstreamRemote) else {
-            branchRequests = nil
-            branchRequestsFailure = nil
-            return
-        }
-
-        do {
-            // 三页合成 Activity 里的一条记录
-            branchRequests = try await activities.recordHosting(
-                title: Self.loadingTitle("load.title", service: client.instance.service),
-                repository: runner.location
-            ) {
-                var requests: [String: PullRequest] = [:]
-                var page: Int? = 1
-
-                while let current = page, current <= 3 {
-                    let result = try await client.pullRequests(
-                        in: project,
-                        page: current,
-                        includesClosed: true
-                    )
-
-                    // 列表从新到旧，同一分支只留最近的一个
-                    for request in result.items
-                        where request.source.project == project && requests[request.source.branch] == nil
-                    {
-                        requests[request.source.branch] = request
-                    }
-
-                    page = result.nextPage
-                }
-
-                return requests
-            }
-
-            branchRequestsFailure = nil
-        } catch {
-            branchRequests = nil
-            branchRequestsFailure = AppFailure(error: error, opening: false, location: runner.location)
-            markRejectedToken(error)
-        }
     }
 
     /// 关闭仓库时清空并取消全部读取。
@@ -455,6 +405,65 @@ final class RepositoryPullRequestState {
     }
 }
 
+// MARK: - Branch Requests
+
+extension RepositoryPullRequestState {
+    /// 读取分支整理用的各分支对应的请求：最近的三页，同一项目里每个源分支取最近的一个；一分钟内不重复读取。
+    ///
+    /// - Parameters:
+    ///   - runner: 仓库的执行器，读取远端地址。
+    ///   - upstreamRemote: HEAD 跟踪的远端。
+    func loadBranchRequests(runner: GitRunner, upstreamRemote: String?) async {
+        if let date = branchRequestsDate, Date().timeIntervalSince(date) < 60 {
+            return
+        }
+
+        branchRequestsDate = Date()
+
+        guard let (_, project, client) = await mainTarget(runner: runner, upstreamRemote: upstreamRemote) else {
+            branchRequests = nil
+            branchRequestsFailure = nil
+            return
+        }
+
+        do {
+            // 三页合成 Activity 里的一条记录
+            branchRequests = try await activities.recordHosting(
+                operation: .hosting(.pullRequest(.load, service: client.instance.service)),
+                repository: runner.location
+            ) {
+                var requests: [String: PullRequest] = [:]
+                var page: Int? = 1
+
+                while let current = page, current <= 3 {
+                    let result = try await client.pullRequests(
+                        in: project,
+                        page: current,
+                        includesClosed: true
+                    )
+
+                    // 列表从新到旧，同一分支只留最近的一个
+                    for request in result.items
+                        where request.source.project == project && requests[request.source.branch] == nil
+                    {
+                        requests[request.source.branch] = request
+                    }
+
+                    page = result.nextPage
+                }
+
+                return requests
+            }
+
+            branchRequestsFailure = nil
+        } catch {
+            branchRequests = nil
+            branchRequestsFailure = CoreFailure(error: error, opening: false, location: runner.location)
+            markRejectedToken(error)
+        }
+    }
+}
+
 // MARK: - Members
 
 extension RepositoryPullRequestState {
@@ -476,7 +485,7 @@ extension RepositoryPullRequestState {
 
         let task = Task { [location, activities] in
             try? await activities.recordHosting(
-                title: AppLocalization.text("pullRequests.loadMembers.title"),
+                operation: .hosting(.loadMembers),
                 repository: location
             ) {
                 try await client.members(of: project)
@@ -499,15 +508,6 @@ extension RepositoryPullRequestState {
 // MARK: - Loading
 
 extension RepositoryPullRequestState {
-    /// Activity 里读取请求的标题：GitLab 叫 Merge Request，其余叫 Pull Request，资源键分别以 `mr.` 与 `pr.` 开头。
-    ///
-    /// - Parameters:
-    ///   - key: `pr.` 之后的资源键。
-    ///   - service: 发出请求的账号所在的服务。
-    private static func loadingTitle(_ key: String, service: HostingService) -> String {
-        AppLocalization.text((service == .gitlab ? "mr." : "pr.") + key)
-    }
-
     /// 从第一页读起：所选的请求还没读到时接着读下一页，直到读到它、读回原有的个数或没有下一页。
     ///
     /// - Parameters:
@@ -556,14 +556,14 @@ extension RepositoryPullRequestState {
 
     /// 按选中远端的地址、已登录的账号与手动关联，重新找出对应的账号与项目；远端读出过时，记下它对应的服务。
     func resolveTarget() {
-        let associations = PullRequestAssociations.load()
+        let associations = PullRequestAssociations.load(from: persistence)
 
         target = remoteURL.map {
             PullRequestTarget.resolve(remoteURL: $0, accounts: accounts.items, associations: associations)
         }
 
         if hasReadRemotes, let location {
-            PullRequestServices.store(target?.service, for: location, defaults: defaults)
+            PullRequestServices.store(target?.service, for: location, persistence: persistence)
         }
     }
 
@@ -575,7 +575,7 @@ extension RepositoryPullRequestState {
             return target?.service
         }
 
-        return repository.flatMap { PullRequestServices.stored(for: $0, defaults: defaults) }
+        return repository.flatMap { PullRequestServices.stored(for: $0, persistence: persistence) }
     }
 
     /// 记下读到的远端，沿用已选的远端，否则选 origin 或第一个。
@@ -607,7 +607,7 @@ extension RepositoryPullRequestState {
         do {
             // 读到的几页合成 Activity 里的一条记录
             let result = try await activities.recordHosting(
-                title: Self.loadingTitle("load.title", service: client.instance.service),
+                operation: .hosting(.pullRequest(.load, service: client.instance.service)),
                 repository: location
             ) {
                 try await Self.pages(reaching: selected, within: count) {
@@ -644,13 +644,13 @@ extension RepositoryPullRequestState {
         isLoadingDetail = true
 
         let request = generation
-        let title = Self.loadingTitle("loadDetail.title", service: client.instance.service)
+        let operation = OperationDescriptor.hosting(.pullRequest(.loadDetail, service: client.instance.service))
 
         detailTask = Task { [weak self, activities] in
             do {
                 // 详情与评论合成 Activity 里的一条记录
                 let loaded = try await activities.recordHosting(
-                    title: title,
+                    operation: operation,
                     repository: runner.location
                 ) {
                     async let detail = client.pullRequest(id)
@@ -667,7 +667,7 @@ extension RepositoryPullRequestState {
                 try await openComparison(loaded.0, runner: runner)
             } catch {
                 guard let self, generation == request, selectedID == id, !Task.isCancelled else { return }
-                detailFailure = AppFailure(error: error, opening: false, location: nil)
+                detailFailure = CoreFailure(error: error, opening: false, location: nil)
                 markRejectedToken(error)
             }
 
@@ -726,7 +726,7 @@ extension RepositoryPullRequestState {
 
     /// 记下失败；令牌被拒绝时标记账号需要重新认证。
     private func report(_ error: any Error, location: RepositoryLocation?) {
-        failure = AppFailure(error: error, opening: false, location: location)
+        failure = CoreFailure(error: error, opening: false, location: location)
         failureError = error as? HostingError
         isLoading = false
         isLoaded = true
@@ -741,8 +741,9 @@ extension RepositoryPullRequestState {
 
         let names = [remote, upstreamRemote, "origin", remotes.first?.name].compactMap { $0 }
         let url = names.lazy.compactMap { name in remotes.first { $0.name == name }?.url }.first
+        let associations = PullRequestAssociations.load(from: persistence)
         let target = url.map {
-            PullRequestTarget.resolve(remoteURL: $0, accounts: accounts.items, associations: PullRequestAssociations.load())
+            PullRequestTarget.resolve(remoteURL: $0, accounts: accounts.items, associations: associations)
         }
 
         guard case .resolved(let account, let project) = target, let client = accounts.client(for: account) else {

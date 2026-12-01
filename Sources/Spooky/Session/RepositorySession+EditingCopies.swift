@@ -67,7 +67,7 @@ extension RepositorySession {
 
         performGit(
             { runner, _ in try await RepositoryFiles(runner: runner).write(Data(), to: path) },
-            title: AppLocalization.text("repositorySettings.openInEditor"),
+            operation: .files(.openInEditor),
             recordsActivity: false,
             success: { [weak self] in self?.edit(path) }
         )
@@ -123,7 +123,7 @@ extension RepositorySession {
                     changed.set()
                 }
             },
-            title: AppLocalization.text("externalTool.saveCopy", Self.fileName(copy.path)),
+            operation: .files(.saveCopy(fileName: Self.fileName(copy.path))),
             recordsActivity: false,
             success: { [weak self] in
                 guard changed.isSet else { return }

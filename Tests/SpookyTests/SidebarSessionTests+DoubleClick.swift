@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -70,7 +71,7 @@ extension SidebarSessionTests {
         #expect(session.writeTask == nil)
 
         // 另一个写操作占着仓库
-        let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
+        let holder = RepositoryWrite(location: location, session: nil, operation: .custom("Hold"))
         #expect(session.engine.writeQueue.begin(holder))
         defer { session.engine.writeQueue.finish(holder) }
 
@@ -81,7 +82,7 @@ extension SidebarSessionTests {
             session.doubleClick(reference, in: .currentWindow) { Issue.record("正在写入时不响铃：\(id)") }
         }
 
-        let waiting = session.activities.items.filter { $0.state == "activity.waiting" }
+        let waiting = session.activities.items.filter { $0.status == .waiting }
 
         #expect(waiting.count == 2)
         #expect(session.writeTask == nil)
@@ -90,7 +91,7 @@ extension SidebarSessionTests {
             record.cancel?()
         }
 
-        #expect(waiting.allSatisfy { $0.state == "activity.cancelled" })
+        #expect(waiting.allSatisfy { $0.status == .cancelled })
     }
 
     /// 在别的工作树检出的本地分支：双击在本窗口打开那个工作树，按住 ⌘ 时在新标签页打开，不执行 Git。
@@ -118,7 +119,7 @@ extension SidebarSessionTests {
     /// 询问之后分支被别的工作树占用时不写上游并说明原因；检出被本地修改挡住时说明上游已经改了，HEAD 与提交不变。
     private func checkTrackingCheckout(in session: RepositorySession, runner: GitRunner, parent: URL) async throws {
         var confirmations: [ConfirmationRequest] = []
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
 
         session.onConfirm = { confirmations.append($0) }
         session.onFailure = { failures.append($0) }
@@ -168,7 +169,10 @@ extension SidebarSessionTests {
         await settle(session)
 
         #expect(try await BranchState.read("busy", runner: runner) == busy)
-        #expect(failures.map(\.title) == [AppLocalization.text("branch.error.inWorktree.title")])
+        #expect(
+            failures.map { FailureLocalizer.localize($0).title }
+                == [AppLocalization.text("branch.error.inWorktree.title")]
+        )
 
         // 本地修改挡住检出：上游已经改了，HEAD、分支的提交与本地修改都不变
         let file = parent.appending(path: "repo/a.txt")
@@ -185,7 +189,10 @@ extension SidebarSessionTests {
         ))
 
         #expect(try String(contentsOf: file, encoding: .utf8) == "local\n")
-        #expect(failures.last?.title == AppLocalization.text("branch.error.checkoutTracking.title"))
+        #expect(
+            failures.last.map(FailureLocalizer.localize)?.title
+                == AppLocalization.text("branch.error.checkoutTracking.title")
+        )
     }
 }
 

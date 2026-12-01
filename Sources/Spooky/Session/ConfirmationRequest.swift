@@ -1,18 +1,17 @@
+import SpookyDomain
+
 // MARK: - ConfirmationRequest
 
-/// 会话请窗口确认的一次操作：窗口以对话框骨架的确认版呈现，用户确认后才执行。
+/// 会话请窗口确认的一次操作：携带与语言无关的结构化确认描述符，由表现层渲染标题、说明与主按钮。
 struct ConfirmationRequest {
-    /// 对话框的标题，是一个名词短语。
-    let title: String
-
-    /// 写明影响范围的说明。
-    let message: String
-
-    /// 主按钮的标题，写出要执行的动作。
-    let submitTitle: String
+    /// 结构化确认描述符。
+    let prompt: ConfirmationPrompt
 
     /// 内容区 “Do not ask me again” 对应的确认项，勾选并确认后关掉它；为 nil 时没有这个勾选框。
-    var suppression: ServerConfirmation? = nil
+    var suppression: ServerConfirmationKind? = nil
+
+    /// 勾选不再提醒并确认时执行的持久化抑制回调；未提供时由表现层按 `suppression` 写入。
+    var onSuppress: (() -> Void)? = nil
 
     /// 底栏左下角帮助按钮打开的官网文章；为 nil 时没有帮助按钮。
     var helpArticle: HelpArticle? = nil

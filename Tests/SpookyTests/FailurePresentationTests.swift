@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -126,7 +127,8 @@ struct FailurePresentationTests {
     func recoveryMessages() throws {
         let before = try status(oid: String(repeating: "a", count: 40))
         let after = try status(oid: String(repeating: "b", count: 40))
-        let write = InterruptedWrite(title: "Commit", branch: before.branch, time: Date())
+        let write = InterruptedWrite(operation: .workingCopy(.commit), branch: before.branch, time: Date())
+        let operationTitle = OperationLocalizer.title(of: write.operation)
 
         let unchanged = RemoteRecoverySnapshot(
             status: before,
@@ -146,19 +148,19 @@ struct FailurePresentationTests {
 
         #expect(
             RepositoryWindowController.recoveryMessage(write, snapshot: nil)
-                == AppLocalization.text("recovery.notStarted", "Commit")
+                == AppLocalization.text("recovery.notStarted", operationTitle)
         )
 
         #expect(
             RepositoryWindowController.recoveryMessage(write, snapshot: unchanged)
-                .hasPrefix(AppLocalization.text("recovery.unchanged", "Commit", "aaaaaaaa"))
+                .hasPrefix(AppLocalization.text("recovery.unchanged", operationTitle, "aaaaaaaa"))
         )
 
         let changedMessage = RepositoryWindowController.recoveryMessage(write, snapshot: changed)
 
         #expect(
             changedMessage.hasPrefix(
-                AppLocalization.text("recovery.changed", "Commit", "aaaaaaaa", "bbbbbbbb")
+                AppLocalization.text("recovery.changed", operationTitle, "aaaaaaaa", "bbbbbbbb")
             )
         )
 
@@ -218,7 +220,7 @@ struct FailurePresentationTests {
         let activities = RepositoryActivities()
 
         // 最早的一条仍在进行中，之后再插 104 条已结束的记录
-        let running = RepositoryActivity(kind: .repository, repository: location, title: "Rebase")
+        let running = RepositoryActivity(kind: .repository, repository: location, operation: .sync(.rebaseHead))
         activities.insert(running)
 
         let fillers = (0 ..< 104).map { _ in finished(.repository, in: location) }
@@ -252,19 +254,24 @@ struct FailurePresentationTests {
         let activities = RepositoryActivities()
 
         // 读取成功：结果原样返回，日志为空
-        let count = try await activities.recordHosting(title: "Load", repository: location) { 3 }
+        let loadOperation = OperationDescriptor.hosting(.pullRequest(.load, service: .github))
+        let count = try await activities.recordHosting(operation: loadOperation, repository: location) { 3 }
         let load = try #require(activities.items.first)
 
         #expect(count == 3)
         #expect(load.kind == .service)
         #expect(load.repository == location)
-        #expect(load.title == "Load")
-        #expect(load.state == "activity.finished")
+        #expect(load.title == OperationLocalizer.title(of: loadOperation))
+        #expect(load.status == .finished)
         #expect(load.log.isEmpty)
         #expect(load.cancel == nil)
 
         // 写操作成功：服务端结果写进日志
-        _ = try await activities.recordHosting(title: "Create", repository: location, log: { $0 }) {
+        _ = try await activities.recordHosting(
+            operation: .hosting(.pullRequest(.create(instance: nil), service: .github)),
+            repository: location,
+            log: { $0 }
+        ) {
             "https://example.com/project/pull/1"
         }
 
@@ -274,19 +281,22 @@ struct FailurePresentationTests {
         let error = HostingError.notFound("Not Found")
 
         await #expect(throws: HostingError.self) {
-            try await activities.recordHosting(title: "Merge", repository: location) { () throws -> Int in
+            try await activities.recordHosting(
+                operation: .hosting(.pullRequest(.accept(instance: .github), service: .github)),
+                repository: location
+            ) { () throws -> Int in
                 throw error
             }
         }
 
         let failed = try #require(activities.items.first)
 
-        #expect(failed.state == "activity.failed")
+        #expect(failed.status == .failed)
         #expect(failed.log == AppFailure(error: error, opening: false, location: location).details)
 
         // 取消：请求等到任务取消才结束，不算失败，日志为空
         let task = Task {
-            try await activities.recordHosting(title: "Load", repository: location) {
+            try await activities.recordHosting(operation: loadOperation, repository: location) {
                 for await _ in AsyncStream<Void>.makeStream().stream { }
                 throw CancellationError()
             }
@@ -297,16 +307,16 @@ struct FailurePresentationTests {
 
         let cancelled = try #require(activities.items.first)
 
-        #expect(cancelled.state == "activity.cancelled")
+        #expect(cancelled.status == .cancelled)
         #expect(cancelled.log.isEmpty)
 
         // 没有仓库：照样记录，不生成保存的内容
-        _ = try await activities.recordHosting(title: "Verify", repository: nil) { "user" }
+        _ = try await activities.recordHosting(operation: .hosting(.verifyAccount), repository: nil) { "user" }
 
         let verify = try #require(activities.items.first)
 
         #expect(verify.repository == nil)
-        #expect(verify.state == "activity.finished")
+        #expect(verify.status == .finished)
         #expect(verify.record == nil)
         #expect(activities.items.map(\.kind) == Array(repeating: .service, count: 5))
     }
@@ -329,14 +339,14 @@ extension FailurePresentationTests {
     /// 核对输出整段保留、回车覆盖当前行，多字节字符被数据块切开也不会乱码。
     private func expectOutput(in location: RepositoryLocation) {
         // 超过 512 KiB 的输出整段保留
-        let long = RepositoryActivity(kind: .remote, repository: location, title: "Fetch")
+        let long = RepositoryActivity(kind: .remote, repository: location, operation: .sync(.fetch))
         long.append(.standardOutput(Data(repeating: 65, count: 600 * 1024)))
         long.append(.standardOutput(Data("tail\n".utf8)))
 
         #expect(long.log == String(repeating: "A", count: 600 * 1024) + "tail\n")
 
         // 回车换行保留整行；回车恰好落在数据块末尾时，下一块开头的字符仍覆盖当前行
-        let progress = RepositoryActivity(kind: .remote, repository: location, title: "Push")
+        let progress = RepositoryActivity(kind: .remote, repository: location, operation: .sync(.push))
         progress.append(.standardError(Data("start\r\n接收 10%\r接收 20%\r".utf8)))
         progress.append(.standardError(Data("接收 30%\n".utf8)))
 
@@ -348,7 +358,7 @@ extension FailurePresentationTests {
         #expect(progress.log == "start\n接收 30%\n完成\n")
 
         // 同一行刷新三次只剩最后一次
-        let refreshing = RepositoryActivity(kind: .remote, repository: location, title: "Fetch")
+        let refreshing = RepositoryActivity(kind: .remote, repository: location, operation: .sync(.fetch))
         refreshing.append(.standardError(Data("10%\r20%\r30%\n".utf8)))
 
         #expect(refreshing.log == "30%\n")
@@ -361,8 +371,8 @@ extension FailurePresentationTests {
 
     /// 一条已完成的记录。
     private func finished(_ kind: ActivityKind, in location: RepositoryLocation) -> RepositoryActivity {
-        let activity = RepositoryActivity(kind: kind, repository: location, title: "Done")
-        activity.state = "activity.finished"
+        let activity = RepositoryActivity(kind: kind, repository: location, operation: .settings(.write))
+        activity.status = .finished
         return activity
     }
 }

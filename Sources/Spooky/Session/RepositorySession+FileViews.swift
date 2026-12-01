@@ -77,25 +77,18 @@ extension RepositorySession {
                     return
                 }
 
-                onFailure?(AppFailure(error: error, opening: false, location: repository))
+                onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }
         }
     }
 
     /// 把文件的暂存区与工作区恢复到指定版本；确认里写明影响范围，服务器仓库写明在服务器上覆盖，并可以勾选不再提醒。
     func restoreFile(_ path: String, at revision: String) {
-        guard canWrite, let repository else {
+        guard canWrite else {
             return
         }
 
-        let message = AppLocalization.text(
-            repository.host == nil ? "fileHistory.restore.message" : "fileHistory.restore.remote",
-            path,
-            String(revision.prefix(8)),
-            repository.displayPath
-        )
-
-        confirmRestore([path], at: revision, message: message)
+        confirmRestore([path], at: revision)
     }
 
     /// 确认后把文件恢复到指定版本：本机仓库每次确认，服务器仓库的这项确认可以关掉。
@@ -103,10 +96,17 @@ extension RepositorySession {
     /// - Parameters:
     ///   - paths: 仓库内的相对路径。
     ///   - revision: 恢复到的版本。
-    ///   - message: 写明影响范围的说明。
-    func confirmRestore(_ paths: [String], at revision: String, message: String) {
+    func confirmRestore(_ paths: [String], at revision: String) {
+        guard let repository else {
+            return
+        }
+
         let request = generation
-        let title = AppLocalization.text("fileHistory.restoreTitle")
+        let prompt = ConfirmationPrompt.restoreFiles(
+            paths: paths,
+            shortRevision: String(revision.prefix(8)),
+            location: repository
+        )
 
         let perform = { [weak self] in
             guard let self, generation == request else { return }
@@ -115,19 +115,15 @@ extension RepositorySession {
                 { runner, _ in
                     try await WorkingCopyOperations(runner: runner).restore(paths, to: revision)
                 },
-                title: title,
+                operation: .files(.restoreFile),
                 recordsActivity: false,
                 undo: .reversible
             )
         }
 
-        let submitTitle = AppLocalization.text("fileHistory.restore.submit")
-
-        guard repository?.host != nil else {
+        guard repository.host != nil else {
             onConfirm?(ConfirmationRequest(
-                title: title,
-                message: message,
-                submitTitle: submitTitle,
+                prompt: prompt,
                 helpArticle: .restore,
                 action: perform
             ))
@@ -136,9 +132,7 @@ extension RepositorySession {
 
         confirmOnServer(
             .restoreFiles,
-            title: title,
-            submitTitle: submitTitle,
-            message: message,
+            prompt: prompt,
             helpArticle: .restore,
             action: perform
         )
@@ -180,75 +174,6 @@ extension RepositorySession {
 
         pasteboard.clearContents()
         pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
-    }
-
-    /// 工作区详情动作按对象能力与当前比较侧生成，目录只提供文件历史。
-    func workingCopyFileActions(
-        _ path: String,
-        entry: StatusEntry?,
-        isDirectory: Bool
-    ) -> [FileViewAction] {
-        let comparison: WorkingCopyComparison = diffSide == .staged ? .indexToBase : .workingTreeToIndex
-        let entries = entry.map { [$0] } ?? []
-
-        return [
-            FileViewAction(title: AppLocalization.text("blame.title"), enabled: !isDirectory) { [weak self] in
-                self?.showFile(path, at: nil, mode: .blame)
-            },
-            FileViewAction(title: AppLocalization.text("fileHistory.title")) { [weak self] in
-                self?.showFileHistory(path)
-            },
-            FileViewAction(
-                title: AppLocalization.text("externalTool.action.diffTool"),
-                enabled: !isDirectory && canCompare(entries, comparison)
-            ) { [weak self] in
-                self?.compare(entries, comparison)
-            },
-        ]
-    }
-
-    /// 工作区文件右键菜单的 “查看” 组：原文、Blame 与文件历史，都跟随当前 HEAD，标题点名第一个作用对象。
-    ///
-    /// 三项只在作用于单个文件时可用；原文与 Blame 还要求 HEAD 里有这个文件且不是二进制，
-    /// 二进制不在轮询里读取，打开菜单时读一次，读到不是二进制后再启用。
-    ///
-    /// - Parameters:
-    ///   - path: 第一个作用对象的路径。
-    ///   - entries: 作用于单个文件时它的条目；作用于多个对象或目录时传空数组。
-    func fileViewMenuItems(for path: String, entries: [StatusEntry]) -> [NSMenuItem] {
-        let name = Self.fileName(path)
-        let actions = [
-            FileViewAction(title: AppLocalization.text("showFile.show", name)) { [weak self] in
-                self?.showFile(path, at: nil, mode: .raw)
-            },
-            FileViewAction(title: AppLocalization.text("blame.show", name)) { [weak self] in
-                self?.showFile(path, at: nil, mode: .blame)
-            },
-            FileViewAction(title: AppLocalization.text("fileHistory.showHistoryOf", name)) { [weak self] in
-                self?.showFileHistory(path)
-            },
-        ]
-
-        let items = actions.map(FileViewMenuItem.init)
-        let shown = items.prefix(2)
-
-        items[2].isEnabled = !entries.isEmpty
-
-        for item in shown {
-            item.isEnabled = false
-        }
-
-        guard canShowFile(entries) else { return items }
-
-        Task { [weak self] in
-            guard let binary = await self?.binaryPaths([path]), !binary.contains(path) else { return }
-
-            for item in shown {
-                item.isEnabled = true
-            }
-        }
-
-        return items
     }
 
     /// 原文与 Blame 读 HEAD 里的文件：HEAD 里没有它时（新增、未跟踪、被忽略、重命名或复制后的新路径，
@@ -320,7 +245,7 @@ extension RepositorySession {
                     return
                 }
 
-                onFailure?(AppFailure(error: error, opening: false, location: repository))
+                onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }
         }
     }

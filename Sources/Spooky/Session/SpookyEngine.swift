@@ -1,9 +1,19 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 /// 同一应用实例的仓库服务。窗口共享写入顺序与撤销记录，独立引擎各自管理这些状态。
 @MainActor
 final class SpookyEngine {
+    /// 跨平台键值存储与数据目录端口。
+    let persistence: any PersistencePort
+
+    /// 凭据密钥库端口。
+    let secrets: any SecretStorePort
+
+    /// 核心运行配置快照与变更订阅存储。
+    let settings: EngineSettingsStore
+
     /// 本机命令、远端连接和缓存均由同一运行环境管理。
     let transport: TransportRuntime
 
@@ -33,8 +43,8 @@ final class SpookyEngine {
 
     /// 窗口、设置与快速操作共用所选主题，首次使用时从主题目录加载。
     private(set) lazy var themes = ThemeStore(
-        directory: URL.applicationSupportDirectory.appending(path: "Spooky/Themes", directoryHint: .isDirectory),
-        defaults: bookmarks.defaults
+        directory: persistence.applicationSupportDirectory.appending(path: "Themes", directoryHint: .isDirectory),
+        persistence: persistence
     )
 
     /// 各仓库的写入队列。
@@ -43,28 +53,45 @@ final class SpookyEngine {
     /// 按仓库位置保留的撤销栈，关窗后重新打开仍可撤销。
     private var histories: [RepositoryLocation: RepositoryUndoHistory] = [:]
 
-    /// 创建应用服务，测试可注入用来核对读写的活动列表。
+    /// 创建应用服务，测试可注入用来核对读写的持久化端口、密钥库与活动列表。
     init(
+        persistence: (any PersistencePort)? = nil,
+        secrets: any SecretStorePort = SecurityKeychain.shared,
         activities: RepositoryActivities = RepositoryActivities(),
-        bookmarks: RepositoryBookmarks = RepositoryBookmarks(),
+        bookmarks: RepositoryBookmarks? = nil,
         accounts: HostingAccounts? = nil,
         transport: TransportRuntime = TransportRuntime()
     ) {
-        let accounts = accounts ?? HostingAccounts(defaults: bookmarks.defaults)
-        let credentials = AccountGitCredentials(accounts: accounts, defaults: bookmarks.defaults)
+        let resolvedPersistence = persistence ?? bookmarks?.persistence ?? UserDefaultsPersistence()
+        let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(persistence: resolvedPersistence)
+        let resolvedAccounts = accounts ?? HostingAccounts(
+            persistence: resolvedPersistence,
+            credentials: KeychainHostingCredentials(secrets: secrets)
+        )
+        let credentials = AccountGitCredentials(accounts: resolvedAccounts, persistence: resolvedPersistence)
         let presenter = RemoteCallbackPresenter(credentials: credentials)
 
+        // 账号增删或重新认证状态变更时显式刷新凭据作用域
+        let previousAccountsChanged = resolvedAccounts.onChanged
+        resolvedAccounts.onChanged = { [weak credentials] in
+            previousAccountsChanged?()
+            credentials?.reload()
+        }
+
+        self.persistence = resolvedPersistence
+        self.secrets = secrets
+        settings = EngineSettingsStore(persistence: resolvedPersistence)
         self.transport = transport
         self.credentials = credentials
-        self.bookmarks = bookmarks
-        self.accounts = accounts
+        self.bookmarks = resolvedBookmarks
+        self.accounts = resolvedAccounts
         self.activities = activities
-        accountEngine = HostingAccountEngine(accounts: accounts, activities: activities)
+        accountEngine = HostingAccountEngine(accounts: resolvedAccounts, activities: activities)
         callbacks = presenter
         hosts = HostEngine(transport: transport) { await presenter.respond(to: $0) }
 
         executionPreferences = LocalExecutionPreferences(
-            defaults: bookmarks.defaults,
+            persistence: resolvedPersistence,
             apply: { transport.localSettings = $0 }
         )
     }

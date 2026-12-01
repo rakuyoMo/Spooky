@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -18,7 +19,7 @@ extension UndoSessionTests {
         let session = fixture.session
         let runner = fixture.runner
         let root = try await fixture.head()
-        let reset = AppLocalization.text("rewrite.reset")
+        let reset = OperationDescriptor.rewrite(.reset)
 
         var requests: [StashRequest] = []
         session.onStashRequest = { requests.append($0) }
@@ -69,7 +70,7 @@ extension UndoSessionTests {
         // 储藏列表比撤销时记下的多出一项，重做不能回到重置后
         let redo = try await Self.settledState(of: session, redo: true)
 
-        #expect(redo == .blocked(reset, reason: "undo.reason.changed"))
+        #expect(redo == .blocked(reset, reason: .changed))
     }
 }
 

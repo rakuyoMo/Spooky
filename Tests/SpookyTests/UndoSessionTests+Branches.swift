@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -17,8 +18,8 @@ extension UndoSessionTests {
         defer { fixture.remove() }
 
         let session = fixture.session
-        let create = AppLocalization.text("branch.create")
-        let checkout = AppLocalization.text("rewrite.checkout")
+        let create = OperationDescriptor.branch(.create)
+        let checkout = OperationDescriptor.rewrite(.checkout)
 
         try await fixture.perform { Self.createAndCheckOut("功能/新", in: session) }
 
@@ -85,7 +86,7 @@ extension UndoSessionTests {
         #expect(Self.hasBranch("unmerged", in: session))
         #expect(
             try await Self.settledState(of: session, redo: false)
-                == .available(AppLocalization.text("branch.delete"))
+                == .available(.branch(.delete))
         )
 
         // 不强制删除，直接撤销
@@ -109,7 +110,7 @@ extension UndoSessionTests {
         let bare = try await Self.makeRemote(for: fixture)
         defer { try? FileManager.default.removeItem(atPath: bare) }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         _ = try await runner.run(["remote", "add", "origin", bare])
@@ -124,7 +125,7 @@ extension UndoSessionTests {
         #expect(try await Self.references(in: bare, of: fixture) == ["refs/heads/main"])
         #expect(
             try await Self.settledState(of: session, redo: false)
-                == .available(AppLocalization.text("branch.delete"))
+                == .available(.branch(.delete))
         )
 
         // 撤销：远端分支、本地分支与上游都回来
@@ -161,8 +162,8 @@ extension UndoSessionTests {
 
         let session = fixture.session
         let runner = fixture.runner
-        let merge = AppLocalization.text("sync.quickMerge")
-        let revert = AppLocalization.text("rewrite.revert.title")
+        let merge = OperationDescriptor.sync(.quickMerge)
+        let revert = OperationDescriptor.rewrite(.revert)
 
         // side 与 main 改了同一行；main 上另有一个提交再改这一行，反转 main 的第一个改动时冲突
         _ = try await runner.run(["switch", "-q", "-c", "side"])
@@ -229,12 +230,12 @@ extension UndoSessionTests {
                     startingAt: "HEAD",
                     track: false
                 ) { runner in
-                    await context.steps?.mark(AppLocalization.text("branch.create"), runner: runner)
+                    await context.steps?.mark(.branch(.create), runner: runner)
                 }
 
-                context.steps?.rename(AppLocalization.text("rewrite.checkout"))
+                context.steps?.rename(.rewrite(.checkout))
             },
-            title: AppLocalization.text("branch.create"),
+            operation: .branch(.create),
             undo: .reversible
         )
     }

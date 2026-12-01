@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -43,7 +44,7 @@ struct RepositorySessionTests {
         await source.complete(.failure(StatusParseError(record: "broken record")))
         await failingTask?.value
         #expect(session.status == first)
-        #expect(session.failure?.details == "broken record")
+        #expect(session.failure.map(FailureLocalizer.localize)?.details == "broken record")
         #expect(!session.isRefreshing)
 
         // 恢复成功后清除错误，仍存在的文件继续选中
@@ -155,7 +156,7 @@ struct RepositorySessionTests {
 
         // 写入结束后的完整刷新另记读取，按标题找到写操作的记录
         let activity = try #require(session.activities.items.first { $0.title == "Fetch" })
-        #expect(activity.state == "activity.cancelled")
+        #expect(activity.status == .cancelled)
         #expect(activity.log.contains("transferring"))
         #expect(activity.cancel == nil)
 
@@ -168,7 +169,7 @@ struct RepositorySessionTests {
 
         #expect(session.repository == nil && session.writeTask == nil)
         #expect(session.engine.writeQueue.isIdle(location))
-        #expect(session.activities.items.first { $0.title == "Fetch" }?.state == "activity.cancelled")
+        #expect(session.activities.items.first { $0.title == "Fetch" }?.status == .cancelled)
     }
 
     /// 切换仓库保存视图状态，切回时恢复主视图、提交草稿与选中文件，重复显示同一仓库保留现状；
@@ -260,7 +261,7 @@ extension RepositorySessionTests {
 
                 for await _ in gate { }
             },
-            title: "Fetch"
+            operation: .custom("Fetch")
         )
 
         for await _ in started { }

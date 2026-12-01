@@ -172,8 +172,6 @@ extension RemoteValueDialog {
 
     /// 捕获表单值后开始写入；服务器已断开或仓库已切换时表单保持打开。修改 refspec 开始后即关闭，修改地址见 ``submitURL(remote:push:)``。
     private func submit() {
-        let title = AppLocalization.text(keys.title)
-
         guard session.repository == repository else {
             return
         }
@@ -185,9 +183,9 @@ extension RemoteValueDialog {
         case .refspec(let remote, let push, let original):
             let command: RepositoryCommand =
                 if let original {
-                    .replaceRemoteRefspec(original: original, value: value, remote: remote, push: push, title: title)
+                    .replaceRemoteRefspec(original: original, value: value, remote: remote, push: push)
                 } else {
-                    .addRemoteRefspec(value: value, remote: remote, push: push, title: title)
+                    .addRemoteRefspec(value: value, remote: remote, push: push)
                 }
 
             if session.perform(command) {
@@ -203,7 +201,7 @@ extension RemoteValueDialog {
         succeeded = false
 
         let started = session.perform(
-            .setRemoteURL(value: value, remote: remote, push: push, title: AppLocalization.text(keys.title)),
+            .setRemoteURL(value: value, remote: remote, push: push),
             onSuccess: { succeeded = true }
         )
 

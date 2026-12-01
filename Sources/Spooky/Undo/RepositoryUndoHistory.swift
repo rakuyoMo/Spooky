@@ -52,16 +52,16 @@ struct UndoInverse: Sendable {
     /// 重做时代替原操作执行，如复用撤销时留下的子模块 Git 目录重新添加；为 nil 时再执行一次原操作。
     var redo: (@Sendable (GitRunner, WriteContext) async throws -> Void)? = nil
 
-    /// 撤销成功后调整窗口的选中，如让选中跟着改回的远端名走；为 nil 时不调整。
-    var afterUndo: (@MainActor @Sendable (RepositorySession) -> Void)? = nil
+    /// 撤销成功后需执行的结构化窗口状态调整；为 nil 时不调整。
+    var afterUndo: PostUndoEffect? = nil
 
-    /// 重做成功后调整窗口的选中；为 nil 时不调整。
-    var afterRedo: (@MainActor @Sendable (RepositorySession) -> Void)? = nil
+    /// 重做成功后需执行的结构化窗口状态调整；为 nil 时不调整。
+    var afterRedo: PostUndoEffect? = nil
 }
 
 // MARK: - RepositoryUndoEntry
 
-/// 一次可撤销的写操作：名称与撤销、重做的办法。
+/// 一次可撤销的写操作：结构化操作描述符与撤销、重做的办法。
 struct RepositoryUndoEntry: Identifiable, Sendable {
     /// 撤销与重做的办法。
     enum Change: Sendable {
@@ -83,8 +83,8 @@ struct RepositoryUndoEntry: Identifiable, Sendable {
     /// 在撤销栈与重做栈之间移动时用来找回同一项。
     let id = UUID()
 
-    /// 已本地化的操作名称，菜单显示为 “Undo <名称>”。
-    let title: String
+    /// 结构化操作描述符，菜单由表现层渲染为 “Undo <名称>”。
+    let operation: OperationDescriptor
 
     /// 撤销与重做的办法。
     let change: Change
@@ -105,21 +105,21 @@ final class RepositoryUndoHistory {
     /// 撤销过、可以重做的操作，最近撤销的在最后。
     private(set) var redoEntries: [RepositoryUndoEntry] = []
 
-    /// 上一个写操作不能撤销时它的名称；记下新的可撤销操作后清除。
-    private(set) var irreversibleTitle: String? = nil
+    /// 上一个写操作不能撤销时它的结构化操作描述符；记下新的可撤销操作后清除。
+    private(set) var irreversibleOperation: OperationDescriptor? = nil
 
     /// 记下一次可撤销的操作；新的操作让之前撤销过的操作不能再重做。
     func record(_ entry: RepositoryUndoEntry) {
         undoEntries.append(entry)
         redoEntries = []
-        irreversibleTitle = nil
+        irreversibleOperation = nil
     }
 
     /// 记下一次不能撤销的操作：之前的记录不再能按顺序回退，全部清空。
-    func recordIrreversible(_ title: String) {
+    func recordIrreversible(_ operation: OperationDescriptor) {
         undoEntries = []
         redoEntries = []
-        irreversibleTitle = title
+        irreversibleOperation = operation
     }
 
     /// 撤销完成：这一项移到重做栈。
@@ -137,7 +137,13 @@ final class RepositoryUndoHistory {
         let redone = redoEntries.remove(at: index)
 
         if let change {
-            undoEntries.append(RepositoryUndoEntry(title: redone.title, change: change, asksToStash: redone.asksToStash))
+            undoEntries.append(
+                RepositoryUndoEntry(
+                    operation: redone.operation,
+                    change: change,
+                    asksToStash: redone.asksToStash
+                )
+            )
         }
     }
 }

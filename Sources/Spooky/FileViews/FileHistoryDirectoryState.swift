@@ -24,7 +24,7 @@ final class FileHistoryDirectoryState {
     private(set) var targets: [String: FileHistoryTarget] = [:]
 
     /// 失败只替换对应文件的内容。
-    private(set) var failures: [String: AppFailure] = [:]
+    private(set) var failures: [String: CoreFailure] = [:]
 
     /// 每文件当前读取的身份，同时用于重建语法着色和图片任务。
     private(set) var requests: [String: UUID] = [:]
@@ -47,21 +47,23 @@ final class FileHistoryDirectoryState {
     /// 逐文件任务，替换时必须先取消旧任务。
     private var tasks: [String: Task<Void, Never>] = [:]
 
-    /// 每次读取取当前阈值，测试可提供隔离的偏好来源。
+    /// 每次读取取当前阈值，测试可提供隔离的配置来源。
     @ObservationIgnored
     private let warningKilobytes: () -> Int
 
-    /// 上下文与空白选项的偏好来源，每次读取重新取值。
+    /// 上下文与空白选项的持久化来源，每次读取重新取值。
     @ObservationIgnored
-    private let defaults: UserDefaults
+    var persistence: any PersistencePort
 
-    /// 创建目录状态，阈值与工作区使用同一偏好。
+    /// 创建目录状态，阈值与工作区使用同一运行配置。
     init(
-        defaults: UserDefaults = .standard,
-        warningKilobytes: @escaping () -> Int = { RepositorySession.diffWarningBytes / 1000 }
+        persistence: any PersistencePort = UserDefaultsPersistence(),
+        warningKilobytes: (() -> Int)? = nil
     ) {
-        self.defaults = defaults
-        self.warningKilobytes = warningKilobytes
+        self.persistence = persistence
+        self.warningKilobytes = warningKilobytes ?? {
+            EngineSettings.load(from: persistence).diffWarningKilobytes
+        }
     }
 
     /// 接收已经核实的目录列表，不在视图里另建长期状态。
@@ -117,7 +119,7 @@ final class FileHistoryDirectoryState {
         requests[path] = request
         loadingPaths.insert(path)
         failures[path] = nil
-        let options = DiffPreferences.options(defaults: defaults)
+        let options = EngineSettings.load(from: persistence).diffOptions
         let threshold = warningKilobytes()
         let activities = activities
 
@@ -133,7 +135,7 @@ final class FileHistoryDirectoryState {
                 diffs[path] = result.1
             } catch {
                 guard let self, requests[path] == request, !Task.isCancelled else { return }
-                failures[path] = AppFailure(error: error, opening: false, location: runner.location)
+                failures[path] = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, requests[path] == request, !Task.isCancelled else { return }
@@ -176,7 +178,9 @@ extension FileHistoryDirectoryState {
         display: (options: DiffOptions, threshold: Int, showLarge: Bool)
     ) async throws -> (FileHistoryTarget, CommitDiff) {
         try await activity.store.recordRead(
-            [AppLocalization.text("activity.read.commitDiffs")], in: runner.location, records: activity.records
+            [.read(.commitDiffs)],
+            in: runner.location,
+            records: activity.records
         ) {
             let target = try await FileHistoryTarget.load(
                 path: file.path, originalPath: file.originalPath, commit: commit, runner: runner

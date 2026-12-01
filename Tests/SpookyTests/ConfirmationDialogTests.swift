@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -189,9 +190,12 @@ extension ConfirmationDialogTests {
         action: @escaping () -> Void
     ) -> ConfirmationRequest {
         ConfirmationRequest(
-            title: AppLocalization.text("working.discard.title"),
-            message: "Discard changes in “a.txt”.",
-            submitTitle: AppLocalization.text("working.discard"),
+            prompt: .discardChanges(
+                all: false,
+                paths: ["a.txt"],
+                location: .local(path: "/tmp/repo"),
+                removal: .trash
+            ),
             suppression: suppression,
             action: action
         )

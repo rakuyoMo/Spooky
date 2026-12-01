@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - RepositoryManagerPreferences
 
@@ -11,16 +12,22 @@ enum RepositoryManagerPreferences {
     static let showsHostAliasesKey = "showHostAliasesInRepositoryList"
 
     /// 是否列出工作树；没有记录时不列。
-    ///
-    /// - Parameter defaults: 读取的偏好，测试使用独立的域。
-    static func showsWorktrees(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: showsWorktreesKey) as? Bool ?? false
+    static func showsWorktrees(in persistence: any PersistencePort) -> Bool {
+        persistence.bool(forKey: showsWorktreesKey) ?? false
     }
 
     /// 是否在服务器仓库的行上写主机别名；没有记录时写。
-    ///
-    /// - Parameter defaults: 读取的偏好，测试使用独立的域。
+    static func showsHostAliases(in persistence: any PersistencePort) -> Bool {
+        persistence.bool(forKey: showsHostAliasesKey) ?? true
+    }
+
+    /// 经 `UserDefaults` 读取是否列出工作树；没有记录时不列。
+    static func showsWorktrees(in defaults: UserDefaults = .standard) -> Bool {
+        showsWorktrees(in: UserDefaultsPersistence(defaults: defaults))
+    }
+
+    /// 经 `UserDefaults` 读取是否在服务器仓库的行上写主机别名；没有记录时写。
     static func showsHostAliases(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: showsHostAliasesKey) as? Bool ?? true
+        showsHostAliases(in: UserDefaultsPersistence(defaults: defaults))
     }
 }

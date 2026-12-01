@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -22,24 +23,26 @@ extension RepositorySessionTests {
         let session = try await openSession(runner)
         defer { session.close() }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         let defaults = try #require(UserDefaults(suiteName: directory.appending(path: "defaults").path))
-        defaults.set(300, forKey: RepositoryAutoFetch.intervalKey)
+        let persistence = UserDefaultsPersistence(defaults: defaults)
+        let settings = EngineSettingsStore(persistence: persistence)
+        settings.setAutoFetchInterval(300)
 
         // 从整秒开始：保存的时刻按 Unix 秒存取，整秒读回来与原值相等
         let conditions = AutoFetchConditions(now: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded()))
-        let scheduler = conditions.scheduler(for: session, defaults: defaults)
+        let scheduler = conditions.scheduler(for: session, settings: settings)
 
-        try await firstChecks(scheduler, conditions: conditions, session: session, other: other, defaults: defaults)
+        try await firstChecks(scheduler, conditions: conditions, session: session, other: other, settings: settings)
         #expect(failures.isEmpty)
 
-        try await perRemoteTimes(scheduler, conditions: conditions, session: session, defaults: defaults)
-        try await skippedChecks(conditions: conditions, session: session, runner: runner, defaults: defaults)
-        try await yielding(scheduler, conditions: conditions, session: session, gate: gate, defaults: defaults)
-        try await enterRepositoryFetch(scheduler, conditions: conditions, session: session, runner: runner, defaults: defaults)
-        await rescheduling(scheduler, conditions: conditions, session: session, defaults: defaults)
+        try await perRemoteTimes(scheduler, conditions: conditions, session: session, settings: settings)
+        try await skippedChecks(conditions: conditions, session: session, runner: runner, settings: settings)
+        try await yielding(scheduler, conditions: conditions, session: session, gate: gate, settings: settings)
+        try await enterRepositoryFetch(scheduler, conditions: conditions, session: session, runner: runner, settings: settings)
+        await rescheduling(scheduler, conditions: conditions, session: session, settings: settings)
     }
 }
 
@@ -53,15 +56,16 @@ extension RepositorySessionTests {
         conditions: AutoFetchConditions,
         session: RepositorySession,
         other: GitRunner,
-        defaults: UserDefaults
+        settings: EngineSettingsStore
     ) async throws {
+        let persistence = settings.persistence
         let runner = try #require(session.runner)
         let first = conditions.now.addingTimeInterval(RepositoryAutoFetch.initialDelay)
 
         scheduler.restart()
         #expect(scheduler.nextCheck == first)
 
-        await expectCheck(scheduler, now: first, fetches: [], session: session, defaults: defaults)
+        await expectCheck(scheduler, now: first, fetches: [], session: session, persistence: persistence)
         #expect(scheduler.nextCheck == first.addingTimeInterval(RepositoryAutoFetch.checkInterval))
 
         // 显示仓库后获取：origin 带来新提交，second 指向不存在的仓库
@@ -70,23 +74,23 @@ extension RepositorySessionTests {
 
         // 后面等获取时刻的步骤以这两次获取为前提，没开始时立即结束，不空等
         let both = ["origin", "second"]
-        try #require(await expectCheck(scheduler, now: first, fetches: both, session: session, defaults: defaults))
+        try #require(await expectCheck(scheduler, now: first, fetches: both, session: session, persistence: persistence))
         #expect(try await tracking(runner) == pushed)
 
         let records = Array(remoteRecords(runner, in: session.activities).prefix(2))
         let title = AppLocalization.text("sync.autoFetch")
 
         #expect(records.map(\.target) == [.fetch("second"), .fetch("origin")])
-        #expect(records.map(\.state) == ["activity.failed", "activity.finished"])
+        #expect(records.map(\.status) == [.failed, .finished])
         #expect(records.allSatisfy { $0.title == title })
 
         // 获取时刻在主线程上补记
         let repository = runner.location
-        await until { RemoteFetchTimes.lastFetch(of: "second", in: repository, defaults: defaults) != nil }
+        await until { RemoteFetchTimes.lastFetch(of: "second", in: repository, persistence: persistence) != nil }
 
-        #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) != nil)
-        #expect(RemoteFetchTimes.lastFetch(of: "nearby", in: repository, defaults: defaults) == nil)
-        #expect(RemoteFetchTimes.lastFetch(of: "file", in: repository, defaults: defaults) == nil)
+        #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence) != nil)
+        #expect(RemoteFetchTimes.lastFetch(of: "nearby", in: repository, persistence: persistence) == nil)
+        #expect(RemoteFetchTimes.lastFetch(of: "file", in: repository, persistence: persistence) == nil)
     }
 
     /// 间隔未到不获取；只有 origin 到期时只取 origin，刚取过的 second 不挡它；
@@ -95,30 +99,31 @@ extension RepositorySessionTests {
         _ scheduler: RepositoryAutoFetch,
         conditions: AutoFetchConditions,
         session: RepositorySession,
-        defaults: UserDefaults
+        settings: EngineSettingsStore
     ) async throws {
+        let persistence = settings.persistence
         let repository = try #require(session.repository)
         let old = conditions.now.addingTimeInterval(-1000)
         let later = conditions.now.addingTimeInterval(100)
 
-        await expectCheck(scheduler, now: later, fetches: [], session: session, defaults: defaults)
+        await expectCheck(scheduler, now: later, fetches: [], session: session, persistence: persistence)
 
         // 只让 origin 到期；后面要等它的新时刻，这次获取没开始时立即结束
-        RemoteFetchTimes.record("origin", in: repository, at: old, defaults: defaults)
-        try #require(await expectCheck(scheduler, now: later, fetches: ["origin"], session: session, defaults: defaults))
+        RemoteFetchTimes.record("origin", in: repository, at: old, persistence: persistence)
+        try #require(await expectCheck(scheduler, now: later, fetches: ["origin"], session: session, persistence: persistence))
 
         // 手动获取失败同样更新时刻
-        let before = RemoteFetchTimes.lastFetch(of: "second", in: repository, defaults: defaults)
-        session.quickFetch(remote: "second", defaults: defaults)
+        let before = RemoteFetchTimes.lastFetch(of: "second", in: repository, persistence: persistence)
+        session.quickFetch(remote: "second", persistence: persistence)
         await session.writeTask?.value
 
-        await until { RemoteFetchTimes.lastFetch(of: "second", in: repository, defaults: defaults) != before }
+        await until { RemoteFetchTimes.lastFetch(of: "second", in: repository, persistence: persistence) != before }
 
         // 模拟重启：新的调度对象读到保存的时刻，origin 刚取过、不到期
-        let reopened = conditions.scheduler(for: session, defaults: defaults)
+        let reopened = conditions.scheduler(for: session, settings: settings)
 
-        await until { RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) ?? old > old }
-        await expectCheck(reopened, now: later, fetches: [], session: session, defaults: defaults)
+        await until { RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence) ?? old > old }
+        await expectCheck(reopened, now: later, fetches: [], session: session, persistence: persistence)
     }
 
     /// origin 设了 skipFetchAll、系统网络路径不可用或另有写操作时都不获取，跳过不更新它的时刻。
@@ -126,28 +131,29 @@ extension RepositorySessionTests {
         conditions: AutoFetchConditions,
         session: RepositorySession,
         runner: GitRunner,
-        defaults: UserDefaults
+        settings: EngineSettingsStore
     ) async throws {
+        let persistence = settings.persistence
         let repository = runner.location
         let old = conditions.now.addingTimeInterval(-1000)
         let later = conditions.now.addingTimeInterval(100)
-        let scheduler = conditions.scheduler(for: session, defaults: defaults)
+        let scheduler = conditions.scheduler(for: session, settings: settings)
 
-        RemoteFetchTimes.record("origin", in: repository, at: old, defaults: defaults)
+        RemoteFetchTimes.record("origin", in: repository, at: old, persistence: persistence)
 
         _ = try await runner.run(["config", "--local", "remote.origin.skipFetchAll", "true"])
-        await expectCheck(scheduler, now: later, fetches: [], session: session, defaults: defaults)
+        await expectCheck(scheduler, now: later, fetches: [], session: session, persistence: persistence)
 
         _ = try await runner.run(["config", "--local", "--unset", "remote.origin.skipFetchAll"])
         conditions.networkAvailable = false
-        await expectCheck(scheduler, now: later, fetches: [], session: session, defaults: defaults)
-        #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) == old)
+        await expectCheck(scheduler, now: later, fetches: [], session: session, persistence: persistence)
+        #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence) == old)
 
         // 另有写操作时不获取
         conditions.networkAvailable = true
-        session.quickFetch(remote: "second", defaults: defaults)
+        session.quickFetch(remote: "second", persistence: persistence)
 
-        await expectCheck(scheduler, now: later, fetches: [], session: session, defaults: defaults)
+        await expectCheck(scheduler, now: later, fetches: [], session: session, persistence: persistence)
         await session.writeTask?.value
     }
 
@@ -158,15 +164,16 @@ extension RepositorySessionTests {
         conditions: AutoFetchConditions,
         session: RepositorySession,
         gate: ProcessGate,
-        defaults: UserDefaults
+        settings: EngineSettingsStore
     ) async throws {
+        let persistence = settings.persistence
         let runner = try #require(session.runner)
         let repository = runner.location
         let old = conditions.now.addingTimeInterval(-1000)
         let later = conditions.now.addingTimeInterval(100)
 
-        RemoteFetchTimes.record("origin", in: repository, at: old, defaults: defaults)
-        RemoteFetchTimes.record("second", in: repository, at: old, defaults: defaults)
+        RemoteFetchTimes.record("origin", in: repository, at: old, persistence: persistence)
+        RemoteFetchTimes.record("second", in: repository, at: old, persistence: persistence)
 
         // origin 的获取停在测试用的 ssh 里，开始时记下的时刻在主线程上补记
         try gate.arm()
@@ -174,10 +181,10 @@ extension RepositorySessionTests {
 
         let checking = Task { await scheduler.check(now: later) }
         await gate.arrival()
-        await until { RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) != old }
+        await until { RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence) != old }
 
-        let started = RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults)
-        session.quickFetch(remote: "nearby", defaults: defaults)
+        let started = RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence)
+        session.quickFetch(remote: "nearby", persistence: persistence)
 
         #expect(await checking.value == ["origin"])
         await until { session.engine.writeQueue.isIdle(repository) }
@@ -187,11 +194,11 @@ extension RepositorySessionTests {
         let quickFetch = AppLocalization.text("sync.quickFetch")
 
         #expect(records.map(\.target) == [.fetch("nearby"), .fetch("origin")])
-        #expect(records.map(\.state) == ["activity.finished", "activity.cancelled"])
+        #expect(records.map(\.status) == [.finished, .cancelled])
         #expect(records.last?.log.contains(AppLocalization.text("sync.autoFetch.yielded", quickFetch)) ?? false)
 
-        #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) == started)
-        #expect(RemoteFetchTimes.lastFetch(of: "second", in: repository, defaults: defaults) == old)
+        #expect(RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence) == started)
+        #expect(RemoteFetchTimes.lastFetch(of: "second", in: repository, persistence: persistence) == old)
     }
 
     /// 每次进入仓库视图的获取：默认打开、忽略上次获取时间且不受周期 Never 限制；
@@ -201,25 +208,32 @@ extension RepositorySessionTests {
         conditions: AutoFetchConditions,
         session: RepositorySession,
         runner: GitRunner,
-        defaults: UserDefaults
+        settings: EngineSettingsStore
     ) async throws {
+        let persistence = settings.persistence
         let repository = runner.location
         let now = conditions.now
 
         // 两个远端刚获取过，正常周期检查不触发
-        RemoteFetchTimes.record("origin", in: repository, at: now, defaults: defaults)
-        RemoteFetchTimes.record("second", in: repository, at: now, defaults: defaults)
+        RemoteFetchTimes.record("origin", in: repository, at: now, persistence: persistence)
+        RemoteFetchTimes.record("second", in: repository, at: now, persistence: persistence)
 
         #expect(scheduler.fetchesOnEnter)
 
         // 周期设为 Never 时，进入仓库视图仍立即获取全部符合条件的远端，结束后不排下一次周期检查
-        defaults.set(0, forKey: RepositoryAutoFetch.intervalKey)
+        settings.setAutoFetchInterval(0)
         scheduler.entered()
 
         #expect(scheduler.isPendingEnterFetch)
         #expect(scheduler.nextCheck == now)
 
-        try #require(await expectCheck(scheduler, now: now, fetches: ["origin", "second"], session: session, defaults: defaults))
+        try #require(await expectCheck(
+            scheduler,
+            now: now,
+            fetches: ["origin", "second"],
+            session: session,
+            persistence: persistence
+        ))
         #expect(!scheduler.isPendingEnterFetch)
         #expect(scheduler.nextCheck == nil)
 
@@ -228,25 +242,26 @@ extension RepositorySessionTests {
         unloaded.display(repository)
         defer { unloaded.close() }
 
-        let waiting = conditions.scheduler(for: unloaded, defaults: defaults)
+        let waiting = conditions.scheduler(for: unloaded, settings: settings)
         waiting.entered()
         #expect(await waiting.check(now: now).isEmpty)
         #expect(waiting.isPendingEnterFetch)
         #expect(waiting.nextCheck == now)
 
         // 关闭 “进入时获取” 后，进入仓库视图只按周期重新计时，不忽略上次获取时刻
-        defaults.set(300, forKey: RepositoryAutoFetch.intervalKey)
-        defaults.set(false, forKey: RepositoryAutoFetch.fetchOnEnterKey)
+        settings.setAutoFetchInterval(300)
+        settings.setFetchesOnEnter(false)
         #expect(!scheduler.fetchesOnEnter)
 
         scheduler.entered()
         #expect(!scheduler.isPendingEnterFetch)
         #expect(scheduler.nextCheck == now.addingTimeInterval(RepositoryAutoFetch.initialDelay))
 
-        await expectCheck(scheduler, now: now.addingTimeInterval(10), fetches: [], session: session, defaults: defaults)
+        await expectCheck(scheduler, now: now.addingTimeInterval(10), fetches: [], session: session, persistence: persistence)
 
         // 恢复默认开关，后续步骤继续在开启状态下测试重新计时
-        defaults.removeObject(forKey: RepositoryAutoFetch.fetchOnEnterKey)
+        persistence.removeObject(forKey: RepositoryAutoFetch.fetchOnEnterKey)
+        settings.reload()
     }
 
     /// 暂停后不排检查，重新计时排在 10 s 后；开始计时后改了间隔重新计时，改成 Never 停止。
@@ -254,8 +269,10 @@ extension RepositorySessionTests {
         _ scheduler: RepositoryAutoFetch,
         conditions: AutoFetchConditions,
         session: RepositorySession,
-        defaults: UserDefaults
+        settings: EngineSettingsStore
     ) async {
+        let persistence = settings.persistence
+
         scheduler.pause()
         #expect(scheduler.nextCheck == nil)
 
@@ -267,15 +284,15 @@ extension RepositorySessionTests {
         defer { scheduler.stop() }
 
         conditions.now = conditions.now.addingTimeInterval(5)
-        defaults.set(600, forKey: RepositoryAutoFetch.intervalKey)
+        settings.setAutoFetchInterval(600)
 
         let expected = conditions.now.addingTimeInterval(RepositoryAutoFetch.initialDelay)
         await until { scheduler.nextCheck == expected }
 
-        defaults.set(0, forKey: RepositoryAutoFetch.intervalKey)
+        settings.setAutoFetchInterval(0)
         await until { scheduler.nextCheck == nil }
 
-        await expectCheck(scheduler, now: expected, fetches: [], session: session, defaults: defaults)
+        await expectCheck(scheduler, now: expected, fetches: [], session: session, persistence: persistence)
         #expect(scheduler.nextCheck == nil)
     }
 
@@ -287,7 +304,7 @@ extension RepositorySessionTests {
     ///   - now: 这次检查的时刻。
     ///   - expected: 应当获取的远端。
     ///   - session: 调度对象所属的会话。
-    ///   - defaults: 保存获取时刻的偏好域。
+    ///   - persistence: 保存获取时刻的持久化端口。
     ///   - sourceLocation: 记录指向的调用位置。
     /// - Returns: 获取的远端是否与预期相符。
     @discardableResult
@@ -296,14 +313,16 @@ extension RepositorySessionTests {
         now: Date,
         fetches expected: [String],
         session: RepositorySession,
-        defaults: UserDefaults,
+        persistence: any PersistencePort,
         sourceLocation: SourceLocation = #_sourceLocation
     ) async -> Bool {
         // 状态在检查之前取：检查会改写获取时刻
         let remotes = session.history.snapshot?.remotes.map(\.name)
 
         let times = (remotes ?? []).map { remote in
-            let last = session.repository.flatMap { RemoteFetchTimes.lastFetch(of: remote, in: $0, defaults: defaults) }
+            let last = session.repository.flatMap {
+                RemoteFetchTimes.lastFetch(of: remote, in: $0, persistence: persistence)
+            }
             return "\(remote)=\(last.map { String(now.timeIntervalSince($0)) } ?? "nil")"
         }
 
@@ -371,10 +390,10 @@ private final class AutoFetchConditions {
     }
 
     /// 建立读这些条件的调度对象。
-    func scheduler(for session: RepositorySession, defaults: UserDefaults) -> RepositoryAutoFetch {
+    func scheduler(for session: RepositorySession, settings: EngineSettingsStore) -> RepositoryAutoFetch {
         RepositoryAutoFetch(
             session: session,
-            defaults: defaults,
+            settings: settings,
             clock: { [weak self] in self?.now ?? .distantPast },
             isNetworkAvailable: { [weak self] in self?.networkAvailable ?? false },
             showsRepository: { [weak self] in self?.showsRepository ?? false }

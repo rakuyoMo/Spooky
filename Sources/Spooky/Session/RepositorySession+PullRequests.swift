@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import SpookyKit
 
 // MARK: - Terminology
@@ -13,18 +13,14 @@ extension RepositorySession {
         )
     }
 
-    /// 选中远端对应 GitLab 时界面叫 Merge Request，其余叫 Pull Request。
-    var usesMergeRequests: Bool {
-        pullRequests.service(in: repository) == .gitlab
+    /// 选中远端对应的托管服务类型；无法识别时默认按 GitHub 处理。
+    var pullRequestService: HostingService {
+        pullRequests.service(in: repository) ?? .github
     }
 
-    /// 按选中远端的服务取 Pull Request 或 Merge Request 的文案：资源键分别以 `pr.` 与 `mr.` 开头。
-    ///
-    /// - Parameters:
-    ///   - key: `pr.` 之后的资源键。
-    ///   - arguments: 格式参数。
-    func pullRequestText(_ key: String, _ arguments: any CVarArg...) -> String {
-        AppLocalization.text((usesMergeRequests ? "mr." : "pr.") + key, arguments: arguments)
+    /// 选中远端对应 GitLab 时界面叫 Merge Request，其余叫 Pull Request。
+    var usesMergeRequests: Bool {
+        pullRequestService == .gitlab
     }
 }
 
@@ -138,11 +134,13 @@ extension RepositorySession {
 // MARK: - Hosting Actions
 
 extension RepositorySession {
-    /// 在托管服务上新建请求，成功后重新读取并选中它；Activity 的标题与新建对话框的标题相同。
+    /// 在托管服务上新建请求，成功后重新读取并选中它；Activity 使用结构化操作描述符。
     func createPullRequest(_ draft: PullRequestDraft) -> Bool {
-        let service = pullRequests.account.map { AccountsSettingsView.serviceTitle($0.instance) } ?? ""
+        let operation = OperationDescriptor.hosting(
+            .pullRequest(.create(instance: pullRequests.account?.instance), service: pullRequestService)
+        )
 
-        return performHosting(title: pullRequestText("create.title", service)) { [weak self] client in
+        return performHosting(operation: operation) { [weak self] client in
             let created = try await client.createPullRequest(draft)
 
             await MainActor.run {
@@ -154,11 +152,13 @@ extension RepositorySession {
         }
     }
 
-    /// 修改标题、描述与目标分支；Activity 的标题与修改对话框的标题相同。
+    /// 修改标题、描述与目标分支。
     func updatePullRequest(_ request: PullRequest, title: String, body: String, targetBranch: String) -> Bool {
-        let service = AccountsSettingsView.serviceTitle(request.id.instance)
+        let operation = OperationDescriptor.hosting(
+            .pullRequest(.edit(instance: request.id.instance, reference: request.id.reference), service: pullRequestService)
+        )
 
-        return performHosting(title: pullRequestText("edit.title", service, request.id.reference)) { client in
+        return performHosting(operation: operation) { client in
             try await client.updatePullRequest(request.id, title: title, body: body, targetBranch: targetBranch)
             return nil
         }
@@ -166,30 +166,36 @@ extension RepositorySession {
 
     /// 发表评论。
     func addComment(_ body: String, to request: PullRequest) -> Bool {
-        let service = AccountsSettingsView.serviceTitle(request.id.instance)
+        let operation = OperationDescriptor.hosting(
+            .pullRequest(.comment(instance: request.id.instance), service: pullRequestService)
+        )
 
-        return performHosting(title: pullRequestText("comment.title", service)) { client in
+        return performHosting(operation: operation) { client in
             try await client.addComment(body, to: request.id)
             return nil
         }
     }
 
-    /// 关闭请求；Activity 的标题与关闭对话框的标题相同。
+    /// 关闭请求。
     func closePullRequest(_ request: PullRequest) -> Bool {
-        let service = AccountsSettingsView.serviceTitle(request.id.instance)
+        let operation = OperationDescriptor.hosting(
+            .pullRequest(.close(instance: request.id.instance), service: pullRequestService)
+        )
 
-        return performHosting(title: pullRequestText("close.title", service)) { client in
+        return performHosting(operation: operation) { client in
             try await client.closePullRequest(request.id)
             return nil
         }
     }
 
-    /// 在托管服务上合并，成功后在仓库所在的机器上获取目标远端，让远端分支跟上合并结果；Activity 的标题与合并对话框的标题相同。
+    /// 在托管服务上合并，成功后在仓库所在的机器上获取目标远端，让远端分支跟上合并结果。
     func mergePullRequest(_ request: PullRequest, method: PullRequestMergeMethod, deletesSourceBranch: Bool) -> Bool {
         let remote = pullRequests.remote
-        let service = AccountsSettingsView.serviceTitle(request.id.instance)
+        let operation = OperationDescriptor.hosting(
+            .pullRequest(.accept(instance: request.id.instance), service: pullRequestService)
+        )
 
-        return performHosting(title: pullRequestText("accept.title", service)) { [weak self] client in
+        return performHosting(operation: operation) { [weak self] client in
             let result = try await client.merge(request, method: method, deletesSourceBranch: deletesSourceBranch)
 
             await MainActor.run {
@@ -213,7 +219,7 @@ extension RepositorySession {
             { runner, output in
                 try await RepositoryPullRequests(runner: runner).fetchHead(of: request.id, from: remote, onOutput: output.receive)
             },
-            title: pullRequestText("fetchHead.title", request.id.reference),
+            operation: .hosting(.pullRequest(.fetchHead(reference: request.id.reference), service: pullRequestService)),
             target: .fetch(remote),
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -238,8 +244,8 @@ extension RepositorySession {
                     onOutput: output.receive
                 )
             },
-            title: pullRequestText("checkout.title"),
-            progress: AppLocalization.text("workspaceProgress.checkoutBranch", name),
+            operation: .hosting(.pullRequest(.checkout, service: pullRequestService)),
+            progress: .checkoutBranch(name),
             target: .pull(remote),
             available: { $0.canCheckOutPullRequest(request) }
         )
@@ -252,14 +258,14 @@ extension RepositorySession {
     /// 在托管服务上执行一次写操作：记进 Activity 的 Service 页，原文写进日志；完成后重新读取请求，失败时弹出错误。
     ///
     /// - Parameters:
-    ///   - title: Activity 的标题。
+    ///   - operation: 结构化操作描述符。
     ///   - client: 账号的客户端；省略时用选中远端对应的账号。
     ///   - completion: 写操作结束、重新读取开始之后调用。
     ///   - action: 用账号的客户端执行写操作，返回要写进日志的服务端结果。
     /// - Returns: 是否已开始执行；没有可用的账号时为 false。
     @discardableResult
     func performHosting(
-        title: String,
+        operation: OperationDescriptor,
         client: HostingClient? = nil,
         completion: (() -> Void)? = nil,
         _ action: @escaping @Sendable (HostingClient) async throws -> String?
@@ -273,14 +279,14 @@ extension RepositorySession {
         Task { [weak self] in
             do {
                 _ = try await activities.recordHosting(
-                    title: title,
+                    operation: operation,
                     repository: repository,
                     log: { $0 }
                 ) {
                     try await action(client)
                 }
             } catch {
-                self?.onFailure?(AppFailure(error: error, opening: false, location: repository))
+                self?.onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }
 
             self?.reloadPullRequests()

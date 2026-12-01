@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -21,9 +22,9 @@ struct ActivityReadTests {
 
         // 成功：一行结果同时是日志，没有取消入口；读取的结果原样返回
         let value = try await activities.recordRead(
-            ["Load"],
+            [.read(.commits)],
             in: location,
-            results: { (count: Int) in ["Loaded \(count)"] }
+            results: { (count: Int) in [.readCommits(count)] }
         ) {
             reading = Date()
             return 3
@@ -35,40 +36,40 @@ struct ActivityReadTests {
         #expect(
             finished.kind == .repository
                 && finished.repository == location
-                && finished.title == "Load"
+                && finished.operation == .read(.commits)
         )
 
-        #expect(finished.state == "activity.finished" && finished.cancel == nil)
-        #expect(finished.log == "Loaded 3")
+        #expect(finished.status == .finished && finished.cancel == nil)
+        #expect(finished.log == AppLocalization.text("activity.result.commits", 3))
         #expect(finished.started >= before && finished.started <= reading)
         #expect(finished.elapsed != nil)
 
-        // 一次读取按标题各记一条，结果按位置对应，缺的一条没有结果，行上写状态
+        // 一次读取按操作各记一条，结果按位置对应，缺的一条没有结果，行上写状态
         _ = try await activities.recordRead(
-            ["A", "B", "C"],
+            [.read(.branches), .read(.remotes), .read(.tags)],
             in: location,
-            results: { _ in ["1", nil] }
+            results: { _ in [.readEntries(1), nil] }
         ) { 0 }
 
-        #expect(activities.items.prefix(3).map(\.title) == ["C", "B", "A"])
-        #expect(activities.items.prefix(3).map(\.log) == ["", "", "1"])
+        #expect(activities.items.prefix(3).map(\.operation) == [.read(.tags), .read(.remotes), .read(.branches)])
+        #expect(activities.items.prefix(3).map(\.log) == ["", "", AppLocalization.text("activity.result.entries", 1)])
 
         // 失败：日志是错误说明，错误照常抛出
         let error = RepositoryReadError.invalidQuery
 
         await #expect(throws: RepositoryReadError.self) {
-            try await activities.recordRead(["Load"], in: location) { () throws -> Int in
+            try await activities.recordRead([.read(.commits)], in: location) { () throws -> Int in
                 throw error
             }
         }
 
         let failed = try #require(activities.items.first)
-        #expect(failed.state == "activity.failed")
+        #expect(failed.status == .failed)
         #expect(failed.log == AppFailure(error: error, opening: false, location: location).details)
 
         // 取消：没有结果，日志为空
         let cancelled = Task {
-            try await activities.recordRead(["Load"], in: location) {
+            try await activities.recordRead([.read(.commits)], in: location) {
                 try await Task.sleep(for: .seconds(60))
             }
         }
@@ -76,15 +77,15 @@ struct ActivityReadTests {
         cancelled.cancel()
         _ = await cancelled.result
 
-        #expect(activities.items.first?.state == "activity.cancelled")
+        #expect(activities.items.first?.status == .cancelled)
         #expect(activities.items.first?.log.isEmpty ?? false)
 
         // 读取完成时任务已被取消、结果不再使用的，同样记为取消，结果仍交给调用方
         let superseded = Task {
             try await activities.recordRead(
-                ["Load"],
+                [.read(.commits)],
                 in: location,
-                results: { (count: Int) in ["Loaded \(count)"] }
+                results: { (count: Int) in [.readCommits(count)] }
             ) {
                 try? await Task.sleep(for: .seconds(60))
 
@@ -94,12 +95,12 @@ struct ActivityReadTests {
 
         superseded.cancel()
         #expect(try await superseded.value == 5)
-        #expect(activities.items.first?.state == "activity.cancelled")
+        #expect(activities.items.first?.status == .cancelled)
         #expect(activities.items.first?.log.isEmpty ?? false)
 
         // 不记录时只执行读取
         let count = activities.items.count
-        #expect(try await activities.recordRead(["Load"], in: location, records: false) { 7 } == 7)
+        #expect(try await activities.recordRead([.read(.commits)], in: location, records: false) { 7 } == 7)
         #expect(activities.items.count == count)
     }
 
@@ -121,22 +122,28 @@ struct ActivityReadTests {
 
         #expect(
             await first.changes(of: .branches, items: ["a": "1", "b": "1"], in: location)
-                == changes(0, 2, 0)
+                == ActivityChangeCounts(updated: 0, added: 2, deleted: 0)
         )
 
         #expect(
             await first.changes(of: .branches, items: ["a": "2", "c": "1"], in: location)
-                == changes(1, 1, 1)
+                == ActivityChangeCounts(updated: 1, added: 1, deleted: 1)
         )
 
         #expect(
             await first.changes(of: .branches, items: ["a": "2", "c": "1"], in: location)
-                == changes(0, 0, 0)
+                == ActivityChangeCounts(updated: 0, added: 0, deleted: 0)
         )
 
         // 别的类与别的仓库还没有基准
-        #expect(await first.changes(of: .stashes, items: ["s": "0"], in: location) == changes(0, 1, 0))
-        #expect(await first.changes(of: .branches, items: ["a": "2"], in: other) == changes(0, 1, 0))
+        #expect(
+            await first.changes(of: .stashes, items: ["s": "0"], in: location)
+                == ActivityChangeCounts(updated: 0, added: 1, deleted: 0)
+        )
+        #expect(
+            await first.changes(of: .branches, items: ["a": "2"], in: other)
+                == ActivityChangeCounts(updated: 0, added: 1, deleted: 0)
+        )
 
         await first.baselineWrite?.value
 
@@ -152,8 +159,8 @@ struct ActivityReadTests {
 
         async let stashes = second.changes(of: .stashes, items: ["s": "1"], in: location)
 
-        #expect(await branches == changes(0, 1, 0))
-        #expect(await stashes == changes(1, 0, 0))
+        #expect(await branches == ActivityChangeCounts(updated: 0, added: 1, deleted: 0))
+        #expect(await stashes == ActivityChangeCounts(updated: 1, added: 0, deleted: 0))
 
         // 写入依次进行，最后落在文件里的是两类都换上之后的基准
         await second.baselineWrite?.value

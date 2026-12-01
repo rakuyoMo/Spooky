@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
@@ -199,7 +200,7 @@ extension PullRequestListView {
     }
 
     /// 读取失败的说明；令牌被拒绝或权限不足时提供重新认证的入口。
-    private func failureNotice(_ failure: AppFailure) -> some View {
+    private func failureNotice(_ failure: CoreFailure) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             FailureDetailsView(failure: failure)
 
@@ -365,7 +366,12 @@ private struct PullRequestAccountChoice: View {
                 EmptyStateButton(AppLocalization.text("pullRequests.chooseAccount.submit")) {
                     guard let selection, let url = session.pullRequests.remoteURL else { return }
 
-                    PullRequestAssociations.set(PullRequestAssociation(account: selection), for: url)
+                    PullRequestAssociations.set(
+                        PullRequestAssociation(account: selection),
+                        for: url,
+                        in: session.engine.persistence
+                    )
+                    session.engine.credentials.reload()
                     session.reloadPullRequests()
                 }
                 .disabled(selection == nil)

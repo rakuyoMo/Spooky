@@ -31,10 +31,9 @@ extension RepositorySession {
     ///
     /// - Returns: 是否已开始执行。
     func publishRepository(_ publication: RepositoryPublication) -> Bool {
-        let title = AppLocalization.text("publish.title")
         let client = pullRequests.accounts.client(for: publication.account)
 
-        return performHosting(title: title, client: client) { [weak self] client in
+        return performHosting(operation: .hosting(.publishRepository), client: client) { [weak self] client in
             let repository = try await client.createRepository(
                 named: publication.name,
                 description: publication.description,
@@ -60,7 +59,7 @@ extension RepositorySession {
 
                 _ = try await RepositorySync(runner: runner).pushBranchesAndTags(to: remote, onOutput: output.receive)
             },
-            title: AppLocalization.text("publish.push.title"),
+            operation: .hosting(.publishPush),
             target: .push(remote),
             touchesWorkingCopy: false,
             available: { $0.canPublishRepository }

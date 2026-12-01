@@ -1,10 +1,16 @@
 import AppKit
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
 // MARK: - Alerts
 
 extension RepositoryWindowController {
+    /// 以 Git 错误框挂成 sheet；将核心层的结构化错误渲染为当前语言后展示。
+    func showFailure(_ failure: CoreFailure) {
+        showFailure(FailureLocalizer.localize(failure))
+    }
+
     /// 以 Git 错误框挂成 sheet；窗口已有 sheet 时叠在它上面，如执行期间保持打开的表单，关掉后回到那个 sheet。
     /// 拉大后的尺寸记在 `GitErrorDialog` 名下。
     func showFailure(_ failure: AppFailure) {
@@ -19,6 +25,11 @@ extension RepositoryWindowController {
                 chooseAnother: failure.isOpeningFailure ? { self?.chooseAnotherRepository(after: failure) } : nil
             )
         }
+    }
+
+    /// 读取仓库状态失败：接收核心层的结构化错误并在表现层本地化后展示。
+    func presentReadFailure(_ error: any Error, _ failure: CoreFailure) {
+        presentReadFailure(error, FailureLocalizer.localize(failure))
     }
 
     /// 读取仓库状态失败：仓库已不在原处时整个窗口换成丢失页，与打开时就找不到的是同一页；
@@ -153,16 +164,18 @@ extension RepositoryWindowController {
 
     /// 核对结果的说明：没有新的核对表示写入未在服务器上开始，否则比较写入前后的 HEAD。
     static func recoveryMessage(_ write: InterruptedWrite, snapshot: RemoteRecoverySnapshot?) -> String {
+        let title = OperationLocalizer.title(of: write.operation)
+
         guard let snapshot else {
-            return AppLocalization.text("recovery.notStarted", write.title)
+            return AppLocalization.text("recovery.notStarted", title)
         }
 
         let before = write.branch?.oid
         let after = snapshot.status.branch.oid
         let name: (String?) -> String = { $0.map { String($0.prefix(8)) } ?? AppLocalization.text("recovery.unborn") }
         let summary = before == after
-            ? AppLocalization.text("recovery.unchanged", write.title, name(after))
-            : AppLocalization.text("recovery.changed", write.title, name(before), name(after))
+            ? AppLocalization.text("recovery.unchanged", title, name(after))
+            : AppLocalization.text("recovery.changed", title, name(before), name(after))
         let state = AppLocalization.text(
             "connection.recovery",
             snapshot.status.branch.head ?? AppLocalization.text("branch.detachedShort"),

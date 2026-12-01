@@ -37,8 +37,8 @@ extension SettingsPage {
     ]
 
     /// 克隆目录、终端、自动获取、历史、工作区列表与窗口恢复等通用设置。
-    static let general = SettingsPage(key: "settings.general", symbol: "gearshape") { _ in
-        AnyView(GeneralSettingsView())
+    static let general = SettingsPage(key: "settings.general", symbol: "gearshape") { engine in
+        AnyView(GeneralSettingsView(settings: engine.settings))
     }
 
     /// App 的浅色、深色或跟随系统外观。

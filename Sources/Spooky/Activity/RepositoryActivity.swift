@@ -2,61 +2,33 @@ import Foundation
 import Observation
 import SpookyKit
 
-// MARK: - ActivityKind
+// MARK: - ActivityNoteEntry
 
-/// Activity 按操作类型分的三页。
-enum ActivityKind: String, CaseIterable, Codable, Sendable {
-    /// 要连接远端传输对象或引用的操作，如获取、拉取与推送；记录保存在本机，重新启动后还在。
-    case remote
+/// 附加在 Activity 记录中的结构化说明条目及其所属输出流与换行格式。
+struct ActivityNoteEntry: Equatable, Sendable {
+    /// 结构化日志条目。
+    let note: ActivityLogNote
 
-    /// 各仓库的其它 Git 操作，只在内存里保留最近的 100 条。
-    case repository
+    /// 是否归属标准错误流（false 表示标准输出流）。
+    let isError: Bool
 
-    /// 对托管服务的接口请求。
-    case service
-}
+    /// 渲染前是否补前置换行。
+    let leadingNewline: Bool
 
-// MARK: - ActivityTransfer
+    /// 渲染后是否补尾随换行。
+    let trailingNewline: Bool
 
-/// Remote 页记录的传输方向，决定行首的图标、标题的动词与进度按哪几个阶段算。
-enum ActivityTransfer: String, CaseIterable, Codable, Sendable {
-    /// 获取。
-    case fetch
-
-    /// 拉取，以及子模块、Pull Request 检出等其余要连接远端的操作。
-    case pull
-
-    /// 推送，包括发布、删除与重命名远端的引用。
-    case push
-}
-
-// MARK: - ActivityTarget
-
-/// Remote 页记录连接的对象：传输方向、远端名与传给 git 的 refspec，决定行首的图标与标题。
-struct ActivityTarget: Codable, Equatable, Sendable {
-    /// 传输方向。
-    let transfer: ActivityTransfer
-
-    /// 远端名；同时连接几个远端、连接的不是本仓库的远端时为 nil。
-    let remote: String?
-
-    /// 拉取与推送分支时写在标题里远端名后面的引用：拉取与同步里的推送写远端分支，如 `refs/heads/main`；
-    /// 其余推送写传给 git 的 refspec，如 `refs/heads/main:refs/heads/main`。其余操作为 nil。
-    let refspec: String?
-
-    /// 获取一个远端；获取全部远端时传 nil。
-    static func fetch(_ remote: String?) -> Self {
-        Self(transfer: .fetch, remote: remote, refspec: nil)
-    }
-
-    /// 从远端拉取。
-    static func pull(_ remote: String?, refspec: String? = nil) -> Self {
-        Self(transfer: .pull, remote: remote, refspec: refspec)
-    }
-
-    /// 推送到远端。
-    static func push(_ remote: String?, refspec: String? = nil) -> Self {
-        Self(transfer: .push, remote: remote, refspec: refspec)
+    /// 构造结构化日志条目。
+    init(
+        _ note: ActivityLogNote,
+        isError: Bool = false,
+        leadingNewline: Bool = false,
+        trailingNewline: Bool = false
+    ) {
+        self.note = note
+        self.isError = isError
+        self.leadingNewline = leadingNewline
+        self.trailingNewline = trailingNewline
     }
 }
 
@@ -78,8 +50,11 @@ final class RepositoryActivity: Identifiable {
     /// 从本机读回的记录，不是本次运行里发生的。
     let isRestored: Bool
 
-    /// 已本地化的操作名称。
-    let title: String
+    /// 结构化操作描述符；从旧版归档读回且无描述符时为 nil。
+    let operation: OperationDescriptor?
+
+    /// 升级前旧归档中遗留的纯文本标题；新记录为 nil。
+    let legacyTitle: String?
 
     /// 开始时间；排队的写操作开始执行时改成开始执行的时刻。
     var started: Date
@@ -92,8 +67,8 @@ final class RepositoryActivity: Identifiable {
     /// 结束时间，由 `RepositoryActivities.finish` 写入；进行中与从本机读回的记录为 nil。
     var ended: Date? = nil
 
-    /// 进行中、等待中、完成、失败、取消或已跳过的本地化状态键。
-    var state = "activity.running"
+    /// 进行中、等待中、完成、失败、取消、已跳过或同步步骤的结构化状态。
+    var status = ActivityStatus.running
 
     /// 在写队列里等待时就结束了（取消或已跳过），没有执行；侧边栏的活动区据此再列它 4 s。
     var endedWhileWaiting = false
@@ -107,15 +82,18 @@ final class RepositoryActivity: Identifiable {
     /// 正在运行时提供取消入口，结束后清空。
     var cancel: (() -> Void)?
 
+    /// 核心层附加的结构化日志条目，由 UI 壳层按当前语言渲染。
+    private(set) var noteEntries: [ActivityNoteEntry] = []
+
     /// stdout 与 stderr 分别积累字节，避免 UTF-8 跨块乱码。
     private var stdout = ActivityOutput()
 
     /// 原始 stderr 进度。
     private var stderr = ActivityOutput()
 
-    /// 已完成、失败、取消或已跳过；进行中的同步把状态换成了步骤名，仍算进行中，排队等待的也不算结束。
+    /// 已完成、失败、取消或已跳过；进行中的同步把状态换成了步骤，仍算进行中，排队等待的也不算结束。
     var isEnded: Bool {
-        ["activity.finished", "activity.failed", "activity.cancelled", "activity.skipped"].contains(state)
+        status.isEnded
     }
 
     /// 从开始到结束的秒数；还没结束或从本机读回的记录为 nil。
@@ -123,22 +101,19 @@ final class RepositoryActivity: Identifiable {
         ended.map { $0.timeIntervalSince(started) }
     }
 
-    /// 日志里最后一个给人读的非空行，原样保留行首的空白；与 `log` 的拼法一致，stderr 有内容时取它的，否则取 stdout 的。
-    /// 没有这样的行时为 nil。
-    ///
-    /// stdout 里 `fetch --porcelain` 的结果行是给程序读的，不算。
-    var lastLine: String? {
-        stderr.lastLine() ?? stdout.lastLine { RemoteReferenceUpdate(fetchLine: $0) == nil }
+    /// 原始标准输出文本。
+    var rawStandardOutput: String {
+        String(decoding: stdout.data, as: UTF8.self)
     }
 
-    /// 两路输出整段拼成的日志，进度里的 `\r` 已覆盖当前行。
-    var log: String {
-        [
-            String(decoding: stdout.data, as: UTF8.self),
-            String(decoding: stderr.data, as: UTF8.self),
-        ]
-        .filter { !$0.isEmpty }
-        .joined(separator: "\n")
+    /// 原始标准错误文本。
+    var rawStandardError: String {
+        String(decoding: stderr.data, as: UTF8.self)
+    }
+
+    /// 原始输出流中最后一个给人读的非空行。
+    var rawLastLine: String? {
+        stderr.lastLine() ?? stdout.lastLine { RemoteReferenceUpdate(fetchLine: $0) == nil }
     }
 
     /// 保存到本机的内容；没有仓库的记录不保存。
@@ -152,9 +127,10 @@ final class RepositoryActivity: Identifiable {
             kind: kind,
             target: target,
             repository: repository,
-            title: title,
+            operation: operation,
+            legacyTitle: legacyTitle,
             started: started,
-            state: state,
+            status: status,
             stdout: stdout.data,
             stderr: stderr.data
         )
@@ -165,13 +141,13 @@ final class RepositoryActivity: Identifiable {
     /// - Parameters:
     ///   - kind: 记录所在的页。
     ///   - repository: 带主机前缀的仓库身份；不属于仓库的托管服务请求为 nil。
-    ///   - title: 已本地化的操作名称。
+    ///   - operation: 结构化操作描述符。
     ///   - started: 开始时间；读取结束后才插入的记录传入读取开始的时刻。
     ///   - target: Remote 页记录连接的对象；其余两页为 nil。
     init(
         kind: ActivityKind,
         repository: RepositoryLocation?,
-        title: String,
+        operation: OperationDescriptor,
         started: Date = Date(),
         target: ActivityTarget? = nil
     ) {
@@ -179,7 +155,8 @@ final class RepositoryActivity: Identifiable {
         self.kind = kind
         self.repository = repository
         isRestored = false
-        self.title = title
+        self.operation = operation
+        legacyTitle = nil
         self.started = started
         self.target = target
     }
@@ -188,13 +165,13 @@ final class RepositoryActivity: Identifiable {
     ///
     /// - Parameters:
     ///   - repository: 带主机前缀的仓库身份。
-    ///   - title: 已本地化的操作名称。
+    ///   - operation: 结构化操作描述符。
     ///   - target: 连接的对象；不连接远端的写操作为 nil。
-    convenience init(repository: RepositoryLocation, title: String, target: ActivityTarget?) {
+    convenience init(repository: RepositoryLocation, operation: OperationDescriptor, target: ActivityTarget?) {
         self.init(
             kind: target == nil ? .repository : .remote,
             repository: repository,
-            title: title,
+            operation: operation,
             target: target
         )
     }
@@ -205,10 +182,11 @@ final class RepositoryActivity: Identifiable {
         kind = record.kind
         repository = record.repository
         isRestored = true
-        title = record.title
+        operation = record.operation
+        legacyTitle = record.legacyTitle
         started = record.started
         target = record.target
-        state = record.state
+        status = record.status
         stdout = ActivityOutput(data: record.stdout)
         stderr = ActivityOutput(data: record.stderr)
     }
@@ -222,6 +200,23 @@ final class RepositoryActivity: Identifiable {
         case .standardError(let data):
             updateProgress(with: stderr.append(data))
         }
+    }
+
+    /// 追加一条结构化日志说明，由表现层按当前语言渲染。
+    func appendNote(
+        _ note: ActivityLogNote,
+        isError: Bool = false,
+        leadingNewline: Bool = false,
+        trailingNewline: Bool = false
+    ) {
+        noteEntries.append(
+            ActivityNoteEntry(
+                note,
+                isError: isError,
+                leadingNewline: leadingNewline,
+                trailingNewline: trailingNewline
+            )
+        )
     }
 }
 
@@ -344,24 +339,21 @@ final class RepositoryActivities {
         archive.save(record)
     }
 
-    /// 把一次托管服务请求记进 Service 页：开始时插入进行中的记录，结束时按结果写状态与日志。
-    ///
-    /// 成功写 Finished，日志只有 `log` 给出的服务端结果；失败写 Failed，日志是错误说明；任务被取消时写 Cancelled。
-    /// 错误照常抛给调用方，由调用方显示。
+    /// 把一次托管服务请求记进 Service 页：开始时插入进行中的记录，结束时按结果写状态与结构化错误日志。
     ///
     /// - Parameters:
-    ///   - title: 记录的标题。
+    ///   - operation: 结构化操作描述符。
     ///   - repository: 请求所属的仓库；校验账号这类不属于仓库的请求为 nil。
     ///   - log: 成功时要写进日志的服务端结果；读取不写响应内容。
     ///   - request: 经账号的客户端发出的请求。
     /// - Returns: 请求的结果。
     func recordHosting<Value>(
-        title: String,
+        operation: OperationDescriptor,
         repository: RepositoryLocation?,
         log: (Value) -> String? = { _ in nil },
         _ request: () async throws -> Value
     ) async throws -> Value {
-        let activity = RepositoryActivity(kind: .service, repository: repository, title: title)
+        let activity = RepositoryActivity(kind: .service, repository: repository, operation: operation)
         insert(activity)
 
         // 成功、失败与取消都在返回之前结束记录
@@ -374,19 +366,19 @@ final class RepositoryActivities {
                 activity.append(.standardOutput(Data(message.utf8)))
             }
 
-            activity.state = "activity.finished"
+            activity.status = .finished
             return value
         } catch {
             // 换远端、关仓库或关对话框取消的请求不算失败，日志不写错误说明
             if Task.isCancelled || error is CancellationError {
-                activity.state = "activity.cancelled"
+                activity.status = .cancelled
                 throw error
             }
 
-            // 日志写错误的原文，与界面上显示的相同
-            let failure = AppFailure(error: error, opening: false, location: repository)
-            activity.append(.standardError(Data(failure.details.utf8)))
-            activity.state = "activity.failed"
+            // 日志写入结构化核心错误，由表现层按当前语言渲染原文
+            let failure = CoreFailure(error: error, opening: false, location: repository)
+            activity.appendNote(.failure(failure), isError: true)
+            activity.status = .failed
             throw error
         }
     }

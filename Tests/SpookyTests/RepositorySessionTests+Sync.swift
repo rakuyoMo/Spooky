@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -21,7 +22,7 @@ extension RepositorySessionTests {
         let session = try await openSession(runner)
         defer { session.close() }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         // 新分支没有跟踪分支，快速推送不开始写入，只说明原因
@@ -30,8 +31,9 @@ extension RepositorySessionTests {
         session.quickPush()
 
         #expect(!session.isWriting)
-        #expect(failures.last?.title == AppLocalization.text("error.synchronization"))
-        #expect(failures.last?.message.hasPrefix(AppLocalization.text("sync.error.upstream")) ?? false)
+        let lastFailure = failures.last.map(FailureLocalizer.localize)
+        #expect(lastFailure?.title == AppLocalization.text("error.synchronization"))
+        #expect(lastFailure?.message.hasPrefix(AppLocalization.text("sync.error.upstream")) ?? false)
 
         // 同步成功：推上去的是 topic 的提交，两条记录的标题都只写远端分支
         #expect(session.sync(remote: "origin", branch: "refs/heads/main", options: SyncOptions()))
@@ -44,7 +46,7 @@ extension RepositorySessionTests {
             .pull("origin", refspec: "refs/heads/main"),
         ])
 
-        #expect(records.allSatisfy { $0.state == "activity.finished" })
+        #expect(records.allSatisfy { $0.status == .finished })
 
         let pushed = try await runner.run(["rev-parse", "--verify", "refs/remotes/origin/main"])
         let topic = try await runner.run(["rev-parse", "--verify", "refs/heads/topic"])
@@ -89,7 +91,7 @@ extension RepositorySessionTests {
         runner: GitRunner,
         directory: URL
     ) async throws {
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         let hook = directory.appending(path: "remote.git/hooks/pre-receive")
@@ -105,12 +107,12 @@ extension RepositorySessionTests {
         await session.writeTask?.value
 
         let completed = ListFormatter.localizedString(
-            byJoining: [SyncProgress.name(.fetch), SyncProgress.name(.pull)]
+            byJoining: [OperationLocalizer.syncStep(.fetch), OperationLocalizer.syncStep(.pull)]
         )
-        let note = AppLocalization.text("sync.stopped", SyncProgress.name(.push), completed)
+        let note = AppLocalization.text("sync.stopped", OperationLocalizer.syncStep(.push), completed)
 
         #expect(failures.count == 1)
-        #expect(failures.first?.message.hasPrefix(note) ?? false)
+        #expect(failures.first.map(FailureLocalizer.localize)?.message.hasPrefix(note) ?? false)
 
         // 新的在前：推送记录在拉取记录之前
         let records = Array(remoteRecords(runner, in: session.activities).prefix(2))
@@ -120,7 +122,7 @@ extension RepositorySessionTests {
             .pull("origin", refspec: "refs/heads/main"),
         ])
 
-        #expect(records.map(\.state) == ["activity.failed", "activity.finished"])
+        #expect(records.map(\.status) == [.failed, .finished])
         #expect(records.first?.log.contains("pre-receive hook declined") ?? false)
     }
 }

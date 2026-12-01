@@ -124,21 +124,3 @@ final class CommitSignatureStore {
         signatures = [:]
     }
 }
-
-// MARK: - Presentation
-
-extension SignatureStatus {
-    /// 签名弹窗与详情里显示的状态文字。
-    var title: String {
-        switch self {
-        case .good: AppLocalization.text("signature.good")
-        case .bad: AppLocalization.text("signature.bad")
-        case .unknownValidity: AppLocalization.text("signature.unknownValidity")
-        case .expiredSignature: AppLocalization.text("signature.expiredSignature")
-        case .expiredKey: AppLocalization.text("signature.expiredKey")
-        case .revokedKey: AppLocalization.text("signature.revokedKey")
-        case .cannotCheck: AppLocalization.text("signature.cannotCheck")
-        case .unsigned: AppLocalization.text("signature.unsigned")
-        }
-    }
-}

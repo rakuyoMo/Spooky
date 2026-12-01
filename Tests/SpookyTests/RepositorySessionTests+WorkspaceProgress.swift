@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -43,7 +44,7 @@ extension RepositorySessionTests {
         let session = RepositorySession(makeRunner: { _ in gated })
         defer { session.close() }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         session.display(fixture.location)

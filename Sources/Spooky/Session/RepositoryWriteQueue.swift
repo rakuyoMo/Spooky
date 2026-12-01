@@ -11,8 +11,8 @@ final class RepositoryWrite {
     /// 写操作所在的仓库。
     let location: RepositoryLocation
 
-    /// 已本地化的操作名称，写进日志与后面排着的写操作被取消的原因。
-    let title: String
+    /// 结构化操作描述符，写进日志与后面排着的写操作被取消的原因。
+    let operation: OperationDescriptor
 
     /// 不由用户直接发起的写操作（自动获取）：不排队，用户发起的写操作排进来时停下让路，失败时不取消后面排着的写操作。
     let isBackground: Bool
@@ -23,9 +23,9 @@ final class RepositoryWrite {
     /// 等待中的 Activity 记录与它所在的列表；立即执行的写操作没有。
     var waiting: (record: RepositoryActivity, activities: RepositoryActivities)? = nil
 
-    /// 后台写操作执行期间给用户发起的写操作让路：在记录里写明让给了谁，再停下；参数是那个操作的名称。
+    /// 后台写操作执行期间给用户发起的写操作让路：在记录里写明让给了谁，再停下；参数是那个操作的结构化描述符。
     /// 由执行段设置，队列只调用一次。
-    var giveWay: ((String) -> Void)? = nil
+    var giveWay: ((OperationDescriptor) -> Void)? = nil
 
     /// 提交它的会话；仓库管理详情区的写入没有会话。
     private(set) weak var session: RepositorySession? = nil
@@ -56,7 +56,7 @@ final class RepositoryWrite {
     /// - Parameters:
     ///   - location: 写操作所在的仓库。
     ///   - session: 提交它的会话；仓库管理详情区的写入传 nil。
-    ///   - title: 已本地化的操作名称。
+    ///   - operation: 结构化操作描述符。
     ///   - isBackground: 是否不由用户直接发起。
     ///   - touchesWorkingCopy: 是否改动工作区或索引。
     ///   - available: 轮到时的核对；nil 时只核对仓库能否写入。
@@ -65,7 +65,7 @@ final class RepositoryWrite {
     init(
         location: RepositoryLocation,
         session: RepositorySession?,
-        title: String,
+        operation: OperationDescriptor,
         isBackground: Bool = false,
         touchesWorkingCopy: Bool = true,
         available: (@MainActor (RepositorySession) -> Bool)? = nil,
@@ -75,7 +75,7 @@ final class RepositoryWrite {
         self.location = location
         self.session = session
         generation = session?.generation ?? 0
-        self.title = title
+        self.operation = operation
         self.isBackground = isBackground
         self.touchesWorkingCopy = touchesWorkingCopy
         self.available = available
@@ -92,7 +92,7 @@ final class RepositoryWrite {
 @MainActor
 @Observable
 final class RepositoryWriteQueue {
-    /// 在队列里被取消与轮到时没有执行的日志；只记操作名与原因类别。
+    /// 在队列里被取消与轮到时没有执行的日志；只记操作描述符与原因类别。
     private nonisolated static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "RepositoryWriteQueue")
 
     /// 各仓库的队列；空闲的仓库没有项。
@@ -148,7 +148,7 @@ final class RepositoryWriteQueue {
         }
 
         current.giveWay = nil
-        giveWay(write.title)
+        giveWay(write.operation)
     }
 
     /// 轮到时在询问用户的写操作得到答复后开始执行：它仍占着轮次时登记为执行中并返回真；已被取消时返回假。
@@ -180,7 +180,7 @@ final class RepositoryWriteQueue {
             return
         }
 
-        remove(in: write.location, reason: .failure(write.title)) { _ in true }
+        remove(in: write.location, reason: .failure(write.operation)) { _ in true }
     }
 
     /// 用户在活动区或 Activity 窗口取消一项等待中的写操作。
@@ -314,7 +314,8 @@ extension RepositoryWriteQueue {
 
         for write in removed {
             write.end(reason)
-            Self.logger.info("排队的写操作没有执行：\(write.title, privacy: .public)，原因 \(reason.category, privacy: .public)")
+            let name = String(describing: write.operation)
+            Self.logger.info("排队的写操作没有执行：\(name, privacy: .public)，原因 \(reason.category, privacy: .public)")
         }
 
         advance(location, after: nil)
@@ -325,12 +326,12 @@ extension RepositoryWriteQueue {
 
 extension RepositoryWriteQueue {
     /// 等待中的写操作没有执行就结束的原因。
-    enum Reason {
+    enum Reason: Equatable, Sendable {
         /// 用户在活动区或 Activity 窗口取消。
         case user
 
-        /// 执行中的写操作失败，附它的名称。
-        case failure(String)
+        /// 执行中的写操作失败，附它的结构化操作描述符。
+        case failure(OperationDescriptor)
 
         /// 提交它的窗口已关闭或换了仓库，或 App 退出。
         case closed
@@ -341,20 +342,20 @@ extension RepositoryWriteQueue {
         /// 轮到时核对不通过。
         case changed
 
-        /// 记录的状态键：核对不通过记为已跳过，其余记为取消。
-        var state: String {
+        /// 记录的结构化状态：核对不通过记为已跳过，其余记为取消。
+        var status: ActivityStatus {
             switch self {
-            case .changed: "activity.skipped"
-            case .user, .failure, .closed, .disconnected: "activity.cancelled"
+            case .changed: .skipped
+            case .user, .failure, .closed, .disconnected: .cancelled
             }
         }
 
-        /// 写进记录输出的说明；用户取消、关窗与退出不写。
-        var detail: String? {
+        /// 附加到记录输出的结构化说明；用户取消、关窗与退出不写。
+        var note: ActivityLogNote? {
             switch self {
-            case .failure(let title): AppLocalization.text("queue.cancelledAfterFailure", title)
-            case .changed: AppLocalization.text("queue.notRun")
-            case .disconnected: AppLocalization.text("queue.cancelledDisconnected")
+            case .failure(let operation): .queueCancelledAfterFailure(operation)
+            case .changed: .queueSkipped
+            case .disconnected: .queueCancelledDisconnected
             case .user, .closed: nil
             }
         }
@@ -385,14 +386,14 @@ extension RepositoryWrite {
         start?(self) ?? true
     }
 
-    /// 没有执行就结束：等待中的记录写上状态与原因后结束，撤回先显示的目标状态。
+    /// 没有执行就结束：等待中的记录写上结构化状态与原因后结束，撤回先显示的目标状态。
     fileprivate func end(_ reason: RepositoryWriteQueue.Reason) {
         if let waiting {
-            if let detail = reason.detail {
-                waiting.record.append(.standardError(Data((detail + "\n").utf8)))
+            if let note = reason.note {
+                waiting.record.appendNote(note, isError: true, trailingNewline: true)
             }
 
-            waiting.record.state = reason.state
+            waiting.record.status = reason.status
             waiting.record.endedWhileWaiting = true
             waiting.activities.finish(waiting.record)
         }

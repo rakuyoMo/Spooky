@@ -245,7 +245,7 @@ extension PullRequestListTests {
 
             let session = RepositorySession(makeRunner: { _ in runner })
             session.pullRequests.accounts = accounts
-            session.pullRequests.defaults = defaults
+            session.pullRequests.persistence = UserDefaultsPersistence(defaults: defaults)
             session.pullRequests.load(runner: runner)
 
             await until { session.pullRequests.isLoaded }

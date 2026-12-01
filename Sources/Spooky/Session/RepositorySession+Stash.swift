@@ -19,11 +19,11 @@ enum StashRequest {
 
 /// 被本地改动挡住、或开始前就有本地改动的写操作；用户选择储藏后原样执行。
 struct AutoStashRequest {
-    /// 已本地化的操作名称。
-    let title: String
+    /// 结构化操作描述符。
+    let operation: OperationDescriptor
 
-    /// 原操作的整页进度标题，重新执行时沿用；不占用工作区的操作为 nil。
-    var progress: String? = nil
+    /// 原操作的整页进度描述符，重新执行时沿用；不占用工作区的操作为 nil。
+    var progress: WorkspaceProgressDescriptor? = nil
 
     /// 开始前询问的检出在 Activity 里连接的对象，执行时沿用。
     var target: ActivityTarget? = nil
@@ -34,8 +34,8 @@ struct AutoStashRequest {
     /// 原操作的执行闭包。
     let action: @Sendable (GitRunner, WriteContext) async throws -> Void
 
-    /// 原操作失败时补在错误说明前的一段话，储藏后重新执行时沿用。
-    var failureNote: (() -> String?)? = nil
+    /// 原操作失败时补在错误说明前的结构化补充说明，储藏后重新执行时沿用。
+    var failureNote: (() -> FailureNoteDescriptor?)? = nil
 
     /// 原操作能否撤销；储藏、重新执行与恢复储藏合起来按同一声明记录。
     var undo = UndoRecording.irreversible
@@ -94,7 +94,7 @@ extension RepositorySession {
 
         // 快速版本沿用对话框记住的 “包含未跟踪文件” 选项；部分储藏总是带上所选的未跟踪文件
         if quick {
-            let untracked = UserDefaults.standard.bool(forKey: "stashIncludeUntracked")
+            let untracked = EngineSettings.load(from: engine.persistence).stashIncludesUntracked
             saveStash(snapshot: snapshot, message: "", includeUntracked: untracked, entries: entries)
         } else {
             onStashRequest?(.save(snapshot: snapshot, entries: entries))
@@ -111,25 +111,17 @@ extension RepositorySession {
     func deleteStashes(_ selected: [StashEntry]) {
         guard canDelete(selected), let first = selected.first else { return }
         let repository = repository
-        let single = selected.count == 1
-
-        // 标题与主按钮相同，也是 Activity 与撤销记录的名称
-        let title = AppLocalization.text(single ? "stash.delete" : "stash.deleteStashes")
-        let message = single
-            ? AppLocalization.text("stash.delete.confirm", first.title)
-            : AppLocalization.text("stash.deleteStashes.confirm", selected.count)
+        let operation: OperationDescriptor = selected.count == 1 ? .stash(.delete) : .stash(.deleteMultiple)
 
         onConfirm?(ConfirmationRequest(
-            title: title,
-            message: message,
-            submitTitle: title,
+            prompt: .deleteStashes(firstTitle: first.title, count: selected.count),
             helpArticle: .deleteStashes
         ) { [weak self] in
             guard let self, self.repository == repository else { return }
 
             performGit(
                 { runner, _ in try await RepositoryStashes(runner: runner).drop(selected) },
-                title: title,
+                operation: operation,
                 touchesWorkingCopy: false,
                 undo: .reversible,
                 available: { $0.canDelete(selected) }
@@ -143,7 +135,7 @@ extension RepositorySession {
 
         performGit(
             { runner, _ in try await RepositoryStashes(runner: runner).apply(change, from: stash) },
-            title: AppLocalization.text("stash.applyFile"),
+            operation: .stash(.applyFile),
             undo: .reversible,
             available: { $0.canApply(stash) }
         )
@@ -156,7 +148,7 @@ extension RepositorySession {
     func saveStash(snapshot: Bool, message: String, includeUntracked: Bool, entries: [StatusEntry]) -> Bool {
         let selection = entries.isEmpty ? nil : entries
         let untracked = selection == nil ? includeUntracked : true
-        let title = AppLocalization.text(snapshot ? "stash.snapshot" : "stash.save")
+        let operation: OperationDescriptor = snapshot ? .stash(.snapshot) : .stash(.save)
 
         return performGit(
             { runner, _ in
@@ -168,7 +160,7 @@ extension RepositorySession {
                     try await stashes.save(message: message, includeUntracked: untracked, entries: selection)
                 }
             },
-            title: title,
+            operation: operation,
             undo: .reversible,
             available: { session in entries.isEmpty ? session.canSaveStash : session.canStash(entries) }
         )
@@ -183,7 +175,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryStashes(runner: runner).apply(stash, restoreIndex: restoreIndex, drop: drop)
             },
-            title: AppLocalization.text("stash.apply"),
+            operation: .stash(.apply),
             undo: .reversible,
             available: { $0.canApply(stash) }
         )
@@ -193,6 +185,11 @@ extension RepositorySession {
 // MARK: - Auto Stash
 
 extension RepositorySession {
+    /// 设置 “Always offer to stash local changes”，默认开启。
+    var offersAutoStash: Bool {
+        EngineSettings.load(from: engine.persistence).offersAutoStash
+    }
+
     /// 检出、拉取与合并被本地改动挡住：Spooky 发起前的干净工作区检查，或 Git 拒绝覆盖未提交的改动。
     static func isBlockedByLocalChanges(_ error: any Error) -> Bool {
         if case .dirtyWorkingCopy = error as? RepositorySyncError {
@@ -204,19 +201,19 @@ extension RepositorySession {
 
     /// 写操作被本地改动挡住时按设置询问是否先储藏；返回是否已转为询问，未询问时调用方照常报告失败。
     ///
-    /// 在失败的写操作结束之前调用，重新执行时沿用它此刻的整页进度标题。
+    /// 在失败的写操作结束之前调用，重新执行时沿用它此刻的整页进度描述符。
     func offerAutoStash(
         after error: any Error,
-        title: String,
+        operation: OperationDescriptor,
         action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
-        failureNote: (() -> String?)? = nil,
+        failureNote: (() -> FailureNoteDescriptor?)? = nil,
         undo: UndoRecording = .irreversible
     ) -> Bool {
-        guard Self.offersAutoStash, Self.isBlockedByLocalChanges(error), let onStashRequest else { return false }
+        guard offersAutoStash, Self.isBlockedByLocalChanges(error), let onStashRequest else { return false }
 
         let request = AutoStashRequest(
-            title: title,
-            progress: workspaceProgress?.title,
+            operation: operation,
+            progress: workspaceProgress?.kind,
             error: error,
             action: action,
             failureNote: failureNote,
@@ -234,8 +231,8 @@ extension RepositorySession {
     ///
     /// - Parameters:
     ///   - action: 检出的执行闭包。
-    ///   - title: 已本地化的操作名称。
-    ///   - progress: 整页进度的标题。
+    ///   - operation: 结构化操作描述符。
+    ///   - progress: 整页进度的结构化描述符。
     ///   - target: 要连接远端的检出传入连接的对象，记在 Activity 的 Remote 页。
     ///   - offersAutoStash: 没有先询问、执行时被本地改动挡住后是否再询问；先建分支再检出的写入重新执行会因分支已存在而失败，
     ///     不再询问。
@@ -246,8 +243,8 @@ extension RepositorySession {
     func performCheckout(
         _ action:
         @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
-        title: String,
-        progress: String,
+        operation: OperationDescriptor,
+        progress: WorkspaceProgressDescriptor,
         target: ActivityTarget? = nil,
         offersAutoStash: Bool = true,
         undo: UndoRecording = .reversible,
@@ -256,10 +253,10 @@ extension RepositorySession {
         let modified = status?.entries.contains { $0.kind == .tracked } ?? false
         let idle = repository.map(engine.writeQueue.isIdle) ?? true
 
-        guard canWrite, idle, modified, Self.offersAutoStash, onStashRequest != nil else {
+        guard canWrite, idle, modified, self.offersAutoStash, onStashRequest != nil else {
             return performGit(
                 action,
-                title: title,
+                operation: operation,
                 progress: progress,
                 target: target,
                 offersAutoStash: offersAutoStash,
@@ -270,7 +267,7 @@ extension RepositorySession {
         }
 
         let request = AutoStashRequest(
-            title: title,
+            operation: operation,
             progress: progress,
             target: target,
             error: nil,
@@ -307,7 +304,7 @@ extension RepositorySession {
                         try await action(runner, output)
                     }
             },
-            title: request.title,
+            operation: request.operation,
             progress: request.progress,
             target: request.target,
             undo: request.undo,
@@ -321,7 +318,7 @@ extension RepositorySession {
         guard let error = request.error else {
             performGit(
                 request.action,
-                title: request.title,
+                operation: request.operation,
                 progress: request.progress,
                 target: request.target,
                 undo: request.undo,
@@ -331,7 +328,7 @@ extension RepositorySession {
             return
         }
 
-        onFailure?(AppFailure(error: error, opening: false, location: repository, writing: true))
+        onFailure?(CoreFailure(error: error, opening: false, location: repository, writing: true))
     }
 
     /// 排进队列的检出轮到时，按刷新后的状态判断要不要先询问储藏：有已跟踪文件的修改且设置要求询问时，带着轮次呈现询问。
@@ -343,12 +340,12 @@ extension RepositorySession {
     func askToStash(before operation: GitWriteOperation, holding turn: RepositoryWrite) -> Bool {
         let modified = status?.entries.contains { $0.kind == .tracked } ?? false
 
-        guard modified, Self.offersAutoStash, let onStashRequest else {
+        guard modified, offersAutoStash, let onStashRequest else {
             return false
         }
 
         let request = AutoStashRequest(
-            title: operation.title,
+            operation: operation.operation,
             progress: operation.progress,
             target: operation.target,
             error: nil,
@@ -360,14 +357,5 @@ extension RepositorySession {
 
         onStashRequest(.autoStash(request))
         return true
-    }
-}
-
-// MARK: - Helpers
-
-extension RepositorySession {
-    /// 设置 “Always offer to stash local changes”，默认开启。
-    static var offersAutoStash: Bool {
-        UserDefaults.standard.object(forKey: "offerAutoStash") as? Bool ?? true
     }
 }

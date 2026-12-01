@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - HostingCredentialStore
@@ -20,14 +21,22 @@ protocol HostingCredentialStore: Sendable {
 
 /// 系统钥匙串里的令牌：服务名带实例地址，账户名是账号标识，按实例与账号隔离。
 struct KeychainHostingCredentials: HostingCredentialStore {
+    /// 底层凭据密钥库端口。
+    private let secrets: any SecretStorePort
+
+    /// 使用指定密钥库构造托管账号凭据存储。
+    init(secrets: any SecretStorePort = SecurityKeychain.shared) {
+        self.secrets = secrets
+    }
+
     /// 读出令牌。
     func token(for account: HostingAccount) -> String? {
-        SecurityKeychain.shared.password(service: Self.service(for: account), account: account.id.uuidString)
+        secrets.password(service: Self.service(for: account), account: account.id.uuidString)
     }
 
     /// 已有条目时替换令牌，否则新建条目。
     func setToken(_ token: String, for account: HostingAccount) throws {
-        try SecurityKeychain.shared.setPassword(
+        try secrets.setPassword(
             token,
             service: Self.service(for: account),
             account: account.id.uuidString
@@ -36,7 +45,7 @@ struct KeychainHostingCredentials: HostingCredentialStore {
 
     /// 删除条目。
     func removeToken(for account: HostingAccount) {
-        SecurityKeychain.shared.removePassword(service: Self.service(for: account), account: account.id.uuidString)
+        secrets.removePassword(service: Self.service(for: account), account: account.id.uuidString)
     }
 }
 
@@ -67,9 +76,13 @@ final class HostingAccounts {
     @ObservationIgnored
     private(set) var gitRejectedAccounts: Set<UUID> = []
 
-    /// 存放账号列表的偏好。
+    /// 存放账号列表的持久化端口。
     @ObservationIgnored
-    private let defaults: UserDefaults
+    private let persistence: any PersistencePort
+
+    /// 账号列表发生增删或重新认证状态变化后的显式通知回调。
+    @ObservationIgnored
+    var onChanged: (() -> Void)? = nil
 
     /// 存放令牌的地方。
     @ObservationIgnored
@@ -87,20 +100,20 @@ final class HostingAccounts {
     @ObservationIgnored
     private var renewals: [UUID: Task<OAuthToken, any Error>] = [:]
 
-    /// 读出偏好里的账号；内容损坏时视为没有账号。
+    /// 读出持久化端口里的账号；内容损坏时视为没有账号。
     ///
     /// - Parameters:
-    ///   - defaults: 存放账号列表的偏好。
+    ///   - persistence: 存放账号列表的持久化端口。
     ///   - credentials: 存放令牌的地方。
     ///   - session: 账号的 API 客户端发请求用的会话。
     ///   - renewToken: 用刷新令牌换新的令牌。
     init(
-        defaults: UserDefaults = .standard,
+        persistence: any PersistencePort,
         credentials: any HostingCredentialStore = KeychainHostingCredentials(),
         session: URLSession = URLSession(configuration: .ephemeral),
         renewToken: (@Sendable (HostingInstance, String) async throws -> OAuthToken)? = nil
     ) {
-        self.defaults = defaults
+        self.persistence = persistence
         self.credentials = credentials
         runtime = HostingRuntime(session: session)
         self.renewToken = renewToken ?? { instance, refreshToken in
@@ -113,7 +126,8 @@ final class HostingAccounts {
                 try await GitLabPasswordGrant(instance: instance, session: session).refresh(refreshToken)
             }
         }
-        items = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([HostingAccount].self, from: $0) } ?? []
+        items = persistence.data(forKey: Self.key)
+            .flatMap { try? JSONDecoder().decode([HostingAccount].self, from: $0) } ?? []
     }
 
     /// 实例上的账号。
@@ -231,9 +245,13 @@ final class HostingAccounts {
         gitRejectedAccounts.insert(account.id)
     }
 
-    /// 把账号列表写回偏好。
+    /// 把账号列表写回持久化端口，并通知监听方刷新依赖状态。
     private func persist() {
-        defaults.set(try? JSONEncoder().encode(items), forKey: Self.key)
+        if let data = try? JSONEncoder().encode(items) {
+            persistence.set(data, forKey: Self.key)
+        }
+
+        onChanged?()
     }
 }
 

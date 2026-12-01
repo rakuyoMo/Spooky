@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 
 /// 内嵌错误的统一结构：标题、类别与仓库位置、恢复说明，以及可选择复制的原始输出。
@@ -48,5 +49,17 @@ struct FailureDetailsView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 直接接收本地化错误模型。
+    init(failure: AppFailure, retry: (() -> Void)? = nil) {
+        self.failure = failure
+        self.retry = retry
+    }
+
+    /// 将核心层的结构化错误经本地化器渲染后展示。
+    init(failure: CoreFailure, retry: (() -> Void)? = nil) {
+        self.failure = FailureLocalizer.localize(failure)
+        self.retry = retry
     }
 }

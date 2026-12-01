@@ -1,12 +1,11 @@
 import AppKit
 import SpookyKit
-import UniformTypeIdentifiers
 
 // MARK: - History Details
 
 extension RepositorySession {
-    /// 保存补丁时不带 `a/`、`b/` 前缀的偏好键，对话框与快速保存共用。
-    static let omitsPatchPrefixesKey = "savePatchOmitPrefixes"
+    /// 保存补丁时不带 `a/`、`b/` 前缀的持久化键，对话框与快速保存共用。
+    static let omitsPatchPrefixesKey = EngineSettingsKey.omitsPatchPrefixes
 
     /// 让 Finder 来到前台并选中这些文件；测试换成不打开 Finder 的。
     static var revealInFinder: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
@@ -24,23 +23,11 @@ extension RepositorySession {
 
     /// 把文件树或变更集里的多个条目恢复到指定版本；只有一个条目时沿用单个文件的确认文案。
     func restoreItems(_ paths: [String], at revision: String) {
-        guard canWrite, let repository, !paths.isEmpty else {
+        guard canWrite, !paths.isEmpty else {
             return
         }
 
-        guard paths.count > 1 else {
-            restoreFile(paths[0], at: revision)
-            return
-        }
-
-        let message = AppLocalization.text(
-            repository.host == nil ? "tree.restore.message" : "tree.restore.remote",
-            paths.count,
-            String(revision.prefix(8)),
-            repository.displayPath
-        )
-
-        confirmRestore(paths, at: revision, message: message)
+        confirmRestore(paths, at: revision)
     }
 
     /// 保存补丁：按住 ⌥ 的快速保存不弹选项对话框、不询问保存位置，沿用记住的去前缀选项，直接存进仓库根目录。
@@ -56,7 +43,7 @@ extension RepositorySession {
             return
         }
 
-        let omitsPrefixes = UserDefaults.standard.bool(forKey: Self.omitsPatchPrefixesKey)
+        let omitsPrefixes = EngineSettings.load(from: engine.persistence).omitsPatchPrefixes
 
         // 列表从新到旧排列，补丁编号从最早的提交开始
         let ids = Array(commits.map(\.id).reversed())
@@ -79,11 +66,7 @@ extension RepositorySession {
 
     /// 选择本机目录后，把每个提交存成一个补丁文件；编号按提交从旧到新排列，保存后在 Finder 里选中这些补丁。
     func savePatches(_ commits: [HistoryCommit], omitsPrefixes: Bool) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.prompt = AppLocalization.text("patch.prompt")
+        let panel = HistoryExportPanels.savePatchDirectoryPanel()
 
         // 列表从新到旧排列，补丁编号从最早的提交开始
         let ids = commits.map(\.id).reversed()
@@ -117,24 +100,13 @@ extension RepositorySession {
             return
         }
 
-        let panel = NSSavePanel()
-        panel.prompt = AppLocalization.text("export.prompt")
-        panel.nameFieldLabel = AppLocalization.text("export.nameLabel")
-        panel.canCreateDirectories = true
-
         let name = paths.count == 1 ? Self.fileName(paths[0]) : repository.name + "-" + revision.prefix(8)
-
-        if archive {
-            panel.allowedContentTypes = [.zip]
-            panel.nameFieldStringValue = name + ".zip"
-        } else {
-            panel.nameFieldStringValue = name
-        }
+        let panel = HistoryExportPanels.exportSavePanel(suggestedName: name, archive: archive)
 
         present(panel) { [weak self] destination in
-            let title = AppLocalization.text(archive ? "export.createArchive" : "export.files")
+            let descriptor: OperationDescriptor = archive ? .files(.createArchive) : .files(.exportFiles)
 
-            self?.runExport(title) { runner in
+            self?.runExport(descriptor) { runner in
                 let export = RevisionExport(runner: runner)
 
                 if archive {
@@ -156,7 +128,7 @@ extension RepositorySession {
     ///   - folder: 本机上的目标目录。
     func confirmExport(_ revision: String, paths: [String], into folder: URL) {
         let perform: () -> Void = { [weak self] in
-            self?.runExport(AppLocalization.text("export.files")) { runner in
+            self?.runExport(.files(.exportFiles)) { runner in
                 try await RevisionExport(runner: runner).export(revision, paths: paths, into: folder)
             }
         }
@@ -168,15 +140,12 @@ extension RepositorySession {
             return
         }
 
-        let message =
-            existing.count == 1
-                ? AppLocalization.text("export.exists.one", first, folder.lastPathComponent)
-                : AppLocalization.text("export.exists", existing.count, folder.lastPathComponent)
-
         onConfirm?(ConfirmationRequest(
-            title: AppLocalization.text("export.exists.title"),
-            message: message,
-            submitTitle: AppLocalization.text("export.overwrite"),
+            prompt: .overwriteExportedFiles(
+                first: first,
+                count: existing.count,
+                folderName: folder.lastPathComponent
+            ),
             action: perform
         ))
     }
@@ -249,11 +218,7 @@ extension RepositorySession {
 
     /// 导出所选条目时在本机选一个已有的目录，条目导出进这个目录。
     private func chooseExportFolder(_ revision: String, paths: [String]) {
-        let panel = NSOpenPanel()
-        panel.prompt = AppLocalization.text("export.prompt")
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
+        let panel = HistoryExportPanels.exportFolderPanel()
 
         present(panel) { [weak self] folder in
             self?.confirmExport(revision, paths: paths, into: folder)
@@ -261,25 +226,28 @@ extension RepositorySession {
     }
 
     /// 导出不改动 Git 的引用与暂存区，不进仓库的写队列；整次导出记一条进 Activity 的 Repository 页并提供取消，失败显示错误详情。
-    private func runExport(_ title: String, operation: @escaping @Sendable (GitRunner) async throws -> Void) {
+    private func runExport(
+        _ descriptor: OperationDescriptor,
+        operation: @escaping @Sendable (GitRunner) async throws -> Void
+    ) {
         guard let runner, let repository else {
             return
         }
 
-        let activity = RepositoryActivity(kind: .repository, repository: repository, title: title)
+        let activity = RepositoryActivity(kind: .repository, repository: repository, operation: descriptor)
         let activities = activities
         activities.insert(activity)
 
         let task = Task { [weak self] in
             do {
                 try await operation(runner)
-                activity.state = Task.isCancelled ? "activity.cancelled" : "activity.finished"
+                activity.status = Task.isCancelled ? .cancelled : .finished
             } catch {
                 let cancelled = Self.isCancellation(error)
-                activity.state = cancelled ? "activity.cancelled" : "activity.failed"
+                activity.status = cancelled ? .cancelled : .failed
 
                 if !cancelled {
-                    self?.onFailure?(AppFailure(error: error, opening: false, location: repository))
+                    self?.onFailure?(CoreFailure(error: error, opening: false, location: repository))
                 }
             }
 
@@ -308,7 +276,7 @@ extension RepositorySession {
             let activity = RepositoryActivity(
                 kind: .repository,
                 repository: repository,
-                title: AppLocalization.text("patch.formatPatch")
+                operation: .files(.formatPatch)
             )
 
             activity.cancel = { task?.cancel() }
@@ -316,12 +284,12 @@ extension RepositorySession {
             return activity
         }
 
-        // 这个提交执行完时写状态并结束记录：成功写 Finished，取消写 Cancelled，失败写 Failed
+        // 这个提交执行完时写状态并结束记录：成功写 finished，取消写 cancelled，失败写 failed
         let end: @MainActor (RepositoryActivity, (any Error)?) -> Void = { activity, error in
             if Self.isCancellation(error) {
-                activity.state = "activity.cancelled"
+                activity.status = .cancelled
             } else {
-                activity.state = error == nil ? "activity.finished" : "activity.failed"
+                activity.status = error == nil ? .finished : .failed
             }
 
             activities.finish(activity)
@@ -347,7 +315,7 @@ extension RepositorySession {
                     return
                 }
 
-                self?.onFailure?(AppFailure(error: error, opening: false, location: repository))
+                self?.onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }
         }
     }

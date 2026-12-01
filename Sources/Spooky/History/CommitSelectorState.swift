@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - CommitSelectorState
@@ -26,7 +27,7 @@ final class CommitSelectorState {
     private(set) var isLoading = false
 
     /// 读取失败的可复制诊断。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 高亮的提交；读完第一页后它不在列表里时改为第一行。
     var highlightedID: String? = nil
@@ -172,7 +173,7 @@ extension CommitSelectorState {
                     return
                 }
 
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, !Task.isCancelled else {

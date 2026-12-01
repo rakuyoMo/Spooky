@@ -179,7 +179,7 @@ extension MergePullRequestDialog {
 
         do {
             let options = try await session.activities.recordHosting(
-                title: AppLocalization.text("pullRequests.loadMergeOptions.title"),
+                operation: .hosting(.loadMergeOptions),
                 repository: session.repository
             ) {
                 try await client.mergeOptions(for: request)
@@ -319,7 +319,12 @@ struct AssociateRemoteDialog: View {
         guard let account else { return }
 
         let path = project.split(separator: "/").joined(separator: "/")
-        PullRequestAssociations.set(PullRequestAssociation(account: account, project: path), for: url)
+        PullRequestAssociations.set(
+            PullRequestAssociation(account: account, project: path),
+            for: url,
+            in: session.engine.persistence
+        )
+        session.engine.credentials.reload()
         close()
         session.reloadPullRequests()
     }

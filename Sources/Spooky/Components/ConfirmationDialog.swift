@@ -122,7 +122,11 @@ struct ConfirmationDialog: View {
             close: close
         ) { checked in
             if checked {
-                request.suppression?.isEnabled = false
+                if let onSuppress = request.onSuppress {
+                    onSuppress()
+                } else {
+                    request.suppression?.isEnabled = false
+                }
             }
 
             request.action()

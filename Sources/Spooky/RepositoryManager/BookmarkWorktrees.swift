@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - BookmarkWorktrees
@@ -30,14 +31,14 @@ final class BookmarkWorktrees {
     /// 每次读取结束后调用，被取消的读取同样调用；服务器仓库据此交还为读取建立的连接。
     var onFinish: ((RepositoryLocation) -> Void)? = nil
 
-    /// 记展开状态的偏好。
-    private let defaults: UserDefaults
+    /// 记展开状态的持久化端口。
+    private let persistence: any PersistencePort
 
     /// 创建列表的工作树状态，不立即读取。
     ///
-    /// - Parameter defaults: 记展开状态的偏好，测试使用独立的域。
-    init(defaults: UserDefaults, hosts: HostEngine) {
-        self.defaults = defaults
+    /// - Parameter persistence: 记展开状态的持久化端口，测试可注入内存实现或临时域。
+    init(persistence: any PersistencePort, hosts: HostEngine) {
+        self.persistence = persistence
         reader = { location, allowsInteraction in
             try await Self.read(location, allowsInteraction: allowsInteraction, hosts: hosts)
         }
@@ -94,16 +95,16 @@ final class BookmarkWorktrees {
 
     /// 书签上次是否展开着工作树。
     func isExpanded(_ id: Bookmark.ID) -> Bool {
-        defaults.stringArray(forKey: Self.expandedKey)?.contains(id.uuidString) ?? false
+        persistence.stringArray(forKey: Self.expandedKey)?.contains(id.uuidString) ?? false
     }
 
-    /// 记下书签展开或收起了工作树；没有变化时不写偏好。
+    /// 记下书签展开或收起了工作树；没有变化时不写存储。
     ///
     /// - Parameters:
     ///   - id: 仓库书签。
     ///   - expanded: 是否展开着。
     func setExpanded(_ id: Bookmark.ID, _ expanded: Bool) {
-        var ids = Set(defaults.stringArray(forKey: Self.expandedKey) ?? [])
+        var ids = Set(persistence.stringArray(forKey: Self.expandedKey) ?? [])
 
         let changed = expanded
             ? ids.insert(id.uuidString).inserted
@@ -113,6 +114,6 @@ final class BookmarkWorktrees {
             return
         }
 
-        defaults.set(ids.sorted(), forKey: Self.expandedKey)
+        persistence.set(ids.sorted(), forKey: Self.expandedKey)
     }
 }

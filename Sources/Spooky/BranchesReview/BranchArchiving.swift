@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - BranchArchiving
@@ -52,10 +53,10 @@ enum BranchArchiving {
     /// 距上次检查已满一天，该再检查一次自动归档。
     static func isDue(
         for repository: RepositoryLocation,
-        defaults: UserDefaults = .standard,
+        persistence: any PersistencePort,
         now: Date = Date()
     ) -> Bool {
-        let checks = defaults.dictionary(forKey: lastCheckKey) as? [String: Double] ?? [:]
+        let checks = persistence.doubleDictionary(forKey: lastCheckKey) ?? [:]
 
         guard let last = checks[repository.displayPath] else {
             return true
@@ -67,11 +68,11 @@ enum BranchArchiving {
     /// 记下这次检查的时刻；无论是否归档、用户是否确认，都等一天后再检查。
     static func recordCheck(
         for repository: RepositoryLocation,
-        defaults: UserDefaults = .standard,
+        persistence: any PersistencePort,
         now: Date = Date()
     ) {
-        var checks = defaults.dictionary(forKey: lastCheckKey) as? [String: Double] ?? [:]
+        var checks = persistence.doubleDictionary(forKey: lastCheckKey) ?? [:]
         checks[repository.displayPath] = now.timeIntervalSince1970
-        defaults.set(checks, forKey: lastCheckKey)
+        persistence.set(checks, forKey: lastCheckKey)
     }
 }

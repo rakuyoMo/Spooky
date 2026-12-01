@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -193,7 +194,7 @@ extension OperationWiringTests {
         #expect(session.status?.branch.head == "main")
 
         // side 推到远端 main 会回退它：按非快进拒绝，远端 main 不变
-        var failure: AppFailure? = nil
+        var failure: CoreFailure? = nil
         session.onFailure = { failure = $0 }
         defer { session.onFailure = nil }
 

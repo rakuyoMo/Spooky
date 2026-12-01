@@ -103,7 +103,7 @@ struct BranchesReviewTests {
         let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
-        session.history.preferences = defaults
+        session.history.persistence = UserDefaultsPersistence(defaults: defaults)
         session.display(location)
         await reload(session)
 
@@ -127,7 +127,7 @@ struct BranchesReviewTests {
         // 关掉比较后恢复普通的表格行。关掉的设置写进另一个偏好域：覆盖已有的值后立即读取，可能仍读到旧值
         let closed = try #require(UserDefaults(suiteName: directory.appending(path: "compare-off").path))
         closed.set(false, forKey: RepositoryHistoryState.comparesBranchesKey)
-        session.history.preferences = closed
+        session.history.persistence = UserDefaultsPersistence(defaults: closed)
         session.history.loadBaseComparison()
 
         #expect(session.history.baseComparison == nil)

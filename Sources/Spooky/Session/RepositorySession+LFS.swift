@@ -14,12 +14,12 @@ enum LFSTransfer {
     /// 上传本地分支与标签用到的对象。
     case push
 
-    /// Activity 记录的标题。
-    var title: String {
+    /// Activity 记录使用的结构化操作描述符。
+    var operation: OperationDescriptor {
         switch self {
-        case .fetch: AppLocalization.text("lfs.fetch")
-        case .pull: AppLocalization.text("lfs.pull")
-        case .push: AppLocalization.text("lfs.push")
+        case .fetch: .lfs(.fetch)
+        case .pull: .lfs(.pull)
+        case .push: .lfs(.push)
         }
     }
 
@@ -80,7 +80,7 @@ extension RepositorySession {
     func enableLFS() {
         performGit(
             { runner, _ in try await RepositoryLFS(runner: runner).install() },
-            title: AppLocalization.text("lfs.enable"),
+            operation: .lfs(.enable),
             undo: .enablingLFS
         )
     }
@@ -89,7 +89,7 @@ extension RepositorySession {
     func updateLFS() {
         performGit(
             { runner, _ in try await RepositoryLFS(runner: runner).update() },
-            title: AppLocalization.text("lfs.update")
+            operation: .lfs(.update)
         )
     }
 
@@ -100,7 +100,7 @@ extension RepositorySession {
     func trackLFS(_ patterns: [String]) -> Bool {
         performGit(
             { runner, _ in try await RepositoryLFS(runner: runner).track(patterns) },
-            title: AppLocalization.text("lfs.track"),
+            operation: .lfs(.track),
             undo: .reversible
         )
     }
@@ -111,23 +111,17 @@ extension RepositorySession {
 
         performGit(
             { runner, _ in try await RepositoryLFS(runner: runner).track(files: paths) },
-            title: AppLocalization.text("lfs.track"),
+            operation: .lfs(.track),
             undo: .reversible
         )
     }
 
     /// 确认后从 `.gitattributes` 去掉一条规则，已经存进 LFS 的文件保持原样。
     func untrackLFS(_ pattern: String) {
-        let title = AppLocalization.text("lfs.remove.title")
-
-        onConfirm?(ConfirmationRequest(
-            title: title,
-            message: AppLocalization.text("lfs.remove.message", pattern),
-            submitTitle: AppLocalization.text("lfs.remove")
-        ) { [weak self] in
+        onConfirm?(ConfirmationRequest(prompt: .removeLFSPattern(pattern)) { [weak self] in
             self?.performGit(
                 { runner, _ in try await RepositoryLFS(runner: runner).untrack([pattern]) },
-                title: title,
+                operation: .lfs(.remove),
                 undo: .reversible
             )
         })
@@ -148,7 +142,7 @@ extension RepositorySession {
                 case .push: try await lfs.push(to: remote, onOutput: output.receive)
                 }
             },
-            title: transfer.title,
+            operation: transfer.operation,
             target: ActivityTarget(transfer: transfer.activityTransfer, remote: remote, refspec: nil),
             touchesWorkingCopy: false,
             undo: .unrecorded

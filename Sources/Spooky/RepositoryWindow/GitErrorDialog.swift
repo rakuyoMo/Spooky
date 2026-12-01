@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 
 // MARK: - GitErrorDialog
@@ -76,6 +77,19 @@ extension GitErrorDialog {
             icon: NSImage(named: NSImage.cautionName),
             detailsTitle: AppLocalization.text("error.gitMessage"),
             details: failure.details,
+            close: close,
+            chooseAnother: chooseAnother
+        )
+    }
+
+    /// 报告核心层的结构化错误：先经本地化器渲染再复用错误框展示。
+    init(
+        failure: CoreFailure,
+        close: @escaping () -> Void,
+        chooseAnother: (() -> Void)?
+    ) {
+        self.init(
+            failure: FailureLocalizer.localize(failure),
             close: close,
             chooseAnother: chooseAnother
         )

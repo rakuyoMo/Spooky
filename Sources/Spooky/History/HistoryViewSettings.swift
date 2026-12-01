@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - HistoryGrouping
@@ -17,25 +18,6 @@ enum HistoryGrouping: Int, CaseIterable {
     /// 每月一组。
     case month = 3
 
-    /// 视图设置菜单里的标题键。
-    var titleKey: String {
-        switch self {
-        case .ungrouped: "history.group.none"
-        case .day: "history.group.day"
-        case .week: "history.group.week"
-        case .month: "history.group.month"
-        }
-    }
-
-    /// 按模板生成当前语言的日期格式。
-    private static func formatter(template: String, calendar: Calendar) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter
-    }
-
     /// 包含该日期的那一组的起点；不分组时为 nil。
     func start(of date: Date, in calendar: Calendar) -> Date? {
         switch self {
@@ -43,35 +25,6 @@ enum HistoryGrouping: Int, CaseIterable {
         case .day: calendar.startOfDay(for: date)
         case .week: calendar.dateInterval(of: .weekOfYear, for: date)?.start
         case .month: calendar.dateInterval(of: .month, for: date)?.start
-        }
-    }
-
-    /// 一组的标题：按天时跟随提交日期格式，按周写出当月第几周与全年第几周，按月写出月份与年份。
-    func title(
-        of start: Date,
-        format: CommitDateFormat,
-        now: Date = Date(),
-        calendar: Calendar = .current
-    ) -> String {
-        switch self {
-        case .ungrouped:
-            return ""
-
-        case .day:
-            return format.dayTitle(start, now: now, calendar: calendar)
-
-        case .week:
-            let month = Self.formatter(template: "MMMyyyy", calendar: calendar).string(from: start)
-
-            return AppLocalization.text(
-                "history.group.weekTitle",
-                calendar.component(.weekOfMonth, from: start),
-                month,
-                calendar.component(.weekOfYear, from: start)
-            )
-
-        case .month:
-            return Self.formatter(template: "MMMMyyyy", calendar: calendar).string(from: start)
         }
     }
 }
@@ -130,17 +83,17 @@ struct HistoryViewSettings: Equatable {
         return sortsByTopoOrder ? .topological : .default
     }
 
-    /// 读取偏好；测试传入临时的偏好域。
+    /// 从持久化端口读取视图设置。
     ///
     /// 没有保存过的项取默认值：显示提交图、按日期排序、按月分组；保存过的值总是优先。
-    init(defaults: UserDefaults = .standard) {
-        showsGraph = defaults.object(forKey: Self.showGraphKey) as? Bool ?? true
-        usesSmallRows = showsGraph && defaults.bool(forKey: Self.smallRowsKey)
-        showsFirstParentOnly = defaults.bool(forKey: Self.firstParentKey)
-        sortsByTopoOrder = showsGraph || defaults.bool(forKey: Self.topoOrderKey)
-        sortsByDate = defaults.object(forKey: Self.dateOrderKey) as? Bool ?? true
+    init(persistence: any PersistencePort) {
+        showsGraph = persistence.bool(forKey: Self.showGraphKey) ?? true
+        usesSmallRows = showsGraph && (persistence.bool(forKey: Self.smallRowsKey) ?? false)
+        showsFirstParentOnly = persistence.bool(forKey: Self.firstParentKey) ?? false
+        sortsByTopoOrder = showsGraph || (persistence.bool(forKey: Self.topoOrderKey) ?? false)
+        sortsByDate = persistence.bool(forKey: Self.dateOrderKey) ?? true
 
-        let stored = (defaults.object(forKey: Self.groupingKey) as? Int).flatMap(HistoryGrouping.init(rawValue:))
+        let stored = persistence.integer(forKey: Self.groupingKey).flatMap(HistoryGrouping.init(rawValue:))
         selectedGrouping = stored ?? .month
         grouping = sortsByDate ? selectedGrouping : .ungrouped
     }

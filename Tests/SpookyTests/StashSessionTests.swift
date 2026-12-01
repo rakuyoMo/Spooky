@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -26,7 +27,7 @@ struct StashSessionTests {
         defer { session.close() }
 
         var requests: [StashRequest] = []
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onStashRequest = { requests.append($0) }
         session.onFailure = { failures.append($0) }
 
@@ -41,7 +42,7 @@ struct StashSessionTests {
             try await RepositorySync(runner: $0).merge("refs/heads/feature", onOutput: $1.receive)
         }
 
-        session.performGit(merge, title: "Merge", offersAutoStash: true)
+        session.performGit(merge, operation: .sync(.merge), offersAutoStash: true)
         await session.writeTask?.value
         await session.waitForRefresh()
 
@@ -54,7 +55,7 @@ struct StashSessionTests {
 
         // 不储藏时照常报告原操作被挡住的失败
         session.declineAutoStash(pending)
-        #expect(failures.first?.title == AppLocalization.text("error.merge"))
+        #expect(failures.first.map(FailureLocalizer.localize)?.title == AppLocalization.text("error.merge"))
 
         // 选择储藏：合并完成，改动恢复，储藏随恢复删掉
         session.performAutoStash(pending, message: "auto", reapply: true)

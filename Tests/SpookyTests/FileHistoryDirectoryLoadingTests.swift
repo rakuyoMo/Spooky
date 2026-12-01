@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -53,7 +54,7 @@ struct FileHistoryDirectoryLoadingTests {
         await until { state.loadingPaths.isEmpty }
         #expect(state.failures["a.txt"] != nil && state.failures["b.txt"] == nil)
         #expect(state.diffs["b.txt"] != nil)
-        #expect(activities.items.contains { $0.state == "activity.failed" })
+        #expect(activities.items.contains { $0.status == .failed })
 
         // 重试停在闸门上时连续重读，再经 A → B → A 回到第一个提交，只有最后的请求放行
         try FileManager.default.removeItem(at: tools.appending(path: "fail"))
@@ -129,7 +130,7 @@ struct FileHistoryDirectoryLoadingTests {
         )
 
         let activities = RepositoryActivities()
-        let state = FileHistoryDirectoryState(defaults: defaults)
+        let state = FileHistoryDirectoryState(persistence: UserDefaultsPersistence(defaults: defaults))
         defer { state.close() }
 
         // 每次改选项后都等到带新上下文行数的查询真正启动
@@ -161,8 +162,8 @@ struct FileHistoryDirectoryLoadingTests {
         #expect(state.diffs["a.txt"]?.diff == expected.diff)
         #expect(state.requests["a.txt"] == request)
         #expect(state.failures.isEmpty)
-        #expect(activities.items.filter { $0.state == "activity.cancelled" }.count == 2)
-        #expect(activities.items.filter { $0.state == "activity.finished" }.count == 1)
+        #expect(activities.items.filter { $0.status == .cancelled }.count == 2)
+        #expect(activities.items.filter { $0.status == .finished }.count == 1)
     }
 
     /// 换仓库后的同路径请求与关闭后的空状态都不接受迟到结果。
@@ -213,7 +214,7 @@ struct FileHistoryDirectoryLoadingTests {
             // 旧读取记为 Cancelled 后再核对，迟到结果没有写进新状态
             gate.release()
             await until { activities.items.count == (close ? 1 : 2) && state.loadingPaths.isEmpty }
-            #expect(activities.items.contains { $0.state == "activity.cancelled" })
+            #expect(activities.items.contains { $0.status == .cancelled })
             #expect(state.failures.isEmpty)
 
             if close {

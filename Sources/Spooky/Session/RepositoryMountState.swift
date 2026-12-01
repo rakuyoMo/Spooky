@@ -76,9 +76,9 @@ final class RepositoryMountState {
     @ObservationIgnored
     var makeLocator: @Sendable (String) -> RemoteMountLocator = { RemoteMountLocator(host: $0) }
 
-    /// 记本机位置的偏好；测试使用独立的偏好。
+    /// 记本机位置的持久化端口；测试可注入内存态实现。
     @ObservationIgnored
-    var defaults = UserDefaults.standard
+    var persistence: any PersistencePort
 
     /// 进行中的挂载；Show in Finder 与后台挂载等它的结果。
     @ObservationIgnored
@@ -126,9 +126,14 @@ final class RepositoryMountState {
         }
     }
 
-    /// 挂载使用本引擎的 Git 与 SSH 配置。
-    init(transport: TransportRuntime = TransportRuntime(), callbackHandler: RemoteCallbackHandler? = nil) {
+    /// 挂载使用本引擎的 Git 与 SSH 配置及持久化端口。
+    init(
+        transport: TransportRuntime = TransportRuntime(),
+        persistence: any PersistencePort = UserDefaultsPersistence(),
+        callbackHandler: RemoteCallbackHandler? = nil
+    ) {
         mounter = .live(transport: transport)
+        self.persistence = persistence
         self.callbackHandler = callbackHandler
     }
 

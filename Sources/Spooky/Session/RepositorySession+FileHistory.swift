@@ -8,62 +8,6 @@ extension RepositorySession {
         target?.allowsContent ?? false
     }
 
-    /// 详情头部固定提供 Blame、Show Commit 与 Diff Tool。
-    func fileHistoryHeaderActions(_ commit: HistoryCommit) -> [FileViewAction] {
-        let path = fileHistory.path ?? ""
-
-        return [
-            FileViewAction(
-                title: AppLocalization.text("blame.title"),
-                enabled: canReadFileHistory(fileHistory.targets[commit.id])
-            ) { [weak self] in
-                self?.showHistoryFile(path, commit: commit, mode: .blame)
-            },
-            FileViewAction(title: AppLocalization.text("fileHistory.showCommit")) { [weak self] in
-                self?.showCommit(commit)
-            },
-            FileViewAction(title: AppLocalization.text("externalTool.action.diffTool")) { [weak self] in
-                self?.compareFileHistory(commit)
-            },
-        ]
-    }
-
-    /// 时间线右键以所指提交为目标，不依赖详情当前选择。
-    func fileHistoryMenuActions(_ commit: HistoryCommit) -> [FileViewAction] {
-        let path = fileHistory.path ?? ""
-        let contentEnabled = canReadFileHistory(fileHistory.targets[commit.id])
-
-        return [
-            FileViewAction(
-                title: AppLocalization.text("fileHistory.showAt", path, commit.shortID), enabled: contentEnabled
-            ) { [weak self] in
-                self?.showHistoryFile(path, commit: commit, mode: .raw)
-            },
-            FileViewAction(
-                title: AppLocalization.text("fileHistory.blameAt", path, commit.shortID), enabled: contentEnabled
-            ) { [weak self] in
-                self?.showHistoryFile(path, commit: commit, mode: .blame)
-            },
-            FileViewAction(title: AppLocalization.text("fileHistory.showCommitFor", commit.shortID)) { [weak self] in
-                self?.showCommit(commit)
-            },
-            FileViewAction(title: AppLocalization.text("externalTool.openDiffAt", path, commit.shortID)) { [weak self] in
-                self?.compareFileHistory(commit)
-            },
-            FileViewAction(
-                title: AppLocalization.text("fileHistory.restoreAt", path, commit.shortID), enabled: canWrite
-            ) { [weak self] in
-                self?.restoreFile(path, at: commit.id)
-            },
-            FileViewAction(
-                title: AppLocalization.text("fileHistory.exportAt", path, commit.shortID), enabled: contentEnabled
-            ) { [weak self] in
-                guard let self, fileHistory.path == path, canReadFileHistory(fileHistory.targets[commit.id]) else { return }
-                exportFile(path, at: commit.id)
-            },
-        ]
-    }
-
     /// 准备真实比较文件；根提交的空侧和第一父提交由共用工具入口处理。
     func compareFileHistory(_ commit: HistoryCommit) {
         guard let path = fileHistory.path, let runner else { return }
@@ -83,7 +27,7 @@ extension RepositorySession {
                 openDiffTool(for: commit, files: files)
             } catch {
                 guard let self, generation == request, fileHistory.path == path, !Task.isCancelled else { return }
-                fileHistory.failure = AppFailure(error: error, opening: false, location: runner.location)
+                fileHistory.failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
         }
     }
@@ -93,7 +37,8 @@ extension RepositorySession {
         guard let runner else { throw RepositoryReadError.invalidQuery }
 
         return try await activities.recordRead(
-            [AppLocalization.text("activity.read.commitDiffs")], in: runner.location
+            [.read(.commitDiffs)],
+            in: runner.location
         ) {
             let target = try await FileHistoryTarget.load(path: path, commit: commit, runner: runner)
 
@@ -107,7 +52,7 @@ extension RepositorySession {
     }
 
     /// 入口执行时再次检查目标能力，不能绕过菜单禁用把目录交给内容读取。
-    private func showHistoryFile(_ path: String, commit: HistoryCommit, mode: FileContentMode) {
+    func showHistoryFile(_ path: String, commit: HistoryCommit, mode: FileContentMode) {
         guard fileHistory.path == path, canReadFileHistory(fileHistory.targets[commit.id]) else { return }
         showFile(path, at: commit.id, mode: mode)
     }

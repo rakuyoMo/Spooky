@@ -1,6 +1,5 @@
 import AppKit
 import SpookyKit
-import SwiftUI
 import Synchronization
 
 // MARK: - WorkingCopyComparison
@@ -24,18 +23,6 @@ enum WorkingCopyComparison: CaseIterable {
 
     /// 冲突文件：对方对共同祖先。
     case theirsToBase
-
-    /// 文件右键 Compare ▸ 与主菜单共用的标题键。
-    var titleKey: String {
-        switch self {
-        case .workingTreeToBase: "externalTool.compare.workingTreeToBase"
-        case .workingTreeToIndex: "externalTool.compare.workingTreeToIndex"
-        case .indexToBase: "externalTool.compare.indexToBase"
-        case .oursToTheirs: "externalTool.compare.oursToTheirs"
-        case .oursToBase: "externalTool.compare.oursToBase"
-        case .theirsToBase: "externalTool.compare.theirsToBase"
-        }
-    }
 
     /// 只对单个冲突文件提供的比较。
     var isConflictComparison: Bool {
@@ -110,33 +97,6 @@ extension RepositorySession {
         changes.map { ComparedFile(path: $0.path, originalPath: $0.originalPath) }
     }
 
-    /// 文件已在别处改过时的覆盖询问：说明写出文件名与仓库，主按钮是 Overwrite。
-    ///
-    /// - Parameters:
-    ///   - path: 文件在仓库内的路径或仓库所在机器上的路径，只显示文件名。
-    ///   - repository: 文件所在的仓库。
-    ///   - close: 关闭询问。
-    ///   - overwrite: 用户确认覆盖后的动作。
-    static func overwritePrompt(
-        _ path: String,
-        in repository: RepositoryLocation,
-        close: @escaping () -> Void,
-        overwrite: @escaping () -> Void
-    ) -> ConfirmationDialog {
-        ConfirmationDialog(
-            title: AppLocalization.text("externalTool.fileChanged"),
-            message: AppLocalization.text(
-                "externalTool.fileChanged.message",
-                fileName(path),
-                repository.displayPath
-            ),
-            submitTitle: AppLocalization.text("externalTool.overwrite"),
-            close: close
-        ) { _ in
-            overwrite()
-        }
-    }
-
     /// 所选文件里至少有一个能这样比较；冲突文件的三种比较只对单个文件提供。
     func canCompare(_ entries: [StatusEntry], _ comparison: WorkingCopyComparison) -> Bool {
         guard repository != nil else {
@@ -177,7 +137,7 @@ extension RepositorySession {
             files,
             left: first.1.left,
             right: first.1.right,
-            names: Self.directoryNames(comparison)
+            names: ExternalToolDialogs.directoryNames(for: comparison)
         )
     }
 
@@ -190,7 +150,7 @@ extension RepositorySession {
     ///   - files: 要比较的文件，如变更集里的全部或所选文件。
     func openDiffTool(for commit: HistoryCommit, files: [ComparedFile]) {
         let parent = commit.parents.first
-        let parentName = parent.map { String($0.prefix(8)) } ?? AppLocalization.text("externalTool.side.empty")
+        let parentName = parent.map { String($0.prefix(8)) } ?? ExternalToolDialogs.emptySideName
 
         openDiffTool(
             files,
@@ -240,6 +200,7 @@ extension RepositorySession {
 
         let request = generation
         let window = presentingWindow
+        let compareDirectories = engine.persistence.bool(forKey: ExternalTool.compareDirectoryKey) ?? true
 
         Task { [weak self] in
             guard let tool = await ExternalToolPicker.tool(merge: false, in: window) else {
@@ -252,7 +213,8 @@ extension RepositorySession {
                     files: files,
                     service: ExternalToolFiles(cache: fileCache),
                     versions: (left, right),
-                    names: names
+                    names: names,
+                    compareDirectories: compareDirectories
                 )
 
                 guard let self, generation == request else { return }
@@ -302,7 +264,7 @@ extension RepositorySession {
         }
 
         DialogWindow.present(on: window) { close in
-            Self.overwritePrompt(path, in: repository, close: close, overwrite: overwrite)
+            ExternalToolDialogs.overwritePrompt(path, in: repository, close: close, overwrite: overwrite)
         }
     }
 }
@@ -324,40 +286,16 @@ final class ChangeFlag: Sendable {
 // MARK: - Private
 
 extension RepositorySession {
-    /// 目录对比时两侧目录的名字。
-    private static func directoryNames(_ comparison: WorkingCopyComparison) -> (left: String, right: String) {
-        let workingTree = AppLocalization.text("externalTool.side.workingTree")
-        let index = AppLocalization.text("externalTool.side.index")
-        let base = AppLocalization.text("externalTool.side.base")
-
-        switch comparison {
-        case .workingTreeToBase: return ("HEAD", workingTree)
-
-        case .workingTreeToIndex: return (index, workingTree)
-
-        case .indexToBase: return ("HEAD", index)
-
-        case .oursToTheirs: return (
-                AppLocalization.text("externalTool.side.theirs"),
-                AppLocalization.text("externalTool.side.mine")
-            )
-
-        case .oursToBase: return (base, AppLocalization.text("externalTool.side.mine"))
-
-        case .theirsToBase: return (base, AppLocalization.text("externalTool.side.theirs"))
-        }
-    }
-
     /// 准备两侧并启动比较工具；逐个文件比较时依次等每一次退出。
     private static func runDiffTool(
         _ tool: ExternalTool,
         files: [ComparedFile],
         service: ExternalToolFiles,
         versions: (left: FileVersion, right: FileVersion),
-        names: (left: String, right: String)
+        names: (left: String, right: String),
+        compareDirectories: Bool
     ) async throws {
         let application = try installedApplication(of: tool)
-        let compareDirectories = UserDefaults.standard.object(forKey: ExternalTool.compareDirectoryKey) as? Bool ?? true
 
         if files.count > 1, tool.supportsDirectoryDiff, compareDirectories {
             let (left, right) = try await service.directories(
@@ -399,7 +337,7 @@ extension RepositorySession {
     @MainActor
     private static func installedApplication(of tool: ExternalTool) throws -> URL {
         guard let application = tool.applicationURL else {
-            throw ExternalToolLaunchError(diagnostic: AppLocalization.text("terminal.notInstalled", tool.displayName))
+            throw ExternalToolLaunchError(diagnostic: "", missingToolName: tool.displayName)
         }
 
         return application
@@ -422,17 +360,28 @@ extension RepositorySession {
     private func finishMerge(_ files: MergeToolFiles, tool: ExternalTool) async {
         do {
             if tool.exitsBeforeMergeFinishes, try files.result() == nil {
-                guard await confirmMergeFinished(files, tool: tool) else {
+                guard
+                    let window = presentingWindow,
+                    await ExternalToolDialogs.confirmMergeFinished(
+                        fileName: Self.fileName(files.path),
+                        toolName: tool.displayName,
+                        on: window
+                    )
+                else {
                     refresh()
                     return
                 }
             }
 
             guard let result = try files.result() else {
-                showNotice(
-                    AppLocalization.text("externalTool.noResult"),
-                    AppLocalization.text("externalTool.noResult.message", Self.fileName(files.path), tool.displayName)
-                )
+                if let window = presentingWindow {
+                    ExternalToolDialogs.showNoMergeResult(
+                        fileName: Self.fileName(files.path),
+                        toolName: tool.displayName,
+                        on: window
+                    )
+                }
+
                 refresh()
                 return
             }
@@ -445,7 +394,7 @@ extension RepositorySession {
 
     /// 把合并结果写回工作区，仓库正有写操作时排进队列；文件在合并期间被别处改过时先询问是否覆盖。
     private func applyMergeResult(_ result: Data, files: MergeToolFiles, overwrite: Bool) {
-        let keepBackup = UserDefaults.standard.bool(forKey: ExternalTool.keepBackupsKey)
+        let keepBackup = engine.persistence.bool(forKey: ExternalTool.keepBackupsKey) ?? false
         let changed = ChangeFlag()
 
         let started = performGit(
@@ -457,7 +406,7 @@ extension RepositorySession {
                     changed.set()
                 }
             },
-            title: AppLocalization.text("externalTool.openMergeTool"),
+            operation: .settings(.openMergeTool),
             recordsActivity: false,
             success: { [weak self] in
                 guard changed.isSet else { return }
@@ -469,51 +418,8 @@ extension RepositorySession {
         )
 
         // 仓库正有写操作时写回排进队列；只有服务器已断开时结果没有写回，说明原因
-        if !started {
-            showNotice(AppLocalization.text("externalTool.notApplied"), AppLocalization.text("dialog.blocked"))
-        }
-    }
-
-    /// 命令行先于合并窗口退出时，等用户在合并工具里保存结果后选择 Done。
-    private func confirmMergeFinished(_ files: MergeToolFiles, tool: ExternalTool) async -> Bool {
-        guard let window = presentingWindow else {
-            return false
-        }
-
-        // 选了 Done 或 Cancel 之后才继续，两个按钮都会先关掉对话框
-        return await withCheckedContinuation { continuation in
-            DialogWindow.present(on: window) { close in
-                ConfirmationDialog(
-                    title: AppLocalization.text("externalTool.finishMerge", tool.displayName),
-                    message: AppLocalization.text(
-                        "externalTool.finishMerge.message",
-                        tool.displayName,
-                        Self.fileName(files.path)
-                    ),
-                    submitTitle: AppLocalization.text("externalTool.done"),
-                    close: close,
-                    cancel: { _ in continuation.resume(returning: false) }
-                ) { _ in
-                    continuation.resume(returning: true)
-                }
-            }
-        }
-    }
-
-    /// 在本会话的窗口上显示一条说明：骨架的提示版，只有 Close。
-    private func showNotice(_ title: String, _ message: String) {
-        guard let window = presentingWindow else {
-            return
-        }
-
-        DialogWindow.present(on: window) { close in
-            DialogLayout(
-                title: title,
-                message: message,
-                submitTitle: AppLocalization.text("action.close"),
-                cancel: nil,
-                submit: close
-            )
+        if !started, let window = presentingWindow {
+            ExternalToolDialogs.showMergeNotApplied(on: window)
         }
     }
 }

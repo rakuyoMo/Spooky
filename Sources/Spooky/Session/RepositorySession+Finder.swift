@@ -9,8 +9,8 @@ extension RepositorySession {
         finderURL(of: worktree) != nil
     }
 
-    /// 工作树不能在 Finder 中显示时的提示；仓库目录里的工作树沿用仓库目录的提示，其余只说明没有挂载。
-    func finderUnavailableTip(of worktree: Worktree) -> String? {
+    /// 工作树不能在 Finder 中显示时的结构化原因；仓库目录里的工作树沿用仓库目录的原因，其余只说明没有挂载。
+    func finderUnavailableIssue(of worktree: Worktree) -> RevealFinderIssue? {
         guard
             let repository,
             repository.host != nil,
@@ -18,14 +18,14 @@ extension RepositorySession {
         else { return nil }
 
         if Self.path(worktree.path, isInside: repository.path) {
-            return mounts.unavailableReason
+            return mounts.unavailableIssue
         }
 
         guard mounts.lookups[worktree.path] == .notMounted else {
             return nil
         }
 
-        return AppLocalization.text("action.revealFinder.notMounted", location.displayPath)
+        return .notMounted(repositoryDisplayPath: location.displayPath)
     }
 
     /// 仓库里的路径在这台 Mac 上的位置：本机仓库直接拼接；服务器仓库按手动指定的目录或查到的挂载换算，没有挂载或还在查找时为 nil。
@@ -98,7 +98,7 @@ extension RepositorySession {
         }
 
         mounts.load(
-            ServerLocalLocation.stored(for: repository, defaults: mounts.defaults),
+            ServerLocalLocation.stored(for: repository, persistence: mounts.persistence),
             for: repository,
             mountsInBackground: true
         )
@@ -115,7 +115,7 @@ extension RepositorySession {
         }
 
         // sshfs 的文件夹此刻还没挂上，只记下方式，不标成能用
-        ServerLocalLocation.store(location, for: repository, defaults: mounts.defaults)
+        ServerLocalLocation.store(location, for: repository, persistence: mounts.persistence)
         mounts.backgroundMountPending = false
         mounts.apply(location)
 

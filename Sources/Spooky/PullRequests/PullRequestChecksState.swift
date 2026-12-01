@@ -37,7 +37,7 @@ final class PullRequestChecksState {
     private(set) var selected: PullRequestChecks? = nil
 
     /// 读取所选请求状态的失败；自动刷新失败时已读到的状态保留。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 所选请求里展开了日志的各项，按项的身份。
     private(set) var expandedChecks: Set<String> = []
@@ -46,7 +46,7 @@ final class PullRequestChecksState {
     private(set) var logs: [String: [String]] = [:]
 
     /// 读取日志的失败，按项的身份存放。
-    private(set) var logFailures: [String: AppFailure] = [:]
+    private(set) var logFailures: [String: CoreFailure] = [:]
 
     /// 两次自动刷新之间的等待；测试换成由测试放行的一份。
     @ObservationIgnored
@@ -153,7 +153,7 @@ final class PullRequestChecksState {
             } catch {
                 guard !Task.isCancelled, generation == selectionGeneration else { return }
 
-                failure = AppFailure(error: error, opening: false, location: nil)
+                failure = CoreFailure(error: error, opening: false, location: nil)
                 return
             }
 
@@ -242,7 +242,7 @@ extension PullRequestChecksState {
                 let log =
                     if records {
                         try await activities.recordHosting(
-                            title: AppLocalization.text("pullRequests.loadCheckLog.title"),
+                            operation: .hosting(.loadCheckLog),
                             repository: repository
                         ) {
                             try await client.log(of: check)
@@ -260,7 +260,7 @@ extension PullRequestChecksState {
                     records || logs[id] == nil
                 else { return }
 
-                logFailures[id] = AppFailure(error: error, opening: false, location: nil)
+                logFailures[id] = CoreFailure(error: error, opening: false, location: nil)
             }
         }
     }
@@ -313,7 +313,7 @@ extension PullRequestChecksState {
         generation: Int
     ) async {
         _ = try? await activities.recordHosting(
-            title: AppLocalization.text("pullRequests.loadChecks.title"),
+            operation: .hosting(.loadChecks),
             repository: repository
         ) {
             try await readStates(of: requests, client: client, generation: generation)
@@ -368,7 +368,7 @@ extension PullRequestChecksState {
         }
 
         return try await activities.recordHosting(
-            title: AppLocalization.text("pullRequests.loadChecks.title"),
+            operation: .hosting(.loadChecks),
             repository: repository
         ) {
             try await client.checks(for: request)

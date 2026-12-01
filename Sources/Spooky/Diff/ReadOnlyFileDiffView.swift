@@ -1,3 +1,4 @@
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
@@ -70,7 +71,7 @@ struct CommitFileDiffSource: Sendable {
         // 显示的补丁不含两侧全文时，另取显示整个文件的补丁
         if !DiffSyntax.isEntireFile(diff, options: DiffPreferences.options()) {
             let options = DiffOptions(showsEntireFile: true)
-            let threshold = RepositorySession.diffWarningBytes / 1000
+            let threshold = EngineSettings.load(from: UserDefaultsPersistence()).diffWarningKilobytes
             let result = await fullDiffLoader(options, threshold)
 
             guard let parsed = result?.diff else {

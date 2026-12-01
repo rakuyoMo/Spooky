@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -22,7 +23,7 @@ extension UndoSessionTests {
         let upstream = try await Self.makeUpstream()
         defer { try? FileManager.default.removeItem(at: upstream.directory) }
 
-        let add = AppLocalization.text("submodule.add")
+        let add = OperationDescriptor.submodule(.add)
 
         // 添加：撤销后子模块与 `.gitmodules` 都不在了
         try await fixture.perform { _ = session.addSubmodule(url: upstream.path, path: "依赖/lib") }
@@ -70,7 +71,7 @@ extension UndoSessionTests {
             _ = session.deleteSubmodule(submodule, keepsWorkingTree: false, force: true)
         }
 
-        let delete = AppLocalization.text("submodule.deleteSubmodules")
+        let delete = OperationDescriptor.submodule(.delete)
 
         #expect(try await Self.submodules(in: fixture).isEmpty)
         #expect(try await Self.settledState(of: session, redo: false) == .irreversible(delete))
@@ -144,27 +145,26 @@ extension UndoSessionTests {
         _ = try await fixture.runner.run(["config", "--local", "submodule.\(submodule.name).update", "rebase"])
         await fixture.refresh()
 
-        let operations: [(title: String, start: () -> Void)] = [
-            ("submodule.move", { _ = session.moveSubmodule(submodule, to: "外层/新 位置", renaming: true) }),
-            ("submodule.rename", { _ = session.renameSubmodule(submodule, to: "新名") }),
-            ("submodule.editURL", { _ = session.setSubmoduleURL(url, for: submodule, in: .local) }),
+        let operations: [(operation: OperationDescriptor, start: () -> Void)] = [
+            (.submodule(.move), { _ = session.moveSubmodule(submodule, to: "外层/新 位置", renaming: true) }),
+            (.submodule(.rename), { _ = session.renameSubmodule(submodule, to: "新名") }),
+            (.submodule(.editURL), { _ = session.setSubmoduleURL(url, for: submodule, in: .local) }),
             (
-                "submodule.unsetUpdateStrategy",
+                .submodule(.setUpdateStrategy(isUnset: true)),
                 { session.setSubmoduleOption(.update, to: nil, for: submodule, in: .local) }
             ),
             (
-                "submodule.setIgnoreMode",
+                .submodule(.setIgnoreMode(isUnset: false)),
                 { session.setSubmoduleOption(.ignore, to: "dirty", for: submodule, in: .shared) }
             ),
         ]
 
-        for operation in operations {
+        for item in operations {
             let before = try await submoduleState(in: fixture)
-            try await fixture.perform(operation.start)
+            try await fixture.perform(item.start)
             #expect(try await submoduleState(in: fixture) != before)
 
-            let title = AppLocalization.text(operation.title)
-            #expect(try await settledState(of: session, redo: false) == .available(title))
+            #expect(try await settledState(of: session, redo: false) == .available(item.operation))
 
             try await fixture.perform { session.undoLastOperation() }
             #expect(try await submoduleState(in: fixture) == before)
@@ -177,7 +177,7 @@ extension UndoSessionTests {
         in fixture: Fixture
     ) async throws {
         let session = fixture.session
-        let title = AppLocalization.text("submodule.checkoutSubmoduleRevision")
+        let expected = OperationDescriptor.submodule(.checkoutRevision)
 
         _ = try await fixture.runner.run(["-C", submodule.path, "branch", "特性"])
         await fixture.refresh()
@@ -191,7 +191,7 @@ extension UndoSessionTests {
         try await fixture.perform { session.checkoutSubmoduleRevision(revision, in: submodule) }
 
         #expect(try await currentBranch() == "特性")
-        #expect(try await settledState(of: session, redo: false) == .available(title))
+        #expect(try await settledState(of: session, redo: false) == .available(expected))
 
         try await fixture.perform { session.undoLastOperation() }
         #expect(try await currentBranch() == "main")

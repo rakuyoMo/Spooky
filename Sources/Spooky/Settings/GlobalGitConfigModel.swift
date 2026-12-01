@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - GlobalGitConfigModel
@@ -10,13 +11,22 @@ import SpookyKit
 @MainActor
 @Observable
 final class GlobalGitConfigModel {
-    /// 读写失败的标题与 Git 原文。
+    /// 读写失败的方向与底层结构化核心错误。
     struct Failure: Equatable {
-        /// 读取还是写入失败。
-        let title: String
+        /// 失败发生的读写方向。
+        enum Operation: Equatable {
+            /// 读取全局配置失败。
+            case read
 
-        /// Git 的原始输出与退出码，可选中复制。
-        let details: String
+            /// 写入全局配置失败。
+            case write
+        }
+
+        /// 读取还是写入失败。
+        let operation: Operation
+
+        /// 底层结构化核心错误，由表现层本地化为标题与原始输出详情。
+        let core: CoreFailure
     }
 
     /// 最近一次读出的配置。
@@ -51,8 +61,8 @@ final class GlobalGitConfigModel {
             failure = nil
         } catch {
             failure = Failure(
-                title: AppLocalization.text("gitConfig.error.read"),
-                details: AppFailure(error: error, opening: false, location: nil).details
+                operation: .read,
+                core: CoreFailure(error: error, opening: false, location: nil)
             )
         }
     }
@@ -71,8 +81,8 @@ final class GlobalGitConfigModel {
             await reload()
         } catch {
             failure = Failure(
-                title: AppLocalization.text("gitConfig.error.write"),
-                details: AppFailure(error: error, opening: false, location: nil, writing: true).details
+                operation: .write,
+                core: CoreFailure(error: error, opening: false, location: nil, writing: true)
             )
         }
     }

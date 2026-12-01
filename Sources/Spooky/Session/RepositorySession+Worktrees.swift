@@ -86,7 +86,7 @@ extension RepositorySession {
                 try await RepositoryWorktrees(runner: runner)
                     .add(at: path, revision: revision, detach: detach, force: force, onOutput: output.receive)
             },
-            title: AppLocalization.text("worktree.add"),
+            operation: .worktree(.add),
             touchesWorkingCopy: false
         )
     }
@@ -96,7 +96,7 @@ extension RepositorySession {
     func moveWorktree(_ worktree: Worktree, to destination: String) -> Bool {
         performGit(
             { runner, _ in try await RepositoryWorktrees(runner: runner).move(worktree, to: destination) },
-            title: AppLocalization.text("worktree.move"),
+            operation: .worktree(.move),
             touchesWorkingCopy: false,
             available: { $0.canMove(worktree) }
         )
@@ -107,20 +107,20 @@ extension RepositorySession {
     func removeWorktree(_ worktree: Worktree, force: Bool) -> Bool {
         performGit(
             { runner, _ in try await RepositoryWorktrees(runner: runner).remove(worktree, force: force) },
-            title: AppLocalization.text("worktree.remove"),
+            operation: .worktree(.remove),
             touchesWorkingCopy: false,
             available: { $0.canRemove(worktree) }
         )
     }
 
-    /// 修复工作树之前核对选中的目录：可以修复时为 nil，否则是对话框错误区的说明。
+    /// 修复工作树之前核对选中的目录：可以修复时为 nil，否则返回结构化校验问题。
     ///
     /// - Parameters:
     ///   - worktree: 失效的工作树。
     ///   - directory: 选中的目录，仓库所在机器上的绝对路径。
-    func repairProblem(of worktree: Worktree, at directory: String) async -> String? {
+    func repairIssue(of worktree: Worktree, at directory: String) async -> WorktreeRepairIssue? {
         guard let runner else {
-            return AppLocalization.text("worktree.repair.invalid")
+            return .invalid
         }
 
         do {
@@ -128,14 +128,14 @@ extension RepositorySession {
             return nil
         } catch let problem as WorktreeRepairProblem {
             return switch problem {
-            case .notNeeded: AppLocalization.text("worktree.repair.notNeeded")
-            case .directoryMissing: AppLocalization.text("worktree.repair.missingFolder")
-            case .gitFileMissing: AppLocalization.text("worktree.repair.noGitFile")
-            case .gitFileUnreadable: AppLocalization.text("worktree.repair.unreadableGitFile")
-            case .otherRepository: AppLocalization.text("worktree.repair.otherRepository")
+            case .notNeeded: .notNeeded
+            case .directoryMissing: .directoryMissing
+            case .gitFileMissing: .gitFileMissing
+            case .gitFileUnreadable: .gitFileUnreadable
+            case .otherRepository: .otherRepository
             }
         } catch {
-            return AppLocalization.text("worktree.repair.invalid")
+            return .invalid
         }
     }
 
@@ -144,7 +144,7 @@ extension RepositorySession {
     func repairWorktree(at location: String) -> Bool {
         performGit(
             { runner, _ in try await RepositoryWorktrees(runner: runner).repair(at: location) },
-            title: AppLocalization.text("worktree.repair"),
+            operation: .worktree(.repair),
             touchesWorkingCopy: false
         )
     }

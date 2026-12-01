@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - CloneActivity
@@ -17,7 +18,7 @@ final class CloneActivity: Identifiable {
         case cancelled
 
         /// 失败，带 Git 或连接的原始输出。
-        case failed(AppFailure)
+        case failed(CoreFailure)
 
         /// 已完成。
         case finished
@@ -69,7 +70,7 @@ final class CloneActivity: Identifiable {
             return .cancelled
         }
 
-        return .failed(AppFailure(error: error, opening: false, location: location, writing: true))
+        return .failed(CoreFailure(error: error, opening: false, location: location, writing: true))
     }
 
     /// 开始或重新开始克隆；凭据与口令经界面询问，结束后回调。

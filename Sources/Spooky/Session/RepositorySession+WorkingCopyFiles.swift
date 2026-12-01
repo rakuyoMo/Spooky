@@ -37,15 +37,15 @@ enum WorkingCopyFileForm {
 // MARK: - Display
 
 extension RepositorySession {
-    /// 工作区列表当前的显示选项；被忽略、assume-unchanged 文件与只看冲突的开关是全局偏好。
+    /// 工作区列表当前的显示选项；被忽略、assume-unchanged 文件与只看冲突的开关由引擎配置读取。
     var listing: WorkingCopyListing {
-        let onlyConflicts = UserDefaults.standard.bool(forKey: WorkingCopyPreferences.showOnlyConflicts)
+        let settings = EngineSettings.load(from: engine.persistence)
 
         return WorkingCopyListing(
             mode: listMode,
-            showsIgnored: UserDefaults.standard.bool(forKey: WorkingCopyPreferences.showIgnored),
-            showsAssumeUnchanged: UserDefaults.standard.bool(forKey: WorkingCopyPreferences.showAssumeUnchanged),
-            conflictPaths: onlyConflicts ? conflictPaths : nil,
+            showsIgnored: settings.showsIgnoredFiles,
+            showsAssumeUnchanged: settings.showsAssumeUnchangedFiles,
+            conflictPaths: settings.showsOnlyConflictFiles ? conflictPaths : nil,
             resolvedPaths: resolvedConflictPaths,
             filter: searchText
         )
@@ -159,7 +159,7 @@ extension RepositorySession {
 
         performGit(
             { runner, _ in try await WorkingCopyOperations(runner: runner).untrack(paths) },
-            title: AppLocalization.text("files.untrack"),
+            operation: .files(.untrack),
             recordsActivity: false,
             undo: .reversible,
             available: { $0.canUntrack(entries) }
@@ -173,13 +173,13 @@ extension RepositorySession {
 
         let paths = targets.map(\.path)
         let removal = fileRemoval
-        let title = AppLocalization.text(removal == .trash ? "files.trash" : "files.delete")
+        let operation: OperationDescriptor = removal == .trash ? .files(.trash) : .files(.delete)
 
         // 删除与其它写操作一样经仓库写队列执行
         let perform = { [weak self] in
             _ = self?.performGit(
                 { runner, _ in try await WorkingCopyOperations(runner: runner).delete(paths, removal: removal) },
-                title: title,
+                operation: operation,
                 recordsActivity: false,
                 undo: .deletingFiles(paths, removal: removal),
                 available: { $0.canDelete(entries) }
@@ -197,9 +197,7 @@ extension RepositorySession {
 
         confirmOnServer(
             .deletePermanently,
-            title: AppLocalization.text("files.delete.title"),
-            submitTitle: title,
-            message: AppLocalization.text("files.delete.remote", scopeDescription(targets), repository.displayPath)
+            prompt: .deleteRemoteFiles(paths: paths, location: repository)
         ) { [weak self] in
             guard let self, generation == request else { return }
 
@@ -216,7 +214,7 @@ extension RepositorySession {
             { runner, _ in
                 try await WorkingCopyOperations(runner: runner).move(entry.path, to: destination, tracked: tracked)
             },
-            title: AppLocalization.text("files.move"),
+            operation: .files(.move),
             recordsActivity: false,
             undo: .reversible,
             available: { $0.canMove([entry]) }
@@ -230,7 +228,7 @@ extension RepositorySession {
 
         return performGit(
             { runner, _ in try await WorkingCopyOperations(runner: runner).restore(paths, to: revision) },
-            title: AppLocalization.text("files.revert"),
+            operation: .files(.revert),
             recordsActivity: false,
             undo: .reversible,
             available: { $0.canRevert(entries) }
@@ -270,7 +268,7 @@ extension RepositorySession {
                 try await service.addIgnorePatterns(patterns, to: file)
                 try await service.untrack(paths)
             },
-            title: AppLocalization.text(file == .gitignore ? "files.ignore" : "files.exclude"),
+            operation: file == .gitignore ? .files(.ignore) : .files(.exclude),
             recordsActivity: false,
             undo: file == .gitignore ? .reversible : .irreversible
         )
@@ -283,7 +281,7 @@ extension RepositorySession {
 
         performGit(
             { runner, _ in try await WorkingCopyOperations(runner: runner).setAssumeUnchanged(paths, assumeUnchanged) },
-            title: AppLocalization.text(assumeUnchanged ? "files.assumeUnchanged.set" : "files.assumeUnchanged.unset"),
+            operation: assumeUnchanged ? .files(.setAssumeUnchanged) : .files(.unsetAssumeUnchanged),
             recordsActivity: false,
             undo: .settingAssumeUnchanged(paths, assumeUnchanged)
         )
@@ -294,22 +292,10 @@ extension RepositorySession {
     func applyPatch(_ patch: Data) -> Bool {
         performGit(
             { runner, _ in try await WorkingCopyOperations(runner: runner).applyPatch(patch) },
-            title: AppLocalization.text("files.applyPatch"),
+            operation: .files(.applyPatch),
             recordsActivity: false,
             undo: .reversible
         )
-    }
-
-    /// 确认框里的影响范围：一个文件点名，多个文件写出数量并列出前几个路径。
-    func scopeDescription(_ entries: [StatusEntry]) -> String {
-        guard entries.count > 1 else {
-            return AppLocalization.text("files.scope.single", entries.first?.path ?? "")
-        }
-
-        let listed = entries.prefix(10).map(\.path)
-        let names = listed.joined(separator: "\n") + (entries.count > listed.count ? "\n…" : "")
-
-        return AppLocalization.text("files.scope.multiple", entries.count, names)
     }
 
     /// 补充清单读取失败：断线交给重连，其余错误交给窗口呈现。
@@ -321,7 +307,7 @@ extension RepositorySession {
         if error is RemoteConnectionError {
             reconnect()
         } else {
-            onFailure?(AppFailure(error: error, opening: false, location: repository))
+            onFailure?(CoreFailure(error: error, opening: false, location: repository))
         }
     }
 }

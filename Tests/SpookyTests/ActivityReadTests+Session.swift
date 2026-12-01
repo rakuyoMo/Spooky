@@ -67,7 +67,7 @@ extension ActivityReadTests {
         #expect(results("activity.read.worktrees", in: activities) == [nil])
         #expect(results("activity.read.commits", in: activities) == [commits])
         #expect(results("activity.read.commitCount", in: activities) == [nil])
-        #expect(activities.items.allSatisfy { $0.kind == .repository && $0.state == "activity.finished" })
+        #expect(activities.items.allSatisfy { $0.kind == .repository && $0.status == .finished })
         #expect(activities.items.allSatisfy { $0.elapsed != nil })
 
         // 选中有未暂存改动的文件，读这一侧的 Diff

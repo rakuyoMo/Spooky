@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyKit
 
 // MARK: - WorkingCopyListMode
@@ -27,10 +28,10 @@ enum WorkingCopyListMode: Int {
     ///
     /// - Parameters:
     ///   - repository: 显示的仓库。
-    ///   - defaults: 保存偏好的位置，测试使用独立的偏好域。
-    static func stored(for repository: RepositoryLocation, defaults: UserDefaults = .standard) -> Self {
-        let modes = defaults.dictionary(forKey: repositoryStorageKey) as? [String: Int]
-        let rawValue = modes?[repository.displayPath] ?? defaults.integer(forKey: storageKey)
+    ///   - persistence: 保存偏好的持久化端口。
+    static func stored(for repository: RepositoryLocation, persistence: any PersistencePort) -> Self {
+        let modes = persistence.integerDictionary(forKey: repositoryStorageKey)
+        let rawValue = modes?[repository.displayPath] ?? (persistence.integer(forKey: storageKey) ?? 0)
 
         return Self(rawValue: rawValue) ?? .list
     }
@@ -40,11 +41,21 @@ enum WorkingCopyListMode: Int {
     /// - Parameters:
     ///   - mode: 显示模式。
     ///   - repository: 显示的仓库。
-    ///   - defaults: 保存偏好的位置，测试使用独立的偏好域。
-    static func store(_ mode: Self, for repository: RepositoryLocation, defaults: UserDefaults = .standard) {
-        var modes = defaults.dictionary(forKey: repositoryStorageKey) ?? [:]
+    ///   - persistence: 保存偏好的持久化端口。
+    static func store(_ mode: Self, for repository: RepositoryLocation, persistence: any PersistencePort) {
+        var modes = persistence.integerDictionary(forKey: repositoryStorageKey) ?? [:]
         modes[repository.displayPath] = mode.rawValue
-        defaults.set(modes, forKey: repositoryStorageKey)
+        persistence.set(modes, forKey: repositoryStorageKey)
+    }
+
+    /// 经 `UserDefaults` 读取仓库的显示模式，供视图与隔离偏好域测试使用。
+    static func stored(for repository: RepositoryLocation, defaults: UserDefaults = .standard) -> Self {
+        stored(for: repository, persistence: UserDefaultsPersistence(defaults: defaults))
+    }
+
+    /// 经 `UserDefaults` 记住仓库的显示模式，供视图与隔离偏好域测试使用。
+    static func store(_ mode: Self, for repository: RepositoryLocation, defaults: UserDefaults = .standard) {
+        store(mode, for: repository, persistence: UserDefaultsPersistence(defaults: defaults))
     }
 }
 

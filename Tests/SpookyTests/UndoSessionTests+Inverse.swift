@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -16,7 +17,7 @@ extension UndoSessionTests {
         defer { fixture.remove() }
 
         let session = fixture.session
-        let set = AppLocalization.text("files.assumeUnchanged.set")
+        let set = OperationDescriptor.files(.setAssumeUnchanged)
 
         try fixture.write("changed\n")
         await fixture.refresh()
@@ -68,7 +69,7 @@ extension UndoSessionTests {
 
         let session = fixture.session
         let lfs = RepositoryLFS(runner: fixture.runner)
-        let enable = AppLocalization.text("lfs.enable")
+        let enable = OperationDescriptor.lfs(.enable)
 
         try await fixture.perform { session.enableLFS() }
 

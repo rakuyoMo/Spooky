@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -72,7 +73,7 @@ extension OperationWiringTests {
 
         let rejection = try await forcePushSide(in: fixture)
 
-        #expect(rejection?.details.contains("stale info") ?? false)
+        #expect(rejection.map(FailureLocalizer.localize)?.details.contains("stale info") ?? false)
         #expect(try await Self.remoteTip("side", in: remote, runner: runner) == b)
         #expect(try await Self.remoteTip("main", in: remote, runner: runner) == main)
         #expect(session.status?.branch.head == "main")
@@ -474,7 +475,7 @@ extension OperationWiringTests {
 
         // 仓库正在写入时照样可以删除，确认后排进队列
         let location = try #require(session.repository)
-        let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
+        let holder = RepositoryWrite(location: location, session: nil, operation: .custom("Hold"))
         #expect(session.engine.writeQueue.begin(holder))
         defer { session.engine.writeQueue.finish(holder) }
 
@@ -482,13 +483,13 @@ extension OperationWiringTests {
     }
 
     /// 以本地 origin/side 为期望值强推本地的 side，等写入结束；返回这次写入报告的失败，失败里保留 Git 的原文。
-    private func forcePushSide(in fixture: Fixture) async throws -> AppFailure? {
+    private func forcePushSide(in fixture: Fixture) async throws -> CoreFailure? {
         let session = fixture.session
         let branches = session.history.branches
         let side = try #require(branches.first { $0.id == "refs/heads/side" })
         let target = try #require(branches.first { $0.id == "refs/remotes/origin/side" })
 
-        var failure: AppFailure? = nil
+        var failure: CoreFailure? = nil
         session.onFailure = { failure = $0 }
         defer { session.onFailure = nil }
 

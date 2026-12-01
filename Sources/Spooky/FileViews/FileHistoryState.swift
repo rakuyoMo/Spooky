@@ -41,7 +41,7 @@ final class FileHistoryState {
     private(set) var isRefreshingCommits = false
 
     /// 时间线读取失败的可复制诊断。
-    var failure: AppFailure? = nil
+    var failure: CoreFailure? = nil
 
     /// 搜索框的匹配范围。
     var scope = FileHistoryFilter.Scope.message {
@@ -74,7 +74,15 @@ final class FileHistoryState {
     var isLoadingDetail = false
 
     /// 详情读取失败的可复制诊断，不覆盖时间线。
-    var detailFailure: AppFailure? = nil
+    var detailFailure: CoreFailure? = nil
+
+    /// 读取分页大小与 Diff 选项的持久化端口，由会话注入。
+    @ObservationIgnored
+    var persistence: any PersistencePort = UserDefaultsPersistence() {
+        didSet {
+            directory.persistence = persistence
+        }
+    }
 
     /// 停顿后生效的搜索框内容。
     var searchText = ""
@@ -202,7 +210,7 @@ final class FileHistoryState {
         let filter = filter
         let resolve = !resolvedPath
         let activities = activities
-        let limit = max(Self.pageSize, refreshing ? commits.count : 0)
+        let limit = max(pageSize, refreshing ? commits.count : 0)
         isLoading = true
         isRefreshingCommits = refreshing
 
@@ -230,7 +238,7 @@ final class FileHistoryState {
                     return
                 }
 
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, !Task.isCancelled else {
@@ -254,6 +262,7 @@ final class FileHistoryState {
         let filter = filter
         let offset = commits.count
         let activities = activities
+        let limit = pageSize
         isLoading = true
 
         pageTask = Task { [weak self] in
@@ -268,7 +277,7 @@ final class FileHistoryState {
                         from: head,
                         filter: filter,
                         offset: offset,
-                        limit: Self.pageSize
+                        limit: limit
                     )
                 }
 
@@ -283,7 +292,7 @@ final class FileHistoryState {
                     return
                 }
 
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, !Task.isCancelled else {
@@ -341,8 +350,8 @@ extension FileHistoryState {
     }
 
     /// 每页条数沿用历史的设置。
-    private static var pageSize: Int {
-        let configured = UserDefaults.standard.integer(forKey: "historyPageSize")
+    private var pageSize: Int {
+        let configured = EngineSettings.load(from: persistence).historyPageSize
         return [100, 200, 500, 1000].contains(configured) ? configured : 100
     }
 
@@ -408,7 +417,7 @@ extension FileHistoryState {
         }
 
         async let count = activities.recordRead(
-            [AppLocalization.text("activity.read.commitCount")],
+            [.read(.commitCount)],
             in: views.runner.location,
             records: records
         ) {
@@ -435,10 +444,10 @@ extension FileHistoryState {
         _ read: () async throws -> HistoryPage
     ) async throws -> HistoryPage {
         try await activities.recordRead(
-            [AppLocalization.text("activity.read.commits")],
+            [.read(.commits)],
             in: location,
             records: records,
-            results: { [AppLocalization.text("activity.result.commits", $0.commits.count)] },
+            results: { [.readCommits($0.commits.count)] },
             read
         )
     }

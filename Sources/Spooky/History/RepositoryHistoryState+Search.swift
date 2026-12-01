@@ -110,7 +110,7 @@ extension RepositoryHistoryState {
 
     /// 视图设置改变后：读出的提交变了就重读，只换了分组方式就重排已加载的行。
     func applyViewSettings() {
-        let settings = HistoryViewSettings(defaults: preferences)
+        let settings = HistoryViewSettings(persistence: persistence)
 
         guard settings.query(conditions: searchConditions).hasSameResults(as: query) else {
             reloadCommits()
@@ -165,7 +165,7 @@ extension RepositoryHistoryState {
 
             searchTask = nil
 
-            let settings = HistoryViewSettings(defaults: preferences)
+            let settings = HistoryViewSettings(persistence: persistence)
 
             guard !settings.query(conditions: searchConditions).hasSameResults(as: query) else {
                 return

@@ -44,7 +44,7 @@ extension RepositorySession {
     /// Show in Finder 要连着 B：已连上时直接返回；正在连接时等这一次的结果；自动重连在等下一次重试时立即开始这一次，不等重试的间隔。
     ///
     /// - Returns: 没连上时是失败；连上或仓库已关闭时为 nil。
-    func connectNow() async -> AppFailure? {
+    func connectNow() async -> CoreFailure? {
         guard
             connectionState != .connected,
             let repository,
@@ -64,7 +64,7 @@ extension RepositorySession {
             _ = try await remote.open()
             return nil
         } catch {
-            return AppFailure(error: error, opening: false, location: repository)
+            return CoreFailure(error: error, opening: false, location: repository)
         }
     }
 
@@ -79,6 +79,82 @@ extension RepositorySession {
         }
 
         reconnect()
+    }
+
+    /// 重连失败保留最后快照和原始错误，后台定时重试不阻塞 UI。
+    func reconnect() {
+        guard
+            reconnectTask == nil,
+            let repository,
+            let remote = engine.transport.connection(for: repository)
+        else { return }
+
+        let request = generation
+        connectionState = .reconnecting
+        reconnectTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    _ = try await remote.reconnect()
+
+                    guard let self, generation == request, !Task.isCancelled else { return }
+
+                    reconnectTask = nil
+                    await connectionRestored(remote, request: request)
+                    resumeReconnectWaiters(with: nil)
+                    return
+                } catch {
+                    guard let self, generation == request, !Task.isCancelled else { return }
+
+                    connectionState = .unavailable
+                    failure = CoreFailure(error: error, opening: false, location: repository)
+                    resumeReconnectWaiters(with: failure)
+                }
+
+                await self?.waitBeforeReconnecting()
+
+                guard let self, generation == request, !Task.isCancelled else { return }
+
+                connectionState = .reconnecting
+            }
+        }
+    }
+
+    /// 状态事件由主连接检测产生，即使没有手动刷新也能观察断线与其它窗口发起的重连。
+    func observeConnection(_ repository: RepositoryLocation) {
+        guard let remote = engine.transport.connection(for: repository) else { return }
+
+        let request = generation
+
+        connectionTask = Task { [weak self] in
+            for await state in await remote.states() {
+                guard let self, generation == request, !Task.isCancelled else { return }
+
+                let previous = connectionState
+                connectionState = state
+
+                // 每次连上时的体检都重新找过废纸篓程序
+                if state == .connected {
+                    let hasTrash = await remote.environment?.trash != nil
+
+                    guard generation == request else { return }
+
+                    serverHasTrash = hasTrash
+                }
+
+                if state == .unavailable {
+                    if let error = await remote.failure {
+                        failure = CoreFailure(error: error, opening: false, location: repository)
+                    }
+
+                    reconnect()
+                }
+
+                // 重连由其它窗口完成时同样完整刷新；本窗口的重连任务自行处理。
+                if state == .connected, previous != nil, previous != .connected, reconnectTask == nil {
+                    await connectionRestored(remote, request: request)
+                }
+            }
+        }
     }
 
     /// 自动重连两次尝试之间的等待：Show in Finder 或 Reconnect 要立即连接时提前结束；整个重连任务取消时等待一并结束。
@@ -99,7 +175,7 @@ extension RepositorySession {
     /// 把自动重连这一次的结果交给等它的 Show in Finder。
     ///
     /// - Parameter failure: 没连上时的失败；连上或仓库已关闭时为 nil。
-    func resumeReconnectWaiters(with failure: AppFailure?) {
+    func resumeReconnectWaiters(with failure: CoreFailure?) {
         let waiters = reconnectWaiters
         reconnectWaiters = []
 

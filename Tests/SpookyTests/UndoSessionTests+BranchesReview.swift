@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -47,7 +48,7 @@ extension UndoSessionTests {
         try await fixture.perform { session.updateBranch(topic, rebase: false) }
         #expect(session.status?.branch.head == "topic")
         #expect(try await fixture.head() == main.objectID)
-        #expect(session.undoHistory?.undoEntries.last?.title == AppLocalization.text("review.updateBranch"))
+        #expect(session.undoHistory?.undoEntries.last?.operation == .branch(.updateBranch))
 
         // 并入后不再落后父分支，入口不可用
         #expect(!session.canUpdateBranch(topic))

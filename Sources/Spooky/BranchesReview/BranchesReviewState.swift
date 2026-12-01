@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - BranchesReviewFilter
@@ -38,20 +39,6 @@ enum BranchesReviewFilter: Int, CaseIterable {
         [.withPullRequest, .withoutPullRequest],
         [.trackingError],
     ]
-
-    /// 菜单项的资源键；按服务叫法变化的两项是 `pr.` 与 `mr.` 两组里的键。
-    var titleKey: String {
-        switch self {
-        case .all: "review.filter.none"
-        case .stale: "review.filter.stale"
-        case .active: "review.filter.active"
-        case .trackingError: "review.filter.trackingError"
-        case .mergeable: "review.filter.mergeable"
-        case .mergeConflicts: "review.filter.conflicts"
-        case .withPullRequest: "filter.with"
-        case .withoutPullRequest: "filter.without"
-        }
-    }
 
     /// 按请求状态筛选的两项：标题随选中远端的服务叫 Pull Request 或 Merge Request。
     var isPullRequestFilter: Bool {
@@ -141,7 +128,7 @@ final class BranchesReviewState {
     private(set) var isComparing = false
 
     /// 比较失败的原因；成功后清空。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 单选时详情里的提交与改动。
     let comparison = RevisionComparisonState()
@@ -413,7 +400,7 @@ extension BranchesReviewState {
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
 
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request else { return }

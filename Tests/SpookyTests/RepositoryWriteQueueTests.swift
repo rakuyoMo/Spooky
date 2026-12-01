@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -50,7 +51,7 @@ struct RepositoryWriteQueueTests {
 
                 for await _ in gate { }
             },
-            title: "First"
+            operation: .custom("First")
         )
 
         #expect(accepted && first.isWriting)
@@ -61,7 +62,7 @@ struct RepositoryWriteQueueTests {
 
         let again = first.performGit(
             { _, _ in await order.append("again") },
-            title: "Again",
+            operation: .custom("Again"),
             available: {
                 seen.append($0.status?.entries)
                 return true
@@ -70,7 +71,7 @@ struct RepositoryWriteQueueTests {
 
         let other = second.performGit(
             { _, _ in await order.append("other") },
-            title: "Other",
+            operation: .custom("Other"),
             available: {
                 seen.append($0.status?.entries)
                 return true
@@ -82,7 +83,7 @@ struct RepositoryWriteQueueTests {
         #expect(first.engine.writeQueue.hasUserWrite(in: location))
         #expect(await order.items == ["first"])
 
-        let waiting = activities.items.filter { $0.state == "activity.waiting" }
+        let waiting = activities.items.filter { $0.status == .waiting }
         #expect(waiting.map(\.title) == ["Other", "Again"])
 
         // 放行后按提交的先后执行，都看到第一项写入之后刷新出的状态
@@ -93,7 +94,7 @@ struct RepositoryWriteQueueTests {
 
         #expect(await order.items == ["first", "again", "other"])
         #expect(seen == [after.entries, after.entries])
-        #expect(waiting.allSatisfy { $0.state == "activity.finished" && $0.ended != nil })
+        #expect(waiting.allSatisfy { $0.status == .finished && $0.ended != nil })
         #expect(!first.isWriting && !second.isWriting)
     }
 
@@ -121,7 +122,7 @@ struct RepositoryWriteQueueTests {
 
         let accepted = second.performGit(
             { _, _ in await order.append("Second") },
-            title: "Second",
+            operation: .custom("Second"),
             undo: .unrecorded
         )
 
@@ -134,8 +135,8 @@ struct RepositoryWriteQueueTests {
         #expect(second.activities.items.map(\.title).filter(titles.contains) == ["Second"])
 
         // 一个引擎里的撤销记录与关闭操作都由其拥有的服务处理。
-        first.undoHistory?.recordIrreversible("Previous")
-        #expect(second.undoHistory?.irreversibleTitle == nil)
+        first.undoHistory?.recordIrreversible(.custom("Previous"))
+        #expect(second.undoHistory?.irreversibleOperation == nil)
 
         release.finish()
         await until { first.engine.writeQueue.isIdle(location) }
@@ -154,7 +155,7 @@ struct RepositoryWriteQueueTests {
         session.display(location)
         defer { session.close() }
 
-        let accepted = session.performGit({ _, _ in Issue.record("没连上时不执行") }, title: "Push")
+        let accepted = session.performGit({ _, _ in Issue.record("没连上时不执行") }, operation: .sync(.push))
 
         #expect(!session.canWrite && !accepted)
         #expect(session.engine.writeQueue.isIdle(location))
@@ -173,7 +174,7 @@ struct RepositoryWriteQueueTests {
         session.display(location)
         defer { session.close() }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         let order = QueueRecorder()
@@ -203,7 +204,7 @@ extension RepositoryWriteQueueTests {
         defer { session.close() }
 
         // 两个操作先后排在占用者之后，轮到时各自挂起等待答复。
-        let running = RepositoryWrite(location: location, session: session, title: "Running")
+        let running = RepositoryWrite(location: location, session: session, operation: .custom("Running"))
         try #require(queue.begin(running))
 
         var asked: [String] = []
@@ -211,7 +212,7 @@ extension RepositoryWriteQueueTests {
             RepositoryWrite(
                 location: location,
                 session: session,
-                title: title,
+                operation: .custom(title),
                 start: { _ in
                     asked.append(title)
                     return false
@@ -259,7 +260,7 @@ extension RepositoryWriteQueueTests {
         let release = await startBlocking(in: session, title: "First", order: order)
 
         for title in ["Again", "Other"] {
-            let accepted = session.performGit({ _, _ in await order.append(title) }, title: title)
+            let accepted = session.performGit({ _, _ in await order.append(title) }, operation: .custom(title))
             #expect(accepted)
         }
 
@@ -271,7 +272,7 @@ extension RepositoryWriteQueueTests {
         let reason = AppLocalization.text("queue.cancelledDisconnected")
 
         #expect(queued.count == 2)
-        #expect(queued.allSatisfy { $0.state == "activity.cancelled" && $0.log.contains(reason) })
+        #expect(queued.allSatisfy { $0.status == .cancelled && $0.log.contains(reason) })
 
         // 重连后执行中的一项结束，没有别的轮到
         await remote.updateState(.connected)
@@ -306,14 +307,14 @@ extension RepositoryWriteQueueTests {
         let order = QueueRecorder()
         let release = await startBlocking(in: first, title: "First", order: order)
 
-        let again = first.performGit({ _, _ in await order.append("Again") }, title: "Again")
-        let other = second.performGit({ _, _ in await order.append("Other") }, title: "Other")
+        let again = first.performGit({ _, _ in await order.append("Again") }, operation: .custom("Again"))
+        let other = second.performGit({ _, _ in await order.append("Other") }, operation: .custom("Other"))
 
         #expect(again && other)
 
         // 换仓库与关窗走同一个收尾：第二个窗口排着的一项随即取消
         second.display(.local(path: "/temporary/queue-" + UUID().uuidString))
-        #expect(activities.items.first { $0.title == "Other" }?.state == "activity.cancelled")
+        #expect(activities.items.first { $0.title == "Other" }?.status == .cancelled)
 
         release.finish()
         await until { first.engine.writeQueue.isIdle(location) }
@@ -330,20 +331,20 @@ extension RepositoryWriteQueueTests {
         let activities = RepositoryActivities()
         var withdrawn = false
 
-        let running = RepositoryWrite(location: location, session: nil, title: "Running")
+        let running = RepositoryWrite(location: location, session: nil, operation: .custom("Running"))
 
         let waiting = RepositoryWrite(
             location: location,
             session: nil,
-            title: "Waiting",
+            operation: .custom("Waiting"),
             withdraw: { withdrawn = true }
         ) { _ in
             Issue.record("退出后不执行")
             return true
         }
 
-        let record = RepositoryActivity(repository: location, title: "Waiting", target: nil)
-        record.state = "activity.waiting"
+        let record = RepositoryActivity(repository: location, operation: .custom("Waiting"), target: nil)
+        record.status = .waiting
         activities.insert(record)
         waiting.waiting = (record, activities)
 
@@ -352,7 +353,7 @@ extension RepositoryWriteQueueTests {
         queue.cancelAllPending()
 
         #expect(withdrawn)
-        #expect(record.state == "activity.cancelled")
+        #expect(record.status == .cancelled)
 
         queue.finish(running)
         #expect(queue.isIdle(location))
@@ -374,24 +375,24 @@ extension RepositoryWriteQueueTests {
 
         session.performGit(
             { _, _ in await order.append("skipped") },
-            title: "Skipped",
+            operation: .custom("Skipped"),
             available: { _ in false },
             withdrawn: { withdrawn.append("Skipped") }
         )
 
         session.performGit(
             { _, _ in await order.append("cancelled") },
-            title: "Cancelled",
+            operation: .custom("Cancelled"),
             withdrawn: { withdrawn.append("Cancelled") }
         )
 
-        session.performGit({ _, _ in await order.append("next") }, title: "Next")
+        session.performGit({ _, _ in await order.append("next") }, operation: .custom("Next"))
 
         // 在等待中取消：记录立即结束，不记失败
         let cancelled = try #require(activities.items.first { $0.title == "Cancelled" })
         cancelled.cancel?()
 
-        #expect(cancelled.state == "activity.cancelled")
+        #expect(cancelled.status == .cancelled)
         #expect(withdrawn == ["Cancelled"])
 
         release.finish()
@@ -401,7 +402,7 @@ extension RepositoryWriteQueueTests {
         let skipped = try #require(activities.items.first { $0.title == "Skipped" })
 
         #expect(await order.items == ["Hold", "next"])
-        #expect(skipped.state == "activity.skipped")
+        #expect(skipped.status == .skipped)
         #expect(skipped.log.contains(AppLocalization.text("queue.notRun")))
         #expect(withdrawn == ["Cancelled", "Skipped"])
     }
@@ -412,7 +413,7 @@ extension RepositoryWriteQueueTests {
         let release = await startBlocking(in: session, title: "Stopped", order: order)
         defer { release.finish() }
 
-        session.performGit({ _, _ in await order.append("after stop") }, title: "After Stop")
+        session.performGit({ _, _ in await order.append("after stop") }, operation: .custom("After Stop"))
 
         let stopped = try #require(activities.items.first { $0.title == "Stopped" })
         stopped.cancel?()
@@ -421,7 +422,7 @@ extension RepositoryWriteQueueTests {
         await session.waitForRefresh()
 
         #expect(await order.items.suffix(2) == ["Stopped", "after stop"])
-        #expect(stopped.state == "activity.cancelled")
+        #expect(stopped.status == .cancelled)
     }
 
     /// 执行中的一项失败：排在后面的两项都取消、都不执行，输出写明失败的操作。
@@ -437,13 +438,13 @@ extension RepositoryWriteQueueTests {
                 for await _ in gate { }
                 throw CocoaError(.fileWriteUnknown)
             },
-            title: "Broken"
+            operation: .custom("Broken")
         )
 
         for await _ in started { }
 
         for title in ["Later 1", "Later 2"] {
-            session.performGit({ _, _ in await order.append(title) }, title: title)
+            session.performGit({ _, _ in await order.append(title) }, operation: .custom(title))
         }
 
         let count = await order.items.count
@@ -456,9 +457,9 @@ extension RepositoryWriteQueueTests {
         let reason = AppLocalization.text("queue.cancelledAfterFailure", "Broken")
 
         #expect(await order.items.count == count)
-        #expect(activities.items.first { $0.title == "Broken" }?.state == "activity.failed")
+        #expect(activities.items.first { $0.title == "Broken" }?.status == .failed)
         #expect(later.count == 2)
-        #expect(later.allSatisfy { $0.state == "activity.cancelled" && $0.log.contains(reason) })
+        #expect(later.allSatisfy { $0.status == .cancelled && $0.log.contains(reason) })
     }
 }
 
@@ -488,7 +489,7 @@ extension RepositoryWriteQueueTests {
 
                 for await _ in gate { }
             },
-            title: title
+            operation: .custom(title)
         )
 
         #expect(accepted)

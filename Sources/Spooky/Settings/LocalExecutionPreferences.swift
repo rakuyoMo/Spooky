@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - CustomEnvironmentVariable
@@ -86,9 +87,9 @@ final class LocalExecutionPreferences {
         )
     }
 
-    /// 记录偏好的偏好域，测试使用独立的域。
+    /// 记录偏好的持久化端口，测试可注入内存实现或独立域。
     @ObservationIgnored
-    private let defaults: UserDefaults
+    private let persistence: any PersistencePort
 
     /// 读取登录 shell 环境的方式，测试换成固定的变量。
     @ObservationIgnored
@@ -106,27 +107,27 @@ final class LocalExecutionPreferences {
     @ObservationIgnored
     private var agentTask: Task<Void, Never>?
 
-    /// 从偏好域读出保存的设置。
+    /// 从持久化端口读出保存的设置。
     ///
     /// - Parameters:
-    ///   - defaults: 记录偏好的偏好域。
+    ///   - persistence: 记录偏好的持久化端口。
     ///   - readLoginShell: 读取登录 shell 环境的方式。
     ///   - apply: 把设置交给核心库的方式。
     init(
-        defaults: UserDefaults,
+        persistence: any PersistencePort,
         readLoginShell: @escaping @Sendable () async throws -> [String: String] = { try await LoginShellEnvironment.read() },
         apply: @escaping @MainActor (LocalExecutionSettings) -> Void = { _ in }
     ) {
-        self.defaults = defaults
+        self.persistence = persistence
         self.readLoginShell = readLoginShell
         self.apply = apply
 
         // 没有改过这项设置时默认读取登录 shell 环境
-        usesLoginShell = defaults.object(forKey: Self.loginShellKey) as? Bool ?? true
-        sshAgent = defaults.string(forKey: Self.sshAgentKey).flatMap(SSHAgent.init(rawValue:)) ?? .system
-        gitExecutable = defaults.string(forKey: Self.gitExecutableKey) ?? LocalExecutionSettings.defaultGitExecutable
+        usesLoginShell = persistence.bool(forKey: Self.loginShellKey) ?? true
+        sshAgent = persistence.string(forKey: Self.sshAgentKey).flatMap(SSHAgent.init(rawValue:)) ?? .system
+        gitExecutable = persistence.string(forKey: Self.gitExecutableKey) ?? LocalExecutionSettings.defaultGitExecutable
 
-        customVariables = (defaults.array(forKey: Self.customVariablesKey) as? [[String]] ?? [])
+        customVariables = (persistence.stringPairs(forKey: Self.customVariablesKey) ?? [])
             .filter { $0.count == 2 }
             .map { CustomEnvironmentVariable(name: $0[0], value: $0[1]) }
     }
@@ -145,7 +146,7 @@ final class LocalExecutionPreferences {
     /// 开启或关闭读取登录 shell 环境；开启时立即读取，关闭后本机 Git 不再带上这些变量，系统 agent 也不再取其中的 socket。
     func setUsesLoginShell(_ enabled: Bool) {
         usesLoginShell = enabled
-        defaults.set(enabled, forKey: Self.loginShellKey)
+        persistence.set(enabled, forKey: Self.loginShellKey)
 
         if enabled {
             reloadLoginShell()
@@ -165,7 +166,7 @@ final class LocalExecutionPreferences {
         guard variables != customVariables else { return }
 
         customVariables = variables
-        defaults.set(variables.map { [$0.name, $0.value] }, forKey: Self.customVariablesKey)
+        persistence.set(variables.map { [$0.name, $0.value] }, forKey: Self.customVariablesKey)
         apply(settings)
 
         // 自定义的 SSH_AUTH_SOCK 会改变系统 agent 的 socket
@@ -175,7 +176,7 @@ final class LocalExecutionPreferences {
     /// 选择 SSH agent 并检查它是否在运行。
     func selectSSHAgent(_ agent: SSHAgent) {
         sshAgent = agent
-        defaults.set(agent.rawValue, forKey: Self.sshAgentKey)
+        persistence.set(agent.rawValue, forKey: Self.sshAgentKey)
         apply(settings)
         checkSSHAgent()
     }
@@ -183,7 +184,7 @@ final class LocalExecutionPreferences {
     /// 选择本机仓库使用的 Git 程序；调用方先确认它的版本满足要求。
     func selectGitExecutable(_ path: String) {
         gitExecutable = path
-        defaults.set(path, forKey: Self.gitExecutableKey)
+        persistence.set(path, forKey: Self.gitExecutableKey)
         apply(settings)
     }
 

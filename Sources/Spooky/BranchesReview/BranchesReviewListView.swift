@@ -212,9 +212,7 @@ private struct BranchesReviewHeader: View {
 
                     ForEach(BranchesReviewFilter.menuGroups[index], id: \.self) { item in
                         Toggle(
-                            item.isPullRequestFilter
-                                ? session.pullRequestText(item.titleKey)
-                                : AppLocalization.text(item.titleKey),
+                            filterTitle(of: item),
                             isOn: Binding(get: { filter == item.rawValue }, set: { _ in filter = item.rawValue })
                         )
                     }
@@ -270,6 +268,20 @@ private struct BranchesReviewHeader: View {
         .fixedSize()
         .accessibilityLabel(AppLocalization.text("review.viewSettings"))
         .help(AppLocalization.text("review.viewSettings"))
+    }
+
+    /// 渲染分支整理筛选项的菜单标题。
+    private func filterTitle(of item: BranchesReviewFilter) -> String {
+        switch item {
+        case .all: AppLocalization.text("review.filter.none")
+        case .stale: AppLocalization.text("review.filter.stale")
+        case .active: AppLocalization.text("review.filter.active")
+        case .trackingError: AppLocalization.text("review.filter.trackingError")
+        case .mergeable: AppLocalization.text("review.filter.mergeable")
+        case .mergeConflicts: AppLocalization.text("review.filter.conflicts")
+        case .withPullRequest: session.pullRequestText("filter.with")
+        case .withoutPullRequest: session.pullRequestText("filter.without")
+        }
     }
 }
 

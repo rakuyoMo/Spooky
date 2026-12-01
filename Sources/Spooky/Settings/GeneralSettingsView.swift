@@ -6,6 +6,9 @@ import SwiftUI
 
 /// 通用设置立即生效，候选仅显示本机已安装的受支持终端。
 struct GeneralSettingsView: View {
+    /// 可选的引擎配置存储；核心运行配置改动时显式刷新快照以通知订阅者。
+    var settings: EngineSettingsStore? = nil
+
     /// 偏好只保存终端 Bundle Identifier。
     @AppStorage("terminalApplication")
     private var terminal = TerminalApplication.terminal.rawValue
@@ -101,11 +104,12 @@ extension GeneralSettingsView {
     /// 操作相关的设置：自动获取的间隔、进入仓库视图时获取远端、被本地改动挡住时询问储藏、自动更新子模块、输入时规范引用名、自动归档分支。
     @ViewBuilder
     private var operationRows: some View {
-        AutoFetchSettingsRow()
+        AutoFetchSettingsRow(settings: settings)
 
         // 勾选框组与上方的弹出菜单相隔 12，组内相隔 6
         toggleRow("settings.fetchOnEnter", isOn: $fetchesOnEnter)
             .padding(.top, SettingsFormLayout.checkboxGroupSpacing)
+            .onChange(of: fetchesOnEnter) { settings?.reload() }
 
         toggleRow("stash.offerAutoStash", isOn: $offerAutoStash)
             .padding(.top, SettingsFormLayout.checkboxSpacing)

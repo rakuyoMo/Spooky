@@ -169,7 +169,7 @@ extension RepositorySession {
             return action
         }
 
-        let automatic = UserDefaults.standard.bool(forKey: SubmodulePreferences.alwaysUpdate)
+        let automatic = EngineSettings.load(from: engine.persistence).autoUpdatesSubmodules
 
         return { [weak self] runner, output in
             try await action(runner, output)
@@ -233,7 +233,7 @@ extension RepositorySession {
                     throw SubmoduleAdditionOffer(url: url, path: path)
                 }
             },
-            title: AppLocalization.text("submodule.add"),
+            operation: .submodule(.add),
             target: .pull(nil),
             undo: .addingSubmodule(url: url, path: path)
         )
@@ -255,7 +255,7 @@ extension RepositorySession {
                     try await submodules.fetch(submodule, prunes: prunes, onOutput: output.receive)
                 }
             },
-            title: AppLocalization.text(targets.count == 1 ? "submodule.fetch" : "submodule.fetchAll"),
+            operation: targets.count == 1 ? .submodule(.fetch) : .submodule(.fetchAll),
             target: .fetch(nil),
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -275,7 +275,7 @@ extension RepositorySession {
             { runner, output in
                 try await RepositorySubmodules(runner: runner).update(targets, recursive: recursive, onOutput: output.receive)
             },
-            title: AppLocalization.text(targets?.count == 1 ? "submodule.update" : "submodule.updateAll"),
+            operation: targets?.count == 1 ? .submodule(.update) : .submodule(.updateAll),
             target: .pull(nil),
             undo: .unrecorded,
             available: { $0.canUpdateSubmodules }
@@ -287,7 +287,7 @@ extension RepositorySession {
     func initializeSubmodule(_ submodule: Submodule) -> Bool {
         performGit(
             { runner, _ in try await RepositorySubmodules(runner: runner).initialize([submodule]) },
-            title: AppLocalization.text("submodule.initialize"),
+            operation: .submodule(.initialize),
             available: { $0.canInitialize(submodule) }
         )
     }
@@ -297,7 +297,7 @@ extension RepositorySession {
     func synchronizeSubmodule(_ submodule: Submodule) -> Bool {
         performGit(
             { runner, _ in try await RepositorySubmodules(runner: runner).synchronize([submodule]) },
-            title: AppLocalization.text("submodule.synchronize"),
+            operation: .submodule(.synchronize),
             available: { $0.canSynchronize(submodule) }
         )
     }
@@ -307,7 +307,7 @@ extension RepositorySession {
     func setSubmoduleURL(_ url: String, for submodule: Submodule, in scope: SubmoduleConfigurationScope) -> Bool {
         performGit(
             { runner, _ in try await RepositorySubmodules(runner: runner).setURL(url, for: submodule, in: scope) },
-            title: AppLocalization.text("submodule.editURL"),
+            operation: .submodule(.editURL),
             undo: .changingSubmoduleURL(url, of: submodule, in: scope),
             available: { $0.canModify(submodule) }
         )
@@ -326,19 +326,19 @@ extension RepositorySession {
         for submodule: Submodule,
         in scope: SubmoduleConfigurationScope
     ) {
-        // 操作名分选项与设置还是删除，Activity 与撤销菜单都用它
-        let title: String =
+        // 操作描述符按选项与设置还是删除区分，Activity 与撤销菜单都用它
+        let operationKind: SubmoduleOperationKind =
             switch option {
-            case .fetchRecurseSubmodules: value == nil ? "submodule.unsetFetchMode" : "submodule.setFetchMode"
-            case .ignore: value == nil ? "submodule.unsetIgnoreMode" : "submodule.setIgnoreMode"
-            case .update: value == nil ? "submodule.unsetUpdateStrategy" : "submodule.setUpdateStrategy"
+            case .fetchRecurseSubmodules: .setFetchMode(isUnset: value == nil)
+            case .ignore: .setIgnoreMode(isUnset: value == nil)
+            case .update: .setUpdateStrategy(isUnset: value == nil)
             }
 
         performGit(
             { runner, _ in
                 try await RepositorySubmodules(runner: runner).set(option, to: value, for: submodule, in: scope)
             },
-            title: AppLocalization.text(title),
+            operation: .submodule(operationKind),
             undo: .changingSubmoduleOption(option, to: value, of: submodule, in: scope),
             available: { $0.canModify(submodule) }
         )
@@ -348,7 +348,7 @@ extension RepositorySession {
     func checkoutSubmoduleRevision(_ revision: SubmoduleRevision, in submodule: Submodule) {
         performGit(
             { runner, _ in try await RepositorySubmodules(runner: runner).checkout(revision, in: submodule) },
-            title: AppLocalization.text("submodule.checkoutSubmoduleRevision"),
+            operation: .submodule(.checkoutRevision),
             undo: .checkingOutSubmoduleRevision(revision, in: submodule),
             available: { $0.canCheckoutRevision(in: submodule) }
         )
@@ -361,7 +361,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositorySubmodules(runner: runner).move(submodule, to: path, renamesSubmodule: renaming)
             },
-            title: AppLocalization.text("submodule.move"),
+            operation: .submodule(.move),
             undo: .movingSubmodule(submodule, to: path, renaming: renaming),
             available: { $0.canModify(submodule) }
         )
@@ -372,7 +372,7 @@ extension RepositorySession {
     func renameSubmodule(_ submodule: Submodule, to name: String) -> Bool {
         performGit(
             { runner, _ in try await RepositorySubmodules(runner: runner).rename(submodule, to: name) },
-            title: AppLocalization.text("submodule.rename"),
+            operation: .submodule(.rename),
             undo: .renamingSubmodule(submodule, to: name),
             available: { $0.canModify(submodule) }
         )
@@ -390,7 +390,7 @@ extension RepositorySession {
                     throw SubmoduleDeletionOffer(submodule: submodule, keepsWorkingTree: keepsWorkingTree)
                 }
             },
-            title: AppLocalization.text("submodule.deleteSubmodules"),
+            operation: .submodule(.delete),
             undo: .deletingSubmodule(submodule, keepsWorkingTree: keepsWorkingTree),
             available: { $0.canModify(submodule) }
         )
@@ -401,7 +401,7 @@ extension RepositorySession {
     func repairSubmodule(_ submodule: Submodule) -> Bool {
         performGit(
             { runner, output in try await RepositorySubmodules(runner: runner).repair(submodule, onOutput: output.receive) },
-            title: AppLocalization.text("submodule.repair")
+            operation: .submodule(.repair)
         )
     }
 }

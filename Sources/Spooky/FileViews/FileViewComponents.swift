@@ -285,3 +285,129 @@ struct ChangesetFileMenu: View {
         ]
     }
 }
+
+// MARK: - RepositorySession File View Menus
+
+extension RepositorySession {
+    /// 详情头部固定提供 Blame、Show Commit 与 Diff Tool。
+    func fileHistoryHeaderActions(_ commit: HistoryCommit) -> [FileViewAction] {
+        let path = fileHistory.path ?? ""
+
+        return [
+            FileViewAction(
+                title: AppLocalization.text("blame.title"),
+                enabled: canReadFileHistory(fileHistory.targets[commit.id])
+            ) { [weak self] in
+                self?.showHistoryFile(path, commit: commit, mode: .blame)
+            },
+            FileViewAction(title: AppLocalization.text("fileHistory.showCommit")) { [weak self] in
+                self?.showCommit(commit)
+            },
+            FileViewAction(title: AppLocalization.text("externalTool.action.diffTool")) { [weak self] in
+                self?.compareFileHistory(commit)
+            },
+        ]
+    }
+
+    /// 时间线右键以所指提交为目标，不依赖详情当前选择。
+    func fileHistoryMenuActions(_ commit: HistoryCommit) -> [FileViewAction] {
+        let path = fileHistory.path ?? ""
+        let contentEnabled = canReadFileHistory(fileHistory.targets[commit.id])
+
+        return [
+            FileViewAction(
+                title: AppLocalization.text("fileHistory.showAt", path, commit.shortID),
+                enabled: contentEnabled
+            ) { [weak self] in
+                self?.showHistoryFile(path, commit: commit, mode: .raw)
+            },
+            FileViewAction(
+                title: AppLocalization.text("fileHistory.blameAt", path, commit.shortID),
+                enabled: contentEnabled
+            ) { [weak self] in
+                self?.showHistoryFile(path, commit: commit, mode: .blame)
+            },
+            FileViewAction(title: AppLocalization.text("fileHistory.showCommitFor", commit.shortID)) { [weak self] in
+                self?.showCommit(commit)
+            },
+            FileViewAction(title: AppLocalization.text("externalTool.openDiffAt", path, commit.shortID)) { [weak self] in
+                self?.compareFileHistory(commit)
+            },
+            FileViewAction(
+                title: AppLocalization.text("fileHistory.restoreAt", path, commit.shortID),
+                enabled: canWrite
+            ) { [weak self] in
+                self?.restoreFile(path, at: commit.id)
+            },
+            FileViewAction(
+                title: AppLocalization.text("fileHistory.exportAt", path, commit.shortID),
+                enabled: contentEnabled
+            ) { [weak self] in
+                guard let self, fileHistory.path == path, canReadFileHistory(fileHistory.targets[commit.id]) else { return }
+                exportFile(path, at: commit.id)
+            },
+        ]
+    }
+
+    /// 工作区详情动作按对象能力与当前比较侧生成，目录只提供文件历史。
+    func workingCopyFileActions(
+        _ path: String,
+        entry: StatusEntry?,
+        isDirectory: Bool
+    ) -> [FileViewAction] {
+        let comparison: WorkingCopyComparison = diffSide == .staged ? .indexToBase : .workingTreeToIndex
+        let entries = entry.map { [$0] } ?? []
+
+        return [
+            FileViewAction(title: AppLocalization.text("blame.title"), enabled: !isDirectory) { [weak self] in
+                self?.showFile(path, at: nil, mode: .blame)
+            },
+            FileViewAction(title: AppLocalization.text("fileHistory.title")) { [weak self] in
+                self?.showFileHistory(path)
+            },
+            FileViewAction(
+                title: AppLocalization.text("externalTool.action.diffTool"),
+                enabled: !isDirectory && canCompare(entries, comparison)
+            ) { [weak self] in
+                self?.compare(entries, comparison)
+            },
+        ]
+    }
+
+    /// 工作区文件右键菜单的 “查看” 组：原文、Blame 与文件历史，都跟随当前 HEAD，标题点名第一个作用对象。
+    func fileViewMenuItems(for path: String, entries: [StatusEntry]) -> [NSMenuItem] {
+        let name = Self.fileName(path)
+        let actions = [
+            FileViewAction(title: AppLocalization.text("showFile.show", name)) { [weak self] in
+                self?.showFile(path, at: nil, mode: .raw)
+            },
+            FileViewAction(title: AppLocalization.text("blame.show", name)) { [weak self] in
+                self?.showFile(path, at: nil, mode: .blame)
+            },
+            FileViewAction(title: AppLocalization.text("fileHistory.showHistoryOf", name)) { [weak self] in
+                self?.showFileHistory(path)
+            },
+        ]
+
+        let items = actions.map(FileViewMenuItem.init)
+        let shown = items.prefix(2)
+
+        items[2].isEnabled = !entries.isEmpty
+
+        for item in shown {
+            item.isEnabled = false
+        }
+
+        guard canShowFile(entries) else { return items }
+
+        Task { [weak self] in
+            guard let binary = await self?.binaryPaths([path]), !binary.contains(path) else { return }
+
+            for item in shown {
+                item.isEnabled = true
+            }
+        }
+
+        return items
+    }
+}

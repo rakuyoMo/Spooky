@@ -6,6 +6,9 @@ import Foundation
 struct ExternalToolLaunchError: Error {
     /// 工具的输出，或启动失败的系统说明。
     let diagnostic: String
+
+    /// 工具未安装时的工具名称；普通启动失败时为 nil。
+    var missingToolName: String? = nil
 }
 
 // MARK: - ExternalToolLauncher

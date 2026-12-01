@@ -48,3 +48,20 @@ struct GitConfigSettingsView: View {
         _model = State(initialValue: GlobalGitConfigModel(transport: engine.transport))
     }
 }
+
+// MARK: - GlobalGitConfigModel.Failure + Presentation
+
+extension GlobalGitConfigModel.Failure {
+    /// 读取或写入失败的本地化标题。
+    var title: String {
+        switch operation {
+        case .read: AppLocalization.text("gitConfig.error.read")
+        case .write: AppLocalization.text("gitConfig.error.write")
+        }
+    }
+
+    /// Git 的原始输出与退出码，可选中复制。
+    var details: String {
+        FailureLocalizer.localize(core).details
+    }
+}

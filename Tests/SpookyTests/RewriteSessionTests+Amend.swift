@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -172,7 +173,7 @@ extension RewriteSessionTests {
         #expect(try await stashCount(session) == 0)
 
         // Do Not Stash：Git 拒绝，只报告一次，仓库保持原样
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         var stashRequests: [StashRequest] = []
         session.onFailure = { failures.append($0) }
         session.onStashRequest = { stashRequests.append($0) }

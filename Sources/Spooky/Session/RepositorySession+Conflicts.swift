@@ -27,79 +27,24 @@ extension RepositorySession {
         return paths.isEmpty ? nil : paths
     }
 
-    /// 我方的显示名：变基时是被变基到的提交，其余是当前 HEAD。
-    var oursName: String {
-        displayName(of: context?.progress?.ours ?? status?.branch.oid)
+    /// 我方的结构化来源标识：变基时是被变基到的提交，其余是当前 HEAD。
+    var oursLabel: ConflictSideLabel {
+        sideLabel(of: context?.progress?.ours ?? status?.branch.oid)
     }
 
-    /// 对方的显示名；没有进行中的操作时，冲突来自应用补丁或储藏。
-    var theirsName: String {
+    /// 对方的结构化来源标识；没有进行中的操作时，冲突来自应用补丁或储藏。
+    var theirsLabel: ConflictSideLabel {
         guard let progress = context?.progress else {
-            return AppLocalization.text("conflict.applied")
+            return .applied
         }
 
         // 变基的对方是正在变基的分支，分支名比 orig-head 指向的提交更准确
         if let branch = progress.branch {
-            return branch.hasPrefix("refs/heads/") ? String(branch.dropFirst("refs/heads/".count)) : branch
+            let short = branch.hasPrefix("refs/heads/") ? String(branch.dropFirst("refs/heads/".count)) : branch
+            return .named(short)
         }
 
-        return displayName(of: progress.theirs)
-    }
-
-    /// 进行中操作横幅的标题；摘取与反转按序列里尚未完成的提交数说明，停在 edit 上时写正在修改的提交与原分支。
-    var operationBannerTitle: String? {
-        guard let progress = context?.progress else {
-            return nil
-        }
-
-        let count = progress.stepCount ?? 1
-
-        switch progress.state {
-        case .merge: return AppLocalization.text("conflict.title.merge", theirsName, oursName)
-
-        case .squash: return AppLocalization.text("conflict.title.squash", oursName)
-
-        case .rebase:
-            // 变基的对方就是原分支
-            if let edited = progress.editedCommit {
-                return AppLocalization.text("conflict.title.edit", String(edited.prefix(8)), theirsName)
-            }
-
-            return AppLocalization.text("conflict.title.rebase", theirsName, oursName)
-
-        case .cherryPick:
-            return count == 1
-                ? AppLocalization.text("conflict.title.cherryPick.one", oursName)
-                : AppLocalization.text("conflict.title.cherryPick", count, oursName)
-
-        case .revert:
-            return count == 1
-                ? AppLocalization.text("conflict.title.revert.one", oursName)
-                : AppLocalization.text("conflict.title.revert", count, oursName)
-        }
-    }
-
-    /// 序列的进度行：第几步、共几步，加上当前一步的动作与提交标题；不是序列或 Git 没有记下步数时为 nil。
-    var operationStepText: String? {
-        guard
-            let progress = context?.progress, progress.isSequence,
-            let step = progress.step, let count = progress.stepCount
-        else {
-            return nil
-        }
-
-        guard let subject = progress.stepSubject else {
-            return AppLocalization.text("conflict.step", step, count)
-        }
-
-        let key =
-            switch progress.stepKind {
-            case .editing: "conflict.step.editing"
-            case .reverting: "conflict.step.reverting"
-            case .applying, nil: "conflict.step.applying"
-            }
-
-        return AppLocalization.text(key, step, count, subject)
+        return sideLabel(of: progress.theirs)
     }
 
     /// 工作区没有任何改动：暂存、未暂存、冲突与未跟踪的文件都算改动；还没读到状态时不算空。
@@ -209,15 +154,23 @@ extension RepositorySession {
     /// - Parameters:
     ///   - entries: 要恢复的文件。
     ///   - version: 恢复到的版本。
-    ///   - title: 已本地化的操作名称，用作中断报告。
-    func restoreConflicts(_ entries: [StatusEntry], to version: ConflictVersion, title: String) {
+    ///   - names: 作用对象的名称列表，用于在中断报告中说明恢复的对象范围。
+    func restoreConflicts(_ entries: [StatusEntry], to version: ConflictVersion, names: [String] = []) {
         guard canRestoreConflicts(entries, to: version) else { return }
+
+        let restore: ConflictRestoreKind =
+            switch version {
+            case .unmerged: .unmerged(itemName: names.first, count: names.count)
+            case .ours: .version(oursLabel)
+            case .theirs: .version(theirsLabel)
+            case .base: .ancestor
+            }
 
         performGit(
             { runner, _ in
                 try await WorkingCopyOperations(runner: runner).restoreConflicts(entries, to: version)
             },
-            title: title,
+            operation: .workingCopy(.restoreConflict(restore)),
             recordsActivity: false,
             available: { $0.canRestoreConflicts(entries, to: version) }
         )
@@ -236,14 +189,14 @@ extension RepositorySession {
 // MARK: - Private
 
 extension RepositorySession {
-    /// 提交的显示名：当前分支、指向它的本地分支、远端分支或标签，都没有时用短哈希。
-    private func displayName(of commit: String?) -> String {
+    /// 提交的结构化显示标识：当前分支、指向它的本地分支、远端分支或标签，都没有时用短哈希；无 HEAD 时为 `.noHead`。
+    private func sideLabel(of commit: String?) -> ConflictSideLabel {
         guard let commit else {
-            return AppLocalization.text("branch.noHead")
+            return .noHead
         }
 
         if commit == status?.branch.oid, let head = status?.branch.head {
-            return head
+            return .named(head)
         }
 
         let references = history.snapshot?.references.filter { $0.objectID == commit && $0.symbolicTarget == nil } ?? []
@@ -252,6 +205,6 @@ extension RepositorySession {
             ?? references.first(where: \.isRemote)
             ?? references.first { $0.id.hasPrefix("refs/tags/") }
 
-        return preferred?.name ?? String(commit.prefix(8))
+        return .named(preferred?.name ?? String(commit.prefix(8)))
     }
 }

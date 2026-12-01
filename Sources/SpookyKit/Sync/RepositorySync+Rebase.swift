@@ -1,25 +1,6 @@
 import Foundation
 import SpookyDomain
 
-// MARK: - SyncStep
-
-/// 同步的三个步骤，按 Fetch → Pull → Push 的顺序执行。
-public enum SyncStep: Int, Sendable, CaseIterable, Comparable {
-    /// 获取所选远端。
-    case fetch
-
-    /// 把所选远端分支并入当前分支。
-    case pull
-
-    /// 把当前分支推回同一个远端分支。
-    case push
-
-    /// 按执行顺序比较。
-    public static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
-}
-
 // MARK: - SyncOptions
 
 /// 同步对话框的选项：拉取部分的合并方式与签名校验，推送部分的标签、子模块与钩子。

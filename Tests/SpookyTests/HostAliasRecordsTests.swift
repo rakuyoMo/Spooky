@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 import Testing
 import TestSupport
@@ -19,6 +20,7 @@ struct HostAliasRecordsTests {
 
         let keychain = SecurityKeychain(keychain: temporary.path)
         let defaults = MemoryDefaults()
+        let persistence = UserDefaultsPersistence(defaults: defaults)
         let bookmarks = RepositoryBookmarks(defaults: defaults)
 
         let app = RepositoryLocation.remote(host: "old", path: "/srv/应用 app")
@@ -44,7 +46,7 @@ struct HostAliasRecordsTests {
         for repository in [app, elsewhere, local] {
             ServerLocalLocation.store(chosen, for: repository, defaults: defaults)
             WorkingCopyListMode.store(.tree, for: repository, defaults: defaults)
-            RemoteFetchTimes.record("origin", in: repository, at: fetched, defaults: defaults)
+            RemoteFetchTimes.record("origin", in: repository, at: fetched, persistence: persistence)
             PullRequestServices.store(.gitlab, for: repository, defaults: defaults)
             BranchArchiving.recordCheck(for: repository, defaults: defaults, now: fetched)
 
@@ -85,7 +87,7 @@ struct HostAliasRecordsTests {
 
             return ServerLocalLocation.stored(for: repository, defaults: defaults) == chosen
                 && WorkingCopyListMode.stored(for: repository, defaults: defaults) == .tree
-                && RemoteFetchTimes.lastFetch(of: "origin", in: repository, defaults: defaults) == fetched
+                && RemoteFetchTimes.lastFetch(of: "origin", in: repository, persistence: persistence) == fetched
                 && PullRequestServices.stored(for: repository, defaults: defaults) == .gitlab
                 && !BranchArchiving.isDue(for: repository, defaults: defaults, now: fetched)
                 && expansion.binding(for: .tags, filtering: false).wrappedValue

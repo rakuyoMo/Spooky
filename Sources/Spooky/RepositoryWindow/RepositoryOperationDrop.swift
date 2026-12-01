@@ -236,8 +236,7 @@ extension RepositoryOperationDrop {
             session.perform(
                 .renameLocalBranch(
                     referenceID: branch.id,
-                    to: name,
-                    title: AppLocalization.text("branch.rename")
+                    to: name
                 )
             )
             return
@@ -247,8 +246,7 @@ extension RepositoryOperationDrop {
             .renameRemoteBranch(
                 branch: parts.branch,
                 on: parts.remote,
-                to: name,
-                title: AppLocalization.text("branch.renameRemote")
+                to: name
             )
         )
     }
