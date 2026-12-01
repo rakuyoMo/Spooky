@@ -72,7 +72,7 @@ extension RepositorySession {
         performGit(
             { runner, output in
                 // 每个分支为什么被归档写进 Activity 的日志，留作审计
-                output(.standardOutput(Data(audit.utf8)))
+                output.receive(.standardOutput(Data(audit.utf8)))
 
                 try await RepositoryReferences(runner: runner)
                     .setArchived(true, branches: ids, review: automatic)
@@ -124,7 +124,7 @@ extension RepositorySession {
 
         performGit(
             { runner, output in
-                output(.standardOutput(Data(audit.utf8)))
+                output.receive(.standardOutput(Data(audit.utf8)))
                 try await RepositoryReferences(runner: runner).setArchived(false, branches: ids)
             },
             title: AppLocalization.text("branch.unarchive"),
@@ -194,7 +194,7 @@ extension RepositorySession {
                         from: parent.id,
                         rebase: rebase,
                         options: options,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("review.updateBranch"),
@@ -221,7 +221,7 @@ extension RepositorySession {
                         from: base.id,
                         rebase: false,
                         options: options,
-                        onOutput: output
+                        onOutput: output.receive
                     )
             },
             title: AppLocalization.text("review.resolveConflicts"),

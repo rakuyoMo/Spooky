@@ -140,6 +140,9 @@ enum UserProfiles {
 
 /// User Profiles 设置页：左侧档案列表与增删按钮，右侧所选档案的详情与编辑入口。
 struct UserProfilesSettingsView: View {
+    /// 签名密钥从本应用选择的 SSH agent 读取。
+    let transport: TransportRuntime
+
     /// 全部档案的 JSON。
     @AppStorage(UserProfiles.key)
     private var storage = Data()
@@ -184,7 +187,7 @@ struct UserProfilesSettingsView: View {
             Text(AppLocalization.text("profiles.delete.message", profile.title))
         }
         .task {
-            keys = await SigningKeys.local()
+            keys = await SigningKeys.local(settings: transport.localSettings)
         }
     }
 }
@@ -322,14 +325,24 @@ extension UserProfilesSettingsView {
 
     /// 在设置窗口上打开编辑框；关闭后重新列出密钥，agent 里的密钥可能在编辑期间增减。
     private func edit(_ profile: UserProfile) {
-        UserProfileEditor.present(
-            profile,
-            profiles: profiles,
-            keys: keys,
-            in: NSApp.keyWindow,
-            save: save
-        ) {
-            Task { keys = await SigningKeys.local() }
+        guard let window = NSApp.keyWindow else {
+            return
+        }
+
+        let profiles = profiles
+
+        DialogWindow.present(on: window) { close in
+            UserProfileEditor(
+                profile: profile,
+                isNew: !profiles.contains { $0.id == profile.id },
+                profiles: profiles,
+                keys: keys,
+                transport: transport,
+                onSave: save
+            ) {
+                close()
+                Task { keys = await SigningKeys.local(settings: transport.localSettings) }
+            }
         }
     }
 
@@ -354,6 +367,9 @@ extension UserProfilesSettingsView {
 ///
 /// 标题、姓名与邮箱都不能为空；标题不能与其它档案重名，姓名与邮箱不能同时与其它档案相同。
 struct UserProfileEditor: View {
+    /// 刷新密钥时读取本应用当前的 SSH agent。
+    let transport: TransportRuntime
+
     /// 编辑中的副本。
     @State
     private var profile: UserProfile
@@ -406,7 +422,7 @@ struct UserProfileEditor: View {
             .padding(.vertical, 20)
         }
         .task {
-            keys = await SigningKeys.local()
+            keys = await SigningKeys.local(settings: transport.localSettings)
         }
     }
 
@@ -424,9 +440,11 @@ struct UserProfileEditor: View {
         isNew: Bool,
         profiles: [UserProfile],
         keys: [SigningKey],
+        transport: TransportRuntime,
         onSave: @escaping (UserProfile) -> Void,
         close: @escaping () -> Void
     ) {
+        self.transport = transport
         _profile = State(initialValue: profile)
         _keys = State(initialValue: keys)
         self.isNew = isNew
@@ -434,45 +452,6 @@ struct UserProfileEditor: View {
         self.onSave = onSave
         self.close = close
         configuredKey = profile.signingKey
-    }
-}
-
-// MARK: - UserProfileEditor Presenting
-
-extension UserProfileEditor {
-    /// 在设置窗口上以 sheet 打开编辑框；没有窗口时不打开。
-    ///
-    /// - Parameters:
-    ///   - profile: 要编辑的档案；不在 `profiles` 里时是新建的档案。
-    ///   - profiles: 已有的全部档案。
-    ///   - keys: 已列出的签名密钥。
-    ///   - window: 设置窗口。
-    ///   - save: 保存回调。
-    ///   - closed: 编辑框关闭后的回调。
-    static func present(
-        _ profile: UserProfile,
-        profiles: [UserProfile],
-        keys: [SigningKey],
-        in window: NSWindow?,
-        save: @escaping (UserProfile) -> Void,
-        closed: @escaping () -> Void
-    ) {
-        guard let window else {
-            return
-        }
-
-        DialogWindow.present(on: window) { close in
-            UserProfileEditor(
-                profile: profile,
-                isNew: !profiles.contains { $0.id == profile.id },
-                profiles: profiles,
-                keys: keys,
-                onSave: save
-            ) {
-                close()
-                closed()
-            }
-        }
     }
 }
 

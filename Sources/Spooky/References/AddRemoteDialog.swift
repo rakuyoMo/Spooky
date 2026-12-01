@@ -137,7 +137,7 @@ extension AddRemoteDialog {
         }
 
         succeeded = false
-        let queued = !RepositoryWriteQueue.shared.isIdle(repository)
+        let queued = !session.engine.writeQueue.isIdle(repository)
 
         guard session.addRemote(name: name, url: url, added: { succeeded = true }) else {
             return

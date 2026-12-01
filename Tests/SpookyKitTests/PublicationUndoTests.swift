@@ -29,28 +29,24 @@ struct PublicationUndoTests {
         let (fixture, _) = try await BranchManagementTests.repository(objectFormat: "sha1")
         defer { fixture.remove() }
 
-        let runner = fixture.runner
+        let log = PushLog()
+        let runner = fixture.runner.recording(pushes: log)
         let sync = RepositorySync(runner: runner)
         let tags = RepositoryTags(runner: runner)
-        let log = PushLog()
 
         _ = try await runner.run(["branch", "-q", "功能/发布"])
         _ = try await runner.run(["tag", "v1"])
 
-        try await PushLog.$current.withValue(log) {
-            _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: true)
-            try await tags.publish("v1", to: "origin")
-        }
+        _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: true)
+        try await tags.publish("v1", to: "origin")
 
         #expect(log.result(of: "refs/heads/功能/发布", on: "origin") == .created)
         #expect(log.result(of: "refs/tags/v1", on: "origin") == .created)
         #expect(log.result(of: "refs/heads/功能/发布", on: "fork") == nil)
 
         // 再推一次已是最新；提交之后再推是快进，同一个引用取最近一次推送的结果
-        try await PushLog.$current.withValue(log) {
-            _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: false)
-            try await tags.publish("v1", to: "origin")
-        }
+        _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: false)
+        try await tags.publish("v1", to: "origin")
 
         #expect(log.result(of: "refs/heads/功能/发布", on: "origin") == .upToDate)
         #expect(log.result(of: "refs/tags/v1", on: "origin") == .upToDate)
@@ -58,9 +54,7 @@ struct PublicationUndoTests {
         _ = try await runner.run(["commit", "-q", "--allow-empty", "-m", "其它"])
         _ = try await runner.run(["branch", "-q", "-f", "功能/发布", "main"])
 
-        try await PushLog.$current.withValue(log) {
-            _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: false)
-        }
+        _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: false)
 
         #expect(log.result(of: "refs/heads/功能/发布", on: "origin") == .updated)
     }

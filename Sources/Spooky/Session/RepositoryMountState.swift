@@ -67,7 +67,10 @@ final class RepositoryMountState {
 
     /// 检测与执行挂载；测试换成不做真实挂载的实现。
     @ObservationIgnored
-    var mounter = RemoteMounter.live
+    var mounter: RemoteMounter
+
+    /// 用户主动挂载时的口令处理器。
+    let callbackHandler: RemoteCallbackHandler?
 
     /// 按主机别名建出查找器；测试换成用临时目录代替挂载卷的。
     @ObservationIgnored
@@ -121,6 +124,12 @@ final class RepositoryMountState {
         case .automatic, .smbMount:
             return Self.status(of: lookups[path], isMounting: isMounting, failure: failure)
         }
+    }
+
+    /// 挂载使用本引擎的 Git 与 SSH 配置。
+    init(transport: TransportRuntime = TransportRuntime(), callbackHandler: RemoteCallbackHandler? = nil) {
+        mounter = .live(transport: transport)
+        self.callbackHandler = callbackHandler
     }
 
     /// 窗口关闭时移除卷变化的通知。

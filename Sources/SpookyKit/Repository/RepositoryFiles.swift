@@ -151,7 +151,7 @@ public struct RepositoryFiles: Sendable {
     /// 服务器上先写进目标所在目录的临时文件，写完再改名替换，中途出错、断线或取消时原文件不变；
     /// 目标是符号链接时替换它最终指向的文件，已有文件的权限位照旧。
     public func write(_ data: Data, to path: String) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             guard let remote = runner.remote else {
                 try data.write(to: URL(fileURLWithPath: path))
                 return
@@ -159,7 +159,7 @@ public struct RepositoryFiles: Sendable {
 
             // 内容装得进一个请求时随请求发出
             guard data.count > Self.inlineWriteLimit else {
-                try await remote.replaceFile(path, size: data.count, input: data)
+                try await remote.replaceFile(path, size: data.count, input: data, transaction: runner.transaction)
                 return
             }
 
@@ -170,7 +170,7 @@ public struct RepositoryFiles: Sendable {
             let file = directory.appending(path: "content")
             try data.write(to: file)
 
-            try await remote.replaceFile(path, size: data.count, inputFile: file)
+            try await remote.replaceFile(path, size: data.count, inputFile: file, transaction: runner.transaction)
         }
     }
 
@@ -213,7 +213,7 @@ public struct RepositoryFiles: Sendable {
             return
         }
 
-        try await remote.removeFiles(paths)
+        try await remote.removeFiles(paths, transaction: runner.transaction)
     }
 
     /// 把工作区所在机器上的文件移到新位置，目标已存在时不覆盖。
@@ -222,7 +222,7 @@ public struct RepositoryFiles: Sendable {
     ///   - path: 原文件的绝对路径。
     ///   - destination: 目标的绝对路径，所在目录必须已存在。
     func move(_ path: String, to destination: String) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             guard let remote = runner.remote else {
                 guard !FileManager.default.fileExists(atPath: destination) else {
                     throw WorkingCopyFileError.destinationExists
@@ -235,7 +235,7 @@ public struct RepositoryFiles: Sendable {
                 return
             }
 
-            try await remote.moveFile(path, to: destination)
+            try await remote.moveFile(path, to: destination, transaction: runner.transaction)
         }
     }
 
@@ -251,12 +251,12 @@ public struct RepositoryFiles: Sendable {
             return
         }
 
-        try await remote.createDirectory(path)
+        try await remote.createDirectory(path, transaction: runner.transaction)
     }
 
     /// 删掉工作区所在机器上的一个目录及其全部内容，目录不存在时什么也不做。
     ///
-    /// ``remove(_:)`` 只删文件，服务器经主机连接在 B 上执行 `rm -rf`。
+    /// ``remove(_:)`` 只删文件，服务器经仓库连接在 B 上执行 `rm -rf`。
     ///
     /// - Parameter path: 目录的绝对路径。
     func removeTree(_ path: String) async throws {
@@ -267,11 +267,7 @@ public struct RepositoryFiles: Sendable {
             return
         }
 
-        _ = try await HostExecution.run(
-            ["/bin/rm", "-rf", "--", path],
-            at: .remote(host: remote.host, path: path),
-            writing: true
-        )
+        try await remote.removeTree(path, transaction: runner.transaction)
     }
 
     /// 经 SFTP 取回超出内联预算的文件；取回之前已被删掉的文件不进结果，权限与传输失败仍抛错。

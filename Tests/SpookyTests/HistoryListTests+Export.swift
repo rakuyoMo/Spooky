@@ -32,7 +32,7 @@ extension HistoryListTests {
         let session = RepositorySession(
             makeRunner: { _ in runner },
             loadStatus: { _ in try await runner.status() },
-            activities: activities
+            engine: SpookyEngine(activities: activities)
         )
         defer { session.close() }
 

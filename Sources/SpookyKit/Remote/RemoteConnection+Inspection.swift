@@ -43,7 +43,7 @@ extension RemoteConnection {
 
         let location = RepositoryLocation.remote(host: host, path: repository?.path ?? requestedPath)
 
-        return try await RepositoryOperationQueue.shared.perform(at: location, writing: false) {
+        return try await queue.perform(at: location, writing: false) {
             try await self.queryConnected(query)
         }
     }

@@ -137,7 +137,7 @@ extension UndoSessionTests {
                     remote: "origin",
                     destination: "main",
                     setUpstream: true,
-                    onOutput: output
+                    onOutput: output.receive
                 )
             },
             title: AppLocalization.text("sync.publish"),
@@ -150,7 +150,7 @@ extension UndoSessionTests {
     static func publishTag(_ name: String, in session: RepositorySession) {
         session.performGit(
             { runner, output in
-                try await RepositoryTags(runner: runner).publish(name, to: "origin", onOutput: output)
+                try await RepositoryTags(runner: runner).publish(name, to: "origin", onOutput: output.receive)
             },
             title: AppLocalization.text("tag.publish"),
             target: .push("origin"),
@@ -163,7 +163,7 @@ extension UndoSessionTests {
         session.performGit(
             { runner, output in
                 try await RepositoryReferences(runner: runner)
-                    .renameRemoteBranch("main", on: "origin", to: newName, onOutput: output)
+                    .renameRemoteBranch("main", on: "origin", to: newName, onOutput: output.receive)
             },
             title: AppLocalization.text("branch.renameRemote"),
             target: .push("origin"),

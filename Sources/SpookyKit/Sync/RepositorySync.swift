@@ -242,8 +242,10 @@ public struct RepositorySync: Sendable {
         onRemote: (@Sendable (String) -> Void)? = nil,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> [RemoteReferenceUpdate] {
-        try await runner.writeTransaction {
-            let selected = try await fetchTargets(remote)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let selected = try await service.fetchTargets(remote)
             var updates: [RemoteReferenceUpdate] = []
 
             for name in selected {
@@ -264,7 +266,7 @@ public struct RepositorySync: Sendable {
             }
 
             if submodules, !selected.isEmpty {
-                try await fetchSubmodules(onOutput: onOutput)
+                try await service.fetchSubmodules(onOutput: onOutput)
             }
 
             return updates
@@ -311,7 +313,9 @@ public struct RepositorySync: Sendable {
         skipHooks: Bool = false,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let status = try await runner.status()
 
             guard let current = status.branch.head, status.branch.oid != nil else {
@@ -322,8 +326,8 @@ public struct RepositorySync: Sendable {
                 throw RepositorySyncError.dirtyWorkingCopy(rebase: rebase)
             }
 
-            let target = try await pullTarget(remote: remote, branch: branch, current: current)
-            let fetched = try await fetchPullTarget(target, onOutput: onOutput)
+            let target = try await service.pullTarget(remote: remote, branch: branch, current: current)
+            let fetched = try await service.fetchPullTarget(target, onOutput: onOutput)
 
             guard rebase else {
                 var options = MergeOptions()
@@ -331,7 +335,7 @@ public struct RepositorySync: Sendable {
                 options.skipHooks = skipHooks
 
                 // 合并 FETCH_HEAD 本身，说明写成 “Merge branch '<分支>' of <远端地址>”
-                try await performMerge("FETCH_HEAD", options: options, onOutput: onOutput)
+                try await service.performMerge("FETCH_HEAD", options: options, onOutput: onOutput)
                 return
             }
 
@@ -340,7 +344,7 @@ public struct RepositorySync: Sendable {
                 _ = try await runner.execute(["verify-commit", fetched], onOutput: onOutput)
             }
 
-            try await rebaseCurrentBranch(onto: fetched, skipHooks: skipHooks, onOutput: onOutput)
+            try await service.rebaseCurrentBranch(onto: fetched, skipHooks: skipHooks, onOutput: onOutput)
         }
     }
 
@@ -401,9 +405,11 @@ public struct RepositorySync: Sendable {
         options: MergeOptions = MergeOptions(),
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> MergeOutcome {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             do {
-                try await performMerge(revision, options: options, onOutput: onOutput)
+                try await service.performMerge(revision, options: options, onOutput: onOutput)
                 return .merged
             } catch let error as GitError where error.exitCode == 1 {
                 // 钩子与签名校验失败同样以 1 退出；只有留下合并状态并有未合并的文件才是停在冲突上

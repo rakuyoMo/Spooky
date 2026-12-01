@@ -8,6 +8,12 @@ import SwiftUI
 /// 纵向排列、间距 8 pt：复选框、只读的变量表（只在开启时显示）、自定义变量表与底部的 + / − 操作条，说明这些设置只作用于本机，
 /// 最后是检查服务器非交互环境的一栏。
 struct EnvironmentSettingsView: View {
+    /// 服务器检查的主机别名来自应用书签。
+    let bookmarks: RepositoryBookmarks
+
+    /// 当前引擎提供的服务器体检服务。
+    let hosts: HostEngine
+
     /// 偏好与登录 shell 的读取状态。
     let preferences: LocalExecutionPreferences
 
@@ -49,7 +55,7 @@ struct EnvironmentSettingsView: View {
             Divider()
                 .padding(.vertical, 4)
 
-            ServerEnvironmentCheck()
+            ServerEnvironmentCheck(bookmarks: bookmarks, hosts: hosts)
         }
         .padding(20)
         .frame(width: 900, height: 660, alignment: .topLeading)
@@ -60,7 +66,13 @@ struct EnvironmentSettingsView: View {
     /// 创建 Environment 页。
     ///
     /// - Parameter preferences: 读写的偏好；测试使用独立偏好域的实例。
-    init(preferences: LocalExecutionPreferences = .shared) {
+    init(
+        preferences: LocalExecutionPreferences,
+        bookmarks: RepositoryBookmarks,
+        hosts: HostEngine = HostEngine()
+    ) {
+        self.hosts = hosts
+        self.bookmarks = bookmarks
         self.preferences = preferences
     }
 }

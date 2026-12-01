@@ -89,13 +89,17 @@ public enum HostDirectories {
     ///
     /// - Parameter directory: 本机或服务器上的目录，路径必须是绝对路径。
     /// - Throws: 目录不存在、不是目录或不能读取时抛出 ``HostOperationError``。
-    public static func list(_ directory: RepositoryLocation) async throws -> [HostDirectoryEntry] {
+    public static func list(
+        _ directory: RepositoryLocation,
+        transport: TransportRuntime = TransportRuntime()
+    ) async throws -> [HostDirectoryEntry] {
         let path = try HostOperationError.normalized(directory.path)
 
         do {
             let result = try await HostExecution.run(
                 ["/usr/bin/perl", "-e", listScript, "--", path],
-                at: location(directory, path: path)
+                at: location(directory, path: path),
+                transport: transport
             )
             return parseList(result.standardOutput, in: path)
         } catch {
@@ -106,11 +110,15 @@ public enum HostDirectories {
     /// 检查路径的存在性与权限，不存在不算错误。
     ///
     /// - Parameter location: 本机或服务器上的路径，必须是绝对路径。
-    public static func status(of location: RepositoryLocation) async throws -> HostPathStatus {
+    public static func status(
+        of location: RepositoryLocation,
+        transport: TransportRuntime = TransportRuntime()
+    ) async throws -> HostPathStatus {
         let path = try HostOperationError.normalized(location.path)
         let result = try await HostExecution.run(
             ["/usr/bin/perl", "-e", statusScript, "--", path],
-            at: Self.location(location, path: path)
+            at: Self.location(location, path: path),
+            transport: transport
         )
 
         guard let status = parseStatus(result.standardOutput) else {

@@ -92,9 +92,6 @@ final class RepositoryWrite {
 @MainActor
 @Observable
 final class RepositoryWriteQueue {
-    /// App 内唯一的写队列登记。
-    static let shared = RepositoryWriteQueue()
-
     /// 在队列里被取消与轮到时没有执行的日志；只记操作名与原因类别。
     private nonisolated static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "RepositoryWriteQueue")
 

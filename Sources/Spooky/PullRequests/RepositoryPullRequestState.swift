@@ -142,7 +142,10 @@ final class RepositoryPullRequestState {
     let conversation = PullRequestConversationState()
 
     /// 列表各行与所选请求的 CI/CD 状态。
-    let checks = PullRequestChecksState()
+    let checks: PullRequestChecksState
+
+    /// 与仓库会话共用的托管服务记录。
+    private let activities: RepositoryActivities
 
     /// 对话框由窗口呈现。
     @ObservationIgnored
@@ -150,7 +153,7 @@ final class RepositoryPullRequestState {
 
     /// 账号与令牌的来源；测试换成不写钥匙串的一份。
     @ObservationIgnored
-    var accounts = HostingAccounts.shared
+    var accounts: HostingAccounts
 
     /// 记下各仓库服务的偏好；测试使用独立的偏好域。
     @ObservationIgnored
@@ -206,6 +209,13 @@ final class RepositoryPullRequestState {
     /// 选中远端对应账号的接口客户端；令牌不在钥匙串里时为 nil。
     var client: HostingClient? {
         account.flatMap { accounts.client(for: $0) }
+    }
+
+    /// 列表、详情和检查日志都归属打开此仓库的引擎。
+    init(activities: RepositoryActivities, accounts: HostingAccounts) {
+        self.accounts = accounts
+        self.activities = activities
+        checks = PullRequestChecksState(activities: activities)
     }
 
     /// 读出远端，沿用已选的远端，否则选 origin 或第一个，再读取它的请求。
@@ -265,9 +275,9 @@ final class RepositoryPullRequestState {
         let location = location
         let includesClosed = includesClosed
 
-        listTask = Task { [weak self] in
+        listTask = Task { [weak self, activities] in
             do {
-                let result = try await RepositoryActivities.shared.recordHosting(
+                let result = try await activities.recordHosting(
                     title: title,
                     repository: location
                 ) {
@@ -319,7 +329,7 @@ final class RepositoryPullRequestState {
             return []
         }
 
-        return try await RepositoryActivities.shared.recordHosting(
+        return try await activities.recordHosting(
             title: AppLocalization.text("pullRequests.loadLabels.title"),
             repository: location
         ) {
@@ -347,7 +357,7 @@ final class RepositoryPullRequestState {
             return cache.issues
         }
 
-        let issues = try? await RepositoryActivities.shared.recordHosting(
+        let issues = try? await activities.recordHosting(
             title: AppLocalization.text("pullRequests.loadIssues.title"),
             repository: runner.location
         ) {
@@ -382,7 +392,7 @@ final class RepositoryPullRequestState {
 
         do {
             // 三页合成 Activity 里的一条记录
-            branchRequests = try await RepositoryActivities.shared.recordHosting(
+            branchRequests = try await activities.recordHosting(
                 title: Self.loadingTitle("load.title", service: client.instance.service),
                 repository: runner.location
             ) {
@@ -464,8 +474,8 @@ extension RepositoryPullRequestState {
 
         let date = Date()
 
-        let task = Task { [location] in
-            try? await RepositoryActivities.shared.recordHosting(
+        let task = Task { [location, activities] in
+            try? await activities.recordHosting(
                 title: AppLocalization.text("pullRequests.loadMembers.title"),
                 repository: location
             ) {
@@ -596,7 +606,7 @@ extension RepositoryPullRequestState {
 
         do {
             // 读到的几页合成 Activity 里的一条记录
-            let result = try await RepositoryActivities.shared.recordHosting(
+            let result = try await activities.recordHosting(
                 title: Self.loadingTitle("load.title", service: client.instance.service),
                 repository: location
             ) {
@@ -636,10 +646,10 @@ extension RepositoryPullRequestState {
         let request = generation
         let title = Self.loadingTitle("loadDetail.title", service: client.instance.service)
 
-        detailTask = Task { [weak self] in
+        detailTask = Task { [weak self, activities] in
             do {
                 // 详情与评论合成 Activity 里的一条记录
-                let loaded = try await RepositoryActivities.shared.recordHosting(
+                let loaded = try await activities.recordHosting(
                     title: title,
                     repository: runner.location
                 ) {

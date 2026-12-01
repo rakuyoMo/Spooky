@@ -32,7 +32,7 @@ struct AutoStashRequest {
     let error: (any Error)?
 
     /// 原操作的执行闭包。
-    let action: @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+    let action: @Sendable (GitRunner, WriteContext) async throws -> Void
 
     /// 原操作失败时补在错误说明前的一段话，储藏后重新执行时沿用。
     var failureNote: (() -> String?)? = nil
@@ -208,7 +208,7 @@ extension RepositorySession {
     func offerAutoStash(
         after error: any Error,
         title: String,
-        action: @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
         failureNote: (() -> String?)? = nil,
         undo: UndoRecording = .irreversible
     ) -> Bool {
@@ -245,7 +245,7 @@ extension RepositorySession {
     @discardableResult
     func performCheckout(
         _ action:
-        @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
         title: String,
         progress: String,
         target: ActivityTarget? = nil,
@@ -254,7 +254,7 @@ extension RepositorySession {
         available: (@MainActor (RepositorySession) -> Bool)? = nil
     ) -> Bool {
         let modified = status?.entries.contains { $0.kind == .tracked } ?? false
-        let idle = repository.map(RepositoryWriteQueue.shared.isIdle) ?? true
+        let idle = repository.map(engine.writeQueue.isIdle) ?? true
 
         guard canWrite, idle, modified, Self.offersAutoStash, onStashRequest != nil else {
             return performGit(
@@ -303,7 +303,7 @@ extension RepositorySession {
         return performGit(
             { runner, output in
                 try await RepositoryStashes(runner: runner)
-                    .stashingLocalChanges(message: message, reapply: reapply) {
+                    .stashingLocalChanges(message: message, reapply: reapply) { runner in
                         try await action(runner, output)
                     }
             },

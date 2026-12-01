@@ -111,7 +111,7 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 - `GitRunner.immutableRun` 只用于只由对象哈希决定的读取；结果会随工作区、索引或配置变化的命令不能使用它
 - 文件读写使用 `RepositoryFiles`；交给本机程序的文件一律经 `RepositoryFileCache`，远端路径不交给本机文件 API
 - 凭据不进入记录、日志或错误对象
-- 不由用户直接发起的操作放在 `RemoteCallbackRequest.$allowsInteraction.withValue(false)` 里执行
+- 不由用户直接发起的操作用 `GitRunner.allowingInteraction(false)` 执行
 - 托管服务的接口一律经 `HostingClient` 发起
 - 新增主视图时，`ViewReference` 的后退 / 前进、窗口恢复与 `spooky://` 链接三处一起覆盖
 - 新增保存用户数据的偏好键时，登记进 `DeveloperPreferences.dataKeys`，否则 Reset User Defaults 会把它删掉

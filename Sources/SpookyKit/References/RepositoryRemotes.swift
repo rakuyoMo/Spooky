@@ -210,9 +210,11 @@ public struct RepositoryRemotes: Sendable {
         url: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             try await RepositoryReferences(runner: runner).validate(remote: name)
-            try await checkConnection(to: url, onOutput: onOutput)
+            try await service.checkConnection(to: url, onOutput: onOutput)
             _ = try await runner.run(["remote", "add", "--", name, url])
         }
     }
@@ -230,7 +232,7 @@ public struct RepositoryRemotes: Sendable {
     ///
     /// 只差大小写时经一个临时名字中转两次：引用以文件保存时，大小写不敏感的文件系统会把新旧名字当成同一个目录。
     public func rename(_ name: String, to newName: String) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             try await RepositoryReferences(runner: runner).validate(remote: newName)
 
             guard name.lowercased() == newName.lowercased(), name != newName else {
@@ -253,10 +255,12 @@ public struct RepositoryRemotes: Sendable {
         push: Bool,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             try await RepositoryReferences(runner: runner).validate(remote: name)
-            try await checkConnection(to: url, onOutput: onOutput)
-            _ = try await runner.run(["config", "--local", "--replace-all", key(name, push ? "pushurl" : "url"), url])
+            try await service.checkConnection(to: url, onOutput: onOutput)
+            _ = try await runner.run(["config", "--local", "--replace-all", service.key(name, push ? "pushurl" : "url"), url])
         }
     }
 
@@ -267,18 +271,22 @@ public struct RepositoryRemotes: Sendable {
 
     /// 添加一条 refspec，排在已有的之后。
     public func addRefspec(_ refspec: String, to name: String, push: Bool) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             try await RepositoryReferences(runner: runner).validate(refspec: refspec, push: push)
-            _ = try await runner.run(["config", "--local", "--add", key(name, push ? "push" : "fetch"), refspec])
+            _ = try await runner.run(["config", "--local", "--add", service.key(name, push ? "push" : "fetch"), refspec])
         }
     }
 
     /// 把一条 refspec 换成新值；按原值精确匹配，同名远端的其它 refspec 不动。
     public func replaceRefspec(_ refspec: String, with newValue: String, in name: String, push: Bool) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             try await RepositoryReferences(runner: runner).validate(refspec: newValue, push: push)
             _ = try await runner.run([
-                "config", "--local", "--fixed-value", "--replace-all", key(name, push ? "push" : "fetch"), newValue,
+                "config", "--local", "--fixed-value", "--replace-all", service.key(name, push ? "push" : "fetch"), newValue,
                 refspec,
             ])
         }

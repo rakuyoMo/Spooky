@@ -56,9 +56,9 @@ struct PullRequestActionRulesTests {
         // 另一个写操作进行中照样可以检出，点了排队
         let location = try #require(session.repository)
         let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
+        #expect(session.engine.writeQueue.begin(holder))
         #expect(session.canCheckOutPullRequest(Self.request(branch: "untracked", sha: first)))
-        RepositoryWriteQueue.shared.finish(holder)
+        session.engine.writeQueue.finish(holder)
     }
 }
 

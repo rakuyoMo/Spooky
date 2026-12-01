@@ -50,7 +50,7 @@ extension WorkingCopyFileListTests {
     @Test("重载后的增量更新与选择")
     func incrementalUpdates() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in await source.status })
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/updates-" + UUID().uuidString))

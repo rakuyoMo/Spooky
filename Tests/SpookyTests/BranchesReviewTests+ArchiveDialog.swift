@@ -41,7 +41,7 @@ extension BranchesReviewTests {
         _ = try await runner.run(["add", "a.txt"])
         try Data("unstaged\n".utf8).write(to: file)
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
         session.display(location)

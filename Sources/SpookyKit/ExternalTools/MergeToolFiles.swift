@@ -133,7 +133,9 @@ extension WorkingCopyOperations {
         keepBackup: Bool,
         overwrite: Bool = false
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let operations = Self(runner: runner)
+
             let service = RepositoryFiles(runner: runner)
             let absolute = runner.location.path + "/" + files.path
             let current = try await service.read([absolute])[absolute]
@@ -148,7 +150,7 @@ extension WorkingCopyOperations {
             }
 
             try await service.write(result, to: absolute)
-            try await stage([StatusEntry(kind: .conflicted, path: files.path)], staged: true)
+            try await operations.stage([StatusEntry(kind: .conflicted, path: files.path)], staged: true)
         }
     }
 }

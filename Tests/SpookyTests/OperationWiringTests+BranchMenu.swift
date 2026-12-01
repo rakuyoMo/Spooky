@@ -475,8 +475,8 @@ extension OperationWiringTests {
         // 仓库正在写入时照样可以删除，确认后排进队列
         let location = try #require(session.repository)
         let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
-        defer { RepositoryWriteQueue.shared.finish(holder) }
+        #expect(session.engine.writeQueue.begin(holder))
+        defer { session.engine.writeQueue.finish(holder) }
 
         #expect(press(["refs/heads/side"]) == "deleteBranches:side")
     }

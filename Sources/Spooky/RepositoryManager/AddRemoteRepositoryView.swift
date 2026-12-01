@@ -10,6 +10,9 @@ import SwiftUI
 /// 路径可以手填，也可以浏览 B 上的目录；路径不存在或还不是 Git 工作区时换成备选底栏，可以在那里新建仓库再打开。
 /// 可以选挂载到本机的方式，仓库打开后记下并挂载。
 struct AddRemoteRepositoryView: View {
+    /// 服务器体检、目录浏览与创建仓库共用的主机服务。
+    let hosts: HostEngine
+
     /// 验证成功后由窗口协调器保存记录并打开仓库；选了挂载方式时带上要记下并挂载的本机位置。
     let opened: (RepositoryLocation, ServerLocalLocation?) -> Void
 
@@ -50,7 +53,7 @@ struct AddRemoteRepositoryView: View {
 
     /// 挂载到本机的选择。
     @State
-    private var mount = AddRemoteMountChoice()
+    private var mount: AddRemoteMountChoice
 
     /// 对话框骨架：主机别名、路径与挂载到本机几行；体检中底栏左侧写出进度，主按钮与表单不可用，取消照常可用。
     ///
@@ -83,7 +86,7 @@ struct AddRemoteRepositoryView: View {
             reloadHosts()
         }
         .sheet(isPresented: $isBrowsing) {
-            ServerDirectoryBrowser(host: host, path: path) { chosen in
+            ServerDirectoryBrowser(host: host, path: path, hosts: hosts) { chosen in
                 isBrowsing = false
 
                 if let chosen {
@@ -106,10 +109,14 @@ struct AddRemoteRepositoryView: View {
     ///   - cancelled: 取消表单的回调。
     init(
         sshConfigURL: URL = SSHConfigFile.userFile,
+        hosts: HostEngine,
+        transport: TransportRuntime,
         opened: @escaping (RepositoryLocation, ServerLocalLocation?) -> Void,
         cancelled: @escaping () -> Void
     ) {
+        self.hosts = hosts
         self.opened = opened
+        _mount = State(initialValue: AddRemoteMountChoice(mounter: .live(transport: transport)))
         self.cancelled = cancelled
         _hostChoice = State(initialValue: AddRemoteHostChoice(url: sshConfigURL))
     }
@@ -260,30 +267,20 @@ extension AddRemoteRepositoryView {
         failedKind = nil
         let location = RepositoryLocation.remote(host: host, path: path)
 
-        // 服务器位置创建的执行器总带有 SSH 连接。
-        guard let remote = GitRunner(location: location).remote else { return }
-
         task = Task {
-            await remote.setCallbackHandler { request in
-                await RemoteCallbackPresenter.shared.respond(to: request)
-            }
-
             do {
-                let repository = try await remote.open()
-                let variables = await remote.environment?.gitVariables ?? []
-                try Task.checkCancellation()
+                let (repository, variables) = try await hosts.inspectRepository(location)
                 task = nil
 
                 // 第一次连接时先提醒 B 的非交互环境里会改变 Git 行为的变量，关掉提醒后再打开
                 guard variables.isEmpty else {
-                    checkedRepository = repository.location
+                    checkedRepository = repository
                     environmentWarning = EnvironmentWarning(host: host, variables: variables)
                     return
                 }
 
-                opened(repository.location, mount.location)
+                opened(repository, mount.location)
             } catch {
-                await remote.close()
                 guard !Task.isCancelled else { return }
                 failure = AppFailure(error: error, opening: true, location: location)
                 failedKind = (error as? RemoteConnectionError)?.kind
@@ -316,10 +313,8 @@ extension AddRemoteRepositoryView {
         failedKind = nil
 
         task = Task {
-            _ = await RemoteConnection.presentingHost(host)
-
             do {
-                try await RepositoryCreation.initialize(location)
+                try await hosts.initialize(location)
                 try Task.checkCancellation()
                 task = nil
                 submit()

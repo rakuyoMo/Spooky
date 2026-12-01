@@ -248,8 +248,10 @@ extension WorkingCopyOperations {
     ///   - entries: 要恢复的文件；重新生成冲突也接受已经标记解决、仍有 resolve-undo 记录的文件。
     ///   - version: 恢复到的版本；缺少该版本的文件跳过，全部缺少时抛出 ``ConflictResolutionError/versionUnavailable``。
     public func restoreConflicts(_ entries: [StatusEntry], to version: ConflictVersion) async throws {
-        try await runner.writeTransaction {
-            let paths = try await restorablePaths(entries, version: version)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let paths = try await service.restorablePaths(entries, version: version)
 
             guard !paths.isEmpty else {
                 throw ConflictResolutionError.versionUnavailable

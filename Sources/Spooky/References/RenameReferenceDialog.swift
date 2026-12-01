@@ -198,7 +198,7 @@ extension RenameReferenceDialog {
                     session.performGit(
                         { runner, output in
                             try await RepositoryReferences(runner: runner)
-                                .renameRemoteBranch(parts.branch, on: parts.remote, to: name, onOutput: output)
+                                .renameRemoteBranch(parts.branch, on: parts.remote, to: name, onOutput: output.receive)
                         },
                         title: title,
                         target: .push(parts.remote),

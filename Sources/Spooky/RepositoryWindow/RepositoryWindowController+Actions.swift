@@ -392,7 +392,7 @@ extension RepositoryWindowController {
         progress: String?,
         target: ActivityTarget?,
         undo: UndoRecording,
-        action: @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void
+        action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void
     ) -> Bool {
         // 轮到时按打开对话框的入口规则再核对
         let available: @MainActor (RepositorySession) -> Bool = { session in

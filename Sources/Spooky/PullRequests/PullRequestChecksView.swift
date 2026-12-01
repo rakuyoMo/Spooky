@@ -131,7 +131,7 @@ extension PullRequestChecksView {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: 32)
             } else {
-                PullRequestCheckLogView(chunks: chunks)
+                PullRequestCheckLogView(chunks: chunks, themes: session.engine.themes)
                     .padding(.bottom, 8)
             }
         } else {
@@ -199,13 +199,16 @@ private struct PullRequestCheckLogView: View {
     /// 从头到尾的各段。
     let chunks: [String]
 
+    /// 日志文本沿用仓库窗口的主题。
+    let themes: ThemeStore
+
     /// 当前外观决定使用哪一套所选主题。
     @Environment(\.colorScheme)
     private var colorScheme
 
     /// 四周留 8 pt，底色是主题的背景色。
     var body: some View {
-        let theme = TextTheme.current(dark: colorScheme == .dark)
+        let theme = TextTheme.current(dark: colorScheme == .dark, in: themes)
 
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(chunks.indices, id: \.self) {

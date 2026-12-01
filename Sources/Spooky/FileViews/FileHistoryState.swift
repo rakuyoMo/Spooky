@@ -102,7 +102,7 @@ final class FileHistoryState {
 
     /// 时间线与详情的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
-    var activities = RepositoryActivities.shared
+    var activities = RepositoryActivities()
 
     /// 当前目录详情的逐文件结果，与单文件详情互斥。
     let directory = FileHistoryDirectoryState()

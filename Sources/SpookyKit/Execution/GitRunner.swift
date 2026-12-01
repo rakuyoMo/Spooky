@@ -44,6 +44,18 @@ public struct GitRunner: Sendable {
     /// 命令失败与取消的日志；只记录子命令名，参数里可能有带凭据的地址。
     private static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "GitRunner")
 
+    /// 本执行器发起的回调是否可以询问用户。
+    public private(set) var allowsInteraction = true
+
+    /// 此次写操作收集的废纸篓位置与推送结果。派生执行器与原执行器共享连接。
+    public private(set) var trashLog: TrashLog?
+
+    /// 此次写操作的推送记录。
+    private(set) var pushLog: PushLog?
+
+    /// 仅在组合写操作内有效的仓库写锁。
+    private(set) var transaction: RepositoryWriteHandle?
+
     /// 目标仓库
     public let location: RepositoryLocation
 
@@ -53,8 +65,11 @@ public struct GitRunner: Sendable {
     /// 本机网络操作的口令输入入口；服务器沿用连接上的回调处理器。
     public var credentialHandler: RemoteCallbackHandler?
 
-    /// 本机执行使用的 Git 程序与环境设置；为 nil 时每条命令启动时取 ``LocalExecutionSettings/current``，设置变化后对已打开的仓库同样生效。
+    /// 测试注入的固定执行设置；生产命令从所属运行环境取最新设置。
     private let settings: LocalExecutionSettings?
+
+    /// 所属运行环境管理命令队列与跨执行器的缓存。
+    let transport: TransportRuntime
 
     /// 子进程继承的基础环境，测试用它隔离用户的全局 Git 配置；不写入结果或错误。
     private let environment: Environment
@@ -62,9 +77,10 @@ public struct GitRunner: Sendable {
     /// 创建在指定仓库上执行 git 的实例
     ///
     /// - Parameter location: 目标仓库
-    public init(location: RepositoryLocation) {
+    public init(location: RepositoryLocation, transport: TransportRuntime = TransportRuntime()) {
         self.location = location
-        remote = RemoteConnection.forLocation(location)
+        self.transport = transport
+        remote = transport.connection(for: location)
         settings = nil
         environment = .inherit
     }
@@ -73,12 +89,14 @@ public struct GitRunner: Sendable {
     init(
         location: RepositoryLocation,
         executablePath: String = "/usr/bin/git",
-        environment: Environment
+        environment: Environment,
+        transport: TransportRuntime = TransportRuntime()
     ) {
         self.init(
             location: location,
             settings: LocalExecutionSettings(gitExecutable: executablePath),
-            environment: environment
+            environment: environment,
+            transport: transport
         )
     }
 
@@ -86,16 +104,19 @@ public struct GitRunner: Sendable {
     init(
         location: RepositoryLocation,
         settings: LocalExecutionSettings,
-        environment: Environment = .inherit
+        environment: Environment = .inherit,
+        transport: TransportRuntime = TransportRuntime()
     ) {
         self.location = location
-        remote = RemoteConnection.forLocation(location)
+        self.transport = transport
+        remote = transport.connection(for: location)
         self.settings = settings
         self.environment = environment
     }
 
     /// 在集成测试中沿用专用认证配置对应的已建立连接。
-    init(location: RepositoryLocation, remote: RemoteConnection) {
+    init(location: RepositoryLocation, remote: RemoteConnection, transport: TransportRuntime = TransportRuntime()) {
+        self.transport = transport
         self.location = location
         self.remote = remote
         settings = nil
@@ -128,6 +149,7 @@ public struct GitRunner: Sendable {
         _ arguments: [String],
         input: Data? = nil,
         acceptedExitCodes: Set<Int32> = [0],
+        outputMode: OutputMode = .buffered,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> GitCommandResult {
         do {
@@ -135,6 +157,7 @@ public struct GitRunner: Sendable {
                 arguments,
                 input: input,
                 acceptedExitCodes: acceptedExitCodes,
+                outputMode: outputMode,
                 onOutput: onOutput
             ).value
         } catch let error as GitError {
@@ -176,23 +199,34 @@ public struct GitRunner: Sendable {
         _ arguments: [String],
         input: Data? = nil,
         acceptedExitCodes: Set<Int32> = [0],
+        outputMode: OutputMode = .buffered,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) -> GitOperation {
         if let remote {
-            return remote.operation(arguments, input: input, acceptedExitCodes: acceptedExitCodes, onOutput: onOutput)
+            return remote.operation(
+                arguments,
+                input: input,
+                acceptedExitCodes: acceptedExitCodes,
+                outputMode: outputMode,
+                allowsInteraction: allowsInteraction,
+                transaction: transaction,
+                onOutput: onOutput
+            )
         }
 
         return GitOperation { event in
-            try await RepositoryOperationQueue.shared.perform(
+            try await transport.queue.perform(
                 at: location,
-                writing: !RepositoryOperationQueue.isReadOnly(arguments)
+                writing: !RepositoryOperationQueue.isReadOnly(arguments),
+                transaction: transaction
             ) {
                 event(.started)
 
                 return try await executeLocally(
                     arguments,
                     input: input,
-                    acceptedExitCodes: acceptedExitCodes
+                    acceptedExitCodes: acceptedExitCodes,
+                    outputMode: outputMode
                 ) {
                     event(.output($0))
                     onOutput?($0)
@@ -203,35 +237,52 @@ public struct GitRunner: Sendable {
 
     /// 将校验与多条写命令作为一个仓库操作，避免其它窗口在中间插入写入。
     func writeTransaction<T: Sendable>(
-        _ action: @Sendable () async throws -> T
+        _ action: @Sendable (Self) async throws -> T
     ) async throws -> T {
         let target = try await remote?.open().location ?? location
 
-        if RepositoryOperationQueue.transaction == target {
-            return try await action()
+        if let transaction, transaction.holds(target) {
+            return try await action(self)
         }
 
-        let pool = await RepositoryOperationQueue.shared.permits(for: target).write
-        try await pool.acquire()
+        // 只把句柄交给持锁期间的子操作。等候该仓库的其它窗口仍从队列取得写锁。
+        let pool = await (remote?.queue ?? transport.queue).permits(for: target).write
+        return try await pool.withPermit {
+            let handle = RepositoryWriteHandle(location: target)
+            defer { handle.finish() }
 
-        do {
-            let result = try await RepositoryOperationQueue.$transaction.withValue(target) {
-                try Task.checkCancellation()
-                return try await action()
-            }
-            await pool.release()
-            return result
-        } catch {
-            await pool.release()
-            throw error
+            var scoped = self
+            scoped.transaction = handle
+            try Task.checkCancellation()
+            return try await action(scoped)
         }
+    }
+
+}
+
+// MARK: - Execution Configuration
+
+extension GitRunner {
+    /// 给同一仓库的一组命令指定交互方式，同时保留连接、凭据与写操作记录。
+    public func allowingInteraction(_ allowed: Bool) -> Self {
+        var runner = self
+        runner.allowsInteraction = allowed
+        return runner
+    }
+
+    /// 将记录绑定到本次写操作；同时运行的其它操作各自保留自己的记录。
+    public func recording(trash: TrashLog? = nil, pushes: PushLog? = nil) -> Self {
+        var runner = self
+        runner.trashLog = trash
+        runner.pushLog = pushes
+        return runner
     }
 
     /// 版本检查在文件系统根目录进行，避免失效的仓库路径掩盖 Git 版本问题。
     ///
     /// - Throws: 所选的 Git 程序不存在或不可执行时抛出 ``RepositoryOpenError/gitUnavailable(path:)``。
     func versionResult() async throws -> GitCommandResult {
-        let settings = settings ?? .current
+        let settings = settings ?? transport.localSettings
 
         // 先确认程序还在：所选的程序被删除或移动后，报出它的路径，而不是笼统的启动失败。
         guard FileManager.default.isExecutableFile(atPath: settings.gitExecutable) else {
@@ -241,7 +292,8 @@ public struct GitRunner: Sendable {
         let runner = Self(
             location: .local(path: "/"),
             settings: settings,
-            environment: environment
+            environment: environment,
+            transport: transport
         )
 
         return try await runner.execute(["--version"])
@@ -252,6 +304,7 @@ public struct GitRunner: Sendable {
         _ arguments: [String],
         input: Data?,
         acceptedExitCodes: Set<Int32>,
+        outputMode: OutputMode,
         onOutput: @escaping @Sendable (GitOutputEvent) -> Void
     ) async throws -> GitCommandResult {
         let process = localProcess()
@@ -266,13 +319,16 @@ public struct GitRunner: Sendable {
 
         if let credentialHandler, authenticates {
             return try await LocalGitAuthentication.execute(
-                executable: process.executable,
+                process,
                 location: location,
                 arguments: arguments,
-                environment: process.environment,
                 input: input,
-                acceptedExitCodes: acceptedExitCodes,
-                handler: credentialHandler,
+                options: ExecutionOptions(
+                    acceptedExitCodes: acceptedExitCodes,
+                    outputMode: outputMode,
+                    allowsInteraction: allowsInteraction
+                ),
+                credentials: (transport.credentialScopes, credentialHandler),
                 onOutput: onOutput
             )
         }
@@ -289,6 +345,7 @@ public struct GitRunner: Sendable {
                 environment: process.environment,
                 input: input,
                 acceptedExitCodes: acceptedExitCodes,
+                outputMode: outputMode,
                 onOutput: { redactor.receive($0) }
             )
             return redactor.result(result)
@@ -303,7 +360,7 @@ public struct GitRunner: Sendable {
 
     /// 本机这条命令的程序与环境：继承的环境之上依次叠加设置里的变量与 SSH agent，最后固定语言与仓库定位相关的变量。
     private func localProcess() -> (executable: String, environment: Environment) {
-        let settings = settings ?? .current
+        let settings = settings ?? transport.localSettings
         let inheritedPath = ProcessInfo.processInfo.environment["PATH"]
 
         let environment = environment

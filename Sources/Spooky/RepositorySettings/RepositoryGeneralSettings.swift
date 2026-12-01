@@ -111,7 +111,7 @@ extension RepositoryGeneralSettings {
         ) {
             signingKeyPicker
         }
-        .task { keys = await SigningKeys.local() }
+        .task { keys = await SigningKeys.local(settings: session.engine.transport.localSettings) }
 
         RepositorySettingMenu(
             label: AppLocalization.text("repositorySettings.allowedSigners"),

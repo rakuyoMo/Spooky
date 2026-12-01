@@ -212,7 +212,7 @@ extension DeleteReferencesDialog {
                 { runner, output in
                     for (remote, branches) in groups.sorted(by: { $0.key < $1.key }) {
                         try await RepositoryReferences(runner: runner)
-                            .deleteRemoteBranches(branches, on: remote, onOutput: output)
+                            .deleteRemoteBranches(branches, on: remote, onOutput: output.receive)
                     }
                 },
                 title: title,
@@ -230,7 +230,7 @@ extension DeleteReferencesDialog {
                     try await tags.delete(names)
 
                     if let remote {
-                        try await tags.deleteRemote(names, on: remote, onOutput: output)
+                        try await tags.deleteRemote(names, on: remote, onOutput: output.receive)
                     }
                 },
                 title: title,

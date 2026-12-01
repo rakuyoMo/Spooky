@@ -26,7 +26,7 @@ extension HostingClientTests {
             + #"<https://api.github.com/repos/o/r/pulls?per_page=50&page=3>; rel="next""#
 
         let requests = HostingStub.respond { _ in (200, ["Link": link], Data(body.utf8)) }
-        let client = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
 
         let (items, next) = try await client.pullRequests(in: "o/r")
         let request = try #require(items.first)
@@ -102,7 +102,7 @@ extension HostingClientTests {
                 : (200, [:], Data(Self.githubDetail(mergeable: "false", state: "dirty").utf8))
         }
 
-        let client = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let options = try await client.mergeOptions(for: request)
 
         #expect(options.methods == [.merge, .squash])
@@ -160,7 +160,7 @@ extension HostingClientTests {
             return (200, [:], Data(#"{"id":42,"path_with_namespace":"alice/项目"}"#.utf8))
         }
 
-        let client = HostingClient(instance: instance, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: instance, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let (items, next) = try await client.pullRequests(in: "group/子组/项目")
 
         #expect(next == nil)
@@ -205,7 +205,7 @@ extension HostingClientTests {
             + ##"{"id":3,"name":"旧","color":"red","description":""}]"##
         let names = #"["bug","group::runner","旧"]"#
         let api = "https://gitlab.com/api/v4/projects/group%2Fproject/merge_requests"
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
 
         let labels = [
             PullRequestLabel(name: "bug", color: "ff0000", description: "出错了"),

@@ -75,7 +75,7 @@ extension RepositorySync {
         _ publication: BranchPublication,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             let remote = publication.remote
 
             guard try await !RepositoryRemotes(runner: runner).settings(of: remote).isEmpty else {

@@ -34,7 +34,9 @@ extension RepositoryReferences {
         to newName: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let prefix = "refs/remotes/" + remote + "/"
             let output = try await runner.run(["for-each-ref", "--format=%(refname)", prefix + newName, prefix + name])
 
@@ -45,7 +47,7 @@ extension RepositoryReferences {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await renameRemoteBranch(newName, on: remote, to: name, onOutput: onOutput)
+            try await service.renameRemoteBranch(newName, on: remote, to: name, onOutput: onOutput)
         }
     }
 
@@ -89,7 +91,9 @@ extension RepositoryReferences {
         _ deletion: BranchDeletion,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let local = try await runner.execute(
                 ["rev-parse", "--verify", "--quiet", "--end-of-options", deletion.branch],
                 acceptedExitCodes: [0, 1]
@@ -100,7 +104,7 @@ extension RepositoryReferences {
             }
 
             if let upstream = deletion.upstream {
-                try await recreate(upstream, onOutput: onOutput)
+                try await service.recreate(upstream, onOutput: onOutput)
             }
 
             // 空的旧值要求分支仍不存在

@@ -8,6 +8,12 @@ import SwiftUI
 ///
 /// 只读：服务器仓库在 B 上执行 Git，用的是 B 自己的环境，修复要在 B 的 shell 启动文件里进行。
 struct ServerEnvironmentCheck: View {
+    /// 提供服务器主机别名的书签。
+    let bookmarks: RepositoryBookmarks
+
+    /// 读取所选主机的非交互环境。
+    let hosts: HostEngine
+
     /// 要检查的主机别名。
     @State
     private var host = ""
@@ -72,11 +78,7 @@ struct ServerEnvironmentCheck: View {
 extension ServerEnvironmentCheck {
     /// 书签里服务器仓库的主机。
     private var knownHosts: [String] {
-        guard let coordinator = NSApp.delegate as? SpookyApplicationController else {
-            return []
-        }
-
-        return ServerCloneDirectories.hosts(in: coordinator.bookmarks)
+        ServerCloneDirectories.hosts(in: bookmarks)
     }
 
     /// 检查结果：Git 的位置与版本、PATH 的每一段，以及会改变 Git 行为的变量名。
@@ -113,7 +115,7 @@ extension ServerEnvironmentCheck {
 
         Task {
             do {
-                environment = try await RemoteConnection.presentingHost(alias).connectHost()
+                environment = try await hosts.environment(on: alias)
             } catch {
                 environment = nil
                 failure = AppFailure(error: error, opening: true, location: .remote(host: alias, path: "/"))

@@ -10,8 +10,10 @@ extension RepositorySubmodules {
     ///   - newPath: 新的相对路径，上级目录不存在时先建出来。
     ///   - renamesSubmodule: 同时把子模块名称改成新路径。
     public func move(_ submodule: Submodule, to newPath: String, renamesSubmodule: Bool) async throws {
-        try await runner.writeTransaction {
-            let toplevel = try await toplevel()
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let toplevel = try await service.toplevel()
 
             // git mv 不建目标的上级目录
             if let slash = newPath.lastIndex(of: "/") {
@@ -21,7 +23,7 @@ extension RepositorySubmodules {
             _ = try await runner.run(["--literal-pathspecs", "mv", "--", submodule.path, newPath])
 
             if renamesSubmodule, newPath != submodule.name {
-                try await rename(name: submodule.name, path: newPath, to: newPath, toplevel: toplevel)
+                try await service.rename(name: submodule.name, path: newPath, to: newPath, toplevel: toplevel)
             }
         }
     }
@@ -33,8 +35,15 @@ extension RepositorySubmodules {
     ///   - newName: 新名称。
     /// - Throws: 新名称已被别的子模块或 Git 目录占用时抛出 ``SubmoduleError/nameInUse(_:)``。
     public func rename(_ submodule: Submodule, to newName: String) async throws {
-        try await runner.writeTransaction {
-            try await rename(name: submodule.name, path: submodule.path, to: newName, toplevel: try await toplevel())
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.rename(
+                name: submodule.name,
+                path: submodule.path,
+                to: newName,
+                toplevel: try await service.toplevel()
+            )
         }
     }
 
@@ -46,18 +55,25 @@ extension RepositorySubmodules {
     ///   - force: 子模块里有本地改动时仍然删除。
     /// - Throws: 有本地改动且没有强制时抛出 ``SubmoduleError/localModifications``。
     public func delete(_ submodule: Submodule, keepsWorkingTree: Bool, force: Bool) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let path = submodule.path
 
             // 子模块里的改动与未跟踪文件由这里检查；之后的 git rm 带 -f，刚添加还没提交的子模块同样能删除
-            if !keepsWorkingTree, !force, try await hasLocalModifications(at: path, toplevel: try await toplevel()) {
+            if
+                !keepsWorkingTree, !force, try await service.hasLocalModifications(
+                    at: path,
+                    toplevel: try await service.toplevel()
+                )
+            {
                 throw SubmoduleError.localModifications
             }
 
             switch submodule.problem {
             case nil where keepsWorkingTree:
                 _ = try await runner.run(["--literal-pathspecs", "rm", "-q", "-f", "--cached", "--", path])
-                try await removeSharedSection(submodule.name)
+                try await service.removeSharedSection(submodule.name)
 
             case nil:
                 _ = try await runner.run(["--literal-pathspecs", "rm", "-q", "-f", "--", path])
@@ -65,7 +81,7 @@ extension RepositorySubmodules {
             case .missingPointer, .missingConfiguration:
                 // 没有段或没有指针时 git rm 不认这个子模块：分别删掉段与索引里的指针，工作区里的仓库按未跟踪的目录清除
                 if submodule.problem == .missingPointer {
-                    try await removeSharedSection(submodule.name)
+                    try await service.removeSharedSection(submodule.name)
                 } else {
                     _ = try await runner.run(["--literal-pathspecs", "rm", "-q", "-f", "--cached", "--", path])
                 }
@@ -91,7 +107,9 @@ extension RepositorySubmodules {
     ///   - onOutput: 克隆进度。
     /// - Throws: 找不到可用的远端地址时抛出 ``SubmoduleError/missingRemoteURL``。
     public func repair(_ submodule: Submodule, onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let path = submodule.path
 
             switch submodule.problem {
@@ -100,8 +118,8 @@ extension RepositorySubmodules {
 
             case .missingConfiguration:
                 guard
-                    try await isRepositoryRoot(path, toplevel: try await toplevel()),
-                    let url = try await remoteURL(of: submodule)
+                    try await service.isRepositoryRoot(path, toplevel: try await service.toplevel()),
+                    let url = try await service.remoteURL(of: submodule)
                 else { throw SubmoduleError.missingRemoteURL }
 
                 // 名称取路径，与 git submodule add 的默认名称相同；内嵌的 Git 目录随后移进父仓库的 Git 目录

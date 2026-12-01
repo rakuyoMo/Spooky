@@ -421,9 +421,11 @@ public struct RepositoryReferences: Sendable {
         pinned: Bool = false,
         parent: String? = nil
     ) async throws {
-        try await runner.writeTransaction {
-            try await validate(name: name)
-            let revision = try await resolve(start)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.validate(name: name)
+            let revision = try await service.resolve(start)
             let target = track ? start : revision
             guard !track || start.hasPrefix("refs/heads/") || start.hasPrefix("refs/remotes/") else {
                 throw RepositoryReadError.invalidQuery
@@ -433,11 +435,11 @@ public struct RepositoryReferences: Sendable {
 
             // 分支已经建好，附加信息写在它的配置段里
             if pinned {
-                try await setPinned(true, branches: ["refs/heads/" + name])
+                try await service.setPinned(true, branches: ["refs/heads/" + name])
             }
 
             if let parent {
-                try await setParent(parent, of: "refs/heads/" + name)
+                try await service.setParent(parent, of: "refs/heads/" + name)
             }
         }
     }
@@ -456,10 +458,12 @@ public struct RepositoryReferences: Sendable {
         track: Bool,
         pinned: Bool = false,
         parent: String? = nil,
-        beforeCheckout: (@Sendable () async -> Void)? = nil
+        beforeCheckout: (@Sendable (GitRunner) async -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
-            try await create(
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.create(
                 name: name,
                 startingAt: start,
                 track: track,
@@ -468,10 +472,10 @@ public struct RepositoryReferences: Sendable {
                 parent: parent
             )
 
-            await beforeCheckout?()
+            await beforeCheckout?(runner)
 
             do {
-                try await checkout("refs/heads/" + name)
+                try await service.checkout("refs/heads/" + name)
             } catch let error as GitError where !error.isCancelled {
                 throw ReferenceError.createdBranchCheckoutFailed(name, error)
             }

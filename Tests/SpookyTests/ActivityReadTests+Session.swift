@@ -49,7 +49,7 @@ extension ActivityReadTests {
         let activities = RepositoryActivities()
         activities.baselineArchive = archive
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: activities)
+        let session = RepositorySession(makeRunner: { _ in runner }, engine: SpookyEngine(activities: activities))
         defer { session.close() }
 
         await refreshFully(session, at: location, times: 1)
@@ -95,7 +95,7 @@ extension ActivityReadTests {
         #expect(activities.items.count == recorded)
 
         // 另一个会话的完整刷新与同一份基准比较，只多出这个分支
-        let other = RepositorySession(makeRunner: { _ in runner }, activities: activities)
+        let other = RepositorySession(makeRunner: { _ in runner }, engine: SpookyEngine(activities: activities))
         defer { other.close() }
 
         await refreshFully(other, at: location, times: 2)
@@ -135,7 +135,7 @@ extension ActivityReadTests {
         let activities = RepositoryActivities()
         activities.baselineArchive = archive
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: activities)
+        let session = RepositorySession(makeRunner: { _ in runner }, engine: SpookyEngine(activities: activities))
         defer { session.close() }
 
         await refreshFully(session, at: location, times: 1)

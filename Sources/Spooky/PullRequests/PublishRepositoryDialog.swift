@@ -329,6 +329,7 @@ extension PublishRepositoryDialog {
     private func loadOwners() async {
         let repository = session.repository
         let title = AppLocalization.text("publish.loadOwners.title")
+        let activities = session.activities
         let clients = accounts.compactMap { account in
             session.pullRequests.accounts.client(for: account).map { (account.id, $0) }
         }
@@ -336,7 +337,7 @@ extension PublishRepositoryDialog {
         await withTaskGroup(of: (UUID, Result<[HostingOwner], any Error>).self) { group in
             for (id, client) in clients {
                 group.addTask {
-                    await (id, Self.owners(using: client, title: title, repository: repository))
+                    await (id, Self.owners(using: client, title: title, repository: repository, activities: activities))
                 }
             }
 
@@ -369,7 +370,7 @@ extension PublishRepositoryDialog {
         do {
             try await Task.sleep(for: .milliseconds(400))
 
-            exists = try await RepositoryActivities.shared.recordHosting(
+            exists = try await session.activities.recordHosting(
                 title: AppLocalization.text("publish.checkName.title"),
                 repository: session.repository
             ) {
@@ -412,10 +413,11 @@ extension PublishRepositoryDialog {
     private static func owners(
         using client: HostingClient,
         title: String,
-        repository: RepositoryLocation?
+        repository: RepositoryLocation?,
+        activities: RepositoryActivities
     ) async -> Result<[HostingOwner], any Error> {
         do {
-            let owners = try await RepositoryActivities.shared.recordHosting(title: title, repository: repository) {
+            let owners = try await activities.recordHosting(title: title, repository: repository) {
                 try await client.owners()
             }
 

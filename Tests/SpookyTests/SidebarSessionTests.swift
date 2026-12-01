@@ -34,7 +34,7 @@ struct SidebarSessionTests {
         _ = try await runner.run(["update-ref", "refs/remotes/origin/side", "HEAD"])
         _ = try await runner.run(["commit", "--allow-empty", "-m", "next"])
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
         var opened: [RepositoryLocation] = []

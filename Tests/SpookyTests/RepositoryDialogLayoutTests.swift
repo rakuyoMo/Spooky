@@ -46,8 +46,8 @@ struct RepositoryDialogLayoutTests {
 
         // 本机仓库正有写操作，短标签，没有错误：提交照常可用，点了排队
         let holder = RepositoryWrite(location: .local(path: "/tmp/spooky-dialog"), session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
-        defer { RepositoryWriteQueue.shared.finish(holder) }
+        #expect(local.engine.writeQueue.begin(holder))
+        defer { local.engine.writeQueue.finish(holder) }
 
         let short = await AccessibilityProbe.elements(until: Self.hasField) {
             Self.layout(session: local, error: "") {

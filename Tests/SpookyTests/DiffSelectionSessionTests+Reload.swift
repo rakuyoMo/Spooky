@@ -31,7 +31,10 @@ extension DiffSelectionSessionTests {
         let otherRunner = other.runner
         let location = fixture.location
         let activities = RepositoryActivities()
-        let session = RepositorySession(makeRunner: { $0 == location ? runner : otherRunner }, activities: activities)
+        let session = RepositorySession(
+            makeRunner: { $0 == location ? runner : otherRunner },
+            engine: SpookyEngine(activities: activities)
+        )
         defer { session.close() }
 
         session.display(location)

@@ -20,7 +20,7 @@ extension StashSessionTests {
 
         let location = RepositoryLocation.local(path: directory.path)
         let runner = try await makeRepository(at: location)
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
         var requests: [StashRequest] = []

@@ -83,7 +83,7 @@ struct AddWorktreeDialog: View {
         }
         .sheet(isPresented: $isBrowsing) {
             if let host = session.repository?.host {
-                ServerDirectoryBrowser(host: host, path: parentDirectory) { chosen in
+                ServerDirectoryBrowser(host: host, path: parentDirectory, hosts: session.engine.hosts) { chosen in
                     isBrowsing = false
                     chosen.map { destination = $0 + "/" + proposedName }
                 }
@@ -169,7 +169,7 @@ extension AddWorktreeDialog {
 
         do {
             try await Task.sleep(for: .milliseconds(200))
-            let status = try await HostDirectories.status(of: location)
+            let status = try await session.engine.hosts.pathStatus(location)
             try Task.checkCancellation()
             destinationTaken = status.exists && !status.isEmpty
         } catch {
@@ -234,7 +234,7 @@ struct WorktreePathDialog: View {
         }
         .sheet(isPresented: $isBrowsing) {
             if let host = session.repository?.host {
-                ServerDirectoryBrowser(host: host, path: Self.parent(of: path)) { chosen in
+                ServerDirectoryBrowser(host: host, path: Self.parent(of: path), hosts: session.engine.hosts) { chosen in
                     isBrowsing = false
 
                     // 在选中的目录里保留原来的名称
@@ -332,7 +332,11 @@ struct RelocateWorktreeDialog: View {
         }
         .sheet(isPresented: $isBrowsing) {
             if let host = session.repository?.host {
-                ServerDirectoryBrowser(host: host, path: WorktreePathDialog.parent(of: worktree.path)) { chosen in
+                ServerDirectoryBrowser(
+                    host: host,
+                    path: WorktreePathDialog.parent(of: worktree.path),
+                    hosts: session.engine.hosts
+                ) { chosen in
                     isBrowsing = false
                     chosen.map { path = $0 }
                 }

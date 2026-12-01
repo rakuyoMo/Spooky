@@ -46,7 +46,7 @@ final class BookmarkSidebarController: NSViewController {
     init(manager: RepositoryManagerController, defaults: UserDefaults = .standard) {
         self.manager = manager
         self.defaults = defaults
-        worktrees = BookmarkWorktrees(defaults: defaults)
+        worktrees = BookmarkWorktrees(defaults: defaults, hosts: manager.session.engine.hosts)
         super.init(nibName: nil, bundle: nil)
     }
 

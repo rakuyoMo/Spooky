@@ -41,9 +41,8 @@ struct RepositoryTrashTests {
         let before = try await undo.capture()
         let log = TrashLog()
 
-        var trashed = try await TrashLog.$current.withValue(log) {
-            try await service.discard(try await runner.status().entries)
-        }
+        var trashed = try await WorkingCopyOperations(runner: runner.recording(trash: log))
+            .discard(try await runner.status().entries)
         defer { Self.empty(trashed) }
 
         let after = try await undo.capture()
@@ -65,9 +64,8 @@ struct RepositoryTrashTests {
         // 重做：重新移进废纸篓，新的位置记进当前的记录
         let redo = TrashLog()
 
-        try await TrashLog.$current.withValue(redo) {
-            try await undo.restore(after, expecting: before, message: "redo", trashing: trashed)
-        }
+        try await RepositoryUndo(runner: runner.recording(trash: redo))
+            .restore(after, expecting: before, message: "redo", trashing: trashed)
 
         trashed = redo.items
         #expect(try await undo.capture() == after)
@@ -113,7 +111,7 @@ struct RepositoryTrashTests {
         let entries = try await service.trackedIndexEntries(under: paths)
         let log = TrashLog()
 
-        try await TrashLog.$current.withValue(log) { _ = try await service.delete(paths) }
+        _ = try await WorkingCopyOperations(runner: runner.recording(trash: log)).delete(paths)
 
         let trashed = log.items
         defer { Self.empty(trashed) }
@@ -137,7 +135,7 @@ struct RepositoryTrashTests {
         let single = try await service.trackedIndexEntries(under: ["staged.txt"])
         let again = TrashLog()
 
-        try await TrashLog.$current.withValue(again) { _ = try await service.delete(["staged.txt"]) }
+        _ = try await WorkingCopyOperations(runner: runner.recording(trash: again)).delete(["staged.txt"])
         defer { Self.empty(again.items) }
 
         try write("other\n", to: "staged.txt", in: repository)
@@ -182,7 +180,7 @@ struct RepositoryTrashTests {
         try Data().write(to: lock)
 
         let unstaged = try await #require(throws: FileDeletionError.self) {
-            try await TrashLog.$current.withValue(log) { _ = try await service.delete(["tracked [*].txt"]) }
+            _ = try await WorkingCopyOperations(runner: runner.recording(trash: log)).delete(["tracked [*].txt"])
         }
         defer { Self.empty(log.items) }
 

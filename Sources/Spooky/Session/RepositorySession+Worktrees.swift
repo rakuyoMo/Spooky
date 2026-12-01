@@ -84,7 +84,7 @@ extension RepositorySession {
         performGit(
             { runner, output in
                 try await RepositoryWorktrees(runner: runner)
-                    .add(at: path, revision: revision, detach: detach, force: force, onOutput: output)
+                    .add(at: path, revision: revision, detach: detach, force: force, onOutput: output.receive)
             },
             title: AppLocalization.text("worktree.add"),
             touchesWorkingCopy: false

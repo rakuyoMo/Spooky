@@ -48,12 +48,6 @@ public struct RemoteCallbackRequest: Sendable {
     public let isInteractive: Bool
 }
 
-extension RemoteCallbackRequest {
-    /// 在本任务里启动的 Git 操作发起回调时能否询问用户；自动获取这类不是用户直接发起的操作置为 false。
-    @TaskLocal
-    public static var allowsInteraction = true
-}
-
 /// UI 返回 nil 表示取消；值只经当前会话的 socket 交回请求进程。
 public typealias RemoteCallbackHandler = @Sendable (RemoteCallbackRequest) async -> String?
 
@@ -401,14 +395,12 @@ final class CallbackRelay: Sendable {
 
 extension CallbackRelay {
     /// 操作启动前允许该随机标识发起回调；当前任务不允许询问用户时，记下这个操作只能用已存的凭据。
-    func register(_ operation: String) {
-        let quiet = !RemoteCallbackRequest.allowsInteraction
-
+    func register(_ operation: String, allowsInteraction: Bool = true) {
         state.withLock {
             $0.operations.insert(operation)
             $0.secrets[operation] = []
 
-            if quiet {
+            if !allowsInteraction {
                 $0.quietOperations.insert(operation)
             }
         }

@@ -25,7 +25,7 @@ enum SSHFSMount {
     ///   - inheritedPath: Spooky 继承的 `PATH`。
     static func executable(
         candidates: [String] = defaultCandidates,
-        settings: LocalExecutionSettings = .current,
+        settings: LocalExecutionSettings = LocalExecutionSettings(),
         inheritedPath: String? = ProcessInfo.processInfo.environment["PATH"]
     ) -> String? {
         let path = settings.customVariables["PATH"] ?? settings.loginShellVariables["PATH"] ?? inheritedPath ?? ""
@@ -61,14 +61,15 @@ enum SSHFSMount {
         host: String,
         path: String,
         at folder: URL,
+        settings: LocalExecutionSettings,
         handler: RemoteCallbackHandler?
     ) async -> Result<Void, RemoteMountFailure> {
-        guard let executable = executable() else {
+        guard let executable = executable(settings: settings) else {
             return .failure(.launch(String(cString: strerror(ENOENT))))
         }
 
         return await Task {
-            var overrides = LocalExecutionSettings.current.sshOverrides
+            var overrides = settings.sshOverrides
             var session: LocalCallbackSession? = nil
 
             // 用户发起时经回调中继询问口令；中继活到前台进程结束，口令在转入后台之前问完

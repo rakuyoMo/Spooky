@@ -50,6 +50,7 @@ extension RemoteConnection {
             ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal"],
             input: nil,
             acceptedExitCodes: [0],
+            allowsInteraction: false,
             writing: false,
             onOutput: { _ in }
         )
@@ -61,6 +62,7 @@ extension RemoteConnection {
                 ["rev-parse", "--path-format=absolute", "--git-path", name],
                 input: nil,
                 acceptedExitCodes: [0],
+                allowsInteraction: false,
                 writing: false,
                 onOutput: { _ in }
             )
@@ -72,6 +74,7 @@ extension RemoteConnection {
             ["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"],
             input: nil,
             acceptedExitCodes: [0],
+            allowsInteraction: false,
             writing: false,
             onOutput: { _ in }
         )

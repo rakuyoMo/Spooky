@@ -178,7 +178,7 @@ extension MergePullRequestDialog {
         }
 
         do {
-            let options = try await RepositoryActivities.shared.recordHosting(
+            let options = try await session.activities.recordHosting(
                 title: AppLocalization.text("pullRequests.loadMergeOptions.title"),
                 repository: session.repository
             ) {

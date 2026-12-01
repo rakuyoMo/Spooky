@@ -157,8 +157,10 @@ public struct RepositoryRewrite: Sendable {
 
     /// 把 HEAD 重置到指定版本；版本先解析成提交，末尾的 `--` 让 Git 不把它当作路径。
     public func reset(to revision: String, mode: ResetMode) async throws {
-        try await runner.writeTransaction {
-            let commit = try await resolve(revision)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let commit = try await service.resolve(revision)
             _ = try await runner.run(["reset", "-q", "--" + mode.rawValue, commit, "--"])
         }
     }
@@ -193,8 +195,10 @@ public struct RepositoryRewrite: Sendable {
 
     /// 检出任意版本：本地分支照常切换，其余版本分离 HEAD；判断与切换在同一个写事务里完成。
     public func checkout(revision: String) async throws {
-        try await runner.writeTransaction {
-            switch try await checkoutTarget(for: revision) {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            switch try await service.checkoutTarget(for: revision) {
             case .branch(let reference):
                 try await RepositoryReferences(runner: runner).checkout(reference)
 
@@ -216,9 +220,11 @@ public struct RepositoryRewrite: Sendable {
         skipHooks: Bool,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
-            let onto = try await resolve(newBase)
-            let upstream = try await resolve(currentBase)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let onto = try await service.resolve(newBase)
+            let upstream = try await service.resolve(currentBase)
 
             var arguments = [
                 "-c", "core.trustctime=false", "-c", "core.editor=:",

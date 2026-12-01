@@ -40,7 +40,7 @@ extension RepositorySessionTests {
             claimed: #"printf 'Updating files:  50%% (1/2)\n' >&2"#
         )
 
-        let session = RepositorySession(makeRunner: { _ in gated }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in gated })
         defer { session.close() }
 
         var failures: [AppFailure] = []

@@ -75,14 +75,18 @@ public struct RepositoryClone: Sendable, Hashable {
     ///   - credentialHandler: 用户名、密码与 SSH 私钥口令的询问入口；服务器目标装到主机连接上，之后的主机操作共用。
     ///   - onProgress: 从 stderr 解析出的进度，每个数据块最多回调一次。
     public func start(
+        transport: TransportRuntime = TransportRuntime(),
         credentialHandler: RemoteCallbackHandler? = nil,
         onProgress: (@Sendable (CloneProgress) -> Void)? = nil
     ) -> GitOperation {
-        start(credentialHandler: credentialHandler, onProgress: onProgress) { GitRunner(location: $0) }
+        start(transport: transport, credentialHandler: credentialHandler, onProgress: onProgress) {
+            GitRunner(location: $0, transport: transport)
+        }
     }
 
     /// 与公开的 ``start(credentialHandler:onProgress:)`` 相同，本机克隆经指定方式创建执行器，测试据此隔离用户的 Git 配置。
     func start(
+        transport: TransportRuntime = TransportRuntime(),
         credentialHandler: RemoteCallbackHandler?,
         onProgress: (@Sendable (CloneProgress) -> Void)?,
         localRunner: @escaping @Sendable (RepositoryLocation) -> GitRunner
@@ -114,6 +118,7 @@ public struct RepositoryClone: Sendable, Hashable {
             return try await cloneRemotely(
                 on: host,
                 at: path,
+                transport: transport,
                 credentialHandler: credentialHandler,
                 event: forward
             )
@@ -123,12 +128,18 @@ public struct RepositoryClone: Sendable, Hashable {
     /// 在目标所在的机器上确认地址能连上并通过认证：列一次远端分支，凭据经回调询问；服务器目标在 B 上连接。
     ///
     /// - Parameter credentialHandler: 用户名、密码与 SSH 私钥口令的询问入口；服务器目标装到主机连接上。
-    public func checkConnection(credentialHandler: RemoteCallbackHandler? = nil) async throws {
-        try await checkConnection(credentialHandler: credentialHandler) { GitRunner(location: $0) }
+    public func checkConnection(
+        transport: TransportRuntime = TransportRuntime(),
+        credentialHandler: RemoteCallbackHandler? = nil
+    ) async throws {
+        try await checkConnection(transport: transport, credentialHandler: credentialHandler) {
+            GitRunner(location: $0, transport: transport)
+        }
     }
 
     /// 与公开的 ``checkConnection(credentialHandler:)`` 相同，本机检查经指定方式创建执行器，测试据此隔离用户的 Git 配置。
     func checkConnection(
+        transport: TransportRuntime = TransportRuntime(),
         credentialHandler: RemoteCallbackHandler?,
         localRunner: (RepositoryLocation) -> GitRunner
     ) async throws {
@@ -148,7 +159,7 @@ public struct RepositoryClone: Sendable, Hashable {
             return
         }
 
-        let connection = RemoteConnection.host(host)
+        let connection = transport.host(host)
 
         if let credentialHandler {
             await connection.setCallbackHandler(credentialHandler)
@@ -200,10 +211,11 @@ extension RepositoryClone {
     private func cloneRemotely(
         on host: String,
         at path: String,
+        transport: TransportRuntime,
         credentialHandler: RemoteCallbackHandler?,
         event: @escaping @Sendable (GitOperationEvent) -> Void
     ) async throws -> GitCommandResult {
-        let connection = RemoteConnection.host(host)
+        let connection = transport.host(host)
 
         if let credentialHandler {
             await connection.setCallbackHandler(credentialHandler)

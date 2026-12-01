@@ -76,7 +76,7 @@ extension RepositoryRewriteTests {
 
         try await makeLocalChanges(changes, in: repository)
 
-        try await stashes.stashingLocalChanges(message: "修补前", reapply: false) {
+        try await stashes.stashingLocalChanges(message: "修补前", reapply: false) { _ in
             try await rewrite.perform(plan)
         }
 

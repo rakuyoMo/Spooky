@@ -111,8 +111,10 @@ extension RepositoryManagerController {
         let hosts = ServerCloneDirectories.hosts(in: bookmarks)
         let existing = Set(bookmarks.repositories.compactMap(\.location))
 
+        let hostEngine = session.engine.hosts
+
         window?.presentDialog { [weak self] close in
-            ScanRepositoriesDialog(hosts: hosts, existing: existing, close: close) { locations in
+            ScanRepositoriesDialog(hosts: hosts, hostEngine: hostEngine, existing: existing, close: close) { locations in
                 for location in locations {
                     self?.bookmarks.add(location, into: folder)
                 }

@@ -13,43 +13,47 @@ struct RemoteHostOperationsTests {
     /// 测试用的主机别名。
     private static let host = "spooky-test"
 
-    /// 以测试配置登记主机连接；同一别名已登记时沿用。
-    private static func connection() -> RemoteConnection {
-        RemoteConnection.host(host, configuration: RemoteFixture.configuration)
-    }
-
     /// 列目录只列子目录并标出工作区；在测试目录里新建仓库，扫描找到两个仓库。
     @Test("服务器上列目录、新建与扫描")
     func listCreateAndScan() async throws {
         let fixture = try await RemoteFixture.create()
-        _ = Self.connection()
+        _ = fixture.transport.host(Self.host, configuration: RemoteFixture.configuration)
 
         do {
             _ = try await RemoteFixture.raw(["/bin/sh", "-c", "printf x > \"$1/file.txt\"", "sh", fixture.root])
 
-            let entries = try await HostDirectories.list(.remote(host: Self.host, path: fixture.root))
+            let entries = try await HostDirectories.list(
+                .remote(host: Self.host, path: fixture.root),
+                transport: fixture.transport
+            )
             #expect(entries.map(\.path) == [fixture.repository])
             #expect(entries.first?.isRepository ?? false)
 
             let created = fixture.root + "/新 仓库/子目录"
-            try await RepositoryCreation.initialize(.remote(host: Self.host, path: created))
-            #expect(try await HostDirectories.status(of: .remote(host: Self.host, path: created)).isRepository)
+            try await RepositoryCreation.initialize(.remote(host: Self.host, path: created), transport: fixture.transport)
+            #expect(
+                try await HostDirectories.status(of: .remote(host: Self.host, path: created), transport: fixture.transport)
+                    .isRepository
+            )
 
             var found: [String] = []
 
-            for try await location in RepositoryScan.repositories(in: .remote(host: Self.host, path: fixture.root)) {
+            for try await location in RepositoryScan.repositories(
+                in: .remote(host: Self.host, path: fixture.root),
+                transport: fixture.transport
+            ) {
                 #expect(location.host == Self.host)
                 found.append(location.path)
             }
 
             #expect(Set(found) == [fixture.repository, created])
         } catch {
-            await RemoteConnection.closeHosts()
+            await fixture.transport.close()
             try await fixture.remove()
             throw error
         }
 
-        await RemoteConnection.closeHosts()
+        await fixture.transport.close()
         try await fixture.remove()
     }
 
@@ -57,7 +61,7 @@ struct RemoteHostOperationsTests {
     @Test("服务器上克隆")
     func cloneOnServer() async throws {
         let fixture = try await RemoteFixture.create()
-        _ = Self.connection()
+        _ = fixture.transport.host(Self.host, configuration: RemoteFixture.configuration)
 
         do {
             let origin = fixture.root + "/origin.git"
@@ -69,22 +73,22 @@ struct RemoteHostOperationsTests {
 
             let destination = RepositoryLocation.remote(host: Self.host, path: fixture.root + "/克隆 clone")
             let clone = RepositoryClone(url: origin, destination: destination)
-            _ = try await clone.start().value
+            _ = try await clone.start(transport: fixture.transport).value
 
-            let status = try await HostDirectories.status(of: destination)
+            let status = try await HostDirectories.status(of: destination, transport: fixture.transport)
             #expect(status.isRepository)
 
             // 目标已存在且不是空目录时，B 上的 Git 拒绝克隆
             await #expect(throws: GitError.self) {
-                _ = try await clone.start().value
+                _ = try await clone.start(transport: fixture.transport).value
             }
         } catch {
-            await RemoteConnection.closeHosts()
+            await fixture.transport.close()
             try await fixture.remove()
             throw error
         }
 
-        await RemoteConnection.closeHosts()
+        await fixture.transport.close()
         try await fixture.remove()
     }
 
@@ -106,14 +110,14 @@ struct RemoteHostOperationsTests {
             )
 
             // 主机连接按别名登记，换配置前先关掉已有的
-            await RemoteConnection.closeHosts()
-            _ = RemoteConnection.host(
+            await fixture.transport.close()
+            _ = fixture.transport.host(
                 Self.host,
                 configuration: RemoteFixture.lfsConfiguration(searchPath: "/usr/bin:/bin")
             )
 
             let error = await #expect(throws: HostOperationError.self) {
-                _ = try await clone.start().value
+                _ = try await clone.start(transport: fixture.transport).value
             }
 
             #expect({ if case .lfsUnavailable = error { true } else { false } }())
@@ -129,19 +133,19 @@ struct RemoteHostOperationsTests {
             var configuration = RemoteFixture.lfsConfiguration(searchPath: directory + ":/usr/bin:/bin")
             configuration.remoteEnvironment["GIT_CONFIG_GLOBAL"] = global
 
-            await RemoteConnection.closeHosts()
-            _ = RemoteConnection.host(Self.host, configuration: configuration)
-            _ = try await clone.start().value
+            await fixture.transport.close()
+            _ = fixture.transport.host(Self.host, configuration: configuration)
+            _ = try await clone.start(transport: fixture.transport).value
 
             let content = try await RemoteFixture.raw(["/bin/cat", destination + "/大 文件.bin"])
             #expect(content.standardOutput == Data("LFS 内容\n".utf8))
         } catch {
-            await RemoteConnection.closeHosts()
+            await fixture.transport.close()
             try await fixture.remove()
             throw error
         }
 
-        await RemoteConnection.closeHosts()
+        await fixture.transport.close()
         try await fixture.remove()
     }
 }

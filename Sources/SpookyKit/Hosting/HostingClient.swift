@@ -31,16 +31,16 @@ public struct HostingClient: Sendable {
     private let token: @Sendable () async throws -> String
 
     /// 发请求用的会话；测试换成返回固定响应的会话。
-    private let session: URLSession
+    let runtime: HostingRuntime
 
     /// 用固定的令牌创建客户端，不立即发请求；GitLab 的令牌按个人访问令牌放进 `PRIVATE-TOKEN` 头。
     ///
     /// - Parameters:
     ///   - instance: 账号所在的实例。
     ///   - token: github.com 的 OAuth 令牌或个人访问令牌。
-    ///   - session: 发请求用的会话。
-    public init(instance: HostingInstance, token: String, session: URLSession = .hosting) {
-        self.init(instance: instance, authentication: .personalAccessToken, session: session) { token }
+    ///   - runtime: 发请求与缓存项目编号的托管运行环境。
+    public init(instance: HostingInstance, token: String, runtime: HostingRuntime = HostingRuntime()) {
+        self.init(instance: instance, authentication: .personalAccessToken, runtime: runtime) { token }
     }
 
     /// 创建每次请求前取令牌的客户端，不立即发请求。
@@ -48,18 +48,18 @@ public struct HostingClient: Sendable {
     /// - Parameters:
     ///   - instance: 账号所在的实例。
     ///   - authentication: 账号的认证方式；用户名与密码登录的 GitLab 账号用 `Authorization: Bearer` 头。
-    ///   - session: 发请求用的会话。
+    ///   - runtime: 发请求与缓存项目编号的托管运行环境。
     ///   - token: 取令牌；失败时这次请求以它的错误失败。
     public init(
         instance: HostingInstance,
         authentication: HostingAuthentication,
-        session: URLSession = .hosting,
+        runtime: HostingRuntime = HostingRuntime(),
         token: @escaping @Sendable () async throws -> String
     ) {
         self.instance = instance
         self.authentication = authentication
         self.token = token
-        self.session = session
+        self.runtime = runtime
     }
 
     /// 令牌对应的用户；添加账号与重新认证时用它校验令牌。
@@ -235,7 +235,7 @@ extension HostingClient {
         let response: URLResponse
 
         do {
-            (data, response) = try await session.data(for: request, delegate: delegate)
+            (data, response) = try await runtime.session.data(for: request, delegate: delegate)
         } catch let error as URLError {
             throw Self.classify(error)
         }
@@ -435,13 +435,6 @@ private final class RedirectRefusal: NSObject, URLSessionTaskDelegate {
     ) async -> URLRequest? {
         nil
     }
-}
-
-// MARK: - URLSession
-
-extension URLSession {
-    /// 托管服务的请求默认用的会话：缓存与 Cookie 只留在内存里，API 的响应不写进磁盘。
-    public static let hosting = URLSession(configuration: .ephemeral)
 }
 
 // MARK: - GitHubUser

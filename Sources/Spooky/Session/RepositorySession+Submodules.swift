@@ -162,9 +162,9 @@ extension RepositorySession {
     ///   - action: 原来的写操作。
     ///   - tracked: 写入前已初始化的子模块；为空时原样返回写操作。
     func updatingSubmodules(
-        after action: @escaping @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void,
+        after action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
         tracked: [Submodule]
-    ) -> @Sendable (GitRunner, @escaping @Sendable (GitOutputEvent) -> Void) async throws -> Void {
+    ) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
         guard !tracked.isEmpty else {
             return action
         }
@@ -183,7 +183,7 @@ extension RepositorySession {
             else { return }
 
             if automatic {
-                try await submodules.update(outdated, recursive: false, onOutput: output)
+                try await submodules.update(outdated, recursive: false, onOutput: output.receive)
             } else {
                 await MainActor.run { self?.submodules.outdated = outdated }
             }
@@ -223,7 +223,12 @@ extension RepositorySession {
                 }
 
                 do {
-                    try await submodules.add(url: url, path: path, reusesGitDirectory: reusesGitDirectory, onOutput: output)
+                    try await submodules.add(
+                        url: url,
+                        path: path,
+                        reusesGitDirectory: reusesGitDirectory,
+                        onOutput: output.receive
+                    )
                 } catch SubmoduleError.gitDirectoryExists {
                     throw SubmoduleAdditionOffer(url: url, path: path)
                 }
@@ -247,7 +252,7 @@ extension RepositorySession {
                 let submodules = RepositorySubmodules(runner: runner)
 
                 for submodule in targets {
-                    try await submodules.fetch(submodule, prunes: prunes, onOutput: output)
+                    try await submodules.fetch(submodule, prunes: prunes, onOutput: output.receive)
                 }
             },
             title: AppLocalization.text(targets.count == 1 ? "submodule.fetch" : "submodule.fetchAll"),
@@ -268,7 +273,7 @@ extension RepositorySession {
     func updateSubmodules(_ targets: [Submodule]?, recursive: Bool) -> Bool {
         performGit(
             { runner, output in
-                try await RepositorySubmodules(runner: runner).update(targets, recursive: recursive, onOutput: output)
+                try await RepositorySubmodules(runner: runner).update(targets, recursive: recursive, onOutput: output.receive)
             },
             title: AppLocalization.text(targets?.count == 1 ? "submodule.update" : "submodule.updateAll"),
             target: .pull(nil),
@@ -395,7 +400,7 @@ extension RepositorySession {
     @discardableResult
     func repairSubmodule(_ submodule: Submodule) -> Bool {
         performGit(
-            { runner, output in try await RepositorySubmodules(runner: runner).repair(submodule, onOutput: output) },
+            { runner, output in try await RepositorySubmodules(runner: runner).repair(submodule, onOutput: output.receive) },
             title: AppLocalization.text("submodule.repair")
         )
     }

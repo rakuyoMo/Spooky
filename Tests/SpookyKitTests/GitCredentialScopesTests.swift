@@ -7,9 +7,6 @@ import Testing
 // MARK: - GitCredentialScopesTests
 
 /// 账号实例与关联远端的 HTTPS 地址只问 Spooky 的凭据助手：用户自己的助手存不走令牌，助手拿得到路径才能按项目找账号。
-///
-/// 前缀是进程级的全局设置，本组测试串行执行，结束时清空。
-@Suite(.serialized)
 struct GitCredentialScopesTests {
     /// 作用域内只问 Spooky 的助手，助手拿到路径，它的回答成为凭据；凭据被拒时 Git 向它发 erase，同样带着路径；
     /// 作用域外问仓库配的助手。
@@ -31,10 +28,9 @@ struct GitCredentialScopesTests {
             "!" + GitRunner.shellQuoted(user.path),
         ])
 
-        GitCredentialScopes.current = ["https://example.com/gitlab"]
-        defer { GitCredentialScopes.current = [] }
+        let scopes = ["https://example.com/gitlab"]
 
-        let options = GitCredentialScopes.options(callback: GitRunner.shellQuoted(spooky.path))
+        let options = GitCredentialScopes.options(for: scopes, callback: GitRunner.shellQuoted(spooky.path))
 
         // 部署路径下的项目在作用域内：只问 Spooky 的助手，输入带着路径
         let inside = try await Self.credential(
@@ -87,18 +83,17 @@ struct GitCredentialScopesTests {
     /// 服务器上的命令先清空 B 上的全部助手，再把作用域内的地址交给包装器。
     @Test("凭据配置：前缀的过滤与服务器命令")
     func options() {
-        GitCredentialScopes.current = ["https://example.com/a=b", "https://example.com/\nx", "https://github.com"]
-        defer { GitCredentialScopes.current = [] }
+        let scopes = ["https://example.com/a=b", "https://example.com/\nx", "https://github.com"]
 
         #expect(
-            GitCredentialScopes.options(callback: "'/tmp/callback'") == [
+            GitCredentialScopes.options(for: scopes, callback: "'/tmp/callback'") == [
                 "-c", "credential.https://github.com.helper=",
                 "-c", "credential.https://github.com.helper=!'/tmp/callback' credential",
                 "-c", "credential.https://github.com.useHttpPath=true",
             ]
         )
 
-        let remote = RemoteConnection.callbackOptions(wrapper: "/home/me/.spooky/bin/spooky-remote")
+        let remote = RemoteConnection.callbackOptions(wrapper: "/home/me/.spooky/bin/spooky-remote", scopes: scopes)
 
         #expect(
             Array(remote.prefix(8)) == [
@@ -109,9 +104,7 @@ struct GitCredentialScopesTests {
             ]
         )
 
-        GitCredentialScopes.current = []
-
-        #expect(GitCredentialScopes.options(callback: "'/tmp/callback'").isEmpty)
+        #expect(GitCredentialScopes.options(for: [], callback: "'/tmp/callback'").isEmpty)
     }
 }
 
@@ -125,8 +118,7 @@ extension GitCredentialScopesTests {
         let fixture = try TemporaryRepository()
         defer { fixture.remove() }
 
-        GitCredentialScopes.current = ["https://example.com"]
-        defer { GitCredentialScopes.current = [] }
+        fixture.transport.credentialScopes = ["https://example.com"]
 
         // get：中继的回答成为凭据，只遮令牌，用户名照常输出
         let requests = Mutex<[RemoteCallbackRequest]>([])

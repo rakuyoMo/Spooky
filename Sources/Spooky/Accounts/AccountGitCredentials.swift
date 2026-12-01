@@ -9,9 +9,6 @@ import SpookyKit
 /// Git 拒绝了令牌之后，这个账号的远端回到询问，直到重新认证或移除账号。
 @MainActor
 final class AccountGitCredentials {
-    /// App 共用的实例。
-    static let shared = AccountGitCredentials()
-
     /// 最多记住的回答条数，足够覆盖同时进行的网络操作。
     private static let answerLimit = 64
 
@@ -32,26 +29,35 @@ final class AccountGitCredentials {
     /// - Parameters:
     ///   - accounts: 已登录的账号。
     ///   - defaults: 存放手动关联的偏好。
-    init(accounts: HostingAccounts = .shared, defaults: UserDefaults = .standard) {
+    init(accounts: HostingAccounts, defaults: UserDefaults = .standard) {
         self.accounts = accounts
         self.defaults = defaults
     }
 
+    /// 引擎销毁后解除本实例的偏好订阅。
+    isolated deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
     /// App 启动时把地址前缀交给核心库，之后账号或手动关联变化时重新交出。
-    func start() {
-        GitCredentialScopes.current = scopes()
+    func start(transport: TransportRuntime) {
+        transport.credentialScopes = scopes()
+
+        guard observer == nil else { return }
 
         observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: defaults,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self, weak transport] _ in
             MainActor.assumeIsolated {
                 guard let self else {
                     return
                 }
 
-                GitCredentialScopes.current = self.scopes()
+                transport?.credentialScopes = self.scopes()
             }
         }
     }

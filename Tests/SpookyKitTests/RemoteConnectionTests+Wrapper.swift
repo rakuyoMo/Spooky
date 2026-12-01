@@ -11,7 +11,7 @@ extension RemoteConnectionTests {
     @Test("连接时安装包装器，已安装时体检的会话转成常驻通道")
     func wrapperInstallation() async throws {
         let fixture = try await RemoteFixture.create()
-        let bundled = try #require(RemoteConnection.bundledWrapper)
+        let bundled = try #require(WrapperResourceProvider.load())
         let wrapper = fixture.root + "/home/.spooky/bin/" + bundled.filename
         let status = ["status", "--porcelain=v2", "-z", "--branch"]
 
@@ -45,7 +45,8 @@ extension RemoteConnectionTests {
             let child = RemoteConnection(
                 host: "spooky-test",
                 path: fixture.repository + "/nested",
-                configuration: configuration
+                configuration: configuration,
+                runtime: fixture.transport
             )
 
             _ = try await child.open()

@@ -35,7 +35,7 @@ extension RepositoryTags {
             throw RepositoryReadError.invalidQuery
         }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             guard try await !RepositoryRemotes(runner: runner).settings(of: remote).isEmpty else {
                 throw RepositoryUndoError.repositoryChanged
             }

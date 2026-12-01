@@ -69,7 +69,7 @@ extension RemoteRewriteTests {
 
         try await RepositoryFiles(runner: runner).write(Data("补充\n".utf8), to: path + "/文件 0 [*].txt")
 
-        try await stashes.stashingLocalChanges(message: "修补前", reapply: false) {
+        try await stashes.stashingLocalChanges(message: "修补前", reapply: false) { _ in
             try await rewrite.perform(plan)
         }
 

@@ -17,6 +17,9 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// 全局变更集自动展开阈值所在的偏好域，测试注入临时域。
     var changesetPreferences = UserDefaults.standard
 
+    /// 由本应用打开的窗口共用的仓库服务。
+    let engine: SpookyEngine
+
     /// 跨窗口共享的仓库书签。
     let bookmarks: RepositoryBookmarks
 
@@ -68,9 +71,10 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         bookmarks: RepositoryBookmarks = RepositoryBookmarks(),
         recentDocuments: RecentRepositoryDocuments = .system
     ) {
+        engine = SpookyEngine(bookmarks: bookmarks)
         self.bookmarks = bookmarks
         self.recentDocuments = recentDocuments
-        clones = CloneActivities(bookmarks: bookmarks)
+        clones = CloneActivities(bookmarks: bookmarks, hosts: engine.hosts)
         super.init()
     }
 
@@ -95,24 +99,24 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         ])
 
         // 主题目录缺少 Default 或 Default (Dark)、或它们的文件无法加载时从资源写入；写不进去时文本区用资源里的版本。
-        try? ThemeStore.shared.installDefaultThemes()
+        try? engine.themes.installDefaultThemes()
 
         // 窗口创建前应用保存的外观，第一帧就使用所选的浅色或深色。
         AppAppearance.current.apply()
 
         // 打开仓库前交出所选的 Git 程序、自定义变量与 SSH agent；登录 shell 的变量在后台读取。
-        LocalExecutionPreferences.shared.start()
+        engine.executionPreferences.start()
 
         // 打开仓库前交出由账号令牌回答凭据的 HTTPS 地址，账号或手动关联变化后随之更新
-        AccountGitCredentials.shared.start()
+        engine.credentials.start(transport: engine.transport)
 
         // Activity 的 Remote 记录存在 Application Support 下：在后台读回上次运行留下的记录，之后定时删掉 7 天前的
-        RepositoryActivities.shared.startSaving(
+        engine.activities.startSaving(
             in: URL.applicationSupportDirectory.appending(path: "Spooky/Activity", directoryHint: .isDirectory)
         )
 
         // Repository 页增减计数的基准存在同一处，每个仓库一个文件，退出再打开后接着比
-        RepositoryActivities.shared.baselineArchive = ActivityBaselineArchive(
+        engine.activities.baselineArchive = ActivityBaselineArchive(
             directory: URL.applicationSupportDirectory.appending(
                 path: "Spooky/Baselines",
                 directoryHint: .isDirectory
@@ -274,7 +278,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// ⌘, 始终打开同一个设置窗口。
     @objc
     func showSettings() {
-        if settingsWindow == nil { settingsWindow = SettingsWindowController() }
+        if settingsWindow == nil { settingsWindow = SettingsWindowController(engine: engine) }
         settingsWindow?.showWindow(nil)
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
@@ -282,7 +286,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// Activity 保持单例，关闭仓库后仍能查看完成日志。
     @objc
     func showActivity() {
-        if activityWindow == nil { activityWindow = ActivityWindowController() }
+        if activityWindow == nil { activityWindow = ActivityWindowController(activities: engine.activities) }
         activityWindow?.showWindow(nil)
         activityWindow?.window?.makeKeyAndOrderFront(nil)
     }
@@ -301,7 +305,9 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         }
 
         // 排着的写操作不再轮到；执行中的随下面各窗口的收尾取消并等待
-        RepositoryWriteQueue.shared.cancelAllPending()
+        engine.writeQueue.cancelAllPending()
+
+        let transport = engine.transport
 
         Task {
             // 先取消并等待各窗口的读取、写入和子进程结束，再关闭专属主连接；超过宽限期也会退出。
@@ -333,7 +339,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
                 group.cancelAll()
             }
 
-            await RemoteConnection.closeAll()
+            await transport.close()
             sender.reply(toApplicationShouldTerminate: true)
         }
 
@@ -385,7 +391,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
             location.host != nil,
             !windows.contains(where: { $0.session.repository == location }),
             finderFlows[location] == nil,
-            let remote = GitRunner(location: location).remote
+            let remote = engine.transport.connection(for: location)
         else { return }
 
         Task { await remote.close() }
@@ -395,23 +401,6 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
 // MARK: - Repository Opening
 
 extension SpookyApplicationController {
-    /// 经核心库验证所选位置，返回规范化后的仓库位置。
-    static func verifiedLocation(of location: RepositoryLocation) async throws -> RepositoryLocation {
-        let runner = GitRunner(location: location)
-
-        // 服务器仓库在连接建立前接入界面回调，再完成 SSH、Git、路径与工作区检查。
-        if let remote = runner.remote {
-            await remote.setCallbackHandler { request in
-                await RemoteCallbackPresenter.shared.respond(to: request)
-            }
-
-            return try await remote.open().location
-        }
-
-        // 本机仓库先校验 Git 版本，再把子目录和符号链接统一到工作区根目录。
-        return try await runner.openLocalRepository().location
-    }
-
     /// 验证后按规范根路径去重；显式新窗口打开跳过去重。
     ///
     /// - Parameters:
@@ -459,7 +448,7 @@ extension SpookyApplicationController {
             }
 
             do {
-                let repository = try await Self.verifiedLocation(of: location)
+                let repository = try await engine.hosts.verify(location)
                 let addsBookmark = await addsBookmark(opening: location, verifiedAs: repository)
                 try Task.checkCancellation()
 
@@ -567,12 +556,12 @@ extension SpookyApplicationController {
 
             for (offset, url) in urls.enumerated() {
                 do {
-                    let repository = try await GitRunner(location: .local(path: url.path)).openLocalRepository()
+                    let repository = try await engine.hosts.verify(.local(path: url.path))
                     try Task.checkCancellation()
 
                     // 多个目录按拖入的顺序依次排在落点之后
-                    bookmarks.add(repository.location, into: folder, at: index.map { $0 + offset })
-                    bookmarks.markAvailable(repository.location)
+                    bookmarks.add(repository, into: folder, at: index.map { $0 + offset })
+                    bookmarks.markAvailable(repository)
                 } catch {
                     guard !Task.isCancelled, let source else {
                         return
@@ -621,8 +610,8 @@ extension SpookyApplicationController {
             defer { self.addingTasks[request] = nil }
 
             do {
-                let created = try await RepositoryCreation.initialize(.local(path: path))
-                let repository = try await Self.verifiedLocation(of: created)
+                let created = try await engine.hosts.initialize(.local(path: path))
+                let repository = try await engine.hosts.verify(created)
                 try Task.checkCancellation()
                 bookmarks.add(repository, into: folder, at: index)
 
@@ -665,7 +654,7 @@ extension SpookyApplicationController {
     func retryMissingRepository(
         _ location: RepositoryLocation,
         in source: RepositoryWindowController,
-        verify: @escaping @MainActor (RepositoryLocation) async throws -> RepositoryLocation = verifiedLocation
+        verify: (@MainActor (RepositoryLocation, Bool) async throws -> RepositoryLocation)? = nil
     ) -> Task<Void, Never>? {
         guard source.openingRequest == nil else {
             return nil
@@ -689,10 +678,13 @@ extension SpookyApplicationController {
 
             do {
                 // 重试不是用户发起的：服务器仓库只用已存的凭据，取不到按打不开处理
-                let (repository, addsBookmark) = try await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-                    let repository = try await verify(location)
-                    return (repository, await self.addsBookmark(opening: location, verifiedAs: repository))
-                }
+                let repository: RepositoryLocation =
+                    if let verify {
+                        try await verify(location, false)
+                    } else {
+                        try await engine.hosts.verify(location, allowsInteraction: false)
+                    }
+                let addsBookmark = await addsBookmark(opening: location, verifiedAs: repository, allowsInteraction: false)
                 try Task.checkCancellation()
 
                 showRetriedRepository(repository, replacing: location, in: source, bookmarking: addsBookmark)
@@ -722,7 +714,8 @@ extension SpookyApplicationController {
     ///   - repository: Git 确认后的仓库位置。
     private func addsBookmark(
         opening location: RepositoryLocation,
-        verifiedAs repository: RepositoryLocation
+        verifiedAs repository: RepositoryLocation,
+        allowsInteraction: Bool = true
     ) async -> Bool {
         guard
             !RepositoryManagerPreferences.showsWorktrees(in: bookmarks.defaults),
@@ -732,7 +725,10 @@ extension SpookyApplicationController {
             return true
         }
 
-        let worktrees = try? await RepositoryWorktrees(runner: GitRunner(location: location)).list()
+        let worktrees = try? await RepositoryWorktrees(
+            runner: GitRunner(location: location, transport: engine.transport)
+                .allowingInteraction(allowsInteraction)
+        ).list()
 
         return worktrees?.first(where: \.isCurrent)?.isMain ?? true
     }

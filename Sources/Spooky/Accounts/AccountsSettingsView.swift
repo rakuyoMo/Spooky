@@ -9,7 +9,10 @@ import SwiftUI
 /// 令牌被托管服务拒绝过的账号在用户名旁标出，需要重新认证。
 struct AccountsSettingsView: View {
     /// App 共用的账号。
-    var accounts = HostingAccounts.shared
+    let accounts: HostingAccounts
+
+    /// 账号认证与验证写入的活动列表。
+    let activities: RepositoryActivities
 
     /// 选中的账号。
     @State
@@ -95,7 +98,7 @@ extension AccountsSettingsView {
             Menu {
                 ForEach(AccountDialog.Kind.allCases, id: \.self) { kind in
                     Button(kind.menuTitle) {
-                        AccountDialog.present(.add(kind), accounts: accounts, in: NSApp.keyWindow)
+                        AccountDialog.present(.add(kind), accounts: accounts, activities: activities, in: NSApp.keyWindow)
                     }
                 }
             } label: {
@@ -117,7 +120,7 @@ extension AccountsSettingsView {
 
             Button(AppLocalization.text("accounts.reauthenticate")) {
                 selected.map {
-                    AccountDialog.present(.reauthenticate($0), accounts: accounts, in: NSApp.keyWindow)
+                    AccountDialog.present(.reauthenticate($0), accounts: accounts, activities: activities, in: NSApp.keyWindow)
                 }
             }
             .disabled(selected == nil)

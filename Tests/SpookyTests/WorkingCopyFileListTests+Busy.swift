@@ -36,7 +36,7 @@ extension WorkingCopyFileListTests {
         defer { gate.release() }
 
         let runner = try fixture.gatedRunner(intercepting: "add", gate: gate)
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
         var failures = 0
@@ -96,13 +96,13 @@ extension WorkingCopyFileListTests {
 
         // 其它窗口改动索引的写操作执行期间：所有行变灰，勾选框禁用
         let staging = RepositoryWrite(location: fixture.location, session: nil, title: "Stage")
-        #expect(RepositoryWriteQueue.shared.begin(staging))
+        #expect(session.engine.writeQueue.begin(staging))
         render(list)
 
         #expect(labelColors(list).allSatisfy { $0 == .secondaryLabelColor })
         #expect(checkboxes(list).allSatisfy { !$0.isEnabled })
 
-        RepositoryWriteQueue.shared.finish(staging)
+        session.engine.writeQueue.finish(staging)
 
         // 不改动工作区的写操作（获取）执行期间：不变灰，勾选框照样可点
         let fetching = RepositoryWrite(
@@ -112,13 +112,13 @@ extension WorkingCopyFileListTests {
             touchesWorkingCopy: false
         )
 
-        #expect(RepositoryWriteQueue.shared.begin(fetching))
+        #expect(session.engine.writeQueue.begin(fetching))
         render(list)
 
         #expect(labelColors(list).allSatisfy { $0 == .controlTextColor })
         #expect(checkboxes(list).allSatisfy { $0.isEnabled })
 
-        RepositoryWriteQueue.shared.finish(fetching)
+        session.engine.writeQueue.finish(fetching)
         await session.shutdown()
     }
 
@@ -171,7 +171,7 @@ extension WorkingCopyFileListTests {
             touchesWorkingCopy: false
         )
 
-        #expect(RepositoryWriteQueue.shared.begin(fetching))
+        #expect(session.engine.writeQueue.begin(fetching))
 
         // 暂存 a 排进队列：a 显示勾选并禁用，b 照常可点，文件名不变灰
         session.stage([try entry("a b.txt")], staged: true)
@@ -202,7 +202,7 @@ extension WorkingCopyFileListTests {
 
         // 再暂存 a：获取结束后轮到，照常执行
         session.stage([try entry("a b.txt")], staged: true)
-        RepositoryWriteQueue.shared.finish(fetching)
+        session.engine.writeQueue.finish(fetching)
 
         await until { session.staging == .idle }
         await session.writeTask?.value
@@ -225,8 +225,8 @@ extension WorkingCopyFileListTests {
             touchesWorkingCopy: false
         )
 
-        #expect(RepositoryWriteQueue.shared.begin(fetching))
-        defer { RepositoryWriteQueue.shared.finish(fetching) }
+        #expect(session.engine.writeQueue.begin(fetching))
+        defer { session.engine.writeQueue.finish(fetching) }
 
         session.commitSubject = "Subject"
         session.commitBody = "Body"

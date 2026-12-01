@@ -12,9 +12,11 @@ extension FileHistoryState {
 
         targetTasks[commit.id] = Task { [weak self] in
             do {
-                let target = try await RemoteCallbackRequest.$allowsInteraction.withValue(records) {
-                    try await FileHistoryTarget.load(path: path, commit: commit, runner: runner)
-                }
+                let target = try await FileHistoryTarget.load(
+                    path: path,
+                    commit: commit,
+                    runner: runner.allowingInteraction(records)
+                )
                 guard let self, generation == request, !Task.isCancelled else { return }
                 targets[commit.id] = target
             } catch {
@@ -71,12 +73,10 @@ extension FileHistoryState {
 
         detailTask = Task { [weak self] in
             do {
-                let result = try await RemoteCallbackRequest.$allowsInteraction.withValue(records) {
-                    try await Self.readDetail(
-                        path: path, commit: commit, runner: runner, mode: mode,
-                        activity: (activities, records), display: (options, threshold, showLarge)
-                    )
-                }
+                let result = try await Self.readDetail(
+                    path: path, commit: commit, runner: runner.allowingInteraction(records), mode: mode,
+                    activity: (activities, records), display: (options, threshold, showLarge)
+                )
 
                 guard let self, detailRequest == request, !Task.isCancelled else { return }
                 targets[commit.id] = result.target

@@ -45,7 +45,7 @@ final class RepositorySubmoduleState {
 
     /// 清单与概况的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
-    var activities = RepositoryActivities.shared
+    var activities = RepositoryActivities()
 
     /// 详情里显示的子模块；已不存在时为 nil。
     var selected: Submodule? {

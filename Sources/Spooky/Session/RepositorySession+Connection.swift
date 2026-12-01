@@ -48,7 +48,7 @@ extension RepositorySession {
         guard
             connectionState != .connected,
             let repository,
-            let remote = GitRunner(location: repository).remote
+            let remote = engine.transport.connection(for: repository)
         else { return nil }
 
         // 自动重连进行中：提前结束两次尝试之间的等待，等它这一次的结果
@@ -120,7 +120,7 @@ extension RepositorySession {
             let repository
         else { return }
 
-        RepositoryWriteQueue.shared.disconnected(repository)
+        engine.writeQueue.disconnected(repository)
     }
 
     /// 轮询只读状态，任何失败都不重放写操作；两次轮询开始之间的间隔由 ``pollInterval(base:recentReads:)`` 决定，读取用时的记录只属于这一个轮询任务。

@@ -242,7 +242,7 @@ extension StashDialog {
         close()
 
         if case .autoStash(let pending) = request, let turn = pending.turn {
-            RepositoryWriteQueue.shared.cancel(turn)
+            session.engine.writeQueue.cancel(turn)
         }
     }
 

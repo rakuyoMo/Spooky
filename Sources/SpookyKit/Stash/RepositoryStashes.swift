@@ -90,7 +90,9 @@ public struct RepositoryStashes: Sendable {
     ///   - entries: 部分储藏的文件；nil 表示全部改动。
     @discardableResult
     public func save(message: String, includeUntracked: Bool, entries: [StatusEntry]? = nil) async throws -> String {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             var arguments = ["stash", "push"]
             if includeUntracked { arguments.append("--include-untracked") }
             if !message.isEmpty { arguments += ["-m", message] }
@@ -107,7 +109,7 @@ public struct RepositoryStashes: Sendable {
             let result = try await runner.execute(arguments, input: input)
             if Self.hasNoLocalChanges(result) { throw StashError.noLocalChanges(result) }
 
-            return try await latest()
+            return try await service.latest()
         }
     }
 
@@ -117,14 +119,16 @@ public struct RepositoryStashes: Sendable {
     /// 包含未跟踪文件或只取所选文件时先储藏，再以 `--index` 把同一个储藏原样应用回工作区，因为 `stash create` 不支持这两种情形。
     public func snapshot(message: String, includeUntracked: Bool, entries: [StatusEntry]? = nil) async throws {
         guard entries == nil, !includeUntracked else {
-            try await runner.writeTransaction {
-                let stash = try await save(message: message, includeUntracked: includeUntracked, entries: entries)
+            try await runner.writeTransaction { runner in
+                let service = Self(runner: runner)
+
+                let stash = try await service.save(message: message, includeUntracked: includeUntracked, entries: entries)
                 _ = try await runner.run(["stash", "apply", "--index", stash])
             }
             return
         }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             let result = try await runner.execute(["stash", "create"] + (message.isEmpty ? [] : [message]))
             let stash = String(decoding: result.standardOutput, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -147,8 +151,10 @@ public struct RepositoryStashes: Sendable {
     ///   - restoreIndex: 是否同时恢复暂存区状态。
     ///   - drop: 应用成功后是否删除储藏。
     public func apply(_ stash: StashEntry, restoreIndex: Bool, drop: Bool) async throws {
-        try await runner.writeTransaction {
-            try await verify([stash])
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.verify([stash])
 
             var arguments = ["stash", drop ? "pop" : "apply"]
             if restoreIndex { arguments.append("--index") }
@@ -165,8 +171,10 @@ public struct RepositoryStashes: Sendable {
     public func drop(_ stashes: [StashEntry]) async throws {
         guard !stashes.isEmpty else { return }
 
-        try await runner.writeTransaction {
-            try await verify(stashes)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            try await service.verify(stashes)
 
             for stash in stashes.sorted(by: { $0.index > $1.index }) {
                 _ = try await runner.run(["stash", "drop", stash.reference])
@@ -186,7 +194,7 @@ public struct RepositoryStashes: Sendable {
                 ["--literal-pathspecs", "diff"] + Self.patchOptions + [stash.base, stash.id, "--"] + paths
             }
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             let patch = try await runner.run(arguments)
             guard !patch.isEmpty else { throw WorkingCopyError.invalidSelection }
 
@@ -207,13 +215,15 @@ public struct RepositoryStashes: Sendable {
     public func stashingLocalChanges(
         message: String,
         reapply: Bool,
-        operation: @Sendable () async throws -> Void
+        operation: @Sendable (GitRunner) async throws -> Void
     ) async throws {
-        try await runner.writeTransaction {
-            let stash = try await save(message: message, includeUntracked: true)
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let stash = try await service.save(message: message, includeUntracked: true)
 
             do {
-                try await operation()
+                try await operation(runner)
             } catch {
                 throw Self.wrapped(error) { StashError.operationFailed(stash: message, underlying: $0) }
             }
@@ -230,11 +240,11 @@ public struct RepositoryStashes: Sendable {
                     throw StashError.operationConflicts(stash: message)
                 }
 
-                guard let entry = try await list().first(where: { $0.id == stash }) else {
+                guard let entry = try await service.list().first(where: { $0.id == stash }) else {
                     throw StashError.stashChanged
                 }
 
-                try await apply(entry, restoreIndex: true, drop: true)
+                try await service.apply(entry, restoreIndex: true, drop: true)
             } catch {
                 throw Self.wrapped(error) { StashError.reapplyFailed(stash: message, underlying: $0) }
             }

@@ -4,6 +4,9 @@ import SwiftUI
 
 /// Integration 页：github.com 仓库链接由哪个 App 打开、本机使用的 SSH agent、崩溃报告是否直接打开问题页，以及工具栏的自定义按钮。
 struct IntegrationSettingsView: View {
+    /// 所选 SSH agent 与本机 Git 读取同一份设置。
+    let preferences: LocalExecutionPreferences
+
     /// 上次运行崩溃时不再询问，直接打开预填的问题页。
     @AppStorage(CrashReporter.alwaysSendKey)
     private var alwaysSendsCrashReports = false
@@ -15,7 +18,7 @@ struct IntegrationSettingsView: View {
 
             SettingsSeparator()
 
-            SSHAgentSettingsRow()
+            SSHAgentSettingsRow(preferences: preferences)
 
             SettingsSeparator(next: .checkbox)
 

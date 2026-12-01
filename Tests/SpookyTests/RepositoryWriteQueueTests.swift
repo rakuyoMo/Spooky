@@ -19,8 +19,8 @@ struct RepositoryWriteQueueTests {
         let after = try Self.snapshot("after.txt")
         let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
         let activities = RepositoryActivities()
-        let first = RepositorySession(loadStatus: { _ in await disk.status }, activities: activities)
-        let second = RepositorySession(loadStatus: { _ in await disk.status }, activities: activities)
+        let first = RepositorySession(loadStatus: { _ in await disk.status }, engine: SpookyEngine(activities: activities))
+        let second = RepositorySession(loadStatus: { _ in await disk.status }, engine: first.engine)
 
         defer {
             first.close()
@@ -79,7 +79,7 @@ struct RepositoryWriteQueueTests {
 
         #expect(again && other)
         #expect(second.canWrite && !second.isWriting)
-        #expect(RepositoryWriteQueue.shared.hasUserWrite(in: location))
+        #expect(first.engine.writeQueue.hasUserWrite(in: location))
         #expect(await order.items == ["first"])
 
         let waiting = activities.items.filter { $0.state == "activity.waiting" }
@@ -87,7 +87,7 @@ struct RepositoryWriteQueueTests {
 
         // 放行后按提交的先后执行，都看到第一项写入之后刷新出的状态
         release.finish()
-        await until { RepositoryWriteQueue.shared.isIdle(location) }
+        await until { first.engine.writeQueue.isIdle(location) }
         await first.waitForRefresh()
         await second.waitForRefresh()
 
@@ -97,12 +97,52 @@ struct RepositoryWriteQueueTests {
         #expect(!first.isWriting && !second.isWriting)
     }
 
+    /// 两个应用引擎即使打开同一位置，也各自维护写队列、活动列表和撤销记录。
+    @Test("引擎之间隔离同一位置的仓库服务")
+    func isolatedEngines() async throws {
+        let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
+        let status = try Self.snapshot("file.txt")
+        let first = RepositorySession(loadStatus: { _ in status })
+        let second = RepositorySession(loadStatus: { _ in status })
+        let order = QueueRecorder()
+
+        for session in [first, second] {
+            session.display(location)
+        }
+
+        defer {
+            first.close()
+            second.close()
+        }
+
+        // 第一条写入占住一个引擎。另一个引擎在相同的仓库位置立即执行。
+        let release = await startBlocking(in: first, title: "First", order: order)
+        defer { release.finish() }
+
+        #expect(second.performGit({ _, _ in await order.append("Second") }, title: "Second", undo: .unrecorded))
+        await second.writeTask?.value
+
+        #expect(await order.items == ["First", "Second"])
+        #expect(first.activities.items.map(\.title) == ["First"])
+        #expect(second.activities.items.map(\.title) == ["Second"])
+
+        // 一个引擎里的撤销记录与关闭操作都由其拥有的服务处理。
+        first.undoHistory?.recordIrreversible("Previous")
+        #expect(second.undoHistory?.irreversibleTitle == nil)
+
+        release.finish()
+        await until { first.engine.writeQueue.isIdle(location) }
+    }
+
     /// 服务器仓库没连上时不接受写入：不执行、不排队、不留记录，调用方据此保留参数。
     @Test("服务器仓库没连上时不接受写入")
     func refusedWhileDisconnected() {
         let location = RepositoryLocation.remote(host: "spooky-test", path: "/srv/queue-" + UUID().uuidString)
         let activities = RepositoryActivities()
-        let session = RepositorySession(loadStatus: { _ in throw CancellationError() }, activities: activities)
+        let session = RepositorySession(
+            loadStatus: { _ in throw CancellationError() },
+            engine: SpookyEngine(activities: activities)
+        )
 
         session.display(location)
         defer { session.close() }
@@ -110,7 +150,7 @@ struct RepositoryWriteQueueTests {
         let accepted = session.performGit({ _, _ in Issue.record("没连上时不执行") }, title: "Push")
 
         #expect(!session.canWrite && !accepted)
-        #expect(RepositoryWriteQueue.shared.isIdle(location))
+        #expect(session.engine.writeQueue.isIdle(location))
         #expect(activities.items.isEmpty)
     }
 
@@ -121,7 +161,7 @@ struct RepositoryWriteQueueTests {
         let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
         let activities = RepositoryActivities()
         let status = try Self.snapshot("file.txt")
-        let session = RepositorySession(loadStatus: { _ in status }, activities: activities)
+        let session = RepositorySession(loadStatus: { _ in status }, engine: SpookyEngine(activities: activities))
 
         session.display(location)
         defer { session.close() }
@@ -136,7 +176,7 @@ struct RepositoryWriteQueueTests {
         try await failed(in: session, activities: activities, order: order)
 
         #expect(failures.count == 1)
-        #expect(RepositoryWriteQueue.shared.isIdle(location))
+        #expect(session.engine.writeQueue.isIdle(location))
     }
 }
 
@@ -150,7 +190,7 @@ extension RepositoryWriteQueueTests {
         let queue = RepositoryWriteQueue()
         let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
         let status = try Self.snapshot("file.txt")
-        let session = RepositorySession(loadStatus: { _ in status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in status })
 
         session.display(location)
         defer { session.close() }
@@ -195,10 +235,11 @@ extension RepositoryWriteQueueTests {
     @Test("服务器仓库断开时取消排着的写操作")
     func cancelledOnDisconnect() async throws {
         let location = RepositoryLocation.remote(host: "spooky-test", path: "/srv/queue-" + UUID().uuidString)
-        let remote = try #require(RemoteConnection.forLocation(location))
         let activities = RepositoryActivities()
         let status = try Self.snapshot("file.txt")
-        let session = RepositorySession(loadStatus: { _ in status }, activities: activities)
+        let session = RepositorySession(loadStatus: { _ in status }, engine: SpookyEngine(activities: activities))
+
+        let remote = try #require(session.engine.transport.connection(for: location))
 
         // 连接状态由测试切换，不连服务器；先连上再打开仓库，会话订阅时读到的就是已连上
         await remote.updateState(.connected)
@@ -230,7 +271,7 @@ extension RepositoryWriteQueueTests {
         await until { session.canWrite }
 
         release.finish()
-        await until { RepositoryWriteQueue.shared.isIdle(location) }
+        await until { session.engine.writeQueue.isIdle(location) }
 
         #expect(await order.items == ["First"])
     }
@@ -241,8 +282,8 @@ extension RepositoryWriteQueueTests {
         let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
         let activities = RepositoryActivities()
         let status = try Self.snapshot("file.txt")
-        let first = RepositorySession(loadStatus: { _ in status }, activities: activities)
-        let second = RepositorySession(loadStatus: { _ in status }, activities: activities)
+        let first = RepositorySession(loadStatus: { _ in status }, engine: SpookyEngine(activities: activities))
+        let second = RepositorySession(loadStatus: { _ in status }, engine: first.engine)
 
         defer {
             first.close()
@@ -268,7 +309,7 @@ extension RepositoryWriteQueueTests {
         #expect(activities.items.first { $0.title == "Other" }?.state == "activity.cancelled")
 
         release.finish()
-        await until { RepositoryWriteQueue.shared.isIdle(location) }
+        await until { first.engine.writeQueue.isIdle(location) }
 
         #expect(await order.items == ["First", "Again"])
     }
@@ -347,7 +388,7 @@ extension RepositoryWriteQueueTests {
         #expect(withdrawn == ["Cancelled"])
 
         release.finish()
-        await until { RepositoryWriteQueue.shared.isIdle(location) }
+        await until { session.engine.writeQueue.isIdle(location) }
         await session.waitForRefresh()
 
         let skipped = try #require(activities.items.first { $0.title == "Skipped" })
@@ -369,7 +410,7 @@ extension RepositoryWriteQueueTests {
         let stopped = try #require(activities.items.first { $0.title == "Stopped" })
         stopped.cancel?()
 
-        await until { RepositoryWriteQueue.shared.isIdle(location) }
+        await until { session.engine.writeQueue.isIdle(location) }
         await session.waitForRefresh()
 
         #expect(await order.items.suffix(2) == ["Stopped", "after stop"])
@@ -401,7 +442,7 @@ extension RepositoryWriteQueueTests {
         let count = await order.items.count
         release.finish()
 
-        await until { RepositoryWriteQueue.shared.isIdle(location) }
+        await until { session.engine.writeQueue.isIdle(location) }
         await session.waitForRefresh()
 
         let later = activities.items.filter { $0.title.hasPrefix("Later") }

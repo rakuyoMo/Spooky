@@ -44,7 +44,7 @@ struct GitProgramSettingsRow: View {
     /// 创建 Git binary 一行。
     ///
     /// - Parameter preferences: 读写的偏好；测试使用独立偏好域的实例。
-    init(preferences: LocalExecutionPreferences = .shared) {
+    init(preferences: LocalExecutionPreferences) {
         self.preferences = preferences
     }
 }

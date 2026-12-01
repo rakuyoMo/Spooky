@@ -52,7 +52,7 @@ struct AddSubmoduleDialog: View {
         }
         .sheet(isPresented: $isBrowsing) {
             if let repository = session.repository, let host = repository.host {
-                ServerDirectoryBrowser(host: host, path: repository.path) { chosen in
+                ServerDirectoryBrowser(host: host, path: repository.path, hosts: session.engine.hosts) { chosen in
                     isBrowsing = false
                     chosen.flatMap(relativePath).map { path = $0 }
                 }

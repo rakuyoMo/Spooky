@@ -13,19 +13,6 @@ struct RepositoryFolderTrash {
         AppLocalization.text("bookmarks.trashFailed.protected")
     }
 
-    /// 实际使用的入口：本机经 `FileManager.trashItem`，可以在 Finder 里放回；
-    /// 服务器仓库照仓库管理的打开检查建立连接，再在服务器上移动。
-    static var system: Self {
-        Self(
-            homeDirectory: NSHomeDirectory(),
-            moveLocal: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
-            moveRemote: { location in
-                let remote = try await RepositoryManagerController.openedRunner(for: location).remote
-                return try await remote?.moveRepositoryToTrash(location.path) ?? .missing
-            }
-        )
-    }
-
     /// 本机的家目录：它与它的上级目录不移走。
     let homeDirectory: String
 
@@ -34,6 +21,19 @@ struct RepositoryFolderTrash {
 
     /// 在服务器上把仓库目录移进那台服务器的废纸篓；家目录、它的上级与卷的顶层由服务器上的核对挡下。
     let moveRemote: @MainActor (RepositoryLocation) async throws -> RepositoryTrashResult
+
+    /// 实际使用的入口：本机经 `FileManager.trashItem`，可以在 Finder 里放回；
+    /// 服务器仓库照仓库管理的打开检查建立连接，再在服务器上移动。
+    static func system(hosts: HostEngine) -> Self {
+        Self(
+            homeDirectory: NSHomeDirectory(),
+            moveLocal: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+            moveRemote: { location in
+                let remote = try await hosts.openedRunner(for: location).remote
+                return try await remote?.moveRepositoryToTrash(location.path) ?? .missing
+            }
+        )
+    }
 
     /// 本机目录是否是家目录、它的上级目录，或是卷、挂载点的顶层；符号链接先解析成实际位置再比较。
     ///

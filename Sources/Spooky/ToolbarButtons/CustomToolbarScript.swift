@@ -115,11 +115,12 @@ enum CustomToolbarScript {
         _ script: String,
         variables: [Variable: String],
         location: RepositoryLocation,
+        settings: LocalExecutionSettings = LocalExecutionSettings(),
         requests: @escaping @MainActor @Sendable (Request) -> Void
     ) async throws {
         let environment = environment(
             inherited: ProcessInfo.processInfo.environment,
-            local: LocalExecutionSettings.current.variables,
+            local: settings.variables,
             variables: variables
         )
 

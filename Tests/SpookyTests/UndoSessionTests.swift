@@ -268,7 +268,10 @@ struct UndoSessionTests {
         let fixture = try await Fixture()
         defer { fixture.remove() }
 
-        let other = RepositorySession(makeRunner: { [runner = fixture.runner] _ in runner })
+        let other = RepositorySession(
+            makeRunner: { [runner = fixture.runner] _ in runner },
+            engine: fixture.session.engine
+        )
         defer { other.close() }
 
         other.display(fixture.location)
@@ -424,7 +427,7 @@ extension UndoSessionTests {
             _ = try await runner.run(["commit", "-q", "-m", "root"])
 
             let runner = runner
-            session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+            session = RepositorySession(makeRunner: { _ in runner })
 
             session.display(location)
             session.refresh(full: true)

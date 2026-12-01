@@ -99,7 +99,7 @@ struct AddRemoteMountChoiceTests {
                 return .failure(.smb(status: 2))
             },
             mountSSHFS: { _, _, _, handler in
-                asks.withLock { $0.append("sshfs \(handler != nil || RemoteCallbackRequest.allowsInteraction)") }
+                asks.withLock { $0.append("sshfs \(handler != nil)") }
                 return .failure(.sshfs(status: 1, standardError: "read: Connection reset by peer"))
             }
         )

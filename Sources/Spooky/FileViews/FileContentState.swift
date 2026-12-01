@@ -67,7 +67,7 @@ final class FileContentState {
 
     /// 原文与逐行追溯的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
-    var activities = RepositoryActivities.shared
+    var activities = RepositoryActivities()
 
     /// 实际读取的提交：选定的版本或当前 HEAD。
     var resolvedRevision: String? { revision ?? head }

@@ -131,7 +131,7 @@ struct RepositorySessionTests {
     @Test("取消与退出结束写操作，仓库回到空闲")
     func cancelAndShutdown() async throws {
         let status = try snapshot("file")
-        let session = RepositorySession(loadStatus: { _ in status }, activities: RepositoryActivities())
+        let session = RepositorySession(loadStatus: { _ in status })
         let location = RepositoryLocation.local(path: "/temporary/cancel-" + UUID().uuidString)
 
         session.display(location)
@@ -167,7 +167,7 @@ struct RepositorySessionTests {
         await session.shutdown()
 
         #expect(session.repository == nil && session.writeTask == nil)
-        #expect(RepositoryWriteQueue.shared.isIdle(location))
+        #expect(session.engine.writeQueue.isIdle(location))
         #expect(session.activities.items.first { $0.title == "Fetch" }?.state == "activity.cancelled")
     }
 
@@ -255,7 +255,7 @@ extension RepositorySessionTests {
 
         session.performGit(
             { _, output in
-                output(.standardError(Data("transferring\n".utf8)))
+                output.receive(.standardError(Data("transferring\n".utf8)))
                 signal.finish()
 
                 for await _ in gate { }

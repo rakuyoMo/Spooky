@@ -43,7 +43,7 @@ extension SidebarSessionTests {
         let parked = parent.appending(path: "parked").path
         _ = try await runner.run(["worktree", "add", "-q", parked, "parked"])
 
-        let session = RepositorySession(makeRunner: { _ in runner }, activities: RepositoryActivities())
+        let session = RepositorySession(makeRunner: { _ in runner })
         defer { session.close() }
 
         session.display(location)
@@ -71,8 +71,8 @@ extension SidebarSessionTests {
 
         // 另一个写操作占着仓库
         let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
-        #expect(RepositoryWriteQueue.shared.begin(holder))
-        defer { RepositoryWriteQueue.shared.finish(holder) }
+        #expect(session.engine.writeQueue.begin(holder))
+        defer { session.engine.writeQueue.finish(holder) }
 
         let ids = ["refs/heads/main", "refs/heads/other", "refs/tags/v1"]
 

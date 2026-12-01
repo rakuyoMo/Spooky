@@ -12,14 +12,18 @@ public enum RepositoryCreation {
     /// - Returns: 新仓库的位置，可直接用来打开。
     /// - Throws: 路径不是绝对路径或已存在且不是目录时抛出 ``HostOperationError``，Git 失败时抛出 ``GitError``。
     @discardableResult
-    public static func initialize(_ location: RepositoryLocation) async throws -> RepositoryLocation {
-        try await initialize(location) { GitRunner(location: $0) }
+    public static func initialize(
+        _ location: RepositoryLocation,
+        transport: TransportRuntime = TransportRuntime()
+    ) async throws -> RepositoryLocation {
+        try await initialize(location, transport: transport) { GitRunner(location: $0, transport: transport) }
     }
 
     /// 与公开的 ``initialize(_:)`` 相同，本机经指定方式创建执行器，测试据此隔离用户的 Git 配置。
     @discardableResult
     static func initialize(
         _ location: RepositoryLocation,
+        transport: TransportRuntime = TransportRuntime(),
         localRunner: (RepositoryLocation) -> GitRunner
     ) async throws -> RepositoryLocation {
         let path = try HostOperationError.normalized(location.path)
@@ -28,7 +32,7 @@ public enum RepositoryCreation {
             return try await initializeLocally(path, runner: localRunner(.local(path: path)))
         }
 
-        _ = try await RemoteConnection.host(host)
+        _ = try await transport.host(host)
             .hostOperation(.git(["init", "--", path]), at: path, writing: true)
             .value
 

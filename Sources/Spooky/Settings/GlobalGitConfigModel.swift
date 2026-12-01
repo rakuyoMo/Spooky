@@ -32,11 +32,15 @@ final class GlobalGitConfigModel {
     private(set) var failure: Failure? = nil
 
     /// 执行读写的全局配置。
+    private let transport: TransportRuntime
+
+    /// 当前用户的全局 Git 配置。
     private let config: GlobalGitConfig
 
     /// 创建状态；测试传入隔离的全局配置。
-    init(config: GlobalGitConfig = GlobalGitConfig()) {
-        self.config = config
+    init(config: GlobalGitConfig? = nil, transport: TransportRuntime = TransportRuntime()) {
+        self.transport = transport
+        self.config = config ?? GlobalGitConfig(transport: transport)
     }
 
     /// 读出配置；失败时保留上一次的值并记下原因。
@@ -55,7 +59,7 @@ final class GlobalGitConfigModel {
 
     /// 列出本机的签名密钥；agent 里的密钥可能随时增减，每次打开页面重新列出。
     func reloadKeys() async {
-        keys = await SigningKeys.local()
+        keys = await SigningKeys.local(settings: transport.localSettings)
     }
 
     /// 写入一组键后重新读取；值为 nil 时删除这个键。

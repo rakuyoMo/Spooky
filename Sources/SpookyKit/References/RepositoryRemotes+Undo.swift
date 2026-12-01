@@ -67,25 +67,29 @@ extension RepositoryRemotes {
 
     /// 撤销添加远端：前提是这个远端还在。
     public func undoAdd(_ name: String) async throws {
-        try await runner.writeTransaction {
-            guard try await !settings(of: name).isEmpty else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await !service.settings(of: name).isEmpty else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await remove(name)
+            try await service.remove(name)
         }
     }
 
     /// 撤销把 `name` 改成 `newName`：前提是 `newName` 还在、`name` 上没有远端；远端跟踪分支与跟踪设置随之改回。
     public func undoRename(_ name: String, to newName: String) async throws {
-        try await runner.writeTransaction {
-            let names = Set(try await localEntries().compactMap { RemoteConfiguration.remoteName(inKey: $0.key) })
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            let names = Set(try await service.localEntries().compactMap { RemoteConfiguration.remoteName(inKey: $0.key) })
 
             guard names.contains(newName), !names.contains(name) else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
-            try await rename(newName, to: name)
+            try await service.rename(newName, to: name)
         }
     }
 
@@ -93,13 +97,15 @@ extension RepositoryRemotes {
     ///
     /// - Parameter settings: 修改之前由 ``settings(of:)`` 读出的项。
     public func restoreSettings(_ settings: [ConfigEntry], of name: String) async throws {
-        try await runner.writeTransaction {
-            guard try await !self.settings(of: name).isEmpty else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await !service.settings(of: name).isEmpty else {
                 throw RepositoryUndoError.repositoryChanged
             }
 
             _ = try await runner.run(["config", "--local", "--remove-section", "remote." + name])
-            try await add(settings)
+            try await service.add(settings)
         }
     }
 
@@ -143,10 +149,12 @@ extension RepositoryRemotes {
     ///
     /// 前提是这些名字上都没有远端，且相关的分支段只少了删除远端时去掉的项；只补现在缺少的引用。
     public func undoRemove(_ record: RemoteRemovalRecord) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             let undo = RepositoryUndo(runner: runner)
             let wanted = Set(record.names)
-            let entries = try await localEntries()
+            let entries = try await service.localEntries()
             let current = try await undo.branchSettings()
 
             guard
@@ -157,8 +165,8 @@ extension RepositoryRemotes {
             }
 
             // 引用的对象可能已被清理，最容易失败，先在一个事务里建回；整批失败时配置不动
-            try await restoreReferences(record)
-            try await add(record.settings)
+            try await service.restoreReferences(record)
+            try await service.add(record.settings)
 
             let branches = Set(record.branchSettings.map(\.branch))
             try await undo.restoreBranchSettings(

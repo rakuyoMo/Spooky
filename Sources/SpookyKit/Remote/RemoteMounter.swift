@@ -42,15 +42,6 @@ public enum RemoteMountFailure: Error, Sendable, Equatable {
 ///
 /// 任何路径都不卸载：卷由用户在 Finder 里推出。
 public struct RemoteMounter: Sendable {
-    /// 真实的检测与挂载。
-    public static let live = Self(
-        methods: { await RemoteMountDetection.live.methods(for: $0) },
-        mountSMB: { await SMBMount.mount(host: $0, share: $1, allowsInteraction: $2) },
-        mountSSHFS: { host, path, folder, handler in
-            await SSHFSMount.mount(host: host, path: path, at: folder, handler: handler)
-        }
-    )
-
     /// 主机别名现在可用的挂载方式。
     public var methods: @Sendable (_ host: String) async -> Set<RemoteMountMethod>
 
@@ -62,6 +53,19 @@ public struct RemoteMounter: Sendable {
     public var mountSSHFS:
         @Sendable (_ host: String, _ path: String, _ folder: URL, _ handler: RemoteCallbackHandler?) async
         -> Result<Void, RemoteMountFailure>
+
+    /// 真实的检测与挂载。
+    public static func live(transport: TransportRuntime) -> Self {
+        let detection = RemoteMountDetection.live(settings: { transport.localSettings })
+
+        return Self(
+            methods: { await detection.methods(for: $0) },
+            mountSMB: { await SMBMount.mount(host: $0, share: $1, allowsInteraction: $2) },
+            mountSSHFS: { host, path, folder, handler in
+                await SSHFSMount.mount(host: host, path: path, at: folder, settings: transport.localSettings, handler: handler)
+            }
+        )
+    }
 }
 
 // MARK: - RemoteMountDetection
@@ -71,19 +75,6 @@ struct RemoteMountDetection: Sendable {
     /// SMB 的端口。
     static let smbPort: UInt16 = 445
 
-    /// 真实的检测：主机取 `ssh -G` 的 `hostname`，2 秒内连得上它解析出的任一地址就算 SMB 可用。
-    static let live = Self(
-        timeout: .seconds(2),
-        connectsSMB: { host in
-            guard let name = await RemoteMountLocator.serverName(of: host) else {
-                return false
-            }
-
-            return await TCPPort.connects(to: name, port: smbPort)
-        },
-        sshfsExecutable: { SSHFSMount.executable() }
-    )
-
     /// SMB 端口检测的时限，含解析主机的时间。
     let timeout: Duration
 
@@ -92,6 +83,21 @@ struct RemoteMountDetection: Sendable {
 
     /// 找到的 sshfs 可执行文件；没有装时为 nil。
     let sshfsExecutable: @Sendable () -> String?
+
+    /// 真实的检测：主机取 `ssh -G` 的 `hostname`，2 秒内连得上它解析出的任一地址就算 SMB 可用。
+    static func live(settings: @escaping @Sendable () -> LocalExecutionSettings) -> Self {
+        Self(
+            timeout: .seconds(2),
+            connectsSMB: { host in
+                guard let name = await RemoteMountLocator.serverName(of: host) else {
+                    return false
+                }
+
+                return await TCPPort.connects(to: name, port: smbPort)
+            },
+            sshfsExecutable: { SSHFSMount.executable(settings: settings()) }
+        )
+    }
 
     /// 主机别名现在可用的挂载方式。
     ///

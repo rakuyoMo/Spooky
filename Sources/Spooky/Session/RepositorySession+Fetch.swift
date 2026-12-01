@@ -53,7 +53,7 @@ extension RepositorySession {
     /// 每个远端开始获取时调用：另起一条 Activity 记录，并记下这个远端的获取时刻。
     ///
     /// - Parameter defaults: 记录获取时刻的偏好，测试使用独立的域。
-    func fetchingRemote(defaults: UserDefaults = .standard) -> @Sendable (String) -> Void {
+    func fetchingRemote(defaults: UserDefaults = .standard) -> @Sendable (String, WriteContext) -> Void {
         let repository = repository
 
         // 偏好在主线程上读改写，同一仓库先后几个远端的记录不会互相覆盖
@@ -65,9 +65,9 @@ extension RepositorySession {
             RemoteFetchTimes.record(remote, in: repository, at: date, defaults: defaults)
         }
 
-        return { remote in
+        return { remote, context in
             let date = Date()
-            ActivityRecording.fetching(remote)
+            context.send(.next(.fetch(remote)))
 
             Task { await record(remote, date) }
         }
@@ -92,7 +92,7 @@ extension RepositorySession {
     ) -> Bool {
         performGit(
             { runner, output in
-                try await RepositoryRemotes(runner: runner).add(name: name, url: url, onOutput: output)
+                try await RepositoryRemotes(runner: runner).add(name: name, url: url, onOutput: output.receive)
             },
             title: AppLocalization.text("remote.add.submit"),
             touchesWorkingCopy: false,
@@ -156,16 +156,14 @@ extension RepositorySession {
         return performGit(
             { runner, output in
                 // 后台获取不能弹出输入框，只用已存的凭据
-                try await RemoteCallbackRequest.$allowsInteraction.withValue(!background) {
-                    _ = try await RepositorySync(runner: runner)
-                        .fetch(
-                            remote: remote,
-                            prune: options.prune,
-                            submodules: options.submodules,
-                            onRemote: fetching,
-                            onOutput: output
-                        )
-                }
+                _ = try await RepositorySync(runner: runner.allowingInteraction(!background))
+                    .fetch(
+                        remote: remote,
+                        prune: options.prune,
+                        submodules: options.submodules,
+                        onRemote: { fetching($0, output) },
+                        onOutput: output.receive
+                    )
             },
             title: title,
             target: .fetch(remote),

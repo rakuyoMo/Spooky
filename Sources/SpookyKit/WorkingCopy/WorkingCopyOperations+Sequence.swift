@@ -26,9 +26,11 @@ extension WorkingCopyOperations {
         let message = Data(CommitMessage.text(subject: subject, body: body).utf8)
         let commit = Self.sequenceCommit + (allowEmpty ? ["--allow-empty"] : [])
 
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             if operation == .rebase {
-                try await continueRebase(commit: commit, message: message)
+                try await service.continueRebase(commit: commit, message: message)
                 return
             }
 
@@ -36,11 +38,11 @@ extension WorkingCopyOperations {
             _ = try await runner.run(commit + ["-F", "-"], input: message)
 
             // 冲突在最后一步时，提交即结束序列、Git 删掉 sequencer，不能再继续
-            guard try await stateFiles(["sequencer/todo"])["sequencer/todo"] != nil else {
+            guard try await service.stateFiles(["sequencer/todo"])["sequencer/todo"] != nil else {
                 return
             }
 
-            try await proceedSequence(operation, action: "continue")
+            try await service.proceedSequence(operation, action: "continue")
         }
     }
 

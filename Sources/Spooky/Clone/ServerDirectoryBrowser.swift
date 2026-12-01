@@ -10,6 +10,9 @@ struct ServerDirectoryBrowser: View {
     /// 主机别名。
     let host: String
 
+    /// 目录读取与服务器体检经此应用的主机服务。
+    let hosts: HostEngine
+
     /// 结束浏览：选中的目录，取消时为 nil。
     let finish: (String?) -> Void
 
@@ -64,8 +67,9 @@ struct ServerDirectoryBrowser: View {
     ///   - host: 主机别名。
     ///   - path: 开始浏览的目录。
     ///   - finish: 结束浏览。
-    init(host: String, path: String, finish: @escaping (String?) -> Void) {
+    init(host: String, path: String, hosts: HostEngine, finish: @escaping (String?) -> Void) {
         self.host = host
+        self.hosts = hosts
         self.finish = finish
         _path = State(initialValue: path)
         _typedPath = State(initialValue: path)
@@ -173,16 +177,14 @@ extension ServerDirectoryBrowser {
         failure = nil
         defer { isLoading = false }
 
-        let connection = await RemoteConnection.presentingHost(host)
-
         do {
             guard !path.isEmpty else {
-                let home = try await connection.connectHost().homeDirectory
+                let home = try await hosts.environment(on: host).homeDirectory
                 go(to: home)
                 return
             }
 
-            let listed = try await HostDirectories.list(.remote(host: host, path: path))
+            let listed = try await hosts.directories(on: host, at: path)
             try Task.checkCancellation()
 
             entries = listed

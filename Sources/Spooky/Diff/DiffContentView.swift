@@ -54,7 +54,7 @@ struct DiffContentView: View {
     /// 文本区与摘要共享同一组块数据。
     var body: some View {
         let style = TextStyle(
-            theme: TextTheme.current(dark: colorScheme == .dark),
+            theme: TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes),
             tabWidth: tabWidth,
             showsInvisibles: showsInvisibles
         )

@@ -176,7 +176,7 @@ struct RevisionComparisonView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if let result = state.diffs[path], let source = state.diffSource(path: path) {
-            ReadOnlyFileDiffView(result: result, source: source) {
+            ReadOnlyFileDiffView(result: result, source: source, themes: session.engine.themes) {
                 state.loadDiff(path, showLarge: true)
             }
         } else {

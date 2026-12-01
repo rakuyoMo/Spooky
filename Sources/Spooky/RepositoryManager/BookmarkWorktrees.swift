@@ -10,7 +10,7 @@ import SpookyKit
 @MainActor
 final class BookmarkWorktrees {
     /// 读取一个仓库的全部工作树。
-    typealias Reader = @MainActor (RepositoryLocation) async throws -> [Worktree]
+    typealias Reader = @MainActor (RepositoryLocation, Bool) async throws -> [Worktree]
 
     /// 偏好键：展开了工作树的仓库书签，值是书签身份的字符串。
     static let expandedKey = "repositoryListExpandedWorktrees"
@@ -22,7 +22,7 @@ final class BookmarkWorktrees {
     private(set) var tasks: [RepositoryLocation: Task<Void, Never>] = [:]
 
     /// 读取一个仓库的全部工作树；测试换成假实现。
-    var reader: Reader = BookmarkWorktrees.read
+    var reader: Reader
 
     /// 一个仓库读完后调用，读取失败同样调用；参数是那个仓库。
     var onLoad: ((RepositoryLocation) -> Void)? = nil
@@ -36,8 +36,11 @@ final class BookmarkWorktrees {
     /// 创建列表的工作树状态，不立即读取。
     ///
     /// - Parameter defaults: 记展开状态的偏好，测试使用独立的域。
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, hosts: HostEngine) {
         self.defaults = defaults
+        reader = { location, allowsInteraction in
+            try await Self.read(location, allowsInteraction: allowsInteraction, hosts: hosts)
+        }
     }
 
     /// 离开仓库管理时停止进行中的读取。
@@ -50,15 +53,15 @@ final class BookmarkWorktrees {
     /// 读取一个仓库的全部工作树：本机仓库直接读；服务器仓库按打开检查经它的主连接读。
     ///
     /// - Parameter location: 仓库的位置。
-    static func read(_ location: RepositoryLocation) async throws -> [Worktree] {
+    static func read(_ location: RepositoryLocation, allowsInteraction: Bool, hosts: HostEngine) async throws -> [Worktree] {
         let runner =
             if location.host == nil {
                 GitRunner(location: location)
             } else {
-                try await RepositoryManagerController.openedRunner(for: location)
+                try await hosts.openedRunner(for: location, allowsInteraction: allowsInteraction)
             }
 
-        return try await RepositoryWorktrees(runner: runner).list()
+        return try await RepositoryWorktrees(runner: runner.allowingInteraction(allowsInteraction)).list()
     }
 
     /// 读取还没有结果的仓库：正在读的不重复读，读取失败的下次再读。
@@ -71,9 +74,7 @@ final class BookmarkWorktrees {
         for location in locations where lists[location] == nil && tasks[location] == nil {
             tasks[location] = Task { [weak self] in
                 // 不是用户发起的读取：服务器仓库只用已存的凭据，取不到按读取失败处理
-                let worktrees = try? await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-                    try await reader(location)
-                }
+                let worktrees = try? await reader(location, false)
 
                 finish?(location)
 

@@ -105,7 +105,7 @@ extension UndoSessionTests {
         #expect(!FileManager.default.fileExists(atPath: assumed.path))
 
         // 撤销：文件按删除前的工作区写回，索引与标记回到删除前
-        try await inverse.undo(runner) { _ in }
+        try await inverse.undo(runner, WriteContext(send: { _ in }))
 
         #expect(try await runner.run(["ls-files", "-s", "-v", "-z"]) == index)
         #expect(try fixture.read() == "worktree\n")

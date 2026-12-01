@@ -72,6 +72,14 @@ final class PullRequestChecksState {
     @ObservationIgnored
     private var selectionGeneration = 0
 
+    /// 读取检查结果与日志的活动列表。
+    private let activities: RepositoryActivities
+
+    /// 沿用所属仓库的活动列表。
+    init(activities: RepositoryActivities) {
+        self.activities = activities
+    }
+
     /// 读取一页请求 CI/CD 的整体状态，读到一个记下一个；一页合成 Activity 里的一条记录。
     ///
     /// 一分钟内读过、源分支提交没变、也不在等待或运行中的请求不再读。
@@ -229,11 +237,11 @@ extension PullRequestChecksState {
         logTasks[id]?.cancel()
         logFailures[id] = nil
 
-        logTasks[id] = Task { [weak self] in
+        logTasks[id] = Task { [weak self, activities] in
             do {
                 let log =
                     if records {
-                        try await RepositoryActivities.shared.recordHosting(
+                        try await activities.recordHosting(
                             title: AppLocalization.text("pullRequests.loadCheckLog.title"),
                             repository: repository
                         ) {
@@ -304,7 +312,7 @@ extension PullRequestChecksState {
         repository: RepositoryLocation?,
         generation: Int
     ) async {
-        _ = try? await RepositoryActivities.shared.recordHosting(
+        _ = try? await activities.recordHosting(
             title: AppLocalization.text("pullRequests.loadChecks.title"),
             repository: repository
         ) {
@@ -359,7 +367,7 @@ extension PullRequestChecksState {
             return try await client.checks(for: request)
         }
 
-        return try await RepositoryActivities.shared.recordHosting(
+        return try await activities.recordHosting(
             title: AppLocalization.text("pullRequests.loadChecks.title"),
             repository: repository
         ) {

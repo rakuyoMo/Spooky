@@ -41,7 +41,7 @@ extension RemoteConnectionTests {
             let (held, hold) = AsyncStream<Void>.makeStream()
 
             let holder = Task {
-                try await RepositoryOperationQueue.shared.performCancellation(on: connection.host) {
+                try await connection.queue.performCancellation(on: connection.host) {
                     hold.finish()
 
                     for await _ in released { }

@@ -185,9 +185,7 @@ extension HistorySearchSuggestions {
 
         // 不由用户直接发起的读取，不弹出凭据或口令的询问
         let task = Task {
-            try await RemoteCallbackRequest.$allowsInteraction.withValue(false) {
-                try await RepositoryFileViews(runner: runner).contributors(at: head)
-            }
+            try await RepositoryFileViews(runner: runner.allowingInteraction(false)).contributors(at: head)
         }
 
         contributorsLoad = Load(location: runner.location, head: head, task: task)

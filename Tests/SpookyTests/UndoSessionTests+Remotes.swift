@@ -190,7 +190,7 @@ extension UndoSessionTests {
                 try await RepositoryRemotes(runner: runner).add(
                     name: name,
                     url: url,
-                    onOutput: output
+                    onOutput: output.receive
                 )
             },
             title: "Add Remote",

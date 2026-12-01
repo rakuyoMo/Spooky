@@ -75,11 +75,11 @@ final class CloneActivity: Identifiable {
     /// 开始或重新开始克隆；凭据与口令经界面询问，结束后回调。
     ///
     /// - Parameter finished: 克隆完成、失败或取消后调用。
-    func start(_ finished: @escaping @MainActor (CloneActivity) -> Void) {
+    func start(on hosts: HostEngine, _ finished: @escaping @MainActor (CloneActivity) -> Void) {
         state = .running(nil)
 
-        let operation = clone.start(
-            credentialHandler: { await RemoteCallbackPresenter.shared.respond(to: $0) },
+        let operation = hosts.startClone(
+            clone,
             onProgress: { [weak self] progress in
                 Task { @MainActor in
                     // 取消或失败之后才到的进度不再改回进行中
@@ -135,6 +135,9 @@ final class CloneActivities {
     @ObservationIgnored
     private let bookmarks: RepositoryBookmarks
 
+    /// 克隆使用应用共用的主机连接与凭据。
+    private let hosts: HostEngine
+
     /// 有克隆在进行，工具栏的 Clone 项据此出现。
     var isEmpty: Bool {
         items.isEmpty
@@ -143,8 +146,9 @@ final class CloneActivities {
     /// 接上全部窗口共用的书签。
     ///
     /// - Parameter bookmarks: 仓库书签。
-    init(bookmarks: RepositoryBookmarks) {
+    init(bookmarks: RepositoryBookmarks, hosts: HostEngine = HostEngine()) {
         self.bookmarks = bookmarks
+        self.hosts = hosts
     }
 
     /// 克隆到这个位置、还没有完成的最近一次活动：进行中、已取消或失败；没有时为 nil。
@@ -199,7 +203,7 @@ final class CloneActivities {
 
     /// 开始克隆；完成后书签去掉失效标记，并发出系统通知，失败与取消都不发。
     private func run(_ activity: CloneActivity) {
-        activity.start { [weak self] activity in
+        activity.start(on: hosts) { [weak self] activity in
             guard case .finished = activity.state else {
                 return
             }

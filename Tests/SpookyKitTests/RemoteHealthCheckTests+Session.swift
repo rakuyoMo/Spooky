@@ -13,7 +13,7 @@ extension RemoteHealthCheckTests {
     func installedWrapper(shell: String) async throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "spooky-home-" + UUID().uuidString)
         let bin = home.appending(path: ".spooky/bin")
-        let bundled = try #require(RemoteConnection.bundledWrapper)
+        let bundled = try #require(WrapperResourceProvider.load())
         let wrapper = bin.appending(path: bundled.filename).path
         let length = bundled.source.count
         var sessions: [String] = []
@@ -99,7 +99,7 @@ extension RemoteHealthCheckTests {
     @Test("体检的会话转成常驻通道", arguments: ["/bin/sh", "/bin/dash"])
     func channelHealthCheck(shell: String) async throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "spooky-home-" + UUID().uuidString)
-        let bundled = try #require(RemoteConnection.bundledWrapper)
+        let bundled = try #require(WrapperResourceProvider.load())
         var sessions: [String] = []
 
         defer {
@@ -157,7 +157,7 @@ extension RemoteHealthCheckTests {
     func inheritedDescriptors(shell: String) async throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "spooky-home-" + UUID().uuidString)
         let fakes = home.appending(path: "fakes")
-        let bundled = try #require(RemoteConnection.bundledWrapper)
+        let bundled = try #require(WrapperResourceProvider.load())
         let repository = try TemporaryRepository()
         var sessions: [String] = []
 
@@ -227,7 +227,7 @@ extension RemoteHealthCheckTests {
         environment: [Environment.Key: String?] = [:],
         input: Data? = nil
     ) async throws -> RemoteHealthCheck {
-        let filename = try #require(RemoteConnection.bundledWrapper).filename
+        let filename = try #require(WrapperResourceProvider.load()).filename
         var overrides = environment
         overrides["HOME"] = home.path
 
@@ -254,7 +254,7 @@ extension RemoteHealthCheckTests {
         _ shell: String,
         home: URL
     ) throws -> (channel: RemoteCommandChannel, preamble: RemoteCommandChannel.Preamble) {
-        let bundled = try #require(RemoteConnection.bundledWrapper)
+        let bundled = try #require(WrapperResourceProvider.load())
         let preamble = RemoteCommandChannel.Preamble(arguments: ["health-check"])
 
         let channel = RemoteCommandChannel(

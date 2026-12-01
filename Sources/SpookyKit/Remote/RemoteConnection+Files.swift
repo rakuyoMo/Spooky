@@ -83,8 +83,14 @@ extension RemoteConnection {
     ///   - size: 新内容的字节数，包装器读满才替换。
     ///   - input: 内存里的新内容，随请求发出。
     ///   - inputFile: 本机上存着新内容的文件，ssh 直接从它读取。
-    func replaceFile(_ path: String, size: Int, input: Data? = nil, inputFile: URL? = nil) async throws {
-        _ = try await performWrite(arguments: ["replace"], input: input, inputFile: inputFile) {
+    func replaceFile(
+        _ path: String,
+        size: Int,
+        input: Data? = nil,
+        inputFile: URL? = nil,
+        transaction: RepositoryWriteHandle? = nil
+    ) async throws {
+        _ = try await performWrite(transaction: transaction, arguments: ["replace"], input: input, inputFile: inputFile) {
             [$0, "replace", path, String(size)]
         }
     }
@@ -92,8 +98,8 @@ extension RemoteConnection {
     /// 永久删除 B 上的文件：按顺序删除，遇到第一个失败就停下；不删目录。
     ///
     /// - Parameter paths: 文件的绝对路径。
-    func removeFiles(_ paths: [String]) async throws {
-        _ = try await performWrite(arguments: ["delete"]) { [$0, "delete"] + paths }
+    func removeFiles(_ paths: [String], transaction: RepositoryWriteHandle? = nil) async throws {
+        _ = try await performWrite(transaction: transaction, arguments: ["delete"]) { [$0, "delete"] + paths }
     }
 
     /// 把 B 上的文件或目录移到新位置，目标已存在时不覆盖。
@@ -102,8 +108,9 @@ extension RemoteConnection {
     ///   - path: 原位置的绝对路径。
     ///   - destination: 目标的绝对路径，所在目录必须已存在。
     /// - Throws: 目标已存在时抛出 ``WorkingCopyFileError/destinationExists``。
-    func moveFile(_ path: String, to destination: String) async throws {
+    func moveFile(_ path: String, to destination: String, transaction: RepositoryWriteHandle? = nil) async throws {
         let result = try await performWrite(
+            transaction: transaction,
             arguments: ["move"],
             acceptedExitCodes: [0, Self.destinationExistsCode]
         ) {
@@ -113,11 +120,18 @@ extension RemoteConnection {
         guard result.exitCode == 0 else { throw WorkingCopyFileError.destinationExists }
     }
 
+    /// 递归删除服务已核对过的 Git 元数据目录，沿用工作区连接的认证与写锁。
+    func removeTree(_ path: String, transaction: RepositoryWriteHandle?) async throws {
+        _ = try await performWrite(transaction: transaction, arguments: ["rm"]) { _ in
+            ["/bin/rm", "-rf", "--", path]
+        }
+    }
+
     /// 在 B 上从根目录起逐级建出目录，已存在的各级目录不算失败；新目录按登录时的 umask 取权限。
     ///
     /// - Parameter path: 目录的绝对路径。
-    func createDirectory(_ path: String) async throws {
-        _ = try await performWrite(arguments: ["mkdir"]) { [$0, "mkdir", path] }
+    func createDirectory(_ path: String, transaction: RepositoryWriteHandle? = nil) async throws {
+        _ = try await performWrite(transaction: transaction, arguments: ["mkdir"]) { [$0, "mkdir", path] }
     }
 
     /// 在 B 上执行一个写入命令：与 Git 写命令一样占用本仓库的写槽与主机槽，在独立进程组里运行，取消经包装器确认。
@@ -132,6 +146,7 @@ extension RemoteConnection {
     ///   - command: 由包装器的路径得出 B 上的命令。
     /// - Returns: 命令的结果。
     func performWrite(
+        transaction: RepositoryWriteHandle? = nil,
         arguments: [String],
         input: Data? = nil,
         inputFile: URL? = nil,
@@ -142,6 +157,7 @@ extension RemoteConnection {
 
         if let canonical {
             return try await canonical.performWrite(
+                transaction: transaction,
                 arguments: arguments,
                 input: input,
                 inputFile: inputFile,
@@ -152,7 +168,7 @@ extension RemoteConnection {
 
         let location = RepositoryLocation.remote(host: host, path: repository?.path ?? requestedPath)
 
-        return try await RepositoryOperationQueue.shared.perform(at: location, writing: true) {
+        return try await queue.perform(at: location, writing: true, transaction: transaction) {
             try await self.writeConnected(
                 arguments: arguments,
                 input: input,

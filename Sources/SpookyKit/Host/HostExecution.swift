@@ -17,12 +17,13 @@ enum HostExecution {
     static func run(
         _ program: [String],
         at location: RepositoryLocation,
+        transport: TransportRuntime = TransportRuntime(),
         writing: Bool = false,
         acceptedExitCodes: Set<Int32> = [0],
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> GitCommandResult {
         guard case .remote(let host, let path) = location else {
-            return try await RepositoryOperationQueue.shared.perform(at: location, writing: writing) {
+            return try await transport.queue.perform(at: location, writing: writing) {
                 try await CommandExecutor.execute(
                     executable: program[0],
                     processArguments: Array(program.dropFirst()),
@@ -34,7 +35,7 @@ enum HostExecution {
             }
         }
 
-        return try await RemoteConnection.host(host)
+        return try await transport.host(host)
             .hostOperation(
                 .program(program),
                 at: path,

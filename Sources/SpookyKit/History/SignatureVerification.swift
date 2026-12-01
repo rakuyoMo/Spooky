@@ -24,7 +24,7 @@ enum SignatureVerification {
 
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        guard let source = Bundle.module.url(forResource: "spooky-remote", withExtension: "pl") else {
+        guard let source = WrapperResourceProvider.url else {
             throw RemoteConnectionError(.deployment)
         }
 

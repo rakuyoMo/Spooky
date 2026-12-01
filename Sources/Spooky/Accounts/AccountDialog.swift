@@ -78,6 +78,9 @@ struct AccountDialog: View {
     /// 保存账号的地方。
     let accounts: HostingAccounts
 
+    /// 所属应用的账号活动列表。
+    let activities: RepositoryActivities
+
     /// 关闭对话框。
     let close: () -> Void
 
@@ -168,9 +171,10 @@ struct AccountDialog: View {
     ///   - purpose: 对话框的用途。
     ///   - accounts: 保存账号的地方。
     ///   - close: 关闭对话框。
-    init(purpose: Purpose, accounts: HostingAccounts, close: @escaping () -> Void) {
+    init(purpose: Purpose, accounts: HostingAccounts, activities: RepositoryActivities, close: @escaping () -> Void) {
         self.purpose = purpose
         self.accounts = accounts
+        self.activities = activities
         self.close = close
 
         switch purpose {
@@ -190,13 +194,13 @@ extension AccountDialog {
     ///   - purpose: 对话框的用途。
     ///   - accounts: 保存账号的地方。
     ///   - window: 设置窗口。
-    static func present(_ purpose: Purpose, accounts: HostingAccounts, in window: NSWindow?) {
+    static func present(_ purpose: Purpose, accounts: HostingAccounts, activities: RepositoryActivities, in window: NSWindow?) {
         guard let window else {
             return
         }
 
         DialogWindow.present(on: window) { close in
-            AccountDialog(purpose: purpose, accounts: accounts, close: close)
+            AccountDialog(purpose: purpose, accounts: accounts, activities: activities, close: close)
         }
     }
 }
@@ -432,7 +436,7 @@ extension AccountDialog {
             throw HostingError.incompatible("SpookyGitHubClientID")
         }
 
-        let flow = GitHubDeviceFlow(clientID: clientID)
+        let flow = GitHubDeviceFlow(clientID: clientID, session: accounts.runtime.session)
         let authorization = try await flow.start()
 
         DialogAnimation.perform { progress = .authorizing(authorization) }
@@ -443,11 +447,11 @@ extension AccountDialog {
 
     /// 校验令牌对应的用户，能保存时保存。校验记进 Activity 的 Service 页，不属于任何仓库。
     private func save(_ token: String, on instance: HostingInstance, authentication: HostingAuthentication) async throws {
-        let user = try await RepositoryActivities.shared.recordHosting(
+        let user = try await activities.recordHosting(
             title: AppLocalization.text("accounts.verify.title"),
             repository: nil
         ) {
-            try await HostingClient(instance: instance, token: token).currentUser()
+            try await HostingClient(instance: instance, token: token, runtime: accounts.runtime).currentUser()
         }
 
         try requireSavable(user, on: instance)
@@ -459,12 +463,17 @@ extension AccountDialog {
         let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = password
 
-        let (user, token) = try await RepositoryActivities.shared.recordHosting(
+        let (user, token) = try await activities.recordHosting(
             title: AppLocalization.text("accounts.verify.title"),
             repository: nil
         ) {
-            let token = try await GitLabPasswordGrant(instance: instance).token(username: username, password: password)
-            let client = HostingClient(instance: instance, authentication: .password) { token.accessToken }
+            let token = try await GitLabPasswordGrant(instance: instance, session: accounts.runtime.session).token(
+                username: username,
+                password: password
+            )
+            let client = HostingClient(instance: instance, authentication: .password, runtime: accounts.runtime) {
+                token.accessToken
+            }
 
             return (try await client.currentUser(), token)
         }

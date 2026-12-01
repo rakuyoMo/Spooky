@@ -29,7 +29,7 @@ struct WorkingCopyDetailView: View {
     /// 在工作区入口统一观察设置，避免各块重复清空或重读。
     var body: some View {
         let appearance = DiffSelectionAppearance(
-            theme: TextTheme.current(dark: colorScheme == .dark),
+            theme: TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes),
             colorsSyntax: colorsSyntax && colorsDiffSyntax
         )
         detail

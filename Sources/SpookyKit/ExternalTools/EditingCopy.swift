@@ -67,7 +67,7 @@ extension RepositoryFileCache {
             return false
         }
 
-        return try await runner.writeTransaction {
+        return try await runner.writeTransaction { runner in
             let service = RepositoryFiles(runner: runner)
             let current = try await service.read([copy.path])[copy.path]
 

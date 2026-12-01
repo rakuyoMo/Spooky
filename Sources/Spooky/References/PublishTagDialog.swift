@@ -119,7 +119,7 @@ extension PublishTagDialog {
 
         let started = session.performGit(
             { runner, output in
-                try await RepositoryTags(runner: runner).publish(tag, to: remote, skipHooks: skipHooks, onOutput: output)
+                try await RepositoryTags(runner: runner).publish(tag, to: remote, skipHooks: skipHooks, onOutput: output.receive)
             },
             title: AppLocalization.text("tag.publish"),
             target: .push(remote),

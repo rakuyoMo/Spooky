@@ -19,7 +19,7 @@ extension HostingClientTests {
 
         HostingStub.respond { _ in (200, [:], Data(github.utf8)) }
 
-        let client = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let id = PullRequestID(instance: .github, project: "o/r", number: 7)
         let comments = try await client.comments(on: id)
 
@@ -90,7 +90,7 @@ extension HostingClientTests {
 
         HostingStub.respond { _ in (200, [:], Data(gitlab.utf8)) }
 
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let id = PullRequestID(instance: .gitlabCom, project: "group/project", number: 3)
         let notes = try await client.comments(on: id)
 
@@ -138,7 +138,7 @@ extension HostingClientTests {
             request.httpMethod == "DELETE" ? (204, [:], Data()) : (200, [:], Data("{}".utf8))
         }
 
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let nested = PullRequestID(instance: .gitlabCom, project: "group/sub/project", number: 3)
 
         try await client.editComment(9, body: "改过", on: nested)

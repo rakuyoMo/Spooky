@@ -61,16 +61,47 @@ struct GitRunnerTests {
         #expect(Set([composed, decomposed]).count == 2)
 
         // 字节不同的各用各的连接，字节相同的共用一条
-        let connection = GitRunner(location: composed).remote
+        let transport = TransportRuntime()
+        let connection = GitRunner(location: composed, transport: transport).remote
 
-        #expect(connection !== GitRunner(location: decomposed).remote)
-        #expect(connection === GitRunner(location: .remote(host: "spooky-identity", path: "/srv/caf\u{e9}")).remote)
+        #expect(connection !== GitRunner(location: decomposed, transport: transport).remote)
+        #expect(
+            connection === GitRunner(location: .remote(host: "spooky-identity", path: "/srv/caf\u{e9}"), transport: transport)
+                .remote
+        )
 
         // 主机连接的别名同样按字节区分
-        #expect(RemoteConnection.host("spooky-caf\u{e9}") !== RemoteConnection.host("spooky-cafe\u{301}"))
+        #expect(transport.host("spooky-caf\u{e9}") !== transport.host("spooky-cafe\u{301}"))
 
         // 本机路径按字符串比较
         #expect(RepositoryLocation.local(path: "/srv/caf\u{e9}") == .local(path: "/srv/cafe\u{301}"))
+    }
+
+    /// 设置由运行环境提供，已有执行器的下一条命令立即生效，另一实例仍沿用自己的配置。
+    @Test("运行环境隔离本机执行设置")
+    func isolatedExecutionSettings() async throws {
+        let fixture = try TemporaryRepository()
+        defer { fixture.remove() }
+
+        let program = fixture.directory.appending(path: "git-settings")
+        try Data("#!/bin/sh\nprintf '%s' \"$SPOOKY_TEST_MARKER\"\n".utf8).write(to: program)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+
+        let first = TransportRuntime()
+        let second = TransportRuntime()
+        let firstRunner = GitRunner(location: fixture.runner.location, transport: first)
+        let secondRunner = GitRunner(location: fixture.runner.location, transport: second)
+
+        // 两个执行器都已创建，分别更新其所属运行环境。
+        first.localSettings = LocalExecutionSettings(gitExecutable: program.path, customVariables: ["SPOOKY_TEST_MARKER": "one"])
+        second.localSettings = LocalExecutionSettings(gitExecutable: program.path, customVariables: ["SPOOKY_TEST_MARKER": "two"])
+
+        async let firstOutput = firstRunner.run(["status"])
+        async let secondOutput = secondRunner.run(["status"])
+
+        let (one, two) = try await (firstOutput, secondOutput)
+        #expect(one == Data("one".utf8))
+        #expect(two == Data("two".utf8))
     }
 
     /// 地址里的口令不进入错误与流式输出：经凭据中继与不经中继的两条本机路径都替换 Git 原样打出的地址。

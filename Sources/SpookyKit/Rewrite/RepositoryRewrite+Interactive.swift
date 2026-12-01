@@ -59,8 +59,10 @@ extension RepositoryRewrite {
         skipHooks: Bool = false,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        try await runner.writeTransaction {
-            guard try await resolve("HEAD") == plan.head else {
+        try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
+            guard try await service.resolve("HEAD") == plan.head else {
                 throw RewriteError.sequenceChanged(nil)
             }
 
@@ -77,7 +79,7 @@ extension RepositoryRewrite {
                 throw error
             }
 
-            if case .edit = plan.action { try await reopenEditedCommit() }
+            if case .edit = plan.action { try await service.reopenEditedCommit() }
         }
     }
 

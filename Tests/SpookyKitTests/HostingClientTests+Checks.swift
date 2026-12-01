@@ -46,7 +46,7 @@ extension HostingClientTests {
                 : (200, [:], Data(second.utf8))
         }
 
-        let client = HostingClient(instance: .github, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let request = Self.githubRequest(fork: true)
         let checks = try await client.checks(for: request)
         let actions = "GitHub Actions"
@@ -126,7 +126,7 @@ extension HostingClientTests {
             """
 
         let api = "https://gitlab.com/api/v4/"
-        let client = HostingClient(instance: .gitlabCom, token: "t", session: HostingStub.session())
+        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
         let request = try Self.decodeLegacy(Self.legacyRequest())
 
         // 流水线在源项目 42 里

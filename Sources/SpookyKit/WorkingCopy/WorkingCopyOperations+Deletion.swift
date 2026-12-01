@@ -77,15 +77,17 @@ extension WorkingCopyOperations {
     public func delete(_ paths: [String], removal: FileRemoval = .trash) async throws -> [TrashedItem] {
         guard !paths.isEmpty else { return [] }
 
-        return try await runner.writeTransaction {
+        return try await runner.writeTransaction { runner in
+            let service = Self(runner: runner)
+
             // 移走之前记下其中的已跟踪文件，目录展开成其中的文件
-            let tracked = try await trackedIndexEntries(under: paths).paths
+            let tracked = try await service.trackedIndexEntries(under: paths).paths
             let trashed: [TrashedItem]
 
             do {
-                trashed = try await remove(paths, removal: removal)
+                trashed = try await service.remove(paths, removal: removal)
             } catch {
-                let removed = await removedPaths(among: paths)
+                let removed = await service.removedPaths(among: paths)
 
                 guard let removed, !removed.isEmpty else { throw error }
 
@@ -136,7 +138,7 @@ extension WorkingCopyOperations {
         entries: TrackedIndexEntries,
         contents: String? = nil
     ) async throws {
-        try await runner.writeTransaction {
+        try await runner.writeTransaction { runner in
             if !entries.paths.isEmpty {
                 let present = try await runner.run(
                     ["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--"] + entries.paths

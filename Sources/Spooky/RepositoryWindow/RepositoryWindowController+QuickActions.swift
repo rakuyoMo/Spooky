@@ -38,7 +38,7 @@ extension RepositoryWindowController {
         case .remote(let name): perform(action, remote: name)
         case .userProfile(let profile): perform(action, profile: profile)
         case .appearance(let appearance): appearance.select()
-        case .theme(let id, _): ThemeStore.shared.select(id, dark: Self.isDarkAppearance)
+        case .theme(let id, _): session.engine.themes.select(id, dark: Self.isDarkAppearance)
         }
     }
 }
