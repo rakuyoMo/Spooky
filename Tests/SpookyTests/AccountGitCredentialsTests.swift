@@ -60,15 +60,21 @@ struct AccountGitCredentialsTests {
         let selfManaged = try #require(HostingInstance.gitlab(address: "https://git.example.com/gitlab"))
         let expiry = Date().addingTimeInterval(7200)
 
-        let github = try fixture.save("rakuyo", on: .github, authentication: .oauth, token: "gho_token")
+        let github = try fixture.accounts.save(
+            HostingUser(username: "rakuyo", name: nil),
+            on: .github,
+            authentication: .oauth,
+            token: OAuthToken(accessToken: "ghu_token", refreshToken: "ghr_token", expiresAt: expiry)
+        )
         try fixture.save("me", on: .gitlabCom, authentication: .personalAccessToken, token: "glpat-token")
         try fixture.accounts.save(
             HostingUser(username: "dev", name: nil),
             on: selfManaged,
-            token: GitLabOAuthToken(accessToken: "oauth-access", refreshToken: "rt", expiresAt: expiry)
+            authentication: .password,
+            token: OAuthToken(accessToken: "oauth-access", refreshToken: "rt", expiresAt: expiry)
         )
 
-        #expect(await fixture.get("https://github.com/o/r.git") == "username=rakuyo\npassword=gho_token\n")
+        #expect(await fixture.get("https://github.com/o/r.git") == "username=rakuyo\npassword=ghu_token\n")
         #expect(await fixture.get("https://gitlab.com/g/s/p.git") == "username=me\npassword=glpat-token\n")
 
         #expect(
