@@ -37,17 +37,6 @@ public enum RepositoryTrashResult: Sendable, Equatable {
     case protected
 }
 
-// MARK: - FileRemoval
-
-/// 从工作区删除文件的方式。
-public enum FileRemoval: Sendable {
-    /// 移进工作区所在机器的废纸篓。
-    case trash
-
-    /// 永久删除；服务器没有可用的废纸篓、用户确认后才使用。
-    case permanent
-}
-
 // MARK: - TrashLog
 
 /// 一次写操作里移进废纸篓的项，按移进的先后排列；由写操作的执行器收集，撤销时据此移回。

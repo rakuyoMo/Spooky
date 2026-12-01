@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import Synchronization
 import Testing
 import TestSupport
@@ -25,7 +26,7 @@ extension RepositoryMountStateTests {
         state.load(.automatic, for: location, mountsInBackground: false)
 
         // 连不上：错误区用这一次的失败
-        let failure = AppFailure(error: RemoteConnectionError(.unavailable), opening: false, location: location)
+        let failure = CoreFailure(error: RemoteConnectionError(.unavailable), opening: false, location: location)
 
         let unreachable = ShowInFinderFlow(
             mounts: state,
@@ -254,7 +255,7 @@ extension RepositoryMountStateTests {
             mountSSHFS: { _, _, _, _ in .failure(.launch("sshfs")) }
         )
 
-        ServerLocalLocation.store(.smbMount(share: nil), for: location, defaults: state.defaults)
+        ServerLocalLocation.store(.smbMount(share: nil), for: location, persistence: state.persistence)
         state.apply(.smbMount(share: nil))
 
         let failing = connectedFlow(state, site: site)
@@ -277,7 +278,7 @@ extension RepositoryMountStateTests {
 
         #expect(await running.value == nil)
         #expect(cancelled.progress == AppLocalization.text("localLocation.mounting"))
-        #expect(ServerLocalLocation.stored(for: location, defaults: state.defaults) == .smbMount(share: nil))
+        #expect(ServerLocalLocation.stored(for: location, persistence: state.persistence) == .smbMount(share: nil))
     }
 
     /// 已经连着 B 的流程，选中仓库目录。
@@ -300,7 +301,7 @@ extension RepositoryMountStateTests {
     }
 
     /// 流程显示的连接失败；不是连接失败时为 nil。
-    private static func failure(of flow: ShowInFinderFlow) -> AppFailure? {
+    private static func failure(of flow: ShowInFinderFlow) -> CoreFailure? {
         guard case .failed(let failure) = flow.step else {
             return nil
         }

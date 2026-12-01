@@ -58,14 +58,14 @@ final class RepositorySession {
     private(set) var status: WorkingCopyStatus? = nil
 
     /// 服务器连接状态，本机仓库为 nil；从已连上变为没连上时，这个仓库排着的写操作全部取消。
-    private(set) var connectionState: RemoteConnectionState? = nil {
+    var connectionState: RemoteConnectionState? = nil {
         didSet {
             connectionStateChanged(from: oldValue)
         }
     }
 
     /// 服务器上有可用的废纸篓，由连接体检找到；本机仓库不用这一项。
-    private(set) var serverHasTrash = false
+    var serverHasTrash = false
 
     /// 写操作断线后的仓库核对结果。
     private(set) var recovery: RemoteRecoverySnapshot? = nil
@@ -126,7 +126,7 @@ final class RepositorySession {
     var isLoadingDiff = false
 
     /// Diff 失败显示在详情中，并保留可复制原文。
-    var diffFailure: AppFailure? = nil
+    var diffFailure: CoreFailure? = nil
 
     /// 点击勾选框后的临时状态，刷新成功或失败后撤回。
     var stagingOverrides: [StatusRowID: Bool] = [:]
@@ -230,13 +230,13 @@ final class RepositorySession {
     var isOpening = false
 
     /// 最近一次读取失败，供界面及测试检查。
-    private(set) var failure: AppFailure? = nil
+    var failure: CoreFailure? = nil
 
     /// 窗口负责呈现错误 sheet。
-    var onFailure: ((AppFailure) -> Void)? = nil
+    var onFailure: ((CoreFailure) -> Void)? = nil
 
-    /// 窗口按它当前的显示处理读取仓库状态的失败，参数是原始错误与它的呈现。
-    var onReadFailure: ((any Error, AppFailure) -> Void)? = nil
+    /// 窗口按它当前的显示处理读取仓库状态的失败，参数是原始错误与结构化核心错误。
+    var onReadFailure: ((any Error, CoreFailure) -> Void)? = nil
 
     /// 窗口负责呈现储藏的对话框。
     var onStashRequest: ((StashRequest) -> Void)? = nil
@@ -275,10 +275,10 @@ final class RepositorySession {
     var pollingTask: Task<Void, Never>? = nil
 
     /// 连接状态订阅任务。
-    private var connectionTask: Task<Void, Never>? = nil
+    var connectionTask: Task<Void, Never>? = nil
 
     /// 自动重连任务，重复断线事件共用一次重连。
-    private(set) var reconnectTask: Task<Void, Never>? = nil
+    var reconnectTask: Task<Void, Never>? = nil
 
     /// 自动重连两次尝试之间的等待；Show in Finder 或 Reconnect 要立即连接时提前结束它。
     @ObservationIgnored
@@ -286,7 +286,7 @@ final class RepositorySession {
 
     /// 等自动重连下一次结果的 Show in Finder；连上时得到 nil，没连上时得到失败。
     @ObservationIgnored
-    var reconnectWaiters: [CheckedContinuation<AppFailure?, Never>] = []
+    var reconnectWaiters: [CheckedContinuation<CoreFailure?, Never>] = []
 
     /// 刷新进行中收到的完整刷新请求，本次结束后补做。
     private var pendingFullRefresh = false
@@ -386,12 +386,27 @@ final class RepositorySession {
         self.loadStatus = loadStatus ?? { try await makeRunner($0).status(collapsesUntrackedDirectories: true) }
         let activities = engine.activities
         self.engine = engine
-        mounts = RepositoryMountState(transport: transport, callbackHandler: { await presenter.respond(to: $0) })
-        pullRequests = RepositoryPullRequestState(activities: activities, accounts: engine.accounts)
+        mounts = RepositoryMountState(
+            transport: transport,
+            persistence: engine.persistence,
+            callbackHandler: { await presenter.respond(to: $0) }
+        )
+        pullRequests = RepositoryPullRequestState(
+            activities: activities,
+            accounts: engine.accounts,
+            persistence: engine.persistence
+        )
         self.activities = activities
         loadsRepositoryDetails = loadStatus == nil
 
-        // 各视图的读取与本窗口记进同一份 Activity 列表
+        // 各视图状态与会话共用同一持久化端口和 Activity 列表
+        history.persistence = engine.persistence
+        stashes.persistence = engine.persistence
+        comparison.persistence = engine.persistence
+        fileHistory.persistence = engine.persistence
+        reflog.detail.persistence = engine.persistence
+        branchesReview.comparison.persistence = engine.persistence
+
         history.activities = activities
         stashes.activities = activities
         submodules.activities = activities
@@ -433,7 +448,7 @@ extension RepositorySession {
         bindSignatures(for: runner)
 
         // 工作区列表用这个仓库记下的显示模式
-        listMode = WorkingCopyListMode.stored(for: repository)
+        listMode = WorkingCopyListMode.stored(for: repository, persistence: engine.persistence)
 
         // 正在显示的仓库也计入缓存上限，超出时淘汰最久未使用的仓库。
         let saved = viewStates.state(for: repository)
@@ -480,10 +495,10 @@ extension RepositorySession {
         // 读取工作区状态，记录时写出读到的条数，未跟踪的文件也算在内
         let load: @MainActor () async throws -> WorkingCopyStatus = { [activities, loadStatus] in
             try await activities.recordRead(
-                [AppLocalization.text("activity.read.status")],
+                [.read(.status)],
                 in: repository,
                 records: records,
-                results: { [AppLocalization.text("activity.result.entries", $0.entries.count)] }
+                results: { [.readEntries($0.entries.count)] }
             ) {
                 try await loadStatus(repository)
             }
@@ -639,44 +654,6 @@ extension RepositorySession {
     }
 }
 
-// MARK: - Connection
-
-extension RepositorySession {
-    /// 重连失败保留最后快照和原始错误，后台定时重试不阻塞 UI。
-    func reconnect() {
-        guard
-            reconnectTask == nil,
-            let repository,
-            let remote = engine.transport.connection(for: repository)
-        else { return }
-
-        let request = generation
-        connectionState = .reconnecting
-        reconnectTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    _ = try await remote.reconnect()
-                    guard let self, generation == request, !Task.isCancelled else { return }
-                    reconnectTask = nil
-                    await connectionRestored(remote, request: request)
-                    resumeReconnectWaiters(with: nil)
-                    return
-                } catch {
-                    guard let self, generation == request, !Task.isCancelled else { return }
-                    connectionState = .unavailable
-                    failure = AppFailure(error: error, opening: false, location: repository)
-                    resumeReconnectWaiters(with: failure)
-                }
-
-                await self?.waitBeforeReconnecting()
-
-                guard let self, generation == request, !Task.isCancelled else { return }
-                connectionState = .reconnecting
-            }
-        }
-    }
-}
-
 // MARK: - Write Operations
 
 extension RepositorySession {
@@ -689,17 +666,17 @@ extension RepositorySession {
     }
 
     /// 写操作走到占用工作区的一步时换上整页进度，离开这一步时撤下，如同步只在拉取那一步显示；
-    /// 仓库换了、写操作已结束或标题没变时不改动。
+    /// 仓库换了、写操作已结束或进度类型没变时不改动。
     ///
     /// - Parameters:
-    ///   - title: 整页进度的标题；为 nil 时撤下。
+    ///   - kind: 整页进度的结构化描述符；为 nil 时撤下。
     ///   - request: 发起写操作时的仓库代次。
-    func showWorkspaceProgress(_ title: String?, request: Int) {
-        guard generation == request, isWriting, workspaceProgress?.title != title else {
+    func showWorkspaceProgress(_ kind: WorkspaceProgressDescriptor?, request: Int) {
+        guard generation == request, isWriting, workspaceProgress?.kind != kind else {
             return
         }
 
-        workspaceProgress = title.map { WorkspaceProgress(title: $0) }
+        workspaceProgress = kind.map { WorkspaceProgress(kind: $0) }
     }
 }
 
@@ -717,25 +694,25 @@ extension RepositorySession {
 
         suspendReadsForWriting()
         isWriting = true
-        workspaceProgress = operation.progress.map { WorkspaceProgress(title: $0) }
+        workspaceProgress = operation.progress.map { WorkspaceProgress(kind: $0) }
 
         let request = generation
         let runner = makeRunner(repository)
         let finished = onWriteFinished
         let record = activityRecord(for: operation, write: write)
         let (events, continuation) = AsyncStream<ActivityEvent>.makeStream()
-        let title = operation.title
+        let descriptor = operation.operation
         let success = operation.success
 
-        Self.logger.info("写操作开始：\(title, privacy: .public)")
+        Self.logger.info("写操作开始：\(descriptor.logName, privacy: .public)")
 
         let reportFailure = failureReport(for: operation, branch: branch, in: repository) {
-            continuation.yield(.output($0))
+            continuation.yield($0)
         }
 
         // 已初始化子模块的指针被改动时随后更新或询问；按声明在操作前后记下仓库状态，供撤销与重做使用
         let checked = updatingSubmodules(after: operation.action, tracked: submodules.initialized)
-        let recorded = recordingUndo(checked, title: title, target: operation.target, recording: operation.undo)
+        let recorded = recordingUndo(checked, operation: descriptor, target: operation.target, recording: operation.undo)
         let collector = collect(events, into: record, request: request)
 
         writeTask = Task { [weak self, engine] in
@@ -744,8 +721,10 @@ extension RepositorySession {
                 let context = WriteContext(send: { continuation.yield($0) })
                 try await recorded(runner, context)
 
-                continuation.yield(.state(Task.isCancelled ? "activity.cancelled" : "activity.finished"))
-                Self.logger.info("写操作\(Task.isCancelled ? "已取消" : "完成", privacy: .public)：\(title, privacy: .public)")
+                continuation.yield(.status(Task.isCancelled ? .cancelled : .finished))
+                Self.logger.info(
+                    "写操作\(Task.isCancelled ? "已取消" : "完成", privacy: .public)：\(descriptor.logName, privacy: .public)"
+                )
 
                 if let self, generation == request, !Task.isCancelled { success?() }
             } catch {
@@ -753,10 +732,10 @@ extension RepositorySession {
                     Task.isCancelled || error is CancellationError
                         || ((error as? GitError)?.isCancelled ?? false)
 
-                continuation.yield(.state(cancelled ? "activity.cancelled" : "activity.failed"))
+                continuation.yield(.status(cancelled ? .cancelled : .failed))
 
                 // 失败的类别在 reportWriteFailure 归类后记录，这里只记取消
-                if cancelled { Self.logger.info("写操作已取消：\(title, privacy: .public)") }
+                if cancelled { Self.logger.info("写操作已取消：\(descriptor.logName, privacy: .public)") }
 
                 // 失败后排着的写操作不在失败后的状态上继续，断线中断的按断线取消；停掉的只停这一个
                 if !cancelled {
@@ -786,9 +765,8 @@ extension RepositorySession {
 
         // 后台写操作给用户发起的写操作让路：说明经流写进当前的记录，停下后记为取消
         if operation.background {
-            write.giveWay = { title in
-                let note = AppLocalization.text("sync.autoFetch.yielded", title) + "\n"
-                continuation.yield(.output(.standardError(Data(note.utf8))))
+            write.giveWay = { yieldingOperation in
+                continuation.yield(.note(.autoFetchYielded(yieldingOperation), isError: true, trailingNewline: true))
                 task?.cancel()
             }
         }
@@ -851,7 +829,7 @@ extension RepositorySession {
 
                 // 没有整页进度时不写这个属性，免得观察它的界面随每块输出刷新
                 if let self, generation == request, workspaceProgress != nil, let record {
-                    workspaceProgress?.detail = record.current.lastLine
+                    workspaceProgress?.detail = record.current.rawLastLine
                 }
             }
         }
@@ -944,13 +922,13 @@ extension RepositorySession {
             return
         }
 
-        let failure = AppFailure(error: error, opening: false, location: repository)
+        let failure = CoreFailure(error: error, opening: false, location: repository)
         Self.logger.error("刷新失败，类别 \(failure.kind.rawValue, privacy: .public)")
         reportReadFailure(error, failure)
     }
 
     /// 记下读取失败：断线由连接横幅和重连接管，不额外弹出 sheet；其余错误交给窗口按它当前的显示处理。
-    private func reportReadFailure(_ error: any Error, _ failure: AppFailure) {
+    private func reportReadFailure(_ error: any Error, _ failure: CoreFailure) {
         self.failure = failure
 
         if error is RemoteConnectionError {
@@ -974,14 +952,14 @@ extension RepositorySession {
     /// 写入失败时撤回临时勾选并报告错误，未合并分支的普通删除改为询问强制删除；服务器写入断线后结果未知，记下中断的写入等待重连核对。
     ///
     /// - Parameters:
-    ///   - title: 已本地化的操作名称，用于断线后的核对报告。
-    ///   - note: 补在恢复说明前面的一段话。
+    ///   - operation: 结构化操作描述符，用于断线后的核对报告。
+    ///   - note: 补在恢复说明前面的结构化补充说明。
     ///   - branch: 写入前状态快照中的分支与 HEAD。
     func reportWriteFailure(
         _ error: Error,
         cancelled: Bool,
-        title: String,
-        note: String?,
+        operation: OperationDescriptor,
+        note: FailureNoteDescriptor?,
         branch: BranchStatus?,
         in repository: RepositoryLocation
     ) {
@@ -991,14 +969,18 @@ extension RepositorySession {
 
         // 取消未确认仍须报告；普通取消只回到可刷新状态。
         if !cancelled || remoteFailure?.kind == .cancellationUnconfirmed {
-            var failure = AppFailure(error: error, opening: false, location: repository, writing: true)
-
-            if let note {
-                failure.message = note + "\n\n" + failure.message
-            }
+            let failure = CoreFailure(
+                error: error,
+                opening: false,
+                location: repository,
+                writing: true,
+                note: note
+            )
 
             self.failure = failure
-            Self.logger.error("写操作失败：\(title, privacy: .public)，类别 \(failure.kind.rawValue, privacy: .public)")
+            Self.logger.error(
+                "写操作失败：\(operation.logName, privacy: .public)，类别 \(failure.kind.rawValue, privacy: .public)"
+            )
 
             // 未合并分支的普通删除改为询问是否强制删除，询问里带着失败的说明与 Git 原文；子模块的删除与添加同样改为询问
             if !offerForceDeletion(after: error), !offerSubmoduleRecovery(after: error) {
@@ -1012,22 +994,22 @@ extension RepositorySession {
             let remotes = history.snapshot?.references.filter(\.isRemote) ?? []
 
             interruptedWrite = InterruptedWrite(
-                title: title,
+                operation: operation,
                 branch: branch,
                 time: Date(),
                 remoteReferences: Dictionary(uniqueKeysWithValues: remotes.map { ($0.id, $0.objectID) })
             )
-            Self.logger.error("服务器写入在断线中中断，等待重连核对：\(title, privacy: .public)")
+            Self.logger.error("服务器写入在断线中中断，等待重连核对：\(operation.logName, privacy: .public)")
             reconnect()
         }
     }
 
-    /// 不弹错误 sheet 的写入失败：错误标题与原因经 `output` 追加到 Activity 的记录；断线照常重连，结果由重连后的完整刷新核对。
+    /// 不弹错误 sheet 的写入失败：结构化错误经 `send` 追加到 Activity 的记录；断线照常重连，结果由重连后的完整刷新核对。
     func recordQuietFailure(
         _ error: Error,
         cancelled: Bool,
         in repository: RepositoryLocation,
-        output: (GitOutputEvent) -> Void
+        send: (ActivityEvent) -> Void
     ) {
         dropStagingOverrides()
 
@@ -1035,12 +1017,16 @@ extension RepositorySession {
             return
         }
 
-        let failure = AppFailure(error: error, opening: false, location: repository, writing: true)
+        let failure = CoreFailure(error: error, opening: false, location: repository, writing: true)
         Self.logger.error("后台写操作失败，类别 \(failure.kind.rawValue, privacy: .public)")
 
         // Git 的原始输出已经流进日志，其余错误补上说明
-        let details = error is GitError ? "" : "\n" + failure.details
-        output(.standardError(Data(("\n" + failure.title + details + "\n").utf8)))
+        send(.note(
+            .quietFailure(failure, includesDetails: !(error is GitError)),
+            isError: true,
+            leadingNewline: true,
+            trailingNewline: true
+        ))
 
         if error is RemoteConnectionError {
             reconnect()
@@ -1048,7 +1034,7 @@ extension RepositorySession {
     }
 
     /// 重连成功后丢弃断线前的推断状态，报告中断写入的核对结果并完整刷新。
-    private func connectionRestored(_ remote: RemoteConnection, request: Int) async {
+    func connectionRestored(_ remote: RemoteConnection, request: Int) async {
         let recovery = await remote.recovery
 
         guard generation == request else { return }
@@ -1065,10 +1051,9 @@ extension RepositorySession {
         if let interruptedWrite {
             let checked = recovery.flatMap { $0.checkedAt >= interruptedWrite.time ? $0 : nil }
             self.interruptedWrite = nil
-            Self.logger
-                .info(
-                    "中断的写入已核对：\(interruptedWrite.title, privacy: .public)，\(checked == nil ? "未在服务器上开始" : "取得中断后的核对结果", privacy: .public)"
-                )
+            Self.logger.info(
+                "中断的写入已核对：\(interruptedWrite.operation.logName, privacy: .public)，\(checked == nil ? "未在服务器上开始" : "取得中断后的核对结果", privacy: .public)"
+            )
             onRecovery?(interruptedWrite, checked)
         }
 
@@ -1106,7 +1091,7 @@ extension RepositorySession {
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
 
-                let failure = AppFailure(error: error, opening: false, location: repository)
+                let failure = CoreFailure(error: error, opening: false, location: repository)
                 reportReadFailure(error, failure)
             }
 
@@ -1115,42 +1100,6 @@ extension RepositorySession {
 
             // 被写入取消的读取不补做，写入结束后的完整刷新会重读
             if pendingContext, !Task.isCancelled { loadContext() }
-        }
-    }
-
-    /// 状态事件由主连接检测产生，即使没有手动刷新也能观察断线与其它窗口发起的重连。
-    private func observeConnection(_ repository: RepositoryLocation) {
-        guard let remote = engine.transport.connection(for: repository) else { return }
-        let request = generation
-
-        connectionTask = Task { [weak self] in
-            for await state in await remote.states() {
-                guard let self, generation == request, !Task.isCancelled else { return }
-                let previous = connectionState
-                connectionState = state
-
-                // 每次连上时的体检都重新找过废纸篓程序
-                if state == .connected {
-                    let hasTrash = await remote.environment?.trash != nil
-
-                    guard generation == request else { return }
-
-                    serverHasTrash = hasTrash
-                }
-
-                if state == .unavailable {
-                    if let error = await remote.failure {
-                        failure = AppFailure(error: error, opening: false, location: repository)
-                    }
-
-                    reconnect()
-                }
-
-                // 重连由其它窗口完成时同样完整刷新；本窗口的重连任务自行处理。
-                if state == .connected, previous != nil, previous != .connected, reconnectTask == nil {
-                    await connectionRestored(remote, request: request)
-                }
-            }
         }
     }
 }

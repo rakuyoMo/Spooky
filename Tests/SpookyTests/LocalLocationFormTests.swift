@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 import Testing
 import TestSupport
@@ -146,7 +147,7 @@ extension LocalLocationFormTests {
         /// 偏好里记下的本机位置。
         @MainActor
         var stored: ServerLocalLocation {
-            ServerLocalLocation.stored(for: mounts.repository ?? .local(path: ""), defaults: mounts.defaults)
+            ServerLocalLocation.stored(for: mounts.repository ?? .local(path: ""), persistence: mounts.persistence)
         }
     }
 
@@ -157,8 +158,7 @@ extension LocalLocationFormTests {
 
         let runner = try await FileViewsTests.initializeRepository(at: .local(path: repository.path))
 
-        let mounts = RepositoryMountState()
-        mounts.defaults = MemoryDefaults()
+        let mounts = RepositoryMountState(persistence: InMemoryPersistence())
         mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
         mounts.load(.automatic, for: .remote(host: "spooky-test", path: repository.path), mountsInBackground: false)
 

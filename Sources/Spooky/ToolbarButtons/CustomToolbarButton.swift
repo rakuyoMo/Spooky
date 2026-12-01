@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 
 // MARK: - CustomToolbarButton
 
@@ -30,23 +31,20 @@ final class CustomToolbarButtonStore {
     /// 偏好键，值为按钮数组的 JSON。
     static let key = "customToolbarButtons"
 
-    /// App 使用的按钮。
-    static let shared = CustomToolbarButtonStore(defaults: .standard)
-
     /// 全部按钮，按添加的先后；自定义工具栏的面板按这个顺序列出。
     private(set) var buttons: [CustomToolbarButton]
 
-    /// 读写的偏好。
+    /// 读写的持久化端口。
     @ObservationIgnored
-    private let defaults: UserDefaults
+    private let persistence: any PersistencePort
 
-    /// 从偏好读出按钮；内容损坏时视为没有按钮。
+    /// 从持久化端口读出按钮；内容损坏时视为没有按钮。
     ///
-    /// - Parameter defaults: 读写的偏好，测试使用独立的域。
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
+    /// - Parameter persistence: 读写的持久化端口，测试可注入内存实现或独立域。
+    init(persistence: any PersistencePort) {
+        self.persistence = persistence
 
-        buttons = defaults.data(forKey: Self.key)
+        buttons = persistence.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode([CustomToolbarButton].self, from: $0) } ?? []
     }
 
@@ -83,8 +81,10 @@ final class CustomToolbarButtonStore {
 // MARK: - Private
 
 extension CustomToolbarButtonStore {
-    /// 把全部按钮写回偏好。
+    /// 把全部按钮写回持久化端口。
     private func write() {
-        defaults.set(try? JSONEncoder().encode(buttons), forKey: Self.key)
+        if let data = try? JSONEncoder().encode(buttons) {
+            persistence.set(data, forKey: Self.key)
+        }
     }
 }

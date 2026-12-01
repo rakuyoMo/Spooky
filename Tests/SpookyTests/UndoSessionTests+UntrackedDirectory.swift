@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -39,7 +40,7 @@ extension UndoSessionTests {
 
         // 记下的状态逐个列出目录里的文件，撤销菜单照样核对得上
         try await fixture.createBranch("topic")
-        #expect(try await Self.settledState(of: session, redo: false) == .available("Branch"))
+        #expect(try await Self.settledState(of: session, redo: false) == .available(.custom("Branch")))
 
         // 暂存：目录里的文件逐个成为新增，取消暂存后回到一行
         try await fixture.perform { session.stage([entry], staged: true) }

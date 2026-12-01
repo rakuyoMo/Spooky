@@ -8,9 +8,9 @@ extension RepositorySession {
     /// 轮到时按当时的状态核对后执行。取消后仍刷新真实状态。
     ///
     /// - Parameters:
-    ///   - title: 已本地化的操作名称，用于 Activity 与断线后的核对报告。
-    ///   - progress: 检出、合并、拉取、变基与重置这类占用工作区的操作传入整页进度的标题，执行期间工作区换成进度；
-    ///     其它写操作不传。
+    ///   - action: 执行写操作的闭包。
+    ///   - operation: 与语言无关的结构化操作描述符，用于 Activity、撤销栈与断线核对报告。
+    ///   - progress: 检出、合并、拉取、变基与重置这类占用工作区的操作传入结构化整页进度描述符；其它写操作不传。
     ///   - recordsActivity: 网络与引用操作记入 Activity；工作区的高频写入只用于核对报告，排队期间仍列出等待中的记录，
     ///     开始执行时移除。
     ///   - target: 要连接远端传输对象或引用的操作传入连接的对象，记在 Activity 的 Remote 页，写进记录的图标与标题；
@@ -21,20 +21,18 @@ extension RepositorySession {
     ///   - touchesWorkingCopy: 是否改动工作区或索引；执行期间文件列表据此变灰。
     ///   - undo: 这次写操作能否撤销；没有声明的写操作按不能撤销处理。
     ///   - success: 成功后调用；期间关闭或换了仓库时不调用。
-    ///   - failureNote: 失败时补在错误说明前面的一段话，如同步停在了哪一步。
+    ///   - failureNote: 失败时补在错误说明前的结构化补充说明，如同步停在了哪一步。
     ///   - available: 排队后轮到时的核对，以本会话调用入口所用的同一条 `can…` 规则；为 nil 时只核对仓库能否写入。
     ///   - withdrawn: 在队列里取消或轮到时没有执行时调用，撤回先显示的目标状态。
     ///   - asksToStash: 排进队列的检出：轮到时按那时的状态，有已跟踪文件的修改就按设置先询问是否储藏，询问期间占着轮次。
     ///   - turn: 轮到时询问后接着执行的那一项：在它占着的轮次上执行，不另排队。
     ///   - started: 开始执行后调用，`writeTask` 已是这个写操作：仓库空闲时在接受时，排队时在轮到时；询问后接着执行的不调用。
-    /// - Returns: 是否已开始执行或已排进队列；仓库不能写入、后台写操作遇上仓库不空闲、询问期间那一项已被取消时为 false，
-    ///   调用方据此保留未发送的参数。
+    /// - Returns: 是否已开始执行或已排进队列；仓库不能写入、后台写操作遇上仓库不空闲、询问期间那一项已被取消时为 false。
     @discardableResult
     func performGit(
-        _ action:
-        @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
-        title: String,
-        progress: String? = nil,
+        _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
+        operation: OperationDescriptor,
+        progress: WorkspaceProgressDescriptor? = nil,
         recordsActivity: Bool = true,
         target: ActivityTarget? = nil,
         offersAutoStash: Bool = false,
@@ -42,7 +40,7 @@ extension RepositorySession {
         touchesWorkingCopy: Bool = true,
         undo: UndoRecording = .irreversible,
         success: (() -> Void)? = nil,
-        failureNote: (() -> String?)? = nil,
+        failureNote: (() -> FailureNoteDescriptor?)? = nil,
         available: (@MainActor (RepositorySession) -> Bool)? = nil,
         withdrawn: (@MainActor () -> Void)? = nil,
         asksToStash: Bool = false,
@@ -53,9 +51,9 @@ extension RepositorySession {
             return false
         }
 
-        let operation = GitWriteOperation(
+        let writeOperation = GitWriteOperation(
             action: action,
-            title: title,
+            operation: operation,
             progress: progress,
             recordsActivity: recordsActivity,
             target: target,
@@ -74,32 +72,32 @@ extension RepositorySession {
                 return false
             }
 
-            execute(operation, as: turn)
+            execute(writeOperation, as: turn)
             return true
         }
 
         let write = RepositoryWrite(
             location: repository,
             session: self,
-            title: title,
+            operation: operation,
             isBackground: background,
             touchesWorkingCopy: touchesWorkingCopy,
             available: available,
             withdraw: withdrawn
         ) { [weak self] write in
             // 排进队列的检出轮到时先看要不要询问储藏，询问期间占着轮次
-            if asksToStash, self?.askToStash(before: operation, holding: write) ?? false {
+            if asksToStash, self?.askToStash(before: writeOperation, holding: write) ?? false {
                 return false
             }
 
-            self?.execute(operation, as: write)
+            self?.execute(writeOperation, as: write)
             started?()
             return true
         }
 
         // 仓库空闲时立即执行
         if queue.begin(write) {
-            execute(operation, as: write)
+            execute(writeOperation, as: write)
             started?()
             return true
         }
@@ -110,8 +108,8 @@ extension RepositorySession {
         }
 
         // 排队期间列出等待中的记录，它的停止按钮把这一项移出队列
-        let record = RepositoryActivity(repository: repository, title: title, target: target)
-        record.state = "activity.waiting"
+        let record = RepositoryActivity(repository: repository, operation: operation, target: target)
+        record.status = .waiting
 
         record.cancel = { [weak write] in
             if let write { queue.cancel(write) }
@@ -140,7 +138,7 @@ extension RepositorySession {
         return WriteActivity(
             activities: activities,
             repository: write.location,
-            title: operation.title,
+            operation: operation.operation,
             target: operation.target,
             waiting: waiting
         )
@@ -148,31 +146,24 @@ extension RepositorySession {
 
     /// 写操作失败时的处理：后台写入只记进 Activity；被本地改动挡住的检出、拉取与合并改为询问是否先储藏，
     /// 用户不储藏时再报告失败。
-    ///
-    /// - Parameters:
-    ///   - operation: 失败的写操作。
-    ///   - branch: 写入前状态快照中的分支与 HEAD。
-    ///   - repository: 写操作所在的仓库。
-    ///   - output: 追加到 Activity 记录的输出。
-    /// - Returns: 以错误与是否取消调用的处理。
     func failureReport(
         for operation: GitWriteOperation,
         branch: BranchStatus?,
         in repository: RepositoryLocation,
-        output: @escaping (GitOutputEvent) -> Void
+        send: @escaping (ActivityEvent) -> Void
     ) -> (Error, Bool) -> Void {
         { [weak self] error, cancelled in
             guard let self else { return }
 
             guard !operation.background else {
-                recordQuietFailure(error, cancelled: cancelled, in: repository, output: output)
+                recordQuietFailure(error, cancelled: cancelled, in: repository, send: send)
                 return
             }
 
             let stashing = operation.offersAutoStash && !cancelled
                 && offerAutoStash(
                     after: error,
-                    title: operation.title,
+                    operation: operation.operation,
                     action: operation.action,
                     failureNote: operation.failureNote,
                     undo: operation.undo
@@ -182,7 +173,7 @@ extension RepositorySession {
                 reportWriteFailure(
                     error,
                     cancelled: cancelled,
-                    title: operation.title,
+                    operation: operation.operation,
                     note: operation.failureNote?(),
                     branch: branch,
                     in: repository
@@ -199,11 +190,11 @@ struct GitWriteOperation {
     /// 写操作的动作。
     let action: @Sendable (GitRunner, WriteContext) async throws -> Void
 
-    /// 已本地化的操作名称。
-    let title: String
+    /// 结构化操作描述符。
+    let operation: OperationDescriptor
 
-    /// 整页进度的标题；不占用工作区的写操作为 nil。
-    let progress: String?
+    /// 整页进度的结构化描述符；不占用工作区的写操作为 nil。
+    let progress: WorkspaceProgressDescriptor?
 
     /// 是否记进 Activity。
     let recordsActivity: Bool
@@ -223,6 +214,6 @@ struct GitWriteOperation {
     /// 成功后调用。
     let success: (() -> Void)?
 
-    /// 失败时补在错误说明前面的一段话。
-    let failureNote: (() -> String?)?
+    /// 失败时补在错误说明前的结构化补充说明。
+    let failureNote: (() -> FailureNoteDescriptor?)?
 }

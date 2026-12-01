@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -257,7 +258,7 @@ extension PushDestinationTests {
         #expect(command.activityTarget?.remote == "origin")
         #expect(command.activityTarget?.refspec == "refs/heads/main:refs/heads/main")
 
-        var reported: AppFailure? = nil
+        var reported: CoreFailure? = nil
         let previousFailureHandler = fixture.session.onFailure
         fixture.session.onFailure = { reported = $0 }
         defer { fixture.session.onFailure = previousFailureHandler }
@@ -265,7 +266,7 @@ extension PushDestinationTests {
         #expect(fixture.session.perform(command))
         await fixture.session.writeTask?.value
 
-        let failure = try #require(reported)
+        let failure = FailureLocalizer.localize(try #require(reported))
 
         #expect(failure.message.contains(AppLocalization.text("sync.error.rejected")))
         #expect(failure.details.contains("stale info"))

@@ -130,7 +130,7 @@ final class HostingAccountEngine {
         let runtime = accounts.runtime
 
         let (user, token) = try await activities.recordHosting(
-            title: AppLocalization.text("accounts.verify.title"),
+            operation: .hosting(.verifyAccount),
             repository: nil
         ) {
             let token = try await GitLabPasswordGrant(instance: instance, session: runtime.session).token(
@@ -159,7 +159,7 @@ final class HostingAccountEngine {
         let runtime = accounts.runtime
 
         let user = try await activities.recordHosting(
-            title: AppLocalization.text("accounts.verify.title"),
+            operation: .hosting(.verifyAccount),
             repository: nil
         ) {
             try await HostingClient(instance: instance, token: accessToken, runtime: runtime).currentUser()

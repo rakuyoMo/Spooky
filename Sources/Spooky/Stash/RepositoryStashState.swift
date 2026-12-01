@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RepositoryStashState
@@ -8,8 +9,9 @@ import SpookyKit
 @MainActor
 @Observable
 final class RepositoryStashState {
-    /// 自动展开阈值所在的偏好域，测试注入临时域。
-    var preferences = UserDefaults.standard
+    /// 自动展开阈值与运行配置的持久化端口，测试可注入内存实现或临时偏好域。
+    @ObservationIgnored
+    var persistence: any PersistencePort = UserDefaultsPersistence()
 
     /// 最近一次读取的储藏，最新的在前。
     private(set) var entries: [StashEntry] = []
@@ -21,7 +23,7 @@ final class RepositoryStashState {
     private(set) var isLoading = false
 
     /// 最近一次读取列表的失败，显示在列表中。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 列表中选中的储藏哈希；选择变化后重新读取详情。
     var selectedIDs = Set<String>() {
@@ -40,7 +42,7 @@ final class RepositoryStashState {
     private(set) var isLoadingChanges = false
 
     /// 读取变更文件的失败。
-    private(set) var changesFailure: AppFailure? = nil
+    private(set) var changesFailure: CoreFailure? = nil
 
     /// 已展开的文件路径。
     var expandedPaths = Set<String>()
@@ -54,7 +56,7 @@ final class RepositoryStashState {
     private(set) var diffs: [String: CommitDiff] = [:]
 
     /// 读取补丁的失败，按路径保存。
-    private(set) var diffFailures: [String: AppFailure] = [:]
+    private(set) var diffFailures: [String: CoreFailure] = [:]
 
     /// 正在读取补丁的路径，避免重复请求。
     private var loadingPaths = Set<String>()
@@ -119,20 +121,6 @@ final class RepositoryStashState {
         return [current[min(position, current.count - 1)].id]
     }
 
-    /// 自动储藏的默认说明：产品名加保存时刻，如 “Spooky Auto-Stash: 2026-11-13 20:48:17 -0800”。
-    ///
-    /// - Parameters:
-    ///   - date: 保存的时刻。
-    ///   - timeZone: 写出时刻用的时区。
-    static func autoStashMessage(at date: Date, timeZone: TimeZone = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
-
-        return AppLocalization.text("stash.autoStash.message", formatter.string(from: date))
-    }
-
     /// 重新读取储藏列表；选择按 ``selection(after:previous:current:)`` 更新。
     ///
     /// - Parameter records: 是否记进 Activity；自动刷新引起的重读不记。
@@ -147,13 +135,14 @@ final class RepositoryStashState {
         listTask = Task { [weak self] in
             do {
                 let stashes = try await activities.recordRead(
-                    [AppLocalization.text("activity.read.stashes")],
+                    [.read(.stashes)],
                     in: location,
                     records: records,
                     results: { stashes in
                         let items = ActivityInventory.stashes(stashes)
+                        let counts = await activities.changes(of: .stashes, items: items, in: location)
 
-                        return [await activities.changes(of: .stashes, items: items, in: location)]
+                        return [.readChanges(counts)]
                     }
                 ) {
                     try await RepositoryStashes(runner: runner).list()
@@ -167,7 +156,7 @@ final class RepositoryStashState {
                 selectedIDs = Self.selection(after: selectedIDs, previous: previous, current: stashes)
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request else { return }
@@ -252,13 +241,13 @@ extension RepositoryStashState {
                 commit = commits.first
                 changes = files
 
-                let threshold = preferences.integer(forKey: "historyAutoExpand")
+                let threshold = persistence.integer(forKey: "historyAutoExpand") ?? 0
 
                 if threshold > 0, files.count <= threshold { expandAll(true) }
             } catch {
                 guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
 
-                changesFailure = AppFailure(error: error, opening: false, location: runner.location)
+                changesFailure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
@@ -278,12 +267,11 @@ extension RepositoryStashState {
         let request = generation
         loadingPaths.insert(path)
         diffFailures[path] = nil
-        let threshold =
-            UserDefaults.standard.object(forKey: "diffWarningKilobytes") as? Int
-                ?? WorkingCopyOperations.defaultWarningKilobytes
 
-        // 与工作区和提交详情使用同样的上下文行数与忽略空白偏好
-        let options = DiffPreferences.options()
+        // 与工作区和提交详情共用引擎运行配置中的阈值与补丁选项
+        let settings = EngineSettings.load(from: persistence)
+        let threshold = settings.diffWarningKilobytes
+        let options = settings.diffOptions
 
         // 已跟踪文件比较储藏提交与基准提交，未跟踪文件读取第三个父提交里的新增
         diffTasks[path] = Task { [weak self] in
@@ -300,7 +288,7 @@ extension RepositoryStashState {
                 diffs[path] = diff
             } catch {
                 guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
-                diffFailures[path] = AppFailure(error: error, opening: false, location: runner.location)
+                diffFailures[path] = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }

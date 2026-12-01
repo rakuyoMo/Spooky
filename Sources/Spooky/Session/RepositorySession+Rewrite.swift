@@ -139,7 +139,7 @@ extension RepositorySession {
             } catch {
                 guard let self, generation == request else { return }
 
-                onFailure?(AppFailure(error: error, opening: false, location: repository))
+                onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }
         }
     }
@@ -164,7 +164,7 @@ extension RepositorySession {
             { runner, output in
                 try await RepositoryRewrite(runner: runner).revert(commits, options: options, onOutput: output.receive)
             },
-            title: AppLocalization.text("rewrite.revert.title"),
+            operation: .rewrite(.revert),
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.canRewrite }
@@ -180,7 +180,7 @@ extension RepositorySession {
             { runner, output in
                 try await RepositoryRewrite(runner: runner).cherryPick(commits, options: options, onOutput: output.receive)
             },
-            title: AppLocalization.text("rewrite.cherryPick"),
+            operation: .rewrite(.cherryPick),
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.canRewrite }
@@ -192,20 +192,20 @@ extension RepositorySession {
     func reset(to revision: String, mode: ResetMode) -> Bool {
         performGit(
             { runner, _ in try await RepositoryRewrite(runner: runner).reset(to: revision, mode: mode) },
-            title: AppLocalization.text("rewrite.reset"),
-            progress: AppLocalization.text("workspaceProgress.reset"),
+            operation: .rewrite(.reset),
+            progress: .reset,
             undo: .reversibleAskingToStash,
             available: { $0.canReset(to: revision) }
         )
     }
 
-    /// 检出任意版本；有本地修改时先询问是否储藏，见 ``performCheckout(_:title:progress:target:undo:)``。
+    /// 检出任意版本；有本地修改时先询问是否储藏。
     @discardableResult
     func checkout(revision: String) -> Bool {
         performCheckout(
             { runner, _ in try await RepositoryRewrite(runner: runner).checkout(revision: revision) },
-            title: AppLocalization.text("rewrite.checkout"),
-            progress: AppLocalization.text("workspaceProgress.checkoutRevision", revision),
+            operation: .rewrite(.checkout),
+            progress: .checkoutRevision(revision),
             available: { $0.canCheckoutRevision }
         )
     }
@@ -218,8 +218,8 @@ extension RepositorySession {
                 try await RepositoryRewrite(runner: runner)
                     .rebase(onto: newBase, from: currentBase, skipHooks: skipHooks, onOutput: output.receive)
             },
-            title: AppLocalization.text("rewrite.rebaseOnto"),
-            progress: AppLocalization.text("workspaceProgress.rebase"),
+            operation: .rewrite(.rebaseOnto),
+            progress: .rebase,
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.canRewrite }
@@ -245,8 +245,8 @@ extension RepositorySession {
                     await MainActor.run { self?.history.selectedIDs = [rewritten] }
                 }
             },
-            title: AppLocalization.text(Self.titleKey(of: plan.action)),
-            progress: AppLocalization.text("workspaceProgress.rebase"),
+            operation: Self.operationDescriptor(for: plan.action),
+            progress: .rebase,
             offersAutoStash: !amends,
             undo: .reversible,
             available: { $0.canRewrite }
@@ -267,8 +267,8 @@ extension RepositorySession {
         }
 
         let request = AutoStashRequest(
-            title: AppLocalization.text(Self.titleKey(of: plan.action)),
-            progress: AppLocalization.text("workspaceProgress.rebase"),
+            operation: Self.operationDescriptor(for: plan.action),
+            progress: .rebase,
             error: nil,
             action: { runner, output in
                 try await RepositoryRewrite(runner: runner).perform(plan, onOutput: output.receive)
@@ -293,33 +293,22 @@ extension RepositorySession {
     }
 }
 
-// MARK: - Titles
+// MARK: - Descriptors
 
 extension RepositorySession {
-    /// 交互式变基各动作的名称键，用作 Activity 与确认 sheet 的标题。
-    static func titleKey(of action: RewriteAction) -> String {
+    /// 交互式变基各动作对应的结构化操作描述符。
+    static func operationDescriptor(for action: RewriteAction) -> OperationDescriptor {
         switch action {
-        case .squash: "rewrite.squash"
-        case .fixup: "rewrite.fixup"
-        case .edit: "rewrite.edit"
-        case .reword: "rewrite.reword"
-        case .drop: "rewrite.drop"
-        case .move: "rewrite.move"
-        case .amend: "rewrite.amend"
-        case .autosquash: "rewrite.autosquash"
-        case .rebase: "rewrite.rebaseOnto"
+        case .squash: .rewrite(.squash)
+        case .fixup: .rewrite(.fixup)
+        case .edit: .rewrite(.edit)
+        case .reword: .rewrite(.reword)
+        case .drop: .rewrite(.drop)
+        case .move: .rewrite(.move)
+        case .amend: .rewrite(.amend)
+        case .autosquash: .rewrite(.autosquash)
+        case .rebase: .rewrite(.rebaseOnto)
         }
-    }
-
-    /// 会改写历史的对话框头部说明：服务器仓库在说明后另起一段，写明操作在哪台服务器上执行。
-    ///
-    /// - Parameter help: 对话框本身的说明。
-    func rewriteDialogMessage(_ help: String) -> String {
-        guard let host = repository?.host else {
-            return help
-        }
-
-        return help + "\n\n" + AppLocalization.text("rewrite.remote", host)
     }
 }
 

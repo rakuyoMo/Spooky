@@ -35,11 +35,11 @@ struct ActivityLogView: View {
             return log
         }
 
-        switch activity.state {
-        case "activity.finished": return AppLocalization.text("activity.finished")
-        case "activity.failed": return AppLocalization.text("activity.log.error")
-        case "activity.cancelled": return AppLocalization.text("activity.cancelled")
-        case "activity.waiting": return AppLocalization.text("activity.waiting")
+        switch activity.status {
+        case .finished: return AppLocalization.text("activity.finished")
+        case .failed: return AppLocalization.text("activity.log.error")
+        case .cancelled: return AppLocalization.text("activity.cancelled")
+        case .waiting: return AppLocalization.text("activity.waiting")
         default: return AppLocalization.text("activity.log.loading")
         }
     }

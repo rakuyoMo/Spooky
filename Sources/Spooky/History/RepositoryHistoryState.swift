@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RepositoryHistoryState
@@ -73,8 +74,8 @@ final class RepositoryHistoryState {
     /// 列表要滚动到的提交，表格滚动后清空。
     var scrollTarget: String? = nil
 
-    /// 回到的提交在当前历史里找不到的原因。
-    var lookupFailure: String? = nil
+    /// 回到的提交在当前历史里找不到时的短哈希；没有查找失败时为 nil。
+    var lookupNotFoundShortID: String? = nil
 
     /// 这次回到历史不用再询问：提交排在询问的阈值以内，或用户已同意续载；开始新的查找时清掉。
     private var lookupConfirmed = false
@@ -91,8 +92,9 @@ final class RepositoryHistoryState {
     /// 正在放行的提交，只在执行放行的步骤期间有值；步骤里的 `locate` 见到它就不再核对与询问。
     var releasedLookup: String? = nil
 
-    /// 视图设置所在的偏好域，测试注入临时域。
-    var preferences = UserDefaults.standard
+    /// 视图设置与运行配置的持久化端口，测试可注入内存实现或临时偏好域。
+    @ObservationIgnored
+    var persistence: any PersistencePort = UserDefaultsPersistence()
 
     /// 引用、历史分页与提交数的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
@@ -172,7 +174,7 @@ final class RepositoryHistoryState {
     var loadedChangesID: String? = nil
 
     /// 变更集失败不能显示成没有变更。
-    var changesFailure: AppFailure? = nil
+    var changesFailure: CoreFailure? = nil
 
     /// 展开的文件共享一个滚动区域。
     var expandedPaths = Set<String>()
@@ -184,13 +186,13 @@ final class RepositoryHistoryState {
     var diffs: [String: CommitDiff] = [:]
 
     /// 单文件失败独立显示，不覆盖其它文件的补丁。
-    var diffFailures: [String: AppFailure] = [:]
+    var diffFailures: [String: CoreFailure] = [:]
 
     /// 当前正在读取补丁的文件。
     var loadingPaths = Set<String>()
 
     /// 历史读取失败的可复制诊断。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 窗口错误入口用于引用刷新失败。
     var onFailure: ((Error) -> Void)? = nil
@@ -291,19 +293,6 @@ final class RepositoryHistoryState {
         snapshot?.references.filter { $0.isLocal || ($0.isRemote && $0.symbolicTarget == nil) } ?? []
     }
 
-    /// 历史表头当前引用，没有选择时展示全部引用语义。
-    var title: String {
-        if selectedReferences.count > 1 {
-            return snapshot?.references
-                .filter { selectedReferences.contains($0.id) }
-                .map(\.name)
-                .joined(separator: ", ") ?? ""
-        }
-
-        return snapshot?.references.first { $0.id == selectedReference }?.name
-            ?? (selectedReference == "HEAD" ? (branch?.head ?? "HEAD") : AppLocalization.text("history.all"))
-    }
-
     /// 正在运行的读取任务，退出前等待它们结束。
     var activeTasks: [Task<Void, Never>] {
         [
@@ -364,7 +353,7 @@ final class RepositoryHistoryState {
                 parentDivergence = parents ?? [:]
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
                 onFailure?(error)
             }
 
@@ -431,7 +420,7 @@ extension RepositoryHistoryState {
         searchConditions = []
         lookup = nil
         scrollTarget = nil
-        lookupFailure = nil
+        lookupNotFoundShortID = nil
         graphRows = [:]
         unpushed = []
         unpulled = []
@@ -494,14 +483,14 @@ extension RepositoryHistoryState {
         countTask?.cancel()
         countTask = nil
         failure = nil
-        lookupFailure = nil
+        lookupNotFoundShortID = nil
 
         // 刷新时副标题的提交数保留到新的数读完，不先变空
         if !refreshing {
             commitCount = nil
         }
 
-        let settings = HistoryViewSettings(defaults: preferences)
+        let settings = HistoryViewSettings(persistence: persistence)
         query = settings.query(conditions: searchConditions)
         grouping = settings.grouping
         loadBaseComparison()
@@ -575,8 +564,7 @@ extension RepositoryHistoryState {
         let roots = roots
         let query = query
         let offset = replacing ? 0 : commits.count
-        let configured = UserDefaults.standard.integer(forKey: "historyPageSize")
-        let pageLimit = pageSize ?? ([100, 200, 500, 1000].contains(configured) ? configured : 100)
+        let pageLimit = pageSize ?? EngineSettings.load(from: persistence).historyPageSize
 
         // 刷新时读回已加载的条数，可以超过一页
         let limit = max(pageLimit, loaded)
@@ -593,10 +581,10 @@ extension RepositoryHistoryState {
         pageTask = Task { [weak self] in
             do {
                 let page = try await activities.recordRead(
-                    [AppLocalization.text("activity.read.commits")],
+                    [.read(.commits)],
                     in: runner.location,
                     records: records,
-                    results: { [AppLocalization.text("activity.result.commits", $0.commits.count)] }
+                    results: { [.readCommits($0.commits.count)] }
                 ) {
                     try await HistoryPage.reading(from: offset, limit: limit) {
                         try await RepositoryHistory(runner: runner)
@@ -610,7 +598,7 @@ extension RepositoryHistoryState {
                 failure = nil
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
                 lookup = nil
             }
 
@@ -694,7 +682,7 @@ extension RepositoryHistoryState {
     /// 在历史中定位一个提交：列表回到全部历史并选中它；不在已加载的分页里时扩大加载去找，找到后滚动到它。
     func locate(_ id: String) {
         lookup = id
-        lookupFailure = nil
+        lookupNotFoundShortID = nil
 
         // 放行前已经核对过位置的提交不再核对与询问
         lookupConfirmed = releasedLookup == id
@@ -771,24 +759,28 @@ extension RepositoryHistoryState {
 
         return try await activities.recordRead(
             [
-                AppLocalization.text("activity.read.branches"),
-                AppLocalization.text("activity.read.remotes"),
-                AppLocalization.text("activity.read.tags"),
+                .read(.branches),
+                .read(.remotes),
+                .read(.tags),
             ],
             in: location,
             records: records,
             results: { snapshot, counts in
-                [
-                    await activities.changes(
-                        of: .branches,
-                        items: ActivityInventory.branches(in: snapshot, divergence: counts),
-                        in: location
-                    ),
-                    await activities.changes(
-                        of: .remotes,
-                        items: ActivityInventory.remotes(in: snapshot),
-                        in: location
-                    ),
+                let branchChanges = await activities.changes(
+                    of: .branches,
+                    items: ActivityInventory.branches(in: snapshot, divergence: counts),
+                    in: location
+                )
+
+                let remoteChanges = await activities.changes(
+                    of: .remotes,
+                    items: ActivityInventory.remotes(in: snapshot),
+                    in: location
+                )
+
+                return [
+                    .readChanges(branchChanges),
+                    .readChanges(remoteChanges),
                     nil,
                 ]
             }
@@ -892,7 +884,7 @@ extension RepositoryHistoryState {
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
 
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
                 lookup = nil
                 isLoading = false
                 pageTask = nil
@@ -931,7 +923,7 @@ extension RepositoryHistoryState {
     /// 说明要找的提交不在当前历史里，并结束这次查找。
     private func reportMissingLookup(_ id: String) {
         lookup = nil
-        lookupFailure = AppLocalization.text("history.reveal.notFound", String(id.prefix(8)))
+        lookupNotFoundShortID = String(id.prefix(8))
     }
 
     /// 读取当前查询下的提交数，供窗口副标题使用；数到计数上限为止。
@@ -953,7 +945,7 @@ extension RepositoryHistoryState {
         countTask = Task { [weak self] in
             // 计数失败只让副标题不显示数量，不影响列表
             let count = try? await activities.recordRead(
-                [AppLocalization.text("activity.read.commitCount")],
+                [.read(.commitCount)],
                 in: runner.location,
                 records: records
             ) {

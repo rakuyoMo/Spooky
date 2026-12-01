@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -20,14 +21,14 @@ extension UndoSessionTests {
         let bare = try await Self.makeRemote(for: fixture)
         defer { try? FileManager.default.removeItem(atPath: bare) }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         // 添加：撤销后没有这个远端，重做时再添加一次
         try await fixture.perform { Self.addRemote("origin", url: bare, in: session) }
 
         #expect(try await Self.remoteNames(in: fixture) == ["origin"])
-        #expect(try await Self.settledState(of: session, redo: false) == .available("Add Remote"))
+        #expect(try await Self.settledState(of: session, redo: false) == .available(.remote(.add)))
 
         try await fixture.perform { session.undoLastOperation() }
         #expect(try await Self.remoteNames(in: fixture).isEmpty)
@@ -85,7 +86,7 @@ extension UndoSessionTests {
 
         try await fixture.perform { session.undoLastOperation() }
 
-        #expect(failures.last?.title == AppLocalization.text("undo.error.changed"))
+        #expect(failures.last.map(FailureLocalizer.localize)?.title == AppLocalization.text("undo.error.changed"))
         #expect(session.undoHistory?.undoEntries.count == count)
 
         try await Self.expectRemoteSettingsUndone(in: fixture, remote: bare)
@@ -193,7 +194,7 @@ extension UndoSessionTests {
                     onOutput: output.receive
                 )
             },
-            title: "Add Remote",
+            operation: .remote(.add),
             undo: .addingRemote(name)
         )
     }
@@ -206,7 +207,7 @@ extension UndoSessionTests {
     ) {
         session.performGit(
             { runner, _ in try await RepositoryRemotes(runner: runner).rename(name, to: newName) },
-            title: "Rename Remote",
+            operation: .remote(.rename),
             undo: .renamingRemote(name, to: newName)
         )
     }
@@ -219,7 +220,7 @@ extension UndoSessionTests {
                     try await RepositoryRemotes(runner: runner).remove(name)
                 }
             },
-            title: "Delete Remote",
+            operation: .remote(.remove),
             undo: .removingRemotes(names)
         )
     }

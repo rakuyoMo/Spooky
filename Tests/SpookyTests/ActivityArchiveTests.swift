@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -26,23 +27,23 @@ struct ActivityArchiveTests {
         let fetch = RepositoryActivity(
             kind: .remote,
             repository: location,
-            title: "Fetch",
+            operation: .sync(.fetch),
             target: .pull("origin", refspec: "refs/heads/main")
         )
         activities.insert(fetch)
         fetch.append(.standardOutput(Data("From spooky-test\n".utf8)))
         fetch.append(.standardError(Data("接收对象：50%\r接收对象：100%\n".utf8)))
-        fetch.state = "activity.failed"
+        fetch.status = .failed
         activities.finish(fetch)
 
         // 进行中的 Remote 记录，与结束的 Repository、Service 记录
-        let running = RepositoryActivity(kind: .remote, repository: location, title: "Push")
+        let running = RepositoryActivity(kind: .remote, repository: location, operation: .sync(.push))
         activities.insert(running)
 
         for kind in [ActivityKind.repository, .service] {
-            let other = RepositoryActivity(kind: kind, repository: location, title: "Other")
+            let other = RepositoryActivity(kind: kind, repository: location, operation: .settings(.write))
             activities.insert(other)
-            other.state = "activity.finished"
+            other.status = .finished
             activities.finish(other)
         }
 
@@ -60,9 +61,10 @@ struct ActivityArchiveTests {
         #expect(item.kind == .remote)
         #expect(item.target == .pull("origin", refspec: "refs/heads/main"))
         #expect(item.repository == location)
-        #expect(item.title == "Fetch")
+        #expect(item.operation == .sync(.fetch))
+        #expect(item.title == OperationLocalizer.title(of: .sync(.fetch)))
         #expect(item.started == fetch.started)
-        #expect(item.state == "activity.failed")
+        #expect(item.status == .failed)
         #expect(item.log == "From spooky-test\n\n接收对象：100%\n")
         #expect(item.log == fetch.log)
 
@@ -73,7 +75,7 @@ struct ActivityArchiveTests {
         let file = ActivityArchive(directory: directory).url(of: fetch.id)
         activities.clearEnded(.remote)
 
-        #expect(activities.items.map(\.title) == ["Other", "Other", "Push"])
+        #expect(activities.items.map(\.operation) == [.settings(.write), .settings(.write), .sync(.push)])
         #expect(!exists(file))
     }
 
@@ -108,8 +110,8 @@ struct ActivityArchiveTests {
 
         let restored = try #require(activities.items.first)
         #expect(restored.target == nil)
-        #expect(restored.title == "Fetch")
-        #expect(restored.state == "activity.finished")
+        #expect(restored.operation == .sync(.fetch))
+        #expect(restored.status == .finished)
 
         // 还没满 7 天的保留，满了的连文件删掉
         activities.removeExpired(now: now.addingTimeInterval(6 * 24 * 60 * 60))
@@ -127,9 +129,10 @@ struct ActivityArchiveTests {
             kind: .remote,
             target: .fetch("origin"),
             repository: .local(path: "/temporary/activity"),
-            title: "Fetch",
+            operation: .sync(.fetch),
+            legacyTitle: nil,
             started: started,
-            state: "activity.finished",
+            status: .finished,
             stdout: Data(),
             stderr: Data()
         )

@@ -89,8 +89,12 @@ Spooky 由三个 target 组成：
   - 一轮采样中的两侧逐字节补丁和忽略空白的显示补丁共用范围。前后目标状态不同立即拒绝；仅排除范围改变时丢弃整轮结果，最多完整重读一次。指纹只包含选项、所选原始状态及补丁，不包含旁支状态或排除计划
   - 重命名后旧路径新建的独立未跟踪文件，其出现、消失或暂存使旧快照失效；只改内容不改变重命名指纹。按块 / 行写入只生成新路径补丁，不覆盖该独立文件
   - 按块 / 行写入在仓库锁内两次核对快照，并经 `git apply --check` 与正式写入检查。此锁只串行 App 内的写操作；外部 Git 和编辑器仍可改动仓库，因此属于乐观校验，不是跨进程原子快照
-- 应用启动时创建 `SpookyEngine`，窗口共享引擎内的写队列、按仓库登记的撤销栈、书签、主题、托管账号、账号认证服务（`HostingAccountEngine`）与 Activity 列表。Git 与 SSH 的设置、凭据范围、连接池、调度器和只读结果缓存归该引擎的运行环境。
+- 应用启动时创建 `SpookyEngine`，窗口共享引擎内的持久化端口（`PersistencePort`）、核心运行配置存储（`EngineSettingsStore`）、凭据存储端口（`SecretStorePort`）、写队列、按仓库登记的撤销栈、书签、主题、托管账号、账号认证服务（`HostingAccountEngine`）与 Activity 列表。Git 与 SSH 的设置、凭据范围、连接池、调度器和只读结果缓存归该引擎的运行环境。
 - 表现层视图与对话框不直接构造或持有 `GitRunner`、`HostingClient` 与 `RemoteConnection`：仓库写入经 `RepositorySession.perform(_:)` 提交结构化 `RepositoryCommand`，只读查询经会话查询接口发起，仓库打开前与本机工具查询经 `HostEngine` 发起，托管账号认证与发布前查询经 `HostingAccountEngine` 与 `PublishRepositoryService` 发起。
+- 引擎与状态机层以 `SpookyDomain` 中与语言无关的结构化模型表达业务状态与事件，由表现层本地化器按当前语言渲染：
+  - 失败统一使用 `CoreFailure`（含 `FailureKind`、结构化原因与原始输出），由 `FailureLocalizer` 渲染为标题、说明与按钮文案
+  - 写操作、队列原因、Activity 记录、工作区整页进度、撤销栈条目与阻塞原因分别使用 `OperationDescriptor`、`ActivityStatus`、`WorkspaceProgressDescriptor`、`UndoBlockedReason` 与 `PostUndoEffect`，由 `OperationLocalizer` 渲染；`ActivityArchive` 写入结构化 `OperationDescriptor` 与 `ActivityStatus`，读取时通过可选 `legacyTitle` 与旧状态键兼容升级前的归档记录
+  - 确认请求与本机挂载 / 工作树校验提示使用 `ConfirmationPrompt`、`LocalLocationFailureReason`、`RevealFinderIssue` 与 `WorktreeRepairIssue`，由 `PromptLocalizer` 渲染
 - App 内每个仓库一条写队列（`RepositoryWriteQueue`），全部窗口共用，只在内存里：同一时刻只执行一个写操作，其余的按提交的先后等待
   - `performGit` 在仓库空闲时立即执行；正有写操作时排进队列并返回真，调用方照 “已接受” 处理，排队期间在 Activity 列出等待中的记录，它的停止按钮把这一项移出队列
   - 等待中的记录不论哪一页都列在侧边栏底部的活动区（`SidebarActivityView.items`），接在进行中与刚结束的行下面，按排队的先后；Repository 页的记录开始执行后离开活动区，在队列里取消或跳过的记下 `endedWhileWaiting`，与结束的远程操作一样再列 4 s
@@ -131,7 +135,7 @@ Spooky 由三个 target 组成：
 ### 获取与自动获取
 
 - 不经对话框的获取（快速获取、Fetch All Remotes、自动获取、添加远端后的获取）共用 `SyncPreferences.fetchOptions(in:)` 给出的清理与子模块选项；获取对话框里入口带来的预选只作用于这一次，用户在对话框里切换的选项才写进偏好
-- 自动获取由 `RepositoryAutoFetch` 调度，每个远端各自计时：上次获取的时刻按仓库与远端名存在偏好 `remoteLastFetch`，跨重启保留；它是运行状态，不登记为用户数据
+- 自动获取由 `RepositoryAutoFetch` 调度，通过 `EngineSettingsStore` 显式订阅间隔与进入开关变化，每个远端各自计时：上次获取的时刻按仓库与远端名经 `PersistencePort` 存在 `remoteLastFetch` 下，跨重启保留；它是运行状态，不登记为用户数据
   - 进入仓库视图与换仓库时，若 Settings → General 的 “每次进入仓库视图时获取远端”（`fetchOnEnterRepository`，默认打开）开启，则等仓库读出远端并可写后立即获取全部符合条件的远端，忽略距上次获取的间隔与周期设为 Never 的限制；关闭时与 sheet 结束、远端名单变化、改间隔一样重新计时，10 s 后检查，之后每 160 s 检查一次；显示仓库管理或挂着 sheet 时暂停
   - 周期检查只获取距上次获取已满设定间隔的远端，一个结束再开始下一个；各获取入口开始获取一个远端时都记下时刻，失败也记
   - 自动获取不排队，只在仓库空闲（没有执行中、也没有排队的写操作）时开始；执行期间有用户发起的写操作被接受时，自动获取停下让路，记录写明让给了哪个操作、记为取消，这次检查里还没开始的远端不再获取，用户的操作接着轮到
@@ -332,6 +336,14 @@ Spooky 由三个 target 组成：
   - `@` 在词首或前面不是字母、数字与下划线时才算提及（`MentionCompletion.detect`）；候选先列请求的作者、评论的作者与指派人，再列项目成员，按用户名或显示名筛选
   - 成员经 `HostingClient.members(of:)` 逐页读完：GitHub 取能被指派的用户，GitLab 取能访问项目的用户；一分钟内复用上次的读取，读取失败时只列参与者，失败的结果不缓存
 - 请求列表各行的状态图标取自 `Octicons/` 里的 SVG，按模板图着色；四种状态的颜色是 `NamedColors.json` 里的 `repository_pullrequests_state_*`
+
+## 持久化与配置边界
+
+- 数据与配置按归属分为三类：
+  - **跨平台用户数据**：仓库书签（`RepositoryBookmarks`）、工作树展开状态（`BookmarkWorktrees`）、身份档案、托管账号列表（`HostingAccounts`）、PR 手动关联与服务缓存（`PullRequestAssociations` / `PullRequestServices`）、分支归档检查记录（`BranchArchiving`）、服务器本机位置（`ServerLocalLocation`）、自定义工具栏按钮（`CustomToolbarButtonStore`）、主题（`ThemeStore`）、Activity 归档与基准。统一经 `PersistencePort` 读写，macOS 适配实现 `UserDefaultsPersistence` 沿用既有键名与 `Application Support` 路径；敏感令牌与凭据经 `SecretStorePort`（macOS 实现 `SecurityKeychain`）读写
+  - **核心运行配置快照**：`EngineSettings` 汇总历史分页大小、Diff 选项与阈值、自动获取间隔与进入开关、同步与提交选项、本机执行设置与服务器确认项，由 `EngineSettingsStore` 经 `PersistencePort` 加载并通过显式订阅广播变更；`AccountGitCredentials` 通过 `HostingAccounts.onChanged` 与显式 `reload()` 刷新凭据范围，核心业务层不依赖 `UserDefaults.didChangeNotification`
+  - **macOS UI 偏好**：窗口版式、分栏宽度、侧边栏展开态、外观深浅、App 图标组、Developer 菜单开关、Finder 与终端程序选择等留在 `Spooky` 表现层，继续使用 `UserDefaults` / `@AppStorage`
+- `RepositoryLocation` 采用带 `kind`（`local` / `remote`）字段的结构化持久化编码，同时向后兼容旧版 `<host>:<path>` 字符串并在解析时避免与 Windows 盘符（`^[A-Za-z]:[\\/]`）冲突；本机路径语义由 `LocalPath`（可配置等价性策略）描述，远端路径语义由纯 POSIX 规则的 `RemotePosixPath` 描述
 
 ## 仓库管理与系统集成
 

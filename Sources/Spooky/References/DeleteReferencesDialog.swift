@@ -193,8 +193,6 @@ extension DeleteReferencesDialog {
 
     /// 按对象开始删除，返回是否已开始执行。
     private func start() -> Bool {
-        let title = AppLocalization.text(keys.title)
-
         switch target {
         case .branches(let items):
             return session.deleteBranches(
@@ -204,14 +202,14 @@ extension DeleteReferencesDialog {
             )
 
         case .remoteBranches(let items):
-            return session.perform(.deleteRemoteBranches(items: items, title: title))
+            return session.perform(.deleteRemoteBranches(items: items))
 
         case .tags(let names):
             let remote = deletesRemoteTags && !remote.isEmpty ? remote : nil
-            return session.perform(.deleteTags(names: names, remote: remote, title: title))
+            return session.perform(.deleteTags(names: names, remote: remote))
 
         case .remotes(let names):
-            return session.perform(.removeRemotes(names: names, title: AppLocalization.text(keys.submit)))
+            return session.perform(.removeRemotes(names: names))
         }
     }
 }

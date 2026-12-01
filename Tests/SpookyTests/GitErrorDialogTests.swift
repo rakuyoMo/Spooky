@@ -105,10 +105,14 @@ struct GitErrorDialogTests {
     /// 断线后的恢复说明以核对结果开头；无效的 `spooky://` 链接的说明写出链接原文；两者都是只有 Close 的提示版。
     @Test("恢复说明与无效链接的提示只有 Close")
     func notices() throws {
-        let write = InterruptedWrite(title: "Push", branch: nil, time: Date())
+        let write = InterruptedWrite(operation: .sync(.push), branch: nil, time: Date())
         let recovery = RepositoryWindowController.recoveryNotice(write, snapshot: nil, in: nil) { }
 
-        #expect(recovery.message.hasPrefix(AppLocalization.text("recovery.notStarted", "Push")))
+        #expect(
+            recovery.message.hasPrefix(
+                AppLocalization.text("recovery.notStarted", OperationLocalizer.title(of: write.operation))
+            )
+        )
         Self.expectCloseOnly(recovery)
 
         // 无效链接

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RevisionComparisonState
@@ -19,8 +20,9 @@ final class RevisionComparisonState {
         let title: String
     }
 
-    /// 自动展开阈值所在的偏好域，测试注入临时域。
-    var preferences = UserDefaults.standard
+    /// 自动展开阈值与运行配置的持久化端口，测试可注入内存实现或临时偏好域。
+    @ObservationIgnored
+    var persistence: any PersistencePort = UserDefaultsPersistence()
 
     /// 比较的基准。
     private(set) var base: Side? = nil
@@ -47,7 +49,7 @@ final class RevisionComparisonState {
     private(set) var isLoadingChanges = false
 
     /// 提交或改动的读取失败。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 展开的文件。
     var expandedPaths = Set<String>()
@@ -61,7 +63,7 @@ final class RevisionComparisonState {
     private(set) var diffs: [String: CommitDiff] = [:]
 
     /// 单个文件的读取失败。
-    private(set) var diffFailures: [String: AppFailure] = [:]
+    private(set) var diffFailures: [String: CoreFailure] = [:]
 
     /// 当前仓库的执行器。
     @ObservationIgnored
@@ -156,8 +158,9 @@ final class RevisionComparisonState {
         else { return }
 
         let request = (generation, diffGeneration)
-        let options = DiffPreferences.options()
-        let threshold = RepositorySession.diffWarningBytes / 1000
+        let settings = EngineSettings.load(from: persistence)
+        let options = settings.diffOptions
+        let threshold = settings.diffWarningKilobytes
         diffFailures[path] = nil
 
         track { [weak self] in
@@ -179,7 +182,7 @@ final class RevisionComparisonState {
                     return
                 }
 
-                diffFailures[path] = AppFailure(error: error, opening: false, location: runner?.location)
+                diffFailures[path] = CoreFailure(error: error, opening: false, location: runner?.location)
             }
         }
     }
@@ -248,7 +251,7 @@ extension RevisionComparisonState {
 
                 changes = files
 
-                let threshold = preferences.integer(forKey: "historyAutoExpand")
+                let threshold = persistence.integer(forKey: "historyAutoExpand") ?? 0
 
                 if threshold > 0, files.count <= threshold {
                     expandAll(true)
@@ -276,6 +279,6 @@ extension RevisionComparisonState {
             return
         }
 
-        failure = AppFailure(error: error, opening: false, location: runner?.location)
+        failure = CoreFailure(error: error, opening: false, location: runner?.location)
     }
 }

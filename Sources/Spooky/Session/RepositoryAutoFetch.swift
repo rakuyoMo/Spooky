@@ -6,22 +6,22 @@ import SpookyKit
 
 /// 自动获取的调度：每次进入仓库视图且开启 “进入时获取” 时，待远端与连接就绪后立即获取全部符合条件的远端；
 /// 周期检查在进入仓库视图或重新计时 10 s 后首次检查，之后每 160 s 检查一次，
-/// 每次按 Settings → General 选的间隔逐个判断远端是否到期，到期的远端各自获取。
+/// 每次按引擎核心配置选的间隔逐个判断远端是否到期，到期的远端各自获取。
 ///
 /// 窗口不显示仓库或挂着 sheet 时不获取，App 在后台照常进行；sheet 关闭、修改间隔或增减远端时重新计时。
 @MainActor
 final class RepositoryAutoFetch {
     /// 设置里可选的间隔，单位秒；0 表示只手动获取。
-    static let intervals = [0, 300, 600, 1800, 3600]
+    static let intervals = EngineSettings.allowedAutoFetchIntervals
 
     /// 没改过设置时的间隔。
-    static let defaultInterval = 1800
+    static let defaultInterval = EngineSettings.defaultAutoFetchInterval
 
-    /// 间隔的偏好键。
-    static let intervalKey = "autoFetchInterval"
+    /// 间隔的持久化键。
+    static let intervalKey = EngineSettingsKey.autoFetchInterval
 
-    /// 每次进入仓库视图时是否获取远端的偏好键；没有设置时打开。
-    static let fetchOnEnterKey = "fetchOnEnterRepository"
+    /// 每次进入仓库视图时是否获取远端的持久化键；没有设置时打开。
+    static let fetchOnEnterKey = EngineSettingsKey.fetchOnEnterRepository
 
     /// 开始或重新开始计时后，第一次检查前的等待。
     static let initialDelay: TimeInterval = 10
@@ -35,8 +35,8 @@ final class RepositoryAutoFetch {
     /// 被调度的窗口会话。
     private weak var session: RepositorySession? = nil
 
-    /// 读取间隔与获取选项、记录获取时刻的偏好域，测试使用临时域。
-    private let defaults: UserDefaults
+    /// 引擎核心运行配置存储，通过显式订阅接收自动获取间隔变化。
+    private let settings: EngineSettingsStore
 
     /// 窗口是否正显示仓库且没有挂 sheet。
     private let showsRepository: @MainActor () -> Bool
@@ -53,7 +53,7 @@ final class RepositoryAutoFetch {
     /// 进入仓库视图后是否待执行一次忽略间隔的获取；等仓库读出远端并可写后执行。
     private(set) var isPendingEnterFetch = false
 
-    /// 上次计时所用的间隔，偏好变化后据此判断间隔是否改过。
+    /// 上次计时所用的间隔，配置变化后据此判断间隔是否改过。
     private var scheduledInterval: Int? = nil
 
     /// 是否正在检查；一次检查会等它开始的获取逐个结束。
@@ -62,53 +62,48 @@ final class RepositoryAutoFetch {
     /// 看下一次检查是否已到的任务。
     private var task: Task<Void, Never>? = nil
 
-    /// 观察间隔偏好的变化。
-    private var intervalObserver: (any NSObjectProtocol)? = nil
+    /// 引擎配置变更订阅句柄。
+    private var settingsSubscription: UUID? = nil
 
     /// 设置里选的间隔，单位秒；不在可选范围内时取默认值。
     var interval: Int {
-        let value = defaults.object(forKey: Self.intervalKey) as? Int ?? Self.defaultInterval
-        return Self.intervals.contains(value) ? value : Self.defaultInterval
+        EngineSettings.load(from: settings.persistence).autoFetchInterval
     }
 
     /// 每次进入仓库视图时是否获取远端；没有设置时默认打开。
     var fetchesOnEnter: Bool {
-        defaults.object(forKey: Self.fetchOnEnterKey) as? Bool ?? true
+        EngineSettings.load(from: settings.persistence).fetchesOnEnter
     }
 
     /// 为一个窗口会话建立调度，调用 `start()` 后开始计时。
     ///
     /// - Parameters:
     ///   - session: 被调度的窗口会话。
-    ///   - defaults: 读取间隔与获取选项、记录获取时刻的偏好域。
+    ///   - settings: 引擎核心运行配置存储；省略时使用会话所属引擎的配置存储。
     ///   - clock: 当前时刻。
     ///   - isNetworkAvailable: 系统网络路径是否可用。
     ///   - showsRepository: 窗口是否正显示仓库且没有挂 sheet。
     init(
         session: RepositorySession,
-        defaults: UserDefaults = .standard,
+        settings: EngineSettingsStore? = nil,
         clock: @escaping @MainActor () -> Date = Date.init,
         isNetworkAvailable: @escaping @MainActor () -> Bool = { SystemNetworkPath.shared.isSatisfied },
         showsRepository: @escaping @MainActor () -> Bool
     ) {
         self.session = session
-        self.defaults = defaults
+        self.settings = settings ?? session.engine.settings
         self.clock = clock
         self.isNetworkAvailable = isNetworkAvailable
         self.showsRepository = showsRepository
     }
 
-    /// 开始计时并观察间隔的变化；窗口关闭时调用 `stop()`。
+    /// 开始计时并订阅引擎配置变更；窗口关闭时调用 `stop()`。
     func start() {
         stop()
         SystemNetworkPath.shared.start()
 
-        intervalObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: defaults,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.intervalMayHaveChanged() }
+        settingsSubscription = settings.subscribe { [weak self] _ in
+            self?.intervalMayHaveChanged()
         }
 
         task = Task { [weak self] in
@@ -130,11 +125,11 @@ final class RepositoryAutoFetch {
         nextCheck = nil
         isPendingEnterFetch = false
 
-        if let intervalObserver {
-            NotificationCenter.default.removeObserver(intervalObserver)
+        if let settingsSubscription {
+            settings.unsubscribe(settingsSubscription)
         }
 
-        intervalObserver = nil
+        settingsSubscription = nil
     }
 
     /// 进入仓库视图：打开 “进入时获取” 时立即准备一次忽略间隔的获取；关闭时按周期自动获取重新计时。
@@ -214,7 +209,7 @@ final class RepositoryAutoFetch {
                 !Task.isCancelled,
                 session.repository == repository,
                 showsRepository(),
-                session.autoFetch(remote: remote, defaults: defaults)
+                session.autoFetch(remote: remote, persistence: settings.persistence)
             else {
                 break
             }
@@ -243,7 +238,7 @@ extension RepositoryAutoFetch {
         isChecking = false
     }
 
-    /// 偏好变化后，间隔与上次计时所用的不同就重新计时；若有待执行的进入获取则保留它。
+    /// 配置变化后，间隔与上次计时所用的不同就重新计时；若有待执行的进入获取则保留它。
     private func intervalMayHaveChanged() {
         guard task != nil, interval != scheduledInterval else {
             return
@@ -271,7 +266,7 @@ extension RepositoryAutoFetch {
         let due = ignoreInterval
             ? remotes
             : remotes.filter { remote in
-                guard let last = RemoteFetchTimes.lastFetch(of: remote, in: repository, defaults: defaults) else {
+                guard let last = RemoteFetchTimes.lastFetch(of: remote, in: repository, persistence: settings.persistence) else {
                     return true
                 }
 

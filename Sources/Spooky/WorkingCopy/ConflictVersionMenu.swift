@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
@@ -88,7 +89,7 @@ extension ConflictVersionMenu {
                 OpenWithMenuItems(
                     names: [entry.path],
                     open: { open(data, with: $0) },
-                    other: { RepositorySession.chooseApplication { open(data, with: $0) } }
+                    other: { ExternalToolDialogs.chooseApplication { open(data, with: $0) } }
                 )
             }
         } else {
@@ -138,11 +139,11 @@ extension ConflictVersionMenu {
                 do {
                     try await RepositorySession.open([url], with: application)
                 } catch {
-                    report?(AppFailure(error: error, opening: false, location: repository))
+                    report?(CoreFailure(error: error, opening: false, location: repository))
                 }
             }
         } catch {
-            report?(AppFailure(error: error, opening: false, location: repository))
+            report?(CoreFailure(error: error, opening: false, location: repository))
         }
     }
 
@@ -160,7 +161,7 @@ extension ConflictVersionMenu {
             do {
                 try data.write(to: url)
             } catch {
-                report?(AppFailure(error: error, opening: false, location: repository))
+                report?(CoreFailure(error: error, opening: false, location: repository))
             }
         }
 

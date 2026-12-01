@@ -112,13 +112,13 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
 
         // Activity 的 Remote 记录存在 Application Support 下：在后台读回上次运行留下的记录，之后定时删掉 7 天前的
         engine.activities.startSaving(
-            in: URL.applicationSupportDirectory.appending(path: "Spooky/Activity", directoryHint: .isDirectory)
+            in: engine.persistence.applicationSupportDirectory.appending(path: "Activity", directoryHint: .isDirectory)
         )
 
         // Repository 页增减计数的基准存在同一处，每个仓库一个文件，退出再打开后接着比
         engine.activities.baselineArchive = ActivityBaselineArchive(
-            directory: URL.applicationSupportDirectory.appending(
-                path: "Spooky/Baselines",
+            directory: engine.persistence.applicationSupportDirectory.appending(
+                path: "Baselines",
                 directoryHint: .isDirectory
             )
         )
@@ -718,7 +718,7 @@ extension SpookyApplicationController {
         allowsInteraction: Bool = true
     ) async -> Bool {
         guard
-            !RepositoryManagerPreferences.showsWorktrees(in: bookmarks.defaults),
+            !RepositoryManagerPreferences.showsWorktrees(in: bookmarks.persistence),
             bookmarks.bookmark(for: location) == nil,
             bookmarks.bookmark(for: repository) == nil
         else {

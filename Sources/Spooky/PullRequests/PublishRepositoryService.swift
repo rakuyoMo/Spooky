@@ -80,7 +80,6 @@ struct PublishRepositoryService {
         for targetAccounts: [HostingAccount],
         onResult: @MainActor (UUID, Result<[HostingOwner], any Error>) -> Void
     ) async {
-        let title = AppLocalization.text("publish.loadOwners.title")
         let repository = repository
         let activities = activities
 
@@ -91,7 +90,7 @@ struct PublishRepositoryService {
         await withTaskGroup(of: (UUID, Result<[HostingOwner], any Error>).self) { group in
             for (id, client) in clients {
                 group.addTask {
-                    await (id, Self.owners(using: client, title: title, repository: repository, activities: activities))
+                    await (id, Self.owners(using: client, repository: repository, activities: activities))
                 }
             }
 
@@ -113,7 +112,7 @@ struct PublishRepositoryService {
         }
 
         return try await activities.recordHosting(
-            title: AppLocalization.text("publish.checkName.title"),
+            operation: .hosting(.checkRepositoryName),
             repository: repository
         ) {
             try await client.repositoryExists(path)
@@ -127,12 +126,11 @@ extension PublishRepositoryService {
     /// 用单个账号的 API 客户端读取所有者，失败封装为 Result 供并发聚合。
     private static func owners(
         using client: HostingClient,
-        title: String,
         repository: RepositoryLocation?,
         activities: RepositoryActivities
     ) async -> Result<[HostingOwner], any Error> {
         do {
-            let owners = try await activities.recordHosting(title: title, repository: repository) {
+            let owners = try await activities.recordHosting(operation: .hosting(.loadOwners), repository: repository) {
                 try await client.owners()
             }
 

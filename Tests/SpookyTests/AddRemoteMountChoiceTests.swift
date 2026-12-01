@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 import Testing
 import TestSupport
@@ -90,7 +91,7 @@ struct AddRemoteMountChoiceTests {
 
         let asks = Mutex<[String]>([])
 
-        session.mounts.defaults = MemoryDefaults()
+        session.mounts.persistence = InMemoryPersistence()
         session.mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
         session.mounts.mounter = RemoteMounter(
             methods: { _ in [.smb, .sshfs] },
@@ -114,7 +115,7 @@ struct AddRemoteMountChoiceTests {
         #expect(asks.withLock { $0 } == ["smb true"])
         #expect(session.repository == location)
         #expect(session.mounts.status == .failed(LocalLocationFailure(.smb(status: 2))))
-        #expect(ServerLocalLocation.stored(for: location, defaults: session.mounts.defaults) == .smbMount(share: nil))
+        #expect(ServerLocalLocation.stored(for: location, persistence: session.mounts.persistence) == .smbMount(share: nil))
 
         // sshfs：记下方式，文件夹没挂上时不能用
         let folder = directory.appending(path: "mnt")
@@ -125,7 +126,10 @@ struct AddRemoteMountChoiceTests {
 
         #expect(asks.withLock { $0 } == ["smb true", "sshfs true"])
         #expect(!session.mounts.isFolderAvailable)
-        #expect(ServerLocalLocation.stored(for: location, defaults: session.mounts.defaults) == .sshfsMount(folder: folder))
+        #expect(
+            ServerLocalLocation.stored(for: location, persistence: session.mounts.persistence)
+                == .sshfsMount(folder: folder)
+        )
     }
 
     /// 选 sshfs：没选文件夹、文件夹不空时不能提交，空文件夹可以；提示项不可选。

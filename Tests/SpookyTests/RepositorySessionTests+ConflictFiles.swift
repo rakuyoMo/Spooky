@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -24,7 +25,7 @@ extension RepositorySessionTests {
 
         defer { closeOperationRepository(session, directory) }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         _ = try? await runner.run(["merge", "-q", "side"])

@@ -22,8 +22,10 @@ struct ConnectionStatusView: View {
                 }
 
                 if let failure = session.failure {
-                    DisclosureGroup(failure.title, isExpanded: $showsDetails) {
-                        FailureDetailsView(failure: failure)
+                    let localized = FailureLocalizer.localize(failure)
+
+                    DisclosureGroup(localized.title, isExpanded: $showsDetails) {
+                        FailureDetailsView(failure: localized)
                     }
                     .font(.system(size: 11))
                 }

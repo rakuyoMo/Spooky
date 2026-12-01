@@ -207,9 +207,7 @@ extension CommandBoundaryTests {
                             track: false,
                             checkout: true,
                             pinned: false,
-                            parent: nil,
-                            title: "Create Branch",
-                            progress: "Checking Out…"
+                            parent: nil
                         )
                     )
                 )
@@ -222,8 +220,7 @@ extension CommandBoundaryTests {
                 session.perform(
                     .renameLocalBranch(
                         referenceID: "refs/heads/topic/boundary",
-                        to: "topic/renamed",
-                        title: "Rename Branch"
+                        to: "topic/renamed"
                     )
                 )
             )
@@ -246,7 +243,7 @@ extension CommandBoundaryTests {
         #expect(session.tags.contains { $0.name == "v1.0.0" })
 
         try await fixture.perform {
-            #expect(session.perform(.deleteTags(names: ["v1.0.0"], remote: nil, title: "Delete Tag")))
+            #expect(session.perform(.deleteTags(names: ["v1.0.0"], remote: nil)))
         }
         #expect(!session.tags.contains { $0.name == "v1.0.0" })
     }
@@ -287,7 +284,7 @@ extension CommandBoundaryTests {
         session.selectedRemote = "alpha"
 
         try await fixture.perform {
-            #expect(session.perform(.renameRemote(remote: "alpha", to: "alpha-new", title: "Rename Remote")))
+            #expect(session.perform(.renameRemote(remote: "alpha", to: "alpha-new")))
         }
         #expect(session.selectedRemote == "alpha-new")
 
@@ -297,8 +294,7 @@ extension CommandBoundaryTests {
                     .addRemoteRefspec(
                         value: "+refs/tags/*:refs/tags/*",
                         remote: "alpha-new",
-                        push: false,
-                        title: "Add Refspec"
+                        push: false
                     )
                 )
             )
@@ -308,7 +304,7 @@ extension CommandBoundaryTests {
         #expect(config.fetchRefspecs.contains("+refs/tags/*:refs/tags/*"))
 
         try await fixture.perform {
-            #expect(session.perform(.removeRemotes(names: ["alpha-new"], title: "Remove Remote")))
+            #expect(session.perform(.removeRemotes(names: ["alpha-new"])))
         }
         #expect(session.selectedRemote == "beta")
     }

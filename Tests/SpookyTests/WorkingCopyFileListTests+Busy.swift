@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -95,7 +96,7 @@ extension WorkingCopyFileListTests {
         #expect(checkboxes(list).map(\.state) == [.on, .on, .off])
 
         // 其它窗口改动索引的写操作执行期间：所有行变灰，勾选框禁用
-        let staging = RepositoryWrite(location: fixture.location, session: nil, title: "Stage")
+        let staging = RepositoryWrite(location: fixture.location, session: nil, operation: .workingCopy(.stage))
         #expect(session.engine.writeQueue.begin(staging))
         render(list)
 
@@ -108,7 +109,7 @@ extension WorkingCopyFileListTests {
         let fetching = RepositoryWrite(
             location: fixture.location,
             session: nil,
-            title: "Fetch",
+            operation: .sync(.fetch),
             touchesWorkingCopy: false
         )
 
@@ -167,7 +168,7 @@ extension WorkingCopyFileListTests {
         let fetching = RepositoryWrite(
             location: location,
             session: nil,
-            title: "Fetch",
+            operation: .sync(.fetch),
             touchesWorkingCopy: false
         )
 
@@ -192,11 +193,11 @@ extension WorkingCopyFileListTests {
         #expect(checkboxes(list).map(\.state) == [.on, .on])
 
         // 在活动区取消：目标状态撤回，并进的请求一并丢弃
-        let record = try #require(session.activities.items.first { $0.state == "activity.waiting" })
+        let record = try #require(session.activities.items.first { $0.status == .waiting })
         record.cancel?()
         render(list)
 
-        #expect(record.state == "activity.cancelled")
+        #expect(record.status == .cancelled)
         #expect(session.staging == .idle && session.queuedStaging.isEmpty && session.stagingOverrides.isEmpty)
         #expect(checkboxes(list).map(\.state) == [.off, .off])
 
@@ -221,7 +222,7 @@ extension WorkingCopyFileListTests {
         let fetching = RepositoryWrite(
             location: location,
             session: nil,
-            title: "Fetch",
+            operation: .sync(.fetch),
             touchesWorkingCopy: false
         )
 
@@ -237,7 +238,7 @@ extension WorkingCopyFileListTests {
         #expect(!session.canCommit)
 
         // 在活动区取消：恢复可提交，草稿不变
-        let record = try #require(session.activities.items.first { $0.state == "activity.waiting" })
+        let record = try #require(session.activities.items.first { $0.status == .waiting })
         record.cancel?()
 
         #expect(!session.isCommitting)

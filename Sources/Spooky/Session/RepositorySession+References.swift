@@ -118,7 +118,7 @@ extension RepositorySession {
             { runner, output in
                 try await RepositoryReferences(runner: runner).fastForward(reference.id, onOutput: output.receive)
             },
-            title: AppLocalization.text("branch.fastForward", reference.name),
+            operation: .branch(.fastForward(reference.name)),
             undo: .reversible,
             available: { $0.canFastForward(reference) }
         )
@@ -134,7 +134,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).setUpstream(upstream.id, for: branch.id)
             },
-            title: AppLocalization.text("branch.tracking.set"),
+            operation: .branch(.setTracking),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canManage(branch) }
@@ -151,7 +151,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).unsetUpstream(of: branch.id)
             },
-            title: AppLocalization.text("branch.tracking.remove"),
+            operation: .branch(.removeTracking),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canManage(branch) }
@@ -176,7 +176,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).setParent(parent, of: id)
             },
-            title: AppLocalization.text("branch.parent.set"),
+            operation: .branch(.setParent),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canManage(branch) }
@@ -193,7 +193,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).setParent(nil, of: branch.id)
             },
-            title: AppLocalization.text("branch.parent.remove"),
+            operation: .branch(.removeParent),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canManage(branch) }
@@ -239,11 +239,11 @@ extension RepositorySession {
 
                     pending.offer.withLock { $0 = offer }
 
-                    let key = branches.count - names.count == 1 ? "branch.delete" : "branch.deleteMultiple"
-                    output.steps?.rename(AppLocalization.text(key))
+                    let deletedCount = branches.count - names.count
+                    output.steps?.rename(deletedCount == 1 ? .branch(.delete) : .branch(.deleteMultiple))
                 }
             },
-            title: AppLocalization.text(branches.count == 1 ? "branch.delete" : "branch.deleteMultiple"),
+            operation: branches.count == 1 ? .branch(.delete) : .branch(.deleteMultiple),
             target: tracked ? .push(upstream) : nil,
             touchesWorkingCopy: false,
             undo: tracked ? .deletingBranch(withUpstream: branches[0]) : .reversible
@@ -282,7 +282,7 @@ extension RepositorySession {
             { runner, output in
                 try await RepositoryTags(runner: runner).pushAll(to: remote, onOutput: output.receive)
             },
-            title: AppLocalization.text("tag.pushAll", remote),
+            operation: .tag(.pushAll(remote: remote)),
             target: .push(remote),
             touchesWorkingCopy: false,
             undo: .unrecorded
@@ -295,7 +295,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryRemotes(runner: runner).setSkipsFetchAll(skips, for: remote)
             },
-            title: AppLocalization.text("remote.skipFetchAll.title"),
+            operation: .remote(.skipFetchAll),
             touchesWorkingCopy: false,
             undo: .changingRemote(remote)
         )
@@ -304,18 +304,13 @@ extension RepositorySession {
     /// 确认后删除推送地址，此后推送用获取地址。
     func confirmUnsetPushURL(of remote: String) {
         let repository = repository
-        let title = AppLocalization.text("remote.pushURL.unset")
 
-        onConfirm?(ConfirmationRequest(
-            title: title,
-            message: AppLocalization.text("remote.pushURL.unset.confirm"),
-            submitTitle: AppLocalization.text("remote.pushURL.unset.submit")
-        ) { [weak self] in
+        onConfirm?(ConfirmationRequest(prompt: .unsetRemotePushURL) { [weak self] in
             guard let self, self.repository == repository else { return }
 
             performGit(
                 { runner, _ in try await RepositoryRemotes(runner: runner).unsetPushURL(of: remote) },
-                title: title,
+                operation: .remote(.unsetPushURL),
                 touchesWorkingCopy: false,
                 undo: .changingRemote(remote)
             )
@@ -325,20 +320,16 @@ extension RepositorySession {
     /// 确认后删除一条 refspec。
     func confirmRemoveRefspec(_ refspec: String, from remote: String, push: Bool) {
         let repository = repository
-        let title = AppLocalization.text(push ? "remote.refspec.deletePush" : "remote.refspec.deleteFetch")
+        let operation: OperationDescriptor = push ? .remote(.deletePushRefspec) : .remote(.deleteFetchRefspec)
 
-        onConfirm?(ConfirmationRequest(
-            title: title,
-            message: AppLocalization.text("remote.refspec.delete.confirm", refspec),
-            submitTitle: AppLocalization.text("remote.action.delete")
-        ) { [weak self] in
+        onConfirm?(ConfirmationRequest(prompt: .deleteRemoteRefspec(refspec: refspec, push: push)) { [weak self] in
             guard let self, self.repository == repository else { return }
 
             performGit(
                 { runner, _ in
                     try await RepositoryRemotes(runner: runner).removeRefspec(refspec, from: remote, push: push)
                 },
-                title: title,
+                operation: operation,
                 touchesWorkingCopy: false,
                 undo: .changingRemote(remote)
             )
@@ -362,7 +353,7 @@ extension RepositorySession {
 
                 NSWorkspace.shared.open(url)
             } catch {
-                self?.onFailure?(AppFailure(error: error, opening: false, location: repository))
+                self?.onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }
         }
     }

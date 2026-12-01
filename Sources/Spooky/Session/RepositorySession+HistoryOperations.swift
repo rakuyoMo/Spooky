@@ -32,7 +32,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryRewrite(runner: runner).cherryPick(path: path, originalPath: originalPath, from: id)
             },
-            title: AppLocalization.text("files.applyPatch"),
+            operation: .files(.applyPatch),
             undo: .reversible
         )
     }

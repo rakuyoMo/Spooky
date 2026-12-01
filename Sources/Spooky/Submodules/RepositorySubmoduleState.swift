@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RepositorySubmoduleState
@@ -24,7 +25,7 @@ final class RepositorySubmoduleState {
     private(set) var isLoaded = false
 
     /// 最近一次读取清单的失败。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 子模块详情里显示的子模块路径。
     var selectedPath: String? = nil
@@ -100,7 +101,7 @@ final class RepositorySubmoduleState {
         let service = RepositorySubmodules(runner: runner)
 
         return try await activities.recordRead(
-            [AppLocalization.text("activity.read.submodules")],
+            [.read(.submodules)],
             in: location,
             records: records,
             results: { loaded in
@@ -108,8 +109,9 @@ final class RepositorySubmoduleState {
                     loaded.submodules,
                     summaries: loaded.details.compactMapValues(\.summary)
                 )
+                let counts = await activities.changes(of: .submodules, items: items, in: location)
 
-                return [await activities.changes(of: .submodules, items: items, in: location)]
+                return [.readChanges(counts)]
             }
         ) {
             async let listed = service.list()
@@ -149,7 +151,7 @@ final class RepositorySubmoduleState {
                 failure = nil
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request else { return }

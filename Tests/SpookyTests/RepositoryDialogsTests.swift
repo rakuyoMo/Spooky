@@ -175,7 +175,7 @@ extension RepositoryDialogsTests {
 
     /// 被本地改动挡住的检出。
     private static func autoStash() -> AutoStashRequest {
-        AutoStashRequest(title: "Check Out", error: CancellationError()) { _, _ in }
+        AutoStashRequest(operation: .rewrite(.checkout), error: CancellationError()) { _, _ in }
     }
 
     /// 打开时仓库为空的版本对话框。

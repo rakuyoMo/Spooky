@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -31,7 +32,7 @@ extension SidebarSessionTests {
 extension SidebarSessionTests {
     /// 另一个写操作占着仓库时，检出、合并、拉取、推送、新建分支、删除分支与储藏的入口都可用。
     private func checkBusyRules(in session: RepositorySession, location: RepositoryLocation) throws {
-        let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
+        let holder = RepositoryWrite(location: location, session: nil, operation: .custom("Hold"))
         #expect(session.engine.writeQueue.begin(holder))
         defer { session.engine.writeQueue.finish(holder) }
 
@@ -68,7 +69,7 @@ extension SidebarSessionTests {
             if case .autoStash(let request) = $0 { requests.append(request) }
         }
 
-        let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
+        let holder = RepositoryWrite(location: location, session: nil, operation: .custom("Hold"))
         #expect(session.engine.writeQueue.begin(holder))
 
         // 确认在点的时候出现，确认后排进队列
@@ -78,10 +79,10 @@ extension SidebarSessionTests {
         try #require(confirmations.count == 1)
         confirmations[0].action()
 
-        let checkout = try #require(session.activities.items.first { $0.state == "activity.waiting" })
+        let checkout = try #require(session.activities.items.first { $0.status == .waiting })
         #expect(requests.isEmpty)
 
-        session.performGit({ _, _ in }, title: "After", touchesWorkingCopy: false)
+        session.performGit({ _, _ in }, operation: .custom("After"), touchesWorkingCopy: false)
         let after = try #require(session.activities.items.first { $0.title == "After" })
 
         // 轮到时询问储藏，占着轮次
@@ -90,14 +91,14 @@ extension SidebarSessionTests {
         let turn = try #require(requests.first?.turn)
 
         #expect(session.engine.writeQueue.executing(in: location) == nil)
-        #expect(checkout.state == "activity.waiting")
-        #expect(after.state == "activity.waiting")
+        #expect(checkout.status == .waiting)
+        #expect(after.status == .waiting)
 
         // 中止询问：检出取消，后面的接着执行
         session.engine.writeQueue.cancel(turn)
-        #expect(checkout.state == "activity.cancelled")
+        #expect(checkout.status == .cancelled)
 
-        await until { after.state == "activity.finished" }
+        await until { after.status == .finished }
         await settle(session)
 
         #expect(confirmations.count == 1)
@@ -113,13 +114,13 @@ extension SidebarSessionTests {
     ) async throws {
         session.onStashRequest = { _ in Issue.record("跳过的检出不询问储藏") }
 
-        let holder = RepositoryWrite(location: location, session: nil, title: "Hold")
+        let holder = RepositoryWrite(location: location, session: nil, operation: .custom("Hold"))
         #expect(session.engine.writeQueue.begin(holder))
 
         let main = try #require(session.history.branches.first { $0.id == "refs/heads/main" })
         session.doubleClick(main, in: .currentWindow) { Issue.record("正在写入时不响铃") }
 
-        let checkout = try #require(session.activities.items.first { $0.state == "activity.waiting" })
+        let checkout = try #require(session.activities.items.first { $0.status == .waiting })
 
         // 等待期间进入合并，写操作结束时的刷新读出它
         let head = try await runner.run(["rev-parse", "HEAD"])
@@ -129,9 +130,9 @@ extension SidebarSessionTests {
 
         session.refresh(full: true)
         session.engine.writeQueue.finish(holder)
-        await until { checkout.state != "activity.waiting" }
+        await until { checkout.status != .waiting }
 
-        #expect(checkout.state == "activity.skipped")
+        #expect(checkout.status == .skipped)
         #expect(checkout.log.contains(AppLocalization.text("queue.notRun")))
         #expect(session.context?.operation != nil)
         #expect(session.status?.branch.head == "other")

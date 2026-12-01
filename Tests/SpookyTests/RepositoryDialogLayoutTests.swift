@@ -45,7 +45,7 @@ struct RepositoryDialogLayoutTests {
         try Self.expectTexts(["Title", "Message", "Error"], in: options, startingAt: option.frame.minX)
 
         // 本机仓库正有写操作，短标签，没有错误：提交照常可用，点了排队
-        let holder = RepositoryWrite(location: .local(path: "/tmp/spooky-dialog"), session: nil, title: "Hold")
+        let holder = RepositoryWrite(location: .local(path: "/tmp/spooky-dialog"), session: nil, operation: .custom("Hold"))
         #expect(local.engine.writeQueue.begin(holder))
         defer { local.engine.writeQueue.finish(holder) }
 

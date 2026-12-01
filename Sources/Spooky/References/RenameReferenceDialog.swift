@@ -183,8 +183,6 @@ extension RenameReferenceDialog {
 
     /// 捕获表单值后开始写入；服务器已断开或仓库已切换时表单保持打开。
     private func submit() {
-        let title = AppLocalization.text(keys.title)
-
         guard session.repository == repository else {
             return
         }
@@ -193,13 +191,13 @@ extension RenameReferenceDialog {
             switch target {
             case .branch(let reference):
                 if let parts = session.remoteParts(of: reference) {
-                    .renameRemoteBranch(branch: parts.branch, on: parts.remote, to: name, title: title)
+                    .renameRemoteBranch(branch: parts.branch, on: parts.remote, to: name)
                 } else {
-                    .renameLocalBranch(referenceID: reference.id, to: name, title: title)
+                    .renameLocalBranch(referenceID: reference.id, to: name)
                 }
 
             case .remote(let remote):
-                .renameRemote(remote: remote, to: name, title: title)
+                .renameRemote(remote: remote, to: name)
             }
 
         if session.perform(command) {

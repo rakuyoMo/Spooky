@@ -17,16 +17,8 @@ extension UndoRecording {
         .inverse { _ in
             UndoInverse(
                 undo: { runner, _ in try await RepositoryRemotes(runner: runner).undoRename(name, to: newName) },
-                afterUndo: { session in
-                    if session.selectedRemote == newName {
-                        session.selectedRemote = name
-                    }
-                },
-                afterRedo: { session in
-                    if session.selectedRemote == name {
-                        session.selectedRemote = newName
-                    }
-                }
+                afterUndo: .selectRemote(name, whenSelected: newName),
+                afterRedo: .selectRemote(newName, whenSelected: name)
             )
         }
     }

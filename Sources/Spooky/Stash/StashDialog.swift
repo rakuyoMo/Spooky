@@ -275,3 +275,21 @@ extension StashDialog {
         if started { close() }
     }
 }
+
+// MARK: - RepositoryStashState + Presentation
+
+extension RepositoryStashState {
+    /// 自动储藏的默认说明：产品名加保存时刻，如 “Spooky Auto-Stash: 2026-11-13 20:48:17 -0800”。
+    ///
+    /// - Parameters:
+    ///   - date: 保存的时刻。
+    ///   - timeZone: 写出时刻用的时区。
+    static func autoStashMessage(at date: Date, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+
+        return AppLocalization.text("stash.autoStash.message", formatter.string(from: date))
+    }
+}

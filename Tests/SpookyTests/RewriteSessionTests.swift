@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -82,7 +83,7 @@ struct RewriteSessionTests {
         defer { cleanUp(session, directory) }
 
         var stashRequests: [StashRequest] = []
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onStashRequest = { stashRequests.append($0) }
         session.onFailure = { failures.append($0) }
 

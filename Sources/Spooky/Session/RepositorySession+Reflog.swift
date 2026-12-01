@@ -37,18 +37,9 @@ extension RepositorySession {
         }
 
         let request = generation
-        let title = AppLocalization.text("reflog.restore.title")
-        let message = AppLocalization.text(
-            "reflog.restore.message",
-            branch.name,
-            entry.commit.shortID,
-            repository.displayPath
-        )
 
         onConfirm?(ConfirmationRequest(
-            title: title,
-            message: message,
-            submitTitle: AppLocalization.text("reflog.restore.submit")
+            prompt: .restoreReflog(branch: branch.name, shortID: entry.commit.shortID, location: repository)
         ) { [weak self] in
             guard let self, generation == request else { return }
 
@@ -57,7 +48,7 @@ extension RepositorySession {
                     try await RepositoryReflog(runner: runner)
                         .restore(branch.id, to: entry.commit.id, expected: branch.objectID)
                 },
-                title: title,
+                operation: .rewrite(.restoreReflog),
                 touchesWorkingCopy: false,
                 undo: .reversible,
                 available: { $0.canRestoreReflogBranch(to: entry) }

@@ -563,17 +563,6 @@ extension RepositoryOperationDialog {
 // MARK: - Actions
 
 extension RepositoryOperationDialog {
-    /// 执行期间工作区整页进度的标题：拉取、合并，以及勾选了检出的新建与跟踪分支占用工作区，其余为 nil。
-    private var workspaceProgressTitle: String? {
-        switch request.kind {
-        case .pull: AppLocalization.text("sync.step.pull")
-        case .merge: AppLocalization.text("workspaceProgress.merge")
-        case .create where checkout, .track where trackCheckout:
-            AppLocalization.text("workspaceProgress.checkoutBranch", name)
-        case .create, .track, .fetch, .push, .publish: nil
-        }
-    }
-
     /// 表单默认值来自 HEAD 跟踪关系或入口指定对象。
     private func prepare() {
         let head = branches.first { $0.id == "refs/heads/" + (session.status?.branch.head ?? "") }
@@ -668,8 +657,7 @@ extension RepositoryOperationDialog {
             checkout: checksOut,
             pinned: creating && pin,
             parent: parentBranch,
-            title: AppLocalization.text(request.kind.rawValue),
-            progress: workspaceProgressTitle
+            isTrackingRemote: !creating
         )
     }
 
@@ -725,7 +713,6 @@ extension RepositoryOperationDialog {
 
     /// 按表单构建结构化仓库命令并提交；仓库暂不可写时表单保持打开，已填写的参数原样保留。
     private func perform() {
-        let title = AppLocalization.text(request.kind.rawValue)
         let revision = session.revision(for: source)
 
         let command: RepositoryCommand =
@@ -739,27 +726,24 @@ extension RepositoryOperationDialog {
                         remote: allRemotes ? nil : remote,
                         prune: prune,
                         allTags: allTags,
-                        submodules: fetchSubmodules,
-                        title: title
+                        submodules: fetchSubmodules
                     )
                 )
 
             case .pull:
-                pullCommand(revision: revision, title: title)
+                pullCommand(revision: revision)
 
             case .push:
-                pushCommand(title: title)
+                pushCommand()
 
             case .publish:
-                publishCommand(title: title)
+                publishCommand()
 
             case .merge:
                 .merge(
                     RepositoryCommand.Merge(
                         revision: revision,
-                        options: mergeConfiguration(),
-                        title: title,
-                        progress: workspaceProgressTitle
+                        options: mergeConfiguration()
                     )
                 )
             }
@@ -768,7 +752,7 @@ extension RepositoryOperationDialog {
     }
 
     /// 按表单构建拉取命令。
-    private func pullCommand(revision: String, title: String) -> RepositoryCommand {
+    private func pullCommand(revision: String) -> RepositoryCommand {
         let selected = branches.first { $0.id == revision }
         let pullRemote = selected.flatMap { session.history.snapshot?.remote(for: $0) }
         let pullBranch = selected.map { "refs/heads/" + remoteBranchName($0.id) }
@@ -779,15 +763,13 @@ extension RepositoryOperationDialog {
                 branch: pullBranch,
                 rebase: rebase,
                 verifySignatures: pullVerify,
-                skipHooks: skipHooks,
-                title: title,
-                progress: workspaceProgressTitle
+                skipHooks: skipHooks
             )
         )
     }
 
     /// 按表单构建推送命令。
-    private func pushCommand(title: String) -> RepositoryCommand {
+    private func pushCommand() -> RepositoryCommand {
         let destination = pushTarget()
         let push = pushConfiguration()
 
@@ -797,14 +779,13 @@ extension RepositoryOperationDialog {
                 remote: destination.remote,
                 destination: destination.branch,
                 options: push.options,
-                lease: push.lease,
-                title: title
+                lease: push.lease
             )
         )
     }
 
     /// 按表单构建发布分支命令。
-    private func publishCommand(title: String) -> RepositoryCommand {
+    private func publishCommand() -> RepositoryCommand {
         let destination = pushTarget()
 
         return .publishBranch(
@@ -813,8 +794,7 @@ extension RepositoryOperationDialog {
                 remote: destination.remote,
                 destination: destination.branch,
                 setUpstream: upstream,
-                skipHooks: skipHooks,
-                title: title
+                skipHooks: skipHooks
             )
         )
     }

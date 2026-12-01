@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RepositoryWorktreeState
@@ -15,7 +16,7 @@ final class RepositoryWorktreeState {
     private(set) var isLoaded = false
 
     /// 最近一次读取清单的失败。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 工作树详情里显示的工作树路径。
     var selectedPath: String? = nil
@@ -77,7 +78,7 @@ final class RepositoryWorktreeState {
         task = Task { [weak self] in
             do {
                 let worktrees = try await activities.recordRead(
-                    [AppLocalization.text("activity.read.worktrees")],
+                    [.read(.worktrees)],
                     in: runner.location,
                     records: records
                 ) {
@@ -91,7 +92,7 @@ final class RepositoryWorktreeState {
                 onLoad?()
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request else { return }

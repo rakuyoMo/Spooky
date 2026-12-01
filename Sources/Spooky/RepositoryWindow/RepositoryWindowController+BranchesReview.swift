@@ -108,12 +108,12 @@ extension RepositoryWindowController {
             window?.isKeyWindow ?? false,
             window?.attachedSheet == nil,
             session.canWrite,
-            !checksInterval || BranchArchiving.isDue(for: repository)
+            !checksInterval || BranchArchiving.isDue(for: repository, persistence: session.engine.persistence)
         else {
             return
         }
 
-        BranchArchiving.recordCheck(for: repository)
+        BranchArchiving.recordCheck(for: repository, persistence: session.engine.persistence)
 
         let candidates = session.archiveCandidates(automatic: true)
 

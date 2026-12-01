@@ -110,7 +110,7 @@ extension PullRequestListTests {
         let listReads = { RequestServer.log(of: fixture.host).count { $0.contains("/merge_requests?") } }
 
         let coordinator = SpookyApplicationController(
-            bookmarks: RepositoryBookmarks(defaults: state.defaults),
+            bookmarks: RepositoryBookmarks(persistence: state.persistence),
             recentDocuments: .ignoring
         )
 

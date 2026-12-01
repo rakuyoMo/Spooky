@@ -3,19 +3,19 @@ import SpookyKit
 
 // MARK: - UndoMenuState
 
-/// 撤销或重做菜单项此刻的状态。
-enum UndoMenuState: Equatable {
+/// 撤销或重做菜单项此刻的结构化状态。
+enum UndoMenuState: Equatable, Sendable {
     /// 没有可撤销或重做的操作。
     case empty
 
-    /// 上一个写操作不能撤销，附操作名称。
-    case irreversible(String)
+    /// 上一个写操作不能撤销，附结构化操作描述符。
+    case irreversible(OperationDescriptor)
 
-    /// 可以执行，附操作名称。
-    case available(String)
+    /// 可以执行，附结构化操作描述符。
+    case available(OperationDescriptor)
 
-    /// 有记录但此刻不能执行，附操作名称与原因的文案键。
-    case blocked(String, reason: String)
+    /// 有记录但此刻不能执行，附结构化操作描述符与阻塞原因枚举。
+    case blocked(OperationDescriptor, reason: UndoBlockedReason)
 }
 
 // MARK: - Undo
@@ -26,7 +26,7 @@ extension RepositorySession {
         repository.map(engine.undoHistory(for:))
     }
 
-    /// 撤销或重做此刻能否执行；不能执行时给出原因，菜单据此显示。
+    /// 撤销或重做此刻能否执行；不能执行时给出结构化原因，菜单据此显示。
     ///
     /// 这里只用界面已经读到的结果粗略核对，执行前核心库还会完整核对一次。
     func undoMenuState(redo: Bool) -> UndoMenuState {
@@ -35,7 +35,7 @@ extension RepositorySession {
         }
 
         guard let entry = redo ? history.redoEntries.last : history.undoEntries.last else {
-            return !redo ? history.irreversibleTitle.map(UndoMenuState.irreversible) ?? .empty : .empty
+            return !redo ? history.irreversibleOperation.map(UndoMenuState.irreversible) ?? .empty : .empty
         }
 
         // 撤销放弃的正是仓库停着的那个操作时，进行中的操作不挡住它
@@ -53,17 +53,17 @@ extension RepositorySession {
             || (operation != nil && operation != aborted)
 
         if busy {
-            return .blocked(entry.title, reason: "undo.reason.busy")
+            return .blocked(entry.operation, reason: .busy)
         }
 
         // 服务器断线时结果未知，重连后的完整刷新核对过才允许
         if repository.host != nil, connectionState != .connected || interruptedWrite != nil {
-            return .blocked(entry.title, reason: "undo.reason.disconnected")
+            return .blocked(entry.operation, reason: .disconnected)
         }
 
         // 反向操作的前提在执行时核对
         guard case .snapshot(let before, let after, _) = entry.change else {
-            return .available(entry.title)
+            return .available(entry.operation)
         }
 
         // 仓库应处的状态：撤销时是操作后，重做时是操作前
@@ -73,10 +73,10 @@ extension RepositorySession {
 
         // 正在刷新时读到的可能还是写入前的状态，对不上时先当作忙碌
         guard let status, expected.resembles(status: status, references: references, stashes: stashIDs) else {
-            return .blocked(entry.title, reason: isRefreshing ? "undo.reason.busy" : "undo.reason.changed")
+            return .blocked(entry.operation, reason: isRefreshing ? .busy : .changed)
         }
 
-        return .available(entry.title)
+        return .available(entry.operation)
     }
 
     /// 撤销最近一次操作：快照记录核对仓库仍是操作后的状态，再恢复成操作前，移进废纸篓的项移回原处；反向操作记录执行反向操作。
@@ -112,15 +112,15 @@ extension RepositorySession {
                     try await inverse.undo(runner, output)
                 }
             },
-            title: UndoManager().undoMenuTitle(forUndoActionName: entry.title),
+            operation: .undo(entry.operation),
             target: target,
             undo: .unrecorded
         ) { [weak self] in
             history.finishUndo(entry)
 
-            // 反向操作按撤销后的仓库调整选中
-            if let self, case .inverse(_, _, _, let inverse) = entry.change {
-                inverse.afterUndo?(self)
+            // 反向操作按结构化副作用调整窗口选中
+            if let self, case .inverse(_, _, _, let inverse) = entry.change, let effect = inverse.afterUndo {
+                apply(effect)
             }
         }
     }
@@ -134,7 +134,7 @@ extension RepositorySession {
             let entry = history.redoEntries.last
         else { return }
 
-        let title = UndoManager().redoMenuTitle(forUndoActionName: entry.title)
+        let operation = OperationDescriptor.redo(entry.operation)
 
         switch entry.change {
         case .snapshot(let before, let after, let trashed):
@@ -146,7 +146,7 @@ extension RepositorySession {
                     try await RepositoryUndo(runner: runner.recording(trash: log))
                         .restore(after, expecting: before, message: "redo", trashing: trashed)
                 },
-                title: title,
+                operation: operation,
                 undo: .unrecorded
             ) {
                 history.finishRedo(entry, change: .snapshot(before: before, after: after, trashed: log.items))
@@ -174,16 +174,26 @@ extension RepositorySession {
                         await history.finishRedo(entry, change: nil)
 
                     case .unavailable:
-                        await history.recordIrreversible(entry.title)
+                        await history.recordIrreversible(entry.operation)
                     }
                 },
-                title: title,
+                operation: operation,
                 target: target,
                 undo: .unrecorded
             ) { [weak self] in
-                if let self {
-                    inverse.afterRedo?(self)
+                if let self, let effect = inverse.afterRedo {
+                    apply(effect)
                 }
+            }
+        }
+    }
+
+    /// 解释并应用撤销或重做完成后的结构化副作用。
+    func apply(_ effect: PostUndoEffect) {
+        switch effect {
+        case .selectRemote(let target, let expected):
+            if selectedRemote == expected {
+                selectedRemote = target
             }
         }
     }
@@ -191,13 +201,10 @@ extension RepositorySession {
     /// 按声明包装写操作：可撤销的操作前后各记一次状态，连同移进废纸篓的项成功改动仓库后登记；
     /// 给出反向操作的在操作之前准备，成功后按推送结果核对再登记；不能撤销的操作成功后清空撤销栈。
     ///
-    /// 操作前有进行中的操作或冲突、操作后停在进行中的状态、删掉的未跟踪文件找不回内容，
-    /// 或移进废纸篓的项不知道位置时，都按不能撤销处理。
-    ///
     /// - Parameter target: 操作记在 Activity 的 Remote 页的对象，随反向操作记录保存，重做时记在同一页。
     func recordingUndo(
         _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
-        title: String,
+        operation: OperationDescriptor,
         target: ActivityTarget?,
         recording: UndoRecording
     ) -> @Sendable (GitRunner, WriteContext) async throws -> Void {
@@ -212,7 +219,7 @@ extension RepositorySession {
         case .irreversible:
             return { runner, output in
                 try await action(runner, output)
-                await history.recordIrreversible(title)
+                await history.recordIrreversible(operation)
             }
 
         case .inverse(let prepare):
@@ -226,7 +233,7 @@ extension RepositorySession {
                 case .inverse(let inverse):
                     await history.record(
                         RepositoryUndoEntry(
-                            title: title,
+                            operation: operation,
                             change: .inverse(prepare: prepare, action: action, target: target, inverse: inverse)
                         )
                     )
@@ -235,15 +242,15 @@ extension RepositorySession {
                     break
 
                 case .unavailable:
-                    await history.recordIrreversible(title)
+                    await history.recordIrreversible(operation)
                 }
             }
 
         case .reversible:
-            return recordingSnapshots(action, title: title, target: target, asksToStash: false, history: history)
+            return recordingSnapshots(action, operation: operation, target: target, asksToStash: false, history: history)
 
         case .reversibleAskingToStash:
-            return recordingSnapshots(action, title: title, target: target, asksToStash: true, history: history)
+            return recordingSnapshots(action, operation: operation, target: target, asksToStash: true, history: history)
         }
     }
 }
@@ -271,12 +278,12 @@ extension RepositorySession {
         guard
             entry.asksToStash,
             modified,
-            Self.offersAutoStash,
+            offersAutoStash,
             let onStashRequest,
             case .snapshot(let before, let after, _) = entry.change
         else { return false }
 
-        let title = UndoManager().undoMenuTitle(forUndoActionName: entry.title)
+        let operation = OperationDescriptor.undo(entry.operation)
 
         // 给出储藏说明时先储藏再恢复，新储藏保留在储藏列表里
         let restore = { @Sendable (runner: GitRunner, stash: String?) in
@@ -292,13 +299,13 @@ extension RepositorySession {
         }
 
         let request = AutoStashRequest(
-            title: title,
+            operation: operation,
             error: nil,
             action: { runner, _ in try await restore(runner, nil) },
             undo: .unrecorded,
             keepsStash: true,
             stashing: { [weak self] message in
-                self?.performGit({ runner, _ in try await restore(runner, message) }, title: title, undo: .unrecorded)
+                self?.performGit({ runner, _ in try await restore(runner, message) }, operation: operation, undo: .unrecorded)
                     ?? false
             }
         )
@@ -308,12 +315,10 @@ extension RepositorySession {
     }
 
     /// 可撤销的操作前后各记一次状态，连同移进废纸篓的项成功改动仓库后登记；操作单独记下的部分各记一步，
-    /// 改写了名称时按改写后的名称登记。合并与反转停在冲突上时记成放弃它的反向操作。
-    ///
-    /// - Parameter asksToStash: 撤销时工作区有已跟踪文件的改动，先询问是否储藏；记在最后一步上。
+    /// 改写了操作描述符时按改写后的登记。合并与反转停在冲突上时记成放弃它的反向操作。
     private func recordingSnapshots(
         _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void,
-        title: String,
+        operation: OperationDescriptor,
         target: ActivityTarget?,
         asksToStash: Bool,
         history: RepositoryUndoHistory
@@ -325,7 +330,7 @@ extension RepositorySession {
 
             let recording = SnapshotRecording(
                 action: action,
-                title: title,
+                operation: operation,
                 target: target,
                 asksToStash: asksToStash,
                 steps: UndoSteps(),
@@ -346,7 +351,7 @@ extension RepositorySession {
             }
 
             guard let entries = await recording.entries(before: before, trashed: log.items) else {
-                await history.recordIrreversible(recording.name)
+                await history.recordIrreversible(recording.resolvedOperation)
                 return
             }
 
@@ -364,8 +369,8 @@ private struct SnapshotRecording {
     /// 写操作本身，停在冲突上的合并与反转重做时再执行它。
     let action: @Sendable (GitRunner, WriteContext) async throws -> Void
 
-    /// 写操作的名称。
-    let title: String
+    /// 写操作的结构化描述符。
+    let operation: OperationDescriptor
 
     /// 写操作记在 Activity 的 Remote 页的对象，重做时记在同一页。
     let target: ActivityTarget?
@@ -379,19 +384,12 @@ private struct SnapshotRecording {
     /// 读取与核对仓库状态。
     let undo: RepositoryUndo
 
-    /// 最后一步的名称：操作改写过时用改写后的。
-    var name: String {
-        steps.title ?? title
+    /// 最后一步的操作描述符：操作改写过时用改写后的。
+    var resolvedOperation: OperationDescriptor {
+        steps.operation ?? operation
     }
 
     /// 操作成功结束后的撤销记录，按先后排列：没有改动仓库时为空，撤销不了时为 nil。
-    ///
-    /// 操作前有进行中的操作、操作后停在进行中的状态（停在冲突上的合并与反转除外）、
-    /// 或移进废纸篓的项不知道位置时，都撤销不了。
-    ///
-    /// - Parameters:
-    ///   - before: 操作前的状态；读不到时为 nil。
-    ///   - trashed: 整个操作移进废纸篓的项。
     func entries(before: RepositoryState?, trashed: [TrashedItem]) async -> [RepositoryUndoEntry]? {
         guard let before else {
             return nil
@@ -415,7 +413,6 @@ private struct SnapshotRecording {
     }
 
     /// 合并或反转停在冲突上时的撤销记录：撤销是放弃它；重做时再执行一次原操作，再次停在冲突上不算失败。
-    /// 没有停在冲突上时为 nil。
     func stopped() async -> RepositoryUndoEntry? {
         guard let operation = try? await undo.stoppedOperation() else {
             return nil
@@ -438,14 +435,12 @@ private struct SnapshotRecording {
         )
 
         return RepositoryUndoEntry(
-            title: name,
+            operation: resolvedOperation,
             change: .inverse(prepare: { _ in inverse }, action: action, target: target, inverse: inverse)
         )
     }
 
     /// 把前后状态按中间单独记下的状态切成各步，按先后排列；没有改动仓库的步不记，有一步撤销不了时为 nil。
-    ///
-    /// - Parameter trashed: 整个操作移进废纸篓的项，按单独记下时的项数分给各步。
     private func split(
         from before: RepositoryState,
         to after: RepositoryState,
@@ -460,11 +455,11 @@ private struct SnapshotRecording {
         }
 
         let states = [before] + middle + [after]
-        let titles = marks.map(\.title) + [name]
+        let operations = marks.map(\.operation) + [resolvedOperation]
         let bounds = [0] + marks.map(\.trashed) + [trashed.count]
         var entries: [RepositoryUndoEntry] = []
 
-        for index in titles.indices where states[index] != states[index + 1] {
+        for index in operations.indices where states[index] != states[index + 1] {
             let items = Array(trashed[bounds[index] ..< bounds[index + 1]])
 
             let restorable =
@@ -476,9 +471,9 @@ private struct SnapshotRecording {
 
             entries.append(
                 RepositoryUndoEntry(
-                    title: titles[index],
+                    operation: operations[index],
                     change: .snapshot(before: states[index], after: states[index + 1], trashed: items),
-                    asksToStash: asksToStash && index == titles.count - 1
+                    asksToStash: asksToStash && index == operations.count - 1
                 )
             )
         }

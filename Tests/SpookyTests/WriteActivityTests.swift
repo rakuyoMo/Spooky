@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -21,7 +22,7 @@ struct WriteActivityTests {
         let record = WriteActivity(
             activities: activities,
             repository: location,
-            title: "Quick Fetch",
+            operation: .sync(.quickFetch),
             target: .fetch(nil)
         )
         var cancelled = 0
@@ -38,7 +39,7 @@ struct WriteActivityTests {
 
         let second = record.current
         #expect(activities.items.map(\.id) == [second.id, first.id])
-        #expect(first.state == "activity.finished")
+        #expect(first.status == .finished)
         #expect(first.ended != nil)
         #expect(first.cancel == nil)
         #expect(first.log == "From origin\n")
@@ -47,15 +48,15 @@ struct WriteActivityTests {
         second.cancel?()
         #expect(cancelled == 1)
 
-        record.receive(.state("activity.failed"))
+        record.receive(.status(.failed))
         record.finish()
 
         #expect(second.target == .fetch("second"))
-        #expect(second.title == "Quick Fetch")
-        #expect(second.state == "activity.failed")
+        #expect(second.operation == .sync(.quickFetch))
+        #expect(second.status == .failed)
         #expect(second.log == "From second\n")
         #expect(second.ended != nil)
-        #expect(first.state == "activity.finished")
+        #expect(first.status == .finished)
     }
 
     /// 同步：获取与拉取写在拉取记录里，推送另起一条；与当前记录相同的对象不另起；
@@ -64,22 +65,22 @@ struct WriteActivityTests {
     func syncAndRepository() {
         let activities = RepositoryActivities()
         let pull = ActivityTarget.pull("origin", refspec: "refs/heads/main")
-        let sync = WriteActivity(activities: activities, repository: location, title: "Sync", target: pull)
+        let sync = WriteActivity(activities: activities, repository: location, operation: .sync(.sync), target: pull)
 
-        sync.receive(.state("sync.step.fetch"))
+        sync.receive(.status(.syncStep(.fetch)))
         sync.receive(.next(pull))
         #expect(activities.items.count == 1)
 
         sync.receive(.next(.push("origin", refspec: "refs/heads/main")))
-        sync.receive(.state("sync.step.push"))
+        sync.receive(.status(.syncStep(.push)))
         #expect(activities.items.count == 2)
         #expect(activities.items.last?.target == pull)
-        #expect(activities.items.last?.state == "activity.finished")
+        #expect(activities.items.last?.status == .finished)
         #expect(sync.current.target == .push("origin", refspec: "refs/heads/main"))
-        #expect(sync.current.state == "sync.step.push")
+        #expect(sync.current.status == .syncStep(.push))
 
         // 储藏后重试的同步没有连接对象，记在 Repository 页
-        let retry = WriteActivity(activities: activities, repository: location, title: "Sync", target: nil)
+        let retry = WriteActivity(activities: activities, repository: location, operation: .sync(.sync), target: nil)
         retry.receive(.next(.push("origin")))
         #expect(retry.current.kind == .repository)
         #expect(retry.current.target == nil)

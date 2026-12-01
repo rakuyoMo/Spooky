@@ -4,9 +4,9 @@ import SpookyKit
 // MARK: - InterruptedWrite
 
 /// 因断线而结果未知的写操作；重连核对后据此告诉用户 HEAD 是否变化。
-struct InterruptedWrite {
-    /// 已本地化的操作名称。
-    let title: String
+struct InterruptedWrite: Sendable {
+    /// 结构化操作描述符。
+    let operation: OperationDescriptor
 
     /// 写入前状态快照中的分支与 HEAD。
     let branch: BranchStatus?

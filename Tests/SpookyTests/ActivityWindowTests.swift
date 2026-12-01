@@ -246,12 +246,12 @@ struct ActivityWindowTests {
         log: String,
         ended: Bool = true
     ) -> RepositoryActivity {
-        let activity = RepositoryActivity(kind: kind, repository: location, title: "Activity")
+        let activity = RepositoryActivity(kind: kind, repository: location, operation: .settings(.write))
 
         activity.append(.standardOutput(Data(log.utf8)))
 
         if ended {
-            activity.state = "activity.finished"
+            activity.status = .finished
         }
 
         return activity

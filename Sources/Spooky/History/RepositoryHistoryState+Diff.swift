@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - Diff
@@ -26,7 +27,8 @@ extension RepositoryHistoryState {
             let file = changes.first(where: { $0.path == path })
         else { return nil }
 
-        return CommitFileDiffSource(runner: runner, commit: commit.id, file: file, mergeMode: .preferred)
+        let mergeMode = EngineSettings.load(from: persistence).defaultMergeDiffMode
+        return CommitFileDiffSource(runner: runner, commit: commit.id, file: file, mergeMode: mergeMode)
     }
 
     /// 整页详情打开或读完变更集时，还没有选中文件就选中第一个，右栏显示它的补丁。
@@ -57,7 +59,7 @@ extension RepositoryHistoryState {
         guard let runner, let commit = selectedCommit else { return }
 
         let request = generation
-        let mergeMode = MergeDiffMode.preferred
+        let mergeMode = EngineSettings.load(from: persistence).defaultMergeDiffMode
         isLoadingChanges = true
 
         changeTask = Task { [weak self] in
@@ -73,7 +75,7 @@ extension RepositoryHistoryState {
                 loadedChangesID = commit.id
                 selectFirstPageFile()
 
-                let threshold = preferences.integer(forKey: "historyAutoExpand")
+                let threshold = persistence.integer(forKey: "historyAutoExpand") ?? 0
                 if threshold > 0, files.count <= threshold { expandAll(true) }
             } catch {
                 guard
@@ -81,7 +83,7 @@ extension RepositoryHistoryState {
                     !Task.isCancelled
                 else { return }
 
-                changesFailure = AppFailure(error: error, opening: false, location: runner.location)
+                changesFailure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard
@@ -105,7 +107,7 @@ extension RepositoryHistoryState {
         changeTask?.cancel()
 
         let request = generation
-        let mergeMode = MergeDiffMode.preferred
+        let mergeMode = EngineSettings.load(from: persistence).defaultMergeDiffMode
 
         changeTask = Task { [weak self] in
             let files = try? await RepositoryHistory(runner: runner)
@@ -143,13 +145,11 @@ extension RepositoryHistoryState {
             diffFailures[path] = nil
         }
 
-        let threshold =
-            UserDefaults.standard.object(forKey: "diffWarningKilobytes") as? Int
-                ?? WorkingCopyOperations.defaultWarningKilobytes
-
-        // 变更集沿用工作区的上下文与忽略空白偏好
-        let options = DiffPreferences.options()
-        let mergeMode = MergeDiffMode.preferred
+        // 变更集沿用引擎运行配置中的阈值、上下文、忽略空白与合并比较模式
+        let settings = EngineSettings.load(from: persistence)
+        let threshold = settings.diffWarningKilobytes
+        let options = settings.diffOptions
+        let mergeMode = settings.defaultMergeDiffMode
 
         diffTasks[path] = Task { [weak self] in
             do {
@@ -177,7 +177,7 @@ extension RepositoryHistoryState {
 
                 // 刷新时的重读失败不盖住已显示的补丁
                 if !refreshing || diffs[path] == nil {
-                    diffFailures[path] = AppFailure(error: error, opening: false, location: runner.location)
+                    diffFailures[path] = CoreFailure(error: error, opening: false, location: runner.location)
                 }
             }
 

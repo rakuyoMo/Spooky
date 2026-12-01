@@ -13,7 +13,7 @@ struct RecoveryReferencesTests {
         let old = String(repeating: "a", count: 40)
         let new = String(repeating: "b", count: 40)
 
-        var write = InterruptedWrite(title: "Push", branch: nil, time: Date())
+        var write = InterruptedWrite(operation: .sync(.push), branch: nil, time: Date())
         write.remoteReferences = ["refs/remotes/origin/main": old, "refs/remotes/origin/gone": old]
 
         var snapshot = RemoteRecoverySnapshot(

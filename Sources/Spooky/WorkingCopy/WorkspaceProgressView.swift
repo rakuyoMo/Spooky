@@ -1,15 +1,21 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 
 // MARK: - WorkspaceProgress
 
-/// 占用工作区的写操作执行期间，工作区显示的进度：标题与 Git 最新的一行输出。
+/// 占用工作区的写操作执行期间，工作区显示的进度：结构化进度描述符与 Git 最新的一行输出。
 struct WorkspaceProgress: Equatable {
-    /// 已本地化的标题，写明操作与参数，如检出时写出检出的分支或版本。
-    let title: String
+    /// 结构化进度描述符，写明操作与参数，如检出时写出检出的分支或版本。
+    let kind: WorkspaceProgressDescriptor
 
     /// Git 输出的最后一个非空行；还没有输出时为 nil。
     var detail: String? = nil
+
+    /// 本地化后的进度标题。
+    var title: String {
+        OperationLocalizer.progress(of: kind)
+    }
 
     /// 最后一行里的百分比换算成的 0–1；没有百分比时为 nil，进度条用不确定样式。
     var fraction: Double? {

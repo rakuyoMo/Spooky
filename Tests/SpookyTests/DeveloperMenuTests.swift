@@ -145,15 +145,16 @@ struct DeveloperMenuTests {
 
         #expect(DeveloperPreferences.autoReloads(in: defaults))
 
+        let persistence = UserDefaultsPersistence(defaults: defaults)
         defaults.set(false, forKey: DeveloperPreferences.autoReloadKey)
-        session.autoReload(defaults: defaults)
+        session.autoReload(persistence: persistence)
 
         #expect(!session.isRefreshing)
         #expect(session.refreshTask == nil)
         #expect(session.status == nil)
 
         defaults.set(true, forKey: DeveloperPreferences.autoReloadKey)
-        session.autoReload(defaults: defaults)
+        session.autoReload(persistence: persistence)
 
         #expect(session.isRefreshing)
 

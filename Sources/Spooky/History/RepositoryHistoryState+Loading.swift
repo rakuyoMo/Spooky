@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 // MARK: - HistoryLoadingRowPhase
 
@@ -80,32 +80,5 @@ extension RepositoryHistoryState {
         loadingRowTask?.cancel()
         loadingRowTask = nil
         loadingRowPhase = .hidden
-    }
-}
-
-// MARK: - HistoryLoadingRow
-
-/// 列表里的加载行：居中的转圈、读取说明与取消按钮；首屏读取画在第一行，续页画在最后一行。
-struct HistoryLoadingRow: View {
-    /// 读取说明。
-    let title: String
-
-    /// 取消这次读取。
-    let cancel: () -> Void
-
-    /// 13 pt 文字，整行居中。
-    var body: some View {
-        HStack(spacing: 6) {
-            ProgressView()
-                .controlSize(.small)
-
-            Text(title)
-
-            Button(AppLocalization.text("action.cancel"), action: cancel)
-                .controlSize(.small)
-        }
-        .font(.system(size: 13))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

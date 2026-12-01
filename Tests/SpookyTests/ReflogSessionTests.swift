@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -163,7 +164,7 @@ extension ReflogSessionTests {
         try await fixture.perform { restore.action() }
 
         #expect(try await references.resolve("refs/heads/功能/分支") == start.commit.id)
-        #expect(try await UndoSessionTests.settledState(of: session, redo: false) == .available(title))
+        #expect(try await UndoSessionTests.settledState(of: session, redo: false) == .available(.rewrite(.restoreReflog)))
 
         try await fixture.perform { session.undoLastOperation() }
         #expect(try await references.resolve("refs/heads/功能/分支") == tip.commit.id)

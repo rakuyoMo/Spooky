@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
@@ -12,22 +13,20 @@ enum DiffPreferences {
     /// 忽略空白的偏好键。
     static let ignoresWhitespaceKey = "diffIgnoresWhitespace"
 
+    /// 经持久化端口组成 Diff 选项；显示整个文件只属于当前视图，由调用方传入。
+    static func options(showsEntireFile: Bool = false, persistence: any PersistencePort) -> DiffOptions {
+        var result = EngineSettings.load(from: persistence).diffOptions
+        result.showsEntireFile = showsEntireFile
+        return result
+    }
+
     /// 按当前偏好组成的选项；显示整个文件只属于当前视图，由调用方传入。
     ///
     /// - Parameters:
     ///   - showsEntireFile: 底栏的显示整个文件开关。
     ///   - defaults: 偏好来源，测试可以注入独立的偏好域。
     static func options(showsEntireFile: Bool = false, defaults: UserDefaults = .standard) -> DiffOptions {
-        let stored = defaults.object(forKey: contextLinesKey) as? Int ?? DiffOptions.defaultContextLines
-
-        // 不在档位中的旧值或手改的值按默认行数处理
-        let context = DiffOptions.contextChoices.contains(stored) ? stored : DiffOptions.defaultContextLines
-
-        return DiffOptions(
-            contextLines: context,
-            showsEntireFile: showsEntireFile,
-            ignoresWhitespace: defaults.bool(forKey: ignoresWhitespaceKey)
-        )
+        options(showsEntireFile: showsEntireFile, persistence: UserDefaultsPersistence(defaults: defaults))
     }
 
     /// 上下文档位的菜单标题，如 “1 line” “5 lines”。

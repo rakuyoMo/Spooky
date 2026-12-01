@@ -39,7 +39,7 @@ enum DiagnosticReport {
 
         let recent = activities.prefix(20).map { activity in
             "- " + activity.started.formatted(date: .numeric, time: .standard) + "  " + activity.title + "  "
-                + AppLocalization.text(activity.state)
+                + activity.statusText
         }
 
         let report = """

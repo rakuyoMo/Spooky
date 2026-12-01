@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyKit
 
 // MARK: - Show in Finder
@@ -44,8 +45,12 @@ extension SpookyApplicationController {
             return
         }
 
-        let mounts = RepositoryMountState()
-        mounts.load(ServerLocalLocation.stored(for: location), for: location, mountsInBackground: false)
+        let mounts = RepositoryMountState(transport: engine.transport, persistence: engine.persistence)
+        mounts.load(
+            ServerLocalLocation.stored(for: location, persistence: engine.persistence),
+            for: location,
+            mountsInBackground: false
+        )
         await mounts.checkFolder()
 
         if let mount = mounts.repositoryMount() {
@@ -62,7 +67,7 @@ extension SpookyApplicationController {
             do {
                 return try await .connected(self.engine.hosts.openedRunner(for: location))
             } catch {
-                return .failed(AppFailure(error: error, opening: true, location: location))
+                return .failed(CoreFailure(error: error, opening: true, location: location))
             }
         }
 

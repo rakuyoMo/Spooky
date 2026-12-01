@@ -332,7 +332,7 @@ extension FileTextView {
         let path = path
         let text = lines.joined(separator: "\n")
 
-        guard text.utf8.count <= RepositorySession.diffWarningBytes else {
+        guard text.utf8.count <= RepositorySession.diffWarningBytes(in: UserDefaultsPersistence()) else {
             return
         }
 

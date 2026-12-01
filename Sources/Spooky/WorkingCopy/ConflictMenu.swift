@@ -87,7 +87,7 @@ extension ConflictMenu {
 
         return versions.map { title, version in
             ConflictMenuItem(title: title, enabled: session.canRestoreConflicts(entries, to: version)) {
-                session.restoreConflicts(entries, to: version, title: title)
+                session.restoreConflicts(entries, to: version, names: names)
             }
         }
     }

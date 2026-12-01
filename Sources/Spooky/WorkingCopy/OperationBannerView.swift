@@ -256,3 +256,74 @@ private struct BannerMaterialView: NSViewRepresentable {
     /// 材质参数固定，无需更新。
     func updateNSView(_: NSVisualEffectView, context _: Context) { }
 }
+
+// MARK: - RepositorySession Conflict Display
+
+extension RepositorySession {
+    /// 我方的本地化显示名。
+    var oursName: String {
+        OperationLocalizer.conflictSide(oursLabel)
+    }
+
+    /// 对方的本地化显示名。
+    var theirsName: String {
+        OperationLocalizer.conflictSide(theirsLabel)
+    }
+
+    /// 进行中操作横幅的本地化标题。
+    var operationBannerTitle: String? {
+        guard let progress = context?.progress else {
+            return nil
+        }
+
+        let count = progress.stepCount ?? 1
+
+        switch progress.state {
+        case .merge:
+            return AppLocalization.text("conflict.title.merge", theirsName, oursName)
+
+        case .squash:
+            return AppLocalization.text("conflict.title.squash", oursName)
+
+        case .rebase:
+            if let edited = progress.editedCommit {
+                return AppLocalization.text("conflict.title.edit", String(edited.prefix(8)), theirsName)
+            }
+
+            return AppLocalization.text("conflict.title.rebase", theirsName, oursName)
+
+        case .cherryPick:
+            return count == 1
+                ? AppLocalization.text("conflict.title.cherryPick.one", oursName)
+                : AppLocalization.text("conflict.title.cherryPick", count, oursName)
+
+        case .revert:
+            return count == 1
+                ? AppLocalization.text("conflict.title.revert.one", oursName)
+                : AppLocalization.text("conflict.title.revert", count, oursName)
+        }
+    }
+
+    /// 序列的本地化进度行。
+    var operationStepText: String? {
+        guard
+            let progress = context?.progress, progress.isSequence,
+            let step = progress.step, let count = progress.stepCount
+        else {
+            return nil
+        }
+
+        guard let subject = progress.stepSubject else {
+            return AppLocalization.text("conflict.step", step, count)
+        }
+
+        let key =
+            switch progress.stepKind {
+            case .editing: "conflict.step.editing"
+            case .reverting: "conflict.step.reverting"
+            case .applying, nil: "conflict.step.applying"
+            }
+
+        return AppLocalization.text(key, step, count, subject)
+    }
+}

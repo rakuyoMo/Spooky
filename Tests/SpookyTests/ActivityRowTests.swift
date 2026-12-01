@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -25,26 +26,26 @@ struct ActivityRowTests {
         let fetch = RepositoryActivity(
             kind: .remote,
             repository: location,
-            title: "Quick Fetch",
+            operation: .sync(.quickFetch),
             target: .fetch("origin")
         )
         let fetching = AppLocalization.text("activity.fetchingNamed", "origin")
         #expect(fetch.displayTitle == fetching)
 
-        fetch.state = "activity.finished"
+        fetch.status = .finished
         #expect(fetch.displayTitle == AppLocalization.text("activity.fetchedNamed", "origin"))
 
         // 失败与取消接在进行时的写法后面
-        fetch.state = "activity.failed"
+        fetch.status = .failed
         #expect(fetch.displayTitle == AppLocalization.text("activity.titleFailed", fetching))
 
         let push = RepositoryActivity(
             kind: .remote,
             repository: location,
-            title: "Push",
+            operation: .sync(.push),
             target: .push("fork", refspec: "refs/heads/main:refs/heads/main")
         )
-        push.state = "activity.cancelled"
+        push.status = .cancelled
 
         let pushing = AppLocalization.text("activity.pushingNamed", "fork refs/heads/main:refs/heads/main")
         #expect(push.displayTitle == AppLocalization.text("activity.titleCancelled", pushing))
@@ -53,23 +54,32 @@ struct ActivityRowTests {
         let sync = RepositoryActivity(
             kind: .remote,
             repository: location,
-            title: "Sync",
+            operation: .sync(.sync),
             target: .pull("origin", refspec: "refs/heads/main")
         )
-        sync.state = "sync.step.fetch"
+        sync.status = .syncStep(.fetch)
         #expect(sync.displayTitle == AppLocalization.text("activity.pullingNamed", "origin refs/heads/main"))
 
         // 获取全部远端时没有单一的远端名，只写动词
-        let all = RepositoryActivity(kind: .remote, repository: location, title: "Auto Fetch", target: .fetch(nil))
-        all.state = "activity.finished"
+        let all = RepositoryActivity(
+            kind: .remote,
+            repository: location,
+            operation: .sync(.autoFetch),
+            target: .fetch(nil)
+        )
+        all.status = .finished
         #expect(all.displayTitle == AppLocalization.text("activity.fetched"))
 
         // 没有方向的旧 Remote 记录与 Repository 页写操作名称
-        let old = RepositoryActivity(kind: .remote, repository: location, title: "Fetch")
-        #expect(old.displayTitle == "Fetch")
+        let old = RepositoryActivity(kind: .remote, repository: location, operation: .sync(.fetch))
+        #expect(old.displayTitle == OperationLocalizer.title(of: .sync(.fetch)))
 
-        let checkout = RepositoryActivity(kind: .repository, repository: location, title: "Check Out “main”")
-        #expect(checkout.displayTitle == "Check Out “main”")
+        let checkout = RepositoryActivity(
+            kind: .repository,
+            repository: location,
+            operation: .branch(.checkoutNamed("main"))
+        )
+        #expect(checkout.displayTitle == OperationLocalizer.title(of: .branch(.checkoutNamed("main"))))
 
         // 各页的行首图标
         expectTransferIcons()
@@ -86,7 +96,7 @@ struct ActivityRowTests {
         let fetch = RepositoryActivity(
             kind: .remote,
             repository: location,
-            title: "Fetch",
+            operation: .sync(.fetch),
             started: now,
             target: .fetch("origin")
         )
@@ -102,45 +112,60 @@ struct ActivityRowTests {
         absolute.dateStyle = .long
         absolute.timeStyle = .none
 
-        fetch.state = "activity.finished"
+        fetch.status = .finished
         #expect(ActivityRow(activity: fetch).corner(now: now) == relative.string(from: now))
         #expect(ActivityRow(activity: fetch).corner(now: now) != absolute.string(from: now))
 
         let old = RepositoryActivity(
             kind: .remote,
             repository: location,
-            title: "Push",
+            operation: .sync(.push),
             started: started,
             target: .push("origin")
         )
-        old.state = "activity.failed"
+        old.status = .failed
         #expect(ActivityRow(activity: old).corner(now: now) == absolute.string(from: started))
 
         // Repository 与 Service 页：进行中的算到当前时间，结束的写开始到结束
         for kind in [ActivityKind.repository, .service] {
-            let activity = RepositoryActivity(kind: kind, repository: location, title: "Other", started: started)
+            let activity = RepositoryActivity(
+                kind: kind,
+                repository: location,
+                operation: .settings(.write),
+                started: started
+            )
             #expect(ActivityRow(activity: activity).corner(now: started.addingTimeInterval(1.5)) == elapsed(1.5))
 
-            activity.state = "activity.finished"
+            activity.status = .finished
             activity.ended = started.addingTimeInterval(0.034)
             #expect(ActivityRow(activity: activity).corner(now: now) == elapsed(0.034))
         }
 
         // 最后一行取 stderr 的最后一个非空行
-        let push = RepositoryActivity(kind: .remote, repository: location, title: "Push", target: .push("origin"))
+        let push = RepositoryActivity(
+            kind: .remote,
+            repository: location,
+            operation: .sync(.push),
+            target: .push("origin")
+        )
         push.append(.standardOutput(Data("ignored\n".utf8)))
         push.append(.standardError(Data("To /tmp/remote.git\n   1a2b3c4..5d6e7f8  main -> main\n  \n".utf8)))
-        push.state = "activity.finished"
+        push.status = .finished
         #expect(ActivityRow(activity: push).status == "   1a2b3c4..5d6e7f8  main -> main")
 
         // 读取记录的一行结果写在 stdout
-        let read = RepositoryActivity(kind: .repository, repository: location, title: "Update Branches")
+        let read = RepositoryActivity(kind: .repository, repository: location, operation: .read(.branches))
         read.append(.standardOutput(Data("0 updated, 1 added, 0 deleted".utf8)))
-        read.state = "activity.finished"
+        read.status = .finished
         #expect(ActivityRow(activity: read).status == "0 updated, 1 added, 0 deleted")
 
         // 拉取先获取：没有新对象时只有 stdout 里写入 FETCH_HEAD 的结果行，它不当作最后一行；合并的输出出来后取合并的
-        let pull = RepositoryActivity(kind: .remote, repository: location, title: "Pull", target: .pull("origin"))
+        let pull = RepositoryActivity(
+            kind: .remote,
+            repository: location,
+            operation: .sync(.pull),
+            target: .pull("origin")
+        )
         let fetched = "* 0000000000000000000000000000000000000000 c8a777c131f337e27e21501bbb5d5946ae7133f3 FETCH_HEAD\n"
         pull.append(.standardOutput(Data(fetched.utf8)))
         #expect(ActivityRow(activity: pull).status == AppLocalization.text("activity.running"))
@@ -150,14 +175,14 @@ struct ActivityRowTests {
         #expect(pull.log == fetched + "Already up to date.\n")
 
         // 没有日志：进行中、同步的步骤、结束
-        let sync = RepositoryActivity(kind: .remote, repository: location, title: "Sync", target: .pull("origin"))
+        let sync = RepositoryActivity(repository: location, operation: .sync(.sync), target: .pull("origin"))
         #expect(ActivityRow(activity: sync).status == AppLocalization.text("activity.running"))
 
-        sync.state = "sync.step.push"
+        sync.status = .syncStep(.push)
         #expect(ActivityRow(activity: sync).status == AppLocalization.text("sync.step.push"))
 
-        let request = RepositoryActivity(kind: .service, repository: nil, title: "Verify Account")
-        request.state = "activity.finished"
+        let request = RepositoryActivity(kind: .service, repository: nil, operation: .hosting(.verifyAccount))
+        request.status = .finished
         #expect(ActivityRow(activity: request).status == AppLocalization.text("activity.finished"))
     }
 
@@ -165,7 +190,12 @@ struct ActivityRowTests {
     /// 各阶段取回车刷新后最新的百分比；跨块的行拼成整行再认，不是这些阶段的输出与 stdout 不改动已有的值。
     @Test("进度条的进度")
     func progress() {
-        let fetch = RepositoryActivity(kind: .remote, repository: location, title: "Fetch", target: .fetch("origin"))
+        let fetch = RepositoryActivity(
+            kind: .remote,
+            repository: location,
+            operation: .sync(.fetch),
+            target: .fetch("origin")
+        )
         #expect(fetch.progress == nil)
 
         // 只有数量的阶段与 Counting 不算进度
@@ -197,7 +227,12 @@ struct ActivityRowTests {
         #expect(ActivityRow(activity: fetch).status == " * [new branch]      main       -> origin/main")
 
         // 推送算 Compressing、Writing、Unpacking 三个阶段
-        let push = RepositoryActivity(kind: .remote, repository: location, title: "Push", target: .push("origin"))
+        let push = RepositoryActivity(
+            kind: .remote,
+            repository: location,
+            operation: .sync(.push),
+            target: .push("origin")
+        )
         let writing = "Compressing objects: 100% (2/2), done.\nWriting objects:  50% (1/2)\r"
         push.append(.standardError(Data(writing.utf8)))
         #expect(push.progress == 0.5)
@@ -207,11 +242,15 @@ struct ActivityRowTests {
     @Test("等待中的记录")
     func waiting() {
         let activities = RepositoryActivities()
-        let push = RepositoryActivity(repository: location, title: "Push", target: .push("origin"))
-        let checkout = RepositoryActivity(repository: location, title: "Check Out", target: nil)
+        let push = RepositoryActivity(repository: location, operation: .sync(.push), target: .push("origin"))
+        let checkout = RepositoryActivity(
+            repository: location,
+            operation: .branch(.checkoutNamed("main")),
+            target: nil
+        )
 
         for activity in [push, checkout] {
-            activity.state = "activity.waiting"
+            activity.status = .waiting
             activities.insert(activity)
 
             #expect(ActivityRow(activity: activity).corner(now: activity.started.addingTimeInterval(5)).isEmpty)
@@ -224,7 +263,7 @@ struct ActivityRowTests {
         _ = WriteActivity(
             activities: activities,
             repository: location,
-            title: "Check Out",
+            operation: .branch(.checkoutNamed("main")),
             target: nil,
             waiting: checkout
         )
@@ -250,17 +289,22 @@ struct ActivityRowTests {
 
         for (transfer, icon) in transfers {
             let target = transfer.map { ActivityTarget(transfer: $0, remote: "origin", refspec: nil) }
-            let activity = RepositoryActivity(kind: .remote, repository: location, title: "Remote", target: target)
+            let activity = RepositoryActivity(
+                kind: .remote,
+                repository: location,
+                operation: .sync(.fetch),
+                target: target
+            )
             #expect(ActivityRow(activity: activity).leadingIcon == icon)
             #expect(activity.transferIcon == icon)
 
-            activity.state = "activity.cancelled"
+            activity.status = .cancelled
             #expect(ActivityRow(activity: activity).leadingIcon == warning)
 
-            activity.state = "activity.failed"
+            activity.status = .failed
             #expect(ActivityRow(activity: activity).leadingIcon == warning)
 
-            activity.state = "activity.skipped"
+            activity.status = .skipped
             #expect(ActivityRow(activity: activity).leadingIcon == warning)
 
             // 侧边栏底部的活动区按方向取图标，失败与取消不换
@@ -277,12 +321,12 @@ struct ActivityRowTests {
         ]
 
         for (kind, icon) in folders {
-            let activity = RepositoryActivity(kind: kind, repository: location, title: "Other")
+            let activity = RepositoryActivity(kind: kind, repository: location, operation: .settings(.write))
 
-            activity.state = "activity.cancelled"
+            activity.status = .cancelled
             #expect(ActivityRow(activity: activity).leadingIcon == icon)
 
-            activity.state = "activity.failed"
+            activity.status = .failed
             #expect(ActivityRow(activity: activity).leadingIcon == warning)
         }
     }

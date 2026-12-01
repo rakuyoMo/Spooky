@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -32,10 +33,11 @@ extension RepositorySessionTests {
         defer { session.close() }
 
         let defaults = try #require(UserDefaults(suiteName: directory.appending(path: "defaults").path))
+        let persistence = UserDefaultsPersistence(defaults: defaults)
         defaults.set(true, forKey: "fetchAllTags")
 
         // 快速获取：没有保存值时清理，全部标签不生效，普通映射不动本地标签
-        session.quickFetch(defaults: defaults)
+        session.quickFetch(persistence: persistence)
         await session.writeTask?.value
 
         var refs = try await references(runner)
@@ -47,7 +49,7 @@ extension RepositorySessionTests {
         // 自动获取：加上标签映射后，清理删除远端没有的本地标签
         _ = try await runner.run(["config", "--local", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"])
 
-        #expect(session.autoFetch(remote: "origin", defaults: defaults))
+        #expect(session.autoFetch(remote: "origin", persistence: persistence))
         await session.writeTask?.value
 
         refs = try await references(runner)
@@ -59,7 +61,7 @@ extension RepositorySessionTests {
         defaults.set(false, forKey: "fetchPrune")
         _ = try await runner.run(["tag", "kept"])
 
-        session.fetchAll(defaults: defaults)
+        session.fetchAll(persistence: persistence)
         await session.writeTask?.value
 
         #expect(try await references(runner).contains("refs/tags/kept"))
@@ -77,7 +79,7 @@ extension RepositorySessionTests {
         let session = try await openSession(runner, activities: activities)
         defer { session.close() }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         // 添加成功并取到远端分支
@@ -90,7 +92,7 @@ extension RepositorySessionTests {
         #expect(try await references(runner).contains("refs/remotes/mirror/main"))
         let mirrorFetch = remoteRecords(runner, in: activities).first { $0.target == .fetch("mirror") }
 
-        #expect(mirrorFetch?.state == "activity.finished")
+        #expect(mirrorFetch?.status == .finished)
         #expect(failures.isEmpty)
 
         // 远端的引用读得到，但缺了提交的树对象：添加成功、获取失败。空树是 Git 内置的对象，提交里须有文件
@@ -115,7 +117,7 @@ extension RepositorySessionTests {
 
         #expect(remotes.split(separator: "\n") == ["broken", "mirror", "origin"])
         #expect(fetch?.target == .fetch("broken"))
-        #expect(fetch?.state == "activity.failed")
+        #expect(fetch?.status == .failed)
         #expect(failures.count == 1)
     }
 }
@@ -141,7 +143,7 @@ extension RepositorySessionTests {
         }
 
         #expect(added?.kind == .repository)
-        #expect(added?.state == "activity.finished")
+        #expect(added?.status == .finished)
 
         // 获取在添加的写操作结束后才开始
         await until {

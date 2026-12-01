@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
@@ -75,7 +76,7 @@ extension RepositoryManagerController {
 
         window?.presentDialog { [weak self] close in
             EditDescriptionDialog(text: summary.description ?? "", close: close) { text in
-                self?.write(location, title: AppLocalization.text("bookmarks.description.edit")) { hosts in
+                self?.write(location, operation: .settings(.editDescription)) { hosts in
                     try await hosts.setRepositoryDescription(text, at: location)
                 }
             }
@@ -94,7 +95,7 @@ extension RepositoryManagerController {
                 email: summary.committer?.email ?? "",
                 close: close
             ) { name, email in
-                self?.write(location, title: AppLocalization.text("bookmarks.identity.edit")) { hosts in
+                self?.write(location, operation: .settings(.editIdentity)) { hosts in
                     try await hosts.applyIdentity(name: name, email: email, signingKey: nil, at: location)
                 }
             }
@@ -107,7 +108,7 @@ extension RepositoryManagerController {
             return
         }
 
-        write(location, title: AppLocalization.text("bookmarks.detail.unset")) { hosts in
+        write(location, operation: .settings(.clearIdentity)) { hosts in
             try await hosts.clearIdentity(at: location)
         }
     }
@@ -146,7 +147,7 @@ extension RepositoryManagerController {
             submitTitle: AppLocalization.text("profiles.apply.submit"),
             close: close
         ) { [weak self] _ in
-            self?.write(location, title: AppLocalization.text("profiles.apply")) { hosts in
+            self?.write(location, operation: .settings(.applyProfile)) { hosts in
                 try await hosts.applyIdentity(
                     name: profile.name,
                     email: profile.email,
@@ -162,14 +163,19 @@ extension RepositoryManagerController {
     ///
     /// - Parameters:
     ///   - location: 详情区的仓库。
-    ///   - title: 已本地化的操作名称。
-    ///   - operation: 经主机引擎完成的写入。
+    ///   - operation: 写操作的结构化描述符。
+    ///   - action: 经主机引擎完成的写入。
     private func write(
         _ location: RepositoryLocation,
-        title: String,
-        operation: @escaping @Sendable (HostEngine) async throws -> Void
+        operation: OperationDescriptor,
+        action: @escaping @Sendable (HostEngine) async throws -> Void
     ) {
-        let write = RepositoryWrite(location: location, session: nil, title: title, touchesWorkingCopy: false)
+        let write = RepositoryWrite(
+            location: location,
+            session: nil,
+            operation: operation,
+            touchesWorkingCopy: false
+        )
 
         let queue = session.engine.writeQueue
         let hosts = session.engine.hosts
@@ -180,7 +186,7 @@ extension RepositoryManagerController {
 
         Task { [weak self] in
             do {
-                try await operation(hosts)
+                try await action(hosts)
             } catch {
                 self?.window?.showFailure(AppFailure(error: error, opening: false, location: location, writing: true))
             }

@@ -37,7 +37,7 @@ extension RepositorySession {
 
     /// 新建请求的条件：有远端属于已登录账号的托管服务，对应到一个账号或同一实例上有几个账号待选都算。
     var canCreatePullRequest: Bool {
-        let associations = PullRequestAssociations.load()
+        let associations = PullRequestAssociations.load(from: engine.persistence)
         let accounts = pullRequests.accounts.items
 
         return pullRequests.remotes.contains { remote in

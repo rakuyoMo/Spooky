@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -144,7 +145,7 @@ extension RepositorySessionTests {
             .trimmingCharacters(in: .newlines)
 
         // 停在下一步的冲突上是进入冲突，不是失败，不报告错误
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         session.setMessage("编辑后的 “two”\n\n正文")

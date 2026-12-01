@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -37,7 +38,7 @@ extension HistoryListTests {
         defer { session.close() }
 
         var requests: [ConfirmationRequest] = []
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onConfirm = { requests.append($0) }
         session.onFailure = { failures.append($0) }
         session.display(location)
@@ -57,7 +58,7 @@ extension HistoryListTests {
 
         // 确认后替换已有的文件
         request.action()
-        await until { activities.items.first?.state == "activity.finished" }
+        await until { activities.items.first?.status == .finished }
 
         #expect(try String(contentsOf: target, encoding: .utf8) == "1\n")
 
@@ -70,7 +71,8 @@ extension HistoryListTests {
         await until { !failures.isEmpty }
 
         #expect(requests.count == 1)
-        #expect(failures.first?.title == AppLocalization.text("export.error.partial"))
-        #expect(failures.first?.details.hasPrefix("file.txt: ") ?? false)
+        let localized = failures.first.map(FailureLocalizer.localize)
+        #expect(localized?.title == AppLocalization.text("export.error.partial"))
+        #expect(localized?.details.hasPrefix("file.txt: ") ?? false)
     }
 }

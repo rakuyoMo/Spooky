@@ -59,7 +59,7 @@ extension RepositorySessionTests {
 
         session.performGit(
             { _, _ in for await _ in gate { } },
-            title: "Fetch",
+            operation: .sync(.fetch),
             touchesWorkingCopy: false
         )
 
@@ -156,7 +156,7 @@ extension RepositorySessionTests {
         _ session: RepositorySession,
         _ action: @escaping @Sendable (GitRunner, WriteContext) async throws -> Void
     ) async {
-        #expect(session.performGit(action, title: "Write"))
+        #expect(session.performGit(action, operation: .settings(.write)))
 
         await session.writeTask?.value
         await session.waitForRefresh()

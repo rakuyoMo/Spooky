@@ -34,7 +34,7 @@ struct ShowInFinderDialog: View {
                 message: "",
                 repository: flow.mounts.repository,
                 submitTitle: AppLocalization.text("action.close"),
-                error: AddRemoteRepositoryView.notice(for: failure),
+                error: AddRemoteRepositoryView.notice(for: FailureLocalizer.localize(failure)),
                 cancel: nil,
                 submit: dismiss
             )
@@ -79,5 +79,19 @@ extension ShowInFinderDialog {
     private func dismiss() {
         close()
         flow.closed()
+    }
+}
+
+// MARK: - ShowInFinderFlow Display
+
+extension ShowInFinderFlow {
+    /// 底栏左侧的本地化进度文案；失败或切换到表单后为 nil。
+    var progress: String? {
+        switch step {
+        case .connecting: AppLocalization.text("action.revealFinder.connecting", host)
+        case .searching: AppLocalization.text("localLocation.searching")
+        case .mounting: AppLocalization.text("localLocation.mounting")
+        case .failed, .form: nil
+        }
     }
 }

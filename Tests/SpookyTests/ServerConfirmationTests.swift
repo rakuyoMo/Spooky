@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -26,12 +27,13 @@ struct ServerConfirmationTests {
 
         UserDefaults.standard.removeObject(forKey: confirmation.key)
 
-        session.confirmOnServer(
-            confirmation,
-            title: "Restore",
-            submitTitle: "Restore",
-            message: ""
-        ) { performed += 1 }
+        let prompt = ConfirmationPrompt.restoreFiles(
+            paths: ["a.txt"],
+            shortRevision: "abc1234",
+            location: .remote(host: "srv", path: "/repo")
+        )
+
+        session.confirmOnServer(confirmation, prompt: prompt) { performed += 1 }
 
         #expect(shown == [confirmation])
         #expect(performed == 1)
@@ -39,12 +41,7 @@ struct ServerConfirmationTests {
         // 在确认对话框里勾选不再提醒之后
         confirmation.isEnabled = false
 
-        session.confirmOnServer(
-            confirmation,
-            title: "Restore",
-            submitTitle: "Restore",
-            message: ""
-        ) { performed += 1 }
+        session.confirmOnServer(confirmation, prompt: prompt) { performed += 1 }
 
         #expect(shown == [confirmation])
         #expect(performed == 2)

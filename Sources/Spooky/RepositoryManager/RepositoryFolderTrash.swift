@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RepositoryFolderTrash
@@ -8,9 +9,16 @@ import SpookyKit
 /// 实际移动的两步可以替换：测试换成记录调用的闭包，不往真实的废纸篓里放东西，也不碰真实的家目录。
 @MainActor
 struct RepositoryFolderTrash {
-    /// 受保护的仓库没有移走时的原因。
-    static var protectedReason: String {
-        AppLocalization.text("bookmarks.trashFailed.protected")
+    /// 仓库文件夹未能移进废纸篓的结构化原因。
+    enum Failure: Equatable, Sendable {
+        /// 目标属于家目录、其上级目录或卷顶层等受保护目录。
+        case protected
+
+        /// 移动过程中发生核心或远端连接错误。
+        case core(CoreFailure)
+
+        /// 本机文件系统返回的未分类系统错误说明。
+        case localSystem(String)
     }
 
     /// 本机的家目录：它与它的上级目录不移走。
@@ -54,39 +62,39 @@ struct RepositoryFolderTrash {
     /// 移走一个仓库的文件夹。
     ///
     /// - Parameter location: 书签指向的仓库。
-    /// - Returns: 没有移走的原因；移走了，或目录已不存在而跳过时为 nil。
-    func move(_ location: RepositoryLocation) async -> String? {
+    /// - Returns: 没有移走的结构化原因；移走了，或目录已不存在而跳过时为 nil。
+    func move(_ location: RepositoryLocation) async -> Failure? {
         guard location.host != nil else {
             return moveLocalFolder(URL(fileURLWithPath: location.path))
         }
 
         do {
-            return try await moveRemote(location) == .protected ? Self.protectedReason : nil
+            return try await moveRemote(location) == .protected ? .protected : nil
         } catch {
             // 服务器上的目录已不存在、或已不是工作区时跳过，与仓库管理认出仓库不在原处的规则相同
             if RepositoryManagerController.isMissing(location, error: error) {
                 return nil
             }
 
-            return AppFailure(error: error, opening: false, location: location).title
+            return .core(CoreFailure(error: error, opening: false, location: location))
         }
     }
 
     /// 移走本机目录：已不存在时跳过，受保护时不动；移动失败的原因取系统的说明。
-    private func moveLocalFolder(_ url: URL) -> String? {
+    private func moveLocalFolder(_ url: URL) -> Failure? {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return nil
         }
 
         guard !Self.isProtected(url, home: homeDirectory) else {
-            return Self.protectedReason
+            return .protected
         }
 
         do {
             try moveLocal(url)
             return nil
         } catch {
-            return error.localizedDescription
+            return .localSystem(error.localizedDescription)
         }
     }
 }

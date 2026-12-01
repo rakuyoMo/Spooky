@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - ShowInFinderFlow
@@ -23,7 +24,7 @@ final class ShowInFinderFlow {
         case mounting
 
         /// 没连上 B。
-        case failed(AppFailure)
+        case failed(CoreFailure)
 
         /// 换成了本机位置表单。
         case form(LocalLocationForm)
@@ -35,7 +36,7 @@ final class ShowInFinderFlow {
         case connected(GitRunner)
 
         /// 没连上。
-        case failed(AppFailure)
+        case failed(CoreFailure)
 
         /// 流程不能再继续，如仓库已关闭。
         case ended
@@ -77,13 +78,11 @@ final class ShowInFinderFlow {
     @ObservationIgnored
     private var isClosed = false
 
-    /// 底栏左侧的进度；没连上或换成表单后为 nil。
-    var progress: String? {
+    /// 流程是否仍处于连接、查找或挂载的进行中阶段；失败或切换到表单后为假。
+    var isInProgress: Bool {
         switch step {
-        case .connecting: AppLocalization.text("action.revealFinder.connecting", host)
-        case .searching: AppLocalization.text("localLocation.searching")
-        case .mounting: AppLocalization.text("localLocation.mounting")
-        case .failed, .form: nil
+        case .connecting, .searching, .mounting: true
+        case .failed, .form: false
         }
     }
 
@@ -124,7 +123,7 @@ final class ShowInFinderFlow {
         running = Task {
             if let urls = await run() {
                 reveal(urls)
-            } else if !isCancelled, progress != nil {
+            } else if !isCancelled, isInProgress {
                 // 没有换成错误区或表单就结束了：仓库在这期间关闭
                 end()
             }

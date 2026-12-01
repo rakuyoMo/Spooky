@@ -21,7 +21,7 @@ extension FileHistoryState {
                 targets[commit.id] = target
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, !Task.isCancelled else { return }
@@ -60,8 +60,9 @@ extension FileHistoryState {
 
         let request = detailRequest
         let mode = detailMode
-        let options = DiffPreferences.options()
-        let threshold = RepositorySession.diffWarningBytes / 1000
+        let settings = EngineSettings.load(from: persistence)
+        let options = settings.diffOptions
+        let threshold = settings.diffWarningKilobytes
         let activities = activities
 
         // 已放行显示的大 Diff 重读时照样放行，不退回提示
@@ -92,7 +93,7 @@ extension FileHistoryState {
 
                 // 刷新时的重读失败不盖住已显示的详情
                 if !refreshing || (diff == nil && content == nil && directory.commit == nil) {
-                    detailFailure = AppFailure(error: error, opening: false, location: runner.location)
+                    detailFailure = CoreFailure(error: error, opening: false, location: runner.location)
                 }
             }
 
@@ -129,8 +130,8 @@ extension FileHistoryState {
         activity: (store: RepositoryActivities, records: Bool),
         display: (options: DiffOptions, threshold: Int, showLarge: Bool)
     ) async throws -> DetailResult {
-        let title = AppLocalization.text(mode == .diff ? "activity.read.commitDiffs" : "activity.read.blob")
-        return try await activity.store.recordRead([title], in: runner.location, records: activity.records) {
+        let operation: OperationDescriptor = mode == .diff ? .read(.commitDiffs) : .read(.blob)
+        return try await activity.store.recordRead([operation], in: runner.location, records: activity.records) {
             let target = try await FileHistoryTarget.load(path: path, commit: commit, runner: runner)
             var result = DetailResult(target: target)
 

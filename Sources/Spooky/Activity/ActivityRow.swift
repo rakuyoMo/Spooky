@@ -19,7 +19,7 @@ struct ActivityRow: View {
 
     /// 最后一行文字：日志的最后一个非空行；没有日志时写状态，同步进行中是步骤名。Remote 页进行中的行把它当作进度摘要。
     var status: String {
-        activity.lastLine ?? AppLocalization.text(activity.state)
+        activity.lastLine ?? activity.statusText
     }
 
     /// 行首的图标：Remote 页按传输方向，失败、取消或已跳过的用警告图标；其余两页是文件夹与账号，失败的用警告图标。
@@ -31,10 +31,10 @@ struct ActivityRow: View {
             return isUnsuccessful ? warning : activity.transferIcon
 
         case .repository:
-            return activity.state == "activity.failed" ? warning : .symbol("folder")
+            return activity.status == .failed ? warning : .symbol("folder")
 
         case .service:
-            return activity.state == "activity.failed" ? warning : .symbol("person.crop.circle")
+            return activity.status == .failed ? warning : .symbol("person.crop.circle")
         }
     }
 
@@ -98,7 +98,7 @@ extension ActivityRow {
 
     /// 排在写队列里等待的记录。
     private var isWaiting: Bool {
-        activity.state == "activity.waiting"
+        activity.status == .waiting
     }
 
     /// 行里有进度条与停止按钮：Remote 页进行中的，以及各页等待中的。
@@ -108,7 +108,7 @@ extension ActivityRow {
 
     /// 失败、取消或已跳过的记录。
     private var isUnsuccessful: Bool {
-        ["activity.failed", "activity.cancelled", "activity.skipped"].contains(activity.state)
+        [.failed, .cancelled, .skipped].contains(activity.status)
     }
 
     /// Remote 页失败、取消或已跳过、没有选中的行换用灰底；其余的行用列表的背景。

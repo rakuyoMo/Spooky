@@ -36,31 +36,31 @@ enum RepositoryCommand: Sendable {
     case publishTag(name: String, remote: String, skipHooks: Bool)
 
     /// 删除本地标签，并按需同步删除远端标签。
-    case deleteTags(names: [String], remote: String?, title: String)
+    case deleteTags(names: [String], remote: String?)
 
     /// 重命名本地分支。
-    case renameLocalBranch(referenceID: String, to: String, title: String)
+    case renameLocalBranch(referenceID: String, to: String)
 
     /// 重命名远端分支。
-    case renameRemoteBranch(branch: String, on: String, to: String, title: String)
+    case renameRemoteBranch(branch: String, on: String, to: String)
 
     /// 重命名远端配置。
-    case renameRemote(remote: String, to: String, title: String)
+    case renameRemote(remote: String, to: String)
 
     /// 批量删除远端分支。
-    case deleteRemoteBranches(items: [RepositoryReference], title: String)
+    case deleteRemoteBranches(items: [RepositoryReference])
 
     /// 批量移除远端配置。
-    case removeRemotes(names: [String], title: String)
+    case removeRemotes(names: [String])
 
     /// 为远端追加一条 refspec。
-    case addRemoteRefspec(value: String, remote: String, push: Bool, title: String)
+    case addRemoteRefspec(value: String, remote: String, push: Bool)
 
     /// 替换远端已有的 refspec。
-    case replaceRemoteRefspec(original: String, value: String, remote: String, push: Bool, title: String)
+    case replaceRemoteRefspec(original: String, value: String, remote: String, push: Bool)
 
     /// 修改远端的 fetch 或 push 地址。
-    case setRemoteURL(value: String, remote: String, push: Bool, title: String)
+    case setRemoteURL(value: String, remote: String, push: Bool)
 
     /// 修改 `.git/description` 中的仓库描述。
     case setRepositoryDescription(String)
@@ -103,10 +103,10 @@ enum RepositoryCommand: Sendable {
         case .publishTag(_, let remote, _):
             .push(remote)
 
-        case .deleteTags(_, let remote, _):
+        case .deleteTags(_, let remote):
             remote.map { .push($0) }
 
-        case .renameRemoteBranch(_, let remote, _, _):
+        case .renameRemoteBranch(_, let remote, _):
             .push(remote)
 
         default:
@@ -138,11 +138,8 @@ extension RepositoryCommand {
         /// 父分支完整引用名；不设置父分支时为 nil。
         let parent: String?
 
-        /// 活动记录与核对报告使用的操作标题。
-        let title: String
-
-        /// 检出时的工作区整页进度标题；不检出时为 nil。
-        let progress: String?
+        /// 是否从 “跟踪远端分支” 入口发起，用于区分操作描述符。
+        var isTrackingRemote = false
     }
 
     /// 获取远端更新的参数。
@@ -158,9 +155,6 @@ extension RepositoryCommand {
 
         /// 是否递归获取子模块。
         let submodules: Bool
-
-        /// 活动记录使用的操作标题。
-        let title: String
     }
 
     /// 拉取远端分支的参数。
@@ -179,12 +173,6 @@ extension RepositoryCommand {
 
         /// 是否跳过 Git 钩子。
         let skipHooks: Bool
-
-        /// 活动记录使用的操作标题。
-        let title: String
-
-        /// 工作区整页进度标题。
-        let progress: String?
     }
 
     /// 推送本地分支的参数。
@@ -203,9 +191,6 @@ extension RepositoryCommand {
 
         /// 强推时的期望对象哈希；非强推时为 nil，期望远端不存在时为空串。
         let lease: String?
-
-        /// 活动记录使用的操作标题。
-        let title: String
     }
 
     /// 发布本地分支到远端的参数。
@@ -224,9 +209,6 @@ extension RepositoryCommand {
 
         /// 是否跳过 Git 钩子。
         let skipHooks: Bool
-
-        /// 活动记录使用的操作标题。
-        let title: String
     }
 
     /// 合并指定版本的参数。
@@ -236,11 +218,5 @@ extension RepositoryCommand {
 
         /// 合并选项。
         let options: MergeOptions
-
-        /// 活动记录使用的操作标题。
-        let title: String
-
-        /// 工作区整页进度标题。
-        let progress: String?
     }
 }

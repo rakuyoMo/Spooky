@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 
 // MARK: - RepositoryUndoManager
 
@@ -70,8 +71,11 @@ extension RepositoryUndoManager {
     /// 状态里的操作名称。
     private func name(of state: UndoMenuState) -> String {
         switch state {
-        case .empty: ""
-        case .irreversible(let name), .available(let name), .blocked(let name, _): name
+        case .empty:
+            ""
+
+        case .irreversible(let operation), .available(let operation), .blocked(let operation, _):
+            OperationLocalizer.title(of: operation)
         }
     }
 
@@ -79,19 +83,22 @@ extension RepositoryUndoManager {
     private func title(for state: UndoMenuState, redo: Bool) -> String {
         switch state {
         case .empty:
-            AppLocalization.text(redo ? "menu.redo" : "menu.undo")
+            return AppLocalization.text(redo ? "menu.redo" : "menu.undo")
 
-        case .available(let name):
-            redo ? redoMenuTitle(forUndoActionName: name) : undoMenuTitle(forUndoActionName: name)
+        case .available(let operation):
+            let action = OperationLocalizer.title(of: operation)
+            return redo ? redoMenuTitle(forUndoActionName: action) : undoMenuTitle(forUndoActionName: action)
 
-        case .irreversible(let name):
-            AppLocalization.text("undo.cannotUndo", name)
+        case .irreversible(let operation):
+            return AppLocalization.text("undo.cannotUndo", OperationLocalizer.title(of: operation))
 
-        case .blocked(let name, let reason):
-            AppLocalization.text(
+        case .blocked(let operation, let reason):
+            let action = OperationLocalizer.title(of: operation)
+
+            return AppLocalization.text(
                 "undo.unavailable",
-                AppLocalization.text(redo ? "undo.cannotRedo" : "undo.cannotUndo", name),
-                AppLocalization.text(reason)
+                AppLocalization.text(redo ? "undo.cannotRedo" : "undo.cannotUndo", action),
+                OperationLocalizer.undoBlockedReason(reason)
             )
         }
     }

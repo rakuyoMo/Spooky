@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -19,7 +20,7 @@ extension UndoSessionTests {
         defer { Self.emptyTrash(of: session) }
 
         let untracked = fixture.directory.appending(path: "未跟踪 ' [x].txt")
-        let discard = AppLocalization.text("working.discard")
+        let discard = OperationDescriptor.workingCopy(.discard)
         var confirmations = 0
 
         session.onConfirm = { request in

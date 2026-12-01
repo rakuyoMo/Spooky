@@ -8,8 +8,11 @@ enum ActivityEvent: Sendable {
     /// 追加到当前记录的输出。
     case output(GitOutputEvent)
 
-    /// 当前记录换成这个状态键。
-    case state(String)
+    /// 当前记录换成这个结构化状态。
+    case status(ActivityStatus)
+
+    /// 追加一条结构化日志说明。
+    case note(ActivityLogNote, isError: Bool = false, leadingNewline: Bool = false, trailingNewline: Bool = false)
 
     /// 开始连接下一个对象，另起一条 Remote 记录。
     case next(ActivityTarget)
@@ -19,7 +22,7 @@ enum ActivityEvent: Sendable {
 
 /// 本次写操作的活动事件入口与快照撤销步骤，排队、重试与重做各用执行时的上下文。
 struct WriteContext: Sendable {
-    /// 发送输出、状态或下一条活动记录。
+    /// 发送输出、状态、结构化说明或下一条活动记录。
     let send: @Sendable (ActivityEvent) -> Void
 
     /// 按快照记录撤销时，用它标记已完成的步骤。
@@ -42,8 +45,8 @@ final class WriteActivity {
     /// 写操作所在的仓库。
     private let repository: RepositoryLocation
 
-    /// 已本地化的操作名称，另起的记录沿用。
-    private let title: String
+    /// 结构化操作描述符，另起的记录沿用。
+    private let operation: OperationDescriptor
 
     /// 正在写入的记录；写操作结束时由 `finish()` 收尾最后一条。
     private(set) var current: RepositoryActivity
@@ -58,39 +61,47 @@ final class WriteActivity {
     /// - Parameters:
     ///   - activities: 记录所在的列表。
     ///   - repository: 写操作所在的仓库。
-    ///   - title: 已本地化的操作名称。
+    ///   - operation: 结构化操作描述符。
     ///   - target: 连接的对象；不连接远端的写操作为 nil，记在 Repository 页。
     ///   - waiting: 排队期间列出的等待中的记录；立即执行的写操作为 nil。
     init(
         activities: RepositoryActivities,
         repository: RepositoryLocation,
-        title: String,
+        operation: OperationDescriptor,
         target: ActivityTarget?,
         waiting: RepositoryActivity? = nil
     ) {
         self.activities = activities
         self.repository = repository
-        self.title = title
+        self.operation = operation
 
         guard let waiting else {
-            current = RepositoryActivity(repository: repository, title: title, target: target)
+            current = RepositoryActivity(repository: repository, operation: operation, target: target)
             activities.insert(current)
             return
         }
 
-        waiting.state = "activity.running"
+        waiting.status = .running
         waiting.started = Date()
         current = waiting
     }
 
-    /// 按事件追加输出、换状态或另起一条记录。
+    /// 按事件追加输出、换状态、附加结构化说明或另起一条记录。
     func receive(_ event: ActivityEvent) {
         switch event {
         case .output(let output):
             current.append(output)
 
-        case .state(let state):
-            current.state = state
+        case .status(let status):
+            current.status = status
+
+        case .note(let note, let isError, let leadingNewline, let trailingNewline):
+            current.appendNote(
+                note,
+                isError: isError,
+                leadingNewline: leadingNewline,
+                trailingNewline: trailingNewline
+            )
 
         case .next(let target):
             begin(target)
@@ -119,10 +130,10 @@ extension WriteActivity {
             return
         }
 
-        current.state = "activity.finished"
+        current.status = .finished
         activities.finish(current)
 
-        current = RepositoryActivity(repository: repository, title: title, target: target)
+        current = RepositoryActivity(repository: repository, operation: operation, target: target)
         current.cancel = cancel
         activities.insert(current)
     }

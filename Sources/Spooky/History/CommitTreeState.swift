@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - CommitTreeState
@@ -33,7 +34,7 @@ final class CommitTreeState {
     var selection = Set<String>()
 
     /// 读取失败保留可复制的诊断。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 按展开状态排成的可见行。
     var rows: [Row] {
@@ -119,7 +120,7 @@ final class CommitTreeState {
                 return
             }
 
-            failure = AppFailure(error: error, opening: false, location: location)
+            failure = CoreFailure(error: error, opening: false, location: location)
         }
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 
 // MARK: - ThemeStoreError
 
@@ -39,24 +40,24 @@ final class ThemeStore {
     /// 深色外观所选主题的标识；nil 表示按名称使用 Default (Dark)。
     private(set) var darkThemeID: String? = nil
 
-    /// 记录外观选择的偏好域，测试使用临时目录里的独立域。
+    /// 记录外观选择的持久化端口，测试可注入内存实现或临时域。
     @ObservationIgnored
-    private let defaults: UserDefaults
+    private let persistence: any PersistencePort
 
     /// 主题标识到所在文件的对应；手动放进目录的文件，文件名可能与主题名称不同。
     @ObservationIgnored
     private var files: [String: URL] = [:]
 
-    /// 读取偏好里的外观选择与目录里的主题文件。
+    /// 读取持久化端口里的外观选择与目录里的主题文件。
     ///
     /// - Parameters:
     ///   - directory: 主题所在的目录。
-    ///   - defaults: 记录外观选择的偏好域。
-    init(directory: URL, defaults: UserDefaults) {
+    ///   - persistence: 记录外观选择的持久化端口。
+    init(directory: URL, persistence: any PersistencePort) {
         self.directory = directory
-        self.defaults = defaults
-        lightThemeID = defaults.string(forKey: Self.lightKey)
-        darkThemeID = defaults.string(forKey: Self.darkKey)
+        self.persistence = persistence
+        lightThemeID = persistence.string(forKey: Self.lightKey)
+        darkThemeID = persistence.string(forKey: Self.darkKey)
         reload()
     }
 
@@ -146,7 +147,7 @@ final class ThemeStore {
             lightThemeID = identifier
         }
 
-        defaults.set(identifier, forKey: dark ? Self.darkKey : Self.lightKey)
+        persistence.set(identifier, forKey: dark ? Self.darkKey : Self.lightKey)
     }
 
     /// 以资源里这一外观的内置主题为底新建主题，并设为这一外观的所选主题。
@@ -228,12 +229,12 @@ final class ThemeStore {
         // 清掉指向它的外观选择，这一外观按名称回到内置主题；之后导入同标识的主题也不会被直接选用。
         if lightThemeID == identifier {
             lightThemeID = nil
-            defaults.removeObject(forKey: Self.lightKey)
+            persistence.removeObject(forKey: Self.lightKey)
         }
 
         if darkThemeID == identifier {
             darkThemeID = nil
-            defaults.removeObject(forKey: Self.darkKey)
+            persistence.removeObject(forKey: Self.darkKey)
         }
     }
 

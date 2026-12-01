@@ -1,12 +1,13 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - Branches Review
 
 extension RepositorySession {
-    /// 陈旧阈值的月数，与侧边栏视图设置共用。
+    /// 陈旧阈值的月数，读取自引擎运行配置。
     var staleMonths: Int {
-        SidebarPreferences.integer(SidebarPreferences.staleIntervalKey)
+        EngineSettings.load(from: engine.persistence).staleBranchMonths
     }
 
     /// 建议归档的分支；自动归档时还要跳过勾了 “自动归档时跳过” 的分支。
@@ -67,17 +68,17 @@ extension RepositorySession {
 
         let ids = branches.map(\.id)
         let review = branchesReview
-        let audit = branches.map(archiveReason).joined(separator: "\n") + "\n"
+        let audits = branches.map(archiveAudit)
 
         performGit(
             { runner, output in
-                // 每个分支为什么被归档写进 Activity 的日志，留作审计
-                output.receive(.standardOutput(Data(audit.utf8)))
+                // 每个分支为什么被归档以结构化审计条目写进 Activity 日志
+                output.send(.note(.branchArchiveAudit(audits), isError: false, trailingNewline: true))
 
                 try await RepositoryReferences(runner: runner)
                     .setArchived(true, branches: ids, review: automatic)
             },
-            title: AppLocalization.text(automatic ? "review.autoArchive" : "branch.archive"),
+            operation: automatic ? .branch(.autoArchive) : .branch(.archive),
             touchesWorkingCopy: false,
             undo: .reversible,
             success: {
@@ -91,24 +92,23 @@ extension RepositorySession {
         )
     }
 
-    /// 一个分支被归档的原因：哪个请求已合并、多久没有更新，或是手动归档。
-    private func archiveReason(_ reference: RepositoryReference) -> String {
+    /// 一个分支被归档的结构化审计原因：哪个请求已合并、多久没有更新，或是手动归档。
+    private func archiveAudit(_ reference: RepositoryReference) -> BranchArchiveAudit {
         let condition = history.conditions[reference.id]
 
         if let request = mergedPullRequest(of: reference) {
-            return AppLocalization.text(
-                "review.audit.pullRequest",
-                reference.name,
-                request.id.reference,
-                request.id.instance.displayName
+            return .pullRequest(
+                branch: reference.name,
+                reference: request.id.reference,
+                instanceName: request.id.instance.displayName
             )
         }
 
         if condition?.isStale(months: staleMonths) ?? false, let date = condition?.lastUpdated {
-            return AppLocalization.text("review.audit.stale", reference.name, date.formatted(date: .abbreviated, time: .omitted))
+            return .stale(branch: reference.name, lastUpdated: date)
         }
 
-        return AppLocalization.text("review.audit.manual", reference.name)
+        return .manual(branch: reference.name)
     }
 
     /// 撤销刚才的归档：把这批分支恢复到 Branches 分组。
@@ -119,15 +119,14 @@ extension RepositorySession {
 
         branchesReview.archivedBranches = nil
 
-        let audit = ids.map { AppLocalization.text("review.audit.restored", BranchesReviewRow.shortName($0)) }
-            .joined(separator: "\n") + "\n"
+        let audits = ids.map { BranchArchiveAudit.restored(branch: BranchesReviewRow.shortName($0)) }
 
         performGit(
             { runner, output in
-                output.receive(.standardOutput(Data(audit.utf8)))
+                output.send(.note(.branchArchiveAudit(audits), isError: false, trailingNewline: true))
                 try await RepositoryReferences(runner: runner).setArchived(false, branches: ids)
             },
-            title: AppLocalization.text("branch.unarchive"),
+            operation: .branch(.unarchive),
             touchesWorkingCopy: false,
             undo: .reversible
         )
@@ -145,7 +144,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).setSkipsAutoArchive(skips, branches: ids)
             },
-            title: AppLocalization.text("review.skipAutoArchive"),
+            operation: .branch(.skipAutoArchive),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canSetArchived(branches) }
@@ -164,7 +163,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).markArchiveReviewed(branches: ids)
             },
-            title: AppLocalization.text("review.markReviewed"),
+            operation: .branch(.markReviewed),
             recordsActivity: false,
             touchesWorkingCopy: false,
             undo: .reversible
@@ -176,15 +175,17 @@ extension RepositorySession {
     /// - Parameters:
     ///   - reference: 要更新的本地分支。
     ///   - rebase: 为 true 时变基到父分支上，否则合并父分支。
-    ///   - options: 合并的提交方式、签名校验与跳过钩子；默认取全局的合并偏好，Quick Update 与快捷操作直接使用。
+    ///   - options: 合并的提交方式、签名校验与跳过钩子；为 nil 时取引擎运行配置中的默认合并偏好。
     func updateBranch(
         _ reference: RepositoryReference,
         rebase: Bool,
-        options: MergeOptions = SyncPreferences.merge
+        options: MergeOptions? = nil
     ) {
         guard canUpdateBranch(reference), let parent = parentBranch(of: reference) else {
             return
         }
+
+        let resolvedOptions = options ?? SyncPreferences.merge(in: engine.persistence)
 
         performGit(
             { runner, output in
@@ -193,12 +194,12 @@ extension RepositorySession {
                         reference.id,
                         from: parent.id,
                         rebase: rebase,
-                        options: options,
+                        options: resolvedOptions,
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("review.updateBranch"),
-            progress: AppLocalization.text(rebase ? "workspaceProgress.rebase" : "workspaceProgress.merge"),
+            operation: .branch(.updateBranch),
+            progress: rebase ? .rebase : .merge,
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.canUpdateBranch(reference) }
@@ -211,7 +212,7 @@ extension RepositorySession {
             return
         }
 
-        let options = SyncPreferences.merge
+        let options = SyncPreferences.merge(in: engine.persistence)
 
         performGit(
             { runner, output in
@@ -224,8 +225,8 @@ extension RepositorySession {
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("review.resolveConflicts"),
-            progress: AppLocalization.text("workspaceProgress.merge"),
+            operation: .branch(.resolveConflicts),
+            progress: .merge,
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.context?.operation == nil }

@@ -4,6 +4,9 @@ import SwiftUI
 
 /// Settings → General 里自动获取间隔的一行：从只手动获取到每小时一次。
 struct AutoFetchSettingsRow: View {
+    /// 可选的引擎配置存储；设置页改动后显式刷新快照以通知自动获取调度。
+    var settings: EngineSettingsStore? = nil
+
     /// 自动获取的间隔，单位秒；0 表示只手动获取。
     @AppStorage(RepositoryAutoFetch.intervalKey)
     private var interval = RepositoryAutoFetch.defaultInterval
@@ -19,6 +22,7 @@ struct AutoFetchSettingsRow: View {
             .labelsHidden()
             .settingsColumnWidth()
             .accessibilityLabel(AppLocalization.text("settings.autoFetch"))
+            .onChange(of: interval) { settings?.reload() }
         }
     }
 

@@ -211,19 +211,9 @@ extension RepositorySession {
         guard canWrite, let repository else { return }
 
         let request = generation
-        let keys = profile.signingKey == nil
-            ? "user.name, user.email"
-            : "user.name, user.email, user.signingkey, gpg.format"
-        let message = repository.host == nil
-            ? AppLocalization.text("profiles.apply.local", keys, repository.displayPath)
-            : AppLocalization.text("profiles.apply.remote", keys, repository.displayPath)
-
-        let title = AppLocalization.text("profiles.apply")
 
         onConfirm?(ConfirmationRequest(
-            title: title,
-            message: message,
-            submitTitle: AppLocalization.text("profiles.apply.submit")
+            prompt: .applyProfile(hasSigningKey: profile.signingKey != nil, location: repository)
         ) { [weak self] in
             guard let self, generation == request else { return }
 
@@ -232,7 +222,7 @@ extension RepositorySession {
                     try await WorkingCopyOperations(runner: runner)
                         .applyIdentity(name: profile.name, email: profile.email, signingKey: profile.signingKey)
                 },
-                title: title,
+                operation: .settings(.applyProfile),
                 recordsActivity: false,
                 touchesWorkingCopy: false
             )
@@ -244,15 +234,9 @@ extension RepositorySession {
         guard canWrite, let repository else { return }
 
         let request = generation
-        let message = repository.host.map { AppLocalization.text("quickActions.setGlobalUser.remote", $0) }
-            ?? AppLocalization.text("quickActions.setGlobalUser.local")
-
-        let title = AppLocalization.text("quickActions.setGlobalUser")
 
         onConfirm?(ConfirmationRequest(
-            title: title,
-            message: message,
-            submitTitle: AppLocalization.text("quickActions.setGlobalUser.submit")
+            prompt: .setGlobalUser(host: repository.host)
         ) { [weak self] in
             guard let self, generation == request else { return }
 
@@ -261,7 +245,7 @@ extension RepositorySession {
                     try await WorkingCopyOperations(runner: runner)
                         .applyGlobalIdentity(name: profile.name, email: profile.email)
                 },
-                title: title,
+                operation: .settings(.setGlobalUser),
                 recordsActivity: false,
                 touchesWorkingCopy: false
             )
@@ -288,8 +272,10 @@ extension RepositorySession {
         let empty = stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         // 提示关闭时按 “总是删除” 直接处理，删除后为空仍要询问。
-        if !CommitEditorSettings.warnsComments, !(CommitEditorSettings.stripsComments && empty) {
-            completion(CommitEditorSettings.stripsComments ? stripped : message)
+        let settings = EngineSettings.load(from: engine.persistence)
+
+        if !settings.warnsCommitComments, !(settings.stripsCommitComments && empty) {
+            completion(settings.stripsCommitComments ? stripped : message)
             return
         }
 

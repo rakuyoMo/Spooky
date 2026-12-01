@@ -15,11 +15,14 @@ struct DiffSelectionAppearance: Equatable {
 // MARK: - Diff
 
 extension RepositorySession {
-    /// 大 Diff 警告阈值换算成字节。
-    static var diffWarningBytes: Int {
-        let kilobytes = UserDefaults.standard.object(forKey: "diffWarningKilobytes") as? Int
-            ?? WorkingCopyOperations.defaultWarningKilobytes
+    /// 当前引擎的大 Diff 警告阈值换算成字节。
+    var diffWarningBytes: Int {
+        Self.diffWarningBytes(in: engine.persistence)
+    }
 
+    /// 从指定持久化端口读取大 Diff 警告阈值并换算成字节。
+    static func diffWarningBytes(in persistence: any PersistencePort) -> Int {
+        let kilobytes = EngineSettings.load(from: persistence).diffWarningKilobytes
         return max(0, min(kilobytes, Int.max / 1000)) * 1000
     }
 
@@ -88,7 +91,7 @@ extension RepositorySession {
 
             guard
                 let patch,
-                patch.count <= Self.diffWarningBytes,
+                patch.count <= diffWarningBytes,
                 let parsed = try? RepositoryDiff(patch: patch)
             else { return nil }
 
@@ -138,25 +141,25 @@ extension RepositorySession {
         let request = generation
         let showLarge = showsLargeDiff
 
-        // 上下文与忽略空白取全局偏好，显示整个文件取本窗口的底栏开关
-        let options = DiffPreferences.options(showsEntireFile: diffShowsEntireFile)
+        // 上下文与忽略空白取引擎运行配置，显示整个文件取本窗口的底栏开关
+        let settings = EngineSettings.load(from: engine.persistence)
+        var options = settings.diffOptions
+        options.showsEntireFile = diffShowsEntireFile
+        let diffOptions = options
 
-        let threshold = UserDefaults.standard.object(forKey: "diffWarningKilobytes") as? Int
-            ?? WorkingCopyOperations.defaultWarningKilobytes
+        let threshold = settings.diffWarningKilobytes
         let service = WorkingCopyOperations(runner: runner)
         let remote = repository.host != nil
         let activities = activities
 
-        // 只读显示的那一侧，记一条
-        let title = AppLocalization.text(
-            side == .staged ? "activity.read.stagedDiff" : "activity.read.unstagedDiff"
-        )
+        // 只读显示的那一侧，记一条结构化只读操作
+        let readOperation: OperationDescriptor = side == .staged ? .read(.stagedDiff) : .read(.unstagedDiff)
 
         isLoadingDiff = true
         diffTask = Task { [weak self] in
             do {
                 let (hash, snapshot) = try await activities.recordRead(
-                    [title],
+                    [readOperation],
                     in: repository,
                     records: records
                 ) {
@@ -165,7 +168,7 @@ extension RepositorySession {
                     let snapshot = try await service.diff(
                         for: entry,
                         side: side,
-                        options: options,
+                        options: diffOptions,
                         warningKilobytes: threshold,
                         showLarge: showLarge
                     )
@@ -180,7 +183,7 @@ extension RepositorySession {
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
                 diffSnapshot = nil
-                diffFailure = AppFailure(error: error, opening: false, location: repository)
+                diffFailure = CoreFailure(error: error, opening: false, location: repository)
             }
 
             guard let self, generation == request, !Task.isCancelled else { return }

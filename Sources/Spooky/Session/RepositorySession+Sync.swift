@@ -3,64 +3,44 @@ import SpookyKit
 
 // MARK: - SyncPreferences
 
-/// 获取、拉取、推送与合并对话框记住的选项；跳过对话框的快速操作与自动获取沿用它们。
+/// 获取、拉取、推送与合并对话框记住的选项；经持久化端口读取，供快速操作与自动获取沿用。
 enum SyncPreferences {
     /// 拉取以变基代替合并。
-    static var pullRebase: Bool { bool("pullUseRebase") }
+    static func pullRebase(in persistence: any PersistencePort) -> Bool {
+        EngineSettings.load(from: persistence).pullUseRebase
+    }
 
     /// 拉取时校验取回提交的签名。
-    static var pullVerifySignatures: Bool { bool("pullVerifySignatures") }
+    static func pullVerifySignatures(in persistence: any PersistencePort) -> Bool {
+        EngineSettings.load(from: persistence).pullVerifySignatures
+    }
 
     /// 推送的全部标签与子模块选项；跳过钩子不记忆。
-    static var push: PushOptions {
-        var options = PushOptions()
-        options.allTags = bool("pushAllTags")
-
-        if bool("pushRecurseSubmodules") {
-            let mode = UserDefaults.standard.string(forKey: "pushSubmoduleMode") ?? ""
-            options.submodules = SubmodulePushMode(rawValue: mode) ?? .onDemand
-        }
-
-        return options
+    static func push(in persistence: any PersistencePort) -> PushOptions {
+        EngineSettings.load(from: persistence).pushOptions
     }
 
     /// 合并的提交方式与签名校验；跳过钩子不记忆。
-    static var merge: MergeOptions {
-        var options = MergeOptions()
-        options.alwaysCreateCommit = bool("mergeAlwaysCreateCommit")
-
-        // 自动提交只在总是生成合并提交时可改，其余情况固定为提交
-        options.commit = options.alwaysCreateCommit ? bool("mergeAutoCommit", default: true) : true
-        options.verifySignatures = bool("mergeVerifySignatures")
-        return options
+    static func merge(in persistence: any PersistencePort) -> MergeOptions {
+        EngineSettings.load(from: persistence).mergeOptions
     }
 
     /// 获取对话框是否获取全部远端；没有保存值时不勾。
-    static func fetchAllRemotes(in defaults: UserDefaults = .standard) -> Bool {
-        bool("fetchAllRemotes", in: defaults)
+    static func fetchAllRemotes(in persistence: any PersistencePort) -> Bool {
+        EngineSettings.load(from: persistence).fetchAllRemotes
     }
 
     /// 跳过对话框的获取（快速获取、自动获取与 Fetch All）的选项：清理与递归子模块读获取对话框保存的偏好，
     /// 清理没有保存值时勾选；全部标签只作用于在对话框里发起的获取。
-    ///
-    /// - Parameter defaults: 读取的偏好，测试使用独立的域。
-    static func fetchOptions(in defaults: UserDefaults = .standard) -> (prune: Bool, submodules: Bool) {
-        (bool("fetchPrune", default: true, in: defaults), bool("fetchSubmodules", in: defaults))
-    }
-
-    /// 读取布尔偏好；没写过时取对话框里的默认值。
-    private static func bool(
-        _ key: String,
-        default value: Bool = false,
-        in defaults: UserDefaults = .standard
-    ) -> Bool {
-        defaults.object(forKey: key) as? Bool ?? value
+    static func fetchOptions(in persistence: any PersistencePort) -> (prune: Bool, submodules: Bool) {
+        let settings = EngineSettings.load(from: persistence)
+        return (settings.fetchPrune, settings.fetchSubmodules)
     }
 }
 
 // MARK: - SyncProgress
 
-/// 一次同步走到了哪一步：每步开始时更新 Activity 记录的状态，推送另起一条记录；失败时据此说明停在哪一步、哪些步骤已完成。
+/// 一次同步走到了哪一步：每步开始时更新 Activity 记录的结构化状态，推送另起一条记录；失败时返回结构化进度补充信息。
 @MainActor
 final class SyncProgress {
     /// 正在执行的步骤。
@@ -69,23 +49,19 @@ final class SyncProgress {
     /// 推送那一步另起的记录连接的对象。
     private let push: ActivityTarget
 
-    /// 停在哪一步、哪些步骤已完成的说明；还没开始任何步骤时为 nil。
-    var failureNote: String? {
+    /// 停在哪一步、哪些步骤已完成的结构化补充信息；还没开始任何步骤时为 nil。
+    var failureNote: FailureNoteDescriptor? {
         guard let step else {
             return nil
         }
 
-        let completed = SyncStep.allCases.filter { $0 < step }.map(Self.name)
+        let completed = SyncStep.allCases.filter { $0 < step }
 
         guard !completed.isEmpty else {
-            return AppLocalization.text("sync.stoppedFirst", Self.name(step))
+            return .syncStoppedFirst(step)
         }
 
-        return AppLocalization.text(
-            "sync.stopped",
-            Self.name(step),
-            ListFormatter.localizedString(byJoining: completed)
-        )
+        return .syncStopped(step, completed: completed)
     }
 
     /// 为一次同步记录进度。
@@ -95,33 +71,17 @@ final class SyncProgress {
         self.push = push
     }
 
-    /// 步骤的显示名称。
-    static func name(_ step: SyncStep) -> String {
-        switch step {
-        case .fetch: AppLocalization.text("sync.fetch")
-        case .pull: AppLocalization.text("sync.pull")
-        case .push: AppLocalization.text("sync.push")
-        }
-    }
-
     /// 记下开始的步骤，把正在写入的 Activity 记录的状态换成这一步。
     ///
     /// 获取与拉取写在同步开始时的拉取记录里，推送另起一条推送记录。
     func begin(_ step: SyncStep, context: WriteContext) {
         self.step = step
 
-        let state =
-            switch step {
-            case .fetch: "sync.step.fetch"
-            case .pull: "sync.step.pull"
-            case .push: "sync.step.push"
-            }
-
         if step == .push {
             context.send(.next(push))
         }
 
-        context.send(.state(state))
+        context.send(.status(.syncStep(step)))
     }
 }
 
@@ -160,7 +120,6 @@ extension RepositorySession {
         // 拉取与推送各记一条，标题都只写远端分支；当前分支与它不同名时，传给 git 的仍是从当前分支推过去的 refspec
         let progress = SyncProgress(push: .push(remote, refspec: branch))
         let request = generation
-        let pulling = AppLocalization.text("sync.step.pull")
 
         return performGit(
             { [weak self] runner, output in
@@ -176,14 +135,14 @@ extension RepositorySession {
 
                             // 整页进度只在拉取这一步显示，获取与推送不改动工作区
                             await session?.showWorkspaceProgress(
-                                step == .pull ? pulling : nil,
+                                step == .pull ? .syncPull : nil,
                                 request: request
                             )
                         },
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("sync.sync"),
+            operation: .sync(.sync),
             target: .pull(remote, refspec: branch),
             offersAutoStash: true,
             undo: .unrecorded,
@@ -231,7 +190,7 @@ extension RepositorySession {
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("sync.forcePush"),
+            operation: .sync(.forcePush),
             target: .push(remote, refspec: "refs/heads/" + local + ":refs/heads/" + name),
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -268,7 +227,7 @@ extension RepositorySession {
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("sync.push"),
+            operation: .sync(.push),
             target: .push(remote, refspec: "refs/heads/" + local + ":refs/heads/" + name),
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -294,8 +253,9 @@ extension RepositorySession {
             return
         }
 
-        let rebase = SyncPreferences.pullRebase
-        let verify = SyncPreferences.pullVerifySignatures
+        let settings = EngineSettings.load(from: engine.persistence)
+        let rebase = settings.pullUseRebase
+        let verify = settings.pullVerifySignatures
 
         // 没有指定时拉取 HEAD 跟踪的远端分支；跟踪的是本地分支时远端名是 “.”，记录的标题不写它
         let source = remote ?? headBranch?.upstreamRemote.flatMap { $0 == "." ? nil : $0 }
@@ -312,8 +272,8 @@ extension RepositorySession {
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("sync.quickPull"),
-            progress: AppLocalization.text("sync.step.pull"),
+            operation: .sync(.quickPull),
+            progress: .syncPull,
             target: .pull(source, refspec: refspec),
             offersAutoStash: true,
             undo: .unrecorded,
@@ -334,7 +294,7 @@ extension RepositorySession {
             return
         }
 
-        let options = SyncPreferences.push
+        let options = SyncPreferences.push(in: engine.persistence)
 
         performGit(
             { runner, output in
@@ -348,7 +308,7 @@ extension RepositorySession {
                         onOutput: output.receive
                     )
             },
-            title: AppLocalization.text("sync.quickPush"),
+            operation: .sync(.quickPush),
             target: .push(remote, refspec: "refs/heads/" + local.name + ":" + upstream),
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -368,10 +328,11 @@ extension RepositorySession {
             return
         }
 
+        let settings = EngineSettings.load(from: engine.persistence)
         var options = SyncOptions()
-        options.rebase = SyncPreferences.pullRebase
-        options.verifySignatures = SyncPreferences.pullVerifySignatures
-        options.push = SyncPreferences.push
+        options.rebase = settings.pullUseRebase
+        options.verifySignatures = settings.pullVerifySignatures
+        options.push = settings.pushOptions
 
         sync(remote: remote, branch: upstream, options: options)
     }
@@ -384,9 +345,9 @@ extension RepositorySession {
         }
 
         performGit(
-            mergeAction(target, options: SyncPreferences.merge),
-            title: AppLocalization.text("sync.quickMerge"),
-            progress: AppLocalization.text("workspaceProgress.merge"),
+            mergeAction(target, options: SyncPreferences.merge(in: engine.persistence)),
+            operation: .sync(.quickMerge),
+            progress: .merge,
             offersAutoStash: true,
             undo: .reversible,
             available: { session in reference.map { session.canMerge($0) } ?? session.canMerge }
@@ -404,8 +365,8 @@ extension RepositorySession {
             { runner, output in
                 try await RepositorySync(runner: runner).rebase(onto: target, onOutput: output.receive)
             },
-            title: AppLocalization.text("sync.quickRebase"),
-            progress: AppLocalization.text("workspaceProgress.rebase"),
+            operation: .sync(.quickRebase),
+            progress: .rebase,
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.canRebase }
@@ -436,6 +397,6 @@ extension RepositorySession {
 
     /// 快速操作无法开始时说明原因，与写入失败使用同一个错误 sheet。
     private func reportUnavailable(_ error: RepositorySyncError) {
-        onFailure?(AppFailure(error: error, opening: false, location: repository, writing: true))
+        onFailure?(CoreFailure(error: error, opening: false, location: repository, writing: true))
     }
 }

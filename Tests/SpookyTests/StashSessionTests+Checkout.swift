@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -24,7 +25,7 @@ extension StashSessionTests {
         defer { session.close() }
 
         var requests: [StashRequest] = []
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onStashRequest = { requests.append($0) }
         session.onFailure = { failures.append($0) }
 

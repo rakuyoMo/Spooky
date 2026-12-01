@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -19,7 +20,8 @@ extension UndoSessionTests {
         let bare = try await Self.makeRemote(for: fixture)
         defer { try? FileManager.default.removeItem(atPath: bare) }
 
-        let publish = AppLocalization.text("sync.publish")
+        let publish = OperationDescriptor.sync(.publishBranch)
+        let publishTitle = AppLocalization.text("sync.publish")
         let target = ActivityTarget.push("origin", refspec: "refs/heads/main:refs/heads/main")
 
         _ = try await fixture.runner.run(["remote", "add", "origin", bare])
@@ -47,8 +49,8 @@ extension UndoSessionTests {
         #expect(try await Self.settledState(of: session, redo: false) == .available(publish))
 
         // 撤销只连接远端、不推送分支，Remote 页只写远端名；重做与原操作写同一个 refspec
-        let undo = Self.activity(UndoManager().undoMenuTitle(forUndoActionName: publish), in: fixture)
-        let redo = Self.activity(UndoManager().redoMenuTitle(forUndoActionName: publish), in: fixture)
+        let undo = Self.activity(UndoManager().undoMenuTitle(forUndoActionName: publishTitle), in: fixture)
+        let redo = Self.activity(UndoManager().redoMenuTitle(forUndoActionName: publishTitle), in: fixture)
 
         #expect(undo?.kind == .remote)
         #expect(undo?.target == .push("origin"))
@@ -58,7 +60,7 @@ extension UndoSessionTests {
         try await fixture.perform { Self.publishMain(in: session, target: target) }
 
         #expect(session.undoHistory?.undoEntries.count == 1)
-        #expect(session.undoHistory?.irreversibleTitle == nil)
+        #expect(session.undoHistory?.irreversibleOperation == nil)
 
         // 快进远端分支的发布不能撤销
         _ = try await fixture.runner.run(["commit", "-q", "--allow-empty", "-m", "快进"])
@@ -67,7 +69,7 @@ extension UndoSessionTests {
         try await fixture.perform { Self.publishMain(in: session, target: target) }
 
         #expect(session.undoHistory?.undoEntries.isEmpty ?? false)
-        #expect(session.undoHistory?.irreversibleTitle == publish)
+        #expect(session.undoHistory?.irreversibleOperation == publish)
     }
 
     /// 重命名远端分支撤销后远端只剩原名字、指向原来的提交，重做后又是新名字；
@@ -121,7 +123,7 @@ extension UndoSessionTests {
         try await fixture.perform { Self.publishTag("v2", in: session) }
 
         #expect(session.undoHistory?.undoEntries.count == count)
-        #expect(session.undoHistory?.irreversibleTitle == nil)
+        #expect(session.undoHistory?.irreversibleOperation == nil)
     }
 }
 
@@ -140,7 +142,7 @@ extension UndoSessionTests {
                     onOutput: output.receive
                 )
             },
-            title: AppLocalization.text("sync.publish"),
+            operation: .sync(.publishBranch),
             target: target,
             undo: .publishingBranch("main", to: "origin", as: "main", setsUpstream: true)
         )
@@ -152,7 +154,7 @@ extension UndoSessionTests {
             { runner, output in
                 try await RepositoryTags(runner: runner).publish(name, to: "origin", onOutput: output.receive)
             },
-            title: AppLocalization.text("tag.publish"),
+            operation: .tag(.publish),
             target: .push("origin"),
             undo: .publishingTag(name, to: "origin")
         )
@@ -165,7 +167,7 @@ extension UndoSessionTests {
                 try await RepositoryReferences(runner: runner)
                     .renameRemoteBranch("main", on: "origin", to: newName, onOutput: output.receive)
             },
-            title: AppLocalization.text("branch.renameRemote"),
+            operation: .branch(.renameRemote),
             target: .push("origin"),
             undo: .renamingRemoteBranch("main", on: "origin", to: newName)
         )

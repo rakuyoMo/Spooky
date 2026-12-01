@@ -99,7 +99,7 @@ struct PullRequestTargetTests {
         // 第一次打开：没有记过，读出远端后认出 GitLab 并记下
         let first = RepositorySession()
         first.pullRequests.accounts = accounts
-        first.pullRequests.defaults = defaults
+        first.pullRequests.persistence = UserDefaultsPersistence(defaults: defaults)
         first.display(location)
         #expect(!first.usesMergeRequests)
 
@@ -111,7 +111,7 @@ struct PullRequestTargetTests {
         // 再打开：远端还没读出，叫法已经是 Merge Request；这时账号变了也不改
         let second = RepositorySession()
         second.pullRequests.accounts = accounts
-        second.pullRequests.defaults = defaults
+        second.pullRequests.persistence = UserDefaultsPersistence(defaults: defaults)
         second.display(location)
         second.pullRequests.resolveTarget()
         #expect(!second.pullRequests.hasReadRemotes)

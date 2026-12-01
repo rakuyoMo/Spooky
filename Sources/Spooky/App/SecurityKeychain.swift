@@ -1,17 +1,7 @@
 import Foundation
 import Security
+import SpookyDomain
 import Synchronization
-
-// MARK: - KeychainError
-
-/// 钥匙串没有存下条目。
-enum KeychainError: Error, Equatable {
-    /// 服务名或账户名带控制字符，或条目写成的命令超出 `security` 一行的上限。
-    case unsupportedItem
-
-    /// `security` 以这个非零的退出码结束。
-    case exit(Int32)
-}
 
 // MARK: - SecurityKeychain
 

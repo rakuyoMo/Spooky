@@ -48,7 +48,7 @@ extension RepositorySession {
                     throw error
                 }
             },
-            title: AppLocalization.text(staged ? "working.stage" : "working.unstage"),
+            operation: staged ? .workingCopy(.stage) : .workingCopy(.unstage),
             recordsActivity: false,
             undo: .reversible,
             withdrawn: { [weak self] in self?.withdrawStaging(request) },
@@ -82,12 +82,12 @@ extension RepositorySession {
 
         let request = generation
         let removal = fileRemoval
-
-        // Activity 与撤销记录用动作名，确认对话框按丢弃所选还是全部取标题与主按钮
-        let activityTitle = AppLocalization.text("working.discard")
-        let title = AppLocalization.text(all ? "working.discardAll.title" : "working.discard.title")
-        let submitTitle = AppLocalization.text(all ? "working.discardAll.submit" : "working.discard")
-        let message = Self.discardMessage(entries, in: repository, removal: removal)
+        let prompt = ConfirmationPrompt.discardChanges(
+            all: all,
+            paths: entries.map(\.path),
+            location: repository,
+            removal: removal
+        )
 
         let perform = { [weak self] in
             guard let self, generation == request else { return }
@@ -96,7 +96,7 @@ extension RepositorySession {
                 { runner, _ in
                     try await WorkingCopyOperations(runner: runner).discard(entries, removal: removal)
                 },
-                title: activityTitle,
+                operation: .workingCopy(.discard),
                 recordsActivity: false,
                 undo: .reversible,
                 available: { $0.canDiscard(entries) }
@@ -105,9 +105,7 @@ extension RepositorySession {
 
         guard repository.host != nil else {
             onConfirm?(ConfirmationRequest(
-                title: title,
-                message: message,
-                submitTitle: submitTitle,
+                prompt: prompt,
                 helpArticle: .discard,
                 action: perform
             ))
@@ -116,9 +114,7 @@ extension RepositorySession {
 
         confirmOnServer(
             .discardChanges,
-            title: title,
-            submitTitle: submitTitle,
-            message: message,
+            prompt: prompt,
             helpArticle: .discard,
             action: perform
         )
@@ -130,11 +126,20 @@ extension RepositorySession {
         let request = generation
         let selectedBlock = lines.isEmpty ? nil : diffSelections.target(file: file, hunk: hunk)
 
-        // 中断报告沿用块头按钮的动作名称。
-        let action = discard ? "discard" : (snapshot.side == .staged ? "unstage" : "stage")
-        let title = AppLocalization.text(
-            "working." + action + (lines.isEmpty ? "Chunk" : (lines.count == 1 ? "Line" : "Lines"))
-        )
+        // 中断报告沿用块头按钮的结构化动作种类。
+        let operationKind: WorkingCopyOperationKind =
+            switch (discard, snapshot.side, lines.count) {
+            case (true, _, 0): .discardChunk
+            case (true, _, 1): .discardLine
+            case (true, _, _): .discardLines
+            case (false, .staged, 0): .unstageChunk
+            case (false, .staged, 1): .unstageLine
+            case (false, .staged, _): .unstageLines
+            case (false, .unstaged, 0): .stageChunk
+            case (false, .unstaged, 1): .stageLine
+            case (false, .unstaged, _): .stageLines
+            }
+
         let perform: () -> Void = { [weak self] in
             guard let self, generation == request else { return }
             let accepted = performGit(
@@ -148,7 +153,7 @@ extension RepositorySession {
                             discard: discard
                         )
                 },
-                title: title,
+                operation: .workingCopy(operationKind),
                 recordsActivity: false,
                 undo: .reversible
             )
@@ -156,23 +161,18 @@ extension RepositorySession {
         }
 
         // 丢弃块或行默认先确认；General 设置里关掉警告或在确认对话框里勾选不再提醒后直接丢弃。
-        guard discard, ServerConfirmation.discardChunks.isEnabled, let repository else {
+        guard discard, isConfirmationEnabled(.discardChunks), let repository else {
             perform()
             return
         }
 
-        // 本机仓库块与行共用一句说明；服务器仓库写明在哪台服务器上覆盖
-        let message =
-            repository.host == nil
-                ? AppLocalization.text("working.discard.selection")
-                : AppLocalization.text("working.discard.remoteLines", repository.displayPath)
-
         // 本机与服务器仓库的确认都可以勾选不再提醒，与 General 设置里的警告是同一项
         onConfirm?(ConfirmationRequest(
-            title: AppLocalization.text("working.discardContent.title"),
-            message: message,
-            submitTitle: AppLocalization.text("working.discard"),
+            prompt: .discardSelection(location: repository),
             suppression: .discardChunks,
+            onSuppress: { [weak self] in
+                self?.disableConfirmation(.discardChunks)
+            },
             action: perform
         ))
     }
@@ -198,11 +198,11 @@ extension RepositorySession {
         amend = enabled
     }
 
-    /// 提交失败保留草稿；注释行先按 Editor 设置询问或删除。
+    /// 提交失败保留草稿；注释行先按引擎运行配置询问或删除。
     func commit() {
         guard canCommit else { return }
         let amend = amend
-        let signOff = CommitEditorSettings.signOff
+        let signOff = EngineSettings.load(from: engine.persistence).addsCommitSignOff
         let skipHooks = skipHooks
         let request = generation
 
@@ -254,7 +254,7 @@ extension RepositorySession {
                             allowEmpty: allowEmpty
                         )
                 },
-                title: AppLocalization.text(amend ? "working.amend" : "working.commit"),
+                operation: amend ? .workingCopy(.amend) : .workingCopy(.commit),
                 recordsActivity: false,
                 undo: .reversible,
                 success: { [weak self] in self?.finishSuccessfulCommit(restoring: draft) },
@@ -298,7 +298,7 @@ extension RepositorySession {
             { runner, _ in
                 try await WorkingCopyOperations(runner: runner).resolve(entries, theirs: theirs)
             },
-            title: AppLocalization.text("conflict.resolveUsingVersion", theirs ? theirsName : oursName),
+            operation: .workingCopy(.resolveConflict(theirs ? theirsLabel : oursLabel)),
             recordsActivity: false,
             available: { $0.canResolve(entries) }
         )
@@ -307,11 +307,19 @@ extension RepositorySession {
     /// 横幅仅暴露当前操作的收尾动作。
     func finishOperation(_ action: String) {
         guard let operation = context?.operation else { return }
+
+        let descriptor: OperationDescriptor =
+            switch action {
+            case "abort": .workingCopy(.abortOperation)
+            case "skip": .workingCopy(.skipOperation)
+            default: .workingCopy(.continueOperation)
+            }
+
         performGit(
             { runner, _ in
                 try await WorkingCopyOperations(runner: runner).finish(operation, action: action)
             },
-            title: AppLocalization.text("working." + action),
+            operation: descriptor,
             recordsActivity: false
         )
     }
@@ -337,7 +345,7 @@ extension RepositorySession {
                         try await WorkingCopyOperations(runner: runner)
                             .continueSequence(operation, subject: subject, body: body, allowEmpty: allowEmpty)
                     },
-                    title: AppLocalization.text("working.continue"),
+                    operation: .workingCopy(.continueOperation),
                     recordsActivity: false,
                     available: { $0.context?.operation != nil }
                 )
@@ -368,41 +376,6 @@ extension RepositorySession {
 // MARK: - Helpers
 
 extension RepositorySession {
-    /// 丢弃确认的说明：一个文件时点名它，多个时写文件数；服务器仓库写明在服务器上覆盖，
-    /// 以及未跟踪文件移进服务器的废纸篓还是永久删除。
-    ///
-    /// - Parameters:
-    ///   - entries: 要丢弃的文件，至少一个。
-    ///   - repository: 文件所在的仓库。
-    ///   - removal: 未跟踪文件的删除方式。
-    static func discardMessage(
-        _ entries: [StatusEntry],
-        in repository: RepositoryLocation,
-        removal: FileRemoval
-    ) -> String {
-        let keys: (single: String, multiple: String) =
-            switch (repository.host, removal) {
-            case (nil, _):
-                ("working.discard.message.single", "working.discard.message")
-
-            case (_, .trash):
-                ("working.discard.remote.single", "working.discard.remote")
-
-            default:
-                ("working.discard.remotePermanent.single", "working.discard.remotePermanent")
-            }
-
-        guard entries.count == 1, let entry = entries.first else {
-            return AppLocalization.text(keys.multiple, entries.count, repository.displayPath)
-        }
-
-        return AppLocalization.text(
-            keys.single,
-            WorkingCopyFileList.fileName(of: entry.path),
-            repository.displayPath
-        )
-    }
-
     /// 空提交按警告设置先确认；关掉警告时直接保留空提交，不记住中止或跳过的选择。
     ///
     /// - Parameters:
@@ -414,7 +387,7 @@ extension RepositorySession {
         commit: @escaping () -> Void,
         alternate: @escaping () -> Void
     ) {
-        let warns = UserDefaults.standard.object(forKey: WorkingCopyPreferences.warnsEmptyCommit) as? Bool ?? true
+        let warns = EngineSettings.load(from: engine.persistence).warnsEmptyCommit
 
         guard warns else {
             commit()

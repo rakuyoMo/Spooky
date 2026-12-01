@@ -109,6 +109,20 @@ extension RepositoryManagerController {
 // MARK: - Private
 
 extension RepositoryManagerController {
+    /// 将废纸篓移动失败的结构化原因转换为面向用户的本地化说明。
+    private static func localizedReason(for failure: RepositoryFolderTrash.Failure) -> String {
+        switch failure {
+        case .protected:
+            AppLocalization.text("bookmarks.trashFailed.protected")
+
+        case .core(let core):
+            FailureLocalizer.localize(core).title
+
+        case .localSystem(let description):
+            description
+        }
+    }
+
     /// 删除书签，并从选中里去掉。
     private func delete(_ targets: [Bookmark]) {
         bookmarks.delete(targets.map(\.id))
@@ -128,8 +142,8 @@ extension RepositoryManagerController {
             for location in locations {
                 await clones?.unfinished(at: location)?.stop()
 
-                if let reason = await trash.move(location) {
-                    failures.append((location, reason))
+                if let failure = await trash.move(location) {
+                    failures.append((location, Self.localizedReason(for: failure)))
                 }
 
                 coordinator?.releaseConnection(location)

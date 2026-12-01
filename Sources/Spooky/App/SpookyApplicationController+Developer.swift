@@ -64,6 +64,7 @@ extension SpookyApplicationController {
             }
 
             DeveloperPreferences.removeValues(in: UserDefaults.appDomain, of: .standard, keepingData: true)
+            engine.settings.reload()
 
             // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
             appIconController.reload()
@@ -74,6 +75,7 @@ extension SpookyApplicationController {
     @objc
     func clearUserDefaults() {
         DeveloperPreferences.removeValues(in: UserDefaults.appDomain, of: .standard, keepingData: false)
+        engine.settings.reload()
 
         // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
         appIconController.reload()
@@ -97,7 +99,7 @@ extension SpookyApplicationController {
     /// Developer › Auto-Archive Branches › Reset Auto-Archive Dates：清掉各仓库上次检查自动归档的时刻，下次读完引用时重新检查。
     @objc
     func resetAutoArchiveDates() {
-        UserDefaults.standard.removeObject(forKey: BranchArchiving.lastCheckKey)
+        engine.persistence.removeObject(forKey: BranchArchiving.lastCheckKey)
     }
 
     /// Developer › Show What's New Card：在仓库窗口的侧边栏重新显示新功能卡片。
@@ -109,7 +111,7 @@ extension SpookyApplicationController {
     /// Developer › Auto-Reload Repository：打开或关掉文件监听与轮询触发的刷新。
     @objc
     func toggleAutoReload() {
-        UserDefaults.standard.set(!DeveloperPreferences.autoReloads(), forKey: DeveloperPreferences.autoReloadKey)
+        engine.settings.setBool(!DeveloperPreferences.autoReloads(), forKey: DeveloperPreferences.autoReloadKey)
     }
 }
 

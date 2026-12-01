@@ -73,13 +73,14 @@ final class ChangesetFixture {
             bookmarks: RepositoryBookmarks(defaults: defaults),
             recentDocuments: .ignoring
         )
+        let persistence = UserDefaultsPersistence(defaults: defaults)
         application.changesetPreferences = defaults
-        session.history.preferences = defaults
-        session.reflog.detail.preferences = defaults
-        session.stashes.preferences = defaults
+        session.history.persistence = persistence
+        session.reflog.detail.persistence = persistence
+        session.stashes.persistence = persistence
 
         for state in [session.comparison, session.branchesReview.comparison, session.pullRequests.comparison] {
-            state.preferences = defaults
+            state.persistence = persistence
         }
     }
 

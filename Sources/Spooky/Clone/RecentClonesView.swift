@@ -147,7 +147,7 @@ private struct RecentCloneRow: View {
         switch activity.state {
         case .running(let progress): CloneProgressBar.status(progress)
         case .cancelled: AppLocalization.text("clone.state.cancelled")
-        case .failed(let failure): failure.title
+        case .failed(let failure): FailureLocalizer.localize(failure).title
         case .finished: AppLocalization.text("clone.state.finished")
         }
     }

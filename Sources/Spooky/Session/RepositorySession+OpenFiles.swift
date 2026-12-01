@@ -63,7 +63,7 @@ extension RepositorySession {
 
     /// Open With ▸ Other…：在 “应用程序” 里选一个程序打开所选文件。
     func openWithOtherApplication(_ entries: [StatusEntry]) {
-        Self.chooseApplication { [weak self] application in
+        ExternalToolDialogs.chooseApplication { [weak self] application in
             self?.open(entries, with: application)
         }
     }
@@ -100,7 +100,7 @@ extension RepositorySession {
 
     /// 某个版本里的文件的 Open With ▸ Other…：在 “应用程序” 里选一个程序打开它们。
     func openWithOtherApplication(_ paths: [String], at revision: String) {
-        Self.chooseApplication { [weak self] application in
+        ExternalToolDialogs.chooseApplication { [weak self] application in
             self?.open(paths, at: revision, with: application)
         }
     }
@@ -108,15 +108,14 @@ extension RepositorySession {
     /// 双击文件的动作：已检出的子模块按偏好当仓库打开；其余按偏好用默认程序打开，或用所选的比较工具对比 HEAD 版本与工作区文件。
     func performDoubleClickAction(_ entry: StatusEntry) {
         // 双击已检出的子模块时按设置在本窗口把它当仓库打开
-        let opensSubmodules = UserDefaults.standard.object(forKey: WorkingCopyPreferences.doubleClickOpensSubmodules)
-            as? Bool ?? true
+        let opensSubmodules = engine.persistence.bool(forKey: WorkingCopyPreferences.doubleClickOpensSubmodules) ?? true
 
         if opensSubmodules, let submodule = submodules.items.first(where: { $0.path == entry.path }), submodule.isPopulated {
             open(submodule)
             return
         }
 
-        let action = UserDefaults.standard.string(forKey: WorkingCopyPreferences.doubleClickAction)
+        let action = engine.persistence.string(forKey: WorkingCopyPreferences.doubleClickAction)
             .flatMap(WorkingCopyPreferences.DoubleClickAction.init(rawValue:)) ?? .openFile
 
         switch action {
@@ -137,7 +136,7 @@ extension RepositorySession {
         if error is RemoteConnectionError {
             reconnect()
         } else {
-            onFailure?(AppFailure(error: error, opening: false, location: repository))
+            onFailure?(CoreFailure(error: error, opening: false, location: repository))
         }
     }
 }
@@ -158,31 +157,6 @@ extension RepositorySession {
         guard !urls.isEmpty else { return }
 
         _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init())
-    }
-
-    /// 让用户从 “应用程序” 文件夹里选一个程序。
-    ///
-    /// - Parameter chosen: 选好程序后的动作；取消时不调用。
-    static func chooseApplication(_ chosen: @escaping (URL) -> Void) {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = AppLocalization.text("action.open")
-        panel.message = AppLocalization.text("files.openWith.choose")
-
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            chosen(url)
-        }
-
-        // 从本窗口发起的动作，面板附在本窗口上
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: finish)
-        } else {
-            panel.begin(completionHandler: finish)
-        }
     }
 }
 

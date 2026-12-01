@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - RepositoryReflogState
@@ -27,7 +28,7 @@ final class RepositoryReflogState {
     private(set) var isLoaded = false
 
     /// 读取失败的可复制诊断。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 选中的记录在查询结果中的位置。
     var selectedID: Int? = nil {
@@ -187,7 +188,7 @@ extension RepositoryReflogState {
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
 
-                failure = AppFailure(error: error, opening: false, location: location)
+                failure = CoreFailure(error: error, opening: false, location: location)
                 isLoaded = true
             }
 

@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -52,7 +53,7 @@ extension HistoryListTests {
         )
         defer { session.close() }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
         session.display(location)
 
@@ -69,7 +70,7 @@ extension HistoryListTests {
         let saved = formatPatches(in: activities)
         #expect(saved.count == 2)
         #expect(saved.allSatisfy { activity in
-            activity.state == "activity.finished"
+            activity.status == .finished
                 && activity.elapsed != nil
                 && activity.log.isEmpty
         })
@@ -89,7 +90,7 @@ extension HistoryListTests {
         // 取消带来的错误在这条记录结束之后才离开这个提交，后面的提交不会再开始
         await until { running.isEnded }
 
-        #expect(running.state == "activity.cancelled")
+        #expect(running.status == .cancelled)
         #expect(formatPatches(in: activities).count == saved.count + 1)
         #expect(revealed.count == 1)
         #expect(failures.isEmpty)

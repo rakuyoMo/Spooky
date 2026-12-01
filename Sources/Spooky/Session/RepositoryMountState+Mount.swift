@@ -3,47 +3,50 @@ import SpookyKit
 
 // MARK: - LocalLocationFailure
 
-/// Spooky 挂载仓库目录失败的原因，写在本机位置一行、Show in Finder 的提示与对话框的错误区里。
-struct LocalLocationFailure: Error, Equatable {
-    /// 本地化的原因，或 sshfs 原样的标准错误。
-    let reason: String
+/// Spooky 挂载仓库目录失败的结构化原因，由表现层渲染到本机位置一行、Show in Finder 的提示与对话框错误区。
+struct LocalLocationFailure: Error, Equatable, Sendable {
+    /// 结构化原因枚举。
+    let reasonKind: LocalLocationFailureReason
 
     /// 原始输出，如 NetFS 返回的状态码；没有时为 nil。
     let output: String?
 
-    /// 错误区的说明：原因与原始输出之间空一行。
-    var message: String {
-        output.map { reason + "\n\n" + $0 } ?? reason
-    }
-
-    /// 由挂载的失败换成说明：SMB 写系统对状态的说明与状态码；sshfs 照原样写标准错误，没有输出时写退出状态。
+    /// 由挂载的失败换成结构化原因：SMB 写系统对状态的说明与状态码；sshfs 保留退出状态与标准错误。
     ///
     /// - Parameter failure: 挂载的失败。
     init(_ failure: RemoteMountFailure) {
         switch failure {
         case .smb(let status):
-            reason = RemoteMountFailure.description(ofSMBStatus: status)
+            reasonKind = .smb(status: status, description: RemoteMountFailure.description(ofSMBStatus: status))
             output = String(status)
 
         case .sshfs(let status, let standardError):
-            reason = standardError.isEmpty
-                ? AppLocalization.text("localLocation.sshfsFailed", Int(status))
-                : standardError
+            reasonKind = .sshfs(status: status, standardError: standardError)
             output = nil
 
         case .launch(let description):
-            reason = description
+            reasonKind = .launch(description)
             output = nil
         }
     }
 
-    /// 直接给出原因。
+    /// 直接给出结构化原因。
     ///
     /// - Parameters:
-    ///   - reason: 本地化的原因。
+    ///   - reasonKind: 结构化原因。
+    ///   - output: 原始输出。
+    init(reasonKind: LocalLocationFailureReason, output: String? = nil) {
+        self.reasonKind = reasonKind
+        self.output = output
+    }
+
+    /// 直接给出原始文本原因（供测试或底层原样文本构造）。
+    ///
+    /// - Parameters:
+    ///   - reason: 原因说明。
     ///   - output: 原始输出。
     init(reason: String, output: String? = nil) {
-        self.reason = reason
+        reasonKind = .raw(reason)
         self.output = output
     }
 }
@@ -68,7 +71,7 @@ extension RepositoryMountState {
         interactive: Bool
     ) async -> Result<ServerLocalLocation, LocalLocationFailure> {
         guard let path = repository?.path else {
-            return .failure(LocalLocationFailure(reason: AppLocalization.text("localLocation.notInShare")))
+            return .failure(LocalLocationFailure(reasonKind: .notInShare))
         }
 
         switch location {
@@ -142,7 +145,7 @@ extension RepositoryMountState {
             return
         }
 
-        ServerLocalLocation.store(location, for: repository, defaults: defaults)
+        ServerLocalLocation.store(location, for: repository, persistence: persistence)
         apply(location)
 
         if location.folder != nil {
@@ -167,13 +170,12 @@ extension RepositoryMountState {
             return nil
         }
 
-        let reason = AppLocalization.text(
-            "repositorySettings.localFolder.rejected.message",
-            HomePath.abbreviated(folder.path),
-            repository.displayPath
+        return LocalLocationFailure(
+            reasonKind: .folderRejected(
+                abbreviatedPath: HomePath.abbreviated(folder.path),
+                repositoryDisplayPath: repository.displayPath
+            )
         )
-
-        return LocalLocationFailure(reason: reason)
     }
 
     /// 打开仓库、连上 B 之后在后台挂载一次：先查找或查看是否已经挂着，没有时检测可用条件，可用才挂载；不询问，失败只记下原因。
@@ -240,7 +242,7 @@ extension RepositoryMountState {
         }
 
         guard let found = await makeLocator(host).locate(path, runner: runner) else {
-            return .failure(LocalLocationFailure(reason: AppLocalization.text("localLocation.notInShare")))
+            return .failure(LocalLocationFailure(reasonKind: .notInShare))
         }
 
         if repository?.path == path {

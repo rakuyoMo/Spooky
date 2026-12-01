@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -62,7 +63,7 @@ struct ReferenceSessionTests {
 extension ReferenceSessionTests {
     /// 远端视图记下所选远端；本机路径的远端换算不出网页地址，报告原因与地址。
     private func checkRemoteView(of session: RepositorySession, bare: String) async throws {
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         session.showRemote("origin")
@@ -75,8 +76,9 @@ extension ReferenceSessionTests {
         session.openRemoteInBrowser("origin")
         await until { !failures.isEmpty }
 
-        #expect(failures.first?.title == AppLocalization.text("remote.error.browser.title"))
-        #expect(failures.first?.details == bare)
+        let localized = failures.first.map(FailureLocalizer.localize)
+        #expect(localized?.title == AppLocalization.text("remote.error.browser.title"))
+        #expect(localized?.details == bare)
         #expect(failures.first?.kind == .repository)
     }
 
@@ -104,7 +106,7 @@ extension ReferenceSessionTests {
         bare: String
     ) async throws {
         var requests: [ReferenceRequest] = []
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onReferenceRequest = { requests.append($0) }
         session.onFailure = { failures.append($0) }
 

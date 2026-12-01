@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import SpookyKit
 
 // MARK: - AccountGitCredentials
@@ -15,51 +16,34 @@ final class AccountGitCredentials {
     /// 已登录的账号。
     private let accounts: HostingAccounts
 
-    /// 存放手动关联的偏好。
-    private let defaults: UserDefaults
+    /// 存放手动关联的持久化端口。
+    private let persistence: any PersistencePort
 
     /// 最近用账号令牌回答过的请求；Git 为同一操作与地址发来 `erase` 时，说明这个账号的令牌被拒了。
     private var answers: [Answer] = []
 
-    /// 偏好变化的订阅：账号列表与手动关联都存在偏好里。
-    private var observer: (any NSObjectProtocol)? = nil
+    /// 已绑定的传输运行环境；账号或手动关联变更时经 ``reload()`` 同步凭据作用域。
+    private weak var transport: TransportRuntime? = nil
 
     /// 创建回答者。
     ///
     /// - Parameters:
     ///   - accounts: 已登录的账号。
-    ///   - defaults: 存放手动关联的偏好。
-    init(accounts: HostingAccounts, defaults: UserDefaults = .standard) {
+    ///   - persistence: 存放手动关联的持久化端口。
+    init(accounts: HostingAccounts, persistence: any PersistencePort) {
         self.accounts = accounts
-        self.defaults = defaults
+        self.persistence = persistence
     }
 
-    /// 引擎销毁后解除本实例的偏好订阅。
-    isolated deinit {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
-        }
-    }
-
-    /// App 启动时把地址前缀交给核心库，之后账号或手动关联变化时重新交出。
+    /// 绑定传输运行环境并立即交出当前凭据地址前缀；后续由账号或手动关联变更触发 ``reload()`` 更新。
     func start(transport: TransportRuntime) {
-        transport.credentialScopes = scopes()
+        self.transport = transport
+        reload()
+    }
 
-        guard observer == nil else { return }
-
-        observer = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: defaults,
-            queue: .main
-        ) { [weak self, weak transport] _ in
-            MainActor.assumeIsolated {
-                guard let self else {
-                    return
-                }
-
-                transport?.credentialScopes = self.scopes()
-            }
-        }
+    /// 按当前账号列表与手动关联重新计算并同步凭据地址前缀。
+    func reload() {
+        transport?.credentialScopes = scopes()
     }
 
     /// 交给 Spooky 回答凭据的地址前缀：各账号实例的网页地址，加上关联到已登录账号的远端地址去掉用户名；只取 HTTPS，去重。
@@ -67,7 +51,7 @@ final class AccountGitCredentials {
         let items = accounts.items
         let instances = items.map(\.instance.webURL.absoluteString)
 
-        let remotes = PullRequestAssociations.load(from: defaults)
+        let remotes = PullRequestAssociations.load(from: persistence)
             .filter { association in items.contains { $0.id == association.value.account } }
             .keys
             .sorted()
@@ -107,7 +91,7 @@ final class AccountGitCredentials {
         // 关联的键是远端地址原文：两边都去掉用户名、结尾的 “/” 与 “.git”，主机不分大小写
         if
             let key = Self.normalized(address),
-            let association = PullRequestAssociations.load(from: defaults)
+            let association = PullRequestAssociations.load(from: persistence)
                 .sorted(by: { $0.key < $1.key })
                 .first(where: { Self.normalized($0.key) == key }),
             let account = items.first(where: { $0.id == association.value.account })

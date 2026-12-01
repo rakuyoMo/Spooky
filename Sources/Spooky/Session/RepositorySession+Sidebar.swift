@@ -26,7 +26,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).setPinned(pinned, branches: ids)
             },
-            title: AppLocalization.text(pinned ? "branch.pin" : "branch.unpin"),
+            operation: pinned ? .branch(.pin) : .branch(.unpin),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canSetPinned(branches) }
@@ -45,7 +45,7 @@ extension RepositorySession {
             { runner, _ in
                 try await RepositoryReferences(runner: runner).setArchived(archived, branches: ids)
             },
-            title: AppLocalization.text(archived ? "branch.archive" : "branch.unarchive"),
+            operation: archived ? .branch(.archive) : .branch(.unarchive),
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canSetArchived(branches) }
@@ -134,8 +134,8 @@ extension RepositorySession {
                 { runner, _ in
                     try await RepositoryReferences(runner: runner).checkout(reference.id)
                 },
-                title: AppLocalization.text("branch.checkoutNamed", reference.name),
-                progress: AppLocalization.text("workspaceProgress.checkoutBranch", reference.name),
+                operation: .branch(.checkoutNamed(reference.name)),
+                progress: .checkoutBranch(reference.name),
                 available: { $0.canCheckout(reference) }
             )
             return
@@ -168,8 +168,8 @@ extension RepositorySession {
                         checkout: true
                     )
             },
-            title: AppLocalization.text("branch.checkoutNamed", reference.name),
-            progress: AppLocalization.text("workspaceProgress.checkoutBranch", reference.name),
+            operation: .branch(.checkoutNamed(reference.name)),
+            progress: .checkoutBranch(reference.name),
             available: { $0.canCheckout(reference) }
         )
     }
@@ -190,9 +190,7 @@ extension RepositorySession {
         let repository = repository
 
         onConfirm?(ConfirmationRequest(
-            title: AppLocalization.text("branch.trackExisting.title"),
-            message: AppLocalization.text("branch.trackExisting.message", branch.name, upstream.name),
-            submitTitle: AppLocalization.text("action.continue")
+            prompt: .trackExistingBranch(branch: branch.name, upstream: upstream.name)
         ) { [weak self] in
             guard let self, self.repository == repository, canCheckout(upstream) else {
                 return
@@ -209,8 +207,8 @@ extension RepositorySession {
                 { runner, _ in
                     try await RepositoryReferences(runner: runner).checkout(branch.id, tracking: upstream.id)
                 },
-                title: AppLocalization.text("branch.checkoutNamed", branch.name),
-                progress: AppLocalization.text("workspaceProgress.checkoutBranch", branch.name),
+                operation: .branch(.checkoutNamed(branch.name)),
+                progress: .checkoutBranch(branch.name),
                 available: { $0.canCheckout(upstream) }
             )
         })

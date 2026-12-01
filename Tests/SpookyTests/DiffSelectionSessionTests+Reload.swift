@@ -64,7 +64,7 @@ extension DiffSelectionSessionTests {
         }
 
         gate.release()
-        await until { !session.isLoadingDiff && !activities.items.contains { $0.state == "activity.running" } }
+        await until { !session.isLoadingDiff && !activities.items.contains { $0.status == .running } }
 
         if change == "reload" {
             #expect(session.diffSelections.selection(file: 0, hunk: 0) === old)

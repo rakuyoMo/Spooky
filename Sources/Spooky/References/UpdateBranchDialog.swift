@@ -176,7 +176,7 @@ extension UpdateBranchDialog {
         }
 
         // 自动提交仍取全局偏好，只在强制生成合并提交时生效
-        var options = SyncPreferences.merge
+        var options = SyncPreferences.merge(in: session.engine.persistence)
         options.alwaysCreateCommit = alwaysCommit
         options.commit = alwaysCommit ? options.commit : true
         options.verifySignatures = verify
@@ -188,7 +188,7 @@ extension UpdateBranchDialog {
 
     /// 预选入口的分支，合并提交与签名校验取全局的合并偏好。
     private func prepare() {
-        let defaults = SyncPreferences.merge
+        let defaults = SyncPreferences.merge(in: session.engine.persistence)
 
         selection = branch.id
         alwaysCommit = defaults.alwaysCreateCommit

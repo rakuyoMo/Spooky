@@ -69,7 +69,7 @@ extension RepositoryHistoryState {
 
         let request = lookupCheckRequest
         let roots = allHistoryRoots
-        let query = HistoryViewSettings(defaults: preferences).query(conditions: [])
+        let query = HistoryViewSettings(persistence: persistence).query(conditions: [])
 
         lookupCheckTask = Task { [weak self] in
             let position = try? await Self.lookupPosition(
@@ -107,16 +107,11 @@ extension RepositoryHistoryState {
 
     /// 经窗口询问是否回到排在询问的阈值之后的提交；同意时执行 `agree`，取消时不回调。
     func askSlowLookup(_ id: String, then agree: @escaping () -> Void) {
-        let message = AppLocalization.text(
-            "history.reveal.slow.message",
-            String(id.prefix(8)),
-            Self.slowLookupThreshold
-        )
-
         onSlowLookup?(ConfirmationRequest(
-            title: AppLocalization.text("history.reveal.slow"),
-            message: message,
-            submitTitle: AppLocalization.text("history.reveal.slow.submit"),
+            prompt: .slowHistoryLookup(
+                shortID: String(id.prefix(8)),
+                threshold: Self.slowLookupThreshold
+            ),
             action: agree
         ))
     }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -19,8 +20,8 @@ struct UndoSessionTests {
 
         let session = fixture.session
         let root = try await fixture.head()
-        let stage = AppLocalization.text("working.stage")
-        let commit = AppLocalization.text("working.commit")
+        let stage = OperationDescriptor.workingCopy(.stage)
+        let commit = OperationDescriptor.workingCopy(.commit)
 
         try fixture.write("changed\n")
         await fixture.refresh()
@@ -53,7 +54,7 @@ struct UndoSessionTests {
             .filter { $0.repository == fixture.location }
             .map(\.title)
 
-        #expect(titles.contains(UndoManager().undoMenuTitle(forUndoActionName: commit)))
+        #expect(titles.contains(UndoManager().undoMenuTitle(forUndoActionName: AppLocalization.text("working.commit"))))
     }
 
     /// 丢掉本地改动的操作都可以撤销，误丢的改动能找回：丢弃所选的行、把文件恢复到某个版本、Revert to Revision 与硬重置
@@ -149,20 +150,20 @@ struct UndoSessionTests {
         try await fixture.createBranch("topic")
 
         try await fixture.perform {
-            session.performGit({ _, _ in }, title: "Background", undo: .unrecorded)
+            session.performGit({ _, _ in }, operation: .custom("Background"), undo: .unrecorded)
         }
 
-        #expect(try await Self.settledState(of: session, redo: false) == .available("Branch"))
+        #expect(try await Self.settledState(of: session, redo: false) == .available(.custom("Branch")))
 
         // 没有声明的写操作按不能撤销处理
         try await fixture.perform {
             session.performGit(
                 { runner, _ in _ = try await runner.run(["config", "--local", "x.y", "z"]) },
-                title: "Push"
+                operation: .custom("Push")
             )
         }
 
-        #expect(try await Self.settledState(of: session, redo: false) == .irreversible("Push"))
+        #expect(try await Self.settledState(of: session, redo: false) == .irreversible(.custom("Push")))
         #expect(session.undoHistory?.undoEntries.isEmpty ?? false)
 
         // 准备反向操作失败时操作照常执行，同样按不能撤销处理
@@ -171,12 +172,12 @@ struct UndoSessionTests {
         try await fixture.perform {
             session.performGit(
                 { runner, _ in _ = try await runner.run(["config", "--local", "x.y", "w"]) },
-                title: "Prepare",
+                operation: .custom("Prepare"),
                 undo: .inverse { _ in throw RepositoryReadError.invalidQuery }
             )
         }
 
-        #expect(try await Self.settledState(of: session, redo: false) == .irreversible("Prepare"))
+        #expect(try await Self.settledState(of: session, redo: false) == .irreversible(.custom("Prepare")))
         #expect(session.undoHistory?.undoEntries.isEmpty ?? false)
     }
 
@@ -187,8 +188,8 @@ struct UndoSessionTests {
         defer { fixture.remove() }
 
         let session = fixture.session
-        let stage = AppLocalization.text("working.stage")
-        var failures: [AppFailure] = []
+        let stage = OperationDescriptor.workingCopy(.stage)
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
         try fixture.write("changed\n")
@@ -204,7 +205,7 @@ struct UndoSessionTests {
 
         #expect(
             try await Self.settledState(of: session, redo: false)
-                == .blocked(stage, reason: "undo.reason.changed")
+                == .blocked(stage, reason: .changed)
         )
 
         // 删掉外部分支后又一致
@@ -219,11 +220,11 @@ struct UndoSessionTests {
 
         try fixture.write("changed three times\n")
         await fixture.refresh()
-        #expect(try await Self.settledState(of: session, redo: false) == .available("Branch"))
+        #expect(try await Self.settledState(of: session, redo: false) == .available(.custom("Branch")))
 
         try await fixture.perform { session.undoLastOperation() }
 
-        #expect(failures.last?.title == AppLocalization.text("undo.error.changed"))
+        #expect(failures.last.map(FailureLocalizer.localize)?.title == AppLocalization.text("undo.error.changed"))
         #expect(session.undoHistory?.undoEntries.count == 2)
         #expect(try fixture.read() == "changed three times\n")
     }
@@ -240,8 +241,8 @@ struct UndoSessionTests {
         try await fixture.createBranch("topic")
 
         // 写操作期间：写任务在主线程上执行，发起后让出主线程之前它还没有结束
-        session.performGit({ _, _ in }, title: "Wait", undo: .unrecorded)
-        #expect(session.undoMenuState(redo: false) == .blocked("Branch", reason: "undo.reason.busy"))
+        session.performGit({ _, _ in }, operation: .custom("Wait"), undo: .unrecorded)
+        #expect(session.undoMenuState(redo: false) == .blocked(.custom("Branch"), reason: .busy))
 
         await session.writeTask?.value
         await session.waitForRefresh()
@@ -259,7 +260,7 @@ struct UndoSessionTests {
         await fixture.refresh()
         await until { session.context?.operation == .merge }
 
-        #expect(session.undoMenuState(redo: false) == .blocked("Branch", reason: "undo.reason.busy"))
+        #expect(session.undoMenuState(redo: false) == .blocked(.custom("Branch"), reason: .busy))
     }
 
     /// 同一仓库开在两个窗口里共用撤销栈：在一个窗口里做的操作可以在另一个窗口里撤销。
@@ -284,7 +285,7 @@ struct UndoSessionTests {
 
         #expect(Self.hasBranch("topic", in: other))
         #expect(other.undoHistory === fixture.session.undoHistory)
-        #expect(try await Self.settledState(of: other, redo: false) == .available("Branch"))
+        #expect(try await Self.settledState(of: other, redo: false) == .available(.custom("Branch")))
 
         // 在另一个会话里撤销，分支被删掉
         other.undoLastOperation()
@@ -333,7 +334,7 @@ struct UndoSessionTests {
         #expect(item.title == UndoManager().undoMenuTitle(forUndoActionName: "Branch"))
 
         // 不能撤销的操作：菜单项不可用，标题写明原因
-        fixture.session.undoHistory?.recordIrreversible("Push")
+        fixture.session.undoHistory?.recordIrreversible(.custom("Push"))
 
         #expect(!window.validateUserInterfaceItem(item))
         #expect(item.title == AppLocalization.text("undo.cannotUndo", "Push"))
@@ -353,7 +354,7 @@ extension UndoSessionTests {
     /// 等会话不再忙于写入或刷新，再读菜单状态；本机仓库的文件监听随时可能触发一次刷新。
     static func settledState(of session: RepositorySession, redo: Bool) async throws -> UndoMenuState {
         await until {
-            guard case .blocked(_, reason: "undo.reason.busy") = session.undoMenuState(redo: redo) else {
+            guard case .blocked(_, reason: .busy) = session.undoMenuState(redo: redo) else {
                 return true
             }
 
@@ -448,7 +449,7 @@ extension UndoSessionTests {
             try await perform {
                 session.performGit(
                     { runner, _ in _ = try await runner.run(["branch", name]) },
-                    title: "Branch",
+                    operation: .custom("Branch"),
                     undo: .reversible
                 )
             }

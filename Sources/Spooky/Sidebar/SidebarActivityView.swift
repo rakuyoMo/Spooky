@@ -1,3 +1,4 @@
+import SpookyDomain
 import SpookyKit
 import SwiftUI
 
@@ -96,7 +97,7 @@ struct SidebarActivityView: View {
             }
 
             // 等待中的不论哪一页都列；其余页只列在队列里就结束的
-            guard activity.state != "activity.waiting" else {
+            guard activity.status != .waiting else {
                 return true
             }
 
@@ -112,9 +113,9 @@ struct SidebarActivityView: View {
         }
 
         // 记录按插入的先后最新的在前，等待中的倒过来就是排队的先后
-        let waiting = listed.filter { $0.state == "activity.waiting" }
+        let waiting = listed.filter { $0.status == .waiting }
 
-        return listed.filter { $0.state != "activity.waiting" } + waiting.reversed()
+        return listed.filter { $0.status != .waiting } + waiting.reversed()
     }
 
     /// 区高：每行 `rowHeight`，最多露出 `visibleRows` 行；没有行时为 0。
@@ -169,8 +170,8 @@ struct SidebarActivityRow: View {
 
     /// 进度条的值：完成与失败满格；进行中与取消取记录当时的进度，还没有进度时为 0。
     var progress: Double {
-        switch activity.state {
-        case "activity.finished", "activity.failed": 1
+        switch activity.status {
+        case .finished, .failed: 1
         default: activity.progress ?? 0
         }
     }
@@ -182,20 +183,20 @@ struct SidebarActivityRow: View {
 
     /// 第一行的标题：等待中与在队列里就结束的行写这次写操作的标题，取消与跳过的后接 cancelled、skipped；其余照 Activity 窗口。
     var title: String {
-        guard activity.state == "activity.waiting" || activity.endedWhileWaiting else {
+        guard activity.status == .waiting || activity.endedWhileWaiting else {
             return activity.displayTitle
         }
 
-        switch activity.state {
-        case "activity.cancelled": return AppLocalization.text("activity.titleCancelled", activity.title)
-        case "activity.skipped": return AppLocalization.text("activity.titleSkipped", activity.title)
+        switch activity.status {
+        case .cancelled: return AppLocalization.text("activity.titleCancelled", activity.title)
+        case .skipped: return AppLocalization.text("activity.titleSkipped", activity.title)
         default: return activity.title
         }
     }
 
     /// 第三行：等待中写 Waiting…；其余是 git 输出的最后一行，还没有输出时空着。
     var summary: String {
-        guard activity.state != "activity.waiting" else {
+        guard activity.status != .waiting else {
             return AppLocalization.text("activity.waitingDetail")
         }
 

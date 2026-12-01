@@ -5,7 +5,7 @@ import SpookyKit
 
 /// 服务器仓库目录在这台 Mac 上的本机位置怎样确定：自动查找、由 Spooky 经 SMB 或 sshfs 挂载，或指定文件夹。
 ///
-/// 按仓库记在这台 Mac 的偏好里，全部窗口共用，不写进 B 的 Git 配置；仓库目录以外的工作树照旧各自自动查找。
+/// 按仓库记在持久化端口里，全部窗口共用，不写进 B 的 Git 配置；仓库目录以外的工作树照旧各自自动查找。
 enum ServerLocalLocation: Equatable {
     /// 在这台 Mac 已挂载的网络卷里找。
     case automatic
@@ -43,22 +43,12 @@ enum ServerLocalLocation: Equatable {
             case .automatic, .chosenFolder: nil
             }
         }
-
-        /// 界面上的名称。
-        var title: String {
-            switch self {
-            case .automatic: AppLocalization.text("localLocation.method.automatic")
-            case .smbMount: AppLocalization.text("localLocation.method.smbMount")
-            case .sshfsMount: AppLocalization.text("localLocation.method.sshfsMount")
-            case .chosenFolder: AppLocalization.text("localLocation.method.chosenFolder")
-            }
-        }
     }
 
-    /// 按仓库记下整条本机位置的偏好键，值以仓库的显示路径（`<别名>:<路径>`）为键。
+    /// 按仓库记下整条本机位置的持久化键，值以仓库的显示路径（`<别名>:<路径>`）为键。
     static let key = "serverLocalLocations"
 
-    /// 只记手动指定文件夹的旧偏好键，值以仓库的显示路径为键、本机路径为值；读到时迁移进 ``key``。
+    /// 只记手动指定文件夹的旧持久化键，值以仓库的显示路径为键、本机路径为值；读到时迁移进 ``key``。
     static let legacyKey = "serverLocalFolders"
 
     /// 这条本机位置的方式。
@@ -81,32 +71,32 @@ enum ServerLocalLocation: Equatable {
 
     /// 这个服务器仓库记下的本机位置；没有记录时是自动查找。
     ///
-    /// 只在旧偏好键里手动指定过文件夹的仓库读作指定文件夹，同时写进新键、删掉旧键里的这一项。
+    /// 只在旧键里手动指定过文件夹的仓库读作指定文件夹，同时写进新键、删掉旧键里的这一项。
     ///
     /// - Parameters:
     ///   - repository: 服务器仓库。
-    ///   - defaults: 存放记录的偏好，测试使用独立的偏好域。
-    static func stored(for repository: RepositoryLocation, defaults: UserDefaults = .standard) -> Self {
+    ///   - persistence: 存放记录的持久化端口。
+    static func stored(for repository: RepositoryLocation, persistence: any PersistencePort) -> Self {
         let id = repository.displayPath
 
-        if let record = (defaults.dictionary(forKey: key) as? [String: [String: String]])?[id] {
+        if let record = persistence.nestedStringDictionary(forKey: key)?[id] {
             return Self(record: record) ?? .automatic
         }
 
-        var legacy = defaults.dictionary(forKey: legacyKey) as? [String: String] ?? [:]
+        var legacy = persistence.stringDictionary(forKey: legacyKey) ?? [:]
 
         guard let path = legacy.removeValue(forKey: id) else {
             return .automatic
         }
 
         let location = Self.chosenFolder(URL(filePath: path))
-        store(location, for: repository, defaults: defaults)
+        store(location, for: repository, persistence: persistence)
 
         // 旧键里的记录迁移完后删掉整个键
         if legacy.isEmpty {
-            defaults.removeObject(forKey: legacyKey)
+            persistence.removeObject(forKey: legacyKey)
         } else {
-            defaults.set(legacy, forKey: legacyKey)
+            persistence.set(legacy, forKey: legacyKey)
         }
 
         return location
@@ -117,18 +107,18 @@ enum ServerLocalLocation: Equatable {
     /// - Parameters:
     ///   - location: 本机位置。
     ///   - repository: 服务器仓库。
-    ///   - defaults: 存放记录的偏好，测试使用独立的偏好域。
-    static func store(_ location: Self, for repository: RepositoryLocation, defaults: UserDefaults = .standard) {
-        var records = defaults.dictionary(forKey: key) ?? [:]
+    ///   - persistence: 存放记录的持久化端口。
+    static func store(_ location: Self, for repository: RepositoryLocation, persistence: any PersistencePort) {
+        var records = persistence.nestedStringDictionary(forKey: key) ?? [:]
         records[repository.displayPath] = location == .automatic ? nil : location.record
-        defaults.set(records, forKey: key)
+        persistence.set(records, forKey: key)
     }
 }
 
 // MARK: - Private
 
 extension ServerLocalLocation {
-    /// 偏好里一条记录的字段名。
+    /// 一条记录的字段名。
     private enum Field {
         /// 方式的原始值。
         static let method = "method"
@@ -140,7 +130,7 @@ extension ServerLocalLocation {
         static let folder = "folder"
     }
 
-    /// 写进偏好的一条记录：方式与它带的共享或文件夹。
+    /// 写进持久化端口的一条记录：方式与它带的共享或文件夹。
     private var record: [String: String] {
         var record = [Field.method: method.rawValue]
 
@@ -158,7 +148,7 @@ extension ServerLocalLocation {
         return record
     }
 
-    /// 从偏好里的一条记录读出本机位置；方式无法识别或缺少文件夹时为 nil。
+    /// 从持久化记录读出本机位置；方式无法识别或缺少文件夹时为 nil。
     private init?(record: [String: String]) {
         let folder = record[Field.folder].map { URL(filePath: $0) }
 

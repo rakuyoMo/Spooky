@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -64,7 +65,7 @@ extension FileViewsTests {
         #expect(results("activity.read.blame", in: activities) == [nil])
 
         // 读取都在结束时记一条已结束的记录
-        #expect(activities.items.allSatisfy { $0.kind == .repository && $0.state == "activity.finished" })
+        #expect(activities.items.allSatisfy { $0.kind == .repository && $0.status == .finished })
 
         // HEAD 移动后不记录的刷新：文件历史、所选提交的原文与 Blame 都重读，但不新增记录
         try Data("one\ntwo\n".utf8).write(to: file)

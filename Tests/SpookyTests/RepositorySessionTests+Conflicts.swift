@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -25,14 +26,14 @@ extension RepositorySessionTests {
         // 冲突向导的操作都不需要确认，弹出确认就是错误
         session.onConfirm = { Issue.record("不应弹出确认：\($0.title)") }
 
-        var failures: [AppFailure] = []
+        var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
         session.activeView = .history
 
         // 快速合并与合并对话框共用这个写操作
         let started = session.performGit(
             session.mergeAction("refs/heads/side", options: MergeOptions()),
-            title: AppLocalization.text("sync.quickMerge"),
+            operation: .sync(.quickMerge),
             undo: .reversible
         )
 
@@ -125,7 +126,7 @@ extension RepositorySessionTests {
         #expect(session.canRestoreConflicts([resolved], to: .unmerged))
         #expect(!session.canRestoreConflicts([resolved], to: .ours))
 
-        session.restoreConflicts([resolved], to: .unmerged, title: "restore")
+        session.restoreConflicts([resolved], to: .unmerged)
         await session.writeTask?.value
         await session.waitForRefresh()
 

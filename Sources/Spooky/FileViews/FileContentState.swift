@@ -48,7 +48,7 @@ final class FileContentState {
     private(set) var isLoading = false
 
     /// 读取失败的可复制诊断；失败时不显示空文件。
-    private(set) var failure: AppFailure? = nil
+    private(set) var failure: CoreFailure? = nil
 
     /// 单击注释后一起高亮的提交。
     var highlightedCommit: String? = nil
@@ -178,7 +178,7 @@ final class FileContentState {
                     return
                 }
 
-                failure = AppFailure(error: error, opening: false, location: runner.location)
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
             guard let self, generation == request, !Task.isCancelled else {
@@ -234,7 +234,7 @@ extension FileContentState {
         let views = RepositoryFileViews(runner: runner)
 
         let content = try await activities.recordRead(
-            [AppLocalization.text("activity.read.blob")],
+            [.read(.blob)],
             in: runner.location,
             records: records
         ) {
@@ -247,7 +247,7 @@ extension FileContentState {
 
         if mode == .blame, content.unavailable == nil {
             blame = try await activities.recordRead(
-                [AppLocalization.text("activity.read.blame")],
+                [.read(.blame)],
                 in: runner.location,
                 records: records
             ) {

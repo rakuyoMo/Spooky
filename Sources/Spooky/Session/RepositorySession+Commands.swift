@@ -61,6 +61,8 @@ extension RepositorySession {
 extension RepositorySession {
     /// 执行新建或跟踪分支；勾选检出时先创建再检出并各自记录撤销步。
     private func performCreateBranch(_ creation: RepositoryCommand.BranchCreation) -> Bool {
+        let operation: OperationDescriptor = creation.isTrackingRemote ? .branch(.track) : .branch(.create)
+
         let action: @Sendable (GitRunner, WriteContext) async throws -> Void = { runner, context in
             let references = RepositoryReferences(runner: runner)
 
@@ -85,17 +87,17 @@ extension RepositorySession {
                 pinned: creation.pinned,
                 parent: creation.parent
             ) { runner in
-                await context.steps?.mark(AppLocalization.text("branch.create"), runner: runner)
+                await context.steps?.mark(.branch(.create), runner: runner)
             }
 
-            context.steps?.rename(AppLocalization.text("rewrite.checkout"))
+            context.steps?.rename(.rewrite(.checkout))
         }
 
-        if let progress = creation.progress {
+        if creation.checkout {
             return performCheckout(
                 action,
-                title: creation.title,
-                progress: progress,
+                operation: operation,
+                progress: .checkoutBranch(creation.name),
                 offersAutoStash: false,
                 undo: .reversible,
                 available: { $0.canCreateBranchFromReference }
@@ -104,7 +106,7 @@ extension RepositorySession {
 
         return performGit(
             action,
-            title: creation.title,
+            operation: operation,
             touchesWorkingCopy: false,
             undo: .reversible,
             available: { $0.canCreateBranchFromReference }
@@ -126,7 +128,7 @@ extension RepositorySession {
                     onOutput: output.receive
                 )
             },
-            title: fetch.title,
+            operation: .sync(.fetch),
             target: RepositoryCommand.fetch(fetch).activityTarget,
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -147,8 +149,8 @@ extension RepositorySession {
                     onOutput: output.receive
                 )
             },
-            title: pull.title,
-            progress: pull.progress,
+            operation: .sync(.pull),
+            progress: .syncPull,
             target: RepositoryCommand.pull(pull).activityTarget,
             offersAutoStash: true,
             touchesWorkingCopy: true,
@@ -171,7 +173,7 @@ extension RepositorySession {
                     onOutput: output.receive
                 )
             },
-            title: push.title,
+            operation: .sync(.push),
             target: RepositoryCommand.push(push).activityTarget,
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -197,7 +199,7 @@ extension RepositorySession {
                     onOutput: output.receive
                 )
             },
-            title: publish.title,
+            operation: .sync(.publishBranch),
             target: RepositoryCommand.publishBranch(publish).activityTarget,
             touchesWorkingCopy: false,
             undo: .publishingBranch(
@@ -216,8 +218,8 @@ extension RepositorySession {
 
         return performGit(
             action,
-            title: merge.title,
-            progress: merge.progress,
+            operation: .sync(.merge),
+            progress: .merge,
             offersAutoStash: true,
             touchesWorkingCopy: true,
             undo: .reversible,
@@ -232,8 +234,8 @@ extension RepositorySession {
                 try await RepositorySync(runner: runner)
                     .rebase(onto: target, skipHooks: skipHooks, onOutput: output.receive)
             },
-            title: AppLocalization.text("sync.rebaseHead"),
-            progress: AppLocalization.text("workspaceProgress.rebase"),
+            operation: .sync(.rebaseHead),
+            progress: .rebase,
             offersAutoStash: true,
             undo: .reversible,
             available: { $0.canRebase }
@@ -257,7 +259,7 @@ extension RepositorySession {
                     onOutput: output.receive
                 )
             },
-            title: AppLocalization.text("sync.pushRevision"),
+            operation: .sync(.pushRevision),
             target: .push(remote),
             touchesWorkingCopy: false,
             undo: .unrecorded,
@@ -283,7 +285,7 @@ extension RepositorySession {
                         signingKey: signingKey
                     )
                 },
-                title: AppLocalization.text("tag.create.submit"),
+                operation: .tag(.create),
                 touchesWorkingCopy: false,
                 undo: .reversible,
                 available: { $0.canCreateTag }
@@ -295,14 +297,14 @@ extension RepositorySession {
                     try await RepositoryTags(runner: runner)
                         .publish(name, to: remote, skipHooks: skipHooks, onOutput: output.receive)
                 },
-                title: AppLocalization.text("tag.publish"),
+                operation: .tag(.publish),
                 target: .push(remote),
                 touchesWorkingCopy: false,
                 undo: .publishingTag(name, to: remote),
                 available: { $0.canPublishTag }
             )
 
-        case .deleteTags(let names, let remote, let title):
+        case .deleteTags(let names, let remote):
             performGit(
                 { runner, output in
                     let tags = RepositoryTags(runner: runner)
@@ -312,7 +314,7 @@ extension RepositorySession {
                         try await tags.deleteRemote(names, on: remote, onOutput: output.receive)
                     }
                 },
-                title: title,
+                operation: names.count == 1 ? .tag(.delete) : .tag(.deleteMultiple),
                 target: remote.map { .push($0) },
                 touchesWorkingCopy: false,
                 undo: remote == nil ? .reversible : .irreversible
@@ -329,30 +331,30 @@ extension RepositorySession {
         onSuccess: (@MainActor () -> Void)?
     ) -> Bool {
         switch command {
-        case .renameLocalBranch(let referenceID, let name, let title):
+        case .renameLocalBranch(let referenceID, let name):
             performGit(
                 { runner, _ in try await RepositoryReferences(runner: runner).rename(referenceID, to: name) },
-                title: title,
+                operation: .branch(.rename),
                 touchesWorkingCopy: false,
                 undo: .reversible
             )
 
-        case .renameRemoteBranch(let branch, let remote, let name, let title):
+        case .renameRemoteBranch(let branch, let remote, let name):
             performGit(
                 { runner, output in
                     try await RepositoryReferences(runner: runner)
                         .renameRemoteBranch(branch, on: remote, to: name, onOutput: output.receive)
                 },
-                title: title,
+                operation: .branch(.renameRemote),
                 target: .push(remote),
                 touchesWorkingCopy: false,
                 undo: .renamingRemoteBranch(branch, on: remote, to: name)
             )
 
-        case .renameRemote(let remote, let name, let title):
+        case .renameRemote(let remote, let name):
             performGit(
                 { runner, _ in try await RepositoryRemotes(runner: runner).rename(remote, to: name) },
-                title: title,
+                operation: .remote(.rename),
                 touchesWorkingCopy: false,
                 undo: .renamingRemote(remote, to: name),
                 success: { [weak self] in
@@ -360,38 +362,38 @@ extension RepositorySession {
                 }
             )
 
-        case .deleteRemoteBranches(let items, let title):
-            performDeleteRemoteBranches(items, title: title)
+        case .deleteRemoteBranches(let items):
+            performDeleteRemoteBranches(items)
 
-        case .removeRemotes(let names, let title):
-            performRemoveRemotes(names, title: title)
+        case .removeRemotes(let names):
+            performRemoveRemotes(names)
 
-        case .addRemoteRefspec(let value, let remote, let push, let title):
+        case .addRemoteRefspec(let value, let remote, let push):
             performGit(
                 { runner, _ in try await RepositoryRemotes(runner: runner).addRefspec(value, to: remote, push: push) },
-                title: title,
+                operation: push ? .remote(.addPushRefspec) : .remote(.addFetchRefspec),
                 touchesWorkingCopy: false,
                 undo: .changingRemote(remote)
             )
 
-        case .replaceRemoteRefspec(let original, let value, let remote, let push, let title):
+        case .replaceRemoteRefspec(let original, let value, let remote, let push):
             performGit(
                 { runner, _ in
                     try await RepositoryRemotes(runner: runner)
                         .replaceRefspec(original, with: value, in: remote, push: push)
                 },
-                title: title,
+                operation: push ? .remote(.editPushRefspec) : .remote(.editFetchRefspec),
                 touchesWorkingCopy: false,
                 undo: .changingRemote(remote)
             )
 
-        case .setRemoteURL(let value, let remote, let push, let title):
+        case .setRemoteURL(let value, let remote, let push):
             performGit(
                 { runner, output in
                     try await RepositoryRemotes(runner: runner)
                         .setURL(value, of: remote, push: push, onOutput: output.receive)
                 },
-                title: title,
+                operation: push ? .remote(.editPushURL) : .remote(.editFetchURL),
                 touchesWorkingCopy: false,
                 undo: .changingRemote(remote),
                 success: onSuccess
@@ -403,7 +405,7 @@ extension RepositorySession {
     }
 
     /// 按所属远端分组后逐个远端推送删除分支。
-    private func performDeleteRemoteBranches(_ items: [RepositoryReference], title: String) -> Bool {
+    private func performDeleteRemoteBranches(_ items: [RepositoryReference]) -> Bool {
         let groups = Dictionary(grouping: items.compactMap(remoteParts(of:)), by: \.remote)
             .mapValues { $0.map { "refs/heads/" + $0.branch } }
 
@@ -414,7 +416,7 @@ extension RepositorySession {
                         .deleteRemoteBranches(branches, on: remote, onOutput: output.receive)
                 }
             },
-            title: title,
+            operation: items.count == 1 ? .branch(.deleteRemote) : .branch(.deleteRemoteMultiple),
             target: .push(groups.count == 1 ? groups.keys.first : nil),
             touchesWorkingCopy: false,
             available: { $0.canDeleteRemoteBranches(items) }
@@ -422,7 +424,7 @@ extension RepositorySession {
     }
 
     /// 批量移除远端，并在当前选中远端被删时自动切换到相邻远端或历史视图。
-    private func performRemoveRemotes(_ names: [String], title: String) -> Bool {
+    private func performRemoveRemotes(_ names: [String]) -> Bool {
         let order = history.snapshot?.remotes.map(\.name) ?? []
 
         return performGit(
@@ -431,7 +433,7 @@ extension RepositorySession {
                     try await RepositoryRemotes(runner: runner).remove(name)
                 }
             },
-            title: title,
+            operation: names.count == 1 ? .remote(.remove) : .remote(.removeMultiple),
             touchesWorkingCopy: false,
             undo: .removingRemotes(names),
             success: { [weak self] in
@@ -452,35 +454,33 @@ extension RepositorySession {
 
     /// 执行仓库设置页的配置、描述与提交人身份写入命令。
     private func performSettingsCommand(_ command: RepositoryCommand) -> Bool {
-        let title = AppLocalization.text("repositorySettings.write")
-
         switch command {
         case .setRepositoryDescription(let text):
-            return performGit(
+            performGit(
                 { runner, _ in try await runner.setRepositoryDescription(text) },
-                title: title,
+                operation: .settings(.write),
                 touchesWorkingCopy: false
             )
 
         case .applyIdentity(let name, let email):
-            return performGit(
+            performGit(
                 { runner, _ in
                     try await WorkingCopyOperations(runner: runner)
                         .applyIdentity(name: name, email: email, signingKey: nil)
                 },
-                title: title,
+                operation: .settings(.write),
                 touchesWorkingCopy: false
             )
 
         case .setLocalConfig(let key, let value):
-            return performGit(
+            performGit(
                 { runner, _ in try await runner.setLocalConfig(key, to: value) },
-                title: title,
+                operation: .settings(.write),
                 touchesWorkingCopy: false
             )
 
         case .setSigningKey(let key):
-            return performGit(
+            performGit(
                 { runner, _ in
                     try await runner.setLocalConfig(RepositorySettings.Key.signingKey, to: key)
 
@@ -491,12 +491,12 @@ extension RepositorySession {
                         )
                     }
                 },
-                title: title,
+                operation: .settings(.write),
                 touchesWorkingCopy: false
             )
 
         default:
-            return false
+            false
         }
     }
 }

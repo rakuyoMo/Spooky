@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -29,7 +30,7 @@ extension UndoSessionTests {
                 for await _ in held { }
                 try Task.checkCancellation()
             },
-            title: title,
+            operation: .sync(.autoFetch),
             background: true,
             touchesWorkingCopy: false,
             undo: .unrecorded
@@ -37,11 +38,11 @@ extension UndoSessionTests {
 
         // 撤销不可用时后面的撤销不会开始，这里就停下
         #expect(accepted)
-        try #require(session.undoMenuState(redo: false) == .available("Branch"))
+        try #require(session.undoMenuState(redo: false) == .available(.custom("Branch")))
 
         // 撤销排在执行中的自动获取后面，排着的时候不能再撤销
         session.undoLastOperation()
-        #expect(session.undoMenuState(redo: false) == .blocked("Branch", reason: "undo.reason.busy"))
+        #expect(session.undoMenuState(redo: false) == .blocked(.custom("Branch"), reason: .busy))
 
         await until { session.engine.writeQueue.isIdle(fixture.location) }
         await fixture.refresh()
@@ -53,7 +54,7 @@ extension UndoSessionTests {
 
         let undo = UndoManager().undoMenuTitle(forUndoActionName: "Branch")
 
-        #expect(record?.state == "activity.cancelled")
+        #expect(record?.status == .cancelled)
         #expect(record?.log.contains(AppLocalization.text("sync.autoFetch.yielded", undo)) ?? false)
         #expect(!Self.hasBranch("topic", in: session))
     }
