@@ -20,7 +20,7 @@ description: "了解這份手冊怎樣編排、從哪裡開始讀。"
 | [歷史](/guide/history/browse/) | 瀏覽歷史，提交詳細資訊，檔案歷史與 Blame，改寫歷史 |
 | [分支與同步](/guide/branches/branches/) | 分支，標籤與遠端，擷取、拉取與推送，合併與重定基底，整理分支 |
 | [協作](/guide/hosting/accounts/) | 託管帳號，Pull Request 與 Merge Request |
-| [更多儲存庫功能](/guide/advanced/submodules/) | 子模組，工作樹，Git LFS，操作怎樣排隊 |
+| [更多儲存庫功能](/guide/advanced/submodules/) | 子模組，工作樹，Git LFS，SVN，操作怎樣排隊 |
 | [設定與整合](/guide/settings/general/) | 設定，外觀與主題，身分設定檔與 Git 設定，與其他 App 搭配 |
 | [參考](/reference/shortcuts/) | 鍵盤快速鍵，系統需求，資料與隱私權，常見問題與排解 |
 

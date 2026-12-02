@@ -19,7 +19,7 @@ Um das Dialogfenster zu öffnen, wählen Sie :ui[action.addRemote] aus dem Menü
 | :ui[remote.path] | Der vollständige Pfad des Repositorys auf dem Server, beginnend mit `/`, etwa `/srv/git/driftwood` |
 | :ui[remote.mount] | Optional. Macht den Ordner des Repositorys auf diesem Mac verfügbar, damit der Finder ihn zeigen kann. Siehe [Beim Hinzufügen einbinden](/guide/server/local-location/#when-adding). |
 
-Wenn Sie den Pfad nicht kennen, klicken Sie auf :ui[clone.browse], sobald der Host-Alias eingetragen ist. Spooky führt die Ordner auf dem Server auf, beginnend beim eingegebenen Pfad oder bei Ihrem Benutzerordner dort. Git-Repositorys sind mit :ui[browse.repository] gekennzeichnet. Ordner, die Sie nicht lesen können, sind abgeblendet. Doppelklicken Sie auf einen Ordner, um hineinzugehen, und klicken Sie dann auf :ui[bookmarks.create.choosePrompt].
+Wenn Sie den Pfad nicht kennen, klicken Sie auf :ui[clone.browse], sobald der Host-Alias eingetragen ist. Spooky führt die Ordner auf dem Server auf, beginnend beim eingegebenen Pfad oder bei Ihrem Benutzerordner dort. Git-Repositorys sind mit :ui[browse.repository] gekennzeichnet. Ordner, die Sie nicht lesen können, sind abgeblendet. Doppelklicken Sie auf eine beliebige Stelle in der Zeile eines lesbaren Ordners, um ihn zu öffnen, und klicken Sie dann auf :ui[bookmarks.create.choosePrompt].
 
 Sie können auch einen Ordner innerhalb eines Repositorys wählen. Spooky öffnet das Repository, zu dem er gehört.
 

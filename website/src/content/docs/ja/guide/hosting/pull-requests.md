@@ -70,6 +70,8 @@ GitLab は、マージリクエストがクローズまたはマージされて�
 
 ログには、タイムスタンプとカラーコードは表示されません。テキストは選択してコピーできます。
 
+::screenshot[GitHub のプルリクエストの CI/CD ビュー。実行中の unit tests ジョブが展開され、各ステップの状態と経過時間が表示されています。ボタンでブラウザにライブログを開けます。]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[パイプラインが失敗したマージリクエストの CI/CD の表示。install、typecheck、lint のジョブは成功しています。unit tests のジョブは失敗していて、その行の下にログが表示されています。ログの最後には、失敗したテストと、ジョブを終了させたエラーがあります。preview のジョブはスキップされています。]{name="hosting-checks" frame="closeup"}
 
 ## リクエストを作成する {#create}

@@ -19,7 +19,7 @@ Pour ouvrir la zone de dialogue, choisissez :ui[action.addRemote] dans le menu :
 | :ui[remote.path] | Le chemin complet du dépôt sur le serveur, qui commence par `/`, comme `/srv/git/driftwood` |
 | :ui[remote.mount] | Facultatif. Rend le dossier du dépôt disponible sur ce Mac, pour que le Finder puisse l’afficher. Consultez [Monter lors de l’ajout](/guide/server/local-location/#when-adding). |
 
-Si vous ne connaissez pas le chemin, cliquez sur :ui[clone.browse] une fois l’alias d’hôte renseigné. Spooky liste les dossiers du serveur, à partir du chemin saisi ou de votre dossier de départ sur le serveur. Les dépôts Git sont marqués :ui[browse.repository]. Les dossiers que vous ne pouvez pas lire sont estompés. Double-cliquez sur un dossier pour y entrer, puis cliquez sur :ui[bookmarks.create.choosePrompt].
+Si vous ne connaissez pas le chemin, cliquez sur :ui[clone.browse] une fois l’alias d’hôte renseigné. Spooky liste les dossiers du serveur, à partir du chemin saisi ou de votre dossier de départ sur le serveur. Les dépôts Git sont marqués :ui[browse.repository]. Les dossiers que vous ne pouvez pas lire sont estompés. Double-cliquez n’importe où sur la ligne d’un dossier lisible pour l’ouvrir, puis cliquez sur :ui[bookmarks.create.choosePrompt].
 
 Vous pouvez aussi choisir un dossier à l’intérieur d’un dépôt. Spooky ouvre le dépôt auquel il appartient.
 

@@ -36,6 +36,7 @@ Um zu sehen, was ein Server bietet, bevor Sie ein Repository hinzufügen, führe
 | Für | Brauchen Sie |
 |---|---|
 | Git LFS | Git LFS 2.9.0 oder neuer, auf dem Rechner, auf dem das Repository liegt, im `PATH`, den Git dort verwendet |
+| SVN | Git mit funktionsfähigem `git svn` und den Subversion-Perl-Bindings auf diesem Mac. Siehe [Git und SVN](/guide/advanced/svn/#requirements). |
 | sshfs-Einbindungen | sshfs und macFUSE oder FUSE-T auf Ihrem Mac |
 | SMB-Einbindungen | SMB-Dateifreigabe auf dem Server |
 | Pull Requests und Merge Requests | Einen Account bei github.com oder GitLab.com oder bei einem selbst betriebenen GitLab 9.0 oder neuer |

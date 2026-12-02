@@ -70,6 +70,8 @@ GitLab 在 Merge Request 關閉或合併 14 天後不再保留它的提交。這
 
 記錄裡不顯示時間戳記和顏色碼。文字可以選取拷貝。
 
+::screenshot[GitHub Pull Request 的 CI/CD 視圖。正在執行的 unit tests 作業已展開，顯示各步驟的狀態和經過時間。可用面板裡的按鈕在瀏覽器開啟即時記錄。]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[一個流水線失敗的 Merge Request 的 CI/CD 視圖。install、typecheck 和 lint 三個作業已通過。unit tests 作業失敗，它的記錄顯示在這一列下面，最後是沒通過的測試和讓作業結束的錯誤。preview 作業已略過。]{name="hosting-checks" frame="closeup"}
 
 ## 新增請求 {#create}

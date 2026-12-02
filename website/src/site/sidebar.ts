@@ -69,6 +69,7 @@ const groups = [
             'guide/advanced/submodules',
             'guide/advanced/worktrees',
             'guide/advanced/lfs',
+            'guide/advanced/svn',
             'guide/advanced/queue-activity',
         ],
     },

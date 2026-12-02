@@ -36,6 +36,7 @@ To see what a server provides before you add a repository, run the test in [Prep
 | To use | You need |
 |---|---|
 | Git LFS | Git LFS 2.9.0 or later, on the machine where the repository is, in the `PATH` that Git uses there |
+| SVN | Git with working `git svn` and the Subversion Perl bindings on this Mac. See [Git and SVN](/guide/advanced/svn/#requirements). |
 | sshfs mounts | sshfs and macFUSE or FUSE-T on your Mac |
 | SMB mounts | SMB file sharing on the server |
 | Pull requests and merge requests | An account on github.com or GitLab.com, or on a self-managed GitLab 9.0 or later |

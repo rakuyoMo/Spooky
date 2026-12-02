@@ -20,6 +20,7 @@ description: "在仓库管理窗口里收藏、分组、打开、克隆、新建
 | :ui[action.addRemote] | 添加服务器上的仓库，见 [添加服务器仓库](/guide/server/add/) |
 | :ui[bookmarks.create] | 新建一个空仓库，见 [新建仓库](#create) |
 | :ui[clone.menu] | 从远端复制一个仓库，见 [克隆仓库](#clone) |
+| :ui[svn.clone] | 将 SVN 仓库克隆到这台 Mac，见 [Git 与 SVN](/guide/advanced/svn/#clone) |
 | :ui[scan.menu] | 找出某个文件夹里的仓库，见 [查找仓库](#scan) |
 
 新添加的项放进所选的分组。也可以直接从访达把仓库文件夹拖进列表。用 :ui[menu.file > action.openLocal] 打开的仓库，如果还不在列表里，会被加到列表末尾。

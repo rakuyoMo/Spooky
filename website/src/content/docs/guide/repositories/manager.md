@@ -20,6 +20,7 @@ The add button at the bottom of the sidebar has a menu for adding to the list:
 | :ui[action.addRemote] | Adds a repository on a server. See [Add Server Repository](/guide/server/add/). |
 | :ui[bookmarks.create] | Creates an empty repository. See [Create a repository](#create). |
 | :ui[clone.menu] | Copies a repository from a remote. See [Clone a repository](#clone). |
+| :ui[svn.clone] | Clones an SVN repository to this Mac. See [Git and SVN](/guide/advanced/svn/#clone). |
 | :ui[scan.menu] | Finds the repositories inside a folder. See [Search for repositories](#scan). |
 
 New entries go into the selected group. You can also drag repository folders from Finder into the list. If you open a repository with :ui[menu.file > action.openLocal] and it isn’t in the list yet, it’s added to the end.

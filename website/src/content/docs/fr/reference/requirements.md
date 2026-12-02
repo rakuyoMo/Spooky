@@ -36,6 +36,7 @@ Pour voir ce qu’un serveur fournit avant d’ajouter un dépôt, lancez le tes
 | Pour utiliser | Il vous faut |
 |---|---|
 | Git LFS | Git LFS 2.9.0 ou ultérieur, sur la machine où se trouve le dépôt, dans le `PATH` que Git y utilise |
+| SVN | Git avec `git svn` fonctionnel et les liaisons Perl de Subversion sur ce Mac. Consultez [Git et SVN](/guide/advanced/svn/#requirements). |
 | Les montages sshfs | sshfs et macFUSE ou FUSE-T sur votre Mac |
 | Les montages SMB | Le partage de fichiers SMB sur le serveur |
 | Les pull requests et merge requests | Un compte sur github.com ou GitLab.com, ou sur un GitLab autogéré 9.0 ou ultérieur |

@@ -19,7 +19,7 @@ description: "逐項填寫「加入伺服器儲存庫」對話框，看懂連線
 | :ui[remote.path] | 儲存庫在伺服器上的完整路徑，以 `/` 開頭，例如 `/srv/git/driftwood` |
 | :ui[remote.mount] | 可以不選。選了之後，儲存庫資料夾在這台 Mac 上也能看到，Finder 就能顯示它，見 [加入時掛載](/guide/server/local-location/#when-adding)。 |
 
-不知道路徑的話，填好主機別名後按一下 :ui[clone.browse]。Spooky 會列出伺服器上的資料夾，從你填的路徑開始，沒填時從你在伺服器上的個人資料夾開始。Git 儲存庫標著 :ui[browse.repository]，讀不了的資料夾顯示成灰色。按兩下資料夾進入它，再按一下 :ui[bookmarks.create.choosePrompt]。
+不知道路徑的話，填好主機別名後按一下 :ui[clone.browse]。Spooky 會列出伺服器上的資料夾，從你填的路徑開始，沒填時從你在伺服器上的個人資料夾開始。Git 儲存庫標著 :ui[browse.repository]，讀不了的資料夾顯示成灰色。在可讀取的資料夾那一列任意位置按兩下即可進入，再按一下 :ui[bookmarks.create.choosePrompt]。
 
 也可以選儲存庫裡面的某個資料夾，Spooky 會開啟它所在的儲存庫。
 

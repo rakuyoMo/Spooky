@@ -70,6 +70,8 @@ When a check or job has a link, use :ui[pullRequests.checks.openInBrowser] at th
 
 The log leaves out the timestamps and color codes. You can select and copy its text.
 
+::screenshot[The CI/CD view of a GitHub pull request. The unit tests job is running and expanded. Its steps show their status and elapsed time. The panel has a button to open live logs in the browser.]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[The CI/CD view of a merge request whose pipeline failed. The jobs install, typecheck, and lint passed. The unit tests job failed, and its log is shown below its row, ending with the failed test and the error that ended the job. The preview job was skipped.]{name="hosting-checks" frame="closeup"}
 
 ## Create a request {#create}

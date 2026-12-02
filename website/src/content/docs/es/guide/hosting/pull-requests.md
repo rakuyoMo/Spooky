@@ -70,6 +70,8 @@ Si una comprobación o un job tiene un enlace, usa :ui[pullRequests.checks.openI
 
 El registro no muestra las marcas de tiempo ni los códigos de color. Puedes seleccionar y copiar el texto.
 
+::screenshot[Vista de CI/CD de una pull request de GitHub. El job unit tests está en ejecución y desplegado. Sus pasos muestran su estado y el tiempo transcurrido. Un botón abre el registro en directo en el navegador.]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[La vista CI/CD de una merge request cuyo pipeline ha fallado. Los jobs install, typecheck y lint se han superado. El job unit tests ha fallado, y su registro aparece debajo de su fila. El registro termina con la prueba que ha fallado y el error que detuvo el job. El job preview se ha omitido.]{name="hosting-checks" frame="closeup"}
 
 ## Crear una solicitud {#create}

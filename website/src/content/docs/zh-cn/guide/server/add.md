@@ -19,7 +19,7 @@ description: "逐项填写 “添加服务器仓库” 对话框，看懂连接�
 | :ui[remote.path] | 仓库在服务器上的完整路径，以 `/` 开头，比如 `/srv/git/driftwood` |
 | :ui[remote.mount] | 可以不选。选了之后，仓库文件夹在这台 Mac 上也能看到，访达就能显示它，见 [添加时挂载](/guide/server/local-location/#when-adding)。 |
 
-不知道路径的话，填好主机别名后点 :ui[clone.browse]。Spooky 会列出服务器上的文件夹，从你填的路径开始，没填时从你在服务器上的个人文件夹开始。Git 仓库标着 :ui[browse.repository]，读不了的文件夹显示成灰色。连按文件夹进入它，再点 :ui[bookmarks.create.choosePrompt]。
+不知道路径的话，填好主机别名后点 :ui[clone.browse]。Spooky 会列出服务器上的文件夹，从你填的路径开始，没填时从你在服务器上的个人文件夹开始。Git 仓库标着 :ui[browse.repository]，读不了的文件夹显示成灰色。在可读文件夹那一行任意位置连按即可进入，再点 :ui[bookmarks.create.choosePrompt]。
 
 也可以选仓库里面的某个文件夹，Spooky 会打开它所在的仓库。
 

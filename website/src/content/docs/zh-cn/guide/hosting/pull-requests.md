@@ -70,6 +70,8 @@ GitLab 在 Merge Request 关闭或合并 14 天后不再保留它的提交。这
 
 日志里不显示时间戳和颜色码。文字可以选中复制。
 
+::screenshot[GitHub Pull Request 的 CI/CD 视图。正在运行的 unit tests 作业已展开，显示各步骤的状态和耗时。可用面板里的按钮在浏览器里打开实时日志。]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[一个流水线失败的 Merge Request 的 CI/CD 视图。install、typecheck 和 lint 三个作业已通过。unit tests 作业失败，它的日志显示在这一行下面，最后是没通过的测试和让作业结束的错误。preview 作业已跳过。]{name="hosting-checks" frame="closeup"}
 
 ## 新建请求 {#create}

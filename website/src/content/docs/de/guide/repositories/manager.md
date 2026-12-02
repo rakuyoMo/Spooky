@@ -20,6 +20,7 @@ Die Hinzufügen-Taste unten in der Seitenleiste hat ein Menü, mit dem Sie die L
 | :ui[action.addRemote] | Fügt ein Repository auf einem Server hinzu. Siehe [Server-Repository hinzufügen](/guide/server/add/). |
 | :ui[bookmarks.create] | Erstellt ein leeres Repository. Siehe [Ein Repository erstellen](#create). |
 | :ui[clone.menu] | Kopiert ein Repository von einem Remote. Siehe [Ein Repository klonen](#clone). |
+| :ui[svn.clone] | Klont ein SVN-Repository auf diesen Mac. Siehe [Git und SVN](/guide/advanced/svn/#clone). |
 | :ui[scan.menu] | Findet die Repositorys in einem Ordner. Siehe [Nach Repositorys suchen](#scan). |
 
 Neue Einträge kommen in die ausgewählte Gruppe. Sie können Repository-Ordner auch aus dem Finder in die Liste ziehen. Wenn Sie ein Repository mit :ui[menu.file > action.openLocal] öffnen und es noch nicht in der Liste steht, wird es am Ende hinzugefügt.
