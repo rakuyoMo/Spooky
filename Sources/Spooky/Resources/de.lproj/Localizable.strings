@@ -2185,6 +2185,41 @@
 "browse.empty" = "Keine Ordner";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "SVN-Repository klonen";
+"svn.clone.message" = "Gib die SVN-URL und den Zielordner auf diesem Mac ein.";
+"svn.layout" = "Verzeichnisstruktur";
+"svn.layout.single" = "Einzelner Pfad";
+"svn.layout.standard" = "Standard (trunk/branches/tags)";
+"svn.layout.custom" = "Eigene Pfade";
+"svn.trunk" = "Hauptzweig";
+"svn.branches" = "Branches";
+"svn.tags" = "Tags";
+"svn.remotes" = "SVN-Remotes";
+"svn.gitRemotes" = "Git-Remotes";
+"svn.actions" = "SVN-Aktionen für %@";
+"svn.fetch" = "SVN-Revisionen abrufen";
+"svn.update" = "Aktuellen Branch aus SVN aktualisieren";
+"svn.publish" = "In SVN veröffentlichen";
+"svn.verify" = "SVN-Veröffentlichung prüfen";
+"svn.confirm" = "%2$lld Commits in %1$@ veröffentlichen? Die lokalen Git-Commit-Hashes können sich dabei ändern.";
+"svn.failure" = "SVN-Vorgang fehlgeschlagen";
+"svn.error.unavailable" = "Installiere git-svn und die Perl-Bindings für Subversion oder wähle in den Git-Einstellungen ein Git mit funktionsfähigem git-svn.";
+"svn.error.authentication" = "SVN hat den Zugriff verweigert oder es waren keine gültigen Zugangsdaten verfügbar. Melde dich im lokalen SVN-Client an, prüfe deine Berechtigungen und versuche es erneut.";
+"svn.error.certificate" = "Das SVN-Serverzertifikat konnte nicht geprüft werden. Prüfe das Zertifikat, richte das Vertrauen im lokalen SVN-Client ein und versuche es erneut.";
+"svn.error.target" = "Der aktuelle Branch, das SVN-Ziel oder die Commits konnten nicht bestätigt werden. Prüfe das gewählte SVN-Remote und starte den Vorgang erneut.";
+"svn.error.destination" = "Wähle einen leeren Zielordner für den SVN-Klon.";
+"svn.error.dirty" = "Führe einen Commit oder Stash für die lokalen Änderungen aus und beende laufende Git-Vorgänge.";
+"svn.error.history" = "Zum Veröffentlichen ist eine lineare Folge nicht leerer Commits erforderlich. Prüfe den lokalen Verlauf.";
+"svn.error.empty" = "Der aktuelle Branch enthält keine Commits zur Veröffentlichung in SVN.";
+"svn.error.behind" = "SVN enthält neuere Revisionen. Aktualisiere zuerst den aktuellen Branch aus SVN und bestätige die Veröffentlichung erneut.";
+"svn.error.pending" = "Prüfe zuerst die letzte Veröffentlichung. Falls bereits veröffentlichte Änderungen lokal vorhanden sind, aktualisiere den Branch aus SVN und prüfe erneut.";
+"svn.error.command" = "Der Git- oder SVN-Client konnte den Vorgang nicht abschließen. Prüfe das Repository oder die Verbindung und versuche es erneut.";
+"svn.result.revisions" = "Bestätigte SVN-Revisionen: %@";
+"svn.result.remaining" = "Noch zu veröffentlichende Commits: %lld";
+"svn.result.unknown" = "Die Veröffentlichung muss geprüft werden.";
+"clone.phase.svnRevision" = "SVN-Revision";
+
 "scan.menu" = "Repositorys suchen …";
 "scan.title" = "Repositorys suchen";
 "scan.message" = "Sucht Git-Repositorys im gewählten Ordner auf diesem Mac oder einem Server. Außerhalb dieses Ordners wird nicht gesucht.";

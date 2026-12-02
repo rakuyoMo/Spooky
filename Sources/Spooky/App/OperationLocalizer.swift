@@ -27,6 +27,9 @@ enum OperationLocalizer {
         case .sync(let kind):
             syncTitle(kind)
 
+        case .svn(let kind):
+            AppLocalization.text("svn." + kind.rawValue)
+
         case .rewrite(let kind):
             rewriteTitle(kind)
 
@@ -76,6 +79,9 @@ enum OperationLocalizer {
 
         case .rebase:
             AppLocalization.text("workspaceProgress.rebase")
+
+        case .svn(let kind):
+            AppLocalization.text("svn." + kind.rawValue)
 
         case .reset:
             AppLocalization.text("workspaceProgress.reset")
@@ -178,6 +184,18 @@ enum OperationLocalizer {
 
         case .autoFetchYielded(let operation):
             AppLocalization.text("sync.autoFetch.yielded", title(of: operation))
+
+        case .svnVerification(let revisions, let remaining):
+            [
+                revisions.isEmpty
+                    ? nil
+                    : AppLocalization.text(
+                        "svn.result.revisions",
+                        revisions.map { "r" + String($0) }.joined(separator: ", ")
+                    ),
+                remaining.map { AppLocalization.text("svn.result.remaining", $0) }
+                    ?? AppLocalization.text("svn.result.unknown"),
+            ].compactMap { $0 }.joined(separator: "\n")
 
         case .failure(let failure):
             FailureLocalizer.details(of: failure)

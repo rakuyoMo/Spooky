@@ -90,7 +90,7 @@ extension RepositorySidebarView {
                 }
             }
         } header: {
-            Text(AppLocalization.text("remote.group"))
+            Text(AppLocalization.text(session.svnRemotes.isEmpty ? "remote.group" : "svn.gitRemotes"))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contextMenu {
                     Button(AppLocalization.text("remote.addMenu")) {
@@ -375,7 +375,8 @@ extension RepositorySidebarView {
             in: snapshot,
             filter: filterText,
             limit: limit,
-            including: session.history.selectedReferences
+            including: session.history.selectedReferences,
+            excluding: Set(snapshot.references.lazy.map(\.id).filter { session.isSVNTrackingReference($0) })
         )
 
         return SidebarRefTree.nodes(

@@ -27,6 +27,9 @@ public struct CloneProgress: Sendable, Hashable {
 
         /// Git LFS 下载并替换大文件。
         case filtering = "Filtering content"
+
+        /// SVN 已导入的最新修订号。
+        case svnRevision = "SVN revision"
     }
 
     /// 当前阶段。
@@ -88,6 +91,11 @@ extension CloneProgress {
 
         /// 解析一行；标题不是已知阶段或格式不符时返回 nil。
         package static func parse(_ line: String) -> CloneProgress? {
+            // git-svn 的导入行带修订号和对象标识；路径和其它原始输出不呈现。
+            if let match = line.firstMatch(of: /^r(\d+) = [a-f0-9]+ \(/), let revision = Int(match.1) {
+                return CloneProgress(phase: .svnRevision, percent: nil, completed: revision, total: nil)
+            }
+
             // 带百分比的进度行，如 “Receiving objects:  45% (555/1234), 1.20 MiB | 2.30 MiB/s”
             let percentLine = /^(?:remote: )?([A-Za-z ]+): +(\d+)% \((\d+)\/(\d+)\)/
 

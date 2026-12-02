@@ -80,6 +80,16 @@ public struct RepositoryFiles: Sendable {
         try await snapshot(paths, preservingDates: false).mapValues(\.data)
     }
 
+    /// 从本机 Git 元数据的已定位路径中筛出存在的目录，目录内容保持在文件系统上。
+    func existingLocalDirectories(_ paths: [String]) -> [String] {
+        guard runner.remote == nil else { return [] }
+
+        return paths.filter {
+            var directory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0, isDirectory: &directory) && directory.boolValue
+        }
+    }
+
     /// 批量读取已定位的绝对路径，连同文件在工作区所在机器上的修改时间；缺失文件不进入结果。
     ///
     /// 服务器上的修改时间精确到秒。

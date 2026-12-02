@@ -2185,6 +2185,41 @@
 "browse.empty" = "没有文件夹";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "克隆 SVN 仓库";
+"svn.clone.message" = "输入 SVN URL 和这台 Mac 上的目标目录。";
+"svn.layout" = "目录布局";
+"svn.layout.single" = "单路径";
+"svn.layout.standard" = "标准布局（trunk/branches/tags）";
+"svn.layout.custom" = "自定义路径";
+"svn.trunk" = "主线";
+"svn.branches" = "分支";
+"svn.tags" = "标签";
+"svn.remotes" = "SVN 远端";
+"svn.gitRemotes" = "Git 远端";
+"svn.actions" = "%@ 的 SVN 操作";
+"svn.fetch" = "获取 SVN 修订";
+"svn.update" = "从 SVN 更新当前分支";
+"svn.publish" = "发布到 SVN";
+"svn.verify" = "核对 SVN 发布";
+"svn.confirm" = "将 %2$lld 笔提交发布到 %1$@？发布后，本地 Git 提交的哈希可能变化。";
+"svn.failure" = "SVN 操作失败";
+"svn.error.unavailable" = "请安装 git-svn 及其 Subversion Perl 绑定，或在 Git 设置中选择能运行 git-svn 的 Git。";
+"svn.error.authentication" = "SVN 拒绝访问，或没有可用的凭据。请用本机 SVN 客户端登录并检查权限，再重试。";
+"svn.error.certificate" = "SVN 未能验证服务器证书。请检查证书，在本机 SVN 客户端中配置正确的信任设置，再重试。";
+"svn.error.target" = "无法确认当前分支、SVN 目标或待发布提交。请检查所选 SVN 远端，再重新发起操作。";
+"svn.error.destination" = "请选择空目录作为 SVN 克隆的目标。";
+"svn.error.dirty" = "请先提交或储藏本地改动，并结束正在进行的 Git 操作。";
+"svn.error.history" = "只有线性、逐笔包含改动的提交才能发布。请先检查本地历史。";
+"svn.error.empty" = "当前分支没有待发布到 SVN 的提交。";
+"svn.error.behind" = "SVN 上有更新的修订。请先从 SVN 更新当前分支，再确认发布。";
+"svn.error.pending" = "请先核对上一次发布。如果本地仍包含已经发布的改动，请从 SVN 更新分支后再核对。";
+"svn.error.command" = "Git 或 SVN 客户端未能完成操作。请检查仓库或连接后重试。";
+"svn.result.revisions" = "已确认的 SVN 修订：%@";
+"svn.result.remaining" = "仍待发布的提交：%lld";
+"svn.result.unknown" = "发布结果待核对。";
+"clone.phase.svnRevision" = "SVN 修订";
+
 "scan.menu" = "查找仓库…";
 "scan.title" = "查找仓库";
 "scan.message" = "在这台 Mac 或服务器上你选的文件夹里查找 Git 仓库，不会查找这个文件夹以外的位置。";

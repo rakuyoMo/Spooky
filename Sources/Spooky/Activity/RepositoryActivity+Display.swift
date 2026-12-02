@@ -79,7 +79,12 @@ extension RepositoryActivity {
         let name = target.remote.map { remote in
             [remote, target.refspec].compactMap(\.self).joined(separator: " ")
         }
-        let action = name.map { AppLocalization.text(key + "Named", $0) } ?? AppLocalization.text(key)
+        let action: String =
+            if case .svn = operation {
+                [title, name].compactMap { $0 }.joined(separator: " · ")
+            } else {
+                name.map { AppLocalization.text(key + "Named", $0) } ?? AppLocalization.text(key)
+            }
 
         switch status {
         case .failed: return AppLocalization.text("activity.titleFailed", action)

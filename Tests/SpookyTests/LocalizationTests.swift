@@ -50,6 +50,9 @@ struct LocalizationTests {
         // 克隆进度的阶段名
         keys += CloneProgress.Phase.allCases.map { "clone.phase." + $0.key }
 
+        keys += SVNOperation.allCases.map { "svn." + $0.rawValue }
+        keys += SVNFailure.allCases.map { "svn.error." + $0.rawValue }
+
         // 请求视图按选中远端的服务在 pr. 与 mr. 两组叫法之间选
         for prefix in ["pr.", "mr."] {
             keys += [

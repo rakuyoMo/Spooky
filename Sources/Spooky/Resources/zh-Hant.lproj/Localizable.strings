@@ -2185,6 +2185,41 @@
 "browse.empty" = "沒有資料夾";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "複製 SVN 儲存庫";
+"svn.clone.message" = "輸入 SVN URL 和這台 Mac 上的目標目錄。";
+"svn.layout" = "目錄結構";
+"svn.layout.single" = "單一路徑";
+"svn.layout.standard" = "標準結構（trunk/branches/tags）";
+"svn.layout.custom" = "自訂路徑";
+"svn.trunk" = "主幹";
+"svn.branches" = "分支";
+"svn.tags" = "標籤";
+"svn.remotes" = "SVN 遠端";
+"svn.gitRemotes" = "Git 遠端";
+"svn.actions" = "%@ 的 SVN 操作";
+"svn.fetch" = "取得 SVN 修訂";
+"svn.update" = "從 SVN 更新目前分支";
+"svn.publish" = "發佈至 SVN";
+"svn.verify" = "核對 SVN 發佈";
+"svn.confirm" = "要將 %2$lld 筆提交發佈至 %1$@ 嗎？發佈後，本機 Git 提交的雜湊值可能變更。";
+"svn.failure" = "SVN 操作失敗";
+"svn.error.unavailable" = "請安裝 git-svn 和 Subversion 的 Perl 繫結，或在 Git 設定中選擇能執行 git-svn 的 Git。";
+"svn.error.authentication" = "SVN 拒絕存取，或沒有可用的憑證。請用本機 SVN 用戶端登入並檢查權限，再試一次。";
+"svn.error.certificate" = "SVN 無法驗證伺服器憑證。請檢查憑證，在本機 SVN 用戶端設定信任後再試一次。";
+"svn.error.target" = "無法確認目前分支、SVN 目標或待發佈的提交。請檢查所選 SVN 遠端，再重新執行。";
+"svn.error.destination" = "請選擇空資料夾作為 SVN 複製的目標。";
+"svn.error.dirty" = "請先提交或暫存本機變更，並結束進行中的 Git 操作。";
+"svn.error.history" = "只有線性且每筆都有變更的提交可以發佈。請先檢查本機歷史。";
+"svn.error.empty" = "目前分支沒有待發佈至 SVN 的提交。";
+"svn.error.behind" = "SVN 有較新的修訂。請先從 SVN 更新目前分支，再確認發佈。";
+"svn.error.pending" = "請先核對上一次發佈。如果本機還有已發佈的變更，請從 SVN 更新分支後重新核對。";
+"svn.error.command" = "Git 或 SVN 用戶端無法完成操作。請檢查儲存庫或連線後再試。";
+"svn.result.revisions" = "已確認的 SVN 修訂：%@";
+"svn.result.remaining" = "仍待發佈的提交：%lld";
+"svn.result.unknown" = "發佈結果待核對。";
+"clone.phase.svnRevision" = "SVN 修訂";
+
 "scan.menu" = "尋找儲存庫…";
 "scan.title" = "尋找儲存庫";
 "scan.message" = "在這台 Mac 或伺服器上你選的資料夾裡尋找 Git 儲存庫，不會尋找這個資料夾以外的位置。";

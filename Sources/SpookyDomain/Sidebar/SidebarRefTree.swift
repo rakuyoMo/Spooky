@@ -201,11 +201,13 @@ public enum SidebarRefTree {
         in snapshot: ReferenceSnapshot,
         filter: String,
         limit: Int,
-        including: Set<String>
+        including: Set<String>,
+        excluding: Set<String> = []
     ) -> [Entry] {
         // 远端名带斜杠时，最长前缀保证不会混入其它远端的分支；符号引用只用来标记默认分支
         let references = snapshot.references.filter {
-            $0.isRemote && $0.symbolicTarget == nil && snapshot.remote(for: $0)?.name == remote.name
+            $0.isRemote && $0.symbolicTarget == nil && !excluding.contains($0.id)
+                && snapshot.remote(for: $0)?.name == remote.name
         }
 
         let shown =

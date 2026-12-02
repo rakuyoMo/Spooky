@@ -22,6 +22,9 @@ public indirect enum OperationDescriptor: Codable, Equatable, Hashable, Sendable
     /// 获取、拉取、推送、合并、变基与同步操作。
     case sync(SyncOperationKind)
 
+    /// 与 SVN 同步或核对发布结果。
+    case svn(SVNOperation)
+
     /// 历史改写与 Reflog 恢复操作。
     case rewrite(RewriteOperationKind)
 
@@ -64,6 +67,7 @@ public indirect enum OperationDescriptor: Codable, Equatable, Hashable, Sendable
         case .tag: "tag"
         case .remote: "remote"
         case .sync: "sync"
+        case .svn: "svn"
         case .rewrite: "rewrite"
         case .stash: "stash"
         case .submodule: "submodule"
@@ -94,6 +98,9 @@ public enum WorkspaceProgressDescriptor: Codable, Equatable, Hashable, Sendable 
 
     /// 正在变基。
     case rebase
+
+    /// SVN 操作正在更新工作区。
+    case svn(SVNOperation)
 
     /// 正在重置。
     case reset

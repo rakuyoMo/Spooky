@@ -7,6 +7,9 @@ public enum ConfirmationPrompt: Equatable, Hashable, Sendable {
     /// 从 `.gitattributes` 移除一条 Git LFS 跟踪规则。
     case removeLFSPattern(String)
 
+    /// 以确认时的 SVN URL 和范围发布当前分支。
+    case publishSVN(url: String, count: Int)
+
     /// 删除一个或多个储藏。
     case deleteStashes(firstTitle: String, count: Int)
 

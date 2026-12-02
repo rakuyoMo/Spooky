@@ -11,6 +11,9 @@ enum RepositoryCommand: Sendable {
     /// 获取远端更新。
     case fetch(Fetch)
 
+    /// 从指定 SVN 远端获取、更新或核对，发布须携带确认过的范围。
+    case svn(SVNOperation, remote: String, plan: SVNPublishPlan? = nil)
+
     /// 拉取远端更新。
     case pull(Pull)
 

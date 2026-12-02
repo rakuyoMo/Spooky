@@ -34,6 +34,9 @@ struct BookmarkDropZoneView: View {
                     .accessibilityIdentifier("clone-repository")
             }
             .fixedSize()
+
+            Button(AppLocalization.text("svn.clone"), action: manager.cloneSVNRepository)
+                .accessibilityIdentifier("clone-svn-repository")
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

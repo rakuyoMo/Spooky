@@ -26,6 +26,9 @@ struct RepositorySidebarView: View {
         /// 远端与远端分支。
         case remotes
 
+        /// SVN 远端及其跟踪引用。
+        case svn
+
         /// 子模块。
         case submodules
 
@@ -205,6 +208,7 @@ struct RepositorySidebarView: View {
             archivedBranches
             tags
             remoteBranches
+            svnBranches
             submoduleGroup
             worktreeGroup
         }
