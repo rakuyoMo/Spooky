@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "CI/CD のログを読み込む";
 "pullRequests.checks.log.empty" = "このジョブにはログがありません。";
 "pullRequests.checks.log.loading" = "ログを読み込み中…";
+"pullRequests.loadCheckSteps.title" = "CI/CD のステップを読み込む";
+"pullRequests.checks.steps.loading" = "ステップを読み込み中…";
+"pullRequests.checks.steps.empty" = "ステップはまだありません。";
+"pullRequests.checks.steps.pending" = "ジョブは待機中です。ステップはまだありません。";
+"pullRequests.checks.steps.liveNotice" = "リアルタイムのログは GitHub で確認できます。ジョブが完了すると、ここにログ全体が表示されます。";
+"pullRequests.checks.openInBrowser" = "ブラウザで開く";
 "pullRequests.loadChecks.title" = "CI/CD のステータスを読み込む";
 "pullRequests.loadIssues.title" = "Issue を読み込む";
 "pullRequests.loadMembers.title" = "メンバーを読み込む";

@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "加载 CI/CD 日志";
 "pullRequests.checks.log.empty" = "这个作业没有日志。";
 "pullRequests.checks.log.loading" = "正在加载日志…";
+"pullRequests.loadCheckSteps.title" = "加载 CI/CD 步骤";
+"pullRequests.checks.steps.loading" = "正在加载步骤…";
+"pullRequests.checks.steps.empty" = "暂时没有步骤。";
+"pullRequests.checks.steps.pending" = "作业正在排队，还没有步骤。";
+"pullRequests.checks.steps.liveNotice" = "可在 GitHub 查看实时日志。作业结束后，这里会显示完整日志。";
+"pullRequests.checks.openInBrowser" = "在浏览器中打开";
 "pullRequests.loadChecks.title" = "加载 CI/CD 状态";
 "pullRequests.loadIssues.title" = "加载 Issue";
 "pullRequests.loadMembers.title" = "加载成员";

@@ -540,6 +540,9 @@ public enum HostingOperationKind: Codable, Equatable, Hashable, Sendable {
     /// 加载单条检查日志。
     case loadCheckLog
 
+    /// 读取运行中的作业步骤。
+    case loadCheckSteps
+
     /// 加载仓库标签列表。
     case loadLabels
 

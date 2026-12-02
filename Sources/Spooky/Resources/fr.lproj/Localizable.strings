@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "Charger le journal CI/CD";
 "pullRequests.checks.log.empty" = "Ce job n’a pas de journal.";
 "pullRequests.checks.log.loading" = "Chargement du journal…";
+"pullRequests.loadCheckSteps.title" = "Charger les étapes CI/CD";
+"pullRequests.checks.steps.loading" = "Chargement des étapes…";
+"pullRequests.checks.steps.empty" = "Aucune étape pour le moment.";
+"pullRequests.checks.steps.pending" = "La tâche est en file d’attente et n’a pas encore d’étapes.";
+"pullRequests.checks.steps.liveNotice" = "Les journaux en direct sont disponibles sur GitHub. Le journal complet s’affichera ici à la fin de la tâche.";
+"pullRequests.checks.openInBrowser" = "Ouvrir dans le navigateur";
 "pullRequests.loadChecks.title" = "Charger le statut CI/CD";
 "pullRequests.loadIssues.title" = "Charger les tickets";
 "pullRequests.loadMembers.title" = "Charger les membres";

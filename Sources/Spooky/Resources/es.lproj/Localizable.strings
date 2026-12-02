@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "Cargar registro de CI/CD";
 "pullRequests.checks.log.empty" = "Este trabajo no tiene registro.";
 "pullRequests.checks.log.loading" = "Cargando registro…";
+"pullRequests.loadCheckSteps.title" = "Cargar pasos de CI/CD";
+"pullRequests.checks.steps.loading" = "Cargando pasos…";
+"pullRequests.checks.steps.empty" = "Aún no hay pasos.";
+"pullRequests.checks.steps.pending" = "La tarea está en cola y aún no tiene pasos.";
+"pullRequests.checks.steps.liveNotice" = "Los registros en directo están disponibles en GitHub. El registro completo aparecerá aquí cuando termine la tarea.";
+"pullRequests.checks.openInBrowser" = "Abrir en el navegador";
 "pullRequests.loadChecks.title" = "Cargar estado de CI/CD";
 "pullRequests.loadIssues.title" = "Cargar incidencias";
 "pullRequests.loadMembers.title" = "Cargar miembros";

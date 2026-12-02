@@ -341,10 +341,11 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - GitLab 读请求最新的流水线（`head_pipeline`，响应里没有这个键时是 `pipeline`）：列表各行只读它的状态，所选请求再读其中的作业
   - 列表同时最多读 4 个请求；一分钟内读过、源分支提交没变、也不在等待或运行中的请求不重读
   - 所选请求的 CI/CD 段在还有等待中或运行中的项时每 15 秒重读一次，只有第一次读取记进 Activity
-  - 所选请求里有日志可读的项可以展开：GitHub 是 GitHub Actions 写的、已结束且没被跳过的检查运行，按同号的作业读；GitLab 是流水线里的作业
+  - GitHub Actions 的检查运行按同号的作业读取：等待中或运行中展开查看步骤与耗时，作业结束后保持展开并自动读取完整日志，被跳过时收起。GitLab 流水线中的作业可展开查看日志
+  - 检查项带有有效的 HTTP(S) 网页地址时，可从行内按钮或右键菜单打开；GitHub Actions 的步骤提示里也有入口，实时控制台日志在 GitHub 网页上查看
   - 日志的接口以跳转给出短时有效的地址时，`HostingClient.text` 不跟随跳转，另取那个地址时不带令牌
   - `PullRequestCheckLog` 去掉时间戳、终端控制码与分组标记，只留各行的文字；界面按 100 行一段逐段排版
-  - 展开时读取并记进 Activity，收起时丢掉；自动刷新时，展开的项里状态变了的与还在运行的重读日志，不记进 Activity
+  - 用户展开时读取并记进 Activity，自动刷新步骤、更新 GitLab 作业日志与作业结束后自动读取完整日志不记进 Activity。收起、切换请求或离开 CI/CD 段时取消读取并释放展开内容
 - GitLab 的标签在列表里经 `with_labels_details` 带上颜色与说明；单个请求的接口只给名称，有标签时按编号再列一次这个请求
 - 请求的标签在讨论的标签行里增删：有可用的账号就能操作（`RepositorySession.canEditLabels`），账号在项目里的权限由托管服务核对
   - GitHub 经同号 Issue 的接口，GitLab 经请求的 `add_labels` 与 `remove_labels`；新建标签先在项目里建，再加到请求上

@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "CI/CD 로그 불러오기";
 "pullRequests.checks.log.empty" = "이 작업에는 로그가 없습니다.";
 "pullRequests.checks.log.loading" = "로그 읽는 중…";
+"pullRequests.loadCheckSteps.title" = "CI/CD 단계 불러오기";
+"pullRequests.checks.steps.loading" = "단계를 불러오는 중…";
+"pullRequests.checks.steps.empty" = "아직 단계가 없습니다.";
+"pullRequests.checks.steps.pending" = "작업이 대기 중이며 아직 단계가 없습니다.";
+"pullRequests.checks.steps.liveNotice" = "실시간 로그는 GitHub에서 확인할 수 있습니다. 작업이 끝나면 전체 로그가 여기에 표시됩니다.";
+"pullRequests.checks.openInBrowser" = "브라우저에서 열기";
 "pullRequests.loadChecks.title" = "CI/CD 상태 불러오기";
 "pullRequests.loadIssues.title" = "이슈 불러오기";
 "pullRequests.loadMembers.title" = "멤버 불러오기";

@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "CI/CD-Protokoll laden";
 "pullRequests.checks.log.empty" = "Dieser Job hat kein Protokoll.";
 "pullRequests.checks.log.loading" = "Protokoll wird geladen …";
+"pullRequests.loadCheckSteps.title" = "CI/CD-Schritte laden";
+"pullRequests.checks.steps.loading" = "Schritte werden geladen …";
+"pullRequests.checks.steps.empty" = "Es gibt noch keine Schritte.";
+"pullRequests.checks.steps.pending" = "Der Job steht in der Warteschlange und hat noch keine Schritte.";
+"pullRequests.checks.steps.liveNotice" = "Live-Protokolle sind auf GitHub verfügbar. Sobald der Job beendet ist, erscheint hier das vollständige Protokoll.";
+"pullRequests.checks.openInBrowser" = "Im Browser öffnen";
 "pullRequests.loadChecks.title" = "CI/CD-Status laden";
 "pullRequests.loadIssues.title" = "Issues laden";
 "pullRequests.loadMembers.title" = "Mitglieder laden";

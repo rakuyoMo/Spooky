@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "Load CI/CD Log";
 "pullRequests.checks.log.empty" = "This job has no log.";
 "pullRequests.checks.log.loading" = "Loading Log…";
+"pullRequests.loadCheckSteps.title" = "Load CI/CD Steps";
+"pullRequests.checks.steps.loading" = "Loading Steps…";
+"pullRequests.checks.steps.empty" = "No steps yet.";
+"pullRequests.checks.steps.pending" = "This job is queued and has no steps yet.";
+"pullRequests.checks.steps.liveNotice" = "Live logs are available on GitHub. The full log appears here when the job finishes.";
+"pullRequests.checks.openInBrowser" = "Open in Browser";
 "pullRequests.loadChecks.title" = "Load CI/CD Status";
 "pullRequests.loadIssues.title" = "Load Issues";
 "pullRequests.loadMembers.title" = "Load Members";

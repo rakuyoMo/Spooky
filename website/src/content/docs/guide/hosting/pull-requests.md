@@ -61,10 +61,12 @@ The overall status is at the top, and each check or job is listed below with its
 
 In the list, the icon on a request’s row is its overall status. Hold the pointer over it to see the status by name. A request without checks or a pipeline has no icon.
 
-A check or job that has a log has a disclosure triangle on the left of its row. Click it to show the log below the row. Click it again to hide the log.
+Click the triangle on the left of a row to show its steps or log below. Click it again to collapse the row.
 
-- **GitHub**: GitHub Actions jobs have a log once they finish. Skipped jobs, commit statuses, and checks from other apps don’t.
+- **GitHub**: Queued and running GitHub Actions jobs show their steps and elapsed times. An expanded job switches to the full log when it finishes, or collapses if it was skipped.
 - **GitLab**: every job of the pipeline can be expanded. While a job is running, its log updates along with the status.
+
+When a check or job has a link, use :ui[pullRequests.checks.openInBrowser] at the right of the row or in its context menu. Use the same button in the steps panel to see live logs on GitHub.
 
 The log leaves out the timestamps and color codes. You can select and copy its text.
 

@@ -4,11 +4,10 @@ import SpookyMacAdapters
 
 // MARK: - PullRequestChecksState
 
-/// 请求的 CI/CD 状态：列表各行的整体状态，所选请求的各项，与其中展开的项的日志。
+/// 请求的 CI/CD 状态，包括列表各行的整体状态、所选请求的检查项，以及展开项的步骤与日志。
 ///
 /// 列表接口不带 CI/CD 状态，按请求各读一次；所选请求的状态在还有等待中或运行中的项时自动刷新，
-/// 展开的项里状态变了的与还在运行的，日志跟着重读。
-/// 过期读取的结果不能倒灌。
+/// 展开的项会一并更新，已经离开当前选择的读取结果会被丢弃。
 @MainActor
 @Observable
 final class PullRequestChecksState {
@@ -39,7 +38,7 @@ final class PullRequestChecksState {
     /// 读取所选请求状态的失败；自动刷新失败时已读到的状态保留。
     private(set) var failure: CoreFailure? = nil
 
-    /// 所选请求里展开了日志的各项，按项的身份。
+    /// 所选请求里展开的各项，按项的身份。
     private(set) var expandedChecks: Set<String> = []
 
     /// 已读到的日志，按项的身份存放；每项是从头到尾的各段，一段至多 ``logChunkLines`` 行。
@@ -47,6 +46,12 @@ final class PullRequestChecksState {
 
     /// 读取日志的失败，按项的身份存放。
     private(set) var logFailures: [String: CoreFailure] = [:]
+
+    /// 已读到的作业步骤，按项的身份存放。
+    private(set) var steps: [String: [PullRequestCheckStep]] = [:]
+
+    /// 首次读取作业步骤的失败，按项的身份存放。
+    private(set) var stepFailures: [String: CoreFailure] = [:]
 
     /// 两次自动刷新之间的等待；测试换成由测试放行的一份。
     @ObservationIgnored
@@ -64,6 +69,10 @@ final class PullRequestChecksState {
     @ObservationIgnored
     private(set) var logTasks: [String: Task<Void, Never>] = [:]
 
+    /// 正在读取各项步骤的任务，按项的身份存放。
+    @ObservationIgnored
+    private(set) var stepTasks: [String: Task<Void, Never>] = [:]
+
     /// 列表从头读取或关闭时递增，丢弃迟到的整体状态。
     @ObservationIgnored
     private var listGeneration = 0
@@ -72,7 +81,7 @@ final class PullRequestChecksState {
     @ObservationIgnored
     private var selectionGeneration = 0
 
-    /// 读取检查结果与日志的活动列表。
+    /// 读取检查结果、步骤与日志的活动列表。
     private let activities: RepositoryActivities
 
     /// 沿用所属仓库的活动列表。
@@ -123,7 +132,7 @@ final class PullRequestChecksState {
     /// 读取所选请求的 CI/CD 状态；只要还有等待中或运行中的项，就每隔 ``refreshInterval`` 再读一次，直到任务被取消。
     ///
     /// 第一次读取记进 Activity，自动刷新不记；读取失败时停下并记下失败。列表里这个请求的整体状态随之更新，
-    /// 展开的项里状态变了的与还在运行的重读日志。
+    /// 展开的项随检查状态更新步骤或日志。
     ///
     /// - Parameters:
     ///   - request: 所选的请求。
@@ -133,7 +142,7 @@ final class PullRequestChecksState {
         let generation = selectionGeneration
         var records = true
 
-        while true {
+        while !Task.isCancelled, generation == selectionGeneration {
             do {
                 let checks = try await read(request, client: client, repository: repository, records: records)
 
@@ -143,7 +152,7 @@ final class PullRequestChecksState {
 
                 selected = checks
                 failure = nil
-                refreshLogs(from: previous, to: checks, client: client)
+                refreshExpanded(from: previous, to: checks, client: client)
                 states[request.id] = checks.state
                 readings[request.id] = Reading(sha: request.source.sha, date: Date())
 
@@ -161,17 +170,14 @@ final class PullRequestChecksState {
         }
     }
 
-    /// 换一个所选请求时清掉上一个请求的状态。
+    /// 换一个所选请求或离开 CI/CD 分段时，取消读取并清掉详情状态。
     func clearSelected() {
+        // 先作废本轮读取，再撤销展开项，避免迟到的响应恢复旧内容。
         selectionGeneration += 1
         selected = nil
         failure = nil
 
-        for task in logTasks.values { task.cancel() }
-        logTasks = [:]
-        expandedChecks = []
-        logs = [:]
-        logFailures = [:]
+        for id in expandedChecks { collapse(id) }
     }
 
     /// 关闭仓库或换远端时清空并取消列表各行的读取。
@@ -183,7 +189,7 @@ final class PullRequestChecksState {
     }
 }
 
-// MARK: - Logs
+// MARK: - Expanded Checks
 
 extension PullRequestChecksState {
     /// 日志的各行按 ``logChunkLines`` 行一段接成文字，逐段显示时只排版看得见的几段。
@@ -193,11 +199,11 @@ extension PullRequestChecksState {
         }
     }
 
-    /// 展开或收起一项的日志：展开时读取并记进 Activity；收起时丢掉读到的日志，下次展开重新读取。
+    /// 展开时读取步骤或日志并记进 Activity；收起时结束读取并释放这项的内容。
     ///
     /// - Parameters:
     ///   - expanded: 展开还是收起。
-    ///   - check: 所选请求里有日志可读的一项。
+    ///   - check: 所选请求里可以展开的一项。
     ///   - client: 账号的客户端。
     ///   - repository: 请求所属的仓库，记进 Activity。
     func setExpanded(
@@ -207,15 +213,34 @@ extension PullRequestChecksState {
         repository: RepositoryLocation?
     ) {
         guard expanded else {
-            logTasks.removeValue(forKey: check.id)?.cancel()
-            expandedChecks.remove(check.id)
-            logs[check.id] = nil
-            logFailures[check.id] = nil
+            collapse(check.id)
             return
         }
 
+        guard
+            let current = selected?.items.first(where: { $0.id == check.id }),
+            current.isExpandable
+        else { return }
+
+        // 用最新一轮检查结果决定读取内容，展开按钮可能仍持有刷新前的一项。
         expandedChecks.insert(check.id)
-        loadLog(of: check, client: client, repository: repository, records: true)
+
+        if current.logPath != nil {
+            loadLog(of: current, client: client, repository: repository, records: true)
+        } else {
+            loadSteps(of: current, client: client, repository: repository, records: true)
+        }
+    }
+
+    /// 收起一项，释放任务和已读内容；下次展开会重新读取。
+    private func collapse(_ id: String) {
+        expandedChecks.remove(id)
+        logTasks.removeValue(forKey: id)?.cancel()
+        stepTasks.removeValue(forKey: id)?.cancel()
+        logs[id] = nil
+        logFailures[id] = nil
+        steps[id] = nil
+        stepFailures[id] = nil
     }
 
     /// 读取一项的日志；自动刷新时不记进 Activity，失败了留着已读到的日志。
@@ -253,7 +278,10 @@ extension PullRequestChecksState {
 
                 guard let self, !Task.isCancelled, generation == selectionGeneration else { return }
 
+                // 完整日志就绪后，这次作业的步骤可以释放。
                 logs[id] = Self.chunks(of: log?.lines ?? [])
+                steps[id] = nil
+                stepFailures[id] = nil
             } catch {
                 guard
                     let self, !Task.isCancelled, generation == selectionGeneration,
@@ -265,26 +293,74 @@ extension PullRequestChecksState {
         }
     }
 
-    /// 所选请求的各项重新读到之后：已不在其中的项不再记着展开；展开的项里状态变了的与还在运行的，重读日志。
-    private func refreshLogs(from previous: PullRequestChecks?, to current: PullRequestChecks, client: HostingClient) {
-        let ids = Set(current.items.map(\.id))
+    /// 读取一项的步骤；自动刷新沿用已读到的进度，并让上一轮尚未结束的读取继续完成。
+    private func loadSteps(
+        of check: PullRequestCheck,
+        client: HostingClient,
+        repository: RepositoryLocation?,
+        records: Bool
+    ) {
+        let generation = selectionGeneration
+        let id = check.id
 
-        for id in expandedChecks.subtracting(ids) {
-            logTasks.removeValue(forKey: id)?.cancel()
-            logs[id] = nil
-            logFailures[id] = nil
+        guard stepTasks[id] == nil else { return }
+
+        if records { stepFailures[id] = nil }
+
+        stepTasks[id] = Task { [weak self, activities] in
+            let result: Result<[PullRequestCheckStep]?, any Error>
+
+            do {
+                let progress =
+                    if records {
+                        try await activities.recordHosting(operation: .hosting(.loadCheckSteps), repository: repository) {
+                            try await client.steps(of: check)
+                        }
+                    } else {
+                        try await client.steps(of: check)
+                    }
+
+                result = .success(progress)
+            } catch {
+                result = .failure(error)
+            }
+
+            guard let self, !Task.isCancelled, generation == selectionGeneration else { return }
+
+            // 保留上一份成功内容，只有还未读到步骤时才显示失败。
+            stepTasks[id] = nil
+
+            switch result {
+            case .success(let progress):
+                steps[id] = progress ?? []
+                stepFailures[id] = nil
+
+            case .failure(let error):
+                if steps[id] == nil { stepFailures[id] = CoreFailure(error: error, opening: false, location: nil) }
+            }
         }
+    }
 
-        expandedChecks.formIntersection(ids)
+    /// 自动刷新后收起消失或不可展开的作业，其余沿用展开状态更新内容。
+    private func refreshExpanded(from previous: PullRequestChecks?, to current: PullRequestChecks, client: HostingClient) {
+        let ids = Set(current.items.filter(\.isExpandable).map(\.id))
 
-        // 第一次读到时没有上一次的状态可比，日志由展开时的读取负责
+        for id in expandedChecks.subtracting(ids) { collapse(id) }
+
         guard let previous else { return }
 
         for check in current.items where expandedChecks.contains(check.id) {
-            let before = previous.items.first { $0.id == check.id }?.state
+            if check.logPath != nil {
+                // GitHub 作业结束时作废在途的步骤读取，保留展开状态并改读完整日志。
+                stepTasks.removeValue(forKey: check.id)?.cancel()
 
-            if before != check.state || check.state.isActive {
-                loadLog(of: check, client: client, repository: nil, records: false)
+                let before = previous.items.first { $0.id == check.id }
+
+                if before?.logPath != check.logPath || before?.state != check.state || check.state.isActive {
+                    loadLog(of: check, client: client, repository: nil, records: false)
+                }
+            } else {
+                loadSteps(of: check, client: client, repository: nil, records: false)
             }
         }
     }
