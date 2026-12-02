@@ -59,7 +59,7 @@ Git configuration isn’t pushed, so none of this reaches your remotes. For a se
 | `gravatar.com` | To show pictures of commit authors |
 | `github.com`, for Spooky’s releases | To check for updates |
 
-Automatic fetch runs every 30 minutes by default. To change it, open :ui[app.name > settings.title], click :ui[settings.general], and pick an option next to :ui[settings.autoFetch]. Choose :ui[settings.autoFetch.never] to fetch only when you ask. See [Operations](/guide/settings/general/#operations).
+Scheduled fetching runs every 30 minutes by default. To change it, open :ui[app.name > settings.title], click :ui[settings.general], and pick an option next to :ui[settings.autoFetch]. To fetch only on request, choose :ui[settings.autoFetch.never] and turn off :ui[settings.fetchOnEnter]. See [Operations](/guide/settings/general/#operations).
 
 For a commit author’s picture, Gravatar gets a hash of the author’s email address, not the address itself. Downloaded pictures stay in memory only, and are gone when you quit Spooky. Pictures of GitHub and GitLab users come from those services. There’s no setting to turn pictures off.
 

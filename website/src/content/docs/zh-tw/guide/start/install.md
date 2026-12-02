@@ -7,7 +7,7 @@ description: "查看系統需求、下載並第一次開啟 Spooky、保持更�
 
 ## 系統需求 {#requirements}
 
-- macOS 15 或以上版本
+- 從 Spooky 1.3.0-beta.1 起支援 macOS 15 或以上版本。Spooky 1.2.x 需要 macOS 26 或以上版本。
 - Git 2.41 或以上版本
 
 Spooky 預設用 `/usr/bin/git`。想換成別的 Git，開啟 :ui[app.name > settings.title]（<kbd>⌘,</kbd>），按一下 :ui[settings.gitConfig]，在 :ui[settings.gitProgram] 選單裡選一個。選單裡列的是 Spooky 找到的、版本夠新的 Git。Git 裝在別處的話，選 :ui[settings.gitProgram.choose] 自己挑。選單下方寫著最低需求的版本。見 [Git 程式](/guide/settings/identity/#git-program)。
@@ -19,7 +19,7 @@ Spooky 預設用 `/usr/bin/git`。想換成別的 Git，開啟 :ui[app.name > se
 ## 下載 {#download}
 
 1. 開啟 GitHub 上的 [Spooky 發行頁面](https://github.com/rakuyoMo/Spooky/releases)。
-2. 找到最新的穩定版，它的名稱是 `v` 加版本號碼。標著 **Pre-release** 的是公測版與內測版，版本號碼以 `-beta.` 或 `-alpha.` 加數字結尾。
+2. 找到與你的 macOS 相容的最新版本。有相容的穩定版時，優先選穩定版。標著 **Pre-release** 的是公測版與內測版。
 3. 下載名為 `Spooky-` 加版本號碼的 zip 檔。
 4. 按兩下下載的 zip 檔，把它解壓縮。
 5. 把 Spooky 拖進 **應用程式** 資料夾。

@@ -36,6 +36,8 @@ Si le code expire ou si vous refusez l’accès dans le navigateur, recommencez 
 
 Pour utiliser un jeton à la place, choisissez :ui[accounts.authentication.token] à côté de :ui[accounts.authentication]. Le jeton doit avoir les portées `repo` et `read:org`.
 
+Si GitHub fournit un jeton d’accès qui expire et un jeton de renouvellement, Spooky renouvelle automatiquement l’accès lorsqu’il a besoin d’un jeton proche de son expiration. Si GitHub refuse le jeton de renouvellement, [réauthentifiez le compte](#manage).
+
 ### GitLab.com {#gitlab-com}
 
 Collez un jeton d’accès personnel avec la portée `api`.
@@ -116,10 +118,10 @@ Les jetons n’apparaissent ni dans les entrées de :ui[activity.title] ni dans 
 
 Spooky communique avec le service depuis votre Mac, même pour les dépôts sur un serveur :
 
-- GitHub : `github.com` pendant que vous autorisez l’accès dans le navigateur, et `api.github.com` pour tout le reste.
+- GitHub : `github.com` pour l’autorisation dans le navigateur et le renouvellement des jetons, et `api.github.com` pour les requêtes à l’API.
 - GitLab : `gitlab.com`, ou l’adresse de votre propre GitLab.
 
-Il le fait quand vous ajoutez ou réauthentifiez un compte, et quand vous utilisez ce à quoi sert le compte : la liste des pull requests et merge requests et ce que vous y faites, les numéros de tickets après `#`, l’état dans la revue des branches et la publication d’un dépôt. Les comptes connectés avec un nom d’utilisateur et un mot de passe y renouvellent aussi leurs jetons.
+Il le fait quand vous ajoutez ou réauthentifiez un compte, et quand vous utilisez ce à quoi sert le compte : la liste des pull requests et merge requests et ce que vous y faites, les numéros de tickets après `#`, l’état dans la revue des branches et la publication d’un dépôt.
 
 Chacune de ces requêtes apparaît sur la page :ui[activity.service] de la fenêtre :ui[activity.title].
 

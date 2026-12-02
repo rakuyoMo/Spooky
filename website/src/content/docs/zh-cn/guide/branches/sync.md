@@ -145,7 +145,9 @@ Spooky 只做安全强推：只有远端分支还停在你上次获取时的位�
 
 Spooky 可以在后台获取，让远端分支和 ↓ 的数字保持最新。到 :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch] 里选多久一次：:ui[settings.autoFetch.never]、每 5、10 或 30 分钟，或者 :ui[settings.autoFetch.hour]。一开始是每 30 分钟，见 [操作](/guide/settings/general/#operations)。
 
-- 仓库打开约 10 秒后，Spooky 会看一遍哪些远端到期了，之后每隔几分钟看一次。从没获取过的远端，或者距上次获取已经过了设定间隔的远端，就算到期。
+Spooky 默认也会在打开仓库或切换到另一个仓库时获取远端。即使定期获取设为 :ui[settings.autoFetch.never] 也会运行。要关掉它，在同一页取消勾选 :ui[settings.fetchOnEnter]。
+
+- 定期获取会检查从未获取过，或距上次获取已满设定间隔的远端。
 - 只有窗口显示着这个仓库、又没有打开对话框时才获取。Spooky 在后台时照常进行。
 - 只有仓库里没有别的操作在执行时才开始。它正在获取时你发起了别的操作，它会停下，让你的操作先执行。:ui[activity.title] 里会写明它为哪个操作停下。
 - 它从不询问密码。失败时，错误只出现在 :ui[activity.title] 里。

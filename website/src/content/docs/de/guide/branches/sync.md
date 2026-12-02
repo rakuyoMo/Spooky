@@ -145,7 +145,9 @@ Auch Kontextmenüs haben Schnellversionen, etwa :ui[sync.quickFetchNamed]{1="ori
 
 Spooky kann im Hintergrund abrufen, damit die Remote-Branches und die Zähler ↓ aktuell bleiben. Wie oft, wählen Sie unter :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch]: :ui[settings.autoFetch.never], alle 5, 10 oder 30 Minuten oder :ui[settings.autoFetch.hour]. Anfangs sind es alle 30 Minuten. Siehe [Vorgänge](/guide/settings/general/#operations).
 
-- Spooky sucht etwa 10 Sekunden nach dem Öffnen eines Repositorys nach fälligen Remotes und danach alle paar Minuten. Ein Remote ist fällig, wenn es noch nie abgerufen wurde oder seit dem letzten Abrufen das Intervall verstrichen ist.
+Standardmäßig ruft Spooky Änderungen auch beim Öffnen oder Wechseln eines Repositorys ab. Das gilt selbst dann, wenn der regelmäßige Abruf auf :ui[settings.autoFetch.never] steht. Schalten Sie auf derselben Einstellungsseite :ui[settings.fetchOnEnter] aus, um das zu ändern.
+
+- Beim regelmäßigen Abruf berücksichtigt Spooky Remotes, bei denen das Intervall seit dem letzten Abruf verstrichen ist oder für die es noch keinen Abruf gab.
 - Es ruft nur ab, solange das Fenster das Repository zeigt und kein Dialogfenster geöffnet ist. Es läuft weiter, während Spooky im Hintergrund ist.
 - Es beginnt nur, wenn im Repository nichts anderes läuft. Wenn Sie während des Abrufens etwas starten, hält es an und lässt Ihrem Vorgang den Vortritt. :ui[activity.title] vermerkt, für welchen Vorgang es angehalten hat.
 - Es fragt nie nach Passwörtern. Wenn es fehlschlägt, erscheint der Fehler nur in :ui[activity.title].

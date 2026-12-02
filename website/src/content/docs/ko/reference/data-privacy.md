@@ -59,7 +59,7 @@ Git 구성은 푸시되지 않으므로 이 중 어느 것도 원격에 전달�
 | `gravatar.com` | 커밋 작성자의 사진을 표시할 때 |
 | Spooky의 릴리스가 있는 `github.com` | 업데이트를 확인할 때 |
 
-자동 가져오기는 기본적으로 30분마다 실행됩니다. 바꾸려면 :ui[app.name > settings.title]을 열고 :ui[settings.general]을 클릭한 다음 :ui[settings.autoFetch] 옆에서 옵션을 고릅니다. 요청할 때만 가져오려면 :ui[settings.autoFetch.never]을 선택합니다. [작업](/guide/settings/general/#operations)을 참고하세요.
+주기적 가져오기는 기본적으로 30분마다 실행됩니다. 바꾸려면 :ui[app.name > settings.title]을 열고 :ui[settings.general]을 클릭한 다음 :ui[settings.autoFetch] 옆에서 옵션을 고릅니다. 수동으로만 가져오려면 :ui[settings.autoFetch.never]을 고르고 :ui[settings.fetchOnEnter]을 끕니다. [작업](/guide/settings/general/#operations)을 참고하세요.
 
 커밋 작성자의 사진을 가져올 때 Gravatar는 작성자의 이메일 주소 자체가 아니라 그 해시를 받습니다. 다운로드한 사진은 메모리에만 있고 Spooky를 종료하면 사라집니다. GitHub와 GitLab 사용자의 사진은 그 서비스들에서 가져옵니다. 사진을 끄는 설정은 없습니다.
 

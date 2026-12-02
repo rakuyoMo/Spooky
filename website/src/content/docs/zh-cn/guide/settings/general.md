@@ -30,7 +30,7 @@ description: "认识设置窗口，以及通用、更新、环境三页的选项
 
 :ui[settings.general] 页很长，下面几节按从上到下的顺序介绍。
 
-::screenshot[设置窗口的通用页，列着克隆位置、终端程序、操作与确认的选项、历史与 Diff 的选项，以及文件列表的选项。]{name="settings-general" frame="window"}
+::screenshot[设置的通用页，显示定期获取的间隔和进入仓库时获取远端的勾选框。]{name="settings-general" frame="window"}
 
 ### 克隆与终端 {#cloning}
 
@@ -44,6 +44,7 @@ description: "认识设置窗口，以及通用、更新、环境三页的选项
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | :ui[settings.autoFetch] | 每 30 分钟 | Spooky 在后台获取的频率。见 [自动获取](/guide/branches/sync/#auto-fetch)。 |
+| :ui[settings.fetchOnEnter] | 开 | 打开仓库或切换到另一个仓库时获取远端，关掉定期获取也会照常运行。见 [自动获取](/guide/branches/sync/#auto-fetch)。 |
 | :ui[stash.offerAutoStash] | 打开 | 本地改动挡住操作时，问要不要先储藏它们。见 [自动储藏](/guide/work/stash/#auto-stash)。 |
 | :ui[settings.autoUpdateSubmodules] | 关闭 | 操作挪动了已检出子模块的指针后，不问就更新它们。见 [在别的操作之后更新](/guide/advanced/submodules/#auto-update)。 |
 | :ui[branch.cleanNames] | 打开 | 输入时把分支、标签与远端的名字改成 Git 接受的样子。见 [新建分支](/guide/branches/branches/#create)。 |

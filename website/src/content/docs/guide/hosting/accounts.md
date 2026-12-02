@@ -36,6 +36,8 @@ If the code expires or you deny access in the browser, start again to get a new 
 
 To use a token instead, choose :ui[accounts.authentication.token] next to :ui[accounts.authentication]. The token needs the `repo` and `read:org` scopes.
 
+When GitHub issues an expiring access token and a refresh token, Spooky renews access automatically when it needs a token close to expiry. If GitHub rejects the refresh token, [re-authenticate the account](#manage).
+
 ### GitLab.com {#gitlab-com}
 
 Paste a personal access token with the `api` scope.
@@ -116,10 +118,10 @@ Tokens don’t go into :ui[activity.title] records or Spooky’s logs.
 
 Spooky talks to the service from your Mac, even for server repositories:
 
-- GitHub: `github.com` while you authorize in the browser, and `api.github.com` for everything else.
+- GitHub: `github.com` for browser authorization and token renewal, and `api.github.com` for API requests.
 - GitLab: `gitlab.com`, or the address of your own GitLab.
 
-It does this when you add or re-authenticate an account, and when you use what the account is for: the pull request and merge request list and what you do there, issue numbers after `#`, the status in Branches Review, and publishing a repository. Accounts signed in with a username and password also renew their tokens there.
+It does this when you add or re-authenticate an account, and when you use what the account is for: the pull request and merge request list and what you do there, issue numbers after `#`, the status in Branches Review, and publishing a repository.
 
 Each of these requests shows up on the :ui[activity.service] page of the :ui[activity.title] window.
 

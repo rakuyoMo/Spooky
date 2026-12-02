@@ -30,7 +30,7 @@ Settings for a single repository, such as its identity and signing, are in the r
 
 The :ui[settings.general] page is a long list. The sections below follow it from top to bottom.
 
-::screenshot[The General page of the Settings window, with the clone location, terminal app, operation and confirmation options, history and diff options, and file list options.]{name="settings-general" frame="window"}
+::screenshot[The General page of Settings, with scheduled fetching and the checkbox for fetching when entering a repository.]{name="settings-general" frame="window"}
 
 ### Cloning and Terminal {#cloning}
 
@@ -44,6 +44,7 @@ The :ui[settings.general] page is a long list. The sections below follow it from
 | Setting | Default | What it does |
 |---|---|---|
 | :ui[settings.autoFetch] | Every 30 minutes | How often Spooky fetches in the background. See [Fetch automatically](/guide/branches/sync/#auto-fetch). |
+| :ui[settings.fetchOnEnter] | On | Fetches when you open or switch to a repository, even if scheduled fetching is off. See [Fetch automatically](/guide/branches/sync/#auto-fetch). |
 | :ui[stash.offerAutoStash] | On | When local changes block an operation, asks whether to stash them first. See [Auto stash](/guide/work/stash/#auto-stash). |
 | :ui[settings.autoUpdateSubmodules] | Off | Updates checked-out submodules after operations that move their pointers, without asking. See [Update after other operations](/guide/advanced/submodules/#auto-update). |
 | :ui[branch.cleanNames] | On | Fixes the names of branches, tags, and remotes for Git while you type. See [Create a branch](/guide/branches/branches/#create). |

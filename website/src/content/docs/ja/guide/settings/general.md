@@ -30,7 +30,7 @@ description: "設定ウインドウの構成と、「一般」「アップデー
 
 :ui[settings.general] ページは長い一覧です。以下の各節は、上から下への順に並んでいます。
 
-::screenshot[設定ウインドウの「一般」ページ。クローンの保存先、ターミナルアプリケーション、操作と確認のオプション、履歴と差分のオプション、ファイル一覧のオプションがあります。]{name="settings-general" frame="window"}
+::screenshot[設定の一般ページ。定期取得の間隔と、リポジトリを開いたときに取得するためのチェックボックスがあります。]{name="settings-general" frame="window"}
 
 ### クローンとターミナル {#cloning}
 
@@ -44,6 +44,7 @@ description: "設定ウインドウの構成と、「一般」「アップデー
 | 設定 | デフォルト | 内容 |
 |---|---|---|
 | :ui[settings.autoFetch] | 30 分ごと | Spooky がバックグラウンドでフェッチする頻度。[自動でフェッチする](/guide/branches/sync/#auto-fetch) を参照してください。 |
+| :ui[settings.fetchOnEnter] | オン | リポジトリを開くときや切り替えるときに取得します。定期取得をオフにしていても動作します。[自動取得](/guide/branches/sync/#auto-fetch)を参照してください。 |
 | :ui[stash.offerAutoStash] | オン | ローカルの変更が操作を妨げるとき、先にスタッシュするかどうかを尋ねます。[自動スタッシュ](/guide/work/stash/#auto-stash) を参照してください。 |
 | :ui[settings.autoUpdateSubmodules] | オフ | サブモジュールのポインタを動かす操作のあと、チェックアウト済みのサブモジュールを確認なしで更新します。[ほかの操作のあとに更新する](/guide/advanced/submodules/#auto-update) を参照してください。 |
 | :ui[branch.cleanNames] | オン | ブランチ、タグ、リモートの名前を、入力中に Git で使える形に直します。[ブランチを作成する](/guide/branches/branches/#create) を参照してください。 |

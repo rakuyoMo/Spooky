@@ -37,6 +37,8 @@ Spooky crea la carpeta, la convierte en un repositorio de Git vacío, la añade 
 
 Clonar copia un repositorio y su historial desde un remoto a una carpeta nueva.
 
+::screenshot[El diálogo de clonación con una URL de GitHub. El equipo de destino es staging y la carpeta en ese servidor es /srv/git.]{name="repositories-clone" frame="dialog"}
+
 1. En el menú del botón de añadir, selecciona :ui[clone.menu], o pulsa <kbd>⌃⌘C</kbd>.
 2. En :ui[clone.url], introduce la dirección del repositorio, por ejemplo una que empiece por `https://` o `git@`.
 3. En :ui[clone.to], selecciona :ui[clone.machine.local] o un servidor. Los servidores que ya usas están en la lista. Para usar otro, selecciona :ui[clone.machine.other] e introduce su :ui[remote.host].

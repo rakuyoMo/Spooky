@@ -145,7 +145,9 @@ Los menús contextuales también tienen versiones rápidas, como :ui[sync.quickF
 
 Spooky puede hacer fetch en segundo plano, para que las ramas remotas y los contadores ↓ estén al día. Elige cada cuánto en :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch]: :ui[settings.autoFetch.never], cada 5, 10 o 30 minutos, o :ui[settings.autoFetch.hour]. Al principio es cada 30 minutos. Consulta [Operaciones](/guide/settings/general/#operations).
 
-- Spooky busca los remotos a los que les toca unos 10 segundos después de abrirse un repositorio, y después cada pocos minutos. A un remoto le toca cuando nunca se ha hecho fetch de él, o cuando ha pasado el intervalo desde su último fetch.
+Por defecto, Spooky también obtiene cambios al abrir un repositorio o cambiar a otro. Lo hace incluso si la obtención periódica está en :ui[settings.autoFetch.never]. Para desactivarlo, desmarca :ui[settings.fetchOnEnter] en la misma página de ajustes.
+
+- En la obtención periódica, Spooky busca los remotos que nunca se han consultado o para los que ya ha pasado el intervalo desde la última obtención.
 - Solo hace fetch mientras la ventana muestra el repositorio y no hay ningún diálogo abierto. Sigue haciéndolo mientras Spooky está en segundo plano.
 - Solo empieza cuando no hay nada más en marcha en el repositorio. Si inicias algo mientras hace fetch, se detiene y deja pasar lo tuyo. :ui[activity.title] anota por qué operación se detuvo.
 - Nunca pide contraseñas. Si falla, el error solo aparece en :ui[activity.title].

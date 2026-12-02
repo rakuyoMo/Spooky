@@ -37,6 +37,8 @@ Spooky 新增這個資料夾，把它初始化為一個空的 Git 儲存庫，�
 
 複製（clone）就是把遠端的儲存庫連同歷史，拷貝到一個新資料夾裡。
 
+::screenshot[複製對話框，填好 GitHub 網址。目標是 staging 伺服器上的 /srv/git 檔案夾。]{name="repositories-clone" frame="dialog"}
+
 1. 在加入按鈕的選單裡選 :ui[clone.menu]，或按 <kbd>⌃⌘C</kbd>。
 2. 在 :ui[clone.url] 裡填寫儲存庫的位址，例如以 `https://` 或 `git@` 開頭的位址。
 3. 在 :ui[clone.to] 裡選 :ui[clone.machine.local] 或一台伺服器。已經在用的伺服器會列在裡面。要用別的伺服器，選 :ui[clone.machine.other]，填上它的 :ui[remote.host]。

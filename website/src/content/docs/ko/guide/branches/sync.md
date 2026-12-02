@@ -145,7 +145,9 @@ Spooky는 리스 기반으로만 강제 푸시합니다. 원격 브랜치가 마
 
 Spooky는 백그라운드에서 가져와서 원격 브랜치와 ↓의 수를 최신으로 유지할 수 있습니다. :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch]에서 주기를 선택합니다. :ui[settings.autoFetch.never], 5분, 10분, 30분마다 또는 :ui[settings.autoFetch.hour] 중 하나입니다. 처음에는 30분마다입니다. [작업](/guide/settings/general/#operations)을 참고하세요.
 
-- Spooky는 저장소를 열고 약 10초 뒤에, 그 뒤로는 몇 분마다 가져올 때가 된 원격을 찾습니다. 한 번도 가져온 적이 없거나 마지막으로 가져온 뒤 주기가 지난 원격이 대상입니다.
+기본적으로 Spooky는 저장소를 열거나 다른 저장소로 전환할 때도 가져옵니다. 주기적 가져오기가 :ui[settings.autoFetch.never]로 설정되어 있어도 동작합니다. 끄려면 같은 설정 페이지에서 :ui[settings.fetchOnEnter]을 끕니다.
+
+- 주기적으로 가져올 때는 한 번도 가져온 적이 없거나 마지막으로 가져온 뒤 설정한 시간이 지난 원격을 확인합니다.
 - 윈도우에 저장소가 표시되어 있고 열린 대화상자가 없을 때만 가져옵니다. Spooky가 백그라운드에 있어도 계속합니다.
 - 저장소에서 다른 작업이 실행되고 있지 않을 때만 시작합니다. 가져오는 동안 다른 작업을 시작하면 가져오기가 멈추고 그 작업이 먼저 실행됩니다. :ui[activity.title]에 어느 작업 때문에 멈췄는지 기록됩니다.
 - 암호를 묻지 않습니다. 실패하면 오류는 :ui[activity.title]에만 나타납니다.

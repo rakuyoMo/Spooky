@@ -36,6 +36,8 @@ Spooky 驗證帳號時，對話框底部寫著 :ui[accounts.validating]。按一
 
 想改用權杖，在 :ui[accounts.authentication] 裡選 :ui[accounts.authentication.token]。權杖需要 `repo` 和 `read:org` 兩個權限範圍。
 
+如果 GitHub 發出有期限的存取權杖，並附上更新權杖，Spooky 需要使用快到期的權杖時會自動更新。如果 GitHub 拒絕更新權杖，請 [重新驗證帳號](#manage)。
+
 ### GitLab.com {#gitlab-com}
 
 貼上一個帶 `api` 權限範圍的個人存取權杖。
@@ -116,10 +118,10 @@ Git 拒絕了權杖時，這一次的指令會失敗。之後 Git 存取這個�
 
 Spooky 從你的 Mac 連到託管服務，伺服器儲存庫也一樣：
 
-- GitHub：在瀏覽器裡授權時連到 `github.com`，其餘都連到 `api.github.com`。
+- GitHub：在瀏覽器裡授權及更新權杖時連到 `github.com`，API 請求送往 `api.github.com`。
 - GitLab：`gitlab.com`，或者你自己的 GitLab 的位址。
 
-加入或重新認證帳號時會連過去，用到帳號的功能時也會：Pull Request 和 Merge Request 列表以及在那裡做的操作、`#` 後面的 Issue 編號、分支整理裡的狀態，以及發布儲存庫。用使用者名稱與密碼登入的帳號還會去那裡續期權杖。
+加入或重新認證帳號時會連過去，用到帳號的功能時也會：Pull Request 和 Merge Request 列表以及在那裡做的操作、`#` 後面的 Issue 編號、分支整理裡的狀態，以及發布儲存庫。
 
 這些請求每一個都會出現在 :ui[activity.title] 視窗的 :ui[activity.service] 頁裡。
 

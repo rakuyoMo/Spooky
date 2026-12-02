@@ -37,6 +37,8 @@ Spooky 新建这个文件夹，把它初始化为一个空的 Git 仓库，加�
 
 克隆就是把远端的仓库连同历史，复制到一个新文件夹里。
 
+::screenshot[克隆对话框，填好了 GitHub 地址。目标是 staging 服务器上的 /srv/git 文件夹。]{name="repositories-clone" frame="dialog"}
+
 1. 在添加按钮的菜单里选 :ui[clone.menu]，或按 <kbd>⌃⌘C</kbd>。
 2. 在 :ui[clone.url] 里填写仓库的地址，例如以 `https://` 或 `git@` 开头的地址。
 3. 在 :ui[clone.to] 里选 :ui[clone.machine.local] 或一台服务器。已经在用的服务器会列在里面。要用别的服务器，选 :ui[clone.machine.other]，填上它的 :ui[remote.host]。

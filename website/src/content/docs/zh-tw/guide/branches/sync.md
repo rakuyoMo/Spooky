@@ -145,7 +145,9 @@ Spooky 只做安全強制推送：只有遠端分支還停在你上次擷取時�
 
 Spooky 可以在背景擷取，讓遠端分支和 ↓ 的數字保持最新。到 :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch] 裡選多久一次：:ui[settings.autoFetch.never]、每 5、10 或 30 分鐘，或者 :ui[settings.autoFetch.hour]。一開始是每 30 分鐘，見 [操作](/guide/settings/general/#operations)。
 
-- 儲存庫開啟約 10 秒後，Spooky 會看一遍哪些遠端到期了，之後每隔幾分鐘看一次。從沒擷取過的遠端，或者距上次擷取已經過了設定間隔的遠端，就算到期。
+Spooky 預設也會在開啟儲存庫或切換到另一個儲存庫時擷取遠端。即使定期擷取設為 :ui[settings.autoFetch.never] 也會執行。要關閉這項功能，在同一頁取消勾選 :ui[settings.fetchOnEnter]。
+
+- 定期擷取會檢查從未擷取過，或距離上次擷取已滿設定間隔的遠端。
 - 只有視窗顯示著這個儲存庫、又沒有開啟對話框時才擷取。Spooky 在背景時照常進行。
 - 只有儲存庫裡沒有別的操作在執行時才開始。它正在擷取時你發起了別的操作，它會停下，讓你的操作先執行。:ui[activity.title] 裡會寫明它為哪個操作停下。
 - 它從不詢問密碼。失敗時，錯誤只出現在 :ui[activity.title] 裡。

@@ -30,7 +30,7 @@ description: "설정 윈도우의 구성을 살펴보고, 일반, 업데이트, 
 
 :ui[settings.general] 페이지는 긴 목록입니다. 아래의 섹션은 이 목록을 위에서 아래로 따라갑니다.
 
-::screenshot[설정 윈도우의 일반 페이지. 복제 위치, 터미널 앱, 작업 및 확인 옵션, 기록 및 Diff 옵션, 파일 목록 옵션이 있습니다.]{name="settings-general" frame="window"}
+::screenshot[설정의 일반 페이지입니다. 주기적 가져오기 간격과 저장소에 들어갈 때 가져오기를 설정하는 체크상자가 있습니다.]{name="settings-general" frame="window"}
 
 ### 복제와 터미널 {#cloning}
 
@@ -44,6 +44,7 @@ description: "설정 윈도우의 구성을 살펴보고, 일반, 업데이트, 
 | 설정 | 기본값 | 하는 일 |
 |---|---|---|
 | :ui[settings.autoFetch] | 30분마다 | Spooky가 백그라운드에서 가져오기를 실행하는 주기입니다. [자동으로 가져오기](/guide/branches/sync/#auto-fetch)를 참고하세요. |
+| :ui[settings.fetchOnEnter] | 켜짐 | 저장소를 열거나 다른 저장소로 전환할 때 가져옵니다. 주기적 가져오기를 꺼 두어도 동작합니다. [자동 가져오기](/guide/branches/sync/#auto-fetch)를 참고하세요. |
 | :ui[stash.offerAutoStash] | 켬 | 로컬 변경 사항 때문에 작업이 막히면 먼저 스태시할지 묻습니다. [자동 스태시](/guide/work/stash/#auto-stash)를 참고하세요. |
 | :ui[settings.autoUpdateSubmodules] | 끔 | 하위 모듈의 포인터를 옮기는 작업 뒤에, 체크아웃된 하위 모듈을 묻지 않고 업데이트합니다. [다른 작업 뒤에 업데이트하기](/guide/advanced/submodules/#auto-update)를 참고하세요. |
 | :ui[branch.cleanNames] | 켬 | 입력하는 동안 브랜치, 태그, 원격의 이름을 Git에 맞게 고칩니다. [브랜치 만들기](/guide/branches/branches/#create)를 참고하세요. |

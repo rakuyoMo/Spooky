@@ -59,7 +59,7 @@ La configuration Git n’est pas poussée : rien de tout cela n’atteint vos d
 | `gravatar.com` | Pour afficher les photos des auteurs de commits |
 | `github.com`, pour les versions de Spooky | Pour rechercher les mises à jour |
 
-La récupération automatique a lieu toutes les 30 minutes par défaut. Pour changer cela, ouvrez :ui[app.name > settings.title], cliquez sur :ui[settings.general], puis choisissez une option à côté de :ui[settings.autoFetch]. Choisissez :ui[settings.autoFetch.never] pour ne récupérer que sur demande. Consultez [Opérations](/guide/settings/general/#operations).
+La récupération périodique a lieu toutes les 30 minutes par défaut. Pour changer cela, ouvrez :ui[app.name > settings.title], cliquez sur :ui[settings.general], puis choisissez une option à côté de :ui[settings.autoFetch]. Pour récupérer les changements uniquement à la demande, choisissez :ui[settings.autoFetch.never] et désactivez :ui[settings.fetchOnEnter]. Consultez [Opérations](/guide/settings/general/#operations).
 
 Pour la photo de l’auteur d’un commit, Gravatar reçoit un hash de l’adresse e-mail de l’auteur, pas l’adresse elle-même. Les photos téléchargées restent uniquement en mémoire et disparaissent quand vous quittez Spooky. Les photos des utilisateurs GitHub et GitLab viennent de ces services. Aucun réglage ne permet de désactiver les photos.
 

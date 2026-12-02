@@ -36,6 +36,8 @@ Si el código caduca o deniegas el acceso en el navegador, vuelve a empezar para
 
 Para usar un token, elige :ui[accounts.authentication.token] junto a :ui[accounts.authentication]. El token necesita los ámbitos `repo` y `read:org`.
 
+Si GitHub emite un token de acceso que caduca y un token de renovación, Spooky renueva el acceso automáticamente al necesitar un token cerca del vencimiento. Si GitHub rechaza el token de renovación, [vuelve a autenticar la cuenta](#manage).
+
 ### GitLab.com {#gitlab-com}
 
 Pega un token de acceso personal con el ámbito `api`.
@@ -116,10 +118,10 @@ Los tokens no entran en los registros de :ui[activity.title] ni en los registros
 
 Spooky se comunica con el servicio desde tu Mac, incluso con los repositorios de servidor:
 
-- GitHub: `github.com` mientras autorizas en el navegador, y `api.github.com` para todo lo demás.
+- GitHub: `github.com` para autorizar en el navegador y renovar tokens, y `api.github.com` para las peticiones a la API.
 - GitLab: `gitlab.com`, o la dirección de tu propio GitLab.
 
-Lo hace cuando añades o vuelves a autenticar una cuenta, y cuando usas aquello para lo que sirve la cuenta: la lista de pull requests y merge requests y lo que haces en ella, los números de incidencia después de `#`, el estado en la revisión de ramas y la publicación de un repositorio. Las cuentas con sesión iniciada con nombre de usuario y contraseña también renuevan ahí sus tokens.
+Lo hace cuando añades o vuelves a autenticar una cuenta, y cuando usas aquello para lo que sirve la cuenta: la lista de pull requests y merge requests y lo que haces en ella, los números de incidencia después de `#`, el estado en la revisión de ramas y la publicación de un repositorio.
 
 Cada una de estas solicitudes aparece en la página :ui[activity.service] de la ventana :ui[activity.title].
 
