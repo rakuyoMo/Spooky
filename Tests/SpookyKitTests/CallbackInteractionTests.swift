@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 自动获取这类不是用户直接发起的操作，回调请求要标明不能询问用户，界面据此只用已存的凭据。
 struct CallbackInteractionTests {

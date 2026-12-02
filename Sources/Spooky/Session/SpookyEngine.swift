@@ -1,18 +1,36 @@
 import Foundation
 import SpookyDomain
-import SpookyKit
+import SpookyEngine
+import SpookyMacAdapters
 
-/// 同一应用实例的仓库服务。窗口共享写入顺序与撤销记录，独立引擎各自管理这些状态。
+// MARK: - SpookyEngine
+
+/// 同一应用实例的仓库服务：在无头 `CoreEngine` 之上挂载 macOS 传输与桌面适配层，窗口共享写入顺序与撤销记录。
 @MainActor
 final class SpookyEngine {
+    /// 底层无头核心引擎根容器，统一管理平台端口、核心运行配置与仓库句柄生命周期。
+    let core: CoreEngine
+
     /// 跨平台键值存储与数据目录端口。
-    let persistence: any PersistencePort
+    var persistence: any PersistencePort { core.persistence }
 
     /// 凭据密钥库端口。
-    let secrets: any SecretStorePort
+    var secrets: any SecretStorePort { core.secrets }
 
     /// 核心运行配置快照与变更订阅存储。
-    let settings: EngineSettingsStore
+    var settings: EngineSettingsStore { core.settings }
+
+    /// 本机工作区递归文件监听端口。
+    var fileWatcher: any FileWatcherPort { core.fileWatcher }
+
+    /// 系统网络路径可用性探测端口。
+    var networkMonitor: any NetworkMonitorPort { core.networkMonitor }
+
+    /// 系统网络卷挂载观察端口。
+    var volumeObserver: any VolumeObserverPort { core.volumeObserver }
+
+    /// 宿主桌面交互端口。
+    var hostInteraction: any HostInteractionPort { core.hostInteraction }
 
     /// 本机命令、远端连接和缓存均由同一运行环境管理。
     let transport: TransportRuntime
@@ -53,17 +71,31 @@ final class SpookyEngine {
     /// 按仓库位置保留的撤销栈，关窗后重新打开仍可撤销。
     private var histories: [RepositoryLocation: RepositoryUndoHistory] = [:]
 
-    /// 创建应用服务，测试可注入用来核对读写的持久化端口、密钥库与活动列表。
+    /// 创建应用服务，测试可注入用来核对读写的持久化端口、密钥库、平台端口与活动列表。
     init(
         persistence: (any PersistencePort)? = nil,
         secrets: any SecretStorePort = SecurityKeychain.shared,
         activities: RepositoryActivities = RepositoryActivities(),
         bookmarks: RepositoryBookmarks? = nil,
         accounts: HostingAccounts? = nil,
-        transport: TransportRuntime = TransportRuntime()
+        transport: TransportRuntime = TransportRuntime(),
+        fileWatcher: any FileWatcherPort = FSEventsFileWatcher(),
+        networkMonitor: any NetworkMonitorPort = SystemNetworkPath.shared,
+        volumeObserver: any VolumeObserverPort = WorkspaceVolumeObserver(),
+        hostInteraction: any HostInteractionPort = MacHostInteraction(),
+        syntaxEngine: any SyntaxEnginePort = HighlightSyntaxEngine.shared
     ) {
         let resolvedPersistence = persistence ?? bookmarks?.persistence ?? UserDefaultsPersistence()
-        let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(persistence: resolvedPersistence)
+        let coreEngine = CoreEngine(
+            persistence: resolvedPersistence,
+            secrets: secrets,
+            fileWatcher: fileWatcher,
+            networkMonitor: networkMonitor,
+            volumeObserver: volumeObserver,
+            hostInteraction: hostInteraction,
+            syntaxEngine: syntaxEngine
+        )
+        let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(core: coreEngine.bookmarks)
         let resolvedAccounts = accounts ?? HostingAccounts(
             persistence: resolvedPersistence,
             credentials: KeychainHostingCredentials(secrets: secrets)
@@ -78,9 +110,7 @@ final class SpookyEngine {
             credentials?.reload()
         }
 
-        self.persistence = resolvedPersistence
-        self.secrets = secrets
-        settings = EngineSettingsStore(persistence: resolvedPersistence)
+        core = coreEngine
         self.transport = transport
         self.credentials = credentials
         self.bookmarks = resolvedBookmarks

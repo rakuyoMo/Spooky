@@ -7,7 +7,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - Drop Targets
 

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import TestSupport
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension WorkingCopyScopeTests {
     /// 块、单行和多行的三种写动作都只处理新路径，忽略空白也不能触碰旧路径的新占用者；

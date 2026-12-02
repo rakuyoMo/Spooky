@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 序列冲突解决后的预填与继续：信息按固定顺序取自 Git 的状态文件，继续时用编辑后的完整信息，由真实 Git 验证。
 extension MergeConflictTests {

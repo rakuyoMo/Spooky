@@ -3,7 +3,7 @@ import Foundation
 import Testing
 import TestSupport
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - RemoteMounterTests
 

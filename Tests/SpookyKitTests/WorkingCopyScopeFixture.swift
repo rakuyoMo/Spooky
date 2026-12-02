@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 精确文件读写测试共用的隔离仓库，探针和日志全部留在自己的 Git 目录中。
 struct WorkingCopyScopeFixture {

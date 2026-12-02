@@ -1,5 +1,5 @@
 import Foundation
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - RepositorySession Queries
 
@@ -322,6 +322,17 @@ extension RepositorySession {
 // MARK: - CommitFileDiffSource Factory
 
 extension CommitFileDiffSource {
+    /// 由纯值补丁描述符与仓库命令通道构造只读补丁来源。
+    init(runner: GitRunner, descriptor: CommitFileDiffDescriptor) {
+        self.init(
+            runner: runner,
+            commit: descriptor.commit,
+            file: descriptor.file,
+            base: descriptor.base,
+            mergeMode: descriptor.mergeMode
+        )
+    }
+
     /// 基于仓库命令通道构造只读补丁来源，将 Git 对象与补丁读取限制在引擎边界内。
     init(
         runner: GitRunner,
@@ -357,5 +368,58 @@ extension CommitFileDiffSource {
                 )
             }
         )
+    }
+}
+
+// MARK: - State Diff Source Bridges
+
+extension RepositorySession {
+    /// 按纯值补丁描述符构造只读补丁来源。
+    func diffSource(for descriptor: CommitFileDiffDescriptor) -> CommitFileDiffSource? {
+        runner.map { CommitFileDiffSource(runner: $0, descriptor: descriptor) }
+    }
+}
+
+extension FileHistoryState {
+    /// 由纯值补丁描述符构造只读补丁来源，供视图层的只读 Diff 视图消费。
+    var detailSource: CommitFileDiffSource? {
+        guard let runner, let descriptor = detailDescriptor else {
+            return nil
+        }
+
+        return CommitFileDiffSource(runner: runner, descriptor: descriptor)
+    }
+}
+
+extension RepositoryHistoryState {
+    /// 由纯值补丁描述符构造只读补丁来源，供提交详情视图消费。
+    func diffSource(path: String) -> CommitFileDiffSource? {
+        guard let runner, let descriptor = diffDescriptor(path: path) else {
+            return nil
+        }
+
+        return CommitFileDiffSource(runner: runner, descriptor: descriptor)
+    }
+}
+
+extension RevisionComparisonState {
+    /// 由纯值补丁描述符构造只读补丁来源，供版本比较视图消费。
+    func diffSource(path: String) -> CommitFileDiffSource? {
+        guard let runner, let descriptor = diffDescriptor(path: path) else {
+            return nil
+        }
+
+        return CommitFileDiffSource(runner: runner, descriptor: descriptor)
+    }
+}
+
+extension RepositoryStashState {
+    /// 由纯值补丁描述符构造只读补丁来源，供储藏详情视图消费。
+    func diffSource(path: String) -> CommitFileDiffSource? {
+        guard let runner, let descriptor = diffDescriptor(path: path) else {
+            return nil
+        }
+
+        return CommitFileDiffSource(runner: runner, descriptor: descriptor)
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import SwiftUI
 
 // MARK: - CrashReport

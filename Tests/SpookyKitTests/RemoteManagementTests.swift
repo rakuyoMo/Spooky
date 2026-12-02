@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 远端的增删改名、地址、refspec 与自动获取排除项只写仓库自己的配置；远端是测试目录里的裸仓库。
 struct RemoteManagementTests {

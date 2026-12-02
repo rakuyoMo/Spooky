@@ -2,7 +2,7 @@ import AppKit
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension DiffLineSelectionTests {
     /// 开关本身决定选中样式，即使没有语法片段也要使用选中底色；提示文字保持不可见字符色；深浅正文各取对比色。

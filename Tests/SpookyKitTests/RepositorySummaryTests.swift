@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 仓库管理详情区的概况读取、描述与身份写入，以及本机新建仓库。
 struct RepositorySummaryTests {

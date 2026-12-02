@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 不访问网络的传输协议回归测试。
 struct RemoteTransportTests {
@@ -11,7 +11,7 @@ struct RemoteTransportTests {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-        .appending(path: "Sources/SpookyKit/Resources/spooky-remote.pl")
+        .appending(path: "Sources/SpookyMacAdapters/Resources/spooky-remote.pl")
 
     /// 完成帧跨任意输出块仍能识别，Git 的 255 与 SSH 的 255 分开处理。
     @Test("完成帧与 stderr 跨块解析")

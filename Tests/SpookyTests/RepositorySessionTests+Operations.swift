@@ -5,7 +5,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 以真实的进行中操作验证横幅标题与进度、提交区显隐、主按钮与 Skip 的条件。
 extension RepositorySessionTests {

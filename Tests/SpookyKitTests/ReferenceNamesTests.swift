@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 分支、标签、远端名、refspec 与远端地址在写入前按 Git 规则校验：注入、控制字符与歧义名字一律拒绝。
 struct ReferenceNamesTests {

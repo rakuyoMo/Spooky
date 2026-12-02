@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 
 // MARK: - CustomToolbarButtonsSection

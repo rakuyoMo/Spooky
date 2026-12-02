@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - SubmodulePreferences
 
@@ -109,7 +110,7 @@ extension RepositorySession {
     /// 在本窗口把已检出的子模块当仓库打开；没有检出时响铃。
     func open(_ submodule: Submodule) {
         guard let location = location(of: submodule), let onOpenRepository else {
-            NSSound.beep()
+            engine.hostInteraction.beep()
             return
         }
 

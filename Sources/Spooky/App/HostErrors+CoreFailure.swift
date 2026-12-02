@@ -1,5 +1,5 @@
 import Foundation
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - TerminalLaunchError + CoreFailureConvertible
 
@@ -7,22 +7,6 @@ extension TerminalLaunchError: CoreFailureConvertible {
     /// 归类启动终端失败。
     func coreFailureClassification(remote _: Bool, writing _: Bool) -> CoreFailureClassification {
         CoreFailureClassification(kind: .environment, reason: .machine(.terminalLaunch), diagnostic: diagnostic)
-    }
-}
-
-// MARK: - ExternalToolLaunchError + CoreFailureConvertible
-
-extension ExternalToolLaunchError: CoreFailureConvertible {
-    /// 归类启动外部对比或合并工具失败。
-    func coreFailureClassification(remote _: Bool, writing _: Bool) -> CoreFailureClassification {
-        if let missingToolName {
-            return CoreFailureClassification(
-                kind: .environment,
-                reason: .machine(.externalToolNotInstalled(missingToolName))
-            )
-        }
-
-        return CoreFailureClassification(kind: .environment, reason: .machine(.externalToolLaunch), diagnostic: diagnostic)
     }
 }
 

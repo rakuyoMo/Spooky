@@ -1,3 +1,4 @@
+import SpookyDomain
 import SwiftUI
 
 // MARK: - TextStyle
@@ -36,16 +37,16 @@ struct TextStyle: Equatable {
 
 // MARK: - TextLineRenderer
 
-/// 把一行文本排成带颜色的富文本：按 Tab 宽度展开制表符、按需标出空白，并套用语法片段的颜色。
+/// 把纯值排版结果着色成 macOS 富文本：复用 `TextLineLayout` 展开制表符、标记空白与建立源映射，再套用主题颜色。
 enum TextLineRenderer {
     /// 制表符的标记，其后用空格补齐到下一个 Tab 位置。
-    static let tabMarker = "»"
+    static let tabMarker = TextLineLayout.tabMarker
 
     /// 空格的标记。
-    static let spaceMarker = "·"
+    static let spaceMarker = TextLineLayout.spaceMarker
 
     /// 行内回车（CRLF 的 CR）的标记。
-    static let returnMarker = "␍"
+    static let returnMarker = TextLineLayout.returnMarker
 
     /// 生成一行的显示内容。
     ///
@@ -71,7 +72,7 @@ enum TextLineRenderer {
         ).attributed
     }
 
-    /// 在同一渲染过程中记录显示范围与原文范围，供文本区复制使用。
+    /// 将纯值行排版结果映射为带颜色的富文本与原文范围映射，供文本区复制与绘制使用。
     static func rendered(
         _ line: String,
         spans: [SyntaxSpan]?,
@@ -79,182 +80,41 @@ enum TextLineRenderer {
         highlightColor: Color = .clear,
         style: TextStyle
     ) -> RenderedTextLine {
-        var builder = Builder(style: style, highlightColor: highlightColor)
-        let units = Array(line.utf16)
-        var pieces: [(range: Range<Int>, color: Color?)] = []
-        var offset = 0
+        let layout = TextLineLayout.layout(
+            line,
+            spans: spans,
+            highlights: highlights,
+            tabWidth: style.tabWidth,
+            showsInvisibles: style.showsInvisibles
+        )
 
-        // 片段与行的长度不一致时（如忽略空白的上下文行取自另一侧），剩余部分按正文显示
-        for span in spans ?? [] where offset < units.count {
-            let end = min(units.count, offset + span.length)
+        var attributed = AttributedString()
 
-            pieces.append((offset ..< end, span.style.map { style.color($0.rawValue) }))
-            offset = end
-        }
+        for segment in layout.segments {
+            var piece = AttributedString(segment.text)
 
-        if offset < units.count {
-            pieces.append((offset ..< units.count, nil))
-        }
+            switch segment.style {
+            case .plain:
+                break
 
-        // 同色的片段再按高亮范围的边界切开，文字色与底色各自生效
-        for piece in pieces {
-            for part in split(piece.range, by: highlights) {
-                builder.append(
-                    String(decoding: units[part.range], as: UTF16.self),
-                    color: piece.color,
-                    highlighted: part.highlighted
-                )
-            }
-        }
+            case .syntax(let syntaxStyle):
+                piece.foregroundColor = style.color(syntaxStyle.rawValue)
 
-        builder.flush()
-        return RenderedTextLine(attributed: builder.result, mapping: builder.mapping, markers: builder.markers)
-    }
-
-    /// 把一段范围按高亮范围的边界切开，标出每一部分是否落在高亮里。
-    private static func split(
-        _ range: Range<Int>,
-        by highlights: [Range<Int>]
-    ) -> [(range: Range<Int>, highlighted: Bool)] {
-        var parts: [(range: Range<Int>, highlighted: Bool)] = []
-        var start = range.lowerBound
-
-        for highlight in highlights where highlight.overlaps(range) {
-            let lower = max(highlight.lowerBound, start)
-            let upper = min(highlight.upperBound, range.upperBound)
-
-            if start < lower {
-                parts.append((start ..< lower, false))
+            case .invisible:
+                piece.foregroundColor = style.color("invisible")
             }
 
-            if lower < upper {
-                parts.append((lower ..< upper, true))
+            if segment.isHighlighted {
+                piece.backgroundColor = highlightColor
             }
 
-            start = max(start, upper)
+            attributed += piece
         }
 
-        if start < range.upperBound {
-            parts.append((start ..< range.upperBound, false))
-        }
-
-        return parts
-    }
-}
-
-// MARK: - Builder
-
-/// 逐字符累积同色的连续文字，减少富文本片段数量；列号用于计算制表符宽度。
-private struct Builder {
-    /// 显示设置。
-    let style: TextStyle
-
-    /// 行内高亮的底色。
-    let highlightColor: Color
-
-    /// 已生成的内容。
-    var result = AttributedString()
-
-    /// 显示串对应的源字符范围。
-    var mapping = TextSourceMap()
-
-    /// Tab 与源空格的标记位置，AppKit 绘制时不改变原空格的推进宽度。
-    var markers: [Int: String] = [:]
-
-    /// 当前列，从 0 开始。
-    var column = 0
-
-    /// 尚未写入的同色文字。
-    var pending = ""
-
-    /// 待写文字的颜色；为空时沿用视图的正文色。
-    var pendingColor: Color? = nil
-
-    /// 待写文字落在行内高亮里，写入时铺上高亮底色。
-    var pendingHighlighted = false
-
-    /// 追加一段同色、同底色的文字，空白按设置替换成标记。
-    mutating func append(_ text: String, color: Color?, highlighted: Bool) {
-        if color != pendingColor || highlighted != pendingHighlighted {
-            flush()
-            pendingColor = color
-            pendingHighlighted = highlighted
-        }
-
-        for character in text {
-            switch character {
-            case "\t":
-
-                // 补齐到下一个 Tab 位置，标记占第一格
-                let tabWidth = max(1, style.tabWidth)
-                let width = tabWidth - column % tabWidth
-                if style.showsInvisibles { markers[mapping.displayLength] = TextLineRenderer.tabMarker }
-                mapping.append(source: 1, display: width)
-                column += width
-
-                guard style.showsInvisibles else {
-                    pending += String(repeating: " ", count: width)
-                    continue
-                }
-
-                mark(TextLineRenderer.tabMarker)
-                pending += String(repeating: " ", count: width - 1)
-
-            case " " where style.showsInvisibles:
-                markers[mapping.displayLength] = TextLineRenderer.spaceMarker
-                mapping.append(source: 1, display: 1)
-                column += 1
-                mark(TextLineRenderer.spaceMarker)
-
-            case "\r":
-
-                // 不标出时直接省略，避免回车在文本视图里另起一行
-                mapping.append(source: 1, display: style.showsInvisibles ? 1 : 0)
-
-                if style.showsInvisibles {
-                    mark(TextLineRenderer.returnMarker)
-                }
-
-            default:
-                let length = character.utf16.count
-                mapping.append(source: length, display: length)
-                column += 1
-                pending.append(character)
-            }
-        }
-    }
-
-    /// 写入待写文字。
-    mutating func flush() {
-        guard !pending.isEmpty else {
-            return
-        }
-
-        var piece = AttributedString(pending)
-
-        if let pendingColor {
-            piece.foregroundColor = pendingColor
-        }
-
-        if pendingHighlighted {
-            piece.backgroundColor = highlightColor
-        }
-
-        result += piece
-        pending = ""
-    }
-
-    /// 写入一个使用不可见字符色的标记；落在行内高亮里时同样铺上高亮底色。
-    private mutating func mark(_ marker: String) {
-        flush()
-
-        var piece = AttributedString(marker)
-        piece.foregroundColor = style.color("invisible")
-
-        if pendingHighlighted {
-            piece.backgroundColor = highlightColor
-        }
-
-        result += piece
+        return RenderedTextLine(
+            attributed: attributed,
+            mapping: layout.mapping,
+            markers: layout.markers
+        )
     }
 }

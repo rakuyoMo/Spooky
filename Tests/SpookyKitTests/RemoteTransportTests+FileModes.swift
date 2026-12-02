@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 包装器的文件模式在本机直接运行：读取的记录与内联预算，删除、移动与建目录的结果和失败。
 extension RemoteTransportTests {

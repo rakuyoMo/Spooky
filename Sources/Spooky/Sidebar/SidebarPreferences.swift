@@ -1,17 +1,12 @@
 import Foundation
+import SpookyDomain
 
 // MARK: - SidebarPreferences
 
 /// 侧边栏的视图设置：所有仓库窗口共用，存在偏好里，界面以 `@AppStorage` 读取同一组键。
 enum SidebarPreferences {
-    /// 标签的排列顺序，原始值存进偏好。
-    enum TagOrder: Int, CaseIterable {
-        /// 按名称升序。
-        case nameAscending = 1
-
-        /// 按名称降序。
-        case nameDescending = 2
-    }
+    /// 标签的排列顺序，复用领域层的纯值定义。
+    typealias TagOrder = SidebarTagOrder
 
     /// Workspace 分组显示 Reflog 入口。
     static let showReflogKey = "showReflogInSidebar"

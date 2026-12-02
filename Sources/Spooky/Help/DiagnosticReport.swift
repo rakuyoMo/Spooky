@@ -1,6 +1,6 @@
 import AppKit
 import OSLog
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - DiagnosticReport
 

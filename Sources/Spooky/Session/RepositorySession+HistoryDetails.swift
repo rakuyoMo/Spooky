@@ -1,14 +1,12 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - History Details
 
 extension RepositorySession {
     /// 保存补丁时不带 `a/`、`b/` 前缀的持久化键，对话框与快速保存共用。
     static let omitsPatchPrefixesKey = EngineSettingsKey.omitsPatchPrefixes
-
-    /// 让 Finder 来到前台并选中这些文件；测试换成不打开 Finder 的。
-    static var revealInFinder: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
     /// 历史里选中的两个提交，按列表顺序从新到旧；不是恰好两个时为空。
     var comparedCommits: (newer: HistoryCommit, older: HistoryCommit)? {
@@ -44,6 +42,7 @@ extension RepositorySession {
         }
 
         let omitsPrefixes = EngineSettings.load(from: engine.persistence).omitsPatchPrefixes
+        let interaction = engine.hostInteraction
 
         // 列表从新到旧排列，补丁编号从最早的提交开始
         let ids = Array(commits.map(\.id).reversed())
@@ -60,27 +59,34 @@ extension RepositorySession {
                 return
             }
 
-            await Self.revealPatches(paths.map { URL(filePath: $0) })
+            await Self.revealPatches(paths.map { URL(filePath: $0) }, using: interaction)
         }
     }
 
     /// 选择本机目录后，把每个提交存成一个补丁文件；编号按提交从旧到新排列，保存后在 Finder 里选中这些补丁。
     func savePatches(_ commits: [HistoryCommit], omitsPrefixes: Bool) {
-        let panel = HistoryExportPanels.savePatchDirectoryPanel()
+        let request = generation
+        let interaction = engine.hostInteraction
 
         // 列表从新到旧排列，补丁编号从最早的提交开始
-        let ids = commits.map(\.id).reversed()
+        let ids = Array(commits.map(\.id).reversed())
 
-        present(panel) { [weak self] directory in
-            self?.runPatchSave { runner, formatting in
+        Task<Void, Never> { [weak self] in
+            guard
+                let self,
+                let directory = await interaction.chooseDestination(for: .savePatchDirectory),
+                generation == request
+            else { return }
+
+            runPatchSave { runner, formatting in
                 let files = try await RevisionExport(runner: runner).savePatches(
-                    Array(ids),
+                    ids,
                     omitsPrefixes: omitsPrefixes,
                     to: directory,
                     formatting: formatting
                 )
 
-                await Self.revealPatches(files)
+                await Self.revealPatches(files, using: interaction)
             }
         }
     }
@@ -100,13 +106,21 @@ extension RepositorySession {
             return
         }
 
+        let request = generation
         let name = paths.count == 1 ? Self.fileName(paths[0]) : repository.name + "-" + revision.prefix(8)
-        let panel = HistoryExportPanels.exportSavePanel(suggestedName: name, archive: archive)
 
-        present(panel) { [weak self] destination in
+        Task<Void, Never> { [weak self] in
+            guard
+                let self,
+                let destination = await engine.hostInteraction.chooseDestination(
+                    for: .exportRevision(suggestedName: name, archive: archive)
+                ),
+                generation == request
+            else { return }
+
             let descriptor: OperationDescriptor = archive ? .files(.createArchive) : .files(.exportFiles)
 
-            self?.runExport(descriptor) { runner in
+            runExport(descriptor) { runner in
                 let export = RevisionExport(runner: runner)
 
                 if archive {
@@ -183,13 +197,13 @@ extension RepositorySession {
 // MARK: - Private
 
 extension RepositorySession {
-    /// 保存补丁成功后让 Finder 来到前台，打开补丁所在的目录并选中写出的全部文件；一个文件都没写或已取消时不打开。
-    private static func revealPatches(_ files: [URL]) {
+    /// 保存补丁成功后通过宿主桌面端口在文件管理器中选中写出的全部文件；一个文件都没写或已取消时不打开。
+    private static func revealPatches(_ files: [URL], using interaction: any HostInteractionPort) {
         guard !files.isEmpty, !Task.isCancelled else {
             return
         }
 
-        revealInFinder(files)
+        interaction.revealInFileManager(files)
     }
 
     /// 任务已取消，或者错误本身是取消；取消不算失败。
@@ -199,29 +213,18 @@ extension RepositorySession {
             || ((error as? GitError)?.isCancelled ?? false)
     }
 
-    /// 面板附在当前窗口上；用户选好位置后才执行。
-    private func present(_ panel: NSSavePanel, then action: @escaping (URL) -> Void) {
-        let completion: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-
-            // 完成回调里面板仍挂在窗口上，先收起，接着的覆盖确认才挂得上
-            panel.orderOut(nil)
-            action(url)
-        }
-
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: completion)
-        } else {
-            panel.begin(completionHandler: completion)
-        }
-    }
-
     /// 导出所选条目时在本机选一个已有的目录，条目导出进这个目录。
     private func chooseExportFolder(_ revision: String, paths: [String]) {
-        let panel = HistoryExportPanels.exportFolderPanel()
+        let request = generation
 
-        present(panel) { [weak self] folder in
-            self?.confirmExport(revision, paths: paths, into: folder)
+        Task { [weak self] in
+            guard
+                let self,
+                let folder = await engine.hostInteraction.chooseDestination(for: .exportEntriesDirectory),
+                generation == request
+            else { return }
+
+            confirmExport(revision, paths: paths, into: folder)
         }
     }
 

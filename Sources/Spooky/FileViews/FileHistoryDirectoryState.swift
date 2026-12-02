@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - FileHistoryDirectoryState
 

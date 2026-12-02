@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 精确单文件补丁不能因同名目录或路径环境变量混入其它变更。
 struct SingleFileDiffTests {

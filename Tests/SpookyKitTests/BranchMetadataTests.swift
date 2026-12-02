@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 置顶、归档、父分支与分支整理的标记写在分支配置段里，随分支改名移动、随删除清除。
 struct BranchMetadataTests {

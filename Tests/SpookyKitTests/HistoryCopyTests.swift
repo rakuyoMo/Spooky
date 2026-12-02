@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 历史与版本比较不做复制检测，副本始终按新文件读取。
 struct HistoryCopyTests {

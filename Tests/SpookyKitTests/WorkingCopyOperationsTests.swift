@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 用真实 Git 验证补丁的结果，断言未选内容仍留在原处。
 struct WorkingCopyOperationsTests {

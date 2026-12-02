@@ -2,7 +2,7 @@ import Foundation
 import Subprocess
 import TestSupport
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 每个测试独占一个临时目录，并隔离系统与用户的 Git 配置。
 struct TemporaryRepository: Sendable {

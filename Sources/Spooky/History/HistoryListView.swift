@@ -1,5 +1,5 @@
 import AppKit
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - HistoryListView
@@ -358,7 +358,7 @@ struct HistoryCommitTable: NSViewRepresentable {
                 history.pendingScroll = nil
 
                 Task { @MainActor in
-                    table.scroll(NSPoint(x: table.visibleRect.minX, y: offset))
+                    table.scroll(NSPoint(x: table.visibleRect.minX, y: CGFloat(offset)))
                 }
             }
 
@@ -618,7 +618,7 @@ extension HistoryCommitTable.Coordinator {
             return
         }
 
-        history.rememberScroll(table.visibleRect.minY, for: history.selectedReferences)
+        history.rememberScroll(Double(table.visibleRect.minY), for: history.selectedReferences)
     }
 }
 

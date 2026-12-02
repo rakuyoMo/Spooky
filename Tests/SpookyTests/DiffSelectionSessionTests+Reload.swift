@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension DiffSelectionSessionTests {
     /// 第一份真实补丁在输出前停住，重读、切文件或换仓库后不允许它回写选择。

@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 
 // MARK: - FileTextDocumentView
 

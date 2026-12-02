@@ -1,6 +1,6 @@
 import Foundation
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 测试脚本和两条同步管道都在服务器上，控制端经独立的测试 SSH 会话等待报到或放行。
 struct RemoteProcessGate {

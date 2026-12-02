@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension FilePathEnvironmentTests {
     /// 路径环境污染不能把大小写不同的索引文件或重建的旧路径加入按行写入。

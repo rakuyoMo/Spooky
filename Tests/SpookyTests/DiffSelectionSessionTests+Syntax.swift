@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension DiffSelectionSessionTests {
     /// 保持同一 SwiftUI 宿主，仅替换快照；着色必须跟随新正文而非旧片段。

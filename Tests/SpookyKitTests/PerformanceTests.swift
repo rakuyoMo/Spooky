@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 大仓库验收：本机 2 秒、服务器 5 秒内读出首屏状态，历史逐页读到根提交时内存仍在 512 MB 以内。
 ///

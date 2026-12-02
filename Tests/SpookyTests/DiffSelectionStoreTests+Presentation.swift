@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension DiffSelectionStoreTests {
     /// 使用实际块视图重建宿主，两列行号、正文与按钮计数一起恢复；外部清空会重画。

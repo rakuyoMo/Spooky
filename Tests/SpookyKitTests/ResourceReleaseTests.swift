@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - ResourceReleaseTests
 

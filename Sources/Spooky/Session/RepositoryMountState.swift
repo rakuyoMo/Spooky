@@ -1,6 +1,7 @@
-import AppKit
+import Foundation
 import Observation
-import SpookyKit
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - RepositoryMountState
 
@@ -80,6 +81,14 @@ final class RepositoryMountState {
     @ObservationIgnored
     var persistence: any PersistencePort
 
+    /// 卷挂载与卸载通知观察端口。
+    @ObservationIgnored
+    private let volumeObserver: any VolumeObserverPort
+
+    /// 当前有效的卷变化监听令牌。
+    @ObservationIgnored
+    private var volumeToken: (any VolumeObserverToken)? = nil
+
     /// 进行中的挂载；Show in Finder 与后台挂载等它的结果。
     @ObservationIgnored
     private(set) var mountTask: Task<Void, Never>? = nil
@@ -99,10 +108,6 @@ final class RepositoryMountState {
     /// 最近一次查看文件夹的标识；文件夹换了以后，先前那次的结果不再采用。
     @ObservationIgnored
     private var folderCheck = UUID()
-
-    /// 挂载与卸载卷的通知。
-    @ObservationIgnored
-    private var observers: [any NSObjectProtocol] = []
 
     /// 仓库目录的本机位置或拿不到它的原因。
     var status: Status {
@@ -126,14 +131,16 @@ final class RepositoryMountState {
         }
     }
 
-    /// 挂载使用本引擎的 Git 与 SSH 配置及持久化端口。
+    /// 挂载使用本引擎的 Git 与 SSH 配置、持久化端口及卷变化观察端口。
     init(
         transport: TransportRuntime = TransportRuntime(),
         persistence: any PersistencePort = UserDefaultsPersistence(),
+        volumeObserver: any VolumeObserverPort = WorkspaceVolumeObserver(),
         callbackHandler: RemoteCallbackHandler? = nil
     ) {
         mounter = .live(transport: transport)
         self.persistence = persistence
+        self.volumeObserver = volumeObserver
         self.callbackHandler = callbackHandler
     }
 
@@ -375,29 +382,19 @@ extension RepositoryMountState {
 
     /// 开始观察这台 Mac 挂载与卸载卷；已在观察时什么也不做。
     private func startObserving() {
-        guard observers.isEmpty else {
+        guard volumeToken == nil else {
             return
         }
 
-        let center = NSWorkspace.shared.notificationCenter
-        let names = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification]
-
-        observers = names.map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.volumesChanged()
-                }
-            }
+        volumeToken = volumeObserver.observeVolumeChanges { [weak self] in
+            self?.volumesChanged()
         }
     }
 
     /// 停止观察卷的变化。
     private func stopObserving() {
-        for observer in observers {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-        }
-
-        observers = []
+        volumeToken?.stop()
+        volumeToken = nil
     }
 
     /// 卷有变化时，重新查看方式带的文件夹，已经查过的目录全部重新查找。

@@ -2,6 +2,7 @@ import Foundation
 import SpookyDomain
 import Testing
 
+import SpookyMacAdapters
 @testable import Spooky
 
 // MARK: - SecurityKeychainTests

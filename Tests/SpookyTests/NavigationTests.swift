@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 后退 / 前进记录与视图引用：记录的截断、去重与相邻项，视图引用文字形式的往返与拒绝。
 @MainActor

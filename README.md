@@ -94,11 +94,15 @@ mise run bundle
 
 ## Architecture
 
-Spooky is a Swift package with two main targets, each organized into folders by feature:
+Spooky is a Swift package with four unidirectional targets (`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`), each organized into folders by feature:
 
-- `SpookyKit`, in `Sources/SpookyKit/`: the core library. It runs Git on your Mac or on a server, reads and writes repository files, and parses Git's output
+- `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports
 
-- `Spooky`, in `Sources/Spooky/`: the app. AppKit manages its windows, split views, toolbars, and menus, and SwiftUI provides the content
+- `SpookyEngine`, in `Sources/SpookyEngine/`: headless application engine (`CoreEngine`, `RepositoryEngineHandle`) and core state machines (write queue, optimistic staging, undo stacks, diff hunk selection, bookmarks, settings, syntax coordination), publishing incremental `AsyncStream` events with explicit `close()` lifecycle
+
+- `SpookyMacAdapters`, in `Sources/SpookyMacAdapters/`: macOS platform adapters and repository services running Git locally or over SSH, reading and writing files, watching FSEvents / network / volumes, hosting JavaScriptCore highlight.js, and integrating with `UserDefaults`, Keychain, and desktop panels
+
+- `Spooky`, in `Sources/Spooky/`: the macOS app with thin `@Observable` bridges, where AppKit manages windows, split views, toolbars, and menus, and SwiftUI provides the content
 
 A few designs run through the whole codebase:
 

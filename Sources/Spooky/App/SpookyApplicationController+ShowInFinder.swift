@@ -1,6 +1,6 @@
 import AppKit
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - Show in Finder
 
@@ -45,7 +45,11 @@ extension SpookyApplicationController {
             return
         }
 
-        let mounts = RepositoryMountState(transport: engine.transport, persistence: engine.persistence)
+        let mounts = RepositoryMountState(
+            transport: engine.transport,
+            persistence: engine.persistence,
+            volumeObserver: engine.volumeObserver
+        )
         mounts.load(
             ServerLocalLocation.stored(for: location, persistence: engine.persistence),
             for: location,

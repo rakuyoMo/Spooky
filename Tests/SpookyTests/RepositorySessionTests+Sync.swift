@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 同步停在哪一步的说明、快速推送缺少跟踪分支时的说明，以及 Push 改开 Publish Branch 的条件。
 extension RepositorySessionTests {

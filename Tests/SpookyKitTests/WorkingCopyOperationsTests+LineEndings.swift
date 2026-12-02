@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension WorkingCopyOperationsTests {
     /// 新旧末尾 LF 的组合、三种动作与删除 / 新增 / 配对三种选择，经预检和正式写入逐字节核对；

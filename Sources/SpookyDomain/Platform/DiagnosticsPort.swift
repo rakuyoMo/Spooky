@@ -50,3 +50,14 @@ package protocol DiagnosticsPort: Sendable {
     /// 按类别和级别记录一条结构化诊断消息。
     func log(category: String, level: DiagnosticLevel, message: String, fields: [DiagnosticEntry])
 }
+
+// MARK: - NoopDiagnostics
+
+/// 不输出日志的空实现，供无头核心引擎默认配置与单元测试使用。
+package struct NoopDiagnostics: DiagnosticsPort {
+    /// 创建空诊断端口。
+    package init() { }
+
+    /// 忽略日志条目。
+    package func log(category _: String, level _: DiagnosticLevel, message _: String, fields _: [DiagnosticEntry]) { }
+}

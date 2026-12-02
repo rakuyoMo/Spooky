@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 import TestSupport
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 本机新建与克隆：目标路径含空格、中文与引号，远端用本机的裸仓库。
 struct RepositoryCloneTests {

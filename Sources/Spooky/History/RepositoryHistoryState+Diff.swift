@@ -1,6 +1,6 @@
 import Foundation
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - Diff
 
@@ -19,16 +19,15 @@ extension RepositoryHistoryState {
         }
     }
 
-    /// 当前提交里一个文件的只读补丁来源，供语法着色与图片对照读取内容；没有选中提交或文件不在变更里时为空。
-    func diffSource(path: String) -> CommitFileDiffSource? {
+    /// 当前提交里一个文件的纯值补丁描述符，不含平台视图类型；没有选中提交或文件不在变更里时为空。
+    func diffDescriptor(path: String) -> CommitFileDiffDescriptor? {
         guard
-            let runner,
             let commit = selectedCommit,
             let file = changes.first(where: { $0.path == path })
         else { return nil }
 
         let mergeMode = EngineSettings.load(from: persistence).defaultMergeDiffMode
-        return CommitFileDiffSource(runner: runner, commit: commit.id, file: file, mergeMode: mergeMode)
+        return CommitFileDiffDescriptor(commit: commit.id, file: file, mergeMode: mergeMode)
     }
 
     /// 整页详情打开或读完变更集时，还没有选中文件就选中第一个，右栏显示它的补丁。

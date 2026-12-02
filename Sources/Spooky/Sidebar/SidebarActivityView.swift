@@ -1,5 +1,5 @@
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - SidebarActivityView

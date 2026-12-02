@@ -1,6 +1,6 @@
 import AppKit
 import os
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - SpookyApplicationController
@@ -71,7 +71,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         bookmarks: RepositoryBookmarks = RepositoryBookmarks(),
         recentDocuments: RecentRepositoryDocuments = .system
     ) {
-        engine = SpookyEngine(bookmarks: bookmarks)
+        engine = SpookyEngine(bookmarks: bookmarks, hostInteraction: HostInteractionAdapter.live())
         self.bookmarks = bookmarks
         self.recentDocuments = recentDocuments
         clones = CloneActivities(bookmarks: bookmarks, hosts: engine.hosts)

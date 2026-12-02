@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 获取对话框的勾选项与保存的偏好。
 extension OperationDialogTests {

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 连接时按 B 上是否装好了这一版包装器，在体检里直接新建会话，或者部署包装器。
 extension RemoteConnectionTests {

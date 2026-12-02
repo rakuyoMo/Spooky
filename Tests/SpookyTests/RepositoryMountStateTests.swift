@@ -5,7 +5,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - RepositoryMountStateTests
 
@@ -126,10 +126,12 @@ struct RepositoryMountStateTests {
         let directory = try FileViewsTests.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let session = RepositorySession(loadStatus: { _ in throw CancellationError() })
+        let session = RepositorySession(
+            loadStatus: { _ in throw CancellationError() },
+            engine: SpookyEngine(persistence: InMemoryPersistence(), volumeObserver: NoopVolumeObserver())
+        )
         defer { session.close() }
 
-        session.mounts.persistence = InMemoryPersistence()
         session.mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
         session.display(.remote(host: "spooky-test", path: "/srv/仓 库"))
 
@@ -267,9 +269,9 @@ extension RepositoryMountStateTests {
         return Site(repository: repository, mount: mount, runner: runner)
     }
 
-    /// 在给定卷里查找、偏好只在内存里的状态。
+    /// 在给定卷里查找、持久化与卷变化监听均隔离的状态。
     static func makeState(site: Site) -> RepositoryMountState {
-        let state = RepositoryMountState(persistence: InMemoryPersistence())
+        let state = RepositoryMountState(persistence: InMemoryPersistence(), volumeObserver: NoopVolumeObserver())
         state.makeLocator = { _ in RemoteMountLocator(volumes: { site.volumes.withLock { $0 } }) }
 
         return state

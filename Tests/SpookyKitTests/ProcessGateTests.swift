@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import TestSupport
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 测试脚本用的闸门：武装、认领与报到。
 struct ProcessGateTests {

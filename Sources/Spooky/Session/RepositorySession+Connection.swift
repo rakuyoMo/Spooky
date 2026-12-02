@@ -1,5 +1,5 @@
 import Foundation
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - Connection
 
@@ -184,10 +184,12 @@ extension RepositorySession {
         }
     }
 
-    /// 连接状态变化：从已连上变为没连上时，这个仓库排着的写操作全部取消，不在重连后执行。
+    /// 连接状态变化：向无头引擎广播增量事件；从已连上变为没连上时，这个仓库排着的写操作全部取消，不在重连后执行。
     ///
     /// - Parameter previous: 变化前的连接状态。
     func connectionStateChanged(from previous: RemoteConnectionState?) {
+        engineHandle.updateConnectionState(connectionState)
+
         // 关闭会话时置为 nil，不算断开
         guard
             previous == .connected,

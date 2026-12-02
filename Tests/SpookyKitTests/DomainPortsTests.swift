@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 领域层平台端口与 macOS 适配实现的契约核对。
 struct DomainPortsTests {

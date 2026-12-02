@@ -1,0 +1,68 @@
+import Foundation
+import SpookyDomain
+
+// MARK: - BranchArchiving
+
+/// 归档建议与自动归档的规则：哪些分支可以归档、自动归档多久做一次。
+public enum BranchArchiving {
+    /// 记录各仓库上次检查自动归档的时刻，键是仓库的显示路径，值是 Unix 秒。
+    public static let lastCheckKey = "autoArchiveLastCheck"
+
+    /// 自动归档的间隔：一天一次。
+    public static let interval: TimeInterval = 24 * 60 * 60
+
+    /// 建议归档的本地分支：请求已在托管服务上合并或陈旧，且不是基准分支、置顶或已归档的分支；当前检出的分支同样可以建议。
+    public static func candidates(
+        in snapshot: ReferenceSnapshot,
+        conditions: [String: BranchCondition],
+        staleMonths: Int,
+        automatic: Bool,
+        mergedOnServer: Set<String> = [],
+        now: Date = Date()
+    ) -> [RepositoryReference] {
+        snapshot.references
+            .filter { reference in
+                let metadata = snapshot.metadata(for: reference.id)
+
+                guard
+                    reference.isLocal,
+                    !metadata.isArchived,
+                    !metadata.isPinned,
+                    !(automatic && metadata.skipsAutoArchive),
+                    let condition = conditions[reference.id],
+                    !condition.isBase
+                else {
+                    return false
+                }
+
+                return mergedOnServer.contains(reference.id) || condition.isStale(months: staleMonths, now: now)
+            }
+            .sorted { $0.id < $1.id }
+    }
+
+    /// 距上次检查已满一天，该再检查一次自动归档。
+    public static func isDue(
+        for repository: RepositoryLocation,
+        persistence: any PersistencePort,
+        now: Date = Date()
+    ) -> Bool {
+        let checks = persistence.doubleDictionary(forKey: lastCheckKey) ?? [:]
+
+        guard let last = checks[repository.displayPath] else {
+            return true
+        }
+
+        return now.timeIntervalSince1970 - last >= interval
+    }
+
+    /// 记下这次检查的时刻；无论是否归档、用户是否确认，都等一天后再检查。
+    public static func recordCheck(
+        for repository: RepositoryLocation,
+        persistence: any PersistencePort,
+        now: Date = Date()
+    ) {
+        var checks = persistence.doubleDictionary(forKey: lastCheckKey) ?? [:]
+        checks[repository.displayPath] = now.timeIntervalSince1970
+        persistence.set(checks, forKey: lastCheckKey)
+    }
+}

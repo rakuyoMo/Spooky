@@ -1,5 +1,5 @@
 import Foundation
-import SpookyKit
+import SpookyMacAdapters
 import Synchronization
 import Testing
 import TestSupport

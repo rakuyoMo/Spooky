@@ -1,6 +1,7 @@
 import Foundation
-import Network
-import SpookyKit
+import SpookyDomain
+import SpookyEngine
+import SpookyMacAdapters
 
 // MARK: - RepositoryAutoFetch
 
@@ -44,6 +45,9 @@ final class RepositoryAutoFetch {
     /// 当前时刻，测试使用可控的时间。
     private let clock: @MainActor () -> Date
 
+    /// 系统网络路径可用性探测端口。
+    private let networkMonitor: any NetworkMonitorPort
+
     /// 系统网络路径是否可用；不可用时本机仓库的远端都按主机不可达跳过。
     private let isNetworkAvailable: @MainActor () -> Bool
 
@@ -86,21 +90,24 @@ final class RepositoryAutoFetch {
     init(
         session: RepositorySession,
         settings: EngineSettingsStore? = nil,
+        networkMonitor: (any NetworkMonitorPort)? = nil,
         clock: @escaping @MainActor () -> Date = Date.init,
-        isNetworkAvailable: @escaping @MainActor () -> Bool = { SystemNetworkPath.shared.isSatisfied },
+        isNetworkAvailable: (@MainActor () -> Bool)? = nil,
         showsRepository: @escaping @MainActor () -> Bool
     ) {
+        let resolvedMonitor = networkMonitor ?? session.engine.networkMonitor
         self.session = session
         self.settings = settings ?? session.engine.settings
+        self.networkMonitor = resolvedMonitor
         self.clock = clock
-        self.isNetworkAvailable = isNetworkAvailable
+        self.isNetworkAvailable = isNetworkAvailable ?? { resolvedMonitor.isSatisfied }
         self.showsRepository = showsRepository
     }
 
     /// 开始计时并订阅引擎配置变更；窗口关闭时调用 `stop()`。
     func start() {
         stop()
-        SystemNetworkPath.shared.start()
+        networkMonitor.start()
 
         settingsSubscription = settings.subscribe { [weak self] _ in
             self?.intervalMayHaveChanged()
@@ -284,36 +291,5 @@ extension RepositoryAutoFetch {
         } catch {
             return []
         }
-    }
-}
-
-// MARK: - SystemNetworkPath
-
-/// 系统当前的网络路径，供本机仓库的自动获取判断主机是否已不可达。
-@MainActor
-final class SystemNetworkPath {
-    /// App 共用的一份。
-    static let shared = SystemNetworkPath()
-
-    /// 系统网络路径的监视。
-    private let monitor = NWPathMonitor()
-
-    /// 是否已开始监视。
-    private var isStarted = false
-
-    /// 系统网络路径是否可用。
-    var isSatisfied: Bool { monitor.currentPath.status == .satisfied }
-
-    /// 只有共用的一份。
-    private init() { }
-
-    /// 开始监视；路径要在开始后才读得准，第一次检查前的等待足够它读到。
-    func start() {
-        guard !isStarted else {
-            return
-        }
-
-        isStarted = true
-        monitor.start(queue: DispatchQueue(label: "com.rakuyo.spooky.network-path"))
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension RemoteDiffTests {
     /// 同一套精确路径、快照与写入检查在服务器执行，文件内容由包装器读取。

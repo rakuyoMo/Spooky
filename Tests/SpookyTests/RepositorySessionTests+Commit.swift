@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 提交体验在会话层的行为：注释行询问、提交后的重置、跳过钩子、提交人与身份档案、补全候选。
 extension RepositorySessionTests {

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 合并停在冲突上时返回冲突结果；同样以非零退出的其它失败照原样抛出 Git 的错误。
 extension RepositorySyncTests {

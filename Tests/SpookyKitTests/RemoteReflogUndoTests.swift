@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 服务器 Reflog 与撤销验收：记录在 B 上读取，快照建在 B 上、只把哈希留在本机，恢复也在 B 上执行；仅在显式启用时访问测试专用仓库。
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SPOOKY_REMOTE_TESTS"] == "1"))

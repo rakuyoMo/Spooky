@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // MARK: - KeychainError
 
@@ -26,4 +27,53 @@ public protocol SecretStorePort: Sendable {
 
     /// 将一个服务名下的全部条目迁到另一个服务名下，账户名不变。
     func moveItems(fromService source: String, toService destination: String)
+}
+
+// MARK: - InMemorySecretStore
+
+/// 内存态凭据存储实现，供无头核心引擎默认配置与单元测试隔离读写，不触碰宿主钥匙串。
+public final class InMemorySecretStore: SecretStorePort, Sendable {
+    /// 以 `(service, account)` 拼接键保存的内存条目。
+    private struct Key: Hashable, Sendable {
+        /// 服务名。
+        let service: String
+
+        /// 账户名。
+        let account: String
+    }
+
+    /// 线程安全的内存键值表。
+    private let storage = Mutex<[Key: String]>([:])
+
+    /// 创建空的内存凭据存储。
+    public init() { }
+
+    /// 读出指定服务与账户的凭据。
+    public func password(service: String, account: String) -> String? {
+        storage.withLock { $0[Key(service: service, account: account)] }
+    }
+
+    /// 存入或替换指定服务与账户的凭据。
+    public func setPassword(_ password: String, service: String, account: String) throws {
+        storage.withLock { $0[Key(service: service, account: account)] = password }
+    }
+
+    /// 删除指定服务与账户的凭据。
+    public func removePassword(service: String, account: String) {
+        storage.withLock { _ = $0.removeValue(forKey: Key(service: service, account: account)) }
+    }
+
+    /// 将源服务名下的全部条目迁移到目标服务名下。
+    public func moveItems(fromService source: String, toService destination: String) {
+        guard source != destination else { return }
+
+        storage.withLock { table in
+            let moved = table.filter { $0.key.service == source }
+
+            for (key, value) in moved {
+                table.removeValue(forKey: key)
+                table[Key(service: destination, account: key.account)] = value
+            }
+        }
+    }
 }

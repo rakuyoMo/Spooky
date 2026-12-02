@@ -26,7 +26,7 @@ scripts/bundle/make-icon-shells.sh "$app_directory"
 
 ditto "$binary_directory/Spooky_Spooky.bundle" "$app_directory/Contents/Resources/Spooky_Spooky.bundle"
 
-ditto "$binary_directory/Spooky_SpookyKit.bundle" "$app_directory/Contents/Resources/Spooky_SpookyKit.bundle"
+ditto "$binary_directory/Spooky_SpookyMacAdapters.bundle" "$app_directory/Contents/Resources/Spooky_SpookyMacAdapters.bundle"
 
 # 可执行文件从 Contents/Frameworks 加载更新框架；先删掉旧的一份，框架内的符号链接与文件不残留上次的版本。
 rm -rf "$app_directory/Contents/Frameworks/Sparkle.framework"

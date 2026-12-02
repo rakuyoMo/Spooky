@@ -3,7 +3,7 @@ import Subprocess
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - TagManagementTests
 

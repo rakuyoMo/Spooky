@@ -94,11 +94,15 @@ mise run bundle
 
 ## 架构
 
-Spooky 是一个 Swift Package，主要有两个 target，都按功能分目录：
+Spooky 是一个包含四个单向依赖 target（`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`）的 Swift Package，各 target 均按功能分目录：
 
-- `SpookyKit`（`Sources/SpookyKit/`）：核心库，在本机或服务器上执行 Git、读写仓库文件并解析输出
+- `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议
 
-- `Spooky`（`Sources/Spooky/`）：App，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
+- `SpookyEngine`（`Sources/SpookyEngine/`）：无头核心引擎（`CoreEngine`、`RepositoryEngineHandle`）与核心状态机（写队列、乐观暂存、撤销栈、补丁行选区、书签树、运行配置与语法协调），经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源
+
+- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层与仓库服务，负责在本机或服务器上执行 Git、读写仓库文件、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js 语法引擎以及 `UserDefaults`、钥匙串与桌面面板适配
+
+- `Spooky`（`Sources/Spooky/`）：macOS 原生 App 与薄 `@Observable` 桥接层，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 
 贯穿整个代码库的几项设计：
 

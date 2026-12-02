@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 补全只在光标处的词以触发前缀开头时出现，替换范围按文本视图使用的 UTF-16 计算。
 struct CommitCompletionTests {

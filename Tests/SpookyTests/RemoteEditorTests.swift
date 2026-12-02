@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+import SpookyDomain
 @testable import Spooky
 
 // MARK: - RemoteEditorTests

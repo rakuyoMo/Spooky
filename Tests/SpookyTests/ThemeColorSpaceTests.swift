@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 
+import SpookyDomain
 @testable import Spooky
 
 // MARK: - ThemeColorSpaceTests

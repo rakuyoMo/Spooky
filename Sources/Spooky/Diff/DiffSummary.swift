@@ -1,4 +1,4 @@
-import SpookyKit
+import SpookyMacAdapters
 
 /// 文件头与底栏共用的本地化摘要，不从显示文字反推 Git 数据。
 enum DiffSummary {

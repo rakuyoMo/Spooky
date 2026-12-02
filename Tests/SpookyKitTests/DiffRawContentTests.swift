@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 原始块身份来自 Git 字节，不能由解码后的标题和正文重新拼接。
 struct DiffRawContentTests {

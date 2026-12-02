@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - Sidebar
 
@@ -88,7 +89,7 @@ extension RepositorySession {
     func doubleClick(
         _ reference: RepositoryReference,
         in target: RepositoryOpenTarget,
-        beep: () -> Void = { NSSound.beep() }
+        beep: (() -> Void)? = nil
     ) {
         // HEAD 分支已经检出，双击不响铃
         if reference.isLocal, reference.name == status?.branch.head {
@@ -98,7 +99,12 @@ extension RepositorySession {
         let available = reference.isTag ? canCheckoutRevision : canCheckout(reference)
 
         guard available else {
-            beep()
+            if let beep {
+                beep()
+            } else {
+                engine.hostInteraction.beep()
+            }
+
             return
         }
 

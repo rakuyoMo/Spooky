@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - FileHistoryDetailMode
 
@@ -140,13 +140,13 @@ final class FileHistoryState {
         FileHistoryFilter(scope: scope, text: searchText)
     }
 
-    /// 所选提交里这个文件的只读补丁来源，供语法着色与图片对照读取内容；没有选中提交时为空。
-    var detailSource: CommitFileDiffSource? {
-        guard let commit = selectedCommit, let path, let runner else {
+    /// 所选提交里这个文件的纯值补丁描述符，不含平台视图类型；没有选中提交时为空。
+    var detailDescriptor: CommitFileDiffDescriptor? {
+        guard let commit = selectedCommit, let path else {
             return nil
         }
 
-        return CommitFileDiffSource(runner: runner, commit: commit.id, file: RepositoryFileViews.change(of: path))
+        return CommitFileDiffDescriptor(commit: commit.id, file: RepositoryFileViews.change(of: path))
     }
 
     /// 打开一个文件的历史，从当前 HEAD 开始读取；条件与选择都重置。

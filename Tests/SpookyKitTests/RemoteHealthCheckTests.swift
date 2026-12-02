@@ -2,7 +2,7 @@ import Foundation
 import Subprocess
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 体检脚本在一次往返里执行全部步骤，A 按随机的分隔标记切回每步自己的输出与退出码。
 struct RemoteHealthCheckTests {

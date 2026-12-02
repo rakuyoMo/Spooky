@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 常驻通道的放弃、取消与断开在本机运行：通道进程直接启动包装器或一段假的 serve 脚本。
 extension RemoteTransportTests {

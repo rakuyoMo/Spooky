@@ -1,6 +1,8 @@
 import Foundation
 import Observation
-import SpookyKit
+import SpookyDomain
+import SpookyEngine
+import SpookyMacAdapters
 
 // MARK: - UndoRecording
 
@@ -81,7 +83,7 @@ struct RepositoryUndoEntry: Identifiable, Sendable {
     }
 
     /// 在撤销栈与重做栈之间移动时用来找回同一项。
-    let id = UUID()
+    let id: UUID
 
     /// 结构化操作描述符，菜单由表现层渲染为 “Undo <名称>”。
     let operation: OperationDescriptor
@@ -90,15 +92,40 @@ struct RepositoryUndoEntry: Identifiable, Sendable {
     let change: Change
 
     /// 撤销时工作区有已跟踪文件的改动，先询问是否储藏。
-    var asksToStash = false
+    var asksToStash: Bool
+
+    /// 创建一条可撤销记录。
+    init(
+        id: UUID = UUID(),
+        operation: OperationDescriptor,
+        change: Change,
+        asksToStash: Bool = false
+    ) {
+        self.id = id
+        self.operation = operation
+        self.change = change
+        self.asksToStash = asksToStash
+    }
+
+    /// 从无头撤销栈记录还原。
+    init(_ record: UndoStackRecord<Change>) {
+        id = record.id
+        operation = record.operation
+        change = record.payload
+        asksToStash = record.asksToStash
+    }
 }
 
 // MARK: - RepositoryUndoHistory
 
-/// 一个仓库的撤销与重做栈；同一仓库开在几个窗口里时共用一份。
+/// 一个仓库撤销与重做栈的 `@Observable` UI 桥接层：栈状态机规则委托给无头 `UndoHistoryEngine`。
 @MainActor
 @Observable
 final class RepositoryUndoHistory {
+    /// 底层无头撤销栈引擎。
+    @ObservationIgnored
+    let core = UndoHistoryEngine<RepositoryUndoEntry.Change>()
+
     /// 可以撤销的操作，最近的在最后。
     private(set) var undoEntries: [RepositoryUndoEntry] = []
 
@@ -108,42 +135,44 @@ final class RepositoryUndoHistory {
     /// 上一个写操作不能撤销时它的结构化操作描述符；记下新的可撤销操作后清除。
     private(set) var irreversibleOperation: OperationDescriptor? = nil
 
+    /// 创建撤销历史桥接实例。
+    init() {
+        core.onChange = { [weak self] _ in
+            self?.syncFromCore()
+        }
+    }
+
     /// 记下一次可撤销的操作；新的操作让之前撤销过的操作不能再重做。
     func record(_ entry: RepositoryUndoEntry) {
-        undoEntries.append(entry)
-        redoEntries = []
-        irreversibleOperation = nil
+        core.record(UndoStackRecord(
+            id: entry.id,
+            operation: entry.operation,
+            payload: entry.change,
+            asksToStash: entry.asksToStash
+        ))
     }
 
     /// 记下一次不能撤销的操作：之前的记录不再能按顺序回退，全部清空。
     func recordIrreversible(_ operation: OperationDescriptor) {
-        undoEntries = []
-        redoEntries = []
-        irreversibleOperation = operation
+        core.recordIrreversible(operation)
     }
 
     /// 撤销完成：这一项移到重做栈。
     func finishUndo(_ entry: RepositoryUndoEntry) {
-        guard let index = undoEntries.lastIndex(where: { $0.id == entry.id }) else { return }
-        redoEntries.append(undoEntries.remove(at: index))
+        core.finishUndo(id: entry.id)
     }
 
     /// 重做完成：这一项带着重做后的撤销办法回到撤销栈，如重新移进废纸篓后的位置、新读出的反向操作。
     ///
     /// - Parameter change: 重做后的撤销办法；为 nil 时这次重做没有改动要撤销的内容，这一项不再回到撤销栈。
     func finishRedo(_ entry: RepositoryUndoEntry, change: RepositoryUndoEntry.Change?) {
-        guard let index = redoEntries.lastIndex(where: { $0.id == entry.id }) else { return }
+        core.finishRedo(id: entry.id, payload: change)
+    }
 
-        let redone = redoEntries.remove(at: index)
-
-        if let change {
-            undoEntries.append(
-                RepositoryUndoEntry(
-                    operation: redone.operation,
-                    change: change,
-                    asksToStash: redone.asksToStash
-                )
-            )
-        }
+    /// 将无头引擎的栈内容同步到 `@Observable` 属性。
+    private func syncFromCore() {
+        undoEntries = core.undoEntries.map(RepositoryUndoEntry.init)
+        redoEntries = core.redoEntries.map(RepositoryUndoEntry.init)
+        irreversibleOperation = core.irreversibleOperation
     }
 }

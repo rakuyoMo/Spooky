@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 包装器的会话看守与关闭在本机运行：中继换成按计划应答的假中继。
 extension RemoteTransportTests {

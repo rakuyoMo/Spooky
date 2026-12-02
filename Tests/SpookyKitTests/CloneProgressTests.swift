@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 克隆进度从 stderr 流式解析：阶段与百分比不能随数据块的切法变化。
 ///

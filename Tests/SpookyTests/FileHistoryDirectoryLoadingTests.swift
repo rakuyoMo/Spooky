@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 用实际 Git 闸门验证目录读取的失败隔离与过期请求取消。
 @MainActor

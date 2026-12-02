@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// Diff 放进懒加载栈时，文件段的开头与各块排在同一层，身份互不相同，块头与行才不会被当成重复的元素漏掉。
 struct DiffSegmentTests {

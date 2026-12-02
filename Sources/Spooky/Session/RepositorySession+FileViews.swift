@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - FileViewError
 
@@ -138,42 +139,46 @@ extension RepositorySession {
         )
     }
 
-    /// 把某个版本的文件导出到本机：保存面板在本机，内容取自仓库所在机器上的 Git 输出。
+    /// 把某个版本的文件导出到本机：保存路径经宿主桌面端口选择，内容取自仓库所在机器上的 Git 输出。
     func exportFile(_ path: String, at revision: String) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = Self.fileName(path)
+        let request = generation
 
-        let save: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let destination = panel.url else { return }
+        Task<Void, Never> { [weak self] in
+            guard
+                let self,
+                let destination = await engine.hostInteraction.chooseDestination(
+                    for: .exportSingleFile(suggestedName: Self.fileName(path))
+                ),
+                generation == request
+            else { return }
 
-            self?.withContents(of: path, at: revision) { data in
+            withContents(of: path, at: revision) { data in
                 try data.write(to: destination)
             }
         }
-
-        // 从本窗口发起的动作，面板附在本窗口上
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: save)
-        } else {
-            panel.begin(completionHandler: save)
-        }
     }
 
-    /// 把仓库内的路径放进剪贴板，每行一个；完整路径是仓库位置加相对路径，服务器仓库带主机前缀。
+    /// 拼装待复制的路径文本，每行一个；完整路径带仓库位置与服务器主机前缀。
+    func formattedPaths(_ paths: [String], relative: Bool) -> String? {
+        guard let repository else {
+            return nil
+        }
+
+        let lines = relative ? paths : paths.map { repository.displayPath + "/" + $0 }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 把仓库内的路径放进系统剪贴板，每行一个。
     ///
     /// - Parameters:
     ///   - paths: 仓库内的相对路径。
     ///   - relative: 只写相对路径。
-    ///   - pasteboard: 放入的剪贴板，测试使用独立的剪贴板。
-    func copyPaths(_ paths: [String], relative: Bool, to pasteboard: NSPasteboard = .general) {
-        guard let repository else {
+    func copyPaths(_ paths: [String], relative: Bool) {
+        guard let text = formattedPaths(paths, relative: relative) else {
             return
         }
 
-        let lines = relative ? paths : paths.map { repository.displayPath + "/" + $0 }
-
-        pasteboard.clearContents()
-        pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
+        engine.hostInteraction.copyText(text)
     }
 
     /// 原文与 Blame 读 HEAD 里的文件：HEAD 里没有它时（新增、未跟踪、被忽略、重命名或复制后的新路径，

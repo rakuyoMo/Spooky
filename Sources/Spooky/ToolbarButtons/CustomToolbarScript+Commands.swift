@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - Commands
 

@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// Diff 上下文行数的偏好：菜单与底栏都按它取当前的档位。
 @MainActor

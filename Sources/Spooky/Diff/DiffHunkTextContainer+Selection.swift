@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 
 extension DiffHunkTextContainer {
     /// 只覆盖选区变化行的字色，源串、字形与原生字符选区均保持。

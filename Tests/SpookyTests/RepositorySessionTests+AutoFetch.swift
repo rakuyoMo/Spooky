@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 自动获取的调度：逐个远端判断是否到期，跨重启保留的获取时刻，跳过的远端、让路与暂停、重新计时。
 extension RepositorySessionTests {

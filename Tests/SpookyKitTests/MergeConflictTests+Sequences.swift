@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 用真实 Git 停在各种进行中操作上，验证单个操作、序列、edit 与交互式变基尚未开始的分类与步数。
 extension MergeConflictTests {

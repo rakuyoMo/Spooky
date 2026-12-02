@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 真实 Git 验证历史协议、分页、第一父补丁及图模型。
 struct RepositoryHistoryTests {

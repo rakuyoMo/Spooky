@@ -5,7 +5,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 变更集摘要独立选择各段单复数，不因统计缺失隐藏计数。
 @MainActor
