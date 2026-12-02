@@ -1,0 +1,234 @@
+# Windows 支持路线图
+
+本文档规划 Spooky 支持 Windows 平台的完整技术路线、各阶段改动清单与当前进展，供跨会话持续推进与进度追踪使用。
+
+## 目标架构
+
+为在支持 Windows（并顺带覆盖 Linux）的同时保留 macOS 的原生体验，项目采用 **“Rust 跨平台核心 + 分平台表现层”** 的厚核薄壳（Headless Core）架构：
+
+- **Rust 跨平台核心**：统一承载纯领域解析、Git 与 SSH 传输执行、托管服务协议、无头仓库会话状态机、写队列、撤销栈、文件监听、语法高亮与持久化存储。
+- **macOS 表现层**：保留现有原生 AppKit + SwiftUI + TextKit 1 界面，通过 UniFFI 对接 Rust 核心。
+- **Windows 表现层**：采用 Tauri（Web 前端 + 同进程直连 Rust 核心），降低复杂 Diff 排版、多语言与桌面打包的长期维护成本，并自然兼容 Linux。
+
+```mermaid
+flowchart LR
+    S1["Stage 1: Swift 四层解耦 (已完成)"] --> S2["Stage 2: Rust 工具链与首个 PoC"]
+    S2 --> S3["Stage 3: 跨平台进程 / 回调 / SSH 复用"]
+    S3 --> S4["Stage 4: 仓库服务与托管客户端迁入 Rust"]
+    S4 --> S5["Stage 5: 无头引擎与运行时迁入 Rust"]
+    S5 --> S6["Stage 6: Windows 平台适配层"]
+    S6 --> S7["Stage 7: Windows 桌面 UI (Tauri)"]
+    S7 --> S8["Stage 8: CI / 打包签名 / 更新 / 官网"]
+```
+
+## 当前进度总览
+
+> 每次完成一个阶段并合入 `main` 后，同步更新下表状态与对应 PR 编号。
+
+| 阶段 | 里程碑 | 当前状态 | 关联 PR / 进度说明 |
+|---|---|---|---|
+| **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
+| **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | 未开始 | Go / No-Go 验证门禁，通过后再全面迁移 |
+| **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | 未开始 | 攻克 Windows 不支持 OpenSSH `ControlMaster` 与 Unix socket 的核心难点 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | 未开始 | 消化当前留在 `SpookyMacAdapters` 中的全部领域编排服务 |
+| **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
+| **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
+| **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
+| **Stage 8** | Windows 测试、CI、打包签名、自动更新与官网 | 未开始 | 补齐持续交付与用户文档 |
+| **扩展（可选）** | SSH 直连原生 Windows 服务器（远端主机 B） | 未开始 | 以跨平台 Rust 远端代理替代 `spooky-remote.pl`（WSL 可优先兼容） |
+
+## 固定架构约束
+
+以下约束贯穿整个演进周期，各阶段均须遵守：
+
+1. **编译期单向依赖守护**：保持领域层与无头引擎层对 UI 框架、Apple 专属框架、本地化文案与隐式全局态零依赖，通过包依赖图而非口头约定守住边界。
+2. **架构重构与数据迁移分离**：接口解耦阶段不顺带搬迁存量用户数据；待 Rust 统一存储格式定型后，再提供独立的一次性平滑迁移器。
+3. **验证驱动与小步合入**：每个阶段拆分为可独立编译、通过自动测试并合入 `main` 的 PR，保证 macOS 现有功能与 10 万文件仓库性能基线不回退。
+4. **许可证兼容**：所有新增 Rust crate 与前端依赖须与 [GPL-3.0](../LICENSE) 兼容，并按仓库既有规范随包保留许可证声明。
+
+---
+
+## 分阶段改动与实施步骤
+
+### Stage 1：Swift 四层架构解耦与边界固化（已完成）
+
+**已达成状态（`main` 基线）：**
+
+- 在 [Package.swift](../Package.swift) 中落地 4 个单向依赖的 SwiftPM target：`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`，并建立不链接 AppKit 与窗口的纯无头契约测试 `Tests/SpookyEngineTests/`。
+- `SpookyDomain` 完成纯领域模型、解析器、跨平台路径与位置编解码（兼容历史 `<host>:<path>` 并避免与 Windows 盘符冲突）、纯值行排版算法及 13 类平台端口协议（`Platform/`）的抽离。
+- `SpookyEngine` 建立显式应用根容器 `CoreEngine` 与仓库句柄 `RepositoryEngineHandle`，收编写队列、乐观暂存、撤销栈、按块字节指纹复用的行选区、书签树、活动归档、运行配置存储与语法协调器，彻底清除业务层全局单例、`@TaskLocal`、`UserDefaults` 直读与本地化文案耦合。
+- 表现层封闭命令边界，视图不再直接构造或透传 `GitRunner`、`HostingClient` 与 `RemoteConnection`，错误与操作记录统一由 `CoreFailure`、`OperationDescriptor` 等结构化模型驱动本地化器渲染。
+
+**当前遗留边界（供后续阶段承接）：**
+
+- `SpookyMacAdapters` 除 macOS 端口实现外，目前仍承载着依赖 `GitRunner` / `HostingClient` 的仓库业务服务与远端传输实现（Stage 3–4 迁入 Rust）。
+- `Spooky/Session/` 仍保有衔接 SwiftUI 视图层的会话编排逻辑（Stage 5 进一步收敛进 Rust 引擎，仅留薄 `@Observable` 绑定桥）。
+
+---
+
+### Stage 2：Rust 工具链集成与首个 UniFFI PoC
+
+**目标**：在不触动主体业务的前提下，跑通 “Rust + UniFFI + SwiftPM + macOS App 打包与 CI” 工程链路，并用真实大仓库性能数据完成 **Go / No-Go** 决策。
+
+**主要改动：**
+
+- **工具链与构建集成**：
+  - 在仓库内建立 Cargo workspace，在 `mise.toml` 中管理 Rust 工具链与常用构建 / 检查任务。
+  - 引入 UniFFI 生成 Swift 绑定，编译静态库或 XCFramework 接入 [Package.swift](../Package.swift)。
+  - 适配 `scripts/bundle/build-app.sh`、`scripts/bundle/bundle.sh` 及 `.github/workflows/` 的编译缓存与签名流程。
+- **首个迁移闭环**：
+  - 将 `SpookyDomain/WorkingCopy/` 中零 OS 依赖、性能最敏感的纯解析与补丁计算模块迁至 Rust：`WorkingCopyStatus` 解析、`RepositoryDiff`（含组合 Diff、`InlineDiff`、`PatchPreimage`）与快照 SHA-256 校验。
+  - 通过薄适配层接入现有调用路径，保持 `SpookyEngine` 与上层 UI 零感知。
+
+**验收与门禁：**
+
+- 复用 `Tests/SpookyKitTests/Fixtures/` 全量真实 Git 夹具跑通契约等价性测试（Parity Tests），特殊路径、重命名双 NUL、换行符与错误格式行为与原 Swift 实现 100% 一致。
+- 在 Release 构建下对比 `SPOOKY_PERFORMANCE_TESTS=1`（10 万文件仓库首屏与大 Diff 吞吐），跨 FFI 耗时与内存占用不劣于 Swift 基线。
+- 综合评估日常增量编译耗时、跨语言调试成本与 App 包体积增量；确认收益成立后再进入 Stage 3。
+
+---
+
+### Stage 3：跨平台进程执行、凭据回调与 SSH 复用传输层
+
+**目标**：在 Rust 中重构最依赖 POSIX 与 macOS 的底层执行与传输通道，彻底扫清 Windows 的底层硬障碍。
+
+**主要改动：**
+
+- **跨平台本机 Git 执行器**：
+  - 替代 `swift-subprocess` 与 POSIX 进程组信号；Windows 使用 Job Object 确保取消操作时连同钩子与子进程树完整退出。
+  - 统一处理 Windows 可执行文件查找（`.exe`）、`;` 分隔的 `PATH`、空设备 `NUL`（替代 `/dev/null`）、原生参数传递（替代 POSIX 单引号转义）、`core.longpaths` 与行尾差异。
+- **跨平台凭据 / 签名 / 编辑器回调中继**：
+  - 替代基于 `Darwin` Unix domain socket 的 `CallbackRelay` 与本机依赖系统 Perl 的 `LocalCallbackSession`。
+  - 改用回环 TCP（`127.0.0.1` + 一次性随机会话令牌）或按平台分发的本地 IPC（Unix socket / Windows Named Pipe），并提供轻量原生可执行回调入口替代本机 Perl 脚本。
+- **跨平台 SSH 连接与多路复用**：
+  - Windows 自带 OpenSSH 不支持 `ControlMaster` 连接复用与 Unix domain socket 控制通道；在 Rust 中改用跨平台 SSH 库（如 `russh`）或单连接多路复用协议替代系统 OpenSSH `ControlMaster`。
+  - 保持读取 `~/.ssh/config` 主机别名、严格主机指纹校验、`ForwardAgent=no` 与既有 `spooky-remote.pl`（面向 Linux / macOS 服务器）的兼容，确保远端常驻通道、流式输出压缩、断线重连核对与取消语义不降级。
+- **基础能力跨平台化**：以 `flate2`、`sha2`、`getrandom`、`tracing` 分别替代 Apple `Compression`、`CryptoKit`、`Security` 随机数与 `os.Logger`。
+
+**验收标准：**
+
+- Rust 传输层可在 macOS 与 Windows 上均通过本机 Git 执行、取消、凭据回调与 SSH 连接 Linux / macOS 服务器的集成测试。
+- macOS 端 `SPOOKY_REMOTE_TESTS=1` 全套 19 组服务器测试持续通过。
+
+---
+
+### Stage 4：Git 仓库服务与托管客户端迁入 Rust
+
+**目标**：将仍留在 `SpookyMacAdapters` 中的全部跨平台 Git 仓库服务与托管服务客户端迁入 Rust 核心，使 Swift 侧彻底退出 Git 命令拼装与解析职责。
+
+**主要改动：**
+
+- **仓库服务迁移**：按领域分批迁移工作区操作、历史查询与提交图、文件视图（文件历史 / Blame / 原文）、引用 / 分支 / 标签 / 远端管理、Sync（Fetch / Pull / Push / Merge / Rebase）、Rewrite、Undo 快照与反向操作、Stash、Submodules、Worktrees、LFS、配置读写、外部工具文件准备与主机级操作（新建 / 克隆 / 扫描 / 目录浏览）。
+- **清零残留的 POSIX 外部命令假设**：
+  - 将交互式变基（`Rewrite`）依赖的内联 POSIX `awk` / `printf` 编辑器改为调用跨平台原生回调入口或 Rust 子命令。
+  - 将 `RevisionExport` 对 `/usr/bin/tar` 的依赖改为 Rust 原生归档库（`tar` / `flate2` / `zip`）。
+  - 将本机目录浏览与仓库扫描摆脱 `/usr/bin/perl` 与 BSD `find`，改为 Rust 原生文件系统遍历；将签名校验摆脱本机临时 Perl 包装器。
+  - 将 `HistoryQuery` 的正则校验改为纯 Rust `regex` 实现。
+- **托管服务客户端迁移**：将 GitHub / GitLab `HostingClient`、OAuth Device Flow、GitLab 密码换 Token、CI 日志拉取与清洗迁入 Rust（基于 `reqwest` / `rustls`，保留内存会话、不落盘缓存与不携带令牌跟随跳转的安全约束）。
+
+**验收标准：**
+
+- `SpookyMacAdapters` 中不再保留跨平台 Git 业务服务与 HTTP 协议实现，仅留 macOS 系统端口适配代码。
+- 全部本机、远端与托管服务测试在 macOS 与 Windows（核心 crate 测试）均通过。
+
+---
+
+### Stage 5：无头引擎与跨平台运行时迁入 Rust
+
+**目标**：将全部无头应用状态机与跨平台后台运行时迁入 Rust，使 macOS 与未来 Windows 共享同一份完整的业务引擎。
+
+**主要改动：**
+
+- **引擎状态机迁移**：将 `SpookyEngine` 全部模块（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、Diff 分块行选、书签树、Activity 归档与基准、自动获取、托管账号与凭据匹配、分支整理、PR 状态缓存、主题与工具栏按钮存储）以及 `Spooky/Session/` 中的跨平台会话编排逻辑统一迁入 Rust。
+- **跨平台运行时替换**：
+  - 文件监听使用 Rust `notify`（统一 macOS FSEvents、Windows `ReadDirectoryChangesW` 与 Linux `inotify`）。
+  - 语法高亮使用 `tree-sitter` 或 `syntect` 替代 Apple `JavaScriptCore` + highlight.js，保留主题颜色键 `SyntaxStyle` 兼容。
+- **统一跨平台存储与 macOS 平滑迁移**：
+  - 确立跨平台用户数据与配置目录布局（macOS `~/Library/Application Support/Spooky/`、Windows `%APPDATA%\Spooky\`、Linux `$XDG_CONFIG_HOME/spooky/`）。
+  - 为 macOS 存量 `UserDefaults` 中的书签、身份档案、托管账号、PR 关联、服务器本机位置与自定义工具栏按钮编写独立的一次性迁移器，迁移前保留兜底可读性。
+- **macOS 表现层收薄**：`Spooky` 仅保留 `@MainActor @Observable` 绑定桥（订阅 Rust 增量事件流与按需读取大对象句柄）、AppKit / SwiftUI / TextKit 1 视图及本地化渲染。
+
+**验收标准：**
+
+- macOS 端全套 `mise run test`、`SPOOKY_REMOTE_TESTS=1` 与 `SPOOKY_PERFORMANCE_TESTS=1` 通过且无性能退化。
+- macOS 存量数据升级迁移在实机验证中零丢失、可回滚。
+
+---
+
+### Stage 6：Windows 平台适配层实现
+
+**目标**：补齐 Rust 核心依赖的全部 Windows 宿主机能力端口，完成无界面层面的 Windows 全能力打通。
+
+**主要改动：**
+
+- **凭据存储（`SecretStorePort`）**：接入 Windows Credential Manager，复用既有服务名规则与内存脱敏策略。
+- **路径与文件系统语义**：
+  - 落地 Windows 盘符路径（`C:\...`）、UNC 路径（`\\server\share`）与大小写不敏感路径等价策略，统一转换 Git 内部 `/` 与 Windows 本地 `\` 路径。
+  - 验证长路径支持、符号链接权限退化与文件锁（Windows 占用文件无法直接覆盖 / 删除）的错误处理。
+- **桌面交互（`HostInteractionPort`）**：实现 Explorer 定位、默认程序与外部 Diff / Merge 工具发现启动（如 VS Code、Beyond Compare、WinMerge、KDiff3 等）、终端启动（Windows Terminal、PowerShell、Git Bash）、剪贴板、系统文件 / 文件夹选择框、回收站与系统 Toast 通知。
+- **自定义工具栏脚本（`ScriptRunnerPort`）**：支持在 Windows 上执行 PowerShell / cmd / Git Bash 脚本，并通过命名管道或本地端口向主程序回传 `spooky notify` 与 `spooky dialog` 指令。
+- **服务器本机位置（`MountPort`）**：支持直接识别 Windows SMB UNC 共享与用户指定本地映射目录；SFTP 挂载（WinFsp / SSHFS-Win）作为可选增强按需接入。
+
+**验收标准：**
+
+- Windows 平台上全部 Rust 核心与平台适配集成测试（含本机仓库、SSH 连接远端服务器仓库与凭据存储）通过。
+
+---
+
+### Stage 7：Windows 桌面前端（Tauri）建设
+
+**目标**：构建原生感强、交互与 macOS 版保持一致的 Windows（兼 Linux）桌面客户端。
+
+**主要改动：**
+
+- **工程骨架与资源复用**：
+  - 建立 Tauri 应用壳，直接链接 Rust Core（零二次 FFI 拷贝），共享 8 种语言本地化资源（由 `Sources/Spooky/Resources/*.lproj/Localizable.strings` 统一转换与校验，保持单一文案源）及内置配色（`BuiltinThemes.json`、`NamedColors.json`）。
+  - 适配 Windows 窗口边框、菜单 / 快捷键映射（`⌘` → `Ctrl`）、高 DPI 缩放、深浅色主题跟随系统与常规 / 极窄（820 px）双版式。
+- **按使用频次分批落地核心界面**：
+  1. 仓库管理、启动引导、新建 / 克隆 / 扫描、SSH 主机配置与连接体检。
+  2. 工作区文件列表（乐观暂存勾选、右键菜单、拖放）、提交区（含补全与签名）、分块行选 Diff（含语法高亮、不可见字符与图片 Diff）。
+  3. 历史列表（提交图、搜索补全、分支 / 标签徽标、签名校验）、提交详情、文件历史、Blame 与原文。
+  4. 侧边栏、分支 / 标签 / 远端管理、合并 / 变基 / 冲突向导、储藏、Reflog、撤销 / 重做。
+  5. Pull Request / Merge Request、Activity 活动窗口、子模块、工作树、Git LFS、自定义工具栏按钮与完整设置页。
+
+**验收标准：**
+
+- 在 Windows 11 真机上完成本机仓库与 SSH 服务器仓库全流程交互验收，10 万文件仓库列表滚动与大 Diff 交互流畅无卡顿。
+- 8 种语言界面无缺键、无严重截断，浅色与深色外观一致。
+
+---
+
+### Stage 8：Windows 测试、CI、打包签名、自动更新与官网配套
+
+**目标**：建立与 macOS 对等的自动化测试、发布与用户文档体系，达到公开发布标准。
+
+**主要改动：**
+
+- **CI 与自动化验证**：在 `.github/workflows/` 增加 `windows-latest` 工作流，运行 Rust 单元测试、Windows Git 集成测试、前端测试与安装包构建。
+- **打包与签名**：生成 MSI / NSIS 安装包，明确 Windows 代码签名与 SmartScreen 策略。
+- **自动更新**：配置 Tauri Updater（与 macOS Sparkle 平行，同样基于签名清单校验、支持稳定与公测更新通道），扩展发版脚本同步合成 Windows 更新清单并上传 GitHub Releases。
+- **文档与官网**：同步更新 [README.md](../README.md)、[README-ZH.md](../README-ZH.md)、[testing.md](testing.md)、[releasing.md](releasing.md) 以及 `website/` 8 语言下载引导与 Windows 差异说明。
+
+**验收标准：**
+
+- 从标签触发的发布流水线可一键产出并校验 macOS 与 Windows 双端安装包及更新清单。
+
+---
+
+### 可选扩展：SSH 直连原生 Windows 服务器（远端主机 B）
+
+完成 Stage 1–8 后，Windows 客户端已可操作本机 Windows 仓库，以及经 SSH 操作 Linux / macOS 服务器（或 Windows 上通过 WSL 暴露的 Linux 环境）仓库。
+
+若需支持客户端经 SSH 直连 **原生 Windows OpenSSH 服务器**（非 WSL），需额外完成以下工作：
+
+- 以单文件静态编译的跨平台 Rust 远端代理替代依赖 `/usr/bin/perl`、`IO::Socket::UNIX`、`POSIX::setsid` 与 `/dev/urandom` 的 `spooky-remote.pl`，按架构与内容摘要自动部署。
+- 将远端回调中继的反向转发由 Unix domain socket 扩展为支持回环 TCP（`127.0.0.1`）转发，并适配 Windows 端进程树终止（Job Object）与回收站操作。
+
+---
+
+## 后续会话协作指引
+
+- **开工前**：先核对本文档 “当前进度总览” 与 [architecture.md](architecture.md)，确认当前所在阶段的前置门禁均已满足，再针对该阶段编写细化需求或实施计划。
+- **推进中**：严格遵守 “每次只引入一类高风险变更” 的分阶段顺序，避免在 Stage 2 工具链未稳固前过早展开大规模 Rust 重写。
+- **合入后**：每完成一个阶段或关键子里程碑，同步更新本文档的 “当前进度总览” 与受影响的 `docs/architecture.md`、`docs/testing.md`、`docs/releasing.md`，确保下一位接手的维护者或会话能直接基于文档无缝续作。
+
