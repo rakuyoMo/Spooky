@@ -223,6 +223,13 @@ private struct GitHubCheckRuns: Decodable, Sendable {
             let slug: String?
         }
 
+        /// 蛇形字段转成驼峰后，`url` 的部分是 `Url`。
+        private enum CodingKeys: String, CodingKey {
+            case id, name, status, conclusion, app
+            case htmlURL = "htmlUrl"
+            case detailsURL = "detailsUrl"
+        }
+
         /// 编号。
         let id: Int
 
@@ -284,6 +291,12 @@ private struct GitHubActionsJob: Decodable, Sendable {
 private struct GitHubCombinedStatus: Decodable, Sendable {
     /// 一个 context 最近的一条状态。
     struct Status: Decodable, Sendable {
+        /// 解码器将 `target_url` 转为 `targetUrl`。
+        private enum CodingKeys: String, CodingKey {
+            case id, state, context
+            case targetURL = "targetUrl"
+        }
+
         /// 编号。
         let id: Int
 
@@ -305,6 +318,12 @@ private struct GitHubCombinedStatus: Decodable, Sendable {
 
 /// GitLab 流水线里的一个作业。
 private struct GitLabJob: Decodable, Sendable {
+    /// 解码器将 `web_url` 转为 `webUrl`。
+    private enum CodingKeys: String, CodingKey {
+        case id, name, stage, status
+        case webURL = "webUrl"
+    }
+
     /// 编号。
     let id: Int
 
