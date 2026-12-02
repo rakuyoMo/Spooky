@@ -44,6 +44,7 @@ extension RepositorySidebarView {
             (.archived, SidebarRefTree.paths(in: branchNodes(archivedReferences, scope: "archived"))),
             (.tags, SidebarRefTree.paths(in: tagNodes)),
             (.remotes, remotePaths),
+            (.svn, svnPaths),
         ]
 
         return trees.flatMap { tree in

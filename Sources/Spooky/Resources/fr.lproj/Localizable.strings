@@ -2185,6 +2185,41 @@
 "browse.empty" = "Aucun dossier";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "Cloner un dépôt SVN";
+"svn.clone.message" = "Saisissez l’URL SVN et le dossier de destination sur ce Mac.";
+"svn.layout" = "Organisation";
+"svn.layout.single" = "Chemin unique";
+"svn.layout.standard" = "Standard (trunk/branches/tags)";
+"svn.layout.custom" = "Chemins personnalisés";
+"svn.trunk" = "Branche principale";
+"svn.branches" = "Branches";
+"svn.tags" = "Étiquettes";
+"svn.remotes" = "Dépôts distants SVN";
+"svn.gitRemotes" = "Dépôts distants Git";
+"svn.actions" = "Actions SVN pour %@";
+"svn.fetch" = "Récupérer les révisions SVN";
+"svn.update" = "Mettre à jour la branche actuelle depuis SVN";
+"svn.publish" = "Publier dans SVN";
+"svn.verify" = "Vérifier la publication SVN";
+"svn.confirm" = "Publier %2$lld commits dans %1$@ ? Les identifiants des commits Git locaux peuvent changer.";
+"svn.failure" = "Échec de l’opération SVN";
+"svn.error.unavailable" = "Installez git-svn et les liaisons Perl de Subversion, ou sélectionnez dans les réglages Git une version de Git capable d’exécuter git-svn.";
+"svn.error.authentication" = "SVN a refusé l’accès ou les identifiants sont indisponibles. Connectez-vous avec le client SVN local, vérifiez vos droits, puis réessayez.";
+"svn.error.certificate" = "Le certificat du serveur SVN n’a pas pu être vérifié. Vérifiez-le et configurez la confiance dans le client SVN local avant de réessayer.";
+"svn.error.target" = "Impossible de confirmer la branche actuelle, la cible SVN ou les commits. Vérifiez le dépôt distant SVN sélectionné, puis recommencez.";
+"svn.error.destination" = "Sélectionnez un dossier de destination vide pour cloner le dépôt SVN.";
+"svn.error.dirty" = "Enregistrez ou remisez vos modifications locales et terminez toute opération Git en cours.";
+"svn.error.history" = "La publication exige une suite linéaire de commits non vides. Vérifiez l’historique local.";
+"svn.error.empty" = "La branche actuelle ne contient aucun commit à publier dans SVN.";
+"svn.error.behind" = "SVN contient des révisions plus récentes. Mettez à jour la branche depuis SVN, puis confirmez à nouveau la publication.";
+"svn.error.pending" = "Vérifiez la publication précédente avant de réessayer. Si des modifications publiées sont encore présentes localement, mettez à jour la branche depuis SVN puis vérifiez à nouveau.";
+"svn.error.command" = "Le client Git ou SVN n’a pas pu terminer l’opération. Vérifiez le dépôt ou la connexion, puis réessayez.";
+"svn.result.revisions" = "Révisions SVN confirmées : %@";
+"svn.result.remaining" = "Commits restant à publier : %lld";
+"svn.result.unknown" = "La publication doit être vérifiée.";
+"clone.phase.svnRevision" = "Révision SVN";
+
 "scan.menu" = "Rechercher des dépôts…";
 "scan.title" = "Rechercher des dépôts";
 "scan.message" = "Recherche des dépôts Git dans le dossier choisi, sur ce Mac ou sur un serveur. Rien n’est recherché en dehors de ce dossier.";

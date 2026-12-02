@@ -34,6 +34,9 @@ public indirect enum FailureReason: Equatable, Sendable {
     /// 主机目录、Git LFS、外部工具与导出错误。
     case machine(MachineFailureReason)
 
+    /// 本机 git-svn 操作的失败原因。
+    case svn(SVNFailure)
+
     /// 输出解析失败。
     case parseFailure
 

@@ -20,6 +20,7 @@ extension BookmarkSidebarController {
         menu.addItem(menuItem("bookmarks.create", action: #selector(createRepository)))
         menu.addItem(.separator())
         menu.addItem(menuItem("clone.menu", action: #selector(cloneRepository)))
+        menu.addItem(menuItem("svn.clone", action: #selector(cloneSVNRepository)))
         menu.addItem(.separator())
         menu.addItem(menuItem("scan.menu", action: #selector(scanRepositories)))
         return menu
@@ -53,6 +54,12 @@ extension BookmarkSidebarController {
     @objc
     private func cloneRepository() {
         manager.cloneRepository()
+    }
+
+    /// 克隆 SVN 仓库到本机。
+    @objc
+    private func cloneSVNRepository() {
+        manager.cloneSVNRepository()
     }
 
     /// 在目录里寻找仓库的对话框。

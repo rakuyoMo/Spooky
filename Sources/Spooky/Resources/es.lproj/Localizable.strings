@@ -2185,6 +2185,41 @@
 "browse.empty" = "No hay carpetas";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "Clonar repositorio SVN";
+"svn.clone.message" = "Introduce la URL de SVN y la carpeta de destino en este Mac.";
+"svn.layout" = "Estructura de directorios";
+"svn.layout.single" = "Ruta única";
+"svn.layout.standard" = "Estándar (trunk/branches/tags)";
+"svn.layout.custom" = "Rutas personalizadas";
+"svn.trunk" = "Rama principal";
+"svn.branches" = "Ramas";
+"svn.tags" = "Etiquetas";
+"svn.remotes" = "Remotos de SVN";
+"svn.gitRemotes" = "Remotos de Git";
+"svn.actions" = "Acciones de SVN para %@";
+"svn.fetch" = "Obtener revisiones de SVN";
+"svn.update" = "Actualizar la rama actual desde SVN";
+"svn.publish" = "Publicar en SVN";
+"svn.verify" = "Verificar la publicación en SVN";
+"svn.confirm" = "¿Publicar %2$lld commits en %1$@? Los identificadores de los commits locales de Git pueden cambiar.";
+"svn.failure" = "Falló la operación de SVN";
+"svn.error.unavailable" = "Instala git-svn y los enlaces de Perl de Subversion, o elige en los ajustes de Git una versión que pueda ejecutar git-svn.";
+"svn.error.authentication" = "SVN ha denegado el acceso o no hay credenciales válidas. Inicia sesión con el cliente SVN local, comprueba tus permisos e inténtalo de nuevo.";
+"svn.error.certificate" = "No se ha podido validar el certificado del servidor SVN. Revisa el certificado y configura la confianza en el cliente SVN local antes de reintentar.";
+"svn.error.target" = "No se han podido confirmar la rama actual, el destino de SVN o los commits. Revisa el remoto de SVN seleccionado y vuelve a iniciar la operación.";
+"svn.error.destination" = "Elige una carpeta de destino vacía para clonar el repositorio SVN.";
+"svn.error.dirty" = "Confirma o guarda temporalmente los cambios locales y termina cualquier operación de Git en curso.";
+"svn.error.history" = "Para publicar hace falta un historial lineal de commits con cambios. Revisa el historial local.";
+"svn.error.empty" = "La rama actual no tiene commits pendientes de publicar en SVN.";
+"svn.error.behind" = "Hay revisiones más recientes en SVN. Actualiza la rama actual desde SVN y vuelve a confirmar la publicación.";
+"svn.error.pending" = "Verifica primero la publicación anterior. Si aún quedan cambios ya publicados en la rama local, actualízala desde SVN y verifica de nuevo.";
+"svn.error.command" = "El cliente Git o SVN no ha podido completar la operación. Revisa el repositorio o la conexión e inténtalo de nuevo.";
+"svn.result.revisions" = "Revisiones de SVN confirmadas: %@";
+"svn.result.remaining" = "Commits pendientes de publicar: %lld";
+"svn.result.unknown" = "Hay que verificar la publicación.";
+"clone.phase.svnRevision" = "Revisión de SVN";
+
 "scan.menu" = "Buscar repositorios…";
 "scan.title" = "Buscar repositorios";
 "scan.message" = "Busca repositorios Git dentro de la carpeta que elijas, en este Mac o en un servidor. No se busca fuera de esa carpeta.";

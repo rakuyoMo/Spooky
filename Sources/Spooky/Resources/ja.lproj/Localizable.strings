@@ -2185,6 +2185,41 @@
 "browse.empty" = "フォルダはありません";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "SVN リポジトリをクローン";
+"svn.clone.message" = "SVN の URL と、この Mac 上の保存先フォルダを入力してください。";
+"svn.layout" = "レイアウト";
+"svn.layout.single" = "単一パス";
+"svn.layout.standard" = "標準 (trunk/branches/tags)";
+"svn.layout.custom" = "カスタムパス";
+"svn.trunk" = "トランク";
+"svn.branches" = "ブランチ";
+"svn.tags" = "タグ";
+"svn.remotes" = "SVN リモート";
+"svn.gitRemotes" = "Git リモート";
+"svn.actions" = "%@ の SVN 操作";
+"svn.fetch" = "SVN リビジョンを取得";
+"svn.update" = "現在のブランチを SVN から更新";
+"svn.publish" = "SVN に公開";
+"svn.verify" = "SVN への公開を確認";
+"svn.confirm" = "%2$lld 件のコミットを %1$@ に公開しますか？ 公開後にローカルの Git コミットのハッシュが変わる場合があります。";
+"svn.failure" = "SVN 操作に失敗しました";
+"svn.error.unavailable" = "git-svn と Subversion の Perl バインディングをインストールするか、Git 設定で git-svn が動作する Git を選択してください。";
+"svn.error.authentication" = "アクセスが拒否されたか、SVN の認証情報を取得できませんでした。ローカルの SVN クライアントでログインし、権限を確認してから再試行してください。";
+"svn.error.certificate" = "SVN サーバーの証明書を検証できませんでした。証明書を確認し、ローカルの SVN クライアントで信頼を設定してから再試行してください。";
+"svn.error.target" = "現在のブランチ、SVN の公開先、またはコミットを確認できませんでした。選択した SVN リモートを確認し、操作をやり直してください。";
+"svn.error.destination" = "SVN のクローン先には空のフォルダを選択してください。";
+"svn.error.dirty" = "ローカルの変更をコミットかスタッシュし、進行中の Git 操作を終了してください。";
+"svn.error.history" = "公開できるのはマージや空コミットを含まない履歴です。ローカルの履歴を確認してください。";
+"svn.error.empty" = "現在のブランチに SVN へ公開するコミットはありません。";
+"svn.error.behind" = "SVN に新しいリビジョンがあります。現在のブランチを SVN から更新してから、公開を再確認してください。";
+"svn.error.pending" = "前回の公開結果を先に確認してください。すでに公開した変更がローカルに残っている場合は、SVN から更新して再確認してください。";
+"svn.error.command" = "Git または SVN クライアントで操作を完了できませんでした。リポジトリや接続を確認してから再試行してください。";
+"svn.result.revisions" = "確認済みの SVN リビジョン: %@";
+"svn.result.remaining" = "公開待ちのコミット: %lld";
+"svn.result.unknown" = "公開結果の確認が必要です。";
+"clone.phase.svnRevision" = "SVN リビジョン";
+
 "scan.menu" = "リポジトリを検索…";
 "scan.title" = "リポジトリを検索";
 "scan.message" = "この Mac またはサーバ上で選んだフォルダの中から Git リポジトリを探します。そのフォルダの外は検索しません。";

@@ -130,6 +130,7 @@ extension CloneProgress.Phase {
         case .resolving: "resolving"
         case .checkingOut: "checkingOut"
         case .filtering: "filtering"
+        case .svnRevision: "svnRevision"
         }
     }
 }

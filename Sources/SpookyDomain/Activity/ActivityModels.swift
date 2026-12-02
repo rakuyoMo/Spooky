@@ -228,6 +228,9 @@ public enum ActivityLogNote: Equatable, Sendable {
     /// 后台自动获取因用户发起写操作而让路。
     case autoFetchYielded(OperationDescriptor)
 
+    /// 发布回读已确认的 SVN 修订号与剩余提交数；未知时仍待核对。
+    case svnVerification(revisions: [Int], remaining: Int?)
+
     /// 读取或托管服务失败时的结构化错误详情。
     case failure(CoreFailure)
 

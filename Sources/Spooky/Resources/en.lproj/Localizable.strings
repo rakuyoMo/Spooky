@@ -2185,6 +2185,41 @@
 "browse.empty" = "No Folders";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "Clone SVN Repository";
+"svn.clone.message" = "Enter the SVN URL and the destination folder on this Mac.";
+"svn.layout" = "Layout";
+"svn.layout.single" = "Single Path";
+"svn.layout.standard" = "Standard (trunk/branches/tags)";
+"svn.layout.custom" = "Custom Paths";
+"svn.trunk" = "Trunk";
+"svn.branches" = "Branches";
+"svn.tags" = "Tags";
+"svn.remotes" = "SVN Remotes";
+"svn.gitRemotes" = "Git Remotes";
+"svn.actions" = "SVN actions for %@";
+"svn.fetch" = "Fetch SVN Revisions";
+"svn.update" = "Update Current Branch from SVN";
+"svn.publish" = "Publish to SVN";
+"svn.verify" = "Verify SVN Publication";
+"svn.confirm" = "Publish %2$lld commits to %1$@? Local Git commit hashes may change.";
+"svn.failure" = "SVN Operation Failed";
+"svn.error.unavailable" = "Install git-svn and its Subversion Perl bindings, or select a Git with working git-svn in Git settings.";
+"svn.error.authentication" = "SVN rejected access or usable credentials were unavailable. Sign in with the local SVN client and check your permissions, then try again.";
+"svn.error.certificate" = "SVN could not verify the server certificate. Check the certificate and configure trust in the local SVN client, then try again.";
+"svn.error.target" = "The current branch, SVN destination, or commits could not be confirmed. Check the SVN remote and start again.";
+"svn.error.destination" = "Choose an empty destination folder for the SVN clone.";
+"svn.error.dirty" = "Commit or stash local changes and finish any Git operation in progress.";
+"svn.error.history" = "Publish requires a linear series of non-empty commits. Review the local history before publishing.";
+"svn.error.empty" = "The current branch has no commits to publish to SVN.";
+"svn.error.behind" = "SVN has newer revisions. Update the current branch from SVN and confirm the publication again.";
+"svn.error.pending" = "Verify the previous publication before publishing again. If local commits still include published changes, update the branch from SVN and verify again.";
+"svn.error.command" = "The Git or SVN client could not complete the operation. Check the repository or connection and try again.";
+"svn.result.revisions" = "Confirmed SVN revisions: %@";
+"svn.result.remaining" = "Commits still to publish: %lld";
+"svn.result.unknown" = "Publication requires verification.";
+"clone.phase.svnRevision" = "SVN revision";
+
 "scan.menu" = "Search for Repositories…";
 "scan.title" = "Search for Repositories";
 "scan.message" = "Finds Git repositories inside the folder you choose, on this Mac or on a server. Nothing outside that folder is searched.";

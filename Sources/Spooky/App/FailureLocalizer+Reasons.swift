@@ -40,6 +40,9 @@ extension FailureLocalizer {
         case .machine(let machine):
             machineKeys(for: machine)
 
+        case .svn(let failure):
+            Keys(title: "svn.failure", cause: "svn.error." + failure.rawValue)
+
         case .parseFailure:
             Keys(title: "error.parse")
 
