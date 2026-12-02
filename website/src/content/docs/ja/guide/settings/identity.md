@@ -5,7 +5,7 @@ description: "ユーザプロファイルと Git 設定を管理し、1 つの�
 
 Git はすべてのコミットに名前とメールアドレスを記録し、鍵で署名することもできます。Spooky では、これらを 3 つの場所で設定できます。
 
-- :ui[app.name > settings.title] の :ui[settings.profiles] には、切り替えて使うユーザ情報を保存します。
+- :ui[app.name > settings.title] の :ui[settings.accounts > settings.profiles] には、切り替えて使うユーザ情報を保存します。
 - :ui[app.name > settings.title] の :ui[settings.gitConfig] では、Git プログラムと、グローバルのユーザ情報と署名を設定します。
 - 1 つのリポジトリの設定は、そのリポジトリでグローバルの設定より優先されます。
 
@@ -15,7 +15,7 @@ Git はすべてのコミットに名前とメールアドレスを記録し、�
 
 プロファイルを追加するには、次のようにします。
 
-1. :ui[app.name > settings.title] › :ui[settings.profiles] を選びます。
+1. :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles] を選びます。
 2. 一覧の下の追加ボタンをクリックします。
 3. :ui[profiles.title]、:ui[profiles.userName]、:ui[profiles.email] のフィールドに入力します。必要に応じて、この Mac で見つかった鍵から :ui[profiles.signingKey] を選びます。
 4. :ui[profiles.create.submit] をクリックします。

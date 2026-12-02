@@ -7,7 +7,9 @@ Añade tu cuenta de GitHub o de GitLab para trabajar con pull requests y merge r
 
 ## Añadir una cuenta {#add}
 
-Abre :ui[app.name > settings.title] y haz clic en :ui[settings.accounts]. Haz clic en el botón de añadir que hay debajo de la lista, y elige dónde está la cuenta:
+::screenshot[La página Cuentas de los ajustes. Las cuentas de alojamiento aparecen encima de los perfiles de usuario. A la derecha se ven los detalles del perfil seleccionado.]{name="settings-accounts" frame="window"}
+
+Abre :ui[app.name > settings.title > settings.accounts]. En :ui[accounts.hosting], haz clic en el botón de añadir debajo de la lista y elige dónde está la cuenta:
 
 | Selecciona | Para | Inicia sesión con |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky necesita GitLab 9.0 o posterior. El servidor tiene que ser accesible desd
 
 ## Gestionar las cuentas {#manage}
 
-Todas las ventanas comparten las mismas cuentas. En :ui[app.name > settings.title] › :ui[settings.accounts]:
+Todas las ventanas comparten las mismas cuentas. En :ui[app.name > settings.title > settings.accounts > accounts.hosting]:
 
 - Para volver a autenticar una cuenta, selecciónala y haz clic en :ui[accounts.reauthenticate] debajo de la lista. Vuelve a iniciar sesión o introduce un token nuevo. Tiene que ser el mismo usuario. Para iniciar sesión como otra persona, añade una cuenta nueva.
 - Para eliminar una cuenta, selecciónala, haz clic en el botón de eliminar que hay debajo de la lista y confirma. Spooky borra su token de tu llavero.

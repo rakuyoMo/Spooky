@@ -5,7 +5,7 @@ description: "管理身份档案与 Git 配置，以及单个仓库的仓库设�
 
 Git 在每个提交里记下姓名与邮箱，还可以用密钥为它签名。Spooky 有三个地方设置这些：
 
-- :ui[app.name > settings.title] 里的 :ui[settings.profiles] 存着几个可以来回切换的身份。
+- :ui[app.name > settings.title] 里的 :ui[settings.accounts > settings.profiles] 存着几个可以来回切换的身份。
 - :ui[app.name > settings.title] 里的 :ui[settings.gitConfig] 设置 Git 程序，以及全局的身份与签名。
 - 单个仓库的设置在这个仓库里覆盖全局的设置。
 
@@ -15,7 +15,7 @@ Git 在每个提交里记下姓名与邮箱，还可以用密钥为它签名。S
 
 添加档案：
 
-1. 选 :ui[app.name > settings.title] › :ui[settings.profiles]。
+1. 选 :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles]。
 2. 点列表下方的添加按钮。
 3. 填好 :ui[profiles.title]、:ui[profiles.userName] 与 :ui[profiles.email]。也可以从这台 Mac 上找到的密钥里选一个 :ui[profiles.signingKey]。
 4. 点 :ui[profiles.create.submit]。

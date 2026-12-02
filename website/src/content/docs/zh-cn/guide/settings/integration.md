@@ -7,7 +7,7 @@ Spooky 能与 Mac 上的其它 App 配合：浏览器、比较与合并 App、�
 
 ## 集成页 {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] 里有四项设置。
+:ui[app.name > settings.title] › :ui[settings.integration] 里有三项设置。
 
 ### 来自 github.com 的链接 {#github-links}
 
@@ -39,11 +39,11 @@ Spooky 上次意外退出时，下次启动会问要不要报告这次崩溃。�
 
 报告里有什么，见 [崩溃报告](/reference/data-privacy/#crash-reports)。
 
-### 工具栏按钮 {#toolbar-buttons}
+## 工具栏按钮 {#toolbar-buttons}
 
-工具栏按钮点一下就运行你自己写的脚本。:ui[toolbarButtons.title] 列出你建的按钮。
+工具栏按钮点一下就运行你自己写的脚本。:ui[app.name > settings.title > settings.toolbar] 列出你建的按钮。
 
-::screenshot[设置窗口集成页里的工具栏按钮。表格列出 “部署到预发布环境” “运行测试” 与 “在浏览器中打开”，每一行有按钮的图标与脚本的第一行。表格下方有添加与移除按钮，右边是 “编辑…” 按钮。]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[设置窗口的工具栏页。表格列出 “部署到预发布环境” “运行测试” 与 “在浏览器中打开”，每一行有按钮的图标与脚本的第一行。表格下方有添加与移除按钮，右边是 “编辑…” 按钮。]{name="settings-toolbar-buttons" frame="window"}
 
 - 想建一个，点添加按钮，选个图标，起个名称，再写上脚本。
 - 想改一个，连按它，或者选中它再点 :ui[toolbarButtons.edit]。

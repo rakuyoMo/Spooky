@@ -7,6 +7,7 @@ import SwiftUI
 /// 页签按 ``all`` 的顺序排列；加一页只需定义它并把它放进 ``all``。
 @MainActor
 struct SettingsPage {
+
     /// 页签名的资源键，也是这一页在页签控制器里的标识。
     let key: String
 
@@ -20,6 +21,7 @@ struct SettingsPage {
 // MARK: - Pages
 
 extension SettingsPage {
+
     /// 页签的顺序。
     static let all: [SettingsPage] = [
         .general,
@@ -28,10 +30,10 @@ extension SettingsPage {
         .text,
         .editor,
         .themes,
-        .userProfiles,
         .accounts,
         .sshHosts,
         .integration,
+        .toolbar,
         .environment,
         .updates,
     ]
@@ -66,14 +68,18 @@ extension SettingsPage {
         AnyView(ThemesSettingsView(store: engine.themes))
     }
 
-    /// 身份档案。
-    static let userProfiles = SettingsPage(key: "settings.profiles", symbol: "rectangle.stack.person.crop") { engine in
-        AnyView(UserProfilesSettingsView(hosts: engine.hosts))
-    }
-
-    /// github.com、GitLab.com 与私有部署 GitLab 的账号。
+    /// 托管账号与提交时使用的身份档案。
     static let accounts = SettingsPage(key: "settings.accounts", symbol: "person.crop.circle") { engine in
-        AnyView(AccountsSettingsView(accountEngine: engine.accountEngine))
+        AnyView(
+            VStack(alignment: .leading, spacing: 20) {
+                AccountsSettingsView(accountEngine: engine.accountEngine)
+
+                UserProfilesSettingsView(hosts: engine.hosts)
+            }
+            .padding(.horizontal, SettingsFormLayout.horizontalMargin)
+            .padding(.vertical, SettingsFormLayout.verticalMargin)
+            .frame(width: SettingsFormLayout.windowWidth)
+        )
     }
 
     /// `~/.ssh/config` 里的主机别名。
@@ -84,6 +90,11 @@ extension SettingsPage {
     /// github.com 链接、SSH agent 与崩溃报告等与外部服务和工具的集成。
     static let integration = SettingsPage(key: "settings.integration", symbol: "gearshape.2") { engine in
         AnyView(IntegrationSettingsView(preferences: engine.executionPreferences))
+    }
+
+    /// 在仓库窗口工具栏里运行脚本的自定义按钮。
+    static let toolbar = SettingsPage(key: "settings.toolbar", symbol: "macwindow") { _ in
+        AnyView(ToolbarSettingsView(store: .shared))
     }
 
     /// 本机执行 Git 时附加的环境变量。

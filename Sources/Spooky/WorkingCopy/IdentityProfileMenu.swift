@@ -151,7 +151,7 @@ extension IdentityProfileMenu {
             }
 
         case .manage:
-            Button(AppLocalization.text("profiles.manage")) { SettingsWindowController.show(.userProfiles) }
+            Button(AppLocalization.text("profiles.manage")) { SettingsWindowController.show(.accounts) }
         }
     }
 }

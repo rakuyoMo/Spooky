@@ -17,10 +17,10 @@ Choose :ui[app.name > settings.title] (<kbd>⌘,</kbd>). The pages are along the
 | :ui[settings.text] | Syntax coloring, invisible characters, and tab width in diffs and files | [Appearance and Themes](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | How the commit message is checked and wrapped | [Appearance and Themes](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Colors and font for diffs and files | [Appearance and Themes](/guide/settings/appearance/#themes) |
-| :ui[settings.profiles] | Identities you can switch between when you commit | [User Profiles and Git Config](/guide/settings/identity/#profiles) |
-| :ui[settings.accounts] | GitHub and GitLab accounts | [Hosting Accounts](/guide/hosting/accounts/) |
+| :ui[settings.accounts] | GitHub and GitLab accounts, and identities you can switch between when you commit | [Hosting Accounts](/guide/hosting/accounts/) · [User Profiles and Git Config](/guide/settings/identity/#profiles) |
 | :ui[settings.sshHosts] | Host aliases for your servers, saved in `~/.ssh/config` | [Prepare SSH](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | Links from github.com, the SSH agent, and crash reports | [Integration](/guide/settings/integration/#integration-page) |
+| :ui[settings.toolbar] | Custom buttons that run scripts in a repository | [Toolbar buttons](/guide/settings/integration/#toolbar-buttons) |
 | :ui[settings.environment] | Environment variables for Git on this Mac, and a check of a server’s environment | [Environment](#environment) |
 | :ui[settings.updates] | How Spooky updates itself | [Updates](#updates) |
 

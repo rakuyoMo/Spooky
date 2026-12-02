@@ -5,7 +5,7 @@ description: "Verwalten Sie Benutzerprofile und die Git-Konfiguration und passen
 
 Git hält bei jedem Commit einen Namen und eine E-Mail fest und kann ihn mit einem Schlüssel signieren. Spooky bietet Ihnen drei Orte, um das einzurichten:
 
-- :ui[settings.profiles] unter :ui[app.name > settings.title] bewahrt Identitäten auf, zwischen denen Sie wechseln.
+- :ui[settings.accounts > settings.profiles] unter :ui[app.name > settings.title] bewahrt Identitäten auf, zwischen denen Sie wechseln.
 - :ui[settings.gitConfig] unter :ui[app.name > settings.title] legt das Git-Programm sowie Ihre globale Identität und das Signieren fest.
 - Die Einstellungen eines einzelnen Repositorys haben für dieses Repository Vorrang vor den globalen.
 
@@ -15,7 +15,7 @@ Ein Benutzerprofil besteht aus einem Namen, einer E-Mail und einem optionalen Si
 
 So fügen Sie ein Profil hinzu:
 
-1. Wählen Sie :ui[app.name > settings.title] › :ui[settings.profiles].
+1. Wählen Sie :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles].
 2. Klicken Sie auf die Hinzufügen-Taste unter der Liste.
 3. Füllen Sie die Felder :ui[profiles.title], :ui[profiles.userName] und :ui[profiles.email] aus. Wählen Sie optional unter :ui[profiles.signingKey] einen der Schlüssel, die auf diesem Mac gefunden wurden.
 4. Klicken Sie auf :ui[profiles.create.submit].

@@ -7,7 +7,7 @@ Spooky は、Mac のほかのアプリケーションと連携します。ブラ
 
 ## 「連携」ページ {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] には 4 つの設定があります。
+:ui[app.name > settings.title] › :ui[settings.integration] には 3 つの設定があります。
 
 ### github.com からのリンク {#github-links}
 
@@ -39,11 +39,11 @@ Spooky が前回予期せず終了したときは、次の起動時に、クラ�
 
 レポートに含まれる内容は [クラッシュレポート](/reference/data-privacy/#crash-reports) を参照してください。
 
-### ツールバーボタン {#toolbar-buttons}
+## ツールバーボタン {#toolbar-buttons}
 
-ツールバーボタンは、自分で書いたスクリプトをワンクリックで実行します。:ui[toolbarButtons.title] に、作成したボタンが並びます。
+ツールバーボタンは、自分で書いたスクリプトをワンクリックで実行します。:ui[app.name > settings.title > settings.toolbar] に、作成したボタンが並びます。
 
-::screenshot[設定ウインドウの連携ページにあるツールバーボタン。表には「ステージングにデプロイ」「テストを実行」「ブラウザで開く」が並び、それぞれにアイコンとスクリプトの 1 行目があります。表の下に追加ボタンと削除ボタン、右側に「編集…」ボタンがあります。]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[設定ウインドウのツールバーページ。表には「ステージングにデプロイ」「テストを実行」「ブラウザで開く」が並び、それぞれにアイコンとスクリプトの 1 行目があります。表の下に追加ボタンと削除ボタン、右側に「編集…」ボタンがあります。]{name="settings-toolbar-buttons" frame="window"}
 
 - 作成するには、追加ボタンをクリックします。アイコンを選び、名前を付けて、スクリプトを入力します。
 - 変更するには、ボタンをダブルクリックするか、選択して :ui[toolbarButtons.edit] をクリックします。

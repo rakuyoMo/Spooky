@@ -7,7 +7,7 @@ Spooky trabaja con otras apps de tu Mac: tu navegador, las apps de comparación 
 
 ## La página Integración {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] tiene cuatro ajustes.
+:ui[app.name > settings.title] › :ui[settings.integration] tiene tres ajustes.
 
 ### Enlaces de github.com {#github-links}
 
@@ -39,11 +39,11 @@ Si Spooky se cerró de forma inesperada la última vez, al abrirlo de nuevo preg
 
 Consulta en [Informes de fallos](/reference/data-privacy/#crash-reports) qué contiene el informe.
 
-### Botones de la barra de herramientas {#toolbar-buttons}
+## Botones de la barra de herramientas {#toolbar-buttons}
 
-Un botón de la barra de herramientas ejecuta un script tuyo con un clic. :ui[toolbarButtons.title] muestra los botones que has creado.
+Un botón de la barra de herramientas ejecuta un script tuyo con un clic. :ui[app.name > settings.title > settings.toolbar] muestra los botones que has creado.
 
-::screenshot[Los botones de la barra de herramientas en la página Integración de la ventana de ajustes. La tabla muestra Desplegar en preproducción, Ejecutar pruebas y Abrir en el navegador, cada uno con su icono y la primera línea de su script. Debajo de la tabla están los botones de añadir y de eliminar, y a la derecha hay un botón para editar.]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[La página Barra de herramientas de la ventana de ajustes. La tabla muestra Desplegar en preproducción, Ejecutar pruebas y Abrir en el navegador, cada uno con su icono y la primera línea de su script. Debajo de la tabla están los botones de añadir y de eliminar, y a la derecha hay un botón para editar.]{name="settings-toolbar-buttons" frame="window"}
 
 - Para crear uno, haz clic en el botón de añadir. Elige un icono, ponle un nombre y escribe el script.
 - Para cambiar uno, haz doble clic en él, o selecciónalo y haz clic en :ui[toolbarButtons.edit].

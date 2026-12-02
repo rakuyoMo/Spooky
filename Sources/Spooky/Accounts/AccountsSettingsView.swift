@@ -4,10 +4,11 @@ import SwiftUI
 
 // MARK: - AccountsSettingsView
 
-/// Accounts 设置页：已登录账号的服务、实例地址与用户名，底部可以添加、移除与重新认证。
+/// 托管账号区：已登录账号的服务、实例地址与用户名，底部可以添加、移除与重新认证。
 ///
 /// 令牌被托管服务拒绝过的账号在用户名旁标出，需要重新认证。
 struct AccountsSettingsView: View {
+
     /// 托管账号管理与认证服务。
     let accountEngine: HostingAccountEngine
 
@@ -24,9 +25,12 @@ struct AccountsSettingsView: View {
         accountEngine.accounts
     }
 
-    /// 表格、操作条与说明。
+    /// 区标题、账号表与说明。
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(AppLocalization.text("accounts.hosting"))
+                .fontWeight(.semibold)
+
             VStack(spacing: 0) {
                 table
 
@@ -34,14 +38,13 @@ struct AccountsSettingsView: View {
 
                 actions
             }
+            .frame(height: 180)
             .overlay(Rectangle().stroke(AppPalette.color("general_border_color")))
 
             Text(AppLocalization.text("accounts.help"))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(20)
-        .frame(width: 900, height: 381)
         .alert(
             AppLocalization.text("accounts.remove.title"),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

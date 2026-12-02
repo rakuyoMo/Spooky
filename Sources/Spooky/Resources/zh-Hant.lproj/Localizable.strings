@@ -1776,6 +1776,7 @@
 "settings.appearance" = "外觀";
 "settings.gitConfig" = "Git 設定";
 "settings.integration" = "整合";
+"settings.toolbar" = "工具欄";
 "settings.appearance.label" = "外觀：";
 "appIcon.series.hideAndSeek" = "躲貓貓";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -1954,8 +1955,8 @@
 "navigation.forward.tip" = "前往下一個視圖";
 "menu.hideWindowTitle" = "隱藏視窗標題";
 "menu.showWindowTitle" = "顯示視窗標題";
-"menu.showToolbar" = "顯示工具列";
-"menu.customizeToolbar" = "自訂工具列…";
+"menu.showToolbar" = "顯示工具欄";
+"menu.customizeToolbar" = "自訂工具欄…";
 "menu.layout" = "視窗版面";
 "menu.layout.automatic" = "自動";
 "menu.layout.narrow" = "窄版";
@@ -2545,6 +2546,7 @@
 "lfs.patternsRemain.help" = "Git LFS 沒能從 .gitattributes 移除這些規則。請在儲存庫設定裡用「在編輯器中開啟」手動移除。";
 
 "settings.accounts" = "帳號";
+"accounts.hosting" = "託管帳號";
 "accounts.help" = "Spooky 用這些帳號處理 Pull Request 與 Merge Request。HTTPS 遠端屬於這些帳號時，Git 也用它們認證。權杖只儲存在你的鑰匙圈裡。";
 "accounts.service" = "服務";
 "accounts.instance" = "實例";
@@ -2954,13 +2956,12 @@
 "sshHosts.error.changed.help" = "這次修改沒有儲存。列表已換成 ~/.ssh/config 現在的內容，請重新修改。";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "工具列按鈕：";
 "toolbarButtons.name" = "名稱";
 "toolbarButtons.script" = "腳本";
-"toolbarButtons.empty" = "沒有工具列按鈕";
+"toolbarButtons.empty" = "沒有工具欄按鈕";
 "toolbarButtons.add" = "加入工具列按鈕";
 "toolbarButtons.edit" = "編輯…";
-"toolbarButtons.help" = "選擇「%1$@ › %2$@」，把這些按鈕放到工具列上。";
+"toolbarButtons.help" = "選擇「%1$@ › %2$@」，把這些按鈕放到工具欄上。";
 "toolbarButtons.delete.title" = "刪除工具列按鈕";
 "toolbarButtons.delete.message" = "將刪除按鈕「%@」及其腳本，並從工具列上移除這個按鈕。";
 "toolbarButtons.delete.submit" = "刪除";
