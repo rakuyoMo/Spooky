@@ -13,7 +13,7 @@ import TestSupport
 struct HostAliasRecordsTests {
     /// 这台主机上的仓库书签改指向新别名，文件夹里的也算，名称前缀随之更换；按仓库记的偏好、克隆目录与保存的凭据换到新别名下。
     /// 别的主机与本机仓库的书签、偏好与凭据都不动。
-    @Test("改别名后书签、偏好与凭据换到新别名")
+    @Test("单字母别名改名后书签、偏好与凭据换到新别名")
     func rename() throws {
         let temporary = try TemporaryKeychain()
         defer { temporary.remove() }
@@ -23,10 +23,11 @@ struct HostAliasRecordsTests {
         let persistence = UserDefaultsPersistence(defaults: defaults)
         let bookmarks = RepositoryBookmarks(defaults: defaults)
 
-        let app = RepositoryLocation.remote(host: "old", path: "/srv/应用 app")
-        let library = RepositoryLocation.remote(host: "old", path: "/srv/lib")
-        let elsewhere = RepositoryLocation.remote(host: "older", path: "/srv/应用 app")
-        let local = RepositoryLocation.local(path: "/tmp/old:repo")
+        let app = RepositoryLocation.remote(host: "b", path: "/srv/应用 app")
+        let library = RepositoryLocation.remote(host: "b", path: "/srv/lib")
+        let elsewhere = RepositoryLocation.remote(host: "box", path: "/srv/应用 app")
+        let local = RepositoryLocation.local(path: "/tmp/b:repo")
+        let drive = RepositoryLocation.local(path: #"b:\srv\repo"#)
 
         let renamedApp = RepositoryLocation.remote(host: "new", path: "/srv/应用 app")
         let renamedLibrary = RepositoryLocation.remote(host: "new", path: "/srv/lib")
@@ -43,7 +44,7 @@ struct HostAliasRecordsTests {
         let fetched = Date(timeIntervalSince1970: 1000)
         let chosen = ServerLocalLocation.chosenFolder(URL(filePath: "/Volumes/app"))
 
-        for repository in [app, elsewhere, local] {
+        for repository in [app, elsewhere, local, drive] {
             ServerLocalLocation.store(chosen, for: repository, defaults: defaults)
             WorkingCopyListMode.store(.tree, for: repository, defaults: defaults)
             RemoteFetchTimes.record("origin", in: repository, at: fetched, persistence: persistence)
@@ -58,24 +59,24 @@ struct HostAliasRecordsTests {
         // 只在旧偏好键里指定过文件夹、还没读过的仓库
         defaults.set([library.displayPath: "/Volumes/lib"], forKey: ServerLocalLocation.legacyKey)
 
-        ServerCloneDirectories.remember("/srv", for: "old", in: defaults)
-        ServerCloneDirectories.remember("/data", for: "older", in: defaults)
+        ServerCloneDirectories.remember("/srv", for: "b", in: defaults)
+        ServerCloneDirectories.remember("/data", for: "box", in: defaults)
 
         let services = (
-            old: RemoteCallbackPresenter.keychainService(for: "old"),
+            old: RemoteCallbackPresenter.keychainService(for: "b"),
             new: RemoteCallbackPresenter.keychainService(for: "new"),
-            older: RemoteCallbackPresenter.keychainService(for: "older")
+            older: RemoteCallbackPresenter.keychainService(for: "box")
         )
 
         try keychain.setPassword("secret", service: services.old, account: "password")
         try keychain.setPassword("me", service: services.old, account: "username")
         try keychain.setPassword("kept", service: services.older, account: "password")
 
-        HostAliasRecords.rename("old", to: "new", bookmarks: bookmarks, defaults: defaults, keychain: keychain)
+        HostAliasRecords.rename("b", to: "new", bookmarks: bookmarks, defaults: defaults, keychain: keychain)
 
         // 书签：这台主机上的两个仓库换到新别名，位置与所在的文件夹不变
         #expect(bookmarks.repositories.compactMap(\.location) == [renamedLibrary, renamedApp, elsewhere, local])
-        #expect(bookmarks.repositories.map(\.displayName) == ["new:lib", "new:应用 app", "older:应用 app", "old:repo"])
+        #expect(bookmarks.repositories.map(\.displayName) == ["new:lib", "new:应用 app", "box:应用 app", "b:repo"])
         #expect(bookmarks.bookmark(for: renamedLibrary).flatMap { bookmarks.parent(of: $0.id) } == folder)
         #expect(!bookmarks.isMissing(renamedApp))
         #expect(RepositoryBookmarks(defaults: defaults).items == bookmarks.items)
@@ -97,9 +98,10 @@ struct HostAliasRecordsTests {
         #expect(hasRecords(renamedApp))
         #expect(hasRecords(elsewhere))
         #expect(hasRecords(local))
+        #expect(hasRecords(drive))
 
         for key in HostAliasRecords.repositoryKeys {
-            #expect(!(defaults.dictionary(forKey: key) ?? [:]).keys.contains { $0.hasPrefix("old:") })
+            #expect(!(defaults.dictionary(forKey: key) ?? [:]).keys.contains { $0.hasPrefix("b:/") })
         }
 
         #expect(
@@ -109,8 +111,8 @@ struct HostAliasRecordsTests {
 
         // 克隆目录
         #expect(ServerCloneDirectories.directory(for: "new", in: defaults) == "/srv")
-        #expect(ServerCloneDirectories.directory(for: "old", in: defaults) == nil)
-        #expect(ServerCloneDirectories.directory(for: "older", in: defaults) == "/data")
+        #expect(ServerCloneDirectories.directory(for: "b", in: defaults) == nil)
+        #expect(ServerCloneDirectories.directory(for: "box", in: defaults) == "/data")
 
         // 保存的凭据
         #expect(keychain.password(service: services.new, account: "password") == "secret")

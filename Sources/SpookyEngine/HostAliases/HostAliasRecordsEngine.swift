@@ -60,7 +60,7 @@ public enum HostAliasRecordsEngine {
     }
 
     /// 重命名字典中属于指定主机别名的仓库键。
-    private static func remapKeys<Value>(
+    package static func remapKeys<Value>(
         in records: [String: Value],
         from alias: String,
         to renamed: String
@@ -68,8 +68,11 @@ public enum HostAliasRecordsEngine {
         var updated = records
         var changed = false
 
+        // 改名时已知目标 SSH 别名，匹配其 POSIX 根路径可识别 b:/srv/repo 这类旧键
         for (id, value) in records {
-            guard let location = RepositoryLocation(displayPath: id), location.host == alias else {
+            let kind: RepositoryLocation.Kind? = id.hasPrefix(alias + ":/") ? .remote : nil
+
+            guard let location = RepositoryLocation(displayPath: id, kind: kind), location.host == alias else {
                 continue
             }
 

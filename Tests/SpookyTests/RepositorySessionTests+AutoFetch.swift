@@ -238,19 +238,33 @@ extension RepositorySessionTests {
         #expect(scheduler.nextCheck == nil)
 
         // 仓库还没读出快照时，进入获取保留待执行状态，不提前放弃
-        let unloaded = RepositorySession()
+        let unloaded = RepositorySession(makeRunner: { _ in runner })
         unloaded.display(repository)
         defer { unloaded.close() }
 
         let waiting = conditions.scheduler(for: unloaded, settings: settings)
+        waiting.start()
+        defer { waiting.stop() }
+
         waiting.entered()
         #expect(await waiting.check(now: now).isEmpty)
         #expect(waiting.isPendingEnterFetch)
         #expect(waiting.nextCheck == now)
 
+        // 仓库就绪前关闭开关，即使周期保持 Never，这次进入获取也会立即取消
+        settings.setFetchesOnEnter(false)
+        #expect(!waiting.isPendingEnterFetch)
+        #expect(waiting.nextCheck == nil)
+
+        // 会话的 display 只切换仓库位置，窗口会另行启动首次刷新
+        unloaded.refresh()
+        await unloaded.waitForRefresh()
+        await untilFinished { unloaded.history.activeTasks }
+        try #require(unloaded.canFetch)
+        #expect(await waiting.check(now: now).isEmpty)
+
         // 关闭 “进入时获取” 后，进入仓库视图只按周期重新计时，不忽略上次获取时刻
         settings.setAutoFetchInterval(300)
-        settings.setFetchesOnEnter(false)
         #expect(!scheduler.fetchesOnEnter)
 
         scheduler.entered()

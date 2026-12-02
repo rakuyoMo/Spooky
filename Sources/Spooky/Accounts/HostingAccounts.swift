@@ -64,6 +64,15 @@ extension KeychainHostingCredentials {
 @MainActor
 @Observable
 final class HostingAccounts {
+    /// 单次续期的身份与结果；重新认证后，旧任务凭身份判断是否还能写回。
+    private struct Renewal {
+        /// 本次续期的唯一标识。
+        let id: UUID
+
+        /// 续期的访问令牌；账号已移除时为 nil。
+        let task: Task<String?, any Error>
+    }
+
     /// 偏好键，值为账号数组的 JSON。
     static let key = "hostingAccounts"
 
@@ -98,7 +107,7 @@ final class HostingAccounts {
 
     /// 进行中的续期，按账号标识存放；同一账号同时只有一个续期，其它取令牌的调用等它的结果。
     @ObservationIgnored
-    private var renewals: [UUID: Task<OAuthToken, any Error>] = [:]
+    private var renewals: [UUID: Renewal] = [:]
 
     /// 读出持久化端口里的账号；内容损坏时视为没有账号。
     ///
@@ -191,6 +200,9 @@ final class HostingAccounts {
         // 先写钥匙串，写不进去时账号列表保持原样
         try credentials.setToken(token, for: account)
 
+        // 新凭据已生效，发出时用的是旧凭据的续期失去写回资格
+        renewals[account.id] = nil
+
         if let index = items.firstIndex(where: { $0.id == account.id }) {
             items[index] = account
         } else {
@@ -222,8 +234,10 @@ final class HostingAccounts {
         try save(user, on: instance, authentication: authentication, token: Self.encode(token))
     }
 
-    /// 移除账号并删除它的令牌。
+    /// 移除账号、删除它的令牌，并废弃该账号正在进行的续期。
     func remove(_ account: HostingAccount) {
+        // 续期晚于移除返回时，不能重建已删除的钥匙串条目
+        renewals[account.id] = nil
         credentials.removeToken(for: account)
         gitRejectedAccounts.remove(account.id)
         items.removeAll { $0.id == account.id }
@@ -278,7 +292,7 @@ extension HostingAccounts {
     func token(for account: HostingAccount) async throws -> String? {
         // 同一账号已有续期在跑：等它的结果，不再发第二次
         if let renewal = renewals[account.id] {
-            return try await renewal.value.accessToken
+            return try await renewal.task.value
         }
 
         guard let stored = credentials.token(for: account) else {
@@ -294,19 +308,39 @@ extension HostingAccounts {
             return token.accessToken
         }
 
-        let renewal = Task { try await renew(account, refreshToken: refreshToken) }
-        renewals[account.id] = renewal
-        defer { renewals[account.id] = nil }
+        // 将写回资格绑定到这次请求，让迟到的旧任务与它的等待者都能识别凭据已被替换
+        let id = UUID()
+        let task = Task { try await renew(account, refreshToken: refreshToken, id: id) }
+        renewals[account.id] = Renewal(id: id, task: task)
 
-        return try await renewal.value.accessToken
+        return try await task.value
     }
 
-    /// 续期并把新令牌写回钥匙串；刷新令牌被拒时把账号标为需要重新认证。
-    private func renew(_ account: HostingAccount, refreshToken: String) async throws -> OAuthToken {
+    /// 续期仍有效时写回结果或标记重新认证；凭据已换过时改取当前账号的令牌。
+    private func renew(_ account: HostingAccount, refreshToken: String, id: UUID) async throws -> String? {
+        let result: Result<OAuthToken, any Error>
+
         do {
-            let renewed = try await renewToken(account.instance, refreshToken)
+            result = .success(try await renewToken(account.instance, refreshToken))
+        } catch {
+            result = .failure(error)
+        }
+
+        // 同一次请求的成功和失败都只作用于发出请求时的凭据
+        guard renewals[account.id]?.id == id else {
+            guard let current = items.first(where: { $0.id == account.id }) else {
+                return nil
+            }
+
+            return try await token(for: current)
+        }
+
+        renewals[account.id] = nil
+
+        do {
+            let renewed = try result.get()
             try credentials.setToken(Self.encode(renewed), for: account)
-            return renewed
+            return renewed.accessToken
         } catch HostingError.unauthorized(let message) {
             markNeedsReauthentication(account)
             throw HostingError.unauthorized(message)

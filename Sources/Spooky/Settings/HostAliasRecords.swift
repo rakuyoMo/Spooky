@@ -45,23 +45,11 @@ enum HostAliasRecords {
         )
 
         // 侧边栏展开态属于纯 macOS UI 偏好，字典值为数组而非强类型标量，留在 UI 层按原格式迁移
-        guard let records = defaults.dictionary(forKey: SidebarExpansion.storageKey) else {
-            return
-        }
+        guard
+            let records = defaults.dictionary(forKey: SidebarExpansion.storageKey),
+            let updated = HostAliasRecordsEngine.remapKeys(in: records, from: alias, to: renamed)
+        else { return }
 
-        var updated = records
-
-        for (id, record) in records {
-            guard let location = RepositoryLocation(displayPath: id), location.host == alias else {
-                continue
-            }
-
-            updated[id] = nil
-            updated[RepositoryLocation.remote(host: renamed, path: location.path).displayPath] = record
-        }
-
-        if updated.keys != records.keys {
-            defaults.set(updated, forKey: SidebarExpansion.storageKey)
-        }
+        defaults.set(updated, forKey: SidebarExpansion.storageKey)
     }
 }
