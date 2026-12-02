@@ -37,6 +37,8 @@ Spooky crée le dossier, en fait un dépôt Git vide, l’ajoute au groupe séle
 
 Le clonage copie un dépôt et son historique depuis un dépôt distant dans un nouveau dossier.
 
+::screenshot[La boîte de dialogue de clonage avec une URL GitHub. La machine de destination est staging et le dossier sur ce serveur est /srv/git.]{name="repositories-clone" frame="dialog"}
+
 1. Dans le menu du bouton d’ajout, choisissez :ui[clone.menu], ou appuyez sur <kbd>⌃⌘C</kbd>.
 2. Dans :ui[clone.url], saisissez l’adresse du dépôt, par exemple une adresse qui commence par `https://` ou `git@`.
 3. Dans :ui[clone.to], choisissez :ui[clone.machine.local] ou un serveur. Les serveurs que vous utilisez déjà figurent dans la liste. Pour en utiliser un autre, choisissez :ui[clone.machine.other] et saisissez son :ui[remote.host].

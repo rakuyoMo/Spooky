@@ -30,7 +30,7 @@ Les réglages propres à un seul dépôt, comme son identité et sa signature, s
 
 La page :ui[settings.general] est une longue liste. Les sections ci-dessous la suivent de haut en bas.
 
-::screenshot[La page Général de la fenêtre Réglages, avec l’emplacement des clones, l’app de terminal, les options d’opérations et de confirmation, les options d’historique et de diff, et les options de la liste de fichiers.]{name="settings-general" frame="window"}
+::screenshot[La page Général des réglages, avec la récupération périodique et la case de récupération à l’ouverture d’un dépôt.]{name="settings-general" frame="window"}
 
 ### Clonage et terminal {#cloning}
 
@@ -44,6 +44,7 @@ La page :ui[settings.general] est une longue liste. Les sections ci-dessous la s
 | Réglage | Par défaut | Ce qu’il fait |
 |---|---|---|
 | :ui[settings.autoFetch] | Toutes les 30 minutes | La fréquence à laquelle Spooky récupère en arrière-plan. Consultez [Récupérer automatiquement](/guide/branches/sync/#auto-fetch). |
+| :ui[settings.fetchOnEnter] | Activée | Récupère les changements à l’ouverture d’un dépôt ou au passage à un autre, même si la récupération périodique est désactivée. Voir [Récupération automatique](/guide/branches/sync/#auto-fetch). |
 | :ui[stash.offerAutoStash] | Activé | Quand des modifications locales bloquent une opération, demande s’il faut d’abord les remiser. Consultez [Remisage automatique](/guide/work/stash/#auto-stash). |
 | :ui[settings.autoUpdateSubmodules] | Désactivé | Met à jour les sous-modules extraits après les opérations qui déplacent leurs pointeurs, sans rien demander. Consultez [Mettre à jour après d’autres opérations](/guide/advanced/submodules/#auto-update). |
 | :ui[branch.cleanNames] | Activé | Corrige pour Git les noms des branches, des tags et des dépôts distants pendant la saisie. Consultez [Créer une branche](/guide/branches/branches/#create). |

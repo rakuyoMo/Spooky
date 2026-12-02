@@ -37,6 +37,8 @@ Spooky가 폴더를 만들고, 그 폴더를 빈 Git 저장소로 만들고, 선
 
 복제는 원격에 있는 저장소와 그 기록을 새 폴더로 복사합니다.
 
+::screenshot[GitHub URL을 입력한 복제 대화상자입니다. 대상은 staging 서버에 있는 /srv/git 폴더입니다.]{name="repositories-clone" frame="dialog"}
+
 1. 추가 버튼의 메뉴에서 :ui[clone.menu]를 선택하거나 <kbd>⌃⌘C</kbd>를 누릅니다.
 2. :ui[clone.url]에 저장소의 주소를 입력합니다. 예를 들어 `https://`나 `git@`로 시작하는 주소입니다.
 3. :ui[clone.to]에서 :ui[clone.machine.local]이나 서버를 선택합니다. 이미 쓰고 있는 서버는 목록에 있습니다. 다른 서버를 쓰려면 :ui[clone.machine.other]를 선택하고 :ui[remote.host]을 입력합니다.

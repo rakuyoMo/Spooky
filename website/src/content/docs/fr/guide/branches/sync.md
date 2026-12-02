@@ -145,7 +145,9 @@ Les menus contextuels ont aussi des versions rapides, comme :ui[sync.quickFetchN
 
 Spooky peut récupérer en arrière-plan pour que les branches distantes et les compteurs ↓ restent à jour. Choisissez la fréquence dans :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch] : :ui[settings.autoFetch.never], toutes les 5, 10 ou 30 minutes, ou :ui[settings.autoFetch.hour]. Au début, c’est toutes les 30 minutes. Consultez [Opérations](/guide/settings/general/#operations).
 
-- Spooky cherche les dépôts distants à récupérer environ 10 secondes après l’ouverture d’un dépôt, puis toutes les quelques minutes. Un dépôt distant est à récupérer s’il ne l’a jamais été, ou si l’intervalle s’est écoulé depuis sa dernière récupération.
+Par défaut, Spooky récupère aussi les changements à l’ouverture d’un dépôt ou au passage à un autre. Cela fonctionne même si la récupération périodique est réglée sur :ui[settings.autoFetch.never]. Désactivez :ui[settings.fetchOnEnter] sur la même page de réglages pour arrêter cette récupération.
+
+- Lors de la récupération périodique, Spooky traite les dépôts distants qui n’ont encore jamais été consultés ou pour lesquels l’intervalle depuis la dernière récupération est écoulé.
 - La récupération n’a lieu que si la fenêtre affiche le dépôt et qu’aucune zone de dialogue n’est ouverte. Elle continue quand Spooky est en arrière-plan.
 - Elle ne démarre que si rien d’autre ne s’exécute dans le dépôt. Si vous lancez une opération pendant une récupération, celle-ci s’arrête et laisse passer la vôtre. :ui[activity.title] note pour quelle opération elle s’est arrêtée.
 - Elle ne demande jamais de mot de passe. Si elle échoue, l’erreur n’apparaît que dans :ui[activity.title].

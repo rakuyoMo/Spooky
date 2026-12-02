@@ -36,6 +36,8 @@ Spooky 核对账号时，对话框底部写着 :ui[accounts.validating]。点 :u
 
 想改用令牌，在 :ui[accounts.authentication] 里选 :ui[accounts.authentication.token]。令牌需要 `repo` 和 `read:org` 两个权限范围。
 
+如果 GitHub 发的是有期限的访问令牌，并且附带刷新令牌，Spooky 在需要使用快到期的令牌时会自动续期。如果 GitHub 拒绝刷新令牌，请 [重新认证账号](#manage)。
+
 ### GitLab.com {#gitlab-com}
 
 粘贴一个带 `api` 权限范围的个人访问令牌。
@@ -116,10 +118,10 @@ Git 拒绝了令牌时，这一次的命令会失败。之后 Git 访问这个�
 
 Spooky 从你的 Mac 访问托管服务，服务器仓库也一样：
 
-- GitHub：在浏览器里授权时访问 `github.com`，其余都访问 `api.github.com`。
+- GitHub：在浏览器里授权和续期令牌时访问 `github.com`，API 请求发往 `api.github.com`。
 - GitLab：`gitlab.com`，或者你自己的 GitLab 的地址。
 
-添加或重新认证账号时会访问，用到账号的功能时也会访问：Pull Request 和 Merge Request 列表以及在那里做的操作、`#` 后面的 Issue 编号、分支整理里的状态，以及发布仓库。用用户名和密码登录的账号还会去那里续期令牌。
+添加或重新认证账号时会访问，用到账号的功能时也会访问：Pull Request 和 Merge Request 列表以及在那里做的操作、`#` 后面的 Issue 编号、分支整理里的状态，以及发布仓库。
 
 这些请求每一个都会出现在 :ui[activity.title] 窗口的 :ui[activity.service] 页里。
 

@@ -59,7 +59,7 @@ Git 設定不會被推送，所以這些都不會到遠端。伺服器儲存庫�
 | `gravatar.com` | 顯示提交作者的大頭貼 |
 | `github.com` 上 Spooky 的發布頁 | 檢查更新 |
 
-自動擷取預設每 30 分鐘一次。想改的話，開啟 :ui[app.name > settings.title]，按一下 :ui[settings.general]，在 :ui[settings.autoFetch] 旁邊選一項。選 :ui[settings.autoFetch.never]，就只在你自己操作時擷取。見 [操作](/guide/settings/general/#operations)。
+定期擷取預設每 30 分鐘一次。想改的話，開啟 :ui[app.name > settings.title]，按一下 :ui[settings.general]，在 :ui[settings.autoFetch] 旁邊選一項。想只手動擷取，選 :ui[settings.autoFetch.never]，再取消勾選 :ui[settings.fetchOnEnter]。見 [操作](/guide/settings/general/#operations)。
 
 取提交作者的大頭貼時，Gravatar 拿到的是作者電子郵件的雜湊值，不是電子郵件本身。下載過的大頭貼只留在記憶體裡，結束 Spooky 就沒有了。GitHub 與 GitLab 使用者的大頭貼來自這兩個服務。設定裡沒有關掉大頭貼的選項。
 

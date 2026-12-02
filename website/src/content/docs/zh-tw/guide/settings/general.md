@@ -30,7 +30,7 @@ description: "認識設定視窗，以及一般、更新、環境三頁的選項
 
 :ui[settings.general] 頁很長，下面幾節按從上到下的順序介紹。
 
-::screenshot[設定視窗的一般頁，列著複製位置、終端機程式、操作與確認的選項、歷史與 Diff 的選項，以及檔案列表的選項。]{name="settings-general" frame="window"}
+::screenshot[設定的一般頁，顯示定期擷取的間隔，以及進入儲存庫時擷取遠端的勾選框。]{name="settings-general" frame="window"}
 
 ### 複製與終端機 {#cloning}
 
@@ -44,6 +44,7 @@ description: "認識設定視窗，以及一般、更新、環境三頁的選項
 | 設定 | 預設 | 作用 |
 |---|---|---|
 | :ui[settings.autoFetch] | 每 30 分鐘 | Spooky 在背景擷取的頻率。見 [自動擷取](/guide/branches/sync/#auto-fetch)。 |
+| :ui[settings.fetchOnEnter] | 開啟 | 開啟儲存庫或切換到另一個儲存庫時擷取遠端，即使已關閉定期擷取也會執行。見 [自動擷取](/guide/branches/sync/#auto-fetch)。 |
 | :ui[stash.offerAutoStash] | 開啟 | 本機變更擋住操作時，問要不要先儲藏它們。見 [自動儲藏](/guide/work/stash/#auto-stash)。 |
 | :ui[settings.autoUpdateSubmodules] | 關閉 | 操作移動了已簽出子模組的指標後，不問就更新它們。見 [在別的操作之後更新](/guide/advanced/submodules/#auto-update)。 |
 | :ui[branch.cleanNames] | 開啟 | 輸入時把分支、標籤與遠端的名稱改成 Git 接受的樣子。見 [新增分支](/guide/branches/branches/#create)。 |

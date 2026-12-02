@@ -145,7 +145,9 @@ Right-click menus have quick versions too, such as :ui[sync.quickFetchNamed]{1="
 
 Spooky can fetch in the background, so the remote branches and ↓ counts stay current. Choose how often in :ui[app.name > settings.title] › :ui[settings.general] › :ui[settings.autoFetch]: :ui[settings.autoFetch.never], every 5, 10, or 30 minutes, or :ui[settings.autoFetch.hour]. It’s every 30 minutes at first. See [Operations](/guide/settings/general/#operations).
 
-- Spooky looks for remotes that are due about 10 seconds after a repository opens, and every few minutes after that. A remote is due when it was never fetched, or when the interval has passed since its last fetch.
+By default, Spooky also fetches when you open or switch to a repository. This works even when scheduled fetching is set to :ui[settings.autoFetch.never]. Turn off :ui[settings.fetchOnEnter] on the same settings page to stop it.
+
+- For scheduled fetching, Spooky looks for remotes whose interval has passed since their last fetch, or that have never been fetched.
 - It fetches only while the window shows the repository and no dialog is open. It keeps going while Spooky is in the background.
 - It starts only when nothing else is running in the repository. If you start something while it’s fetching, it stops and lets yours go first. :ui[activity.title] notes which operation it stopped for.
 - It never asks for passwords. If it fails, the error only shows up in :ui[activity.title].

@@ -59,7 +59,7 @@ Git の設定はプッシュされないので、これらがリモートに届�
 | `gravatar.com` | コミットの作成者の画像を表示するため |
 | `github.com`（Spooky のリリース） | アップデートを確認するため |
 
-自動フェッチは、デフォルトでは 30 分ごとに実行されます。変更するには、:ui[app.name > settings.title] を開いて :ui[settings.general] をクリックし、:ui[settings.autoFetch] の横でオプションを選びます。自分で操作したときだけフェッチするには、:ui[settings.autoFetch.never] を選びます。[操作](/guide/settings/general/#operations) を参照してください。
+定期取得は、初期設定では 30 分ごとに実行されます。変更するには、:ui[app.name > settings.title] を開いて :ui[settings.general] をクリックし、:ui[settings.autoFetch] の横でオプションを選びます。手動でのみ取得する場合は :ui[settings.autoFetch.never] を選び、:ui[settings.fetchOnEnter] をオフにします。[操作](/guide/settings/general/#operations) を参照してください。
 
 コミットの作成者の画像を取得するとき、Gravatar が受け取るのは作成者のメールアドレスのハッシュで、アドレスそのものではありません。ダウンロードした画像はメモリにだけ置かれ、Spooky を終了すると消えます。GitHub と GitLab のユーザの画像は、それらのサービスから取得します。画像をオフにする設定はありません。
 

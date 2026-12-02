@@ -36,6 +36,8 @@ Wenn der Code abläuft oder Sie den Zugriff im Browser ablehnen, beginnen Sie vo
 
 Um stattdessen ein Token zu verwenden, wählen Sie neben :ui[accounts.authentication] die Option :ui[accounts.authentication.token]. Das Token braucht die Scopes `repo` und `read:org`.
 
+Wenn GitHub ein ablaufendes Zugriffstoken und ein Aktualisierungstoken ausstellt, erneuert Spooky den Zugriff automatisch, sobald kurz vor dem Ablauf ein Token benötigt wird. Wenn GitHub das Aktualisierungstoken ablehnt, [authentifizieren Sie das Konto erneut](#manage).
+
 ### GitLab.com {#gitlab-com}
 
 Setzen Sie ein persönliches Zugriffstoken mit dem Scope `api` ein.
@@ -116,10 +118,10 @@ Token gelangen weder in die Einträge unter :ui[activity.title] noch in die Prot
 
 Spooky kommuniziert von Ihrem Mac aus mit dem Dienst, auch bei Server-Repositorys:
 
-- GitHub: `github.com`, während Sie im Browser autorisieren, und `api.github.com` für alles andere.
+- GitHub: `github.com` für die Autorisierung im Browser und die Token-Erneuerung, `api.github.com` für API-Anfragen.
 - GitLab: `gitlab.com` oder die Adresse Ihres eigenen GitLab.
 
-Das geschieht, wenn Sie einen Account hinzufügen oder erneut authentifizieren und wenn Sie nutzen, wofür der Account da ist: die Liste der Pull Requests und Merge Requests und was Sie dort tun, Issue-Nummern nach `#`, den Status in der Branch-Übersicht und das Veröffentlichen eines Repositorys. Accounts, die mit Benutzername und Passwort angemeldet wurden, erneuern dort auch ihre Token.
+Das geschieht, wenn Sie einen Account hinzufügen oder erneut authentifizieren und wenn Sie nutzen, wofür der Account da ist: die Liste der Pull Requests und Merge Requests und was Sie dort tun, Issue-Nummern nach `#`, den Status in der Branch-Übersicht und das Veröffentlichen eines Repositorys.
 
 Jede dieser Anfragen erscheint auf der Seite :ui[activity.service] des Fensters :ui[activity.title].
 

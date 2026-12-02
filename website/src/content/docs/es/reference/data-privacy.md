@@ -59,7 +59,7 @@ De la configuración de Git no se hace push, así que nada de esto llega a tus r
 | `gravatar.com` | Para mostrar las imágenes de los autores de los commits |
 | `github.com`, por las versiones de Spooky | Para buscar actualizaciones |
 
-El fetch automático se ejecuta cada 30 minutos de forma predeterminada. Para cambiarlo, abre :ui[app.name > settings.title], haz clic en :ui[settings.general] y elige una opción junto a :ui[settings.autoFetch]. Selecciona :ui[settings.autoFetch.never] para hacer fetch solo cuando tú lo pidas. Consulta [Operaciones](/guide/settings/general/#operations).
+El fetch periódico se ejecuta cada 30 minutos de forma predeterminada. Para cambiarlo, abre :ui[app.name > settings.title], haz clic en :ui[settings.general] y elige una opción junto a :ui[settings.autoFetch]. Si solo quieres obtener cambios de forma manual, selecciona :ui[settings.autoFetch.never] y desactiva :ui[settings.fetchOnEnter]. Consulta [Operaciones](/guide/settings/general/#operations).
 
 Para la imagen del autor de un commit, Gravatar recibe un hash de la dirección de correo del autor, no la dirección. Las imágenes descargadas solo se quedan en memoria, y desaparecen cuando sales de Spooky. Las imágenes de los usuarios de GitHub y GitLab vienen de esos servicios. No hay ningún ajuste para desactivar las imágenes.
 

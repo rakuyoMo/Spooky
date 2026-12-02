@@ -9,7 +9,7 @@ description: "查看 Spooky 对 macOS、Git 与服务器的要求。"
 
 | 项目 | 要求 |
 |---|---|
-| macOS | macOS 15 或更高版本 |
+| macOS | 从 Spooky 1.3.0-beta.1 起支持 macOS 15 或更高版本。Spooky 1.2.x 需要 macOS 26 或更高版本。 |
 | Git | Git 2.41.0 或更高版本。Spooky 默认用 `/usr/bin/git`，想换的话，在 :ui[app.name > settings.title] › :ui[settings.gitConfig] 的 :ui[settings.gitProgram] 里选。如果 macOS 15 的系统 Git 低于 2.41.0，可用 `brew install git` 等方式安装新版，再到这里选用。详见 [Git 程序](/guide/settings/identity/#git-program)。 |
 | SSH | macOS 自带的 SSH。服务器仓库用它来连接。 |
 

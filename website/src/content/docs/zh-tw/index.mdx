@@ -21,7 +21,7 @@ import ServerDiagram from '~/components/home/ServerDiagram.astro';
     { text: '下載', link: 'https://github.com/rakuyoMo/Spooky/releases', variant: 'primary' },
     { text: '閱讀手冊', link: '/guide/', variant: 'secondary' },
   ]}
-  note="免費開源 · macOS 15 或以上版本"
+  note="免費開源 · Spooky 1.3.0-beta.1 起支援 macOS 15+"
 />
 
 <Section
@@ -78,7 +78,7 @@ Spooky 用伺服器上的 Git，檔案經 SSH 讀寫。
   ]}
 >
 
-選 :ui[action.addRemote]，填上 `~/.ssh/config` 裡的主機別名，再輸入或瀏覽到伺服器上儲存庫的路徑。
+選 :ui[action.addRemote]，從 SSH 設定選一個主機別名，再輸入或瀏覽到伺服器上儲存庫的路徑。
 
 Spooky 檢查連線之後開啟儲存庫。
 
@@ -105,6 +105,8 @@ Spooky 檢查連線之後開啟儲存庫。
 在工具列上擷取、拉取、推送。
 
 把分支拖到目前分支上就是合併，拖的時候按住 <kbd>⌥</kbd> 就是重定基底。
+
+也可以加入 [自訂工具列按鈕](/guide/settings/integration/#toolbar-buttons)，按一下就在這台 Mac 上執行自己的指令稿。
 
 </Feature>
 

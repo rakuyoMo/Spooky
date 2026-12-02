@@ -37,6 +37,8 @@ Spooky erstellt den Ordner, macht daraus ein leeres Git-Repository, fügt es der
 
 Beim Klonen wird ein Repository samt Verlauf von einem Remote in einen neuen Ordner kopiert.
 
+::screenshot[Der Dialog zum Klonen mit einer GitHub-URL. Der Zielrechner ist staging und der Ordner auf dem Server ist /srv/git.]{name="repositories-clone" frame="dialog"}
+
 1. Wählen Sie aus dem Menü der Hinzufügen-Taste :ui[clone.menu] oder drücken Sie <kbd>⌃⌘C</kbd>.
 2. Geben Sie unter :ui[clone.url] die Adresse des Repositorys ein, zum Beispiel eine, die mit `https://` oder `git@` beginnt.
 3. Wählen Sie unter :ui[clone.to] entweder :ui[clone.machine.local] oder einen Server. Server, die Sie bereits verwenden, stehen in der Liste. Für einen anderen wählen Sie :ui[clone.machine.other] und geben dessen :ui[remote.host] ein.

@@ -21,7 +21,7 @@ import ServerDiagram from '~/components/home/ServerDiagram.astro';
     { text: 'ダウンロード', link: 'https://github.com/rakuyoMo/Spooky/releases', variant: 'primary' },
     { text: 'ガイドを読む', link: '/guide/', variant: 'secondary' },
   ]}
-  note="無料のオープンソース · macOS 15 以降"
+  note="無料のオープンソース · Spooky 1.3.0-beta.1 から macOS 15 以降に対応"
 />
 
 <Section
@@ -78,7 +78,7 @@ Spooky はサーバの Git を使い、ファイルは SSH で読み書きしま
   ]}
 >
 
-:ui[action.addRemote] を選び、`~/.ssh/config` のホストエイリアスを入力して、サーバ上のリポジトリのパスを入力するかブラウズして選びます。
+:ui[action.addRemote] を選び、SSH 設定からホストエイリアスを選びます。次に、サーバ上のリポジトリのパスを入力するか、ブラウズして選びます。
 
 Spooky が接続を確認して、リポジトリを開きます。
 
@@ -105,6 +105,8 @@ Spooky が接続を確認して、リポジトリを開きます。
 フェッチ、プル、プッシュはツールバーから行えます。
 
 ブランチを現在のブランチにドラッグするとマージ、<kbd>⌥</kbd> を押しながらドラッグするとそのブランチへのリベースになります。
+
+[独自のツールバーボタン](/guide/settings/integration/#toolbar-buttons)を追加すると、Mac 上でスクリプトをワンクリックで実行できます。
 
 </Feature>
 

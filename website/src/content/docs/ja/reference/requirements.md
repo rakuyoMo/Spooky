@@ -9,7 +9,7 @@ description: "Spooky が macOS、Git、サーバに求める条件を確認し�
 
 | 項目 | 要件 |
 |---|---|
-| macOS | macOS 15 以降 |
+| macOS | Spooky 1.3.0-beta.1 から macOS 15 以降に対応しています。Spooky 1.2.x には macOS 26 以降が必要です。 |
 | Git | Git 2.41.0 以降。:ui[app.name > settings.title] › :ui[settings.gitConfig] の :ui[settings.gitProgram] の横で別のものを選ばない限り、Spooky は `/usr/bin/git` を使います。macOS 15 のシステム標準の Git が 2.41.0 未満の場合は、`brew install git` などで新しいバージョンをインストールし、そこで選択してください。[Git プログラム](/guide/settings/identity/#git-program) を参照してください。 |
 | SSH | macOS に付属する SSH。サーバリポジトリはこれで接続します。 |
 

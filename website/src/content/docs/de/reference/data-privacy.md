@@ -59,7 +59,7 @@ Die Git-Konfiguration wird nicht gepusht, nichts davon erreicht also Ihre Remote
 | `gravatar.com` | Um Bilder von Commit-Autoren zu zeigen |
 | `github.com`, für die Releases von Spooky | Um nach Updates zu suchen |
 
-Das automatische Abrufen läuft standardmäßig alle 30 Minuten. Um das zu ändern, öffnen Sie :ui[app.name > settings.title], klicken Sie auf :ui[settings.general] und wählen Sie neben :ui[settings.autoFetch] eine Option. Wählen Sie :ui[settings.autoFetch.never], um nur auf Ihre Anforderung abzurufen. Siehe [Vorgänge](/guide/settings/general/#operations).
+Der regelmäßige Abruf läuft standardmäßig alle 30 Minuten. Um das zu ändern, öffnen Sie :ui[app.name > settings.title], klicken Sie auf :ui[settings.general] und wählen Sie neben :ui[settings.autoFetch] eine Option. Wenn Sie nur manuell abrufen möchten, wählen Sie :ui[settings.autoFetch.never] und schalten Sie :ui[settings.fetchOnEnter] aus. Siehe [Vorgänge](/guide/settings/general/#operations).
 
 Für das Bild eines Commit-Autors erhält Gravatar einen Hash der E-Mail-Adresse des Autors, nicht die Adresse selbst. Geladene Bilder bleiben nur im Arbeitsspeicher und sind weg, wenn Sie Spooky beenden. Bilder von GitHub- und GitLab-Benutzern kommen von diesen Diensten. Es gibt keine Einstellung, um Bilder auszuschalten.
 

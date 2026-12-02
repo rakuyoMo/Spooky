@@ -7,7 +7,7 @@ Cette page vous accompagne du téléchargement de Spooky à sa première ouvertu
 
 ## Configuration requise {#requirements}
 
-- macOS 15 ou ultérieur
+- macOS 15 ou ultérieur à partir de Spooky 1.3.0-beta.1. Spooky 1.2.x nécessite macOS 26 ou ultérieur.
 - Git 2.41 ou ultérieur
 
 Spooky utilise le Git situé à `/usr/bin/git`, sauf si vous en choisissez un autre. Pour cela, ouvrez :ui[app.name > settings.title] (<kbd>⌘,</kbd>), cliquez sur :ui[settings.gitConfig] et choisissez un programme dans le menu :ui[settings.gitProgram]. Le menu liste les programmes Git assez récents que Spooky a trouvés. Choisissez :ui[settings.gitProgram.choose] pour en utiliser un qui se trouve ailleurs. La version minimale est indiquée sous le menu. Consultez [Binaire Git](/guide/settings/identity/#git-program).
@@ -19,7 +19,7 @@ Le serveur a lui aussi besoin de Git 2.41 ou ultérieur. Spooky s’y connecte v
 ## Télécharger {#download}
 
 1. Ouvrez la [page des versions de Spooky](https://github.com/rakuyoMo/Spooky/releases) sur GitHub.
-2. Repérez la version stable la plus récente. Son nom est `v` suivi du numéro de version. Les versions marquées **Pre-release** sont des versions bêta et alpha, dont le numéro se termine par `-beta.` ou `-alpha.` suivi d’un nombre.
+2. Repérez la version la plus récente compatible avec votre version de macOS. Choisissez une version stable si elle est disponible. Les versions marquées **Pre-release** sont des versions bêta et alpha.
 3. Téléchargez le fichier zip nommé `Spooky-` suivi du numéro de version.
 4. Double-cliquez sur le fichier zip téléchargé pour le décompresser.
 5. Faites glisser Spooky dans votre dossier **Applications**.

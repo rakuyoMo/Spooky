@@ -37,6 +37,8 @@ Spooky がフォルダを作成して空の Git リポジトリにし、選択�
 
 クローンは、リポジトリとその履歴をリモートから新しいフォルダにコピーします。
 
+::screenshot[GitHub の URL を入力したクローンのダイアログ。クローン先は staging サーバの /srv/git フォルダです。]{name="repositories-clone" frame="dialog"}
+
 1. 追加ボタンのメニューから :ui[clone.menu] を選ぶか、<kbd>⌃⌘C</kbd> を押します。
 2. :ui[clone.url] にリポジトリのアドレスを入力します。たとえば `https://` や `git@` で始まるアドレスです。
 3. :ui[clone.to] で :ui[clone.machine.local] またはサーバを選びます。すでに使っているサーバは一覧に並んでいます。ほかのサーバを使うときは、:ui[clone.machine.other] を選んで :ui[remote.host] を入力します。

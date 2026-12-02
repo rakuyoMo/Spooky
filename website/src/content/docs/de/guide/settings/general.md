@@ -30,7 +30,7 @@ Einstellungen für ein einzelnes Repository, etwa dessen Identität und das Sign
 
 Die Seite :ui[settings.general] ist eine lange Liste. Die Abschnitte unten folgen ihr von oben nach unten.
 
-::screenshot[Die Seite „Allgemein“ des Einstellungsfensters mit dem Ordner für Klone, der Terminal-App, den Optionen für Vorgänge und Bestätigungen, den Optionen für Verlauf und Diffs und den Optionen für die Dateiliste.]{name="settings-general" frame="window"}
+::screenshot[Die Seite „Allgemein“ der Einstellungen mit dem regelmäßigen Abruf und dem Kontrollkästchen für den Abruf beim Öffnen oder Wechseln eines Repositorys.]{name="settings-general" frame="window"}
 
 ### Klonen und Terminal {#cloning}
 
@@ -44,6 +44,7 @@ Die Seite :ui[settings.general] ist eine lange Liste. Die Abschnitte unten folge
 | Einstellung | Standard | Wirkung |
 |---|---|---|
 | :ui[settings.autoFetch] | Alle 30 Minuten | Wie oft Spooky im Hintergrund abruft. Siehe [Automatisch abrufen](/guide/branches/sync/#auto-fetch). |
+| :ui[settings.fetchOnEnter] | Ein | Ruft Änderungen beim Öffnen oder Wechseln eines Repositorys ab, auch wenn der regelmäßige Abruf ausgeschaltet ist. Siehe [Automatisch abrufen](/guide/branches/sync/#auto-fetch). |
 | :ui[stash.offerAutoStash] | Ein | Fragt, wenn lokale Änderungen einen Vorgang blockieren, ob sie zuerst gestasht werden sollen. Siehe [Automatisches Stashen](/guide/work/stash/#auto-stash). |
 | :ui[settings.autoUpdateSubmodules] | Aus | Aktualisiert ausgecheckte Submodule ohne Nachfrage nach Vorgängen, die ihre Zeiger bewegen. Siehe [Nach anderen Vorgängen aktualisieren](/guide/advanced/submodules/#auto-update). |
 | :ui[branch.cleanNames] | Ein | Korrigiert die Namen von Branches, Tags und Remotes beim Tippen für Git. Siehe [Einen Branch erstellen](/guide/branches/branches/#create). |

@@ -30,7 +30,7 @@ Los ajustes de un solo repositorio, como su identidad y su firma, están en la v
 
 La página :ui[settings.general] es una lista larga. Las secciones siguientes la recorren de arriba abajo.
 
-::screenshot[La página General de la ventana Ajustes, con la ubicación de los clones, la app de terminal, las opciones de operaciones y de confirmación, las opciones del historial y de los diffs, y las opciones de la lista de archivos.]{name="settings-general" frame="window"}
+::screenshot[La página General de Ajustes, con el fetch periódico y la casilla para obtener cambios al entrar en un repositorio.]{name="settings-general" frame="window"}
 
 ### Clonación y terminal {#cloning}
 
@@ -44,6 +44,7 @@ La página :ui[settings.general] es una lista larga. Las secciones siguientes la
 | Ajuste | Predeterminado | Qué hace |
 |---|---|---|
 | :ui[settings.autoFetch] | Cada 30 minutos | Cada cuánto hace fetch Spooky en segundo plano. Consulta [Hacer fetch automáticamente](/guide/branches/sync/#auto-fetch). |
+| :ui[settings.fetchOnEnter] | Activada | Obtiene cambios al abrir un repositorio o cambiar a otro, aunque la obtención periódica esté desactivada. Consulta [Obtener automáticamente](/guide/branches/sync/#auto-fetch). |
 | :ui[stash.offerAutoStash] | Activado | Cuando los cambios locales bloquean una operación, pregunta si quieres guardarlos antes en un stash. Consulta [Stash automático](/guide/work/stash/#auto-stash). |
 | :ui[settings.autoUpdateSubmodules] | Desactivado | Actualiza, sin preguntar, los submódulos con checkout tras las operaciones que mueven sus punteros. Consulta [Actualizar después de otras operaciones](/guide/advanced/submodules/#auto-update). |
 | :ui[branch.cleanNames] | Activado | Corrige para Git los nombres de ramas, etiquetas y remotos mientras escribes. Consulta [Crear una rama](/guide/branches/branches/#create). |

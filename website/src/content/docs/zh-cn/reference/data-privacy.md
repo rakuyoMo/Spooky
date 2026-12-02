@@ -59,7 +59,7 @@ Git 配置不会被推送，所以这些都不会到远端。服务器仓库的�
 | `gravatar.com` | 显示提交作者的头像 |
 | `github.com` 上 Spooky 的发布页 | 检查更新 |
 
-自动获取默认每 30 分钟一次。想改的话，打开 :ui[app.name > settings.title]，点 :ui[settings.general]，在 :ui[settings.autoFetch] 旁边选一项。选 :ui[settings.autoFetch.never]，就只在你自己操作时获取。见 [操作](/guide/settings/general/#operations)。
+定期获取默认每 30 分钟一次。想改的话，打开 :ui[app.name > settings.title]，点 :ui[settings.general]，在 :ui[settings.autoFetch] 旁边选一项。想只手动获取，选 :ui[settings.autoFetch.never]，再取消勾选 :ui[settings.fetchOnEnter]。见 [操作](/guide/settings/general/#operations)。
 
 取提交作者的头像时，Gravatar 拿到的是作者邮箱的哈希值，不是邮箱本身。下载过的头像只留在内存里，退出 Spooky 就没有了。GitHub 与 GitLab 用户的头像来自这两个服务。设置里没有关掉头像的选项。
 

@@ -21,7 +21,7 @@ import ServerDiagram from '~/components/home/ServerDiagram.astro';
     { text: 'Herunterladen', link: 'https://github.com/rakuyoMo/Spooky/releases', variant: 'primary' },
     { text: 'Handbuch lesen', link: '/guide/', variant: 'secondary' },
   ]}
-  note="Kostenlos und Open Source · macOS 15 oder neuer"
+  note="Kostenlos und Open Source · macOS 15+ ab Spooky 1.3.0-beta.1"
 />
 
 <Section
@@ -78,7 +78,7 @@ Spooky braucht auf dem Server keinen Root-Zugriff und installiert keinen Hinterg
   ]}
 >
 
-Wählen Sie :ui[action.addRemote], geben Sie einen Host-Alias aus `~/.ssh/config` ein und tippen Sie dann den Pfad des Repositorys auf dem Server ein oder suchen Sie ihn dort aus.
+Wählen Sie :ui[action.addRemote] und einen Host-Alias aus Ihrer SSH-Konfiguration. Geben Sie dann den Pfad zum Repository auf dem Server ein oder suchen Sie ihn dort aus.
 
 Spooky prüft die Verbindung und öffnet das Repository.
 
@@ -105,6 +105,8 @@ Spooky prüft die Verbindung und öffnet das Repository.
 Abrufen, Pullen und Pushen erledigen Sie über die Symbolleiste.
 
 Ziehen Sie einen Branch auf den aktuellen, um ihn zusammenzuführen, oder halten Sie beim Ziehen <kbd>⌥</kbd> gedrückt, um ein Rebase darauf auszuführen.
+
+Mit [eigenen Symbolleistentasten](/guide/settings/integration/#toolbar-buttons) führen Sie Skripte auf Ihrem Mac mit einem Klick aus.
 
 </Feature>
 
