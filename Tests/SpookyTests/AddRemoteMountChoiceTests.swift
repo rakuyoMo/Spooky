@@ -86,12 +86,14 @@ struct AddRemoteMountChoiceTests {
         let directory = try FileViewsTests.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let session = RepositorySession(loadStatus: { _ in throw CancellationError() })
+        let session = RepositorySession(
+            loadStatus: { _ in throw CancellationError() },
+            engine: SpookyEngine(persistence: InMemoryPersistence(), volumeObserver: NoopVolumeObserver())
+        )
         defer { session.close() }
 
         let asks = Mutex<[String]>([])
 
-        session.mounts.persistence = InMemoryPersistence()
         session.mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
         session.mounts.mounter = RemoteMounter(
             methods: { _ in [.smb, .sshfs] },

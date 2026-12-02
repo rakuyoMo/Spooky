@@ -158,7 +158,7 @@ extension LocalLocationFormTests {
 
         let runner = try await FileViewsTests.initializeRepository(at: .local(path: repository.path))
 
-        let mounts = RepositoryMountState(persistence: InMemoryPersistence())
+        let mounts = RepositoryMountState(persistence: InMemoryPersistence(), volumeObserver: NoopVolumeObserver())
         mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
         mounts.load(.automatic, for: .remote(host: "spooky-test", path: repository.path), mountsInBackground: false)
 
