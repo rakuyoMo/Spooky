@@ -112,13 +112,66 @@ public struct PullRequestCheck: Sendable, Hashable, Identifiable {
     /// 读取日志的 API 路径：GitHub Actions 已结束的作业与 GitLab 流水线里的作业才有；没有日志可读的项为 nil。
     public let logPath: String?
 
+    /// 读取步骤的 API 路径，等待中或运行中的 GitHub Actions 作业才有。
+    public let stepsPath: String?
+
+    /// 托管服务上可以直接打开的检查或作业网页。
+    public let webURL: URL?
+
+    /// 可以展开查看步骤或日志。
+    public var isExpandable: Bool {
+        logPath != nil || stepsPath != nil
+    }
+
     /// 创建一项；解析与测试使用。
-    public init(id: String, name: String, group: String?, state: PullRequestCheckState, logPath: String? = nil) {
+    public init(
+        id: String,
+        name: String,
+        group: String?,
+        state: PullRequestCheckState,
+        logPath: String? = nil,
+        stepsPath: String? = nil,
+        webURL: URL? = nil
+    ) {
         self.id = id
         self.name = name
         self.group = group
         self.state = state
         self.logPath = logPath
+        self.stepsPath = stepsPath
+        self.webURL = webURL
+    }
+}
+
+// MARK: - PullRequestCheckStep
+
+/// GitHub Actions 作业中的一个步骤，按作业内的编号排列。
+public struct PullRequestCheckStep: Sendable, Hashable, Identifiable {
+    /// 作业内唯一的编号。
+    public let number: Int
+
+    /// 步骤名称。
+    public let name: String
+
+    /// 步骤状态，沿用检查项的状态分类。
+    public let state: PullRequestCheckState
+
+    /// 步骤开始的时刻；服务端未提供时为 nil。
+    public let startedAt: Date?
+
+    /// 步骤结束的时刻；服务端未提供时为 nil。
+    public let completedAt: Date?
+
+    /// 展示列表里的身份，与作业步骤编号一致。
+    public var id: Int { number }
+
+    /// 从托管服务的步骤详情创建。
+    package init(number: Int, name: String, state: PullRequestCheckState, startedAt: Date?, completedAt: Date?) {
+        self.number = number
+        self.name = name
+        self.state = state
+        self.startedAt = startedAt
+        self.completedAt = completedAt
     }
 }
 

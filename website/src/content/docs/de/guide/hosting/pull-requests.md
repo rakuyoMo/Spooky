@@ -61,10 +61,12 @@ Oben steht der Gesamtstatus, darunter jeder Check oder Job mit seinem eigenen. S
 
 In der Liste zeigt das Symbol in der Zeile eines Requests seinen Gesamtstatus. Bewegen Sie den Zeiger darüber, um den Namen des Status zu sehen. Ein Request ohne Checks und ohne Pipeline hat kein Symbol.
 
-Ein Check oder Job mit Protokoll hat links in seiner Zeile ein Dreiecksymbol. Klicken Sie darauf, um das Protokoll unter der Zeile einzublenden. Ein weiterer Klick blendet es wieder aus.
+Klicken Sie auf das Dreieck links in einer Zeile, um die Schritte oder das Protokoll darunter anzuzeigen. Ein weiterer Klick klappt die Zeile wieder zu.
 
-- **GitHub**: Jobs von GitHub Actions haben ein Protokoll, sobald sie beendet sind. Übersprungene Jobs, Commit-Status und Checks anderer Apps haben keins.
+- **GitHub**: Wartende und laufende GitHub-Actions-Jobs zeigen ihre Schritte und deren Laufzeiten. Ein aufgeklappter Job wechselt beim Abschluss zum vollständigen Protokoll. Wird der Job übersprungen, klappt die Zeile zu.
 - **GitLab**: Jeder Job der Pipeline lässt sich aufklappen. Solange ein Job läuft, wird sein Protokoll zusammen mit dem Status aktualisiert.
+
+Wenn ein Check oder Job einen Link hat, wählen Sie :ui[pullRequests.checks.openInBrowser] rechts in der Zeile oder im Kontextmenü. Dieselbe Schaltfläche bei den Schritten öffnet das Live-Protokoll auf GitHub.
 
 Das Protokoll zeigt keine Zeitstempel und Farbcodes. Sie können den Text auswählen und kopieren.
 

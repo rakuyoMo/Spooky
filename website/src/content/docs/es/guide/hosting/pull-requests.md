@@ -61,10 +61,12 @@ Arriba está el estado general, y debajo cada comprobación o job con el suyo. M
 
 En la lista, el icono de la fila de una solicitud es su estado general. Deja el puntero sobre él para ver el nombre del estado. Una solicitud sin comprobaciones ni pipeline no tiene icono.
 
-Una comprobación o un job que tiene registro lleva un triángulo desplegable a la izquierda de su fila. Haz clic en él para mostrar el registro debajo de la fila. Haz clic otra vez para ocultarlo.
+Haz clic en el triángulo a la izquierda de una fila para ver los pasos o el registro debajo. Vuelve a hacer clic para plegarla.
 
-- **GitHub**: los jobs de GitHub Actions tienen registro cuando terminan. Los jobs omitidos, los estados de commit y las comprobaciones de otras apps no lo tienen.
+- **GitHub**: Los jobs de GitHub Actions en cola o en ejecución muestran sus pasos y cuánto duran. Si la fila está desplegada, pasa al registro completo al terminar y se pliega si se omite el job.
 - **GitLab**: se puede desplegar cualquier job del pipeline. Mientras un job está en ejecución, su registro se actualiza junto con el estado.
+
+Si una comprobación o un job tiene un enlace, usa :ui[pullRequests.checks.openInBrowser] a la derecha de la fila o en su menú contextual. El mismo botón en el panel de pasos abre el registro en directo en GitHub.
 
 El registro no muestra las marcas de tiempo ni los códigos de color. Puedes seleccionar y copiar el texto.
 

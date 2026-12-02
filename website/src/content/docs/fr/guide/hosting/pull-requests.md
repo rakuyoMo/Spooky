@@ -61,10 +61,12 @@ Le statut global est en haut, et chaque vérification ou job figure en dessous a
 
 Dans la liste, l’icône sur la ligne d’une requête représente son statut global. Placez le pointeur dessus pour voir le nom du statut. Une requête sans vérification ni pipeline n’a pas d’icône.
 
-Une vérification ou un job qui a un journal porte un triangle d’affichage à gauche de sa ligne. Cliquez dessus pour afficher le journal sous la ligne. Cliquez à nouveau pour le masquer.
+Cliquez sur le triangle à gauche d’une ligne pour afficher les étapes ou le journal en dessous. Cliquez de nouveau pour replier la ligne.
 
-- **GitHub** : les jobs de GitHub Actions ont un journal une fois terminés. Les jobs ignorés, les statuts de commit et les vérifications d’autres apps n’en ont pas.
+- **GitHub** : Les jobs GitHub Actions en attente ou en cours affichent leurs étapes et leur durée. Un job déplié affiche le journal complet à la fin de l’exécution. S’il est ignoré, la ligne se replie.
 - **GitLab** : chaque job du pipeline peut être développé. Tant qu’un job est en cours, son journal se met à jour avec le statut.
+
+Si un job ou une vérification a un lien, utilisez :ui[pullRequests.checks.openInBrowser] à droite de la ligne ou dans son menu contextuel. Le même bouton dans la zone des étapes ouvre le journal en direct sur GitHub.
 
 Le journal n’affiche ni les horodatages ni les codes de couleur. Vous pouvez sélectionner et copier son texte.
 

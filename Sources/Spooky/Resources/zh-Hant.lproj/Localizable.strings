@@ -2802,6 +2802,12 @@
 "pullRequests.loadCheckLog.title" = "載入 CI/CD 記錄";
 "pullRequests.checks.log.empty" = "這個工作沒有記錄。";
 "pullRequests.checks.log.loading" = "正在載入記錄…";
+"pullRequests.loadCheckSteps.title" = "載入 CI/CD 步驟";
+"pullRequests.checks.steps.loading" = "正在載入步驟…";
+"pullRequests.checks.steps.empty" = "目前沒有步驟。";
+"pullRequests.checks.steps.pending" = "作業正在排隊，還沒有步驟。";
+"pullRequests.checks.steps.liveNotice" = "可在 GitHub 查看即時記錄。作業結束後，這裡會顯示完整記錄。";
+"pullRequests.checks.openInBrowser" = "在瀏覽器中開啟";
 "pullRequests.loadChecks.title" = "載入 CI/CD 狀態";
 "pullRequests.loadIssues.title" = "載入 Issue";
 "pullRequests.loadMembers.title" = "載入成員";
