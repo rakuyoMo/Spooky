@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 文件摘要从真实 Git 扩展头解析；可选字段损坏不能放宽补丁正文的校验。
 struct DiffFileMetadataTests {

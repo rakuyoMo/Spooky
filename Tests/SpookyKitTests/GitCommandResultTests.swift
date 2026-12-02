@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 命令结果、流式输出和真正回收本机子进程的验证。
 struct GitCommandResultTests {

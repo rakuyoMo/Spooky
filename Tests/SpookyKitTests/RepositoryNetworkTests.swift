@@ -3,7 +3,7 @@ import Subprocess
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 可控传输验证错误类别、实时日志、取消和凭据回调，不连接用户的真实 Git 远端。
 struct RepositoryNetworkTests {

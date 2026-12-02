@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - RemoteCallbackPresenter
 

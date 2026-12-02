@@ -3,7 +3,7 @@ import OSLog
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// git 调用的拼装与执行
 struct GitRunnerTests {

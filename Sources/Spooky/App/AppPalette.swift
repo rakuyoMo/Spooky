@@ -1,30 +1,14 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 
-// MARK: - PaletteColor
+// MARK: - PaletteColor + AppKit
 
-/// 保存 RGB 数值与不透明度；命名色与主题文件共用写法，由调用方选择解释的色彩空间。
-struct PaletteColor: Codable, Sendable, Equatable {
-    /// `#` 开头的六位 RGB 值。
-    let hex: String
-
-    /// 不透明度。
-    let alpha: Double
-
-    /// 值是否可以解释成颜色：六位十六进制，不透明度在 0–1 之间。
-    var isValid: Bool {
-        hex.wholeMatch(of: /#[0-9A-Fa-f]{6}/) != nil && (0 ... 1).contains(alpha)
-    }
-
+extension PaletteColor {
     /// 按 sRGB 分量构造的命名色与推导色。
     var nsColor: NSColor {
-        let rgb = UInt32(hex.dropFirst(), radix: 16) ?? 0
-        return NSColor(
-            srgbRed: Double((rgb >> 16) & 255) / 255,
-            green: Double((rgb >> 8) & 255) / 255,
-            blue: Double(rgb & 255) / 255,
-            alpha: alpha
-        )
+        let (red, green, blue) = rgbComponents
+        return NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
     }
 
     /// SwiftUI 使用的 sRGB 色。
@@ -32,20 +16,13 @@ struct PaletteColor: Codable, Sendable, Equatable {
 
     /// 主题文件的分量直接按 calibrated RGB 构造，不从 sRGB 转换颜色。
     var calibratedNSColor: NSColor {
-        let rgb = UInt32(hex.dropFirst(), radix: 16) ?? 0
-        return NSColor(
-            calibratedRed: Double((rgb >> 16) & 255) / 255,
-            green: Double((rgb >> 8) & 255) / 255,
-            blue: Double(rgb & 255) / 255,
-            alpha: alpha
-        )
+        let (red, green, blue) = rgbComponents
+        return NSColor(calibratedRed: red, green: green, blue: blue, alpha: alpha)
     }
 
     /// SwiftUI 直接显示的主题色。
     var calibratedColor: Color { Color(nsColor: calibratedNSColor) }
-}
 
-extension PaletteColor {
     /// 取颜色的 sRGB 分量；无法转换的颜色（如图案）返回 nil。
     init?(nsColor: NSColor) {
         self.init(nsColor: nsColor, colorSpace: .sRGB)
@@ -61,40 +38,11 @@ extension PaletteColor {
         let components = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
             .map { Int((min(max(Double($0), 0), 1) * 255).rounded()) }
 
-        hex = String(format: "#%02X%02X%02X", components[0], components[1], components[2])
-
         // 颜色面板的不透明度以百分比调节，保留两位小数即可还原面板上的值。
-        alpha = (min(max(Double(rgb.alphaComponent), 0), 1) * 100).rounded() / 100
-    }
-}
-
-extension PaletteColor {
-    /// 红、绿、蓝三个分量都低于 0.5 时算深色，不看不透明度。
-    var isDark: Bool {
-        let color = nsColor
-
-        return color.redComponent < 0.5
-            && color.greenComponent < 0.5
-            && color.blueComponent < 0.5
-    }
-
-    /// 由这个颜色推出的颜色：红、绿、蓝分量各加上同一个值，夹在 0–1 之间，不透明度不变。
-    func offset(by amount: Double) -> Self {
-        let color = nsColor
-
-        // 先夹到 0–1 再建颜色：超出范围的分量交给 NSColor 时，换算结果并不可靠
-        let components = [color.redComponent, color.greenComponent, color.blueComponent]
-            .map { min(max($0 + amount, 0), 1) }
-
-        let shifted = NSColor(
-            srgbRed: components[0],
-            green: components[1],
-            blue: components[2],
-            alpha: 1
+        self.init(
+            hex: String(format: "#%02X%02X%02X", components[0], components[1], components[2]),
+            alpha: (min(max(Double(rgb.alphaComponent), 0), 1) * 100).rounded() / 100
         )
-
-        // 不透明度直接沿用，不经过两位小数的取整
-        return Self(hex: Self(nsColor: shifted)?.hex ?? hex, alpha: alpha)
     }
 }
 

@@ -3,7 +3,7 @@ import Subprocess
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - CommitSigningTests
 
@@ -194,7 +194,7 @@ extension CommitSigningTests {
 
         let wrapper = session.appending(path: "callback")
         try FileManager.default.copyItem(
-            at: Self.package.appending(path: "Sources/SpookyKit/Resources/spooky-remote.pl"),
+            at: Self.package.appending(path: "Sources/SpookyMacAdapters/Resources/spooky-remote.pl"),
             to: wrapper
         )
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)

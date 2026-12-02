@@ -1,97 +1,35 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 import Synchronization
 
-// MARK: - WorkingCopyComparison
+// MARK: - ExternalToolPrompts
 
-/// Working Copy › Compare 与文件右键 Compare ▸ 的比较方式；“A to B” 左侧是 B、右侧是 A。
-enum WorkingCopyComparison: CaseIterable {
-    /// 工作区对 HEAD。
-    case workingTreeToBase
+/// 会话在外部对比与合并流程中向宿主窗口请求交互的回调集合，由窗口控制器在初始化时注入。
+@MainActor
+struct ExternalToolPrompts {
+    /// 弹出外部工具选择器（若偏好尚未设置），返回选中的工具。
+    var selectTool: (@MainActor (_ merge: Bool) async -> ExternalTool?)? = nil
 
-    /// 工作区对暂存区。
-    case workingTreeToIndex
+    /// 询问是否覆盖已在别处修改的文件。
+    var confirmOverwrite: (
+        @MainActor (_ path: String, _ repository: RepositoryLocation, _ overwrite: @escaping () -> Void)
+            -> Void
+    )? = nil
 
-    /// 暂存区对 HEAD。
-    case indexToBase
+    /// 命令行先于合并窗口退出时，等待用户确认合并已完成。
+    var confirmMergeFinished: (@MainActor (_ fileName: String, _ toolName: String) async -> Bool)? = nil
 
-    /// 冲突文件：我方对对方。
-    case oursToTheirs
+    /// 提示外部合并工具退出后未生成合并结果。
+    var showNoMergeResult: (@MainActor (_ fileName: String, _ toolName: String) -> Void)? = nil
 
-    /// 冲突文件：我方对共同祖先。
-    case oursToBase
-
-    /// 冲突文件：对方对共同祖先。
-    case theirsToBase
-
-    /// 只对单个冲突文件提供的比较。
-    var isConflictComparison: Bool {
-        [.oursToTheirs, .oursToBase, .theirsToBase].contains(self)
-    }
-
-    /// 这个文件的左右两侧；这种比较不适用于这个文件，或两侧没有差别时为 nil。
-    ///
-    /// 工作区对 HEAD 要有已暂存或未暂存的改动，工作区对暂存区要有未暂存的改动，暂存区对 HEAD 要有已暂存的改动。
-    func versions(of entry: StatusEntry) -> (left: FileVersion, right: FileVersion)? {
-        guard !entry.path.hasSuffix("/") else {
-            return nil
-        }
-
-        guard isConflictComparison else {
-            return Self.workingVersions(self, entry: entry)
-        }
-
-        guard let stages = entry.conflict else {
-            return nil
-        }
-
-        switch self {
-        case .oursToTheirs:
-            return stages.ours != nil && stages.theirs != nil ? (.blob(stages.theirs), .blob(stages.ours)) : nil
-
-        case .oursToBase:
-            return stages.ours != nil && stages.base != nil ? (.blob(stages.base), .blob(stages.ours)) : nil
-
-        default:
-            return stages.theirs != nil && stages.base != nil ? (.blob(stages.base), .blob(stages.theirs)) : nil
-        }
-    }
-}
-
-// MARK: - WorkingCopyComparison Private
-
-extension WorkingCopyComparison {
-    /// 非冲突文件的三种比较；两侧没有差别时不提供。
-    ///
-    /// 只看已暂存与未暂存的改动：未跟踪、被忽略与冲突文件三种比较都不提供。
-    private static func workingVersions(
-        _ comparison: Self,
-        entry: StatusEntry
-    ) -> (left: FileVersion, right: FileVersion)? {
-        guard entry.kind != .conflicted, entry.kind != .untracked else {
-            return nil
-        }
-
-        let workingTreeDiffers = entry.unstaged != nil
-        let indexDiffers = entry.staged != nil
-
-        switch comparison {
-        case .workingTreeToBase where workingTreeDiffers || indexDiffers: return (.head, .workingTree)
-        case .workingTreeToIndex where workingTreeDiffers: return (.index, .workingTree)
-        case .indexToBase where indexDiffers: return (.head, .index)
-        default: return nil
-        }
-    }
+    /// 提示因服务器断线导致合并结果未能写回。
+    var showMergeNotApplied: (@MainActor () -> Void)? = nil
 }
 
 // MARK: - External Tools
 
 extension RepositorySession {
-    /// 本会话所在的仓库窗口；外部程序退出时本程序可能不在前台，不能依赖 key window。
-    var presentingWindow: NSWindow? {
-        NSApp.windows.first { ($0.windowController as? RepositoryWindowController)?.session === self }
-    }
-
     /// 变更集里的文件转成比较文件。
     static func comparedFiles(_ changes: [CommitFileChange]) -> [ComparedFile] {
         changes.map { ComparedFile(path: $0.path, originalPath: $0.originalPath) }
@@ -199,11 +137,10 @@ extension RepositorySession {
         }
 
         let request = generation
-        let window = presentingWindow
         let compareDirectories = engine.persistence.bool(forKey: ExternalTool.compareDirectoryKey) ?? true
 
         Task { [weak self] in
-            guard let tool = await ExternalToolPicker.tool(merge: false, in: window) else {
+            guard let self, let tool = await externalToolPrompts.selectTool?(false) else {
                 return
             }
 
@@ -217,10 +154,10 @@ extension RepositorySession {
                     compareDirectories: compareDirectories
                 )
 
-                guard let self, generation == request else { return }
+                guard generation == request else { return }
                 refresh()
             } catch {
-                guard let self, generation == request else { return }
+                guard generation == request else { return }
                 reportOpenFailure(error, in: repository)
             }
         }
@@ -233,10 +170,9 @@ extension RepositorySession {
         }
 
         let request = generation
-        let window = presentingWindow
 
         Task { [weak self] in
-            guard let tool = await ExternalToolPicker.tool(merge: true, in: window) else {
+            guard let self, let tool = await externalToolPrompts.selectTool?(true) else {
                 return
             }
 
@@ -244,28 +180,26 @@ extension RepositorySession {
                 let files = try await ExternalToolFiles(cache: fileCache).prepareMerge(entry)
                 try await Self.runMergeTool(tool, files: files)
 
-                guard let self, generation == request else { return }
+                guard generation == request else { return }
                 await finishMerge(files, tool: tool)
             } catch {
-                guard let self, generation == request else { return }
+                guard generation == request else { return }
                 reportOpenFailure(error, in: repository)
             }
         }
     }
 
-    /// 在本会话的窗口上询问是否覆盖已在别处改过的文件。
+    /// 请宿主窗口询问是否覆盖已在别处改过的文件。
     ///
     /// - Parameters:
     ///   - path: 文件在仓库内的路径或仓库所在机器上的路径，只显示文件名。
     ///   - overwrite: 用户确认覆盖后的动作。
     func confirmOverwrite(_ path: String, overwrite: @escaping () -> Void) {
-        guard let window = presentingWindow, let repository else {
+        guard let repository else {
             return
         }
 
-        DialogWindow.present(on: window) { close in
-            ExternalToolDialogs.overwritePrompt(path, in: repository, close: close, overwrite: overwrite)
-        }
+        externalToolPrompts.confirmOverwrite?(path, repository, overwrite)
     }
 }
 
@@ -360,28 +294,19 @@ extension RepositorySession {
     private func finishMerge(_ files: MergeToolFiles, tool: ExternalTool) async {
         do {
             if tool.exitsBeforeMergeFinishes, try files.result() == nil {
-                guard
-                    let window = presentingWindow,
-                    await ExternalToolDialogs.confirmMergeFinished(
-                        fileName: Self.fileName(files.path),
-                        toolName: tool.displayName,
-                        on: window
-                    )
-                else {
+                let confirmed = await externalToolPrompts.confirmMergeFinished?(
+                    Self.fileName(files.path),
+                    tool.displayName
+                ) ?? false
+
+                guard confirmed else {
                     refresh()
                     return
                 }
             }
 
             guard let result = try files.result() else {
-                if let window = presentingWindow {
-                    ExternalToolDialogs.showNoMergeResult(
-                        fileName: Self.fileName(files.path),
-                        toolName: tool.displayName,
-                        on: window
-                    )
-                }
-
+                externalToolPrompts.showNoMergeResult?(Self.fileName(files.path), tool.displayName)
                 refresh()
                 return
             }
@@ -418,8 +343,8 @@ extension RepositorySession {
         )
 
         // 仓库正有写操作时写回排进队列；只有服务器已断开时结果没有写回，说明原因
-        if !started, let window = presentingWindow {
-            ExternalToolDialogs.showMergeNotApplied(on: window)
+        if !started {
+            externalToolPrompts.showMergeNotApplied?()
         }
     }
 }

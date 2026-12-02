@@ -2,7 +2,7 @@ import Foundation
 import Subprocess
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 真实 Git 验证文件历史、Blame 与原文的命令、解析和 Unicode 路径。
 struct RepositoryFileViewsTests {

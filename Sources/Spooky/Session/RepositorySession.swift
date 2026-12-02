@@ -1,7 +1,9 @@
 import Foundation
 import Observation
 import os
-import SpookyKit
+import SpookyDomain
+import SpookyEngine
+import SpookyMacAdapters
 
 // MARK: - RepositorySession
 
@@ -259,8 +261,13 @@ final class RepositorySession {
     /// 读取进行中状态期间收到的重读请求，本次结束后补做。
     private var pendingContext = false
 
-    /// 本机递归文件监听。
-    private var fileMonitor: RepositoryFileMonitor? = nil
+    /// 窗口负责呈现外部对比与合并工具的选择及确认对话框。
+    @ObservationIgnored
+    var externalToolPrompts = ExternalToolPrompts()
+
+    /// 底层无头仓库引擎句柄，管理本机文件监听、增量事件流与显式关闭生命周期。
+    @ObservationIgnored
+    let engineHandle: RepositoryEngineHandle
 
     /// 注入状态源的测试不额外访问真实仓库。
     let loadsRepositoryDetails: Bool
@@ -386,9 +393,11 @@ final class RepositorySession {
         self.loadStatus = loadStatus ?? { try await makeRunner($0).status(collapsesUntrackedDirectories: true) }
         let activities = engine.activities
         self.engine = engine
+        engineHandle = engine.core.openRepositoryHandle()
         mounts = RepositoryMountState(
             transport: transport,
             persistence: engine.persistence,
+            volumeObserver: engine.volumeObserver,
             callbackHandler: { await presenter.respond(to: $0) }
         )
         pullRequests = RepositoryPullRequestState(
@@ -459,13 +468,23 @@ extension RepositorySession {
         }
 
         if repository.host != nil {
+            engineHandle.open(repository)
             observeConnection(repository)
             startPolling()
 
             loadLocalLocation()
         } else if loadsRepositoryDetails {
-            fileMonitor = RepositoryFileMonitor(path: repository.path) { [weak self] in self?.autoReload() }
+            engineHandle.open(repository) { [weak self] in
+                self?.autoReload()
+            }
+        } else {
+            engineHandle.open(repository)
         }
+    }
+
+    /// 订阅该仓库会话的无头增量事件流，供表现层或无头测试消费。
+    func events() -> AsyncStream<RepositoryEngineEvent> {
+        engineHandle.events()
     }
 
     /// 读取状态；本机仓库与完整刷新重读全部视图数据，服务器轮询只在状态或所选文件内容变化时连带读取。
@@ -581,8 +600,7 @@ extension RepositorySession {
         clearSignatures()
         comparison.close()
         branchesReview.close()
-        fileMonitor?.stop()
-        fileMonitor = nil
+        engineHandle.detachRepository()
         fileCache?.removeAll()
         fileCache = nil
         workingTreeFilesTask?.cancel()
@@ -651,6 +669,8 @@ extension RepositorySession {
         for task in tasks {
             await task.value
         }
+
+        engineHandle.close()
     }
 }
 
@@ -848,6 +868,7 @@ extension RepositorySession {
         }
 
         self.status = status
+        engineHandle.recordWorkingCopySnapshot(entryCount: status.entries.count)
 
         // 跟随 HEAD 的文件视图只在 HEAD 移动后重读
         fileHistory.update(head: status.branch.oid, records: records)

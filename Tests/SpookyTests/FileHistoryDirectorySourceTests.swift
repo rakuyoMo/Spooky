@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 目录详情中的语法与图片必须读取对应文件的实际对象。
 @MainActor

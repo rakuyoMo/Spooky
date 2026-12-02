@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - RevisionComparisonState
 
@@ -67,7 +67,7 @@ final class RevisionComparisonState {
 
     /// 当前仓库的执行器。
     @ObservationIgnored
-    private var runner: GitRunner? = nil
+    private(set) var runner: GitRunner? = nil
 
     /// 提交、改动与补丁的读取任务，关闭比较时取消。
     @ObservationIgnored
@@ -209,14 +209,14 @@ final class RevisionComparisonState {
         }
     }
 
-    /// 一个文件的补丁来源，供语法着色与图片对照读取两侧内容。
-    func diffSource(path: String) -> CommitFileDiffSource? {
+    /// 一个文件的纯值补丁描述符，不含平台视图类型。
+    func diffDescriptor(path: String) -> CommitFileDiffDescriptor? {
         guard
-            let runner, let base, let target,
+            let base, let target,
             let file = changes.first(where: { $0.path == path })
         else { return nil }
 
-        return CommitFileDiffSource(runner: runner, commit: target.id, file: file, base: base.id)
+        return CommitFileDiffDescriptor(commit: target.id, file: file, base: base.id)
     }
 }
 

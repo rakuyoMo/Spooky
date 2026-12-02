@@ -1,5 +1,5 @@
 import AppKit
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - RepositoryWindowController
@@ -132,6 +132,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         window.delegate = self
         configureWorkingCopyKeys()
         configureCommentPrompt()
+        configureExternalToolPrompts()
         session.onFailure = { [weak self] in self?.showFailure($0) }
         session.onReadFailure = { [weak self] in self?.presentReadFailure($0, $1) }
 

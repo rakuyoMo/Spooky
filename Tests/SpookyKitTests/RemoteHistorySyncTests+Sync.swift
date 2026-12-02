@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 同步在 B 上执行：Sync 的三步、变基、带期望值的强推、Push To、不询问用户的获取与停在冲突上的合并。
 extension RemoteHistorySyncTests {

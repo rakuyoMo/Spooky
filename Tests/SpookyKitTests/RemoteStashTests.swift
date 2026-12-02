@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 服务器储藏验收：储藏、恢复与部分储藏都在 B 上执行；仅在显式启用时访问测试专用仓库。
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SPOOKY_REMOTE_TESTS"] == "1"))

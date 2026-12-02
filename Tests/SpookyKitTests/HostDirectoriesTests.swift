@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 目录浏览与路径检查：本机与服务器执行同一份脚本，这里在本机验证脚本与解析。
 struct HostDirectoriesTests {

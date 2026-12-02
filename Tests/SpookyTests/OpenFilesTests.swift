@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 import Testing
 import TestSupport

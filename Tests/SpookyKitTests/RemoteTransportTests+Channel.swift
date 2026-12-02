@@ -2,7 +2,7 @@ import Foundation
 import Subprocess
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 常驻通道的帧与包装器的 serve 模式在本机运行：通道进程直接启动包装器，不经 SSH。
 extension RemoteTransportTests {

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import TestSupport
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 工作区打开与边界分支的真实 Git 验证。
 struct LocalRepositoryTests {

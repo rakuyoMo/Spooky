@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 变更集命令与自动展开共用的真实 Git 仓库、隔离偏好和六份详情状态。
 @MainActor

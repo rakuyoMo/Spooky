@@ -2,7 +2,7 @@ import Foundation
 import Subprocess
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 体检的会话步骤与部署脚本在本机按 B 上的方式运行：主目录换成临时目录，`/bin/sh` 与 `/bin/dash` 各运行一遍。
 extension RemoteHealthCheckTests {

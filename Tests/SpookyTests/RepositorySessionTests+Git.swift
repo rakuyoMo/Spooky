@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 以真实本机 Git 仓库验证文件监听、动作可用性、写入回滚与 History 跨视图刷新。
 extension RepositorySessionTests {

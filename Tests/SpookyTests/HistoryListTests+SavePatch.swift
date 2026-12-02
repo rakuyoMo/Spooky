@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - Save Patch
 
@@ -41,15 +41,14 @@ extension HistoryListTests {
 
         // 只记下要在 Finder 里选中的文件，不打开 Finder
         var revealed: [[String]] = []
-        let reveal = RepositorySession.revealInFinder
-        RepositorySession.revealInFinder = { revealed.append($0.map(\.lastPathComponent)) }
-        defer { RepositorySession.revealInFinder = reveal }
-
         let activities = RepositoryActivities()
+        let interaction = MacHostInteraction(revealHandler: {
+            revealed.append($0.map(\.lastPathComponent))
+        })
         let session = RepositorySession(
             makeRunner: { _ in gated },
             loadStatus: { _ in try await runner.status() },
-            engine: SpookyEngine(activities: activities)
+            engine: SpookyEngine(activities: activities, hostInteraction: interaction)
         )
         defer { session.close() }
 

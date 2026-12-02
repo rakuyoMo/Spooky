@@ -2,7 +2,7 @@ import Foundation
 import Subprocess
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - FilePathEnvironmentTests
 

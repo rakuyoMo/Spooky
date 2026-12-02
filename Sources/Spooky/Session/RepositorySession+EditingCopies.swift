@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - Editing Copies
 
@@ -20,26 +21,27 @@ extension RepositorySession {
 
         let absolute = path.hasPrefix("/") ? path : repository.path + "/" + path
         let request = generation
+        let interaction = engine.hostInteraction
 
         Task { [weak self] in
             do {
                 guard let host = repository.host else {
-                    try await Self.open([URL(fileURLWithPath: absolute)], with: application)
+                    try await interaction.openFiles([URL(fileURLWithPath: absolute)], withApplication: application)
                     return
                 }
 
                 // 支持远程编辑的编辑器直接打开服务器上的文件；没有指定程序时按默认程序判断
-                let editor = application ?? OpenWithApplications.load(forNames: [absolute]).defaultApplication
+                let editor = application ?? interaction.defaultApplication(forFileName: absolute)
 
                 if
                     let editor,
                     let url = RemoteEditor.url(
                         host: host,
                         path: absolute,
-                        bundleIdentifier: Bundle(url: editor)?.bundleIdentifier
+                        bundleIdentifier: interaction.applicationIdentifier(at: editor)
                     )
                 {
-                    _ = try await NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: .init())
+                    try await interaction.openFiles([url], withApplication: editor)
                     return
                 }
 
@@ -47,7 +49,7 @@ extension RepositorySession {
 
                 guard let self, generation == request else { return }
 
-                try await Self.open([copy.file], with: application)
+                try await interaction.openFiles([copy.file], withApplication: application)
                 watch(copy, request: request)
             } catch {
                 guard let self, generation == request else { return }

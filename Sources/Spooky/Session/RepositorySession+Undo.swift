@@ -1,22 +1,7 @@
 import Foundation
-import SpookyKit
-
-// MARK: - UndoMenuState
-
-/// 撤销或重做菜单项此刻的结构化状态。
-enum UndoMenuState: Equatable, Sendable {
-    /// 没有可撤销或重做的操作。
-    case empty
-
-    /// 上一个写操作不能撤销，附结构化操作描述符。
-    case irreversible(OperationDescriptor)
-
-    /// 可以执行，附结构化操作描述符。
-    case available(OperationDescriptor)
-
-    /// 有记录但此刻不能执行，附结构化操作描述符与阻塞原因枚举。
-    case blocked(OperationDescriptor, reason: UndoBlockedReason)
-}
+import SpookyDomain
+import SpookyEngine
+import SpookyMacAdapters
 
 // MARK: - Undo
 

@@ -1,6 +1,6 @@
 import AppKit
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - ConflictVersionMenu
@@ -131,13 +131,14 @@ extension ConflictVersionMenu {
 
         let report = session.onFailure
         let repository = session.repository
+        let interaction = session.engine.hostInteraction
 
         do {
             let url = try cache.store(data, named: entry.path)
 
             Task {
                 do {
-                    try await RepositorySession.open([url], with: application)
+                    try await interaction.openFiles([url], withApplication: application)
                 } catch {
                     report?(CoreFailure(error: error, opening: false, location: repository))
                 }

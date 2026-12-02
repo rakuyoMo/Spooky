@@ -1,4 +1,4 @@
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - File History Actions
 

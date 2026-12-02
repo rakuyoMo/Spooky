@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 主连接上的常驻通道：命令、文件读写与取消经它执行，通道断开后另开会话执行并重新打开；关掉通道时逐条执行的流程照常可用。
 extension RemoteConnectionTests {

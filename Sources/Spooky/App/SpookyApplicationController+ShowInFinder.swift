@@ -1,6 +1,6 @@
 import AppKit
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - Show in Finder
 

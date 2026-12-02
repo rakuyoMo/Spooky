@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 文件头在无窗口宿主中布局，不访问桌面或发送输入。
 @MainActor

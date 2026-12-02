@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 // MARK: - AddRemoteRepositoryViewTests
 

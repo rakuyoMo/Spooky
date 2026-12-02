@@ -1,6 +1,6 @@
 import AppKit
 import QuickLookUI
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - WorkingCopyQuickLook
 

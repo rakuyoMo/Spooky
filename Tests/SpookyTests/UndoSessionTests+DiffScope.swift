@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension UndoSessionTests {
     /// 会话按行入口的撤销采样只写对象库，成功与拒绝都保留旧路径的新占用者。

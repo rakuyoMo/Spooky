@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 主菜单与直接动作只改变可见变更集，不改隐藏的提交、储藏与比较。
 @MainActor

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 交给本机程序的副本只落在私有缓存目录，清理后不留下文件。
 struct RepositoryFileCacheTests {

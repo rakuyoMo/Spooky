@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 合并在冲突中停下后的识别、收尾与中止，由真实 Git 验证。
 extension WorkingCopyOperationsTests {

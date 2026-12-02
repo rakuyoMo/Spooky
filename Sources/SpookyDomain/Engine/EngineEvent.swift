@@ -1,0 +1,81 @@
+import Foundation
+
+// MARK: - StagingPhase
+
+/// 仓库工作区暂存写操作的执行阶段，用于决定刷新是否撤回临时勾选覆盖。
+public enum StagingPhase: Sendable, Equatable {
+    /// 没有暂存写操作。
+    case idle
+
+    /// 暂存写操作已排进仓库写队列，等待轮到执行。
+    case waiting
+
+    /// 暂存写操作正在执行。
+    case running
+}
+
+// MARK: - DiffHunkAddress
+
+/// 单个补丁块在当前快照中的寻址位置，只用于定位，跨重载身份由块原文字节决定。
+public struct DiffHunkAddress: Sendable, Equatable, Hashable {
+    /// 文件段序号。
+    public let fileID: Int
+
+    /// 块序号。
+    public let hunkID: Int
+
+    /// 创建补丁块地址。
+    public init(fileID: Int, hunkID: Int) {
+        self.fileID = fileID
+        self.hunkID = hunkID
+    }
+}
+
+// MARK: - RepositoryEngineEvent
+
+/// 无头仓库引擎面向表现层发布的增量事件：采用纯值负载与句柄版本标识，避免在细粒度变化时拷贝大快照。
+public enum RepositoryEngineEvent: Sendable, Equatable {
+    /// 仓库身份已打开或切换，版本号递增。
+    case opened(location: RepositoryLocation, generation: Int)
+
+    /// 工作区状态快照已更新（携带修订号与条目数量，按需读取完整条目）。
+    case workingCopyUpdated(revision: UInt64, entryCount: Int)
+
+    /// 乐观暂存状态或行级勾选覆盖发生增量变化。
+    case stagingChanged(phase: StagingPhase, overrides: [StatusRowID: Bool])
+
+    /// 单个补丁块的逻辑行选区计数或选区范围发生变化。
+    case diffSelectionChanged(scope: DiffSelectionScope?, revision: UUID, hunk: DiffHunkAddress?, publishedCount: Int)
+
+    /// 仓库写队列忙碌状态或执行中的操作发生变化。
+    case writeQueueChanged(location: RepositoryLocation, isIdle: Bool, hasUserWrite: Bool, activeOperation: OperationDescriptor?)
+
+    /// 仓库撤销或重做栈发生变化。
+    case undoHistoryChanged(location: RepositoryLocation, canUndo: Bool, canRedo: Bool)
+
+    /// 远端连接状态发生变化。
+    case connectionStateChanged(RemoteConnectionState?)
+
+    /// 引擎设置快照更新。
+    case settingsChanged(EngineSettings)
+
+    /// 仓库引擎句柄已显式关闭并释放资源。
+    case closed(generation: Int)
+}
+
+// MARK: - DiffSelectionScope
+
+/// 补丁行选区所属的文件与比较侧，纯值可跨引擎边界传递。
+public struct DiffSelectionScope: Sendable, Equatable, Hashable {
+    /// 列表中的文件及条目类型。
+    public let row: StatusRowID
+
+    /// 当前比较侧。
+    public let side: DiffSide
+
+    /// 创建行选区作用域。
+    public init(row: StatusRowID, side: DiffSide) {
+        self.row = row
+        self.side = side
+    }
+}

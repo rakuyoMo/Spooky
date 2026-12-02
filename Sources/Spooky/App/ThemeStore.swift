@@ -2,20 +2,6 @@ import Foundation
 import Observation
 import SpookyDomain
 
-// MARK: - ThemeStoreError
-
-/// 主题文件读写中需要单独提示用户的失败。
-enum ThemeStoreError: Error, Equatable {
-    /// 文件不是可用的主题：无法解码，或缺少名称、标识与颜色。
-    case invalidFile
-
-    /// 另一个主题已经使用这个名称（按文件名比较，不区分大小写）。
-    case nameInUse(String)
-
-    /// 导入的目标位置已有同名主题文件，需要用户确认是否覆盖。
-    case fileExists(URL)
-}
-
 // MARK: - ThemeStore
 
 /// Themes 目录里的主题与两种外观的主题选择。

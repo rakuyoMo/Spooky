@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 扫描在选定目录下找仓库：不跟随符号链接、跳过隐藏与不能读取的目录，仓库内部不再报告。
 struct RepositoryScanTests {

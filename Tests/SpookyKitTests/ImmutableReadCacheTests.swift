@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 按哈希缓存的只读结果必须有上限，并且只复用成功的输出。
 struct ImmutableReadCacheTests {

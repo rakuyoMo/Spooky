@@ -1,9 +1,11 @@
 import Foundation
-import SpookyKit
+import SpookyDomain
+import SpookyEngine
+import SpookyMacAdapters
 
 // MARK: - HostAliasRecords
 
-/// 按主机别名记下的内容：书签里的服务器仓库、按仓库与按主机记的偏好，以及钥匙串里保存的凭据。
+/// 按主机别名记下的内容：委托无头 `HostAliasRecordsEngine` 迁移跨平台存储与凭据，并同步迁移纯 UI 的侧边栏展开态。
 @MainActor
 enum HostAliasRecords {
     /// 以仓库的显示路径（`<别名>:<路径>`）为键的偏好。
@@ -32,46 +34,34 @@ enum HostAliasRecords {
         defaults: UserDefaults = .standard,
         keychain: SecurityKeychain = .shared
     ) {
-        // 书签里这台主机上的仓库改指向新别名，名称前缀与打开时的连接随之更换
-        for location in bookmarks.repositories.compactMap(\.location) where location.host == alias {
-            bookmarks.relocate(location, to: .remote(host: renamed, path: location.path))
+        let persistence = UserDefaultsPersistence(defaults: defaults)
+
+        HostAliasRecordsEngine.rename(
+            alias,
+            to: renamed,
+            bookmarks: bookmarks.core,
+            persistence: persistence,
+            secrets: keychain
+        )
+
+        // 侧边栏展开态属于纯 macOS UI 偏好，字典值为数组而非强类型标量，留在 UI 层按原格式迁移
+        guard let records = defaults.dictionary(forKey: SidebarExpansion.storageKey) else {
+            return
         }
 
-        // 按仓库记的偏好：这台主机上各仓库的记录换到新别名的键下
-        for key in repositoryKeys {
-            guard let records = defaults.dictionary(forKey: key) else {
+        var updated = records
+
+        for (id, record) in records {
+            guard let location = RepositoryLocation(displayPath: id), location.host == alias else {
                 continue
             }
 
-            var updated = records
-
-            for (id, record) in records {
-                guard let location = RepositoryLocation(displayPath: id), location.host == alias else {
-                    continue
-                }
-
-                updated[id] = nil
-                updated[RepositoryLocation.remote(host: renamed, path: location.path).displayPath] = record
-            }
-
-            // 没有这台主机上的记录时不写偏好
-            if updated.keys != records.keys {
-                defaults.set(updated, forKey: key)
-            }
+            updated[id] = nil
+            updated[RepositoryLocation.remote(host: renamed, path: location.path).displayPath] = record
         }
 
-        // 在这台主机上克隆时记住的目录
-        var directories = defaults.dictionary(forKey: ServerCloneDirectories.key) ?? [:]
-
-        if let directory = directories.removeValue(forKey: alias) {
-            directories[renamed] = directory
-            defaults.set(directories, forKey: ServerCloneDirectories.key)
+        if updated.keys != records.keys {
+            defaults.set(updated, forKey: SidebarExpansion.storageKey)
         }
-
-        // 钥匙串里保存的用户名、密码与口令
-        keychain.moveItems(
-            fromService: RemoteCallbackPresenter.keychainService(for: alias),
-            toService: RemoteCallbackPresenter.keychainService(for: renamed)
-        )
     }
 }

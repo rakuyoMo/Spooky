@@ -4,7 +4,8 @@
 
 `mise run test` 运行默认开启的测试：
 
-- `Tests/SpookyKitTests/`：核心库的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
+- `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
+- `Tests/SpookyKitTests/`：领域解析与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
 - `Tests/SpookyTests/`：App 的会话、窗口、导航、设置、本地化等测试
 - `Tests/ReleaseTests/`：发布检查、发版脚本与更新清单合成的测试，在临时仓库与临时目录里运行 `scripts/release/` 下的脚本
 
@@ -100,5 +101,7 @@ Swift 核心解耦前的 Release 基线取自 `119f0669` 的应用与核心库�
 
 | 场景 | 首屏 | 加载 6 万条历史 | 持有全部历史后的内存增量 |
 |---|---:|---:|---:|
-| 本机 | 0.191 s | 14.561 s | 29 MiB |
-| SSH 服务器 | 1.588 s | — | — |
+| 本机（解耦前 `119f0669`） | 0.191 s | 14.561 s | 29 MiB |
+| SSH 服务器（解耦前 `119f0669`） | 1.588 s | — | — |
+| 本机（四层 target 解耦后） | 0.336 s | 11.307 s | 31 MiB |
+| SSH 服务器（四层 target 解耦后） | 1.340 s | — | — |

@@ -1,5 +1,6 @@
 import Foundation
 import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - RepositoryManagerPreferences
 

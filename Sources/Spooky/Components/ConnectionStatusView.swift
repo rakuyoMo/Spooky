@@ -1,4 +1,4 @@
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 /// 服务器身份和连接反馈始终留在旧快照旁，断线时仍能阅读文件列表。

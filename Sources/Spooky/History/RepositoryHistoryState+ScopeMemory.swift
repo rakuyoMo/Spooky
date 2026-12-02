@@ -8,7 +8,7 @@ struct HistoryScopeMemory: Equatable {
     var selection = Set<String>()
 
     /// 离开这个范围时列表可见区顶边的位置；还没有记下时为 nil。
-    var scrollOffset: CGFloat? = nil
+    var scrollOffset: Double? = nil
 }
 
 // MARK: - Scope Memory
@@ -31,7 +31,7 @@ extension RepositoryHistoryState {
     /// - Parameters:
     ///   - offset: 列表可见区顶边的位置。
     ///   - scope: 范围，即选中的引用。
-    func rememberScroll(_ offset: CGFloat, for scope: Set<String>) {
+    func rememberScroll(_ offset: Double, for scope: Set<String>) {
         scopeMemories[scope, default: HistoryScopeMemory()].scrollOffset = offset
     }
 }

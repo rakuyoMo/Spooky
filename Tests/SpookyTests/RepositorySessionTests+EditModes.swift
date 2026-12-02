@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 提交区的编辑模式共用一份草稿：修补结束后回到普通草稿，合并换上合并说明且成功后为空，失败保留正在编辑的信息。
 extension RepositorySessionTests {

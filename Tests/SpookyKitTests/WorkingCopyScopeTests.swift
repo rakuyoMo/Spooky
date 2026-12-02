@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 精确文件范围和乐观快照必须经过实际读取与写入入口验证。
 struct WorkingCopyScopeTests {

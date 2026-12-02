@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - RepositoryStashState
 
@@ -62,7 +62,7 @@ final class RepositoryStashState {
     private var loadingPaths = Set<String>()
 
     /// 当前仓库的执行器。
-    private var runner: GitRunner? = nil
+    private(set) var runner: GitRunner? = nil
 
     /// 列表读取任务。
     private var listTask: Task<Void, Never>? = nil
@@ -310,13 +310,13 @@ extension RepositoryStashState {
         }
     }
 
-    /// 所选储藏里一个文件的只读补丁来源，供语法着色与图片对照读取内容；没有选中储藏或文件不在变更里时为空。
-    func diffSource(path: String) -> CommitFileDiffSource? {
-        guard let runner, let change = changes.first(where: { $0.id == path }) else {
+    /// 所选储藏里一个文件的纯值补丁描述符，不含平台视图类型；没有选中储藏或文件不在变更里时为空。
+    func diffDescriptor(path: String) -> CommitFileDiffDescriptor? {
+        guard let change = changes.first(where: { $0.id == path }) else {
             return nil
         }
 
-        return CommitFileDiffSource(runner: runner, commit: change.commit, file: change.file)
+        return CommitFileDiffDescriptor(commit: change.commit, file: change.file)
     }
 
     /// 全部展开或收起；补丁仍逐文件按需读取。

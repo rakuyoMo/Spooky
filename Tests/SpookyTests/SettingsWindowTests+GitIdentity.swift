@@ -5,7 +5,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension SettingsWindowTests {
     /// 姓名框结束输入后写入并重读全局配置；重读回来之前已经在邮箱框里打了字，重读只换掉变了的姓名，

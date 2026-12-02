@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - RepositoryReflogState
 

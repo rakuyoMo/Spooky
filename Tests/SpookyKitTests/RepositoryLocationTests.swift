@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-import SpookyKit
+import SpookyMacAdapters
 
 /// 仓库身份的持久化可区分 Windows 盘符、SSH 主机与 Linux 字节路径。
 struct RepositoryLocationTests {

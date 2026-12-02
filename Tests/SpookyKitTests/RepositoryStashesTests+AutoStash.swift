@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// Auto Stash 的结局：全部完成、原操作失败、原操作停在冲突上、恢复失败、取消；没有全部完成时储藏必须保留，原始错误随之带回。
 extension RepositoryStashesTests {

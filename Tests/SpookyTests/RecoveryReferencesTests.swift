@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 中断的获取或推送重连核对后，报告列出远端跟踪分支的变化，用户据此判断是否需要重试。
 @MainActor

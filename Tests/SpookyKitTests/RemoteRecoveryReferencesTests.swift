@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 断线后的核对读取远端跟踪分支，用来判断中断的获取或推送是否已经改动了它们。
 struct RemoteRecoveryReferencesTests {

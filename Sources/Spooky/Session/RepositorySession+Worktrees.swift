@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - Availability
 
@@ -55,7 +56,7 @@ extension RepositorySession {
     /// 打开工作树；失效的工作树响铃。
     func open(_ worktree: Worktree, in target: RepositoryOpenTarget) {
         guard let location = location(of: worktree), let onOpenRepository else {
-            NSSound.beep()
+            engine.hostInteraction.beep()
             return
         }
 

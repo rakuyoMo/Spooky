@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 以真实的合并冲突验证切到工作区、横幅的文字、已解决计数、恢复冲突版本、只看冲突与修补的可用性。
 extension RepositorySessionTests {

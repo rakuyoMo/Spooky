@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 提交的进度与结束：转圈只属于提交，成功后先收起正文、交出焦点，过一段时间才重置信息。
 extension RepositorySessionTests {

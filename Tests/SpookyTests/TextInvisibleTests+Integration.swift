@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension TextInvisibleTests {
     /// 逐行追溯协议补齐的 LF 不能成为原文件的行尾；两种正文都使用同一 blob。

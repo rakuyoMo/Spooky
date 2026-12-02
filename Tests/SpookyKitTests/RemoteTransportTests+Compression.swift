@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 常驻通道里标准输出的压缩在本机运行：通道进程直接启动包装器，或一段发回坏压缩流的假 serve 脚本。
 extension RemoteTransportTests {

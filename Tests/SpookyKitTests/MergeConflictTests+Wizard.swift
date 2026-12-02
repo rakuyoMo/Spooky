@@ -1,6 +1,6 @@
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 冲突向导卡片的数据：两侧相对共同祖先的改动。
 extension MergeConflictTests {

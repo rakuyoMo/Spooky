@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 各支持语言的资源完整性、占位参数、英文回退与资源键的使用情况。
 struct LocalizationTests {

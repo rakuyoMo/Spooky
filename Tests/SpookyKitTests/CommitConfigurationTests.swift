@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 提交区据以判断签名、注释与钩子的配置，必须与 Git 实际采用的值一致。
 struct CommitConfigurationTests {

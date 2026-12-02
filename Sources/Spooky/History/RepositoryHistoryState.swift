@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - RepositoryHistoryState
 
@@ -142,7 +142,7 @@ final class RepositoryHistoryState {
 
     /// 换范围后新范围读完时列表要滚到的位置，滚过后清空；窗口换范围时会重建列表，记在这里新建的列表才接得上。
     @ObservationIgnored
-    var pendingScroll: CGFloat? = nil
+    var pendingScroll: Double? = nil
 
     /// 已选提交的完整哈希集合，按列表顺序复制。
     var selectedIDs = Set<String>() {

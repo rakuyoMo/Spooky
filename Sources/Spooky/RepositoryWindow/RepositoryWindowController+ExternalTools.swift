@@ -1,5 +1,5 @@
 import AppKit
-import SpookyKit
+import SpookyMacAdapters
 
 // MARK: - External Tool Actions
 

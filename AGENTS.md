@@ -6,7 +6,7 @@
 
 Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能经 SSH 直接操作另一台机器上的仓库。
 
-- `Spooky` 是可运行的桌面 App；`SpookyKit` 核心库负责在本机或远端执行 Git、读取工作区状态并解析输出
+- `SpookyDomain` 是纯领域层、`SpookyEngine` 是无头核心引擎、`SpookyMacAdapters` 是 macOS 平台适配与仓库服务层，`Spooky` 是可运行的桌面 App
 - 远端仓库的工作区留在远端机器，客户端经系统 SSH、用 `~/.ssh/config` 中的主机别名访问
 - 纯开源的个人工具，只在 GitHub 分发
 - 许可证为 [GPL-3.0](LICENSE)
@@ -77,11 +77,14 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 ## 目录结构
 
 ```
-Package.swift            Swift Package 定义与平台、依赖配置
-Sources/SpookyKit/       核心库，按功能分目录
-Sources/Spooky/          App，按功能分目录
-Tests/SpookyKitTests/    核心库测试，Fixtures/ 是固定的 Git 输出夹具
-Tests/SpookyTests/       App 的会话、窗口、导航、设置与本地化等测试
+Package.swift              Swift Package 定义与平台、依赖配置
+Sources/SpookyDomain/      纯领域模型、解析器与平台端口协议
+Sources/SpookyEngine/      无头核心引擎与跨平台状态机
+Sources/SpookyMacAdapters/ macOS 平台适配与 Git / SSH / 仓库服务，按功能分目录
+Sources/Spooky/            App，薄 @Observable 桥接层与原生 UI，按功能分目录
+Tests/SpookyEngineTests/   纯无头引擎契约测试，不链接 AppKit 与窗口
+Tests/SpookyKitTests/      核心与适配层测试，Fixtures/ 是固定的 Git 输出夹具
+Tests/SpookyTests/         App 的会话、窗口、导航、设置与本地化等测试
 Tests/ReleaseTests/      发布检查、发版脚本与更新清单合成的测试
 Tests/TestSupport/       测试共用的等待、进程闸门与空仓库模板
 Tests/InvisibleWindows/  App 测试进程里的窗口透明、sheet 不播动画
@@ -198,7 +201,7 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 ### Swift
 
 - 按功能组织类型；相关模型可以像当前的 `WorkingCopyStatus.swift` 一样放在同一个文件中，不为满足 “每个文件一个类型” 而机械拆分
-  - 源文件放进所属 target 下对应功能的子目录，如 `Sources/SpookyKit/WorkingCopy/`；现有目录都不合适时，按功能新建目录
+  - 源文件放进所属 target 下对应功能的子目录，如 `Sources/SpookyDomain/WorkingCopy/` 或 `Sources/SpookyMacAdapters/WorkingCopy/`；现有目录都不合适时，按功能新建目录
 - 文件名与主要类型名保持一致
 - 访问级别按 API 边界取：
   - 对外 API 用 `public`

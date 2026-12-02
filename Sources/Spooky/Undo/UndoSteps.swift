@@ -1,4 +1,4 @@
-import SpookyKit
+import SpookyMacAdapters
 import Synchronization
 
 // MARK: - UndoSteps

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 提交信息的文本规则与提交选项；`-F -` 不会清理注释，所以注释行必须在提交前处理。
 struct CommitMessageTests {

@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension DiffHeaderTests {
     /// 预览不创建块头或边线，非零 ID 不影响调用方传入的首块规则；实际只读入口按每个文件重置首块规则，独立和内嵌模式都不显示写入按钮。

@@ -45,8 +45,16 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "SpookyKit",
-            targets: ["SpookyKit"]
+            name: "SpookyDomain",
+            targets: ["SpookyDomain"]
+        ),
+        .library(
+            name: "SpookyEngine",
+            targets: ["SpookyEngine"]
+        ),
+        .library(
+            name: "SpookyMacAdapters",
+            targets: ["SpookyMacAdapters"]
         ),
         .executable(
             name: "Spooky",
@@ -74,17 +82,29 @@ let package = Package(
     targets: [
         .target(name: "SpookyDomain"),
         .target(
-            name: "SpookyKit",
+            name: "SpookyEngine",
+            dependencies: ["SpookyDomain"]
+        ),
+        .target(
+            name: "SpookyMacAdapters",
             dependencies: [
                 "SpookyDomain",
+                "SpookyEngine",
                 .product(name: "Subprocess", package: "swift-subprocess"),
             ],
-            resources: [.copy("Resources/spooky-remote.pl")]
+            resources: [
+                .copy("Resources/spooky-remote.pl"),
+
+                // highlight.js 的脚本与许可证保持原有目录结构，`.process` 会把子目录摊平到资源包根目录
+                .copy("HighlightJS"),
+            ]
         ),
         .executableTarget(
             name: "Spooky",
             dependencies: [
-                "SpookyKit",
+                "SpookyDomain",
+                "SpookyEngine",
+                "SpookyMacAdapters",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             exclude: [
@@ -93,9 +113,6 @@ let package = Package(
             ],
             resources: [
                 .process("Resources"),
-
-                // highlight.js 的脚本与许可证保持原有目录结构，`.process` 会把子目录摊平到资源包根目录
-                .copy("HighlightJS"),
 
                 // Octicons 的图标与许可证放在一起
                 .copy("Octicons"),
@@ -114,13 +131,17 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "SpookyEngineTests",
+            dependencies: ["SpookyDomain", "SpookyEngine", "TestSupport"]
+        ),
+        .testTarget(
             name: "SpookyKitTests",
-            dependencies: ["SpookyKit", "TestSupport"],
+            dependencies: ["SpookyDomain", "SpookyEngine", "SpookyMacAdapters", "TestSupport"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(
             name: "SpookyTests",
-            dependencies: ["Spooky", "SpookyKit", "TestSupport", "InvisibleWindows"]
+            dependencies: ["Spooky", "SpookyDomain", "SpookyEngine", "SpookyMacAdapters", "TestSupport", "InvisibleWindows"]
         ),
 
         // 核心库与 App 测试共用：等待主线程状态、让脚本停在闸门上、写出空的测试仓库

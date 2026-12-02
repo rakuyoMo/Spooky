@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 extension WorkingCopyScopeTests {
     /// 每轮补丁使用同一状态范围，新增排除子树时全部重读，第二轮仍变则拒绝；

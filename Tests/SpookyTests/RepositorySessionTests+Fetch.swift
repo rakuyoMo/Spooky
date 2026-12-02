@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 跳过对话框的获取所用的选项与清理结果，以及添加远端后随即获取。
 extension RepositorySessionTests {

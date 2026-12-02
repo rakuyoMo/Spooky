@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 import Synchronization
 
 // MARK: - ForceDeletionOffer
@@ -351,7 +352,9 @@ extension RepositorySession {
                     throw ReferenceError.noWebAddress(configuration?.url ?? remote)
                 }
 
-                NSWorkspace.shared.open(url)
+                guard let self else { return }
+
+                try await engine.hostInteraction.openURL(url)
             } catch {
                 self?.onFailure?(CoreFailure(error: error, opening: false, location: repository))
             }

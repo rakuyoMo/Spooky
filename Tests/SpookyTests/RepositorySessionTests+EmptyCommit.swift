@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 进行中的操作没有任何改动时的空提交确认：什么时候算空、单个操作与序列各自按钮的 Git 结果，以及关掉警告后直接保留空提交。
 extension RepositorySessionTests {

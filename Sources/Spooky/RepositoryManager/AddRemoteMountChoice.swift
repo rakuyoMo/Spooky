@@ -1,6 +1,6 @@
 import AppKit
 import Observation
-import SpookyKit
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - AddRemoteMountChoice

@@ -1,3 +1,4 @@
+import SpookyEngine
 import SwiftUI
 
 // MARK: - AutoFetchSettingsRow

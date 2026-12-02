@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 远端写入被取消或断线打断时的串行、进程终止与重连核对。
 extension RemoteConnectionTests {

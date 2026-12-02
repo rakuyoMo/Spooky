@@ -1,7 +1,9 @@
 import Foundation
 import Observation
 import os
-import SpookyKit
+import SpookyDomain
+import SpookyEngine
+import SpookyMacAdapters
 
 // MARK: - RepositoryWrite
 
@@ -325,52 +327,8 @@ extension RepositoryWriteQueue {
 // MARK: RepositoryWriteQueue.Reason
 
 extension RepositoryWriteQueue {
-    /// 等待中的写操作没有执行就结束的原因。
-    enum Reason: Equatable, Sendable {
-        /// 用户在活动区或 Activity 窗口取消。
-        case user
-
-        /// 执行中的写操作失败，附它的结构化操作描述符。
-        case failure(OperationDescriptor)
-
-        /// 提交它的窗口已关闭或换了仓库，或 App 退出。
-        case closed
-
-        /// 服务器仓库断开。
-        case disconnected
-
-        /// 轮到时核对不通过。
-        case changed
-
-        /// 记录的结构化状态：核对不通过记为已跳过，其余记为取消。
-        var status: ActivityStatus {
-            switch self {
-            case .changed: .skipped
-            case .user, .failure, .closed, .disconnected: .cancelled
-            }
-        }
-
-        /// 附加到记录输出的结构化说明；用户取消、关窗与退出不写。
-        var note: ActivityLogNote? {
-            switch self {
-            case .failure(let operation): .queueCancelledAfterFailure(operation)
-            case .changed: .queueSkipped
-            case .disconnected: .queueCancelledDisconnected
-            case .user, .closed: nil
-            }
-        }
-
-        /// 日志里的原因类别。
-        var category: String {
-            switch self {
-            case .user: "user"
-            case .failure: "failure"
-            case .closed: "closed"
-            case .disconnected: "disconnected"
-            case .changed: "changed"
-            }
-        }
-    }
+    /// 等待中的写操作没有执行就结束的原因，复用无头引擎层的纯值定义。
+    typealias Reason = WriteQueueReason
 }
 
 // MARK: - RepositoryWrite Private

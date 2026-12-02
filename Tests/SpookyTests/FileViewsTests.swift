@@ -4,7 +4,7 @@ import Testing
 import TestSupport
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 文件历史、原文与 Blame 的会话状态：入口切换视图、跟随 HEAD、回到提交、恢复与 Unicode 路径。
 @MainActor

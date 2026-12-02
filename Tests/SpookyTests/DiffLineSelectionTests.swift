@@ -2,7 +2,7 @@ import AppKit
 import Testing
 
 @testable import Spooky
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 行选择以显示位置定位范围，以逻辑行标识写入；鼠标计数只在松开时发布。
 @MainActor

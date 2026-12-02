@@ -1,4 +1,5 @@
 import AppKit
+import SpookyMacAdapters
 
 // MARK: - AboutLibrary
 
@@ -75,7 +76,7 @@ enum AboutDocument {
     static var libraries: [AboutLibrary] {
         AboutLibrary.bundled(
             resources: Bundle.main.resourceURL,
-            highlightJS: Bundle.module.url(forResource: "HighlightJS", withExtension: nil),
+            highlightJS: HighlightRuntime.highlightJSDirectory,
             octicons: PullRequestStateIcon.directory
         )
     }

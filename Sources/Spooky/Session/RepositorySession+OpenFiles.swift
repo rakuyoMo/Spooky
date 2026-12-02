@@ -1,5 +1,6 @@
-import AppKit
-import SpookyKit
+import Foundation
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - Open Files
 
@@ -51,20 +52,29 @@ extension RepositorySession {
         }
 
         let root = URL(fileURLWithPath: repository.path)
+        let interaction = engine.hostInteraction
 
         Task { [weak self] in
             do {
-                try await Self.open(paths.map { root.appending(path: $0) }, with: application)
+                try await interaction.openFiles(paths.map { root.appending(path: $0) }, withApplication: application)
             } catch {
                 self?.reportOpenFailure(error, in: repository)
             }
         }
     }
 
-    /// Open With ▸ Other…：在 “应用程序” 里选一个程序打开所选文件。
+    /// Open With ▸ Other…：经宿主桌面端口选择程序并打开所选文件。
     func openWithOtherApplication(_ entries: [StatusEntry]) {
-        ExternalToolDialogs.chooseApplication { [weak self] application in
-            self?.open(entries, with: application)
+        let request = generation
+
+        Task { [weak self] in
+            guard
+                let self,
+                let application = await engine.hostInteraction.chooseApplication(),
+                generation == request
+            else { return }
+
+            open(entries, with: application)
         }
     }
 
@@ -78,6 +88,7 @@ extension RepositorySession {
         guard let fileCache, let repository, !paths.isEmpty else { return }
 
         let request = generation
+        let interaction = engine.hostInteraction
 
         Task { [weak self] in
             do {
@@ -90,7 +101,7 @@ extension RepositorySession {
 
                 guard let self, generation == request else { return }
 
-                try await Self.open(urls, with: application)
+                try await interaction.openFiles(urls, withApplication: application)
             } catch {
                 guard let self, generation == request else { return }
                 reportOpenFailure(error, in: repository)
@@ -98,10 +109,18 @@ extension RepositorySession {
         }
     }
 
-    /// 某个版本里的文件的 Open With ▸ Other…：在 “应用程序” 里选一个程序打开它们。
+    /// 某个版本里的文件的 Open With ▸ Other…：经宿主桌面端口选择程序打开它们。
     func openWithOtherApplication(_ paths: [String], at revision: String) {
-        ExternalToolDialogs.chooseApplication { [weak self] application in
-            self?.open(paths, at: revision, with: application)
+        let request = generation
+
+        Task { [weak self] in
+            guard
+                let self,
+                let application = await engine.hostInteraction.chooseApplication(),
+                generation == request
+            else { return }
+
+            open(paths, at: revision, with: application)
         }
     }
 
@@ -138,25 +157,6 @@ extension RepositorySession {
         } else {
             onFailure?(CoreFailure(error: error, opening: false, location: repository))
         }
-    }
-}
-
-// MARK: - Opening
-
-extension RepositorySession {
-    /// 用指定程序一起打开多个本机文件；没有指定程序时逐个交给各自的默认程序。
-    static func open(_ urls: [URL], with application: URL?) async throws {
-        guard let application else {
-            for url in urls {
-                _ = try await NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
-            }
-
-            return
-        }
-
-        guard !urls.isEmpty else { return }
-
-        _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: .init())
     }
 }
 

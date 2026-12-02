@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 
+import SpookyDomain
 @testable import Spooky
 
 extension TextInvisibleTests {

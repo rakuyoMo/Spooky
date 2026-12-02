@@ -1,10 +1,11 @@
 # 架构
 
-Spooky 由三个 target 组成：
+Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`）：
 
-- 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义与平台端口协议
-- 核心库 `SpookyKit`：面向本机与服务器的平台端口实现、Git 与 SSH 执行以及仓库服务
-- App `Spooky`：AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
+- 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议
+- 无头引擎 `SpookyEngine`：仅依赖 `SpookyDomain` 的跨平台状态机与协调器（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁块指纹行选区、书签树、运行配置与语法协调），通过增量事件流（`AsyncStream`）发布变化、以显式 `close()` 释放资源
+- macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、SSH 复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
+- App `Spooky`：薄 `@Observable` 桥接层与原生界面，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 
 下文的 A 指运行 Spooky 的 Mac，B 指服务器仓库所在的机器。
 
@@ -12,15 +13,31 @@ Spooky 由三个 target 组成：
 
 ## 模块
 
-### SpookyKit
+### SpookyDomain
 
 | 目录 | 职责 |
 |---|---|
+| `Platform/` | 平台端口协议（进程与传输、文件、HTTP、摘要与随机、诊断日志、持久化、密钥库、文件监听、网络探测、卷观察、桌面交互、语法引擎、脚本运行）与内存 / 空实现 |
+| `Activity/`、`Failure/`、`Engine/` | 与语言无关的结构化操作描述符、核心错误模型与增量引擎事件契约 |
+| `Text/`、`Diff/`、`WorkingCopy/`、`History/`、`FileViews/`、`References/`、`Remote/`、`Host/`、`Hosting/`、`Execution/`、`ExternalTools/`、`Navigation/`、`Sidebar/`、`QuickActions/`、`Help/`、`Repository/`、`RepositoryManager/`、`ToolbarButtons/`、`Session/`、`App/`、`Configuration/`、`LFS/`、`Rewrite/`、`Stash/`、`Submodules/`、`Sync/`、`Undo/`、`Worktrees/` | 纯领域模型、解析器、跨平台路径与位置编码、纯值行排版与模糊匹配算法 |
+
+### SpookyEngine
+
+| 目录 | 职责 |
+|---|---|
+| `Runtime/` | 无头应用根容器 `CoreEngine` 与仓库句柄 `RepositoryEngineHandle`（增量事件流、文件监听托管与显式 `close()`） |
+| `Settings/`、`WriteQueue/`、`Undo/`、`Diff/`、`WorkingCopy/`、`Bookmarks/`、`Activity/`、`ToolbarButtons/`、`AutoFetch/`、`BranchesReview/`、`PullRequests/`、`HostAliases/`、`Syntax/` | 无头运行配置存储、写队列状态机、撤销栈、按块字节指纹复用的行选区存储、乐观暂存状态机、书签树引擎、活动归档与增减基准、主机别名跨存储迁移与语法着色协调器 |
+
+### SpookyMacAdapters
+
+| 目录 | 职责 |
+|---|---|
+| `Adapters/` | macOS 平台端口实现：`UserDefaultsPersistence`、`SecurityKeychain`、`FSEventsFileWatcher`、`SystemNetworkPath`、`WorkspaceVolumeObserver`、`MacHostInteraction`、`HighlightRuntime` / `HighlightSyntaxEngine`、`ExternalToolLauncher`、`RecentRepositoryDocuments`、`SystemNotifications` |
 | `Execution/` | Git 命令执行、异步子进程与取消、命令结果与错误分类、仓库写队列、只读结果缓存 |
 | `Remote/` | SSH 主连接、连接体检、断线重连与写入核对、远端取消、包装器安装、远端输出的解析与脱敏、服务器目录在本机的挂载位置、SMB 与 sshfs 挂载、`~/.ssh/config` 里主机别名的读写 |
 | `Host/` | 仓库还不存在时在目标机器上的操作：列目录、检查目标路径、新建、克隆与扫描 |
 | `Callback/` | 口令、密码、签名口令与编辑器的回调服务，以及本机 Git 的凭据回调与 sshfs 挂载时的口令询问 |
-| `Environment/` | 本机执行 Git 时的程序与环境：Git 程序、登录 shell 的环境变量、SSH agent |
+| `Environment/` | 本机执行 Git 时的程序与环境：Git 程序、登录 shell 的环境变量、SSH agent、`AppleCryptoAndRandom`、`OSLogDiagnostics` |
 | `Configuration/` | 全局与仓库本地的 Git 配置 |
 | `Repository/` | 仓库位置、本机仓库识别、文件读写、交给本机程序的文件副本、仓库概况 |
 | `ExternalTools/` | 交给外部比较与合并工具、编辑器的文件，以及写回前的版本核对 |
@@ -34,6 +51,7 @@ Spooky 由三个 target 组成：
 | `Stash/` | 储藏与 Auto Stash |
 | `Hosting/` | 托管服务的实例与账号、REST 接口、Pull Request 与 Merge Request |
 | `Submodules/`、`Worktrees/`、`LFS/` | 子模块、工作树与 Git LFS |
+| `HighlightJS/` | 随适配层资源包打包的 highlight.js 与它的许可证 |
 | `Resources/` | 远端包装器 `spooky-remote.pl` |
 
 ### Spooky
@@ -61,7 +79,6 @@ Spooky 由三个 target 组成：
 | `Submodules/`、`Worktrees/`、`LFS/` | 子模块、工作树与 Git LFS 的视图与对话框 |
 | `Help/` | 关于窗口、Help 菜单、对话框帮助按钮指向的官网文章、What's New 与新功能卡片、诊断报告与崩溃报告 |
 | `Updates/` | Sparkle 更新器与更新通道 |
-| `HighlightJS/` | 随 App 打包的 highlight.js 与它的许可证 |
 | `Octicons/` | 随 App 打包的 Octicons 图标与它的许可证 |
 | `Resources/` | 各语言文案、系统权限说明、命名色与内置主题 |
 

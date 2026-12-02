@@ -1,4 +1,5 @@
 import AppKit
+import SpookyMacAdapters
 
 // MARK: - ExternalToolRequest
 
@@ -9,17 +10,6 @@ enum ExternalToolRequest: Equatable {
 
     /// 三方合并：我方、对方、共同祖先，结果写进 merged；没有共同祖先时 base 是空文件。
     case merge(local: URL, remote: URL, base: URL, merged: URL, hasBase: Bool)
-}
-
-// MARK: - ExternalToolInvocation
-
-/// 启动外部工具的命令行。
-struct ExternalToolInvocation: Equatable {
-    /// 可执行文件。
-    let executable: URL
-
-    /// 参数，逐个传递，不经 shell 解释。
-    let arguments: [String]
 }
 
 // MARK: - ExternalTool

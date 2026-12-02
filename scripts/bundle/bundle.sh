@@ -25,7 +25,7 @@ scripts/bundle/make-icon-shells.sh "$app_directory"
 
 # 界面文案、命名色、主题与远端包装器都在 SwiftPM 资源包内，运行时从 Contents/Resources 读取。
 ditto "$binary_directory/Spooky_Spooky.bundle" "$app_directory/Contents/Resources/Spooky_Spooky.bundle"
-ditto "$binary_directory/Spooky_SpookyKit.bundle" "$app_directory/Contents/Resources/Spooky_SpookyKit.bundle"
+ditto "$binary_directory/Spooky_SpookyMacAdapters.bundle" "$app_directory/Contents/Resources/Spooky_SpookyMacAdapters.bundle"
 
 # 系统权限弹窗与 Finder 从 App 自身的资源目录读取用途说明与文稿类型的名称。
 for locale in en zh-Hans zh-Hant ja ko de fr es; do

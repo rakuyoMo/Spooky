@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 关掉常驻通道时另开会话的名额：每条连接同时另开的会话不超过上限，等名额时被取消的命令不发取消。
 extension RemoteConnectionTests {

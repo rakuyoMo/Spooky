@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SpookyKit
+@testable import SpookyMacAdapters
 
 /// 固定的 Git 输出夹具：status、diff、log、引用、fetch 与 push 的解析结果必须稳定。
 ///
