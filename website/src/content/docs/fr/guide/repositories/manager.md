@@ -20,6 +20,7 @@ Le bouton d’ajout, en bas de la barre latérale, ouvre un menu pour compléter
 | :ui[action.addRemote] | Ajoute un dépôt sur un serveur. Consultez [Ajouter un dépôt sur un serveur](/guide/server/add/). |
 | :ui[bookmarks.create] | Crée un dépôt vide. Consultez [Créer un dépôt](#create). |
 | :ui[clone.menu] | Copie un dépôt depuis un dépôt distant. Consultez [Cloner un dépôt](#clone). |
+| :ui[svn.clone] | Clone un dépôt SVN sur ce Mac. Consultez [Git et SVN](/guide/advanced/svn/#clone). |
 | :ui[scan.menu] | Trouve les dépôts contenus dans un dossier. Consultez [Rechercher des dépôts](#scan). |
 
 Les nouvelles entrées vont dans le groupe sélectionné. Vous pouvez aussi faire glisser des dossiers de dépôt du Finder vers la liste. Si vous ouvrez un dépôt avec :ui[menu.file > action.openLocal] et qu’il n’est pas encore dans la liste, il est ajouté à la fin.

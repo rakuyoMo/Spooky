@@ -20,6 +20,7 @@ description: "在儲存庫管理視窗裡收藏、分組、開啟、複製、新
 | :ui[action.addRemote] | 加入伺服器上的儲存庫，見 [加入伺服器儲存庫](/guide/server/add/) |
 | :ui[bookmarks.create] | 新增一個空儲存庫，見 [新增儲存庫](#create) |
 | :ui[clone.menu] | 從遠端複製一個儲存庫，見 [複製儲存庫](#clone) |
+| :ui[svn.clone] | 將 SVN 儲存庫複製到這台 Mac，見 [Git 與 SVN](/guide/advanced/svn/#clone) |
 | :ui[scan.menu] | 找出某個資料夾裡的儲存庫，見 [尋找儲存庫](#scan) |
 
 新加入的項目放進所選的群組。也可以直接從 Finder 把儲存庫資料夾拖進列表。用 :ui[menu.file > action.openLocal] 開啟的儲存庫，如果還不在列表裡，會被加到列表末尾。

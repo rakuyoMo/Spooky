@@ -20,7 +20,7 @@ In Spooky, :ui[menu.help > help.help] (<kbd>⌘?</kbd>) opens this website. Many
 | [History](/guide/history/browse/) | Browsing history, commit details, file history and blame, and rewriting history |
 | [Branches and Sync](/guide/branches/branches/) | Branches, tags and remotes, fetching, pulling and pushing, merging and rebasing, and cleaning up branches |
 | [Collaboration](/guide/hosting/accounts/) | Hosting accounts, pull requests, and merge requests |
-| [More Git Features](/guide/advanced/submodules/) | Submodules, worktrees, Git LFS, and how operations queue up |
+| [More Git Features](/guide/advanced/submodules/) | Submodules, worktrees, Git LFS, SVN, and how operations queue up |
 | [Settings and Integration](/guide/settings/general/) | Settings, appearance and themes, user profiles and Git config, and working with other apps |
 | [Reference](/reference/shortcuts/) | Keyboard shortcuts, system requirements, data and privacy, and troubleshooting |
 

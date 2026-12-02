@@ -36,6 +36,7 @@ Spooky はバージョン 2.41.0 で加わった Git の機能を使うので、
 | 使うもの | 必要なもの |
 |---|---|
 | Git LFS | Git LFS 2.9.0 以降。リポジトリのあるマシンで、そこの Git が使う `PATH` にあること |
+| SVN | この Mac で `git svn` が動作する Git と Subversion の Perl バインディング。[Git と SVN](/guide/advanced/svn/#requirements) を参照してください。 |
 | sshfs マウント | Mac 上の sshfs と、macFUSE または FUSE-T |
 | SMB マウント | サーバ上の SMB ファイル共有 |
 | プルリクエストとマージリクエスト | github.com または GitLab.com のアカウント、あるいはセルフマネージドの GitLab 9.0 以降のアカウント |

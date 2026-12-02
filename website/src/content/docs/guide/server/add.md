@@ -19,7 +19,7 @@ To open the dialog, choose :ui[action.addRemote] from the :ui[menu.file] menu, o
 | :ui[remote.path] | The full path of the repository on the server, starting with `/`, such as `/srv/git/driftwood` |
 | :ui[remote.mount] | Optional. Makes the repository’s folder available on this Mac, so Finder can show it. See [Mount while adding](/guide/server/local-location/#when-adding). |
 
-If you don’t know the path, click :ui[clone.browse] once the host alias is filled in. Spooky lists the folders on the server, starting at the path you entered, or at your home folder there. Git repositories are marked :ui[browse.repository]. Folders you can’t read are dimmed. Double-click a folder to go into it, then click :ui[bookmarks.create.choosePrompt].
+If you don’t know the path, click :ui[clone.browse] once the host alias is filled in. Spooky lists the folders on the server, starting at the path you entered, or at your home folder there. Git repositories are marked :ui[browse.repository]. Folders you can’t read are dimmed. Double-click anywhere on a readable folder’s row to open it, then click :ui[bookmarks.create.choosePrompt].
 
 You can also pick a folder inside a repository. Spooky opens the repository it belongs to.
 

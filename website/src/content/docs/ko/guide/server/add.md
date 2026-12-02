@@ -19,7 +19,7 @@ description: "서버 저장소 추가 대화상자를 채우고, 연결 확인 �
 | :ui[remote.path] | 서버에 있는 저장소의 전체 경로. `/`로 시작합니다. 예: `/srv/git/driftwood` |
 | :ui[remote.mount] | 선택 사항. 저장소의 폴더를 이 Mac에서 쓸 수 있게 해서 Finder에 표시되게 합니다. [추가하면서 마운트하기](/guide/server/local-location/#when-adding)를 참고하세요. |
 
-경로를 모르면 호스트 별칭을 입력한 다음 :ui[clone.browse]을 클릭합니다. Spooky가 입력한 경로 또는 서버의 홈 폴더부터 서버의 폴더를 나열합니다. Git 저장소에는 :ui[browse.repository] 표시가 붙습니다. 읽을 수 없는 폴더는 흐리게 표시됩니다. 폴더를 이중 클릭해 안으로 들어간 다음 :ui[bookmarks.create.choosePrompt]을 클릭합니다.
+경로를 모르면 호스트 별칭을 입력한 다음 :ui[clone.browse]을 클릭합니다. Spooky가 입력한 경로 또는 서버의 홈 폴더부터 서버의 폴더를 나열합니다. Git 저장소에는 :ui[browse.repository] 표시가 붙습니다. 읽을 수 없는 폴더는 흐리게 표시됩니다. 읽을 수 있는 폴더의 행 어디에서든 이중 클릭해 폴더를 연 다음 :ui[bookmarks.create.choosePrompt]을 클릭합니다.
 
 저장소 안의 폴더를 골라도 됩니다. Spooky는 그 폴더가 속한 저장소를 엽니다.
 

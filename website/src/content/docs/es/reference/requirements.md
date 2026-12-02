@@ -36,6 +36,7 @@ Para ver qué ofrece un servidor antes de añadir un repositorio, ejecuta la pru
 | Para usar | Necesitas |
 |---|---|
 | Git LFS | Git LFS 2.9.0 o posterior, en la máquina donde está el repositorio, en el `PATH` que Git usa ahí |
+| SVN | Git con `git svn` operativo y los enlaces de Perl para Subversion en este Mac. Consulta [Git y SVN](/guide/advanced/svn/#requirements). |
 | Montajes sshfs | sshfs y macFUSE o FUSE-T en tu Mac |
 | Montajes SMB | Compartir archivos por SMB en el servidor |
 | Pull requests y merge requests | Una cuenta en github.com o GitLab.com, o en un GitLab autogestionado 9.0 o posterior |

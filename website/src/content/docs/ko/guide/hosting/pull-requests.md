@@ -70,6 +70,8 @@ GitLab은 머지 리퀘스트가 닫히거나 병합된 지 14일이 지나면 �
 
 로그에는 타임스탬프와 색상 코드가 표시되지 않습니다. 텍스트는 선택해서 복사할 수 있습니다.
 
+::screenshot[GitHub 풀 리퀘스트의 CI/CD 보기입니다. 실행 중인 unit tests 작업이 펼쳐져 각 단계의 상태와 경과 시간이 표시됩니다. 패널의 버튼으로 브라우저에서 실시간 로그를 열 수 있습니다.]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[파이프라인이 실패한 머지 리퀘스트의 CI/CD 보기. install, typecheck, lint 작업은 통과했습니다. unit tests 작업은 실패했고, 그 행 아래에 로그가 표시됩니다. 로그 끝에는 실패한 테스트와 작업을 끝낸 오류가 있습니다. preview 작업은 건너뛰었습니다.]{name="hosting-checks" frame="closeup"}
 
 ## 리퀘스트 만들기 {#create}

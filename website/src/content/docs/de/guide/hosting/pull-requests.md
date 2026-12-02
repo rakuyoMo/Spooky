@@ -70,6 +70,8 @@ Wenn ein Check oder Job einen Link hat, wählen Sie :ui[pullRequests.checks.open
 
 Das Protokoll zeigt keine Zeitstempel und Farbcodes. Sie können den Text auswählen und kopieren.
 
+::screenshot[Die CI/CD-Ansicht eines GitHub Pull Requests. Der laufende Job unit tests ist aufgeklappt. Seine Schritte zeigen Status und Laufzeit, und über eine Schaltfläche lässt sich das Live-Protokoll im Browser öffnen.]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[Die Ansicht CI/CD eines Merge Requests, dessen Pipeline fehlgeschlagen ist. Die Jobs install, typecheck und lint sind bestanden. Der Job unit tests ist fehlgeschlagen. Sein Protokoll steht unter seiner Zeile und endet mit dem fehlgeschlagenen Test und dem Fehler, der den Job beendet hat. Der Job preview wurde übersprungen.]{name="hosting-checks" frame="closeup"}
 
 ## Einen Request erstellen {#create}

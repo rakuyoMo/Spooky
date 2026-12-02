@@ -20,7 +20,7 @@ En Spooky, :ui[menu.help > help.help] (<kbd>⌘?</kbd>) abre este sitio web. Muc
 | [Historial](/guide/history/browse/) | Explorar el historial, detalles del commit, historial del archivo y blame, y reescribir el historial |
 | [Ramas y sincronización](/guide/branches/branches/) | Ramas, etiquetas y remotos, fetch, pull y push, fusionar y hacer rebase, y poner orden en las ramas |
 | [Colaboración](/guide/hosting/accounts/) | Cuentas de alojamiento, pull requests y merge requests |
-| [Más funciones de Git](/guide/advanced/submodules/) | Submódulos, worktrees, Git LFS y cómo se ponen en cola las operaciones |
+| [Más funciones de Git](/guide/advanced/submodules/) | Submódulos, worktrees, Git LFS, SVN y cómo se ponen en cola las operaciones |
 | [Ajustes e integración](/guide/settings/general/) | Ajustes, apariencia y temas, perfiles de usuario y configuración de Git, y el trabajo con otras apps |
 | [Referencia](/reference/shortcuts/) | Atajos de teclado, requisitos del sistema, datos y privacidad, y solución de problemas |
 

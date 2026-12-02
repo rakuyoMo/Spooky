@@ -19,7 +19,7 @@ Para abrir el diálogo, selecciona :ui[action.addRemote] en el menú :ui[menu.fi
 | :ui[remote.path] | La ruta completa del repositorio en el servidor, empezando por `/`, como `/srv/git/driftwood` |
 | :ui[remote.mount] | Opcional. Hace que la carpeta del repositorio esté disponible en este Mac, para que el Finder pueda mostrarla. Consulta [Montar al añadir](/guide/server/local-location/#when-adding). |
 
-Si no conoces la ruta, haz clic en :ui[clone.browse] cuando el alias de host esté escrito. Spooky muestra las carpetas del servidor, empezando por la ruta que has introducido o por tu carpeta de inicio allí. Los repositorios de Git llevan la marca :ui[browse.repository]. Las carpetas que no puedes leer aparecen atenuadas. Haz doble clic en una carpeta para entrar en ella y después haz clic en :ui[bookmarks.create.choosePrompt].
+Si no conoces la ruta, haz clic en :ui[clone.browse] cuando el alias de host esté escrito. Spooky muestra las carpetas del servidor, empezando por la ruta que has introducido o por tu carpeta de inicio allí. Los repositorios de Git llevan la marca :ui[browse.repository]. Las carpetas que no puedes leer aparecen atenuadas. Haz doble clic en cualquier parte de la fila de una carpeta que puedas leer para abrirla y después haz clic en :ui[bookmarks.create.choosePrompt].
 
 También puedes elegir una carpeta de dentro de un repositorio. Spooky abre el repositorio al que pertenece.
 

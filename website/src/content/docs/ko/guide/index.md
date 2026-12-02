@@ -20,7 +20,7 @@ Spooky에서 :ui[menu.help > help.help](<kbd>⌘?</kbd>)을 선택하면 이 웹
 | [기록](/guide/history/browse/) | 기록 살펴보기, 커밋 세부사항, 파일 기록과 Blame, 기록 다시 쓰기 |
 | [브랜치와 동기화](/guide/branches/branches/) | 브랜치, 태그와 원격, 가져오기와 풀과 푸시, 병합과 리베이스, 브랜치 정리 |
 | [협업](/guide/hosting/accounts/) | 호스팅 계정, 풀 리퀘스트, 머지 리퀘스트 |
-| [그 밖의 Git 기능](/guide/advanced/submodules/) | 하위 모듈, 작업 트리, Git LFS, 작업이 대기열에 쌓이는 방식 |
+| [그 밖의 Git 기능](/guide/advanced/submodules/) | 하위 모듈, 작업 트리, Git LFS, SVN, 작업이 대기열에 쌓이는 방식 |
 | [설정과 통합](/guide/settings/general/) | 설정, 모양과 테마, 사용자 프로필과 Git 구성, 다른 앱과 함께 쓰기 |
 | [참고 자료](/reference/shortcuts/) | 키보드 단축키, 시스템 요구 사항, 데이터와 개인정보 보호, 문제 해결 |
 

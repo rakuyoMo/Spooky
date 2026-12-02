@@ -70,6 +70,8 @@ Si un job ou une vérification a un lien, utilisez :ui[pullRequests.checks.openI
 
 Le journal n’affiche ni les horodatages ni les codes de couleur. Vous pouvez sélectionner et copier son texte.
 
+::screenshot[Vue CI/CD d’une pull request GitHub. Le job unit tests est en cours et déplié. Ses étapes montrent leur état et leur durée. Un bouton ouvre le journal en direct dans le navigateur.]{name="hosting-checks-running" frame="closeup"}
+
 ::screenshot[La vue CI/CD d’une merge request dont le pipeline a échoué. Les jobs install, typecheck et lint ont réussi. Le job unit tests a échoué, et son journal s’affiche sous sa ligne. Le journal se termine par le test qui a échoué et l’erreur qui a arrêté le job. Le job preview a été ignoré.]{name="hosting-checks" frame="closeup"}
 
 ## Créer une requête {#create}

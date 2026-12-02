@@ -20,7 +20,7 @@ Dans Spooky, :ui[menu.help > help.help] (<kbd>⌘?</kbd>) ouvre ce site web. Bea
 | [Historique](/guide/history/browse/) | Le parcours de l’historique, les détails d’un commit, l’historique d’un fichier et le blame, la réécriture de l’historique |
 | [Branches et synchronisation](/guide/branches/branches/) | Les branches, les tags et les dépôts distants, la récupération, le tirage et la poussée, la fusion et le rebasage, le nettoyage des branches |
 | [Collaboration](/guide/hosting/accounts/) | Les comptes d’hébergement, les pull requests et les merge requests |
-| [Autres fonctions de Git](/guide/advanced/submodules/) | Les sous-modules, les worktrees, Git LFS et la file d’attente des opérations |
+| [Autres fonctions de Git](/guide/advanced/submodules/) | Les sous-modules, les worktrees, Git LFS, SVN et la file d’attente des opérations |
 | [Réglages et intégration](/guide/settings/general/) | Les réglages, l’apparence et les thèmes, les profils utilisateur et la configuration Git, le travail avec d’autres apps |
 | [Référence](/reference/shortcuts/) | Les raccourcis clavier, la configuration requise, les données et la confidentialité, le dépannage |
 
