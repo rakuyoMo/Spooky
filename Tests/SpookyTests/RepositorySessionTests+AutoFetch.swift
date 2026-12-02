@@ -256,8 +256,11 @@ extension RepositorySessionTests {
         #expect(!waiting.isPendingEnterFetch)
         #expect(waiting.nextCheck == nil)
 
+        // 会话的 display 只切换仓库位置，窗口会另行启动首次刷新
+        unloaded.refresh()
         await unloaded.waitForRefresh()
-        #expect(unloaded.history.snapshot != nil)
+        await untilFinished { unloaded.history.activeTasks }
+        try #require(unloaded.canFetch)
         #expect(await waiting.check(now: now).isEmpty)
 
         // 关闭 “进入时获取” 后，进入仓库视图只按周期重新计时，不忽略上次获取时刻
