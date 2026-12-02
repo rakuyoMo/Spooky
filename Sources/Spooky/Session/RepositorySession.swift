@@ -571,8 +571,8 @@ extension RepositorySession {
 // MARK: - Lifecycle
 
 extension RepositorySession {
-    /// 结束当前读取并清空仓库，视图状态存入窗口缓存；不影响 App 的其它窗口和进程。
-    func close() {
+    /// 结束当前读取并清空仓库，视图状态存入窗口缓存；关窗时一并释放引擎句柄。
+    func close(releasingHandle: Bool = false) {
         // 提交后还没重置的信息属于已完成的提交，不能随视图状态存下来。
         if commitResetTask != nil {
             resetCommittedMessage()
@@ -586,21 +586,15 @@ extension RepositorySession {
         }
 
         generation += 1
-        diffSelections.setScope(nil, side: diffSide)
-        diffSelectionAppearance = nil
-        history.close()
-        stashes.close()
-        submodules.close()
-        worktrees.close()
-        mounts.reset()
-        pullRequests.close()
-        reflog.close()
-        fileHistory.close()
-        fileContent.close()
-        clearSignatures()
-        comparison.close()
-        branchesReview.close()
-        engineHandle.detachRepository()
+        closeRepositoryViews()
+
+        // 窗口仍在时保留句柄和订阅，供它下次打开仓库使用
+        if releasingHandle {
+            engineHandle.close()
+        } else {
+            engineHandle.detachRepository()
+        }
+
         fileCache?.removeAll()
         fileCache = nil
         workingTreeFilesTask?.cancel()
@@ -671,6 +665,25 @@ extension RepositorySession {
         }
 
         engineHandle.close()
+    }
+
+    /// 取消各视图的读取并清掉当前仓库的选区、挂载与内容状态。
+    private func closeRepositoryViews() {
+        // 在分离引擎句柄前清掉选区与视图任务，避免旧仓库的结果流入下一个视图
+        diffSelections.setScope(nil, side: diffSide)
+        diffSelectionAppearance = nil
+        history.close()
+        stashes.close()
+        submodules.close()
+        worktrees.close()
+        mounts.reset()
+        pullRequests.close()
+        reflog.close()
+        fileHistory.close()
+        fileContent.close()
+        clearSignatures()
+        comparison.close()
+        branchesReview.close()
     }
 }
 

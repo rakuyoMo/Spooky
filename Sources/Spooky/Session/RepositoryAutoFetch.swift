@@ -36,7 +36,7 @@ final class RepositoryAutoFetch {
     /// 被调度的窗口会话。
     private weak var session: RepositorySession? = nil
 
-    /// 引擎核心运行配置存储，通过显式订阅接收自动获取间隔变化。
+    /// 引擎核心运行配置存储，通过显式订阅接收自动获取间隔与进入开关变化。
     private let settings: EngineSettingsStore
 
     /// 窗口是否正显示仓库且没有挂 sheet。
@@ -109,8 +109,8 @@ final class RepositoryAutoFetch {
         stop()
         networkMonitor.start()
 
-        settingsSubscription = settings.subscribe { [weak self] _ in
-            self?.intervalMayHaveChanged()
+        settingsSubscription = settings.subscribe { [weak self] snapshot in
+            self?.autoFetchSettingsDidChange(snapshot)
         }
 
         task = Task { [weak self] in
@@ -174,6 +174,12 @@ final class RepositoryAutoFetch {
     /// - Returns: 开始获取的远端，按获取的先后。
     @discardableResult
     func check(now: Date) async -> [String] {
+        // 检查时再确认开关，避免待执行的进入获取继续使用已关闭的设置
+        if isPendingEnterFetch, !fetchesOnEnter {
+            restart()
+            return []
+        }
+
         let entering = isPendingEnterFetch
 
         guard
@@ -210,10 +216,11 @@ final class RepositoryAutoFetch {
         )
         var fetched: [String] = []
 
-        // 前一个远端的写操作结束后再开始下一个；期间换了仓库、挂上 sheet、仓库变得不可写，或给用户的写操作让了路就停下
+        // 读取目标与等待前一个远端期间，关闭进入获取、换仓库、挂 sheet 或让出写槽后都停止本轮
         for remote in targets {
             guard
                 !Task.isCancelled,
+                !entering || fetchesOnEnter,
                 session.repository == repository,
                 showsRepository(),
                 session.autoFetch(remote: remote, persistence: settings.persistence)
@@ -245,14 +252,23 @@ extension RepositoryAutoFetch {
         isChecking = false
     }
 
-    /// 配置变化后，间隔与上次计时所用的不同就重新计时；若有待执行的进入获取则保留它。
-    private func intervalMayHaveChanged() {
-        guard task != nil, interval != scheduledInterval else {
+    /// 关闭进入获取时取消待执行的获取；只改间隔时保留已经安排的进入获取。
+    private func autoFetchSettingsDidChange(_ snapshot: EngineSettings) {
+        guard task != nil else {
+            return
+        }
+
+        if isPendingEnterFetch, !snapshot.fetchesOnEnter {
+            restart()
+            return
+        }
+
+        guard snapshot.autoFetchInterval != scheduledInterval else {
             return
         }
 
         if isPendingEnterFetch {
-            scheduledInterval = interval
+            scheduledInterval = snapshot.autoFetchInterval
             return
         }
 

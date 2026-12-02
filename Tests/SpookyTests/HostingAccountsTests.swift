@@ -219,6 +219,55 @@ struct HostingAccountsTests {
 // MARK: - GitHub OAuth
 
 extension HostingAccountsTests {
+    /// 重新认证后，迟到的续期成功不会覆盖新令牌，迟到的拒绝也不会把账号标回待认证。
+    @Test("GitHub 重新认证后忽略旧续期结果", arguments: [false, true])
+    func reauthenticationDuringRenewal(rejected: Bool) async throws {
+        let (defaults, directory) = try Self.defaults()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let (started, arrival) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+
+        let credentials = MemoryCredentials()
+        let accounts = HostingAccounts(defaults: defaults, credentials: credentials) { _, _ in
+            // 等重新认证落盘后，再送出这次请求的结果
+            arrival.yield()
+            for await _ in released { }
+
+            if rejected {
+                throw HostingError.unauthorized("invalid_grant")
+            }
+
+            return OAuthToken(accessToken: "stale", refreshToken: "stale_refresh", expiresAt: nil)
+        }
+
+        let user = HostingUser(username: "rakuyo", name: nil)
+        let account = try accounts.save(
+            user,
+            on: .github,
+            authentication: .oauth,
+            token: OAuthToken(accessToken: "expired", refreshToken: "old_refresh", expiresAt: Date())
+        )
+
+        let request = Task { try await accounts.token(for: account) }
+        for await _ in started { break }
+
+        // 同一账号换上新令牌后，等待中的调用也应使用这份凭据
+        let signedIn = try accounts.save(
+            user,
+            on: .github,
+            authentication: .oauth,
+            token: OAuthToken(accessToken: "fresh", refreshToken: "fresh_refresh", expiresAt: nil)
+        )
+        let stored = try #require(credentials.token(for: signedIn))
+        release.finish()
+
+        #expect(try await request.value == "fresh")
+        #expect(credentials.token(for: signedIn) == stored)
+        #expect(accounts.items == [signedIn] && !signedIn.needsReauthentication)
+    }
+
     /// GitHub 浏览器授权保存 OAuthToken JSON：未到期直接发访问令牌，快到期时先串行续期并把轮换后的新令牌写回钥匙串，
     /// API 客户端请求头里带上续期后的访问令牌；同时兼容旧版存进钥匙串的纯文本令牌。
     @Test("GitHub OAuth 令牌保存、串行续期、轮换写回与旧版纯文本兼容")
