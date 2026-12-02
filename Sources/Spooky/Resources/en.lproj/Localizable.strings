@@ -1776,6 +1776,7 @@
 "settings.appearance" = "Appearance";
 "settings.gitConfig" = "Git Config";
 "settings.integration" = "Integration";
+"settings.toolbar" = "Toolbar";
 "settings.appearance.label" = "Appearance:";
 "appIcon.series.hideAndSeek" = "Hide and Seek";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2545,6 +2546,7 @@
 "lfs.patternsRemain.help" = "Git LFS couldn’t remove these patterns from .gitattributes. Remove them with “Open in Editor” in the repository settings.";
 
 "settings.accounts" = "Accounts";
+"accounts.hosting" = "Hosting Accounts";
 "accounts.help" = "Spooky uses these accounts for pull requests and merge requests. Git also uses them to authenticate with HTTPS remotes that belong to these accounts. Tokens are stored only in your keychain.";
 "accounts.service" = "Service";
 "accounts.instance" = "Instance";
@@ -2954,7 +2956,6 @@
 "sshHosts.error.changed.help" = "Your change wasn’t saved. The list now shows the current content of ~/.ssh/config. Make the change again.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "Toolbar buttons:";
 "toolbarButtons.name" = "Name";
 "toolbarButtons.script" = "Script";
 "toolbarButtons.empty" = "No Toolbar Buttons";

@@ -5,7 +5,7 @@ description: "Manage user profiles and Git config, and adjust the settings of a 
 
 Git records a name and email with every commit, and can sign it with a key. Spooky gives you three places to set these up:
 
-- :ui[settings.profiles] in :ui[app.name > settings.title] keeps identities you switch between.
+- :ui[settings.accounts > settings.profiles] in :ui[app.name > settings.title] keeps identities you switch between.
 - :ui[settings.gitConfig] in :ui[app.name > settings.title] sets the Git program and your global identity and signing.
 - The settings of a single repository override the global ones for that repository.
 
@@ -15,7 +15,7 @@ A user profile is a name, an email, and an optional signing key, saved under a t
 
 To add a profile:
 
-1. Choose :ui[app.name > settings.title] › :ui[settings.profiles].
+1. Choose :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles].
 2. Click the add button below the list.
 3. Fill in the :ui[profiles.title], :ui[profiles.userName], and :ui[profiles.email] fields. Optionally choose a :ui[profiles.signingKey] from the keys found on this Mac.
 4. Click :ui[profiles.create.submit].

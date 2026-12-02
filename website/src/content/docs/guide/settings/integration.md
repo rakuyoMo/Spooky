@@ -7,7 +7,7 @@ Spooky works with other apps on your Mac: your browser, diff and merge apps, edi
 
 ## The Integration page {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] has four settings.
+:ui[app.name > settings.title] › :ui[settings.integration] has three settings.
 
 ### Links from github.com {#github-links}
 
@@ -39,11 +39,11 @@ If Spooky quit unexpectedly last time, it asks at the next launch whether to rep
 
 See [Crash reports](/reference/data-privacy/#crash-reports) for what the report contains.
 
-### Toolbar buttons {#toolbar-buttons}
+## Toolbar buttons {#toolbar-buttons}
 
-A toolbar button runs a script of your own with one click. :ui[toolbarButtons.title] lists the buttons you’ve made.
+A toolbar button runs a script of your own with one click. :ui[app.name > settings.title > settings.toolbar] lists the buttons you’ve made.
 
-::screenshot[The toolbar buttons on the Integration page of the Settings window. The table lists Deploy to Staging, Run Tests, and Open in Browser, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[The Toolbar page of the Settings window. The table lists Deploy to Staging, Run Tests, and Open in Browser, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="window"}
 
 - To make one, click the add button. Pick an icon, give it a name, and type the script.
 - To change one, double-click it, or select it and click :ui[toolbarButtons.edit].

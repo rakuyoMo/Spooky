@@ -7,7 +7,7 @@ Spooky arbeitet mit anderen Apps auf Ihrem Mac zusammen: Ihrem Browser, Vergleic
 
 ## Die Seite „Integration“ {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] hat vier Einstellungen.
+:ui[app.name > settings.title] › :ui[settings.integration] hat drei Einstellungen.
 
 ### Links von github.com {#github-links}
 
@@ -39,11 +39,11 @@ Wenn Spooky beim letzten Mal unerwartet beendet wurde, fragt es beim nächsten S
 
 Was der Bericht enthält, lesen Sie unter [Absturzberichte](/reference/data-privacy/#crash-reports).
 
-### Symbolleistentasten {#toolbar-buttons}
+## Symbolleistentasten {#toolbar-buttons}
 
-Eine Symbolleistentaste führt mit einem Klick ein eigenes Skript aus. :ui[toolbarButtons.title] listet die Tasten auf, die Sie angelegt haben.
+Eine Symbolleistentaste führt mit einem Klick ein eigenes Skript aus. :ui[app.name > settings.title > settings.toolbar] listet die Tasten auf, die Sie angelegt haben.
 
-::screenshot[Die Symbolleistentasten auf der Seite „Integration“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“ und „Im Browser öffnen“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[Die Seite „Symbolleiste“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“ und „Im Browser öffnen“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="window"}
 
 - Zum Anlegen klicken Sie auf die Hinzufügen-Taste. Wählen Sie ein Symbol, geben Sie einen Namen ein und schreiben Sie das Skript.
 - Zum Ändern doppelklicken Sie auf die Taste, oder wählen Sie sie aus und klicken Sie auf :ui[toolbarButtons.edit].

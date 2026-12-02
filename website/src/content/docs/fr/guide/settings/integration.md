@@ -7,7 +7,7 @@ Spooky travaille avec d’autres apps de votre Mac : votre navigateur, les apps
 
 ## La page Intégration {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] comporte quatre réglages.
+:ui[app.name > settings.title] › :ui[settings.integration] comporte trois réglages.
 
 ### Liens depuis github.com {#github-links}
 
@@ -39,11 +39,11 @@ Si Spooky a quitté de façon inattendue la dernière fois, il demande au lancem
 
 Consultez [Rapports de plantage](/reference/data-privacy/#crash-reports) pour le contenu du rapport.
 
-### Boutons de la barre d’outils {#toolbar-buttons}
+## Boutons de la barre d’outils {#toolbar-buttons}
 
-Un bouton de la barre d’outils exécute un script à vous en un clic. :ui[toolbarButtons.title] liste les boutons que vous avez créés.
+Un bouton de la barre d’outils exécute un script à vous en un clic. :ui[app.name > settings.title > settings.toolbar] liste les boutons que vous avez créés.
 
-::screenshot[Les boutons de la barre d’outils dans la page Intégration de la fenêtre Réglages. Le tableau liste Déployer en préproduction, Lancer les tests et Ouvrir dans le navigateur, chacun avec son icône et la première ligne de son script. Sous le tableau figurent les boutons d’ajout et de suppression, et à droite un bouton Modifier.]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[La page Barre d’outils de la fenêtre Réglages. Le tableau liste Déployer en préproduction, Lancer les tests et Ouvrir dans le navigateur, chacun avec son icône et la première ligne de son script. Sous le tableau figurent les boutons d’ajout et de suppression, et à droite un bouton Modifier.]{name="settings-toolbar-buttons" frame="window"}
 
 - Pour en créer un, cliquez sur le bouton d’ajout. Choisissez une icône, donnez-lui un nom et saisissez le script.
 - Pour en modifier un, double-cliquez dessus, ou sélectionnez-le et cliquez sur :ui[toolbarButtons.edit].

@@ -17,10 +17,10 @@ Selecciona :ui[app.name > settings.title] (<kbd>⌘,</kbd>). Las páginas están
 | :ui[settings.text] | El coloreado de sintaxis, los caracteres invisibles y el ancho de tabulación en los diffs y los archivos | [Apariencia y temas](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | Cómo se comprueba y se ajusta el mensaje del commit | [Apariencia y temas](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Los colores y el tipo de letra de los diffs y los archivos | [Apariencia y temas](/guide/settings/appearance/#themes) |
-| :ui[settings.profiles] | Las identidades entre las que puedes cambiar al hacer commit | [Perfiles de usuario y configuración de Git](/guide/settings/identity/#profiles) |
-| :ui[settings.accounts] | Las cuentas de GitHub y GitLab | [Cuentas de alojamiento](/guide/hosting/accounts/) |
+| :ui[settings.accounts] | Cuentas de GitHub y GitLab e identidades que puedes usar al confirmar cambios | [Cuentas de alojamiento](/guide/hosting/accounts/) · [Perfiles de usuario y configuración de Git](/guide/settings/identity/#profiles) |
 | :ui[settings.sshHosts] | Los alias de host de tus servidores, guardados en `~/.ssh/config` | [Preparar SSH](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | Los enlaces de github.com, el agente SSH y los informes de fallos | [Integración](/guide/settings/integration/#integration-page) |
+| :ui[settings.toolbar] | Botones personalizados que ejecutan scripts en un repositorio | [Botones de la barra de herramientas](/guide/settings/integration/#toolbar-buttons) |
 | :ui[settings.environment] | Las variables de entorno para el Git de este Mac, y una comprobación del entorno de un servidor | [Entorno](#environment) |
 | :ui[settings.updates] | Cómo se actualiza Spooky | [Actualizaciones](#updates) |
 

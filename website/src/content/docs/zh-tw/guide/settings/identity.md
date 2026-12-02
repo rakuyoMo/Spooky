@@ -5,7 +5,7 @@ description: "管理身分設定檔與 Git 設定，以及單一儲存庫的儲�
 
 Git 在每個提交裡記下姓名與電子郵件，還可以用金鑰為它簽署。Spooky 有三個地方設定這些：
 
-- :ui[app.name > settings.title] 裡的 :ui[settings.profiles] 存著幾個可以來回切換的身分。
+- :ui[app.name > settings.title] 裡的 :ui[settings.accounts > settings.profiles] 存著幾個可以來回切換的身分。
 - :ui[app.name > settings.title] 裡的 :ui[settings.gitConfig] 設定 Git 程式，以及全域的身分與簽署。
 - 單一儲存庫的設定在這個儲存庫裡覆寫全域的設定。
 
@@ -15,7 +15,7 @@ Git 在每個提交裡記下姓名與電子郵件，還可以用金鑰為它簽�
 
 加入設定檔：
 
-1. 選 :ui[app.name > settings.title] › :ui[settings.profiles]。
+1. 選 :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles]。
 2. 按一下列表下方的加入按鈕。
 3. 填好 :ui[profiles.title]、:ui[profiles.userName] 與 :ui[profiles.email]。也可以從這台 Mac 上找到的金鑰裡選一個 :ui[profiles.signingKey]。
 4. 按一下 :ui[profiles.create.submit]。

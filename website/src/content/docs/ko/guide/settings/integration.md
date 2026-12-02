@@ -7,7 +7,7 @@ Spooky는 Mac의 다른 앱과 함께 동작합니다. 브라우저, 비교 및 
 
 ## 통합 페이지 {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration]에는 설정이 네 가지 있습니다.
+:ui[app.name > settings.title] › :ui[settings.integration]에는 설정이 세 가지 있습니다.
 
 ### github.com의 링크 {#github-links}
 
@@ -39,11 +39,11 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 
 보고서에 들어가는 내용은 [충돌 보고서](/reference/data-privacy/#crash-reports)를 참고하세요.
 
-### 도구 막대 버튼 {#toolbar-buttons}
+## 도구 막대 버튼 {#toolbar-buttons}
 
-도구 막대 버튼은 직접 작성한 스크립트를 클릭 한 번으로 실행합니다. :ui[toolbarButtons.title]에 만든 버튼이 나열됩니다.
+도구 막대 버튼은 직접 작성한 스크립트를 클릭 한 번으로 실행합니다. :ui[app.name > settings.title > settings.toolbar]에 만든 버튼이 나열됩니다.
 
-::screenshot[설정 윈도우 통합 페이지의 도구 막대 버튼. 표에는 스테이징에 배포, 테스트 실행, 브라우저에서 열기가 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[설정 윈도우의 도구 막대 페이지. 표에는 스테이징에 배포, 테스트 실행, 브라우저에서 열기가 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="window"}
 
 - 버튼을 만들려면 추가 버튼을 클릭합니다. 아이콘을 고르고, 이름을 붙이고, 스크립트를 입력합니다.
 - 버튼을 바꾸려면 이중 클릭하거나, 선택한 다음 :ui[toolbarButtons.edit]을 클릭합니다.

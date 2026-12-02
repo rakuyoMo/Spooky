@@ -1776,6 +1776,7 @@
 "settings.appearance" = "모양";
 "settings.gitConfig" = "Git 구성";
 "settings.integration" = "통합";
+"settings.toolbar" = "도구 막대";
 "settings.appearance.label" = "모양:";
 "appIcon.series.hideAndSeek" = "숨바꼭질";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2545,6 +2546,7 @@
 "lfs.patternsRemain.help" = "Git LFS가 이 패턴을 .gitattributes에서 제거하지 못했습니다. 저장소 설정의 “편집기에서 열기”로 직접 제거하세요.";
 
 "settings.accounts" = "계정";
+"accounts.hosting" = "호스팅 계정";
 "accounts.help" = "Spooky는 이 계정으로 풀 리퀘스트와 머지 리퀘스트를 처리합니다. 이 계정에 속한 HTTPS 원격에서는 Git도 이 계정으로 인증합니다. 토큰은 키체인에만 저장됩니다.";
 "accounts.service" = "서비스";
 "accounts.instance" = "인스턴스";
@@ -2954,7 +2956,6 @@
 "sshHosts.error.changed.help" = "이번 변경 사항은 저장되지 않았습니다. 목록이 ~/.ssh/config의 현재 내용으로 바뀌었습니다. 다시 변경하세요.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "도구 막대 버튼:";
 "toolbarButtons.name" = "이름";
 "toolbarButtons.script" = "스크립트";
 "toolbarButtons.empty" = "도구 막대 버튼 없음";

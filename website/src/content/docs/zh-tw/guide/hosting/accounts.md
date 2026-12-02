@@ -7,7 +7,9 @@ description: "連接 GitHub、GitLab.com 與自行架設的 GitLab 帳號，了�
 
 ## 加入帳號 {#add}
 
-開啟 :ui[app.name > settings.title]，按一下 :ui[settings.accounts]。按一下列表下方的加入按鈕，選帳號所在的地方：
+::screenshot[設定視窗的帳號頁。上方是託管帳號列表，下方是身分設定檔，右側顯示所選設定檔的詳細資料。]{name="settings-accounts" frame="window"}
+
+開啟 :ui[app.name > settings.title > settings.accounts]。在 :ui[accounts.hosting] 區按一下列表下方的加入按鈕，選帳號所在的地方：
 
 | 選擇 | 用於 | 登入方式 |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky 需要 GitLab 9.0 或更新的版本。伺服器要能從你的 Mac 連�
 
 ## 管理帳號 {#manage}
 
-所有視窗共用同一組帳號。在 :ui[app.name > settings.title] › :ui[settings.accounts] 裡：
+所有視窗共用同一組帳號。在 :ui[app.name > settings.title > settings.accounts > accounts.hosting] 裡：
 
 - 想重新認證帳號，選取它，按一下列表下方的 :ui[accounts.reauthenticate]，重新登入或填一個新權杖。必須還是同一個使用者；想用別的使用者登入，就加入一個新帳號。
 - 想移除帳號，選取它，按一下列表下方的移除按鈕並確認。Spooky 會把它的權杖從鑰匙圈裡刪掉。

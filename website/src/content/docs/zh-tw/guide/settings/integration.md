@@ -7,7 +7,7 @@ Spooky 能與 Mac 上的其他 App 搭配：瀏覽器、比較與合併 App、�
 
 ## 整合頁 {#integration-page}
 
-:ui[app.name > settings.title] › :ui[settings.integration] 裡有四項設定。
+:ui[app.name > settings.title] › :ui[settings.integration] 裡有三項設定。
 
 ### 來自 github.com 的連結 {#github-links}
 
@@ -39,19 +39,19 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 
 報告裡有什麼，見 [當機報告](/reference/data-privacy/#crash-reports)。
 
-### 工具列按鈕 {#toolbar-buttons}
+## 工具欄按鈕 {#toolbar-buttons}
 
-工具列按鈕按一下就執行你自己寫的腳本。:ui[toolbarButtons.title] 列出你建立的按鈕。
+工具欄按鈕按一下就執行你自己寫的腳本。:ui[app.name > settings.title > settings.toolbar] 列出你建立的按鈕。
 
-::screenshot[設定視窗整合頁裡的工具列按鈕。表格列出「部署到預備環境」「執行測試」與「在瀏覽器中開啟」，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是「編輯…」按鈕。]{name="settings-toolbar-buttons" frame="closeup"}
+::screenshot[設定視窗的工具欄頁。表格列出“部署到預備環境” “執行測試” 與 “在瀏覽器中開啟”，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是 “編輯…” 按鈕。]{name="settings-toolbar-buttons" frame="window"}
 
 - 想建立一個，按一下加入按鈕，選個圖示，取個名稱，再寫上腳本。
 - 想修改一個，按兩下它，或選取它再按一下 :ui[toolbarButtons.edit]。
-- 想刪除一個，選取它再按一下移除按鈕。每個視窗的工具列裡都不會再有它。
+- 想刪除一個，選取它再按一下移除按鈕。每個視窗的工具欄裡都不會再有它。
 
 ::screenshot[「部署到預備環境」的編輯工具列按鈕對話框。圖示是一架紙飛機。腳本先執行 make deploy，成功時呼叫 spooky notify，失敗時呼叫 spooky dialog。按鈕是「取消」與「儲存」。]{name="settings-toolbar-buttons-edit" frame="dialog"}
 
-想把按鈕放進工具列，選 :ui[menu.view > menu.customizeToolbar]，把它拖到想放的位置。名稱太長時，工具列只顯示前面一段，末尾加上 “…”。把指標停在按鈕上，可以看到完整的名稱。
+想把按鈕放進工具欄，選 :ui[menu.view > menu.customizeToolbar]，把它拖到想放的位置。名稱太長時，工具欄只顯示前面一段，末尾加上 “…”。把指標停在按鈕上，可以看到完整的名稱。
 
 按一下按鈕時：
 

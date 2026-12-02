@@ -7,7 +7,9 @@ description: "连接 GitHub、GitLab.com 与私有部署的 GitLab 账号，了�
 
 ## 添加账号 {#add}
 
-打开 :ui[app.name > settings.title]，点 :ui[settings.accounts]。点列表下方的添加按钮，选账号所在的地方：
+::screenshot[设置窗口的账号页。上方是托管账号列表，下方是身份档案，右侧显示所选档案的详情。]{name="settings-accounts" frame="window"}
+
+打开 :ui[app.name > settings.title > settings.accounts]。在 :ui[accounts.hosting] 区点列表下方的添加按钮，选账号所在的地方：
 
 | 选择 | 用于 | 登录方式 |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky 需要 GitLab 9.0 或更新的版本。服务器要能从你的 Mac 访�
 
 ## 管理账号 {#manage}
 
-所有窗口共用同一组账号。在 :ui[app.name > settings.title] › :ui[settings.accounts] 里：
+所有窗口共用同一组账号。在 :ui[app.name > settings.title > settings.accounts > accounts.hosting] 里：
 
 - 想重新认证账号，选中它，点列表下方的 :ui[accounts.reauthenticate]，重新登录或填一个新令牌。必须还是同一个用户；想用别的用户登录，就添加一个新账号。
 - 想移除账号，选中它，点列表下方的移除按钮并确认。Spooky 会把它的令牌从钥匙串里删掉。

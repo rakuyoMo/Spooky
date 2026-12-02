@@ -1776,6 +1776,7 @@
 "settings.appearance" = "Apariencia";
 "settings.gitConfig" = "Configuración de Git";
 "settings.integration" = "Integración";
+"settings.toolbar" = "Barra de herramientas";
 "settings.appearance.label" = "Apariencia:";
 "appIcon.series.hideAndSeek" = "Escondite";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2545,6 +2546,7 @@
 "lfs.patternsRemain.help" = "Git LFS no pudo quitar estos patrones de .gitattributes. Quítalos con “Abrir en el editor” en los ajustes del repositorio.";
 
 "settings.accounts" = "Cuentas";
+"accounts.hosting" = "Cuentas de alojamiento";
 "accounts.help" = "Spooky usa estas cuentas para las pull requests y las merge requests. Git también las usa para autenticarse en los remotos HTTPS que pertenecen a estas cuentas. Los tokens solo se guardan en tu llavero.";
 "accounts.service" = "Servicio";
 "accounts.instance" = "Instancia";
@@ -2954,7 +2956,6 @@
 "sshHosts.error.changed.help" = "Tu cambio no se ha guardado. La lista muestra ahora el contenido actual de ~/.ssh/config. Vuelve a hacer el cambio.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "Botones de la barra de herramientas:";
 "toolbarButtons.name" = "Nombre";
 "toolbarButtons.script" = "Script";
 "toolbarButtons.empty" = "No hay botones en la barra de herramientas";
