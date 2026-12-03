@@ -155,7 +155,7 @@ extension PullRequestListView {
             ForEach(state.items) { request in
                 PullRequestRow(request: request, checkState: state.checks.states[request.id])
                     .tag(request.id)
-                    .onTapGesture(count: 2) { edit(request) }
+                    .onDoubleClick { edit(request) }
                     .contextMenu { menu(for: request) }
                     .onAppear {
                         if request.id == state.items.last?.id {

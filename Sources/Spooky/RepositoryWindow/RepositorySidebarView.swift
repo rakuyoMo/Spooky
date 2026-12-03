@@ -390,7 +390,7 @@ extension RepositorySidebarView {
             if let ref = node.reference {
                 branchRow(ref, name: node.name)
                     .tag(ref.id)
-                    .onTapGesture(count: 2) { doubleClick(ref) }
+                    .onDoubleClick { doubleClick(ref) }
                     .onDrag { dragProvider(kind: .remote, reference: ref.id) }
                     .contextMenu { branchMenu(ref) }
                     .modifier(

@@ -45,6 +45,8 @@ Wählen Sie einen Branch aus, um rechts den Vergleich mit der Basis zu sehen. Ob
 
 :ui[compare.commits] listet die Commits auf, die der Branch seit der Abzweigung von der Basis erstellt hat. :ui[history.changeset] zeigt, was diese Commits geändert haben. Über beiden zeigt eine Zusammenfassung :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] und :ui[review.summary.mergeStatus].
 
+Die Dateien in :ui[history.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare).
+
 Sie können mehrere Branches gleichzeitig auswählen, etwa um sie gemeinsam zu archivieren oder zu löschen.
 
 ## Mit Branches arbeiten {#actions}

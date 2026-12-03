@@ -25,7 +25,7 @@ struct SubmoduleDetailView: View {
     @State
     private var page = Page.general
 
-    /// 头部固定 52 pt，内容区可滚动；列表读出之前内容区留空。
+    /// 头部固定 52 pt，内容区可滚动；连着仓库、列表读出之前内容区显示读取中。
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -44,6 +44,8 @@ struct SubmoduleDetailView: View {
                     message: AppLocalization.text("submodule.missing.message", session.submodules.selectedPath ?? ""),
                     symbol: "shippingbox"
                 )
+            } else if session.isConnected {
+                LoadingStateView()
             } else {
                 Color.clear
             }

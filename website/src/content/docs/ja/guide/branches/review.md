@@ -45,6 +45,8 @@ description: "ローカルブランチをベースブランチと比較して、
 
 :ui[compare.commits] には、ブランチがベースから分かれたあとに作ったコミットが並びます。:ui[history.changeset] は、それらのコミットが変更した内容を表示します。両方の上にある概要には、:ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking]、:ui[review.summary.mergeStatus] が表示されます。
 
+:ui[history.changeset] のファイルは、[2 つのリビジョンを比較する](/guide/history/commit-details/#compare) ときと同じように扱えます。
+
 複数のブランチを一度に選択できます。たとえば、まとめてアーカイブまたは削除するときに使います。
 
 ## ブランチを操作する {#actions}

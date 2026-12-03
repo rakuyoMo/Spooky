@@ -17,6 +17,8 @@ Tus ramas locales aparecen en la barra lateral, en :ui[branch.group]. Casi todo 
 
 Haz clic en una rama para ver sus commits en el historial. Haz doble clic en ella para hacer checkout.
 
+Si la rama en la que estás está dentro de una carpeta contraída, la carpeta muestra la insignia HEAD.
+
 Una rama que sigue a una rama remota muestra cuánto se han separado las dos. ↑ cuenta tus commits que aún no están en el remoto. ↓ cuenta los commits del remoto que tú no tienes. Deja el puntero sobre una rama para ver a cuál sigue.
 
 Una rama que lleva un tiempo sin commits nuevos es obsoleta. Su nombre se atenúa, seguido de un reloj y del tiempo que lleva así. `main`, `master`, `trunk`, `dev`, `develop`, `next` y cualquier rama que sea la rama padre de otra nunca son obsoletas.

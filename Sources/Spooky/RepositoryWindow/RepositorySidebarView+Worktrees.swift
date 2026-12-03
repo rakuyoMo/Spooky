@@ -63,7 +63,7 @@ extension RepositorySidebarView {
         }
         .help(Self.tooltip(of: worktree, in: session.repository))
         .tag(Self.worktreeRowPrefix + worktree.path)
-        .onTapGesture(count: 2) { session.open(worktree, in: .currentWindow) }
+        .onDoubleClick { session.open(worktree, in: .currentWindow) }
         .contextMenu { WorktreeMenu(session: session, worktree: worktree, branch: nil) }
     }
 }

@@ -46,7 +46,7 @@ struct StashDetailView: View {
 // MARK: - Layout
 
 extension StashDetailView {
-    /// 单选的详情：储藏提交与变更文件读出后显示头部与内容，读取失败时是可重试的失败，读出之前留空。
+    /// 单选的详情：储藏提交与变更文件读出后显示头部与内容，读取失败时是可重试的失败，读出之前显示读取中。
     @ViewBuilder
     private func detail(_ stash: StashEntry) -> some View {
         let stashes = session.stashes
@@ -59,11 +59,9 @@ extension StashDetailView {
                 if showsTree {
                     CommitTreeView(tree: tree, session: session, commit: commit)
                 } else {
-                    ScrollView {
-                        scrollContent(stash, commit: commit)
-                    }
-                    .onHover { hovering = $0 }
-                    .reloadsOnDiffPreferenceChange { stashes.reloadDiffs() }
+                    changeset(stash, commit: commit)
+                        .onHover { hovering = $0 }
+                        .reloadsOnDiffPreferenceChange { stashes.reloadDiffs() }
                 }
             }
         } else if let failure = stashes.changesFailure {
@@ -71,108 +69,104 @@ extension StashDetailView {
                 .padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            Color.clear
+            LoadingStateView()
         }
     }
 
-    /// 滚动区域：元信息、压在分隔线上的操作条、说明原文、变更集摘要与逐个文件的 Diff，左右边距与提交详情相同。
+    /// 变更集：头部与逐个文件，左右边距与提交详情相同；文件行可以点选与右键，可以拖到工作区，只应用这个文件，展开时才读取 Diff。
     ///
     /// - Parameters:
     ///   - stash: 详情显示的储藏。
     ///   - commit: 储藏提交的元信息。
-    private func scrollContent(_ stash: StashEntry, commit: HistoryCommit) -> some View {
+    private func changeset(_ stash: StashEntry, commit: HistoryCommit) -> some View {
+        let stashes = session.stashes
+
+        return ChangesetFileList(
+            files: stashes.changes.map(\.file),
+            selection: Bindable(stashes).fileSelection,
+            expandedPaths: Bindable(stashes).expandedPaths,
+            inset: CommitDetailView.contentInset,
+            loadDiff: { stashes.loadDiff($0) },
+            drag: { dragProvider($0, in: stash) }
+        ) {
+            header(stash, commit: commit)
+        } menu: { files in
+            menu(for: files, in: stash)
+        } diff: { file in
+            StashFileDiffView(stashes: stashes, path: file.path, themes: session.engine.themes)
+        }
+    }
+
+    /// 文件行上面的内容：元信息、压在分隔线上的操作条、说明原文与变更集摘要。
+    ///
+    /// - Parameters:
+    ///   - stash: 详情显示的储藏。
+    ///   - commit: 储藏提交的元信息。
+    @ViewBuilder
+    private func header(_ stash: StashEntry, commit: HistoryCommit) -> some View {
         let stashes = session.stashes
         let inset = CommitDetailView.contentInset
 
-        return LazyVStack(alignment: .leading, spacing: 0) {
-            CommitMetadataView(
-                commit: commit,
-                signature: nil,
-                references: [.stash(objectID: stash.id)],
-                isHead: false,
-                signatures: session.signatures
-            )
+        CommitMetadataView(
+            commit: commit,
+            signature: nil,
+            references: [.stash(objectID: stash.id)],
+            isHead: false,
+            signatures: session.signatures
+        )
 
-            ZStack {
-                Divider()
+        ZStack {
+            Divider()
 
-                CommitActionRow(session: session, stash: stash, hovering: hovering)
-                    .padding(.horizontal, inset)
-            }
-
-            // 说明写 Git 存下的原文，包括 “On <分支>: ” 前缀
-            Text(commit.message)
-                .font(.system(size: 13))
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .padding(.horizontal, 3)
-                .padding(.vertical, 8)
-                .padding(.trailing, 20)
+            CommitActionRow(session: session, stash: stash, hovering: hovering)
                 .padding(.horizontal, inset)
+        }
 
-            ChangesetSummaryBar(
-                changes: stashes.changes.map(\.file),
-                expanded: stashes.allItemsExpanded,
-                toggle: { stashes.expandAll(!stashes.allItemsExpanded) }
-            )
+        // 说明写 Git 存下的原文，包括 “On <分支>: ” 前缀
+        Text(commit.message)
+            .font(.system(size: 13))
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 8)
+            .padding(.trailing, 20)
             .padding(.horizontal, inset)
 
-            Divider()
-                .padding(.horizontal, inset)
+        ChangesetSummaryBar(
+            changes: stashes.changes.map(\.file),
+            expanded: stashes.allItemsExpanded,
+            toggle: { stashes.expandAll(!stashes.allItemsExpanded) }
+        )
+        .padding(.horizontal, inset)
 
-            changeRows(stash)
-        }
+        Divider()
+            .padding(.horizontal, inset)
     }
 
-    /// 逐个变更文件，每行下面一条分隔线，放在与头部相同的左右边距里。
+    /// 文件的右键菜单：用比较工具比较文件与储藏的基准；单个文件时标题写文件名，多个文件时写数量。
     ///
-    /// - Parameter stash: 详情显示的储藏。
-    private func changeRows(_ stash: StashEntry) -> some View {
-        ForEach(session.stashes.changes) { change in
-            VStack(spacing: 0) {
-                fileSection(change, in: stash)
-                Divider()
-            }
-            .padding(.horizontal, CommitDetailView.contentInset)
-        }
-    }
+    /// - Parameters:
+    ///   - files: 实际作用的文件，按显示的先后。
+    ///   - stash: 详情显示的储藏。
+    private func menu(for files: [CommitFileChange], in stash: StashEntry) -> some View {
+        let paths = Set(files.map(\.path))
+        let changes = session.stashes.changes.filter { paths.contains($0.id) }
+        let revision = String(stash.id.prefix(8))
 
-    /// 单个文件，展开时才读取 Diff；文件行可以拖到工作区，只应用这个文件；右键用比较工具比较它与储藏的基准。
-    private func fileSection(_ change: StashFileChange, in stash: StashEntry) -> some View {
-        let stashes = session.stashes
-
-        return ChangesetFileRow(
-            isExpanded: Binding(
-                get: { stashes.expandedPaths.contains(change.id) },
-                set: {
-                    if $0 {
-                        stashes.expandedPaths.insert(change.id)
-                        stashes.loadDiff(change.id)
-                    } else {
-                        stashes.expandedPaths.remove(change.id)
-                    }
-                }
-            ),
-            drag: { dragProvider(change, in: stash) }
-        ) {
-            CommitFileLabel(file: change.file)
-        } menu: {
-            Button(
-                AppLocalization.text(
-                    "externalTool.openDiffAt",
-                    RepositorySession.fileName(change.file.path),
-                    String(stash.id.prefix(8))
-                )
-            ) {
-                session.openDiffTool(for: stash, changes: [change])
+        let title =
+            if files.count == 1, let file = files.first {
+                AppLocalization.text("externalTool.openDiffAt", RepositorySession.fileName(file.path), revision)
+            } else {
+                AppLocalization.text("externalTool.openDiffItemsAt", files.count, revision)
             }
-        } diff: {
-            StashFileDiffView(stashes: stashes, path: change.id, themes: session.engine.themes)
+
+        return Button(title) {
+            session.openDiffTool(for: stash, changes: changes)
         }
     }
 
     /// 储藏文件的拖动载荷：储藏哈希与文件路径。
-    private func dragProvider(_ change: StashFileChange, in stash: StashEntry) -> NSItemProvider {
+    private func dragProvider(_ file: CommitFileChange, in stash: StashEntry) -> NSItemProvider {
         guard let repository = session.repository else {
             return NSItemProvider()
         }
@@ -181,7 +175,7 @@ extension StashDetailView {
             repository: repository,
             kind: .stashFile,
             reference: stash.id,
-            path: change.id
+            path: file.path
         )
         .provider()
     }

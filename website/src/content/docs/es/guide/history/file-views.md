@@ -15,6 +15,8 @@ Para ver todos los commits que cambiaron un archivo:
 
 En la copia de trabajo, también puedes seleccionar una carpeta y hacer clic en :ui[fileHistory.title] en la parte superior de la columna derecha. El historial abarca entonces todos los archivos que contiene.
 
+Con una carpeta, la columna derecha muestra cada archivo de ella que cambió el commit seleccionado, cada uno con sus cambios. Los archivos funcionan igual que en [el conjunto de cambios](/guide/history/commit-details/#changeset) de un commit.
+
 La columna izquierda muestra los commits, del más reciente al más antiguo, agrupados por mes. Arriba están el nombre del archivo y el número de commits. Haz clic en el nombre del archivo para cambiar a otro archivo.
 
 Selecciona un commit para ver a la derecha lo que cambió en el archivo. Cambia a :ui[showFile.raw] para ver el archivo entero como estaba en ese commit, o vuelve a :ui[fileHistory.diff]. Deja el puntero sobre el hash corto de arriba para ver más:

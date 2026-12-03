@@ -139,7 +139,7 @@ struct LaunchView: View {
         .tag(bookmark.id)
         .help(location.displayPath)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { open(location) }
+        .onDoubleClick { open(location) }
     }
 
     /// 左栏的打开入口：图标加标题的无边框按钮。

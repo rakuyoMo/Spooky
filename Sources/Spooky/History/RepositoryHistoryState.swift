@@ -140,7 +140,7 @@ final class RepositoryHistoryState {
     @ObservationIgnored
     var scopeMemories: [Set<String>: HistoryScopeMemory] = [:]
 
-    /// 换范围后新范围读完时列表要滚到的位置，滚过后清空；窗口换范围时会重建列表，记在这里新建的列表才接得上。
+    /// 换范围后新范围读完时列表要滚到的位置，滚过后清空；窗口从别的视图换到历史时新建列表，记在这里新建的列表才接得上。
     @ObservationIgnored
     var pendingScroll: Double? = nil
 
@@ -477,7 +477,8 @@ extension RepositoryHistoryState {
     ///
     /// - Parameters:
     ///   - records: 第一页与提交数的读取是否记进 Activity；自动刷新引起的重载不记。
-    ///   - refreshing: 刷新引起的重载：至少读回已加载的条数，列表不因只剩第一页而跳回；提交数保留到新的数读完。
+    ///   - refreshing: 刷新引起的重载：至少读回已加载的条数，列表不因只剩第一页而跳回，列表与提交数保留到新的结果读完；
+    ///     其它重载先撤下旧的提交与提交数。
     func reloadCommits(records: Bool = true, refreshing: Bool = false) {
         cancelPage()
         countTask?.cancel()
@@ -485,9 +486,15 @@ extension RepositoryHistoryState {
         failure = nil
         lookupNotFoundShortID = nil
 
-        // 刷新时副标题的提交数保留到新的数读完，不先变空
+        // 刷新时列表与副标题的提交数保留到新的结果读完，不先变空；
+        // 换范围、搜索与改视图设置引起的重读先撤下旧的提交，列表立即空出来，读取中由首屏加载行接上
         if !refreshing {
             commitCount = nil
+            commits = []
+            rows = []
+            graphRows = [:]
+            unpushed = []
+            unpulled = []
         }
 
         let settings = HistoryViewSettings(persistence: persistence)

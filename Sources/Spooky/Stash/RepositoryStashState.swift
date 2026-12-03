@@ -47,6 +47,9 @@ final class RepositoryStashState {
     /// 已展开的文件路径。
     var expandedPaths = Set<String>()
 
+    /// 变更文件行的选区，与展开状态分开；换选储藏或重读变更文件时清空。
+    var fileSelection = ChangesetFileSelection()
+
     /// 仅当前变更集的每个文件都展开时成立，忽略残留的其它身份。
     var allItemsExpanded: Bool {
         !changes.isEmpty && changes.allSatisfy { expandedPaths.contains($0.id) }
@@ -204,6 +207,7 @@ final class RepositoryStashState {
         diffs = [:]
         diffFailures = [:]
         expandedPaths = []
+        fileSelection = ChangesetFileSelection()
     }
 }
 
@@ -222,6 +226,7 @@ extension RepositoryStashState {
         diffFailures = [:]
         loadingPaths = []
         expandedPaths = []
+        fileSelection = ChangesetFileSelection()
         isLoadingChanges = false
 
         guard let runner, let stash = selectedStash else { return }

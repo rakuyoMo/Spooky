@@ -50,18 +50,6 @@ struct CommitDetailView: View {
     @State
     private var hovering = false
 
-    /// 变更文件行所在的滚动内容有键盘焦点时，↑ ↓ 移动文件的选中。
-    @FocusState
-    private var filesFocused: Bool
-
-    /// 窗口是否在前，决定文件行选中底的颜色。
-    @Environment(\.appearsActive)
-    private var appearsActive
-
-    /// 完整露在滚动区域里的文件行，键盘移动选中时据此判断要不要滚动。
-    @State
-    private var visibleFiles: Set<String> = []
-
     /// 换选提交时结束比较。
     var body: some View {
         content
@@ -85,12 +73,8 @@ struct CommitDetailView: View {
                 if history.showsTree {
                     CommitTreeView(tree: tree, session: session, commit: commit)
                 } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            scrollContent(commit, proxy: proxy)
-                        }
-                    }
-                    .onHover { hovering = $0 }
+                    changeset(commit)
+                        .onHover { hovering = $0 }
                 }
             }
             .reloadsOnDiffPreferenceChange { history.reloadDiffs() }
@@ -103,71 +87,83 @@ struct CommitDetailView: View {
         case .selection:
             if history.selectedIDs.count > 1 {
                 HistoryMultipleSelectionView(session: session)
+            } else if history.isLoading, history.rows.isEmpty {
+                // 列表在读第一页，读完后才选中提交；这期间留空，不先显示没有选中
+                Color.clear
             } else {
                 EmptyStateView(title: AppLocalization.text("history.noSelection"), message: "", symbol: "doc.text")
             }
         }
     }
 
-    /// 文件行选中底的颜色：滚动内容有焦点且窗口在前时是强调色。
-    private var fileSelectionColor: NSColor {
-        .listSelection(
-            emphasized: appearsActive && filesFocused,
-            key: appearsActive,
-            background: .windowBackgroundColor
-        )
+    /// 变更集：元信息、完整信息、操作按钮行、变更集摘要与逐个文件，文件按路径不分大小写排序；
+    /// 文件行可以点选、右键与拖动，展开时才读取它的 Diff。
+    ///
+    /// - Parameter commit: 详情显示的提交。
+    private func changeset(_ commit: HistoryCommit) -> some View {
+        ChangesetFileList(
+            files: history.pathOrderedChanges,
+            selection: $history.fileSelection,
+            expandedPaths: $history.expandedPaths,
+            inset: Self.contentInset,
+            loadDiff: { history.loadDiff($0) },
+            drag: { CommitFileDragging.provider($0, session: session) }
+        ) {
+            header(commit)
+        } menu: { files in
+            if let commit = history.selectedCommit {
+                ChangesetFileMenu(session: session, files: files, commit: commit)
+            }
+        } diff: { file in
+            CommitFileDiffView(history: history, themes: session.engine.themes, path: file.path)
+        }
     }
 
-    /// 滚动区域的内容：元信息、完整信息、操作按钮行、变更集摘要与逐个文件的 Diff。
+    /// 文件行上面的内容：元信息、操作按钮行、提交说明、变更集摘要，以及变更集的读取进度与失败。
     ///
-    /// - Parameters:
-    ///   - commit: 详情显示的提交。
-    ///   - proxy: 键盘移动选中后把新选中的文件行滚到可见处。
-    private func scrollContent(_ commit: HistoryCommit, proxy: ScrollViewProxy) -> some View {
-        // 焦点在这里读出：文件行是 `LazyVStack` 惰性排出的，只在行里读时，焦点变化不会让已排出的行重画
-        let selectionColor = fileSelectionColor
-        let emphasized = appearsActive && filesFocused
+    /// - Parameter commit: 详情显示的提交。
+    @ViewBuilder
+    private func header(_ commit: HistoryCommit) -> some View {
+        CommitMetadataView(
+            commit: commit,
+            signature: session.signatures.signatures[commit.id],
+            references: history.decorations(of: commit.id),
+            isHead: history.isHead(commit.id),
+            signatures: session.signatures
+        )
 
-        return LazyVStack(alignment: .leading, spacing: 0) {
-            CommitMetadataView(
-                commit: commit,
-                signature: session.signatures.signatures[commit.id],
-                references: history.decorations(of: commit.id),
-                isHead: history.isHead(commit.id),
-                signatures: session.signatures
-            )
+        actionDivider(commit)
 
-            actionDivider(commit)
-
-            // 提交说明的文字容器横向 3、纵向 8，右侧另留 20，放在与头部相同的详情容器里
-            Text(commit.message)
-                .font(.system(size: 13))
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .padding(.horizontal, 3)
-                .padding(.vertical, 8)
-                .padding(.trailing, 20)
-                .padding(.horizontal, Self.contentInset)
-
-            // 提交说明与 Expand All 一行之间不画分隔线，这一行下方画一条，隔开第一个文件行；
-            // 这一行与文件行都放在与头部相同的左右边距里
-            ChangesetSummaryBar(
-                changes: history.changes,
-                expanded: history.allItemsExpanded,
-                toggle: { history.expandAll(!history.allItemsExpanded) }
-            )
+        // 提交说明的文字容器横向 3、纵向 8，右侧另留 20，放在与头部相同的详情容器里
+        Text(commit.message)
+            .font(.system(size: 13))
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 8)
+            .padding(.trailing, 20)
             .padding(.horizontal, Self.contentInset)
 
-            Divider()
-                .padding(.horizontal, Self.contentInset)
+        // 提交说明与 Expand All 一行之间不画分隔线，这一行下方画一条，隔开第一个文件行；
+        // 这一行与文件行都放在与头部相同的左右边距里
+        ChangesetSummaryBar(
+            changes: history.changes,
+            expanded: history.allItemsExpanded,
+            toggle: { history.expandAll(!history.allItemsExpanded) }
+        )
+        .padding(.horizontal, Self.contentInset)
 
-            changeRows(selectionColor: selectionColor, emphasized: emphasized)
+        Divider()
+            .padding(.horizontal, Self.contentInset)
+
+        if history.isLoadingChanges {
+            ChangesetLoadingRow()
+                .padding(.horizontal, Self.contentInset)
         }
-        .focusable()
-        .focused($filesFocused)
-        .focusEffectDisabled()
-        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-            moveFileSelection(press, proxy: proxy)
+
+        if let failure = history.changesFailure {
+            FailureDetailsView(failure: failure) { history.loadChanges() }
+                .padding(20)
         }
     }
 
@@ -187,129 +183,6 @@ struct CommitDetailView: View {
             )
             .padding(.horizontal, Self.contentInset)
         }
-    }
-
-    /// 变更集的读取进度、失败与逐个文件；文件按路径不分大小写排序，读取进度与文件行放在与头部相同的左右边距里。
-    ///
-    /// - Parameters:
-    ///   - selectionColor: 文件行选中底的颜色。
-    ///   - emphasized: 选中底是强调色，选中行的路径改为白色。
-    @ViewBuilder
-    private func changeRows(selectionColor: NSColor, emphasized: Bool) -> some View {
-        if history.isLoadingChanges {
-            ChangesetLoadingRow()
-                .padding(.horizontal, Self.contentInset)
-        }
-
-        if let failure = history.changesFailure {
-            FailureDetailsView(failure: failure) { history.loadChanges() }
-                .padding(20)
-        }
-
-        ForEach(history.pathOrderedChanges) { file in
-            VStack(spacing: 0) {
-                fileSection(file, selectionColor: selectionColor, emphasized: emphasized)
-                Divider()
-            }
-            .padding(.horizontal, Self.contentInset)
-        }
-    }
-
-    /// 单个变更文件，展开时才读取它的 Diff；整行都能点选、右键与拖动。
-    ///
-    /// - Parameters:
-    ///   - file: 变更文件。
-    ///   - selectionColor: 选中时垫在文件行下面的颜色。
-    ///   - emphasized: 选中底是强调色。
-    private func fileSection(
-        _ file: CommitFileChange,
-        selectionColor: NSColor,
-        emphasized: Bool
-    ) -> some View {
-        let selected = history.fileSelection.paths.contains(file.path)
-
-        return ChangesetFileRow(
-            isExpanded: Binding(
-                get: { history.expandedPaths.contains(file.path) },
-                set: {
-                    if $0 {
-                        history.expandedPaths.insert(file.path)
-                        history.loadDiff(file.path)
-                    } else {
-                        history.expandedPaths.remove(file.path)
-                    }
-                }
-            ),
-            selection: selected ? selectionColor : nil,
-            select: { clickFile(file.path) },
-            drag: { CommitFileDragging.provider(file, session: session) }
-        ) {
-            CommitFileLabel(file: file, emphasized: selected && emphasized)
-                .onScrollVisibilityChange(threshold: 1) { visible in
-                    if visible {
-                        visibleFiles.insert(file.path)
-                    } else {
-                        visibleFiles.remove(file.path)
-                    }
-                }
-        } menu: {
-            if let commit = history.selectedCommit {
-                ChangesetFileMenu(session: session, files: affectedFiles(file), commit: commit)
-            }
-        } diff: {
-            CommitFileDiffView(history: history, themes: session.engine.themes, path: file.path)
-        }
-    }
-
-    /// 右键这一行时实际作用的文件：点在选区里是整个选区，点在选区外只是这一行，选区不变。
-    private func affectedFiles(_ file: CommitFileChange) -> [CommitFileChange] {
-        let changes = history.pathOrderedChanges
-        let paths = Set(history.fileSelection.affected(clicked: file.path, order: changes.map(\.path)))
-
-        return changes.filter { paths.contains($0.path) }
-    }
-
-    /// 点选一个文件行：按住 ⇧ 连续选，按住 ⌘ 切换这一行；键盘焦点随之交给变更文件所在的滚动内容。
-    private func clickFile(_ path: String) {
-        let modifiers = NSEvent.modifierFlags
-
-        history.fileSelection.click(
-            path,
-            extending: modifiers.contains(.shift),
-            toggling: modifiers.contains(.command),
-            order: history.pathOrderedChanges.map(\.path)
-        )
-
-        filesFocused = true
-    }
-
-    /// ↑ ↓ 把文件的选中移到上一行或下一行，按住 ⇧ 从锚点连续选；没有变更文件时交给别处处理。
-    ///
-    /// 移到的行没有完整露出时，滚到刚好露出：向上移贴着上边，向下移贴着下边。
-    private func moveFileSelection(_ press: KeyPress, proxy: ScrollViewProxy) -> KeyPress.Result {
-        guard !history.changes.isEmpty else {
-            return .ignored
-        }
-
-        let movingDown = press.key == .downArrow
-
-        history.fileSelection.move(
-            by: movingDown ? 1 : -1,
-            extending: press.modifiers.contains(.shift),
-            order: history.pathOrderedChanges.map(\.path)
-        )
-
-        let target = history.fileSelection.scrollTarget(
-            movingDown: movingDown,
-            visible: visibleFiles,
-            expanded: history.expandedPaths
-        )
-
-        if let target {
-            proxy.scrollTo(target.path, anchor: target.alignsTop ? .top : .bottom)
-        }
-
-        return .handled
     }
 }
 

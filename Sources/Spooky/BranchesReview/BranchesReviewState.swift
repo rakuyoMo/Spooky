@@ -411,8 +411,11 @@ extension BranchesReviewState {
     }
 
     /// 单选时比较基准与所选分支：从分叉点到分支顶端，多选或没有选择时关闭详情。
+    ///
+    /// 换了分支或基准就先撤下上一次的比较，算出分叉点之前详情显示读取中，不留着上一个分支的提交与改动。
     private func openDetail() {
         detailTask?.cancel()
+        comparison.close()
 
         guard
             selectedIDs.count == 1,
@@ -420,7 +423,6 @@ extension BranchesReviewState {
             let base,
             let branch = snapshot?.references.first(where: { selectedIDs.contains($0.id) })
         else {
-            comparison.close()
             return
         }
 

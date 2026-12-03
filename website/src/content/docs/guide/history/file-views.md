@@ -15,6 +15,8 @@ To see every commit that changed a file:
 
 In the Working Copy, you can also select a folder and click :ui[fileHistory.title] at the top of the right column. The history then covers every file inside it.
 
+For a folder, the right column lists every file the selected commit changed in it, each with its changes. The files work as in a commit’s [changeset](/guide/history/commit-details/#changeset).
+
 The left column lists the commits, newest first, grouped by month. At the top are the file name and the number of commits. Click the file name to switch to another file.
 
 Select a commit to see what it changed in the file on the right. Switch to :ui[showFile.raw] to see the whole file as it was in that commit, or back to :ui[fileHistory.diff]. Hold the pointer over the short hash at the top for more:

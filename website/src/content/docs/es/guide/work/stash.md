@@ -43,6 +43,8 @@ La lista de la izquierda muestra primero el stash más reciente. Cada fila muest
 
 Selecciona un stash para ver sus cambios a la derecha, dispuestos como los detalles de un commit. Deja el puntero sobre los detalles para mostrar los botones :ui[stash.applyButton], :ui[stash.deleteButton] y :ui[history.diffTool]. :ui[history.diffTool] abre el stash en una app de comparación.
 
+Los archivos de los detalles se seleccionan igual que en [el conjunto de cambios](/guide/history/commit-details/#changeset) de un commit. Haz clic derecho en un archivo para abrirlo en tu herramienta de comparación. Con varios archivos seleccionados, la herramienta de comparación los abre todos.
+
 ## Aplicar un stash {#apply}
 
 Aplicar devuelve los cambios de un stash a la copia de trabajo.

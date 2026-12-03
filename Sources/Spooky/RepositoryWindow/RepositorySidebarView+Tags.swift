@@ -58,7 +58,7 @@ extension RepositorySidebarView {
             .contentShape(Rectangle())
             .help(SidebarTooltip.tag(ref, host: session.repository?.host))
             .tag(ref.id)
-            .onTapGesture(count: 2) { doubleClick(ref) }
+            .onDoubleClick { doubleClick(ref) }
             .onDrag { dragProvider(kind: .tag, reference: ref.id) }
             .contextMenu { tagMenu(ref) }
             .popover(isPresented: signaturePresented(ref), arrowEdge: .leading) {

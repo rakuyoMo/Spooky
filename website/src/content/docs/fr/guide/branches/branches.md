@@ -17,6 +17,8 @@ Vos branches locales sont listées dans la barre latérale sous :ui[branch.group
 
 Cliquez sur une branche pour voir ses commits dans l’historique. Double-cliquez dessus pour l’extraire.
 
+Quand la branche actuelle se trouve dans un dossier replié, le dossier affiche le badge HEAD.
+
 Une branche qui suit une branche distante indique l’écart entre les deux. ↑ compte vos commits qui ne sont pas encore sur le dépôt distant. ↓ compte les commits du dépôt distant que vous n’avez pas. Placez le pointeur sur une branche pour voir ce qu’elle suit.
 
 Une branche qui n’a pas reçu de commit depuis un moment est ancienne. Son nom est estompé, suivi d’une horloge et de la durée écoulée. `main`, `master`, `trunk`, `dev`, `develop`, `next` et toute branche qui est la branche parente d’une autre ne sont jamais anciennes.

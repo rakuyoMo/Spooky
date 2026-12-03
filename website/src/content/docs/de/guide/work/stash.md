@@ -43,6 +43,8 @@ Die Liste links zeigt den neuesten Stash zuerst. Jede Zeile zeigt :ui[stash.base
 
 Wählen Sie einen Stash aus, um rechts seine Änderungen zu sehen, aufgebaut wie die Details eines Commits. Bewegen Sie den Zeiger über die Details, um die Tasten :ui[stash.applyButton], :ui[stash.deleteButton] und :ui[history.diffTool] einzublenden. :ui[history.diffTool] öffnet den Stash in Ihrem Vergleichswerkzeug.
 
+Die Dateien in den Details wählen Sie wie im [Änderungssatz](/guide/history/commit-details/#changeset) eines Commits aus. Klicken Sie mit der rechten Maustaste auf eine Datei, um sie im Vergleichswerkzeug zu öffnen. Sind mehrere Dateien ausgewählt, öffnet das Vergleichswerkzeug alle zusammen.
+
 ## Einen Stash anwenden {#apply}
 
 Das Anwenden bringt die Änderungen eines Stashes zurück in die Arbeitskopie.

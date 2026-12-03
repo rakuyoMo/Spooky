@@ -47,7 +47,7 @@ extension PullRequestChecksView {
     /// 请求视图的状态。
     private var state: RepositoryPullRequestState { session.pullRequests }
 
-    /// 读到之前留空；读取失败时说明原因，已经读到的状态留在下面。
+    /// 读到之前显示读取中，没有接口客户端时留空；读取失败时说明原因，已经读到的状态留在下面。
     @ViewBuilder
     private var content: some View {
         if let checks = state.checks.selected {
@@ -65,6 +65,8 @@ extension PullRequestChecksView {
             FailureDetailsView(failure: failure)
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        } else if state.client != nil {
+            LoadingStateView()
         } else {
             Color.clear
         }

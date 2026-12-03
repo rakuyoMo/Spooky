@@ -43,6 +43,8 @@ La liste de gauche affiche le remisage le plus récent en premier. Chaque ligne 
 
 Sélectionnez un remisage pour voir ses modifications à droite, présentées comme les détails d’un commit. Placez le pointeur sur les détails pour afficher les boutons :ui[stash.applyButton], :ui[stash.deleteButton] et :ui[history.diffTool]. :ui[history.diffTool] ouvre le remisage dans une app de comparaison.
 
+Les fichiers des détails se sélectionnent comme dans [les modifications](/guide/history/commit-details/#changeset) d’un commit. Cliquez sur un fichier avec le bouton droit pour l’ouvrir dans votre outil de comparaison. Avec plusieurs fichiers sélectionnés, l’outil de comparaison les ouvre tous.
+
 ## Appliquer un remisage {#apply}
 
 L’application ramène les modifications d’un remisage dans la copie de travail.
