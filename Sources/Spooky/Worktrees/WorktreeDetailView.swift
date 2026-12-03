@@ -9,7 +9,7 @@ struct WorktreeDetailView: View {
     /// 所在窗口的会话。
     let session: RepositorySession
 
-    /// 头部固定 52 pt，内容区可滚动；列表读出之前内容区留空。
+    /// 头部固定 52 pt，内容区可滚动；连着仓库、列表读出之前内容区显示读取中。
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -28,6 +28,8 @@ struct WorktreeDetailView: View {
                     message: AppLocalization.text("worktree.missing.message", session.worktrees.selectedPath ?? ""),
                     symbol: "rectangle.on.rectangle"
                 )
+            } else if session.isConnected {
+                LoadingStateView()
             } else {
                 Color.clear
             }

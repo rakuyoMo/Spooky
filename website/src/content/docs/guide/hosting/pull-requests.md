@@ -44,6 +44,8 @@ Select a request to see it on the right. Switch between four views at the top:
 - :ui[pullRequests.changeset]: what the request changes, compared with where its source branch split off.
 - :ui[pullRequests.checks]: the request’s checks or pipeline jobs. See [CI/CD status](#checks).
 
+Files in :ui[pullRequests.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare).
+
 In the conversation, double-click a commit or press <kbd>Return</kbd> to open it. Right-click a commit to copy its hash. Click a link in the text to open it.
 
 :ui[pullRequests.commits] and :ui[pullRequests.changeset] need the request’s commits in your repository. If they aren’t there yet, click :ui[pullRequests.fetch]. Spooky gets them from the remote without changing your branches.

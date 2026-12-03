@@ -44,6 +44,8 @@ Spooky 会列出仓库远端上的 GitHub Pull Request 和 GitLab Merge Request�
 - :ui[pullRequests.changeset]：请求改了什么，比较的是源分支分出来的位置。
 - :ui[pullRequests.checks]：请求的各项检查或流水线里的作业，见 [CI/CD 状态](#checks)。
 
+:ui[pullRequests.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。
+
 在讨论里连按一个提交，或者按 <kbd>Return</kbd>，可以打开它。右键点按提交可以复制它的哈希。点正文里的链接可以打开它。
 
 :ui[pullRequests.commits] 和 :ui[pullRequests.changeset] 需要请求的提交已经在你的仓库里。还没有时，点 :ui[pullRequests.fetch]。Spooky 会从远端取回这些提交，不改动你的分支。

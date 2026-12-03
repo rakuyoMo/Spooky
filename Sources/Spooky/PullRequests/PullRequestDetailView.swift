@@ -10,7 +10,7 @@ struct PullRequestDetailView: View {
     /// 所在窗口的会话。
     let session: RepositorySession
 
-    /// 没有选中时是空状态，读出详情之前留空，否则是头部、内容与底栏；最窄 524 pt，放得下头部的编号与四段。
+    /// 没有选中时是空状态，读出详情之前显示读取中，否则是头部、内容与底栏；最窄 524 pt，放得下头部的编号与四段。
     var body: some View {
         Group {
             if let request = state.detail {
@@ -31,7 +31,7 @@ struct PullRequestDetailView: View {
                     .padding(20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if state.isLoadingDetail {
-                Color.clear
+                LoadingStateView()
             } else {
                 EmptyStateView(
                     title: session.pullRequestText("noSelection"),
@@ -74,7 +74,7 @@ extension PullRequestDetailView {
         .frame(height: 40)
     }
 
-    /// 当前分段的内容；提交与改动在源分支提交不在仓库里时说明并提供获取，Commits 段的顶部是参与者条。
+    /// 当前分段的内容；提交与改动在源分支提交不在仓库里时说明并提供获取，核对失败时显示失败原因，Commits 段的顶部是参与者条。
     @ViewBuilder
     private func content(_ request: PullRequest) -> some View {
         switch state.page {
@@ -103,6 +103,11 @@ extension PullRequestDetailView {
                     }
                     .disabled(!session.canWrite)
                 }
+            } else if !state.comparison.isActive, let failure = state.detailFailure {
+                // 核对源分支提交失败时比较不会打开，这里写出失败原因
+                FailureDetailsView(failure: failure)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 VStack(spacing: 0) {
                     if state.page == .commits {

@@ -106,6 +106,8 @@ So sehen Sie, was sich zwischen zwei beliebigen Commits, Branches oder Tags geä
 
 Die rechte Spalte zeigt den Vergleich. :ui[compare.commits] listet die Commits auf, die die zweite Revision hat und die erste nicht. :ui[history.changeset] zeigt die Änderungen von der ersten zur zweiten. Zum Schließen klicken Sie oben rechts auf × oder wählen Sie einen anderen Commit aus.
 
+Die Dateien in :ui[history.changeset] wählen Sie wie im [Änderungssatz](#changeset) aus. Klicken Sie mit der rechten Maustaste auf eine Datei, um ihren Pfad zu kopieren oder sie im Vergleichswerkzeug zu öffnen. Sind mehrere Dateien ausgewählt, öffnet das Vergleichswerkzeug alle zusammen.
+
 Sind zwei Commits ausgewählt, bietet das Menü direkt :ui[compare.menuPair]{1="e2dda2bc" 2="f6b437e0"} an.
 
 ## Dateien exportieren {#export}

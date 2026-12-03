@@ -43,6 +43,8 @@ description: "스태시를 저장하고, 적용하고, 살펴보고, 자동 스�
 
 스태시를 선택하면 오른쪽에 변경 사항이 커밋 세부사항과 같은 모습으로 표시됩니다. 세부사항 위에 포인터를 올려 두면 :ui[stash.applyButton], :ui[stash.deleteButton], :ui[history.diffTool] 버튼이 나타납니다. :ui[history.diffTool]는 스태시를 비교 앱에서 엽니다.
 
+세부사항의 파일은 커밋의 [변경 세트](/guide/history/commit-details/#changeset)에서와 같은 방법으로 선택합니다. 파일을 오른쪽 클릭하면 비교 도구에서 열 수 있습니다. 파일을 여러 개 선택하면 비교 도구에서 함께 엽니다.
+
 ## 스태시 적용하기 {#apply}
 
 적용은 스태시의 변경 사항을 작업 사본으로 되돌려 놓습니다.

@@ -10,7 +10,8 @@ import TestSupport
 /// 分支整理、归档与基准分支比较：结论只来自结构化的 Git 结果，未知状态不能当作已合并。
 @MainActor
 struct BranchesReviewTests {
-    /// 列表按与基准的比较筛选与排序；归档带待审阅标记并可撤销；Update Branch 合并父分支；列表的选中、读屏、基准菜单与轻扫删除。
+    /// 列表按与基准的比较筛选与排序；换选分支时先撤下上一个分支的比较；归档带待审阅标记并可撤销；Update Branch 合并父分支；
+    /// 列表的选中、读屏、基准菜单与轻扫删除。
     @Test("分支整理的比较、筛选、归档与 Update Branch")
     func reviewSession() async throws {
         let directory = try FileViewsTests.temporaryDirectory()
@@ -77,6 +78,16 @@ struct BranchesReviewTests {
 
         #expect(review.comparison.target?.title == "conflict")
         #expect(review.comparison.base?.title == "main")
+
+        // 换选别的分支：上一个分支的提交、改动与文件选区当场撤下，算出分叉点后再比较新选的分支
+        review.comparison.fileSelection.click("a.txt", extending: false, toggling: false, order: ["a.txt"])
+        review.selectedIDs = ["refs/heads/merged"]
+
+        #expect(!review.comparison.isActive)
+        #expect(review.comparison.commits.isEmpty && review.comparison.changes.isEmpty)
+        #expect(review.comparison.fileSelection == ChangesetFileSelection())
+
+        await until { review.comparison.target?.title == "merged" }
 
         try await archiveAndUndo(session: session)
         try await updateBranch(session: session)

@@ -44,6 +44,8 @@ Wählen Sie einen Request aus, um ihn rechts zu sehen. Oben wechseln Sie zwische
 - :ui[pullRequests.changeset]: was der Request ändert, verglichen mit der Stelle, an der sein Quell-Branch abgezweigt ist.
 - :ui[pullRequests.checks]: die Checks oder Pipeline-Jobs des Requests. Siehe [CI/CD-Status](#checks).
 
+Die Dateien in :ui[pullRequests.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare).
+
 Doppelklicken Sie in der Konversation auf einen Commit oder drücken Sie den <kbd>Zeilenschalter</kbd>, um ihn zu öffnen. Klicken Sie mit der rechten Maustaste auf einen Commit, um seinen Hash zu kopieren. Klicken Sie auf einen Link im Text, um ihn zu öffnen.
 
 :ui[pullRequests.commits] und :ui[pullRequests.changeset] brauchen die Commits des Requests in Ihrem Repository. Wenn sie noch nicht da sind, klicken Sie auf :ui[pullRequests.fetch]. Spooky holt sie vom Remote, ohne Ihre Branches zu ändern.

@@ -11,7 +11,7 @@ import TestSupport
 
 extension HistoryListTests {
     /// 每个历史范围各记一份选中与滚动位置：换到另一个范围时回到它上次的选中，换回来时选中与可见区顶边都和离开时相同；
-    /// 没看过的范围读完后选中第一行、从顶部开始。侧边栏换范围时窗口会重建列表，新建的列表同样滚回记下的位置。
+    /// 没看过的范围读完后选中第一行、从顶部开始。窗口从别的视图换到历史时新建列表，新建的列表同样滚回记下的位置。
     @Test("各历史范围各自记住选中与滚动位置")
     func scopeMemory() async throws {
         let fixture = try await Self.makeSession(commits: (0 ..< 60).map { "commit \($0)" })
@@ -52,7 +52,7 @@ extension HistoryListTests {
         table.scroll(NSPoint(x: table.visibleRect.minX, y: table.rect(ofRow: targetRow).minY))
         let allOffset = table.visibleRect.minY
 
-        // 换到 main，像侧边栏那样重建列表：没看过，读完后选中第一行、列表在顶部
+        // 换到 main 并换上新建的列表：没看过，读完后选中第一行、列表在顶部
         table = try await Self.switchScope(to: ["refs/heads/main"], of: fixture.session, in: window, rebuilding: true)
         #expect(history.selectedIDs == [first.id])
 
@@ -94,6 +94,55 @@ extension HistoryListTests {
             return table.visibleRect.minY == mainOffset
         }
     }
+
+    /// 历史里换范围时窗口沿用装好的提交列表与详情，旧范围的提交与提交数在同一轮里撤下，读完后换上新范围的；
+    /// 刷新重读时已显示的提交与提交数留到新的结果读完。从别的视图回到历史时，窗口装上新的列表与详情。
+    @Test("换范围时沿用列表与详情并立即撤下旧的提交，刷新时保留")
+    func scopeSwitchInPlace() async throws {
+        let fixture = try await Self.makeSession(
+            commits: ["first", "second"],
+            createsWindowController: true
+        ) { runner, _ in
+            _ = try await runner.run(["branch", "topic", "HEAD~1"])
+        }
+
+        defer { fixture.close() }
+
+        let controller = try #require(fixture.controller)
+        let history = fixture.session.history
+
+        controller.showHistory()
+
+        let split = try #require(controller.innerSplit)
+        #expect(history.commits.count == 2)
+
+        // 像侧边栏那样换选分支再配置窗口：还是同一个分栏，旧的提交与提交数当场撤下
+        history.selectedReferences = ["refs/heads/topic"]
+        controller.configureRepositoryView()
+
+        #expect(controller.innerSplit === split)
+        #expect(history.commits.isEmpty && history.rows.isEmpty)
+        #expect(history.commitCount == nil)
+
+        await untilFinished { history.activeTasks }
+        #expect(history.commits.count == 1)
+
+        // 刷新重读：读取期间仍是已显示的提交与提交数
+        history.reloadCommits(refreshing: true)
+
+        #expect(history.commits.count == 1)
+        #expect(history.commitCount == 1)
+
+        await untilFinished { history.activeTasks }
+
+        // 换到工作区再回到历史：装上新的分栏
+        controller.showWorkingCopy()
+        controller.showHistory()
+
+        #expect(controller.innerSplit !== split)
+
+        await untilFinished { history.activeTasks }
+    }
 }
 
 // MARK: - Steps
@@ -105,7 +154,7 @@ extension HistoryListTests {
     ///   - references: 选中的引用；空集合表示全部历史。
     ///   - session: 列表所属的会话。
     ///   - window: 列表所在的窗口。
-    ///   - rebuilding: 是否像侧边栏换范围时的窗口那样换上新建的列表；否则沿用窗口里的列表。
+    ///   - rebuilding: 是否像窗口从别的视图换到历史时那样换上新建的列表；否则沿用窗口里的列表。
     /// - Returns: 显示新范围的表格。
     private static func switchScope(
         to references: Set<String>,

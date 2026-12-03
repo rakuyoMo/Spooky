@@ -18,6 +18,9 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     /// 还没有记下宽度时，仓库视图外层侧边栏的宽度，不随窗口宽度变化。
     private static let repositorySidebarWidth: CGFloat = 428
 
+    /// 历史的提交列表与提交详情所在内层分栏在常规版式下的 autosave 名称。
+    private static let historySplitName = "Spooky.History"
+
     /// 每个窗口独立拥有读取任务与选区。
     let session: RepositorySession
 
@@ -400,6 +403,20 @@ extension RepositoryWindowController {
         return detail as? NSSplitViewController
     }
 
+    /// 窗口里装着的正是要显示的历史提交列表与提交详情：主视图是历史而不是整页提交详情，当前版式下的历史分栏仍在窗口里。
+    private var showsHistoryList: Bool {
+        guard
+            session.activeView == .history,
+            !session.history.showsCommitPage,
+            let historySplit,
+            historySplit === innerSplit
+        else {
+            return false
+        }
+
+        return historySplit.splitView.autosaveName == innerSplitName(Self.historySplitName)
+    }
+
     /// 丢失页所指的仓库；窗口没在显示丢失页时为 nil。
     var missingLocation: RepositoryLocation? {
         (window?.contentViewController as? NSHostingController<MissingRepositoryView>)?.rootView.location
@@ -657,6 +674,8 @@ extension RepositoryWindowController {
     }
 
     /// 仓库主视图切换没有转场；各视图分别保存分栏的尺寸，常规版式与极窄版式也各存一份。
+    ///
+    /// 历史里换范围时沿用已装上的提交列表与详情，只换其中的数据：重建分栏要在主线程上排版整个列表，点下的一行要等它排完才显示为选中。
     func configureRepositoryView() {
         guard let repository = session.repository else {
             return
@@ -666,9 +685,14 @@ extension RepositoryWindowController {
         updateSubtitle()
         window?.representedURL = repository.localURL
 
-        // 常规版式的分栏换下之前，记下回到常规版式后要放回的宽度
         let fitting = fittingLayout
 
+        if fitting == layout, showsHistoryList {
+            didChangeView()
+            return
+        }
+
+        // 常规版式的分栏换下之前，记下回到常规版式后要放回的宽度
         if fitting == .narrow, layout == .regular {
             rememberRegularSplitWidths()
         }
@@ -856,7 +880,7 @@ extension RepositoryWindowController {
 
     /// 历史的提交列表与提交详情分栏；整页提交详情换成文件列表与补丁，两种布局分别保存尺寸。
     private func makeHistorySplit() -> NSSplitViewController {
-        let split = makeInnerSplit(name: session.history.showsCommitPage ? "Spooky.Commit" : "Spooky.History")
+        let split = makeInnerSplit(name: session.history.showsCommitPage ? "Spooky.Commit" : Self.historySplitName)
 
         let list: NSViewController
         let content: NSViewController

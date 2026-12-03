@@ -44,6 +44,8 @@ Spooky는 저장소의 원격에 있는 GitHub 풀 리퀘스트와 GitLab 머지
 - :ui[pullRequests.changeset]: 리퀘스트가 바꾸는 내용이며, 소스 브랜치가 갈라진 지점과 비교합니다.
 - :ui[pullRequests.checks]: 리퀘스트의 검사 또는 파이프라인의 작업입니다. [CI/CD 상태](#checks)를 참고하십시오.
 
+:ui[pullRequests.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다.
+
 대화에서 커밋을 이중 클릭하거나 <kbd>Return</kbd>을 누르면 커밋이 열립니다. 커밋을 오른쪽 클릭하면 해시를 복사할 수 있습니다. 본문의 링크를 클릭하면 링크가 열립니다.
 
 :ui[pullRequests.commits]과 :ui[pullRequests.changeset]은 리퀘스트의 커밋이 내 저장소에 있어야 합니다. 아직 없으면 :ui[pullRequests.fetch]를 클릭합니다. Spooky가 내 브랜치를 바꾸지 않고 원격에서 커밋을 받아 옵니다.

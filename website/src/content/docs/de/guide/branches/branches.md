@@ -17,6 +17,8 @@ Ihre lokalen Branches stehen in der Seitenleiste unter :ui[branch.group]. Das me
 
 Klicken Sie auf einen Branch, um seine Commits im Verlauf zu sehen. Mit einem Doppelklick checken Sie ihn aus.
 
+Liegt der Branch, auf dem Sie sich befinden, in einem reduzierten Ordner, zeigt der Ordner die HEAD-Plakette.
+
 Ein Branch, der einen Remote-Branch verfolgt, zeigt, wie weit die beiden auseinanderliegen. ↑ zählt Ihre Commits, die noch nicht auf dem Remote sind. ↓ zählt die Commits auf dem Remote, die Sie noch nicht haben. Bewegen Sie den Zeiger auf einen Branch, um zu sehen, was er verfolgt.
 
 Ein Branch, der eine Weile keinen neuen Commit bekommen hat, ist veraltet. Sein Name ist abgeblendet, dahinter stehen eine Uhr und die Dauer. `main`, `master`, `trunk`, `dev`, `develop`, `next` und jeder Branch, der Eltern-Branch eines anderen ist, veralten nie.

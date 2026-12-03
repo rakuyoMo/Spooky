@@ -43,6 +43,8 @@ The list on the left shows the newest stash first. Each row shows :ui[stash.base
 
 Select a stash to see its changes on the right, laid out like the details of a commit. Hold the pointer over the details to show the :ui[stash.applyButton], :ui[stash.deleteButton], and :ui[history.diffTool] buttons. :ui[history.diffTool] opens the stash in a diff app.
 
+Select files in the details as in a commit’s [changeset](/guide/history/commit-details/#changeset). Right-click a file to open it in your diff tool. With several files selected, the diff tool opens all of them.
+
 ## Apply a stash {#apply}
 
 Applying brings the changes of a stash back into the Working Copy.

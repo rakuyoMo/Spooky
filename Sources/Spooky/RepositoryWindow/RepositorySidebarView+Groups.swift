@@ -127,7 +127,7 @@ extension RepositorySidebarView {
     func localBranchRow(_ ref: RepositoryReference, name: String) -> some View {
         branchRow(ref, name: name)
             .tag(ref.id)
-            .onTapGesture(count: 2) { doubleClick(ref) }
+            .onDoubleClick { doubleClick(ref) }
             .onDrag { dragProvider(kind: .local, reference: ref.id) }
             .contextMenu { branchMenu(ref) }
             .modifier(
@@ -185,10 +185,17 @@ extension RepositorySidebarView {
     }
 
     /// 按 “/” 折叠出的文件夹行；作为落点接受拖入改名、新建分支或标签，拖动停留时展开。
-    /// 本地分支与标签的文件夹有右键菜单，远端分支的文件夹没有。
+    /// 本地分支与标签的文件夹有右键菜单，远端分支的文件夹没有；本地分支的文件夹收起时，里面的当前分支由文件夹行的 HEAD 徽标标出。
     @ViewBuilder
     func folderLabel(_ node: SidebarRefNode, destination: RepositoryDropDestination) -> some View {
-        let label = SidebarFolderLabel(name: node.name)
+        let badge: [SidebarBadgeSegment] =
+            if case .branchFolder = destination, hidesHead(node) {
+                [.head]
+            } else {
+                []
+            }
+
+        let label = SidebarFolderLabel(name: node.name, badge: badge)
             .modifier(
                 RepositoryDropTarget(
                     session: session,
@@ -332,6 +339,20 @@ extension RepositorySidebarView {
         }
 
         return name
+    }
+
+    /// 文件夹收起着、当前分支在它里面（含更深的文件夹）时为 true：分支行这时看不到，HEAD 徽标改由文件夹行显示。
+    func hidesHead(_ node: SidebarRefNode) -> Bool {
+        guard
+            let head = session.status?.branch.head,
+            !isExpanded(node.id).wrappedValue
+        else {
+            return false
+        }
+
+        let reference = "refs/heads/" + head
+
+        return SidebarRefTree.paths(in: node.children).contains { $0.reference == reference }
     }
 
     /// 分组的展开状态；过滤时固定展开，清空后回到记下的状态。

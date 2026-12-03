@@ -393,20 +393,14 @@ struct FileHistoryDetailView: View {
         .modifier(FileActionHeader(actions: actions(commit), hovering: $hovering))
     }
 
-    /// 补丁、原文或不能显示的说明；读出之前留空。
+    /// 补丁、原文或不能显示的说明；读出之前显示读取中。
     @ViewBuilder
     private func content(_ commit: HistoryCommit) -> some View {
         if let failure = state.detailFailure {
             FailureDetailsView(failure: failure) { state.loadDetail() }
                 .padding(20)
         } else if state.detailMode == .diff, state.directory.commit != nil {
-            ScrollView {
-                FileHistoryDirectoryView(session: session, state: state.directory)
-            }
-            .background(
-                TextTheme.current(dark: colorScheme == .dark, in: session.engine.themes).colors["background"]?
-                    .calibratedColor ?? .clear
-            )
+            FileHistoryDirectoryView(session: session, state: state.directory)
         } else if state.detailMode == .diff, let diff = state.diff, let source = state.detailSource {
             ScrollView {
                 ReadOnlyFileDiffView(result: diff, source: source, presentation: .standalone, themes: session.engine.themes) {
@@ -419,6 +413,8 @@ struct FileHistoryDetailView: View {
             )
         } else if state.detailMode == .raw, let content = state.content {
             raw(content, commit: commit)
+        } else if state.isLoadingDetail {
+            LoadingStateView()
         } else {
             Color.clear
         }

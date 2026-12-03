@@ -35,7 +35,7 @@ extension RepositorySidebarView {
             summary: session.submodules.summaries[submodule.path]
         )
         .tag(Self.submoduleRowPrefix + submodule.path)
-        .onTapGesture(count: 2) { session.open(submodule) }
+        .onDoubleClick { session.open(submodule) }
         .appKitContextMenu { SubmoduleMenu.menu(session: session, submodule: submodule) }
     }
 }

@@ -17,6 +17,8 @@ Your local branches are listed in the sidebar under :ui[branch.group]. Most of w
 
 Click a branch to see its commits in the history. Double-click it to check it out.
 
+When the branch you’re on is in a collapsed folder, the folder shows the HEAD badge.
+
 A branch that tracks a remote branch shows how far apart the two are. ↑ counts your commits that aren’t on the remote yet. ↓ counts the commits on the remote that you don’t have. Hold the pointer over a branch to see what it tracks.
 
 A branch that hasn’t had a new commit for a while is stale. Its name is dimmed, followed by a clock and how long it’s been. `main`, `master`, `trunk`, `dev`, `develop`, `next`, and any branch that is another branch’s parent are never stale.

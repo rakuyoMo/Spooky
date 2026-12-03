@@ -45,6 +45,8 @@ Selecciona una rama para ver a la derecha cómo queda frente a la base. Arriba s
 
 :ui[compare.commits] muestra los commits que ha hecho la rama desde que se separó de la base. :ui[history.changeset] muestra qué cambiaron esos commits. Encima de los dos, un resumen muestra :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] y :ui[review.summary.mergeStatus].
 
+Los archivos de :ui[history.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare).
+
 Puedes seleccionar varias ramas a la vez, por ejemplo para archivarlas o eliminarlas juntas.
 
 ## Trabajar con las ramas {#actions}

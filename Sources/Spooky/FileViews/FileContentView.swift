@@ -163,7 +163,7 @@ struct FileContentView: View {
         ]
     }
 
-    /// 读取完成后才显示的内容：失败、不能显示的说明、原文或逐行追溯；读出之前留空。
+    /// 读取完成后才显示的内容：失败、不能显示的说明、原文或逐行追溯；读出之前显示读取中。
     @ViewBuilder
     private var content: some View {
         if let failure = state.failure {
@@ -177,6 +177,8 @@ struct FileContentView: View {
             } else {
                 text(content)
             }
+        } else if state.isLoading {
+            LoadingStateView()
         } else {
             Color.clear
         }

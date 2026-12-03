@@ -44,6 +44,8 @@ Selecciona una solicitud para verla a la derecha. Arriba puedes cambiar entre cu
 - :ui[pullRequests.changeset]: lo que cambia la solicitud, comparado con el punto en el que se separó su rama de origen.
 - :ui[pullRequests.checks]: las comprobaciones de la solicitud o los jobs de su pipeline. Consulta [Estado de CI/CD](#checks).
 
+Los archivos de :ui[pullRequests.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare).
+
 En la conversación, haz doble clic en un commit o pulsa <kbd>Retorno</kbd> para abrirlo. Haz clic derecho en un commit para copiar su hash. Haz clic en un enlace del texto para abrirlo.
 
 :ui[pullRequests.commits] y :ui[pullRequests.changeset] necesitan que los commits de la solicitud estén en tu repositorio. Si aún no están, haz clic en :ui[pullRequests.fetch]. Spooky los trae del remoto sin cambiar tus ramas.

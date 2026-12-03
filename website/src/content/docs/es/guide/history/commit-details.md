@@ -106,6 +106,8 @@ Para ver qué cambió entre dos commits, ramas o etiquetas cualesquiera:
 
 La columna derecha muestra la comparación. :ui[compare.commits] muestra los commits que tiene la segunda revisión y no tiene la primera. :ui[history.changeset] muestra los cambios de la primera a la segunda. Para cerrarla, haz clic en × arriba a la derecha, o selecciona otro commit.
 
+Los archivos de :ui[history.changeset] se seleccionan igual que en [el conjunto de cambios](#changeset). Haz clic derecho en un archivo para copiar su ruta o abrirlo en tu herramienta de comparación. Con varios archivos seleccionados, la herramienta de comparación los abre todos.
+
 Con dos commits seleccionados, el menú ofrece directamente :ui[compare.menuPair]{1="e2dda2bc" 2="f6b437e0"}.
 
 ## Exportar archivos {#export}

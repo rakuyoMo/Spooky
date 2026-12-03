@@ -152,7 +152,7 @@ function workspace({ state, text }: RenderContext): string {
     return group(text.t('workspace.group'), rows.map(row));
 }
 
-/** 分支：HEAD 所在的分支带 HEAD 与领先数，`feature/` 下的分支收在一个文件夹里。 */
+/** 分支：HEAD 所在的分支带 HEAD 与领先数，`feature/` 下的分支收在一个文件夹里；文件夹收起时，里面的 HEAD 由文件夹带着。 */
 function branches(context: RenderContext): string {
     const { state, text } = context;
     const head = headBranch(state);
@@ -160,6 +160,9 @@ function branches(context: RenderContext): string {
         head.ahead > 0
             ? `<i></i><span aria-label="${esc(text.t('branch.ahead', head.ahead))}">↑${head.ahead}</span>`
             : '';
+
+    const badge = (name: string) =>
+        name === head.name ? `<span class="sd-badge sd-badge-split">HEAD${ahead}</span>` : undefined;
 
     const top = state.branches.filter((branch) => !branch.name.startsWith('feature/'));
     const grouped = state.branches.filter((branch) => branch.name.startsWith('feature/'));
@@ -171,14 +174,15 @@ function branches(context: RenderContext): string {
             action: 'ref',
             arg: `refs/heads/${branch.name}`,
             selected: isRef(context, `refs/heads/${branch.name}`),
-            trailing:
-                branch.name === head.name
-                    ? `<span class="sd-badge sd-badge-split">HEAD${ahead}</span>`
-                    : undefined,
+            trailing: badge(branch.name),
         }),
     );
 
-    const folder = disclosure(context, 'feature', 'feature', 'folder', 0);
+    // 收起的文件夹里有 HEAD 所在的分支时，文件夹行只带 HEAD，不带领先数
+    const hidesHead = !isOpen(context, 'feature') && grouped.some((branch) => branch.name === head.name);
+    const folderBadge = hidesHead ? `<span class="sd-badge">HEAD</span>` : undefined;
+
+    const folder = disclosure(context, 'feature', 'feature', 'folder', 0, folderBadge);
     const children = grouped.map((branch) =>
         row({
             icon: 'branch',
@@ -187,6 +191,7 @@ function branches(context: RenderContext): string {
             arg: `refs/heads/${branch.name}`,
             selected: isRef(context, `refs/heads/${branch.name}`),
             depth: 1,
+            trailing: badge(branch.name),
         }),
     );
 
@@ -271,8 +276,15 @@ function row(item: Row): string {
     );
 }
 
-/** 能展开、收起的文件夹或远端。 */
-function disclosure(context: RenderContext, key: string, label: string, image: IconName, depth: number): string {
+/** 能展开、收起的文件夹或远端；`trailing` 是名字右侧的徽标。 */
+function disclosure(
+    context: RenderContext,
+    key: string,
+    label: string,
+    image: IconName,
+    depth: number,
+    trailing?: string,
+): string {
     const open = isOpen(context, key);
 
     return (
@@ -280,7 +292,7 @@ function disclosure(context: RenderContext, key: string, label: string, image: I
         `<button type="button" class="sd-row sd-folder" data-action="toggle-group" data-arg="${esc(key)}" ` +
         `aria-expanded="${open}" tabindex="-1">` +
         `${icon(open ? 'chevronDown' : 'chevronRight', 'sd-icon sd-chevron')}${icon(image)}` +
-        `<span class="sd-row-label">${esc(label)}</span></button></li>`
+        `<span class="sd-row-label">${esc(label)}</span>${trailing ?? ''}</button></li>`
     );
 }
 
