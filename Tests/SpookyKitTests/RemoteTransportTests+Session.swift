@@ -12,7 +12,8 @@ extension RemoteTransportTests {
     use IO::Socket::UNIX;
     $| = 1;
     my ($path, @plan) = @ARGV;
-    my $server = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $path, Listen => 8) or die;
+    my $server = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $path, Listen => 8)
+        or die "cannot listen on $path: $!\n";
     my @held;
     print "ready\n";
 
@@ -38,7 +39,7 @@ extension RemoteTransportTests {
     @Test("会话看守容忍网络停顿，通道关闭时立即清理")
     func watcherTolerance() async throws {
         // 通道一被关闭就清理会话，不再发心跳
-        let closing = try await createSession(tolerance: "6")
+        let closing = try await createSession(startsSession: false)
         defer { try? FileManager.default.removeItem(atPath: closing) }
 
         let closingSteps = try await watch(closing, plan: ["close"])
@@ -47,9 +48,10 @@ extension RemoteTransportTests {
         _ = try await runWrapper(["close", closing])
 
         // 停顿短于容忍期时看守接着发心跳；得到回应后重新计时，之后连续两次没有回应才超过容忍期
-        let stalled = try await createSession(tolerance: "6")
+        let stalled = try await createSession(startsSession: false)
         defer { try? FileManager.default.removeItem(atPath: stalled) }
 
+        // 第一轮心跳前先让命令开始执行，才能核对会话清理是否取消了它。
         let operation = UUID().uuidString.lowercased()
         let command = try await startOperation(operation, in: stalled)
         defer { if command.process.isRunning { command.process.terminate() } }
@@ -480,23 +482,29 @@ extension RemoteTransportTests {
         return (process, errors, exits)
     }
 
-    /// 给会话接上假中继，让等着的看守开始心跳，等会话目录被删除后收起假中继。
+    /// 假中继开始监听后，以 6 秒容忍期启动看守，等会话清理结束后收集心跳记录。
     ///
     /// - Parameters:
-    ///   - session: 会话目录。
+    ///   - session: 尚未写入令牌或启动看守的会话目录。
     ///   - plan: 假中继处理各个连接的计划。
     /// - Returns: 会话目录被删除之前，假中继处理过的每一步。
     private func watch(_ session: String, plan: [String]) async throws -> [String] {
-        // 删除事件要在 relay.sock 出现之前开始监听
-        let removal = try removal(of: session)
-
         var relay = try await startRelay(in: session, plan: plan)
-        defer { relay.process.terminate() }
 
-        for await _ in removal { }
+        do {
+            defer { relay.process.terminate() }
 
-        // 会话目录删除后看守已经退出，收起假中继，读完它处理过的步骤
-        relay.process.terminate()
+            // 中继开始监听后先订阅删除事件，避免错过第一次心跳触发的清理。
+            let removal = try removal(of: session)
+            _ = try await runWrapper(
+                ["start-session", session, "6", "300"],
+                input: tokenLine()
+            )
+
+            for await _ in removal { }
+        }
+
+        // 收起中继后读到输出结束，收齐清理前处理过的心跳。
         var steps: [String] = []
 
         while let step = try await relay.steps.next() {
@@ -523,8 +531,9 @@ extension RemoteTransportTests {
         process.standardOutput = output
         try process.run()
 
+        // 就绪标记在开始监听后输出，缺少标记时直接报告中继启动失败。
         var steps = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
-        #expect(try await steps.next() == "ready")
+        try #require(try await steps.next() == "ready")
 
         return (process, steps)
     }
