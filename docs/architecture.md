@@ -527,10 +527,12 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 
 - 主题：
   - 一个主题一个 `.spookytheme` JSON，放在 `~/Library/Application Support/Spooky/Themes`
-  - 内置主题是 GitHub 的九套配色：色值取自 Primer Primitives 的语法与 Diff 颜色，记号按 highlight.js 的 `github.css` 归到颜色键，换算成 Generic RGB 后写进 `BuiltinThemes.json`；前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题
-  - App 启动时由 `ThemeStore.installDefaultThemes()` 从 `BuiltinThemes.json` 写入内置主题：只在文件缺少或无法加载、且名称没被别的主题占用时写
+  - 随 App 分发的主题存于 `BuiltinThemes.json`，前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题。GitHub 配色取自 Primer Primitives，语法类别按 highlight.js 的 `github.css` 对应
+  - 编辑器配色取自 [One Dark](https://github.com/one-dark/jetbrains-one-dark-theme/blob/1bd06dbd827bd78c97b9662c19e5c1fd64469ec9/src/main/resources/one_dark.xml)、[Dracula](https://github.com/dracula/jetbrains/blob/718eb13e3b9879b4ed8f4a89a9eed3823c946efa/src/main/resources/themes/Dracula.xml)、[Material Oceanic](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Oceanic.xml)、[Material Lighter](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Lighter.xml) 和 [Mariana · Rakuyo](https://github.com/rakuyoMo/xcode-theme/blob/3969f96d28361821ffedd39e880e93edc1892bc1/Themes/Mariana2.xccolortheme)。IDEA 配色从 sRGB 转成 Generic RGB，并使用上游提供的 Diff 增删色。Mariana 的编辑器背景在 Diff 与文件视图中使用不透明色，语法色与选区保留源文件的透明度
+  - `XcodeTextThemes` 通过 Launch Services 定位本机 Xcode，读取 App 包中编辑器的 `.xccolortheme` 预设。转换时将语法颜色与字形映射到 Spooky 的类别，Diff 使用同外观的默认配色
+  - App 启动时由 `ThemeStore.installDefaultThemes()` 写入内置主题和可用的 Xcode 预设：只在文件缺少或无法加载、且名称没被别的主题占用时写
     - 较早版本写入的 Default 与 Default (Dark) 与 `LegacyBuiltinThemes.json` 里当时的某一版相同时删掉，外观的选择随资源里的标识落到两套默认主题上；改过的留作普通主题，所在外观还没选过主题时选中它
-  - 内置主题按名称认出，可以编辑，不能改名、删除
+  - 可用预设按名称认出，可以编辑，不能改名、删除
   - 浅色与深色外观各选一个主题；找不到时按名称回退到 GitHub Light Default 或 GitHub Dark Default，再退到 `BuiltinThemes.json` 里的版本
   - 主题文件必须有 `TextTheme.requiredColors` 列出的颜色；后来加入的语法色缺少时按 `TextTheme.colorFallbacks` 改用较早版本归入的那一类的颜色，行内增删高亮缺少时用对应的命名色，较早的主题文件照旧显示
   - 各语法类别的粗体、斜体记在主题的 `fontStyles` 里；`TextLineRenderer` 把它记成行内意图，转成 AppKit 属性时换成主题字体的对应字形
@@ -546,6 +548,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 - 工作区行选择由仓库会话持有，只保存当前文件条目与暂存侧；成功重载时按完整块原文字节复用模型，块序号仅用于当前快照寻址。块头、前缀、内容或无换行标记改变即退役旧模型，文件扩展头和其它块的变化不影响未变块。
 - 换文件 / 侧、关闭、阈值变化，以及开启着色时当前主题变化会清空选择；按行写入被接受后只清发起块，取消确认或拒绝入队不清。视图复用同时重绑行号、正文与计数，迟到读取和旧范围事件不能回写新范围。
 - 普通重载不按整个快照指纹重建视图；语法任务仍以安全指纹和有效着色开关为身份，并在发布前检查取消。核心补丁写入的快照校验独立于显示选择。
+- 开启着色时，工作区与只读 Diff 等语法片段和行内高亮一起就绪再显示新正文；原文与 Blame 在着色任务结束后显示正文。语言无法识别或超过着色阈值时，用同一主题的正文色。
 - 选中行号取系统选中色；正文按有效 Diff 语法着色开关选择字色或底色，不能用语法片段是否已读完代替。整块跟踪悬停，只有可操作行号格使用手形光标。
 - 组合 Diff 在核心保留全部父范围、逐父前缀与行号向量，App 按父顺序及最后的结果列显示；第一父 / 结果的双侧投影仍供语法着色使用。组合块只读，不能生成按行补丁或匹配可写行。
 - 提交详情、储藏详情与文件历史的只读 Diff 共用 `ReadOnlyFileDiffView`

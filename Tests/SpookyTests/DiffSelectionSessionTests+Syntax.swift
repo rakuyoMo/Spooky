@@ -7,7 +7,7 @@ import TestSupport
 @testable import SpookyMacAdapters
 
 extension DiffSelectionSessionTests {
-    /// 保持同一 SwiftUI 宿主，仅替换快照；着色必须跟随新正文而非旧片段。
+    /// 初次打开等着色再显示正文；保留同一宿主换快照时，着色跟随新正文。
     @Test("新快照在同一宿主重启语法任务")
     func syntaxReload() async throws {
         _ = NSApplication.shared
@@ -49,11 +49,18 @@ extension DiffSelectionSessionTests {
         display.display(fixture.location)
         defer { display.close() }
 
+        // 拦住首次全文读取，确认这时没有创建会先显示纯色的正文。
+        try gate.arm()
         let host = NSHostingView(
             rootView: DiffContentView(session: display, snapshot: first, diff: try #require(first.diff))
         )
 
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
+        host.layoutSubtreeIfNeeded()
+        await gate.arrival()
+        #expect(DiffHeaderTests().descendants(DiffHunkTextContainer.self, in: host).isEmpty)
+        gate.release()
+
         await waitForColor("keyword", in: host)
 
         // 换成新快照：着色跟随新正文，选择的版本不变

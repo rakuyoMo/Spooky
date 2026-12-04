@@ -6,7 +6,7 @@ import SpookyDomain
 
 // MARK: - ThemeStoreTests + DefaultThemes
 
-/// 启动时把内置的 GitHub 主题写进 Themes 目录：只在缺少或无法加载时写入，较早版本写入的 Default 与 Default (Dark)
+/// 启动时把主题预设写进 Themes 目录：只在缺少或无法加载时写入，较早版本写入的 Default 与 Default (Dark)
 /// 没改过的删掉、改过的留作普通主题；内置主题写入后与其它主题一样可以编辑，但不能改名和删除。
 extension ThemeStoreTests {
     /// 空目录里写入全部内置主题，内容取自资源；没有选过主题时按名称用的是两套默认主题，编辑后立即生效。
@@ -124,7 +124,7 @@ extension ThemeStoreTests {
 
         let store = try Self.store(in: root)
         let files = try Self.themeFiles(root)
-        #expect(store.themes.allSatisfy { ThemeStore.isBuiltin($0) })
+        #expect(store.themes.allSatisfy { store.isPreset($0) })
 
         try store.rename(TextTheme.builtin[0].id, to: "Mine")
         try store.delete(night.id)
@@ -147,7 +147,7 @@ extension ThemeStoreTests {
 
         // 自建的主题不是内置主题，可以改名、删除。
         let custom = try store.create(named: "Custom", dark: false)
-        #expect(!ThemeStore.isBuiltin(custom))
+        #expect(!store.isPreset(custom))
 
         try store.rename(custom.id, to: "Ours")
         #expect(store.themes.contains { $0.name == "Ours" })
@@ -189,7 +189,7 @@ extension ThemeStoreTests {
         // 改过的 Default (Dark) 选给深色外观，不再是内置主题，可以改名
         let kept = try #require(store.themes.first { $0.id == night.id })
         #expect(TextTheme.current(dark: true, in: store) == kept)
-        #expect(!ThemeStore.isBuiltin(kept))
+        #expect(!store.isPreset(kept))
 
         try store.rename(kept.id, to: "My Night")
         #expect(store.themes.contains { $0.name == "My Night" })

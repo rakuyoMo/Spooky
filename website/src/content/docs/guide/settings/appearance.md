@@ -34,11 +34,13 @@ The new icon shows up in the Dock, the app switcher (<kbd>⌘Tab</kbd>), and Fin
 
 ## Themes {#themes}
 
-A theme sets the font, colors, and font styles that diffs and file contents use. Spooky comes with the nine themes from GitHub. GitHub Light Default is the default for the light appearance, and GitHub Dark Default for the dark one. The others are high contrast, colorblind, and tritanopia versions of the two, plus GitHub Dark Dimmed.
+A theme sets the font, colors, and font styles that diffs and file contents use. Spooky comes with GitHub themes, One Dark, Dracula, Material Oceanic, Material Lighter, and Mariana · Rakuyo. If Xcode is installed, its editor presets also appear here when you launch Spooky.
+
+GitHub Light Default is the default for the light appearance, and GitHub Dark Default for the dark one. The GitHub collection also includes high contrast, colorblind, and tritanopia variants of the two defaults, plus GitHub Dark Dimmed.
 
 The theme selected in the list is the one the current appearance uses. Light and dark each remember their own. To set the theme for the other appearance, switch to it first. Quick Actions can switch themes too, with :ui[quickActions.applyTheme].
 
-::screenshot[The Themes page of the Settings window. The list on the left has the nine GitHub themes, with the default theme for the current appearance selected, and the add and remove buttons at the bottom. On the right are a font field with Menlo-Regular 11.0 and a list of text kinds such as Plain Text, Keyword, Type, and Built-in, each in its color. Below the list are the Font Color well and the bold and italic buttons for the selected kind, then color wells labeled Background, Selection, Added, Deleted, Inline Added, and Inline Deleted. At the bottom is a short diff preview of Swift code in these colors, with the changed words highlighted.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 58.3,17.8 61.1,37.3 90,56.9 80,82.7"}
+::screenshot[The Themes page of the Settings window. The list on the left shows the available themes, with the default theme for the current appearance selected, and the add and remove buttons at the bottom. On the right are a font field with Menlo-Regular 11.0 and a list of text kinds such as Plain Text, Keyword, Type, and Built-in, each in its color. Below the list are the Font Color well and the bold and italic buttons for the selected kind, then color wells labeled Background, Selection, Added, Deleted, Inline Added, and Inline Deleted. At the bottom is a short diff preview of Swift code in these colors, with the changed words highlighted.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 84.4,56.9 80,82.7"}
 
 1. The theme list
 2. :ui[themes.add] and :ui[themes.remove]
@@ -56,7 +58,7 @@ The theme selected in the list is the one the current appearance uses. Light and
 
 Changes are saved right away. The preview shows them as you go. To rename a theme later, select it and press <kbd>Return</kbd>.
 
-You can edit the built-in themes, but not rename or delete them. To delete another theme, select it and click the remove button. Spooky asks first, because this can’t be undone. An appearance that used the theme goes back to its default theme.
+You can edit the presets, but not rename or delete them. To delete another theme, select it and click the remove button. Spooky asks first, because this can’t be undone. An appearance that used the theme goes back to its default theme.
 
 ### Share themes {#share-themes}
 

@@ -59,10 +59,11 @@ final class SpookyEngine {
     /// Git 回调使用同一份账号回答凭据。
     let credentials: AccountGitCredentials
 
-    /// 窗口、设置与快速操作共用所选主题，首次使用时从主题目录加载。
+    /// 窗口、设置与快速操作共用主题存储，首次使用时登记本机 Xcode 预设。
     private(set) lazy var themes = ThemeStore(
         directory: persistence.applicationSupportDirectory.appending(path: "Themes", directoryHint: .isDirectory),
-        persistence: persistence
+        persistence: persistence,
+        additionalPresets: XcodeTextThemes.installed
     )
 
     /// 各仓库的写入队列。

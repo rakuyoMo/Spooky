@@ -95,7 +95,7 @@ extension ThemesSettingsView {
                 listButton("minus", label: "themes.remove", width: 20) {
                     delete(theme)
                 }
-                .disabled(ThemeStore.isBuiltin(theme))
+                .disabled(store.isPreset(theme))
             }
             .padding(.top, 10)
             .padding(.bottom, 1)

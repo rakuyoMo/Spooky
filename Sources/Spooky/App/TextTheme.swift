@@ -14,7 +14,7 @@ extension TextTheme {
         "inlineDeleted": "diff_inline_deleted_highlight_color",
     ]
 
-    /// 资源里的内置主题：GitHub 的九套配色，前两套 GitHub Light Default 与 GitHub Dark Default 是浅色、深色外观的默认主题。
+    /// 随 App 分发的主题。前两套 GitHub Light Default 与 GitHub Dark Default 是浅色、深色外观的默认主题。
     ///
     /// App 启动时写入 Themes 目录，内置主题的文件无法加载时用这里的版本。
     static let builtin: [Self] = {

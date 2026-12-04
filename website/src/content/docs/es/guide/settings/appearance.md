@@ -34,11 +34,13 @@ El nuevo icono aparece en el Dock, en el selector de apps (<kbd>⌘Tab</kbd>) y 
 
 ## Temas {#themes}
 
-Un tema define el tipo de letra, los colores y los estilos de letra que usan los diffs y el contenido de los archivos. Spooky incluye los nueve temas de GitHub. De forma predeterminada, la apariencia clara usa GitHub Light Default y la oscura, GitHub Dark Default. Los demás son versiones de estos dos de alto contraste, para daltonismo y para tritanopía, además de GitHub Dark Dimmed.
+Un tema define el tipo de letra, los colores y los estilos de letra que usan los diffs y el contenido de los archivos. Spooky incluye los temas de GitHub, One Dark, Dracula, Material Oceanic, Material Lighter y Mariana · Rakuyo. Si tienes Xcode instalado, sus preajustes del editor también aparecen al iniciar Spooky.
+
+De forma predeterminada, la apariencia clara usa GitHub Light Default y la oscura, GitHub Dark Default. La colección de GitHub también incluye versiones de estos dos de alto contraste, para daltonismo y para tritanopía, además de GitHub Dark Dimmed.
 
 El tema seleccionado en la lista es el que usa la apariencia actual. La clara y la oscura recuerdan cada una el suyo. Para definir el tema de la otra apariencia, cambia antes a ella. Las acciones rápidas también pueden cambiar de tema, con :ui[quickActions.applyTheme].
 
-::screenshot[La página Temas de la ventana Ajustes. La lista de la izquierda tiene los nueve temas de GitHub, con el tema predeterminado de la apariencia actual seleccionado, y los botones de añadir y eliminar abajo. A la derecha hay un campo de tipo de letra con Menlo-Regular 11.0 y una lista de tipos de texto como texto sin formato, palabra clave, tipo y nombre integrado, cada uno en su color. Debajo de la lista están el selector del color de letra y los botones de negrita y cursiva del tipo seleccionado, y después los selectores de color para el fondo, la selección, lo añadido, lo eliminado, lo añadido en línea y lo eliminado en línea. Abajo del todo hay una breve previsualización de un diff de código Swift con estos colores, con las palabras cambiadas resaltadas.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 58.3,17.8 61.1,37.3 93.5,56.9 80,82.7"}
+::screenshot[La página Temas de la ventana Ajustes. La lista de la izquierda muestra los temas disponibles, con el tema predeterminado de la apariencia actual seleccionado, y los botones de añadir y eliminar abajo. A la derecha hay un campo de tipo de letra con Menlo-Regular 11.0 y una lista de tipos de texto como texto sin formato, palabra clave, tipo y nombre integrado, cada uno en su color. Debajo de la lista están el selector del color de letra y los botones de negrita y cursiva del tipo seleccionado, y después los selectores de color para el fondo, la selección, lo añadido, lo eliminado, lo añadido en línea y lo eliminado en línea. Abajo del todo hay una breve previsualización de un diff de código Swift con estos colores, con las palabras cambiadas resaltadas.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 88.3,56.9 80,82.7"}
 
 1. La lista de temas
 2. :ui[themes.add] y :ui[themes.remove]
@@ -56,7 +58,7 @@ El tema seleccionado en la lista es el que usa la apariencia actual. La clara y 
 
 Los cambios se guardan al momento. La previsualización los muestra sobre la marcha. Para renombrar un tema más tarde, selecciónalo y pulsa <kbd>Retorno</kbd>.
 
-Puedes editar los temas integrados, pero no renombrarlos ni eliminarlos. Para eliminar otro tema, selecciónalo y haz clic en el botón de eliminar. Spooky pregunta antes, porque no se puede deshacer. Una apariencia que usaba ese tema vuelve a su tema predeterminado.
+Puedes editar los temas predefinidos, pero no renombrarlos ni eliminarlos. Para eliminar otro tema, selecciónalo y haz clic en el botón de eliminar. Spooky pregunta antes, porque no se puede deshacer. Una apariencia que usaba ese tema vuelve a su tema predeterminado.
 
 ### Compartir temas {#share-themes}
 

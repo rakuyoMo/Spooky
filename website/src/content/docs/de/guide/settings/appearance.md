@@ -34,11 +34,13 @@ Das neue Symbol erscheint im Dock, im App-Umschalter (<kbd>⌘Tab</kbd>) und im 
 
 ## Themen {#themes}
 
-Ein Thema legt die Schrift, die Farben und die Schriftstile fest, die Diffs und Dateiinhalte verwenden. Spooky bringt die neun Themen von GitHub mit. Standard sind GitHub Light Default für das helle Erscheinungsbild und GitHub Dark Default für das dunkle. Die übrigen sind Varianten der beiden mit hohem Kontrast, für Farbenblindheit und für Tritanopie, dazu GitHub Dark Dimmed.
+Ein Thema legt die Schrift, die Farben und die Schriftstile fest, die Diffs und Dateiinhalte verwenden. Spooky bietet GitHub-Themen sowie One Dark, Dracula, Material Oceanic, Material Lighter und Mariana · Rakuyo. Wenn Xcode installiert ist, erscheinen beim Start von Spooky auch dessen Editor-Voreinstellungen in der Liste.
+
+Standard sind GitHub Light Default für das helle Erscheinungsbild und GitHub Dark Default für das dunkle. Die GitHub-Themen umfassen auch Varianten der beiden mit hohem Kontrast, für Farbenblindheit und für Tritanopie, dazu GitHub Dark Dimmed.
 
 Das in der Liste ausgewählte Thema ist das, welches das aktuelle Erscheinungsbild verwendet. Hell und dunkel merken sich jeweils ihr eigenes. Um das Thema für das andere Erscheinungsbild festzulegen, wechseln Sie zuerst dorthin. Auch die Schnellaktionen können Themen wechseln, mit :ui[quickActions.applyTheme].
 
-::screenshot[Die Seite „Themen“ des Einstellungsfensters. Die Liste links enthält die neun GitHub-Themen, das Standardthema des aktuellen Erscheinungsbilds ist ausgewählt, unten stehen die Tasten zum Hinzufügen und Entfernen. Rechts stehen ein Schriftfeld mit Menlo-Regular 11.0 und eine Liste von Textarten wie normaler Text, Schlüsselwort, Typ und eingebauter Name, jede in ihrer Farbe. Unter der Liste stehen das Farbfeld für die Schriftfarbe und die Tasten für fett und kursiv der ausgewählten Textart, daneben Farbfelder für Hintergrund, Auswahl, Hinzugefügt, Gelöscht, Inline hinzugefügt und Inline gelöscht. Ganz unten steht eine kurze Diff-Vorschau von Swift-Code in diesen Farben, die geänderten Wörter sind hervorgehoben.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 58.3,17.8 61.1,37.3 93.5,56.9 80,82.7"}
+::screenshot[Die Seite „Themen“ des Einstellungsfensters. Die Liste links zeigt die verfügbaren Themen, das Standardthema des aktuellen Erscheinungsbilds ist ausgewählt, unten stehen die Tasten zum Hinzufügen und Entfernen. Rechts stehen ein Schriftfeld mit Menlo-Regular 11.0 und eine Liste von Textarten wie normaler Text, Schlüsselwort, Typ und eingebauter Name, jede in ihrer Farbe. Unter der Liste stehen das Farbfeld für die Schriftfarbe und die Tasten für fett und kursiv der ausgewählten Textart, daneben Farbfelder für Hintergrund, Auswahl, Hinzugefügt, Gelöscht, Inline hinzugefügt und Inline gelöscht. Ganz unten steht eine kurze Diff-Vorschau von Swift-Code in diesen Farben, die geänderten Wörter sind hervorgehoben.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 89.6,56.9 80,82.7"}
 
 1. Die Liste der Themen
 2. :ui[themes.add] und :ui[themes.remove]
@@ -56,7 +58,7 @@ Das in der Liste ausgewählte Thema ist das, welches das aktuelle Erscheinungsbi
 
 Änderungen werden sofort gesichert. Die Vorschau zeigt sie laufend. Um ein Thema später umzubenennen, wählen Sie es aus und drücken Sie den <kbd>Zeilenschalter</kbd>.
 
-Die integrierten Themen können Sie bearbeiten, aber nicht umbenennen oder löschen. Um ein anderes Thema zu löschen, wählen Sie es aus und klicken Sie auf die Entfernen-Taste. Spooky fragt vorher nach, weil sich das nicht widerrufen lässt. Ein Erscheinungsbild, das das Thema verwendet hat, kehrt zu seinem Standardthema zurück.
+Die Themenvoreinstellungen können Sie bearbeiten, aber nicht umbenennen oder löschen. Um ein anderes Thema zu löschen, wählen Sie es aus und klicken Sie auf die Entfernen-Taste. Spooky fragt vorher nach, weil sich das nicht widerrufen lässt. Ein Erscheinungsbild, das das Thema verwendet hat, kehrt zu seinem Standardthema zurück.
 
 ### Themen weitergeben {#share-themes}
 
