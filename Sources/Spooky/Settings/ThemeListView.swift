@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 主题列表：不允许空选，选中的主题即当前外观使用的主题。
 ///
-/// 右键可以复制主题或定位其文件；非内置主题可以在行内改名，主题文件可以拖入、拖出。
+/// 右键可以复制主题或定位其文件。非内置主题可以在行内改名，主题文件可以拖入、拖出。
 struct ThemeListView: NSViewRepresentable {
     /// 右键菜单按点按位置取主题，回车键开始改名。
     final class ThemeTableView: NSTableView {
@@ -203,7 +203,7 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         table.editColumn(0, row: table.selectedRow, with: nil, select: true)
     }
 
-    /// 为点按的主题生成菜单；空白处不弹菜单。
+    /// 为点按的主题生成菜单，空白处不弹菜单。
     func contextMenu(for row: Int) -> NSMenu? {
         guard parent.themes.indices.contains(row) else {
             return nil

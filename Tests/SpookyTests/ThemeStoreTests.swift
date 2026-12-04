@@ -55,7 +55,7 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: reopened) == night)
     }
 
-    /// 副本保留原配色并有独立标识；重新读取时，外部新增的主题和对正在使用主题的改动一同生效。
+    /// 副本保留原配色并有独立标识。重新读取时，外部新增的主题和对正在使用主题的改动一同生效。
     @Test("复制主题并读回访达里的新增文件与配色改动")
     func duplicateAndReload() throws {
         let root = try Self.makeRoot()
@@ -93,7 +93,7 @@ struct ThemeStoreTests {
         expected.id = copy.id
         #expect(copy == expected)
 
-        // Finder 复制的文件名排在原件之前，原件仍保留所用的标识；副本与下载来的文件均可用。
+        // Finder 复制的文件名排在原件之前，原件仍保留所用的标识。副本与下载来的文件均可用。
         let finderCopyURL = directory.appending(path: "A Finder Copy.spookytheme")
         try FileManager.default.copyItem(at: movedURL, to: finderCopyURL)
         var edited = copy
@@ -110,6 +110,17 @@ struct ThemeStoreTests {
         #expect(store.fileURL(for: source.id)?.resolvingSymlinksInPath() == movedURL)
         #expect(TextTheme.current(dark: false, in: store) == edited)
         #expect(TextTheme.current(dark: true, in: store) == source)
+
+        // 导入主题的名称与另一套配色的实际文件名相同，两套主题仍能独立读写。
+        let incomingURL = root.appending(path: "Import.spookytheme")
+        var incoming = downloaded
+        incoming.id = "incoming"
+        incoming.name = "Saved Palette"
+        try incoming.encoded().write(to: incomingURL)
+        try store.importTheme(at: incomingURL, replacing: false)
+
+        #expect(store.fileURL(for: incoming.id)?.lastPathComponent == "Saved Palette 2.spookytheme")
+        #expect(try TextTheme.decode(Data(contentsOf: movedURL)) == source)
 
         // 重新启动仍可辨认原件、副本及其各自的配色。
         let reopened = try Self.store(in: root)
@@ -276,7 +287,7 @@ struct ThemeStoreTests {
         #expect(try Self.themeFiles(root) == ["Harbor.spookytheme", "Twin.spookytheme"])
     }
 
-    /// 所选主题丢失或损坏时，按名称回退到目录里的 GitHub Light Default 或 GitHub Dark Default，而不是资源里的版本；
+    /// 所选主题丢失或损坏时，按名称回退到目录里的 GitHub Light Default 或 GitHub Dark Default。
     /// 它们的文件也损坏时用资源里的版本，损坏的文件列为无法加载。
     @Test("所选主题无法加载时按外观回退")
     func unloadableThemesFallBack() throws {

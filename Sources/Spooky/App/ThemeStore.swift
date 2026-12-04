@@ -81,7 +81,7 @@ final class ThemeStore {
                 return (url, theme)
             }
 
-        // 原来使用这一标识的文件优先；首次读取时优先登记与主题同名的文件。
+        // 原来使用这一标识的文件优先。首次读取时优先登记与主题同名的文件。
         // Finder 给副本起的文件名即使排在原件前面，原件也保留名称、标识及外观选择。
         let ordered = candidates.sorted {
             reloadPriority(for: $0.theme, at: $0.url) < reloadPriority(for: $1.theme, at: $1.url)
@@ -286,7 +286,7 @@ final class ThemeStore {
 
     /// 导入一份主题文件，复制到 Themes 目录。
     ///
-    /// 与已有主题同名时，不覆盖就抛出 `fileExists`；覆盖时沿用被覆盖主题的标识，外观选择不变。
+    /// 与已有主题同名时，不覆盖就抛出 `fileExists`。覆盖时沿用被覆盖主题的标识，外观选择不变。
     /// 标识与其它主题重复时换成新的标识。
     ///
     /// - Parameters:
@@ -298,8 +298,18 @@ final class ThemeStore {
         theme.name = theme.name.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let existing = themes.first { Self.nameKey($0.name) == Self.nameKey(theme.name) }
-        let destination = existing.flatMap { files[$0.id] }
-            ?? directory.appending(path: TextTheme.fileName(for: theme.name))
+        let standard = directory.appending(path: TextTheme.fileName(for: theme.name))
+        let destination: URL
+
+        // 手动放进目录的文件名可以和主题名不同。用独立路径保存导入的主题，保留占用文件名的另一套配色。
+        if let existing, let url = files[existing.id] {
+            destination = url
+        } else if files.values.contains(where: { Self.sameFile($0, standard) }) {
+            let name = Self.uniqueName(theme.name) { isNameInUse($0, except: nil) }
+            destination = directory.appending(path: TextTheme.fileName(for: name))
+        } else {
+            destination = standard
+        }
 
         // 同名的主题与占着这个文件名的无法加载的文件，都要用户确认后才覆盖。
         let occupied = existing != nil || invalidFiles.contains { Self.sameFile($0, destination) }
@@ -365,7 +375,7 @@ final class ThemeStore {
         invalidFiles.removeAll { Self.sameFile($0, url) }
     }
 
-    /// 主题名或对应的文件名是否被占用；实际文件名可能与主题名不同。
+    /// 主题名或对应的文件名是否被占用。实际文件名可能与主题名不同。
     private func isNameInUse(_ name: String, except identifier: String?) -> Bool {
         let key = Self.nameKey(name)
         let usedByTheme = themes.contains { $0.id != identifier && Self.nameKey($0.name) == key }
