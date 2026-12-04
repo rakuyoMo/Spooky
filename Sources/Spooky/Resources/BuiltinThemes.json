@@ -2500,8 +2500,8 @@
   {
     "identifier": "mariana-rakuyo",
     "name": "Mariana · Rakuyo",
-    "fontName": "CascadiaCode",
-    "fontSize": 21.0,
+    "fontName": "CascadiaCode-Regular",
+    "fontSize": 12.0,
     "colors": {
       "text": {
         "hex": "#D5DEE9",
@@ -2509,7 +2509,7 @@
       },
       "background": {
         "hex": "#343D46",
-        "alpha": 1
+        "alpha": 0.678147
       },
       "selection": {
         "hex": "#4F5B66",
@@ -2668,19 +2668,6 @@
         "alpha": 1
       }
     },
-    "fontStyles": {
-      "emphasized": {
-        "bold": false,
-        "italic": true
-      },
-      "heading": {
-        "bold": true,
-        "italic": false
-      },
-      "stronglyEmphasized": {
-        "bold": true,
-        "italic": false
-      }
-    }
+    "fontStyles": {}
   }
 ]

@@ -19,13 +19,15 @@ struct ThemeColorWell: NSViewRepresentable {
             self.parent = parent
         }
 
-        /// 颜色面板改动了色块的颜色；无法换算到 Generic RGB 或与主题现有的值相同时不写回。
+        /// 颜色面板改动了色块的颜色；只有面板精度下可见的改动才写回主题。
         @objc
         func colorChanged(_ sender: NSColorWell) {
-            guard
-                let color = PaletteColor(nsColor: sender.color, colorSpace: .genericRGB),
-                color != parent.color
-            else { return }
+            guard let color = PaletteColor(nsColor: sender.color, colorSpace: .genericRGB) else { return }
+
+            // 面板以整数百分比编辑透明度，比较时把主题原色也换算到同一精度。
+            let displayed = parent.color.flatMap { PaletteColor(nsColor: $0.calibratedNSColor, colorSpace: .genericRGB) }
+
+            guard color != displayed else { return }
 
             parent.change(color)
         }
@@ -61,9 +63,9 @@ struct ThemeColorWell: NSViewRepresentable {
         well.setAccessibilityLabel(label)
         well.isEnabled = isEnabled && color != nil
 
-        // 换了主题或颜色时更新色块；正在编辑的色块继续编辑，颜色面板随之换成新颜色。
-        if let color, PaletteColor(nsColor: well.color, colorSpace: .genericRGB) != color {
-            well.color = color.calibratedNSColor
+        // 用主题保存的完整精度更新色块，避免相近的透明度在换主题后仍显示旧色。
+        if let displayed = color?.calibratedNSColor, well.color != displayed {
+            well.color = displayed
         }
 
         // 没有文件可写时停止编辑：关闭颜色面板会让正在编辑的色块退出激活。

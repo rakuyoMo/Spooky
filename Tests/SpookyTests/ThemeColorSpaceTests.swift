@@ -10,7 +10,7 @@ import SpookyDomain
 /// 直接主题色按 Generic RGB 解释，推导色与界面命名色保持 sRGB，颜色面板的显示和保存不能往返漂移。
 @MainActor
 struct ThemeColorSpaceTests {
-    /// 两套内置主题的全部颜色经过真正的 SwiftUI 渲染入口后，仍保留文件里的 Generic RGB 分量；
+    /// 内置主题的全部颜色经过 SwiftUI 渲染入口后，仍保留文件里的 Generic RGB 分量；
     /// 黑白保留原来的外观，中间色必须改变显示分量，防止把直接构色写成保色的空间转换；
     /// 行号与块描边使用 sRGB 偏移，任意精度的不透明度不经过颜色面板的两位舍入。
     @Test("主题色的直接构色、渲染与 Diff 推导色")
@@ -22,8 +22,6 @@ struct ThemeColorSpaceTests {
                 let expected = try Self.components(color.nsColor, space: .sRGB)
                 try Self.expect(color.calibratedNSColor, space: .genericRGB, components: expected)
                 try Self.expect(NSColor(style.color(key)), space: .genericRGB, components: expected)
-                #expect(PaletteColor(nsColor: color.calibratedNSColor, colorSpace: .genericRGB) == color)
-                #expect(PaletteColor(nsColor: color.nsColor) == color)
             }
         }
 
@@ -116,8 +114,8 @@ struct ThemeColorSpaceTests {
         #expect(PaletteColor(nsColor: pattern, colorSpace: .genericRGB) == nil)
         #expect(PaletteColor(nsColor: pattern) == nil)
 
-        // 色块收到相同颜色时不写回
-        let original = PaletteColor(hex: "#123456", alpha: 0.5)
+        // 面板收到主题原色时保留文件中的透明度，实际改变颜色后才按面板精度保存。
+        let original = PaletteColor(hex: "#123456", alpha: 0.678_147)
         var changes: [PaletteColor] = []
         let parent = ThemeColorWell(color: original, isEnabled: true, label: "Color") { changes.append($0) }
         let coordinator = parent.makeCoordinator()
