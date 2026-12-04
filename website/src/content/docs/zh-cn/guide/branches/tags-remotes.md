@@ -13,6 +13,8 @@ description: "新建、发布与删除标签，添加、编辑、重命名与移
 
 和分支一样，名字里带 `/` 的标签会放进文件夹。想只显示最新的几个，或者倒过来排序，见 [筛选与分组](/guide/branches/branches/#filter)。
 
+升序排列时，同一版本的预发布标签排在正式版上方，例如 `v1.2.0-beta.2` 排在 `v1.2.0` 上方。
+
 ### 新建标签 {#create-tag}
 
 1. 选 :ui[menu.repository > tag.createMenu]（<kbd>⇧⌘T</kbd>）。也可以点侧边栏底部的添加按钮，在菜单里选它。想给某个分支或提交打标签，改为右键点按它，选 :ui[tag.createFrom]{1="main"}。

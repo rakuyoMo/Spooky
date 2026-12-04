@@ -13,6 +13,8 @@ Bewegen Sie den Zeiger auf ein Tag, um den Commit zu sehen, auf den es zeigt, un
 
 Wie Branches kommen Tags, deren Namen ein `/` enthalten, in Ordner. Wie Sie nur die neuesten zeigen oder die Sortierung umkehren, lesen Sie unter [Filtern und gruppieren](/guide/branches/branches/#filter).
 
+In aufsteigender Reihenfolge stehen Vorabversionen vor der endgültigen Version, zum Beispiel `v1.2.0-beta.2` vor `v1.2.0`.
+
 ### Ein Tag erstellen {#create-tag}
 
 1. Wählen Sie :ui[menu.repository > tag.createMenu] (<kbd>⇧⌘T</kbd>). Sie können auch unten in der Seitenleiste auf die Hinzufügen-Taste klicken und den Befehl im Menü wählen. Um einen bestimmten Branch oder Commit zu taggen, klicken Sie stattdessen mit der rechten Maustaste darauf und wählen Sie :ui[tag.createFrom]{1="main"} aus dem Menü.
