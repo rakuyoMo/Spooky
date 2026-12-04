@@ -7,7 +7,7 @@ import SpookyDomain
 /// Themes 目录里的主题与两种外观的主题选择。
 ///
 /// 一个主题一个文件，文件名取主题名称；浅色、深色外观分别记住所选主题的标识。
-/// 内置主题在 App 启动时从资源写入，之后与其它主题一样可以编辑，但不能改名和删除。
+/// 内置主题和本机 Xcode 的预设在 App 启动时写入，可以编辑，但不能改名和删除。
 @MainActor
 @Observable
 final class ThemeStore {
@@ -30,26 +30,33 @@ final class ThemeStore {
     @ObservationIgnored
     private let persistence: any PersistencePort
 
+    /// 要安装并按名称保护的预设，包括随 App 分发的主题与本机 Xcode 主题。
+    @ObservationIgnored
+    private let presets: [TextTheme]
+
     /// 主题标识到所在文件的对应；手动放进目录的文件，文件名可能与主题名称不同。
     @ObservationIgnored
     private var files: [String: URL] = [:]
 
-    /// 读取持久化端口里的外观选择与目录里的主题文件。
+    /// 记录可用预设，读取持久化端口里的外观选择与目录里的主题文件。
     ///
     /// - Parameters:
     ///   - directory: 主题所在的目录。
     ///   - persistence: 记录外观选择的持久化端口。
-    init(directory: URL, persistence: any PersistencePort) {
+    ///   - additionalPresets: 从本机读取的额外预设。
+    init(directory: URL, persistence: any PersistencePort, additionalPresets: [TextTheme] = []) {
         self.directory = directory
         self.persistence = persistence
+        presets = TextTheme.builtin + additionalPresets
+
         lightThemeID = persistence.string(forKey: Self.lightKey)
         darkThemeID = persistence.string(forKey: Self.darkKey)
         reload()
     }
 
-    /// 主题是否为内置主题：按名称认出，不看标识；内置主题可以编辑，不能改名、删除。
-    static func isBuiltin(_ theme: TextTheme) -> Bool {
-        TextTheme.builtin.contains { nameKey($0.name) == nameKey(theme.name) }
+    /// 按名称识别受保护的预设；它们可以编辑，不能改名、删除。
+    func isPreset(_ theme: TextTheme) -> Bool {
+        presets.contains { Self.nameKey($0.name) == Self.nameKey(theme.name) }
     }
 
     /// 重新读取 Themes 目录；名称或标识与先读到的主题重复的文件列为无法加载。
@@ -93,15 +100,15 @@ final class ThemeStore {
         invalidFiles = invalid
     }
 
-    /// 把资源里的内置主题写进 Themes 目录，App 启动时调用。
+    /// 把可用预设写进 Themes 目录，App 启动时调用。
     ///
-    /// 先清理较早版本写入的 Default 与 Default (Dark)，再逐个写入内置主题：
-    /// 这个名称的文件缺少，或者读不出、解码失败时，用资源里的内容写入原位置；已有这个名称的主题时不另写一份。
+    /// 先清理较早版本写入的 Default 与 Default (Dark)，再逐个写入预设：
+    /// 这个名称的文件缺少，或者读不出、解码失败时，用原始预设写入原位置；已有这个名称的主题时不另写一份。
     /// 文件名被一份能加载、名称不同的主题占着时跳过；文件在 Finder 里被删掉后，下次启动重新写入。
     func installDefaultThemes() throws {
         try retireLegacyDefaults()
 
-        for var theme in TextTheme.builtin {
+        for var theme in presets {
             // 已有这个名称的主题时不另写一份。
             if themes.contains(where: { Self.nameKey($0.name) == Self.nameKey(theme.name) }) {
                 continue
@@ -117,7 +124,7 @@ final class ThemeStore {
                 continue
             }
 
-            // 目录里另一个主题仍用着资源里的标识时，新写入的这份换一个标识，两份文件不共用标识。
+            // 目录里另一个主题仍用着预设的标识时，新写入的这份换一个标识，两份文件不共用标识。
             if themes.contains(where: { $0.id == theme.id }) {
                 theme.id = UUID().uuidString
             }
@@ -172,7 +179,7 @@ final class ThemeStore {
         guard
             let index = themes.firstIndex(where: { $0.id == identifier }),
             let url = files[identifier],
-            !Self.isBuiltin(themes[index]),
+            !isPreset(themes[index]),
             !name.isEmpty,
             name != themes[index].name
         else { return }
@@ -206,7 +213,7 @@ final class ThemeStore {
         guard
             let url = files[identifier],
             let theme = themes.first(where: { $0.id == identifier }),
-            !Self.isBuiltin(theme)
+            !isPreset(theme)
         else { return }
 
         try FileManager.default.removeItem(at: url)

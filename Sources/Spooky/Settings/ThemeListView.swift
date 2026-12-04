@@ -191,7 +191,7 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         guard
             let table,
             parent.themes.indices.contains(table.selectedRow),
-            !ThemeStore.isBuiltin(parent.themes[table.selectedRow])
+            !parent.store.isPreset(parent.themes[table.selectedRow])
         else { return }
 
         table.editColumn(0, row: table.selectedRow, with: nil, select: true)
@@ -221,7 +221,7 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         cell.textField?.stringValue = theme.name
 
         // 内置主题不能改名，点名称不进入编辑；复用的单元格可能来自可改名的行，可选中与可编辑一起设。
-        let renamable = !ThemeStore.isBuiltin(theme)
+        let renamable = !parent.store.isPreset(theme)
         cell.textField?.isEditable = renamable
         cell.textField?.isSelectable = renamable
         cell.textField?.delegate = self

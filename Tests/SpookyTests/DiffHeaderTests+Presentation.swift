@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import TestSupport
 
 @testable import Spooky
 @testable import SpookyMacAdapters
@@ -46,7 +47,11 @@ extension DiffHeaderTests {
 
         for presentation in [DiffPresentation.standalone, .embedded] {
             let host = try readOnlyHost(source: source, presentation: presentation)
-            await settle(host)
+            await until {
+                host.layoutSubtreeIfNeeded()
+
+                return descendants(DiffHunkTextContainer.self, in: host).count == 3
+            }
 
             let headers = descendants(DiffHeaderBackgroundView.self, in: host)
             #expect(headers.count == 3)

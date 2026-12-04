@@ -43,13 +43,9 @@ struct DiffContentView: View {
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
     private var colorsDiffSyntax = true
 
-    /// 两侧全文的语法片段，读完之前与识别不了语言时按纯文本显示。
+    /// 已为一个快照准备好的语法与行内高亮，按任务身份读取。
     @State
-    private var syntax: DiffSyntax?
-
-    /// 各块的行内高亮，按块元素的身份存放；算完之前不高亮。
-    @State
-    private var highlights: [[Int]: [Int: [Range<Int>]]] = [:]
+    private var prepared: (key: SyntaxKey, content: DiffRendering)?
 
     /// 文本区与摘要共享同一组块数据。
     var body: some View {
@@ -59,15 +55,31 @@ struct DiffContentView: View {
             showsInvisibles: showsInvisibles
         )
 
+        // 初次打开时等两种高亮就绪再创建正文。后续重读保留滚动容器，待新快照就绪时一起更新显示。
+        let key = SyntaxKey(fingerprint: snapshot.fingerprint, enabled: colorsSyntax && colorsDiffSyntax)
+        let rendering = prepared?.key == key ? prepared?.content : nil
+        let hasHunks = diff.files.contains { !$0.hunks.isEmpty }
+        let waiting = key.enabled && hasHunks && rendering == nil
+
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 if snapshot.onlyWhitespaceChanges {
                     DiffNotice(key: "diff.onlyWhitespace")
                 }
 
-                ForEach(DiffSegment.all(in: diff)) { segment in
-                    segmentView(segment, style: style)
+                if !waiting || prepared != nil {
+                    ForEach(DiffSegment.all(in: diff)) { segment in
+                        segmentView(segment, style: style, rendering: rendering)
+                    }
                 }
+            }
+        }
+        .opacity(waiting ? 0 : 1)
+        .allowsHitTesting(!waiting)
+        .accessibilityHidden(waiting)
+        .overlay {
+            if waiting {
+                LoadingStateView()
             }
         }
 
@@ -76,35 +88,23 @@ struct DiffContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             DiffBottomBar(session: session, diff: diff)
         }
-        .task(id: SyntaxKey(fingerprint: snapshot.fingerprint, enabled: colorsSyntax && colorsDiffSyntax)) {
-            // 新快照开始着色前清除旧片段，行选择由会话独立保留。
-            syntax = nil
-            let colored = await session.diffSyntax(for: snapshot, diff: diff)
+        .task(id: key) {
+            guard hasHunks, prepared?.key != key else { return }
 
-            // 着色期间切换了开关时任务已取消，结果作废，不覆盖新任务写入的片段
-            guard !Task.isCancelled else {
-                return
+            // 任务与快照绑定，迟到的结果不能覆盖换文件或切换着色开关后的内容。
+            let content = await DiffRendering(diff: diff) {
+                key.enabled ? await session.diffSyntax(for: snapshot, diff: diff) : nil
             }
 
-            syntax = colored
-        }
-        .task(id: diff) {
-            // 补丁重新读取后先清掉旧的范围，避免套到新的行上
-            highlights = [:]
+            guard !Task.isCancelled else { return }
 
-            let ranges = await DiffSegment.highlights(in: diff)
-
-            guard !Task.isCancelled else {
-                return
-            }
-
-            highlights = ranges
+            prepared = (key, content)
         }
     }
 
     /// 一个元素：文件段的开头，或可以按块、按行写入的块。
     @ViewBuilder
-    private func segmentView(_ segment: DiffSegment, style: TextStyle) -> some View {
+    private func segmentView(_ segment: DiffSegment, style: TextStyle, rendering: DiffRendering?) -> some View {
         switch segment {
         case .file(let file):
             DiffFileHeader(file: file)
@@ -113,8 +113,8 @@ struct DiffContentView: View {
             DiffHunkView(
                 hunk: hunk,
                 style: style,
-                syntax: syntax,
-                highlights: highlights[segment.id] ?? [:],
+                syntax: rendering?.syntax,
+                highlights: rendering?.highlights[segment.id] ?? [:],
                 staged: snapshot.side == .staged,
                 enabled: session.canWrite && !session.isLoadingDiff && diff.files.count == 1,
                 presentation: .standalone,
@@ -127,6 +127,25 @@ struct DiffContentView: View {
         }
     }
 
+}
+
+// MARK: - DiffRendering
+
+/// 补丁的显示数据：语法片段与行内高亮一并交给正文，避免先显示纯色再重绘。
+struct DiffRendering {
+    /// 两侧全文的语法片段；为空表示着色已完成，但当前补丁按纯文本显示。
+    let syntax: DiffSyntax?
+
+    /// 各块的行内高亮，按块元素的身份存放。
+    let highlights: [[Int]: [Int: [Range<Int>]]]
+
+    /// 各块的行内比较可以与读取、着色两侧全文同时进行。
+    @MainActor
+    init(diff: RepositoryDiff, loadSyntax: () async -> DiffSyntax?) async {
+        async let ranges = DiffSegment.highlights(in: diff)
+        syntax = await loadSyntax()
+        highlights = await ranges
+    }
 }
 
 // MARK: - DiffSegment
@@ -159,18 +178,20 @@ enum DiffSegment: Identifiable {
     /// 补丁里各块的行内高亮，按块元素的身份存放，块内的键是行序号。
     ///
     /// 显示整个文件的大补丁也要逐对比较，放到后台完成；每份补丁只算一次，排版时只取结果。
+    @concurrent
     static func highlights(in diff: RepositoryDiff) async -> [[Int]: [Int: [Range<Int>]]] {
-        await Task.detached(priority: .userInitiated) {
-            var result: [[Int]: [Int: [Range<Int>]]] = [:]
+        var result: [[Int]: [Int: [Range<Int>]]] = [:]
 
-            for file in diff.files {
-                for hunk in file.hunks {
-                    result[[file.id, hunk.id]] = InlineDiff.ranges(in: hunk)
-                }
+        for file in diff.files {
+            for hunk in file.hunks {
+                // 切换补丁后，剩余块的行内比较可以跳过。
+                guard !Task.isCancelled else { return [:] }
+
+                result[[file.id, hunk.id]] = InlineDiff.ranges(in: hunk)
             }
+        }
 
-            return result
-        }.value
+        return result
     }
 }
 
