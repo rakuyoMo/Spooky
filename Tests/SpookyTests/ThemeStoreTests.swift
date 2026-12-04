@@ -55,6 +55,68 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: reopened) == night)
     }
 
+    /// 副本保留原配色并有独立标识；重新读取时，外部新增的主题和对正在使用主题的改动一同生效。
+    @Test("复制主题并读回访达里的新增文件与配色改动")
+    func duplicateAndReload() throws {
+        let root = try Self.makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = try Self.store(in: root)
+        try store.installDefaultThemes()
+        let source = TextTheme.current(dark: true, in: store)
+        let directory = Self.themes(root).resolvingSymlinksInPath()
+        let sourceURL = try #require(store.fileURL(for: source.id))
+        let movedURL = directory.appending(path: "Saved Palette.spookytheme")
+        try FileManager.default.moveItem(at: sourceURL, to: movedURL)
+
+        // 副本的默认文件名已被另一个主题的文件占用，复制时继续编号并保留原文件。
+        let copyName = AppLocalization.text("themes.copyName", source.name)
+        let occupiedURL = directory.appending(path: TextTheme.fileName(for: copyName))
+        var downloaded = source
+        downloaded.id = "downloaded"
+        downloaded.name = "Downloaded"
+        try downloaded.encoded().write(to: occupiedURL)
+        store.reload()
+
+        #expect(store.fileURL(for: source.id)?.resolvingSymlinksInPath() == movedURL)
+
+        try store.duplicate(source.id, dark: false)
+        let copy = TextTheme.current(dark: false, in: store)
+        #expect(copy.name == copyName + " 2")
+        #expect(copy.id != source.id)
+        #expect(!store.isPreset(copy))
+        #expect(TextTheme.current(dark: true, in: store) == source)
+        #expect(try TextTheme.decode(Data(contentsOf: occupiedURL)) == downloaded)
+
+        var expected = source
+        expected.name = copy.name
+        expected.id = copy.id
+        #expect(copy == expected)
+
+        // Finder 复制的文件名排在原件之前，原件仍保留所用的标识；副本与下载来的文件均可用。
+        let finderCopyURL = directory.appending(path: "A Finder Copy.spookytheme")
+        try FileManager.default.copyItem(at: movedURL, to: finderCopyURL)
+        var edited = copy
+        edited.colors["text"] = PaletteColor(hex: "#AB1234", alpha: 1)
+        let copyURL = try #require(store.fileURL(for: copy.id))
+        try edited.encoded().write(to: copyURL, options: .atomic)
+        store.reload()
+
+        let finderCopy = try TextTheme.decode(Data(contentsOf: finderCopyURL))
+        #expect(finderCopy.name == copyName)
+        #expect(finderCopy.id != source.id)
+        #expect(store.fileURL(for: finderCopy.id)?.resolvingSymlinksInPath() == finderCopyURL)
+        #expect(store.fileURL(for: downloaded.id)?.resolvingSymlinksInPath() == occupiedURL)
+        #expect(store.fileURL(for: source.id)?.resolvingSymlinksInPath() == movedURL)
+        #expect(TextTheme.current(dark: false, in: store) == edited)
+        #expect(TextTheme.current(dark: true, in: store) == source)
+
+        // 重新启动仍可辨认原件、副本及其各自的配色。
+        let reopened = try Self.store(in: root)
+        #expect(reopened.themes == store.themes)
+        #expect(TextTheme.current(dark: false, in: reopened) == edited)
+    }
+
     /// 改名移动文件；与其它主题重名、只改大小写和名称含 `/` 的情况都按文件名规则处理。
     @Test("改名移动主题文件并拒绝重名")
     func renameMovesFile() throws {
@@ -214,7 +276,7 @@ struct ThemeStoreTests {
         #expect(try Self.themeFiles(root) == ["Harbor.spookytheme", "Twin.spookytheme"])
     }
 
-    /// 所选主题丢失、损坏或与其它主题重复时，按名称回退到目录里的 GitHub Light Default 或 GitHub Dark Default，而不是资源里的版本；
+    /// 所选主题丢失或损坏时，按名称回退到目录里的 GitHub Light Default 或 GitHub Dark Default，而不是资源里的版本；
     /// 它们的文件也损坏时用资源里的版本，损坏的文件列为无法加载。
     @Test("所选主题无法加载时按外观回退")
     func unloadableThemesFallBack() throws {
@@ -232,18 +294,6 @@ struct ThemeStoreTests {
         let night = try #require(store.themes.first { $0.name == "GitHub Dark Default" })
         let theme = try store.create(named: "Ember", dark: true)
         let file = Self.themes(root).appending(path: "Ember.spookytheme")
-
-        // 与已有主题同标识的另一份文件无法加载，按文件名先读到的主题不受影响。
-        var duplicate = theme
-        duplicate.name = "Other Ember"
-
-        let duplicateFile = Self.themes(root).appending(path: "Other Ember.spookytheme")
-        try duplicate.encoded().write(to: duplicateFile)
-        store.reload()
-
-        #expect(store.invalidFiles.map(\.lastPathComponent) == ["Other Ember.spookytheme"])
-        #expect(TextTheme.current(dark: true, in: store) == theme)
-        try FileManager.default.removeItem(at: duplicateFile)
 
         // 所选主题的文件损坏后，深色外观回到目录里编辑过的 GitHub Dark Default，浅色外观不受影响。
         try Data("{".utf8).write(to: file)

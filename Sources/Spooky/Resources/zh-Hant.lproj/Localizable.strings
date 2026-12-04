@@ -594,6 +594,8 @@
 
 /* 主题管理。 */
 "themes.newName" = "新主題";
+"themes.duplicate" = "建立副本";
+"themes.copyName" = "%@ 副本";
 "themes.fontLabel" = "字型";
 "themes.text" = "字型顏色";
 "themes.bold" = "粗體";

@@ -17,7 +17,7 @@ final class ThemeStore {
     /// 列表顺序：按名称排序的全部主题。
     private(set) var themes: [TextTheme] = []
 
-    /// 无法加载的主题文件：无法解码，或名称、标识与已加载的主题重复。
+    /// 无法解码，或无法保存独立名称、标识的主题文件。
     private(set) var invalidFiles: [URL] = []
 
     /// 浅色外观所选主题的标识；nil 表示按名称使用浅色外观的默认主题。
@@ -59,7 +59,7 @@ final class ThemeStore {
         presets.contains { Self.nameKey($0.name) == Self.nameKey(theme.name) }
     }
 
-    /// 重新读取 Themes 目录；名称或标识与先读到的主题重复的文件列为无法加载。
+    /// 重新读取 Themes 目录，为外部放入的同名或同标识主题保存独立的名称与标识。
     func reload() {
         let urls =
             (try? FileManager.default.contentsOfDirectory(
@@ -68,36 +68,67 @@ final class ThemeStore {
                 options: [.skipsHiddenFiles]
             )) ?? []
 
-        // 按文件名顺序依次登记，先读到的文件占用名称与标识。
-        var names: Set<String> = []
-        var identifiers: Set<String> = []
-        var loaded: [TextTheme] = []
         var invalid: [URL] = []
-        files = [:]
-
         let candidates = urls
             .filter { $0.pathExtension.lowercased() == TextTheme.fileExtension }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .compactMap { url -> (url: URL, theme: TextTheme)? in
+                guard let data = try? Data(contentsOf: url), let theme = try? TextTheme.decode(data) else {
+                    invalid.append(url)
+                    return nil
+                }
 
-        for url in candidates {
-            guard
-                let data = try? Data(contentsOf: url),
-                let theme = try? TextTheme.decode(data),
-                !names.contains(Self.nameKey(theme.name)),
-                !identifiers.contains(theme.id)
-            else {
+                return (url, theme)
+            }
+
+        // 原来使用这一标识的文件优先；首次读取时优先登记与主题同名的文件。
+        // Finder 给副本起的文件名即使排在原件前面，原件也保留名称、标识及外观选择。
+        let ordered = candidates.sorted {
+            reloadPriority(for: $0.theme, at: $0.url) < reloadPriority(for: $1.theme, at: $1.url)
+        }
+
+        var occupiedNames = Set(ordered.map { Self.nameKey($0.theme.name) })
+        var loadedNames: Set<String> = []
+        var loadedFiles: [String: URL] = [:]
+        var loaded: [TextTheme] = []
+
+        for (url, original) in ordered {
+            var theme = original
+
+            if loadedNames.contains(Self.nameKey(theme.name)) {
+                let baseName = AppLocalization.text("themes.copyName", theme.name)
+                theme.name = Self.uniqueName(baseName) { occupiedNames.contains(Self.nameKey($0)) }
+                occupiedNames.insert(Self.nameKey(theme.name))
+            }
+
+            if loadedFiles[theme.id] != nil {
+                theme.id = UUID().uuidString
+            }
+
+            // 只在发生冲突时写回原路径，让副本之后可独立编辑、选用和重新加载。
+            if theme != original, (try? theme.encoded().write(to: url, options: .atomic)) == nil {
                 invalid.append(url)
                 continue
             }
 
-            names.insert(Self.nameKey(theme.name))
-            identifiers.insert(theme.id)
-            files[theme.id] = url
+            loadedNames.insert(Self.nameKey(theme.name))
+            loadedFiles[theme.id] = url
             loaded.append(theme)
         }
 
-        themes = Self.sorted(loaded)
-        invalidFiles = invalid
+        files = loadedFiles
+        let sortedThemes = Self.sorted(loaded)
+        let sortedInvalidFiles = invalid.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+
+        if themes != sortedThemes {
+            themes = sortedThemes
+        }
+
+        if invalidFiles != sortedInvalidFiles {
+            invalidFiles = sortedInvalidFiles
+        }
     }
 
     /// 把可用预设写进 Themes 目录，App 启动时调用。
@@ -153,11 +184,32 @@ final class ThemeStore {
     func create(named baseName: String, dark: Bool) throws -> TextTheme {
         var theme = TextTheme.builtin[dark ? 1 : 0]
         theme.id = UUID().uuidString
-        theme.name = uniqueName(baseName)
+        theme.name = Self.uniqueName(baseName) { isNameInUse($0, except: nil) }
 
         try write(theme, to: directory.appending(path: TextTheme.fileName(for: theme.name)))
         select(theme.id, dark: dark)
         return theme
+    }
+
+    /// 复制源主题的字体、颜色与字形，为当前外观选用可独立编辑的副本。
+    func duplicate(_ identifier: String, dark: Bool) throws {
+        guard var theme = themes.first(where: { $0.id == identifier }) else {
+            return
+        }
+
+        // 副本使用新标识与独立文件，原件和占用目标文件名的文件都保留。
+        let baseName = AppLocalization.text("themes.copyName", theme.name)
+        theme.id = UUID().uuidString
+        theme.name = Self.uniqueName(baseName) { isNameInUse($0, except: nil) }
+        let url = directory.appending(path: TextTheme.fileName(for: theme.name))
+
+        try write(theme, to: url, options: .withoutOverwriting)
+        select(theme.id, dark: dark)
+    }
+
+    /// 用实际存放的位置定位主题，包括文件名与主题名称不同的文件。
+    func fileURL(for identifier: String) -> URL? {
+        files[identifier]
     }
 
     /// 修改主题的字体或颜色并写回文件；目录里没有这个主题时不做改动。
@@ -302,9 +354,9 @@ final class ThemeStore {
     }
 
     /// 写入主题文件并更新列表；目录不存在时先创建。
-    private func write(_ theme: TextTheme, to url: URL) throws {
+    private func write(_ theme: TextTheme, to url: URL, options: Data.WritingOptions = .atomic) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try theme.encoded().write(to: url, options: .atomic)
+        try theme.encoded().write(to: url, options: options)
 
         files[theme.id] = url
         themes = Self.sorted(themes.filter { $0.id != theme.id } + [theme])
@@ -313,26 +365,23 @@ final class ThemeStore {
         invalidFiles.removeAll { Self.sameFile($0, url) }
     }
 
-    /// 在名称后依次加上 2、3……直到不与任何主题重名。
-    private func uniqueName(_ base: String) -> String {
-        var name = base
-        var number = 2
-
-        while isNameInUse(name, except: nil) {
-            name = base + " " + String(number)
-            number += 1
-        }
-
-        return name
-    }
-
-    /// 名称是否已被其它主题使用；无法加载的文件同样占着它的文件名。
+    /// 主题名或对应的文件名是否被占用；实际文件名可能与主题名不同。
     private func isNameInUse(_ name: String, except identifier: String?) -> Bool {
         let key = Self.nameKey(name)
         let usedByTheme = themes.contains { $0.id != identifier && Self.nameKey($0.name) == key }
-        let usedByFile = invalidFiles.contains { $0.lastPathComponent.lowercased() == key }
+        let usedByFile = files.contains { $0.key != identifier && $0.value.lastPathComponent.lowercased() == key }
+            || invalidFiles.contains { $0.lastPathComponent.lowercased() == key }
 
         return usedByTheme || usedByFile
+    }
+
+    /// 加载时保留已有文件与标识的对应，名称和文件名一致的主题其次。
+    private func reloadPriority(for theme: TextTheme, at url: URL) -> Int {
+        if let previous = files[theme.id], Self.sameFile(previous, url) {
+            return 0
+        }
+
+        return url.lastPathComponent.lowercased() == Self.nameKey(theme.name) ? 1 : 2
     }
 }
 
@@ -355,6 +404,19 @@ extension ThemeStore {
 
         return themes
     }()
+
+    /// 在名称后依次加上 2、3……直到找到可用名称。
+    private static func uniqueName(_ base: String, isTaken: (String) -> Bool) -> String {
+        var name = base
+        var number = 2
+
+        while isTaken(name) {
+            name = base + " " + String(number)
+            number += 1
+        }
+
+        return name
+    }
 
     /// 主题按名称的自然顺序排列。
     private static func sorted(_ themes: [TextTheme]) -> [TextTheme] {

@@ -501,6 +501,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - 三十二份 icns 都由 `scripts/icons/make-icon.swift` 在无窗口的 WebKit 里执行 `scripts/icons/make-icon/` 下的绘制脚本画出，放在 `Sources/Spooky/AppIcon/Icons/` 下各组的文件夹里，文件夹名是这一组的文件名前缀去掉 `AppIcon`，如 `Rise/`；打包时摊平拷进 `Contents/Resources/`；`kit.js` 是各组共用的底板与入口，`sticker.js` 是各组共用的贴纸画法，每组另有一个文件，躲猫猫的四组共用 `hide-and-seek.js`；柔边与投影要用模糊与蒙版，画面先拼成 SVG 再画进 Canvas
   - 重新生成时，1024 px 一张每次可能有几个像素差一个色阶（WebKit 画 SVG 滤镜时的舍入不固定，macOS 27 实测），看不出差别，没改画法时不必提交这种变化
 - 深浅：macOS 26 起，系统外观设置提供图标与小组件样式。App 读全局偏好 `AppleIconAppearanceTheme`，值以 `Dark` 结尾为深色，以 `Automatic` 结尾时跟随 App 的外观，其余为浅色。macOS 15 没有这项系统设置，偏好缺失时使用浅色图标
+- 设置里的图标预览记住最近一次指向的组，指针离开后继续显示该组
 - 壳 App：
   - 每组各有一个只装该组默认图标的壳 App，放在 `Contents/Resources/<资源名>.app`，由 `scripts/bundle/make-icon-shells.sh` 在打包时写出
   - 系统画包内图标时会裁成圆角形状、缩到标准大小并加上亮边；`AppIconController` 取壳 App 的系统图标作为该组的底；默认的一组也取壳 App 的，Spooky.app 挂着别的组的自定义图标时，系统给出的包图标是那一张
@@ -526,7 +527,8 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 ## 文本区
 
 - 主题：
-  - 一个主题一个 `.spookytheme` JSON，放在 `~/Library/Application Support/Spooky/Themes`
+  - 一个主题一个 `.spookytheme` JSON，放在 `~/Library/Application Support/Spooky/Themes`。右键可以复制主题或在访达中定位它的实际文件
+  - App 重新激活时重读主题文件。原件优先保留名称与标识，新放入的同名或同标识文件写回独立的名称或标识，供列表分别显示和编辑
   - 随 App 分发的主题存于 `BuiltinThemes.json`，前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题。GitHub 配色取自 Primer Primitives，语法类别按 highlight.js 的 `github.css` 对应
   - 编辑器配色取自 [One Dark](https://github.com/one-dark/jetbrains-one-dark-theme/blob/1bd06dbd827bd78c97b9662c19e5c1fd64469ec9/src/main/resources/one_dark.xml)、[Dracula](https://github.com/dracula/jetbrains/blob/718eb13e3b9879b4ed8f4a89a9eed3823c946efa/src/main/resources/themes/Dracula.xml)、[Material Oceanic](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Oceanic.xml)、[Material Lighter](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Lighter.xml) 和 [Mariana · Rakuyo](https://github.com/rakuyoMo/xcode-theme/blob/3969f96d28361821ffedd39e880e93edc1892bc1/Themes/Mariana2.xccolortheme)。IDEA 配色从 sRGB 转成 Generic RGB，并使用上游提供的 Diff 增删色
   - Mariana 在编辑器配色的基础上调整了正文、背景、注释、文档标签与引用的颜色，文本使用 Cascadia Code Regular。Diff 增删色取自 GitHub Dark Default

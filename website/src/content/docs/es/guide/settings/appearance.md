@@ -25,6 +25,8 @@ Debajo de la apariencia, :ui[settings.appIcon.label] muestra los iconos que pued
 
 Pasa el puntero sobre un icono para verlo en grande a la izquierda. Debajo están las cuatro formas en que aparece en el Dock: tal cual, conectado a un servidor, oscuro, y oscuro mientras está conectado. Haz clic en el icono para usarlo. Cuando los iconos tienen el foco del teclado, las teclas de flecha pasan de uno a otro y <kbd>Espacio</kbd> usa aquel en el que estás.
 
+La previsualización conserva el último icono al apartar el puntero.
+
 El nuevo icono aparece en el Dock, en el selector de apps (<kbd>⌘Tab</kbd>) y en el Finder, incluso cuando Spooky no está abierto. Algunas cosas que conviene saber:
 
 - Mientras hay un repositorio de servidor conectado, el icono se ilumina. En los iconos de :ui[appIcon.series.hideAndSeek], se encienden las luces del servidor. En los de :ui[appIcon.series.cherryPick], los ojos del fantasma se convierten en estrellas brillantes.
@@ -56,6 +58,8 @@ El tema seleccionado en la lista es el que usa la apariencia actual. La clara y 
 3. Haz clic en el campo de tipo de letra para elegir un tipo y un tamaño en el panel de tipos de letra.
 4. Selecciona un tipo de texto en la lista y haz clic en :ui[themes.text] para cambiar su color. Los dos botones de :ui[themes.fontStyle] lo ponen en negrita o en cursiva. :ui[themes.background], :ui[themes.selection], :ui[themes.added] y :ui[themes.deleted] definen los colores que rodean al texto. :ui[themes.inlineAdded] y :ui[themes.inlineDeleted] marcan las palabras que cambiaron dentro de una línea.
 
+Para partir de un tema existente, haz clic secundario sobre él y elige :ui[themes.duplicate]. Spooky selecciona la copia para que puedas editarla.
+
 Los cambios se guardan al momento. La previsualización los muestra sobre la marcha. Para renombrar un tema más tarde, selecciónalo y pulsa <kbd>Retorno</kbd>.
 
 Puedes editar los temas predefinidos, pero no renombrarlos ni eliminarlos. Para eliminar otro tema, selecciónalo y haz clic en el botón de eliminar. Spooky pregunta antes, porque no se puede deshacer. Una apariencia que usaba ese tema vuelve a su tema predeterminado.
@@ -68,6 +72,8 @@ Cada tema es un archivo `.spookytheme`.
 - **Importar**: arrastra archivos `.spookytheme` a la lista. También puedes abrirlos desde el Finder o soltarlos sobre el icono de Spooky en el Dock.
 
 Si ya existe un tema con el mismo nombre, Spooky pregunta si quieres sustituirlo. Un archivo que no es un tema válido se omite con un mensaje.
+
+Haz clic secundario sobre un tema y elige :ui[action.revealFinder] para seleccionar su archivo en el Finder. Puedes duplicar archivos, colocar los `.spookytheme` descargados en esa carpeta o editarlos en un editor de texto. Al volver a Spooky, los temas nuevos aparecen en la lista y los cambios guardados se aplican. Las copias aparecen como temas independientes.
 
 Spooky guarda los temas en `~/Library/Application Support/Spooky/Themes/`. Consulta [Datos y privacidad](/reference/data-privacy/#mac).
 

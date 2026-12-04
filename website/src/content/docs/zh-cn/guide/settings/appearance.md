@@ -25,6 +25,8 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 
 指针移到一枚图标上，左边就显示它的大图。大图下面是它在程序坞里的四种样子：原样、连着服务器、深色、深色且连着服务器。点一下图标就换成它。图标区有键盘焦点时，方向键在图标之间移动，按 <kbd>空格</kbd> 换成所在的那一枚。
 
+指针移开后，左侧会保留上一次预览的图标。
+
 新图标会出现在程序坞、App 切换器（<kbd>⌘Tab</kbd>）与访达里，Spooky 没在运行时也一样。还有几点：
 
 - 有服务器仓库连着时，图标会亮起来。:ui[appIcon.series.hideAndSeek] 系列里服务器的指示灯亮起，:ui[appIcon.series.cherryPick] 系列里幽灵的眼睛变成发光的星星。
@@ -56,6 +58,8 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 3. 点字体框，在字体面板里选字体和字号。
 4. 在列表里选一类文字，点 :ui[themes.text] 改它的颜色，用 :ui[themes.fontStyle] 的两个按钮把它设成粗体或斜体。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 与 :ui[themes.deleted] 设置文字周围的颜色，:ui[themes.inlineAdded] 与 :ui[themes.inlineDeleted] 标出一行里改动的词。
 
+想以现有主题为底，右键点它，选 :ui[themes.duplicate]。Spooky 会选中副本，可以直接编辑。
+
 改动立即保存，预览也跟着变。之后想改名，选中主题按 <kbd>Return</kbd>。
 
 主题预设可以编辑，但不能改名或删除。删除别的主题时，选中它并点移除按钮。Spooky 会先问一下，删除之后不能撤销。用着这个主题的外观会回到它的默认主题。
@@ -68,6 +72,8 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 - **导入**：把 `.spookytheme` 文件拖到列表上。也可以在访达里打开它们，或者拖到程序坞里 Spooky 的图标上。
 
 已有同名主题时，Spooky 会问要不要替换。不是有效主题的文件会跳过，并给出提示。
+
+右键点一个主题，选 :ui[action.revealFinder]，就能在访达里定位到它的文件。可以在该文件夹里复制文件、放入下载的 `.spookytheme` 文件，或用文本编辑器修改配色。回到 Spooky 时，列表会显示新增的主题，保存的配色会生效。复制的文件会显示为独立的主题。
 
 主题存放在 `~/Library/Application Support/Spooky/Themes/`。见 [数据与隐私](/reference/data-privacy/#mac)。
 
