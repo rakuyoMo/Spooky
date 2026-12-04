@@ -13,6 +13,8 @@ Placez le pointeur sur un tag pour voir le commit qu’il désigne, et son messa
 
 Comme les branches, les tags dont le nom contient un `/` sont rangés dans des dossiers. Pour n’afficher que les plus récents, ou les trier dans l’autre sens, consultez [Filtrer et grouper](/guide/branches/branches/#filter).
 
+Dans l’ordre croissant, les tags de préversion précèdent la version finale correspondante. Par exemple, `v1.2.0-beta.2` apparaît avant `v1.2.0`.
+
 ### Créer un tag {#create-tag}
 
 1. Choisissez :ui[menu.repository > tag.createMenu] (<kbd>⇧⌘T</kbd>). Vous pouvez aussi cliquer sur le bouton d’ajout en bas de la barre latérale et le choisir dans le menu. Pour créer un tag sur une branche ou un commit précis, cliquez plutôt dessus avec le bouton droit et choisissez :ui[tag.createFrom]{1="main"} dans le menu.

@@ -13,6 +13,8 @@ Hold the pointer over a tag to see the commit it points at, and its message if i
 
 Like branches, tags whose names contain a `/` go into folders. To show only the newest few, or sort them the other way round, see [Filter and group](/guide/branches/branches/#filter).
 
+In ascending order, pre-release tags come before the final release of the same version. For example, `v1.2.0-beta.2` appears above `v1.2.0`.
+
 ### Create a tag {#create-tag}
 
 1. Choose :ui[menu.repository > tag.createMenu] (<kbd>⇧⌘T</kbd>). You can also click the add button at the bottom of the sidebar and choose it from the menu. To tag a particular branch or commit, right-click it and choose :ui[tag.createFrom]{1="main"} from the menu instead.

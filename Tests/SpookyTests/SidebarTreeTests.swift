@@ -182,7 +182,7 @@ struct SidebarTreeTests {
     }
 
     /// 数量限制按时间取最新的若干个，选中的引用总会留下，结果保持原有顺序；时间相同时按引用名决定。
-    /// 标签按名称排序时与分支的名字比较相同：数字按数值，标点按码位；数量限制先取最新的，再排序。
+    /// 普通标签按名称排序时数字按数值，标点按码位；数量限制先取最新的，再排序。
     @Test("只显示最新的若干个，标签的排序")
     func newest() {
         let references = [
@@ -261,6 +261,44 @@ struct SidebarTreeTests {
             order: .nameAscending
         )
         #expect(filteredTags.map(\.name) == ["v1.9"])
+    }
+
+    /// 相同版本的预发布标签在升序时排在正式版前面，使用文件夹时顺序也一致。
+    @Test("侧边栏的预发布与正式版标签排序")
+    func tagVersionOrder() {
+        let names = [
+            "v1.2.0", "v1.2.0-beta.10", "v1.1.9", "v1.2.0-alpha.1", "v1.2.0-beta.2", "v1.10.0",
+            "release/2.0.0", "release/2.0.0-rc.1", "nightly2", "nightly10",
+        ]
+
+        let snapshot = ReferenceSnapshot(references: names.map { reference("refs/tags/" + $0) }, remotes: [])
+
+        let ascending = SidebarRefTree.tagEntries(
+            in: snapshot,
+            filter: "",
+            limit: 0,
+            including: [],
+            order: .nameAscending
+        )
+
+        #expect(ascending.map(\.name) == [
+            "nightly2", "nightly10", "release/2.0.0-rc.1", "release/2.0.0", "v1.1.9", "v1.2.0-alpha.1",
+            "v1.2.0-beta.2", "v1.2.0-beta.10", "v1.2.0", "v1.10.0",
+        ])
+
+        let descending = SidebarRefTree.tagEntries(
+            in: snapshot,
+            filter: "",
+            limit: 0,
+            including: [],
+            order: .nameDescending
+        )
+
+        #expect(descending.map(\.name) == ascending.reversed().map(\.name))
+
+        // 折叠时使用最后一段名称显示，文件夹内仍按版本顺序排
+        let grouped = SidebarRefTree.nodes(for: ascending, grouped: true, foldersFirst: false, scope: "tags")
+        #expect(grouped.first { $0.name == "release" }?.children.map(\.name) == ["2.0.0-rc.1", "2.0.0"])
     }
 }
 
