@@ -32,7 +32,7 @@ Hay más opciones en :ui[app.name > settings.title] › :ui[settings.text]:
 | Ajuste | Qué hace |
 |---|---|
 | :ui[text.enableSyntaxColoring] | Colorea el código según su lenguaje. Activado de forma predeterminada. |
-| :ui[text.syntaxColoringInDiffs] | Usa también los colores de sintaxis en los diffs. Desactivado de forma predeterminada. |
+| :ui[text.syntaxColoringInDiffs] | Usa también los colores de sintaxis en los diffs. Activado de forma predeterminada. |
 | :ui[text.showInvisibles] | Muestra los espacios, tabulaciones y finales de línea como símbolos |
 | :ui[text.tabWidth] | El ancho de una tabulación, en espacios |
 

@@ -44,7 +44,7 @@ Si vous reculez puis ouvrez autre chose, les endroits vers lesquels vous pouviez
 
 Les Actions rapides vous permettent de trouver quelque chose en tapant, puis d’agir dessus sans quitter le clavier. Elles sont disponibles tant qu’un dépôt est affiché. Choisissez :ui[menu.file > quickActions.menu] (<kbd>⇧⌘A</kbd>).
 
-::screenshot[Les Actions rapides ouvertes par-dessus une fenêtre de dépôt, avec « dark » saisi. Le premier résultat, la branche feature/dark-mode, est sélectionné et affiche son action par défaut ainsi que l’indication pour plus d’actions. En dessous figurent la branche distante origin/feature/dark-mode, l’apparence Sombre, le thème Default (Dark) et deux commits dont le message mentionne dark.]{name="quick-actions" frame="window"}
+::screenshot[Les Actions rapides ouvertes par-dessus une fenêtre de dépôt, avec « dark » saisi. Le premier résultat, la branche feature/dark-mode, est sélectionné et affiche son action par défaut ainsi que l’indication pour plus d’actions. En dessous figurent la branche distante origin/feature/dark-mode, cinq thèmes sombres de GitHub et deux commits dont le message mentionne dark.]{name="quick-actions" frame="window"}
 
 Si rien n’est saisi, le panneau liste les vues du dépôt, puis les branches (la branche actuelle en premier), les worktrees, les dépôts distants, les sous-modules, les branches distantes, les tags, les remisages, les profils utilisateur, et enfin les apparences et les thèmes. La liste se resserre à mesure que vous tapez. Spooky cherche aussi :
 

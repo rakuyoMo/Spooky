@@ -32,7 +32,7 @@ Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒
 | 設定 | 作用 |
 |---|---|
 | :ui[text.enableSyntaxColoring] | 依程式碼的語言著色。預設開啟 |
-| :ui[text.syntaxColoringInDiffs] | Diff 裡也用語法著色。預設關閉 |
+| :ui[text.syntaxColoringInDiffs] | Diff 裡也用語法著色。預設開啟 |
 | :ui[text.showInvisibles] | 用符號顯示空格、Tab 字元與換行 |
 | :ui[text.tabWidth] | 一個 Tab 字元佔幾個空格寬 |
 

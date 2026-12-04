@@ -2,11 +2,26 @@
 
 /// 语法片段的类别，原始值即主题里的颜色键。
 public enum SyntaxStyle: String, Sendable, Equatable, Hashable, Codable {
-    /// 关键字、字面量、内置名与类型。
+    /// 关键字，以及 `this`、`self` 这类语言自带的变量。
     case keyword
 
-    /// 名称、变量、参数与符号。
+    /// 类型名，如 `Int`、`bool`。
+    case type
+
+    /// 内置的函数、对象与命令，如 `print`、`console`。
+    case builtIn
+
+    /// `true`、`false`、`null` 这类字面量。
+    case literal
+
+    /// 变量。
     case identifier
+
+    /// 函数声明里的参数列表。
+    case parameter
+
+    /// 类、结构与接口的名称。
+    case className
 
     /// 函数名与调用名称。
     case function
@@ -17,8 +32,26 @@ public enum SyntaxStyle: String, Sendable, Equatable, Hashable, Codable {
     /// 字符串。
     case string
 
+    /// 字符串里的插值，如 `${value}`、`\(value)`。
+    case interpolation
+
+    /// 正则表达式字面量。
+    case regexp
+
+    /// 符号字面量，如 Ruby 的 `:name`、HTML 的字符实体。
+    case symbol
+
+    /// 运算符。
+    case `operator`
+
+    /// 标点。
+    case punctuation
+
     /// 注释。
     case comment
+
+    /// 文档注释里的标记，如 `@param`。
+    case docTag
 
     /// 预处理指令、注解等元信息。
     case preprocessor
@@ -26,20 +59,26 @@ public enum SyntaxStyle: String, Sendable, Equatable, Hashable, Codable {
     /// 标记语言的标签。
     case xmlTag
 
+    /// 标签名。
+    case tagName
+
     /// 属性名、样式表的属性与配置文件的键。
     case attributeName
 
     /// XML 与 HTML 标签里的属性值。
     case attributeValue
 
-    /// 样式表的选择器。
+    /// 样式表的类、ID 与属性选择器。
     case cssSelector
 
-    /// 运算符、标点与列表符号。
-    case symbol
+    /// 样式表的标签选择器与伪类、伪元素。
+    case cssTagSelector
 
     /// 文档标题。
     case heading
+
+    /// 列表记号。
+    case delimiter
 
     /// 斜体强调。
     case emphasized
@@ -53,45 +92,65 @@ public enum SyntaxStyle: String, Sendable, Equatable, Hashable, Codable {
     /// 链接地址。
     case url
 
+    /// 引用块。
+    case quote
+
+    /// 补丁文件里的新增行。
+    case addition
+
+    /// 补丁文件里的删除行。
+    case deletion
+
     /// highlight.js 记号类别对应的颜色，键是去掉 `hljs-` 前缀后的类名，分层类名保留原样。
     ///
-    /// 表里没有的类别（如字符串里的插值）沿用外层记号的颜色，与样式表的颜色继承一致。
+    /// 表里没有的类别（如属性访问、字符串里的转义）沿用外层记号的颜色，与样式表的颜色继承一致。
     public static let scopes: [String: Self] = [
         "keyword": .keyword,
-        "built_in": .keyword,
-        "literal": .keyword,
-        "type": .keyword,
+        "language_": .keyword,
+        "template-tag": .keyword,
+        "template-variable": .keyword,
 
-        "params": .identifier,
-        "symbol": .identifier,
-        "title": .identifier,
+        "type": .type,
+        "built_in": .builtIn,
+        "literal": .literal,
         "variable": .identifier,
-
+        "params": .parameter,
+        "title": .className,
         "function_": .function,
 
-        "bullet": .symbol,
-        "operator": .symbol,
-        "punctuation": .symbol,
+        "number": .number,
+        "string": .string,
+        "subst": .interpolation,
+        "regexp": .regexp,
+        "symbol": .symbol,
+        "operator": .operator,
+        "punctuation": .punctuation,
 
-        "attribute": .attributeName,
+        "comment": .comment,
+        "doctag": .docTag,
+        "meta": .preprocessor,
+
+        "tag": .xmlTag,
+        "name": .tagName,
         "attr": .attributeName,
+        "attribute": .attributeName,
 
         "selector-attr": .cssSelector,
         "selector-class": .cssSelector,
         "selector-id": .cssSelector,
-        "selector-pseudo": .cssSelector,
-        "selector-tag": .cssSelector,
+        "selector-pseudo": .cssTagSelector,
+        "selector-tag": .cssTagSelector,
 
-        "number": .number,
-        "string": .string,
-        "comment": .comment,
-        "meta": .preprocessor,
-        "tag": .xmlTag,
         "section": .heading,
+        "bullet": .delimiter,
         "emphasis": .emphasized,
         "strong": .stronglyEmphasized,
         "code": .codeBlock,
+        "formula": .codeBlock,
         "link": .url,
+        "quote": .quote,
+        "addition": .addition,
+        "deletion": .deletion,
     ]
 }
 

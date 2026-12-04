@@ -98,7 +98,7 @@ final class FileTextDocumentView: NSTextView {
         for (index, line) in lines.enumerated() {
             let lineSpans = spans.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             let rendered = TextLineRenderer.rendered(line, spans: lineSpans, style: rendering)
-            content.append(rendered.appKit(attributes: attributes))
+            content.append(rendered.appKit(attributes: attributes, style: rendering))
             mapping.append(rendered.mapping)
 
             if index < lines.count - 1 || source.utf16.last == 10 {

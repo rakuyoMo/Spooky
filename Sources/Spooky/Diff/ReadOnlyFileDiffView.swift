@@ -131,7 +131,7 @@ struct ReadOnlyFileDiffView: View {
 
     /// Diff 中的语法着色。
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
-    private var colorsDiffSyntax = false
+    private var colorsDiffSyntax = true
 
     /// 两侧全文的语法片段，只由提交内容决定，显示选项改变后仍然适用。
     @State

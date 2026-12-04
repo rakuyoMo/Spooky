@@ -98,7 +98,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
             "checkoutCreatedBranch": false,
         ])
 
-        // 主题目录缺少 Default 或 Default (Dark)、或它们的文件无法加载时从资源写入；写不进去时文本区用资源里的版本。
+        // 主题目录缺少内置主题、或它们的文件无法加载时从资源写入；写不进去时文本区用资源里的版本。
         try? engine.themes.installDefaultThemes()
 
         // 窗口创建前应用保存的外观，第一帧就使用所选的浅色或深色。

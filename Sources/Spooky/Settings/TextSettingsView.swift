@@ -13,7 +13,7 @@ struct TextSettingsView: View {
 
     /// Diff 中的语法着色。
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
-    private var colorsDiffSyntax = false
+    private var colorsDiffSyntax = true
 
     /// 标出不可见字符。
     @AppStorage(TextPreferences.showsInvisiblesKey)

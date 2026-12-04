@@ -60,35 +60,39 @@ struct ThemeAndTerminalTests {
         }
     }
 
-    /// Themes 页的 Diff 预览是一段固定补丁的唯一一块：上下文、删除、新增、上下文，删除与新增两行配对显示行内高亮；
-    /// 主题的每种颜色在 Themes 页都有且只有一处可改：记号类别列表的 20 行与 Font Color 之后的四个色块。
+    /// Themes 页的 Diff 预览是一段 Swift 代码的整份文件：改动一行、新增一行，删除与新增两行配对显示行内高亮，
+    /// 着色后各行按语法类别显示，改色时看得出每一类的效果。
+    /// 主题的每种颜色在 Themes 页都有且只有一处可改：记号类别列表的各行与 Font Color 之后的色块；
+    /// 着色器给出的每一种语法类别都有一行可改，列表里也没有着色器用不到的行。
     @Test("Diff 预览的补丁与可改的颜色")
     @MainActor
-    func themePreview() throws {
+    func themePreview() async throws {
         let hunk = try #require(ThemesSettingsView.previewHunk())
 
-        #expect(hunk.lines.map(\.prefix) == [32, 45, 43, 32])
-        #expect(hunk.lines.map(\.oldNumber) == [1, 2, nil, 3])
-        #expect(hunk.lines.map(\.newNumber) == [1, nil, 2, 3])
+        #expect(hunk.lines.map(\.prefix) == [32, 32, 32, 32, 45, 43, 32, 43, 32, 32, 32])
+        #expect(InlineDiff.ranges(in: hunk).keys.sorted() == [4, 5])
 
-        // 两行上下文是同一段文字，删除与新增两行的文字取各自的资源
-        let texts = hunk.lines.map { String(decoding: $0.content, as: UTF8.self) }
-        #expect(texts[0] == texts[3])
-        #expect(texts[1] == AppLocalization.text("themes.preview.deleted"))
-        #expect(texts[2] == AppLocalization.text("themes.preview.added"))
-        #expect(InlineDiff.ranges(in: hunk).keys.sorted() == [1, 2])
+        // 着色后新增的正则与插值各有类别，没有改动的上下文同样着色
+        let syntax = try #require(await ThemesSettingsView.previewSyntax())
+        let styles = Set(syntax.new.flatMap { $0 }.compactMap(\.style))
+
+        #expect(styles.isSuperset(of: [.keyword, .className, .function, .regexp, .interpolation, .literal, .builtIn]))
+        #expect(syntax.spans(for: hunk.lines[0])?.first?.style == .keyword)
 
         // 记号类别与色块互不重复，合起来正好是主题的全部颜色键
         let tokens = ThemeTokenList.keys
         let wells = ThemesSettingsView.colorWellKeys
 
-        #expect(tokens.count == 20)
         #expect(Set(tokens).count == tokens.count)
         #expect(Set(tokens).isDisjoint(with: wells))
 
         for theme in TextTheme.builtin {
             #expect(Set(tokens + wells) == Set(theme.colors.keys))
         }
+
+        // 除了正文与不可见字符，每一行都是着色器给出的类别，XML 属性值由着色器按所在的标签另外认出
+        let produced = Set(SyntaxStyle.scopes.values.map(\.rawValue)).union([SyntaxStyle.attributeValue.rawValue])
+        #expect(produced == Set(tokens).subtracting(ThemeTokenList.unstyledKeys))
     }
 
     /// Font Color 色块编辑记号类别列表里选中的那种颜色：选中 Keyword 后调色写进 `keyword`，正文色不变。

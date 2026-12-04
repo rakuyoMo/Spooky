@@ -32,7 +32,7 @@ Weitere Optionen finden Sie unter :ui[app.name > settings.title] › :ui[setting
 | Einstellung | Wirkung |
 |---|---|
 | :ui[text.enableSyntaxColoring] | Färbt Code nach seiner Sprache ein. Standardmäßig aktiviert. |
-| :ui[text.syntaxColoringInDiffs] | Verwendet die Syntaxfarben auch in Diffs. Standardmäßig deaktiviert. |
+| :ui[text.syntaxColoringInDiffs] | Verwendet die Syntaxfarben auch in Diffs. Standardmäßig aktiviert. |
 | :ui[text.showInvisibles] | Zeigt Leerzeichen, Tabulatoren und Zeilenenden als Symbole |
 | :ui[text.tabWidth] | Wie breit ein Tabulator ist, in Leerzeichen |
 

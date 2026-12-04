@@ -32,7 +32,7 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 | 設定 | 動作 |
 |---|---|
 | :ui[text.enableSyntaxColoring] | コードを言語に合わせて色分けします。デフォルトでオンです。 |
-| :ui[text.syntaxColoringInDiffs] | 差分でもシンタックスカラーを使います。デフォルトでオフです。 |
+| :ui[text.syntaxColoringInDiffs] | 差分でもシンタックスカラーを使います。デフォルトでオンです。 |
 | :ui[text.showInvisibles] | スペース、タブ、行末を記号で表示します |
 | :ui[text.tabWidth] | タブの幅をスペースの数で指定します |
 
