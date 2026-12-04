@@ -17,7 +17,7 @@ description: "설정 윈도우의 구성을 살펴보고, 일반, 업데이트, 
 | :ui[settings.text] | Diff와 파일의 구문 색상, 보이지 않는 문자, 탭 너비 | [모양과 테마](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | 커밋 메시지를 검사하고 줄을 바꾸는 방식 | [모양과 테마](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Diff와 파일의 색상과 서체 | [모양과 테마](/guide/settings/appearance/#themes) |
-| :ui[settings.accounts] | GitHub 및 GitLab 계정과 커밋할 때 바꿔 쓰는 신원 | [호스팅 계정](/guide/hosting/accounts/) · [사용자 프로필과 Git 구성](/guide/settings/identity/#profiles) |
+| :ui[settings.accounts] | 커밋할 때 바꿔 쓰는 신원과 GitHub 및 GitLab 계정 | [사용자 프로필과 Git 구성](/guide/settings/identity/#profiles) · [호스팅 계정](/guide/hosting/accounts/) |
 | :ui[settings.sshHosts] | 서버의 호스트 별칭. `~/.ssh/config`에 저장됩니다 | [SSH 준비하기](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | github.com의 링크, SSH 에이전트, 충돌 보고서 | [통합](/guide/settings/integration/#integration-page) |
 | :ui[settings.toolbar] | 저장소에서 스크립트를 실행하는 사용자 지정 버튼 | [도구 막대 버튼](/guide/settings/integration/#toolbar-buttons) |

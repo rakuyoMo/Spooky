@@ -7,7 +7,7 @@ Fügen Sie Ihren GitHub- oder GitLab-Account hinzu, um in Spooky mit Pull Reques
 
 ## Einen Account hinzufügen {#add}
 
-::screenshot[Die Seite „Accounts“ in den Einstellungen. Oben stehen die Hosting-Accounts, darunter die Benutzerprofile. Rechts sehen Sie die Details des ausgewählten Profils.]{name="settings-accounts" frame="window"}
+::screenshot[Im Einstellungsfenster stehen oben die Benutzerprofile, darunter die Hosting-Accounts. Rechts sehen Sie die Details des ausgewählten Profils.]{name="settings-accounts" frame="window"}
 
 Öffnen Sie :ui[app.name > settings.title > settings.accounts]. Klicken Sie unter :ui[accounts.hosting] auf die Hinzufügen-Taste und wählen Sie, wo der Account liegt:
 

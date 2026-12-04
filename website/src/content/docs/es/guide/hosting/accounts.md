@@ -7,7 +7,7 @@ Añade tu cuenta de GitHub o de GitLab para trabajar con pull requests y merge r
 
 ## Añadir una cuenta {#add}
 
-::screenshot[La página Cuentas de los ajustes. Las cuentas de alojamiento aparecen encima de los perfiles de usuario. A la derecha se ven los detalles del perfil seleccionado.]{name="settings-accounts" frame="window"}
+::screenshot[En los ajustes, los perfiles de usuario aparecen encima de las cuentas de alojamiento. A la derecha se ven los detalles del perfil seleccionado.]{name="settings-accounts" frame="window"}
 
 Abre :ui[app.name > settings.title > settings.accounts]. En :ui[accounts.hosting], haz clic en el botón de añadir debajo de la lista y elige dónde está la cuenta:
 

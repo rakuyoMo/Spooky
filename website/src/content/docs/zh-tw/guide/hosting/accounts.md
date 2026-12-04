@@ -7,7 +7,7 @@ description: "連接 GitHub、GitLab.com 與自行架設的 GitLab 帳號，了�
 
 ## 加入帳號 {#add}
 
-::screenshot[設定視窗的帳號頁。上方是託管帳號列表，下方是身分設定檔，右側顯示所選設定檔的詳細資料。]{name="settings-accounts" frame="window"}
+::screenshot[設定視窗上方是身分設定檔，所選設定檔的詳細資料顯示在右側。下方是託管帳號列表。]{name="settings-accounts" frame="window"}
 
 開啟 :ui[app.name > settings.title > settings.accounts]。在 :ui[accounts.hosting] 區按一下列表下方的加入按鈕，選帳號所在的地方：
 

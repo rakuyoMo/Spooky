@@ -7,7 +7,7 @@ Add your GitHub or GitLab account to work with pull requests and merge requests 
 
 ## Add an account {#add}
 
-::screenshot[The Accounts page of Settings. Hosting accounts are listed above the user profiles. The selected profile’s details appear to the right.]{name="settings-accounts" frame="window"}
+::screenshot[The settings window lists user profiles above the hosting accounts. The selected profile’s details appear to the right.]{name="settings-accounts" frame="window"}
 
 Open :ui[app.name > settings.title > settings.accounts]. In :ui[accounts.hosting], click the add button below the list and choose where the account is:
 

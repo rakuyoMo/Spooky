@@ -7,7 +7,7 @@ GitHub または GitLab のアカウントを追加すると、Spooky でプル�
 
 ## アカウントを追加する {#add}
 
-::screenshot[設定のアカウントページ。上にホスティングアカウント、下にユーザプロファイルが並び、右に選択中のプロファイルの詳細が表示されています。]{name="settings-accounts" frame="window"}
+::screenshot[設定ウインドウの上にユーザプロファイル、下にホスティングアカウントが並び、右に選択中のプロファイルの詳細が表示されています。]{name="settings-accounts" frame="window"}
 
 :ui[app.name > settings.title > settings.accounts] を開きます。:ui[accounts.hosting] の一覧の下にある追加ボタンをクリックし、アカウントのある場所を選びます。
 

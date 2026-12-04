@@ -7,7 +7,7 @@ GitHub 또는 GitLab 계정을 추가하면 Spooky에서 풀 리퀘스트와 머
 
 ## 계정 추가하기 {#add}
 
-::screenshot[설정의 계정 페이지. 위에는 호스팅 계정이, 아래에는 사용자 프로필이 나열됩니다. 선택한 프로필의 세부 정보는 오른쪽에 표시됩니다.]{name="settings-accounts" frame="window"}
+::screenshot[설정 윈도우 위쪽에는 사용자 프로필이, 아래에는 호스팅 계정이 나열됩니다. 선택한 프로필의 세부 정보는 오른쪽에 표시됩니다.]{name="settings-accounts" frame="window"}
 
 :ui[app.name > settings.title > settings.accounts]을 엽니다. :ui[accounts.hosting] 목록 아래의 추가 버튼을 클릭하고 계정이 있는 곳을 선택합니다.
 

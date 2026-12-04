@@ -102,7 +102,7 @@ extension RepositoryWindowController {
         }
     }
 
-    /// 在 Settings › Accounts 里添加、移除或重新认证账号后，请求视图随之更新。
+    /// 在 “账号与身份” 设置页里添加、移除或重新认证账号后，请求视图随之更新。
     ///
     /// - Parameter previous: 上次看到的账号。
     func observeHostingAccounts(previous: [HostingAccount]) {

@@ -7,7 +7,7 @@ Ajoutez votre compte GitHub ou GitLab pour travailler avec les pull requests et 
 
 ## Ajouter un compte {#add}
 
-::screenshot[La page Comptes des réglages. Les comptes d’hébergement figurent au-dessus des profils utilisateur. Les détails du profil sélectionné apparaissent à droite.]{name="settings-accounts" frame="window"}
+::screenshot[Dans les réglages, les profils utilisateur figurent au-dessus des comptes d’hébergement. Les détails du profil sélectionné apparaissent à droite.]{name="settings-accounts" frame="window"}
 
 Ouvrez :ui[app.name > settings.title > settings.accounts]. Dans :ui[accounts.hosting], cliquez sur le bouton d’ajout sous la liste, puis choisissez où se trouve le compte :
 

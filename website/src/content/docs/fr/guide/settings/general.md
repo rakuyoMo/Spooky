@@ -17,7 +17,7 @@ Choisissez :ui[app.name > settings.title] (<kbd>⌘,</kbd>). Les pages sont alig
 | :ui[settings.text] | La coloration syntaxique, les caractères invisibles et la largeur des tabulations dans les diffs et les fichiers | [Apparence et thèmes](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | La vérification et le retour à la ligne du message de commit | [Apparence et thèmes](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Les couleurs et la police des diffs et des fichiers | [Apparence et thèmes](/guide/settings/appearance/#themes) |
-| :ui[settings.accounts] | Comptes GitHub et GitLab et identités à utiliser pour les commits | [Comptes d’hébergement](/guide/hosting/accounts/) · [Profils utilisateur et configuration Git](/guide/settings/identity/#profiles) |
+| :ui[settings.accounts] | Identités à utiliser pour les commits et comptes GitHub et GitLab | [Profils utilisateur et configuration Git](/guide/settings/identity/#profiles) · [Comptes d’hébergement](/guide/hosting/accounts/) |
 | :ui[settings.sshHosts] | Les alias d’hôte de vos serveurs, enregistrés dans `~/.ssh/config` | [Préparer SSH](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | Les liens depuis github.com, l’agent SSH et les rapports de plantage | [Intégration](/guide/settings/integration/#integration-page) |
 | :ui[settings.toolbar] | Boutons personnalisés qui exécutent des scripts dans un dépôt | [Boutons de la barre d’outils](/guide/settings/integration/#toolbar-buttons) |

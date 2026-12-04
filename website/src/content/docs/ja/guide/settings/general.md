@@ -17,7 +17,7 @@ description: "設定ウインドウの構成と、「一般」「アップデー
 | :ui[settings.text] | 差分とファイルでのシンタックスカラーリング、不可視文字、タブ幅 | [外観とテーマ](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | コミットメッセージのチェックと折り返しの方法 | [外観とテーマ](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | 差分とファイルの色とフォント | [外観とテーマ](/guide/settings/appearance/#themes) |
-| :ui[settings.accounts] | GitHub と GitLab のアカウント、コミット時に切り替えて使うユーザ情報 | [ホスティングアカウント](/guide/hosting/accounts/) · [ユーザプロファイルと Git 設定](/guide/settings/identity/#profiles) |
+| :ui[settings.accounts] | コミット時に切り替えて使うユーザ情報、GitHub と GitLab のアカウント | [ユーザプロファイルと Git 設定](/guide/settings/identity/#profiles) · [ホスティングアカウント](/guide/hosting/accounts/) |
 | :ui[settings.sshHosts] | サーバのホストエイリアス。`~/.ssh/config` に保存されます | [SSH を準備する](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | github.com からのリンク、SSH エージェント、クラッシュレポート | [連携](/guide/settings/integration/#integration-page) |
 | :ui[settings.toolbar] | リポジトリでスクリプトを実行するカスタムボタン | [ツールバーボタン](/guide/settings/integration/#toolbar-buttons) |

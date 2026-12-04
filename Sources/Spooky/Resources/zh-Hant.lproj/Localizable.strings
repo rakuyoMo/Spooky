@@ -2597,7 +2597,7 @@
 "lfs.patternsRemain" = "規則沒有移除";
 "lfs.patternsRemain.help" = "Git LFS 沒能從 .gitattributes 移除這些規則。請在儲存庫設定裡用「在編輯器中開啟」手動移除。";
 
-"settings.accounts" = "帳號";
+"settings.accounts" = "帳號與身分";
 "accounts.hosting" = "託管帳號";
 "accounts.help" = "Spooky 用這些帳號處理 Pull Request 與 Merge Request。HTTPS 遠端屬於這些帳號時，Git 也用它們認證。權杖只儲存在你的鑰匙圈裡。";
 "accounts.service" = "服務";
@@ -2646,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "請輸入 GitLab 伺服器的位址（有連接埠與部署路徑時一併寫上），以及帶「api」權限的個人存取權杖。";
 "accounts.message.gitlabPassword" = "請輸入 GitLab 伺服器的位址（有連接埠與部署路徑時一併寫上），以及使用者名稱與密碼。密碼只用來換取權杖，不會儲存。需要 GitLab 18.11 或更早版本，伺服器不要求 OAuth 應用程式憑證、允許經 HTTPS 用密碼存取 Git，帳號有 GitLab 或 LDAP 密碼且沒有開啟雙重驗證。";
 "hosting.error.unauthorized" = "權杖被拒絕";
-"hosting.error.unauthorized.help" = "權杖無效、已過期或已被撤銷。請在 設定 → 帳號 中重新認證這個帳號。";
+"hosting.error.unauthorized.help" = "權杖無效、已過期或已被撤銷。請在 設定 → 帳號與身分 中重新認證這個帳號。";
 "hosting.error.forbidden" = "權限不足";
 "hosting.error.forbidden.help" = "權杖缺少需要的權限，或者這個帳號無權存取該專案。請用帶所需權限的權杖重新認證，或者申請專案的存取權限。";
 "hosting.error.rateLimited" = "超過速率限制";
@@ -2737,8 +2737,8 @@
 "mr.checks.empty.message" = "這個 Merge Request 沒有流水線。";
 "pr.noSelection" = "未選擇 Pull Request";
 "mr.noSelection" = "未選擇 Merge Request";
-"pr.noAccount.message" = "「%1$@」在 %2$@ 上。請在 設定 → 帳號 中加入對應的帳號，才能查看它的 Pull Request。";
-"mr.noAccount.message" = "「%1$@」在 %2$@ 上。請在 設定 → 帳號 中加入對應的帳號，才能查看它的 Merge Request。";
+"pr.noAccount.message" = "「%1$@」在 %2$@ 上。請在 設定 → 帳號與身分 中加入對應的帳號，才能查看它的 Pull Request。";
+"mr.noAccount.message" = "「%1$@」在 %2$@ 上。請在 設定 → 帳號與身分 中加入對應的帳號，才能查看它的 Merge Request。";
 "pr.fetchHead.title" = "擷取 %@";
 "mr.fetchHead.title" = "擷取 %@";
 "pr.forBranch.create" = "從「%@」新增 Pull Request…";
@@ -2768,7 +2768,7 @@
 "pullRequests.associate" = "關聯…";
 "pullRequests.associate.title" = "關聯遠端";
 "pullRequests.associate.message" = "選擇「%@」所屬的帳號，以及它在託管服務上的專案。";
-"pullRequests.associate.noAccounts" = "請先在 設定 → 帳號 中加入帳號。";
+"pullRequests.associate.noAccounts" = "請先在 設定 → 帳號與身分 中加入帳號。";
 "pullRequests.associate.submit" = "關聯";
 "pullRequests.block.checking" = "託管服務還在檢查能否合併，請稍後再試。";
 "pullRequests.block.conflicts" = "來源分支與目標分支有衝突，請先解決衝突。";
@@ -2871,7 +2871,7 @@
 "pullRequests.method.rebase" = "重定基底";
 "pullRequests.method.squash" = "壓縮";
 "pullRequests.missingToken.title" = "缺少權杖";
-"pullRequests.missingToken.message" = "「%@」的權杖不在鑰匙圈裡。請在 設定 → 帳號 中重新認證這個帳號。";
+"pullRequests.missingToken.message" = "「%@」的權杖不在鑰匙圈裡。請在 設定 → 帳號與身分 中重新認證這個帳號。";
 "pullRequests.noAccount.title" = "沒有 %@ 帳號";
 "pullRequests.noDescription" = "沒有描述";
 "pullRequests.noProjects" = "沒有遠端在所選帳號的實例上。";
@@ -2915,12 +2915,12 @@
 "publish.loadOwners.title" = "載入擁有者";
 "publish.checkName.title" = "檢查儲存庫名稱";
 "editor.completesIssues" = "啟用託管服務整合外掛";
-"editor.completesIssues.help" = "在提交訊息裡「#」之後補全 Issue 編號。儲存庫的遠端需要在 設定 → 帳號 中有對應的帳號。";
+"editor.completesIssues.help" = "在提交訊息裡「#」之後補全 Issue 編號。儲存庫的遠端需要在 設定 → 帳號與身分 中有對應的帳號。";
 "pr.filter.with" = "有 Pull Request";
 "mr.filter.with" = "有 Merge Request";
 "pr.filter.without" = "沒有 Pull Request";
 "mr.filter.without" = "沒有 Merge Request";
-"review.pullRequestsUnavailable" = "無法取得 Pull Request 與 Merge Request 的狀態。請在 設定 → 帳號 中加入這個儲存庫遠端對應的帳號。";
+"review.pullRequestsUnavailable" = "無法取得 Pull Request 與 Merge Request 的狀態。請在 設定 → 帳號與身分 中加入這個儲存庫遠端對應的帳號。";
 "review.audit.pullRequest" = "%1$@：%2$@ 已在 %3$@ 上合併";
 "review.audit.stale" = "%1$@：最後更新於 %2$@";
 "review.audit.manual" = "%@：手動封存";
