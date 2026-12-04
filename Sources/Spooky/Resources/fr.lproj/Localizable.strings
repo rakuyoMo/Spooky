@@ -594,6 +594,8 @@
 
 /* 主题管理。 */
 "themes.newName" = "Nouveau thème";
+"themes.duplicate" = "Dupliquer";
+"themes.copyName" = "Copie de %@";
 "themes.fontLabel" = "Police";
 "themes.text" = "Couleur de police";
 "themes.bold" = "Gras";

@@ -346,8 +346,10 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         return .terminateLater
     }
 
-    /// 应用重新激活立即刷新显示仓库的主窗口。
+    /// 回到应用时读回外部的主题文件变化，并刷新显示仓库的主窗口。
     func applicationDidBecomeActive(_: Notification) {
+        engine.themes.reload()
+
         for controller in windows {
             controller.session.setActive((controller.window?.isKeyWindow ?? false) && !controller.showsManager)
         }

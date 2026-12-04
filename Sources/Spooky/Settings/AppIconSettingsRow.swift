@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Appearance 页的 “App Icon:” 一行：左侧预览一组图标的大图与它的四版在 Dock 里的样子，右侧是按系列分节的图标选择区，点一枚立即换成那一组。
 ///
-/// 预览的是指针或键盘所指的图标，没有时是所选的组；换组时先写入或清除 App 包的自定义图标，写完选中才落到那一枚，
+/// 预览保留上一次指向的图标，打开页面时先显示所选的组。换组时先写入或清除 App 包的自定义图标，写完选中才落到那一枚，
 /// 写不进去时下方写出原因，所选的组不变。
 struct AppIconSettingsRow: View {
     /// 图标选择区的宽度。
@@ -31,9 +31,9 @@ struct AppIconSettingsRow: View {
     @State
     private var previewed: AppIconGroup? = nil
 
-    /// 所指的组的预览图标；为 nil 时用所选的组的。
+    /// 最近一次预览的组与大图。开始预览前显示所选的组，指针离开时保留这份预览。
     @State
-    private var previewIcon: NSImage? = nil
+    private var lastPreview: (group: AppIconGroup, icon: NSImage?)? = nil
 
     /// 正在写入的组；写入期间不能再换。
     @State
@@ -65,7 +65,9 @@ struct AppIconSettingsRow: View {
             }
             .padding(.top, SettingsFormLayout.rowSpacing)
             .onChange(of: previewed) { _, group in
-                previewIcon = group.flatMap(controller.unlitIcon(of:))
+                if let group {
+                    lastPreview = (group, controller.unlitIcon(of: group))
+                }
             }
         }
     }
@@ -86,13 +88,13 @@ extension AppIconSettingsRow {
     /// - Parameter controller: App 图标的控制器
     private func preview(_ controller: AppIconController) -> some View {
         VStack(spacing: 0) {
-            Image(nsImage: previewIcon ?? controller.unlitIcon ?? NSImage())
+            Image(nsImage: lastPreview?.icon ?? controller.unlitIcon ?? NSImage())
                 .resizable()
                 .frame(width: 160, height: 160)
 
             Spacer(minLength: 0)
 
-            dock(previewed ?? controller.group, controller: controller)
+            dock(lastPreview?.group ?? controller.group, controller: controller)
         }
         .padding(.top, 8)
         .padding(.bottom, 14)

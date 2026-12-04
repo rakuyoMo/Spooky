@@ -25,6 +25,8 @@ description: "選擇外觀，使用內建主題或新增、匯入、匯出自己
 
 指標移到一枚圖示上，左邊就顯示它的大圖。大圖下面是它在 Dock 裡的四種樣子：原樣、連著伺服器、深色、深色且連著伺服器。按一下圖示就換成它。圖示區有鍵盤焦點時，方向鍵在圖示之間移動，按 <kbd>空白鍵</kbd> 換成所在的那一枚。
 
+指標移開後，左側會保留上一次預覽的圖示。
+
 新圖示會出現在 Dock、App 切換器（<kbd>⌘Tab</kbd>）與 Finder 裡，Spooky 沒在執行時也一樣。還有幾點：
 
 - 有伺服器儲存庫連著時，圖示會亮起來。:ui[appIcon.series.hideAndSeek] 系列裡伺服器的指示燈亮起，:ui[appIcon.series.cherryPick] 系列裡幽靈的眼睛變成發光的星星。
@@ -56,6 +58,8 @@ description: "選擇外觀，使用內建主題或新增、匯入、匯出自己
 3. 按一下字型框，在字型面板裡選字型和字級。
 4. 在列表裡選一類文字，按一下 :ui[themes.text] 改它的顏色，用 :ui[themes.fontStyle] 的兩個按鈕把它設成粗體或斜體。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 與 :ui[themes.deleted] 設定文字周圍的顏色，:ui[themes.inlineAdded] 與 :ui[themes.inlineDeleted] 標出一行裡變更的字詞。
 
+想以現有主題為底，可以在主題上按一下滑鼠右鍵，選 :ui[themes.duplicate]。Spooky 會選取副本，可以直接編輯。
+
 變更立即儲存，預覽也跟著變。之後想重新命名，選取主題按 <kbd>Return</kbd>。
 
 主題預設可以編輯，但不能重新命名或刪除。刪除別的主題時，選取它並按一下移除按鈕。Spooky 會先問一下，刪除之後不能還原。用著這個主題的外觀會回到它的預設主題。
@@ -68,6 +72,8 @@ description: "選擇外觀，使用內建主題或新增、匯入、匯出自己
 - **匯入**：把 `.spookytheme` 檔案拖到列表上。也可以在 Finder 裡開啟它們，或者拖到 Dock 裡 Spooky 的圖示上。
 
 已有同名主題時，Spooky 會問要不要取代。不是有效主題的檔案會略過，並給出提示。
+
+在主題上按一下滑鼠右鍵，選 :ui[action.revealFinder]，就會在 Finder 裡選取它的檔案。可以在該資料夾裡複製檔案、放入下載的 `.spookytheme` 檔案，或用文字編輯器修改配色。回到 Spooky 時，列表會顯示新增的主題，已儲存的配色會套用。複製的檔案會顯示為獨立的主題。
 
 主題存放在 `~/Library/Application Support/Spooky/Themes/`。見 [資料與隱私權](/reference/data-privacy/#mac)。
 

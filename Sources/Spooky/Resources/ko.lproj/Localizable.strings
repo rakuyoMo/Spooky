@@ -594,6 +594,8 @@
 
 /* 主题管理。 */
 "themes.newName" = "새로운 테마";
+"themes.duplicate" = "복제";
+"themes.copyName" = "%@ 복사본";
 "themes.fontLabel" = "서체";
 "themes.text" = "서체 색상";
 "themes.bold" = "굵게";

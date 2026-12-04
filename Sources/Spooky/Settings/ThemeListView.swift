@@ -6,12 +6,18 @@ import SwiftUI
 
 /// 主题列表：不允许空选，选中的主题即当前外观使用的主题。
 ///
-/// 内置主题以外的主题可以在行内改名；行拖到 Finder 导出成主题文件，主题文件拖进列表即导入。
+/// 右键可以复制主题或定位其文件。非内置主题可以在行内改名，主题文件可以拖入、拖出。
 struct ThemeListView: NSViewRepresentable {
-    /// 回车键开始改名；其它按键交给系统列表。
+    /// 右键菜单按点按位置取主题，回车键开始改名。
     final class ThemeTableView: NSTableView {
         /// 开始改名所选主题。
         var beginRename: (() -> Void)?
+
+        /// 从指针下的行取得菜单，菜单操作与当前选中的行无关。
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let point = convert(event.locationInWindow, from: nil)
+            return (delegate as? ThemeListCoordinator)?.contextMenu(for: row(at: point))
+        }
 
         /// 回车与小键盘 Enter 是行内改名的键盘入口。
         override func keyDown(with event: NSEvent) {
@@ -117,7 +123,7 @@ struct ThemeListView: NSViewRepresentable {
 
 // MARK: - ThemeListCoordinator
 
-/// 主题列表的数据源与委托：选择、改名、拖出导出与拖入导入。
+/// 主题列表的数据源与委托：选择、改名、右键菜单与拖放。
 @MainActor
 final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     /// 当前 SwiftUI 输入。
@@ -195,6 +201,28 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         else { return }
 
         table.editColumn(0, row: table.selectedRow, with: nil, select: true)
+    }
+
+    /// 为点按的主题生成菜单，空白处不弹菜单。
+    func contextMenu(for row: Int) -> NSMenu? {
+        guard parent.themes.indices.contains(row) else {
+            return nil
+        }
+
+        // 菜单打开后列表仍可能刷新，动作按主题标识定位文件。
+        let identifier = parent.themes[row].id
+        let menu = NSMenu()
+
+        for (key, action) in [
+            ("themes.duplicate", #selector(duplicateTheme(_:))),
+            ("action.revealFinder", #selector(revealTheme(_:))),
+        ] {
+            let item = menu.addItem(withTitle: AppLocalization.text(key), action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = identifier
+        }
+
+        return menu
     }
 
     /// 行数即主题数。
@@ -372,5 +400,33 @@ extension ThemeListCoordinator {
         ])
 
         return cell
+    }
+
+    /// 从右键所在主题创建副本并选中，写入失败时在设置窗口提示。
+    @objc
+    private func duplicateTheme(_ sender: NSMenuItem) {
+        guard let identifier = sender.representedObject as? String else {
+            return
+        }
+
+        do {
+            try parent.store.duplicate(identifier, dark: parent.dark)
+        } catch {
+            let window = table?.window
+            Task {
+                await ThemeTransfer.report(error, titleKey: "themes.error.save", file: nil, window: window)
+            }
+        }
+    }
+
+    /// 在访达中选中右键所在主题的实际文件。
+    @objc
+    private func revealTheme(_ sender: NSMenuItem) {
+        guard
+            let identifier = sender.representedObject as? String,
+            let url = parent.store.fileURL(for: identifier)
+        else { return }
+
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 }

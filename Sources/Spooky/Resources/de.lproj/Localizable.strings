@@ -594,6 +594,8 @@
 
 /* 主题管理。 */
 "themes.newName" = "Neues Thema";
+"themes.duplicate" = "Duplizieren";
+"themes.copyName" = "%@ Kopie";
 "themes.fontLabel" = "Schrift";
 "themes.text" = "Schriftfarbe";
 "themes.bold" = "Fett";

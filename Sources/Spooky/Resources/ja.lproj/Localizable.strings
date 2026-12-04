@@ -594,6 +594,8 @@
 
 /* 主题管理。 */
 "themes.newName" = "新規テーマ";
+"themes.duplicate" = "複製";
+"themes.copyName" = "%@ のコピー";
 "themes.fontLabel" = "フォント";
 "themes.text" = "フォントカラー";
 "themes.bold" = "太字";

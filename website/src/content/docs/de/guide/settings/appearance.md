@@ -25,6 +25,8 @@ Unter dem Erscheinungsbild führt :ui[settings.appIcon.label] die Symbole auf, d
 
 Zeigen Sie auf ein Symbol, um es links groß zu sehen. Darunter stehen die vier Arten, wie es im Dock erscheint: normal, mit einem Server verbunden, dunkel und dunkel mit Verbindung. Klicken Sie auf das Symbol, um es zu verwenden. Wenn die Symbole den Tastaturfokus haben, bewegen Sie sich mit den Pfeiltasten zwischen ihnen, und die <kbd>Leertaste</kbd> verwendet das aktuelle.
 
+Wenn Sie den Zeiger wegbewegen, bleibt das zuletzt betrachtete Symbol in der Vorschau.
+
 Das neue Symbol erscheint im Dock, im App-Umschalter (<kbd>⌘Tab</kbd>) und im Finder, auch wenn Spooky nicht läuft. Einige Dinge, die Sie wissen sollten:
 
 - Solange ein Server-Repository verbunden ist, leuchtet das Symbol. Bei den Symbolen der Serie :ui[appIcon.series.hideAndSeek] gehen die Lichter des Servers an. Bei den Symbolen der Serie :ui[appIcon.series.cherryPick] werden die Augen des Geists zu leuchtenden Sternen.
@@ -56,6 +58,8 @@ Das in der Liste ausgewählte Thema ist das, welches das aktuelle Erscheinungsbi
 3. Klicken Sie auf das Schriftfeld, um im Schriftfenster eine Schrift und Größe zu wählen.
 4. Wählen Sie in der Liste eine Textart aus und klicken Sie auf :ui[themes.text], um ihre Farbe zu ändern. Mit den beiden Tasten von :ui[themes.fontStyle] wird sie fett oder kursiv. :ui[themes.background], :ui[themes.selection], :ui[themes.added] und :ui[themes.deleted] legen die Farben um den Text herum fest. :ui[themes.inlineAdded] und :ui[themes.inlineDeleted] markieren die Wörter, die sich innerhalb einer Zeile geändert haben.
 
+Um von einem vorhandenen Thema auszugehen, klicken Sie es mit der rechten Maustaste an und wählen Sie :ui[themes.duplicate]. Spooky wählt die Kopie zum Bearbeiten aus.
+
 Änderungen werden sofort gesichert. Die Vorschau zeigt sie laufend. Um ein Thema später umzubenennen, wählen Sie es aus und drücken Sie den <kbd>Zeilenschalter</kbd>.
 
 Die Themenvoreinstellungen können Sie bearbeiten, aber nicht umbenennen oder löschen. Um ein anderes Thema zu löschen, wählen Sie es aus und klicken Sie auf die Entfernen-Taste. Spooky fragt vorher nach, weil sich das nicht widerrufen lässt. Ein Erscheinungsbild, das das Thema verwendet hat, kehrt zu seinem Standardthema zurück.
@@ -68,6 +72,8 @@ Jedes Thema ist eine `.spookytheme`-Datei.
 - **Importieren**: Ziehen Sie `.spookytheme`-Dateien auf die Liste. Sie können sie auch im Finder öffnen oder auf das Symbol von Spooky im Dock ziehen.
 
 Wenn ein Thema mit demselben Namen existiert, fragt Spooky, ob es ersetzt werden soll. Eine Datei, die kein gültiges Thema ist, wird mit einer Meldung übersprungen.
+
+Klicken Sie mit der rechten Maustaste auf ein Thema und wählen Sie :ui[action.revealFinder], um seine Datei im Finder auszuwählen. Sie können dort Dateien duplizieren, heruntergeladene `.spookytheme`-Dateien in den Ordner legen oder sie in einem Texteditor bearbeiten. Wenn Sie zu Spooky zurückkehren, erscheinen neue Themen in der Liste und gespeicherte Änderungen werden übernommen. Kopien erscheinen als eigene Themen.
 
 Spooky bewahrt Themen in `~/Library/Application Support/Spooky/Themes/` auf. Siehe [Daten und Datenschutz](/reference/data-privacy/#mac).
 

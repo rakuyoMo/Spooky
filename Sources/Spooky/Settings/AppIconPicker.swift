@@ -130,11 +130,13 @@ extension AppIconPicker {
     }
 
     /// 一枚图标：占满所在的格子。所选的一枚描一圈 3 pt 的强调色，所指的一枚放大到 1.1 倍，正在写入的一枚变淡、正中转圈。
+    /// 点按时同时更新预览，让键盘和辅助功能执行点按时也能看到这一组。
     /// - Parameter group: 这一枚图标的组
     private func tile(_ group: AppIconGroup) -> some View {
         let isSelected = group == controller.group
 
         return Button {
+            previewed = group
             select(group)
         } label: {
             Image(nsImage: controller.bundledIcon(of: group) ?? NSImage())
