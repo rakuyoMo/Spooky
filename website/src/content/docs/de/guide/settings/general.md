@@ -17,7 +17,7 @@ Wählen Sie :ui[app.name > settings.title] (<kbd>⌘,</kbd>). Die Seiten stehen 
 | :ui[settings.text] | Syntaxhervorhebung, unsichtbare Zeichen und Tabulatorbreite in Diffs und Dateien | [Erscheinungsbild und Themen](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | Wie die Commit-Nachricht geprüft und umbrochen wird | [Erscheinungsbild und Themen](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Farben und Schrift für Diffs und Dateien | [Erscheinungsbild und Themen](/guide/settings/appearance/#themes) |
-| :ui[settings.accounts] | GitHub- und GitLab-Accounts sowie Identitäten für Commits | [Hosting-Accounts](/guide/hosting/accounts/) · [Benutzerprofile und Git-Konfiguration](/guide/settings/identity/#profiles) |
+| :ui[settings.accounts] | Identitäten für Commits sowie GitHub- und GitLab-Accounts | [Benutzerprofile und Git-Konfiguration](/guide/settings/identity/#profiles) · [Hosting-Accounts](/guide/hosting/accounts/) |
 | :ui[settings.sshHosts] | Host-Aliasse für Ihre Server, gesichert in `~/.ssh/config` | [SSH vorbereiten](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | Links von github.com, der SSH-Agent und Absturzberichte | [Integration](/guide/settings/integration/#integration-page) |
 | :ui[settings.toolbar] | Eigene Tasten, die Skripte in einem Repository ausführen | [Symbolleistentasten](/guide/settings/integration/#toolbar-buttons) |

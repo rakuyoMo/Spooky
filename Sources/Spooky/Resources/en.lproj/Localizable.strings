@@ -2597,7 +2597,7 @@
 "lfs.patternsRemain" = "Patterns Weren’t Removed";
 "lfs.patternsRemain.help" = "Git LFS couldn’t remove these patterns from .gitattributes. Remove them with “Open in Editor” in the repository settings.";
 
-"settings.accounts" = "Accounts";
+"settings.accounts" = "Accounts & Identities";
 "accounts.hosting" = "Hosting Accounts";
 "accounts.help" = "Spooky uses these accounts for pull requests and merge requests. Git also uses them to authenticate with HTTPS remotes that belong to these accounts. Tokens are stored only in your keychain.";
 "accounts.service" = "Service";
@@ -2646,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Enter the address of your GitLab server, with its port and path if it has them, and a personal access token with the “api” scope.";
 "accounts.message.gitlabPassword" = "Enter the address of your GitLab server, with its port and path if it has them, and your username and password. Spooky uses the password only to get a token and doesn’t save it. This works with GitLab 18.11 or earlier when the server doesn’t require OAuth application credentials and allows Git over HTTPS with a password, and your account has a GitLab or LDAP password and doesn’t use two-factor authentication.";
 "hosting.error.unauthorized" = "The Token Was Rejected";
-"hosting.error.unauthorized.help" = "The token is invalid, has expired or was revoked. Re-authenticate the account in Settings → Accounts.";
+"hosting.error.unauthorized.help" = "The token is invalid, has expired or was revoked. Re-authenticate the account in Settings → Accounts & Identities.";
 "hosting.error.forbidden" = "Permission Denied";
 "hosting.error.forbidden.help" = "The token lacks a required scope, or the account can’t access this project. Re-authenticate with the required scopes, or ask for access to the project.";
 "hosting.error.rateLimited" = "Rate Limit Exceeded";
@@ -2737,8 +2737,8 @@
 "mr.checks.empty.message" = "This merge request has no pipeline.";
 "pr.noSelection" = "No pull request selected";
 "mr.noSelection" = "No merge request selected";
-"pr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts to see its pull requests.";
-"mr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts to see its merge requests.";
+"pr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts & Identities to see its pull requests.";
+"mr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts & Identities to see its merge requests.";
 "pr.fetchHead.title" = "Fetch %@";
 "mr.fetchHead.title" = "Fetch %@";
 "pr.forBranch.create" = "Create New Pull Request from “%@”…";
@@ -2768,7 +2768,7 @@
 "pullRequests.associate" = "Associate…";
 "pullRequests.associate.title" = "Associate Remote";
 "pullRequests.associate.message" = "Choose the account and the project on the hosting service that “%@” belongs to.";
-"pullRequests.associate.noAccounts" = "Add an account in Settings → Accounts first.";
+"pullRequests.associate.noAccounts" = "Add an account in Settings → Accounts & Identities first.";
 "pullRequests.associate.submit" = "Associate";
 "pullRequests.block.checking" = "The hosting service is still checking whether this can be merged. Try again in a moment.";
 "pullRequests.block.conflicts" = "The source branch conflicts with the target branch. Resolve the conflicts first.";
@@ -2871,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebase";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Token Missing";
-"pullRequests.missingToken.message" = "The token of “%@” isn’t in your keychain. Re-authenticate the account in Settings → Accounts.";
+"pullRequests.missingToken.message" = "The token of “%@” isn’t in your keychain. Re-authenticate the account in Settings → Accounts & Identities.";
 "pullRequests.noAccount.title" = "No %@ Account";
 "pullRequests.noDescription" = "No description given";
 "pullRequests.noProjects" = "None of the remotes is on the instance of the selected account.";
@@ -2915,12 +2915,12 @@
 "publish.loadOwners.title" = "Load Owners";
 "publish.checkName.title" = "Check Repository Name";
 "editor.completesIssues" = "Enable service integration plugins";
-"editor.completesIssues.help" = "Completes issue numbers after “#” in commit messages. The repository’s remote needs an account in Settings → Accounts.";
+"editor.completesIssues.help" = "Completes issue numbers after “#” in commit messages. The repository’s remote needs an account in Settings → Accounts & Identities.";
 "pr.filter.with" = "With Pull Request";
 "mr.filter.with" = "With Merge Request";
 "pr.filter.without" = "Without Pull Request";
 "mr.filter.without" = "Without Merge Request";
-"review.pullRequestsUnavailable" = "Pull request and merge request status isn’t available. Add an account for this repository’s remote in Settings → Accounts.";
+"review.pullRequestsUnavailable" = "Pull request and merge request status isn’t available. Add an account for this repository’s remote in Settings → Accounts & Identities.";
 "review.audit.pullRequest" = "%1$@: %2$@ was merged on %3$@";
 "review.audit.stale" = "%1$@: last updated %2$@";
 "review.audit.manual" = "%@: archived manually";

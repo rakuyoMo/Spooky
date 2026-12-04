@@ -2597,7 +2597,7 @@
 "lfs.patternsRemain" = "Les motifs n’ont pas été retirés";
 "lfs.patternsRemain.help" = "Git LFS n’a pas pu retirer ces motifs de .gitattributes. Retirez-les avec « Ouvrir dans l’éditeur » dans les réglages du dépôt.";
 
-"settings.accounts" = "Comptes";
+"settings.accounts" = "Comptes et identités";
 "accounts.hosting" = "Comptes d’hébergement";
 "accounts.help" = "Spooky utilise ces comptes pour les pull requests et les merge requests. Git les utilise aussi pour s’authentifier auprès des dépôts distants HTTPS qui appartiennent à ces comptes. Les jetons sont stockés uniquement dans votre trousseau.";
 "accounts.service" = "Service";
@@ -2646,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Saisissez l’adresse de votre serveur GitLab, avec son port et son chemin s’il en a, et un jeton d’accès personnel avec la portée « api ».";
 "accounts.message.gitlabPassword" = "Saisissez l’adresse de votre serveur GitLab, avec son port et son chemin s’il en a, ainsi que votre nom d’utilisateur et votre mot de passe. Spooky n’utilise le mot de passe que pour obtenir un jeton et ne l’enregistre pas. Il faut GitLab 18.11 ou antérieur, un serveur qui n’exige pas d’identifiants d’application OAuth et autorise Git via HTTPS avec un mot de passe, et un compte doté d’un mot de passe GitLab ou LDAP sans authentification à deux facteurs.";
 "hosting.error.unauthorized" = "Le jeton a été refusé";
-"hosting.error.unauthorized.help" = "Le jeton est invalide, a expiré ou a été révoqué. Réauthentifiez le compte dans Réglages → Comptes.";
+"hosting.error.unauthorized.help" = "Le jeton est invalide, a expiré ou a été révoqué. Réauthentifiez le compte dans Réglages → Comptes et identités.";
 "hosting.error.forbidden" = "Autorisation refusée";
 "hosting.error.forbidden.help" = "Il manque une portée requise au jeton, ou le compte n’a pas accès à ce projet. Réauthentifiez-vous avec les portées requises, ou demandez l’accès au projet.";
 "hosting.error.rateLimited" = "Limite de requêtes dépassée";
@@ -2737,8 +2737,8 @@
 "mr.checks.empty.message" = "Cette merge request n’a aucun pipeline.";
 "pr.noSelection" = "Aucune pull request sélectionnée";
 "mr.noSelection" = "Aucune merge request sélectionnée";
-"pr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes pour voir ses pull requests.";
-"mr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes pour voir ses merge requests.";
+"pr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes et identités pour voir ses pull requests.";
+"mr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes et identités pour voir ses merge requests.";
 "pr.fetchHead.title" = "Récupérer %@";
 "mr.fetchHead.title" = "Récupérer %@";
 "pr.forBranch.create" = "Créer une pull request à partir de « %@ »…";
@@ -2768,7 +2768,7 @@
 "pullRequests.associate" = "Associer…";
 "pullRequests.associate.title" = "Associer le dépôt distant";
 "pullRequests.associate.message" = "Choisissez le compte et le projet du service d’hébergement auxquels « %@ » appartient.";
-"pullRequests.associate.noAccounts" = "Ajoutez d’abord un compte dans Réglages → Comptes.";
+"pullRequests.associate.noAccounts" = "Ajoutez d’abord un compte dans Réglages → Comptes et identités.";
 "pullRequests.associate.submit" = "Associer";
 "pullRequests.block.checking" = "Le service d’hébergement vérifie encore si la fusion est possible. Réessayez dans un instant.";
 "pullRequests.block.conflicts" = "La branche source est en conflit avec la branche cible. Résolvez d’abord les conflits.";
@@ -2871,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebasage";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Jeton manquant";
-"pullRequests.missingToken.message" = "Le jeton de « %@ » n’est pas dans votre trousseau. Réauthentifiez le compte dans Réglages → Comptes.";
+"pullRequests.missingToken.message" = "Le jeton de « %@ » n’est pas dans votre trousseau. Réauthentifiez le compte dans Réglages → Comptes et identités.";
 "pullRequests.noAccount.title" = "Aucun compte %@";
 "pullRequests.noDescription" = "Aucune description";
 "pullRequests.noProjects" = "Aucun dépôt distant ne se trouve sur l’instance du compte sélectionné.";
@@ -2915,12 +2915,12 @@
 "publish.loadOwners.title" = "Charger les propriétaires";
 "publish.checkName.title" = "Vérifier le nom du dépôt";
 "editor.completesIssues" = "Activer les modules d’intégration des services";
-"editor.completesIssues.help" = "Complète les numéros de ticket après « # » dans les messages de commit. Le dépôt distant du dépôt doit avoir un compte dans Réglages → Comptes.";
+"editor.completesIssues.help" = "Complète les numéros de ticket après « # » dans les messages de commit. Le dépôt distant du dépôt doit avoir un compte dans Réglages → Comptes et identités.";
 "pr.filter.with" = "Avec pull request";
 "mr.filter.with" = "Avec merge request";
 "pr.filter.without" = "Sans pull request";
 "mr.filter.without" = "Sans merge request";
-"review.pullRequestsUnavailable" = "L’état des pull requests et merge requests n’est pas disponible. Ajoutez un compte pour le dépôt distant de ce dépôt dans Réglages → Comptes.";
+"review.pullRequestsUnavailable" = "L’état des pull requests et merge requests n’est pas disponible. Ajoutez un compte pour le dépôt distant de ce dépôt dans Réglages → Comptes et identités.";
 "review.audit.pullRequest" = "%1$@ : %2$@ a été fusionnée sur %3$@";
 "review.audit.stale" = "%1$@ : dernière mise à jour le %2$@";
 "review.audit.manual" = "%@ : archivée manuellement";

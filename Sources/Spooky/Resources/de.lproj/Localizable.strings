@@ -2597,7 +2597,7 @@
 "lfs.patternsRemain" = "Muster wurden nicht entfernt";
 "lfs.patternsRemain.help" = "Git LFS konnte diese Muster nicht aus .gitattributes entfernen. Entfernen Sie sie über „Im Editor öffnen“ in den Repository-Einstellungen.";
 
-"settings.accounts" = "Accounts";
+"settings.accounts" = "Accounts & Identitäten";
 "accounts.hosting" = "Hosting-Accounts";
 "accounts.help" = "Spooky verwendet diese Accounts für Pull Requests und Merge Requests. Git verwendet sie auch zur Authentifizierung bei HTTPS-Remotes, die zu diesen Accounts gehören. Tokens werden nur in Ihrem Schlüsselbund gespeichert.";
 "accounts.service" = "Dienst";
@@ -2646,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Geben Sie die Adresse Ihres GitLab-Servers – gegebenenfalls mit Port und Pfad – und ein persönliches Zugriffstoken mit dem Bereich „api“ ein.";
 "accounts.message.gitlabPassword" = "Geben Sie die Adresse Ihres GitLab-Servers – gegebenenfalls mit Port und Pfad – sowie Benutzername und Passwort ein. Spooky verwendet das Passwort nur, um ein Token zu erhalten, und speichert es nicht. Voraussetzungen sind GitLab 18.11 oder älter, ein Server, der keine OAuth-Anwendungsdaten verlangt und Git über HTTPS mit Passwort erlaubt, sowie ein Account mit GitLab- oder LDAP-Passwort ohne Zwei-Faktor-Authentifizierung.";
 "hosting.error.unauthorized" = "Das Token wurde abgelehnt";
-"hosting.error.unauthorized.help" = "Das Token ist ungültig, abgelaufen oder wurde widerrufen. Melden Sie den Account unter „Einstellungen“ → „Accounts“ erneut an.";
+"hosting.error.unauthorized.help" = "Das Token ist ungültig, abgelaufen oder wurde widerrufen. Melden Sie den Account unter „Einstellungen“ → „Accounts & Identitäten“ erneut an.";
 "hosting.error.forbidden" = "Keine Berechtigung";
 "hosting.error.forbidden.help" = "Dem Token fehlt ein erforderlicher Bereich, oder der Account hat keinen Zugriff auf dieses Projekt. Melden Sie sich mit den nötigen Bereichen erneut an oder fordern Sie Zugriff an.";
 "hosting.error.rateLimited" = "Ratenlimit überschritten";
@@ -2737,8 +2737,8 @@
 "mr.checks.empty.message" = "Dieser Merge Request hat keine Pipeline.";
 "pr.noSelection" = "Kein Pull Request ausgewählt";
 "mr.noSelection" = "Kein Merge Request ausgewählt";
-"pr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts“ einen Account hinzu, um die Pull Requests zu sehen.";
-"mr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts“ einen Account hinzu, um die Merge Requests zu sehen.";
+"pr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts & Identitäten“ einen Account hinzu, um die Pull Requests zu sehen.";
+"mr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts & Identitäten“ einen Account hinzu, um die Merge Requests zu sehen.";
 "pr.fetchHead.title" = "%@ abrufen";
 "mr.fetchHead.title" = "%@ abrufen";
 "pr.forBranch.create" = "Neuen Pull Request aus „%@“ erstellen …";
@@ -2768,7 +2768,7 @@
 "pullRequests.associate" = "Zuordnen …";
 "pullRequests.associate.title" = "Remote zuordnen";
 "pullRequests.associate.message" = "Wählen Sie den Account und das Projekt auf dem Hosting-Dienst, zu dem „%@“ gehört.";
-"pullRequests.associate.noAccounts" = "Fügen Sie zuerst unter „Einstellungen“ → „Accounts“ einen Account hinzu.";
+"pullRequests.associate.noAccounts" = "Fügen Sie zuerst unter „Einstellungen“ → „Accounts & Identitäten“ einen Account hinzu.";
 "pullRequests.associate.submit" = "Zuordnen";
 "pullRequests.block.checking" = "Der Hosting-Dienst prüft noch, ob zusammengeführt werden kann. Versuchen Sie es gleich noch einmal.";
 "pullRequests.block.conflicts" = "Der Quell-Branch hat Konflikte mit dem Ziel-Branch. Lösen Sie die Konflikte zuerst.";
@@ -2871,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebase";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Token fehlt";
-"pullRequests.missingToken.message" = "Das Token von „%@“ ist nicht in Ihrem Schlüsselbund. Melden Sie den Account unter „Einstellungen“ → „Accounts“ erneut an.";
+"pullRequests.missingToken.message" = "Das Token von „%@“ ist nicht in Ihrem Schlüsselbund. Melden Sie den Account unter „Einstellungen“ → „Accounts & Identitäten“ erneut an.";
 "pullRequests.noAccount.title" = "Kein %@-Account";
 "pullRequests.noDescription" = "Keine Beschreibung";
 "pullRequests.noProjects" = "Keines der Remotes liegt auf der Instanz des ausgewählten Accounts.";
@@ -2915,12 +2915,12 @@
 "publish.loadOwners.title" = "Eigentümer laden";
 "publish.checkName.title" = "Repository-Namen prüfen";
 "editor.completesIssues" = "Plug-ins für die Dienstintegration aktivieren";
-"editor.completesIssues.help" = "Vervollständigt Issue-Nummern nach „#“ in Commit-Nachrichten. Für das Remote des Repositorys wird ein Account unter „Einstellungen“ → „Accounts“ benötigt.";
+"editor.completesIssues.help" = "Vervollständigt Issue-Nummern nach „#“ in Commit-Nachrichten. Für das Remote des Repositorys wird ein Account unter „Einstellungen“ → „Accounts & Identitäten“ benötigt.";
 "pr.filter.with" = "Mit Pull Request";
 "mr.filter.with" = "Mit Merge Request";
 "pr.filter.without" = "Ohne Pull Request";
 "mr.filter.without" = "Ohne Merge Request";
-"review.pullRequestsUnavailable" = "Der Status von Pull Requests und Merge Requests ist nicht verfügbar. Fügen Sie unter „Einstellungen“ → „Accounts“ einen Account für das Remote dieses Repositorys hinzu.";
+"review.pullRequestsUnavailable" = "Der Status von Pull Requests und Merge Requests ist nicht verfügbar. Fügen Sie unter „Einstellungen“ → „Accounts & Identitäten“ einen Account für das Remote dieses Repositorys hinzu.";
 "review.audit.pullRequest" = "%1$@: %2$@ wurde auf %3$@ zusammengeführt";
 "review.audit.stale" = "%1$@: zuletzt aktualisiert am %2$@";
 "review.audit.manual" = "%@: manuell archiviert";

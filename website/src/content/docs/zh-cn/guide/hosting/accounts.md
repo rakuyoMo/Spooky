@@ -7,7 +7,7 @@ description: "连接 GitHub、GitLab.com 与私有部署的 GitLab 账号，了�
 
 ## 添加账号 {#add}
 
-::screenshot[设置窗口的账号页。上方是托管账号列表，下方是身份档案，右侧显示所选档案的详情。]{name="settings-accounts" frame="window"}
+::screenshot[设置窗口上方是身份档案，所选档案的详情显示在右侧。下方是托管账号列表。]{name="settings-accounts" frame="window"}
 
 打开 :ui[app.name > settings.title > settings.accounts]。在 :ui[accounts.hosting] 区点列表下方的添加按钮，选账号所在的地方：
 

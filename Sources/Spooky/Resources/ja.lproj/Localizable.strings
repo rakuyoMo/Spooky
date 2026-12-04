@@ -2597,7 +2597,7 @@
 "lfs.patternsRemain" = "パターンを削除できませんでした";
 "lfs.patternsRemain.help" = "Git LFS はこれらのパターンを .gitattributes から削除できませんでした。リポジトリの設定の「エディタで開く」から削除してください。";
 
-"settings.accounts" = "アカウント";
+"settings.accounts" = "アカウントとユーザ情報";
 "accounts.hosting" = "ホスティングアカウント";
 "accounts.help" = "Spooky はこれらのアカウントでプルリクエストとマージリクエストを扱います。これらのアカウントに属する HTTPS のリモートでは、Git もこれらのアカウントで認証します。トークンはキーチェーンにのみ保存されます。";
 "accounts.service" = "サービス";
@@ -2646,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "GitLab サーバのアドレス（ポートやパスがあればそれも含めて）と、「api」スコープを持つ個人アクセストークンを入力してください。";
 "accounts.message.gitlabPassword" = "GitLab サーバのアドレス（ポートやパスがあればそれも含めて）と、ユーザ名とパスワードを入力してください。パスワードはトークンの取得にのみ使い、保存しません。GitLab 18.11 以前で、サーバが OAuth アプリケーションの資格情報を必要とせず、パスワードによる HTTPS 経由の Git アクセスを許可していること、アカウントに GitLab または LDAP のパスワードがあり、2 要素認証を有効にしていないことが必要です。";
 "hosting.error.unauthorized" = "トークンが拒否されました";
-"hosting.error.unauthorized.help" = "トークンが無効、期限切れ、または取り消されています。「設定」→「アカウント」でアカウントを再認証してください。";
+"hosting.error.unauthorized.help" = "トークンが無効、期限切れ、または取り消されています。「設定」→「アカウントとユーザ情報」でアカウントを再認証してください。";
 "hosting.error.forbidden" = "権限がありません";
 "hosting.error.forbidden.help" = "トークンに必要なスコープがないか、アカウントがこのプロジェクトにアクセスできません。必要なスコープで再認証するか、プロジェクトへのアクセスを依頼してください。";
 "hosting.error.rateLimited" = "レート制限を超えました";
@@ -2737,8 +2737,8 @@
 "mr.checks.empty.message" = "このマージリクエストにパイプラインはありません。";
 "pr.noSelection" = "プルリクエストが選択されていません";
 "mr.noSelection" = "マージリクエストが選択されていません";
-"pr.noAccount.message" = "「%1$@」は %2$@ にあります。プルリクエストを見るには、「設定」→「アカウント」でアカウントを追加してください。";
-"mr.noAccount.message" = "「%1$@」は %2$@ にあります。マージリクエストを見るには、「設定」→「アカウント」でアカウントを追加してください。";
+"pr.noAccount.message" = "「%1$@」は %2$@ にあります。プルリクエストを見るには、「設定」→「アカウントとユーザ情報」でアカウントを追加してください。";
+"mr.noAccount.message" = "「%1$@」は %2$@ にあります。マージリクエストを見るには、「設定」→「アカウントとユーザ情報」でアカウントを追加してください。";
 "pr.fetchHead.title" = "%@ をフェッチ";
 "mr.fetchHead.title" = "%@ をフェッチ";
 "pr.forBranch.create" = "「%@」から新しいプルリクエストを作成…";
@@ -2768,7 +2768,7 @@
 "pullRequests.associate" = "関連付け…";
 "pullRequests.associate.title" = "リモートを関連付け";
 "pullRequests.associate.message" = "「%@」が属するアカウントと、ホスティングサービス上のプロジェクトを選んでください。";
-"pullRequests.associate.noAccounts" = "先に「設定」→「アカウント」でアカウントを追加してください。";
+"pullRequests.associate.noAccounts" = "先に「設定」→「アカウントとユーザ情報」でアカウントを追加してください。";
 "pullRequests.associate.submit" = "関連付け";
 "pullRequests.block.checking" = "ホスティングサービスがマージ可能かどうかをまだ確認しています。しばらくしてからお試しください。";
 "pullRequests.block.conflicts" = "ソースブランチがターゲットブランチと競合しています。先に競合を解決してください。";
@@ -2871,7 +2871,7 @@
 "pullRequests.method.rebase" = "リベース";
 "pullRequests.method.squash" = "スカッシュ";
 "pullRequests.missingToken.title" = "トークンがありません";
-"pullRequests.missingToken.message" = "「%@」のトークンがキーチェーンにありません。「設定」→「アカウント」でアカウントを再認証してください。";
+"pullRequests.missingToken.message" = "「%@」のトークンがキーチェーンにありません。「設定」→「アカウントとユーザ情報」でアカウントを再認証してください。";
 "pullRequests.noAccount.title" = "%@ アカウントがありません";
 "pullRequests.noDescription" = "説明はありません";
 "pullRequests.noProjects" = "選択したアカウントのインスタンスにあるリモートがありません。";
@@ -2915,12 +2915,12 @@
 "publish.loadOwners.title" = "所有者を読み込む";
 "publish.checkName.title" = "リポジトリ名を確認";
 "editor.completesIssues" = "サービス連携プラグインを有効にする";
-"editor.completesIssues.help" = "コミットメッセージの「#」のあとに Issue 番号を補完します。リポジトリのリモートに対応するアカウントが「設定」→「アカウント」に必要です。";
+"editor.completesIssues.help" = "コミットメッセージの「#」のあとに Issue 番号を補完します。リポジトリのリモートに対応するアカウントが「設定」→「アカウントとユーザ情報」に必要です。";
 "pr.filter.with" = "プルリクエストあり";
 "mr.filter.with" = "マージリクエストあり";
 "pr.filter.without" = "プルリクエストなし";
 "mr.filter.without" = "マージリクエストなし";
-"review.pullRequestsUnavailable" = "プルリクエストとマージリクエストの状態を取得できません。「設定」→「アカウント」でこのリポジトリのリモートに対応するアカウントを追加してください。";
+"review.pullRequestsUnavailable" = "プルリクエストとマージリクエストの状態を取得できません。「設定」→「アカウントとユーザ情報」でこのリポジトリのリモートに対応するアカウントを追加してください。";
 "review.audit.pullRequest" = "%1$@：%2$@ は %3$@ でマージ済み";
 "review.audit.stale" = "%1$@：最終更新 %2$@";
 "review.audit.manual" = "%@：手動でアーカイブ";

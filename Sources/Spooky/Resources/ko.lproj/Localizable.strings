@@ -2597,7 +2597,7 @@
 "lfs.patternsRemain" = "패턴을 제거하지 못함";
 "lfs.patternsRemain.help" = "Git LFS가 이 패턴을 .gitattributes에서 제거하지 못했습니다. 저장소 설정의 “편집기에서 열기”로 직접 제거하세요.";
 
-"settings.accounts" = "계정";
+"settings.accounts" = "계정 및 신원";
 "accounts.hosting" = "호스팅 계정";
 "accounts.help" = "Spooky는 이 계정으로 풀 리퀘스트와 머지 리퀘스트를 처리합니다. 이 계정에 속한 HTTPS 원격에서는 Git도 이 계정으로 인증합니다. 토큰은 키체인에만 저장됩니다.";
 "accounts.service" = "서비스";
@@ -2646,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "GitLab 서버 주소(포트와 경로가 있으면 함께)와 “api” 범위가 있는 개인 액세스 토큰을 입력하세요.";
 "accounts.message.gitlabPassword" = "GitLab 서버 주소(포트와 경로가 있으면 함께)와 사용자 이름, 암호를 입력하세요. 암호는 토큰을 받는 데만 쓰고 저장하지 않습니다. GitLab 18.11 이하이고, 서버가 OAuth 애플리케이션 자격 증명을 요구하지 않으며 암호로 HTTPS를 통한 Git 접근을 허용하고, 계정에 GitLab 또는 LDAP 암호가 있고 2단계 인증을 사용하지 않아야 합니다.";
 "hosting.error.unauthorized" = "토큰이 거부됨";
-"hosting.error.unauthorized.help" = "토큰이 유효하지 않거나 만료되었거나 취소되었습니다. 설정 → 계정에서 계정을 다시 인증하세요.";
+"hosting.error.unauthorized.help" = "토큰이 유효하지 않거나 만료되었거나 취소되었습니다. 설정 → 계정 및 신원에서 계정을 다시 인증하세요.";
 "hosting.error.forbidden" = "권한 없음";
 "hosting.error.forbidden.help" = "토큰에 필요한 범위가 없거나 계정이 이 프로젝트에 접근할 수 없습니다. 필요한 범위로 다시 인증하거나 프로젝트 접근 권한을 요청하세요.";
 "hosting.error.rateLimited" = "요청 한도 초과";
@@ -2737,8 +2737,8 @@
 "mr.checks.empty.message" = "이 머지 리퀘스트에는 파이프라인이 없습니다.";
 "pr.noSelection" = "선택한 풀 리퀘스트 없음";
 "mr.noSelection" = "선택한 머지 리퀘스트 없음";
-"pr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 풀 리퀘스트를 보려면 설정 → 계정에서 계정을 추가하세요.";
-"mr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 머지 리퀘스트를 보려면 설정 → 계정에서 계정을 추가하세요.";
+"pr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 풀 리퀘스트를 보려면 설정 → 계정 및 신원에서 계정을 추가하세요.";
+"mr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 머지 리퀘스트를 보려면 설정 → 계정 및 신원에서 계정을 추가하세요.";
 "pr.fetchHead.title" = "%@ 가져오기";
 "mr.fetchHead.title" = "%@ 가져오기";
 "pr.forBranch.create" = "“%@”에서 새 풀 리퀘스트 만들기…";
@@ -2768,7 +2768,7 @@
 "pullRequests.associate" = "연결…";
 "pullRequests.associate.title" = "원격 연결";
 "pullRequests.associate.message" = "“%@”이(가) 속한 계정과 호스팅 서비스의 프로젝트를 선택하세요.";
-"pullRequests.associate.noAccounts" = "먼저 설정 → 계정에서 계정을 추가하세요.";
+"pullRequests.associate.noAccounts" = "먼저 설정 → 계정 및 신원에서 계정을 추가하세요.";
 "pullRequests.associate.submit" = "연결";
 "pullRequests.block.checking" = "호스팅 서비스가 아직 병합 가능 여부를 확인하고 있습니다. 잠시 후 다시 시도하세요.";
 "pullRequests.block.conflicts" = "소스 브랜치가 대상 브랜치와 충돌합니다. 먼저 충돌을 해결하세요.";
@@ -2871,7 +2871,7 @@
 "pullRequests.method.rebase" = "리베이스";
 "pullRequests.method.squash" = "스쿼시";
 "pullRequests.missingToken.title" = "토큰 없음";
-"pullRequests.missingToken.message" = "“%@”의 토큰이 키체인에 없습니다. 설정 → 계정에서 계정을 다시 인증하세요.";
+"pullRequests.missingToken.message" = "“%@”의 토큰이 키체인에 없습니다. 설정 → 계정 및 신원에서 계정을 다시 인증하세요.";
 "pullRequests.noAccount.title" = "%@ 계정 없음";
 "pullRequests.noDescription" = "설명이 없습니다";
 "pullRequests.noProjects" = "선택한 계정의 인스턴스에 있는 원격이 없습니다.";
@@ -2915,12 +2915,12 @@
 "publish.loadOwners.title" = "소유자 불러오기";
 "publish.checkName.title" = "저장소 이름 확인";
 "editor.completesIssues" = "서비스 연동 플러그인 사용";
-"editor.completesIssues.help" = "커밋 메시지에서 “#” 뒤에 이슈 번호를 자동 완성합니다. 저장소의 원격에 대한 계정이 설정 → 계정에 있어야 합니다.";
+"editor.completesIssues.help" = "커밋 메시지에서 “#” 뒤에 이슈 번호를 자동 완성합니다. 저장소의 원격에 대한 계정이 설정 → 계정 및 신원에 있어야 합니다.";
 "pr.filter.with" = "풀 리퀘스트 있음";
 "mr.filter.with" = "머지 리퀘스트 있음";
 "pr.filter.without" = "풀 리퀘스트 없음";
 "mr.filter.without" = "머지 리퀘스트 없음";
-"review.pullRequestsUnavailable" = "풀 리퀘스트와 머지 리퀘스트 상태를 가져올 수 없습니다. 설정 → 계정에서 이 저장소의 원격에 대한 계정을 추가하세요.";
+"review.pullRequestsUnavailable" = "풀 리퀘스트와 머지 리퀘스트 상태를 가져올 수 없습니다. 설정 → 계정 및 신원에서 이 저장소의 원격에 대한 계정을 추가하세요.";
 "review.audit.pullRequest" = "%1$@: %2$@이(가) %3$@에서 병합됨";
 "review.audit.stale" = "%1$@: 마지막 업데이트 %2$@";
 "review.audit.manual" = "%@: 수동으로 보관";

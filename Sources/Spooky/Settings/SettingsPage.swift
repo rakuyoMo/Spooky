@@ -68,13 +68,13 @@ extension SettingsPage {
         AnyView(ThemesSettingsView(store: engine.themes))
     }
 
-    /// 托管账号与提交时使用的身份档案。
+    /// 提交时使用的身份档案与托管账号。
     static let accounts = SettingsPage(key: "settings.accounts", symbol: "person.crop.circle") { engine in
         AnyView(
             VStack(alignment: .leading, spacing: 20) {
-                AccountsSettingsView(accountEngine: engine.accountEngine)
-
                 UserProfilesSettingsView(hosts: engine.hosts)
+
+                AccountsSettingsView(accountEngine: engine.accountEngine)
             }
             .padding(.horizontal, SettingsFormLayout.horizontalMargin)
             .padding(.vertical, SettingsFormLayout.verticalMargin)
