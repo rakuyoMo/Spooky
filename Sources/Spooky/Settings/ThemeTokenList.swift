@@ -4,9 +4,9 @@ import SwiftUI
 
 // MARK: - ThemeTokenList
 
-/// Themes 页的记号类别列表：每行一种语法颜色，名称用正在编辑的主题的字体与这一行的颜色书写。
+/// Themes 页的记号类别列表：每行一种语法颜色，名称用正在编辑的主题的字体、这一行的颜色与字形书写。
 ///
-/// 选中的行决定 Font Color 色块编辑哪种颜色；列表底色与选中行的底色取自主题的 `background` 与 `selection`。
+/// 选中的行决定 Font Color 色块与字形按钮编辑哪一类；列表底色与选中行的底色取自主题的 `background` 与 `selection`。
 struct ThemeTokenList: NSViewRepresentable {
     /// 列表的行：25 pt 高，名称垂直居中，底边 1 pt 是分隔线。
     ///
@@ -45,29 +45,47 @@ struct ThemeTokenList: NSViewRepresentable {
         }
     }
 
-    /// 20 行的颜色键，从上到下；加上色块行的四种颜色，就是主题文件的全部颜色。
+    /// 各行的颜色键，从上到下；加上色块行的六种颜色，就是主题文件的全部颜色。
     nonisolated static let keys = [
         "text",
         "invisible",
         "keyword",
+        "type",
+        "builtIn",
+        "literal",
         "identifier",
+        "parameter",
+        "className",
         "function",
         "number",
         "string",
+        "interpolation",
+        "regexp",
         "symbol",
+        "operator",
+        "punctuation",
         "comment",
+        "docTag",
         "preprocessor",
         "xmlTag",
+        "tagName",
         "attributeName",
         "attributeValue",
         "cssSelector",
+        "cssTagSelector",
         "heading",
-        "codeBlock",
         "delimiter",
         "emphasized",
         "stronglyEmphasized",
+        "codeBlock",
         "url",
+        "quote",
+        "addition",
+        "deletion",
     ]
+
+    /// 没有字形可选的两行：正文与不可见字符不是语法记号，粗体、斜体只作用于语法记号。
+    nonisolated static let unstyledKeys: Set = ["text", "invisible"]
 
     /// 正在编辑的主题；字体或颜色变化时重画各行。
     let theme: TextTheme
@@ -162,7 +180,7 @@ final class ThemeTokenListCoordinator: NSObject, NSTableViewDataSource, NSTableV
         table.scrollRowToVisible(row)
     }
 
-    /// 行数固定为 20。
+    /// 每个颜色键一行。
     func numberOfRows(in _: NSTableView) -> Int { ThemeTokenList.keys.count }
 
     /// 画选区色与分隔线的行。
@@ -172,16 +190,16 @@ final class ThemeTokenListCoordinator: NSObject, NSTableViewDataSource, NSTableV
         return rowView
     }
 
-    /// 一行的名称：主题的字体，这一行的颜色，含透明度。
+    /// 一行的名称：主题的字体换成这一行的字形，这一行的颜色，含透明度。
     func tableView(_ tableView: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: Self.cellIdentifier, owner: nil) as? NSTableCellView
             ?? makeCell()
 
         let key = ThemeTokenList.keys[row]
         cell.textField?.stringValue = AppLocalization.text("themes.token." + key)
-        cell.textField?.font = parent.theme.font
+        cell.textField?.font = parent.theme.font(parent.theme.fontStyle(key))
 
-        // 主题缺少的颜色按正文色画，与文本区的取色规则相同。
+        // 主题缺少的颜色先按回退规则改用相近的颜色，仍没有时按正文色画，与文本区的取色规则相同。
         cell.textField?.textColor = color(key, fallback: color("text", fallback: .textColor))
 
         return cell
@@ -236,8 +254,8 @@ final class ThemeTokenListCoordinator: NSObject, NSTableViewDataSource, NSTableV
         return cell
     }
 
-    /// 取主题里的颜色，缺少时用给定的颜色。
+    /// 取主题里的颜色，主题缺少时先按主题的回退规则改用相近的颜色，仍没有时用给定的颜色。
     private func color(_ key: String, fallback: NSColor) -> NSColor {
-        parent.theme.colors[key]?.calibratedNSColor ?? fallback
+        parent.theme.color(key)?.calibratedNSColor ?? fallback
     }
 }

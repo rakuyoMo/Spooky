@@ -7,7 +7,7 @@ enum TextPreferences {
     /// 语法着色总开关的偏好键，默认打开。
     static let syntaxColoringKey = "syntaxColoring"
 
-    /// Diff 中语法着色的偏好键，默认关闭。
+    /// Diff 中语法着色的偏好键，默认打开。
     static let diffSyntaxColoringKey = "diffSyntaxColoring"
 
     /// 显示不可见字符的偏好键。
@@ -29,6 +29,6 @@ enum TextPreferences {
 
     /// Diff 着色要求总开关与 Diff 开关同时打开。
     static var colorsDiffSyntax: Bool {
-        colorsSyntax && UserDefaults.standard.bool(forKey: diffSyntaxColoringKey)
+        colorsSyntax && UserDefaults.standard.object(forKey: diffSyntaxColoringKey) as? Bool ?? true
     }
 }

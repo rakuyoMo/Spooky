@@ -1156,14 +1156,14 @@
     background: var(--sd-t-deleted);
 }
 
-/* 行内改动：主题里新增、删除的颜色加深一档 */
+/* 行内改动：主题里行内新增、删除的颜色 */
 .sd-line.sd-a mark {
-    background: rgb(from var(--sd-t-added) r g b / 0.3);
+    background: var(--sd-t-inlineAdded);
     color: inherit;
 }
 
 .sd-line.sd-d mark {
-    background: rgb(from var(--sd-t-deleted) r g b / 0.28);
+    background: var(--sd-t-inlineDeleted);
     color: inherit;
 }
 
@@ -1238,8 +1238,20 @@
     color: var(--sd-t-keyword);
 }
 
+.sd-code .b {
+    color: var(--sd-t-builtIn);
+}
+
+.sd-code .l {
+    color: var(--sd-t-literal);
+}
+
 .sd-code .i {
     color: var(--sd-t-identifier);
+}
+
+.sd-code .cl {
+    color: var(--sd-t-className);
 }
 
 .sd-code .f {
@@ -1254,8 +1266,12 @@
     color: var(--sd-t-string);
 }
 
-.sd-code .y {
-    color: var(--sd-t-symbol);
+.sd-code .sub {
+    color: var(--sd-t-interpolation);
+}
+
+.sd-code .r {
+    color: var(--sd-t-regexp);
 }
 
 .sd-code .c {
@@ -1272,6 +1288,10 @@
 
 .sd-code .sel {
     color: var(--sd-t-cssSelector);
+}
+
+.sd-code .tsel {
+    color: var(--sd-t-cssTagSelector);
 }
 
 .sd-code .h {
@@ -1295,6 +1315,10 @@
 
 .sd-code .u {
     color: var(--sd-t-url);
+}
+
+.sd-code .d {
+    color: var(--sd-t-delimiter);
 }
 
 /* MARK: 历史 */

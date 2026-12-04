@@ -32,7 +32,7 @@ Diff 아래의 막대에는 가장 자주 바꾸는 옵션이 있습니다.
 | 설정 | 하는 일 |
 |---|---|
 | :ui[text.enableSyntaxColoring] | 코드를 언어에 맞춰 색칠합니다. 기본적으로 켜져 있습니다. |
-| :ui[text.syntaxColoringInDiffs] | Diff에서도 구문 색상을 씁니다. 기본적으로 꺼져 있습니다. |
+| :ui[text.syntaxColoringInDiffs] | Diff에서도 구문 색상을 씁니다. 기본적으로 켜져 있습니다. |
 | :ui[text.showInvisibles] | 공백, 탭, 줄 끝을 기호로 표시합니다 |
 | :ui[text.tabWidth] | 탭 하나의 너비. 공백 개수로 정합니다. |
 

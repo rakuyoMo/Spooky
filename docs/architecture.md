@@ -527,10 +527,13 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 
 - 主题：
   - 一个主题一个 `.spookytheme` JSON，放在 `~/Library/Application Support/Spooky/Themes`
-  - App 启动时由 `ThemeStore.installDefaultThemes()` 从 `BuiltinThemes.json` 写入 Default 与 Default (Dark)：只在文件缺少或无法加载、且名称没被别的主题占用时写
-    - 同名的主题仍是旧的默认配色时换成 `BuiltinThemes.json` 的配色，旧配色与它不同的几种颜色记在 `LegacyBuiltinThemeColors.json`
-  - Default 与 Default (Dark) 按名称认出，可以编辑，不能改名、删除
-  - 浅色与深色外观各选一个主题；找不到时按名称回退到 Default 或 Default (Dark)，再退到 `BuiltinThemes.json` 里的版本
+  - 内置主题是 GitHub 的九套配色：色值取自 Primer Primitives 的语法与 Diff 颜色，记号按 highlight.js 的 `github.css` 归到颜色键，换算成 Generic RGB 后写进 `BuiltinThemes.json`；前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题
+  - App 启动时由 `ThemeStore.installDefaultThemes()` 从 `BuiltinThemes.json` 写入内置主题：只在文件缺少或无法加载、且名称没被别的主题占用时写
+    - 较早版本写入的 Default 与 Default (Dark) 与 `LegacyBuiltinThemes.json` 里当时的某一版相同时删掉，外观的选择随资源里的标识落到两套默认主题上；改过的留作普通主题，所在外观还没选过主题时选中它
+  - 内置主题按名称认出，可以编辑，不能改名、删除
+  - 浅色与深色外观各选一个主题；找不到时按名称回退到 GitHub Light Default 或 GitHub Dark Default，再退到 `BuiltinThemes.json` 里的版本
+  - 主题文件必须有 `TextTheme.requiredColors` 列出的颜色；后来加入的语法色缺少时按 `TextTheme.colorFallbacks` 改用较早版本归入的那一类的颜色，行内增删高亮缺少时用对应的命名色，较早的主题文件照旧显示
+  - 各语法类别的粗体、斜体记在主题的 `fontStyles` 里；`TextLineRenderer` 把它记成行内意图，转成 AppKit 属性时换成主题字体的对应字形
   - Diff、原文、Blame 与 Themes 页的 Diff 预览取主题一律用 `TextTheme.current(dark:)`；在 SwiftUI 的 `body` 里调用，即随主题的编辑、切换与外观变化刷新
   - 主题文件的 RGB 分量按 calibrated RGB（Generic RGB）直接构色，正文、背景、选区、语法记号、增删行底色与 Themes 页共用；颜色面板也先转到 Generic RGB 再保存，避免编辑往返改变颜色
   - 行号、描边与原文 / Blame 的次要文字、段高亮、分隔线从文件的原始分量按 sRGB 推导；`NamedColors.json` 的命名色同样保持 sRGB

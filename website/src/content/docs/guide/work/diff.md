@@ -32,7 +32,7 @@ More options are in :ui[app.name > settings.title] › :ui[settings.text]:
 | Setting | What it does |
 |---|---|
 | :ui[text.enableSyntaxColoring] | Colors code by its language. On by default. |
-| :ui[text.syntaxColoringInDiffs] | Uses syntax colors in diffs too. Off by default. |
+| :ui[text.syntaxColoringInDiffs] | Uses syntax colors in diffs too. On by default. |
 | :ui[text.showInvisibles] | Shows spaces, tabs, and line endings as symbols |
 | :ui[text.tabWidth] | How wide a tab is, in spaces |
 

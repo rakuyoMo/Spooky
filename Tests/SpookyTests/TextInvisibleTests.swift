@@ -47,7 +47,7 @@ struct TextInvisibleTests {
             style: style
         )
 
-        let content = rendered.appKit(attributes: DiffTextContent.attributes(style: style))
+        let content = rendered.appKit(attributes: DiffTextContent.attributes(style: style), style: style)
         #expect(content.string == "     \u{A0}x")
         #expect(rendered.markers == [0: "»", 4: "·"])
         #expect(content.attribute(.backgroundColor, at: 0, effectiveRange: nil) != nil)

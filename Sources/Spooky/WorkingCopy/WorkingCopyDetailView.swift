@@ -20,7 +20,7 @@ struct WorkingCopyDetailView: View {
 
     /// Diff 语法着色开关。
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
-    private var colorsDiffSyntax = false
+    private var colorsDiffSyntax = true
 
     /// 大 Diff 阈值的变化需要清空选择并立即重读。
     @AppStorage("diffWarningKilobytes")

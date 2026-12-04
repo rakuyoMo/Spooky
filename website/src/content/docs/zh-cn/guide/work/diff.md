@@ -32,7 +32,7 @@ Diff 分成一个个块。块是一组改动的行，前后带几行没改的内
 | 设置 | 作用 |
 |---|---|
 | :ui[text.enableSyntaxColoring] | 按代码的语言着色。默认打开 |
-| :ui[text.syntaxColoringInDiffs] | Diff 里也用语法着色。默认关闭 |
+| :ui[text.syntaxColoringInDiffs] | Diff 里也用语法着色。默认打开 |
 | :ui[text.showInvisibles] | 用符号显示空格、制表符与换行 |
 | :ui[text.tabWidth] | 一个制表符占几个空格宽 |
 

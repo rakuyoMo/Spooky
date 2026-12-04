@@ -34,29 +34,29 @@ Das neue Symbol erscheint im Dock, im App-Umschalter (<kbd>⌘Tab</kbd>) und im 
 
 ## Themen {#themes}
 
-Ein Thema legt die Schrift und die Farben fest, die Diffs und Dateiinhalte verwenden. Spooky bringt zwei mit: Default für das helle Erscheinungsbild und Default (Dark) für das dunkle.
+Ein Thema legt die Schrift, die Farben und die Schriftstile fest, die Diffs und Dateiinhalte verwenden. Spooky bringt die neun Themen von GitHub mit. Standard sind GitHub Light Default für das helle Erscheinungsbild und GitHub Dark Default für das dunkle. Die übrigen sind Varianten der beiden mit hohem Kontrast, für Farbenblindheit und für Tritanopie, dazu GitHub Dark Dimmed.
 
 Das in der Liste ausgewählte Thema ist das, welches das aktuelle Erscheinungsbild verwendet. Hell und dunkel merken sich jeweils ihr eigenes. Um das Thema für das andere Erscheinungsbild festzulegen, wechseln Sie zuerst dorthin. Auch die Schnellaktionen können Themen wechseln, mit :ui[quickActions.applyTheme].
 
-::screenshot[Die Seite „Themen“ des Einstellungsfensters. Die Liste links enthält Default und Default (Dark), Default ist ausgewählt, unten stehen die Tasten zum Hinzufügen und Entfernen. Rechts stehen ein Schriftfeld mit Menlo-Regular 11.0, eine Liste von Textarten wie normaler Text, Schlüsselwort, Zeichenkette und Kommentar, jede in ihrer Farbe, und Farbfelder für Schriftfarbe, Hintergrund, Auswahl, Hinzugefügt und Gelöscht. Darunter steht eine kurze Diff-Vorschau mit unveränderten, gelöschten und hinzugefügten Zeilen.]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 66.7,56.9 61.1,82.7"}
+::screenshot[Die Seite „Themen“ des Einstellungsfensters. Die Liste links enthält die neun GitHub-Themen, das Standardthema des aktuellen Erscheinungsbilds ist ausgewählt, unten stehen die Tasten zum Hinzufügen und Entfernen. Rechts stehen ein Schriftfeld mit Menlo-Regular 11.0 und eine Liste von Textarten wie normaler Text, Schlüsselwort, Typ und eingebauter Name, jede in ihrer Farbe. Unter der Liste stehen das Farbfeld für die Schriftfarbe und die Tasten für fett und kursiv der ausgewählten Textart, daneben Farbfelder für Hintergrund, Auswahl, Hinzugefügt, Gelöscht, Inline hinzugefügt und Inline gelöscht. Ganz unten steht eine kurze Diff-Vorschau von Swift-Code in diesen Farben, die geänderten Wörter sind hervorgehoben.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 58.3,17.8 61.1,37.3 93.5,56.9 80,82.7"}
 
 1. Die Liste der Themen
 2. :ui[themes.add] und :ui[themes.remove]
 3. Die Schrift
 4. Die Textarten, die die Syntaxhervorhebung unterscheidet
-5. Die Farbfelder
+5. Die Farbfelder und die Tasten für den Schriftstil
 6. Eine Vorschau eines Diffs in diesem Thema
 
 ### Ein Thema erstellen und bearbeiten {#edit-theme}
 
-1. Klicken Sie auf die Hinzufügen-Taste unter der Liste. Spooky fügt :ui[themes.newName] hinzu, mit den Farben des integrierten Themas für das aktuelle Erscheinungsbild, und wählt dessen Namen aus.
+1. Klicken Sie auf die Hinzufügen-Taste unter der Liste. Spooky fügt :ui[themes.newName] hinzu, mit den Farben des Standardthemas für das aktuelle Erscheinungsbild, und wählt dessen Namen aus.
 2. Geben Sie einen Namen ein und drücken Sie den <kbd>Zeilenschalter</kbd>.
 3. Klicken Sie auf das Schriftfeld, um im Schriftfenster eine Schrift und Größe zu wählen.
-4. Wählen Sie in der Liste eine Textart aus und klicken Sie auf :ui[themes.text], um ihre Farbe zu ändern. :ui[themes.background], :ui[themes.selection], :ui[themes.added] und :ui[themes.deleted] legen die Farben um den Text herum fest.
+4. Wählen Sie in der Liste eine Textart aus und klicken Sie auf :ui[themes.text], um ihre Farbe zu ändern. Mit den beiden Tasten von :ui[themes.fontStyle] wird sie fett oder kursiv. :ui[themes.background], :ui[themes.selection], :ui[themes.added] und :ui[themes.deleted] legen die Farben um den Text herum fest. :ui[themes.inlineAdded] und :ui[themes.inlineDeleted] markieren die Wörter, die sich innerhalb einer Zeile geändert haben.
 
 Änderungen werden sofort gesichert. Die Vorschau zeigt sie laufend. Um ein Thema später umzubenennen, wählen Sie es aus und drücken Sie den <kbd>Zeilenschalter</kbd>.
 
-Die integrierten Themen können Sie bearbeiten, aber nicht umbenennen oder löschen. Um ein anderes Thema zu löschen, wählen Sie es aus und klicken Sie auf die Entfernen-Taste. Spooky fragt vorher nach, weil sich das nicht widerrufen lässt. Ein Erscheinungsbild, das das Thema verwendet hat, kehrt zu seinem integrierten zurück.
+Die integrierten Themen können Sie bearbeiten, aber nicht umbenennen oder löschen. Um ein anderes Thema zu löschen, wählen Sie es aus und klicken Sie auf die Entfernen-Taste. Spooky fragt vorher nach, weil sich das nicht widerrufen lässt. Ein Erscheinungsbild, das das Thema verwendet hat, kehrt zu seinem Standardthema zurück.
 
 ### Themen weitergeben {#share-themes}
 
@@ -76,7 +76,7 @@ Die Seite :ui[settings.text] legt fest, wie Text in Diffs und Dateiinhalten auss
 | Einstellung | Standard | Wirkung |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | Ein | Färbt Code nach seiner Sprache |
-| :ui[text.syntaxColoringInDiffs] | Aus | Verwendet Syntaxfarben auch in Diffs. Erfordert eingeschaltete Syntaxhervorhebung. |
+| :ui[text.syntaxColoringInDiffs] | Ein | Verwendet Syntaxfarben auch in Diffs. Erfordert eingeschaltete Syntaxhervorhebung. |
 | :ui[text.showInvisibles] | Aus | Zeigt Leerzeichen, Tabulatoren und Zeilenenden als Symbole |
 | :ui[text.tabWidth] | 4 | Wie breit ein Tabulator ist, von 1 bis 100 Leerzeichen |
 

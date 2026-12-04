@@ -15,8 +15,12 @@ struct RenderedTextLine {
     /// 占用原空格位置的可见符号，不能用符号本身的宽度参与排版。
     let markers: [Int: String]
 
-    /// 转成 TextKit 使用的属性，保留正文、语法色与行内高亮底色。
-    func appKit(attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+    /// 转成 TextKit 使用的属性，保留正文、语法色、字形与行内高亮底色。
+    ///
+    /// - Parameters:
+    ///   - attributes: 整行的基础属性，含主题字体与段落样式。
+    ///   - style: 取粗体、斜体字体的显示样式。
+    func appKit(attributes: [NSAttributedString.Key: Any], style: TextStyle) -> NSAttributedString {
         let result = NSMutableAttributedString()
 
         for run in attributed.runs {
@@ -24,6 +28,13 @@ struct RenderedTextLine {
 
             if let color = run.foregroundColor {
                 values[.foregroundColor] = NSColor(color)
+            }
+
+            if let intent = run.inlinePresentationIntent {
+                values[.font] = style.font(TextTheme.FontStyle(
+                    bold: intent.contains(.stronglyEmphasized),
+                    italic: intent.contains(.emphasized)
+                ))
             }
 
             if let color = run.backgroundColor {

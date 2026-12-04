@@ -1,3 +1,4 @@
+import AppKit
 import SpookyMacAdapters
 import SwiftUI
 import Testing
@@ -14,8 +15,8 @@ struct DiffDisplayTests {
         let dark = try #require(TextTheme.builtin[1].colors["text"])
 
         #expect(light.isDark && !dark.isDark)
-        #expect(light.offset(by: 0.2) == PaletteColor(hex: "#333333", alpha: light.alpha))
-        #expect(dark.offset(by: -0.2) == PaletteColor(hex: "#CCCCCC", alpha: dark.alpha))
+        #expect(PaletteColor(hex: "#000000", alpha: 0.85).offset(by: 0.2) == PaletteColor(hex: "#333333", alpha: 0.85))
+        #expect(PaletteColor(hex: "#FFFFFF", alpha: 0.85).offset(by: -0.2) == PaletteColor(hex: "#CCCCCC", alpha: 0.85))
 
         // 分量夹在 0–1 之间，不会因为加减越界变成别的颜色
         #expect(PaletteColor(hex: "#F0F0F0", alpha: 1).offset(by: 0.2).hex == "#FFFFFF")
@@ -39,9 +40,10 @@ struct DiffDisplayTests {
         #expect(abs(darkBorder.alphaComponent - 0.37) < 0.000_001)
     }
 
-    /// 制表符补齐到下一个 Tab 位置，不可见字符按开关标出；高亮按 UTF-16 偏移落在原文上，与语法色同时生效，超出行尾的范围不影响显示。
-    @Test("单行渲染的 Tab、不可见字符、语法色与行内高亮")
-    func lineRendering() {
+    /// 制表符补齐到下一个 Tab 位置，不可见字符按开关标出；高亮按 UTF-16 偏移落在原文上，与语法色同时生效，超出行尾的范围不影响显示；
+    /// 记号按主题设的字形换成粗体或斜体。
+    @Test("单行渲染的 Tab、不可见字符、语法色、字形与行内高亮")
+    func lineRendering() throws {
         let theme = TextTheme.builtin[0]
         let plain = TextStyle(theme: theme, tabWidth: 4, showsInvisibles: false)
         let marked = TextStyle(theme: theme, tabWidth: 4, showsInvisibles: true)
@@ -85,5 +87,20 @@ struct DiffDisplayTests {
 
         #expect(String(clipped.characters) == "ab")
         #expect(clipped.runs.map { $0.backgroundColor } == [nil, .green])
+
+        // 主题给类别设了粗体或斜体时，这一段换成同族对应字形的字体，其余各段仍是主题字体
+        var styled = theme
+        styled.fontStyles = ["keyword": TextTheme.FontStyle(bold: true, italic: true)]
+
+        let style = TextStyle(theme: styled, tabWidth: 4, showsInvisibles: false)
+        let line = TextLineRenderer.rendered("let x", spans: [SyntaxSpan(length: 3, style: .keyword)], style: style)
+        let content = line.appKit(attributes: [.font: styled.font], style: style)
+
+        let keywordFont = try #require(content.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        let plainFont = try #require(content.attribute(.font, at: 4, effectiveRange: nil) as? NSFont)
+
+        #expect(keywordFont.fontDescriptor.symbolicTraits.isSuperset(of: [.bold, .italic]))
+        #expect(keywordFont.familyName == styled.font.familyName)
+        #expect(plainFont == styled.font)
     }
 }

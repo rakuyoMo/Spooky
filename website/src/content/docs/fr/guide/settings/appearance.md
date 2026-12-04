@@ -34,29 +34,29 @@ La nouvelle icône apparaît dans le Dock, le sélecteur d’apps (<kbd>⌘Tab</
 
 ## Thèmes {#themes}
 
-Un thème définit la police et les couleurs qu’utilisent les diffs et le contenu des fichiers. Spooky en fournit deux : Default pour l’apparence claire, et Default (Dark) pour l’apparence sombre.
+Un thème définit la police, les couleurs et les styles de police qu’utilisent les diffs et le contenu des fichiers. Spooky fournit les neuf thèmes de GitHub. Par défaut, l’apparence claire utilise GitHub Light Default, et l’apparence sombre GitHub Dark Default. Les autres sont des variantes de ces deux thèmes à contraste élevé, pour le daltonisme et pour la tritanopie, plus GitHub Dark Dimmed.
 
 Le thème sélectionné dans la liste est celui qu’utilise l’apparence actuelle. Le clair et le sombre retiennent chacun le leur. Pour définir le thème de l’autre apparence, passez d’abord à celle-ci. Les Actions rapides peuvent aussi changer de thème, avec :ui[quickActions.applyTheme].
 
-::screenshot[La page Thèmes de la fenêtre Réglages. La liste de gauche contient Default et Default (Dark), avec Default sélectionné, et les boutons d’ajout et de suppression en bas. À droite figurent un champ de police indiquant Menlo-Regular 11.0, une liste de types de texte comme Texte brut, Mot-clé, Chaîne et Commentaire, chacun dans sa couleur, et des sélecteurs de couleur pour la couleur de la police, l’arrière-plan, la sélection, les ajouts et les suppressions. En dessous se trouve un court aperçu de diff, avec des lignes inchangées, supprimées et ajoutées.]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 70,56.9 61.1,82.7"}
+::screenshot[La page Thèmes de la fenêtre Réglages. La liste de gauche contient les neuf thèmes GitHub, avec le thème par défaut de l’apparence actuelle sélectionné, et les boutons d’ajout et de suppression en bas. À droite figurent un champ de police indiquant Menlo-Regular 11.0 et une liste de types de texte comme Texte brut, Mot-clé, Type et Nom intégré, chacun dans sa couleur. Sous la liste se trouvent le sélecteur de la couleur de police et les boutons gras et italique du type sélectionné, puis des sélecteurs de couleur pour l’arrière-plan, la sélection, les ajouts, les suppressions, les ajouts en ligne et les suppressions en ligne. Tout en bas, un court aperçu de diff montre du code Swift dans ces couleurs, avec les mots modifiés mis en évidence.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 58.3,17.8 61.1,37.3 97,56.9 80,82.7"}
 
 1. La liste des thèmes
 2. :ui[themes.add] et :ui[themes.remove]
 3. La police
 4. Les types de texte que distingue la coloration syntaxique
-5. Les sélecteurs de couleur
+5. Les sélecteurs de couleur et les boutons de style de police
 6. Un aperçu d’un diff dans ce thème
 
 ### Créer et modifier un thème {#edit-theme}
 
-1. Cliquez sur le bouton d’ajout sous la liste. Spooky ajoute :ui[themes.newName], avec les couleurs du thème intégré de l’apparence actuelle, et sélectionne son nom.
+1. Cliquez sur le bouton d’ajout sous la liste. Spooky ajoute :ui[themes.newName], avec les couleurs du thème par défaut de l’apparence actuelle, et sélectionne son nom.
 2. Tapez un nom et appuyez sur <kbd>Retour</kbd>.
 3. Cliquez sur le champ de police pour choisir une police et une taille dans le panneau des polices.
-4. Sélectionnez un type de texte dans la liste, puis cliquez sur :ui[themes.text] pour changer sa couleur. :ui[themes.background], :ui[themes.selection], :ui[themes.added] et :ui[themes.deleted] définissent les couleurs autour du texte.
+4. Sélectionnez un type de texte dans la liste, puis cliquez sur :ui[themes.text] pour changer sa couleur. Les deux boutons de :ui[themes.fontStyle] le mettent en gras ou en italique. :ui[themes.background], :ui[themes.selection], :ui[themes.added] et :ui[themes.deleted] définissent les couleurs autour du texte. :ui[themes.inlineAdded] et :ui[themes.inlineDeleted] marquent les mots modifiés à l’intérieur d’une ligne.
 
 Les changements sont enregistrés tout de suite. L’aperçu les montre au fur et à mesure. Pour renommer un thème plus tard, sélectionnez-le et appuyez sur <kbd>Retour</kbd>.
 
-Vous pouvez modifier les thèmes intégrés, mais pas les renommer ni les supprimer. Pour supprimer un autre thème, sélectionnez-le et cliquez sur le bouton de suppression. Spooky demande d’abord confirmation, car l’opération est irréversible. Une apparence qui utilisait ce thème revient à son thème intégré.
+Vous pouvez modifier les thèmes intégrés, mais pas les renommer ni les supprimer. Pour supprimer un autre thème, sélectionnez-le et cliquez sur le bouton de suppression. Spooky demande d’abord confirmation, car l’opération est irréversible. Une apparence qui utilisait ce thème revient à son thème par défaut.
 
 ### Partager des thèmes {#share-themes}
 
@@ -76,7 +76,7 @@ La page :ui[settings.text] règle l’aspect du texte dans les diffs et le conte
 | Réglage | Par défaut | Ce qu’il fait |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | Activé | Colore le code selon son langage |
-| :ui[text.syntaxColoringInDiffs] | Désactivé | Utilise aussi les couleurs syntaxiques dans les diffs. Nécessite que la coloration syntaxique soit activée. |
+| :ui[text.syntaxColoringInDiffs] | Activé | Utilise aussi les couleurs syntaxiques dans les diffs. Nécessite que la coloration syntaxique soit activée. |
 | :ui[text.showInvisibles] | Désactivé | Affiche les espaces, les tabulations et les fins de ligne sous forme de symboles |
 | :ui[text.tabWidth] | 4 | La largeur d’une tabulation, de 1 à 100 espaces |
 

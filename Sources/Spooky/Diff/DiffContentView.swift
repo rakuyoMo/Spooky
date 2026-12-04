@@ -41,7 +41,7 @@ struct DiffContentView: View {
 
     /// Diff 中的语法着色。
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
-    private var colorsDiffSyntax = false
+    private var colorsDiffSyntax = true
 
     /// 两侧全文的语法片段，读完之前与识别不了语言时按纯文本显示。
     @State

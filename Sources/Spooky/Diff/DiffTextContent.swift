@@ -52,9 +52,7 @@ struct DiffTextContent {
                 row.source,
                 spans: row.isNotice ? nil : line.flatMap { syntax?.spans(for: $0) },
                 highlights: row.isNotice ? [] : (highlights[row.lineID] ?? []),
-                highlightColor: AppPalette.color(
-                    row.prefix == 43 ? "diff_inline_added_highlight_color" : "diff_inline_deleted_highlight_color"
-                ),
+                highlightColor: style.inlineHighlightColor(added: row.prefix == 43),
                 style: style
             )
             var values = attributes
@@ -67,7 +65,7 @@ struct DiffTextContent {
             let sourceStart = original.length
             var mapping = rendered.mapping
             mapping.append(source: 1, display: 1)
-            content.append(rendered.appKit(attributes: values))
+            content.append(rendered.appKit(attributes: values, style: style))
             content.append(TextInvisibleLayoutManager.lineFeed(after: row.source, style: style, attributes: values))
             original.append(row.source + "\n")
             mapped.append(Row(

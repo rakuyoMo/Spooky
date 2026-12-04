@@ -34,29 +34,29 @@ The new icon shows up in the Dock, the app switcher (<kbd>⌘Tab</kbd>), and Fin
 
 ## Themes {#themes}
 
-A theme sets the font and colors that diffs and file contents use. Spooky comes with two: Default for the light appearance, and Default (Dark) for the dark one.
+A theme sets the font, colors, and font styles that diffs and file contents use. Spooky comes with the nine themes from GitHub. GitHub Light Default is the default for the light appearance, and GitHub Dark Default for the dark one. The others are high contrast, colorblind, and tritanopia versions of the two, plus GitHub Dark Dimmed.
 
 The theme selected in the list is the one the current appearance uses. Light and dark each remember their own. To set the theme for the other appearance, switch to it first. Quick Actions can switch themes too, with :ui[quickActions.applyTheme].
 
-::screenshot[The Themes page of the Settings window. The list on the left has Default and Default (Dark), with Default selected, and the add and remove buttons at the bottom. On the right are a font field with Menlo-Regular 11.0, a list of text kinds such as Plain Text, Keyword, String, and Comment, each in its color, and color wells labeled Font Color, Background, Selection, Added, and Deleted. Below is a short diff preview with unchanged, deleted, and added lines.]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 66.7,56.9 61.1,82.7"}
+::screenshot[The Themes page of the Settings window. The list on the left has the nine GitHub themes, with the default theme for the current appearance selected, and the add and remove buttons at the bottom. On the right are a font field with Menlo-Regular 11.0 and a list of text kinds such as Plain Text, Keyword, Type, and Built-in, each in its color. Below the list are the Font Color well and the bold and italic buttons for the selected kind, then color wells labeled Background, Selection, Added, Deleted, Inline Added, and Inline Deleted. At the bottom is a short diff preview of Swift code in these colors, with the changed words highlighted.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 58.3,17.8 61.1,37.3 90,56.9 80,82.7"}
 
 1. The theme list
 2. :ui[themes.add] and :ui[themes.remove]
 3. The font
 4. The kinds of text that syntax coloring tells apart
-5. The color wells
+5. The color wells and the font style buttons
 6. A preview of a diff in this theme
 
 ### Make and edit a theme {#edit-theme}
 
-1. Click the add button below the list. Spooky adds :ui[themes.newName], with the colors of the built-in theme for the current appearance, and selects its name.
+1. Click the add button below the list. Spooky adds :ui[themes.newName], with the colors of the default theme for the current appearance, and selects its name.
 2. Type a name and press <kbd>Return</kbd>.
 3. Click the font field to pick a font and size in the font panel.
-4. Select a kind of text in the list, then click :ui[themes.text] to change its color. :ui[themes.background], :ui[themes.selection], :ui[themes.added], and :ui[themes.deleted] set the colors around the text.
+4. Select a kind of text in the list, then click :ui[themes.text] to change its color. The two :ui[themes.fontStyle] buttons make it bold or italic. :ui[themes.background], :ui[themes.selection], :ui[themes.added], and :ui[themes.deleted] set the colors around the text. :ui[themes.inlineAdded] and :ui[themes.inlineDeleted] mark the words that changed within a line.
 
 Changes are saved right away. The preview shows them as you go. To rename a theme later, select it and press <kbd>Return</kbd>.
 
-You can edit the built-in themes, but not rename or delete them. To delete another theme, select it and click the remove button. Spooky asks first, because this can’t be undone. An appearance that used the theme goes back to its built-in one.
+You can edit the built-in themes, but not rename or delete them. To delete another theme, select it and click the remove button. Spooky asks first, because this can’t be undone. An appearance that used the theme goes back to its default theme.
 
 ### Share themes {#share-themes}
 
@@ -76,7 +76,7 @@ The :ui[settings.text] page sets how text looks in diffs and file contents. The 
 | Setting | Default | What it does |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | On | Colors code by its language |
-| :ui[text.syntaxColoringInDiffs] | Off | Uses syntax colors in diffs too. Needs syntax coloring on. |
+| :ui[text.syntaxColoringInDiffs] | On | Uses syntax colors in diffs too. Needs syntax coloring on. |
 | :ui[text.showInvisibles] | Off | Shows spaces, tabs, and line endings as symbols |
 | :ui[text.tabWidth] | 4 | How wide a tab is, from 1 to 100 spaces |
 

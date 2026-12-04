@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 主题列表：不允许空选，选中的主题即当前外观使用的主题。
 ///
-/// Default 与 Default (Dark) 以外的主题可以在行内改名；行拖到 Finder 导出成主题文件，主题文件拖进列表即导入。
+/// 内置主题以外的主题可以在行内改名；行拖到 Finder 导出成主题文件，主题文件拖进列表即导入。
 struct ThemeListView: NSViewRepresentable {
     /// 回车键开始改名；其它按键交给系统列表。
     final class ThemeTableView: NSTableView {

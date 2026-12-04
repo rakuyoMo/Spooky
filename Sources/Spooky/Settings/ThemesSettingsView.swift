@@ -8,8 +8,8 @@ import SwiftUI
 ///
 /// 列表里选中的主题就是当前外观使用的主题，浅色、深色外观各自记住一套。
 struct ThemesSettingsView: View {
-    /// 色块行里 Font Color 之后的四个色块编辑的颜色，从左到右。
-    nonisolated static let colorWellKeys = ["background", "selection", "added", "deleted"]
+    /// 色块行里字形按钮之后的六个色块编辑的颜色，从左到右。
+    nonisolated static let colorWellKeys = ["background", "selection", "added", "deleted", "inlineAdded", "inlineDeleted"]
 
     /// 主题与外观选择。
     private let store: ThemeStore
@@ -26,9 +26,13 @@ struct ThemesSettingsView: View {
     @State
     private var renameRequest: String?
 
-    /// 记号类别列表里选中行的颜色键，Font Color 色块编辑这种颜色；打开页面时是 Plain Text，换主题时不变。
+    /// 记号类别列表里选中行的颜色键，Font Color 色块与字形按钮编辑这一类；打开页面时是 Plain Text，换主题时不变。
     @State
     private var selectedToken = "text"
+
+    /// 预览补丁两侧的语法片段：页面出现后着色一次，此前按正文色显示。
+    @State
+    private var previewSyntax: DiffSyntax?
 
     /// 宽 900 pt、高按右栏内容的页面：200 pt 的主题列表，相隔 8 pt 是 652 pt 的右栏，四周留 20 pt。
     var body: some View {
@@ -55,6 +59,9 @@ struct ThemesSettingsView: View {
         }
         .onChange(of: isStored(theme) ? theme.id : nil) {
             followFontPanel(to: theme)
+        }
+        .task {
+            previewSyntax = await Self.previewSyntax()
         }
     }
 
@@ -206,12 +213,15 @@ extension ThemesSettingsView {
         .accessibilityValue(description)
     }
 
-    /// 色块行：Font Color ｜ Background、Selection、Added、Deleted，列与列相隔 8 pt；Font Color 编辑记号类别列表里选中的那种颜色。
+    /// 色块行：Font Color、字形 ｜ Background、Selection、Added、Deleted 与两种行内高亮，列与列相隔 8 pt；
+    /// Font Color 与字形按钮编辑记号类别列表里选中的那一类。
     private func colorWells(_ theme: TextTheme) -> some View {
         HStack(alignment: .top, spacing: 8) {
             colorColumn(selectedToken, label: AppLocalization.text("themes.text"), theme: theme)
 
-            // Font Color 后面的竖线，两侧各 8 pt，上下从色块顶边到标签底边。
+            fontStyleColumn(theme)
+
+            // 字形按钮后面的竖线，两侧各 8 pt，上下从色块顶边到标签底边。
             Color(nsColor: .separatorColor)
                 .frame(width: 1)
 
@@ -226,7 +236,7 @@ extension ThemesSettingsView {
     private func colorColumn(_ key: String, label: String, theme: TextTheme) -> some View {
         VStack(spacing: 4) {
             ThemeColorWell(
-                color: theme.colors[key],
+                color: wellColor(key, of: theme),
                 isEnabled: isStored(theme),
                 label: label
             ) {
@@ -241,7 +251,53 @@ extension ThemesSettingsView {
         .frame(minWidth: 48)
     }
 
-    /// 652 × 222 的 Diff 预览：按 Diff 区的画法与正在编辑的主题显示一段固定补丁，改色后立即重画。
+    /// 字形列：24 pt 高的粗体、斜体两个按钮与下面 10 pt 的标签，改的是记号类别列表里选中的那一类；
+    /// 正文与不可见字符不是语法记号，选中它们时按钮不可用。
+    private func fontStyleColumn(_ theme: TextTheme) -> some View {
+        let key = selectedToken
+        let style = theme.fontStyle(key)
+
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                fontStyleButton(
+                    "bold",
+                    label: "themes.bold",
+                    isOn: Binding(
+                        get: { style.bold },
+                        set: { setFontStyle(TextTheme.FontStyle(bold: $0, italic: style.italic), for: key, of: theme) }
+                    )
+                )
+
+                fontStyleButton(
+                    "italic",
+                    label: "themes.italic",
+                    isOn: Binding(
+                        get: { style.italic },
+                        set: { setFontStyle(TextTheme.FontStyle(bold: style.bold, italic: $0), for: key, of: theme) }
+                    )
+                )
+            }
+            .frame(height: 24)
+            .disabled(!isStored(theme) || ThemeTokenList.unstyledKeys.contains(key))
+
+            Text(AppLocalization.text("themes.fontStyle"))
+                .font(.system(size: 10))
+                .fixedSize()
+        }
+    }
+
+    /// 一个字形按钮：按下时打开这种字形，再按一次关闭。
+    private func fontStyleButton(_ symbol: String, label key: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Image(systemName: symbol)
+                .frame(width: 14)
+        }
+        .toggleStyle(.button)
+        .help(AppLocalization.text(key))
+        .accessibilityLabel(AppLocalization.text(key))
+    }
+
+    /// 652 × 222 的 Diff 预览：按 Diff 区的画法与正在编辑的主题显示一段带语法着色的固定补丁，改色后立即重画。
     private func preview(_ theme: TextTheme) -> some View {
         let style = TextStyle(
             theme: theme,
@@ -254,11 +310,13 @@ extension ThemesSettingsView {
                 DiffHunkView(
                     hunk: hunk,
                     style: style,
+                    syntax: previewSyntax,
                     highlights: InlineDiff.ranges(in: hunk),
                     staged: false,
                     enabled: false,
                     readOnly: true,
-                    showsHeader: false
+                    showsHeader: false,
+                    colorsSyntax: true
                 ) { _, _ in }
             }
         }
@@ -318,7 +376,7 @@ extension ThemesSettingsView {
         }
     }
 
-    /// 主题是否在 Themes 目录里；所选主题与 Default 或 Default (Dark) 的文件都不可用时，页面显示的是资源里的版本。
+    /// 主题是否在 Themes 目录里；所选主题与同外观默认主题的文件都不可用时，页面显示的是资源里的版本。
     private func isStored(_ theme: TextTheme) -> Bool {
         store.themes.contains { $0.id == theme.id }
     }
@@ -328,6 +386,30 @@ extension ThemesSettingsView {
         perform("themes.error.save") {
             try store.update(theme.id) { $0.colors[key] = color }
         }
+    }
+
+    /// 把字形按钮的改动写回主题文件；常规字形不写进文件。
+    private func setFontStyle(_ style: TextTheme.FontStyle, for key: String, of theme: TextTheme) {
+        perform("themes.error.save") {
+            try store.update(theme.id) { $0.fontStyles[key] = style == .regular ? nil : style }
+        }
+    }
+
+    /// 色块显示的颜色：主题缺少的颜色按主题的回退规则改用相近的颜色；
+    /// 较早的主题没有行内增删色，显示文本区改用的命名色。
+    private func wellColor(_ key: String, of theme: TextTheme) -> PaletteColor? {
+        if let color = theme.color(key) {
+            return color
+        }
+
+        guard
+            let name = TextTheme.inlineHighlightFallbacks[key],
+            let pair = AppPalette.colors[name]
+        else { return nil }
+
+        // 命名色按 sRGB 保存，换成主题文件使用的 Generic RGB，色块与文本区显示的颜色一致
+        let named = colorScheme == .dark ? pair.dark : pair.light
+        return PaletteColor(nsColor: named.nsColor, colorSpace: .genericRGB)
     }
 
     /// 执行一次主题文件操作，失败时在设置窗口上提示。
@@ -346,27 +428,49 @@ extension ThemesSettingsView {
 // MARK: - Helpers
 
 extension ThemesSettingsView {
+    /// Diff 预览着色时按这个路径识别语言。
+    private static let previewPath = "Preview.swift"
+
     /// 字体框里的文字：PostScript 名、空格与一位小数的字号，如 “Menlo-Regular 11.0”。
     static func fontDescription(_ theme: TextTheme) -> String {
         theme.fontName + " " + String(format: "%.1f", theme.fontSize)
     }
 
-    /// Diff 预览的补丁里唯一的一块：上下文、删除、新增、上下文四行，文字取当前语言。
-    static func previewHunk() -> DiffHunk? {
-        let context = AppLocalization.text("themes.preview.context")
-
+    /// Diff 预览的补丁：一段 Swift 代码的整份文件，改动一行、新增一行，删除与新增两行配对显示行内高亮。
+    static func previewDiff() -> RepositoryDiff? {
         let lines = [
-            "diff --git a/preview b/preview",
-            "--- a/preview",
-            "+++ b/preview",
-            "@@ -1,3 +1,3 @@",
-            " " + context,
-            "-" + AppLocalization.text("themes.preview.deleted"),
-            "+" + AppLocalization.text("themes.preview.added"),
-            " " + context,
+            "diff --git a/\(previewPath) b/\(previewPath)",
+            "--- a/\(previewPath)",
+            "+++ b/\(previewPath)",
+            "@@ -1,9 +1,10 @@",
+            " extension Station {",
+            "     /// Formats the latest reading.",
+            "     @MainActor",
+            "     func label(digits: Int = 1) -> String? {",
+            "-        let value = reading ?? 0",
+            "+        let value = reading ?? -1",
+            "         guard isOnline else { return nil }",
+            "+        let pattern = /[A-Z]+\\d*/",
+            "         print(\"\\(id): \\(value)\", self, true)",
+            "     }",
+            " }",
         ]
 
         let patch = Data((lines.joined(separator: "\n") + "\n").utf8)
-        return (try? RepositoryDiff(patch: patch))?.files.first?.hunks.first
+        return try? RepositoryDiff(patch: patch)
+    }
+
+    /// Diff 预览的补丁里唯一的一块。
+    static func previewHunk() -> DiffHunk? {
+        previewDiff()?.files.first?.hunks.first
+    }
+
+    /// 预览补丁两侧的语法片段：补丁就是整份文件，按与 Diff 区相同的方式重建两侧全文后着色。
+    static func previewSyntax() async -> DiffSyntax? {
+        guard let diff = previewDiff() else {
+            return nil
+        }
+
+        return await DiffSyntax.make(from: diff, oldPath: previewPath, newPath: previewPath)
     }
 }

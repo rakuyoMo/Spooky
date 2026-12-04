@@ -44,7 +44,7 @@ Wenn Sie zurückgehen und dann etwas Neues öffnen, entfallen die Orte, zu denen
 
 Mit den Schnellaktionen finden Sie etwas durch Tippen und bearbeiten es, ohne die Tastatur zu verlassen. Sie sind verfügbar, solange ein Repository angezeigt wird. Wählen Sie :ui[menu.file > quickActions.menu] (<kbd>⇧⌘A</kbd>).
 
-::screenshot[Die Schnellaktionen über einem Repository-Fenster, eingegeben ist „dark“. Das erste Ergebnis, der Branch feature/dark-mode, ist ausgewählt und zeigt seine Standardaktion und den Hinweis auf weitere Aktionen. Darunter stehen der Remote-Branch origin/feature/dark-mode, das dunkle Erscheinungsbild, das Thema Default (Dark) und zwei Commits, deren Nachrichten dark erwähnen.]{name="quick-actions" frame="window"}
+::screenshot[Die Schnellaktionen über einem Repository-Fenster, eingegeben ist „dark“. Das erste Ergebnis, der Branch feature/dark-mode, ist ausgewählt und zeigt seine Standardaktion und den Hinweis auf weitere Aktionen. Darunter stehen der Remote-Branch origin/feature/dark-mode, fünf dunkle GitHub-Themen und zwei Commits, deren Nachrichten dark erwähnen.]{name="quick-actions" frame="window"}
 
 Ohne Eingabe führt das Panel die Ansichten des Repositorys auf, dann Branches (den aktuellen zuerst), Worktrees, Remotes, Submodule, Remote-Branches, Tags, Stashes, Benutzerprofile sowie Erscheinungsbilder und Themen. Beim Tippen wird die Liste kürzer. Spooky sucht außerdem nach:
 

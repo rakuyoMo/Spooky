@@ -26,7 +26,7 @@ struct ThemeStoreTests {
         #expect([first.name, second.name, night.name] == ["New Theme", "New Theme 2", "New Theme 3"])
         #expect(first.id != second.id)
 
-        // 浅色外观新建的主题沿用 Default，深色外观沿用 Default (Dark)。
+        // 浅色外观新建的主题沿用 GitHub Light Default，深色外观沿用 GitHub Dark Default。
         #expect(first.colors == TextTheme.builtin[0].colors)
         #expect(night.colors == TextTheme.builtin[1].colors)
         #expect(TextTheme.current(dark: true, in: store) == night)
@@ -90,8 +90,8 @@ struct ThemeStoreTests {
         #expect(reopened.themes.map(\.id).contains(theme.id))
     }
 
-    /// 浅色、深色外观各自记住所选主题，Default 与 Default (Dark) 可以跨外观选用；
-    /// 删掉某一外观正在用的主题后，这一外观回到同外观的内置主题，深色不会落到浅色的 Default，另一外观的选择不变。
+    /// 浅色、深色外观各自记住所选主题，两套默认主题可以跨外观选用；
+    /// 删掉某一外观正在用的主题后，这一外观回到同外观的内置主题，深色不会落到浅色的默认主题，另一外观的选择不变。
     @Test("两种外观各自选择主题，删除所选主题后回到同外观的内置主题")
     func selectAndDelete() throws {
         let root = try Self.makeRoot()
@@ -100,11 +100,11 @@ struct ThemeStoreTests {
         let store = try Self.store(in: root)
         try store.installDefaultThemes()
 
-        let edited = try #require(store.themes.first { $0.name == "Default" })
+        let edited = try #require(store.themes.first { $0.name == "GitHub Light Default" })
         try store.update(edited.id) { $0.fontSize = 15 }
 
-        let day = try #require(store.themes.first { $0.name == "Default" })
-        let night = try #require(store.themes.first { $0.name == "Default (Dark)" })
+        let day = try #require(store.themes.first { $0.name == "GitHub Light Default" })
+        let night = try #require(store.themes.first { $0.name == "GitHub Dark Default" })
 
         // 两种外观各选一套，重新启动后互不影响。
         let dusk = try store.create(named: "Dusk", dark: true)
@@ -133,7 +133,7 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: restarted) == night)
         #expect(TextTheme.current(dark: false, in: restarted) == day)
 
-        // 只有深色外观用着 Ember：删掉后深色回到 Default (Dark)，浅色仍是 Aurora。
+        // 只有深色外观用着 Ember：删掉后深色回到 GitHub Dark Default，浅色仍是 Aurora。
         let ember = try store.create(named: "Ember", dark: true)
         store.select(aurora.id, dark: false)
 
@@ -141,7 +141,7 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: store) == night)
         #expect(TextTheme.current(dark: false, in: store) == aurora)
 
-        // 只有浅色外观用着 Aurora：删掉后浅色回到 Default，深色仍是 Cinder。
+        // 只有浅色外观用着 Aurora：删掉后浅色回到 GitHub Light Default，深色仍是 Cinder。
         let cinder = try store.create(named: "Cinder", dark: true)
 
         try store.delete(aurora.id)
@@ -149,7 +149,7 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: store) == cinder)
     }
 
-    /// 导出的文件只含颜色、字体与名称标识，导入后与原主题一致；同名时必须确认覆盖，
+    /// 导出的文件只含颜色、字形、字体与名称标识，导入后与原主题一致；同名时必须确认覆盖，
     /// 标识与已有主题重复时换成新标识，无效文件不导入。
     @Test("导出与导入主题文件")
     func importAndExport() throws {
@@ -162,14 +162,14 @@ struct ThemeStoreTests {
 
         let edited = TextTheme.current(dark: false, in: store)
 
-        // 导出的内容只有标识、名称、字体与颜色。
+        // 导出的内容只有标识、名称、字体、颜色与字形。
         let exported = root.appending(path: "Harbor.spookytheme")
         try edited.encoded().write(to: exported)
 
         let object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: exported)) as? [String: Any]
         )
-        #expect(Set(object.keys) == ["identifier", "name", "fontName", "fontSize", "colors"])
+        #expect(Set(object.keys) == ["identifier", "name", "fontName", "fontSize", "colors", "fontStyles"])
 
         // 在另一份存储里导入，内容与原主题一致，原文件保留在原处。
         let other = try Self.store(in: Self.makeRoot(cleanedBy: root))
@@ -214,7 +214,7 @@ struct ThemeStoreTests {
         #expect(try Self.themeFiles(root) == ["Harbor.spookytheme", "Twin.spookytheme"])
     }
 
-    /// 所选主题丢失、损坏或与其它主题重复时，按名称回退到目录里的 Default 或 Default (Dark)，而不是资源里的版本；
+    /// 所选主题丢失、损坏或与其它主题重复时，按名称回退到目录里的 GitHub Light Default 或 GitHub Dark Default，而不是资源里的版本；
     /// 它们的文件也损坏时用资源里的版本，损坏的文件列为无法加载。
     @Test("所选主题无法加载时按外观回退")
     func unloadableThemesFallBack() throws {
@@ -224,12 +224,12 @@ struct ThemeStoreTests {
         let store = try Self.store(in: root)
         try store.installDefaultThemes()
 
-        // 编辑过的 Default (Dark) 与资源里的版本不同，回退时能分辨取的是哪一份。
-        let edited = try #require(store.themes.first { $0.name == "Default (Dark)" })
+        // 编辑过的 GitHub Dark Default 与资源里的版本不同，回退时能分辨取的是哪一份。
+        let edited = try #require(store.themes.first { $0.name == "GitHub Dark Default" })
         try store.update(edited.id) { $0.fontSize = 15 }
 
-        let day = try #require(store.themes.first { $0.name == "Default" })
-        let night = try #require(store.themes.first { $0.name == "Default (Dark)" })
+        let day = try #require(store.themes.first { $0.name == "GitHub Light Default" })
+        let night = try #require(store.themes.first { $0.name == "GitHub Dark Default" })
         let theme = try store.create(named: "Ember", dark: true)
         let file = Self.themes(root).appending(path: "Ember.spookytheme")
 
@@ -245,7 +245,7 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: store) == theme)
         try FileManager.default.removeItem(at: duplicateFile)
 
-        // 所选主题的文件损坏后，深色外观回到目录里编辑过的 Default (Dark)，浅色外观不受影响。
+        // 所选主题的文件损坏后，深色外观回到目录里编辑过的 GitHub Dark Default，浅色外观不受影响。
         try Data("{".utf8).write(to: file)
 
         var reopened = try Self.store(in: root)
@@ -253,8 +253,8 @@ struct ThemeStoreTests {
         #expect(TextTheme.current(dark: true, in: reopened) == night)
         #expect(TextTheme.current(dark: false, in: reopened) == day)
 
-        // Default (Dark) 的文件也损坏时，深色外观用资源里的版本。
-        try Data("{".utf8).write(to: Self.themes(root).appending(path: "Default (Dark).spookytheme"))
+        // GitHub Dark Default 的文件也损坏时，深色外观用资源里的版本。
+        try Data("{".utf8).write(to: Self.themes(root).appending(path: "GitHub Dark Default.spookytheme"))
         reopened = try Self.store(in: root)
         #expect(TextTheme.current(dark: true, in: reopened) == TextTheme.builtin[1])
 

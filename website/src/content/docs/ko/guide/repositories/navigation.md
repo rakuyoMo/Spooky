@@ -44,7 +44,7 @@ description: "윈도우와 탭을 다루고, 뒤로 및 앞으로 이동하고, 
 
 빠른 동작을 쓰면 입력해서 무언가를 찾고, 키보드에서 손을 떼지 않고 그 항목에 동작을 실행할 수 있습니다. 저장소가 표시되어 있는 동안 사용할 수 있습니다. :ui[menu.file > quickActions.menu](<kbd>⇧⌘A</kbd>)을 선택합니다.
 
-::screenshot[개별 저장소 윈도우 위에 열린 빠른 동작. “dark”가 입력되어 있습니다. 첫 번째 결과인 브랜치 feature/dark-mode가 선택되어 있고, 기본 동작과 더 많은 동작에 대한 안내가 표시됩니다. 그 아래에 원격 브랜치 origin/feature/dark-mode, 어두운 모양, Default (Dark) 테마, 메시지에 dark가 들어간 커밋 두 개가 있습니다.]{name="quick-actions" frame="window"}
+::screenshot[개별 저장소 윈도우 위에 열린 빠른 동작. “dark”가 입력되어 있습니다. 첫 번째 결과인 브랜치 feature/dark-mode가 선택되어 있고, 기본 동작과 더 많은 동작에 대한 안내가 표시됩니다. 그 아래에 원격 브랜치 origin/feature/dark-mode, GitHub 다크 테마 다섯 개, 메시지에 dark가 들어간 커밋 두 개가 있습니다.]{name="quick-actions" frame="window"}
 
 아무것도 입력하지 않으면 패널에 저장소의 보기가 나오고, 이어서 브랜치(현재 브랜치가 맨 앞), 작업 트리, 원격, 하위 모듈, 원격 브랜치, 태그, 스태시, 사용자 프로필, 모양과 테마가 나옵니다. 입력하면 목록이 좁혀집니다. Spooky는 다음도 찾습니다.
 
