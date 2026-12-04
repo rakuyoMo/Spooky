@@ -21,7 +21,7 @@ struct RevisionComparisonView: View {
     /// 变更集摘要行左侧有全部展开 / 收起；分支整理的详情里没有，摘要靠右完整显示。
     var showsExpandAll = true
 
-    /// 读取失败时在内容上方显示诊断。
+    /// 读取失败时在内容上方显示诊断；两侧还没定下来时显示读取中。
     var body: some View {
         VStack(spacing: 0) {
             if showsHeader {
@@ -35,11 +35,12 @@ struct RevisionComparisonView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if state.showsChangeset {
-                ScrollView {
-                    changeset
-                }
-                .reloadsOnDiffPreferenceChange { state.reloadDiffs() }
+            if !state.isActive {
+                // 分支整理在算分叉点、请求在核对源分支提交时，比较的两侧还没定下来
+                LoadingStateView()
+            } else if state.showsChangeset {
+                changeset
+                    .reloadsOnDiffPreferenceChange { state.reloadDiffs() }
             } else {
                 commitList
             }
@@ -81,10 +82,12 @@ struct RevisionComparisonView: View {
         .background(.bar)
     }
 
-    /// 目标独有的提交，滚到最后一行时续载；双击打开提交详情。
+    /// 目标独有的提交，滚到最后一行时续载；双击打开提交详情。第一页读出之前显示读取中。
     @ViewBuilder
     private var commitList: some View {
-        if state.commits.isEmpty, !state.isLoadingCommits {
+        if state.commits.isEmpty, state.isLoadingCommits {
+            LoadingStateView()
+        } else if state.commits.isEmpty {
             EmptyStateView(title: AppLocalization.text("history.empty"), message: "", symbol: "clock")
         } else {
             List(state.commits) { commit in
@@ -101,9 +104,14 @@ struct RevisionComparisonView: View {
         }
     }
 
-    /// 改动摘要、全部展开 / 收起与逐个文件的补丁。
+    /// 改动摘要、全部展开 / 收起与逐个文件；文件行可以点选与右键，展开时才读取补丁。
     private var changeset: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        ChangesetFileList(
+            files: state.changes,
+            selection: $state.fileSelection,
+            expandedPaths: $state.expandedPaths,
+            loadDiff: { state.loadDiff($0) }
+        ) {
             ChangesetSummaryBar(
                 changes: state.changes,
                 expanded: state.allItemsExpanded,
@@ -116,50 +124,37 @@ struct RevisionComparisonView: View {
                     .controlSize(.small)
                     .padding(20)
             }
-
-            ForEach(state.changes) { file in
-                fileSection(file)
-                Divider()
-            }
-        }
-    }
-
-    /// 单个文件，展开时才读取补丁；右键用比较工具比较这个文件在两侧的版本。
-    private func fileSection(_ file: CommitFileChange) -> some View {
-        ChangesetFileRow(
-            isExpanded: Binding(
-                get: { state.expandedPaths.contains(file.path) },
-                set: {
-                    if $0 {
-                        state.expandedPaths.insert(file.path)
-                        state.loadDiff(file.path)
-                    } else {
-                        state.expandedPaths.remove(file.path)
-                    }
-                }
-            )
-        ) {
-            CommitFileLabel(file: file)
-        } menu: {
-            menu(for: file)
-        } diff: {
+        } menu: { files in
+            menu(for: files)
+        } diff: { file in
             fileDiff(file.path)
         }
     }
 
-    /// 文件的右键菜单：复制路径，用比较工具比较这个文件在两侧的版本；标题写仓库内的完整路径。
+    /// 文件的右键菜单：用比较工具比较文件在两侧的版本；单个文件时先有复制路径两项，标题写仓库内的完整路径，多个文件时标题写数量。
+    ///
+    /// - Parameter files: 实际作用的文件，按显示的先后。
     @ViewBuilder
-    private func menu(for file: CommitFileChange) -> some View {
-        ForEach(ChangesetFileMenu.copyActions(session: session, paths: [file.path])) { action in
-            Button(action.title, action: action.perform)
+    private func menu(for files: [CommitFileChange]) -> some View {
+        let single = files.count == 1 ? files.first : nil
+
+        if let single {
+            ForEach(ChangesetFileMenu.copyActions(session: session, paths: [single.path])) { action in
+                Button(action.title, action: action.perform)
+            }
         }
 
         if let base = state.base, let target = state.target {
-            Divider()
+            if single != nil {
+                Divider()
+            }
 
-            Button(AppLocalization.text("externalTool.openDiffAt", file.path, target.title)) {
+            Button(
+                single.map { AppLocalization.text("externalTool.openDiffAt", $0.path, target.title) }
+                    ?? AppLocalization.text("externalTool.openDiffItemsAt", files.count, target.title)
+            ) {
                 session.openDiffTool(
-                    [ComparedFile(path: file.path, originalPath: file.originalPath)],
+                    files.map { ComparedFile(path: $0.path, originalPath: $0.originalPath) },
                     left: .commit(base.id),
                     right: .commit(target.id),
                     names: (base.title, target.title)

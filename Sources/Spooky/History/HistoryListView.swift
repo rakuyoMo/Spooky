@@ -585,7 +585,7 @@ struct HistoryCommitTable: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.documentView = table
 
-        // 换范围时窗口会重建列表，滚动位置随滚随记在历史状态里，新建的列表才接得上
+        // 窗口从别的视图换到历史时新建列表，滚动位置随滚随记在历史状态里，新建的列表才接得上
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
             context.coordinator,

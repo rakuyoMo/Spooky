@@ -9,7 +9,8 @@ import Testing
 
 /// 语法着色必须识别出常见语言、识别失败时退回纯文本，且每行的片段与原文逐码元对齐，否则颜色会错位。
 struct SyntaxHighlighterTests {
-    /// 记号按类别映射到主题的颜色键；块注释切到所跨的每一行，字符串里的转义沿用字符串的颜色；分层的函数类别覆盖名称色，没有颜色规则的记号沿用正文。
+    /// 记号按类别映射到主题的颜色键；块注释切到所跨的每一行，Swift 字符串里的转义与插值同属插值一类，两侧仍是字符串；
+    /// 分层的函数类别覆盖名称色，类名、类型与参数各有颜色，没有颜色规则的记号沿用正文。
     @Test("程序语言的记号、跨行注释与类别回退")
     func codeTokens() async throws {
         let text = "@MainActor func run(_ value: Int) {\n  /* 注释\n  继续 */ let s = \"a\\\"b\" + 42\n#if DEBUG\n}"
@@ -22,8 +23,8 @@ struct SyntaxHighlighterTests {
             "func": .keyword,
             "run": .function,
             "_": .keyword,
-            "value": .identifier,
-            "Int": .keyword,
+            "value": .parameter,
+            "Int": .type,
         ])
 
         #expect(styles(of: "  /* 注释", lines[1]) == ["/* 注释": .comment])
@@ -31,13 +32,15 @@ struct SyntaxHighlighterTests {
         let third = styles(of: "  继续 */ let s = \"a\\\"b\" + 42", lines[2])
         #expect(third["  继续 */"] == .comment)
         #expect(third["let"] == .keyword)
-        #expect(third["="] == .symbol)
-        #expect(third["\"a\\\"b\""] == .string)
+        #expect(third["="] == .operator)
+        #expect(third["\"a"] == .string)
+        #expect(third["\\\""] == .interpolation)
+        #expect(third["b\""] == .string)
         #expect(third["42"] == .number)
-        #expect(styles(of: "#if DEBUG", lines[3]) == ["#if": .keyword, "DEBUG": .keyword])
+        #expect(styles(of: "#if DEBUG", lines[3]) == ["#if": .keyword, "DEBUG": .type])
         #expect(lines[4] == [SyntaxSpan(length: 1, style: nil)])
 
-        // 函数调用的分层类别覆盖名称色，类名仍保持标识符色
+        // 函数调用的分层类别覆盖名称色，声明与继承的类名是类名色
         let rust = "fn main() { run(); }"
         let rustStyles = styles(of: rust, try #require(await SyntaxHighlighter.highlight(rust, as: "rust").first))
         #expect(rustStyles["main"] == .function)
@@ -45,20 +48,22 @@ struct SyntaxHighlighterTests {
 
         let swift = "class A: B {}"
         let swiftStyles = styles(of: swift, try #require(await SyntaxHighlighter.highlight(swift, as: "swift").first))
-        #expect(swiftStyles["A"] == .identifier)
-        #expect(swiftStyles["B"] == .identifier)
+        #expect(swiftStyles["A"] == .className)
+        #expect(swiftStyles["B"] == .className)
 
-        // 没有颜色规则的正则与名称沿用正文
-        let javascript = "const re = /a+b/g;"
-        let jsSpans = try #require(await SyntaxHighlighter.highlight(javascript, as: "javascript").first)
-        #expect(styles(of: javascript, jsSpans)["/a+b/g"] == nil)
+        // 正则字面量与 Lisp 列表开头的名字各有颜色，属性访问没有颜色规则，沿用正文
+        let javascript = "const re = /a+b/g; re.lastIndex;"
+        let jsStyles = styles(of: javascript, try #require(await SyntaxHighlighter.highlight(javascript, as: "javascript").first))
+        #expect(jsStyles["/a+b/g"] == .regexp)
+        #expect(jsStyles["lastIndex"] == nil)
 
         let clojure = "(println \"x\")"
         let clojureSpans = try #require(await SyntaxHighlighter.highlight(clojure, as: "clojure").first)
-        #expect(styles(of: clojure, clojureSpans)["println"] == nil)
+        #expect(styles(of: clojure, clojureSpans)["println"] == .tagName)
     }
 
-    /// 标签、属性、样式表、Markdown 与 JSON 的结构各自着色，代码块跨行延续；属性值按直接父类别取色。
+    /// 标签、属性、样式表、Markdown 与 JSON 的结构各自着色，代码块跨行延续；属性值按直接父类别取色，
+    /// JSON 里另外标成关键字的 true、null 仍按字面量着色。
     @Test("标记语言、样式表、Markdown 与 JSON")
     func documentTokens() async throws {
         let tag = "<view id=\"main\"/><!-- c -->"
@@ -66,7 +71,9 @@ struct SyntaxHighlighterTests {
         try #require(xml.count == 1)
 
         #expect(styles(of: tag, xml[0]) == [
-            "<view ": .xmlTag,
+            "<": .xmlTag,
+            "view": .tagName,
+            " ": .xmlTag,
             "id": .attributeName,
             "=": .xmlTag,
             "\"main\"": .attributeValue,
@@ -74,15 +81,24 @@ struct SyntaxHighlighterTests {
             "<!-- c -->": .comment,
         ])
 
-        let rule = ".box { color: #fff; }"
+        // 类选择器与标签、伪类选择器分开着色
+        let rule = "a:hover, .box { color: #fff; }"
         let css = await SyntaxHighlighter.highlight(rule, as: "css")
         try #require(css.count == 1)
-        #expect(styles(of: rule, css[0]) == [".box": .cssSelector, "color": .attributeName, "#fff": .number])
 
-        let document = "# 标题\n**粗** 与 `code` [链接](https://example.com)\n```\nlet x\n```"
+        #expect(styles(of: rule, css[0]) == [
+            "a:hover": .cssTagSelector,
+            ".box": .cssSelector,
+            "color": .attributeName,
+            "#fff": .number,
+        ])
+
+        let document = "# 标题\n**粗** 与 `code` [链接](https://example.com)\n```\nlet x\n```\n- 项\n> 引用"
         let markdown = await SyntaxHighlighter.highlight(document, as: "markdown")
-        try #require(markdown.count == 5)
+        try #require(markdown.count == 7)
         #expect(styles(of: "# 标题", markdown[0]) == ["# 标题": .heading])
+        #expect(styles(of: "- 项", markdown[5]) == ["-": .delimiter])
+        #expect(styles(of: "> 引用", markdown[6]) == ["> 引用": .quote])
 
         let inline = styles(of: "**粗** 与 `code` [链接](https://example.com)", markdown[1])
         #expect(inline["**粗**"] == .stronglyEmphasized)
@@ -97,10 +113,11 @@ struct SyntaxHighlighterTests {
 
         let jsonStyles = styles(of: object, json[0])
         #expect(jsonStyles["\"a\""] == .attributeName)
-        #expect(jsonStyles["{"] == .symbol)
-        #expect(jsonStyles[","] == .symbol)
+        #expect(jsonStyles["{"] == .punctuation)
+        #expect(jsonStyles[","] == .punctuation)
         #expect(jsonStyles["1"] == .number)
-        #expect(jsonStyles["true"] == .keyword)
+        #expect(jsonStyles["true"] == .literal)
+        #expect(jsonStyles["null"] == .literal)
 
         // XML 及嵌入的 XML 属性值使用独立颜色，声明与其它语法里的字符串保留字符串色
         let attributes: [(String, String, String, SyntaxStyle)] = [

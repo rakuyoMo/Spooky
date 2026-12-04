@@ -138,8 +138,9 @@ enum UserProfiles {
 
 // MARK: - UserProfilesSettingsView
 
-/// User Profiles 设置页：左侧档案列表与增删按钮，右侧所选档案的详情与编辑入口。
+/// 身份档案区：左侧档案列表与增删按钮，右侧所选档案的详情与编辑入口。
 struct UserProfilesSettingsView: View {
+
     /// 读取本机签名密钥的主机引擎。
     let hosts: HostEngine
 
@@ -159,9 +160,12 @@ struct UserProfilesSettingsView: View {
     @State
     private var deleting: UserProfile?
 
-    /// 250 pt 列表、8 pt 间距与带边框的详情，底部是说明文字。
+    /// 区标题、250 pt 列表与带边框的详情，底部是说明文字。
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(AppLocalization.text("settings.profiles"))
+                .fontWeight(.semibold)
+
             HStack(alignment: .top, spacing: 8) {
                 profileList
                     .frame(width: 250)
@@ -170,12 +174,12 @@ struct UserProfilesSettingsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(AppPalette.color("general_border_color")))
             }
+            .frame(height: 222)
 
             Text(AppLocalization.text("profiles.help"))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(20)
-        .frame(width: 900, height: 381)
         .alert(
             AppLocalization.text("profiles.delete.title"),
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

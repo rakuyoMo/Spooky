@@ -176,13 +176,16 @@ public enum SidebarRefTree {
         return references.filter { keep.contains($0.id) }
     }
 
-    /// 标签按名称排序：名字按 ``ReferenceOrder/precedes(_:_:)`` 比较，不看分支的优先名。
+    /// 标签按名称排序：升序时同一版本的预发布标签排在正式版之前，降序时反过来。
     public static func sortedTags(_ tags: [RepositoryReference], order: SidebarTagOrder) -> [RepositoryReference] {
-        tags.sorted { lhs, rhs in
-            order == .nameAscending
-                ? ReferenceOrder.precedes(lhs.name, rhs.name)
-                : ReferenceOrder.precedes(rhs.name, lhs.name)
-        }
+        tags
+            .map { tag in (key: tagSortKey(tag.name), tag: tag) }
+            .sorted { lhs, rhs in
+                order == .nameAscending
+                    ? ReferenceOrder.precedes(lhs.key, rhs.key)
+                    : ReferenceOrder.precedes(rhs.key, lhs.key)
+            }
+            .map(\.tag)
     }
 
     /// 一组本地分支的条目：过滤时只留名字匹配的，显示名是分支名，按公共顺序排列。
@@ -201,11 +204,13 @@ public enum SidebarRefTree {
         in snapshot: ReferenceSnapshot,
         filter: String,
         limit: Int,
-        including: Set<String>
+        including: Set<String>,
+        excluding: Set<String> = []
     ) -> [Entry] {
         // 远端名带斜杠时，最长前缀保证不会混入其它远端的分支；符号引用只用来标记默认分支
         let references = snapshot.references.filter {
-            $0.isRemote && $0.symbolicTarget == nil && snapshot.remote(for: $0)?.name == remote.name
+            $0.isRemote && $0.symbolicTarget == nil && !excluding.contains($0.id)
+                && snapshot.remote(for: $0)?.name == remote.name
         }
 
         let shown =
@@ -236,6 +241,16 @@ public enum SidebarRefTree {
                 : tags.filter { matches($0.name, filter: filter) }
 
         return sortedTags(shown, order: order).map { Entry(reference: $0, name: $0.name) }
+    }
+
+    /// 为三段式的正式版本生成排序键，兼容带 `v` 前缀和放在文件夹里的版本名。
+    private static func tagSortKey(_ name: String) -> String {
+        guard name.contains(/(?:^|\/)[vV]?[0-9]+\.[0-9]+\.[0-9]+$/) else {
+            return name
+        }
+
+        // “.” 排在预发布分隔符 “-” 之后，且 Git 标签名不能以 “.” 结尾，排序键不会与已有名称重合
+        return name + "."
     }
 
     /// 生成一级节点：只剩一段的是引用，其余按第一段归入文件夹，文件夹放在它第一个子项出现的位置。

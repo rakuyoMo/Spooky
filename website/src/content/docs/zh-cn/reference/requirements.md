@@ -36,6 +36,7 @@ Spooky 用到了 Git 2.41.0 才有的功能，更旧的版本用不了。
 | 想用 | 需要 |
 |---|---|
 | Git LFS | 仓库所在的机器上装有 Git LFS 2.9.0 或更高版本，在那里 Git 用的 `PATH` 里能找到 |
+| SVN | 这台 Mac 上的 Git 能运行 `git svn`，并装有 Subversion 的 Perl 绑定。见 [Git 与 SVN](/guide/advanced/svn/#requirements)。 |
 | sshfs 挂载 | Mac 上装有 sshfs，以及 macFUSE 或 FUSE-T |
 | SMB 挂载 | 服务器打开了 SMB 文件共享 |
 | Pull Request 与 Merge Request | github.com、GitLab.com 的账号，或 9.0 及更高版本的私有部署 GitLab 的账号 |

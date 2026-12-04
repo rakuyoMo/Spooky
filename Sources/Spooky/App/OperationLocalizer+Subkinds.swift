@@ -269,6 +269,7 @@ extension OperationLocalizer {
         case .publishPush: AppLocalization.text("publish.push.title")
         case .loadChecks: AppLocalization.text("pullRequests.loadChecks.title")
         case .loadCheckLog: AppLocalization.text("pullRequests.loadCheckLog.title")
+        case .loadCheckSteps: AppLocalization.text("pullRequests.loadCheckSteps.title")
         case .loadLabels: AppLocalization.text("pullRequests.loadLabels.title")
         case .loadIssues: AppLocalization.text("pullRequests.loadIssues.title")
         case .loadMembers: AppLocalization.text("pullRequests.loadMembers.title")

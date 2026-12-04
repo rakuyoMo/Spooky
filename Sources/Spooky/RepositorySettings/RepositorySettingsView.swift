@@ -55,24 +55,28 @@ struct RepositorySettingsView: View {
     @State
     private var failure: AppFailure?
 
-    /// 头部固定 52 pt，内容区可滚动。
+    /// 头部固定 52 pt，内容区可滚动；连着仓库、第一次读出之前显示读取中。
     var body: some View {
         VStack(spacing: 0) {
             header
 
             Divider()
 
-            ScrollView {
-                SettingTable {
-                    if let failure {
-                        FailureDetailsView(failure: failure)
-                            .padding(20)
-                    } else if let settings, let summary, let lfs {
-                        content(settings, summary: summary, lfs: lfs)
+            if failure == nil, settings == nil, session.isConnected {
+                LoadingStateView()
+            } else {
+                ScrollView {
+                    SettingTable {
+                        if let failure {
+                            FailureDetailsView(failure: failure)
+                                .padding(20)
+                        } else if let settings, let summary, let lfs {
+                            content(settings, summary: summary, lfs: lfs)
+                        }
                     }
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(minWidth: 480, minHeight: 300)

@@ -97,7 +97,7 @@ extension ServerDirectoryBrowser {
         }
     }
 
-    /// 子目录列表：双击进入，Git 工作区带标记，不能读取的变淡。
+    /// 子目录列表：双击整行即可进入可读目录，Git 工作区带标记，不能读取的变淡。
     private var list: some View {
         List(entries, id: \.path, selection: $selection) { entry in
             HStack(spacing: 6) {
@@ -116,12 +116,14 @@ extension ServerDirectoryBrowser {
                 }
             }
             .opacity(entry.isReadable ? 1 : 0.5)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                if entry.isReadable {
-                    go(to: entry.path)
-                }
+        }
+        .contextMenu(forSelectionType: String.self, menu: { _ in EmptyView() }) { paths in
+            // 由列表处理整行双击，只有命中可读目录时才切换路径。
+            guard let path = paths.first, let entry = entries.first(where: { $0.path == path && $0.isReadable }) else {
+                return
             }
+
+            go(to: entry.path)
         }
         .overlay {
             if isLoading {

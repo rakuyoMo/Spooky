@@ -34,29 +34,31 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 
 ## 主题 {#themes}
 
-主题决定 Diff 与文件内容用的字体和颜色。Spooky 自带两个：浅色外观用的 Default，深色外观用的 Default (Dark)。
+主题决定 Diff 与文件内容用的字体、颜色和字形。Spooky 自带 GitHub 系列、One Dark、Dracula、Material Oceanic、Material Lighter 和 Mariana · Rakuyo。装有 Xcode 时，Spooky 启动后也会列出它的编辑器预设。
+
+浅色外观默认用 GitHub Light Default，深色外观默认用 GitHub Dark Default。GitHub 系列还包括这两个主题的高对比度版本、适合红绿色盲与蓝黄色盲的版本，以及 GitHub Dark Dimmed。
 
 列表里选中的主题，就是当前外观在用的主题。浅色与深色各记各的。想给另一种外观选主题，先换到那种外观。快捷操作里的 :ui[quickActions.applyTheme] 也能切换主题。
 
-::screenshot[设置窗口的主题页。左边的列表里有 Default 与 Default (Dark)，选中的是 Default，列表底部有添加与移除按钮。右边是一个显示 Menlo-Regular 11.0 的字体框，一个按各自颜色列出纯文本、关键字、字符串、注释等文字类别的列表，以及标着字体颜色、背景、选区、新增、删除的几个色块。最下面是一小段 Diff 预览，有未改动、删除与新增的行。]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 66.7,56.9 61.1,82.7"}
+::screenshot[设置窗口的主题页。左边的列表里是可用的主题，选中的是当前外观的默认主题，列表底部有添加与移除按钮。右边是一个显示 Menlo-Regular 11.0 的字体框，和一个按各自颜色列出纯文本、关键字、类型、内置名称等文字类别的列表。列表下面是所选类别的字体颜色色块与粗体、斜体按钮，再往右是标着背景、选区、新增、删除、行内新增、行内删除的几个色块。最下面是一小段用这些颜色显示的 Swift 代码 Diff 预览，改动的词标了出来。]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 80.6,56.9 80,82.7"}
 
 1. 主题列表
 2. :ui[themes.add] 与 :ui[themes.remove]
 3. 字体
 4. 语法着色区分的各类文字
-5. 色块
+5. 色块与字形按钮
 6. 用这个主题显示的 Diff 预览
 
 ### 新建与编辑主题 {#edit-theme}
 
-1. 点列表下方的添加按钮。Spooky 按当前外观的内置主题配色添加 :ui[themes.newName]，并选中它的名字。
+1. 点列表下方的添加按钮。Spooky 按当前外观的默认主题配色添加 :ui[themes.newName]，并选中它的名字。
 2. 输入名字，按 <kbd>Return</kbd>。
 3. 点字体框，在字体面板里选字体和字号。
-4. 在列表里选一类文字，点 :ui[themes.text] 改它的颜色。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 与 :ui[themes.deleted] 设置文字周围的颜色。
+4. 在列表里选一类文字，点 :ui[themes.text] 改它的颜色，用 :ui[themes.fontStyle] 的两个按钮把它设成粗体或斜体。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 与 :ui[themes.deleted] 设置文字周围的颜色，:ui[themes.inlineAdded] 与 :ui[themes.inlineDeleted] 标出一行里改动的词。
 
 改动立即保存，预览也跟着变。之后想改名，选中主题按 <kbd>Return</kbd>。
 
-内置的两个主题可以编辑，但不能改名或删除。删除别的主题时，选中它并点移除按钮。Spooky 会先问一下，删除之后不能撤销。用着这个主题的外观会回到它的内置主题。
+主题预设可以编辑，但不能改名或删除。删除别的主题时，选中它并点移除按钮。Spooky 会先问一下，删除之后不能撤销。用着这个主题的外观会回到它的默认主题。
 
 ### 分享主题 {#share-themes}
 
@@ -76,7 +78,7 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | 打开 | 按代码的语言着色 |
-| :ui[text.syntaxColoringInDiffs] | 关闭 | Diff 里也用语法着色。需要先打开语法着色。 |
+| :ui[text.syntaxColoringInDiffs] | 打开 | Diff 里也用语法着色。需要先打开语法着色。 |
 | :ui[text.showInvisibles] | 关闭 | 用符号标出空格、Tab 与换行 |
 | :ui[text.tabWidth] | 4 | 一个 Tab 占几个空格，1 到 100 |
 

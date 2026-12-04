@@ -267,9 +267,8 @@
 "themes.selection" = "Selection";
 "themes.added" = "Added";
 "themes.deleted" = "Deleted";
-"themes.preview.context" = "Unchanged text";
-"themes.preview.added" = "Added text";
-"themes.preview.deleted" = "Deleted text";
+"themes.inlineAdded" = "Inline Added";
+"themes.inlineDeleted" = "Inline Deleted";
 "remoteError.invalidHost" = "Invalid SSH Host Alias";
 "remoteError.invalidHost.help" = "Enter one host alias from ~/.ssh/config, without a username or port.";
 "remoteError.absolutePathRequired" = "Absolute Path Required";
@@ -597,26 +596,44 @@
 "themes.newName" = "New Theme";
 "themes.fontLabel" = "Font";
 "themes.text" = "Font Color";
+"themes.bold" = "Bold";
+"themes.italic" = "Italic";
+"themes.fontStyle" = "Font Style";
 "themes.token.text" = "Plain Text";
 "themes.token.invisible" = "Invisible Character";
 "themes.token.keyword" = "Keyword";
+"themes.token.type" = "Type";
+"themes.token.builtIn" = "Built-in";
+"themes.token.literal" = "Literal";
 "themes.token.identifier" = "Identifier";
+"themes.token.parameter" = "Parameter";
+"themes.token.className" = "Class Name";
 "themes.token.function" = "Function";
 "themes.token.number" = "Number";
 "themes.token.string" = "String";
+"themes.token.interpolation" = "String Interpolation";
+"themes.token.regexp" = "Regular Expression";
 "themes.token.symbol" = "Symbol";
+"themes.token.operator" = "Operator";
+"themes.token.punctuation" = "Punctuation";
 "themes.token.comment" = "Comment";
+"themes.token.docTag" = "Documentation Tag";
 "themes.token.preprocessor" = "Preprocessor Statement";
 "themes.token.xmlTag" = "XML Tag";
+"themes.token.tagName" = "Tag Name";
 "themes.token.attributeName" = "Attribute Name";
 "themes.token.attributeValue" = "Attribute Value";
 "themes.token.cssSelector" = "CSS Selector";
-"themes.token.heading" = "Heading(Markdown)";
-"themes.token.codeBlock" = "Code Block(Markdown)";
-"themes.token.delimiter" = "Delimiter(Markdown)";
+"themes.token.cssTagSelector" = "CSS Tag Selector";
+"themes.token.heading" = "Heading (Markdown)";
+"themes.token.delimiter" = "List Marker (Markdown)";
 "themes.token.emphasized" = "Emphasized";
 "themes.token.stronglyEmphasized" = "Strongly Emphasized";
-"themes.token.url" = "URL(Markdown)";
+"themes.token.codeBlock" = "Code Block (Markdown)";
+"themes.token.url" = "URL (Markdown)";
+"themes.token.quote" = "Quote (Markdown)";
+"themes.token.addition" = "Added Line (Patch)";
+"themes.token.deletion" = "Deleted Line (Patch)";
 "themes.add" = "Add Theme";
 "themes.remove" = "Remove Theme";
 "themes.delete.title" = "Delete Theme?";
@@ -1776,6 +1793,7 @@
 "settings.appearance" = "Appearance";
 "settings.gitConfig" = "Git Config";
 "settings.integration" = "Integration";
+"settings.toolbar" = "Toolbar";
 "settings.appearance.label" = "Appearance:";
 "appIcon.series.hideAndSeek" = "Hide and Seek";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2184,6 +2202,41 @@
 "browse.empty" = "No Folders";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "Clone SVN Repository";
+"svn.clone.message" = "Enter the SVN URL and the destination folder on this Mac.";
+"svn.layout" = "Layout";
+"svn.layout.single" = "Single Path";
+"svn.layout.standard" = "Standard (trunk/branches/tags)";
+"svn.layout.custom" = "Custom Paths";
+"svn.trunk" = "Trunk";
+"svn.branches" = "Branches";
+"svn.tags" = "Tags";
+"svn.remotes" = "SVN Remotes";
+"svn.gitRemotes" = "Git Remotes";
+"svn.actions" = "SVN actions for %@";
+"svn.fetch" = "Fetch SVN Revisions";
+"svn.update" = "Update Current Branch from SVN";
+"svn.publish" = "Publish to SVN";
+"svn.verify" = "Verify SVN Publication";
+"svn.confirm" = "Publish %2$lld commits to %1$@? Local Git commit hashes may change.";
+"svn.failure" = "SVN Operation Failed";
+"svn.error.unavailable" = "Install git-svn and its Subversion Perl bindings, or select a Git with working git-svn in Git settings.";
+"svn.error.authentication" = "SVN rejected access or usable credentials were unavailable. Sign in with the local SVN client and check your permissions, then try again.";
+"svn.error.certificate" = "SVN could not verify the server certificate. Check the certificate and configure trust in the local SVN client, then try again.";
+"svn.error.target" = "The current branch, SVN destination, or commits could not be confirmed. Check the SVN remote and start again.";
+"svn.error.destination" = "Choose an empty destination folder for the SVN clone.";
+"svn.error.dirty" = "Commit or stash local changes and finish any Git operation in progress.";
+"svn.error.history" = "Publish requires a linear series of non-empty commits. Review the local history before publishing.";
+"svn.error.empty" = "The current branch has no commits to publish to SVN.";
+"svn.error.behind" = "SVN has newer revisions. Update the current branch from SVN and confirm the publication again.";
+"svn.error.pending" = "Verify the previous publication before publishing again. If local commits still include published changes, update the branch from SVN and verify again.";
+"svn.error.command" = "The Git or SVN client could not complete the operation. Check the repository or connection and try again.";
+"svn.result.revisions" = "Confirmed SVN revisions: %@";
+"svn.result.remaining" = "Commits still to publish: %lld";
+"svn.result.unknown" = "Publication requires verification.";
+"clone.phase.svnRevision" = "SVN revision";
+
 "scan.menu" = "Search for Repositories…";
 "scan.title" = "Search for Repositories";
 "scan.message" = "Finds Git repositories inside the folder you choose, on this Mac or on a server. Nothing outside that folder is searched.";
@@ -2544,7 +2597,8 @@
 "lfs.patternsRemain" = "Patterns Weren’t Removed";
 "lfs.patternsRemain.help" = "Git LFS couldn’t remove these patterns from .gitattributes. Remove them with “Open in Editor” in the repository settings.";
 
-"settings.accounts" = "Accounts";
+"settings.accounts" = "Accounts & Identities";
+"accounts.hosting" = "Hosting Accounts";
 "accounts.help" = "Spooky uses these accounts for pull requests and merge requests. Git also uses them to authenticate with HTTPS remotes that belong to these accounts. Tokens are stored only in your keychain.";
 "accounts.service" = "Service";
 "accounts.instance" = "Instance";
@@ -2592,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Enter the address of your GitLab server, with its port and path if it has them, and a personal access token with the “api” scope.";
 "accounts.message.gitlabPassword" = "Enter the address of your GitLab server, with its port and path if it has them, and your username and password. Spooky uses the password only to get a token and doesn’t save it. This works with GitLab 18.11 or earlier when the server doesn’t require OAuth application credentials and allows Git over HTTPS with a password, and your account has a GitLab or LDAP password and doesn’t use two-factor authentication.";
 "hosting.error.unauthorized" = "The Token Was Rejected";
-"hosting.error.unauthorized.help" = "The token is invalid, has expired or was revoked. Re-authenticate the account in Settings → Accounts.";
+"hosting.error.unauthorized.help" = "The token is invalid, has expired or was revoked. Re-authenticate the account in Settings → Accounts & Identities.";
 "hosting.error.forbidden" = "Permission Denied";
 "hosting.error.forbidden.help" = "The token lacks a required scope, or the account can’t access this project. Re-authenticate with the required scopes, or ask for access to the project.";
 "hosting.error.rateLimited" = "Rate Limit Exceeded";
@@ -2683,8 +2737,8 @@
 "mr.checks.empty.message" = "This merge request has no pipeline.";
 "pr.noSelection" = "No pull request selected";
 "mr.noSelection" = "No merge request selected";
-"pr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts to see its pull requests.";
-"mr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts to see its merge requests.";
+"pr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts & Identities to see its pull requests.";
+"mr.noAccount.message" = "“%1$@” is on %2$@. Add an account for it in Settings → Accounts & Identities to see its merge requests.";
 "pr.fetchHead.title" = "Fetch %@";
 "mr.fetchHead.title" = "Fetch %@";
 "pr.forBranch.create" = "Create New Pull Request from “%@”…";
@@ -2714,7 +2768,7 @@
 "pullRequests.associate" = "Associate…";
 "pullRequests.associate.title" = "Associate Remote";
 "pullRequests.associate.message" = "Choose the account and the project on the hosting service that “%@” belongs to.";
-"pullRequests.associate.noAccounts" = "Add an account in Settings → Accounts first.";
+"pullRequests.associate.noAccounts" = "Add an account in Settings → Accounts & Identities first.";
 "pullRequests.associate.submit" = "Associate";
 "pullRequests.block.checking" = "The hosting service is still checking whether this can be merged. Try again in a moment.";
 "pullRequests.block.conflicts" = "The source branch conflicts with the target branch. Resolve the conflicts first.";
@@ -2800,6 +2854,12 @@
 "pullRequests.loadCheckLog.title" = "Load CI/CD Log";
 "pullRequests.checks.log.empty" = "This job has no log.";
 "pullRequests.checks.log.loading" = "Loading Log…";
+"pullRequests.loadCheckSteps.title" = "Load CI/CD Steps";
+"pullRequests.checks.steps.loading" = "Loading Steps…";
+"pullRequests.checks.steps.empty" = "No steps yet.";
+"pullRequests.checks.steps.pending" = "This job is queued and has no steps yet.";
+"pullRequests.checks.steps.liveNotice" = "Live logs are available on GitHub. The full log appears here when the job finishes.";
+"pullRequests.checks.openInBrowser" = "Open in Browser";
 "pullRequests.loadChecks.title" = "Load CI/CD Status";
 "pullRequests.loadIssues.title" = "Load Issues";
 "pullRequests.loadMembers.title" = "Load Members";
@@ -2811,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebase";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Token Missing";
-"pullRequests.missingToken.message" = "The token of “%@” isn’t in your keychain. Re-authenticate the account in Settings → Accounts.";
+"pullRequests.missingToken.message" = "The token of “%@” isn’t in your keychain. Re-authenticate the account in Settings → Accounts & Identities.";
 "pullRequests.noAccount.title" = "No %@ Account";
 "pullRequests.noDescription" = "No description given";
 "pullRequests.noProjects" = "None of the remotes is on the instance of the selected account.";
@@ -2855,12 +2915,12 @@
 "publish.loadOwners.title" = "Load Owners";
 "publish.checkName.title" = "Check Repository Name";
 "editor.completesIssues" = "Enable service integration plugins";
-"editor.completesIssues.help" = "Completes issue numbers after “#” in commit messages. The repository’s remote needs an account in Settings → Accounts.";
+"editor.completesIssues.help" = "Completes issue numbers after “#” in commit messages. The repository’s remote needs an account in Settings → Accounts & Identities.";
 "pr.filter.with" = "With Pull Request";
 "mr.filter.with" = "With Merge Request";
 "pr.filter.without" = "Without Pull Request";
 "mr.filter.without" = "Without Merge Request";
-"review.pullRequestsUnavailable" = "Pull request and merge request status isn’t available. Add an account for this repository’s remote in Settings → Accounts.";
+"review.pullRequestsUnavailable" = "Pull request and merge request status isn’t available. Add an account for this repository’s remote in Settings → Accounts & Identities.";
 "review.audit.pullRequest" = "%1$@: %2$@ was merged on %3$@";
 "review.audit.stale" = "%1$@: last updated %2$@";
 "review.audit.manual" = "%@: archived manually";
@@ -2954,7 +3014,6 @@
 "sshHosts.error.changed.help" = "Your change wasn’t saved. The list now shows the current content of ~/.ssh/config. Make the change again.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "Toolbar buttons:";
 "toolbarButtons.name" = "Name";
 "toolbarButtons.script" = "Script";
 "toolbarButtons.empty" = "No Toolbar Buttons";

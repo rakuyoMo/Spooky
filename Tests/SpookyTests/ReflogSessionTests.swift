@@ -11,8 +11,9 @@ import TestSupport
 /// Reflog 视图的会话层：HEAD 与分支的切换、按说明搜索、分页、读取后的选中、详情与恢复分支。
 @MainActor
 struct ReflogSessionTests {
-    /// 默认看 HEAD 的记录，搜索只看记录的说明；换到分支后只剩这个分支自己的移动，选中记录时右栏显示它的提交；
-    /// 看分支的记录时可以把分支移回某条记录，看 HEAD 或当前分支时没有这一项；关闭仓库后回到 HEAD。
+    /// 默认看 HEAD 的记录，搜索只看记录的说明；换引用时先撤下上一个引用的记录，换到分支后只剩这个分支自己的移动，
+    /// 选中记录时右栏显示它的提交；看分支的记录时可以把分支移回某条记录，看 HEAD 或当前分支时没有这一项；
+    /// 关闭仓库后回到 HEAD。
     @Test("HEAD 与分支切换、按说明搜索与把分支恢复到记录")
     func browseAndRestore() async throws {
         let fixture = try await UndoSessionTests.Fixture()
@@ -38,8 +39,11 @@ struct ReflogSessionTests {
         #expect(session.reflogRestorableBranch == nil)
         #expect(session.canResetFromReflog)
 
-        // 换到别的分支后只剩这个分支自己的移动，不能 Reset HEAD；右栏复用提交详情，显示选中记录的提交
+        // 换到别的分支：上一个引用的记录当场撤下，第一页读出之前是读取中
         reflog.show(reference: "refs/heads/功能/分支")
+        #expect(reflog.entries.isEmpty && !reflog.isLoaded)
+
+        // 读完后只剩这个分支自己的移动，不能 Reset HEAD；右栏复用提交详情，显示选中记录的提交
         await settle(reflog)
         #expect(reflog.entries.map(\.message) == ["commit: 功能 [x] *", "branch: Created from HEAD"])
         #expect(!session.canResetFromReflog)

@@ -9,7 +9,8 @@ import TestSupport
 
 // MARK: - RepositorySidebarViewTests
 
-/// 同一个窗口换着显示仓库时，侧边栏的排版与新开窗口相同，键盘焦点留在侧边栏；程序化选中的引用展开并滚动到可见。
+/// 同一个窗口换着显示仓库时，侧边栏的排版与新开窗口相同，键盘焦点留在侧边栏；程序化选中的引用展开并滚动到可见；
+/// 当前分支在收起的文件夹里时，文件夹行带 HEAD 徽标。
 @MainActor
 struct RepositorySidebarViewTests {
     /// 远端是可展开的行，显示它时各行的行首让出展开箭头的位置；换回没有远端的仓库后，行首回到新开时的位置。
@@ -130,6 +131,47 @@ struct RepositorySidebarViewTests {
                 #expect(outline.rect(ofRow: row).height == 28, "\(size)")
             }
         }
+    }
+
+    /// 当前分支在收起的文件夹里时分支行看不到，HEAD 徽标由文件夹行显示：展开外层后落到更深一层收起的文件夹上，
+    /// 全部展开后文件夹都不带；不含当前分支的文件夹不带。
+    @Test("当前分支所在的文件夹收起时带 HEAD 徽标")
+    func headInCollapsedFolder() async throws {
+        let fixture = try await Self.repository()
+        defer { try? FileManager.default.removeItem(atPath: fixture.location.path) }
+
+        // 当前分支在两层文件夹里，另一个文件夹里没有当前分支
+        _ = try await fixture.runner.run(["switch", "-q", "-c", "feature/deep/current"])
+        _ = try await fixture.runner.run(["branch", "release/v1"])
+
+        let session = RepositorySession(
+            makeRunner: { _ in fixture.runner }
+        )
+
+        defer { session.close() }
+
+        await Self.display(fixture.location, in: session, remotes: 0)
+
+        let sidebar = Self.sidebar(session)
+        let nodes = sidebar.branchNodes(sidebar.activeReferences, scope: "branches")
+        let feature = try #require(nodes.first { $0.name == "feature" })
+        let deep = try #require(feature.children.first { $0.name == "deep" })
+        let release = try #require(nodes.first { $0.name == "release" })
+
+        // 没有记录时文件夹都收起：外层文件夹带徽标
+        #expect(sidebar.hidesHead(feature))
+        #expect(!sidebar.hidesHead(release))
+
+        // 展开外层：徽标落到里层收起的文件夹上
+        sidebar.isExpanded(feature.id).wrappedValue = true
+
+        #expect(!sidebar.hidesHead(feature))
+        #expect(sidebar.hidesHead(deep))
+
+        // 再展开里层：当前分支行露出来，文件夹都不带
+        sidebar.isExpanded(deep.id).wrappedValue = true
+
+        #expect(!sidebar.hidesHead(deep))
     }
 }
 

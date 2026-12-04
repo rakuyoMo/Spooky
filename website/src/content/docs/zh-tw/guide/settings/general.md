@@ -17,10 +17,10 @@ description: "認識設定視窗，以及一般、更新、環境三頁的選項
 | :ui[settings.text] | Diff 與檔案裡的語法著色、不可見字元與 Tab 寬度 | [外觀與主題](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | 怎樣檢查提交訊息、怎樣換行 | [外觀與主題](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Diff 與檔案的配色和字型 | [外觀與主題](/guide/settings/appearance/#themes) |
-| :ui[settings.profiles] | 提交時可以換用的幾個身分 | [身分設定檔與 Git 設定](/guide/settings/identity/#profiles) |
-| :ui[settings.accounts] | GitHub 與 GitLab 帳號 | [託管帳號](/guide/hosting/accounts/) |
+| :ui[settings.accounts] | 提交時可以換用的身分設定檔，以及 GitHub 與 GitLab 帳號 | [身分設定檔與 Git 設定](/guide/settings/identity/#profiles) · [託管帳號](/guide/hosting/accounts/) |
 | :ui[settings.sshHosts] | 伺服器的主機別名，儲存在 `~/.ssh/config` 裡 | [準備 SSH](/guide/server/prepare-ssh/#alias) |
 | :ui[settings.integration] | github.com 的連結、SSH agent 與當機報告 | [整合](/guide/settings/integration/#integration-page) |
+| :ui[settings.toolbar] | 在儲存庫裡執行指令稿的自訂按鈕 | [工具欄按鈕](/guide/settings/integration/#toolbar-buttons) |
 | :ui[settings.environment] | 本機 Git 用的環境變數，以及檢查伺服器的環境 | [環境](#environment) |
 | :ui[settings.updates] | Spooky 怎樣更新自己 | [更新](#updates) |
 

@@ -85,8 +85,8 @@ struct ThemeColorSpaceTests {
 
         if index == 1 {
             let highlight = try Self.components(style.highlight, space: .sRGB)
-            #expect(abs(highlight[0] - (22.0 / 255 + 0.1)) < 0.000_001)
-            #expect(abs(highlight[0] - 48.0 / 255) > 0.001)
+            #expect(abs(highlight[0] - (12.0 / 255 + 0.1)) < 0.000_001)
+            #expect(abs(highlight[0] - 38.0 / 255) > 0.001)
         }
     }
 

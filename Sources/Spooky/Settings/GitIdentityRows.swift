@@ -121,7 +121,7 @@ extension GitIdentityRows {
             }
         }
 
-        Button(AppLocalization.text("profiles.manage")) { SettingsWindowController.show(.userProfiles) }
+        Button(AppLocalization.text("profiles.manage")) { SettingsWindowController.show(.accounts) }
     }
 
     /// 让出头像位置的输入框；回车或失去焦点时写入有变化的值。

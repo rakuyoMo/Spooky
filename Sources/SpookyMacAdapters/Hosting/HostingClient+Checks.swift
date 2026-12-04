@@ -31,6 +31,24 @@ extension HostingClient {
 
         return PullRequestCheckLog(text: try await text(path), service: instance.service)
     }
+
+    /// 读取 GitHub Actions 作业的步骤，按编号排列；没有步骤接口的检查项返回 nil。
+    public func steps(of check: PullRequestCheck) async throws -> [PullRequestCheckStep]? {
+        guard let path = check.stepsPath else { return nil }
+
+        let response: HostingResponse<GitHubActionsJob> = try await send("GET", path)
+
+        // 排队时 GitHub 可能还没有生成步骤，缺失的列表与空列表都按暂无步骤展示。
+        return (response.value.steps ?? []).sorted { $0.number < $1.number }.map {
+            PullRequestCheckStep(
+                number: $0.number,
+                name: $0.name,
+                state: PullRequestCheckState(githubStatus: $0.status, conclusion: $0.conclusion),
+                startedAt: $0.startedAt,
+                completedAt: $0.completedAt
+            )
+        }
+    }
 }
 
 // MARK: - GitHub
@@ -57,7 +75,7 @@ extension HostingClient {
 
     /// 提交上的检查运行，逐页读完，按创建的先后排列；同名的检查只有最近的一次。
     ///
-    /// GitHub Actions 写的检查运行对应一个编号相同的作业，结束后日志可以下载；被跳过的作业没有运行过，没有日志。
+    /// GitHub Actions 写的检查运行对应一个同号作业，等待中与运行中读步骤，结束且未跳过时读日志。
     private func githubCheckRuns(at commit: String, in repository: String) async throws -> [PullRequestCheck] {
         var runs: [GitHubCheckRuns.Run] = []
         var page: Int? = 1
@@ -75,14 +93,17 @@ extension HostingClient {
 
         // 接口从新到旧给出，编号随创建递增
         return runs.sorted { $0.id < $1.id }.map { run in
-            let hasLog = run.app?.slug == "github-actions" && run.status == "completed" && run.conclusion != "skipped"
+            let state = PullRequestCheckState(githubStatus: run.status, conclusion: run.conclusion)
+            let jobPath = run.app?.slug == "github-actions" ? repository + "/actions/jobs/\(run.id)" : nil
 
             return PullRequestCheck(
                 id: "run-\(run.id)",
                 name: run.name,
                 group: run.app?.name,
-                state: PullRequestCheckState(githubStatus: run.status, conclusion: run.conclusion),
-                logPath: hasLog ? repository + "/actions/jobs/\(run.id)/logs" : nil
+                state: state,
+                logPath: !state.isActive && state != .skipped ? jobPath.map { $0 + "/logs" } : nil,
+                stepsPath: state.isActive ? jobPath : nil,
+                webURL: Self.checkWebURL(run.htmlURL) ?? Self.checkWebURL(run.detailsURL)
             )
         }
     }
@@ -108,7 +129,8 @@ extension HostingClient {
                 id: "status-\($0.id)",
                 name: $0.context,
                 group: nil,
-                state: PullRequestCheckState(githubState: $0.state)
+                state: PullRequestCheckState(githubState: $0.state),
+                webURL: Self.checkWebURL($0.targetURL)
             )
         }
     }
@@ -162,11 +184,27 @@ extension HostingClient {
                 name: $0.name,
                 group: $0.stage,
                 state: PullRequestCheckState(gitlabStatus: $0.status),
-                logPath: project + "/jobs/\($0.id)/trace"
+                logPath: project + "/jobs/\($0.id)/trace",
+                webURL: Self.checkWebURL($0.webURL)
             )
         }
 
         return PullRequestChecks(state: state, items: items)
+    }
+}
+
+// MARK: - Helpers
+
+extension HostingClient {
+    /// 检查项的外链须是带主机名的 HTTP(S) 绝对地址。
+    private static func checkWebURL(_ text: String?) -> URL? {
+        guard
+            let text, let url = URL(string: text, encodingInvalidCharacters: false),
+            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = url.host(), !host.isEmpty
+        else { return nil }
+
+        return url
     }
 }
 
@@ -185,6 +223,13 @@ private struct GitHubCheckRuns: Decodable, Sendable {
             let slug: String?
         }
 
+        /// 蛇形字段转成驼峰后，`url` 的部分是 `Url`。
+        private enum CodingKeys: String, CodingKey {
+            case id, name, status, conclusion, app
+            case htmlURL = "htmlUrl"
+            case detailsURL = "detailsUrl"
+        }
+
         /// 编号。
         let id: Int
 
@@ -199,10 +244,45 @@ private struct GitHubCheckRuns: Decodable, Sendable {
 
         /// 写下它的应用。
         let app: App?
+
+        /// 检查运行的网页地址。
+        let htmlURL: String?
+
+        /// 生成检查结果的服务提供的详情地址。
+        let detailsURL: String?
     }
 
     /// 这一页的检查运行。
     let checkRuns: [Run]
+}
+
+// MARK: - GitHubActionsJob
+
+/// GitHub Actions 作业详情中用于展示进度的字段。
+private struct GitHubActionsJob: Decodable, Sendable {
+    /// 作业中的一步，时间戳沿用托管服务的 ISO 8601 解码。
+    struct Step: Decodable, Sendable {
+        /// 作业内的顺序编号。
+        let number: Int
+
+        /// 步骤名称。
+        let name: String
+
+        /// 排队、运行或完成状态。
+        let status: String
+
+        /// 完成后的结论。
+        let conclusion: String?
+
+        /// 开始时间。
+        let startedAt: Date?
+
+        /// 结束时间。
+        let completedAt: Date?
+    }
+
+    /// 已生成的步骤；作业排队时可能还没有。
+    let steps: [Step]?
 }
 
 // MARK: - GitHubCombinedStatus
@@ -211,6 +291,12 @@ private struct GitHubCheckRuns: Decodable, Sendable {
 private struct GitHubCombinedStatus: Decodable, Sendable {
     /// 一个 context 最近的一条状态。
     struct Status: Decodable, Sendable {
+        /// 解码器将 `target_url` 转为 `targetUrl`。
+        private enum CodingKeys: String, CodingKey {
+            case id, state, context
+            case targetURL = "targetUrl"
+        }
+
         /// 编号。
         let id: Int
 
@@ -219,6 +305,9 @@ private struct GitHubCombinedStatus: Decodable, Sendable {
 
         /// 写下状态的服务给它起的名字。
         let context: String
+
+        /// 状态提供方的详情网页。
+        let targetURL: String?
     }
 
     /// 这一页的状态。
@@ -229,6 +318,12 @@ private struct GitHubCombinedStatus: Decodable, Sendable {
 
 /// GitLab 流水线里的一个作业。
 private struct GitLabJob: Decodable, Sendable {
+    /// 解码器将 `web_url` 转为 `webUrl`。
+    private enum CodingKeys: String, CodingKey {
+        case id, name, stage, status
+        case webURL = "webUrl"
+    }
+
     /// 编号。
     let id: Int
 
@@ -240,4 +335,7 @@ private struct GitLabJob: Decodable, Sendable {
 
     /// 状态，如 `success`、`failed`、`running`。
     let status: String
+
+    /// 作业在 GitLab 上的网页地址。
+    let webURL: String?
 }

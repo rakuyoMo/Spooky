@@ -57,8 +57,15 @@ extension RepositoryWindowController {
         let split = NSSplitViewController()
         split.splitView.isVertical = layout == .regular
         split.splitView.dividerStyle = .thin
-        Self.setAutosaveName(layout == .regular ? name : name + Self.narrowSplitSuffix, of: split)
+        Self.setAutosaveName(innerSplitName(name), of: split)
         return split
+    }
+
+    /// 内层分栏在当前版式下的 autosave 名称：极窄版式带后缀，与常规版式的宽度分开保存。
+    ///
+    /// - Parameter name: 常规版式里分栏的 autosave 名称。
+    func innerSplitName(_ name: String) -> String {
+        layout == .regular ? name : name + Self.narrowSplitSuffix
     }
 
     /// 内层分栏里列表一栏的最小尺寸：常规版式是给定的最小宽度，极窄版式是上面一栏的最小高度。

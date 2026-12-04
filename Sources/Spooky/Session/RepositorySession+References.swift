@@ -83,7 +83,7 @@ extension RepositorySession {
 
     /// 删除远端分支需要所选都是远端分支。
     func canDeleteRemoteBranches(_ references: [RepositoryReference]) -> Bool {
-        canWrite && !references.isEmpty && references.allSatisfy(\.isRemote)
+        canWrite && !references.isEmpty && references.allSatisfy { $0.isRemote && !isSVNTrackingReference($0.id) }
     }
 
     /// 把版本框里的短名换成完整引用名，同名时按本地分支、远端分支、标签的顺序取；其余写法原样交给 Git。
@@ -93,7 +93,10 @@ extension RepositorySession {
 
     /// 远端分支所属的远端与它在远端上的短名；远端名按最长前缀匹配，可以含斜杠。
     func remoteParts(of reference: RepositoryReference) -> (remote: String, branch: String)? {
-        guard reference.isRemote, let remote = history.snapshot?.remote(for: reference) else {
+        guard
+            reference.isRemote, !isSVNTrackingReference(reference.id),
+            let remote = history.snapshot?.remote(for: reference)
+        else {
             return nil
         }
 

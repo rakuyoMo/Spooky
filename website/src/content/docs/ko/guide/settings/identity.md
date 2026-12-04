@@ -5,7 +5,7 @@ description: "사용자 프로필과 Git 구성을 관리하고, 저장소 하�
 
 Git은 모든 커밋에 이름과 이메일을 기록하고, 키로 서명할 수도 있습니다. Spooky에서는 세 곳에서 이를 설정합니다.
 
-- :ui[app.name > settings.title]의 :ui[settings.profiles]에는 바꿔 가며 쓰는 커미터 신원을 보관합니다.
+- :ui[app.name > settings.title]의 :ui[settings.accounts > settings.profiles]에는 바꿔 가며 쓰는 커미터 신원을 보관합니다.
 - :ui[app.name > settings.title]의 :ui[settings.gitConfig]에서는 Git 프로그램과 전역 커미터 신원, 서명을 설정합니다.
 - 저장소 하나의 설정은 그 저장소에서 전역 설정보다 우선합니다.
 
@@ -15,7 +15,7 @@ Git은 모든 커밋에 이름과 이메일을 기록하고, 키로 서명할 �
 
 프로필을 추가하려면 다음과 같이 합니다.
 
-1. :ui[app.name > settings.title] › :ui[settings.profiles]을 선택합니다.
+1. :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles]을 선택합니다.
 2. 목록 아래의 추가 버튼을 클릭합니다.
 3. :ui[profiles.title], :ui[profiles.userName], :ui[profiles.email] 필드를 채웁니다. 원하면 이 Mac에서 찾은 키 중에서 :ui[profiles.signingKey]를 선택합니다.
 4. :ui[profiles.create.submit]을 클릭합니다.

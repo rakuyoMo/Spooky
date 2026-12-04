@@ -267,9 +267,8 @@
 "themes.selection" = "選択範囲";
 "themes.added" = "追加";
 "themes.deleted" = "削除";
-"themes.preview.context" = "変更のないテキスト";
-"themes.preview.added" = "追加されたテキスト";
-"themes.preview.deleted" = "削除されたテキスト";
+"themes.inlineAdded" = "行内の追加";
+"themes.inlineDeleted" = "行内の削除";
 "remoteError.invalidHost" = "SSH ホストエイリアスが無効です";
 "remoteError.invalidHost.help" = "~/.ssh/config のホストエイリアスを入力してください。ユーザ名やポートは含めません。";
 "remoteError.absolutePathRequired" = "絶対パスが必要です";
@@ -597,26 +596,44 @@
 "themes.newName" = "新規テーマ";
 "themes.fontLabel" = "フォント";
 "themes.text" = "フォントカラー";
+"themes.bold" = "太字";
+"themes.italic" = "斜体";
+"themes.fontStyle" = "フォントスタイル";
 "themes.token.text" = "プレーンテキスト";
 "themes.token.invisible" = "不可視文字";
 "themes.token.keyword" = "キーワード";
+"themes.token.type" = "型";
+"themes.token.builtIn" = "組み込み名";
+"themes.token.literal" = "リテラル";
 "themes.token.identifier" = "識別子";
+"themes.token.parameter" = "パラメータ";
+"themes.token.className" = "クラス名";
 "themes.token.function" = "関数";
 "themes.token.number" = "数値";
 "themes.token.string" = "文字列";
+"themes.token.interpolation" = "文字列補間";
+"themes.token.regexp" = "正規表現";
 "themes.token.symbol" = "シンボル";
+"themes.token.operator" = "演算子";
+"themes.token.punctuation" = "句読点";
 "themes.token.comment" = "コメント";
+"themes.token.docTag" = "ドキュメントタグ";
 "themes.token.preprocessor" = "プリプロセッサ文";
 "themes.token.xmlTag" = "XML タグ";
+"themes.token.tagName" = "タグ名";
 "themes.token.attributeName" = "属性名";
 "themes.token.attributeValue" = "属性値";
 "themes.token.cssSelector" = "CSS セレクタ";
+"themes.token.cssTagSelector" = "CSS タグセレクタ";
 "themes.token.heading" = "見出し（Markdown）";
-"themes.token.codeBlock" = "コードブロック（Markdown）";
-"themes.token.delimiter" = "区切り文字（Markdown）";
+"themes.token.delimiter" = "リストマーカー（Markdown）";
 "themes.token.emphasized" = "強調";
 "themes.token.stronglyEmphasized" = "強い強調";
+"themes.token.codeBlock" = "コードブロック（Markdown）";
 "themes.token.url" = "URL（Markdown）";
+"themes.token.quote" = "引用（Markdown）";
+"themes.token.addition" = "追加行（パッチ）";
+"themes.token.deletion" = "削除行（パッチ）";
 "themes.add" = "テーマを追加";
 "themes.remove" = "テーマを削除";
 "themes.delete.title" = "テーマを削除しますか？";
@@ -1776,6 +1793,7 @@
 "settings.appearance" = "外観";
 "settings.gitConfig" = "Git 設定";
 "settings.integration" = "連携";
+"settings.toolbar" = "ツールバー";
 "settings.appearance.label" = "外観：";
 "appIcon.series.hideAndSeek" = "かくれんぼ";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2184,6 +2202,41 @@
 "browse.empty" = "フォルダはありません";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "SVN リポジトリをクローン";
+"svn.clone.message" = "SVN の URL と、この Mac 上の保存先フォルダを入力してください。";
+"svn.layout" = "レイアウト";
+"svn.layout.single" = "単一パス";
+"svn.layout.standard" = "標準 (trunk/branches/tags)";
+"svn.layout.custom" = "カスタムパス";
+"svn.trunk" = "トランク";
+"svn.branches" = "ブランチ";
+"svn.tags" = "タグ";
+"svn.remotes" = "SVN リモート";
+"svn.gitRemotes" = "Git リモート";
+"svn.actions" = "%@ の SVN 操作";
+"svn.fetch" = "SVN リビジョンを取得";
+"svn.update" = "現在のブランチを SVN から更新";
+"svn.publish" = "SVN に公開";
+"svn.verify" = "SVN への公開を確認";
+"svn.confirm" = "%2$lld 件のコミットを %1$@ に公開しますか？ 公開後にローカルの Git コミットのハッシュが変わる場合があります。";
+"svn.failure" = "SVN 操作に失敗しました";
+"svn.error.unavailable" = "git-svn と Subversion の Perl バインディングをインストールするか、Git 設定で git-svn が動作する Git を選択してください。";
+"svn.error.authentication" = "アクセスが拒否されたか、SVN の認証情報を取得できませんでした。ローカルの SVN クライアントでログインし、権限を確認してから再試行してください。";
+"svn.error.certificate" = "SVN サーバーの証明書を検証できませんでした。証明書を確認し、ローカルの SVN クライアントで信頼を設定してから再試行してください。";
+"svn.error.target" = "現在のブランチ、SVN の公開先、またはコミットを確認できませんでした。選択した SVN リモートを確認し、操作をやり直してください。";
+"svn.error.destination" = "SVN のクローン先には空のフォルダを選択してください。";
+"svn.error.dirty" = "ローカルの変更をコミットかスタッシュし、進行中の Git 操作を終了してください。";
+"svn.error.history" = "公開できるのはマージや空コミットを含まない履歴です。ローカルの履歴を確認してください。";
+"svn.error.empty" = "現在のブランチに SVN へ公開するコミットはありません。";
+"svn.error.behind" = "SVN に新しいリビジョンがあります。現在のブランチを SVN から更新してから、公開を再確認してください。";
+"svn.error.pending" = "前回の公開結果を先に確認してください。すでに公開した変更がローカルに残っている場合は、SVN から更新して再確認してください。";
+"svn.error.command" = "Git または SVN クライアントで操作を完了できませんでした。リポジトリや接続を確認してから再試行してください。";
+"svn.result.revisions" = "確認済みの SVN リビジョン: %@";
+"svn.result.remaining" = "公開待ちのコミット: %lld";
+"svn.result.unknown" = "公開結果の確認が必要です。";
+"clone.phase.svnRevision" = "SVN リビジョン";
+
 "scan.menu" = "リポジトリを検索…";
 "scan.title" = "リポジトリを検索";
 "scan.message" = "この Mac またはサーバ上で選んだフォルダの中から Git リポジトリを探します。そのフォルダの外は検索しません。";
@@ -2544,7 +2597,8 @@
 "lfs.patternsRemain" = "パターンを削除できませんでした";
 "lfs.patternsRemain.help" = "Git LFS はこれらのパターンを .gitattributes から削除できませんでした。リポジトリの設定の「エディタで開く」から削除してください。";
 
-"settings.accounts" = "アカウント";
+"settings.accounts" = "アカウントとユーザ情報";
+"accounts.hosting" = "ホスティングアカウント";
 "accounts.help" = "Spooky はこれらのアカウントでプルリクエストとマージリクエストを扱います。これらのアカウントに属する HTTPS のリモートでは、Git もこれらのアカウントで認証します。トークンはキーチェーンにのみ保存されます。";
 "accounts.service" = "サービス";
 "accounts.instance" = "インスタンス";
@@ -2592,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "GitLab サーバのアドレス（ポートやパスがあればそれも含めて）と、「api」スコープを持つ個人アクセストークンを入力してください。";
 "accounts.message.gitlabPassword" = "GitLab サーバのアドレス（ポートやパスがあればそれも含めて）と、ユーザ名とパスワードを入力してください。パスワードはトークンの取得にのみ使い、保存しません。GitLab 18.11 以前で、サーバが OAuth アプリケーションの資格情報を必要とせず、パスワードによる HTTPS 経由の Git アクセスを許可していること、アカウントに GitLab または LDAP のパスワードがあり、2 要素認証を有効にしていないことが必要です。";
 "hosting.error.unauthorized" = "トークンが拒否されました";
-"hosting.error.unauthorized.help" = "トークンが無効、期限切れ、または取り消されています。「設定」→「アカウント」でアカウントを再認証してください。";
+"hosting.error.unauthorized.help" = "トークンが無効、期限切れ、または取り消されています。「設定」→「アカウントとユーザ情報」でアカウントを再認証してください。";
 "hosting.error.forbidden" = "権限がありません";
 "hosting.error.forbidden.help" = "トークンに必要なスコープがないか、アカウントがこのプロジェクトにアクセスできません。必要なスコープで再認証するか、プロジェクトへのアクセスを依頼してください。";
 "hosting.error.rateLimited" = "レート制限を超えました";
@@ -2683,8 +2737,8 @@
 "mr.checks.empty.message" = "このマージリクエストにパイプラインはありません。";
 "pr.noSelection" = "プルリクエストが選択されていません";
 "mr.noSelection" = "マージリクエストが選択されていません";
-"pr.noAccount.message" = "「%1$@」は %2$@ にあります。プルリクエストを見るには、「設定」→「アカウント」でアカウントを追加してください。";
-"mr.noAccount.message" = "「%1$@」は %2$@ にあります。マージリクエストを見るには、「設定」→「アカウント」でアカウントを追加してください。";
+"pr.noAccount.message" = "「%1$@」は %2$@ にあります。プルリクエストを見るには、「設定」→「アカウントとユーザ情報」でアカウントを追加してください。";
+"mr.noAccount.message" = "「%1$@」は %2$@ にあります。マージリクエストを見るには、「設定」→「アカウントとユーザ情報」でアカウントを追加してください。";
 "pr.fetchHead.title" = "%@ をフェッチ";
 "mr.fetchHead.title" = "%@ をフェッチ";
 "pr.forBranch.create" = "「%@」から新しいプルリクエストを作成…";
@@ -2714,7 +2768,7 @@
 "pullRequests.associate" = "関連付け…";
 "pullRequests.associate.title" = "リモートを関連付け";
 "pullRequests.associate.message" = "「%@」が属するアカウントと、ホスティングサービス上のプロジェクトを選んでください。";
-"pullRequests.associate.noAccounts" = "先に「設定」→「アカウント」でアカウントを追加してください。";
+"pullRequests.associate.noAccounts" = "先に「設定」→「アカウントとユーザ情報」でアカウントを追加してください。";
 "pullRequests.associate.submit" = "関連付け";
 "pullRequests.block.checking" = "ホスティングサービスがマージ可能かどうかをまだ確認しています。しばらくしてからお試しください。";
 "pullRequests.block.conflicts" = "ソースブランチがターゲットブランチと競合しています。先に競合を解決してください。";
@@ -2800,6 +2854,12 @@
 "pullRequests.loadCheckLog.title" = "CI/CD のログを読み込む";
 "pullRequests.checks.log.empty" = "このジョブにはログがありません。";
 "pullRequests.checks.log.loading" = "ログを読み込み中…";
+"pullRequests.loadCheckSteps.title" = "CI/CD のステップを読み込む";
+"pullRequests.checks.steps.loading" = "ステップを読み込み中…";
+"pullRequests.checks.steps.empty" = "ステップはまだありません。";
+"pullRequests.checks.steps.pending" = "ジョブは待機中です。ステップはまだありません。";
+"pullRequests.checks.steps.liveNotice" = "リアルタイムのログは GitHub で確認できます。ジョブが完了すると、ここにログ全体が表示されます。";
+"pullRequests.checks.openInBrowser" = "ブラウザで開く";
 "pullRequests.loadChecks.title" = "CI/CD のステータスを読み込む";
 "pullRequests.loadIssues.title" = "Issue を読み込む";
 "pullRequests.loadMembers.title" = "メンバーを読み込む";
@@ -2811,7 +2871,7 @@
 "pullRequests.method.rebase" = "リベース";
 "pullRequests.method.squash" = "スカッシュ";
 "pullRequests.missingToken.title" = "トークンがありません";
-"pullRequests.missingToken.message" = "「%@」のトークンがキーチェーンにありません。「設定」→「アカウント」でアカウントを再認証してください。";
+"pullRequests.missingToken.message" = "「%@」のトークンがキーチェーンにありません。「設定」→「アカウントとユーザ情報」でアカウントを再認証してください。";
 "pullRequests.noAccount.title" = "%@ アカウントがありません";
 "pullRequests.noDescription" = "説明はありません";
 "pullRequests.noProjects" = "選択したアカウントのインスタンスにあるリモートがありません。";
@@ -2855,12 +2915,12 @@
 "publish.loadOwners.title" = "所有者を読み込む";
 "publish.checkName.title" = "リポジトリ名を確認";
 "editor.completesIssues" = "サービス連携プラグインを有効にする";
-"editor.completesIssues.help" = "コミットメッセージの「#」のあとに Issue 番号を補完します。リポジトリのリモートに対応するアカウントが「設定」→「アカウント」に必要です。";
+"editor.completesIssues.help" = "コミットメッセージの「#」のあとに Issue 番号を補完します。リポジトリのリモートに対応するアカウントが「設定」→「アカウントとユーザ情報」に必要です。";
 "pr.filter.with" = "プルリクエストあり";
 "mr.filter.with" = "マージリクエストあり";
 "pr.filter.without" = "プルリクエストなし";
 "mr.filter.without" = "マージリクエストなし";
-"review.pullRequestsUnavailable" = "プルリクエストとマージリクエストの状態を取得できません。「設定」→「アカウント」でこのリポジトリのリモートに対応するアカウントを追加してください。";
+"review.pullRequestsUnavailable" = "プルリクエストとマージリクエストの状態を取得できません。「設定」→「アカウントとユーザ情報」でこのリポジトリのリモートに対応するアカウントを追加してください。";
 "review.audit.pullRequest" = "%1$@：%2$@ は %3$@ でマージ済み";
 "review.audit.stale" = "%1$@：最終更新 %2$@";
 "review.audit.manual" = "%@：手動でアーカイブ";
@@ -2954,7 +3014,6 @@
 "sshHosts.error.changed.help" = "今回の変更は保存されていません。リストは ~/.ssh/config の現在の内容に更新されました。もう一度変更してください。";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "ツールバーボタン：";
 "toolbarButtons.name" = "名前";
 "toolbarButtons.script" = "スクリプト";
 "toolbarButtons.empty" = "ツールバーボタンがありません";

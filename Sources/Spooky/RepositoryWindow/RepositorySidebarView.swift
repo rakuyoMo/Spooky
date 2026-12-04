@@ -26,6 +26,9 @@ struct RepositorySidebarView: View {
         /// 远端与远端分支。
         case remotes
 
+        /// SVN 远端及其跟踪引用。
+        case svn
+
         /// 子模块。
         case submodules
 
@@ -205,6 +208,7 @@ struct RepositorySidebarView: View {
             archivedBranches
             tags
             remoteBranches
+            svnBranches
             submoduleGroup
             worktreeGroup
         }
@@ -386,7 +390,7 @@ extension RepositorySidebarView {
             if let ref = node.reference {
                 branchRow(ref, name: node.name)
                     .tag(ref.id)
-                    .onTapGesture(count: 2) { doubleClick(ref) }
+                    .onDoubleClick { doubleClick(ref) }
                     .onDrag { dragProvider(kind: .remote, reference: ref.id) }
                     .contextMenu { branchMenu(ref) }
                     .modifier(

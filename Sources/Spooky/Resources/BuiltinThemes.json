@@ -1,209 +1,2685 @@
 [
   {
     "identifier": "default",
-    "name": "Default",
+    "name": "GitHub Light Default",
     "fontName": "Menlo-Regular",
     "fontSize": 11,
     "colors": {
       "text": {
-        "hex": "#000000",
-        "alpha": 0.85
+        "hex": "#181A1E",
+        "alpha": 1
       },
       "background": {
         "hex": "#FFFFFF",
         "alpha": 1
       },
       "selection": {
-        "hex": "#A3CCFE",
-        "alpha": 1
+        "hex": "#0D50D1",
+        "alpha": 0.2
       },
       "invisible": {
-        "hex": "#000000",
-        "alpha": 0.3
+        "hex": "#6E7886",
+        "alpha": 1
       },
       "added": {
-        "hex": "#28CD41",
-        "alpha": 0.12
+        "hex": "#D3FCDA",
+        "alpha": 1
       },
       "deleted": {
-        "hex": "#FF3030",
-        "alpha": 0.12
+        "hex": "#FEE6E4",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#9EEDAD",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#FEC2C0",
+        "alpha": 1
       },
       "keyword": {
-        "hex": "#9A2392",
+        "hex": "#C20B23",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#C20B23",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#812802",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#0A3A9E",
         "alpha": 1
       },
       "identifier": {
-        "hex": "#0B4F79",
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#5220AC",
         "alpha": 1
       },
       "function": {
-        "hex": "#0E67A0",
+        "hex": "#5220AC",
         "alpha": 1
       },
       "number": {
-        "hex": "#1C00CF",
+        "hex": "#0A3A9E",
         "alpha": 1
       },
       "string": {
-        "hex": "#C41A16",
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#0B2256",
         "alpha": 1
       },
       "symbol": {
-        "hex": "#C41A16",
+        "hex": "#812802",
         "alpha": 1
       },
-      "attributeValue": {
-        "hex": "#C41A16",
+      "operator": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#181A1E",
         "alpha": 1
       },
       "comment": {
-        "hex": "#5D6C79",
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#C20B23",
         "alpha": 1
       },
       "preprocessor": {
-        "hex": "#643820",
+        "hex": "#0A3A9E",
         "alpha": 1
       },
       "xmlTag": {
-        "hex": "#9B2393",
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#0A3A9E",
         "alpha": 1
       },
       "attributeName": {
-        "hex": "#815F03",
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#0B2256",
         "alpha": 1
       },
       "cssSelector": {
-        "hex": "#815F03",
+        "hex": "#0A3A9E",
         "alpha": 1
       },
-      "delimiter": {
-        "hex": "#815F03",
+      "cssTagSelector": {
+        "hex": "#0A3A9E",
         "alpha": 1
       },
       "heading": {
-        "hex": "#000000",
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#2C1A00",
         "alpha": 1
       },
       "emphasized": {
-        "hex": "#000000",
+        "hex": "#181A1E",
         "alpha": 1
       },
       "stronglyEmphasized": {
-        "hex": "#000000",
+        "hex": "#181A1E",
         "alpha": 1
       },
       "codeBlock": {
-        "hex": "#4A5560",
+        "hex": "#47505B",
         "alpha": 1
       },
       "url": {
-        "hex": "#0E0EFF",
+        "hex": "#0B2256",
         "alpha": 1
+      },
+      "quote": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#12521F",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#6D0017",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
       }
     }
   },
   {
     "identifier": "default-dark",
-    "name": "Default (Dark)",
+    "name": "GitHub Dark Default",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#0C0E12",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#1A55E6",
+        "alpha": 0.7
+      },
+      "invisible": {
+        "hex": "#525963",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#289234",
+        "alpha": 0.15
+      },
+      "deleted": {
+        "hex": "#F33839",
+        "alpha": 0.1
+      },
+      "inlineAdded": {
+        "hex": "#289234",
+        "alpha": 0.4
+      },
+      "inlineDeleted": {
+        "hex": "#F33839",
+        "alpha": 0.4
+      },
+      "keyword": {
+        "hex": "#FC635F",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#FC635F",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#FD9546",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#C692FF",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#C692FF",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#FD9546",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#FC635F",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#6FE674",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#6FE674",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#1A55E6",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#EEC34E",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#6FE674",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#A2F6A5",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED3CE",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-light-high-contrast",
+    "name": "GitHub Light High Contrast",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#FFFFFF",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#0733A5",
+        "alpha": 0.2
+      },
+      "invisible": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#C9FFD3",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#FFECEA",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#73E384",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#FDB2AE",
+        "alpha": 1
+      },
+      "keyword": {
+        "hex": "#8D0018",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#8D0018",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#5C2001",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#3F1086",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#3F1086",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#051950",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#051950",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#5C2001",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#8D0018",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#051950",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#221300",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#01050A",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#051950",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#052883",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#093D14",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#5A0014",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-light-colorblind",
+    "name": "GitHub Light Colorblind",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#FFFFFF",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#0D50D1",
+        "alpha": 0.2
+      },
+      "invisible": {
+        "hex": "#6E7886",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#D6F1FF",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#FFEEDF",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#A9DCFF",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#FECFA6",
+        "alpha": 1
+      },
+      "keyword": {
+        "hex": "#AC3804",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#AC3804",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#812802",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#5220AC",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#5220AC",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#812802",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#AC3804",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#2C1A00",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#621F01",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-light-tritanopia",
+    "name": "GitHub Light Tritanopia",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#FFFFFF",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#0D50D1",
+        "alpha": 0.2
+      },
+      "invisible": {
+        "hex": "#6E7886",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#D6F1FF",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#FEE6E4",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#A9DCFF",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#FEC2C0",
+        "alpha": 1
+      },
+      "keyword": {
+        "hex": "#C20B23",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#C20B23",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#91001D",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#5220AC",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#5220AC",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#91001D",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#C20B23",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#2C1A00",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#181A1E",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#47505B",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#0B2256",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#0A3A9E",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#6D0017",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-dark-high-contrast",
+    "name": "GitHub Dark High Contrast",
     "fontName": "Menlo-Regular",
     "fontSize": 11,
     "colors": {
       "text": {
         "hex": "#FFFFFF",
-        "alpha": 0.85
+        "alpha": 1
       },
       "background": {
-        "hex": "#161819",
+        "hex": "#01050A",
         "alpha": 1
       },
       "selection": {
-        "hex": "#515B70",
-        "alpha": 1
+        "hex": "#1439A1",
+        "alpha": 0.7
       },
       "invisible": {
-        "hex": "#555F6C",
+        "hex": "#525963",
         "alpha": 1
       },
       "added": {
-        "hex": "#32D74B",
-        "alpha": 0.1
+        "hex": "#1CC031",
+        "alpha": 0.2
       },
       "deleted": {
-        "hex": "#FF453A",
-        "alpha": 0.1
+        "hex": "#FC686D",
+        "alpha": 0.2
+      },
+      "inlineAdded": {
+        "hex": "#2AD340",
+        "alpha": 0.3
+      },
+      "inlineDeleted": {
+        "hex": "#FC686D",
+        "alpha": 0.3
       },
       "keyword": {
-        "hex": "#FC5FA2",
+        "hex": "#FC7E80",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#FC7E80",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#FDA946",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#80BEFF",
         "alpha": 1
       },
       "identifier": {
-        "hex": "#5CD7FE",
+        "hex": "#80BEFF",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#FFFFFF",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#D1A4FF",
         "alpha": 1
       },
       "function": {
-        "hex": "#41A1BF",
+        "hex": "#D1A4FF",
         "alpha": 1
       },
       "number": {
-        "hex": "#D0BF69",
+        "hex": "#80BEFF",
         "alpha": 1
       },
       "string": {
-        "hex": "#FC6A5D",
+        "hex": "#9ED3FF",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#9ED3FF",
         "alpha": 1
       },
       "symbol": {
-        "hex": "#FC6A5D",
+        "hex": "#FDA946",
         "alpha": 1
       },
-      "attributeValue": {
-        "hex": "#FC6A5D",
+      "operator": {
+        "hex": "#80BEFF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#FFFFFF",
         "alpha": 1
       },
       "comment": {
-        "hex": "#6C7986",
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#FC7E80",
         "alpha": 1
       },
       "preprocessor": {
-        "hex": "#FD8F3F",
+        "hex": "#80BEFF",
         "alpha": 1
       },
       "xmlTag": {
-        "hex": "#FC5FA3",
+        "hex": "#FFFFFF",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#65F275",
         "alpha": 1
       },
       "attributeName": {
-        "hex": "#BF8555",
+        "hex": "#80BEFF",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#9ED3FF",
         "alpha": 1
       },
       "cssSelector": {
-        "hex": "#BF8555",
+        "hex": "#80BEFF",
         "alpha": 1
       },
-      "delimiter": {
-        "hex": "#BF8555",
+      "cssTagSelector": {
+        "hex": "#65F275",
         "alpha": 1
       },
       "heading": {
-        "hex": "#FFFFFF",
-        "alpha": 0.85
+        "hex": "#3489FF",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#F9CF57",
+        "alpha": 1
       },
       "emphasized": {
-        "hex": "#FFFFFF",
-        "alpha": 0.85
+        "hex": "#ECF4FB",
+        "alpha": 1
       },
       "stronglyEmphasized": {
-        "hex": "#FFFFFF",
-        "alpha": 0.85
+        "hex": "#ECF4FB",
+        "alpha": 1
       },
       "codeBlock": {
-        "hex": "#92A1B1",
+        "hex": "#7F8690",
         "alpha": 1
       },
       "url": {
-        "hex": "#5482FF",
+        "hex": "#9ED3FF",
         "alpha": 1
+      },
+      "quote": {
+        "hex": "#65F275",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#9FF9A7",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED5D3",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-dark-colorblind",
+    "name": "GitHub Dark Colorblind",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#0C0E12",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#1A55E6",
+        "alpha": 0.7
+      },
+      "invisible": {
+        "hex": "#525963",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#2D73FC",
+        "alpha": 0.15
+      },
+      "deleted": {
+        "hex": "#D0581F",
+        "alpha": 0.15
+      },
+      "inlineAdded": {
+        "hex": "#2D73FC",
+        "alpha": 0.4
+      },
+      "inlineDeleted": {
+        "hex": "#D0581F",
+        "alpha": 0.4
+      },
+      "keyword": {
+        "hex": "#EA7430",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#EA7430",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#FD9546",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#C692FF",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#C692FF",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#FD9546",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#EA7430",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#1A55E6",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#EEC34E",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#BFE2FF",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED8A7",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-dark-tritanopia",
+    "name": "GitHub Dark Tritanopia",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#0C0E12",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#1A55E6",
+        "alpha": 0.7
+      },
+      "invisible": {
+        "hex": "#525963",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#2D73FC",
+        "alpha": 0.15
+      },
+      "deleted": {
+        "hex": "#F33839",
+        "alpha": 0.1
+      },
+      "inlineAdded": {
+        "hex": "#2D73FC",
+        "alpha": 0.4
+      },
+      "inlineDeleted": {
+        "hex": "#F33839",
+        "alpha": 0.4
+      },
+      "keyword": {
+        "hex": "#FC635F",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#FC635F",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#FD8D86",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#C692FF",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#C692FF",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#FD8D86",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#FC635F",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#68B1FF",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#1A55E6",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#EEC34E",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#96CCFF",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#BFE2FF",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED3CE",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "github-dark-dimmed",
+    "name": "GitHub Dark Dimmed",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#C7CED9",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#191E24",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#2656BE",
+        "alpha": 0.7
+      },
+      "invisible": {
+        "hex": "#525963",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#39863A",
+        "alpha": 0.15
+      },
+      "deleted": {
+        "hex": "#DC3C3B",
+        "alpha": 0.1
+      },
+      "inlineAdded": {
+        "hex": "#39863A",
+        "alpha": 0.4
+      },
+      "inlineDeleted": {
+        "hex": "#DC3C3B",
+        "alpha": 0.4
+      },
+      "keyword": {
+        "hex": "#EE5855",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#EE5855",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#F28B40",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#C7CED9",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#D3ABFA",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#D3ABFA",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#86C4FF",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#86C4FF",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#F28B40",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#C7CED9",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#EE5855",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#C7CED9",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#7DD779",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#86C4FF",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#5BA5FF",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#7DD779",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#2656BE",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#E4BA4D",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#ECF4FB",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#7F8690",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#86C4FF",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#7DD779",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#A7F1A5",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FECEC9",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "one-dark",
+    "name": "One Dark",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#1E2127",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#313747",
+        "alpha": 1
+      },
+      "invisible": {
+        "hex": "#3B454C",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#223227",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#282D36",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#395035",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#30363F",
+        "alpha": 1
+      },
+      "keyword": {
+        "hex": "#B85DD5",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#DEB468",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#B85DD5",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#C58853",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#C58853",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#DEB468",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#519DEB",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#C58853",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#88B966",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#48A8B5",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#88B966",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#C58853",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#4A505D",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#B85DD5",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#DEB468",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#D65562",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#C58853",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#88B966",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#C88851",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#D65562",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#48A8B5",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#88B966",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#9BA2B1",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#88B966",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#88B966",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#4A505D",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#A2F6A5",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED3CE",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "dracula",
+    "name": "Dracula",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#1E1F29",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#343648",
+        "alpha": 1
+      },
+      "invisible": {
+        "hex": "#525963",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#283628",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#F33839",
+        "alpha": 0.1
+      },
+      "inlineAdded": {
+        "hex": "#2B402E",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#F33839",
+        "alpha": 0.4
+      },
+      "keyword": {
+        "hex": "#FC5DBA",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#7CE4FC",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#7CE4FC",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#AE7AF7",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#FDAA5A",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#7CE4FC",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#48FF68",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#AE7AF7",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#EEFC7A",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#48FF68",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#EEFC7A",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#AE7AF7",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#505D93",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#FC5DBA",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#48FF68",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#FC5DBA",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#FC5DBA",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#48FF68",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#EEFC7A",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#48FF68",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#FC5DBA",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#AE7AF7",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#F6F6EF",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#EEFC7A",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#7CE4FC",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#505D93",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#A2F6A5",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED3CE",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "literal": {
+        "bold": true,
+        "italic": false
+      },
+      "parameter": {
+        "bold": false,
+        "italic": true
+      },
+      "preprocessor": {
+        "bold": false,
+        "italic": true
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      },
+      "symbol": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "material-oceanic",
+    "name": "Material Oceanic",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#B6C2DC",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#1D262A",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#253539",
+        "alpha": 1
+      },
+      "invisible": {
+        "hex": "#52606B",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#1E3B26",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#32353A",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#24442D",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#3A3E44",
+        "alpha": 1
+      },
+      "keyword": {
+        "hex": "#B97AE5",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#B8E67B",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#7096FF",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#F37759",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#B7C9D6",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#F37759",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#FEC159",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#7096FF",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#F37759",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#B8E67B",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#79D5FF",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#B8E67B",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#F37759",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#79D5FF",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#79D5FF",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#435B67",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#B97AE5",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#7096FF",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#79D5FF",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#EA5965",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#FEC159",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#B8E67B",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#FEC159",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#EA5965",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#B8E67B",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#435B67",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#EA5965",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#EA5965",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#B97AE5",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#F37759",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#7096FF",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#A2F6A5",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED3CE",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "attributeName": {
+        "bold": false,
+        "italic": true
+      },
+      "builtIn": {
+        "bold": false,
+        "italic": true
+      },
+      "codeBlock": {
+        "bold": false,
+        "italic": true
+      },
+      "comment": {
+        "bold": false,
+        "italic": true
+      },
+      "delimiter": {
+        "bold": false,
+        "italic": true
+      },
+      "docTag": {
+        "bold": true,
+        "italic": true
+      },
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "keyword": {
+        "bold": false,
+        "italic": true
+      },
+      "quote": {
+        "bold": false,
+        "italic": true
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "material-lighter",
+    "name": "Material Lighter",
+    "fontName": "Menlo-Regular",
+    "fontSize": 11,
+    "colors": {
+      "text": {
+        "hex": "#7E939E",
+        "alpha": 1
+      },
+      "background": {
+        "hex": "#F9F9F9",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#C2E6E1",
+        "alpha": 1
+      },
+      "invisible": {
+        "hex": "#E1E5E7",
+        "alpha": 1
+      },
+      "added": {
+        "hex": "#D5E4B5",
+        "alpha": 1
+      },
+      "deleted": {
+        "hex": "#D0D0D0",
+        "alpha": 1
+      },
+      "inlineAdded": {
+        "hex": "#A9C095",
+        "alpha": 1
+      },
+      "inlineDeleted": {
+        "hex": "#AEB0B3",
+        "alpha": 1
+      },
+      "keyword": {
+        "hex": "#8045A9",
+        "alpha": 1
+      },
+      "type": {
+        "hex": "#80AD47",
+        "alpha": 1
+      },
+      "builtIn": {
+        "hex": "#4F6DA9",
+        "alpha": 1
+      },
+      "literal": {
+        "hex": "#F25638",
+        "alpha": 1
+      },
+      "identifier": {
+        "hex": "#7E939E",
+        "alpha": 1
+      },
+      "parameter": {
+        "hex": "#F25638",
+        "alpha": 1
+      },
+      "className": {
+        "hex": "#D98118",
+        "alpha": 1
+      },
+      "function": {
+        "hex": "#4F6DA9",
+        "alpha": 1
+      },
+      "number": {
+        "hex": "#F25638",
+        "alpha": 1
+      },
+      "string": {
+        "hex": "#80AD47",
+        "alpha": 1
+      },
+      "interpolation": {
+        "hex": "#7E939E",
+        "alpha": 1
+      },
+      "regexp": {
+        "hex": "#80AD47",
+        "alpha": 1
+      },
+      "symbol": {
+        "hex": "#F25638",
+        "alpha": 1
+      },
+      "operator": {
+        "hex": "#309EA6",
+        "alpha": 1
+      },
+      "punctuation": {
+        "hex": "#309EA6",
+        "alpha": 1
+      },
+      "comment": {
+        "hex": "#9AB2BD",
+        "alpha": 1
+      },
+      "docTag": {
+        "hex": "#8045A9",
+        "alpha": 1
+      },
+      "preprocessor": {
+        "hex": "#4F6DA9",
+        "alpha": 1
+      },
+      "xmlTag": {
+        "hex": "#5DB7A9",
+        "alpha": 1
+      },
+      "tagName": {
+        "hex": "#DC2229",
+        "alpha": 1
+      },
+      "attributeName": {
+        "hex": "#D98118",
+        "alpha": 1
+      },
+      "attributeValue": {
+        "hex": "#80AD47",
+        "alpha": 1
+      },
+      "cssSelector": {
+        "hex": "#D98118",
+        "alpha": 1
+      },
+      "cssTagSelector": {
+        "hex": "#FC385D",
+        "alpha": 1
+      },
+      "heading": {
+        "hex": "#80AD47",
+        "alpha": 1
+      },
+      "delimiter": {
+        "hex": "#8045A9",
+        "alpha": 1
+      },
+      "emphasized": {
+        "hex": "#DC2229",
+        "alpha": 1
+      },
+      "stronglyEmphasized": {
+        "hex": "#DC2229",
+        "alpha": 1
+      },
+      "codeBlock": {
+        "hex": "#8045A9",
+        "alpha": 1
+      },
+      "url": {
+        "hex": "#F25638",
+        "alpha": 1
+      },
+      "quote": {
+        "hex": "#4F6DA9",
+        "alpha": 1
+      },
+      "addition": {
+        "hex": "#12521F",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#6D0017",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "attributeName": {
+        "bold": false,
+        "italic": true
+      },
+      "builtIn": {
+        "bold": false,
+        "italic": true
+      },
+      "codeBlock": {
+        "bold": false,
+        "italic": true
+      },
+      "comment": {
+        "bold": false,
+        "italic": true
+      },
+      "delimiter": {
+        "bold": false,
+        "italic": true
+      },
+      "docTag": {
+        "bold": true,
+        "italic": true
+      },
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "keyword": {
+        "bold": false,
+        "italic": true
+      },
+      "quote": {
+        "bold": false,
+        "italic": true
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
+      }
+    }
+  },
+  {
+    "identifier": "mariana-rakuyo",
+    "name": "Mariana · Rakuyo",
+    "fontName": "CascadiaCode",
+    "fontSize": 21.0,
+    "colors": {
+      "text": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "background": {
+        "hex": "#343D46",
+        "alpha": 1
+      },
+      "selection": {
+        "hex": "#4F5B66",
+        "alpha": 0.8
+      },
+      "invisible": {
+        "hex": "#E23E57",
+        "alpha": 1.0
+      },
+      "added": {
+        "hex": "#289234",
+        "alpha": 0.15
+      },
+      "deleted": {
+        "hex": "#F33839",
+        "alpha": 0.1
+      },
+      "inlineAdded": {
+        "hex": "#289234",
+        "alpha": 0.4
+      },
+      "inlineDeleted": {
+        "hex": "#F33839",
+        "alpha": 0.4
+      },
+      "keyword": {
+        "hex": "#EC5F68",
+        "alpha": 1.0
+      },
+      "type": {
+        "hex": "#59B1B2",
+        "alpha": 1.0
+      },
+      "builtIn": {
+        "hex": "#59B1B2",
+        "alpha": 1.0
+      },
+      "literal": {
+        "hex": "#EC5F68",
+        "alpha": 0.8
+      },
+      "identifier": {
+        "hex": "#A7ADBA",
+        "alpha": 0.9
+      },
+      "parameter": {
+        "hex": "#A7ADBA",
+        "alpha": 0.9
+      },
+      "className": {
+        "hex": "#F6AC57",
+        "alpha": 0.9
+      },
+      "function": {
+        "hex": "#6298CA",
+        "alpha": 1.0
+      },
+      "number": {
+        "hex": "#F6AE58",
+        "alpha": 1.0
+      },
+      "string": {
+        "hex": "#94C794",
+        "alpha": 1.0
+      },
+      "interpolation": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "regexp": {
+        "hex": "#94C794",
+        "alpha": 1.0
+      },
+      "symbol": {
+        "hex": "#F6AE58",
+        "alpha": 1.0
+      },
+      "operator": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "punctuation": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "comment": {
+        "hex": "#A7ADBA",
+        "alpha": 0.8
+      },
+      "docTag": {
+        "hex": "#A7ADBA",
+        "alpha": 1.0
+      },
+      "preprocessor": {
+        "hex": "#F6AE58",
+        "alpha": 0.8
+      },
+      "xmlTag": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "tagName": {
+        "hex": "#EC5F68",
+        "alpha": 1.0
+      },
+      "attributeName": {
+        "hex": "#836C28",
+        "alpha": 1.0
+      },
+      "attributeValue": {
+        "hex": "#94C794",
+        "alpha": 1.0
+      },
+      "cssSelector": {
+        "hex": "#59B1B2",
+        "alpha": 1.0
+      },
+      "cssTagSelector": {
+        "hex": "#EC5F68",
+        "alpha": 1.0
+      },
+      "heading": {
+        "hex": "#F6AE58",
+        "alpha": 1.0
+      },
+      "delimiter": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "emphasized": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "stronglyEmphasized": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "codeBlock": {
+        "hex": "#D5DEE9",
+        "alpha": 1.0
+      },
+      "url": {
+        "hex": "#5863FF",
+        "alpha": 1.0
+      },
+      "quote": {
+        "hex": "#A7ADBA",
+        "alpha": 1.0
+      },
+      "addition": {
+        "hex": "#A2F6A5",
+        "alpha": 1
+      },
+      "deletion": {
+        "hex": "#FED3CE",
+        "alpha": 1
+      }
+    },
+    "fontStyles": {
+      "emphasized": {
+        "bold": false,
+        "italic": true
+      },
+      "heading": {
+        "bold": true,
+        "italic": false
+      },
+      "stronglyEmphasized": {
+        "bold": true,
+        "italic": false
       }
     }
   }

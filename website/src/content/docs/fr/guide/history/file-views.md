@@ -15,6 +15,8 @@ Pour voir tous les commits qui ont modifié un fichier :
 
 Dans la copie de travail, vous pouvez aussi sélectionner un dossier et cliquer sur :ui[fileHistory.title] en haut de la colonne de droite. L’historique couvre alors tous les fichiers qu’il contient.
 
+Pour un dossier, la colonne de droite liste chaque fichier qu’il contient et que le commit sélectionné a modifié, avec ses modifications. Les fichiers fonctionnent comme dans [les modifications](/guide/history/commit-details/#changeset) d’un commit.
+
 La colonne de gauche liste les commits, du plus récent au plus ancien, regroupés par mois. En haut figurent le nom du fichier et le nombre de commits. Cliquez sur le nom du fichier pour passer à un autre fichier.
 
 Sélectionnez un commit pour voir à droite ce qu’il a modifié dans le fichier. Passez à :ui[showFile.raw] pour voir le fichier entier tel qu’il était dans ce commit, ou revenez à :ui[fileHistory.diff]. Placez le pointeur sur le hash court, en haut, pour en avoir plus :

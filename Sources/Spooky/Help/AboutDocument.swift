@@ -3,13 +3,45 @@ import SpookyMacAdapters
 
 // MARK: - AboutLibrary
 
-/// 编进 App 的一个第三方库：名称、版本、主页、许可证名称，以及 App 里附带的许可证全文。
+/// App 使用的第三方资源：名称、版本、主页、许可证名称，以及随 App 附带的许可证全文。
 struct AboutLibrary: Equatable {
+    /// 内置编辑器配色的来源与许可证，随 SwiftPM 资源包分发。
+    static let editorThemes: [Self] = [
+        Self(
+            name: "One Dark Theme",
+            version: nil,
+            homepage: "https://github.com/one-dark/jetbrains-one-dark-theme",
+            licenseName: "ISC License",
+            licenseURL: Bundle.module.url(forResource: "OneDark-LICENSE", withExtension: "txt")
+        ),
+        Self(
+            name: "Dracula for JetBrains",
+            version: nil,
+            homepage: "https://github.com/dracula/jetbrains",
+            licenseName: "MIT License",
+            licenseURL: Bundle.module.url(forResource: "Dracula-LICENSE", withExtension: "txt")
+        ),
+        Self(
+            name: "Material Theme UI Lite",
+            version: nil,
+            homepage: "https://github.com/AtomMaterialUI/material-theme-ui-lite",
+            licenseName: "MIT License",
+            licenseURL: Bundle.module.url(forResource: "MaterialThemeUILite-LICENSE", withExtension: "txt")
+        ),
+        Self(
+            name: "Mariana · Rakuyo",
+            version: nil,
+            homepage: "https://github.com/rakuyoMo/xcode-theme",
+            licenseName: "MIT License",
+            licenseURL: Bundle.module.url(forResource: "RakuyoXcodeTheme-LICENSE", withExtension: "txt")
+        ),
+    ]
+
     /// 库的名称。
     let name: String
 
-    /// 编进 App 的版本。
-    let version: String
+    /// 编进 App 的版本；从上游提交取配色时省略版本。
+    let version: String?
 
     /// 项目主页。
     let homepage: String
@@ -20,13 +52,14 @@ struct AboutLibrary: Equatable {
     /// 许可证全文的位置；文件不存在时只列上面几项。
     let licenseURL: URL?
 
-    /// 编进 App 的四个库，版本与 `Package.resolved`、README 的第三方列表一致。
+    /// 编进 App 的五个库，版本与 `Package.resolved`、README 的第三方列表一致。
     ///
     /// - Parameters:
     ///   - resources: App 包的 `Contents/Resources`，放着打包时拷进来的 Sparkle 与 swift-subprocess 的许可证。
     ///   - highlightJS: 资源包里 highlight.js 的目录，许可证与脚本放在一起。
     ///   - octicons: 资源包里 Octicons 的目录，许可证与图标放在一起。
-    static func bundled(resources: URL?, highlightJS: URL?, octicons: URL?) -> [Self] {
+    ///   - primer: 资源包里 Primer Primitives 的许可证，内置的 GitHub 主题取它的配色。
+    static func bundled(resources: URL?, highlightJS: URL?, octicons: URL?, primer: URL?) -> [Self] {
         [
             Self(
                 name: "Sparkle",
@@ -50,6 +83,13 @@ struct AboutLibrary: Equatable {
                 licenseURL: octicons?.appending(path: "LICENSE")
             ),
             Self(
+                name: "Primer Primitives",
+                version: "11.10.0",
+                homepage: "https://github.com/primer/primitives",
+                licenseName: "MIT License",
+                licenseURL: primer
+            ),
+            Self(
                 name: "swift-subprocess",
                 version: "1.0.1",
                 homepage: "https://github.com/swiftlang/swift-subprocess",
@@ -62,7 +102,7 @@ struct AboutLibrary: Equatable {
 
 // MARK: - AboutDocument
 
-/// 关于窗口以 sheet 显示的两份文档：Acknowledgements 列出第三方库与各自的许可证，License 是 Spooky 的 GPL-3.0 许可证。
+/// 关于窗口以 sheet 显示的两份文档：Acknowledgements 列出第三方资源的许可证，License 是 Spooky 的 GPL-3.0 许可证。
 enum AboutDocument {
     /// 许可证文件按固定列宽手动折行；不短于这个字符数的行视为被折断的行，下一行接回它后面。
     private static let wrappedLineLength = 60
@@ -72,25 +112,28 @@ enum AboutDocument {
         Bundle.main.url(forResource: "LICENSE", withExtension: "txt")
     }
 
-    /// 这个构建里的第三方库：Sparkle 与 swift-subprocess 的许可证在 App 包里，highlight.js 与 Octicons 的在资源包里。
+    /// 这个构建里的第三方库与配色：Sparkle 和 swift-subprocess 的许可证在 App 包，其余的在 SwiftPM 资源包。
     static var libraries: [AboutLibrary] {
         AboutLibrary.bundled(
             resources: Bundle.main.resourceURL,
             highlightJS: HighlightRuntime.highlightJSDirectory,
-            octicons: PullRequestStateIcon.directory
-        )
+            octicons: PullRequestStateIcon.directory,
+            primer: Bundle.module.url(forResource: "PrimerPrimitives-LICENSE", withExtension: "txt")
+        ) + AboutLibrary.editorThemes
     }
 
-    /// Acknowledgements：标题下逐个列出库的名称与版本、主页和许可证名称，后面接许可证全文。
+    /// Acknowledgements 在标题下逐个列出第三方资源的名称、版本、主页与许可证全文。
     ///
-    /// - Parameter libraries: 要列出的库，按顺序排列。
+    /// - Parameter libraries: 要列出的第三方资源，按顺序排列。
     static func acknowledgements(_ libraries: [AboutLibrary]) -> NSAttributedString {
         let document = NSMutableAttributedString()
         document.append(paragraph(AppLocalization.text("about.acknowledgements"), font: .systemFont(ofSize: 22, weight: .bold)))
 
         for library in libraries {
+            let title = [library.name, library.version].compactMap { $0 }.joined(separator: " ")
+
             document.append(paragraph(""))
-            document.append(paragraph(library.name + " " + library.version, font: .systemFont(ofSize: 15, weight: .bold)))
+            document.append(paragraph(title, font: .systemFont(ofSize: 15, weight: .bold)))
             document.append(paragraph(library.homepage, link: URL(string: library.homepage)))
             document.append(paragraph(library.licenseName))
 

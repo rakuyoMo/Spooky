@@ -7,7 +7,9 @@ Fügen Sie Ihren GitHub- oder GitLab-Account hinzu, um in Spooky mit Pull Reques
 
 ## Einen Account hinzufügen {#add}
 
-Öffnen Sie :ui[app.name > settings.title] und klicken Sie auf :ui[settings.accounts]. Klicken Sie unter der Liste auf die Hinzufügen-Taste und wählen Sie, wo der Account liegt:
+::screenshot[Im Einstellungsfenster stehen oben die Benutzerprofile, darunter die Hosting-Accounts. Rechts sehen Sie die Details des ausgewählten Profils.]{name="settings-accounts" frame="window"}
+
+Öffnen Sie :ui[app.name > settings.title > settings.accounts]. Klicken Sie unter :ui[accounts.hosting] auf die Hinzufügen-Taste und wählen Sie, wo der Account liegt:
 
 | Wählen Sie | Für | Anmeldung mit |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky braucht GitLab 9.0 oder neuer. Der Server muss von Ihrem Mac aus erreichb
 
 ## Accounts verwalten {#manage}
 
-Alle Fenster teilen sich dieselben Accounts. Unter :ui[app.name > settings.title] › :ui[settings.accounts]:
+Alle Fenster teilen sich dieselben Accounts. Unter :ui[app.name > settings.title > settings.accounts > accounts.hosting]:
 
 - Um einen Account erneut zu authentifizieren, wählen Sie ihn aus und klicken Sie unter der Liste auf :ui[accounts.reauthenticate]. Melden Sie sich erneut an oder geben Sie ein neues Token ein. Es muss derselbe Benutzer sein. Um sich als jemand anderes anzumelden, fügen Sie einen neuen Account hinzu.
 - Um einen Account zu entfernen, wählen Sie ihn aus, klicken Sie unter der Liste auf die Entfernen-Taste und bestätigen Sie. Spooky löscht sein Token aus Ihrem Schlüsselbund.

@@ -43,6 +43,8 @@ description: "保存、应用与查看储藏，以及使用自动储藏。"
 
 选中一个储藏，右边就显示它的改动，版式和提交详情一样。把指针停在详情上，会出现 :ui[stash.applyButton]、:ui[stash.deleteButton] 与 :ui[history.diffTool] 三个按钮。:ui[history.diffTool] 在比较工具里打开这个储藏。
 
+详情里的文件和提交的 [变更集](/guide/history/commit-details/#changeset) 里一样选中。右键点按一个文件，可以用比较工具打开它。选中多个文件时，比较工具一起打开它们。
+
 ## 应用储藏 {#apply}
 
 应用就是把储藏里的改动拿回工作区。

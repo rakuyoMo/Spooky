@@ -15,6 +15,8 @@ So sehen Sie jeden Commit, der eine Datei geändert hat:
 
 In der Arbeitskopie können Sie auch einen Ordner auswählen und oben in der rechten Spalte auf :ui[fileHistory.title] klicken. Der Verlauf umfasst dann jede Datei darin.
 
+Bei einem Ordner listet die rechte Spalte jede Datei darin auf, die der ausgewählte Commit geändert hat, jeweils mit ihren Änderungen. Die Dateien funktionieren wie im [Änderungssatz](/guide/history/commit-details/#changeset) eines Commits.
+
 Die linke Spalte listet die Commits auf, den neuesten zuerst, nach Monat gruppiert. Oben stehen der Dateiname und die Anzahl der Commits. Klicken Sie auf den Dateinamen, um zu einer anderen Datei zu wechseln.
 
 Wählen Sie einen Commit aus, um rechts zu sehen, was er in der Datei geändert hat. Wechseln Sie zu :ui[showFile.raw], um die ganze Datei im Zustand dieses Commits zu sehen, oder zurück zu :ui[fileHistory.diff]. Bewegen Sie den Zeiger oben über den Kurz-Hash, um mehr zu sehen:

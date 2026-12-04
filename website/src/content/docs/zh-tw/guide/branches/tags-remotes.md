@@ -13,6 +13,8 @@ description: "新增、發布與刪除標籤，加入、編輯、重新命名與
 
 和分支一樣，名稱裡帶 `/` 的標籤會放進資料夾。想只顯示最新的幾個，或者倒過來排序，見 [篩選與分組](/guide/branches/branches/#filter)。
 
+遞增排序時，同一版本的預先發行標籤排在正式版上方，例如 `v1.2.0-beta.2` 排在 `v1.2.0` 上方。
+
 ### 新增標籤 {#create-tag}
 
 1. 選 :ui[menu.repository > tag.createMenu]（<kbd>⇧⌘T</kbd>）。也可以按一下側邊欄底部的新增按鈕，在選單裡選它。想給某個分支或提交加上標籤，改為在它上面按右鍵，選 :ui[tag.createFrom]{1="main"}。

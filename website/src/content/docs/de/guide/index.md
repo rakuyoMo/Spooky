@@ -20,7 +20,7 @@ In Spooky öffnet :ui[menu.help > help.help] (<kbd>⌘?</kbd>) diese Website. Vi
 | [Verlauf](/guide/history/browse/) | Den Verlauf durchsuchen, Commit-Details, Dateiverlauf und Blame, den Verlauf umschreiben |
 | [Branches und Synchronisation](/guide/branches/branches/) | Branches, Tags und Remotes, Abrufen, Pullen und Pushen, Zusammenführen und Rebase, Branches aufräumen |
 | [Zusammenarbeit](/guide/hosting/accounts/) | Hosting-Accounts, Pull Requests und Merge Requests |
-| [Weitere Git-Funktionen](/guide/advanced/submodules/) | Submodule, Worktrees, Git LFS und die Warteschlange der Vorgänge |
+| [Weitere Git-Funktionen](/guide/advanced/submodules/) | Submodule, Worktrees, Git LFS, SVN und die Warteschlange der Vorgänge |
 | [Einstellungen und Integration](/guide/settings/general/) | Einstellungen, Erscheinungsbild und Themen, Benutzerprofile und Git-Konfiguration, Zusammenspiel mit anderen Apps |
 | [Referenz](/reference/shortcuts/) | Tastaturkurzbefehle, Systemanforderungen, Daten und Datenschutz, Fehlerbehebung |
 

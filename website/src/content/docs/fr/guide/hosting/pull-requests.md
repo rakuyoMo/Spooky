@@ -44,6 +44,8 @@ Sélectionnez une requête pour l’afficher à droite. Passez d’une vue à l�
 - :ui[pullRequests.changeset] : ce que la requête modifie, par rapport à l’endroit où sa branche source s’est séparée.
 - :ui[pullRequests.checks] : les vérifications de la requête ou les jobs de son pipeline. Consultez [Statut CI/CD](#checks).
 
+Les fichiers de :ui[pullRequests.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare).
+
 Dans la conversation, double-cliquez sur un commit ou appuyez sur <kbd>Retour</kbd> pour l’ouvrir. Cliquez avec le bouton droit sur un commit pour copier son hash. Cliquez sur un lien dans le texte pour l’ouvrir.
 
 :ui[pullRequests.commits] et :ui[pullRequests.changeset] ont besoin des commits de la requête dans votre dépôt. S’ils n’y sont pas encore, cliquez sur :ui[pullRequests.fetch]. Spooky les récupère depuis le dépôt distant sans modifier vos branches.
@@ -61,12 +63,16 @@ Le statut global est en haut, et chaque vérification ou job figure en dessous a
 
 Dans la liste, l’icône sur la ligne d’une requête représente son statut global. Placez le pointeur dessus pour voir le nom du statut. Une requête sans vérification ni pipeline n’a pas d’icône.
 
-Une vérification ou un job qui a un journal porte un triangle d’affichage à gauche de sa ligne. Cliquez dessus pour afficher le journal sous la ligne. Cliquez à nouveau pour le masquer.
+Cliquez sur le triangle à gauche d’une ligne pour afficher les étapes ou le journal en dessous. Cliquez de nouveau pour replier la ligne.
 
-- **GitHub** : les jobs de GitHub Actions ont un journal une fois terminés. Les jobs ignorés, les statuts de commit et les vérifications d’autres apps n’en ont pas.
+- **GitHub** : Les jobs GitHub Actions en attente ou en cours affichent leurs étapes et leur durée. Un job déplié affiche le journal complet à la fin de l’exécution. S’il est ignoré, la ligne se replie.
 - **GitLab** : chaque job du pipeline peut être développé. Tant qu’un job est en cours, son journal se met à jour avec le statut.
 
+Si un job ou une vérification a un lien, utilisez :ui[pullRequests.checks.openInBrowser] à droite de la ligne ou dans son menu contextuel. Le même bouton dans la zone des étapes ouvre le journal en direct sur GitHub.
+
 Le journal n’affiche ni les horodatages ni les codes de couleur. Vous pouvez sélectionner et copier son texte.
+
+::screenshot[Vue CI/CD d’une pull request GitHub. Le job unit tests est en cours et déplié. Ses étapes montrent leur état et leur durée. Un bouton ouvre le journal en direct dans le navigateur.]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[La vue CI/CD d’une merge request dont le pipeline a échoué. Les jobs install, typecheck et lint ont réussi. Le job unit tests a échoué, et son journal s’affiche sous sa ligne. Le journal se termine par le test qui a échoué et l’erreur qui a arrêté le job. Le job preview a été ignoré.]{name="hosting-checks" frame="closeup"}
 

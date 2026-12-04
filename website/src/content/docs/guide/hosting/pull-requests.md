@@ -44,6 +44,8 @@ Select a request to see it on the right. Switch between four views at the top:
 - :ui[pullRequests.changeset]: what the request changes, compared with where its source branch split off.
 - :ui[pullRequests.checks]: the request’s checks or pipeline jobs. See [CI/CD status](#checks).
 
+Files in :ui[pullRequests.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare).
+
 In the conversation, double-click a commit or press <kbd>Return</kbd> to open it. Right-click a commit to copy its hash. Click a link in the text to open it.
 
 :ui[pullRequests.commits] and :ui[pullRequests.changeset] need the request’s commits in your repository. If they aren’t there yet, click :ui[pullRequests.fetch]. Spooky gets them from the remote without changing your branches.
@@ -61,12 +63,16 @@ The overall status is at the top, and each check or job is listed below with its
 
 In the list, the icon on a request’s row is its overall status. Hold the pointer over it to see the status by name. A request without checks or a pipeline has no icon.
 
-A check or job that has a log has a disclosure triangle on the left of its row. Click it to show the log below the row. Click it again to hide the log.
+Click the triangle on the left of a row to show its steps or log below. Click it again to collapse the row.
 
-- **GitHub**: GitHub Actions jobs have a log once they finish. Skipped jobs, commit statuses, and checks from other apps don’t.
+- **GitHub**: Queued and running GitHub Actions jobs show their steps and elapsed times. An expanded job switches to the full log when it finishes, or collapses if it was skipped.
 - **GitLab**: every job of the pipeline can be expanded. While a job is running, its log updates along with the status.
 
+When a check or job has a link, use :ui[pullRequests.checks.openInBrowser] at the right of the row or in its context menu. Use the same button in the steps panel to see live logs on GitHub.
+
 The log leaves out the timestamps and color codes. You can select and copy its text.
+
+::screenshot[The CI/CD view of a GitHub pull request. The unit tests job is running and expanded. Its steps show their status and elapsed time. The panel has a button to open live logs in the browser.]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[The CI/CD view of a merge request whose pipeline failed. The jobs install, typecheck, and lint passed. The unit tests job failed, and its log is shown below its row, ending with the failed test and the error that ended the job. The preview job was skipped.]{name="hosting-checks" frame="closeup"}
 

@@ -44,6 +44,8 @@ Spooky 会列出仓库远端上的 GitHub Pull Request 和 GitLab Merge Request�
 - :ui[pullRequests.changeset]：请求改了什么，比较的是源分支分出来的位置。
 - :ui[pullRequests.checks]：请求的各项检查或流水线里的作业，见 [CI/CD 状态](#checks)。
 
+:ui[pullRequests.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。
+
 在讨论里连按一个提交，或者按 <kbd>Return</kbd>，可以打开它。右键点按提交可以复制它的哈希。点正文里的链接可以打开它。
 
 :ui[pullRequests.commits] 和 :ui[pullRequests.changeset] 需要请求的提交已经在你的仓库里。还没有时，点 :ui[pullRequests.fetch]。Spooky 会从远端取回这些提交，不改动你的分支。
@@ -61,12 +63,16 @@ GitLab 在 Merge Request 关闭或合并 14 天后不再保留它的提交。这
 
 列表里，请求那一行的图标是它的整体状态，把指针停在上面，可以看到状态的名称。没有检查或流水线的请求没有图标。
 
-有日志的检查或作业，那一行左边有一个展开三角。点它，日志显示在这一行下面。再点一次收起。
+点行左侧的三角形，在这一行下方查看步骤或日志。再点一次即可收起。
 
-- **GitHub**：GitHub Actions 的作业结束后有日志。被跳过的作业、提交状态和其它应用写的检查没有。
+- **GitHub**：排队中和运行中的 GitHub Actions 作业显示步骤与耗时。展开的作业结束后会自动显示完整日志，被跳过时会收起。
 - **GitLab**：流水线里的每个作业都能展开。作业还在运行时，日志跟着状态一起更新。
 
+有网页地址的检查或作业，可以用行右侧或右键菜单的 :ui[pullRequests.checks.openInBrowser] 打开。步骤区域里的同名按钮可直达 GitHub 的实时日志。
+
 日志里不显示时间戳和颜色码。文字可以选中复制。
+
+::screenshot[GitHub Pull Request 的 CI/CD 视图。正在运行的 unit tests 作业已展开，显示各步骤的状态和耗时。可用面板里的按钮在浏览器里打开实时日志。]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[一个流水线失败的 Merge Request 的 CI/CD 视图。install、typecheck 和 lint 三个作业已通过。unit tests 作业失败，它的日志显示在这一行下面，最后是没通过的测试和让作业结束的错误。preview 作业已跳过。]{name="hosting-checks" frame="closeup"}
 

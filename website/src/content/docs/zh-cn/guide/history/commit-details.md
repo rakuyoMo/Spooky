@@ -106,6 +106,8 @@ description: "查看提交的详情、变更集、文件树与签名状态，比
 
 右边一栏显示比较的结果。:ui[compare.commits] 列出第二个版本有、第一个版本没有的提交。:ui[history.changeset] 显示从第一个版本到第二个版本的改动。想关掉它，点右上角的 ×，或者选中别的提交。
 
+:ui[history.changeset] 里的文件和 [变更集](#changeset) 里一样选中。右键点按一个文件，可以复制它的路径，或用比较工具打开它。选中多个文件时，比较工具一起打开它们。
+
 选中两个提交时，菜单里直接有 :ui[compare.menuPair]{1="e2dda2bc" 2="f6b437e0"}。
 
 ## 导出文件 {#export}

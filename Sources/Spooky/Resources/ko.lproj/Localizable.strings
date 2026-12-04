@@ -267,9 +267,8 @@
 "themes.selection" = "선택 영역";
 "themes.added" = "추가";
 "themes.deleted" = "삭제";
-"themes.preview.context" = "변경되지 않은 텍스트";
-"themes.preview.added" = "추가된 텍스트";
-"themes.preview.deleted" = "삭제된 텍스트";
+"themes.inlineAdded" = "줄 내 추가";
+"themes.inlineDeleted" = "줄 내 삭제";
 "remoteError.invalidHost" = "잘못된 SSH 호스트 별칭";
 "remoteError.invalidHost.help" = "~/.ssh/config의 호스트 별칭을 입력하세요. 사용자 이름이나 포트는 포함하지 마세요.";
 "remoteError.absolutePathRequired" = "절대 경로 필요";
@@ -597,26 +596,44 @@
 "themes.newName" = "새로운 테마";
 "themes.fontLabel" = "서체";
 "themes.text" = "서체 색상";
+"themes.bold" = "굵게";
+"themes.italic" = "기울임꼴";
+"themes.fontStyle" = "서체 스타일";
 "themes.token.text" = "일반 텍스트";
 "themes.token.invisible" = "보이지 않는 문자";
 "themes.token.keyword" = "키워드";
+"themes.token.type" = "타입";
+"themes.token.builtIn" = "내장 이름";
+"themes.token.literal" = "리터럴";
 "themes.token.identifier" = "식별자";
+"themes.token.parameter" = "매개변수";
+"themes.token.className" = "클래스 이름";
 "themes.token.function" = "함수";
 "themes.token.number" = "숫자";
 "themes.token.string" = "문자열";
+"themes.token.interpolation" = "문자열 보간";
+"themes.token.regexp" = "정규 표현식";
 "themes.token.symbol" = "기호";
+"themes.token.operator" = "연산자";
+"themes.token.punctuation" = "구두점";
 "themes.token.comment" = "주석";
+"themes.token.docTag" = "문서 태그";
 "themes.token.preprocessor" = "전처리기 문";
 "themes.token.xmlTag" = "XML 태그";
+"themes.token.tagName" = "태그 이름";
 "themes.token.attributeName" = "속성 이름";
 "themes.token.attributeValue" = "속성 값";
 "themes.token.cssSelector" = "CSS 선택자";
+"themes.token.cssTagSelector" = "CSS 태그 선택자";
 "themes.token.heading" = "제목 (Markdown)";
-"themes.token.codeBlock" = "코드 블록 (Markdown)";
-"themes.token.delimiter" = "구분 기호 (Markdown)";
+"themes.token.delimiter" = "목록 기호 (Markdown)";
 "themes.token.emphasized" = "강조";
 "themes.token.stronglyEmphasized" = "강한 강조";
+"themes.token.codeBlock" = "코드 블록 (Markdown)";
 "themes.token.url" = "URL (Markdown)";
+"themes.token.quote" = "인용 (Markdown)";
+"themes.token.addition" = "추가된 줄 (패치)";
+"themes.token.deletion" = "삭제된 줄 (패치)";
 "themes.add" = "테마 추가";
 "themes.remove" = "테마 제거";
 "themes.delete.title" = "테마를 삭제하겠습니까?";
@@ -1776,6 +1793,7 @@
 "settings.appearance" = "모양";
 "settings.gitConfig" = "Git 구성";
 "settings.integration" = "통합";
+"settings.toolbar" = "도구 막대";
 "settings.appearance.label" = "모양:";
 "appIcon.series.hideAndSeek" = "숨바꼭질";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2184,6 +2202,41 @@
 "browse.empty" = "폴더 없음";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "SVN 저장소 복제";
+"svn.clone.message" = "SVN URL과 이 Mac의 대상 폴더를 입력하세요.";
+"svn.layout" = "디렉터리 구조";
+"svn.layout.single" = "단일 경로";
+"svn.layout.standard" = "표준 구조(trunk/branches/tags)";
+"svn.layout.custom" = "사용자 지정 경로";
+"svn.trunk" = "트렁크";
+"svn.branches" = "브랜치";
+"svn.tags" = "태그";
+"svn.remotes" = "SVN 원격 저장소";
+"svn.gitRemotes" = "Git 원격 저장소";
+"svn.actions" = "%@의 SVN 작업";
+"svn.fetch" = "SVN 리비전 가져오기";
+"svn.update" = "SVN에서 현재 브랜치 업데이트";
+"svn.publish" = "SVN에 게시";
+"svn.verify" = "SVN 게시 결과 확인";
+"svn.confirm" = "커밋 %2$lld개를 %1$@에 게시할까요? 게시 후 로컬 Git 커밋 해시가 바뀔 수 있습니다.";
+"svn.failure" = "SVN 작업 실패";
+"svn.error.unavailable" = "git-svn과 Subversion Perl 바인딩을 설치하거나 Git 설정에서 git-svn을 실행할 수 있는 Git을 선택하세요.";
+"svn.error.authentication" = "SVN 접근이 거부되었거나 사용할 수 있는 인증 정보가 없습니다. 로컬 SVN 클라이언트에서 로그인하고 권한을 확인한 뒤 다시 시도하세요.";
+"svn.error.certificate" = "SVN 서버 인증서를 확인할 수 없습니다. 인증서를 확인하고 로컬 SVN 클라이언트에서 신뢰를 설정한 뒤 다시 시도하세요.";
+"svn.error.target" = "현재 브랜치, SVN 대상 또는 게시할 커밋을 확인할 수 없습니다. 선택한 SVN 원격 저장소를 확인하고 다시 시작하세요.";
+"svn.error.destination" = "SVN을 복제할 대상 폴더는 비어 있어야 합니다.";
+"svn.error.dirty" = "로컬 변경 사항을 커밋하거나 스태시한 뒤 진행 중인 Git 작업을 마치세요.";
+"svn.error.history" = "병합이나 빈 커밋이 없는 선형 기록만 게시할 수 있습니다. 먼저 로컬 기록을 확인하세요.";
+"svn.error.empty" = "현재 브랜치에는 SVN에 게시할 커밋이 없습니다.";
+"svn.error.behind" = "SVN에 더 최신 리비전이 있습니다. SVN에서 현재 브랜치를 업데이트한 후 게시를 다시 확인하세요.";
+"svn.error.pending" = "게시하기 전에 이전 게시 결과를 먼저 확인하세요. 이미 게시한 변경 사항이 로컬에 남아 있다면 SVN에서 업데이트한 뒤 다시 확인하세요.";
+"svn.error.command" = "Git 또는 SVN 클라이언트가 작업을 완료하지 못했습니다. 저장소 또는 연결을 확인하고 다시 시도하세요.";
+"svn.result.revisions" = "확인된 SVN 리비전: %@";
+"svn.result.remaining" = "게시할 커밋 수: %lld";
+"svn.result.unknown" = "게시 결과를 확인해야 합니다.";
+"clone.phase.svnRevision" = "SVN 리비전";
+
 "scan.menu" = "저장소 찾기…";
 "scan.title" = "저장소 찾기";
 "scan.message" = "이 Mac 또는 서버에서 선택한 폴더 안의 Git 저장소를 찾습니다. 그 폴더 밖은 찾지 않습니다.";
@@ -2544,7 +2597,8 @@
 "lfs.patternsRemain" = "패턴을 제거하지 못함";
 "lfs.patternsRemain.help" = "Git LFS가 이 패턴을 .gitattributes에서 제거하지 못했습니다. 저장소 설정의 “편집기에서 열기”로 직접 제거하세요.";
 
-"settings.accounts" = "계정";
+"settings.accounts" = "계정 및 신원";
+"accounts.hosting" = "호스팅 계정";
 "accounts.help" = "Spooky는 이 계정으로 풀 리퀘스트와 머지 리퀘스트를 처리합니다. 이 계정에 속한 HTTPS 원격에서는 Git도 이 계정으로 인증합니다. 토큰은 키체인에만 저장됩니다.";
 "accounts.service" = "서비스";
 "accounts.instance" = "인스턴스";
@@ -2592,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "GitLab 서버 주소(포트와 경로가 있으면 함께)와 “api” 범위가 있는 개인 액세스 토큰을 입력하세요.";
 "accounts.message.gitlabPassword" = "GitLab 서버 주소(포트와 경로가 있으면 함께)와 사용자 이름, 암호를 입력하세요. 암호는 토큰을 받는 데만 쓰고 저장하지 않습니다. GitLab 18.11 이하이고, 서버가 OAuth 애플리케이션 자격 증명을 요구하지 않으며 암호로 HTTPS를 통한 Git 접근을 허용하고, 계정에 GitLab 또는 LDAP 암호가 있고 2단계 인증을 사용하지 않아야 합니다.";
 "hosting.error.unauthorized" = "토큰이 거부됨";
-"hosting.error.unauthorized.help" = "토큰이 유효하지 않거나 만료되었거나 취소되었습니다. 설정 → 계정에서 계정을 다시 인증하세요.";
+"hosting.error.unauthorized.help" = "토큰이 유효하지 않거나 만료되었거나 취소되었습니다. 설정 → 계정 및 신원에서 계정을 다시 인증하세요.";
 "hosting.error.forbidden" = "권한 없음";
 "hosting.error.forbidden.help" = "토큰에 필요한 범위가 없거나 계정이 이 프로젝트에 접근할 수 없습니다. 필요한 범위로 다시 인증하거나 프로젝트 접근 권한을 요청하세요.";
 "hosting.error.rateLimited" = "요청 한도 초과";
@@ -2683,8 +2737,8 @@
 "mr.checks.empty.message" = "이 머지 리퀘스트에는 파이프라인이 없습니다.";
 "pr.noSelection" = "선택한 풀 리퀘스트 없음";
 "mr.noSelection" = "선택한 머지 리퀘스트 없음";
-"pr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 풀 리퀘스트를 보려면 설정 → 계정에서 계정을 추가하세요.";
-"mr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 머지 리퀘스트를 보려면 설정 → 계정에서 계정을 추가하세요.";
+"pr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 풀 리퀘스트를 보려면 설정 → 계정 및 신원에서 계정을 추가하세요.";
+"mr.noAccount.message" = "“%1$@”은(는) %2$@에 있습니다. 머지 리퀘스트를 보려면 설정 → 계정 및 신원에서 계정을 추가하세요.";
 "pr.fetchHead.title" = "%@ 가져오기";
 "mr.fetchHead.title" = "%@ 가져오기";
 "pr.forBranch.create" = "“%@”에서 새 풀 리퀘스트 만들기…";
@@ -2714,7 +2768,7 @@
 "pullRequests.associate" = "연결…";
 "pullRequests.associate.title" = "원격 연결";
 "pullRequests.associate.message" = "“%@”이(가) 속한 계정과 호스팅 서비스의 프로젝트를 선택하세요.";
-"pullRequests.associate.noAccounts" = "먼저 설정 → 계정에서 계정을 추가하세요.";
+"pullRequests.associate.noAccounts" = "먼저 설정 → 계정 및 신원에서 계정을 추가하세요.";
 "pullRequests.associate.submit" = "연결";
 "pullRequests.block.checking" = "호스팅 서비스가 아직 병합 가능 여부를 확인하고 있습니다. 잠시 후 다시 시도하세요.";
 "pullRequests.block.conflicts" = "소스 브랜치가 대상 브랜치와 충돌합니다. 먼저 충돌을 해결하세요.";
@@ -2800,6 +2854,12 @@
 "pullRequests.loadCheckLog.title" = "CI/CD 로그 불러오기";
 "pullRequests.checks.log.empty" = "이 작업에는 로그가 없습니다.";
 "pullRequests.checks.log.loading" = "로그 읽는 중…";
+"pullRequests.loadCheckSteps.title" = "CI/CD 단계 불러오기";
+"pullRequests.checks.steps.loading" = "단계를 불러오는 중…";
+"pullRequests.checks.steps.empty" = "아직 단계가 없습니다.";
+"pullRequests.checks.steps.pending" = "작업이 대기 중이며 아직 단계가 없습니다.";
+"pullRequests.checks.steps.liveNotice" = "실시간 로그는 GitHub에서 확인할 수 있습니다. 작업이 끝나면 전체 로그가 여기에 표시됩니다.";
+"pullRequests.checks.openInBrowser" = "브라우저에서 열기";
 "pullRequests.loadChecks.title" = "CI/CD 상태 불러오기";
 "pullRequests.loadIssues.title" = "이슈 불러오기";
 "pullRequests.loadMembers.title" = "멤버 불러오기";
@@ -2811,7 +2871,7 @@
 "pullRequests.method.rebase" = "리베이스";
 "pullRequests.method.squash" = "스쿼시";
 "pullRequests.missingToken.title" = "토큰 없음";
-"pullRequests.missingToken.message" = "“%@”의 토큰이 키체인에 없습니다. 설정 → 계정에서 계정을 다시 인증하세요.";
+"pullRequests.missingToken.message" = "“%@”의 토큰이 키체인에 없습니다. 설정 → 계정 및 신원에서 계정을 다시 인증하세요.";
 "pullRequests.noAccount.title" = "%@ 계정 없음";
 "pullRequests.noDescription" = "설명이 없습니다";
 "pullRequests.noProjects" = "선택한 계정의 인스턴스에 있는 원격이 없습니다.";
@@ -2855,12 +2915,12 @@
 "publish.loadOwners.title" = "소유자 불러오기";
 "publish.checkName.title" = "저장소 이름 확인";
 "editor.completesIssues" = "서비스 연동 플러그인 사용";
-"editor.completesIssues.help" = "커밋 메시지에서 “#” 뒤에 이슈 번호를 자동 완성합니다. 저장소의 원격에 대한 계정이 설정 → 계정에 있어야 합니다.";
+"editor.completesIssues.help" = "커밋 메시지에서 “#” 뒤에 이슈 번호를 자동 완성합니다. 저장소의 원격에 대한 계정이 설정 → 계정 및 신원에 있어야 합니다.";
 "pr.filter.with" = "풀 리퀘스트 있음";
 "mr.filter.with" = "머지 리퀘스트 있음";
 "pr.filter.without" = "풀 리퀘스트 없음";
 "mr.filter.without" = "머지 리퀘스트 없음";
-"review.pullRequestsUnavailable" = "풀 리퀘스트와 머지 리퀘스트 상태를 가져올 수 없습니다. 설정 → 계정에서 이 저장소의 원격에 대한 계정을 추가하세요.";
+"review.pullRequestsUnavailable" = "풀 리퀘스트와 머지 리퀘스트 상태를 가져올 수 없습니다. 설정 → 계정 및 신원에서 이 저장소의 원격에 대한 계정을 추가하세요.";
 "review.audit.pullRequest" = "%1$@: %2$@이(가) %3$@에서 병합됨";
 "review.audit.stale" = "%1$@: 마지막 업데이트 %2$@";
 "review.audit.manual" = "%@: 수동으로 보관";
@@ -2954,7 +3014,6 @@
 "sshHosts.error.changed.help" = "이번 변경 사항은 저장되지 않았습니다. 목록이 ~/.ssh/config의 현재 내용으로 바뀌었습니다. 다시 변경하세요.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "도구 막대 버튼:";
 "toolbarButtons.name" = "이름";
 "toolbarButtons.script" = "스크립트";
 "toolbarButtons.empty" = "도구 막대 버튼 없음";

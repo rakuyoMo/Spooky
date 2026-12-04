@@ -37,6 +37,16 @@ macOS 15 的运行期回归用发布构建，在真机或虚拟机上核对。�
 
 以下测试默认跳过，用环境变量开启。
 
+### Git SVN
+
+需要安装可运行 `git svn --version` 的 Git，以及 `svn`、`svnadmin`、`svnlook` 和 `svnserve`。测试创建临时 SVN 仓库与独立工作副本，覆盖三种克隆布局、获取、冲突恢复、部分发布后的重试和本机缓存认证。认证测试由系统 Ruby 在回环地址监听。
+
+```sh
+SPOOKY_SVN_TESTS=1 mise run test --filter RepositorySVN
+```
+
+默认使用 `/opt/homebrew/bin`，也可分别用 `SPOOKY_SVN_GIT` 指定 Git 程序、用 `SPOOKY_SVN_BIN` 指定 SVN 工具目录。
+
 ### 服务器
 
 需要一台测试专用的服务器：

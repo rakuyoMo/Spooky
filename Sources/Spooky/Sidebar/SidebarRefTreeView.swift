@@ -49,15 +49,26 @@ extension SidebarRefTreeView where Folder == SidebarFolderLabel {
 
 // MARK: - SidebarFolderLabel
 
-/// 按 “/” 折叠出的文件夹行：文件夹图标与名字，不可选中。
+/// 按 “/” 折叠出的文件夹行：文件夹图标与名字，不可选中；收起时里面有当前分支，右侧带 HEAD 徽标。
 struct SidebarFolderLabel: View {
     /// 文件夹这一级的名字。
     let name: String
 
-    /// 名字过长时截断。
+    /// 右侧胶囊徽标的各段；为空时不显示徽标。
+    var badge: [SidebarBadgeSegment] = []
+
+    /// 名字过长时截断，徽标靠右。
     var body: some View {
-        Label(name, systemImage: "folder")
-            .lineLimit(1)
-            .selectionDisabled()
+        HStack(spacing: 4) {
+            Label(name, systemImage: "folder")
+                .lineLimit(1)
+
+            if !badge.isEmpty {
+                Spacer(minLength: 4)
+
+                SidebarBadge(segments: badge)
+            }
+        }
+        .selectionDisabled()
     }
 }

@@ -33,11 +33,20 @@ public struct RepositoryClone: Sendable, Hashable {
     /// 克隆选项。
     public let options: CloneOptions
 
+    /// SVN 导入布局；Git 克隆沿用原有选项。
+    public let svnLayout: SVNCloneLayout?
+
     /// 创建克隆请求，不访问磁盘或网络。
-    public init(url: String, destination: RepositoryLocation, options: CloneOptions = CloneOptions()) {
+    public init(
+        url: String,
+        destination: RepositoryLocation,
+        options: CloneOptions = CloneOptions(),
+        svnLayout: SVNCloneLayout? = nil
+    ) {
         self.url = url
         self.destination = destination
         self.options = options
+        self.svnLayout = svnLayout
     }
 
     /// 地址里的仓库名，克隆的目标目录默认以它命名：去掉协议、结尾的 `/` 与 `.git`，取最后一个 `/` 或 `:` 之后的部分。
@@ -95,6 +104,15 @@ public struct RepositoryClone: Sendable, Hashable {
         GitOperation { event in
             let path = try HostOperationError.normalized(destination.path)
             let parser = CloneProgress.Parser()
+
+            if let svnLayout {
+                guard destination.host == nil else { throw SVNFailure.target }
+
+                let runner = localRunner(.local(path: path))
+                return try await cloneSVN(svnLayout, at: path, runner: runner, started: { event(.started) }) { data in
+                    if let progress = parser.receive(data) { onProgress?(progress) }
+                }
+            }
 
             // 事件原样交给操作的订阅者，stderr 另外解析成进度
             let forward: @Sendable (GitOperationEvent) -> Void = { operationEvent in

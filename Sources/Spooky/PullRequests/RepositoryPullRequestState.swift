@@ -342,7 +342,7 @@ final class RepositoryPullRequestState {
         }
     }
 
-    /// 展开或收起所选请求 CI/CD 里一项的日志；没有接口客户端时不动。
+    /// 展开或收起所选请求的一项 CI/CD 步骤或日志；没有接口客户端时不动。
     func setCheckExpanded(_ expanded: Bool, _ check: PullRequestCheck) {
         guard let client else { return }
         checks.setExpanded(expanded, check, client: client, repository: location)

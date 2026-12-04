@@ -22,6 +22,13 @@ enum PromptLocalizer {
     /// 渲染结构化确认请求的标题、说明与主按钮文案。
     static func confirmation(for prompt: ConfirmationPrompt) -> ConfirmationText {
         switch prompt {
+        case .publishSVN(let url, let count):
+            return ConfirmationText(
+                title: AppLocalization.text("svn.publish"),
+                message: AppLocalization.text("svn.confirm", url, count),
+                submitTitle: AppLocalization.text("svn.publish")
+            )
+
         case .removeLFSPattern(let pattern):
             return ConfirmationText(
                 title: AppLocalization.text("lfs.remove.title"),

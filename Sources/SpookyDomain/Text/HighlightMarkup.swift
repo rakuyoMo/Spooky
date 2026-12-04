@@ -148,6 +148,11 @@ package struct HighlightMarkup {
 
         scope.isTag = classes.contains("hljs-tag")
 
+        // 字面量里另外标出的关键字（如 JSON 的 true、null）仍按字面量着色，与其它语言的字面量同色
+        if scope.style == .keyword, parent.style == .literal {
+            scope.style = .literal
+        }
+
         // XML 属性值使用独立颜色；其它语法的标签字符串保持字符串色
         if classes.contains("hljs-string"), parent.isTag, scope.language == "xml" {
             scope.style = .attributeValue

@@ -7,7 +7,9 @@ Add your GitHub or GitLab account to work with pull requests and merge requests 
 
 ## Add an account {#add}
 
-Open :ui[app.name > settings.title] and click :ui[settings.accounts]. Click the add button below the list, and choose where the account is:
+::screenshot[The settings window lists user profiles above the hosting accounts. The selected profile’s details appear to the right.]{name="settings-accounts" frame="window"}
+
+Open :ui[app.name > settings.title > settings.accounts]. In :ui[accounts.hosting], click the add button below the list and choose where the account is:
 
 | Choose | For | Sign in with |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky needs GitLab 9.0 or later. The server must be reachable from your Mac, an
 
 ## Manage accounts {#manage}
 
-All windows share the same accounts. In :ui[app.name > settings.title] › :ui[settings.accounts]:
+All windows share the same accounts. In :ui[app.name > settings.title > settings.accounts > accounts.hosting]:
 
 - To re-authenticate an account, select it and click :ui[accounts.reauthenticate] below the list. Sign in again or enter a new token. It has to be the same user. To sign in as someone else, add a new account.
 - To remove an account, select it, click the remove button below the list, and confirm. Spooky deletes its token from your keychain.

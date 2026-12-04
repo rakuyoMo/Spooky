@@ -44,6 +44,8 @@ Wählen Sie einen Request aus, um ihn rechts zu sehen. Oben wechseln Sie zwische
 - :ui[pullRequests.changeset]: was der Request ändert, verglichen mit der Stelle, an der sein Quell-Branch abgezweigt ist.
 - :ui[pullRequests.checks]: die Checks oder Pipeline-Jobs des Requests. Siehe [CI/CD-Status](#checks).
 
+Die Dateien in :ui[pullRequests.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare).
+
 Doppelklicken Sie in der Konversation auf einen Commit oder drücken Sie den <kbd>Zeilenschalter</kbd>, um ihn zu öffnen. Klicken Sie mit der rechten Maustaste auf einen Commit, um seinen Hash zu kopieren. Klicken Sie auf einen Link im Text, um ihn zu öffnen.
 
 :ui[pullRequests.commits] und :ui[pullRequests.changeset] brauchen die Commits des Requests in Ihrem Repository. Wenn sie noch nicht da sind, klicken Sie auf :ui[pullRequests.fetch]. Spooky holt sie vom Remote, ohne Ihre Branches zu ändern.
@@ -61,12 +63,16 @@ Oben steht der Gesamtstatus, darunter jeder Check oder Job mit seinem eigenen. S
 
 In der Liste zeigt das Symbol in der Zeile eines Requests seinen Gesamtstatus. Bewegen Sie den Zeiger darüber, um den Namen des Status zu sehen. Ein Request ohne Checks und ohne Pipeline hat kein Symbol.
 
-Ein Check oder Job mit Protokoll hat links in seiner Zeile ein Dreiecksymbol. Klicken Sie darauf, um das Protokoll unter der Zeile einzublenden. Ein weiterer Klick blendet es wieder aus.
+Klicken Sie auf das Dreieck links in einer Zeile, um die Schritte oder das Protokoll darunter anzuzeigen. Ein weiterer Klick klappt die Zeile wieder zu.
 
-- **GitHub**: Jobs von GitHub Actions haben ein Protokoll, sobald sie beendet sind. Übersprungene Jobs, Commit-Status und Checks anderer Apps haben keins.
+- **GitHub**: Wartende und laufende GitHub-Actions-Jobs zeigen ihre Schritte und deren Laufzeiten. Ein aufgeklappter Job wechselt beim Abschluss zum vollständigen Protokoll. Wird der Job übersprungen, klappt die Zeile zu.
 - **GitLab**: Jeder Job der Pipeline lässt sich aufklappen. Solange ein Job läuft, wird sein Protokoll zusammen mit dem Status aktualisiert.
 
+Wenn ein Check oder Job einen Link hat, wählen Sie :ui[pullRequests.checks.openInBrowser] rechts in der Zeile oder im Kontextmenü. Dieselbe Schaltfläche bei den Schritten öffnet das Live-Protokoll auf GitHub.
+
 Das Protokoll zeigt keine Zeitstempel und Farbcodes. Sie können den Text auswählen und kopieren.
+
+::screenshot[Die CI/CD-Ansicht eines GitHub Pull Requests. Der laufende Job unit tests ist aufgeklappt. Seine Schritte zeigen Status und Laufzeit, und über eine Schaltfläche lässt sich das Live-Protokoll im Browser öffnen.]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[Die Ansicht CI/CD eines Merge Requests, dessen Pipeline fehlgeschlagen ist. Die Jobs install, typecheck und lint sind bestanden. Der Job unit tests ist fehlgeschlagen. Sein Protokoll steht unter seiner Zeile und endet mit dem fehlgeschlagenen Test und dem Fehler, der den Job beendet hat. Der Job preview wurde übersprungen.]{name="hosting-checks" frame="closeup"}
 

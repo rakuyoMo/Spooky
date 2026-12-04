@@ -267,9 +267,8 @@
 "themes.selection" = "Selección";
 "themes.added" = "Añadido";
 "themes.deleted" = "Eliminado";
-"themes.preview.context" = "Texto sin cambios";
-"themes.preview.added" = "Texto añadido";
-"themes.preview.deleted" = "Texto eliminado";
+"themes.inlineAdded" = "Añadido en línea";
+"themes.inlineDeleted" = "Eliminado en línea";
 "remoteError.invalidHost" = "Alias de host SSH no válido";
 "remoteError.invalidHost.help" = "Introduce un único alias de host de ~/.ssh/config, sin nombre de usuario ni puerto.";
 "remoteError.absolutePathRequired" = "Se necesita una ruta absoluta";
@@ -597,26 +596,44 @@
 "themes.newName" = "Tema nuevo";
 "themes.fontLabel" = "Tipo de letra";
 "themes.text" = "Color de letra";
+"themes.bold" = "Negrita";
+"themes.italic" = "Cursiva";
+"themes.fontStyle" = "Estilo de letra";
 "themes.token.text" = "Texto sin formato";
 "themes.token.invisible" = "Carácter invisible";
 "themes.token.keyword" = "Palabra clave";
+"themes.token.type" = "Tipo";
+"themes.token.builtIn" = "Nombre integrado";
+"themes.token.literal" = "Literal";
 "themes.token.identifier" = "Identificador";
+"themes.token.parameter" = "Parámetro";
+"themes.token.className" = "Nombre de clase";
 "themes.token.function" = "Función";
 "themes.token.number" = "Número";
 "themes.token.string" = "Cadena";
+"themes.token.interpolation" = "Interpolación de cadenas";
+"themes.token.regexp" = "Expresión regular";
 "themes.token.symbol" = "Símbolo";
+"themes.token.operator" = "Operador";
+"themes.token.punctuation" = "Puntuación";
 "themes.token.comment" = "Comentario";
+"themes.token.docTag" = "Etiqueta de documentación";
 "themes.token.preprocessor" = "Instrucción de preprocesador";
 "themes.token.xmlTag" = "Etiqueta XML";
+"themes.token.tagName" = "Nombre de etiqueta";
 "themes.token.attributeName" = "Nombre de atributo";
 "themes.token.attributeValue" = "Valor de atributo";
 "themes.token.cssSelector" = "Selector CSS";
+"themes.token.cssTagSelector" = "Selector de etiqueta CSS";
 "themes.token.heading" = "Encabezado (Markdown)";
-"themes.token.codeBlock" = "Bloque de código (Markdown)";
-"themes.token.delimiter" = "Delimitador (Markdown)";
+"themes.token.delimiter" = "Marcador de lista (Markdown)";
 "themes.token.emphasized" = "Énfasis";
 "themes.token.stronglyEmphasized" = "Énfasis fuerte";
+"themes.token.codeBlock" = "Bloque de código (Markdown)";
 "themes.token.url" = "URL (Markdown)";
+"themes.token.quote" = "Cita (Markdown)";
+"themes.token.addition" = "Línea añadida (parche)";
+"themes.token.deletion" = "Línea eliminada (parche)";
 "themes.add" = "Añadir tema";
 "themes.remove" = "Eliminar tema";
 "themes.delete.title" = "¿Eliminar el tema?";
@@ -1776,6 +1793,7 @@
 "settings.appearance" = "Apariencia";
 "settings.gitConfig" = "Configuración de Git";
 "settings.integration" = "Integración";
+"settings.toolbar" = "Barra de herramientas";
 "settings.appearance.label" = "Apariencia:";
 "appIcon.series.hideAndSeek" = "Escondite";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2184,6 +2202,41 @@
 "browse.empty" = "No hay carpetas";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "Clonar repositorio SVN";
+"svn.clone.message" = "Introduce la URL de SVN y la carpeta de destino en este Mac.";
+"svn.layout" = "Estructura de directorios";
+"svn.layout.single" = "Ruta única";
+"svn.layout.standard" = "Estándar (trunk/branches/tags)";
+"svn.layout.custom" = "Rutas personalizadas";
+"svn.trunk" = "Rama principal";
+"svn.branches" = "Ramas";
+"svn.tags" = "Etiquetas";
+"svn.remotes" = "Remotos de SVN";
+"svn.gitRemotes" = "Remotos de Git";
+"svn.actions" = "Acciones de SVN para %@";
+"svn.fetch" = "Obtener revisiones de SVN";
+"svn.update" = "Actualizar la rama actual desde SVN";
+"svn.publish" = "Publicar en SVN";
+"svn.verify" = "Verificar la publicación en SVN";
+"svn.confirm" = "¿Publicar %2$lld commits en %1$@? Los identificadores de los commits locales de Git pueden cambiar.";
+"svn.failure" = "Falló la operación de SVN";
+"svn.error.unavailable" = "Instala git-svn y los enlaces de Perl de Subversion, o elige en los ajustes de Git una versión que pueda ejecutar git-svn.";
+"svn.error.authentication" = "SVN ha denegado el acceso o no hay credenciales válidas. Inicia sesión con el cliente SVN local, comprueba tus permisos e inténtalo de nuevo.";
+"svn.error.certificate" = "No se ha podido validar el certificado del servidor SVN. Revisa el certificado y configura la confianza en el cliente SVN local antes de reintentar.";
+"svn.error.target" = "No se han podido confirmar la rama actual, el destino de SVN o los commits. Revisa el remoto de SVN seleccionado y vuelve a iniciar la operación.";
+"svn.error.destination" = "Elige una carpeta de destino vacía para clonar el repositorio SVN.";
+"svn.error.dirty" = "Confirma o guarda temporalmente los cambios locales y termina cualquier operación de Git en curso.";
+"svn.error.history" = "Para publicar hace falta un historial lineal de commits con cambios. Revisa el historial local.";
+"svn.error.empty" = "La rama actual no tiene commits pendientes de publicar en SVN.";
+"svn.error.behind" = "Hay revisiones más recientes en SVN. Actualiza la rama actual desde SVN y vuelve a confirmar la publicación.";
+"svn.error.pending" = "Verifica primero la publicación anterior. Si aún quedan cambios ya publicados en la rama local, actualízala desde SVN y verifica de nuevo.";
+"svn.error.command" = "El cliente Git o SVN no ha podido completar la operación. Revisa el repositorio o la conexión e inténtalo de nuevo.";
+"svn.result.revisions" = "Revisiones de SVN confirmadas: %@";
+"svn.result.remaining" = "Commits pendientes de publicar: %lld";
+"svn.result.unknown" = "Hay que verificar la publicación.";
+"clone.phase.svnRevision" = "Revisión de SVN";
+
 "scan.menu" = "Buscar repositorios…";
 "scan.title" = "Buscar repositorios";
 "scan.message" = "Busca repositorios Git dentro de la carpeta que elijas, en este Mac o en un servidor. No se busca fuera de esa carpeta.";
@@ -2544,7 +2597,8 @@
 "lfs.patternsRemain" = "No se quitaron los patrones";
 "lfs.patternsRemain.help" = "Git LFS no pudo quitar estos patrones de .gitattributes. Quítalos con “Abrir en el editor” en los ajustes del repositorio.";
 
-"settings.accounts" = "Cuentas";
+"settings.accounts" = "Cuentas e identidades";
+"accounts.hosting" = "Cuentas de alojamiento";
 "accounts.help" = "Spooky usa estas cuentas para las pull requests y las merge requests. Git también las usa para autenticarse en los remotos HTTPS que pertenecen a estas cuentas. Los tokens solo se guardan en tu llavero.";
 "accounts.service" = "Servicio";
 "accounts.instance" = "Instancia";
@@ -2592,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Introduce la dirección de tu servidor de GitLab, con su puerto y su ruta si los tiene, y un token de acceso personal con el permiso “api”.";
 "accounts.message.gitlabPassword" = "Introduce la dirección de tu servidor de GitLab, con su puerto y su ruta si los tiene, y tu nombre de usuario y contraseña. Spooky solo usa la contraseña para obtener un token y no la guarda. Hace falta GitLab 18.11 o anterior, un servidor que no exija credenciales de aplicación OAuth y permita Git por HTTPS con contraseña, y una cuenta con contraseña de GitLab o LDAP y sin autenticación de dos factores.";
 "hosting.error.unauthorized" = "El token fue rechazado";
-"hosting.error.unauthorized.help" = "El token no es válido, ha caducado o se ha revocado. Vuelve a autenticar la cuenta en Ajustes → Cuentas.";
+"hosting.error.unauthorized.help" = "El token no es válido, ha caducado o se ha revocado. Vuelve a autenticar la cuenta en Ajustes → Cuentas e identidades.";
 "hosting.error.forbidden" = "Permiso denegado";
 "hosting.error.forbidden.help" = "Al token le falta un permiso necesario, o la cuenta no puede acceder a este proyecto. Vuelve a autenticar con los permisos necesarios o solicita acceso al proyecto.";
 "hosting.error.rateLimited" = "Límite de solicitudes superado";
@@ -2683,8 +2737,8 @@
 "mr.checks.empty.message" = "Esta merge request no tiene pipeline.";
 "pr.noSelection" = "No hay ninguna pull request seleccionada";
 "mr.noSelection" = "No hay ninguna merge request seleccionada";
-"pr.noAccount.message" = "“%1$@” está en %2$@. Añade una cuenta en Ajustes → Cuentas para ver sus pull requests.";
-"mr.noAccount.message" = "“%1$@” está en %2$@. Añade una cuenta en Ajustes → Cuentas para ver sus merge requests.";
+"pr.noAccount.message" = "“%1$@” está en %2$@. Añade una cuenta en Ajustes → Cuentas e identidades para ver sus pull requests.";
+"mr.noAccount.message" = "“%1$@” está en %2$@. Añade una cuenta en Ajustes → Cuentas e identidades para ver sus merge requests.";
 "pr.fetchHead.title" = "Hacer fetch de %@";
 "mr.fetchHead.title" = "Hacer fetch de %@";
 "pr.forBranch.create" = "Crear pull request desde “%@”…";
@@ -2714,7 +2768,7 @@
 "pullRequests.associate" = "Asociar…";
 "pullRequests.associate.title" = "Asociar remoto";
 "pullRequests.associate.message" = "Elige la cuenta y el proyecto del servicio de alojamiento al que pertenece “%@”.";
-"pullRequests.associate.noAccounts" = "Primero añade una cuenta en Ajustes → Cuentas.";
+"pullRequests.associate.noAccounts" = "Primero añade una cuenta en Ajustes → Cuentas e identidades.";
 "pullRequests.associate.submit" = "Asociar";
 "pullRequests.block.checking" = "El servicio de alojamiento aún comprueba si se puede fusionar. Vuelve a intentarlo en un momento.";
 "pullRequests.block.conflicts" = "La rama de origen tiene conflictos con la rama de destino. Resuelve primero los conflictos.";
@@ -2800,6 +2854,12 @@
 "pullRequests.loadCheckLog.title" = "Cargar registro de CI/CD";
 "pullRequests.checks.log.empty" = "Este trabajo no tiene registro.";
 "pullRequests.checks.log.loading" = "Cargando registro…";
+"pullRequests.loadCheckSteps.title" = "Cargar pasos de CI/CD";
+"pullRequests.checks.steps.loading" = "Cargando pasos…";
+"pullRequests.checks.steps.empty" = "Aún no hay pasos.";
+"pullRequests.checks.steps.pending" = "La tarea está en cola y aún no tiene pasos.";
+"pullRequests.checks.steps.liveNotice" = "Los registros en directo están disponibles en GitHub. El registro completo aparecerá aquí cuando termine la tarea.";
+"pullRequests.checks.openInBrowser" = "Abrir en el navegador";
 "pullRequests.loadChecks.title" = "Cargar estado de CI/CD";
 "pullRequests.loadIssues.title" = "Cargar incidencias";
 "pullRequests.loadMembers.title" = "Cargar miembros";
@@ -2811,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebase";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Falta el token";
-"pullRequests.missingToken.message" = "El token de “%@” no está en tu llavero. Vuelve a autenticar la cuenta en Ajustes → Cuentas.";
+"pullRequests.missingToken.message" = "El token de “%@” no está en tu llavero. Vuelve a autenticar la cuenta en Ajustes → Cuentas e identidades.";
 "pullRequests.noAccount.title" = "No hay ninguna cuenta de %@";
 "pullRequests.noDescription" = "Sin descripción";
 "pullRequests.noProjects" = "Ninguno de los remotos está en la instancia de la cuenta seleccionada.";
@@ -2855,12 +2915,12 @@
 "publish.loadOwners.title" = "Cargar propietarios";
 "publish.checkName.title" = "Comprobar el nombre del repositorio";
 "editor.completesIssues" = "Activar los complementos de integración de servicios";
-"editor.completesIssues.help" = "Completa los números de incidencia después de “#” en los mensajes de commit. El remoto del repositorio necesita una cuenta en Ajustes → Cuentas.";
+"editor.completesIssues.help" = "Completa los números de incidencia después de “#” en los mensajes de commit. El remoto del repositorio necesita una cuenta en Ajustes → Cuentas e identidades.";
 "pr.filter.with" = "Con pull request";
 "mr.filter.with" = "Con merge request";
 "pr.filter.without" = "Sin pull request";
 "mr.filter.without" = "Sin merge request";
-"review.pullRequestsUnavailable" = "El estado de las pull requests y merge requests no está disponible. Añade una cuenta para el remoto de este repositorio en Ajustes → Cuentas.";
+"review.pullRequestsUnavailable" = "El estado de las pull requests y merge requests no está disponible. Añade una cuenta para el remoto de este repositorio en Ajustes → Cuentas e identidades.";
 "review.audit.pullRequest" = "%1$@: %2$@ se fusionó en %3$@";
 "review.audit.stale" = "%1$@: última actualización el %2$@";
 "review.audit.manual" = "%@: archivada manualmente";
@@ -2954,7 +3014,6 @@
 "sshHosts.error.changed.help" = "Tu cambio no se ha guardado. La lista muestra ahora el contenido actual de ~/.ssh/config. Vuelve a hacer el cambio.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "Botones de la barra de herramientas:";
 "toolbarButtons.name" = "Nombre";
 "toolbarButtons.script" = "Script";
 "toolbarButtons.empty" = "No hay botones en la barra de herramientas";

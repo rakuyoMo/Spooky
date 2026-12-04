@@ -29,7 +29,11 @@ struct RemoteDetailView: View {
     @State
     private var error = ""
 
-    /// 头部固定 52 pt，内容区可滚动。
+    /// 正在读取远端的设置，读出之前不当作远端已不存在。
+    @State
+    private var isLoading = true
+
+    /// 头部固定 52 pt，内容区可滚动；设置读出之前显示读取中。
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -50,6 +54,8 @@ struct RemoteDetailView: View {
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            } else if isLoading {
+                LoadingStateView()
             } else {
                 EmptyStateView(
                     title: AppLocalization.text("remote.missing"),
@@ -120,11 +126,17 @@ extension RemoteDetailView {
         }
     }
 
-    /// 读出所选远端的设置；远端已不存在时显示空状态。
+    /// 读出所选远端的设置；远端已不存在时显示空状态。换了远端时先撤下上一个远端的设置，读取中显示转圈。
     private func load() async {
         guard let remote = session.selectedRemote, session.isConnected else {
             configuration = nil
+            isLoading = false
             return
+        }
+
+        if configuration?.name != remote {
+            configuration = nil
+            isLoading = true
         }
 
         do {
@@ -135,6 +147,10 @@ extension RemoteDetailView {
                 configuration = nil
                 self.error = AppFailure(error: error, opening: false, location: session.repository).details
             }
+        }
+
+        if !Task.isCancelled {
+            isLoading = false
         }
     }
 }

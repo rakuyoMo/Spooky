@@ -105,6 +105,17 @@ extension RepositoryManagerController {
         window?.presentClone(url: url, into: selectedFolder)
     }
 
+    /// 在本机克隆 SVN，沿用仓库管理中的克隆进度与书签。
+    func cloneSVNRepository() {
+        let folder = selectedFolder
+
+        window?.presentDialog { [weak self] close in
+            SVNCloneDialog(close: close) { clone in
+                self?.coordinator?.clones.start(clone, into: folder)
+            }
+        }
+    }
+
     /// 在本机或服务器的目录里寻找仓库；勾选的仓库加入书签，放进选中的文件夹。
     func scanRepositories() {
         let folder = selectedFolder

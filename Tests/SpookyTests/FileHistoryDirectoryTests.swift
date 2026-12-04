@@ -9,7 +9,7 @@ import TestSupport
 /// 目录历史的真实文件来源、对象能力与异步读取身份。
 @MainActor
 struct FileHistoryDirectoryTests {
-    /// 目录中多个文件各自读取，目录外与相似前缀不混入。
+    /// 目录中多个文件各自读取，目录外与相似前缀不混入；打开一个提交时文件都展开、没有选中。
     @Test("目录历史按真实文件读取并禁用目录内容动作")
     func directoryDetails() async throws {
         let directory = try FileViewsTests.temporaryDirectory()
@@ -40,6 +40,11 @@ struct FileHistoryDirectoryTests {
         state.selectedID = root.id
         await until { state.directory.commit != nil }
         #expect(state.directory.files.map(\.path) == ["dir/a.swift", "dir/b.txt"])
+
+        // 打开一个提交时每个文件都展开，文件行没有选中
+        #expect(state.directory.expandedPaths == ["dir/a.swift", "dir/b.txt"])
+        #expect(state.directory.fileSelection == ChangesetFileSelection())
+
         #expect(session.fileHistoryMenuActions(root).map(\.enabled) == [false, false, true, true, true, false])
 
         for file in state.directory.files {
@@ -60,9 +65,23 @@ struct FileHistoryDirectoryTests {
         #expect(state.content == nil)
         #expect(state.detailFailure == nil)
 
+        // 选中一个文件、收起另一个后重读详情：重新打开时每个文件又都展开，选区清空
+        state.directory.fileSelection.click(
+            "dir/a.swift",
+            extending: false,
+            toggling: false,
+            order: ["dir/a.swift", "dir/b.txt"]
+        )
+
+        state.directory.expandedPaths.remove("dir/b.txt")
+
         let oldIdentity = state.directory.identity
         state.loadDetail()
         await until { state.directory.identity != oldIdentity && state.directory.commit != nil }
+
+        #expect(state.directory.expandedPaths == ["dir/a.swift", "dir/b.txt"])
+        #expect(state.directory.fileSelection == ChangesetFileSelection())
+
         state.directory.setVisible("dir/a.swift", visible: true, identity: state.directory.identity)
         state.directory.setVisible("dir/a.swift", visible: false, identity: oldIdentity)
         state.reloadDiffs()

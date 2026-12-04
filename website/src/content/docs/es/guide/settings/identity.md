@@ -5,7 +5,7 @@ description: "Gestiona los perfiles de usuario y la configuración de Git, y aju
 
 Git registra un nombre y un correo con cada commit, y puede firmarlo con una clave. Spooky te ofrece tres lugares para configurarlos:
 
-- :ui[settings.profiles], en :ui[app.name > settings.title], guarda las identidades entre las que cambias.
+- :ui[settings.accounts > settings.profiles], en :ui[app.name > settings.title], guarda las identidades entre las que cambias.
 - :ui[settings.gitConfig], en :ui[app.name > settings.title], define el programa de Git y tu identidad y tu firma globales.
 - Los ajustes de un solo repositorio tienen prioridad sobre los globales en ese repositorio.
 
@@ -15,7 +15,7 @@ Un perfil de usuario es un nombre, un correo y una clave de firma opcional, guar
 
 Para añadir un perfil:
 
-1. Selecciona :ui[app.name > settings.title] › :ui[settings.profiles].
+1. Selecciona :ui[app.name > settings.title] › :ui[settings.accounts > settings.profiles].
 2. Haz clic en el botón de añadir que hay debajo de la lista.
 3. Rellena los campos :ui[profiles.title], :ui[profiles.userName] y :ui[profiles.email]. Si quieres, elige una :ui[profiles.signingKey] entre las claves encontradas en este Mac.
 4. Haz clic en :ui[profiles.create.submit].

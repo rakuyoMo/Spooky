@@ -269,7 +269,9 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 ### 第三方软件
 
 - [Sparkle](https://sparkle-project.org) 2.10.0，用于更新，以 MIT 许可证发布；许可证随 App 附在 `Contents/Resources/Sparkle-LICENSE.txt`
-- [highlight.js](https://highlightjs.org) 11.12.0，用于语法着色。Copyright (c) 2006, Ivan Sagalaev，以 BSD 3-Clause 许可证发布；许可证全文见 [`Sources/Spooky/HighlightJS/LICENSE`](Sources/Spooky/HighlightJS/LICENSE)，并随 App 一同分发
+- [highlight.js](https://highlightjs.org) 11.12.0，用于语法着色。Copyright (c) 2006, Ivan Sagalaev，以 BSD 3-Clause 许可证发布；许可证全文见 [`Sources/SpookyMacAdapters/HighlightJS/LICENSE`](Sources/SpookyMacAdapters/HighlightJS/LICENSE)，并随 App 一同分发
 - [Octicons](https://primer.style/octicons) 19.43.0，用于 Pull Request 与 Merge Request 的状态图标。Copyright (c) 2026 GitHub Inc.，以 MIT 许可证发布；许可证全文见 [`Sources/Spooky/Octicons/LICENSE`](Sources/Spooky/Octicons/LICENSE)，并随 App 一同分发
+- [Primer Primitives](https://github.com/primer/primitives) 11.10.0，用于内置 GitHub 主题的配色。Copyright (c) 2018 GitHub Inc.，以 MIT 许可证发布；许可证全文见 [`Sources/Spooky/Resources/PrimerPrimitives-LICENSE.txt`](Sources/Spooky/Resources/PrimerPrimitives-LICENSE.txt)，并随 App 一同分发
+- 内置编辑器的配色来自 [One Dark Theme](https://github.com/one-dark/jetbrains-one-dark-theme)、[Dracula for JetBrains](https://github.com/dracula/jetbrains)、[Material Theme UI Lite](https://github.com/AtomMaterialUI/material-theme-ui-lite) 与 [Rakuyo 的 Xcode 主题](https://github.com/rakuyoMo/xcode-theme)。各项目的许可证与版权声明随 App 分发，见 [One Dark](Sources/Spooky/Resources/OneDark-LICENSE.txt)、[Dracula](Sources/Spooky/Resources/Dracula-LICENSE.txt)、[Material Theme UI Lite](Sources/Spooky/Resources/MaterialThemeUILite-LICENSE.txt) 与 [Mariana · Rakuyo](Sources/Spooky/Resources/RakuyoXcodeTheme-LICENSE.txt)
 - [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.1，用于启动 Git 等子进程，以 Apache License 2.0 发布；许可证随 App 附在 `Contents/Resources/Subprocess-LICENSE.txt`
 - [Inter](https://rsms.me/inter/) 4.001 与 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 2.004，用于宣传片的文字，以 SIL Open Font License 1.1 发布；许可证全文见 [`artifacts/promo/fonts/`](artifacts/promo/fonts/)

@@ -46,7 +46,7 @@ struct DiffTextCopyTests {
         #expect(keyword == style.theme.colors["keyword"]?.calibratedNSColor)
 
         let highlight = text.attribute(.backgroundColor, at: 1, effectiveRange: nil) as? NSColor
-        #expect(highlight == AppPalette.nsColor("diff_inline_added_highlight_color"))
+        #expect(highlight == style.theme.colors["inlineAdded"]?.calibratedNSColor)
         #expect(text.attribute(.backgroundColor, at: 0, effectiveRange: nil) == nil)
 
         let invisible = text.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor

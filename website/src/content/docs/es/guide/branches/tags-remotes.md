@@ -13,6 +13,8 @@ Deja el puntero sobre una etiqueta para ver el commit al que apunta, y su mensaj
 
 Igual que las ramas, las etiquetas cuyo nombre contiene una `/` van en carpetas. Para mostrar solo las más recientes, u ordenarlas al revés, consulta [Filtrar y agrupar](/guide/branches/branches/#filter).
 
+En orden ascendente, las etiquetas de versiones preliminares aparecen antes de la versión final correspondiente. Por ejemplo, `v1.2.0-beta.2` aparece antes de `v1.2.0`.
+
 ### Crear una etiqueta {#create-tag}
 
 1. Selecciona :ui[menu.repository > tag.createMenu] (<kbd>⇧⌘T</kbd>). También puedes hacer clic en el botón de añadir de la parte inferior de la barra lateral y seleccionarlo en el menú. Para etiquetar una rama o un commit concretos, haz clic derecho en ese elemento y selecciona :ui[tag.createFrom]{1="main"} en el menú.

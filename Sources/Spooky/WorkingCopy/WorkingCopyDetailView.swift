@@ -20,7 +20,7 @@ struct WorkingCopyDetailView: View {
 
     /// Diff 语法着色开关。
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
-    private var colorsDiffSyntax = false
+    private var colorsDiffSyntax = true
 
     /// 大 Diff 阈值的变化需要清空选择并立即重读。
     @AppStorage("diffWarningKilobytes")
@@ -91,7 +91,7 @@ struct WorkingCopyDetailView: View {
         }
     }
 
-    /// 内容错误可复制，超限提示只为当前文件提供完整加载入口。
+    /// 内容错误可复制，超限提示只为当前文件提供完整加载入口，Diff 读出之前显示读取中。
     @ViewBuilder
     private func content(_ entry: StatusEntry) -> some View {
         if entry.kind == .conflicted {
@@ -137,7 +137,11 @@ struct WorkingCopyDetailView: View {
                 }
             }
         } else {
-            Color.clear
+            if session.isLoadingDiff {
+                LoadingStateView()
+            } else {
+                Color.clear
+            }
         }
     }
 }

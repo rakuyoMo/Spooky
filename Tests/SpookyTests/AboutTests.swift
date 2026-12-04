@@ -64,7 +64,7 @@ struct AboutTests {
         #expect(window.attachedSheet == nil)
     }
 
-    /// 许可证文件都在时，四个库按顺序出现，每个库的名称与版本、主页、许可证名称后面接着它的许可证全文，主页可以点开；
+    /// 许可证文件都在时，五个库按顺序出现，每个库的名称与版本、主页、许可证名称后面接着它的许可证全文，主页可以点开；
     /// 许可证文件不在时（`swift run` 没有 App 包），每个库只列名称与版本、主页与许可证名称。
     @Test("Acknowledgements 接上各库的许可证")
     func acknowledgements() throws {
@@ -81,8 +81,11 @@ struct AboutTests {
         try Data("Octicons license text".utf8).write(to: octicons.appending(path: "LICENSE"))
         try Data("Subprocess license text".utf8).write(to: directory.appending(path: "Subprocess-LICENSE.txt"))
 
+        let primer = directory.appending(path: "PrimerPrimitives-LICENSE.txt")
+        try Data("Primer license text".utf8).write(to: primer)
+
         let document = AboutDocument.acknowledgements(
-            AboutLibrary.bundled(resources: directory, highlightJS: highlightJS, octicons: octicons)
+            AboutLibrary.bundled(resources: directory, highlightJS: highlightJS, octicons: octicons, primer: primer)
         )
 
         let text = document.string
@@ -91,6 +94,7 @@ struct AboutTests {
             "Sparkle 2.10.0\nhttps://sparkle-project.org\nMIT License\n\nSparkle license text\n",
             "highlight.js 11.12.0\nhttps://highlightjs.org\nBSD 3-Clause License\n\nhighlight.js license text\n",
             "Octicons 19.43.0\nhttps://primer.style/octicons\nMIT License\n\nOcticons license text\n",
+            "Primer Primitives 11.10.0\nhttps://github.com/primer/primitives\nMIT License\n\nPrimer license text\n",
             "swift-subprocess 1.0.1\nhttps://github.com/swiftlang/swift-subprocess\nApache License 2.0\n\n"
                 + "Subprocess license text\n",
         ].map { try #require(text.range(of: $0)).lowerBound }
@@ -106,7 +110,7 @@ struct AboutTests {
         // 缺少许可证文件
         let missing = directory.appending(path: "missing")
         let bare = AboutDocument.acknowledgements(
-            AboutLibrary.bundled(resources: missing, highlightJS: nil, octicons: nil)
+            AboutLibrary.bundled(resources: missing, highlightJS: nil, octicons: nil, primer: nil)
         )
 
         #expect(bare.string == """
@@ -122,6 +126,10 @@ struct AboutTests {
 
             Octicons 19.43.0
             https://primer.style/octicons
+            MIT License
+
+            Primer Primitives 11.10.0
+            https://github.com/primer/primitives
             MIT License
 
             swift-subprocess 1.0.1

@@ -93,6 +93,20 @@ final class RepositorySession {
     /// Git 返回的身份和进行中操作。
     private(set) var context: WorkingCopyContext? = nil
 
+    /// 本机仓库的 SVN 远端与路径映射。
+    var svnRemotes: [SVNRemote] = []
+
+    /// 有上一次发布记录时，对应的 SVN 远端名称。
+    var pendingSVNRemote: String? = nil
+
+    /// 仓库刷新时读取 SVN 配置的任务。
+    @ObservationIgnored
+    var svnReadTask: Task<Void, Never>?
+
+    /// 读取用户即将确认的 SVN 发布目标与范围。
+    @ObservationIgnored
+    var svnPlanTask: Task<Void, Never>?
+
     /// 进行中的操作里刚解决、上下文还没重读到的冲突文件：解决先出现在状态里，resolve-undo 记录随之后读到的上下文才有。
     private(set) var pendingResolvedPaths: Set<String> = []
 
@@ -611,6 +625,7 @@ extension RepositorySession {
         workspaceProgress = nil
         isLoadingDiff = false
         context = nil
+        resetSVN()
         pendingResolvedPaths = []
         diffSnapshot = nil
         diffFailure = nil
@@ -929,6 +944,7 @@ extension RepositorySession {
         if full || statusChanged {
             loadContext()
             loadCommitConfiguration()
+            loadSVNRemotes(in: repository)
             history.refresh(
                 status: status,
                 runner: makeRunner(repository),

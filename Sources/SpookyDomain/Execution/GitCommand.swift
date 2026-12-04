@@ -53,6 +53,11 @@ package enum GitCommand {
             return options.elementsEqual(["version"])
         }
 
+        // git-svn 的 dry-run 也会刷新索引，只有版本探测不触碰仓库。
+        if command == "svn" {
+            return options.elementsEqual(["--version"])
+        }
+
         // 只计算对象哈希不写入对象库；带 -w 的写入仍走写队列。
         if command == "hash-object" {
             return !options.contains("-w")

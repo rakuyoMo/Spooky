@@ -20,6 +20,7 @@ description: "リポジトリのブックマーク、グループ分け、オー
 | :ui[action.addRemote] | サーバ上のリポジトリを追加します。[サーバリポジトリを追加する](/guide/server/add/) を参照してください。 |
 | :ui[bookmarks.create] | 空のリポジトリを作成します。[リポジトリを作成する](#create) を参照してください。 |
 | :ui[clone.menu] | リモートからリポジトリをコピーします。[リポジトリをクローンする](#clone) を参照してください。 |
+| :ui[svn.clone] | SVN リポジトリをこの Mac にクローンします。[Git と SVN](/guide/advanced/svn/#clone) を参照してください。 |
 | :ui[scan.menu] | フォルダの中にあるリポジトリを探します。[リポジトリを検索する](#scan) を参照してください。 |
 
 新しい項目は、選択しているグループに入ります。Finder からリポジトリのフォルダを一覧にドラッグすることもできます。:ui[menu.file > action.openLocal] で開いたリポジトリがまだ一覧にないときは、末尾に追加されます。

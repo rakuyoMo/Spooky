@@ -7,7 +7,9 @@ Ajoutez votre compte GitHub ou GitLab pour travailler avec les pull requests et 
 
 ## Ajouter un compte {#add}
 
-Ouvrez :ui[app.name > settings.title] et cliquez sur :ui[settings.accounts]. Cliquez sur le bouton d’ajout sous la liste, puis choisissez où se trouve le compte :
+::screenshot[Dans les réglages, les profils utilisateur figurent au-dessus des comptes d’hébergement. Les détails du profil sélectionné apparaissent à droite.]{name="settings-accounts" frame="window"}
+
+Ouvrez :ui[app.name > settings.title > settings.accounts]. Dans :ui[accounts.hosting], cliquez sur le bouton d’ajout sous la liste, puis choisissez où se trouve le compte :
 
 | Choisissez | Pour | Connexion avec |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky nécessite GitLab 9.0 ou ultérieur. Le serveur doit être accessible dep
 
 ## Gérer les comptes {#manage}
 
-Toutes les fenêtres partagent les mêmes comptes. Dans :ui[app.name > settings.title] › :ui[settings.accounts] :
+Toutes les fenêtres partagent les mêmes comptes. Dans :ui[app.name > settings.title > settings.accounts > accounts.hosting] :
 
 - Pour réauthentifier un compte, sélectionnez-le et cliquez sur :ui[accounts.reauthenticate] sous la liste. Connectez-vous de nouveau ou saisissez un nouveau jeton. Il doit s’agir du même utilisateur. Pour vous connecter sous une autre identité, ajoutez un nouveau compte.
 - Pour retirer un compte, sélectionnez-le, cliquez sur le bouton de suppression sous la liste, puis confirmez. Spooky supprime son jeton de votre trousseau.

@@ -32,7 +32,7 @@ D’autres options se trouvent dans :ui[app.name > settings.title] › :ui[setti
 | Réglage | Ce qu’il fait |
 |---|---|
 | :ui[text.enableSyntaxColoring] | Colore le code selon son langage. Activé par défaut. |
-| :ui[text.syntaxColoringInDiffs] | Utilise aussi la coloration syntaxique dans les diffs. Désactivé par défaut. |
+| :ui[text.syntaxColoringInDiffs] | Utilise aussi la coloration syntaxique dans les diffs. Activé par défaut. |
 | :ui[text.showInvisibles] | Affiche les espaces, les tabulations et les fins de ligne sous forme de symboles |
 | :ui[text.tabWidth] | La largeur d’une tabulation, en espaces |
 

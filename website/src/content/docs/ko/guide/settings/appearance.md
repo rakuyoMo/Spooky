@@ -34,29 +34,31 @@ description: "모양을 고르고, 내장 테마를 쓰거나 직접 만들어 �
 
 ## 테마 {#themes}
 
-테마는 Diff와 파일 내용에 쓰는 서체와 색상을 정합니다. Spooky에는 두 가지가 들어 있습니다. 라이트 모양용 Default와 다크 모양용 Default (Dark)입니다.
+테마는 Diff와 파일 내용에 쓰는 서체, 색상, 서체 스타일을 정합니다. Spooky에는 GitHub 테마와 One Dark, Dracula, Material Oceanic, Material Lighter, Mariana · Rakuyo가 들어 있습니다. Xcode가 설치되어 있으면 Spooky를 시작할 때 Xcode의 편집기 프리셋도 목록에 표시됩니다.
+
+라이트 모양에서는 GitHub Light Default, 다크 모양에서는 GitHub Dark Default가 기본입니다. GitHub 테마에는 두 기본 테마의 고대비 버전, 색각 특성에 맞춘 Colorblind 버전과 Tritanopia 버전, 그리고 GitHub Dark Dimmed가 있습니다.
 
 목록에서 선택된 테마가 현재 모양이 사용하는 테마입니다. 라이트와 다크는 각자의 테마를 기억합니다. 다른 모양의 테마를 정하려면 먼저 그 모양으로 전환합니다. 빠른 동작에서도 :ui[quickActions.applyTheme]으로 테마를 전환할 수 있습니다.
 
-::screenshot[설정 윈도우의 테마 페이지. 왼쪽 목록에 Default와 Default (Dark)가 있고 Default가 선택되어 있으며, 아래쪽에 추가 버튼과 제거 버튼이 있습니다. 오른쪽에는 Menlo-Regular 11.0이 적힌 서체 필드, 일반 텍스트, 키워드, 문자열, 주석 등 각자의 색상으로 표시된 텍스트 종류 목록, 서체 색상, 배경, 선택 영역, 추가, 삭제 레이블이 붙은 색상 저장소가 있습니다. 그 아래에는 변경되지 않은 줄, 삭제된 줄, 추가된 줄이 있는 짧은 Diff 미리보기가 있습니다.]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 66.7,56.9 61.1,82.7"}
+::screenshot[설정 윈도우의 테마 페이지. 왼쪽 목록에 사용 가능한 테마가 있고 현재 모양의 기본 테마가 선택되어 있으며, 아래쪽에 추가 버튼과 제거 버튼이 있습니다. 오른쪽에는 Menlo-Regular 11.0이 적힌 서체 필드와, 일반 텍스트, 키워드, 타입, 내장 이름 등 각자의 색상으로 표시된 텍스트 종류 목록이 있습니다. 목록 아래에는 선택한 종류의 서체 색상을 정하는 색상 저장소와 굵게, 기울임꼴 버튼이 있고, 이어서 배경, 선택 영역, 추가, 삭제, 줄 내 추가, 줄 내 삭제 레이블이 붙은 색상 저장소가 있습니다. 맨 아래에는 이 색상으로 표시한 Swift 코드의 짧은 Diff 미리보기가 있고, 바뀐 단어가 강조되어 있습니다.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 80.6,56.9 80,82.7"}
 
 1. 테마 목록
 2. :ui[themes.add]와 :ui[themes.remove]
 3. 서체
 4. 구문 색상이 구분하는 텍스트 종류
-5. 색상 저장소
+5. 색상 저장소와 서체 스타일 버튼
 6. 이 테마로 표시한 Diff 미리보기
 
 ### 테마 만들고 편집하기 {#edit-theme}
 
-1. 목록 아래의 추가 버튼을 클릭합니다. Spooky가 현재 모양의 내장 테마 색상으로 :ui[themes.newName]를 추가하고 그 이름을 선택합니다.
+1. 목록 아래의 추가 버튼을 클릭합니다. Spooky가 현재 모양의 기본 테마 색상으로 :ui[themes.newName]를 추가하고 그 이름을 선택합니다.
 2. 이름을 입력하고 <kbd>Return</kbd>을 누릅니다.
 3. 서체 필드를 클릭해 서체 패널에서 서체와 크기를 고릅니다.
-4. 목록에서 텍스트 종류를 선택한 다음 :ui[themes.text]을 클릭해 색상을 바꿉니다. :ui[themes.background], :ui[themes.selection], :ui[themes.added], :ui[themes.deleted]는 텍스트 주변의 색상을 정합니다.
+4. 목록에서 텍스트 종류를 선택한 다음 :ui[themes.text]을 클릭해 색상을 바꿉니다. :ui[themes.fontStyle]의 두 버튼으로 굵게 하거나 기울일 수 있습니다. :ui[themes.background], :ui[themes.selection], :ui[themes.added], :ui[themes.deleted]는 텍스트 주변의 색상을 정합니다. :ui[themes.inlineAdded]와 :ui[themes.inlineDeleted]는 한 줄 안에서 바뀐 단어를 표시하는 색상입니다.
 
 변경 내용은 바로 저장됩니다. 미리보기에 바로 반영됩니다. 나중에 테마의 이름을 바꾸려면 테마를 선택하고 <kbd>Return</kbd>을 누릅니다.
 
-내장 테마는 편집할 수 있지만 이름을 바꾸거나 삭제할 수는 없습니다. 다른 테마를 삭제하려면 선택하고 제거 버튼을 클릭합니다. 실행 취소할 수 없으므로 Spooky가 먼저 묻습니다. 그 테마를 쓰던 모양은 내장 테마로 돌아갑니다.
+테마 프리셋은 편집할 수 있지만 이름을 바꾸거나 삭제할 수는 없습니다. 다른 테마를 삭제하려면 선택하고 제거 버튼을 클릭합니다. 실행 취소할 수 없으므로 Spooky가 먼저 묻습니다. 그 테마를 쓰던 모양은 기본 테마로 돌아갑니다.
 
 ### 테마 공유하기 {#share-themes}
 
@@ -76,7 +78,7 @@ Spooky는 테마를 `~/Library/Application Support/Spooky/Themes/`에 보관합�
 | 설정 | 기본값 | 하는 일 |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | 켬 | 코드를 언어에 맞게 색칠합니다 |
-| :ui[text.syntaxColoringInDiffs] | 끔 | Diff에도 구문 색상을 씁니다. 구문 색상이 켜져 있어야 합니다. |
+| :ui[text.syntaxColoringInDiffs] | 켬 | Diff에도 구문 색상을 씁니다. 구문 색상이 켜져 있어야 합니다. |
 | :ui[text.showInvisibles] | 끔 | 공백, 탭, 줄 끝을 기호로 표시합니다 |
 | :ui[text.tabWidth] | 4 | 탭의 너비. 공백 1–100개입니다 |
 

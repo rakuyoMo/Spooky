@@ -43,6 +43,8 @@ description: "儲存、套用與檢視儲藏，以及使用自動儲藏。"
 
 選取一個儲藏，右邊就顯示它的變更，版面和提交詳細資訊一樣。把指標停在詳細資訊上，會出現 :ui[stash.applyButton]、:ui[stash.deleteButton] 與 :ui[history.diffTool] 三個按鈕。:ui[history.diffTool] 在比較工具裡開啟這個儲藏。
 
+詳細資訊裡的檔案和提交的 [變更集](/guide/history/commit-details/#changeset) 裡一樣選取。在檔案上按右鍵，可以用比較工具開啟它。選取多個檔案時，比較工具一起開啟它們。
+
 ## 套用儲藏 {#apply}
 
 套用就是把儲藏裡的變更拿回工作區。

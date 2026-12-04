@@ -7,7 +7,9 @@ GitHub または GitLab のアカウントを追加すると、Spooky でプル�
 
 ## アカウントを追加する {#add}
 
-:ui[app.name > settings.title] を開いて、:ui[settings.accounts] をクリックします。一覧の下の追加ボタンをクリックして、アカウントのある場所を選びます。
+::screenshot[設定ウインドウの上にユーザプロファイル、下にホスティングアカウントが並び、右に選択中のプロファイルの詳細が表示されています。]{name="settings-accounts" frame="window"}
+
+:ui[app.name > settings.title > settings.accounts] を開きます。:ui[accounts.hosting] の一覧の下にある追加ボタンをクリックし、アカウントのある場所を選びます。
 
 | 選ぶ項目 | 対象 | サインインの方法 |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky には GitLab 9.0 以降が必要です。サーバは Mac から到達�
 
 ## アカウントを管理する {#manage}
 
-すべてのウインドウが同じアカウントを共有します。:ui[app.name > settings.title] › :ui[settings.accounts] では、次のことができます。
+すべてのウインドウが同じアカウントを共有します。:ui[app.name > settings.title > settings.accounts > accounts.hosting] では、次のことができます。
 
 - アカウントを再認証するには、選択して、一覧の下の :ui[accounts.reauthenticate] をクリックします。もう一度サインインするか、新しいトークンを入力します。同じユーザでなければなりません。別のユーザとしてサインインするには、新しいアカウントを追加します。
 - アカウントを削除するには、選択して、一覧の下の削除ボタンをクリックし、確認します。Spooky はそのトークンをキーチェーンから削除します。

@@ -267,9 +267,8 @@
 "themes.selection" = "Auswahl";
 "themes.added" = "Hinzugefügt";
 "themes.deleted" = "Gelöscht";
-"themes.preview.context" = "Unveränderter Text";
-"themes.preview.added" = "Hinzugefügter Text";
-"themes.preview.deleted" = "Gelöschter Text";
+"themes.inlineAdded" = "Inline hinzugefügt";
+"themes.inlineDeleted" = "Inline gelöscht";
 "remoteError.invalidHost" = "Ungültiger SSH-Host-Alias";
 "remoteError.invalidHost.help" = "Geben Sie einen einzelnen Host-Alias aus ~/.ssh/config ein, ohne Benutzernamen oder Port.";
 "remoteError.absolutePathRequired" = "Absoluter Pfad erforderlich";
@@ -597,26 +596,44 @@
 "themes.newName" = "Neues Thema";
 "themes.fontLabel" = "Schrift";
 "themes.text" = "Schriftfarbe";
+"themes.bold" = "Fett";
+"themes.italic" = "Kursiv";
+"themes.fontStyle" = "Schriftstil";
 "themes.token.text" = "Normaler Text";
 "themes.token.invisible" = "Unsichtbares Zeichen";
 "themes.token.keyword" = "Schlüsselwort";
+"themes.token.type" = "Typ";
+"themes.token.builtIn" = "Eingebauter Name";
+"themes.token.literal" = "Literal";
 "themes.token.identifier" = "Bezeichner";
+"themes.token.parameter" = "Parameter";
+"themes.token.className" = "Klassenname";
 "themes.token.function" = "Funktion";
 "themes.token.number" = "Zahl";
 "themes.token.string" = "Zeichenkette";
+"themes.token.interpolation" = "String-Interpolation";
+"themes.token.regexp" = "Regulärer Ausdruck";
 "themes.token.symbol" = "Symbol";
+"themes.token.operator" = "Operator";
+"themes.token.punctuation" = "Satzzeichen";
 "themes.token.comment" = "Kommentar";
+"themes.token.docTag" = "Dokumentations-Tag";
 "themes.token.preprocessor" = "Präprozessoranweisung";
 "themes.token.xmlTag" = "XML-Tag";
+"themes.token.tagName" = "Tag-Name";
 "themes.token.attributeName" = "Attributname";
 "themes.token.attributeValue" = "Attributwert";
 "themes.token.cssSelector" = "CSS-Selektor";
+"themes.token.cssTagSelector" = "CSS-Tag-Selektor";
 "themes.token.heading" = "Überschrift (Markdown)";
-"themes.token.codeBlock" = "Codeblock (Markdown)";
-"themes.token.delimiter" = "Trennzeichen (Markdown)";
+"themes.token.delimiter" = "Listenmarkierung (Markdown)";
 "themes.token.emphasized" = "Hervorgehoben";
 "themes.token.stronglyEmphasized" = "Stark hervorgehoben";
+"themes.token.codeBlock" = "Codeblock (Markdown)";
 "themes.token.url" = "URL (Markdown)";
+"themes.token.quote" = "Zitat (Markdown)";
+"themes.token.addition" = "Hinzugefügte Zeile (Patch)";
+"themes.token.deletion" = "Gelöschte Zeile (Patch)";
 "themes.add" = "Thema hinzufügen";
 "themes.remove" = "Thema entfernen";
 "themes.delete.title" = "Thema löschen?";
@@ -1776,6 +1793,7 @@
 "settings.appearance" = "Erscheinungsbild";
 "settings.gitConfig" = "Git-Konfiguration";
 "settings.integration" = "Integration";
+"settings.toolbar" = "Symbolleiste";
 "settings.appearance.label" = "Erscheinungsbild:";
 "appIcon.series.hideAndSeek" = "Versteckspiel";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2184,6 +2202,41 @@
 "browse.empty" = "Keine Ordner";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "SVN-Repository klonen";
+"svn.clone.message" = "Gib die SVN-URL und den Zielordner auf diesem Mac ein.";
+"svn.layout" = "Verzeichnisstruktur";
+"svn.layout.single" = "Einzelner Pfad";
+"svn.layout.standard" = "Standard (trunk/branches/tags)";
+"svn.layout.custom" = "Eigene Pfade";
+"svn.trunk" = "Hauptzweig";
+"svn.branches" = "Branches";
+"svn.tags" = "Tags";
+"svn.remotes" = "SVN-Remotes";
+"svn.gitRemotes" = "Git-Remotes";
+"svn.actions" = "SVN-Aktionen für %@";
+"svn.fetch" = "SVN-Revisionen abrufen";
+"svn.update" = "Aktuellen Branch aus SVN aktualisieren";
+"svn.publish" = "In SVN veröffentlichen";
+"svn.verify" = "SVN-Veröffentlichung prüfen";
+"svn.confirm" = "%2$lld Commits in %1$@ veröffentlichen? Die lokalen Git-Commit-Hashes können sich dabei ändern.";
+"svn.failure" = "SVN-Vorgang fehlgeschlagen";
+"svn.error.unavailable" = "Installiere git-svn und die Perl-Bindings für Subversion oder wähle in den Git-Einstellungen ein Git mit funktionsfähigem git-svn.";
+"svn.error.authentication" = "SVN hat den Zugriff verweigert oder es waren keine gültigen Zugangsdaten verfügbar. Melde dich im lokalen SVN-Client an, prüfe deine Berechtigungen und versuche es erneut.";
+"svn.error.certificate" = "Das SVN-Serverzertifikat konnte nicht geprüft werden. Prüfe das Zertifikat, richte das Vertrauen im lokalen SVN-Client ein und versuche es erneut.";
+"svn.error.target" = "Der aktuelle Branch, das SVN-Ziel oder die Commits konnten nicht bestätigt werden. Prüfe das gewählte SVN-Remote und starte den Vorgang erneut.";
+"svn.error.destination" = "Wähle einen leeren Zielordner für den SVN-Klon.";
+"svn.error.dirty" = "Führe einen Commit oder Stash für die lokalen Änderungen aus und beende laufende Git-Vorgänge.";
+"svn.error.history" = "Zum Veröffentlichen ist eine lineare Folge nicht leerer Commits erforderlich. Prüfe den lokalen Verlauf.";
+"svn.error.empty" = "Der aktuelle Branch enthält keine Commits zur Veröffentlichung in SVN.";
+"svn.error.behind" = "SVN enthält neuere Revisionen. Aktualisiere zuerst den aktuellen Branch aus SVN und bestätige die Veröffentlichung erneut.";
+"svn.error.pending" = "Prüfe zuerst die letzte Veröffentlichung. Falls bereits veröffentlichte Änderungen lokal vorhanden sind, aktualisiere den Branch aus SVN und prüfe erneut.";
+"svn.error.command" = "Der Git- oder SVN-Client konnte den Vorgang nicht abschließen. Prüfe das Repository oder die Verbindung und versuche es erneut.";
+"svn.result.revisions" = "Bestätigte SVN-Revisionen: %@";
+"svn.result.remaining" = "Noch zu veröffentlichende Commits: %lld";
+"svn.result.unknown" = "Die Veröffentlichung muss geprüft werden.";
+"clone.phase.svnRevision" = "SVN-Revision";
+
 "scan.menu" = "Repositorys suchen …";
 "scan.title" = "Repositorys suchen";
 "scan.message" = "Sucht Git-Repositorys im gewählten Ordner auf diesem Mac oder einem Server. Außerhalb dieses Ordners wird nicht gesucht.";
@@ -2544,7 +2597,8 @@
 "lfs.patternsRemain" = "Muster wurden nicht entfernt";
 "lfs.patternsRemain.help" = "Git LFS konnte diese Muster nicht aus .gitattributes entfernen. Entfernen Sie sie über „Im Editor öffnen“ in den Repository-Einstellungen.";
 
-"settings.accounts" = "Accounts";
+"settings.accounts" = "Accounts & Identitäten";
+"accounts.hosting" = "Hosting-Accounts";
 "accounts.help" = "Spooky verwendet diese Accounts für Pull Requests und Merge Requests. Git verwendet sie auch zur Authentifizierung bei HTTPS-Remotes, die zu diesen Accounts gehören. Tokens werden nur in Ihrem Schlüsselbund gespeichert.";
 "accounts.service" = "Dienst";
 "accounts.instance" = "Instanz";
@@ -2592,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Geben Sie die Adresse Ihres GitLab-Servers – gegebenenfalls mit Port und Pfad – und ein persönliches Zugriffstoken mit dem Bereich „api“ ein.";
 "accounts.message.gitlabPassword" = "Geben Sie die Adresse Ihres GitLab-Servers – gegebenenfalls mit Port und Pfad – sowie Benutzername und Passwort ein. Spooky verwendet das Passwort nur, um ein Token zu erhalten, und speichert es nicht. Voraussetzungen sind GitLab 18.11 oder älter, ein Server, der keine OAuth-Anwendungsdaten verlangt und Git über HTTPS mit Passwort erlaubt, sowie ein Account mit GitLab- oder LDAP-Passwort ohne Zwei-Faktor-Authentifizierung.";
 "hosting.error.unauthorized" = "Das Token wurde abgelehnt";
-"hosting.error.unauthorized.help" = "Das Token ist ungültig, abgelaufen oder wurde widerrufen. Melden Sie den Account unter „Einstellungen“ → „Accounts“ erneut an.";
+"hosting.error.unauthorized.help" = "Das Token ist ungültig, abgelaufen oder wurde widerrufen. Melden Sie den Account unter „Einstellungen“ → „Accounts & Identitäten“ erneut an.";
 "hosting.error.forbidden" = "Keine Berechtigung";
 "hosting.error.forbidden.help" = "Dem Token fehlt ein erforderlicher Bereich, oder der Account hat keinen Zugriff auf dieses Projekt. Melden Sie sich mit den nötigen Bereichen erneut an oder fordern Sie Zugriff an.";
 "hosting.error.rateLimited" = "Ratenlimit überschritten";
@@ -2683,8 +2737,8 @@
 "mr.checks.empty.message" = "Dieser Merge Request hat keine Pipeline.";
 "pr.noSelection" = "Kein Pull Request ausgewählt";
 "mr.noSelection" = "Kein Merge Request ausgewählt";
-"pr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts“ einen Account hinzu, um die Pull Requests zu sehen.";
-"mr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts“ einen Account hinzu, um die Merge Requests zu sehen.";
+"pr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts & Identitäten“ einen Account hinzu, um die Pull Requests zu sehen.";
+"mr.noAccount.message" = "„%1$@“ liegt auf %2$@. Fügen Sie unter „Einstellungen“ → „Accounts & Identitäten“ einen Account hinzu, um die Merge Requests zu sehen.";
 "pr.fetchHead.title" = "%@ abrufen";
 "mr.fetchHead.title" = "%@ abrufen";
 "pr.forBranch.create" = "Neuen Pull Request aus „%@“ erstellen …";
@@ -2714,7 +2768,7 @@
 "pullRequests.associate" = "Zuordnen …";
 "pullRequests.associate.title" = "Remote zuordnen";
 "pullRequests.associate.message" = "Wählen Sie den Account und das Projekt auf dem Hosting-Dienst, zu dem „%@“ gehört.";
-"pullRequests.associate.noAccounts" = "Fügen Sie zuerst unter „Einstellungen“ → „Accounts“ einen Account hinzu.";
+"pullRequests.associate.noAccounts" = "Fügen Sie zuerst unter „Einstellungen“ → „Accounts & Identitäten“ einen Account hinzu.";
 "pullRequests.associate.submit" = "Zuordnen";
 "pullRequests.block.checking" = "Der Hosting-Dienst prüft noch, ob zusammengeführt werden kann. Versuchen Sie es gleich noch einmal.";
 "pullRequests.block.conflicts" = "Der Quell-Branch hat Konflikte mit dem Ziel-Branch. Lösen Sie die Konflikte zuerst.";
@@ -2800,6 +2854,12 @@
 "pullRequests.loadCheckLog.title" = "CI/CD-Protokoll laden";
 "pullRequests.checks.log.empty" = "Dieser Job hat kein Protokoll.";
 "pullRequests.checks.log.loading" = "Protokoll wird geladen …";
+"pullRequests.loadCheckSteps.title" = "CI/CD-Schritte laden";
+"pullRequests.checks.steps.loading" = "Schritte werden geladen …";
+"pullRequests.checks.steps.empty" = "Es gibt noch keine Schritte.";
+"pullRequests.checks.steps.pending" = "Der Job steht in der Warteschlange und hat noch keine Schritte.";
+"pullRequests.checks.steps.liveNotice" = "Live-Protokolle sind auf GitHub verfügbar. Sobald der Job beendet ist, erscheint hier das vollständige Protokoll.";
+"pullRequests.checks.openInBrowser" = "Im Browser öffnen";
 "pullRequests.loadChecks.title" = "CI/CD-Status laden";
 "pullRequests.loadIssues.title" = "Issues laden";
 "pullRequests.loadMembers.title" = "Mitglieder laden";
@@ -2811,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebase";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Token fehlt";
-"pullRequests.missingToken.message" = "Das Token von „%@“ ist nicht in Ihrem Schlüsselbund. Melden Sie den Account unter „Einstellungen“ → „Accounts“ erneut an.";
+"pullRequests.missingToken.message" = "Das Token von „%@“ ist nicht in Ihrem Schlüsselbund. Melden Sie den Account unter „Einstellungen“ → „Accounts & Identitäten“ erneut an.";
 "pullRequests.noAccount.title" = "Kein %@-Account";
 "pullRequests.noDescription" = "Keine Beschreibung";
 "pullRequests.noProjects" = "Keines der Remotes liegt auf der Instanz des ausgewählten Accounts.";
@@ -2855,12 +2915,12 @@
 "publish.loadOwners.title" = "Eigentümer laden";
 "publish.checkName.title" = "Repository-Namen prüfen";
 "editor.completesIssues" = "Plug-ins für die Dienstintegration aktivieren";
-"editor.completesIssues.help" = "Vervollständigt Issue-Nummern nach „#“ in Commit-Nachrichten. Für das Remote des Repositorys wird ein Account unter „Einstellungen“ → „Accounts“ benötigt.";
+"editor.completesIssues.help" = "Vervollständigt Issue-Nummern nach „#“ in Commit-Nachrichten. Für das Remote des Repositorys wird ein Account unter „Einstellungen“ → „Accounts & Identitäten“ benötigt.";
 "pr.filter.with" = "Mit Pull Request";
 "mr.filter.with" = "Mit Merge Request";
 "pr.filter.without" = "Ohne Pull Request";
 "mr.filter.without" = "Ohne Merge Request";
-"review.pullRequestsUnavailable" = "Der Status von Pull Requests und Merge Requests ist nicht verfügbar. Fügen Sie unter „Einstellungen“ → „Accounts“ einen Account für das Remote dieses Repositorys hinzu.";
+"review.pullRequestsUnavailable" = "Der Status von Pull Requests und Merge Requests ist nicht verfügbar. Fügen Sie unter „Einstellungen“ → „Accounts & Identitäten“ einen Account für das Remote dieses Repositorys hinzu.";
 "review.audit.pullRequest" = "%1$@: %2$@ wurde auf %3$@ zusammengeführt";
 "review.audit.stale" = "%1$@: zuletzt aktualisiert am %2$@";
 "review.audit.manual" = "%@: manuell archiviert";
@@ -2954,7 +3014,6 @@
 "sshHosts.error.changed.help" = "Ihre Änderung wurde nicht gesichert. Die Liste zeigt jetzt den aktuellen Inhalt von ~/.ssh/config. Nehmen Sie die Änderung erneut vor.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "Tasten für die Symbolleiste:";
 "toolbarButtons.name" = "Name";
 "toolbarButtons.script" = "Skript";
 "toolbarButtons.empty" = "Keine Tasten";

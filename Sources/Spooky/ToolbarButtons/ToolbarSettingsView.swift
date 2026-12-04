@@ -2,12 +2,13 @@ import AppKit
 import SpookyDomain
 import SwiftUI
 
-// MARK: - CustomToolbarButtonsSection
+// MARK: - ToolbarSettingsView
 
-/// Integration 页的工具栏按钮：一行标题、按钮表与底部的添加、删除、编辑，最后是说明；左右与分组的分隔线对齐。
+/// 工具栏页：按钮表与底部的添加、删除、编辑，以及把按钮放进仓库工具栏的说明。
 ///
 /// 双击一行，或选中后点编辑，打开编辑对话框；删除前确认。
-struct CustomToolbarButtonsSection: View {
+struct ToolbarSettingsView: View {
+
     /// 按钮的存取。
     let store: CustomToolbarButtonStore
 
@@ -19,11 +20,9 @@ struct CustomToolbarButtonsSection: View {
     @State
     private var deleting: CustomToolbarButton?
 
-    /// 标题、高 160 的按钮表与说明，间距 8。
+    /// 按钮表与说明按设置窗口的边距排列。
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(AppLocalization.text("toolbarButtons.title"))
-
             VStack(spacing: 0) {
                 table
 
@@ -48,7 +47,9 @@ struct CustomToolbarButtonsSection: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, SettingsFormLayout.separatorInset)
+        .padding(.horizontal, SettingsFormLayout.horizontalMargin)
+        .padding(.vertical, SettingsFormLayout.verticalMargin)
+        .frame(width: SettingsFormLayout.windowWidth)
         .alert(
             AppLocalization.text("toolbarButtons.delete.title"),
             isPresented: Binding(
@@ -72,7 +73,7 @@ struct CustomToolbarButtonsSection: View {
 
 // MARK: - Private
 
-extension CustomToolbarButtonsSection {
+extension ToolbarSettingsView {
     /// 选中的按钮。
     private var selected: CustomToolbarButton? {
         store.buttons.first { $0.id == selection }

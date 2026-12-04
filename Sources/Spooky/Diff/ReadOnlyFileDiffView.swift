@@ -98,6 +98,30 @@ struct CommitFileDiffSource: Sendable {
 ///
 /// 字体、颜色、Tab 宽度、不可见字符、语法着色与行内高亮都与工作区的 Diff 相同；提交详情、储藏详情与文件历史共用。
 struct ReadOnlyFileDiffView: View {
+    /// 唯一决定只读着色输入的提交、路径、补丁与设置。
+    private struct SyntaxKey: Equatable {
+        /// 取补丁与全文的目标提交。
+        let commit: String
+
+        /// 两个版本比较时的基准提交。
+        let base: String?
+
+        /// 重命名两侧分别用各自的文件名识别语言。
+        let file: CommitFileChange
+
+        /// 取全文使用的合并视图模式。
+        let mergeMode: MergeDiffMode
+
+        /// 显示的补丁，内容相异的同长度补丁必须分别着色。
+        let diff: RepositoryDiff?
+
+        /// 两个着色开关合成后的有效状态。
+        let enabled: Bool
+
+        /// 额外读取全文所用的大 Diff 阈值。
+        let warningKilobytes: Int
+    }
+
     /// 已读取的补丁与字节数。
     let result: CommitDiff
 
@@ -131,15 +155,15 @@ struct ReadOnlyFileDiffView: View {
 
     /// Diff 中的语法着色。
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
-    private var colorsDiffSyntax = false
+    private var colorsDiffSyntax = true
 
-    /// 两侧全文的语法片段，只由提交内容决定，显示选项改变后仍然适用。
-    @State
-    private var syntax: DiffSyntax?
+    /// 大 Diff 警告阈值也用于判断能否读取全文做语法着色。
+    @AppStorage("diffWarningKilobytes")
+    private var warningKilobytes = WorkingCopyOperations.defaultWarningKilobytes
 
-    /// 各块的行内高亮，按块元素的身份存放；随显示的补丁重新计算。
+    /// 已为当前补丁准备好的语法与行内高亮，按任务身份读取。
     @State
-    private var highlights: [[Int]: [Int: [Range<Int>]]] = [:]
+    private var prepared: (key: SyntaxKey, content: DiffRendering)?
 
     /// 补丁较长时只排版可见的行。
     var body: some View {
@@ -148,6 +172,10 @@ struct ReadOnlyFileDiffView: View {
             tabWidth: tabWidth,
             showsInvisibles: showsInvisibles
         )
+
+        let key = syntaxKey
+        let rendering = prepared?.key == key ? prepared?.content : nil
+        let hasHunks = result.diff?.files.contains { !$0.hunks.isEmpty } ?? false
 
         LazyVStack(
             alignment: .leading,
@@ -159,8 +187,14 @@ struct ReadOnlyFileDiffView: View {
             }
 
             if let diff = result.diff {
-                ForEach(DiffSegment.all(in: diff)) { segment in
-                    segmentView(segment, style: style)
+                // 文件头和图片可直接显示，文本补丁等着色完成再第一次排版。
+                if key.enabled, hasHunks, rendering == nil {
+                    LoadingStateView()
+                        .frame(height: 48)
+                } else {
+                    ForEach(DiffSegment.all(in: diff)) { segment in
+                        segmentView(segment, style: style, rendering: rendering)
+                    }
                 }
             } else {
                 EmptyStateView(
@@ -175,58 +209,36 @@ struct ReadOnlyFileDiffView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(style.color("background"))
-        .task(id: syntaxKey) {
-            // 换了提交、文件或补丁时先清掉旧的片段，避免套到新的行上
-            syntax = nil
+        .task(id: key) {
+            guard hasHunks, let diff = key.diff, prepared?.key != key else { return }
 
-            guard let diff = result.diff else {
-                return
+            // 换提交、文件或设置时取消旧任务，不能把旧的语法与行内范围套到新行上。
+            let content = await DiffRendering(diff: diff) {
+                key.enabled ? await source.syntax(for: diff) : nil
             }
 
-            let colored = await source.syntax(for: diff)
+            guard !Task.isCancelled else { return }
 
-            // 着色期间换了内容时任务已取消，结果作废，不套到新的行上
-            guard !Task.isCancelled else {
-                return
-            }
-
-            syntax = colored
-        }
-        .task(id: result.diff) {
-            // 换了补丁时先清掉旧的范围，避免套到新的行上
-            highlights = [:]
-
-            guard let diff = result.diff else {
-                return
-            }
-
-            let ranges = await DiffSegment.highlights(in: diff)
-
-            // 计算期间换了补丁时任务已取消，结果作废
-            guard !Task.isCancelled else {
-                return
-            }
-
-            highlights = ranges
+            prepared = (key, content)
         }
     }
 
-    /// 着色的身份：提交、文件、补丁与两个着色开关，任一变化都重新着色。
-    private var syntaxKey: String {
-        [
-            source.commit,
-            source.file.path,
-            String(result.byteCount),
-            String(result.diff != nil),
-            String(colorsSyntax),
-            String(colorsDiffSyntax),
-        ]
-        .joined(separator: "\u{0}")
+    /// 只有当前身份的结果可以显示，旧任务完成与否不影响新补丁的首帧。
+    private var syntaxKey: SyntaxKey {
+        SyntaxKey(
+            commit: source.commit,
+            base: source.base,
+            file: source.file,
+            mergeMode: source.mergeMode,
+            diff: result.diff,
+            enabled: colorsSyntax && colorsDiffSyntax,
+            warningKilobytes: warningKilobytes
+        )
     }
 
     /// 一个元素：文件段的补丁头、图片对照或二进制提示，或者只读的块。
     @ViewBuilder
-    private func segmentView(_ segment: DiffSegment, style: TextStyle) -> some View {
+    private func segmentView(_ segment: DiffSegment, style: TextStyle, rendering: DiffRendering?) -> some View {
         switch segment {
         case .file(let file):
             VStack(alignment: .leading, spacing: 0) {
@@ -244,8 +256,8 @@ struct ReadOnlyFileDiffView: View {
             DiffHunkView(
                 hunk: hunk,
                 style: style,
-                syntax: syntax,
-                highlights: highlights[segment.id] ?? [:],
+                syntax: rendering?.syntax,
+                highlights: rendering?.highlights[segment.id] ?? [:],
                 staged: false,
                 enabled: false,
                 readOnly: true,

@@ -1,3 +1,4 @@
+import AppKit
 import SpookyMacAdapters
 import SwiftUI
 
@@ -5,7 +6,7 @@ import SwiftUI
 
 /// CI/CD 段：顶部 28 pt 的整体状态，下面是各项检查或作业；没有检查或流水线时是空状态。
 ///
-/// 有日志可读的项左侧是展开三角，展开时这一行下面接它的日志，与变更集的文件行同一种行。
+/// 有步骤或日志可读的项左侧是展开三角，使用与变更集文件行相同的布局。
 /// 这一段显示期间读取所选请求的状态，还有等待中或运行中的项时自动刷新。
 struct PullRequestChecksView: View {
     /// 重新读取的条件。
@@ -33,6 +34,10 @@ struct PullRequestChecksView: View {
             .task(id: ReloadKey(id: request.id, sha: request.source.sha, revision: state.detailRevision)) {
                 await state.watchChecks(of: request)
             }
+            .onDisappear {
+                // 展开项的读取独立于自动刷新任务，切走页面时一并清理。
+                if state.selectedID == request.id { state.checks.clearSelected() }
+            }
     }
 }
 
@@ -42,7 +47,7 @@ extension PullRequestChecksView {
     /// 请求视图的状态。
     private var state: RepositoryPullRequestState { session.pullRequests }
 
-    /// 读到之前留空；读取失败时说明原因，已经读到的状态留在下面。
+    /// 读到之前显示读取中，没有接口客户端时留空；读取失败时说明原因，已经读到的状态留在下面。
     @ViewBuilder
     private var content: some View {
         if let checks = state.checks.selected {
@@ -60,6 +65,8 @@ extension PullRequestChecksView {
             FailureDetailsView(failure: failure)
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        } else if state.client != nil {
+            LoadingStateView()
         } else {
             Color.clear
         }
@@ -93,10 +100,10 @@ extension PullRequestChecksView {
         }
     }
 
-    /// 一项：有日志可读时是带展开三角的行，否则只有这一行，内容从同一位置起。
+    /// 有步骤或日志的项带展开三角，各行的文字起点与右键入口一致。
     @ViewBuilder
     private func row(_ check: PullRequestCheck) -> some View {
-        if check.logPath != nil {
+        if check.isExpandable {
             ChangesetFileRow(
                 isExpanded: Binding(
                     get: { state.checks.expandedChecks.contains(check.id) },
@@ -104,14 +111,34 @@ extension PullRequestChecksView {
                 )
             ) {
                 PullRequestCheckRow(check: check)
+            } menu: {
+                browserMenu(for: check)
             } diff: {
-                log(of: check)
+                if check.logPath != nil {
+                    log(of: check)
+                } else {
+                    PullRequestCheckStepsView(
+                        check: check,
+                        steps: state.checks.steps[check.id],
+                        failure: state.checks.stepFailures[check.id]
+                    ) { state.setCheckExpanded(true, check) }
+                }
             }
         } else {
             PullRequestCheckRow(check: check)
                 .padding(.leading, 20)
                 .padding(.trailing, 12)
                 .frame(height: 30)
+                .contentShape(Rectangle())
+                .contextMenu { browserMenu(for: check) }
+        }
+    }
+
+    /// 有有效网页地址时，右键菜单提供与行内按钮相同的入口。
+    @ViewBuilder
+    private func browserMenu(for check: PullRequestCheck) -> some View {
+        if let url = check.webURL {
+            Button(AppLocalization.text("pullRequests.checks.openInBrowser")) { NSWorkspace.shared.open(url) }
         }
     }
 
@@ -158,7 +185,7 @@ extension PullRequestChecksView {
 
 // MARK: - PullRequestCheckRow
 
-/// 一项检查或一个作业：状态图标、名称、所属的一组，右侧是状态名。
+/// 一项检查或一个作业，右侧显示状态和可用的网页入口。
 private struct PullRequestCheckRow: View {
     /// 显示的一项。
     let check: PullRequestCheck
@@ -186,9 +213,20 @@ private struct PullRequestCheckRow: View {
             Text(check.state.title)
                 .foregroundStyle(.secondary)
                 .fixedSize()
+
+            if let url = check.webURL {
+                let title = AppLocalization.text("pullRequests.checks.openInBrowser")
+
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Image(systemName: "arrow.up.right.square")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(title)
+                .accessibilityLabel(title)
+            }
         }
         .font(.system(size: 13))
-        .accessibilityElement(children: .combine)
     }
 }
 

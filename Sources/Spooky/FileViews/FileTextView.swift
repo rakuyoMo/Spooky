@@ -234,6 +234,11 @@ struct FileTextView: NSViewRepresentable {
     @AppStorage(TextPreferences.showsInvisiblesKey)
     private var showsInvisibles = false
 
+    /// 关闭原文或 Blame 后取消已离开界面的着色任务。
+    static func dismantleNSView(_: FileTextContainerView, coordinator: Coordinator) {
+        coordinator.syntaxTask?.cancel()
+    }
+
     /// 建立桥接。
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -252,7 +257,7 @@ struct FileTextView: NSViewRepresentable {
         return container
     }
 
-    /// 内容身份或主题变化时替换正文，其余变化只重绘高亮与注释。
+    /// 先准备语法片段，再把当前内容、主题与注释一起交给原生文本视图。
     func updateNSView(_ container: FileTextContainerView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
@@ -264,17 +269,25 @@ struct FileTextView: NSViewRepresentable {
         let style = FileTextStyle(theme: theme, blame: annotations != nil)
         let rendering = TextStyle(theme: theme, tabWidth: tabWidth, showsInvisibles: showsInvisibles)
         let replaced = coordinator.contentID != contentID
+        let syntaxKey = contentID + "\u{0}" + String(colorsSyntax)
+        let syntaxChanged = coordinator.syntaxKey != syntaxKey
+        let redraw = replaced || syntaxChanged || coordinator.style != style || coordinator.rendering != rendering
 
-        // 内容换了就丢掉上一份语法片段，着色完成后再补上颜色
-        if replaced {
-            coordinator.spans = nil
+        coordinator.contentID = contentID
+        coordinator.style = style
+        coordinator.rendering = rendering
+
+        // 着色期间隐藏旧正文，首帧直接使用新文件的片段；改主题时，任务完成后用最新的样式绘制。
+        if syntaxChanged {
+            coordinator.syntaxKey = syntaxKey
+            prepareSyntax(in: container, coordinator: coordinator)
         }
 
-        if replaced || coordinator.style != style || coordinator.rendering != rendering {
+        let waiting = coordinator.syntaxTask != nil
+        document.isHidden = waiting
+
+        if redraw, !waiting {
             document.show(lines, source: source, style: style, rendering: rendering, spans: coordinator.spans)
-            coordinator.contentID = contentID
-            coordinator.style = style
-            coordinator.rendering = rendering
         }
 
         if replaced {
@@ -282,10 +295,8 @@ struct FileTextView: NSViewRepresentable {
             document.scroll(.zero)
         }
 
-        highlight(in: document, style: style, rendering: rendering, coordinator: coordinator)
-
         document.annotations = annotations
-        gutter.update(lineCount: lines.count)
+        gutter.update(lineCount: waiting ? 0 : lines.count)
         document.needsDisplay = true
 
         // 原文没有注释栏
@@ -302,57 +313,44 @@ struct FileTextView: NSViewRepresentable {
 
 extension FileTextView {
     /// 内容或着色开关变化时在后台重新着色；内容超过大 Diff 警告阈值时不着色，按纯文本显示。
-    private func highlight(
-        in document: FileTextDocumentView,
-        style: FileTextStyle,
-        rendering: TextStyle,
-        coordinator: Coordinator
-    ) {
-        let key = contentID + "\u{0}" + String(colorsSyntax)
-
-        guard coordinator.syntaxKey != key else {
-            return
-        }
-
-        coordinator.syntaxKey = key
+    private func prepareSyntax(in container: FileTextContainerView, coordinator: Coordinator) {
         coordinator.syntaxTask?.cancel()
+        coordinator.syntaxTask = nil
+        coordinator.spans = nil
 
-        // 关掉着色时立即恢复纯文本
-        guard colorsSyntax else {
-            if coordinator.spans != nil {
-                coordinator.spans = nil
-                document.show(lines, source: source, style: style, rendering: rendering, spans: nil)
-            }
-
-            return
-        }
+        // 关闭着色、没有内容或文本过大时，正文可以立即按纯文本显示。
+        guard colorsSyntax, !lines.isEmpty else { return }
 
         let lines = lines
         let source = source
         let path = path
         let text = lines.joined(separator: "\n")
+        let key = coordinator.syntaxKey
 
         guard text.utf8.count <= RepositorySession.diffWarningBytes(in: UserDefaultsPersistence()) else {
             return
         }
 
-        coordinator.syntaxTask = Task { [weak coordinator, weak document] in
+        coordinator.syntaxTask = Task { [weak coordinator, weak container] in
             var spans: [[SyntaxSpan]]?
 
-            // 识别与着色借用 highlight.js 的上下文完成；内容或开关变化时任务取消，尚未开始的着色直接跳过
+            // 无法识别语言也是完成状态，正文用主题的普通文本色显示。
             if let language = await SyntaxHighlighter.language(forPath: path, content: text) {
                 spans = await SyntaxHighlighter.highlight(text, as: language)
             }
 
-            // 着色期间内容或开关又变了，结果作废
+            // 着色期间内容或开关变化时丢弃旧结果，当前任务负责绘制自己的正文。
             guard
-                let coordinator, let document, let spans,
+                let coordinator, let container, let document = container.document,
                 coordinator.syntaxKey == key, !Task.isCancelled,
-                let style = coordinator.style
+                let style = coordinator.style, let rendering = coordinator.rendering
             else { return }
 
+            coordinator.syntaxTask = nil
             coordinator.spans = spans
-            document.show(lines, source: source, style: style, rendering: document.rendering ?? rendering, spans: spans)
+            document.show(lines, source: source, style: style, rendering: rendering, spans: spans)
+            container.gutter?.update(lineCount: lines.count)
+            document.isHidden = false
         }
     }
 }

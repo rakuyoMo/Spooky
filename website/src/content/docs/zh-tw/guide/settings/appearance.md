@@ -34,29 +34,31 @@ description: "選擇外觀，使用內建主題或新增、匯入、匯出自己
 
 ## 主題 {#themes}
 
-主題決定 Diff 與檔案內容用的字型和顏色。Spooky 內建兩個：淺色外觀用的 Default，深色外觀用的 Default (Dark)。
+主題決定 Diff 與檔案內容用的字型、顏色和字體樣式。Spooky 內建 GitHub 系列、One Dark、Dracula、Material Oceanic、Material Lighter 和 Mariana · Rakuyo。裝有 Xcode 時，Spooky 啟動後也會列出它的編輯器預設。
+
+淺色外觀預設用 GitHub Light Default，深色外觀預設用 GitHub Dark Default。GitHub 系列還包括這兩個主題的高對比版本、適合紅綠色盲與藍黃色盲的版本，以及 GitHub Dark Dimmed。
 
 列表裡選取的主題，就是目前外觀在用的主題。淺色與深色各記各的。想替另一種外觀選主題，先換到那種外觀。快速操作裡的 :ui[quickActions.applyTheme] 也能切換主題。
 
-::screenshot[設定視窗的主題頁。左邊的列表裡有 Default 與 Default (Dark)，選取的是 Default，列表底部有加入與移除按鈕。右邊是一個顯示 Menlo-Regular 11.0 的字型框，一個按各自顏色列出純文字、關鍵字、字串、註解等文字類別的列表，以及標著字型顏色、背景、選取範圍、新增、刪除的幾個色塊。最下面是一小段 Diff 預覽，有未變更、刪除與新增的行。]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 66.7,56.9 61.1,82.7"}
+::screenshot[設定視窗的主題頁。左邊的列表裡是可用的主題，選取的是目前外觀的預設主題，列表底部有加入與移除按鈕。右邊是一個顯示 Menlo-Regular 11.0 的字型框，和一個按各自顏色列出純文字、關鍵字、類型、內建名稱等文字類別的列表。列表下面是所選類別的字型顏色色塊與粗體、斜體按鈕，再往右是標著背景、選取範圍、新增、刪除、行內新增、行內刪除的幾個色塊。最下面是一小段用這些顏色顯示的 Swift 程式碼 Diff 預覽，變更的字詞標了出來。]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 80.6,56.9 80,82.7"}
 
 1. 主題列表
 2. :ui[themes.add] 與 :ui[themes.remove]
 3. 字型
 4. 語法著色區分的各類文字
-5. 色塊
+5. 色塊與字體樣式按鈕
 6. 用這個主題顯示的 Diff 預覽
 
 ### 新增與編輯主題 {#edit-theme}
 
-1. 按一下列表下方的加入按鈕。Spooky 按目前外觀的內建主題配色加入 :ui[themes.newName]，並選取它的名稱。
+1. 按一下列表下方的加入按鈕。Spooky 按目前外觀的預設主題配色加入 :ui[themes.newName]，並選取它的名稱。
 2. 輸入名稱，按 <kbd>Return</kbd>。
 3. 按一下字型框，在字型面板裡選字型和字級。
-4. 在列表裡選一類文字，按一下 :ui[themes.text] 改它的顏色。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 與 :ui[themes.deleted] 設定文字周圍的顏色。
+4. 在列表裡選一類文字，按一下 :ui[themes.text] 改它的顏色，用 :ui[themes.fontStyle] 的兩個按鈕把它設成粗體或斜體。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 與 :ui[themes.deleted] 設定文字周圍的顏色，:ui[themes.inlineAdded] 與 :ui[themes.inlineDeleted] 標出一行裡變更的字詞。
 
 變更立即儲存，預覽也跟著變。之後想重新命名，選取主題按 <kbd>Return</kbd>。
 
-內建的兩個主題可以編輯，但不能重新命名或刪除。刪除別的主題時，選取它並按一下移除按鈕。Spooky 會先問一下，刪除之後不能還原。用著這個主題的外觀會回到它的內建主題。
+主題預設可以編輯，但不能重新命名或刪除。刪除別的主題時，選取它並按一下移除按鈕。Spooky 會先問一下，刪除之後不能還原。用著這個主題的外觀會回到它的預設主題。
 
 ### 分享主題 {#share-themes}
 
@@ -76,7 +78,7 @@ description: "選擇外觀，使用內建主題或新增、匯入、匯出自己
 | 設定 | 預設 | 作用 |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | 開啟 | 按程式碼的語言著色 |
-| :ui[text.syntaxColoringInDiffs] | 關閉 | Diff 裡也用語法著色。需要先開啟語法著色。 |
+| :ui[text.syntaxColoringInDiffs] | 開啟 | Diff 裡也用語法著色。需要先開啟語法著色。 |
 | :ui[text.showInvisibles] | 關閉 | 用符號標出空格、Tab 與換行 |
 | :ui[text.tabWidth] | 4 | 一個 Tab 佔幾個空格，1 到 100 |
 

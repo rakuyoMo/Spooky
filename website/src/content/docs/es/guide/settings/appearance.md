@@ -34,29 +34,31 @@ El nuevo icono aparece en el Dock, en el selector de apps (<kbd>⌘Tab</kbd>) y 
 
 ## Temas {#themes}
 
-Un tema define el tipo de letra y los colores que usan los diffs y el contenido de los archivos. Spooky incluye dos: Default para la apariencia clara y Default (Dark) para la oscura.
+Un tema define el tipo de letra, los colores y los estilos de letra que usan los diffs y el contenido de los archivos. Spooky incluye los temas de GitHub, One Dark, Dracula, Material Oceanic, Material Lighter y Mariana · Rakuyo. Si tienes Xcode instalado, sus preajustes del editor también aparecen al iniciar Spooky.
+
+De forma predeterminada, la apariencia clara usa GitHub Light Default y la oscura, GitHub Dark Default. La colección de GitHub también incluye versiones de estos dos de alto contraste, para daltonismo y para tritanopía, además de GitHub Dark Dimmed.
 
 El tema seleccionado en la lista es el que usa la apariencia actual. La clara y la oscura recuerdan cada una el suyo. Para definir el tema de la otra apariencia, cambia antes a ella. Las acciones rápidas también pueden cambiar de tema, con :ui[quickActions.applyTheme].
 
-::screenshot[La página Temas de la ventana Ajustes. La lista de la izquierda tiene Default y Default (Dark), con Default seleccionado, y los botones de añadir y eliminar abajo. A la derecha hay un campo de tipo de letra con Menlo-Regular 11.0, una lista de tipos de texto como texto sin formato, palabra clave, cadena y comentario, cada uno en su color, y selectores de color para el color de letra, el fondo, la selección, lo añadido y lo eliminado. Debajo hay una breve previsualización de un diff con líneas sin cambios, eliminadas y añadidas.]{name="themes" frame="window" markers="13.3,30 9.4,95.3 58.3,17.8 61.1,37.3 66.7,56.9 61.1,82.7"}
+::screenshot[La página Temas de la ventana Ajustes. La lista de la izquierda muestra los temas disponibles, con el tema predeterminado de la apariencia actual seleccionado, y los botones de añadir y eliminar abajo. A la derecha hay un campo de tipo de letra con Menlo-Regular 11.0 y una lista de tipos de texto como texto sin formato, palabra clave, tipo y nombre integrado, cada uno en su color. Debajo de la lista están el selector del color de letra y los botones de negrita y cursiva del tipo seleccionado, y después los selectores de color para el fondo, la selección, lo añadido, lo eliminado, lo añadido en línea y lo eliminado en línea. Abajo del todo hay una breve previsualización de un diff de código Swift con estos colores, con las palabras cambiadas resaltadas.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 88.3,56.9 80,82.7"}
 
 1. La lista de temas
 2. :ui[themes.add] y :ui[themes.remove]
 3. El tipo de letra
 4. Los tipos de texto que distingue el coloreado de sintaxis
-5. Los selectores de color
+5. Los selectores de color y los botones de estilo de letra
 6. Una previsualización de un diff con este tema
 
 ### Crear y editar un tema {#edit-theme}
 
-1. Haz clic en el botón de añadir que hay debajo de la lista. Spooky añade :ui[themes.newName], con los colores del tema integrado de la apariencia actual, y selecciona su nombre.
+1. Haz clic en el botón de añadir que hay debajo de la lista. Spooky añade :ui[themes.newName], con los colores del tema predeterminado de la apariencia actual, y selecciona su nombre.
 2. Escribe un nombre y pulsa <kbd>Retorno</kbd>.
 3. Haz clic en el campo de tipo de letra para elegir un tipo y un tamaño en el panel de tipos de letra.
-4. Selecciona un tipo de texto en la lista y haz clic en :ui[themes.text] para cambiar su color. :ui[themes.background], :ui[themes.selection], :ui[themes.added] y :ui[themes.deleted] definen los colores que rodean al texto.
+4. Selecciona un tipo de texto en la lista y haz clic en :ui[themes.text] para cambiar su color. Los dos botones de :ui[themes.fontStyle] lo ponen en negrita o en cursiva. :ui[themes.background], :ui[themes.selection], :ui[themes.added] y :ui[themes.deleted] definen los colores que rodean al texto. :ui[themes.inlineAdded] y :ui[themes.inlineDeleted] marcan las palabras que cambiaron dentro de una línea.
 
 Los cambios se guardan al momento. La previsualización los muestra sobre la marcha. Para renombrar un tema más tarde, selecciónalo y pulsa <kbd>Retorno</kbd>.
 
-Puedes editar los temas integrados, pero no renombrarlos ni eliminarlos. Para eliminar otro tema, selecciónalo y haz clic en el botón de eliminar. Spooky pregunta antes, porque no se puede deshacer. Una apariencia que usaba ese tema vuelve a su tema integrado.
+Puedes editar los temas predefinidos, pero no renombrarlos ni eliminarlos. Para eliminar otro tema, selecciónalo y haz clic en el botón de eliminar. Spooky pregunta antes, porque no se puede deshacer. Una apariencia que usaba ese tema vuelve a su tema predeterminado.
 
 ### Compartir temas {#share-themes}
 
@@ -76,7 +78,7 @@ La página :ui[settings.text] define el aspecto del texto en los diffs y en el c
 | Ajuste | Predeterminado | Qué hace |
 |---|---|---|
 | :ui[text.enableSyntaxColoring] | Activado | Colorea el código según su lenguaje |
-| :ui[text.syntaxColoringInDiffs] | Desactivado | Usa también los colores de sintaxis en los diffs. Necesita el coloreado de sintaxis activado. |
+| :ui[text.syntaxColoringInDiffs] | Activado | Usa también los colores de sintaxis en los diffs. Necesita el coloreado de sintaxis activado. |
 | :ui[text.showInvisibles] | Desactivado | Muestra los espacios, las tabulaciones y los finales de línea como símbolos |
 | :ui[text.tabWidth] | 4 | El ancho de una tabulación, de 1 a 100 espacios |
 

@@ -17,6 +17,12 @@ final class FileHistoryDirectoryState {
     /// 按 Git 顺序保留的新旧路径和状态。
     private(set) var files: [CommitFileChange] = []
 
+    /// 展开的文件；打开一个提交时全部展开。
+    var expandedPaths = Set<String>()
+
+    /// 文件行的选区，与展开状态分开；换提交或关闭时清空。
+    var fileSelection = ChangesetFileSelection()
+
     /// 每个真实文件的补丁。
     private(set) var diffs: [String: CommitDiff] = [:]
 
@@ -80,6 +86,9 @@ final class FileHistoryDirectoryState {
         self.runner = runner
         self.activities = activities
         self.records = records
+
+        // 目录历史直接看各文件的补丁，打开时每个文件都展开
+        expandedPaths = Set(files.map(\.path))
     }
 
     /// 旧视图的迟到回调不能改变新提交的可见集合。
@@ -150,6 +159,8 @@ final class FileHistoryDirectoryState {
         cancelReads()
         commit = nil
         files = []
+        expandedPaths = []
+        fileSelection = ChangesetFileSelection()
         diffs = [:]
         targets = [:]
         failures = [:]

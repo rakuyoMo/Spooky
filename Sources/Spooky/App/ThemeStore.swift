@@ -7,7 +7,7 @@ import SpookyDomain
 /// Themes 目录里的主题与两种外观的主题选择。
 ///
 /// 一个主题一个文件，文件名取主题名称；浅色、深色外观分别记住所选主题的标识。
-/// Default 与 Default (Dark) 在 App 启动时从资源写入，之后与其它主题一样可以编辑，但不能改名和删除。
+/// 内置主题和本机 Xcode 的预设在 App 启动时写入，可以编辑，但不能改名和删除。
 @MainActor
 @Observable
 final class ThemeStore {
@@ -20,36 +20,43 @@ final class ThemeStore {
     /// 无法加载的主题文件：无法解码，或名称、标识与已加载的主题重复。
     private(set) var invalidFiles: [URL] = []
 
-    /// 浅色外观所选主题的标识；nil 表示按名称使用 Default。
+    /// 浅色外观所选主题的标识；nil 表示按名称使用浅色外观的默认主题。
     private(set) var lightThemeID: String? = nil
 
-    /// 深色外观所选主题的标识；nil 表示按名称使用 Default (Dark)。
+    /// 深色外观所选主题的标识；nil 表示按名称使用深色外观的默认主题。
     private(set) var darkThemeID: String? = nil
 
     /// 记录外观选择的持久化端口，测试可注入内存实现或临时域。
     @ObservationIgnored
     private let persistence: any PersistencePort
 
+    /// 要安装并按名称保护的预设，包括随 App 分发的主题与本机 Xcode 主题。
+    @ObservationIgnored
+    private let presets: [TextTheme]
+
     /// 主题标识到所在文件的对应；手动放进目录的文件，文件名可能与主题名称不同。
     @ObservationIgnored
     private var files: [String: URL] = [:]
 
-    /// 读取持久化端口里的外观选择与目录里的主题文件。
+    /// 记录可用预设，读取持久化端口里的外观选择与目录里的主题文件。
     ///
     /// - Parameters:
     ///   - directory: 主题所在的目录。
     ///   - persistence: 记录外观选择的持久化端口。
-    init(directory: URL, persistence: any PersistencePort) {
+    ///   - additionalPresets: 从本机读取的额外预设。
+    init(directory: URL, persistence: any PersistencePort, additionalPresets: [TextTheme] = []) {
         self.directory = directory
         self.persistence = persistence
+        presets = TextTheme.builtin + additionalPresets
+
         lightThemeID = persistence.string(forKey: Self.lightKey)
         darkThemeID = persistence.string(forKey: Self.darkKey)
         reload()
     }
 
-    /// 主题是否为 Default 或 Default (Dark)：按名称认出，不看标识；这两套可以编辑，不能改名、删除。
-    static func isBuiltin(_ theme: TextTheme) -> Bool {
-        TextTheme.builtin.contains { nameKey($0.name) == nameKey(theme.name) }
+    /// 按名称识别受保护的预设；它们可以编辑，不能改名、删除。
+    func isPreset(_ theme: TextTheme) -> Bool {
+        presets.contains { Self.nameKey($0.name) == Self.nameKey(theme.name) }
     }
 
     /// 重新读取 Themes 目录；名称或标识与先读到的主题重复的文件列为无法加载。
@@ -93,16 +100,17 @@ final class ThemeStore {
         invalidFiles = invalid
     }
 
-    /// 把资源里的 Default 与 Default (Dark) 写进 Themes 目录，App 启动时调用。
+    /// 把可用预设写进 Themes 目录，App 启动时调用。
     ///
-    /// 这个名称的文件缺少，或者读不出、解码失败时，用资源里的内容写入原位置。
-    /// 已有这个名称的主题时不另写一份：内容仍是旧的默认配色就换成资源里的配色，用户改过的不动。
+    /// 先清理较早版本写入的 Default 与 Default (Dark)，再逐个写入预设：
+    /// 这个名称的文件缺少，或者读不出、解码失败时，用原始预设写入原位置；已有这个名称的主题时不另写一份。
     /// 文件名被一份能加载、名称不同的主题占着时跳过；文件在 Finder 里被删掉后，下次启动重新写入。
     func installDefaultThemes() throws {
-        for var theme in TextTheme.builtin {
-            // 已有这个名称的主题时只核对它的配色，不另写一份。
-            if let existing = themes.first(where: { Self.nameKey($0.name) == Self.nameKey(theme.name) }) {
-                try replaceLegacyColors(of: existing, with: theme)
+        try retireLegacyDefaults()
+
+        for var theme in presets {
+            // 已有这个名称的主题时不另写一份。
+            if themes.contains(where: { Self.nameKey($0.name) == Self.nameKey(theme.name) }) {
                 continue
             }
 
@@ -116,7 +124,7 @@ final class ThemeStore {
                 continue
             }
 
-            // 目录里另一个主题仍用着资源里的标识时，新写入的这份换一个标识，两份文件不共用标识。
+            // 目录里另一个主题仍用着预设的标识时，新写入的这份换一个标识，两份文件不共用标识。
             if themes.contains(where: { $0.id == theme.id }) {
                 theme.id = UUID().uuidString
             }
@@ -171,7 +179,7 @@ final class ThemeStore {
         guard
             let index = themes.firstIndex(where: { $0.id == identifier }),
             let url = files[identifier],
-            !Self.isBuiltin(themes[index]),
+            !isPreset(themes[index]),
             !name.isEmpty,
             name != themes[index].name
         else { return }
@@ -198,14 +206,14 @@ final class ThemeStore {
 
     /// 删除主题的文件；内置主题不做改动。
     ///
-    /// 选着它的外观按名称回到同外观的内置主题：浅色回到 Default，深色回到 Default (Dark)，两种外观都选它时各自回退。
+    /// 选着它的外观按名称回到同外观的默认主题，两种外观都选它时各自回退。
     ///
     /// - Parameter identifier: 要删除的主题。
     func delete(_ identifier: String) throws {
         guard
             let url = files[identifier],
             let theme = themes.first(where: { $0.id == identifier }),
-            !Self.isBuiltin(theme)
+            !isPreset(theme)
         else { return }
 
         try FileManager.default.removeItem(at: url)
@@ -258,31 +266,39 @@ final class ThemeStore {
         return theme
     }
 
-    /// 内置主题的内容仍是旧的默认配色时，换成资源里的配色写回原文件；标识、名称、文件名与外观选择不变。
+    /// 清理较早版本写入的 Default 与 Default (Dark)，它们的位置由内置的 GitHub 主题接替。
     ///
-    /// 字体、字号与全部颜色都等于旧配色才换，有任何一项不同就是用户改过，不动。
-    ///
-    /// - Parameters:
-    ///   - theme: 目录里与内置主题同名的主题。
-    ///   - builtin: 资源里的这一套内置主题。
-    private func replaceLegacyColors(of theme: TextTheme, with builtin: TextTheme) throws {
-        guard
-            let changed = Self.legacyColors[builtin.id],
-            let url = files[theme.id]
-        else { return }
+    /// 字体、字号与全部颜色都等于某一版写入时的内容，就是用户没改过的，删掉文件；
+    /// 改过的保留为普通主题，可以改名、删除，它所在的外观还没选过主题时选中它，文本区的样子不变。
+    private func retireLegacyDefaults() throws {
+        for (appearance, versions) in Self.legacyDefaults {
+            guard
+                let name = versions.first?.name,
+                let theme = themes.first(where: { Self.nameKey($0.name) == Self.nameKey(name) }),
+                let url = files[theme.id]
+            else { continue }
 
-        // 旧配色只记了与资源不同的几种颜色，其余取资源里的值拼出完整的旧配色。
-        let legacy = builtin.colors.merging(changed) { $1 }
+            let dark = appearance == "dark"
 
-        guard
-            theme.fontName == builtin.fontName,
-            theme.fontSize == builtin.fontSize,
-            theme.colors == legacy
-        else { return }
+            let untouched = versions.contains {
+                $0.fontName == theme.fontName
+                    && $0.fontSize == theme.fontSize
+                    && $0.colors == theme.colors
+                    && theme.fontStyles.isEmpty
+            }
 
-        var replaced = theme
-        replaced.colors = builtin.colors
-        try write(replaced, to: url)
+            guard untouched else {
+                if (dark ? darkThemeID : lightThemeID) == nil {
+                    select(theme.id, dark: dark)
+                }
+
+                continue
+            }
+
+            try FileManager.default.removeItem(at: url)
+            files[theme.id] = nil
+            themes.removeAll { $0.id == theme.id }
+        }
     }
 
     /// 写入主题文件并更新列表；目录不存在时先创建。
@@ -329,15 +345,15 @@ extension ThemeStore {
     /// 深色外观所选主题的偏好键。
     private static let darkKey = "darkTheme"
 
-    /// 换用现在的默认配色之前写进 Themes 目录的内置主题里，与资源不同的那几种颜色，按内置主题的标识分组。
-    private static let legacyColors: [String: [String: PaletteColor]] = {
+    /// 较早版本写进 Themes 目录的 Default 与 Default (Dark) 各版的内容，按外观（`light`、`dark`）分组。
+    static let legacyDefaults: [String: [TextTheme]] = {
         guard
-            let url = Bundle.module.url(forResource: "LegacyBuiltinThemeColors", withExtension: "json"),
+            let url = Bundle.module.url(forResource: "LegacyBuiltinThemes", withExtension: "json"),
             let data = try? Data(contentsOf: url),
-            let colors = try? JSONDecoder().decode([String: [String: PaletteColor]].self, from: data)
-        else { preconditionFailure("内置主题的旧配色资源无法读取") }
+            let themes = try? JSONDecoder().decode([String: [TextTheme]].self, from: data)
+        else { preconditionFailure("较早的内置主题资源无法读取") }
 
-        return colors
+        return themes
     }()
 
     /// 主题按名称的自然顺序排列。

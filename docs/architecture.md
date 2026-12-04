@@ -158,6 +158,13 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - 自动获取不排队，只在仓库空闲（没有执行中、也没有排队的写操作）时开始；执行期间有用户发起的写操作被接受时，自动获取停下让路，记录写明让给了哪个操作、记为取消，这次检查里还没开始的远端不再获取，用户的操作接着轮到
   - 跳过设了 `skipFetchAll` 的远端；本机仓库另跳过解析不出主机的地址（本机路径、`file://`），系统网络路径不可用时这次不获取；服务器仓库的地址交给 B 上的 Git，A 不判断主机与网络
 
+### SVN 同步
+
+- 本机的克隆与同步都经当前设置的 `GitRunner` 调用 `git svn`。仓库侧边栏按 `svn-remote` 映射展示 SVN 跟踪引用；Git 远端继续使用原有的获取、拉取与推送。
+- `svn fetch` 只更新跟踪引用；`svn rebase` 使用已有的工作区冲突界面处理继续与中止。SVN 使用本机客户端的认证缓存和证书信任设置，Activity 与错误说明只记录结构化结果。
+- 发布前用 `svn dcommit --dry-run` 确认实际 URL 和线性提交范围。取得共用 Git 目录与工作区的写锁后，先刷新 SVN 跟踪引用，再比对确认过的计划。只有发布和回读指向同一个 SVN 路径时才允许执行。
+- 开始发布前在共用 Git 目录登记计划。发布停止后按原路径获取修订，逐笔比较范围、树和提交信息。核对过的 SVN 修订与剩余提交数写入 Activity；当前分支从已发布修订继续，且剩余提交与计划相符时才清除登记。
+
 ## 进行中的操作与提交
 
 - 进行中的操作由 `OperationProgress` 一次读出：状态文件经同一次 `rev-parse --git-path` 定位、经 `RepositoryFiles` 读取，本机与服务器同一路径
@@ -341,10 +348,11 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - GitLab 读请求最新的流水线（`head_pipeline`，响应里没有这个键时是 `pipeline`）：列表各行只读它的状态，所选请求再读其中的作业
   - 列表同时最多读 4 个请求；一分钟内读过、源分支提交没变、也不在等待或运行中的请求不重读
   - 所选请求的 CI/CD 段在还有等待中或运行中的项时每 15 秒重读一次，只有第一次读取记进 Activity
-  - 所选请求里有日志可读的项可以展开：GitHub 是 GitHub Actions 写的、已结束且没被跳过的检查运行，按同号的作业读；GitLab 是流水线里的作业
+  - GitHub Actions 的检查运行按同号的作业读取：等待中或运行中展开查看步骤与耗时，作业结束后保持展开并自动读取完整日志，被跳过时收起。GitLab 流水线中的作业可展开查看日志
+  - 检查项带有有效的 HTTP(S) 网页地址时，可从行内按钮或右键菜单打开；GitHub Actions 的步骤提示里也有入口，实时控制台日志在 GitHub 网页上查看
   - 日志的接口以跳转给出短时有效的地址时，`HostingClient.text` 不跟随跳转，另取那个地址时不带令牌
   - `PullRequestCheckLog` 去掉时间戳、终端控制码与分组标记，只留各行的文字；界面按 100 行一段逐段排版
-  - 展开时读取并记进 Activity，收起时丢掉；自动刷新时，展开的项里状态变了的与还在运行的重读日志，不记进 Activity
+  - 用户展开时读取并记进 Activity，自动刷新步骤、更新 GitLab 作业日志与作业结束后自动读取完整日志不记进 Activity。收起、切换请求或离开 CI/CD 段时取消读取并释放展开内容
 - GitLab 的标签在列表里经 `with_labels_details` 带上颜色与说明；单个请求的接口只给名称，有标签时按编号再列一次这个请求
 - 请求的标签在讨论的标签行里增删：有可用的账号就能操作（`RepositorySession.canEditLabels`），账号在项目里的权限由托管服务核对
   - GitHub 经同号 Issue 的接口，GitLab 经请求的 `add_labels` 与 `remove_labels`；新建标签先在项目里建，再加到请求上
@@ -382,6 +390,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 - 引用的公共顺序由 `ReferenceOrder` 定义：侧边栏、恢复版本的候选、Reflog 的引用菜单、合并与拉取的下拉共用，当前分支不提前
 - 侧边栏行的拖放落点是 `RepositoryDropView` 承载的 AppKit 视图，只登记拖放类型、点击穿透给所在的行；`ReferenceDropAction` 按来源、落点与 ⌥ 解析出动作，拖动中把动作名作为徽标加到拖动影像上，落下时执行同一个动作
 - 侧边栏的展开状态由 `SidebarExpansion` 按仓库记在偏好 `sidebarExpansion` 里，以仓库的显示路径为键：收起的分组与展开的远端、文件夹；过滤时的展开与拖动悬停的临时展开不记下
+  - 本地分支的文件夹收起时，当前分支在它里面（含更深的文件夹）就由文件夹行带 HEAD 徽标
 - `ViewReference` 是窗口里一个可以回到的视图，同时用于后退 / 前进、窗口恢复与 `spooky://` 链接；新增主视图时三处一起覆盖
 - 链接：
   - `spooky://open?repository=<位置>` 可带 `view`、`branch` 或 `commit`；服务器仓库的位置写 `<主机别名>:<远端路径>`
@@ -435,6 +444,15 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - 侧边栏与历史列表的行是不接受第一响应者的 SwiftUI 视图，窗口不会因为点击把焦点交给列表；`RepositoryWindow` 在分发鼠标左键按下之前，把焦点交给点中的、还没有焦点的列表
 - 刷新、选中变化与读取完成的代码路径不调用 `makeFirstResponder`，也不改侧边栏列表的焦点状态，焦点不会被拉回侧边栏；打开或切换仓库时焦点默认在侧边栏
 - 历史列表与变更文件行的选中底色随焦点与窗口状态变化：有焦点用强调色，窗口是 key 而列表没有焦点用不强调的选中色，窗口不活跃时再与列表底色混合
+- 变更文件行的点选、⇧ / ⌘ 多选、↑ ↓ 与选中底由 `ChangesetFileList` 统一处理，提交详情（含 Reflog）、储藏、比较（比较两个版本、Branches Review、Pull Request）与目录的文件历史共用
+
+## 点选之后的读取
+
+- 点选后界面先响应，读取在后台进行，不等数据读完再更新界面：
+  - 列表行的双击用 `onDoubleClick`，与列表的单击选中同时识别；`onTapGesture(count: 2)` 会让列表等过系统的双击间隔才选中单击的行
+  - 历史里只换范围时，窗口沿用装好的提交列表与详情，不重建分栏；换主视图、整页提交详情或版式时才装上新的
+- 换范围、换引用或换选一项引起的读取，先撤下上一次的内容，读出之前显示读取中（`LoadingStateView`，历史列表由首屏加载行接上），读完换上内容，失败时显示原因
+- 刷新引起的重读不先清空已显示的内容，见 “服务器仓库” 一节的刷新
 
 ## 右键菜单的作用对象
 
@@ -509,10 +527,15 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 
 - 主题：
   - 一个主题一个 `.spookytheme` JSON，放在 `~/Library/Application Support/Spooky/Themes`
-  - App 启动时由 `ThemeStore.installDefaultThemes()` 从 `BuiltinThemes.json` 写入 Default 与 Default (Dark)：只在文件缺少或无法加载、且名称没被别的主题占用时写
-    - 同名的主题仍是旧的默认配色时换成 `BuiltinThemes.json` 的配色，旧配色与它不同的几种颜色记在 `LegacyBuiltinThemeColors.json`
-  - Default 与 Default (Dark) 按名称认出，可以编辑，不能改名、删除
-  - 浅色与深色外观各选一个主题；找不到时按名称回退到 Default 或 Default (Dark)，再退到 `BuiltinThemes.json` 里的版本
+  - 随 App 分发的主题存于 `BuiltinThemes.json`，前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题。GitHub 配色取自 Primer Primitives，语法类别按 highlight.js 的 `github.css` 对应
+  - 编辑器配色取自 [One Dark](https://github.com/one-dark/jetbrains-one-dark-theme/blob/1bd06dbd827bd78c97b9662c19e5c1fd64469ec9/src/main/resources/one_dark.xml)、[Dracula](https://github.com/dracula/jetbrains/blob/718eb13e3b9879b4ed8f4a89a9eed3823c946efa/src/main/resources/themes/Dracula.xml)、[Material Oceanic](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Oceanic.xml)、[Material Lighter](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Lighter.xml) 和 [Mariana · Rakuyo](https://github.com/rakuyoMo/xcode-theme/blob/3969f96d28361821ffedd39e880e93edc1892bc1/Themes/Mariana2.xccolortheme)。IDEA 配色从 sRGB 转成 Generic RGB，并使用上游提供的 Diff 增删色。Mariana 的编辑器背景在 Diff 与文件视图中使用不透明色，语法色与选区保留源文件的透明度
+  - `XcodeTextThemes` 通过 Launch Services 定位本机 Xcode，读取 App 包中编辑器的 `.xccolortheme` 预设。转换时将语法颜色与字形映射到 Spooky 的类别，Diff 使用同外观的默认配色
+  - App 启动时由 `ThemeStore.installDefaultThemes()` 写入内置主题和可用的 Xcode 预设：只在文件缺少或无法加载、且名称没被别的主题占用时写
+    - 较早版本写入的 Default 与 Default (Dark) 与 `LegacyBuiltinThemes.json` 里当时的某一版相同时删掉，外观的选择随资源里的标识落到两套默认主题上；改过的留作普通主题，所在外观还没选过主题时选中它
+  - 可用预设按名称认出，可以编辑，不能改名、删除
+  - 浅色与深色外观各选一个主题；找不到时按名称回退到 GitHub Light Default 或 GitHub Dark Default，再退到 `BuiltinThemes.json` 里的版本
+  - 主题文件必须有 `TextTheme.requiredColors` 列出的颜色；后来加入的语法色缺少时按 `TextTheme.colorFallbacks` 改用较早版本归入的那一类的颜色，行内增删高亮缺少时用对应的命名色，较早的主题文件照旧显示
+  - 各语法类别的粗体、斜体记在主题的 `fontStyles` 里；`TextLineRenderer` 把它记成行内意图，转成 AppKit 属性时换成主题字体的对应字形
   - Diff、原文、Blame 与 Themes 页的 Diff 预览取主题一律用 `TextTheme.current(dark:)`；在 SwiftUI 的 `body` 里调用，即随主题的编辑、切换与外观变化刷新
   - 主题文件的 RGB 分量按 calibrated RGB（Generic RGB）直接构色，正文、背景、选区、语法记号、增删行底色与 Themes 页共用；颜色面板也先转到 Generic RGB 再保存，避免编辑往返改变颜色
   - 行号、描边与原文 / Blame 的次要文字、段高亮、分隔线从文件的原始分量按 sRGB 推导；`NamedColors.json` 的命名色同样保持 sRGB
@@ -525,6 +548,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 - 工作区行选择由仓库会话持有，只保存当前文件条目与暂存侧；成功重载时按完整块原文字节复用模型，块序号仅用于当前快照寻址。块头、前缀、内容或无换行标记改变即退役旧模型，文件扩展头和其它块的变化不影响未变块。
 - 换文件 / 侧、关闭、阈值变化，以及开启着色时当前主题变化会清空选择；按行写入被接受后只清发起块，取消确认或拒绝入队不清。视图复用同时重绑行号、正文与计数，迟到读取和旧范围事件不能回写新范围。
 - 普通重载不按整个快照指纹重建视图；语法任务仍以安全指纹和有效着色开关为身份，并在发布前检查取消。核心补丁写入的快照校验独立于显示选择。
+- 开启着色时，工作区与只读 Diff 等语法片段和行内高亮一起就绪再显示新正文；原文与 Blame 在着色任务结束后显示正文。语言无法识别或超过着色阈值时，用同一主题的正文色。
 - 选中行号取系统选中色；正文按有效 Diff 语法着色开关选择字色或底色，不能用语法片段是否已读完代替。整块跟踪悬停，只有可操作行号格使用手形光标。
 - 组合 Diff 在核心保留全部父范围、逐父前缀与行号向量，App 按父顺序及最后的结果列显示；第一父 / 结果的双侧投影仍供语法着色使用。组合块只读，不能生成按行补丁或匹配可写行。
 - 提交详情、储藏详情与文件历史的只读 Diff 共用 `ReadOnlyFileDiffView`

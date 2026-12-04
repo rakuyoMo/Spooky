@@ -19,6 +19,9 @@ extension RepositorySession {
         case .fetch(let fetch):
             performFetch(fetch)
 
+        case .svn(let operation, let remote, let plan):
+            performSVN(operation, on: remote, plan: plan)
+
         case .pull(let pull):
             performPull(pull)
 

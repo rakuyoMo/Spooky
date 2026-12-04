@@ -20,7 +20,7 @@ Spooky で :ui[menu.help > help.help]（<kbd>⌘?</kbd>）を選ぶと、この 
 | [履歴](/guide/history/browse/) | 履歴の閲覧、コミットの詳細、ファイル履歴と Blame、履歴の書き換え |
 | [ブランチと同期](/guide/branches/branches/) | ブランチ、タグとリモート、フェッチ・プル・プッシュ、マージとリベース、ブランチの整理 |
 | [コラボレーション](/guide/hosting/accounts/) | ホスティングアカウント、プルリクエスト、マージリクエスト |
-| [そのほかの Git 機能](/guide/advanced/submodules/) | サブモジュール、ワークツリー、Git LFS、操作のキュー |
+| [そのほかの Git 機能](/guide/advanced/submodules/) | サブモジュール、ワークツリー、Git LFS、SVN、操作のキュー |
 | [設定と連携](/guide/settings/general/) | 設定、外観とテーマ、ユーザプロファイルと Git 設定、ほかのアプリケーションとの連携 |
 | [リファレンス](/reference/shortcuts/) | キーボードショートカット、システム要件、データとプライバシー、トラブルシューティング |
 

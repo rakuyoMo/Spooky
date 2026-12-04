@@ -41,7 +41,7 @@ extension StashListView {
         .background(.bar)
     }
 
-    /// 读取失败、没有储藏、搜索无结果与列表各有明确状态；第一次读取完成前留空。
+    /// 读取失败、没有储藏、搜索无结果与列表各有明确状态；第一次读取完成前显示读取中。
     @ViewBuilder
     private var content: some View {
         let stashes = session.stashes
@@ -55,7 +55,7 @@ extension StashListView {
                 .padding(12)
             }
         } else if !stashes.isLoaded {
-            Color.clear
+            LoadingStateView()
         } else if stashes.entries.isEmpty {
             EmptyStateView(title: AppLocalization.text("stash.empty"), message: "", symbol: "tray")
         } else if visible.isEmpty {

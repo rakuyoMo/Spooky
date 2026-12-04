@@ -7,7 +7,10 @@
  */
 
 /** 记号类别对应的样式类名。 */
-type Token = 'k' | 'i' | 'f' | 'n' | 's' | 'c' | 'a' | 'sel' | 'h' | 'em' | 'st' | 'cb' | 'u' | 'y' | 'p';
+type Token =
+    | 'k' | 'b' | 'l' | 'i' | 'cl' | 'f' | 'n' | 's' | 'sub' | 'r' | 'c' | 'a' | 'p'
+    | 'sel' | 'tsel'
+    | 'h' | 'em' | 'st' | 'cb' | 'u' | 'd';
 
 /** 跨行的状态。 */
 interface LineState {
@@ -23,19 +26,39 @@ export type Piece = [token: Token | null, text: string];
 /** 支持的语言。 */
 type Language = 'ts' | 'css' | 'json' | 'md' | 'plain';
 
-/** 着成关键字颜色的词：TypeScript 的关键字、内置类型名与字面量。 */
+/** 着成关键字颜色的词：TypeScript 的关键字，以及 `this`、`document` 这类语言与运行环境自带的变量。 */
 const keywords = new Set(
     (
-        'break case catch class const continue debugger default delete do else export extends finally for function ' +
-        'if import in instanceof new return switch throw try typeof var void while with yield let static enum await ' +
-        'async of implements interface package private protected public type declare namespace module abstract ' +
-        'readonly as from keyof infer is satisfies string number boolean any unknown never object symbol bigint ' +
-        'true false null undefined NaN Infinity'
+        'as in of if for while finally var new function do return else break catch instanceof with throw case ' +
+        'default try switch continue typeof delete let yield const class debugger async await static import from ' +
+        'export extends using type interface public private protected implements declare abstract readonly enum ' +
+        'override satisfies namespace arguments this super console window document localStorage sessionStorage ' +
+        'module global'
     ).split(' '),
 );
 
-/** CSS 花括号外的一个记号：at 规则、选择器与标签名。 */
-const cssSelectorToken = /^(?:@[\w-]+|[.#:]{1,2}[\w-]+|[a-z][\w-]*)/;
+/** 着成内置名颜色的词：基本类型与全局函数。 */
+const builtIns = new Set(
+    (
+        'any void number boolean string object never symbol bigint unknown setInterval setTimeout clearInterval ' +
+        'clearTimeout require exports eval isFinite isNaN parseFloat parseInt decodeURI decodeURIComponent ' +
+        'encodeURI encodeURIComponent escape unescape'
+    ).split(' '),
+);
+
+/** 内置的对象与错误类型：插值外按类名着色，插值里按内置名着色。 */
+const builtInObjects = new Set(
+    (
+        'Object Function Boolean Symbol Math Date Number BigInt String RegExp Array Set Map WeakSet WeakMap ' +
+        'ArrayBuffer DataView JSON Promise Reflect Proxy Intl Error RangeError ReferenceError SyntaxError TypeError'
+    ).split(' '),
+);
+
+/** 着成字面量颜色的词。 */
+const literals = new Set(['true', 'false', 'null', 'undefined', 'NaN', 'Infinity']);
+
+/** CSS 花括号外的一个记号：at 规则、类与 ID 选择器、伪类与标签名。 */
+const cssSelectorToken = /^(?:@[\w-]+|[.#][\w-]+|::?[\w-]+|[a-z][\w-]*)/;
 
 /** CSS 花括号里的一个记号：自定义属性、属性名、颜色、数值、函数名与字符串。 */
 const cssValueToken =
@@ -120,23 +143,26 @@ export function piecesHtml(pieces: readonly Piece[], marks: readonly [number, nu
 
 // MARK: - Languages
 
-/** TypeScript 与 JavaScript。 */
-function script(text: string, state: LineState): Piece[] {
+/**
+ * TypeScript 与 JavaScript。
+ *
+ * `inSubstitution` 为真时是模板字符串插值里的代码：只有词表里的词、字符串、数字与正则着色，
+ * 函数、属性名与类名都不另外着色。
+ */
+function script(text: string, state: LineState, inSubstitution = false): Piece[] {
     const pieces: Piece[] = [];
     let index = 0;
 
     // 接着上一行没有结束的块注释或模板字符串
-    if (state.comment || state.template) {
-        const close = state.comment ? text.indexOf('*/') : findTemplateEnd(text, 0);
-        const end = close < 0 ? text.length : close + (state.comment ? 2 : 1);
+    if (state.comment) {
+        const close = text.indexOf('*/');
+        const end = close < 0 ? text.length : close + 2;
 
-        pieces.push(span(state.comment ? 'c' : 's', text.slice(0, end)));
+        pieces.push(span('c', text.slice(0, end)));
+        state.comment = close < 0;
         index = end;
-
-        if (close >= 0) {
-            state.comment = false;
-            state.template = false;
-        }
+    } else if (state.template) {
+        index = template(text, 0, true, pieces, state);
     }
 
     while (index < text.length) {
@@ -159,12 +185,7 @@ function script(text: string, state: LineState): Piece[] {
         }
 
         if (character === '`') {
-            const close = findTemplateEnd(text, index + 1);
-            const end = close < 0 ? text.length : close + 1;
-
-            pieces.push(span('s', text.slice(index, end)));
-            state.template = close < 0;
-            index = end;
+            index = template(text, index, false, pieces, state);
             continue;
         }
 
@@ -173,6 +194,15 @@ function script(text: string, state: LineState): Piece[] {
 
             pieces.push(span('s', text.slice(index, end)));
             index = end;
+            continue;
+        }
+
+        // 值的位置上的 `/` 开始一个正则字面量，其余的 `/` 是除号
+        const regexp = character === '/' ? regexpEnd(text, index) : -1;
+
+        if (regexp > 0) {
+            pieces.push(span('r', text.slice(index, regexp)));
+            index = regexp;
             continue;
         }
 
@@ -187,7 +217,10 @@ function script(text: string, state: LineState): Piece[] {
         const word = /^[A-Za-z_$][\w$]*/.exec(rest);
 
         if (word) {
-            pieces.push(wordToken(word[0], text.slice(index + word[0].length)));
+            const before = text.slice(0, index);
+            const after = text.slice(index + word[0].length);
+
+            pieces.push(wordToken(word[0], before, after, inSubstitution));
             index += word[0].length;
             continue;
         }
@@ -213,9 +246,13 @@ function css(text: string, state: LineState): Piece[] {
         state.comment = close < 0;
     }
 
+    // 补丁块可能从规则的中间开始：花括号外以分号结尾、没有花括号的一行仍按声明着色
+    const declaration = /^\s*-{0,2}[a-z][\w-]*\s*:[^{}]*;\s*$/.test(text);
+
     while (index < text.length) {
         const rest = text.slice(index);
         const character = text[index] ?? '';
+        const inBlock = state.braces > 0 || declaration;
 
         if (rest.startsWith('/*')) {
             const close = text.indexOf('*/', index + 2);
@@ -234,7 +271,7 @@ function css(text: string, state: LineState): Piece[] {
             continue;
         }
 
-        const match = (state.braces === 0 ? cssSelectorToken : cssValueToken).exec(rest);
+        const match = (inBlock ? cssValueToken : cssSelectorToken).exec(rest);
 
         if (!match) {
             pieces.push([null, character]);
@@ -243,14 +280,35 @@ function css(text: string, state: LineState): Piece[] {
         }
 
         const value = match[0];
-        const token: Token = state.braces === 0
-            ? value.startsWith('@') ? 'k' : 'sel'
+
+        // at 规则的条件到 `{` 或 `;` 为止：媒体特性按属性名着色，数值按数字着色
+        if (!inBlock && value.startsWith('@')) {
+            const end = text.slice(index).search(/[{;]/);
+            const condition = text.slice(index + value.length, end < 0 ? text.length : index + end);
+            const features = tokenize(condition, /[a-z-]+(?=\s*:)|-?\d*\.?\d+(?:%|[a-z]+)?/g, (feature) => [
+                span(/^[a-z]/.test(feature[0]) ? 'a' : 'n', feature[0]),
+            ]);
+
+            pieces.push(span('k', value), ...features);
+            index += value.length + condition.length;
+
+            // `@media` 这类条件规则的花括号里仍是规则，不算进声明块
+            if (/^@(?:media|supports|container|layer)$/.test(value) && text[index] === '{') {
+                pieces.push([null, '{']);
+                index += 1;
+            }
+
+            continue;
+        }
+
+        const token: Token = !inBlock
+            ? /^[.#]/.test(value) ? 'sel' : 'tsel'
             : /^(?:--|[a-z-]+$)/.test(value) && /^\s*:/.test(text.slice(index + value.length))
                 ? 'a'
                 : /^["']/.test(value)
                     ? 's'
                     : /^[\w-]+$/.test(value) && text[index + value.length] === '('
-                        ? 'k'
+                        ? 'b'
                         : 'n';
 
         pieces.push(span(token, value));
@@ -267,7 +325,7 @@ function json(text: string): Piece[] {
             return [span(match[2] === undefined ? 's' : 'a', match[1])];
         }
 
-        return [span(match[3] === undefined ? 'k' : 'n', match[0])];
+        return [span(match[3] === undefined ? 'l' : 'n', match[0])];
     });
 }
 
@@ -289,7 +347,7 @@ function markdown(text: string, state: LineState): Piece[] {
 
     const bullet = /^(\s*)([-*+]|\d+\.)(\s+)/.exec(text);
     const head: Piece[] = bullet
-        ? [[null, bullet[1] ?? ''], span('y', bullet[2] ?? ''), [null, bullet[3] ?? '']]
+        ? [[null, bullet[1] ?? ''], span('d', bullet[2] ?? ''), [null, bullet[3] ?? '']]
         : [];
     const body = bullet ? text.slice(bullet[0].length) : text;
 
@@ -324,13 +382,38 @@ function markdown(text: string, state: LineState): Piece[] {
 
 // MARK: - Private
 
-/** 一个单词的记号：关键字、函数调用、属性名或首字母大写的类型名。 */
-function wordToken(word: string, after: string): Piece {
+/**
+ * 一个单词的记号：`before`、`after` 是这一行里它前后的文字。
+ *
+ * 插值外 `.` 之后的属性名不着色，调用的方法按函数着色；其余先按词表取关键字、字面量与内置名，
+ * 再按位置与写法取函数、属性名、类名与全大写的常量。插值里只按词表着色。
+ */
+function wordToken(word: string, before: string, after: string, inSubstitution: boolean): Piece {
+    const called = /^\s*\(/.test(after);
+
+    // 属性访问：`.` 之后的名字，展开运算符 `...` 之后的不算
+    if (!inSubstitution && /(?:^|[^.])\.$/.test(before)) {
+        return called ? span(builtIns.has(word) ? 'b' : 'f', word) : [null, word];
+    }
+
     if (keywords.has(word)) {
         return span('k', word);
     }
 
-    if (/^\s*\(/.test(after)) {
+    if (literals.has(word)) {
+        return span('l', word);
+    }
+
+    // 内置的对象在插值外是类名，在插值里是内置名
+    if (builtIns.has(word) || (inSubstitution && builtInObjects.has(word))) {
+        return span('b', word);
+    }
+
+    if (inSubstitution) {
+        return [null, word];
+    }
+
+    if (called) {
         return span('f', word);
     }
 
@@ -338,11 +421,78 @@ function wordToken(word: string, after: string): Piece {
         return span('a', word);
     }
 
-    if (/^[A-Z][a-z]/.test(word) || word === 'this' || word === 'super') {
+    // 首字母大写、含小写字母的是类名，全大写的是常量
+    if (word === 'JSON' || (/^[A-Z]/.test(word) && /[a-z]/.test(word))) {
+        return span('cl', word);
+    }
+
+    if (/^[A-Z][A-Z\d_]+$/.test(word)) {
         return span('i', word);
     }
 
     return [null, word];
+}
+
+/**
+ * 模板字符串从 `start` 起的一段，返回它在这一行结束后的位置。
+ *
+ * `start` 是开头的反引号，`continued` 为真时是接着上一行的行首。字面文字是字符串，`${…}` 是插值：
+ * 两端的记号与里面不着色的文字用插值色，里面的代码按插值的规则着色。到行尾还没遇到结束的反引号时记进状态。
+ */
+function template(text: string, start: number, continued: boolean, pieces: Piece[], state: LineState): number {
+    let literal = start;
+    let index = continued ? start : start + 1;
+
+    while (index < text.length) {
+        // 转义的字符属于字面文字
+        if (text[index] === '\\') {
+            index += 2;
+            continue;
+        }
+
+        // 结束的反引号
+        if (text[index] === '`') {
+            pieces.push(span('s', text.slice(literal, index + 1)));
+            state.template = false;
+
+            return index + 1;
+        }
+
+        if (!text.startsWith('${', index)) {
+            index += 1;
+            continue;
+        }
+
+        // 插值之前的字面文字，再是插值本身
+        const close = substitutionEnd(text, index + 2);
+        const code = script(
+            text.slice(index + 2, close),
+            { comment: false, template: false, braces: 0, fence: false },
+            true,
+        );
+
+        if (index > literal) {
+            pieces.push(span('s', text.slice(literal, index)));
+        }
+
+        pieces.push(span('sub', '${'), ...code.map(([token, part]): Piece => [token ?? 'sub', part]));
+
+        if (close < text.length) {
+            pieces.push(span('sub', '}'));
+        }
+
+        index = close + 1;
+        literal = index;
+    }
+
+    // 到行尾还没结束，下一行接着按模板字符串处理
+    if (literal < text.length) {
+        pieces.push(span('s', text.slice(literal)));
+    }
+
+    state.template = true;
+
+    return text.length;
 }
 
 /** 用一个全局正则切一行：匹配到的部分交给 `pick` 着色，其余是不着色的文字。 */
@@ -375,13 +525,57 @@ function quotedEnd(text: string, start: number): number {
     return text.length;
 }
 
-/** 模板字符串结束的反引号位置；没有时返回 −1。 */
-function findTemplateEnd(text: string, start: number): number {
+/** 插值结尾的 `}` 的位置，里面成对的花括号与字符串跳过；这一行里没有时是行尾。 */
+function substitutionEnd(text: string, start: number): number {
+    let depth = 0;
+
     for (let index = start; index < text.length; index += 1) {
-        if (text[index] === '\\') {
+        const character = text[index];
+
+        // 字符串里的花括号不算
+        if (character === '"' || character === "'") {
+            index = quotedEnd(text, index) - 1;
+        } else if (character === '{') {
+            depth += 1;
+        } else if (character === '}') {
+            if (depth === 0) {
+                return index;
+            }
+
+            depth -= 1;
+        }
+    }
+
+    return text.length;
+}
+
+/**
+ * 从 `start` 的 `/` 开始的正则字面量结束后的位置；不是正则时返回 −1，这个 `/` 是除号。
+ *
+ * 正则只出现在值的位置：行首、左括号、逗号与运算符之后，或 `return` 这类关键字之后，并且这一行里有结束的 `/`。
+ */
+function regexpEnd(text: string, start: number): number {
+    const before = text.slice(0, start).trimEnd();
+
+    // 跟在名字、数字或右括号后面的 `/` 是除号
+    if (before !== '' && !/[(,=:[!&|?{};]$/.test(before) && !/\b(?:return|typeof|case|throw)$/.test(before)) {
+        return -1;
+    }
+
+    let inClass = false;
+
+    // 找结束的 `/`：转义的字符与字符类 `[…]` 里的 `/` 不算，结束后跟着标志
+    for (let index = start + 1; index < text.length; index += 1) {
+        const character = text[index];
+
+        if (character === '\\') {
             index += 1;
-        } else if (text[index] === '`') {
-            return index;
+        } else if (character === '[' || character === ']') {
+            inClass = character === '[';
+        } else if (character === '/' && !inClass) {
+            const flags = /^[a-z]*/.exec(text.slice(index + 1))?.[0] ?? '';
+
+            return index + 1 + flags.length;
         }
     }
 

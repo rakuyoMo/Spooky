@@ -44,6 +44,8 @@ Selecciona una solicitud para verla a la derecha. Arriba puedes cambiar entre cu
 - :ui[pullRequests.changeset]: lo que cambia la solicitud, comparado con el punto en el que se separó su rama de origen.
 - :ui[pullRequests.checks]: las comprobaciones de la solicitud o los jobs de su pipeline. Consulta [Estado de CI/CD](#checks).
 
+Los archivos de :ui[pullRequests.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare).
+
 En la conversación, haz doble clic en un commit o pulsa <kbd>Retorno</kbd> para abrirlo. Haz clic derecho en un commit para copiar su hash. Haz clic en un enlace del texto para abrirlo.
 
 :ui[pullRequests.commits] y :ui[pullRequests.changeset] necesitan que los commits de la solicitud estén en tu repositorio. Si aún no están, haz clic en :ui[pullRequests.fetch]. Spooky los trae del remoto sin cambiar tus ramas.
@@ -61,12 +63,16 @@ Arriba está el estado general, y debajo cada comprobación o job con el suyo. M
 
 En la lista, el icono de la fila de una solicitud es su estado general. Deja el puntero sobre él para ver el nombre del estado. Una solicitud sin comprobaciones ni pipeline no tiene icono.
 
-Una comprobación o un job que tiene registro lleva un triángulo desplegable a la izquierda de su fila. Haz clic en él para mostrar el registro debajo de la fila. Haz clic otra vez para ocultarlo.
+Haz clic en el triángulo a la izquierda de una fila para ver los pasos o el registro debajo. Vuelve a hacer clic para plegarla.
 
-- **GitHub**: los jobs de GitHub Actions tienen registro cuando terminan. Los jobs omitidos, los estados de commit y las comprobaciones de otras apps no lo tienen.
+- **GitHub**: Los jobs de GitHub Actions en cola o en ejecución muestran sus pasos y cuánto duran. Si la fila está desplegada, pasa al registro completo al terminar y se pliega si se omite el job.
 - **GitLab**: se puede desplegar cualquier job del pipeline. Mientras un job está en ejecución, su registro se actualiza junto con el estado.
 
+Si una comprobación o un job tiene un enlace, usa :ui[pullRequests.checks.openInBrowser] a la derecha de la fila o en su menú contextual. El mismo botón en el panel de pasos abre el registro en directo en GitHub.
+
 El registro no muestra las marcas de tiempo ni los códigos de color. Puedes seleccionar y copiar el texto.
+
+::screenshot[Vista de CI/CD de una pull request de GitHub. El job unit tests está en ejecución y desplegado. Sus pasos muestran su estado y el tiempo transcurrido. Un botón abre el registro en directo en el navegador.]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[La vista CI/CD de una merge request cuyo pipeline ha fallado. Los jobs install, typecheck y lint se han superado. El job unit tests ha fallado, y su registro aparece debajo de su fila. El registro termina con la prueba que ha fallado y el error que detuvo el job. El job preview se ha omitido.]{name="hosting-checks" frame="closeup"}
 

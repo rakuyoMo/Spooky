@@ -44,6 +44,8 @@ Spooky 會列出儲存庫遠端上的 GitHub Pull Request 和 GitLab Merge Reque
 - :ui[pullRequests.changeset]：請求改了什麼，比較的是來源分支分出來的位置。
 - :ui[pullRequests.checks]：請求的各項檢查或流水線裡的作業，見 [CI/CD 狀態](#checks)。
 
+:ui[pullRequests.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。
+
 在討論裡按兩下一個提交，或者按 <kbd>Return</kbd>，可以開啟它。在提交上按右鍵可以拷貝它的雜湊。按一下內文裡的連結可以開啟它。
 
 :ui[pullRequests.commits] 和 :ui[pullRequests.changeset] 需要請求的提交已經在你的儲存庫裡。還沒有時，按一下 :ui[pullRequests.fetch]。Spooky 會從遠端取回這些提交，不變更你的分支。
@@ -61,12 +63,16 @@ GitLab 在 Merge Request 關閉或合併 14 天後不再保留它的提交。這
 
 列表裡，請求那一列的圖示是它的整體狀態，把指標停在上面，可以看到狀態的名稱。沒有檢查或流水線的請求沒有圖示。
 
-有記錄的檢查或作業，那一列左邊有一個展開三角形。按一下它，記錄顯示在這一列下面。再按一下收起。
+按一下列左側的三角形，就能在這一列下方查看步驟或記錄。再按一次即可收合。
 
-- **GitHub**：GitHub Actions 的作業結束後有記錄。被略過的作業、提交狀態和其他 App 寫的檢查沒有。
+- **GitHub**：排隊中和執行中的 GitHub Actions 作業會顯示步驟與耗時。展開的作業結束後會自動顯示完整記錄，被略過時會收合。
 - **GitLab**：流水線裡的每個作業都能展開。作業還在執行時，記錄跟著狀態一起更新。
 
+有網頁位址的檢查或作業，可以用列右側或右鍵選單的 :ui[pullRequests.checks.openInBrowser] 開啟。步驟區域裡的同名按鈕可以直接開啟 GitHub 的即時記錄。
+
 記錄裡不顯示時間戳記和顏色碼。文字可以選取拷貝。
+
+::screenshot[GitHub Pull Request 的 CI/CD 視圖。正在執行的 unit tests 作業已展開，顯示各步驟的狀態和經過時間。可用面板裡的按鈕在瀏覽器開啟即時記錄。]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[一個流水線失敗的 Merge Request 的 CI/CD 視圖。install、typecheck 和 lint 三個作業已通過。unit tests 作業失敗，它的記錄顯示在這一列下面，最後是沒通過的測試和讓作業結束的錯誤。preview 作業已略過。]{name="hosting-checks" frame="closeup"}
 

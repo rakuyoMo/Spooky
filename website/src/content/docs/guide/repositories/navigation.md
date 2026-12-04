@@ -44,7 +44,7 @@ If you go back and then open something new, the places you could go forward to a
 
 Quick Actions let you find something by typing and act on it without leaving the keyboard. They’re available while a repository is shown. Choose :ui[menu.file > quickActions.menu] (<kbd>⇧⌘A</kbd>).
 
-::screenshot[Quick Actions open over a repository window with “dark” typed in. The first result, the branch feature/dark-mode, is selected and shows its default action and the hint for more actions. Below it are the remote branch origin/feature/dark-mode, the Dark appearance, the Default (Dark) theme, and two commits whose messages mention dark.]{name="quick-actions" frame="window"}
+::screenshot[Quick Actions open over a repository window with “dark” typed in. The first result, the branch feature/dark-mode, is selected and shows its default action and the hint for more actions. Below it are the remote branch origin/feature/dark-mode, the Dark appearance, five GitHub dark themes, and two commits whose messages mention dark.]{name="quick-actions" frame="window"}
 
 With nothing typed, the panel lists the views of the repository, then branches (the current branch first), worktrees, remotes, submodules, remote branches, tags, stashes, user profiles, and appearances and themes. As you type, the list narrows down. Spooky also looks for:
 

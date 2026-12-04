@@ -44,6 +44,8 @@ Spooky는 저장소의 원격에 있는 GitHub 풀 리퀘스트와 GitLab 머지
 - :ui[pullRequests.changeset]: 리퀘스트가 바꾸는 내용이며, 소스 브랜치가 갈라진 지점과 비교합니다.
 - :ui[pullRequests.checks]: 리퀘스트의 검사 또는 파이프라인의 작업입니다. [CI/CD 상태](#checks)를 참고하십시오.
 
+:ui[pullRequests.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다.
+
 대화에서 커밋을 이중 클릭하거나 <kbd>Return</kbd>을 누르면 커밋이 열립니다. 커밋을 오른쪽 클릭하면 해시를 복사할 수 있습니다. 본문의 링크를 클릭하면 링크가 열립니다.
 
 :ui[pullRequests.commits]과 :ui[pullRequests.changeset]은 리퀘스트의 커밋이 내 저장소에 있어야 합니다. 아직 없으면 :ui[pullRequests.fetch]를 클릭합니다. Spooky가 내 브랜치를 바꾸지 않고 원격에서 커밋을 받아 옵니다.
@@ -61,12 +63,16 @@ GitLab은 머지 리퀘스트가 닫히거나 병합된 지 14일이 지나면 �
 
 목록에서 리퀘스트 행의 아이콘은 전체 상태를 나타냅니다. 포인터를 올려 두면 상태 이름이 표시됩니다. 검사도 파이프라인도 없는 리퀘스트에는 아이콘이 없습니다.
 
-로그가 있는 검사나 작업은 행 왼쪽에 펼침 삼각형이 있습니다. 클릭하면 그 행 아래에 로그가 표시됩니다. 다시 클릭하면 접힙니다.
+행 왼쪽의 삼각형을 클릭하면 아래에 단계나 로그가 표시됩니다. 다시 클릭하면 행이 접힙니다.
 
-- **GitHub**: GitHub Actions 작업은 끝난 뒤에 로그를 볼 수 있습니다. 건너뛴 작업, 커밋 상태, 다른 앱이 기록한 검사에는 로그가 없습니다.
+- **GitHub**: 대기 중이거나 실행 중인 GitHub Actions 작업은 단계와 경과 시간을 표시합니다. 펼쳐 둔 작업이 끝나면 전체 로그로 바뀌고, 작업이 건너뛰어지면 행이 접힙니다.
 - **GitLab**: 파이프라인의 모든 작업을 펼칠 수 있습니다. 작업이 실행 중인 동안에는 로그도 상태와 함께 업데이트됩니다.
 
+링크가 있는 검사나 작업은 행 오른쪽이나 컨텍스트 메뉴의 :ui[pullRequests.checks.openInBrowser]에서 열 수 있습니다. 단계 영역의 같은 버튼을 누르면 GitHub에서 실시간 로그를 볼 수 있습니다.
+
 로그에는 타임스탬프와 색상 코드가 표시되지 않습니다. 텍스트는 선택해서 복사할 수 있습니다.
+
+::screenshot[GitHub 풀 리퀘스트의 CI/CD 보기입니다. 실행 중인 unit tests 작업이 펼쳐져 각 단계의 상태와 경과 시간이 표시됩니다. 패널의 버튼으로 브라우저에서 실시간 로그를 열 수 있습니다.]{name="hosting-checks-running" frame="closeup"}
 
 ::screenshot[파이프라인이 실패한 머지 리퀘스트의 CI/CD 보기. install, typecheck, lint 작업은 통과했습니다. unit tests 작업은 실패했고, 그 행 아래에 로그가 표시됩니다. 로그 끝에는 실패한 테스트와 작업을 끝낸 오류가 있습니다. preview 작업은 건너뛰었습니다.]{name="hosting-checks" frame="closeup"}
 

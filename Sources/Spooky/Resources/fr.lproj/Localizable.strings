@@ -267,9 +267,8 @@
 "themes.selection" = "Sélection";
 "themes.added" = "Ajouts";
 "themes.deleted" = "Suppressions";
-"themes.preview.context" = "Texte inchangé";
-"themes.preview.added" = "Texte ajouté";
-"themes.preview.deleted" = "Texte supprimé";
+"themes.inlineAdded" = "Ajouts en ligne";
+"themes.inlineDeleted" = "Suppressions en ligne";
 "remoteError.invalidHost" = "Alias d’hôte SSH non valide";
 "remoteError.invalidHost.help" = "Saisissez un seul alias d’hôte figurant dans ~/.ssh/config, sans nom d’utilisateur ni port.";
 "remoteError.absolutePathRequired" = "Chemin absolu requis";
@@ -597,26 +596,44 @@
 "themes.newName" = "Nouveau thème";
 "themes.fontLabel" = "Police";
 "themes.text" = "Couleur de police";
+"themes.bold" = "Gras";
+"themes.italic" = "Italique";
+"themes.fontStyle" = "Style de police";
 "themes.token.text" = "Texte brut";
 "themes.token.invisible" = "Caractère invisible";
 "themes.token.keyword" = "Mot-clé";
+"themes.token.type" = "Type";
+"themes.token.builtIn" = "Nom intégré";
+"themes.token.literal" = "Littéral";
 "themes.token.identifier" = "Identifiant";
+"themes.token.parameter" = "Paramètre";
+"themes.token.className" = "Nom de classe";
 "themes.token.function" = "Fonction";
 "themes.token.number" = "Nombre";
 "themes.token.string" = "Chaîne";
+"themes.token.interpolation" = "Interpolation de chaîne";
+"themes.token.regexp" = "Expression régulière";
 "themes.token.symbol" = "Symbole";
+"themes.token.operator" = "Opérateur";
+"themes.token.punctuation" = "Ponctuation";
 "themes.token.comment" = "Commentaire";
+"themes.token.docTag" = "Balise de documentation";
 "themes.token.preprocessor" = "Instruction de préprocesseur";
 "themes.token.xmlTag" = "Balise XML";
+"themes.token.tagName" = "Nom de balise";
 "themes.token.attributeName" = "Nom d’attribut";
 "themes.token.attributeValue" = "Valeur d’attribut";
 "themes.token.cssSelector" = "Sélecteur CSS";
+"themes.token.cssTagSelector" = "Sélecteur de balise CSS";
 "themes.token.heading" = "Titre (Markdown)";
-"themes.token.codeBlock" = "Bloc de code (Markdown)";
-"themes.token.delimiter" = "Délimiteur (Markdown)";
+"themes.token.delimiter" = "Marqueur de liste (Markdown)";
 "themes.token.emphasized" = "Mise en évidence";
 "themes.token.stronglyEmphasized" = "Forte mise en évidence";
+"themes.token.codeBlock" = "Bloc de code (Markdown)";
 "themes.token.url" = "URL (Markdown)";
+"themes.token.quote" = "Citation (Markdown)";
+"themes.token.addition" = "Ligne ajoutée (patch)";
+"themes.token.deletion" = "Ligne supprimée (patch)";
 "themes.add" = "Ajouter un thème";
 "themes.remove" = "Supprimer le thème";
 "themes.delete.title" = "Supprimer le thème ?";
@@ -1776,6 +1793,7 @@
 "settings.appearance" = "Apparence";
 "settings.gitConfig" = "Configuration Git";
 "settings.integration" = "Intégration";
+"settings.toolbar" = "Barre d’outils";
 "settings.appearance.label" = "Apparence :";
 "appIcon.series.hideAndSeek" = "Cache-cache";
 "appIcon.series.cherryPick" = "cherry-pick";
@@ -2184,6 +2202,41 @@
 "browse.empty" = "Aucun dossier";
 
 /* 在本机或服务器的目录里寻找仓库。 */
+/* SVN */
+"svn.clone" = "Cloner un dépôt SVN";
+"svn.clone.message" = "Saisissez l’URL SVN et le dossier de destination sur ce Mac.";
+"svn.layout" = "Organisation";
+"svn.layout.single" = "Chemin unique";
+"svn.layout.standard" = "Standard (trunk/branches/tags)";
+"svn.layout.custom" = "Chemins personnalisés";
+"svn.trunk" = "Branche principale";
+"svn.branches" = "Branches";
+"svn.tags" = "Étiquettes";
+"svn.remotes" = "Dépôts distants SVN";
+"svn.gitRemotes" = "Dépôts distants Git";
+"svn.actions" = "Actions SVN pour %@";
+"svn.fetch" = "Récupérer les révisions SVN";
+"svn.update" = "Mettre à jour la branche actuelle depuis SVN";
+"svn.publish" = "Publier dans SVN";
+"svn.verify" = "Vérifier la publication SVN";
+"svn.confirm" = "Publier %2$lld commits dans %1$@ ? Les identifiants des commits Git locaux peuvent changer.";
+"svn.failure" = "Échec de l’opération SVN";
+"svn.error.unavailable" = "Installez git-svn et les liaisons Perl de Subversion, ou sélectionnez dans les réglages Git une version de Git capable d’exécuter git-svn.";
+"svn.error.authentication" = "SVN a refusé l’accès ou les identifiants sont indisponibles. Connectez-vous avec le client SVN local, vérifiez vos droits, puis réessayez.";
+"svn.error.certificate" = "Le certificat du serveur SVN n’a pas pu être vérifié. Vérifiez-le et configurez la confiance dans le client SVN local avant de réessayer.";
+"svn.error.target" = "Impossible de confirmer la branche actuelle, la cible SVN ou les commits. Vérifiez le dépôt distant SVN sélectionné, puis recommencez.";
+"svn.error.destination" = "Sélectionnez un dossier de destination vide pour cloner le dépôt SVN.";
+"svn.error.dirty" = "Enregistrez ou remisez vos modifications locales et terminez toute opération Git en cours.";
+"svn.error.history" = "La publication exige une suite linéaire de commits non vides. Vérifiez l’historique local.";
+"svn.error.empty" = "La branche actuelle ne contient aucun commit à publier dans SVN.";
+"svn.error.behind" = "SVN contient des révisions plus récentes. Mettez à jour la branche depuis SVN, puis confirmez à nouveau la publication.";
+"svn.error.pending" = "Vérifiez la publication précédente avant de réessayer. Si des modifications publiées sont encore présentes localement, mettez à jour la branche depuis SVN puis vérifiez à nouveau.";
+"svn.error.command" = "Le client Git ou SVN n’a pas pu terminer l’opération. Vérifiez le dépôt ou la connexion, puis réessayez.";
+"svn.result.revisions" = "Révisions SVN confirmées : %@";
+"svn.result.remaining" = "Commits restant à publier : %lld";
+"svn.result.unknown" = "La publication doit être vérifiée.";
+"clone.phase.svnRevision" = "Révision SVN";
+
 "scan.menu" = "Rechercher des dépôts…";
 "scan.title" = "Rechercher des dépôts";
 "scan.message" = "Recherche des dépôts Git dans le dossier choisi, sur ce Mac ou sur un serveur. Rien n’est recherché en dehors de ce dossier.";
@@ -2544,7 +2597,8 @@
 "lfs.patternsRemain" = "Les motifs n’ont pas été retirés";
 "lfs.patternsRemain.help" = "Git LFS n’a pas pu retirer ces motifs de .gitattributes. Retirez-les avec « Ouvrir dans l’éditeur » dans les réglages du dépôt.";
 
-"settings.accounts" = "Comptes";
+"settings.accounts" = "Comptes et identités";
+"accounts.hosting" = "Comptes d’hébergement";
 "accounts.help" = "Spooky utilise ces comptes pour les pull requests et les merge requests. Git les utilise aussi pour s’authentifier auprès des dépôts distants HTTPS qui appartiennent à ces comptes. Les jetons sont stockés uniquement dans votre trousseau.";
 "accounts.service" = "Service";
 "accounts.instance" = "Instance";
@@ -2592,7 +2646,7 @@
 "accounts.message.gitlabSelfManaged" = "Saisissez l’adresse de votre serveur GitLab, avec son port et son chemin s’il en a, et un jeton d’accès personnel avec la portée « api ».";
 "accounts.message.gitlabPassword" = "Saisissez l’adresse de votre serveur GitLab, avec son port et son chemin s’il en a, ainsi que votre nom d’utilisateur et votre mot de passe. Spooky n’utilise le mot de passe que pour obtenir un jeton et ne l’enregistre pas. Il faut GitLab 18.11 ou antérieur, un serveur qui n’exige pas d’identifiants d’application OAuth et autorise Git via HTTPS avec un mot de passe, et un compte doté d’un mot de passe GitLab ou LDAP sans authentification à deux facteurs.";
 "hosting.error.unauthorized" = "Le jeton a été refusé";
-"hosting.error.unauthorized.help" = "Le jeton est invalide, a expiré ou a été révoqué. Réauthentifiez le compte dans Réglages → Comptes.";
+"hosting.error.unauthorized.help" = "Le jeton est invalide, a expiré ou a été révoqué. Réauthentifiez le compte dans Réglages → Comptes et identités.";
 "hosting.error.forbidden" = "Autorisation refusée";
 "hosting.error.forbidden.help" = "Il manque une portée requise au jeton, ou le compte n’a pas accès à ce projet. Réauthentifiez-vous avec les portées requises, ou demandez l’accès au projet.";
 "hosting.error.rateLimited" = "Limite de requêtes dépassée";
@@ -2683,8 +2737,8 @@
 "mr.checks.empty.message" = "Cette merge request n’a aucun pipeline.";
 "pr.noSelection" = "Aucune pull request sélectionnée";
 "mr.noSelection" = "Aucune merge request sélectionnée";
-"pr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes pour voir ses pull requests.";
-"mr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes pour voir ses merge requests.";
+"pr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes et identités pour voir ses pull requests.";
+"mr.noAccount.message" = "« %1$@ » se trouve sur %2$@. Ajoutez un compte dans Réglages → Comptes et identités pour voir ses merge requests.";
 "pr.fetchHead.title" = "Récupérer %@";
 "mr.fetchHead.title" = "Récupérer %@";
 "pr.forBranch.create" = "Créer une pull request à partir de « %@ »…";
@@ -2714,7 +2768,7 @@
 "pullRequests.associate" = "Associer…";
 "pullRequests.associate.title" = "Associer le dépôt distant";
 "pullRequests.associate.message" = "Choisissez le compte et le projet du service d’hébergement auxquels « %@ » appartient.";
-"pullRequests.associate.noAccounts" = "Ajoutez d’abord un compte dans Réglages → Comptes.";
+"pullRequests.associate.noAccounts" = "Ajoutez d’abord un compte dans Réglages → Comptes et identités.";
 "pullRequests.associate.submit" = "Associer";
 "pullRequests.block.checking" = "Le service d’hébergement vérifie encore si la fusion est possible. Réessayez dans un instant.";
 "pullRequests.block.conflicts" = "La branche source est en conflit avec la branche cible. Résolvez d’abord les conflits.";
@@ -2800,6 +2854,12 @@
 "pullRequests.loadCheckLog.title" = "Charger le journal CI/CD";
 "pullRequests.checks.log.empty" = "Ce job n’a pas de journal.";
 "pullRequests.checks.log.loading" = "Chargement du journal…";
+"pullRequests.loadCheckSteps.title" = "Charger les étapes CI/CD";
+"pullRequests.checks.steps.loading" = "Chargement des étapes…";
+"pullRequests.checks.steps.empty" = "Aucune étape pour le moment.";
+"pullRequests.checks.steps.pending" = "La tâche est en file d’attente et n’a pas encore d’étapes.";
+"pullRequests.checks.steps.liveNotice" = "Les journaux en direct sont disponibles sur GitHub. Le journal complet s’affichera ici à la fin de la tâche.";
+"pullRequests.checks.openInBrowser" = "Ouvrir dans le navigateur";
 "pullRequests.loadChecks.title" = "Charger le statut CI/CD";
 "pullRequests.loadIssues.title" = "Charger les tickets";
 "pullRequests.loadMembers.title" = "Charger les membres";
@@ -2811,7 +2871,7 @@
 "pullRequests.method.rebase" = "Rebasage";
 "pullRequests.method.squash" = "Squash";
 "pullRequests.missingToken.title" = "Jeton manquant";
-"pullRequests.missingToken.message" = "Le jeton de « %@ » n’est pas dans votre trousseau. Réauthentifiez le compte dans Réglages → Comptes.";
+"pullRequests.missingToken.message" = "Le jeton de « %@ » n’est pas dans votre trousseau. Réauthentifiez le compte dans Réglages → Comptes et identités.";
 "pullRequests.noAccount.title" = "Aucun compte %@";
 "pullRequests.noDescription" = "Aucune description";
 "pullRequests.noProjects" = "Aucun dépôt distant ne se trouve sur l’instance du compte sélectionné.";
@@ -2855,12 +2915,12 @@
 "publish.loadOwners.title" = "Charger les propriétaires";
 "publish.checkName.title" = "Vérifier le nom du dépôt";
 "editor.completesIssues" = "Activer les modules d’intégration des services";
-"editor.completesIssues.help" = "Complète les numéros de ticket après « # » dans les messages de commit. Le dépôt distant du dépôt doit avoir un compte dans Réglages → Comptes.";
+"editor.completesIssues.help" = "Complète les numéros de ticket après « # » dans les messages de commit. Le dépôt distant du dépôt doit avoir un compte dans Réglages → Comptes et identités.";
 "pr.filter.with" = "Avec pull request";
 "mr.filter.with" = "Avec merge request";
 "pr.filter.without" = "Sans pull request";
 "mr.filter.without" = "Sans merge request";
-"review.pullRequestsUnavailable" = "L’état des pull requests et merge requests n’est pas disponible. Ajoutez un compte pour le dépôt distant de ce dépôt dans Réglages → Comptes.";
+"review.pullRequestsUnavailable" = "L’état des pull requests et merge requests n’est pas disponible. Ajoutez un compte pour le dépôt distant de ce dépôt dans Réglages → Comptes et identités.";
 "review.audit.pullRequest" = "%1$@ : %2$@ a été fusionnée sur %3$@";
 "review.audit.stale" = "%1$@ : dernière mise à jour le %2$@";
 "review.audit.manual" = "%@ : archivée manuellement";
@@ -2954,7 +3014,6 @@
 "sshHosts.error.changed.help" = "Votre modification n’a pas été enregistrée. La liste affiche maintenant le contenu actuel de ~/.ssh/config. Effectuez de nouveau la modification.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
-"toolbarButtons.title" = "Boutons de la barre d’outils :";
 "toolbarButtons.name" = "Nom";
 "toolbarButtons.script" = "Script";
 "toolbarButtons.empty" = "Aucun bouton de barre d’outils";

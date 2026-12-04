@@ -36,6 +36,7 @@ Spooky는 Git 2.41.0에서 추가된 기능을 사용하므로 그보다 오래�
 | 사용하려는 기능 | 필요한 것 |
 |---|---|
 | Git LFS | Git LFS 2.9.0 이상. 저장소가 있는 컴퓨터에서 Git이 사용하는 `PATH`에 있어야 합니다 |
+| SVN | 이 Mac에서 작동하는 `git svn`과 Subversion용 Perl 바인딩을 갖춘 Git. [Git과 SVN](/guide/advanced/svn/#requirements)을 참고하세요. |
 | sshfs 마운트 | Mac에 sshfs와 macFUSE 또는 FUSE-T |
 | SMB 마운트 | 서버의 SMB 파일 공유 |
 | 풀 리퀘스트와 머지 리퀘스트 | github.com이나 GitLab.com의 계정, 또는 자체 관리형 GitLab 9.0 이상의 계정 |

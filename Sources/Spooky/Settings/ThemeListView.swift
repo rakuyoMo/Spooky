@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 主题列表：不允许空选，选中的主题即当前外观使用的主题。
 ///
-/// Default 与 Default (Dark) 以外的主题可以在行内改名；行拖到 Finder 导出成主题文件，主题文件拖进列表即导入。
+/// 内置主题以外的主题可以在行内改名；行拖到 Finder 导出成主题文件，主题文件拖进列表即导入。
 struct ThemeListView: NSViewRepresentable {
     /// 回车键开始改名；其它按键交给系统列表。
     final class ThemeTableView: NSTableView {
@@ -191,7 +191,7 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         guard
             let table,
             parent.themes.indices.contains(table.selectedRow),
-            !ThemeStore.isBuiltin(parent.themes[table.selectedRow])
+            !parent.store.isPreset(parent.themes[table.selectedRow])
         else { return }
 
         table.editColumn(0, row: table.selectedRow, with: nil, select: true)
@@ -221,7 +221,7 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         cell.textField?.stringValue = theme.name
 
         // 内置主题不能改名，点名称不进入编辑；复用的单元格可能来自可改名的行，可选中与可编辑一起设。
-        let renamable = !ThemeStore.isBuiltin(theme)
+        let renamable = !parent.store.isPreset(theme)
         cell.textField?.isEditable = renamable
         cell.textField?.isSelectable = renamable
         cell.textField?.delegate = self

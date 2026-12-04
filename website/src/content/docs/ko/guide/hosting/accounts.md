@@ -7,7 +7,9 @@ GitHub 또는 GitLab 계정을 추가하면 Spooky에서 풀 리퀘스트와 머
 
 ## 계정 추가하기 {#add}
 
-:ui[app.name > settings.title]을 열고 :ui[settings.accounts]을 클릭합니다. 목록 아래의 추가 버튼을 클릭하고 계정이 있는 곳을 선택합니다.
+::screenshot[설정 윈도우 위쪽에는 사용자 프로필이, 아래에는 호스팅 계정이 나열됩니다. 선택한 프로필의 세부 정보는 오른쪽에 표시됩니다.]{name="settings-accounts" frame="window"}
+
+:ui[app.name > settings.title > settings.accounts]을 엽니다. :ui[accounts.hosting] 목록 아래의 추가 버튼을 클릭하고 계정이 있는 곳을 선택합니다.
 
 | 선택 항목 | 대상 | 로그인 방법 |
 |---|---|---|
@@ -62,7 +64,7 @@ Spooky에는 GitLab 9.0 이상이 필요합니다. Mac에서 서버에 접속할
 
 ## 계정 관리하기 {#manage}
 
-모든 윈도우가 같은 계정을 공유합니다. :ui[app.name > settings.title] › :ui[settings.accounts]에서 다음과 같이 합니다.
+모든 윈도우가 같은 계정을 공유합니다. :ui[app.name > settings.title > settings.accounts > accounts.hosting]에서 다음과 같이 합니다.
 
 - 계정을 다시 인증하려면 계정을 선택하고 목록 아래의 :ui[accounts.reauthenticate]을 클릭합니다. 다시 로그인하거나 새 토큰을 입력합니다. 같은 사용자여야 합니다. 다른 사용자로 로그인하려면 새 계정을 추가합니다.
 - 계정을 제거하려면 계정을 선택하고 목록 아래의 제거 버튼을 클릭한 다음 확인합니다. Spooky가 키체인에서 계정의 토큰을 삭제합니다.

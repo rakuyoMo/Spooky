@@ -76,12 +76,15 @@ final class RepositoryReflogState {
         reload()
     }
 
-    /// 换看另一个引用的记录，从第一页重新读取。
+    /// 换看另一个引用的记录，从第一页重新读取；上一个引用的记录先撤下，第一页读出之前列表显示读取中。
     func show(reference: String) {
         guard reference != self.reference else { return }
 
         self.reference = reference
         selectedID = nil
+        entries = []
+        hasMore = false
+        isLoaded = false
         reload(count: Self.pageSize)
     }
 
