@@ -2504,12 +2504,12 @@
     "fontSize": 12.0,
     "colors": {
       "text": {
-        "hex": "#D5DEE9",
-        "alpha": 1.0
+        "hex": "#FFFFFF",
+        "alpha": 0.85
       },
       "background": {
-        "hex": "#343D46",
-        "alpha": 0.678147
+        "hex": "#293037",
+        "alpha": 0.85
       },
       "selection": {
         "hex": "#4F5B66",
@@ -2596,11 +2596,11 @@
         "alpha": 1.0
       },
       "comment": {
-        "hex": "#A7ADBA",
-        "alpha": 0.8
+        "hex": "#D5DEE9",
+        "alpha": 0.9
       },
       "docTag": {
-        "hex": "#A7ADBA",
+        "hex": "#92A1B1",
         "alpha": 1.0
       },
       "preprocessor": {
@@ -2656,8 +2656,8 @@
         "alpha": 1.0
       },
       "quote": {
-        "hex": "#A7ADBA",
-        "alpha": 1.0
+        "hex": "#D5DEE9",
+        "alpha": 0.8
       },
       "addition": {
         "hex": "#A2F6A5",
