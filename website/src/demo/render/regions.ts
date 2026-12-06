@@ -7,7 +7,7 @@ import { renderRequestDetail, renderRequestList } from './pull-requests.ts';
 import { renderSettings } from './settings.ts';
 import { renderCompactNav, renderSidebar } from './sidebar.ts';
 import { renderStashColumn, renderStashDetail } from './stashes.ts';
-import { renderActions, renderTitle } from './toolbar.ts';
+import { renderActions, renderSidebarToggle, renderTitle } from './toolbar.ts';
 import { renderBodyBar, renderCommitActions, renderCounter, renderFiles, renderWorkingColumn } from './working.ts';
 
 /**
@@ -28,6 +28,7 @@ export function renderRegions(context: RenderContext): Regions {
     const banner = `<p class="sd-banner">${esc(`${data.host}: ${text.t('connection.connected')}`)}</p>`;
 
     regions.set('window', windowFrame(context));
+    regions.set('sidebar-toggle', renderSidebarToggle(context));
     regions.set('sidebar', renderSidebar(context));
     regions.set('nav', renderCompactNav(context));
     regions.set('title', renderTitle(context));
@@ -101,6 +102,7 @@ function windowFrame({ text }: RenderContext): string {
 
     return (
         `<span class="sd-lights">${light('close')}${light('minimize')}${light('zoom')}</span>` +
+        slot('sidebar-toggle', 'div', 'class="sd-sidebar-toggle"') +
         `<button type="button" class="sd-drawer-scrim" data-action="toggle-sidebar" ` +
         `tabindex="-1" aria-hidden="true"></button>` +
         slot('sidebar', 'aside', `class="sd-sidebar" aria-label="${esc(text.t('workspace.group'))}"`) +

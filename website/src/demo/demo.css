@@ -218,6 +218,13 @@
     gap: 8px;
 }
 
+.sd-sidebar-toggle {
+    position: absolute;
+    top: 8px;
+    left: 92px;
+    z-index: 2;
+}
+
 .sd-light {
     width: 12px;
     height: 12px;
@@ -592,6 +599,68 @@
         outline: 2px solid var(--sl-color-accent);
         outline-offset: 2px;
         animation: sd-pulse 1.2s ease-in-out infinite;
+    }
+}
+
+/* 常规版式收起侧边栏：侧边栏隐藏，切换按钮留在红绿灯旁，书签与导航紧随其后，右侧按钮全部排得下 */
+@container sd (width >= 820px) {
+    .sd-window[data-sidebar-collapsed] {
+        grid-template-columns: var(--sd-mid, 400px) minmax(0, 1fr);
+        grid-template-areas:
+            'bar bar'
+            'middle detail';
+    }
+
+    .sd-window[data-sidebar-collapsed][data-view='settings'] {
+        grid-template-areas:
+            'bar bar'
+            'detail detail';
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-sidebar {
+        display: none;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-titlebar {
+        flex: 0 1 max(var(--sd-mid, 400px), 400px);
+        min-width: 396px;
+        padding-inline: 136px 12px;
+    }
+
+    .sd-window[data-sidebar-collapsed]:is(
+        [data-view='history'],
+        [data-view='stashes'],
+        [data-view='requests'],
+        [data-view='settings']
+    ) .sd-titlebar::before {
+        display: none;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-only-narrow {
+        display: inline-flex;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-glass[data-regular] {
+        display: inline-flex;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-tool-slot[data-regular] {
+        display: contents;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-spread {
+        margin-inline-start: auto;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-more {
+        display: none;
+    }
+
+    .sd-window[data-sidebar-collapsed] .sd-join-end,
+    .sd-window[data-sidebar-collapsed] .sd-join-start {
+        margin-inline-start: 0;
+        border-radius: 18px;
+        clip-path: none;
     }
 }
 
@@ -2316,6 +2385,18 @@
     overflow-wrap: anywhere;
 }
 
+.sd-pr-comment-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.sd-pr-comment-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
 .sd-pr-comment p {
     margin-top: 4px;
     white-space: pre-wrap;
@@ -2710,6 +2791,10 @@
 
     .sd-only-narrow {
         display: inline-flex;
+    }
+
+    .sd-sidebar-toggle {
+        display: none;
     }
 
     .sd-window [data-narrow='none'] {

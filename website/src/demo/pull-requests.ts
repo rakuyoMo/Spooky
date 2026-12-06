@@ -151,6 +151,23 @@ export function requestChanges(
         requestCommits(data, request).flatMap((commit) => changes[commit.hash] ?? []);
 }
 
+/** 更新打开中请求的标题：非打开状态、去首尾空白后为空或与原标题相同时返回 `null`。 */
+export function updateRequestTitle(request: PullRequest, title: string): PullRequest | null {
+    // 仅允许修改打开中的请求
+    if (request.status !== 'open') {
+        return null;
+    }
+
+    // 标题去首尾空白后为空或与原标题相同时拒绝更新
+    const trimmed = title.trim();
+
+    if (!trimmed || trimmed === request.title) {
+        return null;
+    }
+
+    return { ...request, title: trimmed };
+}
+
 /** 从示例远端找分支对应的提交。 */
 function sampleSource(data: RepoData, name: string): CommitData | undefined {
     const hash = data.remoteBranches.find((ref) => ref.name === `origin/${name}`)?.hash;
