@@ -45,7 +45,7 @@ Sélectionnez une branche pour voir à droite sa comparaison avec la base. Le ha
 
 :ui[compare.commits] liste les commits faits sur la branche depuis qu’elle s’est séparée de la base. :ui[history.changeset] montre ce que ces commits ont modifié. Au-dessus des deux, un résumé affiche :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] et :ui[review.summary.mergeStatus].
 
-Les fichiers de :ui[history.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare).
+Les fichiers de :ui[history.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare). Pour afficher ou masquer les modifications de tous les fichiers, cliquez sur :ui[history.expandAll] ou :ui[history.collapseAll] au-dessus de la liste, ou appuyez sur <kbd>⌃⌘→</kbd> ou <kbd>⌃⌘←</kbd>.
 
 Vous pouvez sélectionner plusieurs branches à la fois, par exemple pour les archiver ou les supprimer ensemble.
 

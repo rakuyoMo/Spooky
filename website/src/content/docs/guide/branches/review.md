@@ -45,7 +45,7 @@ Select a branch to see how it compares with the base on the right. The top shows
 
 :ui[compare.commits] lists the commits the branch has made since it split off from the base. :ui[history.changeset] shows what those commits changed. Above both, a summary shows :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], and :ui[review.summary.mergeStatus].
 
-Files in :ui[history.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare).
+Files in :ui[history.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare). Click :ui[history.expandAll] or :ui[history.collapseAll] above the list, or press <kbd>⌃⌘→</kbd> or <kbd>⌃⌘←</kbd>, to show or hide the changes of every file.
 
 You can select several branches at once, for example to archive or delete them together.
 

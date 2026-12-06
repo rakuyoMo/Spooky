@@ -56,6 +56,7 @@ A shortcut works only while its menu item is available. When an item is dimmed, 
 | <kbd>⌃⌥⌘C</kbd> | :ui[menu.view > history.title > history.compareBranches] |
 | <kbd>⌃⌘→</kbd> | :ui[menu.view > history.diffs > history.expandAll] |
 | <kbd>⌃⌘←</kbd> | :ui[menu.view > history.diffs > history.collapseAll] |
+| <kbd>⌃⌘S</kbd> | :ui[menu.view > menu.hideSidebar] / :ui[menu.showSidebar] |
 
 ### Edit and find {#edit}
 

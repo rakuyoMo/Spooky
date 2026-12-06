@@ -106,6 +106,7 @@ GitLab에서는 :ui[pullRequests.comment.reply]로 어느 댓글에나 답글을
 
 내가 만든 리퀘스트에서는 다음도 할 수 있습니다.
 
+- 제목 바꾸기: 제목 옆의 :ui[pullRequests.edit]을 클릭하거나, 머리 부분을 오른쪽 클릭하고 메뉴에서 :ui[pullRequests.editTitle.menu]을 선택합니다.
 - 설명 바꾸기: 설명 옆의 :ui[pullRequests.edit]을 클릭하거나, 설명을 오른쪽 클릭하고 메뉴에서 :ui[pullRequests.editDescription.menu]을 선택합니다.
 - 제목, 설명, 대상 브랜치 바꾸기: 목록에서 리퀘스트를 이중 클릭하거나, 오른쪽 클릭하고 메뉴에서 :ui[pr.edit.menu]{1="#12"}을 선택합니다. 소스와 대상 프로젝트는 그대로입니다.
 

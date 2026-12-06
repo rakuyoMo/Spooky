@@ -106,6 +106,7 @@ En GitLab, también puedes responder a cualquier comentario con :ui[pullRequests
 
 En tu propia solicitud, también puedes:
 
+- Cambiar el título: haz clic en :ui[pullRequests.edit] junto al título, o haz clic derecho en la cabecera y selecciona :ui[pullRequests.editTitle.menu] en el menú.
 - Cambiar la descripción: haz clic en :ui[pullRequests.edit] junto a ella, o haz clic derecho en ella y selecciona :ui[pullRequests.editDescription.menu] en el menú.
 - Cambiar el título, la descripción y la rama de destino: haz doble clic en la solicitud en la lista, o haz clic derecho en ella y selecciona :ui[pr.edit.menu]{1="#12"} en el menú. El origen y el proyecto de destino se quedan como están.
 

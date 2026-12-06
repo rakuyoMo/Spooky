@@ -45,7 +45,7 @@ description: "把本機分支和一個基準分支比較，找出可以清理的
 
 :ui[compare.commits] 列出這個分支從基準分出來之後的提交。:ui[history.changeset] 顯示這些提交改了什麼。兩者上方的摘要寫著 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 與 :ui[review.summary.mergeStatus]。
 
-:ui[history.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。
+:ui[history.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。按一下列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展開或收合所有檔案的變更。
 
 可以一次選取幾個分支，例如一起封存或刪除。
 

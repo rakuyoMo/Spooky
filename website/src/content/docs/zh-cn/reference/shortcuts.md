@@ -56,6 +56,7 @@ description: "查阅 Spooky 的全部键盘快捷键。"
 | <kbd>⌃⌥⌘C</kbd> | :ui[menu.view > history.title > history.compareBranches] |
 | <kbd>⌃⌘→</kbd> | :ui[menu.view > history.diffs > history.expandAll] |
 | <kbd>⌃⌘←</kbd> | :ui[menu.view > history.diffs > history.collapseAll] |
+| <kbd>⌃⌘S</kbd> | :ui[menu.view > menu.hideSidebar] / :ui[menu.showSidebar] |
 
 ### 编辑与查找 {#edit}
 

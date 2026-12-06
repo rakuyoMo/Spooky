@@ -106,6 +106,7 @@ GitLab 在 Merge Request 關閉或合併 14 天後不再保留它的提交。這
 
 自己的請求，還可以：
 
+- 修改標題：按一下標題旁邊的 :ui[pullRequests.edit]，或者在標頭上按右鍵，選 :ui[pullRequests.editTitle.menu]。
 - 修改描述：按一下描述旁邊的 :ui[pullRequests.edit]，或者在它上面按右鍵，選 :ui[pullRequests.editDescription.menu]。
 - 修改標題、描述和目標分支：在列表裡按兩下這個請求，或者在它上面按右鍵，選 :ui[pr.edit.menu]{1="#12"}。來源和目標專案不能改。
 

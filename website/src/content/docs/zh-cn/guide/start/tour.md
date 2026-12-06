@@ -48,10 +48,13 @@ Spooky 的窗口显示两样东西：仓库管理和仓库。仓库管理列出�
 
 侧边栏底部一栏有 :ui[sidebar.filter] 输入框、新建分支等引用用的 :ui[reference.addMenu] 按钮、决定侧边栏显示什么的 :ui[sidebar.viewSettings]。
 
+想给列表和详情留出更多空间，可以点工具栏开头窗口按钮旁边的侧边栏按钮隐藏侧边栏，或者选 :ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）。这个按钮会一直留在窗口按钮旁边。再点一次，或者选 :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>），侧边栏就回来了。在仓库管理窗口里，侧边栏一直保持打开。
+
 ### 工具栏 {#toolbar}
 
 工具栏上的按钮从左到右依次是：
 
+- 侧边栏按钮：隐藏或显示侧边栏（<kbd>⌃⌘S</kbd>）。在窄窗口和仓库管理窗口里隐藏。
 - :ui[toolbar.bookmarks]：回到仓库管理
 - :ui[toolbar.previous] 与 :ui[toolbar.next]：在去过的视图之间后退、前进
 - :ui[toolbar.finder] 与 :ui[toolbar.terminal]：在访达里显示仓库文件夹，或在终端里打开它
@@ -82,10 +85,10 @@ Spooky 的窗口显示两样东西：仓库管理和仓库。仓库管理列出�
 2. 当前视图的列表
 3. 列表里所选内容的详情
 
-- 切换视图的一行里是侧边栏 :ui[workspace.group] 下的各个视图，放不下的，横向滚动这一行就能看到。要看分支、标签、远端和其它视图，点这一行开头的 :ui[sidebar.menu]，侧边栏会盖在视图上面。再点一次 :ui[sidebar.menu]，或点侧边栏外面，就能收起它。
+- 切换视图的一行里是侧边栏 :ui[workspace.group] 下的各个视图，放不下的，横向滚动这一行就能看到。要看分支、标签、远端和其它视图，点这一行开头的 :ui[sidebar.menu]，侧边栏会盖在视图上面。再点一次 :ui[sidebar.menu]、按 <kbd>⌃⌘S</kbd>，或点侧边栏外面，就能收起它。
 - 用鼠标滚轮时，按住 <kbd>⇧</kbd> 就能横向滚动。切换视图后，这一行会自动滚动，让当前视图留在可见范围内。
 - 列表在上，详情在下。拖动两者之间的分隔线，可以调整各自的高度。
-- :ui[toolbar.bookmarks]、:ui[toolbar.previous] 与 :ui[toolbar.next] 排在窗口标题前面，和搜索框一起一直留在工具栏上。其它放不下的按钮收进工具栏末尾的 » 菜单，:ui[sync.fetch]、:ui[sync.pull] 与 :ui[sync.push] 最后才收进去。
+- :ui[toolbar.bookmarks]、:ui[toolbar.previous] 与 :ui[toolbar.next] 排在窗口标题前面，和搜索框一起一直留在工具栏上。其它放不下的按钮收进工具栏末尾的 » 菜单，:ui[sync.fetch]、:ui[sync.pull] 与 :ui[sync.push] 最后才收进去。工具栏开头的侧边栏按钮在这里会隐藏，改用切换视图这一行里的 :ui[sidebar.menu]。
 
 版式切换时，所在的视图、选中的内容和正在写的提交信息都不变。
 

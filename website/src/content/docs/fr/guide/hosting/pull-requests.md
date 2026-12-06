@@ -106,6 +106,7 @@ Sur GitLab, vous pouvez aussi répondre à n’importe quel commentaire avec :ui
 
 Pour votre propre requête, vous pouvez aussi :
 
+- Modifier le titre : cliquez sur :ui[pullRequests.edit] à côté du titre, ou cliquez avec le bouton droit sur l’en-tête et choisissez :ui[pullRequests.editTitle.menu] dans le menu.
 - Modifier la description : cliquez sur :ui[pullRequests.edit] à côté d’elle, ou cliquez dessus avec le bouton droit et choisissez :ui[pullRequests.editDescription.menu] dans le menu.
 - Modifier le titre, la description et la branche cible : double-cliquez sur la requête dans la liste, ou cliquez dessus avec le bouton droit et choisissez :ui[pr.edit.menu]{1="#12"} dans le menu. La source et le projet cible restent tels quels.
 

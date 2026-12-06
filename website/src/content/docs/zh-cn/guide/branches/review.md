@@ -45,7 +45,7 @@ description: "把本地分支和一个基准分支比较，找出可以清理的
 
 :ui[compare.commits] 列出这个分支从基准分出来之后的提交。:ui[history.changeset] 显示这些提交改了什么。两者上方的摘要写着 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 与 :ui[review.summary.mergeStatus]。
 
-:ui[history.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。
+:ui[history.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。点列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展开或收起所有文件的改动。
 
 可以一次选中几个分支，比如一起归档或删除。
 

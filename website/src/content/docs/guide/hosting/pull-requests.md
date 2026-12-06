@@ -106,6 +106,7 @@ On GitLab, you can also reply to any comment with :ui[pullRequests.comment.reply
 
 For your own request, you can also:
 
+- Change the title: click :ui[pullRequests.edit] next to the title, or right-click the header and choose :ui[pullRequests.editTitle.menu] from the menu.
 - Change the description: click :ui[pullRequests.edit] next to it, or right-click it and choose :ui[pullRequests.editDescription.menu] from the menu.
 - Change the title, description, and target branch: double-click the request in the list, or right-click it and choose :ui[pr.edit.menu]{1="#12"} from the menu. The source and the target project stay as they are.
 
