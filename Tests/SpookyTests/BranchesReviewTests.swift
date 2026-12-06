@@ -10,8 +10,8 @@ import TestSupport
 /// 分支整理、归档与基准分支比较：结论只来自结构化的 Git 结果，未知状态不能当作已合并。
 @MainActor
 struct BranchesReviewTests {
-    /// 列表按与基准的比较筛选与排序；换选分支时先撤下上一个分支的比较；归档带待审阅标记并可撤销；Update Branch 合并父分支；
-    /// 列表的选中、读屏、基准菜单与轻扫删除。
+    /// 列表按与基准的比较筛选与排序；换选分支时先撤下上一个分支的比较；变更集的全部展开与折叠随分支与基准切换重置；
+    /// 归档带待审阅标记并可撤销；Update Branch 合并父分支；列表的选中、读屏、基准菜单与轻扫删除。
     @Test("分支整理的比较、筛选、归档与 Update Branch")
     func reviewSession() async throws {
         let directory = try FileViewsTests.temporaryDirectory()
@@ -89,6 +89,7 @@ struct BranchesReviewTests {
 
         await until { review.comparison.target?.title == "merged" }
 
+        try await checkChangesetExpansion(session: session)
         try await archiveAndUndo(session: session)
         try await updateBranch(session: session)
         try checkListRules(session: session)
@@ -392,8 +393,8 @@ extension BranchesReviewTests {
 // MARK: - Helpers
 
 extension BranchesReviewTests {
-    /// main 之外三个分支：已并入、能干净合并（名字带中文与引号）与会冲突；main 随后前进一个提交。
-    private func prepareBranches(runner: GitRunner, in directory: URL) async throws {
+    /// main 之外三个分支：已并入、能干净合并（名字带中文与引号，含两份新增文件）与会冲突；main 随后前进一个提交。
+    func prepareBranches(runner: GitRunner, in directory: URL) async throws {
         try Data("base\n".utf8).write(to: directory.appending(path: "file.txt"))
         _ = try await runner.run(["add", "-A"])
         _ = try await runner.run(["commit", "-q", "-m", "root"])
@@ -405,6 +406,7 @@ extension BranchesReviewTests {
 
         _ = try await runner.run(["switch", "-q", "-c", "feature/改名'x'", "main"])
         try Data("other\n".utf8).write(to: directory.appending(path: "other.txt"))
+        try Data("extra\n".utf8).write(to: directory.appending(path: "extra.txt"))
         _ = try await runner.run(["add", "-A"])
         _ = try await runner.run(["commit", "-q", "-m", "feature"])
 
@@ -433,7 +435,7 @@ extension BranchesReviewTests {
     }
 
     /// 完整刷新会话，等刷新与它带起的 History 读取都结束。
-    private func reload(_ session: RepositorySession) async {
+    func reload(_ session: RepositorySession) async {
         session.refresh(full: true)
         await session.waitForRefresh()
         await untilFinished { session.history.activeTasks }
