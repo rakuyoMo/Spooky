@@ -28,6 +28,15 @@ extension RepositorySession {
 
         return Self.isAccount(account, request.author)
     }
+
+    /// 能修改请求的标题：请求的作者是当前账号。
+    func canEditTitle(of request: PullRequest) -> Bool {
+        guard let account = discussionAccount else {
+            return false
+        }
+
+        return Self.isAccount(account, request.author)
+    }
 }
 
 // MARK: - Request Availability
@@ -114,6 +123,21 @@ extension RepositorySession {
     func updateDescription(_ body: String, of request: PullRequest) -> Bool {
         performHosting(operation: .hosting(.pullRequest(.editDescription, service: pullRequestService))) { client in
             try await client.updateDescription(body, of: request.id)
+            return nil
+        }
+    }
+
+    /// 只修改标题；空白标题或与原标题相同时不发起请求。
+    @discardableResult
+    func updateTitle(_ title: String, of request: PullRequest) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmed.isEmpty, trimmed != request.title else {
+            return false
+        }
+
+        return performHosting(operation: .hosting(.pullRequest(.editTitle, service: pullRequestService))) { client in
+            try await client.updateTitle(trimmed, of: request.id)
             return nil
         }
     }

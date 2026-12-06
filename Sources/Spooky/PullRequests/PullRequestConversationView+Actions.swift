@@ -4,7 +4,7 @@ import SpookyMacAdapters
 // MARK: - Actions
 
 extension PullRequestConversationView.Coordinator {
-    /// 右键菜单按作用的行现拼，不改变选区：作用的行全是提交，或恰好是一条评论或描述时才有菜单。
+    /// 右键菜单按作用的行现拼，不改变选区：作用的行全是提交，或恰好是头部、一条评论或描述时才有菜单。
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
@@ -19,6 +19,7 @@ extension PullRequestConversationView.Coordinator {
 
         let items: [NSMenuItem] =
             switch nodes.first?.item {
+            case .header where nodes.count == 1: headerMenuItems()
             case .comment(let comment) where nodes.count == 1: commentMenuItems(comment)
             case .description where nodes.count == 1: descriptionMenuItems()
             case _ where !commits.isEmpty && commits.count == nodes.count: commitMenuItems(commits)
@@ -91,6 +92,21 @@ extension PullRequestConversationView.Coordinator {
         default:
             break
         }
+    }
+
+    /// 头部：只有修改标题，自己的请求才启用。
+    private func headerMenuItems() -> [NSMenuItem] {
+        let session = parent.session
+        let request = parent.request
+
+        let edit = FileViewAction(
+            title: AppLocalization.text("pullRequests.editTitle.menu"),
+            enabled: session.canEditTitle(of: request)
+        ) {
+            session.requestPullRequest(.editTitle(request))
+        }
+
+        return [FileViewMenuItem(edit)]
     }
 
     /// 描述：只有修改描述，自己的请求才启用。

@@ -33,6 +33,9 @@ enum PullRequestRequest {
     /// 只修改请求的描述。
     case editDescription(PullRequest)
 
+    /// 只修改请求的标题。
+    case editTitle(PullRequest)
+
     /// 新建一个标签并加到请求上。
     case createLabel(PullRequest)
 

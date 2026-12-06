@@ -2765,6 +2765,10 @@
 "mr.editDescription.title" = "Editar descripción de la merge request";
 "pr.editDescription.message" = "Sustituye la descripción de la pull request por el texto introducido.";
 "mr.editDescription.message" = "Sustituye la descripción de la merge request por el texto introducido.";
+"pr.editTitle.title" = "Editar título de la pull request";
+"mr.editTitle.title" = "Editar título de la merge request";
+"pr.editTitle.message" = "Sustituye el título de la pull request por el texto introducido.";
+"mr.editTitle.message" = "Sustituye el título de la merge request por el texto introducido.";
 "pullRequests.account" = "Cuenta:";
 "pullRequests.addComment" = "Añadir comentario";
 "pullRequests.associate" = "Asociar…";
@@ -2812,6 +2816,7 @@
 "pullRequests.deleteComment.menu" = "Eliminar comentario…";
 "pullRequests.deleteComment.submit" = "Eliminar comentario";
 "pullRequests.editDescription.menu" = "Editar descripción…";
+"pullRequests.editTitle.menu" = "Editar título…";
 "pullRequests.commits" = "Commits";
 "pullRequests.commitGroup" = "%1$ld commits añadidos el %2$@";
 "pullRequests.commitGroup.one" = "1 commit añadido el %@";

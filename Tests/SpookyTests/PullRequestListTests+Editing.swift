@@ -9,19 +9,21 @@ import TestSupport
 
 // MARK: - Editing
 
-/// 状态图标的资源、标签的增删与作业日志的展开。
+/// 状态图标的资源、标签的增删、标题的修改与作业日志的展开。
 extension PullRequestListTests {
     /// 四种状态的图标都能从资源包读出，颜色都在命名色里。
     /// 标签：候选是项目的标签去掉请求已有的、再按名称筛选；增删写到托管服务上，写完重新读取，列表与详情的标签跟着变，
     /// 上一次还没写完时不开始下一次；新建标签先建再加。
+    /// 标题：空白或未改动时不发请求；修改后刷新列表与详情，服务端失败时报告错误并保留原标题。
     /// 日志：展开时读取并整理成段，收起时丢掉；自动刷新时还在运行的与状态变了的项重读日志，读取失败时记下失败。
-    @Test("状态图标、标签的增删与作业日志的展开")
+    @Test("状态图标、标签的增删、修改标题与作业日志的展开")
     func iconsLabelsAndLogs() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.close() }
 
         try expectIcons(in: fixture)
         try await expectLabelEditing(in: fixture)
+        try await expectTitleEditing(in: fixture)
         try await expectLogs(in: fixture)
     }
 
@@ -110,6 +112,67 @@ extension PullRequestListTests {
                 "PUT " + path + #"/merge_requests/1 {"remove_labels":"bug"}"#,
             ]
         )
+    }
+
+    /// 修改标题：空白或未改动时不发请求；写完刷新列表与详情；服务端失败时触发错误回调并保持原标题。
+    private func expectTitleEditing(in fixture: Fixture) async throws {
+        let session = fixture.session
+        let state = session.pullRequests
+        let request = try #require(state.detail)
+        let writesBefore = RequestServer.writes(of: fixture.host).count
+
+        // 空串、仅空白或与原标题相同时不发起请求
+        #expect(!session.updateTitle("", of: request))
+        #expect(!session.updateTitle(" \t\n ", of: request))
+        #expect(!session.updateTitle(request.title, of: request))
+        #expect(!session.updateTitle(" \(request.title) \n", of: request))
+        #expect(RequestServer.writes(of: fixture.host).count == writesBefore)
+
+        // 修改为新标题：发出仅含 title 的 PUT，刷新后详情与列表同步更新
+        #expect(session.updateTitle("  新标题\n", of: request))
+
+        await until {
+            state.detail?.title == "新标题"
+                && state.items.first?.title == "新标题"
+                && !state.isLoading
+                && !state.isLoadingDetail
+        }
+
+        let path = "/api/v4/projects/group/project/merge_requests/1"
+
+        #expect(
+            Array(RequestServer.writes(of: fixture.host).dropFirst(writesBefore)) == [
+                "PUT " + path + #" {"title":"新标题"}"#,
+            ]
+        )
+
+        // 服务端失败时触发错误回调，且标题保持原值
+        let updated = try #require(state.detail)
+        let readsBefore = fixture.detailReads()[0]
+        var failures: [CoreFailure] = []
+
+        session.onFailure = {
+            failures.append($0)
+            RequestServer.update(fixture.host) { $0.fails = false }
+        }
+
+        defer {
+            session.onFailure = nil
+            RequestServer.update(fixture.host) { $0.fails = false }
+        }
+
+        RequestServer.update(fixture.host) { $0.fails = true }
+        #expect(session.updateTitle("不会生效的标题", of: updated))
+
+        await until {
+            !failures.isEmpty
+                && fixture.detailReads()[0] > readsBefore
+                && !state.isLoading
+                && !state.isLoadingDetail
+        }
+
+        #expect(state.detail?.title == "新标题")
+        #expect(state.items.first?.title == "新标题")
     }
 
     /// 日志的展开、收起与随状态的重读。

@@ -126,6 +126,19 @@ extension HostingClient {
         }
     }
 
+    /// 只修改标题，描述与目标分支不变。
+    public func updateTitle(_ title: String, of id: PullRequestID) async throws {
+        switch instance.service {
+        case .github:
+            let payload = try JSONEncoder().encode(["title": title])
+            try await perform("PATCH", Self.githubRepository(id.project) + "/pulls/\(id.number)", body: payload)
+
+        case .gitlab:
+            let payload = try JSONEncoder().encode(["title": title])
+            try await perform("PUT", Self.gitlabProject(id.project) + "/merge_requests/\(id.number)", body: payload)
+        }
+    }
+
     /// 新建请求：GitHub 建在目标仓库里，GitLab 建在源项目里并指向目标项目。
     public func createPullRequest(_ draft: PullRequestDraft) async throws -> PullRequest {
         switch instance.service {

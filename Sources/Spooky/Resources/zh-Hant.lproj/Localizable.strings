@@ -2765,6 +2765,10 @@
 "mr.editDescription.title" = "編輯 Merge Request 描述";
 "pr.editDescription.message" = "以輸入的文字更新 Pull Request 的描述。";
 "mr.editDescription.message" = "以輸入的文字更新 Merge Request 的描述。";
+"pr.editTitle.title" = "編輯 Pull Request 標題";
+"mr.editTitle.title" = "編輯 Merge Request 標題";
+"pr.editTitle.message" = "以輸入的文字更新 Pull Request 的標題。";
+"mr.editTitle.message" = "以輸入的文字更新 Merge Request 的標題。";
 "pullRequests.account" = "帳號：";
 "pullRequests.addComment" = "加入留言";
 "pullRequests.associate" = "關聯…";
@@ -2812,6 +2816,7 @@
 "pullRequests.deleteComment.menu" = "刪除留言…";
 "pullRequests.deleteComment.submit" = "刪除留言";
 "pullRequests.editDescription.menu" = "編輯描述…";
+"pullRequests.editTitle.menu" = "編輯標題…";
 "pullRequests.commits" = "提交";
 "pullRequests.commitGroup" = "%2$@ 加入了 %1$ld 個提交";
 "pullRequests.commitGroup.one" = "%@ 加入了 1 個提交";

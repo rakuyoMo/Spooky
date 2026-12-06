@@ -8,14 +8,14 @@ import TestSupport
 
 // MARK: - PullRequestCommentRulesTests
 
-/// 讨论里的评论与描述：只能修改与删除当前账号自己的、内容不为空的评论，只能修改自己的请求的描述；
+/// 讨论里的评论、描述与标题：只能修改与删除当前账号自己的、内容不为空的评论，只能修改自己的请求的描述与标题；
 /// 托管服务支持时任何评论都能回复；账号需要重新认证或没有令牌时都不可用。右键菜单按同一组规则启用。
 /// 请求本身只有当前账号自己的、源项目还在的才能修改。
 @MainActor
 struct PullRequestCommentRulesTests {
-    /// 作者按用户名不分大小写认出当前账号；空评论不能修改；别人的请求与来自已删除 Fork 的请求不能修改；
-    /// 右键菜单按同一组规则启用；重新认证与令牌缺失时全部不可用。
-    @Test("评论、描述与请求的可用条件和右键菜单")
+    /// 作者按用户名不分大小写认出当前账号；空评论不能修改；别人的请求与来自已删除 Fork 的请求不能整体修改，
+    /// 来自已删除 Fork 的自己的请求仍可修改标题；右键菜单按同一组规则启用；重新认证与令牌缺失时全部不可用。
+    @Test("评论、描述、标题与请求的可用条件和右键菜单")
     func availability() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.close() }
@@ -34,6 +34,9 @@ struct PullRequestCommentRulesTests {
         #expect(session.canReplyToComments)
         #expect(session.canEditDescription(of: mine))
         #expect(!session.canEditDescription(of: theirs))
+        #expect(session.canEditTitle(of: mine))
+        #expect(!session.canEditTitle(of: theirs))
+        #expect(session.canEditTitle(of: deletedFork))
         #expect(session.canEditPullRequest(mine))
         #expect(!session.canEditPullRequest(theirs))
         #expect(!session.canEditPullRequest(deletedFork))
@@ -46,6 +49,7 @@ struct PullRequestCommentRulesTests {
         #expect(!session.canModify(own))
         #expect(!session.canReplyToComments)
         #expect(!session.canEditDescription(of: mine))
+        #expect(!session.canEditTitle(of: mine))
 
         // 重新认证后恢复，令牌不在钥匙串里时又不可用
         _ = try fixture.accounts.save(
@@ -60,6 +64,7 @@ struct PullRequestCommentRulesTests {
         #expect(!session.canModify(own))
         #expect(!session.canReplyToComments)
         #expect(!session.canEditDescription(of: mine))
+        #expect(!session.canEditTitle(of: mine))
         #expect(!session.canEditPullRequest(mine))
     }
 }
@@ -138,12 +143,13 @@ extension PullRequestCommentRulesTests {
 // MARK: - Helpers
 
 extension PullRequestCommentRulesTests {
-    /// 评论与描述的菜单项的资源键。
+    /// 评论、描述与标题的菜单项的资源键。
     static let menuKeys = [
         "pullRequests.editComment.menu",
         "pullRequests.replyComment.menu",
         "pullRequests.deleteComment.menu",
         "pullRequests.editDescription.menu",
+        "pullRequests.editTitle.menu",
     ]
 
     /// 内容不为空或为空的评论。
@@ -234,7 +240,8 @@ extension PullRequestCommentRulesTests {
 // MARK: - Private
 
 extension PullRequestCommentRulesTests {
-    /// 核对讨论的右键菜单：一条评论有修改、回复、分隔线与删除，按规则启用；两条评论没有菜单；描述只有修改描述。
+    /// 核对讨论的右键菜单：一条评论有修改、回复、分隔线与删除，按规则启用；两条评论没有菜单；
+    /// 描述只有修改描述，头部只有修改标题，均按当前账号是否可改启用。
     private func expectMenus(in fixture: Fixture) throws {
         let comments = [
             Self.comment(id: 1, author: "me", body: "看过了"),
@@ -254,6 +261,8 @@ extension PullRequestCommentRulesTests {
         coordinator.update(view)
 
         // 行依次是头部、标签行、描述、两条评论与发表评论
+        #expect(Self.menu(of: coordinator, selecting: [0], in: outline) == ["pullRequests.editTitle.menu:off"])
+
         #expect(Self.menu(of: coordinator, selecting: [3], in: outline) == [
             "pullRequests.editComment.menu:on",
             "pullRequests.replyComment.menu:on",
@@ -270,5 +279,18 @@ extension PullRequestCommentRulesTests {
 
         #expect(Self.menu(of: coordinator, selecting: [3, 4], in: outline).isEmpty)
         #expect(Self.menu(of: coordinator, selecting: [2], in: outline) == ["pullRequests.editDescription.menu:off"])
+
+        // 换成当前账号自己的请求后，头部右键菜单中的修改标题变为可用
+        let ownView = PullRequestConversationView(
+            session: fixture.session,
+            request: try Self.request(author: "Me"),
+            comments: comments,
+            commits: nil,
+            canComment: true
+        )
+
+        coordinator.update(ownView)
+
+        #expect(Self.menu(of: coordinator, selecting: [0], in: outline) == ["pullRequests.editTitle.menu:on"])
     }
 }

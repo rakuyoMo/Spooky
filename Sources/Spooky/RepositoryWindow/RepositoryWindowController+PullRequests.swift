@@ -202,6 +202,14 @@ extension RepositoryWindowController {
                 close: close
             ))
 
+        case .editTitle(let request):
+            AnyView(PullRequestTextDialog(
+                session: session,
+                request: request,
+                kind: .editTitle,
+                close: close
+            ))
+
         case .createLabel(let request):
             AnyView(PullRequestLabelDialog(session: session, request: request, close: close))
 

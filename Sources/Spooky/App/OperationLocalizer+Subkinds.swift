@@ -334,6 +334,9 @@ extension OperationLocalizer {
         case .editDescription:
             AppLocalization.text(prefix + "editDescription.title")
 
+        case .editTitle:
+            AppLocalization.text(prefix + "editTitle.title")
+
         case .close(let instance):
             AppLocalization.text(prefix + "close.title", serviceTitle(instance))
 
