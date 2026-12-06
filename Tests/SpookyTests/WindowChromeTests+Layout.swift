@@ -73,6 +73,7 @@ extension WindowChromeTests {
         #expect(session.commitSubject == "draft")
 
         try Self.expectNarrowToolbar(in: controller)
+        try Self.expectNarrowSidebarToggle(in: controller)
 
         // 极窄版式里换主视图只替换下面的一块，盖在上面的侧边栏留着；单栏视图没有内层分栏
         controller.setCompactSidebarShown(true)
@@ -101,6 +102,7 @@ extension WindowChromeTests {
         #expect(controller.layout == .regular)
         #expect(controller.narrowContent == nil)
         #expect(try !isStacked())
+        #expect(try !#require(Self.item(.toggleSidebar, in: controller)).isHidden)
 
         // 仓库管理与 Clone 回到侧边栏上方
         #expect(try !#require(Self.item(RepositoryToolbar.repositories, in: controller)).isNavigational)
@@ -117,6 +119,9 @@ extension WindowChromeTests {
         #expect(session.activeView == .workingCopy)
         #expect(session.selectedIDs == [row])
         #expect(session.commitSubject == "draft")
+
+        // 常规版式下收起与展开侧边栏，并同步更新 View 菜单标题
+        try await Self.expectRegularSidebarToggle(in: controller)
     }
 
     /// 同一个仓库窗口依次核对：仓库管理收窄后书签列表与详情上下排列，用的还是同一份列表与详情，拉宽后回到左右分栏；
@@ -258,5 +263,62 @@ extension WindowChromeTests {
             ])
         )
         #expect(others.allSatisfy { $0 < sync })
+    }
+
+    /// 常规版式显示收起侧边栏按钮，经动作收起与展开侧边栏时 View 菜单项标题随状态切换。
+    private static func expectRegularSidebarToggle(in controller: RepositoryWindowController) async throws {
+        let toggle = try #require(Self.item(.toggleSidebar, in: controller))
+        let menuItem = NSMenuItem(
+            title: "",
+            action: #selector(RepositoryWindowController.toggleSidebarVisibility),
+            keyEquivalent: ""
+        )
+
+        #expect(!toggle.isHidden)
+        #expect(controller.validateUserInterfaceItem(menuItem))
+        #expect(menuItem.title == AppLocalization.text("menu.hideSidebar"))
+
+        // 收起侧边栏后，菜单项保持可用并切换为显示侧边栏
+        controller.toggleSidebarVisibility()
+        await until { controller.outerSplit?.splitViewItems.first?.isCollapsed ?? false }
+
+        #expect(controller.validateUserInterfaceItem(menuItem))
+        #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
+
+        // 再次调用恢复展开，标题回到隐藏侧边栏
+        controller.toggleSidebarVisibility()
+        await until { !(controller.outerSplit?.splitViewItems.first?.isCollapsed ?? true) }
+
+        #expect(controller.validateUserInterfaceItem(menuItem))
+        #expect(menuItem.title == AppLocalization.text("menu.hideSidebar"))
+    }
+
+    /// 极窄版式隐藏工具栏收起侧边栏按钮，经动作切换浮层侧边栏时菜单项标题随之变化。
+    private static func expectNarrowSidebarToggle(in controller: RepositoryWindowController) throws {
+        let toggle = try #require(Self.item(.toggleSidebar, in: controller))
+        let menuItem = NSMenuItem(
+            title: "",
+            action: #selector(RepositoryWindowController.toggleSidebarVisibility),
+            keyEquivalent: ""
+        )
+
+        #expect(toggle.isHidden)
+        #expect(!controller.compactNavigation.showsSidebar)
+        #expect(controller.validateUserInterfaceItem(menuItem))
+        #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
+
+        // 显示浮层侧边栏后，菜单项标题切换为隐藏侧边栏
+        controller.toggleSidebarVisibility()
+
+        #expect(controller.compactNavigation.showsSidebar)
+        #expect(controller.validateUserInterfaceItem(menuItem))
+        #expect(menuItem.title == AppLocalization.text("menu.hideSidebar"))
+
+        // 再次调用关闭浮层侧边栏，标题回到显示侧边栏
+        controller.toggleSidebarVisibility()
+
+        #expect(!controller.compactNavigation.showsSidebar)
+        #expect(controller.validateUserInterfaceItem(menuItem))
+        #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
     }
 }

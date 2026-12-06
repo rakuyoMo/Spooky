@@ -1972,6 +1972,8 @@
 "navigation.forward" = "下一頁";
 "navigation.back.tip" = "前往上一個視圖";
 "navigation.forward.tip" = "前往下一個視圖";
+"menu.hideSidebar" = "隱藏側邊欄";
+"menu.showSidebar" = "顯示側邊欄";
 "menu.hideWindowTitle" = "隱藏視窗標題";
 "menu.showWindowTitle" = "顯示視窗標題";
 "menu.showToolbar" = "顯示工具欄";

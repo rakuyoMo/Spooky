@@ -30,12 +30,18 @@ extension RepositoryWindowController {
         narrowContent != nil || showsManager && layout == .narrow
     }
 
-    /// 常规版式里外层分栏与当前内层分栏首栏的宽度，键是分栏的 autosave 名称。
+    /// 常规版式里外层分栏与当前内层分栏首栏的宽度，键是分栏的 autosave 名称；已收起的首栏不记入。
     private var currentSplitWidths: [String: CGFloat] {
         var widths: [String: CGFloat] = [:]
 
         for split in [outerSplit, innerSplit] {
-            guard let split, let name = split.splitView.autosaveName, let first = split.splitViewItems.first else {
+            // 已收起的首栏宽度为 0，不能当作定下的宽度保存
+            guard
+                let split,
+                let name = split.splitView.autosaveName,
+                let first = split.splitViewItems.first,
+                !first.isCollapsed
+            else {
                 continue
             }
 
@@ -264,18 +270,53 @@ extension RepositoryWindowController {
         }
     }
 
-    /// View › Window Layout 各项的可用性，当前的选择打勾；动作不属于本组时为 nil。
+    /// View › Hide / Show Sidebar（⌃⌘S）：常规版式收起或展开外层侧边栏，极窄版式显示或收起盖在主视图上的侧边栏。
+    @objc
+    func toggleSidebarVisibility() {
+        guard !showsManager, session.repository != nil else {
+            return
+        }
+
+        // 极窄版式没有外层分栏，切换覆盖在主视图上的侧边栏
+        if showsNarrowLayout {
+            setCompactSidebarShown(!compactNavigation.showsSidebar)
+            return
+        }
+
+        outerSplit?.toggleSidebar(nil)
+    }
+
+    /// View › Window Layout 与侧边栏显示开关的可用性，并同步勾选状态与菜单标题；动作不属于本组时为 nil。
     func layoutAvailability(of item: any NSValidatedUserInterfaceItem) -> Bool? {
-        guard item.action == #selector(setLayoutMode(_:)) else {
+        switch item.action {
+        case #selector(setLayoutMode(_:)):
+            // 标签是取版式方式的原始值，与偏好里记下的相同的那一项打勾
+            if let item = item as? NSMenuItem {
+                item.state = item.tag == RepositoryWindowLayoutMode.current.rawValue ? .on : .off
+            }
+
+            return true
+
+        case #selector(toggleSidebarVisibility):
+            // 仓库管理与未打开仓库时不可收起侧边栏，标题还原为默认的隐藏文案
+            guard !showsManager, session.repository != nil else {
+                (item as? NSMenuItem)?.title = AppLocalization.text("menu.hideSidebar")
+                return false
+            }
+
+            // 按当前版式判断侧边栏是否可见，切换菜单标题
+            let isShown = showsNarrowLayout
+                ? compactNavigation.showsSidebar
+                : !(outerSplit?.splitViewItems.first?.isCollapsed ?? false)
+            (item as? NSMenuItem)?.title = AppLocalization.text(
+                isShown ? "menu.hideSidebar" : "menu.showSidebar"
+            )
+
+            return true
+
+        default:
             return nil
         }
-
-        // 标签是取版式方式的原始值，与偏好里记下的相同的那一项打勾
-        if let item = item as? NSMenuItem {
-            item.state = item.tag == RepositoryWindowLayoutMode.current.rawValue ? .on : .off
-        }
-
-        return true
     }
 }
 
@@ -331,7 +372,7 @@ extension RepositoryWindowController {
     }
 
     /// 常规版式里把进入极窄版式时记下的宽度放回正在显示的分栏；窗口不够宽时分栏按各栏的最小宽度收住，
-    /// 留着记下的宽度，等窗口变宽再放，放到位后不再记着。
+    /// 留着记下的宽度，等窗口变宽再放，放到位后不再记着。已收起的首栏跳过，避免把侧边栏误展开。
     private func applyRegularSplitWidths() {
         guard layout == .regular, !regularSplitWidths.isEmpty else {
             return
@@ -342,9 +383,13 @@ extension RepositoryWindowController {
 
         // 外层先放回，内层再按放回后的详情宽度定位
         for split in [outerSplit, innerSplit] {
+            // 已收起的首栏不能 setPosition，避免误把它展开
             guard
-                let split, let name = split.splitView.autosaveName,
-                let width = regularSplitWidths[name], let first = split.splitViewItems.first
+                let split,
+                let name = split.splitView.autosaveName,
+                let width = regularSplitWidths[name],
+                let first = split.splitViewItems.first,
+                !first.isCollapsed
             else {
                 continue
             }
@@ -373,9 +418,13 @@ extension RepositoryWindowController {
         }
 
         for split in [outerSplit, innerSplit] {
+            // 收起侧边栏也会触发分隔线通知，跳过已收起的首栏以保留收起前的宽度
             guard
-                let split, split.splitView === splitView,
-                let name = splitView.autosaveName, let first = split.splitViewItems.first
+                let split,
+                split.splitView === splitView,
+                let name = splitView.autosaveName,
+                let first = split.splitViewItems.first,
+                !first.isCollapsed
             else {
                 continue
             }

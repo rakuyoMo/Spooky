@@ -1972,6 +1972,8 @@
 "navigation.forward" = "Forward";
 "navigation.back.tip" = "Navigates to the previous view";
 "navigation.forward.tip" = "Navigates to the next view";
+"menu.hideSidebar" = "Hide Sidebar";
+"menu.showSidebar" = "Show Sidebar";
 "menu.hideWindowTitle" = "Hide Window Title";
 "menu.showWindowTitle" = "Show Window Title";
 "menu.showToolbar" = "Show Toolbar";

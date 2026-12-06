@@ -1972,6 +1972,8 @@
 "navigation.forward" = "앞으로";
 "navigation.back.tip" = "이전 보기로 이동";
 "navigation.forward.tip" = "다음 보기로 이동";
+"menu.hideSidebar" = "사이드바 가리기";
+"menu.showSidebar" = "사이드바 보기";
 "menu.hideWindowTitle" = "윈도우 제목 가리기";
 "menu.showWindowTitle" = "윈도우 제목 보기";
 "menu.showToolbar" = "도구 막대 보기";

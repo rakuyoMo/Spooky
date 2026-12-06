@@ -1972,6 +1972,8 @@
 "navigation.forward" = "Adelante";
 "navigation.back.tip" = "Va a la vista anterior";
 "navigation.forward.tip" = "Va a la vista siguiente";
+"menu.hideSidebar" = "Ocultar barra lateral";
+"menu.showSidebar" = "Mostrar barra lateral";
 "menu.hideWindowTitle" = "Ocultar título de la ventana";
 "menu.showWindowTitle" = "Mostrar título de la ventana";
 "menu.showToolbar" = "Mostrar barra de herramientas";

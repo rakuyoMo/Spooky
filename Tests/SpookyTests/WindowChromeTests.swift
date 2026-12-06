@@ -13,7 +13,7 @@ import TestSupport
 @MainActor
 struct WindowChromeTests {
     /// 同一个仓库窗口依次核对：工具栏的排布、Clone 项、旧排布里的关闭仓库、标签、可见优先级与图标；刷新进行中 Refresh 照常可用；
-    /// 隐藏与显示窗口标题；主机前缀与仓库管理入口的状态；新标签与显式新窗口。
+    /// 隐藏与显示窗口标题；主机前缀、仓库管理入口与收起侧边栏按钮的状态；新标签与显式新窗口。
     @Test("工具栏、刷新中的 Refresh、窗口标题与标签页")
     func toolbarItems() async throws {
         let fixture = try await NavigationTests.makeWindow()
@@ -60,9 +60,11 @@ struct WindowChromeTests {
 
         #expect(host.isHidden)
         #expect(!repositories.isSelected(at: 0))
+        try Self.expectSidebarToggle(in: controller, showsManager: false)
 
         controller.showRepositories()
         #expect(repositories.isSelected(at: 0))
+        try Self.expectSidebarToggle(in: controller, showsManager: true)
 
         try Self.expectTabs(after: fixture)
     }
@@ -161,7 +163,7 @@ struct WindowChromeTests {
 // MARK: - Steps
 
 extension WindowChromeTests {
-    /// 工具栏只放有行为的项：默认排布与可选项都能创建，按钮的动作都有响应者，主机前缀不能被移除；
+    /// 工具栏只放有行为的项：默认排布首位是收起侧边栏按钮且不可移动，默认排布与可选项都能创建，按钮的动作都有响应者，主机前缀不能被移除；
     /// 跟随内层分栏的分隔符由窗口按需插入，不在自定义面板里，也不能被移除。
     private static func expectToolbarLayout(in controller: RepositoryWindowController) throws {
         let toolbar = try #require(controller.window?.toolbar)
@@ -170,6 +172,8 @@ extension WindowChromeTests {
 
         #expect(toolbar.identifier == RepositoryToolbar.identifier)
         #expect(toolbar.allowsUserCustomization && toolbar.autosavesConfiguration)
+        #expect(RepositoryToolbar.defaultItems.first == .toggleSidebar)
+        #expect(immovable.contains(.toggleSidebar))
         #expect(identifiers.filter { $0 != RepositoryToolbar.detailSeparator } == RepositoryToolbar.defaultItems)
         #expect(Set(RepositoryToolbar.defaultItems).isSubset(of: RepositoryToolbar.allowedItems))
         #expect(immovable.contains(RepositoryToolbar.host))
@@ -177,7 +181,7 @@ extension WindowChromeTests {
         #expect(immovable.contains(RepositoryToolbar.detailSeparator))
 
         // 自定义面板里的每一项都能创建，每个按钮或分段的动作都由窗口响应
-        let system: Set<NSToolbarItem.Identifier> = [.space, .flexibleSpace]
+        let system: Set<NSToolbarItem.Identifier> = [.toggleSidebar, .space, .flexibleSpace]
 
         for identifier in RepositoryToolbar.allowedItems where !system.contains(identifier) {
             let item = try #require(
@@ -282,13 +286,16 @@ extension WindowChromeTests {
             UserDefaults.standard.removeObject(forKey: key)
         }
 
-        // 父仓库与跟随内层分栏的分隔符由窗口补进来，不来自保存的排布
+        // 收起侧边栏按钮、父仓库与跟随内层分栏的分隔符由窗口补进来，不来自保存的排布
         let added: Set<NSToolbarItem.Identifier> = [
+            .toggleSidebar,
             RepositoryToolbar.parentRepository,
             RepositoryToolbar.detailSeparator,
         ]
 
         let identifiers = controller.window?.toolbar?.items.map(\.itemIdentifier) ?? []
+
+        #expect(identifiers.first == .toggleSidebar)
         #expect(identifiers.filter { !added.contains($0) } == [RepositoryToolbar.refresh, RepositoryToolbar.search])
 
         // 关闭仓库只留在 File 菜单里，显示仓库时照常可用
@@ -430,6 +437,39 @@ extension WindowChromeTests {
         // 五个按钮与 Clone 的图按像素比较，六张都不一样
         let images = sync.subitems.map(\.image) + [pushTo.image, forcePush.image, clone.image]
         #expect(Set(images.compactMap { $0?.tiffRepresentation }).count == 6)
+    }
+
+    /// 仓库视图的常规版式显示收起侧边栏按钮，侧边栏可收起且最小宽 200 pt；
+    /// 切到仓库管理后按钮隐藏、侧边栏不可收起，View 菜单里的切换项禁用且标题为 “Hide Sidebar”。
+    private static func expectSidebarToggle(
+        in controller: RepositoryWindowController,
+        showsManager: Bool
+    ) throws {
+        if !showsManager, controller.layout != .regular {
+            controller.window?.setFrameAutosaveName("")
+            controller.window?.setContentSize(NSSize(width: 1200, height: 700))
+        }
+
+        let toggle = try #require(Self.item(.toggleSidebar, in: controller))
+        let sidebar = try #require(controller.outerSplit?.splitViewItems.first)
+
+        if showsManager {
+            let menuItem = NSMenuItem(
+                title: "",
+                action: #selector(RepositoryWindowController.toggleSidebarVisibility),
+                keyEquivalent: ""
+            )
+
+            #expect(toggle.isHidden)
+            #expect(!sidebar.canCollapse)
+            #expect(!controller.validateUserInterfaceItem(menuItem))
+            #expect(menuItem.title == AppLocalization.text("menu.hideSidebar"))
+            return
+        }
+
+        #expect(!toggle.isHidden)
+        #expect(sidebar.canCollapse)
+        #expect(sidebar.minimumThickness == 200)
     }
 
     /// 窗口排版后，当前主视图内层分栏第一栏的宽度。

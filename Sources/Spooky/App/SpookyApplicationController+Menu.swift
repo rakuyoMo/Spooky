@@ -94,7 +94,7 @@ extension SpookyApplicationController {
         addItem("action.openTerminal", action: #selector(RepositoryWindowController.openInTerminal), to: file)
     }
 
-    /// View 菜单：仓库管理、工作区、历史、储藏与 Reflog 视图，后退与前进，工作区文件列表、历史与 Diff 的显示选项，刷新，窗口版式、标题与工具栏，以及全屏。
+    /// View 菜单：仓库管理、工作区、历史、储藏与 Reflog 视图，后退与前进，工作区文件列表、历史与 Diff 的显示选项，刷新，窗口版式、侧边栏、标题与工具栏，以及全屏。
     private func configureViewMenu(in menu: NSMenu) {
         let view = addMenu("menu.view", to: menu)
         addItem(
@@ -146,9 +146,16 @@ extension SpookyApplicationController {
         view.addItem(.separator())
         addItem("action.refresh", action: #selector(RepositoryWindowController.refreshRepository), key: "r", to: view)
 
-        // 窗口版式、标题与工具栏：版式与标题的偏好所有仓库窗口共用，工具栏的显示与排布由工具栏自动保存
+        // 窗口版式、侧边栏、标题与工具栏：版式与标题的偏好所有仓库窗口共用，工具栏的显示与排布由工具栏自动保存
         view.addItem(.separator())
         configureWindowLayoutMenu(in: view)
+        addItem(
+            "menu.hideSidebar",
+            action: #selector(RepositoryWindowController.toggleSidebarVisibility),
+            key: "s",
+            modifiers: [.control, .command],
+            to: view
+        )
         addItem("menu.hideWindowTitle", action: #selector(RepositoryWindowController.toggleWindowTitle), to: view)
         addItem("menu.showToolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), to: view)
         addItem("menu.customizeToolbar", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), to: view)

@@ -1972,6 +1972,8 @@
 "navigation.forward" = "進む";
 "navigation.back.tip" = "前の表示に移動";
 "navigation.forward.tip" = "次の表示に移動";
+"menu.hideSidebar" = "サイドバーを非表示";
+"menu.showSidebar" = "サイドバーを表示";
 "menu.hideWindowTitle" = "ウインドウタイトルを非表示";
 "menu.showWindowTitle" = "ウインドウタイトルを表示";
 "menu.showToolbar" = "ツールバーを表示";

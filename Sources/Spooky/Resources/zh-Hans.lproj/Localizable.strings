@@ -1972,6 +1972,8 @@
 "navigation.forward" = "前进";
 "navigation.back.tip" = "前往上一个视图";
 "navigation.forward.tip" = "前往下一个视图";
+"menu.hideSidebar" = "隐藏侧边栏";
+"menu.showSidebar" = "显示侧边栏";
 "menu.hideWindowTitle" = "隐藏窗口标题";
 "menu.showWindowTitle" = "显示窗口标题";
 "menu.showToolbar" = "显示工具栏";
