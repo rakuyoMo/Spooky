@@ -3,11 +3,12 @@ import { siteArt } from '../../art/site.ts';
 import type { ScreenshotFrame } from '../../site/screenshot.ts';
 import Screenshot from '../Screenshot.astro';
 import StickerArt from '../StickerArt.astro';
+import UiLabel from '../UiLabel.astro';
 
 /**
  * 一组功能：一边是标题与说明，另一边是截图；`reverse` 时截图换到另一边，几组交替排开。
  *
- * 给两张截图时拼在一起：第一张靠左，第二张叠在它右侧。
+ * 给两张截图时拼在一起：第一张靠左，第二张叠在它右侧；`stack` 时改为上下排开，两张都完整露出，各带一行小标题。
  * 只有一张整窗截图时，截图占满整行，标题与说明排在它上方；整窗缩到半行宽就看不清了。
  * 这时可以在标题与说明的左边放上 “显形” 的服务器：跟着滚动的小幽灵会停到它上方的光里。
  */
@@ -17,6 +18,9 @@ interface Shot {
     name: string;
     alt: string;
     frame: ScreenshotFrame;
+
+    /** 上下排开时写在这张截图上方的小标题：界面叫法的资源键 */
+    label?: string;
 }
 
 /** 组件的参数。 */
@@ -30,11 +34,14 @@ interface Props {
     /** 截图是否放在开头一侧 */
     reverse?: boolean;
 
+    /** 两张截图是否上下排开：拼在一起会互相遮挡、缩得太小时用 */
+    stack?: boolean;
+
     /** 整窗截图的那一种里，标题与说明的左边是否放上 “显形” 的服务器 */
     reveal?: boolean;
 }
 
-const { title, shots, reverse = false, reveal = false } = Astro.props;
+const { title, shots, reverse = false, stack = false, reveal = false } = Astro.props;
 const wide = shots.length === 1 && shots[0].frame === 'window';
 ---
 
@@ -49,8 +56,24 @@ const wide = shots.length === 1 && shots[0].frame === 'window';
         </div>
     </div>
 
-    <div class:list={['media', { pair: shots.length === 2 }]}>
-        {shots.map((shot) => <Screenshot {...shot} />)}
+    <div class:list={['media', { pair: shots.length === 2 && !stack, stack }]}>
+        {
+            shots.map(({ label, ...shot }) =>
+                stack ? (
+                    <div>
+                        {label && (
+                            <p class="label spooky-rich">
+                                <UiLabel ui={label} />
+                            </p>
+                        )}
+
+                        <Screenshot {...shot} />
+                    </div>
+                ) : (
+                    <Screenshot {...shot} />
+                ),
+            )
+        }
     </div>
 </article>
 
@@ -141,6 +164,19 @@ const wide = shots.length === 1 && shots[0].frame === 'window';
         z-index: 1;
         grid-row: 1;
         grid-column: 4 / 11;
+    }
+
+    /* 两张截图上下排开：各占满这一栏的宽度 */
+    .stack {
+        flex-direction: column;
+        gap: clamp(1.5rem, 3vw, 2.25rem);
+    }
+
+    /* 上下排开时写在各张截图上方的小标题 */
+    .label {
+        margin-bottom: 0.625rem;
+        font-size: var(--sl-text-sm);
+        line-height: 1.4;
     }
 
     @media (max-width: 50rem) {

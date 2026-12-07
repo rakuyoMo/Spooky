@@ -128,6 +128,33 @@ Choisissez-en une pour résoudre le fichier avec elle, ou sélectionnez les deux
 
 </Feature>
 
+<Feature
+  title="Des diffs sur une colonne ou sur deux"
+  stack
+  shots={[
+    {
+      name: 'diff-unified',
+      label: 'diff.view.unified',
+      alt: 'Un diff sur une seule colonne, avec les lignes supprimées en rouge suivies des lignes ajoutées en vert.',
+      frame: 'closeup',
+    },
+    {
+      name: 'diff-side-by-side',
+      label: 'diff.view.sideBySide',
+      alt: 'Le même diff sur deux colonnes, avec l’ancienne version à gauche, la nouvelle à droite et une case vide en face d’une ligne ajoutée.',
+      frame: 'closeup',
+    },
+  ]}
+>
+
+La vue :ui[diff.view.unified] présente les anciennes et les nouvelles lignes sur une seule colonne, dans l’ordre du patch.
+
+La vue :ui[diff.view.sideBySide] place l’ancienne version à gauche et la nouvelle à droite : les lignes modifiées se font face, et là où un côté a des lignes en plus, l’autre reste vide.
+
+Changez de vue depuis :ui[menu.view > diff.viewMenu], ou dans :ui[app.name > settings.title] › :ui[settings.text].
+
+</Feature>
+
 <Grid columns={4}>
 
 <Point icon="history" title="Historique et recherche">

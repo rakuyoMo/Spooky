@@ -128,6 +128,33 @@ Wählen Sie eine aus, um die Datei damit zu lösen, oder wählen Sie beide und �
 
 </Feature>
 
+<Feature
+  title="Diffs in einer Spalte oder in zwei"
+  stack
+  shots={[
+    {
+      name: 'diff-unified',
+      label: 'diff.view.unified',
+      alt: 'Ein Diff in einer Spalte, mit entfernten Zeilen in Rot und darunter den hinzugefügten in Grün.',
+      frame: 'closeup',
+    },
+    {
+      name: 'diff-side-by-side',
+      label: 'diff.view.sideBySide',
+      alt: 'Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue, mit einem leeren Feld neben einer hinzugefügten Zeile.',
+      frame: 'closeup',
+    },
+  ]}
+>
+
+:ui[diff.view.unified] zeigt alte und neue Zeilen in einer Spalte, in der Reihenfolge des Patches.
+
+:ui[diff.view.sideBySide] stellt die alte Version links und die neue rechts dar: Geänderte Zeilen stehen nebeneinander, und wo eine Seite mehr Zeilen hat, bleibt die andere leer.
+
+Wechseln Sie die Ansicht über :ui[menu.view > diff.viewMenu] oder unter :ui[app.name > settings.title] › :ui[settings.text].
+
+</Feature>
+
 <Grid columns={4}>
 
 <Point icon="history" title="Verlauf und Suche">

@@ -128,6 +128,33 @@ Elige una para resolver el archivo con ella, o selecciona las dos y abre una her
 
 </Feature>
 
+<Feature
+  title="Diffs en una columna o en dos"
+  stack
+  shots={[
+    {
+      name: 'diff-unified',
+      label: 'diff.view.unified',
+      alt: 'Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde.',
+      frame: 'closeup',
+    },
+    {
+      name: 'diff-side-by-side',
+      label: 'diff.view.sideBySide',
+      alt: 'El mismo diff en dos columnas, con la versión antigua a la izquierda, la nueva a la derecha y un hueco en blanco junto a una línea añadida.',
+      frame: 'closeup',
+    },
+  ]}
+>
+
+La vista :ui[diff.view.unified] muestra las líneas antiguas y las nuevas en una sola columna, en el orden del parche.
+
+La vista :ui[diff.view.sideBySide] pone la versión antigua a la izquierda y la nueva a la derecha: las líneas modificadas quedan alineadas, y donde un lado tiene líneas de más, el otro queda en blanco.
+
+Cambia de vista desde :ui[menu.view > diff.viewMenu], o en :ui[app.name > settings.title] › :ui[settings.text].
+
+</Feature>
+
 <Grid columns={4}>
 
 <Point icon="history" title="Historial y búsqueda">
