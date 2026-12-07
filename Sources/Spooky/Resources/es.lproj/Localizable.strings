@@ -857,6 +857,7 @@
 "diff.view.sideBySide" = "Lado a lado";
 "diff.onlyWhitespace" = "El diff solo contiene cambios de espacios.";
 "settings.text" = "Texto";
+"text.diffView" = "Vista del diff:";
 "text.syntaxColoring" = "Resaltado de sintaxis:";
 "text.enableSyntaxColoring" = "Activar el resaltado de sintaxis";
 "text.syntaxColoringInDiffs" = "Resaltado de sintaxis en los diffs";

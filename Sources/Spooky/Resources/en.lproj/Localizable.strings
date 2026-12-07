@@ -857,6 +857,7 @@
 "diff.view.sideBySide" = "Side by Side";
 "diff.onlyWhitespace" = "Diff contains only whitespace changes.";
 "settings.text" = "Text";
+"text.diffView" = "Diff view:";
 "text.syntaxColoring" = "Syntax coloring:";
 "text.enableSyntaxColoring" = "Enable Syntax Coloring";
 "text.syntaxColoringInDiffs" = "Syntax Coloring in Diffs";

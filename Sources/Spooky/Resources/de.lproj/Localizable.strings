@@ -857,6 +857,7 @@
 "diff.view.sideBySide" = "Geteilt";
 "diff.onlyWhitespace" = "Der Diff enthält nur Leerzeichenänderungen.";
 "settings.text" = "Text";
+"text.diffView" = "Diff-Ansicht:";
 "text.syntaxColoring" = "Syntaxhervorhebung:";
 "text.enableSyntaxColoring" = "Syntaxhervorhebung aktivieren";
 "text.syntaxColoringInDiffs" = "Syntaxhervorhebung in Diffs";

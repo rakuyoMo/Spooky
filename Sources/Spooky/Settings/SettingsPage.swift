@@ -53,7 +53,7 @@ extension SettingsPage {
         AnyView(GitConfigSettingsView(engine: engine))
     }
 
-    /// 语法着色、不可见字符与 Tab 宽度。
+    /// Diff 视图、语法着色、不可见字符与 Tab 宽度。
     static let text = SettingsPage(key: "settings.text", symbol: "note.text") { _ in
         AnyView(TextSettingsView())
     }

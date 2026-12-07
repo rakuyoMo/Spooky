@@ -857,6 +857,7 @@
 "diff.view.sideBySide" = "兩欄";
 "diff.onlyWhitespace" = "Diff 只包含空白變更。";
 "settings.text" = "文字";
+"text.diffView" = "Diff 視圖：";
 "text.syntaxColoring" = "語法著色：";
 "text.enableSyntaxColoring" = "啟用語法著色";
 "text.syntaxColoringInDiffs" = "在 Diff 中使用語法著色";

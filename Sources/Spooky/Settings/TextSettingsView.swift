@@ -2,10 +2,10 @@ import SwiftUI
 
 // MARK: - TextSettingsView
 
-/// 设置 → Text：语法着色、不可见字符与 Tab 宽度三组，组间是横贯整页的分隔线，修改立即生效。
+/// 设置 → Text：Diff 视图、语法着色、不可见字符与 Tab 宽度四组，组间是横贯整页的分隔线，修改立即生效。
 struct TextSettingsView: View {
-    /// 页高：比三组合起来高，Tab 宽度一行下方留出空白。
-    private static let pageHeight: CGFloat = 214
+    /// 页高：比四组合起来高，Tab 宽度一行下方留出空白。
+    private static let pageHeight: CGFloat = 326
 
     /// 语法着色总开关。
     @AppStorage(TextPreferences.syntaxColoringKey)
@@ -30,6 +30,10 @@ struct TextSettingsView: View {
     /// 标签列右对齐，控件列左对齐。
     var body: some View {
         SettingsForm {
+            DiffViewModeRow()
+
+            SettingsSeparator(next: .checkbox)
+
             SettingsRow(AppLocalization.text("text.syntaxColoring")) {
                 VStack(alignment: .leading, spacing: SettingsFormLayout.checkboxSpacing) {
                     Toggle(AppLocalization.text("text.enableSyntaxColoring"), isOn: $colorsSyntax)
