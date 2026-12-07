@@ -54,7 +54,7 @@ export interface Scene {
     /** 两只眼睛外面那一层：落进满怀时一起淡去，演示窗口里做完一步时亮一下 */
     eyeLayer: HTMLElement;
 
-    /** 扒着窗口边的小手：落在窗口上的影子一份，成品一份 */
+    /** 扒着窗口边或画框内缘的小手：落在窗口或画框上的影子一份，成品一份 */
     paw: { shadow: SVGSVGElement; paint: SVGSVGElement } | undefined;
 
     /** 投影一档与贴纸边、成品一档里的樱桃枝 */
@@ -74,10 +74,16 @@ export interface Scene {
 
     /** 显形那台服务器的光束与亮着指示灯的机身 */
     beams: SVGSVGElement[];
+
+    /** 两种 Diff 视图的画框 */
+    frame: HTMLElement | undefined;
 }
 
 /** SVG 的命名空间。 */
 const svgNamespace = 'http://www.w3.org/2000/svg';
+
+/** 两种 Diff 视图的画框。 */
+export const frameSelector = '.diff-views .frame';
 
 /** 一张姿势的画在 `Scene.images` 里的键：姿势是它的名字，两个姿势之间的过渡画是 “换出去>换进来#序号”。 */
 export function imageKey(pose: string, index?: number): string {
@@ -159,6 +165,7 @@ export function build(root: HTMLElement, art: TrailArt): Scene {
         beams: [...document.querySelectorAll<SVGSVGElement>(
             '[data-art="reveal"] > :is([data-layer="beam"], [data-layer="lamps"])',
         )],
+        frame: document.querySelector<HTMLElement>(frameSelector) ?? undefined,
     };
 }
 

@@ -12,7 +12,7 @@ import {
     type TrailPlan,
     type TrailSample,
 } from './path.ts';
-import { build, place, type Scene } from './scene.ts';
+import { build, frameSelector, place, type Scene } from './scene.ts';
 import { apply, drive, stateAt, type Track, tracksOf } from './tracks.ts';
 
 /*
@@ -215,6 +215,13 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         cancelAnimationFrame(frame);
         frame = 0;
 
+        // 路线不经过画框时不接管它
+        if (scene.frame && !plan?.frame) {
+            animations.get(scene.frame)?.cancel();
+            animations.delete(scene.frame);
+            handBack(scene.frame);
+        }
+
         // 首页缺了哪一块时退回静止的样子
         if (!layout || !plan) {
             course = undefined;
@@ -316,6 +323,11 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         demoEvents.forEach((name) => document.removeEventListener(name, flash));
         scene.lamps?.remove();
         scene.beams.forEach((beam) => beam.style.removeProperty('opacity'));
+
+        if (scene.frame) {
+            handBack(scene.frame);
+        }
+
         root.replaceChildren();
         root.style.removeProperty('height');
         root.removeAttribute('data-still');
@@ -365,6 +377,10 @@ function step(
 
     scene.eyeLayer.classList.toggle('flash', flashing && atWindow);
     toggles(root, plan, s);
+
+    if (scene.frame && plan.frame) {
+        syncLegend(scene.frame, plan.frame.swap, s);
+    }
 
     // 投影的偏移按正显示得多的那个姿势的画面比例算
     const blend = poseAt(plan.poses, s);
@@ -441,6 +457,34 @@ function toggles(root: HTMLElement, plan: TrailPlan, s: number): void {
     }
 }
 
+/**
+ * 接管画框时让图例跟着换面的进度走：翻过一半之前选中单栏，之后选中两栏。
+ *
+ * `data-driven` 记着上次同步到的一项，只在变了时写：访客自己点选的一项留到下次翻过一半。
+ */
+function syncLegend(frame: HTMLElement, swap: readonly [number, number], s: number): void {
+    const view = s < (swap[0] + swap[1]) / 2 ? 'unified' : 'side-by-side';
+
+    if (frame.dataset.driven === view) {
+        return;
+    }
+
+    const input = frame.parentElement?.querySelector<HTMLInputElement>(`input[value="${view}"]`);
+
+    frame.dataset.driven = view;
+
+    if (input) {
+        input.checked = true;
+    }
+}
+
+/** 把画框交还给它自己：去掉接管的标记，清掉写上的两个数。 */
+function handBack(frame: HTMLElement): void {
+    frame.removeAttribute('data-driven');
+    frame.style.removeProperty('--pry');
+    frame.style.removeProperty('--swap');
+}
+
 /** 量出排路线要用的页面布局；首页缺了哪一块时返回空，页面保持静止。 */
 function measure(): TrailLayout | undefined {
     const one = (selector: string): Box | undefined => {
@@ -456,6 +500,7 @@ function measure(): TrailLayout | undefined {
     const revealTitle = document.querySelector('[data-art="reveal"]')?.closest('.feature')?.querySelector('h3');
     const armful = one('.closing [data-art]');
     const title = one('.closing h2');
+    const frame = document.querySelector(frameSelector);
     const heading = union(
         ['.hero .name', '.hero h1', '.hero .tagline'].flatMap((selector) => one(selector) ?? []),
     );
@@ -472,6 +517,9 @@ function measure(): TrailLayout | undefined {
     const height = document.documentElement.clientHeight;
     const page = document.body.getBoundingClientRect().height;
     const grip = one(gripSelector);
+
+    // 完全掰开时缝宽占画框宽度的比例写在画框的样式里
+    const gap = frame ? Number(getComputedStyle(frame).getPropertyValue('--pry-gap')) : 0;
 
     return {
         width: document.documentElement.clientWidth,
@@ -490,6 +538,9 @@ function measure(): TrailLayout | undefined {
         media: [...document.querySelectorAll('.feature .media')].map(boxOf).toSorted((a, b) => a.top - b.top),
         reveal,
         revealTitle: boxOf(revealTitle),
+
+        // 画框自己的范围不随掰开变
+        ...(frame ? { frame: { ...boxOf(frame), gap } } : {}),
         armful,
         title,
         blocks: [...document.querySelectorAll(blockSelector)].map(boxOf),

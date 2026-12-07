@@ -3,7 +3,7 @@ import { clamp, type GazeAim, type GazeStop, type PoseSpan, type Ramp } from './
 
 /*
  * 首页小幽灵的路线：按页面上各块内容的位置排出一串关键帧，再按滚动的距离插值出幽灵当时的位置、大小与转角；
- * 一路上换姿势、转眼神、伸手与灯光亮灭的时机也一起排好，按滚动的距离取值见 `cues.ts`。
+ * 一路上换姿势、转眼神、伸手、灯光亮灭与掰开画框的时机也一起排好，按滚动的距离取值见 `cues.ts`。
  *
  * 这里只有不碰页面的纯函数。坐标都是文档坐标，单位是 CSS 像素；滚动的距离就是视口顶边的文档坐标。
  * 一切都只由滚动的距离决定，往回滚时原路返回；两站之间按幽灵在屏幕上要走的路留够滚动的距离，中速滚动时也走得平稳。
@@ -67,6 +67,9 @@ export interface TrailLayout {
 
     /** 显形那一段介绍的标题 */
     revealTitle: Box;
+
+    /** 两种 Diff 视图的画框合拢时的范围；`gap` 是完全掰开时缝宽占画框宽度的比例。页面上没有画框时没有 */
+    frame?: Box & { gap: number };
 
     /** 收尾的满怀 */
     armful: Box;
@@ -169,6 +172,12 @@ export interface TrailPlan extends TrailMotion {
 
     /** 显形那台服务器的光束与指示灯，亮灭同上；没有去那里时没有 */
     beam: Ramp | undefined;
+
+    /**
+     * 两种 Diff 视图的画框：`pry` 是掰开与合拢，掰到最开时画框的 `--pry` 是 `open`；`swap` 是换面的一段；
+     * `paw` 是扒着左半内缘的小手伸出与缩回。没有去那里时没有
+     */
+    frame: { open: number; pry: Ramp; swap: readonly [number, number]; paw: Ramp } | undefined;
 
     /** 樱桃枝：“够樱桃” 那一刻身体正中的位置与缩放，滑进来的一段，以及摘下樱桃的距离 */
     branch: { x: number; y: number; scale: number; from: number; to: number; pick: number };
@@ -294,6 +303,24 @@ interface Dock {
     art: number;
 }
 
+/** 掰开画框的一站。 */
+interface Prying {
+    /** 藏到了画框背后 */
+    hidden: number;
+
+    /** 小手开始伸出，这时已换成藏身的姿势 */
+    grip: number;
+
+    /** 收手、换回飘着的姿势的一段 */
+    release: readonly [number, number];
+
+    /** 往左看、往右看的时机 */
+    looks: readonly [number, number];
+
+    /** 画框跟着变的几样，见 `TrailPlan.frame` */
+    cues: NonNullable<TrailPlan['frame']>;
+}
+
 /** 停在某幅画前时，小手伸出与灯光亮灭的时机。 */
 interface DockCues {
     /** 小手伸出与缩回；没有小手的姿势在这一段里换过去 */
@@ -374,6 +401,9 @@ interface Stages {
     /** 显形那幅画前换姿势与亮灯的时机 */
     shown: DockCues | undefined;
 
+    /** 掰开画框的一站；没有去那里时没有 */
+    frame: Prying | undefined;
+
     /** 收尾 */
     closing: Closing;
 }
@@ -393,6 +423,9 @@ export function planTrail(layout: TrailLayout, metrics: TrailMetrics): TrailPlan
 
     // 显形那幅画在页面左边，只有到了左边那条道上才过去
     const reveal = crossed ? revealKeys(context, keys) : undefined;
+
+    // 画框在页面左边一栏，同样只从左边那条道过去
+    const frame = crossed && layout.frame ? frameKeys(context, keys, layout.frame) : undefined;
     const closing = closingKeys(context, keys, crossed);
 
     // 页面很短时几站会挤在一起：让关键帧的滚动距离逐个变大
@@ -407,7 +440,7 @@ export function planTrail(layout: TrailLayout, metrics: TrailMetrics): TrailPlan
     const motion: TrailMotion = { keys, tangents: tangentsOf(keys) };
     const docked = dockCues(motion, server);
     const shown = reveal ? dockCues(motion, reveal) : undefined;
-    const stages: Stages = { hero, hide, server, docked, reveal, shown, closing };
+    const stages: Stages = { hero, hide, server, docked, reveal, shown, frame, closing };
 
     return {
         ...motion,
@@ -420,6 +453,7 @@ export function planTrail(layout: TrailLayout, metrics: TrailMetrics): TrailPlan
         paw: hide.paw,
         lamps: docked.lamps,
         beam: shown?.lamps,
+        frame: frame?.cues,
         branch: closing.branch,
         home: closing.home,
         moon: closing.moon,
@@ -784,6 +818,80 @@ function revealKeys(context: Context, keys: TrailKey[]): Dock {
 }
 
 /**
+ * 两种 Diff 视图的画框：从左边那条道斜着飘到画框背后藏好，伸手把两半掰开，从缝里探出半个身子张望；
+ * 收手之后两半翻面，翻到一半时整个露出来；两半合拢又把它挡住，再往左下溜回道上。
+ *
+ * 画框整个在视口里的那一段滚动距离里，掰开到合拢占中间偏前的一半，前后是合拢着的单栏与两栏；
+ * 来去的路按速度上限留够滚动距离。
+ */
+function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: number }): Prying {
+    const { layout, metrics, u, lanes } = context;
+    const { height, header } = layout;
+    const slit = frame.gap * (frame.right - frame.left);
+    const roll = lastKey(keys).roll;
+
+    // 探出身子时内缘右边露出的宽度是这么多个单位：缝里放得下时比在道上大，脸看得清；缝只掰到放得下这么宽
+    const reach = metrics.hideEdge / metrics.unit + bodyHalf;
+    const grown = clamp(slit / reach, u, 1.4 * u);
+    const open = Math.min((reach * grown) / slit, 1);
+
+    // 藏着时身体正中在接缝右边，小手正好够到左半的内缘；掰开时跟着内缘往左让
+    const y = (frame.top + frame.bottom) / 2;
+    const closed = (frame.left + frame.right) / 2 + (metrics.hideEdge * grown) / metrics.unit;
+    const pried = closed - (open * slit) / 2;
+
+    // 动身时画框的上边刚升到视口底边幽灵待的高度，身体正中与它齐平：从画框的左边斜着进去，不从图例后面经过
+    const previous = lastKey(keys);
+    const low = height - ghostHalf.height * u - 8;
+    const depart = Math.max(
+        frame.top - low,
+        previous.s + arrival(previous, lanes.left, frame.top, 0.1 * height),
+    );
+    const start = key({ s: depart, x: lanes.left, y: frame.top, u, roll });
+    const hidden = depart + arrival(start, closed, y, 0.15 * height);
+
+    // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏占其中的一半
+    const span = Math.max(frame.top - header - (frame.bottom - height), 0.3 * height);
+    const centre = (frame.top - header + frame.bottom - height) / 2;
+    const grip = Math.max(centre - 0.4 * span - 0.03 * height, hidden);
+    const at = (fraction: number): number => grip + 0.03 * height + fraction * 0.5 * span;
+
+    // 依次是掰开、往左看、往右看、收手、换面、合拢
+    const pry: Ramp = [at(0), at(0.2), at(0.84), at(1)];
+    const release = [at(0.47), at(0.58)] as const;
+    const lane = header + 0.5 * (height - header);
+    const leave = pry[3] + travel(pried - lanes.left, lane - (y - pry[3]), 0.12 * height);
+    const behind = { y, u: grown, roll, bob: 0, hold: true } as const;
+
+    laneRun(context, keys, depart, lanes.left, 0.5);
+    keys.push(
+        start,
+        key({ ...behind, s: hidden, x: closed }),
+
+        // 前后两帧都停靠，位置按与掰开同样的缓动走，一直贴着内缘
+        key({ ...behind, s: pry[0], x: closed }),
+        key({ ...behind, s: pry[1], x: pried }),
+        key({ ...behind, s: pry[3], x: pried }),
+        key({ s: leave, x: lanes.left, y: laneY(context, leave, 0.5), u, roll }),
+    );
+
+    return {
+        hidden,
+        grip,
+        release,
+        looks: [at(0.31), at(0.44)],
+        cues: {
+            open,
+            pry,
+
+            // 内缘翻走之前小手已经收回
+            swap: [release[1], at(0.82)],
+            paw: [grip, pry[0], ...release],
+        },
+    };
+}
+
+/**
  * 收尾：樱桃枝从页面右边伸进来，幽灵的眼神落到樱桃上、眼睛放光、飞过去伸手去够；樱桃落进怀里，变成满怀，轻轻落在标语上方。
  *
  * `crossed` 时幽灵在左边那条道上，要先横穿页面才到枝下，见 `dashToBranch`；否则从右边那条道拐过去，见 `turnToBranch`。
@@ -933,11 +1041,11 @@ function dockCues(motion: TrailMotion, dock: Dock): DockCues {
 
 /**
  * 各个姿势完整显示的一段：顶部图标里举着手；到了窗口边换成藏身；飞向服务器时一边歪身子一边伸出手，离开时收回；
- * 到了显形的光里换成显形；之后望见樱桃、伸手去够，最后变成满怀。
+ * 到了显形的光里换成显形；藏到画框背后换成藏身，收手时换回飘着；之后望见樱桃、伸手去够，最后变成满怀。
  */
 function poseSpans(context: Context, stages: Stages): PoseSpan[] {
     const { height } = context.layout;
-    const { hero, hide, docked, shown, closing } = stages;
+    const { hero, hide, docked, shown, frame, closing } = stages;
     const beforeSpot = closing.spot - 0.04 * height;
     const spans: PoseSpan[] = [
         { pose: 'rise', from: 0, to: (hero.risen + hero.pass) / 2 },
@@ -951,7 +1059,14 @@ function poseSpans(context: Context, stages: Stages): PoseSpan[] {
     if (shown) {
         spans.push(
             { pose: 'reveal', from: shown.hand[1], to: shown.hand[2] },
-            { pose: 'float', from: shown.hand[3], to: beforeSpot },
+            { pose: 'float', from: shown.hand[3], to: frame?.hidden ?? beforeSpot },
+        );
+    }
+
+    if (frame) {
+        spans.push(
+            { pose: 'hide', from: frame.grip, to: frame.release[0] },
+            { pose: 'float', from: frame.release[1], to: beforeSpot },
         );
     }
 
@@ -980,12 +1095,13 @@ function poseSpans(context: Context, stages: Stages): PoseSpan[] {
  * 飘到标题旁边时望着下面的大标题，标题快被导航栏盖住时改望演示窗口的正中，一直望到收手；
  * 飞向服务器时望着机架，离开时视线从机架上慢慢移回屏幕前；路过两段介绍时望向配图；
  * 飞向显形的光里时转向那一段的标题，离开后望着下面那幅配图，飘过它的大半之后望回屏幕前；
+ * 掰开画框后先望着屏幕前，再往左、往右看，收手时望回左边，换面时跟着从左扫到右，合拢时望回屏幕前；
  * 樱桃枝滑进来时望着前方，滑到位之后眼神慢慢往右瞟，注意到樱桃时正好望着它。
  */
 function gazeStops(context: Context, motion: TrailMotion, stages: Stages): GazeStop[] {
     const { layout } = context;
     const { height, header, headline, window } = layout;
-    const { hero, hide, server, reveal, closing } = stages;
+    const { hero, hide, server, reveal, frame, closing } = stages;
     const lead = blend * height;
     const stops: GazeStop[] = [{ s: 0, aim: ahead }];
 
@@ -1010,6 +1126,22 @@ function gazeStops(context: Context, motion: TrailMotion, stages: Stages): GazeS
 
     if (reveal) {
         revealLooks(context, motion, stages, hold);
+    }
+
+    if (frame) {
+        const { looks, release, cues } = frame;
+        const [lookLeft, lookRight] = looks;
+        const left: GazeAim = { kind: 'side', x: -1, y: 0 };
+        const right: GazeAim = { kind: 'side', x: 1, y: 0 };
+
+        // 掰开之后往左、往右各看一眼
+        hold(left, lookLeft, lookLeft, 0.8 * (lookRight - lookLeft));
+        hold(right, lookRight, release[0], lookRight - lookLeft);
+
+        // 收手时望回左边，换面时跟着从左扫到右，合拢时望回屏幕前
+        hold(left, release[1], release[1], release[1] - release[0]);
+        hold(right, cues.swap[1], cues.pry[2], cues.swap[1] - cues.swap[0]);
+        hold(ahead, cues.pry[3], cues.pry[3], cues.pry[3] - cues.pry[2]);
     }
 
     // 枝滑到位时开始往右瞟，注意到樱桃时正好望着它
