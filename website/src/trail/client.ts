@@ -322,6 +322,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         halt = glideTo(value === 'unified' ? rest.unified : rest.sideBySide);
     };
 
+    // 访客自己滚动时，立刻停下正滚向图例选中项的那一趟
+    const interrupt = (): void => halt?.();
+
     // 只改了视口的高度时页面本身的尺寸不变，ResizeObserver 不会报告，能滚动的距离却变了
     const resize = (): void => {
         if (document.documentElement.clientHeight !== course?.layout.height) {
@@ -337,6 +340,13 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     document.addEventListener('visibilitychange', pause);
     demoEvents.forEach((name) => document.addEventListener(name, flash));
     scene.frame?.parentElement?.addEventListener('change', choose);
+
+    // 这几个监听装一次、留到拆掉，不跟着每一趟滚动装上再摘掉：
+    // WebKit 里窗口上的滚轮监听从无到有、从有到无时，页面都要停住约 0.3 秒不出帧
+    if (scene.frame) {
+        scrollInputs.forEach((name) => addEventListener(name, interrupt, { passive: true }));
+    }
+
     void document.fonts.ready.then(relayout);
 
     return () => {
@@ -346,6 +356,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         animations.forEach((animation) => animation.cancel());
         removeEventListener('resize', resize);
         removeEventListener('scroll', wake);
+        scrollInputs.forEach((name) => removeEventListener(name, interrupt));
         document.removeEventListener('visibilitychange', pause);
         demoEvents.forEach((name) => document.removeEventListener(name, flash));
         scene.frame?.parentElement?.removeEventListener('change', choose);
@@ -507,7 +518,7 @@ function syncLegend(frame: HTMLElement, swap: readonly [number, number], s: numb
 }
 
 /**
- * 用固定的时长把页面滚到 `top`，缓起缓停；访客自己滚动时立刻停下。返回停下这一趟的函数。
+ * 用固定的时长把页面滚到 `top`，缓起缓停。返回停下这一趟的函数。
  *
  * 浏览器自带的平滑滚动时长不由页面定，Chrome 里只有约 0.3 秒，跟着滚动演的戏一闪而过。
  */
@@ -516,12 +527,7 @@ function glideTo(top: number): () => void {
     const began = performance.now();
     let frame = 0;
 
-    const stop = (): void => {
-        cancelAnimationFrame(frame);
-        scrollInputs.forEach((name) => removeEventListener(name, stop));
-    };
-
-    // 每帧按已过的时间算出该滚到哪里，滚到了就摘掉监听
+    // 每帧按已过的时间算出该滚到哪里
     const advance = (now: number): void => {
         const t = clamp((now - began) / glideTime, 0, 1);
 
@@ -529,15 +535,12 @@ function glideTo(top: number): () => void {
 
         if (t < 1) {
             frame = requestAnimationFrame(advance);
-        } else {
-            stop();
         }
     };
 
-    scrollInputs.forEach((name) => addEventListener(name, stop, { passive: true }));
     frame = requestAnimationFrame(advance);
 
-    return stop;
+    return () => cancelAnimationFrame(frame);
 }
 
 /** 把画框交还给它自己：去掉接管的标记，清掉写上的两个数。 */
