@@ -15,6 +15,13 @@ extension DiffGutterView {
         )
     }
 
+    /// 两栏视图里空白格的底色：背景色各分量加减 0.05，背景是深色时加、浅色时减，深浅在背景与边线之间。
+    static func blankColor(style: TextStyle) -> NSColor {
+        guard let background = style.theme.colors["background"] else { return .windowBackgroundColor }
+
+        return background.offset(by: background.isDark ? 0.05 : -0.05).nsColor
+    }
+
     /// 绘制可见行号与选区，每列右边线覆盖块的全部高度。
     override func draw(_ dirtyRect: NSRect) {
         guard let owner, let content = owner.content, let layout = owner.textLayout, let style = owner.style else {
@@ -24,13 +31,19 @@ extension DiffGutterView {
         (style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor).setFill()
         dirtyRect.fill()
         let width = content.columnWidth
-        let count = content.rows.first?.line.numbers.count ?? 2
+        let count = content.columns
         let color = NSColor(style.lineNumberColor)
         let font = style.theme.font
         let baseAttributes = DiffTextContent.attributes(style: style)
 
         for item in layout.rows(intersecting: dirtyRect) {
-            let line = content.rows[item.index].line
+            guard let line = content.rows[item.index].line else {
+                // 空白格没有行号，底色与正文里的空白格相连
+                Self.blankColor(style: style).setFill()
+                CGRect(x: 0, y: item.rect.minY, width: bounds.width - 1, height: item.rect.height).fill()
+                continue
+            }
+
             let isSelected = selected.contains(line.lineID)
 
             for (column, number) in line.numbers.enumerated() {

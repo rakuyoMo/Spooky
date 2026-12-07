@@ -79,7 +79,7 @@ struct CombinedDiffDisplayTests {
         let narrow = view.measure(width: 300)
         #expect(narrow > wide)
         #expect(view.textLayout?.rows.count == 1)
-        #expect(view.content?.rows.first?.line.numbers == ["0", "0", "+1"])
+        #expect(view.content?.rows.first?.line?.numbers == ["0", "0", "+1"])
 
         let content = try #require(view.content)
         #expect(content.copiedText(in: NSRange(location: 0, length: content.attributed.length)) == source + "\n")

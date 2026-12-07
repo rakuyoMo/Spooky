@@ -44,6 +44,9 @@ struct DiffHunkView: View {
     /// 工作区由会话按块原文提供模型，滚动复用不丢失选择。
     var selection: DiffLineSelection? = nil
 
+    /// 单栏或两栏；组合块始终按单栏显示。
+    var viewMode = DiffViewMode.unified
+
     /// 把选区交给会话，确认和命令均在视图外执行。
     let apply: (Set<Int>, Bool) -> Void
 
@@ -78,17 +81,31 @@ struct DiffHunkView: View {
     }
 
     /// 正文只在独立文件模式参与吸顶检测，预览与内嵌模式不增加几何观察。
+    @ViewBuilder
     private var text: some View {
-        DiffHunkTextView(
-            hunk: hunk,
-            style: style,
-            syntax: syntax,
-            highlights: highlights,
-            enabled: enabled && lineSelection.isActive,
-            readOnly: readOnly,
-            selection: lineSelection,
-            colorsSyntax: colorsSyntax
-        )
+        if viewMode == .sideBySide, hunk.combinedRanges == nil {
+            DiffSideBySideTextView(
+                hunk: hunk,
+                style: style,
+                syntax: syntax,
+                highlights: highlights,
+                enabled: enabled && lineSelection.isActive,
+                readOnly: readOnly,
+                selection: lineSelection,
+                colorsSyntax: colorsSyntax
+            )
+        } else {
+            DiffHunkTextView(
+                hunk: hunk,
+                style: style,
+                syntax: syntax,
+                highlights: highlights,
+                enabled: enabled && lineSelection.isActive,
+                readOnly: readOnly,
+                selection: lineSelection,
+                colorsSyntax: colorsSyntax
+            )
+        }
     }
 
     /// 块头原文与写入按钮；原文放不下时直接切掉，按钮保持原宽。

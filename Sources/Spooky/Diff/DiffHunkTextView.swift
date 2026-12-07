@@ -75,6 +75,20 @@ final class DiffHunkTextContainer: NSView {
     /// 已应用到正文属性的逻辑选区，用于只更新变化的行。
     var paintedSelection: Set<Int> = []
 
+    /// 两栏视图里本栏所在的一侧；单栏为 nil。
+    private(set) var side: DiffSideBySideRow.Side?
+
+    /// 两栏视图里的另一栏，行选择变化时一起重画。
+    weak var peer: DiffHunkTextContainer?
+
+    /// 两栏视图里各显示行已经垫上的段后间距，与另一栏的同一排等高；单栏为空。
+    var padding: [CGFloat] = []
+
+    /// 行号栏的宽度。
+    var gutterWidth: CGFloat {
+        (content?.columnWidth ?? 0) * CGFloat(content?.columns ?? 0)
+    }
+
     /// 上次构造正文使用的块。
     private var hunk: DiffHunk?
 
@@ -111,13 +125,14 @@ final class DiffHunkTextContainer: NSView {
     /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。
     func show(
         hunk: DiffHunk,
+        side: DiffSideBySideRow.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
         highlights: [Int: [Range<Int>]],
         colorsSyntax: Bool = false
     ) {
         guard
-            self.hunk != hunk || self.style != style || self.syntax != syntax
+            self.hunk != hunk || self.side != side || self.style != style || self.syntax != syntax
             || self.highlights != highlights || self.colorsSyntax != colorsSyntax
         else {
             return
@@ -125,11 +140,12 @@ final class DiffHunkTextContainer: NSView {
 
         let previousStyle = self.style
         let previousHunk = self.hunk
-        let next = DiffTextContent(hunk: hunk, style: style, syntax: syntax, highlights: highlights)
-        let sameText = content?.attributed.string == next.attributed.string
+        let next = DiffTextContent(hunk: hunk, side: side, style: style, syntax: syntax, highlights: highlights)
+        let sameText = self.side == side && content?.attributed.string == next.attributed.string
         let sameMetrics = previousStyle?.theme.fontName == style.theme.fontName
             && previousStyle?.theme.fontSize == style.theme.fontSize
         self.hunk = hunk
+        self.side = side
         self.style = style
         self.syntax = syntax
         self.highlights = highlights
@@ -141,6 +157,7 @@ final class DiffHunkTextContainer: NSView {
         } else {
             document.textStorage?.setAttributedString(next.attributed)
             document.typingAttributes = DiffTextContent.attributes(style: style)
+            padding = side == nil ? [] : Array(repeating: 0, count: next.rows.count)
             measuredWidth = nil
             textLayout = nil
         }
@@ -159,16 +176,32 @@ final class DiffHunkTextContainer: NSView {
     /// 同一宽度复用布局，重排时同时刷新行号命中范围。
     @discardableResult
     func measure(width: CGFloat) -> CGFloat {
+        prepare(width: width)
+        return finishLayout()
+    }
+
+    /// 按宽度设好正文的折行宽度。
+    ///
+    /// - Returns: 宽度或内容变过、各行要重新排版时为 true。
+    @discardableResult
+    func prepare(width: CGFloat) -> Bool {
+        guard content != nil, measuredWidth != width || textLayout == nil else { return false }
+
+        document.textContainer?.containerSize = CGSize(
+            width: max(1, width - gutterWidth - 8),
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        measuredWidth = width
+        textLayout = nil
+        return true
+    }
+
+    /// 读出当前折行宽度下各行的矩形，返回正文的高度。
+    func finishLayout() -> CGFloat {
         guard let content, let style else { return 0 }
 
-        if measuredWidth != width || textLayout == nil {
-            let gutterWidth = content.columnWidth * CGFloat(content.rows.first?.line.numbers.count ?? 2)
-            document.textContainer?.containerSize = CGSize(
-                width: max(1, width - gutterWidth - 8),
-                height: CGFloat.greatestFiniteMagnitude
-            )
+        if textLayout == nil {
             textLayout = DiffTextLayout(content: content, document: document, style: style)
-            measuredWidth = width
         }
 
         return textLayout?.height ?? 0
@@ -178,8 +211,8 @@ final class DiffHunkTextContainer: NSView {
     override func layout() {
         super.layout()
 
-        let height = measure(width: bounds.width)
-        let gutterWidth = (content?.columnWidth ?? 0) * CGFloat(content?.rows.first?.line.numbers.count ?? 2)
+        // 两栏里的一栏由两栏容器按半宽排版，这里只摆放子视图
+        let height = side == nil ? measure(width: bounds.width) : (textLayout?.height ?? 0)
         gutter.frame = CGRect(x: 0, y: 0, width: gutterWidth, height: height)
         document.frame = CGRect(x: gutterWidth, y: 0, width: max(1, bounds.width - gutterWidth), height: height)
         window?.invalidateCursorRects(for: gutter)

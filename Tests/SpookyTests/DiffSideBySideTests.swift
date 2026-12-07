@@ -14,6 +14,37 @@ struct DiffSideBySideTests {
         _ = NSApplication.shared
     }
 
+    /// 按固定宽度排好的两栏容器，不挂载窗口。
+    private static func view(_ hunk: DiffHunk, width: CGFloat) throws -> DiffSideBySideContainer {
+        let view = DiffSideBySideContainer()
+        view.show(hunk: hunk, style: DiffTextLayoutTests.style, syntax: nil, highlights: [:])
+        view.frame = CGRect(x: 0, y: 0, width: width, height: view.measure(width: width))
+        view.layoutSubtreeIfNeeded()
+        return view
+    }
+
+    /// 落在一栏行号栏某一排上的鼠标事件。
+    private static func event(
+        _ type: NSEvent.EventType,
+        row: Int,
+        in pane: DiffHunkTextContainer,
+        shift: Bool = false
+    ) throws -> NSEvent {
+        let rect = try #require(pane.textLayout?.rows[row].rect)
+
+        return try #require(NSEvent.mouseEvent(
+            with: type,
+            location: pane.gutter.convert(CGPoint(x: 5, y: rect.midY), to: nil),
+            modifierFlags: shift ? .shift : [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+    }
+
     /// 升级前没有这个偏好的用户保持单栏；偏好里的值认不出时同样回到单栏，不会让 Diff 无法显示。
     @Test("视图偏好的默认值与非法值")
     func viewModePreference() throws {
@@ -31,5 +62,97 @@ struct DiffSideBySideTests {
             defaults.set(invalid, forKey: DiffViewMode.preferenceKey)
             #expect(DiffViewMode.current(in: defaults) == .unified)
         }
+    }
+
+    /// 右栏的长行折行后，左栏同一排要垫到等高，否则后面各排左右错开；空白格不是补丁行，不能有行号、
+    /// 不能被选中，也不能在复制时多出空行。
+    @Test("两栏的等高对齐、空白格、行号列与复制")
+    func layout() throws {
+        let long = String(repeating: "long ", count: 60)
+        let hunk = try DiffTextLayoutTests.hunk(
+            "@@ -1,3 +1,4 @@\n same\n-short\n+\(long)\n+added\n last\n\\ No newline at end of file\n"
+        )
+        let view = try Self.view(hunk, width: 601)
+        let old = try #require(view.old.textLayout)
+        let new = try #require(view.new.textLayout)
+
+        // 两栏各占一半，中间留一条分隔线
+        #expect(view.old.frame == CGRect(x: 0, y: 0, width: 300, height: view.frame.height))
+        #expect(view.new.frame == CGRect(x: 301, y: 0, width: 300, height: view.frame.height))
+
+        // 每一排在两栏里的位置与高度相同，折行的那一排比不折行的高
+        for (left, right) in zip(old.rows, new.rows) {
+            #expect(abs(left.rect.minY - right.rect.minY) < 0.01)
+            #expect(abs(left.rect.height - right.rect.height) < 0.01)
+        }
+
+        #expect(new.rows[1].rect.height > new.rows[0].rect.height * 2)
+        #expect(old.height == new.height)
+
+        // 各栏只有本侧一列行号，空白格没有行号与选择位置；两栏列宽相同
+        let left = try #require(view.old.content)
+        let right = try #require(view.new.content)
+
+        #expect(left.rows.map { $0.line?.numbers } == [["1"], ["-2"], nil, ["3"], [""]])
+        #expect(right.rows.map { $0.line?.numbers } == [["1"], ["+2"], ["+3"], ["4"], [""]])
+        #expect(left.rows.map(\.position) == [0, 1, nil, 4, 5])
+        #expect(right.rows.map(\.position) == [0, 2, 3, 4, 5])
+        #expect(left.columnWidth == right.columnWidth)
+
+        // 全选左栏复制出的是旧版一侧的原文，空白格不产生空行
+        let all = NSRange(location: 0, length: left.attributed.length)
+
+        #expect(left.copiedText(in: all) == "same\nshort\nlast\n No newline at end of file\n")
+
+        // 变宽到不再折行后，垫上的高度撤掉
+        view.measure(width: 8001)
+
+        #expect(Set(view.old.textLayout?.rows.map(\.rect.height) ?? []).count == 1)
+        #expect(view.old.textLayout?.height == view.new.textLayout?.height)
+    }
+
+    /// 按行暂存只认补丁行标识：两栏里点的是哪一格，写入的就必须是那一格的补丁行。
+    @Test("两栏的行号选择落在所属补丁行上")
+    func lineSelection() throws {
+        // 各排：a | a，b1 | B1，b2 | B2，空白 | B3，c | c，d | D；补丁行标识按补丁顺序是 0–8
+        let hunk = try DiffTextLayoutTests.hunk("@@ -1,5 +1,6 @@\n a\n-b1\n-b2\n+B1\n+B2\n+B3\n c\n-d\n+D\n")
+        let view = try Self.view(hunk, width: 601)
+        let selection = DiffLineSelection()
+        view.configure(hunk: hunk, enabled: true, readOnly: false, selection: selection)
+
+        // 同一排的左格是删除行、右格是新增行，松开后发布计数
+        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.old))
+        #expect(selection.selected == [1])
+        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.new))
+        view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 1, in: view.new))
+        #expect(selection.selected == [1, 3] && selection.publishedCount == 2)
+
+        // 空白格与上下文行不改变选择
+        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 3, in: view.old))
+        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 4, in: view.old))
+        #expect(selection.selected == [1, 3])
+
+        // 在右栏的一段改动里拖动，只选中右栏经过的新增行
+        selection.clear()
+        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.new))
+        view.new.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 3, in: view.new))
+        view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 3, in: view.new))
+        #expect(selection.selected == [3, 4, 5])
+
+        // ⇧ 的范围按补丁行顺序计算；在左栏完成的动作选中了右栏的行，右栏跟着重画
+        selection.clear()
+        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 5, in: view.new))
+        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.old, shift: true))
+        #expect(selection.selected == [1, 2, 3, 4, 5, 7, 8])
+        #expect(view.new.paintedSelection == selection.selected)
+
+        // 辅助功能按钮各栏只列本侧的增删行，按下选中的是这一行
+        selection.clear()
+        let buttons = try #require(view.new.gutter.accessibilityChildren() as? [DiffGutterElement])
+
+        #expect(view.old.gutter.accessibilityChildren()?.count == 3)
+        #expect(buttons.count == 4)
+        #expect(buttons[2].accessibilityPerformPress())
+        #expect(selection.selected == [5] && view.new.gutter.selected == [5])
     }
 }

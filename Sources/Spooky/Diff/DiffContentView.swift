@@ -43,6 +43,10 @@ struct DiffContentView: View {
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
     private var colorsDiffSyntax = true
 
+    /// 单栏或两栏，偏好变化后各块立即换成新的视图。
+    @AppStorage(DiffViewMode.preferenceKey)
+    private var viewMode = DiffViewMode.unified
+
     /// 已为一个快照准备好的语法与行内高亮，按任务身份读取。
     @State
     private var prepared: (key: SyntaxKey, content: DiffRendering)?
@@ -120,7 +124,8 @@ struct DiffContentView: View {
                 presentation: .standalone,
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
                 colorsSyntax: colorsSyntax && colorsDiffSyntax,
-                selection: session.diffSelections.selection(file: file.id, hunk: hunk.id)
+                selection: session.diffSelections.selection(file: file.id, hunk: hunk.id),
+                viewMode: viewMode
             ) { lines, discard in
                 session.apply(file: file.id, hunk: hunk.id, lines: lines, discard: discard)
             }

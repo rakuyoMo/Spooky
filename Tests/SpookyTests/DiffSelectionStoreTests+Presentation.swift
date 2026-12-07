@@ -41,7 +41,7 @@ extension DiffSelectionStoreTests {
             #expect(view.gutter.selection === selection)
             #expect(view.gutter.selected == [0, 1])
             #expect(view.paintedSelection == [0, 1])
-            #expect(view.content?.rows.first?.line.numbers.count == 2)
+            #expect(view.content?.rows.first?.line?.numbers.count == 2)
             #expect(selection.publishedCount == 2)
             #expect(block.actionTitle("stage") == AppLocalization.text("working.stageLines"))
             #expect(host.window == nil)

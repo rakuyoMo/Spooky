@@ -157,6 +157,10 @@ struct ReadOnlyFileDiffView: View {
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
     private var colorsDiffSyntax = true
 
+    /// 单栏或两栏，偏好变化后各块立即换成新的视图。
+    @AppStorage(DiffViewMode.preferenceKey)
+    private var viewMode = DiffViewMode.unified
+
     /// 大 Diff 警告阈值也用于判断能否读取全文做语法着色。
     @AppStorage("diffWarningKilobytes")
     private var warningKilobytes = WorkingCopyOperations.defaultWarningKilobytes
@@ -263,7 +267,8 @@ struct ReadOnlyFileDiffView: View {
                 readOnly: true,
                 presentation: presentation,
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
-                colorsSyntax: colorsSyntax && colorsDiffSyntax
+                colorsSyntax: colorsSyntax && colorsDiffSyntax,
+                viewMode: viewMode
             ) { _, _ in }
         }
     }

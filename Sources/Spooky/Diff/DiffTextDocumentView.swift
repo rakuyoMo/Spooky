@@ -39,17 +39,17 @@ final class DiffTextDocumentView: NSTextView {
     /// 块内一行改动的上下边线：删除段紧接新增段时，交界处只留新增段的顶边。
     ///
     /// 顶边只在不是块内第一行、且上一行类型不同时画；底边在本行是块内最后一行，
-    /// 或下一行是上下文行、“无换行” 提示时画。
+    /// 或下一行是上下文行、“无换行” 提示、两栏视图的空白格时画。
     static func edges(at index: Int, in rows: [DiffTextContent.Row]) -> (top: Bool, bottom: Bool) {
-        let prefix = rows[index].line.prefix
-        let top = index > 0 && rows[index - 1].line.prefix != prefix
+        let prefix = rows[index].line?.prefix
+        let top = index > 0 && rows[index - 1].line?.prefix != prefix
 
         guard index + 1 < rows.count else {
             return (top, true)
         }
 
-        let next = rows[index + 1].line
-        return (top, next.isNotice || next.prefix == 32)
+        let next = rows[index + 1].line?.prefix
+        return (top, next != 43 && next != 45)
     }
 
     /// 原生 Copy 和右键复制共用这个入口，只写入实际选区映射到的原文。
@@ -70,7 +70,15 @@ final class DiffTextDocumentView: NSTextView {
         }
 
         for item in layout.rows(intersecting: rect) {
-            let row = content.rows[item.index].line
+            let area = CGRect(x: 0, y: item.rect.minY, width: bounds.width, height: item.rect.height)
+
+            guard let row = content.rows[item.index].line else {
+                // 两栏视图里另一侧多出来的行，在这一侧对着空白格
+                DiffGutterView.blankColor(style: style).setFill()
+                area.fill()
+                continue
+            }
+
             let key = row.prefix == 43 ? "added" : (row.prefix == 45 ? "deleted" : "")
 
             guard let color = style.theme.colors[key] else {
@@ -78,7 +86,6 @@ final class DiffTextDocumentView: NSTextView {
             }
 
             // 整行改动底色
-            let area = CGRect(x: 0, y: item.rect.minY, width: bounds.width, height: item.rect.height)
             owner.backgroundColor(for: row)?.setFill()
             area.fill()
 

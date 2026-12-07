@@ -13,6 +13,18 @@ public struct DiffSideBySideRow: Sendable, Equatable {
         public let position: Int
     }
 
+    /// 两栏里的一侧。
+    public enum Side: Sendable {
+        /// 左栏，旧版一侧。
+        case old
+
+        /// 右栏，新版一侧。
+        case new
+
+        /// 只出现在这一侧的行的补丁前缀：旧版一侧是减号，新版一侧是加号。
+        public var prefix: UInt8 { self == .old ? 45 : 43 }
+    }
+
     /// 旧版一侧：上下文行、删除行或它们的无换行提示；空白格为 nil。
     public let old: Cell?
 
@@ -69,6 +81,9 @@ public struct DiffSideBySideRow: Sendable, Equatable {
             )
         }
     }
+
+    /// 取一侧的格。
+    public subscript(side: Side) -> Cell? { side == .old ? old : new }
 }
 
 // MARK: - DiffDisplayLine + Column

@@ -3,7 +3,10 @@ import AppKit
 extension DiffGutterView {
     /// 上下文也记录按下位置，以便拖动经过可选行时确定方向；行号栏自己不成为第一响应者，键盘焦点交给 Diff 的正文。
     override func mouseDown(with event: NSEvent) {
-        guard enabled, !readOnly, let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)) else {
+        guard
+            enabled, !readOnly, let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)),
+            let position = position(atRow: row.index)
+        else {
             return
         }
 
@@ -12,18 +15,21 @@ extension DiffGutterView {
             window?.makeFirstResponder(document)
         }
 
-        selection.begin(at: row.index, extending: event.modifierFlags.contains(.shift))
-        if let id = selection.rows[row.index] { focus(id) }
+        selection.begin(at: position, extending: event.modifierFlags.contains(.shift))
+        if let id = selectableID(atRow: row.index) { focus(id) }
         selectionChanged()
     }
 
     /// 拖动只在本块实际行矩形内处理，不跨到相邻块或末尾空片段。
     override func mouseDragged(with event: NSEvent) {
-        guard enabled, !readOnly, let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)) else {
+        guard
+            enabled, !readOnly, let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)),
+            let position = position(atRow: row.index)
+        else {
             return
         }
 
-        selection.drag(to: row.index)
+        selection.drag(to: position)
         selectionChanged()
     }
 
@@ -60,7 +66,7 @@ extension DiffGutterView {
     override func resetCursorRects() {
         guard enabled, !readOnly, let layout = owner?.textLayout else { return }
 
-        for row in layout.rows where selection.rows.indices.contains(row.index) && selection.rows[row.index] != nil {
+        for row in layout.rows where selectableID(atRow: row.index) != nil {
             addCursorRect(
                 CGRect(x: 0, y: row.rect.minY, width: bounds.width, height: row.rect.height),
                 cursor: .pointingHand

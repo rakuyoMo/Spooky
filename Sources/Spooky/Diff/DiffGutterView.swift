@@ -32,6 +32,9 @@ final class DiffGutterView: NSView {
     /// 已创建辅助功能元素的块。
     private var hunk: DiffHunk?
 
+    /// 两栏视图里本栏所在的一侧；单栏为 nil。
+    private var side: DiffSideBySideRow.Side?
+
     /// 每个可操作逻辑行只暴露一个按钮。
     private var elements: [DiffGutterElement] = []
 
@@ -60,17 +63,37 @@ final class DiffGutterView: NSView {
     }
 
     /// 内容改变时重建逻辑行按钮，模型复用时只重新绑定绘制。
-    func configure(hunk: DiffHunk, enabled: Bool, readOnly: Bool, selection: DiffLineSelection) {
+    ///
+    /// - Parameters:
+    ///   - hunk: 原始补丁块。
+    ///   - side: 两栏视图里本栏所在的一侧，只操作这一侧的增删行；单栏为 nil。
+    ///   - enabled: 是否允许行号选择。
+    ///   - readOnly: 只读栏不暴露行号写入动作。
+    ///   - selection: 块的行选择模型，两栏共用同一个。
+    func configure(
+        hunk: DiffHunk,
+        side: DiffSideBySideRow.Side? = nil,
+        enabled: Bool,
+        readOnly: Bool,
+        selection: DiffLineSelection
+    ) {
         let readOnly = readOnly || hunk.combinedRanges != nil
         if self.hunk != hunk || self.selection !== selection { selection.bind(hunk) }
         self.selection = selection
 
-        if self.hunk != hunk || self.readOnly != readOnly {
+        if self.hunk != hunk || self.side != side || self.readOnly != readOnly {
             self.hunk = hunk
-            selectable = readOnly ? [] : hunk.lines.filter(\.isChange).map(\.id)
-            elements = (readOnly ? [] : hunk.lines.filter(\.isChange)).map {
-                DiffGutterElement(owner: self, line: $0)
-            }
+            self.side = side
+
+            // 两栏里的一栏只列本侧的增删行
+            let lines = readOnly
+                ? []
+                : hunk.lines.filter {
+                    $0.isChange && (side == nil || $0.prefix == side?.prefix)
+                }
+
+            selectable = lines.map(\.id)
+            elements = lines.map { DiffGutterElement(owner: self, line: $0) }
             if let focusedID, !selectable.contains(focusedID) { self.focusedID = nil }
         }
 
@@ -124,8 +147,8 @@ final class DiffGutterView: NSView {
         var next: Int?
         if
             enabled, !readOnly, let point, let owner, owner.bounds.contains(point),
-            let row = owner.textLayout?.row(at: point), selection.rows.indices.contains(row.index),
-            let id = selection.rows[row.index], !selected.contains(id)
+            let row = owner.textLayout?.row(at: point),
+            let id = selectableID(atRow: row.index), !selected.contains(id)
         {
             next = row.index
         }
@@ -137,11 +160,16 @@ final class DiffGutterView: NSView {
         hoveredIndex = next
     }
 
-    /// 即时重画受影响的正文，行号和辅助功能值同时读取同一模型。
+    /// 选区变化后重画本栏；两栏视图里另一栏读的是同一个模型，一起重画。
     func selectionChanged() {
+        repaintSelection()
+        owner?.peer?.gutter.repaintSelection()
+    }
+
+    /// 即时重画受影响的正文，行号和辅助功能值同时读取同一模型。
+    func repaintSelection() {
         if let hoveredIndex {
-            let id = selection.rows.indices.contains(hoveredIndex) ? selection.rows[hoveredIndex] : nil
-            if id.map({ selected.contains($0) }) ?? true { self.hoveredIndex = nil }
+            if selectableID(atRow: hoveredIndex).map({ selected.contains($0) }) ?? true { self.hoveredIndex = nil }
         }
         let changed = (owner?.paintedSelection ?? []).symmetricDifference(selected)
         owner?.updateLineSelection()
@@ -161,14 +189,28 @@ final class DiffGutterView: NSView {
     func lineID(at point: CGPoint) -> Int? {
         guard let row = owner?.textLayout?.row(at: point) else { return nil }
 
-        return owner?.content?.rows[row.index].line.lineID
+        return owner?.content?.rows[row.index].line?.lineID
+    }
+
+    /// 一个显示行在行选择模型里的位置；两栏视图的空白格没有。
+    func position(atRow index: Int) -> Int? {
+        guard let rows = owner?.content?.rows, rows.indices.contains(index) else { return nil }
+
+        return rows[index].position
+    }
+
+    /// 一个显示行对应的可选逻辑行；上下文行与空白格没有。
+    func selectableID(atRow index: Int) -> Int? {
+        guard let position = position(atRow: index), selection.rows.indices.contains(position) else { return nil }
+
+        return selection.rows[position]
     }
 
     /// 一个逻辑行的全部显示区域，供焦点环与辅助功能共用。
     func frame(for id: Int) -> CGRect {
         guard let content = owner?.content, let layout = owner?.textLayout else { return .zero }
 
-        return layout.rows.filter { content.rows[$0.index].line.lineID == id }
+        return layout.rows.filter { content.rows[$0.index].line?.lineID == id }
             .reduce(CGRect.null) { $0.union(CGRect(x: 0, y: $1.rect.minY, width: bounds.width, height: $1.rect.height)) }
     }
 }
