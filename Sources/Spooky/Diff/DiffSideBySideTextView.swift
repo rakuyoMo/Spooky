@@ -104,8 +104,20 @@ final class DiffSideBySideContainer: NSView {
         highlights: [Int: [Range<Int>]],
         colorsSyntax: Bool = false
     ) {
-        old.show(hunk: hunk, side: .old, style: style, syntax: syntax, highlights: highlights, colorsSyntax: colorsSyntax)
-        new.show(hunk: hunk, side: .new, style: style, syntax: syntax, highlights: highlights, colorsSyntax: colorsSyntax)
+        // 上下文行在两栏里是同一个显示行，两栏共用一份渲染结果，只渲染一次
+        let rendered = DiffTextContent.RenderedRows()
+
+        for (pane, side) in [(old, DiffSideBySideRow.Side.old), (new, .new)] {
+            pane.show(
+                hunk: hunk,
+                side: side,
+                style: style,
+                syntax: syntax,
+                highlights: highlights,
+                colorsSyntax: colorsSyntax,
+                rendered: rendered
+            )
+        }
 
         if self.style != style {
             self.style = style

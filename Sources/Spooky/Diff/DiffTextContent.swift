@@ -23,6 +23,24 @@ struct DiffTextContent {
         let mapping: TextSourceMap
     }
 
+    /// 两栏视图里两栏共用的已渲染行：上下文行在两栏里是同一个显示行，后排的一栏直接取用先排的一栏的结果。
+    final class RenderedRows {
+        /// 按显示行位置记下的渲染结果。
+        var rows: [Int: RenderedRow] = [:]
+    }
+
+    /// 一个显示行的渲染结果。
+    struct RenderedRow {
+        /// 不含末尾 LF 的显示内容。
+        let text: NSAttributedString
+
+        /// 末尾 LF 的显示内容。
+        let lineFeed: NSAttributedString
+
+        /// 行内字符映射，包含末尾 LF。
+        let mapping: TextSourceMap
+    }
+
     /// 不含 Git 前缀与行号的整块原文。
     let source: [UInt16]
 
@@ -46,12 +64,14 @@ struct DiffTextContent {
     ///   - style: 字体、颜色与显示设置。
     ///   - syntax: 两侧全文的语法片段。
     ///   - highlights: 逻辑行上的行内高亮。
+    ///   - rendered: 两栏视图里两栏共用的已渲染行；单栏为 nil。
     init(
         hunk: DiffHunk,
         side: DiffSideBySideRow.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
-        highlights: [Int: [Range<Int>]]
+        highlights: [Int: [Range<Int>]],
+        rendered: RenderedRows? = nil
     ) {
         let display = DiffDisplayLine.rows(in: hunk)
         let attributes = Self.attributes(style: style)
@@ -77,31 +97,26 @@ struct DiffTextContent {
                 continue
             }
 
-            let line = lines[row.lineID]
-            let rendered = TextLineRenderer.rendered(
-                row.source,
-                spans: row.isNotice ? nil : line.flatMap { syntax?.spans(for: $0) },
-                highlights: row.isNotice ? [] : (highlights[row.lineID] ?? []),
-                highlightColor: style.inlineHighlightColor(added: row.prefix == 43),
-                style: style
+            // 两栏里另一栏已经渲染过的显示行直接取用，没有的现在渲染并记下
+            let piece = rendered?.rows[position] ?? Self.rendered(
+                row,
+                line: lines[row.lineID],
+                attributes: attributes,
+                style: style,
+                syntax: syntax,
+                highlights: highlights
             )
-            var values = attributes
+            rendered?.rows[position] = piece
 
-            if row.isNotice {
-                values[.foregroundColor] = style.theme.colors["invisible"]?.calibratedNSColor
-            }
-
-            var mapping = rendered.mapping
-            mapping.append(source: 1, display: 1)
-            content.append(rendered.appKit(attributes: values, style: style))
-            content.append(TextInvisibleLayoutManager.lineFeed(after: row.source, style: style, attributes: values))
+            content.append(piece.text)
+            content.append(piece.lineFeed)
             original.append(row.source + "\n")
             mapped.append(Row(
                 line: row,
                 position: position,
                 range: NSRange(location: start, length: content.length - start),
                 sourceRange: NSRange(location: sourceStart, length: original.length - sourceStart),
-                mapping: mapping
+                mapping: piece.mapping
             ))
         }
 
@@ -142,6 +157,46 @@ struct DiffTextContent {
         }
     }
 
+    /// 经共用行渲染器渲染一个显示行，连同末尾的 LF 与字符映射。
+    ///
+    /// - Parameters:
+    ///   - row: 显示行。
+    ///   - line: 显示行所属的逻辑行。
+    ///   - attributes: 整块正文的基础属性。
+    ///   - style: 字体、颜色与显示设置。
+    ///   - syntax: 两侧全文的语法片段。
+    ///   - highlights: 逻辑行上的行内高亮。
+    private static func rendered(
+        _ row: DiffDisplayLine,
+        line: DiffLine?,
+        attributes: [NSAttributedString.Key: Any],
+        style: TextStyle,
+        syntax: DiffSyntax?,
+        highlights: [Int: [Range<Int>]]
+    ) -> RenderedRow {
+        let rendered = TextLineRenderer.rendered(
+            row.source,
+            spans: row.isNotice ? nil : line.flatMap { syntax?.spans(for: $0) },
+            highlights: row.isNotice ? [] : (highlights[row.lineID] ?? []),
+            highlightColor: style.inlineHighlightColor(added: row.prefix == 43),
+            style: style
+        )
+        var values = attributes
+
+        if row.isNotice {
+            values[.foregroundColor] = style.theme.colors["invisible"]?.calibratedNSColor
+        }
+
+        var mapping = rendered.mapping
+        mapping.append(source: 1, display: 1)
+
+        return RenderedRow(
+            text: rendered.appKit(attributes: values, style: style),
+            lineFeed: TextInvisibleLayoutManager.lineFeed(after: row.source, style: style, attributes: values),
+            mapping: mapping
+        )
+    }
+
     /// 只复制实际选中的原文字符；跨行选择自然包含源串中已有的 LF。
     func copiedText(in range: NSRange) -> String {
         guard range.length > 0 else { return "" }
@@ -160,5 +215,4 @@ struct DiffTextContent {
 
         return result
     }
-
 }

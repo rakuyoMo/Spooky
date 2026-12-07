@@ -122,14 +122,15 @@ final class DiffHunkTextContainer: NSView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("块文本区仅从代码构造") }
 
-    /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。
+    /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。两栏视图里两栏经 `rendered` 共用上下文行的渲染结果。
     func show(
         hunk: DiffHunk,
         side: DiffSideBySideRow.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
         highlights: [Int: [Range<Int>]],
-        colorsSyntax: Bool = false
+        colorsSyntax: Bool = false,
+        rendered: DiffTextContent.RenderedRows? = nil
     ) {
         guard
             self.hunk != hunk || self.side != side || self.style != style || self.syntax != syntax
@@ -140,7 +141,14 @@ final class DiffHunkTextContainer: NSView {
 
         let previousStyle = self.style
         let previousHunk = self.hunk
-        let next = DiffTextContent(hunk: hunk, side: side, style: style, syntax: syntax, highlights: highlights)
+        let next = DiffTextContent(
+            hunk: hunk,
+            side: side,
+            style: style,
+            syntax: syntax,
+            highlights: highlights,
+            rendered: rendered
+        )
         let sameText = self.side == side && content?.attributed.string == next.attributed.string
         let sameMetrics = previousStyle?.theme.fontName == style.theme.fontName
             && previousStyle?.theme.fontSize == style.theme.fontSize
