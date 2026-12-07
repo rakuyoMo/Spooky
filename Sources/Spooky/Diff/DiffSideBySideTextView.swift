@@ -68,7 +68,7 @@ final class DiffSideBySideContainer: NSView {
     /// 与文字区一致的自上而下坐标。
     override var isFlipped: Bool { true }
 
-    /// 建立两栏，并让它们在行选择变化时互相重画。
+    /// 建立两栏，让它们在行选择变化时互相重画，并各带区分左右的辅助功能标签。
     init() {
         super.init(frame: .zero)
 
@@ -78,6 +78,13 @@ final class DiffSideBySideContainer: NSView {
         new.peer = old
         addSubview(old)
         addSubview(new)
+
+        // 两栏的文本区与行号栏各带旧版、新版的辅助功能标签，VoiceOver 靠它分清左右
+        for (pane, key) in [(old, "diff.old"), (new, "diff.new")] {
+            let label = AppLocalization.text(key)
+            pane.document.setAccessibilityLabel(label)
+            pane.gutter.setAccessibilityLabel(label)
+        }
     }
 
     /// 两栏容器仅从代码构造。

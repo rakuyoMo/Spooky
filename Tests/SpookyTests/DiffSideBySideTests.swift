@@ -159,5 +159,11 @@ struct DiffSideBySideTests {
         #expect(buttons.count == 4)
         #expect(buttons[2].accessibilityPerformPress())
         #expect(selection.selected == [5] && view.new.gutter.selected == [5])
+
+        // 两栏的文本区与行号栏各带旧版、新版的标签，VoiceOver 靠它分清左右
+        for (pane, key) in [(view.old, "diff.old"), (view.new, "diff.new")] {
+            #expect(pane.document.accessibilityLabel() == AppLocalization.text(key))
+            #expect(pane.gutter.accessibilityLabel() == AppLocalization.text(key))
+        }
     }
 }
