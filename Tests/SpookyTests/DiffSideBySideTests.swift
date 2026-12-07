@@ -111,8 +111,9 @@ struct DiffSideBySideTests {
         #expect(view.old.textLayout?.height == view.new.textLayout?.height)
     }
 
-    /// 按行暂存只认补丁行标识：两栏里点的是哪一格，写入的就必须是那一格的补丁行。
-    @Test("两栏的行号选择落在所属补丁行上")
+    /// 按行暂存只认补丁行标识：两栏里点的是哪一格，写入的就必须是那一格的补丁行；
+    /// 范围跟着屏幕上的排走，在一栏里拖动不能带上另一栏的行。
+    @Test("两栏的行号选择落在所属补丁行上，范围按排计算")
     func lineSelection() throws {
         // 各排：a | a，b1 | B1，b2 | B2，空白 | B3，c | c，d | D；补丁行标识按补丁顺序是 0–8
         let hunk = try DiffTextLayoutTests.hunk("@@ -1,5 +1,6 @@\n a\n-b1\n-b2\n+B1\n+B2\n+B3\n c\n-d\n+D\n")
@@ -132,18 +133,22 @@ struct DiffSideBySideTests {
         view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 4, in: view.old))
         #expect(selection.selected == [1, 3])
 
-        // 在右栏的一段改动里拖动，只选中右栏经过的新增行
+        // 右栏先选中 B2，再在左栏从 b2 拖到另一段改动的 d：只选中左栏这两排之间的删除行，
+        // 补丁顺序上夹在中间的 B1、B3 没有被带上
         selection.clear()
-        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.new))
-        view.new.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 3, in: view.new))
-        view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 3, in: view.new))
-        #expect(selection.selected == [3, 4, 5])
+        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.new))
+        view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 2, in: view.new))
+        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old))
+        view.old.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 5, in: view.old))
+        view.old.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 5, in: view.old))
+        #expect(selection.selected == [2, 4, 7])
 
-        // ⇧ 的范围按补丁行顺序计算；在左栏完成的动作选中了右栏的行，右栏跟着重画
+        // ⇧ 点选的起点 B3 在右栏、点到的 b2 在左栏：两栏里这两排之间的改动行都选中，上一排的 B1 不在其中；
+        // 在左栏完成的动作选中了右栏的 B2，右栏跟着重画
         selection.clear()
-        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 5, in: view.new))
-        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.old, shift: true))
-        #expect(selection.selected == [1, 2, 3, 4, 5, 7, 8])
+        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 3, in: view.new))
+        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old, shift: true))
+        #expect(selection.selected == [2, 4, 5])
         #expect(view.new.paintedSelection == selection.selected)
 
         // 辅助功能按钮各栏只列本侧的增删行，按下选中的是这一行

@@ -351,6 +351,84 @@ extension HeadlessEngineTests {
     }
 }
 
+// MARK: - Side-by-Side Selection
+
+extension HeadlessEngineTests {
+    /// 两栏视图里选行的范围跟着屏幕上的排走：拖动留在按下的一栏，⇧ 点选只在起点位于另一栏时才跨栏；
+    /// 不给出栏时是单栏，范围仍是连续的显示行。
+    @Test("两栏的选行范围按排计算，单栏仍取连续的显示行")
+    func sideBySideSelectionRanges() throws {
+        // 各排：a | a，b1 | B1，b2 | B2，空白 | B3，c | c，d | D；显示行序号与补丁行标识按补丁顺序都是 0–8
+        let patch = """
+            diff --git a/main.swift b/main.swift
+            index 1111111..2222222 100644
+            --- a/main.swift
+            +++ b/main.swift
+            @@ -1,5 +1,6 @@
+             a
+            -b1
+            -b2
+            +B1
+            +B2
+            +B3
+             c
+            -d
+            +D
+
+            """
+        let hunk = try #require(try RepositoryDiff(patch: Data(patch.utf8)).files.first?.hunks.first)
+        let core = DiffLineSelectionCore()
+        core.bind(hunk)
+
+        // 右栏先选中 B2，再在左栏从 b2 拖到另一段改动的 d：只选中左栏这两排之间的删除行，
+        // 补丁顺序上夹在中间的 B1、B3 没有被带上
+        core.activate(at: 4)
+        core.begin(at: 2, extending: false, side: .old)
+        core.drag(to: 7)
+        core.end()
+        #expect(core.selected == [2, 4, 7])
+
+        // 从已选的 d 起拖是取消，一直拖回 b1：左栏经过的行取消选中，右栏原有的 B2 不变
+        core.begin(at: 7, extending: false, side: .old)
+        core.drag(to: 1)
+        core.end()
+        #expect(core.selected == [4])
+
+        // ⇧ 点选的起点 B1 与点到的 D 同在右栏：只取右栏这两排之间的新增行，左栏的 d 不在其中
+        core.clear()
+        core.activate(at: 3)
+        core.begin(at: 8, extending: true, side: .new)
+        core.end()
+        #expect(core.selected == [3, 4, 5, 8])
+
+        // 起点 b2 在左栏、点到的 B3 在右栏：两栏里这两排之间的改动行都取，上一排的 B1 不在其中
+        core.clear()
+        core.activate(at: 2)
+        core.begin(at: 5, extending: true, side: .new)
+        core.end()
+        #expect(core.selected == [2, 4, 5])
+
+        // 没有起点时从块首的上下文行起；上下文行两栏都有，范围留在点到的一栏
+        core.clear()
+        core.begin(at: 5, extending: true, side: .new)
+        core.end()
+        #expect(core.selected == [3, 4, 5] && core.anchor == 0)
+
+        // 单栏不给出栏：同样的拖动与 ⇧ 点选取连续的显示行，删除行与新增行都在范围里
+        core.clear()
+        core.begin(at: 2, extending: false)
+        core.drag(to: 7)
+        core.end()
+        #expect(core.selected == [2, 3, 4, 5, 7])
+
+        core.clear()
+        core.activate(at: 2)
+        core.begin(at: 5, extending: true)
+        core.end()
+        #expect(core.selected == [2, 3, 4, 5])
+    }
+}
+
 // MARK: - Stubs
 
 extension HeadlessEngineTests {

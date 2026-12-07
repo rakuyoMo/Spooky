@@ -32,8 +32,8 @@ final class DiffGutterView: NSView {
     /// 已创建辅助功能元素的块。
     private var hunk: DiffHunk?
 
-    /// 两栏视图里本栏所在的一侧；单栏为 nil。
-    private var side: DiffSideBySideRow.Side?
+    /// 两栏视图里本栏所在的一侧，行选择按它在本栏里取范围；单栏为 nil。
+    private(set) var side: DiffSideBySideRow.Side?
 
     /// 每个可操作逻辑行只暴露一个按钮。
     private var elements: [DiffGutterElement] = []
