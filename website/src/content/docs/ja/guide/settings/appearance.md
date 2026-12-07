@@ -81,6 +81,8 @@ Spooky はテーマを `~/Library/Application Support/Spooky/Themes/` に保存�
 
 :ui[settings.text] ページでは、差分とファイルの内容でのテキストの見え方を設定します。色はテーマから取ります。
 
+::screenshot[設定ウインドウの「テキスト」ページ。「Diff の表示」の行には「ユニファイド表示」と「分割表示」の 2 つの絵が並び、「ユニファイド表示」が選択されています。その下に、シンタックスカラーリングの 2 つのチェックボックス、不可視文字を表示するチェックボックス、タブ幅があります。]{name="settings-text" frame="window"}
+
 | 設定 | デフォルト | 内容 |
 |---|---|---|
 | :ui[text.diffView] | :ui[diff.view.unified] | または :ui[diff.view.sideBySide]。古いバージョンを左、新しいバージョンを右に並べます。[ユニファイド表示と分割表示](/guide/work/diff/#views) を参照してください。 |

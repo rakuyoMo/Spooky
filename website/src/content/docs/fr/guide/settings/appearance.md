@@ -81,6 +81,8 @@ Spooky garde les thèmes dans `~/Library/Application Support/Spooky/Themes/`. Co
 
 La page :ui[settings.text] règle l’aspect du texte dans les diffs et le contenu des fichiers. Les couleurs viennent du thème.
 
+::screenshot[La page Texte de la fenêtre Réglages. La ligne Vue du diff présente deux images, Unifiée et Séparée, avec Unifiée sélectionnée. En dessous se trouvent les deux cases de coloration syntaxique, la case des caractères invisibles et la largeur de tabulation.]{name="settings-text" frame="window"}
+
 | Réglage | Par défaut | Ce qu’il fait |
 |---|---|---|
 | :ui[text.diffView] | :ui[diff.view.unified] | Ou :ui[diff.view.sideBySide], avec l’ancienne version à gauche et la nouvelle à droite. Consultez [Vue unifiée ou séparée](/guide/work/diff/#views). |

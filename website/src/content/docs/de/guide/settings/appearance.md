@@ -81,6 +81,8 @@ Spooky bewahrt Themen in `~/Library/Application Support/Spooky/Themes/` auf. Sie
 
 Die Seite :ui[settings.text] legt fest, wie Text in Diffs und Dateiinhalten aussieht. Die Farben kommen aus dem Thema.
 
+::screenshot[Die Seite „Text“ des Einstellungsfensters. Die Zeile „Diff-Ansicht“ zeigt zwei Bilder, „Vereinheitlicht“ und „Geteilt“, ausgewählt ist „Vereinheitlicht“. Darunter stehen die beiden Kontrollkästchen zur Syntaxhervorhebung, das Kontrollkästchen für unsichtbare Zeichen und die Tabulatorbreite.]{name="settings-text" frame="window"}
+
 | Einstellung | Standard | Wirkung |
 |---|---|---|
 | :ui[text.diffView] | :ui[diff.view.unified] | Oder :ui[diff.view.sideBySide], mit der alten Version links und der neuen rechts. Siehe [Vereinheitlicht oder geteilt](/guide/work/diff/#views). |

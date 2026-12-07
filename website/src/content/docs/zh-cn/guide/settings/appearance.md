@@ -81,6 +81,8 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 
 :ui[settings.text] 页设置 Diff 与文件内容里的文字怎样显示。颜色来自主题。
 
+::screenshot[设置窗口的文本页。Diff 视图一行有单栏、两栏两张图，选中的是单栏。下面是语法着色的两个勾选框、显示不可见字符的勾选框和 Tab 宽度。]{name="settings-text" frame="window"}
+
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | :ui[text.diffView] | :ui[diff.view.unified] | 也可以选 :ui[diff.view.sideBySide]：旧版在左，新版在右。见 [单栏与两栏](/guide/work/diff/#views)。 |
