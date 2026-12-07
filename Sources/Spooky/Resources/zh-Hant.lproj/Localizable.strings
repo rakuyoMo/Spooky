@@ -852,6 +852,9 @@
 "diff.contextMenu" = "Diff 上下文行數";
 "diff.contextLine" = "1 行";
 "diff.contextLines" = "%ld 行";
+"diff.viewMenu" = "Diff 視圖";
+"diff.view.unified" = "單欄";
+"diff.view.sideBySide" = "兩欄";
 "diff.onlyWhitespace" = "Diff 只包含空白變更。";
 "settings.text" = "文字";
 "text.syntaxColoring" = "語法著色：";

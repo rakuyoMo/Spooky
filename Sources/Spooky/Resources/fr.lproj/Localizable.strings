@@ -852,6 +852,9 @@
 "diff.contextMenu" = "Lignes de contexte du diff";
 "diff.contextLine" = "1 ligne";
 "diff.contextLines" = "%ld lignes";
+"diff.viewMenu" = "Vue du diff";
+"diff.view.unified" = "Unifiée";
+"diff.view.sideBySide" = "Séparée";
 "diff.onlyWhitespace" = "Le diff ne contient que des modifications d’espaces.";
 "settings.text" = "Texte";
 "text.syntaxColoring" = "Coloration syntaxique :";

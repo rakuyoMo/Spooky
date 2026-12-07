@@ -852,6 +852,9 @@
 "diff.contextMenu" = "Diff 컨텍스트 줄 수";
 "diff.contextLine" = "1줄";
 "diff.contextLines" = "%ld줄";
+"diff.viewMenu" = "Diff 보기 방식";
+"diff.view.unified" = "통합 보기";
+"diff.view.sideBySide" = "분할 보기";
 "diff.onlyWhitespace" = "Diff에 공백 변경 사항만 있습니다.";
 "settings.text" = "텍스트";
 "text.syntaxColoring" = "구문 색상:";

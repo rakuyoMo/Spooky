@@ -8,7 +8,7 @@ import Testing
 // MARK: - MainMenuTests
 
 /// 主菜单的结构：应用菜单的 Services，Edit 菜单的系统项、分组与子菜单，Repository、Working Copy、View 与 Window 菜单的
-/// 标题、分组与快捷键，Diff 上下文行数与窗口版式的入口，以及 Open Recent 的标题与 Clear Menu、变更集菜单的全局阈值。
+/// 标题、分组与快捷键，Diff 视图、Diff 上下文行数与窗口版式的入口，以及 Open Recent 的标题与 Clear Menu、变更集菜单的全局阈值。
 ///
 /// 系统会往 Edit 与 Window 菜单里自己插入分隔线和项，这里只核对 Spooky 加的项与分隔线，不断言菜单的总项数。
 @MainActor
@@ -26,6 +26,7 @@ struct MainMenuTests {
         try Self.expectWorkingCopyMenu()
         try Self.expectViewMenu()
         try Self.expectWindowMenu()
+        try Self.expectDiffViewMenu()
         try Self.expectDiffContextMenu()
 
         withExtendedLifetime(controller) { }
@@ -151,6 +152,57 @@ extension MainMenuTests {
                 #expect(item.state == (item.tag == selected.tag ? .on : .off))
             }
         }
+    }
+}
+
+// MARK: - Diff View Menu
+
+extension MainMenuTests {
+    /// 同一个仓库窗口依次核对：没有设置过偏好时勾在单栏；选中一项后偏好里记下的是这种视图的原始值，Diff 的宿主读的就是它，
+    /// 勾随之换到这一项；窗口显示仓库管理时两项都不可用。
+    @Test("Diff 视图菜单的勾选、写入与可用性")
+    func diffViewMenu() async throws {
+        let fixture = try await NavigationTests.makeWindow()
+
+        // 视图偏好是所有窗口共用的标准偏好，测完恢复；清掉或写入之后到恢复之前不等待，别的测试的 Diff 读不到它
+        let saved = UserDefaults.standard.object(forKey: DiffViewMode.preferenceKey)
+
+        defer {
+            UserDefaults.standard.set(saved, forKey: DiffViewMode.preferenceKey)
+            fixture.close()
+        }
+
+        let controller = fixture.controller
+        fixture.coordinator.configureMenu()
+
+        let items = try #require(Self.item("diff.viewMenu", in: Self.topMenu("menu.view")).submenu).items
+        let unified = try #require(items.first)
+        let sideBySide = try #require(items.last)
+
+        // 没有设置过：两项都可用，勾在单栏
+        UserDefaults.standard.removeObject(forKey: DiffViewMode.preferenceKey)
+
+        #expect(items.allSatisfy(controller.validateUserInterfaceItem))
+        #expect(items.map(\.state) == [.on, .off])
+
+        // 选两栏：偏好里记下它的原始值，勾换到两栏
+        controller.setDiffViewMode(sideBySide)
+
+        #expect(UserDefaults.standard.string(forKey: DiffViewMode.preferenceKey) == DiffViewMode.sideBySide.rawValue)
+        #expect(items.allSatisfy(controller.validateUserInterfaceItem))
+        #expect(items.map(\.state) == [.off, .on])
+
+        // 选回单栏：偏好与勾都回到单栏
+        controller.setDiffViewMode(unified)
+
+        #expect(UserDefaults.standard.string(forKey: DiffViewMode.preferenceKey) == DiffViewMode.unified.rawValue)
+        #expect(items.allSatisfy(controller.validateUserInterfaceItem))
+        #expect(items.map(\.state) == [.on, .off])
+
+        // 仓库管理里没有 Diff，两项都不可用
+        controller.showRepositories()
+
+        #expect(items.allSatisfy { !controller.validateUserInterfaceItem($0) })
     }
 }
 
@@ -378,6 +430,22 @@ extension MainMenuTests {
         #expect(lines[activity - 1] == "-")
         #expect(Array(lines[(activity + 1)...].prefix(2)) == ["-", row("menu.bringAll")])
         #expect(NSApp.windowsMenu === window)
+    }
+
+    /// Diff 视图的入口与变更集、上下文行数同在一组，排在两者之间；单栏与两栏各一项、不带快捷键，
+    /// 连到窗口的同一个动作上，各自带着要换成的视图：动作靠它分辨选中的是哪一项。
+    private static func expectDiffViewMenu() throws {
+        let view = try topMenu("menu.view")
+        let groups = rows(of: view).split(separator: "-").map(Array.init)
+
+        #expect(groups.contains([row("history.diffs"), row("diff.viewMenu"), row("diff.contextMenu")]))
+
+        let diffView = try #require(item("diff.viewMenu", in: view).submenu)
+        let action = #selector(RepositoryWindowController.setDiffViewMode(_:))
+
+        #expect(rows(of: diffView) == [row("diff.view.unified"), row("diff.view.sideBySide")])
+        #expect(diffView.items.map { $0.representedObject as? DiffViewMode } == [.unified, .sideBySide])
+        #expect(diffView.items.allSatisfy { $0.action == action })
     }
 
     /// 上下文行数的菜单入口列出全部档位，连到窗口的动作上，否则功能只能从底栏使用；

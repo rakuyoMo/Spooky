@@ -852,6 +852,9 @@
 "diff.contextMenu" = "Diff Context Lines";
 "diff.contextLine" = "1 line";
 "diff.contextLines" = "%ld lines";
+"diff.viewMenu" = "Diff View";
+"diff.view.unified" = "Unified";
+"diff.view.sideBySide" = "Side by Side";
 "diff.onlyWhitespace" = "Diff contains only whitespace changes.";
 "settings.text" = "Text";
 "text.syntaxColoring" = "Syntax coloring:";

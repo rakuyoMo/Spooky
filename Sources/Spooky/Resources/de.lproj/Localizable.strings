@@ -852,6 +852,9 @@
 "diff.contextMenu" = "Diff-Kontextzeilen";
 "diff.contextLine" = "1 Zeile";
 "diff.contextLines" = "%ld Zeilen";
+"diff.viewMenu" = "Diff-Ansicht";
+"diff.view.unified" = "Vereinheitlicht";
+"diff.view.sideBySide" = "Geteilt";
 "diff.onlyWhitespace" = "Der Diff enthält nur Leerzeichenänderungen.";
 "settings.text" = "Text";
 "text.syntaxColoring" = "Syntaxhervorhebung:";

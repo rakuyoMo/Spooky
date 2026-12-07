@@ -141,6 +141,7 @@ extension SpookyApplicationController {
 
         view.addItem(.separator())
         configureHistoryDiffsMenu(in: view)
+        configureDiffViewMenu(in: view)
         configureDiffContextMenu(in: view)
 
         view.addItem(.separator())
@@ -259,6 +260,22 @@ extension SpookyApplicationController {
             item.tag = threshold
             item.target = self
             changes.addItem(item)
+        }
+    }
+
+    /// Diff 视图子菜单：单栏与两栏各一项，当前的视图打勾。
+    private func configureDiffViewMenu(in view: NSMenu) {
+        let diffView = addMenu("diff.viewMenu", to: view)
+
+        // 各项共用一个动作，带着选中后要换成的视图
+        for mode in DiffViewMode.allCases {
+            let item = NSMenuItem(
+                title: mode.title,
+                action: #selector(RepositoryWindowController.setDiffViewMode(_:)),
+                keyEquivalent: ""
+            )
+            item.representedObject = mode
+            diffView.addItem(item)
         }
     }
 
