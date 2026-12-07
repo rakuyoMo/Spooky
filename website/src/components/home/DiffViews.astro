@@ -11,7 +11,8 @@ import UiLabel from '../UiLabel.astro';
  * 画框由左右两半拼成，接缝在水平正中；每一半是一张卡片，正面是单栏截图的那一半，背面是两栏截图的那一半。
  * 画面由画框（`.frame`）上的两个数决定：
  *
- * - `--pry`（0–1）：掰开的程度。0 是合拢，看起来是一张完整的截图；1 是两半各向外平移半个 `--pry-gap`，中间露出一道透的缝
+ * - `--pry`（0–1）：掰开的程度。0 是合拢，看起来是一张完整的截图；大于 0 时两半各自朝外缘的中点等比缩小，外缘不动，
+ *   中间露出一道透的缝，1 时缝宽是画框宽度的 `--pry-gap` 倍
  * - `--swap`（0–1）：换面的程度。0 是两半都显示单栏的一面，1 是都显示两栏的一面，中间是两半各自绕竖轴翻面的过程
  *
  * 平时这两个数跟着图例走：换了选中的一项，画框自己掰开、换面、再合拢；系统开了 “减弱动态效果” 时直接换。
@@ -288,12 +289,12 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
     }
 
     /*
-     * 画框：与截图同宽高比，比这一栏窄一道缝的宽度，两半掰开后正好排到这一栏的两边。
+     * 画框：与截图同宽高比，占满这一栏；掰开时两半的外缘仍在这一栏的两边。
      * 自己不铺底色，两半之间是透的。
      */
     .frame {
-        /* 完全掰开时缝的宽度：按首页那只小幽灵的大小定，它在 390 宽的页面上约 78 宽，在 1280 宽的页面上约 130 宽 */
-        --pry-gap: clamp(5.25rem, 3.75rem + 6vw, 8.75rem);
+        /* 完全掰开时缝的宽度占画框宽度的比例：首页那只小幽灵从缝里探出身子时，缝里露得出它的脸 */
+        --pry-gap: 0.14;
 
         /* 自己演的进度：0 是停在单栏，1 是停在两栏 */
         --play: 0;
@@ -305,9 +306,8 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
         --swap: calc(var(--swap-ramp) * var(--swap-ramp) * (3 - 2 * var(--swap-ramp)));
 
         position: relative;
-        width: calc(100% - var(--pry-gap));
+        width: 100%;
         aspect-ratio: 1518 / 786;
-        margin-inline: auto;
 
         /* 投影按两半合起来的轮廓投：合拢时是一整张图的投影，掰开后两半各有各的 */
         filter: drop-shadow(
@@ -338,19 +338,19 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
         display: none;
     }
 
-    /* 一半：向外平移半个缝 */
+    /* 一半：朝外缘的中点等比缩小，内缘让出半道缝；一半占画框宽度的一半，缩小的比例正好是缝宽占画框宽度的比例 */
     .half {
-        --shift: calc(var(--pry-gap) * var(--pry) / 2);
+        --reveal: calc(-2rem * var(--pry));
 
         position: absolute;
         top: 0;
         bottom: 0;
         width: 50%;
-        transform: translateX(calc(var(--shift) * var(--outward)));
+        transform: scale(calc(1 - var(--pry-gap) * var(--pry)));
     }
 
     /*
-     * 裁剪只管接缝一侧：合拢时裁掉内侧的描边，两半拼成一张图；掰开多少，内侧就露出多少。
+     * 裁剪只管接缝一侧：合拢时裁掉内侧的描边，两半拼成一张图；一掰开，内侧的描边就露出来。
      * 其余三边放出 2rem，不裁到描边与翻面时近处变大的部分。
      */
     .half[data-side='left'] {
@@ -360,14 +360,16 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
 
         /* 合拢时多出 1px 压在右半下面，接缝处不透出底色 */
         width: calc(50% + 1px * (1 - var(--pry)));
-        clip-path: inset(-2rem calc(-1 * var(--shift)) -2rem -2rem);
+        transform-origin: left center;
+        clip-path: inset(-2rem var(--reveal) -2rem -2rem);
     }
 
     .half[data-side='right'] {
         --outward: 1;
 
         right: 0;
-        clip-path: inset(-2rem -2rem -2rem calc(-1 * var(--shift)));
+        transform-origin: right center;
+        clip-path: inset(-2rem -2rem -2rem var(--reveal));
     }
 
     /* 卡片：绕自己的竖轴翻面，接缝一侧朝外翻 */
