@@ -48,10 +48,15 @@ Debajo vienen :ui[sidebar.pinned] (cuando fijas una rama), :ui[branch.group], :u
 
 La barra de la parte inferior de la barra lateral tiene un campo :ui[sidebar.filter], un botón :ui[reference.addMenu] para crear ramas y otras referencias, y :ui[sidebar.viewSettings] para elegir qué muestra la barra lateral.
 
+Para dejar más espacio a la lista y los detalles, oculta la barra lateral con el botón de la barra lateral que está junto a los botones de la ventana, al principio de la barra de herramientas, o selecciona :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). El botón se queda junto a los botones de la ventana. Haz clic en él otra vez, o selecciona :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), para volver a mostrarla. En la ventana Repositorios, la barra lateral permanece abierta.
+
+::screenshot[Una ventana de repositorio de driftwood con la barra lateral oculta. Arriba a la izquierda, el botón de la barra lateral y el botón Marcadores están junto a los botones de la ventana. A la izquierda, el área de commit está encima de nueve archivos modificados, con src/alerts.ts seleccionado, y la columna derecha muestra sus cambios en el stage. Entre las dos columnas ocupan todo el ancho de la ventana.]{name="tour-window-collapsed" frame="window"}
+
 ### Barra de herramientas {#toolbar}
 
 De izquierda a derecha, la barra de herramientas tiene estos botones:
 
+- El botón de la barra lateral: oculta o muestra la barra lateral (<kbd>⌃⌘S</kbd>). Oculto en ventanas estrechas y en la ventana Repositorios.
 - :ui[toolbar.bookmarks]: vuelve a la vista Repositorios
 - :ui[toolbar.previous] y :ui[toolbar.next]: van atrás y adelante por las vistas que has visitado
 - :ui[toolbar.finder] y :ui[toolbar.terminal]: muestran la carpeta del repositorio en el Finder, o la abren en un terminal
@@ -82,10 +87,10 @@ Cuando la ventana es demasiado estrecha para tres columnas, cambia a un diseño 
 2. La lista de la vista actual
 3. Los detalles de lo que está seleccionado en la lista
 
-- La fila de vistas tiene las vistas que están bajo :ui[workspace.group] en la barra lateral. Desplaza la fila hacia los lados para llegar a las que no caben. Para las ramas, las etiquetas, los remotos y las demás vistas, haz clic en :ui[sidebar.menu] al principio de la fila. La barra lateral se abre encima de la vista. Haz clic otra vez en :ui[sidebar.menu], o fuera de la barra lateral, para cerrarla.
+- La fila de vistas tiene las vistas que están bajo :ui[workspace.group] en la barra lateral. Desplaza la fila hacia los lados para llegar a las que no caben. Para las ramas, las etiquetas, los remotos y las demás vistas, haz clic en :ui[sidebar.menu] al principio de la fila. La barra lateral se abre encima de la vista. Haz clic otra vez en :ui[sidebar.menu], pulsa <kbd>⌃⌘S</kbd> o haz clic fuera de la barra lateral para cerrarla.
 - Con la rueda del ratón, mantén pulsada <kbd>⇧</kbd> para desplazarte lateralmente. La fila se desplaza para mantener visible la vista activa.
 - La lista está encima de los detalles. Arrastra la línea que los separa para dar más espacio a uno de los dos.
-- :ui[toolbar.bookmarks], :ui[toolbar.previous] y :ui[toolbar.next] van delante del título de la ventana y se quedan siempre en la barra de herramientas, junto con el campo de búsqueda. Los demás botones que no caben pasan al menú » del final de la barra de herramientas. :ui[sync.fetch], :ui[sync.pull] y :ui[sync.push] son los últimos en pasar.
+- :ui[toolbar.bookmarks], :ui[toolbar.previous] y :ui[toolbar.next] van delante del título de la ventana y se quedan siempre en la barra de herramientas, junto con el campo de búsqueda. Los demás botones que no caben pasan al menú » del final de la barra de herramientas. :ui[sync.fetch], :ui[sync.pull] y :ui[sync.push] son los últimos en pasar. Aquí el botón de la barra lateral al principio de la barra de herramientas está oculto; usa en su lugar :ui[sidebar.menu] en la fila de vistas.
 
 La vista en la que estás, tu selección y el mensaje de commit que estás escribiendo se mantienen cuando cambia el diseño.
 

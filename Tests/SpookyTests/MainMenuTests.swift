@@ -317,7 +317,8 @@ extension MainMenuTests {
     }
 
     /// View 菜单：工作区状态的两种显示带 ⌃⌘T、⌃⌘L，Show Assume-Unchanged Items 不带快捷键；
-    /// 变更集的阈值上方有一行不可选的标题；窗口版式的三项连到窗口的动作上，标签是取版式的方式，否则版式固定不了。
+    /// 变更集的阈值上方有一行不可选的标题；窗口版式的三项连到窗口的动作上，标签是取版式的方式，否则版式固定不了；
+    /// 侧边栏切换排在窗口版式与隐藏窗口标题之间，⌃⌘S 在整个主菜单里只属于它。
     private static func expectViewMenu() throws {
         let view = try topMenu("menu.view")
         let status = try #require(item("files.statusMenu", in: view).submenu)
@@ -344,6 +345,24 @@ extension MainMenuTests {
         #expect(rows(of: layout) == [row("menu.layout.automatic"), row("menu.layout.narrow"), row("menu.layout.wide")])
         #expect(layout.items.map(\.tag) == modes.map(\.rawValue))
         #expect(layout.items.allSatisfy { $0.action == #selector(RepositoryWindowController.setLayoutMode(_:)) })
+
+        // 侧边栏切换排在窗口版式之后、隐藏窗口标题之前，⌃⌘S 在整个主菜单里只属于它
+        let layoutItem = try item("menu.layout", in: view)
+        let sidebarItem = try item("menu.hideSidebar", in: view)
+        let titleItem = try item("menu.hideWindowTitle", in: view)
+
+        let layoutIndex = try #require(view.items.firstIndex(of: layoutItem))
+        let sidebarIndex = try #require(view.items.firstIndex(of: sidebarItem))
+        let titleIndex = try #require(view.items.firstIndex(of: titleItem))
+
+        #expect(layoutIndex < sidebarIndex && sidebarIndex < titleIndex)
+        #expect(shortcut(of: sidebarItem) == "⌃⌘S")
+        #expect(sidebarItem.action == #selector(RepositoryWindowController.toggleSidebarVisibility))
+
+        let mainMenu = try #require(NSApp.mainMenu)
+        let controlCommandS = allItems(in: mainMenu).filter { shortcut(of: $0) == "⌃⌘S" }
+
+        #expect(controlCommandS.map(\.action) == [#selector(RepositoryWindowController.toggleSidebarVisibility)])
     }
 
     /// Window 菜单：最小化与缩放一组，Activity 一组，前置全部窗口一组。

@@ -358,6 +358,9 @@ final class RequestServer: URLProtocol, @unchecked Sendable {
         /// 项目里的编号。
         let iid: Int
 
+        /// 标题。
+        var title = "t"
+
         /// GitLab 的状态：`opened`、`merged` 或 `closed`。
         let state: String
 
@@ -387,7 +390,7 @@ final class RequestServer: URLProtocol, @unchecked Sendable {
             let pipeline = pipeline.map { #"{"id":\#(100 + iid),"project_id":1,"status":"\#($0)"}"# } ?? "null"
 
             return """
-                {"iid":\(iid),"title":"t","state":"\(state)","source_branch":"\(branch)","target_branch":"main",
+                {"iid":\(iid),"title":"\(title)","state":"\(state)","source_branch":"\(branch)","target_branch":"main",
                 "source_project_id":1,"target_project_id":1,"created_at":"2023-11-14T00:00:00Z",
                 "updated_at":"2023-11-14T00:00:00Z","sha":"\(sha)","labels":\(labels),"head_pipeline":\(pipeline)}
                 """
@@ -408,7 +411,7 @@ final class RequestServer: URLProtocol, @unchecked Sendable {
         /// 各个作业日志的原文。
         var trace = "section_start:1:step_script\r\u{1B}[0KRunning\nfirst\n"
 
-        /// 读取详情、作业与日志时回 500。
+        /// 读取详情、作业与日志或写请求时回 500。
         var fails = false
 
         /// 收到的请求的地址，按先后。
@@ -538,7 +541,7 @@ extension RequestServer {
         return (Array(listed.dropFirst((page - 1) * size).prefix(size)), page * size < listed.count ? page + 1 : nil)
     }
 
-    /// 新建标签，或按 `add_labels` 与 `remove_labels` 改动请求的标签。
+    /// 新建标签，或按 `add_labels`、`remove_labels` 与 `title` 改动请求的标签或标题。
     private static func write(_ request: URLRequest, path: String, in content: inout Content) -> (Int, String) {
         let body = body(of: request)
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: String] ?? [:]
@@ -548,6 +551,10 @@ extension RequestServer {
 
         content.writes.append((request.httpMethod ?? "") + " " + path + " " + String(decoding: sorted, as: UTF8.self))
 
+        guard !content.fails else {
+            return (500, #"{"message":"500 Internal Server Error"}"#)
+        }
+
         if path.hasSuffix("/labels"), let name = fields["name"] {
             content.projectLabels.append(name)
             return (201, "{}")
@@ -555,6 +562,10 @@ extension RequestServer {
 
         guard let index = content.entries.firstIndex(where: { path.hasSuffix("/merge_requests/\($0.iid)") }) else {
             return (404, #"{"message":"404 Not Found"}"#)
+        }
+
+        if let title = fields["title"] {
+            content.entries[index].title = title
         }
 
         if let added = fields["add_labels"] {

@@ -48,10 +48,15 @@ Darunter folgen :ui[sidebar.pinned] (sobald Sie einen Branch anheften), :ui[bran
 
 Die Leiste unten in der Seitenleiste enthält das Feld :ui[sidebar.filter], die Taste :ui[reference.addMenu] zum Erstellen von Branches und anderen Referenzen sowie :ui[sidebar.viewSettings], um festzulegen, was die Seitenleiste zeigt.
 
+Um mehr Platz für die Liste und die Details zu schaffen, blenden Sie die Seitenleiste mit der Seitenleistentaste neben den Fenstertasten am Anfang der Symbolleiste aus, oder wählen Sie :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). Die Taste bleibt neben den Fenstertasten. Klicken Sie erneut darauf oder wählen Sie :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), um die Seitenleiste wieder einzublenden. Im Fenster „Repositorys“ bleibt die Seitenleiste geöffnet.
+
+::screenshot[Ein Repository-Fenster für driftwood mit ausgeblendeter Seitenleiste. Oben links neben den Fenstertasten stehen die Seitenleistentaste und die Taste Lesezeichen. Links befindet sich der Commit-Bereich über neun geänderten Dateien, von denen src/alerts.ts ausgewählt ist, und rechts stehen deren gestagte Änderungen. Zusammen füllen beide Spalten die Breite des Fensters.]{name="tour-window-collapsed" frame="window"}
+
 ### Symbolleiste {#toolbar}
 
 Von links nach rechts enthält die Symbolleiste diese Tasten:
 
+- Die Seitenleistentaste: die Seitenleiste aus- oder einblenden (<kbd>⌃⌘S</kbd>). In schmalen Fenstern und im Fenster „Repositorys“ ausgeblendet.
 - :ui[toolbar.bookmarks]: zurück zur Ansicht „Repositorys“
 - :ui[toolbar.previous] und :ui[toolbar.next]: vor und zurück durch die Ansichten, die Sie besucht haben
 - :ui[toolbar.finder] und :ui[toolbar.terminal]: den Ordner des Repositorys im Finder zeigen oder im Terminal öffnen
@@ -82,10 +87,10 @@ Wird das Fenster zu schmal für drei Spalten, wechselt es in ein Layout für sch
 2. Die Liste der aktuellen Ansicht
 3. Details zu dem, was in der Liste ausgewählt ist
 
-- Die Ansichtszeile enthält die Ansichten, die in der Seitenleiste unter :ui[workspace.group] stehen. Was nicht hineinpasst, erreichen Sie, indem Sie die Zeile seitwärts scrollen. Für Branches, Tags, Remotes und die übrigen Ansichten klicken Sie am Anfang der Zeile auf :ui[sidebar.menu]. Die Seitenleiste öffnet sich über der Ansicht. Klicken Sie erneut auf :ui[sidebar.menu] oder neben die Seitenleiste, um sie zu schließen.
+- Die Ansichtszeile enthält die Ansichten, die in der Seitenleiste unter :ui[workspace.group] stehen. Was nicht hineinpasst, erreichen Sie, indem Sie die Zeile seitwärts scrollen. Für Branches, Tags, Remotes und die übrigen Ansichten klicken Sie am Anfang der Zeile auf :ui[sidebar.menu]. Die Seitenleiste öffnet sich über der Ansicht. Klicken Sie erneut auf :ui[sidebar.menu], drücken Sie <kbd>⌃⌘S</kbd> oder klicken Sie neben die Seitenleiste, um sie zu schließen.
 - Halten Sie beim Scrollen mit dem Mausrad <kbd>⇧</kbd> gedrückt. Die Zeile scrollt automatisch, damit die aktive Ansicht sichtbar bleibt.
 - Die Liste steht über den Details. Ziehen Sie die Linie dazwischen, um einem der beiden mehr Platz zu geben.
-- :ui[toolbar.bookmarks], :ui[toolbar.previous] und :ui[toolbar.next] stehen vor dem Fenstertitel und bleiben zusammen mit dem Suchfeld immer in der Symbolleiste. Andere Tasten, die nicht mehr hineinpassen, wandern in das Menü » am Ende der Symbolleiste. :ui[sync.fetch], :ui[sync.pull] und :ui[sync.push] wandern als letzte dorthin.
+- :ui[toolbar.bookmarks], :ui[toolbar.previous] und :ui[toolbar.next] stehen vor dem Fenstertitel und bleiben zusammen mit dem Suchfeld immer in der Symbolleiste. Andere Tasten, die nicht mehr hineinpassen, wandern in das Menü » am Ende der Symbolleiste. :ui[sync.fetch], :ui[sync.pull] und :ui[sync.push] wandern als letzte dorthin. Die Seitenleistentaste am Anfang der Symbolleiste ist hier ausgeblendet; verwenden Sie stattdessen :ui[sidebar.menu] in der Ansichtszeile.
 
 Die aktuelle Ansicht, Ihre Auswahl und die Commit-Nachricht, an der Sie schreiben, bleiben beim Wechsel des Layouts erhalten.
 

@@ -25,8 +25,17 @@ import {
     toggleFile,
     unpushedCommits,
 } from './model.ts';
-import { availableSources, createRequest, requestChanges, requestCommits, sampleRequests, visibleRequests } from './pull-requests.ts';
+import {
+    availableSources,
+    createRequest,
+    requestChanges,
+    requestCommits,
+    sampleRequests,
+    updateRequestTitle,
+    visibleRequests,
+} from './pull-requests.ts';
 import { quickScore } from './quick.ts';
+import { createUi } from './render/context.ts';
 import { demoKeys, demoStrings, format } from './text.ts';
 
 /*
@@ -234,6 +243,48 @@ test('标题框粘贴多行文字：开头的空行之后第一行是标题，�
         subject: '',
         body: 'Existing',
     });
+});
+
+test('侧边栏初始状态、文案键登记与 PR 标题更新规则', () => {
+    // 侧边栏初始展开，文案键覆盖侧边栏切换与 PR 标题、描述编辑对话框
+    assert.equal(createUi(data).sidebarCollapsed, false);
+
+    const keys: ReadonlySet<string> = new Set(demoKeys);
+    const requiredKeys = [
+        'menu.hideSidebar',
+        'menu.showSidebar',
+        'pr.editTitle.title',
+        'pr.editTitle.message',
+        'pr.editDescription.title',
+        'pr.editDescription.message',
+    ];
+
+    for (const key of requiredKeys) {
+        assert.ok(keys.has(key), `缺少文案键 ${key}`);
+    }
+
+    // 校验打开中请求的标题更新：拒绝空白与未改动，保留其他字段并修剪首尾空白
+    const open = sampleRequests(data).find((request) => request.status === 'open');
+
+    assert.ok(open);
+    assert.equal(updateRequestTitle(open, ''), null);
+    assert.equal(updateRequestTitle(open, '   \t\n  '), null);
+    assert.equal(updateRequestTitle(open, open.title), null);
+    assert.equal(updateRequestTitle(open, `  ${open.title}  `), null);
+
+    const renamed = updateRequestTitle(open, '  Refine heading spacing  ');
+
+    assert.ok(renamed);
+    assert.equal(renamed.title, 'Refine heading spacing');
+    assert.equal(renamed.description, open.description);
+    assert.equal(renamed.id, open.id);
+
+    // 已关闭或已合并的请求禁止修改标题
+    const closed = { ...open, status: 'closed' as const };
+    const merged = { ...open, status: 'merged' as const };
+
+    assert.equal(updateRequestTitle(closed, 'New title'), null);
+    assert.equal(updateRequestTitle(merged, 'New title'), null);
 });
 
 // MARK: - Helpers

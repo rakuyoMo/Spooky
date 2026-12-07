@@ -48,10 +48,15 @@ Below it come :ui[sidebar.pinned] (once you pin a branch), :ui[branch.group], :u
 
 The bar at the bottom of the sidebar has a :ui[sidebar.filter] field, an :ui[reference.addMenu] button for creating branches and other references, and :ui[sidebar.viewSettings] for choosing what the sidebar shows.
 
+To make more room for the list and details, hide the sidebar with the sidebar button next to the window buttons at the start of the toolbar, or choose :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). The button stays next to the window buttons. Click it again, or choose :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), to bring the sidebar back. In the Repositories window, the sidebar stays open.
+
+::screenshot[A repository window for driftwood with the sidebar hidden. The sidebar and bookmarks buttons sit next to the window buttons at the top left. On the left, the commit area sits above nine changed files with src/alerts.ts selected, and the right side shows its staged changes. Together the two columns fill the width of the window.]{name="tour-window-collapsed" frame="window"}
+
 ### Toolbar {#toolbar}
 
 From left to right, the toolbar has these buttons:
 
+- The sidebar button: hide or show the sidebar (<kbd>⌃⌘S</kbd>). Hidden in narrow windows and in the Repositories window.
 - :ui[toolbar.bookmarks]: back to the Repositories view
 - :ui[toolbar.previous] and :ui[toolbar.next]: move back and forward through the views you visited
 - :ui[toolbar.finder] and :ui[toolbar.terminal]: show the repository folder in Finder, or open it in a terminal
@@ -82,10 +87,10 @@ When the window gets too narrow for three columns, it switches to a narrow layou
 2. The list for the current view
 3. Details of what is selected in the list
 
-- The view row has the views listed under :ui[workspace.group] in the sidebar. Scroll the row sideways to reach the ones that don’t fit. For branches, tags, remotes, and the other views, click :ui[sidebar.menu] at the start of the row. The sidebar opens on top of the view. Click :ui[sidebar.menu] again, or click outside the sidebar, to close it.
+- The view row has the views listed under :ui[workspace.group] in the sidebar. Scroll the row sideways to reach the ones that don’t fit. For branches, tags, remotes, and the other views, click :ui[sidebar.menu] at the start of the row. The sidebar opens on top of the view. Click :ui[sidebar.menu] again, press <kbd>⌃⌘S</kbd>, or click outside the sidebar, to close it.
 - With a mouse wheel, hold <kbd>⇧</kbd> to scroll sideways. The row scrolls to keep the active view visible.
 - The list sits above the details. Drag the line between them to give one of them more room.
-- :ui[toolbar.bookmarks], :ui[toolbar.previous], and :ui[toolbar.next] sit before the window title, and they stay on the toolbar along with the search field. Other buttons that don’t fit move into the » menu at the end of the toolbar. :ui[sync.fetch], :ui[sync.pull], and :ui[sync.push] are the last to go.
+- :ui[toolbar.bookmarks], :ui[toolbar.previous], and :ui[toolbar.next] sit before the window title, and they stay on the toolbar along with the search field. Other buttons that don’t fit move into the » menu at the end of the toolbar. :ui[sync.fetch], :ui[sync.pull], and :ui[sync.push] are the last to go. The sidebar button at the start of the toolbar is hidden here; use :ui[sidebar.menu] in the view row instead.
 
 The view you’re in, your selection, and the commit message you’re writing stay as they are when the layout changes.
 

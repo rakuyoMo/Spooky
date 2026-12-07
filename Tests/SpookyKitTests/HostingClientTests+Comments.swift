@@ -5,11 +5,11 @@ import Testing
 
 // MARK: - Comments
 
-/// 讨论：评论的作者、更新时间与顺序，修改与删除评论、回复评论、只改描述；与 ``HostingClientTests`` 同属一组依次执行。
+/// 讨论：评论的作者、更新时间与顺序，修改与删除评论、回复评论、只改描述与标题；与 ``HostingClientTests`` 同属一组依次执行。
 extension HostingClientTests {
     /// GitHub：评论的作者带上头像地址，用户对象没有名字，评论带上更新时间；评论按 issue comment 的编号修改与删除，
-    /// 描述只发 `body`，不带标题与目标分支；Pull Request 评论不能回复，不发请求就失败。
-    @Test("GitHub 的评论：作者与更新时间、修改与删除、修改描述、不支持回复")
+    /// 描述只发 `body`、标题只发 `title`，不带其它字段；Pull Request 评论不能回复，不发请求就失败。
+    @Test("GitHub 的评论：作者与更新时间、修改与删除、修改描述与标题、不支持回复")
     func githubComments() async throws {
         let github = """
             [{"id":1,"body":"看过了","user":{"login":"bob","avatar_url":"https://avatars.githubusercontent.com/u/2?v=4"},
@@ -38,7 +38,7 @@ extension HostingClientTests {
         #expect(comments.map(\.updatedAt) == [Self.date("2026-10-04T00:00:00Z"), Self.date("2026-10-05T00:00:00Z")])
         #expect(comments.last.map(\.body.isEmpty) ?? false)
 
-        // 修改与删除评论、修改描述
+        // 修改与删除评论、修改描述与标题
         let requests = HostingStub.respond { request in
             request.httpMethod == "DELETE" ? (204, [:], Data()) : (200, [:], Data("{}".utf8))
         }
@@ -46,15 +46,17 @@ extension HostingClientTests {
         try await client.editComment(5, body: "改过的 **内容**", on: id)
         try await client.deleteComment(5, on: id)
         try await client.updateDescription("新的描述", of: id)
+        try await client.updateTitle("新的标题", of: id)
 
         let sent = requests.withLock { $0 }
 
-        #expect(sent.map { $0.httpMethod ?? "" } == ["PATCH", "DELETE", "PATCH"])
+        #expect(sent.map { $0.httpMethod ?? "" } == ["PATCH", "DELETE", "PATCH", "PATCH"])
 
         #expect(
             sent.map { $0.url?.absoluteString ?? "" } == [
                 "https://api.github.com/repos/o/r/issues/comments/5",
                 "https://api.github.com/repos/o/r/issues/comments/5",
+                "https://api.github.com/repos/o/r/pulls/7",
                 "https://api.github.com/repos/o/r/pulls/7",
             ]
         )
@@ -62,6 +64,7 @@ extension HostingClientTests {
         #expect(try Self.payload(of: sent[0]) == ["body": "改过的 **内容**"])
         #expect(HostingStub.body(of: sent[1]).isEmpty)
         #expect(try Self.payload(of: sent[2]) == ["body": "新的描述"])
+        #expect(try Self.payload(of: sent[3]) == ["title": "新的标题"])
 
         // 不支持回复
         let replies = HostingStub.respond { _ in (200, [:], Data("{}".utf8)) }
@@ -130,9 +133,9 @@ extension HostingClientTests {
         )
     }
 
-    /// GitLab：评论是 Merge Request 下的 note，描述只发 `description`，删除回 204 没有响应体；
+    /// GitLab：评论是 Merge Request 下的 note，描述只发 `description`、标题只发 `title`，删除回 204 没有响应体；
     /// 回复时逐页读讨论，在含这条评论的讨论里加一条，找不到时报不存在，不发回复。
-    @Test("GitLab 修改与删除评论、修改描述，跨页找到所在的讨论回复")
+    @Test("GitLab 修改与删除评论、修改描述与标题，跨页找到所在的讨论回复")
     func gitlabCommentWrites() async throws {
         let requests = HostingStub.respond { request in
             request.httpMethod == "DELETE" ? (204, [:], Data()) : (200, [:], Data("{}".utf8))
@@ -144,16 +147,25 @@ extension HostingClientTests {
         try await client.editComment(9, body: "改过", on: nested)
         try await client.deleteComment(9, on: nested)
         try await client.updateDescription("", of: nested)
+        try await client.updateTitle("新的标题", of: nested)
 
         let sent = requests.withLock { $0 }
         let request = "https://gitlab.com/api/v4/projects/group%2Fsub%2Fproject/merge_requests/3"
 
-        #expect(sent.map { $0.httpMethod ?? "" } == ["PUT", "DELETE", "PUT"])
-        #expect(sent.map { $0.url?.absoluteString ?? "" } == [request + "/notes/9", request + "/notes/9", request])
+        #expect(sent.map { $0.httpMethod ?? "" } == ["PUT", "DELETE", "PUT", "PUT"])
+        #expect(
+            sent.map { $0.url?.absoluteString ?? "" } == [
+                request + "/notes/9",
+                request + "/notes/9",
+                request,
+                request,
+            ]
+        )
         #expect(try Self.payload(of: sent[0]) == ["body": "改过"])
 
-        // 清空描述同样只发描述一项
+        // 清空描述与修改标题都只发对应的单项字段
         #expect(try Self.payload(of: sent[2]) == ["description": ""])
+        #expect(try Self.payload(of: sent[3]) == ["title": "新的标题"])
 
         // 回复：所在的讨论在第二页
         let first = #"[{"id":"aaa111","individual_note":true,"notes":[{"id":1}]}]"#

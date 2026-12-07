@@ -27,6 +27,21 @@ const overflowable: { item: string; icon: IconName; label: DemoKey; action: stri
     { item: 'refresh', icon: 'refresh', label: 'action.refresh', action: 'unavailable' },
 ];
 
+/** 常规版式红绿灯旁的侧边栏切换按钮，收起与展开侧边栏时原地不动；极窄版式由样式隐藏。 */
+export function renderSidebarToggle({ text, ui }: RenderContext): string {
+    return (
+        `<div class="sd-glass sd-round">` +
+        button({
+            action: 'toggle-regular-sidebar',
+            className: 'sd-tool',
+            content: icon('sidebar'),
+            label: text.t(ui.sidebarCollapsed ? 'menu.showSidebar' : 'menu.hideSidebar'),
+            pressed: !ui.sidebarCollapsed,
+        }) +
+        `</div>`
+    );
+}
+
 /** 极窄版式里的书签按钮，后退、前进与标题、副标题。 */
 export function renderTitle(context: RenderContext): string {
     const { data, text, ui } = context;

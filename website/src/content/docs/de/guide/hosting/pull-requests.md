@@ -106,8 +106,11 @@ Auf GitLab können Sie außerdem mit :ui[pullRequests.comment.reply] auf jeden K
 
 Bei Ihrem eigenen Request können Sie außerdem:
 
+- Den Titel ändern: Klicken Sie neben dem Titel auf :ui[pullRequests.edit], oder klicken Sie mit der rechten Maustaste auf den Kopf und wählen Sie :ui[pullRequests.editTitle.menu] aus dem Menü.
 - Die Beschreibung ändern: Klicken Sie daneben auf :ui[pullRequests.edit], oder klicken Sie mit der rechten Maustaste darauf und wählen Sie :ui[pullRequests.editDescription.menu] aus dem Menü.
 - Titel, Beschreibung und Ziel-Branch ändern: Doppelklicken Sie in der Liste auf den Request, oder klicken Sie mit der rechten Maustaste darauf und wählen Sie :ui[pr.edit.menu]{1="#12"} aus dem Menü. Die Quelle und das Zielprojekt bleiben, wie sie sind.
+
+::screenshot[Das Dialogfenster zum Bearbeiten des Titels eines Merge Requests mit App-Symbol, Überschrift und Beschreibung. Das Titelfeld enthält Add metric/imperial units toggle, und unten rechts stehen die Tasten Abbrechen und Änderungen sichern.]{name="hosting-edit-title" frame="dialog"}
 
 ## Labels bearbeiten {#labels}
 

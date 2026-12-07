@@ -1972,6 +1972,8 @@
 "navigation.forward" = "Forward";
 "navigation.back.tip" = "Navigates to the previous view";
 "navigation.forward.tip" = "Navigates to the next view";
+"menu.hideSidebar" = "Hide Sidebar";
+"menu.showSidebar" = "Show Sidebar";
 "menu.hideWindowTitle" = "Hide Window Title";
 "menu.showWindowTitle" = "Show Window Title";
 "menu.showToolbar" = "Show Toolbar";
@@ -2765,6 +2767,10 @@
 "mr.editDescription.title" = "Edit Merge Request Description";
 "pr.editDescription.message" = "Updates the pull request description with the entered text.";
 "mr.editDescription.message" = "Updates the merge request description with the entered text.";
+"pr.editTitle.title" = "Edit Pull Request Title";
+"mr.editTitle.title" = "Edit Merge Request Title";
+"pr.editTitle.message" = "Updates the pull request title with the entered text.";
+"mr.editTitle.message" = "Updates the merge request title with the entered text.";
 "pullRequests.account" = "Account:";
 "pullRequests.addComment" = "Add Comment";
 "pullRequests.associate" = "Associate…";
@@ -2812,6 +2818,7 @@
 "pullRequests.deleteComment.menu" = "Delete Comment…";
 "pullRequests.deleteComment.submit" = "Delete Comment";
 "pullRequests.editDescription.menu" = "Edit Description…";
+"pullRequests.editTitle.menu" = "Edit Title…";
 "pullRequests.commits" = "Commits";
 "pullRequests.commitGroup" = "%1$ld commits added on %2$@";
 "pullRequests.commitGroup.one" = "1 commit added on %@";

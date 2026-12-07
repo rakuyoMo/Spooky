@@ -8,7 +8,15 @@ import type { DemoText } from '../text.ts';
  */
 
 /** 可打开的演示表单。 */
-export type DemoForm = 'pr-create' | 'pr-edit' | 'pr-comment' | 'pr-checkout' | 'pr-close' | 'pr-merge' | 'location';
+export type DemoForm =
+    | 'pr-create'
+    | 'pr-edit-title'
+    | 'pr-edit-description'
+    | 'pr-comment'
+    | 'pr-checkout'
+    | 'pr-close'
+    | 'pr-merge'
+    | 'location';
 
 /** 仓库设置的分段。 */
 export const settingsPages = ['general', 'lfs', 'ignores', 'excludes'] as const;
@@ -68,6 +76,9 @@ export interface UiState {
     /** 极窄版式里侧边栏盖在主视图上。 */
     sidebarOpen: boolean;
 
+    /** 常规版式里外层侧边栏收起。 */
+    sidebarCollapsed: boolean;
+
     /** 后退与前进能回到的位置。 */
     back: Place[];
     forward: Place[];
@@ -121,6 +132,7 @@ export function createUi(data: RepoData): UiState {
         pinned: false,
         closedGroups: [],
         sidebarOpen: false,
+        sidebarCollapsed: false,
         back: [],
         forward: [],
     };

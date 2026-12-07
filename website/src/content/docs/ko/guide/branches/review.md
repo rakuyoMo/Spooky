@@ -45,7 +45,9 @@ description: "로컬 브랜치를 기준 브랜치와 비교하고, 정리해도
 
 :ui[compare.commits]은 브랜치가 기준 브랜치에서 갈라진 뒤에 만든 커밋을 나열합니다. :ui[history.changeset]는 그 커밋들이 무엇을 바꿨는지 보여 줍니다. 둘 위의 요약에는 :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], :ui[review.summary.mergeStatus]가 표시됩니다.
 
-:ui[history.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다.
+:ui[history.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다. 모든 파일의 변경 사항을 보이거나 가리려면 목록 위의 :ui[history.expandAll]나 :ui[history.collapseAll]를 클릭하거나, <kbd>⌃⌘→</kbd> 또는 <kbd>⌃⌘←</kbd>를 누릅니다.
+
+::screenshot[브랜치 검토의 feature/units-toggle → main 세부사항 영역. 변경 세트가 선택되어 있습니다. 요약 아래에 모두 접기 버튼과 파일 수가 있고, 그 아래에 펼쳐져 구문이 강조된 README.md의 변경 사항이 표시됩니다.]{name="branches-review-changeset" frame="closeup"}
 
 브랜치 여러 개를 한꺼번에 선택할 수 있습니다. 예를 들어 함께 보관하거나 삭제할 때 씁니다.
 

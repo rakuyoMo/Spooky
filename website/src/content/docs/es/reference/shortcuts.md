@@ -56,6 +56,7 @@ Un atajo solo funciona mientras su ítem de menú está disponible. Cuando un í
 | <kbd>⌃⌥⌘C</kbd> | :ui[menu.view > history.title > history.compareBranches] |
 | <kbd>⌃⌘→</kbd> | :ui[menu.view > history.diffs > history.expandAll] |
 | <kbd>⌃⌘←</kbd> | :ui[menu.view > history.diffs > history.collapseAll] |
+| <kbd>⌃⌘S</kbd> | :ui[menu.view > menu.hideSidebar] / :ui[menu.showSidebar] |
 
 ### Edición y búsqueda {#edit}
 

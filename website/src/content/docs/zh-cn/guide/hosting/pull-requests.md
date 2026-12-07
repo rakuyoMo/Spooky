@@ -106,8 +106,11 @@ GitLab 在 Merge Request 关闭或合并 14 天后不再保留它的提交。这
 
 自己的请求，还可以：
 
+- 修改标题：点标题旁边的 :ui[pullRequests.edit]，或者右键点按头部，选 :ui[pullRequests.editTitle.menu]。
 - 修改描述：点描述旁边的 :ui[pullRequests.edit]，或者右键点按它，选 :ui[pullRequests.editDescription.menu]。
 - 修改标题、描述和目标分支：在列表里连按这个请求，或者右键点按它，选 :ui[pr.edit.menu]{1="#12"}。源和目标项目不能改。
+
+::screenshot[编辑 Merge Request 标题的对话框，包含应用图标、标题和说明。标题输入框里填着 Add metric/imperial units toggle，右下角是取消和保存修改按钮。]{name="hosting-edit-title" frame="dialog"}
 
 ## 编辑标签 {#labels}
 

@@ -5,6 +5,8 @@
 /** 演示窗口用到的全部资源键；带 `.one` 的是数量为 1 时 App 换用的写法。 */
 export const demoKeys = [
     // 工具栏
+    'menu.hideSidebar',
+    'menu.showSidebar',
     'toolbar.bookmarks',
     'navigation.back',
     'navigation.forward',
@@ -143,8 +145,10 @@ export const demoKeys = [
     'pr.create.title',
     'pr.create.message',
     'pr.create.submit',
-    'pr.edit.title',
-    'pr.edit.message',
+    'pr.editTitle.title',
+    'pr.editTitle.message',
+    'pr.editDescription.title',
+    'pr.editDescription.message',
     'pr.comment.title',
     'pr.comment.message',
     'pr.checkout.title',

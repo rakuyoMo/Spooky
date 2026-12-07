@@ -19,7 +19,14 @@ import {
     toggleFile,
 } from './model.ts';
 import type { PullRequest, RequestLabel } from './pull-requests.ts';
-import { createRequest, requestChanges, requestLabels, requestPages, visibleRequests } from './pull-requests.ts';
+import {
+    createRequest,
+    requestChanges,
+    requestLabels,
+    requestPages,
+    updateRequestTitle,
+    visibleRequests,
+} from './pull-requests.ts';
 import type { DemoForm, Place, RenderContext, UiState } from './render/context.ts';
 import { createUi, locationMethods, settingsPages } from './render/context.ts';
 import { quickItems } from './render/overlays.ts';
@@ -72,7 +79,14 @@ const messageArea = '.sd-commit :is(.sd-field, .sd-details)';
 
 /** 窗口上能通过按钮打开的表单。 */
 const demoForms: readonly DemoForm[] = [
-    'pr-create', 'pr-edit', 'pr-comment', 'pr-checkout', 'pr-close', 'pr-merge', 'location',
+    'pr-create',
+    'pr-edit-title',
+    'pr-edit-description',
+    'pr-comment',
+    'pr-checkout',
+    'pr-close',
+    'pr-merge',
+    'location',
 ];
 
 /** 启动演示。 */
@@ -202,6 +216,7 @@ class Demo {
 
         this.frame.dataset.view = this.state.view;
         this.frame.toggleAttribute('data-sidebar-open', this.ui.sidebarOpen);
+        this.frame.toggleAttribute('data-sidebar-collapsed', this.ui.sidebarCollapsed);
         this.frame
             .querySelector('.sd-quick-input')
             ?.setAttribute('aria-activedescendant', `sd-quick-${this.ui.quickIndex}`);
@@ -338,6 +353,9 @@ class Demo {
                 break;
             case 'toggle-sidebar':
                 this.update(this.state, { sidebarOpen: !this.ui.sidebarOpen });
+                break;
+            case 'toggle-regular-sidebar':
+                this.update(this.state, { sidebarCollapsed: !this.ui.sidebarCollapsed });
                 break;
             case 'more':
                 this.toggleOverflow(source);
@@ -629,12 +647,19 @@ class Demo {
         let changed: PullRequest;
 
         switch (action) {
-            case 'pr-edit':
-                if (!read('title')) {
+            case 'pr-edit-title': {
+                // 校验请求状态与新标题，无效或未改动时直接返回
+                const updated = updateRequestTitle(request, read('title'));
+
+                if (!updated) {
                     return;
                 }
 
-                changed = { ...request, title: read('title'), description: read('description') };
+                changed = updated;
+                break;
+            }
+            case 'pr-edit-description':
+                changed = { ...request, description: read('description') };
                 break;
             case 'pr-comment':
                 if (!read('comment')) {
@@ -793,6 +818,25 @@ class Demo {
         if (command && event.shiftKey && event.key.toLowerCase() === 'a') {
             event.preventDefault();
             this.openOverlay('quick', target);
+            return;
+        }
+
+        // ⌃⌘S 切换侧边栏：常规版式收起或展开外层栏，极窄版式开合抽屉
+        if (
+            event.ctrlKey &&
+            event.metaKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === 's'
+        ) {
+            event.preventDefault();
+
+            if (this.options.root.getBoundingClientRect().width >= narrowWidth) {
+                this.update(this.state, { sidebarCollapsed: !this.ui.sidebarCollapsed });
+            } else {
+                this.update(this.state, { sidebarOpen: !this.ui.sidebarOpen });
+            }
+
             return;
         }
 

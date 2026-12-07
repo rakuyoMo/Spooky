@@ -36,6 +36,9 @@ extension PullRequestConversationView {
 
         /// 可以增删标签。
         let canEditLabels: Bool
+
+        /// 可以修改请求标题。
+        let canEditTitle: Bool
     }
 }
 
@@ -88,7 +91,8 @@ extension PullRequestConversationView {
                 comments: parent.comments,
                 commits: parent.commits?.map(\.id),
                 canComment: parent.canComment,
-                canEditLabels: parent.session.canEditLabels
+                canEditLabels: parent.session.canEditLabels,
+                canEditTitle: parent.session.canEditTitle(of: parent.request)
             )
 
             guard snapshot != self.snapshot else { return }
@@ -173,7 +177,12 @@ extension PullRequestConversationView {
 
             switch node.item {
             case .header:
-                let row = PullRequestConversationHeader(request: parent.request, commitCount: parent.commits?.count)
+                let row = PullRequestConversationHeader(
+                    session: parent.session,
+                    request: parent.request,
+                    commitCount: parent.commits?.count
+                )
+
                 return Self.fill(outlineView.hostingView(row, identifier: "conversation-header"))
 
             case .labels:

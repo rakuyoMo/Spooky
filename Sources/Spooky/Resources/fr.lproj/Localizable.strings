@@ -1972,6 +1972,8 @@
 "navigation.forward" = "Suivant";
 "navigation.back.tip" = "Affiche la vue précédente";
 "navigation.forward.tip" = "Affiche la vue suivante";
+"menu.hideSidebar" = "Masquer la barre latérale";
+"menu.showSidebar" = "Afficher la barre latérale";
 "menu.hideWindowTitle" = "Masquer le titre de la fenêtre";
 "menu.showWindowTitle" = "Afficher le titre de la fenêtre";
 "menu.showToolbar" = "Afficher la barre d’outils";
@@ -2765,6 +2767,10 @@
 "mr.editDescription.title" = "Modifier la description de la merge request";
 "pr.editDescription.message" = "Remplace la description de la pull request par le texte saisi.";
 "mr.editDescription.message" = "Remplace la description de la merge request par le texte saisi.";
+"pr.editTitle.title" = "Modifier le titre de la pull request";
+"mr.editTitle.title" = "Modifier le titre de la merge request";
+"pr.editTitle.message" = "Remplace le titre de la pull request par le texte saisi.";
+"mr.editTitle.message" = "Remplace le titre de la merge request par le texte saisi.";
 "pullRequests.account" = "Compte :";
 "pullRequests.addComment" = "Ajouter un commentaire";
 "pullRequests.associate" = "Associer…";
@@ -2812,6 +2818,7 @@
 "pullRequests.deleteComment.menu" = "Supprimer le commentaire…";
 "pullRequests.deleteComment.submit" = "Supprimer le commentaire";
 "pullRequests.editDescription.menu" = "Modifier la description…";
+"pullRequests.editTitle.menu" = "Modifier le titre…";
 "pullRequests.commits" = "Commits";
 "pullRequests.commitGroup" = "%1$ld commits ajoutés le %2$@";
 "pullRequests.commitGroup.one" = "1 commit ajouté le %@";

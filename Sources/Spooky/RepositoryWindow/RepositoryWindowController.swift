@@ -933,7 +933,7 @@ extension RepositoryWindowController {
         return split
     }
 
-    /// 侧边栏不可折叠且最小 150 pt，宽度按视图保存并在仓库间共用。
+    /// 仓库视图的侧边栏可收起，仓库管理的侧边栏不可收起，最小宽度 200 pt，宽度按视图保存并在仓库间共用。
     ///
     /// - Parameters:
     ///   - sidebar: 侧边栏。
@@ -962,8 +962,12 @@ extension RepositoryWindowController {
             Self.setAutosaveName(name, of: split)
 
             let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-            sidebarItem.minimumThickness = 150
-            sidebarItem.canCollapse = false
+
+            // 留足空间容纳标题栏左侧的窗口按钮、侧边栏开关与书签按钮，避免被挤进溢出菜单
+            sidebarItem.minimumThickness = 200
+
+            // 只有仓库视图的侧边栏允许收起；仓库管理的书签列表始终显示
+            sidebarItem.canCollapse = name == Self.repositorySplitName
             sidebarItem.holdingPriority = .init(485)
             sidebarItem.titlebarSeparatorStyle = .none
             split.addSplitViewItem(sidebarItem)

@@ -56,6 +56,7 @@ description: "Spooky のすべてのキーボードショートカットを調�
 | <kbd>⌃⌥⌘C</kbd> | :ui[menu.view > history.title > history.compareBranches] |
 | <kbd>⌃⌘→</kbd> | :ui[menu.view > history.diffs > history.expandAll] |
 | <kbd>⌃⌘←</kbd> | :ui[menu.view > history.diffs > history.collapseAll] |
+| <kbd>⌃⌘S</kbd> | :ui[menu.view > menu.hideSidebar] / :ui[menu.showSidebar] |
 
 ### 編集と検索 {#edit}
 

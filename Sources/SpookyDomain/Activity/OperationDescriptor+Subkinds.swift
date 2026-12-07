@@ -599,6 +599,9 @@ public enum PullRequestOperationKind: Codable, Equatable, Hashable, Sendable {
     /// 编辑描述。
     case editDescription
 
+    /// 编辑标题。
+    case editTitle
+
     /// 关闭请求。
     case close(instance: HostingInstance)
 

@@ -56,6 +56,7 @@ Un raccourci ne fonctionne que si son élément de menu est disponible. Quand un
 | <kbd>⌃⌥⌘C</kbd> | :ui[menu.view > history.title > history.compareBranches] |
 | <kbd>⌃⌘→</kbd> | :ui[menu.view > history.diffs > history.expandAll] |
 | <kbd>⌃⌘←</kbd> | :ui[menu.view > history.diffs > history.collapseAll] |
+| <kbd>⌃⌘S</kbd> | :ui[menu.view > menu.hideSidebar] / :ui[menu.showSidebar] |
 
 ### Édition et recherche {#edit}
 

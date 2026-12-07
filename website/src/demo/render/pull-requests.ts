@@ -81,12 +81,13 @@ export function renderRequestForm(context: RenderContext, action: DemoForm): str
 
     const titleField = formField(
         text.t('pullRequests.titleField'),
-        `<input name="title" data-form-field="title" value="${esc(action === 'pr-edit' ? request?.title ?? '' : '')}" required>`,
+        `<input name="title" data-form-field="title" ` +
+        `value="${esc(action === 'pr-edit-title' ? request?.title ?? '' : '')}" required>`,
     );
     const description = formField(
         text.t('pullRequests.description'),
         `<textarea name="description" data-form-field="description" rows="4">` +
-        `${esc(action === 'pr-edit' ? request?.description ?? '' : '')}</textarea>`,
+        `${esc(action === 'pr-edit-description' ? request?.description ?? '' : '')}</textarea>`,
     );
 
     switch (action) {
@@ -106,12 +107,20 @@ export function renderRequestForm(context: RenderContext, action: DemoForm): str
                 submit: 'pr.create.submit',
             });
         }
-        case 'pr-edit':
+        case 'pr-edit-title':
             return formSheet(context, {
                 action,
-                title: text.t('pr.edit.title', service, reference),
-                message: text.t('pr.edit.message', reference, service, data.repository),
-                fields: titleField + description,
+                title: text.t('pr.editTitle.title'),
+                message: text.t('pr.editTitle.message'),
+                fields: titleField,
+                submit: 'pullRequests.save',
+            });
+        case 'pr-edit-description':
+            return formSheet(context, {
+                action,
+                title: text.t('pr.editDescription.title'),
+                message: text.t('pr.editDescription.message'),
+                fields: description,
                 submit: 'pullRequests.save',
             });
         case 'pr-comment':
@@ -207,11 +216,28 @@ function requestContents(context: RenderContext, request: PullRequest): string {
 function renderConversation(context: RenderContext, request: PullRequest, commits: CommitData[]): string {
     const { data, text } = context;
     const target = data.remoteHead.split('/').slice(1).join('/');
-    const edit = button({
-        action: 'show-form', arg: 'pr-edit', className: 'sd-button', content: esc(text.t('pullRequests.edit')),
-    });
+    const isOpen = request.status === 'open';
+    const editTitle = isOpen
+        ? button({
+            action: 'show-form',
+            arg: 'pr-edit-title',
+            className: 'sd-button',
+            content: esc(text.t('pullRequests.edit')),
+        })
+        : '';
+    const editDescription = isOpen
+        ? button({
+            action: 'show-form',
+            arg: 'pr-edit-description',
+            className: 'sd-button',
+            content: esc(text.t('pullRequests.edit')),
+        })
+        : '';
     const comment = button({
-        action: 'show-form', arg: 'pr-comment', className: 'sd-button', content: esc(text.t('pullRequests.addComment')),
+        action: 'show-form',
+        arg: 'pr-comment',
+        className: 'sd-button',
+        content: esc(text.t('pullRequests.addComment')),
     });
     const author = text.t('pr.description.title', request.author, requestDate(request.date, text.lang));
     const timeline = [
@@ -227,11 +253,16 @@ function renderConversation(context: RenderContext, request: PullRequest, commit
     ].sort((a, b) => a.date - b.date);
 
     return (
-        `<div class="sd-pr-conversation"><header><h3>${requestStatus(request, text)}${esc(request.title)}</h3>${edit}</header>` +
+        `<div class="sd-pr-conversation"><header><h3>${requestStatus(request, text)}${esc(request.title)}</h3>${editTitle}</header>` +
         `<p class="sd-pr-direction">${esc(text.t('pullRequests.header.info',
             request.author, text.count('pullRequests.header.commits', commits.length), target, request.source))}</p>` +
         renderLabels(context, request) +
-        conversationRow(request.author, author, request.description || text.t('pullRequests.noDescription')) +
+        conversationRow(
+            request.author,
+            author,
+            request.description || text.t('pullRequests.noDescription'),
+            editDescription,
+        ) +
         timeline.map(({ html }) => html).join('') +
         `<div class="sd-pr-comment-action">${comment}</div></div>`
     );
@@ -266,8 +297,15 @@ function labelChip(label: RequestLabel, suffix = ''): string {
 }
 
 /** 说明和评论共享头像、作者与正文的排版。 */
-function conversationRow(author: string, heading: string, body: string): string {
-    return `<article class="sd-pr-comment">${avatar(author, 24)}<div><b>${esc(heading)}</b><p>${esc(body)}</p></div></article>`;
+function conversationRow(author: string, heading: string, body: string, action = ''): string {
+    const header = action
+        ? `<div class="sd-pr-comment-head"><b>${esc(heading)}</b>${action}</div>`
+        : `<b>${esc(heading)}</b>`;
+
+    return (
+        `<article class="sd-pr-comment">${avatar(author, 24)}` +
+        `<div class="sd-pr-comment-body">${header}<p>${esc(body)}</p></div></article>`
+    );
 }
 
 /** 点提交可查看该提交的文件；讨论里也能从同一行跳到提交段。 */

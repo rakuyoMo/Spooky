@@ -7,7 +7,7 @@ import Testing
 // MARK: - PullRequestTextDialogTests
 
 /// 请求的文字对话框：检出写出源分支并预填不撞名的分支名，分支名不合法时不能检出；
-/// 关闭请求写出服务名与编号，仓库不可写时仍能关闭。
+/// 关闭请求写出服务名与编号，仓库不可写时仍能关闭；修改标题按托管服务切换文案并校验非空且有改动。
 @MainActor
 struct PullRequestTextDialogTests {
     /// 检出说明写出源分支，来自 Fork 时写成 `作者:分支`；同一项目的请求预填源分支名，来自 Fork 的预填
@@ -49,15 +49,17 @@ struct PullRequestTextDialogTests {
         #expect(await problem("", sha: head) == nil)
     }
 
-    /// 关闭请求的标题写出服务名，说明写出编号与服务名；关闭只在托管服务上进行，仓库暂不可写时仍可关闭。
-    @Test("关闭请求的确认")
-    func closeRequest() async throws {
+    /// 关闭请求的标题写出服务名，说明写出编号与服务名，仓库暂不可写时仍可关闭；
+    /// 修改标题在 GitHub 与 GitLab 下切换 PR / MR 文案，并校验去掉首尾空白后非空且与原标题不同。
+    @Test("关闭请求与修改标题的对话框文案和校验")
+    func closeAndEditTitle() async throws {
         // 没有打开仓库的会话不可写：关闭不受影响，发表评论被挡住
         let unwritable = RepositorySession()
+        let githubRequest = Self.request(instance: .github)
 
         let github = PullRequestTextDialog(
             session: unwritable,
-            request: Self.request(instance: .github),
+            request: githubRequest,
             kind: .close,
             close: { }
         )
@@ -71,15 +73,28 @@ struct PullRequestTextDialogTests {
 
         #expect(comment.isBlocked)
 
+        // GitHub 下修改标题使用 Pull Request 文案，保存按钮共用保存文案
+        let githubTitle = PullRequestTextDialog(
+            session: unwritable,
+            request: githubRequest,
+            kind: .editTitle,
+            close: { }
+        )
+
+        #expect(githubTitle.title == AppLocalization.text("pr.editTitle.title"))
+        #expect(githubTitle.message == AppLocalization.text("pr.editTitle.message"))
+        #expect(githubTitle.submitTitle == AppLocalization.text("pullRequests.save"))
+
         // 远端对应私有部署 GitLab 的账号时改叫 Merge Request，服务名写 GitLab Self-Managed
         let fixture = try await PullRequestCommentRulesTests.Fixture.make()
         defer { fixture.close() }
 
         let service = AppLocalization.text("accounts.kind.gitlabSelfManaged")
+        let gitlabRequest = try PullRequestCommentRulesTests.request(author: "bob")
 
         let gitlab = PullRequestTextDialog(
             session: fixture.session,
-            request: try PullRequestCommentRulesTests.request(author: "bob"),
+            request: gitlabRequest,
             kind: .close,
             close: { }
         )
@@ -88,6 +103,25 @@ struct PullRequestTextDialogTests {
         #expect(gitlab.message == AppLocalization.text("mr.close.message", "!4", service))
         #expect(gitlab.submitTitle == AppLocalization.text("mr.close.submit"))
         #expect(!gitlab.isBlocked)
+
+        // GitLab 下修改标题使用 Merge Request 文案
+        let gitlabTitle = PullRequestTextDialog(
+            session: fixture.session,
+            request: gitlabRequest,
+            kind: .editTitle,
+            close: { }
+        )
+
+        #expect(gitlabTitle.title == AppLocalization.text("mr.editTitle.title"))
+        #expect(gitlabTitle.message == AppLocalization.text("mr.editTitle.message"))
+        #expect(gitlabTitle.submitTitle == AppLocalization.text("pullRequests.save"))
+
+        // 标题校验：空串、仅空白与换行、与原标题相同或去掉首尾空白后与原标题相同都无效
+        #expect(!PullRequestTextDialog.isValidTitle("", current: "原标题"))
+        #expect(!PullRequestTextDialog.isValidTitle(" \t\n ", current: "原标题"))
+        #expect(!PullRequestTextDialog.isValidTitle("原标题", current: "原标题"))
+        #expect(!PullRequestTextDialog.isValidTitle(" 原标题 \n", current: "原标题"))
+        #expect(PullRequestTextDialog.isValidTitle("新标题", current: "原标题"))
     }
 }
 

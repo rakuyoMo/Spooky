@@ -65,24 +65,26 @@ enum RepositoryToolbar {
     /// 在终端中打开。
     static let terminal = NSToolbarItem.Identifier("terminal")
 
-    /// 默认排布：侧边栏上方是仓库管理入口与 Clone，主视图上方先是父仓库与后退 / 前进，后面五组之间各隔一段伸缩的空白：
+    /// 默认排布：侧边栏上方先是收起 / 展开侧边栏，靠右是仓库管理入口与 Clone，主视图上方先是父仓库与后退 / 前进，后面五组之间各隔一段伸缩的空白：
     /// Finder 与终端，主机前缀、Fetch | Pull | Push 与安全强推，储藏，新建分支与刷新，搜索框。
     static let defaultItems: [NSToolbarItem.Identifier] = [
-        .flexibleSpace, repositories, clone, sidebarSeparator, parentRepository, navigation, .flexibleSpace,
-        finder, terminal, .flexibleSpace, host, sync, forcePush, .flexibleSpace, stashes, .flexibleSpace,
-        createBranch, refresh, .flexibleSpace, search,
+        .toggleSidebar, .flexibleSpace, repositories, clone, sidebarSeparator, parentRepository, navigation,
+        .flexibleSpace, finder, terminal, .flexibleSpace, host, sync, forcePush, .flexibleSpace, stashes,
+        .flexibleSpace, createBranch, refresh, .flexibleSpace, search,
     ]
 
     /// 自定义面板里可选的项：默认项之外另有快捷操作、Sync、Merge | Rebase 与推送任意版本，以及系统的空白。
     static let allowedItems: [NSToolbarItem.Identifier] = [
-        repositories, sidebarSeparator, parentRepository, navigation, quickActions, host, sync, synchronize, merge,
-        stashes, refresh, clone, search, createBranch, finder, terminal, forcePush, pushTo,
+        .toggleSidebar, repositories, sidebarSeparator, parentRepository, navigation, quickActions, host, sync,
+        synchronize, merge, stashes, refresh, clone, search, createBranch, finder, terminal, forcePush, pushTo,
         .flexibleSpace, .space,
     ]
 
-    /// 不能移除或移动的项：父仓库在仓库是子模块时出现，主机前缀标明服务器仓库，
+    /// 不能移除或移动的项：侧边栏开关在常规版式的仓库视图出现，父仓库在仓库是子模块时出现，主机前缀标明服务器仓库，
     /// 跟随内层分栏的分隔符在有内层分栏时出现，不显示时都隐藏而不移除。
-    static let immovableItems: Set<NSToolbarItem.Identifier> = [parentRepository, host, detailSeparator]
+    static let immovableItems: Set<NSToolbarItem.Identifier> = [
+        .toggleSidebar, parentRepository, host, detailSeparator,
+    ]
 
     /// 创建单项动作按钮，Sequoia 显式启用边框以和旁边的分段控件对齐。
     @MainActor
@@ -198,9 +200,16 @@ extension RepositoryWindowController {
         toolbar.autosavesConfiguration = true
         window?.toolbar = toolbar
 
+        // 侧边栏切换项不能移除；之前保存的配置里没有它时补在最前面
+        if !toolbar.items.contains(where: { $0.itemIdentifier == .toggleSidebar }) {
+            toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+        }
+
         // 父仓库项不能移除；之前保存的配置里没有它时补在后退 / 前进之前
         if !toolbar.items.contains(where: { $0.itemIdentifier == RepositoryToolbar.parentRepository }) {
-            let index = toolbar.items.firstIndex { $0.itemIdentifier == RepositoryToolbar.navigation } ?? 0
+            // 后退 / 前进缺失时兜底插在侧边栏切换项之后，避免覆盖首位
+            let fallback = toolbar.items.first?.itemIdentifier == .toggleSidebar ? 1 : 0
+            let index = toolbar.items.firstIndex { $0.itemIdentifier == RepositoryToolbar.navigation } ?? fallback
             toolbar.insertItem(withItemIdentifier: RepositoryToolbar.parentRepository, at: index)
         }
 
@@ -317,7 +326,7 @@ extension RepositoryWindowController {
         }
     }
 
-    /// 换视图、换仓库或换显示方式后刷新工具栏：仓库管理入口的选中状态、主机前缀、搜索框、跟随内层分栏的分隔符与各项的提示，
+    /// 换视图、换仓库或换显示方式后刷新工具栏：侧边栏开关、仓库管理入口的选中状态、主机前缀、搜索框、跟随内层分栏的分隔符与各项的提示，
     /// 再重新校验可用性。
     func updateToolbarItems() {
         guard let toolbar = window?.toolbar else {
@@ -332,6 +341,10 @@ extension RepositoryWindowController {
 
         for item in toolbar.items {
             switch item.itemIdentifier {
+            case .toggleSidebar:
+                // 仅在常规版式的仓库视图显示侧边栏开关
+                item.isHidden = showsManager || isNarrow || session.repository == nil
+
             case RepositoryToolbar.repositories:
                 (item as? NSToolbarItemGroup)?.setSelected(showsManager, at: 0)
                 item.isNavigational = isNarrow

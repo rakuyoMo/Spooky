@@ -33,8 +33,7 @@ struct BranchesReviewDetailView: View {
                 RevisionComparisonView(
                     state: state.comparison,
                     session: session,
-                    showsHeader: false,
-                    showsExpandAll: false
+                    showsHeader: false
                 )
             }
         } else {

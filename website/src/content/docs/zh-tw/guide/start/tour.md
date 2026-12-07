@@ -48,10 +48,15 @@ Spooky 的視窗顯示兩樣東西：儲存庫管理和儲存庫。儲存庫管�
 
 側邊欄底部一欄有 :ui[sidebar.filter] 輸入框、新增分支等參照用的 :ui[reference.addMenu] 按鈕、決定側邊欄顯示什麼的 :ui[sidebar.viewSettings]。
 
+想給列表和詳細資訊留出更多空間，可以按一下工具列開頭視窗按鈕旁邊的側邊欄按鈕隱藏側邊欄，或者選 :ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）。這個按鈕會一直留在視窗按鈕旁邊。再按一下，或者選 :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>），側邊欄就回來了。在儲存庫管理視窗裡，側邊欄一直保持開啟。
+
+::screenshot[側邊欄收起後的 driftwood 儲存庫視窗。工具列左上角的視窗按鈕旁邊是側邊欄按鈕與書籤按鈕；左邊一欄上方是提交區，下方列出 9 個變更檔案，選取了已暫存的 src/alerts.ts；右邊一欄顯示它已暫存的變更。兩欄填滿整個視窗寬度。]{name="tour-window-collapsed" frame="window"}
+
 ### 工具列 {#toolbar}
 
 工具列上的按鈕從左到右依序是：
 
+- 側邊欄按鈕：隱藏或顯示側邊欄（<kbd>⌃⌘S</kbd>）。在窄視窗和儲存庫管理視窗裡隱藏。
 - :ui[toolbar.bookmarks]：回到儲存庫管理
 - :ui[toolbar.previous] 與 :ui[toolbar.next]：在去過的視圖之間往回、往前
 - :ui[toolbar.finder] 與 :ui[toolbar.terminal]：在 Finder 裡顯示儲存庫資料夾，或在終端機裡開啟它
@@ -82,10 +87,10 @@ Spooky 的視窗顯示兩樣東西：儲存庫管理和儲存庫。儲存庫管�
 2. 目前視圖的列表
 3. 列表裡所選內容的詳細資訊
 
-- 切換視圖的一列裡是側邊欄 :ui[workspace.group] 下的各個視圖，放不下的，橫向捲動這一列就能看到。要看分支、標籤、遠端和其他視圖，按一下這一列開頭的 :ui[sidebar.menu]，側邊欄會蓋在視圖上面。再按一下 :ui[sidebar.menu]，或按一下側邊欄外面，就能收起它。
+- 切換視圖的一列裡是側邊欄 :ui[workspace.group] 下的各個視圖，放不下的，橫向捲動這一列就能看到。要看分支、標籤、遠端和其他視圖，按一下這一列開頭的 :ui[sidebar.menu]，側邊欄會蓋在視圖上面。再按一下 :ui[sidebar.menu]、按 <kbd>⌃⌘S</kbd>，或按一下側邊欄外面，就能收起它。
 - 使用滑鼠滾輪時，按住 <kbd>⇧</kbd> 就能橫向捲動。切換檢視後，這一列會自動捲動，讓目前的檢視保持可見。
 - 列表在上，詳細資訊在下。拖移兩者之間的分隔線，可以調整各自的高度。
-- :ui[toolbar.bookmarks]、:ui[toolbar.previous] 與 :ui[toolbar.next] 排在視窗標題前面，和搜尋框一起一直留在工具列上。其他放不下的按鈕收進工具列末尾的 » 選單，:ui[sync.fetch]、:ui[sync.pull] 與 :ui[sync.push] 最後才收進去。
+- :ui[toolbar.bookmarks]、:ui[toolbar.previous] 與 :ui[toolbar.next] 排在視窗標題前面，和搜尋框一起一直留在工具列上。其他放不下的按鈕收進工具列末尾的 » 選單，:ui[sync.fetch]、:ui[sync.pull] 與 :ui[sync.push] 最後才收進去。工具列開頭的側邊欄按鈕在這裡會隱藏，改用切換視圖這一列裡的 :ui[sidebar.menu]。
 
 版面切換時，所在的視圖、選取的內容和正在寫的提交訊息都不變。
 

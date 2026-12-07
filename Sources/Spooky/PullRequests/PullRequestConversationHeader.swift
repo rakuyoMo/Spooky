@@ -7,6 +7,9 @@ import SwiftUI
 ///
 /// 位置都从单元格的左缘算；左边三行与作者头像相距 8，头像距右 20。
 struct PullRequestConversationHeader: View {
+    /// 所在窗口的会话。
+    let session: RepositorySession
+
     /// 显示的请求。
     let request: PullRequest
 
@@ -72,20 +75,32 @@ struct PullRequestConversationHeader: View {
 // MARK: - Layout
 
 extension PullRequestConversationHeader {
-    /// 20 pt 的标题与三级色的编号，基线对齐、相距 4；放不下时先截断编号。
+    /// 20 pt 的标题与三级色的编号，基线对齐、相距 4；放不下时先截断编号，右侧在能修改标题时放编辑按钮。
     private var title: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(request.title)
-                .foregroundStyle(.primary)
-                .layoutPriority(1)
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(request.title)
+                    .foregroundStyle(.primary)
+                    .layoutPriority(1)
 
-            Text(request.id.reference)
-                .foregroundStyle(.tertiary)
+                Text(request.id.reference)
+                    .foregroundStyle(.tertiary)
+            }
+            .font(.system(size: 20))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .textSelection(.enabled)
+
+            if session.canEditTitle(of: request) {
+                Spacer(minLength: 0)
+
+                Button(AppLocalization.text("pullRequests.edit")) {
+                    session.requestPullRequest(.editTitle(request))
+                }
+                .fixedSize()
+            }
         }
-        .font(.system(size: 20))
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 24)
     }
 

@@ -48,10 +48,15 @@ Viennent ensuite :ui[sidebar.pinned] (dès que vous épinglez une branche), :ui[
 
 La barre en bas de la barre latérale contient un champ :ui[sidebar.filter], un bouton :ui[reference.addMenu] pour créer des branches et d’autres références, et :ui[sidebar.viewSettings] pour choisir ce que la barre latérale affiche.
 
+Pour faire plus de place à la liste et aux détails, masquez la barre latérale avec le bouton de barre latérale à côté des boutons de fenêtre, au début de la barre d’outils, ou choisissez :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). Le bouton reste à côté des boutons de fenêtre. Cliquez de nouveau dessus, ou choisissez :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), pour afficher de nouveau la barre latérale. Dans la fenêtre Dépôts, la barre latérale reste ouverte.
+
+::screenshot[Une fenêtre de dépôt pour driftwood avec la barre latérale masquée. En haut à gauche, le bouton de barre latérale et le bouton Signets se trouvent à côté des boutons de fenêtre. À gauche, la zone de commit se trouve au-dessus de neuf fichiers modifiés, avec src/alerts.ts sélectionné, et la colonne de droite affiche ses modifications indexées. Ensemble, les deux colonnes occupent toute la largeur de la fenêtre.]{name="tour-window-collapsed" frame="window"}
+
 ### Barre d’outils {#toolbar}
 
 De gauche à droite, la barre d’outils contient ces boutons :
 
+- Le bouton de barre latérale : masquer ou afficher la barre latérale (<kbd>⌃⌘S</kbd>). Masqué dans les fenêtres étroites et dans la fenêtre Dépôts.
 - :ui[toolbar.bookmarks] : revenir à la vue Dépôts
 - :ui[toolbar.previous] et :ui[toolbar.next] : reculer et avancer parmi les vues visitées
 - :ui[toolbar.finder] et :ui[toolbar.terminal] : afficher le dossier du dépôt dans le Finder, ou l’ouvrir dans un terminal
@@ -82,10 +87,10 @@ Quand la fenêtre devient trop étroite pour trois colonnes, elle passe à une d
 2. La liste de la vue actuelle
 3. Le détail de ce qui est sélectionné dans la liste
 
-- La rangée des vues contient les vues qui se trouvent sous :ui[workspace.group] dans la barre latérale. Faites défiler la rangée sur le côté pour atteindre celles qui ne tiennent pas. Pour les branches, les tags, les dépôts distants et les autres vues, cliquez sur :ui[sidebar.menu] au début de la rangée. La barre latérale s’ouvre par-dessus la vue. Cliquez de nouveau sur :ui[sidebar.menu], ou en dehors de la barre latérale, pour la fermer.
+- La rangée des vues contient les vues qui se trouvent sous :ui[workspace.group] dans la barre latérale. Faites défiler la rangée sur le côté pour atteindre celles qui ne tiennent pas. Pour les branches, les tags, les dépôts distants et les autres vues, cliquez sur :ui[sidebar.menu] au début de la rangée. La barre latérale s’ouvre par-dessus la vue. Cliquez de nouveau sur :ui[sidebar.menu], appuyez sur <kbd>⌃⌘S</kbd>, ou cliquez en dehors de la barre latérale, pour la fermer.
 - Avec la molette de la souris, maintenez <kbd>⇧</kbd> pour défiler horizontalement. La rangée défile pour garder la vue active visible.
 - La liste se trouve au-dessus du détail. Faites glisser la ligne qui les sépare pour donner plus de place à l’un des deux.
-- :ui[toolbar.bookmarks], :ui[toolbar.previous] et :ui[toolbar.next] se placent avant le titre de la fenêtre et restent toujours dans la barre d’outils, avec le champ de recherche. Les autres boutons qui ne tiennent plus passent dans le menu » au bout de la barre d’outils. :ui[sync.fetch], :ui[sync.pull] et :ui[sync.push] y passent en dernier.
+- :ui[toolbar.bookmarks], :ui[toolbar.previous] et :ui[toolbar.next] se placent avant le titre de la fenêtre et restent toujours dans la barre d’outils, avec le champ de recherche. Les autres boutons qui ne tiennent plus passent dans le menu » au bout de la barre d’outils. :ui[sync.fetch], :ui[sync.pull] et :ui[sync.push] y passent en dernier. Le bouton de barre latérale au début de la barre d’outils est masqué ici ; utilisez plutôt :ui[sidebar.menu] dans la rangée des vues.
 
 La vue actuelle, votre sélection et le message de commit en cours de rédaction restent tels quels quand la disposition change.
 

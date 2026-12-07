@@ -1972,6 +1972,8 @@
 "navigation.forward" = "進む";
 "navigation.back.tip" = "前の表示に移動";
 "navigation.forward.tip" = "次の表示に移動";
+"menu.hideSidebar" = "サイドバーを非表示";
+"menu.showSidebar" = "サイドバーを表示";
 "menu.hideWindowTitle" = "ウインドウタイトルを非表示";
 "menu.showWindowTitle" = "ウインドウタイトルを表示";
 "menu.showToolbar" = "ツールバーを表示";
@@ -2765,6 +2767,10 @@
 "mr.editDescription.title" = "マージリクエストの説明を編集";
 "pr.editDescription.message" = "入力したテキストでプルリクエストの説明を更新します。";
 "mr.editDescription.message" = "入力したテキストでマージリクエストの説明を更新します。";
+"pr.editTitle.title" = "プルリクエストのタイトルを編集";
+"mr.editTitle.title" = "マージリクエストのタイトルを編集";
+"pr.editTitle.message" = "入力したテキストでプルリクエストのタイトルを更新します。";
+"mr.editTitle.message" = "入力したテキストでマージリクエストのタイトルを更新します。";
 "pullRequests.account" = "アカウント：";
 "pullRequests.addComment" = "コメントを追加";
 "pullRequests.associate" = "関連付け…";
@@ -2812,6 +2818,7 @@
 "pullRequests.deleteComment.menu" = "コメントを削除…";
 "pullRequests.deleteComment.submit" = "コメントを削除";
 "pullRequests.editDescription.menu" = "説明を編集…";
+"pullRequests.editTitle.menu" = "タイトルを編集…";
 "pullRequests.commits" = "コミット";
 "pullRequests.commitGroup" = "%2$@ に %1$ld 件のコミットを追加";
 "pullRequests.commitGroup.one" = "%@ に 1 件のコミットを追加";
