@@ -66,8 +66,8 @@ final class DiffHunkTextContainer: NSView {
     /// 当前显示样式。
     private(set) var style: TextStyle?
 
-    /// 当前宽度下的布局。
-    private(set) var textLayout: DiffTextLayout?
+    /// 当前宽度与段后间距下的布局。
+    var textLayout: DiffTextLayout?
 
     /// 选中正文的样式由有效开关决定，不以片段读取结果代替。
     private(set) var colorsSyntax = false

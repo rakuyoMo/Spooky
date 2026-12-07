@@ -118,6 +118,57 @@ struct DiffSideBySideTests {
         #expect(view.old.textLayout?.height == view.new.textLayout?.height)
     }
 
+    /// 只有一栏的显示文字随显示设置变化时，另一栏的文字不重设，只有垫高跟着变：它记下的各行矩形要随垫高一起更新，
+    /// 否则这一栏的行号、底色与行号栏的点击范围都和文字错开，块高也不再是正文的高度。
+    @Test(
+        "只有一栏的文字随显示设置变化后，两栏的行矩形与实际排版一致",
+        arguments: [
+            // Tab 宽度变小，制表符只在新增行里，新增行少折几行
+            (added: String(repeating: "\tword", count: 30), tabWidth: 1, showsInvisibles: false),
+
+            // 标出不可见字符，回车只在新增行里，每个回车多占一格，新增行多折几行
+            (added: String(repeating: "word\r", count: 30), tabWidth: 4, showsInvisibles: true),
+        ]
+    )
+    func displaySettings(added: String, tabWidth: Int, showsInvisibles: Bool) throws {
+        let hunk = try DiffTextLayoutTests.hunk("@@ -1,3 +1,4 @@\n same\n+\(added)\n middle\n last\n")
+        let view = try Self.view(hunk, width: 601)
+        let before = try #require(view.new.textLayout?.rows[1].rect.height)
+
+        // 只换显示设置、宽度不变：右栏新增行的显示文字变了，左栏各排的文字没有变
+        let style = TextStyle(
+            theme: DiffTextLayoutTests.style.theme,
+            tabWidth: tabWidth,
+            showsInvisibles: showsInvisibles
+        )
+        view.show(hunk: hunk, style: style, syntax: nil, highlights: [:])
+        let height = view.measure(width: 601)
+
+        // 新增行的折行数变了，左栏同一排的垫高要跟着变
+        #expect(view.new.textLayout?.rows[1].rect.height != before)
+
+        // 两栏记下的各行矩形与高度，都和文本区实际排出的一致
+        for pane in [view.old, view.new] {
+            let cached = try #require(pane.textLayout)
+            let actual = DiffTextLayout(content: try #require(pane.content), document: pane.document, style: style)
+
+            #expect(cached.rows.map(\.rect) == actual.rows.map(\.rect))
+            #expect(cached.height == actual.height)
+        }
+
+        // 每一排在两栏里的位置与高度相同，块高是两栏共同的高度
+        let old = try #require(view.old.textLayout)
+        let new = try #require(view.new.textLayout)
+
+        for (left, right) in zip(old.rows, new.rows) {
+            #expect(abs(left.rect.minY - right.rect.minY) < 0.01)
+            #expect(abs(left.rect.height - right.rect.height) < 0.01)
+        }
+
+        #expect(old.height == new.height)
+        #expect(height == new.height)
+    }
+
     /// 按行暂存只认补丁行标识：两栏里点的是哪一格，写入的就必须是那一格的补丁行；
     /// 范围跟着屏幕上的排走，在一栏里拖动不能带上另一栏的行。
     @Test("两栏的行号选择落在所属补丁行上，范围按排计算")

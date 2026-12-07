@@ -13,7 +13,7 @@ extension DiffHunkTextContainer {
         }
     }
 
-    /// 把一段显示行垫到给定的高度，只改写间距有变化的段落。
+    /// 把一段显示行垫到给定的高度，只改写间距有变化的段落；有改写时本栏记下的布局作废。
     ///
     /// - Parameters:
     ///   - rows: 显示行的范围。
@@ -36,6 +36,9 @@ extension DiffHunkTextContainer {
             paragraph.paragraphSpacing = amount
             storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
             padding[index] = amount
+
+            // 间距变了，记下的各行矩形随之作废，排版时重新读取
+            textLayout = nil
         }
 
         storage.endEditing()
