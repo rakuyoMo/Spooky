@@ -50,6 +50,8 @@ La barra de la parte inferior de la barra lateral tiene un campo :ui[sidebar.fil
 
 Para dejar más espacio a la lista y los detalles, oculta la barra lateral con el botón de la barra lateral que está junto a los botones de la ventana, al principio de la barra de herramientas, o selecciona :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). El botón se queda junto a los botones de la ventana. Haz clic en él otra vez, o selecciona :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), para volver a mostrarla. En la ventana Repositorios, la barra lateral permanece abierta.
 
+::screenshot[Una ventana de repositorio de driftwood con la barra lateral oculta. Arriba a la izquierda, el botón de la barra lateral y el botón Marcadores están junto a los botones de la ventana. A la izquierda, el área de commit está encima de nueve archivos modificados, con src/alerts.ts seleccionado, y la columna derecha muestra sus cambios en el stage. Entre las dos columnas ocupan todo el ancho de la ventana.]{name="tour-window-collapsed" frame="window"}
+
 ### Barra de herramientas {#toolbar}
 
 De izquierda a derecha, la barra de herramientas tiene estos botones:

@@ -110,6 +110,8 @@ En tu propia solicitud, también puedes:
 - Cambiar la descripción: haz clic en :ui[pullRequests.edit] junto a ella, o haz clic derecho en ella y selecciona :ui[pullRequests.editDescription.menu] en el menú.
 - Cambiar el título, la descripción y la rama de destino: haz doble clic en la solicitud en la lista, o haz clic derecho en ella y selecciona :ui[pr.edit.menu]{1="#12"} en el menú. El origen y el proyecto de destino se quedan como están.
 
+::screenshot[El diálogo para editar el título de una merge request, con el icono de la app, el encabezado y la descripción. El campo del título contiene Add metric/imperial units toggle, y abajo a la derecha están los botones Cancelar y Guardar cambios.]{name="hosting-edit-title" frame="dialog"}
+
 ## Editar las etiquetas {#labels}
 
 Las etiquetas de una solicitud están en :ui[pullRequests.conversation], debajo del título.

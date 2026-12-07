@@ -110,6 +110,8 @@ For your own request, you can also:
 - Change the description: click :ui[pullRequests.edit] next to it, or right-click it and choose :ui[pullRequests.editDescription.menu] from the menu.
 - Change the title, description, and target branch: double-click the request in the list, or right-click it and choose :ui[pr.edit.menu]{1="#12"} from the menu. The source and the target project stay as they are.
 
+::screenshot[The dialog for editing a merge request’s title, showing the app icon, heading, and description. The title field contains Add metric/imperial units toggle, with Cancel and Save Changes buttons at the bottom right.]{name="hosting-edit-title" frame="dialog"}
+
 ## Edit labels {#labels}
 
 A request’s labels are in :ui[pullRequests.conversation], below the title.

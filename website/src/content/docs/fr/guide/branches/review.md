@@ -47,6 +47,8 @@ Sélectionnez une branche pour voir à droite sa comparaison avec la base. Le ha
 
 Les fichiers de :ui[history.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare). Pour afficher ou masquer les modifications de tous les fichiers, cliquez sur :ui[history.expandAll] ou :ui[history.collapseAll] au-dessus de la liste, ou appuyez sur <kbd>⌃⌘→</kbd> ou <kbd>⌃⌘←</kbd>.
 
+::screenshot[Le volet de détails de Revue des branches pour feature/units-toggle → main, avec Modifications sélectionné. Sous le résumé se trouvent le bouton Tout condenser et le nombre de fichiers, suivis du diff déplié de README.md avec coloration syntaxique.]{name="branches-review-changeset" frame="closeup"}
+
 Vous pouvez sélectionner plusieurs branches à la fois, par exemple pour les archiver ou les supprimer ensemble.
 
 ## Agir sur les branches {#actions}

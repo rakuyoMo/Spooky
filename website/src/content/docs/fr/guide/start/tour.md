@@ -50,6 +50,8 @@ La barre en bas de la barre latérale contient un champ :ui[sidebar.filter], un 
 
 Pour faire plus de place à la liste et aux détails, masquez la barre latérale avec le bouton de barre latérale à côté des boutons de fenêtre, au début de la barre d’outils, ou choisissez :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). Le bouton reste à côté des boutons de fenêtre. Cliquez de nouveau dessus, ou choisissez :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), pour afficher de nouveau la barre latérale. Dans la fenêtre Dépôts, la barre latérale reste ouverte.
 
+::screenshot[Une fenêtre de dépôt pour driftwood avec la barre latérale masquée. En haut à gauche, le bouton de barre latérale et le bouton Signets se trouvent à côté des boutons de fenêtre. À gauche, la zone de commit se trouve au-dessus de neuf fichiers modifiés, avec src/alerts.ts sélectionné, et la colonne de droite affiche ses modifications indexées. Ensemble, les deux colonnes occupent toute la largeur de la fenêtre.]{name="tour-window-collapsed" frame="window"}
+
 ### Barre d’outils {#toolbar}
 
 De gauche à droite, la barre d’outils contient ces boutons :

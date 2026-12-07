@@ -47,6 +47,8 @@ description: "ローカルブランチをベースブランチと比較して、
 
 :ui[history.changeset] のファイルは、[2 つのリビジョンを比較する](/guide/history/commit-details/#compare) ときと同じように扱えます。すべてのファイルの変更を表示または隠すには、一覧の上にある :ui[history.expandAll] または :ui[history.collapseAll] をクリックするか、<kbd>⌃⌘→</kbd> または <kbd>⌃⌘←</kbd> を押します。
 
+::screenshot[ブランチの整理の右側にある詳細エリア。上部に feature/units-toggle → main が表示され、変更セットのタブが選択されています。概要の下にすべて折りたたむボタンとファイル数が並び、その下に展開された README.md のシンタックスハイライト付きの差分が表示されています。]{name="branches-review-changeset" frame="closeup"}
+
 複数のブランチを一度に選択できます。たとえば、まとめてアーカイブまたは削除するときに使います。
 
 ## ブランチを操作する {#actions}

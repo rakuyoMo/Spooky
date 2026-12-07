@@ -50,6 +50,8 @@ Spooky 的窗口显示两样东西：仓库管理和仓库。仓库管理列出�
 
 想给列表和详情留出更多空间，可以点工具栏开头窗口按钮旁边的侧边栏按钮隐藏侧边栏，或者选 :ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）。这个按钮会一直留在窗口按钮旁边。再点一次，或者选 :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>），侧边栏就回来了。在仓库管理窗口里，侧边栏一直保持打开。
 
+::screenshot[侧边栏收起后的 driftwood 仓库窗口。工具栏左上角的窗口按钮旁边是侧边栏按钮与书签按钮；左边一栏上方是提交区，下方列出 9 个改动文件，选中了已暂存的 src/alerts.ts；右边一栏显示它已暂存的改动。两栏填满整个窗口宽度。]{name="tour-window-collapsed" frame="window"}
+
 ### 工具栏 {#toolbar}
 
 工具栏上的按钮从左到右依次是：

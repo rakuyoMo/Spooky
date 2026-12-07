@@ -47,6 +47,8 @@ Wählen Sie einen Branch aus, um rechts den Vergleich mit der Basis zu sehen. Ob
 
 Die Dateien in :ui[history.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare). Um die Änderungen aller Dateien ein- oder auszublenden, klicken Sie über der Liste auf :ui[history.expandAll] oder :ui[history.collapseAll], oder drücken Sie <kbd>⌃⌘→</kbd> oder <kbd>⌃⌘←</kbd>.
 
+::screenshot[Der Detailbereich der Branch-Übersicht für feature/units-toggle → main, wobei Änderungen ausgewählt ist. Unter der Zusammenfassung stehen die Taste Alle reduzieren und die Dateianzahl, gefolgt vom aufgeklappten Diff von README.md mit Syntaxhervorhebung.]{name="branches-review-changeset" frame="closeup"}
+
 Sie können mehrere Branches gleichzeitig auswählen, etwa um sie gemeinsam zu archivieren oder zu löschen.
 
 ## Mit Branches arbeiten {#actions}

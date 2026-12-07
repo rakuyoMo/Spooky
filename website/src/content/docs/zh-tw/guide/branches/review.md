@@ -47,6 +47,8 @@ description: "把本機分支和一個基準分支比較，找出可以清理的
 
 :ui[history.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。按一下列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展開或收合所有檔案的變更。
 
+::screenshot[分支整理右側詳細資訊區，頂端顯示 feature/units-toggle → main，選取了變更集分頁。摘要下方是全部收合按鈕與檔案總數統計，再下面是已展開的 README.md 語法突顯差異。]{name="branches-review-changeset" frame="closeup"}
+
 可以一次選取幾個分支，例如一起封存或刪除。
 
 ## 處理分支 {#actions}

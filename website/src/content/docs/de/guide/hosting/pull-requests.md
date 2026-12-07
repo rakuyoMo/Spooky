@@ -110,6 +110,8 @@ Bei Ihrem eigenen Request können Sie außerdem:
 - Die Beschreibung ändern: Klicken Sie daneben auf :ui[pullRequests.edit], oder klicken Sie mit der rechten Maustaste darauf und wählen Sie :ui[pullRequests.editDescription.menu] aus dem Menü.
 - Titel, Beschreibung und Ziel-Branch ändern: Doppelklicken Sie in der Liste auf den Request, oder klicken Sie mit der rechten Maustaste darauf und wählen Sie :ui[pr.edit.menu]{1="#12"} aus dem Menü. Die Quelle und das Zielprojekt bleiben, wie sie sind.
 
+::screenshot[Das Dialogfenster zum Bearbeiten des Titels eines Merge Requests mit App-Symbol, Überschrift und Beschreibung. Das Titelfeld enthält Add metric/imperial units toggle, und unten rechts stehen die Tasten Abbrechen und Änderungen sichern.]{name="hosting-edit-title" frame="dialog"}
+
 ## Labels bearbeiten {#labels}
 
 Die Labels eines Requests stehen in :ui[pullRequests.conversation] unter dem Titel.

@@ -110,6 +110,8 @@ GitLab では、:ui[pullRequests.comment.reply] でどのコメントにも返�
 - 説明を変更する：横の :ui[pullRequests.edit] をクリックするか、説明を右クリックしてメニューから :ui[pullRequests.editDescription.menu] を選びます。
 - タイトル、説明、ターゲットブランチを変更する：一覧でリクエストをダブルクリックするか、右クリックしてメニューから :ui[pr.edit.menu]{1="#12"} を選びます。ソースとターゲットのプロジェクトは変わりません。
 
+::screenshot[マージリクエストのタイトルを編集するダイアログ。アプリのアイコン、見出し、説明が並んでいます。タイトルの入力フィールドには Add metric/imperial units toggle が入っていて、右下にはキャンセルボタンと変更を保存するボタンがあります。]{name="hosting-edit-title" frame="dialog"}
+
 ## ラベルを編集する {#labels}
 
 リクエストのラベルは、:ui[pullRequests.conversation] のタイトルの下にあります。

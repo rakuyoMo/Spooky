@@ -47,6 +47,8 @@ Selecciona una rama para ver a la derecha cómo queda frente a la base. Arriba s
 
 Los archivos de :ui[history.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare). Para mostrar u ocultar los cambios de todos los archivos, haz clic en :ui[history.expandAll] o :ui[history.collapseAll] sobre la lista, o pulsa <kbd>⌃⌘→</kbd> o <kbd>⌃⌘←</kbd>.
 
+::screenshot[El panel de detalles de Revisión de ramas para feature/units-toggle → main, con Cambios seleccionado. Debajo del resumen están el botón Contraer todo y el número de archivos, seguidos del diff desplegado de README.md con resaltado de sintaxis.]{name="branches-review-changeset" frame="closeup"}
+
 Puedes seleccionar varias ramas a la vez, por ejemplo para archivarlas o eliminarlas juntas.
 
 ## Trabajar con las ramas {#actions}

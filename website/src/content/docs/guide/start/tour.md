@@ -50,6 +50,8 @@ The bar at the bottom of the sidebar has a :ui[sidebar.filter] field, an :ui[ref
 
 To make more room for the list and details, hide the sidebar with the sidebar button next to the window buttons at the start of the toolbar, or choose :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). The button stays next to the window buttons. Click it again, or choose :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), to bring the sidebar back. In the Repositories window, the sidebar stays open.
 
+::screenshot[A repository window for driftwood with the sidebar hidden. The sidebar and bookmarks buttons sit next to the window buttons at the top left. On the left, the commit area sits above nine changed files with src/alerts.ts selected, and the right side shows its staged changes. Together the two columns fill the width of the window.]{name="tour-window-collapsed" frame="window"}
+
 ### Toolbar {#toolbar}
 
 From left to right, the toolbar has these buttons:

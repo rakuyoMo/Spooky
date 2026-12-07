@@ -50,6 +50,8 @@ Die Leiste unten in der Seitenleiste enthält das Feld :ui[sidebar.filter], die 
 
 Um mehr Platz für die Liste und die Details zu schaffen, blenden Sie die Seitenleiste mit der Seitenleistentaste neben den Fenstertasten am Anfang der Symbolleiste aus, oder wählen Sie :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). Die Taste bleibt neben den Fenstertasten. Klicken Sie erneut darauf oder wählen Sie :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), um die Seitenleiste wieder einzublenden. Im Fenster „Repositorys“ bleibt die Seitenleiste geöffnet.
 
+::screenshot[Ein Repository-Fenster für driftwood mit ausgeblendeter Seitenleiste. Oben links neben den Fenstertasten stehen die Seitenleistentaste und die Taste Lesezeichen. Links befindet sich der Commit-Bereich über neun geänderten Dateien, von denen src/alerts.ts ausgewählt ist, und rechts stehen deren gestagte Änderungen. Zusammen füllen beide Spalten die Breite des Fensters.]{name="tour-window-collapsed" frame="window"}
+
 ### Symbolleiste {#toolbar}
 
 Von links nach rechts enthält die Symbolleiste diese Tasten:

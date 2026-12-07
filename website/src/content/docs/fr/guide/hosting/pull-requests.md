@@ -110,6 +110,8 @@ Pour votre propre requête, vous pouvez aussi :
 - Modifier la description : cliquez sur :ui[pullRequests.edit] à côté d’elle, ou cliquez dessus avec le bouton droit et choisissez :ui[pullRequests.editDescription.menu] dans le menu.
 - Modifier le titre, la description et la branche cible : double-cliquez sur la requête dans la liste, ou cliquez dessus avec le bouton droit et choisissez :ui[pr.edit.menu]{1="#12"} dans le menu. La source et le projet cible restent tels quels.
 
+::screenshot[La zone de dialogue permettant de modifier le titre d’une merge request, affichant l’icône de l’app, l’en-tête et la description. Le champ de titre contient Add metric/imperial units toggle, avec les boutons Annuler et Enregistrer les modifications en bas à droite.]{name="hosting-edit-title" frame="dialog"}
+
 ## Modifier les étiquettes {#labels}
 
 Les étiquettes d’une requête se trouvent dans :ui[pullRequests.conversation], sous le titre.

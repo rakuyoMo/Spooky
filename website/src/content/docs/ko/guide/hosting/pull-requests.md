@@ -110,6 +110,8 @@ GitLab에서는 :ui[pullRequests.comment.reply]로 어느 댓글에나 답글을
 - 설명 바꾸기: 설명 옆의 :ui[pullRequests.edit]을 클릭하거나, 설명을 오른쪽 클릭하고 메뉴에서 :ui[pullRequests.editDescription.menu]을 선택합니다.
 - 제목, 설명, 대상 브랜치 바꾸기: 목록에서 리퀘스트를 이중 클릭하거나, 오른쪽 클릭하고 메뉴에서 :ui[pr.edit.menu]{1="#12"}을 선택합니다. 소스와 대상 프로젝트는 그대로입니다.
 
+::screenshot[머지 리퀘스트의 제목을 편집하는 대화상자. 앱 아이콘, 제목, 설명이 표시됩니다. 제목 입력 필드에는 Add metric/imperial units toggle이 입력되어 있고, 오른쪽 아래에 취소와 변경 사항 저장 버튼이 있습니다.]{name="hosting-edit-title" frame="dialog"}
+
 ## 레이블 편집하기 {#labels}
 
 리퀘스트의 레이블은 :ui[pullRequests.conversation]의 제목 아래에 있습니다.

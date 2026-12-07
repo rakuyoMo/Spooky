@@ -50,6 +50,8 @@ Spooky 的視窗顯示兩樣東西：儲存庫管理和儲存庫。儲存庫管�
 
 想給列表和詳細資訊留出更多空間，可以按一下工具列開頭視窗按鈕旁邊的側邊欄按鈕隱藏側邊欄，或者選 :ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）。這個按鈕會一直留在視窗按鈕旁邊。再按一下，或者選 :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>），側邊欄就回來了。在儲存庫管理視窗裡，側邊欄一直保持開啟。
 
+::screenshot[側邊欄收起後的 driftwood 儲存庫視窗。工具列左上角的視窗按鈕旁邊是側邊欄按鈕與書籤按鈕；左邊一欄上方是提交區，下方列出 9 個變更檔案，選取了已暫存的 src/alerts.ts；右邊一欄顯示它已暫存的變更。兩欄填滿整個視窗寬度。]{name="tour-window-collapsed" frame="window"}
+
 ### 工具列 {#toolbar}
 
 工具列上的按鈕從左到右依序是：

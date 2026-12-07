@@ -47,6 +47,8 @@ Select a branch to see how it compares with the base on the right. The top shows
 
 Files in :ui[history.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare). Click :ui[history.expandAll] or :ui[history.collapseAll] above the list, or press <kbd>⌃⌘→</kbd> or <kbd>⌃⌘←</kbd>, to show or hide the changes of every file.
 
+::screenshot[The details pane in Branches Review for feature/units-toggle → main, with Changeset selected. Below the summary sit the Collapse All button and the file count, followed by the expanded, syntax-highlighted diff of README.md.]{name="branches-review-changeset" frame="closeup"}
+
 You can select several branches at once, for example to archive or delete them together.
 
 ## Work with branches {#actions}
