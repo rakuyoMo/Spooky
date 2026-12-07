@@ -960,8 +960,9 @@ function coverAbove(context: Context, frame: NonNullable<TrailLayout['frame']>):
 }
 
 /**
- * 从上面那张截图背后下到画框：先飘到截图左缘外面、上缘以下，平着滑进左缘，在截图背后降到下缘里面；
- * 画框的上缘升进视口、落点整个看得见时从截图的下缘出来，顺着画框左缘里面的竖道落下，沉到画框的上缘背后。
+ * 从上面那张截图背后下到画框：顺着左边那条道往下飘，到再不进去就赶不上从下缘出来时才飘到截图左缘外面，
+ * 平着滑进左缘，在截图背后降到下缘里面；画框的上缘升进视口、落点整个看得见时从截图的下缘出来，
+ * 顺着画框左缘里面的竖道落下，沉到画框的上缘背后。
  *
  * 藏在截图背后的一段看不见，不按速度上限留滚动距离；竖道在图例各项的左边，落下时不从它们后面经过。
  */
@@ -977,24 +978,31 @@ function dropIntoFrame(context: Context, keys: TrailKey[], frame: Box, cover: Bo
     const top = cover.top + half + 8;
     const bottom = cover.bottom - half - 8;
 
-    // 滑进去之前身子还在截图左缘外面，已降到上缘以下：不碰截图上面那一块内容
+    // 滑进去之前身子还在截图左缘外面、上缘以下，不碰截图上面那一块内容；最早是刚降到上缘以下的时候
     const beside = Math.max(lanes.left, cover.left - ghostHalf.width * u);
-    const level = previous.s + arrival(previous, beside, top, 0.05 * height);
-    const from = inView(context, level, top, u);
+    const soonest = previous.s + arrival(previous, beside, top, 0.05 * height);
 
-    // 在屏幕上平着滑到身子整个进了左缘里面
-    const tucked = level + travel(edge - beside, 0, 0);
+    // 在屏幕上平着滑到身子整个进了左缘里面，之后降到截图下缘里面的一段只留很短的滚动距离
+    const slide = travel(edge - beside, 0, 0);
+    const descent = 0.02 * height;
 
-    // 落点是画框上缘以下一个身子高的地方，它整个升进视口时才出来；之前降到截图下缘里面的一段只留很短的滚动距离
-    const out = Math.max(tucked + 0.02 * height, frame.top + 2 * half + 8 - height);
+    // 落点是画框上缘以下一个身子高的地方，它整个升进视口时从下缘出来：赶得上时，到再晚就来不及了才滑进去
+    const level = Math.max(soonest, frame.top + 2 * half + 8 - height - descent - slide);
+    const tucked = level + slide;
+    const out = tucked + descent;
+
+    // 进去的高度取那时在道上的高度，限制在截图上下缘之内；来不及降到那里时，取按速度上限从上缘以下降得到的最低处
+    const lowest = Math.min(bottom, top + (1 + pace) * (level - soonest));
+    const from = inView(context, level, clamp(laneY(context, level, 0.5), top, lowest), u);
 
     // 挨着截图与画框的边时停稳不飘，身子不从边上露出来
     const wait = key({ s: out, x: edge, y: bottom, u, roll, bob: 0, hold: true });
     const sunk = out + arrival(wait, edge, frame.top + half, 0);
 
+    laneRun(context, keys, level, lanes.left, 0.5);
     keys.push(
         key({ s: level, x: beside, y: from, u, roll }),
-        key({ s: tucked, x: edge, y: Math.min(from + tucked - level, bottom), u, roll }),
+        key({ s: tucked, x: edge, y: Math.min(from + slide, bottom), u, roll }),
         wait,
         key({ s: sunk, x: edge, y: frame.top + half, u, roll, bob: 0 }),
     );
