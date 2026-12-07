@@ -314,6 +314,9 @@ interface Dock {
 
 /** 掰开画框的一站。 */
 interface Prying {
+    /** 从上面那张截图的下缘出来；从左边那条道进画框时没有 */
+    emerge: number | undefined;
+
     /** 藏到了画框背后 */
     hidden: number;
 
@@ -881,9 +884,10 @@ function frameKeys(
 
     // 两种来路都排到身子整个进了画框左缘里面为止
     const cover = coverAbove(context, frame);
+    let emerge: number | undefined;
 
     if (cover) {
-        dropIntoFrame(context, keys, frame, cover);
+        emerge = dropIntoFrame(context, keys, frame, cover);
     } else {
         slipIntoFrame(context, keys, frame);
     }
@@ -914,6 +918,7 @@ function frameKeys(
     leaveFrame(context, keys, frame);
 
     return {
+        emerge,
         hidden,
         grip,
         release,
@@ -962,11 +967,11 @@ function coverAbove(context: Context, frame: NonNullable<TrailLayout['frame']>):
 /**
  * 从上面那张截图背后下到画框：顺着左边那条道往下飘，到再不进去就赶不上从下缘出来时才飘到截图左缘外面，
  * 平着滑进左缘，在截图背后降到下缘里面；画框的上缘升进视口、落点整个看得见时从截图的下缘出来，
- * 顺着画框左缘里面的竖道落下，沉到画框的上缘背后。
+ * 顺着画框左缘里面的竖道落下，沉到画框的上缘背后。返回从截图下缘出来时的滚动距离。
  *
  * 藏在截图背后的一段看不见，不按速度上限留滚动距离；竖道在图例各项的左边，落下时不从它们后面经过。
  */
-function dropIntoFrame(context: Context, keys: TrailKey[], frame: Box, cover: Box): void {
+function dropIntoFrame(context: Context, keys: TrailKey[], frame: Box, cover: Box): number {
     const { layout, u, lanes } = context;
     const { height } = layout;
     const half = ghostHalf.height * u;
@@ -1006,6 +1011,8 @@ function dropIntoFrame(context: Context, keys: TrailKey[], frame: Box, cover: Bo
         wait,
         key({ s: sunk, x: edge, y: frame.top + half, u, roll, bob: 0 }),
     );
+
+    return out;
 }
 
 /**
@@ -1263,7 +1270,7 @@ function poseSpans(context: Context, stages: Stages): PoseSpan[] {
  *
  * 飘到标题旁边时望着下面的大标题，标题快被导航栏盖住时改望演示窗口的正中，一直望到收手；
  * 飞向服务器时望着机架，离开时视线从机架上慢慢移回屏幕前；路过两段介绍时望向配图；
- * 飞向显形的光里时转向那一段的标题，离开后望着下面那幅配图，飘过它的大半之后望回屏幕前；
+ * 飞向显形的光里时转向那一段的标题，离开后望着下面那幅配图，飘过它的大半、从它背后出来之前望回屏幕前；
  * 掰开画框探出身子时望着屏幕前，再往左看、一直望到收手之后，换面时跟着从左扫到右，合拢时望回屏幕前；
  * 樱桃枝滑进来时望着前方，滑到位之后眼神慢慢往右瞟，注意到樱桃时正好望着它。
  */
@@ -1367,7 +1374,7 @@ function mediaLooks(
 
 /**
  * 显形一段的眼神：动身之前渐渐转向那一段的标题，停在光里时一直望着它；离开时望向下面那幅配图的正中，
- * 飘过配图的大半之后望回屏幕前。
+ * 飘过配图的大半之后望回屏幕前；从截图背后去画框时，从它的下缘出来之前已经望着屏幕前。
  */
 function revealLooks(
     context: Context,
@@ -1377,7 +1384,7 @@ function revealLooks(
 ): void {
     const { layout } = context;
     const { height, revealTitle } = layout;
-    const { reveal, closing } = stages;
+    const { reveal, frame, closing } = stages;
     const lead = blend * height;
 
     if (!reveal) {
@@ -1394,11 +1401,12 @@ function revealLooks(
         return;
     }
 
-    // 幽灵身体正中降到配图高度的 78% 处时望回屏幕前；樱桃枝开始滑进来时已经望着前方
+    // 幽灵身体正中降到配图高度的 78% 处时望回屏幕前；樱桃枝开始滑进来、从截图的下缘出来时都已经望着前方
     const line = media.top + 0.78 * (media.bottom - media.top);
     const passed = Math.min(
         solve(reveal.leave, closing.turn, (s) => sampleTrail(motion, s).y, line),
         closing.slide[0] - lead,
+        (frame?.emerge ?? Number.POSITIVE_INFINITY) - lead,
     );
 
     hold(pointAt(centre(media)), reveal.to + lead, passed);
