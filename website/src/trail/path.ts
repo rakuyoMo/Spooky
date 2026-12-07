@@ -175,9 +175,15 @@ export interface TrailPlan extends TrailMotion {
 
     /**
      * 两种 Diff 视图的画框：`pry` 是掰开与合拢，掰到最开时画框的 `--pry` 是 `open`；`swap` 是换面的一段；
-     * `paw` 是扒着左半内缘的小手伸出与缩回。没有去那里时没有
+     * `paw` 是扒着左半内缘的小手伸出与缩回；`rest` 是画框合拢着停在单栏与两栏时的滚动距离。没有去那里时没有
      */
-    frame: { open: number; pry: Ramp; swap: readonly [number, number]; paw: Ramp } | undefined;
+    frame: {
+        open: number;
+        pry: Ramp;
+        swap: readonly [number, number];
+        paw: Ramp;
+        rest: { unified: number; sideBySide: number };
+    } | undefined;
 
     /** 樱桃枝：“够樱桃” 那一刻身体正中的位置与缩放，滑进来的一段，以及摘下樱桃的距离 */
     branch: { x: number; y: number; scale: number; from: number; to: number; pick: number };
@@ -314,8 +320,8 @@ interface Prying {
     /** 收手、换回飘着的姿势的一段 */
     release: readonly [number, number];
 
-    /** 往左看、往右看的时机 */
-    looks: readonly [number, number];
+    /** 探出身子之后转头往左看的一段 */
+    look: readonly [number, number];
 
     /** 画框跟着变的几样，见 `TrailPlan.frame` */
     cues: NonNullable<TrailPlan['frame']>;
@@ -425,8 +431,7 @@ export function planTrail(layout: TrailLayout, metrics: TrailMetrics): TrailPlan
     const reveal = crossed ? revealKeys(context, keys) : undefined;
 
     // 画框在页面左边一栏，同样只从左边那条道过去
-    const frame = crossed && layout.frame ? frameKeys(context, keys, layout.frame) : undefined;
-    const closing = closingKeys(context, keys, crossed);
+    const { frame, closing } = finaleKeys(context, keys, crossed);
 
     // 页面很短时几站会挤在一起：让关键帧的滚动距离逐个变大
     for (const [index, current] of keys.entries()) {
@@ -818,10 +823,35 @@ function revealKeys(context: Context, keys: TrailKey[]): Dock {
 }
 
 /**
- * 两种 Diff 视图的画框：从左边那条道斜着飘到画框背后藏好，伸手把两半掰开，从缝里探出半个身子张望；
- * 收手之后两半翻面，翻到一半时整个露出来；两半合拢又把它挡住，再往左下溜回道上。
+ * 掰开画框的一站与收尾：绕去画框之后，页面剩下的滚动距离排不下收尾时不去画框。
  *
- * 画框整个在视口里的那一段滚动距离里，掰开到合拢占中间偏前的一半，前后是合拢着的单栏与两栏；
+ * 排不下是指落定赶不上滚到底，或者从望见樱桃到落定不足半屏。
+ */
+function finaleKeys(
+    context: Context,
+    keys: TrailKey[],
+    crossed: boolean,
+): { frame: Prying | undefined; closing: Closing } {
+    const { frame, height, end } = context.layout;
+    const detour = [...keys];
+    const prying = crossed && frame ? frameKeys(context, detour, frame) : undefined;
+    const closing = closingKeys(context, detour, crossed);
+    const settled = lastKey(detour).s;
+
+    if (prying && (settled > end || settled - closing.turn < 0.5 * height)) {
+        return { frame: undefined, closing: closingKeys(context, keys, crossed) };
+    }
+
+    keys.push(...detour.slice(keys.length));
+
+    return { frame: prying, closing };
+}
+
+/**
+ * 两种 Diff 视图的画框：从左边那条道斜着飘到画框背后藏好，伸手把两半掰开，从缝里探出半个身子张望；
+ * 收手之后两半翻面，翻到一半时整个露出来；两半合拢又把它挡住，再从画框的左缘溜回道上，见 `leaveFrame`。
+ *
+ * 画框整个在视口里的那一段滚动距离里，掰开到合拢占中间偏前的六成，前后是合拢着的单栏与两栏；
  * 来去的路按速度上限留够滚动距离。
  */
 function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: number }): Prying {
@@ -850,17 +880,15 @@ function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: numbe
     const start = key({ s: depart, x: lanes.left, y: frame.top, u, roll });
     const hidden = depart + arrival(start, closed, y, 0.15 * height);
 
-    // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏占其中的一半
+    // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏占其中的六成
     const span = Math.max(frame.top - header - (frame.bottom - height), 0.3 * height);
     const centre = (frame.top - header + frame.bottom - height) / 2;
     const grip = Math.max(centre - 0.4 * span - 0.03 * height, hidden);
-    const at = (fraction: number): number => grip + 0.03 * height + fraction * 0.5 * span;
+    const at = (fraction: number): number => grip + 0.03 * height + fraction * 0.6 * span;
 
-    // 依次是掰开、往左看、往右看、收手、换面、合拢
-    const pry: Ramp = [at(0), at(0.2), at(0.84), at(1)];
-    const release = [at(0.47), at(0.58)] as const;
-    const lane = header + 0.5 * (height - header);
-    const leave = pry[3] + travel(pried - lanes.left, lane - (y - pry[3]), 0.12 * height);
+    // 依次是掰开、往左看、收手、换面、合拢
+    const pry: Ramp = [at(0), at(0.16), at(0.84), at(1)];
+    const release = [at(0.38), at(0.48)] as const;
     const behind = { y, u: grown, roll, bob: 0, hold: true } as const;
 
     laneRun(context, keys, depart, lanes.left, 0.5);
@@ -872,23 +900,50 @@ function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: numbe
         key({ ...behind, s: pry[0], x: closed }),
         key({ ...behind, s: pry[1], x: pried }),
         key({ ...behind, s: pry[3], x: pried }),
-        key({ s: leave, x: lanes.left, y: laneY(context, leave, 0.5), u, roll }),
     );
+    leaveFrame(context, keys, frame);
 
     return {
         hidden,
         grip,
         release,
-        looks: [at(0.31), at(0.44)],
+        look: [at(0.19), at(0.34)],
         cues: {
             open,
             pry,
 
             // 内缘翻走之前小手已经收回
-            swap: [release[1], at(0.82)],
+            swap: [release[1], at(0.72)],
             paw: [grip, pry[0], ...release],
+
+            // 小手伸出之前是单栏，合拢之后是两栏
+            rest: { unified: grip, sideBySide: pry[3] },
         },
     };
+}
+
+/**
+ * 画框合拢之后回到左边那条道上：先在画框背后溜到左缘里面，再从左缘平着飘到道上，最后降回道上惯常的高度。
+ *
+ * 溜到左缘的一段整个身子挡在画框后面、看不见，不按速度上限留滚动距离；
+ * 飘出来时身子不低过画框的下缘，不从画框下面的内容后面经过。
+ */
+function leaveFrame(context: Context, keys: TrailKey[], frame: Box): void {
+    const { layout, u, lanes } = context;
+    const { s, roll } = lastKey(keys);
+    const tucked = s + 0.05 * layout.height;
+
+    // 身子的左缘贴着画框的左缘时还整个藏着；从这里到道上，在屏幕上平着走
+    const edge = frame.left + ghostHalf.width * u;
+    const out = tucked + travel(edge - lanes.left, 0, 0);
+    const level = Math.min(frame.bottom - ghostHalf.height * u, laneY(context, out, 0.5));
+    const leave = out + travel(0, laneY(context, out, 0.5) - level, 0.05 * layout.height);
+
+    keys.push(
+        key({ s: tucked, x: edge, y: level - (out - tucked), u, roll }),
+        key({ s: out, x: lanes.left, y: level, u, roll }),
+        key({ s: leave, x: lanes.left, y: laneY(context, leave, 0.5), u, roll }),
+    );
 }
 
 /**
@@ -1095,7 +1150,7 @@ function poseSpans(context: Context, stages: Stages): PoseSpan[] {
  * 飘到标题旁边时望着下面的大标题，标题快被导航栏盖住时改望演示窗口的正中，一直望到收手；
  * 飞向服务器时望着机架，离开时视线从机架上慢慢移回屏幕前；路过两段介绍时望向配图；
  * 飞向显形的光里时转向那一段的标题，离开后望着下面那幅配图，飘过它的大半之后望回屏幕前；
- * 掰开画框后先望着屏幕前，再往左、往右看，收手时望回左边，换面时跟着从左扫到右，合拢时望回屏幕前；
+ * 掰开画框探出身子时望着屏幕前，再往左看、一直望到收手之后，换面时跟着从左扫到右，合拢时望回屏幕前；
  * 樱桃枝滑进来时望着前方，滑到位之后眼神慢慢往右瞟，注意到樱桃时正好望着它。
  */
 function gazeStops(context: Context, motion: TrailMotion, stages: Stages): GazeStop[] {
@@ -1129,19 +1184,16 @@ function gazeStops(context: Context, motion: TrailMotion, stages: Stages): GazeS
     }
 
     if (frame) {
-        const { looks, release, cues } = frame;
-        const [lookLeft, lookRight] = looks;
-        const left: GazeAim = { kind: 'side', x: -1, y: 0 };
-        const right: GazeAim = { kind: 'side', x: 1, y: 0 };
+        const { look, cues } = frame;
+        const [swapFrom, swapTo] = cues.swap;
+        const [, , closeFrom, closeTo] = cues.pry;
 
-        // 掰开之后往左、往右各看一眼
-        hold(left, lookLeft, lookLeft, 0.8 * (lookRight - lookLeft));
-        hold(right, lookRight, release[0], lookRight - lookLeft);
+        // 探出身子之后往左看，收手时仍望着左边
+        hold({ kind: 'side', x: -1, y: 0 }, look[1], swapFrom, look[1] - look[0]);
 
-        // 收手时望回左边，换面时跟着从左扫到右，合拢时望回屏幕前
-        hold(left, release[1], release[1], release[1] - release[0]);
-        hold(right, cues.swap[1], cues.pry[2], cues.swap[1] - cues.swap[0]);
-        hold(ahead, cues.pry[3], cues.pry[3], cues.pry[3] - cues.pry[2]);
+        // 换面时跟着从左扫到右，合拢时望回屏幕前
+        hold({ kind: 'side', x: 1, y: 0 }, swapTo, closeFrom, swapTo - swapFrom);
+        hold(ahead, closeTo, closeTo, closeTo - closeFrom);
     }
 
     // 枝滑到位时开始往右瞟，注意到樱桃时正好望着它

@@ -297,6 +297,20 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         wake();
     };
 
+    // 访客在图例里选了一项：滚到画框合拢着停在那种视图的位置，这场戏跟着滚动正着或倒着演过去。
+    // `change` 只在访客操作时触发，跟着换面同步选中项时不会
+    const choose = (event: Event): void => {
+        const rest = course?.plan.frame?.rest;
+
+        if (!rest) {
+            return;
+        }
+
+        const { value } = event.target as HTMLInputElement;
+
+        scrollTo({ top: value === 'unified' ? rest.unified : rest.sideBySide, behavior: 'smooth' });
+    };
+
     // 只改了视口的高度时页面本身的尺寸不变，ResizeObserver 不会报告，能滚动的距离却变了
     const resize = (): void => {
         if (document.documentElement.clientHeight !== course?.layout.height) {
@@ -311,6 +325,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     addEventListener('scroll', wake, { passive: true });
     document.addEventListener('visibilitychange', pause);
     demoEvents.forEach((name) => document.addEventListener(name, flash));
+    scene.frame?.parentElement?.addEventListener('change', choose);
     void document.fonts.ready.then(relayout);
 
     return () => {
@@ -321,6 +336,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         removeEventListener('scroll', wake);
         document.removeEventListener('visibilitychange', pause);
         demoEvents.forEach((name) => document.removeEventListener(name, flash));
+        scene.frame?.parentElement?.removeEventListener('change', choose);
         scene.lamps?.remove();
         scene.beams.forEach((beam) => beam.style.removeProperty('opacity'));
 
