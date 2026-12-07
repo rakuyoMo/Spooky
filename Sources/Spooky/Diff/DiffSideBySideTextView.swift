@@ -162,8 +162,14 @@ final class DiffSideBySideContainer: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let style else { return }
 
+        let line = CGRect(x: old.frame.maxX, y: dirtyRect.minY, width: 1, height: dirtyRect.height)
+
+        // 行号栏的边线画在主题背景之上，分隔线同样先铺背景：背景半透明时两条线才同色
+        (style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor).setFill()
+        line.fill()
+
         DiffGutterView.borderColor(style: style).setFill()
-        CGRect(x: old.frame.maxX, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+        line.fill()
     }
 
     /// 把两栏的同一排垫到等高：读出两侧各排的自然高度，较矮的一格在段后补上差值。

@@ -1,6 +1,14 @@
 import AppKit
 
 extension DiffGutterView {
+    /// CIE Lab 色彩空间，白点与 sRGB 相同（D65）。
+    private static let labColorSpace = CGColorSpace(
+        labWhitePoint: [0.950_47, 1, 1.088_83],
+        blackPoint: nil,
+        range: [-128, 128, -128, 128]
+    )
+    .flatMap(NSColorSpace.init(cgColorSpace:))
+
     /// 原始 sRGB 分量直接加减 0.1，不经八位颜色的取整，透明度保持不变。
     static func borderColor(style: TextStyle) -> NSColor {
         guard let background = style.theme.colors["background"] else { return .separatorColor }
@@ -15,11 +23,23 @@ extension DiffGutterView {
         )
     }
 
-    /// 两栏视图里空白格的底色：背景色各分量加减 0.05，背景是深色时加、浅色时减，深浅在背景与边线之间。
+    /// 两栏视图里空白格的底色：背景显示出来的颜色，CIE 亮度 L* 加减 5，背景是深色时加、浅色时减，色相与透明度不变。
+    ///
+    /// 背景按 calibrated RGB 显示，同样的分量比按 sRGB 构色亮：从显示出来的颜色、按感知亮度取差值，
+    /// 空白格与背景的差别在各主题里才一样大。
     static func blankColor(style: TextStyle) -> NSColor {
-        guard let background = style.theme.colors["background"] else { return .windowBackgroundColor }
+        guard
+            let background = style.theme.colors["background"],
+            let space = labColorSpace,
+            let shown = background.calibratedNSColor.usingColorSpace(space)
+        else { return .windowBackgroundColor }
 
-        return background.offset(by: background.isDark ? 0.05 : -0.05).nsColor
+        // Lab 的分量依次是 L*、a*、b* 与不透明度
+        var components = [CGFloat](repeating: 0, count: shown.numberOfComponents)
+        shown.getComponents(&components)
+        components[0] += background.isDark ? 5 : -5
+
+        return NSColor(colorSpace: space, components: components, count: components.count)
     }
 
     /// 绘制可见行号与选区，每列右边线覆盖块的全部高度。
