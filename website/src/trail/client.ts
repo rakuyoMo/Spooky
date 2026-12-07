@@ -1,5 +1,5 @@
 import type { TrailArt } from '../art/trail.ts';
-import { poseAt, rampAt } from './cues.ts';
+import { clamp, poseAt, rampAt, smoothstep } from './cues.ts';
 import {
     approach,
     type Box,
@@ -12,7 +12,7 @@ import {
     type TrailPlan,
     type TrailSample,
 } from './path.ts';
-import { build, place, type Scene } from './scene.ts';
+import { build, frameSelector, place, type Scene } from './scene.ts';
 import { apply, drive, stateAt, type Track, tracksOf } from './tracks.ts';
 
 /*
@@ -56,6 +56,12 @@ const gripSelector = '.sd-diff-summary';
 
 /** 演示窗口里做完一步时发出的事件。 */
 const demoEvents = ['spooky-demo:staged', 'spooky-demo:committed', 'spooky-demo:pushed'] as const;
+
+/** 访客在图例里选了一项时，页面滚到那种视图用的毫秒数：与画框自己演一遍的时长相同，见 `DiffViews.astro`。 */
+const glideTime = 900;
+
+/** 访客自己滚动页面的几种动作：滚轮、触摸与按键。 */
+const scrollInputs = ['wheel', 'touchstart', 'keydown'] as const;
 
 /** 跟着滚动距离切换、写在 `<html>` 上的开关。 */
 const flags = ['trail', 'trailRest', 'trailHome', 'trailLinked'] as const;
@@ -193,7 +199,10 @@ interface Course {
 function animate(root: HTMLElement, art: TrailArt): () => void {
     const scene = build(root, art);
     const metrics = metricsOf(art, scene.paw?.paint);
-    const timeline = 'ScrollTimeline' in window ? new ScrollTimeline({ source: document.documentElement }) : undefined;
+    const timeline =
+        'ScrollTimeline' in window
+            ? new ScrollTimeline({ source: document.documentElement })
+            : undefined;
     const animations = new Map<Element, Animation>();
     const motion: Motion = {
         time: 0,
@@ -207,6 +216,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     let course: Course | undefined;
     let frame = 0;
 
+    // 停下正滚向图例选中项的那一趟；还没有滚过时是空
+    let halt: (() => void) | undefined;
+
     // 量出布局、排好路线，换上滚动时间线的关键帧
     const relayout = (): void => {
         const layout = measure();
@@ -214,6 +226,13 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
 
         cancelAnimationFrame(frame);
         frame = 0;
+
+        // 路线不经过画框时不接管它
+        if (scene.frame && !plan?.frame) {
+            animations.get(scene.frame)?.cancel();
+            animations.delete(scene.frame);
+            handBack(scene.frame);
+        }
 
         // 首页缺了哪一块时退回静止的样子
         if (!layout || !plan) {
@@ -290,6 +309,25 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         wake();
     };
 
+    // 访客在图例里选了一项：滚到画框合拢着停在那种视图的位置，这场戏跟着滚动正着或倒着演过去。
+    // `change` 只在访客操作时触发，跟着换面同步选中项时不会
+    const choose = (event: Event): void => {
+        const rest = course?.plan.frame?.rest;
+
+        if (!rest) {
+            return;
+        }
+
+        const { value } = event.target as HTMLInputElement;
+
+        // 上一趟还没滚完时先停下，改滚向新选的一项
+        halt?.();
+        halt = glideTo(value === 'unified' ? rest.unified : rest.sideBySide);
+    };
+
+    // 访客自己滚动时，立刻停下正滚向图例选中项的那一趟
+    const interrupt = (): void => halt?.();
+
     // 只改了视口的高度时页面本身的尺寸不变，ResizeObserver 不会报告，能滚动的距离却变了
     const resize = (): void => {
         if (document.documentElement.clientHeight !== course?.layout.height) {
@@ -302,20 +340,37 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     observer.observe(document.body);
     addEventListener('resize', resize);
     addEventListener('scroll', wake, { passive: true });
+
     document.addEventListener('visibilitychange', pause);
     demoEvents.forEach((name) => document.addEventListener(name, flash));
+    scene.frame?.parentElement?.addEventListener('change', choose);
+
+    // 这几个监听装一次、留到拆掉，不跟着每一趟滚动装上再摘掉：
+    // WebKit 里窗口上的滚轮监听从无到有、从有到无时，页面都要停住约 0.3 秒不出帧
+    if (scene.frame) {
+        scrollInputs.forEach((name) => addEventListener(name, interrupt, { passive: true }));
+    }
+
     void document.fonts.ready.then(relayout);
 
     return () => {
         observer.disconnect();
         cancelAnimationFrame(frame);
+        halt?.();
         animations.forEach((animation) => animation.cancel());
         removeEventListener('resize', resize);
         removeEventListener('scroll', wake);
+        scrollInputs.forEach((name) => removeEventListener(name, interrupt));
         document.removeEventListener('visibilitychange', pause);
         demoEvents.forEach((name) => document.removeEventListener(name, flash));
+        scene.frame?.parentElement?.removeEventListener('change', choose);
         scene.lamps?.remove();
         scene.beams.forEach((beam) => beam.style.removeProperty('opacity'));
+
+        if (scene.frame) {
+            handBack(scene.frame);
+        }
+
         root.replaceChildren();
         root.style.removeProperty('height');
         root.removeAttribute('data-still');
@@ -366,9 +421,14 @@ function step(
     scene.eyeLayer.classList.toggle('flash', flashing && atWindow);
     toggles(root, plan, s);
 
+    if (scene.frame && plan.frame) {
+        syncLegend(scene.frame, plan.frame.swap, s);
+    }
+
     // 投影的偏移按正显示得多的那个姿势的画面比例算
     const blend = poseAt(plan.poses, s);
     const frameWidth = art.poses[blend.t < 0.5 ? blend.from : blend.to].viewBox[2];
+
     const swaying = sway(scene, art, motion, sample, frameWidth, hop, seconds);
     const scrolled = s !== motion.s;
 
@@ -441,6 +501,60 @@ function toggles(root: HTMLElement, plan: TrailPlan, s: number): void {
     }
 }
 
+/**
+ * 接管画框时让图例跟着换面的进度走：翻过一半之前选中单栏，之后选中两栏。
+ *
+ * `data-driven` 记着上次同步到的一项，只在变了时写：访客自己点选的一项留到下次翻过一半。
+ */
+function syncLegend(frame: HTMLElement, swap: readonly [number, number], s: number): void {
+    const view = s < (swap[0] + swap[1]) / 2 ? 'unified' : 'side-by-side';
+
+    if (frame.dataset.driven === view) {
+        return;
+    }
+
+    const input = frame.parentElement?.querySelector<HTMLInputElement>(`input[value="${view}"]`);
+
+    frame.dataset.driven = view;
+
+    if (input) {
+        input.checked = true;
+    }
+}
+
+/**
+ * 用固定的时长把页面滚到 `top`，缓起缓停。返回停下这一趟的函数。
+ *
+ * 浏览器自带的平滑滚动时长不由页面定，Chrome 里只有约 0.3 秒，跟着滚动演的戏一闪而过。
+ */
+function glideTo(top: number): () => void {
+    const from = scrollY;
+    const began = performance.now();
+    let frame = 0;
+
+    // 每帧按已过的时间算出该滚到哪里
+    const advance = (now: number): void => {
+        const t = clamp((now - began) / glideTime, 0, 1);
+
+        scrollTo({ top: from + (top - from) * smoothstep(t), behavior: 'instant' });
+
+        if (t < 1) {
+            frame = requestAnimationFrame(advance);
+        }
+    };
+
+    frame = requestAnimationFrame(advance);
+
+    return () => cancelAnimationFrame(frame);
+}
+
+/** 把画框交还给它自己：去掉接管的标记，清掉写上的两个数。 */
+function handBack(frame: HTMLElement): void {
+    frame.removeAttribute('data-driven');
+    frame.style.removeProperty('--pry');
+    frame.style.removeProperty('--swap');
+}
+
 /** 量出排路线要用的页面布局；首页缺了哪一块时返回空，页面保持静止。 */
 function measure(): TrailLayout | undefined {
     const one = (selector: string): Box | undefined => {
@@ -448,17 +562,27 @@ function measure(): TrailLayout | undefined {
 
         return found ? boxOf(found) : undefined;
     };
+
     const hero = one('.hero .app-icon');
     const headline = one('.hero h1');
+
     const window = one('.sd-window');
     const server = one('[data-art="server"]');
     const reveal = one('[data-art="reveal"]');
-    const revealTitle = document.querySelector('[data-art="reveal"]')?.closest('.feature')?.querySelector('h3');
+    const revealTitle = document
+        .querySelector('[data-art="reveal"]')
+        ?.closest('.feature')
+        ?.querySelector('h3');
+
     const armful = one('.closing [data-art]');
     const title = one('.closing h2');
+
+    const frame = document.querySelector(frameSelector);
+
     const heading = union(
         ['.hero .name', '.hero h1', '.hero .tagline'].flatMap((selector) => one(selector) ?? []),
     );
+
     const column = union([...document.querySelectorAll('.diagram, .point, .feature')].map(boxOf));
 
     if (!hero || !headline || !window || !server || !reveal || !revealTitle || !armful || !title) {
@@ -472,6 +596,21 @@ function measure(): TrailLayout | undefined {
     const height = document.documentElement.clientHeight;
     const page = document.body.getBoundingClientRect().height;
     const grip = one(gripSelector);
+
+    // 完全掰开时缝宽占画框宽度的比例写在画框的样式里
+    const gap = frame ? Number(getComputedStyle(frame).getPropertyValue('--pry-gap')) : 0;
+
+    // 画框上面那一段介绍的配图是单独一张整窗截图时，幽灵能藏在它背后下到画框
+    const above = frame?.closest('.feature')?.previousElementSibling;
+    const shots = above?.matches('.feature')
+        ? [...above.querySelectorAll('.media .spooky-screenshot')]
+        : [];
+
+    const [shot] = shots;
+    const cover =
+        shot && shots.length === 1 && shot.matches('[data-frame="window"]')
+            ? boxOf(shot)
+            : undefined;
 
     return {
         width: document.documentElement.clientWidth,
@@ -490,6 +629,9 @@ function measure(): TrailLayout | undefined {
         media: [...document.querySelectorAll('.feature .media')].map(boxOf).toSorted((a, b) => a.top - b.top),
         reveal,
         revealTitle: boxOf(revealTitle),
+
+        // 画框自己的范围不随掰开变
+        ...(frame ? { frame: { ...boxOf(frame), gap, ...(cover ? { cover } : {}) } } : {}),
         armful,
         title,
         blocks: [...document.querySelectorAll(blockSelector)].map(boxOf),

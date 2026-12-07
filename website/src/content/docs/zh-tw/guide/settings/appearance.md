@@ -81,8 +81,11 @@ description: "選擇外觀，使用內建主題或新增、匯入、匯出自己
 
 :ui[settings.text] 頁設定 Diff 與檔案內容裡的文字怎樣顯示。顏色來自主題。
 
+::screenshot[設定視窗的文字頁。Diff 視圖一列有單欄、兩欄兩張圖，選取的是單欄。下面是語法著色的兩個勾選框、顯示不可見字元的勾選框和 Tab 寬度。]{name="settings-text" frame="window"}
+
 | 設定 | 預設 | 作用 |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | 也可以選 :ui[diff.view.sideBySide]：舊版在左，新版在右。見 [單欄與兩欄](/guide/work/diff/#views)。 |
 | :ui[text.enableSyntaxColoring] | 開啟 | 按程式碼的語言著色 |
 | :ui[text.syntaxColoringInDiffs] | 開啟 | Diff 裡也用語法著色。需要先開啟語法著色。 |
 | :ui[text.showInvisibles] | 關閉 | 用符號標出空格、Tab 與換行 |

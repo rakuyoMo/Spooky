@@ -852,8 +852,12 @@
 "diff.contextMenu" = "Diff のコンテキスト行数";
 "diff.contextLine" = "1 行";
 "diff.contextLines" = "%ld 行";
+"diff.viewMenu" = "Diff の表示";
+"diff.view.unified" = "ユニファイド表示";
+"diff.view.sideBySide" = "分割表示";
 "diff.onlyWhitespace" = "Diff には空白の変更しかありません。";
 "settings.text" = "テキスト";
+"text.diffView" = "Diff の表示：";
 "text.syntaxColoring" = "シンタックスカラーリング：";
 "text.enableSyntaxColoring" = "シンタックスカラーリングを有効にする";
 "text.syntaxColoringInDiffs" = "Diff でシンタックスカラーリングを使用";

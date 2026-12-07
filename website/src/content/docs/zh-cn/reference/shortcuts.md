@@ -173,6 +173,8 @@ description: "查阅 Spooky 的全部键盘快捷键。"
 | <kbd>空格</kbd> | 选中或取消选中这一行 |
 | <kbd>Tab</kbd> 或 <kbd>⇧Tab</kbd> | 离开行号 |
 
+在 :ui[diff.view.sideBySide] 视图里，两栏的行号各自得到焦点，<kbd>↑</kbd> <kbd>↓</kbd> 只在这一栏的行之间移动。
+
 用鼠标时，按住 <kbd>⇧</kbd> 再点行号，会选中中间的每一行。见 [暂存行](/guide/work/diff/#lines)。
 
 ## 列表 {#lists}

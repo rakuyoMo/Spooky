@@ -852,8 +852,12 @@
 "diff.contextMenu" = "Diff 上下文行数";
 "diff.contextLine" = "1 行";
 "diff.contextLines" = "%ld 行";
+"diff.viewMenu" = "Diff 视图";
+"diff.view.unified" = "单栏";
+"diff.view.sideBySide" = "两栏";
 "diff.onlyWhitespace" = "Diff 只包含空白改动。";
 "settings.text" = "文本";
+"text.diffView" = "Diff 视图：";
 "text.syntaxColoring" = "语法着色：";
 "text.enableSyntaxColoring" = "启用语法着色";
 "text.syntaxColoringInDiffs" = "在 Diff 中使用语法着色";

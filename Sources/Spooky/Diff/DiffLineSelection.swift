@@ -46,9 +46,9 @@ final class DiffLineSelection {
         core.bind(hunk)
     }
 
-    /// 按下即修改当前选区，块头计数仍保持上次发布值。
-    func begin(at index: Int, extending: Bool) {
-        core.begin(at: index, extending: extending)
+    /// 按下即修改当前选区，块头计数仍保持上次发布值；`side` 是两栏视图里按下的一栏，单栏为 nil。
+    func begin(at index: Int, extending: Bool, side: DiffSideBySideRow.Side? = nil) {
+        core.begin(at: index, extending: extending, side: side)
     }
 
     /// 沿初始位置到当前位置累计处理，回拖不撤销已经改变的单位。

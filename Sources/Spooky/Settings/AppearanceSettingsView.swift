@@ -14,47 +14,20 @@ struct AppearanceSettingsView: View {
             SettingsRow(AppLocalization.text("settings.appearance.label"), alignment: .center) {
                 HStack(spacing: 6) {
                     ForEach(AppAppearance.allCases) { appearance in
-                        option(appearance)
+                        SettingsThumbnailOption(
+                            title: appearance.title,
+                            isSelected: selection == appearance.rawValue
+                        ) {
+                            appearance.select()
+                        } thumbnail: {
+                            AppearanceThumbnail(appearance: appearance)
+                        }
                     }
                 }
             }
 
             AppIconSettingsRow()
         }
-    }
-}
-
-// MARK: - Private
-
-extension AppearanceSettingsView {
-    /// 一个外观：85 pt 宽的缩略图与下方的名称；选中的缩略图描一圈强调色。
-    private func option(_ appearance: AppAppearance) -> some View {
-        let selected = selection == appearance.rawValue
-
-        return Button {
-            appearance.select()
-        } label: {
-            VStack(spacing: 6) {
-                AppearanceThumbnail(appearance: appearance)
-                    .frame(width: 85, height: 53)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
-                    }
-                    .padding(3)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 9)
-                            .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
-                    }
-
-                Text(appearance.title)
-                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(appearance.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

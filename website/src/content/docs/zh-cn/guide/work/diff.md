@@ -9,12 +9,30 @@ description: "查看文件里改了什么，调整 Diff 的显示方式，按文
 
 Diff 分成一个个块。块是一组改动的行，前后带几行没改的内容。块的标题行写明这一块在文件里的位置。
 
-- 新增的行是绿色，删掉的行是红色。左边两列行号，分别对应文件的旧版与新版。
+- 新增的行是绿色，删掉的行是红色。行号有两列，分别对应文件的旧版与新版。
 - 文件既有已暂存的改动，也有没暂存的改动时，用这一栏顶部的 :ui[working.unstaged] 与 :ui[working.staged] 切换。没有改动的一侧是灰的。
 - Diff 下面的底栏显示一共几个块，增加和删除了多少行。
 - 图片的 Diff 显示新旧两张图。:ui[diff.twoUp] 把两张并排放，:ui[diff.oneUp] 一次显示一张，在 :ui[diff.old] 与 :ui[diff.new] 之间切换。
 
 特别大的 Diff 会让窗口变慢，所以 Spooky 先问一句：:ui[working.largeDiff]点 :ui[working.showDiff] 就能看到。大小的上限是 :ui[app.name > settings.title] › :ui[settings.general] 里的 :ui[working.diffThreshold]，默认 20,000 kB，见 [历史与 Diff](/guide/settings/general/#history)。
+
+## 单栏与两栏 {#views}
+
+Diff 有两种视图：
+
+- :ui[diff.view.unified] 把旧行与新行排在同一栏里：每处改动先是删掉的行，接着是新增的行。这是默认的视图。
+- :ui[diff.view.sideBySide] 把旧版放在左边、新版放在右边，同一处改动里删掉的行与新增的行并排对着。一边的行多出来时，另一边对着的是空白。
+
+::screenshot[排在一栏里的 Diff：删掉的行是红色，下面接着绿色的新增行。]{name="diff-unified" frame="closeup"}
+
+::screenshot[同一处改动排成两栏：左边是旧版，右边是新版，新增的一行左边对着空白格。]{name="diff-side-by-side" frame="closeup"}
+
+要切换，从 :ui[menu.view > diff.viewMenu] 里选一种。也可以打开 :ui[app.name > settings.title] › :ui[settings.text]，在 :ui[text.diffView] 一行点一张图。
+
+选好的视图到处都生效：所有仓库、工作区和历史里都一样。有两处的 Diff 始终是 :ui[diff.view.unified]：
+
+- 合并提交的变更集，在 :ui[history.mergeDiff] 选了 :ui[history.mergeDiff.mergedFilePaths] 的时候。见 [变更集](/guide/history/commit-details/#changeset)。
+- :ui[app.name > settings.title] › :ui[settings.themes] 里的预览
 
 ## Diff 的显示选项 {#options}
 
@@ -31,6 +49,7 @@ Diff 分成一个个块。块是一组改动的行，前后带几行没改的内
 
 | 设置 | 作用 |
 |---|---|
+| :ui[text.diffView] | Diff 排成一栏还是两栏，见 [单栏与两栏](#views) |
 | :ui[text.enableSyntaxColoring] | 按代码的语言着色。默认打开 |
 | :ui[text.syntaxColoringInDiffs] | Diff 里也用语法着色。默认打开 |
 | :ui[text.showInvisibles] | 用符号显示空格、制表符与换行 |
@@ -68,6 +87,11 @@ Diff 分成一个个块。块是一组改动的行，前后带几行没改的内
 ::screenshot[src/readings.ts 的 Diff 里的一个块。用行号选中了五行，块的标题行上是 “丢弃所选行” 与 “暂存所选行” 两个按钮。]{name="staging" frame="closeup"}
 
 只有改动的行能选中。每个块各有各的选择，块上的按钮只对这一块里选中的行起作用。在 :ui[working.staged] 一侧，按钮是 :ui[working.unstageLines]。
+
+在 :ui[diff.view.sideBySide] 视图里，删掉的行点左栏的行号，新增的行点右栏的行号。块上的按钮对两栏里选中的行都起作用。有两点不一样：
+
+- 在行号上拖过去时，只选中按下的那一栏里的行。
+- 按住 <kbd>⇧</kbd> 再点时，两次点的行在同一栏，只选中这一栏里中间的行；不在同一栏，两栏里中间的行都选中。
 
 ## 丢弃改动 {#discard}
 

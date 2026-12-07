@@ -9,12 +9,30 @@ description: "檢視檔案裡改了什麼，調整 Diff 的顯示方式，按檔
 
 Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒改的內容。區塊的標題行寫明這一塊在檔案裡的位置。
 
-- 新增的行是綠色，刪掉的行是紅色。左邊兩欄行號，分別對應檔案的舊版與新版。
+- 新增的行是綠色，刪掉的行是紅色。行號有兩欄，分別對應檔案的舊版與新版。
 - 檔案既有已暫存的變更，也有沒暫存的變更時，用這一欄頂端的 :ui[working.unstaged] 與 :ui[working.staged] 切換。沒有變更的一側是灰的。
 - Diff 下面的底欄顯示一共幾個區塊，增加和刪除了多少行。
 - 圖片的 Diff 顯示新舊兩張圖。:ui[diff.twoUp] 把兩張並排放，:ui[diff.oneUp] 一次顯示一張，在 :ui[diff.old] 與 :ui[diff.new] 之間切換。
 
 特別大的 Diff 會讓視窗變慢，所以 Spooky 先問一句：:ui[working.largeDiff]按一下 :ui[working.showDiff] 就能看到。大小的上限是 :ui[app.name > settings.title] › :ui[settings.general] 裡的 :ui[working.diffThreshold]，預設 20,000 kB，見 [歷史與 Diff](/guide/settings/general/#history)。
+
+## 單欄與兩欄 {#views}
+
+Diff 有兩種視圖：
+
+- :ui[diff.view.unified] 把舊行與新行排在同一欄裡：每處變更先是刪掉的行，接著是新增的行。這是預設的視圖。
+- :ui[diff.view.sideBySide] 把舊版放在左邊、新版放在右邊，同一處變更裡刪掉的行與新增的行並排對著。一邊的行多出來時，另一邊對著的是空白。
+
+::screenshot[排在一欄裡的 Diff：刪掉的行是紅色，下面接著綠色的新增行。]{name="diff-unified" frame="closeup"}
+
+::screenshot[同一處變更排成兩欄：左邊是舊版，右邊是新版，新增的一行左邊對著空白格。]{name="diff-side-by-side" frame="closeup"}
+
+要切換，從 :ui[menu.view > diff.viewMenu] 裡選一種。也可以打開 :ui[app.name > settings.title] › :ui[settings.text]，在 :ui[text.diffView] 一列按一下一張圖。
+
+選好的視圖到處都生效：所有儲存庫、工作區和歷史裡都一樣。有兩處的 Diff 一律是 :ui[diff.view.unified]：
+
+- 合併提交的變更集，在 :ui[history.mergeDiff] 選了 :ui[history.mergeDiff.mergedFilePaths] 的時候。見 [變更集](/guide/history/commit-details/#changeset)。
+- :ui[app.name > settings.title] › :ui[settings.themes] 裡的預覽
 
 ## Diff 的顯示選項 {#options}
 
@@ -31,6 +49,7 @@ Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒
 
 | 設定 | 作用 |
 |---|---|
+| :ui[text.diffView] | Diff 排成一欄還是兩欄，見 [單欄與兩欄](#views) |
 | :ui[text.enableSyntaxColoring] | 依程式碼的語言著色。預設開啟 |
 | :ui[text.syntaxColoringInDiffs] | Diff 裡也用語法著色。預設開啟 |
 | :ui[text.showInvisibles] | 用符號顯示空格、Tab 字元與換行 |
@@ -68,6 +87,11 @@ Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒
 ::screenshot[src/readings.ts 的 Diff 裡的一個區塊。用行號選取了五行，區塊的標題行上是「捨棄所選行」與「暫存所選行」兩個按鈕。]{name="staging" frame="closeup"}
 
 只有變更的行能選取。每個區塊各有各的選取範圍，區塊上的按鈕只對這一塊裡選取的行有作用。在 :ui[working.staged] 一側，按鈕是 :ui[working.unstageLines]。
+
+在 :ui[diff.view.sideBySide] 視圖裡，刪掉的行按左欄的行號，新增的行按右欄的行號。區塊上的按鈕對兩欄裡選取的行都有作用。有兩點不一樣：
+
+- 在行號上拖過去時，只選取按下的那一欄裡的行。
+- 按住 <kbd>⇧</kbd> 再按時，兩次按的行在同一欄，只選取這一欄裡中間的行；不在同一欄，兩欄裡中間的行都選取。
 
 ## 捨棄變更 {#discard}
 

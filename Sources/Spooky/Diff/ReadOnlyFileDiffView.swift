@@ -157,6 +157,10 @@ struct ReadOnlyFileDiffView: View {
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
     private var colorsDiffSyntax = true
 
+    /// 单栏或两栏，偏好变化后各块立即换成新的视图。
+    @AppStorage(DiffViewMode.preferenceKey)
+    private var viewMode = DiffViewMode.unified
+
     /// 大 Diff 警告阈值也用于判断能否读取全文做语法着色。
     @AppStorage("diffWarningKilobytes")
     private var warningKilobytes = WorkingCopyOperations.defaultWarningKilobytes
@@ -177,6 +181,10 @@ struct ReadOnlyFileDiffView: View {
         let rendering = prepared?.key == key ? prepared?.content : nil
         let hasHunks = result.diff?.files.contains { !$0.hunks.isEmpty } ?? false
 
+        // 视图偏好在这里读出：各块的内容是 `ForEach` 取用元素时才执行的闭包，
+        // 只在闭包里读的话，SwiftUI 不把它记成本视图的依赖，偏好变了各块可能不跟着换
+        let mode = viewMode
+
         LazyVStack(
             alignment: .leading,
             spacing: 0,
@@ -193,7 +201,7 @@ struct ReadOnlyFileDiffView: View {
                         .frame(height: 48)
                 } else {
                     ForEach(DiffSegment.all(in: diff)) { segment in
-                        segmentView(segment, style: style, rendering: rendering)
+                        segmentView(segment, style: style, rendering: rendering, viewMode: mode)
                     }
                 }
             } else {
@@ -236,9 +244,14 @@ struct ReadOnlyFileDiffView: View {
         )
     }
 
-    /// 一个元素：文件段的补丁头、图片对照或二进制提示，或者只读的块。
+    /// 一个元素：文件段的补丁头、图片对照或二进制提示，或者只读的块，块按 `viewMode` 排成单栏或两栏。
     @ViewBuilder
-    private func segmentView(_ segment: DiffSegment, style: TextStyle, rendering: DiffRendering?) -> some View {
+    private func segmentView(
+        _ segment: DiffSegment,
+        style: TextStyle,
+        rendering: DiffRendering?,
+        viewMode: DiffViewMode
+    ) -> some View {
         switch segment {
         case .file(let file):
             VStack(alignment: .leading, spacing: 0) {
@@ -263,7 +276,8 @@ struct ReadOnlyFileDiffView: View {
                 readOnly: true,
                 presentation: presentation,
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
-                colorsSyntax: colorsSyntax && colorsDiffSyntax
+                colorsSyntax: colorsSyntax && colorsDiffSyntax,
+                viewMode: viewMode
             ) { _, _ in }
         }
     }

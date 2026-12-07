@@ -81,8 +81,11 @@ Spooky는 테마를 `~/Library/Application Support/Spooky/Themes/`에 보관합�
 
 :ui[settings.text] 페이지에서 Diff와 파일 내용의 텍스트 모습을 정합니다. 색상은 테마에서 가져옵니다.
 
+::screenshot[설정 윈도우의 텍스트 페이지. Diff 보기 방식 행에 통합 보기와 분할 보기 그림 두 개가 있고 통합 보기가 선택되어 있습니다. 그 아래에 구문 색상 체크상자 두 개, 보이지 않는 문자 표시 체크상자, 탭 너비가 있습니다.]{name="settings-text" frame="window"}
+
 | 설정 | 기본값 | 하는 일 |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | 또는 :ui[diff.view.sideBySide]. 이전 버전을 왼쪽에, 새 버전을 오른쪽에 놓습니다. [통합 보기와 분할 보기](/guide/work/diff/#views)를 참고하세요. |
 | :ui[text.enableSyntaxColoring] | 켬 | 코드를 언어에 맞게 색칠합니다 |
 | :ui[text.syntaxColoringInDiffs] | 켬 | Diff에도 구문 색상을 씁니다. 구문 색상이 켜져 있어야 합니다. |
 | :ui[text.showInvisibles] | 끔 | 공백, 탭, 줄 끝을 기호로 표시합니다 |

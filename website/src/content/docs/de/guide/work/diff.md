@@ -16,6 +16,24 @@ Ein Diff ist in Blöcke unterteilt. Ein Block ist eine Gruppe geänderter Zeilen
 
 Ein sehr großer Diff kann das Fenster langsam machen, deshalb fragt Spooky vorher: :ui[working.largeDiff] Klicken Sie auf :ui[working.showDiff], um ihn zu sehen. Die Größengrenze ist :ui[working.diffThreshold] unter :ui[app.name > settings.title] › :ui[settings.general]. Standardmäßig sind es 20.000 kB. Siehe [Verlauf und Diffs](/guide/settings/general/#history).
 
+## Vereinheitlicht oder geteilt {#views}
+
+Spooky zeigt einen Diff in einer von zwei Ansichten:
+
+- :ui[diff.view.unified] setzt alte und neue Zeilen in eine Spalte: bei jeder Änderung zuerst die entfernten Zeilen, dann die hinzugefügten. Das ist der Standard.
+- :ui[diff.view.sideBySide] setzt die alte Version nach links und die neue nach rechts, sodass entfernte und hinzugefügte Zeilen einer Änderung nebeneinander stehen. Hat eine Seite mehr Zeilen, bleibt die andere dort leer.
+
+::screenshot[Ein Diff in einer Spalte, mit entfernten Zeilen in Rot und darunter den hinzugefügten in Grün.]{name="diff-unified" frame="closeup"}
+
+::screenshot[Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue, mit einem leeren Feld neben einer hinzugefügten Zeile.]{name="diff-side-by-side" frame="closeup"}
+
+Zum Umschalten wählen Sie eine Ansicht unter :ui[menu.view > diff.viewMenu]. Oder öffnen Sie :ui[app.name > settings.title] › :ui[settings.text] und klicken Sie in der Zeile :ui[text.diffView] auf ein Bild.
+
+Die Ansicht gilt überall: in allen Repositorys, in der Arbeitskopie und im Verlauf. Zwei Diffs erscheinen immer in der Ansicht :ui[diff.view.unified]:
+
+- Der Änderungssatz eines Merge-Commits, solange :ui[history.mergeDiff] auf :ui[history.mergeDiff.mergedFilePaths] steht. Siehe [Der Änderungssatz](/guide/history/commit-details/#changeset).
+- Die Vorschau unter :ui[app.name > settings.title] › :ui[settings.themes]
+
 ## Diff-Optionen {#options}
 
 Die Leiste unter dem Diff enthält die Optionen, die Sie am häufigsten ändern:
@@ -31,6 +49,7 @@ Weitere Optionen finden Sie unter :ui[app.name > settings.title] › :ui[setting
 
 | Einstellung | Wirkung |
 |---|---|
+| :ui[text.diffView] | Zeigt Diffs in einer Spalte oder in zwei. Siehe [Vereinheitlicht oder geteilt](#views). |
 | :ui[text.enableSyntaxColoring] | Färbt Code nach seiner Sprache ein. Standardmäßig aktiviert. |
 | :ui[text.syntaxColoringInDiffs] | Verwendet die Syntaxfarben auch in Diffs. Standardmäßig aktiviert. |
 | :ui[text.showInvisibles] | Zeigt Leerzeichen, Tabulatoren und Zeilenenden als Symbole |
@@ -68,6 +87,11 @@ Wenn ein Block Änderungen für verschiedene Commits mischt, stagen Sie nur eini
 ::screenshot[Ein Block im Diff von src/readings.ts. Fünf Zeilen sind über ihre Zeilennummern ausgewählt, und die Kopfzeile des Blocks zeigt die Tasten zum Verwerfen und Stagen der Zeilen.]{name="staging" frame="closeup"}
 
 Nur geänderte Zeilen lassen sich auswählen. Jeder Block hat seine eigene Auswahl, und seine Tasten wirken auf die darin ausgewählten Zeilen. Auf der Seite :ui[working.staged] heißt die Taste :ui[working.unstageLines].
+
+In der Ansicht :ui[diff.view.sideBySide] klicken Sie für entfernte Zeilen auf die Zeilennummern der linken Spalte, für hinzugefügte auf die der rechten. Die Tasten des Blocks wirken auf die ausgewählten Zeilen beider Spalten. Zwei Dinge sind anders:
+
+- Ziehen wählt nur Zeilen in der Spalte aus, in der Sie beginnen.
+- Ein Klick bei gedrückter <kbd>⇧</kbd>-Taste wählt die Zeilen dazwischen nur in einer Spalte aus, wenn beide Klicks in dieser Spalte liegen. Liegen sie in verschiedenen Spalten, wählt er die Zeilen dazwischen in beiden aus.
 
 ## Änderungen verwerfen {#discard}
 

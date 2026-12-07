@@ -1,0 +1,422 @@
+---
+import { uiText } from '../../site/ui-text.ts';
+import Screenshot from '../Screenshot.astro';
+import UiLabel from '../UiLabel.astro';
+
+/**
+ * 两种 Diff 视图的配图：上面是图例，下面是一个画框，一次只显示单栏或两栏中的一种。
+ *
+ * 图例是一组单选，两项各是一张照 App 设置页画的示意图与视图的名称；选中哪一项，画框就显示哪种视图。
+ *
+ * 画框由左右两半拼成，接缝在水平正中；每一半是一张卡片，正面是单栏截图的那一半，背面是两栏截图的那一半。
+ * 画面由画框（`.frame`）上的两个数决定：
+ *
+ * - `--pry`（0–1）：掰开的程度。0 是合拢，看起来是一张完整的截图；大于 0 时两半各自朝外缘的中点等比缩小，外缘不动，
+ *   中间露出一道透的缝，1 时缝宽是画框宽度的 `--pry-gap` 倍
+ * - `--swap`（0–1）：换面的程度。0 是两半都显示单栏的一面，1 是都显示两栏的一面，中间是两半各自绕竖轴翻面的过程
+ *
+ * 平时这两个数跟着图例走：换了选中的一项，画框自己掰开、换面、再合拢；系统开了 “减弱动态效果” 时直接换。
+ * 画框带 `data-driven` 属性时不再自己动：画面只跟随写在它行内样式里的 `--pry` 与 `--swap`，图例的选中状态由写这两个数的一方同步。
+ */
+
+/** 组件的参数。 */
+interface Props {
+    /** 单栏截图的替代文本 */
+    unifiedAlt: string;
+
+    /** 两栏截图的替代文本 */
+    sideBySideAlt: string;
+}
+
+/** 示意图里的一行：上下文行、删除行与新增行带代表文字的横条的宽度；空白格是另一栏多出一行时对着的那一排。 */
+type SketchLine = readonly ['context' | 'removed' | 'added', number] | readonly ['blank'];
+
+/** 示意图里的一个矩形：`kind` 定颜色，其余是 `<rect>` 的属性。 */
+interface SketchRect {
+    kind: 'mark' | 'rule' | 'removed' | 'added' | 'blank';
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rx?: number;
+}
+
+/** 一种视图。 */
+interface View {
+    /** 单选的值，也写在卡片各面与替代文本的 `data-view` 上 */
+    value: string;
+
+    /** 视图名称的资源键 */
+    label: string;
+
+    /** 截图的名字 */
+    shot: string;
+
+    /** 截图的替代文本 */
+    alt: string;
+
+    /** 图例里的示意图，画在 85 × 53 的格子里 */
+    sketch: SketchRect[];
+}
+
+/** 单栏的各行：上下文行之间连着两行删除、三行新增。 */
+const unifiedLines: SketchLine[] = [
+    ['context', 34],
+    ['removed', 46],
+    ['removed', 28],
+    ['added', 40],
+    ['added', 52],
+    ['added', 24],
+    ['context', 34],
+];
+
+/** 两栏里旧版一栏的各行：删除行比新增行少一行，少的一排是空白格。 */
+const oldLines: SketchLine[] = [
+    ['context', 17],
+    ['removed', 23],
+    ['removed', 14],
+    ['blank'],
+    ['context', 17],
+    ['context', 11],
+    ['context', 21],
+];
+
+/** 两栏里新版一栏的各行：上下文行与旧版一栏相同。 */
+const newLines: SketchLine[] = [
+    ['context', 17],
+    ['added', 20],
+    ['added', 26],
+    ['added', 12],
+    ['context', 17],
+    ['context', 11],
+    ['context', 21],
+];
+
+const { unifiedAlt, sideBySideAlt } = Astro.props;
+
+/** 两种视图，按卡片正面、背面的顺序；两栏的示意图是 1 宽的分隔线两侧各 42 宽的一栏。 */
+const views: View[] = [
+    {
+        value: 'unified',
+        label: 'diff.view.unified',
+        shot: 'diff-unified',
+        alt: unifiedAlt,
+        sketch: sketchColumn(unifiedLines, 0, 85),
+    },
+    {
+        value: 'side-by-side',
+        label: 'diff.view.sideBySide',
+        shot: 'diff-side-by-side',
+        alt: sideBySideAlt,
+        sketch: [
+            ...sketchColumn(oldLines, 0, 42),
+            { kind: 'rule', x: 42, y: 0, width: 1, height: 53 },
+            ...sketchColumn(newLines, 43, 42),
+        ],
+    },
+];
+
+/**
+ * 示意图里的一栏：左侧 9 宽的行号栏，右缘一条从顶到底的边线，其余是文本区；各行高 7，上下各留 2。
+ *
+ * 空白格整排铺底色；其余的行是行号栏里代表行号的短横与文本区里代表文字的横条，增删行的文本区带底色。
+ */
+function sketchColumn(lines: SketchLine[], left: number, width: number): SketchRect[] {
+    const rows = lines.flatMap((line, index): SketchRect[] => {
+        const y = 2 + index * 7;
+
+        if (line[0] === 'blank') {
+            return [{ kind: 'blank', x: left, y, width, height: 7 }];
+        }
+
+        const [kind, text] = line;
+
+        // 文本区从边线的右侧起，底色铺到这一栏的右缘
+        const tint: SketchRect[] =
+            kind === 'context' ? [] : [{ kind, x: left + 10, y, width: width - 10, height: 7 }];
+
+        return [
+            ...tint,
+            { kind: 'mark', x: left + 2, y: y + 2, width: 5, height: 3, rx: 1.5 },
+            { kind: 'mark', x: left + 13, y: y + 2, width: text, height: 3, rx: 1.5 },
+        ];
+    });
+
+    return [...rows, { kind: 'rule', x: left + 9, y: 0, width: 1, height: 53 }];
+}
+---
+
+<div class="diff-views">
+    <div class="legend spooky-rich" role="radiogroup" aria-label={uiText(Astro, 'diff.viewMenu')}>
+        {
+            views.map(({ value, label, sketch }, index) => (
+                <label class="option">
+                    <input
+                        class="sr-only"
+                        type="radio"
+                        name="diff-view"
+                        value={value}
+                        checked={index === 0}
+                    />
+
+                    <span class="thumb">
+                        <svg
+                            class="sketch"
+                            viewBox="0 0 85 53"
+                            aria-hidden="true"
+                            focusable="false"
+                        >
+                            {sketch.map(({ kind, ...box }) => (
+                                <rect class={kind} {...box} />
+                            ))}
+
+                            <rect class="edge" x="0.5" y="0.5" width="84" height="52" rx="5.5" />
+                        </svg>
+                    </span>
+
+                    <UiLabel ui={label} />
+                </label>
+            ))
+        }
+    </div>
+
+    <div class="frame">
+        {
+            // 替代文本各写在一个铺满画框的元素上：两半里的图是同一张图拆开的，都对读屏软件隐藏
+            views.map(({ value, alt }) => <span class="alt" data-view={value} role="img" aria-label={alt} />)
+        }
+
+        {
+            ['left', 'right'].map((side) => (
+                <div class="half" data-side={side} aria-hidden="true">
+                    <div class="card">
+                        {views.map(({ value, shot, alt }) => (
+                            <div class="face" data-view={value}>
+                                <Screenshot name={shot} alt={alt} frame="closeup" bare />
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            ))
+        }
+    </div>
+</div>
+
+<style>
+    /* 画框的两个量与自己演的进度注册成数：能参与过渡，写错时退回 0；不支持注册的浏览器里直接切换 */
+    @property --pry {
+        syntax: '<number>';
+        inherits: true;
+        initial-value: 0;
+    }
+
+    @property --swap {
+        syntax: '<number>';
+        inherits: true;
+        initial-value: 0;
+    }
+
+    @property --play {
+        syntax: '<number>';
+        inherits: false;
+        initial-value: 0;
+    }
+
+    .diff-views {
+        display: flex;
+        flex-direction: column;
+        gap: 1.5rem;
+        width: 100%;
+    }
+
+    .legend {
+        display: flex;
+        justify-content: center;
+        gap: 1rem;
+    }
+
+    /* 图例的一项：示意图在上，名称在下，整项都能点 */
+    .option {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.375rem;
+        font-size: var(--sl-text-xs);
+        line-height: 1.4;
+        cursor: pointer;
+    }
+
+    /* 示意图四周留出 3px，选中时在这里描一圈强调色 */
+    .thumb {
+        padding: 0.1875rem;
+        border-radius: 0.5625rem;
+    }
+
+    .option:has(:checked) .thumb {
+        box-shadow: inset 0 0 0 0.1875rem var(--sl-color-accent);
+    }
+
+    .option:has(:focus-visible) .thumb {
+        outline: 2px solid var(--sl-color-text-accent);
+        outline-offset: 2px;
+    }
+
+    /* 示意图：85 × 53 的圆角格子，各部分的深浅照 App 里系统语义色的不透明度 */
+    .sketch {
+        display: block;
+        width: 5.3125rem;
+        height: 3.3125rem;
+        border-radius: 0.375rem;
+        background-color: var(--spooky-surface);
+    }
+
+    /* 代表行号与文字的横条 */
+    .sketch .mark {
+        fill: var(--sl-color-white);
+        fill-opacity: 0.26;
+    }
+
+    /* 行号栏的边线、两栏之间的分隔线与空白格 */
+    .sketch :is(.rule, .blank) {
+        fill: var(--sl-color-white);
+        fill-opacity: 0.1;
+    }
+
+    .sketch .removed {
+        fill: var(--sl-color-red);
+        fill-opacity: 0.25;
+    }
+
+    .sketch .added {
+        fill: var(--sl-color-green);
+        fill-opacity: 0.25;
+    }
+
+    /* 压在最上面的一圈描边 */
+    .sketch .edge {
+        fill: none;
+        stroke: var(--sl-color-white);
+        stroke-opacity: 0.15;
+    }
+
+    /*
+     * 画框：与截图同宽高比，占满这一栏；掰开时两半的外缘仍在这一栏的两边。
+     * 自己不铺底色，两半之间是透的。
+     */
+    .frame {
+        /* 完全掰开时缝的宽度占画框宽度的比例：首页那只小幽灵从缝里探出身子时，缝里露得出它的脸 */
+        --pry-gap: 0.14;
+
+        /* 自己演的进度：0 是停在单栏，1 是停在两栏 */
+        --play: 0;
+
+        /* 开头三分之一掰开，末尾三分之一合拢，中间一半的进度换面；各段缓起缓停 */
+        --pry-ramp: clamp(0, 3 * min(var(--play), 1 - var(--play)), 1);
+        --swap-ramp: clamp(0, 2 * var(--play) - 0.5, 1);
+        --pry: calc(var(--pry-ramp) * var(--pry-ramp) * (3 - 2 * var(--pry-ramp)));
+        --swap: calc(var(--swap-ramp) * var(--swap-ramp) * (3 - 2 * var(--swap-ramp)));
+
+        position: relative;
+        width: 100%;
+        aspect-ratio: 1518 / 786;
+
+        /* 投影按两半合起来的轮廓投：合拢时是一整张图的投影，掰开后两半各有各的 */
+        filter: drop-shadow(
+            0 0.75rem 1rem rgb(var(--spooky-shadow-color) / calc(var(--spooky-shadow-strength) * 0.7))
+        );
+    }
+
+    .legend:has([value='side-by-side']:checked) + .frame {
+        --play: 1;
+    }
+
+    /* 换了选中的一项，画框自己演一遍 */
+    @media (prefers-reduced-motion: no-preference) {
+        .frame:not([data-driven]) {
+            transition: --play 0.9s linear;
+        }
+    }
+
+    /* 带替代文本的元素铺满画框，读屏软件的焦点框落在整个画框上 */
+    .alt {
+        position: absolute;
+        inset: 0;
+    }
+
+    /* 没有选中的那种视图，替代文本不给读屏软件 */
+    .legend:has([value='unified']:checked) + .frame .alt[data-view='side-by-side'],
+    .legend:has([value='side-by-side']:checked) + .frame .alt[data-view='unified'] {
+        display: none;
+    }
+
+    /* 一半：朝外缘的中点等比缩小，内缘让出半道缝；一半占画框宽度的一半，缩小的比例正好是缝宽占画框宽度的比例 */
+    .half {
+        --reveal: calc(-2rem * var(--pry));
+
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 50%;
+        transform: scale(calc(1 - var(--pry-gap) * var(--pry)));
+    }
+
+    /*
+     * 裁剪只管接缝一侧：合拢时裁掉内侧的描边，两半拼成一张图；一掰开，内侧的描边就露出来。
+     * 其余三边放出 2rem，不裁到描边与翻面时近处变大的部分。
+     */
+    .half[data-side='left'] {
+        --outward: -1;
+
+        left: 0;
+
+        /* 合拢时多出 1px 压在右半下面，接缝处不透出底色 */
+        width: calc(50% + 1px * (1 - var(--pry)));
+        transform-origin: left center;
+        clip-path: inset(-2rem var(--reveal) -2rem -2rem);
+    }
+
+    .half[data-side='right'] {
+        --outward: 1;
+
+        right: 0;
+        transform-origin: right center;
+        clip-path: inset(-2rem -2rem -2rem var(--reveal));
+    }
+
+    /* 卡片：绕自己的竖轴翻面，接缝一侧朝外翻 */
+    .card {
+        position: absolute;
+        inset: 0;
+        transform: perspective(60rem) rotateY(calc(180deg * var(--swap) * var(--outward)));
+        transform-style: preserve-3d;
+    }
+
+    /* 卡片的两面背对背贴着，翻到背面朝外时看不见 */
+    .face {
+        position: absolute;
+        inset: 0;
+        backface-visibility: hidden;
+    }
+
+    .face[data-view='side-by-side'] {
+        transform: rotateY(180deg);
+    }
+
+    /* 每一面只露出截图的一半；圆角与描边照特写截图的样子，接缝一侧是直角 */
+    .face :global(img) {
+        width: 100%;
+        height: 100%;
+        box-shadow: 0 0 0 1px var(--spooky-surface-border);
+        object-fit: cover;
+    }
+
+    .half[data-side='left'] .face :global(img) {
+        border-radius: 0.75rem 0 0 0.75rem;
+        object-position: left;
+    }
+
+    .half[data-side='right'] .face :global(img) {
+        border-radius: 0 0.75rem 0.75rem 0;
+        object-position: right;
+    }
+</style>

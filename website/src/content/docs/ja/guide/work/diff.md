@@ -16,6 +16,24 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 
 とても大きな差分はウインドウの動作を遅くすることがあるため、Spooky は先に確認を求めます：:ui[working.largeDiff] 表示するには :ui[working.showDiff] をクリックします。サイズの上限は、:ui[app.name > settings.title] › :ui[settings.general] の :ui[working.diffThreshold] です。デフォルトは 20,000 kB です。[履歴と差分](/guide/settings/general/#history) を参照してください。
 
+## ユニファイド表示と分割表示 {#views}
+
+差分の表示には 2 種類あります。
+
+- :ui[diff.view.unified] は、古い行と新しい行を 1 列に並べます。変更ごとに、削除された行のあとに追加された行が続きます。これがデフォルトです。
+- :ui[diff.view.sideBySide] は、古いバージョンを左、新しいバージョンを右に並べます。同じ変更の削除された行と追加された行は横に並び、片方の行が多いところは、もう片方が空白になります。
+
+::screenshot[1 列に並んだ差分。削除された行は赤、その下の追加された行は緑です。]{name="diff-unified" frame="closeup"}
+
+::screenshot[同じ差分を 2 列に並べたもの。左が古いバージョン、右が新しいバージョンで、追加された行の左側は空白です。]{name="diff-side-by-side" frame="closeup"}
+
+切り替えるには、:ui[menu.view > diff.viewMenu] から選びます。:ui[app.name > settings.title] › :ui[settings.text] を開き、:ui[text.diffView] の行の絵をクリックしても切り替えられます。
+
+選んだ表示は、すべてのリポジトリ、作業コピー、履歴のどこにでも適用されます。次の 2 つの差分は、常に :ui[diff.view.unified] です。
+
+- :ui[history.mergeDiff] が :ui[history.mergeDiff.mergedFilePaths] のときの、マージコミットの変更セット。[変更セット](/guide/history/commit-details/#changeset) を参照してください。
+- :ui[app.name > settings.title] › :ui[settings.themes] のプレビュー
+
 ## 差分のオプション {#options}
 
 差分の下のバーには、よく変更するオプションがあります。
@@ -31,6 +49,7 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 
 | 設定 | 動作 |
 |---|---|
+| :ui[text.diffView] | 差分を 1 列で表示するか、2 列で表示するかを選びます。[ユニファイド表示と分割表示](#views) を参照してください。 |
 | :ui[text.enableSyntaxColoring] | コードを言語に合わせて色分けします。デフォルトでオンです。 |
 | :ui[text.syntaxColoringInDiffs] | 差分でもシンタックスカラーを使います。デフォルトでオンです。 |
 | :ui[text.showInvisibles] | スペース、タブ、行末を記号で表示します |
@@ -68,6 +87,11 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 ::screenshot[src/readings.ts の差分にあるブロック。5 つの行が行番号で選択されていて、ブロックの見出しに「選択行を破棄」ボタンと「選択行をステージ」ボタンが表示されています。]{name="staging" frame="closeup"}
 
 選択できるのは変更された行だけです。選択はブロックごとに独立していて、ボタンはそのブロックで選択した行に対して働きます。:ui[working.staged] 側では、ボタンは :ui[working.unstageLines] になります。
+
+:ui[diff.view.sideBySide] では、削除された行は左の列の行番号を、追加された行は右の列の行番号をクリックします。ブロックのボタンは、両方の列で選択した行に対して働きます。次の 2 点が異なります。
+
+- ドラッグで選択されるのは、押し始めた列の行だけです。
+- <kbd>⇧</kbd> を押しながらクリックすると、2 回のクリックが同じ列にあるときは、その列の間にある行だけが選択されます。別々の列にあるときは、両方の列の間にある行が選択されます。
 
 ## 変更を破棄する {#discard}
 

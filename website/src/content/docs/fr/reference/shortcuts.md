@@ -173,6 +173,8 @@ Dans la copie de travail, appuyez sur <kbd>Tab</kbd> jusqu’à ce que les numé
 | <kbd>Espace</kbd> | Sélectionne ou désélectionne la ligne |
 | <kbd>Tab</kbd> ou <kbd>⇧Tab</kbd> | Quitte les numéros de ligne |
 
+Dans la vue :ui[diff.view.sideBySide], les numéros de ligne de chaque colonne reçoivent le focus séparément, et <kbd>↑</kbd> <kbd>↓</kbd> ne passent qu’entre les lignes de cette colonne.
+
 Avec la souris, maintenez <kbd>⇧</kbd> et cliquez sur un numéro de ligne pour sélectionner toutes les lignes intermédiaires. Consultez [Indexer des lignes](/guide/work/diff/#lines).
 
 ## Listes {#lists}

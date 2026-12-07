@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -125,6 +126,22 @@ Ajoutez [vos propres boutons à la barre d’outils](/guide/settings/integration
 Pour chaque fichier en conflit, Spooky présente la version de chaque côté.
 
 Choisissez-en une pour résoudre le fichier avec elle, ou sélectionnez les deux et ouvrez un outil de fusion.
+
+</Feature>
+
+<Feature title="Des diffs sur une colonne ou sur deux" reverse>
+
+<DiffViews
+  slot="media"
+  unifiedAlt="Un diff sur une seule colonne, avec les lignes supprimées en rouge suivies des lignes ajoutées en vert."
+  sideBySideAlt="Le même diff sur deux colonnes, avec l’ancienne version à gauche, la nouvelle à droite et une case vide en face d’une ligne ajoutée."
+/>
+
+La vue :ui[diff.view.unified] présente les anciennes et les nouvelles lignes sur une seule colonne, dans l’ordre du patch.
+
+La vue :ui[diff.view.sideBySide] place l’ancienne version à gauche et la nouvelle à droite : les lignes modifiées se font face, et là où un côté a des lignes en plus, l’autre reste vide.
+
+Changez de vue depuis :ui[menu.view > diff.viewMenu], ou dans :ui[app.name > settings.title] › :ui[settings.text].
 
 </Feature>
 

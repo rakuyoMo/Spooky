@@ -14,7 +14,7 @@ description: "設定ウインドウの構成と、「一般」「アップデー
 | :ui[settings.general] | クローン、バックグラウンドの操作、確認、履歴、ファイル一覧、ウインドウ | [一般](#general) |
 | :ui[settings.appearance] | ライトまたはダーク、アプリケーションアイコン | [外観とテーマ](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | Git プログラム、グローバルの Git ユーザ情報、署名、外部の比較ツールとマージツール | [ユーザプロファイルと Git 設定](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | 差分とファイルでのシンタックスカラーリング、不可視文字、タブ幅 | [外観とテーマ](/guide/settings/appearance/#text) |
+| :ui[settings.text] | 差分の表示、差分とファイルでのシンタックスカラーリング、不可視文字、タブ幅 | [外観とテーマ](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | コミットメッセージのチェックと折り返しの方法 | [外観とテーマ](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | 差分とファイルの色とフォント | [外観とテーマ](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | コミット時に切り替えて使うユーザ情報、GitHub と GitLab のアカウント | [ユーザプロファイルと Git 設定](/guide/settings/identity/#profiles) · [ホスティングアカウント](/guide/hosting/accounts/) |

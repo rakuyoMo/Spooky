@@ -16,6 +16,24 @@ Diff는 블록으로 나뉩니다. 블록은 변경된 줄 한 무리와 그 주
 
 Diff가 아주 크면 윈도우가 느려질 수 있어서 Spooky가 먼저 묻습니다. :ui[working.largeDiff] 보려면 :ui[working.showDiff]를 클릭합니다. 크기 제한은 :ui[app.name > settings.title] › :ui[settings.general]의 :ui[working.diffThreshold] 항목입니다. 기본값은 20,000 kB입니다. [기록과 Diff](/guide/settings/general/#history)를 참고하세요.
 
+## 통합 보기와 분할 보기 {#views}
+
+Diff를 보는 방식은 두 가지입니다.
+
+- :ui[diff.view.unified]는 이전 줄과 새 줄을 한 열에 놓습니다. 변경마다 삭제된 줄이 먼저 나오고 추가된 줄이 이어집니다. 기본값입니다.
+- :ui[diff.view.sideBySide]는 이전 버전을 왼쪽에, 새 버전을 오른쪽에 놓아서 같은 변경의 삭제된 줄과 추가된 줄이 나란히 놓입니다. 한쪽에 줄이 더 많으면 다른 쪽은 빈칸이 됩니다.
+
+::screenshot[한 열로 표시된 Diff. 삭제된 줄은 빨간색, 그 아래 추가된 줄은 초록색입니다.]{name="diff-unified" frame="closeup"}
+
+::screenshot[같은 Diff를 두 열로 표시한 화면. 왼쪽이 이전 버전, 오른쪽이 새 버전이고, 추가된 줄의 왼쪽은 빈칸입니다.]{name="diff-side-by-side" frame="closeup"}
+
+바꾸려면 :ui[menu.view > diff.viewMenu]에서 선택합니다. :ui[app.name > settings.title] › :ui[settings.text]를 열고 :ui[text.diffView] 행의 그림을 클릭해도 됩니다.
+
+선택한 방식은 모든 곳에 적용됩니다. 모든 저장소, 작업 사본, 기록이 해당됩니다. 다음 두 가지 Diff는 항상 :ui[diff.view.unified]로 표시됩니다.
+
+- :ui[history.mergeDiff] 항목을 :ui[history.mergeDiff.mergedFilePaths]으로 설정했을 때의 병합 커밋 변경 세트. [변경 세트](/guide/history/commit-details/#changeset)를 참고하세요.
+- :ui[app.name > settings.title] › :ui[settings.themes]의 미리보기
+
 ## Diff 옵션 {#options}
 
 Diff 아래의 막대에는 가장 자주 바꾸는 옵션이 있습니다.
@@ -31,6 +49,7 @@ Diff 아래의 막대에는 가장 자주 바꾸는 옵션이 있습니다.
 
 | 설정 | 하는 일 |
 |---|---|
+| :ui[text.diffView] | Diff를 한 열로 볼지 두 열로 볼지 정합니다. [통합 보기와 분할 보기](#views)를 참고하세요. |
 | :ui[text.enableSyntaxColoring] | 코드를 언어에 맞춰 색칠합니다. 기본적으로 켜져 있습니다. |
 | :ui[text.syntaxColoringInDiffs] | Diff에서도 구문 색상을 씁니다. 기본적으로 켜져 있습니다. |
 | :ui[text.showInvisibles] | 공백, 탭, 줄 끝을 기호로 표시합니다 |
@@ -68,6 +87,11 @@ Diff 아래의 막대에는 가장 자주 바꾸는 옵션이 있습니다.
 ::screenshot[src/readings.ts의 Diff에 있는 블록 하나. 줄 번호로 다섯 줄이 선택되어 있고, 블록 머리줄에 선택한 줄 버리기와 선택한 줄 스테이지 버튼이 있습니다.]{name="staging" frame="closeup"}
 
 변경된 줄만 선택할 수 있습니다. 선택은 블록마다 따로이고, 블록의 버튼은 그 블록에서 선택한 줄에 작용합니다. :ui[working.staged] 쪽에서는 버튼이 :ui[working.unstageLines]입니다.
+
+:ui[diff.view.sideBySide]에서는 삭제된 줄은 왼쪽 열의 줄 번호를, 추가된 줄은 오른쪽 열의 줄 번호를 클릭합니다. 블록의 버튼은 두 열에서 선택한 줄 모두에 작용합니다. 다른 점은 두 가지입니다.
+
+- 드래그하면 누르기 시작한 열의 줄만 선택됩니다.
+- <kbd>⇧</kbd>를 누른 채 클릭하면, 두 번의 클릭이 같은 열에 있을 때는 그 열에서만 사이의 줄이 선택됩니다. 서로 다른 열에 있을 때는 두 열 모두에서 사이의 줄이 선택됩니다.
 
 ## 변경 사항 버리기 {#discard}
 

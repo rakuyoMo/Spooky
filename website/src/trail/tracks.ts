@@ -29,7 +29,7 @@ export interface TrailState {
     /** 眼睛亮成四角星的程度 */
     lit: number;
 
-    /** 扒着窗口边的小手伸出的程度 */
+    /** 扒着窗口边或画框内缘的小手伸出的程度 */
     paw: number;
 
     /** 示意图服务器的灯亮的程度 */
@@ -37,6 +37,12 @@ export interface TrailState {
 
     /** 显形那台服务器的光束与灯亮的程度 */
     beam: number;
+
+    /** 两种 Diff 视图的画框掰开的程度 */
+    pry: number;
+
+    /** 画框换面的程度 */
+    swap: number;
 
     /** 樱桃枝滑进来的程度 */
     slide: number;
@@ -82,6 +88,7 @@ export function stateAt(art: TrailArt, plan: TrailPlan, s: number): TrailState {
     const gaze = gazeAt(plan.gaze, s, sample);
     const below = eyesAt(imageOf(art, lower).eyes, gaze);
     const above = eyesAt(imageOf(art, upper).eyes, gaze);
+
     const armful = weights.get(imageKey('armful'))?.[0] ?? 0;
 
     return {
@@ -90,9 +97,13 @@ export function stateAt(art: TrailArt, plan: TrailPlan, s: number): TrailState {
         eyes: below.map((eye, index) => mixEye(eye, above[index] ?? eye, f)),
         eyesShown: 1 - armful,
         lit: smoothstep(progress(s, plan.lit[0], plan.lit[1])),
-        paw: plan.paw ? rampAt(plan.paw, s) : 0,
+
+        // 小手在窗口边与画框的内缘各伸出一次
+        paw: Math.max(plan.paw ? rampAt(plan.paw, s) : 0, plan.frame ? rampAt(plan.frame.paw, s) : 0),
         lamps: rampAt(plan.lamps, s),
         beam: plan.beam ? rampAt(plan.beam, s) : 0,
+        pry: plan.frame ? plan.frame.open * rampAt(plan.frame.pry, s) : 0,
+        swap: plan.frame ? smoothstep(progress(s, plan.frame.swap[0], plan.frame.swap[1])) : 0,
         slide: easeOut(progress(s, plan.branch.from, plan.branch.to)),
         cherries: 1 - armful,
         moon: progress(s, plan.moon[0], plan.moon[1]),
@@ -184,6 +195,16 @@ export function tracksOf(scene: Scene, art: TrailArt, plan: TrailPlan, layout: T
         });
     }
 
+    // 画框的画面只跟着这两个数走
+    if (scene.frame && plan.frame) {
+        tracks.push({
+            targets: [scene.frame],
+            values: (state) => [state.pry, state.swap],
+            tolerance: [0.002, 0.002],
+            style: ([pry = 0, swap = 0]) => ({ '--pry': pry.toFixed(4), '--swap': swap.toFixed(4) }),
+        });
+    }
+
     return tracks;
 }
 
@@ -233,7 +254,16 @@ export function apply(tracks: readonly Track[], state: TrailState): void {
         const style = track.style(track.values(state));
 
         for (const target of track.targets) {
-            Object.assign((target as HTMLElement | SVGElement).style, style);
+            const inline = (target as HTMLElement | SVGElement).style;
+
+            // 自定义属性只能用 setProperty 写
+            for (const [name, value] of Object.entries(style)) {
+                if (name.startsWith('--')) {
+                    inline.setProperty(name, String(value));
+                } else {
+                    Object.assign(inline, { [name]: value });
+                }
+            }
         }
     }
 }

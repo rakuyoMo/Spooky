@@ -43,6 +43,10 @@ struct DiffContentView: View {
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
     private var colorsDiffSyntax = true
 
+    /// 单栏或两栏，偏好变化后各块立即换成新的视图。
+    @AppStorage(DiffViewMode.preferenceKey)
+    private var viewMode = DiffViewMode.unified
+
     /// 已为一个快照准备好的语法与行内高亮，按任务身份读取。
     @State
     private var prepared: (key: SyntaxKey, content: DiffRendering)?
@@ -61,6 +65,10 @@ struct DiffContentView: View {
         let hasHunks = diff.files.contains { !$0.hunks.isEmpty }
         let waiting = key.enabled && hasHunks && rendering == nil
 
+        // 视图偏好在这里读出：各块的内容是 `ForEach` 取用元素时才执行的闭包，
+        // 只在闭包里读的话，SwiftUI 不把它记成本视图的依赖，偏好变了各块可能不跟着换
+        let mode = viewMode
+
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 if snapshot.onlyWhitespaceChanges {
@@ -69,7 +77,7 @@ struct DiffContentView: View {
 
                 if !waiting || prepared != nil {
                     ForEach(DiffSegment.all(in: diff)) { segment in
-                        segmentView(segment, style: style, rendering: rendering)
+                        segmentView(segment, style: style, rendering: rendering, viewMode: mode)
                     }
                 }
             }
@@ -102,9 +110,14 @@ struct DiffContentView: View {
         }
     }
 
-    /// 一个元素：文件段的开头，或可以按块、按行写入的块。
+    /// 一个元素：文件段的开头，或可以按块、按行写入的块，块按 `viewMode` 排成单栏或两栏。
     @ViewBuilder
-    private func segmentView(_ segment: DiffSegment, style: TextStyle, rendering: DiffRendering?) -> some View {
+    private func segmentView(
+        _ segment: DiffSegment,
+        style: TextStyle,
+        rendering: DiffRendering?,
+        viewMode: DiffViewMode
+    ) -> some View {
         switch segment {
         case .file(let file):
             DiffFileHeader(file: file)
@@ -120,7 +133,8 @@ struct DiffContentView: View {
                 presentation: .standalone,
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
                 colorsSyntax: colorsSyntax && colorsDiffSyntax,
-                selection: session.diffSelections.selection(file: file.id, hunk: hunk.id)
+                selection: session.diffSelections.selection(file: file.id, hunk: hunk.id),
+                viewMode: viewMode
             ) { lines, discard in
                 session.apply(file: file.id, hunk: hunk.id, lines: lines, discard: discard)
             }

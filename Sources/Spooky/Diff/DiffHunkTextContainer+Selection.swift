@@ -8,23 +8,39 @@ extension DiffHunkTextContainer {
 
         let selected = gutter.selected
         let changed = paintedSelection.symmetricDifference(selected)
+
         guard !changed.isEmpty else { return }
 
         storage.beginEditing()
-        for row in content.rows where changed.contains(row.line.lineID) {
+
+        for row in content.rows {
+            guard let line = row.line, changed.contains(line.lineID) else { continue }
+
             content.attributed.enumerateAttribute(.foregroundColor, in: row.range) { value, range, _ in
                 if let value { storage.addAttribute(.foregroundColor, value: value, range: range) }
             }
 
-            if selected.contains(row.line.lineID), !colorsSyntax, let color = selectedTextColor(for: row.line, style: style) {
+            if
+                selected.contains(line.lineID),
+                !colorsSyntax,
+                let color = selectedTextColor(for: line, style: style)
+            {
                 storage.addAttribute(.foregroundColor, value: color, range: row.range)
             }
         }
+
         storage.endEditing()
         paintedSelection = selected
 
-        for row in textLayout?.rows ?? [] where changed.contains(content.rows[row.index].line.lineID) {
-            document.setNeedsDisplay(CGRect(x: 0, y: row.rect.minY, width: document.bounds.width, height: row.rect.height))
+        for row in textLayout?.rows ?? [] {
+            guard let line = content.rows[row.index].line, changed.contains(line.lineID) else { continue }
+
+            document.setNeedsDisplay(CGRect(
+                x: 0,
+                y: row.rect.minY,
+                width: document.bounds.width,
+                height: row.rect.height
+            ))
         }
     }
 

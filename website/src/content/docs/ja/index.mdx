@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -125,6 +126,22 @@ Spooky が接続を確認して、リポジトリを開きます。
 競合したファイルごとに、Spooky が両側のバージョンを並べて表示します。
 
 片方を選べばそのバージョンで解決し、両方を選べばマージツールで開けます。
+
+</Feature>
+
+<Feature title="差分は 1 列でも 2 列でも" reverse>
+
+<DiffViews
+  slot="media"
+  unifiedAlt="1 列に並んだ差分。削除された行は赤、その下の追加された行は緑です。"
+  sideBySideAlt="同じ差分を 2 列に並べたもの。左が古いバージョン、右が新しいバージョンで、追加された行の左側は空白です。"
+/>
+
+:ui[diff.view.unified] では、古い行と新しい行がパッチの順に 1 列に並びます。
+
+:ui[diff.view.sideBySide] では、左に古いバージョン、右に新しいバージョンが並び、変更された行は左右にそろって、片側にしかない行の向かいは空白になります。
+
+:ui[menu.view > diff.viewMenu] で切り替えられ、:ui[app.name > settings.title] › :ui[settings.text] でも選べます。
 
 </Feature>
 

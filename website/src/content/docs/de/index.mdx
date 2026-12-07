@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -125,6 +126,22 @@ Mit [eigenen Symbolleistentasten](/guide/settings/integration/#toolbar-buttons) 
 Für jede Datei mit Konflikten zeigt Spooky die Version jeder Seite.
 
 Wählen Sie eine aus, um die Datei damit zu lösen, oder wählen Sie beide und öffnen Sie ein Zusammenführungswerkzeug.
+
+</Feature>
+
+<Feature title="Diffs in einer Spalte oder in zwei" reverse>
+
+<DiffViews
+  slot="media"
+  unifiedAlt="Ein Diff in einer Spalte, mit entfernten Zeilen in Rot und darunter den hinzugefügten in Grün."
+  sideBySideAlt="Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue, mit einem leeren Feld neben einer hinzugefügten Zeile."
+/>
+
+:ui[diff.view.unified] zeigt alte und neue Zeilen in einer Spalte, in der Reihenfolge des Patches.
+
+:ui[diff.view.sideBySide] stellt die alte Version links und die neue rechts dar: Geänderte Zeilen stehen nebeneinander, und wo eine Seite mehr Zeilen hat, bleibt die andere leer.
+
+Wechseln Sie die Ansicht über :ui[menu.view > diff.viewMenu] oder unter :ui[app.name > settings.title] › :ui[settings.text].
 
 </Feature>
 
