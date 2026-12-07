@@ -199,6 +199,7 @@ struct DiffSideBySideTests {
         view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old))
         view.old.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 5, in: view.old))
         view.old.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 5, in: view.old))
+
         #expect(selection.selected == [2, 4, 7])
 
         // ⇧ 点选的起点 B3 在右栏、点到的 b2 在左栏：两栏里这两排之间的改动行都选中，上一排的 B1 不在其中；
@@ -206,6 +207,7 @@ struct DiffSideBySideTests {
         selection.clear()
         view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 3, in: view.new))
         view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old, shift: true))
+
         #expect(selection.selected == [2, 4, 5])
         #expect(view.new.paintedSelection == selection.selected)
 

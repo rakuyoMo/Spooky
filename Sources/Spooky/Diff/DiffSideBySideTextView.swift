@@ -74,8 +74,11 @@ final class DiffSideBySideContainer: NSView {
 
         // 与单栏的块容器相同，绘制限制在本块内
         clipsToBounds = true
+
+        // 两栏互相记下对方，一栏的行选择变化时另一栏一起重画
         old.peer = new
         new.peer = old
+
         addSubview(old)
         addSubview(new)
 

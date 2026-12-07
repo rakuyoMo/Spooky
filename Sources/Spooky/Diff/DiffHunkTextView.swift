@@ -133,8 +133,12 @@ final class DiffHunkTextContainer: NSView {
         rendered: DiffTextContent.RenderedRows? = nil
     ) {
         guard
-            self.hunk != hunk || self.side != side || self.style != style || self.syntax != syntax
-            || self.highlights != highlights || self.colorsSyntax != colorsSyntax
+            self.hunk != hunk
+            || self.side != side
+            || self.style != style
+            || self.syntax != syntax
+            || self.highlights != highlights
+            || self.colorsSyntax != colorsSyntax
         else {
             return
         }

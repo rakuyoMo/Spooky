@@ -4,7 +4,9 @@ extension DiffGutterView {
     /// 上下文也记录按下位置，以便拖动经过可选行时确定方向；行号栏自己不成为第一响应者，键盘焦点交给 Diff 的正文。
     override func mouseDown(with event: NSEvent) {
         guard
-            enabled, !readOnly, let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)),
+            enabled,
+            !readOnly,
+            let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)),
             let position = position(atRow: row.index)
         else {
             return
@@ -24,7 +26,9 @@ extension DiffGutterView {
     /// 拖动只在本块实际行矩形内处理，不跨到相邻块或末尾空片段。
     override func mouseDragged(with event: NSEvent) {
         guard
-            enabled, !readOnly, let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)),
+            enabled,
+            !readOnly,
+            let row = owner?.textLayout?.row(at: convert(event.locationInWindow, from: nil)),
             let position = position(atRow: row.index)
         else {
             return

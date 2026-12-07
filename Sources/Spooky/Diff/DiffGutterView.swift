@@ -169,8 +169,11 @@ final class DiffGutterView: NSView {
     /// 即时重画受影响的正文，行号和辅助功能值同时读取同一模型。
     func repaintSelection() {
         if let hoveredIndex {
-            if selectableID(atRow: hoveredIndex).map({ selected.contains($0) }) ?? true { self.hoveredIndex = nil }
+            if selectableID(atRow: hoveredIndex).map({ selected.contains($0) }) ?? true {
+                self.hoveredIndex = nil
+            }
         }
+
         let changed = (owner?.paintedSelection ?? []).symmetricDifference(selected)
         owner?.updateLineSelection()
         for id in changed { setNeedsDisplay(frame(for: id)) }
