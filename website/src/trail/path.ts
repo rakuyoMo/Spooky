@@ -68,8 +68,11 @@ export interface TrailLayout {
     /** 显形那一段介绍的标题 */
     revealTitle: Box;
 
-    /** 两种 Diff 视图的画框合拢时的范围；`gap` 是完全掰开时缝宽占画框宽度的比例。页面上没有画框时没有 */
-    frame?: Box & { gap: number };
+    /**
+     * 两种 Diff 视图的画框合拢时的范围；`gap` 是完全掰开时缝宽占画框宽度的比例；
+     * `cover` 是画框上面那一段介绍里的整窗截图，那一段的配图不是单独一张整窗截图时没有。页面上没有画框时没有
+     */
+    frame?: Box & { gap: number; cover?: Box };
 
     /** 收尾的满怀 */
     armful: Box;
@@ -848,14 +851,20 @@ function finaleKeys(
 }
 
 /**
- * 两种 Diff 视图的画框：从左边那条道斜着飘到画框背后藏好，伸手把两半掰开，从缝里探出半个身子张望；
+ * 两种 Diff 视图的画框：藏到画框背后，伸手把两半掰开，从缝里探出半个身子张望；
  * 收手之后两半翻面，翻到一半时整个露出来；两半合拢又把它挡住，再从画框的左缘溜回道上，见 `leaveFrame`。
  *
- * 画框整个在视口里的那一段滚动距离里，掰开到合拢占中间偏前的六成，前后是合拢着的单栏与两栏；
- * 来去的路按速度上限留够滚动距离。
+ * 来路有两种：上面那张截图挡得住时从它背后下来，见 `dropIntoFrame`；否则从左边那条道进去，见 `slipIntoFrame`。
+ * 身子整个进了画框左缘里面之后就看不见了，溜到接缝背后的一段不按速度上限留滚动距离。
+ *
+ * 藏好、画框也整个进了视口就开演，掰开到合拢不超过画框整个在视口里那一段滚动距离的六成，也不超过 0.32 屏。
  */
-function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: number }): Prying {
-    const { layout, metrics, u, lanes } = context;
+function frameKeys(
+    context: Context,
+    keys: TrailKey[],
+    frame: NonNullable<TrailLayout['frame']>,
+): Prying {
+    const { layout, metrics, u } = context;
     const { height, header } = layout;
     const slit = frame.gap * (frame.right - frame.left);
     const roll = lastKey(keys).roll;
@@ -870,30 +879,31 @@ function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: numbe
     const closed = (frame.left + frame.right) / 2 + (metrics.hideEdge * grown) / metrics.unit;
     const pried = closed - (open * slit) / 2;
 
-    // 动身时画框的上边刚升到视口底边幽灵待的高度，身体正中与它齐平：从画框的左边斜着进去，不从图例后面经过
-    const previous = lastKey(keys);
-    const low = height - ghostHalf.height * u - 8;
-    const depart = Math.max(
-        frame.top - low,
-        previous.s + arrival(previous, lanes.left, frame.top, 0.1 * height),
-    );
-    const start = key({ s: depart, x: lanes.left, y: frame.top, u, roll });
-    const hidden = depart + arrival(start, closed, y, 0.15 * height);
+    // 两种来路都排到身子整个进了画框左缘里面为止
+    const cover = coverAbove(context, frame);
 
-    // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏占其中的六成
+    if (cover) {
+        dropIntoFrame(context, keys, frame, cover);
+    } else {
+        slipIntoFrame(context, keys, frame);
+    }
+
+    // 之后在画框背后溜到接缝，看不见，只留很短的滚动距离
+    const hidden = lastKey(keys).s + 0.05 * height;
+
+    // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏从这一段的开头演起
     const span = Math.max(frame.top - header - (frame.bottom - height), 0.3 * height);
     const centre = (frame.top - header + frame.bottom - height) / 2;
-    const grip = Math.max(centre - 0.4 * span - 0.03 * height, hidden);
-    const at = (fraction: number): number => grip + 0.03 * height + fraction * 0.6 * span;
+    const grip = Math.max(centre - span / 2, hidden);
+    const length = Math.min(0.6 * span, 0.32 * height);
+    const at = (fraction: number): number => grip + 0.03 * height + fraction * length;
 
     // 依次是掰开、往左看、收手、换面、合拢
     const pry: Ramp = [at(0), at(0.16), at(0.84), at(1)];
     const release = [at(0.38), at(0.48)] as const;
     const behind = { y, u: grown, roll, bob: 0, hold: true } as const;
 
-    laneRun(context, keys, depart, lanes.left, 0.5);
     keys.push(
-        start,
         key({ ...behind, s: hidden, x: closed }),
 
         // 前后两帧都停靠，位置按与掰开同样的缓动走，一直贴着内缘
@@ -920,6 +930,102 @@ function frameKeys(context: Context, keys: TrailKey[], frame: Box & { gap: numbe
             rest: { unified: grip, sideBySide: pry[3] },
         },
     };
+}
+
+/**
+ * 画框上面那张挡得住幽灵的截图：横向盖得住画框左缘里面的那条竖道，它与画框之间的这条竖道上也没有别的内容；
+ * 不是这样时返回空。
+ */
+function coverAbove(context: Context, frame: NonNullable<TrailLayout['frame']>): Box | undefined {
+    const { layout, u } = context;
+    const { cover } = frame;
+
+    // 幽灵落下的竖道：从画框的左缘往右一个身子宽
+    const lane = { left: frame.left, right: frame.left + 2 * ghostHalf.width * u };
+
+    if (!cover || cover.left > lane.left || cover.right < lane.right) {
+        return undefined;
+    }
+
+    // 单栏版式里说明夹在截图与画框之间，落下时会从它后面经过
+    const blocked = layout.blocks.some(
+        (block) =>
+            block.top >= cover.bottom &&
+            block.bottom <= frame.top &&
+            block.left < lane.right &&
+            block.right > lane.left,
+    );
+
+    return blocked ? undefined : cover;
+}
+
+/**
+ * 从上面那张截图背后下到画框：先飘到截图左缘外面、上缘以下，平着滑进左缘，在截图背后降到下缘里面；
+ * 画框的上缘升进视口、落点整个看得见时从截图的下缘出来，顺着画框左缘里面的竖道落下，沉到画框的上缘背后。
+ *
+ * 藏在截图背后的一段看不见，不按速度上限留滚动距离；竖道在图例各项的左边，落下时不从它们后面经过。
+ */
+function dropIntoFrame(context: Context, keys: TrailKey[], frame: Box, cover: Box): void {
+    const { layout, u, lanes } = context;
+    const { height } = layout;
+    const half = ghostHalf.height * u;
+    const edge = frame.left + ghostHalf.width * u;
+    const previous = lastKey(keys);
+    const { roll } = previous;
+
+    // 截图的四角是透的：藏在它背后时，身子的上下缘离截图的上下缘各留 8 px
+    const top = cover.top + half + 8;
+    const bottom = cover.bottom - half - 8;
+
+    // 滑进去之前身子还在截图左缘外面，已降到上缘以下：不碰截图上面那一块内容
+    const beside = Math.max(lanes.left, cover.left - ghostHalf.width * u);
+    const level = previous.s + arrival(previous, beside, top, 0.05 * height);
+    const from = inView(context, level, top, u);
+
+    // 在屏幕上平着滑到身子整个进了左缘里面
+    const tucked = level + travel(edge - beside, 0, 0);
+
+    // 落点是画框上缘以下一个身子高的地方，它整个升进视口时才出来；之前降到截图下缘里面的一段只留很短的滚动距离
+    const out = Math.max(tucked + 0.02 * height, frame.top + 2 * half + 8 - height);
+
+    // 挨着截图与画框的边时停稳不飘，身子不从边上露出来
+    const wait = key({ s: out, x: edge, y: bottom, u, roll, bob: 0, hold: true });
+    const sunk = out + arrival(wait, edge, frame.top + half, 0);
+
+    keys.push(
+        key({ s: level, x: beside, y: from, u, roll }),
+        key({ s: tucked, x: edge, y: Math.min(from + tucked - level, bottom), u, roll }),
+        wait,
+        key({ s: sunk, x: edge, y: frame.top + half, u, roll, bob: 0 }),
+    );
+}
+
+/**
+ * 从左边那条道进画框：画框的上边升到视口底边时动身，从画框的左边斜着飘进去，到身子整个进了左缘里面为止。
+ */
+function slipIntoFrame(context: Context, keys: TrailKey[], frame: Box): void {
+    const { layout, u, lanes } = context;
+    const { height } = layout;
+    const previous = lastKey(keys);
+    const { roll } = previous;
+
+    // 动身时画框的上边刚升到视口底边幽灵待的高度，身体正中与它齐平：从画框的左边斜着进去，不从图例后面经过
+    const low = height - ghostHalf.height * u - 8;
+    const depart = Math.max(
+        frame.top - low,
+        previous.s + arrival(previous, lanes.left, frame.top, 0.1 * height),
+    );
+    const start = key({ s: depart, x: lanes.left, y: frame.top, u, roll });
+
+    // 身子的左缘贴着画框的左缘时已整个藏着
+    const edge = frame.left + ghostHalf.width * u;
+    const y = (frame.top + frame.bottom) / 2;
+
+    laneRun(context, keys, depart, lanes.left, 0.5);
+    keys.push(
+        start,
+        key({ s: depart + arrival(start, edge, y, 0), x: edge, y, u, roll }),
+    );
 }
 
 /**

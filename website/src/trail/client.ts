@@ -537,6 +537,12 @@ function measure(): TrailLayout | undefined {
     // 完全掰开时缝宽占画框宽度的比例写在画框的样式里
     const gap = frame ? Number(getComputedStyle(frame).getPropertyValue('--pry-gap')) : 0;
 
+    // 画框上面那一段介绍的配图是单独一张整窗截图时，幽灵能藏在它背后下到画框
+    const above = frame?.closest('.feature')?.previousElementSibling;
+    const shots = above?.matches('.feature') ? [...above.querySelectorAll('.media .spooky-screenshot')] : [];
+    const [shot] = shots;
+    const cover = shot && shots.length === 1 && shot.matches('[data-frame="window"]') ? boxOf(shot) : undefined;
+
     return {
         width: document.documentElement.clientWidth,
         height,
@@ -556,7 +562,7 @@ function measure(): TrailLayout | undefined {
         revealTitle: boxOf(revealTitle),
 
         // 画框自己的范围不随掰开变
-        ...(frame ? { frame: { ...boxOf(frame), gap } } : {}),
+        ...(frame ? { frame: { ...boxOf(frame), gap, ...(cover ? { cover } : {}) } } : {}),
         armful,
         title,
         blocks: [...document.querySelectorAll(blockSelector)].map(boxOf),
