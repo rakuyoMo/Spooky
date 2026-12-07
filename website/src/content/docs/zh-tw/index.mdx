@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -128,24 +129,13 @@ Spooky 檢查連線之後開啟儲存庫。
 
 </Feature>
 
-<Feature
-  title="兩種 Diff 視圖"
-  stack
-  shots={[
-    {
-      name: 'diff-unified',
-      label: 'diff.view.unified',
-      alt: '排在一欄裡的 Diff：刪掉的行是紅色，下面接著綠色的新增行。',
-      frame: 'closeup',
-    },
-    {
-      name: 'diff-side-by-side',
-      label: 'diff.view.sideBySide',
-      alt: '同一處變更排成兩欄：左邊是舊版，右邊是新版，新增的一行左邊對著空白格。',
-      frame: 'closeup',
-    },
-  ]}
->
+<Feature title="兩種 Diff 視圖">
+
+<DiffViews
+  slot="media"
+  unifiedAlt="排在一欄裡的 Diff：刪掉的行是紅色，下面接著綠色的新增行。"
+  sideBySideAlt="同一處變更排成兩欄：左邊是舊版，右邊是新版，新增的一行左邊對著空白格。"
+/>
 
 :ui[diff.view.unified] 把舊行和新行依修補檔的順序排在同一欄。
 

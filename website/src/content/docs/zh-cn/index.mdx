@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -128,24 +129,13 @@ Spooky 检查连接之后打开仓库。
 
 </Feature>
 
-<Feature
-  title="两种 Diff 视图"
-  stack
-  shots={[
-    {
-      name: 'diff-unified',
-      label: 'diff.view.unified',
-      alt: '排在一栏里的 Diff：删掉的行是红色，下面接着绿色的新增行。',
-      frame: 'closeup',
-    },
-    {
-      name: 'diff-side-by-side',
-      label: 'diff.view.sideBySide',
-      alt: '同一处改动排成两栏：左边是旧版，右边是新版，新增的一行左边对着空白格。',
-      frame: 'closeup',
-    },
-  ]}
->
+<Feature title="两种 Diff 视图">
+
+<DiffViews
+  slot="media"
+  unifiedAlt="排在一栏里的 Diff：删掉的行是红色，下面接着绿色的新增行。"
+  sideBySideAlt="同一处改动排成两栏：左边是旧版，右边是新版，新增的一行左边对着空白格。"
+/>
 
 :ui[diff.view.unified] 把旧行和新行按补丁的顺序排在同一栏。
 

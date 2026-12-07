@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -128,24 +129,13 @@ Spooky가 연결을 확인하고 저장소를 엽니다.
 
 </Feature>
 
-<Feature
-  title="Diff를 보는 두 가지 방식"
-  stack
-  shots={[
-    {
-      name: 'diff-unified',
-      label: 'diff.view.unified',
-      alt: '한 열로 표시된 Diff. 삭제된 줄은 빨간색, 그 아래 추가된 줄은 초록색입니다.',
-      frame: 'closeup',
-    },
-    {
-      name: 'diff-side-by-side',
-      label: 'diff.view.sideBySide',
-      alt: '같은 Diff를 두 열로 표시한 화면. 왼쪽이 이전 버전, 오른쪽이 새 버전이고, 추가된 줄의 왼쪽은 빈칸입니다.',
-      frame: 'closeup',
-    },
-  ]}
->
+<Feature title="Diff를 보는 두 가지 방식">
+
+<DiffViews
+  slot="media"
+  unifiedAlt="한 열로 표시된 Diff. 삭제된 줄은 빨간색, 그 아래 추가된 줄은 초록색입니다."
+  sideBySideAlt="같은 Diff를 두 열로 표시한 화면. 왼쪽이 이전 버전, 오른쪽이 새 버전이고, 추가된 줄의 왼쪽은 빈칸입니다."
+/>
 
 :ui[diff.view.unified]는 이전 줄과 새 줄을 패치 순서대로 한 열에 보여 줍니다.
 

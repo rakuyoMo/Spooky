@@ -1,0 +1,168 @@
+---
+import Screenshot from '../Screenshot.astro';
+
+/**
+ * 两种 Diff 视图的配图：一个画框，一次只显示单栏或两栏中的一种。
+ *
+ * 画框由左右两半拼成，接缝在水平正中；每一半是一张卡片，正面是单栏截图的那一半，背面是两栏截图的那一半。
+ * 画面由画框（`.frame`）上的两个数决定：
+ *
+ * - `--pry`（0–1）：掰开的程度。0 是合拢，看起来是一张完整的截图；1 是两半各向外平移半个 `--pry-gap`，中间露出一道透的缝
+ * - `--swap`（0–1）：换面的程度。0 是两半都显示单栏的一面，1 是都显示两栏的一面，中间是两半各自绕竖轴翻面的过程
+ *
+ * 画框带 `data-driven` 属性时，画面只跟随写在它行内样式里的 `--pry` 与 `--swap`。
+ */
+
+/** 组件的参数。 */
+interface Props {
+    /** 单栏截图的替代文本 */
+    unifiedAlt: string;
+
+    /** 两栏截图的替代文本 */
+    sideBySideAlt: string;
+}
+
+const { unifiedAlt, sideBySideAlt } = Astro.props;
+
+/** 两种视图，按卡片正面、背面的顺序：`value` 写在各面的 `data-view` 上，`shot` 是截图的名字。 */
+const views = [
+    { value: 'unified', shot: 'diff-unified', alt: unifiedAlt },
+    { value: 'side-by-side', shot: 'diff-side-by-side', alt: sideBySideAlt },
+];
+---
+
+<div class="diff-views">
+    <div class="frame">
+        {
+            // 替代文本各写在一个铺满画框的元素上：两半里的图是同一张图拆开的，都对读屏软件隐藏
+            views.map(({ value, alt }) => <span class="alt" data-view={value} role="img" aria-label={alt} />)
+        }
+
+        {
+            ['left', 'right'].map((side) => (
+                <div class="half" data-side={side} aria-hidden="true">
+                    <div class="card">
+                        {views.map(({ value, shot, alt }) => (
+                            <div class="face" data-view={value}>
+                                <Screenshot name={shot} alt={alt} frame="closeup" bare />
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            ))
+        }
+    </div>
+</div>
+
+<style>
+    /* 画框的两个量注册成数：写错时退回 0，各处用到的都是算好的数 */
+    @property --pry {
+        syntax: '<number>';
+        inherits: true;
+        initial-value: 0;
+    }
+
+    @property --swap {
+        syntax: '<number>';
+        inherits: true;
+        initial-value: 0;
+    }
+
+    .diff-views {
+        width: 100%;
+    }
+
+    /*
+     * 画框：与截图同宽高比，比这一栏窄一道缝的宽度，两半掰开后正好排到这一栏的两边。
+     * 自己不铺底色，两半之间是透的。
+     */
+    .frame {
+        /* 完全掰开时缝的宽度：按首页那只小幽灵的大小定，它在 390 宽的页面上约 78 宽，在 1280 宽的页面上约 130 宽 */
+        --pry-gap: clamp(5.25rem, 3.75rem + 6vw, 8.75rem);
+
+        position: relative;
+        width: calc(100% - var(--pry-gap));
+        aspect-ratio: 1518 / 786;
+        margin-inline: auto;
+
+        /* 投影按两半合起来的轮廓投：合拢时是一整张图的投影，掰开后两半各有各的 */
+        filter: drop-shadow(
+            0 0.75rem 1rem rgb(var(--spooky-shadow-color) / calc(var(--spooky-shadow-strength) * 0.7))
+        );
+    }
+
+    /* 带替代文本的元素铺满画框，读屏软件的焦点框落在整个画框上 */
+    .alt {
+        position: absolute;
+        inset: 0;
+    }
+
+    /* 一半：向外平移半个缝 */
+    .half {
+        --shift: calc(var(--pry-gap) * var(--pry) / 2);
+
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 50%;
+        transform: translateX(calc(var(--shift) * var(--outward)));
+    }
+
+    /*
+     * 裁剪只管接缝一侧：合拢时裁掉内侧的描边，两半拼成一张图；掰开多少，内侧就露出多少。
+     * 其余三边放出 2rem，不裁到描边与翻面时近处变大的部分。
+     */
+    .half[data-side='left'] {
+        --outward: -1;
+
+        left: 0;
+
+        /* 合拢时多出 1px 压在右半下面，接缝处不透出底色 */
+        width: calc(50% + 1px * (1 - var(--pry)));
+        clip-path: inset(-2rem calc(-1 * var(--shift)) -2rem -2rem);
+    }
+
+    .half[data-side='right'] {
+        --outward: 1;
+
+        right: 0;
+        clip-path: inset(-2rem -2rem -2rem calc(-1 * var(--shift)));
+    }
+
+    /* 卡片：绕自己的竖轴翻面，接缝一侧朝外翻 */
+    .card {
+        position: absolute;
+        inset: 0;
+        transform: perspective(60rem) rotateY(calc(180deg * var(--swap) * var(--outward)));
+        transform-style: preserve-3d;
+    }
+
+    /* 卡片的两面背对背贴着，翻到背面朝外时看不见 */
+    .face {
+        position: absolute;
+        inset: 0;
+        backface-visibility: hidden;
+    }
+
+    .face[data-view='side-by-side'] {
+        transform: rotateY(180deg);
+    }
+
+    /* 每一面只露出截图的一半；圆角与描边照特写截图的样子，接缝一侧是直角 */
+    .face :global(img) {
+        width: 100%;
+        height: 100%;
+        box-shadow: 0 0 0 1px var(--spooky-surface-border);
+        object-fit: cover;
+    }
+
+    .half[data-side='left'] .face :global(img) {
+        border-radius: 0.75rem 0 0 0.75rem;
+        object-position: left;
+    }
+
+    .half[data-side='right'] .face :global(img) {
+        border-radius: 0 0.75rem 0.75rem 0;
+        object-position: right;
+    }
+</style>

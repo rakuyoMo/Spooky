@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -128,24 +129,13 @@ Pick one to resolve the file with it, or select both and open a merge tool.
 
 </Feature>
 
-<Feature
-  title="Diffs in one column or two"
-  stack
-  shots={[
-    {
-      name: 'diff-unified',
-      label: 'diff.view.unified',
-      alt: 'A diff in one column, with removed lines in red and the added lines in green below them.',
-      frame: 'closeup',
-    },
-    {
-      name: 'diff-side-by-side',
-      label: 'diff.view.sideBySide',
-      alt: 'The same diff in two columns, with the old version on the left, the new one on the right, and a blank row beside an added line.',
-      frame: 'closeup',
-    },
-  ]}
->
+<Feature title="Diffs in one column or two">
+
+<DiffViews
+  slot="media"
+  unifiedAlt="A diff in one column, with removed lines in red and the added lines in green below them."
+  sideBySideAlt="The same diff in two columns, with the old version on the left, the new one on the right, and a blank row beside an added line."
+/>
 
 :ui[diff.view.unified] keeps old and new lines in one column, in the order of the patch.
 

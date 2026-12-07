@@ -8,6 +8,7 @@ hero:
 ---
 
 import Closing from '~/components/home/Closing.astro';
+import DiffViews from '~/components/home/DiffViews.astro';
 import Feature from '~/components/home/Feature.astro';
 import Grid from '~/components/home/Grid.astro';
 import HeroDemo from '~/components/home/HeroDemo.astro';
@@ -128,24 +129,13 @@ Elige una para resolver el archivo con ella, o selecciona las dos y abre una her
 
 </Feature>
 
-<Feature
-  title="Diffs en una columna o en dos"
-  stack
-  shots={[
-    {
-      name: 'diff-unified',
-      label: 'diff.view.unified',
-      alt: 'Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde.',
-      frame: 'closeup',
-    },
-    {
-      name: 'diff-side-by-side',
-      label: 'diff.view.sideBySide',
-      alt: 'El mismo diff en dos columnas, con la versión antigua a la izquierda, la nueva a la derecha y un hueco en blanco junto a una línea añadida.',
-      frame: 'closeup',
-    },
-  ]}
->
+<Feature title="Diffs en una columna o en dos">
+
+<DiffViews
+  slot="media"
+  unifiedAlt="Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde."
+  sideBySideAlt="El mismo diff en dos columnas, con la versión antigua a la izquierda, la nueva a la derecha y un hueco en blanco junto a una línea añadida."
+/>
 
 La vista :ui[diff.view.unified] muestra las líneas antiguas y las nuevas en una sola columna, en el orden del parche.
 
