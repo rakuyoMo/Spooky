@@ -1,5 +1,5 @@
 import type { TrailArt } from '../art/trail.ts';
-import { poseAt, rampAt } from './cues.ts';
+import { clamp, poseAt, rampAt, smoothstep } from './cues.ts';
 import {
     approach,
     type Box,
@@ -56,6 +56,12 @@ const gripSelector = '.sd-diff-summary';
 
 /** 演示窗口里做完一步时发出的事件。 */
 const demoEvents = ['spooky-demo:staged', 'spooky-demo:committed', 'spooky-demo:pushed'] as const;
+
+/** 访客在图例里选了一项时，页面滚到那种视图用的毫秒数：与画框自己演一遍的时长相同，见 `DiffViews.astro`。 */
+const glideTime = 900;
+
+/** 访客自己滚动页面的几种动作：滚轮、触摸与按键。 */
+const scrollInputs = ['wheel', 'touchstart', 'keydown'] as const;
 
 /** 跟着滚动距离切换、写在 `<html>` 上的开关。 */
 const flags = ['trail', 'trailRest', 'trailHome', 'trailLinked'] as const;
@@ -207,6 +213,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     let course: Course | undefined;
     let frame = 0;
 
+    // 停下正滚向图例选中项的那一趟；还没有滚过时是空
+    let halt: (() => void) | undefined;
+
     // 量出布局、排好路线，换上滚动时间线的关键帧
     const relayout = (): void => {
         const layout = measure();
@@ -308,7 +317,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
 
         const { value } = event.target as HTMLInputElement;
 
-        scrollTo({ top: value === 'unified' ? rest.unified : rest.sideBySide, behavior: 'smooth' });
+        // 上一趟还没滚完时先停下，改滚向新选的一项
+        halt?.();
+        halt = glideTo(value === 'unified' ? rest.unified : rest.sideBySide);
     };
 
     // 只改了视口的高度时页面本身的尺寸不变，ResizeObserver 不会报告，能滚动的距离却变了
@@ -331,6 +342,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     return () => {
         observer.disconnect();
         cancelAnimationFrame(frame);
+        halt?.();
         animations.forEach((animation) => animation.cancel());
         removeEventListener('resize', resize);
         removeEventListener('scroll', wake);
@@ -492,6 +504,40 @@ function syncLegend(frame: HTMLElement, swap: readonly [number, number], s: numb
     if (input) {
         input.checked = true;
     }
+}
+
+/**
+ * 用固定的时长把页面滚到 `top`，缓起缓停；访客自己滚动时立刻停下。返回停下这一趟的函数。
+ *
+ * 浏览器自带的平滑滚动时长不由页面定，Chrome 里只有约 0.3 秒，跟着滚动演的戏一闪而过。
+ */
+function glideTo(top: number): () => void {
+    const from = scrollY;
+    const began = performance.now();
+    let frame = 0;
+
+    const stop = (): void => {
+        cancelAnimationFrame(frame);
+        scrollInputs.forEach((name) => removeEventListener(name, stop));
+    };
+
+    // 每帧按已过的时间算出该滚到哪里，滚到了就摘掉监听
+    const advance = (now: number): void => {
+        const t = clamp((now - began) / glideTime, 0, 1);
+
+        scrollTo({ top: from + (top - from) * smoothstep(t), behavior: 'instant' });
+
+        if (t < 1) {
+            frame = requestAnimationFrame(advance);
+        } else {
+            stop();
+        }
+    };
+
+    scrollInputs.forEach((name) => addEventListener(name, stop, { passive: true }));
+    frame = requestAnimationFrame(advance);
+
+    return stop;
 }
 
 /** 把画框交还给它自己：去掉接管的标记，清掉写上的两个数。 */
