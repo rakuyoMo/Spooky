@@ -83,6 +83,7 @@ The :ui[settings.text] page sets how text looks in diffs and file contents. The 
 
 | Setting | Default | What it does |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | Or :ui[diff.view.sideBySide], with the old version on the left and the new one on the right. See [Unified or side by side](/guide/work/diff/#views). |
 | :ui[text.enableSyntaxColoring] | On | Colors code by its language |
 | :ui[text.syntaxColoringInDiffs] | On | Uses syntax colors in diffs too. Needs syntax coloring on. |
 | :ui[text.showInvisibles] | Off | Shows spaces, tabs, and line endings as symbols |

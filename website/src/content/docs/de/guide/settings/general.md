@@ -14,7 +14,7 @@ Wählen Sie :ui[app.name > settings.title] (<kbd>⌘,</kbd>). Die Seiten stehen 
 | :ui[settings.general] | Klonen, Vorgänge im Hintergrund, Bestätigungen, Verlauf, die Dateiliste und Fenster | [Allgemein](#general) |
 | :ui[settings.appearance] | Hell oder dunkel und das App-Symbol | [Erscheinungsbild und Themen](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | Das Git-Programm, Ihre globale Git-Identität, das Signieren sowie externe Vergleichs- und Zusammenführungswerkzeuge | [Benutzerprofile und Git-Konfiguration](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | Syntaxhervorhebung, unsichtbare Zeichen und Tabulatorbreite in Diffs und Dateien | [Erscheinungsbild und Themen](/guide/settings/appearance/#text) |
+| :ui[settings.text] | Diff-Ansicht, Syntaxhervorhebung, unsichtbare Zeichen und Tabulatorbreite in Diffs und Dateien | [Erscheinungsbild und Themen](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | Wie die Commit-Nachricht geprüft und umbrochen wird | [Erscheinungsbild und Themen](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Farben und Schrift für Diffs und Dateien | [Erscheinungsbild und Themen](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | Identitäten für Commits sowie GitHub- und GitLab-Accounts | [Benutzerprofile und Git-Konfiguration](/guide/settings/identity/#profiles) · [Hosting-Accounts](/guide/hosting/accounts/) |

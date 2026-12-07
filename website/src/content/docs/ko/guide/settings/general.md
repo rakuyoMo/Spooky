@@ -14,7 +14,7 @@ description: "설정 윈도우의 구성을 살펴보고, 일반, 업데이트, 
 | :ui[settings.general] | 복제, 백그라운드 작업, 확인 대화상자, 기록, 파일 목록, 윈도우 | [일반](#general) |
 | :ui[settings.appearance] | 라이트 또는 다크, 앱 아이콘 | [모양과 테마](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | Git 프로그램, 전역 Git 커미터 신원, 서명, 외부 비교 및 병합 도구 | [사용자 프로필과 Git 구성](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | Diff와 파일의 구문 색상, 보이지 않는 문자, 탭 너비 | [모양과 테마](/guide/settings/appearance/#text) |
+| :ui[settings.text] | Diff 보기 방식, Diff와 파일의 구문 색상, 보이지 않는 문자, 탭 너비 | [모양과 테마](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | 커밋 메시지를 검사하고 줄을 바꾸는 방식 | [모양과 테마](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Diff와 파일의 색상과 서체 | [모양과 테마](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | 커밋할 때 바꿔 쓰는 신원과 GitHub 및 GitLab 계정 | [사용자 프로필과 Git 구성](/guide/settings/identity/#profiles) · [호스팅 계정](/guide/hosting/accounts/) |

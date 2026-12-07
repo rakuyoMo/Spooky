@@ -83,6 +83,7 @@ Die Seite :ui[settings.text] legt fest, wie Text in Diffs und Dateiinhalten auss
 
 | Einstellung | Standard | Wirkung |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | Oder :ui[diff.view.sideBySide], mit der alten Version links und der neuen rechts. Siehe [Vereinheitlicht oder geteilt](/guide/work/diff/#views). |
 | :ui[text.enableSyntaxColoring] | Ein | Färbt Code nach seiner Sprache |
 | :ui[text.syntaxColoringInDiffs] | Ein | Verwendet Syntaxfarben auch in Diffs. Erfordert eingeschaltete Syntaxhervorhebung. |
 | :ui[text.showInvisibles] | Aus | Zeigt Leerzeichen, Tabulatoren und Zeilenenden als Symbole |

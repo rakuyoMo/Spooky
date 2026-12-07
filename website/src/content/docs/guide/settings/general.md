@@ -14,7 +14,7 @@ Choose :ui[app.name > settings.title] (<kbd>⌘,</kbd>). The pages are along the
 | :ui[settings.general] | Cloning, background operations, confirmations, history, the file list, and windows | [General](#general) |
 | :ui[settings.appearance] | Light or dark, and the app icon | [Appearance and Themes](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | The Git program, your global Git identity, signing, and external diff and merge tools | [User Profiles and Git Config](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | Syntax coloring, invisible characters, and tab width in diffs and files | [Appearance and Themes](/guide/settings/appearance/#text) |
+| :ui[settings.text] | The diff view, syntax coloring, invisible characters, and tab width in diffs and files | [Appearance and Themes](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | How the commit message is checked and wrapped | [Appearance and Themes](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Colors and font for diffs and files | [Appearance and Themes](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | Identities you can switch between when you commit, and GitHub and GitLab accounts | [User Profiles and Git Config](/guide/settings/identity/#profiles) · [Hosting Accounts](/guide/hosting/accounts/) |

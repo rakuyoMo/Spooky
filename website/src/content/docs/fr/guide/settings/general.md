@@ -14,7 +14,7 @@ Choisissez :ui[app.name > settings.title] (<kbd>⌘,</kbd>). Les pages sont alig
 | :ui[settings.general] | Le clonage, les opérations en arrière-plan, les confirmations, l’historique, la liste de fichiers et les fenêtres | [Général](#general) |
 | :ui[settings.appearance] | Clair ou sombre, et l’icône de l’app | [Apparence et thèmes](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | Le binaire Git, votre identité Git globale, la signature, et les outils externes de comparaison et de fusion | [Profils utilisateur et configuration Git](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | La coloration syntaxique, les caractères invisibles et la largeur des tabulations dans les diffs et les fichiers | [Apparence et thèmes](/guide/settings/appearance/#text) |
+| :ui[settings.text] | La vue du diff, la coloration syntaxique, les caractères invisibles et la largeur des tabulations dans les diffs et les fichiers | [Apparence et thèmes](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | La vérification et le retour à la ligne du message de commit | [Apparence et thèmes](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Les couleurs et la police des diffs et des fichiers | [Apparence et thèmes](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | Identités à utiliser pour les commits et comptes GitHub et GitLab | [Profils utilisateur et configuration Git](/guide/settings/identity/#profiles) · [Comptes d’hébergement](/guide/hosting/accounts/) |

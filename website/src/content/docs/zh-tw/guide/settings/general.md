@@ -14,7 +14,7 @@ description: "認識設定視窗，以及一般、更新、環境三頁的選項
 | :ui[settings.general] | 複製、背景操作、確認、歷史、檔案列表與視窗 | [一般](#general) |
 | :ui[settings.appearance] | 淺色或深色，以及應用程式圖示 | [外觀與主題](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | Git 程式、全域的 Git 身分、簽署，以及外部比較與合併工具 | [身分設定檔與 Git 設定](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | Diff 與檔案裡的語法著色、不可見字元與 Tab 寬度 | [外觀與主題](/guide/settings/appearance/#text) |
+| :ui[settings.text] | Diff 的視圖，以及 Diff 與檔案裡的語法著色、不可見字元與 Tab 寬度 | [外觀與主題](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | 怎樣檢查提交訊息、怎樣換行 | [外觀與主題](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Diff 與檔案的配色和字型 | [外觀與主題](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | 提交時可以換用的身分設定檔，以及 GitHub 與 GitLab 帳號 | [身分設定檔與 Git 設定](/guide/settings/identity/#profiles) · [託管帳號](/guide/hosting/accounts/) |

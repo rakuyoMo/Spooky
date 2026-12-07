@@ -14,7 +14,7 @@ description: "认识设置窗口，以及通用、更新、环境三页的选项
 | :ui[settings.general] | 克隆、后台操作、确认、历史、文件列表与窗口 | [通用](#general) |
 | :ui[settings.appearance] | 浅色或深色，以及应用图标 | [外观与主题](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | Git 程序、全局的 Git 身份、签名，以及外部比较与合并工具 | [身份档案与 Git 配置](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | Diff 与文件里的语法着色、不可见字符与 Tab 宽度 | [外观与主题](/guide/settings/appearance/#text) |
+| :ui[settings.text] | Diff 的视图，以及 Diff 与文件里的语法着色、不可见字符与 Tab 宽度 | [外观与主题](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | 怎样检查提交信息、怎样折行 | [外观与主题](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Diff 与文件的配色和字体 | [外观与主题](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | 提交时可以换用的身份档案，以及 GitHub 与 GitLab 账号 | [身份档案与 Git 配置](/guide/settings/identity/#profiles) · [托管账号](/guide/hosting/accounts/) |

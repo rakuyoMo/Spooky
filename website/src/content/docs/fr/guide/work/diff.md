@@ -16,6 +16,24 @@ Un diff est découpé en sections. Une section est un groupe de lignes modifiée
 
 Un diff très volumineux peut ralentir la fenêtre, donc Spooky demande d’abord : :ui[working.largeDiff] Cliquez sur :ui[working.showDiff] pour le voir. La taille limite est :ui[working.diffThreshold] dans :ui[app.name > settings.title] › :ui[settings.general]. Elle est de 20 000 ko par défaut. Consultez [Historique et diffs](/guide/settings/general/#history).
 
+## Vue unifiée ou séparée {#views}
+
+Spooky affiche un diff dans l’une de ces deux vues :
+
+- :ui[diff.view.unified] place les anciennes et les nouvelles lignes dans une seule colonne : pour chaque modification, les lignes supprimées, puis les lignes ajoutées. C’est le réglage par défaut.
+- :ui[diff.view.sideBySide] place l’ancienne version à gauche et la nouvelle à droite, si bien que les lignes supprimées et ajoutées d’une même modification se font face. Là où un côté a plus de lignes, l’autre reste vide.
+
+::screenshot[Un diff sur une seule colonne, avec les lignes supprimées en rouge suivies des lignes ajoutées en vert.]{name="diff-unified" frame="closeup"}
+
+::screenshot[Le même diff sur deux colonnes, avec l’ancienne version à gauche, la nouvelle à droite et une case vide en face d’une ligne ajoutée.]{name="diff-side-by-side" frame="closeup"}
+
+Pour changer de vue, choisissez-en une dans :ui[menu.view > diff.viewMenu]. Vous pouvez aussi ouvrir :ui[app.name > settings.title] › :ui[settings.text] et cliquer sur une image de la ligne :ui[text.diffView].
+
+La vue s’applique partout : dans tous les dépôts, dans la copie de travail et dans l’historique. Deux diffs s’affichent toujours dans la vue :ui[diff.view.unified] :
+
+- Les modifications d’un commit de fusion, tant que :ui[history.mergeDiff] est réglé sur :ui[history.mergeDiff.mergedFilePaths]. Consultez [Les modifications](/guide/history/commit-details/#changeset).
+- L’aperçu dans :ui[app.name > settings.title] › :ui[settings.themes]
+
 ## Options de diff {#options}
 
 La barre sous le diff contient les options que vous changez le plus souvent :
@@ -31,6 +49,7 @@ D’autres options se trouvent dans :ui[app.name > settings.title] › :ui[setti
 
 | Réglage | Ce qu’il fait |
 |---|---|
+| :ui[text.diffView] | Affiche les diffs sur une colonne ou sur deux. Consultez [Vue unifiée ou séparée](#views). |
 | :ui[text.enableSyntaxColoring] | Colore le code selon son langage. Activé par défaut. |
 | :ui[text.syntaxColoringInDiffs] | Utilise aussi la coloration syntaxique dans les diffs. Activé par défaut. |
 | :ui[text.showInvisibles] | Affiche les espaces, les tabulations et les fins de ligne sous forme de symboles |
@@ -68,6 +87,11 @@ Quand une section mêle des modifications destinées à des commits différents,
 ::screenshot[Une section dans le diff de src/readings.ts. Cinq lignes sont sélectionnées par leur numéro, et l’en-tête de la section affiche les boutons Abandonner les lignes et Indexer les lignes.]{name="staging" frame="closeup"}
 
 Seules les lignes modifiées peuvent être sélectionnées. Chaque section a sa propre sélection, et ses boutons agissent sur les lignes qui y sont sélectionnées. Du côté :ui[working.staged], le bouton est :ui[working.unstageLines].
+
+Dans la vue :ui[diff.view.sideBySide], cliquez sur les numéros de la colonne de gauche pour les lignes supprimées, et sur ceux de la colonne de droite pour les lignes ajoutées. Les boutons de la section agissent sur les lignes sélectionnées dans les deux colonnes. Deux choses changent :
+
+- Faire glisser ne sélectionne des lignes que dans la colonne où vous commencez.
+- Un clic avec <kbd>⇧</kbd> enfoncée sélectionne les lignes intermédiaires d’une seule colonne quand les deux clics s’y trouvent. S’ils sont dans des colonnes différentes, il sélectionne les lignes intermédiaires des deux.
 
 ## Abandonner des modifications {#discard}
 

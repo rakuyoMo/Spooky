@@ -173,6 +173,8 @@ description: "Spooky のすべてのキーボードショートカットを調�
 | <kbd>スペース</kbd> | 行を選択または選択解除します |
 | <kbd>Tab</kbd> または <kbd>⇧Tab</kbd> | 行番号から離れます |
 
+:ui[diff.view.sideBySide] では、行番号は列ごとにフォーカスを受け取り、<kbd>↑</kbd> <kbd>↓</kbd> はその列の行の間だけを移動します。
+
 マウスでは、<kbd>⇧</kbd> を押しながら行番号をクリックすると、間にあるすべての行が選択されます。[行をステージする](/guide/work/diff/#lines) を参照してください。
 
 ## 一覧 {#lists}

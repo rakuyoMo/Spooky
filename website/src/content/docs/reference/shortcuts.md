@@ -173,6 +173,8 @@ In the Working Copy, press <kbd>Tab</kbd> until the line numbers of a chunk have
 | <kbd>Space</kbd> | Selects or deselects the line |
 | <kbd>Tab</kbd> or <kbd>⇧Tab</kbd> | Leaves the line numbers |
 
+In the :ui[diff.view.sideBySide] view, the line numbers of each column get focus separately, and <kbd>↑</kbd> <kbd>↓</kbd> move only between the lines of that column.
+
 With the mouse, hold <kbd>⇧</kbd> and click a line number to select every line in between. See [Stage lines](/guide/work/diff/#lines).
 
 ## Lists {#lists}

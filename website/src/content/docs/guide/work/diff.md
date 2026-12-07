@@ -16,6 +16,24 @@ A diff is split into chunks. A chunk is a group of changed lines with a few unch
 
 A very large diff can make the window slow, so Spooky asks first: :ui[working.largeDiff] Click :ui[working.showDiff] to see it. The size limit is :ui[working.diffThreshold] in :ui[app.name > settings.title] › :ui[settings.general]. It’s 20,000 kB by default. See [History and diffs](/guide/settings/general/#history).
 
+## Unified or side by side {#views}
+
+Spooky shows a diff in one of two views:
+
+- :ui[diff.view.unified] puts the old and new lines in one column: the removed lines of each change, then the added ones. This is the default.
+- :ui[diff.view.sideBySide] puts the old version on the left and the new one on the right, so the removed and added lines of a change sit next to each other. Where one side has more lines, the other side is blank.
+
+::screenshot[A diff in one column, with removed lines in red and the added lines in green below them.]{name="diff-unified" frame="closeup"}
+
+::screenshot[The same diff in two columns, with the old version on the left, the new one on the right, and a blank row beside an added line.]{name="diff-side-by-side" frame="closeup"}
+
+To switch, choose a view from :ui[menu.view > diff.viewMenu]. Or open :ui[app.name > settings.title] › :ui[settings.text] and click a picture in the :ui[text.diffView] row.
+
+The view applies everywhere: in all repositories, in the Working Copy, and in the history. Two diffs always use the :ui[diff.view.unified] view:
+
+- The changeset of a merge commit while :ui[history.mergeDiff] is set to :ui[history.mergeDiff.mergedFilePaths]. See [The changeset](/guide/history/commit-details/#changeset).
+- The preview in :ui[app.name > settings.title] › :ui[settings.themes]
+
 ## Diff options {#options}
 
 The bar below the diff has the options you change most often:
@@ -31,6 +49,7 @@ More options are in :ui[app.name > settings.title] › :ui[settings.text]:
 
 | Setting | What it does |
 |---|---|
+| :ui[text.diffView] | Shows diffs in one column or in two. See [Unified or side by side](#views). |
 | :ui[text.enableSyntaxColoring] | Colors code by its language. On by default. |
 | :ui[text.syntaxColoringInDiffs] | Uses syntax colors in diffs too. On by default. |
 | :ui[text.showInvisibles] | Shows spaces, tabs, and line endings as symbols |
@@ -68,6 +87,11 @@ When a chunk mixes changes for different commits, stage only some of its lines.
 ::screenshot[A chunk in the diff of src/readings.ts. Five lines are selected by their line numbers, and the chunk header shows the Discard Lines and Stage Lines buttons.]{name="staging" frame="closeup"}
 
 Only changed lines can be selected. Each chunk has its own selection, and its buttons work on the lines selected in it. On the :ui[working.staged] side, the button is :ui[working.unstageLines].
+
+In the :ui[diff.view.sideBySide] view, click line numbers in the left column for removed lines and in the right column for added lines. The chunk’s buttons work on the lines selected in both columns. Two things work differently:
+
+- Dragging selects lines only in the column where you start.
+- A <kbd>⇧</kbd>-click selects the lines in between in one column when both clicks are in that column, and in both columns when they aren’t.
 
 ## Discard changes {#discard}
 

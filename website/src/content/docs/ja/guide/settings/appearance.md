@@ -83,6 +83,7 @@ Spooky はテーマを `~/Library/Application Support/Spooky/Themes/` に保存�
 
 | 設定 | デフォルト | 内容 |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | または :ui[diff.view.sideBySide]。古いバージョンを左、新しいバージョンを右に並べます。[ユニファイド表示と分割表示](/guide/work/diff/#views) を参照してください。 |
 | :ui[text.enableSyntaxColoring] | オン | コードを言語に合わせて色分けします |
 | :ui[text.syntaxColoringInDiffs] | オン | 差分でもシンタックスカラーを使います。シンタックスカラーリングがオンである必要があります。 |
 | :ui[text.showInvisibles] | オフ | スペース、タブ、行末を記号で表示します |

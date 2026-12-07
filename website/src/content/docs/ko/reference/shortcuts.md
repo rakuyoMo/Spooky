@@ -173,6 +173,8 @@ description: "Spooky의 모든 키보드 단축키를 찾아봅니다."
 | <kbd>스페이스 바</kbd> | 줄을 선택하거나 선택 해제합니다 |
 | <kbd>Tab</kbd> 또는 <kbd>⇧Tab</kbd> | 줄 번호에서 벗어납니다 |
 
+:ui[diff.view.sideBySide]에서는 열마다 줄 번호가 따로 초점을 받고, <kbd>↑</kbd> <kbd>↓</kbd>는 그 열의 줄 사이에서만 이동합니다.
+
 마우스로는 <kbd>⇧</kbd>를 누른 채 줄 번호를 클릭하면 그 사이의 모든 줄이 선택됩니다. [줄 스테이지하기](/guide/work/diff/#lines)를 참고하세요.
 
 ## 목록 {#lists}

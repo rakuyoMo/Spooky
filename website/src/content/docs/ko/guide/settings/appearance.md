@@ -83,6 +83,7 @@ Spooky는 테마를 `~/Library/Application Support/Spooky/Themes/`에 보관합�
 
 | 설정 | 기본값 | 하는 일 |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | 또는 :ui[diff.view.sideBySide]. 이전 버전을 왼쪽에, 새 버전을 오른쪽에 놓습니다. [통합 보기와 분할 보기](/guide/work/diff/#views)를 참고하세요. |
 | :ui[text.enableSyntaxColoring] | 켬 | 코드를 언어에 맞게 색칠합니다 |
 | :ui[text.syntaxColoringInDiffs] | 켬 | Diff에도 구문 색상을 씁니다. 구문 색상이 켜져 있어야 합니다. |
 | :ui[text.showInvisibles] | 끔 | 공백, 탭, 줄 끝을 기호로 표시합니다 |

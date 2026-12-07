@@ -16,6 +16,24 @@ Un diff se divide en fragmentos. Un fragmento es un grupo de líneas modificadas
 
 Un diff muy grande puede volver lenta la ventana, así que Spooky pregunta antes: :ui[working.largeDiff] Haz clic en :ui[working.showDiff] para verlo. El límite de tamaño es :ui[working.diffThreshold] en :ui[app.name > settings.title] › :ui[settings.general]. El valor predeterminado es de 20.000 kB. Consulta [Historial y diffs](/guide/settings/general/#history).
 
+## Vista unificada o lado a lado {#views}
+
+Spooky muestra un diff en una de dos vistas:
+
+- :ui[diff.view.unified] pone las líneas antiguas y las nuevas en una sola columna: en cada cambio, primero las eliminadas y después las añadidas. Es el valor predeterminado.
+- :ui[diff.view.sideBySide] pone la versión antigua a la izquierda y la nueva a la derecha, de modo que las líneas eliminadas y las añadidas de un cambio quedan unas junto a otras. Donde un lado tiene más líneas, el otro queda en blanco.
+
+::screenshot[Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde.]{name="diff-unified" frame="closeup"}
+
+::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda, la nueva a la derecha y un hueco en blanco junto a una línea añadida.]{name="diff-side-by-side" frame="closeup"}
+
+Para cambiar, elige una vista en :ui[menu.view > diff.viewMenu]. También puedes abrir :ui[app.name > settings.title] › :ui[settings.text] y hacer clic en una imagen de la fila :ui[text.diffView].
+
+La vista se aplica en todas partes: en todos los repositorios, en la copia de trabajo y en el historial. Dos diffs se muestran siempre en la vista :ui[diff.view.unified]:
+
+- El conjunto de cambios de un commit de fusión, mientras :ui[history.mergeDiff] esté en :ui[history.mergeDiff.mergedFilePaths]. Consulta [El conjunto de cambios](/guide/history/commit-details/#changeset).
+- La previsualización de :ui[app.name > settings.title] › :ui[settings.themes]
+
 ## Opciones del diff {#options}
 
 La barra que hay bajo el diff tiene las opciones que cambias más a menudo:
@@ -31,6 +49,7 @@ Hay más opciones en :ui[app.name > settings.title] › :ui[settings.text]:
 
 | Ajuste | Qué hace |
 |---|---|
+| :ui[text.diffView] | Muestra los diffs en una columna o en dos. Consulta [Vista unificada o lado a lado](#views). |
 | :ui[text.enableSyntaxColoring] | Colorea el código según su lenguaje. Activado de forma predeterminada. |
 | :ui[text.syntaxColoringInDiffs] | Usa también los colores de sintaxis en los diffs. Activado de forma predeterminada. |
 | :ui[text.showInvisibles] | Muestra los espacios, tabulaciones y finales de línea como símbolos |
@@ -68,6 +87,11 @@ Cuando un fragmento mezcla cambios para commits distintos, añade al stage solo 
 ::screenshot[Un fragmento del diff de src/readings.ts. Hay cinco líneas seleccionadas por sus números de línea, y la cabecera del fragmento muestra los botones Descartar líneas y Añadir líneas al stage.]{name="staging" frame="closeup"}
 
 Solo se pueden seleccionar líneas modificadas. Cada fragmento tiene su propia selección, y sus botones actúan sobre las líneas seleccionadas en él. En el lado :ui[working.staged], el botón es :ui[working.unstageLines].
+
+En la vista :ui[diff.view.sideBySide], haz clic en los números de línea de la columna izquierda para las líneas eliminadas y en los de la derecha para las añadidas. Los botones del fragmento actúan sobre las líneas seleccionadas en las dos columnas. Hay dos diferencias:
+
+- Al arrastrar, solo se seleccionan líneas de la columna donde empiezas.
+- Un clic con <kbd>⇧</kbd> pulsada selecciona las líneas intermedias de una sola columna cuando los dos clics están en ella. Si están en columnas distintas, selecciona las intermedias de las dos.
 
 ## Descartar cambios {#discard}
 

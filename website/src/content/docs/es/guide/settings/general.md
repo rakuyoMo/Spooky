@@ -14,7 +14,7 @@ Selecciona :ui[app.name > settings.title] (<kbd>⌘,</kbd>). Las páginas están
 | :ui[settings.general] | La clonación, las operaciones en segundo plano, las confirmaciones, el historial, la lista de archivos y las ventanas | [General](#general) |
 | :ui[settings.appearance] | Claro u oscuro, y el icono de la app | [Apariencia y temas](/guide/settings/appearance/#appearance) |
 | :ui[settings.gitConfig] | El programa de Git, tu identidad global de Git, la firma y las herramientas externas de diff y de fusión | [Perfiles de usuario y configuración de Git](/guide/settings/identity/#git-config) |
-| :ui[settings.text] | El coloreado de sintaxis, los caracteres invisibles y el ancho de tabulación en los diffs y los archivos | [Apariencia y temas](/guide/settings/appearance/#text) |
+| :ui[settings.text] | La vista del diff, el coloreado de sintaxis, los caracteres invisibles y el ancho de tabulación en los diffs y los archivos | [Apariencia y temas](/guide/settings/appearance/#text) |
 | :ui[settings.editor] | Cómo se comprueba y se ajusta el mensaje del commit | [Apariencia y temas](/guide/settings/appearance/#editor) |
 | :ui[settings.themes] | Los colores y el tipo de letra de los diffs y los archivos | [Apariencia y temas](/guide/settings/appearance/#themes) |
 | :ui[settings.accounts] | Identidades que puedes usar al confirmar cambios y cuentas de GitHub y GitLab | [Perfiles de usuario y configuración de Git](/guide/settings/identity/#profiles) · [Cuentas de alojamiento](/guide/hosting/accounts/) |

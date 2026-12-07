@@ -83,6 +83,7 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 
 | 设置 | 默认 | 作用 |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | 也可以选 :ui[diff.view.sideBySide]：旧版在左，新版在右。见 [单栏与两栏](/guide/work/diff/#views)。 |
 | :ui[text.enableSyntaxColoring] | 打开 | 按代码的语言着色 |
 | :ui[text.syntaxColoringInDiffs] | 打开 | Diff 里也用语法着色。需要先打开语法着色。 |
 | :ui[text.showInvisibles] | 关闭 | 用符号标出空格、Tab 与换行 |

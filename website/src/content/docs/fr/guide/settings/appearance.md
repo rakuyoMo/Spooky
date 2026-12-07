@@ -83,6 +83,7 @@ La page :ui[settings.text] règle l’aspect du texte dans les diffs et le conte
 
 | Réglage | Par défaut | Ce qu’il fait |
 |---|---|---|
+| :ui[text.diffView] | :ui[diff.view.unified] | Ou :ui[diff.view.sideBySide], avec l’ancienne version à gauche et la nouvelle à droite. Consultez [Vue unifiée ou séparée](/guide/work/diff/#views). |
 | :ui[text.enableSyntaxColoring] | Activé | Colore le code selon son langage |
 | :ui[text.syntaxColoringInDiffs] | Activé | Utilise aussi les couleurs syntaxiques dans les diffs. Nécessite que la coloration syntaxique soit activée. |
 | :ui[text.showInvisibles] | Désactivé | Affiche les espaces, les tabulations et les fins de ligne sous forme de symboles |
