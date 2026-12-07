@@ -22,6 +22,8 @@ import { apply, drive, stateAt, type Track, tracksOf } from './tracks.ts';
  * 与页面的滚动在同一帧里，不落后、不抖；不支持滚动时间线的浏览器由每帧的回调按滚动的距离写上同样的样式。
  * 只有顺着方向的倾斜、停着时的上下飘动、演示窗口里做完一步时的反应随时间变化，由每帧的回调摆在里面一层。
  * 滚动的回调里不读布局；标签页藏起来时停下。访客要求减少动态效果时整个拆掉，页面回到静止的样子。
+ *
+ * 路线经过两种 Diff 视图的画框时，掰开画框的一段里页面定格：整页内容粘在视口上，滚动只推进这场戏，见 `pin`。
  */
 
 /** 停稳之后上下飘动一个来回的秒数。 */
@@ -57,8 +59,11 @@ const gripSelector = '.sd-diff-summary';
 /** 演示窗口里做完一步时发出的事件。 */
 const demoEvents = ['spooky-demo:staged', 'spooky-demo:committed', 'spooky-demo:pushed'] as const;
 
-/** 访客在图例里选了一项时，页面滚到那种视图用的毫秒数：与画框自己演一遍的时长相同，见 `DiffViews.astro`。 */
+/** 访客在图例里选了一项时，画框演到那种视图用的毫秒数：与画框自己演一遍的时长相同，见 `DiffViews.astro`。 */
 const glideTime = 900;
+
+/** 整页内容的容器：小幽灵的容器在它里面，页面定格时由它粘在视口上，见 `Trail.astro`。 */
+const contentSelector = '.main-frame';
 
 /** 访客自己滚动页面的几种动作：滚轮、触摸与按键。 */
 const scrollInputs = ['wheel', 'touchstart', 'keydown'] as const;
@@ -221,7 +226,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
 
     // 量出布局、排好路线，换上滚动时间线的关键帧
     const relayout = (): void => {
-        const layout = measure();
+        const layout = measure(root);
         const plan = layout ? planTrail(layout, metrics) : undefined;
 
         cancelAnimationFrame(frame);
@@ -233,6 +238,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
             animations.delete(scene.frame);
             handBack(scene.frame);
         }
+
+        // 能滚动的整段距离含定格的一段，换上之后再取
+        pin(root, plan?.frame?.pin);
 
         // 首页缺了哪一块时退回静止的样子
         if (!layout || !plan) {
@@ -309,12 +317,12 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         wake();
     };
 
-    // 访客在图例里选了一项：滚到画框合拢着停在那种视图的位置，这场戏跟着滚动正着或倒着演过去。
+    // 访客在图例里选了一项：滚到定格的一段里画框合拢着停在那种视图的一头，这场戏跟着滚动正着或倒着演过去。
     // `change` 只在访客操作时触发，跟着换面同步选中项时不会
     const choose = (event: Event): void => {
-        const rest = course?.plan.frame?.rest;
+        const span = course?.plan.frame?.pin;
 
-        if (!rest) {
+        if (!span) {
             return;
         }
 
@@ -322,11 +330,40 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
 
         // 上一趟还没滚完时先停下，改滚向新选的一项
         halt?.();
-        halt = glideTo(value === 'unified' ? rest.unified : rest.sideBySide);
+        halt = glideTo(value === 'unified' ? span[0] : span[1], span);
     };
 
     // 访客自己滚动时，立刻停下正滚向图例选中项的那一趟
     const interrupt = (): void => halt?.();
+
+    // 焦点移到视口外的元素上时，浏览器按那一刻的布局滚过去；滚过了定格的一段，粘住的位移一变就差出这么多，
+    // 元素仍在视口外：下一帧补到它本来要露出的位置。浏览器滚过去可能在这个事件之前，滚之前的距离取上一帧记下的
+    const follow = ({ target }: FocusEvent): void => {
+        const span = course?.plan.frame?.pin;
+        const header = course?.layout.header ?? 0;
+        const from = motion.s;
+
+        if (!span || !(target instanceof Element)) {
+            return;
+        }
+
+        // 滚动的距离为 s 时，整页内容粘住的位移
+        const held = (s: number): number => clamp(s - span[0], 0, span[1] - span[0]);
+
+        requestAnimationFrame(() => {
+            const { top, bottom } = target.getBoundingClientRect();
+            const shown = top >= header && bottom <= document.documentElement.clientHeight;
+
+            if (shown || held(scrollY) === held(from)) {
+                return;
+            }
+
+            // 浏览器要让视口顶边落在这个 y 上
+            const aim = scrollY - held(from);
+
+            scrollTo({ top: aim > span[0] ? aim + span[1] - span[0] : aim, behavior: 'instant' });
+        });
+    };
 
     // 只改了视口的高度时页面本身的尺寸不变，ResizeObserver 不会报告，能滚动的距离却变了
     const resize = (): void => {
@@ -336,12 +373,18 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     };
 
     const observer = new ResizeObserver(relayout);
+    const content = root.closest(contentSelector);
 
-    observer.observe(document.body);
+    // 只看整页内容的尺寸：定格时垫在它下面的空白不算，换上定格不会再触发一次
+    if (content) {
+        observer.observe(content);
+    }
+
     addEventListener('resize', resize);
     addEventListener('scroll', wake, { passive: true });
 
     document.addEventListener('visibilitychange', pause);
+    document.addEventListener('focusin', follow);
     demoEvents.forEach((name) => document.addEventListener(name, flash));
     scene.frame?.parentElement?.addEventListener('change', choose);
 
@@ -362,6 +405,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         removeEventListener('scroll', wake);
         scrollInputs.forEach((name) => removeEventListener(name, interrupt));
         document.removeEventListener('visibilitychange', pause);
+        document.removeEventListener('focusin', follow);
         demoEvents.forEach((name) => document.removeEventListener(name, flash));
         scene.frame?.parentElement?.removeEventListener('change', choose);
         scene.lamps?.remove();
@@ -371,6 +415,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
             handBack(scene.frame);
         }
 
+        pin(root, undefined);
         root.replaceChildren();
         root.style.removeProperty('height');
         root.removeAttribute('data-still');
@@ -523,22 +568,28 @@ function syncLegend(frame: HTMLElement, swap: readonly [number, number], s: numb
 }
 
 /**
- * 用固定的时长把页面滚到 `top`，缓起缓停。返回停下这一趟的函数。
+ * 把页面滚到定格的一段 `span` 里的 `top`，缓起缓停：在这一段里滚用固定的时长，页面不动，画框演到那种视图；
+ * 页面还在这一段之外时，先按同样的速度滚到它近的一头，最多也用这么长。返回停下这一趟的函数。
  *
  * 浏览器自带的平滑滚动时长不由页面定，Chrome 里只有约 0.3 秒，跟着滚动演的戏一闪而过。
  */
-function glideTo(top: number): () => void {
-    const from = scrollY;
+function glideTo(top: number, span: readonly [number, number]): () => void {
+    const start = scrollY;
+    const entry = clamp(start, span[0], span[1]);
+    const lead = Math.min(Math.abs(entry - start) / (span[1] - span[0]), 1) * glideTime;
     const began = performance.now();
     let frame = 0;
 
-    // 每帧按已过的时间算出该滚到哪里
+    // 每帧按已过的时间算出该滚到哪里：前一段滚到定格的位置，后一段演到选中的视图
     const advance = (now: number): void => {
-        const t = clamp((now - began) / glideTime, 0, 1);
+        const elapsed = now - began;
+        const [from, to, t] = elapsed < lead
+            ? [start, entry, elapsed / lead]
+            : [entry, top, clamp((elapsed - lead) / glideTime, 0, 1)];
 
-        scrollTo({ top: from + (top - from) * smoothstep(t), behavior: 'instant' });
+        scrollTo({ top: from + (to - from) * smoothstep(t), behavior: 'instant' });
 
-        if (t < 1) {
+        if (elapsed < lead || (t < 1 && to !== from)) {
             frame = requestAnimationFrame(advance);
         }
     };
@@ -548,6 +599,30 @@ function glideTo(top: number): () => void {
     return () => cancelAnimationFrame(frame);
 }
 
+/**
+ * 换上页面定格的一段，`span` 为空时撤掉：整页内容粘住的位置与垫在它下面的空白写在 `<html>` 上，样式见 `Trail.astro`。
+ *
+ * 页面已经滚过定格的位置时，粘住的位移一变，视口里的内容会跟着跳：换完再把页面滚到视口顶边仍是原来那个 y 的位置。
+ */
+function pin(root: HTMLElement, span: readonly [number, number] | undefined): void {
+    const page = document.documentElement;
+    const top = -root.getBoundingClientRect().top;
+
+    if (span) {
+        page.style.setProperty('--trail-pin-top', `${-span[0]}px`);
+        page.style.setProperty('--trail-pin-length', `${span[1] - span[0]}px`);
+        page.dataset.trailPin = '';
+    } else {
+        page.style.removeProperty('--trail-pin-top');
+        page.style.removeProperty('--trail-pin-length');
+        delete page.dataset.trailPin;
+    }
+
+    if (-root.getBoundingClientRect().top !== top) {
+        scrollTo({ top: span && top > span[0] ? top + span[1] - span[0] : top, behavior: 'instant' });
+    }
+}
+
 /** 把画框交还给它自己：去掉接管的标记，清掉写上的两个数。 */
 function handBack(frame: HTMLElement): void {
     frame.removeAttribute('data-driven');
@@ -555,12 +630,20 @@ function handBack(frame: HTMLElement): void {
     frame.style.removeProperty('--swap');
 }
 
-/** 量出排路线要用的页面布局；首页缺了哪一块时返回空，页面保持静止。 */
-function measure(): TrailLayout | undefined {
+/**
+ * 量出排路线要用的页面布局；首页缺了哪一块时返回空，页面保持静止。
+ *
+ * 位置都量成页面坐标：小幽灵的容器 `root` 在原点上，页面定格时跟着整页内容粘在视口上，量到的不随滚动的距离变。
+ */
+function measure(root: HTMLElement): TrailLayout | undefined {
+    const content = root.closest(contentSelector);
+    const top = -root.getBoundingClientRect().top;
+    const box = (target: Element): Box => boxOf(target, top);
+
     const one = (selector: string): Box | undefined => {
         const found = document.querySelector(selector);
 
-        return found ? boxOf(found) : undefined;
+        return found ? box(found) : undefined;
     };
 
     const hero = one('.hero .app-icon');
@@ -583,18 +666,18 @@ function measure(): TrailLayout | undefined {
         ['.hero .name', '.hero h1', '.hero .tagline'].flatMap((selector) => one(selector) ?? []),
     );
 
-    const column = union([...document.querySelectorAll('.diagram, .point, .feature')].map(boxOf));
+    const column = union([...document.querySelectorAll('.diagram, .point, .feature')].map(box));
 
     if (!hero || !headline || !window || !server || !reveal || !revealTitle || !armful || !title) {
         return undefined;
     }
 
-    if (!heading || !column) {
+    if (!content || !heading || !column) {
         return undefined;
     }
 
     const height = document.documentElement.clientHeight;
-    const page = document.body.getBoundingClientRect().height;
+    const page = content.getBoundingClientRect().height;
     const grip = one(gripSelector);
 
     // 完全掰开时缝宽占画框宽度的比例写在画框的样式里
@@ -609,7 +692,7 @@ function measure(): TrailLayout | undefined {
     const [shot] = shots;
     const cover =
         shot && shots.length === 1 && shot.matches('[data-frame="window"]')
-            ? boxOf(shot)
+            ? box(shot)
             : undefined;
 
     return {
@@ -626,15 +709,15 @@ function measure(): TrailLayout | undefined {
         // 那一行一直伸到窗口右边时，小手扒在它的右端
         ...(grip && grip.right >= window.right - 2 ? { grip: (grip.top + grip.bottom) / 2 } : {}),
         server,
-        media: [...document.querySelectorAll('.feature .media')].map(boxOf).toSorted((a, b) => a.top - b.top),
+        media: [...document.querySelectorAll('.feature .media')].map(box).toSorted((a, b) => a.top - b.top),
         reveal,
-        revealTitle: boxOf(revealTitle),
+        revealTitle: box(revealTitle),
 
         // 画框自己的范围不随掰开变
-        ...(frame ? { frame: { ...boxOf(frame), gap, ...(cover ? { cover } : {}) } } : {}),
+        ...(frame ? { frame: { ...box(frame), gap, ...(cover ? { cover } : {}) } } : {}),
         armful,
         title,
-        blocks: [...document.querySelectorAll(blockSelector)].map(boxOf),
+        blocks: [...document.querySelectorAll(blockSelector)].map(box),
     };
 }
 
@@ -697,15 +780,15 @@ function pull(channel: Channel, target: number, seconds: number): boolean {
     return false;
 }
 
-/** 元素在文档坐标里的范围。 */
-function boxOf(target: Element): Box {
+/** 元素在页面坐标里的范围；`top` 是视口顶边的 y。 */
+function boxOf(target: Element, top: number): Box {
     const rect = target.getBoundingClientRect();
 
     return {
         left: rect.left,
-        top: rect.top + scrollY,
+        top: rect.top + top,
         right: rect.right,
-        bottom: rect.bottom + scrollY,
+        bottom: rect.bottom + top,
     };
 }
 
