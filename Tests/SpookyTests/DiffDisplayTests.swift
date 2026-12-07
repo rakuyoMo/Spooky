@@ -12,10 +12,14 @@ struct DiffDisplayTests {
     private static func lightness(_ color: NSColor) throws -> Double {
         let shown = try #require(color.usingColorSpace(.sRGB))
 
-        let components: [Double] = [shown.redComponent, shown.greenComponent, shown.blueComponent].map { Double($0) }
+        let components: [Double] = [shown.redComponent, shown.greenComponent, shown.blueComponent]
+            .map { Double($0) }
 
         // sRGB 分量先还原成线性光，再按各原色的权重合成相对亮度
-        let linear: [Double] = components.map { $0 <= 0.040_45 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        let linear: [Double] = components.map {
+            $0 <= 0.040_45 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+        }
+
         let luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
         // 亮度很低时 L* 与相对亮度成正比，其余按立方根换算

@@ -449,8 +449,10 @@ export function planTrail(layout: TrailLayout, metrics: TrailMetrics): TrailPlan
     }
 
     const motion: TrailMotion = { keys, tangents: tangentsOf(keys) };
+
     const docked = dockCues(motion, server);
     const shown = reveal ? dockCues(motion, reveal) : undefined;
+
     const stages: Stages = { hero, hide, server, docked, reveal, shown, frame, closing };
 
     return {
@@ -898,8 +900,10 @@ function frameKeys(
     // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏从这一段的开头演起
     const span = Math.max(frame.top - header - (frame.bottom - height), 0.3 * height);
     const centre = (frame.top - header + frame.bottom - height) / 2;
+
     const grip = Math.max(centre - span / 2, hidden);
     const length = Math.min(0.6 * span, 0.32 * height);
+
     const at = (fraction: number): number => grip + 0.03 * height + fraction * length;
 
     // 依次是掰开、往左看、收手、换面、合拢
@@ -1057,6 +1061,7 @@ function leaveFrame(context: Context, keys: TrailKey[], frame: Box): void {
     // 身子的左缘贴着画框的左缘时还整个藏着；从这里到道上，在屏幕上平着走
     const edge = frame.left + ghostHalf.width * u;
     const out = tucked + travel(edge - lanes.left, 0, 0);
+
     const level = Math.min(frame.bottom - ghostHalf.height * u, laneY(context, out, 0.5));
     const leave = out + travel(0, laneY(context, out, 0.5) - level, 0.05 * layout.height);
 
@@ -1296,8 +1301,10 @@ function gazeStops(context: Context, motion: TrailMotion, stages: Stages): GazeS
     hold(pointAt(centre(headline)), hero.pass, read);
     hold(pointAt(centre(window)), read + lead, hide.release);
     hold(ahead, hide.to, hide.to);
+
     hold({ kind: 'side', x: -1, y: 0 }, server.arrive, server.to);
     hold(ahead, server.to + 0.44 * height, server.to + 0.44 * height, 0.44 * height);
+
     mediaLooks(context, stages, hold);
 
     if (reveal) {

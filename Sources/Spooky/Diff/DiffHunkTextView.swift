@@ -145,6 +145,7 @@ final class DiffHunkTextContainer: NSView {
 
         let previousStyle = self.style
         let previousHunk = self.hunk
+
         let next = DiffTextContent(
             hunk: hunk,
             side: side,
@@ -153,9 +154,11 @@ final class DiffHunkTextContainer: NSView {
             highlights: highlights,
             rendered: rendered
         )
+
         let sameText = self.side == side && content?.attributed.string == next.attributed.string
         let sameMetrics = previousStyle?.theme.fontName == style.theme.fontName
             && previousStyle?.theme.fontSize == style.theme.fontSize
+
         self.hunk = hunk
         self.side = side
         self.style = style
@@ -175,11 +178,14 @@ final class DiffHunkTextContainer: NSView {
         }
 
         document.backgroundColor = style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor
+
         document.selectedTextAttributes = [
             .backgroundColor: style.theme.colors["selection"]?.calibratedNSColor ?? NSColor.selectedTextBackgroundColor,
         ]
+
         paintedSelection = []
         updateLineSelection()
+
         needsLayout = true
         document.needsDisplay = true
         gutter.needsDisplay = true
@@ -203,8 +209,10 @@ final class DiffHunkTextContainer: NSView {
             width: max(1, width - gutterWidth - 8),
             height: CGFloat.greatestFiniteMagnitude
         )
+
         measuredWidth = width
         textLayout = nil
+
         return true
     }
 
@@ -225,8 +233,15 @@ final class DiffHunkTextContainer: NSView {
 
         // 两栏里的一栏由两栏容器按半宽排版，这里只摆放子视图
         let height = side == nil ? measure(width: bounds.width) : (textLayout?.height ?? 0)
+
         gutter.frame = CGRect(x: 0, y: 0, width: gutterWidth, height: height)
-        document.frame = CGRect(x: gutterWidth, y: 0, width: max(1, bounds.width - gutterWidth), height: height)
+        document.frame = CGRect(
+            x: gutterWidth,
+            y: 0,
+            width: max(1, bounds.width - gutterWidth),
+            height: height
+        )
+
         window?.invalidateCursorRects(for: gutter)
     }
 

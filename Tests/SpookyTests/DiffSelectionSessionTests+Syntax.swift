@@ -102,8 +102,10 @@ extension DiffSelectionSessionTests {
     /// 查看真实新增行的首字颜色，等待生产语法任务更新原生文本存储。
     private func waitForColor(_ key: String, in host: NSHostingView<some View>) async {
         let helper = DiffHeaderTests()
+
         await until {
             host.layoutSubtreeIfNeeded()
+
             guard
                 let view = helper.descendants(DiffHunkTextContainer.self, in: host).first,
                 let row = view.content?.rows.first(where: { $0.line?.prefix == 43 }),
@@ -111,7 +113,12 @@ extension DiffSelectionSessionTests {
                 let expected = view.style?.theme.colors[key]?.calibratedNSColor
             else { return false }
 
-            let color = storage.attribute(.foregroundColor, at: row.range.location, effectiveRange: nil) as? NSColor
+            let color = storage.attribute(
+                .foregroundColor,
+                at: row.range.location,
+                effectiveRange: nil
+            ) as? NSColor
+
             return color == expected
         }
     }

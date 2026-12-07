@@ -6,9 +6,14 @@ extension DiffHunkTextContainer {
         guard let content, let manager = document.layoutManager else { return [] }
 
         return rows.map {
-            let glyphs = manager.glyphRange(forCharacterRange: content.rows[$0].range, actualCharacterRange: nil)
+            let glyphs = manager.glyphRange(
+                forCharacterRange: content.rows[$0].range,
+                actualCharacterRange: nil
+            )
+
             let first = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
             let last = manager.lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+
             return first.union(last).height - padding[$0]
         }
     }
@@ -31,9 +36,11 @@ extension DiffHunkTextContainer {
             // 间距写在段落样式里，段内最后一个视觉行的矩形随之加高
             let range = content.rows[index].range
             let current = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil)
+
             let paragraph = NSMutableParagraphStyle()
             paragraph.setParagraphStyle(current as? NSParagraphStyle ?? .default)
             paragraph.paragraphSpacing = amount
+
             storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
             padding[index] = amount
 

@@ -44,14 +44,21 @@ extension DiffGutterView {
 
     /// 绘制可见行号与选区，每列右边线覆盖块的全部高度。
     override func draw(_ dirtyRect: NSRect) {
-        guard let owner, let content = owner.content, let layout = owner.textLayout, let style = owner.style else {
+        guard
+            let owner,
+            let content = owner.content,
+            let layout = owner.textLayout,
+            let style = owner.style
+        else {
             return
         }
 
         (style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor).setFill()
         dirtyRect.fill()
+
         let width = content.columnWidth
         let count = content.columns
+
         let color = NSColor(style.lineNumberColor)
         let font = style.theme.font
         let baseAttributes = DiffTextContent.attributes(style: style)
@@ -60,7 +67,12 @@ extension DiffGutterView {
             guard let line = content.rows[item.index].line else {
                 // 空白格没有行号，底色与正文里的空白格相连
                 Self.blankColor(style: style).setFill()
-                CGRect(x: 0, y: item.rect.minY, width: bounds.width - 1, height: item.rect.height).fill()
+                CGRect(
+                    x: 0,
+                    y: item.rect.minY,
+                    width: bounds.width - 1,
+                    height: item.rect.height
+                ).fill()
                 continue
             }
 
@@ -69,7 +81,13 @@ extension DiffGutterView {
             for (column, number) in line.numbers.enumerated() {
                 let x = CGFloat(column) * width
 
-                let cell = CGRect(x: x, y: item.rect.minY, width: width - 1, height: item.rect.height)
+                let cell = CGRect(
+                    x: x,
+                    y: item.rect.minY,
+                    width: width - 1,
+                    height: item.rect.height
+                )
+
                 let isHovered = hoveredIndex == item.index && !isSelected
 
                 if isSelected {
@@ -86,14 +104,18 @@ extension DiffGutterView {
                 attributes[.foregroundColor] = isSelected
                     ? NSColor.alternateSelectedControlTextColor
                     : (isHovered ? .white : color)
+
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.setParagraphStyle(baseAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default)
                 paragraph.alignment = .right
                 attributes[.paragraphStyle] = paragraph
+
                 let text = NSAttributedString(string: number, attributes: attributes)
+
                 let manager = owner.document.layoutManager
                 let baseline = (manager?.defaultBaselineOffset(for: font) ?? 0)
                     + max(0, paragraph.minimumLineHeight - (manager?.defaultLineHeight(for: font) ?? 0))
+
                 text.draw(in: CGRect(
                     x: x + 8,
                     y: item.baseline - baseline,
@@ -106,7 +128,12 @@ extension DiffGutterView {
         Self.borderColor(style: style).setFill()
 
         for column in 1 ... count {
-            CGRect(x: CGFloat(column) * width - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+            CGRect(
+                x: CGFloat(column) * width - 1,
+                y: dirtyRect.minY,
+                width: 1,
+                height: dirtyRect.height
+            ).fill()
         }
 
         if window?.firstResponder === self, let focusedID {

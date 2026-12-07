@@ -97,6 +97,7 @@ extension SpookyApplicationController {
     /// View 菜单：仓库管理、工作区、历史、储藏与 Reflog 视图，后退与前进，工作区文件列表、历史与 Diff 的显示选项，刷新，窗口版式、侧边栏、标题与工具栏，以及全屏。
     private func configureViewMenu(in menu: NSMenu) {
         let view = addMenu("menu.view", to: menu)
+
         addItem(
             "menu.showRepositories",
             action: #selector(showRepositoryManager),
@@ -274,6 +275,7 @@ extension SpookyApplicationController {
                 action: #selector(RepositoryWindowController.setDiffViewMode(_:)),
                 keyEquivalent: ""
             )
+
             item.representedObject = mode
             diffView.addItem(item)
         }

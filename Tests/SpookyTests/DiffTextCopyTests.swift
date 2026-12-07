@@ -14,6 +14,7 @@ struct DiffTextCopyTests {
     func copying() throws {
         let view = try DiffTextLayoutTests.view("@@ -1,1 +1,1 @@\n-alpha\n+beta\n")
         let content = try #require(view.content)
+
         #expect(content.copiedText(in: NSRange(location: 0, length: 11)) == "alpha\nbeta\n")
         #expect(content.copiedText(in: NSRange(location: 1, length: 3)) == "lph")
         #expect(content.copiedText(in: NSRange(location: 3, length: 5)) == "ha\nbe")
@@ -24,6 +25,7 @@ struct DiffTextCopyTests {
         let notice = try DiffTextLayoutTests.view("@@ -0,0 +1,1 @@\n+a\n\\ No newline at end of file\n")
         let noticeContent = try #require(notice.content)
         let whole = NSRange(location: 0, length: noticeContent.attributed.length)
+
         #expect(noticeContent.rows.map { $0.line?.lineID } == [0, 0])
         #expect(noticeContent.copiedText(in: whole) == "a\n No newline at end of file\n")
         #expect(notice.measure(width: 500) == 55)
@@ -63,8 +65,10 @@ struct DiffTextCopyTests {
 
         let view = DiffHunkTextContainer()
         view.show(hunk: hunk, style: DiffTextLayoutTests.style, syntax: nil, highlights: [:])
+
         let height = view.measure(width: 700)
         let content = try #require(view.content)
+
         #expect(height == 95_017)
         #expect(content.rows.count == count)
         #expect(content.rows.first?.line?.numbers == ["0", "+1"])

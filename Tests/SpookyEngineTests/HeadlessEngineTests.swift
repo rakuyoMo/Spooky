@@ -376,6 +376,7 @@ extension HeadlessEngineTests {
             +D
 
             """
+
         let hunk = try #require(try RepositoryDiff(patch: Data(patch.utf8)).files.first?.hunks.first)
         let core = DiffLineSelectionCore()
         core.bind(hunk)

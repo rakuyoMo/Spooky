@@ -78,6 +78,7 @@ final class DiffGutterView: NSView {
         selection: DiffLineSelection
     ) {
         let readOnly = readOnly || hunk.combinedRanges != nil
+
         if self.hunk != hunk || self.selection !== selection { selection.bind(hunk) }
         self.selection = selection
 
@@ -94,15 +95,18 @@ final class DiffGutterView: NSView {
 
             selectable = lines.map(\.id)
             elements = lines.map { DiffGutterElement(owner: self, line: $0) }
+
             if let focusedID, !selectable.contains(focusedID) { self.focusedID = nil }
         }
 
         self.enabled = enabled
         self.readOnly = readOnly
+
         if !enabled || readOnly {
             hoveredIndex = nil
             selection.cancelDrag()
         }
+
         selectionChanged()
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
@@ -145,18 +149,31 @@ final class DiffGutterView: NSView {
     /// 只有未选中的可选显示行有悬停态，正文与行号共用整块坐标。
     func hover(at point: CGPoint?) {
         var next: Int?
+
         if
-            enabled, !readOnly, let point, let owner, owner.bounds.contains(point),
+            enabled,
+            !readOnly,
+            let point,
+            let owner,
+            owner.bounds.contains(point),
             let row = owner.textLayout?.row(at: point),
-            let id = selectableID(atRow: row.index), !selected.contains(id)
+            let id = selectableID(atRow: row.index),
+            !selected.contains(id)
         {
             next = row.index
         }
+
         guard next != hoveredIndex else { return }
 
         for row in owner?.textLayout?.rows ?? [] where row.index == hoveredIndex || row.index == next {
-            setNeedsDisplay(CGRect(x: 0, y: row.rect.minY, width: bounds.width, height: row.rect.height))
+            setNeedsDisplay(CGRect(
+                x: 0,
+                y: row.rect.minY,
+                width: bounds.width,
+                height: row.rect.height
+            ))
         }
+
         hoveredIndex = next
     }
 
@@ -176,6 +193,7 @@ final class DiffGutterView: NSView {
 
         let changed = (owner?.paintedSelection ?? []).symmetricDifference(selected)
         owner?.updateLineSelection()
+
         for id in changed { setNeedsDisplay(frame(for: id)) }
     }
 
@@ -204,7 +222,10 @@ final class DiffGutterView: NSView {
 
     /// 一个显示行对应的可选逻辑行；上下文行与空白格没有。
     func selectableID(atRow index: Int) -> Int? {
-        guard let position = position(atRow: index), selection.rows.indices.contains(position) else { return nil }
+        guard
+            let position = position(atRow: index),
+            selection.rows.indices.contains(position)
+        else { return nil }
 
         return selection.rows[position]
     }
@@ -213,7 +234,15 @@ final class DiffGutterView: NSView {
     func frame(for id: Int) -> CGRect {
         guard let content = owner?.content, let layout = owner?.textLayout else { return .zero }
 
-        return layout.rows.filter { content.rows[$0.index].line?.lineID == id }
-            .reduce(CGRect.null) { $0.union(CGRect(x: 0, y: $1.rect.minY, width: bounds.width, height: $1.rect.height)) }
+        return layout.rows
+            .filter { content.rows[$0.index].line?.lineID == id }
+            .reduce(CGRect.null) {
+                $0.union(CGRect(
+                    x: 0,
+                    y: $1.rect.minY,
+                    width: bounds.width,
+                    height: $1.rect.height
+                ))
+            }
     }
 }

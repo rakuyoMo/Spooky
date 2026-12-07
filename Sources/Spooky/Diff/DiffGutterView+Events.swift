@@ -19,7 +19,9 @@ extension DiffGutterView {
 
         // 两栏里把本栏所在的一侧一并交给模型，扩选与随后的拖动按排取范围
         selection.begin(at: position, extending: event.modifierFlags.contains(.shift), side: side)
+
         if let id = selectableID(atRow: row.index) { focus(id) }
+
         selectionChanged()
     }
 

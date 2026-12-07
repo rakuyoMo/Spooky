@@ -72,11 +72,13 @@ struct CombinedDiffDisplayTests {
         // 长行折行
         let source = String(repeating: "long word\t", count: 20)
         let hunk = try hunk("@@@ -1,0 -1,0 +1 @@@\n++\(source)\n")
+
         let view = DiffHunkTextContainer()
         view.show(hunk: hunk, style: DiffTextLayoutTests.style, syntax: nil, highlights: [:])
 
         let wide = view.measure(width: 1400)
         let narrow = view.measure(width: 300)
+
         #expect(narrow > wide)
         #expect(view.textLayout?.rows.count == 1)
         #expect(view.content?.rows.first?.line?.numbers == ["0", "0", "+1"])

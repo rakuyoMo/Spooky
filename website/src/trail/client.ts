@@ -199,7 +199,10 @@ interface Course {
 function animate(root: HTMLElement, art: TrailArt): () => void {
     const scene = build(root, art);
     const metrics = metricsOf(art, scene.paw?.paint);
-    const timeline = 'ScrollTimeline' in window ? new ScrollTimeline({ source: document.documentElement }) : undefined;
+    const timeline =
+        'ScrollTimeline' in window
+            ? new ScrollTimeline({ source: document.documentElement })
+            : undefined;
     const animations = new Map<Element, Animation>();
     const motion: Motion = {
         time: 0,
@@ -337,6 +340,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     observer.observe(document.body);
     addEventListener('resize', resize);
     addEventListener('scroll', wake, { passive: true });
+
     document.addEventListener('visibilitychange', pause);
     demoEvents.forEach((name) => document.addEventListener(name, flash));
     scene.frame?.parentElement?.addEventListener('change', choose);
@@ -424,6 +428,7 @@ function step(
     // 投影的偏移按正显示得多的那个姿势的画面比例算
     const blend = poseAt(plan.poses, s);
     const frameWidth = art.poses[blend.t < 0.5 ? blend.from : blend.to].viewBox[2];
+
     const swaying = sway(scene, art, motion, sample, frameWidth, hop, seconds);
     const scrolled = s !== motion.s;
 
@@ -557,18 +562,27 @@ function measure(): TrailLayout | undefined {
 
         return found ? boxOf(found) : undefined;
     };
+
     const hero = one('.hero .app-icon');
     const headline = one('.hero h1');
+
     const window = one('.sd-window');
     const server = one('[data-art="server"]');
     const reveal = one('[data-art="reveal"]');
-    const revealTitle = document.querySelector('[data-art="reveal"]')?.closest('.feature')?.querySelector('h3');
+    const revealTitle = document
+        .querySelector('[data-art="reveal"]')
+        ?.closest('.feature')
+        ?.querySelector('h3');
+
     const armful = one('.closing [data-art]');
     const title = one('.closing h2');
+
     const frame = document.querySelector(frameSelector);
+
     const heading = union(
         ['.hero .name', '.hero h1', '.hero .tagline'].flatMap((selector) => one(selector) ?? []),
     );
+
     const column = union([...document.querySelectorAll('.diagram, .point, .feature')].map(boxOf));
 
     if (!hero || !headline || !window || !server || !reveal || !revealTitle || !armful || !title) {
@@ -588,9 +602,15 @@ function measure(): TrailLayout | undefined {
 
     // 画框上面那一段介绍的配图是单独一张整窗截图时，幽灵能藏在它背后下到画框
     const above = frame?.closest('.feature')?.previousElementSibling;
-    const shots = above?.matches('.feature') ? [...above.querySelectorAll('.media .spooky-screenshot')] : [];
+    const shots = above?.matches('.feature')
+        ? [...above.querySelectorAll('.media .spooky-screenshot')]
+        : [];
+
     const [shot] = shots;
-    const cover = shot && shots.length === 1 && shot.matches('[data-frame="window"]') ? boxOf(shot) : undefined;
+    const cover =
+        shot && shots.length === 1 && shot.matches('[data-frame="window"]')
+            ? boxOf(shot)
+            : undefined;
 
     return {
         width: document.documentElement.clientWidth,

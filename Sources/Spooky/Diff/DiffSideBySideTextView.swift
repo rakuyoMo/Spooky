@@ -37,12 +37,23 @@ struct DiffSideBySideTextView: NSViewRepresentable {
 
     /// 只在内容或样式改变时更新文字，行号选择变化不重设全文。
     func updateNSView(_ view: DiffSideBySideContainer, context _: Context) {
-        view.show(hunk: hunk, style: style, syntax: syntax, highlights: highlights, colorsSyntax: colorsSyntax)
+        view.show(
+            hunk: hunk,
+            style: style,
+            syntax: syntax,
+            highlights: highlights,
+            colorsSyntax: colorsSyntax
+        )
+
         view.configure(hunk: hunk, enabled: enabled, readOnly: readOnly, selection: selection)
     }
 
     /// 按提议宽度排两栏，块高是两栏垫齐后的高度。
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DiffSideBySideContainer, context _: Context) -> CGSize? {
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: DiffSideBySideContainer,
+        context _: Context
+    ) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
 
         return CGSize(width: width, height: nsView.measure(width: width))
@@ -132,8 +143,22 @@ final class DiffSideBySideContainer: NSView {
 
     /// 两栏的行号栏绑定同一个行选择模型，各自只操作本侧的增删行。
     func configure(hunk: DiffHunk, enabled: Bool, readOnly: Bool, selection: DiffLineSelection) {
-        old.gutter.configure(hunk: hunk, side: .old, enabled: enabled, readOnly: readOnly, selection: selection)
-        new.gutter.configure(hunk: hunk, side: .new, enabled: enabled, readOnly: readOnly, selection: selection)
+        old.gutter.configure(
+            hunk: hunk,
+            side: .old,
+            enabled: enabled,
+            readOnly: readOnly,
+            selection: selection
+        )
+
+        new.gutter.configure(
+            hunk: hunk,
+            side: .new,
+            enabled: enabled,
+            readOnly: readOnly,
+            selection: selection
+        )
+
         old.updateLineSelection()
         new.updateLineSelection()
     }
@@ -157,8 +182,14 @@ final class DiffSideBySideContainer: NSView {
 
         let height = measure(width: bounds.width)
         let column = Self.columnWidth(in: bounds.width)
+
         old.frame = CGRect(x: 0, y: 0, width: column, height: height)
-        new.frame = CGRect(x: column + 1, y: 0, width: max(1, bounds.width - column - 1), height: height)
+        new.frame = CGRect(
+            x: column + 1,
+            y: 0,
+            width: max(1, bounds.width - column - 1),
+            height: height
+        )
     }
 
     /// 两栏之间的分隔线与行号栏的边线同色。
@@ -183,9 +214,11 @@ final class DiffSideBySideContainer: NSView {
 
         for start in stride(from: 0, to: count, by: Self.batch) {
             let rows = start ..< min(start + Self.batch, count)
+
             let left = old.naturalHeights(of: rows)
             let right = new.naturalHeights(of: rows)
             let heights = zip(left, right).map { max($0, $1) }
+
             old.pad(rows, from: left, to: heights)
             new.pad(rows, from: right, to: heights)
         }

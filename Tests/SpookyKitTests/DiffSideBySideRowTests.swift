@@ -46,6 +46,7 @@ struct DiffSideBySideRowTests {
             " | +6 D3",
             "6 e | 7 e",
         ])
+
         #expect(mixed.map { $0.old?.position } == [0, 1, 2, 4, 5, nil, nil, 9])
         #expect(mixed.map { $0.new?.position } == [0, 3, nil, 4, 6, 7, 8, 9])
 

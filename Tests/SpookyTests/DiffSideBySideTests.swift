@@ -20,6 +20,7 @@ struct DiffSideBySideTests {
         view.show(hunk: hunk, style: DiffTextLayoutTests.style, syntax: nil, highlights: [:])
         view.frame = CGRect(x: 0, y: 0, width: width, height: view.measure(width: width))
         view.layoutSubtreeIfNeeded()
+
         return view
     }
 
@@ -79,6 +80,7 @@ struct DiffSideBySideTests {
         let hunk = try DiffTextLayoutTests.hunk(
             "@@ -1,3 +1,4 @@\n same\n-short\n+\(long)\n+added\n last\n\\ No newline at end of file\n"
         )
+
         let view = try Self.view(hunk, width: 601)
         let old = try #require(view.old.textLayout)
         let new = try #require(view.new.textLayout)
@@ -141,6 +143,7 @@ struct DiffSideBySideTests {
             tabWidth: tabWidth,
             showsInvisibles: showsInvisibles
         )
+
         view.show(hunk: hunk, style: style, syntax: nil, highlights: [:])
         let height = view.measure(width: 601)
 
@@ -150,7 +153,12 @@ struct DiffSideBySideTests {
         // 两栏记下的各行矩形与高度，都和文本区实际排出的一致
         for pane in [view.old, view.new] {
             let cached = try #require(pane.textLayout)
-            let actual = DiffTextLayout(content: try #require(pane.content), document: pane.document, style: style)
+
+            let actual = DiffTextLayout(
+                content: try #require(pane.content),
+                document: pane.document,
+                style: style
+            )
 
             #expect(cached.rows.map(\.rect) == actual.rows.map(\.rect))
             #expect(cached.height == actual.height)
@@ -177,11 +185,13 @@ struct DiffSideBySideTests {
         let hunk = try DiffTextLayoutTests.hunk("@@ -1,5 +1,6 @@\n a\n-b1\n-b2\n+B1\n+B2\n+B3\n c\n-d\n+D\n")
         let view = try Self.view(hunk, width: 601)
         let selection = DiffLineSelection()
+
         view.configure(hunk: hunk, enabled: true, readOnly: false, selection: selection)
 
         // 同一排的左格是删除行、右格是新增行，松开后发布计数
         view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.old))
         #expect(selection.selected == [1])
+
         view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.new))
         view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 1, in: view.new))
         #expect(selection.selected == [1, 3] && selection.publishedCount == 2)
@@ -196,6 +206,7 @@ struct DiffSideBySideTests {
         selection.clear()
         view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.new))
         view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 2, in: view.new))
+
         view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old))
         view.old.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 5, in: view.old))
         view.old.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 5, in: view.old))

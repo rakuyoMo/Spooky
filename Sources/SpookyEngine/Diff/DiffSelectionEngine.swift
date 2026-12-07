@@ -66,6 +66,7 @@ public final class DiffLineSelectionCore {
 
         let allowed = Set(hunk.combinedRanges == nil ? hunk.lines.filter(\.isChange).map(\.id) : [])
         let next = DiffDisplayLine.rows(in: hunk).map { allowed.contains($0.lineID) ? $0.lineID : nil }
+
         guard rows != next else { return }
 
         clear()
@@ -85,6 +86,7 @@ public final class DiffLineSelectionCore {
         dragStart = index
         dragSelecting = nil
         dragSide = side
+
         guard let id = rows[index] else { return }
 
         if extending {
@@ -105,6 +107,7 @@ public final class DiffLineSelectionCore {
         guard let first = identifiers.first else { return }
 
         if dragSelecting == nil { dragSelecting = !selected.contains(first) }
+
         let range = Set(identifiers)
 
         if dragSelecting ?? false {
@@ -176,6 +179,7 @@ public final class DiffLineSelectionCore {
     private func extend(to index: Int, side: DiffSideBySideRow.Side?) {
         let start = anchor ?? rows.indices.last { rows[$0].map { selected.contains($0) } ?? false } ?? 0
         anchor = start
+
         selected.formUnion(span(from: start, to: index, side: side).compactMap { rows[$0] })
     }
 

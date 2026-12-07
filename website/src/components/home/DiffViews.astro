@@ -151,10 +151,21 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
         {
             views.map(({ value, label, sketch }, index) => (
                 <label class="option">
-                    <input class="sr-only" type="radio" name="diff-view" value={value} checked={index === 0} />
+                    <input
+                        class="sr-only"
+                        type="radio"
+                        name="diff-view"
+                        value={value}
+                        checked={index === 0}
+                    />
 
                     <span class="thumb">
-                        <svg class="sketch" viewBox="0 0 85 53" aria-hidden="true" focusable="false">
+                        <svg
+                            class="sketch"
+                            viewBox="0 0 85 53"
+                            aria-hidden="true"
+                            focusable="false"
+                        >
                             {sketch.map(({ kind, ...box }) => (
                                 <rect class={kind} {...box} />
                             ))}

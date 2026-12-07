@@ -88,6 +88,7 @@ export function stateAt(art: TrailArt, plan: TrailPlan, s: number): TrailState {
     const gaze = gazeAt(plan.gaze, s, sample);
     const below = eyesAt(imageOf(art, lower).eyes, gaze);
     const above = eyesAt(imageOf(art, upper).eyes, gaze);
+
     const armful = weights.get(imageKey('armful'))?.[0] ?? 0;
 
     return {

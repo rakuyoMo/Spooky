@@ -65,7 +65,12 @@ final class DiffTextDocumentView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
 
-        guard let owner, let content = owner.content, let layout = owner.textLayout, let style = owner.style else {
+        guard
+            let owner,
+            let content = owner.content,
+            let layout = owner.textLayout,
+            let style = owner.style
+        else {
             return
         }
 

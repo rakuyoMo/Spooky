@@ -82,6 +82,7 @@ extension DiffLineSelectionTests {
     /// 选中再取消新增行，核对正文前景色、行底色与字符选区。
     private func expectColors(syntax: Bool, text: String) throws {
         let hunk = try DiffTextLayoutTests.hunk(Self.patch)
+
         var theme = TextTheme.builtin[0]
         theme.colors["text"] = PaletteColor(hex: text, alpha: 1)
         let style = TextStyle(theme: theme, tabWidth: 4, showsInvisibles: false)
@@ -89,16 +90,22 @@ extension DiffLineSelectionTests {
         let view = DiffHunkTextContainer()
         view.show(hunk: hunk, style: style, syntax: nil, highlights: [:], colorsSyntax: syntax)
         view.gutter.configure(hunk: hunk, enabled: true, readOnly: false, selection: view.gutter.selection)
+
         view.document.setSelectedRange(NSRange(location: 2, length: 10))
 
         let content = try #require(view.content)
         let storage = try #require(view.document.textStorage)
 
         let color = { (row: Int) in
-            storage.attribute(.foregroundColor, at: content.rows[row].range.location, effectiveRange: nil) as? NSColor
+            storage.attribute(
+                .foregroundColor,
+                at: content.rows[row].range.location,
+                effectiveRange: nil
+            ) as? NSColor
         }
 
         let original = color(3)
+
         #expect(view.gutter.select(2))
         #expect(view.gutter.select(1))
         #expect(color(3) == (syntax ? original : (text == "#101010" ? .black : .white)))
@@ -108,6 +115,7 @@ extension DiffLineSelectionTests {
         let added = try #require(theme.colors["added"])
         let emphasized = PaletteColor(hex: added.hex, alpha: min(1, added.alpha + 0.25)).nsColor
         let expected = syntax ? emphasized : added.calibratedNSColor
+
         #expect(view.backgroundColor(for: try #require(content.rows[3].line)) == expected)
         #expect(view.backgroundColor(for: try #require(content.rows[4].line)) == nil)
         #expect(view.document.selectedRange() == NSRange(location: 2, length: 10))

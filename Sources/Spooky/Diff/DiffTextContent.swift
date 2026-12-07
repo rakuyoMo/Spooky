@@ -75,9 +75,11 @@ struct DiffTextContent {
     ) {
         let display = DiffDisplayLine.rows(in: hunk)
         let attributes = Self.attributes(style: style)
+
         let content = NSMutableAttributedString()
         let original = NSMutableString()
         var mapped: [Row] = []
+
         let lines = Dictionary(uniqueKeysWithValues: hunk.lines.map { ($0.id, $0) })
 
         for cell in Self.cells(display, in: hunk, side: side) {
@@ -87,6 +89,7 @@ struct DiffTextContent {
             guard let (row, position) = cell else {
                 // 空白格只占一个空行，没有原文，也不参与复制
                 content.append(NSAttributedString(string: "\n", attributes: attributes))
+
                 mapped.append(Row(
                     line: nil,
                     position: nil,
@@ -94,6 +97,7 @@ struct DiffTextContent {
                     sourceRange: NSRange(location: sourceStart, length: 0),
                     mapping: TextSourceMap()
                 ))
+
                 continue
             }
 
@@ -106,11 +110,13 @@ struct DiffTextContent {
                 syntax: syntax,
                 highlights: highlights
             )
+
             rendered?.rows[position] = piece
 
             content.append(piece.text)
             content.append(piece.lineFeed)
             original.append(row.source + "\n")
+
             mapped.append(Row(
                 line: row,
                 position: position,
@@ -181,6 +187,7 @@ struct DiffTextContent {
             highlightColor: style.inlineHighlightColor(added: row.prefix == 43),
             style: style
         )
+
         var values = attributes
 
         if row.isNotice {
@@ -192,7 +199,11 @@ struct DiffTextContent {
 
         return RenderedRow(
             text: rendered.appKit(attributes: values, style: style),
-            lineFeed: TextInvisibleLayoutManager.lineFeed(after: row.source, style: style, attributes: values),
+            lineFeed: TextInvisibleLayoutManager.lineFeed(
+                after: row.source,
+                style: style,
+                attributes: values
+            ),
             mapping: mapping
         )
     }
@@ -207,9 +218,14 @@ struct DiffTextContent {
             let intersection = NSIntersectionRange(range, row.range)
             guard intersection.length > 0 else { continue }
 
-            let local = NSRange(location: intersection.location - row.range.location, length: intersection.length)
+            let local = NSRange(
+                location: intersection.location - row.range.location,
+                length: intersection.length
+            )
+
             let mapped = row.mapping.sourceRange(for: local)
             let start = row.sourceRange.location + mapped.location
+
             result += String(decoding: source[start ..< start + mapped.length], as: UTF16.self)
         }
 

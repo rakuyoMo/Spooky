@@ -19,8 +19,10 @@ extension FileViewsTests {
             +let new = 1
 
             """.utf8)
+
         let diff = try RepositoryDiff(patch: patch)
         let result = CommitDiff(byteCount: patch.count, diff: diff, onlyWhitespaceChanges: false)
+
         let (requests, started) = AsyncStream<Void>.makeStream()
         let (replies, reply) = AsyncStream<CommitDiff>.makeStream()
         defer { reply.finish() }
@@ -28,13 +30,20 @@ extension FileViewsTests {
         // 只让可见补丁先到，合成全文的额外读取等测试放行。
         let source = CommitFileDiffSource(
             commit: "test-commit",
-            file: CommitFileChange(path: "file.swift", originalPath: nil, status: "M", additions: 1, deletions: 1),
+            file: CommitFileChange(
+                path: "file.swift",
+                originalPath: nil,
+                status: "M",
+                additions: 1,
+                deletions: 1
+            ),
             fullDiffLoader: { _, _ in
                 started.yield(())
                 return await replies.first { _ in true }
             },
             imageLoader: { _ in (nil, nil) }
         )
+
         let host = NSHostingView(rootView: ReadOnlyFileDiffView(result: result, source: source) { })
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
         host.layoutSubtreeIfNeeded()
@@ -44,6 +53,7 @@ extension FileViewsTests {
 
         let helper = DiffHeaderTests()
         #expect(helper.descendants(DiffHunkTextContainer.self, in: host).isEmpty)
+
         reply.yield(result)
 
         await until {
@@ -53,7 +63,13 @@ extension FileViewsTests {
 
         let container = try #require(helper.descendants(DiffHunkTextContainer.self, in: host).first)
         let row = try #require(container.content?.rows.first { $0.line?.prefix == 43 })
-        let color = container.document.textStorage?.attribute(.foregroundColor, at: row.range.location, effectiveRange: nil)
+
+        let color = container.document.textStorage?.attribute(
+            .foregroundColor,
+            at: row.range.location,
+            effectiveRange: nil
+        )
+
         #expect(color as? NSColor == container.style?.theme.colors["keyword"]?.calibratedNSColor)
     }
 

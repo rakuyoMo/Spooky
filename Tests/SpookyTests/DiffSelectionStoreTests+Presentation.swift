@@ -10,13 +10,16 @@ extension DiffSelectionStoreTests {
     @Test("块视图重绑恢复选择并响应外部清空")
     func presentation() async throws {
         _ = NSApplication.shared
+
         let diff = try RepositoryDiff(patch: Data(Self.patch.utf8))
         let store = try Self.store(diff)
         let selection = try #require(store.selection(file: 0, hunk: 0))
         let target = store.target(file: 0, hunk: 0)
+
         let hunk = diff.files[0].hunks[0]
         let style = TextStyle(theme: TextTheme.builtin[0], tabWidth: 4, showsInvisibles: false)
         let helper = DiffHeaderTests()
+
         selection.activate(at: 0)
         selection.activate(at: 1)
 
@@ -38,17 +41,20 @@ extension DiffSelectionStoreTests {
             await helper.settle(host)
 
             let view = try #require(helper.descendants(DiffHunkTextContainer.self, in: host).first)
+
             #expect(view.gutter.selection === selection)
             #expect(view.gutter.selected == [0, 1])
             #expect(view.paintedSelection == [0, 1])
             #expect(view.content?.rows.first?.line?.numbers.count == 2)
             #expect(selection.publishedCount == 2)
+
             #expect(block.actionTitle("stage") == AppLocalization.text("working.stageLines"))
             #expect(host.window == nil)
 
             // 外部清空后重画
             store.clear(target)
             await helper.settle(host)
+
             #expect(view.gutter.selected.isEmpty)
             #expect(view.paintedSelection.isEmpty)
             #expect(block.actionTitle("stage") == AppLocalization.text("working.stageChunk"))
