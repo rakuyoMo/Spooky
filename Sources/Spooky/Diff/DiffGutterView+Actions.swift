@@ -112,6 +112,8 @@ extension DiffGutterView {
     }
 
     /// 画出与 rect 相交的改动组图标：字体与颜色同行号，与所在行的行号同一条基线。
+    ///
+    /// 不能写入时图标与单栏块头里停用的按钮一样，取停用控件的文字色。
     func drawActions(in rect: CGRect, style: TextStyle) {
         guard let owner else { return }
 
@@ -121,7 +123,7 @@ extension DiffGutterView {
 
         let font = style.theme.font
         var attributes = DiffTextContent.attributes(style: style)
-        attributes[.foregroundColor] = NSColor(style.lineNumberColor)
+        attributes[.foregroundColor] = enabled ? NSColor(style.lineNumberColor) : .disabledControlTextColor
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.setParagraphStyle(attributes[.paragraphStyle] as? NSParagraphStyle ?? .default)
