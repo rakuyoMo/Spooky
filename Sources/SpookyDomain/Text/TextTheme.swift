@@ -56,7 +56,7 @@ public struct TextTheme: Codable, Identifiable, Sendable, Equatable {
     /// 每个主题文件都要写出的颜色：正文、背景、选区、不可见字符、增删行的底色与最早的十八种语法色。
     ///
     /// 其余颜色是后来加入的，较早的主题文件里没有：语法色按 `colorFallbacks` 改用相近的颜色，
-    /// 行内增删高亮与修改色由 App 改用命名色。
+    /// 行内增删高亮与修改色由 App 补上：预设缺少的修改色取预设的值，其余改用命名色。
     public static let requiredColors: Set<String> = [
         "text",
         "background",
