@@ -267,6 +267,7 @@
 "themes.selection" = "선택 영역";
 "themes.added" = "추가";
 "themes.deleted" = "삭제";
+"themes.modified" = "변경";
 "themes.inlineAdded" = "줄 내 추가";
 "themes.inlineDeleted" = "줄 내 삭제";
 "remoteError.invalidHost" = "잘못된 SSH 호스트 별칭";
@@ -352,12 +353,15 @@
 "working.stageChunk" = "블록 스테이지";
 "working.stageLine" = "줄 스테이지";
 "working.stageLines" = "선택한 줄 스테이지";
+"working.stageGroup" = "이 변경 스테이지";
 "working.unstageChunk" = "블록 스테이지 해제";
 "working.unstageLine" = "줄 스테이지 해제";
 "working.unstageLines" = "선택한 줄 스테이지 해제";
+"working.unstageGroup" = "이 변경 스테이지 해제";
 "working.discardChunk" = "블록 버리기";
 "working.discardLine" = "줄 버리기";
 "working.discardLines" = "선택한 줄 버리기";
+"working.discardGroup" = "이 변경 버리기";
 "working.discard" = "변경 사항 버리기";
 "working.discard.menu" = "로컬 변경 사항 버리기…";
 "working.discard.title" = "로컬 변경 사항 버리기";
@@ -869,6 +873,7 @@
 "diff.oneUp" = "한 장씩 보기";
 "diff.old" = "이전";
 "diff.new" = "새로운";
+"diff.unchangedLines" = "⋯ 변경되지 않은 %d줄";
 "diff.oldLabel" = "이전";
 "diff.newLabel" = "새로운";
 "diff.loadingImage" = "이미지 데이터를 불러오는 중…";

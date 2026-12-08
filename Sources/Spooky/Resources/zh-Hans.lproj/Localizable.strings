@@ -267,6 +267,7 @@
 "themes.selection" = "选区";
 "themes.added" = "新增";
 "themes.deleted" = "删除";
+"themes.modified" = "更改";
 "themes.inlineAdded" = "行内新增";
 "themes.inlineDeleted" = "行内删除";
 "remoteError.invalidHost" = "SSH 主机别名无效";
@@ -352,12 +353,15 @@
 "working.stageChunk" = "暂存块";
 "working.stageLine" = "暂存行";
 "working.stageLines" = "暂存所选行";
+"working.stageGroup" = "暂存这组改动";
 "working.unstageChunk" = "取消暂存块";
 "working.unstageLine" = "取消暂存行";
 "working.unstageLines" = "取消暂存所选行";
+"working.unstageGroup" = "取消暂存这组改动";
 "working.discardChunk" = "丢弃块";
 "working.discardLine" = "丢弃行";
 "working.discardLines" = "丢弃所选行";
+"working.discardGroup" = "丢弃这组改动";
 "working.discard" = "丢弃改动";
 "working.discard.menu" = "丢弃本地改动…";
 "working.discard.title" = "丢弃本地改动";
@@ -869,6 +873,7 @@
 "diff.oneUp" = "单张";
 "diff.old" = "旧版";
 "diff.new" = "新版";
+"diff.unchangedLines" = "⋯ %d 行未改动";
 "diff.oldLabel" = "旧版";
 "diff.newLabel" = "新版";
 "diff.loadingImage" = "正在加载图片数据…";

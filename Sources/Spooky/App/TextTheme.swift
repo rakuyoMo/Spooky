@@ -8,10 +8,14 @@ extension TextTheme {
     /// 主题文件的类型：扩展名为 `spookytheme` 的 JSON。
     static let fileType = UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json
 
-    /// 较早的主题没有行内增删色，Diff 的行内高亮改用这两种命名色，键是主题的颜色键。
-    static let inlineHighlightFallbacks = [
+    /// 较早的主题没有行内增删色与修改色，Diff 改用这几种命名色，键是主题的颜色键；
+    /// 预设缺少的修改色先按 `ThemeStore.displayed(_:)` 取预设的值。
+    ///
+    /// 修改色的命名色取 JetBrains IDE 默认配色的修改色。
+    static let namedColorFallbacks = [
         "inlineAdded": "diff_inline_added_highlight_color",
         "inlineDeleted": "diff_inline_deleted_highlight_color",
+        "modified": "diff_modified_background_color",
     ]
 
     /// 随 App 分发的主题。前两套 GitHub Light Default 与 GitHub Dark Default 是浅色、深色外观的默认主题。
@@ -33,7 +37,7 @@ extension TextTheme {
     }
 
     /// 按外观取当前主题：所选主题丢失或无法加载时，按名称回退到这一外观的默认主题，
-    /// 它的文件也找不到或无法加载时用资源里的版本。
+    /// 它的文件也找不到或无法加载时用资源里的版本。预设缺少的修改色按 `ThemeStore.displayed(_:)` 补上。
     ///
     /// 读取的是可观察的主题存储，视图在 `body` 里调用即可随编辑、切换与外观变化刷新。
     ///
@@ -51,9 +55,11 @@ extension TextTheme {
         let selected = dark ? store.darkThemeID : store.lightThemeID
 
         // 先按标识找所选主题，再按名称找启动时写入目录的那份，最后才用资源里的版本。
-        return store.themes.first { $0.id == selected }
+        let theme = store.themes.first { $0.id == selected }
             ?? store.themes.first { $0.name == fallback.name }
             ?? fallback
+
+        return store.displayed(theme)
     }
 
     /// 解码并校验一份主题文件，要求写出每个主题都要有的颜色。

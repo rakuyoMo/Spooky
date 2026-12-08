@@ -267,6 +267,7 @@
 "themes.selection" = "Auswahl";
 "themes.added" = "Hinzugefügt";
 "themes.deleted" = "Gelöscht";
+"themes.modified" = "Geändert";
 "themes.inlineAdded" = "Inline hinzugefügt";
 "themes.inlineDeleted" = "Inline gelöscht";
 "remoteError.invalidHost" = "Ungültiger SSH-Host-Alias";
@@ -352,12 +353,15 @@
 "working.stageChunk" = "Block stagen";
 "working.stageLine" = "Zeile stagen";
 "working.stageLines" = "Zeilen stagen";
+"working.stageGroup" = "Änderung stagen";
 "working.unstageChunk" = "Block unstagen";
 "working.unstageLine" = "Zeile unstagen";
 "working.unstageLines" = "Zeilen unstagen";
+"working.unstageGroup" = "Änderung unstagen";
 "working.discardChunk" = "Block verwerfen";
 "working.discardLine" = "Zeile verwerfen";
 "working.discardLines" = "Zeilen verwerfen";
+"working.discardGroup" = "Änderung verwerfen";
 "working.discard" = "Änderungen verwerfen";
 "working.discard.menu" = "Lokale Änderungen verwerfen …";
 "working.discard.title" = "Lokale Änderungen verwerfen";
@@ -869,6 +873,7 @@
 "diff.oneUp" = "Einzeln";
 "diff.old" = "Alt";
 "diff.new" = "Neu";
+"diff.unchangedLines" = "⋯ %d unveränderte Zeilen";
 "diff.oldLabel" = "ALT";
 "diff.newLabel" = "NEU";
 "diff.loadingImage" = "Bilddaten werden geladen …";

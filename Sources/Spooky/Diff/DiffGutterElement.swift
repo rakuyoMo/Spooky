@@ -84,3 +84,68 @@ final class DiffGutterElement: NSAccessibilityElement {
         }
     }
 }
+
+// MARK: - DiffGroupActionElement
+
+/// 两栏里改动组图标的虚拟按钮：标签与悬停提示相同，按下即写入这一组。
+final class DiffGroupActionElement: NSAccessibilityElement {
+    /// 动作与坐标的所有者。
+    private weak var owner: DiffGutterView?
+
+    /// 所在的组，是 `DiffTextContent.segments` 的下标。
+    let group: Int
+
+    /// 创建一个改动组图标的按钮。
+    init(owner: DiffGutterView, group: Int) {
+        self.owner = owner
+        self.group = group
+        super.init()
+
+        setAccessibilityParent(owner)
+        setAccessibilityRole(.button)
+    }
+
+    /// 文案随行选择变化：组里有选中的行时按行数取行的文案。
+    override func accessibilityLabel() -> String? {
+        let (owner, group) = (owner, group)
+
+        return MainActor.assumeIsolated {
+            owner?.actionTitle(group: group)
+        }
+    }
+
+    /// 按下与点按图标走同一入口。
+    override func accessibilityPerformPress() -> Bool {
+        let (owner, group) = (owner, group)
+
+        return MainActor.assumeIsolated {
+            owner?.performAction(group: group) ?? false
+        }
+    }
+
+    /// 加载或写入期间按钮仍可读，但不能写入。
+    override func isAccessibilityEnabled() -> Bool {
+        let owner = owner
+
+        return MainActor.assumeIsolated {
+            owner?.enabled ?? false
+        }
+    }
+
+    /// 按钮的屏幕范围是图标在行号栏里的区域。
+    override func accessibilityFrame() -> NSRect {
+        let (owner, group) = (owner, group)
+
+        return MainActor.assumeIsolated {
+            guard
+                let owner,
+                let window = owner.window,
+                let icon = owner.actionIcons().first(where: { $0.group == group })
+            else {
+                return .zero
+            }
+
+            return window.convertToScreen(owner.convert(icon.rect, to: nil))
+        }
+    }
+}

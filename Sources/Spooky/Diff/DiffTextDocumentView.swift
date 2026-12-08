@@ -11,6 +11,18 @@ final class DiffTextDocumentView: NSTextView {
     /// 复制只提供原始纯文本，不能把显示标记作为富文本导出。
     override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
+    /// 两栏的块里 Tab 按画面的顺序前进。
+    override var nextValidKeyView: NSView? {
+        guard let block = owner?.sideBySideBlock else { return super.nextValidKeyView }
+
+        return block.nextValidKeyView(after: self)
+    }
+
+    /// 两栏的块里 Shift-Tab 按画面的顺序后退；块里之前没有能接收焦点的项时，接窗口排好的上一项。
+    override var previousValidKeyView: NSView? {
+        owner?.sideBySideBlock?.previousValidKeyView(before: self) ?? super.previousValidKeyView
+    }
+
     /// 构造可折行的 TextKit 1 正文，尺寸由块容器控制。
     static func make() -> DiffTextDocumentView {
         let storage = NSTextStorage()
@@ -39,16 +51,16 @@ final class DiffTextDocumentView: NSTextView {
     /// 块内一行改动的上下边线：删除段紧接新增段时，交界处只留新增段的顶边。
     ///
     /// 顶边只在不是块内第一行、且上一行类型不同时画；底边在本行是块内最后一行，
-    /// 或下一行是上下文行、“无换行” 提示、两栏视图的空白格时画。
+    /// 或下一行是上下文行、“无换行” 提示时画。
     static func edges(at index: Int, in rows: [DiffTextContent.Row]) -> (top: Bool, bottom: Bool) {
-        let prefix = rows[index].line?.prefix
-        let top = index > 0 && rows[index - 1].line?.prefix != prefix
+        let prefix = rows[index].line.prefix
+        let top = index > 0 && rows[index - 1].line.prefix != prefix
 
         guard index + 1 < rows.count else {
             return (top, true)
         }
 
-        let next = rows[index + 1].line?.prefix
+        let next = rows[index + 1].line.prefix
         return (top, next != 43 && next != 45)
     }
 
@@ -61,7 +73,28 @@ final class DiffTextDocumentView: NSTextView {
         return pasteboard.setString(content.copiedText(in: selectedRange()), forType: .string)
     }
 
+    /// 两栏的块里获得焦点时把选区滚进视口。
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+
+        if owner?.sideBySideBlock != nil {
+            scrollRangeToVisible(selectedRange())
+        }
+
+        return true
+    }
+
+    /// 两栏的块里两栏各自平移，由块按两栏的对应关系换算外层的滚动位置，不由文字区直接滚外层。
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+        guard let block = owner?.sideBySideBlock else { return super.scrollToVisible(rect) }
+
+        block.scrollToVisible(rect, in: self)
+        return true
+    }
+
     /// 改动底色与改动段的边线只画在正文上，末尾空片段保持主题背景。
+    ///
+    /// 两栏里按改动组配色，改动行没有上下边线，见 `DiffHunkTextContainer.fillChangeGroups(in:width:forText:)`。
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
 
@@ -74,16 +107,15 @@ final class DiffTextDocumentView: NSTextView {
             return
         }
 
+        guard owner.side == nil else {
+            owner.fillChangeGroups(in: rect, width: bounds.width, forText: true)
+            return
+        }
+
         for item in layout.rows(intersecting: rect) {
             let area = CGRect(x: 0, y: item.rect.minY, width: bounds.width, height: item.rect.height)
 
-            guard let row = content.rows[item.index].line else {
-                // 两栏视图里另一侧多出来的行，在这一侧对着空白格
-                DiffGutterView.blankColor(style: style).setFill()
-                area.fill()
-                continue
-            }
-
+            let row = content.rows[item.index].line
             let key = row.prefix == 43 ? "added" : (row.prefix == 45 ? "deleted" : "")
 
             guard let color = style.theme.colors[key] else {

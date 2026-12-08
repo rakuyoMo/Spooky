@@ -173,7 +173,10 @@ description: "查閱 Spooky 的全部鍵盤快速鍵。"
 | <kbd>空白鍵</kbd> | 選取或取消選取這一行 |
 | <kbd>Tab</kbd> 或 <kbd>⇧Tab</kbd> | 離開行號 |
 
-在 :ui[diff.view.sideBySide] 視圖裡，兩欄的行號各自得到焦點，<kbd>↑</kbd> <kbd>↓</kbd> 只在這一欄的行之間移動。
+在 :ui[diff.view.sideBySide] 視圖裡：
+
+- <kbd>Tab</kbd> 從上到下逐個區塊移動。在每個區塊裡，依次經過舊版的文字、舊版的行號、新版的行號與新版的文字。
+- 兩欄的行號各自得到焦點，<kbd>↑</kbd> <kbd>↓</kbd> 只在這一欄的行之間移動。
 
 用滑鼠時，按住 <kbd>⇧</kbd> 再按一下行號，會選取中間的每一行。見 [暫存行](/guide/work/diff/#lines)。
 

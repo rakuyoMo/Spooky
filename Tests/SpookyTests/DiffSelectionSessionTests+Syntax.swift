@@ -108,7 +108,7 @@ extension DiffSelectionSessionTests {
 
             guard
                 let view = helper.descendants(DiffHunkTextContainer.self, in: host).first,
-                let row = view.content?.rows.first(where: { $0.line?.prefix == 43 }),
+                let row = view.content?.rows.first(where: { $0.line.prefix == 43 }),
                 let storage = view.document.textStorage,
                 let expected = view.style?.theme.colors[key]?.calibratedNSColor
             else { return false }

@@ -66,7 +66,7 @@ struct TextStyle: Equatable {
             return color.calibratedColor
         }
 
-        return TextTheme.inlineHighlightFallbacks[key].map(AppPalette.color) ?? .clear
+        return TextTheme.namedColorFallbacks[key].map(AppPalette.color) ?? .clear
     }
 }
 

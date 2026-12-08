@@ -6,7 +6,7 @@ import Testing
 
 // MARK: - DiffSideBySideTests
 
-/// 两栏视图与单栏共用同一份补丁行：视图只换排法，偏好、行选择与复制都不能因此指向别的行。
+/// 两栏视图与单栏共用同一份补丁行：视图只换排法，偏好与行选择都不能因此指向别的行。
 @MainActor
 struct DiffSideBySideTests {
     /// 字体测量先建立 AppKit 应用环境，定向运行不依赖其它套件的初始化顺序。
@@ -14,17 +14,31 @@ struct DiffSideBySideTests {
         _ = NSApplication.shared
     }
 
-    /// 按固定宽度排好的两栏容器，不挂载窗口。
-    private static func view(_ hunk: DiffHunk, width: CGFloat) throws -> DiffSideBySideContainer {
-        let view = DiffSideBySideContainer()
-        view.show(hunk: hunk, style: DiffTextLayoutTests.style, syntax: nil, highlights: [:])
+    /// 一个文件里依次几块的补丁，取自生产解析器。
+    private static func hunks(_ body: String) throws -> [DiffHunk] {
+        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n" + body
+        return try #require(RepositoryDiff(patch: Data(patch.utf8)).files.first?.hunks)
+    }
+
+    /// 按固定宽度排好的两栏的块，不挂载窗口。
+    private static func view(_ hunks: [DiffHunk], width: CGFloat) -> DiffSideBySideBlock {
+        let view = DiffSideBySideBlock()
+
+        view.show(
+            hunks: hunks,
+            style: DiffTextLayoutTests.style,
+            syntax: nil,
+            fragments: [:],
+            colorsSyntax: false
+        )
+
         view.frame = CGRect(x: 0, y: 0, width: width, height: view.measure(width: width))
         view.layoutSubtreeIfNeeded()
 
         return view
     }
 
-    /// 落在一栏行号栏某一排上的鼠标事件。
+    /// 落在一栏行号栏某一行上的鼠标事件。
     private static func event(
         _ type: NSEvent.EventType,
         row: Int,
@@ -72,167 +86,95 @@ struct DiffSideBySideTests {
         }
     }
 
-    /// 右栏的长行折行后，左栏同一排要垫到等高，否则后面各排左右错开；空白格不是补丁行，不能有行号、
-    /// 不能被选中，也不能在复制时多出空行。
-    @Test("两栏的等高对齐、空白格、行号列与复制")
+    /// 两栏各自连续排出本侧的行，不能有对着另一侧多出来的行的空行；两侧的行号栏贴着中缝，
+    /// 块之间的折叠行要报出两块之间真实未改动的行数，块高按两栏的对应关系取，较长的一栏恰好排满。
+    @Test("两栏连续排版、行号栏贴着中缝、折叠行与块高")
     func layout() throws {
-        let long = String(repeating: "long ", count: 60)
-        let hunk = try DiffTextLayoutTests.hunk(
-            "@@ -1,3 +1,4 @@\n same\n-short\n+\(long)\n+added\n last\n\\ No newline at end of file\n"
+        // 第二块之后是一块纯新增：旧版里没有行时，块头的起点是插入位置的前一行
+        let hunks = try Self.hunks(
+            "@@ -1,5 +1,6 @@\n a\n-b1\n-b2\n+B1\n+B2\n+B3\n c\n-d\n+D\n"
+                + "@@ -20,2 +21,3 @@\n x\n+y\n z\n"
+                + "@@ -30,0 +33,2 @@\n+p\n+q\n"
         )
 
-        let view = try Self.view(hunk, width: 601)
-        let old = try #require(view.old.textLayout)
-        let new = try #require(view.new.textLayout)
+        let view = Self.view(hunks, width: 600)
+        let (old, new) = (view.old, view.new)
 
-        // 两栏各占一半，中间留一条分隔线
-        #expect(view.old.frame == CGRect(x: 0, y: 0, width: 300, height: view.frame.height))
-        #expect(view.new.frame == CGRect(x: 301, y: 0, width: 300, height: view.frame.height))
+        // 两栏等宽，中间是 24 pt 的中缝
+        #expect(old.frame.width == new.frame.width)
+        #expect(new.frame.minX - old.frame.maxX == DiffSideBySideBlock.seam)
 
-        // 每一排在两栏里的位置与高度相同，折行的那一排比不折行的高
-        for (left, right) in zip(old.rows, new.rows) {
-            #expect(abs(left.rect.minY - right.rect.minY) < 0.01)
-            #expect(abs(left.rect.height - right.rect.height) < 0.01)
-        }
+        // 每栏只有本侧的行，纯新增的块在旧版一栏里没有行
+        #expect(old.panes.map { $0.content?.rows.map(\.line.source) } == [["a", "b1", "b2", "c", "d"], ["x", "z"], []])
+        #expect(new.panes[0].content?.rows.map(\.line.source) == ["a", "B1", "B2", "B3", "c", "D"])
 
-        #expect(new.rows[1].rect.height > new.rows[0].rect.height * 2)
-        #expect(old.height == new.height)
+        // 左栏的行号栏在正文右边，右栏的在正文左边，都贴着中缝
+        #expect(old.panes[0].gutter.frame.maxX == old.panes[0].bounds.width)
+        #expect(new.panes[0].gutter.frame.minX == 0)
 
-        // 各栏只有本侧一列行号，空白格没有行号与选择位置；两栏列宽相同
-        let left = try #require(view.old.content)
-        let right = try #require(view.new.content)
+        // 两块之间未改动的行：第一块的旧版到第 5 行，第二块从第 20 行开始；纯新增的块插在第 30 行之后
+        #expect(old.folds.map(\.count) == [14, 9] && new.folds.map(\.count) == [14, 9])
 
-        #expect(left.rows.map { $0.line?.numbers } == [["1"], ["-2"], nil, ["3"], [""]])
-        #expect(right.rows.map { $0.line?.numbers } == [["1"], ["+2"], ["+3"], ["4"], [""]])
-        #expect(left.rows.map(\.position) == [0, 1, nil, 4, 5])
-        #expect(right.rows.map(\.position) == [0, 2, 3, 4, 5])
-        #expect(left.columnWidth == right.columnWidth)
+        // 各块与折叠行首尾相接，两栏的折叠行等高
+        #expect(old.folds[0].frame.minY == old.panes[0].frame.maxY)
+        #expect(old.panes[1].frame.minY == old.folds[0].frame.maxY)
+        #expect(old.folds.map(\.frame.height) == new.folds.map(\.frame.height))
 
-        // 全选左栏复制出的是旧版一侧的原文，空白格不产生空行
-        let all = NSRange(location: 0, length: left.attributed.length)
-
-        #expect(left.copiedText(in: all) == "same\nshort\nlast\n No newline at end of file\n")
-
-        // 变宽到不再折行后，垫上的高度撤掉
-        view.measure(width: 8001)
-
-        #expect(Set(view.old.textLayout?.rows.map(\.rect.height) ?? []).count == 1)
-        #expect(view.old.textLayout?.height == view.new.textLayout?.height)
+        // 不折行时新版一栏处处不比旧版短，块高恰好是新版一栏的高度
+        #expect(Double(view.frame.height) == view.map.height)
+        #expect(view.frame.height == new.panes[2].frame.maxY)
+        #expect(old.panes[2].frame.maxY < new.panes[2].frame.maxY)
     }
 
-    /// 只有一栏的显示文字随显示设置变化时，另一栏的文字不重设，只有垫高跟着变：它记下的各行矩形要随垫高一起更新，
-    /// 否则这一栏的行号、底色与行号栏的点击范围都和文字错开，块高也不再是正文的高度。
-    @Test(
-        "只有一栏的文字随显示设置变化后，两栏的行矩形与实际排版一致",
-        arguments: [
-            // Tab 宽度变小，制表符只在新增行里，新增行少折几行
-            (added: String(repeating: "\tword", count: 30), tabWidth: 1, showsInvisibles: false),
-
-            // 标出不可见字符，回车只在新增行里，每个回车多占一格，新增行多折几行
-            (added: String(repeating: "word\r", count: 30), tabWidth: 4, showsInvisibles: true),
-        ]
-    )
-    func displaySettings(added: String, tabWidth: Int, showsInvisibles: Bool) throws {
-        let hunk = try DiffTextLayoutTests.hunk("@@ -1,3 +1,4 @@\n same\n+\(added)\n middle\n last\n")
-        let view = try Self.view(hunk, width: 601)
-        let before = try #require(view.new.textLayout?.rows[1].rect.height)
-
-        // 只换显示设置、宽度不变：右栏新增行的显示文字变了，左栏各排的文字没有变
-        let style = TextStyle(
-            theme: DiffTextLayoutTests.style.theme,
-            tabWidth: tabWidth,
-            showsInvisibles: showsInvisibles
-        )
-
-        view.show(hunk: hunk, style: style, syntax: nil, highlights: [:])
-        let height = view.measure(width: 601)
-
-        // 新增行的折行数变了，左栏同一排的垫高要跟着变
-        #expect(view.new.textLayout?.rows[1].rect.height != before)
-
-        // 两栏记下的各行矩形与高度，都和文本区实际排出的一致
-        for pane in [view.old, view.new] {
-            let cached = try #require(pane.textLayout)
-
-            let actual = DiffTextLayout(
-                content: try #require(pane.content),
-                document: pane.document,
-                style: style
-            )
-
-            #expect(cached.rows.map(\.rect) == actual.rows.map(\.rect))
-            #expect(cached.height == actual.height)
-        }
-
-        // 每一排在两栏里的位置与高度相同，块高是两栏共同的高度
-        let old = try #require(view.old.textLayout)
-        let new = try #require(view.new.textLayout)
-
-        for (left, right) in zip(old.rows, new.rows) {
-            #expect(abs(left.rect.minY - right.rect.minY) < 0.01)
-            #expect(abs(left.rect.height - right.rect.height) < 0.01)
-        }
-
-        #expect(old.height == new.height)
-        #expect(height == new.height)
-    }
-
-    /// 按行暂存只认补丁行标识：两栏里点的是哪一格，写入的就必须是那一格的补丁行；
-    /// 范围跟着屏幕上的排走，在一栏里拖动不能带上另一栏的行。
-    @Test("两栏的行号选择落在所属补丁行上，范围按排计算")
+    /// 按行暂存只认补丁行标识：两栏里点的是哪一行，写入的就必须是那一行的补丁行；
+    /// 在一栏里拖动不能带上另一栏的行。
+    @Test("两栏的行号选择落在所属补丁行上")
     func lineSelection() throws {
-        // 各排：a | a，b1 | B1，b2 | B2，空白 | B3，c | c，d | D；补丁行标识按补丁顺序是 0–8
-        let hunk = try DiffTextLayoutTests.hunk("@@ -1,5 +1,6 @@\n a\n-b1\n-b2\n+B1\n+B2\n+B3\n c\n-d\n+D\n")
-        let view = try Self.view(hunk, width: 601)
+        // 左栏：a，b1，b2，c，d；右栏：a，B1，B2，B3，c，D；补丁行标识按补丁顺序是 0–8
+        let hunks = try Self.hunks("@@ -1,5 +1,6 @@\n a\n-b1\n-b2\n+B1\n+B2\n+B3\n c\n-d\n+D\n")
+        let view = Self.view(hunks, width: 601)
         let selection = DiffLineSelection()
+        let (old, new) = (view.old.panes[0], view.new.panes[0])
 
-        view.configure(hunk: hunk, enabled: true, readOnly: false, selection: selection)
+        view.configure(selections: [selection], enabled: true, readOnly: false)
 
-        // 同一排的左格是删除行、右格是新增行，松开后发布计数
-        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.old))
+        // 左栏点删除行、右栏点新增行，松开后发布计数
+        old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: old))
         #expect(selection.selected == [1])
 
-        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: view.new))
-        view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 1, in: view.new))
+        new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 1, in: new))
+        new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 1, in: new))
         #expect(selection.selected == [1, 3] && selection.publishedCount == 2)
 
-        // 空白格与上下文行不改变选择
-        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 3, in: view.old))
-        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 4, in: view.old))
+        // 上下文行不改变选择
+        old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 3, in: old))
         #expect(selection.selected == [1, 3])
 
-        // 右栏先选中 B2，再在左栏从 b2 拖到另一段改动的 d：只选中左栏这两排之间的删除行，
-        // 补丁顺序上夹在中间的 B1、B3 没有被带上
+        // 右栏先选中 B2，再在左栏从 b2 拖到另一段改动的 d：只选中左栏的删除行，右栏的 B3 没有被带上
         selection.clear()
-        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.new))
-        view.new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 2, in: view.new))
+        new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: new))
+        new.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 2, in: new))
 
-        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old))
-        view.old.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 5, in: view.old))
-        view.old.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 5, in: view.old))
+        old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: old))
+        old.gutter.mouseDragged(with: try Self.event(.leftMouseDragged, row: 4, in: old))
+        old.gutter.mouseUp(with: try Self.event(.leftMouseUp, row: 4, in: old))
 
         #expect(selection.selected == [2, 4, 7])
 
-        // ⇧ 点选的起点 B3 在右栏、点到的 b2 在左栏：两栏里这两排之间的改动行都选中，上一排的 B1 不在其中；
-        // 在左栏完成的动作选中了右栏的 B2，右栏跟着重画
-        selection.clear()
-        view.new.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 3, in: view.new))
-        view.old.gutter.mouseDown(with: try Self.event(.leftMouseDown, row: 2, in: view.old, shift: true))
-
-        #expect(selection.selected == [2, 4, 5])
-        #expect(view.new.paintedSelection == selection.selected)
+        // 在左栏完成的动作选中了右栏的行，右栏跟着重画
+        #expect(new.paintedSelection == selection.selected)
 
         // 辅助功能按钮各栏只列本侧的增删行，按下选中的是这一行
         selection.clear()
-        let buttons = try #require(view.new.gutter.accessibilityChildren() as? [DiffGutterElement])
+        let buttons = try #require(new.gutter.accessibilityChildren() as? [DiffGutterElement])
 
-        #expect(view.old.gutter.accessibilityChildren()?.count == 3)
+        #expect(old.gutter.accessibilityChildren()?.count == 3)
         #expect(buttons.count == 4)
         #expect(buttons[2].accessibilityPerformPress())
-        #expect(selection.selected == [5] && view.new.gutter.selected == [5])
+        #expect(selection.selected == [5] && new.gutter.selected == [5])
 
         // 两栏的文本区与行号栏各带旧版、新版的标签，VoiceOver 靠它分清左右
-        for (pane, key) in [(view.old, "diff.old"), (view.new, "diff.new")] {
+        for (pane, key) in [(old, "diff.old"), (new, "diff.new")] {
             #expect(pane.document.accessibilityLabel() == AppLocalization.text(key))
             #expect(pane.gutter.accessibilityLabel() == AppLocalization.text(key))
         }

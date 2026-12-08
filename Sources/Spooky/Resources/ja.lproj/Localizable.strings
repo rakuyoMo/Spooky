@@ -267,6 +267,7 @@
 "themes.selection" = "選択範囲";
 "themes.added" = "追加";
 "themes.deleted" = "削除";
+"themes.modified" = "変更";
 "themes.inlineAdded" = "行内の追加";
 "themes.inlineDeleted" = "行内の削除";
 "remoteError.invalidHost" = "SSH ホストエイリアスが無効です";
@@ -352,12 +353,15 @@
 "working.stageChunk" = "ブロックをステージ";
 "working.stageLine" = "行をステージ";
 "working.stageLines" = "選択行をステージ";
+"working.stageGroup" = "この変更をステージ";
 "working.unstageChunk" = "ブロックをステージ解除";
 "working.unstageLine" = "行をステージ解除";
 "working.unstageLines" = "選択行をステージ解除";
+"working.unstageGroup" = "この変更をステージ解除";
 "working.discardChunk" = "ブロックを破棄";
 "working.discardLine" = "行を破棄";
 "working.discardLines" = "選択行を破棄";
+"working.discardGroup" = "この変更を破棄";
 "working.discard" = "変更を破棄";
 "working.discard.menu" = "ローカルの変更を破棄…";
 "working.discard.title" = "ローカルの変更を破棄";
@@ -869,6 +873,7 @@
 "diff.oneUp" = "1 枚ずつ表示";
 "diff.old" = "旧";
 "diff.new" = "新";
+"diff.unchangedLines" = "⋯ 変更のない %d 行";
 "diff.oldLabel" = "旧";
 "diff.newLabel" = "新";
 "diff.loadingImage" = "画像データを読み込み中…";

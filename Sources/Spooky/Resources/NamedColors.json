@@ -569,6 +569,16 @@
       "alpha": 0.5
     }
   },
+  "diff_modified_background_color": {
+    "light": {
+      "hex": "#C2D8F2",
+      "alpha": 1.0
+    },
+    "dark": {
+      "hex": "#385570",
+      "alpha": 1.0
+    }
+  },
   "bookmarks_drop_zone_border_color": {
     "light": {
       "hex": "#727272",

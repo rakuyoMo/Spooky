@@ -42,7 +42,7 @@ description: "모양을 고르고, 내장 테마를 쓰거나 직접 만들어 �
 
 목록에서 선택된 테마가 현재 모양이 사용하는 테마입니다. 라이트와 다크는 각자의 테마를 기억합니다. 다른 모양의 테마를 정하려면 먼저 그 모양으로 전환합니다. 빠른 동작에서도 :ui[quickActions.applyTheme]으로 테마를 전환할 수 있습니다.
 
-::screenshot[설정 윈도우의 테마 페이지. 왼쪽 목록에 사용 가능한 테마가 있고 현재 모양의 기본 테마가 선택되어 있으며, 아래쪽에 추가 버튼과 제거 버튼이 있습니다. 오른쪽에는 Menlo-Regular 11.0이 적힌 서체 필드와, 일반 텍스트, 키워드, 타입, 내장 이름 등 각자의 색상으로 표시된 텍스트 종류 목록이 있습니다. 목록 아래에는 선택한 종류의 서체 색상을 정하는 색상 저장소와 굵게, 기울임꼴 버튼이 있고, 이어서 배경, 선택 영역, 추가, 삭제, 줄 내 추가, 줄 내 삭제 레이블이 붙은 색상 저장소가 있습니다. 맨 아래에는 이 색상으로 표시한 Swift 코드의 짧은 Diff 미리보기가 있고, 바뀐 단어가 강조되어 있습니다.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 80.6,56.9 80,82.7"}
+::screenshot[설정 윈도우의 테마 페이지. 왼쪽 목록에 사용 가능한 테마가 있고 현재 모양의 기본 테마가 선택되어 있으며, 아래쪽에 추가 버튼과 제거 버튼이 있습니다. 오른쪽에는 Menlo-Regular 11.0이 적힌 서체 필드와, 일반 텍스트, 키워드, 타입, 내장 이름 등 각자의 색상으로 표시된 텍스트 종류 목록이 있습니다. 목록 아래에는 선택한 종류의 서체 색상을 정하는 색상 저장소와 굵게, 기울임꼴 버튼이 있고, 이어서 배경, 선택 영역, 추가, 삭제, 변경, 줄 내 추가, 줄 내 삭제 레이블이 붙은 색상 저장소가 있습니다. 맨 아래에는 이 색상으로 표시한 Swift 코드의 짧은 Diff 미리보기가 있고, 바뀐 단어가 강조되어 있습니다.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 86.9,56.9 80,82.7"}
 
 1. 테마 목록
 2. :ui[themes.add]와 :ui[themes.remove]
@@ -56,7 +56,7 @@ description: "모양을 고르고, 내장 테마를 쓰거나 직접 만들어 �
 1. 목록 아래의 추가 버튼을 클릭합니다. Spooky가 현재 모양의 기본 테마 색상으로 :ui[themes.newName]를 추가하고 그 이름을 선택합니다.
 2. 이름을 입력하고 <kbd>Return</kbd>을 누릅니다.
 3. 서체 필드를 클릭해 서체 패널에서 서체와 크기를 고릅니다.
-4. 목록에서 텍스트 종류를 선택한 다음 :ui[themes.text]을 클릭해 색상을 바꿉니다. :ui[themes.fontStyle]의 두 버튼으로 굵게 하거나 기울일 수 있습니다. :ui[themes.background], :ui[themes.selection], :ui[themes.added], :ui[themes.deleted]는 텍스트 주변의 색상을 정합니다. :ui[themes.inlineAdded]와 :ui[themes.inlineDeleted]는 한 줄 안에서 바뀐 단어를 표시하는 색상입니다.
+4. 목록에서 텍스트 종류를 선택한 다음 :ui[themes.text]을 클릭해 색상을 바꿉니다. :ui[themes.fontStyle]의 두 버튼으로 굵게 하거나 기울일 수 있습니다. :ui[themes.background], :ui[themes.selection], :ui[themes.added], :ui[themes.deleted]는 텍스트 주변의 색상을 정합니다. :ui[themes.modified]은 :ui[diff.view.sideBySide]에서 양쪽에 줄이 있는 변경의 색상입니다. :ui[themes.inlineAdded]와 :ui[themes.inlineDeleted]는 :ui[diff.view.unified]에서 한 줄 안에서 바뀐 단어를 표시하는 색상입니다.
 
 기존 테마를 바탕으로 만들려면 테마를 마우스 오른쪽 버튼으로 클릭하고 :ui[themes.duplicate]를 선택합니다. Spooky가 복사본을 선택하므로 바로 편집할 수 있습니다.
 

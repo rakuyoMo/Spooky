@@ -26,7 +26,7 @@ struct DiffTextCopyTests {
         let noticeContent = try #require(notice.content)
         let whole = NSRange(location: 0, length: noticeContent.attributed.length)
 
-        #expect(noticeContent.rows.map { $0.line?.lineID } == [0, 0])
+        #expect(noticeContent.rows.map { $0.line.lineID } == [0, 0])
         #expect(noticeContent.copiedText(in: whole) == "a\n No newline at end of file\n")
         #expect(notice.measure(width: 500) == 55)
 
@@ -71,8 +71,8 @@ struct DiffTextCopyTests {
 
         #expect(height == 95_017)
         #expect(content.rows.count == count)
-        #expect(content.rows.first?.line?.numbers == ["0", "+1"])
-        #expect(content.rows.last?.line?.numbers == ["", "+5000"])
+        #expect(content.rows.first?.line.numbers == ["0", "+1"])
+        #expect(content.rows.last?.line.numbers == ["", "+5000"])
 
         // 末行的复制与命中
         let tail = try #require(content.rows.last)

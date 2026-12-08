@@ -29,6 +29,10 @@
         "hex": "#FEE6E4",
         "alpha": 1
       },
+      "modified": {
+        "hex": "#D6F1FF",
+        "alpha": 1
+      },
       "inlineAdded": {
         "hex": "#9EEDAD",
         "alpha": 1
@@ -213,6 +217,10 @@
       },
       "deleted": {
         "hex": "#F33839",
+        "alpha": 0.1
+      },
+      "modified": {
+        "hex": "#2D73FC",
         "alpha": 0.1
       },
       "inlineAdded": {
@@ -401,6 +409,10 @@
         "hex": "#FFECEA",
         "alpha": 1
       },
+      "modified": {
+        "hex": "#D8F5FF",
+        "alpha": 1
+      },
       "inlineAdded": {
         "hex": "#73E384",
         "alpha": 1
@@ -586,6 +598,10 @@
       "deleted": {
         "hex": "#FFEEDF",
         "alpha": 1
+      },
+      "modified": {
+        "hex": "#6E7886",
+        "alpha": 0.12
       },
       "inlineAdded": {
         "hex": "#A9DCFF",
@@ -773,6 +789,10 @@
         "hex": "#FEE6E4",
         "alpha": 1
       },
+      "modified": {
+        "hex": "#6E7886",
+        "alpha": 0.12
+      },
       "inlineAdded": {
         "hex": "#A9DCFF",
         "alpha": 1
@@ -958,6 +978,10 @@
       "deleted": {
         "hex": "#FC686D",
         "alpha": 0.2
+      },
+      "modified": {
+        "hex": "#4C99FF",
+        "alpha": 0.1
       },
       "inlineAdded": {
         "hex": "#2AD340",
@@ -1145,6 +1169,10 @@
         "hex": "#D0581F",
         "alpha": 0.15
       },
+      "modified": {
+        "hex": "#525963",
+        "alpha": 0.2
+      },
       "inlineAdded": {
         "hex": "#2D73FC",
         "alpha": 0.4
@@ -1331,6 +1359,10 @@
         "hex": "#F33839",
         "alpha": 0.1
       },
+      "modified": {
+        "hex": "#525963",
+        "alpha": 0.2
+      },
       "inlineAdded": {
         "hex": "#2D73FC",
         "alpha": 0.4
@@ -1515,6 +1547,10 @@
       },
       "deleted": {
         "hex": "#DC3C3B",
+        "alpha": 0.1
+      },
+      "modified": {
+        "hex": "#336DDD",
         "alpha": 0.1
       },
       "inlineAdded": {
@@ -1703,6 +1739,10 @@
         "hex": "#282D36",
         "alpha": 1
       },
+      "modified": {
+        "hex": "#223945",
+        "alpha": 1
+      },
       "inlineAdded": {
         "hex": "#395035",
         "alpha": 1
@@ -1888,6 +1928,10 @@
       "deleted": {
         "hex": "#F33839",
         "alpha": 0.1
+      },
+      "modified": {
+        "hex": "#283E42",
+        "alpha": 1
       },
       "inlineAdded": {
         "hex": "#2B402E",
@@ -2089,6 +2133,10 @@
       },
       "deleted": {
         "hex": "#32353A",
+        "alpha": 1
+      },
+      "modified": {
+        "hex": "#10313A",
         "alpha": 1
       },
       "inlineAdded": {
@@ -2309,6 +2357,10 @@
         "hex": "#D0D0D0",
         "alpha": 1
       },
+      "modified": {
+        "hex": "#A0C4FF",
+        "alpha": 1
+      },
       "inlineAdded": {
         "hex": "#A9C095",
         "alpha": 1
@@ -2525,6 +2577,10 @@
       },
       "deleted": {
         "hex": "#F33839",
+        "alpha": 0.1
+      },
+      "modified": {
+        "hex": "#2D73FC",
         "alpha": 0.1
       },
       "inlineAdded": {
