@@ -542,7 +542,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - 主题文件必须有 `TextTheme.requiredColors` 列出的颜色；后来加入的语法色缺少时按 `TextTheme.colorFallbacks` 改用较早版本归入的那一类的颜色，行内增删高亮缺少时用对应的命名色，较早的主题文件照旧显示
   - 修改色 `modified` 是两栏 Diff 里修改组的底色，在 Themes 页与增删色一起编辑。主题文件缺少它时：
     - 预设由 `ThemeStore.displayed(_:)` 在内存里补上这套预设现在的值，不写文件；内置主题取 `BuiltinThemes.json` 里的值，Xcode 预设取它沿用的同外观 GitHub 默认主题的值。复制主题时，补上的颜色一并写进副本
-    - 其余主题用命名色 `diff_modified_background_color`，取自 [JetBrains/intellij-community](https://github.com/JetBrains/intellij-community/tree/679d365c02e93867ed07eab503353a4ef41b642a) 默认配色里 `DIFF_MODIFIED` 的背景：浅色取 Default，深色取 Darcula
+    - 其余主题用命名色 `diff_modified_background_color`，取自 [JetBrains/intellij-community](https://github.com/JetBrains/intellij-community/tree/679d365c02e93867ed07eab503353a4ef41b642a) 自带配色里 `DIFF_MODIFIED` 的背景：浅色取 IntelliJ Light，深色取 Darcula
   - 各语法类别的粗体、斜体记在主题的 `fontStyles` 里；`TextLineRenderer` 把它记成行内意图，转成 AppKit 属性时换成主题字体的对应字形
   - Diff、原文、Blame 与 Themes 页的 Diff 预览取主题一律用 `TextTheme.current(dark:)`；在 SwiftUI 的 `body` 里调用，即随主题的编辑、切换与外观变化刷新
   - 主题文件的 RGB 分量按 calibrated RGB（Generic RGB）直接构色，正文、背景、选区、语法记号、增删行底色、改动组底色与 Themes 页共用；颜色面板也先转到 Generic RGB 再保存，避免编辑往返改变颜色
