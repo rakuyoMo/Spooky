@@ -21,8 +21,9 @@ public struct DiffWordFragment: Sendable, Equatable {
 
     /// 一组里任一侧切出的段数超过这个值时，整组不做逐词比较，按整行着色。
     ///
-    /// 与 `InlineDiff` 一行的字符上限相同：最短编辑脚本的耗时与内存随改动的段数平方增长。
-    private static let maximumTokens = 1000
+    /// 求最长公共子序列的耗时随段数与不同的段数之积增长，两侧完全不同时随段数平方增长；
+    /// 每侧 3000 段约是一百多行代码，最坏时在 debug 构建下约耗时 0.2 秒。
+    private static let maximumTokens = 3000
 
     /// 片段的种类。
     public let kind: Kind
@@ -32,7 +33,7 @@ public struct DiffWordFragment: Sendable, Equatable {
 
     /// 一个普通补丁块里各修改组的词级片段。
     ///
-    /// 分组取 `DiffHunkSegment.segments(in:)` 的修改组；纯删除、纯新增的组与无换行提示没有词级片段。
+    /// 分组取 `DiffHunkSegment.segments(in:)` 的修改组；纯删除、纯新增的组，两侧没有一段相同的修改组，以及无换行提示，都没有词级片段。
     ///
     /// - Parameter hunk: 已解析的普通补丁块。
     /// - Returns: 键是块内行序号，值是升序、互不相接的片段；没有词级片段的行不在其中。
@@ -62,8 +63,6 @@ extension DiffWordFragment {
     ///   - new: 新版一侧切出的段。
     ///   - result: 按块内行序号存放的词级片段。
     private static func compare(_ old: [Token], _ new: [Token], into result: inout [Int: [Self]]) {
-        #warning("TODO: 核实组的规模上限；目前照 InlineDiff 一行的字符上限取每侧 1000 段，没有用大的修改组实测耗时与观感")
-
         // 组太大时不比较，整组按整行着色
         guard old.count <= maximumTokens, new.count <= maximumTokens else {
             return
@@ -81,6 +80,11 @@ extension DiffWordFragment {
             case .insert(let offset, _, _):
                 inserted[offset] = true
             }
+        }
+
+        // 两侧没有一段相同时，唯一的片段盖满整组；这时取 JetBrains IDE 的规则不给词级片段，整组按整行着色
+        guard removed.contains(false) else {
+            return
         }
 
         // 两侧一起往后走：相同的段两侧各跳过一个，其余的是两段相同部分之间的一个片段
@@ -171,7 +175,7 @@ extension DiffWordFragment {
 
     /// 把一行切成词、连续空白与其它单个字符。
     ///
-    /// 连续的字母、数字与下划线是一个词，中日韩文字每个字单独一个词；按字素簇切分，emoji 等不会从中间切开。
+    /// 连续的字母、数字与下划线是一个词，汉字、假名等不用空格分词的文字每个字单独一个词；按字素簇切分，emoji 等不会从中间切开。
     ///
     /// - Parameters:
     ///   - source: 一行原文，不含换行。
@@ -195,7 +199,7 @@ extension DiffWordFragment {
         for index in source.indices {
             let next = TokenKind(source[index])
 
-            // 词与空白延续到类别改变为止，中日韩文字与其它字符各自成段
+            // 词与空白延续到类别改变为止，不用空格分词的文字与其它字符各自成段
             if let kind, next == kind, kind == .word || kind == .whitespace {
                 continue
             }
@@ -243,24 +247,24 @@ extension DiffWordFragment {
         /// 空格、制表符、回车等空白。
         case whitespace
 
-        /// 汉字、假名与谚文，每个字单独成段。
-        case cjk
+        /// 词与词之间不用空格隔开的文字，每个字单独成段。
+        ///
+        /// 分法取 JetBrains IDE 的逐词比较：汉字、假名、泰文、爪哇文与基本多文种平面以外的字母；
+        /// 谚文按空格分词，与拉丁字母一样连成词。
+        case continuousScript
 
         /// 标点、符号与 emoji 等其它字符。
         case other
 
-        /// 假名与谚文所在的码位区间；汉字由 Unicode 的 Ideographic 属性认出。
+        /// 假名、泰文与爪哇文所在的码位区间；汉字由 Unicode 的 Ideographic 属性认出。
         ///
-        /// 依次是谚文字母、平假名与片假名、谚文兼容字母、片假名语音扩展、谚文字母扩展 A、
-        /// 谚文音节与谚文字母扩展 B、半角片假名与半角谚文。
-        private static let kanaAndHangul: [ClosedRange<UInt32>] = [
-            0x1100 ... 0x11FF,
+        /// 依次是泰文、平假名与片假名、片假名语音扩展、爪哇文与半角片假名。
+        private static let continuousScripts: [ClosedRange<UInt32>] = [
+            0x0E00 ... 0x0E7F,
             0x3040 ... 0x30FF,
-            0x3130 ... 0x318F,
             0x31F0 ... 0x31FF,
-            0xA960 ... 0xA97F,
-            0xAC00 ... 0xD7FF,
-            0xFF66 ... 0xFFDC,
+            0xA980 ... 0xA9DF,
+            0xFF66 ... 0xFF9F,
         ]
 
         /// 判断一个字素簇的类别。
@@ -277,12 +281,13 @@ extension DiffWordFragment {
                 return
             }
 
-            let isCJK =
+            let isContinuous =
                 properties.isIdeographic
-                    || Self.kanaAndHangul.contains { $0.contains(scalar.value) }
+                    || Self.continuousScripts.contains { $0.contains(scalar.value) }
+                    || (scalar.value > 0xFFFF && properties.isAlphabetic)
 
-            if isCJK {
-                self = .cjk
+            if isContinuous {
+                self = .continuousScript
                 return
             }
 
