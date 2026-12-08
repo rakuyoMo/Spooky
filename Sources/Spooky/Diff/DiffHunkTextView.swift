@@ -86,9 +86,12 @@ final class DiffHunkTextContainer: NSView {
         superview?.superview as? DiffSideBySideBlock
     }
 
-    /// 行号栏的宽度。
+    /// 两栏里行号栏为改动组图标留出的宽度；单栏与只读的 Diff 为 0。
+    private(set) var actionWidth: CGFloat = 0
+
+    /// 行号栏的宽度：各列行号，加上改动组图标的一列。
     var gutterWidth: CGFloat {
-        (content?.columnWidth ?? 0) * CGFloat(content?.columns ?? 0)
+        (content?.columnWidth ?? 0) * CGFloat(content?.columns ?? 0) + actionWidth
     }
 
     /// 上次构造正文使用的块。
@@ -132,7 +135,8 @@ final class DiffHunkTextContainer: NSView {
 
     /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。
     ///
-    /// 两栏视图里两栏经 `rendered` 共用上下文行的渲染结果，一个文件的各块经 `columnWidth` 共用行号列宽。
+    /// 两栏视图里两栏经 `rendered` 共用上下文行的渲染结果，一个文件的各块经 `columnWidth` 共用行号列宽，
+    /// 经 `actionWidth` 在行号栏里为改动组图标留出同样宽的一列。
     /// 单栏按 `highlights` 铺行内高亮，两栏按 `fragments` 铺词级片段。
     func show(
         hunk: DiffHunk,
@@ -143,7 +147,8 @@ final class DiffHunkTextContainer: NSView {
         fragments: [Int: [DiffWordFragment]] = [:],
         colorsSyntax: Bool = false,
         rendered: DiffTextContent.RenderedRows? = nil,
-        columnWidth: CGFloat? = nil
+        columnWidth: CGFloat? = nil,
+        actionWidth: CGFloat = 0
     ) {
         guard
             self.hunk != hunk
@@ -154,6 +159,7 @@ final class DiffHunkTextContainer: NSView {
             || self.fragments != fragments
             || self.colorsSyntax != colorsSyntax
             || sharedColumnWidth != columnWidth
+            || self.actionWidth != actionWidth
         else {
             return
         }
@@ -176,6 +182,7 @@ final class DiffHunkTextContainer: NSView {
         let sameMetrics = previousStyle?.theme.fontName == style.theme.fontName
             && previousStyle?.theme.fontSize == style.theme.fontSize
             && sharedColumnWidth == columnWidth
+            && self.actionWidth == actionWidth
 
         self.hunk = hunk
         self.side = side
@@ -185,6 +192,7 @@ final class DiffHunkTextContainer: NSView {
         self.fragments = fragments
         self.colorsSyntax = colorsSyntax
         sharedColumnWidth = columnWidth
+        self.actionWidth = actionWidth
         content = next
 
         if sameText, sameMetrics, previousHunk == hunk {

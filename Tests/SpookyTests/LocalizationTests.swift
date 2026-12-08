@@ -29,7 +29,7 @@ struct LocalizationTests {
         keys += ThemeTokenList.keys.map { "themes.token." + $0 }
 
         for action in ["stage", "unstage", "discard"] {
-            keys += ["Chunk", "Line", "Lines"].map { "working." + action + $0 }
+            keys += ["Chunk", "Group", "Line", "Lines"].map { "working." + action + $0 }
         }
 
         // 忽略与排除子菜单的各项由同一组后缀拼出

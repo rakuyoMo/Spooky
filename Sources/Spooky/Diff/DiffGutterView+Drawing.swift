@@ -18,6 +18,7 @@ extension DiffGutterView {
     /// 绘制可见行号与选区，每列靠正文的边线覆盖块的全部高度。
     ///
     /// 两栏视图的左栏镜像：行号栏在正文右边、贴着中缝，边线在行号栏左边；改动组的底色铺满行号栏。
+    /// 两栏里改动组的图标在行号外侧的一列：左栏在行号左边，右栏在行号右边。
     override func draw(_ dirtyRect: NSRect) {
         guard
             let owner,
@@ -32,28 +33,15 @@ extension DiffGutterView {
         dirtyRect.fill()
 
         let width = content.columnWidth
-        let count = content.columns
 
         // 镜像时边线在每列左边，行号格与文字随之右移 1 pt
         let mirrored = owner.side == .old
         let inset: CGFloat = mirrored ? 1 : 0
 
-        // 每列靠正文的一边画边线；两栏里边线让开改动组，改动组的底色与正文、中缝的色带连成一片
-        Self.borderColor(style: style).setFill()
+        // 图标的一列：左栏在边线与行号之间，行号随之右移；右栏在行号与边线之间
+        let shift = mirrored ? owner.actionWidth : 0
 
-        let gaps = owner.side == nil ? [] : owner.changeGroupEdges()
-
-        for column in 1 ... count {
-            let x = mirrored ? CGFloat(column - 1) * width : CGFloat(column) * width - 1
-            var top = dirtyRect.minY
-
-            for gap in gaps where gap.bottom > top && gap.top < dirtyRect.maxY {
-                CGRect(x: x, y: top, width: 1, height: max(0, gap.top - top)).fill()
-                top = gap.bottom
-            }
-
-            CGRect(x: x, y: top, width: 1, height: max(0, dirtyRect.maxY - top)).fill()
-        }
+        drawBorders(in: dirtyRect, style: style)
 
         if owner.side != nil {
             owner.fillChangeGroups(in: dirtyRect, width: bounds.width, forText: false)
@@ -68,7 +56,7 @@ extension DiffGutterView {
             let isSelected = selected.contains(line.lineID)
 
             for (column, number) in line.numbers.enumerated() {
-                let x = CGFloat(column) * width
+                let x = CGFloat(column) * width + shift
 
                 let cell = CGRect(
                     x: x + inset,
@@ -114,10 +102,41 @@ extension DiffGutterView {
             }
         }
 
+        drawActions(in: dirtyRect, style: style)
+
         if window?.firstResponder === self, let focusedID {
             NSColor.keyboardFocusIndicatorColor.setStroke()
             NSBezierPath(rect: frame(for: focusedID).insetBy(dx: 1, dy: 1)).stroke()
         }
     }
 
+    /// 每列靠正文的一边画边线；两栏里边线让开改动组，改动组的底色与正文、中缝的色带连成一片。
+    ///
+    /// 左栏镜像，边线在每列左边；右栏的最后一列与正文之间隔着改动组图标的一列，边线画在行号栏的最右边。
+    private func drawBorders(in dirtyRect: CGRect, style: TextStyle) {
+        guard let owner, let content = owner.content else { return }
+
+        let width = content.columnWidth
+        let count = content.columns
+        let mirrored = owner.side == .old
+
+        Self.borderColor(style: style).setFill()
+
+        let gaps = owner.side == nil ? [] : owner.changeGroupEdges()
+
+        for column in 1 ... count {
+            let x = mirrored
+                ? CGFloat(column - 1) * width
+                : CGFloat(column) * width - 1 + (column == count ? owner.actionWidth : 0)
+
+            var top = dirtyRect.minY
+
+            for gap in gaps where gap.bottom > top && gap.top < dirtyRect.maxY {
+                CGRect(x: x, y: top, width: 1, height: max(0, gap.top - top)).fill()
+                top = gap.bottom
+            }
+
+            CGRect(x: x, y: top, width: 1, height: max(0, dirtyRect.maxY - top)).fill()
+        }
+    }
 }

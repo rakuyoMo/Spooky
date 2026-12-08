@@ -30,13 +30,19 @@ final class DiffGutterView: NSView {
     private(set) var hoveredIndex: Int?
 
     /// 已创建辅助功能元素的块。
-    private var hunk: DiffHunk?
+    private(set) var hunk: DiffHunk?
 
     /// 两栏视图里本栏所在的一侧，行选择按它在本栏里取范围；单栏为 nil。
     private(set) var side: DiffHunkSegment.Side?
 
     /// 每个可操作逻辑行只暴露一个按钮。
     private var elements: [DiffGutterElement] = []
+
+    /// 两栏里每个改动组图标一个按钮，图标所在的组不变时沿用。
+    private var actionElements: [DiffGroupActionElement] = []
+
+    /// 鼠标按下时所在的改动组图标，是组在块里的序号；松开时仍在这个图标上才写入。
+    var pressedAction: Int?
 
     /// 行号与正文使用相同的向下坐标。
     override var isFlipped: Bool { true }
@@ -222,8 +228,16 @@ final class DiffGutterView: NSView {
         for id in changed { setNeedsDisplay(frame(for: id)) }
     }
 
-    /// 虚拟按钮作为行号栏的子元素，不复制正文文本的可访问性节点。
-    override func accessibilityChildren() -> [Any]? { elements }
+    /// 虚拟按钮作为行号栏的子元素，不复制正文文本的可访问性节点；两栏里改动组的图标排在各行之后。
+    override func accessibilityChildren() -> [Any]? {
+        let groups = actionIcons().map(\.group)
+
+        if actionElements.map(\.group) != groups {
+            actionElements = groups.map { DiffGroupActionElement(owner: self, group: $0) }
+        }
+
+        return elements + actionElements
+    }
 
     /// 行号栏是可遍历的组。
     override func accessibilityRole() -> NSAccessibility.Role? { .group }

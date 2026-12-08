@@ -87,7 +87,7 @@ extension DiffSideBySideBlock {
             let count = DiffFoldRowView.gap(between: hunks[index], and: hunks[index + 1]).count
 
             for column in [old, new] {
-                column.folds[index].show(count: count, style: style, gutterWidth: lineNumberWidth ?? 0)
+                column.folds[index].show(count: count, style: style, gutterWidth: (lineNumberWidth ?? 0) + actionWidth)
             }
         }
     }

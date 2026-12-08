@@ -353,12 +353,15 @@
 "working.stageChunk" = "Indexer la section";
 "working.stageLine" = "Indexer la ligne";
 "working.stageLines" = "Indexer les lignes";
+"working.stageGroup" = "Indexer la modification";
 "working.unstageChunk" = "Désindexer la section";
 "working.unstageLine" = "Désindexer la ligne";
 "working.unstageLines" = "Désindexer les lignes";
+"working.unstageGroup" = "Désindexer la modification";
 "working.discardChunk" = "Abandonner la section";
 "working.discardLine" = "Abandonner la ligne";
 "working.discardLines" = "Abandonner les lignes";
+"working.discardGroup" = "Abandonner la modification";
 "working.discard" = "Abandonner les modifications";
 "working.discard.menu" = "Abandonner les modifications locales…";
 "working.discard.title" = "Abandonner les modifications locales";

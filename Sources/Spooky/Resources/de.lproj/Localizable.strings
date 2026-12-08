@@ -353,12 +353,15 @@
 "working.stageChunk" = "Block stagen";
 "working.stageLine" = "Zeile stagen";
 "working.stageLines" = "Zeilen stagen";
+"working.stageGroup" = "Änderung stagen";
 "working.unstageChunk" = "Block unstagen";
 "working.unstageLine" = "Zeile unstagen";
 "working.unstageLines" = "Zeilen unstagen";
+"working.unstageGroup" = "Änderung unstagen";
 "working.discardChunk" = "Block verwerfen";
 "working.discardLine" = "Zeile verwerfen";
 "working.discardLines" = "Zeilen verwerfen";
+"working.discardGroup" = "Änderung verwerfen";
 "working.discard" = "Änderungen verwerfen";
 "working.discard.menu" = "Lokale Änderungen verwerfen …";
 "working.discard.title" = "Lokale Änderungen verwerfen";

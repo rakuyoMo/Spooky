@@ -353,12 +353,15 @@
 "working.stageChunk" = "Stage Chunk";
 "working.stageLine" = "Stage Line";
 "working.stageLines" = "Stage Lines";
+"working.stageGroup" = "Stage Change";
 "working.unstageChunk" = "Unstage Chunk";
 "working.unstageLine" = "Unstage Line";
 "working.unstageLines" = "Unstage Lines";
+"working.unstageGroup" = "Unstage Change";
 "working.discardChunk" = "Discard Chunk";
 "working.discardLine" = "Discard Line";
 "working.discardLines" = "Discard Lines";
+"working.discardGroup" = "Discard Change";
 "working.discard" = "Discard Changes";
 "working.discard.menu" = "Discard Local Changes…";
 "working.discard.title" = "Discard Local Changes";

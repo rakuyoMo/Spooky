@@ -353,12 +353,15 @@
 "working.stageChunk" = "暫存區塊";
 "working.stageLine" = "暫存行";
 "working.stageLines" = "暫存所選行";
+"working.stageGroup" = "暫存這組變更";
 "working.unstageChunk" = "取消暫存區塊";
 "working.unstageLine" = "取消暫存行";
 "working.unstageLines" = "取消暫存所選行";
+"working.unstageGroup" = "取消暫存這組變更";
 "working.discardChunk" = "捨棄區塊";
 "working.discardLine" = "捨棄行";
 "working.discardLines" = "捨棄所選行";
+"working.discardGroup" = "捨棄這組變更";
 "working.discard" = "捨棄變更";
 "working.discard.menu" = "捨棄本機變更…";
 "working.discard.title" = "捨棄本機變更";

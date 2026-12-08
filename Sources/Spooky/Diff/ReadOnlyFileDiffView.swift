@@ -297,11 +297,12 @@ struct ReadOnlyFileDiffView: View {
                 syntax: rendering?.syntax,
                 fragments: rendering?.fragments(of: file) ?? [:],
                 selections: [],
+                staged: false,
                 enabled: false,
                 readOnly: true,
                 colorsSyntax: colorsSyntax && colorsDiffSyntax,
                 entireFile: rendering?.entireFile
-            )
+            ) { _, _, _ in }
         }
     }
 }

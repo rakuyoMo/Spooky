@@ -135,11 +135,14 @@ struct DiffContentView: View {
                 syntax: rendering?.syntax,
                 fragments: rendering?.fragments(of: file) ?? [:],
                 selections: file.hunks.map { session.diffSelections.selection(file: file.id, hunk: $0.id) },
+                staged: snapshot.side == .staged,
                 enabled: enabled,
                 readOnly: false,
                 colorsSyntax: colorsSyntax && colorsDiffSyntax,
                 entireFile: rendering?.entireFile
-            )
+            ) { hunk, lines, discard in
+                session.apply(file: file.id, hunk: hunk, lines: lines, discard: discard)
+            }
 
         case .hunk(let file, let hunk):
             DiffHunkView(

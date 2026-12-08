@@ -22,6 +22,9 @@ struct DiffSideBySideView: NSViewRepresentable {
     /// 各块的行选择模型，与 `file.hunks` 一一对应；没有时由块自己持有。
     let selections: [DiffLineSelection?]
 
+    /// 显示的是已暂存的改动：右栏的图标取消暂存，左栏没有丢弃图标。
+    let staged: Bool
+
     /// 是否允许行号选择。
     let enabled: Bool
 
@@ -34,6 +37,9 @@ struct DiffSideBySideView: NSViewRepresentable {
     /// 两侧全文的来源，展开折叠段时从中取未改动的行；还没有时折叠行点不开。
     let entireFile: DiffEntireFile?
 
+    /// 改动组图标把要写入的补丁行交给会话：参数依次是块序号、补丁行与是否丢弃，确认和命令均在视图外执行。
+    let apply: (_ hunk: Int, _ lines: Set<Int>, _ discard: Bool) -> Void
+
     /// 创建两栏的块。
     func makeNSView(context _: Context) -> DiffSideBySideBlock {
         DiffSideBySideBlock()
@@ -41,6 +47,10 @@ struct DiffSideBySideView: NSViewRepresentable {
 
     /// 只在内容或样式改变时更新文字，行号选择变化不重设全文。
     func updateNSView(_ view: DiffSideBySideBlock, context _: Context) {
+        // 写入动作先于正文交给块：只读的 Diff 没有图标，排版时行号栏不留图标的位置
+        view.staged = staged
+        view.apply = readOnly ? nil : apply
+
         view.show(
             hunks: file.hunks,
             style: style,
@@ -90,7 +100,7 @@ final class DiffSideBySideBlock: NSView {
     private(set) var style: TextStyle?
 
     /// 补丁里的各块。
-    private var fileHunks: [DiffHunk] = []
+    private(set) var fileHunks: [DiffHunk] = []
 
     /// 展开的段补出的未改动块，键是它上方那一块的序号；补出的块序号取负数，与补丁里的块不重叠。
     var expanded: [Int: DiffHunk] = [:]
@@ -116,6 +126,15 @@ final class DiffSideBySideBlock: NSView {
     /// 各块共用的行号列宽。
     private(set) var lineNumberWidth: CGFloat?
 
+    /// 改动组图标的写入动作，参数依次是块序号、补丁行与是否丢弃；只读的 Diff 为 nil。
+    var apply: ((_ hunk: Int, _ lines: Set<Int>, _ discard: Bool) -> Void)?
+
+    /// 显示的是已暂存的改动：右栏的图标取消暂存，左栏没有丢弃图标。
+    var staged = false
+
+    /// 两栏的行号栏为改动组图标留出的宽度，各块共用；只读的 Diff 为 0。
+    private(set) var actionWidth: CGFloat = 0
+
     /// 还没有按当前内容与栏宽排版的块序号；这些块在两栏里按行数乘行高估高，看得见的先排，其余分批排。
     var pending = IndexSet()
 
@@ -126,7 +145,7 @@ final class DiffSideBySideBlock: NSView {
     private var batchScheduled = false
 
     /// 没有外部行选择模型的块由这里持有模型，键是块序号。
-    private var ownSelections: [Int: DiffLineSelection] = [:]
+    var ownSelections: [Int: DiffLineSelection] = [:]
 
     /// 上一次在行号栏按下时那一块的行选择模型；⇧ 点到别的块时按普通点选处理。
     weak var pressedSelection: DiffLineSelection?
@@ -184,11 +203,15 @@ final class DiffSideBySideBlock: NSView {
             DiffDisplayLine.columnWidth(in: DiffDisplayLine.rows(in: $0), font: style.theme.font)
         }
 
-        // 样式、着色、语法片段或行号列宽变了，每块都要重排；否则只重排原文或词级片段换过的块
+        // 有写入动作时行号栏留出图标的一列，宽度随字体
+        let actionWidth = apply == nil ? 0 : DiffGutterView.actionWidth(font: style.theme.font)
+
+        // 样式、着色、语法片段、行号列宽或图标的一列变了，每块都要重排；否则只重排原文或词级片段换过的块
         let restyled = self.style != style
             || self.syntax != syntax
             || self.colorsSyntax != colorsSyntax
             || lineNumberWidth != width
+            || self.actionWidth != actionWidth
 
         let changed = hunks.indices.filter { index in
             let hunk = hunks[index]
@@ -209,6 +232,7 @@ final class DiffSideBySideBlock: NSView {
         self.fragments = fragments
         self.colorsSyntax = colorsSyntax
         lineNumberWidth = width
+        self.actionWidth = actionWidth
 
         old.resize(to: hunks.count)
         new.resize(to: hunks.count)
@@ -224,24 +248,6 @@ final class DiffSideBySideBlock: NSView {
         estimate(changed)
 
         needsLayout = true
-    }
-
-    /// 两栏的行号栏各自绑定所属块的行选择模型，各自只操作本侧的增删行。
-    ///
-    /// - Parameter selections: 补丁里各块的行选择模型；展开补出的块不参与按行选择。
-    func configure(selections: [DiffLineSelection?], enabled: Bool, readOnly: Bool) {
-        for (index, hunk) in hunks.enumerated() {
-            // 补丁里的块按它在补丁里的位置取模型，补出的块用自己持有的模型
-            let position = fileHunks.firstIndex { $0.id == hunk.id }
-            let selection = position.flatMap { selections.indices.contains($0) ? selections[$0] : nil }
-
-            configure(
-                index,
-                selection: selection,
-                enabled: enabled && position != nil,
-                readOnly: readOnly || position == nil
-            )
-        }
     }
 
     /// 按宽度量块高：宽度变了各块回到估高，再排好看得见的块、重建对应关系。
@@ -409,7 +415,8 @@ final class DiffSideBySideBlock: NSView {
                 fragments: fragments[hunk.id] ?? [:],
                 colorsSyntax: colorsSyntax,
                 rendered: rendered,
-                columnWidth: lineNumberWidth
+                columnWidth: lineNumberWidth,
+                actionWidth: actionWidth
             )
 
             pane.prepare(width: columnWidth)
@@ -452,37 +459,5 @@ final class DiffSideBySideBlock: NSView {
         new.stack(foldHeight: fold)
 
         return true
-    }
-
-    /// 两栏的行号栏绑定一块的行选择模型；没有外部模型时用块自己持有的模型。
-    func configure(_ index: Int, selection: DiffLineSelection?, enabled: Bool, readOnly: Bool) {
-        let hunk = hunks[index]
-        let model = selection ?? ownSelection(for: hunk)
-
-        for column in [old, new] {
-            let pane = column.panes[index]
-
-            pane.gutter.configure(
-                hunk: hunk,
-                side: column.side,
-                enabled: enabled && model.isActive,
-                readOnly: readOnly,
-                selection: model
-            )
-
-            pane.updateLineSelection()
-        }
-    }
-
-    /// 没有外部模型的块用自己持有的模型，按块序号复用；块原文变了由行号栏重新绑定。
-    private func ownSelection(for hunk: DiffHunk) -> DiffLineSelection {
-        if let existing = ownSelections[hunk.id] {
-            return existing
-        }
-
-        let created = DiffLineSelection()
-        ownSelections[hunk.id] = created
-
-        return created
     }
 }
