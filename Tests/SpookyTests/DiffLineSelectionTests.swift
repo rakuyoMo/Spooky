@@ -105,16 +105,16 @@ struct DiffLineSelectionTests {
         context.end()
         #expect(context.publishedCount == 4)
 
-        // Shift 按下先扩选，首次拖过已选行后锁定取消方向
+        // Shift 按下先扩选，随后的拖动从按下的位置起继续增选
         let shift = try Self.model()
         shift.begin(at: 3, extending: true)
         #expect(shift.selected == [1, 2] && shift.publishedCount == 0)
         shift.drag(to: 7)
-        #expect(shift.selected == [1])
+        #expect(shift.selected == [1, 2, 4, 5])
         shift.drag(to: 1)
-        #expect(shift.selected.isEmpty)
+        #expect(shift.selected == [1, 2, 4, 5])
         shift.end()
-        #expect(shift.publishedCount == 0)
+        #expect(shift.publishedCount == 4)
 
         // 取消的拖动不再改变选区
         let cancelled = try Self.model()

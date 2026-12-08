@@ -79,7 +79,7 @@ struct DiffTextContent {
     ///   - columnWidth: 两栏视图里整个文件共用的行号列宽；为 nil 时按本块的最大行号取。
     init(
         hunk: DiffHunk,
-        side: DiffSideBySideRow.Side? = nil,
+        side: DiffHunkSegment.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
         highlights: [Int: [Range<Int>]] = [:],
@@ -170,7 +170,7 @@ struct DiffTextContent {
     private static func cells(
         _ display: [DiffDisplayLine],
         segments: [DiffHunkSegment],
-        side: DiffSideBySideRow.Side?
+        side: DiffHunkSegment.Side?
     ) -> [(line: DiffDisplayLine, position: Int)] {
         guard let side else {
             return display.enumerated().map { (line: $1, position: $0) }

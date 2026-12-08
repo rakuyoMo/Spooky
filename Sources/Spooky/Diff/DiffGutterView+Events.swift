@@ -17,8 +17,17 @@ extension DiffGutterView {
             window?.makeFirstResponder(document)
         }
 
-        // 两栏里把本栏所在的一侧一并交给模型，扩选与随后的拖动按排取范围
-        selection.begin(at: position, extending: event.modifierFlags.contains(.shift), side: side)
+        // 两栏里 ⇧ 点到另一块时按普通点选处理：范围的起点只在上一次按下的那一块里
+        let block = owner?.sideBySideBlock
+        let sameHunk = block?.pressedSelection.map { $0 === selection } ?? true
+        block?.pressedSelection = selection
+
+        // 两栏里把本栏所在的一侧一并交给模型，扩选与随后的拖动按这一栏取范围
+        selection.begin(
+            at: position,
+            extending: event.modifierFlags.contains(.shift) && sameHunk,
+            side: side
+        )
 
         if let id = selectableID(atRow: row.index) { focus(id) }
 

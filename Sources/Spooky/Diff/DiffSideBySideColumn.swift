@@ -11,7 +11,7 @@ final class DiffSideBySideColumn: NSView {
     /// 栏内的一个位置，用块里的行来记：重新折行之后仍指着同一行的同一处。
     struct Mark {
         /// 所在的一栏。
-        let side: DiffSideBySideRow.Side
+        let side: DiffHunkSegment.Side
 
         /// 叠放顺序里的第几项：偶数项是块，奇数项是折叠行。
         let item: Int
@@ -27,7 +27,7 @@ final class DiffSideBySideColumn: NSView {
     }
 
     /// 本栏所在的一侧。
-    let side: DiffSideBySideRow.Side
+    let side: DiffHunkSegment.Side
 
     /// 各块在这一侧的正文。
     private(set) var panes: [DiffHunkTextContainer] = []
@@ -59,7 +59,7 @@ final class DiffSideBySideColumn: NSView {
     /// 建立一栏。
     ///
     /// - Parameter side: 本栏所在的一侧，旧版一栏镜像。
-    init(side: DiffSideBySideRow.Side) {
+    init(side: DiffHunkSegment.Side) {
         self.side = side
 
         super.init(frame: .zero)

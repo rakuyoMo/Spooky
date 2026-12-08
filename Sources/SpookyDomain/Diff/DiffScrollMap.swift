@@ -82,7 +82,7 @@ public struct DiffScrollMap: Sendable, Equatable {
     ///   - position: 从栏顶起的位置；栏顶以上按栏顶算，栏底以下对着块底。
     ///   - side: 位置所在的一栏。
     /// - Returns: 块里的虚拟坐标。
-    public func virtual(at position: Double, in side: DiffSideBySideRow.Side) -> Double {
+    public func virtual(at position: Double, in side: DiffHunkSegment.Side) -> Double {
         let column = side == .old ? oldStarts : newStarts
         let point = max(position, 0)
 

@@ -102,7 +102,7 @@ final class DiffSideBySideBlock: NSView {
     var entireFile: DiffEntireFile?
 
     /// 展开折叠段时点击处所在的一栏、它在栏里的位置与离视口顶的距离；展开之后把外层滚到它回到这个距离。
-    var pendingPlacement: (side: DiffSideBySideRow.Side, position: CGFloat, distance: CGFloat)?
+    var pendingPlacement: (side: DiffHunkSegment.Side, position: CGFloat, distance: CGFloat)?
 
     /// 两侧全文的语法片段，排各块时取用。
     private var syntax: DiffSyntax?
@@ -127,6 +127,9 @@ final class DiffSideBySideBlock: NSView {
 
     /// 没有外部行选择模型的块由这里持有模型，键是块序号。
     private var ownSelections: [Int: DiffLineSelection] = [:]
+
+    /// 上一次在行号栏按下时那一块的行选择模型；⇧ 点到别的块时按普通点选处理。
+    weak var pressedSelection: DiffLineSelection?
 
     /// 各块排版所按的宽度；宽度变了各块回到估高，按新的栏宽重排。
     private var measuredWidth: CGFloat?

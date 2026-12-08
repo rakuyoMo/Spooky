@@ -33,7 +33,7 @@ final class DiffGutterView: NSView {
     private var hunk: DiffHunk?
 
     /// 两栏视图里本栏所在的一侧，行选择按它在本栏里取范围；单栏为 nil。
-    private(set) var side: DiffSideBySideRow.Side?
+    private(set) var side: DiffHunkSegment.Side?
 
     /// 每个可操作逻辑行只暴露一个按钮。
     private var elements: [DiffGutterElement] = []
@@ -90,7 +90,7 @@ final class DiffGutterView: NSView {
     ///   - selection: 块的行选择模型，两栏共用同一个。
     func configure(
         hunk: DiffHunk,
-        side: DiffSideBySideRow.Side? = nil,
+        side: DiffHunkSegment.Side? = nil,
         enabled: Bool,
         readOnly: Bool,
         selection: DiffLineSelection

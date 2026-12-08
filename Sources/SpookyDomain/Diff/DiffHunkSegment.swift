@@ -21,6 +21,18 @@ public struct DiffHunkSegment: Sendable, Equatable {
         case modification
     }
 
+    /// 两栏里的一栏。
+    public enum Side: Sendable {
+        /// 左栏，旧版一侧。
+        case old
+
+        /// 右栏，新版一侧。
+        case new
+
+        /// 只出现在这一栏的行的补丁前缀：旧版一侧是减号，新版一侧是加号。
+        public var prefix: UInt8 { self == .old ? 45 : 43 }
+    }
+
     /// 段的种类。
     public let kind: Kind
 

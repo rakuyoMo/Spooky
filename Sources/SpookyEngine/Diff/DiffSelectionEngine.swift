@@ -45,13 +45,11 @@ public final class DiffLineSelectionCore {
     private var dragSelecting: Bool? = nil
 
     /// 两栏视图里本次拖动按下的一栏；单栏为 nil。
-    private var dragSide: DiffSideBySideRow.Side? = nil
+    private var dragSide: DiffHunkSegment.Side? = nil
 
-    /// 当前绑定的块，两栏视图的各排由它排出。
-    private var hunk: DiffHunk? = nil
-
-    /// 两栏视图里旧版、新版两栏自上而下各排的显示行序号，空白格为 nil；第一次按排取范围时排出。
-    private var columns: (old: [Int?], new: [Int?])? = nil
+    /// 两栏视图里每个显示行只在哪一栏：删除行与它的无换行提示在左栏，新增行与它的提示在右栏；
+    /// 上下文行两栏都有，为 nil。
+    private var sides: [DiffHunkSegment.Side?] = []
 
     /// 初始没有块内容，挂载时绑定显示映射。
     public init() { }
@@ -60,12 +58,16 @@ public final class DiffLineSelectionCore {
     public func bind(_ hunk: DiffHunk) {
         guard isActive else { return }
 
-        // 两栏的各排跟着绑定的块重排
-        self.hunk = hunk
-        columns = nil
+        let display = DiffDisplayLine.rows(in: hunk)
+        let prefixes = Dictionary(uniqueKeysWithValues: hunk.lines.map { ($0.id, $0.prefix) })
+
+        // 每个显示行按所属逻辑行的前缀归栏；无换行提示自己没有前缀，跟着所属的行
+        sides = display.map { row in
+            [DiffHunkSegment.Side.old, .new].first { $0.prefix == prefixes[row.lineID] }
+        }
 
         let allowed = Set(hunk.combinedRanges == nil ? hunk.lines.filter(\.isChange).map(\.id) : [])
-        let next = DiffDisplayLine.rows(in: hunk).map { allowed.contains($0.lineID) ? $0.lineID : nil }
+        let next = display.map { allowed.contains($0.lineID) ? $0.lineID : nil }
 
         guard rows != next else { return }
 
@@ -79,8 +81,8 @@ public final class DiffLineSelectionCore {
     /// - Parameters:
     ///   - index: 按下的显示行序号。
     ///   - extending: 按住 ⇧ 时从范围起点扩选到这一行。
-    ///   - side: 两栏视图里按下的一栏，扩选与随后的拖动按排取范围；单栏为 nil，范围是连续的显示行。
-    public func begin(at index: Int, extending: Bool, side: DiffSideBySideRow.Side? = nil) {
+    ///   - side: 两栏视图里按下的一栏，扩选与随后的拖动按这一栏取范围；单栏为 nil，范围是连续的显示行。
+    public func begin(at index: Int, extending: Bool, side: DiffHunkSegment.Side? = nil) {
         guard isActive, rows.indices.contains(index) else { return }
 
         dragStart = index
@@ -90,6 +92,8 @@ public final class DiffLineSelectionCore {
         guard let id = rows[index] else { return }
 
         if extending {
+            // 扩选只增不减，随后的拖动沿用增选，不会取消刚扩选进来的行
+            dragSelecting = true
             extend(to: index, side: side)
         } else {
             dragSelecting = !selected.contains(id)
@@ -176,52 +180,29 @@ public final class DiffLineSelectionCore {
     }
 
     /// 无起点时取最后一个已选显示行，空选区则从块首开始；`side` 是两栏视图里点到的一栏，单栏为 nil。
-    private func extend(to index: Int, side: DiffSideBySideRow.Side?) {
+    private func extend(to index: Int, side: DiffHunkSegment.Side?) {
         let start = anchor ?? rows.indices.last { rows[$0].map { selected.contains($0) } ?? false } ?? 0
         anchor = start
 
         selected.formUnion(span(from: start, to: index, side: side).compactMap { rows[$0] })
     }
 
-    /// 从一个显示行到另一个显示行经过的显示行，含两端。
+    /// 从一个显示行到另一个显示行经过的显示行，含两端，按从起点到终点的顺序排列。
     ///
-    /// 单栏是两者之间连续的显示行，按从起点到终点的顺序排列。两栏按排计算：起点也在终点所在的一栏时，
-    /// 只经过这一栏里两排之间的格，顺序同样从起点到终点；起点在另一栏时，两栏里两排之间的格都经过。
+    /// 单栏，以及两栏里起点在另一栏时，经过两者之间连续的显示行，即按补丁的顺序取两点之间的全部改动行。
+    /// 两栏里起点也在终点所在的一栏时，只经过两者之间这一栏的增删行。
     ///
     /// - Parameters:
     ///   - start: 起点的显示行序号。
     ///   - end: 终点的显示行序号。
     ///   - side: 两栏视图里终点所在的一栏；单栏为 nil。
-    private func span(from start: Int, to end: Int, side: DiffSideBySideRow.Side?) -> [Int] {
-        guard let side else {
-            return start <= end ? Array(start ... end) : Array((end ... start).reversed())
-        }
+    private func span(from start: Int, to end: Int, side: DiffHunkSegment.Side?) -> [Int] {
+        let between = start <= end ? Array(start ... end) : Array((end ... start).reversed())
 
-        let near = column(side)
-        guard let last = near.firstIndex(of: end) else { return [] }
+        // 单栏与跨栏取两者之间的全部显示行；上下文行两栏都有，以它为起点算在终点这一栏
+        guard let side, (sides[start] ?? side) == side else { return between }
 
-        // 起点也在这一栏；上下文行两栏都有，以它为起点同样算在这一栏
-        if let first = near.firstIndex(of: start) {
-            let cells = near[min(first, last) ... max(first, last)].compactMap(\.self)
-            return first <= last ? cells : cells.reversed()
-        }
-
-        // 起点在另一栏：两栏的格都经过
-        let far = column(side == .old ? .new : .old)
-        guard let first = far.firstIndex(of: start) else { return [] }
-
-        let between = min(first, last) ... max(first, last)
-        return (near[between] + far[between]).compactMap(\.self)
-    }
-
-    /// 两栏视图里一栏自上而下各排的显示行序号，空白格为 nil。
-    private func column(_ side: DiffSideBySideRow.Side) -> [Int?] {
-        if columns == nil, let hunk {
-            let pairs = DiffSideBySideRow.rows(in: hunk)
-            columns = (pairs.map { $0.old?.position }, pairs.map { $0.new?.position })
-        }
-
-        return (side == .old ? columns?.old : columns?.new) ?? []
+        return between.filter { sides[$0] == side }
     }
 }
 

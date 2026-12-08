@@ -47,7 +47,7 @@ final class DiffLineSelection {
     }
 
     /// 按下即修改当前选区，块头计数仍保持上次发布值；`side` 是两栏视图里按下的一栏，单栏为 nil。
-    func begin(at index: Int, extending: Bool, side: DiffSideBySideRow.Side? = nil) {
+    func begin(at index: Int, extending: Bool, side: DiffHunkSegment.Side? = nil) {
         core.begin(at: index, extending: extending, side: side)
     }
 

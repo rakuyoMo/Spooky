@@ -76,7 +76,7 @@ final class DiffHunkTextContainer: NSView {
     var paintedSelection: Set<Int> = []
 
     /// 两栏视图里本栏所在的一侧；单栏为 nil。
-    private(set) var side: DiffSideBySideRow.Side?
+    private(set) var side: DiffHunkSegment.Side?
 
     /// 两栏视图里同一块的另一栏，行选择变化时一起重画。
     weak var peer: DiffHunkTextContainer?
@@ -136,7 +136,7 @@ final class DiffHunkTextContainer: NSView {
     /// 单栏按 `highlights` 铺行内高亮，两栏按 `fragments` 铺词级片段。
     func show(
         hunk: DiffHunk,
-        side: DiffSideBySideRow.Side? = nil,
+        side: DiffHunkSegment.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
         highlights: [Int: [Range<Int>]] = [:],

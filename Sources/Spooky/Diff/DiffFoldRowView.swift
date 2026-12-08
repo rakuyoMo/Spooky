@@ -56,7 +56,7 @@ final class DiffFoldRowView: NSView {
     /// 建立一栏里的折叠行。
     ///
     /// - Parameter side: 所在的一栏；旧版一栏镜像。
-    init(side: DiffSideBySideRow.Side) {
+    init(side: DiffHunkSegment.Side) {
         mirrored = side == .old
 
         super.init(frame: .zero)
