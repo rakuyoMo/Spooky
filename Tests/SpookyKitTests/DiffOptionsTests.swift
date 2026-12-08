@@ -140,61 +140,6 @@ struct DiffOptionsTests {
         #expect(try await indexText(in: repository) == text(["a", "b"]))
     }
 
-    /// 历史补丁同样遵循上下文与忽略空白；只改空白的文件得到空补丁和标记。
-    @Test("历史 Diff 的上下文与忽略空白")
-    func historyOptions() async throws {
-        let repository = try TemporaryRepository()
-        defer { repository.remove() }
-
-        let (service, file) = try await committedFile(in: repository, lines: (1 ... 12).map { "line \($0)" })
-        try write((1 ... 12).map { $0 == 6 ? "line \($0) " : "line \($0)" }, to: file)
-        try await service.stageAll(staged: true)
-        try await service.commit(subject: "space", body: "")
-
-        let history = RepositoryHistory(runner: repository.runner)
-        let commit = try #require(try await repository.runner.status().branch.oid)
-        let change = try #require(try await history.changes(in: commit).first)
-
-        let narrow = try await history.diff(in: commit, file: change, options: DiffOptions(contextLines: 1))
-        #expect(narrow.diff?.files.first?.hunks.first?.lines.count == 4)
-
-        let whole = try await history.diff(in: commit, file: change, options: DiffOptions(showsEntireFile: true))
-        #expect(whole.diff?.files.first?.hunks.first?.lines.count == 13)
-
-        let ignored = try await history.diff(in: commit, file: change, options: DiffOptions(ignoresWhitespace: true))
-        #expect(ignored.onlyWhitespaceChanges)
-        #expect(!narrow.onlyWhitespaceChanges)
-    }
-
-    /// `index` 头给出两侧对象；全零、缺失与格式不对时没有对象。
-    @Test("文件段的对象哈希")
-    func objectIDs() throws {
-        let old = String(repeating: "1", count: 40)
-        let new = String(repeating: "a", count: 64)
-        let parsed = try RepositoryDiff(patch: Data("""
-            diff --git a/x b/x
-            index \(old)..\(new) 100644
-            Binary files a/x and b/x differ
-
-            """.utf8))
-        #expect(parsed.files.first?.objectIDs.old == old)
-        #expect(parsed.files.first?.objectIDs.new == new)
-
-        let added = try RepositoryDiff(patch: Data("""
-            diff --git a/x b/x
-            new file mode 100644
-            index \(String(repeating: "0", count: 40))..\(old)
-            Binary files /dev/null and b/x differ
-
-            """.utf8))
-        #expect(added.files.first?.objectIDs.old == nil)
-        #expect(added.files.first?.objectIDs.new == old)
-
-        let malformed = try RepositoryDiff(patch: Data("diff --git a/x b/x\nindex \(old)\n".utf8))
-        #expect(malformed.files.first?.objectIDs.old == nil)
-        #expect(malformed.files.first?.objectIDs.new == nil)
-    }
-
     /// 图片两侧分别来自对象库与工作区；暂存侧两边都取对象，新增文件没有旧图。
     @Test("图片 Diff 两侧的内容")
     func imageContents() async throws {

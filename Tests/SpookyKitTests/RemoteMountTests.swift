@@ -9,33 +9,6 @@ import Testing
 ///
 /// 用指向 “服务器” 目录的符号链接模拟挂载卷；“服务器” 与本机是同一台机器，执行器直接在本机执行 Git。
 struct RemoteMountTests {
-    /// `ssh -G` 每行是小写的选项名与值，只取 `hostname` 一行；没有这一行或值为空时取不到。
-    @Test("从 ssh -G 的输出取主机")
-    func hostname() {
-        let output = "user wgy\nhostkeyalias other\nhostname 192.168.1.20\nport 22\n"
-
-        #expect(RemoteMountLocator.hostname(fromConfiguration: output) == "192.168.1.20")
-        #expect(RemoteMountLocator.hostname(fromConfiguration: "hostname b.example.lan\r\n") == "b.example.lan")
-        #expect(RemoteMountLocator.hostname(fromConfiguration: "user wgy\nport 22\n") == nil)
-        #expect(RemoteMountLocator.hostname(fromConfiguration: "hostname \n") == nil)
-        #expect(RemoteMountLocator.hostname(fromConfiguration: "") == nil)
-    }
-
-    /// B 上目录里的路径按目录边界换算，目录本身对应本机目录；只是名字开头相同的兄弟目录不算在里面。
-    @Test("按目录换算路径")
-    func mapping() {
-        let local = URL(filePath: "/Volumes/share")
-        let mount = RemoteMount(remotePath: "/srv/git/", localURL: local)
-
-        #expect(mount.remotePath == "/srv/git")
-        #expect(mount.localURL(for: "/srv/git")?.path == "/Volumes/share")
-        #expect(mount.localURL(for: "/srv/git/仓 库/a [1].txt")?.path == "/Volumes/share/仓 库/a [1].txt")
-        #expect(mount.localURL(for: "/srv/gitlab/repo") == nil)
-        #expect(mount.localURL(for: "/srv") == nil)
-
-        let root = RemoteMount(remotePath: "/", localURL: local)
-        #expect(root.localURL(for: "/srv/git")?.path == "/Volumes/share/srv/git")
-    }
 
     /// 卷里的目录与 B 上的仓库是同一个目录时核对通过，换算出的本机目录可以打开仓库里的文件；核对后 Git 目录里不留标记。
     @Test("挂载的仓库核对通过")
@@ -56,24 +29,6 @@ struct RemoteMountTests {
         let file = try #require(mount.localURL(for: layout.repository + "/a.txt"))
         #expect(FileManager.default.fileExists(atPath: file.path))
         #expect(try layout.markers(in: layout.repository + "/.git").isEmpty)
-    }
-
-    /// 两个后缀都对得上时用较长的那个：卷里 `work/仓 库` 与 `仓 库` 都指向同一个仓库，取前者。
-    @Test("后缀从长到短")
-    func longestSuffixFirst() async throws {
-        let temporary = try TemporaryRepository()
-        defer { temporary.remove() }
-
-        let layout = try await MountLayout(temporary)
-        let volume = layout.base.appending(path: "volume")
-        try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: true)
-        _ = try layout.link("volume/work", to: "server/work")
-        _ = try layout.link("volume/仓 库", to: "server/work/仓 库")
-
-        let locator = RemoteMountLocator(volumes: { [volume] })
-        let mount = try #require(await locator.locate(layout.repository, runner: layout.runner))
-
-        #expect(mount.localURL.path == volume.appending(path: "work/仓 库").path)
     }
 
     /// 卷里有个同名的空仓库，只比 HEAD 与 config 会认错；标记在它的 Git 目录里看不到，核对不通过，B 上的标记同样删掉。

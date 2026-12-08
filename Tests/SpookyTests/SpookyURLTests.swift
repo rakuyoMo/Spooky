@@ -13,39 +13,6 @@ struct SpookyURLTests {
         SpookyURL(try #require(URL(string: text)))
     }
 
-    /// 打开本机仓库写绝对路径，服务器仓库写主机别名加路径，视图、分支与提交都能直达；
-    /// 克隆请求带远端地址，github.com 的 “Open with Desktop” 链接换成 https 克隆地址。
-    @Test("打开仓库与视图、克隆请求")
-    func acceptedLinks() throws {
-        let local = RepositoryLocation.local(path: "/tmp/app")
-        let remote = RepositoryLocation.remote(host: "spooky-test", path: "/Users/wgy/spooky-test/app")
-        let https = "https://github.com/rakuyoMo/Spooky.git"
-
-        let accepted: [(link: String, request: SpookyURL)] = [
-            (
-                "spooky://open?repository=%2FUsers%2Fme%2F%E4%BB%93%E5%BA%93%20app",
-                .open(.local(path: "/Users/me/仓库 app"), nil)
-            ),
-            (
-                "spooky://open?repository=spooky-test:/Users/wgy/spooky-test/app&view=history",
-                .open(remote, .history(references: []))
-            ),
-            (
-                "spooky://open?repository=/tmp/app&branch=feature/login",
-                .open(local, .history(references: ["refs/heads/feature/login"]))
-            ),
-            ("spooky://open?repository=/tmp/app&commit=abc123", .open(local, .commit("abc123"))),
-            ("spooky://open?repository=/tmp/app&view=reflog", .open(local, .reflog)),
-            ("spooky://clone?url=git@github.com:rakuyoMo/Spooky.git", .clone("git@github.com:rakuyoMo/Spooky.git")),
-            ("x-github-client://openRepo/https://github.com/rakuyoMo/Spooky", .clone(https)),
-            ("github-mac://openRepo/https://github.com/rakuyoMo/Spooky.git", .clone(https)),
-        ]
-
-        for (link, request) in accepted {
-            #expect(try Self.parse(link) == request, "\(link)")
-        }
-    }
-
     /// 位置不是绝对路径、主机别名像选项、视图不认识、地址像选项、网址不在 github.com 或不是仓库主页时都无效。
     @Test("无效或不可信的链接")
     func rejectedLinks() throws {

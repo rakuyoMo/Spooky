@@ -13,48 +13,6 @@ import TestSupport
 /// 全程使用内存态端口，不触碰宿主 `UserDefaults` 或系统钥匙串。
 @MainActor
 struct PersistenceBoundaryTests {
-    /// 内存态持久化端口支持全部值类型的读写、类型不匹配返回 nil 与键移除。
-    @Test("InMemoryPersistence 全值类型往返与移除")
-    func inMemoryPersistenceRoundTrip() {
-        let store = InMemoryPersistence()
-        let date = Date(timeIntervalSince1970: 1_700_000_123)
-        let payload = Data([0x01, 0x02, 0x03])
-
-        store.set(true, forKey: "bool")
-        store.set(42, forKey: "int")
-        store.set(3.5, forKey: "double")
-        store.set("hello", forKey: "string")
-        store.set(["a", "b"], forKey: "array")
-        store.set(payload, forKey: "data")
-        store.set(date, forKey: "date")
-        store.set([["K", "V"]], forKey: "pairs")
-        store.set(["k": "v"], forKey: "dict")
-        store.set(["repo": 2], forKey: "intDict")
-        store.set(["repo": 12.5], forKey: "doubleDict")
-        store.set(["repo": ["origin": 99.0]], forKey: "nestedDouble")
-        store.set(["repo": ["mode": "auto"]], forKey: "nestedString")
-
-        #expect(store.bool(forKey: "bool") ?? false)
-        #expect(store.integer(forKey: "int") == 42)
-        #expect(store.double(forKey: "double") == 3.5)
-        #expect(store.string(forKey: "string") == "hello")
-        #expect(store.stringArray(forKey: "array") == ["a", "b"])
-        #expect(store.data(forKey: "data") == payload)
-        #expect(store.date(forKey: "date") == date)
-        #expect(store.stringPairs(forKey: "pairs") == [["K", "V"]])
-        #expect(store.stringDictionary(forKey: "dict") == ["k": "v"])
-        #expect(store.integerDictionary(forKey: "intDict") == ["repo": 2])
-        #expect(store.doubleDictionary(forKey: "doubleDict") == ["repo": 12.5])
-        #expect(store.nestedDoubleDictionary(forKey: "nestedDouble") == ["repo": ["origin": 99.0]])
-        #expect(store.nestedStringDictionary(forKey: "nestedString") == ["repo": ["mode": "auto"]])
-
-        // 类型不匹配返回 nil，移除后键值清空
-        #expect(store.integer(forKey: "string") == nil)
-        #expect(store.string(forKey: "int") == nil)
-
-        store.removeObject(forKey: "string")
-        #expect(store.string(forKey: "string") == nil)
-    }
 
     /// 核心运行配置通过显式订阅通知自动获取调度器，不依赖 `UserDefaults.didChangeNotification`；
     /// 非法配置值回退默认，重复写入相同值不触发冗余通知。

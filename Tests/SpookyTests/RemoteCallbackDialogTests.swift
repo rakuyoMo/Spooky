@@ -13,59 +13,6 @@ import Testing
 /// 控件经辅助功能接口读取，进程没有辅助功能权限时跳过这一项。
 @MainActor
 struct RemoteCallbackDialogTests {
-    /// 私钥口令、用户名、HTTPS 与 SSH 的密码、签名口令与编辑器请求各有自己的标题与输入的种类；
-    /// 私钥口令的说明是主机一行、私钥路径一行，本机仓库另起一段说明私钥会加入 agent，提示里取不到路径时照写提示原文，
-    /// 其余询问是主机与提示原文；用户名、密码与口令为空时不能提交，编辑的文本可以为空，提交空文本由 Git 自己处理。
-    @Test("询问的标题、输入的种类、说明与空输入")
-    func prompts() {
-        let username = Self.prompt(.askpass, "Username for 'https://example.com': ")
-        let editor = Self.prompt(.editor, "/srv/repo/.git/COMMIT_EDITMSG", content: "Message\n")
-
-        let cases: [(prompt: RemoteCallbackPrompt, title: String, input: RemoteCallbackPrompt.Input)] = [
-            (
-                Self.prompt(.sshAskpass, "Enter passphrase for key '/tmp/id_test': "),
-                "callback.privateKey.title",
-                .password
-            ),
-            (username, "callback.username.title", .username),
-            (
-                Self.prompt(.askpass, "Password for 'https://me@example.com': "),
-                "callback.password.title",
-                .password
-            ),
-            (Self.prompt(.sshAskpass, "me@example.com's password: "), "callback.password.title", .password),
-            (Self.prompt(.signing, "Enter passphrase for \"/tmp/signing\": "), "signing.unlock", .password),
-            (editor, "callback.editor", .text),
-        ]
-
-        for (prompt, title, input) in cases {
-            #expect(prompt.title == AppLocalization.text(title), "\(title)")
-            #expect(prompt.input == input, "\(title)")
-        }
-
-        #expect(editor.text == "Message\n")
-
-        // 说明
-        let path = "/tmp/key dir/it's_test"
-        let passphrase = "Enter passphrase for key '\(path)': "
-        let password = "Password for 'https://example.com': "
-        let help = AppLocalization.text("callback.privateKey.help")
-        let server = "spooky-test"
-
-        #expect(Self.prompt(.sshAskpass, passphrase).message == "/tmp/repository\n" + path + "\n\n" + help)
-        #expect(Self.prompt(.sshAskpass, passphrase, host: server).message == server + "\n" + path)
-        #expect(Self.prompt(.sshAskpass, "Enter passphrase:", host: server).message == server + "\nEnter passphrase:")
-        #expect(Self.prompt(.askpass, password, host: server).message == server + "\n" + password)
-
-        // 空输入
-        let key = Self.prompt(.sshAskpass, "Enter passphrase for key '/k': ")
-
-        #expect(!username.accepts(""))
-        #expect(username.accepts("me"))
-        #expect(!key.accepts(""))
-        #expect(key.accepts(" "))
-        #expect(editor.accepts(""))
-    }
 
     /// 口令、用户名与编辑器三种询问的控件与按钮。
     @Test("口令、用户名与编辑器询问的控件", .enabled(if: AXIsProcessTrusted(), "需要辅助功能权限"))

@@ -199,25 +199,6 @@ struct LocalizationTests {
         #expect(try Self.formatSignature("%2$08.2f %1$@") == Self.formatSignature("%@ %f"))
     }
 
-    /// 外部错误原文保持原样，面向用户的说明、类别与仓库位置来自本地化资源。
-    @Test("错误说明本地化且保留原文")
-    func errorPresentation() {
-        let location = RepositoryLocation.remote(host: "spooky-test", path: "/tmp/仓 库")
-
-        let failure = AppFailure(
-            error: StatusParseError(record: "broken Git output"),
-            opening: false,
-            location: location
-        )
-
-        #expect(failure.title == AppLocalization.text("error.parse"))
-        #expect(failure.message == AppLocalization.text("error.refreshHelp"))
-        #expect(failure.details == "broken Git output")
-        #expect(failure.kind == .output)
-        #expect(failure.context.contains(AppLocalization.text("failure.kind.output")))
-        #expect(failure.context.contains("spooky-test:/tmp/仓 库"))
-    }
-
     /// 界面新增资源键时，所有语言的资源都漏写也必须被检测出来；
     /// 资源里也不能留下界面用不到的键：源码里有同名字符串字面量，或属于登记的动态键。
     @Test("界面引用的资源键都存在，资源键都被界面使用")

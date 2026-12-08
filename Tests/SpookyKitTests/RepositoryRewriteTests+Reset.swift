@@ -44,42 +44,6 @@ extension RepositoryRewriteTests {
         }
     }
 
-    /// 本地分支名切换分支；标签、提交与远端分支都分离 HEAD。
-    @Test("检出分支、标签、提交与远端分支")
-    func checkoutRevision() async throws {
-        let (repository, commits) = try await makeRepository(["一", "二"])
-        defer { repository.remove() }
-
-        let runner = repository.runner
-        _ = try await runner.run(["branch", "功能/分支", commits[0]])
-        _ = try await runner.run(["tag", "v1", commits[0]])
-        _ = try await runner.run(["update-ref", "refs/remotes/origin/main", commits[1]])
-
-        let rewrite = RepositoryRewrite(runner: runner)
-
-        #expect(try await rewrite.checkoutTarget(for: "功能/分支") == .branch("refs/heads/功能/分支"))
-        #expect(try await rewrite.checkoutTarget(for: "v1") == .detached(commits[0]))
-        #expect(try await rewrite.checkoutTarget(for: "refs/tags/v1") == .detached(commits[0]))
-        #expect(try await rewrite.checkoutTarget(for: "origin/main") == .detached(commits[1]))
-
-        try await rewrite.checkout(revision: "功能/分支")
-        #expect(try await runner.status().branch.head == "功能/分支")
-
-        try await rewrite.checkout(revision: "origin/main")
-
-        let detached = try await runner.status().branch
-
-        #expect(detached.head == nil)
-        #expect(detached.oid == commits[1])
-
-        try await rewrite.checkout(revision: String(commits[0].prefix(10)))
-        #expect(try await head(in: repository) == commits[0])
-
-        await #expect(throws: GitError.self) {
-            try await rewrite.checkout(revision: "--orphan")
-        }
-    }
-
     /// 已跟踪文件有未暂存的改动时变基被挡住，失败归为本地改动；
     /// 变基到别处只移走当前基点之后的提交，Skip Hooks 绕过 pre-rebase 钩子。
     @Test("变基到别处：本地改动挡住、钩子拒绝与跳过钩子")

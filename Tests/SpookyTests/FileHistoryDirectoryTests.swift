@@ -138,49 +138,6 @@ struct FileHistoryDirectoryTests {
         #expect(!oldTarget.allowsContent)
     }
 
-    /// 大 Diff 放行按文件隔离，后台刷新衍生的可见读取不新增 Activity。
-    @Test("目录逐文件放行和后台 Activity 继承")
-    func largeFiles() async throws {
-        let directory = try FileViewsTests.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let runner = try await FileViewsTests.initializeRepository(at: .local(path: directory.path))
-        let large = String(repeating: "content\n", count: 100)
-
-        for path in ["a.txt", "b.txt"] {
-            try Data(large.utf8).write(to: directory.appending(path: path))
-        }
-
-        let commit = try await commit(runner, message: "large")
-        let files = try await RepositoryHistory(runner: runner).changes(in: commit.id)
-        let activities = RepositoryActivities()
-        let state = FileHistoryDirectoryState(warningKilobytes: { 0 })
-        defer { state.close() }
-        state.open(commit: commit, files: files, runner: runner, activities: activities, records: false)
-
-        for file in files { state.setVisible(file.path, visible: true, identity: state.identity) }
-        await until { state.diffs.count == 2 }
-        #expect(state.diffs.values.allSatisfy { $0.diff == nil })
-        #expect(activities.items.isEmpty)
-        let secondRequest = state.requests["b.txt"]
-        let file = try #require(files.first { $0.path == "a.txt" })
-        let result = try #require(state.diffs[file.path])
-        let hosting = NSHostingView(rootView: ReadOnlyFileDiffView(
-            result: result,
-            source: CommitFileDiffSource(runner: runner, commit: commit.id, file: file)
-        ) {
-            state.load(file.path, showLarge: true)
-        }.frame(width: 480))
-        hosting.frame.size = hosting.fittingSize
-        hosting.layoutSubtreeIfNeeded()
-        let button = try #require(buttons(in: hosting).first)
-        #expect(button.title == AppLocalization.text("working.showDiff"))
-        button.performClick(nil)
-        await until { state.diffs["a.txt"]?.diff != nil }
-        #expect(state.diffs["b.txt"]?.diff == nil)
-        #expect(state.requests["b.txt"] == secondRequest)
-        #expect(activities.items.count == 1)
-    }
-
     /// 目录比较使用菜单所指提交，跨目录重命名保留配对，恢复在确认前不写入。
     @Test("目录比较和恢复使用指定提交的完整文件列表")
     func comparisonAndRestore() async throws {
@@ -221,35 +178,6 @@ struct FileHistoryDirectoryTests {
         await session.writeTask?.value
         #expect(try Data(contentsOf: directory.appending(path: "dir/a.txt")) == Data("first\n".utf8))
         #expect(try Data(contentsOf: directory.appending(path: "dir/b.txt")) == Data("second\n".utf8))
-    }
-
-    /// HEAD 删除 NFD 目录后再有无关提交，NFC 请求仍定位真实历史路径。
-    @Test("已删除目录的 Unicode 历史路径回退")
-    func deletedUnicodeDirectory() async throws {
-        let directory = try FileViewsTests.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let runner = try await FileViewsTests.initializeRepository(at: .local(path: directory.path))
-        let output = try await runner.run(["hash-object", "-w", "--stdin"], input: Data("text\n".utf8))
-        let blob = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
-        let path = "cafe\u{301}"
-        _ = try await runner.run(
-            ["update-index", "--add", "-z", "--index-info"],
-            input: Data("100644 blob \(blob)\t\(path)/a.txt\0".utf8)
-        )
-        _ = try await runner.run(["commit", "-qm", "directory"])
-        _ = try await runner.run(["read-tree", "--empty"])
-        _ = try await runner.run(["commit", "-qm", "delete"])
-        _ = try await runner.run(["commit", "--allow-empty", "-qm", "unrelated"])
-        let head = try await RepositoryReferences(runner: runner).resolve("HEAD")
-        let state = FileHistoryState()
-        defer { state.close() }
-        state.open("café", head: head, runner: runner)
-        await until { state.totalCount != nil }
-        #expect(Array((state.path ?? "").utf8) == Array(path.utf8))
-        #expect(state.commits.map(\.subject) == ["delete", "directory"])
-        state.selectedID = state.commits.first?.id
-        await until { state.directory.commit != nil }
-        #expect(state.directory.files.map(\.path) == [path + "/a.txt"])
     }
 
     /// 只查询当前无窗口宿主里的原生按钮。

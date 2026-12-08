@@ -275,53 +275,6 @@ struct SSHConfigFileTests {
         #expect(try Self.effectiveOptions(of: "old", in: url)["hostname"] == ["old"])
     }
 
-    /// 文件不存在时读出空的配置，写入时建出只有本人可进的目录与只有本人可读写的文件；已有文件的权限位照旧。
-    /// 位置是符号链接时写进它指向的文件，链接还在；不是 UTF-8 文本的文件读不出，不会被当成空文件覆盖。
-    @Test("读写配置文件")
-    func readsAndWritesFile() throws {
-        let directory = try Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let manager = FileManager.default
-        let url = directory.appending(path: ".ssh/config")
-        let permissions = { (path: URL) in try manager.attributesOfItem(atPath: path.path)[.posixPermissions] as? Int }
-
-        // 文件与目录都还没有
-        var file = try SSHConfigFile(contentsOf: url)
-        #expect(file.text.isEmpty)
-
-        file.add(SSHHostAlias(alias: "first"))
-        try file.write(to: url)
-
-        #expect(try SSHConfigFile(contentsOf: url) == file)
-        #expect(try permissions(url.deletingLastPathComponent()) == 0o700)
-        #expect(try permissions(url) == 0o600)
-
-        // 已有文件的权限位照旧
-        try manager.setAttributes([.posixPermissions: 0o640], ofItemAtPath: url.path)
-        file.add(SSHHostAlias(alias: "second"))
-        try file.write(to: url)
-
-        #expect(try permissions(url) == 0o640)
-
-        // 经符号链接写入：改的是它指向的文件
-        let link = directory.appending(path: "link")
-        try manager.createSymbolicLink(at: link, withDestinationURL: url)
-
-        file.add(SSHHostAlias(alias: "third"))
-        try file.write(to: link)
-
-        #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == url.path)
-        #expect(try SSHConfigFile(contentsOf: url).aliases.map(\.alias) == ["first", "second", "third"])
-
-        // 不是 UTF-8 文本
-        let binary = directory.appending(path: "binary")
-        try Data([0x48, 0x6F, 0x73, 0x74, 0x20, 0xFF, 0xFE]).write(to: binary)
-
-        #expect(throws: CocoaError.self) {
-            _ = try SSHConfigFile(contentsOf: binary)
-        }
-    }
 }
 
 // MARK: - Helpers

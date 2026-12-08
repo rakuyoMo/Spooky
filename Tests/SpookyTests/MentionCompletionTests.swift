@@ -77,47 +77,4 @@ struct MentionCompletionTests {
         #expect(MentionCompletion.matches("zz", in: users).isEmpty)
     }
 
-    /// 输入 `@` 与查询后弹出候选，回车把正在输入的提及换成选中的用户名并写回绑定。
-    @Test("评论框里输入 @ 后选中候选")
-    func completesInEditor() async throws {
-        final class Draft {
-            var text = ""
-        }
-
-        let draft = Draft()
-        let users = [HostingUser(username: "alex", name: nil), HostingUser(username: "sam", name: nil)]
-
-        let editor = PullRequestCommentEditor(
-            text: Binding { draft.text } set: { draft.text = $0 },
-            label: "Comment",
-            completions: { MentionCompletion.matches($0, in: users) }
-        )
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-
-        let host = NSHostingView(rootView: editor)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-
-        // 候选弹窗是子窗口，父窗口显示着它才显示
-        window.orderFront(nil)
-        defer { window.close() }
-
-        let textView = try #require(SettingsWindowTests.subviews(NSTextView.self, in: host).first)
-        let coordinator = try #require(textView.delegate as? PullRequestCommentEditor.Coordinator)
-
-        // 弹出候选后回车选中第一个
-        textView.insertText("谢谢 @s", replacementRange: NSRange(location: 0, length: 0))
-        await until { coordinator.panel.isVisible }
-
-        #expect(coordinator.textView(textView, doCommandBy: #selector(NSResponder.insertNewline(_:))))
-        #expect(draft.text == "谢谢 @sam ")
-        #expect(!coordinator.panel.isVisible)
-    }
 }

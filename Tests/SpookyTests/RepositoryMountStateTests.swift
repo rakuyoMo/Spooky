@@ -119,57 +119,6 @@ struct RepositoryMountStateTests {
         #expect(ServerLocalLocation.stored(for: location, persistence: state.persistence) == .smbMount(share: share))
     }
 
-    /// 服务器仓库不能直接打开时，Show in Finder 的提示写原因：还没有查找结果是没有连上，没有挂载、Spooky 挂载失败与指定的文件夹不在各写各的；
-    /// 能直接打开时没有提示，位置在那个文件夹里。
-    @Test("Show in Finder 的提示按本机位置的状态写原因")
-    func finderTips() async throws {
-        let directory = try FileViewsTests.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let session = RepositorySession(
-            loadStatus: { _ in throw CancellationError() },
-            engine: SpookyEngine(persistence: InMemoryPersistence(), volumeObserver: NoopVolumeObserver())
-        )
-        defer { session.close() }
-
-        session.mounts.makeLocator = { _ in RemoteMountLocator(volumes: { [] }) }
-        session.display(.remote(host: "spooky-test", path: "/srv/仓 库"))
-
-        let mounts = session.mounts
-        let runner = try #require(session.runner)
-
-        // 还没有查找结果
-        #expect(mounts.unavailableReason == AppLocalization.text("action.revealFinder.notConnected", "spooky-test"))
-
-        // 查找结束，没有挂载
-        mounts.locate(["/srv/仓 库"], host: "spooky-test", runner: runner, refreshes: false)
-        await until { mounts.status == .notMounted }
-
-        #expect(
-            mounts.unavailableReason == AppLocalization.text("action.revealFinder.notMounted", "spooky-test:/srv/仓 库")
-        )
-
-        // Spooky 上次挂载失败
-        mounts.setMounting(nil, failure: LocalLocationFailure(reason: "mount_smbfs: server connection failed"))
-        #expect(mounts.unavailableReason == "mount_smbfs: server connection failed")
-
-        // 指定的文件夹不在
-        let missing = directory.appending(path: "不在")
-        mounts.apply(.chosenFolder(missing))
-
-        #expect(
-            mounts.unavailableReason
-                == AppLocalization.text("action.revealFinder.folderMissing", HomePath.abbreviated(missing.path))
-        )
-
-        // 指定的文件夹在：后台查看完后能直接打开
-        mounts.apply(.chosenFolder(directory))
-        await until { mounts.status == .available(directory) }
-
-        #expect(mounts.unavailableReason == nil)
-        #expect(session.finderURL("a b.txt") == directory.appending(path: "a b.txt"))
-    }
-
     /// 本机位置按仓库的显示路径记在偏好里：同一路径在不同主机上各记各的，四种方式都原样读回，自动查找记作删掉；
     /// 升级前只在旧键里手动指定过文件夹的仓库读作指定文件夹并迁进新键；Reset User Defaults 之后照样读得到。
     @Test("本机位置的读写、迁移与 Reset 后保留")

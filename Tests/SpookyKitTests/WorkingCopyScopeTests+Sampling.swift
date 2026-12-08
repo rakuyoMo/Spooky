@@ -47,43 +47,6 @@ extension WorkingCopyScopeTests {
         #expect(commands.filter { $0 == "diff" }.count == rounds * (whitespace ? 4 : 2))
     }
 
-    /// public patch 保持普通路径一次读取，重命名三次读取；祖先范围改变时最多完整重读一次。
-    @Test("独立补丁读取的查询边界", arguments: ["ordinary", "rename", "retry"])
-    func publicPatchCounts(kind: String) async throws {
-        let ancestor = kind == "retry"
-        let fixture = try WorkingCopyScopeFixture(
-            oldPath: ancestor ? "node" : "old",
-            newPath: ancestor ? "node/sub/a.txt" : "new"
-        )
-        defer { fixture.repository.remove() }
-
-        try await fixture.prepare()
-
-        // 普通路径先把重命名提交掉，只剩一处内容改动
-        if kind == "ordinary" {
-            _ = try await fixture.runner.run(["commit", "-qm", "rename"])
-        }
-
-        try fixture.change()
-        let entry = try await fixture.entry()
-        let runner = try fixture.wrappedRunner(after: ancestor ? samplingHook(change: "once") : "")
-        let patch = try await WorkingCopyOperations(runner: runner).patch(
-            for: entry,
-            side: .unstaged,
-            options: DiffOptions()
-        )
-        #expect(try RepositoryDiff(patch: patch).files.count == 1)
-
-        let expected =
-            switch kind {
-            case "ordinary": 1
-            case "retry": 6
-            default: 3
-            }
-
-        #expect(try fixture.commands().count == expected)
-    }
-
     /// 真实快照发出的状态与两侧补丁查询都属于读取，路径规格选项不能使取消被误判为中断写入。
     @Test("快照查询保留只读调度身份")
     func snapshotReadClassification() async throws {

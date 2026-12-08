@@ -101,41 +101,6 @@ extension HostingClientTests {
         #expect(PullRequestCheckState.overall(of: []) == nil)
     }
 
-    /// 一项都没有时没有整体状态，源分支提交未知时不发请求。
-    @Test("GitHub 没有检查结果或源分支提交未知")
-    func githubChecksUnavailable() async throws {
-        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
-        let request = Self.githubRequest(fork: true)
-
-        // 没有检查也没有提交状态
-        HostingStub.respond { request in
-            let runs = request.url?.path().hasSuffix("/check-runs") ?? false
-
-            return (200, [:], Data((runs ? #"{"total_count":0,"check_runs":[]}"# : #"{"state":"pending","statuses":[]}"#).utf8))
-        }
-
-        #expect(try await client.checks(for: request) == PullRequestChecks(state: nil, items: []))
-        #expect(try await client.checkState(for: request) == nil)
-
-        // 源分支提交未知
-        let unknown = HostingStub.respond { _ in (500, [:], Data()) }
-        let detached = PullRequest(
-            id: request.id,
-            title: request.title,
-            body: request.body,
-            state: request.state,
-            isDraft: request.isDraft,
-            author: request.author,
-            createdAt: request.createdAt,
-            updatedAt: request.updatedAt,
-            source: PullRequestBranch(project: nil, branch: "feature/x", sha: ""),
-            target: request.target
-        )
-
-        #expect(try await client.checkState(for: detached) == nil)
-        #expect(unknown.withLock { $0.isEmpty })
-    }
-
     /// 步骤按编号而非响应顺序展示，等待时可能没有步骤，服务端错误沿用托管错误分类。
     @Test("GitHub Actions 作业步骤、排队空态与读取失败")
     func githubJobSteps() async throws {

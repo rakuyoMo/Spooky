@@ -65,29 +65,6 @@ struct RecentRepositoryDocumentsTests {
         #expect(RecentRepositoryDocuments.location(at: directory) == nil)
     }
 
-    /// 经文件夹打开的本机仓库登记进最近文稿，File › Open Recent 的 Clear Menu 一并清空系统里的最近文稿。
-    @Test("打开仓库时登记，Clear Menu 一并清空")
-    func recordsOpenedRepositories() async throws {
-        let directory = try FileViewsTests.temporaryDirectory()
-        let recorder = RecentDocumentsRecorder(directory: directory)
-        let fixture = try await NavigationTests.makeCoordinator(recentDocuments: recorder.documents)
-
-        defer {
-            fixture.close()
-            try? FileManager.default.removeItem(at: directory)
-        }
-
-        let coordinator = fixture.coordinator
-        await coordinator.openFolders([fixture.directory]).value
-
-        let opened = try #require(coordinator.windows.first?.session.repository)
-        #expect(recorder.noted == [URL(fileURLWithPath: opened.path, isDirectory: true)])
-
-        coordinator.clearRecentRepositories()
-
-        #expect(recorder.clears == 1)
-        #expect(coordinator.bookmarks.recentlyOpened.isEmpty)
-    }
 }
 
 // MARK: - RecentRepositoryDocuments

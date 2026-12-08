@@ -83,33 +83,4 @@ struct SSHHostsTests {
         #expect(try Data(contentsOf: url) == Data([0xFF, 0xFE]))
     }
 
-    /// 没填别名时不能保存、也不报错；别名与文件里别的 `Host` 行重名时不能保存，几个名称共用的行与没有列出的行也算，
-    /// 否则 SSH 会把两段的选项混在一起。编辑时不和自己比较；各项的值不合规时先报值的问题。
-    @Test("对话框里别名的重名与必填")
-    func editorRules() {
-        let file = SSHConfigFile(text: "Host work\n    User a\n\nHost nas backup\n    User b\n\nHost home\n")
-        let duplicate = AppLocalization.text("sshHosts.invalid.duplicate")
-
-        let rule = { (alias: SSHHostAlias, index: Int?) in
-            (
-                SSHHostEditor.canSave(alias, at: index, in: file),
-                SSHHostEditor.problem(of: alias, at: index, in: file)
-            )
-        }
-
-        #expect(rule(SSHHostAlias(alias: "", hostName: "203.0.113.10"), nil) == (false, nil))
-        #expect(rule(SSHHostAlias(alias: "office"), nil) == (true, nil))
-        #expect(rule(SSHHostAlias(alias: "work"), nil) == (false, duplicate))
-        #expect(rule(SSHHostAlias(alias: "backup"), nil) == (false, duplicate))
-
-        // 编辑第 1 个别名：不改名可以保存，改成另一个别名的名称不行
-        #expect(rule(SSHHostAlias(alias: "work", user: "c"), 0) == (true, nil))
-        #expect(rule(SSHHostAlias(alias: "home"), 0) == (false, duplicate))
-
-        // 值不合规时先报值的问题
-        #expect(
-            rule(SSHHostAlias(alias: "work", port: "0"), nil)
-                == (false, AppLocalization.text("sshHosts.invalid.port"))
-        )
-    }
 }

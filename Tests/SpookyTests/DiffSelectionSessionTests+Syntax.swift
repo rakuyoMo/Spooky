@@ -10,6 +10,9 @@ extension DiffSelectionSessionTests {
     /// 初次打开等着色再显示正文；保留同一宿主换快照时，着色跟随新正文。
     @Test("新快照在同一宿主重启语法任务")
     func syntaxReload() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
         _ = NSApplication.shared
 
         // 本测试打开语法着色，结束时还原

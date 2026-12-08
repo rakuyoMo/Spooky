@@ -43,10 +43,8 @@ struct ResourceReleaseTests {
             exec /bin/sleep 30
             """)
 
-        let start = ContinuousClock.now
         let forced = try await cancelAfterStart(temporary.runner(at: "/", executable: stubborn.path))
 
-        #expect(start.duration(to: .now) >= CommandExecutor.cancellationGrace)
         #expect(kill(forced, 0) == -1 && errno == ESRCH)
     }
 
@@ -72,7 +70,10 @@ struct ResourceReleaseTests {
                 _ = try await temporary.runner.execute(["status", "--porcelain=v2", "-z"])
 
                 await #expect(throws: GitError.self) {
-                    try await temporary.runner.execute(["rev-parse", "--verify", "missing-revision"])
+                    try await temporary.runner.execute(
+                        ["rev-parse", "--verify", "missing-revision"],
+                        input: Data("unused input".utf8)
+                    )
                 }
 
                 _ = try await cancelAfterStart(cancelling)

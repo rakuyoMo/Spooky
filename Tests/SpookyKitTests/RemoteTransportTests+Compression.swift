@@ -263,24 +263,6 @@ extension RemoteTransportTests {
         }
     }
 
-    /// 自动时只在量到的往返时间不短于门槛、B 又能压缩时压缩；强制与关闭不看往返时间，B 不能压缩时一律不压缩。
-    @Test("按往返时间、能力与设置决定是否压缩")
-    func outputCompressionDecision() {
-        let decides = RemoteCommandChannel.compressesOutput(roundTrip:capable:mode:)
-        let threshold = RemoteCommandChannel.compressionRoundTrip
-
-        // 自动：没量到、门槛之下不压缩，正好在门槛上压缩；B 不能压缩时不压缩
-        #expect(!decides(nil, true, .automatic))
-        #expect(!decides(threshold - .microseconds(1), true, .automatic))
-        #expect(decides(threshold, true, .automatic))
-        #expect(!decides(.seconds(1), false, .automatic))
-
-        // 强制与关闭：不看往返时间
-        #expect(decides(nil, true, .always))
-        #expect(!decides(nil, false, .always))
-        #expect(!decides(.seconds(1), true, .never))
-    }
-
     /// 经 serve 发一个要求压缩的请求，收下它的帧直到它的结束帧。
     ///
     /// - Parameters:

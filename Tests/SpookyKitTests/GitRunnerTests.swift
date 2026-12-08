@@ -1,9 +1,11 @@
 import Foundation
-import OSLog
+import SpookyDomain
 import Synchronization
 import Testing
 
 @testable import SpookyMacAdapters
+
+// MARK: - GitRunnerTests
 
 /// git 调用的拼装与执行
 struct GitRunnerTests {
@@ -28,26 +30,35 @@ struct GitRunnerTests {
         #expect(options.contains("StrictHostKeyChecking=yes"))
     }
 
-    /// 参数里可能有带凭据的地址，失败日志只能留下子命令名、退出码与错误类别。
+    /// 失败诊断只包含子命令、退出码与类别，凭据不进入消息或字段。
     @Test("Git 失败日志只记子命令名，不记参数")
     func failureLogOmitsArguments() async throws {
-        let temporary = try TemporaryRepository()
+        let diagnostics = RecordingGitDiagnostics()
+        let transport = TransportRuntime(crypto: AppleCryptoAndRandom(), diagnostics: diagnostics)
+        let temporary = try TemporaryRepository(transport: transport)
         defer { temporary.remove() }
 
         try await temporary.initialize()
 
-        // 不存在的修订让 git show 以 128 退出；修订名充当可识别的假凭据
+        // 使用唯一的假凭据触发真实 Git 失败，诊断端口在命令返回前收到记录。
         let secret = "spooky-secret-" + UUID().uuidString
-        let started = Date()
 
         await #expect(throws: GitError.self) {
             try await temporary.runner.execute(["show", secret])
         }
 
-        let messages = try await loggedMessages(since: started) { $0.contains("show") }
+        let records = diagnostics.records.withLock { $0 }
+        let record = try #require(records.first)
 
-        #expect(messages.contains { $0.contains("show") && $0.contains("128") })
-        #expect(!messages.contains { $0.contains(secret) })
+        #expect(records.count == 1)
+        #expect(record.category == "GitRunner" && record.level == .error)
+        #expect(record.message == "Git 子命令失败")
+        #expect(record.fields == [
+            DiagnosticEntry("子命令", .public("show")),
+            DiagnosticEntry("退出码", .public("128")),
+            DiagnosticEntry("类别", .public("commandFailed")),
+        ])
+        #expect(!String(describing: records).contains(secret))
     }
 
     /// 服务器上规范等价、字节不同的两个仓库各用各的连接，命令不会送进另一个仓库；本机路径与 macOS 文件系统一样不区分规范化。
@@ -141,31 +152,35 @@ struct GitRunnerTests {
         }
     }
 
-    /// 读取本进程在指定时间之后写入的应用日志，出现目标条目或重试用尽为止。
-    ///
-    /// 系统日志没有可等的写入事件，只能重读；日志库按创建时刻取快照，所以每次重试都重新打开。
-    /// 上限放宽到整套测试并行、日志写入排队时也能读到。
-    private func loggedMessages(
-        since date: Date,
-        until found: (String) -> Bool
-    ) async throws -> [String] {
-        let predicate = NSPredicate(format: "subsystem == %@", "com.rakuyo.spooky")
-        var messages: [String] = []
+}
 
-        for _ in 0 ..< 50 {
-            let store = try OSLogStore(scope: .currentProcessIdentifier)
+// MARK: - RecordingGitDiagnostics
 
-            messages = try store
-                .getEntries(at: store.position(date: date), matching: predicate)
-                .compactMap { ($0 as? OSLogEntryLog)?.composedMessage }
+/// 在调用线程上捕获结构化诊断，核对隐私字段不依赖系统日志入库。
+private final class RecordingGitDiagnostics: DiagnosticsPort {
+    /// 一条完整诊断，保留消息与字段以检查敏感参数。
+    struct Record {
+        /// 发出诊断的类型名。
+        let category: String
 
-            if messages.contains(where: found) {
-                break
-            }
+        /// 诊断的严重级别。
+        let level: DiagnosticLevel
 
-            try await Task.sleep(for: .milliseconds(200))
+        /// 不包含用户数据的事件说明。
+        let message: String
+
+        /// 已标注隐私级别的字段。
+        let fields: [DiagnosticEntry]
+    }
+
+    /// 端口收到的全部记录。
+    let records = Mutex<[Record]>([])
+
+    /// 原样收下消息与字段，测试可以检查完整输入。
+    func log(category: String, level: DiagnosticLevel, message: String, fields: [DiagnosticEntry]) {
+        // Git 失败可能并行到达，追加与测试读取使用同一把锁。
+        records.withLock {
+            $0.append(Record(category: category, level: level, message: message, fields: fields))
         }
-
-        return messages
     }
 }

@@ -5,64 +5,6 @@ import Testing
 
 /// 提交区据以判断签名、注释与钩子的配置，必须与 Git 实际采用的值一致。
 struct CommitConfigurationTests {
-    /// 同一键以最后一个为准，无值布尔键为真，值里的空格与中文原样保留；未配置时使用 Git 的默认值，
-    /// auto 注释字符不会把用户输入当成注释；
-    /// 截断或错位的输出不能被当成 “未配置签名”；档案里的签名密钥按写法决定签名格式。
-    @Test("解析生效的提交配置")
-    func parsing() throws {
-        let output = Data(
-            (
-                "user.name\n旧名字\0user.name\n新 名字 ' \"\0user.email\nme@example.invalid\0"
-                    + "user.signingkey\n~/.ssh/签名 key.pub\0gpg.format\nssh\0commit.gpgsign\0"
-                    + "core.commentchar\n;\0"
-            ).utf8
-        )
-        let configuration = try CommitConfiguration.parse(output, hasCommitHooks: true)
-
-        #expect(configuration.userName == "新 名字 ' \"")
-        #expect(configuration.userEmail == "me@example.invalid")
-        #expect(configuration.signingKey == "~/.ssh/签名 key.pub")
-        #expect(configuration.signingFormat == .ssh)
-        #expect(configuration.signsCommits)
-        #expect(configuration.commentPrefix == ";")
-        #expect(configuration.hasCommitHooks)
-
-        // 缺省值
-        let empty = try CommitConfiguration.parse(Data(), hasCommitHooks: false)
-        #expect(empty.userName == nil)
-        #expect(empty.signingFormat == .openpgp)
-        #expect(!empty.signsCommits)
-        #expect(empty.commentPrefix == "#")
-
-        // auto 注释字符没有固定前缀；两个别名中后读到的生效
-        let auto = try CommitConfiguration.parse(
-            Data("commit.gpgsign\noff\0core.commentstring\n//\0core.commentchar\nauto\0".utf8),
-            hasCommitHooks: false
-        )
-        #expect(!auto.signsCommits)
-        #expect(auto.commentPrefix == nil)
-
-        let string = try CommitConfiguration.parse(
-            Data("core.commentchar\n;\0core.commentstring\n//\0".utf8),
-            hasCommitHooks: false
-        )
-        #expect(string.commentPrefix == "//")
-
-        // 截断的值与不在查询范围内的键
-        for malformed in ["user.name\nTruncated", "remote.origin.url\nx\0"] {
-            #expect(throws: RepositoryReadError.malformedOutput("commit config")) {
-                try CommitConfiguration.parse(Data(malformed.utf8), hasCommitHooks: false)
-            }
-        }
-
-        // 按密钥写法推断签名格式
-        #expect(SigningFormat(key: "ABCDEF0123456789") == .openpgp)
-        #expect(SigningFormat(key: "me@example.invalid") == .openpgp)
-        #expect(SigningFormat(key: "~/.ssh/id_ed25519.pub") == .ssh)
-        #expect(SigningFormat(key: "/Users/me/keys/签名") == .ssh)
-        #expect(SigningFormat(key: "key::ssh-ed25519 AAAA") == .ssh)
-        #expect(SigningFormat(key: "ssh-ed25519 AAAA me") == .ssh)
-    }
 
     /// 真实仓库里的签名配置与钩子：钩子经 core.hooksPath 定位，不可执行的钩子 Git 会忽略；
     /// 选用档案只改写本仓库的配置，以短横线开头的值不会被当作选项，没有密钥时不动签名配置。

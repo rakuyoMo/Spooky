@@ -95,6 +95,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
   - Git 程序、登录 shell 与自定义环境变量、SSH agent 集中在 `LocalExecutionSettings.current`，作用于本机的每条 Git 调用
 - 服务器仓库经 `/usr/bin/ssh` 在 B 上执行，用 B 自己的环境，Settings → Environment 只能检查
 - 远端命令使用非交互模式：需要标准输入时（如 `commit -F -` 的提交信息）经 `input` 传入；交互式变基的提交序列与信息由内联在命令里的编辑器写入，在仓库所在的机器上运行
+- Git 失败与取消经运行环境的 `DiagnosticsPort` 记录，默认由 `OSLogDiagnostics` 写入系统日志；记录只包含子命令、退出码与错误类别，不包含命令参数
 
 ### 写操作
 

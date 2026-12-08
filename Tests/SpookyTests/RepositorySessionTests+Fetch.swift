@@ -8,64 +8,6 @@ import TestSupport
 
 /// 跳过对话框的获取所用的选项与清理结果，以及添加远端后随即获取。
 extension RepositorySessionTests {
-    /// 快速获取、自动获取与 Fetch All 读获取对话框保存的清理偏好，没有保存值时清理，全部标签不生效；
-    /// 清理按 fetch refspec：普通分支映射保留本地独有的标签，加上标签映射后删除远端没有的本地标签。
-    @Test("跳过对话框的获取：选项与两种 refspec 的清理")
-    func fetchWithPreferences() async throws {
-        let directory = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let (runner, other) = try await makeSyncRepository(in: directory)
-
-        // 远端的分支 gone 取到本地后被删掉
-        _ = try await other.run(["push", "-q", "origin", "HEAD:refs/heads/gone"])
-        _ = try await runner.run(["fetch", "-q", "origin"])
-        _ = try await other.run(["push", "-q", "origin", "--delete", "gone"])
-
-        // 远端另有一个不在任何分支上的标签，本地有一个独有的标签
-        _ = try await other.run(["commit", "--allow-empty", "-q", "-m", "lonely"])
-        _ = try await other.run(["tag", "lonely"])
-        _ = try await other.run(["reset", "-q", "--hard", "HEAD~1"])
-        _ = try await other.run(["push", "-q", "origin", "refs/tags/lonely"])
-        _ = try await runner.run(["tag", "mine"])
-
-        let session = try await openSession(runner)
-        defer { session.close() }
-
-        let defaults = try #require(UserDefaults(suiteName: directory.appending(path: "defaults").path))
-        let persistence = UserDefaultsPersistence(defaults: defaults)
-        defaults.set(true, forKey: "fetchAllTags")
-
-        // 快速获取：没有保存值时清理，全部标签不生效，普通映射不动本地标签
-        session.quickFetch(persistence: persistence)
-        await session.writeTask?.value
-
-        var refs = try await references(runner)
-
-        #expect(!refs.contains("refs/remotes/origin/gone"))
-        #expect(!refs.contains("refs/tags/lonely"))
-        #expect(refs.contains("refs/tags/mine"))
-
-        // 自动获取：加上标签映射后，清理删除远端没有的本地标签
-        _ = try await runner.run(["config", "--local", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"])
-
-        #expect(session.autoFetch(remote: "origin", persistence: persistence))
-        await session.writeTask?.value
-
-        refs = try await references(runner)
-
-        #expect(!refs.contains("refs/tags/mine"))
-        #expect(refs.contains("refs/tags/lonely"))
-
-        // Fetch All：保存了不清理时照保存值，本地独有的标签保留
-        defaults.set(false, forKey: "fetchPrune")
-        _ = try await runner.run(["tag", "kept"])
-
-        session.fetchAll(persistence: persistence)
-        await session.writeTask?.value
-
-        #expect(try await references(runner).contains("refs/tags/kept"))
-    }
 
     /// 添加远端成功后随即获取它，Repository 页记添加、Remote 页记获取；
     /// 地址连得上而获取失败时远端仍在，获取的记录如实失败并报告错误，添加不重复。

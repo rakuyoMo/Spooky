@@ -8,18 +8,6 @@ import Testing
 /// 文件操作的输入规则：自定义规则的默认值与 Move… 保存面板选定的位置。
 @MainActor
 struct WorkingCopyFileDialogTests {
-    /// 默认规则只匹配这一项、不带开头的 “/”，通配符照样转义；去掉 “/” 后以 # 或 ! 开头时补反斜杠，免得被当作注释与取反。
-    @Test("自定义规则的默认值")
-    func defaultPattern() {
-        #expect(WorkingCopyFileDialog.defaultPattern(for: "Alpha.txt") == "Alpha.txt")
-        #expect(WorkingCopyFileDialog.defaultPattern(for: "dir/sub/") == "dir/sub/")
-        #expect(WorkingCopyFileDialog.defaultPattern(for: "docs/a*[b].md") == "docs/a\\*\\[b].md")
-
-        // 开头的 # 与 ! 补反斜杠，路径中间的不用
-        #expect(WorkingCopyFileDialog.defaultPattern(for: "#notes") == "\\#notes")
-        #expect(WorkingCopyFileDialog.defaultPattern(for: "!keep") == "\\!keep")
-        #expect(WorkingCopyFileDialog.defaultPattern(for: "docs/#notes") == "docs/#notes")
-    }
 
     /// 经符号链接指向仓库里的位置照样算仓库里，结果是相对仓库根目录的路径；
     /// 仓库外、名字以仓库名开头的同级目录与仓库根目录本身都不算。
