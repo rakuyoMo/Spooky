@@ -336,14 +336,30 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
     // 访客自己滚动时，立刻停下正滚向图例选中项的那一趟
     const interrupt = (): void => halt?.();
 
-    // 焦点移到视口外的元素上时，浏览器按那一刻的布局滚过去；滚过了定格的一段，粘住的位移一变就差出这么多，
-    // 元素仍在视口外：下一帧补到它本来要露出的位置。浏览器滚过去可能在这个事件之前，滚之前的距离取上一帧记下的
+    // 按下 Tab 键那一刻滚动的距离，换焦点的那一次用掉；别的时候是空
+    let tabbed: number | undefined;
+
+    // 按下的是 Tab 键时记下滚动的距离
+    const press = ({ key }: KeyboardEvent): void => {
+        tabbed = key === 'Tab' ? scrollY : undefined;
+    };
+
+    // 键松开、窗口失去焦点时，没有用掉的那一次作废
+    const release = (): void => {
+        tabbed = undefined;
+    };
+
+    // Tab 键把焦点移到视口外的元素上时，浏览器按那一刻的布局滚过去；滚过了定格的一段，粘住的位移一变就差出这么多，
+    // 元素仍在视口外：下一帧补到它本来要露出的位置。
+    // 只认 Tab 键换的焦点：点击或脚本换焦点时浏览器不一定滚动，访客自己滚过的距离会被当成它滚的
     const follow = ({ target }: FocusEvent): void => {
         const span = course?.plan.frame?.pin;
         const header = course?.layout.header ?? 0;
-        const from = motion.s;
+        const from = tabbed;
 
-        if (!span || !(target instanceof Element)) {
+        tabbed = undefined;
+
+        if (from === undefined || !span || !(target instanceof Element)) {
             return;
         }
 
@@ -385,6 +401,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
 
     document.addEventListener('visibilitychange', pause);
     document.addEventListener('focusin', follow);
+    addEventListener('keydown', press);
+    addEventListener('keyup', release);
+    addEventListener('blur', release);
     demoEvents.forEach((name) => document.addEventListener(name, flash));
     scene.frame?.parentElement?.addEventListener('change', choose);
 
@@ -406,6 +425,9 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         scrollInputs.forEach((name) => removeEventListener(name, interrupt));
         document.removeEventListener('visibilitychange', pause);
         document.removeEventListener('focusin', follow);
+        removeEventListener('keydown', press);
+        removeEventListener('keyup', release);
+        removeEventListener('blur', release);
         demoEvents.forEach((name) => document.removeEventListener(name, flash));
         scene.frame?.parentElement?.removeEventListener('change', choose);
         scene.lamps?.remove();
