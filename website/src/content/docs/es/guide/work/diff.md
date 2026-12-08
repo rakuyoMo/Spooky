@@ -25,7 +25,7 @@ Spooky muestra un diff en una de dos vistas:
 
 ::screenshot[Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde.]{name="diff-unified" frame="closeup"}
 
-::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda y la nueva a la derecha. Los dos cambios son azules, unidos por una banda en el centro, con las palabras cambiadas marcadas.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda y la nueva a la derecha. Las líneas modificadas son azules, unidas por una banda en el centro, con las palabras cambiadas marcadas. La clase añadida es verde, con una línea fina a la izquierda.]{name="diff-side-by-side" frame="closeup"}
 
 En la vista :ui[diff.view.sideBySide]:
 

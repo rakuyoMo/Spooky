@@ -25,7 +25,7 @@ Diff를 보는 방식은 두 가지입니다.
 
 ::screenshot[한 열로 표시된 Diff. 삭제된 줄은 빨간색, 그 아래 추가된 줄은 초록색입니다.]{name="diff-unified" frame="closeup"}
 
-::screenshot[같은 Diff를 두 열로 표시한 화면. 왼쪽이 이전 버전, 오른쪽이 새 버전입니다. 두 변경 모두 파란색이고, 가운데의 띠가 양쪽을 잇고, 바뀐 단어가 표시되어 있습니다.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[같은 Diff를 두 열로 표시한 화면. 왼쪽이 이전 버전, 오른쪽이 새 버전입니다. 고친 줄은 파란색이고, 가운데의 띠가 양쪽을 잇고, 바뀐 단어가 표시되어 있습니다. 추가한 클래스는 초록색이고, 왼쪽에는 가는 선이 그어져 있습니다.]{name="diff-side-by-side" frame="closeup"}
 
 :ui[diff.view.sideBySide]에서는 다음과 같이 표시됩니다.
 

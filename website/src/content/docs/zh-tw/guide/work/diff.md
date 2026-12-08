@@ -25,7 +25,7 @@ Diff 有兩種視圖：
 
 ::screenshot[排在一欄裡的 Diff：刪掉的行是紅色，下面接著綠色的新增行。]{name="diff-unified" frame="closeup"}
 
-::screenshot[同一處變更排成兩欄：左邊是舊版，右邊是新版。兩組變更都是藍色，中間各有一條色帶連起兩欄，改了的字詞單獨標出。]{name="diff-side-by-side" frame="closeup"}
+::screenshot[同一處變更排成兩欄：左邊是舊版，右邊是新版。改過的行是藍色，中間各有一條色帶連起兩欄，改了的字詞單獨標出。新加的類別是綠色，左欄對應處是一條細線。]{name="diff-side-by-side" frame="closeup"}
 
 在 :ui[diff.view.sideBySide] 視圖裡：
 

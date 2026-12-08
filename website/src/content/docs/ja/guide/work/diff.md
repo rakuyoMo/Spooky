@@ -25,7 +25,7 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 
 ::screenshot[1 列に並んだ差分。削除された行は赤、その下の追加された行は緑です。]{name="diff-unified" frame="closeup"}
 
-::screenshot[同じ差分を 2 列に並べたもの。左が古いバージョン、右が新しいバージョンです。2 つの変更はどちらも青で、中央の帯が左右を結び、変更された語に色が付いています。]{name="diff-side-by-side" frame="closeup"}
+::screenshot[同じ差分を 2 列に並べたもの。左が古いバージョン、右が新しいバージョンです。書き換えた行は青で、中央の帯が左右を結び、変更された語に色が付いています。追加したクラスは緑で、左の列の対応する位置には細い線が引かれています。]{name="diff-side-by-side" frame="closeup"}
 
 :ui[diff.view.sideBySide] では、次のように表示されます。
 
