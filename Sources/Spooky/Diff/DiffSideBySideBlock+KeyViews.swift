@@ -1,29 +1,32 @@
 import AppKit
 
 extension DiffSideBySideBlock {
-    /// 块的下一项交给第一块的左栏行号栏；窗口或外层设来的下一项记作块之后原有的顺序，接在最后一栏的行号栏之后。
-    override var nextKeyView: NSView? {
-        get { super.nextKeyView }
-        set {
-            followingKeyView = newValue
-            linkKeyViews()
-        }
+    /// 块里参与 Tab 的各项，按画面的顺序排：各块从上到下，一块之内从左到右依次是旧版文字区、旧版行号栏、新版行号栏、新版文字区。
+    ///
+    /// 窗口按视图层级排焦点顺序，会先走完左栏再走右栏；两栏的文字区与行号栏按这里的顺序前进、后退。
+    private var keyViews: [NSView] {
+        zip(old.panes, new.panes).flatMap { [$0.document, $0.gutter, $1.gutter, $1.document] }
     }
 
-    /// 把 Tab 的焦点顺序接成：各块依次左栏、右栏的行号栏，然后回到块之后原有的顺序。
+    /// 块里一项之后第一个能接收焦点的项，Tab 按它前进。
     ///
-    /// 两栏的行号栏按块的顺序交替，不按它们在窗口里的位置排。
-    func linkKeyViews() {
-        let gutters = zip(old.panes, new.panes).flatMap { [$0.gutter, $1.gutter] }
+    /// - Returns: 块里之后没有能接收焦点的项时，取承载块的外层视图之后的焦点，与单栏最后一块之后去的地方相同。
+    func nextValidKeyView(after view: NSView) -> NSView? {
+        let views = keyViews
 
-        // 从块进来先到第一块的左栏；Shift-Tab 从第一个行号栏经块回到块之前的一项
-        super.nextKeyView = gutters.first ?? followingKeyView
+        guard let index = views.firstIndex(of: view) else { return nil }
 
-        // 行号栏首尾相接，最后一个接回块之后的一项，Shift-Tab 从那一项回到最后一个行号栏
-        for (gutter, next) in zip(gutters, gutters.dropFirst()) {
-            gutter.nextKeyView = next
-        }
+        return views[(index + 1)...].first(where: \.canBecomeKeyView) ?? superview?.nextValidKeyView
+    }
 
-        gutters.last?.nextKeyView = followingKeyView
+    /// 块里一项之前第一个能接收焦点的项，Shift-Tab 按它后退。
+    ///
+    /// - Returns: 块里之前没有能接收焦点的项时为 nil。
+    func previousValidKeyView(before view: NSView) -> NSView? {
+        let views = keyViews
+
+        guard let index = views.firstIndex(of: view) else { return nil }
+
+        return views[..<index].last(where: \.canBecomeKeyView)
     }
 }

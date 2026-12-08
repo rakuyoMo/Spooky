@@ -98,20 +98,19 @@ extension DiffSideBySideBlock {
         scrollOuter(by: virtual - mark.line - viewport.scrolled)
     }
 
-    /// 把行号栏里的一段区域滚进视口：已经在视口里时不动，否则滚到它落在锚线上。
+    /// 把一栏里的一段区域滚进视口：已经在视口里时不动，否则滚到它落在锚线上。
     ///
     /// - Parameters:
-    ///   - rect: 行号栏里的区域。
-    ///   - gutter: 区域所在的行号栏，属于本块的某一栏。
-    func scrollToVisible(_ rect: CGRect, in gutter: DiffGutterView) {
+    ///   - rect: 区域，按所在视图的坐标。
+    ///   - view: 区域所在的行号栏或文字区，属于本块的某一栏。
+    func scrollToVisible(_ rect: CGRect, in view: NSView) {
         guard
             let viewport,
-            let pane = gutter.owner,
-            let column = pane.superview as? DiffSideBySideColumn
+            let column: DiffSideBySideColumn = [old, new].first(where: { view.isDescendant(of: $0) })
         else { return }
 
         // 区域在栏内的位置，以及它现在离视口顶的距离
-        let position = pane.frame.minY + rect.minY
+        let position = column.convert(rect, from: view).minY
         let top = position - column.bounds.minY - viewport.scrolled
 
         guard top < 0 || top + rect.height > viewport.height else { return }

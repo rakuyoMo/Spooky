@@ -81,6 +81,11 @@ final class DiffHunkTextContainer: NSView {
     /// 两栏视图里同一块的另一栏，行选择变化时一起重画。
     weak var peer: DiffHunkTextContainer?
 
+    /// 所在的两栏的块；单栏的块为 nil。
+    var sideBySideBlock: DiffSideBySideBlock? {
+        superview?.superview as? DiffSideBySideBlock
+    }
+
     /// 行号栏的宽度。
     var gutterWidth: CGFloat {
         (content?.columnWidth ?? 0) * CGFloat(content?.columns ?? 0)

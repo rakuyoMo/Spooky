@@ -49,10 +49,28 @@ final class DiffGutterView: NSView {
         return NSApp?.currentEvent?.type != .leftMouseDown
     }
 
-    /// 键盘焦点变化时重画焦点环。
+    /// 两栏的块里 Tab 按画面的顺序前进。
+    override var nextValidKeyView: NSView? {
+        guard let block = owner?.sideBySideBlock else { return super.nextValidKeyView }
+
+        return block.nextValidKeyView(after: self)
+    }
+
+    /// 两栏的块里 Shift-Tab 按画面的顺序后退；块里之前没有能接收焦点的项时，接窗口排好的上一项。
+    override var previousValidKeyView: NSView? {
+        owner?.sideBySideBlock?.previousValidKeyView(before: self) ?? super.previousValidKeyView
+    }
+
+    /// 键盘焦点变化时重画焦点环；两栏的块里把焦点行滚进视口。
     override func becomeFirstResponder() -> Bool {
         if focusedID == nil { focusedID = selectable.first }
         needsDisplay = true
+
+        // 两栏的块里 Tab 进来时把焦点行滚进视口，由块按两栏的对应关系换算外层的滚动位置
+        if let block = owner?.sideBySideBlock, let focusedID, case let rect = frame(for: focusedID), !rect.isNull {
+            block.scrollToVisible(rect, in: self)
+        }
+
         return super.becomeFirstResponder()
     }
 
@@ -134,7 +152,7 @@ final class DiffGutterView: NSView {
         let rect = frame(for: id)
 
         // 两栏的块里两栏各自平移，由块按两栏的对应关系换算外层的滚动位置
-        if let block = owner?.superview?.superview as? DiffSideBySideBlock, !rect.isNull {
+        if let block = owner?.sideBySideBlock, !rect.isNull {
             block.scrollToVisible(rect, in: self)
         } else if !rect.isNull {
             scrollToVisible(rect)

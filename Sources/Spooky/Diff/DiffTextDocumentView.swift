@@ -11,6 +11,18 @@ final class DiffTextDocumentView: NSTextView {
     /// 复制只提供原始纯文本，不能把显示标记作为富文本导出。
     override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
+    /// 两栏的块里 Tab 按画面的顺序前进。
+    override var nextValidKeyView: NSView? {
+        guard let block = owner?.sideBySideBlock else { return super.nextValidKeyView }
+
+        return block.nextValidKeyView(after: self)
+    }
+
+    /// 两栏的块里 Shift-Tab 按画面的顺序后退；块里之前没有能接收焦点的项时，接窗口排好的上一项。
+    override var previousValidKeyView: NSView? {
+        owner?.sideBySideBlock?.previousValidKeyView(before: self) ?? super.previousValidKeyView
+    }
+
     /// 构造可折行的 TextKit 1 正文，尺寸由块容器控制。
     static func make() -> DiffTextDocumentView {
         let storage = NSTextStorage()
@@ -59,6 +71,25 @@ final class DiffTextDocumentView: NSTextView {
         }
 
         return pasteboard.setString(content.copiedText(in: selectedRange()), forType: .string)
+    }
+
+    /// 两栏的块里获得焦点时把选区滚进视口。
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+
+        if owner?.sideBySideBlock != nil {
+            scrollRangeToVisible(selectedRange())
+        }
+
+        return true
+    }
+
+    /// 两栏的块里两栏各自平移，由块按两栏的对应关系换算外层的滚动位置，不由文字区直接滚外层。
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+        guard let block = owner?.sideBySideBlock else { return super.scrollToVisible(rect) }
+
+        block.scrollToVisible(rect, in: self)
+        return true
     }
 
     /// 改动底色与改动段的边线只画在正文上，末尾空片段保持主题背景。
