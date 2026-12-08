@@ -123,8 +123,19 @@ extension DiffSideBySideBlock {
     }
 
     /// 外层滚动位置或块在文档里的位置变了，两栏重新对齐锚线。
+    ///
+    /// 滚进视口的块还在估高时当场排好，排版时再把排之前锚线处的内容滚回锚线。
     @objc
     private func outerScrolled(_: Notification) {
+        if !pending.isEmpty {
+            let mark = pendingAnchor ?? anchorMark()
+
+            if layOutVisible() {
+                pendingAnchor = mark
+                needsLayout = true
+            }
+        }
+
         reanchor()
     }
 

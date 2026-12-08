@@ -35,6 +35,9 @@ final class DiffSideBySideColumn: NSView {
     /// 相邻两块之间的折叠行。
     private(set) var folds: [DiffFoldRowView] = []
 
+    /// 还没有排版的块在这一栏里各段的估计高度，键是块序号；排好之后移除，改用实际排版。
+    var estimates: [Int: [Double]] = [:]
+
     /// 按叠放顺序排列的块与折叠行：块、折叠行、块……
     private var items: [NSView] {
         var result: [NSView] = []
@@ -78,6 +81,8 @@ final class DiffSideBySideColumn: NSView {
             folds.removeLast().removeFromSuperview()
         }
 
+        estimates = estimates.filter { $0.key < count }
+
         while panes.count < count {
             let pane = DiffHunkTextContainer()
 
@@ -86,32 +91,32 @@ final class DiffSideBySideColumn: NSView {
             pane.document.setAccessibilityLabel(label)
             pane.gutter.setAccessibilityLabel(label)
 
+            // 每个文本区都接收任何视图的 frame 变化通知，一栏里有几百块时，叠放与排版每挪动一个视图都要通知全部文本区；
+            // 栏里的视图没有谁监听它们的 frame，不发这个通知
+            for view in [pane, pane.document, pane.gutter] {
+                view.postsFrameChangedNotifications = false
+            }
+
             panes.append(pane)
             addSubview(pane)
         }
 
         while folds.count < count - 1 {
             let fold = DiffFoldRowView(side: side)
+            fold.postsFrameChangedNotifications = false
             folds.append(fold)
             addSubview(fold)
         }
     }
 
-    /// 按栏宽排好各块，读出各行的矩形。
+    /// 一块在这一栏里各段的高度，按 `DiffTextContent.segments` 的顺序；这一侧没有行的段为 0。
     ///
-    /// - Returns: 有块重新排过版时为 true。
-    func prepare(width: CGFloat) -> Bool {
-        let stale = panes.map { $0.prepare(width: width) }.contains(true)
-
-        for pane in panes {
-            pane.finishLayout()
+    /// 还没有排版的块取估计高度。
+    func segmentHeights(of index: Int) -> [Double] {
+        if let estimate = estimates[index] {
+            return estimate
         }
 
-        return stale
-    }
-
-    /// 一块在这一栏里各段的高度，按 `DiffTextContent.segments` 的顺序；这一侧没有行的段为 0。
-    func segmentHeights(of index: Int) -> [Double] {
         let pane = panes[index]
 
         guard let content = pane.content else { return [] }
@@ -131,12 +136,14 @@ final class DiffSideBySideColumn: NSView {
         }
     }
 
-    /// 从上往下叠放各块与折叠行：块高到最后一行的底边为止，不含 TextKit 末尾的空片段。
+    /// 从上往下叠放各块与折叠行：块高到最后一行的底边为止，不含 TextKit 末尾的空片段；还没有排版的块取估计高度。
     func stack(foldHeight: CGFloat) {
         var top: CGFloat = 0
 
         for (index, pane) in panes.enumerated() {
-            let height = pane.textLayout?.rows.last?.rect.maxY ?? 0
+            let height = estimates[index].map { CGFloat($0.reduce(0, +)) }
+                ?? pane.textLayout?.rows.last?.rect.maxY
+                ?? 0
 
             pane.frame = CGRect(x: 0, y: top, width: bounds.width, height: height)
             top += height
@@ -166,8 +173,11 @@ final class DiffSideBySideColumn: NSView {
             return Mark(side: side, item: item, row: 0, fraction: local / max(1, view.frame.height), line: line)
         }
 
-        // 内容换过、还没有排版的块找不回原来的行
-        guard let row = pane.textLayout?.row(at: CGPoint(x: 0, y: local)) else { return nil }
+        // 内容换过、还没有排版的块找不回原来的行；估高的块留着的是旧的排版，同样不用
+        guard
+            estimates[item / 2] == nil,
+            let row = pane.textLayout?.row(at: CGPoint(x: 0, y: local))
+        else { return nil }
 
         return Mark(
             side: side,
@@ -192,6 +202,7 @@ final class DiffSideBySideColumn: NSView {
 
         guard
             panes.indices.contains(index),
+            estimates[index] == nil,
             let rows = panes[index].textLayout?.rows,
             rows.indices.contains(mark.row)
         else { return nil }

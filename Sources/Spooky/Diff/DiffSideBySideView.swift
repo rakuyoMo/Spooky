@@ -70,6 +70,9 @@ final class DiffSideBySideBlock: NSView {
     /// 两栏之间中缝的宽度。
     static let seam: CGFloat = 24
 
+    /// 一批排版的用时上限：排到这么久就停下，让出主线程，剩下的在之后的运行循环里接着排。
+    static let batchBudget = Duration.milliseconds(8)
+
     /// 左栏，旧版一侧。
     let old = DiffSideBySideColumn(side: .old)
 
@@ -85,10 +88,31 @@ final class DiffSideBySideBlock: NSView {
     /// 正在显示的各块。
     private var hunks: [DiffHunk] = []
 
+    /// 两侧全文的语法片段，排各块时取用。
+    private var syntax: DiffSyntax?
+
+    /// 各块的行内高亮，键是块序号。
+    private var highlights: [Int: [Int: [Range<Int>]]] = [:]
+
+    /// 有效着色选项，排各块时取用。
+    private var colorsSyntax = false
+
+    /// 各块共用的行号列宽。
+    private var lineNumberWidth: CGFloat?
+
+    /// 还没有按当前内容与栏宽排版的块序号；这些块在两栏里按行数乘行高估高，看得见的先排，其余分批排。
+    private(set) var pending = IndexSet()
+
+    /// 估高或排版改变了各块的高度，对应关系与两栏的叠放要重建。
+    private var mapIsStale = false
+
+    /// 已经安排了下一批排版，还没有运行。
+    private var batchScheduled = false
+
     /// 没有外部行选择模型的块由这里持有模型，键是块序号。
     private var ownSelections: [Int: DiffLineSelection] = [:]
 
-    /// 已量过的宽度；只有几何输入改变时才重建对应关系。
+    /// 各块排版所按的宽度；宽度变了各块回到估高，按新的栏宽重排。
     private var measuredWidth: CGFloat?
 
     /// 排版改变前锚线所在的内容，排版之后把它滚回锚线。
@@ -121,6 +145,8 @@ final class DiffSideBySideBlock: NSView {
     }
 
     /// 两栏各显示各块的一侧；块数变了时增删各块的两栏与折叠行。
+    ///
+    /// 内容或样式换过的块先按行数乘行高估高，由量高与之后的批次排好。
     func show(
         hunks: [DiffHunk],
         style: TextStyle,
@@ -128,53 +154,58 @@ final class DiffSideBySideBlock: NSView {
         highlights: [Int: [Int: [Range<Int>]]],
         colorsSyntax: Bool
     ) {
-        self.hunks = hunks
-        old.resize(to: hunks.count)
-        new.resize(to: hunks.count)
-
         // 补丁里的块按行号排列，最大的行号在最后一块；各块共用它的列宽，上下对齐
         let width = hunks.last.map {
             DiffDisplayLine.columnWidth(in: DiffDisplayLine.rows(in: $0), font: style.theme.font)
         }
 
-        for (index, hunk) in hunks.enumerated() {
-            // 上下文行在两栏里是同一个显示行，两栏共用一份渲染结果，只渲染一次
-            let rendered = DiffTextContent.RenderedRows()
+        // 样式、着色、语法片段或行号列宽变了，每块都要重排；否则只重排原文或行内高亮换过的块
+        let restyled = self.style != style
+            || self.syntax != syntax
+            || self.colorsSyntax != colorsSyntax
+            || lineNumberWidth != width
 
-            for column in [old, new] {
-                column.panes[index].show(
-                    hunk: hunk,
-                    side: column.side,
-                    style: style,
-                    syntax: syntax,
-                    highlights: highlights[hunk.id] ?? [:],
-                    colorsSyntax: colorsSyntax,
-                    rendered: rendered,
-                    columnWidth: width
-                )
-            }
+        let changed = hunks.indices.filter { index in
+            let hunk = hunks[index]
 
-            // 两栏互相记下对方，一栏的行选择变化时另一栏一起重画
-            old.panes[index].peer = new.panes[index]
-            new.panes[index].peer = old.panes[index]
+            return restyled
+                || !self.hunks.indices.contains(index)
+                || self.hunks[index] != hunk
+                || self.highlights[hunk.id] != highlights[hunk.id]
         }
 
-        // 相邻两块之间两栏各一行折叠行，行数相同
+        if self.style != style {
+            needsDisplay = true
+        }
+
+        self.hunks = hunks
+        self.style = style
+        self.syntax = syntax
+        self.highlights = highlights
+        self.colorsSyntax = colorsSyntax
+        lineNumberWidth = width
+
+        old.resize(to: hunks.count)
+        new.resize(to: hunks.count)
+        pending = pending.filteredIndexSet { hunks.indices.contains($0) }
+
+        // 两栏互相记下对方，一栏的行选择变化时另一栏一起重画
+        for (left, right) in zip(old.panes, new.panes) {
+            left.peer = right
+            right.peer = left
+        }
+
+        // 相邻两块之间两栏各一行折叠行，行数相同，与正文共用行号列宽
         for index in hunks.indices.dropLast() {
             let count = DiffFoldRowView.unchangedLines(between: hunks[index], and: hunks[index + 1])
 
             for column in [old, new] {
-                column.folds[index].show(count: count, style: style, gutterWidth: column.panes[index].gutterWidth)
+                column.folds[index].show(count: count, style: style, gutterWidth: width ?? 0)
             }
         }
 
         linkKeyViews()
-
-        if self.style != style {
-            self.style = style
-            measuredWidth = nil
-            needsDisplay = true
-        }
+        estimate(changed)
 
         needsLayout = true
     }
@@ -201,46 +232,33 @@ final class DiffSideBySideBlock: NSView {
         }
     }
 
-    /// 两栏各按自己的宽度折行，量出各段在两栏的高度，重建对应关系。
+    /// 按宽度量块高：宽度变了各块回到估高，再排好看得见的块、重建对应关系。
     ///
     /// - Returns: 块高，即对应关系里虚拟坐标的总高。
     @discardableResult
     func measure(width: CGFloat) -> CGFloat {
-        let left = Self.columnWidth(in: width)
-        let right = max(1, width - left - Self.seam)
-
-        // 排版变化前记下锚线处的内容，排完之后把它滚回锚线，不让内容跳动；准备折行会丢掉旧的排版，要先记
+        // 排版变化前记下锚线处的内容，排完之后把它滚回锚线，不让内容跳动；回到估高会丢掉旧的排版，要先记
         let mark = pendingAnchor ?? anchorMark()
-        let stale = [old.prepare(width: left), new.prepare(width: right)].contains(true)
 
-        guard stale || measuredWidth != width else { return map.height }
-
-        pendingAnchor = mark
-
-        let fold = style.map(DiffFoldRowView.height(style:)) ?? 0
-        var heights: [(old: Double, new: Double)] = []
-
-        // 按显示顺序串起各段：每块的各段，相邻两块之间插一段两栏等高的折叠行
-        for index in hunks.indices {
-            if index > 0 {
-                heights.append((old: fold, new: fold))
-            }
-
-            let segments = zip(old.segmentHeights(of: index), new.segmentHeights(of: index))
-            heights += segments.map { (old: $0, new: $1) }
+        // 宽度变了，已经排好的块回到估高，按新的栏宽重排；还在估高的块估高与宽度无关
+        if measuredWidth != width {
+            measuredWidth = width
+            estimate(IndexSet(integersIn: hunks.indices).subtracting(pending))
         }
 
-        map = DiffScrollMap(heights: heights)
-        measuredWidth = width
+        // SwiftUI 先量高、再把块放进窗口，这时还不知道哪些块看得见：只按估高量，看得见的块由排版排
+        let rebuilt = window == nil ? restack() : layOutVisible()
+
+        if rebuilt {
+            pendingAnchor = mark
+        }
 
         return map.height
     }
 
-    /// 两栏各占中缝一边，高度都是块高；栏内的内容按当前滚动位置平移。
+    /// 两栏各占中缝一边，高度都是块高；栏内的内容按当前滚动位置平移，还在估高的块安排分批排。
     override func layout() {
         super.layout()
-
-        measure(width: bounds.width)
 
         let left = Self.columnWidth(in: bounds.width)
         let fold = style.map(DiffFoldRowView.height(style:)) ?? 0
@@ -253,11 +271,41 @@ final class DiffSideBySideBlock: NSView {
             height: bounds.height
         )
 
+        // 量高时块可能还没摆到文档里的位置，按现在的视口再排一次看得见的块；
+        // 不在窗口里时量高只按估高，这时没有视口，整块都算看得见
+        measure(width: bounds.width)
+        layOutVisible()
+
         old.stack(foldHeight: fold)
         new.stack(foldHeight: fold)
 
+        // 排好的块与估高不同时块高跟着变，交给外层重新量；外层按像素取整的块高不算变了
+        if abs(map.height - Double(bounds.height)) >= 0.5 {
+            invalidateIntrinsicContentSize()
+        }
+
         restoreAnchor()
         reanchor()
+        scheduleBatch()
+    }
+
+    /// 排好视口里还在估高的块，直到看得见的块都排好；对应关系与两栏的叠放随之重建。
+    ///
+    /// - Returns: 对应关系重建过时为 true。
+    @discardableResult
+    func layOutVisible() -> Bool {
+        var rebuilt = restack()
+
+        // 排好的块与估高不同时，后面的块跟着挪动，可能又有估高的块进入视口
+        while case let due = pending.intersection(visibleHunks()), !due.isEmpty {
+            for index in due {
+                layOut(index)
+            }
+
+            rebuilt = restack()
+        }
+
+        return rebuilt
     }
 
     /// 整块铺主题背景，中缝与较短一栏下方的空白都是这个颜色。
@@ -266,6 +314,145 @@ final class DiffSideBySideBlock: NSView {
 
         (style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor).setFill()
         dirtyRect.fill()
+    }
+
+    /// 还有估高的块时，安排在之后的运行循环里排下一批。
+    private func scheduleBatch() {
+        guard !pending.isEmpty, !batchScheduled else { return }
+
+        batchScheduled = true
+
+        DispatchQueue.main.async { [weak self] in
+            self?.layOutBatch()
+        }
+    }
+
+    /// 按顺序排一批估高的块，用时到 `batchBudget` 为止；排完重建对应关系，排版时把锚线处的内容滚回原处。
+    private func layOutBatch() {
+        batchScheduled = false
+
+        // 块离开窗口后不再排，回到窗口排版时接着安排
+        guard window != nil, measuredWidth != nil, !pending.isEmpty else { return }
+
+        let mark = pendingAnchor ?? anchorMark()
+        let deadline = ContinuousClock.now + Self.batchBudget
+
+        // 每批至少排一块，用时到上限就停
+        while let next = pending.first {
+            layOut(next)
+
+            guard ContinuousClock.now < deadline else { break }
+        }
+
+        layOutVisible()
+        pendingAnchor = mark
+        needsLayout = true
+
+        scheduleBatch()
+    }
+
+    /// 这些块回到估高：两栏各段按本侧的显示行数乘正文一行的高度，排到时再按实际排版校正。
+    private func estimate(_ indices: some Sequence<Int>) {
+        guard let style else { return }
+
+        let row = Double(DiffFoldRowView.height(style: style))
+
+        for index in indices {
+            let segments = DiffHunkSegment.segments(in: DiffDisplayLine.rows(in: hunks[index]))
+
+            old.estimates[index] = segments.map { Double($0.old.count) * row }
+            new.estimates[index] = segments.map { Double($0.new.count) * row }
+            pending.insert(index)
+        }
+
+        mapIsStale = true
+    }
+
+    /// 按当前内容与栏宽排好一块的两栏，这块不再估高。
+    private func layOut(_ index: Int) {
+        guard let style, let width = measuredWidth else { return }
+
+        let hunk = hunks[index]
+        let left = Self.columnWidth(in: width)
+
+        // 上下文行在两栏里是同一个显示行，两栏共用一份渲染结果，只渲染一次
+        let rendered = DiffTextContent.RenderedRows()
+
+        for (column, columnWidth) in [(old, left), (new, max(1, width - left - Self.seam))] {
+            let pane = column.panes[index]
+
+            pane.show(
+                hunk: hunk,
+                side: column.side,
+                style: style,
+                syntax: syntax,
+                highlights: highlights[hunk.id] ?? [:],
+                colorsSyntax: colorsSyntax,
+                rendered: rendered,
+                columnWidth: lineNumberWidth
+            )
+
+            pane.prepare(width: columnWidth)
+            _ = pane.finishLayout()
+
+            // 块高可能与估高相同、叠放时不再改它的大小，行号栏与正文要按新的排版重新摆放
+            pane.needsLayout = true
+            column.estimates[index] = nil
+        }
+
+        pending.remove(index)
+        mapIsStale = true
+    }
+
+    /// 估高或排版改变了各块的高度时，重建两栏的对应关系，并重新叠放两栏。
+    ///
+    /// 对应关系按显示顺序串起各段：每块的各段，相邻两块之间插一段两栏等高的折叠行。
+    ///
+    /// - Returns: 重建过时为 true。
+    private func restack() -> Bool {
+        guard mapIsStale else { return false }
+
+        let fold = style.map(DiffFoldRowView.height(style:)) ?? 0
+        var heights: [(old: Double, new: Double)] = []
+
+        for index in hunks.indices {
+            if index > 0 {
+                heights.append((old: Double(fold), new: Double(fold)))
+            }
+
+            let segments = zip(old.segmentHeights(of: index), new.segmentHeights(of: index))
+            heights += segments.map { (old: $0, new: $1) }
+        }
+
+        map = DiffScrollMap(heights: heights)
+        mapIsStale = false
+
+        old.stack(foldHeight: fold)
+        new.stack(foldHeight: fold)
+
+        return true
+    }
+
+    /// 视口里看得见的块序号，两栏合在一起；不在滚动区里时是全部的块。
+    private func visibleHunks() -> IndexSet {
+        guard let viewport else { return IndexSet(integersIn: hunks.indices) }
+
+        let anchor = map.anchor(scrolled: Double(viewport.scrolled), viewport: Double(viewport.height))
+        var visible = IndexSet()
+
+        for (column, offset) in [(old, anchor.old), (new, anchor.new)] {
+            // 栏的内容整体下移了 offset，视口在栏内的范围要减去它
+            let top = viewport.scrolled - CGFloat(offset)
+            let bottom = top + viewport.height
+
+            let indices = column.panes.indices.filter {
+                column.panes[$0].frame.maxY > top && column.panes[$0].frame.minY < bottom
+            }
+
+            visible.formUnion(IndexSet(indices))
+        }
+
+        return visible
     }
 
     /// 没有外部模型的块用自己持有的模型，按块序号复用；块原文变了由行号栏重新绑定。
