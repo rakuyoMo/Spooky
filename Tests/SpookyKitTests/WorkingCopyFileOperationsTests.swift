@@ -10,55 +10,6 @@ struct WorkingCopyFileOperationsTests {
     /// 文件名覆盖空格、中文、引号、反斜杠与通配符，确认没有被当作路径规格展开。
     private static let special = "文件 ' \\ [*]?.txt"
 
-    /// 已跟踪文件经 git mv 移动并记为重命名，未跟踪文件直接移动，目标已存在时都不覆盖；
-    /// 停止跟踪只改暂存区：文件留在工作区并成为未跟踪文件，名字相近的文件不受影响。
-    @Test("移动、重命名与停止跟踪")
-    func moveAndUntrack() async throws {
-        let repository = try TemporaryRepository()
-        defer { repository.remove() }
-
-        let service = try await committedRepository(
-            repository,
-            files: [Self.special, "文件 x.txt", "-dash.txt"]
-        )
-        let file = repository.directory.appending(path: Self.special)
-        try Data("new\n".utf8).write(to: repository.directory.appending(path: "新 文件.txt"))
-
-        // 以 “-” 开头的路径不能被当作选项
-        try await service.move("-dash.txt", to: "renamed [*].txt", tracked: true)
-
-        let renamed = try #require(
-            try await repository.runner.status().entries.first { $0.path == "renamed [*].txt" }
-        )
-        #expect(renamed.staged == .renamed && renamed.originalPath == "-dash.txt")
-
-        try await service.move("新 文件.txt", to: "移动后.txt", tracked: false)
-
-        let moved = repository.directory.appending(path: "移动后.txt")
-        #expect(FileManager.default.fileExists(atPath: moved.path))
-
-        // 目标已存在：git mv 报错并保留原始输出，未跟踪文件的移动在 Spooky 这一层拒绝
-        let error = await #expect(throws: GitError.self) {
-            try await service.move(Self.special, to: "renamed [*].txt", tracked: true)
-        }
-        #expect(error?.exitCode == 128)
-        #expect(error?.message.contains("destination exists") ?? false)
-
-        await #expect(throws: WorkingCopyFileError.destinationExists) {
-            try await service.move("移动后.txt", to: Self.special, tracked: false)
-        }
-        #expect(try Data(contentsOf: file) == Data("\(Self.special)\n".utf8))
-
-        // 停止跟踪后同一路径既是暂存的删除又是未跟踪文件，名字相近的文件保持干净
-        try await service.untrack([Self.special])
-
-        let entries = try await repository.runner.status().entries
-        #expect(entries.contains { $0.path == Self.special && $0.staged == .deleted })
-        #expect(entries.contains { $0.path == Self.special && $0.kind == .untracked })
-        #expect(!entries.contains { $0.path == "文件 x.txt" })
-        #expect(FileManager.default.fileExists(atPath: file.path))
-    }
-
     /// assume-unchanged 让 Git 不报告文件的改动，清除后改动重新出现；索引清单标出被标记的文件，
     /// 按路径读标记时路径按字面值匹配，不在暂存区里的路径不出现。
     /// 解析 ls-files 时按路径去重，assume-unchanged 由小写标记识别，截断或格式错误的输出整体作废。

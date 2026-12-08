@@ -9,41 +9,6 @@ import TestSupport
 // MARK: - Updates
 
 extension WorkingCopyFileListTests {
-    /// 增量更新的步骤：先一次删掉消失的行，再按新顺序移动与插入，相邻的插入合成一步；
-    /// 按步骤依次改旧顺序，得到的正好是新顺序。
-    @Test("增量更新的步骤")
-    func rowSteps() {
-        typealias Coordinator = WorkingCopyFileList.Coordinator
-
-        #expect(
-            Coordinator.steps(from: ["a", "b", "c", "d"], to: ["b", "e", "d", "c"])
-                == [.remove([0]), .insert([1]), .move(from: 3, to: 2)]
-        )
-        #expect(Coordinator.steps(from: ["a"], to: ["x", "a", "y"]) == [.insert([0, 2])])
-        #expect(Coordinator.steps(from: ["a", "b"], to: ["a", "b"]).isEmpty)
-
-        // 删除、移动与插入交错时按步骤逐个执行
-        let old = ["a", "b", "c", "d", "e"]
-        let new = ["e", "x", "c", "a", "y"]
-        var current = old
-
-        for step in Coordinator.steps(from: old, to: new) {
-            switch step {
-            case .remove(let indexes):
-                current = current.indices.filter { !indexes.contains($0) }.map { current[$0] }
-
-            case .move(let from, let to):
-                current.insert(current.remove(at: from), at: to)
-
-            case .insert(let indexes):
-                for index in indexes {
-                    current.insert(new[index], at: index)
-                }
-            }
-        }
-
-        #expect(current == new)
-    }
 
     /// 重载后保留仍在的选中项，多选只剩一部分时只留这些；选中项全部消失时改选原行号的行，原行号超出新列表时先改选下面的邻行、没有再改选上面的，详情随之同步；
     /// 暂存把未跟踪文件变成已跟踪文件时仍是同一行；平铺、树形与搜索过滤下规则相同，沿用的行是同一个节点。

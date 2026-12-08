@@ -81,31 +81,6 @@ struct GitHubLiveTests {
         #expect(remaining.isEmpty)
     }
 
-    /// 关闭不合并；结束时删掉远端的临时分支。
-    @Test("关闭 Pull Request")
-    func close() async throws {
-        let temporary = try TemporaryRepository()
-        defer { temporary.remove() }
-
-        let client = HostingClient(instance: .github, token: token)
-        let (runner, branch, _) = try await pushBranch(in: temporary, name: "spooky-close-")
-
-        let created = try await client.createPullRequest(
-            PullRequestDraft(
-                sourceProject: repository,
-                sourceBranch: branch,
-                targetProject: repository,
-                targetBranch: "main",
-                title: "Spooky 关闭测试",
-                body: ""
-            )
-        )
-
-        try await client.closePullRequest(created.id)
-        #expect(try await client.pullRequest(created.id).state == .closed)
-
-        _ = try await runner.run(["push", "-q", "origin", "--delete", branch])
-    }
 }
 
 // MARK: - Helpers

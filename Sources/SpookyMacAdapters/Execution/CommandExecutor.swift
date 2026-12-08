@@ -45,15 +45,27 @@ enum CommandExecutor {
                 .gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: cancellationGrace),
             ]
 
-            termination =
+            let descriptor: FileDescriptor? =
                 if let inputFile {
+                    try FileDescriptor.open(FilePath(inputFile.path), .readOnly)
+                } else if let input, !input.isEmpty {
+                    try inputDescriptor(input)
+                } else {
+                    nil
+                }
+
+            // 调用层持有输入描述符，启动失败或取消时也由同一处关闭。
+            defer { try? descriptor?.close() }
+
+            termination =
+                if let descriptor {
                     try await run(
                         command,
                         environment: environment,
                         platform: platform,
                         input: .fileDescriptor(
-                            try FileDescriptor.open(FilePath(inputFile.path), .readOnly),
-                            closeAfterSpawningProcess: true
+                            descriptor,
+                            closeAfterSpawningProcess: false
                         ),
                         collector: collector
                     )
@@ -62,7 +74,7 @@ enum CommandExecutor {
                         command,
                         environment: environment,
                         platform: platform,
-                        input: .data(input ?? Data()),
+                        input: .none,
                         collector: collector
                     )
                 }
@@ -208,6 +220,31 @@ actor GitOutputCollector {
 // MARK: - Private
 
 extension CommandExecutor {
+    /// 标准输入写进仅当前用户可读写的匿名临时文件，子进程提前关闭输入时仍能收齐退出状态与错误。
+    ///
+    /// - Parameter data: 原样交给子进程的输入字节。
+    private static func inputDescriptor(_ data: Data) throws -> FileDescriptor {
+        let path = FileManager.default.temporaryDirectory.appending(path: "spooky-input-" + UUID().uuidString).path
+        let descriptor = try FileDescriptor.open(
+            FilePath(path),
+            .readWrite,
+            options: [.create, .exclusiveCreate, .closeOnExec],
+            permissions: .ownerReadWrite
+        )
+
+        do {
+            // 打开后立即移除目录项，输入只随描述符存活，取消或启动失败也不会留下文件。
+            try FileManager.default.removeItem(atPath: path)
+            _ = try descriptor.writeAll(data)
+            _ = try descriptor.seek(offset: 0, from: .start)
+
+            return descriptor
+        } catch {
+            try? descriptor.close()
+            throw error
+        }
+    }
+
     /// 以给定的标准输入启动进程，同时消费两条输出管道，返回结束状态。
     private static func run(
         _ command: (executable: String, arguments: [String]),

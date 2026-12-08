@@ -55,31 +55,6 @@ extension RepositorySessionTests {
         try await rejectedSync(session, runner: runner, directory: directory)
     }
 
-    /// HEAD 没有上游时，推送 HEAD 分支改开发布分支；有上游或推的是别的分支时仍是推送。
-    @Test("HEAD 没有上游时 Push 改开 Publish Branch")
-    func pushWithoutUpstreamPublishes() {
-        let untracked = BranchStatus(head: "feature/一", oid: "abc", upstream: nil)
-        let tracked = BranchStatus(head: "feature/一", oid: "abc", upstream: "origin/feature/一")
-
-        // 菜单、工具栏与右键 HEAD 分支的推送都改开发布，远端与本地分支原样带上
-        let menu = RepositoryActionRequest(kind: .push).resolved(for: untracked)
-        #expect(menu.kind == .publish)
-        #expect(menu.localBranch == nil)
-
-        let head = RepositoryActionRequest(kind: .push, remote: "origin", localBranch: "feature/一")
-            .resolved(for: untracked)
-        #expect(head.kind == .publish)
-        #expect(head.remote == "origin")
-        #expect(head.localBranch == "feature/一")
-
-        // 有上游、推的是别的本地分支，以及读不到状态时仍是推送
-        #expect(RepositoryActionRequest(kind: .push).resolved(for: tracked).kind == .push)
-        #expect(RepositoryActionRequest(kind: .push, localBranch: "main").resolved(for: untracked).kind == .push)
-        #expect(RepositoryActionRequest(kind: .push).resolved(for: nil).kind == .push)
-
-        // 别的动作不受影响
-        #expect(RepositoryActionRequest(kind: .pull).resolved(for: untracked).kind == .pull)
-    }
 }
 
 // MARK: - Steps

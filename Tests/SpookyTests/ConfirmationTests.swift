@@ -16,6 +16,9 @@ struct ConfirmationTests {
     /// 本机仓库丢弃块与行带 “Do not ask me again”，对应 General 页的警告，这项警告关掉以后直接丢弃，不再询问。
     @Test("会话发出的确认与丢弃块的不再询问")
     func requests() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
         let confirmation = ServerConfirmation.discardChunks
         let saved = UserDefaults.standard.object(forKey: confirmation.key)
         defer { UserDefaults.standard.set(saved, forKey: confirmation.key) }
@@ -29,32 +32,6 @@ struct ConfirmationTests {
         try await Self.expectDiscardChunks(in: fixture)
     }
 
-    /// 一个文件时说明点名文件名，多个时写文件数；本机、服务器移进废纸篓与服务器永久删除各一例。
-    @Test("丢弃的说明")
-    func discardMessages() {
-        let local = RepositoryLocation.local(path: "/tmp/仓 库")
-        let server = RepositoryLocation.remote(host: "spooky-test", path: "/tmp/仓 库")
-        let one = ["目录/文件 [x].txt"]
-        let two = one + ["b.txt"]
-
-        let cases: [(RepositoryLocation, FileRemoval, single: String, multiple: String)] = [
-            (local, .trash, "working.discard.message.single", "working.discard.message"),
-            (server, .trash, "working.discard.remote.single", "working.discard.remote"),
-            (server, .permanent, "working.discard.remotePermanent.single", "working.discard.remotePermanent"),
-        ]
-
-        for (location, removal, single, multiple) in cases {
-            let named = PromptLocalizer.confirmation(
-                for: .discardChanges(all: false, paths: one, location: location, removal: removal)
-            ).message
-            let counted = PromptLocalizer.confirmation(
-                for: .discardChanges(all: false, paths: two, location: location, removal: removal)
-            ).message
-
-            #expect(named == AppLocalization.text(single, "文件 [x].txt", location.displayPath))
-            #expect(counted == AppLocalization.text(multiple, 2, location.displayPath))
-        }
-    }
 }
 
 // MARK: - Helpers

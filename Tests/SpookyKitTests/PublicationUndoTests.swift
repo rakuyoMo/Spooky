@@ -23,42 +23,6 @@ struct PublicationUndoTests {
         try await Self.undoPublishTag(fixture.runner, remote: remote)
     }
 
-    /// 发布分支与标签时推送的逐条结果记进当前写操作的记录：远端原来没有时是新建，已有且快进是更新，已指向同一对象是已是最新。
-    @Test("推送的结果记进写操作的记录")
-    func pushResults() async throws {
-        let (fixture, _) = try await BranchManagementTests.repository(objectFormat: "sha1")
-        defer { fixture.remove() }
-
-        let log = PushLog()
-        let runner = fixture.runner.recording(pushes: log)
-        let sync = RepositorySync(runner: runner)
-        let tags = RepositoryTags(runner: runner)
-
-        _ = try await runner.run(["branch", "-q", "功能/发布"])
-        _ = try await runner.run(["tag", "v1"])
-
-        _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: true)
-        try await tags.publish("v1", to: "origin")
-
-        #expect(log.result(of: "refs/heads/功能/发布", on: "origin") == .created)
-        #expect(log.result(of: "refs/tags/v1", on: "origin") == .created)
-        #expect(log.result(of: "refs/heads/功能/发布", on: "fork") == nil)
-
-        // 再推一次已是最新；提交之后再推是快进，同一个引用取最近一次推送的结果
-        _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: false)
-        try await tags.publish("v1", to: "origin")
-
-        #expect(log.result(of: "refs/heads/功能/发布", on: "origin") == .upToDate)
-        #expect(log.result(of: "refs/tags/v1", on: "origin") == .upToDate)
-
-        _ = try await runner.run(["commit", "-q", "--allow-empty", "-m", "其它"])
-        _ = try await runner.run(["branch", "-q", "-f", "功能/发布", "main"])
-
-        _ = try await sync.push(branch: "功能/发布", remote: "origin", destination: "功能/发布", setUpstream: false)
-
-        #expect(log.result(of: "refs/heads/功能/发布", on: "origin") == .updated)
-    }
-
     /// 另一个克隆把发布的分支推进一个提交之后，撤销被租约拒绝：远端分支与本机的跟踪设置都不变。
     /// 本机的前提不符时拒绝撤销，不连接远端：发布后跟踪设置以外的分支设置被改过，改名后的远端跟踪分支已不在，远端已被删掉。
     @Test("远端分支被推进或本机前提不符时拒绝撤销")

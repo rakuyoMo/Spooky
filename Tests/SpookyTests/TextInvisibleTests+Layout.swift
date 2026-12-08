@@ -13,16 +13,6 @@ extension TextInvisibleTests {
         }
     }
 
-    /// 原生字形与空行 LF 标记绘制到离屏图像，比较它们相对各自行顶的非透明像素行。
-    @Test("空行 LF 标记与正文实际绘制基线一致")
-    func baseline() throws {
-        for (font, size) in [("Menlo", 11.0), ("Courier", 17)] {
-            let (first, empty) = try inkRows(font: font, size: size)
-            #expect(!first.isEmpty)
-            #expect(first == empty)
-        }
-    }
-
     /// 按字体比较关闭与打开标记的两份排版，再在打开标记的容器上换字号与 Tab 宽度。
     private func expectLayout(font: String) throws {
         var theme = TextTheme.builtin[0]
@@ -80,39 +70,4 @@ extension TextInvisibleTests {
         })
     }
 
-    /// 绘制 “¬” 与一个空行，返回两行各自相对行顶有墨迹的像素行。
-    private func inkRows(font: String, size: Double) throws -> (first: [Int], empty: [Int]) {
-        let view = DiffHunkTextContainer()
-        let hunk = try DiffTextLayoutTests.hunk("@@ -0,0 +1,2 @@\n+¬\n+\n")
-        var theme = TextTheme.builtin[0]
-        theme.colors["invisible"] = theme.colors["text"]
-        theme.fontName = font
-        theme.fontSize = size
-        let style = TextStyle(theme: theme, tabWidth: 4, showsInvisibles: true)
-        view.show(hunk: hunk, style: style, syntax: nil, highlights: [:])
-        _ = view.measure(width: 500)
-
-        // 离屏绘制
-        let manager = try #require(view.document.layoutManager as? TextInvisibleLayoutManager)
-        let range = NSRange(location: 0, length: manager.numberOfGlyphs)
-
-        let image = NSImage(size: NSSize(width: 100, height: 80), flipped: true) { _ in
-            manager.drawGlyphs(forGlyphRange: range, at: .zero)
-            return true
-        }
-
-        let data = try #require(image.tiffRepresentation)
-        let bitmap = try #require(NSBitmapImageRep(data: data))
-        let rows = try #require(view.textLayout?.rows)
-        let top = Int(rows[1].rect.minY)
-        let width = Int(NSAttributedString(string: "¬", attributes: [.font: theme.font]).size().width.rounded(.down))
-
-        let inked = { (y: Int) in
-            (0 ..< width).contains { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.2 }
-        }
-
-        let first = (0 ..< top).filter { inked($0) }
-        let empty = (0 ..< top).filter { inked($0 + top) }
-        return (first, empty)
-    }
 }

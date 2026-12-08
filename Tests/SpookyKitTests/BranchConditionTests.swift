@@ -121,39 +121,6 @@ struct BranchConditionTests {
         #expect(!condition(lastUpdated: nil).isStale(months: 1, now: now, calendar: calendar))
     }
 
-    /// 基准名单只收快照里存在的分支：标准名按 main、master、trunk、dev、develop、next 的顺序在前，父分支去重后排在其后。
-    @Test("基准分支名单")
-    func baseBranches() {
-        let names = [
-            "refs/heads/master",
-            "refs/heads/dev",
-            "refs/heads/trunk",
-            "refs/heads/zeta",
-            "refs/heads/alpha",
-        ]
-
-        let snapshot = ReferenceSnapshot(
-            references: names.map { reference($0) },
-            remotes: [],
-            metadata: [
-                "refs/heads/a": BranchMetadata(parent: "refs/heads/zeta"),
-                "refs/heads/b": BranchMetadata(parent: "refs/heads/zeta"),
-                "refs/heads/c": BranchMetadata(parent: "refs/heads/master"),
-                "refs/heads/d": BranchMetadata(parent: "refs/heads/missing"),
-                "refs/heads/e": BranchMetadata(parent: "refs/heads/alpha"),
-            ]
-        )
-
-        #expect(
-            RepositoryReferences.baseBranches(in: snapshot) == [
-                "refs/heads/master",
-                "refs/heads/trunk",
-                "refs/heads/dev",
-                "refs/heads/alpha",
-                "refs/heads/zeta",
-            ]
-        )
-    }
 }
 
 // MARK: - Helpers

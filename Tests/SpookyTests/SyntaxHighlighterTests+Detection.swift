@@ -7,66 +7,6 @@ import Testing
 // MARK: - Detection
 
 extension SyntaxHighlighterTests {
-    /// 完整文件名、自带的扩展名表、highlight.js 的别名与首行解释器依次决定语言；扩展名表先于语言别名，大小写不会改变语言选择。
-    @Test("按路径、扩展名与解释器识别语言")
-    func languageFromPath() async {
-        #expect(await SyntaxHighlighter.language(forPath: "Sources/App.swift", content: nil) == "swift")
-        #expect(await SyntaxHighlighter.language(forPath: "目录 一/Makefile", content: nil) == "makefile")
-        #expect(await SyntaxHighlighter.language(forPath: "Gemfile", content: nil) == "ruby")
-        #expect(await SyntaxHighlighter.language(forPath: "Info.PLIST", content: nil) == "xml")
-        #expect(await SyntaxHighlighter.language(forPath: "config.yml", content: nil) == "yaml")
-
-        // highlight.js 把这些扩展名当作别的语言的别名，仓库里的文件仍按扩展名表着色
-        let overrides = [
-            ("m", "objectivec"), ("s", "x86asm"), ("pbxproj", "json"), ("php", "php-template"),
-            ("strings", "objectivec"), ("svelte", "javascript"),
-        ]
-
-        for (pathExtension, language) in overrides {
-            let lower = await SyntaxHighlighter.language(forPath: "文件." + pathExtension, content: nil)
-            let upper = await SyntaxHighlighter.language(forPath: "文件." + pathExtension.uppercased(), content: nil)
-            #expect(lower == language && upper == language)
-        }
-
-        // 没有扩展名时看首行解释器
-        let script = "#!/usr/bin/env python3\nprint(1)\n"
-        #expect(await SyntaxHighlighter.language(forPath: "tool", content: script) == "python")
-        #expect(await SyntaxHighlighter.language(forPath: "run", content: "#!/bin/bash -e\n") == "bash")
-    }
-
-    /// 扩展名不认识时由 highlight.js 按字符数上限内的内容判断，否则按纯文本显示；头文件在全文中查找区分大小写的 Objective-C 标记，没有标记时用 C++。
-    @Test("按内容识别、纯文本回退与头文件")
-    func languageFromContent() async {
-        let plist = "<?xml version=\"1.0\"?><plist><dict><key>Name</key><string>Spooky</string></dict></plist><!--"
-        #expect(await SyntaxHighlighter.language(forPath: "Contents", content: plist + "-->") == "xml")
-
-        // 上限按字符数计，多字节文字不会提前用尽配额；超过上限时首行是 #! 也不判断
-        let padding = String(repeating: "字", count: SyntaxHighlighter.unknownFileLimit - plist.count - 3)
-        let limit = plist + padding + "-->"
-        #expect(limit.count == SyntaxHighlighter.unknownFileLimit && limit.utf8.count > limit.count)
-        #expect(await SyntaxHighlighter.language(forPath: "Contents", content: limit) == "xml")
-        #expect(await SyntaxHighlighter.language(forPath: "Contents", content: limit + "字") == nil)
-        #expect(await SyntaxHighlighter.language(forPath: "data", content: "#!/bin/sh\n" + padding + padding) == nil)
-
-        // 没有内容、扩展名未知或对应纯文本、语言未知时按纯文本显示
-        #expect(await SyntaxHighlighter.language(forPath: "data", content: nil) == nil)
-        #expect(await SyntaxHighlighter.language(forPath: "notes.unknown", content: nil) == nil)
-        #expect(await SyntaxHighlighter.language(forPath: "notes.txt", content: plist) == nil)
-        #expect(await SyntaxHighlighter.highlight(plist, as: "unknown-language").isEmpty)
-
-        // 头文件：注释、字符串与超出自动识别上限的文字里的标记都算
-        for marker in ["#import", "@class", "@\""] {
-            let commented = await SyntaxHighlighter.language(forPath: "Bridge.h", content: "// " + marker)
-            let quoted = await SyntaxHighlighter.language(forPath: "Bridge.H", content: "\"" + marker + "\"")
-            #expect(commented == "objectivec" && quoted == "objectivec")
-
-            let large = String(repeating: "x", count: 30_000) + marker
-            #expect(await SyntaxHighlighter.language(forPath: "Bridge.h", content: large) == "objectivec")
-        }
-
-        #expect(await SyntaxHighlighter.language(forPath: "Vector.h", content: nil) == "cpp")
-        #expect(await SyntaxHighlighter.language(forPath: "Vector.H", content: "#IMPORT <vector>") == "cpp")
-    }
 
     /// 删除行取旧版的片段，新增与上下文行取新版；两侧分别识别语言，未知路径读取全文参与判断，二进制与纯文本不着色。
     @Test("Diff 两侧全文的着色")

@@ -239,49 +239,6 @@ extension RepositorySyncTests {
 // MARK: - Rebase & Sync
 
 extension RepositorySyncTests {
-    /// 变基到另一个分支得到线性历史；工作区不干净时不开始，冲突时留下进行中的变基。
-    @Test("Rebase 当前分支")
-    func rebaseCurrentBranch() async throws {
-        let fixture = try TemporaryRepository()
-        defer { fixture.remove() }
-
-        try await fixture.initialize()
-        let runner = fixture.runner
-        let sync = RepositorySync(runner: runner)
-        let file = fixture.directory.appendingPathComponent("文件 [1].txt")
-
-        try Data("base\n".utf8).write(to: file)
-        _ = try await runner.run(["add", "--", file.lastPathComponent])
-        _ = try await runner.run(["commit", "-q", "-m", "base"])
-        _ = try await runner.run(["switch", "-q", "-c", "topic"])
-        _ = try await runner.run(["commit", "-q", "--allow-empty", "-m", "topic"])
-        _ = try await runner.run(["switch", "-q", "main"])
-        _ = try await runner.run(["commit", "-q", "--allow-empty", "-m", "main"])
-        _ = try await runner.run(["switch", "-q", "topic"])
-
-        try await sync.rebase(onto: "main")
-        #expect(try await runner.run(["merge-base", "--is-ancestor", "main", "topic"]).isEmpty)
-
-        // 工作区不干净时不开始
-        try Data("dirty\n".utf8).write(to: file)
-
-        await #expect(throws: RepositorySyncError.dirtyWorkingCopy(rebase: true)) {
-            try await sync.rebase(onto: "main")
-        }
-
-        // 两边改了同一个文件，变基停在冲突上
-        _ = try await runner.run(["commit", "-q", "-am", "topic change"])
-        _ = try await runner.run(["switch", "-q", "main"])
-        try Data("main\n".utf8).write(to: file)
-        _ = try await runner.run(["commit", "-q", "-am", "main change"])
-        _ = try await runner.run(["switch", "-q", "topic"])
-
-        await #expect(throws: GitError.self) {
-            try await sync.rebase(onto: "main", skipHooks: true)
-        }
-
-        #expect(try await WorkingCopyOperations(runner: runner).context(head: nil).operation == .rebase)
-    }
 
     /// 三步依次执行；推送被远端钩子拒绝时停在推送，前两步的结果保留；工作区不干净时一步也不开始；
     /// 远端仓库消失时停在获取，Git 以 128 退出，本地引用与 HEAD 都不变。

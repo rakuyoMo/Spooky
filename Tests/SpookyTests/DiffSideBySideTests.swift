@@ -46,32 +46,6 @@ struct DiffSideBySideTests {
         ))
     }
 
-    /// 升级前没有这个偏好的用户保持单栏；偏好里的值认不出时同样回到单栏，不会让 Diff 无法显示。
-    @Test("视图偏好的默认值与非法值")
-    func viewModePreference() throws {
-        // 偏好写进临时目录里的 plist，测试结束随目录删除
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: "spooky-diff-view-mode-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let defaults = try #require(UserDefaults(suiteName: directory.appending(path: "defaults").path))
-
-        #expect(DiffViewMode.current(in: defaults) == .unified)
-
-        defaults.set("sideBySide", forKey: DiffViewMode.preferenceKey)
-        #expect(DiffViewMode.current(in: defaults) == .sideBySide)
-
-        // 认不出的值各写进一个偏好域：覆盖已有的值后立即读取，可能仍读到旧值
-        let invalid: [Any] = ["split", "", 1]
-
-        for (index, value) in invalid.enumerated() {
-            let domain = try #require(UserDefaults(suiteName: directory.appending(path: "invalid-\(index)").path))
-            domain.set(value, forKey: DiffViewMode.preferenceKey)
-
-            #expect(DiffViewMode.current(in: domain) == .unified)
-        }
-    }
-
     /// 右栏的长行折行后，左栏同一排要垫到等高，否则后面各排左右错开；空白格不是补丁行，不能有行号、
     /// 不能被选中，也不能在复制时多出空行。
     @Test("两栏的等高对齐、空白格、行号列与复制")

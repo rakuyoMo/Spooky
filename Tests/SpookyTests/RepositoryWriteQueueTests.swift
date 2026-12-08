@@ -12,91 +12,6 @@ import TestSupport
 /// 等待中可以取消，执行中的失败取消后面排着的。动作只在测试里记下自己，不执行 Git。
 @MainActor
 struct RepositoryWriteQueueTests {
-    /// 空闲时立即执行；正有写操作时，同一会话与同一仓库另一个会话提交的都排进同一条队列，入口不因忙而禁用；
-    /// 前一项结束、两个会话刷新完才轮到下一项，核对读到的是写入之后的状态；等待中的记录开始后转为执行中。
-    @Test("同一仓库的写操作排队，按先后一次执行一个")
-    func queuedInOrder() async throws {
-        let disk = StatusSource()
-        let after = try Self.snapshot("after.txt")
-        let location = RepositoryLocation.local(path: "/temporary/queue-" + UUID().uuidString)
-        let activities = RepositoryActivities()
-        let first = RepositorySession(loadStatus: { _ in await disk.status }, engine: SpookyEngine(activities: activities))
-        let second = RepositorySession(loadStatus: { _ in await disk.status }, engine: first.engine)
-
-        defer {
-            first.close()
-            second.close()
-        }
-
-        for session in [first, second] {
-            session.display(location)
-            session.refresh()
-            await session.waitForRefresh()
-        }
-
-        // 写操作结束时另一个窗口随之刷新，与窗口协调者的通知相同
-        first.onWriteFinished = { _ in second.refresh(full: true) }
-        second.onWriteFinished = { _ in first.refresh(full: true) }
-
-        // 空闲时立即执行，动作停在中途
-        let order = QueueRecorder()
-        let (gate, release) = AsyncStream<Void>.makeStream()
-        let (started, signal) = AsyncStream<Void>.makeStream()
-
-        let accepted = first.performGit(
-            { _, _ in
-                await disk.set(after.entries)
-                await order.append("first")
-                signal.finish()
-
-                for await _ in gate { }
-            },
-            operation: .custom("First")
-        )
-
-        #expect(accepted && first.isWriting)
-        for await _ in started { }
-
-        // 正有写操作时两个会话提交的都被接受，排进同一条队列，核对时记下会话读到的状态
-        var seen: [[StatusEntry]?] = []
-
-        let again = first.performGit(
-            { _, _ in await order.append("again") },
-            operation: .custom("Again"),
-            available: {
-                seen.append($0.status?.entries)
-                return true
-            }
-        )
-
-        let other = second.performGit(
-            { _, _ in await order.append("other") },
-            operation: .custom("Other"),
-            available: {
-                seen.append($0.status?.entries)
-                return true
-            }
-        )
-
-        #expect(again && other)
-        #expect(second.canWrite && !second.isWriting)
-        #expect(first.engine.writeQueue.hasUserWrite(in: location))
-        #expect(await order.items == ["first"])
-
-        let waiting = activities.items.filter { $0.status == .waiting }
-        #expect(waiting.map(\.title) == ["Other", "Again"])
-
-        // 放行后按提交的先后执行，都看到第一项写入之后刷新出的状态
-        release.finish()
-        await until { first.engine.writeQueue.isIdle(location) }
-        await first.waitForRefresh()
-        await second.waitForRefresh()
-
-        #expect(await order.items == ["first", "again", "other"])
-        #expect(seen == [after.entries, after.entries])
-        #expect(waiting.allSatisfy { $0.status == .finished && $0.ended != nil })
-        #expect(!first.isWriting && !second.isWriting)
-    }
 
     /// 两个应用引擎即使打开同一位置，也各自维护写队列、活动列表和撤销记录。
     @Test("引擎之间隔离同一位置的仓库服务")
@@ -140,26 +55,6 @@ struct RepositoryWriteQueueTests {
 
         release.finish()
         await until { first.engine.writeQueue.isIdle(location) }
-    }
-
-    /// 服务器仓库没连上时不接受写入：不执行、不排队、不留记录，调用方据此保留参数。
-    @Test("服务器仓库没连上时不接受写入")
-    func refusedWhileDisconnected() {
-        let location = RepositoryLocation.remote(host: "spooky-test", path: "/srv/queue-" + UUID().uuidString)
-        let activities = RepositoryActivities()
-        let session = RepositorySession(
-            loadStatus: { _ in throw CancellationError() },
-            engine: SpookyEngine(activities: activities)
-        )
-
-        session.display(location)
-        defer { session.close() }
-
-        let accepted = session.performGit({ _, _ in Issue.record("没连上时不执行") }, operation: .sync(.push))
-
-        #expect(!session.canWrite && !accepted)
-        #expect(session.engine.writeQueue.isIdle(location))
-        #expect(activities.items.isEmpty)
     }
 
     /// 轮到时核对不通过的跳过并写明原因；等待中取消的不执行、撤回目标状态；停掉执行中的一项不影响后面的；

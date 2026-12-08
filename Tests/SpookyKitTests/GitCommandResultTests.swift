@@ -44,6 +44,20 @@ struct GitCommandResultTests {
         #expect(failed?.exitCode == 7)
         #expect(failed?.category == .commandFailed)
 
+        // 子进程不读取输入就失败时，保留退出码与原始错误，调用方继续执行。
+        let earlyExit = try script(
+            in: temporary,
+            name: "early-exit-git",
+            body: "exec 0<&-\nprintf 'closed input\\n' >&2\nexit 7"
+        )
+
+        let earlyFailure = await #expect(throws: GitError.self) {
+            try await earlyExit.execute(["status"], input: Data(repeating: 65, count: 4 * 1024 * 1024))
+        }
+
+        #expect(earlyFailure?.exitCode == 7)
+        #expect(earlyFailure?.message == "closed input\n")
+
         // 启动失败没有 stderr，使用独立的错误类别
         let missing = temporary.runner(at: "/", executable: temporary.directory.appending(path: "missing-git").path)
 

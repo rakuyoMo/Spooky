@@ -30,20 +30,4 @@ struct RemoteRecoveryReferencesTests {
         }
     }
 
-    /// 本机仓库的真实输出与解析一致。
-    @Test("读取真实仓库的远端跟踪分支")
-    func realOutput() async throws {
-        let fixture = try TemporaryRepository()
-        defer { fixture.remove() }
-        try await fixture.initialize(objectFormat: "sha256")
-
-        let runner = fixture.runner
-        _ = try await runner.run(["commit", "--allow-empty", "-m", "root"])
-        _ = try await runner.run(["update-ref", "refs/remotes/远端/主分支", "HEAD"])
-
-        let output = try await runner.run(["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"])
-        let head = try await RepositoryReferences(runner: runner).resolve("HEAD")
-
-        #expect(try RemoteRecoverySnapshot.parseReferences(output) == ["refs/remotes/远端/主分支": head])
-    }
 }

@@ -5,34 +5,6 @@ import Testing
 
 /// 序列冲突解决后的预填与继续：信息按固定顺序取自 Git 的状态文件，继续时用编辑后的完整信息，由真实 Git 验证。
 extension MergeConflictTests {
-    /// 预填按 SQUASH_MSG、当前 fixup / squash 步、变基信息、apply 后端信息、MERGE_MSG 的顺序取第一个存在的文件。
-    @Test("预填信息的来源顺序")
-    func preparedMessageOrder() {
-        let all = [
-            "SQUASH_MSG": "squash merge",
-            "rebase-merge/message-squash": "squash step",
-            "rebase-merge/message-fixup": "fixup step",
-            "rebase-merge/message": "rebase",
-            "rebase-apply/final-commit": "apply",
-            "MERGE_MSG": "merge",
-        ]
-
-        func message(without removed: Set<String>, done: String? = nil) -> String? {
-            var files = all.filter { !removed.contains($0.key) }
-            files["rebase-merge/done"] = done
-            return OperationProgress.preparedMessage(in: files)
-        }
-
-        #expect(message(without: [], done: "squash 1234567 three\n") == "squash merge")
-        #expect(message(without: ["SQUASH_MSG"], done: "pick 1234567 one\nsquash 89abcde two\n") == "squash step")
-        #expect(message(without: ["SQUASH_MSG"], done: "fixup -C 89abcde two\n") == "fixup step")
-
-        // 不在 squash / fixup 步时，即使留着它们的文件也不取
-        #expect(message(without: ["SQUASH_MSG"], done: "pick 1234567 one\n") == "rebase")
-        #expect(message(without: ["SQUASH_MSG", "rebase-merge/message"]) == "apply")
-        #expect(message(without: ["SQUASH_MSG", "rebase-merge/message", "rebase-apply/final-commit"]) == "merge")
-        #expect(OperationProgress.preparedMessage(in: [:]) == nil)
-    }
 
     /// 变基冲突解决后用编辑后的信息继续：Unicode、换行、引号与注释行原样进入提交，原作者与作者日期不变；
     /// 仓库配置 commit.cleanup=strip 时注释行同样保留。

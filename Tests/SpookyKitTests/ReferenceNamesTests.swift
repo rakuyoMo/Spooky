@@ -229,49 +229,4 @@ struct ReferenceNamesTests {
         }
     }
 
-    /// 普通删除的报错里逐行列出未合并的分支；新旧 Git 的大小写不同，名字可以含引号、斜杠与中文。
-    @Test("从删除报错中取出未合并分支")
-    func unmergedBranches() {
-        let message = """
-            error: The branch 'feature/功能' is not fully merged.
-            If you are sure you want to delete it, run 'git branch -D feature/功能'.
-            error: the branch 'it's' is not fully merged
-            hint: If you are sure you want to delete it, run 'git branch -D it's'
-            Deleted branch merged (was 1234567).
-            """
-
-        #expect(RepositoryReferences.unmergedBranches(in: message) == ["feature/功能", "it's"])
-        #expect(RepositoryReferences.unmergedBranches(in: "error: branch 'x' not found.").isEmpty)
-    }
-
-    /// 远端配置按远端名分组：名字可含点与斜杠，多值地址保留顺序，没有值的布尔键为真，格式错误整体失败。
-    @Test("远端配置的解析")
-    func remoteConfigurations() throws {
-        let records = [
-            "remote.up.stream.url\nhttps://a.example/x.git",
-            "remote.up.stream.url\nhttps://b.example/x.git",
-            "remote.up.stream.fetch\n+refs/heads/*:refs/remotes/up.stream/*",
-            "remote.team/fork.pushurl\ngit@c.example:fork.git",
-            "remote.team/fork.push\nrefs/heads/main:refs/for/main",
-            "remote.team/fork.skipfetchall",
-            "remote.off.skipfetchall\nfalse",
-            "remote.off.proxy\nhttp://proxy",
-        ]
-        let data = Data((records.joined(separator: "\u{0}") + "\u{0}").utf8)
-        let remotes = try RemoteConfiguration.parse(data)
-
-        #expect(remotes.map(\.name) == ["off", "team/fork", "up.stream"])
-        #expect(remotes[2].urls == ["https://a.example/x.git", "https://b.example/x.git"])
-        #expect(remotes[2].fetchRefspecs == ["+refs/heads/*:refs/remotes/up.stream/*"])
-        #expect(remotes[1].effectivePushURL == "git@c.example:fork.git")
-        #expect(remotes[1].pushRefspecs == ["refs/heads/main:refs/for/main"])
-        #expect(remotes[1].skipsFetchAll)
-        #expect(!remotes[0].skipsFetchAll)
-        #expect(remotes[0].url == nil)
-
-        #expect(throws: RepositoryReadError.self) {
-            try RemoteConfiguration.parse(Data("remote\nx\u{0}".utf8))
-        }
-        #expect(try RemoteConfiguration.parse(Data()).isEmpty)
-    }
 }

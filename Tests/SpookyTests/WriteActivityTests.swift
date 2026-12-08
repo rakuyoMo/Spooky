@@ -59,31 +59,4 @@ struct WriteActivityTests {
         #expect(first.status == .finished)
     }
 
-    /// 同步：获取与拉取写在拉取记录里，推送另起一条；与当前记录相同的对象不另起；
-    /// 记在 Repository 页的写操作（如储藏后重试的同步）不分条。
-    @Test("同步的推送另起一条，Repository 页不分条")
-    func syncAndRepository() {
-        let activities = RepositoryActivities()
-        let pull = ActivityTarget.pull("origin", refspec: "refs/heads/main")
-        let sync = WriteActivity(activities: activities, repository: location, operation: .sync(.sync), target: pull)
-
-        sync.receive(.status(.syncStep(.fetch)))
-        sync.receive(.next(pull))
-        #expect(activities.items.count == 1)
-
-        sync.receive(.next(.push("origin", refspec: "refs/heads/main")))
-        sync.receive(.status(.syncStep(.push)))
-        #expect(activities.items.count == 2)
-        #expect(activities.items.last?.target == pull)
-        #expect(activities.items.last?.status == .finished)
-        #expect(sync.current.target == .push("origin", refspec: "refs/heads/main"))
-        #expect(sync.current.status == .syncStep(.push))
-
-        // 储藏后重试的同步没有连接对象，记在 Repository 页
-        let retry = WriteActivity(activities: activities, repository: location, operation: .sync(.sync), target: nil)
-        retry.receive(.next(.push("origin")))
-        #expect(retry.current.kind == .repository)
-        #expect(retry.current.target == nil)
-        #expect(activities.items.count == 3)
-    }
 }

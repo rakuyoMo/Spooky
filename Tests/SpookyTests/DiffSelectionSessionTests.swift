@@ -105,6 +105,9 @@ struct DiffSelectionSessionTests {
     /// 延迟确认期间，或切走再切回之后，都不能清掉当前范围。
     @Test("确认前保留选择且旧确认不误清新范围")
     func confirmations() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
         // 丢弃确认只读标准偏好，本测试打开它，结束时还原
         let defaults = UserDefaults.standard
         let saved = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
