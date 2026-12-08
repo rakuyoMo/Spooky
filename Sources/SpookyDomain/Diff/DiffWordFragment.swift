@@ -32,7 +32,7 @@ public struct DiffWordFragment: Sendable, Equatable {
 
     /// 一个普通补丁块里各修改组的词级片段。
     ///
-    /// 分组取 `DiffSegment.segments(in:)` 的修改组；纯删除、纯新增的组与无换行提示没有词级片段。
+    /// 分组取 `DiffHunkSegment.segments(in:)` 的修改组；纯删除、纯新增的组与无换行提示没有词级片段。
     ///
     /// - Parameter hunk: 已解析的普通补丁块。
     /// - Returns: 键是块内行序号，值是升序、互不相接的片段；没有词级片段的行不在其中。
@@ -40,7 +40,7 @@ public struct DiffWordFragment: Sendable, Equatable {
         let rows = DiffDisplayLine.rows(in: hunk)
         var result: [Int: [Self]] = [:]
 
-        for segment in DiffSegment.segments(in: rows) where segment.kind == .modification {
+        for segment in DiffHunkSegment.segments(in: rows) where segment.kind == .modification {
             // 无换行提示不是原文，不参与比较
             let old = rows[segment.old].filter { !$0.isNotice }
             let new = rows[segment.new].filter { !$0.isNotice }

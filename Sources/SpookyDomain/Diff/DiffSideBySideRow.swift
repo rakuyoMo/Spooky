@@ -33,7 +33,7 @@ public struct DiffSideBySideRow: Sendable, Equatable {
 
     /// 把一个普通补丁的块排成两栏的各排。
     ///
-    /// 按 `DiffSegment` 分段：未改动的行在两侧各出现一次；改动组里第 i 个删除行与第 i 个新增行同排，
+    /// 按 `DiffHunkSegment` 分段：未改动的行在两侧各出现一次；改动组里第 i 个删除行与第 i 个新增行同排，
     /// 多出来的行对着空白格。无换行提示排在所属行的下一排，留在所属行的那一侧。
     ///
     /// - Parameter hunk: 已解析的块。
@@ -42,7 +42,7 @@ public struct DiffSideBySideRow: Sendable, Equatable {
         let display = DiffDisplayLine.rows(in: hunk)
 
         // 每段两侧的行配成排，每格只留本侧的一列行号：旧版一侧取第一列，新版一侧取最后一列
-        return DiffSegment.segments(in: display).flatMap { segment in
+        return DiffHunkSegment.segments(in: display).flatMap { segment in
             paired(
                 segment.old.map { Cell(line: display[$0].keeping(display[$0].numbers.first), position: $0) },
                 segment.new.map { Cell(line: display[$0].keeping(display[$0].numbers.last), position: $0) }

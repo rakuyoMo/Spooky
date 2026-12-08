@@ -58,7 +58,7 @@ struct DiffTextContent {
     let columns: Int
 
     /// 两栏视图里整块分成的段，两栏按它对应同步滚动；单栏为空。
-    let segments: [SpookyDomain.DiffSegment]
+    let segments: [DiffHunkSegment]
 
     /// 通过共用行渲染器构造整块正文，同时保留语法色和行内高亮底色。
     ///
@@ -83,7 +83,7 @@ struct DiffTextContent {
         let attributes = Self.attributes(style: style)
 
         // 两栏把整块分成未改动的段与改动组，每栏依次取各段在本侧的显示行
-        let segments = side == nil ? [] : SpookyDomain.DiffSegment.segments(in: display)
+        let segments = side == nil ? [] : DiffHunkSegment.segments(in: display)
 
         let content = NSMutableAttributedString()
         let original = NSMutableString()
@@ -146,7 +146,7 @@ struct DiffTextContent {
     /// 按显示顺序排出各行：单栏是全部显示行，位置就是自己的序号；两栏的一栏依次取各段在这一侧的显示行。
     private static func cells(
         _ display: [DiffDisplayLine],
-        segments: [SpookyDomain.DiffSegment],
+        segments: [DiffHunkSegment],
         side: DiffSideBySideRow.Side?
     ) -> [(line: DiffDisplayLine, position: Int)] {
         guard let side else {

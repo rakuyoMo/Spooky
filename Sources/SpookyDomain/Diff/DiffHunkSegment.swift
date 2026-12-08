@@ -1,11 +1,11 @@
 import Foundation
 
-// MARK: - DiffSegment
+// MARK: - DiffHunkSegment
 
 /// 两栏视图里块内的一段显示行：一段连续的未改动行，或被上下文行隔开的一组连续增删。
 ///
 /// 两栏各自按段的顺序连续排出本侧的显示行；段也是两栏同步滚动时对应关系的单位，见 `DiffScrollMap`。
-public struct DiffSegment: Sendable, Equatable {
+public struct DiffHunkSegment: Sendable, Equatable {
     /// 段的种类，改动组按它选配色。
     public enum Kind: Sendable {
         /// 未改动的上下文行，两侧是同一批显示行。

@@ -33,7 +33,7 @@ struct DiffSegmentTests {
         let diff = try RepositoryDiff(patch: Data(patch.utf8))
         let segments = DiffSegment.all(in: diff)
 
-        let order = { (segments: [Spooky.DiffSegment]) in
+        let order = { (segments: [DiffSegment]) in
             segments.map { segment in
                 switch segment {
                 case .file(let file): "file \(file.id)"
