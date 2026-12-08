@@ -23,6 +23,9 @@ public struct DiffScrollMap: Sendable, Equatable {
     /// 各段在新版一栏里的起点，末项是这一栏的高度。
     private let newStarts: [Double]
 
+    /// 各段在两栏一起 1:1 前进的长度里的起点，末项是整块里两栏一起前进的总长。
+    private let syncStarts: [Double]
+
     /// 按各段在两栏里的高度建立映射。
     ///
     /// - Parameter heights: 按显示顺序排列的各段在旧版、新版两栏里各自的高度，由排版结果量出。
@@ -30,17 +33,22 @@ public struct DiffScrollMap: Sendable, Equatable {
         var starts = [0.0]
         var oldStarts = [0.0]
         var newStarts = [0.0]
+        var syncStarts = [0.0]
 
         // 虚拟坐标里一段取两栏较高者，两栏各按本栏的高度累加
         for (old, new) in heights {
             starts.append(starts[starts.count - 1] + max(old, new))
             oldStarts.append(oldStarts[oldStarts.count - 1] + old)
             newStarts.append(newStarts[newStarts.count - 1] + new)
+
+            // 段内两栏从段首一起走到较矮一栏的段尾
+            syncStarts.append(syncStarts[syncStarts.count - 1] + min(old, new))
         }
 
         self.starts = starts
         self.oldStarts = oldStarts
         self.newStarts = newStarts
+        self.syncStarts = syncStarts
     }
 
     /// 虚拟坐标对应的两栏位置。
@@ -93,8 +101,9 @@ public struct DiffScrollMap: Sendable, Equatable {
     /// 锚线平时在视口顶部往下三分之一处。块顶在视口顶时锚线在块顶，块底在视口底时锚线在块底，
     /// 两栏因此一起从首行开始、到末行结束。
     ///
-    /// 块顶滚过视口顶后，锚线随滚动从视口顶移到三分之一处；块底接近视口底时，锚线随滚动从三分之一处移到视口底。
-    /// 锚线在视口里移动得与滚动一样快，块里能滚动的距离不到一个视口高时加快，恰好在这段距离里走完整个视口。
+    /// 锚线只在两栏都 1:1 前进的地方移动：块顶滚过视口顶后从视口顶移到三分之一处，接近块底时再移到视口底。
+    /// 这时两栏都随滚动走，看不出锚线在动；有一栏停住等待时锚线在视口里不动，停住的一栏在屏幕上也不动，
+    /// 任何一栏都不会逆着滚动的方向移动。
     ///
     /// 块不比视口高时两栏都从块顶开始，不平移。
     ///
@@ -106,27 +115,92 @@ public struct DiffScrollMap: Sendable, Equatable {
         // 块不比视口高：两栏都从块顶开始
         guard height > viewport else { return (virtual: 0, old: 0, new: 0) }
 
-        #warning("TODO: 核实锚线靠近块顶、块底时移动的快慢；目前与滚动等速，块里能滚动的距离不到一个视口高时加快到恰好走完视口")
+        let line = AnchorLine(total: syncStarts[syncStarts.count - 1], height: height, viewport: viewport)
 
-        // 视口在块里能滚动的距离，以及锚线在视口里随滚动移动的快慢
-        let range = height - viewport
-        let rate = max(1, viewport / range)
+        // 块顶滚到视口顶之前锚线停在块顶
+        let scrolled = max(scrolled, 0)
 
-        // 块顶滚过视口顶后，锚线随滚动从视口顶往下移，到三分之一处为止
-        let fromTop = min(rate * scrolled, viewport / 3)
+        // 各段段首对应的滚动距离是段首的虚拟坐标减去锚线这时离视口顶的距离，随段的顺序递增
+        let index = Self.segment(
+            containing: scrolled,
+            in: starts.indices.lazy.map { starts[$0] - line.distance(sync: syncStarts[$0]) }
+        )
 
-        // 块底接近视口底时，锚线随滚动移向视口底，块底在视口底时到达
-        let toBottom = viewport - rate * (range - scrolled)
+        // 块底滚到视口底之后锚线停在块底
+        var virtual = height
 
-        // 锚线离视口顶的距离取两者中靠下的一个
-        let line = max(fromTop, toBottom)
+        if index < starts.count - 1 {
+            // 这一段之前有一栏等待的总长，以及两栏在这一段里一起走完时 1:1 前进的长度
+            let waited = starts[index] - syncStarts[index]
+            let synced = syncStarts[index + 1]
 
-        // 块顶滚到视口顶之前锚线停在块顶，块底滚到视口底之后停在块底
-        let virtual = min(max(scrolled + line, 0), height)
+            // 段首起两栏一起前进时由滚动距离反求前进的长度；之后有一栏停住，锚线在视口里不动，与滚动等速
+            virtual = scrolled <= waited + synced - line.distance(sync: synced)
+                ? waited + line.sync(scrolled: scrolled - waited)
+                : scrolled + line.distance(sync: synced)
+        }
+
         let anchored = positions(at: virtual)
 
         // 两栏把锚线上对应的位置下移到锚线处
         return (virtual: virtual, old: virtual - anchored.old, new: virtual - anchored.new)
+    }
+}
+
+// MARK: DiffScrollMap.AnchorLine
+
+extension DiffScrollMap {
+    /// 锚线离视口顶的距离随两栏一起 1:1 前进的长度变化的规律。
+    ///
+    /// 两栏每一起前进 1，锚线下移 `rate`：从视口顶移到三分之一处停住，离块底剩下的 1:1 长度不够走到视口底时再往下移，
+    /// 块底到达时恰好在视口底。两栏一起前进的总长不比视口高时走不到视口底，锚线从块顶起一直下移。
+    private struct AnchorLine {
+        /// 两栏一起前进 1 时锚线下移的距离，不小于 0.5、小于 1。
+        let rate: Double
+
+        /// 锚线平时离视口顶的距离：视口高的三分之一。
+        let rest: Double
+
+        /// 视口的高度。
+        let viewport: Double
+
+        /// 整块里两栏一起 1:1 前进的总长。
+        let total: Double
+
+        /// 按两栏一起前进的总长与视口高确定锚线移动的快慢。
+        ///
+        /// 锚线在两栏一起前进两个视口高的长度里走完整个视口，在视口里与滚动等速；总长不到两个视口高时加快，
+        /// 恰好在总长里走完。总长不比视口高时走不完，按块高加快，块底在视口底时锚线还在视口里，停住的一栏下方留白。
+        ///
+        /// - Parameters:
+        ///   - total: 整块里两栏一起 1:1 前进的总长。
+        ///   - height: 整块的虚拟高度，比视口高。
+        ///   - viewport: 视口的高度。
+        init(total: Double, height: Double, viewport: Double) {
+            rate = viewport / min(total > viewport ? total : height, 2 * viewport)
+            rest = viewport / 3
+            self.viewport = viewport
+            self.total = total
+        }
+
+        /// 两栏一起前进了给定长度时锚线离视口顶的距离。
+        func distance(sync: Double) -> Double {
+            let fromTop = rate * sync
+            let toBottom = viewport - rate * (total - sync)
+
+            // 从块顶起下移、到三分之一处停住，离块底近了再往视口底移；走不到视口底时一直下移
+            return min(fromTop, max(min(fromTop, rest), toBottom))
+        }
+
+        /// 由两栏一起前进时滚过的距离反求前进的长度；滚过的距离是前进的长度减锚线下移的距离。
+        func sync(scrolled: Double) -> Double {
+            let fromTop = scrolled / (1 - rate)
+            let atRest = scrolled + rest
+            let toBottom = (scrolled + viewport - rate * total) / (1 - rate)
+
+            // 滚过的距离随前进的长度递增：三种情形各自反求，再按 `distance(sync:)` 里同样的方式取 min、max
+            return min(fromTop, max(min(fromTop, atRest), toBottom))
+        }
     }
 }
 
@@ -138,7 +212,10 @@ extension DiffScrollMap {
     /// - Parameters:
     ///   - point: 不小于 0 的位置。
     ///   - starts: 各段的起点，末项是最后一段的终点；单调不减，高度为 0 的段不会被找到。
-    private static func segment(containing point: Double, in starts: [Double]) -> Int {
+    private static func segment<Starts: RandomAccessCollection<Double>>(
+        containing point: Double,
+        in starts: Starts
+    ) -> Int where Starts.Index == Int {
         var lower = 1
         var upper = starts.count
 
