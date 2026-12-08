@@ -28,7 +28,7 @@ struct DiffSideBySideTests {
             hunks: hunks,
             style: DiffTextLayoutTests.style,
             syntax: nil,
-            highlights: [:],
+            fragments: [:],
             colorsSyntax: false
         )
 

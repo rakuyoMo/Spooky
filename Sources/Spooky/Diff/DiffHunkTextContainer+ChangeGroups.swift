@@ -67,11 +67,12 @@ extension DiffHunkTextContainer {
     /// - Parameters:
     ///   - rect: 要重画的区域，按正文与行号栏共用的纵坐标。
     ///   - width: 正文或行号栏的宽度。
-    ///   - marksSelection: 正文与单栏一样，按有效着色选项把选中的行铺得更浓；行号栏的选中由行号格显示。
-    func fillChangeGroups(in rect: CGRect, width: CGFloat, marksSelection: Bool) {
+    ///   - forText: 铺在正文里：与单栏一样按有效着色选项把选中的行铺得更浓，有词级片段的组淡化底色、片段另铺整色；
+    ///     行号栏一律铺整色，选中由行号格显示。
+    func fillChangeGroups(in rect: CGRect, width: CGFloat, forText: Bool) {
         guard let style, let content, let rows = textLayout?.rows else { return }
 
-        for span in segmentSpans() {
+        for (number, span) in segmentSpans().enumerated() {
             let edges = drawnEdges(of: span)
 
             guard
@@ -87,24 +88,114 @@ extension DiffHunkTextContainer {
                 continue
             }
 
+            // 正文里有词级片段的组淡化底色，片段另铺整色
+            let refined = forText && content.wordSegments.contains(number)
+
             for index in span.rows where rows.indices.contains(index) {
-                let area = rows[index].rect
+                let frame = rows[index].rect
+                let area = CGRect(x: 0, y: frame.minY, width: width, height: frame.height)
 
                 guard area.maxY > rect.minY, area.minY < rect.maxY else { continue }
 
-                // 选中的行把这一组的颜色加浓，与单栏的增删行相同
-                let selected = marksSelection
+                // 选中的行与单栏的增删行一样加浓
+                let selected = forText
                     && colorsSyntax
                     && gutter.selected.contains(content.rows[index].line.lineID)
 
-                let rowColor = selected
-                    ? color.withAlphaComponent(min(1, color.alphaComponent + 0.25))
-                    : color
+                guard refined else {
+                    rowColor(color, selected: selected).setFill()
+                    area.fill()
+                    continue
+                }
 
-                rowColor.setFill()
-                CGRect(x: 0, y: area.minY, width: width, height: area.height).fill()
+                fillWords(of: content.rows[index], in: area, color: color, selected: selected)
             }
         }
+    }
+
+    /// 在正文里铺有词级片段的组的一行：片段铺各自种类的整色，其余部分铺这一组的淡化色。
+    ///
+    /// 淡化色与片段的颜色不叠在一起，半透明的组色铺出的片段与行号栏的整色相同。
+    ///
+    /// - Parameters:
+    ///   - row: 本栏的一个显示行。
+    ///   - area: 这一行横贯正文的区域。
+    ///   - color: 这一组的颜色。
+    ///   - selected: 这一行是否选中。
+    private func fillWords(of row: DiffTextContent.Row, in area: CGRect, color: NSColor, selected: Bool) {
+        guard let style, let context = NSGraphicsContext.current?.cgContext else { return }
+
+        let words = fragmentRects(of: row)
+
+        // 片段之外的部分：区域与各片段按奇偶规则裁出
+        let outside = CGMutablePath()
+        outside.addRect(area)
+        outside.addRects(words.map(\.rect))
+
+        #warning("TODO: 核实选中行在淡化的组里怎样加浓；目前淡化色取加浓后组色的四成，片段取加浓后的整色")
+        let base = rowColor(color, selected: selected)
+
+        // 淡化色是 40% 组色叠 60% 背景，即组色的不透明度缩到四成叠在背景上；半透明的组色同样按叠到背景上之后的颜色算
+        let faded = base.withAlphaComponent(base.alphaComponent * 0.4)
+
+        context.saveGState()
+        context.addPath(outside)
+        context.clip(using: .evenOdd)
+        faded.setFill()
+        area.fill()
+        context.restoreGState()
+
+        for word in words {
+            // 片段按自己的种类取整色：删除取删除色，新增取新增色，修改取修改色
+            let kind: DiffHunkSegment.Kind =
+                switch word.kind {
+                case .deletion: .deletion
+                case .addition: .addition
+                case .modification: .modification
+                }
+
+            guard let full = style.changeColor(kind) else { continue }
+
+            rowColor(full, selected: selected).setFill()
+            word.rect.intersection(area).fill()
+        }
+    }
+
+    /// 一行里各词级片段在正文里的区域：跨软折行的片段每段折行各一块，高度取所在视觉行的整行，边缘对齐像素。
+    private func fragmentRects(of row: DiffTextContent.Row) -> [(kind: DiffWordFragment.Kind, rect: CGRect)] {
+        guard let manager = document.layoutManager, let container = document.textContainer else { return [] }
+
+        var result: [(kind: DiffWordFragment.Kind, rect: CGRect)] = []
+        let unselected = NSRange(location: NSNotFound, length: 0)
+
+        for fragment in row.fragments {
+            let glyphs = manager.glyphRange(forCharacterRange: fragment.range, actualCharacterRange: nil)
+
+            manager.enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, lineGlyphs, _ in
+                let piece = NSIntersectionRange(glyphs, lineGlyphs)
+
+                guard piece.length > 0 else { return }
+
+                // 一个视觉行里片段的字形只围出一块，左右取字形的位置，上下取整行
+                manager.enumerateEnclosingRects(
+                    forGlyphRange: piece,
+                    withinSelectedGlyphRange: unselected,
+                    in: container
+                ) { enclosing, _ in
+                    let rect = CGRect(x: enclosing.minX, y: line.minY, width: enclosing.width, height: line.height)
+                    let aligned = self.document.backingAlignedRect(rect, options: .alignAllEdgesNearest)
+
+                    result.append((fragment.kind, aligned))
+                }
+            }
+        }
+
+        return result
+    }
+
+    /// 选中的行把颜色加浓，与单栏的增删行相同。
+    private func rowColor(_ color: NSColor, selected: Bool) -> NSColor {
+        selected ? color.withAlphaComponent(min(1, color.alphaComponent + 0.25)) : color
     }
 }
 

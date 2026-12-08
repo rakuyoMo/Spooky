@@ -283,7 +283,7 @@ struct ReadOnlyFileDiffView: View {
                 file: file,
                 style: style,
                 syntax: rendering?.syntax,
-                highlights: rendering?.highlights(of: file) ?? [:],
+                fragments: rendering?.fragments(of: file) ?? [:],
                 selections: [],
                 enabled: false,
                 readOnly: true,

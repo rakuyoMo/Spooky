@@ -100,6 +100,9 @@ final class DiffHunkTextContainer: NSView {
     /// 上次构造正文使用的行内范围。
     private var highlights: [Int: [Range<Int>]] = [:]
 
+    /// 上次构造正文使用的词级片段。
+    private var fragments: [Int: [DiffWordFragment]] = [:]
+
     /// 上次构造正文使用的共用行号列宽。
     private var sharedColumnWidth: CGFloat?
 
@@ -130,12 +133,14 @@ final class DiffHunkTextContainer: NSView {
     /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。
     ///
     /// 两栏视图里两栏经 `rendered` 共用上下文行的渲染结果，一个文件的各块经 `columnWidth` 共用行号列宽。
+    /// 单栏按 `highlights` 铺行内高亮，两栏按 `fragments` 铺词级片段。
     func show(
         hunk: DiffHunk,
         side: DiffSideBySideRow.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
-        highlights: [Int: [Range<Int>]],
+        highlights: [Int: [Range<Int>]] = [:],
+        fragments: [Int: [DiffWordFragment]] = [:],
         colorsSyntax: Bool = false,
         rendered: DiffTextContent.RenderedRows? = nil,
         columnWidth: CGFloat? = nil
@@ -146,6 +151,7 @@ final class DiffHunkTextContainer: NSView {
             || self.style != style
             || self.syntax != syntax
             || self.highlights != highlights
+            || self.fragments != fragments
             || self.colorsSyntax != colorsSyntax
             || sharedColumnWidth != columnWidth
         else {
@@ -161,6 +167,7 @@ final class DiffHunkTextContainer: NSView {
             style: style,
             syntax: syntax,
             highlights: highlights,
+            fragments: fragments,
             rendered: rendered,
             columnWidth: columnWidth
         )
@@ -175,6 +182,7 @@ final class DiffHunkTextContainer: NSView {
         self.style = style
         self.syntax = syntax
         self.highlights = highlights
+        self.fragments = fragments
         self.colorsSyntax = colorsSyntax
         sharedColumnWidth = columnWidth
         content = next

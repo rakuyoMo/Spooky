@@ -22,6 +22,9 @@ struct DiffTextContent {
 
         /// 行内字符映射，包含末尾 LF。
         let mapping: TextSourceMap
+
+        /// 两栏里本行的词级片段：种类与在整块显示串里的范围；单栏为空。
+        let fragments: [(kind: DiffWordFragment.Kind, range: NSRange)]
     }
 
     /// 两栏视图里两栏共用的已渲染行：上下文行在两栏里是同一个显示行，后排的一栏直接取用先排的一栏的结果。
@@ -60,6 +63,9 @@ struct DiffTextContent {
     /// 两栏视图里整块分成的段，两栏按它对应同步滚动；单栏为空。
     let segments: [DiffHunkSegment]
 
+    /// 两栏里有词级片段的修改组，是 `segments` 的下标；正文里这些组的底色淡化，片段另铺整色。
+    let wordSegments: IndexSet
+
     /// 通过共用行渲染器构造整块正文，同时保留语法色和行内高亮底色。
     ///
     /// - Parameters:
@@ -68,6 +74,7 @@ struct DiffTextContent {
     ///   - style: 字体、颜色与显示设置。
     ///   - syntax: 两侧全文的语法片段。
     ///   - highlights: 逻辑行上的行内高亮。
+    ///   - fragments: 两栏里逻辑行上的词级片段，由文本区按显示范围铺底色。
     ///   - rendered: 两栏视图里两栏共用的已渲染行；单栏为 nil。
     ///   - columnWidth: 两栏视图里整个文件共用的行号列宽；为 nil 时按本块的最大行号取。
     init(
@@ -75,7 +82,8 @@ struct DiffTextContent {
         side: DiffSideBySideRow.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
-        highlights: [Int: [Range<Int>]],
+        highlights: [Int: [Range<Int>]] = [:],
+        fragments: [Int: [DiffWordFragment]] = [:],
         rendered: RenderedRows? = nil,
         columnWidth: CGFloat? = nil
     ) {
@@ -111,12 +119,20 @@ struct DiffTextContent {
             content.append(piece.lineFeed)
             original.append(row.source + "\n")
 
+            // 词级片段的原文范围换成整块显示串里的范围，绘制时按它取字形的位置；无换行提示不是原文
+            let words = row.isNotice
+                ? []
+                : (fragments[row.lineID] ?? []).map {
+                    (kind: $0.kind, range: Self.displayRange(of: $0.range, in: piece.mapping, from: start))
+                }
+
             mapped.append(Row(
                 line: row,
                 position: position,
                 range: NSRange(location: start, length: content.length - start),
                 sourceRange: NSRange(location: sourceStart, length: original.length - sourceStart),
-                mapping: piece.mapping
+                mapping: piece.mapping,
+                fragments: words
             ))
         }
 
@@ -124,6 +140,13 @@ struct DiffTextContent {
         attributed = content
         rows = mapped
         self.segments = segments
+
+        // 一组任一侧的行有词级片段，两栏里这一组都淡化底色
+        wordSegments = IndexSet(segments.indices.filter { index in
+            let segment = segments[index]
+
+            return [segment.old, segment.new].joined().contains { fragments[display[$0].lineID] != nil }
+        })
 
         // 两栏的各块共用整个文件的列宽，各块的行号栏与正文上下对齐
         self.columnWidth = columnWidth ?? DiffDisplayLine.columnWidth(in: display, font: style.theme.font)
@@ -201,6 +224,29 @@ struct DiffTextContent {
             ),
             mapping: mapping
         )
+    }
+
+    /// 行内一段原文在整块显示串里的范围：制表符展开成的几格跟着制表符，隐藏的回车不占位置。
+    ///
+    /// - Parameters:
+    ///   - range: 行内原文的 UTF-16 范围。
+    ///   - mapping: 这一行的字符映射。
+    ///   - start: 这一行在整块显示串里的起点。
+    private static func displayRange(of range: Range<Int>, in mapping: TextSourceMap, from start: Int) -> NSRange {
+        // 一对一的段按偏移换算；制表符、回车各占一段，偏移落在段首。超出各段时在显示串末尾
+        func offset(_ source: Int) -> Int {
+            guard let segment = mapping.segments.first(where: { source < $0.source.upperBound }) else {
+                return mapping.displayLength
+            }
+
+            let identity = segment.source.length == segment.display.length
+
+            return segment.display.location + (identity ? source - segment.source.location : 0)
+        }
+
+        let lower = offset(range.lowerBound)
+
+        return NSRange(location: start + lower, length: offset(range.upperBound) - lower)
     }
 
     /// 只复制实际选中的原文字符；跨行选择自然包含源串中已有的 LF。

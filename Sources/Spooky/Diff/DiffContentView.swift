@@ -131,7 +131,7 @@ struct DiffContentView: View {
                 file: file,
                 style: style,
                 syntax: rendering?.syntax,
-                highlights: rendering?.highlights(of: file) ?? [:],
+                fragments: rendering?.fragments(of: file) ?? [:],
                 selections: file.hunks.map { session.diffSelections.selection(file: file.id, hunk: $0.id) },
                 enabled: enabled,
                 readOnly: false,
@@ -160,25 +160,30 @@ struct DiffContentView: View {
 
 // MARK: - DiffRendering
 
-/// 补丁的显示数据：语法片段与行内高亮一并交给正文，避免先显示纯色再重绘。
+/// 补丁的显示数据：语法片段与行内高亮、词级片段一并交给正文，避免先显示纯色再重绘。
 struct DiffRendering {
     /// 两侧全文的语法片段；为空表示着色已完成，但当前补丁按纯文本显示。
     let syntax: DiffSyntax?
 
-    /// 各块的行内高亮，按块元素的身份存放。
+    /// 各块的行内高亮，按块元素的身份存放；单栏取用。
     let highlights: [[Int]: [Int: [Range<Int>]]]
 
-    /// 各块的行内比较可以与读取、着色两侧全文同时进行。
+    /// 各块的词级片段，按块元素的身份存放；两栏取用。
+    let fragments: [[Int]: [Int: [DiffWordFragment]]]
+
+    /// 各块的行内比较、逐词比较可以与读取、着色两侧全文同时进行。
     @MainActor
     init(diff: RepositoryDiff, loadSyntax: () async -> DiffSyntax?) async {
         async let ranges = DiffSegment.highlights(in: diff)
+        async let words = DiffSegment.fragments(in: diff)
         syntax = await loadSyntax()
         highlights = await ranges
+        fragments = await words
     }
 
-    /// 一个文件各块的行内高亮，键是块序号。
-    func highlights(of file: DiffFile) -> [Int: [Int: [Range<Int>]]] {
-        Dictionary(uniqueKeysWithValues: file.hunks.map { ($0.id, highlights[[file.id, $0.id]] ?? [:]) })
+    /// 一个文件各块的词级片段，键是块序号。
+    func fragments(of file: DiffFile) -> [Int: [Int: [DiffWordFragment]]] {
+        Dictionary(uniqueKeysWithValues: file.hunks.map { ($0.id, fragments[[file.id, $0.id]] ?? [:]) })
     }
 }
 
@@ -230,6 +235,25 @@ enum DiffSegment: Identifiable {
                 guard !Task.isCancelled else { return [:] }
 
                 result[[file.id, hunk.id]] = InlineDiff.ranges(in: hunk)
+            }
+        }
+
+        return result
+    }
+
+    /// 补丁里各块的词级片段，按块元素的身份存放，块内的键是行序号；组合补丁的块不做逐词比较。
+    ///
+    /// 与行内高亮一样放到后台完成，每份补丁只算一次。
+    @concurrent
+    static func fragments(in diff: RepositoryDiff) async -> [[Int]: [Int: [DiffWordFragment]]] {
+        var result: [[Int]: [Int: [DiffWordFragment]]] = [:]
+
+        for file in diff.files {
+            for hunk in file.hunks where hunk.combinedRanges == nil {
+                // 切换补丁后，剩余块的逐词比较可以跳过。
+                guard !Task.isCancelled else { return [:] }
+
+                result[[file.id, hunk.id]] = DiffWordFragment.fragments(in: hunk)
             }
         }
 

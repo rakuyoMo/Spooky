@@ -56,7 +56,7 @@ extension DiffGutterView {
         }
 
         if owner.side != nil {
-            owner.fillChangeGroups(in: dirtyRect, width: bounds.width, marksSelection: false)
+            owner.fillChangeGroups(in: dirtyRect, width: bounds.width, forText: false)
         }
 
         let color = NSColor(style.lineNumberColor)

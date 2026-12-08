@@ -16,8 +16,8 @@ struct DiffSideBySideView: NSViewRepresentable {
     /// 两侧全文的语法片段。
     let syntax: DiffSyntax?
 
-    /// 各块的行内高亮，键是块序号。
-    let highlights: [Int: [Int: [Range<Int>]]]
+    /// 各块的词级片段，键是块序号。
+    let fragments: [Int: [Int: [DiffWordFragment]]]
 
     /// 各块的行选择模型，与 `file.hunks` 一一对应；没有时由块自己持有。
     let selections: [DiffLineSelection?]
@@ -42,7 +42,7 @@ struct DiffSideBySideView: NSViewRepresentable {
             hunks: file.hunks,
             style: style,
             syntax: syntax,
-            highlights: highlights,
+            fragments: fragments,
             colorsSyntax: colorsSyntax
         )
 
@@ -91,8 +91,8 @@ final class DiffSideBySideBlock: NSView {
     /// 两侧全文的语法片段，排各块时取用。
     private var syntax: DiffSyntax?
 
-    /// 各块的行内高亮，键是块序号。
-    private var highlights: [Int: [Int: [Range<Int>]]] = [:]
+    /// 各块的词级片段，键是块序号。
+    private var fragments: [Int: [Int: [DiffWordFragment]]] = [:]
 
     /// 有效着色选项，排各块时取用。
     private var colorsSyntax = false
@@ -148,7 +148,7 @@ final class DiffSideBySideBlock: NSView {
         hunks: [DiffHunk],
         style: TextStyle,
         syntax: DiffSyntax?,
-        highlights: [Int: [Int: [Range<Int>]]],
+        fragments: [Int: [Int: [DiffWordFragment]]],
         colorsSyntax: Bool
     ) {
         // 补丁里的块按行号排列，最大的行号在最后一块；各块共用它的列宽，上下对齐
@@ -156,7 +156,7 @@ final class DiffSideBySideBlock: NSView {
             DiffDisplayLine.columnWidth(in: DiffDisplayLine.rows(in: $0), font: style.theme.font)
         }
 
-        // 样式、着色、语法片段或行号列宽变了，每块都要重排；否则只重排原文或行内高亮换过的块
+        // 样式、着色、语法片段或行号列宽变了，每块都要重排；否则只重排原文或词级片段换过的块
         let restyled = self.style != style
             || self.syntax != syntax
             || self.colorsSyntax != colorsSyntax
@@ -168,7 +168,7 @@ final class DiffSideBySideBlock: NSView {
             return restyled
                 || !self.hunks.indices.contains(index)
                 || self.hunks[index] != hunk
-                || self.highlights[hunk.id] != highlights[hunk.id]
+                || self.fragments[hunk.id] != fragments[hunk.id]
         }
 
         if self.style != style {
@@ -178,7 +178,7 @@ final class DiffSideBySideBlock: NSView {
         self.hunks = hunks
         self.style = style
         self.syntax = syntax
-        self.highlights = highlights
+        self.fragments = fragments
         self.colorsSyntax = colorsSyntax
         lineNumberWidth = width
 
@@ -382,7 +382,7 @@ final class DiffSideBySideBlock: NSView {
                 side: column.side,
                 style: style,
                 syntax: syntax,
-                highlights: highlights[hunk.id] ?? [:],
+                fragments: fragments[hunk.id] ?? [:],
                 colorsSyntax: colorsSyntax,
                 rendered: rendered,
                 columnWidth: lineNumberWidth
