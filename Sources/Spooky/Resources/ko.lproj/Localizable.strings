@@ -267,6 +267,7 @@
 "themes.selection" = "선택 영역";
 "themes.added" = "추가";
 "themes.deleted" = "삭제";
+"themes.modified" = "변경";
 "themes.inlineAdded" = "줄 내 추가";
 "themes.inlineDeleted" = "줄 내 삭제";
 "remoteError.invalidHost" = "잘못된 SSH 호스트 별칭";

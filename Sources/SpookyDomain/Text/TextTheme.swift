@@ -55,7 +55,8 @@ public struct TextTheme: Codable, Identifiable, Sendable, Equatable {
 
     /// 每个主题文件都要写出的颜色：正文、背景、选区、不可见字符、增删行的底色与最早的十八种语法色。
     ///
-    /// 其余颜色是后来加入的，较早的主题文件里没有，取色时按 `colorFallbacks` 改用相近的颜色。
+    /// 其余颜色是后来加入的，较早的主题文件里没有：语法色按 `colorFallbacks` 改用相近的颜色，
+    /// 行内增删高亮与修改色由 App 改用命名色。
     public static let requiredColors: Set<String> = [
         "text",
         "background",
@@ -117,7 +118,9 @@ public struct TextTheme: Codable, Identifiable, Sendable, Equatable {
     /// 文本区字号，单位 pt。
     public var fontSize: Double
 
-    /// 正文、背景、选区、不可见字符、增删行、行内增删高亮及各语法色，键与 `BuiltinThemes.json` 一致。
+    /// 正文、背景、选区、不可见字符、增删行、修改组、行内增删高亮及各语法色，键与 `BuiltinThemes.json` 一致。
+    ///
+    /// 修改色 `modified` 是两栏 Diff 里两侧都有行的改动组的底色。
     public var colors: [String: PaletteColor]
 
     /// 各语法类别的字形，键与 `colors` 相同；没有列出的类别用常规字形。

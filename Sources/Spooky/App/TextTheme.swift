@@ -8,10 +8,13 @@ extension TextTheme {
     /// 主题文件的类型：扩展名为 `spookytheme` 的 JSON。
     static let fileType = UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json
 
-    /// 较早的主题没有行内增删色，Diff 的行内高亮改用这两种命名色，键是主题的颜色键。
-    static let inlineHighlightFallbacks = [
+    /// 较早的主题没有行内增删色与修改色，Diff 改用这几种命名色，键是主题的颜色键。
+    ///
+    /// 修改色的命名色取 JetBrains IDE 默认配色的修改色。
+    static let namedColorFallbacks = [
         "inlineAdded": "diff_inline_added_highlight_color",
         "inlineDeleted": "diff_inline_deleted_highlight_color",
+        "modified": "diff_modified_background_color",
     ]
 
     /// 随 App 分发的主题。前两套 GitHub Light Default 与 GitHub Dark Default 是浅色、深色外观的默认主题。

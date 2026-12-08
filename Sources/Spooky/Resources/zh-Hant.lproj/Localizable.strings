@@ -267,6 +267,7 @@
 "themes.selection" = "選取範圍";
 "themes.added" = "新增";
 "themes.deleted" = "刪除";
+"themes.modified" = "變更";
 "themes.inlineAdded" = "行內新增";
 "themes.inlineDeleted" = "行內刪除";
 "remoteError.invalidHost" = "SSH 主機別名無效";

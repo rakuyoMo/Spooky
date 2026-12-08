@@ -267,6 +267,7 @@
 "themes.selection" = "选区";
 "themes.added" = "新增";
 "themes.deleted" = "删除";
+"themes.modified" = "更改";
 "themes.inlineAdded" = "行内新增";
 "themes.inlineDeleted" = "行内删除";
 "remoteError.invalidHost" = "SSH 主机别名无效";

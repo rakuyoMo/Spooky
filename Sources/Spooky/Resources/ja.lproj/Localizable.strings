@@ -267,6 +267,7 @@
 "themes.selection" = "選択範囲";
 "themes.added" = "追加";
 "themes.deleted" = "削除";
+"themes.modified" = "変更";
 "themes.inlineAdded" = "行内の追加";
 "themes.inlineDeleted" = "行内の削除";
 "remoteError.invalidHost" = "SSH ホストエイリアスが無効です";

@@ -8,8 +8,18 @@ import SwiftUI
 ///
 /// 列表里选中的主题就是当前外观使用的主题，浅色、深色外观各自记住一套。
 struct ThemesSettingsView: View {
-    /// 色块行里字形按钮之后的六个色块编辑的颜色，从左到右。
-    nonisolated static let colorWellKeys = ["background", "selection", "added", "deleted", "inlineAdded", "inlineDeleted"]
+    #warning("TODO: 核实法语下色块行是否超出 652 pt 的右栏；按 10 pt 系统字体估算，加上 Modifications 一列后约 695 pt")
+
+    /// 色块行里字形按钮之后的七个色块编辑的颜色，从左到右。
+    nonisolated static let colorWellKeys = [
+        "background",
+        "selection",
+        "added",
+        "deleted",
+        "modified",
+        "inlineAdded",
+        "inlineDeleted",
+    ]
 
     /// 主题与外观选择。
     private let store: ThemeStore
@@ -213,7 +223,7 @@ extension ThemesSettingsView {
         .accessibilityValue(description)
     }
 
-    /// 色块行：Font Color、字形 ｜ Background、Selection、Added、Deleted 与两种行内高亮，列与列相隔 8 pt；
+    /// 色块行：Font Color、字形 ｜ Background、Selection、Added、Deleted、Changed 与两种行内高亮，列与列相隔 8 pt；
     /// Font Color 与字形按钮编辑记号类别列表里选中的那一类。
     private func colorWells(_ theme: TextTheme) -> some View {
         HStack(alignment: .top, spacing: 8) {
@@ -396,14 +406,14 @@ extension ThemesSettingsView {
     }
 
     /// 色块显示的颜色：主题缺少的颜色按主题的回退规则改用相近的颜色；
-    /// 较早的主题没有行内增删色，显示文本区改用的命名色。
+    /// 较早的主题没有行内增删色与修改色，显示文本区改用的命名色。
     private func wellColor(_ key: String, of theme: TextTheme) -> PaletteColor? {
         if let color = theme.color(key) {
             return color
         }
 
         guard
-            let name = TextTheme.inlineHighlightFallbacks[key],
+            let name = TextTheme.namedColorFallbacks[key],
             let pair = AppPalette.colors[name]
         else { return nil }
 

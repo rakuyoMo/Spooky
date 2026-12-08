@@ -267,6 +267,7 @@
 "themes.selection" = "Selection";
 "themes.added" = "Added";
 "themes.deleted" = "Deleted";
+"themes.modified" = "Changed";
 "themes.inlineAdded" = "Inline Added";
 "themes.inlineDeleted" = "Inline Deleted";
 "remoteError.invalidHost" = "Invalid SSH Host Alias";

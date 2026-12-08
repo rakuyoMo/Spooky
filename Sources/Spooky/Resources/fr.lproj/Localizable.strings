@@ -267,6 +267,7 @@
 "themes.selection" = "Sélection";
 "themes.added" = "Ajouts";
 "themes.deleted" = "Suppressions";
+"themes.modified" = "Modifications";
 "themes.inlineAdded" = "Ajouts en ligne";
 "themes.inlineDeleted" = "Suppressions en ligne";
 "remoteError.invalidHost" = "Alias d’hôte SSH non valide";
