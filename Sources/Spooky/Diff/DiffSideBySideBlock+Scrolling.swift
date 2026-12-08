@@ -18,7 +18,7 @@ extension DiffSideBySideBlock {
         return (scrolled: scrolled, height: visible.height - insets.top - insets.bottom)
     }
 
-    /// 换到新窗口时改为监听新的外层滚动区：滚动位置与文档高度一变，两栏重新对齐锚线。
+    /// 换到新窗口时改为监听新的外层滚动区：滚动位置一变，或块在文档里的位置一变，两栏重新对齐锚线。
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
 
@@ -35,13 +35,20 @@ extension DiffSideBySideBlock {
             object: clip
         )
 
-        // 块之前的内容懒加载出来、文档变高时，块在视口里的位置也变
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(outerScrolled),
-            name: NSView.frameDidChangeNotification,
-            object: clip.documentView
-        )
+        // 块在文档里的位置由块自己到文档视图的各层 frame 决定：块之前的内容懒加载出来、变高变矮，
+        // 或外层把块挪了位置，都是其中某一层的 frame 变了；文档高度不变时也要当场重新对齐
+        var view: NSView? = self
+
+        while let current = view, current !== clip {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(outerScrolled),
+                name: NSView.frameDidChangeNotification,
+                object: current
+            )
+
+            view = current.superview
+        }
 
         reanchor()
     }
@@ -115,7 +122,7 @@ extension DiffSideBySideBlock {
         scrollOuter(by: virtual - viewport.height / 3 - viewport.scrolled)
     }
 
-    /// 外层滚动位置变了，两栏重新对齐锚线。
+    /// 外层滚动位置或块在文档里的位置变了，两栏重新对齐锚线。
     @objc
     private func outerScrolled(_: Notification) {
         reanchor()

@@ -94,6 +94,9 @@ final class DiffSideBySideBlock: NSView {
     /// 排版改变前锚线所在的内容，排版之后把它滚回锚线。
     var pendingAnchor: DiffSideBySideColumn.Mark?
 
+    /// 块之后原有的焦点顺序里的下一项，由窗口或外层设给块；Tab 走完各块的行号栏后回到这里。
+    weak var followingKeyView: NSView?
+
     /// 与文字区一致的自上而下坐标。
     override var isFlipped: Bool { true }
 
@@ -164,6 +167,8 @@ final class DiffSideBySideBlock: NSView {
                 column.folds[index].show(count: count, style: style, gutterWidth: column.panes[index].gutterWidth)
             }
         }
+
+        linkKeyViews()
 
         if self.style != style {
             self.style = style
