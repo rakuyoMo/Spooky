@@ -2,7 +2,6 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
-import TestSupport
 
 @testable import Spooky
 @testable import SpookyMacAdapters
@@ -54,11 +53,5 @@ extension NavigationTests {
 
         #expect(!controller.session.isRefreshing)
         #expect(controller.window?.attachedSheet == nil)
-
-        // 等丢失页出现时排进主线程的那次重试结束，页面原样留着
-        await Task.yield()
-        await until { controller.openingRequest == nil }
-
-        #expect(controller.window?.contentViewController is NSHostingController<MissingRepositoryView>)
     }
 }

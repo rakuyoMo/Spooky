@@ -7,27 +7,20 @@ import Testing
 extension RemoteTransportTests {
     /// 假中继：在会话目录里监听 relay.sock，按参数里的计划处理每个连接，接受连接时打印这一步的名字。
     ///
-    /// `answer` 回应一次心跳，`close` 立即关掉连接，`hold` 一直不回应；计划只剩最后一步时一直重复它。
+    /// `answer` 回应每次心跳，`close` 在读到心跳后关掉连接。
     private static let fakeRelay = #"""
     use IO::Socket::UNIX;
     $| = 1;
-    my ($path, @plan) = @ARGV;
+    my ($path, $step) = @ARGV;
     my $server = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $path, Listen => 8)
         or die "cannot listen on $path: $!\n";
-    my @held;
     print "ready\n";
 
     while (my $client = $server->accept) {
-        my $step = @plan > 1 ? shift(@plan) : $plan[0];
+        my $request = <$client>;
         print "$step\n";
 
-        if ($step eq 'hold') {
-            push @held, $client;
-            next;
-        }
-
         if ($step eq 'answer') {
-            my $request = <$client>;
             print {$client} qq({"accepted":true,"value":""}\n);
         }
 
@@ -35,15 +28,65 @@ extension RemoteTransportTests {
     }
     """#
 
+    /// 用可控时钟执行包装器的心跳循环，脚本只在没有回应时推进到读超时，再用真实的清理流程取消命令。
+    private static let watcherWithClock = #"""
+    use IO::Socket::UNIX;
+    my ($wrapper, $session) = @ARGV;
+
+    # 用不带路径参数的 inspect 加载包装器，直接调用其看守与清理逻辑。
+    local $0 = $wrapper;
+    local @ARGV = ('inspect');
+    do $wrapper;
+    die $@ if $@;
+    die "cannot load wrapper: $!\n" unless defined &watch_session;
+
+    my $relay = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => "$session/relay.sock", Listen => 1)
+        or die "cannot bind relay socket: $!\n";
+    my $now = 1000;
+    my @steps = qw(hold answer hold hold);
+
+    {
+        no warnings 'redefine';
+        local *main::time = sub { $now };
+        local *main::sleep = sub { $now += $_[0] };
+        local *main::relay_request = sub {
+            my (undef, undef, $timeout) = @_;
+            my $step = shift(@steps) // 'unexpected';
+            print "$step\n";
+            die "unexpected heartbeat\n" if $step eq 'unexpected';
+            die "relay channel closed\n" if $step eq 'close';
+            return '' if $step eq 'answer';
+
+            $now += $timeout;
+            die "relay request timed out\n";
+        };
+
+        watch_session($session, 6, 300);
+        die "heartbeat plan not completed\n" if @steps;
+
+        # 关闭连接应立即退出看守循环，不能发第二次心跳。
+        @steps = ('close');
+        watch_session($session, 6, 300);
+        die "relay closure not observed\n" if @steps;
+    }
+
+    clean_session($session) or die "cannot clean session\n";
+    """#
+
     /// 心跳没有回应时看守等过容忍期才结束会话，其间执行中的命令照常运行；通道被关闭时立即结束会话，会话目录已不在时关闭照样成功。
     @Test("会话看守容忍网络停顿，通道关闭时立即清理")
     func watcherTolerance() async throws {
-        // 通道一被关闭就清理会话，不再发心跳
+        // 中继接到心跳后关闭连接，实际启动的看守随即清理会话。
         let closing = try await createSession(startsSession: false)
         defer { try? FileManager.default.removeItem(atPath: closing) }
 
-        let closingSteps = try await watch(closing, plan: ["close"])
-        #expect(closingSteps == ["close"])
+        var relay = try await startRelay(in: closing, step: "close")
+        defer { if relay.process.isRunning { relay.process.terminate() } }
+
+        _ = try await runWrapper(["start-session", closing, "600", "300"], input: tokenLine())
+        try #require(try await relay.steps.next() == "close")
+
+        for await _ in try removal(of: closing) { }
 
         _ = try await runWrapper(["close", closing])
 
@@ -56,8 +99,13 @@ extension RemoteTransportTests {
         let command = try await startOperation(operation, in: stalled)
         defer { if command.process.isRunning { command.process.terminate() } }
 
-        let stalledSteps = try await watch(stalled, plan: ["hold", "answer", "hold"])
-        #expect(stalledSteps == ["hold", "answer", "hold", "hold"])
+        let result = try await CommandExecutor.execute(
+            executable: "/usr/bin/perl",
+            processArguments: ["-e", Self.watcherWithClock, Self.wrapper.path, stalled]
+        )
+
+        #expect(String(decoding: result.standardOutput, as: UTF8.self) == "hold\nanswer\nhold\nhold\nclose\n")
+        #expect(!FileManager.default.fileExists(atPath: stalled))
 
         // 命令一直执行到会话结束，由看守取消并等到确认
         for await _ in command.exits { }
@@ -97,7 +145,7 @@ extension RemoteTransportTests {
         }
 
         // 看守等到转发的 socket 出现才开始心跳
-        var relay = try await startRelay(in: session, plan: ["answer"])
+        var relay = try await startRelay(in: session, step: "answer")
         defer { relay.process.terminate() }
 
         // 看守第一轮心跳之后就清理一遍，第二次心跳时这一遍已经清理完
@@ -133,7 +181,7 @@ extension RemoteTransportTests {
         let session = try await createSession(retention: "1", wrapper: wrapper)
         defer { try? FileManager.default.removeItem(atPath: session) }
 
-        var relay = try await startRelay(in: session, plan: ["answer"])
+        var relay = try await startRelay(in: session, step: "answer")
         defer { relay.process.terminate() }
 
         #expect(try await relay.steps.next() == "answer")
@@ -454,21 +502,29 @@ extension RemoteTransportTests {
     /// - Parameters:
     ///   - operation: 操作标识。
     ///   - session: 会话目录。
-    ///   - duration: 命令执行的秒数。
+    ///   - duration: 需要自然退出时执行的秒数；默认一直等到会话取消命令。
     /// - Returns: 包装器进程、它的标准错误与退出事件。
     private func startOperation(
         _ operation: String,
         in session: String,
-        duration: Int = 60
+        duration: Int? = nil
     ) async throws -> (process: Process, errors: Pipe, exits: AsyncStream<Void>) {
         let process = Process()
         let output = Pipe()
         let errors = Pipe()
         let (exits, exited) = AsyncStream<Void>.makeStream()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        // 心跳测试的命令必须一直留到看守取消它；只有检查自然退出的用例需要定时结束。
+        let command =
+            if let duration {
+                "exec /bin/sleep \(duration)"
+            } else {
+                #"exec /usr/bin/perl -MPOSIX -e 'POSIX::pause() while 1'"#
+            }
+
         process.arguments = [
             Self.wrapper.path, "run", session, operation, "2",
-            "/bin/sh", "-c", "echo started; exec /bin/sleep \(duration)",
+            "/bin/sh", "-c", "echo started; \(command)",
         ]
         process.standardOutput = output
         process.standardError = errors
@@ -477,57 +533,25 @@ extension RemoteTransportTests {
 
         // 命令打印出第一行时已经在包装器的进程组里执行
         var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
-        #expect(try await lines.next() == "started")
+        try #require(try await lines.next() == "started")
 
         return (process, errors, exits)
-    }
-
-    /// 假中继开始监听后，以 6 秒容忍期启动看守，等会话清理结束后收集心跳记录。
-    ///
-    /// - Parameters:
-    ///   - session: 尚未写入令牌或启动看守的会话目录。
-    ///   - plan: 假中继处理各个连接的计划。
-    /// - Returns: 会话目录被删除之前，假中继处理过的每一步。
-    private func watch(_ session: String, plan: [String]) async throws -> [String] {
-        var relay = try await startRelay(in: session, plan: plan)
-
-        do {
-            defer { relay.process.terminate() }
-
-            // 中继开始监听后先订阅删除事件，避免错过第一次心跳触发的清理。
-            let removal = try removal(of: session)
-            _ = try await runWrapper(
-                ["start-session", session, "6", "300"],
-                input: tokenLine()
-            )
-
-            for await _ in removal { }
-        }
-
-        // 收起中继后读到输出结束，收齐清理前处理过的心跳。
-        var steps: [String] = []
-
-        while let step = try await relay.steps.next() {
-            steps.append(step)
-        }
-
-        return steps
     }
 
     /// 在会话目录里启动假中继，等它开始监听后返回。
     ///
     /// - Parameters:
     ///   - session: 会话目录。
-    ///   - plan: 假中继处理各个连接的计划。
+    ///   - step: 假中继处理连接的方式。
     /// - Returns: 假中继进程，以及逐行读出它处理的每一步。
     private func startRelay(
         in session: String,
-        plan: [String]
+        step: String
     ) async throws -> (process: Process, steps: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator) {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = ["-e", Self.fakeRelay, session + "/relay.sock"] + plan
+        process.arguments = ["-e", Self.fakeRelay, session + "/relay.sock", step]
         process.standardOutput = output
         try process.run()
 
@@ -556,12 +580,16 @@ extension RemoteTransportTests {
 
         source.setEventHandler { source.cancel() }
         source.setCancelHandler { finished.finish() }
-        source.resume()
 
-        // 开始监听之前看守已经退出时，退出事件不会再来
-        if kill(pid, 0) != 0, errno == ESRCH {
-            source.cancel()
+        // 注册完成前看守可能已经退出，登记后再检查进程是否还在。
+        source.setRegistrationHandler {
+            if kill(pid, 0) != 0, errno == ESRCH {
+                source.cancel()
+            }
         }
+
+        finished.onTermination = { _ in source.cancel() }
+        source.resume()
 
         return exited
     }
@@ -593,12 +621,16 @@ extension RemoteTransportTests {
             Darwin.close(descriptor)
             finished.finish()
         }
-        source.resume()
 
-        // 开始监听之前目录已被删掉时，删除事件不会再来
-        if !FileManager.default.fileExists(atPath: session) {
-            source.cancel()
+        // 注册完成前目录可能已经被删，登记后补查一次就能覆盖这段空档。
+        source.setRegistrationHandler {
+            if !FileManager.default.fileExists(atPath: session) {
+                source.cancel()
+            }
         }
+
+        finished.onTermination = { _ in source.cancel() }
+        source.resume()
 
         return removed
     }
@@ -621,6 +653,8 @@ extension RemoteTransportTests {
 
         let (changes, continuation) = AsyncStream<Void>.makeStream()
 
+        // 检查与监听就绪之间可能有一次改动，登记完成后让调用方再检查属性。
+        source.setRegistrationHandler { continuation.yield() }
         source.setEventHandler { continuation.yield() }
         source.setCancelHandler {
             Darwin.close(descriptor)

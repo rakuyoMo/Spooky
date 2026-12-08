@@ -18,7 +18,7 @@ extension RemoteTransportTests {
         }
 
         var events = serve.events.makeAsyncIterator()
-        #expect(await events.next() == .ready(version: 2, capabilities: RemoteCommandChannel.compressionCapability))
+        try #require(await events.next() == .ready(version: 2, capabilities: RemoteCommandChannel.compressionCapability))
 
         // 请求 1 一直输出，收到它的第一段输出后放弃它，紧接着发请求 2 与请求 3
         let endless = ["/usr/bin/perl", "-e", "$| = 1; while (1) { print 'x'; select(undef, undef, undef, 0.01) }"]
@@ -318,6 +318,9 @@ extension RemoteTransportTests {
         let output = Pipe()
         let reader = Mutex(RemoteCommandChannel.FrameReader())
         let (events, continuation) = AsyncStream<RemoteCommandChannel.FrameReader.Event>.makeStream()
+
+        // 包装器提前退出时把断管交给写帧的测试处理，避免信号结束整个测试进程。
+        try #require(fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0)
 
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         process.arguments = perlOptions + [Self.wrapper.path, "serve", session]
