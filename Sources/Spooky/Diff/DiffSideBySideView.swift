@@ -244,6 +244,11 @@ final class DiffSideBySideBlock: NSView {
         if measuredWidth != width {
             measuredWidth = width
             estimate(IndexSet(integersIn: hunks.indices).subtracting(pending))
+
+            // 锚线处的块当场按新的栏宽排好：估高的块找不回记下的行，排好之后才能把它滚回锚线
+            if let mark, mark.item.isMultiple(of: 2) {
+                layOut(mark.item / 2)
+            }
         }
 
         // SwiftUI 先量高、再把块放进窗口，这时还不知道哪些块看得见：只按估高量，看得见的块由排版排
