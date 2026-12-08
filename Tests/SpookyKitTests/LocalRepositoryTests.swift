@@ -7,6 +7,27 @@ import TestSupport
 /// 工作区打开与边界分支的真实 Git 验证。
 struct LocalRepositoryTests {
 
+    /// 子目录与符号链接必须归一到同一仓库，路径中的换行和空格不能被截断。
+    @Test("根路径归一与特殊字符")
+    func canonicalRoot() async throws {
+        let temporary = try TemporaryRepository()
+        defer { temporary.remove() }
+
+        let root = temporary.directory.appendingPathComponent("根目录\n末尾 ")
+        let subdirectory = root.appendingPathComponent("子目录")
+        let alias = temporary.directory.appendingPathComponent("alias")
+
+        try FileManager.default.createDirectory(at: subdirectory, withIntermediateDirectories: true)
+        try await RepositoryTemplate.create(at: root)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: subdirectory)
+
+        let opened = try await temporary.runner(at: alias.path).openLocalRepository()
+        let direct = try await temporary.runner(at: root.path).openLocalRepository()
+
+        #expect(opened == direct)
+        #expect(opened.path.hasSuffix("/根目录\n末尾 "))
+    }
+
     /// 非仓库、缺失路径和裸仓库分别报错，stderr 保留用于恢复判断；版本不足在路径验证之前报出，保留版本 stdout 与 stderr；
     /// Apple 后缀、两位次版本与格式错误不会误判最低版本。
     @Test("打开失败保留原始错误，Git 版本先于路径检查")

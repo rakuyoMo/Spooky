@@ -70,6 +70,93 @@ struct PersistenceBoundaryTests {
         #expect(scheduler.nextCheck == nil)
     }
 
+    /// 托管账号与 Git 凭据回答器完全运行在内存态持久化与密钥库端口之上，
+    /// 账号增删与手动关联保存通过显式回调同步 `TransportRuntime.credentialScopes`。
+    @Test("托管账号与凭据作用域经内存端口与显式回调同步")
+    func accountsAndCredentialsWithoutUserDefaults() throws {
+        let persistence = InMemoryPersistence()
+        let secrets = MemorySecretStore()
+        let engine = SpookyEngine(persistence: persistence, secrets: secrets)
+
+        engine.credentials.start(transport: engine.transport)
+        #expect(engine.transport.credentialScopes.isEmpty)
+
+        // 保存账号写入内存密钥库并经 onChanged 自动同步凭据前缀
+        let account = try engine.accounts.save(
+            HostingUser(username: "rakuyo", name: "Rakuyo"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_memory_only"
+        )
+
+        let service = "com.rakuyo.spooky.hosting." + HostingInstance.github.webURL.absoluteString
+
+        #expect(secrets.password(service: service, account: account.id.uuidString) == "ghp_memory_only")
+        #expect(engine.transport.credentialScopes == ["https://github.com"])
+
+        // 写入手动远端关联并显式刷新凭据前缀
+        PullRequestAssociations.set(
+            PullRequestAssociation(account: account.id),
+            for: "https://user@mirror.example.com/org/repo.git",
+            in: persistence
+        )
+        engine.credentials.reload()
+
+        #expect(
+            engine.transport.credentialScopes == [
+                "https://github.com",
+                "https://mirror.example.com/org/repo.git",
+            ]
+        )
+
+        // 移除账号后清除内存密钥库条目并同步移除凭据前缀
+        engine.accounts.remove(account)
+
+        #expect(secrets.password(service: service, account: account.id.uuidString) == nil)
+        #expect(engine.transport.credentialScopes.isEmpty)
+    }
+
+    /// 仓库位置采用带 `kind` 字段的结构化 JSON 编码，同时兼容旧版字符串与枚举格式，
+    /// 且 Windows 盘符不会被误判为远端主机别名；本机与远端路径各自遵守所属平台规则。
+    @Test("RepositoryLocation 跨平台编解码与 LocalPath / RemotePosixPath 语义")
+    func crossPlatformLocationAndPaths() throws {
+        let local = RepositoryLocation.local(path: "/Users/dev/repo")
+        let remote = RepositoryLocation.remote(host: "build-box", path: "/srv/work/repo")
+
+        // 编码写出显式 kind 字段，并能无损往返
+        let encodedLocal = try JSONEncoder().encode(local)
+        let encodedRemote = try JSONEncoder().encode(remote)
+
+        #expect(String(decoding: encodedLocal, as: UTF8.self).contains(#""kind":"local""#))
+        #expect(String(decoding: encodedRemote, as: UTF8.self).contains(#""kind":"remote""#))
+        #expect(try JSONDecoder().decode(RepositoryLocation.self, from: encodedLocal) == local)
+        #expect(try JSONDecoder().decode(RepositoryLocation.self, from: encodedRemote) == remote)
+
+        // 兼容旧版显示路径与 Windows 盘符路径
+        let legacyRemote = try JSONDecoder().decode(
+            RepositoryLocation.self,
+            from: Data(#""build-box:/srv/work/repo""#.utf8)
+        )
+        let windowsLocal = RepositoryLocation(displayPath: #"C:\Users\dev\Spooky"#)
+
+        #expect(legacyRemote == remote)
+        #expect(windowsLocal == .local(path: #"C:\Users\dev\Spooky"#))
+        #expect(windowsLocal?.host == nil)
+
+        // 本机路径等价策略与远端纯 POSIX 路径运算
+        let upper = LocalPath(#"C:\Repo\App"#)
+        let lower = LocalPath(#"c:\repo\app"#)
+
+        #expect(upper.hasDriveRoot)
+        #expect(upper.matches(lower, using: .caseInsensitive))
+        #expect(!upper.matches(lower, using: .utf8))
+
+        let posix = RemotePosixPath("/srv/work/./repo/../app/")
+
+        #expect(posix.standardized.value == "/srv/work/app")
+        #expect(posix.standardized.name == "app")
+        #expect(RemotePosixPath("/").parent.value == "/")
+    }
 }
 
 // MARK: - MemorySecretStore

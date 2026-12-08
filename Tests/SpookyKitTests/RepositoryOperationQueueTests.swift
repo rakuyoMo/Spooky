@@ -7,6 +7,32 @@ import Testing
 
 /// 主机上的执行名额与取消通道名额。
 struct RepositoryOperationQueueTests {
+    /// 路径规格的开关只影响参数解释，读取仍能越过写队列，写入与未知命令仍受写锁保护。
+    @Test("路径规格全局选项保留命令分类")
+    func pathspecCommands() {
+        let cases: [([String], Bool)] = [
+            (["status", "--porcelain=v2", "-z"], true),
+            (["diff", "--cached", "--", ":(literal)file"], true),
+            (["hash-object", "--no-filters", "--", "file"], true),
+            (["hash-object", "-w", "--stdin"], false),
+            (["apply", "--cached", "-"], false),
+            (["config", "--local", "user.name", "Test"], false),
+            (["unknown-command"], false),
+        ]
+
+        for option in ["--literal-pathspecs", "--no-literal-pathspecs"] {
+            let prefix = ["-c", "core.quotepath=false", option, "-C", "directory"]
+
+            for (arguments, readOnly) in cases {
+                #expect(GitCommand.command(in: prefix + arguments) == arguments.first, "\(option)")
+                #expect(GitCommand.isReadOnly(prefix + arguments) == readOnly, "\(option) \(arguments)")
+            }
+
+            #expect(GitCommand.command(in: [option]) == nil, "\(option)")
+            #expect(!GitCommand.isReadOnly([option]), "\(option)")
+            #expect(!GitCommand.isReadOnly([option, "-C"]), "\(option)")
+        }
+    }
 
     /// 同一主机同时打开的取消通道不超过名额，多出的依次执行，最后都执行完；
     /// 被取消的命令在服务器上结束之前一直占着会话，取消得到确认时那个会话也可能还没释放，

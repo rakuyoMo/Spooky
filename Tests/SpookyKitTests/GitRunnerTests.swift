@@ -1,8 +1,11 @@
 import Foundation
+import SpookyDomain
 import Synchronization
 import Testing
 
 @testable import SpookyMacAdapters
+
+// MARK: - GitRunnerTests
 
 /// git 调用的拼装与执行
 struct GitRunnerTests {
@@ -25,6 +28,37 @@ struct GitRunnerTests {
 
         #expect(options.contains("ForwardAgent=no"))
         #expect(options.contains("StrictHostKeyChecking=yes"))
+    }
+
+    /// 失败诊断只包含子命令、退出码与类别，凭据不进入消息或字段。
+    @Test("Git 失败日志只记子命令名，不记参数")
+    func failureLogOmitsArguments() async throws {
+        let diagnostics = RecordingGitDiagnostics()
+        let transport = TransportRuntime(crypto: AppleCryptoAndRandom(), diagnostics: diagnostics)
+        let temporary = try TemporaryRepository(transport: transport)
+        defer { temporary.remove() }
+
+        try await temporary.initialize()
+
+        // 使用唯一的假凭据触发真实 Git 失败，诊断端口在命令返回前收到记录。
+        let secret = "spooky-secret-" + UUID().uuidString
+
+        await #expect(throws: GitError.self) {
+            try await temporary.runner.execute(["show", secret])
+        }
+
+        let records = diagnostics.records.withLock { $0 }
+        let record = try #require(records.first)
+
+        #expect(records.count == 1)
+        #expect(record.category == "GitRunner" && record.level == .error)
+        #expect(record.message == "Git 子命令失败")
+        #expect(record.fields == [
+            DiagnosticEntry("子命令", .public("show")),
+            DiagnosticEntry("退出码", .public("128")),
+            DiagnosticEntry("类别", .public("commandFailed")),
+        ])
+        #expect(!String(describing: records).contains(secret))
     }
 
     /// 服务器上规范等价、字节不同的两个仓库各用各的连接，命令不会送进另一个仓库；本机路径与 macOS 文件系统一样不区分规范化。
@@ -118,4 +152,35 @@ struct GitRunnerTests {
         }
     }
 
+}
+
+// MARK: - RecordingGitDiagnostics
+
+/// 在调用线程上捕获结构化诊断，核对隐私字段不依赖系统日志入库。
+private final class RecordingGitDiagnostics: DiagnosticsPort {
+    /// 一条完整诊断，保留消息与字段以检查敏感参数。
+    struct Record {
+        /// 发出诊断的类型名。
+        let category: String
+
+        /// 诊断的严重级别。
+        let level: DiagnosticLevel
+
+        /// 不包含用户数据的事件说明。
+        let message: String
+
+        /// 已标注隐私级别的字段。
+        let fields: [DiagnosticEntry]
+    }
+
+    /// 端口收到的全部记录。
+    let records = Mutex<[Record]>([])
+
+    /// 原样收下消息与字段，测试可以检查完整输入。
+    func log(category: String, level: DiagnosticLevel, message: String, fields: [DiagnosticEntry]) {
+        // Git 失败可能并行到达，追加与测试读取使用同一把锁。
+        records.withLock {
+            $0.append(Record(category: category, level: level, message: message, fields: fields))
+        }
+    }
 }

@@ -1,5 +1,4 @@
 import Foundation
-import os
 import SpookyDomain
 import Subprocess
 
@@ -41,9 +40,6 @@ public struct GitRunner: Sendable {
         "GIT_NOGLOB_PATHSPECS": nil,
         "GIT_ICASE_PATHSPECS": nil,
     ]
-
-    /// 命令失败与取消的日志；只记录子命令名，参数里可能有带凭据的地址。
-    private static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "GitRunner")
 
     /// 本执行器发起的回调是否可以询问用户。
     public private(set) var allowsInteraction = true
@@ -167,18 +163,26 @@ public struct GitRunner: Sendable {
             let category = String(describing: error.category)
 
             // 远端取消同样以 GitError 返回，只作信息记录；其余失败带上退出码与错误类别。
-            if error.isCancelled {
-                Self.logger.info("Git 子命令 \(command, privacy: .public) 已取消")
-            } else {
-                Self.logger.error(
-                    "Git 子命令 \(command, privacy: .public) 失败：退出码 \(exitCode, privacy: .public)，类别 \(category, privacy: .public)"
-                )
-            }
+            transport.diagnostics.log(
+                category: "GitRunner",
+                level: error.isCancelled ? .info : .error,
+                message: error.isCancelled ? "Git 子命令已取消" : "Git 子命令失败",
+                fields: [
+                    DiagnosticEntry("子命令", .public(command)),
+                    DiagnosticEntry("退出码", .public(exitCode)),
+                    DiagnosticEntry("类别", .public(category)),
+                ]
+            )
 
             throw error
         } catch is CancellationError {
             let command = GitCommand.command(in: arguments) ?? "git"
-            Self.logger.info("Git 子命令 \(command, privacy: .public) 在排队或执行中被取消")
+            transport.diagnostics.log(
+                category: "GitRunner",
+                level: .info,
+                message: "Git 子命令在排队或执行中被取消",
+                fields: [DiagnosticEntry("子命令", .public(command))]
+            )
 
             // 保留 M1 的取消错误语义，排队取消同样携带原始业务参数。
             throw GitError(

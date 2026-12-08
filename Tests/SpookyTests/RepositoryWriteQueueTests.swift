@@ -57,6 +57,26 @@ struct RepositoryWriteQueueTests {
         await until { first.engine.writeQueue.isIdle(location) }
     }
 
+    /// 服务器仓库没连上时不接受写入：不执行、不排队、不留记录，调用方据此保留参数。
+    @Test("服务器仓库没连上时不接受写入")
+    func refusedWhileDisconnected() {
+        let location = RepositoryLocation.remote(host: "spooky-test", path: "/srv/queue-" + UUID().uuidString)
+        let activities = RepositoryActivities()
+        let session = RepositorySession(
+            loadStatus: { _ in throw CancellationError() },
+            engine: SpookyEngine(activities: activities)
+        )
+
+        session.display(location)
+        defer { session.close() }
+
+        let accepted = session.performGit({ _, _ in Issue.record("没连上时不执行") }, operation: .sync(.push))
+
+        #expect(!session.canWrite && !accepted)
+        #expect(session.engine.writeQueue.isIdle(location))
+        #expect(activities.items.isEmpty)
+    }
+
     /// 轮到时核对不通过的跳过并写明原因；等待中取消的不执行、撤回目标状态；停掉执行中的一项不影响后面的；
     /// 执行中的一项失败时后面排着的全部取消，写明是哪个操作失败。
     @Test("跳过、取消与失败后的队列")

@@ -183,6 +183,22 @@ struct LocalizationTests {
         #expect(fallback.first == "en")
     }
 
+    /// 格式参数按实际位置比较，允许译文调换次序但不能缺参或改变类型。
+    @Test("本地化位置参数签名")
+    func positionalFormats() throws {
+        let expected = try Self.formatSignature("%1$@ %2$ld")
+
+        #expect(try Self.formatSignature("%2$ld %1$@") == expected)
+        #expect(try Self.formatSignature("%@ %ld") == expected)
+        #expect(try Self.formatSignature("%% %1$@ %2$ld %%") == expected)
+
+        for invalid in ["%1$@", "%2$ld", "%1$@ %3$ld", "%1$@ %2$d", "%1$@ %2$@"] {
+            #expect(try Self.formatSignature(invalid) != expected)
+        }
+
+        #expect(try Self.formatSignature("%2$08.2f %1$@") == Self.formatSignature("%@ %f"))
+    }
+
     /// 界面新增资源键时，所有语言的资源都漏写也必须被检测出来；
     /// 资源里也不能留下界面用不到的键：源码里有同名字符串字面量，或属于登记的动态键。
     @Test("界面引用的资源键都存在，资源键都被界面使用")

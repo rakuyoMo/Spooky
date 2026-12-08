@@ -106,6 +106,45 @@ extension RepositorySessionTests {
         try await closeWhileWaiting(session, directory: directory)
     }
 
+    /// 提交区的提交人取仓库所在机器上生效的 user.name 与 user.email，没有配置时留空；
+    /// 选用档案前说明改写的配置与仓库，确认后刷新的身份与签名配置来自写入的值。
+    @Test("提交人来自身份配置，选用身份档案改写本仓库的提交人")
+    func committerIdentity() async throws {
+        let (session, runner, directory) = try await commitSession()
+
+        defer {
+            session.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        #expect(session.committer == ("Spooky Test", "spooky@example.invalid"))
+
+        var messages: [String] = []
+        session.onConfirm = { request in
+            messages.append(request.message)
+            request.action()
+        }
+
+        session.applyProfile(
+            UserProfile(title: "工作", name: "工作 名字", email: "work@example.invalid", signingKey: "~/.ssh/work.pub")
+        )
+        await session.writeTask?.value
+        await session.waitForRefresh()
+        await reloadConfiguration(session)
+
+        #expect(messages.count == 1)
+        #expect(messages.first?.contains("user.signingkey") ?? false)
+        #expect(messages.first?.contains(directory.lastPathComponent) ?? false)
+        #expect(session.committer == ("工作 名字", "work@example.invalid"))
+        #expect(session.commitConfiguration?.signingFormat == .ssh)
+
+        _ = try await runner.run(["config", "--local", "--unset", "user.name"])
+        _ = try await runner.run(["config", "--local", "--unset", "user.email"])
+        await reloadConfiguration(session)
+
+        #expect(session.committer == ("", ""))
+    }
+
 }
 
 // MARK: - Steps

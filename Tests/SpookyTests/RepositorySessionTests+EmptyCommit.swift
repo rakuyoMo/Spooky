@@ -53,6 +53,57 @@ extension RepositorySessionTests {
         try await abortEmptyMerge(session, runner: runner)
     }
 
+    /// 摘取序列的两步解决后都没有任何改动：继续前先确认；保留时这一步成为带编辑后信息的空提交，跳过时没有这一步，两种都接着摘取后面的提交。
+    @Test("序列的空步骤保留与跳过")
+    func emptySequenceStep() async throws {
+        let (session, directory, runner) = try await openOperationRepository { directory, runner in
+            try await commitFiles(["x": "base"], message: "base", in: directory, runner: runner)
+            _ = try await runner.run(["checkout", "-q", "-b", "picked"])
+            try await commitFiles(["x": "one"], message: "one", in: directory, runner: runner)
+            try await commitFiles(["y": "two"], message: "two", in: directory, runner: runner)
+            try await commitFiles(["x": "three"], message: "three", in: directory, runner: runner)
+            _ = try await runner.run(["checkout", "-q", "main"])
+            try await commitFiles(["x": "main"], message: "main", in: directory, runner: runner)
+        }
+
+        defer { closeOperationRepository(session, directory) }
+
+        var requests: [EmptyCommitRequest] = []
+        session.onEmptyCommitPrompt = { requests.append($0) }
+
+        let head = try await revision("HEAD", runner: runner)
+
+        // 第一步与第三步都冲突，采用我方后这一步没有改动
+        _ = try await runner.execute(["cherry-pick", "picked~2", "picked~1", "picked"], acceptedExitCodes: [1])
+        await reload(session) { session.context?.progress?.isSequence ?? false }
+
+        await resolveAll(session, theirs: false)
+        session.setMessage("保留的空步骤")
+        withEmptyCommitWarning(true) { session.continueSequence() }
+
+        #expect(requests.map(\.isSequence) == [true])
+
+        // 保留后接着摘取，停在第三步
+        let three = try await revision("picked", runner: runner)
+        requests.last?.commit()
+        await session.writeTask?.value
+        await reload(session) { session.context?.progress?.theirs == three }
+
+        await resolveAll(session, theirs: false)
+        session.setMessage("跳过的空步骤")
+        withEmptyCommitWarning(true) { session.continueSequence() }
+
+        #expect(requests.map(\.isSequence) == [true, true])
+
+        // 跳过最后一步后序列结束
+        requests.last?.alternate()
+        await session.writeTask?.value
+        await reload(session) { session.context?.progress == nil }
+
+        let log = String(decoding: try await runner.run(["log", "--format=%s", "\(head)..HEAD"]), as: UTF8.self)
+
+        #expect(log == "two\n保留的空步骤\n")
+    }
 }
 
 // MARK: - Empty Commit Helpers

@@ -47,4 +47,44 @@ struct DeveloperMenuTests {
         #expect(DeveloperPreferences.dataKeys.allSatisfy { defaults.object(forKey: $0) == nil })
     }
 
+    /// Reset User Defaults 先以确认对话框询问：说明保留哪些数据，Reset 是主按钮；选 Cancel 不执行，选 Reset 才执行。
+    @Test("Reset 先询问，Cancel 时不执行")
+    func resetConfirmation() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+
+        window.isReleasedWhenClosed = false
+
+        defer { window.close() }
+
+        for confirms in [false, true] {
+            let answer = Task { await SpookyApplicationController.confirmResetUserDefaults(in: window) }
+
+            let sheet = try await PromptDialogTests.attachedSheet(of: window)
+            let hosting = sheet.contentViewController as? NSHostingController<DialogWindowContent<ConfirmationDialog>>
+            let dialog = try #require(hosting?.rootView.content)
+
+            // 标题与说明来自资源，Reset 是主按钮
+            #expect(dialog.title == AppLocalization.text("developer.resetUserDefaults.title"))
+            #expect(dialog.message == AppLocalization.text("developer.resetUserDefaults.message"))
+            #expect(dialog.submitTitle == AppLocalization.text("developer.resetUserDefaults.confirm"))
+            #expect(dialog.cancelTitle == AppLocalization.text("action.cancel"))
+
+            // 照这一轮的选择走对话框的取消或主按钮：Cancel 不执行，Reset 才执行
+            dialog.close()
+
+            if confirms {
+                dialog.submit(false)
+            } else {
+                dialog.cancel(false)
+            }
+
+            #expect(await answer.value == confirms)
+        }
+    }
+
 }

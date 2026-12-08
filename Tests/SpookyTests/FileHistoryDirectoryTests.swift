@@ -138,6 +138,48 @@ struct FileHistoryDirectoryTests {
         #expect(!oldTarget.allowsContent)
     }
 
+    /// 目录比较使用菜单所指提交，跨目录重命名保留配对，恢复在确认前不写入。
+    @Test("目录比较和恢复使用指定提交的完整文件列表")
+    func comparisonAndRestore() async throws {
+        let directory = try FileViewsTests.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runner = try await FileViewsTests.initializeRepository(at: .local(path: directory.path))
+        try FileManager.default.createDirectory(
+            at: directory.appending(path: "dir"),
+            withIntermediateDirectories: false
+        )
+
+        try Data("first\n".utf8).write(to: directory.appending(path: "dir/a.txt"))
+        try Data("second\n".utf8).write(to: directory.appending(path: "dir/b.txt"))
+        let root = try await commit(runner, message: "root")
+        _ = try await runner.run(["mv", "dir/a.txt", "outside.txt"])
+        let moved = try await commit(runner, message: "move")
+        let session = RepositorySession(makeRunner: { _ in runner })
+        defer { session.close() }
+        session.display(runner.location)
+        session.refresh(full: true)
+        await session.waitForRefresh()
+        session.showFileHistory("dir")
+        await until { session.fileHistory.totalCount != nil }
+        session.fileHistory.selectedID = root.id
+        await until { session.fileHistory.directory.commit != nil }
+
+        let files = try await session.fileHistoryComparisonFiles(moved, path: "dir")
+        #expect(files.map(\.path) == ["outside.txt"])
+        #expect(files.first?.originalPath == "dir/a.txt")
+        #expect(session.fileHistory.selectedID == root.id)
+
+        var confirmation: (() -> Void)? = nil
+        session.onConfirm = { confirmation = $0.action }
+        session.restoreFile("dir", at: root.id)
+        let confirm = try #require(confirmation)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "dir/a.txt").path))
+        confirm()
+        await session.writeTask?.value
+        #expect(try Data(contentsOf: directory.appending(path: "dir/a.txt")) == Data("first\n".utf8))
+        #expect(try Data(contentsOf: directory.appending(path: "dir/b.txt")) == Data("second\n".utf8))
+    }
+
     /// 只查询当前无窗口宿主里的原生按钮。
     private func buttons(in view: NSView) -> [NSButton] {
         view.subviews.flatMap { [$0 as? NSButton].compactMap(\.self) + buttons(in: $0) }

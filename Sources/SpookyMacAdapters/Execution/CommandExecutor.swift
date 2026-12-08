@@ -47,7 +47,11 @@ enum CommandExecutor {
 
             let descriptor: FileDescriptor? =
                 if let inputFile {
-                    try FileDescriptor.open(FilePath(inputFile.path), .readOnly)
+                    try FileDescriptor.open(
+                        FilePath(inputFile.path),
+                        .readOnly,
+                        options: .closeOnExec
+                    )
                 } else if let input, !input.isEmpty {
                     try inputDescriptor(input)
                 } else {

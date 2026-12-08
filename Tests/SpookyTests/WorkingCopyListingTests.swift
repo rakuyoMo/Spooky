@@ -1,0 +1,112 @@
+import Foundation
+import Testing
+
+@testable import Spooky
+@testable import SpookyMacAdapters
+
+// MARK: - WorkingCopyListingTests
+
+/// 工作区列表的显示规则：显示选项与搜索只决定列出哪些条目，Git 状态模型保持原样。
+@MainActor
+struct WorkingCopyListingTests {
+    /// 测试用的 Git 状态：一处修改、一次重命名、一个未跟踪文件与一个冲突文件。
+    private static let status = [
+        StatusEntry(kind: .tracked, path: "src/App.swift", unstaged: .modified),
+        StatusEntry(kind: .tracked, path: "docs/新 名字.md", originalPath: "docs/old.md", staged: .renamed),
+        StatusEntry(kind: .untracked, path: "notes/cafe\u{301}.txt"),
+        StatusEntry(kind: .conflicted, path: "merge.txt", staged: .unmerged, unstaged: .unmerged),
+    ]
+
+    /// 文件操作的可用范围：只有暂存区里的文件能停止跟踪，工作区里已经没有的文件不能删除或打开；
+    /// 补丁前像不符与移动目标已存在都属于仓库状态问题，前像不符时列出这些文件，外部工具启动失败时写出诊断。
+    @Test("文件操作的适用条目与错误呈现")
+    func fileOperations() {
+        let stagedDeletion = StatusEntry(kind: .tracked, path: "gone.txt", staged: .deleted)
+        let worktreeDeletion = StatusEntry(kind: .tracked, path: "removed.txt", unstaged: .deleted)
+        let ignoredDirectory = StatusEntry(kind: .ignored, path: "build/")
+        let unchanged = StatusEntry(kind: .unchanged, path: "README.md")
+
+        #expect(!stagedDeletion.isInIndex && !stagedDeletion.isDeletable)
+        #expect(worktreeDeletion.isInIndex && !worktreeDeletion.isOpenable)
+        #expect(unchanged.isInIndex && unchanged.isOpenable && !unchanged.hasWorkingCopyDiff)
+        #expect(!Self.status[3].isInIndex && !Self.status[3].isDeletable)
+
+        #expect(
+            ignoredDirectory.isDeletable
+                && !ignoredDirectory.isOpenable
+                && !ignoredDirectory.isStageable
+        )
+
+        // 错误的类别与详情。
+        let mismatch = AppFailure(
+            error: WorkingCopyFileError.patchPreimageMismatch(["a.txt", "b [*].txt"]),
+            opening: false,
+            location: nil,
+            writing: true
+        )
+        #expect(mismatch.kind == .repository)
+        #expect(mismatch.details.contains("a.txt\nb [*].txt"))
+
+        let exists = AppFailure(error: WorkingCopyFileError.destinationExists, opening: false, location: nil)
+        #expect(exists.kind == .repository)
+
+        let tool = AppFailure(
+            error: ExternalToolLaunchError(diagnostic: "/Applications/Tool.app/Contents/MacOS/tool"),
+            opening: false,
+            location: nil
+        )
+        #expect(tool.details.contains("/Applications/Tool.app/Contents/MacOS/tool"))
+    }
+
+    /// 移动的新路径必须留在仓库内：不能是绝对路径、含 “.” 或 “..” 段、换行，或与原路径相同；
+    /// 恢复版本的候选按引用的公共顺序排列，当前分支不提前，打开表单时预选第一项；同名标签仍各占一项，符号引用不列出；
+    /// 其它版本组合框的候选仍是当前分支在前。
+    @Test("移动目标校验与恢复版本的候选")
+    func dialogInputs() {
+        #expect(WorkingCopyFileDialog.destination("docs/新 名字.md", from: "a.md") == "docs/新 名字.md")
+
+        for invalid in ["", "a.md", "/etc/passwd", "../outside.md", "docs/./a.md", "docs//a.md", "a\nb.md"] {
+            #expect(WorkingCopyFileDialog.destination(invalid, from: "a.md") == nil)
+        }
+
+        // 恢复版本的候选：本地分支 main 排在 feature 之前，其后是远端分支与标签
+        let references = [
+            Self.reference("refs/heads/feature"),
+            Self.reference("refs/heads/main"),
+            Self.reference("refs/remotes/origin/HEAD", symbolicTarget: "refs/remotes/origin/main"),
+            Self.reference("refs/remotes/origin/main"),
+            Self.reference("refs/tags/main"),
+        ]
+
+        let snapshot = ReferenceSnapshot(references: references, remotes: [])
+
+        #expect(WorkingCopyFileDialog.revisions(in: snapshot) == ["main", "feature", "origin/main", "main"])
+
+        // 重置、检出版本与变基到别处的候选仍是当前分支在前，分离 HEAD 时保持快照顺序
+        #expect(
+            RepositorySession.revisionCandidates(in: references, currentBranch: "main")
+                == ["main", "feature", "origin/main", "main"]
+        )
+        #expect(
+            RepositorySession.revisionCandidates(in: references, currentBranch: nil)
+                == ["feature", "main", "origin/main", "main"]
+        )
+    }
+}
+
+// MARK: - Helpers
+
+extension WorkingCopyListingTests {
+    /// 指向同一个提交的引用。
+    private static func reference(_ id: String, symbolicTarget: String? = nil) -> RepositoryReference {
+        RepositoryReference(
+            id: id,
+            objectID: String(repeating: "a", count: 40),
+            objectType: "commit",
+            upstream: nil,
+            upstreamRemote: nil,
+            upstreamBranch: nil,
+            symbolicTarget: symbolicTarget
+        )
+    }
+}

@@ -13,10 +13,14 @@ struct TemporaryRepository: Sendable {
     var runner: GitRunner { runner(at: directory.path) }
 
     /// 同一临时仓库的执行器共享调度与只读缓存。
-    let transport = TransportRuntime()
+    let transport: TransportRuntime
 
-    /// 路径同时覆盖空格、中文、单双引号、反斜杠及通配符。
-    init() throws {
+    /// 创建独占目录，路径覆盖特殊字符；派生执行器共享注入的运行环境。
+    ///
+    /// - Parameter transport: 仓库共用的调度、缓存与诊断端口。
+    init(transport: TransportRuntime = TransportRuntime()) throws {
+        self.transport = transport
+
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("Spooky-\(UUID().uuidString)-仓 库'\"\\[*]?")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
