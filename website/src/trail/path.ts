@@ -1145,7 +1145,10 @@ function closingKeys(context: Context, keys: TrailKey[], crossed: boolean): Clos
 function branchSlide(context: Context, y: number, scale: number): readonly [number, number] {
     const { layout, metrics } = context;
     const [top, bottom] = metrics.branchSpan;
-    const rising = (edge: number): number => scrollAt(context, y + edge * scale - 1.05 * layout.height);
+
+    // 枝的画面上 `edge` 这一处离视口底边还差 0.05 屏时的滚动距离
+    const rising = (edge: number): number =>
+        scrollAt(context, y + edge * scale - 1.05 * layout.height);
 
     return [rising(top), rising(bottom)];
 }
@@ -1175,7 +1178,11 @@ function dashToBranch(
     const arrive = turn + arrival(start, lanes.left, y, 0.06 * height);
 
     // 横穿、够樱桃、落定依次占 0.38、0.08、0.26 屏，合起来 0.72 屏
-    const span = clamp((scrollAt(context, end) - 0.04 * height - arrive) / 0.72, 0.05 * height, height);
+    const span = clamp(
+        (scrollAt(context, end) - 0.04 * height - arrive) / 0.72,
+        0.05 * height,
+        height,
+    );
     const into = arrive + 0.38 * span;
     const pickAt = into + 0.08 * span;
 

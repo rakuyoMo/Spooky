@@ -380,6 +380,7 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
         const held = (s: number): number => clamp(s - span[0], 0, span[1] - span[0]);
 
         requestAnimationFrame(() => {
+            // 元素已经露出来，或者粘住的位移没有变：浏览器滚到的位置不用补
             const { top, bottom } = target.getBoundingClientRect();
             const shown = top >= header && bottom <= document.documentElement.clientHeight;
 
@@ -390,7 +391,10 @@ function animate(root: HTMLElement, art: TrailArt): () => void {
             // 浏览器要让视口顶边落在这个 y 上
             const aim = scrollY - held(from);
 
-            scrollTo({ top: aim > span[0] ? aim + span[1] - span[0] : aim, behavior: 'instant' });
+            scrollTo({
+                top: aim > span[0] ? aim + span[1] - span[0] : aim,
+                behavior: 'instant',
+            });
         });
     };
 
@@ -610,6 +614,8 @@ function syncLegend(frame: HTMLElement, swap: readonly [number, number], s: numb
  */
 function glideTo(top: number, span: readonly [number, number]): () => void {
     const start = scrollY;
+
+    // 定格的一段里离页面此刻最近的位置，以及先滚到那里用的时长
     const entry = clamp(start, span[0], span[1]);
     const lead = Math.min(Math.abs(entry - start) / (span[1] - span[0]), 1) * glideTime;
     const began = performance.now();
@@ -625,6 +631,7 @@ function glideTo(top: number, span: readonly [number, number]): () => void {
 
         scrollTo({ top: from + (to - from) * smoothstep(t), behavior: 'instant' });
 
+        // 还没滚到定格的位置，或者这场戏还没演完
         if (elapsed < lead || (t < 1 && to !== from)) {
             frame = requestAnimationFrame(advance);
         }
@@ -643,6 +650,8 @@ function glideTo(top: number, span: readonly [number, number]): () => void {
  */
 function pin(root: HTMLElement, span: readonly [number, number] | undefined): void {
     const page = document.documentElement;
+
+    // 换之前视口顶边的 y
     const top = -root.getBoundingClientRect().top;
 
     // 恢复的滚动距离顶在页面的尽头时，原来的位置还在更远的地方、没能恢复到：照常让视口里的内容不动
@@ -663,7 +672,10 @@ function pin(root: HTMLElement, span: readonly [number, number] | undefined): vo
 
     // 视口顶边的 y 变了：滚到它仍是原来那个 y 的位置，定格之后的位置要多滚过定格的一段
     if (!kept && -root.getBoundingClientRect().top !== top) {
-        scrollTo({ top: span && top > span[0] ? top + span[1] - span[0] : top, behavior: 'instant' });
+        scrollTo({
+            top: span && top > span[0] ? top + span[1] - span[0] : top,
+            behavior: 'instant',
+        });
     }
 }
 
@@ -681,6 +693,8 @@ function handBack(frame: HTMLElement): void {
  */
 function measure(root: HTMLElement): TrailLayout | undefined {
     const content = root.closest(contentSelector);
+
+    // 视口顶边的 y：量到的位置加上它就是页面坐标
     const top = -root.getBoundingClientRect().top;
     const box = (target: Element): Box => boxOf(target, top);
 
