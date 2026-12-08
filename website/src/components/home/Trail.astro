@@ -7,6 +7,7 @@ import { trailArt } from '../../art/site.ts';
  * 首页跟着滚动的小幽灵：从顶部图标的机架身后飘出来，一路停在演示窗口边、示意图里的服务器身前，
  * 横穿页面时翻一圈，在冲突向导旁那台服务器投出的光里浮一阵，藏到两种 Diff 视图的画框背后，
  * 把两半掰开、从缝里探出身子，等画框换了面再合拢，最后摘到樱桃，落进收尾的满怀。
+ * 掰开画框的一段里页面定格：滚动只推进这场戏，演完页面再接着滚。
  *
  * 这里只放一个空的容器；画由页面的脚本取来 `trail.json` 后搭好。
  * 脚本没有运行或访客要求减少动态效果时，容器一直是空的，页面就是静止的样子。
@@ -216,6 +217,23 @@ const source = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/trail.json?v=${cr
             height: 100%;
             overflow: visible;
             opacity: 0;
+        }
+
+        /*
+         * 掰开画框的一段里页面定格：整页内容粘在视口上，下面垫着与这一段滚动距离等长的空白，
+         * 滚过这段空白时内容停在原处，滚完再接着走。粘住的位置与空白的长度由脚本排好路线后写在 `<html>` 上。
+         *
+         * 小幽灵的容器跟着整页内容一起粘住；各档与页面上的图层仍在 `.main-pane` 那一个层叠上下文里。
+         */
+        :root[data-trail-pin] .page > .main-frame {
+            position: sticky;
+            top: var(--trail-pin-top);
+        }
+
+        :root[data-trail-pin] .page::after {
+            flex: none;
+            height: var(--trail-pin-length);
+            content: '';
         }
     }
 

@@ -5,11 +5,12 @@ import { clamp, type GazeAim, type GazeStop, type PoseSpan, type Ramp } from './
  * 首页小幽灵的路线：按页面上各块内容的位置排出一串关键帧，再按滚动的距离插值出幽灵当时的位置、大小与转角；
  * 一路上换姿势、转眼神、伸手、灯光亮灭与掰开画框的时机也一起排好，按滚动的距离取值见 `cues.ts`。
  *
- * 这里只有不碰页面的纯函数。坐标都是文档坐标，单位是 CSS 像素；滚动的距离就是视口顶边的文档坐标。
+ * 这里只有不碰页面的纯函数。坐标都是页面坐标：以整页内容的左上角为原点，单位是 CSS 像素。
+ * 滚动的距离就是视口顶边的 y；只有掰开画框的一段里页面定格，滚动的距离接着变大、视口顶边不动，见 `viewTop`。
  * 一切都只由滚动的距离决定，往回滚时原路返回；两站之间按幽灵在屏幕上要走的路留够滚动的距离，中速滚动时也走得平稳。
  */
 
-/** 页面上的一块矩形，文档坐标。 */
+/** 页面上的一块矩形，页面坐标。 */
 export interface Box {
     /** 左边 */
     left: number;
@@ -35,7 +36,7 @@ export interface TrailLayout {
     /** 页面顶部固定的导航栏的高度 */
     header: number;
 
-    /** 最远能滚到的距离 */
+    /** 最远能滚到的距离，不算页面定格的一段 */
     end: number;
 
     /** 正文栏的左边与右边 */
@@ -178,14 +179,15 @@ export interface TrailPlan extends TrailMotion {
 
     /**
      * 两种 Diff 视图的画框：`pry` 是掰开与合拢，掰到最开时画框的 `--pry` 是 `open`；`swap` 是换面的一段；
-     * `paw` 是扒着左半内缘的小手伸出与缩回；`rest` 是画框合拢着停在单栏与两栏时的滚动距离。没有去那里时没有
+     * `paw` 是扒着左半内缘的小手伸出与缩回；`pin` 是页面定格的一段，滚动只推进这场戏、页面不动，
+     * 它的开头画框合拢着是单栏，结尾合拢着是两栏。没有去那里时没有
      */
     frame: {
         open: number;
         pry: Ramp;
         swap: readonly [number, number];
         paw: Ramp;
-        rest: { unified: number; sideBySide: number };
+        pin: readonly [number, number];
     } | undefined;
 
     /** 樱桃枝：“够樱桃” 那一刻身体正中的位置与缩放，滑进来的一段，以及摘下樱桃的距离 */
@@ -250,6 +252,9 @@ interface Context {
 
     /** 左右两条道上身体正中的 x */
     lanes: { left: number; right: number };
+
+    /** 页面定格的一段，见 `TrailPlan.frame`：排画框之后的各步时才有 */
+    pin: readonly [number, number] | undefined;
 }
 
 /** 顶部图标这一段：关键帧、离开底板的一段，以及升出机架与飘到标题旁边的距离。 */
@@ -426,7 +431,7 @@ const ahead: GazeAim = { kind: 'ahead' };
 /** 按页面布局排出整条路线。 */
 export function planTrail(layout: TrailLayout, metrics: TrailMetrics): TrailPlan {
     const u = trailUnit(layout.width);
-    const context: Context = { layout, metrics, u, lanes: laneX(layout, u) };
+    const context: Context = { layout, metrics, u, lanes: laneX(layout, u), pin: undefined };
     const hero = heroKeys(context);
     const keys: TrailKey[] = [...hero.keys];
     const hide = windowKeys(context, keys);
@@ -843,10 +848,18 @@ function finaleKeys(
     const { frame, height, end } = context.layout;
     const detour = [...keys];
     const prying = crossed && frame ? frameKeys(context, detour, frame) : undefined;
-    const closing = closingKeys(context, detour, crossed);
+
+    // 画框之后的各步排在定格之后：视口顶边比滚动的距离少走定格的一段
+    const after: Context = { ...context, pin: prying?.cues.pin };
+
+    if (prying && frame) {
+        leaveFrame(after, detour, frame);
+    }
+
+    const closing = closingKeys(after, detour, crossed);
     const settled = lastKey(detour).s;
 
-    if (prying && (settled > end || settled - closing.turn < 0.5 * height)) {
+    if (prying && (settled > scrollAt(after, end) || settled - closing.turn < 0.5 * height)) {
         return { frame: undefined, closing: closingKeys(context, keys, crossed) };
     }
 
@@ -857,12 +870,12 @@ function finaleKeys(
 
 /**
  * 两种 Diff 视图的画框：藏到画框背后，伸手把两半掰开，从缝里探出半个身子张望；
- * 收手之后两半翻面，翻到一半时整个露出来；两半合拢又把它挡住，再从画框的左缘溜回道上，见 `leaveFrame`。
+ * 收手之后两半翻面，翻到一半时整个露出来；两半合拢又把它挡住。之后从画框的左缘溜回道上，见 `leaveFrame`。
  *
  * 来路有两种：上面那张截图挡得住时从它背后下来，见 `dropIntoFrame`；否则从左边那条道进去，见 `slipIntoFrame`。
  * 身子整个进了画框左缘里面之后就看不见了，溜到接缝背后的一段不按速度上限留滚动距离。
  *
- * 藏好、画框也整个进了视口就开演，掰开到合拢不超过画框整个在视口里那一段滚动距离的六成，也不超过 0.32 屏。
+ * 藏好、画框也到了视口里导航栏以下那部分的正中时页面定格，这场戏排满定格的一段：长 0.7 屏，不短于 420 px、不长于 720 px。
  */
 function frameKeys(
     context: Context,
@@ -897,14 +910,13 @@ function frameKeys(
     // 之后在画框背后溜到接缝，看不见，只留很短的滚动距离
     const hidden = lastKey(keys).s + 0.05 * height;
 
-    // 画框整个在视口里的一段，视口很矮时至少按 0.3 屏算；这场戏从这一段的开头演起
-    const span = Math.max(frame.top - header - (frame.bottom - height), 0.3 * height);
+    // 藏好、画框也到了正中时定格；位置取整，整页内容粘住时不落在半个像素上
     const centre = (frame.top - header + frame.bottom - height) / 2;
+    const grip = Math.ceil(Math.max(centre, hidden));
+    const length = Math.round(clamp(0.7 * height, 420, 720));
 
-    const grip = Math.max(centre - span / 2, hidden);
-    const length = Math.min(0.6 * span, 0.32 * height);
-
-    const at = (fraction: number): number => grip + 0.03 * height + fraction * length;
+    // 开头的 8% 里小手伸出，其余的排掰开到合拢
+    const at = (fraction: number): number => grip + (0.08 + 0.92 * fraction) * length;
 
     // 依次是掰开、往左看、收手、换面、合拢
     const pry: Ramp = [at(0), at(0.16), at(0.84), at(1)];
@@ -919,7 +931,6 @@ function frameKeys(
         key({ ...behind, s: pry[1], x: pried }),
         key({ ...behind, s: pry[3], x: pried }),
     );
-    leaveFrame(context, keys, frame);
 
     return {
         emerge,
@@ -936,7 +947,7 @@ function frameKeys(
             paw: [grip, pry[0], ...release],
 
             // 小手伸出之前是单栏，合拢之后是两栏
-            rest: { unified: grip, sideBySide: pry[3] },
+            pin: [grip, grip + length],
         },
     };
 }
@@ -1135,7 +1146,11 @@ function branchSlide(context: Context, y: number, scale: number): readonly [numb
     const { layout, metrics } = context;
     const [top, bottom] = metrics.branchSpan;
 
-    return [y + top * scale - 1.05 * layout.height, y + bottom * scale - 1.05 * layout.height];
+    // 枝的画面上 `edge` 这一处离视口底边还差 0.05 屏时的滚动距离
+    const rising = (edge: number): number =>
+        scrollAt(context, y + edge * scale - 1.05 * layout.height);
+
+    return [rising(top), rising(bottom)];
 }
 
 /**
@@ -1163,7 +1178,11 @@ function dashToBranch(
     const arrive = turn + arrival(start, lanes.left, y, 0.06 * height);
 
     // 横穿、够樱桃、落定依次占 0.38、0.08、0.26 屏，合起来 0.72 屏
-    const span = clamp((end - 0.04 * height - arrive) / 0.72, 0.05 * height, height);
+    const span = clamp(
+        (scrollAt(context, end) - 0.04 * height - arrive) / 0.72,
+        0.05 * height,
+        height,
+    );
     const into = arrive + 0.38 * span;
     const pickAt = into + 0.08 * span;
 
@@ -1469,15 +1488,30 @@ function laneX(layout: TrailLayout, u: number): { left: number; right: number } 
 function laneY(context: Context, s: number, fraction: number): number {
     const { header, height } = context.layout;
 
-    return s + header + fraction * (height - header);
+    return viewTop(context, s) + header + fraction * (height - header);
 }
 
 /** 把 y 限制在视口里导航栏以下、幽灵整个看得见的范围。 */
 function inView(context: Context, s: number, y: number, u: number): number {
     const { header, height } = context.layout;
     const half = ghostHalf.height * u + 8;
+    const top = viewTop(context, s);
 
-    return clamp(y, s + header + half, s + height - half);
+    return clamp(y, top + header + half, top + height - half);
+}
+
+/** 滚动的距离为 `s` 时视口顶边的 y：页面定格的一段里不动，之后比滚动的距离少这一段。 */
+function viewTop(context: Context, s: number): number {
+    const [from, to] = context.pin ?? [s, s];
+
+    return s - clamp(s - from, 0, to - from);
+}
+
+/** 视口顶边的 y 是 `top` 时的滚动距离；正是定格的位置时取定格开始的那一刻。 */
+function scrollAt(context: Context, top: number): number {
+    const [from, to] = context.pin ?? [top, top];
+
+    return top > from ? top + to - from : top;
 }
 
 /** 在屏幕上横着走 `dx`、竖着走 `dy` 要留出的滚动距离，按速度上限算，至少 `least`。 */
@@ -1486,7 +1520,7 @@ function travel(dx: number, dy: number, least: number): number {
 }
 
 /**
- * 从上一帧飘到文档里的 (x, y) 要留出的滚动距离，按速度上限算，至少 `least`。
+ * 从上一帧飘到页面上的 (x, y) 要留出的滚动距离，按速度上限算，至少 `least`。
  *
  * 那一点跟着页面走：滚得越多，它在屏幕上离幽灵越近，要走的路越短；逐次代入求出刚好够用的距离。
  */

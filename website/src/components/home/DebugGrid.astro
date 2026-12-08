@@ -22,6 +22,9 @@
     if (grid && localHosts.has(location.hostname)) {
         const ruler = document.createElement('div');
         const readout = document.createElement('div');
+
+        // 网格所在的容器装着整页内容，一直排到页面的底
+        const content = grid.parentElement ?? document.body;
         let step = stepOf(document.documentElement.clientWidth);
         let frame = 0;
 
@@ -35,12 +38,15 @@
             frame = 0;
 
             const ghost = document.querySelector('.trail-tier[data-tier="paint"] .trail-ghost');
-            const lines = [`网格 ${step} px · 视口顶边 y ${(scrollY / step).toFixed(2)}`];
+
+            // 网格的左上角是页面坐标的原点；页面定格时它跟着整页内容粘在视口上，视口顶边的 y 不等于滚动的距离
+            const top = -grid.getBoundingClientRect().top;
+            const lines = [`网格 ${step} px · 视口顶边 y ${(top / step).toFixed(2)}`];
 
             if (ghost) {
                 const box = ghost.getBoundingClientRect();
                 const x = (box.left + box.right) / 2 / step;
-                const y = ((box.top + box.bottom) / 2 + scrollY) / step;
+                const y = ((box.top + box.bottom) / 2 + top) / step;
 
                 lines.push(`幽灵中心 x ${x.toFixed(2)} · y ${y.toFixed(2)}`);
             }
@@ -51,7 +57,9 @@
         // 按页面的尺寸重画序号：横线两端标行号，列号标在固定的标尺上
         const draw = (): void => {
             const width = document.documentElement.clientWidth;
-            const height = document.body.getBoundingClientRect().height;
+
+            // 整页内容的高度：页面定格时垫在它下面的空白不算
+            const height = content.getBoundingClientRect().bottom - grid.getBoundingClientRect().top;
             const header = document.querySelector('header.header')?.getBoundingClientRect().bottom ?? 0;
             const labels: HTMLElement[] = [];
 
@@ -87,7 +95,7 @@
             },
             { passive: true },
         );
-        new ResizeObserver(draw).observe(document.body);
+        new ResizeObserver(draw).observe(content);
 
         // 幽灵搭好之后先读一次坐标
         new MutationObserver(update).observe(document.documentElement, { attributeFilter: ['data-trail'] });

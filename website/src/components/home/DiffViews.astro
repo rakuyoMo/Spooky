@@ -7,6 +7,7 @@ import UiLabel from '../UiLabel.astro';
  * 两种 Diff 视图的配图：上面是图例，下面是一个画框，一次只显示单栏或两栏中的一种。
  *
  * 图例是一组单选，两项各是一张照 App 设置页画的示意图与视图的名称；选中哪一项，画框就显示哪种视图。
+ * 用鼠标或触摸点一项时，页面不为了露出得到焦点的单选框而滚动，见组件的脚本。
  *
  * 画框由左右两半拼成，接缝在水平正中；每一半是一张卡片，正面是单栏截图的那一半，背面是两栏截图的那一半。
  * 画面由画框（`.frame`）上的两个数决定：
@@ -201,6 +202,19 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
         }
     </div>
 </div>
+
+<script>
+    // 单选框只有 1 px、在各项的顶端：被导航栏挡住时点这一项，浏览器会为了露出得到焦点的它把页面滚一截。
+    // 按下时就把焦点交给它、不滚动页面，选中仍由随后的点击完成；键盘聚焦时浏览器照常把它滚进视口
+    for (const option of document.querySelectorAll('.diff-views .option')) {
+        option.addEventListener('mousedown', (event) => {
+            event.preventDefault();
+
+            // 脚本交出的焦点默认带焦点框：点出来的焦点不显示它
+            option.querySelector('input')?.focus({ preventScroll: true, focusVisible: false });
+        });
+    }
+</script>
 
 <style>
     /* 画框的两个量与自己演的进度注册成数：能参与过渡，写错时退回 0；不支持注册的浏览器里直接切换 */

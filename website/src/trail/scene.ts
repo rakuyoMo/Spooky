@@ -334,7 +334,7 @@ function lampsOf(art: TrailArt): SVGSVGElement | undefined {
 /**
  * 演示窗口落在页面上的投影摆到窗口所在的地方：尺寸与圆角照窗口排版时的样子，窗口整窗缩小时跟着缩到同样的比例。
  *
- * `box` 是量到的窗口范围，文档坐标。
+ * `box` 是量到的窗口范围，页面坐标。
  */
 function placeWindowCast(cast: HTMLElement, box: Box): void {
     const frame = document.querySelector<HTMLElement>('.sd-window');
