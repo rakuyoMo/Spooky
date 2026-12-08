@@ -9,7 +9,7 @@ Selecciona un archivo en la copia de trabajo, y la columna derecha muestra su di
 
 Un diff se divide en fragmentos. Un fragmento es un grupo de líneas modificadas con unas pocas líneas sin cambios alrededor. Su línea de cabecera indica dónde está el fragmento en el archivo.
 
-- Las líneas añadidas son verdes, y las eliminadas, rojas. Las dos columnas de números de línea corresponden a la versión antigua y a la nueva del archivo.
+- Las líneas añadidas son verdes, y las eliminadas, rojas. Las dos columnas de números de línea corresponden a la versión antigua y a la nueva del archivo. En la vista :ui[diff.view.sideBySide], cada lado tiene solo sus propios números de línea, junto al centro.
 - Cuando un archivo tiene cambios dentro y fuera del stage, cambia entre ellos con :ui[working.unstaged] y :ui[working.staged] en la parte superior de la columna. Un lado sin cambios aparece atenuado.
 - La barra que hay bajo el diff muestra el número de fragmentos y cuántas líneas se han añadido y eliminado.
 - Para una imagen, el diff muestra la imagen antigua y la nueva. :ui[diff.twoUp] las pone una junto a otra. :ui[diff.oneUp] muestra una cada vez, y cambias entre :ui[diff.old] y :ui[diff.new].
@@ -21,11 +21,19 @@ Un diff muy grande puede volver lenta la ventana, así que Spooky pregunta antes
 Spooky muestra un diff en una de dos vistas:
 
 - :ui[diff.view.unified] pone las líneas antiguas y las nuevas en una sola columna: en cada cambio, primero las eliminadas y después las añadidas. Es el valor predeterminado.
-- :ui[diff.view.sideBySide] pone la versión antigua a la izquierda y la nueva a la derecha, de modo que las líneas eliminadas y las añadidas de un cambio quedan unas junto a otras. Donde un lado tiene más líneas, el otro queda en blanco.
+- :ui[diff.view.sideBySide] pone la versión antigua a la izquierda y la nueva a la derecha. Cada lado sigue de arriba abajo, sin líneas en blanco intercaladas.
 
 ::screenshot[Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde.]{name="diff-unified" frame="closeup"}
 
-::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda, la nueva a la derecha y un hueco en blanco junto a una línea añadida.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda y la nueva a la derecha. Las líneas modificadas son azules, unidas por una banda en el centro, con las palabras cambiadas marcadas. La clase añadida es verde, con una línea fina a la izquierda.]{name="diff-side-by-side" frame="closeup"}
+
+En la vista :ui[diff.view.sideBySide]:
+
+- Un cambio es rojo cuando solo elimina líneas, verde cuando solo añade líneas y azul cuando tiene líneas en los dos lados.
+- Una banda en el centro une los dos lados de cada cambio. Donde un lado no tiene líneas, una línea fina del mismo color marca el sitio.
+- En un cambio azul, las palabras que cambiaron se marcan con el color pleno: rojo para lo eliminado, verde para lo añadido y azul para lo modificado. El resto del cambio queda más claro. Si nada en él siguió igual, no se marca ninguna palabra.
+- Los dos lados se desplazan juntos, con una sola barra de desplazamiento. Dentro de un cambio, el lado más corto se detiene y espera al otro, y los dos se alinean a cerca de un tercio desde arriba.
+- No hay líneas de cabecera de fragmento. Entre dos fragmentos, las líneas sin cambios se pliegan en una sola fila atravesada por una línea ondulada, como :ui[diff.unchangedLines]{1="12"}. Haz clic en ella para mostrar esas líneas en su sitio.
 
 Para cambiar, elige una vista en :ui[menu.view > diff.viewMenu]. También puedes abrir :ui[app.name > settings.title] › :ui[settings.text] y hacer clic en una imagen de la fila :ui[text.diffView].
 
@@ -76,6 +84,13 @@ Cada fragmento tiene botones en el extremo derecho de su línea de cabecera:
 
 El fragmento pasa al otro lado al instante. El resto del archivo se queda donde estaba.
 
+La vista :ui[diff.view.sideBySide] no tiene cabeceras de fragmento. En su lugar, cada cambio tiene iconos junto al número de su primera línea:
+
+- En el lado :ui[working.unstaged]: » a la izquierda descarta el cambio, y + a la derecha lo añade al stage.
+- En el lado :ui[working.staged]: − a la derecha lo quita del stage. A la izquierda no hay icono.
+
+Mantén el puntero sobre un icono para ver lo que hace, por ejemplo :ui[working.stageGroup]. Un icono que no se puede usar aparece atenuado.
+
 ## Añadir líneas al stage {#lines}
 
 Cuando un fragmento mezcla cambios para commits distintos, añade al stage solo algunas de sus líneas.
@@ -88,10 +103,11 @@ Cuando un fragmento mezcla cambios para commits distintos, añade al stage solo 
 
 Solo se pueden seleccionar líneas modificadas. Cada fragmento tiene su propia selección, y sus botones actúan sobre las líneas seleccionadas en él. En el lado :ui[working.staged], el botón es :ui[working.unstageLines].
 
-En la vista :ui[diff.view.sideBySide], haz clic en los números de línea de la columna izquierda para las líneas eliminadas y en los de la derecha para las añadidas. Los botones del fragmento actúan sobre las líneas seleccionadas en las dos columnas. Hay dos diferencias:
+En la vista :ui[diff.view.sideBySide], haz clic en los números de línea de la columna izquierda para las líneas eliminadas y en los de la derecha para las añadidas. Algunas cosas cambian:
 
 - Al arrastrar, solo se seleccionan líneas de la columna donde empiezas.
 - Un clic con <kbd>⇧</kbd> pulsada selecciona las líneas intermedias de una sola columna cuando los dos clics están en ella. Si están en columnas distintas, selecciona las intermedias de las dos.
+- No hay botones de fragmento. Los iconos de un cambio actúan sobre las líneas seleccionadas en él, y su nombre cambia en consecuencia, por ejemplo a :ui[working.stageLines]. Si no hay nada seleccionado en el cambio, actúan sobre el cambio entero.
 
 ## Descartar cambios {#discard}
 
@@ -99,7 +115,7 @@ Descartar desecha los cambios que no quieres conservar.
 
 - **Un archivo**: haz clic derecho en él y selecciona :ui[working.discard.menu] en el menú, o selecciona :ui[workspace.title > working.discardMenu] (<kbd>⇧⌘⌫</kbd>).
 - **Todo**: selecciona :ui[workspace.title > working.discardAllMenu] en la barra de menús.
-- **Un fragmento o algunas líneas**: haz clic en :ui[working.discardChunk] o :ui[working.discardLines] en la cabecera del fragmento.
+- **Un fragmento o algunas líneas**: haz clic en :ui[working.discardChunk] o :ui[working.discardLines] en la cabecera del fragmento. En la vista :ui[diff.view.sideBySide], haz clic en » junto a un cambio.
 
 Con los archivos, Spooky pregunta antes. Los archivos con seguimiento vuelven a como estaban en el último commit, incluidos los cambios del stage. Los archivos nuevos van a la papelera. Haz clic en :ui[working.discard] o :ui[working.discardAll.submit] para continuar.
 

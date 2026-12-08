@@ -76,12 +76,15 @@ struct DiffContentView: View {
                 }
 
                 if !waiting || prepared != nil {
-                    ForEach(DiffSegment.all(in: diff)) { segment in
-                        segmentView(segment, style: style, rendering: rendering, viewMode: mode)
+                    ForEach(DiffSegment.all(in: diff, viewMode: mode)) { segment in
+                        segmentView(segment, style: style, rendering: rendering)
                     }
                 }
             }
         }
+
+        // 两种视图的元素互不相同：换视图时换一个新的滚动区，从顶部排起；滚动过之后在原来的滚动区里换元素，两栏的块排不出来
+        .id(mode)
         .opacity(waiting ? 0 : 1)
         .allowsHitTesting(!waiting)
         .accessibilityHidden(waiting)
@@ -100,8 +103,10 @@ struct DiffContentView: View {
             guard hasHunks, prepared?.key != key else { return }
 
             // 任务与快照绑定，迟到的结果不能覆盖换文件或切换着色开关后的内容。
-            let content = await DiffRendering(diff: diff) {
-                key.enabled ? await session.diffSyntax(for: snapshot, diff: diff) : nil
+            let entireFile = DiffEntireFile { await session.entireFileDiff(for: snapshot) }
+
+            let content = await DiffRendering(diff: diff, entireFile: entireFile) {
+                key.enabled ? await session.diffSyntax(for: snapshot, diff: diff, entireFile: entireFile) : nil
             }
 
             guard !Task.isCancelled else { return }
@@ -110,17 +115,34 @@ struct DiffContentView: View {
         }
     }
 
-    /// 一个元素：文件段的开头，或可以按块、按行写入的块，块按 `viewMode` 排成单栏或两栏。
+    /// 一个元素：文件段的开头，可以按块、按行写入的块，或两栏视图里一个文件的整块。
     @ViewBuilder
     private func segmentView(
         _ segment: DiffSegment,
         style: TextStyle,
-        rendering: DiffRendering?,
-        viewMode: DiffViewMode
+        rendering: DiffRendering?
     ) -> some View {
+        let enabled = session.canWrite && !session.isLoadingDiff && diff.files.count == 1
+
         switch segment {
         case .file(let file):
             DiffFileHeader(file: file)
+
+        case .sideBySide(let file):
+            DiffSideBySideView(
+                file: file,
+                style: style,
+                syntax: rendering?.syntax,
+                fragments: rendering?.fragments(of: file) ?? [:],
+                selections: file.hunks.map { session.diffSelections.selection(file: file.id, hunk: $0.id) },
+                staged: snapshot.side == .staged,
+                enabled: enabled,
+                readOnly: false,
+                colorsSyntax: colorsSyntax && colorsDiffSyntax,
+                entireFile: rendering?.entireFile
+            ) { hunk, lines, discard in
+                session.apply(file: file.id, hunk: hunk, lines: lines, discard: discard)
+            }
 
         case .hunk(let file, let hunk):
             DiffHunkView(
@@ -129,12 +151,11 @@ struct DiffContentView: View {
                 syntax: rendering?.syntax,
                 highlights: rendering?.highlights[segment.id] ?? [:],
                 staged: snapshot.side == .staged,
-                enabled: session.canWrite && !session.isLoadingDiff && diff.files.count == 1,
+                enabled: enabled,
                 presentation: .standalone,
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
                 colorsSyntax: colorsSyntax && colorsDiffSyntax,
-                selection: session.diffSelections.selection(file: file.id, hunk: hunk.id),
-                viewMode: viewMode
+                selection: session.diffSelections.selection(file: file.id, hunk: hunk.id)
             ) { lines, discard in
                 session.apply(file: file.id, hunk: hunk.id, lines: lines, discard: discard)
             }
@@ -145,26 +166,41 @@ struct DiffContentView: View {
 
 // MARK: - DiffRendering
 
-/// 补丁的显示数据：语法片段与行内高亮一并交给正文，避免先显示纯色再重绘。
+/// 补丁的显示数据：语法片段与行内高亮、词级片段一并交给正文，避免先显示纯色再重绘。
 struct DiffRendering {
     /// 两侧全文的语法片段；为空表示着色已完成，但当前补丁按纯文本显示。
     let syntax: DiffSyntax?
 
-    /// 各块的行内高亮，按块元素的身份存放。
+    /// 各块的行内高亮，按块元素的身份存放；单栏取用。
     let highlights: [[Int]: [Int: [Range<Int>]]]
 
-    /// 各块的行内比较可以与读取、着色两侧全文同时进行。
+    /// 各块的词级片段，按块元素的身份存放；两栏取用。
+    let fragments: [[Int]: [Int: [DiffWordFragment]]]
+
+    /// 两侧全文的来源，两栏展开折叠段时取用。
+    let entireFile: DiffEntireFile
+
+    /// 各块的行内比较、逐词比较可以与读取、着色两侧全文同时进行。
     @MainActor
-    init(diff: RepositoryDiff, loadSyntax: () async -> DiffSyntax?) async {
+    init(diff: RepositoryDiff, entireFile: DiffEntireFile, loadSyntax: () async -> DiffSyntax?) async {
+        self.entireFile = entireFile
+
         async let ranges = DiffSegment.highlights(in: diff)
+        async let words = DiffSegment.fragments(in: diff)
         syntax = await loadSyntax()
         highlights = await ranges
+        fragments = await words
+    }
+
+    /// 一个文件各块的词级片段，键是块序号。
+    func fragments(of file: DiffFile) -> [Int: [Int: [DiffWordFragment]]] {
+        Dictionary(uniqueKeysWithValues: file.hunks.map { ($0.id, fragments[[file.id, $0.id]] ?? [:]) })
     }
 }
 
 // MARK: - DiffSegment
 
-/// 懒加载栈里的一个元素：文件段的开头，或文件段里的一个块。
+/// 懒加载栈里的一个元素：文件段的开头、文件段里的一个块，或两栏视图里一个文件的整块。
 ///
 /// 文件头与各块要作为同一层的元素放进懒加载栈；一个元素展开成多个视图时，第一个块的块头不会显示。
 enum DiffSegment: Identifiable {
@@ -174,18 +210,26 @@ enum DiffSegment: Identifiable {
     /// 文件段里的一个块。
     case hunk(DiffFile, DiffHunk)
 
-    /// 文件段序号，块再加上块序号。
+    /// 两栏视图里一个文件的全部块，两栏并排成一块。
+    case sideBySide(DiffFile)
+
+    /// 文件段序号，块再加上块序号；两栏的整块不对应单个块，加上 −1。
     var id: [Int] {
         switch self {
         case .file(let file): [file.id]
         case .hunk(let file, let hunk): [file.id, hunk.id]
+        case .sideBySide(let file): [file.id, -1]
         }
     }
 
-    /// 按补丁顺序排出的全部元素。
-    static func all(in diff: RepositoryDiff) -> [Self] {
-        diff.files.flatMap { file in
-            [.file(file)] + file.hunks.map { .hunk(file, $0) }
+    /// 按补丁顺序排出的全部元素：单栏逐块；两栏一个文件一块，组合补丁照旧逐块单栏。
+    static func all(in diff: RepositoryDiff, viewMode: DiffViewMode = .unified) -> [Self] {
+        diff.files.flatMap { file -> [Self] in
+            let paired = viewMode == .sideBySide
+                && !file.hunks.isEmpty
+                && file.hunks.allSatisfy { $0.combinedRanges == nil }
+
+            return [.file(file)] + (paired ? [.sideBySide(file)] : file.hunks.map { .hunk(file, $0) })
         }
     }
 
@@ -202,6 +246,25 @@ enum DiffSegment: Identifiable {
                 guard !Task.isCancelled else { return [:] }
 
                 result[[file.id, hunk.id]] = InlineDiff.ranges(in: hunk)
+            }
+        }
+
+        return result
+    }
+
+    /// 补丁里各块的词级片段，按块元素的身份存放，块内的键是行序号；组合补丁的块不做逐词比较。
+    ///
+    /// 与行内高亮一样放到后台完成，每份补丁只算一次。
+    @concurrent
+    static func fragments(in diff: RepositoryDiff) async -> [[Int]: [Int: [DiffWordFragment]]] {
+        var result: [[Int]: [Int: [DiffWordFragment]]] = [:]
+
+        for file in diff.files {
+            for hunk in file.hunks where hunk.combinedRanges == nil {
+                // 切换补丁后，剩余块的逐词比较可以跳过。
+                guard !Task.isCancelled else { return [:] }
+
+                result[[file.id, hunk.id]] = DiffWordFragment.fragments(in: hunk)
             }
         }
 

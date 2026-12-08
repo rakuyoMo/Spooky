@@ -42,7 +42,7 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 
 列表里选中的主题，就是当前外观在用的主题。浅色与深色各记各的。想给另一种外观选主题，先换到那种外观。快捷操作里的 :ui[quickActions.applyTheme] 也能切换主题。
 
-::screenshot[设置窗口的主题页。左边的列表里是可用的主题，选中的是当前外观的默认主题，列表底部有添加与移除按钮。右边是一个显示 Menlo-Regular 11.0 的字体框，和一个按各自颜色列出纯文本、关键字、类型、内置名称等文字类别的列表。列表下面是所选类别的字体颜色色块与粗体、斜体按钮，再往右是标着背景、选区、新增、删除、行内新增、行内删除的几个色块。最下面是一小段用这些颜色显示的 Swift 代码 Diff 预览，改动的词标了出来。]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 80.6,56.9 80,82.7"}
+::screenshot[设置窗口的主题页。左边的列表里是可用的主题，选中的是当前外观的默认主题，列表底部有添加与移除按钮。右边是一个显示 Menlo-Regular 11.0 的字体框，和一个按各自颜色列出纯文本、关键字、类型、内置名称等文字类别的列表。列表下面是所选类别的字体颜色色块与粗体、斜体按钮，再往右是标着背景、选区、新增、删除、更改、行内新增、行内删除的几个色块。最下面是一小段用这些颜色显示的 Swift 代码 Diff 预览，改动的词标了出来。]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 86.9,56.9 80,82.7"}
 
 1. 主题列表
 2. :ui[themes.add] 与 :ui[themes.remove]
@@ -56,7 +56,7 @@ description: "选择外观，使用内置主题或新建、导入、导出自己
 1. 点列表下方的添加按钮。Spooky 按当前外观的默认主题配色添加 :ui[themes.newName]，并选中它的名字。
 2. 输入名字，按 <kbd>Return</kbd>。
 3. 点字体框，在字体面板里选字体和字号。
-4. 在列表里选一类文字，点 :ui[themes.text] 改它的颜色，用 :ui[themes.fontStyle] 的两个按钮把它设成粗体或斜体。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 与 :ui[themes.deleted] 设置文字周围的颜色，:ui[themes.inlineAdded] 与 :ui[themes.inlineDeleted] 标出一行里改动的词。
+4. 在列表里选一类文字，点 :ui[themes.text] 改它的颜色，用 :ui[themes.fontStyle] 的两个按钮把它设成粗体或斜体。:ui[themes.background]、:ui[themes.selection]、:ui[themes.added] 与 :ui[themes.deleted] 设置文字周围的颜色。:ui[themes.modified] 给 :ui[diff.view.sideBySide] 视图里两边都有行的改动上色。:ui[themes.inlineAdded] 与 :ui[themes.inlineDeleted] 在 :ui[diff.view.unified] 视图里标出一行里改动的词。
 
 想以现有主题为底，右键点它，选 :ui[themes.duplicate]。Spooky 会选中副本，可以直接编辑。
 

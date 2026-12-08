@@ -8,8 +8,16 @@ import SwiftUI
 ///
 /// 列表里选中的主题就是当前外观使用的主题，浅色、深色外观各自记住一套。
 struct ThemesSettingsView: View {
-    /// 色块行里字形按钮之后的六个色块编辑的颜色，从左到右。
-    nonisolated static let colorWellKeys = ["background", "selection", "added", "deleted", "inlineAdded", "inlineDeleted"]
+    /// 色块行里字形按钮之后的七个色块编辑的颜色，从左到右。
+    nonisolated static let colorWellKeys = [
+        "background",
+        "selection",
+        "added",
+        "deleted",
+        "modified",
+        "inlineAdded",
+        "inlineDeleted",
+    ]
 
     /// 主题与外观选择。
     private let store: ThemeStore
@@ -213,27 +221,53 @@ extension ThemesSettingsView {
         .accessibilityValue(description)
     }
 
-    /// 色块行：Font Color、字形 ｜ Background、Selection、Added、Deleted 与两种行内高亮，列与列相隔 8 pt；
+    /// 色块行：Font Color、字形 ｜ Background、Selection、Added、Deleted、Changed 与两种行内高亮，列与列相隔 8 pt；
     /// Font Color 与字形按钮编辑记号类别列表里选中的那一类。
+    ///
+    /// 标签都排成一行时超出右栏的语言，带空格的标签折成两行，色块仍排成一行。
     private func colorWells(_ theme: TextTheme) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            colorColumn(selectedToken, label: AppLocalization.text("themes.text"), theme: theme)
+        ViewThatFits(in: .horizontal) {
+            colorWellRow(theme, wrapsLabels: false)
 
-            fontStyleColumn(theme)
+            colorWellRow(theme, wrapsLabels: true)
+        }
+    }
+
+    /// 按一种标签排法排出的色块行。
+    ///
+    /// - Parameters:
+    ///   - theme: 正在编辑的主题。
+    ///   - wrapsLabels: 带空格的标签是否折成两行。
+    private func colorWellRow(_ theme: TextTheme, wrapsLabels: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            colorColumn(
+                selectedToken,
+                label: AppLocalization.text("themes.text"),
+                theme: theme,
+                wrapsLabel: wrapsLabels
+            )
+
+            fontStyleColumn(theme, wrapsLabel: wrapsLabels)
 
             // 字形按钮后面的竖线，两侧各 8 pt，上下从色块顶边到标签底边。
             Color(nsColor: .separatorColor)
                 .frame(width: 1)
 
             ForEach(Self.colorWellKeys, id: \.self) { key in
-                colorColumn(key, label: AppLocalization.text("themes." + key), theme: theme)
+                colorColumn(
+                    key,
+                    label: AppLocalization.text("themes." + key),
+                    theme: theme,
+                    wrapsLabel: wrapsLabels
+                )
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
     /// 一列：48 × 24 的色块与下面 4 pt 处 10 pt 的标签，都水平居中；列宽取 48 pt 与标签宽的较大值。
-    private func colorColumn(_ key: String, label: String, theme: TextTheme) -> some View {
+    /// `wrapsLabel` 为 true 时，标签按 `wellLabel(_:wraps:)` 折成两行。
+    private func colorColumn(_ key: String, label: String, theme: TextTheme, wrapsLabel: Bool) -> some View {
         VStack(spacing: 4) {
             ThemeColorWell(
                 color: wellColor(key, of: theme),
@@ -244,16 +278,14 @@ extension ThemesSettingsView {
             }
             .frame(width: 48, height: 24)
 
-            Text(label)
-                .font(.system(size: 10))
-                .fixedSize()
+            Self.wellLabel(label, wraps: wrapsLabel)
         }
         .frame(minWidth: 48)
     }
 
     /// 字形列：24 pt 高的粗体、斜体两个按钮与下面 10 pt 的标签，改的是记号类别列表里选中的那一类；
-    /// 正文与不可见字符不是语法记号，选中它们时按钮不可用。
-    private func fontStyleColumn(_ theme: TextTheme) -> some View {
+    /// 正文与不可见字符不是语法记号，选中它们时按钮不可用；`wrapsLabel` 为 true 时，标签折成两行。
+    private func fontStyleColumn(_ theme: TextTheme, wrapsLabel: Bool) -> some View {
         let key = selectedToken
         let style = theme.fontStyle(key)
 
@@ -280,9 +312,7 @@ extension ThemesSettingsView {
             .frame(height: 24)
             .disabled(!isStored(theme) || ThemeTokenList.unstyledKeys.contains(key))
 
-            Text(AppLocalization.text("themes.fontStyle"))
-                .font(.system(size: 10))
-                .fixedSize()
+            Self.wellLabel(AppLocalization.text("themes.fontStyle"), wraps: wrapsLabel)
         }
     }
 
@@ -396,14 +426,14 @@ extension ThemesSettingsView {
     }
 
     /// 色块显示的颜色：主题缺少的颜色按主题的回退规则改用相近的颜色；
-    /// 较早的主题没有行内增删色，显示文本区改用的命名色。
+    /// 较早的主题没有行内增删色与修改色，显示文本区改用的命名色。
     private func wellColor(_ key: String, of theme: TextTheme) -> PaletteColor? {
         if let color = theme.color(key) {
             return color
         }
 
         guard
-            let name = TextTheme.inlineHighlightFallbacks[key],
+            let name = TextTheme.namedColorFallbacks[key],
             let pair = AppPalette.colors[name]
         else { return nil }
 
@@ -472,5 +502,31 @@ extension ThemesSettingsView {
         }
 
         return await DiffSyntax.make(from: diff, oldPath: previewPath, newPath: previewPath)
+    }
+
+    /// 色块与字形按钮下面 10 pt 的标签，折成两行时各行居中。
+    ///
+    /// - Parameters:
+    ///   - label: 标签文字。
+    ///   - wraps: 是否在最靠近中间的空格处折成两行；没有空格的标签仍排一行。
+    private static func wellLabel(_ label: String, wraps: Bool) -> some View {
+        var text = label
+        let middle = label.count / 2
+
+        // 各个空格在标签里的字符位置。
+        let spaces = label.enumerated()
+            .filter { $0.element == " " }
+            .map(\.offset)
+
+        // 折行时把按字符数离标签中间最近的空格换成换行。
+        if wraps, let offset = spaces.min(by: { abs($0 - middle) < abs($1 - middle) }) {
+            let space = label.index(label.startIndex, offsetBy: offset)
+            text.replaceSubrange(space ... space, with: "\n")
+        }
+
+        return Text(text)
+            .font(.system(size: 10))
+            .multilineTextAlignment(.center)
+            .fixedSize()
     }
 }

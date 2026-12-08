@@ -62,7 +62,7 @@ extension FileViewsTests {
         }
 
         let container = try #require(helper.descendants(DiffHunkTextContainer.self, in: host).first)
-        let row = try #require(container.content?.rows.first { $0.line?.prefix == 43 })
+        let row = try #require(container.content?.rows.first { $0.line.prefix == 43 })
 
         let color = container.document.textStorage?.attribute(
             .foregroundColor,

@@ -100,6 +100,19 @@ public struct DiffLine: Sendable, Equatable, Identifiable {
     public var isChange: Bool { prefix == 43 || prefix == 45 }
 }
 
+extension DiffLine {
+    /// 创建一行未改动的上下文行，供补丁之外补出的行使用，例如两栏 Diff 展开折叠段时补出的行。
+    ///
+    /// - Parameters:
+    ///   - content: 这一行的内容，不含换行符。
+    ///   - id: 所在块内的序号。
+    ///   - oldNumber: 旧版行号。
+    ///   - newNumber: 新版行号。
+    package init(context content: Data, id: Int, oldNumber: Int, newNumber: Int) {
+        self.init(id: id, prefix: 32, content: content, oldNumber: oldNumber, newNumber: newNumber)
+    }
+}
+
 // MARK: - DiffHunk
 
 /// 一块带上下文的文本改动。

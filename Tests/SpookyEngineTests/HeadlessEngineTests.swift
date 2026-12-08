@@ -354,11 +354,11 @@ extension HeadlessEngineTests {
 // MARK: - Side-by-Side Selection
 
 extension HeadlessEngineTests {
-    /// 两栏视图里选行的范围跟着屏幕上的排走：拖动留在按下的一栏，⇧ 点选只在起点位于另一栏时才跨栏；
+    /// 两栏视图里选行的范围跟着屏幕上的栏走：拖动留在按下的一栏，⇧ 点选只在起点位于另一栏时才按补丁的顺序跨栏；
     /// 不给出栏时是单栏，范围仍是连续的显示行。
-    @Test("两栏的选行范围按排计算，单栏仍取连续的显示行")
+    @Test("两栏的选行范围按栏计算，单栏仍取连续的显示行")
     func sideBySideSelectionRanges() throws {
-        // 各排：a | a，b1 | B1，b2 | B2，空白 | B3，c | c，d | D；显示行序号与补丁行标识按补丁顺序都是 0–8
+        // 左栏：a，b1，b2，c，d；右栏：a，B1，B2，B3，c，D；显示行序号与补丁行标识按补丁顺序都是 0–8
         let patch = """
             diff --git a/main.swift b/main.swift
             index 1111111..2222222 100644
@@ -381,7 +381,7 @@ extension HeadlessEngineTests {
         let core = DiffLineSelectionCore()
         core.bind(hunk)
 
-        // 右栏先选中 B2，再在左栏从 b2 拖到另一段改动的 d：只选中左栏这两排之间的删除行，
+        // 右栏先选中 B2，再在左栏从 b2 拖到另一段改动的 d：只选中左栏两者之间的删除行，
         // 补丁顺序上夹在中间的 B1、B3 没有被带上
         core.activate(at: 4)
         core.begin(at: 2, extending: false, side: .old)
@@ -397,7 +397,7 @@ extension HeadlessEngineTests {
 
         #expect(core.selected == [4])
 
-        // ⇧ 点选的起点 B1 与点到的 D 同在右栏：只取右栏这两排之间的新增行，左栏的 d 不在其中
+        // ⇧ 点选的起点 B1 与点到的 D 同在右栏：只取右栏两者之间的新增行，左栏的 d 不在其中
         core.clear()
         core.activate(at: 3)
         core.begin(at: 8, extending: true, side: .new)
@@ -405,13 +405,13 @@ extension HeadlessEngineTests {
 
         #expect(core.selected == [3, 4, 5, 8])
 
-        // 起点 b2 在左栏、点到的 B3 在右栏：两栏里这两排之间的改动行都取，上一排的 B1 不在其中
+        // 起点 b2 在左栏、点到的 B3 在右栏：按补丁的顺序取两者之间的全部改动行，b1 在起点之前，不在其中
         core.clear()
         core.activate(at: 2)
         core.begin(at: 5, extending: true, side: .new)
         core.end()
 
-        #expect(core.selected == [2, 4, 5])
+        #expect(core.selected == [2, 3, 4, 5])
 
         // 没有起点时从块首的上下文行起；上下文行两栏都有，范围留在点到的一栏
         core.clear()

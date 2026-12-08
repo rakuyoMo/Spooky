@@ -30,13 +30,19 @@ final class DiffGutterView: NSView {
     private(set) var hoveredIndex: Int?
 
     /// 已创建辅助功能元素的块。
-    private var hunk: DiffHunk?
+    private(set) var hunk: DiffHunk?
 
     /// 两栏视图里本栏所在的一侧，行选择按它在本栏里取范围；单栏为 nil。
-    private(set) var side: DiffSideBySideRow.Side?
+    private(set) var side: DiffHunkSegment.Side?
 
     /// 每个可操作逻辑行只暴露一个按钮。
     private var elements: [DiffGutterElement] = []
+
+    /// 两栏里每个改动组图标一个按钮，图标所在的组不变时沿用。
+    private var actionElements: [DiffGroupActionElement] = []
+
+    /// 鼠标按下时所在的改动组图标，是组在块里的序号；松开时仍在这个图标上才写入。
+    var pressedAction: Int?
 
     /// 行号与正文使用相同的向下坐标。
     override var isFlipped: Bool { true }
@@ -49,10 +55,28 @@ final class DiffGutterView: NSView {
         return NSApp?.currentEvent?.type != .leftMouseDown
     }
 
-    /// 键盘焦点变化时重画焦点环。
+    /// 两栏的块里 Tab 按画面的顺序前进。
+    override var nextValidKeyView: NSView? {
+        guard let block = owner?.sideBySideBlock else { return super.nextValidKeyView }
+
+        return block.nextValidKeyView(after: self)
+    }
+
+    /// 两栏的块里 Shift-Tab 按画面的顺序后退；块里之前没有能接收焦点的项时，接窗口排好的上一项。
+    override var previousValidKeyView: NSView? {
+        owner?.sideBySideBlock?.previousValidKeyView(before: self) ?? super.previousValidKeyView
+    }
+
+    /// 键盘焦点变化时重画焦点环；两栏的块里把焦点行滚进视口。
     override func becomeFirstResponder() -> Bool {
         if focusedID == nil { focusedID = selectable.first }
         needsDisplay = true
+
+        // 两栏的块里 Tab 进来时把焦点行滚进视口，由块按两栏的对应关系换算外层的滚动位置
+        if let block = owner?.sideBySideBlock, let focusedID, case let rect = frame(for: focusedID), !rect.isNull {
+            block.scrollToVisible(rect, in: self)
+        }
+
         return super.becomeFirstResponder()
     }
 
@@ -72,7 +96,7 @@ final class DiffGutterView: NSView {
     ///   - selection: 块的行选择模型，两栏共用同一个。
     func configure(
         hunk: DiffHunk,
-        side: DiffSideBySideRow.Side? = nil,
+        side: DiffHunkSegment.Side? = nil,
         enabled: Bool,
         readOnly: Bool,
         selection: DiffLineSelection
@@ -132,7 +156,14 @@ final class DiffGutterView: NSView {
         if let focusedID { setNeedsDisplay(frame(for: focusedID)) }
         focusedID = id
         let rect = frame(for: id)
-        if !rect.isNull { scrollToVisible(rect) }
+
+        // 两栏的块里两栏各自平移，由块按两栏的对应关系换算外层的滚动位置
+        if let block = owner?.sideBySideBlock, !rect.isNull {
+            block.scrollToVisible(rect, in: self)
+        } else if !rect.isNull {
+            scrollToVisible(rect)
+        }
+
         setNeedsDisplay(rect)
     }
 
@@ -197,8 +228,16 @@ final class DiffGutterView: NSView {
         for id in changed { setNeedsDisplay(frame(for: id)) }
     }
 
-    /// 虚拟按钮作为行号栏的子元素，不复制正文文本的可访问性节点。
-    override func accessibilityChildren() -> [Any]? { elements }
+    /// 虚拟按钮作为行号栏的子元素，不复制正文文本的可访问性节点；两栏里改动组的图标排在各行之后。
+    override func accessibilityChildren() -> [Any]? {
+        let groups = actionIcons().map(\.group)
+
+        if actionElements.map(\.group) != groups {
+            actionElements = groups.map { DiffGroupActionElement(owner: self, group: $0) }
+        }
+
+        return elements + actionElements
+    }
 
     /// 行号栏是可遍历的组。
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
@@ -210,17 +249,17 @@ final class DiffGutterView: NSView {
     func lineID(at point: CGPoint) -> Int? {
         guard let row = owner?.textLayout?.row(at: point) else { return nil }
 
-        return owner?.content?.rows[row.index].line?.lineID
+        return owner?.content?.rows[row.index].line.lineID
     }
 
-    /// 一个显示行在行选择模型里的位置；两栏视图的空白格没有。
+    /// 一个显示行在行选择模型里的位置；行号超出本栏的显示行时没有。
     func position(atRow index: Int) -> Int? {
         guard let rows = owner?.content?.rows, rows.indices.contains(index) else { return nil }
 
         return rows[index].position
     }
 
-    /// 一个显示行对应的可选逻辑行；上下文行与空白格没有。
+    /// 一个显示行对应的可选逻辑行；上下文行没有。
     func selectableID(atRow index: Int) -> Int? {
         guard
             let position = position(atRow: index),
@@ -235,7 +274,7 @@ final class DiffGutterView: NSView {
         guard let content = owner?.content, let layout = owner?.textLayout else { return .zero }
 
         return layout.rows
-            .filter { content.rows[$0.index].line?.lineID == id }
+            .filter { content.rows[$0.index].line.lineID == id }
             .reduce(CGRect.null) {
                 $0.union(CGRect(
                     x: 0,

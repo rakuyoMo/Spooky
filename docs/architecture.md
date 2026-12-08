@@ -532,37 +532,63 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 - 主题：
   - 一个主题一个 `.spookytheme` JSON，放在 `~/Library/Application Support/Spooky/Themes`。右键可以复制主题或在访达中定位它的实际文件
   - App 重新激活时重读主题文件。原件优先保留名称与标识，新放入的同名或同标识文件写回独立的名称或标识，供列表分别显示和编辑
-  - 随 App 分发的主题存于 `BuiltinThemes.json`，前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题。GitHub 配色取自 Primer Primitives，语法类别按 highlight.js 的 `github.css` 对应
-  - 编辑器配色取自 [One Dark](https://github.com/one-dark/jetbrains-one-dark-theme/blob/1bd06dbd827bd78c97b9662c19e5c1fd64469ec9/src/main/resources/one_dark.xml)、[Dracula](https://github.com/dracula/jetbrains/blob/718eb13e3b9879b4ed8f4a89a9eed3823c946efa/src/main/resources/themes/Dracula.xml)、[Material Oceanic](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Oceanic.xml)、[Material Lighter](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Lighter.xml) 和 [Mariana · Rakuyo](https://github.com/rakuyoMo/xcode-theme/blob/3969f96d28361821ffedd39e880e93edc1892bc1/Themes/Mariana2.xccolortheme)。IDEA 配色从 sRGB 转成 Generic RGB，并使用上游提供的 Diff 增删色
-  - Mariana 在编辑器配色的基础上调整了正文、背景、注释、文档标签与引用的颜色，文本使用 Cascadia Code Regular。Diff 增删色取自 GitHub Dark Default
+  - 随 App 分发的主题存于 `BuiltinThemes.json`，前两套 GitHub Light Default 与 GitHub Dark Default 是两种外观的默认主题。GitHub 配色取自 Primer Primitives，语法类别按 highlight.js 的 `github.css` 对应，修改色取 `bgColor-accent-muted`；Colorblind 与 Tritanopia 各套的新增色是蓝色，修改色取中性灰 `bgColor-neutral-muted`
+  - 编辑器配色取自 [One Dark](https://github.com/one-dark/jetbrains-one-dark-theme/blob/1bd06dbd827bd78c97b9662c19e5c1fd64469ec9/src/main/resources/one_dark.xml)、[Dracula](https://github.com/dracula/jetbrains/blob/718eb13e3b9879b4ed8f4a89a9eed3823c946efa/src/main/resources/themes/Dracula.xml)、[Material Oceanic](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Oceanic.xml)、[Material Lighter](https://github.com/AtomMaterialUI/material-theme-ui-lite/blob/177403842fdea09d38e0c30a9f2d4e655456ef3d/src/main/resources/colors/Material%20Lighter.xml) 和 [Mariana · Rakuyo](https://github.com/rakuyoMo/xcode-theme/blob/3969f96d28361821ffedd39e880e93edc1892bc1/Themes/Mariana2.xccolortheme)。IDEA 配色从 sRGB 转成 Generic RGB，并使用上游提供的 Diff 增删色，修改色取配色文件里 `DIFF_MODIFIED` 的背景
+  - Mariana 在编辑器配色的基础上调整了正文、背景、注释、文档标签与引用的颜色，文本使用 Cascadia Code Regular。Diff 增删色与修改色取自 GitHub Dark Default
   - `XcodeTextThemes` 通过 Launch Services 定位本机 Xcode，读取 App 包中编辑器的 `.xccolortheme` 预设。转换时将语法颜色与字形映射到 Spooky 的类别，Diff 使用同外观的默认配色
   - App 启动时由 `ThemeStore.installDefaultThemes()` 写入内置主题和可用的 Xcode 预设：只在文件缺少或无法加载、且名称没被别的主题占用时写
     - 较早版本写入的 Default 与 Default (Dark) 与 `LegacyBuiltinThemes.json` 里当时的某一版相同时删掉，外观的选择随资源里的标识落到两套默认主题上；改过的留作普通主题，所在外观还没选过主题时选中它
   - 可用预设按名称认出，可以编辑，不能改名、删除
   - 浅色与深色外观各选一个主题；找不到时按名称回退到 GitHub Light Default 或 GitHub Dark Default，再退到 `BuiltinThemes.json` 里的版本
   - 主题文件必须有 `TextTheme.requiredColors` 列出的颜色；后来加入的语法色缺少时按 `TextTheme.colorFallbacks` 改用较早版本归入的那一类的颜色，行内增删高亮缺少时用对应的命名色，较早的主题文件照旧显示
+  - 修改色 `modified` 是两栏 Diff 里修改组的底色，在 Themes 页与增删色一起编辑。主题文件缺少它时：
+    - 预设由 `ThemeStore.displayed(_:)` 在内存里补上这套预设现在的值，不写文件；内置主题取 `BuiltinThemes.json` 里的值，Xcode 预设取它沿用的同外观 GitHub 默认主题的值。复制主题时，补上的颜色一并写进副本
+    - 其余主题用命名色 `diff_modified_background_color`，取自 [JetBrains/intellij-community](https://github.com/JetBrains/intellij-community/tree/679d365c02e93867ed07eab503353a4ef41b642a) 默认配色里 `DIFF_MODIFIED` 的背景：浅色取 Default，深色取 Darcula
   - 各语法类别的粗体、斜体记在主题的 `fontStyles` 里；`TextLineRenderer` 把它记成行内意图，转成 AppKit 属性时换成主题字体的对应字形
   - Diff、原文、Blame 与 Themes 页的 Diff 预览取主题一律用 `TextTheme.current(dark:)`；在 SwiftUI 的 `body` 里调用，即随主题的编辑、切换与外观变化刷新
-  - 主题文件的 RGB 分量按 calibrated RGB（Generic RGB）直接构色，正文、背景、选区、语法记号、增删行底色与 Themes 页共用；颜色面板也先转到 Generic RGB 再保存，避免编辑往返改变颜色
+  - 主题文件的 RGB 分量按 calibrated RGB（Generic RGB）直接构色，正文、背景、选区、语法记号、增删行底色、改动组底色与 Themes 页共用；颜色面板也先转到 Generic RGB 再保存，避免编辑往返改变颜色
   - 行号、描边与原文 / Blame 的次要文字、段高亮、分隔线从文件的原始分量按 sRGB 推导；`NamedColors.json` 的命名色同样保持 sRGB
 - 语法着色、Tab 宽度与不可见字符的偏好集中在 `TextPreferences`；一行文本按 `TextStyle` 经 `TextLineRenderer` 渲染
 - Tab 与源空格的可见符号附在原空格位置，LF 标记附在实际换行字符上，由 Diff、原文与 Blame 共用的 AppKit 布局管理器绘制；符号不参与正文推进和折行。CR 保留到行渲染器，CRLF 只标 CR。
 - 原文与 Blame 的末行 LF 都由已读 blob 决定，复制使用 blob 的完整解码源串与 UTF-16 显示映射；显示层对其它 Unicode 分隔符的替代不改变复制内容。Themes 预览跟随既有不可见字符偏好。
 - Diff 外层按块懒加载，每块正文是独立的 TextKit 1 文本区，原生字符选择只在块内跨行。行号栏与正文共享实际折行矩形，写入选区仍使用逻辑补丁行标识。
 - 每个显示行记录显示 UTF-16 范围、源范围与所属补丁行；无换行提示单独成行但指向所属行。复制从源映射取字符，保留原始 Tab、CR 与已有的末尾 LF，不复制显示替换标记。
-- 每块的行选择由独立模型管理，鼠标按下与拖动立即更新正文和行号，块头计数在松开时发布；键盘和辅助功能动作立即完成。范围使用显示行位置，写入只传逻辑行标识，无换行提示不增加选择单位。正文字符选区不受行选择影响。
+- 每块的行选择由独立模型管理，鼠标按下与拖动立即更新正文和行号，块头计数在松开时发布；键盘和辅助功能动作立即完成。范围使用显示行位置，写入只传逻辑行标识，无换行提示不增加选择单位；⇧ 点选只增不减，紧接的拖动沿用增选。正文字符选区不受行选择影响。
 - 工作区行选择由仓库会话持有，只保存当前文件条目与暂存侧；成功重载时按完整块原文字节复用模型，块序号仅用于当前快照寻址。块头、前缀、内容或无换行标记改变即退役旧模型，文件扩展头和其它块的变化不影响未变块。
 - 换文件 / 侧、关闭、阈值变化，以及开启着色时当前主题变化会清空选择；按行写入被接受后只清发起块，取消确认或拒绝入队不清。视图复用同时重绑行号、正文与计数，迟到读取和旧范围事件不能回写新范围。
 - 普通重载不按整个快照指纹重建视图；语法任务仍以安全指纹和有效着色开关为身份，并在发布前检查取消。核心补丁写入的快照校验独立于显示选择。
 - 开启着色时，工作区与只读 Diff 等语法片段和行内高亮一起就绪再显示新正文；原文与 Blame 在着色任务结束后显示正文。语言无法识别或超过着色阈值时，用同一主题的正文色。
 - 选中行号取系统选中色；正文按有效 Diff 语法着色开关选择字色或底色，不能用语法片段是否已读完代替。整块跟踪悬停，只有可操作行号格使用手形光标。
-- Diff 有单栏与两栏两种视图，由 View › Diff View 或 Settings → Text 选择，记在表现层偏好 `diffViewMode`（`DiffViewMode`）里，没有设置或值无法识别时是单栏。工作区与只读 Diff 的宿主观察这个偏好，变化后各块立即换成新的视图；组合 Diff 与 Themes 页的预览始终单栏
-  - 两栏的各排由 `DiffSideBySideRow` 排出：左栏是旧版一侧的上下文行与删除行，右栏是新版一侧的上下文行与新增行。被上下文行隔开的每段连续改动是一组，分组与 `InlineDiff` 相同，组内第 i 个删除行与第 i 个新增行同排，多出来的行对着空白格；无换行提示排在所属行的下一排，留在那一侧
-  - 每块的两栏各是一个 `DiffHunkTextContainer`，各有一列行号和自己的文本区，字符选择与复制只在一栏之内。空白格在文本区里是一个空行，没有原文，不参与复制；上下文行在两栏里是同一个显示行，两栏共用一份渲染结果，只渲染一次
-  - 两栏各占一半宽度、按同一个宽度折行，行号列宽按整块的最大行号取。同一排较矮的一格在段后垫上间距，与另一栏等高；垫高分批进行，读完一批的自然高度就垫，不把整块再排一遍
-  - 两栏的行号栏共用块的行选择模型：每一格记着它在单栏显示行里的位置，行号栏把这个位置连同自己所在的一栏交给模型，写入与单栏一样只传逻辑行标识。模型按 `DiffSideBySideRow` 的各排取范围：拖动只作用于按下的一栏，选中或取消这一栏里起止两排之间的增删行；⇧ 点选的起点与点到的行同栏时只取这一栏里两排之间的增删行，不同栏时两栏的都取，上下文行两栏都有，以它为起点算同栏
-  - 各栏的键盘焦点与辅助功能按钮只含本侧的增删行；两栏的文本区与行号栏各带旧版、新版的辅助功能标签，文案取自 `diff.old` 与 `diff.new`
-  - 空白格的底色取背景显示出来的颜色，CIE 亮度 L* 加减 5：背景是深色时加、浅色时减。两栏之间的分隔线与行号栏的边线同色，画在主题背景之上。主题文件不增加颜色
+- Diff 有单栏与两栏两种视图，由 View › Diff View 或 Settings → Text 选择，记在表现层偏好 `diffViewMode`（`DiffViewMode`）里，没有设置或值无法识别时是单栏。工作区与只读 Diff 的宿主观察这个偏好，变化后各块立即换成新的视图，工作区的 Diff 区重建滚动区、从顶部排起；组合 Diff 与 Themes 页的预览始终单栏
+  - 结构：两栏视图里一个文件是外层懒加载栈里的一块 `DiffSideBySideBlock`：左栏旧版、右栏新版，两栏等宽，中间是中缝。块里不显示各补丁块的块头，相邻两个补丁块之间是折叠行
+    - 每栏从上到下连续排出各补丁块在本侧的显示行，不垫空行；改动组在两栏的高度可以不同，由同步滚动对应
+    - 一个补丁块在每栏是一个 `DiffHunkTextContainer`，有自己的行号栏与文本区，字符选择与复制只在其中。上下文行在两栏是同一批显示行，共用一份渲染结果，只渲染一次
+    - 两栏的行号栏都贴着中缝，左栏镜像。各栏只画本侧的行号，列宽按本栏最大的行号取，一栏里的各补丁块共用，上下对齐
+  - 分段：`DiffHunkSegment` 把一个补丁块分成未改动的段与改动组。被上下文行隔开的每段连续增删是一组，分组与 `InlineDiff` 相同，无换行提示随所属的行；改动组按两侧有没有行分成纯删除、纯新增与修改。两栏的排版、配色与同步滚动都以段为单位
+  - 同步滚动：外层只有一条滚动条，两栏的位置由块里同一个虚拟坐标经 `DiffScrollMap` 换算
+    - 每段在虚拟坐标里的高度取两栏较高者，各段之和是块高。未改动的段与折叠行两栏等高，与虚拟坐标 1:1 前进；改动组里较短的一栏走完这一组就停住，等另一栏走完，任何一栏都不逆着滚动的方向移动
+    - 两栏在锚线上对齐。锚线平时在视口顶部往下三分之一处，靠近块的两端时移到端点：块顶在视口顶时在块顶，块底在视口底时在块底，两栏因此一起从首行开始、到末行结束。锚线只在两栏都前进的地方移动，块不比视口高时两栏都不平移
+    - 两栏都裁在块内，按换算出的距离经 `setBoundsOrigin` 各自平移；外层滚动或块在文档里挪了位置时，当场重新对齐
+  - 排版：各补丁块先按各段的显示行数乘行高估高，看得见的先排，其余在之后的运行循环里分批排，每批有用时上限，让出主线程。排好的高度与估高不同时重建对应关系，并把排版前锚线处的内容滚回锚线；宽度变了时各补丁块回到估高，锚线所在的补丁块当场按变化后的栏宽排好
+  - 配色：纯删除组铺删除色，纯新增组铺新增色，修改组铺主题的修改色
+    - 改动行不画上下边线，组色铺满行号栏，行号栏靠正文的边线在改动组处让开；一侧没有行时，在对应的行界画一条同色细线
+    - 中缝里每个改动组一条色带，上下沿是两端水平的 S 形三次曲线，连起左右两栏这一组的上下沿。中缝与较短一栏下方的空白铺主题背景
+  - 逐词比较：`DiffWordFragment` 照 JetBrains IDE 默认的逐词比较（Highlight words）切词与比较，在修改组里分出删除、新增与修改片段；与行内高亮一样在后台算，每份补丁只算一次
+    - 有片段的组在两栏的正文里淡化底色，行号栏铺整色；片段按种类铺删除、新增或修改的整色，选中的行在淡化色上加浓
+    - 整组都变了的组没有片段；任一侧的段数超过上限时，整组按整行着色
+    - 单栏用 `InlineDiff` 的行内高亮，两栏用词级片段
+  - 折叠行：相邻两个补丁块之间未改动的行显示成 “⋯ N 行未改动”（`diff.unchangedLines`）的折叠行，两栏各一行、等高，文件首尾没有。一条波浪线横贯两栏的折叠行与中缝，指针在任一栏的折叠行上时整条加粗
+    - 点开时从 `DiffEntireFile` 取这一段未改动的行，补成只有上下文行的一块，插在两个补丁块之间，点击处在屏幕上的位置不变。补出的块不参与按行选择；补丁里的块变了时，展开过的段都收起
+    - `DiffEntireFile` 从显示整个文件的补丁里按行号取行，这份补丁只取几行显示，不受大 Diff 警告阈值约束。语法着色已经读到它时直接用，否则第一次展开时才读，同一个文件复用
+  - 按行选择：每个补丁块两栏的行号栏共用这一块的行选择模型，各栏只操作本侧的增删行，写入与单栏一样只传逻辑行标识。删除行在左栏，新增行在右栏，上下文行两栏都有
+    - 拖动只作用于按下的一栏
+    - ⇧ 点选的起点与终点同栏时，只取这一栏里两者之间的增删行；跨栏时两栏的都取，即按补丁顺序取两者之间的全部改动行。以上下文行为起点时，算作终点所在的一栏
+  - 改动组图标：可写的 Diff 里，每个改动组在首行放一个图标，位于行号栏里行号外侧、靠正文的一列。左栏丢弃，右栏暂存；显示已暂存的改动时右栏取消暂存，左栏没有图标。一侧没有行时，放在细线下面那一行
+    - 组里有选中的行时只写入选中的行，否则写入整组，悬停提示与辅助功能标签随之取行或整组的文案；确认、命令与写入后清掉行选择都由会话处理
+    - 不能写入时图标取停用控件的文字色；只读 Diff 没有图标，也不留这一列
+  - 键盘焦点与辅助功能：Tab 按画面顺序走，各补丁块从上到下，一块之内依次是旧版文字区、旧版行号栏、新版行号栏、新版文字区；走出块后接外层的焦点顺序。焦点行不在视口里时，滚到锚线上
+    - 各栏的键盘焦点与辅助功能按钮只含本侧的增删行，改动组图标排在各行之后
+    - 两栏的文本区与行号栏各带旧版、新版的辅助功能标签，文案取自 `diff.old` 与 `diff.new`；折叠行是按钮，按下即展开；中缝不参与辅助功能
 - 组合 Diff 在核心保留全部父范围、逐父前缀与行号向量，App 按父顺序及最后的结果列显示；第一父 / 结果的双侧投影仍供语法着色使用。组合块只读，不能生成按行补丁或匹配可写行。
 - 提交详情、储藏详情与文件历史的只读 Diff 共用 `ReadOnlyFileDiffView`
   - 工作区、文件历史和整页提交的独立单文件块头吸顶；变更集内嵌的块头随内容滚动

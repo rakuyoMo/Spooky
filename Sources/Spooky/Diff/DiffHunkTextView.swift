@@ -76,17 +76,22 @@ final class DiffHunkTextContainer: NSView {
     var paintedSelection: Set<Int> = []
 
     /// 两栏视图里本栏所在的一侧；单栏为 nil。
-    private(set) var side: DiffSideBySideRow.Side?
+    private(set) var side: DiffHunkSegment.Side?
 
-    /// 两栏视图里的另一栏，行选择变化时一起重画。
+    /// 两栏视图里同一块的另一栏，行选择变化时一起重画。
     weak var peer: DiffHunkTextContainer?
 
-    /// 两栏视图里各显示行已经垫上的段后间距，与另一栏的同一排等高；单栏为空。
-    var padding: [CGFloat] = []
+    /// 所在的两栏的块；单栏的块为 nil。
+    var sideBySideBlock: DiffSideBySideBlock? {
+        superview?.superview as? DiffSideBySideBlock
+    }
 
-    /// 行号栏的宽度。
+    /// 两栏里行号栏为改动组图标留出的宽度；单栏与只读的 Diff 为 0。
+    private(set) var actionWidth: CGFloat = 0
+
+    /// 行号栏的宽度：各列行号，加上改动组图标的一列。
     var gutterWidth: CGFloat {
-        (content?.columnWidth ?? 0) * CGFloat(content?.columns ?? 0)
+        (content?.columnWidth ?? 0) * CGFloat(content?.columns ?? 0) + actionWidth
     }
 
     /// 上次构造正文使用的块。
@@ -97,6 +102,12 @@ final class DiffHunkTextContainer: NSView {
 
     /// 上次构造正文使用的行内范围。
     private var highlights: [Int: [Range<Int>]] = [:]
+
+    /// 上次构造正文使用的词级片段。
+    private var fragments: [Int: [DiffWordFragment]] = [:]
+
+    /// 上次构造正文使用的共用行号列宽。
+    private var sharedColumnWidth: CGFloat?
 
     /// 已量过的宽度；只有几何输入改变时才重新排版。
     private var measuredWidth: CGFloat?
@@ -122,15 +133,22 @@ final class DiffHunkTextContainer: NSView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) { fatalError("块文本区仅从代码构造") }
 
-    /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。两栏视图里两栏经 `rendered` 共用上下文行的渲染结果。
+    /// 内容变更时重建映射；颜色变化只更新属性，不触碰字符选区。
+    ///
+    /// 两栏视图里两栏经 `rendered` 共用上下文行的渲染结果，一个文件的各块经 `columnWidth` 共用行号列宽，
+    /// 经 `actionWidth` 在行号栏里为改动组图标留出同样宽的一列。
+    /// 单栏按 `highlights` 铺行内高亮，两栏按 `fragments` 铺词级片段。
     func show(
         hunk: DiffHunk,
-        side: DiffSideBySideRow.Side? = nil,
+        side: DiffHunkSegment.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
-        highlights: [Int: [Range<Int>]],
+        highlights: [Int: [Range<Int>]] = [:],
+        fragments: [Int: [DiffWordFragment]] = [:],
         colorsSyntax: Bool = false,
-        rendered: DiffTextContent.RenderedRows? = nil
+        rendered: DiffTextContent.RenderedRows? = nil,
+        columnWidth: CGFloat? = nil,
+        actionWidth: CGFloat = 0
     ) {
         guard
             self.hunk != hunk
@@ -138,7 +156,10 @@ final class DiffHunkTextContainer: NSView {
             || self.style != style
             || self.syntax != syntax
             || self.highlights != highlights
+            || self.fragments != fragments
             || self.colorsSyntax != colorsSyntax
+            || sharedColumnWidth != columnWidth
+            || self.actionWidth != actionWidth
         else {
             return
         }
@@ -152,19 +173,26 @@ final class DiffHunkTextContainer: NSView {
             style: style,
             syntax: syntax,
             highlights: highlights,
-            rendered: rendered
+            fragments: fragments,
+            rendered: rendered,
+            columnWidth: columnWidth
         )
 
         let sameText = self.side == side && content?.attributed.string == next.attributed.string
         let sameMetrics = previousStyle?.theme.fontName == style.theme.fontName
             && previousStyle?.theme.fontSize == style.theme.fontSize
+            && sharedColumnWidth == columnWidth
+            && self.actionWidth == actionWidth
 
         self.hunk = hunk
         self.side = side
         self.style = style
         self.syntax = syntax
         self.highlights = highlights
+        self.fragments = fragments
         self.colorsSyntax = colorsSyntax
+        sharedColumnWidth = columnWidth
+        self.actionWidth = actionWidth
         content = next
 
         if sameText, sameMetrics, previousHunk == hunk {
@@ -172,7 +200,6 @@ final class DiffHunkTextContainer: NSView {
         } else {
             document.textStorage?.setAttributedString(next.attributed)
             document.typingAttributes = DiffTextContent.attributes(style: style)
-            padding = side == nil ? [] : Array(repeating: 0, count: next.rows.count)
             measuredWidth = nil
             textLayout = nil
         }
@@ -231,14 +258,24 @@ final class DiffHunkTextContainer: NSView {
     override func layout() {
         super.layout()
 
-        // 两栏里的一栏由两栏容器按半宽排版，这里只摆放子视图
+        // 两栏里的一栏由两栏的块按栏宽排版，这里只摆放子视图
         let height = side == nil ? measure(width: bounds.width) : (textLayout?.height ?? 0)
+        let textWidth = max(1, bounds.width - gutterWidth)
 
-        gutter.frame = CGRect(x: 0, y: 0, width: gutterWidth, height: height)
-        document.frame = CGRect(
-            x: gutterWidth,
+        // 两栏的左栏镜像：行号栏在正文右边、贴着中缝
+        let mirrored = side == .old
+
+        gutter.frame = CGRect(
+            x: mirrored ? textWidth : 0,
             y: 0,
-            width: max(1, bounds.width - gutterWidth),
+            width: gutterWidth,
+            height: height
+        )
+
+        document.frame = CGRect(
+            x: mirrored ? 0 : gutterWidth,
+            y: 0,
+            width: textWidth,
             height: height
         )
 

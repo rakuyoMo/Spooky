@@ -267,6 +267,7 @@
 "themes.selection" = "選取範圍";
 "themes.added" = "新增";
 "themes.deleted" = "刪除";
+"themes.modified" = "變更";
 "themes.inlineAdded" = "行內新增";
 "themes.inlineDeleted" = "行內刪除";
 "remoteError.invalidHost" = "SSH 主機別名無效";
@@ -352,12 +353,15 @@
 "working.stageChunk" = "暫存區塊";
 "working.stageLine" = "暫存行";
 "working.stageLines" = "暫存所選行";
+"working.stageGroup" = "暫存這組變更";
 "working.unstageChunk" = "取消暫存區塊";
 "working.unstageLine" = "取消暫存行";
 "working.unstageLines" = "取消暫存所選行";
+"working.unstageGroup" = "取消暫存這組變更";
 "working.discardChunk" = "捨棄區塊";
 "working.discardLine" = "捨棄行";
 "working.discardLines" = "捨棄所選行";
+"working.discardGroup" = "捨棄這組變更";
 "working.discard" = "捨棄變更";
 "working.discard.menu" = "捨棄本機變更…";
 "working.discard.title" = "捨棄本機變更";
@@ -869,6 +873,7 @@
 "diff.oneUp" = "單張";
 "diff.old" = "舊版";
 "diff.new" = "新版";
+"diff.unchangedLines" = "⋯ %d 行未變更";
 "diff.oldLabel" = "舊版";
 "diff.newLabel" = "新版";
 "diff.loadingImage" = "正在讀取圖片資料…";

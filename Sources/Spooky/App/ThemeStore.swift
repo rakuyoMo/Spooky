@@ -193,7 +193,8 @@ final class ThemeStore {
 
     /// 复制源主题的字体、颜色与字形，为当前外观选用可独立编辑的副本。
     func duplicate(_ identifier: String, dark: Bool) throws {
-        guard var theme = themes.first(where: { $0.id == identifier }) else {
+        // 副本不是预设：源主题显示时补上的颜色一并写进副本，两者显示得一样。
+        guard var theme = themes.first(where: { $0.id == identifier }).map(displayed) else {
             return
         }
 
@@ -392,6 +393,25 @@ final class ThemeStore {
         }
 
         return url.lastPathComponent.lowercased() == Self.nameKey(theme.name) ? 1 : 2
+    }
+}
+
+// MARK: - Presets
+
+extension ThemeStore {
+    /// 文本区与 Themes 页显示的主题：预设缺少修改色时取这个预设现在的值，主题文件保持原样。
+    ///
+    /// 较早写入目录的预设没有修改色。内置主题取资源里的值，Xcode 预设取它沿用的同外观 GitHub 默认主题的值；
+    /// 不是预设的主题缺少修改色时，由文本区改用命名色。
+    func displayed(_ theme: TextTheme) -> TextTheme {
+        guard
+            theme.colors["modified"] == nil,
+            let preset = presets.first(where: { Self.nameKey($0.name) == Self.nameKey(theme.name) })
+        else { return theme }
+
+        var theme = theme
+        theme.colors["modified"] = preset.colors["modified"]
+        return theme
     }
 }
 

@@ -29,17 +29,42 @@ interface Props {
     sideBySideAlt: string;
 }
 
-/** 示意图里的一行：上下文行、删除行与新增行带代表文字的横条的宽度；空白格是另一栏多出一行时对着的那一排。 */
-type SketchLine = readonly ['context' | 'removed' | 'added', number] | readonly ['blank'];
+/** 改动组的种类，定改动行、细线与色带的颜色：纯删除、纯新增与两侧都有行的修改。 */
+type SketchChange = 'removed' | 'added' | 'modified';
+
+/** 示意图里的一行：上下文行或所在改动组的种类，与文本区里代表文字的横条的宽度。 */
+type SketchLine = readonly ['context' | SketchChange, number];
+
+/**
+ * 两栏示意图里的一个改动组：在两栏里各自的行范围，按各行的数组下标、含头不含尾。
+ *
+ * 一侧没有行时范围为空，起点那一行的上沿就是这一侧的行界。
+ */
+interface SketchGroup {
+    /** 在旧版一栏的行范围 */
+    old: readonly [number, number];
+
+    /** 在新版一栏的行范围 */
+    new: readonly [number, number];
+
+    /** 组的种类 */
+    change: SketchChange;
+}
 
 /** 示意图里的一个矩形：`kind` 定颜色，其余是 `<rect>` 的属性。 */
 interface SketchRect {
-    kind: 'mark' | 'rule' | 'removed' | 'added' | 'blank';
+    kind: 'mark' | 'rule' | 'surface' | SketchChange;
     x: number;
     y: number;
     width: number;
     height: number;
     rx?: number;
+}
+
+/** 示意图里中缝的一条色带：`kind` 定颜色，`d` 是 `<path>` 的路径。 */
+interface SketchRibbon {
+    kind: SketchChange;
+    d: string;
 }
 
 /** 一种视图。 */
@@ -57,7 +82,7 @@ interface View {
     alt: string;
 
     /** 图例里的示意图，画在 85 × 53 的格子里 */
-    sketch: SketchRect[];
+    sketch: (SketchRect | SketchRibbon)[];
 }
 
 /** 单栏的各行：上下文行之间连着两行删除、三行新增。 */
@@ -71,38 +96,49 @@ const unifiedLines: SketchLine[] = [
     ['context', 34],
 ];
 
-/** 两栏里旧版一栏的各行：删除行比新增行少一行，少的一排是空白格。 */
+/** 两栏里旧版一栏的各行：第 2、3 行是修改行，其余是上下文行；比新版一栏少两行，下面留空。 */
 const oldLines: SketchLine[] = [
     ['context', 17],
-    ['removed', 23],
-    ['removed', 14],
-    ['blank'],
+    ['modified', 23],
+    ['modified', 14],
     ['context', 17],
     ['context', 11],
-    ['context', 21],
 ];
 
-/** 两栏里新版一栏的各行：上下文行与旧版一栏相同。 */
+/** 两栏里新版一栏的各行：第 2–4 行是旧版的两行修改行改成的三行；第 5、7 行两行上下文行之间新增了第 6 行。 */
 const newLines: SketchLine[] = [
     ['context', 17],
-    ['added', 20],
-    ['added', 26],
-    ['added', 12],
+    ['modified', 20],
+    ['modified', 24],
+    ['modified', 12],
     ['context', 17],
+    ['added', 15],
     ['context', 11],
-    ['context', 21],
+];
+
+/**
+ * 两栏的改动组，范围按两栏各行的数组下标：修改组是旧版第 2–3 行与新版第 2–4 行；
+ * 纯新增组是新版第 6 行，在旧版一栏落在第 4、5 行之间的行界上。
+ */
+const groups: SketchGroup[] = [
+    { old: [1, 3], new: [1, 4], change: 'modified' },
+    { old: [4, 4], new: [5, 6], change: 'added' },
 ];
 
 const { unifiedAlt, sideBySideAlt } = Astro.props;
 
-/** 两种视图，按卡片正面、背面的顺序；两栏的示意图是 1 宽的分隔线两侧各 42 宽的一栏。 */
+/**
+ * 两种视图，按卡片正面、背面的顺序。
+ *
+ * 两栏的示意图是 6 宽的中缝两侧各 39.5 宽的一栏：旧版一栏在左、盖着细线，新版一栏在右，中缝里是色带。
+ */
 const views: View[] = [
     {
         value: 'unified',
         label: 'diff.view.unified',
         shot: 'diff-unified',
         alt: unifiedAlt,
-        sketch: sketchColumn(unifiedLines, 0, 85),
+        sketch: sketchColumn(unifiedLines, 'unified', 0, 85),
     },
     {
         value: 'side-by-side',
@@ -110,40 +146,112 @@ const views: View[] = [
         shot: 'diff-side-by-side',
         alt: sideBySideAlt,
         sketch: [
-            ...sketchColumn(oldLines, 0, 42),
-            { kind: 'rule', x: 42, y: 0, width: 1, height: 53 },
-            ...sketchColumn(newLines, 43, 42),
+            ...sketchColumn(oldLines, 'old', 0, 39.5),
+            ...groups.flatMap(sketchHairline),
+            ...groups.map(sketchRibbon),
+            ...sketchColumn(newLines, 'new', 45.5, 39.5),
         ],
     },
 ];
 
 /**
- * 示意图里的一栏：左侧 9 宽的行号栏，右缘一条从顶到底的边线，其余是文本区；各行高 7，上下各留 2。
+ * 示意图里的一栏：9 宽的行号栏与文本区之间隔着 1 宽的边线，各行高 7，上下各留 2，行少时下面留空。
  *
- * 空白格整排铺底色；其余的行是行号栏里代表行号的短横与文本区里代表文字的横条，增删行的文本区带底色。
+ * 边线从顶画到底，铺在各行底下。单栏的行号栏在左，改动行只在文本区铺组的颜色；
+ * 两栏的行号栏都贴着中缝，旧版一栏左右镜像、行号栏在右，新版一栏的在左，改动行整行铺组的颜色、盖住边线。
  */
-function sketchColumn(lines: SketchLine[], left: number, width: number): SketchRect[] {
-    const rows = lines.flatMap((line, index): SketchRect[] => {
+function sketchColumn(
+    lines: SketchLine[],
+    layout: 'unified' | 'old' | 'new',
+    left: number,
+    width: number,
+): SketchRect[] {
+    // 行号栏与文本区的左缘：旧版一栏的文本区在左，行号栏贴着这一栏的右缘
+    const gutter = layout === 'old' ? left + width - 9 : left;
+    const text = layout === 'old' ? left : left + 10;
+
+    const rows = lines.flatMap(([kind, length], index): SketchRect[] => {
         const y = 2 + index * 7;
 
-        if (line[0] === 'blank') {
-            return [{ kind: 'blank', x: left, y, width, height: 7 }];
+        // 行号栏里代表行号的短横居中，文本区里代表文字的横条从左缘往右 3 起
+        const marks: SketchRect[] = [
+            { kind: 'mark', x: gutter + 2, y: y + 2, width: 5, height: 3, rx: 1.5 },
+            { kind: 'mark', x: text + 3, y: y + 2, width: length, height: 3, rx: 1.5 },
+        ];
+
+        if (kind === 'context') {
+            return marks;
         }
 
-        const [kind, text] = line;
+        // 单栏的改动行只铺文本区，从边线的右侧铺到这一栏的右缘
+        if (layout === 'unified') {
+            return [{ kind, x: text, y, width: width - 10, height: 7 }, ...marks];
+        }
 
-        // 文本区从边线的右侧起，底色铺到这一栏的右缘
-        const tint: SketchRect[] =
-            kind === 'context' ? [] : [{ kind, x: left + 10, y, width: width - 10, height: 7 }];
-
-        return [
-            ...tint,
-            { kind: 'mark', x: left + 2, y: y + 2, width: 5, height: 3, rx: 1.5 },
-            { kind: 'mark', x: left + 13, y: y + 2, width: text, height: 3, rx: 1.5 },
-        ];
+        // 两栏的改动行整行铺，连行号栏与边线一起盖住
+        return [...sketchFill(kind, { x: left, y, width, height: 7 }), ...marks];
     });
 
-    return [...rows, { kind: 'rule', x: left + 9, y: 0, width: 1, height: 53 }];
+    // 边线夹在行号栏与文本区之间
+    const rule = layout === 'old' ? gutter - 1 : left + 9;
+
+    return [{ kind: 'rule', x: rule, y: 0, width: 1, height: 53 }, ...rows];
+}
+
+/** 改动组在旧版一栏的细线：组在这一栏没有行时，在对应的行界画一条与组同色的细线，横贯文本区与行号栏；有行时不画。 */
+function sketchHairline(group: SketchGroup): SketchRect[] {
+    const [start, end] = group.old;
+
+    if (start !== end) {
+        return [];
+    }
+
+    const [top, bottom] = sketchEdges(group.old);
+
+    return sketchFill(group.change, { x: 0, y: top, width: 39.5, height: bottom - top });
+}
+
+/**
+ * 中缝里连起两栏同一改动组的色带：左端是组在旧版一栏的上下沿，右端是在新版一栏的上下沿。
+ *
+ * 上下沿都是两端水平的 S 形三次曲线，控制点在中缝宽度的 30% 与 70% 处；一侧没有行时，这一端的上下沿就是细线的上下沿。
+ */
+function sketchRibbon(group: SketchGroup): SketchRibbon {
+    const [startTop, startBottom] = sketchEdges(group.old);
+    const [endTop, endBottom] = sketchEdges(group.new);
+
+    // 中缝从 39.5 起、宽 6
+    const left = 39.5;
+    const right = left + 6;
+    const near = left + 6 * 0.3;
+    const far = left + 6 * 0.7;
+
+    // 上沿从左往右
+    const top = `M ${left} ${startTop} C ${near} ${startTop} ${far} ${endTop} ${right} ${endTop}`;
+
+    // 下沿从右往左，同一条曲线反着走
+    const bottom = `L ${right} ${endBottom} C ${far} ${endBottom} ${near} ${startBottom} ${left} ${startBottom} Z`;
+
+    return { kind: group.change, d: `${top} ${bottom}` };
+}
+
+/** 两栏里改动行与细线的底色：先垫一层格子的底色盖住行号栏与文本区之间的边线，再铺组的颜色，与中缝的色带连成一片。 */
+function sketchFill(change: SketchChange, box: Omit<SketchRect, 'kind'>): SketchRect[] {
+    return [
+        { kind: 'surface', ...box },
+        { kind: change, ...box },
+    ];
+}
+
+/** 一段行在栏里的上下沿，供细线与色带对齐各行；没有行时是这段的行界上下各 0.5，即细线的位置。 */
+function sketchEdges([start, end]: readonly [number, number]): [number, number] {
+    const top = 2 + start * 7;
+
+    if (start === end) {
+        return [top - 0.5, top + 0.5];
+    }
+
+    return [top, 2 + end * 7];
 }
 ---
 
@@ -167,9 +275,9 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
                             aria-hidden="true"
                             focusable="false"
                         >
-                            {sketch.map(({ kind, ...box }) => (
-                                <rect class={kind} {...box} />
-                            ))}
+                            {sketch.map(({ kind, ...shape }) =>
+                                'd' in shape ? <path class={kind} {...shape} /> : <rect class={kind} {...shape} />
+                            )}
 
                             <rect class="edge" x="0.5" y="0.5" width="84" height="52" rx="5.5" />
                         </svg>
@@ -290,12 +398,18 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
         fill-opacity: 0.26;
     }
 
-    /* 行号栏的边线、两栏之间的分隔线与空白格 */
-    .sketch :is(.rule, .blank) {
+    /* 行号栏与文本区之间的边线 */
+    .sketch .rule {
         fill: var(--sl-color-white);
         fill-opacity: 0.1;
     }
 
+    /* 两栏里垫在改动行与细线底下的一层，与格子的底色相同，盖住边线 */
+    .sketch .surface {
+        fill: var(--spooky-surface);
+    }
+
+    /* 改动组的颜色：改动行、细线与中缝的色带都用它 */
     .sketch .removed {
         fill: var(--sl-color-red);
         fill-opacity: 0.25;
@@ -303,6 +417,11 @@ function sketchColumn(lines: SketchLine[], left: number, width: number): SketchR
 
     .sketch .added {
         fill: var(--sl-color-green);
+        fill-opacity: 0.25;
+    }
+
+    .sketch .modified {
+        fill: var(--sl-color-blue);
         fill-opacity: 0.25;
     }
 

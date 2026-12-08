@@ -26,7 +26,7 @@ struct DiffTextCopyTests {
         let noticeContent = try #require(notice.content)
         let whole = NSRange(location: 0, length: noticeContent.attributed.length)
 
-        #expect(noticeContent.rows.map { $0.line?.lineID } == [0, 0])
+        #expect(noticeContent.rows.map { $0.line.lineID } == [0, 0])
         #expect(noticeContent.copiedText(in: whole) == "a\n No newline at end of file\n")
         #expect(notice.measure(width: 500) == 55)
 
