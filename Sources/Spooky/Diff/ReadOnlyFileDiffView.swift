@@ -55,9 +55,11 @@ struct CommitFileDiffSource: Sendable {
     ///
     /// 全文补丁同样受大 Diff 警告阈值约束，超过阈值或识别不了语言时返回空，按纯文本显示。
     ///
-    /// - Parameter diff: 正在显示的补丁；已经包含两侧全文时直接使用。
+    /// - Parameters:
+    ///   - diff: 正在显示的补丁；已经包含两侧全文时直接使用。
+    ///   - entireFile: 另取的整文件补丁交给它，两栏展开折叠段时不再读取。
     @MainActor
-    func syntax(for diff: RepositoryDiff) async -> DiffSyntax? {
+    func syntax(for diff: RepositoryDiff, entireFile: DiffEntireFile? = nil) async -> DiffSyntax? {
         let oldPath = file.originalPath ?? file.path
         let newPath = file.path
 
@@ -79,10 +81,18 @@ struct CommitFileDiffSource: Sendable {
             }
 
             full = parsed
+            entireFile?.store(parsed)
         }
 
         // 在当前任务中着色：视图换掉内容、任务取消时，尚未开始的着色直接跳过
         return await DiffSyntax.make(from: full, oldPath: oldPath, newPath: newPath)
+    }
+
+    /// 显示整个文件的补丁，两栏展开折叠段时从中取未改动的行。
+    ///
+    /// 只取其中的几行显示，不受大 Diff 警告阈值约束；读取失败时为 nil。
+    func entireFileDiff() async -> RepositoryDiff? {
+        await fullDiffLoader(DiffOptions(showsEntireFile: true), .max)?.diff
     }
 
     /// 图片两侧的内容，都取自对象库。
@@ -221,8 +231,10 @@ struct ReadOnlyFileDiffView: View {
             guard hasHunks, let diff = key.diff, prepared?.key != key else { return }
 
             // 换提交、文件或设置时取消旧任务，不能把旧的语法与行内范围套到新行上。
-            let content = await DiffRendering(diff: diff) {
-                key.enabled ? await source.syntax(for: diff) : nil
+            let entireFile = DiffEntireFile { await source.entireFileDiff() }
+
+            let content = await DiffRendering(diff: diff, entireFile: entireFile) {
+                key.enabled ? await source.syntax(for: diff, entireFile: entireFile) : nil
             }
 
             guard !Task.isCancelled else { return }
@@ -287,7 +299,8 @@ struct ReadOnlyFileDiffView: View {
                 selections: [],
                 enabled: false,
                 readOnly: true,
-                colorsSyntax: colorsSyntax && colorsDiffSyntax
+                colorsSyntax: colorsSyntax && colorsDiffSyntax,
+                entireFile: rendering?.entireFile
             )
         }
     }

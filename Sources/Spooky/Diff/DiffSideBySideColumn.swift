@@ -84,29 +84,20 @@ final class DiffSideBySideColumn: NSView {
         estimates = estimates.filter { $0.key < count }
 
         while panes.count < count {
-            let pane = DiffHunkTextContainer()
-
-            // 两栏的文本区与行号栏各带旧版、新版的辅助功能标签，VoiceOver 靠它分清左右
-            let label = AppLocalization.text(side == .old ? "diff.old" : "diff.new")
-            pane.document.setAccessibilityLabel(label)
-            pane.gutter.setAccessibilityLabel(label)
-
-            // 每个文本区都接收任何视图的 frame 变化通知，一栏里有几百块时，叠放与排版每挪动一个视图都要通知全部文本区；
-            // 栏里的视图没有谁监听它们的 frame，不发这个通知
-            for view in [pane, pane.document, pane.gutter] {
-                view.postsFrameChangedNotifications = false
-            }
-
-            panes.append(pane)
-            addSubview(pane)
+            panes.append(makePane())
         }
 
         while folds.count < count - 1 {
-            let fold = DiffFoldRowView(side: side)
-            fold.postsFrameChangedNotifications = false
-            folds.append(fold)
-            addSubview(fold)
+            folds.append(makeFold())
         }
+    }
+
+    /// 在第 `index` 块的位置插入一块的正文，后面跟一行折叠行；原来从这里起的各块与估高往后挪一位。
+    func insert(at index: Int) {
+        panes.insert(makePane(), at: index)
+        folds.insert(makeFold(), at: index)
+
+        estimates = Dictionary(uniqueKeysWithValues: estimates.map { ($0.key < index ? $0.key : $0.key + 1, $0.value) })
     }
 
     /// 一块在这一栏里各段的高度，按 `DiffTextContent.segments` 的顺序；这一侧没有行的段为 0。
@@ -120,7 +111,7 @@ final class DiffSideBySideColumn: NSView {
         return panes[index].segmentSpans().map { Double($0.bottom - $0.top) }
     }
 
-    /// 从上往下叠放各块与折叠行：块高到最后一行的底边为止，不含 TextKit 末尾的空片段；还没有排版的块取估计高度。
+    /// 从上往下叠放各块与折叠行：块高到最后一行的底边为止，不含 TextKit 末尾的空片段；还没有排版的块取估计高度，隐藏的折叠行高度为 0。
     func stack(foldHeight: CGFloat) {
         var top: CGFloat = 0
 
@@ -134,8 +125,11 @@ final class DiffSideBySideColumn: NSView {
 
             guard folds.indices.contains(index) else { continue }
 
-            folds[index].frame = CGRect(x: 0, y: top, width: bounds.width, height: foldHeight)
-            top += foldHeight
+            // 隐藏的折叠行不占高度：两块紧挨着
+            let rowHeight = folds[index].isHidden ? 0 : foldHeight
+
+            folds[index].frame = CGRect(x: 0, y: top, width: bounds.width, height: rowHeight)
+            top += rowHeight
         }
     }
 
@@ -193,5 +187,35 @@ final class DiffSideBySideColumn: NSView {
 
         let rect = rows[mark.row].rect
         return panes[index].frame.minY + rect.minY + mark.fraction * rect.height
+    }
+
+    /// 建立一块的正文，放进本栏。
+    private func makePane() -> DiffHunkTextContainer {
+        let pane = DiffHunkTextContainer()
+
+        // 两栏的文本区与行号栏各带旧版、新版的辅助功能标签，VoiceOver 靠它分清左右
+        let label = AppLocalization.text(side == .old ? "diff.old" : "diff.new")
+        pane.document.setAccessibilityLabel(label)
+        pane.gutter.setAccessibilityLabel(label)
+
+        // 每个文本区都接收任何视图的 frame 变化通知，一栏里有几百块时，叠放与排版每挪动一个视图都要通知全部文本区；
+        // 栏里的视图没有谁监听它们的 frame，不发这个通知
+        for view in [pane, pane.document, pane.gutter] {
+            view.postsFrameChangedNotifications = false
+        }
+
+        addSubview(pane)
+
+        return pane
+    }
+
+    /// 建立一行折叠行，放进本栏。
+    private func makeFold() -> DiffFoldRowView {
+        let fold = DiffFoldRowView(side: side)
+        fold.postsFrameChangedNotifications = false
+
+        addSubview(fold)
+
+        return fold
     }
 }

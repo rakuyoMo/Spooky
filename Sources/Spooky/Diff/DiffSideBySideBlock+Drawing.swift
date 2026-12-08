@@ -119,20 +119,32 @@ extension DiffSideBySideBlock {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// 两侧折叠行的波浪线都在中缝两端落在行的竖直中线上，中缝里用同色的 S 形线连起来。
+    /// 两侧折叠行的波浪线都在中缝两端落在行的竖直中线上，中缝里用同色、同粗细的线连起来。
+    ///
+    /// 两端高低相差不到中缝宽的 0.2 倍时，连线接着两侧的波浪线画成波形，否则画成 S 形曲线。
     private func drawFoldLinks(in seam: CGRect, clip: CGRect, style: TextStyle) {
         DiffGutterView.borderColor(style: style).setStroke()
 
-        for (left, right) in zip(old.folds, new.folds) {
+        // 波形上下起伏，加粗时线更宽，判断是否与重画区域相交时留出余量
+        let margin = DiffFoldRowView.amplitude + 2
+
+        for (left, right) in zip(old.folds, new.folds) where !left.isHidden {
             let start = CGPoint(x: seam.minX, y: offset(of: left, in: old) + left.frame.height / 2)
             let end = CGPoint(x: seam.maxX, y: offset(of: right, in: new) + right.frame.height / 2)
 
-            guard min(start.y, end.y) - 1 < clip.maxY, max(start.y, end.y) + 1 > clip.minY else { continue }
+            guard min(start.y, end.y) - margin < clip.maxY, max(start.y, end.y) + margin > clip.minY else { continue }
 
             let path = NSBezierPath()
             path.move(to: start)
-            Self.curve(path, from: start, to: end)
-            path.lineWidth = DiffFoldRowView.lineWidth
+
+            // 左栏的波浪线到中缝时在中线上、往下沿走，中缝里走一个半周期，到右栏时在中线上、往上沿走
+            if abs(end.y - start.y) / seam.width < 0.2 {
+                DiffFoldRowView.wave(path, from: start, to: end, phase: 1)
+            } else {
+                Self.curve(path, from: start, to: end)
+            }
+
+            path.lineWidth = left.lineWidth
             path.stroke()
         }
     }

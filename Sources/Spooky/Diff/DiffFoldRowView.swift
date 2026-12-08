@@ -4,13 +4,32 @@ import SpookyMacAdapters
 
 // MARK: - DiffFoldRowView
 
-/// 两栏视图里相邻两块之间的折叠行：“⋯ N 行未改动”，两栏各一行、等高。
+/// 两栏视图里相邻两块之间的折叠行：“⋯ N 行未改动”，两栏各一行、等高；点击后两栏在这里展开这一段。
+///
+/// 指针在任一栏的折叠行上时，同一段在两栏与中缝里的波浪线一起加粗。
 final class DiffFoldRowView: NSView {
-    /// 波浪线与中缝里连线的线宽。
-    static let lineWidth: CGFloat = 1
+    /// 波浪线的四分之一周期：中缝宽的六分之一，中缝里的波形正好走一个半周期。
+    static let quarter = DiffSideBySideBlock.seam / 6
 
-    /// 两块之间未改动的行数。
+    /// 波浪线离行的竖直中线的最大距离。
+    static let amplitude: CGFloat = 3
+
+    /// 两块之间未改动的行数；为 0 时两块紧挨着，不显示折叠行。
     private(set) var count = 0
+
+    /// 指针在同一段的折叠行上，波浪线加粗。
+    var isHighlighted = false {
+        didSet {
+            guard isHighlighted != oldValue else { return }
+
+            needsDisplay = true
+        }
+    }
+
+    /// 波浪线与中缝里连线的线宽：平时 1 pt，悬停时 2 pt。
+    var lineWidth: CGFloat {
+        isHighlighted ? 2 : 1
+    }
 
     /// 当前显示样式。
     private var style: TextStyle?
@@ -24,6 +43,11 @@ final class DiffFoldRowView: NSView {
     /// 显示的文字。
     private var label: String {
         AppLocalization.text("diff.unchangedLines", count)
+    }
+
+    /// 所在的两栏块：折叠行放在一栏里，一栏放在块里。
+    private var block: DiffSideBySideBlock? {
+        superview?.superview as? DiffSideBySideBlock
     }
 
     /// 与文字区一致的自上而下坐标。
@@ -49,21 +73,79 @@ final class DiffFoldRowView: NSView {
         return (paragraph?.minimumLineHeight ?? 0) + (paragraph?.lineSpacing ?? 0)
     }
 
-    /// 前一块在旧版里的最后一行之后、后一块在旧版里的首行之前，未改动的行数。
-    static func unchangedLines(between upper: DiffHunk, and lower: DiffHunk) -> Int {
-        // 块在旧版里占的行；没有旧版行时，起点是插入位置的前一行，这里取它的下一行
-        func lines(of hunk: DiffHunk) -> Range<Int> {
-            let count = hunk.lines.count { $0.oldNumber != nil }
-            let start = count == 0 ? hunk.oldStart + 1 : hunk.oldStart
+    /// 前一块之后、后一块之前未改动的一段：在旧版、新版里的首行行号，以及行数。
+    static func gap(between upper: DiffHunk, and lower: DiffHunk) -> (old: Int, new: Int, count: Int) {
+        // 块在一侧占的行；这一侧没有行时，起点是插入位置的前一行，这里取它的下一行
+        func lines(of hunk: DiffHunk, from start: Int, numbered number: KeyPath<DiffLine, Int?>) -> Range<Int> {
+            let count = hunk.lines.count { $0[keyPath: number] != nil }
+            let first = count == 0 ? start + 1 : start
 
-            return start ..< start + count
+            return first ..< first + count
         }
 
-        return max(0, lines(of: lower).lowerBound - lines(of: upper).upperBound)
+        let upperOld = lines(of: upper, from: upper.oldStart, numbered: \.oldNumber)
+        let lowerOld = lines(of: lower, from: lower.oldStart, numbered: \.oldNumber)
+        let upperNew = lines(of: upper, from: upper.newStart, numbered: \.newNumber)
+
+        return (
+            old: upperOld.upperBound,
+            new: upperNew.upperBound,
+            count: max(0, lowerOld.lowerBound - upperOld.upperBound)
+        )
     }
 
-    /// 更新行数、样式与行号栏宽度，有变化时重画。
+    /// 在路径上接一段波浪线：沿 `start` 到 `end` 的连线上下起伏，每四分之一周期一段二次曲线，横向每段走 `quarter`。
+    ///
+    /// 一个周期从上沿起，依次经中线、下沿、中线回到上沿；控制点在每段的横向正中，纵向贴着这一段靠近的上沿或下沿。
+    ///
+    /// - Parameters:
+    ///   - path: 当前点在 `start` 的路径。
+    ///   - start: 起点，在连线上。
+    ///   - end: 终点，与起点的横向距离是 `quarter` 的整数倍。
+    ///   - phase: 起点在周期里的位置，按四分之一周期计：0 在上沿，1 在中线、往下沿走，2 在下沿，3 在中线、往上沿走。
+    static func wave(_ path: NSBezierPath, from start: CGPoint, to end: CGPoint, phase: Int) {
+        let steps = max(1, Int((abs(end.x - start.x) / quarter).rounded()))
+
+        // 连线上第 step 段处的点，纵向再偏 offset；上沿在上方，坐标自上而下
+        func point(_ step: CGFloat, _ offset: CGFloat) -> CGPoint {
+            let progress = step / CGFloat(steps)
+
+            return CGPoint(
+                x: start.x + (end.x - start.x) * progress,
+                y: start.y + (end.y - start.y) * progress + offset
+            )
+        }
+
+        for step in 0 ..< steps {
+            let from = (phase + step) % 4
+            let to = (from + 1) % 4
+
+            // 从上沿起、回到上沿前的两段靠近上沿，经过下沿的两段靠近下沿
+            let control = from == 0 || from == 3 ? -amplitude : amplitude
+
+            // 终点：0 在上沿，2 在下沿，1 与 3 在中线
+            let landing: CGFloat =
+                switch to {
+                case 0: -amplitude
+                case 2: amplitude
+                default: 0
+                }
+
+            path.curve(
+                to: point(CGFloat(step + 1), landing),
+                controlPoint: point(CGFloat(step) + 0.5, control)
+            )
+        }
+    }
+
+    /// 更新行数、样式与行号栏宽度，有变化时重画；行数为 0 时隐藏。
     func show(count: Int, style: TextStyle, gutterWidth: CGFloat) {
+        isHidden = count == 0
+
+        if isHidden {
+            isHighlighted = false
+        }
+
         guard self.count != count || self.style != style || self.gutterWidth != gutterWidth else { return }
 
         self.count = count
@@ -113,36 +195,77 @@ final class DiffFoldRowView: NSView {
         text.draw(at: origin)
     }
 
-    /// 折叠行是一段静态文字。
+    /// 整行跟踪指针进出，悬停时同一段的波浪线一起加粗。
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    /// 指针进入时加粗同一段的波浪线。
+    override func mouseEntered(with _: NSEvent) {
+        block?.highlightFold(self, true)
+    }
+
+    /// 指针离开时复原同一段的波浪线。
+    override func mouseExited(with _: NSEvent) {
+        block?.highlightFold(self, false)
+    }
+
+    /// 整行显示手形光标。
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    /// 按下时不做事，接住事件，抬起时才展开。
+    override func mouseDown(with _: NSEvent) { }
+
+    /// 在折叠行上抬起时展开这一段，移出折叠行再抬起不展开。
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+
+        block?.expand(self)
+    }
+
+    /// 折叠行是一个按钮。
     override func isAccessibilityElement() -> Bool { true }
 
-    /// 辅助功能角色是静态文字。
-    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    /// 辅助功能角色是按钮。
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
 
     /// 读出与屏幕上相同的文字。
-    override func accessibilityValue() -> Any? { label }
+    override func accessibilityLabel() -> String? { label }
 
-    /// 横贯整栏的波浪线：从贴着中缝的一端起，在行的竖直中线上下各 3 pt 来回折，四分之一周期 4 pt。
+    /// 按下按钮即展开这一段。
+    override func accessibilityPerformPress() -> Bool {
+        block?.expand(self)
+
+        return true
+    }
+
+    /// 横贯整栏的波浪线：从贴着中缝的一端起，在行的竖直中线上下各 `amplitude` 起伏，越过栏的另一端为止。
     ///
-    /// 两栏的线在中缝两端都落在中线上，由中缝里的连线接成一条；左栏镜像，两侧的线关于中缝对称地起伏。
+    /// 两栏的线在中缝两端都落在中线上、往上沿走，由中缝里的连线接成一条；左栏镜像，两侧的线关于中缝对称地起伏。
     private func wave() -> NSBezierPath {
-        #warning("TODO: 核实 JetBrains 折叠段的波浪线是折线还是平滑曲线；目前照四分之一周期 4 pt、半高 3 pt 画成折线")
+        let seam = mirrored ? bounds.width : 0
+        let length = ((bounds.width / Self.quarter).rounded(.up) + 1) * Self.quarter
 
-        // 离中缝的距离换成本栏的横坐标：左栏的中缝在右端
-        func point(_ distance: CGFloat, _ height: CGFloat) -> CGPoint {
-            CGPoint(x: mirrored ? bounds.width - distance : distance, y: bounds.midY + height)
-        }
+        let start = CGPoint(x: seam, y: bounds.midY)
+        let end = CGPoint(x: mirrored ? seam - length : seam + length, y: bounds.midY)
 
         let path = NSBezierPath()
-        path.lineWidth = Self.lineWidth
-        path.move(to: point(0, 0))
+        path.lineWidth = lineWidth
+        path.move(to: start)
 
-        // 折点在离中缝 4、12、20… pt 处上下交替，最后一个折点越过栏的另一端
-        for (step, distance) in stride(from: 4, through: bounds.width + 8, by: 8).enumerated() {
-            let up = step.isMultiple(of: 2) != mirrored
-
-            path.line(to: point(distance, up ? -3 : 3))
-        }
+        Self.wave(path, from: start, to: end, phase: 3)
 
         return path
     }

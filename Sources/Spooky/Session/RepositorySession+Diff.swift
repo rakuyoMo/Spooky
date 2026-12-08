@@ -73,7 +73,13 @@ extension RepositorySession {
     /// 开着 Diff 着色时为显示的 Diff 着色；没有全文时另取整文件上下文的 Diff，服务器仓库在服务器上生成。
     ///
     /// 全文补丁同样受大 Diff 警告阈值约束，超过阈值或识别不了语言时返回空，按纯文本显示。
-    func diffSyntax(for snapshot: DiffSnapshot, diff: RepositoryDiff) async -> DiffSyntax? {
+    ///
+    /// - Parameter entireFile: 另取的整文件补丁交给它，两栏展开折叠段时不再读取。
+    func diffSyntax(
+        for snapshot: DiffSnapshot,
+        diff: RepositoryDiff,
+        entireFile: DiffEntireFile? = nil
+    ) async -> DiffSyntax? {
         let entry = snapshot.entry
         let oldPath = entry.originalPath ?? entry.path
 
@@ -96,10 +102,23 @@ extension RepositorySession {
             else { return nil }
 
             full = parsed
+            entireFile?.store(parsed)
         }
 
         // 在当前任务中着色：视图换掉内容、任务取消时，尚未开始的着色直接跳过
         return await DiffSyntax.make(from: full, oldPath: oldPath, newPath: entry.path)
+    }
+
+    /// 显示整个文件的 Diff，两栏展开折叠段时从中取未改动的行；服务器仓库在服务器上生成。
+    ///
+    /// 只取其中的几行显示，不受大 Diff 警告阈值约束；读取或解析失败时为 nil。
+    func entireFileDiff(for snapshot: DiffSnapshot) async -> RepositoryDiff? {
+        guard let runner else { return nil }
+
+        let patch = try? await WorkingCopyOperations(runner: runner)
+            .patch(for: snapshot.entry, side: snapshot.side, options: DiffOptions(showsEntireFile: true))
+
+        return patch.flatMap { try? RepositoryDiff(patch: $0) }
     }
 
     /// 图片 Diff 两侧的内容：工作区相对暂存区时新的一侧读工作区所在机器上的文件，其余取对象库。

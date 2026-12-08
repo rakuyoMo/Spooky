@@ -98,6 +98,48 @@ extension DiffSideBySideBlock {
         scrollOuter(by: virtual - mark.line - viewport.scrolled)
     }
 
+    /// 展开折叠段之后，把外层滚到点击处回到展开前离视口顶的距离：它上方的内容在屏幕上不动。
+    ///
+    /// 外层还没有按新的块高摆放块时留到下一次排版。
+    func restorePlacement() {
+        guard let placement = pendingPlacement, let viewport else {
+            pendingPlacement = nil
+            return
+        }
+
+        guard abs(map.height - Double(bounds.height)) < 0.5 else { return }
+
+        pendingPlacement = nil
+
+        // 外层滚到 scrolled 时，点击处离视口顶的距离：栏内的位置加上这一栏按锚线下移的距离，再减去滚进块里的距离
+        func distance(_ scrolled: Double) -> Double {
+            let anchor = map.anchor(scrolled: scrolled, viewport: Double(viewport.height))
+
+            return Double(placement.position) + (placement.side == .old ? anchor.old : anchor.new) - scrolled
+        }
+
+        let target = Double(placement.distance)
+        let current = Double(viewport.scrolled)
+
+        guard abs(distance(current) - target) >= 0.5 else { return }
+
+        // 两栏都不逆着滚动的方向移动，这个距离随滚动位置单调不增：在足够宽的范围里二分找回原来的距离
+        var low = current - map.height - Double(viewport.height)
+        var high = current + map.height + Double(viewport.height)
+
+        for _ in 0 ..< 64 {
+            let middle = (low + high) / 2
+
+            if distance(middle) > target {
+                low = middle
+            } else {
+                high = middle
+            }
+        }
+
+        scrollOuter(by: CGFloat(high) - viewport.scrolled)
+    }
+
     /// 把一栏里的一段区域滚进视口：已经在视口里时不动，否则滚到它落在锚线上。
     ///
     /// - Parameters:
@@ -121,6 +163,28 @@ extension DiffSideBySideBlock {
         scrollOuter(by: virtual - viewport.height / 3 - viewport.scrolled)
     }
 
+    /// 视口里看得见的块序号，两栏合在一起；不在滚动区里时是全部的块。
+    func visibleHunks() -> IndexSet {
+        guard let viewport else { return IndexSet(integersIn: hunks.indices) }
+
+        let anchor = map.anchor(scrolled: Double(viewport.scrolled), viewport: Double(viewport.height))
+        var visible = IndexSet()
+
+        for (column, offset) in [(old, anchor.old), (new, anchor.new)] {
+            // 栏的内容整体下移了 offset，视口在栏内的范围要减去它
+            let top = viewport.scrolled - CGFloat(offset)
+            let bottom = top + viewport.height
+
+            let indices = column.panes.indices.filter {
+                column.panes[$0].frame.maxY > top && column.panes[$0].frame.minY < bottom
+            }
+
+            visible.formUnion(IndexSet(indices))
+        }
+
+        return visible
+    }
+
     /// 外层滚动位置或块在文档里的位置变了，两栏重新对齐锚线。
     ///
     /// 滚进视口的块还在估高时当场排好，排版时再把排之前锚线处的内容滚回锚线。
@@ -138,7 +202,7 @@ extension DiffSideBySideBlock {
         reanchor()
     }
 
-    /// 把一栏的内容下移给定的距离，按屏幕像素取整；中缝的色带与行号栏的手形光标区随之更新。
+    /// 把一栏的内容下移给定的距离，按屏幕像素取整；中缝的色带与行号栏、折叠行的手形光标区随之更新。
     private func shift(_ column: DiffSideBySideColumn, by offset: Double) {
         let scale = window?.backingScaleFactor ?? 2
         let origin = CGPoint(x: 0, y: -(CGFloat(offset) * scale).rounded() / scale)
@@ -152,6 +216,10 @@ extension DiffSideBySideBlock {
 
         for pane in column.panes {
             window?.invalidateCursorRects(for: pane.gutter)
+        }
+
+        for fold in column.folds {
+            window?.invalidateCursorRects(for: fold)
         }
     }
 

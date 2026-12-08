@@ -103,8 +103,10 @@ struct DiffContentView: View {
             guard hasHunks, prepared?.key != key else { return }
 
             // 任务与快照绑定，迟到的结果不能覆盖换文件或切换着色开关后的内容。
-            let content = await DiffRendering(diff: diff) {
-                key.enabled ? await session.diffSyntax(for: snapshot, diff: diff) : nil
+            let entireFile = DiffEntireFile { await session.entireFileDiff(for: snapshot) }
+
+            let content = await DiffRendering(diff: diff, entireFile: entireFile) {
+                key.enabled ? await session.diffSyntax(for: snapshot, diff: diff, entireFile: entireFile) : nil
             }
 
             guard !Task.isCancelled else { return }
@@ -135,7 +137,8 @@ struct DiffContentView: View {
                 selections: file.hunks.map { session.diffSelections.selection(file: file.id, hunk: $0.id) },
                 enabled: enabled,
                 readOnly: false,
-                colorsSyntax: colorsSyntax && colorsDiffSyntax
+                colorsSyntax: colorsSyntax && colorsDiffSyntax,
+                entireFile: rendering?.entireFile
             )
 
         case .hunk(let file, let hunk):
@@ -171,9 +174,14 @@ struct DiffRendering {
     /// 各块的词级片段，按块元素的身份存放；两栏取用。
     let fragments: [[Int]: [Int: [DiffWordFragment]]]
 
+    /// 两侧全文的来源，两栏展开折叠段时取用。
+    let entireFile: DiffEntireFile
+
     /// 各块的行内比较、逐词比较可以与读取、着色两侧全文同时进行。
     @MainActor
-    init(diff: RepositoryDiff, loadSyntax: () async -> DiffSyntax?) async {
+    init(diff: RepositoryDiff, entireFile: DiffEntireFile, loadSyntax: () async -> DiffSyntax?) async {
+        self.entireFile = entireFile
+
         async let ranges = DiffSegment.highlights(in: diff)
         async let words = DiffSegment.fragments(in: diff)
         syntax = await loadSyntax()

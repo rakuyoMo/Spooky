@@ -31,6 +31,9 @@ struct DiffSideBySideView: NSViewRepresentable {
     /// 有效着色选项不依赖当前片段是否为空。
     let colorsSyntax: Bool
 
+    /// 两侧全文的来源，展开折叠段时从中取未改动的行；还没有时折叠行点不开。
+    let entireFile: DiffEntireFile?
+
     /// 创建两栏的块。
     func makeNSView(context _: Context) -> DiffSideBySideBlock {
         DiffSideBySideBlock()
@@ -47,6 +50,7 @@ struct DiffSideBySideView: NSViewRepresentable {
         )
 
         view.configure(selections: selections, enabled: enabled, readOnly: readOnly)
+        view.entireFile = entireFile
     }
 
     /// 按提议宽度排两栏，块高是两栏对应关系里虚拟坐标的总高。
@@ -85,8 +89,20 @@ final class DiffSideBySideBlock: NSView {
     /// 当前显示样式，背景色由它取。
     private(set) var style: TextStyle?
 
-    /// 正在显示的各块。
-    private var hunks: [DiffHunk] = []
+    /// 补丁里的各块。
+    private var fileHunks: [DiffHunk] = []
+
+    /// 展开的段补出的未改动块，键是它上方那一块的序号；补出的块序号取负数，与补丁里的块不重叠。
+    var expanded: [Int: DiffHunk] = [:]
+
+    /// 两栏依次显示的各块：补丁里的各块，展开的段跟在它上方那一块后面。
+    var hunks: [DiffHunk] = []
+
+    /// 两侧全文的来源，展开折叠段时从中取未改动的行。
+    var entireFile: DiffEntireFile?
+
+    /// 展开折叠段时点击处所在的一栏、它在栏里的位置与离视口顶的距离；展开之后把外层滚到它回到这个距离。
+    var pendingPlacement: (side: DiffSideBySideRow.Side, position: CGFloat, distance: CGFloat)?
 
     /// 两侧全文的语法片段，排各块时取用。
     private var syntax: DiffSyntax?
@@ -98,10 +114,10 @@ final class DiffSideBySideBlock: NSView {
     private var colorsSyntax = false
 
     /// 各块共用的行号列宽。
-    private var lineNumberWidth: CGFloat?
+    private(set) var lineNumberWidth: CGFloat?
 
     /// 还没有按当前内容与栏宽排版的块序号；这些块在两栏里按行数乘行高估高，看得见的先排，其余分批排。
-    private(set) var pending = IndexSet()
+    var pending = IndexSet()
 
     /// 估高或排版改变了各块的高度，对应关系与两栏的叠放要重建。
     private var mapIsStale = false
@@ -143,14 +159,23 @@ final class DiffSideBySideBlock: NSView {
 
     /// 两栏各显示各块的一侧；块数变了时增删各块的两栏与折叠行。
     ///
-    /// 内容或样式换过的块先按行数乘行高估高，由量高与之后的批次排好。
+    /// 内容或样式换过的块先按行数乘行高估高，由量高与之后的批次排好；补丁里的块变了时，展开过的段都收起。
     func show(
-        hunks: [DiffHunk],
+        hunks fileHunks: [DiffHunk],
         style: TextStyle,
         syntax: DiffSyntax?,
         fragments: [Int: [Int: [DiffWordFragment]]],
         colorsSyntax: Bool
     ) {
+        if self.fileHunks != fileHunks {
+            self.fileHunks = fileHunks
+            expanded = [:]
+        }
+
+        let hunks = fileHunks.flatMap { hunk in
+            [hunk] + (expanded[hunk.id].map { [$0] } ?? [])
+        }
+
         // 补丁里的块按行号排列，最大的行号在最后一块；各块共用它的列宽，上下对齐
         let width = hunks.last.map {
             DiffDisplayLine.columnWidth(in: DiffDisplayLine.rows(in: $0), font: style.theme.font)
@@ -192,39 +217,27 @@ final class DiffSideBySideBlock: NSView {
             right.peer = left
         }
 
-        // 相邻两块之间两栏各一行折叠行，行数相同，与正文共用行号列宽
-        for index in hunks.indices.dropLast() {
-            let count = DiffFoldRowView.unchangedLines(between: hunks[index], and: hunks[index + 1])
-
-            for column in [old, new] {
-                column.folds[index].show(count: count, style: style, gutterWidth: width ?? 0)
-            }
-        }
-
+        updateFolds()
         estimate(changed)
 
         needsLayout = true
     }
 
     /// 两栏的行号栏各自绑定所属块的行选择模型，各自只操作本侧的增删行。
+    ///
+    /// - Parameter selections: 补丁里各块的行选择模型；展开补出的块不参与按行选择。
     func configure(selections: [DiffLineSelection?], enabled: Bool, readOnly: Bool) {
         for (index, hunk) in hunks.enumerated() {
-            let selection = selections.indices.contains(index) ? selections[index] : nil
-            let model = selection ?? ownSelection(for: hunk)
+            // 补丁里的块按它在补丁里的位置取模型，补出的块用自己持有的模型
+            let position = fileHunks.firstIndex { $0.id == hunk.id }
+            let selection = position.flatMap { selections.indices.contains($0) ? selections[$0] : nil }
 
-            for column in [old, new] {
-                let pane = column.panes[index]
-
-                pane.gutter.configure(
-                    hunk: hunk,
-                    side: column.side,
-                    enabled: enabled && model.isActive,
-                    readOnly: readOnly,
-                    selection: model
-                )
-
-                pane.updateLineSelection()
-            }
+            configure(
+                index,
+                selection: selection,
+                enabled: enabled && position != nil,
+                readOnly: readOnly || position == nil
+            )
         }
     }
 
@@ -233,8 +246,9 @@ final class DiffSideBySideBlock: NSView {
     /// - Returns: 块高，即对应关系里虚拟坐标的总高。
     @discardableResult
     func measure(width: CGFloat) -> CGFloat {
-        // 排版变化前记下锚线处的内容，排完之后把它滚回锚线，不让内容跳动；回到估高会丢掉旧的排版，要先记
-        let mark = pendingAnchor ?? anchorMark()
+        // 排版变化前记下锚线处的内容，排完之后把它滚回锚线，不让内容跳动；回到估高会丢掉旧的排版，要先记。
+        // 展开折叠段之后由点击处定位，不记锚线
+        let mark = pendingPlacement == nil ? pendingAnchor ?? anchorMark() : nil
 
         // 宽度变了，已经排好的块回到估高，按新的栏宽重排；还在估高的块估高与宽度无关
         if measuredWidth != width {
@@ -288,7 +302,14 @@ final class DiffSideBySideBlock: NSView {
             invalidateIntrinsicContentSize()
         }
 
-        restoreAnchor()
+        // 展开折叠段之后让点击处回到原处，其余时候把锚线处的内容滚回锚线
+        if pendingPlacement != nil {
+            pendingAnchor = nil
+            restorePlacement()
+        } else {
+            restoreAnchor()
+        }
+
         reanchor()
         scheduleBatch()
     }
@@ -348,7 +369,7 @@ final class DiffSideBySideBlock: NSView {
     }
 
     /// 这些块回到估高：两栏各段按本侧的显示行数乘正文一行的高度，排到时再按实际排版校正。
-    private func estimate(_ indices: some Sequence<Int>) {
+    func estimate(_ indices: some Sequence<Int>) {
         guard let style else { return }
 
         let row = Double(DiffFoldRowView.height(style: style))
@@ -402,7 +423,7 @@ final class DiffSideBySideBlock: NSView {
 
     /// 估高或排版改变了各块的高度时，重建两栏的对应关系，并重新叠放两栏。
     ///
-    /// 对应关系按显示顺序串起各段：每块的各段，相邻两块之间插一段两栏等高的折叠行。
+    /// 对应关系按显示顺序串起各段：每块的各段，相邻两块之间有折叠行时插一段两栏等高的折叠行。
     ///
     /// - Returns: 重建过时为 true。
     private func restack() -> Bool {
@@ -412,7 +433,8 @@ final class DiffSideBySideBlock: NSView {
         var heights: [(old: Double, new: Double)] = []
 
         for index in hunks.indices {
-            if index > 0 {
+            // 隐藏的折叠行两栏都不占高度，不成一段
+            if index > 0, !old.folds[index - 1].isHidden {
                 heights.append((old: Double(fold), new: Double(fold)))
             }
 
@@ -429,26 +451,24 @@ final class DiffSideBySideBlock: NSView {
         return true
     }
 
-    /// 视口里看得见的块序号，两栏合在一起；不在滚动区里时是全部的块。
-    private func visibleHunks() -> IndexSet {
-        guard let viewport else { return IndexSet(integersIn: hunks.indices) }
+    /// 两栏的行号栏绑定一块的行选择模型；没有外部模型时用块自己持有的模型。
+    func configure(_ index: Int, selection: DiffLineSelection?, enabled: Bool, readOnly: Bool) {
+        let hunk = hunks[index]
+        let model = selection ?? ownSelection(for: hunk)
 
-        let anchor = map.anchor(scrolled: Double(viewport.scrolled), viewport: Double(viewport.height))
-        var visible = IndexSet()
+        for column in [old, new] {
+            let pane = column.panes[index]
 
-        for (column, offset) in [(old, anchor.old), (new, anchor.new)] {
-            // 栏的内容整体下移了 offset，视口在栏内的范围要减去它
-            let top = viewport.scrolled - CGFloat(offset)
-            let bottom = top + viewport.height
+            pane.gutter.configure(
+                hunk: hunk,
+                side: column.side,
+                enabled: enabled && model.isActive,
+                readOnly: readOnly,
+                selection: model
+            )
 
-            let indices = column.panes.indices.filter {
-                column.panes[$0].frame.maxY > top && column.panes[$0].frame.minY < bottom
-            }
-
-            visible.formUnion(IndexSet(indices))
+            pane.updateLineSelection()
         }
-
-        return visible
     }
 
     /// 没有外部模型的块用自己持有的模型，按块序号复用；块原文变了由行号栏重新绑定。
