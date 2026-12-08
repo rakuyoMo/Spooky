@@ -604,7 +604,8 @@ function glideTo(top: number, span: readonly [number, number]): () => void {
 
     // 每帧按已过的时间算出该滚到哪里：前一段滚到定格的位置，后一段演到选中的视图
     const advance = (now: number): void => {
-        const elapsed = now - began;
+        // 这一帧的时间可能比开始的时刻还早：帧已经排好，点击在它的回调之前才处理
+        const elapsed = Math.max(now - began, 0);
         const [from, to, t] = elapsed < lead
             ? [start, entry, elapsed / lead]
             : [entry, top, clamp((elapsed - lead) / glideTime, 0, 1)];
