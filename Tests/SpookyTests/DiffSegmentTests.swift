@@ -33,15 +33,24 @@ struct DiffSegmentTests {
         let diff = try RepositoryDiff(patch: Data(patch.utf8))
         let segments = DiffSegment.all(in: diff)
 
-        let order = segments.map { segment in
-            switch segment {
-            case .file(let file): "file \(file.id)"
-            case .hunk(let file, let hunk): "hunk \(file.id).\(hunk.id)"
+        let order = { (segments: [Spooky.DiffSegment]) in
+            segments.map { segment in
+                switch segment {
+                case .file(let file): "file \(file.id)"
+                case .hunk(let file, let hunk): "hunk \(file.id).\(hunk.id)"
+                case .sideBySide(let file): "pair \(file.id)"
+                }
             }
         }
 
-        #expect(order == ["file 0", "hunk 0.0", "hunk 0.1", "file 1", "hunk 1.0"])
+        #expect(order(segments) == ["file 0", "hunk 0.0", "hunk 0.1", "file 1", "hunk 1.0"])
         #expect(Set(segments.map(\.id)).count == segments.count)
+
+        // 两栏视图里一个文件的全部块是一块
+        let paired = DiffSegment.all(in: diff, viewMode: .sideBySide)
+
+        #expect(order(paired) == ["file 0", "pair 0", "file 1", "pair 1"])
+        #expect(Set(paired.map(\.id)).count == paired.count)
 
         // 界面按同一身份取用高亮；身份对不上时整块都不会高亮
         let highlights = await DiffSegment.highlights(in: diff)

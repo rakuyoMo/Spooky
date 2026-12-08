@@ -870,6 +870,7 @@
 "diff.oneUp" = "單張";
 "diff.old" = "舊版";
 "diff.new" = "新版";
+"diff.unchangedLines" = "⋯ %d 行未變更";
 "diff.oldLabel" = "舊版";
 "diff.newLabel" = "新版";
 "diff.loadingImage" = "正在讀取圖片資料…";

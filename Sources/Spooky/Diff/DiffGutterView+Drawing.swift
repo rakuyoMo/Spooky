@@ -1,14 +1,6 @@
 import AppKit
 
 extension DiffGutterView {
-    /// CIE Lab 色彩空间，白点与 sRGB 相同（D65）。
-    private static let labColorSpace = CGColorSpace(
-        labWhitePoint: [0.950_47, 1, 1.088_83],
-        blackPoint: nil,
-        range: [-128, 128, -128, 128]
-    )
-    .flatMap(NSColorSpace.init(cgColorSpace:))
-
     /// 原始 sRGB 分量直接加减 0.1，不经八位颜色的取整，透明度保持不变。
     static func borderColor(style: TextStyle) -> NSColor {
         guard let background = style.theme.colors["background"] else { return .separatorColor }
@@ -23,26 +15,9 @@ extension DiffGutterView {
         )
     }
 
-    /// 两栏视图里空白格的底色：背景显示出来的颜色，CIE 亮度 L* 加减 5，背景是深色时加、浅色时减，色相与透明度不变。
+    /// 绘制可见行号与选区，每列靠正文的边线覆盖块的全部高度。
     ///
-    /// 背景按 calibrated RGB 显示，同样的分量比按 sRGB 构色亮：从显示出来的颜色、按感知亮度取差值，
-    /// 空白格与背景的差别在各主题里才一样大。
-    static func blankColor(style: TextStyle) -> NSColor {
-        guard
-            let background = style.theme.colors["background"],
-            let space = labColorSpace,
-            let shown = background.calibratedNSColor.usingColorSpace(space)
-        else { return .windowBackgroundColor }
-
-        // Lab 的分量依次是 L*、a*、b* 与不透明度
-        var components = [CGFloat](repeating: 0, count: shown.numberOfComponents)
-        shown.getComponents(&components)
-        components[0] += background.isDark ? 5 : -5
-
-        return NSColor(colorSpace: space, components: components, count: components.count)
-    }
-
-    /// 绘制可见行号与选区，每列右边线覆盖块的全部高度。
+    /// 两栏视图的左栏镜像：行号栏在正文右边、贴着中缝，边线在行号栏左边。
     override func draw(_ dirtyRect: NSRect) {
         guard
             let owner,
@@ -59,30 +34,23 @@ extension DiffGutterView {
         let width = content.columnWidth
         let count = content.columns
 
+        // 镜像时边线在每列左边，行号格与文字随之右移 1 pt
+        let mirrored = owner.side == .old
+        let inset: CGFloat = mirrored ? 1 : 0
+
         let color = NSColor(style.lineNumberColor)
         let font = style.theme.font
         let baseAttributes = DiffTextContent.attributes(style: style)
 
         for item in layout.rows(intersecting: dirtyRect) {
-            guard let line = content.rows[item.index].line else {
-                // 空白格没有行号，底色与正文里的空白格相连
-                Self.blankColor(style: style).setFill()
-                CGRect(
-                    x: 0,
-                    y: item.rect.minY,
-                    width: bounds.width - 1,
-                    height: item.rect.height
-                ).fill()
-                continue
-            }
-
+            let line = content.rows[item.index].line
             let isSelected = selected.contains(line.lineID)
 
             for (column, number) in line.numbers.enumerated() {
                 let x = CGFloat(column) * width
 
                 let cell = CGRect(
-                    x: x,
+                    x: x + inset,
                     y: item.rect.minY,
                     width: width - 1,
                     height: item.rect.height
@@ -117,7 +85,7 @@ extension DiffGutterView {
                     + max(0, paragraph.minimumLineHeight - (manager?.defaultLineHeight(for: font) ?? 0))
 
                 text.draw(in: CGRect(
-                    x: x + 8,
+                    x: x + 8 + inset,
                     y: item.baseline - baseline,
                     width: width - 17,
                     height: item.rect.height
@@ -129,7 +97,7 @@ extension DiffGutterView {
 
         for column in 1 ... count {
             CGRect(
-                x: CGFloat(column) * width - 1,
+                x: mirrored ? CGFloat(column - 1) * width : CGFloat(column) * width - 1,
                 y: dirtyRect.minY,
                 width: 1,
                 height: dirtyRect.height

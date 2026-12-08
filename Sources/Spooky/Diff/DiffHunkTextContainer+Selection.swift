@@ -14,7 +14,9 @@ extension DiffHunkTextContainer {
         storage.beginEditing()
 
         for row in content.rows {
-            guard let line = row.line, changed.contains(line.lineID) else { continue }
+            let line = row.line
+
+            guard changed.contains(line.lineID) else { continue }
 
             content.attributed.enumerateAttribute(.foregroundColor, in: row.range) { value, range, _ in
                 if let value { storage.addAttribute(.foregroundColor, value: value, range: range) }
@@ -33,7 +35,7 @@ extension DiffHunkTextContainer {
         paintedSelection = selected
 
         for row in textLayout?.rows ?? [] {
-            guard let line = content.rows[row.index].line, changed.contains(line.lineID) else { continue }
+            guard changed.contains(content.rows[row.index].line.lineID) else { continue }
 
             document.setNeedsDisplay(CGRect(
                 x: 0,

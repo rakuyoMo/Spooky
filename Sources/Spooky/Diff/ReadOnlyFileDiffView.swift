@@ -200,8 +200,8 @@ struct ReadOnlyFileDiffView: View {
                     LoadingStateView()
                         .frame(height: 48)
                 } else {
-                    ForEach(DiffSegment.all(in: diff)) { segment in
-                        segmentView(segment, style: style, rendering: rendering, viewMode: mode)
+                    ForEach(DiffSegment.all(in: diff, viewMode: mode)) { segment in
+                        segmentView(segment, style: style, rendering: rendering)
                     }
                 }
             } else {
@@ -244,13 +244,12 @@ struct ReadOnlyFileDiffView: View {
         )
     }
 
-    /// 一个元素：文件段的补丁头、图片对照或二进制提示，或者只读的块，块按 `viewMode` 排成单栏或两栏。
+    /// 一个元素：文件段的补丁头、图片对照或二进制提示，只读的块，或两栏视图里一个文件的整块。
     @ViewBuilder
     private func segmentView(
         _ segment: DiffSegment,
         style: TextStyle,
-        rendering: DiffRendering?,
-        viewMode: DiffViewMode
+        rendering: DiffRendering?
     ) -> some View {
         switch segment {
         case .file(let file):
@@ -276,9 +275,20 @@ struct ReadOnlyFileDiffView: View {
                 readOnly: true,
                 presentation: presentation,
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
-                colorsSyntax: colorsSyntax && colorsDiffSyntax,
-                viewMode: viewMode
+                colorsSyntax: colorsSyntax && colorsDiffSyntax
             ) { _, _ in }
+
+        case .sideBySide(let file):
+            DiffSideBySideView(
+                file: file,
+                style: style,
+                syntax: rendering?.syntax,
+                highlights: rendering?.highlights(of: file) ?? [:],
+                selections: [],
+                enabled: false,
+                readOnly: true,
+                colorsSyntax: colorsSyntax && colorsDiffSyntax
+            )
         }
     }
 }

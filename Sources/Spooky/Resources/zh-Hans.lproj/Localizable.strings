@@ -870,6 +870,7 @@
 "diff.oneUp" = "单张";
 "diff.old" = "旧版";
 "diff.new" = "新版";
+"diff.unchangedLines" = "⋯ %d 行未改动";
 "diff.oldLabel" = "旧版";
 "diff.newLabel" = "新版";
 "diff.loadingImage" = "正在加载图片数据…";

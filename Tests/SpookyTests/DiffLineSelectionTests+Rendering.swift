@@ -116,8 +116,8 @@ extension DiffLineSelectionTests {
         let emphasized = PaletteColor(hex: added.hex, alpha: min(1, added.alpha + 0.25)).nsColor
         let expected = syntax ? emphasized : added.calibratedNSColor
 
-        #expect(view.backgroundColor(for: try #require(content.rows[3].line)) == expected)
-        #expect(view.backgroundColor(for: try #require(content.rows[4].line)) == nil)
+        #expect(view.backgroundColor(for: content.rows[3].line) == expected)
+        #expect(view.backgroundColor(for: content.rows[4].line) == nil)
         #expect(view.document.selectedRange() == NSRange(location: 2, length: 10))
 
         // 取消选择后恢复原来的前景色

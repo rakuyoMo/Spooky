@@ -132,7 +132,14 @@ final class DiffGutterView: NSView {
         if let focusedID { setNeedsDisplay(frame(for: focusedID)) }
         focusedID = id
         let rect = frame(for: id)
-        if !rect.isNull { scrollToVisible(rect) }
+
+        // 两栏的块里两栏各自平移，由块按两栏的对应关系换算外层的滚动位置
+        if let block = owner?.superview?.superview as? DiffSideBySideBlock, !rect.isNull {
+            block.scrollToVisible(rect, in: self)
+        } else if !rect.isNull {
+            scrollToVisible(rect)
+        }
+
         setNeedsDisplay(rect)
     }
 
@@ -210,17 +217,17 @@ final class DiffGutterView: NSView {
     func lineID(at point: CGPoint) -> Int? {
         guard let row = owner?.textLayout?.row(at: point) else { return nil }
 
-        return owner?.content?.rows[row.index].line?.lineID
+        return owner?.content?.rows[row.index].line.lineID
     }
 
-    /// 一个显示行在行选择模型里的位置；两栏视图的空白格没有。
+    /// 一个显示行在行选择模型里的位置；行号超出本栏的显示行时没有。
     func position(atRow index: Int) -> Int? {
         guard let rows = owner?.content?.rows, rows.indices.contains(index) else { return nil }
 
         return rows[index].position
     }
 
-    /// 一个显示行对应的可选逻辑行；上下文行与空白格没有。
+    /// 一个显示行对应的可选逻辑行；上下文行没有。
     func selectableID(atRow index: Int) -> Int? {
         guard
             let position = position(atRow: index),
@@ -235,7 +242,7 @@ final class DiffGutterView: NSView {
         guard let content = owner?.content, let layout = owner?.textLayout else { return .zero }
 
         return layout.rows
-            .filter { content.rows[$0.index].line?.lineID == id }
+            .filter { content.rows[$0.index].line.lineID == id }
             .reduce(CGRect.null) {
                 $0.union(CGRect(
                     x: 0,

@@ -870,6 +870,7 @@
 "diff.oneUp" = "한 장씩 보기";
 "diff.old" = "이전";
 "diff.new" = "새로운";
+"diff.unchangedLines" = "⋯ 변경되지 않은 %d줄";
 "diff.oldLabel" = "이전";
 "diff.newLabel" = "새로운";
 "diff.loadingImage" = "이미지 데이터를 불러오는 중…";

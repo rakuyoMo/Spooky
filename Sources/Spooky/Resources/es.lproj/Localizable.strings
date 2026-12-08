@@ -870,6 +870,7 @@
 "diff.oneUp" = "De una en una";
 "diff.old" = "Anterior";
 "diff.new" = "Nueva";
+"diff.unchangedLines" = "⋯ %d líneas sin cambios";
 "diff.oldLabel" = "ANTERIOR";
 "diff.newLabel" = "NUEVA";
 "diff.loadingImage" = "Cargando datos de imagen…";

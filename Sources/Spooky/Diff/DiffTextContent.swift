@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 
 // MARK: - DiffTextContent
@@ -7,16 +8,16 @@ import SpookyMacAdapters
 struct DiffTextContent {
     /// 一个显示行在整块中的范围，以及行内显示字符到原文的映射。
     struct Row {
-        /// 逻辑行、提示种类与行号；两栏视图里的空白格没有。
-        let line: DiffDisplayLine?
+        /// 逻辑行、提示种类与行号。
+        let line: DiffDisplayLine
 
-        /// 在行选择模型里的显示行位置；空白格没有。
-        let position: Int?
+        /// 在行选择模型里的显示行位置，即在整块显示行里的序号。
+        let position: Int
 
         /// 含末尾 LF 的显示范围。
         let range: NSRange
 
-        /// 含末尾 LF 的原文范围；空白格没有原文。
+        /// 含末尾 LF 的原文范围。
         let sourceRange: NSRange
 
         /// 行内字符映射，包含末尾 LF。
@@ -56,25 +57,33 @@ struct DiffTextContent {
     /// 行号的列数：单栏每个版本一列，两栏的一栏只有本侧一列。
     let columns: Int
 
+    /// 两栏视图里整块分成的段，两栏按它对应同步滚动；单栏为空。
+    let segments: [SpookyDomain.DiffSegment]
+
     /// 通过共用行渲染器构造整块正文，同时保留语法色和行内高亮底色。
     ///
     /// - Parameters:
     ///   - hunk: 原始补丁块。
-    ///   - side: 两栏视图里只排这一侧的各排，没有对应行的排是一个空行；单栏为 nil。
+    ///   - side: 两栏视图里只连续排这一侧的显示行；单栏为 nil。
     ///   - style: 字体、颜色与显示设置。
     ///   - syntax: 两侧全文的语法片段。
     ///   - highlights: 逻辑行上的行内高亮。
     ///   - rendered: 两栏视图里两栏共用的已渲染行；单栏为 nil。
+    ///   - columnWidth: 两栏视图里整个文件共用的行号列宽；为 nil 时按本块的最大行号取。
     init(
         hunk: DiffHunk,
         side: DiffSideBySideRow.Side? = nil,
         style: TextStyle,
         syntax: DiffSyntax?,
         highlights: [Int: [Range<Int>]],
-        rendered: RenderedRows? = nil
+        rendered: RenderedRows? = nil,
+        columnWidth: CGFloat? = nil
     ) {
         let display = DiffDisplayLine.rows(in: hunk)
         let attributes = Self.attributes(style: style)
+
+        // 两栏把整块分成未改动的段与改动组，每栏依次取各段在本侧的显示行
+        let segments = side == nil ? [] : SpookyDomain.DiffSegment.segments(in: display)
 
         let content = NSMutableAttributedString()
         let original = NSMutableString()
@@ -82,24 +91,9 @@ struct DiffTextContent {
 
         let lines = Dictionary(uniqueKeysWithValues: hunk.lines.map { ($0.id, $0) })
 
-        for cell in Self.cells(display, in: hunk, side: side) {
+        for (row, position) in Self.cells(display, segments: segments, side: side) {
             let start = content.length
             let sourceStart = original.length
-
-            guard let (row, position) = cell else {
-                // 空白格只占一个空行，没有原文，也不参与复制
-                content.append(NSAttributedString(string: "\n", attributes: attributes))
-
-                mapped.append(Row(
-                    line: nil,
-                    position: nil,
-                    range: NSRange(location: start, length: 1),
-                    sourceRange: NSRange(location: sourceStart, length: 0),
-                    mapping: TextSourceMap()
-                ))
-
-                continue
-            }
 
             // 两栏里另一栏已经渲染过的显示行直接取用，没有的现在渲染并记下
             let piece = rendered?.rows[position] ?? Self.rendered(
@@ -129,9 +123,10 @@ struct DiffTextContent {
         source = Array((original as String).utf16)
         attributed = content
         rows = mapped
+        self.segments = segments
 
-        // 两栏按整块的最大行号取同一个列宽，两侧正文的折行宽度因此相同
-        columnWidth = DiffDisplayLine.columnWidth(in: display, font: style.theme.font)
+        // 两栏的各块共用整个文件的列宽，各块的行号栏与正文上下对齐
+        self.columnWidth = columnWidth ?? DiffDisplayLine.columnWidth(in: display, font: style.theme.font)
         columns = side == nil ? (display.first?.numbers.count ?? 2) : 1
     }
 
@@ -148,19 +143,19 @@ struct DiffTextContent {
         ]
     }
 
-    /// 按显示顺序排出各格：单栏是全部显示行，位置就是自己的序号；两栏的一栏取各排在这一侧的格。
+    /// 按显示顺序排出各行：单栏是全部显示行，位置就是自己的序号；两栏的一栏依次取各段在这一侧的显示行。
     private static func cells(
         _ display: [DiffDisplayLine],
-        in hunk: DiffHunk,
+        segments: [SpookyDomain.DiffSegment],
         side: DiffSideBySideRow.Side?
-    ) -> [(line: DiffDisplayLine, position: Int)?] {
+    ) -> [(line: DiffDisplayLine, position: Int)] {
         guard let side else {
             return display.enumerated().map { (line: $1, position: $0) }
         }
 
-        return DiffSideBySideRow.rows(in: hunk).map { row in
-            row[side].map { (line: $0.line, position: $0.position) }
-        }
+        return segments
+            .flatMap { side == .old ? $0.old : $0.new }
+            .map { (line: display[$0], position: $0) }
     }
 
     /// 经共用行渲染器渲染一个显示行，连同末尾的 LF 与字符映射。
@@ -214,7 +209,7 @@ struct DiffTextContent {
 
         var result = ""
 
-        for row in rows where row.line != nil {
+        for row in rows {
             let intersection = NSIntersectionRange(range, row.range)
             guard intersection.length > 0 else { continue }
 

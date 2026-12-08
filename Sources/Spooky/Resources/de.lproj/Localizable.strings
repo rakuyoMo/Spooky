@@ -870,6 +870,7 @@
 "diff.oneUp" = "Einzeln";
 "diff.old" = "Alt";
 "diff.new" = "Neu";
+"diff.unchangedLines" = "⋯ %d unveränderte Zeilen";
 "diff.oldLabel" = "ALT";
 "diff.newLabel" = "NEU";
 "diff.loadingImage" = "Bilddaten werden geladen …";
