@@ -33,46 +33,24 @@ public struct DiffSideBySideRow: Sendable, Equatable {
 
     /// 把一个普通补丁的块排成两栏的各排。
     ///
-    /// 被上下文行隔开的每段连续改动是一组，分组与 `InlineDiff` 相同：组内第 i 个删除行与第 i 个新增行同排，
+    /// 按 `DiffSegment` 分段：未改动的行在两侧各出现一次；改动组里第 i 个删除行与第 i 个新增行同排，
     /// 多出来的行对着空白格。无换行提示排在所属行的下一排，留在所属行的那一侧。
     ///
     /// - Parameter hunk: 已解析的块。
     /// - Returns: 按显示顺序排列的各排。
     public static func rows(in hunk: DiffHunk) -> [Self] {
-        var result: [Self] = []
-        var old: [Cell] = []
-        var new: [Cell] = []
+        let display = DiffDisplayLine.rows(in: hunk)
 
-        // 提示行没有前缀，归到它前面那一行的一侧
-        var owner: UInt8 = 32
-
-        for (position, row) in DiffDisplayLine.rows(in: hunk).enumerated() {
-            owner = row.prefix ?? owner
-
-            switch owner {
-            case 45:
-                old.append(Cell(line: row.keeping(row.numbers.first), position: position))
-
-            case 43:
-                new.append(Cell(line: row.keeping(row.numbers.last), position: position))
-
-            default:
-                // 上下文行结束当前一组，自己在两侧各出现一次
-                result += paired(old, new)
-                old.removeAll()
-                new.removeAll()
-
-                result.append(Self(
-                    old: Cell(line: row.keeping(row.numbers.first), position: position),
-                    new: Cell(line: row.keeping(row.numbers.last), position: position)
-                ))
-            }
+        // 每段两侧的行配成排，每格只留本侧的一列行号：旧版一侧取第一列，新版一侧取最后一列
+        return DiffSegment.segments(in: display).flatMap { segment in
+            paired(
+                segment.old.map { Cell(line: display[$0].keeping(display[$0].numbers.first), position: $0) },
+                segment.new.map { Cell(line: display[$0].keeping(display[$0].numbers.last), position: $0) }
+            )
         }
-
-        return result + paired(old, new)
     }
 
-    /// 一组改动两侧的格按顺序配成排，较短的一侧用空白格补齐。
+    /// 一段两侧的格按顺序配成排，较短的一侧用空白格补齐。
     private static func paired(_ old: [Cell], _ new: [Cell]) -> [Self] {
         (0 ..< max(old.count, new.count)).map {
             Self(
