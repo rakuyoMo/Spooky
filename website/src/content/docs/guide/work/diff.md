@@ -9,7 +9,7 @@ Select a file in the Working Copy, and the right column shows its diff: what cha
 
 A diff is split into chunks. A chunk is a group of changed lines with a few unchanged lines around them. Its header line tells where the chunk is in the file.
 
-- Added lines are green, and removed lines are red. The two columns of line numbers are for the old and the new version of the file.
+- Added lines are green, and removed lines are red. The two columns of line numbers are for the old and the new version of the file. In the :ui[diff.view.sideBySide] view, each side has only its own line numbers, next to the middle.
 - When a file has both staged and unstaged changes, switch between them with :ui[working.unstaged] and :ui[working.staged] at the top of the column. A side with no changes is dimmed.
 - The bar below the diff shows the number of chunks and how many lines were added and removed.
 - For an image, the diff shows the old and new picture. :ui[diff.twoUp] puts them side by side. :ui[diff.oneUp] shows one at a time, and you switch between :ui[diff.old] and :ui[diff.new].
@@ -21,11 +21,19 @@ A very large diff can make the window slow, so Spooky asks first: :ui[working.la
 Spooky shows a diff in one of two views:
 
 - :ui[diff.view.unified] puts the old and new lines in one column: the removed lines of each change, then the added ones. This is the default.
-- :ui[diff.view.sideBySide] puts the old version on the left and the new one on the right, so the removed and added lines of a change sit next to each other. Where one side has more lines, the other side is blank.
+- :ui[diff.view.sideBySide] puts the old version on the left and the new one on the right. Each side runs straight down, with no blank rows.
 
 ::screenshot[A diff in one column, with removed lines in red and the added lines in green below them.]{name="diff-unified" frame="closeup"}
 
-::screenshot[The same diff in two columns, with the old version on the left, the new one on the right, and a blank row beside an added line.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[The same diff in two columns, with the old version on the left and the new one on the right. Both changes are blue, with a band joining their two sides across the middle and the changed words marked.]{name="diff-side-by-side" frame="closeup"}
+
+In the :ui[diff.view.sideBySide] view:
+
+- A change is red when it only removes lines, green when it only adds lines, and blue when it has lines on both sides.
+- A band in the middle joins the two sides of each change. Where one side has no lines, a thin line in the same color marks the spot.
+- In a blue change, the words that changed are marked in full color: red for removed, green for added, and blue for changed. The rest of the change is lighter. If nothing in it stayed the same, no words are marked.
+- The two sides scroll together, with one scroll bar. In a change, the shorter side stops and waits for the other, and the two line up about a third of the way down.
+- There are no chunk header lines. Between two chunks, the unchanged lines fold into one row with a wavy line across it, such as :ui[diff.unchangedLines]{1="12"}. Click the row to show those lines in place.
 
 To switch, choose a view from :ui[menu.view > diff.viewMenu]. Or open :ui[app.name > settings.title] › :ui[settings.text] and click a picture in the :ui[text.diffView] row.
 
@@ -76,6 +84,13 @@ Each chunk has buttons at the right end of its header line:
 
 The chunk moves to the other side right away. The rest of the file stays where it was.
 
+The :ui[diff.view.sideBySide] view has no chunk headers. Instead, each change has icons next to the line number of its first line:
+
+- On the :ui[working.unstaged] side: » on the left discards the change, and + on the right stages it.
+- On the :ui[working.staged] side: − on the right unstages it. The left side has no icon.
+
+Hold the pointer over an icon to see what it does, such as :ui[working.stageGroup]. An icon that can’t be used is dimmed.
+
 ## Stage lines {#lines}
 
 When a chunk mixes changes for different commits, stage only some of its lines.
@@ -88,10 +103,11 @@ When a chunk mixes changes for different commits, stage only some of its lines.
 
 Only changed lines can be selected. Each chunk has its own selection, and its buttons work on the lines selected in it. On the :ui[working.staged] side, the button is :ui[working.unstageLines].
 
-In the :ui[diff.view.sideBySide] view, click line numbers in the left column for removed lines and in the right column for added lines. The chunk’s buttons work on the lines selected in both columns. Two things work differently:
+In the :ui[diff.view.sideBySide] view, click line numbers in the left column for removed lines and in the right column for added lines. Some things work differently there:
 
 - Dragging selects lines only in the column where you start.
 - A <kbd>⇧</kbd>-click selects the lines in between in one column when both clicks are in that column, and in both columns when they aren’t.
+- There are no chunk buttons. The icons of a change work on the lines selected in it, and their names change to match, such as :ui[working.stageLines]. With nothing selected in the change, they work on the whole change.
 
 ## Discard changes {#discard}
 
@@ -99,7 +115,7 @@ Discarding throws away changes you don’t want to keep.
 
 - **A file**: right-click it and choose :ui[working.discard.menu] from the menu, or choose :ui[workspace.title > working.discardMenu] (<kbd>⇧⌘⌫</kbd>).
 - **Everything**: choose :ui[workspace.title > working.discardAllMenu] from the menu bar.
-- **A chunk or some lines**: click :ui[working.discardChunk] or :ui[working.discardLines] in the chunk header.
+- **A chunk or some lines**: click :ui[working.discardChunk] or :ui[working.discardLines] in the chunk header. In the :ui[diff.view.sideBySide] view, click » next to a change.
 
 For files, Spooky asks first. Tracked files go back to how they were in the last commit, including any staged changes. New files go to the Trash. Click :ui[working.discard] or :ui[working.discardAll.submit] to go ahead.
 

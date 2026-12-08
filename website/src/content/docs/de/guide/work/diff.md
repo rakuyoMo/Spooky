@@ -9,7 +9,7 @@ Wählen Sie in der Arbeitskopie eine Datei aus, und die rechte Spalte zeigt ihre
 
 Ein Diff ist in Blöcke unterteilt. Ein Block ist eine Gruppe geänderter Zeilen mit einigen unveränderten Zeilen darum herum. Seine Kopfzeile gibt an, wo der Block in der Datei liegt.
 
-- Hinzugefügte Zeilen sind grün, entfernte Zeilen rot. Die beiden Spalten mit Zeilennummern gehören zur alten und zur neuen Version der Datei.
+- Hinzugefügte Zeilen sind grün, entfernte Zeilen rot. Die beiden Spalten mit Zeilennummern gehören zur alten und zur neuen Version der Datei. In der Ansicht :ui[diff.view.sideBySide] hat jede Seite nur ihre eigenen Zeilennummern, zur Mitte hin.
 - Hat eine Datei gestagte und nicht gestagte Änderungen, wechseln Sie oben in der Spalte mit :ui[working.unstaged] und :ui[working.staged] zwischen ihnen. Eine Seite ohne Änderungen ist abgeblendet.
 - Die Leiste unter dem Diff zeigt die Anzahl der Blöcke und wie viele Zeilen hinzugefügt und entfernt wurden.
 - Bei einem Bild zeigt der Diff das alte und das neue Bild. :ui[diff.twoUp] stellt sie nebeneinander. :ui[diff.oneUp] zeigt jeweils eines, und Sie wechseln zwischen :ui[diff.old] und :ui[diff.new].
@@ -21,11 +21,19 @@ Ein sehr großer Diff kann das Fenster langsam machen, deshalb fragt Spooky vorh
 Spooky zeigt einen Diff in einer von zwei Ansichten:
 
 - :ui[diff.view.unified] setzt alte und neue Zeilen in eine Spalte: bei jeder Änderung zuerst die entfernten Zeilen, dann die hinzugefügten. Das ist der Standard.
-- :ui[diff.view.sideBySide] setzt die alte Version nach links und die neue nach rechts, sodass entfernte und hinzugefügte Zeilen einer Änderung nebeneinander stehen. Hat eine Seite mehr Zeilen, bleibt die andere dort leer.
+- :ui[diff.view.sideBySide] setzt die alte Version nach links und die neue nach rechts. Jede Seite läuft ohne Leerzeilen durchgehend nach unten.
 
 ::screenshot[Ein Diff in einer Spalte, mit entfernten Zeilen in Rot und darunter den hinzugefügten in Grün.]{name="diff-unified" frame="closeup"}
 
-::screenshot[Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue, mit einem leeren Feld neben einer hinzugefügten Zeile.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue. Beide Änderungen sind blau, ein Band in der Mitte verbindet ihre zwei Seiten, und die geänderten Wörter sind markiert.]{name="diff-side-by-side" frame="closeup"}
+
+In der Ansicht :ui[diff.view.sideBySide] gilt:
+
+- Eine Änderung ist rot, wenn sie nur Zeilen entfernt, grün, wenn sie nur Zeilen hinzufügt, und blau, wenn sie auf beiden Seiten Zeilen hat.
+- Ein Band in der Mitte verbindet die beiden Seiten jeder Änderung. Hat eine Seite keine Zeilen, markiert dort eine dünne Linie in derselben Farbe die Stelle.
+- In einer blauen Änderung sind die geänderten Wörter in voller Farbe markiert: rot für entfernt, grün für hinzugefügt, blau für geändert. Der Rest der Änderung ist heller. Ist nichts darin gleich geblieben, werden keine Wörter markiert.
+- Beide Seiten scrollen zusammen, mit einer Scrollleiste. Innerhalb einer Änderung hält die kürzere Seite an und wartet auf die andere, und die beiden stehen etwa ein Drittel unterhalb des oberen Rands auf gleicher Höhe.
+- Es gibt keine Kopfzeilen der Blöcke. Zwischen zwei Blöcken werden die unveränderten Zeilen zu einer Zeile mit einer Wellenlinie zusammengefaltet, etwa :ui[diff.unchangedLines]{1="12"}. Klicken Sie darauf, um die Zeilen an Ort und Stelle anzuzeigen.
 
 Zum Umschalten wählen Sie eine Ansicht unter :ui[menu.view > diff.viewMenu]. Oder öffnen Sie :ui[app.name > settings.title] › :ui[settings.text] und klicken Sie in der Zeile :ui[text.diffView] auf ein Bild.
 
@@ -76,6 +84,13 @@ Jeder Block hat Tasten am rechten Ende seiner Kopfzeile:
 
 Der Block wechselt sofort auf die andere Seite. Der Rest der Datei bleibt, wo er war.
 
+Die Ansicht :ui[diff.view.sideBySide] hat keine Kopfzeilen. Stattdessen hat jede Änderung Symbole neben der Zeilennummer ihrer ersten Zeile:
+
+- Auf der Seite :ui[working.unstaged]: » links verwirft die Änderung, + rechts stagt sie.
+- Auf der Seite :ui[working.staged]: − rechts unstagt sie. Links gibt es kein Symbol.
+
+Halten Sie den Zeiger über ein Symbol, um zu sehen, was es tut, etwa :ui[working.stageGroup]. Ein Symbol, das sich nicht verwenden lässt, ist abgeblendet.
+
 ## Zeilen stagen {#lines}
 
 Wenn ein Block Änderungen für verschiedene Commits mischt, stagen Sie nur einige seiner Zeilen.
@@ -88,10 +103,11 @@ Wenn ein Block Änderungen für verschiedene Commits mischt, stagen Sie nur eini
 
 Nur geänderte Zeilen lassen sich auswählen. Jeder Block hat seine eigene Auswahl, und seine Tasten wirken auf die darin ausgewählten Zeilen. Auf der Seite :ui[working.staged] heißt die Taste :ui[working.unstageLines].
 
-In der Ansicht :ui[diff.view.sideBySide] klicken Sie für entfernte Zeilen auf die Zeilennummern der linken Spalte, für hinzugefügte auf die der rechten. Die Tasten des Blocks wirken auf die ausgewählten Zeilen beider Spalten. Zwei Dinge sind anders:
+In der Ansicht :ui[diff.view.sideBySide] klicken Sie für entfernte Zeilen auf die Zeilennummern der linken Spalte, für hinzugefügte auf die der rechten. Einiges ist dort anders:
 
 - Ziehen wählt nur Zeilen in der Spalte aus, in der Sie beginnen.
 - Ein Klick bei gedrückter <kbd>⇧</kbd>-Taste wählt die Zeilen dazwischen nur in einer Spalte aus, wenn beide Klicks in dieser Spalte liegen. Liegen sie in verschiedenen Spalten, wählt er die Zeilen dazwischen in beiden aus.
+- Es gibt keine Tasten des Blocks. Die Symbole einer Änderung wirken auf die darin ausgewählten Zeilen, und ihre Namen ändern sich entsprechend, etwa zu :ui[working.stageLines]. Ist in der Änderung nichts ausgewählt, wirken sie auf die ganze Änderung.
 
 ## Änderungen verwerfen {#discard}
 
@@ -99,7 +115,7 @@ Beim Verwerfen entfernen Sie Änderungen, die Sie nicht behalten möchten.
 
 - **Eine Datei**: Klicken Sie mit der rechten Maustaste darauf und wählen Sie :ui[working.discard.menu] aus dem Menü, oder wählen Sie :ui[workspace.title > working.discardMenu] (<kbd>⇧⌘⌫</kbd>).
 - **Alles**: Wählen Sie :ui[workspace.title > working.discardAllMenu] in der Menüleiste.
-- **Ein Block oder einige Zeilen**: Klicken Sie in der Kopfzeile des Blocks auf :ui[working.discardChunk] oder :ui[working.discardLines].
+- **Ein Block oder einige Zeilen**: Klicken Sie in der Kopfzeile des Blocks auf :ui[working.discardChunk] oder :ui[working.discardLines]. In der Ansicht :ui[diff.view.sideBySide] klicken Sie auf » neben einer Änderung.
 
 Bei Dateien fragt Spooky vorher nach. Verfolgte Dateien kehren zum Stand des letzten Commits zurück, einschließlich aller gestagten Änderungen. Neue Dateien kommen in den Papierkorb. Klicken Sie auf :ui[working.discard] oder :ui[working.discardAll.submit], um fortzufahren.
 

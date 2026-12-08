@@ -173,7 +173,10 @@ Drücken Sie in der Arbeitskopie <kbd>Tab</kbd>, bis die Zeilennummern eines Blo
 | <kbd>Leertaste</kbd> | Wählt die Zeile aus oder hebt die Auswahl auf |
 | <kbd>Tab</kbd> oder <kbd>⇧Tab</kbd> | Verlässt die Zeilennummern |
 
-In der Ansicht :ui[diff.view.sideBySide] erhalten die Zeilennummern jeder Spalte den Fokus für sich, und <kbd>↑</kbd> <kbd>↓</kbd> bewegen nur zwischen den Zeilen dieser Spalte.
+In der Ansicht :ui[diff.view.sideBySide]:
+
+- <kbd>Tab</kbd> geht die Blöcke von oben nach unten durch. In jedem Block geht es vom alten Text zu den alten Zeilennummern, den neuen Zeilennummern und dann zum neuen Text.
+- Die Zeilennummern jeder Spalte erhalten den Fokus für sich, und <kbd>↑</kbd> <kbd>↓</kbd> bewegen nur zwischen den Zeilen dieser Spalte.
 
 Mit der Maus halten Sie <kbd>⇧</kbd> gedrückt und klicken auf eine Zeilennummer, um alle Zeilen dazwischen auszuwählen. Siehe [Zeilen stagen](/guide/work/diff/#lines).
 

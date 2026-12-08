@@ -9,7 +9,7 @@ description: "檢視檔案裡改了什麼，調整 Diff 的顯示方式，按檔
 
 Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒改的內容。區塊的標題行寫明這一塊在檔案裡的位置。
 
-- 新增的行是綠色，刪掉的行是紅色。行號有兩欄，分別對應檔案的舊版與新版。
+- 新增的行是綠色，刪掉的行是紅色。行號有兩欄，分別對應檔案的舊版與新版。在 :ui[diff.view.sideBySide] 視圖裡，每欄只顯示本欄的行號，貼著中間。
 - 檔案既有已暫存的變更，也有沒暫存的變更時，用這一欄頂端的 :ui[working.unstaged] 與 :ui[working.staged] 切換。沒有變更的一側是灰的。
 - Diff 下面的底欄顯示一共幾個區塊，增加和刪除了多少行。
 - 圖片的 Diff 顯示新舊兩張圖。:ui[diff.twoUp] 把兩張並排放，:ui[diff.oneUp] 一次顯示一張，在 :ui[diff.old] 與 :ui[diff.new] 之間切換。
@@ -21,11 +21,19 @@ Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒
 Diff 有兩種視圖：
 
 - :ui[diff.view.unified] 把舊行與新行排在同一欄裡：每處變更先是刪掉的行，接著是新增的行。這是預設的視圖。
-- :ui[diff.view.sideBySide] 把舊版放在左邊、新版放在右邊，同一處變更裡刪掉的行與新增的行並排對著。一邊的行多出來時，另一邊對著的是空白。
+- :ui[diff.view.sideBySide] 把舊版放在左邊、新版放在右邊。兩欄各自從上往下連續排，中間不墊空行。
 
 ::screenshot[排在一欄裡的 Diff：刪掉的行是紅色，下面接著綠色的新增行。]{name="diff-unified" frame="closeup"}
 
-::screenshot[同一處變更排成兩欄：左邊是舊版，右邊是新版，新增的一行左邊對著空白格。]{name="diff-side-by-side" frame="closeup"}
+::screenshot[同一處變更排成兩欄：左邊是舊版，右邊是新版。兩組變更都是藍色，中間各有一條色帶連起兩欄，改了的字詞單獨標出。]{name="diff-side-by-side" frame="closeup"}
+
+在 :ui[diff.view.sideBySide] 視圖裡：
+
+- 一組變更只刪了行時是紅色，只加了行時是綠色，兩邊都有行時是藍色。
+- 中間有一條色帶，把同一組變更在兩欄裡的行連起來。一邊沒有行時，這一邊在對應的位置畫一條同色的細線。
+- 藍色的一組裡，改了的字詞按刪掉、新增、修改分別用紅、綠、藍的整色標出，其餘部分顏色變淡。整組都變了時不標字詞。
+- 兩欄一起捲動，只有一條捲軸。同一組變更裡，較短的一欄停住等另一欄，兩欄的這一組在上方約三分之一處對齊。
+- 不顯示區塊的標題行。兩個區塊之間沒改的行收合成一行，一條波浪線橫貫這一行，例如 :ui[diff.unchangedLines]{1="12"}。按一下，這些行就在原處展開。
 
 要切換，從 :ui[menu.view > diff.viewMenu] 裡選一種。也可以打開 :ui[app.name > settings.title] › :ui[settings.text]，在 :ui[text.diffView] 一列按一下一張圖。
 
@@ -76,6 +84,13 @@ Diff 有兩種視圖：
 
 按了以後，這一塊馬上移到另一側，檔案裡其餘的變更不動。
 
+:ui[diff.view.sideBySide] 視圖裡沒有區塊的標題行，改用每組變更首行行號旁邊的圖示：
+
+- 在 :ui[working.unstaged] 一側：左欄的 » 捨棄這組變更，右欄的 + 暫存它。
+- 在 :ui[working.staged] 一側：右欄的 − 取消暫存它，左欄沒有圖示。
+
+把指標停在圖示上，可以看到它的作用，例如 :ui[working.stageGroup]。用不了的圖示顏色變淡。
+
 ## 暫存行 {#lines}
 
 一個區塊裡混著屬於不同提交的變更時，可以只暫存其中幾行。
@@ -88,10 +103,11 @@ Diff 有兩種視圖：
 
 只有變更的行能選取。每個區塊各有各的選取範圍，區塊上的按鈕只對這一塊裡選取的行有作用。在 :ui[working.staged] 一側，按鈕是 :ui[working.unstageLines]。
 
-在 :ui[diff.view.sideBySide] 視圖裡，刪掉的行按左欄的行號，新增的行按右欄的行號。區塊上的按鈕對兩欄裡選取的行都有作用。有兩點不一樣：
+在 :ui[diff.view.sideBySide] 視圖裡，刪掉的行按左欄的行號，新增的行按右欄的行號。有幾點不一樣：
 
 - 在行號上拖過去時，只選取按下的那一欄裡的行。
 - 按住 <kbd>⇧</kbd> 再按時，兩次按的行在同一欄，只選取這一欄裡中間的行；不在同一欄，兩欄裡中間的行都選取。
+- 沒有區塊上的按鈕。一組變更的圖示只對這組裡選取的行有作用，名稱也隨之變化，例如 :ui[working.stageLines]。組裡沒有選取的行時，圖示對整組有作用。
 
 ## 捨棄變更 {#discard}
 
@@ -99,7 +115,7 @@ Diff 有兩種視圖：
 
 - **一個檔案**：在它上面按右鍵，選 :ui[working.discard.menu]；或者選 :ui[workspace.title > working.discardMenu]（<kbd>⇧⌘⌫</kbd>）。
 - **全部變更**：選 :ui[workspace.title > working.discardAllMenu]。
-- **一個區塊或幾行**：按一下區塊標題行上的 :ui[working.discardChunk] 或 :ui[working.discardLines]。
+- **一個區塊或幾行**：按一下區塊標題行上的 :ui[working.discardChunk] 或 :ui[working.discardLines]。在 :ui[diff.view.sideBySide] 視圖裡，按一下一組變更旁邊的 »。
 
 捨棄檔案時，Spooky 會先問你。已追蹤的檔案回到最後一次提交時的樣子，已暫存的變更也一起丟掉。新檔案移到垃圾桶。按一下 :ui[working.discard] 或 :ui[working.discardAll.submit] 繼續。
 

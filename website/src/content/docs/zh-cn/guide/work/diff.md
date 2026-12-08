@@ -9,7 +9,7 @@ description: "查看文件里改了什么，调整 Diff 的显示方式，按文
 
 Diff 分成一个个块。块是一组改动的行，前后带几行没改的内容。块的标题行写明这一块在文件里的位置。
 
-- 新增的行是绿色，删掉的行是红色。行号有两列，分别对应文件的旧版与新版。
+- 新增的行是绿色，删掉的行是红色。行号有两列，分别对应文件的旧版与新版。在 :ui[diff.view.sideBySide] 视图里，每栏只显示本栏的行号，贴着中间。
 - 文件既有已暂存的改动，也有没暂存的改动时，用这一栏顶部的 :ui[working.unstaged] 与 :ui[working.staged] 切换。没有改动的一侧是灰的。
 - Diff 下面的底栏显示一共几个块，增加和删除了多少行。
 - 图片的 Diff 显示新旧两张图。:ui[diff.twoUp] 把两张并排放，:ui[diff.oneUp] 一次显示一张，在 :ui[diff.old] 与 :ui[diff.new] 之间切换。
@@ -21,11 +21,19 @@ Diff 分成一个个块。块是一组改动的行，前后带几行没改的内
 Diff 有两种视图：
 
 - :ui[diff.view.unified] 把旧行与新行排在同一栏里：每处改动先是删掉的行，接着是新增的行。这是默认的视图。
-- :ui[diff.view.sideBySide] 把旧版放在左边、新版放在右边，同一处改动里删掉的行与新增的行并排对着。一边的行多出来时，另一边对着的是空白。
+- :ui[diff.view.sideBySide] 把旧版放在左边、新版放在右边。两栏各自从上往下连续排，中间不垫空行。
 
 ::screenshot[排在一栏里的 Diff：删掉的行是红色，下面接着绿色的新增行。]{name="diff-unified" frame="closeup"}
 
-::screenshot[同一处改动排成两栏：左边是旧版，右边是新版，新增的一行左边对着空白格。]{name="diff-side-by-side" frame="closeup"}
+::screenshot[同一处改动排成两栏：左边是旧版，右边是新版。两组改动都是蓝色，中间各有一条色带连起两栏，改了的词单独标出。]{name="diff-side-by-side" frame="closeup"}
+
+在 :ui[diff.view.sideBySide] 视图里：
+
+- 一组改动只删了行时是红色，只加了行时是绿色，两边都有行时是蓝色。
+- 中间有一条色带，把同一组改动在两栏里的行连起来。一边没有行时，这一边在对应的位置画一条同色的细线。
+- 蓝色的一组里，改了的词按删掉、新增、修改分别用红、绿、蓝的整色标出，其余部分颜色变淡。整组都变了时不标词。
+- 两栏一起滚，只有一条滚动条。同一组改动里，较短的一栏停住等另一栏，两栏的这一组在上方约三分之一处对齐。
+- 不显示块的标题行。两个块之间没改的行折叠成一行，一条波浪线横贯这一行，比如 :ui[diff.unchangedLines]{1="12"}。点一下，这些行就在原处展开。
 
 要切换，从 :ui[menu.view > diff.viewMenu] 里选一种。也可以打开 :ui[app.name > settings.title] › :ui[settings.text]，在 :ui[text.diffView] 一行点一张图。
 
@@ -76,6 +84,13 @@ Diff 有两种视图：
 
 点了以后，这一块马上移到另一侧，文件里其余的改动不动。
 
+:ui[diff.view.sideBySide] 视图里没有块的标题行，改用每组改动首行行号旁边的图标：
+
+- 在 :ui[working.unstaged] 一侧：左栏的 » 丢弃这组改动，右栏的 + 暂存它。
+- 在 :ui[working.staged] 一侧：右栏的 − 取消暂存它，左栏没有图标。
+
+把指针停在图标上，可以看到它的作用，比如 :ui[working.stageGroup]。用不了的图标颜色变淡。
+
 ## 暂存行 {#lines}
 
 一个块里混着属于不同提交的改动时，可以只暂存其中几行。
@@ -88,10 +103,11 @@ Diff 有两种视图：
 
 只有改动的行能选中。每个块各有各的选择，块上的按钮只对这一块里选中的行起作用。在 :ui[working.staged] 一侧，按钮是 :ui[working.unstageLines]。
 
-在 :ui[diff.view.sideBySide] 视图里，删掉的行点左栏的行号，新增的行点右栏的行号。块上的按钮对两栏里选中的行都起作用。有两点不一样：
+在 :ui[diff.view.sideBySide] 视图里，删掉的行点左栏的行号，新增的行点右栏的行号。有几点不一样：
 
 - 在行号上拖过去时，只选中按下的那一栏里的行。
 - 按住 <kbd>⇧</kbd> 再点时，两次点的行在同一栏，只选中这一栏里中间的行；不在同一栏，两栏里中间的行都选中。
+- 没有块上的按钮。一组改动的图标只对这组里选中的行起作用，名称也随之变化，比如 :ui[working.stageLines]。组里没有选中的行时，图标对整组起作用。
 
 ## 丢弃改动 {#discard}
 
@@ -99,7 +115,7 @@ Diff 有两种视图：
 
 - **一个文件**：右键点按它，选 :ui[working.discard.menu]；或者选 :ui[workspace.title > working.discardMenu]（<kbd>⇧⌘⌫</kbd>）。
 - **全部改动**：选 :ui[workspace.title > working.discardAllMenu]。
-- **一个块或几行**：点块标题行上的 :ui[working.discardChunk] 或 :ui[working.discardLines]。
+- **一个块或几行**：点块标题行上的 :ui[working.discardChunk] 或 :ui[working.discardLines]。在 :ui[diff.view.sideBySide] 视图里，点一组改动旁边的 »。
 
 丢弃文件时，Spooky 会先问你。已跟踪的文件回到最后一次提交时的样子，已暂存的改动也一起扔掉。新文件移到废纸篓。点 :ui[working.discard] 或 :ui[working.discardAll.submit] 继续。
 

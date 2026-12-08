@@ -42,7 +42,7 @@ GitHub Light Default is the default for the light appearance, and GitHub Dark De
 
 The theme selected in the list is the one the current appearance uses. Light and dark each remember their own. To set the theme for the other appearance, switch to it first. Quick Actions can switch themes too, with :ui[quickActions.applyTheme].
 
-::screenshot[The Themes page of the Settings window. The list on the left shows the available themes, with the default theme for the current appearance selected, and the add and remove buttons at the bottom. On the right are a font field with Menlo-Regular 11.0 and a list of text kinds such as Plain Text, Keyword, Type, and Built-in, each in its color. Below the list are the Font Color well and the bold and italic buttons for the selected kind, then color wells labeled Background, Selection, Added, Deleted, Inline Added, and Inline Deleted. At the bottom is a short diff preview of Swift code in these colors, with the changed words highlighted.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 84.4,56.9 80,82.7"}
+::screenshot[The Themes page of the Settings window. The list on the left shows the available themes, with the default theme for the current appearance selected, and the add and remove buttons at the bottom. On the right are a font field with Menlo-Regular 11.0 and a list of text kinds such as Plain Text, Keyword, Type, and Built-in, each in its color. Below the list are the Font Color well and the bold and italic buttons for the selected kind, then color wells labeled Background, Selection, Added, Deleted, Changed, Inline Added, and Inline Deleted. At the bottom is a short diff preview of Swift code in these colors, with the changed words highlighted.]{name="themes" frame="window" markers="13.3,52 9.4,95.3 54.9,17.8 61.1,37.3 84.4,56.9 80,82.7"}
 
 1. The theme list
 2. :ui[themes.add] and :ui[themes.remove]
@@ -56,7 +56,7 @@ The theme selected in the list is the one the current appearance uses. Light and
 1. Click the add button below the list. Spooky adds :ui[themes.newName], with the colors of the default theme for the current appearance, and selects its name.
 2. Type a name and press <kbd>Return</kbd>.
 3. Click the font field to pick a font and size in the font panel.
-4. Select a kind of text in the list, then click :ui[themes.text] to change its color. The two :ui[themes.fontStyle] buttons make it bold or italic. :ui[themes.background], :ui[themes.selection], :ui[themes.added], and :ui[themes.deleted] set the colors around the text. :ui[themes.inlineAdded] and :ui[themes.inlineDeleted] mark the words that changed within a line.
+4. Select a kind of text in the list, then click :ui[themes.text] to change its color. The two :ui[themes.fontStyle] buttons make it bold or italic. :ui[themes.background], :ui[themes.selection], :ui[themes.added], and :ui[themes.deleted] set the colors around the text. :ui[themes.modified] colors the changes that have lines on both sides in the :ui[diff.view.sideBySide] view. :ui[themes.inlineAdded] and :ui[themes.inlineDeleted] mark the words that changed within a line in the :ui[diff.view.unified] view.
 
 To start from any existing theme, right-click it and choose :ui[themes.duplicate]. Spooky selects the copy so you can edit it.
 

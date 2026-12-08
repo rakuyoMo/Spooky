@@ -173,7 +173,10 @@ En la copia de trabajo, pulsa <kbd>Tab</kbd> hasta que los números de línea de
 | <kbd>Espacio</kbd> | Selecciona la línea o anula su selección |
 | <kbd>Tab</kbd> o <kbd>⇧Tab</kbd> | Sale de los números de línea |
 
-En la vista :ui[diff.view.sideBySide], los números de línea de cada columna reciben el foco por separado, y <kbd>↑</kbd> <kbd>↓</kbd> pasan solo entre las líneas de esa columna.
+En la vista :ui[diff.view.sideBySide]:
+
+- <kbd>Tab</kbd> recorre los fragmentos de arriba abajo. En cada uno, pasa del texto antiguo a los números de línea antiguos, luego a los nuevos y por último al texto nuevo.
+- Los números de línea de cada columna reciben el foco por separado, y <kbd>↑</kbd> <kbd>↓</kbd> pasan solo entre las líneas de esa columna.
 
 Con el ratón, mantén pulsada <kbd>⇧</kbd> y haz clic en un número de línea para seleccionar todas las líneas intermedias. Consulta [Añadir líneas al stage](/guide/work/diff/#lines).
 
