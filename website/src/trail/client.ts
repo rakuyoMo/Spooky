@@ -97,15 +97,28 @@ const blockSelector = [
 /** 取来的画；拆掉再开启时不再取第二次。 */
 let artRequest: Promise<TrailArt> | undefined;
 
+/**
+ * 浏览器恢复的滚动距离是不是还原样留着：页面由重新加载或前进、后退打开，小幽灵又跟着页面一起启动时是，
+ * 换过一次定格之后不再是，见 `pin`。
+ */
+let restored = false;
+
 /** 在首页启动小幽灵；访客切换 “减少动态效果” 时跟着拆掉或重新开始。 */
 export function startTrail(): void {
     const root = document.querySelector<HTMLElement>('.trail[data-trail-source]');
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    const [navigation] = performance.getEntriesByType('navigation');
     let stop: (() => void) | undefined;
 
     if (!root) {
         return;
     }
+
+    // 访客要求减少动态效果时小幽灵不跟着页面启动：之后再开启，页面上已经是访客自己滚到的位置
+    restored =
+        !reduce.matches &&
+        navigation instanceof PerformanceNavigationTiming &&
+        (navigation.type === 'reload' || navigation.type === 'back_forward');
 
     const update = (): void => {
         if (reduce.matches) {
@@ -626,11 +639,18 @@ function glideTo(top: number, span: readonly [number, number]): () => void {
  * 换上页面定格的一段，`span` 为空时撤掉：整页内容粘住的位置与垫在它下面的空白写在 `<html>` 上，样式见 `Trail.astro`。
  *
  * 页面已经滚过定格的位置时，粘住的位移一变，视口里的内容会跟着跳：换完再把页面滚到视口顶边仍是原来那个 y 的位置。
+ * 浏览器恢复的滚动距离还原样留着时（见 `restored`）不滚：它是上一次装着定格时记下的，留着它页面才回到原处。
  */
 function pin(root: HTMLElement, span: readonly [number, number] | undefined): void {
     const page = document.documentElement;
     const top = -root.getBoundingClientRect().top;
 
+    // 恢复的滚动距离顶在页面的尽头时，原来的位置还在更远的地方、没能恢复到：照常让视口里的内容不动
+    const kept = restored && scrollY < page.scrollHeight - page.clientHeight - 1;
+
+    restored = false;
+
+    // 粘住的位置与空白的长度写在 `<html>` 上，撤掉时清掉
     if (span) {
         page.style.setProperty('--trail-pin-top', `${-span[0]}px`);
         page.style.setProperty('--trail-pin-length', `${span[1] - span[0]}px`);
@@ -641,7 +661,8 @@ function pin(root: HTMLElement, span: readonly [number, number] | undefined): vo
         delete page.dataset.trailPin;
     }
 
-    if (-root.getBoundingClientRect().top !== top) {
+    // 视口顶边的 y 变了：滚到它仍是原来那个 y 的位置，定格之后的位置要多滚过定格的一段
+    if (!kept && -root.getBoundingClientRect().top !== top) {
         scrollTo({ top: span && top > span[0] ? top + span[1] - span[0] : top, behavior: 'instant' });
     }
 }
