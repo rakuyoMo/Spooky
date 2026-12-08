@@ -93,6 +93,8 @@ final class DiffTextDocumentView: NSTextView {
     }
 
     /// 改动底色与改动段的边线只画在正文上，末尾空片段保持主题背景。
+    ///
+    /// 两栏里按改动组配色，改动行没有上下边线，见 `DiffHunkTextContainer.fillChangeGroups(in:width:marksSelection:)`。
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
 
@@ -102,6 +104,11 @@ final class DiffTextDocumentView: NSTextView {
             let layout = owner.textLayout,
             let style = owner.style
         else {
+            return
+        }
+
+        guard owner.side == nil else {
+            owner.fillChangeGroups(in: rect, width: bounds.width, marksSelection: true)
             return
         }
 

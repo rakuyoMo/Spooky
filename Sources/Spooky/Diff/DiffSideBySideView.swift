@@ -280,6 +280,9 @@ final class DiffSideBySideBlock: NSView {
         old.stack(foldHeight: fold)
         new.stack(foldHeight: fold)
 
+        // 两栏的排版与叠放可能变了，中缝的色带跟着重画
+        setNeedsDisplay(seamRect)
+
         // 排好的块与估高不同时块高跟着变，交给外层重新量；外层按像素取整的块高不算变了
         if abs(map.height - Double(bounds.height)) >= 0.5 {
             invalidateIntrinsicContentSize()
@@ -307,14 +310,6 @@ final class DiffSideBySideBlock: NSView {
         }
 
         return rebuilt
-    }
-
-    /// 整块铺主题背景，中缝与较短一栏下方的空白都是这个颜色。
-    override func draw(_ dirtyRect: NSRect) {
-        guard let style else { return }
-
-        (style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor).setFill()
-        dirtyRect.fill()
     }
 
     /// 还有估高的块时，安排在之后的运行循环里排下一批。

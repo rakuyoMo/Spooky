@@ -117,23 +117,7 @@ final class DiffSideBySideColumn: NSView {
             return estimate
         }
 
-        let pane = panes[index]
-
-        guard let content = pane.content else { return [] }
-
-        let rows = pane.textLayout?.rows ?? []
-        var next = 0
-
-        return content.segments.map { segment in
-            let count = (side == .old ? segment.old : segment.new).count
-
-            defer { next += count }
-
-            guard count > 0, next + count <= rows.count else { return 0 }
-
-            // 各行的矩形首尾相接，一段从首行的顶边到末行的底边
-            return Double(rows[next + count - 1].rect.maxY - rows[next].rect.minY)
-        }
+        return panes[index].segmentSpans().map { Double($0.bottom - $0.top) }
     }
 
     /// 从上往下叠放各块与折叠行：块高到最后一行的底边为止，不含 TextKit 末尾的空片段；还没有排版的块取估计高度。

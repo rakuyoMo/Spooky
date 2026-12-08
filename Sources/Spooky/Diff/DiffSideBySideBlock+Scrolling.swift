@@ -138,7 +138,7 @@ extension DiffSideBySideBlock {
         reanchor()
     }
 
-    /// 把一栏的内容下移给定的距离，按屏幕像素取整；行号栏的手形光标区随之更新。
+    /// 把一栏的内容下移给定的距离，按屏幕像素取整；中缝的色带与行号栏的手形光标区随之更新。
     private func shift(_ column: DiffSideBySideColumn, by offset: Double) {
         let scale = window?.backingScaleFactor ?? 2
         let origin = CGPoint(x: 0, y: -(CGFloat(offset) * scale).rounded() / scale)
@@ -146,6 +146,9 @@ extension DiffSideBySideBlock {
         guard column.bounds.origin != origin else { return }
 
         column.setBoundsOrigin(origin)
+
+        // 色带连着两栏的改动组，一栏平移时中缝跟着重画
+        setNeedsDisplay(seamRect)
 
         for pane in column.panes {
             window?.invalidateCursorRects(for: pane.gutter)

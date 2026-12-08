@@ -6,6 +6,9 @@ import SpookyMacAdapters
 
 /// 两栏视图里相邻两块之间的折叠行：“⋯ N 行未改动”，两栏各一行、等高。
 final class DiffFoldRowView: NSView {
+    /// 波浪线与中缝里连线的线宽。
+    static let lineWidth: CGFloat = 1
+
     /// 两块之间未改动的行数。
     private(set) var count = 0
 
@@ -70,21 +73,12 @@ final class DiffFoldRowView: NSView {
         needsDisplay = true
     }
 
-    /// 铺主题背景，文字与正文左端对齐；行号栏靠正文的边线穿过折叠行，与上下的行号栏相连。
+    /// 铺主题背景，一条波浪线横贯整栏，绕开文字底下背景色的圆角框；文字与正文左端对齐。
     override func draw(_: NSRect) {
         guard let style else { return }
 
         (style.theme.colors["background"]?.calibratedNSColor ?? .textBackgroundColor).setFill()
         bounds.fill()
-
-        DiffGutterView.borderColor(style: style).setFill()
-
-        CGRect(
-            x: mirrored ? bounds.width - gutterWidth : gutterWidth - 1,
-            y: 0,
-            width: 1,
-            height: bounds.height
-        ).fill()
 
         var attributes = DiffTextContent.attributes(style: style)
         attributes[.foregroundColor] = NSColor(style.lineNumberColor)
@@ -93,10 +87,30 @@ final class DiffFoldRowView: NSView {
         let text = NSAttributedString(string: label, attributes: attributes)
         let size = text.size()
 
-        text.draw(at: CGPoint(
+        let origin = CGPoint(
             x: (mirrored ? 0 : gutterWidth) + 4,
             y: ((bounds.height - size.height) / 2).rounded()
+        )
+
+        // 文字底下是一块背景色的圆角框：波浪线绕开它，不穿过文字
+        let clip = NSBezierPath(rect: bounds)
+        clip.windingRule = .evenOdd
+
+        clip.append(NSBezierPath(
+            roundedRect: CGRect(x: origin.x - 4, y: 1, width: size.width + 8, height: bounds.height - 2),
+            xRadius: 4,
+            yRadius: 4
         ))
+
+        NSGraphicsContext.saveGraphicsState()
+        clip.addClip()
+
+        DiffGutterView.borderColor(style: style).setStroke()
+        wave().stroke()
+
+        NSGraphicsContext.restoreGraphicsState()
+
+        text.draw(at: origin)
     }
 
     /// 折叠行是一段静态文字。
@@ -107,4 +121,29 @@ final class DiffFoldRowView: NSView {
 
     /// 读出与屏幕上相同的文字。
     override func accessibilityValue() -> Any? { label }
+
+    /// 横贯整栏的波浪线：从贴着中缝的一端起，在行的竖直中线上下各 3 pt 来回折，四分之一周期 4 pt。
+    ///
+    /// 两栏的线在中缝两端都落在中线上，由中缝里的连线接成一条；左栏镜像，两侧的线关于中缝对称地起伏。
+    private func wave() -> NSBezierPath {
+        #warning("TODO: 核实 JetBrains 折叠段的波浪线是折线还是平滑曲线；目前照四分之一周期 4 pt、半高 3 pt 画成折线")
+
+        // 离中缝的距离换成本栏的横坐标：左栏的中缝在右端
+        func point(_ distance: CGFloat, _ height: CGFloat) -> CGPoint {
+            CGPoint(x: mirrored ? bounds.width - distance : distance, y: bounds.midY + height)
+        }
+
+        let path = NSBezierPath()
+        path.lineWidth = Self.lineWidth
+        path.move(to: point(0, 0))
+
+        // 折点在离中缝 4、12、20… pt 处上下交替，最后一个折点越过栏的另一端
+        for (step, distance) in stride(from: 4, through: bounds.width + 8, by: 8).enumerated() {
+            let up = step.isMultiple(of: 2) != mirrored
+
+            path.line(to: point(distance, up ? -3 : 3))
+        }
+
+        return path
+    }
 }

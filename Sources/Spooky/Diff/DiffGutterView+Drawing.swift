@@ -17,7 +17,7 @@ extension DiffGutterView {
 
     /// 绘制可见行号与选区，每列靠正文的边线覆盖块的全部高度。
     ///
-    /// 两栏视图的左栏镜像：行号栏在正文右边、贴着中缝，边线在行号栏左边。
+    /// 两栏视图的左栏镜像：行号栏在正文右边、贴着中缝，边线在行号栏左边；改动组的底色铺满行号栏。
     override func draw(_ dirtyRect: NSRect) {
         guard
             let owner,
@@ -37,6 +37,27 @@ extension DiffGutterView {
         // 镜像时边线在每列左边，行号格与文字随之右移 1 pt
         let mirrored = owner.side == .old
         let inset: CGFloat = mirrored ? 1 : 0
+
+        // 每列靠正文的一边画边线；两栏里边线让开改动组，改动组的底色与正文、中缝的色带连成一片
+        Self.borderColor(style: style).setFill()
+
+        let gaps = owner.side == nil ? [] : owner.changeGroupEdges()
+
+        for column in 1 ... count {
+            let x = mirrored ? CGFloat(column - 1) * width : CGFloat(column) * width - 1
+            var top = dirtyRect.minY
+
+            for gap in gaps where gap.bottom > top && gap.top < dirtyRect.maxY {
+                CGRect(x: x, y: top, width: 1, height: max(0, gap.top - top)).fill()
+                top = gap.bottom
+            }
+
+            CGRect(x: x, y: top, width: 1, height: max(0, dirtyRect.maxY - top)).fill()
+        }
+
+        if owner.side != nil {
+            owner.fillChangeGroups(in: dirtyRect, width: bounds.width, marksSelection: false)
+        }
 
         let color = NSColor(style.lineNumberColor)
         let font = style.theme.font
@@ -91,17 +112,6 @@ extension DiffGutterView {
                     height: item.rect.height
                 ))
             }
-        }
-
-        Self.borderColor(style: style).setFill()
-
-        for column in 1 ... count {
-            CGRect(
-                x: mirrored ? CGFloat(column - 1) * width : CGFloat(column) * width - 1,
-                y: dirtyRect.minY,
-                width: 1,
-                height: dirtyRect.height
-            ).fill()
         }
 
         if window?.firstResponder === self, let focusedID {
