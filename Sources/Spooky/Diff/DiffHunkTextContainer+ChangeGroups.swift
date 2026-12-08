@@ -132,11 +132,9 @@ extension DiffHunkTextContainer {
         outside.addRect(area)
         outside.addRects(words.map(\.rect))
 
-        #warning("TODO: 核实选中行在淡化的组里怎样加浓；目前淡化色取加浓后组色的四成，片段取加浓后的整色")
-        let base = rowColor(color, selected: selected)
-
-        // 淡化色是 40% 组色叠 60% 背景，即组色的不透明度缩到四成叠在背景上；半透明的组色同样按叠到背景上之后的颜色算
-        let faded = base.withAlphaComponent(base.alphaComponent * 0.4)
+        // 淡化色是 40% 组色叠 60% 背景，即组色的不透明度缩到四成叠在背景上；半透明的组色同样按叠到背景上之后的颜色算。
+        // 选中的行在淡化色上再按单栏的规则加浓：组色不透明时整色加浓后不变，淡化色加浓后仍看得出选中
+        let faded = rowColor(color.withAlphaComponent(color.alphaComponent * 0.4), selected: selected)
 
         context.saveGState()
         context.addPath(outside)
