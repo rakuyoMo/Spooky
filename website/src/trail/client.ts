@@ -646,13 +646,14 @@ function glideTo(top: number, span: readonly [number, number]): () => void {
  * 换上页面定格的一段，`span` 为空时撤掉：整页内容粘住的位置与垫在它下面的空白写在 `<html>` 上，样式见 `Trail.astro`。
  *
  * 页面已经滚过定格的位置时，粘住的位移一变，视口里的内容会跟着跳：换完再把页面滚到视口顶边仍是原来那个 y 的位置。
- * 浏览器恢复的滚动距离还原样留着时（见 `restored`）不滚：它是上一次装着定格时记下的，留着它页面才回到原处。
+ * 浏览器恢复的滚动距离还原样留着时（见 `restored`）让它留着：它是上一次装着定格时记下的，留着它页面才回到原处。
  */
 function pin(root: HTMLElement, span: readonly [number, number] | undefined): void {
     const page = document.documentElement;
 
-    // 换之前视口顶边的 y
+    // 换之前视口顶边的 y 与滚动的距离
     const top = -root.getBoundingClientRect().top;
+    const distance = scrollY;
 
     // 恢复的滚动距离顶在页面的尽头时，原来的位置还在更远的地方、没能恢复到：照常让视口里的内容不动
     const kept = restored && scrollY < page.scrollHeight - page.clientHeight - 1;
@@ -670,8 +671,17 @@ function pin(root: HTMLElement, span: readonly [number, number] | undefined): vo
         delete page.dataset.trailPin;
     }
 
+    // 恢复的滚动距离留着：WebKit 的滚动锚定为了让视口里的内容不动，会跟着这次换定格把它改掉，改了就滚回去
+    if (kept) {
+        if (scrollY !== distance) {
+            scrollTo({ top: distance, behavior: 'instant' });
+        }
+
+        return;
+    }
+
     // 视口顶边的 y 变了：滚到它仍是原来那个 y 的位置，定格之后的位置要多滚过定格的一段
-    if (!kept && -root.getBoundingClientRect().top !== top) {
+    if (-root.getBoundingClientRect().top !== top) {
         scrollTo({
             top: span && top > span[0] ? top + span[1] - span[0] : top,
             behavior: 'instant',
