@@ -123,8 +123,8 @@ final class DiffSideBySideBlock: NSView {
     /// 有效着色选项，排各块时取用。
     private var colorsSyntax = false
 
-    /// 各块共用的行号列宽。
-    private(set) var lineNumberWidth: CGFloat?
+    /// 两栏各自的行号列宽，一栏里的各块共用。
+    private(set) var lineNumberWidths: [DiffHunkSegment.Side: CGFloat] = [:]
 
     /// 改动组图标的写入动作，参数依次是块序号、补丁行与是否丢弃；只读的 Diff 为 nil。
     var apply: ((_ hunk: Int, _ lines: Set<Int>, _ discard: Bool) -> Void)?
@@ -198,10 +198,15 @@ final class DiffSideBySideBlock: NSView {
             [hunk] + (expanded[hunk.id].map { [$0] } ?? [])
         }
 
-        // 补丁里的块按行号排列，最大的行号在最后一块；各块共用它的列宽，上下对齐
-        let width = hunks.last.map {
-            DiffDisplayLine.columnWidth(in: DiffDisplayLine.rows(in: $0), font: style.theme.font)
-        }
+        // 两栏各按本侧最大的行号量宽，一栏里的各块共用它的列宽，上下对齐；
+        // 补丁里的块按行号排列，从最后一块往前，第一块有本侧行号的块里就是最大的行号
+        let widths = Dictionary(uniqueKeysWithValues: [DiffHunkSegment.Side.old, .new].map { side in
+            let maximum = hunks.reversed().lazy
+                .compactMap { $0.lines.compactMap { side == .old ? $0.oldNumber : $0.newNumber }.max() }
+                .first
+
+            return (side, DiffDisplayLine.columnWidth(of: String(maximum ?? 0), font: style.theme.font))
+        })
 
         // 有写入动作时行号栏留出图标的一列，宽度随字体
         let actionWidth = apply == nil ? 0 : DiffGutterView.actionWidth(font: style.theme.font)
@@ -210,7 +215,7 @@ final class DiffSideBySideBlock: NSView {
         let restyled = self.style != style
             || self.syntax != syntax
             || self.colorsSyntax != colorsSyntax
-            || lineNumberWidth != width
+            || lineNumberWidths != widths
             || self.actionWidth != actionWidth
 
         let changed = hunks.indices.filter { index in
@@ -231,7 +236,7 @@ final class DiffSideBySideBlock: NSView {
         self.syntax = syntax
         self.fragments = fragments
         self.colorsSyntax = colorsSyntax
-        lineNumberWidth = width
+        lineNumberWidths = widths
         self.actionWidth = actionWidth
 
         old.resize(to: hunks.count)
@@ -415,7 +420,7 @@ final class DiffSideBySideBlock: NSView {
                 fragments: fragments[hunk.id] ?? [:],
                 colorsSyntax: colorsSyntax,
                 rendered: rendered,
-                columnWidth: lineNumberWidth,
+                columnWidth: lineNumberWidths[column.side],
                 actionWidth: actionWidth
             )
 

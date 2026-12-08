@@ -76,7 +76,7 @@ struct DiffTextContent {
     ///   - highlights: 逻辑行上的行内高亮。
     ///   - fragments: 两栏里逻辑行上的词级片段，由文本区按显示范围铺底色。
     ///   - rendered: 两栏视图里两栏共用的已渲染行；单栏为 nil。
-    ///   - columnWidth: 两栏视图里整个文件共用的行号列宽；为 nil 时按本块的最大行号取。
+    ///   - columnWidth: 两栏视图里整个文件在这一栏共用的行号列宽；为 nil 时按本块的最大行号取。
     init(
         hunk: DiffHunk,
         side: DiffHunkSegment.Side? = nil,
@@ -99,7 +99,7 @@ struct DiffTextContent {
 
         let lines = Dictionary(uniqueKeysWithValues: hunk.lines.map { ($0.id, $0) })
 
-        for (row, position) in Self.cells(display, segments: segments, side: side) {
+        for (row, position) in Self.cells(display, lines: lines, segments: segments, side: side) {
             let start = content.length
             let sourceStart = original.length
 
@@ -148,7 +148,7 @@ struct DiffTextContent {
             return [segment.old, segment.new].joined().contains { fragments[display[$0].lineID] != nil }
         })
 
-        // 两栏的各块共用整个文件的列宽，各块的行号栏与正文上下对齐
+        // 两栏的各块在一栏里共用整个文件的列宽，各块的行号栏与正文上下对齐
         self.columnWidth = columnWidth ?? DiffDisplayLine.columnWidth(in: display, font: style.theme.font)
         columns = side == nil ? (display.first?.numbers.count ?? 2) : 1
     }
@@ -167,8 +167,11 @@ struct DiffTextContent {
     }
 
     /// 按显示顺序排出各行：单栏是全部显示行，位置就是自己的序号；两栏的一栏依次取各段在这一侧的显示行。
+    ///
+    /// 两栏的一栏只有一列行号：旧版一侧取补丁行的旧版行号，新版一侧取新版行号，无换行提示没有行号。
     private static func cells(
         _ display: [DiffDisplayLine],
+        lines: [Int: DiffLine],
         segments: [DiffHunkSegment],
         side: DiffHunkSegment.Side?
     ) -> [(line: DiffDisplayLine, position: Int)] {
@@ -178,7 +181,23 @@ struct DiffTextContent {
 
         return segments
             .flatMap { side == .old ? $0.old : $0.new }
-            .map { (line: display[$0], position: $0) }
+            .map { position in
+                let row = display[position]
+                let line = lines[row.lineID]
+
+                // 本侧的每一行都推进本侧的行号，相邻两行不会同号，不用像单栏那样去重
+                let number = row.isNotice ? nil : (side == .old ? line?.oldNumber : line?.newNumber)
+
+                return (
+                    line: DiffDisplayLine(
+                        lineID: row.lineID,
+                        source: row.source,
+                        numbers: [number.map(String.init) ?? ""],
+                        prefix: row.prefix
+                    ),
+                    position: position
+                )
+            }
     }
 
     /// 经共用行渲染器渲染一个显示行，连同末尾的 LF 与字符映射。

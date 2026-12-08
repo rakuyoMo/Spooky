@@ -79,7 +79,7 @@ extension DiffSideBySideBlock {
         invalidateIntrinsicContentSize()
     }
 
-    /// 相邻两块之间两栏各一行折叠行，行数相同，与正文共用行号列宽；两块之间没有省略的行时折叠行隐藏。
+    /// 相邻两块之间两栏各一行折叠行，行数相同，与所在一栏的正文共用行号列宽；两块之间没有省略的行时折叠行隐藏。
     func updateFolds() {
         guard let style else { return }
 
@@ -87,7 +87,11 @@ extension DiffSideBySideBlock {
             let count = DiffFoldRowView.gap(between: hunks[index], and: hunks[index + 1]).count
 
             for column in [old, new] {
-                column.folds[index].show(count: count, style: style, gutterWidth: (lineNumberWidth ?? 0) + actionWidth)
+                column.folds[index].show(
+                    count: count,
+                    style: style,
+                    gutterWidth: (lineNumberWidths[column.side] ?? 0) + actionWidth
+                )
             }
         }
     }
