@@ -82,6 +82,9 @@ struct DiffContentView: View {
                 }
             }
         }
+
+        // 两种视图的元素互不相同：换视图时换一个新的滚动区，从顶部排起；滚动过之后在原来的滚动区里换元素，两栏的块排不出来
+        .id(mode)
         .opacity(waiting ? 0 : 1)
         .allowsHitTesting(!waiting)
         .accessibilityHidden(waiting)
