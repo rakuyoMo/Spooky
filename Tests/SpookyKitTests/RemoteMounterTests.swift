@@ -78,12 +78,14 @@ struct RemoteMounterTests {
 
         // 标准错误跨多个读取块，进程退出时仍要收齐已读与管道里剩下的内容。
         let diagnostic = "spooky-test:/nope: No such file or directory"
+        let padding = 16_384
+
         let failing = try Self.script(
             in: directory.appending(path: "failing"),
             body: """
-            /usr/bin/perl -e 'print STDERR "x" x 16384, "\\n", $ARGV[0], "\\n"' '\(diagnostic)'
-            exit 1
-            """
+                /usr/bin/perl -e 'print STDERR "x" x \(padding), "\\n", $ARGV[0], "\\n"' '\(diagnostic)'
+                exit 1
+                """
         )
 
         let failed = await SSHFSMount.run(executable: failing.path, arguments: [], environment: [:])
@@ -94,8 +96,8 @@ struct RemoteMounterTests {
         }
 
         #expect(status == 1)
-        #expect(standardError.prefix(16384).allSatisfy { $0 == "x" })
-        #expect(standardError.dropFirst(16384) == "\n" + diagnostic)
+        #expect(standardError.prefix(padding).allSatisfy { $0 == "x" })
+        #expect(standardError.dropFirst(padding) == "\n" + diagnostic)
 
         // 失败后一直等着子进程；被结束时以 0 退出，子进程先退出时不带参数的 wait 同样返回 0
         let hanging = try Self.script(

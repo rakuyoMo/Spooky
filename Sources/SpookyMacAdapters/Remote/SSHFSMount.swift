@@ -177,15 +177,15 @@ extension SSHFSMount {
             pipe.fileHandleForReading.readabilityHandler = { [self] handle in
                 // 读取与保存必须同时完成，退出回调可能在读完管道后立刻取走全部标准错误。
                 let isFirst = standardError.withLock { stored -> Bool? in
-                    guard stored != nil else { return nil }
+                    guard let first = stored?.isEmpty else { return nil }
 
                     let data = handle.availableData
+
                     guard !data.isEmpty else { return nil }
 
-                    let isFirst = stored?.isEmpty == true
                     stored?.append(data)
 
-                    return isFirst
+                    return first
                 }
 
                 guard let isFirst else {
@@ -212,7 +212,8 @@ extension SSHFSMount {
         private func collect() -> String {
             let data = standardError.withLock { stored in
                 // 已经排队的可读回调也可能稍后才执行，清空状态后它不会再读取描述符。
-                let captured = (stored ?? Data()) + Self.drain(pipe.fileHandleForReading)
+                stored?.append(Self.drain(pipe.fileHandleForReading))
+                let captured = stored ?? Data()
                 stored = nil
 
                 return captured
