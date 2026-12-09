@@ -76,15 +76,26 @@ struct RemoteMounterTests {
         let pid = try #require(pid_t(String(decoding: Data(contentsOf: background), as: UTF8.self).trimmed))
         kill(pid, SIGTERM)
 
+        // 标准错误跨多个读取块，进程退出时仍要收齐已读与管道里剩下的内容。
+        let diagnostic = "spooky-test:/nope: No such file or directory"
         let failing = try Self.script(
             in: directory.appending(path: "failing"),
-            body: "echo \"spooky-test:/nope: No such file or directory\" >&2\nexit 1"
+            body: """
+            /usr/bin/perl -e 'print STDERR "x" x 16384, "\\n", $ARGV[0], "\\n"' '\(diagnostic)'
+            exit 1
+            """
         )
 
-        #expect(
-            await SSHFSMount.run(executable: failing.path, arguments: [], environment: [:]).failure
-                == .sshfs(status: 1, standardError: "spooky-test:/nope: No such file or directory")
-        )
+        let failed = await SSHFSMount.run(executable: failing.path, arguments: [], environment: [:])
+
+        guard case .failure(.sshfs(let status, let standardError)) = failed else {
+            Issue.record("非零退出的 sshfs 没有报失败")
+            return
+        }
+
+        #expect(status == 1)
+        #expect(standardError.prefix(16384).allSatisfy { $0 == "x" })
+        #expect(standardError.dropFirst(16384) == "\n" + diagnostic)
 
         // 失败后一直等着子进程；被结束时以 0 退出，子进程先退出时不带参数的 wait 同样返回 0
         let hanging = try Self.script(
