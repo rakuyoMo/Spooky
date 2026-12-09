@@ -10,7 +10,7 @@ Spooky’s windows show one of two things. The Repositories view lists your repo
 When you first open Spooky, it shows the Repositories view. The sidebar lists your repositories under :ui[repositories.title]. You can sort them into groups.
 
 - Select a repository to see its details on the right: where it is, when you last opened it, its last commit, its current branch and changes, and its remotes.
-- Select a group, or nothing, to see an area that says :ui[bookmarks.dropZone.title], with the buttons :ui[bookmarks.dropZone.add], :ui[action.addRemote], :ui[bookmarks.dropZone.create], and :ui[bookmarks.dropZone.clone].
+- Select a group, or nothing, to see two drop areas. Drop a folder on the left one to add it, or a URL on the right one to clone it. The buttons below them add, clone, create, and search for repositories.
 - The add button at the bottom of the sidebar adds groups and repositories.
 
 Double-click a repository to open it. It opens in the same window, in place of the Repositories view. To get the list back, click :ui[toolbar.bookmarks] at the top of the sidebar. [The Repositories Window](/guide/repositories/manager/) covers the list in detail.

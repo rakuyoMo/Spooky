@@ -2040,10 +2040,10 @@
 "bookmarks.trashFailed.title" = "無法移到垃圾桶";
 "bookmarks.trashFailed.message" = "書籤已移除，但下列資料夾仍在原處：";
 "bookmarks.trashFailed.protected" = "未移動：這是個人資料夾、包含個人資料夾的資料夾或卷宗的最上層。";
-"bookmarks.dropZone.title" = "拖入資料夾或網址";
-"bookmarks.dropZone.subtitle" = "以加入 Git 儲存庫";
-"bookmarks.dropZone.add" = "加入";
-"bookmarks.dropZone.create" = "新增";
+"bookmarks.dropZone.folder.title" = "拖入資料夾";
+"bookmarks.dropZone.folder.subtitle" = "以加入儲存庫";
+"bookmarks.dropZone.address.title" = "拖入網址";
+"bookmarks.dropZone.address.subtitle" = "以複製儲存庫";
 "bookmarks.multiple.title" = "已選擇 %ld 個項目";
 "bookmarks.multiple.delete" = "刪除";
 "bookmarks.detail.location" = "位置";
@@ -2208,7 +2208,6 @@
 "clone.notification.title" = "複製完成";
 "clone.notification.body" = "已複製到「%@」。";
 "toolbar.clone" = "複製";
-"bookmarks.dropZone.clone" = "複製";
 "browse.title" = "選擇「%@」上的資料夾";
 "browse.up" = "上一層資料夾";
 "browse.repository" = "Git 儲存庫";

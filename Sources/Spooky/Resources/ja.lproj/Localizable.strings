@@ -2040,10 +2040,10 @@
 "bookmarks.trashFailed.title" = "ゴミ箱に移動できませんでした";
 "bookmarks.trashFailed.message" = "ブックマークは削除されましたが、次のフォルダは元の場所に残っています：";
 "bookmarks.trashFailed.protected" = "移動していません：ホームフォルダ、ホームフォルダを含むフォルダ、またはボリュームの最上位です。";
-"bookmarks.dropZone.title" = "フォルダや URL をドロップして";
-"bookmarks.dropZone.subtitle" = "Git リポジトリを追加";
-"bookmarks.dropZone.add" = "追加";
-"bookmarks.dropZone.create" = "作成";
+"bookmarks.dropZone.folder.title" = "フォルダをドロップして";
+"bookmarks.dropZone.folder.subtitle" = "リポジトリを追加";
+"bookmarks.dropZone.address.title" = "URL をドロップして";
+"bookmarks.dropZone.address.subtitle" = "リポジトリをクローン";
 "bookmarks.multiple.title" = "%ld 項目を選択中";
 "bookmarks.multiple.delete" = "削除";
 "bookmarks.detail.location" = "場所";
@@ -2208,7 +2208,6 @@
 "clone.notification.title" = "クローン完了";
 "clone.notification.body" = "「%@」にクローンしました。";
 "toolbar.clone" = "クローン";
-"bookmarks.dropZone.clone" = "クローン";
 "browse.title" = "「%@」のフォルダを選択";
 "browse.up" = "親フォルダ";
 "browse.repository" = "Git リポジトリ";

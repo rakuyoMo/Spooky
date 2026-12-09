@@ -10,7 +10,7 @@ Spooky 的窗口显示两样东西：仓库管理和仓库。仓库管理列出�
 第一次打开 Spooky 时，窗口显示仓库管理。侧边栏在 :ui[repositories.title] 下列出你的仓库。仓库可以分进不同的分组。
 
 - 选中一个仓库，右边显示它的详情：位置、上次打开的时间、最近的提交、当前分支与改动、远端。
-- 选中一个分组或什么都不选，右边是一块写着 :ui[bookmarks.dropZone.title] 的区域，下面有 :ui[bookmarks.dropZone.add]、:ui[action.addRemote]、:ui[bookmarks.dropZone.create] 与 :ui[bookmarks.dropZone.clone] 几个按钮。
+- 选中一个分组或什么都不选，右边是两块拖放区域：文件夹拖到左边一块即可添加，地址拖到右边一块即可克隆。区域下面的按钮用来添加、克隆、新建与查找仓库。
 - 侧边栏底部的添加按钮用来添加分组与仓库。
 
 连按一个仓库就能打开它。仓库在同一个窗口里打开，取代仓库管理。想回到列表，点侧边栏上方的 :ui[toolbar.bookmarks]。[仓库管理窗口](/guide/repositories/manager/) 详细介绍这个列表。

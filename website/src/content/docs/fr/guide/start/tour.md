@@ -10,7 +10,7 @@ Les fenêtres de Spooky affichent l’une de ces deux choses. La vue Dépôts li
 Quand vous ouvrez Spooky pour la première fois, il affiche la vue Dépôts. La barre latérale liste vos dépôts sous :ui[repositories.title]. Vous pouvez les ranger dans des groupes.
 
 - Sélectionnez un dépôt pour voir ses détails à droite : son emplacement, sa dernière ouverture, son dernier commit, sa branche actuelle, ses modifications et ses dépôts distants.
-- Sélectionnez un groupe, ou rien du tout, pour voir une zone qui indique :ui[bookmarks.dropZone.title], avec les boutons :ui[bookmarks.dropZone.add], :ui[action.addRemote], :ui[bookmarks.dropZone.create] et :ui[bookmarks.dropZone.clone].
+- Sélectionnez un groupe, ou rien du tout, pour voir deux zones. Déposez un dossier sur celle de gauche pour l’ajouter, ou une URL sur celle de droite pour cloner le dépôt. Les boutons en dessous servent à ajouter, cloner, créer et rechercher des dépôts.
 - Le bouton d’ajout en bas de la barre latérale ajoute des groupes et des dépôts.
 
 Double-cliquez sur un dépôt pour l’ouvrir. Il s’ouvre dans la même fenêtre, à la place de la vue Dépôts. Pour retrouver la liste, cliquez sur :ui[toolbar.bookmarks] en haut de la barre latérale. [La fenêtre Dépôts](/guide/repositories/manager/) décrit la liste en détail.

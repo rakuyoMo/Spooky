@@ -2040,10 +2040,10 @@
 "bookmarks.trashFailed.title" = "没能移到废纸篓";
 "bookmarks.trashFailed.message" = "书签已移除，但下面的文件夹仍在原处：";
 "bookmarks.trashFailed.protected" = "没有移走：这是个人文件夹、包含个人文件夹的文件夹或卷的顶层。";
-"bookmarks.dropZone.title" = "拖入文件夹或地址";
-"bookmarks.dropZone.subtitle" = "以添加 Git 仓库";
-"bookmarks.dropZone.add" = "添加";
-"bookmarks.dropZone.create" = "新建";
+"bookmarks.dropZone.folder.title" = "拖入文件夹";
+"bookmarks.dropZone.folder.subtitle" = "以添加仓库";
+"bookmarks.dropZone.address.title" = "拖入地址";
+"bookmarks.dropZone.address.subtitle" = "以克隆仓库";
 "bookmarks.multiple.title" = "已选择 %ld 项";
 "bookmarks.multiple.delete" = "删除";
 "bookmarks.detail.location" = "位置";
@@ -2208,7 +2208,6 @@
 "clone.notification.title" = "克隆完成";
 "clone.notification.body" = "已克隆到 “%@”。";
 "toolbar.clone" = "克隆";
-"bookmarks.dropZone.clone" = "克隆";
 "browse.title" = "选择 “%@” 上的文件夹";
 "browse.up" = "上一级文件夹";
 "browse.repository" = "Git 仓库";

@@ -2040,10 +2040,10 @@
 "bookmarks.trashFailed.title" = "No se ha podido trasladar a la Papelera";
 "bookmarks.trashFailed.message" = "Se han eliminado los marcadores, pero estas carpetas siguen donde estaban:";
 "bookmarks.trashFailed.protected" = "No se ha trasladado: es una carpeta de inicio, una carpeta que contiene una o el nivel superior de un volumen.";
-"bookmarks.dropZone.title" = "Suelta una carpeta o una URL";
-"bookmarks.dropZone.subtitle" = "para añadir un repositorio Git";
-"bookmarks.dropZone.add" = "Añadir";
-"bookmarks.dropZone.create" = "Crear";
+"bookmarks.dropZone.folder.title" = "Suelta una carpeta";
+"bookmarks.dropZone.folder.subtitle" = "para añadir un repositorio";
+"bookmarks.dropZone.address.title" = "Suelta una URL";
+"bookmarks.dropZone.address.subtitle" = "para clonar un repositorio";
 "bookmarks.multiple.title" = "%ld elementos seleccionados";
 "bookmarks.multiple.delete" = "Eliminar";
 "bookmarks.detail.location" = "Ubicación";
@@ -2208,7 +2208,6 @@
 "clone.notification.title" = "Clonación terminada";
 "clone.notification.body" = "Clonado en “%@”.";
 "toolbar.clone" = "Clonar";
-"bookmarks.dropZone.clone" = "Clonar";
 "browse.title" = "Elegir una carpeta en “%@”";
 "browse.up" = "Carpeta superior";
 "browse.repository" = "Repositorio Git";

@@ -10,7 +10,7 @@ Die Fenster von Spooky zeigen eines von zwei Dingen. Die Ansicht „Repositorys�
 Wenn Sie Spooky zum ersten Mal öffnen, zeigt es die Ansicht „Repositorys“. Die Seitenleiste führt Ihre Repositorys unter :ui[repositories.title] auf. Sie können sie in Gruppen ordnen.
 
 - Wählen Sie ein Repository aus, um rechts seine Details zu sehen: wo es liegt, wann Sie es zuletzt geöffnet haben, seinen letzten Commit, seinen aktuellen Branch mit den Änderungen und seine Remotes.
-- Wählen Sie eine Gruppe oder nichts aus, um einen Bereich mit dem Text :ui[bookmarks.dropZone.title] und den Tasten :ui[bookmarks.dropZone.add], :ui[action.addRemote], :ui[bookmarks.dropZone.create] und :ui[bookmarks.dropZone.clone] zu sehen.
+- Wählen Sie eine Gruppe oder nichts aus, um zwei Ablagebereiche zu sehen. Ziehen Sie einen Ordner auf den linken Bereich, um ihn hinzuzufügen, oder eine URL auf den rechten, um das Repository zu klonen. Mit den Tasten darunter fügen Sie Repositorys hinzu, klonen, erstellen oder suchen sie.
 - Die Hinzufügen-Taste unten in der Seitenleiste fügt Gruppen und Repositorys hinzu.
 
 Doppelklicken Sie auf ein Repository, um es zu öffnen. Es öffnet sich im selben Fenster anstelle der Ansicht „Repositorys“. Um die Liste zurückzuholen, klicken Sie oben in der Seitenleiste auf :ui[toolbar.bookmarks]. [Das Fenster „Repositorys“](/guide/repositories/manager/) behandelt die Liste im Detail.

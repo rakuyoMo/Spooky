@@ -10,7 +10,7 @@ Spooky 的視窗顯示兩樣東西：儲存庫管理和儲存庫。儲存庫管�
 第一次開啟 Spooky 時，視窗顯示儲存庫管理。側邊欄在 :ui[repositories.title] 下列出你的儲存庫。儲存庫可以分進不同的群組。
 
 - 選取一個儲存庫，右邊顯示它的詳細資訊：位置、上次開啟的時間、最近的提交、目前分支與變更、遠端。
-- 選取一個群組或什麼都不選，右邊是一塊寫著 :ui[bookmarks.dropZone.title] 的區域，下面有 :ui[bookmarks.dropZone.add]、:ui[action.addRemote]、:ui[bookmarks.dropZone.create] 與 :ui[bookmarks.dropZone.clone] 幾個按鈕。
+- 選取一個群組或什麼都不選，右邊是兩塊拖放區域：資料夾拖到左邊一塊即可加入，網址拖到右邊一塊即可複製。區域下面的按鈕用來加入、複製、新增與尋找儲存庫。
 - 側邊欄底部的加入按鈕用來加入群組與儲存庫。
 
 按兩下一個儲存庫就能開啟它。儲存庫在同一個視窗裡開啟，取代儲存庫管理。想回到列表，按一下側邊欄上方的 :ui[toolbar.bookmarks]。[儲存庫管理視窗](/guide/repositories/manager/) 詳細介紹這個列表。
