@@ -67,7 +67,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 | `swift build --product Spooky` | 编译可执行 App product |
 | `swift run Spooky` | 启动 App 的仓库管理窗口 |
 | `./scripts/bundle/build-app.sh` | 生成开发用 `.build/Spooky.app` |
-| `mise run bundle` | release 构建 arm64 版本并生成 `build/Spooky.app`，去掉可执行文件的符号表，拷贝资源、图标与更新框架后由内向外 ad-hoc 签名并校验 |
+| `mise run bundle` | release 构建 arm64 版本并生成 `build/Spooky.app`，去掉可执行文件的符号表，拷贝资源、图标与更新框架后由内向外 ad-hoc 签名；校验签名与各程序只含 arm64，并打印体积 |
 | `swift scripts/icons/make-icon.swift Sources/Spooky/AppIcon/Icons` | 重新生成探身、身前、藏身、显形、午夜、栖枝、采撷与满怀八组、共三十二份应用图标 |
 | `swift scripts/icons/make-transfer-icons.swift Sources/Spooky/Resources` | 重新生成工具栏 Fetch、Pull、Push、Push To 与 Force Push 的模板图，Activity 里获取、拉取、推送的记录共用前三张 |
 | `mise run website:dev` | 安装官网的依赖并启动开发服务器 |

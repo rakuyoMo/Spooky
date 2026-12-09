@@ -75,4 +75,17 @@ codesign --force --sign - --timestamp=none "$sparkle_framework"
 codesign --force --sign - --timestamp=none "$app_directory"
 codesign --verify --strict --deep "$app_directory"
 
+# 发布包只支持 Apple 芯片：包里任何一个程序含有 arm64 以外的架构，打包就失败。
+find "$app_directory" -type f -print0 | while IFS= read -r -d '' file; do
+    architectures="$(lipo -archs "$file" 2>/dev/null)" || continue
+
+    if [[ "$architectures" != "arm64" ]]; then
+        echo "错误：${file#"$app_directory/"} 含有 ${architectures}，发布包只能含 arm64" >&2
+        exit 1
+    fi
+done
+
+# 记下可执行文件与整个 App 的体积，CI 与发布的日志里可以核对。
+du -sh "$app_directory/Contents/MacOS/Spooky" "$app_directory"
+
 printf '%s\n' "$app_directory"
