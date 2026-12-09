@@ -296,10 +296,10 @@ extension NavigationTests {
         }
 
         // 仓库还在时，丢失页一出现就重试并换回仓库界面
-        controller.showMissingRepository(fixture.location, reason: .notFound)
+        let retryPresent = controller.showMissingRepository(fixture.location, reason: .notFound)
         #expect(!showsRepository())
 
-        await waitForAppearanceRetry(in: controller)
+        await retryPresent.value
         #expect(showsRepository())
 
         let restored = try #require(controller.session.repository)
@@ -308,9 +308,9 @@ extension NavigationTests {
         let moved = fixture.root.appending(path: "moved", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: fixture.directory, to: moved)
 
-        controller.showMissingRepository(fixture.location, reason: .notFound)
+        let retryMissing = controller.showMissingRepository(fixture.location, reason: .notFound)
         let page = controller.window?.contentViewController
-        await waitForAppearanceRetry(in: controller)
+        await retryMissing.value
 
         #expect(controller.window?.contentViewController === page)
         #expect(controller.window?.attachedSheet == nil)
@@ -537,24 +537,15 @@ extension NavigationTests {
         // 先发起一次重试占住窗口，页面出现时的重试就不会抢先换回仓库；验证要等测试让出主线程才开始
         let task = fixture.coordinator.retryMissingRepository(fixture.location, in: controller) { location, _ in location }
 
-        controller.showMissingRepository(fixture.location, reason: .notFound)
+        let appearanceRetry = controller.showMissingRepository(fixture.location, reason: .notFound)
         #expect(controller.missingLocation == fixture.location)
 
         controller.showRepositories()
+        await appearanceRetry.value
         await task?.value
 
         #expect(controller.showsManager)
         #expect(controller.missingLocation == nil)
-    }
-
-    /// 等丢失页出现时排进主线程的那次重试结束。
-    ///
-    /// 重试由丢失页排在主线程队列上，让出一次后它已经发出打开请求；随后等它交还请求。
-    private func waitForAppearanceRetry(in controller: RepositoryWindowController) async {
-        await Task.yield()
-        #expect(controller.openingRequest != nil)
-
-        await until { controller.openingRequest == nil }
     }
 }
 

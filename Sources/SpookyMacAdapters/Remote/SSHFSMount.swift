@@ -135,8 +135,8 @@ extension SSHFSMount {
         /// 标准错误的管道。
         private let pipe = Pipe()
 
-        /// 已读到的标准错误。
-        private let standardError = Mutex(Data())
+        /// 已读到的标准错误；退出回调取完数据后为 nil。
+        private let standardError = Mutex<Data?>(Data())
 
         /// 前台进程是否已由 ``stopIfRunning()`` 结束；结束了的，不论随后怎样退出都算失败。
         private let stopped = Mutex(false)
@@ -156,7 +156,7 @@ extension SSHFSMount {
             process.terminationHandler = { [self] process in
                 pipe.fileHandleForReading.readabilityHandler = nil
 
-                let text = collect(Self.drain(pipe.fileHandleForReading))
+                let text = collect()
 
                 // 被结束的前台进程可能赶在信号之前自己以 0 退出，如子进程先结束、它随即返回，仍算失败
                 let succeeded = process.terminationStatus == 0
@@ -175,16 +175,22 @@ extension SSHFSMount {
 
             // 第一次读到标准错误时开始计时
             pipe.fileHandleForReading.readabilityHandler = { [self] handle in
-                let data = handle.availableData
+                // 读取与保存必须同时完成，退出回调可能在读完管道后立刻取走全部标准错误。
+                let isFirst = standardError.withLock { stored -> Bool? in
+                    guard let first = stored?.isEmpty else { return nil }
 
-                guard !data.isEmpty else {
-                    handle.readabilityHandler = nil
-                    return
+                    let data = handle.availableData
+
+                    guard !data.isEmpty else { return nil }
+
+                    stored?.append(data)
+
+                    return first
                 }
 
-                let isFirst = standardError.withLock { stored in
-                    defer { stored.append(data) }
-                    return stored.isEmpty
+                guard let isFirst else {
+                    handle.readabilityHandler = nil
+                    return
                 }
 
                 if isFirst {
@@ -202,11 +208,15 @@ extension SSHFSMount {
             }
         }
 
-        /// 加上最后读到的内容，返回去掉首尾空白的全部标准错误。
-        private func collect(_ rest: Data) -> String {
+        /// 等当前读取完成后取走全部标准错误，再关闭后续读取。
+        private func collect() -> String {
             let data = standardError.withLock { stored in
-                stored.append(rest)
-                return stored
+                // 已经排队的可读回调也可能稍后才执行，清空状态后它不会再读取描述符。
+                stored?.append(Self.drain(pipe.fileHandleForReading))
+                let captured = stored ?? Data()
+                stored = nil
+
+                return captured
             }
 
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -217,8 +217,13 @@ struct RemoteTransportTests {
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         watcher.setEventHandler { changed.yield() }
         watcher.setCancelHandler { Darwin.close(descriptor) }
-        watcher.resume()
         defer { watcher.cancel() }
+
+        // 先等目录监听挂好再启动写入，短命的子进程也不会在监听之前改动目录。
+        await withCheckedContinuation { (registered: CheckedContinuation<Void, Never>) in
+            watcher.setRegistrationHandler { registered.resume() }
+            watcher.resume()
+        }
 
         let process = Process()
         let input = Pipe()
@@ -226,19 +231,34 @@ struct RemoteTransportTests {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         process.arguments = [Self.wrapper.path, "replace", target.path, "100"]
         process.standardInput = input
-        process.terminationHandler = { _ in exited.finish() }
+        process.terminationHandler = { _ in
+            changed.finish()
+            exited.finish()
+        }
         try process.run()
+
+        defer {
+            if process.isRunning { process.terminate() }
+
+            try? input.fileHandleForWriting.close()
+        }
+
+        var started = false
 
         for await _ in changes {
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            if names.contains(where: { $0.hasPrefix(".spooky-") }) { break }
+
+            if names.contains(where: { $0.hasPrefix(".spooky-") }) {
+                started = true
+                break
+            }
         }
 
+        // 提前退出的包装器不能证明中途取消会清掉临时文件。
+        try #require(started)
         process.terminate()
 
         for await _ in exits { }
-
-        try input.fileHandleForWriting.close()
     }
 
     /// 协议测试的输入只包含输出字节与退出码。

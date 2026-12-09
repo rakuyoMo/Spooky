@@ -78,6 +78,9 @@ public final class ProcessGate: Sendable {
             self?.receiveArrivals()
         }
 
+        // 取消是异步的，等事件源注销后再关描述符，避免其它闸门拿到仍被监听的号码。
+        let descriptor = arrivalPipe
+        source.setCancelHandler { close(descriptor) }
         source.resume()
     }
 
@@ -89,7 +92,6 @@ public final class ProcessGate: Sendable {
             armSource.cancel()
         }
 
-        close(arrivalPipe)
         close(releasePipe)
     }
 

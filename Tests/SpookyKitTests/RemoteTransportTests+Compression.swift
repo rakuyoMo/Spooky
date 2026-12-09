@@ -22,7 +22,7 @@ extension RemoteTransportTests {
         }
 
         var events = serve.events.makeAsyncIterator()
-        #expect(await events.next() == .ready(version: 2, capabilities: RemoteCommandChannel.compressionCapability))
+        try #require(await events.next() == .ready(version: 2, capabilities: RemoteCommandChannel.compressionCapability))
 
         // 探测不经命令，直接得到应答
         try serve.input.write(contentsOf: RemoteCommandChannel.Frame.probe(identifier: 50))
@@ -138,7 +138,7 @@ extension RemoteTransportTests {
         }
 
         var events = serve.events.makeAsyncIterator()
-        #expect(await events.next() == .ready(version: 2, capabilities: 0))
+        try #require(await events.next() == .ready(version: 2, capabilities: 0))
 
         let textEvents = try await serveRequest(
             operation(in: session, ["/usr/bin/perl", "-e", "print 'x' x 200000"]),

@@ -308,7 +308,12 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     /// - Parameters:
     ///   - location: 打不开的仓库。
     ///   - reason: 路径不存在或服务器连不上。
-    func showMissingRepository(_ location: RepositoryLocation, reason: MissingRepositoryView.Reason) {
+    /// - Returns: 页面出现后发起并等待重试的任务。
+    @discardableResult
+    func showMissingRepository(
+        _ location: RepositoryLocation,
+        reason: MissingRepositoryView.Reason
+    ) -> Task<Void, Never> {
         let page = NSHostingController(rootView: MissingRepositoryView(
             location: location,
             reason: reason,
@@ -327,7 +332,9 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         showPage(page, title: location.name)
 
         // 打开失败时这一页在打开任务里换入，等那个任务交还打开请求后再重试
-        Task { [weak self] in self?.retryMissingRepository() }
+        return Task { [weak self] in
+            await self?.retryMissingRepository()?.value
+        }
     }
 
     /// 整个窗口换成一页：仓库丢失页或克隆进度页。会话与上一个仓库的连接一并交还，标题换成页面所指的仓库。
@@ -423,12 +430,14 @@ extension RepositoryWindowController {
     }
 
     /// 正显示丢失页时，静默地重新打开它所指的仓库。
-    func retryMissingRepository() {
+    /// - Returns: 实际发起的重试任务。
+    @discardableResult
+    func retryMissingRepository() -> Task<Void, Never>? {
         guard let missingLocation else {
-            return
+            return nil
         }
 
-        coordinator?.retryMissingRepository(missingLocation, in: self)
+        return coordinator?.retryMissingRepository(missingLocation, in: self)
     }
 
     /// 体检在表单内部进行，只有成功的工作区才进入可用列表。
