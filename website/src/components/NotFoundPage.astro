@@ -1,13 +1,24 @@
 ---
+import { getEntry } from 'astro:content';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { defaultLocale, localeOfRoute } from '../site/locales.ts';
 
 /*
  * 各语言的 404 页共用的内容，文字按页面的语言取。
  *
- * 主视觉与首页同一套样子，按钮通往首页与手册。
+ * 主视觉与首页同一套样子，按钮通往首页与使用手册。
  */
 
 const { t } = Astro.locals;
+const locale = localeOfRoute(Astro.params.locale);
+
+// 按钮文案直接取对应语言使用手册首页的标题，与侧边栏和手册页标题保持一致
+const guideId = locale === defaultLocale ? 'guide' : `${locale.code}/guide`;
+const guide = await getEntry('docs', guideId);
+
+if (!guide) {
+    throw new Error(`找不到使用手册首页条目：${guideId}`);
+}
 ---
 
 <StarlightPage
@@ -20,7 +31,7 @@ const { t } = Astro.locals;
             tagline: t('404.text'),
             actions: [
                 { text: t('notFound.home'), link: '/', variant: 'primary' },
-                { text: t('footer.guide'), link: '/guide/', variant: 'secondary' },
+                { text: guide.data.title, link: '/guide/', variant: 'secondary' },
             ],
         },
     }}

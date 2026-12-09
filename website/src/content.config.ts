@@ -17,7 +17,6 @@ const siteTexts = z.object({
     'sidebar.reference': z.string(),
     'screenshot.open': z.string(),
     'screenshot.close': z.string(),
-    'footer.guide': z.string(),
     'footer.releaseNotes': z.string(),
     'footer.issues': z.string(),
     'footer.license': z.string(),
