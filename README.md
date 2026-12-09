@@ -85,10 +85,10 @@ Build a development app when you need any of these, or when you want to open Spo
 open .build/Spooky.app
 ```
 
-The release app is an arm64-only release build with a stripped executable. It is ad-hoc signed and verified:
+The release app is an arm64-only release build with a stripped executable. It is ad-hoc signed and verified, and the debug symbols from the same build are saved next to it:
 
 ```sh
-# Build build/Spooky.app
+# Build build/Spooky.app and build/Spooky.dSYM
 mise run bundle
 ```
 

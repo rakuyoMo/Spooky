@@ -17,8 +17,14 @@ mkdir -p "$app_directory/Contents/MacOS" "$app_directory/Contents/Resources"
 cp Sources/Spooky/Info.plist "$app_directory/Contents/Info.plist"
 cp "$binary_directory/Spooky" "$app_directory/Contents/MacOS/Spooky"
 
-# 去掉可执行文件的符号表，体积减少一半以上；崩溃报告里 Spooky 的栈帧因此只剩地址，用同一次编译产出的 `Spooky.dSYM` 还原。
+# 去掉可执行文件的符号表，体积减少一半以上；崩溃报告里 Spooky 的栈帧因此只剩地址。
 strip "$app_directory/Contents/MacOS/Spooky"
+
+# 同一次编译产出的调试符号放在 App 旁边，发布时随 Release 上传，崩溃报告里 Spooky 栈帧的地址靠它还原成函数名；
+# 先删掉上一次的，旧文件不会混进来。
+dsym_directory="$project_root/build/Spooky.dSYM"
+rm -rf "$dsym_directory"
+ditto "$binary_directory/Spooky.dSYM" "$dsym_directory"
 
 # 默认图标由 Info.plist 的 `CFBundleIconFile` 指定；其余几版由 App 在运行时按所选的组、“图标与小组件样式” 与连接状态换上。
 cp Sources/Spooky/AppIcon/Icons/*/*.icns "$app_directory/Contents/Resources/"

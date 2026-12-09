@@ -85,10 +85,10 @@ swift run Spooky
 open .build/Spooky.app
 ```
 
-发布版 App 使用只含 arm64 的 release 构建，可执行文件去掉了符号表，并做 ad-hoc 签名与校验：
+发布版 App 使用只含 arm64 的 release 构建，可执行文件去掉了符号表，并做 ad-hoc 签名与校验；同一次构建的调试符号放在它旁边：
 
 ```sh
-# 生成 build/Spooky.app
+# 生成 build/Spooky.app 与 build/Spooky.dSYM
 mise run bundle
 ```
 

@@ -34,7 +34,8 @@
 4. 标题以 `release:` 开头的 PR 由 “发布检查” workflow 运行 `scripts/release/check-release.sh`：标题格式、Info.plist 的版本号与标题一致、构建号比 `main` 增加 `1`、更新说明齐全、远端没有同名标签；改标题时也会重新检查
 5. 检查通过后合并 PR；“发布” workflow 对合并提交再做一次同样的检查，然后：
    - 打包并压缩为 `Spooky-<版本号>.zip`，生成签名的更新清单，每种语言的更新说明都嵌在清单里
-   - 在合并提交上打标签 `v<版本号>`，创建同名的 GitHub Release：正文是这一版的 `en.md`，附上 zip 与更新清单；稳定版标为 latest，公测版与内测版标为 pre-release
+   - 同一次编译的调试符号压缩为 `Spooky.dSYM.zip`：发布的 App 去掉了可执行文件的符号表，崩溃报告里 Spooky 的栈帧只有地址，用它还原成函数名
+   - 在合并提交上打标签 `v<版本号>`，创建同名的 GitHub Release：正文是这一版的 `en.md`，附上更新包、更新清单与调试符号；稳定版标为 latest，公测版与内测版标为 pre-release
    - 公测版与内测版的清单从最新稳定版附带的那一份合成，带上更稳定的各通道里最新的条目；Release 建好后，再用它换掉最新稳定版附带的 `appcast.xml`
    - 还没有稳定版时，公测版与内测版的清单无处可放，workflow 报错退出，不发布
 
