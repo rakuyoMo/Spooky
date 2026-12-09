@@ -16,12 +16,12 @@ El botón de añadir, en la parte inferior de la barra lateral, tiene un menú p
 | Ítem del menú | Qué hace |
 |---|---|
 | :ui[bookmarks.newGroup] | Añade un grupo debajo de la selección, listo para que escribas su nombre |
+| :ui[bookmarks.create] | Crea un repositorio vacío. Consulta [Crear un repositorio](#create). |
+| :ui[scan.menu] | Encuentra los repositorios que hay dentro de una carpeta. Consulta [Buscar repositorios](#scan). |
 | :ui[bookmarks.add] | Añade repositorios que ya están en tu Mac. Puedes seleccionar varias carpetas a la vez. |
 | :ui[action.addRemote] | Añade un repositorio de un servidor. Consulta [Añadir repositorio de servidor](/guide/server/add/). |
-| :ui[bookmarks.create] | Crea un repositorio vacío. Consulta [Crear un repositorio](#create). |
 | :ui[clone.menu] | Copia un repositorio desde un remoto. Consulta [Clonar un repositorio](#clone). |
 | :ui[svn.clone] | Clona un repositorio SVN en este Mac. Consulta [Git y SVN](/guide/advanced/svn/#clone). |
-| :ui[scan.menu] | Encuentra los repositorios que hay dentro de una carpeta. Consulta [Buscar repositorios](#scan). |
 
 Las entradas nuevas van al grupo seleccionado. También puedes arrastrar carpetas de repositorios desde el Finder a la lista. Si abres un repositorio con :ui[menu.file > action.openLocal] y aún no está en la lista, se añade al final.
 

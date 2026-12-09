@@ -16,12 +16,12 @@ description: "저장소를 책갈피에 추가하고, 그룹으로 묶고, 열�
 | 메뉴 항목 | 하는 일 |
 |---|---|
 | :ui[bookmarks.newGroup] | 선택한 항목 아래에 그룹을 추가합니다. 바로 이름을 입력할 수 있습니다. |
+| :ui[bookmarks.create] | 빈 저장소를 만듭니다. [저장소 만들기](#create)를 참고하세요. |
+| :ui[scan.menu] | 폴더 안에 있는 저장소를 찾습니다. [저장소 찾기](#scan)를 참고하세요. |
 | :ui[bookmarks.add] | 이미 Mac에 있는 저장소를 추가합니다. 폴더를 여러 개 한꺼번에 선택할 수 있습니다. |
 | :ui[action.addRemote] | 서버에 있는 저장소를 추가합니다. [서버 저장소 추가](/guide/server/add/)를 참고하세요. |
-| :ui[bookmarks.create] | 빈 저장소를 만듭니다. [저장소 만들기](#create)를 참고하세요. |
 | :ui[clone.menu] | 원격에서 저장소를 복사해 옵니다. [저장소 복제하기](#clone)를 참고하세요. |
 | :ui[svn.clone] | SVN 저장소를 이 Mac에 복제합니다. [Git과 SVN](/guide/advanced/svn/#clone)을 참고하세요. |
-| :ui[scan.menu] | 폴더 안에 있는 저장소를 찾습니다. [저장소 찾기](#scan)를 참고하세요. |
 
 새 항목은 선택한 그룹에 들어갑니다. Finder에서 저장소 폴더를 목록으로 드래그해도 됩니다. :ui[menu.file > action.openLocal]로 연 저장소가 아직 목록에 없으면 목록 끝에 추가됩니다.
 
