@@ -23,6 +23,10 @@ El botón de añadir, en la parte inferior de la barra lateral, tiene un menú p
 | :ui[clone.menu] | Copia un repositorio desde un remoto. Consulta [Clonar un repositorio](#clone). |
 | :ui[svn.clone] | Clona un repositorio SVN en este Mac. Consulta [Git y SVN](/guide/advanced/svn/#clone). |
 
+Si no hay nada seleccionado, o hay un grupo, la parte derecha de la ventana ofrece las mismas opciones. Suelta una carpeta en el área de la izquierda para añadirla, o la URL de un repositorio en la de la derecha para clonarlo. Debajo del área de la izquierda están :ui[bookmarks.add] y :ui[action.addRemote]; debajo de la de la derecha, :ui[clone.menu] y :ui[svn.clone]; y al final, :ui[bookmarks.create] y :ui[scan.menu].
+
+::screenshot[La ventana Repositorios sin nada seleccionado. La barra lateral muestra los grupos Driftwood Labs y Notes con sus repositorios. A la derecha hay dos áreas punteadas, una para soltar una carpeta y otra para soltar una URL, cada una con dos botones debajo: añadir un repositorio o un repositorio de servidor, y clonar un repositorio Git o SVN. Al final hay botones para crear un repositorio local y buscar repositorios.]{name="repositories-add" frame="window"}
+
 Las entradas nuevas van al grupo seleccionado. También puedes arrastrar carpetas de repositorios desde el Finder a la lista. Si abres un repositorio con :ui[menu.file > action.openLocal] y aún no está en la lista, se añade al final.
 
 ### Crear un repositorio {#create}

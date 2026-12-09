@@ -23,6 +23,10 @@ description: "在仓库管理窗口里收藏、分组、打开、克隆、新建
 | :ui[clone.menu] | 从远端复制一个仓库，见 [克隆仓库](#clone) |
 | :ui[svn.clone] | 将 SVN 仓库克隆到这台 Mac，见 [Git 与 SVN](/guide/advanced/svn/#clone) |
 
+什么都不选或选中一个分组时，窗口右边也能做这些事：把文件夹拖到左边的区域即可添加，把仓库地址拖到右边的区域即可克隆。左边区域下面是 :ui[bookmarks.add] 与 :ui[action.addRemote]，右边区域下面是 :ui[clone.menu] 与 :ui[svn.clone]，最下面是 :ui[bookmarks.create] 与 :ui[scan.menu]。
+
+::screenshot[什么都没选的仓库管理窗口。侧边栏里有 Driftwood Labs 与 Notes 两个分组和各自的仓库。右边是两块虚线区域，分别拖入文件夹与地址，下面各有两个按钮：添加仓库或服务器仓库，克隆 Git 或 SVN 仓库。最下面是新建本机仓库与查找仓库的按钮。]{name="repositories-add" frame="window"}
+
 新添加的项放进所选的分组。也可以直接从访达把仓库文件夹拖进列表。用 :ui[menu.file > action.openLocal] 打开的仓库，如果还不在列表里，会被加到列表末尾。
 
 ### 新建仓库 {#create}

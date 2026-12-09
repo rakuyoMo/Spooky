@@ -23,6 +23,10 @@ description: "在儲存庫管理視窗裡收藏、分組、開啟、複製、新
 | :ui[clone.menu] | 從遠端複製一個儲存庫，見 [複製儲存庫](#clone) |
 | :ui[svn.clone] | 將 SVN 儲存庫複製到這台 Mac，見 [Git 與 SVN](/guide/advanced/svn/#clone) |
 
+什麼都不選或選取一個群組時，視窗右邊也能做這些事：把資料夾拖到左邊的區域即可加入，把儲存庫網址拖到右邊的區域即可複製。左邊區域下面是 :ui[bookmarks.add] 與 :ui[action.addRemote]，右邊區域下面是 :ui[clone.menu] 與 :ui[svn.clone]，最下面是 :ui[bookmarks.create] 與 :ui[scan.menu]。
+
+::screenshot[什麼都沒選的儲存庫管理視窗。側邊欄裡有 Driftwood Labs 與 Notes 兩個群組和各自的儲存庫。右邊是兩塊虛線區域，分別拖入資料夾與網址，下面各有兩個按鈕：加入儲存庫或伺服器儲存庫，複製 Git 或 SVN 儲存庫。最下面是新增本機儲存庫與尋找儲存庫的按鈕。]{name="repositories-add" frame="window"}
+
 新加入的項目放進所選的群組。也可以直接從 Finder 把儲存庫資料夾拖進列表。用 :ui[menu.file > action.openLocal] 開啟的儲存庫，如果還不在列表裡，會被加到列表末尾。
 
 ### 新增儲存庫 {#create}

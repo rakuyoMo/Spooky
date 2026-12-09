@@ -23,6 +23,10 @@ Le bouton d’ajout, en bas de la barre latérale, ouvre un menu pour compléter
 | :ui[clone.menu] | Copie un dépôt depuis un dépôt distant. Consultez [Cloner un dépôt](#clone). |
 | :ui[svn.clone] | Clone un dépôt SVN sur ce Mac. Consultez [Git et SVN](/guide/advanced/svn/#clone). |
 
+Quand rien n’est sélectionné, ou qu’un groupe l’est, la partie droite de la fenêtre propose les mêmes choix. Déposez un dossier sur la zone de gauche pour l’ajouter, ou l’URL d’un dépôt sur celle de droite pour le cloner. Sous la zone de gauche se trouvent :ui[bookmarks.add] et :ui[action.addRemote], sous celle de droite :ui[clone.menu] et :ui[svn.clone], et tout en bas :ui[bookmarks.create] et :ui[scan.menu].
+
+::screenshot[La fenêtre Dépôts, sans sélection. La barre latérale liste les groupes Driftwood Labs et Notes avec leurs dépôts. À droite se trouvent deux zones en pointillés, l’une pour déposer un dossier et l’autre pour déposer une URL, chacune avec deux boutons en dessous : ajouter un dépôt ou un dépôt sur un serveur, et cloner un dépôt Git ou SVN. Tout en bas, des boutons permettent de créer un dépôt local et de rechercher des dépôts.]{name="repositories-add" frame="window"}
+
 Les nouvelles entrées vont dans le groupe sélectionné. Vous pouvez aussi faire glisser des dossiers de dépôt du Finder vers la liste. Si vous ouvrez un dépôt avec :ui[menu.file > action.openLocal] et qu’il n’est pas encore dans la liste, il est ajouté à la fin.
 
 ### Créer un dépôt {#create}
