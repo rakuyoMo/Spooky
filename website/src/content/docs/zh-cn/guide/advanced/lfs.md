@@ -70,6 +70,12 @@ Git LFS 去不掉某条规则时，Spooky 会写出还剩哪些。用 :ui[reposi
 
 在对话框里选一个远端。一开始是当前分支上游所在的远端，没有上游时是第一个远端。进度显示在侧边栏底部的 [活动区](/guide/advanced/queue-activity/#activity-area)。
 
+## 预览图片 {#images}
+
+用 Git LFS 存的图片（比如 WebP、PNG 或 PSD）在工作区和历史的 Diff 里直接显示为图片，不显示指针文本。见 [看懂 Diff](/guide/work/diff/#read)。
+
+Spooky 从仓库所在机器的 LFS 存储里读取图片。对象还没下载时，显示 :ui[diff.imageLFSUnavailable]。可以执行 :ui[menu.repository > lfs.menu > lfs.menu.fetch] 下载。
+
 ## 撤销 {#undo}
 
 启用 Git LFS、添加跟踪规则和去掉跟踪规则，都可以撤销。见 [撤销与找回](/guide/work/undo/)。

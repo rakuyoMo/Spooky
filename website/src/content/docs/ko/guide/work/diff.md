@@ -12,7 +12,9 @@ Diff는 블록으로 나뉩니다. 블록은 변경된 줄 한 무리와 그 주
 - 추가된 줄은 초록색, 삭제된 줄은 빨간색입니다. 줄 번호 두 열은 파일의 이전 버전과 새 버전의 번호입니다. :ui[diff.view.sideBySide]에서는 각 열에 그 열의 줄 번호만 가운데 쪽에 붙어 표시됩니다.
 - 파일에 스테이지된 변경과 스테이지되지 않은 변경이 모두 있으면 열 맨 위의 :ui[working.unstaged]과 :ui[working.staged]으로 서로 바꿔 봅니다. 변경이 없는 쪽은 흐리게 표시됩니다.
 - Diff 아래의 막대에는 블록 개수와 추가되고 삭제된 줄 수가 표시됩니다.
-- 이미지의 Diff는 이전 그림과 새 그림을 보여 줍니다. :ui[diff.twoUp]는 둘을 나란히 놓습니다. :ui[diff.oneUp]는 한 번에 하나씩 보여 주고, :ui[diff.old]과 :ui[diff.new] 사이를 바꿔 가며 봅니다.
+- 이미지의 Diff는 [Git LFS](/guide/advanced/lfs/#images)로 저장된 이미지를 포함해 이전 그림과 새 그림을 보여 줍니다. :ui[diff.twoUp]는 둘을 나란히 놓습니다. :ui[diff.oneUp]는 한 번에 하나씩 보여 주고, :ui[diff.old]과 :ui[diff.new] 사이를 바꿔 가며 봅니다. LFS 객체가 아직 다운로드되지 않았으면 :ui[diff.imageLFSUnavailable] 메시지가 나타납니다.
+
+::screenshot[나란히 보기 상태의 이미지 Diff. 체크무늬 위에 WebP 이미지의 이전 버전과 새 버전이 좌우로 놓여 있고, 각 그림 아래에 픽셀 크기와 파일 크기가, 맨 아래에는 나란히 보기와 한 장씩 보기 전환 버튼이 있습니다.]{name="diff-image" frame="closeup"}
 
 Diff가 아주 크면 윈도우가 느려질 수 있어서 Spooky가 먼저 묻습니다. :ui[working.largeDiff] 보려면 :ui[working.showDiff]를 클릭합니다. 크기 제한은 :ui[app.name > settings.title] › :ui[settings.general]의 :ui[working.diffThreshold] 항목입니다. 기본값은 20,000 kB입니다. [기록과 Diff](/guide/settings/general/#history)를 참고하세요.
 

@@ -70,6 +70,12 @@ Ist Git LFS eingerichtet, lädt Git LFS-Inhalte normalerweise beim Auschecken vo
 
 Wählen Sie im Dialogfenster ein Remote. Vorausgewählt ist das Remote des Upstreams des aktuellen Branches, oder das erste Remote, wenn es keinen Upstream gibt. Der Fortschritt erscheint im [Aktivitätsbereich](/guide/advanced/queue-activity/#activity-area) unten in der Seitenleiste.
 
+## Bilder in der Vorschau {#images}
+
+Bilder, die mit Git LFS gespeichert sind – wie WebP, PNG oder PSD –, erscheinen in Diffs der Arbeitskopie und des Verlaufs als Bild und nicht als Zeigertext. Siehe [Einen Diff lesen](/guide/work/diff/#read).
+
+Spooky liest das Bild aus dem LFS-Speicher auf dem Rechner, auf dem das Repository liegt. Ist ein LFS-Objekt noch nicht heruntergeladen, zeigt Spooky :ui[diff.imageLFSUnavailable]. Mit :ui[menu.repository > lfs.menu > lfs.menu.fetch] laden Sie es herunter.
+
 ## Widerrufen {#undo}
 
 Sie können das Aktivieren von Git LFS, das Hinzufügen eines Verfolgungsmusters und das Entfernen eines Musters widerrufen. Siehe [Widerrufen und Wiederherstellen](/guide/work/undo/).

@@ -70,6 +70,12 @@ Une fois Git LFS configuré, Git télécharge normalement le contenu LFS quand i
 
 Choisissez un dépôt distant dans la zone de dialogue. Au départ, c’est le dépôt distant de la branche amont de la branche actuelle, ou le premier dépôt distant s’il n’y a pas de branche amont. La progression apparaît dans la [zone d’activité](/guide/advanced/queue-activity/#activity-area) en bas de la barre latérale.
 
+## Aperçu des images {#images}
+
+Les images stockées avec Git LFS — comme les fichiers WebP, PNG ou PSD — s’affichent en tant qu’images dans les diffs de la copie de travail et de l’historique, pas en tant que texte de pointeur. Consultez [Lire un diff](/guide/work/diff/#read).
+
+Spooky lit l’image depuis le stockage LFS sur la machine où se trouve le dépôt. Si un objet LFS n’a pas encore été téléchargé, Spooky affiche :ui[diff.imageLFSUnavailable]. Exécutez :ui[menu.repository > lfs.menu > lfs.menu.fetch] pour le télécharger.
+
 ## Annuler {#undo}
 
 Vous pouvez annuler l’activation de Git LFS, l’ajout d’un motif de suivi et son retrait. Consultez [Annulation et récupération](/guide/work/undo/).

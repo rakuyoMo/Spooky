@@ -12,7 +12,9 @@ Un diff est découpé en sections. Une section est un groupe de lignes modifiée
 - Les lignes ajoutées sont en vert, et les lignes supprimées en rouge. Les deux colonnes de numéros de ligne correspondent à l’ancienne et à la nouvelle version du fichier. Dans la vue :ui[diff.view.sideBySide], chaque côté n’a que ses propres numéros de ligne, contre le milieu.
 - Quand un fichier a à la fois des modifications indexées et non indexées, passez des unes aux autres avec :ui[working.unstaged] et :ui[working.staged] en haut de la colonne. Un côté sans modification est estompé.
 - La barre sous le diff affiche le nombre de sections et le nombre de lignes ajoutées et supprimées.
-- Pour une image, le diff affiche l’ancienne et la nouvelle image. :ui[diff.twoUp] les place côte à côte. :ui[diff.oneUp] en affiche une à la fois, et vous passez de :ui[diff.old] à :ui[diff.new].
+- Pour une image — y compris une image stockée avec [Git LFS](/guide/advanced/lfs/#images) — le diff affiche l’ancienne et la nouvelle image. :ui[diff.twoUp] les place côte à côte. :ui[diff.oneUp] en affiche une à la fois, et vous passez de :ui[diff.old] à :ui[diff.new]. Si un objet LFS n’a pas encore été téléchargé, Spooky affiche :ui[diff.imageLFSUnavailable].
+
+::screenshot[Un diff d’image en mode Côte à côte montrant l’ancienne et la nouvelle version d’une image WebP sur un damier, avec les dimensions en pixels et la taille sous chaque image, et les boutons Côte à côte et Une à la fois en bas.]{name="diff-image" frame="closeup"}
 
 Un diff très volumineux peut ralentir la fenêtre, donc Spooky demande d’abord : :ui[working.largeDiff] Cliquez sur :ui[working.showDiff] pour le voir. La taille limite est :ui[working.diffThreshold] dans :ui[app.name > settings.title] › :ui[settings.general]. Elle est de 20 000 ko par défaut. Consultez [Historique et diffs](/guide/settings/general/#history).
 

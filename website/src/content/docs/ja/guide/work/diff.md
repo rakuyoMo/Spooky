@@ -12,7 +12,9 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 - 追加された行は緑、削除された行は赤で表示されます。2 列の行番号は、ファイルの古いバージョンと新しいバージョンのものです。:ui[diff.view.sideBySide] では、それぞれの列にその列の行番号だけが、中央に寄せて表示されます。
 - ファイルにステージ済みの変更と未ステージの変更の両方があるときは、カラムの上部にある :ui[working.unstaged] と :ui[working.staged] で切り替えます。変更のない側は淡く表示されます。
 - 差分の下のバーには、ブロックの数と、追加された行数、削除された行数が表示されます。
-- 画像の場合は、古い画像と新しい画像が表示されます。:ui[diff.twoUp] は 2 つを並べて表示します。:ui[diff.oneUp] は 1 つずつ表示し、:ui[diff.old] と :ui[diff.new] で切り替えます。
+- 画像の場合は、[Git LFS](/guide/advanced/lfs/#images) で保存されているものも含めて、古い画像と新しい画像が表示されます。:ui[diff.twoUp] は 2 つを並べて表示します。:ui[diff.oneUp] は 1 つずつ表示し、:ui[diff.old] と :ui[diff.new] で切り替えます。LFS オブジェクトがまだダウンロードされていないときは、:ui[diff.imageLFSUnavailable] と表示されます。
+
+::screenshot[並べて表示の画像差分。市松模様の上に WebP 画像の旧バージョンと新バージョンが左右に並び、それぞれの画像の下にピクセルサイズとファイルサイズ、下部に「並べて表示」と「1 枚ずつ表示」の切り替えボタンが表示されています。]{name="diff-image" frame="closeup"}
 
 とても大きな差分はウインドウの動作を遅くすることがあるため、Spooky は先に確認を求めます：:ui[working.largeDiff] 表示するには :ui[working.showDiff] をクリックします。サイズの上限は、:ui[app.name > settings.title] › :ui[settings.general] の :ui[working.diffThreshold] です。デフォルトは 20,000 kB です。[履歴と差分](/guide/settings/general/#history) を参照してください。
 

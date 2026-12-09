@@ -12,7 +12,9 @@ Diff 分成一個個區塊。區塊是一組有變更的行，前後帶幾行沒
 - 新增的行是綠色，刪掉的行是紅色。行號有兩欄，分別對應檔案的舊版與新版。在 :ui[diff.view.sideBySide] 視圖裡，每欄只顯示本欄的行號，貼著中間。
 - 檔案既有已暫存的變更，也有沒暫存的變更時，用這一欄頂端的 :ui[working.unstaged] 與 :ui[working.staged] 切換。沒有變更的一側是灰的。
 - Diff 下面的底欄顯示一共幾個區塊，增加和刪除了多少行。
-- 圖片的 Diff 顯示新舊兩張圖。:ui[diff.twoUp] 把兩張並排放，:ui[diff.oneUp] 一次顯示一張，在 :ui[diff.old] 與 :ui[diff.new] 之間切換。
+- 圖片的 Diff 顯示新舊兩張圖，包括用 [Git LFS](/guide/advanced/lfs/#images) 存的圖片。:ui[diff.twoUp] 把兩張並排放，:ui[diff.oneUp] 一次顯示一張，在 :ui[diff.old] 與 :ui[diff.new] 之間切換。LFS 物件還沒下載時，顯示 :ui[diff.imageLFSUnavailable]。
+
+::screenshot[圖片 Diff 的並排視圖：棋盤格上左右擺著一張 WebP 圖片的舊版與新版，下方各自標出像素尺寸和檔案大小，底列是「並排」與「單張」切換按鈕。]{name="diff-image" frame="closeup"}
 
 特別大的 Diff 會讓視窗變慢，所以 Spooky 先問一句：:ui[working.largeDiff]按一下 :ui[working.showDiff] 就能看到。大小的上限是 :ui[app.name > settings.title] › :ui[settings.general] 裡的 :ui[working.diffThreshold]，預設 20,000 kB，見 [歷史與 Diff](/guide/settings/general/#history)。
 

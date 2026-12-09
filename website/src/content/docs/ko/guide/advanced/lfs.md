@@ -70,6 +70,12 @@ Git LFS가 설정되어 있으면 Git은 보통 파일을 체크아웃하면서 
 
 대화상자에서 원격을 선택합니다. 처음에는 현재 브랜치의 업스트림이 있는 원격이 선택되고, 업스트림이 없으면 첫 번째 원격이 선택됩니다. 진행 상황은 사이드바 맨 아래의 [활동 영역](/guide/advanced/queue-activity/#activity-area)에 나타납니다.
 
+## 이미지 미리 보기 {#images}
+
+Git LFS로 저장된 이미지(WebP, PNG, PSD 등)는 작업 사본과 기록의 Diff에서 포인터 텍스트 대신 그림으로 표시됩니다. [Diff 읽기](/guide/work/diff/#read)를 참고하세요.
+
+Spooky는 저장소가 있는 머신의 LFS 저장소에서 이미지를 읽습니다. LFS 객체가 아직 다운로드되지 않았으면 :ui[diff.imageLFSUnavailable] 메시지가 표시됩니다. :ui[menu.repository > lfs.menu > lfs.menu.fetch]로 내려받을 수 있습니다.
+
 ## 실행 취소 {#undo}
 
 Git LFS 켜기, 추적 패턴 추가, 추적 패턴 제거는 실행 취소할 수 있습니다. [실행 취소와 복구](/guide/work/undo/)를 참고하세요.
