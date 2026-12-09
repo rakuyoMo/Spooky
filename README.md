@@ -28,7 +28,7 @@ This README is for developers. It covers the tools you need, how to build, run, 
 
 ## Requirements
 
-Spooky runs on macOS 15 or later.
+Spooky requires a Mac with Apple silicon running macOS 15 or later.
 
 ### Development
 

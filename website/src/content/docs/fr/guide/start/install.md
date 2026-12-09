@@ -7,6 +7,7 @@ Cette page vous accompagne du téléchargement de Spooky à sa première ouvertu
 
 ## Configuration requise {#requirements}
 
+- Un Mac avec puce Apple
 - macOS 15 ou ultérieur à partir de Spooky 1.3.0-beta.1. Spooky 1.2.x nécessite macOS 26 ou ultérieur.
 - Git 2.41 ou ultérieur
 

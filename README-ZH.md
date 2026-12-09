@@ -28,7 +28,7 @@ Spooky 既能打开本机的 Git 仓库，也能经 SSH 直接操作另一台机
 
 ## 环境要求
 
-Spooky 可在 macOS 15 或更高版本上运行。
+Spooky 需要搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。
 
 ### 开发环境
 

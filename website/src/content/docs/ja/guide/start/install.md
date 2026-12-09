@@ -7,6 +7,7 @@ description: "システム要件の確認、Spooky のダウンロード、初�
 
 ## システム要件 {#requirements}
 
+- Apple シリコン搭載の Mac
 - Spooky 1.3.0-beta.1 から macOS 15 以降に対応しています。Spooky 1.2.x には macOS 26 以降が必要です。
 - Git 2.41 以降
 

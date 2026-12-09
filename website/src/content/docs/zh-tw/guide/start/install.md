@@ -7,6 +7,7 @@ description: "查看系統需求、下載並第一次開啟 Spooky、保持更�
 
 ## 系統需求 {#requirements}
 
+- 搭載 Apple 晶片的 Mac
 - 從 Spooky 1.3.0-beta.1 起支援 macOS 15 或以上版本。Spooky 1.2.x 需要 macOS 26 或以上版本。
 - Git 2.41 或以上版本
 
