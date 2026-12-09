@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import SpookyMacAdapters
@@ -163,15 +164,15 @@ struct DiffOptionsTests {
         #expect(unstaged.isBinary)
 
         let worktree = try await source.contents(of: unstaged, path: entry.path, newFromWorkingTree: true)
-        #expect(worktree.old == first)
-        #expect(worktree.new == second)
+        #expect(worktree.old == .data(first))
+        #expect(worktree.new == .data(second))
 
         try await service.stageAll(staged: true)
         let staged = try #require(try await repository.runner.status().entries.first)
         let indexFile = try #require(try await service.diff(for: staged, side: .staged).diff?.files.first)
         let index = try await source.contents(of: indexFile, path: staged.path, newFromWorkingTree: false)
-        #expect(index.old == first)
-        #expect(index.new == second)
+        #expect(index.old == .data(first))
+        #expect(index.new == .data(second))
 
         let added = repository.directory.appending(path: "new.png")
         try first.write(to: added)
@@ -179,7 +180,108 @@ struct DiffOptionsTests {
         let addedFile = try #require(try await service.diff(for: untracked, side: .unstaged).diff?.files.first)
         let addedContents = try await source.contents(of: addedFile, path: untracked.path, newFromWorkingTree: true)
         #expect(addedContents.old == nil)
-        #expect(addedContents.new == first)
+        #expect(addedContents.new == .data(first))
+    }
+
+    /// Git LFS 指针图片从对象存储读取真实字节：覆盖已提交修改、未下载与截断对象、工作区新图与混合迁移。
+    @Test("Git LFS 图片 Diff 两侧的内容")
+    func lfsImageContents() async throws {
+        let repository = try TemporaryRepository()
+        defer { repository.remove() }
+
+        try await repository.initialize()
+
+        let (service, file, oldImage, newImage, oldPointer, newPointer) = try await setupLFSImageCommit(in: repository)
+        let commonObjects = repository.directory.appending(path: ".git/lfs/objects")
+        try writeLFSObject(newImage, for: newPointer, in: commonObjects)
+
+        let history = RepositoryHistory(runner: repository.runner)
+        let head = String(decoding: try await repository.runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+            .trimmingCharacters(in: .newlines)
+        let commitDiff = try await history.diff(in: head, file: RepositoryFileViews.change(of: "图 片.webp"))
+        let diffFile = try #require(commitDiff.diff?.files.first)
+        #expect(!diffFile.isBinary)
+        #expect(diffFile.isLFSPointerDiff)
+
+        let source = DiffImageSource(runner: repository.runner)
+        let partial = try await source.contents(of: diffFile, path: "图 片.webp", newFromWorkingTree: false)
+        #expect(partial.old == .missingLFSObject(oldPointer))
+        #expect(partial.new == .data(newImage))
+
+        // 对象大小与指针声明不符时按未下载处理，补齐完整对象后两侧都读出真实字节。
+        try writeLFSObject(Data([1, 2, 3]), for: oldPointer, in: commonObjects)
+        let truncated = try await source.contents(of: diffFile, path: "图 片.webp", newFromWorkingTree: false)
+        #expect(truncated.old == .missingLFSObject(oldPointer))
+
+        try writeLFSObject(oldImage, for: oldPointer, in: commonObjects)
+        let complete = try await source.contents(of: diffFile, path: "图 片.webp", newFromWorkingTree: false)
+        #expect(complete.old == .data(oldImage))
+        #expect(complete.new == .data(newImage))
+
+        // 工作区直接写入新的真实图片字节，旧侧是对象库中的 LFS 指针、新侧直接读取工作区内容。
+        let editedImage = Data([0x52, 0x49, 0x46, 0x46, 0x08, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 9, 9])
+        try editedImage.write(to: file)
+        let entry = try #require(try await repository.runner.status().entries.first)
+        let unstaged = try #require(try await service.diff(for: entry, side: .unstaged).diff?.files.first)
+        #expect(unstaged.isBinary)
+
+        let mixed = try await source.contents(of: unstaged, path: entry.path, newFromWorkingTree: true)
+        #expect(mixed.old == .data(newImage))
+        #expect(mixed.new == .data(editedImage))
+    }
+
+    /// 链接工作树共享主仓库公共 Git 目录下的 `lfs/objects`，自定义的相对与绝对 `lfs.storage` 都能正确定位。
+    @Test("链接工作树与自定义 lfs.storage 的 LFS 图片读取")
+    func lfsImageStorageResolution() async throws {
+        let repository = try TemporaryRepository()
+        defer { repository.remove() }
+
+        try await repository.initialize()
+
+        let (_, _, oldImage, newImage, oldPointer, newPointer) = try await setupLFSImageCommit(in: repository)
+        let commonObjects = repository.directory.appending(path: ".git/lfs/objects")
+        try writeLFSObject(oldImage, for: oldPointer, in: commonObjects)
+        try writeLFSObject(newImage, for: newPointer, in: commonObjects)
+
+        let head = String(decoding: try await repository.runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+            .trimmingCharacters(in: .newlines)
+        let commitDiff = try await RepositoryHistory(runner: repository.runner)
+            .diff(in: head, file: RepositoryFileViews.change(of: "图 片.webp"))
+        let diffFile = try #require(commitDiff.diff?.files.first)
+
+        // 链接工作树从主仓库公共 Git 目录读取 LFS 对象。
+        let worktreeDirectory = repository.directory.deletingLastPathComponent()
+            .appending(path: "wt-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: worktreeDirectory) }
+
+        _ = try await repository.runner.run(["worktree", "add", "--detach", worktreeDirectory.path, head])
+        let worktreeRunner = GitRunner(location: .local(path: worktreeDirectory.path))
+        let worktreeContents = try await DiffImageSource(runner: worktreeRunner)
+            .contents(of: diffFile, path: "图 片.webp", newFromWorkingTree: false)
+        #expect(worktreeContents.old == .data(oldImage))
+        #expect(worktreeContents.new == .data(newImage))
+
+        // 自定义相对路径与绝对路径 `lfs.storage`。
+        let relativeStorage = repository.directory.appending(path: ".git/custom-lfs/objects")
+        try writeLFSObject(oldImage, for: oldPointer, in: relativeStorage)
+        try writeLFSObject(newImage, for: newPointer, in: relativeStorage)
+        _ = try await repository.runner.run(["config", "--local", "lfs.storage", "custom-lfs"])
+
+        let source = DiffImageSource(runner: repository.runner)
+        let relativeResult = try await source.contents(of: diffFile, path: "图 片.webp", newFromWorkingTree: false)
+        #expect(relativeResult.old == .data(oldImage))
+        #expect(relativeResult.new == .data(newImage))
+
+        let absoluteStorage = repository.directory.deletingLastPathComponent()
+            .appending(path: "abs-lfs-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: absoluteStorage) }
+
+        try writeLFSObject(oldImage, for: oldPointer, in: absoluteStorage.appending(path: "objects"))
+        _ = try await repository.runner.run(["config", "--local", "lfs.storage", absoluteStorage.path])
+
+        let absoluteResult = try await source.contents(of: diffFile, path: "图 片.webp", newFromWorkingTree: false)
+        #expect(absoluteResult.old == .data(oldImage))
+        #expect(absoluteResult.new == .missingLFSObject(newPointer))
     }
 }
 
@@ -214,5 +316,46 @@ extension DiffOptionsTests {
     /// 每行末尾都有换行的文本。
     private func text(_ lines: [String]) -> String {
         lines.map { $0 + "\n" }.joined()
+    }
+
+    /// 构造标准 Git LFS v1 指针文本。
+    private func pointerText(_ pointer: LFSPointer) -> String {
+        """
+        \(LFSPointer.versionLine)
+        oid sha256:\(pointer.oid)
+        size \(pointer.size)
+
+        """
+    }
+
+    /// 连续提交两个 Git LFS 指针版本的 WebP 文件，返回工作区服务、文件路径以及新旧图片和指针。
+    private func setupLFSImageCommit(
+        in repository: TemporaryRepository
+    ) async throws -> (WorkingCopyOperations, URL, Data, Data, LFSPointer, LFSPointer) {
+        let service = WorkingCopyOperations(runner: repository.runner)
+        let oldImage = Data([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 1, 2])
+        let newImage = Data([0x52, 0x49, 0x46, 0x46, 0x14, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 3, 4, 5, 6])
+        let oldOID = "1111111111111111111111111111111111111111111111111111111111111111"
+        let newOID = "2222222222222222222222222222222222222222222222222222222222222222"
+        let oldPointer = try #require(LFSPointer(oid: oldOID, size: Int64(oldImage.count)))
+        let newPointer = try #require(LFSPointer(oid: newOID, size: Int64(newImage.count)))
+
+        let file = repository.directory.appending(path: "图 片.webp")
+        try Data(pointerText(oldPointer).utf8).write(to: file)
+        try await service.stageAll(staged: true)
+        try await service.commit(subject: "first lfs image", body: "")
+
+        try Data(pointerText(newPointer).utf8).write(to: file)
+        try await service.stageAll(staged: true)
+        try await service.commit(subject: "second lfs image", body: "")
+
+        return (service, file, oldImage, newImage, oldPointer, newPointer)
+    }
+
+    /// 将字节写入 LFS `objects/` 目录下对应的分桶路径。
+    private func writeLFSObject(_ data: Data, for pointer: LFSPointer, in objectsDirectory: URL) throws {
+        let target = objectsDirectory.appending(path: pointer.objectRelativePath)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: target)
     }
 }

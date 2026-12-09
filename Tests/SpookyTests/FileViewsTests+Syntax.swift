@@ -41,7 +41,7 @@ extension FileViewsTests {
                 started.yield(())
                 return await replies.first { _ in true }
             },
-            imageLoader: { _ in (nil, nil) }
+            imageLoader: { _ in .init(old: nil, new: nil) }
         )
 
         let host = NSHostingView(rootView: ReadOnlyFileDiffView(result: result, source: source) { })

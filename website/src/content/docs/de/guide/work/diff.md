@@ -12,7 +12,9 @@ Ein Diff ist in Blöcke unterteilt. Ein Block ist eine Gruppe geänderter Zeilen
 - Hinzugefügte Zeilen sind grün, entfernte Zeilen rot. Die beiden Spalten mit Zeilennummern gehören zur alten und zur neuen Version der Datei. In der Ansicht :ui[diff.view.sideBySide] hat jede Seite nur ihre eigenen Zeilennummern, zur Mitte hin.
 - Hat eine Datei gestagte und nicht gestagte Änderungen, wechseln Sie oben in der Spalte mit :ui[working.unstaged] und :ui[working.staged] zwischen ihnen. Eine Seite ohne Änderungen ist abgeblendet.
 - Die Leiste unter dem Diff zeigt die Anzahl der Blöcke und wie viele Zeilen hinzugefügt und entfernt wurden.
-- Bei einem Bild zeigt der Diff das alte und das neue Bild. :ui[diff.twoUp] stellt sie nebeneinander. :ui[diff.oneUp] zeigt jeweils eines, und Sie wechseln zwischen :ui[diff.old] und :ui[diff.new].
+- Bei einem Bild – auch wenn es mit [Git LFS](/guide/advanced/lfs/#images) gespeichert ist – zeigt der Diff das alte und das neue Bild. :ui[diff.twoUp] stellt sie nebeneinander. :ui[diff.oneUp] zeigt jeweils eines, und Sie wechseln zwischen :ui[diff.old] und :ui[diff.new]. Ist ein LFS-Objekt noch nicht heruntergeladen, zeigt Spooky :ui[diff.imageLFSUnavailable].
+
+::screenshot[Ein Bild-Diff in der Ansicht Nebeneinander mit der alten und der neuen Version eines WebP-Bildes auf einem Schachbrettmuster, Pixelmaßen und Dateigrößen unter jedem Bild sowie den Tasten Nebeneinander und Einzeln am unteren Rand.]{name="diff-image" frame="closeup"}
 
 Ein sehr großer Diff kann das Fenster langsam machen, deshalb fragt Spooky vorher: :ui[working.largeDiff] Klicken Sie auf :ui[working.showDiff], um ihn zu sehen. Die Größengrenze ist :ui[working.diffThreshold] unter :ui[app.name > settings.title] › :ui[settings.general]. Standardmäßig sind es 20.000 kB. Siehe [Verlauf und Diffs](/guide/settings/general/#history).
 

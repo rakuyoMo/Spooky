@@ -121,8 +121,8 @@ extension RepositorySession {
         return patch.flatMap { try? RepositoryDiff(patch: $0) }
     }
 
-    /// 图片 Diff 两侧的内容：工作区相对暂存区时新的一侧读工作区所在机器上的文件，其余取对象库。
-    func imageContents(of snapshot: DiffSnapshot, file: DiffFile) async throws -> (old: Data?, new: Data?) {
+    /// 图片 Diff 两侧的内容：工作区相对暂存区时新的一侧读工作区所在机器上的文件，其余取对象库或 LFS 对象。
+    func imageContents(of snapshot: DiffSnapshot, file: DiffFile) async throws -> DiffImageContents {
         guard let runner else {
             throw CancellationError()
         }

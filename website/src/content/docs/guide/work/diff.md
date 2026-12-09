@@ -12,7 +12,9 @@ A diff is split into chunks. A chunk is a group of changed lines with a few unch
 - Added lines are green, and removed lines are red. The two columns of line numbers are for the old and the new version of the file. In the :ui[diff.view.sideBySide] view, each side has only its own line numbers, next to the middle.
 - When a file has both staged and unstaged changes, switch between them with :ui[working.unstaged] and :ui[working.staged] at the top of the column. A side with no changes is dimmed.
 - The bar below the diff shows the number of chunks and how many lines were added and removed.
-- For an image, the diff shows the old and new picture. :ui[diff.twoUp] puts them side by side. :ui[diff.oneUp] shows one at a time, and you switch between :ui[diff.old] and :ui[diff.new].
+- For an image — including one stored with [Git LFS](/guide/advanced/lfs/#images) — the diff shows the old and new picture. :ui[diff.twoUp] puts them side by side. :ui[diff.oneUp] shows one at a time, and you switch between :ui[diff.old] and :ui[diff.new]. If an LFS image hasn’t been downloaded yet, Spooky shows :ui[diff.imageLFSUnavailable].
+
+::screenshot[An image diff in Two-Up mode showing the old and new versions of a WebP image side by side over a checkerboard, with pixel dimensions and file sizes below each picture and the Two-Up and One-Up buttons at the bottom.]{name="diff-image" frame="closeup"}
 
 A very large diff can make the window slow, so Spooky asks first: :ui[working.largeDiff] Click :ui[working.showDiff] to see it. The size limit is :ui[working.diffThreshold] in :ui[app.name > settings.title] › :ui[settings.general]. It’s 20,000 kB by default. See [History and diffs](/guide/settings/general/#history).
 

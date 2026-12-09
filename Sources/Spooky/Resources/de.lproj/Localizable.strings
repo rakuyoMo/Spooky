@@ -878,6 +878,7 @@
 "diff.newLabel" = "NEU";
 "diff.loadingImage" = "Bilddaten werden geladen …";
 "diff.imageFailed" = "Bilddaten konnten nicht geladen werden";
+"diff.imageLFSUnavailable" = "LFS-Objekt nicht heruntergeladen";
 "diff.imageSize" = "%ld × %ld Pixel, %@";
 "diff.imageMode" = "Bildvergleich";
 "diff.imageSide" = "Angezeigte Version";

@@ -9,12 +9,15 @@ struct DiffFileHeader: NSViewRepresentable {
     /// 摘要来自解析后的文件段。
     let file: DiffFile
 
+    /// 以图片对照替代文本块时按二进制摘要展示。
+    var treatsAsBinary = false
+
     /// 原生文本区与分隔线共用一个容器。
     func makeNSView(context _: Context) -> DiffFileHeaderView { DiffFileHeaderView() }
 
     /// 只有摘要变化时重设文本，避免颜色或布局更新清空选区。
     func updateNSView(_ view: DiffFileHeaderView, context _: Context) {
-        view.show(DiffSummary.text(for: file))
+        view.show(DiffSummary.text(for: file, treatsAsBinary: treatsAsBinary))
     }
 
     /// 按实际折行高度回传 SwiftUI，不追加块正文的末尾空片段。

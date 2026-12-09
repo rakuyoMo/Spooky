@@ -70,6 +70,12 @@ Con Git LFS configurado, Git normalmente descarga el contenido LFS al hacer chec
 
 Elige un remoto en el diálogo. Empieza con el remoto del upstream de la rama actual, o con el primer remoto si no hay upstream. El progreso aparece en el [área de actividad](/guide/advanced/queue-activity/#activity-area), en la parte inferior de la barra lateral.
 
+## Vista previa de imágenes {#images}
+
+Las imágenes guardadas con Git LFS — como WebP, PNG o PSD — se muestran como imágenes en los diffs de la copia de trabajo y del historial, no como texto de puntero. Consulta [Leer un diff](/guide/work/diff/#read).
+
+Spooky lee la imagen desde el almacén LFS en la máquina donde está el repositorio. Si un objeto LFS aún no se ha descargado, Spooky muestra :ui[diff.imageLFSUnavailable]. Ejecuta :ui[menu.repository > lfs.menu > lfs.menu.fetch] para descargarlo.
+
 ## Deshacer {#undo}
 
 Puedes deshacer la activación de Git LFS, la adición de un patrón de seguimiento y su eliminación. Consulta [Deshacer y recuperar](/guide/work/undo/).

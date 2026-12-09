@@ -12,7 +12,9 @@ Un diff se divide en fragmentos. Un fragmento es un grupo de líneas modificadas
 - Las líneas añadidas son verdes, y las eliminadas, rojas. Las dos columnas de números de línea corresponden a la versión antigua y a la nueva del archivo. En la vista :ui[diff.view.sideBySide], cada lado tiene solo sus propios números de línea, junto al centro.
 - Cuando un archivo tiene cambios dentro y fuera del stage, cambia entre ellos con :ui[working.unstaged] y :ui[working.staged] en la parte superior de la columna. Un lado sin cambios aparece atenuado.
 - La barra que hay bajo el diff muestra el número de fragmentos y cuántas líneas se han añadido y eliminado.
-- Para una imagen, el diff muestra la imagen antigua y la nueva. :ui[diff.twoUp] las pone una junto a otra. :ui[diff.oneUp] muestra una cada vez, y cambias entre :ui[diff.old] y :ui[diff.new].
+- Para una imagen — incluida una guardada con [Git LFS](/guide/advanced/lfs/#images) — el diff muestra la imagen antigua y la nueva. :ui[diff.twoUp] las pone una junto a otra. :ui[diff.oneUp] muestra una cada vez, y cambias entre :ui[diff.old] y :ui[diff.new]. Si un objeto LFS aún no se ha descargado, Spooky muestra :ui[diff.imageLFSUnavailable].
+
+::screenshot[Un diff de imagen en modo En paralelo que muestra la versión anterior y la nueva de una imagen WebP sobre un fondo de cuadrícula, con las dimensiones en píxeles y el tamaño bajo cada imagen y los botones En paralelo y De una en una abajo.]{name="diff-image" frame="closeup"}
 
 Un diff muy grande puede volver lenta la ventana, así que Spooky pregunta antes: :ui[working.largeDiff] Haz clic en :ui[working.showDiff] para verlo. El límite de tamaño es :ui[working.diffThreshold] en :ui[app.name > settings.title] › :ui[settings.general]. El valor predeterminado es de 20.000 kB. Consulta [Historial y diffs](/guide/settings/general/#history).
 

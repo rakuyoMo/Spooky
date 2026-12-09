@@ -70,6 +70,12 @@ Git LFS が設定されていると、Git は通常、ファイルをチェッ�
 
 ダイアログでリモートを選びます。最初は、現在のブランチの上流のリモートが選ばれていて、上流がない場合は最初のリモートが選ばれています。進行状況は、サイドバー下部にある [アクティビティエリア](/guide/advanced/queue-activity/#activity-area) に表示されます。
 
+## 画像のプレビュー {#images}
+
+Git LFS で保存された画像（WebP、PNG、PSD など）は、作業コピーや履歴の差分でポインタのテキストではなく画像として表示されます。[差分を読む](/guide/work/diff/#read) を参照してください。
+
+Spooky はリポジトリがあるマシンの LFS ストアから画像を読み込みます。LFS オブジェクトがまだダウンロードされていないときは、:ui[diff.imageLFSUnavailable] と表示されます。:ui[menu.repository > lfs.menu > lfs.menu.fetch] でダウンロードできます。
+
 ## 取り消し {#undo}
 
 Git LFS の有効化、追跡パターンの追加、追跡パターンの削除は取り消せます。[取り消しと復元](/guide/work/undo/) を参照してください。

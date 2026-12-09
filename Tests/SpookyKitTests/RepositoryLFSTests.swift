@@ -152,6 +152,69 @@ struct RepositoryLFSTests {
         try await Self.cloneWithLFS(in: root, remote: remote, content: content)
     }
 
+    /// 真实 Git LFS 过滤器跟踪 WebP 后，工作区修改、已暂存改动与提交历史 Diff 均只含指针文本，
+    /// 经 `DiffImageSource` 都能读出两侧真实图片字节。
+    @Test("真实 Git LFS 跟踪的 WebP 图片 Diff 读取", .enabled(if: LFSProgram.directory != nil, "需要 git-lfs"))
+    func trackedWebPDiffContents() async throws {
+        let root = try transferDirectory()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        let repoPath = root + "/图片 仓"
+        let setup = lfsRunner(at: root)
+        _ = try await setup.run(["-c", "init.templateDir=", "init", "-q", "-b", "main", "--", repoPath])
+
+        let runner = lfsRunner(at: repoPath)
+        _ = try await runner.run(["config", "--local", "user.name", "Spooky Test"])
+        _ = try await runner.run(["config", "--local", "user.email", "spooky@example.invalid"])
+
+        let lfs = RepositoryLFS(runner: runner)
+        try await lfs.install()
+        try await lfs.track(["*.webp"])
+
+        let first = Data("RIFF\u{10}\u{00}\u{00}\u{00}WEBPVP8L-first-image".utf8)
+        let second = Data("RIFF\u{14}\u{00}\u{00}\u{00}WEBPVP8L-second-image!".utf8)
+        let imageURL = URL(fileURLWithPath: repoPath + "/shot.webp")
+        try first.write(to: imageURL)
+
+        let service = WorkingCopyOperations(runner: runner)
+        try await service.stageAll(staged: true)
+        try await service.commit(subject: "添加 webp", body: "")
+
+        // 工作区替换图片：git diff 经 clean 过滤器产生指针文本 Diff，旧侧取自 LFS 对象库，新侧取自工作区。
+        try second.write(to: imageURL)
+        let entry = try #require(try await runner.status().entries.first { $0.path == "shot.webp" })
+        let unstagedFile = try #require(try await service.diff(for: entry, side: .unstaged).diff?.files.first)
+        #expect(!unstagedFile.isBinary)
+        #expect(unstagedFile.isLFSPointerDiff)
+
+        let source = DiffImageSource(runner: runner)
+        let unstagedContents = try await source.contents(of: unstagedFile, path: entry.path, newFromWorkingTree: true)
+        #expect(unstagedContents.old == .data(first))
+        #expect(unstagedContents.new == .data(second))
+
+        // 暂存后提交：暂存侧与提交历史均从 LFS 对象库还原两侧真实字节。
+        try await service.stageAll(staged: true)
+        let stagedEntry = try #require(try await runner.status().entries.first { $0.path == "shot.webp" })
+        let stagedFile = try #require(try await service.diff(for: stagedEntry, side: .staged).diff?.files.first)
+        #expect(stagedFile.isLFSPointerDiff)
+
+        let stagedContents = try await source.contents(of: stagedFile, path: stagedEntry.path, newFromWorkingTree: false)
+        #expect(stagedContents.old == .data(first))
+        #expect(stagedContents.new == .data(second))
+
+        try await service.commit(subject: "更新 webp", body: "")
+        let head = String(decoding: try await runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+            .trimmingCharacters(in: .newlines)
+        let historyDiff = try await RepositoryHistory(runner: runner)
+            .diff(in: head, file: RepositoryFileViews.change(of: "shot.webp"))
+        let commitFile = try #require(historyDiff.diff?.files.first)
+        #expect(commitFile.isLFSPointerDiff)
+
+        let commitContents = try await source.contents(of: commitFile, path: "shot.webp", newFromWorkingTree: false)
+        #expect(commitContents.old == .data(first))
+        #expect(commitContents.new == .data(second))
+    }
+
 }
 
 // MARK: - Steps

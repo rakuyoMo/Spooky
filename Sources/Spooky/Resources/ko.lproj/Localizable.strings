@@ -878,6 +878,7 @@
 "diff.newLabel" = "새로운";
 "diff.loadingImage" = "이미지 데이터를 불러오는 중…";
 "diff.imageFailed" = "이미지 데이터를 불러오지 못했습니다";
+"diff.imageLFSUnavailable" = "LFS 객체가 다운로드되지 않았습니다";
 "diff.imageSize" = "%ld × %ld 픽셀, %@";
 "diff.imageMode" = "이미지 비교 방식";
 "diff.imageSide" = "표시할 버전";

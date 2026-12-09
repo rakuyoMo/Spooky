@@ -70,6 +70,12 @@ With Git LFS set up, Git normally downloads LFS content as it checks out files. 
 
 Choose a remote in the dialog. It starts as the remote of the current branch’s upstream, or the first remote if there’s no upstream. Progress shows up in the [activity area](/guide/advanced/queue-activity/#activity-area) at the bottom of the sidebar.
 
+## Preview images {#images}
+
+Images stored with Git LFS — such as WebP, PNG, or PSD files — show up as pictures in Working Copy and History diffs, not as pointer text. See [Read a diff](/guide/work/diff/#read).
+
+Spooky reads the image from the LFS store on the machine where the repository is. If an LFS object hasn’t been downloaded yet, Spooky shows :ui[diff.imageLFSUnavailable]. Run :ui[menu.repository > lfs.menu > lfs.menu.fetch] to download it.
+
 ## Undo {#undo}
 
 You can undo turning on Git LFS, adding a tracking pattern, and removing one. See [Undo and Recovery](/guide/work/undo/).
