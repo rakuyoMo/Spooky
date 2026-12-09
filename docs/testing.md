@@ -23,7 +23,7 @@ Git LFS 的测试只在 `PATH` 或 Homebrew 的目录里找得到 `git-lfs` 时�
 
 普通 PR 和推送到 `main` 的 CI 分别为编译、测试和打包缓存 Swift Build 产物。Xcode、SDK、包清单、锁文件或 App 的 `Info.plist` 变更时换一份缓存。测试每次都会运行。发版 PR 与发布 workflow 从空的构建目录编译。
 
-CI 的编译、测试与打包步骤，以及发布的打包步骤，都会记录 runner 配置、命令耗时、CPU 时间和峰值内存。日志每 15 秒采样整台 runner 的 CPU、内存、交换和磁盘读写。排查测试编译耗时时，用日志里的 `Build complete!` 区分编译与用例执行时段。
+CI 的编译、测试与打包步骤，以及发布的打包步骤，都会记录 runner 配置、命令耗时、CPU 时间和峰值内存。每 15 秒采样整台 runner 的 CPU、内存、交换和磁盘读写，在命令退出后按 UTC 时间打印。排查测试编译耗时时，用日志里的 `Build complete!` 区分编译与用例执行时段。
 
 CI 把测试的事件流存成产物 `test-events-<第几次运行>`，测试失败或超时被取消时同样存下：
 
