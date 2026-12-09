@@ -84,6 +84,7 @@ jobs:
         run: mise run appcast ${PREVIOUS_FEED:+"$PREVIOUS_FEED"}
 
       # 打包时调试符号放在 App 旁边；不带扩展属性，压缩包里不出现 ._* 文件
+      # 文件名不带版本号，与使用手册让用户下载的 `Spooky-<版本号>.zip` 区分开
       - name: 压缩调试符号
         run: ditto -c -k --norsrc --keepParent build/Spooky.dSYM build/Spooky.dSYM.zip
 
