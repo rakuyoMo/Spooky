@@ -223,8 +223,21 @@ enum DiffSegment: Identifiable {
     }
 
     /// 按补丁顺序排出的全部元素：单栏逐块；两栏一个文件一块，组合补丁照旧逐块单栏。
-    static func all(in diff: RepositoryDiff, viewMode: DiffViewMode = .unified) -> [Self] {
+    ///
+    /// - Parameters:
+    ///   - diff: 已解析的补丁。
+    ///   - viewMode: 单栏或两栏显示方式。
+    ///   - omitsHunks: 返回真时只保留文件段头，不展开文本块（如改由图片对照展示的 Git LFS 图片）。
+    static func all(
+        in diff: RepositoryDiff,
+        viewMode: DiffViewMode = .unified,
+        omitsHunks: (DiffFile) -> Bool = { _ in false }
+    ) -> [Self] {
         diff.files.flatMap { file -> [Self] in
+            if omitsHunks(file) {
+                return [.file(file)]
+            }
+
             let paired = viewMode == .sideBySide
                 && !file.hunks.isEmpty
                 && file.hunks.allSatisfy { $0.combinedRanges == nil }

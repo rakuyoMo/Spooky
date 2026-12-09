@@ -24,7 +24,7 @@ struct CommitFileDiffSource: Sendable {
     private let fullDiffLoader: @Sendable (DiffOptions, Int) async -> CommitDiff?
 
     /// 按需读取图片两侧对象内容的加载器。
-    private let imageLoader: @Sendable (DiffFile) async throws -> (old: Data?, new: Data?)
+    private let imageLoader: @Sendable (DiffFile) async throws -> DiffImageContents
 
     /// 创建只读补丁来源。
     ///
@@ -41,7 +41,7 @@ struct CommitFileDiffSource: Sendable {
         base: String? = nil,
         mergeMode: MergeDiffMode = .firstParent,
         fullDiffLoader: @escaping @Sendable (DiffOptions, Int) async -> CommitDiff?,
-        imageLoader: @escaping @Sendable (DiffFile) async throws -> (old: Data?, new: Data?)
+        imageLoader: @escaping @Sendable (DiffFile) async throws -> DiffImageContents
     ) {
         self.commit = commit
         self.file = file
@@ -95,9 +95,9 @@ struct CommitFileDiffSource: Sendable {
         await fullDiffLoader(DiffOptions(showsEntireFile: true), .max)?.diff
     }
 
-    /// 图片两侧的内容，都取自对象库。
+    /// 图片两侧的内容，都取自对象库或 Git LFS 对象存储。
     @MainActor
-    func imageContents(of diffFile: DiffFile) async throws -> (old: Data?, new: Data?) {
+    func imageContents(of diffFile: DiffFile) async throws -> DiffImageContents {
         try await imageLoader(diffFile)
     }
 }
@@ -189,7 +189,12 @@ struct ReadOnlyFileDiffView: View {
 
         let key = syntaxKey
         let rendering = prepared?.key == key ? prepared?.content : nil
-        let hasHunks = result.diff?.files.contains { !$0.hunks.isEmpty } ?? false
+
+        // 改由图片对照展示的 Git LFS 图片不展开文本块，也不需要等待语法着色。
+        let path = source.file.path
+        let hasHunks = result.diff?.files.contains {
+            !$0.hunks.isEmpty && !ImageDiffView.isImage($0, path: path)
+        } ?? false
 
         // 视图偏好在这里读出：各块的内容是 `ForEach` 取用元素时才执行的闭包，
         // 只在闭包里读的话，SwiftUI 不把它记成本视图的依赖，偏好变了各块可能不跟着换
@@ -210,7 +215,13 @@ struct ReadOnlyFileDiffView: View {
                     LoadingStateView()
                         .frame(height: 48)
                 } else {
-                    ForEach(DiffSegment.all(in: diff, viewMode: mode)) { segment in
+                    ForEach(
+                        DiffSegment.all(
+                            in: diff,
+                            viewMode: mode,
+                            omitsHunks: { ImageDiffView.isImage($0, path: path) }
+                        )
+                    ) { segment in
                         segmentView(segment, style: style, rendering: rendering)
                     }
                 }
@@ -265,12 +276,22 @@ struct ReadOnlyFileDiffView: View {
     ) -> some View {
         switch segment {
         case .file(let file):
-            VStack(alignment: .leading, spacing: 0) {
-                DiffFileHeader(file: file)
+            let isImage = ImageDiffView.isImage(file, path: source.file.path)
 
-                if ImageDiffView.isImage(file, path: source.file.path) {
-                    // 图片换成两侧对照，两侧都取自对象库
-                    ImageDiffView(placement: .top, id: source.commit + "\u{0}" + source.file.path) {
+            VStack(alignment: .leading, spacing: 0) {
+                DiffFileHeader(file: file, treatsAsBinary: isImage)
+
+                if isImage {
+                    // 图片换成两侧对照，两侧都取自对象库或 Git LFS 对象存储。
+                    let imageID = [
+                        source.base ?? "",
+                        source.commit,
+                        source.file.path,
+                        file.objectIDs.old ?? "",
+                        file.objectIDs.new ?? "",
+                    ].joined(separator: "\u{0}")
+
+                    ImageDiffView(placement: .top, id: imageID) {
                         try await source.imageContents(of: file)
                     }
                 }

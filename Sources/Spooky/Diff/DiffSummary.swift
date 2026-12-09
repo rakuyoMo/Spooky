@@ -3,7 +3,11 @@ import SpookyMacAdapters
 /// 文件头与底栏共用的本地化摘要，不从显示文字反推 Git 数据。
 enum DiffSummary {
     /// 按模式变化、新建 / 删除、重命名、二进制、统计的顺序生成摘要。
-    static func text(for file: DiffFile) -> String {
+    ///
+    /// - Parameters:
+    ///   - file: 解析后的文件段。
+    ///   - treatsAsBinary: 以图片对照替代文本块时按二进制摘要展示，避免列出指针文本的行数统计。
+    static func text(for file: DiffFile, treatsAsBinary: Bool = false) -> String {
         let metadata = file.metadata
         var seen: Set<DiffFileMode> = []
         let oldModes = metadata.oldModes.filter { $0.exists && seen.insert($0).inserted }
@@ -22,7 +26,7 @@ enum DiffSummary {
             parts.append(AppLocalization.text("diff.summary.renamed", rename.oldPath, rename.newPath, rename.similarity))
         }
 
-        if file.isBinary {
+        if file.isBinary || treatsAsBinary {
             parts.append(AppLocalization.text("diff.summary.binary"))
         } else {
             let statistics = statistics(in: [file])

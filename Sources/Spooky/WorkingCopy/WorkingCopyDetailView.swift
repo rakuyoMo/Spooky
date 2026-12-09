@@ -114,7 +114,12 @@ struct WorkingCopyDetailView: View {
             FailureDetailsView(failure: failure) { session.loadDiff() }
                 .padding(20)
         } else if let snapshot = session.diffSnapshot {
-            if let file = snapshot.diff?.files.first, ImageDiffView.isImage(file, path: entry.path) {
+            if
+                let files = snapshot.diff?.files,
+                files.count == 1,
+                let file = files.first,
+                ImageDiffView.isImage(file, path: entry.path)
+            {
                 // 图片换成两侧对照，内容随快照重新读取
                 ImageDiffView(placement: .bottom, id: snapshot.fingerprint.base64EncodedString()) {
                     try await session.imageContents(of: snapshot, file: file)

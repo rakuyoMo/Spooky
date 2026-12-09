@@ -593,6 +593,7 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 - 提交详情、储藏详情与文件历史的只读 Diff 共用 `ReadOnlyFileDiffView`
   - 工作区、文件历史和整页提交的独立单文件块头吸顶；变更集内嵌的块头随内容滚动
   - 块头高 32 pt，使用不透明的系统底色，分隔线绘制在高度内部；每个文件的首块无顶线，后续块仅在正常位置显示顶线，底线始终保留。吸顶状态从正文的自然位置判断，不依赖已浮动块头的位置
+- 图片 Diff 同时支持二进制图片对象与 Git LFS 指针变更：`LFSPointer` 在 `SpookyDomain` 校验 v1 指针文本，`DiffImageSource` 经 `git rev-parse --git-common-dir` 与 `lfs.storage` 定位 LFS 对象目录（兼容主仓库、链接工作树与自定义存储路径），再通过 `RepositoryFiles` 批量读取本机或远端图片字节；对象尚未下载时保留单侧或整页提示，不回退到原始指针文本。
 - 目录文件历史按完整变更集筛选真实新旧路径，每文件独立读取、放行与重试；当前提交和第一父提交的树条目决定目录范围与内容能力，不从 HEAD 推断历史类型。逐文件请求与可见登记有独立身份，换目标、关闭或重读时旧结果不能覆盖新状态。
 - 语法着色经 `SyntaxHighlighter` 借用 highlight.js 的上下文执行
   - 最多两份上下文，每份是一个 `HighlightRuntime` actor，只在自己的串行队列上使用，由全局 actor `SyntaxActor` 负责借还

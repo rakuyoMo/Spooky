@@ -878,6 +878,7 @@
 "diff.newLabel" = "NUEVA";
 "diff.loadingImage" = "Cargando datos de imagen…";
 "diff.imageFailed" = "No se pudieron cargar los datos de imagen";
+"diff.imageLFSUnavailable" = "Objeto LFS no descargado";
 "diff.imageSize" = "%ld × %ld píxeles, %@";
 "diff.imageMode" = "Comparación de imágenes";
 "diff.imageSide" = "Versión mostrada";

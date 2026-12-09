@@ -878,6 +878,7 @@
 "diff.newLabel" = "新版";
 "diff.loadingImage" = "正在加载图片数据…";
 "diff.imageFailed" = "加载图片数据失败";
+"diff.imageLFSUnavailable" = "LFS 对象尚未下载";
 "diff.imageSize" = "%ld × %ld 像素，%@";
 "diff.imageMode" = "图片对照方式";
 "diff.imageSide" = "显示的版本";

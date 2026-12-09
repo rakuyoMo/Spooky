@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
 import UniformTypeIdentifiers
@@ -25,18 +26,24 @@ struct ImageDiffView: View {
         case oneUp
     }
 
+    /// 系统 UTI 数据库不可用或未关联到图片类型时的常见图片扩展名回退表。
+    private nonisolated static let fallbackImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif",
+        "bmp", "tif", "tiff", "ico", "icns", "psd",
+    ]
+
     /// 动作条位置。
     let placement: Placement
 
     /// 同一文件同一版本的标识，变化时重新读取。
     let id: String
 
-    /// 读取两侧的原始字节。
-    let load: () async throws -> (old: Data?, new: Data?)
+    /// 读取两侧的图片字节或缺失的 LFS 对象信息。
+    let load: () async throws -> DiffImageContents
 
     /// 已解码的两侧图片；为空表示还在读取。
     @State
-    private var images: ImagePair?
+    private var images: ImagePair? = nil
 
     /// 读取或解码失败。
     @State
@@ -56,18 +63,20 @@ struct ImageDiffView: View {
 
     /// 动作条、图片区与读取状态。
     var body: some View {
+        let centersContent = !failed && (images?.hasDecodedImage ?? false)
+
         VStack(spacing: 0) {
             if placement == .top {
                 actionBar.frame(height: 30)
                 Divider()
             }
 
-            // 工作区里图片区占满动作条以上的空间，变更集里按图片高度排列；图片连同标签与说明在区内竖直居中
+            // 工作区里图片区占满动作条以上的空间，变更集里按图片高度排列；图片连同标签与说明在区内竖直居中。
             content
                 .frame(
                     maxWidth: .infinity,
                     maxHeight: placement == .bottom ? .infinity : nil,
-                    alignment: images == nil || failed ? .top : .center
+                    alignment: centersContent ? .center : .top
                 )
                 .background(Color(nsColor: .controlBackgroundColor))
                 .onGeometryChange(for: CGSize.self) {
@@ -84,7 +93,7 @@ struct ImageDiffView: View {
         .task(id: id) { await reload() }
     }
 
-    /// 读取中、失败与两种比较方式。
+    /// 读取中、失败、LFS 对象未下载与两种比较方式。
     @ViewBuilder
     private var content: some View {
         if failed {
@@ -92,13 +101,19 @@ struct ImageDiffView: View {
                 .foregroundStyle(.secondary)
                 .padding(20)
         } else if let images {
-            let sides = visibleSides(images)
-            let scale = scale(of: sides)
+            if images.hasDecodedImage {
+                let sides = visibleSides(images)
+                let scale = scale(of: sides)
 
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(sides, id: \.label) {
-                    ImageDiffPane(side: $0, scale: scale)
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(sides, id: \.label) {
+                        ImageDiffPane(side: $0, scale: scale)
+                    }
                 }
+            } else {
+                Text(AppLocalization.text("diff.imageLFSUnavailable"))
+                    .foregroundStyle(.secondary)
+                    .padding(20)
             }
         } else {
             HStack(spacing: 8) {
@@ -111,11 +126,11 @@ struct ImageDiffView: View {
         }
     }
 
-    /// 两侧都在时才出现比较方式与 One-Up 的版本切换；两组分段控件用常规尺寸，相隔 7 pt。
+    /// 两侧都在且至少一侧有可显示图片时才出现比较方式与 One-Up 的版本切换；两组分段控件用常规尺寸，相隔 7 pt。
     @ViewBuilder
     private var actionBar: some View {
         HStack(spacing: 7) {
-            if let images, images.old != nil, images.new != nil {
+            if let images, images.old != nil, images.new != nil, images.hasDecodedImage {
                 Picker(AppLocalization.text("diff.imageMode"), selection: $mode) {
                     Text(AppLocalization.text("diff.twoUp")).tag(Mode.twoUp)
                     Text(AppLocalization.text("diff.oneUp")).tag(Mode.oneUp)
@@ -140,16 +155,36 @@ struct ImageDiffView: View {
         .padding(.horizontal, 20)
     }
 
-    /// 仓库里的图片文件：Git 判定为二进制，扩展名属于图片类型。
-    static func isImage(_ file: DiffFile, path: String) -> Bool {
-        let pathExtension = path.lastIndex(of: ".").map { String(path[path.index(after: $0)...]) } ?? ""
-        return file.isBinary && (UTType(filenameExtension: pathExtension)?.conforms(to: .image) ?? false)
+    /// 仓库里的图片文件：Git 判定为二进制或属于 Git LFS 指针变更，且扩展名属于图片类型。
+    nonisolated static func isImage(_ file: DiffFile, path: String) -> Bool {
+        (file.isBinary || file.isLFSPointerDiff) && isImageExtension(path)
+    }
+
+    /// 路径的文件名扩展名是否属于图片类型；目录名里的点号与无基名隐藏文件不视为扩展名。
+    nonisolated static func isImageExtension(_ path: String) -> Bool {
+        let fileName = path.split(separator: "/").last ?? ""
+
+        guard let dot = fileName.lastIndex(of: "."), dot > fileName.startIndex else {
+            return false
+        }
+
+        let pathExtension = String(fileName[fileName.index(after: dot)...]).lowercased()
+
+        guard !pathExtension.isEmpty else {
+            return false
+        }
+
+        if UTType(filenameExtension: pathExtension)?.conforms(to: .image) ?? false {
+            return true
+        }
+
+        return fallbackImageExtensions.contains(pathExtension)
     }
 
     /// 当前要显示的版本：Two-Up 两侧都显示，One-Up 只显示选中的一侧，单侧图片只有那一侧。
     private func visibleSides(_ images: ImagePair) -> [ImageSide] {
-        let old = images.old.map { ImageSide(label: "diff.oldLabel", image: $0) }
-        let new = images.new.map { ImageSide(label: "diff.newLabel", image: $0) }
+        let old = images.old.map { ImageSide(label: "diff.oldLabel", content: $0) }
+        let new = images.new.map { ImageSide(label: "diff.newLabel", content: $0) }
 
         guard let old, let new else {
             return [old, new].compactMap(\.self)
@@ -160,30 +195,33 @@ struct ImageDiffView: View {
 
     /// 像素数当点数显示，放不下时各图按同一比例缩小。
     ///
-    /// 横向两边各留 40 pt、图间隔 8 pt；竖向扣除标签与说明占的高度，变更集里图片最高 480 pt。
+    /// 横向两边各留 40 pt、图间隔 8 pt，并扣除未下载 LFS 占位框的固定宽度；竖向扣除标签与说明占的高度，变更集里图片最高 480 pt。
     private func scale(of sides: [ImageSide]) -> CGFloat {
-        let width = sides.reduce(0) { $0 + $1.image.pixels.width }
-        let height = sides.map(\.image.pixels.height).max() ?? 0
+        let decodedImages = sides.compactMap(\.decodedImage)
+        let width = decodedImages.reduce(0) { $0 + $1.pixels.width }
+        let height = decodedImages.map(\.pixels.height).max() ?? 0
+        let placeholders = sides.count - decodedImages.count
+        let reservedWidth = CGFloat(placeholders) * ImageDiffPane.placeholderSize.width
 
         guard width > 0, height > 0, areaSize.width > 0 else {
             return 1
         }
 
-        let availableWidth = areaSize.width - 80 - 8 * CGFloat(sides.count - 1)
+        let availableWidth = areaSize.width - 80 - 8 * CGFloat(sides.count - 1) - reservedWidth
         let availableHeight = placement == .bottom ? areaSize.height - ImageDiffPane.chromeHeight : 480
 
         return max(0, min(1, availableWidth / width, availableHeight / height))
     }
 
-    /// 读取字节并解码；任何一侧解码失败都按读取失败处理。
+    /// 读取字节并解码；任何已读到字节的一侧解码失败都按读取失败处理，缺失 LFS 对象保留占位状态。
     private func reload() async {
         images = nil
         failed = false
 
         do {
             let contents = try await load()
-            let old = try contents.old.map(DecodedImage.init)
-            let new = try contents.new.map(DecodedImage.init)
+            let old = try contents.old.map(DecodedSide.init)
+            let new = try contents.new.map(DecodedSide.init)
 
             guard !Task.isCancelled else {
                 return
@@ -203,10 +241,13 @@ struct ImageDiffView: View {
 
 // MARK: - ImageDiffPane
 
-/// 一侧图片：顶部标签、衬棋盘格并描边的图片与底部的尺寸说明。
+/// 一侧内容：顶部标签、衬棋盘格并描边的图片（或未下载 LFS 对象的占位框）与底部的尺寸说明。
 private struct ImageDiffPane: View {
     /// 标签与说明连同上下边距占的高度：标签 20 + 16 + 20，说明 30 + 18 + 16。
     static let chromeHeight: CGFloat = 56 + 64
+
+    /// 单侧 LFS 对象未下载时的占位框尺寸。
+    static let placeholderSize = CGSize(width: 240, height: 160)
 
     /// 要显示的版本。
     let side: ImageSide
@@ -214,7 +255,7 @@ private struct ImageDiffPane: View {
     /// 像素数换成点数后的缩小比例。
     let scale: CGFloat
 
-    /// 竖向依次是上边距、标签、间隔、图片、说明与下边距。
+    /// 竖向依次是上边距、标签、间隔、图片或占位框、说明与下边距。
     var body: some View {
         VStack(spacing: 0) {
             Text(AppLocalization.text(side.label))
@@ -224,15 +265,7 @@ private struct ImageDiffPane: View {
                 .padding(.top, 20)
                 .padding(.bottom, 20)
 
-            Image(nsImage: side.image.image)
-                .resizable()
-                .interpolation(.high)
-                .frame(
-                    width: side.image.pixels.width * scale,
-                    height: side.image.pixels.height * scale
-                )
-                .background(CheckerboardView())
-                .border(AppPalette.color("general_border_color"), width: 1)
+            preview
 
             // 说明在图片下方 30 pt，按自然宽度排，不随图片宽度截断
             Text(description)
@@ -246,14 +279,47 @@ private struct ImageDiffPane: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// 像素尺寸与文件大小。
+    /// 已解码图片或未下载 LFS 对象的占位框。
+    @ViewBuilder
+    private var preview: some View {
+        switch side.content {
+        case .image(let decoded):
+            Image(nsImage: decoded.image)
+                .resizable()
+                .interpolation(.high)
+                .frame(
+                    width: decoded.pixels.width * scale,
+                    height: decoded.pixels.height * scale
+                )
+                .background(CheckerboardView())
+                .border(AppPalette.color("general_border_color"), width: 1)
+
+        case .missingLFSObject:
+            Text(AppLocalization.text("diff.imageLFSUnavailable"))
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(16)
+                .frame(width: Self.placeholderSize.width, height: Self.placeholderSize.height)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .border(AppPalette.color("general_border_color"), width: 1)
+        }
+    }
+
+    /// 像素尺寸与文件大小；未下载的 LFS 对象只显示指针声明的文件大小。
     private var description: String {
-        AppLocalization.text(
-            "diff.imageSize",
-            Int(side.image.pixels.width),
-            Int(side.image.pixels.height),
-            ByteCountFormatter.string(fromByteCount: Int64(side.image.data.count), countStyle: .file)
-        )
+        switch side.content {
+        case .image(let decoded):
+            AppLocalization.text(
+                "diff.imageSize",
+                Int(decoded.pixels.width),
+                Int(decoded.pixels.height),
+                ByteCountFormatter.string(fromByteCount: Int64(decoded.data.count), countStyle: .file)
+            )
+
+        case .missingLFSObject(let pointer):
+            ByteCountFormatter.string(fromByteCount: pointer.size, countStyle: .file)
+        }
     }
 }
 
@@ -324,15 +390,51 @@ private struct DecodedImage {
     }
 }
 
+// MARK: - DecodedSide
+
+/// 单侧的解码结果：图片或尚未下载的 LFS 对象。
+private enum DecodedSide {
+    /// 已解码图片。
+    case image(DecodedImage)
+
+    /// 指向未下载的 LFS 对象。
+    case missingLFSObject(LFSPointer)
+
+    /// 这一侧是否包含已解码图片。
+    var decodedImage: DecodedImage? {
+        if case .image(let image) = self {
+            return image
+        }
+
+        return nil
+    }
+
+    /// 由读取结果构造单侧解码状态；原始字节无法解码为图片时抛错。
+    init(_ content: DiffImageSideContent) throws {
+        switch content {
+        case .data(let data):
+            self = .image(try DecodedImage(data))
+
+        case .missingLFSObject(let pointer):
+            self = .missingLFSObject(pointer)
+        }
+    }
+}
+
 // MARK: - ImagePair
 
 /// 旧、新两侧，新增或删除的图片只有一侧。
 private struct ImagePair {
     /// 旧版。
-    let old: DecodedImage?
+    let old: DecodedSide?
 
     /// 新版。
-    let new: DecodedImage?
+    let new: DecodedSide?
+
+    /// 至少一侧已解码出图片。
+    var hasDecodedImage: Bool {
+        old?.decodedImage != nil || new?.decodedImage != nil
+    }
 }
 
 // MARK: - ImageSide
@@ -342,6 +444,11 @@ private struct ImageSide {
     /// 顶部标签的资源键，同时作为标识。
     let label: String
 
-    /// 解码后的图片。
-    let image: DecodedImage
+    /// 单侧解码状态。
+    let content: DecodedSide
+
+    /// 已解码图片；未下载的 LFS 对象返回 nil。
+    var decodedImage: DecodedImage? {
+        content.decodedImage
+    }
 }
