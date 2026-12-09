@@ -124,6 +124,13 @@ struct RepositorySidebarView: View {
     @FocusState
     var listFocused: Bool
 
+    /// 当前容器中侧边栏是否可见，隐藏时不接收打开仓库后的导航焦点。
+    var isSidebarVisible: () -> Bool = { true }
+
+    /// 已载入侧边栏状态的仓库，容器迁移后继续沿用筛选与展开状态。
+    @State
+    private var stateRepository: RepositoryLocation?
+
     /// 程序化选中引用后滚动到它所在行的进度。
     @State
     var reveal = SidebarReveal()
@@ -178,6 +185,11 @@ struct RepositorySidebarView: View {
             bottomBar
         }
         .onChange(of: session.repository, initial: true) {
+            guard stateRepository != session.repository else {
+                return
+            }
+
+            stateRepository = session.repository
             resetViewState()
             restoreListFocus()
         }

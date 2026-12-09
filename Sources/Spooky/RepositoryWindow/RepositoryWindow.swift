@@ -6,9 +6,31 @@ import AppKit
 ///
 /// 侧边栏与历史列表的行是不接受第一响应者的 SwiftUI 视图，窗口不会因为点击把焦点交给列表，焦点会留在原处。
 final class RepositoryWindow: NSWindow {
+    /// 浮层显示时，Tab 只在侧边栏内移动。
+    override func selectNextKeyView(_ sender: Any?) {
+        if let content = contentViewController as? RepositoryOverlayViewController, content.showsSidebar {
+            content.selectSidebarKeyView(forward: true)
+        } else {
+            super.selectNextKeyView(sender)
+        }
+    }
+
+    /// 浮层显示时，反向 Tab 同样避开遮罩下面的内容。
+    override func selectPreviousKeyView(_ sender: Any?) {
+        if let content = contentViewController as? RepositoryOverlayViewController, content.showsSidebar {
+            content.selectSidebarKeyView(forward: false)
+        } else {
+            super.selectPreviousKeyView(sender)
+        }
+    }
+
     /// 分发事件前处理列表点击与工具栏搜索的焦点。
     override func sendEvent(_ event: NSEvent) {
         if endToolbarSearchOnEscape(event) {
+            return
+        }
+
+        if dismissSidebarOnEscape(event) {
             return
         }
 
@@ -41,6 +63,27 @@ final class RepositoryWindow: NSWindow {
         }
 
         return list
+    }
+
+    /// 菜单将事件交回窗口后，非文本编辑的 Esc 收起浮层；编辑器保留自己的取消与输入法处理。
+    private func dismissSidebarOnEscape(_ event: NSEvent) -> Bool {
+        guard
+            event.type == .keyDown, event.keyCode == 53,
+            event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+            attachedSheet == nil,
+            let controller = windowController as? RepositoryWindowController,
+            controller.overlayContent?.showsSidebar ?? false
+        else {
+            return false
+        }
+
+        // 包括侧边栏筛选框、工具栏搜索与提交信息框，它们先处理自己的 Esc。
+        if let editor = firstResponder as? NSTextView, editor.isEditable || editor.hasMarkedText() {
+            return false
+        }
+
+        controller.setCompactSidebarShown(false)
+        return true
     }
 
     /// 只有焦点在工具栏搜索框上时，Esc 才结束搜索编辑。

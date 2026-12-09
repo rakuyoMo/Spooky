@@ -48,7 +48,7 @@ Spooky を初めて開くと、「リポジトリ」ビューが表示されま�
 
 サイドバー下部のバーには、:ui[sidebar.filter] フィールド、ブランチなどの参照を作成する :ui[reference.addMenu] ボタン、サイドバーに表示する内容を選ぶ :ui[sidebar.viewSettings] があります。
 
-一覧と詳細を広く使うには、ツールバーの先頭にあるウインドウボタンの隣のサイドバーボタンでサイドバーを隠すか、:ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）を選びます。ボタンはウインドウボタンの隣に残ります。もう一度クリックするか、:ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>）を選ぶと、サイドバーが戻ります。リポジトリウインドウでは、サイドバーは開いたままになります。
+ウインドウボタン横のサイドバーボタンと :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>）で、このウインドウの表示を切り替えます。:ui[menu.view > sidebar.menu > sidebar.presentation] で :ui[sidebar.presentation.fixed] または :ui[sidebar.presentation.floating] を選べます。フローティング表示でも一覧と詳細の幅は変わらず、ボタンの位置も同じです。[サイドバーの表示方法](/guide/repositories/navigation/#sidebar-presentation)を参照してください。
 
 ::screenshot[サイドバーを隠したリポジトリ driftwood のウインドウ。左上のウインドウボタンの隣にサイドバーボタンとブックマークボタンが並んでいます。左のカラムにはコミットエリアと 9 つの変更されたファイルがあり、ステージ済みの src/alerts.ts が選択されています。右のカラムにはそのステージ済みの変更が表示され、2 つのカラムがウインドウの幅いっぱいに広がっています。]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ Spooky を初めて開くと、「リポジトリ」ビューが表示されま�
 
 ### 狭いウインドウ {#narrow-window}
 
-ウインドウが狭くなって 3 つのカラムが収まらなくなると、狭いウインドウ用のレイアウトに切り替わります。ウインドウを広げると 3 つのカラムに戻り、幅も元のままです。
+自動レイアウトでは内容の幅が 820 pt 未満になると一覧と詳細が上下に並び、サイドバーは常にフローティング表示になります。広げて通常レイアウトに戻ると、固定表示は元の表示状態と幅を復元し、フローティング表示は閉じた状態で始まります。
 
 ::screenshot[狭いリポジトリのウインドウ。ツールバーの下の行でビューを切り替えます。コミットエリアと変更されたファイルの一覧が上に、選択したファイルの変更が下に表示されています。]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "Exited with status %d.";
 "toolbarButtons.error.signal" = "Terminated by signal %d.";
 "toolbarButtons.dialog.details" = "Details";
+
+"sidebar.presentation" = "Regular Layout Sidebar";
+"sidebar.presentation.fixed" = "Fixed";
+"sidebar.presentation.floating" = "Floating";
+"sidebar.presentation.help" = "Applies to the regular layout. The narrow sidebar always floats.";

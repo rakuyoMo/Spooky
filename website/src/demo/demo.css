@@ -602,32 +602,32 @@
     }
 }
 
-/* 常规版式收起侧边栏：侧边栏隐藏，切换按钮留在红绿灯旁，书签与导航紧随其后，右侧按钮全部排得下 */
+/* 常规版式隐藏或悬浮侧边栏时，主内容占满宽度，工具栏按两栏内容排布。 */
 @container sd (width >= 820px) {
-    .sd-window[data-sidebar-collapsed] {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) {
         grid-template-columns: var(--sd-mid, 400px) minmax(0, 1fr);
         grid-template-areas:
             'bar bar'
             'middle detail';
     }
 
-    .sd-window[data-sidebar-collapsed][data-view='settings'] {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating])[data-view='settings'] {
         grid-template-areas:
             'bar bar'
             'detail detail';
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-sidebar {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-sidebar {
         display: none;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-titlebar {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-titlebar {
         flex: 0 1 max(var(--sd-mid, 400px), 400px);
         min-width: 396px;
         padding-inline: 136px 12px;
     }
 
-    .sd-window[data-sidebar-collapsed]:is(
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]):is(
         [data-view='history'],
         [data-view='stashes'],
         [data-view='requests'],
@@ -636,28 +636,28 @@
         display: none;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-only-narrow {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-only-narrow {
         display: inline-flex;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-glass[data-regular] {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-glass[data-regular] {
         display: inline-flex;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-tool-slot[data-regular] {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-tool-slot[data-regular] {
         display: contents;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-spread {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-spread {
         margin-inline-start: auto;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-more {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-more {
         display: none;
     }
 
-    .sd-window[data-sidebar-collapsed] .sd-join-end,
-    .sd-window[data-sidebar-collapsed] .sd-join-start {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-join-end,
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-join-start {
         margin-inline-start: 0;
         border-radius: 18px;
         clip-path: none;
@@ -2921,4 +2921,33 @@
         border-right-color: currentColor;
         opacity: 0.6;
     }
+}
+
+/* 常规版式的浮层位于工具栏下方，独立的 280 pt 宽度不改变内容分栏。 */
+@container sd (width >= 820px) {
+    .sd-window[data-sidebar-floating]:not([data-sidebar-collapsed]) .sd-sidebar {
+        position: absolute;
+        inset: 52px auto 0 0;
+        z-index: 1;
+        display: flex;
+        grid-area: auto;
+        width: 280px;
+    }
+
+    .sd-window[data-sidebar-floating] .sd-side-top {
+        display: none;
+    }
+
+    .sd-window[data-sidebar-floating]:not([data-sidebar-collapsed]) .sd-drawer-scrim {
+        position: absolute;
+        inset: 52px 0 0;
+        z-index: 1;
+        display: block;
+        background: rgb(0 0 0 / 0.2);
+    }
+}
+
+/* 侧边栏显示设置从底栏展开，菜单盖在侧边栏上方。 */
+.sd-sidebar-settings {
+    inset: auto auto 38px 12px;
 }

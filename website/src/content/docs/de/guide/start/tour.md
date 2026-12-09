@@ -48,7 +48,7 @@ Darunter folgen :ui[sidebar.pinned] (sobald Sie einen Branch anheften), :ui[bran
 
 Die Leiste unten in der Seitenleiste enthält das Feld :ui[sidebar.filter], die Taste :ui[reference.addMenu] zum Erstellen von Branches und anderen Referenzen sowie :ui[sidebar.viewSettings], um festzulegen, was die Seitenleiste zeigt.
 
-Um mehr Platz für die Liste und die Details zu schaffen, blenden Sie die Seitenleiste mit der Seitenleistentaste neben den Fenstertasten am Anfang der Symbolleiste aus, oder wählen Sie :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). Die Taste bleibt neben den Fenstertasten. Klicken Sie erneut darauf oder wählen Sie :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), um die Seitenleiste wieder einzublenden. Im Fenster „Repositorys“ bleibt die Seitenleiste geöffnet.
+Der Seitenleistenknopf neben den Fensterknöpfen und :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>) steuern die Sichtbarkeit in diesem Fenster. Wähle :ui[sidebar.presentation.fixed] oder :ui[sidebar.presentation.floating] unter :ui[menu.view > sidebar.menu > sidebar.presentation]. Im schwebenden Modus behalten Liste und Details ihre volle Breite. Der Knopf bleibt an derselben Stelle. Siehe [Darstellung der Seitenleiste](/guide/repositories/navigation/#sidebar-presentation).
 
 ::screenshot[Ein Repository-Fenster für driftwood mit ausgeblendeter Seitenleiste. Oben links neben den Fenstertasten stehen die Seitenleistentaste und die Taste Lesezeichen. Links befindet sich der Commit-Bereich über neun geänderten Dateien, von denen src/alerts.ts ausgewählt ist, und rechts stehen deren gestagte Änderungen. Zusammen füllen beide Spalten die Breite des Fensters.]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ Die rechte Spalte zeigt die Details zu dem, was Sie in der Mitte auswählen. Unt
 
 ### Schmale Fenster {#narrow-window}
 
-Wird das Fenster zu schmal für drei Spalten, wechselt es in ein Layout für schmale Fenster. Machen Sie das Fenster breiter, kommen die drei Spalten zurück, so breit wie zuvor.
+Unter 820 pt ordnet das automatische Layout Liste und Details übereinander an; die Seitenleiste schwebt immer. Ein breiteres Fenster kehrt ins normale Layout zurück. Die feste Seitenleiste erhält Sichtbarkeit und Breite zurück, die schwebende beginnt ausgeblendet.
 
 ::screenshot[Ein schmales Repository-Fenster. Eine Zeile unter der Symbolleiste wechselt zwischen den Ansichten. Der Commit-Bereich und die Liste der geänderten Dateien stehen über den Änderungen in der ausgewählten Datei.]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

@@ -31,6 +31,18 @@ description: "윈도우와 탭을 다루고, 뒤로 및 앞으로 이동하고, 
 
 :ui[menu.window > activity.title](<kbd>⌃⌘0</kbd>)은 활동 윈도우를 엽니다. Spooky가 실행했거나 실행 중인 작업이 나열됩니다. [작업 대기열과 활동](/guide/advanced/queue-activity/)을 참고하세요.
 
+## 사이드바 표시 방식 {#sidebar-presentation}
+
+:ui[app.name > settings.title] › :ui[settings.general]의 :ui[sidebar.presentation]에서 선택하세요. :ui[menu.view > sidebar.menu > sidebar.presentation]과 사이드바 아래의 :ui[sidebar.viewSettings]에서도 같은 설정을 바꿀 수 있습니다.
+
+기본값인 :ui[sidebar.presentation.fixed]은 별도 열을 사용합니다. :ui[sidebar.presentation.floating]은 콘텐츠 왼쪽에 겹쳐 표시되어 목록과 상세 정보의 너비를 유지합니다. 설정은 모든 저장소 창에 적용되고 앱을 종료해도 저장됩니다. 방식을 바꿔도 각 창의 표시 또는 숨김 상태는 유지됩니다.
+
+::screenshot[일반 레이아웃의 저장소 창 왼쪽에 겹쳐 표시된 플로팅 사이드바. 목록과 상세 정보는 전체 너비를 유지하고 사이드바 바깥은 어둡게 표시됩니다.]{name="tour-sidebar-floating" frame="window"}
+
+사이드바 버튼과 <kbd>⌃⌘S</kbd>로 선택한 방식의 사이드바를 열고 닫습니다. 플로팅 사이드바에서 보기를 바꿔도 열린 상태가 유지됩니다. 바깥쪽을 클릭하거나 <kbd>Esc</kbd>를 누르면 닫히며, 대화상자를 열 때도 닫힙니다. 텍스트 편집과 입력기는 자신의 <kbd>Esc</kbd>를 먼저 처리합니다.
+
+좁은 레이아웃에서는 항상 플로팅으로 표시됩니다. 여기서 설정을 바꾸면 일반 레이아웃으로 돌아올 때 적용됩니다. 좁은 레이아웃에 들어가면 사이드바가 숨겨집니다. 일반 레이아웃으로 돌아오면 고정 사이드바는 이전 표시 상태와 너비를 복원하고 플로팅 사이드바는 숨겨진 상태로 시작합니다. 새 창과 복원된 창에서도 플로팅 사이드바는 처음에 숨겨집니다.
+
 ## 뒤로 및 앞으로 이동하기 {#back-forward}
 
 각 윈도우는 저장소 보기를 포함해 방문한 보기와 저장소를 기억합니다. 지나온 길을 되짚으려면 다음을 사용합니다.

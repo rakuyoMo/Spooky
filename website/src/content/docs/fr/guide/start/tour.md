@@ -48,7 +48,7 @@ Viennent ensuite :ui[sidebar.pinned] (dès que vous épinglez une branche), :ui[
 
 La barre en bas de la barre latérale contient un champ :ui[sidebar.filter], un bouton :ui[reference.addMenu] pour créer des branches et d’autres références, et :ui[sidebar.viewSettings] pour choisir ce que la barre latérale affiche.
 
-Pour faire plus de place à la liste et aux détails, masquez la barre latérale avec le bouton de barre latérale à côté des boutons de fenêtre, au début de la barre d’outils, ou choisissez :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). Le bouton reste à côté des boutons de fenêtre. Cliquez de nouveau dessus, ou choisissez :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), pour afficher de nouveau la barre latérale. Dans la fenêtre Dépôts, la barre latérale reste ouverte.
+Le bouton près des boutons de fenêtre et :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>) règlent la visibilité dans cette fenêtre. Choisissez :ui[sidebar.presentation.fixed] ou :ui[sidebar.presentation.floating] dans :ui[menu.view > sidebar.menu > sidebar.presentation]. En mode flottant, la liste et les détails gardent toute leur largeur. Le bouton reste au même endroit. Voir [Présentation de la barre latérale](/guide/repositories/navigation/#sidebar-presentation).
 
 ::screenshot[Une fenêtre de dépôt pour driftwood avec la barre latérale masquée. En haut à gauche, le bouton de barre latérale et le bouton Signets se trouvent à côté des boutons de fenêtre. À gauche, la zone de commit se trouve au-dessus de neuf fichiers modifiés, avec src/alerts.ts sélectionné, et la colonne de droite affiche ses modifications indexées. Ensemble, les deux colonnes occupent toute la largeur de la fenêtre.]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ La colonne de droite affiche les détails de ce que vous sélectionnez au milieu
 
 ### Fenêtres étroites {#narrow-window}
 
-Quand la fenêtre devient trop étroite pour trois colonnes, elle passe à une disposition pour fenêtres étroites. Élargissez la fenêtre et les trois colonnes reviennent, à la largeur que vous leur aviez donnée.
+Sous 820 pt, la disposition automatique place la liste au-dessus des détails et la barre latérale est toujours flottante. Élargissez la fenêtre pour revenir à la disposition normale. La barre fixe retrouve sa visibilité et sa largeur ; la barre flottante commence masquée.
 
 ::screenshot[Une fenêtre de dépôt étroite. Une rangée sous la barre d’outils permet de changer de vue. La zone de commit et la liste des fichiers modifiés se trouvent au-dessus des modifications du fichier sélectionné.]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

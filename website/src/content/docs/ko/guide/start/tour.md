@@ -48,7 +48,7 @@ Spooky를 처음 열면 저장소 보기가 나타납니다. 사이드바의 :ui
 
 사이드바 아래쪽의 막대에는 :ui[sidebar.filter] 필드, 브랜치와 그 밖의 참조를 만드는 :ui[reference.addMenu] 버튼, 사이드바에 표시할 항목을 고르는 :ui[sidebar.viewSettings]이 있습니다.
 
-목록과 세부사항의 공간을 넓히려면 도구 막대 맨 앞, 윈도우 버튼 옆의 사이드바 버튼으로 사이드바를 가리거나, :ui[menu.view > menu.hideSidebar](<kbd>⌃⌘S</kbd>)를 선택합니다. 버튼은 윈도우 버튼 옆에 그대로 남습니다. 사이드바를 다시 보이려면 버튼을 다시 클릭하거나 :ui[menu.view > menu.showSidebar](<kbd>⌃⌘S</kbd>)를 선택합니다. 저장소 윈도우에서는 사이드바가 항상 열려 있습니다.
+창 버튼 옆의 사이드바 버튼과 :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar](<kbd>⌃⌘S</kbd>)로 현재 창의 표시 상태를 바꿉니다. :ui[menu.view > sidebar.menu > sidebar.presentation]에서 :ui[sidebar.presentation.fixed] 또는 :ui[sidebar.presentation.floating]을 선택하세요. 플로팅 방식에서도 목록과 상세 정보의 너비는 유지되고 버튼 위치도 같습니다. [사이드바 표시 방식](/guide/repositories/navigation/#sidebar-presentation)을 참고하세요.
 
 ::screenshot[사이드바를 가린 driftwood 저장소 윈도우. 왼쪽 위의 윈도우 버튼 옆에 사이드바 버튼과 책갈피 버튼이 놓여 있습니다. 왼쪽 열에는 커밋 영역과 그 아래의 변경된 파일 아홉 개가 있고 src/alerts.ts가 선택되어 있으며, 오른쪽 열에는 그 파일의 스테이지된 변경 사항이 표시됩니다. 두 열이 윈도우 너비를 가득 채웁니다.]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ Spooky를 처음 열면 저장소 보기가 나타납니다. 사이드바의 :ui
 
 ### 좁은 윈도우 {#narrow-window}
 
-윈도우가 좁아져 세 개의 열이 들어가지 않으면 좁은 윈도우용 레이아웃으로 바뀝니다. 윈도우를 넓히면 세 개의 열이 원래 너비 그대로 돌아옵니다.
+자동 레이아웃에서는 콘텐츠 너비가 820 pt 미만이면 목록과 상세 정보가 위아래로 배치되고 사이드바는 항상 플로팅으로 표시됩니다. 창을 넓히면 일반 레이아웃으로 돌아갑니다. 고정 사이드바는 이전 표시 상태와 너비를 복원하고 플로팅 사이드바는 숨겨진 상태로 시작합니다.
 
 ::screenshot[좁은 저장소 윈도우. 도구 막대 아래의 행에서 보기를 전환합니다. 커밋 영역과 변경된 파일 목록이 위에, 선택한 파일의 변경 사항이 아래에 표시됩니다.]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

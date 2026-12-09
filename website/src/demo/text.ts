@@ -45,6 +45,9 @@ export const demoKeys = [
     'reference.addMenu',
     'sidebar.viewSettings',
     'sidebar.menu',
+    'sidebar.presentation',
+    'sidebar.presentation.fixed',
+    'sidebar.presentation.floating',
 
     // 工作区
     'connection.connected',

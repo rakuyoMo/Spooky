@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - CompactNavigationState
 
-/// 极窄版式视图导航的状态，由仓库窗口持有。
+/// 仓库窗口持有的浮层显隐状态，极窄版式的导航行与常规版式的显隐按钮共用。
 @MainActor
 @Observable
 final class CompactNavigationState {
@@ -154,21 +154,12 @@ struct CompactNavigationBar: View {
 extension CompactNavigationBar {
     /// 显示或收起侧边栏的按钮；侧边栏显示着时垫一块选中底色。
     private var sidebarButton: some View {
-        Button(action: toggleSidebar) {
-            Image(systemName: "sidebar.left")
-                .font(.system(size: 14))
-                .frame(width: 30, height: 28)
-                .background(
-                    state.showsSidebar ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 6)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help(AppLocalization.text("sidebar.menu"))
-        .accessibilityLabel(AppLocalization.text("sidebar.menu"))
-        .accessibilityAddTraits(state.showsSidebar ? .isSelected : [])
+        CompactSidebarButton(shown: state.showsSidebar, toggle: toggleSidebar)
+            .frame(width: 30, height: 28)
+            .background(
+                state.showsSidebar ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
     }
 
     /// 一个视图的按钮：图标、标题与末尾的标记；所在的视图垫一块选中底色。

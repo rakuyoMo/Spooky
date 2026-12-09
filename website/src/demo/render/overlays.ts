@@ -59,6 +59,8 @@ export function renderOverlay(context: RenderContext): string {
             return quickPanel(context);
         case 'more':
             return renderOverflowMenu(context, context.ui.overflow);
+        case 'sidebar-settings':
+            return sidebarSettings(context);
         case 'location':
             return renderLocationForm(context);
         case null:
@@ -113,6 +115,22 @@ export function quickItems(context: RenderContext): QuickItem[] {
 }
 
 // MARK: - Private
+
+/** 侧边栏底栏的呈现方式菜单，与 App 共用选项与当前选择。 */
+function sidebarSettings({ text, ui }: RenderContext): string {
+    const choices = (['fixed', 'floating'] as const).map((value) =>
+        `<button type="button" class="sd-menu-item" role="menuitemradio" ` +
+        `aria-checked="${ui.sidebarPresentation === value}" data-action="sidebar-presentation" data-arg="${value}">` +
+        `<span class="sd-icon">${ui.sidebarPresentation === value ? icon('check') : ''}</span>` +
+        `${esc(text.t(`sidebar.presentation.${value}`))}</button>`,
+    );
+
+    return (
+        `<button type="button" class="sd-scrim sd-menu-scrim" data-action="close" tabindex="-1" aria-hidden="true"></button>` +
+        `<div class="sd-menu sd-sidebar-settings" role="menu" aria-label="${esc(text.t('sidebar.presentation'))}">` +
+        `<p class="sd-side-head">${esc(text.t('sidebar.presentation'))}</p>${choices.join('')}</div>`
+    );
+}
 
 /** 推送对话框：应用图标、标题与说明、目标分支、选项，底下是帮助按钮与两个按钮。 */
 function pushSheet(context: RenderContext): string {

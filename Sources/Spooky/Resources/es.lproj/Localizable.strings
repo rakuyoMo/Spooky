@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "Ha terminado con el código de salida %d.";
 "toolbarButtons.error.signal" = "Lo ha detenido la señal %d.";
 "toolbarButtons.dialog.details" = "Detalles";
+
+"sidebar.presentation" = "Barra lateral en la disposición normal";
+"sidebar.presentation.fixed" = "Fija";
+"sidebar.presentation.floating" = "Flotante";
+"sidebar.presentation.help" = "Se aplica a la disposición normal. En la disposición estrecha, la barra lateral siempre es flotante.";

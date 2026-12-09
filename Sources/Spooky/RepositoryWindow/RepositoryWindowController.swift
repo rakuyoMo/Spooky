@@ -16,7 +16,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     private static let frameName = "Spooky.RepositoryWindow"
 
     /// 还没有记下宽度时，仓库视图外层侧边栏的宽度，不随窗口宽度变化。
-    private static let repositorySidebarWidth: CGFloat = 428
+    static let repositorySidebarWidth: CGFloat = 428
 
     /// 历史的提交列表与提交详情所在内层分栏在常规版式下的 autosave 名称。
     private static let historySplitName = "Spooky.History"
@@ -26,6 +26,9 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
 
     /// 工具栏上可以放的自定义按钮，所有仓库窗口共用。
     let toolbarButtons: CustomToolbarButtonStore
+
+    /// 侧边栏呈现方式的偏好；测试使用独立偏好域。
+    let sidebarDefaults: UserDefaults
 
     /// 窗口是否正在显示仓库管理。
     private(set) var showsManager = true
@@ -54,8 +57,14 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     /// 侧边栏与详情的外层分栏，仓库管理在极窄版式里是上下排列的书签列表与详情；极窄版式的仓库视图没有。
     var outerSplit: NSSplitViewController?
 
-    /// 极窄版式仓库视图的窗口内容；其余时候为 nil。
-    var narrowContent: NarrowRepositoryViewController?
+    /// 使用悬浮侧边栏时的窗口内容；固定分栏与仓库管理时为 nil。
+    var overlayContent: RepositoryOverlayViewController?
+
+    /// 两种呈现方式共用同一个侧边栏，保留展开状态与滚动位置。
+    var sidebarController: NSViewController?
+
+    /// 本窗口最近一次常规版式的可见性；首次打开固定侧边栏时由既有分栏恢复规则决定。
+    var regularSidebarShown: Bool?
 
     /// 极窄版式视图导航的状态。
     let compactNavigation = CompactNavigationState()
@@ -72,8 +81,8 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     /// 工作区的列表与详情分栏。
     var workingCopySplit: NSSplitViewController?
 
-    /// 冲突向导出现前侧边栏与文件列表的宽度，向导离开后放回；没有工作区分栏时文件列表的宽度为 nil。
-    var widthsBeforeConflictWizard: (sidebar: CGFloat, list: CGFloat?)? = nil
+    /// 冲突向导出现前可见分栏的宽度；悬浮或隐藏侧边栏时不记录它的宽度。
+    var widthsBeforeConflictWizard: (sidebar: CGFloat?, list: CGFloat?)? = nil
 
     /// 历史、整页提交详情与文件历史拥有各自保存宽度的内层分栏。
     private var historySplit: NSSplitViewController?
@@ -83,6 +92,9 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
 
     /// 观察工具栏的显示方式，改变后重写提示与跟随分隔符。
     var displayModeObservation: NSKeyValueObservation?
+
+    /// 应用级侧边栏偏好的主线程观察，随窗口控制器释放。
+    var sidebarPresentationObservation: (any NSObjectProtocol)?
 
     /// 文件历史搜索框的贡献者补全。
     let contributorCompletion = ContributorCompletion()
@@ -105,16 +117,19 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     ///   - session: 窗口独立拥有的仓库会话。
     ///   - toolbarIdentifier: 工具栏标识；标识相同的工具栏同步显示方式与排布，App 的仓库窗口都用默认的标识。
     ///   - toolbarButtons: 工具栏上可以放的自定义按钮；测试传入读写独立偏好域的存取。
+    ///   - sidebarDefaults: 侧边栏呈现方式的偏好域。
     init(
         coordinator: SpookyApplicationController,
         session: RepositorySession? = nil,
         toolbarIdentifier: NSToolbar.Identifier = RepositoryToolbar.identifier,
-        toolbarButtons: CustomToolbarButtonStore = .shared
+        toolbarButtons: CustomToolbarButtonStore = .shared,
+        sidebarDefaults: UserDefaults = .standard
     ) {
         self.coordinator = coordinator
         let session = session ?? RepositorySession(engine: coordinator.engine)
         self.session = session
         self.toolbarButtons = toolbarButtons
+        self.sidebarDefaults = sidebarDefaults
 
         let window = RepositoryWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 540),
@@ -219,11 +234,19 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         autoFetch.start()
         observeSheets()
         observeSplitDividers()
+        observeSidebarPresentation()
     }
 
     /// 窗口由代码构建，不从归档恢复控制器。
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    /// 释放偏好的通知观察，关闭的窗口不再接收应用级模式变化。
+    isolated deinit {
+        if let sidebarPresentationObservation {
+            NotificationCenter.default.removeObserver(sidebarPresentationObservation)
+        }
     }
 
     /// 恢复的窗口位置必须有一半以上落在某个屏幕内，且尺寸不超过该屏幕；否则视为恢复失败。
@@ -277,6 +300,11 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     func showRepositories() {
         guard let coordinator else {
             return
+        }
+
+        if !showsManager, layout == .regular {
+            regularSidebarShown = isSidebarShown
+            rememberRegularSplitWidths()
         }
 
         showsManager = true
@@ -352,7 +380,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
 
         showsManager = false
         outerSplit = nil
-        narrowContent = nil
+        overlayContent = nil
         workingCopySplit = nil
         historySplit = nil
         window?.title = title
@@ -406,7 +434,7 @@ extension RepositoryWindowController {
             return nil
         }
 
-        let detail = narrowContent?.detail ?? outerSplit?.splitViewItems.last?.viewController
+        let detail = overlayContent?.detail ?? outerSplit?.splitViewItems.last?.viewController
         return detail as? NSSplitViewController
     }
 
@@ -696,6 +724,11 @@ extension RepositoryWindowController {
 
         let fitting = fittingLayout
 
+        // 常规版式的显隐不被极窄版式的临时浮层覆盖。
+        if layout == .regular, hasRepositoryContent {
+            regularSidebarShown = isSidebarShown
+        }
+
         if fitting == layout, showsHistoryList {
             didChangeView()
             return
@@ -713,21 +746,7 @@ extension RepositoryWindowController {
         // 装入时按默认宽度定位分隔线，不算使用者定下的宽度
         isArrangingSplits = true
 
-        switch layout {
-        case .regular:
-            let sidebar = NSHostingController(rootView: makeSidebarView())
-            sidebar.sizingOptions = [.minSize]
-
-            installOuterSplit(
-                sidebar: sidebar,
-                detail: detail,
-                name: Self.repositorySplitName,
-                sidebarWidth: Self.repositorySidebarWidth
-            )
-
-        case .narrow:
-            installNarrowContent(detail: detail)
-        }
+        installRepositoryContent(detail: detail)
 
         positionInnerSplitIfNeeded()
         isArrangingSplits = false
@@ -736,7 +755,7 @@ extension RepositoryWindowController {
         didChangeView()
     }
 
-    /// 仓库窗口的侧边栏：常规版式放在外层分栏里，极窄版式由视图导航弹出。
+    /// 仓库窗口的侧边栏，两种呈现方式共用导航与操作。
     func makeSidebarView() -> RepositorySidebarView {
         RepositorySidebarView(
             session: session,
@@ -745,7 +764,8 @@ extension RepositoryWindowController {
             revealFinder: { [weak self] in self?.revealInFinder() },
             copyPath: { [weak self] in self?.copyPath() },
             request: { [weak self] in self?.presentRepositoryAction($0) },
-            showActivity: { [weak self] in self?.showActivity() }
+            showActivity: { [weak self] in self?.showActivity() },
+            isSidebarVisible: { [weak self] in self?.isSidebarShown ?? false }
         )
     }
 
@@ -987,13 +1007,22 @@ extension RepositoryWindowController {
         detailItem.titlebarSeparatorStyle = .line
 
         split.addSplitViewItem(detailItem)
+
         outerSplit = split
-        narrowContent = nil
+        overlayContent = nil
         install(split)
 
         // 首次使用或恢复失败后侧边栏取给定的宽度，此后交给 NSSplitView 的 autosave 恢复。
-        if UserDefaults.standard.object(forKey: Self.splitFramesKey(name)) == nil {
+        if
+            !split.splitViewItems[0].isCollapsed,
+            UserDefaults.standard.object(forKey: Self.splitFramesKey(name)) == nil
+        {
             split.splitView.setPosition(sidebarWidth, ofDividerAt: 0)
+        }
+
+        // AppKit 装入窗口时会恢复分栏，在它之后应用本窗口的显隐，避免覆盖迁移前的状态。
+        if name == Self.repositorySplitName, let shown = regularSidebarShown {
+            split.splitViewItems[0].isCollapsed = !shown
         }
 
         // 换了外层分栏后，工具栏的侧边栏分隔符改跟新的分隔线

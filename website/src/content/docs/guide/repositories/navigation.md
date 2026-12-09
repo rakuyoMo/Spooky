@@ -31,6 +31,18 @@ The :ui[menu.view] menu switches between the views of the repository:
 
 :ui[menu.window > activity.title] (<kbd>⌃⌘0</kbd>) opens the Activity window. It lists what Spooky has run and is running. See [Operation Queue and Activity](/guide/advanced/queue-activity/).
 
+## Sidebar presentation {#sidebar-presentation}
+
+Choose :ui[sidebar.presentation] in :ui[app.name > settings.title] › :ui[settings.general]. The same choices are available under :ui[menu.view > sidebar.menu > sidebar.presentation] and the :ui[sidebar.viewSettings] button at the bottom of the sidebar.
+
+:ui[sidebar.presentation.fixed] is the default: the sidebar takes its own column. :ui[sidebar.presentation.floating] overlays the left of the content, leaving the list and details their full width. The choice applies to all repository windows and is saved when you quit. Switching modes keeps each window’s current visibility.
+
+::screenshot[A floating sidebar over the left of a regular repository window. The list and details keep their full width, with a dimmed backdrop outside the sidebar.]{name="tour-sidebar-floating" frame="window"}
+
+The sidebar button and <kbd>⌃⌘S</kbd> show or hide the sidebar in the selected mode. A floating sidebar stays open when you switch views. Click outside it or press <kbd>Esc</kbd> to close it; opening a dialog closes it too. Text editing and input methods handle their own <kbd>Esc</kbd> first.
+
+Narrow windows always use a floating sidebar. Changing the preference there takes effect when you return to the regular layout. Entering the narrow layout hides the sidebar; returning to the regular layout restores the fixed sidebar’s visibility and width, or starts with the floating sidebar hidden. New and restored windows also start with a floating sidebar hidden.
+
 ## Go back and forward {#back-forward}
 
 Each window remembers the views and repositories you visited, including the Repositories view. To retrace your steps:

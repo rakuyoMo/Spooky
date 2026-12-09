@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "終了ステータス %d で終了しました。";
 "toolbarButtons.error.signal" = "シグナル %d で終了しました。";
 "toolbarButtons.dialog.details" = "詳細";
+
+"sidebar.presentation" = "通常レイアウトのサイドバー";
+"sidebar.presentation.fixed" = "固定";
+"sidebar.presentation.floating" = "フローティング";
+"sidebar.presentation.help" = "通常レイアウトに適用されます。狭いレイアウトでは常にフローティング表示になります。";

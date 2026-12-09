@@ -31,7 +31,7 @@ export function icon(name: IconName, className = 'sd-icon'): string {
  * 能点的按钮：`action` 是委托给控制器的动作，`arg` 是动作的参数。
  *
  * 只有图标的按钮必须给 `label`，作为它的名字与悬停提示；`tabIndex` 给一组只占一个 Tab 位置的按钮用。
- * `item` 是工具栏上一项的名字，`expanded` 给能打开菜单的按钮用。
+ * `item` 是工具栏上一项的名字，`expanded` 报告展开状态，`popup` 决定是否声明菜单。
  */
 export function button(options: {
     action: string;
@@ -45,6 +45,7 @@ export function button(options: {
     tabIndex?: number | undefined;
     item?: string | undefined;
     expanded?: boolean | undefined;
+    popup?: boolean | undefined;
 }): string {
     const attributes = [
         `type="button"`,
@@ -57,7 +58,8 @@ export function button(options: {
         options.guide === undefined ? '' : `data-guide="${options.guide}"`,
         options.tabIndex === undefined ? '' : `tabindex="${options.tabIndex}"`,
         options.item === undefined ? '' : `data-item="${options.item}"`,
-        options.expanded === undefined ? '' : `aria-haspopup="menu" aria-expanded="${options.expanded}"`,
+        options.expanded === undefined ? '' : `aria-expanded="${options.expanded}"`,
+        options.expanded !== undefined && options.popup !== false ? 'aria-haspopup="menu"' : '',
     ];
 
     return `<button ${attributes.filter(Boolean).join(' ')}>${options.content}</button>`;

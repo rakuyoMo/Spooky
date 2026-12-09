@@ -91,6 +91,7 @@ description: "설정 윈도우의 구성을 살펴보고, 일반, 업데이트, 
 | 설정 | 기본값 | 하는 일 |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | Spooky가 시작할 때 다시 여는 것입니다. [하던 곳에서 이어 가기](/guide/repositories/navigation/#restore)를 참고하세요. |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | 고정은 별도 열을 사용하고 플로팅은 콘텐츠 위에 겹칩니다. 좁은 레이아웃에서는 항상 플로팅입니다. [표시 방식](/guide/repositories/navigation/#sidebar-presentation)을 참고하세요. |
 | :ui[settings.showLaunchWindow] | 끔 | Spooky가 시작할 때 최근 저장소가 있는 윈도우를 표시합니다 |
 | :ui[settings.showWorktreesInRepositoryList] | 끔 | 저장소 목록에 각 저장소의 작업 트리를 나열합니다 |
 | :ui[settings.showHostAliasesInRepositoryList] | 켬 | 저장소 목록에 각 서버 저장소의 호스트 별칭을 표시합니다 |

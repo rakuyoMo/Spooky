@@ -28,7 +28,7 @@ import {
     visibleRequests,
 } from './pull-requests.ts';
 import type { DemoForm, Place, RenderContext, UiState } from './render/context.ts';
-import { createUi, locationMethods, settingsPages } from './render/context.ts';
+import { createUi, locationMethods, refitSidebar, settingsPages } from './render/context.ts';
 import { quickItems } from './render/overlays.ts';
 import type { Regions } from './render/regions.ts';
 import { renderRegions } from './render/regions.ts';
@@ -112,6 +112,17 @@ class Demo {
 
     /** 打开浮层之前焦点所在的控件，关掉浮层时放回去。 */
     private opener: HTMLElement | null = null;
+
+    /** 侧边栏浮层展开前的主内容焦点。 */
+    private sidebarOpener: HTMLElement | null = null;
+
+    /** 上次按容器宽度排成的版式，只在越过界线时关闭临时侧边栏。 */
+    private previousRegular: boolean | null = null;
+
+    /** 与 App 一样按内容宽度判断当前版式。 */
+    private get isRegular(): boolean {
+        return this.options.root.getBoundingClientRect().width >= narrowWidth;
+    }
 
     /** 用页面给的数据建出初始状态；窗口的 HTML 已在构建时写好，与初始状态一致。 */
     constructor(private readonly options: DemoOptions) {
@@ -217,6 +228,20 @@ class Demo {
         this.frame.dataset.view = this.state.view;
         this.frame.toggleAttribute('data-sidebar-open', this.ui.sidebarOpen);
         this.frame.toggleAttribute('data-sidebar-collapsed', this.ui.sidebarCollapsed);
+        this.frame.toggleAttribute('data-sidebar-floating', this.ui.sidebarPresentation === 'floating');
+
+        // 隐藏的侧边栏和浮层下面的主内容不参与键盘或辅助功能导航。
+        const visible = this.isRegular ? !this.ui.sidebarCollapsed : this.ui.sidebarOpen;
+        const masked = visible && (!this.isRegular || this.ui.sidebarPresentation === 'floating');
+        const sidebar = this.frame.querySelector<HTMLElement>('.sd-sidebar');
+
+        if (sidebar) {
+            sidebar.inert = !visible;
+        }
+
+        for (const content of this.frame.querySelectorAll<HTMLElement>('.sd-middle, .sd-detail')) {
+            content.inert = masked;
+        }
         this.frame
             .querySelector('.sd-quick-input')
             ?.setAttribute('aria-activedescendant', `sd-quick-${this.ui.quickIndex}`);
@@ -352,10 +377,19 @@ class Demo {
                 this.update(this.state, { metadataCollapsed: !this.ui.metadataCollapsed });
                 break;
             case 'toggle-sidebar':
-                this.update(this.state, { sidebarOpen: !this.ui.sidebarOpen });
-                break;
             case 'toggle-regular-sidebar':
-                this.update(this.state, { sidebarCollapsed: !this.ui.sidebarCollapsed });
+                this.toggleSidebar();
+                break;
+            case 'sidebar-settings':
+                this.opener = source;
+                this.update(this.state, { overlay: 'sidebar-settings' });
+                this.frame.querySelector<HTMLElement>('.sd-sidebar-settings [aria-checked="true"]')?.focus();
+                break;
+            case 'sidebar-presentation':
+                if (arg === 'fixed' || arg === 'floating') {
+                    this.update(this.state, { sidebarPresentation: arg });
+                    this.frame.querySelector<HTMLElement>('.sd-side-list .is-selected')?.focus();
+                }
                 break;
             case 'more':
                 this.toggleOverflow(source);
@@ -418,17 +452,11 @@ class Demo {
     private navigate(next: DemoState): void {
         const from = placeOf(this.state);
         const to = placeOf(next);
-        const sidebarFocused = this.ui.sidebarOpen && document.activeElement?.closest('.sd-sidebar');
-
         if (from.view === to.view && from.historyRef === to.historyRef) {
-            this.update(next, { sidebarOpen: false });
+            this.update(next);
         } else {
-            this.update(next, { back: [...this.ui.back, from], forward: [], sidebarOpen: false });
+            this.update(next, { back: [...this.ui.back, from], forward: [] });
             void this.ensureChanges();
-        }
-
-        if (sidebarFocused) {
-            this.frame.querySelector<HTMLElement>('.sd-compact-toggle')?.focus({ preventScroll: true });
         }
     }
 
@@ -541,6 +569,8 @@ class Demo {
             quickIndex: 0,
             locationMethod: this.ui.location.method,
             sidebarOpen: overlay === 'quick' && this.ui.sidebarOpen,
+            sidebarCollapsed: overlay !== 'quick' && this.isRegular && this.ui.sidebarPresentation === 'floating'
+                ? true : this.ui.sidebarCollapsed,
         });
 
         if (overlay === 'quick') {
@@ -831,19 +861,43 @@ class Demo {
         ) {
             event.preventDefault();
 
-            if (this.options.root.getBoundingClientRect().width >= narrowWidth) {
-                this.update(this.state, { sidebarCollapsed: !this.ui.sidebarCollapsed });
-            } else {
-                this.update(this.state, { sidebarOpen: !this.ui.sidebarOpen });
-            }
+            this.toggleSidebar();
 
             return;
         }
 
         if (event.key === 'Escape' && this.ui.overlay) {
+            if (event.isComposing) {
+                return;
+            }
+
             event.preventDefault();
             this.escape();
             return;
+        }
+
+        const drawerOpen = this.isRegular
+            ? this.ui.sidebarPresentation === 'floating' && !this.ui.sidebarCollapsed
+            : this.ui.sidebarOpen;
+
+        if (drawerOpen && event.key === 'Escape' && !event.isComposing && !target.matches('input, textarea')) {
+            event.preventDefault();
+            this.toggleSidebar();
+            return;
+        }
+
+        if (drawerOpen && !this.ui.overlay && event.key === 'Tab') {
+            const controls = [...this.frame.querySelectorAll<HTMLElement>(
+                '.sd-sidebar button:not(:disabled):not([tabindex="-1"])',
+            )];
+            const index = controls.indexOf(target);
+            const next = controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length];
+
+            if (next) {
+                event.preventDefault();
+                next.focus();
+                return;
+            }
         }
 
         // 表单开着时，Tab 在输入框和按钮之间循环
@@ -1074,12 +1128,43 @@ class Demo {
                 this.closeOverlay();
             }
 
-            if (this.ui.sidebarOpen && regular) {
-                this.update(this.state, { sidebarOpen: false });
+            if (regular !== this.previousRegular) {
+                this.previousRegular = regular;
+                this.update(this.state, refitSidebar(this.ui, regular));
             }
 
             this.revealCompactEntry();
         }).observe(this.options.root);
+    }
+
+    /** 当前版式共用的显隐动作，浮层展开后进入侧边栏，收起后恢复主内容焦点。 */
+    private toggleSidebar(): void {
+        const visible = this.isRegular ? !this.ui.sidebarCollapsed : this.ui.sidebarOpen;
+        const floating = !this.isRegular || this.ui.sidebarPresentation === 'floating';
+        const active = document.activeElement;
+
+        if (!visible && floating) {
+            this.sidebarOpener = active instanceof HTMLElement ? active : null;
+        }
+
+        this.update(this.state, this.isRegular
+            ? { sidebarCollapsed: !this.ui.sidebarCollapsed }
+            : { sidebarOpen: !this.ui.sidebarOpen });
+
+        if (!floating) {
+            return;
+        }
+
+        if (!visible) {
+            this.frame.querySelector<HTMLElement>('.sd-side-list .is-selected')?.focus({ preventScroll: true });
+        } else {
+            const fallback = this.frame.querySelector<HTMLElement>(
+                this.isRegular ? '.sd-sidebar-toggle button' : '.sd-compact-toggle',
+            );
+            const original = this.sidebarOpener?.isConnected ? this.sidebarOpener : null;
+
+            (original ?? fallback)?.focus({ preventScroll: true });
+        }
     }
 
     /** 极窄版式的视图导航里，把所在视图的一项滚进可见范围，只滚到它完整露出为止。 */

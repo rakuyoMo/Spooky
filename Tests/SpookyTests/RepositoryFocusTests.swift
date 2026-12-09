@@ -18,6 +18,9 @@ struct RepositoryFocusTests {
     /// 之后到来的事件会停下测试进程的主 run loop，整个进程随之退出。这里照点击的结果让表格成为第一响应者并选中一行。
     @Test("方向键跟着键盘焦点走")
     func arrowKeysFollowFocus() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
         let fixture = try await NavigationTests.makeWindow(commits: ["a", "b", "c"])
         defer { fixture.close() }
 

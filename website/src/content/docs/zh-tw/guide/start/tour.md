@@ -48,7 +48,7 @@ Spooky 的視窗顯示兩樣東西：儲存庫管理和儲存庫。儲存庫管�
 
 側邊欄底部一欄有 :ui[sidebar.filter] 輸入框、新增分支等參照用的 :ui[reference.addMenu] 按鈕、決定側邊欄顯示什麼的 :ui[sidebar.viewSettings]。
 
-想給列表和詳細資訊留出更多空間，可以按一下工具列開頭視窗按鈕旁邊的側邊欄按鈕隱藏側邊欄，或者選 :ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）。這個按鈕會一直留在視窗按鈕旁邊。再按一下，或者選 :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>），側邊欄就回來了。在儲存庫管理視窗裡，側邊欄一直保持開啟。
+視窗按鈕旁的側邊欄按鈕，以及 :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>）控制目前視窗的顯示狀態。在 :ui[menu.view > sidebar.menu > sidebar.presentation] 可選 :ui[sidebar.presentation.fixed] 或 :ui[sidebar.presentation.floating]。浮動時，列表與詳細資訊仍佔滿寬度，兩種模式的按鈕位置相同。詳見 [側邊欄的呈現方式](/guide/repositories/navigation/#sidebar-presentation)。
 
 ::screenshot[側邊欄收起後的 driftwood 儲存庫視窗。工具列左上角的視窗按鈕旁邊是側邊欄按鈕與書籤按鈕；左邊一欄上方是提交區，下方列出 9 個變更檔案，選取了已暫存的 src/alerts.ts；右邊一欄顯示它已暫存的變更。兩欄填滿整個視窗寬度。]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ Spooky 的視窗顯示兩樣東西：儲存庫管理和儲存庫。儲存庫管�
 
 ### 窄視窗 {#narrow-window}
 
-視窗窄到放不下三欄時，會換成窄視窗的版面。把視窗拉寬，三欄就回來了，寬度和原來一樣。
+自動版面在視窗內容區窄於 820 pt 時，將列表與詳細資訊改為上下排列，側邊欄一律浮動。拉寬後回到一般版面：固定側邊欄恢復原本的顯示狀態與寬度，浮動側邊欄先隱藏。
 
 ::screenshot[一個很窄的儲存庫視窗。工具列下面的一列用來切換視圖；提交區與變更的檔案列表在上，所選檔案的變更在下。]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

@@ -91,6 +91,7 @@ Consulta en [Ajustes de la lista de archivos](/guide/work/working-copy/#settings
 | Ajuste | Predeterminado | Qué hace |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | Qué vuelve a abrir Spooky al iniciarse. Consulta [Seguir donde lo dejaste](/guide/repositories/navigation/#restore). |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | Fija ocupa una columna; Flotante se superpone al contenido. En la disposición estrecha siempre es flotante. Consulta [Presentación](/guide/repositories/navigation/#sidebar-presentation). |
 | :ui[settings.showLaunchWindow] | Desactivado | Muestra una ventana con tus repositorios recientes cuando Spooky se inicia |
 | :ui[settings.showWorktreesInRepositoryList] | Desactivado | Muestra los worktrees de cada repositorio en la lista Repositorios |
 | :ui[settings.showHostAliasesInRepositoryList] | Activado | Muestra el alias de host de cada repositorio de servidor en la lista Repositorios |

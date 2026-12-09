@@ -53,11 +53,15 @@ enum WindowRestoration: CaseIterable, Hashable {
 
 // MARK: - WindowSettingsRows
 
-/// General 页的窗口一组：窗口恢复方式与启动时是否显示启动窗口。
+/// General 页的窗口一组：窗口恢复方式、启动窗口与常规版式的侧边栏呈现方式。
 struct WindowSettingsRows: View {
     /// 启动时显示启动窗口。
     @AppStorage(SpookyApplicationController.showsLaunchWindowKey)
     private var showsLaunchWindow = false
+
+    /// 常规版式的侧边栏呈现方式，与视图菜单共用偏好。
+    @AppStorage(SidebarPresentation.key)
+    private var sidebarPresentation = SidebarPresentation.fixed
 
     /// 菜单里的窗口恢复方式；打开页面时从偏好读出。
     @State
@@ -82,6 +86,25 @@ struct WindowSettingsRows: View {
             Toggle(AppLocalization.text("settings.showLaunchWindow"), isOn: $showsLaunchWindow)
                 .fixedSize(horizontal: false, vertical: true)
                 .settingsColumnWidth()
+        }
+        .padding(.top, SettingsFormLayout.rowSpacing)
+
+        SettingsRow(AppLocalization.text("sidebar.presentation")) {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("", selection: $sidebarPresentation) {
+                    ForEach(SidebarPresentation.allCases, id: \.self) {
+                        Text($0.title).tag($0)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel(AppLocalization.text("sidebar.presentation"))
+
+                Text(AppLocalization.text("sidebar.presentation.help"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .settingsColumnWidth()
         }
         .padding(.top, SettingsFormLayout.rowSpacing)
     }

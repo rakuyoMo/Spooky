@@ -31,6 +31,18 @@ Das Menü :ui[menu.view] wechselt zwischen den Ansichten des Repositorys:
 
 :ui[menu.window > activity.title] (<kbd>⌃⌘0</kbd>) öffnet das Fenster „Aktivität“. Es führt auf, was Spooky ausgeführt hat und gerade ausführt. Siehe [Warteschlange und Aktivität](/guide/advanced/queue-activity/).
 
+## Darstellung der Seitenleiste {#sidebar-presentation}
+
+Wähle :ui[sidebar.presentation] unter :ui[app.name > settings.title] › :ui[settings.general]. Dieselben Optionen findest du unter :ui[menu.view > sidebar.menu > sidebar.presentation] und über :ui[sidebar.viewSettings] unten in der Seitenleiste.
+
+:ui[sidebar.presentation.fixed] ist die Vorgabe und belegt eine eigene Spalte. :ui[sidebar.presentation.floating] liegt links über dem Inhalt; Liste und Details behalten ihre volle Breite. Die Einstellung gilt für alle Repository-Fenster und bleibt nach dem Beenden erhalten. Beim Wechsel bleibt die Seitenleiste in jedem Fenster sichtbar oder ausgeblendet.
+
+::screenshot[Eine schwebende Seitenleiste links über einem Repository-Fenster im normalen Layout. Liste und Details behalten ihre volle Breite; der übrige Inhalt ist abgedunkelt.]{name="tour-sidebar-floating" frame="window"}
+
+Der Seitenleistenknopf und <kbd>⌃⌘S</kbd> blenden sie im gewählten Modus ein oder aus. Beim Wechsel der Ansicht bleibt eine schwebende Seitenleiste offen. Ein Klick daneben oder <kbd>Esc</kbd> schließt sie; beim Öffnen eines Dialogs schließt sie sich ebenfalls. Textbearbeitung und Eingabemethoden verarbeiten ihr eigenes <kbd>Esc</kbd> zuerst.
+
+Im schmalen Layout schwebt die Seitenleiste immer. Eine dort geänderte Einstellung gilt bei der Rückkehr ins normale Layout. Beim Wechsel ins schmale Layout ist sie zunächst ausgeblendet. Zurück im normalen Layout erhält die feste Seitenleiste ihre Sichtbarkeit und Breite zurück; die schwebende beginnt ausgeblendet. Auch neue und wiederhergestellte Fenster beginnen im schwebenden Modus mit ausgeblendeter Seitenleiste.
+
 ## Vor und zurück gehen {#back-forward}
 
 Jedes Fenster merkt sich die Ansichten und Repositorys, die Sie besucht haben, einschließlich der Ansicht „Repositorys“. So gehen Sie Ihre Schritte zurück:

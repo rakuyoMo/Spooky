@@ -91,6 +91,7 @@ description: "认识设置窗口，以及通用、更新、环境三页的选项
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | Spooky 启动时重新打开什么。见 [回到上次离开的地方](/guide/repositories/navigation/#restore)。 |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | 固定时独占一栏，悬浮时覆盖主内容。窄版始终悬浮。见 [侧边栏的呈现方式](/guide/repositories/navigation/#sidebar-presentation)。 |
 | :ui[settings.showLaunchWindow] | 关闭 | Spooky 启动时显示一个列出最近仓库的窗口 |
 | :ui[settings.showWorktreesInRepositoryList] | 关闭 | 在仓库管理里列出每个仓库的工作树 |
 | :ui[settings.showHostAliasesInRepositoryList] | 打开 | 在仓库管理里显示每个服务器仓库的主机别名 |

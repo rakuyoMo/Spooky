@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "Terminé avec le code de sortie %d.";
 "toolbarButtons.error.signal" = "Interrompu par le signal %d.";
 "toolbarButtons.dialog.details" = "Détails";
+
+"sidebar.presentation" = "Barre latérale en disposition normale";
+"sidebar.presentation.fixed" = "Fixe";
+"sidebar.presentation.floating" = "Flottante";
+"sidebar.presentation.help" = "S’applique à la disposition normale. En disposition étroite, la barre latérale est toujours flottante.";

@@ -31,6 +31,18 @@ description: "使用窗口与标签页、后退与前进、快捷操作、窗口
 
 :ui[menu.window > activity.title]（<kbd>⌃⌘0</kbd>）打开活动窗口。里面列出 Spooky 执行过和正在执行的操作，见 [操作排队与活动](/guide/advanced/queue-activity/)。
 
+## 侧边栏的呈现方式 {#sidebar-presentation}
+
+在 :ui[app.name > settings.title] › :ui[settings.general] 的 :ui[sidebar.presentation] 中选择。:ui[menu.view > sidebar.menu > sidebar.presentation] 和侧边栏底部的 :ui[sidebar.viewSettings] 也提供同样的选项。
+
+默认的 :ui[sidebar.presentation.fixed] 让侧边栏独占一栏。:ui[sidebar.presentation.floating] 将它盖在主内容左侧，列表与详情继续使用全部宽度。这个选择对所有仓库窗口生效，退出后也会保留。切换模式时，各窗口保持原来的显示或隐藏状态。
+
+::screenshot[常规版式的仓库窗口，悬浮侧边栏盖在主内容左侧。列表与详情仍占满宽度，侧边栏外面垫着遮罩。]{name="tour-sidebar-floating" frame="window"}
+
+侧边栏按钮和 <kbd>⌃⌘S</kbd> 按当前模式切换显隐。悬浮侧边栏内切换视图时，它会保持打开；点外面的遮罩或按 <kbd>Esc</kbd> 可以收起，打开对话框时也会收起。文本编辑和输入法优先处理自己的 <kbd>Esc</kbd>。
+
+窄版始终悬浮。在窄版修改这个设置，会在回到常规版式时生效。进入窄版时侧边栏初始隐藏；回到常规版式，固定侧边栏恢复原来的显隐与宽度，悬浮侧边栏初始隐藏。新建或恢复的窗口采用悬浮模式时，也从隐藏开始。
+
 ## 后退与前进 {#back-forward}
 
 每个窗口都记得你去过的视图与仓库，包括仓库管理。想原路返回：

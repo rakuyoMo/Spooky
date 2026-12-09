@@ -91,6 +91,7 @@ See [Settings for the file list](/guide/work/working-copy/#settings) for how the
 | Setting | Default | What it does |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | What Spooky reopens when it starts. See [Pick up where you left off](/guide/repositories/navigation/#restore). |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | Fixed takes its own column; Floating overlays the content. Narrow windows always float the sidebar. See [Sidebar presentation](/guide/repositories/navigation/#sidebar-presentation). |
 | :ui[settings.showLaunchWindow] | Off | Shows a window with your recent repositories when Spooky starts |
 | :ui[settings.showWorktreesInRepositoryList] | Off | Lists the worktrees of each repository in the Repositories list |
 | :ui[settings.showHostAliasesInRepositoryList] | On | Shows the host alias of each server repository in the Repositories list |

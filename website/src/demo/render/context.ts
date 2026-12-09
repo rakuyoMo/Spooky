@@ -33,7 +33,7 @@ export interface LocalLocation {
 /** 只属于界面的临时状态：浮层、快捷操作的输入、获取中的转圈与提示，以及极窄版式里的侧边栏。 */
 export interface UiState {
     /** 打开着的浮层：推送对话框、快捷操作或工具栏 » 的菜单。 */
-    overlay: 'push' | 'quick' | 'more' | DemoForm | null;
+    overlay: 'push' | 'quick' | 'more' | 'sidebar-settings' | DemoForm | null;
 
     /** 打开 » 的菜单时，工具栏上收起来的项。 */
     overflow: string[];
@@ -76,7 +76,10 @@ export interface UiState {
     /** 极窄版式里侧边栏盖在主视图上。 */
     sidebarOpen: boolean;
 
-    /** 常规版式里外层侧边栏收起。 */
+    /** 常规版式的呈现方式；窄版始终悬浮。 */
+    sidebarPresentation: 'fixed' | 'floating';
+
+    /** 常规版式里侧边栏隐藏，独立于呈现方式。 */
     sidebarCollapsed: boolean;
 
     /** 后退与前进能回到的位置。 */
@@ -132,8 +135,17 @@ export function createUi(data: RepoData): UiState {
         pinned: false,
         closedGroups: [],
         sidebarOpen: false,
+        sidebarPresentation: 'fixed',
         sidebarCollapsed: false,
         back: [],
         forward: [],
+    };
+}
+
+/** 版式往返关闭临时浮层，固定模式保留常规版式的显隐记录。 */
+export function refitSidebar(ui: UiState, regular: boolean): Partial<UiState> {
+    return {
+        sidebarOpen: false,
+        sidebarCollapsed: regular && ui.sidebarPresentation === 'floating' ? true : ui.sidebarCollapsed,
     };
 }

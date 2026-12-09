@@ -48,7 +48,7 @@ Debajo vienen :ui[sidebar.pinned] (cuando fijas una rama), :ui[branch.group], :u
 
 La barra de la parte inferior de la barra lateral tiene un campo :ui[sidebar.filter], un botón :ui[reference.addMenu] para crear ramas y otras referencias, y :ui[sidebar.viewSettings] para elegir qué muestra la barra lateral.
 
-Para dejar más espacio a la lista y los detalles, oculta la barra lateral con el botón de la barra lateral que está junto a los botones de la ventana, al principio de la barra de herramientas, o selecciona :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). El botón se queda junto a los botones de la ventana. Haz clic en él otra vez, o selecciona :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), para volver a mostrarla. En la ventana Repositorios, la barra lateral permanece abierta.
+El botón junto a los botones de la ventana y :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>) controlan la visibilidad en esta ventana. Elige :ui[sidebar.presentation.fixed] o :ui[sidebar.presentation.floating] en :ui[menu.view > sidebar.menu > sidebar.presentation]. En modo flotante, la lista y los detalles conservan toda su anchura. El botón permanece en el mismo sitio. Consulta [Presentación de la barra lateral](/guide/repositories/navigation/#sidebar-presentation).
 
 ::screenshot[Una ventana de repositorio de driftwood con la barra lateral oculta. Arriba a la izquierda, el botón de la barra lateral y el botón Marcadores están junto a los botones de la ventana. A la izquierda, el área de commit está encima de nueve archivos modificados, con src/alerts.ts seleccionado, y la columna derecha muestra sus cambios en el stage. Entre las dos columnas ocupan todo el ancho de la ventana.]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ La columna derecha muestra los detalles de lo que seleccionas en la central. En 
 
 ### Ventanas estrechas {#narrow-window}
 
-Cuando la ventana es demasiado estrecha para tres columnas, cambia a un diseño para ventanas estrechas. Ensancha la ventana y vuelven las tres columnas, con la anchura que tenían.
+Por debajo de 820 pt, la disposición automática coloca la lista sobre los detalles y la barra lateral siempre es flotante. Amplía la ventana para volver a la disposición normal. La barra fija recupera su visibilidad y anchura; la flotante empieza oculta.
 
 ::screenshot[Una ventana de repositorio estrecha. Una fila bajo la barra de herramientas cambia de vista. El área de commit y la lista de archivos modificados están encima de los cambios del archivo seleccionado.]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 
