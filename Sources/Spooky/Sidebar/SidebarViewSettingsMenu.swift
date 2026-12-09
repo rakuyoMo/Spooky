@@ -37,6 +37,13 @@ final class SidebarViewSettingsMenu: NSObject, NSMenuDelegate {
         let showsStale = SidebarPreferences.isOn(SidebarPreferences.showStaleInfoKey, in: defaults)
 
         return [
+            submenu(
+                "sidebar.presentation",
+                items: SidebarPresentation.allCases.map {
+                    choice($0.title, value: $0.rawValue, key: SidebarPresentation.key)
+                }
+            ),
+            .separator(),
             toggle("sidebar.showReflog", key: SidebarPreferences.showReflogKey),
             toggle("sidebar.showStashCount", key: SidebarPreferences.showStashCountKey),
             .separator(),

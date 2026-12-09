@@ -48,7 +48,7 @@ Below it come :ui[sidebar.pinned] (once you pin a branch), :ui[branch.group], :u
 
 The bar at the bottom of the sidebar has a :ui[sidebar.filter] field, an :ui[reference.addMenu] button for creating branches and other references, and :ui[sidebar.viewSettings] for choosing what the sidebar shows.
 
-To make more room for the list and details, hide the sidebar with the sidebar button next to the window buttons at the start of the toolbar, or choose :ui[menu.view > menu.hideSidebar] (<kbd>⌃⌘S</kbd>). The button stays next to the window buttons. Click it again, or choose :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>), to bring the sidebar back. In the Repositories window, the sidebar stays open.
+The sidebar button beside the window buttons and :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar] (<kbd>⌃⌘S</kbd>) control visibility in this window. Choose :ui[sidebar.presentation.fixed] or :ui[sidebar.presentation.floating] under :ui[menu.view > sidebar.menu > sidebar.presentation]. Floating leaves the list and details at full width. The button stays in the same place in either mode. See [Sidebar presentation](/guide/repositories/navigation/#sidebar-presentation).
 
 ::screenshot[A repository window for driftwood with the sidebar hidden. The sidebar and bookmarks buttons sit next to the window buttons at the top left. On the left, the commit area sits above nine changed files with src/alerts.ts selected, and the right side shows its staged changes. Together the two columns fill the width of the window.]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ The right column shows the details of what you select in the middle. In :ui[work
 
 ### Narrow windows {#narrow-window}
 
-When the window gets too narrow for three columns, it switches to a narrow layout. Widen the window and the three columns come back, as wide as you left them.
+Below 820 pt, the automatic layout stacks the list above the details and always floats the sidebar. Widen the window to return to the regular layout. The fixed sidebar recovers its visibility and width; a floating sidebar starts hidden.
 
 ::screenshot[A narrow repository window. A row below the toolbar switches between the views. The commit area and the list of changed files sit above the changes in the selected file.]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

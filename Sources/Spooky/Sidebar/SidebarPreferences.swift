@@ -89,6 +89,9 @@ enum SidebarPreferences {
     /// 数值是否在该项的可选范围内；界面读到范围外的记录时按默认值显示。
     static func isValid(_ value: Int, for key: String) -> Bool {
         switch key {
+        case SidebarPresentation.key:
+            SidebarPresentation(rawValue: value) != nil
+
         case staleIntervalKey:
             staleIntervals.contains(value)
 

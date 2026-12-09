@@ -48,7 +48,7 @@ Spooky 的窗口显示两样东西：仓库管理和仓库。仓库管理列出�
 
 侧边栏底部一栏有 :ui[sidebar.filter] 输入框、新建分支等引用用的 :ui[reference.addMenu] 按钮、决定侧边栏显示什么的 :ui[sidebar.viewSettings]。
 
-想给列表和详情留出更多空间，可以点工具栏开头窗口按钮旁边的侧边栏按钮隐藏侧边栏，或者选 :ui[menu.view > menu.hideSidebar]（<kbd>⌃⌘S</kbd>）。这个按钮会一直留在窗口按钮旁边。再点一次，或者选 :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>），侧边栏就回来了。在仓库管理窗口里，侧边栏一直保持打开。
+窗口按钮旁的侧边栏按钮，以及 :ui[menu.view > menu.hideSidebar] / :ui[menu.view > menu.showSidebar]（<kbd>⌃⌘S</kbd>）控制当前窗口的显隐。在 :ui[menu.view > sidebar.menu > sidebar.presentation] 中可选 :ui[sidebar.presentation.fixed] 或 :ui[sidebar.presentation.floating]。悬浮时，列表与详情仍占满宽度，两种模式的显隐按钮位置相同。详见 [侧边栏的呈现方式](/guide/repositories/navigation/#sidebar-presentation)。
 
 ::screenshot[侧边栏收起后的 driftwood 仓库窗口。工具栏左上角的窗口按钮旁边是侧边栏按钮与书签按钮；左边一栏上方是提交区，下方列出 9 个改动文件，选中了已暂存的 src/alerts.ts；右边一栏显示它已暂存的改动。两栏填满整个窗口宽度。]{name="tour-window-collapsed" frame="window"}
 
@@ -79,7 +79,7 @@ Spooky 的窗口显示两样东西：仓库管理和仓库。仓库管理列出�
 
 ### 窄窗口 {#narrow-window}
 
-窗口窄到放不下三栏时，会换成窄窗口的版式。把窗口拉宽，三栏就回来了，宽度和原来一样。
+自动版式在窗口内容区窄于 820 pt 时，将列表与详情改为上下排列，侧边栏始终悬浮。拉宽后回到常规版式：固定侧边栏恢复原来的显隐与宽度，悬浮侧边栏初始隐藏。
 
 ::screenshot[一个很窄的仓库窗口。工具栏下面的一行用来切换视图；提交区与改动的文件列表在上，所选文件的改动在下。]{name="tour-narrow-window" frame="window" markers="75,9 75,40 75,84"}
 

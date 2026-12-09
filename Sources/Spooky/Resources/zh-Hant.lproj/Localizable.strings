@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "結束狀態為 %d。";
 "toolbarButtons.error.signal" = "被訊號 %d 終止。";
 "toolbarButtons.dialog.details" = "詳細資訊";
+
+"sidebar.presentation" = "一般版面側邊欄";
+"sidebar.presentation.fixed" = "固定";
+"sidebar.presentation.floating" = "浮動";
+"sidebar.presentation.help" = "適用於一般版面。窄版側邊欄一律浮動。";

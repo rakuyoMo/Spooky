@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "退出状态为 %d。";
 "toolbarButtons.error.signal" = "被信号 %d 终止。";
 "toolbarButtons.dialog.details" = "详细信息";
+
+"sidebar.presentation" = "常规版式侧边栏";
+"sidebar.presentation.fixed" = "固定";
+"sidebar.presentation.floating" = "悬浮";
+"sidebar.presentation.help" = "适用于常规版式。窄版侧边栏始终悬浮。";

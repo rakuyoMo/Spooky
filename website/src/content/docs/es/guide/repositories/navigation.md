@@ -31,6 +31,18 @@ El menú :ui[menu.view] cambia entre las vistas del repositorio:
 
 :ui[menu.window > activity.title] (<kbd>⌃⌘0</kbd>) abre la ventana Actividad. Muestra lo que Spooky ha ejecutado y está ejecutando. Consulta [Cola de operaciones y actividad](/guide/advanced/queue-activity/).
 
+## Presentación de la barra lateral {#sidebar-presentation}
+
+Elige :ui[sidebar.presentation] en :ui[app.name > settings.title] › :ui[settings.general]. Las mismas opciones están en :ui[menu.view > sidebar.menu > sidebar.presentation] y en :ui[sidebar.viewSettings], al pie de la barra lateral.
+
+:ui[sidebar.presentation.fixed] es la opción inicial y ocupa su propia columna. :ui[sidebar.presentation.floating] se superpone a la izquierda del contenido; la lista y los detalles conservan toda su anchura. La elección se aplica a todas las ventanas de repositorio y se guarda al salir. Cambiar de modo conserva la visibilidad de cada ventana.
+
+::screenshot[Una barra lateral flotante sobre la izquierda de una ventana de repositorio en disposición normal. La lista y los detalles mantienen toda su anchura; el contenido restante está atenuado.]{name="tour-sidebar-floating" frame="window"}
+
+El botón de la barra lateral y <kbd>⌃⌘S</kbd> la muestran u ocultan en el modo elegido. La barra flotante permanece abierta al cambiar de vista. Haz clic fuera o pulsa <kbd>Esc</kbd> para cerrarla; abrir un diálogo también la cierra. La edición de texto y los métodos de entrada procesan primero su propio <kbd>Esc</kbd>.
+
+En la disposición estrecha, la barra siempre es flotante. Cambiar allí la preferencia surte efecto al volver a la disposición normal. Al entrar en la estrecha, la barra empieza oculta. Al volver, la fija recupera su visibilidad y anchura; la flotante empieza oculta. Las ventanas nuevas y restauradas también empiezan con la barra flotante oculta.
+
 ## Ir atrás y adelante {#back-forward}
 
 Cada ventana recuerda las vistas y los repositorios que has visitado, incluida la vista Repositorios. Para volver sobre tus pasos:

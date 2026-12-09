@@ -27,7 +27,7 @@ extension RepositoryWindowController {
 
     /// 窗口现在排成的是不是极窄版式；丢失页与克隆进度页不分版式。
     var showsNarrowLayout: Bool {
-        narrowContent != nil || showsManager && layout == .narrow
+        layout == .narrow && (overlayContent != nil || showsManager)
     }
 
     /// 常规版式里外层分栏与当前内层分栏首栏的宽度，键是分栏的 autosave 名称；已收起的首栏不记入。
@@ -81,38 +81,47 @@ extension RepositoryWindowController {
         layout == .regular ? regularWidth : RepositoryWindowLayout.narrowListMinimumHeight
     }
 
-    /// 极窄版式的仓库视图：顶部一行视图导航，下面是当前主视图；仓库内切换只替换主视图，视图导航与侧边栏留着。
+    /// 悬浮侧边栏的仓库视图：极窄版式带顶部导航，常规版式的主视图占满内容区。
     ///
     /// - Parameter detail: 当前主视图。
-    func installNarrowContent(detail: NSViewController) {
+    func installOverlayContent(sidebar: NSViewController, detail: NSViewController) {
         outerSplit = nil
 
-        if let narrowContent, window?.contentViewController === narrowContent {
-            narrowContent.replaceDetail(with: detail)
+        if
+            let overlayContent,
+            window?.contentViewController === overlayContent,
+            (overlayContent.navigation != nil) == (layout == .narrow)
+        {
+            overlayContent.replaceDetail(with: detail)
             window?.contentView?.layoutSubtreeIfNeeded()
             return
         }
 
-        let navigation = NSHostingController(rootView: CompactNavigationBar(
-            session: session,
-            state: compactNavigation,
-            toggleSidebar: { [weak self] in
-                guard let self else {
-                    return
-                }
+        let navigation: NSViewController? = layout == .narrow
+            ? NSHostingController(rootView: CompactNavigationBar(
+                session: session,
+                state: compactNavigation,
+                toggleSidebar: { [weak self] in
+                    guard let self else {
+                        return
+                    }
 
-                setCompactSidebarShown(!compactNavigation.showsSidebar)
-            },
-            show: { [weak self] in self?.showCompactView($0) }
-        ))
+                    setCompactSidebarShown(!compactNavigation.showsSidebar)
+                },
+                show: { [weak self] in self?.showCompactView($0) }
+            ))
+            : nil
 
-        let content = NarrowRepositoryViewController(
+        detachRepositorySidebar()
+
+        let content = RepositoryOverlayViewController(
             navigation: navigation,
-            sidebar: NSHostingController(rootView: makeSidebarView()),
+            sidebar: sidebar,
             detail: detail
         )
         content.onDismissSidebar = { [weak self] in self?.setCompactSidebarShown(false) }
-        narrowContent = content
+        content.fallbackResponder = { [weak self] in self?.sidebarToggleView }
+        overlayContent = content
         install(content)
 
         // 键盘焦点先落在内容的根视图上，提交信息框不因为换版式或打开仓库进入编辑
@@ -164,7 +173,7 @@ extension RepositoryWindowController {
             .isActive = true
 
         outerSplit = split
-        narrowContent = nil
+        overlayContent = nil
         install(split)
 
         // 首次使用或恢复失败后列表与详情各占一半的高度，此后交给 NSSplitView 的 autosave 恢复
@@ -198,22 +207,26 @@ extension RepositoryWindowController {
         )
     }
 
-    /// 极窄版式里显示或收起盖在主视图上的侧边栏。
+    /// 显示或收起盖在主视图上的侧边栏，并同步显隐按钮。
     ///
     /// - Parameter shown: 是否显示。
     func setCompactSidebarShown(_ shown: Bool) {
         compactNavigation.showsSidebar = shown
-        narrowContent?.showsSidebar = shown
+        overlayContent?.showsSidebar = shown
+        updateSidebarToggle()
     }
 
-    /// 进入极窄版式之前，记下正在显示的分栏定下的宽度；还没有放回的不覆盖。
+    /// 换下常规版式的容器前保留定下的宽度，隐藏侧边栏也保留它最近一次的固定宽度。
     func rememberRegularSplitWidths() {
-        guard outerSplit?.splitView.autosaveName == Self.repositorySplitName else {
+        guard layout == .regular, hasRepositoryContent else {
             return
         }
 
         let displayed = currentSplitWidths
-        regularSplitWidths.merge(settledSplitWidths.filter { displayed[$0.key] != nil }) { remembered, _ in remembered }
+        let remembered = settledSplitWidths.filter {
+            displayed[$0.key] != nil || $0.key == Self.repositorySplitName
+        }
+        regularSplitWidths.merge(remembered) { existing, _ in existing }
     }
 
     /// 常规版式的分栏装入窗口之后：进入极窄版式时记过宽度的放回，其余的以现在的宽度为定下的宽度。
@@ -278,12 +291,15 @@ extension RepositoryWindowController {
         }
 
         // 极窄版式没有外层分栏，切换覆盖在主视图上的侧边栏
-        if showsNarrowLayout {
+        if overlayContent != nil {
             setCompactSidebarShown(!compactNavigation.showsSidebar)
             return
         }
 
-        outerSplit?.toggleSidebar(nil)
+        outerSplit?.splitViewItems.first?.isCollapsed.toggle()
+        regularSidebarShown = isSidebarShown
+        settleRegularSplitWidths()
+        updateToolbarItems()
     }
 
     /// View › Window Layout 与侧边栏显示开关的可用性，并同步勾选状态与菜单标题；动作不属于本组时为 nil。
@@ -305,11 +321,8 @@ extension RepositoryWindowController {
             }
 
             // 按当前版式判断侧边栏是否可见，切换菜单标题
-            let isShown = showsNarrowLayout
-                ? compactNavigation.showsSidebar
-                : !(outerSplit?.splitViewItems.first?.isCollapsed ?? false)
             (item as? NSMenuItem)?.title = AppLocalization.text(
-                isShown ? "menu.hideSidebar" : "menu.showSidebar"
+                isSidebarShown ? "menu.hideSidebar" : "menu.showSidebar"
             )
 
             return true

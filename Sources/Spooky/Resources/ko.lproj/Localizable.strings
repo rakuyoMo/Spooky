@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "종료 상태 %d(으)로 끝났습니다.";
 "toolbarButtons.error.signal" = "시그널 %d(으)로 종료되었습니다.";
 "toolbarButtons.dialog.details" = "세부 정보";
+
+"sidebar.presentation" = "일반 레이아웃 사이드바";
+"sidebar.presentation.fixed" = "고정";
+"sidebar.presentation.floating" = "플로팅";
+"sidebar.presentation.help" = "일반 레이아웃에 적용됩니다. 좁은 레이아웃의 사이드바는 항상 플로팅으로 표시됩니다.";

@@ -91,6 +91,7 @@ description: "認識設定視窗，以及一般、更新、環境三頁的選項
 | 設定 | 預設 | 作用 |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | Spooky 啟動時重新開啟什麼。見 [回到上次離開的地方](/guide/repositories/navigation/#restore)。 |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | 固定時獨佔一欄，浮動時覆蓋主內容。窄版一律浮動。見 [側邊欄的呈現方式](/guide/repositories/navigation/#sidebar-presentation)。 |
 | :ui[settings.showLaunchWindow] | 關閉 | Spooky 啟動時顯示一個列出最近儲存庫的視窗 |
 | :ui[settings.showWorktreesInRepositoryList] | 關閉 | 在儲存庫管理裡列出每個儲存庫的工作樹 |
 | :ui[settings.showHostAliasesInRepositoryList] | 開啟 | 在儲存庫管理裡顯示每個伺服器儲存庫的主機別名 |

@@ -37,7 +37,9 @@ extension RepositoryWindowController {
         if !wasShown {
             widthsBeforeConflictWizard = layout == .regular
                 ? (
-                    outerSplit?.splitViewItems.first?.viewController.view.frame.width ?? 0,
+                    outerSplit?.splitViewItems.first.flatMap {
+                        $0.isCollapsed ? nil : $0.viewController.view.frame.width
+                    },
                     workingCopySplit?.splitViewItems.first?.viewController.view.frame.width
                 )
                 : nil
@@ -69,7 +71,11 @@ extension RepositoryWindowController {
 
         // 先让放开的最小宽度生效，再移动分隔线
         window?.contentView?.layoutSubtreeIfNeeded()
-        outerSplit?.splitView.setPosition(widths.sidebar, ofDividerAt: 0)
+
+        // 只恢复仍然显示着的固定分栏，浮层尺寸和隐藏状态不参与宽度恢复。
+        if let sidebar = widths.sidebar, !(outerSplit?.splitViewItems.first?.isCollapsed ?? true) {
+            outerSplit?.splitView.setPosition(sidebar, ofDividerAt: 0)
+        }
 
         if let list = widths.list {
             workingCopySplit?.splitView.setPosition(list, ofDividerAt: 0)

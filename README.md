@@ -174,7 +174,7 @@ Repository paths, host aliases, and other user data are marked private, so the l
 
 Turn on **Show Developer menu** in **Settings › General** to add the **Developer** menu:
 
-- **User Defaults**: log all preferences to standard output, reset settings while keeping bookmarks, user profiles, accounts, the locations of server repositories on this Mac, and toolbar buttons, or clear the whole preferences domain without asking
+- **User Defaults**: log all preferences to standard output, reset settings while keeping bookmarks, user profiles, accounts, the locations of server repositories on this Mac, toolbar buttons, and the regular-layout sidebar presentation, or clear the whole preferences domain without asking
 
 - **Test Crash Reporting**: crash with a fake exception or a bad access, to test crash reports
 

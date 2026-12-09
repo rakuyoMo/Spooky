@@ -20,11 +20,13 @@ extension RepositoryWindowController {
         )
     }
 
-    /// sheet 挂上之前暂停自动获取，并收起极窄版式里盖在主视图上的侧边栏。
+    /// sheet 挂上之前暂停自动获取并收起浮层，焦点交给对话框。
     @objc
     private func sheetWillBegin(_: Notification) {
         autoFetch.pause()
+        overlayContent?.restoresFocus = false
         setCompactSidebarShown(false)
+        overlayContent?.restoresFocus = true
     }
 
     /// sheet 关闭后，窗口仍显示仓库时自动获取重新计时。

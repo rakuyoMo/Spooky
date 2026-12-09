@@ -83,10 +83,12 @@ extension NavigationTests {
     ///   - isolatesToolbar: 工具栏改用本窗口独有的标识。切换显示方式的测试都要打开：同一标识的工具栏会同步显示方式，
     ///     切换一次就要逐个重排同一进程里其它测试的全部仓库窗口。
     ///   - toolbarButtons: 工具栏上可以放的自定义按钮。
+    ///   - sidebarDefaults: 多窗口同步呈现方式时共用的偏好；默认使用本窗口独有的偏好。
     static func makeWindow(
         commits: [String]? = nil,
         isolatesToolbar: Bool = false,
-        toolbarButtons: CustomToolbarButtonStore = .shared
+        toolbarButtons: CustomToolbarButtonStore = .shared,
+        sidebarDefaults: UserDefaults? = nil
     ) async throws -> WindowFixture {
         let directory = try FileViewsTests.temporaryDirectory()
         let location = RepositoryLocation.local(path: directory.path)
@@ -110,7 +112,8 @@ extension NavigationTests {
             coordinator: coordinator,
             session: RepositorySession(makeRunner: { _ in runner }),
             toolbarIdentifier: isolatesToolbar ? NSToolbar.Identifier(identifier) : RepositoryToolbar.identifier,
-            toolbarButtons: toolbarButtons
+            toolbarButtons: toolbarButtons,
+            sidebarDefaults: sidebarDefaults ?? defaults
         )
 
         controller.display(location)

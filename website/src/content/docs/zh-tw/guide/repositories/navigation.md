@@ -31,6 +31,18 @@ description: "使用視窗與標籤頁、上一頁與下一頁、快速操作、
 
 :ui[menu.window > activity.title]（<kbd>⌃⌘0</kbd>）開啟活動視窗。裡面列出 Spooky 執行過和正在執行的操作，見 [操作排隊與活動](/guide/advanced/queue-activity/)。
 
+## 側邊欄的呈現方式 {#sidebar-presentation}
+
+在 :ui[app.name > settings.title] › :ui[settings.general] 的 :ui[sidebar.presentation] 中選擇。:ui[menu.view > sidebar.menu > sidebar.presentation] 和側邊欄底部的 :ui[sidebar.viewSettings] 也提供相同選項。
+
+預設的 :ui[sidebar.presentation.fixed] 讓側邊欄獨佔一欄。:ui[sidebar.presentation.floating] 將它疊在主內容左側，列表與詳細資訊繼續使用完整寬度。此選擇適用於所有儲存庫視窗，結束 App 後也會保留。切換模式時，各視窗維持原本的顯示或隱藏狀態。
+
+::screenshot[一般版面的儲存庫視窗，浮動側邊欄疊在主內容左側。列表與詳細資訊仍佔滿寬度，側邊欄外有遮罩。]{name="tour-sidebar-floating" frame="window"}
+
+側邊欄按鈕和 <kbd>⌃⌘S</kbd> 依目前模式切換顯示或隱藏。在浮動側邊欄內切換檢視時，它會保持開啟；按外面的遮罩或 <kbd>Esc</kbd> 可以收起，開啟對話框時也會收起。文字編輯和輸入法優先處理自己的 <kbd>Esc</kbd>。
+
+窄版側邊欄一律浮動。在窄版修改此設定，會在回到一般版面時生效。進入窄版時側邊欄先隱藏；回到一般版面，固定側邊欄恢復原本的顯示狀態與寬度，浮動側邊欄先隱藏。新建或還原的視窗採浮動模式時，也從隱藏開始。
+
 ## 上一頁與下一頁 {#back-forward}
 
 每個視窗都記得你去過的視圖與儲存庫，包括儲存庫管理。想原路返回：

@@ -36,7 +36,8 @@ export function renderSidebarToggle({ text, ui }: RenderContext): string {
             className: 'sd-tool',
             content: icon('sidebar'),
             label: text.t(ui.sidebarCollapsed ? 'menu.showSidebar' : 'menu.hideSidebar'),
-            pressed: !ui.sidebarCollapsed,
+            expanded: !ui.sidebarCollapsed,
+            popup: false,
         }) +
         `</div>`
     );

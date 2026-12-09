@@ -91,6 +91,7 @@ description: "設定ウインドウの構成と、「一般」「アップデー
 | 設定 | デフォルト | 内容 |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | Spooky の起動時に開き直すもの。[前回の続きから始める](/guide/repositories/navigation/#restore) を参照してください。 |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | 固定表示は独立したカラム、フローティング表示はコンテンツに重なります。狭いレイアウトでは常にフローティング表示です。[表示方法](/guide/repositories/navigation/#sidebar-presentation)を参照してください。 |
 | :ui[settings.showLaunchWindow] | オフ | Spooky の起動時に、最近使ったリポジトリのウインドウを表示します |
 | :ui[settings.showWorktreesInRepositoryList] | オフ | 「リポジトリ」の一覧に、各リポジトリのワークツリーを表示します |
 | :ui[settings.showHostAliasesInRepositoryList] | オン | 「リポジトリ」の一覧に、各サーバリポジトリのホストエイリアスを表示します |

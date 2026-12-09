@@ -8,6 +8,9 @@ enum RepositoryToolbar {
     /// 工具栏标识：标识相同的工具栏共用一套自定义配置。
     static let identifier = NSToolbar.Identifier("Spooky.MainToolbar")
 
+    /// 常规版式共用的侧边栏显隐按钮。
+    static let sidebarToggle = NSToolbarItem.Identifier("sidebarToggle")
+
     /// 仓库管理的入口，显示仓库管理时呈选中状态。
     static let repositories = NSToolbarItem.Identifier("repositories")
 
@@ -68,14 +71,14 @@ enum RepositoryToolbar {
     /// 默认排布：侧边栏上方先是收起 / 展开侧边栏，靠右是仓库管理入口与 Clone，主视图上方先是父仓库与后退 / 前进，后面五组之间各隔一段伸缩的空白：
     /// Finder 与终端，主机前缀、Fetch | Pull | Push 与安全强推，储藏，新建分支与刷新，搜索框。
     static let defaultItems: [NSToolbarItem.Identifier] = [
-        .toggleSidebar, .flexibleSpace, repositories, clone, sidebarSeparator, parentRepository, navigation,
+        Self.sidebarToggle, .flexibleSpace, repositories, clone, sidebarSeparator, parentRepository, navigation,
         .flexibleSpace, finder, terminal, .flexibleSpace, host, sync, forcePush, .flexibleSpace, stashes,
         .flexibleSpace, createBranch, refresh, .flexibleSpace, search,
     ]
 
     /// 自定义面板里可选的项：默认项之外另有快捷操作、Sync、Merge | Rebase 与推送任意版本，以及系统的空白。
     static let allowedItems: [NSToolbarItem.Identifier] = [
-        .toggleSidebar, repositories, sidebarSeparator, parentRepository, navigation, quickActions, host, sync,
+        Self.sidebarToggle, repositories, sidebarSeparator, parentRepository, navigation, quickActions, host, sync,
         synchronize, merge, stashes, refresh, clone, search, createBranch, finder, terminal, forcePush, pushTo,
         .flexibleSpace, .space,
     ]
@@ -83,7 +86,7 @@ enum RepositoryToolbar {
     /// 不能移除或移动的项：侧边栏开关在常规版式的仓库视图出现，父仓库在仓库是子模块时出现，主机前缀标明服务器仓库，
     /// 跟随内层分栏的分隔符在有内层分栏时出现，不显示时都隐藏而不移除。
     static let immovableItems: Set<NSToolbarItem.Identifier> = [
-        .toggleSidebar, parentRepository, host, detailSeparator,
+        Self.sidebarToggle, parentRepository, host, detailSeparator,
     ]
 
     /// 创建单项动作按钮，Sequoia 显式启用边框以和旁边的分段控件对齐。
@@ -191,6 +194,31 @@ extension RepositoryWindowController {
     ///
     /// - Parameter identifier: 构造窗口时传入的工具栏标识。
     func configureToolbar(_ identifier: NSToolbar.Identifier) {
+        let configurationKey = "NSToolbar Configuration " + identifier
+
+        if var configuration = UserDefaults.standard.dictionary(forKey: configurationKey) {
+            // 已保存的工具栏沿用原有位置，将系统按钮迁移到支持两种呈现方式的显隐按钮。
+            var changed = false
+
+            for key in ["TB Item Identifiers", "TB Default Item Identifiers"] {
+                guard
+                    let items = configuration[key] as? [String],
+                    items.contains(NSToolbarItem.Identifier.toggleSidebar.rawValue)
+                else {
+                    continue
+                }
+
+                configuration[key] = items.map {
+                    $0 == NSToolbarItem.Identifier.toggleSidebar.rawValue ? RepositoryToolbar.sidebarToggle.rawValue : $0
+                }
+                changed = true
+            }
+
+            if changed {
+                UserDefaults.standard.set(configuration, forKey: configurationKey)
+            }
+        }
+
         let toolbar = NSToolbar(identifier: identifier)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -201,14 +229,14 @@ extension RepositoryWindowController {
         window?.toolbar = toolbar
 
         // 侧边栏切换项不能移除；之前保存的配置里没有它时补在最前面
-        if !toolbar.items.contains(where: { $0.itemIdentifier == .toggleSidebar }) {
-            toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+        if !toolbar.items.contains(where: { $0.itemIdentifier == RepositoryToolbar.sidebarToggle }) {
+            toolbar.insertItem(withItemIdentifier: RepositoryToolbar.sidebarToggle, at: 0)
         }
 
         // 父仓库项不能移除；之前保存的配置里没有它时补在后退 / 前进之前
         if !toolbar.items.contains(where: { $0.itemIdentifier == RepositoryToolbar.parentRepository }) {
             // 后退 / 前进缺失时兜底插在侧边栏切换项之后，避免覆盖首位
-            let fallback = toolbar.items.first?.itemIdentifier == .toggleSidebar ? 1 : 0
+            let fallback = toolbar.items.first?.itemIdentifier == RepositoryToolbar.sidebarToggle ? 1 : 0
             let index = toolbar.items.firstIndex { $0.itemIdentifier == RepositoryToolbar.navigation } ?? fallback
             toolbar.insertItem(withItemIdentifier: RepositoryToolbar.parentRepository, at: index)
         }
@@ -292,6 +320,9 @@ extension RepositoryWindowController {
         }
 
         switch identifier {
+        case RepositoryToolbar.sidebarToggle:
+            return makeSidebarToggleItem()
+
         case RepositoryToolbar.repositories:
             return makeRepositoriesItem()
 
@@ -341,20 +372,20 @@ extension RepositoryWindowController {
 
         for item in toolbar.items {
             switch item.itemIdentifier {
-            case .toggleSidebar:
+            case RepositoryToolbar.sidebarToggle:
                 // 仅在常规版式的仓库视图显示侧边栏开关
                 item.isHidden = showsManager || isNarrow || session.repository == nil
 
             case RepositoryToolbar.repositories:
                 (item as? NSToolbarItemGroup)?.setSelected(showsManager, at: 0)
-                item.isNavigational = isNarrow
+                item.isNavigational = isNarrow || !showsManager && (overlayContent != nil || !isSidebarShown)
                 item.visibilityPriority = isNarrow ? .user : .high
 
             case RepositoryToolbar.navigation:
                 item.visibilityPriority = isNarrow ? .user : .standard
 
             case RepositoryToolbar.sidebarSeparator:
-                item.isHidden = isNarrow
+                item.isHidden = isNarrow || !showsManager && (overlayContent != nil || !isSidebarShown)
 
             case RepositoryToolbar.sync:
                 item.visibilityPriority = isNarrow ? .high : .standard
@@ -368,7 +399,7 @@ extension RepositoryWindowController {
 
             case RepositoryToolbar.clone:
                 item.isHidden = coordinator?.clones.isEmpty ?? true
-                item.isNavigational = isNarrow
+                item.isNavigational = isNarrow || !showsManager && (overlayContent != nil || !isSidebarShown)
 
             case RepositoryToolbar.parentRepository:
                 item.isHidden = showsManager || session.superprojectLocation == nil
@@ -393,6 +424,7 @@ extension RepositoryWindowController {
 
         // 同步一组的提示随 ⌥ 切换，并在最后统一校验
         updateQuickToolbarItems(option: NSApp.keyWindow === window && NSEvent.modifierFlags.contains(.option))
+        updateSidebarToggle()
     }
 
     /// 让侧边栏分隔符跟随新的外层分栏。

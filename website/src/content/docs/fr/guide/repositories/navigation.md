@@ -31,6 +31,18 @@ Le menu :ui[menu.view] permet de passer d’une vue du dépôt à l’autre :
 
 :ui[menu.window > activity.title] (<kbd>⌃⌘0</kbd>) ouvre la fenêtre Activité. Elle liste ce que Spooky a exécuté et ce qu’il exécute en ce moment. Consultez [File d’attente et activité](/guide/advanced/queue-activity/).
 
+## Présentation de la barre latérale {#sidebar-presentation}
+
+Choisissez :ui[sidebar.presentation] dans :ui[app.name > settings.title] › :ui[settings.general]. Les mêmes options sont accessibles dans :ui[menu.view > sidebar.menu > sidebar.presentation] et par :ui[sidebar.viewSettings] au bas de la barre latérale.
+
+:ui[sidebar.presentation.fixed] est le réglage par défaut : la barre occupe sa propre colonne. :ui[sidebar.presentation.floating] la superpose à gauche du contenu ; la liste et les détails conservent toute leur largeur. Ce choix s’applique à toutes les fenêtres de dépôt et reste enregistré après la fermeture de l’app. Changer de mode conserve la visibilité propre à chaque fenêtre.
+
+::screenshot[Une barre latérale flottante superposée à gauche d’une fenêtre de dépôt en disposition normale. La liste et les détails gardent toute leur largeur ; le reste du contenu est assombri.]{name="tour-sidebar-floating" frame="window"}
+
+Le bouton de la barre latérale et <kbd>⌃⌘S</kbd> l’affichent ou la masquent dans le mode choisi. Une barre flottante reste ouverte quand vous changez de vue. Cliquez en dehors ou appuyez sur <kbd>Esc</kbd> pour la fermer ; ouvrir une boîte de dialogue la ferme aussi. L’édition de texte et les méthodes de saisie traitent leur propre <kbd>Esc</kbd> en priorité.
+
+En disposition étroite, la barre est toujours flottante. Un changement de préférence y prend effet au retour à la disposition normale. À l’entrée dans la disposition étroite, elle est masquée. Au retour, la barre fixe retrouve sa visibilité et sa largeur ; la barre flottante commence masquée. Elle est aussi masquée au départ dans les nouvelles fenêtres et les fenêtres restaurées.
+
 ## Reculer et avancer {#back-forward}
 
 Chaque fenêtre retient les vues et les dépôts que vous avez visités, y compris la vue Dépôts. Pour revenir sur vos pas :

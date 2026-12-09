@@ -52,10 +52,11 @@ export function renderSidebar(context: RenderContext): string {
             label: text.t('reference.addMenu'),
         }) +
         button({
-            action: 'unavailable',
+            action: 'sidebar-settings',
             className: 'sd-plain',
             content: icon('sliders'),
             label: text.t('sidebar.viewSettings'),
+            expanded: context.ui.overlay === 'sidebar-settings',
         }) +
         `</div>`
     );
@@ -91,8 +92,9 @@ export function renderCompactNav({ state, text, ui }: RenderContext): string {
             action: 'toggle-sidebar',
             className: 'sd-compact-toggle',
             content: icon('sidebar'),
-            label: text.t('sidebar.menu'),
-            pressed: ui.sidebarOpen,
+            label: text.t(ui.sidebarOpen ? 'menu.hideSidebar' : 'menu.showSidebar'),
+            expanded: ui.sidebarOpen,
+            popup: false,
         }) +
         `<div class="sd-compact-scroll" data-scroll="nav">` +
         entry('working', 'folder', text.t('workspace.title'), count) +

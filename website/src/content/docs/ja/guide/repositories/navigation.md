@@ -31,6 +31,18 @@ description: "ウインドウとタブ、戻ると進む、クイックアクシ
 
 :ui[menu.window > activity.title]（<kbd>⌃⌘0</kbd>）は、アクティビティウインドウを開きます。Spooky が実行した操作と実行中の操作が並びます。[操作のキューとアクティビティ](/guide/advanced/queue-activity/) を参照してください。
 
+## サイドバーの表示方法 {#sidebar-presentation}
+
+:ui[app.name > settings.title] › :ui[settings.general] の :ui[sidebar.presentation] で選びます。:ui[menu.view > sidebar.menu > sidebar.presentation] と、サイドバー下部の :ui[sidebar.viewSettings] からも同じ設定を変更できます。
+
+初期設定の :ui[sidebar.presentation.fixed] は独立したカラムを使います。:ui[sidebar.presentation.floating] はコンテンツの左側に重なり、一覧と詳細の幅を変えません。設定はすべてのリポジトリウインドウに適用され、終了後も保存されます。表示方法を変えても、各ウインドウの表示・非表示はそのままです。
+
+::screenshot[通常レイアウトのリポジトリウインドウに重なるフローティングサイドバー。一覧と詳細は幅を保ち、サイドバーの外側は暗くなっています。]{name="tour-sidebar-floating" frame="window"}
+
+サイドバーボタンと <kbd>⌃⌘S</kbd> で、選んだ表示方法のまま開閉できます。フローティング表示ではビューを切り替えても開いたままです。外側をクリックするか <kbd>Esc</kbd> を押すと閉じ、ダイアログを開いたときも閉じます。テキスト編集中や変換候補の表示中は、そちらの <kbd>Esc</kbd> が優先されます。
+
+狭いレイアウトでは常にフローティング表示です。ここで設定を変えると、通常レイアウトに戻ったときに反映されます。狭いレイアウトに入るとサイドバーは閉じます。通常レイアウトに戻ると、固定表示は元の表示状態と幅を復元し、フローティング表示は閉じた状態で始まります。新規・復元ウインドウでもフローティング表示は最初は閉じています。
+
 ## 戻ると進む {#back-forward}
 
 各ウインドウは、表示したビューとリポジトリを覚えています。「リポジトリ」ビューも含まれます。たどり直すには、次のようにします。

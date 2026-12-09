@@ -35,7 +35,7 @@ import {
     visibleRequests,
 } from './pull-requests.ts';
 import { quickScore } from './quick.ts';
-import { createUi } from './render/context.ts';
+import { createUi, refitSidebar } from './render/context.ts';
 import { demoKeys, demoStrings, format } from './text.ts';
 
 /*
@@ -46,6 +46,27 @@ import { demoKeys, demoStrings, format } from './text.ts';
 
 const repoUrl = new URL('./data/repo.json', import.meta.url);
 const data = JSON.parse(readFileSync(repoUrl, 'utf8')) as RepoData;
+
+test('版式往返保留固定侧边栏的显隐，悬浮侧边栏在返回常规版式时隐藏', () => {
+    const initial = createUi(data);
+
+    for (const sidebarCollapsed of [false, true]) {
+        const fixed = { ...initial, sidebarCollapsed, sidebarOpen: true };
+        const narrow = { ...fixed, ...refitSidebar(fixed, false) };
+
+        assert.equal(narrow.sidebarOpen, false);
+        assert.equal(narrow.sidebarCollapsed, sidebarCollapsed);
+        assert.equal(refitSidebar({ ...narrow, sidebarOpen: true }, true).sidebarCollapsed, sidebarCollapsed);
+    }
+
+    const floating = { ...initial, sidebarPresentation: 'floating' as const, sidebarOpen: true };
+    const regular = { ...floating, ...refitSidebar(floating, true) };
+
+    assert.equal(regular.sidebarCollapsed, true);
+    assert.equal(regular.sidebarOpen, false);
+    assert.equal(regular.sidebarPresentation, 'floating');
+    assert.equal(floating.sidebarOpen, true);
+});
 
 test('PR 筛选、创建与比较使用同一组示例分支和补丁', () => {
     const requests = sampleRequests(data);

@@ -91,6 +91,7 @@ Wie diese in der Arbeitskopie wirken, lesen Sie unter [Einstellungen für die Da
 | Einstellung | Standard | Wirkung |
 |---|---|---|
 | :ui[settings.windowRestoration] | :ui[settings.windowRestoration.system] | Was Spooky beim Start wieder öffnet. Siehe [Dort weitermachen, wo Sie aufgehört haben](/guide/repositories/navigation/#restore). |
+| :ui[sidebar.presentation] | :ui[sidebar.presentation.fixed] | Fest belegt eine eigene Spalte, Schwebend liegt über dem Inhalt. Im schmalen Layout schwebt sie immer. Siehe [Darstellung](/guide/repositories/navigation/#sidebar-presentation). |
 | :ui[settings.showLaunchWindow] | Aus | Zeigt beim Start von Spooky ein Fenster mit Ihren zuletzt verwendeten Repositorys |
 | :ui[settings.showWorktreesInRepositoryList] | Aus | Führt in der Repository-Liste die Worktrees jedes Repositorys auf |
 | :ui[settings.showHostAliasesInRepositoryList] | Ein | Zeigt in der Repository-Liste den Host-Alias jedes Server-Repositorys |

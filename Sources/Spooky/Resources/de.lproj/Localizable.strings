@@ -3054,3 +3054,8 @@
 "toolbarButtons.error.status" = "Mit Status %d beendet.";
 "toolbarButtons.error.signal" = "Durch Signal %d beendet.";
 "toolbarButtons.dialog.details" = "Details";
+
+"sidebar.presentation" = "Seitenleiste im normalen Layout";
+"sidebar.presentation.fixed" = "Fest";
+"sidebar.presentation.floating" = "Schwebend";
+"sidebar.presentation.help" = "Gilt für das normale Layout. Im schmalen Layout schwebt die Seitenleiste immer.";

@@ -14,6 +14,9 @@ extension WindowChromeTests {
     /// 来回切换时所在的视图、选中的文件与提交草稿都不变。
     @Test("极窄版式的切换、工具栏、视图导航与分栏宽度的恢复")
     func narrowLayout() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
         let fixture = try await NavigationTests.makeWindow(isolatesToolbar: true)
         defer { fixture.close() }
 
@@ -61,7 +64,7 @@ extension WindowChromeTests {
         // 收到最窄：侧边栏换成视图导航，列表与详情上下排列，跟随内层分栏的分隔符隐藏
         window.setContentSize(NSSize(width: RepositoryWindowLayout.narrowMinimumWidth, height: 700))
 
-        let content = try #require(controller.narrowContent)
+        let content = try #require(controller.overlayContent)
 
         #expect(controller.layout == .narrow)
         #expect(window.contentViewController === content)
@@ -78,7 +81,7 @@ extension WindowChromeTests {
         // 极窄版式里换主视图只替换下面的一块，盖在上面的侧边栏留着；单栏视图没有内层分栏
         controller.setCompactSidebarShown(true)
         controller.showHistory()
-        #expect(controller.narrowContent === content)
+        #expect(controller.overlayContent === content)
         #expect(content.showsSidebar)
         #expect(try isStacked())
 
@@ -88,11 +91,11 @@ extension WindowChromeTests {
         #expect(!controller.compactNavigation.showsSidebar)
 
         controller.showStashes()
-        #expect(controller.narrowContent === content)
+        #expect(controller.overlayContent === content)
         #expect(try isStacked())
 
         controller.showRepositorySettings()
-        #expect(controller.narrowContent === content)
+        #expect(controller.overlayContent === content)
         #expect(controller.innerSplit == nil)
 
         // 拉宽到刚过界线：回到常规版式，侧边栏先回到收窄前的宽度，文件列表还放不下
@@ -100,9 +103,9 @@ extension WindowChromeTests {
         window.setContentSize(NSSize(width: 840, height: 700))
 
         #expect(controller.layout == .regular)
-        #expect(controller.narrowContent == nil)
+        #expect(controller.overlayContent == nil)
         #expect(try !isStacked())
-        #expect(try !#require(Self.item(.toggleSidebar, in: controller)).isHidden)
+        #expect(try !#require(Self.item(RepositoryToolbar.sidebarToggle, in: controller)).isHidden)
 
         // 仓库管理与 Clone 回到侧边栏上方
         #expect(try !#require(Self.item(RepositoryToolbar.repositories, in: controller)).isNavigational)
@@ -167,7 +170,7 @@ extension WindowChromeTests {
 
     /// 常规版式显示收起侧边栏按钮，经动作收起与展开侧边栏时 View 菜单项标题随状态切换。
     private static func expectRegularSidebarToggle(in controller: RepositoryWindowController) async throws {
-        let toggle = try #require(Self.item(.toggleSidebar, in: controller))
+        let toggle = try #require(Self.item(RepositoryToolbar.sidebarToggle, in: controller))
         let menuItem = NSMenuItem(
             title: "",
             action: #selector(RepositoryWindowController.toggleSidebarVisibility),
@@ -195,7 +198,7 @@ extension WindowChromeTests {
 
     /// 极窄版式隐藏工具栏收起侧边栏按钮，经动作切换浮层侧边栏时菜单项标题随之变化。
     private static func expectNarrowSidebarToggle(in controller: RepositoryWindowController) throws {
-        let toggle = try #require(Self.item(.toggleSidebar, in: controller))
+        let toggle = try #require(Self.item(RepositoryToolbar.sidebarToggle, in: controller))
         let menuItem = NSMenuItem(
             title: "",
             action: #selector(RepositoryWindowController.toggleSidebarVisibility),
