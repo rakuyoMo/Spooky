@@ -16,12 +16,15 @@ interface Props {
 
     /** 标题下的导语 */
     lead?: string;
+
+    /** 是否收紧与上一段之间的间距；上方不经过横穿页面的小幽灵时开启 */
+    compact?: boolean;
 }
 
-const { id, kicker, title, lead } = Astro.props;
+const { id, kicker, title, lead, compact = false } = Astro.props;
 ---
 
-<section class="section not-content" id={id}>
+<section class:list={['section', 'not-content', { compact }]} id={id}>
     <div class="container">
         <header class="section-header">
             <p class="kicker">{kicker}</p>
@@ -37,6 +40,16 @@ const { id, kicker, title, lead } = Astro.props;
     .section {
         margin: 0;
         padding-block: clamp(4.5rem, 10vw, 8rem);
+        scroll-margin-top: var(--sl-nav-height);
+    }
+
+    /* 收紧与上一段之间的间距：两段各让出一部分留白，仍留出明显的段落分隔 */
+    .section:has(+ .compact) {
+        padding-bottom: clamp(2.5rem, 5vw, 4rem);
+    }
+
+    .compact {
+        padding-top: clamp(3rem, 6vw, 5rem);
     }
 
     .container {
