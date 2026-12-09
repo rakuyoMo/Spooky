@@ -1,0 +1,36 @@
+name: 缓存 Swift 编译产物
+description: 在同一 CI job 的多次运行之间复用 Swift Build 的增量编译产物
+
+runs:
+  using: composite
+  steps:
+    - name: 确定构建缓存范围
+      id: cache
+      shell: bash
+
+      # Info.plist 由链接器参数直接读入，内容变化时从空的构建目录开始。
+      env:
+        PACKAGE_INPUTS: ${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/Spooky/Info.plist') }}
+      run: |
+        xcode_version="$(xcodebuild -version)"
+        sdk_version="$(xcrun --sdk macosx --show-sdk-build-version)"
+
+        # 构建产物记录检出目录的绝对路径，只在同一路径下复用。
+        workspace="$(pwd -P)"
+        fingerprint="$(printf '%s\n' "$xcode_version" "$sdk_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
+        echo "prefix=swift-build-v1-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$fingerprint-$PACKAGE_INPUTS" >> "$GITHUB_OUTPUT"
+
+        # 只改文档或官网时，继续使用同一份编译缓存。
+        source_trees="$(git rev-parse HEAD:Sources HEAD:Tests | paste -sd '-' -)"
+        echo "source-trees=$source_trees" >> "$GITHUB_OUTPUT"
+
+        # 全新检出会更新文件时间，Swift Build 按文件内容判断需要重做的构建任务。
+        echo 'FileSystemMode=checksum-only' >> "$GITHUB_ENV"
+
+    - name: 恢复和保存构建缓存
+      uses: actions/cache@v6
+      with:
+        path: .build/out
+        key: ${{ steps.cache.outputs.prefix }}-${{ steps.cache.outputs.source-trees }}
+        restore-keys: ${{ steps.cache.outputs.prefix }}-
+
