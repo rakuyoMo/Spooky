@@ -61,7 +61,7 @@ jobs:
           fi
 
       - name: 打包
-        run: mise run bundle
+        run: scripts/ci/measure-build.sh mise run bundle
 
       # App 读标为 latest 的 Release 上的更新清单，pre-release 不能标为 latest，所以这一份总在最新的稳定版上；
       # 公测版与内测版的清单要带上更稳定的通道里最新的条目，从这一份合成，发布后再换掉它

@@ -19,6 +19,10 @@ concurrency:
 # 固定 Xcode 版本，镜像更新默认版本时不跟着变
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  INCREMENTAL_BUILD: >-
+    ${{ github.event_name == 'push'
+      || (!startsWith(github.event.pull_request.title, 'release:')
+          && !startsWith(github.head_ref, 'release/')) }}
 
 # 测试与发布用同一个镜像与同一版 Xcode，改版本时各 job 的 runs-on 与上面的 DEVELOPER_DIR 和 release.yml 一起改
 jobs:
@@ -40,12 +44,18 @@ jobs:
 
       - uses: jdx/mise-action@v4
 
+      - name: 缓存 Swift 编译产物
+        if: env.INCREMENTAL_BUILD == 'true'
+        uses: ./.github/actions/swift-build-cache
+
       - name: 检查代码规范
         run: mise run swift:lint
 
       # 编译测试时只能复用 swift build 的少量产物，编译放在这里，不拖长测试的 job
       - name: 编译
-        run: mise run build
+        run: |
+          scripts/ci/measure-build.sh mise run build \
+            ${{ env.INCREMENTAL_BUILD == 'true' && '-Xswiftc -enable-incremental-file-hashing' || '' }}
 
   test:
     name: 测试
@@ -66,11 +76,16 @@ jobs:
 
       - uses: jdx/mise-action@v4
 
+      - name: 缓存 Swift 编译产物
+        if: env.INCREMENTAL_BUILD == 'true'
+        uses: ./.github/actions/swift-build-cache
+
       # 测试的输出接到管道上时攒成整块再写，日志里每行的时间不是测试结束的时间；事件流里每个事件都带着发生的时间
       # 这两个选项不列在 swift test 的帮助里
       - name: 测试
         run: |
-          mise run test \
+          scripts/ci/measure-build.sh mise run test \
+            ${{ env.INCREMENTAL_BUILD == 'true' && '-Xswiftc -enable-incremental-file-hashing' || '' }} \
             --event-stream-output-path "$RUNNER_TEMP/test-events.jsonl" \
             --event-stream-version 0
 
@@ -110,5 +125,9 @@ jobs:
 
       - uses: jdx/mise-action@v4
 
+      - name: 缓存 Swift 编译产物
+        if: env.INCREMENTAL_BUILD == 'true'
+        uses: ./.github/actions/swift-build-cache
+
       - name: 打包
-        run: mise run bundle
+        run: scripts/ci/measure-build.sh mise run bundle
