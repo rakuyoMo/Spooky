@@ -16,12 +16,16 @@ description: "저장소를 책갈피에 추가하고, 그룹으로 묶고, 열�
 | 메뉴 항목 | 하는 일 |
 |---|---|
 | :ui[bookmarks.newGroup] | 선택한 항목 아래에 그룹을 추가합니다. 바로 이름을 입력할 수 있습니다. |
+| :ui[bookmarks.create] | 빈 저장소를 만듭니다. [저장소 만들기](#create)를 참고하세요. |
+| :ui[scan.menu] | 폴더 안에 있는 저장소를 찾습니다. [저장소 찾기](#scan)를 참고하세요. |
 | :ui[bookmarks.add] | 이미 Mac에 있는 저장소를 추가합니다. 폴더를 여러 개 한꺼번에 선택할 수 있습니다. |
 | :ui[action.addRemote] | 서버에 있는 저장소를 추가합니다. [서버 저장소 추가](/guide/server/add/)를 참고하세요. |
-| :ui[bookmarks.create] | 빈 저장소를 만듭니다. [저장소 만들기](#create)를 참고하세요. |
 | :ui[clone.menu] | 원격에서 저장소를 복사해 옵니다. [저장소 복제하기](#clone)를 참고하세요. |
 | :ui[svn.clone] | SVN 저장소를 이 Mac에 복제합니다. [Git과 SVN](/guide/advanced/svn/#clone)을 참고하세요. |
-| :ui[scan.menu] | 폴더 안에 있는 저장소를 찾습니다. [저장소 찾기](#scan)를 참고하세요. |
+
+아무것도 선택하지 않았거나 그룹을 선택했을 때는 윈도우 오른쪽에서도 같은 일을 할 수 있습니다. 왼쪽 영역에 폴더를 놓으면 추가하고, 오른쪽 영역에 저장소 URL을 놓으면 복제합니다. 왼쪽 영역 아래에는 :ui[bookmarks.add]와 :ui[action.addRemote], 오른쪽 영역 아래에는 :ui[clone.menu]와 :ui[svn.clone], 맨 아래에는 :ui[bookmarks.create]와 :ui[scan.menu]가 있습니다.
+
+::screenshot[아무것도 선택하지 않은 저장소 윈도우. 사이드바에 Driftwood Labs와 Notes 두 그룹과 각 그룹의 저장소가 있습니다. 오른쪽에는 폴더를 놓는 영역과 URL을 놓는 영역이 점선으로 나란히 있고, 각 영역 아래에 버튼이 두 개씩 있습니다. 저장소나 서버 저장소를 추가하는 버튼과 Git 또는 SVN 저장소를 복제하는 버튼입니다. 맨 아래에는 로컬 저장소를 만드는 버튼과 저장소를 찾는 버튼이 있습니다.]{name="repositories-add" frame="window"}
 
 새 항목은 선택한 그룹에 들어갑니다. Finder에서 저장소 폴더를 목록으로 드래그해도 됩니다. :ui[menu.file > action.openLocal]로 연 저장소가 아직 목록에 없으면 목록 끝에 추가됩니다.
 

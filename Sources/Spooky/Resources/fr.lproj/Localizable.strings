@@ -2041,10 +2041,10 @@
 "bookmarks.trashFailed.title" = "Impossible de placer dans la Corbeille";
 "bookmarks.trashFailed.message" = "Les signets sont supprimés, mais ces dossiers restent à leur emplacement :";
 "bookmarks.trashFailed.protected" = "Non déplacé : il s’agit d’un dossier de départ, d’un dossier qui en contient un ou du niveau supérieur d’un volume.";
-"bookmarks.dropZone.title" = "Déposez un dossier ou une URL";
-"bookmarks.dropZone.subtitle" = "pour ajouter un dépôt Git";
-"bookmarks.dropZone.add" = "Ajouter";
-"bookmarks.dropZone.create" = "Créer";
+"bookmarks.dropZone.folder.title" = "Déposez un dossier";
+"bookmarks.dropZone.folder.subtitle" = "pour ajouter un dépôt";
+"bookmarks.dropZone.address.title" = "Déposez une URL";
+"bookmarks.dropZone.address.subtitle" = "pour cloner un dépôt";
 "bookmarks.multiple.title" = "%ld éléments sélectionnés";
 "bookmarks.multiple.delete" = "Supprimer";
 "bookmarks.detail.location" = "Emplacement";
@@ -2209,7 +2209,6 @@
 "clone.notification.title" = "Clonage terminé";
 "clone.notification.body" = "Cloné dans « %@ ».";
 "toolbar.clone" = "Cloner";
-"bookmarks.dropZone.clone" = "Cloner";
 "browse.title" = "Choisir un dossier sur « %@ »";
 "browse.up" = "Dossier parent";
 "browse.repository" = "Dépôt Git";

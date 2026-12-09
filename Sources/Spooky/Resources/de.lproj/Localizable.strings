@@ -2041,10 +2041,10 @@
 "bookmarks.trashFailed.title" = "Nicht in den Papierkorb gelegt";
 "bookmarks.trashFailed.message" = "Die Lesezeichen wurden entfernt, aber diese Ordner bleiben, wo sie sind:";
 "bookmarks.trashFailed.protected" = "Nicht bewegt: Es ist ein Benutzerordner, ein Ordner, der einen Benutzerordner enthält, oder die oberste Ebene eines Volumes.";
-"bookmarks.dropZone.title" = "Ordner oder URL hierher ziehen,";
-"bookmarks.dropZone.subtitle" = "um ein Git-Repository hinzuzufügen";
-"bookmarks.dropZone.add" = "Hinzufügen";
-"bookmarks.dropZone.create" = "Erstellen";
+"bookmarks.dropZone.folder.title" = "Ordner hierher ziehen,";
+"bookmarks.dropZone.folder.subtitle" = "um ein Repository hinzuzufügen";
+"bookmarks.dropZone.address.title" = "URL hierher ziehen,";
+"bookmarks.dropZone.address.subtitle" = "um ein Repository zu klonen";
 "bookmarks.multiple.title" = "%ld Objekte ausgewählt";
 "bookmarks.multiple.delete" = "Löschen";
 "bookmarks.detail.location" = "Ort";
@@ -2209,7 +2209,6 @@
 "clone.notification.title" = "Klonen abgeschlossen";
 "clone.notification.body" = "Nach „%@“ geklont.";
 "toolbar.clone" = "Klonen";
-"bookmarks.dropZone.clone" = "Klonen";
 "browse.title" = "Ordner auf „%@“ wählen";
 "browse.up" = "Übergeordneter Ordner";
 "browse.repository" = "Git-Repository";

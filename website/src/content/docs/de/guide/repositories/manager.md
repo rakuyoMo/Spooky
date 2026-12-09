@@ -16,12 +16,16 @@ Die Hinzufügen-Taste unten in der Seitenleiste hat ein Menü, mit dem Sie die L
 | Menüeintrag | Wirkung |
 |---|---|
 | :ui[bookmarks.newGroup] | Fügt unter der Auswahl eine Gruppe hinzu, deren Namen Sie gleich eingeben können |
+| :ui[bookmarks.create] | Erstellt ein leeres Repository. Siehe [Ein Repository erstellen](#create). |
+| :ui[scan.menu] | Findet die Repositorys in einem Ordner. Siehe [Nach Repositorys suchen](#scan). |
 | :ui[bookmarks.add] | Fügt Repositorys hinzu, die schon auf Ihrem Mac liegen. Sie können mehrere Ordner auf einmal auswählen. |
 | :ui[action.addRemote] | Fügt ein Repository auf einem Server hinzu. Siehe [Server-Repository hinzufügen](/guide/server/add/). |
-| :ui[bookmarks.create] | Erstellt ein leeres Repository. Siehe [Ein Repository erstellen](#create). |
 | :ui[clone.menu] | Kopiert ein Repository von einem Remote. Siehe [Ein Repository klonen](#clone). |
 | :ui[svn.clone] | Klont ein SVN-Repository auf diesen Mac. Siehe [Git und SVN](/guide/advanced/svn/#clone). |
-| :ui[scan.menu] | Findet die Repositorys in einem Ordner. Siehe [Nach Repositorys suchen](#scan). |
+
+Ist nichts oder eine Gruppe ausgewählt, finden Sie dieselben Möglichkeiten auch rechts im Fenster. Ziehen Sie einen Ordner auf den linken Bereich, um ihn hinzuzufügen, oder die URL eines Repositorys auf den rechten, um es zu klonen. Unter dem linken Bereich liegen :ui[bookmarks.add] und :ui[action.addRemote], unter dem rechten :ui[clone.menu] und :ui[svn.clone], ganz unten :ui[bookmarks.create] und :ui[scan.menu].
+
+::screenshot[Das Fenster „Repositorys“, in dem nichts ausgewählt ist. Die Seitenleiste führt die Gruppen Driftwood Labs und Notes mit ihren Repositorys auf. Rechts liegen zwei gestrichelte Bereiche, einer zum Ablegen eines Ordners und einer zum Ablegen einer URL, darunter jeweils zwei Tasten: ein Repository oder ein Server-Repository hinzufügen und ein Git- oder SVN-Repository klonen. Ganz unten stehen Tasten zum Erstellen eines lokalen Repositorys und zum Suchen nach Repositorys.]{name="repositories-add" frame="window"}
 
 Neue Einträge kommen in die ausgewählte Gruppe. Sie können Repository-Ordner auch aus dem Finder in die Liste ziehen. Wenn Sie ein Repository mit :ui[menu.file > action.openLocal] öffnen und es noch nicht in der Liste steht, wird es am Ende hinzugefügt.
 

@@ -10,7 +10,7 @@ Las ventanas de Spooky muestran una de dos cosas. La vista Repositorios es la li
 Al abrir Spooky por primera vez, aparece la vista Repositorios. La barra lateral muestra tus repositorios bajo :ui[repositories.title]. Puedes ordenarlos en grupos.
 
 - Selecciona un repositorio para ver sus detalles a la derecha: dónde está, cuándo lo abriste por última vez, su último commit, su rama actual y sus cambios, y sus remotos.
-- Selecciona un grupo, o nada, para ver un área que dice :ui[bookmarks.dropZone.title], con los botones :ui[bookmarks.dropZone.add], :ui[action.addRemote], :ui[bookmarks.dropZone.create] y :ui[bookmarks.dropZone.clone].
+- Selecciona un grupo, o nada, para ver dos áreas donde soltar elementos. Suelta una carpeta en la de la izquierda para añadirla, o una URL en la de la derecha para clonar el repositorio. Los botones de debajo sirven para añadir, clonar, crear y buscar repositorios.
 - El botón de añadir, en la parte inferior de la barra lateral, añade grupos y repositorios.
 
 Haz doble clic en un repositorio para abrirlo. Se abre en la misma ventana, en lugar de la vista Repositorios. Para volver a la lista, haz clic en :ui[toolbar.bookmarks] en la parte superior de la barra lateral. [La ventana Repositorios](/guide/repositories/manager/) explica la lista con detalle.

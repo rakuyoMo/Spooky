@@ -4,7 +4,7 @@ import SpookyMacAdapters
 // MARK: - Add Menu
 
 extension BookmarkSidebarController {
-    /// 底栏 “+” 的下拉菜单：新建文件夹；添加本机或服务器仓库、新建仓库；克隆；在目录里寻找仓库。
+    /// 底栏 “+” 的下拉菜单：新建文件夹；新建本机仓库、在目录里寻找仓库；添加本机或服务器仓库；克隆 Git 或 SVN 仓库。
     func makeAddMenu() -> NSMenu {
         let menu = NSMenu()
 
@@ -15,14 +15,18 @@ extension BookmarkSidebarController {
 
         menu.addItem(menuItem("bookmarks.newGroup", action: #selector(newGroup)))
         menu.addItem(.separator())
+
+        menu.addItem(menuItem("bookmarks.create", action: #selector(createRepository)))
+        menu.addItem(menuItem("scan.menu", action: #selector(scanRepositories)))
+        menu.addItem(.separator())
+
         menu.addItem(menuItem("bookmarks.add", action: #selector(addRepositories)))
         menu.addItem(menuItem("action.addRemote", action: #selector(addServerRepository)))
-        menu.addItem(menuItem("bookmarks.create", action: #selector(createRepository)))
         menu.addItem(.separator())
+
         menu.addItem(menuItem("clone.menu", action: #selector(cloneRepository)))
         menu.addItem(menuItem("svn.clone", action: #selector(cloneSVNRepository)))
-        menu.addItem(.separator())
-        menu.addItem(menuItem("scan.menu", action: #selector(scanRepositories)))
+
         return menu
     }
 
@@ -30,6 +34,18 @@ extension BookmarkSidebarController {
     @objc
     private func newGroup() {
         manager.newGroup()
+    }
+
+    /// 新建本机仓库的对话框。
+    @objc
+    private func createRepository() {
+        manager.createRepository()
+    }
+
+    /// 在目录里寻找仓库的对话框。
+    @objc
+    private func scanRepositories() {
+        manager.scanRepositories()
     }
 
     /// 选择本机目录加入书签。
@@ -44,12 +60,6 @@ extension BookmarkSidebarController {
         manager.addServerRepository()
     }
 
-    /// 新建本机仓库的对话框。
-    @objc
-    private func createRepository() {
-        manager.createRepository()
-    }
-
     /// 克隆对话框。
     @objc
     private func cloneRepository() {
@@ -60,12 +70,6 @@ extension BookmarkSidebarController {
     @objc
     private func cloneSVNRepository() {
         manager.cloneSVNRepository()
-    }
-
-    /// 在目录里寻找仓库的对话框。
-    @objc
-    private func scanRepositories() {
-        manager.scanRepositories()
     }
 
     /// 一个目标为侧边栏的菜单项。

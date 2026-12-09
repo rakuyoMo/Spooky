@@ -2041,10 +2041,10 @@
 "bookmarks.trashFailed.title" = "휴지통으로 이동할 수 없음";
 "bookmarks.trashFailed.message" = "책갈피는 제거되었지만 다음 폴더는 원래 위치에 남아 있습니다:";
 "bookmarks.trashFailed.protected" = "이동하지 않음: 홈 폴더, 홈 폴더를 포함하는 폴더 또는 볼륨의 최상위입니다.";
-"bookmarks.dropZone.title" = "폴더나 URL을 놓아";
-"bookmarks.dropZone.subtitle" = "Git 저장소 추가";
-"bookmarks.dropZone.add" = "추가";
-"bookmarks.dropZone.create" = "만들기";
+"bookmarks.dropZone.folder.title" = "폴더를 놓아";
+"bookmarks.dropZone.folder.subtitle" = "저장소 추가";
+"bookmarks.dropZone.address.title" = "URL을 놓아";
+"bookmarks.dropZone.address.subtitle" = "저장소 복제";
 "bookmarks.multiple.title" = "%ld개 항목이 선택됨";
 "bookmarks.multiple.delete" = "삭제";
 "bookmarks.detail.location" = "위치";
@@ -2209,7 +2209,6 @@
 "clone.notification.title" = "복제 완료";
 "clone.notification.body" = "“%@”에 복제했습니다.";
 "toolbar.clone" = "복제";
-"bookmarks.dropZone.clone" = "복제";
 "browse.title" = "“%@”의 폴더 선택";
 "browse.up" = "상위 폴더";
 "browse.repository" = "Git 저장소";
