@@ -85,7 +85,7 @@ Build a development app when you need any of these, or when you want to open Spo
 open .build/Spooky.app
 ```
 
-The release app uses a release build and is ad-hoc signed and verified:
+The release app is an arm64-only release build with a stripped executable. It is ad-hoc signed and verified:
 
 ```sh
 # Build build/Spooky.app

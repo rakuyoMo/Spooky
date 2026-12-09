@@ -6,9 +6,9 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
-# 发布构建与开发构建使用各自的产物目录，互不覆盖。
-swift build --product Spooky --configuration release
-binary_directory="$(swift build --configuration release --show-bin-path)"
+# 发布构建与开发构建使用各自的产物目录，互不覆盖；App 只支持 Apple 芯片，只编 arm64。
+swift build --product Spooky --configuration release --arch arm64
+binary_directory="$(swift build --configuration release --arch arm64 --show-bin-path)"
 app_directory="$project_root/build/Spooky.app"
 
 # 每次从空目录组装，上一次打包残留的文件不会进入新的 Bundle。
@@ -16,6 +16,9 @@ rm -rf "$app_directory"
 mkdir -p "$app_directory/Contents/MacOS" "$app_directory/Contents/Resources"
 cp Sources/Spooky/Info.plist "$app_directory/Contents/Info.plist"
 cp "$binary_directory/Spooky" "$app_directory/Contents/MacOS/Spooky"
+
+# 去掉可执行文件的符号表，体积减少一半以上；崩溃报告里 Spooky 的栈帧因此只剩地址，用同一次编译产出的 `Spooky.dSYM` 还原。
+strip "$app_directory/Contents/MacOS/Spooky"
 
 # 默认图标由 Info.plist 的 `CFBundleIconFile` 指定；其余几版由 App 在运行时按所选的组、“图标与小组件样式” 与连接状态换上。
 cp Sources/Spooky/AppIcon/Icons/*/*.icns "$app_directory/Contents/Resources/"
@@ -43,6 +46,14 @@ fi
 sparkle_framework="$app_directory/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$app_directory/Contents/Frameworks"
 ditto "$binary_directory/Sparkle.framework" "$sparkle_framework"
+
+# Sparkle 的框架同时含 x86_64 与 arm64，其中的程序都只留与 App 相同的 arm64，其余文件不动；
+# `ditto --arch` 实际不会拆分通用二进制，这里用 lipo。
+find "$sparkle_framework" -type f -print0 | while IFS= read -r -d '' file; do
+    if lipo "$file" -verify_arch x86_64 2>/dev/null; then
+        lipo "$file" -thin arm64 -output "$file"
+    fi
+done
 
 # 关于窗口的 License 显示 Spooky 的许可证，Acknowledgements 列出 Sparkle（MIT）与 swift-subprocess（Apache 2.0）的许可证；
 # 两个库的版权与许可声明也随 App 一同分发。
