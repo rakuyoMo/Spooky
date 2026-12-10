@@ -28,7 +28,7 @@ This README is for developers. It covers the tools you need, how to build, run, 
 
 ## Requirements
 
-Spooky runs on macOS 15 or later.
+Spooky requires a Mac with Apple silicon running macOS 15 or later.
 
 ### Development
 
@@ -85,10 +85,10 @@ Build a development app when you need any of these, or when you want to open Spo
 open .build/Spooky.app
 ```
 
-The release app uses a release build and is ad-hoc signed and verified:
+The release app is an arm64-only release build with a stripped executable. It is ad-hoc signed and verified, and the debug symbols from the same build are saved next to it:
 
 ```sh
-# Build build/Spooky.app
+# Build build/Spooky.app and build/Spooky.dSYM
 mise run bundle
 ```
 

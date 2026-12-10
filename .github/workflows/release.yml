@@ -83,7 +83,12 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: mise run appcast ${PREVIOUS_FEED:+"$PREVIOUS_FEED"}
 
-      # 一步完成打标签、创建 Release、上传 zip 与更新清单；标签打在合并提交上，名称与标签相同，正文是这一版的英文更新说明
+      # 打包时调试符号放在 App 旁边；不带扩展属性，压缩包里不出现 ._* 文件
+      # 文件名不带版本号，与使用手册让用户下载的 `Spooky-<版本号>.zip` 区分开
+      - name: 压缩调试符号
+        run: ditto -c -k --norsrc --keepParent build/Spooky.dSYM build/Spooky.dSYM.zip
+
+      # 一步完成打标签、创建 Release、上传更新包、更新清单与调试符号；标签打在合并提交上，名称与标签相同，正文是这一版的英文更新说明
       # 稳定版标为 latest，公测版与内测版标为 pre-release
       - name: 创建 Release
         env:
@@ -98,6 +103,7 @@ jobs:
           gh release create "v$VERSION" \
             "build/updates/Spooky-$VERSION.zip" \
             "build/updates/appcast.xml" \
+            "build/Spooky.dSYM.zip" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$MERGE_COMMIT_SHA" \
             --title "v$VERSION" \

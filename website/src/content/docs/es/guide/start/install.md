@@ -7,6 +7,7 @@ Esta página te lleva desde la descarga de Spooky hasta abrirlo por primera vez.
 
 ## Requisitos del sistema {#requirements}
 
+- Un Mac con chip de Apple
 - macOS 15 o posterior a partir de Spooky 1.3.0-beta.1. Spooky 1.2.x requiere macOS 26 o posterior.
 - Git 2.41 o posterior
 
