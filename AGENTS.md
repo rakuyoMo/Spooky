@@ -21,11 +21,12 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 | [docs/testing.md](docs/testing.md) | 自动测试、CI 测试事件与显式开启的测试 |
 | [docs/releasing.md](docs/releasing.md) | 版本号、发布流程与更新说明的写法 |
 | [docs/windows-roadmap.md](docs/windows-roadmap.md) | 支持 Windows 的跨平台演进路线、各阶段改动与当前进度 |
+| [docs/gerrit-roadmap.md](docs/gerrit-roadmap.md) | 支持 Gerrit 工作流与代码评审的演进路线、各阶段改动与当前进度 |
 
 - 改动一个模块前，先读 `docs/architecture.md` 里相关的节
 - 内容按归属写：
   - 本文件：协作与编码的规范，以及写代码时必须遵守的约束
-  - `docs/`：模块与设计的变化写进 `architecture.md`，测试方式的变化写进 `testing.md`，发布方式的变化写进 `releasing.md`，Windows 支持路线与进度变化写进 `windows-roadmap.md`
+  - `docs/`：模块与设计的变化写进 `architecture.md`，测试方式的变化写进 `testing.md`，发布方式的变化写进 `releasing.md`，Windows 与 Gerrit 的支持路线与进度变化分别写进 `windows-roadmap.md` 与 `gerrit-roadmap.md`
   - README：开发与运行环境，构建、测试、调试与发布的方式，贯穿全局的设计，Developer 菜单，数据存放的位置，支持的语言或第三方软件变化时修改，`README.md` 与 `README-ZH.md` 同步修改
   - 代码注释：Git 或其它工具在某处实现里的特殊行为与绕开的办法，写在处理它的代码旁，不写进文档
 - README 写给开发者，不写功能介绍与使用方法：功能列表、快速上手、操作步骤、快捷键与权限说明都由项目的专门网站介绍
@@ -90,7 +91,7 @@ Tests/ReleaseTests/      发布检查、发版脚本与更新清单合成的测�
 Tests/TestSupport/       测试共用的等待、进程闸门与空仓库模板
 Tests/InvisibleWindows/  App 测试进程里的窗口透明、sheet 不播动画
 scripts/                 按功能分目录：bundle/ 打包、icons/ 图标生成、release/ 发布与更新清单
-docs/                    架构、测试、发布与 Windows 路线图的文档
+docs/                    架构、测试、发布、Windows 与 Gerrit 路线图的文档
 website/                 官网：首页与写给使用者的手册
 artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是共用的字体
 .agents/skills/          通用 Agent skills（Claude Code 经 .claude/skills/ 软链接复用）
