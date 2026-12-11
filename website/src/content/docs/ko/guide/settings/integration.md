@@ -143,7 +143,9 @@ Spooky에는 편집기 설정이 따로 없습니다. 파일을 다른 앱에서
 
 ## 터미널 {#terminal}
 
-:ui[settings.general] 페이지의 :ui[settings.terminal]에서 :ui[action.openTerminal]에 쓸 앱을 고릅니다. Spooky는 터미널, iTerm, Warp, Ghostty, WezTerm, Otty와 함께 동작합니다. 메뉴에는 설치된 앱이 나옵니다. 처음에는 터미널을 사용합니다.
+:ui[settings.general] 페이지의 :ui[settings.terminal]에서 :ui[action.openTerminal]에 쓸 앱을 고릅니다. Spooky는 터미널, iTerm, Warp, Ghostty, WezTerm, Otty, Rex와 함께 동작합니다. 메뉴에는 설치된 앱이 나옵니다. 처음에는 터미널을 사용합니다.
+
+::screenshot[Spooky 설정의 일반 페이지에서 터미널로 Rex를 선택한 모습.]{name="settings-terminal" frame="closeup"}
 
 :ui[action.openTerminal]는 다음 위치에 있습니다.
 
@@ -157,7 +159,9 @@ Spooky에는 편집기 설정이 따로 없습니다. 파일을 다른 앱에서
 
 로컬 저장소에서는 터미널이 이 Mac의 폴더에서 열립니다. 서버 저장소에서는 SSH로 로그인해 서버의 폴더로 이동합니다. [터미널과 다른 앱](/guide/server/local-location/#terminal)을 참고하세요.
 
-Spooky가 터미널이나 iTerm을 처음 열 때 macOS가 Spooky의 제어를 허용할지 묻습니다. 허용하지 않으면 Spooky가 :ui[error.terminal]을 표시합니다. 나중에 허용하려면 **Apple 메뉴 › 시스템 설정 › 개인정보 보호 및 보안 › 자동화**로 이동해 Spooky 아래의 앱을 켭니다.
+[Rex](https://www.superlogical.com/rex)를 선택하면 이 Mac의 폴더가 Rex 탭에서 열립니다. 서버 저장소의 경우 Rex에서 새 로컬 세션을 만들고 기존 호스트 별칭으로 SSH 연결을 엽니다. 서버 저장소를 열려면 Rex 0.1.0-preview.28 이상이 필요합니다.
+
+Spooky가 터미널이나 iTerm을 처음 열거나 Rex에서 서버 저장소를 처음 열 때 macOS가 자동화 권한을 요청합니다. 허용하지 않으면 Spooky가 :ui[error.terminal]을 표시합니다. 나중에 허용하려면 **Apple 메뉴 › 시스템 설정 › 개인정보 보호 및 보안 › 자동화**로 이동해 Spooky 아래의 앱을 켭니다.
 
 ## Finder {#finder}
 

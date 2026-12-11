@@ -83,7 +83,7 @@ Git LFS と、フックが実行するプログラムも、同じ `PATH` で探�
 | :ui[remoteError.pathPermission] | サーバ上の自分のユーザが、リポジトリのフォルダを開けないか読めません。サーバの所有者にアクセス権を頼むか、自分が所有するフォルダを選びます。 |
 | :ui[remoteError.diskAccess] | サーバが Mac で、リポジトリが「書類」のような macOS が保護するフォルダにあります。[Mac をサーバとして使う](/guide/server/prepare-ssh/#mac-server) のとおりに、リモートユーザのフルディスクアクセスをオンにするか、リポジトリを移動します。 |
 | :ui[error.ownership] | この Mac 上のリポジトリのフォルダが、別のユーザのものです。Git はその中での作業を拒否します。フォルダの所有者を自分に変更します。所有者を信頼できる場合は、代わりに、Git の出力が提案する `git config --global --add safe.directory` コマンドを実行することもできます。 |
-| :ui[error.terminal] | タイトルの下の詳細に、何がうまくいかなかったかが書かれています。多くは、:ui[settings.terminal] の横で選んだターミナルアプリケーションがもうインストールされていないか、Spooky にターミナルや iTerm の制御を許可していないことが原因です。[ターミナル](/guide/settings/integration/#terminal) を参照してください。 |
+| :ui[error.terminal] | :ui[settings.terminal] で選んだアプリがインストールされているか確認してください。ターミナルや iTerm を使う場合や、Rex でサーバリポジトリを開く場合は、macOS で Spooky のオートメーションの許可も確認してください。[ターミナル](/guide/settings/integration/#terminal) を参照してください。 |
 | :ui[appIcon.writeFailed] | Spooky はアイコンを `Spooky.app` の中に保存します。自分のユーザがそこに書き込めなければなりません。Finder で Spooky を選択し、**ファイル › 情報を見る**を選んで、**共有とアクセス権**で自分が**読み/書き**になっていることを確かめます。 |
 
 :::note[サーバリポジトリ]

@@ -143,7 +143,9 @@ Dans un dépôt sur un serveur, Visual Studio Code, Visual Studio Code Insiders 
 
 ## Terminal {#terminal}
 
-:ui[settings.terminal], sur la page :ui[settings.general], choisit l’app utilisée par :ui[action.openTerminal]. Spooky fonctionne avec Terminal, iTerm, Warp, Ghostty, WezTerm et Otty. Le menu liste celles qui sont installées. Terminal est utilisé au départ.
+:ui[settings.terminal], sur la page :ui[settings.general], choisit l’app utilisée par :ui[action.openTerminal]. Spooky fonctionne avec Terminal, iTerm, Warp, Ghostty, WezTerm, Otty et Rex. Le menu liste celles qui sont installées. Terminal est utilisé au départ.
+
+::screenshot[Rex est sélectionné comme terminal dans la page Général des réglages de Spooky.]{name="settings-terminal" frame="closeup"}
 
 Vous trouverez :ui[action.openTerminal] à ces endroits :
 
@@ -157,7 +159,9 @@ Vous trouverez :ui[action.openTerminal] à ces endroits :
 
 Pour un dépôt local, le terminal s’ouvre dans le dossier sur ce Mac. Pour un dépôt sur un serveur, il ouvre une session avec SSH et se place dans le dossier sur le serveur. Consultez [Terminal et autres apps](/guide/server/local-location/#terminal).
 
-La première fois que Spooky ouvre Terminal ou iTerm, macOS demande si Spooky peut le contrôler. Si vous refusez, Spooky affiche :ui[error.terminal]. Pour l’autoriser plus tard, accédez à **menu Pomme › Réglages Système › Confidentialité et sécurité › Automatisation**, et activez l’app sous Spooky.
+Si vous choisissez [Rex](https://www.superlogical.com/rex), les dossiers sur votre Mac s’ouvrent dans un onglet de Rex. Pour un dépôt sur un serveur, Rex crée une session locale et se connecte par SSH avec l’alias d’hôte existant. L’ouverture de dépôts sur un serveur nécessite Rex 0.1.0-preview.28 ou une version ultérieure.
+
+macOS demande l’autorisation d’automatisation la première fois que Spooky ouvre Terminal ou iTerm, ou ouvre un dépôt sur un serveur dans Rex. Si vous refusez, Spooky affiche :ui[error.terminal]. Pour l’autoriser plus tard, accédez à **menu Pomme › Réglages Système › Confidentialité et sécurité › Automatisation**, et activez l’app sous Spooky.
 
 ## Finder {#finder}
 
