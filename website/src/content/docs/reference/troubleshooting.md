@@ -83,7 +83,7 @@ Git LFS and the programs your hooks run are found through the same `PATH`. If th
 | :ui[remoteError.pathPermission] | Your user on the server can’t open or read the repository folder. Ask the server’s owner for access, or choose a folder you own. |
 | :ui[remoteError.diskAccess] | The server is a Mac, and the repository is in a folder that macOS protects, such as Documents. Turn on full disk access for remote users, as in [Use a Mac as the server](/guide/server/prepare-ssh/#mac-server), or move the repository. |
 | :ui[error.ownership] | The repository folder on this Mac belongs to another user. Git refuses to work in it. Change the folder’s owner to yourself. If you trust its owner, you can instead run the `git config --global --add safe.directory` command that Git’s output suggests. |
-| :ui[error.terminal] | The details below the title say what went wrong. Often the terminal app chosen next to :ui[settings.terminal] isn’t installed anymore, or you didn’t allow Spooky to control Terminal or iTerm. See [Terminal](/guide/settings/integration/#terminal). |
+| :ui[error.terminal] | Check that the app selected next to :ui[settings.terminal] is still installed. For Terminal, iTerm, or a server repository in Rex, also check Spooky’s macOS Automation permission. See [Terminal](/guide/settings/integration/#terminal). |
 | :ui[appIcon.writeFailed] | Spooky saves the icon into `Spooky.app`. Your user needs to be able to write to it. In Finder, select Spooky, choose **File › Get Info**, and check that you have **Read & Write** under **Sharing & Permissions**. |
 
 :::note[Server repositories]

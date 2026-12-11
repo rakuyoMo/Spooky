@@ -143,7 +143,9 @@ Spooky 沒有單獨的編輯器設定。想用別的 App 開啟檔案，在工�
 
 ## 終端機 {#terminal}
 
-:ui[settings.general] 頁的 :ui[settings.terminal] 決定 :ui[action.openTerminal] 用哪個 App。Spooky 支援 Terminal、iTerm、Warp、Ghostty、WezTerm 與 Otty，選單裡只列出已安裝的。起初用 Terminal。
+:ui[settings.general] 頁的 :ui[settings.terminal] 決定 :ui[action.openTerminal] 用哪個 App。Spooky 支援 Terminal、iTerm、Warp、Ghostty、WezTerm、Otty 與 Rex，選單裡只列出已安裝的。起初用 Terminal。
+
+::screenshot[Spooky 設定的一般頁面，終端機選項已選取 Rex。]{name="settings-terminal" frame="closeup"}
 
 這些地方有 :ui[action.openTerminal]：
 
@@ -157,7 +159,9 @@ Spooky 沒有單獨的編輯器設定。想用別的 App 開啟檔案，在工�
 
 本機儲存庫的終端機開啟在這台 Mac 上的資料夾裡。伺服器儲存庫則經 SSH 登入，進入伺服器上的資料夾。見 [終端機與其他 App](/guide/server/local-location/#terminal)。
 
-Spooky 第一次開啟 Terminal 或 iTerm 時，macOS 會問是否允許 Spooky 控制它。不允許的話，Spooky 會顯示 :ui[error.terminal]。之後想允許，選 **蘋果選單 › 系統設定 › 隱私權與安全性 › 自動化**，在 Spooky 下面開啟那個 App。
+選用 [Rex](https://www.superlogical.com/rex) 時，本機資料夾會在 Rex 的分頁中開啟。開啟伺服器儲存庫時，Rex 會建立本機工作階段，用現有的主機別名透過 SSH 連線。開啟伺服器儲存庫需要 Rex 0.1.0-preview.28 或更新版本。
+
+Spooky 第一次開啟 Terminal、iTerm 或用 Rex 開啟伺服器儲存庫時，macOS 會詢問是否允許自動化控制。不允許的話，Spooky 會顯示 :ui[error.terminal]。之後想允許，選 **蘋果選單 › 系統設定 › 隱私權與安全性 › 自動化**，在 Spooky 下面開啟那個 App。
 
 ## Finder {#finder}
 

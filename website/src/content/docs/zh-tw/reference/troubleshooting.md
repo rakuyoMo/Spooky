@@ -83,7 +83,7 @@ Spooky 需要 Git 2.41.0 或以上版本，Mac 上和伺服器上都一樣。
 | :ui[remoteError.pathPermission] | 你在伺服器上的使用者打不開、讀不了儲存庫的資料夾。請伺服器管理者給你權限，或者換一個你自己的資料夾。 |
 | :ui[remoteError.diskAccess] | 伺服器是一台 Mac，儲存庫放在「文件」這類受 macOS 保護的資料夾裡。照 [用一台 Mac 當伺服器](/guide/server/prepare-ssh/#mac-server) 開啟遠端使用者的完整磁碟取用權限，或者把儲存庫挪個地方。 |
 | :ui[error.ownership] | 這台 Mac 上的儲存庫資料夾屬於另一個使用者，Git 拒絕在裡面工作。把資料夾的擁有者改成你自己。信任它的擁有者的話，也可以執行 Git 輸出裡建議的 `git config --global --add safe.directory` 指令。 |
-| :ui[error.terminal] | 標題下面的詳細資訊寫著出了什麼問題。常見的是 :ui[settings.terminal] 裡選的終端機已經解除安裝了，或者你沒有允許 Spooky 控制「終端機」或 iTerm。見 [終端機](/guide/settings/integration/#terminal)。 |
+| :ui[error.terminal] | 檢查 :ui[settings.terminal] 裡選的終端機是否仍已安裝。使用 Terminal、iTerm 或用 Rex 開啟伺服器儲存庫時，再檢查 Spooky 的 macOS 自動化權限。見 [終端機](/guide/settings/integration/#terminal)。 |
 | :ui[appIcon.writeFailed] | Spooky 把圖示存進 `Spooky.app`，你的使用者要能寫入它。在 Finder 裡選取 Spooky，選 **檔案 › 取得資訊**，看看 **共享與權限** 裡你是不是 **讀取與寫入**。 |
 
 :::note[伺服器儲存庫]

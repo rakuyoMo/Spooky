@@ -23,6 +23,9 @@ enum TerminalApplication: String, CaseIterable, Identifiable {
     /// Otty。
     case otty = "io.appmakes.otty"
 
+    /// Rex。
+    case rex = "com.superlogical.rex"
+
     /// SwiftUI 列表使用 Bundle Identifier 作为稳定身份。
     var id: String { rawValue }
 
@@ -35,6 +38,7 @@ enum TerminalApplication: String, CaseIterable, Identifiable {
         case .ghostty: "Ghostty"
         case .wezTerm: "WezTerm"
         case .otty: "Otty"
+        case .rex: "Rex"
         }
     }
 
@@ -116,6 +120,23 @@ enum TerminalLauncher {
                 _ = try await NSWorkspace.shared.open([directory], withApplicationAt: application, configuration: .init())
             } else {
                 try await openWarp(command: command, application: application)
+            }
+
+        case .rex:
+            if let directory = location.localURL {
+                _ = try await NSWorkspace.shared.open([directory], withApplicationAt: application, configuration: .init())
+            } else {
+                // Rex 的 `new session` 默认建在这台 Mac 上，SSH 从这里使用系统配置连接服务器。
+                // 命令经 `argv` 传入，并交给 POSIX shell 执行其中的 SSH 重试逻辑。
+                let script = """
+                    on run argv
+                        set shellCommand to "/bin/sh -c " & quoted form of (item 1 of argv)
+                        tell application id "com.superlogical.rex"
+                            new session running shellCommand
+                        end tell
+                    end run
+                    """
+                try await launch(URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e", script, command])
             }
         }
     }

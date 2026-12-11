@@ -143,7 +143,9 @@ Spooky には、エディタを選ぶ独自の設定はありません。ファ�
 
 ## ターミナル {#terminal}
 
-:ui[settings.general] ページの :ui[settings.terminal] で、:ui[action.openTerminal] に使うアプリケーションを選びます。Spooky は、ターミナル、iTerm、Warp、Ghostty、WezTerm、Otty に対応しています。メニューには、インストールされているものが並びます。最初はターミナルが使われます。
+:ui[settings.general] ページの :ui[settings.terminal] で、:ui[action.openTerminal] に使うアプリケーションを選びます。Spooky は、ターミナル、iTerm、Warp、Ghostty、WezTerm、Otty、Rex に対応しています。メニューには、インストールされているものが並びます。最初はターミナルが使われます。
+
+::screenshot[Spooky の設定の一般ページで、ターミナルに Rex を選択した状態。]{name="settings-terminal" frame="closeup"}
 
 :ui[action.openTerminal] は次の場所にあります。
 
@@ -157,7 +159,9 @@ Spooky には、エディタを選ぶ独自の設定はありません。ファ�
 
 ローカルのリポジトリでは、ターミナルはこの Mac 上のフォルダで開きます。サーバリポジトリでは、SSH でログインして、サーバ上のフォルダに移動します。[ターミナルとほかのアプリケーション](/guide/server/local-location/#terminal) を参照してください。
 
-Spooky がターミナルまたは iTerm を初めて開くとき、macOS は Spooky による制御を許可するかどうかを尋ねます。許可しないと、Spooky は :ui[error.terminal] と表示します。あとで許可するには、**アップルメニュー › システム設定 › プライバシーとセキュリティ › オートメーション** と選択し、Spooky の下でそのアプリケーションをオンにします。
+[Rex](https://www.superlogical.com/rex) を選ぶと、Mac 上のフォルダは Rex のタブで開きます。サーバリポジトリの場合は、Rex がローカルにセッションを作成し、既存のホストエイリアスで SSH 接続します。サーバリポジトリを開くには Rex 0.1.0-preview.28 以降が必要です。
+
+Spooky がターミナルや iTerm を初めて開くとき、または Rex でサーバリポジトリを初めて開くとき、macOS はオートメーションの許可を求めます。許可しないと、Spooky は :ui[error.terminal] と表示します。あとで許可するには、**アップルメニュー › システム設定 › プライバシーとセキュリティ › オートメーション** と選択し、Spooky の下でそのアプリケーションをオンにします。
 
 ## Finder {#finder}
 

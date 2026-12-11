@@ -83,7 +83,7 @@ Git LFS와 훅이 실행하는 프로그램도 같은 `PATH`로 찾습니다. �
 | :ui[remoteError.pathPermission] | 서버의 사용자가 저장소 폴더를 열거나 읽을 수 없습니다. 서버 소유자에게 접근 권한을 요청하거나, 자신이 소유한 폴더를 선택합니다. |
 | :ui[remoteError.diskAccess] | 서버가 Mac이고, 저장소가 문서처럼 macOS가 보호하는 폴더에 있습니다. [Mac을 서버로 사용하기](/guide/server/prepare-ssh/#mac-server)에 나온 대로 원격 사용자의 전체 디스크 접근을 켜거나 저장소를 옮깁니다. |
 | :ui[error.ownership] | 이 Mac의 저장소 폴더가 다른 사용자의 것입니다. Git이 그 안에서 동작하기를 거부합니다. 폴더의 소유자를 자신으로 바꿉니다. 그 소유자를 신뢰한다면 Git의 출력이 제안하는 `git config --global --add safe.directory` 명령을 대신 실행해도 됩니다. |
-| :ui[error.terminal] | 제목 아래의 세부사항에 무엇이 잘못되었는지 나옵니다. :ui[settings.terminal] 옆에서 선택한 터미널 앱이 더 이상 설치되어 있지 않거나, Spooky가 터미널 또는 iTerm을 제어하도록 허용하지 않은 경우가 많습니다. [터미널](/guide/settings/integration/#terminal)을 참고하세요. |
+| :ui[error.terminal] | :ui[settings.terminal]에서 선택한 앱이 설치되어 있는지 확인하세요. 터미널이나 iTerm을 사용하거나 Rex에서 서버 저장소를 열 때는 macOS에서 Spooky의 자동화 권한도 확인하세요. [터미널](/guide/settings/integration/#terminal)을 참고하세요. |
 | :ui[appIcon.writeFailed] | Spooky는 아이콘을 `Spooky.app` 안에 저장합니다. 사용자가 거기에 쓸 수 있어야 합니다. Finder에서 Spooky를 선택하고 **파일 › 정보 가져오기**를 선택한 다음 **공유 및 사용 권한** 아래에 **읽기 및 쓰기**가 있는지 확인합니다. |
 
 :::note[서버 저장소]

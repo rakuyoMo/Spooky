@@ -143,7 +143,9 @@ In einem Server-Repository öffnen Visual Studio Code, Visual Studio Code Inside
 
 ## Terminal {#terminal}
 
-:ui[settings.terminal] auf der Seite :ui[settings.general] wählt die App für :ui[action.openTerminal]. Spooky arbeitet mit Terminal, iTerm, Warp, Ghostty, WezTerm und Otty. Das Menü führt die installierten auf. Anfangs wird Terminal verwendet.
+:ui[settings.terminal] auf der Seite :ui[settings.general] wählt die App für :ui[action.openTerminal]. Spooky arbeitet mit Terminal, iTerm, Warp, Ghostty, WezTerm, Otty und Rex. Das Menü führt die installierten auf. Anfangs wird Terminal verwendet.
+
+::screenshot[Die Seite „Allgemein“ in den Spooky-Einstellungen mit Rex als ausgewähltem Terminal.]{name="settings-terminal" frame="closeup"}
 
 Sie finden :ui[action.openTerminal] an diesen Stellen:
 
@@ -157,7 +159,9 @@ Sie finden :ui[action.openTerminal] an diesen Stellen:
 
 Bei einem lokalen Repository öffnet sich das Terminal im Ordner auf diesem Mac. Bei einem Server-Repository meldet es sich per SSH an und wechselt in den Ordner auf dem Server. Siehe [Terminal und andere Apps](/guide/server/local-location/#terminal).
 
-Wenn Spooky zum ersten Mal Terminal oder iTerm öffnet, fragt macOS, ob Spooky die App steuern darf. Wenn Sie es nicht erlauben, zeigt Spooky :ui[error.terminal]. Um es später zu erlauben, gehen Sie zu **Apple-Menü › Systemeinstellungen › Datenschutz & Sicherheit › Automation** und schalten Sie die App unter Spooky ein.
+Mit [Rex](https://www.superlogical.com/rex) öffnen sich Ordner auf Ihrem Mac in einem Rex-Tab. Für ein Server-Repository erstellt Rex eine neue lokale Sitzung und verbindet sich per SSH über den vorhandenen Host-Alias. Für Server-Repositorys ist Rex 0.1.0-preview.28 oder neuer erforderlich.
+
+macOS fragt nach der Berechtigung zur Automation, wenn Spooky zum ersten Mal Terminal oder iTerm öffnet oder ein Server-Repository in Rex öffnet. Wenn Sie es nicht erlauben, zeigt Spooky :ui[error.terminal]. Um es später zu erlauben, gehen Sie zu **Apple-Menü › Systemeinstellungen › Datenschutz & Sicherheit › Automation** und schalten Sie die App unter Spooky ein.
 
 ## Finder {#finder}
 

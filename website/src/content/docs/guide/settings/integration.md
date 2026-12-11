@@ -143,7 +143,9 @@ In a server repository, Visual Studio Code, Visual Studio Code Insiders, and Cur
 
 ## Terminal {#terminal}
 
-:ui[settings.terminal] on the :ui[settings.general] page chooses the app for :ui[action.openTerminal]. Spooky works with Terminal, iTerm, Warp, Ghostty, WezTerm, and Otty. The menu lists the ones that are installed. Terminal is used at first.
+:ui[settings.terminal] on the :ui[settings.general] page chooses the app for :ui[action.openTerminal]. Spooky works with Terminal, iTerm, Warp, Ghostty, WezTerm, Otty, and Rex. The menu lists the ones that are installed. Terminal is used at first.
+
+::screenshot[Rex selected in the terminal menu on the General page of Spooky Settings.]{name="settings-terminal" frame="closeup"}
 
 You’ll find :ui[action.openTerminal] in these places:
 
@@ -157,7 +159,9 @@ You’ll find :ui[action.openTerminal] in these places:
 
 For a local repository, the terminal opens in the folder on this Mac. For a server repository, it logs in with SSH and goes to the folder on the server. See [Terminal and other apps](/guide/server/local-location/#terminal).
 
-The first time Spooky opens Terminal or iTerm, macOS asks whether Spooky may control it. If you don’t allow it, Spooky shows :ui[error.terminal]. To allow it later, go to **Apple menu › System Settings › Privacy & Security › Automation**, and turn on the app under Spooky.
+With [Rex](https://www.superlogical.com/rex) selected, a folder on your Mac opens in a Rex tab. For a server repository, Rex creates a new local session and runs SSH with the existing host alias. Opening server repositories requires Rex 0.1.0-preview.28 or later.
+
+macOS asks for Automation permission the first time Spooky opens Terminal or iTerm, or opens a server repository in Rex. If you don’t allow it, Spooky shows :ui[error.terminal]. To allow it later, go to **Apple menu › System Settings › Privacy & Security › Automation**, and turn on the app under Spooky.
 
 ## Finder {#finder}
 

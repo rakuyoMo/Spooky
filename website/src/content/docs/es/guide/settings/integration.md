@@ -143,7 +143,9 @@ En un repositorio de servidor, Visual Studio Code, Visual Studio Code Insiders y
 
 ## Terminal {#terminal}
 
-:ui[settings.terminal], en la página :ui[settings.general], elige la app para :ui[action.openTerminal]. Spooky funciona con Terminal, iTerm, Warp, Ghostty, WezTerm y Otty. El menú muestra las que están instaladas. Al principio se usa Terminal.
+:ui[settings.terminal], en la página :ui[settings.general], elige la app para :ui[action.openTerminal]. Spooky funciona con Terminal, iTerm, Warp, Ghostty, WezTerm, Otty y Rex. El menú muestra las que están instaladas. Al principio se usa Terminal.
+
+::screenshot[Rex seleccionado como terminal en la página General de los ajustes de Spooky.]{name="settings-terminal" frame="closeup"}
 
 Encontrarás :ui[action.openTerminal] en estos lugares:
 
@@ -157,7 +159,9 @@ Encontrarás :ui[action.openTerminal] en estos lugares:
 
 En un repositorio local, el terminal se abre en la carpeta de este Mac. En un repositorio de servidor, inicia sesión con SSH y va a la carpeta del servidor. Consulta [Terminal y otras apps](/guide/server/local-location/#terminal).
 
-La primera vez que Spooky abre Terminal o iTerm, macOS pregunta si Spooky puede controlarlo. Si no lo permites, Spooky muestra :ui[error.terminal]. Para permitirlo más tarde, ve a **menú Apple › Ajustes del Sistema › Privacidad y seguridad › Automatización** y activa la app bajo Spooky.
+Si eliges [Rex](https://www.superlogical.com/rex), las carpetas de tu Mac se abren en una pestaña de Rex. Para un repositorio de servidor, Rex crea una sesión local y se conecta por SSH con el alias de host existente. Para abrir repositorios de servidor hace falta Rex 0.1.0-preview.28 o posterior.
+
+macOS pide permiso de automatización la primera vez que Spooky abre Terminal o iTerm, o cuando abre por primera vez un repositorio de servidor en Rex. Si no lo permites, Spooky muestra :ui[error.terminal]. Para permitirlo más tarde, ve a **menú Apple › Ajustes del Sistema › Privacidad y seguridad › Automatización** y activa la app bajo Spooky.
 
 ## Finder {#finder}
 

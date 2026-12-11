@@ -83,7 +83,7 @@ Spooky 需要 Git 2.41.0 或更高版本，Mac 上和服务器上都一样。
 | :ui[remoteError.pathPermission] | 你在服务器上的用户打不开、读不了仓库的文件夹。请服务器管理者给你权限，或者换一个你自己的文件夹。 |
 | :ui[remoteError.diskAccess] | 服务器是一台 Mac，仓库放在 “文稿” 这类受 macOS 保护的文件夹里。照 [用一台 Mac 当服务器](/guide/server/prepare-ssh/#mac-server) 打开远程用户的完全磁盘访问，或者把仓库挪个地方。 |
 | :ui[error.ownership] | 这台 Mac 上的仓库文件夹属于另一个用户，Git 拒绝在里面工作。把文件夹的所有者改成你自己。信任它的所有者的话，也可以执行 Git 输出里建议的 `git config --global --add safe.directory` 命令。 |
-| :ui[error.terminal] | 标题下面的详情写着出了什么问题。常见的是 :ui[settings.terminal] 里选的终端已经卸载了，或者你没有允许 Spooky 控制 Terminal 或 iTerm。见 [终端](/guide/settings/integration/#terminal)。 |
+| :ui[error.terminal] | 检查 :ui[settings.terminal] 里选的终端是否仍已安装。使用 Terminal、iTerm 或用 Rex 打开服务器仓库时，再检查 Spooky 的 macOS 自动化权限。见 [终端](/guide/settings/integration/#terminal)。 |
 | :ui[appIcon.writeFailed] | Spooky 把图标存进 `Spooky.app`，你的用户要能写入它。在访达里选中 Spooky，选 **文件 › 显示简介**，看看 **共享与权限** 里你是不是 **读与写**。 |
 
 :::note[服务器仓库]
