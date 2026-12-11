@@ -11,7 +11,7 @@
 
 `Tests/TestSupport/` 是两个测试目标共用的工具：等待主线程状态的 `until`、让脚本里的命令停在闸门上的 `ProcessGate`、直接写出空仓库 `.git` 的 `RepositoryTemplate`。App 测试还链接 `Tests/InvisibleWindows/`：测试进程里的窗口一律透明、sheet 不播动画，运行期间屏幕上不出现窗口。
 
-测试不给单项测试或等待设时间上限；某个测试卡住时，CI 的测试 job 在 30 min 后结束。本机运行时，输出里只有开始、没有结束的测试就是卡住的那一项。
+测试不给单项测试或等待设时间上限。某个测试卡住时，CI 的测试 job 在 30 min 后结束。本机运行时，先从输出里找出已经开始但尚未结束的测试。
 
 原生应用图标的检查在独立子进程里串行运行，隔离 AppKit 的图像与资源状态；跨挂起点改动标准偏好的测试共用 `StandardPreferences` 的等待队列，恢复偏好后再交给下一项。
 
@@ -32,8 +32,21 @@ gh run download <运行编号> -n test-events-1
 ```
 
 - 测试跑完时，产物里是合并好的一份 `test-events.jsonl`；超时被取消时 `swift test` 来不及合并，产物里是 `test-events-unmerged/` 下每个测试目标各自的一份
-- 每个测试开始与结束的事件都带着发生的时间（`instant.since1970`）；超时被取消的 job 里，卡住的测试在只有开始、没有结束的那几项中
+- 每个测试开始与结束的事件都带着发生的时间（`instant.since1970`）。超时后，按 `testID` 配对 `testStarted` 与 `testEnded`，找出仍在等待的用例
 - CI 日志里每行的时间是这行输出写出的时间，测试的输出会攒成整块再写，看先后与停顿以事件流为准
+
+### 排查 CI 测试间歇性卡住
+
+`main` 有一轮测试超时，7 项 App 测试没有结束。PR #219 的首轮有 6 项没有结束，两轮有 5 项重合。PR 用同一提交重跑后，测试 job 在 10 min 58 s 内通过。[main 测试](https://github.com/rakuyoMo/Spooky/actions/runs/48665876242/job/149578738502) · [PR 首轮](https://github.com/rakuyoMo/Spooky/actions/runs/48744977810/job/149846227720) · [PR 重跑](https://github.com/rakuyoMo/Spooky/actions/runs/48744977810/job/149861925912)
+
+- 重合的 5 项里，`arrowKeysFollowFocus()`、`presentationAndRestoration()`、`narrowLayout()` 与 `syntaxReload()` 共用 `StandardPreferences` 的等待队列。两轮超时中，`syntaxReload()` 都比其余三项晚约 3 min 39 s 开始，可能也在排队。超时时由哪项持有标准偏好仍待确认。
+- 另一项 `FileHistoryDirectoryLoadingTests.preferenceChanges()` 依次等三道 `ProcessGate` 报到，放行后还要等 Activity 记录达到三条且加载结束。具体停在哪一次等待仍待定位。
+
+复现时保留 CI 的并行方式，并采集以下信息。
+
+1. 在 `StandardPreferences` 记录用例请求、取得与释放标准偏好的时间。超时时看哪项仍持有标准偏好、哪几项在排队。
+2. 在 `ProcessGate` 和相关的 `until` 调用处记录用例、源码位置、开始等待与等待结束。为三道闸门分别记录报到与放行，并记下被拦读取的结束或取消，方便核对最终的 Activity 计数。
+3. 由 CI 在测试长时间没有新结束事件时运行 macOS 的 `sample`，在测试进程退出前采集线程栈。把线程栈与等待日志随测试事件一起上传，用时间戳与用例对齐。采样仅用于诊断，测试 job 继续以 30 min 超时兜底。
 
 ## macOS 15 回归
 
