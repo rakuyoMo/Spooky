@@ -168,9 +168,14 @@ struct RefBadgeLayout: Layout {
             )
         }
 
+        let hiddenOrigin = CGPoint(
+            x: bounds.minX - max(bounds.width, 1) - 1,
+            y: bounds.minY - max(bounds.height, 1) - 1
+        )
+
         for (subview, frame) in zip(subviews, cache.frames) {
             guard !frame.isEmpty else {
-                subview.place(at: bounds.origin, proposal: .zero)
+                subview.place(at: hiddenOrigin, proposal: .zero)
                 continue
             }
 
