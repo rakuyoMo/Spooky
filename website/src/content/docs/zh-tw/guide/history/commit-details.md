@@ -104,7 +104,7 @@ description: "檢視提交的詳細資訊、變更集、檔案樹與簽章狀態
 2. 填好 :ui[compare.base] 與 :ui[compare.target]。選單裡列出本機分支、遠端分支與標籤，也可以輸入雜湊。
 3. 按一下 :ui[compare.submit]。
 
-右邊一欄顯示比較的結果。:ui[compare.commits] 列出第二個版本有、第一個版本沒有的提交。:ui[history.changeset] 顯示從第一個版本到第二個版本的變更。想關掉它，按一下右上角的 ×，或者選取別的提交。
+右邊一欄顯示比較的結果。:ui[compare.commits] 列出第二個版本有、第一個版本沒有的提交。按一下可以選取提交，按兩下可以開啟它。:ui[history.changeset] 顯示從第一個版本到第二個版本的變更。想關掉它，按一下右上角的 ×，或者選取別的提交。
 
 :ui[history.changeset] 裡的檔案和 [變更集](#changeset) 裡一樣選取。在檔案上按右鍵，可以拷貝它的路徑，或用比較工具開啟它。選取多個檔案時，比較工具一起開啟它們。
 

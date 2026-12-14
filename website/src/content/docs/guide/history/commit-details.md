@@ -104,7 +104,7 @@ To see what changed between any two commits, branches, or tags:
 2. Fill in :ui[compare.base] and :ui[compare.target]. The menus list your branches, remote branches, and tags. You can also type a hash.
 3. Click :ui[compare.submit].
 
-The right column shows the comparison. :ui[compare.commits] lists the commits that the second revision has and the first doesn’t. :ui[history.changeset] shows the changes from the first to the second. To close it, click × at the top right, or select another commit.
+The right column shows the comparison. :ui[compare.commits] lists the commits that the second revision has and the first doesn’t. Click a commit to select it, or double-click to open it. :ui[history.changeset] shows the changes from the first to the second. To close it, click × at the top right, or select another commit.
 
 Files in :ui[history.changeset] are selected the same way as in [the changeset](#changeset). Right-click a file to copy its path or open it in your diff tool. With several files selected, the diff tool opens all of them.
 

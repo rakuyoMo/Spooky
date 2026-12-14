@@ -43,7 +43,7 @@ To find a branch by name, type in the search field in the toolbar.
 
 Select a branch to see how it compares with the base on the right. The top shows the branch and the base. When merging would conflict, a button there lists the files.
 
-:ui[compare.commits] lists the commits the branch has made since it split off from the base. :ui[history.changeset] shows what those commits changed. Above both, a summary shows :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], and :ui[review.summary.mergeStatus].
+:ui[compare.commits] lists the commits the branch has made since it split off from the base. Click a commit to select it, or double-click to open it. :ui[history.changeset] shows what those commits changed. Above both, a summary shows :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], and :ui[review.summary.mergeStatus].
 
 Files in :ui[history.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare). Click :ui[history.expandAll] or :ui[history.collapseAll] above the list, or press <kbd>⌃⌘→</kbd> or <kbd>⌃⌘←</kbd>, to show or hide the changes of every file.
 

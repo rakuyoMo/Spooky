@@ -43,7 +43,7 @@ Pour trouver une branche par son nom, saisissez-le dans le champ de recherche de
 
 Sélectionnez une branche pour voir à droite sa comparaison avec la base. Le haut affiche la branche et la base. Quand une fusion provoquerait des conflits, un bouton y liste les fichiers.
 
-:ui[compare.commits] liste les commits faits sur la branche depuis qu’elle s’est séparée de la base. :ui[history.changeset] montre ce que ces commits ont modifié. Au-dessus des deux, un résumé affiche :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] et :ui[review.summary.mergeStatus].
+:ui[compare.commits] liste les commits faits sur la branche depuis qu’elle s’est séparée de la base. Cliquez sur un commit pour le sélectionner, ou double-cliquez dessus pour l’ouvrir. :ui[history.changeset] montre ce que ces commits ont modifié. Au-dessus des deux, un résumé affiche :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] et :ui[review.summary.mergeStatus].
 
 Les fichiers de :ui[history.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare). Pour afficher ou masquer les modifications de tous les fichiers, cliquez sur :ui[history.expandAll] ou :ui[history.collapseAll] au-dessus de la liste, ou appuyez sur <kbd>⌃⌘→</kbd> ou <kbd>⌃⌘←</kbd>.
 

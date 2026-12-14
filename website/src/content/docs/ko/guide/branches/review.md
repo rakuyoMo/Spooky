@@ -43,7 +43,7 @@ description: "로컬 브랜치를 기준 브랜치와 비교하고, 정리해도
 
 브랜치를 선택하면 오른쪽에 기준 브랜치와 비교한 결과가 표시됩니다. 맨 위에는 브랜치와 기준 브랜치가 나옵니다. 병합하면 충돌이 생기는 경우에는 거기에 있는 버튼이 해당 파일을 나열합니다.
 
-:ui[compare.commits]은 브랜치가 기준 브랜치에서 갈라진 뒤에 만든 커밋을 나열합니다. :ui[history.changeset]는 그 커밋들이 무엇을 바꿨는지 보여 줍니다. 둘 위의 요약에는 :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], :ui[review.summary.mergeStatus]가 표시됩니다.
+:ui[compare.commits]은 브랜치가 기준 브랜치에서 갈라진 뒤에 만든 커밋을 나열합니다. 커밋을 클릭하면 선택되고, 이중 클릭하면 열립니다. :ui[history.changeset]는 그 커밋들이 무엇을 바꿨는지 보여 줍니다. 둘 위의 요약에는 :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], :ui[review.summary.mergeStatus]가 표시됩니다.
 
 :ui[history.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다. 모든 파일의 변경 사항을 보이거나 가리려면 목록 위의 :ui[history.expandAll]나 :ui[history.collapseAll]를 클릭하거나, <kbd>⌃⌘→</kbd> 또는 <kbd>⌃⌘←</kbd>를 누릅니다.
 

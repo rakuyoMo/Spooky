@@ -40,7 +40,7 @@ Cuando la lista no sabe qué cuenta usar, consulta [Qué cuenta usa un remoto](/
 Selecciona una solicitud para verla a la derecha. Arriba puedes cambiar entre cuatro vistas:
 
 - :ui[pullRequests.conversation]: el título y el estado, las etiquetas, la descripción, los comentarios y los commits agrupados por día, del más antiguo al más reciente.
-- :ui[pullRequests.commits]: los commits de la solicitud. La barra de encima muestra los colaboradores y cuántos commits hay.
+- :ui[pullRequests.commits]: los commits de la solicitud. Haz clic en un commit para seleccionarlo, o haz doble clic para abrirlo. La barra de encima muestra los colaboradores y cuántos commits hay.
 - :ui[pullRequests.changeset]: lo que cambia la solicitud, comparado con el punto en el que se separó su rama de origen.
 - :ui[pullRequests.checks]: las comprobaciones de la solicitud o los jobs de su pipeline. Consulta [Estado de CI/CD](#checks).
 
