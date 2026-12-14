@@ -13,10 +13,16 @@ extension CustomToolbarScript {
         /// `spooky dialog <标题> [<说明>] [<内容>]`：在点按按钮的仓库窗口上弹出对话框。
         case dialog(title: String, message: String, content: String)
 
+        /// `spooky diff-view <unified|side-by-side>`：切换全局 Diff 视图。
+        case diffView(DiffViewMode)
+
+        /// `spooky sidebar <fixed|floating>`：切换常规版式的侧边栏模式。
+        case sidebar(SidebarPresentation)
+
         /// 按 `spooky` 的参数认出请求：第一个是子命令，其后依次是各项，没给的项为空。
         ///
         /// - Parameter arguments: `spooky` 收到的全部参数。
-        /// - Returns: 子命令不认识时为 nil。
+        /// - Returns: 子命令或参数不认识时为 nil。
         init?(arguments: [String]) {
             let value = { (index: Int) in
                 arguments.indices.contains(index) ? arguments[index] : ""
@@ -29,13 +35,47 @@ extension CustomToolbarScript {
             case "dialog":
                 self = .dialog(title: value(1), message: value(2), content: value(3))
 
+            case "diff-view":
+                guard arguments.count == 2 else {
+                    return nil
+                }
+
+                // 将命令行参数映射为全局 Diff 视图枚举
+                switch arguments[1] {
+                case "unified":
+                    self = .diffView(.unified)
+
+                case "side-by-side":
+                    self = .diffView(.sideBySide)
+
+                default:
+                    return nil
+                }
+
+            case "sidebar":
+                guard arguments.count == 2 else {
+                    return nil
+                }
+
+                // 将命令行参数映射为常规版式侧边栏呈现方式
+                switch arguments[1] {
+                case "fixed":
+                    self = .sidebar(.fixed)
+
+                case "floating":
+                    self = .sidebar(.floating)
+
+                default:
+                    return nil
+                }
+
             default:
                 return nil
             }
         }
     }
 
-    /// 写在临时目录 `bin/spooky` 里的命令：先核对子命令与参数个数，标题不能为空，不对时写出用法、以 2 退出；
+    /// 写在临时目录 `bin/spooky` 里的命令：先核对子命令、参数个数与取值，不对时写出用法、以 2 退出；
     /// 再把参数逐个以 NUL 结尾写进临时目录里的一个请求文件，最后把这个文件的路径写成一行，写进请求管道。
     ///
     /// 参数里不会有 NUL，以它分隔不必转义。
@@ -48,10 +88,24 @@ extension CustomToolbarScript {
             #!/bin/sh
             case "$1:$#" in
             notify:[23] | dialog:[234]) [ -n "$2" ] ;;
+            diff-view:2)
+                case "$2" in
+                unified | side-by-side) true ;;
+                *) false ;;
+                esac
+                ;;
+            sidebar:2)
+                case "$2" in
+                fixed | floating) true ;;
+                *) false ;;
+                esac
+                ;;
             *) false ;;
             esac || {
                 echo 'usage: spooky notify <title> [<body>]' >&2
                 echo '       spooky dialog <title> [<message>] [<content>]' >&2
+                echo '       spooky diff-view <unified|side-by-side>' >&2
+                echo '       spooky sidebar <fixed|floating>' >&2
                 exit 2
             }
             request=$(mktemp \(quoted)/request.XXXXXX) || exit 1

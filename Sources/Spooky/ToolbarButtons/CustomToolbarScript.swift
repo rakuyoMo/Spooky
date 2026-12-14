@@ -15,7 +15,7 @@ struct CustomToolbarScriptError: Error {
 ///
 /// 脚本先写进临时目录里的一个文件再执行：第一行以 `#!` 开头时由系统按这一行选解释器，否则交给 `/bin/zsh`。
 /// 本机仓库在仓库根目录运行，服务器仓库在家目录运行；标准输入是空的，标准输出与标准错误合在一起，只在失败时显示。
-/// 脚本可以运行 `spooky` 命令，要 Spooky 发通知或弹出对话框。
+/// 脚本可以运行 `spooky` 命令，要 Spooky 发通知、弹出对话框，或切换 Diff 视图与侧边栏模式。
 enum CustomToolbarScript {
     /// 交给脚本、描述仓库的环境变量；没有值的不设。
     enum Variable: String, CaseIterable {
