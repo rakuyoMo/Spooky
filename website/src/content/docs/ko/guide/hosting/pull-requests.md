@@ -40,7 +40,7 @@ Spooky는 저장소의 원격에 있는 GitHub 풀 리퀘스트와 GitLab 머지
 리퀘스트를 선택하면 오른쪽에 표시됩니다. 맨 위에서 네 가지 보기를 전환합니다.
 
 - :ui[pullRequests.conversation]: 제목과 상태, 레이블, 설명, 댓글, 그리고 날짜별로 묶어 오래된 것부터 나열한 커밋입니다.
-- :ui[pullRequests.commits]: 리퀘스트의 커밋입니다. 위의 막대에 기여자와 커밋 수가 나옵니다.
+- :ui[pullRequests.commits]: 리퀘스트의 커밋입니다. 커밋을 클릭하면 선택되고, 이중 클릭하면 열립니다. 위의 막대에 기여자와 커밋 수가 나옵니다.
 - :ui[pullRequests.changeset]: 리퀘스트가 바꾸는 내용이며, 소스 브랜치가 갈라진 지점과 비교합니다.
 - :ui[pullRequests.checks]: 리퀘스트의 검사 또는 파이프라인의 작업입니다. [CI/CD 상태](#checks)를 참고하십시오.
 

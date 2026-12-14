@@ -79,13 +79,15 @@ struct BranchesReviewTests {
         #expect(review.comparison.target?.title == "conflict")
         #expect(review.comparison.base?.title == "main")
 
-        // 换选别的分支：上一个分支的提交、改动与文件选区当场撤下，算出分叉点后再比较新选的分支
+        // 换选别的分支：上一个分支的提交、改动、文件选区与提交选区当场撤下，算出分叉点后再比较新选的分支
         review.comparison.fileSelection.click("a.txt", extending: false, toggling: false, order: ["a.txt"])
+        review.comparison.selectedCommitIDs = ["c1"]
         review.selectedIDs = ["refs/heads/merged"]
 
         #expect(!review.comparison.isActive)
         #expect(review.comparison.commits.isEmpty && review.comparison.changes.isEmpty)
         #expect(review.comparison.fileSelection == ChangesetFileSelection())
+        #expect(review.comparison.selectedCommitIDs.isEmpty)
 
         await until { review.comparison.target?.title == "merged" }
 

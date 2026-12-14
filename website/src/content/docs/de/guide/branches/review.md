@@ -43,7 +43,7 @@ Um einen Branch nach Namen zu finden, tippen Sie in das Suchfeld in der Symbolle
 
 Wählen Sie einen Branch aus, um rechts den Vergleich mit der Basis zu sehen. Oben stehen der Branch und die Basis. Wenn ein Merge Konflikte ergäbe, listet eine Taste dort die Dateien auf.
 
-:ui[compare.commits] listet die Commits auf, die der Branch seit der Abzweigung von der Basis erstellt hat. :ui[history.changeset] zeigt, was diese Commits geändert haben. Über beiden zeigt eine Zusammenfassung :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] und :ui[review.summary.mergeStatus].
+:ui[compare.commits] listet die Commits auf, die der Branch seit der Abzweigung von der Basis erstellt hat. Klicken Sie auf einen Commit, um ihn auszuwählen, oder doppelklicken Sie darauf, um ihn zu öffnen. :ui[history.changeset] zeigt, was diese Commits geändert haben. Über beiden zeigt eine Zusammenfassung :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] und :ui[review.summary.mergeStatus].
 
 Die Dateien in :ui[history.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare). Um die Änderungen aller Dateien ein- oder auszublenden, klicken Sie über der Liste auf :ui[history.expandAll] oder :ui[history.collapseAll], oder drücken Sie <kbd>⌃⌘→</kbd> oder <kbd>⌃⌘←</kbd>.
 

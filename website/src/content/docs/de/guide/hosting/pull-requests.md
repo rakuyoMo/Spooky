@@ -40,7 +40,7 @@ Wenn die Liste nicht erkennt, welcher Account zu verwenden ist, lesen Sie [Welch
 Wählen Sie einen Request aus, um ihn rechts zu sehen. Oben wechseln Sie zwischen vier Ansichten:
 
 - :ui[pullRequests.conversation]: Titel und Status, die Labels, die Beschreibung, die Kommentare und die Commits nach Tagen gruppiert, die ältesten zuerst.
-- :ui[pullRequests.commits]: die Commits des Requests. Die Leiste darüber führt die Mitwirkenden und die Anzahl der Commits auf.
+- :ui[pullRequests.commits]: die Commits des Requests. Klicken Sie auf einen Commit, um ihn auszuwählen, oder doppelklicken Sie darauf, um ihn zu öffnen. Die Leiste darüber führt die Mitwirkenden und die Anzahl der Commits auf.
 - :ui[pullRequests.changeset]: was der Request ändert, verglichen mit der Stelle, an der sein Quell-Branch abgezweigt ist.
 - :ui[pullRequests.checks]: die Checks oder Pipeline-Jobs des Requests. Siehe [CI/CD-Status](#checks).
 

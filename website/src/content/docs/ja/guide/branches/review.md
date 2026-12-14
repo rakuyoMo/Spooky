@@ -43,7 +43,7 @@ description: "ローカルブランチをベースブランチと比較して、
 
 ブランチを選択すると、ベースとの比較が右側に表示されます。上部にはブランチとベースが表示されます。マージで競合が起きる場合は、そこにあるボタンでファイルの一覧を見られます。
 
-:ui[compare.commits] には、ブランチがベースから分かれたあとに作ったコミットが並びます。:ui[history.changeset] は、それらのコミットが変更した内容を表示します。両方の上にある概要には、:ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking]、:ui[review.summary.mergeStatus] が表示されます。
+:ui[compare.commits] には、ブランチがベースから分かれたあとに作ったコミットが並びます。クリックするとコミットを選択でき、ダブルクリックすると開きます。:ui[history.changeset] は、それらのコミットが変更した内容を表示します。両方の上にある概要には、:ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking]、:ui[review.summary.mergeStatus] が表示されます。
 
 :ui[history.changeset] のファイルは、[2 つのリビジョンを比較する](/guide/history/commit-details/#compare) ときと同じように扱えます。すべてのファイルの変更を表示または隠すには、一覧の上にある :ui[history.expandAll] または :ui[history.collapseAll] をクリックするか、<kbd>⌃⌘→</kbd> または <kbd>⌃⌘←</kbd> を押します。
 

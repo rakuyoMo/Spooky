@@ -43,7 +43,7 @@ description: "把本機分支和一個基準分支比較，找出可以清理的
 
 選取一個分支，右邊會顯示它和基準的比較。頂端寫著分支和基準。併入會衝突時，那裡有一個按鈕列出衝突的檔案。
 
-:ui[compare.commits] 列出這個分支從基準分出來之後的提交。:ui[history.changeset] 顯示這些提交改了什麼。兩者上方的摘要寫著 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 與 :ui[review.summary.mergeStatus]。
+:ui[compare.commits] 列出這個分支從基準分出來之後的提交。按一下可以選取提交，按兩下可以開啟它。:ui[history.changeset] 顯示這些提交改了什麼。兩者上方的摘要寫著 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 與 :ui[review.summary.mergeStatus]。
 
 :ui[history.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。按一下列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展開或收合所有檔案的變更。
 

@@ -43,7 +43,7 @@ Para buscar una rama por su nombre, escribe en el campo de búsqueda de la barra
 
 Selecciona una rama para ver a la derecha cómo queda frente a la base. Arriba se muestran la rama y la base. Cuando la fusión daría conflictos, un botón que hay ahí muestra los archivos.
 
-:ui[compare.commits] muestra los commits que ha hecho la rama desde que se separó de la base. :ui[history.changeset] muestra qué cambiaron esos commits. Encima de los dos, un resumen muestra :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] y :ui[review.summary.mergeStatus].
+:ui[compare.commits] muestra los commits que ha hecho la rama desde que se separó de la base. Haz clic en un commit para seleccionarlo, o haz doble clic para abrirlo. :ui[history.changeset] muestra qué cambiaron esos commits. Encima de los dos, un resumen muestra :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] y :ui[review.summary.mergeStatus].
 
 Los archivos de :ui[history.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare). Para mostrar u ocultar los cambios de todos los archivos, haz clic en :ui[history.expandAll] o :ui[history.collapseAll] sobre la lista, o pulsa <kbd>⌃⌘→</kbd> o <kbd>⌃⌘←</kbd>.
 

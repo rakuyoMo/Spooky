@@ -40,7 +40,7 @@ Spooky 會列出儲存庫遠端上的 GitHub Pull Request 和 GitLab Merge Reque
 選取一個請求，右邊會顯示它。頂部可以在四個視圖間切換：
 
 - :ui[pullRequests.conversation]：標題和狀態、標籤、描述、留言，以及按天分組的提交，按時間從早到晚排列。
-- :ui[pullRequests.commits]：請求裡的提交。上方一欄列出參與者和提交的數量。
+- :ui[pullRequests.commits]：請求裡的提交。按一下可以選取提交，按兩下可以開啟它。上方一欄列出參與者和提交的數量。
 - :ui[pullRequests.changeset]：請求改了什麼，比較的是來源分支分出來的位置。
 - :ui[pullRequests.checks]：請求的各項檢查或流水線裡的作業，見 [CI/CD 狀態](#checks)。
 

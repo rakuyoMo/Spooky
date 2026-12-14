@@ -43,7 +43,7 @@ description: "把本地分支和一个基准分支比较，找出可以清理的
 
 选中一个分支，右边会显示它和基准的比较。顶部写着分支和基准。并入会冲突时，那里有一个按钮列出冲突的文件。
 
-:ui[compare.commits] 列出这个分支从基准分出来之后的提交。:ui[history.changeset] 显示这些提交改了什么。两者上方的摘要写着 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 与 :ui[review.summary.mergeStatus]。
+:ui[compare.commits] 列出这个分支从基准分出来之后的提交。点一下可以选中提交，连按可以打开它。:ui[history.changeset] 显示这些提交改了什么。两者上方的摘要写着 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 与 :ui[review.summary.mergeStatus]。
 
 :ui[history.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。点列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展开或收起所有文件的改动。
 

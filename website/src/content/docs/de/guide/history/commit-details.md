@@ -104,7 +104,7 @@ So sehen Sie, was sich zwischen zwei beliebigen Commits, Branches oder Tags geä
 2. Füllen Sie :ui[compare.base] und :ui[compare.target] aus. Die Menüs listen Ihre Branches, Remote-Branches und Tags auf. Sie können auch einen Hash eingeben.
 3. Klicken Sie auf :ui[compare.submit].
 
-Die rechte Spalte zeigt den Vergleich. :ui[compare.commits] listet die Commits auf, die die zweite Revision hat und die erste nicht. :ui[history.changeset] zeigt die Änderungen von der ersten zur zweiten. Zum Schließen klicken Sie oben rechts auf × oder wählen Sie einen anderen Commit aus.
+Die rechte Spalte zeigt den Vergleich. :ui[compare.commits] listet die Commits auf, die die zweite Revision hat und die erste nicht. Klicken Sie auf einen Commit, um ihn auszuwählen, oder doppelklicken Sie darauf, um ihn zu öffnen. :ui[history.changeset] zeigt die Änderungen von der ersten zur zweiten. Zum Schließen klicken Sie oben rechts auf × oder wählen Sie einen anderen Commit aus.
 
 Die Dateien in :ui[history.changeset] wählen Sie wie im [Änderungssatz](#changeset) aus. Klicken Sie mit der rechten Maustaste auf eine Datei, um ihren Pfad zu kopieren oder sie im Vergleichswerkzeug zu öffnen. Sind mehrere Dateien ausgewählt, öffnet das Vergleichswerkzeug alle zusammen.
 

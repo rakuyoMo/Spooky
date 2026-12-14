@@ -104,7 +104,7 @@ description: "查看提交的详情、变更集、文件树与签名状态，比
 2. 填好 :ui[compare.base] 与 :ui[compare.target]。菜单里列出本地分支、远端分支与标签，也可以输入哈希。
 3. 点 :ui[compare.submit]。
 
-右边一栏显示比较的结果。:ui[compare.commits] 列出第二个版本有、第一个版本没有的提交。:ui[history.changeset] 显示从第一个版本到第二个版本的改动。想关掉它，点右上角的 ×，或者选中别的提交。
+右边一栏显示比较的结果。:ui[compare.commits] 列出第二个版本有、第一个版本没有的提交。点一下可以选中提交，连按可以打开它。:ui[history.changeset] 显示从第一个版本到第二个版本的改动。想关掉它，点右上角的 ×，或者选中别的提交。
 
 :ui[history.changeset] 里的文件和 [变更集](#changeset) 里一样选中。右键点按一个文件，可以复制它的路径，或用比较工具打开它。选中多个文件时，比较工具一起打开它们。
 

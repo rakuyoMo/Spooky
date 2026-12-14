@@ -40,7 +40,7 @@ Quand la liste ne sait pas quel compte utiliser, consultez [Quel compte un dép�
 Sélectionnez une requête pour l’afficher à droite. Passez d’une vue à l’autre en haut, parmi quatre :
 
 - :ui[pullRequests.conversation] : le titre et l’état, les étiquettes, la description, les commentaires, et les commits groupés par jour, du plus ancien au plus récent.
-- :ui[pullRequests.commits] : les commits de la requête. La barre du dessus liste les contributeurs et le nombre de commits.
+- :ui[pullRequests.commits] : les commits de la requête. Cliquez sur un commit pour le sélectionner, ou double-cliquez dessus pour l’ouvrir. La barre du dessus liste les contributeurs et le nombre de commits.
 - :ui[pullRequests.changeset] : ce que la requête modifie, par rapport à l’endroit où sa branche source s’est séparée.
 - :ui[pullRequests.checks] : les vérifications de la requête ou les jobs de son pipeline. Consultez [Statut CI/CD](#checks).
 

@@ -40,7 +40,7 @@ Spooky 会列出仓库远端上的 GitHub Pull Request 和 GitLab Merge Request�
 选中一个请求，右边会显示它。顶部可以在四个视图间切换：
 
 - :ui[pullRequests.conversation]：标题和状态、标签、描述、评论，以及按天分组的提交，按时间从早到晚排列。
-- :ui[pullRequests.commits]：请求里的提交。上方一栏列出参与者和提交的数量。
+- :ui[pullRequests.commits]：请求里的提交。点一下可以选中提交，连按可以打开它。上方一栏列出参与者和提交的数量。
 - :ui[pullRequests.changeset]：请求改了什么，比较的是源分支分出来的位置。
 - :ui[pullRequests.checks]：请求的各项检查或流水线里的作业，见 [CI/CD 状态](#checks)。
 

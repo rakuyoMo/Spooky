@@ -40,7 +40,7 @@ When the list can’t tell which account to use, see [Which account a remote use
 Select a request to see it on the right. Switch between four views at the top:
 
 - :ui[pullRequests.conversation]: the title and state, the labels, the description, the comments, and the commits grouped by day, oldest first.
-- :ui[pullRequests.commits]: the request’s commits. The bar above lists the contributors and how many commits there are.
+- :ui[pullRequests.commits]: the request’s commits. Click a commit to select it, or double-click to open it. The bar above lists the contributors and how many commits there are.
 - :ui[pullRequests.changeset]: what the request changes, compared with where its source branch split off.
 - :ui[pullRequests.checks]: the request’s checks or pipeline jobs. See [CI/CD status](#checks).
 
