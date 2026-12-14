@@ -81,9 +81,6 @@ struct HistoryRefBadges: View {
 
 /// 一次测量每个标记，按顺序放置能容纳的前缀与省略号。
 struct RefBadgeLayout: Layout {
-    /// 宽度上限。
-    let limit: CGFloat
-
     /// 本轮排版的宽度、每个子视图的位置与整体尺寸。
     struct Cache {
         /// 上一次使用的可用宽度。
@@ -93,21 +90,14 @@ struct RefBadgeLayout: Layout {
         var frames: [CGRect] = []
 
         /// 排版后的整体尺寸。
-        var size: CGSize = .zero
+        var size = CGSize.zero
     }
 
     /// 标记之间的间距。
-    private static let spacing: CGFloat = 4
+    private static let spacing = CGFloat(4)
 
-    /// 创建空的排版缓存。
-    func makeCache(subviews _: Subviews) -> Cache {
-        Cache()
-    }
-
-    /// 子视图内容变化时丢弃旧的测量结果。
-    func updateCache(_ cache: inout Cache, subviews _: Subviews) {
-        cache = Cache()
-    }
+    /// 宽度上限。
+    let limit: CGFloat
 
     /// 在固定宽度下可以显示的前缀数量；省略号本身不计入数量。
     static func visibleCount(
@@ -141,6 +131,16 @@ struct RefBadgeLayout: Layout {
         }
 
         return count
+    }
+
+    /// 创建空的排版缓存。
+    func makeCache(subviews _: Subviews) -> Cache {
+        Cache()
+    }
+
+    /// 子视图内容变化时丢弃旧的测量结果。
+    func updateCache(_ cache: inout Cache, subviews _: Subviews) {
+        cache = Cache()
     }
 
     /// 标记在压过的提议下排出来的尺寸。
@@ -244,6 +244,7 @@ struct RefBadgeLayout: Layout {
         cache.frames = frames
         cache.size = CGSize(width: x, height: height)
     }
+
 }
 
 // MARK: - RepositoryHistoryState
