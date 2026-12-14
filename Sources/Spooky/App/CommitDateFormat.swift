@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // MARK: - CommitDateFormat
 
@@ -11,6 +12,90 @@ enum CommitDateFormat: String, CaseIterable {
 
     /// 今天、昨天写成 “Today” “Yesterday”，其余日子写完整日期，如 “October 26, 2026”。
     case relative
+
+    /// 最近一次使用的日期环境与其格式化器，替换环境时一并丢弃旧文案。
+    private struct FormatterCache {
+        /// 本地化区域。
+        let locale: Locale
+
+        /// 日期日历，包含时区。
+        let calendar: Calendar
+
+        /// 系统首选的时钟周期。
+        let hourCycle: Locale.HourCycle
+
+        /// 不带时间的格式化器。
+        private var dates: [CommitDateFormat: DateFormatter] = [:]
+
+        /// 带时间的格式化器。
+        private var datesWithTime: [CommitDateFormat: DateFormatter] = [:]
+
+        /// 今天与昨天的本地化文案。
+        private var relativeDays: [Int: String] = [:]
+
+        /// 创建一个日期环境缓存。
+        init(locale: Locale, calendar: Calendar) {
+            self.locale = locale
+            self.calendar = calendar
+            hourCycle = locale.hourCycle
+        }
+
+        /// 当前缓存是否仍对应同一份日期环境。
+        func matches(locale: Locale, calendar: Calendar) -> Bool {
+            self.locale == locale
+                && self.calendar == calendar
+                && self.calendar.timeZone == calendar.timeZone
+                && hourCycle == locale.hourCycle
+        }
+
+        /// 取出或创建指定日期格式的格式化器。
+        mutating func formatted(
+            _ date: Date,
+            for format: CommitDateFormat,
+            includesTime: Bool
+        ) -> String {
+            if let formatter = includesTime ? datesWithTime[format] : dates[format] {
+                return formatter.string(from: date)
+            }
+
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.dateStyle = format == .absolute ? .short : .long
+            formatter.timeStyle = includesTime ? .short : .none
+            formatter.doesRelativeDateFormatting = includesTime && format == .relative
+
+            if includesTime {
+                datesWithTime[format] = formatter
+            } else {
+                dates[format] = formatter
+            }
+
+            return formatter.string(from: date)
+        }
+
+        /// 取出或创建今天、昨天的本地化文案。
+        mutating func relativeDay(_ daysAgo: Int) -> String {
+            if let relativeDay = relativeDays[daysAgo] {
+                return relativeDay
+            }
+
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.dateTimeStyle = .named
+            formatter.unitsStyle = .full
+            formatter.formattingContext = .beginningOfSentence
+
+            let relativeDay = formatter.localizedString(from: DateComponents(day: -daysAgo))
+            relativeDays[daysAgo] = relativeDay
+            return relativeDay
+        }
+    }
+
+    /// 当前日期环境的缓存，访问与替换由互斥锁保护。
+    private static let cache = Mutex<FormatterCache?>(nil)
 
     /// 偏好键。
     static let key = "commitDateFormat"
@@ -37,14 +122,13 @@ enum CommitDateFormat: String, CaseIterable {
             }
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateStyle = self == .absolute ? .short : .long
-        formatter.timeStyle = .none
-
-        return formatter.string(from: date)
+        return Self.formatted(
+            date,
+            format: self,
+            includesTime: false,
+            locale: locale,
+            calendar: calendar
+        )
     }
 
     /// 一个时刻连同系统的短时间，用于 Reflog 的记录行。
@@ -57,15 +141,15 @@ enum CommitDateFormat: String, CaseIterable {
     ///   - date: 要写出的时刻。
     ///   - calendar: 划分日子的日历；它的时区与语言区域也决定写出的样子。
     func stringWithTime(from date: Date, calendar: Calendar = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = calendar.locale ?? .current
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateStyle = self == .absolute ? .short : .long
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = self == .relative
+        let locale = calendar.locale ?? .current
 
-        return formatter.string(from: date)
+        return Self.formatted(
+            date,
+            format: self,
+            includesTime: true,
+            locale: locale,
+            calendar: calendar
+        )
     }
 
     /// 按天分组时一组的标题：绝对格式写出完整日期，相对格式写 “today” “yesterday” 这类说法。
@@ -100,13 +184,33 @@ extension CommitDateFormat {
     ///   - locale: 写出的语言与区域。
     ///   - calendar: 划分日子的日历。
     private static func dayName(daysAgo days: Int, locale: Locale, calendar: Calendar) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.dateTimeStyle = .named
-        formatter.unitsStyle = .full
-        formatter.formattingContext = .beginningOfSentence
+        cache.withLock { stored in
+            var cache = stored.flatMap {
+                $0.matches(locale: locale, calendar: calendar) ? $0 : nil
+            } ?? FormatterCache(locale: locale, calendar: calendar)
 
-        return formatter.localizedString(from: DateComponents(day: -days))
+            let result = cache.relativeDay(days)
+            stored = cache
+            return result
+        }
+    }
+
+    /// 从缓存读取并使用格式化器，格式化器不离开互斥锁。
+    private static func formatted(
+        _ date: Date,
+        format: CommitDateFormat,
+        includesTime: Bool,
+        locale: Locale,
+        calendar: Calendar
+    ) -> String {
+        cache.withLock { stored in
+            var cache = stored.flatMap {
+                $0.matches(locale: locale, calendar: calendar) ? $0 : nil
+            } ?? FormatterCache(locale: locale, calendar: calendar)
+
+            let result = cache.formatted(date, for: format, includesTime: includesTime)
+            stored = cache
+            return result
+        }
     }
 }

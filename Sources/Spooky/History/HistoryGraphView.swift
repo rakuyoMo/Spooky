@@ -25,6 +25,13 @@ struct HistoryGraphView: NSViewRepresentable {
         /// 图不接管点击，列表保留选择和双击语义。
         override func hitTest(_: NSPoint) -> NSView? { nil }
 
+        /// 外观切换后重新绘制命名色与气泡颜色。
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+
+            needsDisplay = true
+        }
+
         /// 线段换列时在中间三分之一使用贝塞尔过渡。
         override func draw(_: NSRect) {
             for segment in passing {
@@ -121,10 +128,15 @@ struct HistoryGraphView: NSViewRepresentable {
 
     /// 分页只更新对应行的几何模型。
     func updateNSView(_ view: GraphCanvas, context _: Context) {
+        let changed = view.row != row || view.passing != passing || view.dotCenter != dotCenter
+
         view.row = row
         view.passing = passing
         view.dotCenter = dotCenter
-        view.needsDisplay = true
+
+        if changed {
+            view.needsDisplay = true
+        }
     }
 }
 

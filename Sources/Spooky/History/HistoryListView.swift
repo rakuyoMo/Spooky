@@ -273,6 +273,13 @@ struct HistoryCommitTable: NSViewRepresentable {
         /// 引用变化也需要更新徽标。
         private var snapshot: ReferenceSnapshot?
 
+        /// 按提交预先整理引用，滚动创建新行时不再扫描整份引用快照。
+        private var decorationsByCommit: [String: [RepositoryReference]] = [:]
+
+        /// 引用徽标所用的快照与 HEAD 分支。
+        private var decorationsSnapshot: ReferenceSnapshot?
+        private var decorationsHead: String?
+
         /// 两侧归属变化时刷新相同行的进度标记。
         private var trackingMarkers: [Set<String>] = []
 
@@ -307,6 +314,8 @@ struct HistoryCommitTable: NSViewRepresentable {
             let markers = [history.unpushed, history.unpulled, history.parentCommits]
             let loadsMore = history.isLoading && !history.isRefreshingCommits && !history.rows.isEmpty
 
+            let decorationsChanged = updateDecorations(for: history)
+
             if selection != history.selectedIDs {
                 revealsSelection = true
             }
@@ -319,6 +328,7 @@ struct HistoryCommitTable: NSViewRepresentable {
             if
                 displayed != ids || changedStyle || snapshot != history.snapshot
                 || trackingMarkers != markers || selection != history.selectedIDs
+                || decorationsChanged
             {
                 displayed = ids
                 snapshot = history.snapshot
@@ -510,26 +520,6 @@ struct HistoryCommitTable: NSViewRepresentable {
             parent.openCommit()
         }
 
-        /// 只认本列表自己拖出的提交，动作按列表内拖放的规则算出。
-        private func internalDrop(
-            _ info: any NSDraggingInfo,
-            in tableView: NSTableView,
-            row: Int,
-            operation: NSTableView.DropOperation
-        ) -> RewriteAction? {
-            guard (info.draggingSource as? NSTableView) === tableView else { return nil }
-
-            let dragged = RepositoryDragContext.shared.payloads.filter { $0.kind == .commit }.map(\.reference)
-
-            return HistoryListDrop.action(
-                dragged: dragged,
-                row: row,
-                between: operation == .above,
-                alternate: NSEvent.modifierFlags.contains(.option),
-                session: parent.session
-            )
-        }
-
     }
 
     /// 当前仓库及历史模型。
@@ -632,6 +622,44 @@ extension HistoryCommitTable.Coordinator {
         table.scroll(NSPoint(x: visible.minX, y: max(0, rect.midY - visible.height / 2)))
     }
 
+    /// 引用快照变化时一次性按提交分组；每行只需按提交哈希查表。
+    private func updateDecorations(for history: RepositoryHistoryState) -> Bool {
+        let source = history.referenceSource ?? history
+        let head = source.branch?.head
+
+        guard decorationsSnapshot != source.snapshot || decorationsHead != head else {
+            return false
+        }
+
+        decorationsSnapshot = source.snapshot
+        decorationsHead = head
+        decorationsByCommit = source.snapshot?.decorationsByObjectID(
+            headBranch: head.map { "refs/heads/" + $0 }
+        ) ?? [:]
+
+        return true
+    }
+
+    /// 只认本列表自己拖出的提交，动作按列表内拖放的规则算出。
+    private func internalDrop(
+        _ info: any NSDraggingInfo,
+        in tableView: NSTableView,
+        row: Int,
+        operation: NSTableView.DropOperation
+    ) -> RewriteAction? {
+        guard (info.draggingSource as? NSTableView) === tableView else { return nil }
+
+        let dragged = RepositoryDragContext.shared.payloads.filter { $0.kind == .commit }.map(\.reference)
+
+        return HistoryListDrop.action(
+            dragged: dragged,
+            row: row,
+            between: operation == .above,
+            alternate: NSEvent.modifierFlags.contains(.option),
+            session: parent.session
+        )
+    }
+
     /// 行数来自当前已完成的页与日期分组，续页时末尾多一行加载行。
     func numberOfRows(in _: NSTableView) -> Int {
         parent.session.history.rows.count + (showsLoadingRow ? 1 : 0)
@@ -711,7 +739,7 @@ extension HistoryCommitTable.Coordinator {
             let view = HistoryCommitRow(
                 commit: commit,
                 graph: parent.showGraph ? history.graphRows[commit.id] : nil,
-                references: history.decorations(of: commit.id),
+                references: decorationsByCommit[commit.id] ?? [],
                 isHead: history.isHead(commit.id),
                 small: parent.usesSmallRows,
                 dateFormat: parent.dateFormat,

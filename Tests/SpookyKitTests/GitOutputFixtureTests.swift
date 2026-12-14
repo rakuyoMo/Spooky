@@ -155,6 +155,24 @@ struct GitOutputFixtureTests {
 
         #expect(snapshot.defaultBranch(for: RepositoryRemote(name: "origin")) == "refs/remotes/origin/main")
         #expect(snapshot.remote(for: try #require(byID["refs/remotes/origin/side"]))?.name == "origin")
+
+        let objectID = main.objectID
+        let single = snapshot.decorations(of: objectID, headBranch: "refs/heads/main")
+        let grouped = snapshot.decorationsByObjectID(headBranch: "refs/heads/main")
+
+        #expect(grouped[objectID] == single)
+        #expect(grouped[objectID]?.map(\.id) == ["refs/heads/main"])
+
+        let tagObjectID = tag.objectID
+        let remoteHeadGrouped = snapshot.decorationsByObjectID(headBranch: "refs/remotes/origin/main")
+
+        #expect(remoteHeadGrouped[tagObjectID]?.map(\.id) == [
+            "refs/remotes/origin/main",
+            "refs/tags/v1.0",
+            "refs/tags/light",
+            "refs/remotes/origin/HEAD",
+        ])
+        #expect(grouped.keys.count == Set(references.map(\.objectID)).count)
     }
 
     /// Fetch porcelain 覆盖快进、强制更新、新建、清理与标签；Push porcelain 跳过 To / Done 行，保留被拒原因，
