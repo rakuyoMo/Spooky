@@ -27,13 +27,13 @@ Spooky affiche un diff dans l’une de ces deux vues :
 
 ::screenshot[Un diff sur une seule colonne, avec les lignes supprimées en rouge suivies des lignes ajoutées en vert.]{name="diff-unified" frame="closeup"}
 
-::screenshot[Le même diff sur deux colonnes, avec l’ancienne version à gauche et la nouvelle à droite. Les lignes modifiées sont en bleu, reliées par une bande au milieu, avec les mots modifiés mis en évidence. La classe ajoutée est en vert, avec un trait fin à gauche.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[Le même diff sur deux colonnes, avec l’ancienne version à gauche et la nouvelle à droite. Les lignes modifiées sont en bleu, reliées par une bande au milieu, avec chaque mot modifié mis en évidence dans sa ligne. La classe ajoutée est en vert, avec un trait fin à gauche.]{name="diff-side-by-side" frame="closeup"}
 
 Dans la vue :ui[diff.view.sideBySide] :
 
 - Une modification est en rouge quand elle ne fait que supprimer des lignes, en vert quand elle ne fait qu’en ajouter, et en bleu quand elle a des lignes des deux côtés.
 - Une bande au milieu relie les deux côtés de chaque modification. Là où un côté n’a pas de lignes, un trait fin de la même couleur marque l’endroit.
-- Dans une modification en bleu, les mots modifiés sont marqués en couleur pleine : rouge pour les suppressions, vert pour les ajouts, bleu pour les modifications. Le reste de la modification est plus clair. Si rien n’y est resté identique, aucun mot n’est marqué.
+- Dans une modification en bleu, les mots modifiés sont marqués en couleur pleine : rouge pour les suppressions, vert pour les ajouts et bleu pour les changements. Le reste est plus clair. Si rien n’est resté identique dans le groupe, aucun mot n’est marqué. Dans l’image, `Number(windSpeed)` devient `numeric(line, "wind speed", windSpeed)`. Le bleu suit les mots modifiés sur les lignes visuelles.
 - Les deux côtés défilent ensemble, avec une seule barre de défilement. Dans une modification, le côté le plus court s’arrête et attend l’autre, et les deux s’alignent à environ un tiers de la hauteur depuis le haut.
 - Il n’y a pas de lignes d’en-tête de section. Entre deux sections, les lignes inchangées sont repliées en une seule ligne traversée par une ligne ondulée, par exemple :ui[diff.unchangedLines]{1="12"}. Cliquez dessus pour afficher ces lignes sur place.
 

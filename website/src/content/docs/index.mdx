@@ -136,12 +136,12 @@ Pick one to resolve the file with it, or select both and open a merge tool.
 <DiffViews
   slot="media"
   unifiedAlt="A diff in one column, with removed lines in red and the added lines in green below them."
-  sideBySideAlt="The same diff in two columns, with the old version on the left and the new one on the right. The edited lines are blue, with a band joining their two sides across the middle and the changed words marked. The added class is green, with a thin line on the left."
+  sideBySideAlt="The same diff in two columns, with the old version on the left and the new one on the right. The edited lines are blue, with a band joining their two sides across the middle and each changed word highlighted within its line. The added class is green, with a thin line on the left."
 />
 
 :ui[diff.view.unified] keeps old and new lines in one column, in the order of the patch.
 
-:ui[diff.view.sideBySide] puts the old version on the left and the new one on the right, and the two scroll together. A colored band joins the two sides of each change, and the words that changed stand out.
+:ui[diff.view.sideBySide] puts the old version on the left and the new one on the right, and the two scroll together. A band in the middle links both sides of each change. Changed words have a stronger background, so they stay clear when a line wraps.
 
 Switch between them from :ui[menu.view > diff.viewMenu], or in :ui[app.name > settings.title] › :ui[settings.text].
 

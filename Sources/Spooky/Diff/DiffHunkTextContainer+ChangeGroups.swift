@@ -160,11 +160,12 @@ extension DiffHunkTextContainer {
     }
 
     /// 一行里各词级片段在正文里的区域：跨软折行的片段每段折行各一块，高度取所在视觉行的整行，边缘对齐像素。
-    private func fragmentRects(of row: DiffTextContent.Row) -> [(kind: DiffWordFragment.Kind, rect: CGRect)] {
+    func fragmentRects(of row: DiffTextContent.Row) -> [(kind: DiffWordFragment.Kind, rect: CGRect)] {
         guard let manager = document.layoutManager, let container = document.textContainer else { return [] }
 
         var result: [(kind: DiffWordFragment.Kind, rect: CGRect)] = []
         let unselected = NSRange(location: NSNotFound, length: 0)
+        let origin = document.textContainerOrigin
 
         for fragment in row.fragments {
             let glyphs = manager.glyphRange(forCharacterRange: fragment.range, actualCharacterRange: nil)
@@ -174,13 +175,19 @@ extension DiffHunkTextContainer {
 
                 guard piece.length > 0 else { return }
 
+                // TextKit 返回文本容器坐标，背景在正文视图里绘制，先换算再对齐像素。
                 // 一个视觉行里片段的字形只围出一块，左右取字形的位置，上下取整行
                 manager.enumerateEnclosingRects(
                     forGlyphRange: piece,
                     withinSelectedGlyphRange: unselected,
                     in: container
                 ) { enclosing, _ in
-                    let rect = CGRect(x: enclosing.minX, y: line.minY, width: enclosing.width, height: line.height)
+                    let rect = CGRect(
+                        x: enclosing.minX + origin.x,
+                        y: line.minY + origin.y,
+                        width: enclosing.width,
+                        height: line.height
+                    )
                     let aligned = self.document.backingAlignedRect(rect, options: .alignAllEdgesNearest)
 
                     result.append((fragment.kind, aligned))
