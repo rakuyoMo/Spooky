@@ -116,6 +116,8 @@ extension RepositoryWindowController {
         let readsRemotes = location.host == nil || session.connectionState == .connected
         let session = session
         let transport = session.engine.transport
+        let sidebarDefaults = sidebarDefaults
+        let initialSidebarVisible = hasRepositoryContent ? isSidebarShown : nil
 
         Task { [weak self] in
             var remotes: [RemoteConfiguration] = []
@@ -124,7 +126,18 @@ extension RepositoryWindowController {
                 remotes = (try? await session.remoteConfigurations()) ?? []
             }
 
-            let variables = CustomToolbarScript.variables(location: location, branch: branch, remotes: remotes)
+            // 启动前优先读取当前窗口最新的侧边栏可见状态，窗口已关时回退到点按时的快照
+            let sidebarVisible = self.map { $0.hasRepositoryContent ? $0.isSidebarShown : nil }
+                ?? initialSidebarVisible
+
+            let variables = CustomToolbarScript.variables(
+                location: location,
+                branch: branch,
+                remotes: remotes,
+                diffView: .current(),
+                sidebarMode: .current(in: sidebarDefaults),
+                sidebarVisible: sidebarVisible
+            )
 
             do {
                 try await CustomToolbarScript.run(
@@ -162,7 +175,7 @@ extension RepositoryWindowController {
 
 extension RepositoryWindowController {
     /// 脚本经 `spooky` 命令发来的请求：通知由 Spooky 发出，Diff 视图与侧边栏模式写入全局偏好，窗口已经关掉也照常生效；
-    /// 对话框挂在点按按钮的窗口上。
+    /// 对话框与侧边栏显隐作用于点按按钮的窗口。
     ///
     /// - Parameters:
     ///   - request: 脚本发来的请求。
@@ -178,14 +191,62 @@ extension RepositoryWindowController {
         case .dialog(let title, let message, let content):
             controller?.showScriptDialog(title: title, message: message, content: content)
 
-        case .diffView(let mode):
+        case .diffView(let action):
+            let mode: DiffViewMode =
+                switch action {
+                case .unified:
+                    .unified
+
+                case .sideBySide:
+                    .sideBySide
+
+                case .toggle:
+                    DiffViewMode.current() == .unified ? .sideBySide : .unified
+                }
+
             UserDefaults.standard.set(mode.rawValue, forKey: DiffViewMode.preferenceKey)
 
-        case .sidebar(let presentation):
-            (controller?.sidebarDefaults ?? .standard).set(
-                presentation.rawValue,
-                forKey: SidebarPresentation.key
-            )
+        case .sidebar(let action):
+            respondToSidebar(action, in: controller)
+        }
+    }
+
+    /// 处理 `spooky sidebar` 请求：模式切换写入全局偏好并立即同步点按按钮的窗口，显隐作用于点按按钮的窗口。
+    ///
+    /// - Parameters:
+    ///   - action: 侧边栏动作。
+    ///   - controller: 点按按钮的窗口；已经关掉时为 nil。
+    private static func respondToSidebar(
+        _ action: CustomToolbarScript.Request.SidebarAction,
+        in controller: RepositoryWindowController?
+    ) {
+        let defaults = controller?.sidebarDefaults ?? .standard
+
+        switch action {
+        case .fixed:
+            defaults.set(SidebarPresentation.fixed.rawValue, forKey: SidebarPresentation.key)
+            controller?.applySidebarPresentation()
+
+        case .floating:
+            defaults.set(SidebarPresentation.floating.rawValue, forKey: SidebarPresentation.key)
+            controller?.applySidebarPresentation()
+
+        case .toggle:
+            let next: SidebarPresentation = SidebarPresentation.current(in: defaults) == .fixed
+                ? .floating
+                : .fixed
+
+            defaults.set(next.rawValue, forKey: SidebarPresentation.key)
+            controller?.applySidebarPresentation()
+
+        case .show:
+            controller?.setSidebarShown(true)
+
+        case .hide:
+            controller?.setSidebarShown(false)
+
+        case .toggleVisibility:
+            controller?.toggleSidebarVisibility()
         }
     }
 

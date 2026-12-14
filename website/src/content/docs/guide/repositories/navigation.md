@@ -33,7 +33,7 @@ The :ui[menu.view] menu switches between the views of the repository:
 
 ## Sidebar presentation {#sidebar-presentation}
 
-Choose :ui[sidebar.presentation] in :ui[app.name > settings.title] › :ui[settings.general]. The same choices are available under :ui[menu.view > sidebar.menu > sidebar.presentation] and the :ui[sidebar.viewSettings] button at the bottom of the sidebar, or from a [toolbar button](/guide/settings/integration/#toolbar-buttons) script with `spooky sidebar`.
+Choose :ui[sidebar.presentation] in :ui[app.name > settings.title] › :ui[settings.general]. The same choices are available under :ui[menu.view > sidebar.menu > sidebar.presentation] and the :ui[sidebar.viewSettings] button at the bottom of the sidebar, and a [toolbar button](/guide/settings/integration/#toolbar-buttons) script can switch modes or show and hide the sidebar with `spooky sidebar`.
 
 :ui[sidebar.presentation.fixed] is the default: the sidebar takes its own column. :ui[sidebar.presentation.floating] overlays the left of the content, leaving the list and details their full width. The choice applies to all repository windows and is saved when you quit. Switching modes keeps each window’s current visibility.
 

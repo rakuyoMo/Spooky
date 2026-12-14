@@ -15,9 +15,9 @@ struct CustomToolbarScriptError: Error {
 ///
 /// 脚本先写进临时目录里的一个文件再执行：第一行以 `#!` 开头时由系统按这一行选解释器，否则交给 `/bin/zsh`。
 /// 本机仓库在仓库根目录运行，服务器仓库在家目录运行；标准输入是空的，标准输出与标准错误合在一起，只在失败时显示。
-/// 脚本可以运行 `spooky` 命令，要 Spooky 发通知、弹出对话框，或切换 Diff 视图与侧边栏模式。
+/// 脚本可以运行 `spooky` 命令，要 Spooky 发通知、弹出对话框，或切换 Diff 视图与侧边栏模式及显隐。
 enum CustomToolbarScript {
-    /// 交给脚本、描述仓库的环境变量；没有值的不设。
+    /// 交给脚本、描述仓库与当前界面状态的环境变量；没有值的不设。
     enum Variable: String, CaseIterable {
         /// 工作区根目录的路径：本机仓库是这台 Mac 上的，服务器仓库是服务器上的。
         case repositoryPath = "SPOOKY_REPOSITORY_PATH"
@@ -42,21 +42,37 @@ enum CustomToolbarScript {
 
         /// 这个远端的获取地址。
         case remoteURL = "SPOOKY_REMOTE_URL"
+
+        /// 当前的全局 Diff 视图：`unified` 或 `side-by-side`。
+        case diffView = "SPOOKY_DIFF_VIEW"
+
+        /// 当前常规版式的侧边栏模式：`fixed` 或 `floating`。
+        case sidebarMode = "SPOOKY_SIDEBAR_MODE"
+
+        /// 当前仓库窗口的侧边栏是否显示：`1` 表示显示，`0` 表示隐藏。
+        case sidebarVisible = "SPOOKY_SIDEBAR_VISIBLE"
     }
 
     /// 失败时留下的输出上限：只留最后这么多字节。
     private static let outputLimit = 64 * 1024
 
-    /// 描述仓库的变量：位置取自仓库，分支、HEAD 与上游取自最近一次读到的状态，远端与地址取自仓库的远端配置。
+    /// 描述仓库与当前界面状态的变量：位置取自仓库，分支、HEAD 与上游取自最近一次读到的状态，远端与地址取自仓库的远端配置，
+    /// Diff 视图、侧边栏模式与显隐取自当前偏好与仓库窗口。
     ///
     /// - Parameters:
     ///   - location: 窗口里的仓库。
     ///   - branch: 最近一次读到的分支状态；还没有读到时为 nil。
     ///   - remotes: 仓库的远端配置；没有读到时为空。
+    ///   - diffView: 当前的全局 Diff 视图；为 nil 时不设。
+    ///   - sidebarMode: 当前常规版式的侧边栏模式；为 nil 时不设。
+    ///   - sidebarVisible: 当前窗口的侧边栏是否显示；为 nil 时不设。
     static func variables(
         location: RepositoryLocation,
         branch: BranchStatus?,
-        remotes: [RemoteConfiguration]
+        remotes: [RemoteConfiguration],
+        diffView: DiffViewMode? = nil,
+        sidebarMode: SidebarPresentation? = nil,
+        sidebarVisible: Bool? = nil
     ) -> [Variable: String] {
         var values: [Variable: String] = [
             .repositoryPath: location.path,
@@ -78,6 +94,23 @@ enum CustomToolbarScript {
 
         values[.remote] = remote?.name
         values[.remoteURL] = remote?.url
+
+        // 写入当前界面状态变量，取值与 spooky 命令参数保持一致
+        values[.diffView] = diffView.map {
+            switch $0 {
+            case .unified: "unified"
+            case .sideBySide: "side-by-side"
+            }
+        }
+
+        values[.sidebarMode] = sidebarMode.map {
+            switch $0 {
+            case .fixed: "fixed"
+            case .floating: "floating"
+            }
+        }
+
+        values[.sidebarVisible] = sidebarVisible.map { $0 ? "1" : "0" }
 
         return values
     }

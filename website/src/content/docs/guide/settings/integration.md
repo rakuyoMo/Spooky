@@ -43,7 +43,7 @@ See [Crash reports](/reference/data-privacy/#crash-reports) for what the report 
 
 A toolbar button runs a script of your own with one click. :ui[app.name > settings.title > settings.toolbar] lists the buttons you’ve made.
 
-::screenshot[The Toolbar page of the Settings window. The table lists Deploy to Staging, Run Tests, Side-by-Side Diff, and Unified Diff, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[The Toolbar page of the Settings window. The table lists Deploy to Staging, Run Tests, and Toggle Diff Layout, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="window"}
 
 - To make one, click the add button. Pick an icon, give it a name, and type the script.
 - To change one, double-click it, or select it and click :ui[toolbarButtons.edit].
@@ -60,7 +60,7 @@ When you click the button:
 - It gets the same variables as Git on this Mac. See [Variables on this Mac](/guide/settings/general/#local-variables).
 - Nothing is shown if it succeeds, unless the script asks Spooky to show something. If it fails, Spooky shows its output and exit status.
 
-The script also gets these variables about the repository. A variable without a value isn’t set.
+The script also gets these variables about the repository and the current window. A variable without a value isn’t set.
 
 | Variable | Value |
 |---|---|
@@ -72,15 +72,18 @@ The script also gets these variables about the repository. A variable without a 
 | `SPOOKY_UPSTREAM` | The upstream of the current branch, such as `origin/main` |
 | `SPOOKY_REMOTE` | The remote the upstream is on. `origin` when there’s no upstream on a remote. |
 | `SPOOKY_REMOTE_URL` | The fetch URL of that remote |
+| `SPOOKY_DIFF_VIEW` | The current diff view: `unified` or `side-by-side` |
+| `SPOOKY_SIDEBAR_MODE` | The regular-layout sidebar mode: `fixed` or `floating` |
+| `SPOOKY_SIDEBAR_VISIBLE` | Whether the sidebar is visible in the current window: `1` or `0` |
 
-The script can also ask Spooky to show something or switch the diff view and sidebar mode, with the `spooky` command:
+The script can also ask Spooky to show something or control the diff view and sidebar, with the `spooky` command:
 
 | Command | What it does |
 |---|---|
 | `spooky notify <title> [<body>]` | Spooky posts a notification. See [System notifications](/guide/advanced/queue-activity/#notifications). |
 | `spooky dialog <title> [<message>] [<content>]` | A dialog opens over the repository window. The content is shown under :ui[toolbarButtons.dialog.details], where you can scroll and copy it. |
-| `spooky diff-view <unified\|side-by-side>` | Switches the diff view to :ui[diff.view.unified] or :ui[diff.view.sideBySide] across all repository windows. See [Unified or side by side](/guide/work/diff/#views). |
-| `spooky sidebar <fixed\|floating>` | Switches the regular-layout sidebar to :ui[sidebar.presentation.fixed] or :ui[sidebar.presentation.floating] across all repository windows. See [Sidebar presentation](/guide/repositories/navigation/#sidebar-presentation). |
+| `spooky diff-view <unified\|side-by-side\|toggle>` | Switches the diff view across all repository windows to :ui[diff.view.unified] or :ui[diff.view.sideBySide], or flips between the two with `toggle`. See [Unified or side by side](/guide/work/diff/#views). |
+| `spooky sidebar <fixed\|floating\|toggle\|show\|hide\|toggle-visibility>` | Switches the regular-layout sidebar across all repository windows (`fixed`, `floating`, or `toggle`), or shows, hides, or toggles the sidebar in the current window (`show`, `hide`, or `toggle-visibility`). See [Sidebar presentation](/guide/repositories/navigation/#sidebar-presentation). |
 
 - Put each part of `notify` and `dialog` in quotes. To show content without a message, leave the message empty, as in `spooky dialog "Done" "" "$log"`.
 - The script goes on running while Spooky handles the command.
@@ -100,20 +103,27 @@ fi
 
 ::screenshot[The dialog the script opens when the deploy fails, with the Spooky icon. The title is Deploy failed and the message is make deploy stopped with an error. Details shows the deploy log. The only button is Close.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
-You can also pair `spooky diff-view` and `spooky sidebar` into two toolbar buttons to switch layouts with one click. One switches to two-column diffs with a floating sidebar:
+You can also toggle between two-column diffs with a hidden floating sidebar and single-column diffs with a visible fixed sidebar using a single button:
 
 ```sh
-spooky diff-view side-by-side
-spooky sidebar floating
+if [ "$SPOOKY_DIFF_VIEW" = "side-by-side" ]; then
+  spooky diff-view unified
+  spooky sidebar fixed
+  spooky sidebar show
+else
+  spooky diff-view side-by-side
+  spooky sidebar floating
+  spooky sidebar hide
+fi
 ```
 
-::screenshot[The Edit Toolbar Button dialog for Side-by-Side Diff. The icon is a split view. The script calls spooky diff-view side-by-side and spooky sidebar floating. The buttons are Cancel and Save.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+::screenshot[The Edit Toolbar Button dialog for Toggle Diff Layout. The icon is a split view. The script checks SPOOKY_DIFF_VIEW and switches between unified diff with a visible fixed sidebar and side-by-side diff with a hidden floating sidebar. The buttons are Cancel and Save.]{name="settings-toolbar-buttons-layout" frame="dialog"}
 
-The other switches back to single-column diffs with a fixed sidebar:
+To flip the diff view and sidebar mode without checking the current state, use `toggle`:
 
 ```sh
-spooky diff-view unified
-spooky sidebar fixed
+spooky diff-view toggle
+spooky sidebar toggle
 ```
 
 :::note[Server repositories]

@@ -33,7 +33,7 @@ description: "使用視窗與標籤頁、上一頁與下一頁、快速操作、
 
 ## 側邊欄的呈現方式 {#sidebar-presentation}
 
-在 :ui[app.name > settings.title] › :ui[settings.general] 的 :ui[sidebar.presentation] 中選擇。:ui[menu.view > sidebar.menu > sidebar.presentation] 和側邊欄底部的 :ui[sidebar.viewSettings] 也提供相同選項，也可以在 [工具欄按鈕](/guide/settings/integration/#toolbar-buttons) 的腳本裡用 `spooky sidebar` 切換。
+在 :ui[app.name > settings.title] › :ui[settings.general] 的 :ui[sidebar.presentation] 中選擇。:ui[menu.view > sidebar.menu > sidebar.presentation] 和側邊欄底部的 :ui[sidebar.viewSettings] 也提供相同選項，也可以在 [工具欄按鈕](/guide/settings/integration/#toolbar-buttons) 的腳本裡用 `spooky sidebar` 切換模式或控制顯隱。
 
 預設的 :ui[sidebar.presentation.fixed] 讓側邊欄獨佔一欄。:ui[sidebar.presentation.floating] 將它疊在主內容左側，列表與詳細資訊繼續使用完整寬度。此選擇適用於所有儲存庫視窗，結束 App 後也會保留。切換模式時，各視窗維持原本的顯示或隱藏狀態。
 

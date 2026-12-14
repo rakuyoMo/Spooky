@@ -283,23 +283,38 @@ extension RepositoryWindowController {
         }
     }
 
-    /// View › Hide / Show Sidebar（⌃⌘S）：常规版式收起或展开外层侧边栏，极窄版式显示或收起盖在主视图上的侧边栏。
-    @objc
-    func toggleSidebarVisibility() {
-        guard !showsManager, session.repository != nil else {
+    /// 显示或隐藏当前仓库窗口的侧边栏：固定模式收起或展开外层侧边栏，悬浮模式与极窄版式显示或收起浮层侧边栏。
+    ///
+    /// - Parameter shown: 是否显示侧边栏。
+    func setSidebarShown(_ shown: Bool) {
+        guard !showsManager, session.repository != nil, hasRepositoryContent else {
             return
         }
 
-        // 极窄版式没有外层分栏，切换覆盖在主视图上的侧边栏
+        // 悬浮模式与极窄版式没有外层分栏，切换覆盖在主视图上的侧边栏
         if overlayContent != nil {
-            setCompactSidebarShown(!compactNavigation.showsSidebar)
+            guard isSidebarShown != shown else {
+                return
+            }
+
+            setCompactSidebarShown(shown)
             return
         }
 
-        outerSplit?.splitViewItems.first?.isCollapsed.toggle()
+        guard let item = outerSplit?.splitViewItems.first, item.isCollapsed == shown else {
+            return
+        }
+
+        item.isCollapsed = !shown
         regularSidebarShown = isSidebarShown
         settleRegularSplitWidths()
         updateToolbarItems()
+    }
+
+    /// View › Hide / Show Sidebar（⌃⌘S）：常规版式收起或展开外层侧边栏，极窄版式显示或收起盖在主视图上的侧边栏。
+    @objc
+    func toggleSidebarVisibility() {
+        setSidebarShown(!isSidebarShown)
     }
 
     /// View › Window Layout 与侧边栏显示开关的可用性，并同步勾选状态与菜单标题；动作不属于本组时为 nil。

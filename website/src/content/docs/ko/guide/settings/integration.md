@@ -43,7 +43,7 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 
 도구 막대 버튼은 직접 작성한 스크립트를 클릭 한 번으로 실행합니다. :ui[app.name > settings.title > settings.toolbar]에 만든 버튼이 나열됩니다.
 
-::screenshot[설정 윈도우의 도구 막대 페이지. 표에는 스테이징에 배포, 테스트 실행, 나란히 비교, 한 열로 비교가 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[설정 윈도우의 도구 막대 페이지. 표에는 스테이징에 배포, 테스트 실행, Diff 레이아웃 전환이 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="window"}
 
 - 버튼을 만들려면 추가 버튼을 클릭합니다. 아이콘을 고르고, 이름을 붙이고, 스크립트를 입력합니다.
 - 버튼을 바꾸려면 이중 클릭하거나, 선택한 다음 :ui[toolbarButtons.edit]을 클릭합니다.
@@ -60,7 +60,7 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 - 이 Mac의 Git과 같은 변수를 받습니다. [이 Mac의 변수](/guide/settings/general/#local-variables)를 참고하세요.
 - 성공하면 스크립트가 Spooky에 표시를 요청하지 않는 한 아무것도 표시되지 않습니다. 실패하면 Spooky가 스크립트의 출력과 종료 상태를 보여 줍니다.
 
-스크립트는 저장소에 관한 다음 변수도 받습니다. 값이 없는 변수는 설정되지 않습니다.
+스크립트는 저장소와 현재 윈도우에 관한 다음 변수도 받습니다. 값이 없는 변수는 설정되지 않습니다.
 
 | 변수 | 값 |
 |---|---|
@@ -72,15 +72,18 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 | `SPOOKY_UPSTREAM` | 현재 브랜치의 업스트림입니다. 예를 들면 `origin/main`입니다. |
 | `SPOOKY_REMOTE` | 업스트림이 있는 원격입니다. 원격에 업스트림이 없으면 `origin`입니다. |
 | `SPOOKY_REMOTE_URL` | 그 원격의 가져오기 URL |
+| `SPOOKY_DIFF_VIEW` | 현재 Diff 보기: `unified` 또는 `side-by-side` |
+| `SPOOKY_SIDEBAR_MODE` | 일반 레이아웃의 사이드바 표시 방식: `fixed` 또는 `floating` |
+| `SPOOKY_SIDEBAR_VISIBLE` | 현재 윈도우의 사이드바 표시 여부: `1` 또는 `0` |
 
-스크립트는 `spooky` 명령으로 알림이나 대화상자를 띄우거나, Diff 보기와 사이드바 표시 방식을 바꿀 수도 있습니다.
+스크립트는 `spooky` 명령으로 알림이나 대화상자를 띄우거나, Diff 보기와 사이드바를 제어할 수도 있습니다.
 
 | 명령 | 하는 일 |
 |---|---|
 | `spooky notify <제목> [<본문>]` | Spooky가 알림을 보냅니다. [시스템 알림](/guide/advanced/queue-activity/#notifications)을 참고하세요. |
 | `spooky dialog <제목> [<설명>] [<내용>]` | 저장소 윈도우에 대화상자가 열립니다. 내용은 :ui[toolbarButtons.dialog.details]에 표시되며, 스크롤하거나 복사할 수 있습니다. |
-| `spooky diff-view <unified\|side-by-side>` | 모든 저장소 창에서 Diff 보기를 :ui[diff.view.unified] 또는 :ui[diff.view.sideBySide]로 전환합니다. [한 열과 두 열](/guide/work/diff/#views)을 참고하세요. |
-| `spooky sidebar <fixed\|floating>` | 모든 저장소 창에서 일반 레이아웃의 사이드바를 :ui[sidebar.presentation.fixed] 또는 :ui[sidebar.presentation.floating]으로 전환합니다. [사이드바 표시 방식](/guide/repositories/navigation/#sidebar-presentation)을 참고하세요. |
+| `spooky diff-view <unified\|side-by-side\|toggle>` | 모든 저장소 창에서 Diff 보기를 :ui[diff.view.unified] 또는 :ui[diff.view.sideBySide]로 전환하거나, `toggle`로 두 보기 사이를 오갑니다. [한 열과 두 열](/guide/work/diff/#views)을 참고하세요. |
+| `spooky sidebar <fixed\|floating\|toggle\|show\|hide\|toggle-visibility>` | 모든 저장소 창에서 일반 레이아웃의 사이드바 방식(`fixed`, `floating`, `toggle`)을 전환하거나, `show`, `hide`, `toggle-visibility`로 현재 창의 사이드바를 표시하거나 가립니다. [사이드바 표시 방식](/guide/repositories/navigation/#sidebar-presentation)을 참고하세요. |
 
 - `notify`와 `dialog`의 각 항목은 따옴표로 감쌉니다. 설명 없이 내용만 보여 주려면 `spooky dialog "완료" "" "$log"`처럼 설명을 비워 둡니다.
 - Spooky가 명령을 처리하는 동안에도 스크립트는 계속 실행됩니다.
@@ -100,20 +103,27 @@ fi
 
 ::screenshot[배포에 실패했을 때 스크립트가 여는 대화상자로, Spooky 아이콘이 있습니다. 제목은 배포 실패, 설명은 make deploy가 오류로 멈췄습니다이고, 세부 정보에 배포 로그가 표시됩니다. 버튼은 닫기 하나뿐입니다.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
-`spooky diff-view`와 `spooky sidebar`를 조합한 버튼 두 개를 만들면 클릭 한 번으로 화면 구성을 전환할 수 있습니다. 하나는 두 열 Diff와 플로팅 사이드바로 전환합니다.
+버튼 하나로 “두 열 Diff + 숨긴 플로팅 사이드바”와 “한 열 Diff + 표시한 고정 사이드바” 사이를 오갈 수도 있습니다.
 
 ```sh
-spooky diff-view side-by-side
-spooky sidebar floating
+if [ "$SPOOKY_DIFF_VIEW" = "side-by-side" ]; then
+  spooky diff-view unified
+  spooky sidebar fixed
+  spooky sidebar show
+else
+  spooky diff-view side-by-side
+  spooky sidebar floating
+  spooky sidebar hide
+fi
 ```
 
-::screenshot[나란히 비교 버튼의 도구 막대 버튼 편집 대화상자. 아이콘은 좌우 분할입니다. 스크립트는 spooky diff-view side-by-side와 spooky sidebar floating을 호출합니다. 버튼은 취소와 저장입니다.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+::screenshot[Diff 레이아웃 전환 버튼의 도구 막대 버튼 편집 대화상자. 아이콘은 좌우 분할입니다. 스크립트는 SPOOKY_DIFF_VIEW를 확인해 한 열 Diff와 표시한 고정 사이드바, 두 열 Diff와 숨긴 플로팅 사이드바 사이를 전환합니다. 버튼은 취소와 저장입니다.]{name="settings-toolbar-buttons-layout" frame="dialog"}
 
-다른 하나는 한 열 Diff와 고정 사이드바로 되돌립니다.
+현재 상태를 확인하지 않고 Diff 보기와 사이드바 표시 방식만 바로 뒤집으려면 `toggle` 두 줄이면 됩니다.
 
 ```sh
-spooky diff-view unified
-spooky sidebar fixed
+spooky diff-view toggle
+spooky sidebar toggle
 ```
 
 :::note[서버 저장소]
