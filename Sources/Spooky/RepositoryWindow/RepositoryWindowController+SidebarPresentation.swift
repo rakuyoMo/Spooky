@@ -70,7 +70,7 @@ extension RepositoryWindowController {
             queue: .main
         ) { [weak self] _ in
             // 偏好也可能由后台任务写入，容器迁移统一在主线程执行。
-            MainActor.assumeIsolated { self?.sidebarPresentationChanged() }
+            MainActor.assumeIsolated { self?.applySidebarPresentation() }
         }
     }
 
@@ -124,13 +124,8 @@ extension RepositoryWindowController {
         }
     }
 
-}
-
-// MARK: - Private
-
-extension RepositoryWindowController {
-    /// 在常规版式中保留当前主视图与侧边栏显隐，只更换布局容器。
-    private func sidebarPresentationChanged() {
+    /// 在常规版式中保留当前主视图与侧边栏显隐，按最新偏好更换布局容器。
+    func applySidebarPresentation() {
         guard
             !showsManager, session.repository != nil, layout == .regular,
             hasRepositoryContent,

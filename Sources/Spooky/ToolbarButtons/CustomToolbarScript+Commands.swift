@@ -7,17 +7,50 @@ import SpookyMacAdapters
 extension CustomToolbarScript {
     /// 脚本经 `spooky` 命令发给 Spooky 的请求。
     enum Request: Equatable, Sendable {
+        /// `spooky diff-view` 支持的动作。
+        enum DiffViewAction: String, Equatable, Sendable {
+            /// 切换到单栏 Diff。
+            case unified
+
+            /// 切换到两栏 Diff。
+            case sideBySide = "side-by-side"
+
+            /// 在单栏与两栏之间切换。
+            case toggle
+        }
+
+        /// `spooky sidebar` 支持的动作。
+        enum SidebarAction: String, Equatable, Sendable {
+            /// 切换到固定分栏模式。
+            case fixed
+
+            /// 切换到悬浮模式。
+            case floating
+
+            /// 在固定与悬浮之间切换。
+            case toggle
+
+            /// 在当前仓库窗口显示侧边栏。
+            case show
+
+            /// 在当前仓库窗口隐藏侧边栏。
+            case hide
+
+            /// 在当前仓库窗口切换侧边栏显隐。
+            case toggleVisibility = "toggle-visibility"
+        }
+
         /// `spooky notify <标题> [<正文>]`：由 Spooky 发一条系统通知。
         case notify(title: String, body: String)
 
         /// `spooky dialog <标题> [<说明>] [<内容>]`：在点按按钮的仓库窗口上弹出对话框。
         case dialog(title: String, message: String, content: String)
 
-        /// `spooky diff-view <unified|side-by-side>`：切换全局 Diff 视图。
-        case diffView(DiffViewMode)
+        /// `spooky diff-view <unified|side-by-side|toggle>`：切换全局 Diff 视图。
+        case diffView(DiffViewAction)
 
-        /// `spooky sidebar <fixed|floating>`：切换常规版式的侧边栏模式。
-        case sidebar(SidebarPresentation)
+        /// `spooky sidebar <fixed|floating|toggle|show|hide|toggle-visibility>`：切换侧边栏模式或当前窗口显隐。
+        case sidebar(SidebarAction)
 
         /// 按 `spooky` 的参数认出请求：第一个是子命令，其后依次是各项，没给的项为空。
         ///
@@ -36,38 +69,18 @@ extension CustomToolbarScript {
                 self = .dialog(title: value(1), message: value(2), content: value(3))
 
             case "diff-view":
-                guard arguments.count == 2 else {
+                guard arguments.count == 2, let action = DiffViewAction(rawValue: arguments[1]) else {
                     return nil
                 }
 
-                // 将命令行参数映射为全局 Diff 视图枚举
-                switch arguments[1] {
-                case "unified":
-                    self = .diffView(.unified)
-
-                case "side-by-side":
-                    self = .diffView(.sideBySide)
-
-                default:
-                    return nil
-                }
+                self = .diffView(action)
 
             case "sidebar":
-                guard arguments.count == 2 else {
+                guard arguments.count == 2, let action = SidebarAction(rawValue: arguments[1]) else {
                     return nil
                 }
 
-                // 将命令行参数映射为常规版式侧边栏呈现方式
-                switch arguments[1] {
-                case "fixed":
-                    self = .sidebar(.fixed)
-
-                case "floating":
-                    self = .sidebar(.floating)
-
-                default:
-                    return nil
-                }
+                self = .sidebar(action)
 
             default:
                 return nil
@@ -90,13 +103,13 @@ extension CustomToolbarScript {
             notify:[23] | dialog:[234]) [ -n "$2" ] ;;
             diff-view:2)
                 case "$2" in
-                unified | side-by-side) true ;;
+                unified | side-by-side | toggle) true ;;
                 *) false ;;
                 esac
                 ;;
             sidebar:2)
                 case "$2" in
-                fixed | floating) true ;;
+                fixed | floating | toggle | show | hide | toggle-visibility) true ;;
                 *) false ;;
                 esac
                 ;;
@@ -104,8 +117,8 @@ extension CustomToolbarScript {
             esac || {
                 echo 'usage: spooky notify <title> [<body>]' >&2
                 echo '       spooky dialog <title> [<message>] [<content>]' >&2
-                echo '       spooky diff-view <unified|side-by-side>' >&2
-                echo '       spooky sidebar <fixed|floating>' >&2
+                echo '       spooky diff-view <unified|side-by-side|toggle>' >&2
+                echo '       spooky sidebar <fixed|floating|toggle|show|hide|toggle-visibility>' >&2
                 exit 2
             }
             request=$(mktemp \(quoted)/request.XXXXXX) || exit 1
