@@ -56,6 +56,59 @@ struct DiffTextLayoutTests {
 
         try expectAccessibility()
     }
+
+    /// 两栏词级片段按实际 glyph 坐标转成正文视图坐标，覆盖软折行与单字符变更。
+    @Test("两栏词级底色使用正文视图坐标")
+    func wordFragmentRects() throws {
+        let hunk = try Self.hunk(
+            "@@ -1,2 +1,2 @@\n-let value = a2\n-let next = 2\n+let value = a3\n+let next = 3\n"
+        )
+        let fragments = DiffWordFragment.fragments(in: hunk)
+
+        // 两侧都用生产逐词结果，窄栏让目标片段落在软折行之后。
+        for side in [DiffHunkSegment.Side.old, .new] {
+            let view = DiffHunkTextContainer()
+            view.show(
+                hunk: hunk,
+                side: side,
+                style: Self.style,
+                syntax: nil,
+                fragments: fragments
+            )
+            view.frame = CGRect(x: 0, y: 0, width: 105, height: 1)
+            _ = view.measure(width: 105)
+
+            let manager = try #require(view.document.layoutManager)
+            let rows = try #require(view.content?.rows)
+
+            #expect(rows.count == 2)
+
+            for row in rows {
+                let rect = try #require(view.fragmentRects(of: row).first?.rect)
+                let fragment = try #require(row.fragments.first)
+                let glyphs = manager.glyphRange(
+                    forCharacterRange: fragment.range,
+                    actualCharacterRange: nil
+                )
+                let glyph = glyphs.location
+                let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let location = manager.location(forGlyphAt: glyph)
+                let expectedX = view.document.backingAlignedRect(
+                    CGRect(
+                        x: line.minX + location.x + view.document.textContainerOrigin.x,
+                        y: 0,
+                        width: 0,
+                        height: 0
+                    ),
+                    options: .alignAllEdgesNearest
+                ).minX
+
+                // glyph 的位置取自真实布局，避免用行号或固定偏移估算片段起点。
+                #expect(rect.minX == expectedX)
+                #expect(rect.minY > view.document.textContainerOrigin.y)
+            }
+        }
+    }
 }
 
 // MARK: - Private
