@@ -1,5 +1,5 @@
-import Foundation
 import ApplicationServices
+import Foundation
 import Testing
 
 @testable import Spooky

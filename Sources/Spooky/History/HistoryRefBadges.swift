@@ -45,8 +45,8 @@ struct HistoryRefBadges: View {
     }
 
     /// 零尺寸测量项切换为空白且不进入辅助功能，正常尺寸仍保留原徽标。
-    private func measurementBadge<Content: View>(
-        @ViewBuilder content: () -> Content
+    private func measurementBadge(
+        @ViewBuilder content: () -> some View
     ) -> some View {
         ViewThatFits(in: .horizontal) {
             content()
