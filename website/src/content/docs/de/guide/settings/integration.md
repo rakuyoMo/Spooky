@@ -43,7 +43,7 @@ Was der Bericht enthält, lesen Sie unter [Absturzberichte](/reference/data-priv
 
 Eine Symbolleistentaste führt mit einem Klick ein eigenes Skript aus. :ui[app.name > settings.title > settings.toolbar] listet die Tasten auf, die Sie angelegt haben.
 
-::screenshot[Die Seite „Symbolleiste“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“ und „Im Browser öffnen“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[Die Seite „Symbolleiste“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“, „Nebeneinander“ und „Zusammengeführt“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="window"}
 
 - Zum Anlegen klicken Sie auf die Hinzufügen-Taste. Wählen Sie ein Symbol, geben Sie einen Namen ein und schreiben Sie das Skript.
 - Zum Ändern doppelklicken Sie auf die Taste, oder wählen Sie sie aus und klicken Sie auf :ui[toolbarButtons.edit].
@@ -73,15 +73,17 @@ Das Skript erhält außerdem diese Variablen zum Repository. Eine Variable ohne 
 | `SPOOKY_REMOTE` | Das Remote, auf dem der Upstream liegt. `origin`, wenn es keinen Upstream auf einem Remote gibt. |
 | `SPOOKY_REMOTE_URL` | Die URL dieses Remotes zum Abrufen |
 
-Mit dem Befehl `spooky` kann das Skript Spooky außerdem bitten, etwas anzuzeigen:
+Mit dem Befehl `spooky` kann das Skript Spooky außerdem bitten, etwas anzuzeigen oder Diff-Ansicht und Seitenleistenmodus umzuschalten:
 
 | Befehl | Wirkung |
 |---|---|
 | `spooky notify <Titel> [<Text>]` | Spooky sendet eine Mitteilung. Siehe [Systemmitteilungen](/guide/advanced/queue-activity/#notifications). |
 | `spooky dialog <Titel> [<Beschreibung>] [<Inhalt>]` | Über dem Repository-Fenster öffnet sich ein Dialog. Der Inhalt steht unter :ui[toolbarButtons.dialog.details], wo Sie ihn scrollen und kopieren können. |
+| `spooky diff-view <unified\|side-by-side>` | Schaltet die Diff-Ansicht in allen Repository-Fenstern auf :ui[diff.view.unified] oder :ui[diff.view.sideBySide]. Siehe [Eine Spalte oder zwei](/guide/work/diff/#views). |
+| `spooky sidebar <fixed\|floating>` | Schaltet die Seitenleiste im normalen Layout in allen Repository-Fenstern auf :ui[sidebar.presentation.fixed] oder :ui[sidebar.presentation.floating]. Siehe [Darstellung der Seitenleiste](/guide/repositories/navigation/#sidebar-presentation). |
 
-- Setzen Sie jeden Teil in Anführungszeichen. Um Inhalt ohne Beschreibung zu zeigen, lassen Sie die Beschreibung leer, etwa `spooky dialog "Fertig" "" "$log"`.
-- Während die Mitteilung oder der Dialog zu sehen ist, läuft das Skript weiter.
+- Setzen Sie jeden Teil von `notify` und `dialog` in Anführungszeichen. Um Inhalt ohne Beschreibung zu zeigen, lassen Sie die Beschreibung leer, etwa `spooky dialog "Fertig" "" "$log"`.
+- Während Spooky den Befehl ausführt, läuft das Skript weiter.
 - Wie die Variablen oben steht der Befehl nur dem Skript und den Programmen zur Verfügung, die es startet. Im Terminal erscheint „command not found“.
 - Auch Skripte in anderen Sprachen können ihn ausführen. In Python etwa: `subprocess.run(["spooky", "notify", "Fertig"])`.
 - Wird der Befehl falsch verwendet, gibt er aus, wie er richtig verwendet wird, und endet mit Status 2.
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[Das Dialogfenster, das das Skript öffnet, wenn die Bereitstellung fehlschlägt, mit dem Spooky-Symbol. Der Titel ist „Bereitstellung fehlgeschlagen“, die Beschreibung „make deploy ist mit einem Fehler abgebrochen.“ Unter „Details“ steht das Protokoll der Bereitstellung. Die einzige Taste dient zum Schließen.]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+Sie können `spooky diff-view` und `spooky sidebar` auch auf zwei Tasten verteilen, um die Darstellung mit einem Klick zu wechseln. Die erste schaltet auf zweispaltige Diffs mit schwebender Seitenleiste:
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[Das Dialogfenster „Taste bearbeiten“ für „Nebeneinander“. Das Symbol ist eine geteilte Ansicht. Das Skript ruft spooky diff-view side-by-side und spooky sidebar floating auf. Die Tasten dienen zum Abbrechen und zum Sichern.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+Die zweite schaltet zurück auf einspaltige Diffs mit fester Seitenleiste:
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[Server-Repositorys]
 Auch dann läuft das Skript auf diesem Mac, in Ihrem Benutzerordner. Um Befehle auf dem Server auszuführen, verwenden Sie ssh mit den Variablen oben. Zum Beispiel:

@@ -43,7 +43,7 @@ Spooky 上次意外退出时，下次启动会问要不要报告这次崩溃。�
 
 工具栏按钮点一下就运行你自己写的脚本。:ui[app.name > settings.title > settings.toolbar] 列出你建的按钮。
 
-::screenshot[设置窗口的工具栏页。表格列出 “部署到预发布环境” “运行测试” 与 “在浏览器中打开”，每一行有按钮的图标与脚本的第一行。表格下方有添加与移除按钮，右边是 “编辑…” 按钮。]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[设置窗口的工具栏页。表格列出 “部署到预发布环境” “运行测试” “两栏对比” 与 “单栏视图”，每一行有按钮的图标与脚本的第一行。表格下方有添加与移除按钮，右边是 “编辑…” 按钮。]{name="settings-toolbar-buttons" frame="window"}
 
 - 想建一个，点添加按钮，选个图标，起个名称，再写上脚本。
 - 想改一个，连按它，或者选中它再点 :ui[toolbarButtons.edit]。
@@ -73,15 +73,17 @@ Spooky 上次意外退出时，下次启动会问要不要报告这次崩溃。�
 | `SPOOKY_REMOTE` | 上游所在的远端。没有远端上的上游时是 `origin`。 |
 | `SPOOKY_REMOTE_URL` | 这个远端的获取地址 |
 
-脚本还可以用 `spooky` 命令，让 Spooky 显示点东西：
+脚本还可以用 `spooky` 命令，让 Spooky 显示点东西，或者切换 Diff 视图与侧边栏模式：
 
 | 命令 | 作用 |
 |---|---|
 | `spooky notify <标题> [<正文>]` | Spooky 发一条通知。见 [系统通知](/guide/advanced/queue-activity/#notifications)。 |
 | `spooky dialog <标题> [<说明>] [<内容>]` | 仓库窗口上弹出一个对话框。内容显示在 :ui[toolbarButtons.dialog.details] 里，可以滚动和复制。 |
+| `spooky diff-view <unified\|side-by-side>` | 在所有仓库窗口里，把 Diff 视图切到 :ui[diff.view.unified] 或 :ui[diff.view.sideBySide]。见 [单栏与两栏](/guide/work/diff/#views)。 |
+| `spooky sidebar <fixed\|floating>` | 在所有仓库窗口里，把常规版式的侧边栏切到 :ui[sidebar.presentation.fixed] 或 :ui[sidebar.presentation.floating]。见 [侧边栏的呈现方式](/guide/repositories/navigation/#sidebar-presentation)。 |
 
-- 每一项都用引号括起来。只想显示内容、不要说明时，说明留空，比如 `spooky dialog "完成" "" "$log"`。
-- 通知或对话框显示时，脚本照常往下运行。
+- `notify` 与 `dialog` 的每一项都用引号括起来。只想显示内容、不要说明时，说明留空，比如 `spooky dialog "完成" "" "$log"`。
+- Spooky 处理命令时，脚本照常往下运行。
 - 与上面的变量一样，这个命令只有脚本与它启动的程序能用。在终端里运行，会提示 “command not found”。
 - 别的语言写的脚本也能运行它。比如 Python 里：`subprocess.run(["spooky", "notify", "完成"])`。
 - 用法不对时，命令会写出正确的用法，并以状态 2 退出。
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[部署失败时脚本弹出的对话框，带 Spooky 的图标。标题是 “部署失败”，说明是 make deploy 出错停下了，“详细信息” 里是部署的日志。只有一个 “关闭” 按钮。]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+也可以把 `spooky diff-view` 和 `spooky sidebar` 配成两个按钮，点一下就切换版面。一个切到两栏 Diff 配悬浮侧边栏：
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[“两栏对比” 的编辑工具栏按钮对话框。图标是左右分栏。脚本依次调用 spooky diff-view side-by-side 与 spooky sidebar floating。按钮是 “取消” 与 “保存”。]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+另一个切回单栏 Diff 配固定侧边栏：
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[服务器仓库]
 脚本同样在这台 Mac 上运行，工作目录是个人文件夹。想在服务器上执行命令，就用 ssh 加上面的变量。例如：

@@ -43,7 +43,7 @@ Consulta en [Informes de fallos](/reference/data-privacy/#crash-reports) qué co
 
 Un botón de la barra de herramientas ejecuta un script tuyo con un clic. :ui[app.name > settings.title > settings.toolbar] muestra los botones que has creado.
 
-::screenshot[La página Barra de herramientas de la ventana de ajustes. La tabla muestra Desplegar en preproducción, Ejecutar pruebas y Abrir en el navegador, cada uno con su icono y la primera línea de su script. Debajo de la tabla están los botones de añadir y de eliminar, y a la derecha hay un botón para editar.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[La página Barra de herramientas de la ventana de ajustes. La tabla muestra Desplegar en preproducción, Ejecutar pruebas, En paralelo y Vista unificada, cada uno con su icono y la primera línea de su script. Debajo de la tabla están los botones de añadir y de eliminar, y a la derecha hay un botón para editar.]{name="settings-toolbar-buttons" frame="window"}
 
 - Para crear uno, haz clic en el botón de añadir. Elige un icono, ponle un nombre y escribe el script.
 - Para cambiar uno, haz doble clic en él, o selecciónalo y haz clic en :ui[toolbarButtons.edit].
@@ -73,15 +73,17 @@ El script recibe además estas variables sobre el repositorio. Una variable sin 
 | `SPOOKY_REMOTE` | El remoto en el que está el upstream. `origin` cuando no hay un upstream en un remoto. |
 | `SPOOKY_REMOTE_URL` | La URL de fetch de ese remoto |
 
-El script también puede pedirle a Spooky que muestre algo, con el comando `spooky`:
+El script también puede pedirle a Spooky que muestre algo o cambie la vista del diff y el modo de la barra lateral, con el comando `spooky`:
 
 | Comando | Qué hace |
 |---|---|
 | `spooky notify <título> [<texto>]` | Spooky envía una notificación. Consulta [Notificaciones del sistema](/guide/advanced/queue-activity/#notifications). |
 | `spooky dialog <título> [<mensaje>] [<contenido>]` | Se abre un cuadro de diálogo sobre la ventana del repositorio. El contenido aparece en :ui[toolbarButtons.dialog.details], donde puedes desplazarte por él y copiarlo. |
+| `spooky diff-view <unified\|side-by-side>` | Cambia la vista del diff a :ui[diff.view.unified] o a :ui[diff.view.sideBySide] en todas las ventanas de repositorio. Consulta [En una columna o en dos](/guide/work/diff/#views). |
+| `spooky sidebar <fixed\|floating>` | Cambia la barra lateral en la disposición normal a :ui[sidebar.presentation.fixed] o a :ui[sidebar.presentation.floating] en todas las ventanas de repositorio. Consulta [Presentación de la barra lateral](/guide/repositories/navigation/#sidebar-presentation). |
 
-- Pon cada parte entre comillas. Para mostrar contenido sin mensaje, deja el mensaje vacío, como en `spooky dialog "Listo" "" "$log"`.
-- El script sigue ejecutándose mientras se muestra la notificación o el cuadro de diálogo.
+- Pon cada parte de `notify` y `dialog` entre comillas. Para mostrar contenido sin mensaje, deja el mensaje vacío, como en `spooky dialog "Listo" "" "$log"`.
+- El script sigue ejecutándose mientras Spooky atiende el comando.
 - Al igual que las variables de arriba, el comando solo está disponible para el script y los programas que este inicia. En un terminal, aparece “command not found”.
 - Los scripts en otros lenguajes también pueden ejecutarlo. En Python, por ejemplo: `subprocess.run(["spooky", "notify", "Listo"])`.
 - Si el comando se usa mal, muestra cómo usarlo y termina con el código 2.
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[El diálogo que abre el script cuando falla el despliegue, con el icono de Spooky. El título es Ha fallado el despliegue y el mensaje, make deploy se ha detenido con un error. En Detalles aparece el registro del despliegue. El único botón es para cerrar.]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+También puedes combinar `spooky diff-view` y `spooky sidebar` en dos botones para cambiar la disposición con un clic. Uno cambia a diffs en dos columnas con la barra lateral flotante:
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[El diálogo Editar botón de la barra de herramientas de En paralelo. El icono es una vista dividida. El script llama a spooky diff-view side-by-side y a spooky sidebar floating. Los botones son para cancelar y guardar.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+El otro vuelve a diffs en una columna con la barra lateral fija:
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[Repositorios de servidor]
 El script también se ejecuta en este Mac, en tu carpeta de inicio. Para ejecutar comandos en el servidor, usa ssh con las variables de arriba. Por ejemplo:

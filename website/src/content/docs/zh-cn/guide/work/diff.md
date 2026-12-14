@@ -37,7 +37,7 @@ Diff 有两种视图：
 - 两栏一起滚，只有一条滚动条。同一组改动里，较短的一栏停住等另一栏，两栏的这一组在上方约三分之一处对齐。
 - 不显示块的标题行。两个块之间没改的行折叠成一行，一条波浪线横贯这一行，比如 :ui[diff.unchangedLines]{1="12"}。点一下，这些行就在原处展开。
 
-要切换，从 :ui[menu.view > diff.viewMenu] 里选一种。也可以打开 :ui[app.name > settings.title] › :ui[settings.text]，在 :ui[text.diffView] 一行点一张图。
+要切换，从 :ui[menu.view > diff.viewMenu] 里选一种。也可以打开 :ui[app.name > settings.title] › :ui[settings.text]，在 :ui[text.diffView] 一行点一张图，或者在 [工具栏按钮](/guide/settings/integration/#toolbar-buttons) 的脚本里运行 `spooky diff-view`。
 
 选好的视图到处都生效：所有仓库、工作区和历史里都一样。有两处的 Diff 始终是 :ui[diff.view.unified]：
 

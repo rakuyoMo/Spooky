@@ -37,7 +37,7 @@ In the :ui[diff.view.sideBySide] view:
 - The two sides scroll together, with one scroll bar. In a change, the shorter side stops and waits for the other, and the two line up about a third of the way down.
 - There are no chunk header lines. Between two chunks, the unchanged lines fold into one row with a wavy line across it, such as :ui[diff.unchangedLines]{1="12"}. Click the row to show those lines in place.
 
-To switch, choose a view from :ui[menu.view > diff.viewMenu]. Or open :ui[app.name > settings.title] › :ui[settings.text] and click a picture in the :ui[text.diffView] row.
+To switch, choose a view from :ui[menu.view > diff.viewMenu]. Or open :ui[app.name > settings.title] › :ui[settings.text] and click a picture in the :ui[text.diffView] row. You can also switch with `spooky diff-view` in a [toolbar button](/guide/settings/integration/#toolbar-buttons) script.
 
 The view applies everywhere: in all repositories, in the Working Copy, and in the history. Two diffs always use the :ui[diff.view.unified] view:
 

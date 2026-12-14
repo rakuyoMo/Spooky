@@ -37,7 +37,7 @@ description: "ファイルの変更の読み方、差分の表示の調整、フ
 - 2 つの列は 1 本のスクロールバーで一緒にスクロールします。1 つの変更の中では短い方の列が止まってもう片方を待ち、変更は上から約 3 分の 1 の位置でそろいます。
 - ブロックの見出しの行はありません。2 つのブロックの間の変更のない行は、波線が横切る 1 行にまとめられ、:ui[diff.unchangedLines]{1="12"} のように表示されます。クリックすると、その場で展開されます。
 
-切り替えるには、:ui[menu.view > diff.viewMenu] から選びます。:ui[app.name > settings.title] › :ui[settings.text] を開き、:ui[text.diffView] の行の絵をクリックしても切り替えられます。
+切り替えるには、:ui[menu.view > diff.viewMenu] から選びます。:ui[app.name > settings.title] › :ui[settings.text] を開き、:ui[text.diffView] の行の絵をクリックしても切り替えられます。[ツールバーボタン](/guide/settings/integration/#toolbar-buttons)のスクリプトから `spooky diff-view` で切り替えることもできます。
 
 選んだ表示は、すべてのリポジトリ、作業コピー、履歴のどこにでも適用されます。次の 2 つの差分は、常に :ui[diff.view.unified] です。
 

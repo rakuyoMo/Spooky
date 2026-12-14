@@ -37,7 +37,7 @@ In der Ansicht :ui[diff.view.sideBySide] gilt:
 - Beide Seiten scrollen zusammen, mit einer Scrollleiste. Innerhalb einer Änderung hält die kürzere Seite an und wartet auf die andere, und die beiden stehen etwa ein Drittel unterhalb des oberen Rands auf gleicher Höhe.
 - Es gibt keine Kopfzeilen der Blöcke. Zwischen zwei Blöcken werden die unveränderten Zeilen zu einer Zeile mit einer Wellenlinie zusammengefaltet, etwa :ui[diff.unchangedLines]{1="12"}. Klicken Sie darauf, um die Zeilen an Ort und Stelle anzuzeigen.
 
-Zum Umschalten wählen Sie eine Ansicht unter :ui[menu.view > diff.viewMenu]. Oder öffnen Sie :ui[app.name > settings.title] › :ui[settings.text] und klicken Sie in der Zeile :ui[text.diffView] auf ein Bild.
+Zum Umschalten wählen Sie eine Ansicht unter :ui[menu.view > diff.viewMenu]. Oder öffnen Sie :ui[app.name > settings.title] › :ui[settings.text] und klicken Sie in der Zeile :ui[text.diffView] auf ein Bild. Auch das Skript einer [Symbolleistentaste](/guide/settings/integration/#toolbar-buttons) kann mit `spooky diff-view` umschalten.
 
 Die Ansicht gilt überall: in allen Repositorys, in der Arbeitskopie und im Verlauf. Zwei Diffs erscheinen immer in der Ansicht :ui[diff.view.unified]:
 
