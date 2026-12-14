@@ -66,16 +66,19 @@ Spooky 在仓库所在的机器上执行 Git，用来测试的机器需要：
 git clone https://github.com/rakuyoMo/Spooky.git
 cd Spooky
 
-# 编译核心库与 App
+# 编译核心库、App 与 CLI
 mise run build
 
 # 启动 App
 swift run Spooky
+
+# 编译 CLI 可执行文件
+swift build --product SpookyCLI
 ```
 
 `swift run` 直接启动可执行文件，没有 App 包才带的应用图标、更新说明、许可证与本地化的权限说明，更新与系统通知也不启用。
 
-需要这些，或者要从访达打开 Spooky、在系统设置里单独设置它的语言时，生成开发版 App：
+需要这些，或者要从访达打开 Spooky、在系统设置里单独设置它的语言时，生成开发版 App。开发版与发布版 App 包都把 CLI 可执行文件放在 `Contents/Helpers/spooky`：
 
 ```sh
 # 生成 .build/Spooky.app
@@ -94,7 +97,7 @@ mise run bundle
 
 ## 架构
 
-Spooky 是一个包含四个单向依赖 target（`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`）的 Swift Package，各 target 均按功能分目录：
+Spooky 的 Swift Package 包含五个产品 target。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议
 
@@ -103,6 +106,8 @@ Spooky 是一个包含四个单向依赖 target（`SpookyDomain` ← `SpookyEngi
 - `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层与仓库服务，负责在本机或服务器上执行 Git、读写仓库文件、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js 语法引擎以及 `UserDefaults`、钥匙串与桌面面板适配
 
 - `Spooky`（`Sources/Spooky/`）：macOS 原生 App 与薄 `@Observable` 桥接层，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
+
+- `SpookyCLI`（`Sources/SpookyCLI/`）：命令行入口，检查参数和仓库路径，再请求 App 打开 `spooky://` 链接
 
 贯穿整个代码库的几项设计：
 

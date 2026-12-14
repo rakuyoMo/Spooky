@@ -5,6 +5,7 @@
 `mise run test` 运行默认开启的测试：
 
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
+- `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
 - `Tests/SpookyKitTests/`：领域解析与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
 - `Tests/SpookyTests/`：App 的会话、窗口、导航、设置、本地化等测试
 - `Tests/ReleaseTests/`：发布检查、发版脚本与更新清单合成的测试，在临时仓库与临时目录里运行 `scripts/release/` 下的脚本

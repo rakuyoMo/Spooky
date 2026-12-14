@@ -108,6 +108,22 @@ description: "使用視窗與標籤頁、上一頁與下一頁、快速操作、
 
 以 `spooky://` 開頭的連結能開啟一個儲存庫，或者發起複製。這種連結可以放在其他 App、指令碼或筆記裡。
 
+### 從命令列開啟 {#command-line}
+
+`spooky` 命令會用 Spooky 開啟儲存庫，也能直接跳到指定檢視畫面、本機分支歷史或提交。它使用本節後文介紹的同一個 `spooky://open` 連結。
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+`directory` 預設為 `.`。以下選項擇一使用：
+
+- `--view` 開啟 `workingCopy`、`history`、`stashes`、`reflog`、`pullRequests`、`branchesReview` 或 `settings`。
+- `--branch` 開啟本機分支的歷史，不會切換分支。
+- `--commit` 依給定雜湊開啟對應提交。
+
+例如，`spooky . --branch main` 會開啟目前儲存庫中 `main` 分支的歷史。執行 `spooky --help` 查看用法。
+
 ### 開啟儲存庫 {#link-open}
 
 ```

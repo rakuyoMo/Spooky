@@ -108,6 +108,22 @@ Sie können auch einen Ordner auf das Symbol von Spooky im Dock ziehen, um das R
 
 Ein Link, der mit `spooky://` beginnt, öffnet ein Repository oder einen Klon. Sie können solche Links in anderen Apps, Skripten oder Notizen ablegen.
 
+### Über die Befehlszeile öffnen {#command-line}
+
+Mit dem Befehl `spooky` öffnen Sie ein Repository in Spooky und springen direkt zu einer Ansicht, zum Verlauf eines lokalen Branches oder zu einem Commit. Dafür wird derselbe `spooky://open`-Link wie weiter unten verwendet.
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+Das Verzeichnis ist standardmäßig `.`. Verwenden Sie eine dieser Optionen:
+
+- `--view` öffnet `workingCopy`, `history`, `stashes`, `reflog`, `pullRequests`, `branchesReview` oder `settings`.
+- `--branch` öffnet den Verlauf eines lokalen Branches. Der Branch wird nicht gewechselt.
+- `--commit` öffnet den Commit mit dem angegebenen Hash.
+
+Zum Beispiel öffnet `spooky . --branch main` den Verlauf von `main` im aktuellen Repository. Mit `spooky --help` wird die Verwendung angezeigt.
+
 ### Ein Repository öffnen {#link-open}
 
 ```

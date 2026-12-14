@@ -36,6 +36,17 @@ Spooky n’est pas notarié par Apple. La première fois que vous l’ouvrez, ma
 
 macOS retient votre choix. Par la suite, Spooky s’ouvre normalement. Il démarre sur la fenêtre Dépôts. [Découvrir Spooky](/guide/start/tour/) explique ce que vous y voyez.
 
+## Utiliser la ligne de commande {#command-line}
+
+Pour lancer `spooky` depuis le terminal, créez un lien symbolique vers la commande incluse dans l’app, dans un dossier accessible en écriture de votre `PATH`. Si vous choisissez `$HOME/bin`, créez-le si nécessaire et ajoutez-le d’abord au `PATH` de votre shell.
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+Pour supprimer le lien symbolique que vous avez créé, lancez `rm "$HOME/bin/spooky"`. Seul le lien est supprimé ; Spooky.app reste en place.
+
 ## Garder Spooky à jour {#updates}
 
 Par défaut, Spooky recherche lui-même les mises à jour. :ui[app.name > updates.check] lance une recherche tout de suite.
@@ -98,5 +109,6 @@ Les dépôts conservent les entrées `branch.<name>.spooky-*` que Spooky a ajout
 ## Voir aussi
 
 - [Découvrir Spooky](/guide/start/tour/)
+- [Ouvrir Spooky depuis la ligne de commande](/guide/repositories/navigation/#command-line)
 - [Configuration requise](/reference/requirements/)
 - [Données et confidentialité](/reference/data-privacy/)

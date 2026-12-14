@@ -108,6 +108,22 @@ Dock의 Spooky 아이콘에 폴더를 놓아서 그 폴더가 들어 있는 저�
 
 `spooky://`로 시작하는 링크는 저장소나 복제를 엽니다. 이런 링크를 다른 앱, 스크립트, 메모에 넣어 둘 수 있습니다.
 
+### 명령줄에서 열기 {#command-line}
+
+`spooky` 명령으로 저장소를 열고 특정 보기, 로컬 브랜치 기록 또는 커밋으로 바로 이동할 수 있습니다. 이 페이지 아래에서 설명하는 `spooky://open` 링크와 같은 방식을 사용합니다.
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+디렉터리 기본값은 `.`입니다. 다음 옵션 중 하나를 사용하세요.
+
+- `--view`는 `workingCopy`, `history`, `stashes`, `reflog`, `pullRequests`, `branchesReview` 또는 `settings`를 엽니다.
+- `--branch`는 로컬 브랜치의 기록을 엽니다. 브랜치를 전환하지 않습니다.
+- `--commit`은 지정한 해시의 커밋을 엽니다.
+
+예를 들어 `spooky . --branch main`은 현재 저장소의 `main` 기록을 엽니다. 사용법은 `spooky --help`를 실행해 확인하세요.
+
 ### 저장소 열기 {#link-open}
 
 ```

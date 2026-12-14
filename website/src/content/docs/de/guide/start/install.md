@@ -36,6 +36,17 @@ Spooky ist nicht von Apple beglaubigt. Beim ersten Öffnen hält macOS es an und
 
 macOS merkt sich Ihre Entscheidung. Von da an öffnet sich Spooky normal. Es startet mit dem Fenster „Repositorys“. [Spooky im Überblick](/guide/start/tour/) erklärt, was Sie dort sehen.
 
+## Die Befehlszeile verwenden {#command-line}
+
+Damit Sie `spooky` im Terminal ausführen können, erstellen Sie in einem beschreibbaren Verzeichnis in Ihrem `PATH` einen symbolischen Link auf den Befehl im App-Paket. Wenn Sie `$HOME/bin` verwenden, erstellen Sie es bei Bedarf und nehmen Sie es vorher in den `PATH` Ihrer Shell auf.
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+Um den selbst erstellten symbolischen Link zu entfernen, führen Sie `rm "$HOME/bin/spooky"` aus. Dadurch wird nur der Link entfernt; Spooky.app bleibt erhalten.
+
 ## Spooky aktuell halten {#updates}
 
 Spooky sucht standardmäßig von selbst nach Updates. :ui[app.name > updates.check] sucht sofort.
@@ -98,5 +109,6 @@ Repositorys behalten die Einträge `branch.<name>.spooky-*`, die Spooky zu ihrer
 ## Siehe auch
 
 - [Spooky im Überblick](/guide/start/tour/)
+- [Spooky über die Befehlszeile öffnen](/guide/repositories/navigation/#command-line)
 - [Systemanforderungen](/reference/requirements/)
 - [Daten und Datenschutz](/reference/data-privacy/)

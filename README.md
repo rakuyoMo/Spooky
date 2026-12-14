@@ -66,16 +66,19 @@ Run commands from the repository root:
 git clone https://github.com/rakuyoMo/Spooky.git
 cd Spooky
 
-# Build the core library and the app
+# Build the core libraries, app, and CLI
 mise run build
 
 # Launch the app
 swift run Spooky
+
+# Build the CLI executable
+swift build --product SpookyCLI
 ```
 
 `swift run` starts the bare executable, without the app icons, release notes, licenses, and localized permission prompts that come with an app bundle. Updates and system notifications are turned off as well.
 
-Build a development app when you need any of these, or when you want to open Spooky from the Finder or set its language separately in System Settings:
+Build a development app when you need any of these, or when you want to open Spooky from the Finder or set its language separately in System Settings. Development and release app bundles include the CLI at `Contents/Helpers/spooky`:
 
 ```sh
 # Build .build/Spooky.app
@@ -94,7 +97,7 @@ mise run bundle
 
 ## Architecture
 
-Spooky is a Swift package with four unidirectional targets (`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`), each organized into folders by feature:
+Spooky is a Swift package with five production targets. `SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` form the app's dependency chain; `SpookyCLI` depends on `SpookyDomain` and `SpookyMacAdapters`:
 
 - `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports
 
@@ -103,6 +106,8 @@ Spooky is a Swift package with four unidirectional targets (`SpookyDomain` ← `
 - `SpookyMacAdapters`, in `Sources/SpookyMacAdapters/`: macOS platform adapters and repository services running Git locally or over SSH, reading and writing files, watching FSEvents / network / volumes, hosting JavaScriptCore highlight.js, and integrating with `UserDefaults`, Keychain, and desktop panels
 
 - `Spooky`, in `Sources/Spooky/`: the macOS app with thin `@Observable` bridges, where AppKit manages windows, split views, toolbars, and menus, and SwiftUI provides the content
+
+- `SpookyCLI`, in `Sources/SpookyCLI/`: the command-line entry point that validates arguments and repository paths, then asks the app to open a `spooky://` URL
 
 A few designs run through the whole codebase:
 

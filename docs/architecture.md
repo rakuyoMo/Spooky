@@ -1,11 +1,12 @@
 # 架构
 
-Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`）：
+Spooky 的 Swift Package 包含五个产品 target。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
 - 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议
 - 无头引擎 `SpookyEngine`：仅依赖 `SpookyDomain` 的跨平台状态机与协调器（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁块指纹行选区、书签树、运行配置与语法协调），通过增量事件流（`AsyncStream`）发布变化、以显式 `close()` 释放资源
 - macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、SSH 复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
 - App `Spooky`：薄 `@Observable` 桥接层与原生界面，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
+- CLI `SpookyCLI`：解析终端参数、验证仓库路径，并将 `spooky://open` 链接交给 App；不承载仓库界面
 
 下文的 A 指运行 Spooky 的 Mac，B 指服务器仓库所在的机器。
 
@@ -81,6 +82,12 @@ Spooky 由四个单向依赖的 SwiftPM target 组成（`SpookyDomain` ← `Spoo
 | `Updates/` | Sparkle 更新器与更新通道 |
 | `Octicons/` | 随 App 打包的 Octicons 图标与它的许可证 |
 | `Resources/` | 各语言文案、系统权限说明、命名色与内置主题 |
+
+### SpookyCLI
+
+| 目录 | 职责 |
+|---|---|
+| `Sources/SpookyCLI/` | 命令行参数解析、仓库路径验证与 `spooky://open` 链接交接 |
 
 ## Git 命令执行
 

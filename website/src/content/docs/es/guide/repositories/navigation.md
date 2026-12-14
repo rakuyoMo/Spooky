@@ -108,6 +108,22 @@ También puedes soltar una carpeta sobre el icono de Spooky en el Dock para abri
 
 Un enlace que empieza por `spooky://` abre un repositorio o un clon. Puedes poner estos enlaces en otras apps, en scripts o en notas.
 
+### Abrir desde la línea de comandos {#command-line}
+
+El comando `spooky` abre un repositorio en Spooky y permite ir directamente a una vista, al historial de una rama local o a un commit. Usa el mismo enlace `spooky://open` que se explica más abajo.
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+El directorio predeterminado es `.`. Usa una de estas opciones:
+
+- `--view` abre `workingCopy`, `history`, `stashes`, `reflog`, `pullRequests`, `branchesReview` o `settings`.
+- `--branch` abre el historial de una rama local. No cambia de rama.
+- `--commit` abre el commit indicado por el hash proporcionado.
+
+Por ejemplo, `spooky . --branch main` abre el historial de `main` en el repositorio actual. Ejecuta `spooky --help` para ver el uso.
+
 ### Abrir un repositorio {#link-open}
 
 ```

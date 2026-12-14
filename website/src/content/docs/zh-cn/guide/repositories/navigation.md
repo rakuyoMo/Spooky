@@ -108,6 +108,22 @@ description: "使用窗口与标签页、后退与前进、快捷操作、窗口
 
 以 `spooky://` 开头的链接能打开一个仓库，或者发起克隆。这种链接可以放在其它 App、脚本或笔记里。
 
+### 从命令行打开 {#command-line}
+
+`spooky` 命令会用 Spooky 打开仓库，也可以直接跳到指定视图、本地分支历史或提交。它使用本节后文介绍的同一个 `spooky://open` 链接。
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+`directory` 默认为 `.`。可选以下参数之一：
+
+- `--view` 打开 `workingCopy`、`history`、`stashes`、`reflog`、`pullRequests`、`branchesReview` 或 `settings`。
+- `--branch` 打开本地分支的历史，不会切换分支。
+- `--commit` 按给定哈希打开对应提交。
+
+例如，`spooky . --branch main` 会打开当前仓库中 `main` 分支的历史。运行 `spooky --help` 查看用法。
+
 ### 打开仓库 {#link-open}
 
 ```

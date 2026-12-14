@@ -36,6 +36,17 @@ Spooky isn’t notarized by Apple. The first time you open it, macOS stops it an
 
 macOS remembers your choice. From then on, Spooky opens normally. It starts with the Repositories window. [A Tour of Spooky](/guide/start/tour/) explains what you see there.
 
+## Use the command line {#command-line}
+
+To run `spooky` from Terminal, link the command inside the app bundle to a writable directory on your `PATH`. If you use `$HOME/bin`, create it if needed and add it to your shell’s `PATH` first.
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+To remove the symlink you created, run `rm "$HOME/bin/spooky"`. This removes the link; it leaves Spooky.app in place.
+
 ## Keep Spooky up to date {#updates}
 
 Spooky checks for updates on its own by default. :ui[app.name > updates.check] checks right away.
@@ -98,5 +109,6 @@ Repositories keep the `branch.<name>.spooky-*` entries that Spooky added to thei
 ## See also
 
 - [A Tour of Spooky](/guide/start/tour/)
+- [Open Spooky from the command line](/guide/repositories/navigation/#command-line)
 - [System Requirements](/reference/requirements/)
 - [Data and Privacy](/reference/data-privacy/)

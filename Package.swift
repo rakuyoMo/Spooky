@@ -60,6 +60,10 @@ let package = Package(
             name: "Spooky",
             targets: ["Spooky"]
         ),
+        .executable(
+            name: "SpookyCLI",
+            targets: ["SpookyCLI"]
+        ),
     ],
     dependencies: [
         .package(
@@ -129,6 +133,14 @@ let package = Package(
                     "-Xlinker", "@executable_path/../Frameworks",
                 ] + appSDKLinkerFlags),
             ]
+        ),
+        .executableTarget(
+            name: "SpookyCLI",
+            dependencies: ["SpookyDomain", "SpookyMacAdapters"]
+        ),
+        .testTarget(
+            name: "SpookyCLITests",
+            dependencies: ["SpookyCLI", "SpookyDomain", "SpookyMacAdapters", "TestSupport"]
         ),
         .testTarget(
             name: "SpookyEngineTests",
