@@ -66,9 +66,6 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
             ScrollView {
                 content(proxy: proxy)
             }
-            .onScrollTargetVisibilityChange(idType: String.self, threshold: 1) { paths in
-                visibleFiles.paths = Set(paths)
-            }
         }
     }
 
@@ -94,10 +91,8 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
                     Divider()
                 }
                 .padding(.horizontal, inset)
-                .id(file.path)
             }
         }
-        .scrollTargetLayout()
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -132,6 +127,13 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
             drag: drag.map { provider in { provider(file) } }
         ) {
             CommitFileLabel(file: file, emphasized: selected && emphasized)
+                .onScrollVisibilityChange(threshold: 1) { visible in
+                    if visible {
+                        visibleFiles.paths.insert(file.path)
+                    } else {
+                        visibleFiles.paths.remove(file.path)
+                    }
+                }
         } menu: {
             menu(affectedFiles(file))
         } diff: {
