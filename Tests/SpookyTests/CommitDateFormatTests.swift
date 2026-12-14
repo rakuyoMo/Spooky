@@ -50,4 +50,36 @@ struct CommitDateFormatTests {
                 != CommitDateFormat.relative.string(from: relativeDate, calendar: calendar)
         )
     }
+
+    /// 并发读取同一日期环境时复用缓存，不产生竞争或格式化结果漂移。
+    @Test("提交日期格式缓存支持并发读取")
+    func concurrentFormatting() async {
+        let date = Date(timeIntervalSince1970: 1_766_620_800)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+
+        guard let timeZone = TimeZone(secondsFromGMT: 8) else {
+            return
+        }
+
+        calendar.timeZone = timeZone
+
+        let results = await withTaskGroup(of: String.self, returning: [String].self) { group in
+            for _ in 0 ..< 32 {
+                group.addTask {
+                    CommitDateFormat.absolute.string(from: date, calendar: calendar)
+                }
+            }
+
+            var results: [String] = []
+
+            for await result in group {
+                results.append(result)
+            }
+
+            return results
+        }
+
+        #expect(Set(results).count == 1)
+    }
 }
