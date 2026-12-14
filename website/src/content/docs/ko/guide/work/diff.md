@@ -37,7 +37,7 @@ Diff를 보는 방식은 두 가지입니다.
 - 두 열은 스크롤 막대 하나로 함께 스크롤됩니다. 한 변경 안에서는 짧은 쪽 열이 멈춰서 다른 쪽을 기다리고, 두 열의 변경은 위에서 약 3분의 1 지점에서 맞춰집니다.
 - 블록 머리줄은 없습니다. 두 블록 사이의 변경되지 않은 줄은 물결선이 가로지르는 한 줄로 접혀 :ui[diff.unchangedLines]{1="12"}처럼 표시됩니다. 클릭하면 그 자리에서 펼쳐집니다.
 
-바꾸려면 :ui[menu.view > diff.viewMenu]에서 선택합니다. :ui[app.name > settings.title] › :ui[settings.text]를 열고 :ui[text.diffView] 행의 그림을 클릭해도 됩니다.
+바꾸려면 :ui[menu.view > diff.viewMenu]에서 선택합니다. :ui[app.name > settings.title] › :ui[settings.text]를 열고 :ui[text.diffView] 행의 그림을 클릭해도 됩니다. [도구 막대 버튼](/guide/settings/integration/#toolbar-buttons) 스크립트에서 `spooky diff-view`로 전환할 수도 있습니다.
 
 선택한 방식은 모든 곳에 적용됩니다. 모든 저장소, 작업 사본, 기록이 해당됩니다. 다음 두 가지 Diff는 항상 :ui[diff.view.unified]로 표시됩니다.
 

@@ -43,7 +43,7 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 
 工具欄按鈕按一下就執行你自己寫的腳本。:ui[app.name > settings.title > settings.toolbar] 列出你建立的按鈕。
 
-::screenshot[設定視窗的工具欄頁。表格列出“部署到預備環境” “執行測試” 與 “在瀏覽器中開啟”，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是 “編輯…” 按鈕。]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[設定視窗的工具欄頁。表格列出 “部署到預備環境” “執行測試” “兩欄對比” 與 “單欄檢視”，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是 “編輯…” 按鈕。]{name="settings-toolbar-buttons" frame="window"}
 
 - 想建立一個，按一下加入按鈕，選個圖示，取個名稱，再寫上腳本。
 - 想修改一個，按兩下它，或選取它再按一下 :ui[toolbarButtons.edit]。
@@ -73,15 +73,17 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 | `SPOOKY_REMOTE` | 上游所在的遠端。沒有遠端上的上游時是 `origin`。 |
 | `SPOOKY_REMOTE_URL` | 這個遠端的擷取位址 |
 
-腳本還可以用 `spooky` 指令，讓 Spooky 顯示一些東西：
+腳本還可以用 `spooky` 指令，讓 Spooky 顯示一些東西，或切換 Diff 視圖與側邊欄模式：
 
 | 指令 | 作用 |
 |---|---|
 | `spooky notify <標題> [<內文>]` | Spooky 發出一則通知。見 [系統通知](/guide/advanced/queue-activity/#notifications)。 |
 | `spooky dialog <標題> [<說明>] [<內容>]` | 儲存庫視窗上會跳出一個對話框。內容顯示在 :ui[toolbarButtons.dialog.details] 裡，可以捲動和拷貝。 |
+| `spooky diff-view <unified\|side-by-side>` | 在所有儲存庫視窗裡，把 Diff 視圖切換成 :ui[diff.view.unified] 或 :ui[diff.view.sideBySide]。見 [單欄與兩欄](/guide/work/diff/#views)。 |
+| `spooky sidebar <fixed\|floating>` | 在所有儲存庫視窗裡，把一般版面的側邊欄切換成 :ui[sidebar.presentation.fixed] 或 :ui[sidebar.presentation.floating]。見 [側邊欄的呈現方式](/guide/repositories/navigation/#sidebar-presentation)。 |
 
-- 每一項都用引號括起來。只想顯示內容、不要說明時，說明留空，例如 `spooky dialog "完成" "" "$log"`。
-- 通知或對話框顯示時，腳本照常繼續執行。
+- `notify` 與 `dialog` 的每一項都用引號括起來。只想顯示內容、不要說明時，說明留空，例如 `spooky dialog "完成" "" "$log"`。
+- Spooky 處理指令時，腳本照常繼續執行。
 - 與上面的變數一樣，這個指令只有腳本與它啟動的程式能用。在終端機裡執行，會出現「command not found」。
 - 其他語言寫的腳本也能執行它。例如在 Python 裡：`subprocess.run(["spooky", "notify", "完成"])`。
 - 用法不對時，指令會寫出正確的用法，並以狀態 2 結束。
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[部署失敗時腳本跳出的對話框，帶有 Spooky 的圖示。標題是「部署失敗」，說明是 make deploy 出錯停下了，「詳細資訊」裡是部署的記錄。只有一個「關閉」按鈕。]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+也可以把 `spooky diff-view` 和 `spooky sidebar` 配成兩個按鈕，按一下就切換版面。一個切到兩欄 Diff 配浮動側邊欄：
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[「兩欄對比」的編輯工具列按鈕對話框。圖示是左右分欄。腳本依序呼叫 spooky diff-view side-by-side 與 spooky sidebar floating。按鈕是「取消」與「儲存」。]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+另一個切回單欄 Diff 配固定側邊欄：
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[伺服器儲存庫]
 腳本同樣在這台 Mac 上執行，工作目錄是個人資料夾。想在伺服器上執行指令，就用 ssh 加上上面的變數。例如：

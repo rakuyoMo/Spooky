@@ -37,7 +37,7 @@ Dans la vue :ui[diff.view.sideBySide] :
 - Les deux côtés défilent ensemble, avec une seule barre de défilement. Dans une modification, le côté le plus court s’arrête et attend l’autre, et les deux s’alignent à environ un tiers de la hauteur depuis le haut.
 - Il n’y a pas de lignes d’en-tête de section. Entre deux sections, les lignes inchangées sont repliées en une seule ligne traversée par une ligne ondulée, par exemple :ui[diff.unchangedLines]{1="12"}. Cliquez dessus pour afficher ces lignes sur place.
 
-Pour changer de vue, choisissez-en une dans :ui[menu.view > diff.viewMenu]. Vous pouvez aussi ouvrir :ui[app.name > settings.title] › :ui[settings.text] et cliquer sur une image de la ligne :ui[text.diffView].
+Pour changer de vue, choisissez-en une dans :ui[menu.view > diff.viewMenu]. Vous pouvez aussi ouvrir :ui[app.name > settings.title] › :ui[settings.text] et cliquer sur une image de la ligne :ui[text.diffView], ou utiliser `spooky diff-view` dans le script d’un [bouton de la barre d’outils](/guide/settings/integration/#toolbar-buttons).
 
 La vue s’applique partout : dans tous les dépôts, dans la copie de travail et dans l’historique. Deux diffs s’affichent toujours dans la vue :ui[diff.view.unified] :
 

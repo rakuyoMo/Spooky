@@ -43,7 +43,7 @@ See [Crash reports](/reference/data-privacy/#crash-reports) for what the report 
 
 A toolbar button runs a script of your own with one click. :ui[app.name > settings.title > settings.toolbar] lists the buttons you’ve made.
 
-::screenshot[The Toolbar page of the Settings window. The table lists Deploy to Staging, Run Tests, and Open in Browser, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[The Toolbar page of the Settings window. The table lists Deploy to Staging, Run Tests, Side-by-Side Diff, and Unified Diff, each with its icon and the first line of its script. Below the table are the add and remove buttons, and an Edit button on the right.]{name="settings-toolbar-buttons" frame="window"}
 
 - To make one, click the add button. Pick an icon, give it a name, and type the script.
 - To change one, double-click it, or select it and click :ui[toolbarButtons.edit].
@@ -73,15 +73,17 @@ The script also gets these variables about the repository. A variable without a 
 | `SPOOKY_REMOTE` | The remote the upstream is on. `origin` when there’s no upstream on a remote. |
 | `SPOOKY_REMOTE_URL` | The fetch URL of that remote |
 
-The script can also ask Spooky to show something, with the `spooky` command:
+The script can also ask Spooky to show something or switch the diff view and sidebar mode, with the `spooky` command:
 
 | Command | What it does |
 |---|---|
 | `spooky notify <title> [<body>]` | Spooky posts a notification. See [System notifications](/guide/advanced/queue-activity/#notifications). |
 | `spooky dialog <title> [<message>] [<content>]` | A dialog opens over the repository window. The content is shown under :ui[toolbarButtons.dialog.details], where you can scroll and copy it. |
+| `spooky diff-view <unified\|side-by-side>` | Switches the diff view to :ui[diff.view.unified] or :ui[diff.view.sideBySide] across all repository windows. See [Unified or side by side](/guide/work/diff/#views). |
+| `spooky sidebar <fixed\|floating>` | Switches the regular-layout sidebar to :ui[sidebar.presentation.fixed] or :ui[sidebar.presentation.floating] across all repository windows. See [Sidebar presentation](/guide/repositories/navigation/#sidebar-presentation). |
 
-- Put each part in quotes. To show content without a message, leave the message empty, as in `spooky dialog "Done" "" "$log"`.
-- The script goes on running while the notification or dialog is shown.
+- Put each part of `notify` and `dialog` in quotes. To show content without a message, leave the message empty, as in `spooky dialog "Done" "" "$log"`.
+- The script goes on running while Spooky handles the command.
 - Like the variables above, the command is only available to the script and the programs it starts. In a terminal, you get “command not found”.
 - Scripts in other languages run it too. In Python, for example: `subprocess.run(["spooky", "notify", "Done"])`.
 - If the command is used the wrong way, it prints how to use it and exits with status 2.
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[The dialog the script opens when the deploy fails, with the Spooky icon. The title is Deploy failed and the message is make deploy stopped with an error. Details shows the deploy log. The only button is Close.]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+You can also pair `spooky diff-view` and `spooky sidebar` into two toolbar buttons to switch layouts with one click. One switches to two-column diffs with a floating sidebar:
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[The Edit Toolbar Button dialog for Side-by-Side Diff. The icon is a split view. The script calls spooky diff-view side-by-side and spooky sidebar floating. The buttons are Cancel and Save.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+The other switches back to single-column diffs with a fixed sidebar:
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[Server repositories]
 The script runs on this Mac too, in your home folder. To run commands on the server, use ssh with the variables above. For example:

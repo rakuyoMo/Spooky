@@ -43,7 +43,7 @@ Spooky が前回予期せず終了したときは、次の起動時に、クラ�
 
 ツールバーボタンは、自分で書いたスクリプトをワンクリックで実行します。:ui[app.name > settings.title > settings.toolbar] に、作成したボタンが並びます。
 
-::screenshot[設定ウインドウのツールバーページ。表には「ステージングにデプロイ」「テストを実行」「ブラウザで開く」が並び、それぞれにアイコンとスクリプトの 1 行目があります。表の下に追加ボタンと削除ボタン、右側に「編集…」ボタンがあります。]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[設定ウインドウのツールバーページ。表には「ステージングにデプロイ」「テストを実行」「並べて比較」「1 列で比較」が並び、それぞれにアイコンとスクリプトの 1 行目があります。表の下に追加ボタンと削除ボタン、右側に「編集…」ボタンがあります。]{name="settings-toolbar-buttons" frame="window"}
 
 - 作成するには、追加ボタンをクリックします。アイコンを選び、名前を付けて、スクリプトを入力します。
 - 変更するには、ボタンをダブルクリックするか、選択して :ui[toolbarButtons.edit] をクリックします。
@@ -73,15 +73,17 @@ Spooky が前回予期せず終了したときは、次の起動時に、クラ�
 | `SPOOKY_REMOTE` | 上流があるリモート。リモートに上流がないときは `origin` です。 |
 | `SPOOKY_REMOTE_URL` | そのリモートのフェッチ URL |
 
-スクリプトから `spooky` コマンドを使って、Spooky に通知やダイアログを表示させることもできます。
+スクリプトから `spooky` コマンドを使って、通知やダイアログを表示したり、差分表示やサイドバーの表示方法を切り替えたりできます。
 
 | コマンド | 動作 |
 |---|---|
 | `spooky notify <タイトル> [<本文>]` | Spooky が通知を送ります。[システム通知](/guide/advanced/queue-activity/#notifications) を参照してください。 |
 | `spooky dialog <タイトル> [<説明>] [<内容>]` | リポジトリのウインドウにダイアログが表示されます。内容は :ui[toolbarButtons.dialog.details] に表示され、スクロールやコピーができます。 |
+| `spooky diff-view <unified\|side-by-side>` | すべてのリポジトリウインドウで、差分表示を :ui[diff.view.unified] または :ui[diff.view.sideBySide] に切り替えます。[1 列と 2 列](/guide/work/diff/#views) を参照してください。 |
+| `spooky sidebar <fixed\|floating>` | すべてのリポジトリウインドウで、通常レイアウトのサイドバーを :ui[sidebar.presentation.fixed] または :ui[sidebar.presentation.floating] に切り替えます。[サイドバーの表示方法](/guide/repositories/navigation/#sidebar-presentation) を参照してください。 |
 
-- 各項目は引用符で囲みます。説明なしで内容だけを表示するには、`spooky dialog "完了" "" "$log"` のように説明を空にします。
-- 通知やダイアログが表示されている間も、スクリプトはそのまま実行を続けます。
+- `notify` と `dialog` の各項目は引用符で囲みます。説明なしで内容だけを表示するには、`spooky dialog "完了" "" "$log"` のように説明を空にします。
+- Spooky がコマンドを処理している間も、スクリプトはそのまま実行を続けます。
 - 上の変数と同じく、このコマンドを使えるのはスクリプトと、そこから起動したプログラムだけです。ターミナルで実行すると「command not found」と表示されます。
 - ほかの言語のスクリプトからも実行できます。たとえば Python では `subprocess.run(["spooky", "notify", "完了"])` です。
 - 使い方が正しくないときは、使い方を出力して、ステータス 2 で終了します。
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[デプロイに失敗したときにスクリプトが開くダイアログ。Spooky のアイコンが付いています。タイトルは「デプロイ失敗」、説明は「make deploy がエラーで止まりました。」で、「詳細」にデプロイのログが表示されています。ボタンは「閉じる」だけです。]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+`spooky diff-view` と `spooky sidebar` を組み合わせた 2 つのボタンを作ると、ワンクリックでレイアウトを切り替えられます。1 つ目は 2 列の差分表示とフローティングサイドバーに切り替えます。
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[「並べて比較」の「ツールバーボタンを編集」ダイアログ。アイコンは 2 分割です。スクリプトは spooky diff-view side-by-side と spooky sidebar floating を呼び出します。ボタンは「キャンセル」と「保存」です。]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+もう 1 つは 1 列の差分表示と固定サイドバーに戻します。
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[サーバリポジトリ]
 この場合も、スクリプトはこの Mac 上のホームフォルダで実行されます。サーバでコマンドを実行するには、上の変数を使って ssh を実行します。たとえば：

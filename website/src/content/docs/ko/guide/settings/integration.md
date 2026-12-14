@@ -43,7 +43,7 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 
 도구 막대 버튼은 직접 작성한 스크립트를 클릭 한 번으로 실행합니다. :ui[app.name > settings.title > settings.toolbar]에 만든 버튼이 나열됩니다.
 
-::screenshot[설정 윈도우의 도구 막대 페이지. 표에는 스테이징에 배포, 테스트 실행, 브라우저에서 열기가 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[설정 윈도우의 도구 막대 페이지. 표에는 스테이징에 배포, 테스트 실행, 나란히 비교, 한 열로 비교가 있고, 각각 아이콘과 스크립트의 첫 줄이 표시됩니다. 표 아래에 추가 버튼과 제거 버튼이 있고, 오른쪽에 편집… 버튼이 있습니다.]{name="settings-toolbar-buttons" frame="window"}
 
 - 버튼을 만들려면 추가 버튼을 클릭합니다. 아이콘을 고르고, 이름을 붙이고, 스크립트를 입력합니다.
 - 버튼을 바꾸려면 이중 클릭하거나, 선택한 다음 :ui[toolbarButtons.edit]을 클릭합니다.
@@ -73,15 +73,17 @@ Spooky는 에이전트를 서버로 전달하지 않습니다. 서버의 Git은 
 | `SPOOKY_REMOTE` | 업스트림이 있는 원격입니다. 원격에 업스트림이 없으면 `origin`입니다. |
 | `SPOOKY_REMOTE_URL` | 그 원격의 가져오기 URL |
 
-스크립트는 `spooky` 명령으로 Spooky에 알림이나 대화상자를 띄워 달라고 요청할 수도 있습니다.
+스크립트는 `spooky` 명령으로 알림이나 대화상자를 띄우거나, Diff 보기와 사이드바 표시 방식을 바꿀 수도 있습니다.
 
 | 명령 | 하는 일 |
 |---|---|
 | `spooky notify <제목> [<본문>]` | Spooky가 알림을 보냅니다. [시스템 알림](/guide/advanced/queue-activity/#notifications)을 참고하세요. |
 | `spooky dialog <제목> [<설명>] [<내용>]` | 저장소 윈도우에 대화상자가 열립니다. 내용은 :ui[toolbarButtons.dialog.details]에 표시되며, 스크롤하거나 복사할 수 있습니다. |
+| `spooky diff-view <unified\|side-by-side>` | 모든 저장소 창에서 Diff 보기를 :ui[diff.view.unified] 또는 :ui[diff.view.sideBySide]로 전환합니다. [한 열과 두 열](/guide/work/diff/#views)을 참고하세요. |
+| `spooky sidebar <fixed\|floating>` | 모든 저장소 창에서 일반 레이아웃의 사이드바를 :ui[sidebar.presentation.fixed] 또는 :ui[sidebar.presentation.floating]으로 전환합니다. [사이드바 표시 방식](/guide/repositories/navigation/#sidebar-presentation)을 참고하세요. |
 
-- 각 항목은 따옴표로 감쌉니다. 설명 없이 내용만 보여 주려면 `spooky dialog "완료" "" "$log"`처럼 설명을 비워 둡니다.
-- 알림이나 대화상자가 표시되는 동안에도 스크립트는 계속 실행됩니다.
+- `notify`와 `dialog`의 각 항목은 따옴표로 감쌉니다. 설명 없이 내용만 보여 주려면 `spooky dialog "완료" "" "$log"`처럼 설명을 비워 둡니다.
+- Spooky가 명령을 처리하는 동안에도 스크립트는 계속 실행됩니다.
 - 위의 변수와 마찬가지로, 이 명령은 스크립트와 그 스크립트가 실행한 프로그램에서만 쓸 수 있습니다. 터미널에서 실행하면 “command not found”가 표시됩니다.
 - 다른 언어로 작성한 스크립트에서도 실행할 수 있습니다. 예를 들어 Python에서는 `subprocess.run(["spooky", "notify", "완료"])`입니다.
 - 사용법이 틀리면 올바른 사용법을 출력하고 상태 2로 종료합니다.
@@ -97,6 +99,22 @@ fi
 ```
 
 ::screenshot[배포에 실패했을 때 스크립트가 여는 대화상자로, Spooky 아이콘이 있습니다. 제목은 배포 실패, 설명은 make deploy가 오류로 멈췄습니다이고, 세부 정보에 배포 로그가 표시됩니다. 버튼은 닫기 하나뿐입니다.]{name="settings-toolbar-buttons-result" frame="dialog"}
+
+`spooky diff-view`와 `spooky sidebar`를 조합한 버튼 두 개를 만들면 클릭 한 번으로 화면 구성을 전환할 수 있습니다. 하나는 두 열 Diff와 플로팅 사이드바로 전환합니다.
+
+```sh
+spooky diff-view side-by-side
+spooky sidebar floating
+```
+
+::screenshot[나란히 비교 버튼의 도구 막대 버튼 편집 대화상자. 아이콘은 좌우 분할입니다. 스크립트는 spooky diff-view side-by-side와 spooky sidebar floating을 호출합니다. 버튼은 취소와 저장입니다.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+
+다른 하나는 한 열 Diff와 고정 사이드바로 되돌립니다.
+
+```sh
+spooky diff-view unified
+spooky sidebar fixed
+```
 
 :::note[서버 저장소]
 이때도 스크립트는 이 Mac의 홈 폴더에서 실행됩니다. 서버에서 명령을 실행하려면 위의 변수와 함께 ssh를 사용합니다. 예를 들면 다음과 같습니다.

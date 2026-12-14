@@ -94,7 +94,7 @@ extension RepositoryWindowController {
     }
 
     /// 自定义按钮：在本机运行它的脚本；没能运行或没有正常结束时，在本窗口弹出错误框。
-    /// 脚本运行期间经 `spooky` 命令要的通知与对话框随到随发。
+    /// 脚本运行期间经 `spooky` 命令发来的通知、对话框与视图切换请求随到随处理。
     ///
     /// - Parameter sender: 工具栏里的按钮，或按钮在溢出菜单里的一项。
     @objc
@@ -161,7 +161,8 @@ extension RepositoryWindowController {
 // MARK: - Private
 
 extension RepositoryWindowController {
-    /// 脚本经 `spooky` 命令发来的请求：通知由 Spooky 发出，窗口已经关掉也照发；对话框挂在点按按钮的窗口上。
+    /// 脚本经 `spooky` 命令发来的请求：通知由 Spooky 发出，Diff 视图与侧边栏模式写入全局偏好，窗口已经关掉也照常生效；
+    /// 对话框挂在点按按钮的窗口上。
     ///
     /// - Parameters:
     ///   - request: 脚本发来的请求。
@@ -176,6 +177,15 @@ extension RepositoryWindowController {
 
         case .dialog(let title, let message, let content):
             controller?.showScriptDialog(title: title, message: message, content: content)
+
+        case .diffView(let mode):
+            UserDefaults.standard.set(mode.rawValue, forKey: DiffViewMode.preferenceKey)
+
+        case .sidebar(let presentation):
+            (controller?.sidebarDefaults ?? .standard).set(
+                presentation.rawValue,
+                forKey: SidebarPresentation.key
+            )
         }
     }
 

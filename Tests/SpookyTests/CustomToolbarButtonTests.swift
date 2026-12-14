@@ -78,7 +78,8 @@ struct CustomToolbarButtonTests {
         #expect(try #require(missing).diagnostic.hasPrefix("#!/nonexistent/interpreter\n"))
     }
 
-    /// 脚本用 `spooky` 命令要 Spooky 发通知、弹对话框：参数里的换行、引号与反斜杠原样传到，请求按调用的先后到达；
+    /// 脚本用 `spooky` 命令要 Spooky 发通知、弹对话框，或切换 Diff 视图与侧边栏模式：
+    /// 参数里的换行、引号与反斜杠原样传到，请求按调用的先后到达；
     /// 用错时写出用法、以 2 退出，脚本照常往下走，用法会出现在失败时的输出里；
     /// 命令与 `SPOOKY_*` 变量一样只在脚本的环境里，终端等别的环境用不了它。
     @Test("spooky 命令：参数原样传到、按先后到达，用错时写出用法并以 2 退出，只在脚本的环境里")
@@ -93,29 +94,64 @@ struct CustomToolbarButtonTests {
             spooky notify "Deployed" "main → staging"
             spooky dialog "Result" "" $'line 1\\nline "2" \\\\ back'
             spooky dialog "Only title"
+            spooky diff-view side-by-side
+            spooky sidebar floating
+            spooky diff-view unified
+            spooky sidebar fixed
             spooky notify 2> usage.txt
             print -r -- $? >> usage.txt
+            spooky diff-view invalid 2> diff-usage.txt
+            print -r -- $? >> diff-usage.txt
+            spooky diff-view unified extra 2>> diff-usage.txt
+            print -r -- $? >> diff-usage.txt
+            spooky sidebar 2> sidebar-usage.txt
+            print -r -- $? >> sidebar-usage.txt
+            spooky sidebar hidden 2>> sidebar-usage.txt
+            print -r -- $? >> sidebar-usage.txt
             command -v spooky > command.txt
             """,
             variables: [:],
             location: .local(path: directory.path)
         ) { recorder.requests.append($0) }
 
-        await until { recorder.requests.count == 3 }
+        await until { recorder.requests.count == 7 }
 
         #expect(
             recorder.requests == [
                 .notify(title: "Deployed", body: "main → staging"),
                 .dialog(title: "Result", message: "", content: "line 1\nline \"2\" \\ back"),
                 .dialog(title: "Only title", message: "", content: ""),
+                .diffView(.sideBySide),
+                .sidebar(.floating),
+                .diffView(.unified),
+                .sidebar(.fixed),
             ]
         )
 
-        // 没有标题：用法写到标准错误，退出状态是 2
-        let usage = try String(contentsOf: directory.appending(path: "usage.txt"), encoding: .utf8)
+        // 解析器直接拒绝缺参、多参或未知取值的视图切换请求
+        #expect(CustomToolbarScript.Request(arguments: ["diff-view"]) == nil)
+        #expect(CustomToolbarScript.Request(arguments: ["diff-view", "split"]) == nil)
+        #expect(CustomToolbarScript.Request(arguments: ["diff-view", "unified", "extra"]) == nil)
+        #expect(CustomToolbarScript.Request(arguments: ["sidebar"]) == nil)
+        #expect(CustomToolbarScript.Request(arguments: ["sidebar", "hidden"]) == nil)
+        #expect(CustomToolbarScript.Request(arguments: ["sidebar", "fixed", "extra"]) == nil)
 
-        #expect(usage.hasPrefix("usage: spooky notify <title> [<body>]\n"))
-        #expect(usage.hasSuffix("\n2\n"))
+        // 参数错误：用法包含全部子命令，写到标准错误，退出状态都是 2
+        let expectedUsage = """
+            usage: spooky notify <title> [<body>]
+                   spooky dialog <title> [<message>] [<content>]
+                   spooky diff-view <unified|side-by-side>
+                   spooky sidebar <fixed|floating>
+
+            """
+
+        let usage = try String(contentsOf: directory.appending(path: "usage.txt"), encoding: .utf8)
+        let diffUsage = try String(contentsOf: directory.appending(path: "diff-usage.txt"), encoding: .utf8)
+        let sidebarUsage = try String(contentsOf: directory.appending(path: "sidebar-usage.txt"), encoding: .utf8)
+
+        #expect(usage == expectedUsage + "2\n")
+        #expect(diffUsage == expectedUsage + "2\n" + expectedUsage + "2\n")
+        #expect(sidebarUsage == expectedUsage + "2\n" + expectedUsage + "2\n")
 
         // 只在脚本的环境里：Spooky 自己的 PATH 里没有命令所在的目录，脚本结束后命令也不在了
         let command = try String(contentsOf: directory.appending(path: "command.txt"), encoding: .utf8)
@@ -131,6 +167,86 @@ struct CustomToolbarButtonTests {
 
         #expect(!path.contains(commands))
         #expect(!FileManager.default.fileExists(atPath: command))
+    }
+
+    /// 点按自定义工具栏按钮依次切换 “两栏 Diff + 悬浮侧边栏” 与 “单栏 Diff + 固定侧边栏”，
+    /// 全局偏好与当前仓库窗口的侧边栏容器同步生效。
+    @Test("自定义工具栏按钮可组合切换 Diff 视图与侧边栏模式")
+    func switchesDiffViewAndSidebar() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
+        let savedDiffView = UserDefaults.standard.object(forKey: DiffViewMode.preferenceKey)
+        let framesKey = RepositoryWindowController.splitFramesKey(RepositoryWindowController.repositorySplitName)
+        let savedFrames = UserDefaults.standard.object(forKey: framesKey)
+
+        defer {
+            UserDefaults.standard.set(savedDiffView, forKey: DiffViewMode.preferenceKey)
+            UserDefaults.standard.set(savedFrames, forKey: framesKey)
+        }
+
+        UserDefaults.standard.set(DiffViewMode.unified.rawValue, forKey: DiffViewMode.preferenceKey)
+
+        let store = CustomToolbarButtonStore(persistence: InMemoryPersistence())
+
+        let reviewButton = CustomToolbarButton(
+            name: "Side-by-Side Review",
+            script: """
+                spooky diff-view side-by-side
+                spooky sidebar floating
+                """
+        )
+
+        let compactButton = CustomToolbarButton(
+            name: "Unified Fixed",
+            script: """
+                spooky diff-view unified
+                spooky sidebar fixed
+                """
+        )
+
+        store.save(reviewButton)
+        store.save(compactButton)
+
+        let fixture = try await NavigationTests.makeWindow(
+            isolatesToolbar: true,
+            toolbarButtons: store
+        )
+        defer { fixture.close() }
+
+        let controller = fixture.controller
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setContentSize(NSSize(width: 1200, height: 700))
+
+        // 初始为常规版式的单栏 Diff 与固定侧边栏
+        #expect(DiffViewMode.current() == .unified)
+        #expect(SidebarPresentation.current(in: fixture.defaults) == .fixed)
+        #expect(controller.overlayContent == nil)
+
+        // 点按第一个按钮：切换到两栏 Diff 与悬浮侧边栏
+        let reviewItem = try #require(
+            controller.makeCustomButtonItem(RepositoryToolbar.identifier(of: reviewButton))
+        )
+        controller.runCustomButton(reviewItem)
+
+        await until {
+            DiffViewMode.current() == .sideBySide
+                && SidebarPresentation.current(in: fixture.defaults) == .floating
+                && controller.overlayContent != nil
+        }
+
+        // 点按第二个按钮：切回单栏 Diff 与固定侧边栏
+        let compactItem = try #require(
+            controller.makeCustomButtonItem(RepositoryToolbar.identifier(of: compactButton))
+        )
+        controller.runCustomButton(compactItem)
+
+        await until {
+            DiffViewMode.current() == .unified
+                && SidebarPresentation.current(in: fixture.defaults) == .fixed
+                && controller.overlayContent == nil
+        }
     }
 
 }

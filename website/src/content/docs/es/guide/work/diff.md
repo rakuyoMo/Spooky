@@ -37,7 +37,7 @@ En la vista :ui[diff.view.sideBySide]:
 - Los dos lados se desplazan juntos, con una sola barra de desplazamiento. Dentro de un cambio, el lado más corto se detiene y espera al otro, y los dos se alinean a cerca de un tercio desde arriba.
 - No hay líneas de cabecera de fragmento. Entre dos fragmentos, las líneas sin cambios se pliegan en una sola fila atravesada por una línea ondulada, como :ui[diff.unchangedLines]{1="12"}. Haz clic en ella para mostrar esas líneas en su sitio.
 
-Para cambiar, elige una vista en :ui[menu.view > diff.viewMenu]. También puedes abrir :ui[app.name > settings.title] › :ui[settings.text] y hacer clic en una imagen de la fila :ui[text.diffView].
+Para cambiar, elige una vista en :ui[menu.view > diff.viewMenu]. También puedes abrir :ui[app.name > settings.title] › :ui[settings.text] y hacer clic en una imagen de la fila :ui[text.diffView], o usar `spooky diff-view` desde el script de un [botón de la barra de herramientas](/guide/settings/integration/#toolbar-buttons).
 
 La vista se aplica en todas partes: en todos los repositorios, en la copia de trabajo y en el historial. Dos diffs se muestran siempre en la vista :ui[diff.view.unified]:
 

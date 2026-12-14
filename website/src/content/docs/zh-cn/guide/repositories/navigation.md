@@ -33,7 +33,7 @@ description: "使用窗口与标签页、后退与前进、快捷操作、窗口
 
 ## 侧边栏的呈现方式 {#sidebar-presentation}
 
-在 :ui[app.name > settings.title] › :ui[settings.general] 的 :ui[sidebar.presentation] 中选择。:ui[menu.view > sidebar.menu > sidebar.presentation] 和侧边栏底部的 :ui[sidebar.viewSettings] 也提供同样的选项。
+在 :ui[app.name > settings.title] › :ui[settings.general] 的 :ui[sidebar.presentation] 中选择。:ui[menu.view > sidebar.menu > sidebar.presentation] 和侧边栏底部的 :ui[sidebar.viewSettings] 也提供同样的选项，也可以在 [工具栏按钮](/guide/settings/integration/#toolbar-buttons) 的脚本里用 `spooky sidebar` 切换。
 
 默认的 :ui[sidebar.presentation.fixed] 让侧边栏独占一栏。:ui[sidebar.presentation.floating] 将它盖在主内容左侧，列表与详情继续使用全部宽度。这个选择对所有仓库窗口生效，退出后也会保留。切换模式时，各窗口保持原来的显示或隐藏状态。
 

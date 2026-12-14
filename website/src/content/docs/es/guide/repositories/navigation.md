@@ -33,7 +33,7 @@ El menú :ui[menu.view] cambia entre las vistas del repositorio:
 
 ## Presentación de la barra lateral {#sidebar-presentation}
 
-Elige :ui[sidebar.presentation] en :ui[app.name > settings.title] › :ui[settings.general]. Las mismas opciones están en :ui[menu.view > sidebar.menu > sidebar.presentation] y en :ui[sidebar.viewSettings], al pie de la barra lateral.
+Elige :ui[sidebar.presentation] en :ui[app.name > settings.title] › :ui[settings.general]. Las mismas opciones están en :ui[menu.view > sidebar.menu > sidebar.presentation] y en :ui[sidebar.viewSettings], al pie de la barra lateral, o con `spooky sidebar` desde el script de un [botón de la barra de herramientas](/guide/settings/integration/#toolbar-buttons).
 
 :ui[sidebar.presentation.fixed] es la opción inicial y ocupa su propia columna. :ui[sidebar.presentation.floating] se superpone a la izquierda del contenido; la lista y los detalles conservan toda su anchura. La elección se aplica a todas las ventanas de repositorio y se guarda al salir. Cambiar de modo conserva la visibilidad de cada ventana.
 
