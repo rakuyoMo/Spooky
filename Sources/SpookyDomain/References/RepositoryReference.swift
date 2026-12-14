@@ -253,10 +253,28 @@ public struct ReferenceSnapshot: Sendable, Equatable {
     ///   - objectID: 提交的完整哈希；附注标签按它指向的提交计。
     ///   - headBranch: HEAD 所在分支的完整引用名；分离 HEAD 时为 nil。
     public func decorations(of objectID: String, headBranch: String?) -> [RepositoryReference] {
+        Self.orderedDecorations(
+            references.filter { $0.objectID == objectID },
+            headBranch: headBranch
+        )
+    }
+
+    /// 按提交整理全部引用，键为引用指向的提交对象标识。
+    ///
+    /// - Parameter headBranch: HEAD 所在分支的完整引用名；分离 HEAD 时为 nil。
+    /// - Returns: 每个提交对应的引用，顺序与 ``decorations(of:headBranch:)`` 相同。
+    public func decorationsByObjectID(headBranch: String?) -> [String: [RepositoryReference]] {
+        Dictionary(grouping: references, by: \.objectID)
+            .mapValues { Self.orderedDecorations($0, headBranch: headBranch) }
+    }
+
+    /// 按引用名倒序排列一组引用，并将 HEAD 所在分支置顶。
+    private static func orderedDecorations(
+        _ references: [RepositoryReference],
+        headBranch: String?
+    ) -> [RepositoryReference] {
         // Git 按引用名顺序逐个读取，每读到一个都插到这个提交的标记最前面，结果是倒序
-        var result = references
-            .filter { $0.objectID == objectID }
-            .sorted { $1.id.utf8.lexicographicallyPrecedes($0.id.utf8) }
+        var result = references.sorted { $1.id.utf8.lexicographicallyPrecedes($0.id.utf8) }
 
         // HEAD 所在的分支写成 “HEAD -> 分支”，从原位置移到最前
         if let index = result.firstIndex(where: { $0.id == headBranch }) {

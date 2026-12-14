@@ -551,50 +551,11 @@ struct HistoryCommitTable: NSViewRepresentable {
 
             decorationsSnapshot = source.snapshot
             decorationsHead = head
-            decorationsByCommit = Self.decorationsByCommit(snapshot: source.snapshot, head: head)
+            decorationsByCommit = source.snapshot?.decorationsByObjectID(
+                headBranch: head.map { "refs/heads/" + $0 }
+            ) ?? [:]
 
             return true
-        }
-
-        /// 按提交分组并排序引用，保持提交徽标的引用顺序。
-        static func decorationsByCommit(
-            snapshot: ReferenceSnapshot?,
-            head: String?
-        ) -> [String: [RepositoryReference]] {
-            guard let snapshot else {
-                return [:]
-            }
-
-            var result: [String: [RepositoryReference]] = [:]
-
-            for reference in snapshot.references {
-                result[reference.objectID, default: []].append(reference)
-            }
-
-            for objectID in result.keys {
-                result[objectID]?.sort {
-                    $1.id.utf8.lexicographicallyPrecedes($0.id.utf8)
-                }
-            }
-
-            guard let head else {
-                return result
-            }
-
-            let headBranch = "refs/heads/" + head
-
-            guard
-                let objectID = result.first(where: { $0.value.contains { $0.id == headBranch } })?.key,
-                var references = result[objectID],
-                let index = references.firstIndex(where: { $0.id == headBranch })
-            else {
-                return result
-            }
-
-            references.insert(references.remove(at: index), at: 0)
-            result[objectID] = references
-
-            return result
         }
 
     }
