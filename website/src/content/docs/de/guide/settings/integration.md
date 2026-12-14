@@ -43,7 +43,7 @@ Was der Bericht enthält, lesen Sie unter [Absturzberichte](/reference/data-priv
 
 Eine Symbolleistentaste führt mit einem Klick ein eigenes Skript aus. :ui[app.name > settings.title > settings.toolbar] listet die Tasten auf, die Sie angelegt haben.
 
-::screenshot[Die Seite „Symbolleiste“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“, „Nebeneinander“ und „Zusammengeführt“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[Die Seite „Symbolleiste“ des Einstellungsfensters. Die Tabelle listet „Auf Staging bereitstellen“, „Tests ausführen“ und „Diff-Layout umschalten“, jeweils mit Symbol und der ersten Zeile des Skripts. Unter der Tabelle befinden sich die Tasten zum Hinzufügen und Entfernen, rechts eine Taste zum Bearbeiten.]{name="settings-toolbar-buttons" frame="window"}
 
 - Zum Anlegen klicken Sie auf die Hinzufügen-Taste. Wählen Sie ein Symbol, geben Sie einen Namen ein und schreiben Sie das Skript.
 - Zum Ändern doppelklicken Sie auf die Taste, oder wählen Sie sie aus und klicken Sie auf :ui[toolbarButtons.edit].
@@ -60,7 +60,7 @@ Wenn Sie auf die Taste klicken:
 - Es erhält dieselben Variablen wie Git auf diesem Mac. Siehe [Variablen auf diesem Mac](/guide/settings/general/#local-variables).
 - Bei Erfolg wird nichts angezeigt, es sei denn, das Skript bittet Spooky darum. Schlägt es fehl, zeigt Spooky die Ausgabe des Skripts und den Status, mit dem es beendet wurde.
 
-Das Skript erhält außerdem diese Variablen zum Repository. Eine Variable ohne Wert wird nicht gesetzt.
+Das Skript erhält außerdem diese Variablen zum Repository und zum aktuellen Fenster. Eine Variable ohne Wert wird nicht gesetzt.
 
 | Variable | Wert |
 |---|---|
@@ -72,15 +72,18 @@ Das Skript erhält außerdem diese Variablen zum Repository. Eine Variable ohne 
 | `SPOOKY_UPSTREAM` | Der Upstream des aktuellen Branches, etwa `origin/main` |
 | `SPOOKY_REMOTE` | Das Remote, auf dem der Upstream liegt. `origin`, wenn es keinen Upstream auf einem Remote gibt. |
 | `SPOOKY_REMOTE_URL` | Die URL dieses Remotes zum Abrufen |
+| `SPOOKY_DIFF_VIEW` | Die aktuelle Diff-Ansicht: `unified` oder `side-by-side` |
+| `SPOOKY_SIDEBAR_MODE` | Der Seitenleistenmodus im normalen Layout: `fixed` oder `floating` |
+| `SPOOKY_SIDEBAR_VISIBLE` | Ob die Seitenleiste im aktuellen Fenster sichtbar ist: `1` oder `0` |
 
-Mit dem Befehl `spooky` kann das Skript Spooky außerdem bitten, etwas anzuzeigen oder Diff-Ansicht und Seitenleistenmodus umzuschalten:
+Mit dem Befehl `spooky` kann das Skript Spooky außerdem bitten, etwas anzuzeigen oder Diff-Ansicht und Seitenleiste zu steuern:
 
 | Befehl | Wirkung |
 |---|---|
 | `spooky notify <Titel> [<Text>]` | Spooky sendet eine Mitteilung. Siehe [Systemmitteilungen](/guide/advanced/queue-activity/#notifications). |
 | `spooky dialog <Titel> [<Beschreibung>] [<Inhalt>]` | Über dem Repository-Fenster öffnet sich ein Dialog. Der Inhalt steht unter :ui[toolbarButtons.dialog.details], wo Sie ihn scrollen und kopieren können. |
-| `spooky diff-view <unified\|side-by-side>` | Schaltet die Diff-Ansicht in allen Repository-Fenstern auf :ui[diff.view.unified] oder :ui[diff.view.sideBySide]. Siehe [Eine Spalte oder zwei](/guide/work/diff/#views). |
-| `spooky sidebar <fixed\|floating>` | Schaltet die Seitenleiste im normalen Layout in allen Repository-Fenstern auf :ui[sidebar.presentation.fixed] oder :ui[sidebar.presentation.floating]. Siehe [Darstellung der Seitenleiste](/guide/repositories/navigation/#sidebar-presentation). |
+| `spooky diff-view <unified\|side-by-side\|toggle>` | Schaltet die Diff-Ansicht in allen Repository-Fenstern auf :ui[diff.view.unified] oder :ui[diff.view.sideBySide] oder wechselt mit `toggle` zwischen beiden. Siehe [Eine Spalte oder zwei](/guide/work/diff/#views). |
+| `spooky sidebar <fixed\|floating\|toggle\|show\|hide\|toggle-visibility>` | Schaltet den Seitenleistenmodus im normalen Layout in allen Repository-Fenstern um (`fixed`, `floating` oder `toggle`) oder blendet die Seitenleiste im aktuellen Fenster ein, aus oder um (`show`, `hide` oder `toggle-visibility`). Siehe [Darstellung der Seitenleiste](/guide/repositories/navigation/#sidebar-presentation). |
 
 - Setzen Sie jeden Teil von `notify` und `dialog` in Anführungszeichen. Um Inhalt ohne Beschreibung zu zeigen, lassen Sie die Beschreibung leer, etwa `spooky dialog "Fertig" "" "$log"`.
 - Während Spooky den Befehl ausführt, läuft das Skript weiter.
@@ -100,20 +103,27 @@ fi
 
 ::screenshot[Das Dialogfenster, das das Skript öffnet, wenn die Bereitstellung fehlschlägt, mit dem Spooky-Symbol. Der Titel ist „Bereitstellung fehlgeschlagen“, die Beschreibung „make deploy ist mit einem Fehler abgebrochen.“ Unter „Details“ steht das Protokoll der Bereitstellung. Die einzige Taste dient zum Schließen.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
-Sie können `spooky diff-view` und `spooky sidebar` auch auf zwei Tasten verteilen, um die Darstellung mit einem Klick zu wechseln. Die erste schaltet auf zweispaltige Diffs mit schwebender Seitenleiste:
+Mit einer einzigen Taste können Sie auch zwischen zweispaltigen Diffs mit ausgeblendeter schwebender Seitenleiste und einspaltigen Diffs mit eingeblendeter fester Seitenleiste wechseln:
 
 ```sh
-spooky diff-view side-by-side
-spooky sidebar floating
+if [ "$SPOOKY_DIFF_VIEW" = "side-by-side" ]; then
+  spooky diff-view unified
+  spooky sidebar fixed
+  spooky sidebar show
+else
+  spooky diff-view side-by-side
+  spooky sidebar floating
+  spooky sidebar hide
+fi
 ```
 
-::screenshot[Das Dialogfenster „Taste bearbeiten“ für „Nebeneinander“. Das Symbol ist eine geteilte Ansicht. Das Skript ruft spooky diff-view side-by-side und spooky sidebar floating auf. Die Tasten dienen zum Abbrechen und zum Sichern.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+::screenshot[Das Dialogfenster „Taste bearbeiten“ für „Diff-Layout umschalten“. Das Symbol ist eine geteilte Ansicht. Das Skript prüft SPOOKY_DIFF_VIEW und wechselt zwischen zusammengeführtem Diff mit sichtbarer fester Seitenleiste und Nebeneinander-Diff mit ausgeblendeter schwebender Seitenleiste. Die Tasten dienen zum Abbrechen und zum Sichern.]{name="settings-toolbar-buttons-layout" frame="dialog"}
 
-Die zweite schaltet zurück auf einspaltige Diffs mit fester Seitenleiste:
+Wenn Sie Diff-Ansicht und Seitenleistenmodus einfach direkt umkehren möchten, genügen zwei Zeilen mit `toggle`:
 
 ```sh
-spooky diff-view unified
-spooky sidebar fixed
+spooky diff-view toggle
+spooky sidebar toggle
 ```
 
 :::note[Server-Repositorys]

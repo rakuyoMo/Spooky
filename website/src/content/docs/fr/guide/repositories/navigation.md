@@ -33,7 +33,7 @@ Le menu :ui[menu.view] permet de passer d’une vue du dépôt à l’autre :
 
 ## Présentation de la barre latérale {#sidebar-presentation}
 
-Choisissez :ui[sidebar.presentation] dans :ui[app.name > settings.title] › :ui[settings.general]. Les mêmes options sont accessibles dans :ui[menu.view > sidebar.menu > sidebar.presentation] et par :ui[sidebar.viewSettings] au bas de la barre latérale, ou avec `spooky sidebar` dans le script d’un [bouton de la barre d’outils](/guide/settings/integration/#toolbar-buttons).
+Choisissez :ui[sidebar.presentation] dans :ui[app.name > settings.title] › :ui[settings.general]. Les mêmes options sont accessibles dans :ui[menu.view > sidebar.menu > sidebar.presentation] et par :ui[sidebar.viewSettings] au bas de la barre latérale, et le script d’un [bouton de la barre d’outils](/guide/settings/integration/#toolbar-buttons) peut aussi changer de mode ou afficher et masquer la barre latérale avec `spooky sidebar`.
 
 :ui[sidebar.presentation.fixed] est le réglage par défaut : la barre occupe sa propre colonne. :ui[sidebar.presentation.floating] la superpose à gauche du contenu ; la liste et les détails conservent toute leur largeur. Ce choix s’applique à toutes les fenêtres de dépôt et reste enregistré après la fermeture de l’app. Changer de mode conserve la visibilité propre à chaque fenêtre.
 

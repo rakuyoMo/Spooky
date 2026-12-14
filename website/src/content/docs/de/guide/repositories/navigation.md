@@ -33,7 +33,7 @@ Das Menü :ui[menu.view] wechselt zwischen den Ansichten des Repositorys:
 
 ## Darstellung der Seitenleiste {#sidebar-presentation}
 
-Wähle :ui[sidebar.presentation] unter :ui[app.name > settings.title] › :ui[settings.general]. Dieselben Optionen findest du unter :ui[menu.view > sidebar.menu > sidebar.presentation] und über :ui[sidebar.viewSettings] unten in der Seitenleiste, oder per `spooky sidebar` im Skript einer [Symbolleistentaste](/guide/settings/integration/#toolbar-buttons).
+Wähle :ui[sidebar.presentation] unter :ui[app.name > settings.title] › :ui[settings.general]. Dieselben Optionen findest du unter :ui[menu.view > sidebar.menu > sidebar.presentation] und über :ui[sidebar.viewSettings] unten in der Seitenleiste, und im Skript einer [Symbolleistentaste](/guide/settings/integration/#toolbar-buttons) kannst du mit `spooky sidebar` Modus und Sichtbarkeit steuern.
 
 :ui[sidebar.presentation.fixed] ist die Vorgabe und belegt eine eigene Spalte. :ui[sidebar.presentation.floating] liegt links über dem Inhalt; Liste und Details behalten ihre volle Breite. Die Einstellung gilt für alle Repository-Fenster und bleibt nach dem Beenden erhalten. Beim Wechsel bleibt die Seitenleiste in jedem Fenster sichtbar oder ausgeblendet.
 

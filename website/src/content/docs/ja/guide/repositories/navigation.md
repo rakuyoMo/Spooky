@@ -33,7 +33,7 @@ description: "ウインドウとタブ、戻ると進む、クイックアクシ
 
 ## サイドバーの表示方法 {#sidebar-presentation}
 
-:ui[app.name > settings.title] › :ui[settings.general] の :ui[sidebar.presentation] で選びます。:ui[menu.view > sidebar.menu > sidebar.presentation] と、サイドバー下部の :ui[sidebar.viewSettings] からも同じ設定を変更できます。[ツールバーボタン](/guide/settings/integration/#toolbar-buttons)のスクリプトから `spooky sidebar` で切り替えることもできます。
+:ui[app.name > settings.title] › :ui[settings.general] の :ui[sidebar.presentation] で選びます。:ui[menu.view > sidebar.menu > sidebar.presentation] と、サイドバー下部の :ui[sidebar.viewSettings] からも同じ設定を変更できます。[ツールバーボタン](/guide/settings/integration/#toolbar-buttons)のスクリプトから `spooky sidebar` で方式の切り替えや表示・非表示の制御もできます。
 
 初期設定の :ui[sidebar.presentation.fixed] は独立したカラムを使います。:ui[sidebar.presentation.floating] はコンテンツの左側に重なり、一覧と詳細の幅を変えません。設定はすべてのリポジトリウインドウに適用され、終了後も保存されます。表示方法を変えても、各ウインドウの表示・非表示はそのままです。
 

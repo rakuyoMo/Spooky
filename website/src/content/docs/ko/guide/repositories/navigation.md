@@ -33,7 +33,7 @@ description: "윈도우와 탭을 다루고, 뒤로 및 앞으로 이동하고, 
 
 ## 사이드바 표시 방식 {#sidebar-presentation}
 
-:ui[app.name > settings.title] › :ui[settings.general]의 :ui[sidebar.presentation]에서 선택하세요. :ui[menu.view > sidebar.menu > sidebar.presentation]과 사이드바 아래의 :ui[sidebar.viewSettings]에서도 같은 설정을 바꿀 수 있습니다. [도구 막대 버튼](/guide/settings/integration/#toolbar-buttons) 스크립트에서 `spooky sidebar`로 전환할 수도 있습니다.
+:ui[app.name > settings.title] › :ui[settings.general]의 :ui[sidebar.presentation]에서 선택하세요. :ui[menu.view > sidebar.menu > sidebar.presentation]과 사이드바 아래의 :ui[sidebar.viewSettings]에서도 같은 설정을 바꿀 수 있습니다. [도구 막대 버튼](/guide/settings/integration/#toolbar-buttons) 스크립트에서 `spooky sidebar`로 표시 방식을 전환하거나 사이드바를 표시하고 가릴 수도 있습니다.
 
 기본값인 :ui[sidebar.presentation.fixed]은 별도 열을 사용합니다. :ui[sidebar.presentation.floating]은 콘텐츠 왼쪽에 겹쳐 표시되어 목록과 상세 정보의 너비를 유지합니다. 설정은 모든 저장소 창에 적용되고 앱을 종료해도 저장됩니다. 방식을 바꿔도 각 창의 표시 또는 숨김 상태는 유지됩니다.
 

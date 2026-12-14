@@ -43,7 +43,7 @@ Spooky が前回予期せず終了したときは、次の起動時に、クラ�
 
 ツールバーボタンは、自分で書いたスクリプトをワンクリックで実行します。:ui[app.name > settings.title > settings.toolbar] に、作成したボタンが並びます。
 
-::screenshot[設定ウインドウのツールバーページ。表には「ステージングにデプロイ」「テストを実行」「並べて比較」「1 列で比較」が並び、それぞれにアイコンとスクリプトの 1 行目があります。表の下に追加ボタンと削除ボタン、右側に「編集…」ボタンがあります。]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[設定ウインドウのツールバーページ。表には「ステージングにデプロイ」「テストを実行」「Diff レイアウトを切り替え」が並び、それぞれにアイコンとスクリプトの 1 行目があります。表の下に追加ボタンと削除ボタン、右側に「編集…」ボタンがあります。]{name="settings-toolbar-buttons" frame="window"}
 
 - 作成するには、追加ボタンをクリックします。アイコンを選び、名前を付けて、スクリプトを入力します。
 - 変更するには、ボタンをダブルクリックするか、選択して :ui[toolbarButtons.edit] をクリックします。
@@ -60,7 +60,7 @@ Spooky が前回予期せず終了したときは、次の起動時に、クラ�
 - この Mac 上の Git と同じ変数を受け取ります。[この Mac 上の変数](/guide/settings/general/#local-variables) を参照してください。
 - 成功したときは、スクリプトが Spooky に表示を頼まない限り何も表示されません。失敗すると、Spooky がスクリプトの出力と終了ステータスを表示します。
 
-スクリプトは、リポジトリについての次の変数も受け取ります。値のない変数は設定されません。
+スクリプトは、リポジトリと現在のウインドウについての次の変数も受け取ります。値のない変数は設定されません。
 
 | 変数 | 値 |
 |---|---|
@@ -72,15 +72,18 @@ Spooky が前回予期せず終了したときは、次の起動時に、クラ�
 | `SPOOKY_UPSTREAM` | 現在のブランチの上流。たとえば `origin/main` です。 |
 | `SPOOKY_REMOTE` | 上流があるリモート。リモートに上流がないときは `origin` です。 |
 | `SPOOKY_REMOTE_URL` | そのリモートのフェッチ URL |
+| `SPOOKY_DIFF_VIEW` | 現在の差分表示：`unified` または `side-by-side` |
+| `SPOOKY_SIDEBAR_MODE` | 通常レイアウトのサイドバー方式：`fixed` または `floating` |
+| `SPOOKY_SIDEBAR_VISIBLE` | 現在のウインドウでサイドバーが表示されているか：`1` または `0` |
 
-スクリプトから `spooky` コマンドを使って、通知やダイアログを表示したり、差分表示やサイドバーの表示方法を切り替えたりできます。
+スクリプトから `spooky` コマンドを使って、通知やダイアログを表示したり、差分表示やサイドバーを切り替えたりできます。
 
 | コマンド | 動作 |
 |---|---|
 | `spooky notify <タイトル> [<本文>]` | Spooky が通知を送ります。[システム通知](/guide/advanced/queue-activity/#notifications) を参照してください。 |
 | `spooky dialog <タイトル> [<説明>] [<内容>]` | リポジトリのウインドウにダイアログが表示されます。内容は :ui[toolbarButtons.dialog.details] に表示され、スクロールやコピーができます。 |
-| `spooky diff-view <unified\|side-by-side>` | すべてのリポジトリウインドウで、差分表示を :ui[diff.view.unified] または :ui[diff.view.sideBySide] に切り替えます。[1 列と 2 列](/guide/work/diff/#views) を参照してください。 |
-| `spooky sidebar <fixed\|floating>` | すべてのリポジトリウインドウで、通常レイアウトのサイドバーを :ui[sidebar.presentation.fixed] または :ui[sidebar.presentation.floating] に切り替えます。[サイドバーの表示方法](/guide/repositories/navigation/#sidebar-presentation) を参照してください。 |
+| `spooky diff-view <unified\|side-by-side\|toggle>` | すべてのリポジトリウインドウで、差分表示を :ui[diff.view.unified] または :ui[diff.view.sideBySide] に切り替えるか、`toggle` で交互に切り替えます。[1 列と 2 列](/guide/work/diff/#views) を参照してください。 |
+| `spooky sidebar <fixed\|floating\|toggle\|show\|hide\|toggle-visibility>` | すべてのリポジトリウインドウで通常レイアウトのサイドバー方式（`fixed`、`floating`、`toggle`）を切り替えるか、`show`、`hide`、`toggle-visibility` で現在のウインドウのサイドバーの表示・非表示を切り替えます。[サイドバーの表示方法](/guide/repositories/navigation/#sidebar-presentation) を参照してください。 |
 
 - `notify` と `dialog` の各項目は引用符で囲みます。説明なしで内容だけを表示するには、`spooky dialog "完了" "" "$log"` のように説明を空にします。
 - Spooky がコマンドを処理している間も、スクリプトはそのまま実行を続けます。
@@ -100,20 +103,27 @@ fi
 
 ::screenshot[デプロイに失敗したときにスクリプトが開くダイアログ。Spooky のアイコンが付いています。タイトルは「デプロイ失敗」、説明は「make deploy がエラーで止まりました。」で、「詳細」にデプロイのログが表示されています。ボタンは「閉じる」だけです。]{name="settings-toolbar-buttons-result" frame="dialog"}
 
-`spooky diff-view` と `spooky sidebar` を組み合わせた 2 つのボタンを作ると、ワンクリックでレイアウトを切り替えられます。1 つ目は 2 列の差分表示とフローティングサイドバーに切り替えます。
+1 つのボタンで、「2 列の差分表示 + 非表示のフローティングサイドバー」と「1 列の差分表示 + 表示した固定サイドバー」を行き来することもできます。
 
 ```sh
-spooky diff-view side-by-side
-spooky sidebar floating
+if [ "$SPOOKY_DIFF_VIEW" = "side-by-side" ]; then
+  spooky diff-view unified
+  spooky sidebar fixed
+  spooky sidebar show
+else
+  spooky diff-view side-by-side
+  spooky sidebar floating
+  spooky sidebar hide
+fi
 ```
 
-::screenshot[「並べて比較」の「ツールバーボタンを編集」ダイアログ。アイコンは 2 分割です。スクリプトは spooky diff-view side-by-side と spooky sidebar floating を呼び出します。ボタンは「キャンセル」と「保存」です。]{name="settings-toolbar-buttons-layout" frame="dialog"}
+::screenshot[「Diff レイアウトを切り替え」の「ツールバーボタンを編集」ダイアログ。アイコンは 2 分割です。スクリプトは SPOOKY_DIFF_VIEW を確認し、1 列表示と表示した固定サイドバー、2 列表示と非表示のフローティングサイドバーを切り替えます。ボタンは「キャンセル」と「保存」です。]{name="settings-toolbar-buttons-layout" frame="dialog"}
 
-もう 1 つは 1 列の差分表示と固定サイドバーに戻します。
+現在の状態を確認せず、差分表示とサイドバー方式だけをそのまま切り替えるなら、`toggle` の 2 行で足ります。
 
 ```sh
-spooky diff-view unified
-spooky sidebar fixed
+spooky diff-view toggle
+spooky sidebar toggle
 ```
 
 :::note[サーバリポジトリ]

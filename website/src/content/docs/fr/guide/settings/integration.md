@@ -43,7 +43,7 @@ Consultez [Rapports de plantage](/reference/data-privacy/#crash-reports) pour le
 
 Un bouton de la barre d’outils exécute un script à vous en un clic. :ui[app.name > settings.title > settings.toolbar] liste les boutons que vous avez créés.
 
-::screenshot[La page Barre d’outils de la fenêtre Réglages. Le tableau liste Déployer en préproduction, Lancer les tests, Côte à côte et Vue unifiée, chacun avec son icône et la première ligne de son script. Sous le tableau figurent les boutons d’ajout et de suppression, et à droite un bouton Modifier.]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[La page Barre d’outils de la fenêtre Réglages. Le tableau liste Déployer en préproduction, Lancer les tests et Basculer la vue Diff, chacun avec son icône et la première ligne de son script. Sous le tableau figurent les boutons d’ajout et de suppression, et à droite un bouton Modifier.]{name="settings-toolbar-buttons" frame="window"}
 
 - Pour en créer un, cliquez sur le bouton d’ajout. Choisissez une icône, donnez-lui un nom et saisissez le script.
 - Pour en modifier un, double-cliquez dessus, ou sélectionnez-le et cliquez sur :ui[toolbarButtons.edit].
@@ -60,7 +60,7 @@ Quand vous cliquez sur le bouton, voici ce qui se passe :
 - Il reçoit les mêmes variables que le Git de ce Mac. Consultez [Variables sur ce Mac](/guide/settings/general/#local-variables).
 - Rien ne s’affiche s’il réussit, sauf si le script demande à Spooky d’afficher quelque chose. S’il échoue, Spooky affiche ce qu’il a écrit et son code de sortie.
 
-Le script reçoit aussi ces variables sur le dépôt. Une variable sans valeur n’est pas définie.
+Le script reçoit aussi ces variables sur le dépôt et la fenêtre actuelle. Une variable sans valeur n’est pas définie.
 
 | Variable | Valeur |
 |---|---|
@@ -72,15 +72,18 @@ Le script reçoit aussi ces variables sur le dépôt. Une variable sans valeur n
 | `SPOOKY_UPSTREAM` | La branche amont de la branche actuelle, par exemple `origin/main` |
 | `SPOOKY_REMOTE` | Le dépôt distant de la branche amont. `origin` quand il n’y a pas de branche amont sur un dépôt distant. |
 | `SPOOKY_REMOTE_URL` | L’URL de récupération de ce dépôt distant |
+| `SPOOKY_DIFF_VIEW` | La vue de diff actuelle : `unified` ou `side-by-side` |
+| `SPOOKY_SIDEBAR_MODE` | Le mode de la barre latérale en disposition normale : `fixed` ou `floating` |
+| `SPOOKY_SIDEBAR_VISIBLE` | Indique si la barre latérale est visible dans la fenêtre actuelle : `1` ou `0` |
 
-Le script peut aussi demander à Spooky d’afficher quelque chose ou de changer la vue de diff et le mode de la barre latérale, avec la commande `spooky` :
+Le script peut aussi demander à Spooky d’afficher quelque chose ou de contrôler la vue de diff et la barre latérale, avec la commande `spooky` :
 
 | Commande | Effet |
 |---|---|
 | `spooky notify <titre> [<texte>]` | Spooky envoie une notification. Consultez [Notifications du système](/guide/advanced/queue-activity/#notifications). |
 | `spooky dialog <titre> [<message>] [<contenu>]` | Une zone de dialogue s’ouvre sur la fenêtre du dépôt. Le contenu s’affiche sous :ui[toolbarButtons.dialog.details], où vous pouvez le faire défiler et le copier. |
-| `spooky diff-view <unified\|side-by-side>` | Passe la vue de diff en :ui[diff.view.unified] ou en :ui[diff.view.sideBySide] dans toutes les fenêtres de dépôt. Consultez [Une colonne ou deux](/guide/work/diff/#views). |
-| `spooky sidebar <fixed\|floating>` | Passe la barre latérale en disposition normale en mode :ui[sidebar.presentation.fixed] ou :ui[sidebar.presentation.floating] dans toutes les fenêtres de dépôt. Consultez [Présentation de la barre latérale](/guide/repositories/navigation/#sidebar-presentation). |
+| `spooky diff-view <unified\|side-by-side\|toggle>` | Passe la vue de diff en :ui[diff.view.unified] ou en :ui[diff.view.sideBySide] dans toutes les fenêtres de dépôt, ou alterne entre les deux avec `toggle`. Consultez [Une colonne ou deux](/guide/work/diff/#views). |
+| `spooky sidebar <fixed\|floating\|toggle\|show\|hide\|toggle-visibility>` | Change le mode de la barre latérale en disposition normale dans toutes les fenêtres de dépôt (`fixed`, `floating` ou `toggle`), ou affiche, masque ou bascule la barre latérale de la fenêtre actuelle (`show`, `hide` ou `toggle-visibility`). Consultez [Présentation de la barre latérale](/guide/repositories/navigation/#sidebar-presentation). |
 
 - Mettez chaque partie de `notify` et `dialog` entre guillemets. Pour afficher du contenu sans message, laissez le message vide, comme dans `spooky dialog "Terminé" "" "$log"`.
 - Le script continue de s’exécuter pendant que Spooky traite la commande.
@@ -100,20 +103,27 @@ fi
 
 ::screenshot[La zone de dialogue que le script ouvre quand le déploiement échoue, avec l’icône de Spooky. Le titre est Échec du déploiement et le message make deploy s’est arrêté sur une erreur. Détails affiche le journal du déploiement. Le seul bouton est Fermer.]{name="settings-toolbar-buttons-result" frame="dialog"}
 
-Vous pouvez aussi associer `spooky diff-view` et `spooky sidebar` dans deux boutons pour changer de disposition en un clic. Le premier passe aux diffs sur deux colonnes avec une barre latérale flottante :
+Un seul bouton suffit aussi pour alterner entre les diffs sur deux colonnes avec barre latérale flottante masquée et les diffs sur une colonne avec barre latérale fixe visible :
 
 ```sh
-spooky diff-view side-by-side
-spooky sidebar floating
+if [ "$SPOOKY_DIFF_VIEW" = "side-by-side" ]; then
+  spooky diff-view unified
+  spooky sidebar fixed
+  spooky sidebar show
+else
+  spooky diff-view side-by-side
+  spooky sidebar floating
+  spooky sidebar hide
+fi
 ```
 
-::screenshot[La zone de dialogue Modifier le bouton de barre d’outils pour Côte à côte. L’icône est une vue scindée. Le script appelle spooky diff-view side-by-side et spooky sidebar floating. Les boutons sont Annuler et Enregistrer.]{name="settings-toolbar-buttons-layout" frame="dialog"}
+::screenshot[La zone de dialogue Modifier le bouton de barre d’outils pour Basculer la vue Diff. L’icône est une vue scindée. Le script vérifie SPOOKY_DIFF_VIEW et alterne entre la vue unifiée avec barre latérale fixe visible et la vue côte à côte avec barre latérale flottante masquée. Les boutons sont Annuler et Enregistrer.]{name="settings-toolbar-buttons-layout" frame="dialog"}
 
-Le second revient aux diffs sur une colonne avec une barre latérale fixe :
+Pour simplement inverser la vue de diff et le mode de la barre latérale sans vérifier l’état actuel, deux lignes avec `toggle` suffisent :
 
 ```sh
-spooky diff-view unified
-spooky sidebar fixed
+spooky diff-view toggle
+spooky sidebar toggle
 ```
 
 :::note[Dépôts sur un serveur]

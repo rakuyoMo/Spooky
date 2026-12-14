@@ -43,7 +43,7 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 
 工具欄按鈕按一下就執行你自己寫的腳本。:ui[app.name > settings.title > settings.toolbar] 列出你建立的按鈕。
 
-::screenshot[設定視窗的工具欄頁。表格列出 “部署到預備環境” “執行測試” “兩欄對比” 與 “單欄檢視”，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是 “編輯…” 按鈕。]{name="settings-toolbar-buttons" frame="window"}
+::screenshot[設定視窗的工具欄頁。表格列出 “部署到預備環境” “執行測試” 與 “切換 Diff 版面”，每一列有按鈕的圖示與腳本的第一行。表格下方有加入與移除按鈕，右邊是 “編輯…” 按鈕。]{name="settings-toolbar-buttons" frame="window"}
 
 - 想建立一個，按一下加入按鈕，選個圖示，取個名稱，再寫上腳本。
 - 想修改一個，按兩下它，或選取它再按一下 :ui[toolbarButtons.edit]。
@@ -60,7 +60,7 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 - 腳本拿到的變數與本機的 Git 相同，見 [本機的變數](/guide/settings/general/#local-variables)。
 - 成功時什麼也不顯示，除非腳本要 Spooky 顯示點什麼。失敗時，Spooky 會顯示腳本的輸出與結束狀態。
 
-腳本還會拿到下面這些描述儲存庫的變數。沒有值的變數不設定。
+腳本還會拿到下面這些描述儲存庫與目前視窗狀態的變數。沒有值的變數不設定。
 
 | 變數 | 值 |
 |---|---|
@@ -72,15 +72,18 @@ Spooky 上次意外結束時，下次啟動會問要不要回報這次當機。�
 | `SPOOKY_UPSTREAM` | 目前分支的上游，例如 `origin/main` |
 | `SPOOKY_REMOTE` | 上游所在的遠端。沒有遠端上的上游時是 `origin`。 |
 | `SPOOKY_REMOTE_URL` | 這個遠端的擷取位址 |
+| `SPOOKY_DIFF_VIEW` | 目前的 Diff 視圖：`unified` 或 `side-by-side` |
+| `SPOOKY_SIDEBAR_MODE` | 目前一般版面的側邊欄模式：`fixed` 或 `floating` |
+| `SPOOKY_SIDEBAR_VISIBLE` | 目前視窗的側邊欄是否顯示：`1` 或 `0` |
 
-腳本還可以用 `spooky` 指令，讓 Spooky 顯示一些東西，或切換 Diff 視圖與側邊欄模式：
+腳本還可以用 `spooky` 指令，讓 Spooky 顯示一些東西，或控制 Diff 視圖與側邊欄：
 
 | 指令 | 作用 |
 |---|---|
 | `spooky notify <標題> [<內文>]` | Spooky 發出一則通知。見 [系統通知](/guide/advanced/queue-activity/#notifications)。 |
 | `spooky dialog <標題> [<說明>] [<內容>]` | 儲存庫視窗上會跳出一個對話框。內容顯示在 :ui[toolbarButtons.dialog.details] 裡，可以捲動和拷貝。 |
-| `spooky diff-view <unified\|side-by-side>` | 在所有儲存庫視窗裡，把 Diff 視圖切換成 :ui[diff.view.unified] 或 :ui[diff.view.sideBySide]。見 [單欄與兩欄](/guide/work/diff/#views)。 |
-| `spooky sidebar <fixed\|floating>` | 在所有儲存庫視窗裡，把一般版面的側邊欄切換成 :ui[sidebar.presentation.fixed] 或 :ui[sidebar.presentation.floating]。見 [側邊欄的呈現方式](/guide/repositories/navigation/#sidebar-presentation)。 |
+| `spooky diff-view <unified\|side-by-side\|toggle>` | 在所有儲存庫視窗裡切換 Diff 視圖，設為 :ui[diff.view.unified] 或 :ui[diff.view.sideBySide]，或用 `toggle` 來回切換。見 [單欄與兩欄](/guide/work/diff/#views)。 |
+| `spooky sidebar <fixed\|floating\|toggle\|show\|hide\|toggle-visibility>` | 在所有儲存庫視窗裡切換一般版面的側邊欄模式（`fixed`、`floating` 或 `toggle`），或用 `show`、`hide`、`toggle-visibility` 控制目前視窗的側邊欄顯隱。見 [側邊欄的呈現方式](/guide/repositories/navigation/#sidebar-presentation)。 |
 
 - `notify` 與 `dialog` 的每一項都用引號括起來。只想顯示內容、不要說明時，說明留空，例如 `spooky dialog "完成" "" "$log"`。
 - Spooky 處理指令時，腳本照常繼續執行。
@@ -100,20 +103,27 @@ fi
 
 ::screenshot[部署失敗時腳本跳出的對話框，帶有 Spooky 的圖示。標題是「部署失敗」，說明是 make deploy 出錯停下了，「詳細資訊」裡是部署的記錄。只有一個「關閉」按鈕。]{name="settings-toolbar-buttons-result" frame="dialog"}
 
-也可以把 `spooky diff-view` 和 `spooky sidebar` 配成兩個按鈕，按一下就切換版面。一個切到兩欄 Diff 配浮動側邊欄：
+也可以只建立一個按鈕，在 “兩欄 Diff + 隱藏的浮動側邊欄” 與 “單欄 Diff + 顯示的固定側邊欄” 之間來回切換：
 
 ```sh
-spooky diff-view side-by-side
-spooky sidebar floating
+if [ "$SPOOKY_DIFF_VIEW" = "side-by-side" ]; then
+  spooky diff-view unified
+  spooky sidebar fixed
+  spooky sidebar show
+else
+  spooky diff-view side-by-side
+  spooky sidebar floating
+  spooky sidebar hide
+fi
 ```
 
-::screenshot[「兩欄對比」的編輯工具列按鈕對話框。圖示是左右分欄。腳本依序呼叫 spooky diff-view side-by-side 與 spooky sidebar floating。按鈕是「取消」與「儲存」。]{name="settings-toolbar-buttons-layout" frame="dialog"}
+::screenshot[「切換 Diff 版面」的編輯工具列按鈕對話框。圖示是左右分欄。腳本依 SPOOKY_DIFF_VIEW 在單欄 Diff 配顯示的固定側邊欄與兩欄 Diff 配隱藏的浮動側邊欄之間切換。按鈕是「取消」與「儲存」。]{name="settings-toolbar-buttons-layout" frame="dialog"}
 
-另一個切回單欄 Diff 配固定側邊欄：
+如果只想直接反轉目前的 Diff 視圖與側邊欄模式，用 `toggle` 兩行就夠了：
 
 ```sh
-spooky diff-view unified
-spooky sidebar fixed
+spooky diff-view toggle
+spooky sidebar toggle
 ```
 
 :::note[伺服器儲存庫]
