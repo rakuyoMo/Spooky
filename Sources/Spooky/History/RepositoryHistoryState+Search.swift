@@ -1,6 +1,40 @@
 import Foundation
 import SpookyMacAdapters
 
+// MARK: - HistoryFileSearchKind
+
+/// 当前提交变更文件搜索的范围。
+enum HistoryFileSearchKind: Equatable {
+    /// 完整末段文件名，含扩展名。
+    case fileName
+
+    /// 文件的父目录路径。
+    case path
+
+    /// 检查新旧路径是否满足当前搜索范围。
+    func matches(path: String, originalPath: String?, query: String) -> Bool {
+        let paths = [path, originalPath].compactMap { $0 }
+
+        switch self {
+        case .fileName:
+            return paths.contains { path in
+                let name = path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? path
+                return name.localizedCaseInsensitiveContains(query)
+            }
+
+        case .path:
+            return paths.contains { path in
+                guard let separator = path.lastIndex(of: "/") else {
+                    return false
+                }
+
+                let parent = String(path[...separator])
+                return parent.localizedCaseInsensitiveContains(query)
+            }
+        }
+    }
+}
+
 // MARK: - Search
 
 extension RepositoryHistoryState {
@@ -20,6 +54,28 @@ extension RepositoryHistoryState {
     /// 工具栏搜索框的范围：第一个文字条件的种类；没有文字条件时为范围菜单所选的种类。
     var primarySearchKind: HistorySearchCondition.Kind {
         primarySearchIndex.map { searchConditions[$0].kind } ?? searchScope
+    }
+
+    /// 当前提交变更文件按活动搜索范围筛选后的结果。
+    var filteredChanges: [CommitFileChange] {
+        guard let fileSearchKind, !fileSearchText.isEmpty else {
+            return changes
+        }
+
+        return changes.filter { file in
+            fileSearchKind.matches(path: file.path, originalPath: file.originalPath, query: fileSearchText)
+        }
+    }
+
+    /// 当前提交变更文件是否正按非空搜索文本过滤。
+    var hasActiveFileSearch: Bool {
+        fileSearchKind != nil && !fileSearchText.isEmpty
+    }
+
+    /// 清空当前提交变更文件搜索。
+    func clearFileSearch() {
+        fileSearchKind = nil
+        fileSearchText = ""
     }
 
     /// 工具栏搜索框的输入写进第一个文字条件；清空唯一的条件即结束搜索。
@@ -96,7 +152,7 @@ extension RepositoryHistoryState {
         scheduleSearch()
     }
 
-    /// 结束搜索并立即重读完整历史；离开历史视图或关闭搜索时使用。
+    /// 结束提交搜索并立即重读完整历史；历史条件面板关闭搜索时使用。
     func clearSearch() {
         guard !searchConditions.isEmpty else {
             return
@@ -149,6 +205,7 @@ extension RepositoryHistoryState {
             head: head
         )
     }
+
 }
 
 // MARK: - Private

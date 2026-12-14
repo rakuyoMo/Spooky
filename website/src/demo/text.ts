@@ -21,8 +21,12 @@ export const demoKeys = [
     'toolbar.createBranch',
     'action.refresh',
     'action.search',
+    'history.search.file',
     'history.search.forFile',
     'history.search.forMessage',
+    'history.search.fileName',
+    'history.search.path',
+    'history.search.noFiles',
     'stash.search',
 
     // 侧边栏

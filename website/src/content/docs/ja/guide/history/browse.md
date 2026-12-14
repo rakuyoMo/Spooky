@@ -60,7 +60,7 @@ Spooky は最初の 100 件のコミットを読み込みます。末尾まで�
 ## 検索と絞り込み {#search}
 
 1. <kbd>⌘F</kbd> を押すか、ツールバーの検索フィールドをクリックします。
-2. フィールド内の虫眼鏡をクリックして、検索する対象を選びます：:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate]、:ui[history.search.untilDate]。
+2. フィールド内の虫眼鏡をクリックし、:ui[history.title] セクションから検索範囲を選びます：:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate]、:ui[history.search.untilDate]。
 3. 入力します。一致するコミットだけが一覧に表示されます。
 
 入力している間、Spooky は作成者、コミッタ、ファイルのパスを候補として表示します。メッセージを検索しているときは、候補から別の種類の検索に切り替えることもできます。日付を入力すると、最初の候補はその日付以降のコミットの検索になります。
@@ -79,6 +79,14 @@ Spooky は最初の 100 件のコミットを読み込みます。末尾まで�
 - 同じ種類の条件が複数あるときは、そのうち 1 つに一致すれば十分です。日付は例外で、コミットはすべての日付の条件に一致する必要があります。
 
 <kbd>Esc</kbd> を押すと、検索フィールドから離れます。一覧は絞り込まれたままです。別のビューに切り替えると、検索は終了します。
+
+## 選択したコミットのファイルを絞り込む {#file-search}
+
+虫眼鏡メニューの末尾にある独立した :ui[history.search.file] セクションでは、選択したコミットの変更ファイルを絞り込めます。:ui[history.search.fileName] を選ぶと拡張子を含むファイル名全体を、:ui[history.search.path] を選ぶと親フォルダのパスを検索します。どちらも大文字と小文字を区別しない、文字どおりの部分一致です。たとえば `.sql` はファイル名に、`Tests/` は親フォルダに一致します。範囲を切り替えても検索文字列は保持されます。× をクリックするか検索フィールドを消去すると、すべてのファイルが再び表示されます。一致するファイルがない場合、変更一覧に :ui[history.search.noFiles] と表示されます。
+
+:ui[history.title] セクションにある :ui[history.search.file] は、変更したファイルでコミット履歴を絞り込む機能です。
+
+::screenshot[ツールバーの検索フィールドで、選択したコミットの変更ファイルをファイル名で絞り込んでいます。]{name="history-file-search" frame="window"}
 
 ## 表示オプション {#view-options}
 

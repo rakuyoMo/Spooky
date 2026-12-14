@@ -37,6 +37,37 @@ export interface ChangeData {
     patch: string;
 }
 
+/** 按文件名或父目录匹配一个提交的变更文件，重命名同时检查新旧路径。 */
+export function filterHistoryChanges(
+    changes: readonly ChangeData[],
+    scope: 'fileName' | 'path',
+    query: string,
+): ChangeData[] {
+    const needle = query.toLowerCase();
+
+    if (!needle) {
+        return [...changes];
+    }
+
+    return changes.filter((change) => {
+        const paths = change.oldPath
+            ? [change.path, change.oldPath]
+            : [change.path];
+
+        return paths.some((path) => {
+            const segments = path.split('/');
+            const directory = segments.slice(0, -1).join('/');
+            const candidate = scope === 'fileName'
+                ? segments.at(-1) ?? path
+                : directory
+                    ? `${directory}/`
+                    : '';
+
+            return candidate.toLowerCase().includes(needle);
+        });
+    });
+}
+
 /** 本地分支，`upstream` 是跟踪的远端分支。 */
 export interface BranchData {
     name: string;

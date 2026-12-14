@@ -40,24 +40,35 @@ struct CommitFileListView: View {
             }
         }
         .frame(minWidth: 300)
+        .onAppear { history.selectFirstPageFile() }
+        .onChange(of: history.filteredChanges.map(\.path)) {
+            history.reconcileSelectedPathWithFileSearch()
+        }
     }
 
     /// 读取完成且没有失败时，空列表才显示占位行。
     var emptyMessage: String? {
-        guard history.changes.isEmpty, !history.isLoadingChanges, history.changesFailure == nil else {
+        guard
+            history.filteredChanges.isEmpty,
+            !history.isLoadingChanges,
+            history.changesFailure == nil
+        else {
             return nil
         }
 
-        return AppLocalization.text("history.noChanges")
+        let key = history.hasActiveFileSearch && !history.changes.isEmpty
+            ? "history.search.noFiles"
+            : "history.noChanges"
+        return AppLocalization.text(key)
     }
 
     /// 工具条上的文件数，按真实的变更文件计数；读取中与没有变更文件时不显示。
     var fileCount: String? {
-        guard !history.isLoadingChanges, !history.changes.isEmpty else {
+        guard !history.isLoadingChanges, !history.filteredChanges.isEmpty else {
             return nil
         }
 
-        return ChangesetSummaryBar.fileCount(history.changes.count)
+        return ChangesetSummaryBar.fileCount(history.filteredChanges.count)
     }
 
     /// 变更文件列表：右键菜单作用于被点的文件，双击打开这个提交里的那个版本。
@@ -72,7 +83,7 @@ struct CommitFileListView: View {
                     .listRowInsets(EdgeInsets())
             }
 
-            ForEach(history.changes) { file in
+            ForEach(history.filteredChanges) { file in
                 CommitPageFileRow(file: file)
                     .tag(file.path)
                     .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 8))
@@ -80,7 +91,7 @@ struct CommitFileListView: View {
             }
         }
         .contextMenu(forSelectionType: String.self) { paths in
-            let files = history.changes.filter { paths.contains($0.path) }
+            let files = history.filteredChanges.filter { paths.contains($0.path) }
 
             if let commit = history.selectedCommit, !files.isEmpty {
                 ChangesetFileMenu(session: session, files: files, commit: commit)

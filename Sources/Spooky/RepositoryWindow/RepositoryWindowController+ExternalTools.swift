@@ -4,7 +4,7 @@ import SpookyMacAdapters
 // MARK: - External Tool Actions
 
 extension RepositoryWindowController {
-    /// Repository › Open Diff Tool：工作区比较所选文件与 HEAD，历史比较所选提交的全部改动，储藏比较所选储藏的全部改动。
+    /// Repository › Open Diff Tool：工作区比较所选文件与 HEAD，历史比较可见文件，储藏比较所选储藏的全部改动。
     @objc
     func openDiffTool() {
         switch session.activeView {
@@ -14,7 +14,7 @@ extension RepositoryWindowController {
         case .history:
             guard let commit = session.history.selectedCommit else { return }
 
-            session.openDiffTool(for: commit, files: RepositorySession.comparedFiles(session.history.changes))
+            session.openDiffTool(for: commit, files: RepositorySession.comparedFiles(session.history.filteredChanges))
 
         case .stashes:
             guard let stash = session.stashes.selectedStash else { return }
@@ -71,7 +71,7 @@ extension RepositoryWindowController {
             session.canCompare(session.selectedEntries, .workingTreeToBase)
 
         case .history:
-            session.history.selectedIDs.count == 1 && !session.history.changes.isEmpty
+            session.history.selectedIDs.count == 1 && !session.history.filteredChanges.isEmpty
 
         case .stashes:
             session.stashes.selectedStashes.count == 1 && !session.stashes.changes.isEmpty

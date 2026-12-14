@@ -229,6 +229,7 @@ final class RepositorySession {
             if activeView != oldValue {
                 searchText = ""
                 history.clearSearch()
+                history.clearFileSearch()
             }
         }
     }

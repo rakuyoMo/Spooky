@@ -1077,6 +1077,9 @@
 "history.search.author" = "Auteur";
 "history.search.committer" = "Validateur";
 "history.search.file" = "Fichier";
+"history.search.fileName" = "Nom de fichier";
+"history.search.path" = "Chemin";
+"history.search.noFiles" = "Aucun fichier correspondant";
 "history.search.hash" = "Hash du commit";
 "history.search.date" = "Date";
 "history.search.sinceDate" = "Depuis la date";

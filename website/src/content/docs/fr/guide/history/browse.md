@@ -60,7 +60,7 @@ Cliquez sur la pastille d’un tag pour voir la signature du tag : la clé et s
 ## Rechercher et filtrer {#search}
 
 1. Appuyez sur <kbd>⌘F</kbd>, ou cliquez dans le champ de recherche de la barre d’outils.
-2. Cliquez sur la loupe dans le champ pour choisir sur quoi porte la recherche : :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] ou :ui[history.search.untilDate].
+2. Cliquez sur la loupe dans le champ pour choisir une portée dans la section :ui[history.title] : :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] ou :ui[history.search.untilDate].
 3. Saisissez du texte. La liste n’affiche que les commits correspondants.
 
 Pendant la saisie, Spooky suggère des auteurs, des validateurs et des chemins de fichier. Quand vous recherchez dans les messages, les suggestions permettent aussi de passer à un autre type de recherche. Si vous saisissez une date, la première suggestion recherche les commits depuis cette date.
@@ -79,6 +79,14 @@ Avec plusieurs conditions :
 - Parmi plusieurs conditions du même type, un commit n’a besoin d’en remplir qu’une. Les dates font exception : un commit doit remplir toutes les conditions de date.
 
 Appuyez sur <kbd>Esc</kbd> pour quitter le champ de recherche. La liste reste filtrée. La recherche prend fin quand vous passez à une autre vue.
+
+## Filtrer les fichiers d’un commit sélectionné {#file-search}
+
+La section :ui[history.search.file], distincte et placée à la fin du menu de la loupe, filtre les fichiers modifiés dans le commit sélectionné. Choisissez :ui[history.search.fileName] pour chercher dans le nom complet du fichier, extension comprise, ou :ui[history.search.path] pour chercher dans le chemin du dossier parent. Les deux recherches utilisent une sous-chaîne littérale sans tenir compte de la casse. Par exemple, `.sql` correspond à un nom de fichier et `Tests/` à un dossier parent. Le texte reste présent quand vous changez de portée. Cliquez sur × ou effacez le champ de recherche pour réafficher tous les fichiers. Si aucun fichier ne correspond, la liste des modifications affiche :ui[history.search.noFiles].
+
+L’option :ui[history.search.file] de la section :ui[history.title] ci-dessus filtre toujours les commits selon les fichiers modifiés.
+
+::screenshot[Le champ de recherche de la barre d’outils filtre par nom les fichiers modifiés du commit sélectionné.]{name="history-file-search" frame="window"}
 
 ## Options de présentation {#view-options}
 

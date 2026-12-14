@@ -17,7 +17,7 @@ enum CommitDetailContent {
 // MARK: - Changeset Commands
 
 extension RepositorySession {
-    /// 当前可见的变更集已完成文件列表读取，并且至少有一个文件。
+    /// 当前可见的变更集已完成读取，并且搜索结果至少有一个文件。
     var canExpandChanges: Bool { visibleChangeset != nil }
 
     /// 历史比较只占用历史自己的详情，不覆盖 Reflog 的提交。
@@ -109,7 +109,11 @@ extension RepositorySession {
             return changeset(in: comparison)
 
         case .commit:
-            guard !state.showsTree, !state.isLoadingChanges, !state.changes.isEmpty else { return nil }
+            guard
+                !state.showsTree,
+                !state.isLoadingChanges,
+                !state.filteredChanges.isEmpty
+            else { return nil }
             return .history(state)
 
         case .selection:

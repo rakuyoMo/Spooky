@@ -121,17 +121,24 @@ export function renderActions(context: RenderContext): string {
         settings: null,
     } as const;
 
-    const hint = searchHint[state.view];
-
+    const isHistory = state.view === 'history';
+    const hint =
+        isHistory && ui.historySearchOpen
+            ? ui.historyFileScope === 'fileName'
+                ? 'history.search.fileName'
+                : 'history.search.path'
+            : searchHint[state.view];
     const search = button({
-        action: 'unavailable',
-        className: 'sd-tool sd-search-tool',
+        action: isHistory ? 'toggle-history-search' : 'unavailable',
+        className: `sd-tool sd-search-tool${ui.historySearchOpen ? ' is-open' : ''}`,
         content:
             icon('search') +
             (hint ? `<span class="sd-search-hint" aria-hidden="true">${esc(text.t(hint))}</span>` : ''),
         label: text.t('action.search'),
+        expanded: isHistory ? ui.historySearchOpen : undefined,
         item: 'search',
     });
+    const historySearch = isHistory && ui.historySearchOpen ? renderHistoryFileSearch(context) : '';
 
     return (
         `<div class="sd-glass sd-cluster sd-spread" data-narrow="645">` +
@@ -150,7 +157,37 @@ export function renderActions(context: RenderContext): string {
         `<span class="sd-tool-slot" data-regular="1080">` +
         `${tool('refresh', 'unavailable', 'refresh', 'action.refresh')}</span></div>` +
         `<div class="sd-glass sd-round sd-more">${more}</div>` +
-        `<div class="sd-glass sd-round sd-spread sd-search">${search}</div>`
+        `<div class="sd-glass sd-round sd-spread sd-search">${search}${historySearch}</div>`
+    );
+}
+
+/** 工具栏搜索菜单中的文件范围与输入框。 */
+function renderHistoryFileSearch({ ui, text }: RenderContext): string {
+    const scopes = [
+        ['fileName', 'history.search.fileName'],
+        ['path', 'history.search.path'],
+    ] as const;
+    const options = scopes
+        .map(([scope, key]) => button({
+            action: 'history-file-scope',
+            arg: scope,
+            className: `sd-segment${ui.historyFileScope === scope ? ' is-on' : ''}`,
+            content: esc(text.t(key)),
+            pressed: ui.historyFileScope === scope,
+        }))
+        .join('');
+    const placeholder =
+        ui.historyFileScope === 'fileName'
+            ? 'history.search.fileName'
+            : 'history.search.path';
+
+    return (
+        `<div class="sd-history-file-search">` +
+        `<span class="sd-history-file-search-title">${esc(text.t('history.search.file'))}</span>` +
+        `<span class="sd-segments" role="group" aria-label="${esc(text.t('history.search.file'))}">${options}</span>` +
+        `<input type="search" class="sd-history-file-search-input" data-input="history-file-query" ` +
+        `placeholder="${esc(text.t(placeholder))}" aria-label="${esc(text.t(placeholder))}">` +
+        `</div>`
     );
 }
 

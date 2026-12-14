@@ -60,7 +60,7 @@ Click a tag badge to see the tag’s signature: the key and whether it’s valid
 ## Search and filter {#search}
 
 1. Press <kbd>⌘F</kbd>, or click the search field in the toolbar.
-2. Click the magnifying glass in the field to choose what to search: :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], or :ui[history.search.untilDate].
+2. Click the magnifying glass in the field to choose a scope under :ui[history.title]: :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], or :ui[history.search.untilDate].
 3. Type. The list shows only the matching commits.
 
 While you type, Spooky suggests authors, committers, and file paths. When searching messages, the suggestions also let you switch to another kind of search. If you type a date, the first suggestion searches for commits since that date.
@@ -79,6 +79,14 @@ With several conditions:
 - Of several conditions of the same kind, a commit needs to match only one. Dates are the exception: a commit must match every date condition.
 
 Press <kbd>Esc</kbd> to leave the search field. The list stays filtered. The search ends when you switch to another view.
+
+## Filter a selected commit’s files {#file-search}
+
+The separate :ui[history.search.file] section at the end of the magnifying-glass menu filters the changed files in the selected commit. Choose :ui[history.search.fileName] to search the full file name, including its extension, or :ui[history.search.path] to search its parent directory. Both use a case-insensitive literal substring. For example, `.sql` matches a file name, and `Tests/` matches a parent directory. Switching between the two keeps the search text. Click × or clear the search field to show all files again. If nothing matches, the changeset says :ui[history.search.noFiles].
+
+The :ui[history.search.file] option in the :ui[history.title] section above still filters commits by the files they changed.
+
+::screenshot[The selected commit’s changeset is filtered by a file name. The toolbar search field and filtered file list are visible.]{name="history-file-search" frame="window"}
 
 ## View options {#view-options}
 

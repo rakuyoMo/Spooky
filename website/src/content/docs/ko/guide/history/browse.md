@@ -60,7 +60,7 @@ Spooky는 처음에 커밋 100개를 불러옵니다. 끝까지 스크롤하면 
 ## 검색하고 걸러 내기 {#search}
 
 1. <kbd>⌘F</kbd>를 누르거나 도구 막대의 검색 필드를 클릭합니다.
-2. 필드의 돋보기를 클릭해 검색할 대상을 고릅니다. :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], :ui[history.search.untilDate] 가운데 하나입니다.
+2. 필드의 돋보기를 클릭해 :ui[history.title] 섹션에서 검색 범위를 고릅니다. :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], :ui[history.search.untilDate] 가운데 하나입니다.
 3. 입력합니다. 목록에 일치하는 커밋만 표시됩니다.
 
 입력하는 동안 Spooky가 작성자, 커미터, 파일 경로를 제안합니다. 메시지를 검색할 때는 제안에서 다른 종류의 검색으로 바꿀 수도 있습니다. 날짜를 입력하면 첫 번째 제안이 그 날짜 이후의 커밋을 검색합니다.
@@ -79,6 +79,14 @@ Spooky는 처음에 커밋 100개를 불러옵니다. 끝까지 스크롤하면 
 - 종류가 같은 조건이 여러 개면 커밋은 그중 하나에만 일치하면 됩니다. 날짜는 예외로, 커밋이 모든 날짜 조건에 일치해야 합니다.
 
 <kbd>Esc</kbd>를 누르면 검색 필드에서 빠져나옵니다. 목록은 필터링된 채로 남습니다. 다른 보기로 전환하면 검색이 끝납니다.
+
+## 선택한 커밋의 파일 필터링 {#file-search}
+
+돋보기 메뉴 끝의 별도 :ui[history.search.file] 섹션에서는 선택한 커밋의 변경 파일을 걸러 냅니다. :ui[history.search.fileName]을 선택하면 확장자를 포함한 전체 파일 이름을 검색하고, :ui[history.search.path]를 선택하면 부모 폴더 경로를 검색합니다. 둘 다 대소문자를 구분하지 않는 리터럴 부분 문자열로 일치시킵니다. 예를 들어 `.sql`은 파일 이름과, `Tests/`는 부모 폴더와 일치합니다. 범위를 바꿔도 검색어는 유지됩니다. ×를 클릭하거나 검색 필드를 비우면 모든 파일이 다시 표시됩니다. 일치하는 파일이 없으면 변경 목록에 :ui[history.search.noFiles]가 표시됩니다.
+
+:ui[history.title] 섹션의 :ui[history.search.file]은 변경한 파일로 커밋 기록을 계속 필터링합니다.
+
+::screenshot[도구 막대 검색 필드에서 선택한 커밋의 변경 파일을 파일 이름으로 필터링합니다.]{name="history-file-search" frame="window"}
 
 ## 보기 옵션 {#view-options}
 

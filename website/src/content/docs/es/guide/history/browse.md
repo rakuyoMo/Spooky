@@ -60,7 +60,7 @@ Haz clic en la insignia de una etiqueta para ver la firma de la etiqueta: la cla
 ## Buscar y filtrar {#search}
 
 1. Pulsa <kbd>⌘F</kbd>, o haz clic en el campo de búsqueda de la barra de herramientas.
-2. Haz clic en la lupa del campo para elegir qué buscar: :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] o :ui[history.search.untilDate].
+2. Haz clic en la lupa del campo para elegir un tipo de búsqueda en la sección :ui[history.title]: :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] o :ui[history.search.untilDate].
 3. Escribe. La lista muestra solo los commits que coinciden.
 
 Mientras escribes, Spooky sugiere autores, committers y rutas de archivos. Al buscar en los mensajes, las sugerencias también te dejan cambiar a otro tipo de búsqueda. Si escribes una fecha, la primera sugerencia busca los commits desde esa fecha.
@@ -79,6 +79,14 @@ Con varias condiciones:
 - De varias condiciones del mismo tipo, basta con que un commit cumpla una. Las fechas son la excepción: un commit debe cumplir todas las condiciones de fecha.
 
 Pulsa <kbd>Esc</kbd> para salir del campo de búsqueda. La lista sigue filtrada. La búsqueda termina cuando cambias a otra vista.
+
+## Filtrar los archivos de un commit seleccionado {#file-search}
+
+La sección :ui[history.search.file], independiente al final del menú de la lupa, filtra los archivos modificados en el commit seleccionado. Elige :ui[history.search.fileName] para buscar el nombre completo del archivo, incluida la extensión, o :ui[history.search.path] para buscar la ruta de su carpeta padre. Ambas opciones buscan una subcadena literal sin distinguir mayúsculas y minúsculas. Por ejemplo, `.sql` coincide con un nombre de archivo y `Tests/` con una carpeta padre. El texto se conserva al cambiar de tipo. Haz clic en × o borra el campo de búsqueda para volver a mostrar todos los archivos. Si no hay coincidencias, la lista de cambios muestra :ui[history.search.noFiles].
+
+La opción :ui[history.search.file] de la sección :ui[history.title] anterior sigue filtrando los commits según los archivos que cambiaron.
+
+::screenshot[El campo de búsqueda de la barra de herramientas filtra por nombre los archivos modificados del commit seleccionado.]{name="history-file-search" frame="window"}
 
 ## Opciones de visualización {#view-options}
 

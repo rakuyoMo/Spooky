@@ -13,7 +13,10 @@ struct CommitPageDiffView: View {
 
     /// 未选择文件时保持明确的空状态。
     var body: some View {
-        if let path = history.selectedPath {
+        if
+            let path = history.selectedPath,
+            history.filteredChanges.contains(where: { $0.path == path })
+        {
             ScrollView {
                 CommitFileDiffView(history: history, themes: themes, path: path, presentation: .standalone)
             }
@@ -55,6 +58,10 @@ struct CommitDetailView: View {
         content
             .onChange(of: history.selectedIDs) {
                 if history === session.history { session.comparison.close() }
+            }
+            .onChange(of: history.filteredChanges.map(\.path)) {
+                history.fileSelection = history.fileSelection.retaining(history.filteredChanges.map(\.path))
+                history.reconcileSelectedPathWithFileSearch()
             }
     }
 
@@ -147,11 +154,19 @@ struct CommitDetailView: View {
         // 提交说明与 Expand All 一行之间不画分隔线，这一行下方画一条，隔开第一个文件行；
         // 这一行与文件行都放在与头部相同的左右边距里
         ChangesetSummaryBar(
-            changes: history.changes,
+            changes: history.filteredChanges,
             expanded: history.allItemsExpanded,
             toggle: { history.expandAll(!history.allItemsExpanded) }
         )
         .padding(.horizontal, Self.contentInset)
+
+        if history.hasActiveFileSearch, !history.changes.isEmpty, history.filteredChanges.isEmpty {
+            Text(AppLocalization.text("history.search.noFiles"))
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+        }
 
         Divider()
             .padding(.horizontal, Self.contentInset)

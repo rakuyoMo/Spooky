@@ -60,7 +60,7 @@ Klicken Sie auf die Plakette eines Tags, um dessen Signatur zu sehen: den Schlü
 ## Suchen und filtern {#search}
 
 1. Drücken Sie <kbd>⌘F</kbd> oder klicken Sie in das Suchfeld in der Symbolleiste.
-2. Klicken Sie auf die Lupe im Feld, um zu wählen, wonach gesucht wird: :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] oder :ui[history.search.untilDate].
+2. Klicken Sie auf die Lupe im Feld, um im Abschnitt :ui[history.title] den Suchbereich zu wählen: :ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] oder :ui[history.search.untilDate].
 3. Tippen Sie. Die Liste zeigt nur die passenden Commits.
 
 Während Sie tippen, schlägt Spooky Autoren, Committer und Dateipfade vor. Bei der Suche in Nachrichten können Sie über die Vorschläge auch zu einer anderen Art der Suche wechseln. Geben Sie ein Datum ein, sucht der erste Vorschlag nach Commits seit diesem Datum.
@@ -79,6 +79,14 @@ Bei mehreren Bedingungen:
 - Von mehreren Bedingungen derselben Art muss ein Commit nur eine erfüllen. Datumsangaben sind die Ausnahme: Ein Commit muss jede Datumsbedingung erfüllen.
 
 Drücken Sie <kbd>Esc</kbd>, um das Suchfeld zu verlassen. Die Liste bleibt gefiltert. Die Suche endet, wenn Sie zu einer anderen Ansicht wechseln.
+
+## Dateien eines ausgewählten Commits filtern {#file-search}
+
+Der separate Abschnitt :ui[history.search.file] am Ende des Lupenmenüs filtert die geänderten Dateien des ausgewählten Commits. Wählen Sie :ui[history.search.fileName], um den vollständigen Dateinamen einschließlich der Erweiterung zu suchen, oder :ui[history.search.path], um den Pfad des übergeordneten Ordners zu suchen. Beide suchen ohne Beachtung der Groß- und Kleinschreibung nach einem wörtlichen Teilstring. `.sql` passt zum Beispiel zu einem Dateinamen und `Tests/` zu einem übergeordneten Ordner. Beim Wechsel zwischen den Bereichen bleibt der Suchtext erhalten. Klicken Sie auf × oder leeren Sie das Suchfeld, um wieder alle Dateien anzuzeigen. Gibt es keine Treffer, zeigt die Änderungsliste :ui[history.search.noFiles] an.
+
+Die Option :ui[history.search.file] im Abschnitt :ui[history.title] darüber filtert weiterhin den Commitverlauf nach geänderten Dateien.
+
+::screenshot[Das Suchfeld in der Symbolleiste filtert die geänderten Dateien des ausgewählten Commits nach Dateiname.]{name="history-file-search" frame="window"}
 
 ## Darstellungsoptionen {#view-options}
 
