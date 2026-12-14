@@ -13,45 +13,89 @@ enum CommitDateFormat: String, CaseIterable {
     /// 今天、昨天写成 “Today” “Yesterday”，其余日子写完整日期，如 “October 26, 2026”。
     case relative
 
-    /// 日期格式化结果的键，包含影响系统日期输出的环境与日期。
-    private struct CacheKey: Hashable, Sendable {
-        /// 日期格式。
-        let format: CommitDateFormat
+    /// 最近一次使用的日期环境与其格式化器，替换环境时一并丢弃旧文案。
+    private struct FormatterCache {
+        /// 本地化区域。
+        let locale: Locale
 
-        /// 要显示的时刻。
-        let date: Date
+        /// 日期日历，包含时区。
+        let calendar: Calendar
 
-        /// 本地化区域与系统首选的时钟周期。
-        let locale: String
-        let hourCycle: String
+        /// 系统首选的时钟周期。
+        let hourCycle: Locale.HourCycle
 
-        /// 日历类型、周设置与时区。
-        let calendar: String
-        let timeZone: String
+        /// 不带时间的格式化器。
+        private var dates: [CommitDateFormat: DateFormatter] = [:]
 
-        /// 是否包含时间。
-        let includesTime: Bool
+        /// 带时间的格式化器。
+        private var datesWithTime: [CommitDateFormat: DateFormatter] = [:]
+
+        /// 今天与昨天的本地化文案。
+        private var relativeDays: [Int: String] = [:]
+
+        /// 创建一个日期环境缓存。
+        init(locale: Locale, calendar: Calendar) {
+            self.locale = locale
+            self.calendar = calendar
+            hourCycle = locale.hourCycle
+        }
+
+        /// 当前缓存是否仍对应同一份日期环境。
+        func matches(locale: Locale, calendar: Calendar) -> Bool {
+            self.locale == locale
+                && self.calendar == calendar
+                && self.calendar.timeZone == calendar.timeZone
+                && hourCycle == locale.hourCycle
+        }
+
+        /// 取出或创建指定日期格式的格式化器。
+        mutating func formatted(
+            _ date: Date,
+            for format: CommitDateFormat,
+            includesTime: Bool
+        ) -> String {
+            if let formatter = includesTime ? datesWithTime[format] : dates[format] {
+                return formatter.string(from: date)
+            }
+
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.dateStyle = format == .absolute ? .short : .long
+            formatter.timeStyle = includesTime ? .short : .none
+            formatter.doesRelativeDateFormatting = includesTime && format == .relative
+
+            if includesTime {
+                datesWithTime[format] = formatter
+            } else {
+                dates[format] = formatter
+            }
+
+            return formatter.string(from: date)
+        }
+
+        /// 取出或创建今天、昨天的本地化文案。
+        mutating func relativeDay(_ daysAgo: Int) -> String {
+            if let relativeDay = relativeDays[daysAgo] {
+                return relativeDay
+            }
+
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.dateTimeStyle = .named
+            formatter.unitsStyle = .full
+            formatter.formattingContext = .beginningOfSentence
+
+            let relativeDay = formatter.localizedString(from: DateComponents(day: -daysAgo))
+            relativeDays[daysAgo] = relativeDay
+            return relativeDay
+        }
     }
 
-    /// 相邻日期文案的键。
-    private struct RelativeDayKey: Hashable, Sendable {
-        /// 今天或昨天的偏移量。
-        let daysAgo: Int
-
-        /// 本地化区域与系统首选的时钟周期。
-        let locale: String
-        let hourCycle: String
-
-        /// 日历类型、周设置与时区。
-        let calendar: String
-        let timeZone: String
-    }
-
-    /// 格式化结果缓存只保存 Sendable 的值，访问由互斥锁保护。
-    private static let cache = Mutex<[CacheKey: String]>([:])
-
-    /// 今天与昨天文案的缓存。
-    private static let relativeDayCache = Mutex<[RelativeDayKey: String]>([:])
+    /// 当前日期环境的缓存，访问与替换由互斥锁保护。
+    private static let cache = Mutex<FormatterCache?>(nil)
 
     /// 偏好键。
     static let key = "commitDateFormat"
@@ -140,31 +184,18 @@ extension CommitDateFormat {
     ///   - locale: 写出的语言与区域。
     ///   - calendar: 划分日子的日历。
     private static func dayName(daysAgo days: Int, locale: Locale, calendar: Calendar) -> String {
-        let key = RelativeDayKey(
-            daysAgo: days,
-            locale: locale.identifier,
-            hourCycle: String(describing: locale.hourCycle),
-            calendar: Self.calendarKey(calendar),
-            timeZone: calendar.timeZone.identifier
-        )
+        cache.withLock { stored in
+            var cache = stored.flatMap {
+                $0.matches(locale: locale, calendar: calendar) ? $0 : nil
+            } ?? FormatterCache(locale: locale, calendar: calendar)
 
-        if let cached = relativeDayCache.withLock({ $0[key] }) {
-            return cached
+            let result = cache.relativeDay(days)
+            stored = cache
+            return result
         }
-
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.dateTimeStyle = .named
-        formatter.unitsStyle = .full
-        formatter.formattingContext = .beginningOfSentence
-
-        let result = formatter.localizedString(from: DateComponents(day: -days))
-        relativeDayCache.withLock { $0[key] = result }
-        return result
     }
 
-    /// 从缓存读取格式化结果，格式化器只在当前调用中创建与使用。
+    /// 从缓存读取并使用格式化器，格式化器不离开互斥锁。
     private static func formatted(
         _ date: Date,
         format: CommitDateFormat,
@@ -172,35 +203,14 @@ extension CommitDateFormat {
         locale: Locale,
         calendar: Calendar
     ) -> String {
-        let key = CacheKey(
-            format: format,
-            date: date,
-            locale: locale.identifier,
-            hourCycle: String(describing: locale.hourCycle),
-            calendar: Self.calendarKey(calendar),
-            timeZone: calendar.timeZone.identifier,
-            includesTime: includesTime
-        )
+        cache.withLock { stored in
+            var cache = stored.flatMap {
+                $0.matches(locale: locale, calendar: calendar) ? $0 : nil
+            } ?? FormatterCache(locale: locale, calendar: calendar)
 
-        if let cached = cache.withLock({ $0[key] }) {
-            return cached
+            let result = cache.formatted(date, for: format, includesTime: includesTime)
+            stored = cache
+            return result
         }
-
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateStyle = format == .absolute ? .short : .long
-        formatter.timeStyle = includesTime ? .short : .none
-        formatter.doesRelativeDateFormatting = includesTime && format == .relative
-
-        let result = formatter.string(from: date)
-        cache.withLock { $0[key] = result }
-        return result
-    }
-
-    /// 日历的类型与周设置共同决定本地化日期的结果。
-    private static func calendarKey(_ calendar: Calendar) -> String {
-        "\(calendar.identifier)-\(calendar.firstWeekday)-\(calendar.minimumDaysInFirstWeek)"
     }
 }
