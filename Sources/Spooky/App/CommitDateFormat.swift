@@ -21,6 +21,9 @@ enum CommitDateFormat: String, CaseIterable {
         /// 本地化区域。
         let locale: String
 
+        /// 系统首选的时钟周期。
+        let hourCycle: String
+
         /// 日历类型与周设置。
         let calendar: String
 
@@ -38,6 +41,9 @@ enum CommitDateFormat: String, CaseIterable {
 
         /// 本地化区域。
         let locale: String
+
+        /// 系统首选的时钟周期。
+        let hourCycle: String
 
         /// 日历类型。
         let calendar: String
@@ -83,6 +89,7 @@ enum CommitDateFormat: String, CaseIterable {
         let key = CacheKey(
             format: self,
             locale: locale.identifier,
+            hourCycle: String(describing: locale.hourCycle),
             calendar: Self.calendarKey(calendar),
             timeZone: calendar.timeZone.identifier,
             includesTime: false
@@ -105,6 +112,7 @@ enum CommitDateFormat: String, CaseIterable {
         let key = CacheKey(
             format: self,
             locale: locale.identifier,
+            hourCycle: String(describing: locale.hourCycle),
             calendar: Self.calendarKey(calendar),
             timeZone: calendar.timeZone.identifier,
             includesTime: true
@@ -148,6 +156,7 @@ extension CommitDateFormat {
         let key = RelativeDayKey(
             daysAgo: days,
             locale: locale.identifier,
+            hourCycle: String(describing: locale.hourCycle),
             calendar: calendarKey(calendar),
             timeZone: calendar.timeZone.identifier
         )

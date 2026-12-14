@@ -66,6 +66,9 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
             ScrollView {
                 content(proxy: proxy)
             }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 1) { paths in
+                visibleFiles.paths = Set(paths)
+            }
         }
     }
 
@@ -100,9 +103,6 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
         .focusEffectDisabled()
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
             move(press, proxy: proxy)
-        }
-        .onScrollTargetVisibilityChange(idType: String.self, threshold: 1) { paths in
-            visibleFiles.paths = Set(paths)
         }
     }
 
