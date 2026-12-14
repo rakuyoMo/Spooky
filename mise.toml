@@ -1,5 +1,5 @@
 [tasks.build]
-description = "编译核心库与 App 的 debug 版本"
+description = "编译核心库、App 与 CLI 的 debug 版本"
 run = "swift build"
 
 [tasks.test]

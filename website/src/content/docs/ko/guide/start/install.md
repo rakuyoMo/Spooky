@@ -36,6 +36,17 @@ Spooky는 Apple의 공증을 받지 않았습니다. 처음 열면 macOS가 실�
 
 macOS가 이 선택을 기억합니다. 그 뒤로는 Spooky가 정상적으로 열립니다. Spooky는 저장소 윈도우로 시작합니다. 거기에 무엇이 보이는지는 [Spooky 둘러보기](/guide/start/tour/)에서 설명합니다.
 
+## 명령줄에서 사용하기 {#command-line}
+
+터미널에서 `spooky`를 실행하려면 앱에 포함된 명령의 심볼릭 링크를 쓰기 가능하고 `PATH`에 있는 디렉터리에 만드세요. `$HOME/bin`을 사용한다면 필요할 때 디렉터리를 만들고 먼저 셸의 `PATH`에 추가하세요.
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+직접 만든 심볼릭 링크를 삭제하려면 `rm "$HOME/bin/spooky"`를 실행하세요. 링크만 삭제되고 Spooky.app은 그대로 남습니다.
+
 ## Spooky를 최신 상태로 유지하기 {#updates}
 
 기본적으로 Spooky는 업데이트를 스스로 확인합니다. :ui[app.name > updates.check]을 선택하면 바로 확인합니다.
@@ -98,5 +109,6 @@ Spooky가 저장소의 Git 구성에 추가한 `branch.<name>.spooky-*` 항목�
 ## 함께 보기
 
 - [Spooky 둘러보기](/guide/start/tour/)
+- [명령줄에서 Spooky 열기](/guide/repositories/navigation/#command-line)
 - [시스템 요구 사항](/reference/requirements/)
 - [데이터와 개인정보 보호](/reference/data-privacy/)

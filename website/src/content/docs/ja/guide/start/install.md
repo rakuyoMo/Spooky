@@ -36,6 +36,17 @@ Spooky は Apple の公証を受けていません。初めて開くとき、mac
 
 macOS はこの選択を覚えています。以降、Spooky は普通に開けます。起動すると、まずリポジトリウインドウが表示されます。そこに何があるかは [Spooky の画面構成](/guide/start/tour/) で説明しています。
 
+## コマンドラインから使う {#command-line}
+
+ターミナルから `spooky` を実行するには、アプリ内のコマンドへのシンボリックリンクを `PATH` に含まれる書き込み可能なディレクトリに作ります。`$HOME/bin` を使う場合は、必要に応じてディレクトリを作成し、先にシェルの `PATH` に追加してください。
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+自分で作成したシンボリックリンクを削除するには、`rm "$HOME/bin/spooky"` を実行します。リンクだけが削除され、Spooky.app は残ります。
+
 ## Spooky を最新の状態に保つ {#updates}
 
 デフォルトでは、Spooky が自分でアップデートを確認します。:ui[app.name > updates.check] を選ぶと、すぐに確認します。
@@ -98,5 +109,6 @@ Spooky だけ別の言語にするには、次のようにします。
 ## 関連ページ
 
 - [Spooky の画面構成](/guide/start/tour/)
+- [コマンドラインから Spooky を開く](/guide/repositories/navigation/#command-line)
 - [システム要件](/reference/requirements/)
 - [データとプライバシー](/reference/data-privacy/)

@@ -108,6 +108,22 @@ You can also drop a folder on Spooky’s icon in the Dock to open the repository
 
 A link that starts with `spooky://` opens a repository or a clone. You can put these links in other apps, scripts, or notes.
 
+### Open from the command line {#command-line}
+
+The `spooky` command opens a repository in Spooky and can jump straight to a view, local branch history, or commit. It uses the same `spooky://open` link as the rest of this section.
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+The directory defaults to `.`. Use one of these options:
+
+- `--view` opens `workingCopy`, `history`, `stashes`, `reflog`, `pullRequests`, `branchesReview`, or `settings`.
+- `--branch` opens the history of a local branch. It does not switch branches.
+- `--commit` opens the commit named by the given hash.
+
+For example, `spooky . --branch main` opens the current repository’s `main` history. Run `spooky --help` to see the usage.
+
 ### Open a repository {#link-open}
 
 ```

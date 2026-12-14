@@ -108,6 +108,22 @@ Vous pouvez aussi déposer un dossier sur l’icône de Spooky dans le Dock pour
 
 Un lien qui commence par `spooky://` ouvre un dépôt ou un clonage. Vous pouvez placer ces liens dans d’autres apps, des scripts ou des notes.
 
+### Ouvrir depuis la ligne de commande {#command-line}
+
+La commande `spooky` ouvre un dépôt dans Spooky et permet d’accéder directement à une vue, à l’historique d’une branche locale ou à un commit. Elle utilise le même lien `spooky://open` que celui décrit plus bas.
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+Le répertoire est `.` par défaut. Utilisez l’une de ces options :
+
+- `--view` ouvre `workingCopy`, `history`, `stashes`, `reflog`, `pullRequests`, `branchesReview` ou `settings`.
+- `--branch` ouvre l’historique d’une branche locale, sans changer de branche.
+- `--commit` ouvre le commit indiqué par le hash fourni.
+
+Par exemple, `spooky . --branch main` ouvre l’historique de `main` dans le dépôt courant. Lancez `spooky --help` pour afficher l’utilisation.
+
 ### Ouvrir un dépôt {#link-open}
 
 ```

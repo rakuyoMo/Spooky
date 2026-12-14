@@ -36,6 +36,17 @@ Spooky 沒有經過 Apple 公證。第一次開啟時，macOS 會攔下它，跳
 
 macOS 會記住這次選擇，之後 Spooky 就能正常開啟。它啟動後先顯示儲存庫管理視窗，那裡有什麼見 [介面導覽](/guide/start/tour/)。
 
+## 從命令列使用 {#command-line}
+
+要在終端機執行 `spooky`，請把 App 內建的命令連結到 `PATH` 中的可寫入目錄。如果使用 `$HOME/bin`，請先視需要建立目錄，並將它加入 shell 的 `PATH`。
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+要移除自己建立的符號連結，執行 `rm "$HOME/bin/spooky"`。這只會刪除連結，不會移除 Spooky.app。
+
 ## 保持更新 {#updates}
 
 Spooky 預設會自己檢查更新。想馬上檢查，選 :ui[app.name > updates.check]。
@@ -98,5 +109,6 @@ Spooky 有英文、簡體中文、繁體中文、日文、韓文、德文、法�
 ## 相關頁面
 
 - [介面導覽](/guide/start/tour/)
+- [從命令列開啟 Spooky](/guide/repositories/navigation/#command-line)
 - [系統需求](/reference/requirements/)
 - [資料與隱私權](/reference/data-privacy/)

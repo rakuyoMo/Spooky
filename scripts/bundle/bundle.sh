@@ -8,6 +8,7 @@ cd "$project_root"
 
 # 发布构建与开发构建使用各自的产物目录，互不覆盖；App 只支持 Apple 芯片，只编 arm64。
 swift build --product Spooky --configuration release --arch arm64
+swift build --product SpookyCLI --configuration release --arch arm64
 binary_directory="$(swift build --configuration release --arch arm64 --show-bin-path)"
 app_directory="$project_root/build/Spooky.app"
 
@@ -16,6 +17,9 @@ rm -rf "$app_directory"
 mkdir -p "$app_directory/Contents/MacOS" "$app_directory/Contents/Resources"
 cp Sources/Spooky/Info.plist "$app_directory/Contents/Info.plist"
 cp "$binary_directory/Spooky" "$app_directory/Contents/MacOS/Spooky"
+
+mkdir -p "$app_directory/Contents/Helpers"
+cp "$binary_directory/SpookyCLI" "$app_directory/Contents/Helpers/spooky"
 
 # 去掉可执行文件的符号表，体积减少一半以上；崩溃报告里 Spooky 的栈帧因此只剩地址。
 strip "$app_directory/Contents/MacOS/Spooky"
@@ -76,6 +80,7 @@ done
 codesign --force --sign - --timestamp=none "$sparkle_framework/Versions/B/Autoupdate"
 codesign --force --sign - --timestamp=none "$sparkle_framework/Versions/B/Updater.app"
 codesign --force --sign - --timestamp=none "$sparkle_framework"
+codesign --force --sign - --timestamp=none "$app_directory/Contents/Helpers/spooky"
 
 # ad-hoc 签名只保证 Bundle 内容完整、不代表开发者身份；最后签整个 App，签名后立即校验。
 codesign --force --sign - --timestamp=none "$app_directory"

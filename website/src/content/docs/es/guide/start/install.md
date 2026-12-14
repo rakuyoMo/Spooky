@@ -36,6 +36,17 @@ Spooky no está certificado por Apple. La primera vez que lo abres, macOS lo blo
 
 macOS recuerda tu elección. A partir de entonces, Spooky se abre con normalidad. Empieza con la ventana Repositorios. [Un recorrido por Spooky](/guide/start/tour/) explica lo que ves en ella.
 
+## Usar la línea de comandos {#command-line}
+
+Para ejecutar `spooky` desde el terminal, crea un enlace simbólico al comando incluido en la app dentro de un directorio con permisos de escritura que esté en tu `PATH`. Si usas `$HOME/bin`, créalo si hace falta y añádelo primero al `PATH` de tu shell.
+
+```sh
+mkdir -p "$HOME/bin"
+ln -s '/Applications/Spooky.app/Contents/Helpers/spooky' "$HOME/bin/spooky"
+```
+
+Para quitar el enlace simbólico que creaste, ejecuta `rm "$HOME/bin/spooky"`. Esto solo elimina el enlace; Spooky.app permanece en su sitio.
+
 ## Mantener Spooky actualizado {#updates}
 
 De forma predeterminada, Spooky busca actualizaciones por su cuenta. :ui[app.name > updates.check] las busca en el momento.
@@ -98,5 +109,6 @@ Los repositorios conservan las entradas `branch.<name>.spooky-*` que Spooky aña
 ## Consulta también
 
 - [Un recorrido por Spooky](/guide/start/tour/)
+- [Abrir Spooky desde la línea de comandos](/guide/repositories/navigation/#command-line)
 - [Requisitos del sistema](/reference/requirements/)
 - [Datos y privacidad](/reference/data-privacy/)

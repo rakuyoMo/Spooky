@@ -108,6 +108,22 @@ Dock の Spooky のアイコンにフォルダをドロップして、そのフ�
 
 `spooky://` で始まるリンクは、リポジトリまたはクローンを開きます。こうしたリンクは、ほかのアプリケーション、スクリプト、メモに入れておけます。
 
+### コマンドラインから開く {#command-line}
+
+`spooky` コマンドでリポジトリを開き、ビュー、ローカルブランチの履歴、コミットへ直接移動できます。このページで後述する `spooky://open` リンクと同じ仕組みを使います。
+
+```sh
+spooky [directory] [--view <view> | --branch <branch> | --commit <hash>]
+```
+
+ディレクトリの既定値は `.` です。次のオプションから 1 つ指定します。
+
+- `--view` は `workingCopy`、`history`、`stashes`、`reflog`、`pullRequests`、`branchesReview`、`settings` のいずれかを開きます。
+- `--branch` はローカルブランチの履歴を開きます。ブランチは切り替わりません。
+- `--commit` は指定したハッシュのコミットを開きます。
+
+たとえば `spooky . --branch main` は現在のリポジトリで `main` の履歴を開きます。使い方は `spooky --help` で確認できます。
+
 ### リポジトリを開く {#link-open}
 
 ```
