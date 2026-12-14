@@ -19,101 +19,35 @@ struct HistoryGraphView: NSViewRepresentable {
         /// 圆点中心距画布顶的距离；nil 时在画布正中。
         var dotCenter: CGFloat?
 
-        /// 线段几何缓存的高度；高度或图模型变化时重新生成路径。
-        private var cachedHeight = -CGFloat.greatestFiniteMagnitude
-
-        /// 线段几何缓存的圆点中心。
-        private var cachedCenter = -CGFloat.greatestFiniteMagnitude
-
-        /// 线段几何缓存对应的提交图。
-        private var cachedRow: CommitGraphRow?
-
-        /// 线段几何缓存对应的跨行线。
-        private var cachedPassing: [CommitGraphSegment] = []
-
-        /// 已生成的跨行线路径与颜色线号。
-        private var cachedPassingPaths: [(path: NSBezierPath, line: Int)] = []
-
-        /// 已生成的提交行路径与颜色线号。
-        private var cachedRowPaths: [(path: NSBezierPath, line: Int)] = []
-
-        /// 已生成的提交圆点路径。
-        private var cachedDot: NSBezierPath?
-
-        /// 十条泳道的命名色，绘制时仍重新取色以响应外观切换。
-        private static let lineColorNames = [
-            "gray", "blue", "pink", "green", "yellow",
-            "orange", "indigo", "red", "teal", "purple",
-        ]
-
         /// 上沿接上一提交，采用从上向下的坐标系。
         override var isFlipped: Bool { true }
 
         /// 图不接管点击，列表保留选择和双击语义。
         override func hitTest(_: NSPoint) -> NSView? { nil }
 
+        /// 外观切换后重新绘制命名色与气泡颜色。
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
+        }
+
         /// 线段换列时在中间三分之一使用贝塞尔过渡。
         override func draw(_: NSRect) {
-            preparePathsIfNeeded()
-
-            for segment in cachedPassingPaths {
-                Self.color(for: segment.line).setStroke()
-                segment.path.stroke()
-            }
-
-            for segment in cachedRowPaths {
-                Self.color(for: segment.line).setStroke()
-                segment.path.stroke()
-            }
-
-            guard let cachedDot else { return }
-
-            // 圆点最后覆盖连接线，外圈厚度为 1.5 pt。
-            AppPalette.nsColor("repository_history_commit_bubble_border_color").setStroke()
-            cachedDot.stroke()
-            AppPalette.nsColor("repository_history_commit_bubble_bg_color").setFill()
-            cachedDot.fill()
-        }
-
-        /// 十条泳道颜色按命名色循环，深浅外观由命名色自动切换。
-        private static func color(for line: Int) -> NSColor {
-            AppPalette.nsColor(lineColorNames[line % lineColorNames.count] + "_history_graph_line_color")
-        }
-
-        /// 仅在行模型或行高变化时生成路径，滚动暴露同一行时直接复用几何结果。
-        private func preparePathsIfNeeded() {
-            let center = dotCenter ?? bounds.midY
-
-            guard
-                cachedHeight != bounds.height
-                    || cachedCenter != center
-                    || cachedRow != row
-                    || cachedPassing != passing
-            else {
-                return
-            }
-
-            cachedHeight = bounds.height
-            cachedCenter = center
-            cachedRow = row
-            cachedPassing = passing
-
-            cachedPassingPaths = passing.map { segment in
+            for segment in passing {
                 let x = CGFloat(segment.start) * 10 + 7
                 let path = NSBezierPath()
                 path.lineWidth = 2
                 path.move(to: NSPoint(x: x, y: 0))
                 path.line(to: NSPoint(x: x, y: bounds.height))
-                return (path: path, line: segment.line)
+                Self.color(of: segment).setStroke()
+                path.stroke()
             }
 
-            guard let row else {
-                cachedRowPaths = []
-                cachedDot = nil
-                return
-            }
+            guard let row else { return }
 
-            cachedRowPaths = row.segments.map { segment in
+            let center = dotCenter ?? bounds.midY
+
+            for segment in row.segments {
                 let start = NSPoint(
                     x: CGFloat(segment.start) * 10 + 7,
                     y: segment.startsAtCommit ? center : 0
@@ -133,18 +67,25 @@ struct HistoryGraphView: NSViewRepresentable {
                     controlPoint2: NSPoint(x: end.x, y: end.y - distance * 1.5)
                 )
                 path.line(to: end)
-                return (path: path, line: segment.line)
+                Self.color(of: segment).setStroke()
+                path.stroke()
             }
 
-            cachedDot = NSBezierPath(
-                ovalIn: NSRect(
-                    x: CGFloat(row.column) * 10 + 3.5,
-                    y: center - 3.5,
-                    width: 7,
-                    height: 7
-                )
+            // 圆点最后覆盖连接线，外圈厚度为 1.5 pt。
+            let dot = NSBezierPath(
+                ovalIn: NSRect(x: CGFloat(row.column) * 10 + 3.5, y: center - 3.5, width: 7, height: 7)
             )
-            cachedDot?.lineWidth = 3
+            dot.lineWidth = 3
+            AppPalette.nsColor("repository_history_commit_bubble_border_color").setStroke()
+            dot.stroke()
+            AppPalette.nsColor("repository_history_commit_bubble_bg_color").setFill()
+            dot.fill()
+        }
+
+        /// 十条泳道颜色按命名色循环，深浅外观由命名色自动切换。
+        private static func color(of segment: CommitGraphSegment) -> NSColor {
+            let names = ["gray", "blue", "pink", "green", "yellow", "orange", "indigo", "red", "teal", "purple"]
+            return AppPalette.nsColor(names[segment.line % 10] + "_history_graph_line_color")
         }
     }
 
@@ -186,10 +127,15 @@ struct HistoryGraphView: NSViewRepresentable {
 
     /// 分页只更新对应行的几何模型。
     func updateNSView(_ view: GraphCanvas, context _: Context) {
+        let changed = view.row != row || view.passing != passing || view.dotCenter != dotCenter
+
         view.row = row
         view.passing = passing
         view.dotCenter = dotCenter
-        view.needsDisplay = true
+
+        if changed {
+            view.needsDisplay = true
+        }
     }
 }
 

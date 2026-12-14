@@ -314,7 +314,7 @@ struct HistoryCommitTable: NSViewRepresentable {
             let markers = [history.unpushed, history.unpulled, history.parentCommits]
             let loadsMore = history.isLoading && !history.isRefreshingCommits && !history.rows.isEmpty
 
-            updateDecorations(for: history)
+            let decorationsChanged = updateDecorations(for: history)
 
             if selection != history.selectedIDs {
                 revealsSelection = true
@@ -328,6 +328,7 @@ struct HistoryCommitTable: NSViewRepresentable {
             if
                 displayed != ids || changedStyle || snapshot != history.snapshot
                 || trackingMarkers != markers || selection != history.selectedIDs
+                || decorationsChanged
             {
                 displayed = ids
                 snapshot = history.snapshot
@@ -540,17 +541,19 @@ struct HistoryCommitTable: NSViewRepresentable {
         }
 
         /// 引用快照变化时一次性按提交分组；每行只需按提交哈希查表。
-        private func updateDecorations(for history: RepositoryHistoryState) {
+        private func updateDecorations(for history: RepositoryHistoryState) -> Bool {
             let source = history.referenceSource ?? history
             let head = source.branch?.head
 
             guard decorationsSnapshot != source.snapshot || decorationsHead != head else {
-                return
+                return false
             }
 
             decorationsSnapshot = source.snapshot
             decorationsHead = head
             decorationsByCommit = Self.decorationsByCommit(snapshot: source.snapshot, head: head)
+
+            return true
         }
 
         /// 按提交分组并排序引用，保持提交徽标的引用顺序。
