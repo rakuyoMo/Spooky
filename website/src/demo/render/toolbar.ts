@@ -130,7 +130,7 @@ export function renderActions(context: RenderContext): string {
             : searchHint[state.view];
     const search = button({
         action: isHistory ? 'toggle-history-search' : 'unavailable',
-        className: `sd-tool sd-search-tool${ui.historySearchOpen ? ' is-open' : ''}`,
+        className: 'sd-tool sd-search-tool',
         content:
             icon('search') +
             (hint ? `<span class="sd-search-hint" aria-hidden="true">${esc(text.t(hint))}</span>` : ''),

@@ -194,7 +194,11 @@ class Demo {
             ...this.ui,
             ...ui,
             ...(view === 'history' && state.view !== 'history'
-                ? { historySearchOpen: false, historyFileQuery: '' }
+                ? {
+                    historySearchOpen: false,
+                    historyFileScope: 'fileName',
+                    historyFileQuery: '',
+                }
                 : {}),
         };
 
