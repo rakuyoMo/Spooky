@@ -169,6 +169,7 @@ struct GitOutputFixtureTests {
         #expect(remoteHeadGrouped[tagObjectID]?.map(\.id) == [
             "refs/remotes/origin/main",
             "refs/tags/v1.0",
+            "refs/tags/light",
             "refs/remotes/origin/HEAD",
         ])
         #expect(grouped.keys.count == Set(references.map(\.objectID)).count)

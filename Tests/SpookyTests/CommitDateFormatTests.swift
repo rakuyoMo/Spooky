@@ -63,11 +63,12 @@ struct CommitDateFormatTests {
         }
 
         calendar.timeZone = timeZone
+        let formattingCalendar = calendar
 
         let results = await withTaskGroup(of: String.self, returning: [String].self) { group in
             for _ in 0 ..< 32 {
-                group.addTask {
-                    CommitDateFormat.absolute.string(from: date, calendar: calendar)
+                group.addTask { [date, formattingCalendar] in
+                    CommitDateFormat.absolute.string(from: date, calendar: formattingCalendar)
                 }
             }
 
