@@ -39,7 +39,7 @@
    - 公测版与内测版的清单从最新稳定版附带的那一份合成，带上更稳定的各通道里最新的条目；Release 建好后，再用它换掉最新稳定版附带的 `appcast.xml`
    - 还没有稳定版时，公测版与内测版的清单无处可放，workflow 报错退出，不发布
 
-失败时到仓库的 Actions 页面查看原因，修好后再运行一次 `mise run release <版本号>`。只有最后换清单的一步失败时，Release 已经建好：从它取下 `appcast.xml`，按 workflow 里同一步的命令换到最新的稳定版上。
+job 没分配到 macOS 机器而失败的运行会自动重跑，等它结束即可，见 [测试](testing.md)。其余的失败到仓库的 Actions 页面查看原因，修好后再运行一次 `mise run release <版本号>`。只有最后换清单的一步失败时，Release 已经建好：从它取下 `appcast.xml`，按 workflow 里同一步的命令换到最新的稳定版上。
 
 也可以对协作 Agent（Claude Code、Codex、Antigravity 等）说 “发布 1.2.0” “发布 1.2.0-beta.1”，由 [`release` skill](../.agents/skills/release/SKILL.md) 走完起草更新说明、开 PR、等检查、合并、等发布的全过程。
 
