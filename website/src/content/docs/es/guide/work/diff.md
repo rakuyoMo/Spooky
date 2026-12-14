@@ -27,13 +27,13 @@ Spooky muestra un diff en una de dos vistas:
 
 ::screenshot[Un diff en una sola columna, con las líneas eliminadas en rojo y, debajo, las añadidas en verde.]{name="diff-unified" frame="closeup"}
 
-::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda y la nueva a la derecha. Las líneas modificadas son azules, unidas por una banda en el centro, con las palabras cambiadas marcadas. La clase añadida es verde, con una línea fina a la izquierda.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[El mismo diff en dos columnas, con la versión antigua a la izquierda y la nueva a la derecha. Las líneas modificadas son azules, unidas por una banda en el centro, con cada palabra cambiada resaltada dentro de su línea. La clase añadida es verde, con una línea fina a la izquierda.]{name="diff-side-by-side" frame="closeup"}
 
 En la vista :ui[diff.view.sideBySide]:
 
 - Un cambio es rojo cuando solo elimina líneas, verde cuando solo añade líneas y azul cuando tiene líneas en los dos lados.
 - Una banda en el centro une los dos lados de cada cambio. Donde un lado no tiene líneas, una línea fina del mismo color marca el sitio.
-- En un cambio azul, las palabras que cambiaron se marcan con el color pleno: rojo para lo eliminado, verde para lo añadido y azul para lo modificado. El resto del cambio queda más claro. Si nada en él siguió igual, no se marca ninguna palabra.
+- En un cambio azul, las palabras cambiadas se marcan con colores intensos: rojo para lo eliminado, verde para lo añadido y azul para lo modificado. El resto queda más claro. Si nada del grupo se mantuvo igual, no se marcan palabras. En la imagen, `Number(windSpeed)` cambia a `numeric(line, "wind speed", windSpeed)`. El azul sigue las palabras modificadas al pasar a líneas visuales.
 - Los dos lados se desplazan juntos, con una sola barra de desplazamiento. Dentro de un cambio, el lado más corto se detiene y espera al otro, y los dos se alinean a cerca de un tercio desde arriba.
 - No hay líneas de cabecera de fragmento. Entre dos fragmentos, las líneas sin cambios se pliegan en una sola fila atravesada por una línea ondulada, como :ui[diff.unchangedLines]{1="12"}. Haz clic en ella para mostrar esas líneas en su sitio.
 

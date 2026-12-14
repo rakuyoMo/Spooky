@@ -27,13 +27,13 @@ Spooky shows a diff in one of two views:
 
 ::screenshot[A diff in one column, with removed lines in red and the added lines in green below them.]{name="diff-unified" frame="closeup"}
 
-::screenshot[The same diff in two columns, with the old version on the left and the new one on the right. The edited lines are blue, with a band joining their two sides across the middle and the changed words marked. The added class is green, with a thin line on the left.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[The same diff in two columns, with the old version on the left and the new one on the right. The edited lines are blue, with a band joining their two sides across the middle and each changed word highlighted within its line. The added class is green, with a thin line on the left.]{name="diff-side-by-side" frame="closeup"}
 
 In the :ui[diff.view.sideBySide] view:
 
 - A change is red when it only removes lines, green when it only adds lines, and blue when it has lines on both sides.
 - A band in the middle joins the two sides of each change. Where one side has no lines, a thin line in the same color marks the spot.
-- In a blue change, the words that changed are marked in full color: red for removed, green for added, and blue for changed. The rest of the change is lighter. If nothing in it stayed the same, no words are marked.
+- In a blue change, changed words are highlighted in full color: red for removed, green for added, and blue for changed. The rest is lighter. If nothing in the group stayed the same, no words are marked. In the screenshot, `Number(windSpeed)` changes to `numeric(line, "wind speed", windSpeed)`. The blue highlight follows the changed words across wrapped lines.
 - The two sides scroll together, with one scroll bar. In a change, the shorter side stops and waits for the other, and the two line up about a third of the way down.
 - There are no chunk header lines. Between two chunks, the unchanged lines fold into one row with a wavy line across it, such as :ui[diff.unchangedLines]{1="12"}. Click the row to show those lines in place.
 

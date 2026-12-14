@@ -27,13 +27,13 @@ Spooky zeigt einen Diff in einer von zwei Ansichten:
 
 ::screenshot[Ein Diff in einer Spalte, mit entfernten Zeilen in Rot und darunter den hinzugefügten in Grün.]{name="diff-unified" frame="closeup"}
 
-::screenshot[Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue. Geänderte Zeilen sind blau, ein Band in der Mitte verbindet ihre zwei Seiten, und die geänderten Wörter sind markiert. Die hinzugefügte Klasse ist grün, links markiert eine dünne Linie die Stelle.]{name="diff-side-by-side" frame="closeup"}
+::screenshot[Derselbe Diff in zwei Spalten, links die alte Version, rechts die neue. Geänderte Zeilen sind blau, ein Band in der Mitte verbindet ihre zwei Seiten, und die geänderten Wörter sind in ihren Zeilen hervorgehoben. Die hinzugefügte Klasse ist grün, links markiert eine dünne Linie die Stelle.]{name="diff-side-by-side" frame="closeup"}
 
 In der Ansicht :ui[diff.view.sideBySide] gilt:
 
 - Eine Änderung ist rot, wenn sie nur Zeilen entfernt, grün, wenn sie nur Zeilen hinzufügt, und blau, wenn sie auf beiden Seiten Zeilen hat.
 - Ein Band in der Mitte verbindet die beiden Seiten jeder Änderung. Hat eine Seite keine Zeilen, markiert dort eine dünne Linie in derselben Farbe die Stelle.
-- In einer blauen Änderung sind die geänderten Wörter in voller Farbe markiert: rot für entfernt, grün für hinzugefügt, blau für geändert. Der Rest der Änderung ist heller. Ist nichts darin gleich geblieben, werden keine Wörter markiert.
+- In einer blauen Änderung sind geänderte Wörter vollfarbig markiert: Rot steht für Entferntes, Grün für Hinzugefügtes und Blau für Geändertes. Der Rest ist heller. Ist in der Änderung nichts gleich geblieben, werden keine Wörter markiert. In der Abbildung wird `Number(windSpeed)` zu `numeric(line, "wind speed", windSpeed)`. Die blaue Hervorhebung folgt den geänderten Wörtern auch über umbrochene Zeilen hinweg.
 - Beide Seiten scrollen zusammen, mit einer Scrollleiste. Innerhalb einer Änderung hält die kürzere Seite an und wartet auf die andere, und die beiden stehen etwa ein Drittel unterhalb des oberen Rands auf gleicher Höhe.
 - Es gibt keine Kopfzeilen der Blöcke. Zwischen zwei Blöcken werden die unveränderten Zeilen zu einer Zeile mit einer Wellenlinie zusammengefaltet, etwa :ui[diff.unchangedLines]{1="12"}. Klicken Sie darauf, um die Zeilen an Ort und Stelle anzuzeigen.
 
