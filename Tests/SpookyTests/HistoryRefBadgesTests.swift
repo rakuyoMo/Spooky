@@ -15,6 +15,7 @@ struct HistoryRefBadgesTests {
         #expect(RefBadgeLayout.visibleCount(widths: widths, ellipsisWidth: 12, limit: 68) == 3)
         #expect(RefBadgeLayout.visibleCount(widths: widths, ellipsisWidth: 12, limit: 60) == 2)
         #expect(RefBadgeLayout.visibleCount(widths: widths, ellipsisWidth: 12, limit: 35) == 0)
+        #expect(RefBadgeLayout.visibleCount(widths: [50], ellipsisWidth: 12, limit: 35) == 0)
         #expect(RefBadgeLayout.visibleCount(widths: [], ellipsisWidth: 12, limit: 35) == 0)
     }
 }

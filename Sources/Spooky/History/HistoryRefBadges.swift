@@ -196,11 +196,11 @@ struct RefBadgeLayout: Layout {
         let width = min(proposal.width ?? limit, limit)
         let actualCount = max(0, subviews.count - 1)
         let idealSizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let actualWidths = idealSizes.prefix(actualCount).map { min($0.width, width) }
-        let ellipsisWidth = min(idealSizes.last?.width ?? 0, width)
+        let actualIdealWidths = idealSizes.prefix(actualCount).map(\.width)
+        let ellipsisIdealWidth = idealSizes.last?.width ?? 0
         let shown = Self.visibleCount(
-            widths: actualWidths,
-            ellipsisWidth: ellipsisWidth,
+            widths: actualIdealWidths,
+            ellipsisWidth: ellipsisIdealWidth,
             limit: width
         )
 
@@ -209,7 +209,10 @@ struct RefBadgeLayout: Layout {
         var height: CGFloat = 0
 
         for index in 0 ..< shown {
-            let size = CGSize(width: actualWidths[index], height: idealSizes[index].height)
+            let size = CGSize(
+                width: min(actualIdealWidths[index], width),
+                height: idealSizes[index].height
+            )
             frames[index] = CGRect(origin: CGPoint(x: x, y: 0), size: size)
             x += size.width
             height = max(height, size.height)
@@ -226,9 +229,9 @@ struct RefBadgeLayout: Layout {
 
             frames[actualCount] = CGRect(
                 origin: CGPoint(x: x, y: 0),
-                size: CGSize(width: ellipsisWidth, height: idealSizes[actualCount].height)
+                size: CGSize(width: min(ellipsisIdealWidth, width), height: idealSizes[actualCount].height)
             )
-            x += ellipsisWidth
+            x += min(ellipsisIdealWidth, width)
             height = max(height, idealSizes[actualCount].height)
         }
 
