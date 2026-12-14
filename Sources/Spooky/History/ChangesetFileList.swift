@@ -10,6 +10,12 @@ import SwiftUI
 /// 单击选中一行，⇧ 单击从锚点连续选，⌘ 单击切换一行；滚动内容有键盘焦点时 ↑ ↓ 移动选中；
 /// 右键点在选区里作用于整个选区，点在选区外只作用于被点的一行，选区不变。
 struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
+    /// 可见文件只服务于键盘移动，不参与视图排版；用引用存储避免滚动回调写回列表状态。
+    private final class VisibleFiles {
+        /// 当前完整露出的文件路径。
+        var paths = Set<String>()
+    }
+
     /// 文件，按显示的先后；连续选与方向键都按这个顺序。
     let files: [CommitFileChange]
 
@@ -52,7 +58,7 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
 
     /// 完整露在滚动区域里的文件行，键盘移动选中时据此判断要不要滚动。
     @State
-    private var visibleFiles: Set<String> = []
+    private var visibleFiles = VisibleFiles()
 
     /// 头部与文件行在同一个惰性排版的滚动内容里。
     var body: some View {
@@ -85,13 +91,18 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
                     Divider()
                 }
                 .padding(.horizontal, inset)
+                .id(file.path)
             }
         }
+        .scrollTargetLayout()
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
             move(press, proxy: proxy)
+        }
+        .onScrollTargetVisibilityChange(idType: String.self, threshold: 1) { paths in
+            visibleFiles.paths = Set(paths)
         }
     }
 
@@ -121,13 +132,6 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
             drag: drag.map { provider in { provider(file) } }
         ) {
             CommitFileLabel(file: file, emphasized: selected && emphasized)
-                .onScrollVisibilityChange(threshold: 1) { visible in
-                    if visible {
-                        visibleFiles.insert(file.path)
-                    } else {
-                        visibleFiles.remove(file.path)
-                    }
-                }
         } menu: {
             menu(affectedFiles(file))
         } diff: {
@@ -174,7 +178,7 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
 
         let target = selection.scrollTarget(
             movingDown: movingDown,
-            visible: visibleFiles,
+            visible: visibleFiles.paths,
             expanded: expandedPaths
         )
 

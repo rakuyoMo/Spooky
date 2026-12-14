@@ -151,16 +151,35 @@ struct PullRequestLabelsRow: View {
 ///
 /// 限了行数时只占这几行的高度，排不下的标签落在下面；调用处裁掉超出的部分，看得见的标签都是完整的。
 struct PullRequestLabelFlow: Layout {
+    /// 同一轮排版中复用标签尺寸，避免量尺寸与摆放各走一遍完整标签列表。
+    struct Cache {
+        /// 上一次量出的宽度。
+        var width: CGFloat?
+
+        /// 上一次量出的行位置。
+        var placements: [(frame: CGRect, row: Int)] = []
+    }
+
     /// 标签之间与行之间的间距。
     private static let spacing: CGFloat = 4
 
     /// 最多排几行；为 nil 时不限。
     var lineLimit: Int? = nil
 
+    /// 创建一份空的标签排版缓存。
+    func makeCache(subviews _: Subviews) -> Cache {
+        Cache()
+    }
+
+    /// 标签内容改变时丢弃上一轮的测量结果。
+    func updateCache(_ cache: inout Cache, subviews _: Subviews) {
+        cache = Cache()
+    }
+
     /// 宽度取给出的宽度，高度是各行的高度加行间距，限了行数时只算这几行；没有给出宽度时排成一行。
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let width = proposal.width ?? .infinity
-        let placements = placements(of: subviews, in: width)
+        let placements = placements(of: subviews, in: width, cache: &cache)
         let visible = placements.filter { $0.row < lineLimit ?? .max }.map(\.frame)
 
         return CGSize(
@@ -170,8 +189,8 @@ struct PullRequestLabelFlow: Layout {
     }
 
     /// 按算出的位置摆放各个标签。
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        for (subview, placement) in zip(subviews, placements(of: subviews, in: bounds.width)) {
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        for (subview, placement) in zip(subviews, placements(of: subviews, in: bounds.width, cache: &cache)) {
             subview.place(
                 at: CGPoint(x: bounds.minX + placement.frame.minX, y: bounds.minY + placement.frame.minY),
                 proposal: ProposedViewSize(placement.frame.size)
@@ -180,7 +199,15 @@ struct PullRequestLabelFlow: Layout {
     }
 
     /// 各个标签在给定宽度里的位置与所在的行；比一行还宽的标签占满一行，名称在里面截断。
-    private func placements(of subviews: Subviews, in width: CGFloat) -> [(frame: CGRect, row: Int)] {
+    private func placements(
+        of subviews: Subviews,
+        in width: CGFloat,
+        cache: inout Cache
+    ) -> [(frame: CGRect, row: Int)] {
+        if cache.width == width, cache.placements.count == subviews.count {
+            return cache.placements
+        }
+
         var placements: [(frame: CGRect, row: Int)] = []
         var origin = CGPoint.zero
         var rowHeight: CGFloat = 0
@@ -201,6 +228,9 @@ struct PullRequestLabelFlow: Layout {
             origin.x += size.width + Self.spacing
             rowHeight = max(rowHeight, size.height)
         }
+
+        cache.width = width
+        cache.placements = placements
 
         return placements
     }
