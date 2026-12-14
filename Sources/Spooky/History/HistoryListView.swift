@@ -273,6 +273,13 @@ struct HistoryCommitTable: NSViewRepresentable {
         /// 引用变化也需要更新徽标。
         private var snapshot: ReferenceSnapshot?
 
+        /// 按提交预先整理引用，滚动创建新行时不再扫描整份引用快照。
+        private var decorationsByCommit: [String: [RepositoryReference]] = [:]
+
+        /// 引用徽标所用的快照与 HEAD 分支。
+        private var decorationsSnapshot: ReferenceSnapshot?
+        private var decorationsHead: String?
+
         /// 两侧归属变化时刷新相同行的进度标记。
         private var trackingMarkers: [Set<String>] = []
 
@@ -306,6 +313,8 @@ struct HistoryCommitTable: NSViewRepresentable {
             let ids = history.rows.map(\.id)
             let markers = [history.unpushed, history.unpulled, history.parentCommits]
             let loadsMore = history.isLoading && !history.isRefreshingCommits && !history.rows.isEmpty
+
+            updateDecorations(for: history)
 
             if selection != history.selectedIDs {
                 revealsSelection = true
@@ -530,6 +539,61 @@ struct HistoryCommitTable: NSViewRepresentable {
             )
         }
 
+        /// 引用快照变化时一次性按提交分组；每行只需按提交哈希查表。
+        private func updateDecorations(for history: RepositoryHistoryState) {
+            let source = history.referenceSource ?? history
+            let head = source.branch?.head
+
+            guard decorationsSnapshot != source.snapshot || decorationsHead != head else {
+                return
+            }
+
+            decorationsSnapshot = source.snapshot
+            decorationsHead = head
+            decorationsByCommit = Self.decorationsByCommit(snapshot: source.snapshot, head: head)
+        }
+
+        /// 按提交分组并排序引用，保持提交徽标的引用顺序。
+        static func decorationsByCommit(
+            snapshot: ReferenceSnapshot?,
+            head: String?
+        ) -> [String: [RepositoryReference]] {
+            guard let snapshot else {
+                return [:]
+            }
+
+            var result: [String: [RepositoryReference]] = [:]
+
+            for reference in snapshot.references {
+                result[reference.objectID, default: []].append(reference)
+            }
+
+            for objectID in result.keys {
+                result[objectID]?.sort {
+                    $1.id.utf8.lexicographicallyPrecedes($0.id.utf8)
+                }
+            }
+
+            guard let head else {
+                return result
+            }
+
+            let headBranch = "refs/heads/" + head
+
+            guard
+                let objectID = result.first(where: { $0.value.contains { $0.id == headBranch } })?.key,
+                var references = result[objectID],
+                let index = references.firstIndex(where: { $0.id == headBranch })
+            else {
+                return result
+            }
+
+            references.insert(references.remove(at: index), at: 0)
+            result[objectID] = references
+
+            return result
+        }
+
     }
 
     /// 当前仓库及历史模型。
@@ -711,7 +775,7 @@ extension HistoryCommitTable.Coordinator {
             let view = HistoryCommitRow(
                 commit: commit,
                 graph: parent.showGraph ? history.graphRows[commit.id] : nil,
-                references: history.decorations(of: commit.id),
+                references: decorationsByCommit[commit.id] ?? [],
                 isHead: history.isHead(commit.id),
                 small: parent.usesSmallRows,
                 dateFormat: parent.dateFormat,
