@@ -79,7 +79,7 @@ struct RevisionComparisonView: View {
         .background(.bar)
     }
 
-    /// 目标独有的提交，滚到最后一行时续载；双击打开提交详情。第一页读出之前显示读取中。
+    /// 目标独有的提交，滚到最后一行时续载；单击选中，双击打开提交详情。第一页读出之前显示读取中。
     @ViewBuilder
     private var commitList: some View {
         if state.commits.isEmpty, state.isLoadingCommits {
@@ -87,17 +87,21 @@ struct RevisionComparisonView: View {
         } else if state.commits.isEmpty {
             EmptyStateView(title: AppLocalization.text("history.empty"), message: "", symbol: "clock")
         } else {
-            List(state.commits) { commit in
-                ComparisonCommitRow(commit: commit)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { session.showCommit(commit) }
-                    .onAppear {
-                        if commit.id == state.commits.last?.id, state.hasMoreCommits {
-                            state.loadCommits()
+            List(selection: $state.selectedCommitIDs) {
+                ForEach(state.commits) { commit in
+                    ComparisonCommitRow(commit: commit)
+                        .tag(commit.id)
+                        .contentShape(Rectangle())
+                        .onDoubleClick { session.showCommit(commit) }
+                        .onAppear {
+                            if commit.id == state.commits.last?.id, state.hasMoreCommits {
+                                state.loadCommits()
+                            }
                         }
-                    }
+                }
             }
             .listStyle(.inset)
+            .alternatingRowBackgrounds(.disabled)
         }
     }
 
@@ -216,6 +220,7 @@ private struct ComparisonCommitRow: View {
         }
         .font(.system(size: 12))
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .help(commit.id + "\n" + commit.subject)
         .accessibilityElement(children: .combine)
     }

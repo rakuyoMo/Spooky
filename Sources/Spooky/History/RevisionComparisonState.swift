@@ -57,6 +57,9 @@ final class RevisionComparisonState {
     /// 变更文件行的选区，与展开状态分开；换一组版本或结束比较时清空。
     var fileSelection = ChangesetFileSelection()
 
+    /// 提交列表的选区；换一组版本或结束比较时清空。
+    var selectedCommitIDs = Set<String>()
+
     /// 仅当前变更集的每个文件都展开时成立，忽略残留的其它身份。
     var allItemsExpanded: Bool {
         !changes.isEmpty && changes.allSatisfy { expandedPaths.contains($0.path) }
@@ -117,6 +120,7 @@ final class RevisionComparisonState {
         failure = nil
         expandedPaths = []
         fileSelection = ChangesetFileSelection()
+        selectedCommitIDs = []
         diffs = [:]
         diffFailures = [:]
     }
