@@ -38,7 +38,12 @@ extension CustomToolbarButtonTests {
             store.save(button)
         }
 
-        let fixture = try await NavigationTests.makeWindow(isolatesToolbar: true, toolbarButtons: store)
+        let sidebarDefaults = MemoryDefaults()
+        let fixture = try await NavigationTests.makeWindow(
+            isolatesToolbar: true,
+            toolbarButtons: store,
+            sidebarDefaults: sidebarDefaults
+        )
         defer { fixture.close() }
 
         let controller = fixture.controller
@@ -48,12 +53,12 @@ extension CustomToolbarButtonTests {
 
         // 初始为常规版式的单栏 Diff、固定且显示的侧边栏
         #expect(DiffViewMode.current() == .unified)
-        #expect(SidebarPresentation.current(in: fixture.defaults) == .fixed)
+        #expect(SidebarPresentation.current(in: sidebarDefaults) == .fixed)
         #expect(controller.overlayContent == nil)
         #expect(controller.isSidebarShown)
 
         // 点按单按钮脚本来回切换，核对传入的 SPOOKY_* 状态变量
-        try await Self.verifyRoundTrip(button: buttons.smart, in: controller, defaults: fixture.defaults)
+        try await Self.verifyRoundTrip(button: buttons.smart, in: controller, defaults: sidebarDefaults)
 
         let recordedStates = try String(contentsOf: logFile, encoding: .utf8)
             .split(whereSeparator: \.isNewline)
@@ -62,7 +67,7 @@ extension CustomToolbarButtonTests {
         #expect(recordedStates == ["unified|fixed|1", "side-by-side|floating|0"])
 
         // 无状态 toggle 组合在两个方向间来回切换
-        try await Self.verifyRoundTrip(button: buttons.stateless, in: controller, defaults: fixture.defaults)
+        try await Self.verifyRoundTrip(button: buttons.stateless, in: controller, defaults: sidebarDefaults)
 
         // 显式 show / hide 在极窄版式下同样控制浮层侧边栏
         window.setContentSize(NSSize(width: 480, height: 700))

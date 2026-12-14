@@ -26,7 +26,7 @@ extension RepositorySessionTests {
         var failures: [CoreFailure] = []
         session.onFailure = { failures.append($0) }
 
-        let defaults = try #require(UserDefaults(suiteName: directory.appending(path: "defaults").path))
+        let defaults = MemoryDefaults()
         let persistence = UserDefaultsPersistence(defaults: defaults)
         let settings = EngineSettingsStore(persistence: persistence)
         settings.setAutoFetchInterval(300)
