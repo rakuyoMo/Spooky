@@ -28,6 +28,7 @@ struct HistoryGraphView: NSViewRepresentable {
         /// 外观切换后重新绘制命名色与气泡颜色。
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
+
             needsDisplay = true
         }
 

@@ -520,44 +520,6 @@ struct HistoryCommitTable: NSViewRepresentable {
             parent.openCommit()
         }
 
-        /// 只认本列表自己拖出的提交，动作按列表内拖放的规则算出。
-        private func internalDrop(
-            _ info: any NSDraggingInfo,
-            in tableView: NSTableView,
-            row: Int,
-            operation: NSTableView.DropOperation
-        ) -> RewriteAction? {
-            guard (info.draggingSource as? NSTableView) === tableView else { return nil }
-
-            let dragged = RepositoryDragContext.shared.payloads.filter { $0.kind == .commit }.map(\.reference)
-
-            return HistoryListDrop.action(
-                dragged: dragged,
-                row: row,
-                between: operation == .above,
-                alternate: NSEvent.modifierFlags.contains(.option),
-                session: parent.session
-            )
-        }
-
-        /// 引用快照变化时一次性按提交分组；每行只需按提交哈希查表。
-        private func updateDecorations(for history: RepositoryHistoryState) -> Bool {
-            let source = history.referenceSource ?? history
-            let head = source.branch?.head
-
-            guard decorationsSnapshot != source.snapshot || decorationsHead != head else {
-                return false
-            }
-
-            decorationsSnapshot = source.snapshot
-            decorationsHead = head
-            decorationsByCommit = source.snapshot?.decorationsByObjectID(
-                headBranch: head.map { "refs/heads/" + $0 }
-            ) ?? [:]
-
-            return true
-        }
-
     }
 
     /// 当前仓库及历史模型。
@@ -658,6 +620,44 @@ extension HistoryCommitTable.Coordinator {
         let rect = table.rect(ofRow: row)
         let visible = table.visibleRect
         table.scroll(NSPoint(x: visible.minX, y: max(0, rect.midY - visible.height / 2)))
+    }
+
+    /// 引用快照变化时一次性按提交分组；每行只需按提交哈希查表。
+    private func updateDecorations(for history: RepositoryHistoryState) -> Bool {
+        let source = history.referenceSource ?? history
+        let head = source.branch?.head
+
+        guard decorationsSnapshot != source.snapshot || decorationsHead != head else {
+            return false
+        }
+
+        decorationsSnapshot = source.snapshot
+        decorationsHead = head
+        decorationsByCommit = source.snapshot?.decorationsByObjectID(
+            headBranch: head.map { "refs/heads/" + $0 }
+        ) ?? [:]
+
+        return true
+    }
+
+    /// 只认本列表自己拖出的提交，动作按列表内拖放的规则算出。
+    private func internalDrop(
+        _ info: any NSDraggingInfo,
+        in tableView: NSTableView,
+        row: Int,
+        operation: NSTableView.DropOperation
+    ) -> RewriteAction? {
+        guard (info.draggingSource as? NSTableView) === tableView else { return nil }
+
+        let dragged = RepositoryDragContext.shared.payloads.filter { $0.kind == .commit }.map(\.reference)
+
+        return HistoryListDrop.action(
+            dragged: dragged,
+            row: row,
+            between: operation == .above,
+            alternate: NSEvent.modifierFlags.contains(.option),
+            session: parent.session
+        )
     }
 
     /// 行数来自当前已完成的页与日期分组，续页时末尾多一行加载行。

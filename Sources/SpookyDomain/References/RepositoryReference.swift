@@ -241,6 +241,22 @@ public struct ReferenceSnapshot: Sendable, Equatable {
         self.remoteSettingsDigests = remoteSettingsDigests
     }
 
+    /// 按引用名倒序排列一组引用，并将 HEAD 所在分支置顶。
+    private static func orderedDecorations(
+        _ references: [RepositoryReference],
+        headBranch: String?
+    ) -> [RepositoryReference] {
+        // Git 按引用名顺序逐个读取，每读到一个都插到这个提交的标记最前面，结果是倒序
+        var result = references.sorted { $1.id.utf8.lexicographicallyPrecedes($0.id.utf8) }
+
+        // HEAD 所在的分支写成 “HEAD -> 分支”，从原位置移到最前
+        if let index = result.firstIndex(where: { $0.id == headBranch }) {
+            result.insert(result.remove(at: index), at: 0)
+        }
+
+        return result
+    }
+
     /// 本地分支的附加信息；没有记录时是默认值：不置顶、不归档、没有父分支。
     public func metadata(for branch: String) -> BranchMetadata {
         metadata[branch] ?? BranchMetadata()
@@ -266,22 +282,6 @@ public struct ReferenceSnapshot: Sendable, Equatable {
     public func decorationsByObjectID(headBranch: String?) -> [String: [RepositoryReference]] {
         Dictionary(grouping: references, by: \.objectID)
             .mapValues { Self.orderedDecorations($0, headBranch: headBranch) }
-    }
-
-    /// 按引用名倒序排列一组引用，并将 HEAD 所在分支置顶。
-    private static func orderedDecorations(
-        _ references: [RepositoryReference],
-        headBranch: String?
-    ) -> [RepositoryReference] {
-        // Git 按引用名顺序逐个读取，每读到一个都插到这个提交的标记最前面，结果是倒序
-        var result = references.sorted { $1.id.utf8.lexicographicallyPrecedes($0.id.utf8) }
-
-        // HEAD 所在的分支写成 “HEAD -> 分支”，从原位置移到最前
-        if let index = result.firstIndex(where: { $0.id == headBranch }) {
-            result.insert(result.remove(at: index), at: 0)
-        }
-
-        return result
     }
 
     /// 用最长前缀匹配带斜杠的远端名。
