@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SpookyMacAdapters
+import SwiftUI
 import Testing
 
 @testable import Spooky
@@ -38,11 +39,152 @@ struct RepositoryBookmarksTests {
         #expect(RepositoryBookmarks(defaults: defaults).items == bookmarks.items)
     }
 
+    /// 居中分隔符在宽裕容器里让分隔符对齐水平中轴、两侧保持固定间距；在较窄容器里限制偏移范围，不越界也不截断按钮文字。
+    @Test("居中分隔符在宽裕与窄容器里的几何对齐")
+    func centeredSeparatorRowLayout() throws {
+        // 宽裕容器下无论左长还是右长，分隔符中心都对齐容器水平中心，且与左右两项保持 8 pt 间距
+        for (leading, trailing) in [
+            ("Create Local Repository...", "Scan..."),
+            ("New", "Scan Repositories on Disk..."),
+        ] {
+            let host = Self.makeCenteredRowHost(leading: leading, trailing: trailing, containerWidth: 460)
+            let frames = Self.probeFrames(in: host)
+
+            let leadingFrame = try #require(frames["leading"])
+            let separatorFrame = try #require(frames["separator"])
+            let trailingFrame = try #require(frames["trailing"])
+            let rowFrame = try #require(frames["row"])
+
+            #expect(abs(separatorFrame.midX - rowFrame.midX) <= 0.5)
+            #expect(abs((separatorFrame.minX - leadingFrame.maxX) - 8) <= 0.5)
+            #expect(abs((trailingFrame.minX - separatorFrame.maxX) - 8) <= 0.5)
+        }
+
+        // 窄容器（小于对称宽度但大于自然总宽）下，左右两项都不超出容器边界且保持完整理想宽度
+        let longLeading = "Create Local Repository..."
+        let shortTrailing = "Scan..."
+        let idealLeadingWidth = Self.idealTextWidth(longLeading)
+        let idealSeparatorWidth = Self.idealTextWidth("·")
+        let idealTrailingWidth = Self.idealTextWidth(shortTrailing)
+
+        let naturalWidth = idealLeadingWidth + idealTrailingWidth + 16 + idealSeparatorWidth
+        let symmetricWidth = max(idealLeadingWidth, idealTrailingWidth) * 2 + 16 + idealSeparatorWidth
+        let narrowWidth = (naturalWidth + symmetricWidth) / 2
+
+        let narrowHost = Self.makeCenteredRowHost(
+            leading: longLeading,
+            trailing: shortTrailing,
+            containerWidth: narrowWidth
+        )
+        let narrowFrames = Self.probeFrames(in: narrowHost)
+
+        let narrowLeading = try #require(narrowFrames["leading"])
+        let narrowSeparator = try #require(narrowFrames["separator"])
+        let narrowTrailing = try #require(narrowFrames["trailing"])
+        let narrowRow = try #require(narrowFrames["row"])
+
+        #expect(narrowRow.width <= narrowWidth + 0.5)
+        #expect(narrowLeading.minX >= narrowRow.minX - 0.5)
+        #expect(narrowTrailing.maxX <= narrowRow.maxX + 0.5)
+        #expect(abs(narrowLeading.width - idealLeadingWidth) <= 0.5)
+        #expect(abs(narrowTrailing.width - idealTrailingWidth) <= 0.5)
+        #expect(abs((narrowSeparator.minX - narrowLeading.maxX) - 8) <= 0.5)
+        #expect(abs((narrowTrailing.minX - narrowSeparator.maxX) - 8) <= 0.5)
+    }
+
+    /// 拖放页在常规宽度下，底部圆点与上方双栏的水平中轴对齐。
+    @Test("拖放页底部圆点对齐上方双栏中轴")
+    func dropZoneFooterAlignment() throws {
+        let (defaults, directory) = try Self.defaults()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let bookmarks = RepositoryBookmarks(defaults: defaults)
+        let manager = RepositoryManagerController(bookmarks: bookmarks, session: RepositorySession())
+
+        let window = SettingsWindowTests.host(BookmarkDropZoneView(manager: manager))
+        defer { window.close() }
+
+        let host = try #require(window.contentView)
+        let buttons = SettingsWindowTests.subviews(NSButton.self, in: host)
+            .map { $0.convert($0.bounds, to: host) }
+            .sorted { $0.minX < $1.minX }
+
+        #expect(buttons.count == 2)
+
+        let leading = try #require(buttons.first)
+        let trailing = try #require(buttons.last)
+        let dotMidX = (leading.maxX + trailing.minX) / 2
+
+        #expect(trailing.minX > leading.maxX)
+        #expect(abs(dotMidX - host.bounds.midX) <= 0.5)
+    }
 }
 
 // MARK: - Helpers
 
 extension RepositoryBookmarksTests {
+    /// 嵌入到 SwiftUI 子视图背后的空白原生视图，用于同步读取排版后的坐标。
+    private struct LayoutProbe: NSViewRepresentable {
+        /// 标识对应子视图的名称。
+        let identifier: String
+
+        /// 创建带标识的原生占位视图。
+        func makeNSView(context _: Context) -> NSView {
+            let view = NSView()
+            view.identifier = NSUserInterfaceItemIdentifier(identifier)
+            return view
+        }
+
+        /// 占位视图没有需要随状态刷新的内容。
+        func updateNSView(_: NSView, context _: Context) { }
+    }
+
+    /// 构造给定宽度下承载 `CenteredSeparatorRow` 的宿主视图并完成一次同步排版。
+    private static func makeCenteredRowHost(
+        leading: String,
+        trailing: String,
+        containerWidth: CGFloat
+    ) -> NSHostingView<AnyView> {
+        let content = CenteredSeparatorRow(spacing: 8) {
+            Text(verbatim: leading)
+                .background(LayoutProbe(identifier: "leading"))
+
+            Text(verbatim: "·")
+                .background(LayoutProbe(identifier: "separator"))
+
+            Text(verbatim: trailing)
+                .background(LayoutProbe(identifier: "trailing"))
+        }
+        .background(LayoutProbe(identifier: "row"))
+        .frame(width: containerWidth)
+
+        let host = NSHostingView(rootView: AnyView(content))
+        host.frame = NSRect(x: 0, y: 0, width: containerWidth, height: 60)
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    /// 按理想尺寸测量单段文本的渲染宽度。
+    private static func idealTextWidth(_ text: String) -> CGFloat {
+        let host = NSHostingView(rootView: Text(verbatim: text).fixedSize())
+        return host.fittingSize.width
+    }
+
+    /// 从宿主视图层级收集各探针视图在宿主坐标系下的矩形。
+    private static func probeFrames(in host: NSView) -> [String: CGRect] {
+        var result: [String: CGRect] = [:]
+        var stack: [NSView] = [host]
+
+        while let view = stack.popLast() {
+            if let id = view.identifier?.rawValue {
+                result[id] = view.convert(view.bounds, to: host)
+            }
+
+            stack += view.subviews
+        }
+
+        return result
+    }
 
     /// 视图及其全部子视图里文本框显示的文字。
     private static func texts(in view: NSView) -> [String] {

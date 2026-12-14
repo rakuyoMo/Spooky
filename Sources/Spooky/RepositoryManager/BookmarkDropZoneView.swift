@@ -72,9 +72,10 @@ struct BookmarkDropZoneView: View {
         .fixedSize()
     }
 
-    /// 底部一行：新建本机仓库与查找仓库两个文字按钮，中间隔一个圆点；按文字宽度排开，不截断。
+    /// 底部一行：新建本机仓库与查找仓库两个文字按钮，中间隔一个圆点；
+    /// 圆点与上方中轴垂直对齐，两侧按钮紧挨圆点排开且不截断。
     private var footer: some View {
-        HStack(spacing: 8) {
+        CenteredSeparatorRow(spacing: 8) {
             Button(AppLocalization.text("bookmarks.create"), action: manager.createRepository)
                 .accessibilityIdentifier("create-repository")
 
@@ -86,7 +87,6 @@ struct BookmarkDropZoneView: View {
                 .accessibilityIdentifier("scan-repositories")
         }
         .buttonStyle(.link)
-        .fixedSize()
     }
 
     /// 一栏：虚线框下面是两个与框同宽的按钮，栏宽至少 200 pt，按钮文字更长时随文字放宽。
@@ -226,5 +226,82 @@ private struct EqualColumns: Layout {
         let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
 
         return CGSize(width: width, height: height)
+    }
+}
+
+// MARK: - CenteredSeparatorRow
+
+/// 让中间分隔符优先落在自身水平中心的三项布局：左右两项与分隔符按理想宽度紧挨排开；
+/// 宽裕时按较宽一侧对称留白使分隔符对齐中轴，窄到放不下对称宽度时在允许范围内偏离中心，避免按钮文字截断。
+struct CenteredSeparatorRow: Layout {
+    /// 分隔符与左右两项之间的水平间距。
+    let spacing: CGFloat
+
+    /// 宽裕时返回对称宽度以对齐中轴；窄于对称宽度时至少保留三项自然总宽，避免文字被截断。
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        guard subviews.count == 3 else {
+            return .zero
+        }
+
+        let sizes = measure(subviews)
+        let sideWidth = max(sizes.leading.width, sizes.trailing.width)
+        let symmetricWidth = sideWidth * 2 + spacing * 2 + sizes.separator.width
+        let naturalWidth = sizes.leading.width + sizes.trailing.width + spacing * 2 + sizes.separator.width
+        let height = max(sizes.leading.height, sizes.separator.height, sizes.trailing.height)
+
+        if let proposedWidth = proposal.width, proposedWidth < symmetricWidth {
+            return CGSize(width: max(naturalWidth, proposedWidth), height: height)
+        }
+
+        return CGSize(width: symmetricWidth, height: height)
+    }
+
+    /// 优先把分隔符放在容器水平中心，容器偏窄时限制在左右两项都不越界的区间内。
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        guard subviews.count == 3 else {
+            return
+        }
+
+        let sizes = measure(subviews)
+        let naturalWidth = sizes.leading.width + sizes.trailing.width + spacing * 2 + sizes.separator.width
+        let centerX = bounds.midX
+
+        let minCenterX = bounds.minX + sizes.leading.width + spacing + sizes.separator.width / 2
+        let maxCenterX = bounds.maxX - sizes.trailing.width - spacing - sizes.separator.width / 2
+
+        let separatorCenterX =
+            if minCenterX <= maxCenterX {
+                min(max(centerX, minCenterX), maxCenterX)
+            } else {
+                // 容器比自然总宽还窄时按自然宽度居中顺排，保证三项间距不互相压叠
+                bounds.midX - naturalWidth / 2 + sizes.leading.width + spacing + sizes.separator.width / 2
+            }
+
+        subviews[0].place(
+            at: CGPoint(x: separatorCenterX - sizes.separator.width / 2 - spacing, y: bounds.midY),
+            anchor: .trailing,
+            proposal: ProposedViewSize(sizes.leading)
+        )
+
+        subviews[1].place(
+            at: CGPoint(x: separatorCenterX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(sizes.separator)
+        )
+
+        subviews[2].place(
+            at: CGPoint(x: separatorCenterX + sizes.separator.width / 2 + spacing, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(sizes.trailing)
+        )
+    }
+
+    /// 按无约束提议分别测量左项、分隔符与右项的理想尺寸。
+    private func measure(_ subviews: Subviews) -> (leading: CGSize, separator: CGSize, trailing: CGSize) {
+        (
+            leading: subviews[0].sizeThatFits(.unspecified),
+            separator: subviews[1].sizeThatFits(.unspecified),
+            trailing: subviews[2].sizeThatFits(.unspecified)
+        )
     }
 }
