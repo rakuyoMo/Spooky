@@ -95,7 +95,7 @@ docs/                    架构、测试、发布、Windows 与 Gerrit 路线图
 website/                 官网：首页与写给使用者的手册
 artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是共用的字体
 .agents/skills/          通用 Agent skills（Claude Code 经 .claude/skills/ 软链接复用）
-.github/workflows/       CI、发布检查、发布与官网
+.github/workflows/       CI、发布检查、发布、官网与重跑未分配到机器的 job
 ```
 
 各功能目录的职责见 [架构](docs/architecture.md) 的 “模块” 一节。

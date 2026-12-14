@@ -1,0 +1,60 @@
+# GitHub 的 macOS 机器不够时，job 排队约 15 分钟仍分配不到机器就被结束，这次运行记为失败；这里把这样的运行重跑
+# 机器不足的情况见 https://github.com/actions/runner-images/issues/15291
+
+name: 重跑未分配到机器的 job
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - 发布检查
+      - 发布
+    types:
+      - completed
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    name: 重跑
+
+    # 一直分配不到机器时，同一次运行最多跑 5 次
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt < 5
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 重跑
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          # 没分配到机器的 job 一步都没执行就被取消；另有 job 执行后失败时不重跑，留给人看
+          unassigned="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" --jq '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | length > 0 and all(.conclusion == "cancelled" and (.steps | length) == 0)
+          ')"
+
+          if [[ "$unassigned" != "true" ]]; then
+            exit 0
+          fi
+
+          # PR 上的检查只对 PR 最新的提交有用：PR 已合并、已关闭或有了新提交时不重跑，重跑还会取消同一 PR 上更新的运行
+          # “发布” 在 PR 合并后才运行，不受此限；fork 的 PR 不列在运行的 `pull_requests` 里，同样不重跑
+          if [[ "$EVENT" == "pull_request" && "$WORKFLOW" != "发布" ]]; then
+            current="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '
+              .head_sha as $sha | any(.pull_requests[]; .head.sha == $sha)
+            ')"
+
+            if [[ "$current" != "true" ]]; then
+              exit 0
+            fi
+          fi
+
+          gh run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed

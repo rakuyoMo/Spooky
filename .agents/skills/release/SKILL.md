@@ -16,6 +16,14 @@ description: >-
 - 等 CI 与发布 workflow 通常耗时数分钟，可能超过单条命令的超时上限：
   - 当前环境支持后台任务或异步通知时，把等待类命令放到后台运行并等待完成，不空转轮询
   - 命令超时不代表检查或发布失败：重新查询状态或继续监听，直到有明确结论
+- 检查或发布的 job 没分配到 macOS 机器时，GitHub 约 15 分钟后把它取消，这次运行记为失败；“重跑未分配到机器的 job” workflow 随后自动重跑它，同一次运行最多跑 5 次。运行失败时先用下面的命令判断，输出 `true` 说明未成功的 job 全都一步没执行：
+
+  ```bash
+  gh run view <运行 ID> --json jobs --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.conclusion == "cancelled" and (.steps | length) == 0)'
+  ```
+
+  - 输出 `true`，且 `gh run view <运行 ID> --json attempt --jq .attempt` 小于 `5`：等到 `attempt` 增加，再回到原来的等待命令；约 2 分钟后仍未增加时按失败处理
+  - 输出 `false`，或已是第 5 次：按失败处理
 - 涉及 `git fetch`、`git push`、`gh` 的命令需要网络与 GitHub 认证；若当前环境受沙箱限制，按环境支持的方式申请权限后执行
 
 ## 1. 确定版本号
@@ -109,7 +117,8 @@ gh pr checks <PR 编号> --watch
 
 - 刚创建的 PR 可能尚未登记检查：若返回 `no checks reported` 或检查列表为空，间隔约 15–30 秒重试（使用当前环境支持的等待方式，最多约 2 分钟）；若始终未出现检查项，如实报告用户并停止
 - 若命令超时但检查仍在进行，继续用 `gh pr checks <PR 编号> --watch` 或 `gh pr checks <PR 编号>` 跟进，直到所有检查有明确结论
-- 任一检查失败：报告失败的检查项名称与链接，停止，**不合并**
+- 任一检查失败：用 `gh pr checks <PR 编号> --json name,bucket,link` 取失败检查项的链接，链接里 `/actions/runs/` 后面是运行 ID；按总则判断是不是没分配到机器，是则等它重跑后继续本步
+- 其余的失败：报告失败的检查项名称与链接，停止，**不合并**
 
 ## 5. 合并
 
@@ -145,6 +154,7 @@ gh run watch <运行 ID> --exit-status
 ```
 
 - 若命令超时，用 `gh run view <运行 ID> --json status,conclusion,url` 或再次运行 `gh run watch <运行 ID> --exit-status` 跟进，直到 `status` 为 `completed`
+- 运行失败时按总则判断是不是没分配到机器，是则等它重跑后再次监听
 
 ## 7. 报告结果
 
