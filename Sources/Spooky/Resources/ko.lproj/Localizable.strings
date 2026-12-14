@@ -1077,6 +1077,9 @@
 "history.search.author" = "작성자";
 "history.search.committer" = "커미터";
 "history.search.file" = "파일";
+"history.search.fileName" = "파일 이름";
+"history.search.path" = "경로";
+"history.search.noFiles" = "일치하는 파일이 없습니다";
 "history.search.hash" = "커밋 해시";
 "history.search.date" = "날짜";
 "history.search.sinceDate" = "시작 날짜";

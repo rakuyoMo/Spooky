@@ -42,6 +42,11 @@ export interface UiState {
     query: string;
     quickIndex: number;
 
+    /** 历史工具栏里的文件搜索范围、查询文字与菜单状态。 */
+    historySearchOpen: boolean;
+    historyFileScope: 'fileName' | 'path';
+    historyFileQuery: string;
+
     /** 获取按钮正在转圈。 */
     fetching: boolean;
 
@@ -119,6 +124,9 @@ export function createUi(data: RepoData): UiState {
         overflow: [],
         query: '',
         quickIndex: 0,
+        historySearchOpen: false,
+        historyFileScope: 'fileName',
+        historyFileQuery: '',
         fetching: false,
         expandedFiles: [],
         selectedFileChange: null,

@@ -1077,6 +1077,9 @@
 "history.search.author" = "作者";
 "history.search.committer" = "提交者";
 "history.search.file" = "檔案";
+"history.search.fileName" = "檔案名稱";
+"history.search.path" = "路徑";
+"history.search.noFiles" = "沒有符合的檔案";
 "history.search.hash" = "提交雜湊";
 "history.search.date" = "日期";
 "history.search.sinceDate" = "起始日期";

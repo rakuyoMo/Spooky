@@ -60,7 +60,7 @@ Spooky 先讀出前 100 個提交，捲到底時再讀後面的 100 個。想一
 ## 搜尋與篩選 {#search}
 
 1. 按 <kbd>⌘F</kbd>，或按一下工具列上的搜尋框。
-2. 按一下框裡的放大鏡，選要搜尋什麼：:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]。
+2. 按一下框裡的放大鏡，在 :ui[history.title] 區段下選擇搜尋範圍：:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]。
 3. 輸入內容，列表就只顯示符合的提交。
 
 輸入時，Spooky 會給出作者、提交者與檔案路徑的建議。搜尋提交訊息時，建議裡還能換成別的搜尋方式。輸入的是日期時，第一項建議是搜尋這個日期以來的提交。
@@ -79,6 +79,14 @@ Spooky 先讀出前 100 個提交，捲到底時再讀後面的 100 個。想一
 - 種類相同的幾個條件，符合其中一個就行。日期例外：每個日期條件都要符合。
 
 按 <kbd>Esc</kbd> 離開搜尋框，列表仍是篩選後的樣子。切換到別的視圖時，搜尋就結束了。
+
+## 篩選選取提交的檔案 {#file-search}
+
+放大鏡選單末尾獨立的 :ui[history.search.file] 區段會篩選目前選取提交的變更檔案。選 :ui[history.search.fileName] 搜尋完整檔名（包含副檔名），或選 :ui[history.search.path] 搜尋父資料夾路徑。兩種方式都按字面子字串比對，不區分大小寫。例如，`.sql` 會比對檔名，`Tests/` 會比對父資料夾。切換範圍時會保留搜尋文字。按 × 或清空搜尋框會顯示所有檔案。沒有符合項目時，變更集會顯示 :ui[history.search.noFiles]。
+
+:ui[history.title] 區段中的 :ui[history.search.file] 仍用來依變更檔案篩選提交歷史。
+
+::screenshot[工具列搜尋欄按檔名篩選目前選取提交的變更檔案，列表顯示符合項目。]{name="history-file-search" frame="window"}
 
 ## 視圖選項 {#view-options}
 

@@ -88,10 +88,10 @@ extension CommitActionRow {
 
         // 变更集读出之前没有可比较的文件
         actions.append(
-            Action(title: AppLocalization.text("history.diffTool"), enabled: !session.history.changes.isEmpty) {
+            Action(title: AppLocalization.text("history.diffTool"), enabled: !session.history.filteredChanges.isEmpty) {
                 session.openDiffTool(
                     for: commit,
-                    files: RepositorySession.comparedFiles(session.history.changes)
+                    files: RepositorySession.comparedFiles(session.history.filteredChanges)
                 )
             }
         )

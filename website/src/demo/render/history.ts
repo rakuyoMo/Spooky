@@ -1,7 +1,7 @@
 import type { GraphRow } from '../graph.ts';
 import { columnCount, graphRows } from '../graph.ts';
 import type { CommitData, Decoration } from '../model.ts';
-import { changesOf, decorations, headBranch, historyCommits, unpushedCommits } from '../model.ts';
+import { changesOf, decorations, filterHistoryChanges, headBranch, historyCommits, unpushedCommits } from '../model.ts';
 import type { DemoKey } from '../text.ts';
 import type { RenderContext } from './context.ts';
 import { emptyState, renderChanges } from './diff.ts';
@@ -158,11 +158,17 @@ export function commitDetail(
         .map((key) => button({ action: 'unavailable', className: 'sd-action', content: esc(text.t(key)) }))
         .join('');
 
+    const visibleChanges =
+        changes === null || context.state.view !== 'history'
+            ? changes
+            : filterHistoryChanges(changes, context.ui.historyFileScope, context.ui.historyFileQuery);
     const files =
         changes === null
             ? `<p class="sd-loading"><span class="sd-spinner" aria-hidden="true"></span>` +
               `${esc(text.t('history.loadingChanges'))}</p>`
-            : renderChanges(context, changes, commit.hash);
+            : visibleChanges?.length === 0 && context.ui.historyFileQuery
+              ? emptyState(text.t('history.search.noFiles'), 'doc')
+              : renderChanges(context, visibleChanges ?? [], commit.hash);
 
     return (
         `<div class="sd-detail-head"><code translate="no">${esc(commit.hash.slice(0, 8))}</code>${modes}</div>` +

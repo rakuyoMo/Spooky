@@ -515,6 +515,40 @@
     display: none;
 }
 
+.sd-search {
+    position: relative;
+}
+
+.sd-history-file-search {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 8px);
+    right: 0;
+    display: grid;
+    gap: 9px;
+    width: 280px;
+    max-width: calc(100vw - 32px);
+    padding: 12px;
+    border: 1px solid var(--sd-separator);
+    border-radius: 12px;
+    background: var(--sd-sheet);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.sd-history-file-search-title {
+    color: var(--sd-text-2);
+    font-size: 12px;
+}
+
+.sd-history-file-search-input {
+    min-width: 0;
+    padding: 7px 9px;
+    border: 1px solid var(--sd-separator);
+    border-radius: 7px;
+    color: var(--sd-text);
+    background: var(--sd-control);
+}
+
 /* 工具栏排得下完整搜索框时，展开带搜索提示的按钮。 */
 @container sd (width >= 1200px) {
     .sd-search:has(.sd-search-hint) {

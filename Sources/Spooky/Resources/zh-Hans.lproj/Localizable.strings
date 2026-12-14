@@ -1077,6 +1077,9 @@
 "history.search.author" = "作者";
 "history.search.committer" = "提交人";
 "history.search.file" = "文件";
+"history.search.fileName" = "文件名";
+"history.search.path" = "路径";
+"history.search.noFiles" = "没有匹配的文件";
 "history.search.hash" = "提交哈希";
 "history.search.date" = "日期";
 "history.search.sinceDate" = "起始日期";

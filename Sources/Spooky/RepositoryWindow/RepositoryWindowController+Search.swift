@@ -15,6 +15,9 @@ extension RepositoryWindowController {
         .untilDate,
     ]
 
+    /// 工具栏文件搜索范围：范围切换时沿用当前搜索文本。
+    private static let fileSearchScopes: [HistoryFileSearchKind] = [.fileName, .path]
+
     /// 工具栏搜索框：输入即时写入会话，由当前主视图过滤自己的列表。
     func makeSearchItem(_ identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
         let item = NSSearchToolbarItem(itemIdentifier: identifier)
@@ -43,7 +46,9 @@ extension RepositoryWindowController {
 
         // 历史的搜索框带范围菜单，写入第一个文字条件
         if session.activeView == .history {
-            item.searchField.stringValue = session.history.primarySearchText
+            item.searchField.stringValue = session.history.fileSearchKind == nil
+                ? session.history.primarySearchText
+                : session.history.fileSearchText
             configureHistorySearch(item.searchField)
         }
 
@@ -80,6 +85,8 @@ extension RepositoryWindowController {
         withObservationTracking {
             _ = session.history.primarySearchText
             _ = session.history.primarySearchKind
+            _ = session.history.fileSearchText
+            _ = session.history.fileSearchKind
         } onChange: { [weak self] in
             // 变更通知早于新值写入，下一轮主线程再同步并重新订阅。
             Task { @MainActor in
@@ -138,11 +145,16 @@ extension RepositoryWindowController {
 
         let history = session.history
 
+        guard history.fileSearchKind == nil else {
+            contributorCompletion.close()
+            return
+        }
+
         // 接受补全后与键入一样写入搜索条件；日期建议换成从那一天起的日期条件
         contributorCompletion.attach(
             to: field,
             suggestions: { [weak history] query in
-                guard let history else {
+                guard let history, history.fileSearchKind == nil else {
                     return []
                 }
 
@@ -154,9 +166,17 @@ extension RepositoryWindowController {
 
                 let others = await history.searchSuggestions(for: history.primarySearchKind, matching: query)
 
+                guard history.fileSearchKind == nil else {
+                    return []
+                }
+
                 return since + others
             },
             apply: { [weak self] suggestion in
+                guard self?.session.history.fileSearchKind == nil else {
+                    return
+                }
+
                 if let date = suggestion.sinceDate {
                     self?.session.searchText = ""
                     self?.session.history.searchSince(date)
@@ -216,8 +236,28 @@ extension RepositoryWindowController {
             menu.addItem(item)
         }
 
+        menu.addItem(.sectionHeader(title: AppLocalization.text("history.search.file")))
+
+        for (index, candidate) in Self.fileSearchScopes.enumerated() {
+            let item = NSMenuItem(
+                title: candidate.title,
+                action: #selector(selectHistorySearchScope(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.tag = Self.historyScopes.count + index
+            item.indentationLevel = 1
+            item.state = candidate == session.history.fileSearchKind ? .on : .off
+            menu.addItem(item)
+        }
+
         field.searchMenuTemplate = menu
-        field.placeholderString = kind.placeholder
+
+        if let fileSearchKind = session.history.fileSearchKind {
+            field.placeholderString = fileSearchKind.placeholder
+        } else {
+            field.placeholderString = kind.placeholder
+        }
     }
 
     /// 过滤面板改动后同步搜索框；只在历史视图里同步，不打断正在显示的补全。
@@ -226,7 +266,8 @@ extension RepositoryWindowController {
             return
         }
 
-        let text = session.history.primarySearchText
+        let history = session.history
+        let text = history.fileSearchKind == nil ? history.primarySearchText : history.fileSearchText
 
         if field.stringValue != text {
             field.stringValue = text
@@ -238,11 +279,34 @@ extension RepositoryWindowController {
     /// 切换历史的搜索范围，第一个文字条件随之改变。
     @objc
     private func selectHistorySearchScope(_ sender: NSMenuItem) {
-        guard Self.historyScopes.indices.contains(sender.tag) else {
+        guard let field = searchField else {
             return
         }
 
-        session.history.setSearchScope(Self.historyScopes[sender.tag])
+        let history = session.history
+        let text = history.fileSearchKind == nil ? field.stringValue : history.primarySearchText
+
+        if Self.historyScopes.indices.contains(sender.tag) {
+            history.fileSearchKind = nil
+            history.fileSearchText = ""
+            session.searchText = text
+            history.setSearchScope(Self.historyScopes[sender.tag])
+            history.setSearchText(text)
+        } else {
+            let index = sender.tag - Self.historyScopes.count
+
+            guard Self.fileSearchScopes.indices.contains(index) else {
+                return
+            }
+
+            let fileText = history.fileSearchKind == nil ? "" : field.stringValue
+            history.fileSearchKind = Self.fileSearchScopes[index]
+            history.fileSearchText = fileText
+            session.searchText = fileText
+        }
+
+        syncHistorySearchField()
+        configureHistorySearch(field)
     }
 
     /// 键入与清除都经搜索框的动作同步到会话；历史写入第一个文字条件。
@@ -251,7 +315,28 @@ extension RepositoryWindowController {
         session.searchText = sender.stringValue
 
         if session.activeView == .history {
-            session.history.setSearchText(sender.stringValue)
+            if session.history.fileSearchKind != nil {
+                session.history.fileSearchText = sender.stringValue
+            } else {
+                session.history.setSearchText(sender.stringValue)
+            }
         }
+    }
+}
+
+// MARK: - HistoryFileSearchKind + Presentation
+
+extension HistoryFileSearchKind {
+    /// 文件搜索范围的菜单名称与占位文字。
+    var title: String {
+        switch self {
+        case .fileName: AppLocalization.text("history.search.fileName")
+        case .path: AppLocalization.text("history.search.path")
+        }
+    }
+
+    /// 当前范围输入框的占位文字。
+    var placeholder: String {
+        title
     }
 }

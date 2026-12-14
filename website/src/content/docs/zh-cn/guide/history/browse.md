@@ -60,7 +60,7 @@ Spooky 先读出前 100 个提交，滚到底时再读后面的 100 个。想一
 ## 搜索与筛选 {#search}
 
 1. 按 <kbd>⌘F</kbd>，或点工具栏上的搜索框。
-2. 点框里的放大镜，选要搜索什么：:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]。
+2. 点框里的放大镜，在 :ui[history.title] 区段下选择搜索范围：:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]。
 3. 输入内容，列表就只显示符合的提交。
 
 输入时，Spooky 会给出作者、提交人与文件路径的建议。搜索提交信息时，建议里还能换成别的搜索方式。输入的是日期时，第一条建议是搜索这个日期以来的提交。
@@ -79,6 +79,14 @@ Spooky 先读出前 100 个提交，滚到底时再读后面的 100 个。想一
 - 种类相同的几个条件，满足其中一个就行。日期例外：每个日期条件都要满足。
 
 按 <kbd>Esc</kbd> 离开搜索框，列表仍是筛选后的样子。切换到别的视图时，搜索就结束了。
+
+## 筛选选中提交的文件 {#file-search}
+
+放大镜菜单末尾单独的 :ui[history.search.file] 区段会筛选当前选中提交的变更文件。选 :ui[history.search.fileName] 搜索完整文件名（包括后缀），或选 :ui[history.search.path] 搜索父目录路径。两种方式都按字面子串匹配，不分大小写。例如，`.sql` 会匹配文件名，`Tests/` 会匹配父目录。切换范围时搜索文字会保留。点 × 或清空搜索框会显示全部文件。没有匹配项时，变更集会显示 :ui[history.search.noFiles]。
+
+:ui[history.title] 区段里的 :ui[history.search.file] 仍用于按改动文件筛选提交历史。
+
+::screenshot[工具栏搜索框按文件名筛选当前选中提交的变更文件，列表显示匹配项。]{name="history-file-search" frame="window"}
 
 ## 视图选项 {#view-options}
 

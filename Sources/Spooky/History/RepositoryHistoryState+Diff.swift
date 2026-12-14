@@ -7,12 +7,13 @@ import SpookyMacAdapters
 extension RepositoryHistoryState {
     /// 仅当前变更集的每个文件都展开时成立，忽略残留的其它身份。
     var allItemsExpanded: Bool {
-        !changes.isEmpty && changes.allSatisfy { expandedPaths.contains($0.path) }
+        let files = filteredChanges
+        return !files.isEmpty && files.allSatisfy { expandedPaths.contains($0.path) }
     }
 
     /// 右侧详情列出变更文件的顺序：按路径不分大小写排序，只差大小写的路径按字节序；整页详情按 `changes` 的 Git 输出顺序。
     var pathOrderedChanges: [CommitFileChange] {
-        changes.sorted {
+        filteredChanges.sorted {
             let order = $0.path.caseInsensitiveCompare($1.path)
 
             return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
@@ -30,13 +31,31 @@ extension RepositoryHistoryState {
         return CommitFileDiffDescriptor(commit: commit.id, file: file, mergeMode: mergeMode)
     }
 
-    /// 整页详情打开或读完变更集时，还没有选中文件就选中第一个，右栏显示它的补丁。
+    /// 整页详情打开或变更集读完时，选中首个可见文件；已有选择被搜索隐藏时会清除。
     func selectFirstPageFile() {
-        guard showsCommitPage, selectedPath == nil, let first = changes.first else {
+        guard showsCommitPage else {
             return
         }
 
-        selectedPath = first.path
+        guard selectedPath == nil else {
+            reconcileSelectedPathWithFileSearch()
+            return
+        }
+
+        selectedPath = filteredChanges.first?.path
+    }
+
+    /// 搜索隐藏当前整页详情选中的文件时清除选择，不为筛选结果读取新补丁。
+    func reconcileSelectedPathWithFileSearch() {
+        guard showsCommitPage, let selectedPath else {
+            return
+        }
+
+        guard !filteredChanges.contains(where: { $0.path == selectedPath }) else {
+            return
+        }
+
+        self.selectedPath = nil
     }
 
     /// 单选变化后丢弃上一提交的补丁，元信息直接复用列表记录。
@@ -205,8 +224,15 @@ extension RepositoryHistoryState {
 
     /// 全部展开 / 收起与快捷键共用状态，补丁仍逐文件按需读取。
     func expandAll(_ expanded: Bool) {
-        expandedPaths = expanded ? Set(changes.map(\.path)) : []
-        if expanded { for file in changes { loadDiff(file.path) } }
+        let files = filteredChanges
+        let paths = Set(files.map(\.path))
+        expandedPaths = expanded ? expandedPaths.union(paths) : expandedPaths.subtracting(paths)
+
+        if expanded {
+            for file in files {
+                loadDiff(file.path)
+            }
+        }
     }
 }
 

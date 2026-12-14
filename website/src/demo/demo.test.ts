@@ -11,6 +11,7 @@ import {
     createState,
     fileBadges,
     fileCheck,
+    filterHistoryChanges,
     headBranch,
     historyCommits,
     multilineParts,
@@ -226,6 +227,29 @@ test('行内差异：成对的删除行与新增行只标出改动的词，整�
     ]);
 
     assert.equal(rewritten.size, 0);
+});
+
+test('历史文件搜索：文件名只查末段，路径只查父目录，并按字面忽略大小写', () => {
+    const changes: ChangeData[] = [
+        { path: 'Sources/Spooky/Toolbar.swift', status: 'M', patch: '' },
+        { path: 'Tests/ToolbarTests.swift', status: 'M', patch: '' },
+        { path: 'Tests/stations.sql', status: 'A', patch: '' },
+        { path: 'Sources/After.swift', oldPath: 'Archive/Toolbar.swift', status: 'R', patch: '' },
+    ];
+
+    assert.deepEqual(filterHistoryChanges(changes, 'fileName', '.SQL').map(({ path }) => path), ['Tests/stations.sql']);
+    assert.deepEqual(filterHistoryChanges(changes, 'fileName', 'Toolbar').map(({ path }) => path), [
+        'Sources/Spooky/Toolbar.swift',
+        'Tests/ToolbarTests.swift',
+        'Sources/After.swift',
+    ]);
+    assert.deepEqual(filterHistoryChanges(changes, 'path', 'Tests/').map(({ path }) => path), [
+        'Tests/ToolbarTests.swift',
+        'Tests/stations.sql',
+    ]);
+    assert.deepEqual(filterHistoryChanges(changes, 'path', 'archive/').map(({ path }) => path), ['Sources/After.swift']);
+    assert.deepEqual(filterHistoryChanges(changes, 'path', 'Toolbar'), []);
+    assert.deepEqual(filterHistoryChanges(changes, 'fileName', '').map(({ path }) => path), changes.map(({ path }) => path));
 });
 
 test('文案：任何一种语言缺键时报错并列出缺的键，格式说明符按 App 的写法代入', () => {

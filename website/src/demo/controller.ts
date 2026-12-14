@@ -190,7 +190,17 @@ class Demo {
         const view = this.state.view;
 
         this.state = state;
-        this.ui = { ...this.ui, ...ui };
+        this.ui = {
+            ...this.ui,
+            ...ui,
+            ...(view === 'history' && state.view !== 'history'
+                ? {
+                    historySearchOpen: false,
+                    historyFileScope: 'fileName',
+                    historyFileQuery: '',
+                }
+                : {}),
+        };
 
         const next = renderRegions(this.context());
 
@@ -215,6 +225,7 @@ class Demo {
             subject: this.state.subject,
             body: this.state.body,
             query: this.ui.query,
+            'history-file-query': this.ui.historyFileQuery,
         };
 
         for (const field of this.frame.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-input]')) {
@@ -375,6 +386,14 @@ class Demo {
                 break;
             case 'toggle-metadata':
                 this.update(this.state, { metadataCollapsed: !this.ui.metadataCollapsed });
+                break;
+            case 'toggle-history-search':
+                this.update(this.state, { historySearchOpen: !this.ui.historySearchOpen });
+                break;
+            case 'history-file-scope':
+                if (arg === 'fileName' || arg === 'path') {
+                    this.update(this.state, { historyFileScope: arg });
+                }
                 break;
             case 'toggle-sidebar':
             case 'toggle-regular-sidebar':
@@ -1201,6 +1220,24 @@ class Demo {
             case 'query':
                 this.update(this.state, { query: field.value, quickIndex: 0 });
                 break;
+            case 'history-file-query': {
+                const selection = {
+                    start: field.selectionStart,
+                    end: field.selectionEnd,
+                    direction: field.selectionDirection,
+                };
+
+                this.update(this.state, { historyFileQuery: field.value });
+
+                const nextField = this.frame.querySelector<HTMLInputElement>('[data-input="history-file-query"]');
+
+                if (nextField && selection.start !== null && selection.end !== null) {
+                    nextField.focus({ preventScroll: true });
+                    nextField.setSelectionRange(selection.start, selection.end, selection.direction ?? 'none');
+                }
+
+                break;
+            }
         }
     }
 

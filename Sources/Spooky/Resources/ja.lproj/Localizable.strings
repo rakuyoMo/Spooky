@@ -1077,6 +1077,9 @@
 "history.search.author" = "作成者";
 "history.search.committer" = "コミッタ";
 "history.search.file" = "ファイル";
+"history.search.fileName" = "ファイル名";
+"history.search.path" = "パス";
+"history.search.noFiles" = "一致するファイルはありません";
 "history.search.hash" = "コミットハッシュ";
 "history.search.date" = "日付";
 "history.search.sinceDate" = "開始日";

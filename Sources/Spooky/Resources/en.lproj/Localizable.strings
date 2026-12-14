@@ -1077,6 +1077,9 @@
 "history.search.author" = "Author";
 "history.search.committer" = "Committer";
 "history.search.file" = "File";
+"history.search.fileName" = "File Name";
+"history.search.path" = "Path";
+"history.search.noFiles" = "No matching files";
 "history.search.hash" = "Commit Hash";
 "history.search.date" = "Date";
 "history.search.sinceDate" = "Since Date";

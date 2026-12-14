@@ -68,6 +68,12 @@ final class RepositoryHistoryState {
     /// 工具栏搜索框的范围菜单所选的条件种类。
     var searchScope = HistorySearchCondition.Kind.message
 
+    /// 当前变更文件搜索的范围；为 nil 时工具栏搜索历史提交。
+    var fileSearchKind: HistoryFileSearchKind? = nil
+
+    /// 当前变更文件搜索文本。
+    var fileSearchText = ""
+
     /// 回到历史时要在列表里选中的提交，找到或放弃后清空。
     var lookup: String? = nil
 
@@ -418,6 +424,7 @@ extension RepositoryHistoryState {
         pendingScroll = nil
         commitCount = nil
         searchConditions = []
+        clearFileSearch()
         lookup = nil
         scrollTarget = nil
         lookupNotFoundShortID = nil
