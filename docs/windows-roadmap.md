@@ -70,7 +70,7 @@ flowchart LR
 
 **已达成状态与 Go / No-Go 验证结论：**
 
-- **工具链集成**：建立 Cargo workspace（`crates/spooky-core`、`crates/spooky-ffi`、`crates/uniffi-bindgen`），`mise.toml` 在相关 task 中管理 Rust `1.100.1`，通过 UniFFI `0.33.0` 生成原生 Swift 6 绑定与 XCFramework 接入 [Package.swift](../Package.swift)，并适配 `scripts/bundle/build-app.sh`、`scripts/bundle/bundle.sh` 及 `.github/workflows/` 的编译缓存与检查流程。
+- **工具链集成**：建立 Cargo workspace（`crates/spooky-core`、`crates/spooky-ffi`、`crates/uniffi-bindgen`），由 `mise.toml` 的 `[tools]` 在 macOS 上统一管理 Rust `1.100.1`，通过 UniFFI `0.33.0` 生成原生 Swift 6 绑定与 XCFramework 接入 [Package.swift](../Package.swift)，并适配 `scripts/bundle/build-app.sh`、`scripts/bundle/bundle.sh` 及 `.github/workflows/` 的编译缓存与检查流程。
 - **首个迁移闭环**：`WorkingCopyStatus`、`RepositoryDiff`（含组合 Diff 与 `DiffFileMetadata`）、`InlineDiff`、`PatchPreimage` 与快照 SHA-256 指纹已迁入 Rust，跨 FFI 采用原输入字节偏移切片与 36 字节定长平面行缓冲区降低拷贝开销，保持 `SpookyEngine` 与上层 UI 零感知。
 - **Go / No-Go 实测结论（Apple M4 / macOS 27.0.1 / Xcode 27.2 / Release）**：
   - **契约等价性**：Rust 30 项（含全量 9 份 WorkingCopy 真实 Git 夹具）+ Swift 624 项 = 654 项测试全数通过。

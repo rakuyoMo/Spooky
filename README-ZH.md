@@ -35,7 +35,7 @@ Spooky 需要搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。
 
 - 带 Swift 6.2 或更高版本的 Xcode，开发机的 macOS 须满足所用 Xcode 的系统要求。CI 与发布使用 [`ci.yml`](.github/workflows/ci.yml) 里 `DEVELOPER_DIR` 指定的 Xcode，复现这些构建时用同一版
 
-- [mise](https://mise.jdx.dev)，用来执行 `mise.toml` 里定义的构建、测试、代码规范、发布与官网任务，并在相关任务中自动管理 Rust `1.100.1`
+- [mise](https://mise.jdx.dev)，用来执行 `mise.toml` 里定义的构建、测试、代码规范、发布与官网任务，并通过 `[tools]` 在 macOS 上自动管理 Rust `1.100.1`
 
 ### Git 与服务器
 
