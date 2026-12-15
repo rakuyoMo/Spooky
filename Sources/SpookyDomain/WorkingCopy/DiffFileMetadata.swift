@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - DiffFileMode
 
@@ -49,6 +50,11 @@ public struct DiffFileMode: Sendable, Equatable, Hashable {
 
         self.value = value
     }
+
+    /// 从 FFI 文件模式构造领域模型。
+    init(ffi mode: FfiDiffFileMode) {
+        value = mode.value
+    }
 }
 
 // MARK: - DiffFileMetadata
@@ -82,73 +88,18 @@ public struct DiffFileMetadata: Sendable, Equatable {
     /// 三个必需字段均合法时才保留重命名信息。
     public let rename: Rename?
 
-    /// 从扩展头一次生成结构化元数据，不从有歧义的 diff 路径头猜测路径。
-    init(headers: [String]) {
-        let added = Self.value("new file mode ", in: headers).flatMap(DiffFileMode.init)
-        let deleted = Self.value("deleted file mode ", in: headers).flatMap(Self.modes)
-        isAdded = added != nil
-        isDeleted = deleted != nil
-        rename = Self.rename(in: headers)
-
-        if let added {
-            oldModes = []
-            newMode = added
-        } else if let deleted {
-            oldModes = deleted
-            newMode = nil
-        } else if let combined = Self.value("mode ", in: headers) {
-            let sides = combined.components(separatedBy: "..")
-            oldModes = sides.count == 2 ? Self.modes(sides[0]) ?? [] : []
-            newMode = sides.count == 2 ? DiffFileMode(sides[1]) : nil
-        } else if headers.contains(where: { $0.hasPrefix("old mode ") || $0.hasPrefix("new mode ") }) {
-            oldModes = Self.value("old mode ", in: headers).flatMap(DiffFileMode.init).map { [$0] } ?? []
-            newMode = Self.value("new mode ", in: headers).flatMap(DiffFileMode.init)
-        } else {
-            let fields = Self.value("index ", in: headers)?.split(separator: " ") ?? []
-            let mode = fields.count == 2 ? DiffFileMode(String(fields[1])) : nil
-            let parentCount = fields.first?.components(separatedBy: "..").first?.split(separator: ",").count ?? 1
-            oldModes = mode.map { Array(repeating: $0, count: parentCount) } ?? []
-            newMode = mode
+    /// 从 FFI 文件元数据构造领域模型。
+    init(ffi metadata: FfiDiffFileMetadata) {
+        oldModes = metadata.oldModes.map(DiffFileMode.init(ffi:))
+        newMode = metadata.newMode.map(DiffFileMode.init(ffi:))
+        isAdded = metadata.isAdded
+        isDeleted = metadata.isDeleted
+        rename = metadata.rename.map {
+            Rename(
+                oldPath: $0.oldPath,
+                newPath: $0.newPath,
+                similarity: Int($0.similarity)
+            )
         }
-    }
-
-    /// 所有逐父模式都必须合法，不以部分列表替代损坏输入。
-    private static func modes(_ value: String) -> [DiffFileMode]? {
-        let parts = value.split(separator: ",", omittingEmptySubsequences: false)
-        let result = parts.compactMap { DiffFileMode(String($0)) }
-        return result.count == parts.count ? result : nil
-    }
-
-    /// 重命名只采信明确的两条路径头与合法相似度。
-    private static func rename(in headers: [String]) -> Rename? {
-        guard
-            let old = value("rename from ", in: headers).flatMap(path),
-            let new = value("rename to ", in: headers).flatMap(path),
-            let similarity = value("similarity index ", in: headers),
-            similarity.last == "%"
-        else { return nil }
-
-        let digits = similarity.dropLast()
-        guard
-            !digits.isEmpty,
-            digits.utf8.allSatisfy({ (48 ... 57).contains($0) }),
-            let percent = Int(digits),
-            (0 ... 100).contains(percent)
-        else { return nil }
-
-        return Rename(oldPath: old, newPath: new, similarity: percent)
-    }
-
-    /// 保留路径空白与字节转义，闭引号必须是字段的最后一个字符。
-    private static func path(_ value: String) -> String? {
-        let decoded = value.hasPrefix("\"") ? PatchPreimage.unquoted(value, requiresEnd: true) : value
-        guard let decoded, !decoded.isEmpty else { return nil }
-
-        return decoded
-    }
-
-    /// 提取已知扩展头的值，保留值里的所有空白。
-    private static func value(_ prefix: String, in headers: [String]) -> String? {
-        headers.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
     }
 }

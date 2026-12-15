@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - ConflictStages
 
@@ -46,41 +47,16 @@ public struct ConflictStages: Sendable, Equatable {
 }
 
 extension ConflictStages {
-    /// 解析 `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>` 的模式与哈希；模式为 000000 的一侧不存在。
-    ///
-    /// - Parameters:
-    ///   - fields: 已按空格切好的 11 个字段。
-    ///   - record: 原始记录，格式错误时随错误返回。
-    init(unmerged fields: [String], record: String) throws {
-        let modes = Array(fields[3 ... 6])
-        let hashes = Array(fields[7 ... 9])
-
-        // 模式是 6 位八进制数；哈希长度随仓库的对象格式变化，只校验是十六进制
-        guard
-            modes.allSatisfy({ $0.count == 6 && $0.allSatisfy { ("0" ... "7").contains($0) } }),
-            hashes.allSatisfy(GitObjectID.isValid)
-        else {
-            throw StatusParseError(record: record)
-        }
-
-        /// 模式为 000000 的 stage 不在索引中。
-        func stage(_ index: Int) -> String? {
-            modes[index] == "000000" ? nil : hashes[index]
-        }
-
-        /// 在索引中的 stage 的文件模式。
-        func mode(_ index: Int) -> String? {
-            modes[index] == "000000" ? nil : modes[index]
-        }
-
+    /// 从 FFI 冲突阶段记录构造领域模型。
+    init(ffi stages: FfiConflictStages) {
         self.init(
-            base: stage(0),
-            ours: stage(1),
-            theirs: stage(2),
-            existsInWorktree: modes[3] != "000000",
-            baseMode: mode(0),
-            oursMode: mode(1),
-            theirsMode: mode(2)
+            base: stages.base,
+            ours: stages.ours,
+            theirs: stages.theirs,
+            existsInWorktree: stages.existsInWorktree,
+            baseMode: stages.baseMode,
+            oursMode: stages.oursMode,
+            theirsMode: stages.theirsMode
         )
     }
 }

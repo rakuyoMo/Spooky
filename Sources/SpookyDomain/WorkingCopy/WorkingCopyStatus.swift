@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - WorkingCopyStatus
 
@@ -147,8 +148,18 @@ extension WorkingCopyStatus {
     ///
     /// 格式见 git-status(1) 的 “Porcelain Format Version 2” 一节。
     public init(porcelainV2 output: Data) throws {
-        let parsed = try Self.records(in: output)
-        self.init(branch: parsed.branch, entries: parsed.records.compactMap(\.entry))
+        let parsed: FfiWorkingCopyStatus
+
+        do {
+            parsed = try SpookyCoreBindings.parseWorkingCopyStatus(output: output)
+        } catch FfiStatusParseError.InvalidRecord(let record) {
+            throw StatusParseError(record: record)
+        }
+
+        self.init(
+            branch: BranchStatus(ffi: parsed.branch),
+            entries: parsed.entries.map(StatusEntry.init(ffi:))
+        )
     }
 
     /// 请求生产者生成 NUL 分隔的状态输出，再使用同一解析器处理。
@@ -175,218 +186,109 @@ extension WorkingCopyStatus {
 
     /// 先验证整份输出，再供状态展示或精确文件快照过滤使用。
     package static func records(in output: Data) throws -> (branch: BranchStatus, records: [Record]) {
-        guard output.isEmpty || output.last == 0 else {
-            throw StatusParseError(record: String(decoding: output, as: UTF8.self))
+        let parsed: FfiWorkingCopyStatusRecords
+
+        do {
+            parsed = try SpookyCoreBindings.parseWorkingCopyStatusRecords(output: output)
+        } catch FfiStatusParseError.InvalidRecord(let record) {
+            throw StatusParseError(record: record)
         }
 
-        let segments: [Data] = output.isEmpty
-            ? []
-            : output.dropLast().split(separator: 0, omittingEmptySubsequences: false).map { Data($0) }
-        var iterator = segments.makeIterator()
-        var branch = BranchStatus()
-        var records: [Record] = []
+        // 按 Rust 返回的字节偏移从原始输出直接切片，确保 Data 从 0 开始且避免经 FFI 重复拷贝原始字节。
+        let records: [Record] = try output.withUnsafeBytes { buffer in
+            try parsed.records.map { item in
+                let start = Int(item.rawStart)
+                let count = Int(item.rawLen)
 
-        while let bytes = iterator.next() {
-            let record = String(decoding: bytes, as: UTF8.self)
-            var raw = bytes + Data([0])
-            let entry: StatusEntry?
-
-            switch record.first {
-            case "#":
-                try branch.apply(header: record)
-                entry = nil
-
-            case "1":
-                entry = try StatusEntry(ordinary: record)
-
-            case "2":
-                guard let original = iterator.next(), !original.isEmpty else {
-                    throw StatusParseError(record: record)
+                guard let base = buffer.baseAddress, start >= 0, count >= 0, start <= buffer.count - count else {
+                    throw StatusParseError(record: item.entry?.path ?? "")
                 }
 
-                raw.append(original)
-                raw.append(0)
-                entry = try StatusEntry(renamedOrCopied: record, originalPath: String(decoding: original, as: UTF8.self))
+                let raw = count > 0 ? Data(bytes: base + start, count: count) : Data()
 
-            case "u":
-                entry = try StatusEntry(unmerged: record)
-
-            case "?":
-                entry = try StatusEntry(kind: .untracked, record: record)
-
-            case "!":
-                entry = try StatusEntry(kind: .ignored, record: record)
-
-            default:
-                throw StatusParseError(record: record)
+                return Record(raw: raw, entry: item.entry.map(StatusEntry.init(ffi:)))
             }
-
-            records.append(Record(raw: raw, entry: entry))
         }
 
-        return (branch, records)
+        return (BranchStatus(ffi: parsed.branch), records)
     }
-
 }
 
+// MARK: - Private
+
 extension BranchStatus {
-    /// 吸收一条 `# branch.*` 头信息；不认识的头（如 `# stash`）直接忽略
-    fileprivate mutating func apply(header record: String) throws {
-        let parts = record.split(separator: " ", maxSplits: 2)
+    /// 从 FFI 分支状态构造领域模型。
+    fileprivate init(ffi branch: FfiBranchStatus) {
+        self.init(
+            head: branch.head,
+            oid: branch.oid,
+            upstream: branch.upstream,
+            ahead: Int(branch.ahead),
+            behind: Int(branch.behind)
+        )
+    }
+}
 
-        guard parts.count >= 2 else {
-            throw StatusParseError(record: record)
+extension FileChange {
+    /// 从 FFI 文件变化枚举构造领域模型。
+    fileprivate init(ffi change: FfiFileChange) {
+        switch change {
+        case .modified:
+            self = .modified
+
+        case .typeChanged:
+            self = .typeChanged
+
+        case .added:
+            self = .added
+
+        case .deleted:
+            self = .deleted
+
+        case .renamed:
+            self = .renamed
+
+        case .copied:
+            self = .copied
+
+        case .unmerged:
+            self = .unmerged
         }
+    }
+}
 
-        // porcelain 允许增加新的头字段；只严格验证当前使用的分支字段。
-        guard ["branch.oid", "branch.head", "branch.upstream", "branch.ab"].contains(parts[1]) else {
-            return
-        }
+extension StatusEntry.Kind {
+    /// 从 FFI 状态条目类别枚举构造领域模型。
+    fileprivate init(ffi kind: FfiStatusEntryKind) {
+        switch kind {
+        case .tracked:
+            self = .tracked
 
-        guard parts.count == 3 else {
-            throw StatusParseError(record: record)
-        }
+        case .conflicted:
+            self = .conflicted
 
-        let value = String(parts[2])
+        case .untracked:
+            self = .untracked
 
-        switch parts[1] {
-        case "branch.oid":
-            guard value == "(initial)" || value.allSatisfy(\.isHexDigit) else {
-                throw StatusParseError(record: record)
-            }
+        case .ignored:
+            self = .ignored
 
-            oid = value == "(initial)" ? nil : value
-
-        case "branch.head":
-            head = value == "(detached)" ? nil : value
-
-        case "branch.upstream":
-            upstream = value
-
-        case "branch.ab":
-
-            // 形如 `+3 -1`：领先 3 个、落后 1 个
-            let counts = value.split(separator: " ")
-
-            guard
-                counts.count == 2,
-                counts[0].first == "+",
-                counts[1].first == "-",
-                let ahead = Int(counts[0].dropFirst()),
-                let behind = Int(counts[1].dropFirst()),
-                ahead >= 0,
-                behind >= 0
-            else {
-                throw StatusParseError(record: record)
-            }
-
-            self.ahead = ahead
-            self.behind = behind
-
-        default:
-            break
+        case .unchanged:
+            self = .unchanged
         }
     }
 }
 
 extension StatusEntry {
-    /// 只有类别与路径的条目：未跟踪或被忽略的文件
-    fileprivate init(kind: Kind, record: String) throws {
-        guard record.count > 2, record.dropFirst().first == " " else {
-            throw StatusParseError(record: record)
-        }
-
+    /// 从 FFI 状态条目构造领域模型。
+    fileprivate init(ffi entry: FfiStatusEntry) {
         self.init(
-            kind: kind,
-            path: String(record.dropFirst(2)),
-            originalPath: nil,
-            staged: nil,
-            unstaged: nil
+            kind: Kind(ffi: entry.kind),
+            path: entry.path,
+            originalPath: entry.originalPath,
+            staged: entry.staged.map(FileChange.init(ffi:)),
+            unstaged: entry.unstaged.map(FileChange.init(ffi:)),
+            conflict: entry.conflict.map(ConflictStages.init(ffi:))
         )
-    }
-
-    /// 普通变化：`1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`
-    fileprivate init(ordinary record: String) throws {
-        let fields = try Self.fields(of: record, count: 9)
-        let changes = try Self.changes(fields[1], in: record)
-
-        self.init(
-            kind: .tracked,
-            path: fields[8],
-            originalPath: nil,
-            staged: changes.staged,
-            unstaged: changes.unstaged
-        )
-    }
-
-    /// 重命名或复制：`2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>`，原路径在下一条记录里
-    fileprivate init(renamedOrCopied record: String, originalPath: String) throws {
-        let fields = try Self.fields(of: record, count: 10)
-        let changes = try Self.changes(fields[1], in: record)
-
-        self.init(
-            kind: .tracked,
-            path: fields[9],
-            originalPath: originalPath,
-            staged: changes.staged,
-            unstaged: changes.unstaged
-        )
-    }
-
-    /// 合并冲突：`u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`
-    fileprivate init(unmerged record: String) throws {
-        let fields = try Self.fields(of: record, count: 11)
-        let changes = try Self.changes(fields[1], in: record)
-
-        self.init(
-            kind: .conflicted,
-            path: fields[10],
-            originalPath: nil,
-            staged: changes.staged,
-            unstaged: changes.unstaged,
-            conflict: try ConflictStages(unmerged: fields, record: record)
-        )
-    }
-
-    /// 按空格切出固定个数的字段；路径在最后一个字段，里面的空格原样保留
-    private static func fields(of record: String, count: Int) throws -> [String] {
-        let fields = record
-            .split(separator: " ", maxSplits: count - 1, omittingEmptySubsequences: false)
-            .map(String.init)
-
-        guard fields.count == count, fields.allSatisfy({ !$0.isEmpty }) else {
-            throw StatusParseError(record: record)
-        }
-
-        return fields
-    }
-
-    /// 解析 XY 两个字符：X 是暂存区的变化，Y 是工作区的变化，`.` 表示没有变化
-    private static func changes(
-        _ xy: String,
-        in record: String
-    ) throws -> (staged: FileChange?, unstaged: FileChange?) {
-        guard
-            xy.count == 2,
-            let x = xy.first,
-            let y = xy.last
-        else {
-            throw StatusParseError(record: record)
-        }
-
-        // 不是 `.`、又不在已知字母里的，说明格式不对
-        func change(_ code: Character) throws -> FileChange? {
-            if code == "." {
-                return nil
-            }
-
-            guard let change = FileChange(rawValue: code) else {
-                throw StatusParseError(record: record)
-            }
-
-            return change
-        }
-
-        return (try change(x), try change(y))
     }
 }
