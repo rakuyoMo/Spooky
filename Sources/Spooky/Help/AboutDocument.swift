@@ -112,11 +112,46 @@ struct AboutLibrary: Equatable {
                 licenseURL: resources?.appending(path: "uniffi-LICENSE.txt")
             ),
             Self(
+                name: "flate2",
+                version: "1.1.11",
+                homepage: "https://github.com/rust-lang/flate2-rs",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "flate2-LICENSE.txt")
+            ),
+            Self(
+                name: "getrandom",
+                version: "0.4.4",
+                homepage: "https://github.com/rust-random/getrandom",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "getrandom-LICENSE.txt")
+            ),
+            Self(
                 name: "sha2",
                 version: "0.11.3",
                 homepage: "https://github.com/RustCrypto/hashes",
                 licenseName: "MIT / Apache-2.0",
                 licenseURL: resources?.appending(path: "sha2-LICENSE.txt")
+            ),
+            Self(
+                name: "tracing",
+                version: "0.1.45",
+                homepage: "https://github.com/tokio-rs/tracing",
+                licenseName: "MIT",
+                licenseURL: resources?.appending(path: "tracing-LICENSE.txt")
+            ),
+            Self(
+                name: "tokio",
+                version: "1.54.2",
+                homepage: "https://tokio.rs",
+                licenseName: "MIT",
+                licenseURL: resources?.appending(path: "tokio-LICENSE.txt")
+            ),
+            Self(
+                name: "libc",
+                version: "0.2.191",
+                homepage: "https://github.com/rust-lang/libc",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "libc-LICENSE.txt")
             ),
             Self(
                 name: "unicode-general-category",

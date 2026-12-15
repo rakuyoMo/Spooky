@@ -1,5 +1,4 @@
 import Foundation
-import Subprocess
 import Synchronization
 import Testing
 
@@ -237,7 +236,7 @@ extension CommitSigningTests {
     /// 与临时仓库相同的隔离环境，另外不接入用户的 SSH agent。
     private static func isolatedRunner(
         _ repository: TemporaryRepository,
-        extra: [Environment.Key: String?]
+        extra: [String: String?]
     ) -> GitRunner {
         GitRunner(
             location: .local(path: repository.directory.path),

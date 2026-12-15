@@ -1,5 +1,5 @@
-import Compression
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - Compression
@@ -52,34 +52,11 @@ extension RemoteCommandChannel {
         /// 压缩流解不开，通道的字节流已经错乱。
         struct Failure: Error { }
 
-        /// 每次解出的字节数上限。
-        private static let bufferSize = 64 * 1024
+        /// 跨分片维护解压上下文的 Rust raw deflate 解压器。
+        private let inflater = FfiRawDeflateInflater()
 
-        /// 系统解压流的状态。
-        private let stream: UnsafeMutablePointer<compression_stream>
-
-        /// 解出内容的缓冲区。
-        private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
-
-        /// 系统解压流是否建立起来了；没建起来时解压一律失败。
-        private let isInitialized: Bool
-
-        /// 建立系统的 raw deflate 解压流。
-        init() {
-            let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
-            isInitialized = compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
-                == COMPRESSION_STATUS_OK
-            self.stream = stream
-        }
-
-        deinit {
-            if isInitialized {
-                compression_stream_destroy(stream)
-            }
-
-            stream.deallocate()
-            buffer.deallocate()
-        }
+        /// 建立基于 Rust `flate2` 的 raw deflate 解压流。
+        init() { }
 
         /// 解开压缩流里新到的一段。
         ///
@@ -87,37 +64,11 @@ extension RemoteCommandChannel {
         /// - Returns: 解出的内容。
         /// - Throws: 内容解不开时抛出 ``Failure``。
         func inflate(_ data: Data) throws -> Data {
-            guard isInitialized else { throw Failure() }
-
-            var output = Data()
-
-            try data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
-                guard let base = input.bindMemory(to: UInt8.self).baseAddress else { return }
-
-                stream.pointee.src_ptr = base
-                stream.pointee.src_size = input.count
-
-                // 输入用完、缓冲区也没填满时，新到的这一段能解出的内容都已解出
-                repeat {
-                    let remaining = stream.pointee.src_size
-                    stream.pointee.dst_ptr = buffer
-                    stream.pointee.dst_size = Self.bufferSize
-
-                    // 流不会正常结束：B 从不写最后一块，结束或出错都说明字节流错乱
-                    guard compression_stream_process(stream, 0) == COMPRESSION_STATUS_OK else { throw Failure() }
-
-                    let produced = Self.bufferSize - stream.pointee.dst_size
-
-                    // 还有输入，却既没用掉也没解出内容时，再处理也不会有进展
-                    guard produced > 0 || remaining == 0 || stream.pointee.src_size < remaining else {
-                        throw Failure()
-                    }
-
-                    output.append(buffer, count: produced)
-                } while stream.pointee.src_size > 0 || stream.pointee.dst_size == 0
+            do {
+                return try inflater.inflate(data: data)
+            } catch {
+                throw Failure()
             }
-
-            return output
         }
     }
 }

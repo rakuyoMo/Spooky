@@ -2,6 +2,12 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod foundation;
+pub mod process;
+pub mod runtime;
 pub mod working_copy;
 
+pub use foundation::*;
+pub use process::*;
+pub use runtime::*;
 pub use working_copy::*;

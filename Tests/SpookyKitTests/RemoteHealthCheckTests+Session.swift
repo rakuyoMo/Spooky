@@ -1,5 +1,4 @@
 import Foundation
-import Subprocess
 import Testing
 
 @testable import SpookyMacAdapters
@@ -224,7 +223,7 @@ extension RemoteHealthCheckTests {
         length: Int,
         steps: [RemoteHealthCheck.Step],
         path: String = "/",
-        environment: [Environment.Key: String?] = [:],
+        environment: [String: String?] = [:],
         input: Data? = nil
     ) async throws -> RemoteHealthCheck {
         let filename = try #require(WrapperResourceProvider.load()).filename

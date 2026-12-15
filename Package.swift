@@ -105,6 +105,7 @@ let package = Package(
         .target(
             name: "SpookyMacAdapters",
             dependencies: [
+                "SpookyCoreBindings",
                 "SpookyDomain",
                 "SpookyEngine",
                 .product(name: "Subprocess", package: "swift-subprocess"),

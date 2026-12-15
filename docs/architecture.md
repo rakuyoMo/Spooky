@@ -2,7 +2,7 @@
 
 Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rust workspace 通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入包含五个产品 target 的 Swift Package。`Rust 核心` ← `SpookyCoreFFI` / `SpookyCoreBindings` ← `SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的单向依赖链；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
-- Rust 跨平台核心（`crates/`）：包含纯领域核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
+- Rust 跨平台核心（`crates/`）：包含跨平台核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
 - 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议；通过 `SpookyCoreBindings` 桥接调用 Rust 核心能力
 - 无头引擎 `SpookyEngine`：仅依赖 `SpookyDomain` 的跨平台状态机与协调器（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁块指纹行选区、书签树、运行配置与语法协调），通过增量事件流（`AsyncStream`）发布变化、以显式 `close()` 释放资源
 - macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、SSH 复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
@@ -19,8 +19,8 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 | 目录 | 职责 |
 |---|---|
-| `crates/spooky-core/` | 纯 Rust 领域核心库，零 UI 与 Apple 框架耦合；首批承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage` 与快照 SHA-256 指纹 |
-| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销 |
+| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时与跨平台本机进程执行器 |
+| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销，并导出基础能力、协作取消令牌与本机进程执行接口 |
 | `crates/uniffi-bindgen/` | 构建期 UniFFI Swift 6 绑定生成器，生成本地 `SpookyCoreBindings` 与 `SpookyCoreFFI` |
 | `crates/licenses/` | 随包分发的 Rust 核心依赖第三方许可证，打包时拷入 App 的 `Contents/Resources/` 并在关于窗口展示 |
 
@@ -44,11 +44,11 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | 目录 | 职责 |
 |---|---|
 | `Adapters/` | macOS 平台端口实现：`UserDefaultsPersistence`、`SecurityKeychain`、`FSEventsFileWatcher`、`SystemNetworkPath`、`WorkspaceVolumeObserver`、`MacHostInteraction`、`HighlightRuntime` / `HighlightSyntaxEngine`、`ExternalToolLauncher`、`RecentRepositoryDocuments`、`SystemNotifications` |
-| `Execution/` | Git 命令执行、异步子进程与取消、命令结果与错误分类、仓库写队列、只读结果缓存 |
+| `Execution/` | Git 命令执行、经 Rust 执行器的异步本机子进程与取消（`CommandExecutor`、`RustCancellationBridge`、`ProcessEnvironment`）、命令结果与错误分类、仓库写队列、只读结果缓存 |
 | `Remote/` | SSH 主连接、连接体检、断线重连与写入核对、远端取消、包装器安装、远端输出的解析与脱敏、服务器目录在本机的挂载位置、SMB 与 sshfs 挂载、`~/.ssh/config` 里主机别名的读写 |
 | `Host/` | 仓库还不存在时在目标机器上的操作：列目录、检查目标路径、新建、克隆与扫描 |
 | `Callback/` | 口令、密码、签名口令与编辑器的回调服务，以及本机 Git 的凭据回调与 sshfs 挂载时的口令询问 |
-| `Environment/` | 本机执行 Git 时的程序与环境：Git 程序、登录 shell 的环境变量、SSH agent、`AppleCryptoAndRandom`、`OSLogDiagnostics` |
+| `Environment/` | 本机执行 Git 时的程序与环境：Git 程序、登录 shell 的环境变量、SSH agent、`RustCryptoAndRandom`（`flate2` / `sha2` / `getrandom`）、`RustDiagnostics`（经 `tracing` 桥接至 `OSLogDiagnostics`） |
 | `Configuration/` | 全局与仓库本地的 Git 配置 |
 | `Repository/` | 仓库位置、本机仓库识别、文件读写、交给本机程序的文件副本、仓库概况 |
 | `ExternalTools/` | 交给外部比较与合并工具、编辑器的文件，以及写回前的版本核对 |
@@ -112,7 +112,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
   - Git 程序、登录 shell 与自定义环境变量、SSH agent 集中在 `LocalExecutionSettings.current`，作用于本机的每条 Git 调用
 - 服务器仓库经 `/usr/bin/ssh` 在 B 上执行，用 B 自己的环境，Settings → Environment 只能检查
 - 远端命令使用非交互模式：需要标准输入时（如 `commit -F -` 的提交信息）经 `input` 传入；交互式变基的提交序列与信息由内联在命令里的编辑器写入，在仓库所在的机器上运行
-- Git 失败与取消经运行环境的 `DiagnosticsPort` 记录，默认由 `OSLogDiagnostics` 写入系统日志；记录只包含子命令、退出码与错误类别，不包含命令参数
+- Git 失败与取消经运行环境的 `DiagnosticsPort` 记录，默认经 `RustDiagnostics` 通过 Rust `tracing` 总线桥接至 `OSLogDiagnostics` 写入系统日志；记录只包含子命令、退出码与错误类别，不包含命令参数
 
 ### 写操作
 

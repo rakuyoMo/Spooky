@@ -1,6 +1,5 @@
 import Foundation
 import SpookyDomain
-import Subprocess
 
 // MARK: - Channel
 
@@ -9,7 +8,7 @@ extension RemoteConnection {
     static let channelAttempts = 3
 
     /// 本机 SSH 进程的环境：继承本机环境，套上 SSH 的覆盖项并固定 locale；逐条执行与常驻通道共用。
-    nonisolated var sshEnvironment: Environment {
+    nonisolated var sshEnvironment: ProcessEnvironment {
         .inherit
             .updating(transportConfiguration.local.withLock { $0 }.sshOverrides)
             .updating(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"])
@@ -155,7 +154,7 @@ extension RemoteConnection {
                 "-o", "ProxyCommand=/usr/bin/false",
                 "--", host, shell,
             ],
-            environment: sshEnvironment,
+            environment: sshEnvironment.toSubprocessEnvironment(),
             preamble: preamble,
             onDisconnect: { [weak self] channel in
                 Task { await self?.channelDidClose(channel) }

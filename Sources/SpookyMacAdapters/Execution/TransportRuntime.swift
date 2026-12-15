@@ -41,8 +41,8 @@ public final class TransportRuntime: Sendable {
 
     /// 创建隔离的执行环境，首次访问仓库或主机时才建立连接。
     public init() {
-        crypto = AppleCryptoAndRandom()
-        diagnostics = OSLogDiagnostics()
+        crypto = RustCryptoAndRandom()
+        diagnostics = RustDiagnostics()
     }
 
     /// 注入平台加密与诊断端口，供测试替换默认实现。

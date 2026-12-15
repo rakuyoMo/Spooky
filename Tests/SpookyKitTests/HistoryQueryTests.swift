@@ -1,5 +1,4 @@
 import Foundation
-import Subprocess
 import Testing
 
 @testable import SpookyMacAdapters
@@ -196,7 +195,7 @@ extension HistoryQueryTests {
         committer: (name: String, email: String)? = nil
     ) -> GitRunner {
         let date = String(format: "2026-01-%02dT10:00:00Z", day)
-        var overrides: [Environment.Key: String?] = [
+        var overrides: [String: String?] = [
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",

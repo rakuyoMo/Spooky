@@ -1,6 +1,6 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
-import Subprocess
 
 // MARK: - LocalExecutionSettings
 
@@ -25,8 +25,8 @@ public struct LocalExecutionSettings: Sendable, Equatable {
     public var sshAuthSocket: String?
 
     /// 本机 ssh、sftp 与 ssh-add 的覆盖项：只有所选 SSH agent 的 socket，登录 shell 与自定义变量只交给 Git 与工具栏按钮的脚本。
-    var sshOverrides: [Environment.Key: String?] {
-        Self.keyed(sshAuthSocket.map { ["SSH_AUTH_SOCK": $0] } ?? [:])
+    var sshOverrides: [String: String?] {
+        sshAuthSocket.map { ["SSH_AUTH_SOCK": $0] } ?? [:]
     }
 
     /// 本机 Git 与工具栏按钮的脚本在继承的环境之上设置的变量，后写的覆盖先写的：
@@ -67,31 +67,23 @@ public struct LocalExecutionSettings: Sendable, Equatable {
         !name.isEmpty && !name.contains("=") && !name.contains("\0")
     }
 
-    /// 把变量名转成子进程环境的键。
-    private static func keyed(_ values: [String: String]) -> [Environment.Key: String?] {
-        Dictionary(
-            uniqueKeysWithValues: values.compactMap { name, value in
-                Environment.Key(rawValue: name).map { ($0, Optional(value)) }
-            }
-        )
-    }
-
     /// 本机 git 子进程在继承的环境之上的覆盖项：``variables`` 之外，
     /// 所选程序所在的目录不在 `PATH` 里时补在最前，同目录下随它安装的 git-lfs 等程序才能被找到。
     /// 语言、终端提示与仓库定位相关的变量由 ``GitRunner`` 在这之后统一固定。
     ///
     /// - Parameter inheritedPath: 子进程继承到的 `PATH`，用于判断 Git 所在目录是否已在其中。
-    func gitOverrides(inheritedPath: String?) -> [Environment.Key: String?] {
-        var values = variables
+    func gitOverrides(inheritedPath: String?) -> [String: String?] {
+        var values: [String: String?] = variables.mapValues { Optional($0) }
 
         // 只在缺少这个目录时改写 PATH；系统 Git 所在的 /usr/bin 总在 PATH 里，默认设置下 PATH 保持原样。
         let directory = URL(fileURLWithPath: gitExecutable).deletingLastPathComponent().path
-        let path = values["PATH"] ?? inheritedPath ?? ""
+        let existingPath = values["PATH"] ?? inheritedPath
+        let updatedPath = localPrependToPath(currentPath: existingPath, directory: directory)
 
-        if !path.split(separator: ":").contains(Substring(directory)) {
-            values["PATH"] = path.isEmpty ? directory : directory + ":" + path
+        if updatedPath != existingPath {
+            values["PATH"] = updatedPath
         }
 
-        return Self.keyed(values)
+        return values
     }
 }

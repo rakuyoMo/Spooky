@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import SpookyDomain
 
 // MARK: - RecentRepositoryDocuments
@@ -96,9 +95,7 @@ public struct RecentRepositoryDocuments {
 
     /// 写出服务器仓库的位置文件夹；同一个仓库沿用同一份，位置文件每次重写。
     private func writeFolder(for location: RepositoryLocation) throws -> URL {
-        let key = SHA256.hash(data: Data(location.displayPath.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
+        let key = RustCryptoAndRandom().sha256Hex(Data(location.displayPath.utf8))
 
         let name = RemotePosixPath(location.path).name
 

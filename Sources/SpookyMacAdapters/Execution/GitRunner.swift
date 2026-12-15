@@ -1,6 +1,6 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
-import Subprocess
 
 // MARK: - GitRunner
 
@@ -21,7 +21,7 @@ public struct GitRunner: Sendable {
     ]
 
     /// 固定错误输出语言，并清除会让 Git 越过 `-C` 访问其它仓库的环境变量。
-    private static let environmentOverrides: [Environment.Key: String?] = [
+    private static let environmentOverrides: [String: String?] = [
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
@@ -69,7 +69,7 @@ public struct GitRunner: Sendable {
     let transport: TransportRuntime
 
     /// 子进程继承的基础环境，测试用它隔离用户的全局 Git 配置；不写入结果或错误。
-    private let environment: Environment
+    private let environment: ProcessEnvironment
 
     /// 创建在指定仓库上执行 git 的实例
     ///
@@ -86,7 +86,7 @@ public struct GitRunner: Sendable {
     init(
         location: RepositoryLocation,
         executablePath: String = "/usr/bin/git",
-        environment: Environment,
+        environment: ProcessEnvironment,
         transport: TransportRuntime = TransportRuntime()
     ) {
         self.init(
@@ -101,7 +101,7 @@ public struct GitRunner: Sendable {
     init(
         location: RepositoryLocation,
         settings: LocalExecutionSettings,
-        environment: Environment = .inherit,
+        environment: ProcessEnvironment = .inherit,
         transport: TransportRuntime = TransportRuntime()
     ) {
         self.location = location
@@ -289,7 +289,7 @@ extension GitRunner: GitTransportPort {
 
 extension GitRunner {
     /// 当前 Git 执行环境中的空设备。
-    var nullDevicePath: String { "/dev/null" }
+    var nullDevicePath: String { localNullDevicePath() }
 
     /// 给同一仓库的一组命令指定交互方式，同时保留连接、凭据与写操作记录。
     public func allowingInteraction(_ allowed: Bool) -> Self {
@@ -387,7 +387,7 @@ extension GitRunner {
     }
 
     /// 本机这条命令的程序与环境：继承的环境之上依次叠加设置里的变量与 SSH agent，最后固定语言与仓库定位相关的变量。
-    private func localProcess() -> (executable: String, environment: Environment) {
+    private func localProcess() -> (executable: String, environment: ProcessEnvironment) {
         let settings = settings ?? transport.localSettings
         let inheritedPath = ProcessInfo.processInfo.environment["PATH"]
 
