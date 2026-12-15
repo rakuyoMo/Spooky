@@ -28,6 +28,8 @@ mv "$app_directory/Contents/MacOS/Spooky.new" "$app_directory/Contents/MacOS/Spo
 
 mkdir -p "$app_directory/Contents/Helpers"
 cp "$binary_directory/SpookyCLI" "$app_directory/Contents/Helpers/spooky"
+cp "$project_root/Generated/SpookyCallback/spooky-callback" "$app_directory/Contents/Helpers/spooky-callback"
+chmod 755 "$app_directory/Contents/Helpers/spooky-callback"
 
 # 默认图标由 Info.plist 的 `CFBundleIconFile` 指定；其余几版由 App 在运行时按所选的组、“图标与小组件样式” 与连接状态换上。
 # 开发 Bundle 不从空目录组装：先删掉上次拷进来的图标，改过名或删掉的图标不留在包里。

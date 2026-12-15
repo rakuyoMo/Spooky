@@ -81,7 +81,7 @@ swift build --product SpookyCLI
 
 `swift run` 直接启动可执行文件，没有 App 包才带的应用图标、更新说明、许可证与本地化的权限说明，更新与系统通知也不启用。
 
-需要这些，或者要从访达打开 Spooky、在系统设置里单独设置它的语言时，生成开发版 App。开发版与发布版 App 包都把 CLI 可执行文件放在 `Contents/Helpers/spooky`：
+需要这些，或者要从访达打开 Spooky、在系统设置里单独设置它的语言时，生成开发版 App。开发版与发布版 App 包都在 `Contents/Helpers/` 中包含 CLI 可执行文件（`spooky`）与本机回调入口（`spooky-callback`）：
 
 ```sh
 # 生成 .build/Spooky.app
@@ -102,7 +102,7 @@ mise run bundle
 
 Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage` 与快照校验
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继与原生 `spooky-callback` 二进制
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
@@ -122,7 +122,7 @@ Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 ta
 
 - **服务器连接**：每个服务器工作区使用专属的 SSH 主连接（ControlMaster），空闲 10 分钟后退出。首次连接检查通过后，Perl 写的远端包装器 `spooky-remote.pl` 按内容摘要命名，安装到服务器的 `~/.spooky/bin/`，负责远端进程与回调。文件同样由包装器读写，命令经主连接上一个常驻的包装器会话执行；只有一次读取放不下的大文件经 SFTP 取回
 
-- **回调**：Git 需要密码、口令或编辑器时，请求经 `CallbackRelay` 回到本机：服务器仓库经主连接上的反向 Unix socket，本机仓库经私有的 Unix socket
+- **回调**：Git 需要密码、口令或编辑器时，本机仓库经 Rust 回环 TCP 中继（`RustCallbackRelay`）与原生 `spooky-callback` 二进制回到本机，服务器仓库经 `CallbackRelay` 与主连接上的反向 Unix socket 回到本机
 
 - **刷新**：本机仓库在 FSEvents 报告文件变化时刷新；服务器仓库在前台每 2 秒、后台每 10 秒轮询一次，服务器持续回得慢时间隔拉长
 
@@ -300,6 +300,8 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [tracing](https://github.com/tokio-rs/tracing) 0.1.45，用于 Rust 核心的结构化诊断日志分发，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt)，并随 App 一同分发
 - [tokio](https://tokio.rs) 1.54.2，用于 Rust 核心的共享异步运行时与本机进程执行，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt)，并随 App 一同分发
 - [libc](https://github.com/rust-lang/libc) 0.2.191，用于 Rust 核心在类 Unix 平台的进程组隔离与描述符处理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/libc-LICENSE.txt`](crates/licenses/libc-LICENSE.txt)，并随 App 一同分发
+- [serde](https://serde.rs) 1.0.230，用于 Rust 回调中继与回调二进制的结构化序列化，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde-LICENSE.txt`](crates/licenses/serde-LICENSE.txt)，并随 App 一同分发
+- [serde_json](https://github.com/serde-rs/json) 1.0.157，用于 Rust 回调中继与回调二进制的 JSON 报文编解码，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde_json-LICENSE.txt`](crates/licenses/serde_json-LICENSE.txt)，并随 App 一同分发
 - [windows-sys](https://github.com/microsoft/windows-rs) 0.61.2（仅 Windows 目标），用于 Rust 核心在 Windows 平台的 Job Object 进程树管理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/windows-sys-LICENSE.txt`](crates/licenses/windows-sys-LICENSE.txt)
 - [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0，用于行内 Diff 的 Unicode 字符分类，以 Apache-2.0 发布；许可证全文见 [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt)，并随 App 一同分发
 - [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26，用于行内 Diff 的 Unicode 规范化，以 MIT / Unicode-3.0 双许可发布；许可证全文见 [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt)，并随 App 一同分发

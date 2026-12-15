@@ -1,9 +1,10 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 /// 本机网络操作与提交签名复用凭据中继；网络连接解锁的私钥由 OpenSSH 加入当前 SSH agent。
 enum LocalGitAuthentication {
-    /// 私有临时会话仅存随机令牌；口令通过 socket 返回，不写文件、参数或日志。
+    /// 私有临时会话仅存端口与随机令牌；口令通过本地回环 TCP 返回，不写文件、参数或日志。
     static func execute(
         _ process: (executable: String, environment: ProcessEnvironment),
         location: RepositoryLocation,
@@ -25,13 +26,17 @@ enum LocalGitAuthentication {
         let gitAskpass = session.gitAskpass
 
         let overrides = session.sshOverrides.merging([
-            "GIT_ASKPASS": gitAskpass, "GIT_SSH": nil, "GIT_SSH_COMMAND": nil, "SPOOKY_SIGNING": nil,
+            "GIT_ASKPASS": gitAskpass,
+            "GIT_SSH": nil,
+            "GIT_SSH_COMMAND": nil,
+            "SPOOKY_SIGNING": nil,
+            "SPOOKY_GIT_EXECUTABLE": process.executable,
         ]) { $1 }
 
         // 账号实例与手动关联的 HTTPS 地址只问包装器的凭据入口，其余地址仍先问用户自己的凭据助手。
         let callbackOptions = GitCredentialScopes.options(
             for: credentials.scopes,
-            callback: GitRunner.shellQuoted(session.wrapper.path)
+            callback: quoteLocalCallbackPath(path: session.wrapper.path)
         ) + [
             "-c", "core.askPass=" + GitRunner.shellQuoted(gitAskpass),
             "-c",

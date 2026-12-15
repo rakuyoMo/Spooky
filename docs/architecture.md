@@ -2,7 +2,7 @@
 
 Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rust workspace 通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入包含五个产品 target 的 Swift Package。`Rust 核心` ← `SpookyCoreFFI` / `SpookyCoreBindings` ← `SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的单向依赖链；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
-- Rust 跨平台核心（`crates/`）：包含跨平台核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
+- Rust 跨平台核心（`crates/`）：包含跨平台核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi`、轻量原生回调入口 `crates/spooky-callback` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
 - 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议；通过 `SpookyCoreBindings` 桥接调用 Rust 核心能力
 - 无头引擎 `SpookyEngine`：仅依赖 `SpookyDomain` 的跨平台状态机与协调器（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁块指纹行选区、书签树、运行配置与语法协调），通过增量事件流（`AsyncStream`）发布变化、以显式 `close()` 释放资源
 - macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、SSH 复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
@@ -19,8 +19,9 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 | 目录 | 职责 |
 |---|---|
-| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时与跨平台本机进程执行器 |
-| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销，并导出基础能力、协作取消令牌与本机进程执行接口 |
+| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时、跨平台本机进程执行器与跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则） |
+| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销，并导出基础能力、协作取消令牌、本机进程执行接口与回调中继 / 转义接口 |
+| `crates/spooky-callback/` | 轻量跨平台原生回调入口二进制 `spooky-callback`，随包分发于 `Contents/Helpers/spooky-callback`，覆盖 `credential` / `askpass` / `ssh-askpass` / `signing` / `editor` 5 类本机回调，经回环 TCP 与主程序通信 |
 | `crates/uniffi-bindgen/` | 构建期 UniFFI Swift 6 绑定生成器，生成本地 `SpookyCoreBindings` 与 `SpookyCoreFFI` |
 | `crates/licenses/` | 随包分发的 Rust 核心依赖第三方许可证，打包时拷入 App 的 `Contents/Resources/` 并在关于窗口展示 |
 
@@ -47,7 +48,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `Execution/` | Git 命令执行、经 Rust 执行器的异步本机子进程与取消（`CommandExecutor`、`RustCancellationBridge`、`ProcessEnvironment`）、命令结果与错误分类、仓库写队列、只读结果缓存 |
 | `Remote/` | SSH 主连接、连接体检、断线重连与写入核对、远端取消、包装器安装、远端输出的解析与脱敏、服务器目录在本机的挂载位置、SMB 与 sshfs 挂载、`~/.ssh/config` 里主机别名的读写 |
 | `Host/` | 仓库还不存在时在目标机器上的操作：列目录、检查目标路径、新建、克隆与扫描 |
-| `Callback/` | 口令、密码、签名口令与编辑器的回调服务，以及本机 Git 的凭据回调与 sshfs 挂载时的口令询问 |
+| `Callback/` | 口令、密码、签名口令与编辑器的回调服务：本机仓库与 sshfs 挂载经 `RustCallbackRelay` 与 `LocalCallbackSession`（调用随包分发的原生 `spooky-callback`）处理，服务器仓库经 `CallbackRelay` 处理 |
 | `Environment/` | 本机执行 Git 时的程序与环境：Git 程序、登录 shell 的环境变量、SSH agent、`RustCryptoAndRandom`（`flate2` / `sha2` / `getrandom`）、`RustDiagnostics`（经 `tracing` 桥接至 `OSLogDiagnostics`） |
 | `Configuration/` | 全局与仓库本地的 Git 配置 |
 | `Repository/` | 仓库位置、本机仓库识别、文件读写、交给本机程序的文件副本、仓库概况 |
@@ -316,7 +317,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 ## 凭据、签名与回调
 
-- 口令、密码、签名口令与编辑器的请求经 `CallbackRelay` 回到 A：服务器仓库经当前主连接上的反向 Unix socket，本机仓库经私有的 Unix socket
+- 口令、密码、签名口令与编辑器的请求回到 A：本机仓库经 Rust 跨平台回环 TCP 中继（`RustCallbackRelay`，绑定 `127.0.0.1` 随机端口，采用 256 位一次性随机会话令牌、常时比较、防重放与 120 秒超时）与随包分发的原生 `spooky-callback`（`Contents/Helpers/spooky-callback`）回传请求，不再依赖系统 Perl；服务器仓库经 `CallbackRelay` 与当前主连接上的反向 Unix socket 回到 A
   - 每个请求带会话令牌，只能应答一次，120 秒后超时
   - 凭据不进入记录、日志或错误对象；用户选择保存时只写 A 的钥匙串，服务名 `com.rakuyo.spooky.remote.<主机别名>`，本机仓库是 `com.rakuyo.spooky.remote.<仓库路径>`
   - 钥匙串里的条目经系统的 `security` 命令读写（`SecurityKeychain`），托管账号的令牌也一样：钥匙串按代码签名辨认能读条目的程序，而 Spooky 的签名每个版本都不同，由 `security` 创建与读取的条目在更新后不用再输钥匙串密码

@@ -80,6 +80,9 @@ pub struct SpookyTracingSubscriber {
 impl SpookyTracingSubscriber {
     /// 创建绑定独立接收端的订阅者实例，适用于测试中配合 `tracing::subscriber::with_default` 隔离运行。
     pub fn with_sink(sink: Arc<dyn DiagnosticsSink>) -> Self {
+        // 确保全局默认订阅者已安装，防止并行线程在无订阅者时将事件点缓存为永久禁用。
+        ensure_global_subscriber_installed();
+
         Self {
             sink_slot: Arc::new(RwLock::new(Some(sink))),
         }
@@ -169,13 +172,7 @@ pub fn install_diagnostics_sink(sink: Option<Arc<dyn DiagnosticsSink>>) {
         *guard = sink;
     }
 
-    GLOBAL_SUBSCRIBER_INSTALLED.get_or_init(|| {
-        let subscriber = SpookyTracingSubscriber {
-            sink_slot: Arc::clone(global_sink_slot()),
-        };
-
-        let _ = tracing::subscriber::set_global_default(subscriber);
-    });
+    ensure_global_subscriber_installed();
 }
 
 /// 发射一条带类别、级别与隐私字段分类的结构化诊断日志。
@@ -307,6 +304,17 @@ impl tracing::field::Visit for DiagnosticFieldVisitor {
 /// 获取全局共享的诊断回调槽位。
 fn global_sink_slot() -> &'static SinkSlot {
     GLOBAL_SINK.get_or_init(|| Arc::new(RwLock::new(None)))
+}
+
+/// 幂等安装全局默认 `SpookyTracingSubscriber`，避免并发线程在无订阅者时将事件点缓存为永久禁用。
+fn ensure_global_subscriber_installed() {
+    GLOBAL_SUBSCRIBER_INSTALLED.get_or_init(|| {
+        let subscriber = SpookyTracingSubscriber {
+            sink_slot: Arc::clone(global_sink_slot()),
+        };
+
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
 }
 
 /// 取出当前线程暂存的结构化诊断载荷。
