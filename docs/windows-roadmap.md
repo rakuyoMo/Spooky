@@ -29,7 +29,7 @@ flowchart LR
 |---|---|---|---|
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
-| **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **进行中（PR 1 / 3）** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR；PR 1（基础能力替换与跨平台本机进程执行器）已完成 |
+| **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **进行中（PR 2 / 3）** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR；PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）与 PR 2（跨平台回调中继与本机原生回调入口）已完成 |
 | **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | 未开始 | 消化当前留在 `SpookyMacAdapters` 中的全部领域编排服务 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
@@ -79,7 +79,7 @@ flowchart LR
 
 ---
 
-### Stage 3：跨平台进程执行、凭据回调与 SSH 复用传输层（进行中：PR 1 / 3）
+### Stage 3：跨平台进程执行、凭据回调与 SSH 复用传输层（进行中：PR 2 / 3）
 
 **路线确立与分段规划：**
 
@@ -89,8 +89,11 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
   - **基础能力跨平台化**：在 `crates/spooky-core/src/foundation/` 与 `crates/spooky-ffi/src/foundation.rs` 中以 `flate2`、`sha2`、`getrandom` 与 `tracing` 实现原始 Deflate 分片解压、增量 SHA-256、安全随机字节生成及结构化诊断总线；Swift 侧以 `RustCryptoAndRandom` 替代 `AppleCryptoAndRandom`，以 `RustDiagnostics` 经 `tracing` 桥接至 `OSLogDiagnostics`，并由 `GitRunner.nullDevicePath` 提供跨平台空设备路径。
   - **共享运行时与跨平台本机进程执行器**：在 `crates/spooky-core/src/runtime.rs` 建立共享 Tokio 多线程运行时与 `CancelToken`，在 `crates/spooky-core/src/process/` 实现原生参数传递（零 shell 展开）、环境变量隔离、字节与文件路径标准输入、双管道并发排空、Buffered / Streamed 输出与精确限流、Unix 独立会话进程组（`setsid` / `-pid` 优雅退出与强杀及继承描述符 `FD_CLOEXEC` 清理）、Windows Job Object 进程树清理与平台路径辅助；Swift 侧通过 `RustCancellationBridge`、`ProcessEnvironment` 与 `CommandExecutor` 完成本机进程执行切换。
   - **许可证与测试**：补齐新增直接 Rust 运行时依赖的许可证文本与关于页清单，新增 Rust 运行时与进程执行器测试及 Swift `LocalProcessExecutorTests`。
-- **PR 2 / 3（待推进）：跨平台凭据 / 签名 / 编辑器回调中继**
-  - 以回环 TCP（`127.0.0.1` + 一次性随机会话令牌）或按平台分发的本地 IPC（Unix socket / Windows Named Pipe）与轻量原生回调入口，替代基于 `Darwin` Unix domain socket 的 `CallbackRelay` 及本机依赖系统 Perl 的 `LocalCallbackSession`。
+- **PR 2 / 3（已完成）：跨平台回调中继与本机原生回调入口**
+  - `crates/spooky-core/src/callback/`：与传输层解耦的回调中继核心 `CallbackCore`（256 位一次性随机会话令牌、常时比较、防重放、120 秒超时与敏感口令提取 / 脱敏，供 PR 3 在 SSH 复用通道内直接复用）与本地回环 TCP 监听 `TcpCallbackRelay`（`127.0.0.1` 随机端口、32 并发与 8 MiB 报文上限）及跨平台参数 / 路径转义规则（含 Windows `CommandLineToArgvW` 与 Git shell 路径规范化）。
+  - `crates/spooky-callback/`：轻量跨平台原生回调入口二进制 `spooky-callback`，覆盖全部 5 类回调（`credential` / `askpass` / `ssh-askpass` / `signing`［含 GPG loopback 与 `ssh-keygen`］/ `editor`），彻底移除本机回调对系统 Perl 的依赖。
+  - `crates/spooky-ffi/src/callback.rs`、macOS 接入与打包签名：通过 UniFFI 导出中继与转义接口，以 `RustCallbackRelay` 与 `LocalCallbackSession` 替换本机 `CallbackRelay` 与 Perl 包装器；同步更新 `scripts/rust/build-rust.sh`、`scripts/bundle/build-app.sh` 与 `scripts/bundle/bundle.sh`，将 `spooky-callback` 打包至 `Contents/Helpers/spooky-callback` 并完成去符号表与 ad-hoc 签名校验。
+  - 许可证与测试：补齐 `serde` 与 `serde_json` 许可证文本及关于页清单，补齐 5 类回调、超时、伪造 / 重放令牌与口令脱敏测试。
 - **PR 3 / 3（待推进）：单条系统 `ssh` 协议复用传输层**
   - 基于确立的 **“单条系统 `ssh` 协议复用”** 路线，替代依赖 OpenSSH `ControlMaster` 与 Unix socket 控制通道的多会话复用，在单条系统 `ssh` 长连接上复用命令通道、连接体检与断线重连核对。
   - 保持读取 `~/.ssh/config` 主机别名、严格主机指纹校验、`ForwardAgent=no` 与既有 `spooky-remote.pl`（面向 Linux / macOS 服务器）的兼容，确保远端常驻通道、流式输出压缩与取消语义不降级，并收尾移除剩余 `swift-subprocess` 依赖。

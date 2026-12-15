@@ -154,6 +154,28 @@ struct AboutLibrary: Equatable {
                 licenseURL: resources?.appending(path: "libc-LICENSE.txt")
             ),
             Self(
+                name: "serde",
+                version: "1.0.230",
+                homepage: "https://serde.rs",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "serde-LICENSE.txt")
+            ),
+            Self(
+                name: "serde_json",
+                version: "1.0.157",
+                homepage: "https://github.com/serde-rs/json",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "serde_json-LICENSE.txt")
+            ),
+        ] + rustUnicodeLibraries(resources: resources)
+    }
+
+    /// 编进 App 的 Rust Unicode 处理依赖，用于行内 Diff 的字符分类、规范化与分词。
+    ///
+    /// - Parameter resources: App 包的 `Contents/Resources` 目录。
+    private static func rustUnicodeLibraries(resources: URL?) -> [Self] {
+        [
+            Self(
                 name: "unicode-general-category",
                 version: "1.1.0",
                 homepage: "https://github.com/yeslogic/unicode-general-category",

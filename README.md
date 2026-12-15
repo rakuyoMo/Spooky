@@ -81,7 +81,7 @@ swift build --product SpookyCLI
 
 `swift run` starts the bare executable, without the app icons, release notes, licenses, and localized permission prompts that come with an app bundle. Updates and system notifications are turned off as well.
 
-Build a development app when you need any of these, or when you want to open Spooky from the Finder or set its language separately in System Settings. Development and release app bundles include the CLI at `Contents/Helpers/spooky`:
+Build a development app when you need any of these, or when you want to open Spooky from the Finder or set its language separately in System Settings. Development and release app bundles include the CLI (`Contents/Helpers/spooky`) and the local callback helper (`Contents/Helpers/spooky-callback`):
 
 ```sh
 # Build .build/Spooky.app
@@ -102,7 +102,7 @@ mise run bundle
 
 Spooky combines a Rust cross-platform core workspace (`crates/`) with a five-target Swift package (`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`, plus `SpookyCLI` depending on `SpookyDomain` and `SpookyMacAdapters`):
 
-- `crates/` (`spooky-core`, `spooky-ffi`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, and snapshot verification
+- `crates/` (`spooky-core`, `spooky-ffi`, `spooky-callback`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, snapshot verification, foundation utilities (`flate2`, `sha2`, `getrandom`, `tracing`), the local process executor, the cross-platform callback relay, and the native `spooky-callback` binary
 
 - `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports (bridging `WorkingCopy` core operations to `SpookyCoreBindings`)
 
@@ -122,7 +122,7 @@ A few designs run through the whole codebase:
 
 - **Server connections**: each server working tree gets its own SSH master connection (ControlMaster), which exits after 10 idle minutes. After the first connection check, the Perl helper `spooky-remote.pl` is installed in `~/.spooky/bin/` on the server, named after a digest of its contents, to manage remote processes and callbacks. Files are read and written by the same helper, and commands go through one long-lived helper session on the master connection. Only files too large to read in one request are fetched over SFTP
 
-- **Callbacks**: when Git asks for a password, a passphrase, or an editor, `CallbackRelay` brings the request back to the Mac, through a reverse Unix socket for server repositories and a private Unix socket for local ones
+- **Callbacks**: when Git asks for a password, a passphrase, or an editor, local repositories bring the request back through the Rust loopback TCP relay (`RustCallbackRelay`) and the native `spooky-callback` binary, while server repositories use `CallbackRelay` over a reverse Unix socket on the master SSH connection
 
 - **Refreshing**: local repositories refresh when FSEvents reports a change. Server repositories are polled every 2 seconds in the foreground and every 10 seconds in the background, and less often while the server stays slow to answer
 
@@ -300,6 +300,8 @@ Spooky is licensed under the [GNU General Public License v3.0](LICENSE).
 - [tracing](https://github.com/tokio-rs/tracing) 0.1.45, used for structured diagnostics dispatch in the Rust core. Licensed under the MIT License; the full license is in [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt) and ships with the app
 - [tokio](https://tokio.rs) 1.54.2, used as the shared async runtime and local process executor in the Rust core. Licensed under the MIT License; the full license is in [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt) and ships with the app
 - [libc](https://github.com/rust-lang/libc) 0.2.191, used for Unix process group isolation and descriptor handling in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/libc-LICENSE.txt`](crates/licenses/libc-LICENSE.txt) and ships with the app
+- [serde](https://serde.rs) 1.0.230, used for structured serialization in the Rust callback relay and callback binary. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/serde-LICENSE.txt`](crates/licenses/serde-LICENSE.txt) and ships with the app
+- [serde_json](https://github.com/serde-rs/json) 1.0.157, used for JSON message encoding and decoding in the Rust callback relay and callback binary. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/serde_json-LICENSE.txt`](crates/licenses/serde_json-LICENSE.txt) and ships with the app
 - [windows-sys](https://github.com/microsoft/windows-rs) 0.61.2 (Windows target only), used for Windows Job Object process tree management in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/windows-sys-LICENSE.txt`](crates/licenses/windows-sys-LICENSE.txt)
 - [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0, used for Unicode character classification in inline diffing. Licensed under Apache-2.0; the full license is in [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt) and ships with the app
 - [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26, used for Unicode normalization in inline diffing. Dual-licensed under MIT / Unicode-3.0; the full license is in [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt) and ships with the app

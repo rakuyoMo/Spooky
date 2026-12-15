@@ -10,4 +10,5 @@ crate-type = ["staticlib"]
 
 [dependencies]
 spooky-core = { path = "../spooky-core" }
+tokio.workspace = true
 uniffi.workspace = true

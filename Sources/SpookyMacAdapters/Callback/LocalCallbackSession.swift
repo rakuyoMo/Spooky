@@ -3,20 +3,20 @@ import SpookyDomain
 
 // MARK: - LocalCallbackSession
 
-/// 本机进程经回调中继询问口令的一次会话：私有临时目录、中继 socket、项目自带的包装器与它的几个入口。
+/// 本机进程经回调中继询问口令的一次会话：私有临时目录、回环 TCP 中继、原生包装器符号链接与它的几个入口。
 ///
-/// 临时目录只存随机令牌；口令通过 socket 返回，不写文件、参数或日志。用完调用 ``close()``。
+/// 临时目录只存端口与随机令牌；口令通过本地回环 TCP 返回，不写文件、参数或日志。用完调用 ``close()``。
 final class LocalCallbackSession {
     /// 私有临时目录，权限 `0700`。
     let directory: URL
 
     /// 接收包装器请求的中继。
-    let relay: CallbackRelay
+    let relay: RustCallbackRelay
 
     /// 这次会话登记的操作标识，包装器经 `SPOOKY_OPERATION` 带回。
     let operation = UUID().uuidString.lowercased()
 
-    /// 包装器脚本；凭据入口直接调用它。
+    /// 包装器主入口路径；凭据入口直接调用它。
     let wrapper: URL
 
     /// 包装器的 askpass 入口，交给 `SSH_ASKPASS`。
@@ -34,6 +34,16 @@ final class LocalCallbackSession {
         wrapper.path + "-ssh-keygen"
     }
 
+    /// 包装器的 GPG 入口，支持 loopback 模式捕获签名口令请求。
+    var gpg: String {
+        wrapper.path + "-gpg"
+    }
+
+    /// 包装器的编辑器入口，用于提交信息或变基脚本交互编辑。
+    var editor: String {
+        wrapper.path + "-editor"
+    }
+
     /// 本机 ssh 经包装器询问私钥口令所需的环境变量。
     var sshOverrides: [String: String?] {
         [
@@ -45,12 +55,21 @@ final class LocalCallbackSession {
         ]
     }
 
-    /// 建好临时目录、启动中继并放好包装器。
+    /// 建好临时目录、启动中继并放好包装器入口符号链接与会话凭据。
     ///
     /// - Parameters:
     ///   - host: 询问界面里显示的位置，如仓库的显示路径。
-    ///   - handler: 处理口令与凭据请求。
-    init(host: String, allowsInteraction: Bool = true, handler: @escaping RemoteCallbackHandler) throws {
+    ///   - allowsInteraction: 该操作是否允许向用户弹出交互界面。
+    ///   - timeout: 单次回调请求的超时时长；为 `nil` 时使用中继默认值。
+    ///   - executable: 可选的 `spooky-callback` 二进制地址，主要用于测试注入。
+    ///   - handler: 处理口令、编辑器与凭据请求。
+    init(
+        host: String,
+        allowsInteraction: Bool = true,
+        timeout: Duration? = nil,
+        executable: URL? = nil,
+        handler: @escaping RemoteCallbackHandler
+    ) throws {
         directory = URL(fileURLWithPath: "/tmp/spooky-local-" + UUID().uuidString.lowercased())
 
         try FileManager.default.createDirectory(
@@ -62,21 +81,16 @@ final class LocalCallbackSession {
         wrapper = directory.appendingPathComponent("callback")
 
         do {
-            relay = try CallbackRelay(
-                path: directory.appendingPathComponent("relay.sock").path,
-                host: host,
-                handler: handler
-            )
+            relay = try RustCallbackRelay(host: host, timeout: timeout, handler: handler)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
 
-        // 中途失败时同样撤销登记、停止中继并删掉临时目录
+        // 中途失败时同样撤销登记、停止中继并删掉临时目录。
         do {
-            try relay.start()
             relay.register(operation, allowsInteraction: allowsInteraction)
-            try installWrapper()
+            try installWrapper(executable: executable)
         } catch {
             close()
             throw error
@@ -94,25 +108,34 @@ final class LocalCallbackSession {
 // MARK: - Private
 
 extension LocalCallbackSession {
-    /// 放好包装器、它的几个入口与只含令牌的会话文件。
-    private func installWrapper() throws {
-        // 与远端使用相同的一次性协议，脚本内容来自项目自身资源。
-        guard let source = WrapperResourceProvider.url else {
+    /// 放好指向原生 `spooky-callback` 的入口符号链接与仅当前用户可读写的会话凭据文件。
+    private func installWrapper(executable: URL?) throws {
+        guard let source = executable ?? LocalCallbackExecutable.resolve() else {
             throw RemoteConnectionError(.deployment)
         }
 
-        try FileManager.default.copyItem(at: source, to: wrapper)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
-
-        // 包装器按调用名区分模式：ssh-keygen 入口把签名私钥的口令请求标成签名口令，再交给本机的 ssh-keygen。
-        for link in [askpass, gitAskpass, sshKeygen] {
-            try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: wrapper.path)
+        // 直接使用符号链接指向已签名二进制，既保留代码签名又按调用名后缀自动分派模式。
+        for link in [wrapper.path, askpass, gitAskpass, sshKeygen, gpg, editor] {
+            try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: source.path)
         }
 
-        let info = try JSONSerialization.data(withJSONObject: ["token": relay.token])
+        let payload: [String: Any] = [
+            "port": Int(relay.port),
+            "token": relay.token,
+        ]
+
+        let info = try JSONSerialization.data(withJSONObject: payload)
         let sessionFile = directory.appendingPathComponent("session.json")
 
-        try info.write(to: sessionFile)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sessionFile.path)
+        // 创建文件时原子性写入 `0600` 权限，避免短暂暴露宽权限窗口。
+        let created = FileManager.default.createFile(
+            atPath: sessionFile.path,
+            contents: info,
+            attributes: [.posixPermissions: 0o600]
+        )
+
+        guard created else {
+            throw RemoteConnectionError(.deployment)
+        }
     }
 }

@@ -29,9 +29,12 @@ cp "$binary_directory/Spooky" "$app_directory/Contents/MacOS/Spooky"
 
 mkdir -p "$app_directory/Contents/Helpers"
 cp "$binary_directory/SpookyCLI" "$app_directory/Contents/Helpers/spooky"
+cp "$project_root/Generated/SpookyCallback/spooky-callback" "$app_directory/Contents/Helpers/spooky-callback"
+chmod 755 "$app_directory/Contents/Helpers/spooky-callback"
 
 # 去掉可执行文件的符号表，体积减少一半以上；崩溃报告里 Spooky 的栈帧因此只剩地址。
 strip "$app_directory/Contents/MacOS/Spooky"
+strip "$app_directory/Contents/Helpers/spooky-callback"
 
 # 同一次编译产出的调试符号放在 App 旁边，发布时随 Release 上传，崩溃报告里 Spooky 栈帧的地址靠它还原成函数名；
 # 先删掉上一次的，旧文件不会混进来。
@@ -101,6 +104,7 @@ codesign --force --sign - --timestamp=none "$sparkle_framework/Versions/B/Autoup
 codesign --force --sign - --timestamp=none "$sparkle_framework/Versions/B/Updater.app"
 codesign --force --sign - --timestamp=none "$sparkle_framework"
 codesign --force --sign - --timestamp=none "$app_directory/Contents/Helpers/spooky"
+codesign --force --sign - --timestamp=none "$app_directory/Contents/Helpers/spooky-callback"
 
 # ad-hoc 签名只保证 Bundle 内容完整、不代表开发者身份；最后签整个 App，签名后立即校验。
 codesign --force --sign - --timestamp=none "$app_directory"

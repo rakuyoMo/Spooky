@@ -100,16 +100,22 @@ copy_if_changed() {
     cp "$src" "$dst"
 }
 
-cargo_args=(build -p spooky-ffi --target "$rust_target")
+cargo_args=(build -p spooky-ffi -p spooky-callback --target "$rust_target")
 
 if [[ "$profile" == "release" ]]; then
     cargo_args+=(--release)
 fi
 
-# 1. 编译静态库。
+# 1. 编译静态库与原生回调二进制。
 cargo "${cargo_args[@]}"
 
-lib_path="${CARGO_TARGET_DIR:-$project_root/target}/$rust_target/$profile/libspooky_ffi.a"
+target_profile_dir="${CARGO_TARGET_DIR:-$project_root/target}/$rust_target/$profile"
+lib_path="$target_profile_dir/libspooky_ffi.a"
+callback_src="$target_profile_dir/spooky-callback"
+callback_dst="$project_root/Generated/SpookyCallback/spooky-callback"
+
+copy_if_changed "$callback_src" "$callback_dst"
+chmod 755 "$callback_dst"
 bindings_dir="$project_root/Generated/SpookyCoreBindings"
 xcframework_dir="$project_root/Generated/SpookyCoreFFI.xcframework"
 slice_dir="$xcframework_dir/$slice"
