@@ -9,6 +9,7 @@ macOS 原生 Git 客户端，本机仓库和服务器上的仓库都能直接操
 [![CI](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml/badge.svg)](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml)
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple&logoColor=white)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
+![Rust 1.100.1](https://img.shields.io/badge/Rust-1.100.1-000000?logo=rust&logoColor=white)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 </div>
@@ -34,7 +35,7 @@ Spooky 需要搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。
 
 - 带 Swift 6.2 或更高版本的 Xcode，开发机的 macOS 须满足所用 Xcode 的系统要求。CI 与发布使用 [`ci.yml`](.github/workflows/ci.yml) 里 `DEVELOPER_DIR` 指定的 Xcode，复现这些构建时用同一版
 
-- [mise](https://mise.jdx.dev)，用来执行 `mise.toml` 里定义的构建、测试、代码规范、发布与官网任务
+- [mise](https://mise.jdx.dev)，用来执行 `mise.toml` 里定义的构建、测试、代码规范、发布与官网任务，并在相关任务中自动管理 Rust `1.100.1`
 
 ### Git 与服务器
 
@@ -76,6 +77,8 @@ swift run Spooky
 swift build --product SpookyCLI
 ```
 
+`mise run build`、`./scripts/bundle/build-app.sh` 与 `mise run bundle` 会先自动构建 Rust 静态库与 UniFFI Swift 绑定；直接执行 `swift build` 或 `swift run` 前，需先运行 `mise run rust:build` 更新生成的 XCFramework 与绑定。
+
 `swift run` 直接启动可执行文件，没有 App 包才带的应用图标、更新说明、许可证与本地化的权限说明，更新与系统通知也不启用。
 
 需要这些，或者要从访达打开 Spooky、在系统设置里单独设置它的语言时，生成开发版 App。开发版与发布版 App 包都把 CLI 可执行文件放在 `Contents/Helpers/spooky`：
@@ -97,9 +100,11 @@ mise run bundle
 
 ## 架构
 
-Spooky 的 Swift Package 包含五个产品 target。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
+Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
-- `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议
+- `crates/`（`spooky-core`、`spooky-ffi`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage` 与快照校验
+
+- `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
 - `SpookyEngine`（`Sources/SpookyEngine/`）：无头核心引擎（`CoreEngine`、`RepositoryEngineHandle`）与核心状态机（写队列、乐观暂存、撤销栈、补丁行选区、书签树、运行配置与语法协调），经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源
 
@@ -137,7 +142,7 @@ mise run test
 swift test --filter LocalizationTests
 ```
 
-- 测试使用 Swift Testing；涉及 Git 的测试在临时仓库中运行，不读取系统和用户的全局 Git 配置
+- `mise run test` 会先构建 debug 版 Rust 静态库，再串联运行 Rust workspace 测试（`cargo test --workspace`）与默认开启的 Swift Testing 测试；涉及 Git 的测试在临时仓库中运行，不读取系统和用户的全局 Git 配置
 
 - App 测试里的窗口一律透明、sheet 不播动画，运行期间屏幕上不出现窗口
 
@@ -154,6 +159,8 @@ swift test --filter LocalizationTests
 | `SPOOKY_REMOTE_TESTS=1` | 服务器测试，连接 SSH 主机别名 `spooky-test` |
 | `SPOOKY_GITHUB_TESTS=1` | 在 github.com 测试仓库上进行的 Pull Request 测试，另需 `SPOOKY_GITHUB_TOKEN` 与 `SPOOKY_GITHUB_REPOSITORY` |
 | `SPOOKY_PERFORMANCE_TESTS=1` | 在生成的 10 万个文件、6 万个提交的仓库上进行的性能测试 |
+
+运行 Release 性能测试（`SPOOKY_PERFORMANCE_TESTS=1`）前，先执行 `mise run rust:build-release`，确保链接 Release 优化的 Rust 静态库。
 
 准备方法与 CI 测试事件的排查见 [测试](docs/testing.md)。
 
@@ -241,21 +248,27 @@ mise run website:build
 
 ## 代码规范
 
-代码风格以 [RakuyoKit/swift](https://github.com/RakuyoKit/swift) 为准：
+Swift 代码风格以 [RakuyoKit/swift](https://github.com/RakuyoKit/swift) 为准，Rust 代码遵循 `rustfmt` 与 `clippy`：
 
 ```sh
-# 按代码规范格式化，并自动修复可修复的问题
+# 按代码规范格式化 Swift 代码，并自动修复可修复的问题
 mise run swift:format
 
-# 检查代码规范
+# 检查 Swift 代码规范
 mise run swift:lint
+
+# 格式化 Rust 代码
+mise run rust:fmt
+
+# 检查 Rust 代码格式与 Clippy 警告
+mise run rust:lint
 ```
 
 SwiftLint 以严格模式运行，警告同样算不通过。其余编码约定见 [AGENTS.md](AGENTS.md)。
 
 ## 参与贡献
 
-- 提交 PR 前，请运行 `mise run swift:lint`、`mise run build` 和 `mise run test`，确认都能通过；CI 会在每个 PR 与推送到 `main` 时运行同样的检查，并打包 App
+- 提交 PR 前，请运行 `mise run swift:lint`、`mise run rust:lint`、`mise run build` 和 `mise run test`，确认都能通过；CI 会在每个 PR 与推送到 `main` 时运行同样的检查，并打包 App
 
 - 改动 App 时，还要实际启动 App，确认改动的效果
 
@@ -280,4 +293,9 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - 内置编辑器的配色来自 [One Dark Theme](https://github.com/one-dark/jetbrains-one-dark-theme)、[Dracula for JetBrains](https://github.com/dracula/jetbrains)、[Material Theme UI Lite](https://github.com/AtomMaterialUI/material-theme-ui-lite) 与 [Rakuyo 的 Xcode 主题](https://github.com/rakuyoMo/xcode-theme)。各项目的许可证与版权声明随 App 分发，见 [One Dark](Sources/Spooky/Resources/OneDark-LICENSE.txt)、[Dracula](Sources/Spooky/Resources/Dracula-LICENSE.txt)、[Material Theme UI Lite](Sources/Spooky/Resources/MaterialThemeUILite-LICENSE.txt) 与 [Mariana · Rakuyo](Sources/Spooky/Resources/RakuyoXcodeTheme-LICENSE.txt)
 - [intellij-community](https://github.com/JetBrains/intellij-community)，用于两栏 Diff 里修改行的默认颜色，以 Apache License 2.0 发布
 - [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.1，用于启动 Git 等子进程，以 Apache License 2.0 发布；许可证随 App 附在 `Contents/Resources/Subprocess-LICENSE.txt`
+- [uniffi-rs](https://github.com/mozilla/uniffi-rs) 0.33.0，用于生成 Rust / Swift FFI 绑定，以 MPL-2.0 发布；许可证全文见 [`crates/licenses/uniffi-LICENSE.txt`](crates/licenses/uniffi-LICENSE.txt)，并随 App 一同分发
+- [sha2](https://github.com/RustCrypto/hashes) 0.11.3，用于 Rust 核心的快照 SHA-256 校验，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/sha2-LICENSE.txt`](crates/licenses/sha2-LICENSE.txt)，并随 App 一同分发
+- [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0，用于行内 Diff 的 Unicode 字符分类，以 Apache-2.0 发布；许可证全文见 [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt)，并随 App 一同分发
+- [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26，用于行内 Diff 的 Unicode 规范化，以 MIT / Unicode-3.0 双许可发布；许可证全文见 [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt)，并随 App 一同分发
+- [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) 1.14.0，用于行内 Diff 的字素与分词切分，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/unicode-segmentation-LICENSE.txt`](crates/licenses/unicode-segmentation-LICENSE.txt)，并随 App 一同分发
 - [Inter](https://rsms.me/inter/) 4.001 与 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 2.004，用于宣传片的文字，以 SIL Open Font License 1.1 发布；许可证全文见 [`artifacts/promo/fonts/`](artifacts/promo/fonts/)

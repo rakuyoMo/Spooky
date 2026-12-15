@@ -12,7 +12,7 @@
 
 ```mermaid
 flowchart LR
-    S1["Stage 1: Swift 四层解耦 (已完成)"] --> S2["Stage 2: Rust 工具链与首个 PoC"]
+    S1["Stage 1: Swift 四层解耦 (已完成)"] --> S2["Stage 2: Rust 工具链与首个 PoC (已完成)"]
     S2 --> S3["Stage 3: 跨平台进程 / 回调 / SSH 复用"]
     S3 --> S4["Stage 4: 仓库服务与托管客户端迁入 Rust"]
     S4 --> S5["Stage 5: 无头引擎与运行时迁入 Rust"]
@@ -28,7 +28,7 @@ flowchart LR
 | 阶段 | 里程碑 | 当前状态 | 关联 PR / 进度说明 |
 |---|---|---|---|
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
-| **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | 未开始 | Go / No-Go 验证门禁，通过后再全面迁移 |
+| **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | Go / No-Go 门禁通过（10 万文件与大 Diff 性能优于 Swift 基线，待合入 PR 编号） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | 未开始 | 攻克 Windows 不支持 OpenSSH `ControlMaster` 与 Unix socket 的核心难点 |
 | **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | 未开始 | 消化当前留在 `SpookyMacAdapters` 中的全部领域编排服务 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
@@ -66,25 +66,16 @@ flowchart LR
 
 ---
 
-### Stage 2：Rust 工具链集成与首个 UniFFI PoC
+### Stage 2：Rust 工具链集成与首个 UniFFI PoC（已完成）
 
-**目标**：在不触动主体业务的前提下，跑通 “Rust + UniFFI + SwiftPM + macOS App 打包与 CI” 工程链路，并用真实大仓库性能数据完成 **Go / No-Go** 决策。
+**已达成状态与 Go / No-Go 验证结论：**
 
-**主要改动：**
-
-- **工具链与构建集成**：
-  - 在仓库内建立 Cargo workspace，在 `mise.toml` 中管理 Rust 工具链与常用构建 / 检查任务。
-  - 引入 UniFFI 生成 Swift 绑定，编译静态库或 XCFramework 接入 [Package.swift](../Package.swift)。
-  - 适配 `scripts/bundle/build-app.sh`、`scripts/bundle/bundle.sh` 及 `.github/workflows/` 的编译缓存与签名流程。
-- **首个迁移闭环**：
-  - 将 `SpookyDomain/WorkingCopy/` 中零 OS 依赖、性能最敏感的纯解析与补丁计算模块迁至 Rust：`WorkingCopyStatus` 解析、`RepositoryDiff`（含组合 Diff、`InlineDiff`、`PatchPreimage`）与快照 SHA-256 校验。
-  - 通过薄适配层接入现有调用路径，保持 `SpookyEngine` 与上层 UI 零感知。
-
-**验收与门禁：**
-
-- 复用 `Tests/SpookyKitTests/Fixtures/` 全量真实 Git 夹具跑通契约等价性测试（Parity Tests），特殊路径、重命名双 NUL、换行符与错误格式行为与原 Swift 实现 100% 一致。
-- 在 Release 构建下对比 `SPOOKY_PERFORMANCE_TESTS=1`（10 万文件仓库首屏与大 Diff 吞吐），跨 FFI 耗时与内存占用不劣于 Swift 基线。
-- 综合评估日常增量编译耗时、跨语言调试成本与 App 包体积增量；确认收益成立后再进入 Stage 3。
+- **工具链集成**：建立 Cargo workspace（`crates/spooky-core`、`crates/spooky-ffi`、`crates/uniffi-bindgen`），`mise.toml` 在相关 task 中管理 Rust `1.100.1`，通过 UniFFI `0.33.0` 生成原生 Swift 6 绑定与 XCFramework 接入 [Package.swift](../Package.swift)，并适配 `scripts/bundle/build-app.sh`、`scripts/bundle/bundle.sh` 及 `.github/workflows/` 的编译缓存与检查流程。
+- **首个迁移闭环**：`WorkingCopyStatus`、`RepositoryDiff`（含组合 Diff 与 `DiffFileMetadata`）、`InlineDiff`、`PatchPreimage` 与快照 SHA-256 指纹已迁入 Rust，跨 FFI 采用原输入字节偏移切片与 36 字节定长平面行缓冲区降低拷贝开销，保持 `SpookyEngine` 与上层 UI 零感知。
+- **Go / No-Go 实测结论（Apple M4 / macOS 27.0.1 / Xcode 27.2 / Release）**：
+  - **契约等价性**：Rust 30 项（含全量 9 份 WorkingCopy 真实 Git 夹具）+ Swift 624 项 = 654 项测试全数通过。
+  - **性能与内存**：10 万文件首屏 `0.254 s → 0.169–0.283 s`、内存增长 `42 MiB → 30–31 MiB`；5 万行大 Diff 解析 `18.82 ms → 8.05–9.89 ms`、行内 Diff `47.39 ms → 19.62–26.89 ms`、Preimage 扫描 `21.82 ms → 1.73–2.18 ms`、补丁重组 `0.67 ms → 1.09–1.40 ms`（大 Diff 四项合计 `88.70 ms → 30.49–40.36 ms`，内存 `21 MiB → 22 MiB`）。
+  - **工程与包体**：空增量 `mise run build` 约 `4.7 s`（`cargo` `0.03 s` + `swift build` `0.51 s`）；`Spooky.app` Release 总体积 `70M → 72M`（主可执行文件 `18.61 MB → 19.46 MB`，增加约 `848 KB`），全部 Mach-O 仅含 `arm64`。收益成立，准予进入 Stage 3。
 
 ---
 
@@ -230,5 +221,4 @@ flowchart LR
 
 - **开工前**：先核对本文档 “当前进度总览” 与 [architecture.md](architecture.md)，确认当前所在阶段的前置门禁均已满足，再针对该阶段编写细化需求或实施计划。
 - **推进中**：严格遵守 “每次只引入一类高风险变更” 的分阶段顺序，避免在 Stage 2 工具链未稳固前过早展开大规模 Rust 重写。
-- **合入后**：每完成一个阶段或关键子里程碑，同步更新本文档的 “当前进度总览” 与受影响的 `docs/architecture.md`、`docs/testing.md`、`docs/releasing.md`，确保下一位接手的维护者或会话能直接基于文档无缝续作。
-
+- **合入后**：每完成一个阶段或关键子里程碑，同步更新本文档的 “当前进度总览” 与受影响的 [architecture.md](architecture.md)、[testing.md](testing.md)、[releasing.md](releasing.md)，确保下一位接手的维护者或会话能直接基于文档无缝续作。

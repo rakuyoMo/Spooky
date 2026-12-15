@@ -38,6 +38,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 ## 技术栈与环境
 
 - Swift 6.2，工程由 Swift Package Manager 管理
+- Rust 1.100.1（Cargo workspace，由 `mise.toml` 在相关 task 中管理）与 UniFFI 0.33.0（生成 Swift 6 绑定与 XCFramework）
 - 测试与发布始终用同一版 Xcode：改版本时，`ci.yml` 与 `release.yml` 的 `runs-on` 和 `DEVELOPER_DIR` 一起改
 - 包的最低平台为 macOS 15，定义于 `Package.swift`
 - Git 子进程通过 [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 启动
@@ -63,6 +64,11 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 |---|---|
 | `mise run build` | 编译核心库与 App |
 | `mise run test` | 运行默认开启的测试 |
+| `mise run rust:build` | 编译 debug 版 Rust FFI 静态库并按需更新 Swift 绑定 |
+| `mise run rust:build-release` | 编译 release 版 Rust FFI 静态库并按需更新 Swift 绑定 |
+| `mise run rust:test` | 运行 Rust workspace 单元测试 |
+| `mise run rust:fmt` | 格式化 Rust 代码 |
+| `mise run rust:lint` | 检查 Rust 代码格式与 Clippy 警告 |
 | `mise run swift:lint` | 检查代码规范 |
 | `mise run swift:format` | 按代码规范格式化，并自动修复可修复的问题 |
 | `swift build --product Spooky` | 编译可执行 App product |
@@ -80,6 +86,9 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 
 ```
 Package.swift              Swift Package 定义与平台、依赖配置
+Cargo.toml                 Rust workspace 清单与共享依赖版本
+Cargo.lock                 Rust 依赖锁文件
+crates/                    Rust 核心、UniFFI 桥接、绑定生成器与依赖许可证
 Sources/SpookyDomain/      纯领域模型、解析器与平台端口协议
 Sources/SpookyEngine/      无头核心引擎与跨平台状态机
 Sources/SpookyMacAdapters/ macOS 平台适配与 Git / SSH / 仓库服务，按功能分目录
@@ -90,7 +99,7 @@ Tests/SpookyTests/         App 的会话、窗口、导航、设置与本地化�
 Tests/ReleaseTests/      发布检查、发版脚本与更新清单合成的测试
 Tests/TestSupport/       测试共用的等待、进程闸门与空仓库模板
 Tests/InvisibleWindows/  App 测试进程里的窗口透明、sheet 不播动画
-scripts/                 按功能分目录：bundle/ 打包、icons/ 图标生成、release/ 发布与更新清单
+scripts/                 按功能分目录：bundle/ 打包、icons/ 图标生成、release/ 发布与更新清单、rust/ Rust 静态库与绑定生成
 docs/                    架构、测试、发布、Windows 与 Gerrit 路线图的文档
 website/                 官网：首页与写给使用者的手册
 artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是共用的字体
@@ -255,7 +264,8 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 - 新建或编辑 `.swift` 文件后，运行 `mise run swift:lint`；不通过时先运行 `mise run swift:format` 自动修复，再运行 `mise run swift:lint`
 - SwiftLint 以 `--strict` 运行，警告同样算不通过；长度上限为类型体 250 行、函数体 80 行、闭包体 30 行、文件 600 行（不计纯注释行）
   - 类型体超限时，按功能把成员移到 `类型名+功能.swift` 的扩展文件，如 `RepositorySession+Stash.swift`
-- `mise run swift:lint`、`mise run build` 与 `mise run test` 都通过才算完成；CI 在每个 PR 与推送到 main 时运行同样的检查
+- 新建或编辑 `.rs` 文件后，运行 `mise run rust:lint`；不通过时运行 `mise run rust:fmt` 自动修复，再重新运行 `mise run rust:lint`
+- `mise run swift:lint`、`mise run rust:lint`、`mise run build` 与 `mise run test` 都通过才算完成；CI 在每个 PR 与推送到 main 时运行同样的检查
 
 ## 产物可追溯性（番茄炒蛋原则）
 
