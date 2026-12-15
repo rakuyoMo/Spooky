@@ -28,7 +28,7 @@ flowchart LR
 | 阶段 | 里程碑 | 当前状态 | 关联 PR / 进度说明 |
 |---|---|---|---|
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
-| **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | Go / No-Go 门禁通过（10 万文件与大 Diff 性能优于 Swift 基线，待合入 PR 编号） |
+| **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | 未开始 | 攻克 Windows 不支持 OpenSSH `ControlMaster` 与 Unix socket 的核心难点 |
 | **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | 未开始 | 消化当前留在 `SpookyMacAdapters` 中的全部领域编排服务 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
