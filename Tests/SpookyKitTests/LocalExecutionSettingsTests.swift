@@ -1,5 +1,4 @@
 import Foundation
-import Subprocess
 import Testing
 
 @testable import SpookyMacAdapters
@@ -48,7 +47,7 @@ struct LocalExecutionSettingsTests {
             sshAuthSocket: "/tmp/agent.sock"
         )
 
-        let overrides = named(settings.gitOverrides(inheritedPath: "/usr/bin:/bin"))
+        let overrides = settings.gitOverrides(inheritedPath: "/usr/bin:/bin")
         #expect(overrides["EDITOR"] == "vim")
         #expect(overrides["TOKEN"] == "自定义")
         #expect(overrides["SSH_AUTH_SOCK"] == "/tmp/agent.sock")
@@ -56,17 +55,17 @@ struct LocalExecutionSettingsTests {
 
         // PATH 补上所选 Git 的目录
         let system = LocalExecutionSettings()
-        #expect(named(system.gitOverrides(inheritedPath: "/usr/bin:/bin"))["PATH"] == nil)
+        #expect(system.gitOverrides(inheritedPath: "/usr/bin:/bin")["PATH"] == nil)
 
         let homebrew = LocalExecutionSettings(gitExecutable: "/opt/homebrew/bin/git")
-        let path = named(homebrew.gitOverrides(inheritedPath: "/usr/bin:/bin"))["PATH"]
+        let path = homebrew.gitOverrides(inheritedPath: "/usr/bin:/bin")["PATH"]
         #expect(path == "/opt/homebrew/bin:/usr/bin:/bin")
 
         let shell = LocalExecutionSettings(
             gitExecutable: "/opt/homebrew/bin/git",
             loginShellVariables: ["PATH": "/opt/homebrew/bin:/usr/bin"]
         )
-        #expect(named(shell.gitOverrides(inheritedPath: "/usr/bin"))["PATH"] == "/opt/homebrew/bin:/usr/bin")
+        #expect(shell.gitOverrides(inheritedPath: "/usr/bin")["PATH"] == "/opt/homebrew/bin:/usr/bin")
 
         // 系统 agent 的 socket：自定义变量优先，其次是登录 shell，空值视为没有
         let inherited = ["SSH_AUTH_SOCK": "/tmp/launchd.sock"]
@@ -140,10 +139,5 @@ struct LocalExecutionSettingsTests {
 
         let value = try await runner.run(["config", "--get", "spooky.marker"])
         #expect(String(decoding: value, as: UTF8.self).trimmingCharacters(in: .newlines) == "来自自定义变量")
-    }
-
-    /// 子进程环境的覆盖项按变量名取值。
-    private func named(_ overrides: [Environment.Key: String?]) -> [String: String?] {
-        Dictionary(uniqueKeysWithValues: overrides.map { ($0.key.rawValue, $0.value) })
     }
 }

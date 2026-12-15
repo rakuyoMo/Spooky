@@ -34,7 +34,7 @@ struct GitRunnerTests {
     @Test("Git 失败日志只记子命令名，不记参数")
     func failureLogOmitsArguments() async throws {
         let diagnostics = RecordingGitDiagnostics()
-        let transport = TransportRuntime(crypto: AppleCryptoAndRandom(), diagnostics: diagnostics)
+        let transport = TransportRuntime(crypto: RustCryptoAndRandom(), diagnostics: diagnostics)
         let temporary = try TemporaryRepository(transport: transport)
         defer { temporary.remove() }
 

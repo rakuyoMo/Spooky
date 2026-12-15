@@ -1,12 +1,11 @@
 import Foundation
 import SpookyDomain
-import Subprocess
 
 /// 本机网络操作与提交签名复用凭据中继；网络连接解锁的私钥由 OpenSSH 加入当前 SSH agent。
 enum LocalGitAuthentication {
     /// 私有临时会话仅存随机令牌；口令通过 socket 返回，不写文件、参数或日志。
     static func execute(
-        _ process: (executable: String, environment: Environment),
+        _ process: (executable: String, environment: ProcessEnvironment),
         location: RepositoryLocation,
         arguments: [String],
         input: Data? = nil,

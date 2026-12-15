@@ -1,6 +1,5 @@
 import Foundation
 import SpookyDomain
-import Subprocess
 
 // MARK: - LocalCallbackSession
 
@@ -36,7 +35,7 @@ final class LocalCallbackSession {
     }
 
     /// 本机 ssh 经包装器询问私钥口令所需的环境变量。
-    var sshOverrides: [Environment.Key: String?] {
+    var sshOverrides: [String: String?] {
         [
             "SPOOKY_SESSION": directory.path,
             "SPOOKY_OPERATION": operation,

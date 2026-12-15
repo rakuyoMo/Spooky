@@ -800,7 +800,7 @@ extension RemoteConnection {
             let result = try await Subprocess.run(
                 .path(FilePath("/usr/bin/ssh")),
                 arguments: Arguments(["-E", log.path] + processArguments),
-                environment: sshEnvironment,
+                environment: sshEnvironment.toSubprocessEnvironment(),
                 input: .none,
                 output: .discarded,
                 error: .discarded

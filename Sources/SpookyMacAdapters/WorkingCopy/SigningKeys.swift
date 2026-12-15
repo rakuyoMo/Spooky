@@ -30,12 +30,12 @@ extension SigningKeys {
     ///
     /// - Parameter configured: `key::` 开头或直接以密钥类型开头的公钥。
     public static func fingerprint(ofLiteral configured: String) -> String? {
-        fingerprint(ofLiteral: configured, using: AppleCryptoAndRandom())
+        fingerprint(ofLiteral: configured, using: RustCryptoAndRandom())
     }
 
     /// 使用当前平台摘要端口解析 `ssh-add -L` 输出。
     static func parseAgentKeys(_ data: Data) -> [SigningKey] {
-        parseAgentKeys(data, using: AppleCryptoAndRandom())
+        parseAgentKeys(data, using: RustCryptoAndRandom())
     }
 }
 
@@ -75,6 +75,6 @@ extension SigningKeys {
             acceptedExitCodes: [0, 1]
         )
 
-        return result.map { parseAgentKeys($0.standardOutput, using: AppleCryptoAndRandom()) } ?? []
+        return result.map { parseAgentKeys($0.standardOutput, using: RustCryptoAndRandom()) } ?? []
     }
 }

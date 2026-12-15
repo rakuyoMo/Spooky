@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 import SpookyDomain
-import Subprocess
 import Synchronization
 
 // MARK: - SSHFSMount
@@ -87,7 +86,7 @@ enum SSHFSMount {
             overrides.merge(session?.sshOverrides ?? [:]) { $1 }
 
             let environment = overrides.reduce(into: ProcessInfo.processInfo.environment) {
-                $0[$1.key.rawValue] = $1.value
+                $0[$1.key] = $1.value
             }
 
             return await run(

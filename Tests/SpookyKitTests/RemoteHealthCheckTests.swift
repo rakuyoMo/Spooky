@@ -1,5 +1,4 @@
 import Foundation
-import Subprocess
 import Testing
 
 @testable import SpookyMacAdapters
@@ -257,7 +256,7 @@ struct RemoteHealthCheckTests {
     ) async throws -> RemoteHealthCheck {
         let steps = Array(RemoteHealthCheck.repositorySteps.dropFirst().prefix { $0 != last }) + [last]
 
-        var environment: [Environment.Key: String?] = [
+        var environment: [String: String?] = [
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_SYSTEM": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",

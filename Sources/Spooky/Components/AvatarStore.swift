@@ -1,5 +1,6 @@
 import AppKit
-import CryptoKit
+import SpookyDomain
+import SpookyMacAdapters
 
 // MARK: - AvatarStore
 
@@ -90,7 +91,7 @@ extension AvatarStore {
 
     /// 头像地址；`d=404` 让没有头像的邮箱返回 404，而不是默认图片。
     private nonisolated static func url(for email: String) -> URL? {
-        let hash = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
+        let hash = RustCryptoAndRandom().sha256Hex(Data(email.utf8))
         return URL(string: "https://gravatar.com/avatar/\(hash)?s=\(pixelSize)&d=404")
     }
 }

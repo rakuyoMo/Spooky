@@ -1,5 +1,5 @@
 import AppKit
-import CryptoKit
+import SpookyDomain
 import SpookyMacAdapters
 
 // MARK: - RemoteCallbackPresenter
@@ -148,7 +148,7 @@ extension RemoteCallbackPresenter {
     /// 钥匙串条目按服务器和提示隔离，账户名使用摘要而非原始提示。
     private static func keychainAccount(of request: RemoteCallbackRequest) -> String {
         let identity = Data((request.kind.rawValue + "\n" + request.prompt).utf8)
-        return SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
+        return RustCryptoAndRandom().sha256Hex(identity)
     }
 }
 

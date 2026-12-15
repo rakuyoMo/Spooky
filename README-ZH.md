@@ -294,7 +294,13 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [intellij-community](https://github.com/JetBrains/intellij-community)，用于两栏 Diff 里修改行的默认颜色，以 Apache License 2.0 发布
 - [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.1，用于启动 Git 等子进程，以 Apache License 2.0 发布；许可证随 App 附在 `Contents/Resources/Subprocess-LICENSE.txt`
 - [uniffi-rs](https://github.com/mozilla/uniffi-rs) 0.33.0，用于生成 Rust / Swift FFI 绑定，以 MPL-2.0 发布；许可证全文见 [`crates/licenses/uniffi-LICENSE.txt`](crates/licenses/uniffi-LICENSE.txt)，并随 App 一同分发
+- [flate2](https://github.com/rust-lang/flate2-rs) 1.1.11，用于 Rust 核心的原始 Deflate 流解压，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/flate2-LICENSE.txt`](crates/licenses/flate2-LICENSE.txt)，并随 App 一同分发
+- [getrandom](https://github.com/rust-random/getrandom) 0.4.4，用于 Rust 核心的安全随机字节生成，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/getrandom-LICENSE.txt`](crates/licenses/getrandom-LICENSE.txt)，并随 App 一同分发
 - [sha2](https://github.com/RustCrypto/hashes) 0.11.3，用于 Rust 核心的快照 SHA-256 校验，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/sha2-LICENSE.txt`](crates/licenses/sha2-LICENSE.txt)，并随 App 一同分发
+- [tracing](https://github.com/tokio-rs/tracing) 0.1.45，用于 Rust 核心的结构化诊断日志分发，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt)，并随 App 一同分发
+- [tokio](https://tokio.rs) 1.54.2，用于 Rust 核心的共享异步运行时与本机进程执行，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt)，并随 App 一同分发
+- [libc](https://github.com/rust-lang/libc) 0.2.191，用于 Rust 核心在类 Unix 平台的进程组隔离与描述符处理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/libc-LICENSE.txt`](crates/licenses/libc-LICENSE.txt)，并随 App 一同分发
+- [windows-sys](https://github.com/microsoft/windows-rs) 0.61.2（仅 Windows 目标），用于 Rust 核心在 Windows 平台的 Job Object 进程树管理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/windows-sys-LICENSE.txt`](crates/licenses/windows-sys-LICENSE.txt)
 - [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0，用于行内 Diff 的 Unicode 字符分类，以 Apache-2.0 发布；许可证全文见 [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt)，并随 App 一同分发
 - [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26，用于行内 Diff 的 Unicode 规范化，以 MIT / Unicode-3.0 双许可发布；许可证全文见 [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt)，并随 App 一同分发
 - [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) 1.14.0，用于行内 Diff 的字素与分词切分，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/unicode-segmentation-LICENSE.txt`](crates/licenses/unicode-segmentation-LICENSE.txt)，并随 App 一同分发

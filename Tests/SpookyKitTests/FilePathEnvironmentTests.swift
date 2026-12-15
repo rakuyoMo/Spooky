@@ -1,5 +1,4 @@
 import Foundation
-import Subprocess
 import Testing
 
 @testable import SpookyMacAdapters
@@ -60,13 +59,13 @@ struct FilePathEnvironmentTests {
         ]
         let command = SSHConfiguration().environmentPrefix + query
 
-        var environment: [Environment.Key: String?] = [
+        var environment: [String: String?] = [
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
         ]
 
         for key in Self.pathspecKeys {
-            environment[Environment.Key(stringLiteral: key)] = "1"
+            environment[key] = "1"
         }
 
         let result = try await CommandExecutor.execute(
@@ -106,14 +105,14 @@ extension FilePathEnvironmentTests {
     static func pollutedRunner(path: String, custom: Bool) -> GitRunner {
         let variables = Dictionary(uniqueKeysWithValues: pathspecKeys.map { ($0, "1") })
 
-        var inherited: [Environment.Key: String?] = [
+        var inherited: [String: String?] = [
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
         ]
 
         if !custom {
             for key in pathspecKeys {
-                inherited[Environment.Key(stringLiteral: key)] = "1"
+                inherited[key] = "1"
             }
         }
 
