@@ -279,7 +279,7 @@ fn core_handles_all_five_callback_kinds_and_heartbeat_without_tcp() {
 
     // 验证诊断日志只包含公开的 kind 字段，绝不泄露 token、prompt、content 或口令值。
     let logs = sink.snapshot();
-    assert!(!logs.is_empty());
+    assert_eq!(logs.len(), 10);
 
     for (_, msg, fields) in &logs {
         assert!(!msg.contains(core.token()));
