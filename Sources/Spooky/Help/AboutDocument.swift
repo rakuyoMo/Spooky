@@ -52,10 +52,10 @@ struct AboutLibrary: Equatable {
     /// 许可证全文的位置；文件不存在时只列上面几项。
     let licenseURL: URL?
 
-    /// 编进 App 的五个库，版本与 `Package.resolved`、README 的第三方列表一致。
+    /// 编进 App 的第三方库，版本与 `Package.resolved`、`Cargo.lock` 及 README 的第三方列表一致。
     ///
     /// - Parameters:
-    ///   - resources: App 包的 `Contents/Resources`，放着打包时拷进来的 Sparkle 与 swift-subprocess 的许可证。
+    ///   - resources: App 包的 `Contents/Resources`，放着打包时拷进来的 Sparkle、swift-subprocess 与 Rust 依赖的许可证。
     ///   - highlightJS: 资源包里 highlight.js 的目录，许可证与脚本放在一起。
     ///   - octicons: 资源包里 Octicons 的目录，许可证与图标放在一起。
     ///   - primer: 资源包里 Primer Primitives 的许可证，内置的 GitHub 主题取它的配色。
@@ -96,6 +96,49 @@ struct AboutLibrary: Equatable {
                 licenseName: "Apache License 2.0",
                 licenseURL: resources?.appending(path: "Subprocess-LICENSE.txt")
             ),
+        ] + rustCoreLibraries(resources: resources)
+    }
+
+    /// 编进 App 的 Rust 运行时核心依赖，许可证在打包时拷进 `Contents/Resources`。
+    ///
+    /// - Parameter resources: App 包的 `Contents/Resources` 目录。
+    private static func rustCoreLibraries(resources: URL?) -> [Self] {
+        [
+            Self(
+                name: "uniffi-rs",
+                version: "0.33.0",
+                homepage: "https://github.com/mozilla/uniffi-rs",
+                licenseName: "MPL-2.0",
+                licenseURL: resources?.appending(path: "uniffi-LICENSE.txt")
+            ),
+            Self(
+                name: "sha2",
+                version: "0.11.3",
+                homepage: "https://github.com/RustCrypto/hashes",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "sha2-LICENSE.txt")
+            ),
+            Self(
+                name: "unicode-general-category",
+                version: "1.1.0",
+                homepage: "https://github.com/yeslogic/unicode-general-category",
+                licenseName: "Apache-2.0",
+                licenseURL: resources?.appending(path: "unicode-general-category-LICENSE.txt")
+            ),
+            Self(
+                name: "unicode-normalization",
+                version: "0.1.26",
+                homepage: "https://github.com/unicode-rs/unicode-normalization",
+                licenseName: "MIT / Unicode-3.0",
+                licenseURL: resources?.appending(path: "unicode-normalization-LICENSE.txt")
+            ),
+            Self(
+                name: "unicode-segmentation",
+                version: "1.14.0",
+                homepage: "https://github.com/unicode-rs/unicode-segmentation",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "unicode-segmentation-LICENSE.txt")
+            ),
         ]
     }
 }
@@ -112,7 +155,7 @@ enum AboutDocument {
         Bundle.main.url(forResource: "LICENSE", withExtension: "txt")
     }
 
-    /// 这个构建里的第三方库与配色：Sparkle 和 swift-subprocess 的许可证在 App 包，其余的在 SwiftPM 资源包。
+    /// 这个构建里的第三方库与配色：Sparkle、swift-subprocess 与 Rust 依赖的许可证在 App 包，其余的在 SwiftPM 资源包。
     static var libraries: [AboutLibrary] {
         AboutLibrary.bundled(
             resources: Bundle.main.resourceURL,

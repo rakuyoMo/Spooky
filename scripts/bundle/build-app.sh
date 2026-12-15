@@ -6,8 +6,17 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
-swift build --product Spooky
+# 先生成 Rust 静态库与 UniFFI Swift 绑定，再构建 SwiftPM 目标。
+# 未激活 Rust 工具链（包括仅存在未配置版本的 mise shim）时，改用 mise 的 rust:build 任务补齐环境。
+if ! cargo --version >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
+    mise run rust:build
+else
+    ./scripts/rust/build-rust.sh --profile debug
+fi
+
+# 先编译不依赖 Sparkle 的 CLI，再编译 Spooky，避免 swiftbuild 在切换产物时清理 Sparkle.framework。
 swift build --product SpookyCLI
+swift build --product Spooky
 binary_directory="$(swift build --show-bin-path)"
 app_directory="$project_root/.build/Spooky.app"
 
@@ -35,13 +44,24 @@ ditto "$binary_directory/Spooky_SpookyMacAdapters.bundle" "$app_directory/Conten
 # 可执行文件从 Contents/Frameworks 加载更新框架；先删掉旧的一份，框架内的符号链接与文件不残留上次的版本。
 rm -rf "$app_directory/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$app_directory/Contents/Frameworks"
-ditto "$binary_directory/Sparkle.framework" "$app_directory/Contents/Frameworks/Sparkle.framework"
 
-# 关于窗口的 License 与 Acknowledgements 从 App 的资源目录读取 Spooky、Sparkle 与 swift-subprocess 的许可证。
+if [[ -d "$binary_directory/Sparkle.framework" ]]; then
+    sparkle_source="$binary_directory/Sparkle.framework"
+elif [[ -d "$binary_directory/ExecutableModules/Sparkle.framework" ]]; then
+    sparkle_source="$binary_directory/ExecutableModules/Sparkle.framework"
+else
+    echo "错误：在 “${binary_directory}” 下未找到 Sparkle.framework" >&2
+    exit 1
+fi
+
+ditto "$sparkle_source" "$app_directory/Contents/Frameworks/Sparkle.framework"
+
+# 关于窗口的 License 与 Acknowledgements 从 App 的资源目录读取 Spooky、Sparkle、swift-subprocess 及 Rust 依赖的许可证。
 # swift-subprocess 的检出是只读的，拷出来的文件也只读；`-f` 让重新生成时能覆盖上一次的一份。
 cp -f LICENSE "$app_directory/Contents/Resources/LICENSE.txt"
 cp -f .build/artifacts/sparkle/Sparkle/LICENSE "$app_directory/Contents/Resources/Sparkle-LICENSE.txt"
 cp -f .build/checkouts/swift-subprocess/LICENSE "$app_directory/Contents/Resources/Subprocess-LICENSE.txt"
+cp -f crates/licenses/*.txt "$app_directory/Contents/Resources/"
 
 # 各版本的更新说明供 Help › What's New 按版本列出；先删掉旧的一份，不残留已经删掉的说明。
 rm -rf "$app_directory/Contents/Resources/ReleaseNotes"

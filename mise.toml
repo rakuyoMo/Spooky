@@ -1,17 +1,50 @@
+[tasks."rust:build"]
+description = "编译 Rust FFI 静态库（debug）并按需更新 Swift 绑定"
+tools = { rust = "1.100.1" }
+run = "./scripts/rust/build-rust.sh --profile debug"
+
+[tasks."rust:build-release"]
+description = "编译 Rust FFI 静态库（release）并按需更新 Swift 绑定"
+tools = { rust = "1.100.1" }
+run = "./scripts/rust/build-rust.sh --profile release --arch arm64"
+
+[tasks."rust:test"]
+description = "运行 Rust workspace 单元测试"
+tools = { rust = "1.100.1" }
+depends = ["rust:build"]
+run = "cargo test --workspace"
+
+[tasks."rust:fmt"]
+description = "格式化 Rust 代码"
+tools = { rust = "1.100.1" }
+run = "cargo fmt --all"
+
+[tasks."rust:lint"]
+description = "检查 Rust 代码格式与 Clippy 警告"
+tools = { rust = "1.100.1" }
+run = [
+    "cargo fmt --all -- --check",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+]
+
 [tasks.build]
 description = "编译核心库、App 与 CLI 的 debug 版本"
+depends = ["rust:build"]
 run = "swift build"
 
 [tasks.test]
 description = "运行默认开启的单元测试"
+depends = ["rust:test"]
 run = "swift test"
 
 [tasks.bundle]
 description = "编译 release 版本，打包为 build/Spooky.app 并 ad-hoc 签名"
+tools = { rust = "1.100.1" }
 run = "./scripts/bundle/bundle.sh"
 
 [tasks."swift:format"]
 description = "格式化 Swift 代码"
+depends = ["rust:build"]
 
 # 插件默认处理包根目录下的全部子目录；包根目录就是仓库根目录，所以只列出源码、测试与包清单
 run = "swift package --allow-writing-to-package-directory format --paths Sources --paths Tests --paths Package.swift"
