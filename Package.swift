@@ -84,7 +84,20 @@ let package = Package(
         ),
     ],
     targets: [
-        .target(name: "SpookyDomain"),
+        // Rust 核心静态库 XCFramework 与 UniFFI 生成的 Swift 绑定层
+        .binaryTarget(
+            name: "SpookyCoreFFI",
+            path: "Generated/SpookyCoreFFI.xcframework"
+        ),
+        .target(
+            name: "SpookyCoreBindings",
+            dependencies: ["SpookyCoreFFI"],
+            path: "Generated/SpookyCoreBindings"
+        ),
+        .target(
+            name: "SpookyDomain",
+            dependencies: ["SpookyCoreBindings"]
+        ),
         .target(
             name: "SpookyEngine",
             dependencies: ["SpookyDomain"]

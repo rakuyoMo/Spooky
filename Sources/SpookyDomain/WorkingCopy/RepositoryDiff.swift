@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - DiffSide
 
@@ -214,176 +215,35 @@ public struct RepositoryDiff: Sendable, Equatable {
 
     /// 严格解析字节行，不从含歧义的 diff 头中猜测路径。
     public init(patch: Data) throws {
-        if patch.isEmpty {
+        let parsed: FfiParsedDiff
+
+        do {
+            parsed = try SpookyCoreBindings.parseRepositoryDiff(patch: patch)
+        } catch let error as FfiWorkingCopyError {
+            throw WorkingCopyError(ffi: error)
+        }
+
+        if parsed.files.isEmpty {
             files = []
             return
         }
 
-        guard patch.last == 10 else { throw WorkingCopyError.malformedDiff }
+        // 联合读取原补丁字节与 36 字节定长平面缓冲区，单遍切片构造模型并保证所有 Data 的 startIndex 为 0。
+        files = patch.withUnsafeBytes { patchBuffer in
+            parsed.linesBlob.withUnsafeBytes { blobBuffer in
+                let context = DiffDecodeContext(
+                    patchBase: patchBuffer.baseAddress,
+                    patchCount: patchBuffer.count,
+                    blobBase: blobBuffer.baseAddress,
+                    blobCount: blobBuffer.count,
+                    combinedLines: parsed.combinedLines
+                )
 
-        // 逐步标注为 Data：Swift 6.3 无法在 Sequence 与 Collection 的 dropLast、split 重载之间选择
-        let content: Data = patch.dropLast()
-        let segments: [Data] = content.split(separator: 10, omittingEmptySubsequences: false)
-
-        // 切片沿用原补丁的下标，复制后每行都从 0 开始
-        let lines = segments.map { Data($0) }
-        var cursor = 0
-        var files: [DiffFile] = []
-
-        while cursor < lines.count {
-            guard Self.isFileHeader(lines[cursor]) else {
-                throw WorkingCopyError.malformedDiff
-            }
-
-            var headers: [String] = []
-            var hunks: [DiffHunk] = []
-            var binary = false
-            var added: String?
-            var deleted: String?
-
-            repeat {
-                let line = Self.text(lines[cursor])
-
-                if line.hasPrefix("@@ ") {
-                    hunks.append(try Self.hunk(lines, cursor: &cursor, id: hunks.count))
-                    continue
+                return parsed.files.map { file in
+                    Self.makeDiffFile(from: file, context: context)
                 }
-
-                if line.hasPrefix("@@@") {
-                    hunks.append(try Self.combinedHunk(lines, cursor: &cursor, id: hunks.count))
-                    continue
-                }
-
-                guard hunks.isEmpty else { throw WorkingCopyError.malformedDiff }
-                headers.append(line)
-                binary = binary || line.hasPrefix("Binary files ") || line == "GIT binary patch"
-                if line.hasPrefix("new file mode ") { added = String(line.dropFirst(14)) }
-                if line.hasPrefix("deleted file mode ") { deleted = String(line.dropFirst(18)) }
-                cursor += 1
-            } while cursor < lines.count && !Self.isFileHeader(lines[cursor])
-
-            files.append(DiffFile(
-                id: files.count,
-                headers: headers,
-                metadata: DiffFileMetadata(headers: headers),
-                isBinary: binary,
-                addedMode: added,
-                deletedMode: deleted,
-                hunks: hunks
-            ))
-        }
-
-        self.files = files
-    }
-
-    /// 块内计数必须与标题完全一致，截断或损坏的输出不能成为可写补丁。
-    private static func hunk(_ source: [Data], cursor: inout Int, id: Int) throws -> DiffHunk {
-        let start = cursor
-        let header = text(source[cursor])
-        let parts = header.split(separator: " ")
-        guard parts.count >= 4, parts[0] == "@@", parts[3] == "@@" else {
-            throw WorkingCopyError.malformedDiff
-        }
-
-        let old = try range(parts[1], prefix: "-")
-        let new = try range(parts[2], prefix: "+")
-        var oldNumber = old.0
-        var newNumber = new.0
-        var oldCount = 0
-        var newCount = 0
-        var lines: [DiffLine] = []
-        cursor += 1
-
-        while cursor < source.count {
-            let raw = source[cursor]
-
-            if raw == Data("\\ No newline at end of file".utf8) {
-                guard !lines.isEmpty, !lines[lines.count - 1].noNewline else {
-                    throw WorkingCopyError.malformedDiff
-                }
-
-                lines[lines.count - 1].noNewline = true
-                cursor += 1
-                continue
-            }
-
-            if oldCount == old.1, newCount == new.1 { break }
-            guard let prefix = raw.first, [32, 43, 45].contains(prefix) else {
-                throw WorkingCopyError.malformedDiff
-            }
-
-            lines.append(DiffLine(
-                id: lines.count,
-                prefix: prefix,
-                content: Data(raw.dropFirst()),
-                oldNumber: prefix == 43 ? nil : oldNumber,
-                newNumber: prefix == 45 ? nil : newNumber
-            ))
-
-            if prefix != 43 {
-                oldNumber += 1
-                oldCount += 1
-            }
-
-            if prefix != 45 {
-                newNumber += 1
-                newCount += 1
-            }
-
-            cursor += 1
-        }
-
-        guard oldCount == old.1, newCount == new.1 else { throw WorkingCopyError.malformedDiff }
-        return DiffHunk(
-            id: id,
-            header: header,
-            oldStart: old.0,
-            newStart: new.0,
-            lines: lines,
-            rawContent: rawContent(source[start ..< cursor])
-        )
-    }
-
-    /// 按解析器已消费的范围保留原始行，每行恢复 Git 输出的 LF。
-    static func rawContent(_ lines: ArraySlice<Data>) -> Data {
-        lines.reduce(into: Data()) {
-            $0.append($1)
-            $0.append(10)
-        }
-    }
-
-    /// 缺省行数为 1，空文件范围允许起点和行数为 0。
-    static func range(_ value: Substring, prefix: Character) throws -> (Int, Int) {
-        let parts = value.dropFirst().split(separator: ",", omittingEmptySubsequences: false)
-        guard
-            value.first == prefix,
-            (1 ... 2).contains(parts.count),
-            let start = Int(parts[0]),
-            let count = parts.count == 2 ? Int(parts[1]) : 1,
-            start >= 0, count >= 0, start <= Int.max - count
-        else { throw WorkingCopyError.malformedDiff }
-        return (start, count)
-    }
-
-    /// 头部只用于结构判断；正文始终保留 Data。
-    static func text(_ data: Data) -> String {
-        String(decoding: data, as: UTF8.self)
-    }
-
-    /// Git 的 C 风格路径引号按 UTF-8 字节编码控制字符。
-    private static func quotedPath(_ path: String) -> String {
-        var result = "\""
-
-        for byte in path.utf8 {
-            switch byte {
-            case 34: result += "\\\""
-            case 92: result += "\\\\"
-            case 32 ... 126: result.append(Character(UnicodeScalar(byte)))
-            default: result += String(format: "\\%03o", Int(byte))
             }
         }
-
-        return result + "\""
     }
 
     /// 从选中块生成目标文件补丁，非连续行与无换行末行保持原始字节。
@@ -397,61 +257,40 @@ public struct RepositoryDiff: Sendable, Equatable {
         guard
             files.indices.contains(index),
             files[index].hunks.indices.contains(hunkIndex)
-        else { throw WorkingCopyError.invalidSelection }
+        else {
+            throw WorkingCopyError.invalidSelection
+        }
 
         let file = files[index]
         let hunk = file.hunks[hunkIndex]
-        guard hunk.combinedRanges == nil else { throw WorkingCopyError.invalidSelection }
 
-        let selection = selectedLines.isEmpty
-            ? Set(hunk.lines.filter(\.isChange).map(\.id))
-            : selectedLines
-        guard
-            !selection.isEmpty,
-            selection.allSatisfy({ id in hunk.lines.contains { $0.id == id && $0.isChange } })
-        else { throw WorkingCopyError.invalidSelection }
+        let ffiHunk = FfiPatchHunkInput(
+            oldStart: Int64(hunk.oldStart),
+            newStart: Int64(hunk.newStart),
+            lines: hunk.lines.map {
+                FfiPatchLineInput(
+                    id: Int64($0.id),
+                    prefix: $0.prefix,
+                    content: $0.content,
+                    noNewline: $0.noNewline
+                )
+            },
+            isCombined: hunk.combinedRanges != nil,
+            isSingleHunk: file.hunks.count == 1,
+            addedMode: file.addedMode,
+            deletedMode: file.deletedMode
+        )
 
-        var body = Data()
-        var oldCount = 0
-        var newCount = 0
-
-        // 正向保留旧侧，反向保留新侧；未选中的改动变为上下文或从补丁移除。
-        for line in hunk.lines {
-            var prefix = line.prefix
-
-            if line.isChange, !selection.contains(line.id) {
-                if prefix == (reverse ? 45 : 43) { continue }
-                prefix = 32
-            }
-
-            if prefix != 43 { oldCount += 1 }
-            if prefix != 45 { newCount += 1 }
-            body.append(prefix)
-            body.append(line.content)
-            body.append(10)
-
-            if line.noNewline {
-                body.append(Data("\\ No newline at end of file\n".utf8))
-            }
+        do {
+            return try SpookyCoreBindings.buildHunkPatch(
+                path: path,
+                hunk: ffiHunk,
+                selectedLines: selectedLines.map(Int64.init),
+                reverse: reverse
+            )
+        } catch let error as FfiWorkingCopyError {
+            throw WorkingCopyError(ffi: error)
         }
-
-        // 目标侧的行号是唯一锚点，另一侧按本块实际增量重算，避免前面块的偏移泄漏。
-        let anchor = reverse ? hunk.newStart : hunk.oldStart
-        let oldStart = oldCount == 0 ? max(0, anchor - (reverse ? 1 : 0)) : max(1, anchor)
-        let newStart = newCount == 0 ? max(0, anchor - (reverse ? 0 : 1)) : max(1, anchor)
-        let entireFile = file.hunks.count == 1 && selection == Set(hunk.lines.filter(\.isChange).map(\.id))
-        let oldAbsent = file.addedMode != nil && (!reverse || entireFile)
-        let newAbsent = file.deletedMode != nil && (reverse || entireFile)
-        let oldPath = Self.quotedPath("a/" + path)
-        let newPath = Self.quotedPath("b/" + path)
-        var header = "diff --git \(oldPath) \(newPath)\n"
-
-        if oldAbsent, let mode = file.addedMode { header += "new file mode \(mode)\n" }
-        if newAbsent, let mode = file.deletedMode { header += "deleted file mode \(mode)\n" }
-        header += "--- \(oldAbsent ? "/dev/null" : oldPath)\n"
-        header += "+++ \(newAbsent ? "/dev/null" : newPath)\n"
-        header += "@@ -\(oldAbsent ? 0 : oldStart),\(oldCount) +\(newAbsent ? 0 : newStart),\(newCount) @@\n"
-        return Data(header.utf8) + body
     }
 
     /// 在逐字节的 Diff 中找出与显示行相同的改动行，供忽略空白时生成补丁。
@@ -461,36 +300,225 @@ public struct RepositoryDiff: Sendable, Equatable {
     /// - Parameter lines: 忽略空白的 Diff 中选中的改动行。
     /// - Returns: 本 Diff 中对应的块序号与行序号；任何一行对应不上时为空。
     public func matchingChanges(of lines: [DiffLine]) -> (hunk: Int, lines: Set<Int>)? {
-        guard
-            files.count == 1,
-            !lines.isEmpty,
-            lines.allSatisfy({ $0.isChange && $0.combined == nil }),
-            files[0].hunks.allSatisfy({ $0.combinedRanges == nil })
-        else { return nil }
-
-        for hunk in files[0].hunks {
-            // 两张行号表让整文件的大块也能线性完成对应
-            var deleted: [Int: DiffLine] = [:]
-            var added: [Int: DiffLine] = [:]
-
-            for line in hunk.lines {
-                if line.prefix == 45, let number = line.oldNumber { deleted[number] = line }
-                if line.prefix == 43, let number = line.newNumber { added[number] = line }
-            }
-
-            let matched = lines.compactMap { line in
-                let candidate = line.prefix == 45
-                    ? line.oldNumber.flatMap { deleted[$0] }
-                    : line.newNumber.flatMap { added[$0] }
-
-                return candidate?.content == line.content ? candidate?.id : nil
-            }
-
-            if matched.count == lines.count {
-                return (hunk.id, Set(matched))
-            }
+        guard files.count == 1, !lines.isEmpty else {
+            return nil
         }
 
-        return nil
+        let ffiHunks = files[0].hunks.map { hunk in
+            FfiMatchHunkInput(
+                id: Int64(hunk.id),
+                lines: hunk.lines.map(Self.makeMatchLineInput),
+                isCombined: hunk.combinedRanges != nil
+            )
+        }
+
+        let ffiLines = lines.map(Self.makeMatchLineInput)
+
+        guard let matched = SpookyCoreBindings.matchDiffChanges(hunks: ffiHunks, lines: ffiLines) else {
+            return nil
+        }
+
+        // UniFFI 生成的字段使用小写尾缀，格式化的缩写规则不能改动这两处读取
+        // swiftformat:disable:next acronyms
+        let hunk = Int(matched.hunkId)
+
+        // swiftformat:disable:next acronyms
+        let lineIDs = Set(matched.lineIds.map(Int.init))
+
+        return (hunk: hunk, lines: lineIDs)
+    }
+}
+
+// MARK: - Private
+
+extension RepositoryDiff {
+    /// 单遍解码 FFI Diff 所需的只读缓冲区上下文。
+    private struct DiffDecodeContext {
+        /// 原补丁字节首地址；空补丁时为空。
+        let patchBase: UnsafeRawPointer?
+
+        /// 原补丁总字节长度。
+        let patchCount: Int
+
+        /// 平面缓冲区首地址；零行补丁时为空。
+        let blobBase: UnsafeRawPointer?
+
+        /// 平面缓冲区总字节长度。
+        let blobCount: Int
+
+        /// 稀疏存储的组合 Diff 逐父行信息。
+        let combinedLines: [FfiCombinedDiffLine]
+    }
+
+    /// 单条 `DiffLine` 在 `linesBlob` 中的定长编码字节步长（Little-Endian）。
+    ///
+    /// 单条 36 字节记录布局：
+    /// - `[0..4]`：`id`（`UInt32`）
+    /// - `[4..8]`：`contentStart`（`UInt32`）
+    /// - `[8..12]`：`contentLen`（`UInt32`）
+    /// - `[12..20]`：`oldNumber`（`Int64`，`-1` 表示为空）
+    /// - `[20..28]`：`newNumber`（`Int64`，`-1` 表示为空）
+    /// - `[28]`：`prefix`（`UInt8`）
+    /// - `[29]`：`flags`（`UInt8`：`bit 0 = noNewline`，`bit 1 = hasCombined`）
+    /// - `[30..32]`：`pad`（`UInt16`，固定为 `0`）
+    /// - `[32..36]`：`combinedIndex`（`UInt32`，仅 `hasCombined` 置位时有效）
+    private static let lineRecordStride = 36
+
+    /// 平面缓冲区行标记位：末尾缺少换行符。
+    private static let lineFlagNoNewline: UInt8 = 1 << 0
+
+    /// 平面缓冲区行标记位：存在组合 Diff 逐父元数据。
+    private static let lineFlagHasCombined: UInt8 = 1 << 1
+
+    /// 从 FFI 文件段与缓冲区上下文构造文件 Diff 模型。
+    private static func makeDiffFile(from file: FfiParsedDiffFile, context: DiffDecodeContext) -> DiffFile {
+        DiffFile(
+            id: Int(file.id),
+            headers: file.headers,
+            metadata: DiffFileMetadata(ffi: file.metadata),
+            isBinary: file.isBinary,
+            addedMode: file.addedMode,
+            deletedMode: file.deletedMode,
+            hunks: file.hunks.map { makeDiffHunk(from: $0, context: context) }
+        )
+    }
+
+    /// 从 FFI 差异块与缓冲区上下文构造 DiffHunk，原始块内容与行正文均按边界安全切片。
+    private static func makeDiffHunk(from hunk: FfiParsedDiffHunk, context: DiffDecodeContext) -> DiffHunk {
+        let rawStart = Int(hunk.rawStart)
+        let rawLen = Int(hunk.rawLen)
+        let rawContent =
+            if rawLen > 0, let patchBase = context.patchBase, rawStart + rawLen <= context.patchCount {
+                Data(bytes: patchBase + rawStart, count: rawLen)
+            } else {
+                Data()
+            }
+
+        let combinedRanges = hunk.combinedRanges?.map {
+            CombinedDiffRange(start: Int($0.start), count: Int($0.count))
+        }
+
+        return DiffHunk(
+            id: Int(hunk.id),
+            header: hunk.header,
+            oldStart: Int(hunk.oldStart),
+            newStart: Int(hunk.newStart),
+            lines: decodeDiffLines(start: Int(hunk.lineStart), count: Int(hunk.lineCount), context: context),
+            rawContent: rawContent,
+            combinedRanges: combinedRanges
+        )
+    }
+
+    /// 按块范围从 36 字节定长平面缓冲区单遍解码 `[DiffLine]`。
+    private static func decodeDiffLines(start: Int, count: Int, context: DiffDecodeContext) -> [DiffLine] {
+        guard count > 0, let blobBase = context.blobBase else {
+            return []
+        }
+
+        let endByteOffset = (start + count) * lineRecordStride
+
+        guard start >= 0, endByteOffset <= context.blobCount else {
+            return []
+        }
+
+        var lines: [DiffLine] = []
+        lines.reserveCapacity(count)
+        var offset = start * lineRecordStride
+
+        for _ in 0 ..< count {
+            lines.append(decodeDiffLine(at: offset, blobBase: blobBase, context: context))
+            offset += lineRecordStride
+        }
+
+        return lines
+    }
+
+    /// 从指定字节偏移读取单条 36 字节 Little-Endian 记录并构造 DiffLine。
+    private static func decodeDiffLine(
+        at offset: Int,
+        blobBase: UnsafeRawPointer,
+        context: DiffDecodeContext
+    ) -> DiffLine {
+        let lineID = Int(UInt32(littleEndian: blobBase.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+        let contentStart = Int(
+            UInt32(littleEndian: blobBase.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self))
+        )
+        let contentLen = Int(
+            UInt32(littleEndian: blobBase.loadUnaligned(fromByteOffset: offset + 8, as: UInt32.self))
+        )
+        let rawOldNumber = Int64(
+            littleEndian: blobBase.loadUnaligned(fromByteOffset: offset + 12, as: Int64.self)
+        )
+        let rawNewNumber = Int64(
+            littleEndian: blobBase.loadUnaligned(fromByteOffset: offset + 20, as: Int64.self)
+        )
+        let prefix = blobBase.load(fromByteOffset: offset + 28, as: UInt8.self)
+        let flags = blobBase.load(fromByteOffset: offset + 29, as: UInt8.self)
+        let combinedIndex = Int(
+            UInt32(littleEndian: blobBase.loadUnaligned(fromByteOffset: offset + 32, as: UInt32.self))
+        )
+
+        let content =
+            if contentLen > 0, let patchBase = context.patchBase, contentStart + contentLen <= context.patchCount {
+                Data(bytes: patchBase + contentStart, count: contentLen)
+            } else {
+                Data()
+            }
+
+        let combined: CombinedDiffLine?
+
+        if (flags & lineFlagHasCombined) != 0, context.combinedLines.indices.contains(combinedIndex) {
+            let ffiCombined = context.combinedLines[combinedIndex]
+            combined = CombinedDiffLine(
+                prefixes: Array(ffiCombined.prefixes),
+                numbers: ffiCombined.numbers.map(Int.init)
+            )
+        } else {
+            combined = nil
+        }
+
+        return DiffLine(
+            id: lineID,
+            prefix: prefix,
+            content: content,
+            oldNumber: rawOldNumber >= 0 ? Int(rawOldNumber) : nil,
+            newNumber: rawNewNumber >= 0 ? Int(rawNewNumber) : nil,
+            combined: combined,
+            noNewline: (flags & lineFlagNoNewline) != 0
+        )
+    }
+
+    /// 把 DiffLine 映射为忽略空白行匹配所需的 FFI 输入记录。
+    private static func makeMatchLineInput(_ line: DiffLine) -> FfiMatchLineInput {
+        FfiMatchLineInput(
+            id: Int64(line.id),
+            prefix: line.prefix,
+            content: line.content,
+            oldNumber: line.oldNumber.map(Int64.init),
+            newNumber: line.newNumber.map(Int64.init),
+            isCombined: line.combined != nil
+        )
+    }
+}
+
+extension WorkingCopyError {
+    /// 将 FFI 工作区错误映射为领域错误枚举。
+    fileprivate init(ffi error: FfiWorkingCopyError) {
+        switch error {
+        case .StaleSnapshot:
+            self = .staleSnapshot
+
+        case .MalformedDiff:
+            self = .malformedDiff
+
+        case .InvalidSelection:
+            self = .invalidSelection
+
+        case .UnsupportedFile:
+            self = .unsupportedFile
+
+        case .WhitespaceMismatch:
+            self = .whitespaceMismatch
+        }
     }
 }

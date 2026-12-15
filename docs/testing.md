@@ -2,8 +2,9 @@
 
 ## 自动测试
 
-`mise run test` 运行默认开启的测试：
+`mise run test` 先构建 debug 版 Rust 静态库与绑定，再串联运行 Rust 测试与默认开启的 Swift 测试：
 
+- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具的契约等价性测试
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
 - `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
 - `Tests/SpookyKitTests/`：领域解析与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
@@ -128,13 +129,16 @@ SPOOKY_GITHUB_TESTS=1 SPOOKY_GITHUB_TOKEN=<令牌> SPOOKY_GITHUB_REPOSITORY=<own
 
 ### 性能
 
-生成一个包含 10 万个文件、6 万个提交的临时仓库，检查首屏、历史分页的耗时与内存占用；须使用发布构建测量（调试构建的数字不能作为验收结果）；服务器上的场景另需 `SPOOKY_REMOTE_TESTS=1`：
+`PerformanceTests` 包含两类测量：一是生成包含 10 万个文件、6 万个提交的临时仓库，检查首屏与历史分页的耗时与内存占用（服务器场景另需 `SPOOKY_REMOTE_TESTS=1`）；二是 `largeDiffThroughput()`，测量 100 个文件约 5 万行大 Diff 的解析、按行补丁重组、行内词级 Diff 与 `PatchPreimage` 提取的吞吐与内存增量。
+
+须使用发布构建测量（调试构建的数字不能作为验收结果）；运行前先执行 `mise run rust:build-release`，确保链接 Release 优化的 Rust 静态库：
 
 ```sh
+mise run rust:build-release
 SPOOKY_PERFORMANCE_TESTS=1 swift test -c release -Xswiftc -enable-testing --filter PerformanceTests
 ```
 
-Swift 核心解耦前的 Release 基线取自 `119f0669` 的应用与核心库，客户端为 Apple M4、macOS 27.0.1、Xcode 27.2。两个场景在同一次运行中测量。
+客户端基线在 Apple M4、macOS 27.0.1、Xcode 27.2 上测量。10 万文件与 6 万提交仓库基线：
 
 | 场景 | 首屏 | 加载 6 万条历史 | 持有全部历史后的内存增量 |
 |---|---:|---:|---:|
@@ -142,3 +146,12 @@ Swift 核心解耦前的 Release 基线取自 `119f0669` 的应用与核心库�
 | SSH 服务器（解耦前 `119f0669`） | 1.588 s | — | — |
 | 本机（四层 target 解耦后） | 0.336 s | 11.307 s | 31 MiB |
 | SSH 服务器（四层 target 解耦后） | 1.340 s | — | — |
+| 本机（Stage 2 Rust 迁移前基线） | 0.254 s | — | 42 MiB |
+| 本机（Stage 2 Rust 迁移后） | 0.169–0.283 s | — | 30–31 MiB |
+
+`largeDiffThroughput()`（100 文件约 5 万行大 Diff）Stage 2 迁移前后对比：
+
+| 阶段 | 解析 Diff | 按行补丁重组 | 行内词级 Diff | `PatchPreimage` 提取 | 四项合计 | 内存增量 |
+|---|---:|---:|---:|---:|---:|---:|
+| Swift 基线（Stage 2 迁移前） | 18.82 ms | 0.67 ms | 47.39 ms | 21.82 ms | 88.70 ms | 21 MiB |
+| Rust 核心（Stage 2 迁移后） | 8.05–9.89 ms | 1.09–1.40 ms | 19.62–26.89 ms | 1.73–2.18 ms | 30.49–40.36 ms | 22 MiB |

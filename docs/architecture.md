@@ -1,8 +1,9 @@
 # 架构
 
-Spooky 的 Swift Package 包含五个产品 target。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
+Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rust workspace 通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入包含五个产品 target 的 Swift Package。`Rust 核心` ← `SpookyCoreFFI` / `SpookyCoreBindings` ← `SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的单向依赖链；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
-- 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议
+- Rust 跨平台核心（`crates/`）：包含纯领域核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
+- 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议；通过 `SpookyCoreBindings` 桥接调用 Rust 核心能力
 - 无头引擎 `SpookyEngine`：仅依赖 `SpookyDomain` 的跨平台状态机与协调器（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁块指纹行选区、书签树、运行配置与语法协调），通过增量事件流（`AsyncStream`）发布变化、以显式 `close()` 释放资源
 - macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、SSH 复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
 - App `Spooky`：薄 `@Observable` 桥接层与原生界面，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
@@ -13,6 +14,15 @@ Spooky 的 Swift Package 包含五个产品 target。`SpookyDomain` ← `SpookyE
 本文只写模块的划分与跨模块的设计；单个功能的实现细节写在对应代码的注释里。
 
 ## 模块
+
+### Rust 跨平台核心
+
+| 目录 | 职责 |
+|---|---|
+| `crates/spooky-core/` | 纯 Rust 领域核心库，零 UI 与 Apple 框架耦合；首批承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage` 与快照 SHA-256 指纹 |
+| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销 |
+| `crates/uniffi-bindgen/` | 构建期 UniFFI Swift 6 绑定生成器，生成本地 `SpookyCoreBindings` 与 `SpookyCoreFFI` |
+| `crates/licenses/` | 随包分发的 Rust 核心依赖第三方许可证，打包时拷入 App 的 `Contents/Resources/` 并在关于窗口展示 |
 
 ### SpookyDomain
 
@@ -109,6 +119,7 @@ Spooky 的 Swift Package 包含五个产品 target。`SpookyDomain` ← `SpookyE
 - 写命令经 `RepositoryOperationQueue` 按仓库串行；纯读取命令登记在 `RepositoryOperationQueue.isReadOnly`
 - 组合操作用 `GitRunner.writeTransaction` 持有仓库锁
 - 工作区的写入经 `WorkingCopyOperations` 发起：补丁以原始字节生成并核对快照，文件级操作的路径列表经字面 NUL 输入传递
+  - 状态解析、统一 Diff 与组合 Diff 解析、`DiffFileMetadata`、按行补丁重组、`InlineDiff`、`PatchPreimage` 与快照 SHA-256 指纹在 `crates/spooky-core` 中实现；`SpookyDomain/WorkingCopy/` 经 `SpookyCoreBindings` 桥接调用，`crates/spooky-ffi` 对状态记录与补丁块返回原输入字节偏移切片、对差异行写入 36 字节定长平面缓冲区，在降低跨 FFI 拷贝的同时保持上层零感知
   - 单文件 Diff 用字面包含与子项排除，只比较真实新旧路径；新旧路径互为祖先时，从当前完整状态确定旁支排除范围，每轮重新计算，路径比较使用 UTF-8 字节
   - 状态展示与快照共用严格记录解析；先验证完整输出再过滤，保留原始字段、重命名双 NUL 路径、记录顺序及同路径重复条目。旧重命名条目须匹配当前新旧路径和同一暂存侧
   - 一轮采样中的两侧逐字节补丁和忽略空白的显示补丁共用范围。前后目标状态不同立即拒绝；仅排除范围改变时丢弃整轮结果，最多完整重读一次。指纹只包含选项、所选原始状态及补丁，不包含旁支状态或排除计划

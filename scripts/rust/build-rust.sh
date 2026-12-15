@@ -1,0 +1,200 @@
+#!/bin/bash
+
+set -euo pipefail
+
+# 从脚本位置定位仓库根目录，Cargo 命令与相对路径都以它为基准。
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$project_root"
+
+profile="debug"
+arch="native"
+
+# 解析构建配置与目标架构参数。
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --profile)
+            if [[ $# -lt 2 ]]; then
+                echo "错误：--profile 需要指定 debug 或 release" >&2
+                exit 1
+            fi
+
+            profile="$2"
+            shift 2
+            ;;
+        --arch)
+            if [[ $# -lt 2 ]]; then
+                echo "错误：--arch 需要指定 arm64 或 native" >&2
+                exit 1
+            fi
+
+            arch="$2"
+            shift 2
+            ;;
+        *)
+            echo "错误：未知参数 $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$profile" in
+    debug | release)
+        ;;
+    *)
+        echo "错误：不支持的 --profile 值 “$profile”，请使用 debug 或 release" >&2
+        exit 1
+        ;;
+esac
+
+case "$arch" in
+    arm64)
+        host_arch="arm64"
+        ;;
+    native)
+        host_arch="$(uname -m)"
+        ;;
+    *)
+        echo "错误：不支持的 --arch 值 “$arch”，请使用 arm64 或 native" >&2
+        exit 1
+        ;;
+esac
+
+case "$host_arch" in
+    arm64)
+        rust_target="aarch64-apple-darwin"
+        slice="macos-arm64"
+        plist_arch="arm64"
+        ;;
+    x86_64)
+        rust_target="x86_64-apple-darwin"
+        slice="macos-x86_64"
+        plist_arch="x86_64"
+        ;;
+    *)
+        echo "错误：不支持的架构 “$host_arch”" >&2
+        exit 1
+        ;;
+esac
+
+tmp_dir=""
+
+# 退出时自动清理临时目录，避免残留中间生成文件。
+cleanup() {
+    if [[ -n "$tmp_dir" ]]; then
+        rm -rf "$tmp_dir"
+    fi
+}
+trap cleanup EXIT
+
+# 仅在目标文件不存在或内容有变化时覆盖写入，避免无谓刷新 mtime 触发 SwiftPM 重编。
+copy_if_changed() {
+    local src="$1"
+    local dst="$2"
+
+    mkdir -p "$(dirname "$dst")"
+
+    if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
+        return 0
+    fi
+
+    cp "$src" "$dst"
+}
+
+cargo_args=(build -p spooky-ffi --target "$rust_target")
+
+if [[ "$profile" == "release" ]]; then
+    cargo_args+=(--release)
+fi
+
+# 1. 编译静态库。
+cargo "${cargo_args[@]}"
+
+lib_path="${CARGO_TARGET_DIR:-$project_root/target}/$rust_target/$profile/libspooky_ffi.a"
+bindings_dir="$project_root/Generated/SpookyCoreBindings"
+xcframework_dir="$project_root/Generated/SpookyCoreFFI.xcframework"
+slice_dir="$xcframework_dir/$slice"
+
+# 检查是否已存在全部产物且无残留旧架构 slice 目录。
+has_stale_slice=false
+
+if [[ -d "$xcframework_dir" ]]; then
+    for entry in "$xcframework_dir"/*; do
+        [[ -d "$entry" ]] || continue
+
+        if [[ "$(basename "$entry")" != "$slice" ]]; then
+            has_stale_slice=true
+            break
+        fi
+    done
+fi
+
+xcframework_lib="$slice_dir/libspooky_ffi.a"
+swift_binding="$bindings_dir/SpookyCoreFFI.swift"
+header_file="$slice_dir/Headers/spooky_ffiFFI.h"
+modulemap_file="$slice_dir/Headers/module.modulemap"
+info_plist="$xcframework_dir/Info.plist"
+
+# 若全部 5 份产物齐全、无旧架构残留且静态库字节完全一致，直接跳过耗时的 uniffi-bindgen。
+if [[ "$has_stale_slice" == false ]] \
+    && [[ -f "$info_plist" ]] \
+    && [[ -f "$xcframework_lib" ]] \
+    && [[ -f "$header_file" ]] \
+    && [[ -f "$modulemap_file" ]] \
+    && [[ -f "$swift_binding" ]] \
+    && cmp -s "$lib_path" "$xcframework_lib"; then
+    exit 0
+fi
+
+tmp_dir="$(mktemp -d)"
+
+# 2. 基于静态库符号表生成 Swift 绑定、C 头文件与 modulemap。
+cargo run --quiet -p uniffi-bindgen -- generate \
+    --library "$lib_path" \
+    --language swift \
+    --out-dir "$tmp_dir"
+
+# 3. 构造标准 XCFramework 清单文件并按内容变更条件落盘。
+cat > "$tmp_dir/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AvailableLibraries</key>
+	<array>
+		<dict>
+			<key>HeadersPath</key>
+			<string>Headers</string>
+			<key>LibraryIdentifier</key>
+			<string>$slice</string>
+			<key>LibraryPath</key>
+			<string>libspooky_ffi.a</string>
+			<key>SupportedArchitectures</key>
+			<array>
+				<string>$plist_arch</string>
+			</array>
+			<key>SupportedPlatform</key>
+			<string>macos</string>
+		</dict>
+	</array>
+	<key>CFBundlePackageType</key>
+	<string>XFWK</string>
+	<key>XCFrameworkFormatVersion</key>
+	<string>1.0</string>
+</dict>
+</plist>
+EOF
+
+copy_if_changed "$tmp_dir/spooky_ffi.swift" "$swift_binding"
+copy_if_changed "$lib_path" "$xcframework_lib"
+copy_if_changed "$tmp_dir/spooky_ffiFFI.h" "$header_file"
+copy_if_changed "$tmp_dir/spooky_ffiFFI.modulemap" "$modulemap_file"
+copy_if_changed "$tmp_dir/Info.plist" "$info_plist"
+
+# 4. 切换架构后清理旧的无关 slice 目录。
+for entry in "$xcframework_dir"/*; do
+    [[ -d "$entry" ]] || continue
+
+    if [[ "$(basename "$entry")" != "$slice" ]]; then
+        rm -rf "$entry"
+    fi
+done

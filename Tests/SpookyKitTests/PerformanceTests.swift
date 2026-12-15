@@ -1,8 +1,11 @@
 import Darwin
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import SpookyMacAdapters
+
+// MARK: - PerformanceTests
 
 /// 大仓库验收：本机 2 秒、服务器 5 秒内读出首屏状态，历史逐页读到根提交时内存仍在 512 MB 以内。
 ///
@@ -176,5 +179,153 @@ struct PerformanceTests {
             try await fixture.remove()
             throw error
         }
+    }
+
+    /// 大 Diff 解析、按行构造补丁、行内词级比较与前像读取的吞吐与内存基线。
+    @Test("大 Diff 解析、补丁生成与行内比较吞吐")
+    func largeDiffThroughput() throws {
+        let patchData = Self.syntheticDiff()
+        let baseline = Self.footprint()
+        let totalStart = ContinuousClock.now
+
+        // 1. 解析全量大 Diff。
+        let parseStart = ContinuousClock.now
+        let diff = try RepositoryDiff(patch: patchData)
+        let parseDuration = parseStart.duration(to: .now)
+        #expect(diff.files.count == 100)
+
+        // 2. 对全部文件的首个块构造按行补丁（选中前 10 条变动行）。
+        let patchStart = ContinuousClock.now
+
+        for (fileIndex, file) in diff.files.enumerated() {
+            let firstHunk = try #require(file.hunks.first)
+            let selected = Set(firstHunk.lines.lazy.filter(\.isChange).prefix(10).map(\.id))
+            let path = file.metadata.rename?.newPath ?? "dir\(fileIndex % 10)/file\(fileIndex).swift"
+            let generated = try diff.patch(
+                path: path,
+                file: fileIndex,
+                hunk: 0,
+                selectedLines: selected,
+                reverse: false
+            )
+            #expect(!generated.isEmpty)
+        }
+
+        let patchDuration = patchStart.duration(to: .now)
+
+        // 3. 对全部文件的全部块计算行内词级高亮范围。
+        let inlineStart = ContinuousClock.now
+        var highlightCount = 0
+
+        for file in diff.files {
+            for hunk in file.hunks {
+                let ranges = InlineDiff.ranges(in: hunk)
+                highlightCount += ranges.values.reduce(0) { $0 + $1.count }
+            }
+        }
+
+        let inlineDuration = inlineStart.duration(to: .now)
+        #expect(highlightCount > 0)
+
+        // 4. 从全量补丁提取全部文件前像。
+        let preimageStart = ContinuousClock.now
+        let preimages = PatchPreimage.preimages(in: patchData)
+        let preimageDuration = preimageStart.duration(to: .now)
+        #expect(preimages.count == 100)
+
+        let totalDuration = totalStart.duration(to: .now)
+        let growth = withExtendedLifetime(diff) { Self.footprint() - baseline }
+        #expect(totalDuration < .seconds(5))
+        #expect(growth < 256 * 1024 * 1024)
+
+        // 性能测试把实测数值写进测试日志，供人工核对；只在显式开启性能测试时输出。
+        // swiftlint:disable:next no_direct_standard_out_logs
+        print(
+            "large diff parse: \(parseDuration), patch: \(patchDuration), "
+                + "inline: \(inlineDuration), preimages: \(preimageDuration), "
+                + "memory growth: \(growth / 1024 / 1024) MiB"
+        )
+    }
+}
+
+// MARK: - Private
+
+extension PerformanceTests {
+    /// 合成含 100 个文件、每个文件约 500 行的确定性统一 Diff，包含少量重命名与中英文混合修改行。
+    private static func syntheticDiff() -> Data {
+        let fileCount = 100
+        let hunksPerFile = 10
+        var output = Data()
+        output.reserveCapacity(3_200_000)
+
+        for fileIndex in 0 ..< fileCount {
+            let oldHash = String(format: "%040x", fileIndex + 1)
+            let newHash = String(format: "%040x", fileIndex + 10_001)
+            let newPath = "dir\(fileIndex % 10)/file\(fileIndex).swift"
+            let isRename = fileIndex.isMultiple(of: 20)
+            let oldPath = isRename ? "dir\(fileIndex % 10)/legacy\(fileIndex).swift" : newPath
+
+            var text = "diff --git a/\(oldPath) b/\(newPath)\n"
+
+            if isRename {
+                text += "similarity index 92%\n"
+                text += "rename from \(oldPath)\n"
+                text += "rename to \(newPath)\n"
+            }
+
+            text += "index \(oldHash)..\(newHash) 100644\n"
+            text += "--- a/\(oldPath)\n"
+            text += "+++ b/\(newPath)\n"
+
+            for hunkIndex in 0 ..< hunksPerFile {
+                text += syntheticHunk(fileIndex: fileIndex, hunkIndex: hunkIndex)
+            }
+
+            output.append(contentsOf: text.utf8)
+        }
+
+        return output
+    }
+
+    /// 合成单个包含上下文、成对中英文修改行以及纯增删行的统一 Diff 块，共 50 行。
+    private static func syntheticHunk(fileIndex: Int, hunkIndex: Int) -> String {
+        let start = hunkIndex * 60 + 1
+        var lines = ["@@ -\(start),35 +\(start),35 @@ func sample\(hunkIndex)() {"]
+
+        for row in 0 ..< 3 {
+            lines.append(" let contextA\(row) = \(fileIndex + row)")
+        }
+
+        for row in 0 ..< 4 {
+            lines.append("-let label\(row) = \"旧标签 oldLabel \(fileIndex)_\(hunkIndex)_\(row)\"")
+            lines.append("+let label\(row) = \"新标签 newLabel \(fileIndex)_\(hunkIndex)_\(row)\"")
+        }
+
+        for row in 0 ..< 4 {
+            lines.append(" let contextB\(row) = \"steady_\(row)\"")
+        }
+
+        for row in 0 ..< 6 {
+            lines.append("-let removedLine\(row) = \(row * 2)")
+        }
+
+        for row in 0 ..< 3 {
+            lines.append(" let contextC\(row) = true")
+        }
+
+        for row in 0 ..< 6 {
+            lines.append("+let addedLine\(row) = \(row * 3)")
+        }
+
+        for row in 0 ..< 4 {
+            lines.append("-let metric\(row) = computeValue(alpha: \(row), beta: \(hunkIndex))")
+            lines.append("+let metric\(row) = computeValue(gamma: \(row), beta: \(hunkIndex))")
+        }
+
+        for row in 0 ..< 11 {
+            lines.append(" let trailingContext\(row) = \(start + row)")
+        }
+
+        return lines.joined(separator: "\n") + "\n"
     }
 }

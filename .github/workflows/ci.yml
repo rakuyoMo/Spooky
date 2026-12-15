@@ -44,9 +44,17 @@ jobs:
 
       - uses: jdx/mise-action@v4
 
+      - name: 缓存 Rust 依赖与编译产物
+        uses: ./.github/actions/rust-build-cache
+        with:
+          cache-target: ${{ env.INCREMENTAL_BUILD }}
+
       - name: 缓存 Swift 编译产物
         if: env.INCREMENTAL_BUILD == 'true'
         uses: ./.github/actions/swift-build-cache
+
+      - name: 检查 Rust 代码规范
+        run: mise run rust:lint
 
       - name: 检查代码规范
         run: mise run swift:lint
@@ -75,6 +83,11 @@ jobs:
           restore-keys: swiftpm-${{ runner.os }}-
 
       - uses: jdx/mise-action@v4
+
+      - name: 缓存 Rust 依赖与编译产物
+        uses: ./.github/actions/rust-build-cache
+        with:
+          cache-target: ${{ env.INCREMENTAL_BUILD }}
 
       - name: 缓存 Swift 编译产物
         if: env.INCREMENTAL_BUILD == 'true'
@@ -124,6 +137,11 @@ jobs:
           restore-keys: swiftpm-${{ runner.os }}-
 
       - uses: jdx/mise-action@v4
+
+      - name: 缓存 Rust 依赖与编译产物
+        uses: ./.github/actions/rust-build-cache
+        with:
+          cache-target: 'false'
 
       - name: 缓存 Swift 编译产物
         if: env.INCREMENTAL_BUILD == 'true'

@@ -47,20 +47,16 @@ extension WorkingCopyOperations {
             guard before.status == after.status else { throw WorkingCopyError.staleSnapshot }
             guard before.hasSamePaths(as: after) else { continue }
 
-            var chunks = [Data(options.arguments.joined(separator: " ").utf8)]
-
             // 选项不同的快照即使补丁恰好相同也不互相冒充。
-            for data in [before.status, staged, unstaged] + (options.ignoresWhitespace ? [shown.staged, shown.unstaged] : []) {
-                chunks.append(Data("\(data.count):".utf8))
-                chunks.append(data)
-            }
+            let payloads = [before.status, staged, unstaged]
+                + (options.ignoresWhitespace ? [shown.staged, shown.unstaged] : [])
 
             return DiffContents(
                 staged: shown.staged,
                 unstaged: shown.unstaged,
                 exactStaged: staged,
                 exactUnstaged: unstaged,
-                fingerprint: runner.transport.crypto.sha256(chunks)
+                fingerprint: WorkingCopySnapshot.fingerprint(arguments: options.arguments, payloads: payloads)
             )
         }
 

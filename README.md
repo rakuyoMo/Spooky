@@ -9,6 +9,7 @@ A native Git client for macOS that works with repositories on your Mac and on yo
 [![CI](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml/badge.svg)](https://github.com/rakuyoMo/Spooky/actions/workflows/ci.yml)
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple&logoColor=white)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
+![Rust 1.100.1](https://img.shields.io/badge/Rust-1.100.1-000000?logo=rust&logoColor=white)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 </div>
@@ -34,7 +35,7 @@ Spooky requires a Mac with Apple silicon running macOS 15 or later.
 
 - Xcode with Swift 6.2 or later, on a macOS version supported by that Xcode. CI and releases build with the Xcode set by `DEVELOPER_DIR` in [`ci.yml`](.github/workflows/ci.yml). Use the same version to reproduce those builds
 
-- [mise](https://mise.jdx.dev), which runs the build, test, code style, release, and website tasks defined in `mise.toml`
+- [mise](https://mise.jdx.dev), which runs the build, test, code style, release, and website tasks defined in `mise.toml`, and automatically manages Rust `1.100.1` on macOS via `[tools]`
 
 ### Git and servers
 
@@ -76,6 +77,8 @@ swift run Spooky
 swift build --product SpookyCLI
 ```
 
+`mise run build`, `./scripts/bundle/build-app.sh`, and `mise run bundle` build the Rust static library and UniFFI Swift bindings automatically first. Before running `swift build` or `swift run` directly, run `mise run rust:build` so the generated XCFramework and bindings are up to date.
+
 `swift run` starts the bare executable, without the app icons, release notes, licenses, and localized permission prompts that come with an app bundle. Updates and system notifications are turned off as well.
 
 Build a development app when you need any of these, or when you want to open Spooky from the Finder or set its language separately in System Settings. Development and release app bundles include the CLI at `Contents/Helpers/spooky`:
@@ -97,9 +100,11 @@ mise run bundle
 
 ## Architecture
 
-Spooky is a Swift package with five production targets. `SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` form the app's dependency chain; `SpookyCLI` depends on `SpookyDomain` and `SpookyMacAdapters`:
+Spooky combines a Rust cross-platform core workspace (`crates/`) with a five-target Swift package (`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`, plus `SpookyCLI` depending on `SpookyDomain` and `SpookyMacAdapters`):
 
-- `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports
+- `crates/` (`spooky-core`, `spooky-ffi`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, and snapshot verification
+
+- `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports (bridging `WorkingCopy` core operations to `SpookyCoreBindings`)
 
 - `SpookyEngine`, in `Sources/SpookyEngine/`: headless application engine (`CoreEngine`, `RepositoryEngineHandle`) and core state machines (write queue, optimistic staging, undo stacks, diff hunk selection, bookmarks, settings, syntax coordination), publishing incremental `AsyncStream` events with explicit `close()` lifecycle
 
@@ -137,7 +142,7 @@ mise run test
 swift test --filter LocalizationTests
 ```
 
-- Tests use Swift Testing. Tests that use Git run in temporary repositories and ignore the system and user Git configuration
+- `mise run test` builds the debug Rust static library and runs both the Rust workspace tests (`cargo test --workspace`) and the default Swift Testing suites. Tests that use Git run in temporary repositories and ignore the system and user Git configuration
 
 - App tests make their windows transparent and turn off sheet animations, so nothing shows up on screen while they run
 
@@ -154,6 +159,8 @@ Tests that need a server, github.com, or a large repository are skipped unless y
 | `SPOOKY_REMOTE_TESTS=1` | Server tests, run against the SSH host alias `spooky-test` |
 | `SPOOKY_GITHUB_TESTS=1` | Pull request tests on a github.com test repository, together with `SPOOKY_GITHUB_TOKEN` and `SPOOKY_GITHUB_REPOSITORY` |
 | `SPOOKY_PERFORMANCE_TESTS=1` | Performance tests on a generated repository with 100,000 files and 60,000 commits |
+
+Run `mise run rust:build-release` before running Release performance tests (`SPOOKY_PERFORMANCE_TESTS=1`) so Swift links against the Release-optimized Rust static library.
 
 [Testing](docs/testing.md) (in Chinese) explains how to set them up and how to inspect CI test events.
 
@@ -241,21 +248,27 @@ GitHub Actions builds the website on pull requests that change it, and deploys i
 
 ## Code style
 
-The code style follows [RakuyoKit/swift](https://github.com/RakuyoKit/swift):
+The Swift code style follows [RakuyoKit/swift](https://github.com/RakuyoKit/swift), and Rust code follows `rustfmt` and `clippy`:
 
 ```sh
-# Format the code and fix what can be fixed automatically
+# Format Swift code and fix what can be fixed automatically
 mise run swift:format
 
-# Check the code style
+# Check Swift code style
 mise run swift:lint
+
+# Format Rust code
+mise run rust:fmt
+
+# Check Rust formatting and Clippy warnings
+mise run rust:lint
 ```
 
 SwiftLint runs in strict mode, so warnings fail the check too. The other coding conventions are in [AGENTS.md](AGENTS.md) (in Chinese).
 
 ## Contributing
 
-- Before opening a pull request, run `mise run swift:lint`, `mise run build`, and `mise run test`, and make sure they all pass. CI runs the same checks on every pull request and push to `main`, and bundles the app as well
+- Before opening a pull request, run `mise run swift:lint`, `mise run rust:lint`, `mise run build`, and `mise run test`, and make sure they all pass. CI runs the same checks on every pull request and push to `main`, and bundles the app as well
 
 - If you change the app, launch it and check that your change works
 
@@ -280,4 +293,9 @@ Spooky is licensed under the [GNU General Public License v3.0](LICENSE).
 - [One Dark Theme](https://github.com/one-dark/jetbrains-one-dark-theme), [Dracula for JetBrains](https://github.com/dracula/jetbrains), [Material Theme UI Lite](https://github.com/AtomMaterialUI/material-theme-ui-lite), and [Rakuyo’s Xcode themes](https://github.com/rakuyoMo/xcode-theme) provide built-in editor colors. The license notices ship with the app. [One Dark (ISC)](Sources/Spooky/Resources/OneDark-LICENSE.txt), [Dracula (MIT)](Sources/Spooky/Resources/Dracula-LICENSE.txt), [Material Theme UI Lite (MIT)](Sources/Spooky/Resources/MaterialThemeUILite-LICENSE.txt), [Mariana · Rakuyo (MIT)](Sources/Spooky/Resources/RakuyoXcodeTheme-LICENSE.txt)
 - [intellij-community](https://github.com/JetBrains/intellij-community), used for the default color of modified lines in the side-by-side diff. Licensed under the Apache License 2.0
 - [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.1, used to launch Git and other subprocesses. Licensed under the Apache License 2.0; the license ships with the app as `Contents/Resources/Subprocess-LICENSE.txt`
+- [uniffi-rs](https://github.com/mozilla/uniffi-rs) 0.33.0, used to generate Rust / Swift FFI bindings. Licensed under the MPL-2.0; the full license is in [`crates/licenses/uniffi-LICENSE.txt`](crates/licenses/uniffi-LICENSE.txt) and ships with the app
+- [sha2](https://github.com/RustCrypto/hashes) 0.11.3, used for snapshot SHA-256 verification in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/sha2-LICENSE.txt`](crates/licenses/sha2-LICENSE.txt) and ships with the app
+- [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0, used for Unicode character classification in inline diffing. Licensed under Apache-2.0; the full license is in [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt) and ships with the app
+- [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26, used for Unicode normalization in inline diffing. Dual-licensed under MIT / Unicode-3.0; the full license is in [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt) and ships with the app
+- [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) 1.14.0, used for grapheme and word segmentation in inline diffing. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/unicode-segmentation-LICENSE.txt`](crates/licenses/unicode-segmentation-LICENSE.txt) and ships with the app
 - [Inter](https://rsms.me/inter/) 4.001 and [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 2.004, used for the text in the promo videos. Licensed under the SIL Open Font License 1.1; the full licenses are in [`artifacts/promo/fonts/`](artifacts/promo/fonts/)

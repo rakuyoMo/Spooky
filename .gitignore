@@ -5,6 +5,10 @@
 .build/
 .swiftpm/
 
+# Rust 与生成的 FFI 产物
+/target/
+/Generated/
+
 # 发布 Bundle
 /build/
 
