@@ -83,13 +83,28 @@ public struct HistoryCommit: Sendable, Equatable, Identifiable {
     package static func parse(_ data: Data) throws -> [Self] {
         guard !data.isEmpty else { return [] }
         guard data.last == 0 else { throw RepositoryReadError.malformedOutput("log") }
-        let fields = data.dropLast().split(separator: 0, omittingEmptySubsequences: false)
-        guard fields.count.isMultiple(of: 10) else { throw RepositoryReadError.malformedOutput("log") }
 
-        return try stride(from: 0, to: fields.count, by: 10)
-            .map { start in
-                try Self(fields: fields[start ..< (start + 10)].map { String(decoding: $0, as: UTF8.self) })
+        // 从整页的连续字节中直接解码，每十个字段复用一次数组，保留空父列表与空正文。
+        return try data.withUnsafeBytes { bytes in
+            var commits: [Self] = []
+            var fields: [String] = []
+            fields.reserveCapacity(10)
+            var start = 0
+
+            for end in bytes.indices where bytes[end] == 0 {
+                fields.append(String(decoding: bytes[start ..< end], as: UTF8.self))
+                start = end + 1
+
+                if fields.count == 10 {
+                    commits.append(try Self(fields: fields))
+                    fields.removeAll(keepingCapacity: true)
+                }
             }
+
+            // 尾部残留字段说明最后一条提交被截断，整页都不能展示。
+            guard fields.isEmpty else { throw RepositoryReadError.malformedOutput("log") }
+            return commits
+        }
     }
 }
 
@@ -100,7 +115,17 @@ extension HistoryCommit {
     package init(fields values: [String]) throws {
         guard values.count == 10 else { throw RepositoryReadError.malformedOutput("log") }
 
-        let parents = values[2].split(separator: " ").map(String.init)
+        let parents: [String] =
+            if values[2].isEmpty {
+                []
+
+            } else if values[2].utf8.contains(32) {
+                values[2].split(separator: " ").map(String.init)
+
+            } else {
+                // 单父提交直接复用字段字符串，避免拆分后再复制哈希。
+                [values[2]]
+            }
 
         guard
             GitObjectID.isValid(values[0]), GitObjectID.isValid(values[1]),
@@ -396,6 +421,8 @@ public struct CommitDiff: Sendable, Equatable {
 package enum GitObjectID {
     /// 拒绝空值、选项和修订表达式，允许 Git 支持的动态哈希长度。
     package static func isValid(_ value: String) -> Bool {
-        value.count >= 4 && value.utf8.allSatisfy { (48 ... 57).contains($0) || (97 ... 102).contains($0) }
+        value.utf8.count >= 4 && value.utf8.allSatisfy {
+            (48 ... 57).contains($0) || (97 ... 102).contains($0)
+        }
     }
 }

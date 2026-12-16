@@ -185,6 +185,36 @@ fn resolve_max_fd() -> libc::c_int {
 
 /// 在 `fork` 之后为标准输入输出之外的已打开描述符设置 `FD_CLOEXEC`，防止宿主描述符泄漏给子进程。
 unsafe fn mark_inherited_fds_cloexec(max_fd: libc::c_int) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        // 在子进程里取快照，覆盖其它线程直到 fork 前一刻打开的描述符。
+        // Darwin 的 proc_pidinfo 直接进入内核，缓冲区放在栈上，避免在此处分配内存。
+        let mut entries = [std::mem::MaybeUninit::<libc::proc_fdinfo>::uninit(); 1024];
+        let capacity = std::mem::size_of_val(&entries) as libc::c_int;
+        let bytes = libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDLISTFDS,
+            0,
+            entries.as_mut_ptr().cast(),
+            capacity,
+        );
+
+        // 返回值恰好填满时无法区分完整列表与截断，和查询失败一样走逐个标记。
+        if bytes > 0 && bytes < capacity && bytes % libc::PROC_PIDLISTFD_SIZE == 0 {
+            let count = (bytes / libc::PROC_PIDLISTFD_SIZE) as usize;
+
+            for entry in &entries[..count] {
+                let fd = entry.assume_init_ref().proc_fd;
+
+                if fd >= 3 {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
+
+            return;
+        }
+    }
+
     #[cfg(target_os = "linux")]
     unsafe {
         // Linux 5.9+ 优先通过 close_range 一次标记区间描述符，不支持或失败时回退到逐个 fcntl。

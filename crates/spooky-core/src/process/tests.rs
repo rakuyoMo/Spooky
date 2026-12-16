@@ -143,6 +143,32 @@ fn native_arguments_pass_special_characters_without_shell_expansion() {
     assert_eq!(result.stdout, expected);
 }
 
+/// 稀疏的高位描述符也要在执行 Git 前关闭，父进程中的同一描述符保持可用。
+#[cfg(target_os = "macos")]
+#[test]
+fn child_does_not_inherit_sparse_descriptors() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    // F_DUPFD 创建一个允许跨 exec 继承的副本，特意在中间留出空洞。
+    let file = std::fs::File::open("/dev/null").unwrap();
+    let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 128) };
+    assert!(fd >= 128);
+
+    // 副本归测试独占，断言失败时也由 OwnedFd 回收。
+    let copy = unsafe { OwnedFd::from_raw_fd(fd) };
+    let request = base_request(
+        "/bin/test",
+        vec!["!".into(), "-e".into(), format!("/dev/fd/{fd}")],
+    );
+    let result = runtime().block_on(execute_local_process(request, CancelToken::new(), None));
+
+    assert_eq!(
+        result.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(unsafe { libc::fcntl(copy.as_raw_fd(), libc::F_GETFD) }, 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn stdin_supports_binary_bytes_file_path_and_closed_pipe_without_sigpipe() {

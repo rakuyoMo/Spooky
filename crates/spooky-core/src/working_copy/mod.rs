@@ -11,8 +11,8 @@ pub mod status;
 pub use combined_diff::{CombinedDiffLine, CombinedDiffRange};
 pub use diff::{
     MatchHunkInput, MatchLineInput, MatchedChanges, ParsedDiff, ParsedDiffFile, ParsedDiffHunk,
-    ParsedDiffLine, PatchHunkInput, PatchLineInput, WorkingCopyError, build_hunk_patch,
-    match_diff_changes, parse_repository_diff,
+    ParsedDiffLine, PatchHunkInput, WorkingCopyError, build_hunk_patch, match_diff_changes,
+    parse_repository_diff,
 };
 pub use diff_metadata::{
     DiffFileMetadata, DiffFileMode, DiffFileModeKind, DiffFileRename, parse_diff_file_metadata,

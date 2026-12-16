@@ -639,6 +639,7 @@ dependencies = [
  "flate2",
  "getrandom",
  "libc",
+ "memchr",
  "serde",
  "serde_json",
  "sha2",

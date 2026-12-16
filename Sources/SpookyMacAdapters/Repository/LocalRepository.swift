@@ -84,8 +84,10 @@ public enum RepositoryOpenError: Error, Sendable {
 }
 
 extension GitRunner {
-    /// 先校验所选 Git 程序的版本，再识别工作区；子目录和符号链接统一到同一根目录。
+    /// 并行读取 Git 版本与工作区根路径，优先报告程序和版本错误。
     public func openLocalRepository() async throws -> LocalRepository {
+        // 两条只读命令互不依赖。版本校验失败时，结构化并发会取消并回收路径查询。
+        async let repository = resolveLocalRepository()
         let version = try await versionResult()
 
         guard let parsed = GitVersion(output: version.standardOutput) else {
@@ -96,6 +98,11 @@ extension GitRunner {
             throw RepositoryOpenError.unsupportedGitVersion(version)
         }
 
+        return try await repository
+    }
+
+    /// 只在本机绝对路径执行根目录查询，子目录和符号链接统一到同一工作区。
+    private func resolveLocalRepository() async throws -> LocalRepository {
         guard case .local(let path) = location, path.hasPrefix("/") else {
             throw RepositoryOpenError.requiresLocalAbsolutePath
         }

@@ -1,8 +1,10 @@
 //! 单文件与多段 Git diff 的零拷贝解析、块级补丁重组与忽略空白行匹配。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::io::Write as _;
+
+use memchr::memchr_iter;
 
 use super::combined_diff::{
     CombinedDiffLine, CombinedDiffRange, is_file_header, parse_combined_hunk,
@@ -69,7 +71,7 @@ pub struct ParsedDiffLine {
     pub new_number: Option<i64>,
 
     /// 组合补丁的全部父前缀与列号；普通补丁为空。
-    pub combined: Option<CombinedDiffLine>,
+    pub combined: Option<Box<CombinedDiffLine>>,
 
     /// 原文件该行末尾没有换行符。
     pub no_newline: bool,
@@ -135,29 +137,6 @@ pub struct ParsedDiff {
     pub files: Vec<ParsedDiffFile>,
 }
 
-/// 重组补丁时描述单行原始字节与无换行标记的输入结构。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PatchLineInput {
-    /// 块内行序号。
-    pub id: i64,
-
-    /// 行前缀字节（空格、`+` 或 `-`）。
-    pub prefix: u8,
-
-    /// 不含前缀与换行符的原始行内容。
-    pub content: Vec<u8>,
-
-    /// 该行末尾是否紧跟 `\ No newline at end of file`。
-    pub no_newline: bool,
-}
-
-impl PatchLineInput {
-    /// 只有增删行（`+` / `-`）可以作为补丁改动行被选中。
-    pub fn is_change(&self) -> bool {
-        self.prefix == b'+' || self.prefix == b'-'
-    }
-}
-
 /// 重组单块补丁所需的块信息与所属文件模式上下文。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchHunkInput {
@@ -167,8 +146,8 @@ pub struct PatchHunkInput {
     /// 新版范围起点。
     pub new_start: i64,
 
-    /// 块内的全部行序列。
-    pub lines: Vec<PatchLineInput>,
+    /// 解析时保留的原始块，含块头、行前缀与无换行标记。
+    pub raw_content: Vec<u8>,
 
     /// 是否为多父组合块；组合块不可重组写回。
     pub is_combined: bool,
@@ -332,60 +311,69 @@ pub fn build_hunk_patch(
         return Err(WorkingCopyError::InvalidSelection);
     }
 
-    let all_changes: HashSet<i64> = hunk
-        .lines
-        .iter()
-        .filter(|line| line.is_change())
-        .map(|line| line.id)
-        .collect();
+    // 选区按块内行号递增消费。空选区代表全部改动，重复行号只应用一次。
+    let mut selection = selected_lines.to_vec();
+    selection.sort_unstable();
+    selection.dedup();
 
-    let selection: HashSet<i64> = if selected_lines.is_empty() {
-        all_changes.clone()
-    } else {
-        selected_lines.iter().copied().collect()
-    };
-
-    let all_selected_valid =
-        !selection.is_empty() && selection.iter().all(|id| all_changes.contains(id));
-
-    if !all_selected_valid {
-        return Err(WorkingCopyError::InvalidSelection);
-    }
-
-    let mut body = Vec::new();
+    let mut pending = selection.as_slice();
+    let mut body = Vec::with_capacity(hunk.raw_content.len());
     let mut old_count = 0i64;
     let mut new_count = 0i64;
+    let mut id = 0i64;
+    let mut changes = 0;
+    let mut included = false;
 
-    // 正向保留旧侧，反向保留新侧；未选中的改动变为上下文或从补丁移除。
-    for line in &hunk.lines {
-        let mut prefix = line.prefix;
+    // 跳过块头，直接借用原始字节。无换行标记跟随前一行的取舍，不占行号。
+    let mut ends = memchr_iter(b'\n', &hunk.raw_content);
+    let mut start = ends.next().ok_or(WorkingCopyError::MalformedDiff)? + 1;
 
-        if line.is_change() && !selection.contains(&line.id) {
-            let skipped_prefix = if reverse { b'-' } else { b'+' };
+    for end in ends {
+        let raw = &hunk.raw_content[start..=end];
+        start = end + 1;
 
-            if prefix == skipped_prefix {
-                continue;
+        if raw[0] == b'\\' && &raw[..raw.len() - 1] == NO_NEWLINE_MARKER {
+            if included {
+                body.extend_from_slice(raw);
             }
 
-            prefix = b' ';
+            continue;
         }
 
-        if prefix != b'+' {
-            old_count += 1;
+        let mut prefix = raw[0];
+        included = true;
+
+        if matches!(prefix, b'+' | b'-') {
+            changes += 1;
+
+            if pending.first() == Some(&id) {
+                pending = &pending[1..];
+            } else if !selection.is_empty() {
+                // 正向保留旧侧，反向保留新侧；对应的未选行转为上下文。
+                included = prefix != if reverse { b'-' } else { b'+' };
+                prefix = b' ';
+            }
+        } else if prefix != b' ' {
+            return Err(WorkingCopyError::MalformedDiff);
         }
 
-        if prefix != b'-' {
-            new_count += 1;
-        }
+        id += 1;
 
-        body.push(prefix);
-        body.extend_from_slice(&line.content);
-        body.push(b'\n');
-
-        if line.no_newline {
-            body.extend_from_slice(NO_NEWLINE_MARKER);
-            body.push(b'\n');
+        if included {
+            old_count += i64::from(prefix != b'+');
+            new_count += i64::from(prefix != b'-');
+            body.push(prefix);
+            body.extend_from_slice(&raw[1..]);
         }
+    }
+
+    if start != hunk.raw_content.len() {
+        return Err(WorkingCopyError::MalformedDiff);
+    }
+
+    // 上下文行、负数与越界行都无法被消费，拒绝写出部分命中的选区。
+    if changes == 0 || !pending.is_empty() {
+        return Err(WorkingCopyError::InvalidSelection);
     }
 
     // 目标侧的行号是唯一锚点，另一侧按本块实际增量重算，避免前序块的偏移泄漏。
@@ -407,13 +395,13 @@ pub fn build_hunk_patch(
         anchor.max(1)
     };
 
-    let entire_file = hunk.is_single_hunk && selection == all_changes;
+    let entire_file = hunk.is_single_hunk && (selection.is_empty() || selection.len() == changes);
     let old_absent = hunk.added_mode.is_some() && (!reverse || entire_file);
     let new_absent = hunk.deleted_mode.is_some() && (reverse || entire_file);
-    let old_path = quoted_path(&format!("a/{path}"));
-    let new_path = quoted_path(&format!("b/{path}"));
+    let old_path = quoted_path("a/", path);
+    let new_path = quoted_path("b/", path);
 
-    let mut patch = Vec::new();
+    let mut patch = Vec::with_capacity(body.len() + old_path.len() * 4 + 128);
     let _ = writeln!(patch, "diff --git {old_path} {new_path}");
 
     if old_absent && let Some(mode) = &hunk.added_mode {
@@ -678,8 +666,7 @@ fn split_line_spans(content: &[u8]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = 0usize;
 
-    while let Some(relative) = content[start..].iter().position(|&byte| byte == b'\n') {
-        let end = start + relative;
+    for end in memchr_iter(b'\n', content) {
         spans.push((start, end));
         start = end + 1;
     }
@@ -689,9 +676,11 @@ fn split_line_spans(content: &[u8]) -> Vec<(usize, usize)> {
 }
 
 /// 按 Git C 风格引号格式对路径 UTF-8 字节编码，控制字符与非 ASCII 字节转成三位八进制。
-fn quoted_path(path: &str) -> String {
-    let mut result = String::with_capacity(path.len() + 2);
+fn quoted_path(prefix: &str, path: &str) -> String {
+    let mut result = String::with_capacity(prefix.len() + path.len() + 2);
     result.push('"');
+
+    result.push_str(prefix);
 
     for byte in path.bytes() {
         match byte {
@@ -791,26 +780,8 @@ mod tests {
         let hunk = PatchHunkInput {
             old_start: 1,
             new_start: 1,
-            lines: vec![
-                PatchLineInput {
-                    id: 0,
-                    prefix: b' ',
-                    content: b"ctx".to_vec(),
-                    no_newline: false,
-                },
-                PatchLineInput {
-                    id: 1,
-                    prefix: b'-',
-                    content: b"old1".to_vec(),
-                    no_newline: false,
-                },
-                PatchLineInput {
-                    id: 2,
-                    prefix: b'+',
-                    content: b"new1".to_vec(),
-                    no_newline: true,
-                },
-            ],
+            raw_content: b"@@ -1,2 +1,2 @@\n ctx\n-old1\n+new1\n\\ No newline at end of file\n"
+                .to_vec(),
             is_combined: false,
             is_single_hunk: true,
             added_mode: None,
@@ -835,20 +806,7 @@ mod tests {
         let added_partial = PatchHunkInput {
             old_start: 0,
             new_start: 1,
-            lines: vec![
-                PatchLineInput {
-                    id: 0,
-                    prefix: b'+',
-                    content: b"one".to_vec(),
-                    no_newline: false,
-                },
-                PatchLineInput {
-                    id: 1,
-                    prefix: b'+',
-                    content: b"two".to_vec(),
-                    no_newline: false,
-                },
-            ],
+            raw_content: b"@@ -0,0 +1,2 @@\n+one\n+two\n".to_vec(),
             is_combined: false,
             is_single_hunk: true,
             added_mode: Some("100644".to_owned()),
@@ -866,6 +824,42 @@ mod tests {
             build_hunk_patch("f.txt", &hunk, &[0], false),
             Err(WorkingCopyError::InvalidSelection)
         );
+    }
+
+    /// 无换行标记依附于前一行，跳过该行时不能误写标记或挤占后续行号。
+    #[test]
+    fn selected_patch_preserves_bytes_and_marker_ownership() {
+        let hunk = PatchHunkInput {
+            old_start: 1,
+            new_start: 1,
+            raw_content: b"@@ -1,2 +1,2 @@\n\
+                \x20ctx\r\n\
+                -\xff\n\
+                \\ No newline at end of file\n\
+                +new\n\
+                \\ No newline at end of file\n"
+                .to_vec(),
+            is_combined: false,
+            is_single_hunk: true,
+            added_mode: None,
+            deleted_mode: None,
+        };
+
+        // 反向仅选新增行时，删除行和它的标记一起消失。
+        let reverse = build_hunk_patch("f", &hunk, &[2], true).unwrap();
+        assert!(reverse.ends_with(b" ctx\r\n+new\n\\ No newline at end of file\n"));
+
+        // 无序、重复的行号与全选等价，原始字节应逐字节保留。
+        let all = build_hunk_patch("f", &hunk, &[2, 1, 2], false).unwrap();
+        assert_eq!(all, build_hunk_patch("f", &hunk, &[], false).unwrap());
+        assert!(all.ends_with(&hunk.raw_content));
+
+        for selection in [[1, 3], [1, -1], [0, 2]] {
+            assert_eq!(
+                build_hunk_patch("f", &hunk, &selection, false),
+                Err(WorkingCopyError::InvalidSelection)
+            );
+        }
     }
 
     /// 校验忽略空白匹配要求逐字节相等、非组合且全部落在同一个块中。

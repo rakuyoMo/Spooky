@@ -231,10 +231,10 @@ impl CombinedLineCounter {
             content_len,
             old_number,
             new_number,
-            combined: Some(CombinedDiffLine {
+            combined: Some(Box::new(CombinedDiffLine {
                 prefixes: columns.to_vec(),
                 numbers: self.numbers.clone(),
-            }),
+            })),
             no_newline: false,
         })
     }
