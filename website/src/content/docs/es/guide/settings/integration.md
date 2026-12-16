@@ -208,6 +208,8 @@ Por ejemplo, Alacritty funciona con :ui[customTerminal.method.runProgram] en los
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[El diálogo Otro terminal configurado para Alacritty. Los repositorios locales y de servidor usan los dos Ejecutar el programa. El programa es el ejecutable dentro de Alacritty.app, y los argumentos son `--working-directory {directory}` y `-e /bin/sh -c {command}`. Los botones son para cancelar y guardar.]{name="settings-terminal-other" frame="dialog"}
+
 Con :ui[customTerminal.method.launchOnly], :ui[action.openTerminal] muestra primero la ruta de la carpeta, o el comando SSH en un repositorio de servidor, con un botón para copiarlo. Abre el terminal desde ahí y pégalo.
 
 Spooky guarda un solo terminal adicional. Para cambiarlo, vuelve a elegir :ui[settings.terminal.other].

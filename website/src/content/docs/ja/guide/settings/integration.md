@@ -208,6 +208,8 @@ Spooky がターミナルや iTerm を初めて開くとき、または Rex で�
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[Alacritty 用に設定した「その他のターミナル」ダイアログ。ローカルリポジトリとサーバリポジトリはどちらも「プログラムを実行」で、起動プログラムは Alacritty.app 内の実行ファイル、引数はそれぞれ `--working-directory {directory}` と `-e /bin/sh -c {command}` です。ボタンは「キャンセル」と「保存」です。]{name="settings-terminal-other" frame="dialog"}
+
 :ui[customTerminal.method.launchOnly] の場合、:ui[action.openTerminal] はまずフォルダのパス（サーバリポジトリでは SSH コマンド）とコピーボタンを表示します。そこからターミナルを開いて、ペーストします。
 
 Spooky が保存するその他のターミナルは 1 つです。変更するには、もう一度 :ui[settings.terminal.other] を選びます。

@@ -208,6 +208,8 @@ Spooky 第一次開啟 Terminal、iTerm 或用 Rex 開啟伺服器儲存庫時�
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[為 Alacritty 設定的其他終端機對話框。本機儲存庫與伺服器儲存庫都選了「執行程式」，啟動程式是 Alacritty.app 裡的執行檔，參數分別是 `--working-directory {directory}` 與 `-e /bin/sh -c {command}`。按鈕是「取消」與「儲存」。]{name="settings-terminal-other" frame="dialog"}
+
 選 :ui[customTerminal.method.launchOnly] 時，:ui[action.openTerminal] 會先顯示資料夾路徑（伺服器儲存庫是 SSH 指令）和拷貝按鈕。從那裡開啟終端機，再貼上。
 
 Spooky 只儲存一個其他終端機。要修改，再選一次 :ui[settings.terminal.other]。

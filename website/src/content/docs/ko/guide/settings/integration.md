@@ -208,6 +208,8 @@ Spooky가 터미널이나 iTerm을 처음 열거나 Rex에서 서버 저장소�
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[Alacritty로 설정한 기타 터미널 대화상자. 로컬 저장소와 서버 저장소 모두 프로그램 실행을 선택했고, 실행 프로그램은 Alacritty.app 안의 실행 파일, 인수는 각각 `--working-directory {directory}`와 `-e /bin/sh -c {command}`입니다. 버튼은 취소와 저장입니다.]{name="settings-terminal-other" frame="dialog"}
+
 :ui[customTerminal.method.launchOnly]를 고르면 :ui[action.openTerminal]이 먼저 폴더 경로(서버 저장소는 SSH 명령)와 복사 버튼을 보여 줍니다. 거기서 터미널을 열고 붙여넣습니다.
 
 Spooky는 기타 터미널을 하나만 저장합니다. 바꾸려면 :ui[settings.terminal.other]를 다시 선택합니다.

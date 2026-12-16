@@ -208,6 +208,8 @@ Spooky 第一次打开 Terminal、iTerm 或用 Rex 打开服务器仓库时，ma
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[为 Alacritty 设置的其他终端对话框。本机仓库与服务器仓库都选了 “运行程序”，启动程序是 Alacritty.app 里的可执行文件，参数分别是 `--working-directory {directory}` 与 `-e /bin/sh -c {command}`。按钮是 “取消” 与 “保存”。]{name="settings-terminal-other" frame="dialog"}
+
 选 :ui[customTerminal.method.launchOnly] 时，:ui[action.openTerminal] 会先显示文件夹路径（服务器仓库是 SSH 命令）和复制按钮。从那里打开终端，再粘贴进去。
 
 Spooky 只保存一个其他终端。要修改，再选一次 :ui[settings.terminal.other]。

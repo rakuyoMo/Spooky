@@ -208,6 +208,8 @@ For example, Alacritty works with :ui[customTerminal.method.runProgram] on both 
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[The Other Terminal dialog set up for Alacritty. Local repositories and Server repositories both use Run Program. The program is the executable inside Alacritty.app, and the arguments are `--working-directory {directory}` and `-e /bin/sh -c {command}`. The buttons are Cancel and Save.]{name="settings-terminal-other" frame="dialog"}
+
 With :ui[customTerminal.method.launchOnly], :ui[action.openTerminal] first shows the folder path, or the SSH command for a server repository, with a button to copy it. Open the terminal from there, then paste it in.
 
 Spooky keeps one other terminal. To change it, choose :ui[settings.terminal.other] again.

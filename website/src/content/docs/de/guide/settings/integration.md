@@ -208,6 +208,8 @@ Alacritty zum Beispiel funktioniert auf beiden Seiten mit :ui[customTerminal.met
 - :ui[customTerminal.local] `--working-directory {directory}`
 - :ui[customTerminal.remote] `-e /bin/sh -c {command}`
 
+::screenshot[Das Dialogfenster „Anderes Terminal“, eingerichtet für Alacritty. Lokale Repositorys und Server-Repositorys verwenden beide „Programm ausführen“. Das Programm ist die ausführbare Datei in Alacritty.app, die Argumente sind `--working-directory {directory}` und `-e /bin/sh -c {command}`. Die Tasten dienen zum Abbrechen und zum Sichern.]{name="settings-terminal-other" frame="dialog"}
+
 Mit :ui[customTerminal.method.launchOnly] zeigt :ui[action.openTerminal] zuerst den Pfad des Ordners, bei einem Server-Repository den SSH-Befehl, mit einer Taste zum Kopieren. Öffnen Sie dort das Terminal und fügen Sie ihn ein.
 
 Spooky merkt sich nur ein anderes Terminal. Um es zu ändern, wählen Sie erneut :ui[settings.terminal.other].
