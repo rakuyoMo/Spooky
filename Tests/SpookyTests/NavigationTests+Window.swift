@@ -311,8 +311,15 @@ extension NavigationTests {
         let moved = fixture.root.appending(path: "moved", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: fixture.directory, to: moved)
 
+        // 仓库视图的外层分栏被丢失页换下之前先记下
+        let repositorySplit = try #require(controller.outerSplit)
+
         let retryMissing = controller.showMissingRepository(fixture.location, reason: .notFound)
         let page = controller.window?.contentViewController
+
+        // 换下的分栏不再带共用的 autosave 名称，不会再写共用的分栏记录
+        #expect(repositorySplit.splitView.autosaveName == nil)
+
         await retryMissing.value
 
         #expect(controller.window?.contentViewController === page)

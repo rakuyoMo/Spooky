@@ -201,7 +201,7 @@ Pour utiliser un terminal absent de la liste, choisissez :ui[settings.terminal.o
 | :ui[customTerminal.method.runProgram] | Exécute un programme avec les arguments que vous saisissez. Quand vous sélectionnez l’app, le programme devient l’exécutable de l’app. |
 | :ui[customTerminal.method.launchOnly] | Ouvre seulement l’app. |
 
-Dans les arguments, `{directory}` devient le dossier sur ce Mac, et `{command}` la commande SSH qui ouvre une session sur le serveur et se place dans le dossier. Chacun est transmis comme un argument entier, même avec des espaces ou des guillemets, donc ne les mettez pas entre guillemets. Les arguments sont séparés aux espaces, et les guillemets qu’ils contiennent ne sont pas interprétés.
+Dans les arguments, `{directory}` devient le dossier sur ce Mac, et `{command}` la commande SSH qui ouvre une session sur le serveur et se place dans le dossier. Chacun est transmis comme un argument entier, même avec des espaces ou des guillemets, il est donc inutile de les mettre entre guillemets. Les arguments sont séparés aux espaces. Pour garder des espaces dans un même argument, mettez-le entre guillemets simples ou doubles.
 
 Par exemple, Alacritty fonctionne avec :ui[customTerminal.method.runProgram] des deux côtés :
 

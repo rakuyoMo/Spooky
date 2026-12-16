@@ -201,7 +201,7 @@ Spooky 第一次打开 Terminal、iTerm 或用 Rex 打开服务器仓库时，ma
 | :ui[customTerminal.method.runProgram] | 用你填的参数运行一个程序。选好 App 时，程序会填成这个 App 自己的可执行文件。 |
 | :ui[customTerminal.method.launchOnly] | 只打开 App。 |
 
-参数里的 `{directory}` 换成这台 Mac 上的文件夹，`{command}` 换成登录服务器并进入文件夹的 SSH 命令。它们各自作为一个完整的参数传入，含空格或引号也一样，所以不用再加引号。参数按空格切开，里面的引号不做解析。
+参数里的 `{directory}` 换成这台 Mac 上的文件夹，`{command}` 换成登录服务器并进入文件夹的 SSH 命令。它们各自作为一个完整的参数传入，含空格或引号也一样，所以不用再加引号。参数按空格切开；要让一个参数里带空格，用单引号或双引号括起来。
 
 比如 Alacritty，两边都选 :ui[customTerminal.method.runProgram]：
 

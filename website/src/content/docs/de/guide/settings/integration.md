@@ -201,7 +201,7 @@ Um ein Terminal zu verwenden, das nicht in der Liste steht, wählen Sie im Menü
 | :ui[customTerminal.method.runProgram] | Führt ein Programm mit den Argumenten aus, die Sie eingeben. Wenn Sie die App auswählen, wird das Programm auf die ausführbare Datei der App gesetzt. |
 | :ui[customTerminal.method.launchOnly] | Öffnet nur die App. |
 
-In den Argumenten wird `{directory}` durch den Ordner auf diesem Mac ersetzt und `{command}` durch den SSH-Befehl, der sich beim Server anmeldet und in den Ordner wechselt. Beide werden jeweils als ein ganzes Argument übergeben, auch mit Leerzeichen oder Anführungszeichen darin. Setzen Sie sie also nicht in Anführungszeichen. Die Argumente werden an Leerzeichen getrennt, Anführungszeichen darin werden nicht ausgewertet.
+In den Argumenten wird `{directory}` durch den Ordner auf diesem Mac ersetzt und `{command}` durch den SSH-Befehl, der sich beim Server anmeldet und in den Ordner wechselt. Beide werden jeweils als ein ganzes Argument übergeben, auch mit Leerzeichen oder Anführungszeichen darin. Sie müssen sie also nicht in Anführungszeichen setzen. Die Argumente werden an Leerzeichen getrennt. Soll ein Argument selbst Leerzeichen enthalten, setzen Sie es in einfache oder doppelte Anführungszeichen.
 
 Alacritty zum Beispiel funktioniert auf beiden Seiten mit :ui[customTerminal.method.runProgram]:
 
