@@ -1633,6 +1633,7 @@
 "review.sort.date" = "最后更新";
 "review.sort.ascending" = "升序";
 "review.sort.descending" = "降序";
+"review.search.branchName" = "分支名";
 "review.empty" = "没有可整理的分支";
 "review.status.mergeable" = "可以并入所选的基准分支";
 "review.status.conflicts" = "并入所选的基准分支会产生冲突";

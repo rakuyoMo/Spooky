@@ -37,7 +37,7 @@ Die Filtertaste oben rechts zeigt nur einen Teil der Branches:
 
 Die Taste für die Darstellungsoptionen daneben sortiert die Liste nach :ui[review.sort.name] oder :ui[review.sort.date], in der Reihenfolge :ui[review.sort.ascending] oder :ui[review.sort.descending]. Spooky merkt sich Filter und Reihenfolge.
 
-Wenn ein Branch ausgewählt ist, durchsuchen Sie seinen Vergleich über das Suchfeld in der Symbolleiste: Wählen Sie im Lupenmenü einen Bereich unter :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] oder :ui[history.search.untilDate]) oder unter :ui[history.changeset] (:ui[history.search.fileName] oder :ui[history.search.path]). Sobald Sie tippen, wechselt Spooky automatisch zum passenden Tab.
+Das Suchfeld in der Symbolleiste filtert die Liste zunächst nach :ui[review.search.branchName], lokale Branches ebenso wie `origin`-Remote-Branches. Ein Branch passt, wenn sein Name die eingegebenen Zeichen in dieser Reihenfolge enthält, auch mit anderen Zeichen dazwischen. Ist genau ein Branch ausgewählt, können Sie im Lupenmenü zur Suche in seinem Vergleich wechseln: Wählen Sie einen Bereich unter :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] oder :ui[history.search.untilDate]) oder unter :ui[history.changeset] (:ui[history.search.fileName] oder :ui[history.search.path]). Sobald Sie dann tippen, wechselt Spooky automatisch zum passenden Tab.
 
 ## Details {#details}
 

@@ -231,6 +231,7 @@ final class RepositorySession {
                 history.clearSearch()
                 history.clearFileSearch()
                 branchesReview.comparison.clearAllSearch()
+                branchesReview.clearSearch()
                 pullRequests.comparison.clearAllSearch()
             }
         }

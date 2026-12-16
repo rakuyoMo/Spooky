@@ -1633,6 +1633,7 @@
 "review.sort.date" = "最後更新";
 "review.sort.ascending" = "遞增";
 "review.sort.descending" = "遞減";
+"review.search.branchName" = "分支名稱";
 "review.empty" = "沒有可整理的分支";
 "review.status.mergeable" = "可以併入所選的基準分支";
 "review.status.conflicts" = "併入所選的基準分支會產生衝突";

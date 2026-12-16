@@ -1633,6 +1633,7 @@
 "review.sort.date" = "Dernière mise à jour";
 "review.sort.ascending" = "Croissant";
 "review.sort.descending" = "Décroissant";
+"review.search.branchName" = "Nom de la branche";
 "review.empty" = "Aucune branche à passer en revue";
 "review.status.mergeable" = "Peut être fusionnée dans la branche de base choisie";
 "review.status.conflicts" = "La fusion dans la branche de base choisie provoque des conflits";

@@ -37,7 +37,7 @@ description: "ローカルブランチと origin リモートブランチをベ�
 
 隣の表示設定ボタンは、一覧を :ui[review.sort.name] または :ui[review.sort.date] で、:ui[review.sort.ascending] または :ui[review.sort.descending] に並べ替えます。Spooky はフィルタと並び順の両方を覚えています。
 
-ブランチを選択した状態でツールバーの検索フィールドを使うと、その比較結果を検索できます。虫眼鏡メニューから :ui[compare.commits] の範囲（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate]、:ui[history.search.untilDate]）、または :ui[history.changeset] の範囲（:ui[history.search.fileName]、:ui[history.search.path]）を選びます。検索語を入力すると、対応するタブへ自動で切り替わります。
+ツールバーの検索フィールドは、最初は :ui[review.search.branchName] で一覧を絞り込みます。ローカルブランチと `origin` リモートブランチの両方が対象です。入力した文字がその順にブランチ名に含まれていれば、間に別の文字があっても一致します。ブランチを 1 つ選択すると、虫眼鏡メニューからその比較結果の検索に切り替えられます。:ui[compare.commits] の範囲（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate]、:ui[history.search.untilDate]）、または :ui[history.changeset] の範囲（:ui[history.search.fileName]、:ui[history.search.path]）を選びます。このとき検索語を入力すると、対応するタブへ自動で切り替わります。
 
 ## 詳細 {#details}
 

@@ -1633,6 +1633,7 @@
 "review.sort.date" = "Last Updated";
 "review.sort.ascending" = "Ascending";
 "review.sort.descending" = "Descending";
+"review.search.branchName" = "Branch Name";
 "review.empty" = "No Branches to Review";
 "review.status.mergeable" = "Can be merged into the selected base branch";
 "review.status.conflicts" = "Merging into the selected base branch leads to conflicts";

@@ -1633,6 +1633,7 @@
 "review.sort.date" = "Última actualización";
 "review.sort.ascending" = "Ascendente";
 "review.sort.descending" = "Descendente";
+"review.search.branchName" = "Nombre de la rama";
 "review.empty" = "No hay ramas que revisar";
 "review.status.mergeable" = "Se puede fusionar en la rama base seleccionada";
 "review.status.conflicts" = "Fusionar en la rama base seleccionada produce conflictos";

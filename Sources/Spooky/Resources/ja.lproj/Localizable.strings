@@ -1633,6 +1633,7 @@
 "review.sort.date" = "最終更新";
 "review.sort.ascending" = "昇順";
 "review.sort.descending" = "降順";
+"review.search.branchName" = "ブランチ名";
 "review.empty" = "整理するブランチはありません";
 "review.status.mergeable" = "選択したベースブランチにマージできます";
 "review.status.conflicts" = "選択したベースブランチにマージすると競合が発生します";
