@@ -25,8 +25,8 @@ struct BranchesReviewSummary: View {
 
                 Spacer(minLength: 4)
 
-                // 头像取分支顶端提交的作者
-                if let tip = comparison.commits.first {
+                // 头像取未过滤分支顶端提交的作者，搜索提交时不闪动
+                if let tip = comparison.unfilteredCommits.first {
                     InitialsAvatar(name: tip.author, email: tip.authorEmail, size: 80)
                 }
             }
@@ -53,7 +53,7 @@ struct BranchesReviewSummary: View {
     /// 贡献者（没有自己的提交时不列）、最后更新、跟踪与合并状态。
     @ViewBuilder
     private var rows: some View {
-        let contributors = Self.contributors(session.branchesReview.comparison.commits)
+        let contributors = Self.contributors(session.branchesReview.comparison.unfilteredCommits)
 
         if !contributors.isEmpty {
             row("review.summary.contributors", value: contributors)
@@ -66,9 +66,11 @@ struct BranchesReviewSummary: View {
             )
         }
 
-        GridRow(alignment: .firstTextBaseline) {
-            label("review.summary.tracking")
-            tracking
+        if branch.isLocal {
+            GridRow(alignment: .firstTextBaseline) {
+                label("review.summary.tracking")
+                tracking
+            }
         }
 
         if let divergence, let base = session.branchesReview.base {

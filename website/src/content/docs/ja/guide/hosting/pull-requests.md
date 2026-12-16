@@ -46,6 +46,8 @@ Spooky は、リポジトリのリモートについて、GitHub のプルリク
 
 :ui[pullRequests.changeset] のファイルは、[2 つのリビジョンを比較する](/guide/history/commit-details/#compare) ときと同じように扱えます。
 
+リクエストのコミットがリポジトリにある状態では、ツールバーの検索フィールドを使って :ui[compare.commits] からコミットを検索したり、:ui[history.changeset] から変更ファイルを絞り込んだりできます。検索語を入力すると、対応するタブへ自動で切り替わります。コミットをダブルクリックしてウインドウ全体の詳細を開くと、本文を含むメッセージ全体が表示され、ツールバーの検索は :ui[history.changeset] のみが対象になります。
+
 会話では、コミットをダブルクリックするか <kbd>Return</kbd> を押すと、そのコミットが開きます。コミットを右クリックすると、ハッシュをコピーできます。本文中のリンクをクリックすると、リンク先が開きます。
 
 :ui[pullRequests.commits] と :ui[pullRequests.changeset] には、リクエストのコミットが自分のリポジトリにあることが必要です。まだない場合は、:ui[pullRequests.fetch] をクリックします。Spooky は、ブランチを変えずにリモートからコミットを取得します。

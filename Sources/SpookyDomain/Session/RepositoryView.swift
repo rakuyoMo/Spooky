@@ -41,8 +41,8 @@ public enum RepositoryView: String, CaseIterable, Sendable {
     /// 工具栏搜索框只作用于提供列表过滤的视图，其余视图中禁用。
     public var supportsSearch: Bool {
         switch self {
-        case .fileContent, .remote, .settings, .submodule, .worktree, .pullRequests: false
-        case .workingCopy, .history, .stashes, .fileHistory, .branchesReview, .reflog: true
+        case .fileContent, .remote, .settings, .submodule, .worktree: false
+        case .workingCopy, .history, .stashes, .fileHistory, .branchesReview, .pullRequests, .reflog: true
         }
     }
 }

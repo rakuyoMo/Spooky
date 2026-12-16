@@ -82,9 +82,11 @@ Appuyez sur <kbd>Esc</kbd> pour quitter le champ de recherche. La liste reste fi
 
 ## Filtrer les fichiers d’un commit sélectionné {#file-search}
 
-La section :ui[history.search.file], distincte et placée à la fin du menu de la loupe, filtre les fichiers modifiés dans le commit sélectionné. Choisissez :ui[history.search.fileName] pour chercher dans le nom complet du fichier, extension comprise, ou :ui[history.search.path] pour chercher dans le chemin du dossier parent. Les deux recherches utilisent une sous-chaîne littérale sans tenir compte de la casse. Par exemple, `.sql` correspond à un nom de fichier et `Tests/` à un dossier parent. Le texte reste présent quand vous changez de portée. Cliquez sur × ou effacez le champ de recherche pour réafficher tous les fichiers. Si aucun fichier ne correspond, la liste des modifications affiche :ui[history.search.noFiles].
+La section :ui[history.changeset], distincte et placée à la fin du menu de la loupe, filtre les fichiers modifiés dans le commit sélectionné. Choisissez :ui[history.search.fileName] pour chercher dans le nom complet du fichier, extension comprise, ou :ui[history.search.path] pour chercher dans le chemin du dossier parent. Les deux recherches utilisent une sous-chaîne littérale sans tenir compte de la casse. Par exemple, `.sql` correspond à un nom de fichier et `Tests/` à un dossier parent. Le texte reste présent quand vous changez de portée. Cliquez sur × ou effacez le champ de recherche pour réafficher tous les fichiers. Si aucun fichier ne correspond, la liste des modifications affiche :ui[history.search.noFiles].
 
 L’option :ui[history.search.file] de la section :ui[history.title] ci-dessus filtre toujours les commits selon les fichiers modifiés.
+
+Quand vous ouvrez les détails d’un commit en pleine page, le message complet avec son corps s’affiche et le menu de recherche de la barre d’outils ne garde que la section :ui[history.changeset].
 
 ::screenshot[Le champ de recherche de la barre d’outils filtre par nom les fichiers modifiés du commit sélectionné.]{name="history-file-search" frame="window"}
 

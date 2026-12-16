@@ -82,9 +82,11 @@ Drücken Sie <kbd>Esc</kbd>, um das Suchfeld zu verlassen. Die Liste bleibt gefi
 
 ## Dateien eines ausgewählten Commits filtern {#file-search}
 
-Der separate Abschnitt :ui[history.search.file] am Ende des Lupenmenüs filtert die geänderten Dateien des ausgewählten Commits. Wählen Sie :ui[history.search.fileName], um den vollständigen Dateinamen einschließlich der Erweiterung zu suchen, oder :ui[history.search.path], um den Pfad des übergeordneten Ordners zu suchen. Beide suchen ohne Beachtung der Groß- und Kleinschreibung nach einem wörtlichen Teilstring. `.sql` passt zum Beispiel zu einem Dateinamen und `Tests/` zu einem übergeordneten Ordner. Beim Wechsel zwischen den Bereichen bleibt der Suchtext erhalten. Klicken Sie auf × oder leeren Sie das Suchfeld, um wieder alle Dateien anzuzeigen. Gibt es keine Treffer, zeigt die Änderungsliste :ui[history.search.noFiles] an.
+Der separate Abschnitt :ui[history.changeset] am Ende des Lupenmenüs filtert die geänderten Dateien des ausgewählten Commits. Wählen Sie :ui[history.search.fileName], um den vollständigen Dateinamen einschließlich der Erweiterung zu suchen, oder :ui[history.search.path], um den Pfad des übergeordneten Ordners zu suchen. Beide suchen ohne Beachtung der Groß- und Kleinschreibung nach einem wörtlichen Teilstring. `.sql` passt zum Beispiel zu einem Dateinamen und `Tests/` zu einem übergeordneten Ordner. Beim Wechsel zwischen den Bereichen bleibt der Suchtext erhalten. Klicken Sie auf × oder leeren Sie das Suchfeld, um wieder alle Dateien anzuzeigen. Gibt es keine Treffer, zeigt die Änderungsliste :ui[history.search.noFiles] an.
 
 Die Option :ui[history.search.file] im Abschnitt :ui[history.title] darüber filtert weiterhin den Commitverlauf nach geänderten Dateien.
+
+Wenn Sie die Details eines Commits als ganze Seite öffnen, wird die vollständige Commit-Nachricht samt Textkörper angezeigt, und das Suchmenü der Symbolleiste behält nur noch den Abschnitt :ui[history.changeset].
 
 ::screenshot[Das Suchfeld in der Symbolleiste filtert die geänderten Dateien des ausgewählten Commits nach Dateiname.]{name="history-file-search" frame="window"}
 

@@ -96,8 +96,14 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     /// 应用级侧边栏偏好的主线程观察，随窗口控制器释放。
     var sidebarPresentationObservation: (any NSObjectProtocol)?
 
-    /// 文件历史搜索框的贡献者补全。
+    /// 文件历史与比较搜索框的贡献者补全。
     let contributorCompletion = ContributorCompletion()
+
+    /// 上一次同步历史搜索时是否处于整页提交详情态，用于回到历史列表时清理空文件搜索范围。
+    var wasHistoryCommitPage = false
+
+    /// 上一次同步比较视图工具栏搜索框时看到的上下文，用来区分实际 Tab 变化与菜单主动切换。
+    var comparisonSearchObservation = ComparisonSearchObservationState()
 
     /// Edit 菜单撤销与重做的本仓库写操作，栈与同一仓库的其它窗口共用。
     lazy var repositoryUndoManager = RepositoryUndoManager(session: session)
@@ -231,6 +237,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         observeRemotes(previous: session.history.snapshot?.remoteSettingsDigests)
         observeSubtitle()
         observeHistorySearch()
+        observeComparisonSearch()
         autoFetch.start()
         observeSheets()
         observeSplitDividers()
@@ -246,26 +253,6 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     isolated deinit {
         if let sidebarPresentationObservation {
             NotificationCenter.default.removeObserver(sidebarPresentationObservation)
-        }
-    }
-
-    /// 恢复的窗口位置必须有一半以上落在某个屏幕内，且尺寸不超过该屏幕；否则视为恢复失败。
-    static func isUsable(_ frame: NSRect, in screens: [NSRect]) -> Bool {
-        screens.contains { screen in
-            let visible = frame.intersection(screen)
-            return frame.width <= screen.width && frame.height <= screen.height
-                && visible.width * visible.height >= frame.width * frame.height / 2
-        }
-    }
-
-    /// 分栏宽度记录里每一栏都至少 1 pt 宽才沿用；各栏都不可折叠，零宽或无法读取的记录只会来自损坏的保存值。
-    static func isUsable(splitFrames: [Any]) -> Bool {
-        !splitFrames.isEmpty && splitFrames.allSatisfy { frame in
-            // 每条记录形如 “x, y, 宽, 高, 折叠, 隐藏”。
-            let fields = (frame as? String)?.split(separator: ",") ?? []
-            let width = fields.count > 2 ? Double(fields[2].trimmingCharacters(in: .whitespaces)) : nil
-
-            return (width ?? 0) >= 1
         }
     }
 
@@ -574,6 +561,26 @@ extension RepositoryWindowController {
 // MARK: - Private
 
 extension RepositoryWindowController {
+    /// 恢复的窗口位置必须有一半以上落在某个屏幕内，且尺寸不超过该屏幕；否则视为恢复失败。
+    static func isUsable(_ frame: NSRect, in screens: [NSRect]) -> Bool {
+        screens.contains { screen in
+            let visible = frame.intersection(screen)
+            return frame.width <= screen.width && frame.height <= screen.height
+                && visible.width * visible.height >= frame.width * frame.height / 2
+        }
+    }
+
+    /// 分栏宽度记录里每一栏都至少 1 pt 宽才沿用；各栏都不可折叠，零宽或无法读取的记录只会来自损坏的保存值。
+    static func isUsable(splitFrames: [Any]) -> Bool {
+        !splitFrames.isEmpty && splitFrames.allSatisfy { frame in
+            // 每条记录形如 “x, y, 宽, 高, 折叠, 隐藏”。
+            let fields = (frame as? String)?.split(separator: ",") ?? []
+            let width = fields.count > 2 ? Double(fields[2].trimmingCharacters(in: .whitespaces)) : nil
+
+            return (width ?? 0) >= 1
+        }
+    }
+
     /// 分栏按名称恢复宽度；记录不可用时视为恢复失败，先清除记录，由调用方按默认宽度建立。
     static func setAutosaveName(_ name: String, of split: NSSplitViewController) {
         let key = splitFramesKey(name)

@@ -46,6 +46,8 @@ Selecciona una solicitud para verla a la derecha. Arriba puedes cambiar entre cu
 
 Los archivos de :ui[pullRequests.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare).
 
+Cuando los commits de la solicitud ya están en tu repositorio, puedes usar el campo de búsqueda de la barra de herramientas para buscar en sus commits bajo :ui[compare.commits] o filtrar los archivos cambiados bajo :ui[history.changeset]. Al escribir, cambia automáticamente a la pestaña correspondiente. Al hacer doble clic en un commit se abren sus detalles a página completa, donde se muestra el mensaje completo con su cuerpo y la búsqueda de la barra de herramientas conserva solo :ui[history.changeset].
+
 En la conversación, haz doble clic en un commit o pulsa <kbd>Retorno</kbd> para abrirlo. Haz clic derecho en un commit para copiar su hash. Haz clic en un enlace del texto para abrirlo.
 
 :ui[pullRequests.commits] y :ui[pullRequests.changeset] necesitan que los commits de la solicitud estén en tu repositorio. Si aún no están, haz clic en :ui[pullRequests.fetch]. Spooky los trae del remoto sin cambiar tus ramas.

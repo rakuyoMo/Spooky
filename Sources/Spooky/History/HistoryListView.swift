@@ -63,7 +63,7 @@ struct HistoryListView: View {
 
             // 有搜索条件时表头下方是过滤面板
             if !session.history.searchConditions.isEmpty {
-                HistorySearchPanel(history: session.history)
+                HistorySearchPanel(host: session.history)
             }
 
             // 当前分支上有带 fixup! 等标记的提交时，提示自动压缩；横幅随条件出现和消失，关闭状态只在这次出现期间有效

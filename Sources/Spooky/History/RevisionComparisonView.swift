@@ -80,44 +80,57 @@ struct RevisionComparisonView: View {
     }
 
     /// 目标独有的提交，滚到最后一行时续载；单击选中，双击打开提交详情。第一页读出之前显示读取中。
-    @ViewBuilder
     private var commitList: some View {
-        if state.commits.isEmpty, state.isLoadingCommits {
-            LoadingStateView()
-        } else if state.commits.isEmpty {
-            EmptyStateView(title: AppLocalization.text("history.empty"), message: "", symbol: "clock")
-        } else {
-            List(selection: $state.selectedCommitIDs) {
-                ForEach(state.commits) { commit in
-                    ComparisonCommitRow(commit: commit)
-                        .tag(commit.id)
-                        .contentShape(Rectangle())
-                        .onDoubleClick { session.showCommit(commit) }
-                        .onAppear {
-                            if commit.id == state.commits.last?.id, state.hasMoreCommits {
-                                state.loadCommits()
-                            }
-                        }
-                }
+        VStack(spacing: 0) {
+            if !state.searchConditions.isEmpty {
+                HistorySearchPanel(host: state)
             }
-            .listStyle(.inset)
-            .alternatingRowBackgrounds(.disabled)
+
+            if state.commits.isEmpty, state.isLoadingCommits {
+                LoadingStateView()
+            } else if state.commits.isEmpty {
+                EmptyStateView(title: AppLocalization.text("history.empty"), message: "", symbol: "clock")
+            } else {
+                List(selection: $state.selectedCommitIDs) {
+                    ForEach(state.commits) { commit in
+                        ComparisonCommitRow(commit: commit)
+                            .tag(commit.id)
+                            .contentShape(Rectangle())
+                            .onDoubleClick { session.showCommit(commit) }
+                            .onAppear {
+                                if commit.id == state.commits.last?.id, state.hasMoreCommits {
+                                    state.loadCommits()
+                                }
+                            }
+                    }
+                }
+                .listStyle(.inset)
+                .alternatingRowBackgrounds(.disabled)
+            }
         }
     }
 
     /// 改动摘要、全部展开 / 收起与逐个文件；文件行可以点选与右键，展开时才读取补丁。
     private var changeset: some View {
         ChangesetFileList(
-            files: state.changes,
+            files: state.filteredChanges,
             selection: $state.fileSelection,
             expandedPaths: $state.expandedPaths,
             loadDiff: { state.loadDiff($0) }
         ) {
             ChangesetSummaryBar(
-                changes: state.changes,
+                changes: state.filteredChanges,
                 expanded: state.allItemsExpanded,
                 toggle: { state.expandAll(!state.allItemsExpanded) }
             )
+
+            if state.hasActiveFileSearch, !state.changes.isEmpty, state.filteredChanges.isEmpty {
+                Text(AppLocalization.text("history.search.noFiles"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+            }
 
             if state.isLoadingChanges {
                 ProgressView(AppLocalization.text("history.loadingChanges"))
@@ -128,6 +141,9 @@ struct RevisionComparisonView: View {
             menu(for: files)
         } diff: { file in
             fileDiff(file.path)
+        }
+        .onChange(of: state.filteredChanges.map(\.path)) {
+            state.fileSelection = state.fileSelection.retaining(state.filteredChanges.map(\.path))
         }
     }
 

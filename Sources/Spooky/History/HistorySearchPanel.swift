@@ -1,6 +1,155 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
+
+// MARK: - CommitSearchHost
+
+/// 提交过滤面板所需的宿主接口：提供条件列表、条件增删改、结束搜索与补全建议。
+@MainActor
+protocol CommitSearchHost: AnyObject {
+    /// 当前生效的过滤条件。
+    var searchConditions: [HistorySearchCondition] { get set }
+
+    /// 当前工具栏默认搜索范围。
+    var searchScope: HistorySearchCondition.Kind { get set }
+
+    /// 当前变更集搜索范围。
+    var fileSearchKind: HistoryFileSearchKind? { get set }
+
+    /// 当前变更集搜索文本。
+    var fileSearchText: String { get set }
+
+    /// 当前比较或提交的变更文件。
+    var changes: [CommitFileChange] { get }
+
+    /// 搜索条件改变后的视图专属延迟查询。
+    func scheduleSearch()
+
+    /// 清空全部条件并恢复未过滤列表。
+    func clearSearch()
+
+    /// 按条件种类与当前输入异步提供补全建议。
+    func searchSuggestions(
+        for kind: HistorySearchCondition.Kind,
+        matching query: String
+    ) async -> [ContributorSuggestion]
+}
+
+// MARK: - Shared Search Actions
+
+extension CommitSearchHost {
+    /// 工具栏搜索框对应的条件：第一个文字条件；没有时为 nil。
+    var primarySearchIndex: Int? {
+        searchConditions.firstIndex { $0.kind != .date }
+    }
+
+    /// 工具栏搜索框显示的文字。
+    var primarySearchText: String {
+        primarySearchIndex.map { searchConditions[$0].text } ?? ""
+    }
+
+    /// 工具栏搜索框的范围：第一个文字条件的种类；没有文字条件时为范围菜单所选的种类。
+    var primarySearchKind: HistorySearchCondition.Kind {
+        primarySearchIndex.map { searchConditions[$0].kind } ?? searchScope
+    }
+
+    /// 当前变更文件按活动搜索范围筛选后的结果。
+    var filteredChanges: [CommitFileChange] {
+        guard let fileSearchKind, !fileSearchText.isEmpty else {
+            return changes
+        }
+
+        return changes.filter { file in
+            fileSearchKind.matches(path: file.path, originalPath: file.originalPath, query: fileSearchText)
+        }
+    }
+
+    /// 当前变更文件是否正按非空搜索文本过滤。
+    var hasActiveFileSearch: Bool {
+        fileSearchKind != nil && !fileSearchText.isEmpty
+    }
+
+    /// 清空当前变更集文件搜索。
+    func clearFileSearch() {
+        fileSearchKind = nil
+        fileSearchText = ""
+    }
+
+    /// 工具栏搜索框的输入写进第一个文字条件；清空唯一的条件即结束搜索。
+    func setSearchText(_ text: String) {
+        if let index = primarySearchIndex {
+            if text.isEmpty, searchConditions.count == 1 {
+                searchConditions = []
+            } else {
+                searchConditions[index].text = text
+            }
+        } else if !text.isEmpty {
+            searchConditions.insert(HistorySearchCondition(kind: searchScope, text: text), at: 0)
+        } else {
+            return
+        }
+
+        scheduleSearch()
+    }
+
+    /// 接受 Since Dates 建议：工具栏搜索框的文字条件换成从这一天起的日期条件，搜索框随之清空。
+    func searchSince(_ date: Date) {
+        let condition = HistorySearchCondition(kind: .date, relation: .after, date: date)
+
+        if let index = primarySearchIndex {
+            searchConditions[index] = condition
+        } else {
+            searchConditions.append(condition)
+        }
+
+        scheduleSearch()
+    }
+
+    /// 范围菜单切换种类，第一个文字条件随之改变。
+    func setSearchScope(_ kind: HistorySearchCondition.Kind) {
+        searchScope = kind
+
+        guard let index = primarySearchIndex, searchConditions[index].kind != kind else {
+            return
+        }
+
+        searchConditions[index].kind = kind
+        scheduleSearch()
+    }
+
+    /// 在指定条件后追加一个空的提交信息条件，并返回其身份。
+    @discardableResult
+    func addSearchCondition(after id: UUID? = nil) -> UUID {
+        let index = id.flatMap { id in searchConditions.firstIndex { $0.id == id } }
+        let condition = HistorySearchCondition(kind: .message)
+
+        if let index {
+            searchConditions.insert(condition, at: index + 1)
+        } else {
+            searchConditions.append(condition)
+        }
+
+        scheduleSearch()
+        return condition.id
+    }
+
+    /// 移除一个条件并重读结果。
+    func removeSearchCondition(_ id: UUID) {
+        searchConditions.removeAll { $0.id == id }
+        scheduleSearch()
+    }
+
+    /// 写回过滤面板修改的条件。
+    func updateSearchCondition(_ condition: HistorySearchCondition) {
+        guard let index = searchConditions.firstIndex(where: { $0.id == condition.id }) else {
+            return
+        }
+
+        searchConditions[index] = condition
+        scheduleSearch()
+    }
+}
 
 // MARK: - HistorySearchPanel
 
@@ -9,8 +158,8 @@ import SwiftUI
 /// 只有一个条件时是一条 30 pt 的说明，写出条件与内容，右侧 − 结束搜索、+ 再加一个条件；
 /// 两个以上时每个条件一行 38 pt：种类菜单、输入区与 − / +。
 struct HistorySearchPanel: View {
-    /// 当前窗口的历史。
-    let history: RepositoryHistoryState
+    /// 持有搜索条件的宿主状态。
+    let host: any CommitSearchHost
 
     /// 刚加入、需要获得键盘焦点的条件。
     @State
@@ -19,16 +168,16 @@ struct HistorySearchPanel: View {
     /// 一个条件时是说明条，多个条件时逐行列出；说明条与每个条件行的底部各有一条分隔线。
     var body: some View {
         VStack(spacing: 0) {
-            if history.searchConditions.count == 1, let condition = history.searchConditions.first {
+            if host.searchConditions.count == 1, let condition = host.searchConditions.first {
                 VStack(spacing: 0) {
                     infoBar(condition)
                     Divider()
                 }
                 .background(.bar)
             } else {
-                ForEach(history.searchConditions) { condition in
+                ForEach(host.searchConditions) { condition in
                     HistorySearchConditionRow(
-                        history: history,
+                        host: host,
                         condition: condition,
                         focused: $focused
                     )
@@ -66,9 +215,9 @@ struct HistorySearchPanel: View {
 
             AddRemoveControl { add in
                 if add {
-                    focused = history.addSearchCondition()
+                    focused = host.addSearchCondition(after: nil)
                 } else {
-                    history.clearSearch()
+                    host.clearSearch()
                 }
             }
             .frame(width: 48, height: 24)
@@ -82,8 +231,8 @@ struct HistorySearchPanel: View {
 
 /// 过滤面板里的一个条件：种类菜单、文字输入或日期选择，以及 − / +。
 private struct HistorySearchConditionRow: View {
-    /// 当前窗口的历史。
-    let history: RepositoryHistoryState
+    /// 持有搜索条件的宿主状态。
+    let host: any CommitSearchHost
 
     /// 这一行的条件。
     let condition: HistorySearchCondition
@@ -117,9 +266,9 @@ private struct HistorySearchConditionRow: View {
 
             AddRemoveControl { add in
                 if add {
-                    focused = history.addSearchCondition(after: condition.id)
+                    focused = host.addSearchCondition(after: condition.id)
                 } else {
-                    history.removeSearchCondition(condition.id)
+                    host.removeSearchCondition(condition.id)
                 }
             }
             .frame(width: 48, height: 24)
@@ -134,13 +283,13 @@ private struct HistorySearchConditionRow: View {
         HistorySearchField(
             text: condition.text,
             focused: focused == condition.id,
-            suggestions: { [history, kind = condition.kind] query in
-                await history.searchSuggestions(for: kind, matching: query)
+            suggestions: { [host, kind = condition.kind] query in
+                await host.searchSuggestions(for: kind, matching: query)
             },
             onChange: { text in
                 var updated = condition
                 updated.text = text
-                history.updateSearchCondition(updated)
+                host.updateSearchCondition(updated)
             },
             onFocus: { focused = nil }
         )
@@ -199,14 +348,14 @@ private struct HistorySearchConditionRow: View {
             .fixedSize()
     }
 
-    /// 改动条件的一个属性后交给历史重读。
+    /// 改动条件的一个属性后交给宿主重读。
     private func binding<Value>(_ keyPath: WritableKeyPath<HistorySearchCondition, Value>) -> Binding<Value> {
         Binding(
             get: { condition[keyPath: keyPath] },
             set: { value in
                 var updated = condition
                 updated[keyPath: keyPath] = value
-                history.updateSearchCondition(updated)
+                host.updateSearchCondition(updated)
             }
         )
     }

@@ -82,9 +82,11 @@ Press <kbd>Esc</kbd> to leave the search field. The list stays filtered. The sea
 
 ## Filter a selected commit’s files {#file-search}
 
-The separate :ui[history.search.file] section at the end of the magnifying-glass menu filters the changed files in the selected commit. Choose :ui[history.search.fileName] to search the full file name, including its extension, or :ui[history.search.path] to search its parent directory. Both use a case-insensitive literal substring. For example, `.sql` matches a file name, and `Tests/` matches a parent directory. Switching between the two keeps the search text. Click × or clear the search field to show all files again. If nothing matches, the changeset says :ui[history.search.noFiles].
+The separate :ui[history.changeset] section at the end of the magnifying-glass menu filters the changed files in the selected commit. Choose :ui[history.search.fileName] to search the full file name, including its extension, or :ui[history.search.path] to search its parent directory. Both use a case-insensitive literal substring. For example, `.sql` matches a file name, and `Tests/` matches a parent directory. Switching between the two keeps the search text. Click × or clear the search field to show all files again. If nothing matches, the changeset says :ui[history.search.noFiles].
 
 The :ui[history.search.file] option in the :ui[history.title] section above still filters commits by the files they changed.
+
+When you open a commit’s details as a full page, the full commit message including the body is shown, and the toolbar search menu keeps only the :ui[history.changeset] section.
 
 ::screenshot[The selected commit’s changeset is filtered by a file name. The toolbar search field and filtered file list are visible.]{name="history-file-search" frame="window"}
 

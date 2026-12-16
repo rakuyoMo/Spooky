@@ -82,9 +82,11 @@ Spooky는 처음에 커밋 100개를 불러옵니다. 끝까지 스크롤하면 
 
 ## 선택한 커밋의 파일 필터링 {#file-search}
 
-돋보기 메뉴 끝의 별도 :ui[history.search.file] 섹션에서는 선택한 커밋의 변경 파일을 걸러 냅니다. :ui[history.search.fileName]을 선택하면 확장자를 포함한 전체 파일 이름을 검색하고, :ui[history.search.path]를 선택하면 부모 폴더 경로를 검색합니다. 둘 다 대소문자를 구분하지 않는 리터럴 부분 문자열로 일치시킵니다. 예를 들어 `.sql`은 파일 이름과, `Tests/`는 부모 폴더와 일치합니다. 범위를 바꿔도 검색어는 유지됩니다. ×를 클릭하거나 검색 필드를 비우면 모든 파일이 다시 표시됩니다. 일치하는 파일이 없으면 변경 목록에 :ui[history.search.noFiles]가 표시됩니다.
+돋보기 메뉴 끝의 별도 :ui[history.changeset] 섹션에서는 선택한 커밋의 변경 파일을 걸러 냅니다. :ui[history.search.fileName]을 선택하면 확장자를 포함한 전체 파일 이름을 검색하고, :ui[history.search.path]를 선택하면 부모 폴더 경로를 검색합니다. 둘 다 대소문자를 구분하지 않는 리터럴 부분 문자열로 일치시킵니다. 예를 들어 `.sql`은 파일 이름과, `Tests/`는 부모 폴더와 일치합니다. 범위를 바꿔도 검색어는 유지됩니다. ×를 클릭하거나 검색 필드를 비우면 모든 파일이 다시 표시됩니다. 일치하는 파일이 없으면 변경 목록에 :ui[history.search.noFiles]가 표시됩니다.
 
 :ui[history.title] 섹션의 :ui[history.search.file]은 변경한 파일로 커밋 기록을 계속 필터링합니다.
+
+커밋 세부사항을 전체 페이지로 열면 본문을 포함한 전체 커밋 메시지가 표시되고, 도구 막대 검색 메뉴에는 :ui[history.changeset] 섹션만 남습니다.
 
 ::screenshot[도구 막대 검색 필드에서 선택한 커밋의 변경 파일을 파일 이름으로 필터링합니다.]{name="history-file-search" frame="window"}
 

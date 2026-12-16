@@ -1616,7 +1616,7 @@
 /* 分支整理、批量与自动归档、与基准分支比较、完全合并与陈旧提示、Update Branch。 */
 "review.title" = "Revue des branches";
 "review.show" = "Afficher la revue des branches";
-"review.compareTo" = "Comparer les branches locales à :";
+"review.compareTo" = "Comparer les branches à :";
 "review.noBase" = "Aucune branche";
 "review.filter" = "Filtrer les branches";
 "review.filterHeading" = "Filtre";

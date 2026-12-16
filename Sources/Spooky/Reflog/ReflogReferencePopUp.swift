@@ -39,7 +39,7 @@ struct ReflogReferencePopUp: NSViewRepresentable {
         context.coordinator.select = select
 
         context.coordinator.rebuild(
-            entries: references.map { ReferenceFilterMenu.Entry(id: $0, title: ReflogListView.name(of: $0)) },
+            groups: [references.map { ReferenceFilterMenu.Entry(id: $0, title: ReflogListView.name(of: $0)) }],
             current: ReferenceFilterMenu.Entry(id: current, title: ReflogListView.name(of: current)),
             emptyTitle: ""
         )

@@ -1,9 +1,9 @@
 ---
 title: "브랜치 검토"
-description: "로컬 브랜치를 기준 브랜치와 비교하고, 정리해도 되는 브랜치를 찾고, 보관 제안을 따르고, 브랜치를 자동으로 보관합니다."
+description: "로컬 브랜치와 origin 원격 브랜치를 기준 브랜치와 비교하고, 체크아웃하지 않고 검토하며, 보관 제안을 따르고, 브랜치를 자동으로 보관합니다."
 ---
 
-브랜치 검토는 로컬 브랜치를 나열하고 각각을 기준 브랜치와 비교합니다. 어떤 브랜치를 병합할 수 있는지, 어떤 브랜치가 충돌하는지, 어떤 브랜치가 오래되었는지, 어떤 브랜치의 원격 브랜치가 없어졌는지 보여 줍니다. 무엇을 병합하고, 보관하고, 삭제할지 정하는 데 도움이 됩니다.
+브랜치 검토는 로컬 브랜치와 `origin` 원격 브랜치를 나열하고 각각을 기준 브랜치와 비교합니다. 원격 브랜치는 먼저 체크아웃하지 않아도 바로 살펴보고 검토할 수 있으며, 어떤 브랜치를 병합할 수 있는지, 어떤 브랜치가 충돌하는지, 어떤 브랜치가 오래되었는지, 어떤 브랜치의 원격 브랜치가 없어졌는지 보여 줍니다. 무엇을 검토하고, 병합하고, 보관하고, 삭제할지 정하는 데 도움이 됩니다.
 
 열려면 사이드바 맨 위의 :ui[review.title]를 클릭하거나 :ui[menu.view > review.show](<kbd>⌘5</kbd>)를 선택합니다.
 
@@ -16,13 +16,13 @@ description: "로컬 브랜치를 기준 브랜치와 비교하고, 정리해도
 
 ## 목록 {#list}
 
-목록 맨 위의 :ui[review.compareTo]에서 기준 브랜치를 고릅니다. 처음에는 `next`, `develop`, `dev`, `main`, `master` 중 저장소에 있는 첫 번째 브랜치이고, 없으면 현재 브랜치입니다.
+목록 맨 위의 :ui[review.compareTo] 메뉴에서 기준 브랜치를 고릅니다. 로컬 브랜치와 `origin` 원격 브랜치 모두 기준으로 고를 수 있습니다. 처음에는 `next`, `develop`, `dev`, `main`, `master` 중 저장소에 있는 첫 번째 브랜치이고, 없으면 현재 브랜치입니다.
 
-브랜치마다 한 행이 있습니다.
+목록에는 로컬 브랜치와 `origin` 원격 브랜치가 함께 표시되며(둘 다 있으면 묶여 나옵니다), 브랜치마다 한 행이 있습니다.
 
 - 왼쪽의 아이콘은 브랜치를 기준 브랜치에 충돌 없이 병합할 수 있는지, 충돌이 생기는지 알려 줍니다. 포인터를 올려 두면 자세한 내용이 나옵니다.
 - 오른쪽에는 브랜치가 기준 브랜치보다 커밋 몇 개만큼 앞서고 뒤처져 있는지 나옵니다. Spooky가 비교하는 동안에는 :ui[review.comparing]이라고 표시됩니다.
-- 둘째 줄에는 추적하는 원격 브랜치 또는 :ui[review.noTracking]이 표시됩니다. 원격 브랜치가 없어지면 이름이 빨간색으로 바뀝니다.
+- 둘째 줄에는 로컬 브랜치가 추적하는 원격 브랜치(없으면 :ui[review.noTracking], 원격 브랜치가 없어지면 빨간색)나 `origin` 원격 브랜치의 원격 이름이 표시됩니다.
 - 브랜치가 마지막으로 업데이트된 때와 브랜치의 최신 풀 리퀘스트 또는 머지 리퀘스트가 번호, 상태를 나타내는 색상과 함께 표시됩니다.
 
 ## 필터링과 정렬 {#filter}
@@ -37,13 +37,13 @@ description: "로컬 브랜치를 기준 브랜치와 비교하고, 정리해도
 
 그 옆의 보기 설정 버튼은 목록을 :ui[review.sort.name] 또는 :ui[review.sort.date] 기준으로, :ui[review.sort.ascending] 또는 :ui[review.sort.descending]으로 정렬합니다. Spooky는 필터와 정렬 순서를 모두 기억합니다.
 
-이름으로 브랜치를 찾으려면 도구 막대의 검색 필드에 입력합니다.
+브랜치를 선택한 뒤 도구 막대의 검색 필드에서 비교 결과를 검색할 수 있습니다. 돋보기 메뉴에서 :ui[compare.commits] 범위(:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], :ui[history.search.untilDate])나 :ui[history.changeset] 범위(:ui[history.search.fileName], :ui[history.search.path])를 고릅니다. 검색어를 입력하면 해당하는 탭으로 자동으로 바뀝니다.
 
 ## 세부사항 {#details}
 
 브랜치를 선택하면 오른쪽에 기준 브랜치와 비교한 결과가 표시됩니다. 맨 위에는 브랜치와 기준 브랜치가 나옵니다. 병합하면 충돌이 생기는 경우에는 거기에 있는 버튼이 해당 파일을 나열합니다.
 
-:ui[compare.commits]은 브랜치가 기준 브랜치에서 갈라진 뒤에 만든 커밋을 나열합니다. 커밋을 클릭하면 선택되고, 이중 클릭하면 열립니다. :ui[history.changeset]는 그 커밋들이 무엇을 바꿨는지 보여 줍니다. 둘 위의 요약에는 :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], :ui[review.summary.mergeStatus]가 표시됩니다.
+:ui[compare.commits]은 브랜치가 기준 브랜치에서 갈라진 뒤에 만든 커밋을 나열합니다. 커밋을 클릭하면 선택되고, 이중 클릭하면 본문을 포함한 전체 커밋 메시지가 표시되는 전체 페이지 커밋 세부사항이 열립니다. 이 화면에서는 도구 막대 검색이 :ui[history.changeset] 기준으로만 파일을 필터링합니다. :ui[history.changeset]는 그 커밋들이 무엇을 바꿨는지 보여 줍니다. 둘 위의 요약에는 :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], :ui[review.summary.mergeStatus]가 표시됩니다.
 
 :ui[history.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다. 모든 파일의 변경 사항을 보이거나 가리려면 목록 위의 :ui[history.expandAll]나 :ui[history.collapseAll]를 클릭하거나, <kbd>⌃⌘→</kbd> 또는 <kbd>⌃⌘←</kbd>를 누릅니다.
 
@@ -53,11 +53,9 @@ description: "로컬 브랜치를 기준 브랜치와 비교하고, 정리해도
 
 ## 브랜치 다루기 {#actions}
 
-브랜치를 오른쪽 클릭하면 사이드바와 같은 메뉴가 나옵니다. 브랜치를 여러 개 선택하면 메뉴가 모두에 적용됩니다.
+브랜치를 오른쪽 클릭하면 메뉴가 열립니다. 로컬 브랜치는 사이드바와 같은 메뉴가 나오고, 기준 브랜치와 충돌하면 :ui[review.resolveConflicts]도 표시됩니다(Spooky가 브랜치를 체크아웃하고 기준 브랜치를 병합한 뒤 브랜치에서 충돌을 해결합니다. [충돌 해결하기](/guide/work/conflicts/) 참고). `origin` 원격 브랜치는 먼저 체크아웃하지 않고도 검토하거나 다룰 수 있는 원격 브랜치 메뉴를 제공합니다. 같은 종류의 브랜치를 여러 개 선택하면 해당 종류의 작업을 모두에 적용할 수 있습니다. 두 브랜치만 선택했고 그중 하나 이상이 `origin` 원격 브랜치라면 메뉴에서 두 브랜치를 비교할 수도 있습니다.
 
-브랜치가 기준 브랜치와 충돌하면 메뉴에 :ui[review.resolveConflicts]도 있습니다. Spooky가 브랜치를 체크아웃하고 기준 브랜치를 거기에 병합합니다. 그런 다음 브랜치에서 충돌을 해결합니다. [충돌 해결하기](/guide/work/conflicts/)를 참고하세요.
-
-브랜치를 삭제하려면 브랜치를 선택하고 <kbd>⌘⌫</kbd>를 누르거나, 행을 왼쪽으로 쓸어넘기고 :ui[review.delete]를 클릭합니다. Spooky는 사이드바에서와 마찬가지로 먼저 물어봅니다.
+로컬 브랜치를 삭제하려면 선택하고 <kbd>⌘⌫</kbd>를 누르거나, 행을 왼쪽으로 쓸어넘기고 :ui[review.delete]를 클릭합니다. Spooky는 사이드바에서와 마찬가지로 먼저 물어봅니다.
 
 ## 보관 제안 {#archive-suggestions}
 

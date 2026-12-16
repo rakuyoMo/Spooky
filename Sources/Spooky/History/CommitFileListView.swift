@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - CommitFileListView
 
-/// 整页提交详情的左栏：40 pt 工具条（版本选择与文件数）在上，68 pt 提交卡片在下，再下面是变更文件列表；右栏复用同一只读补丁。
+/// 整页提交详情的左栏：40 pt 工具条（版本选择与文件数）在上，自适应提交卡片在下，再下面是变更文件列表；右栏复用同一只读补丁。
 ///
 /// 返回历史由 View › Back、⌘[ 与工具栏承担，左栏里没有返回按钮。
 struct CommitFileListView: View {
@@ -167,37 +167,63 @@ struct CommitFileListView: View {
         }
     }
 
-    /// 68 pt 提交卡片：48 pt 头像，悬停提示作者的姓名与邮箱；右边上排 11 pt 的作者与提交人，紧接着下排 13 pt 的标题，
-    /// 最右是有效签名的按钮。
+    /// 提交卡片：短消息按自然高度展示，超出最大高度时放入滚动容器并由分隔线隔开文件列表。
     private func card(_ commit: HistoryCommit) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            let identity = commit.author + " <" + commit.authorEmail + ">"
+        VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .vertical) {
+                cardContent(commit)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            InitialsAvatar(name: commit.author, email: commit.authorEmail, size: 48)
-                .help(identity)
-                .accessibilityElement()
-                .accessibilityLabel(identity)
+                ScrollView {
+                    cardContent(commit)
+                }
+            }
+            .frame(maxHeight: 180)
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text(Self.byline(commit))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            Divider()
+        }
+    }
 
-                Text(commit.subject)
-                    .font(.system(size: 13))
-                    .lineLimit(2)
+    /// 卡片内容：48 pt 头像、11 pt 作者与提交人、13 pt 完整标题与签名按钮，下方可选展示正文。
+    private func cardContent(_ commit: HistoryCommit) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                let identity = commit.author + " <" + commit.authorEmail + ">"
+
+                InitialsAvatar(name: commit.author, email: commit.authorEmail, size: 48)
+                    .help(identity)
+                    .accessibilityElement()
+                    .accessibilityLabel(identity)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.byline(commit))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(commit.subject)
+                        .font(.system(size: 13))
+                        .textSelection(.enabled)
+                }
+
+                Spacer(minLength: 0)
+
+                CommitSignatureButton(store: session.signatures, commit: commit.id, small: false)
             }
 
-            Spacer(minLength: 0)
-
-            CommitSignatureButton(store: session.signatures, commit: commit.id, small: false)
+            if let body = commit.body {
+                Text(body)
+                    .font(.system(size: 12))
+                    .lineSpacing(3)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.leading, 8)
         .padding(.trailing, 12)
         .padding(.vertical, 10)
-        .frame(height: 68)
     }
 
     /// 双击或回车：按变更集的顺序打开这些文件在详情提交里的版本，内容经 Git 取到会话缓存；失败时显示错误。

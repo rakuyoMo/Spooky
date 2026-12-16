@@ -46,6 +46,8 @@ Spooky는 저장소의 원격에 있는 GitHub 풀 리퀘스트와 GitLab 머지
 
 :ui[pullRequests.changeset]의 파일은 [두 리비전을 비교할](/guide/history/commit-details/#compare) 때와 같이 다룹니다.
 
+리퀘스트의 커밋이 저장소에 있는 상태에서는 도구 막대의 검색 필드에서 :ui[compare.commits]로 커밋을 검색하거나 :ui[history.changeset]로 변경 파일을 필터링할 수 있습니다. 검색어를 입력하면 해당하는 탭으로 자동으로 바뀝니다. 커밋을 이중 클릭해 전체 페이지 세부사항을 열면 본문을 포함한 전체 커밋 메시지가 표시되고, 도구 막대 검색은 :ui[history.changeset]만 남습니다.
+
 대화에서 커밋을 이중 클릭하거나 <kbd>Return</kbd>을 누르면 커밋이 열립니다. 커밋을 오른쪽 클릭하면 해시를 복사할 수 있습니다. 본문의 링크를 클릭하면 링크가 열립니다.
 
 :ui[pullRequests.commits]과 :ui[pullRequests.changeset]은 리퀘스트의 커밋이 내 저장소에 있어야 합니다. 아직 없으면 :ui[pullRequests.fetch]를 클릭합니다. Spooky가 내 브랜치를 바꾸지 않고 원격에서 커밋을 받아 옵니다.

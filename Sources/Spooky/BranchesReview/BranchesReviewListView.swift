@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - BranchesReviewListView
 
-/// 分支整理的列表：40 pt 表头是基准分支、筛选与视图设置，下面每个本地分支一行，可以多选。
+/// 分支整理的列表：40 pt 表头是基准分支、筛选与视图设置，下面列出本地分支与 `origin` 远端分支，可以多选。
 struct BranchesReviewListView: View {
     /// 当前仓库会话。
     let session: RepositorySession
@@ -33,7 +33,6 @@ struct BranchesReviewListView: View {
         let state = session.branchesReview
         let items = state.items(
             conditions: session.history.conditions,
-            search: session.searchText,
             order: BranchesReviewOrder(
                 filter: BranchesReviewFilter(rawValue: filter) ?? .all,
                 sort: BranchesReviewSort(rawValue: sort) ?? .name,
@@ -83,58 +82,21 @@ struct BranchesReviewListView: View {
         }
     }
 
-    /// 引用快照与当前分支一变就重新比较。
+    /// 引用快照（含本地与 `origin` 远端分支）或当前分支一变就重新比较。
     private var snapshotKey: [String] {
-        (session.history.snapshot?.references.filter(\.isLocal).map { $0.id + $0.objectID } ?? [])
-            + [session.status?.branch.head ?? ""]
+        let snapshot = session.history.snapshot
+        let references = BranchesReviewState.localBranches(in: snapshot)
+            + BranchesReviewState.originRemoteBranches(in: snapshot)
+
+        return references.map { $0.id + $0.objectID } + [session.status?.branch.head ?? ""]
     }
 
-    /// 没有分支时显示空状态，否则显示可多选的列表；删除只接 Edit › Delete（⌘⌫），单独的 ⌫ 不删除。
-    ///
-    /// 行变化后所选的行都不在列表里时，选中第一行。
-    @ViewBuilder
-    private func list(_ items: [BranchesReviewItem]) -> some View {
-        if items.isEmpty {
-            EmptyStateView(
-                title: AppLocalization.text("review.empty"),
-                message: "",
-                symbol: AppSymbol.branch
-            )
-        } else {
-            List(selection: Bindable(session.branchesReview).selectedIDs) {
-                ForEach(items) { item in
-                    BranchesReviewRow(item: item, base: session.branchesReview.base?.name ?? "")
-                        .tag(item.id)
-                        .contextMenu {
-                            BranchesReviewMenu(session: session, item: item, items: items, request: request)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            swipeDelete(item.reference)
-                        }
-                }
-            }
-            .listStyle(.inset)
-            .onCommand(#selector(NSText.delete(_:)), perform: deleteCommand(items))
-            .onChange(of: items.map(\.id), initial: true) { _, ids in
-                session.branchesReview.selectFirstIfNeeded(in: ids)
-            }
-        }
-    }
-
-    /// 行尾侧轻扫出的 Delete，破坏性样式；当前分支的底色是灰色。
-    private func swipeDelete(_ branch: RepositoryReference) -> some View {
-        Button(AppLocalization.text("review.delete"), role: .destructive) {
-            deleteBySwipe(branch)
-        }
-        .tint(branch.id == session.headBranch?.id ? Color(nsColor: .systemGray) : nil)
-    }
-
-    /// Edit › Delete（⌘⌫）的动作：确认后删除列表里所选的分支；没有选中或不能删除时为 nil，菜单项随之不可用。
+    /// Edit › Delete（⌘⌫）的动作：仅当所选全为本地分支且可删除时生效；包含远端分支时为 nil，菜单项随之不可用。
     func deleteCommand(_ items: [BranchesReviewItem]) -> (() -> Void)? {
         let selected = session.branchesReview.selectedIDs
         let targets = items.filter { selected.contains($0.id) }.map(\.reference)
 
-        guard !targets.isEmpty, session.canDelete(targets) else {
+        guard !targets.isEmpty, targets.allSatisfy(\.isLocal), session.canDelete(targets) else {
             return nil
         }
 
@@ -149,6 +111,75 @@ struct BranchesReviewListView: View {
         }
 
         session.requestReference(.deleteBranches([branch]))
+    }
+
+    /// 没有分支时显示空状态，否则按本地与远端分组显示可多选的列表；删除只接 Edit › Delete（⌘⌫），单独的 ⌫ 不删除。
+    ///
+    /// 行变化后所选的行都不在列表里时，按界面显示顺序选中第一行。
+    @ViewBuilder
+    private func list(_ items: [BranchesReviewItem]) -> some View {
+        let localItems = items.filter(\.reference.isLocal)
+        let remoteItems = items.filter { !$0.reference.isLocal }
+        let orderedIDs = (localItems + remoteItems).map(\.id)
+
+        if items.isEmpty {
+            EmptyStateView(
+                title: AppLocalization.text("review.empty"),
+                message: "",
+                symbol: AppSymbol.branch
+            )
+        } else {
+            List(selection: Bindable(session.branchesReview).selectedIDs) {
+                if !localItems.isEmpty, !remoteItems.isEmpty {
+                    Section(AppLocalization.text("branch.tracking.localBranches")) {
+                        rows(localItems, items: items)
+                    }
+
+                    Section(AppLocalization.text("branch.tracking.remoteBranches")) {
+                        rows(remoteItems, items: items)
+                    }
+                } else {
+                    rows(localItems + remoteItems, items: items)
+                }
+            }
+            .listStyle(.inset)
+            .onCommand(#selector(NSText.delete(_:)), perform: deleteCommand(items))
+            .onChange(of: orderedIDs, initial: true) { _, ids in
+                session.branchesReview.selectFirstIfNeeded(in: ids)
+            }
+        }
+    }
+
+    /// 渲染一组列表行；只对本地分支附加轻扫删除，避免误删远端分支。
+    @ViewBuilder
+    private func rows(_ sectionItems: [BranchesReviewItem], items: [BranchesReviewItem]) -> some View {
+        ForEach(sectionItems) { item in
+            if item.reference.isLocal {
+                row(item, items: items)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        swipeDelete(item.reference)
+                    }
+            } else {
+                row(item, items: items)
+            }
+        }
+    }
+
+    /// 单行内容与右键菜单。
+    private func row(_ item: BranchesReviewItem, items: [BranchesReviewItem]) -> some View {
+        BranchesReviewRow(item: item, base: session.branchesReview.base?.name ?? "")
+            .tag(item.id)
+            .contextMenu {
+                BranchesReviewMenu(session: session, item: item, items: items, request: request)
+            }
+    }
+
+    /// 行尾侧轻扫出的 Delete，破坏性样式；当前分支的底色是灰色。
+    private func swipeDelete(_ branch: RepositoryReference) -> some View {
+        Button(AppLocalization.text("review.delete"), role: .destructive) {
+            deleteBySwipe(branch)
+        }
+        .tint(branch.id == session.headBranch?.id ? Color(nsColor: .systemGray) : nil)
     }
 }
 
@@ -195,8 +226,11 @@ private struct BranchesReviewHeader: View {
 
     /// 基准分支的弹出按钮；表头放不下时先截断它。
     private var baseMenu: some View {
-        BranchesReviewBasePopUp(
-            branches: session.history.branches.filter(\.isLocal),
+        let snapshot = session.history.snapshot
+
+        return BranchesReviewBasePopUp(
+            localBranches: BranchesReviewState.localBranches(in: snapshot),
+            remoteBranches: BranchesReviewState.originRemoteBranches(in: snapshot),
             base: session.branchesReview.base
         ) { session.branchesReview.selectBase($0) }
     }
@@ -394,10 +428,18 @@ struct BranchesReviewRow: View {
         }
     }
 
-    /// 跟踪的远端分支，没有时写 No tracking branch，都是次级文字色；上游已不存在时名字与错误图标都是红色。
+    /// 远端分支显示远端标识，本地分支显示跟踪的远端分支，没有时写 No tracking branch；上游已不存在时名字与错误图标都是红色。
     @ViewBuilder
     private var tracking: some View {
-        if let missing = item.condition?.missingUpstream {
+        if !item.reference.isLocal {
+            Label {
+                Text(Self.remoteName(of: item.reference))
+            } icon: {
+                Image(systemName: "network")
+            }
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        } else if let missing = item.condition?.missingUpstream {
             Text(Self.shortName(missing))
                 .foregroundStyle(Color(nsColor: .systemRed))
                 .lineLimit(1)
@@ -446,6 +488,11 @@ struct BranchesReviewRow: View {
         formatter.dateTimeStyle = .named
         formatter.unitsStyle = .full
         return formatter.localizedString(for: date, relativeTo: now)
+    }
+
+    /// 远端分支所属的远端名；用于第二行左侧简洁展示。
+    private static func remoteName(of reference: RepositoryReference) -> String {
+        reference.name.split(separator: "/").first.map(String.init) ?? "origin"
     }
 
     /// 分支在托管服务上最近的请求：编号与状态色，提示里写出状态。

@@ -42,4 +42,23 @@ extension RepositorySession {
             reloadPullRequests()
         }
     }
+
+    /// 取消各视图的读取并清掉当前仓库的选区、挂载与内容状态。
+    func closeRepositoryViews() {
+        // 在分离引擎句柄前清掉选区与视图任务，避免旧仓库的结果流入下一个视图
+        diffSelections.setScope(nil, side: diffSide)
+        diffSelectionAppearance = nil
+        history.close()
+        stashes.close()
+        submodules.close()
+        worktrees.close()
+        mounts.reset()
+        pullRequests.close()
+        reflog.close()
+        fileHistory.close()
+        fileContent.close()
+        clearSignatures()
+        comparison.close()
+        branchesReview.close()
+    }
 }

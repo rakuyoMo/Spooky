@@ -1,11 +1,12 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 
 // MARK: - Search
 
 extension RepositoryWindowController {
-    /// 历史搜索框范围菜单的顺序，菜单项的 tag 是这里的序号。
-    private static let historyScopes: [HistorySearchCondition.Kind] = [
+    /// 历史与比较搜索框范围菜单的提交条件顺序，菜单项的 tag 是这里的序号。
+    static let historyScopes: [HistorySearchCondition.Kind] = [
         .message,
         .author,
         .committer,
@@ -16,7 +17,34 @@ extension RepositoryWindowController {
     ]
 
     /// 工具栏文件搜索范围：范围切换时沿用当前搜索文本。
-    private static let fileSearchScopes: [HistoryFileSearchKind] = [.fileName, .path]
+    static let fileSearchScopes: [HistoryFileSearchKind] = [.fileName, .path]
+
+    /// 当前工具栏搜索框是否可用。
+    var isSearchEnabled: Bool {
+        guard !showsManager, session.activeView.supportsSearch else {
+            return false
+        }
+
+        switch session.activeView {
+        case .branchesReview:
+            return session.branchesReview.selectedIDs.count == 1
+                && session.branchesReview.comparison.isActive
+
+        case .pullRequests:
+            return session.pullRequests.detail != nil
+                && !session.pullRequests.needsFetch
+                && session.pullRequests.comparison.isActive
+
+        default:
+            return true
+        }
+    }
+
+    /// 工具栏里的搜索框；工具栏还没建立时为 nil。
+    var searchField: NSSearchField? {
+        let item = window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "search" }
+        return (item as? NSSearchToolbarItem)?.searchField
+    }
 
     /// 工具栏搜索框：输入即时写入会话，由当前主视图过滤自己的列表。
     func makeSearchItem(_ identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
@@ -32,7 +60,7 @@ extension RepositoryWindowController {
     /// 按当前视图设置搜索框：文字、范围菜单、占位文字与补全；仓库管理与不支持过滤的视图中禁用。
     func configureSearchItem(_ item: NSSearchToolbarItem) {
         item.searchField.stringValue = session.searchText
-        item.searchField.isEnabled = !showsManager && session.activeView.supportsSearch
+        item.searchField.isEnabled = isSearchEnabled
 
         // 先清掉上一个视图的范围菜单、占位文字与补全
         item.searchField.searchMenuTemplate = nil
@@ -44,32 +72,27 @@ extension RepositoryWindowController {
             return
         }
 
-        // 历史的搜索框带范围菜单，写入第一个文字条件
-        if session.activeView == .history {
-            item.searchField.stringValue = session.history.fileSearchKind == nil
-                ? session.history.primarySearchText
-                : session.history.fileSearchText
+        switch session.activeView {
+        case .history:
             configureHistorySearch(item.searchField)
-        }
 
-        // 工作区的搜索框按文件过滤，输入时列出匹配的文件
-        if session.activeView == .workingCopy {
+        case .workingCopy:
             configureWorkingCopySearch(item.searchField)
-        }
 
-        // 文件历史的搜索框带范围菜单
-        if session.activeView == .fileHistory {
+        case .fileHistory:
             configureFileHistorySearch(item.searchField)
-        }
 
-        // 储藏视图按说明过滤，占位文字写明搜索的内容
-        if session.activeView == .stashes {
+        case .branchesReview, .pullRequests:
+            configureComparisonSearch(item.searchField)
+
+        case .stashes:
             item.searchField.placeholderString = AppLocalization.text("stash.search")
-        }
 
-        // Reflog 按记录的说明搜索
-        if session.activeView == .reflog {
+        case .reflog:
             item.searchField.placeholderString = AppLocalization.text("reflog.search")
+
+        default:
+            break
         }
     }
 
@@ -80,13 +103,14 @@ extension RepositoryWindowController {
         (item as? NSSearchToolbarItem)?.beginSearchInteraction()
     }
 
-    /// 过滤面板改动第一个文字条件时，工具栏搜索框的文字、范围与占位随之更新。
+    /// 过滤面板或整页详情开关变化时，同步工具栏搜索框的文字、菜单、占位与补全。
     func observeHistorySearch() {
         withObservationTracking {
             _ = session.history.primarySearchText
             _ = session.history.primarySearchKind
             _ = session.history.fileSearchText
             _ = session.history.fileSearchKind
+            _ = session.history.showsCommitPage
         } onChange: { [weak self] in
             // 变更通知早于新值写入，下一轮主线程再同步并重新订阅。
             Task { @MainActor in
@@ -94,6 +118,56 @@ extension RepositoryWindowController {
                 self?.observeHistorySearch()
             }
         }
+    }
+
+    /// 构建 “提交 / 历史 + 变更集” 搜索范围菜单；`commitHeader` 为 nil 时只保留变更集一组。
+    ///
+    /// - Parameters:
+    ///   - commitHeader: 提交组小标题；整页提交详情不需要提交组时传 nil。
+    ///   - selectedCommitKind: 当前选中的提交搜索种类。
+    ///   - selectedFileKind: 当前选中的变更集文件搜索种类；为 nil 时提交组生效。
+    ///   - action: 菜单项点击动作。
+    func makeCommitAndFileSearchMenu(
+        commitHeader: String?,
+        selectedCommitKind: HistorySearchCondition.Kind,
+        selectedFileKind: HistoryFileSearchKind?,
+        action: Selector
+    ) -> NSMenu {
+        let menu = NSMenu()
+
+        if let commitHeader {
+            menu.addItem(.sectionHeader(title: commitHeader))
+
+            for (index, candidate) in Self.historyScopes.enumerated() {
+                let item = NSMenuItem(
+                    title: candidate.title,
+                    action: action,
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.tag = index
+                item.indentationLevel = 1
+                item.state = selectedFileKind == nil && candidate == selectedCommitKind ? .on : .off
+                menu.addItem(item)
+            }
+        }
+
+        menu.addItem(.sectionHeader(title: AppLocalization.text("history.changeset")))
+
+        for (index, candidate) in Self.fileSearchScopes.enumerated() {
+            let item = NSMenuItem(
+                title: candidate.title,
+                action: action,
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.tag = Self.historyScopes.count + index
+            item.indentationLevel = 1
+            item.state = candidate == selectedFileKind ? .on : .off
+            menu.addItem(item)
+        }
+
+        return menu
     }
 }
 
@@ -113,24 +187,14 @@ extension RepositoryWindowController {
         return files + [ContributorSuggestion.contains(query, group: .files)].compactMap { $0 }
     }
 
-    /// 历史按说明搜索时的建议：说明、作者、提交人与文件四组，各一行按包含输入搜索对应的范围。
+    /// 历史或比较按说明搜索时的建议：说明、作者、提交人与文件四组，各一行按包含输入搜索对应的范围。
     static func messageScopeSuggestions(for query: String) -> [ContributorSuggestion] {
         let groups: [ContributorSuggestion.Group] = [.messages, .authors, .committers, .files]
         return groups.compactMap { ContributorSuggestion.contains(query, group: $0) }
     }
-}
 
-// MARK: - Private
-
-extension RepositoryWindowController {
-    /// 工具栏里的搜索框；工具栏还没建立时为 nil。
-    private var searchField: NSSearchField? {
-        let item = window?.toolbar?.items.first { $0.itemIdentifier.rawValue == "search" }
-        return (item as? NSSearchToolbarItem)?.searchField
-    }
-
-    /// 建议的分组对应的历史搜索范围。
-    private static func historyScope(of group: ContributorSuggestion.Group) -> HistorySearchCondition.Kind {
+    /// 建议的分组对应的提交搜索范围。
+    static func historyScope(of group: ContributorSuggestion.Group) -> HistorySearchCondition.Kind {
         switch group {
         case .messages: .message
         case .authors: .author
@@ -138,23 +202,43 @@ extension RepositoryWindowController {
         case .files: .file
         }
     }
+}
 
-    /// 历史的搜索框：范围菜单与占位文字，按作者、提交人或文件搜索时弹出补全；输入像日期时最前面是 Since Dates 建议。
+// MARK: - Private
+
+extension RepositoryWindowController {
+    /// 历史的搜索框：按列表态或整页提交详情态写入文字、范围菜单与补全。
     private func configureHistorySearch(_ field: NSSearchField) {
-        configureHistorySearchMenu(field)
+        reconcileCommitPageFileSearch()
 
         let history = session.history
+        let text = (history.showsCommitPage || history.fileSearchKind != nil)
+            ? history.fileSearchText
+            : history.primarySearchText
 
-        guard history.fileSearchKind == nil else {
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+
+        configureHistorySearchMenu(field)
+
+        guard !history.showsCommitPage, history.fileSearchKind == nil else {
+            field.delegate = nil
             contributorCompletion.close()
             return
         }
 
-        // 接受补全后与键入一样写入搜索条件；日期建议换成从那一天起的日期条件
+        attachHistoryCompletion(to: field)
+    }
+
+    /// 挂载历史提交搜索的补全弹窗：输入像日期时最前面是 Since Dates 建议，Message 范围给出四组包含建议。
+    private func attachHistoryCompletion(to field: NSSearchField) {
+        let history = session.history
+
         contributorCompletion.attach(
             to: field,
             suggestions: { [weak history] query in
-                guard let history, history.fileSearchKind == nil else {
+                guard let history, !history.showsCommitPage, history.fileSearchKind == nil else {
                     return []
                 }
 
@@ -166,30 +250,34 @@ extension RepositoryWindowController {
 
                 let others = await history.searchSuggestions(for: history.primarySearchKind, matching: query)
 
-                guard history.fileSearchKind == nil else {
+                guard !history.showsCommitPage, history.fileSearchKind == nil else {
                     return []
                 }
 
                 return since + others
             },
             apply: { [weak self] suggestion in
-                guard self?.session.history.fileSearchKind == nil else {
+                guard
+                    let self,
+                    !session.history.showsCommitPage,
+                    session.history.fileSearchKind == nil
+                else {
                     return
                 }
 
                 if let date = suggestion.sinceDate {
-                    self?.session.searchText = ""
-                    self?.session.history.searchSince(date)
+                    session.searchText = ""
+                    session.history.searchSince(date)
                     return
                 }
 
                 // 分组的建议换到对应的范围
                 if let kind = suggestion.group.map(Self.historyScope(of:)) {
-                    self?.session.history.setSearchScope(kind)
+                    session.history.setSearchScope(kind)
                 }
 
-                self?.session.searchText = suggestion.text
-                self?.session.history.setSearchText(suggestion.text)
+                session.searchText = suggestion.text
+                session.history.setSearchText(suggestion.text)
             }
         )
     }
@@ -217,66 +305,73 @@ extension RepositoryWindowController {
         )
     }
 
-    /// 范围菜单：灰色的小标题下列出各范围，当前范围打勾；占位文字写明搜索的内容。
+    /// 历史与整页详情的范围菜单与占位文字：整页详情态只保留变更集一组。
     private func configureHistorySearchMenu(_ field: NSSearchField) {
-        let kind = session.history.primarySearchKind
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: AppLocalization.text("history.title"), action: nil, keyEquivalent: ""))
+        let history = session.history
 
-        for (index, candidate) in Self.historyScopes.enumerated() {
-            let item = NSMenuItem(
-                title: candidate.title,
-                action: #selector(selectHistorySearchScope(_:)),
-                keyEquivalent: ""
+        if history.showsCommitPage {
+            let effectiveKind = history.fileSearchKind ?? .fileName
+            field.searchMenuTemplate = makeCommitAndFileSearchMenu(
+                commitHeader: nil,
+                selectedCommitKind: history.primarySearchKind,
+                selectedFileKind: effectiveKind,
+                action: #selector(selectHistorySearchScope(_:))
             )
-            item.target = self
-            item.tag = index
-            item.indentationLevel = 1
-            item.state = candidate == kind ? .on : .off
-            menu.addItem(item)
+            field.placeholderString = effectiveKind.placeholder
+            return
         }
 
-        menu.addItem(.sectionHeader(title: AppLocalization.text("history.search.file")))
-
-        for (index, candidate) in Self.fileSearchScopes.enumerated() {
-            let item = NSMenuItem(
-                title: candidate.title,
-                action: #selector(selectHistorySearchScope(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.tag = Self.historyScopes.count + index
-            item.indentationLevel = 1
-            item.state = candidate == session.history.fileSearchKind ? .on : .off
-            menu.addItem(item)
-        }
-
-        field.searchMenuTemplate = menu
-
-        if let fileSearchKind = session.history.fileSearchKind {
-            field.placeholderString = fileSearchKind.placeholder
-        } else {
-            field.placeholderString = kind.placeholder
-        }
+        let kind = history.primarySearchKind
+        field.searchMenuTemplate = makeCommitAndFileSearchMenu(
+            commitHeader: AppLocalization.text("history.title"),
+            selectedCommitKind: kind,
+            selectedFileKind: history.fileSearchKind,
+            action: #selector(selectHistorySearchScope(_:))
+        )
+        field.placeholderString = history.fileSearchKind?.placeholder ?? kind.placeholder
     }
 
-    /// 过滤面板改动后同步搜索框；只在历史视图里同步，不打断正在显示的补全。
+    /// 离开整页详情回到历史列表且文件搜索为空时，清除残留的文件搜索范围以恢复完整菜单。
+    private func reconcileCommitPageFileSearch() {
+        let history = session.history
+
+        if wasHistoryCommitPage, !history.showsCommitPage, history.fileSearchText.isEmpty {
+            history.fileSearchKind = nil
+        }
+
+        wasHistoryCommitPage = history.showsCommitPage
+    }
+
+    /// 过滤面板或整页详情状态改动后同步搜索框；只在历史视图里同步，不打断正在显示的补全。
     private func syncHistorySearchField() {
-        guard session.activeView == .history, let field = searchField else {
+        reconcileCommitPageFileSearch()
+
+        guard !showsManager, session.activeView == .history, let field = searchField else {
             return
         }
 
         let history = session.history
-        let text = history.fileSearchKind == nil ? history.primarySearchText : history.fileSearchText
+        let text = (history.showsCommitPage || history.fileSearchKind != nil)
+            ? history.fileSearchText
+            : history.primarySearchText
 
         if field.stringValue != text {
             field.stringValue = text
         }
 
         configureHistorySearchMenu(field)
+
+        if !history.showsCommitPage, history.fileSearchKind == nil {
+            if field.delegate !== contributorCompletion {
+                attachHistoryCompletion(to: field)
+            }
+        } else {
+            field.delegate = nil
+            contributorCompletion.close()
+        }
     }
 
-    /// 切换历史的搜索范围，第一个文字条件随之改变。
+    /// 切换历史的搜索范围；整页提交详情只切换变更集文件搜索范围。
     @objc
     private func selectHistorySearchScope(_ sender: NSMenuItem) {
         guard let field = searchField else {
@@ -284,6 +379,20 @@ extension RepositoryWindowController {
         }
 
         let history = session.history
+
+        if history.showsCommitPage {
+            let index = sender.tag - Self.historyScopes.count
+
+            guard Self.fileSearchScopes.indices.contains(index) else {
+                return
+            }
+
+            history.fileSearchKind = Self.fileSearchScopes[index]
+            session.searchText = history.fileSearchText
+            syncHistorySearchField()
+            return
+        }
+
         let text = history.fileSearchKind == nil ? field.stringValue : history.primarySearchText
 
         if Self.historyScopes.indices.contains(sender.tag) {
@@ -306,20 +415,33 @@ extension RepositoryWindowController {
         }
 
         syncHistorySearchField()
-        configureHistorySearch(field)
+
+        if history.fileSearchKind == nil {
+            attachHistoryCompletion(to: field)
+        }
     }
 
-    /// 键入与清除都经搜索框的动作同步到会话；历史写入第一个文字条件。
+    /// 键入与清除都经搜索框的动作同步到会话；各视图按自身模式写入对应状态。
     @objc
     private func searchChanged(_ sender: NSSearchField) {
         session.searchText = sender.stringValue
 
-        if session.activeView == .history {
-            if session.history.fileSearchKind != nil {
+        switch session.activeView {
+        case .history:
+            if session.history.showsCommitPage {
+                session.history.fileSearchKind = session.history.fileSearchKind ?? .fileName
+                session.history.fileSearchText = sender.stringValue
+            } else if session.history.fileSearchKind != nil {
                 session.history.fileSearchText = sender.stringValue
             } else {
                 session.history.setSearchText(sender.stringValue)
             }
+
+        case .branchesReview, .pullRequests:
+            comparisonSearchChanged(sender.stringValue)
+
+        default:
+            break
         }
     }
 }

@@ -1,9 +1,9 @@
 ---
 title: "分支整理"
-description: "把本機分支和一個基準分支比較，找出可以清理的分支，參考封存建議，以及自動封存分支。"
+description: "把本機分支與 origin 遠端分支和一個基準分支比較，不用簽出也能直接查看與審查，參考封存建議，以及自動封存分支。"
 ---
 
-分支整理列出你的本機分支，把每一個都和一個基準分支比較。哪些分支可以合併、哪些會衝突、哪些已經陳舊、哪些的遠端分支已經不在了，一眼就能看到。這樣你就能決定合併、封存還是刪除。
+分支整理列出你的本機分支和 `origin` 遠端分支，把每一個都和一個基準分支比較。不用先簽出遠端分支，就能直接查看與審查；哪些分支可以合併、哪些會衝突、哪些已經陳舊、哪些的遠端分支已經不在了，一眼就能看到。這樣你就能決定審查、合併、封存還是刪除。
 
 想開啟它，按一下側邊欄頂端的 :ui[review.title]，或者選 :ui[menu.view > review.show]（<kbd>⌘5</kbd>）。
 
@@ -16,13 +16,13 @@ description: "把本機分支和一個基準分支比較，找出可以清理的
 
 ## 列表 {#list}
 
-在列表頂端的 :ui[review.compareTo] 裡選基準分支。一開始是儲存庫裡有的 `next`、`develop`、`dev`、`main`、`master` 中排在最前的一個，都沒有時是目前所在的分支。
+在列表頂端的 :ui[review.compareTo] 下拉選單裡選基準分支，本機分支與 `origin` 遠端分支都可以作為基準。一開始是儲存庫裡有的 `next`、`develop`、`dev`、`main`、`master` 中排在最前的一個，都沒有時是目前所在的分支。
 
-每個分支一列：
+列表會同時列出本機分支與 `origin` 遠端分支（兩種都有時會分組顯示），每個分支一列：
 
 - 左邊的圖示說明這個分支能不能乾淨地併入基準，還是會產生衝突。把指標停在上面可以看到說明。
 - 右邊是這個分支比基準領先、落後幾個提交。Spooky 比較時顯示 :ui[review.comparing]。
-- 第二行是它追蹤的遠端分支，沒有時寫 :ui[review.noTracking]。遠端分支已經不在時，名稱會變紅。
+- 第二行顯示本機分支追蹤的遠端分支（沒有時寫 :ui[review.noTracking]，遠端分支已經不在時名稱會變紅），或顯示 `origin` 遠端分支所在的遠端名稱。
 - 分支最後更新的時間，以及這個分支最近的 Pull Request 或 Merge Request，帶著編號和表示狀態的顏色。
 
 ## 篩選與排序 {#filter}
@@ -37,13 +37,13 @@ description: "把本機分支和一個基準分支比較，找出可以清理的
 
 旁邊的顯示設定按鈕可以按 :ui[review.sort.name] 或 :ui[review.sort.date] 排序，按 :ui[review.sort.ascending] 或 :ui[review.sort.descending] 排列。篩選和排序 Spooky 都會記住。
 
-想按名稱找分支，在工具列的搜尋欄位裡輸入。
+選取一個分支後，可以在工具列的搜尋欄裡搜尋它的比較結果：在放大鏡選單裡選 :ui[compare.commits] 下的範圍（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]），或選 :ui[history.changeset] 下的檔案範圍（:ui[history.search.fileName] 或 :ui[history.search.path]）。輸入搜尋時，Spooky 會自動切到對應的分頁。
 
 ## 詳細資訊 {#details}
 
 選取一個分支，右邊會顯示它和基準的比較。頂端寫著分支和基準。併入會衝突時，那裡有一個按鈕列出衝突的檔案。
 
-:ui[compare.commits] 列出這個分支從基準分出來之後的提交。按一下可以選取提交，按兩下可以開啟它。:ui[history.changeset] 顯示這些提交改了什麼。兩者上方的摘要寫著 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 與 :ui[review.summary.mergeStatus]。
+:ui[compare.commits] 列出這個分支從基準分出來之後的提交。按一下可以選取提交，按兩下可以開啟整頁提交詳細資訊，查看完整的提交說明（含內文），此時工具列搜尋僅按 :ui[history.changeset] 篩選檔案。:ui[history.changeset] 顯示這些提交改了什麼。兩者上方的摘要寫著 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 與 :ui[review.summary.mergeStatus]。
 
 :ui[history.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。按一下列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展開或收合所有檔案的變更。
 
@@ -53,11 +53,9 @@ description: "把本機分支和一個基準分支比較，找出可以清理的
 
 ## 處理分支 {#actions}
 
-在分支上按右鍵，選單和側邊欄裡的一樣。選取了幾個分支時，選單作用於全部所選分支。
+在分支上按右鍵可以看到對應的選單。本機分支和側邊欄裡的選單一樣，分支和基準會衝突時還多一項 :ui[review.resolveConflicts]（Spooky 會簽出這個分支並把基準合併進來，然後你在分支上解決衝突，見 [解決衝突](/guide/work/conflicts/)）；`origin` 遠端分支提供遠端分支的右鍵操作與審查，不用先簽出。選取幾個同類分支時，選單會提供適用於全部所選項目的操作。恰好選取兩個分支，且其中至少一個是 `origin` 遠端分支時，選單還可以比較它們。
 
-分支和基準會衝突時，選單裡還有 :ui[review.resolveConflicts]。Spooky 會簽出這個分支，把基準合併進來。然後你在分支上解決衝突，見 [解決衝突](/guide/work/conflicts/)。
-
-想刪除分支，選取後按 <kbd>⌘⌫</kbd>，或者在一列上向左滑動，按一下 :ui[review.delete]。和在側邊欄裡一樣，Spooky 會先問一下。
+想刪除本機分支，選取後按 <kbd>⌘⌫</kbd>，或者在一列上向左滑動，按一下 :ui[review.delete]。和在側邊欄裡一樣，Spooky 會先問一下。
 
 ## 封存建議 {#archive-suggestions}
 

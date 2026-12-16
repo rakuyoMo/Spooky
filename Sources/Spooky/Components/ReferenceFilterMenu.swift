@@ -16,6 +16,18 @@ final class ReferenceFilterMenu: NSObject {
         let title: String
     }
 
+    /// 缓存建菜单时的当前项、各分组与空占位标题，确保分组边界或标题变化时准确重建。
+    private struct BuiltKey: Equatable {
+        /// 当前选中的引用。
+        let current: Entry?
+
+        /// 按分组排列的全部引用。
+        let groups: [[Entry]]
+
+        /// 没有当前引用时的占位标题。
+        let emptyTitle: String
+    }
+
     /// 弹出按钮用的菜单。
     let menu = NSMenu()
 
@@ -28,8 +40,8 @@ final class ReferenceFilterMenu: NSObject {
     /// 菜单顶部的过滤框。
     let field = NSSearchField()
 
-    /// 上次建菜单时的引用与当前项，没变时不重建。
-    private var built: [String]? = nil
+    /// 上次建菜单时的引用分组与当前项，没变时不重建。
+    private var built: BuiltKey? = nil
 
     /// 建出带过滤框的空菜单。
     override init() {
@@ -43,14 +55,14 @@ final class ReferenceFilterMenu: NSObject {
         field.sendsSearchStringImmediately = true
     }
 
-    /// 按引用与当前项重建菜单；与上次相同时不动。
+    /// 按多组引用与当前项重建菜单；各组过滤当前项后若仍有剩余，才在其前插入分隔线。
     ///
     /// - Parameters:
-    ///   - entries: 全部引用，按显示顺序。
+    ///   - groups: 分组排列的引用，每组在有剩余项时单独以分隔线隔开。
     ///   - current: 当前的引用。
     ///   - emptyTitle: 没有当前引用时占位项的标题。
-    func rebuild(entries: [Entry], current: Entry?, emptyTitle: String) {
-        let key = [current?.id ?? ""] + entries.map(\.id)
+    func rebuild(groups: [[Entry]], current: Entry?, emptyTitle: String) {
+        let key = BuiltKey(current: current, groups: groups, emptyTitle: emptyTitle)
 
         guard key != built else {
             return
@@ -60,7 +72,7 @@ final class ReferenceFilterMenu: NSObject {
         menu.removeAllItems()
         menu.addItem(fieldItem())
 
-        // 当前引用在过滤框下面，与其它引用用分隔线隔开
+        // 当前引用紧跟在过滤框下面，不存在时放不可选的占位项
         if let current {
             currentItem = entryItem(current)
         } else {
@@ -72,10 +84,19 @@ final class ReferenceFilterMenu: NSObject {
             menu.addItem(currentItem)
         }
 
-        menu.addItem(.separator())
+        // 每组过滤掉当前项后若非空，先加分隔线再追加该组各项，避免连续或悬空分隔线
+        for group in groups {
+            let remaining = group.filter { $0.id != current?.id }
 
-        for entry in entries where entry.id != current?.id {
-            menu.addItem(entryItem(entry))
+            guard !remaining.isEmpty else {
+                continue
+            }
+
+            menu.addItem(.separator())
+
+            for entry in remaining {
+                menu.addItem(entryItem(entry))
+            }
         }
     }
 

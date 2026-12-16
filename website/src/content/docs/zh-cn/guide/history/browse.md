@@ -82,9 +82,11 @@ Spooky 先读出前 100 个提交，滚到底时再读后面的 100 个。想一
 
 ## 筛选选中提交的文件 {#file-search}
 
-放大镜菜单末尾单独的 :ui[history.search.file] 区段会筛选当前选中提交的变更文件。选 :ui[history.search.fileName] 搜索完整文件名（包括后缀），或选 :ui[history.search.path] 搜索父目录路径。两种方式都按字面子串匹配，不分大小写。例如，`.sql` 会匹配文件名，`Tests/` 会匹配父目录。切换范围时搜索文字会保留。点 × 或清空搜索框会显示全部文件。没有匹配项时，变更集会显示 :ui[history.search.noFiles]。
+放大镜菜单末尾单独的 :ui[history.changeset] 区段会筛选当前选中提交的变更文件。选 :ui[history.search.fileName] 搜索完整文件名（包括后缀），或选 :ui[history.search.path] 搜索父目录路径。两种方式都按字面子串匹配，不分大小写。例如，`.sql` 会匹配文件名，`Tests/` 会匹配父目录。切换范围时搜索文字会保留。点 × 或清空搜索框会显示全部文件。没有匹配项时，变更集会显示 :ui[history.search.noFiles]。
 
 :ui[history.title] 区段里的 :ui[history.search.file] 仍用于按改动文件筛选提交历史。
+
+整页打开提交详情时，提交信息会展示完整正文，工具栏搜索菜单也仅保留 :ui[history.changeset] 区段。
 
 ::screenshot[工具栏搜索框按文件名筛选当前选中提交的变更文件，列表显示匹配项。]{name="history-file-search" frame="window"}
 

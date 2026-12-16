@@ -46,6 +46,8 @@ Wählen Sie einen Request aus, um ihn rechts zu sehen. Oben wechseln Sie zwische
 
 Die Dateien in :ui[pullRequests.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare).
 
+Sobald die Commits des Requests in Ihrem Repository liegen, können Sie über das Suchfeld in der Symbolleiste seine Commits unter :ui[compare.commits] durchsuchen oder geänderte Dateien unter :ui[history.changeset] filtern. Beim Tippen wechselt Spooky automatisch zum passenden Tab. Ein Doppelklick auf einen Commit öffnet die Ganzseiten-Details; dort wird die vollständige Commit-Nachricht samt Textkörper angezeigt und die Symbolleistensuche behält nur :ui[history.changeset].
+
 Doppelklicken Sie in der Konversation auf einen Commit oder drücken Sie den <kbd>Zeilenschalter</kbd>, um ihn zu öffnen. Klicken Sie mit der rechten Maustaste auf einen Commit, um seinen Hash zu kopieren. Klicken Sie auf einen Link im Text, um ihn zu öffnen.
 
 :ui[pullRequests.commits] und :ui[pullRequests.changeset] brauchen die Commits des Requests in Ihrem Repository. Wenn sie noch nicht da sind, klicken Sie auf :ui[pullRequests.fetch]. Spooky holt sie vom Remote, ohne Ihre Branches zu ändern.

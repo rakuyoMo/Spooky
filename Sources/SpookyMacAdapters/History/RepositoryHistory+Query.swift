@@ -161,10 +161,14 @@ extension RepositoryHistory {
         return extended ? .extended : .basic
     }
 
-    /// 按哈希前缀找到的提交：每个前缀先在仓库里解析成唯一的提交，只保留根可达的，再套用其余条件。
+    /// 按哈希前缀找到的提交：每个前缀先在仓库里解析成唯一的提交，只保留从 `roots` 可达且不在 `excluding` 内的提交，再套用其余条件。
     ///
     /// 前缀不足 4 位、不是十六进制、查不到或有多个提交共用时都没有结果。
-    func commits(matchingHashesIn query: HistoryQuery, roots: [String]) async throws -> [HistoryCommit] {
+    func commits(
+        matchingHashesIn query: HistoryQuery,
+        roots: [String],
+        excluding: [String] = []
+    ) async throws -> [HistoryCommit] {
         var candidates: [String] = []
 
         for prefix in query.hashPrefixes where GitObjectID.isValid(prefix) {
@@ -180,6 +184,11 @@ extension RepositoryHistory {
                 !candidates.contains(id),
                 try await contains(id, roots: roots)
             else { continue }
+
+            // 若指定了排除根集合，则不得命中被排除范围内已可达的提交
+            if !excluding.isEmpty, try await contains(id, roots: excluding) {
+                continue
+            }
 
             candidates.append(id)
         }

@@ -73,9 +73,9 @@ struct BranchesReviewOrder: Equatable {
 
 // MARK: - BranchesReviewItem
 
-/// 列表的一行：一个本地分支、它与基准的比较和整理状态。
+/// 列表的一行：一个本地或 `origin` 远端分支、它与基准的比较和整理状态。
 struct BranchesReviewItem: Identifiable, Equatable {
-    /// 本地分支。
+    /// 分支引用。
     let reference: RepositoryReference
 
     /// 与基准的比较；还在计算时为 nil。
@@ -157,19 +157,29 @@ final class BranchesReviewState {
     /// 过期结果不能写回。
     private var generation = 0
 
-    /// 实际使用的基准分支：用户选的仍然存在时用它，否则依次取默认基准名单里第一个存在的分支、当前分支与第一个本地分支。
+    /// 实际使用的基准分支：用户选的仍然存在时用它，否则先按默认基准名单、当前分支与首个本地分支回退；
+    /// 仓库没有本地分支时，再按 `origin` 下的默认基准名单与首个 `origin` 远端分支回退。
     var base: RepositoryReference? {
-        let locals = snapshot?.references.filter(\.isLocal) ?? []
+        let locals = Self.localBranches(in: snapshot)
+        let remotes = Self.originRemoteBranches(in: snapshot)
+        let candidates = locals + remotes
 
-        if let selectedBase, let chosen = locals.first(where: { $0.id == selectedBase }) {
+        if let selectedBase, let chosen = candidates.first(where: { $0.id == selectedBase }) {
             return chosen
         }
 
-        let preferred = Self.defaultBaseNames.map { "refs/heads/" + $0 }
+        let preferredLocals = Self.defaultBaseNames.map { "refs/heads/" + $0 }
 
-        return preferred.lazy.compactMap { name in locals.first { $0.id == name } }.first
-            ?? locals.first { $0.name == head }
-            ?? locals.first
+        if !locals.isEmpty {
+            return preferredLocals.lazy.compactMap { name in locals.first { $0.id == name } }.first
+                ?? locals.first { $0.name == head }
+                ?? locals.first
+        }
+
+        let preferredRemotes = Self.defaultBaseNames.map { "refs/remotes/origin/" + $0 }
+
+        return preferredRemotes.lazy.compactMap { name in remotes.first { $0.id == name } }.first
+            ?? remotes.first
     }
 
     /// 当前分支名，用来选默认的基准。
@@ -188,7 +198,14 @@ final class BranchesReviewState {
         now: Date,
         knowsPullRequests: Bool = false
     ) -> Bool {
-        let stale = item.condition?.isStale(months: staleMonths, now: now) ?? false
+        // 远端分支没有预建的整理状态时，按顶端提交时间构造临时状态判断陈旧
+        let condition = item.condition ?? BranchCondition(
+            reference: item.id,
+            lastUpdated: item.reference.date,
+            missingUpstream: nil,
+            isBase: false
+        )
+        let stale = condition.isStale(months: staleMonths, now: now)
 
         switch filter {
         case .all:
@@ -201,7 +218,7 @@ final class BranchesReviewState {
             return !stale
 
         case .trackingError:
-            return item.condition?.hasTrackingError ?? false
+            return item.reference.isLocal && (item.condition?.hasTrackingError ?? false)
 
         case .mergeable:
             return item.comparison?.merge == .clean
@@ -236,10 +253,11 @@ final class BranchesReviewState {
             return
         }
 
+        let candidates = Self.localBranches(in: snapshot) + Self.originRemoteBranches(in: snapshot)
         let tips = Dictionary(
-            snapshot?.references
-                .filter { $0.isLocal && $0.id != base.id && $0.objectType == "commit" }
-                .map { ($0.id, $0.objectID) } ?? []
+            candidates
+                .filter { $0.id != base.id && $0.objectType == "commit" }
+                .map { ($0.id, $0.objectID) }
         ) { first, _ in first }
 
         if let compared, compared.base == base.objectID, compared.tips == tips {
@@ -293,28 +311,26 @@ final class BranchesReviewState {
         comparison.close()
     }
 
-    /// 按筛选、搜索与排序得到的列表行。
+    /// 按筛选与排序得到的列表行。
     ///
     /// - Parameters:
     ///   - conditions: 分支的整理状态。
-    ///   - search: 工具栏搜索框的文字，按分支名不区分大小写地匹配。
     ///   - order: 筛选项与排序。
     ///   - staleMonths: 陈旧阈值的月数。
     ///   - pullRequests: 源分支名到最近的请求；不知道时为 nil。
     ///   - now: 判断陈旧的时刻。
     func items(
         conditions: [String: BranchCondition],
-        search: String,
         order: BranchesReviewOrder,
         staleMonths: Int,
         pullRequests: [String: PullRequest]? = nil,
         now: Date = Date()
     ) -> [BranchesReviewItem] {
         let baseID = base?.id
+        let candidates = Self.localBranches(in: snapshot) + Self.originRemoteBranches(in: snapshot)
 
-        let items = (snapshot?.references ?? [])
-            .filter { $0.isLocal && $0.id != baseID }
-            .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        let items = candidates
+            .filter { $0.id != baseID }
             .map { reference in
                 BranchesReviewItem(
                     reference: reference,
@@ -335,8 +351,32 @@ final class BranchesReviewState {
 // MARK: - Private
 
 extension BranchesReviewState {
-    /// 分支在远端上的名字：有上游时取上游去掉远端名的部分，否则用本地分支名。
+    /// 提取可供分支整理对照的本地分支。
+    static func localBranches(in snapshot: ReferenceSnapshot?) -> [RepositoryReference] {
+        snapshot?.references.filter(\.isLocal) ?? []
+    }
+
+    /// 提取可供分支整理对照的 `origin` 远端分支，不含符号引用（如 `origin/HEAD`）。
+    static func originRemoteBranches(in snapshot: ReferenceSnapshot?) -> [RepositoryReference] {
+        snapshot?.references.filter {
+            $0.isRemote && $0.symbolicTarget == nil && $0.id.hasPrefix("refs/remotes/origin/")
+        } ?? []
+    }
+
+    /// 分支在远端上的名字：远端分支去掉远端前缀，本地分支若有上游则取上游去掉远端名的部分，否则用本地分支名。
     static func remoteBranchName(of reference: RepositoryReference, in snapshot: ReferenceSnapshot?) -> String {
+        if reference.isRemote {
+            if let remote = snapshot?.remote(for: reference) {
+                return String(reference.id.dropFirst(("refs/remotes/" + remote.name + "/").count))
+            }
+
+            if let slash = reference.name.firstIndex(of: "/") {
+                return String(reference.name[reference.name.index(after: slash)...])
+            }
+
+            return reference.name
+        }
+
         guard let upstream = reference.upstream, upstream.hasPrefix("refs/remotes/") else {
             return reference.name
         }

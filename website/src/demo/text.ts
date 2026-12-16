@@ -21,7 +21,6 @@ export const demoKeys = [
     'toolbar.createBranch',
     'action.refresh',
     'action.search',
-    'history.search.file',
     'history.search.forFile',
     'history.search.forMessage',
     'history.search.fileName',

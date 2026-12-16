@@ -82,9 +82,11 @@ Spooky 先讀出前 100 個提交，捲到底時再讀後面的 100 個。想一
 
 ## 篩選選取提交的檔案 {#file-search}
 
-放大鏡選單末尾獨立的 :ui[history.search.file] 區段會篩選目前選取提交的變更檔案。選 :ui[history.search.fileName] 搜尋完整檔名（包含副檔名），或選 :ui[history.search.path] 搜尋父資料夾路徑。兩種方式都按字面子字串比對，不區分大小寫。例如，`.sql` 會比對檔名，`Tests/` 會比對父資料夾。切換範圍時會保留搜尋文字。按 × 或清空搜尋框會顯示所有檔案。沒有符合項目時，變更集會顯示 :ui[history.search.noFiles]。
+放大鏡選單末尾獨立的 :ui[history.changeset] 區段會篩選目前選取提交的變更檔案。選 :ui[history.search.fileName] 搜尋完整檔名（包含副檔名），或選 :ui[history.search.path] 搜尋父資料夾路徑。兩種方式都按字面子字串比對，不區分大小寫。例如，`.sql` 會比對檔名，`Tests/` 會比對父資料夾。切換範圍時會保留搜尋文字。按 × 或清空搜尋框會顯示所有檔案。沒有符合項目時，變更集會顯示 :ui[history.search.noFiles]。
 
 :ui[history.title] 區段中的 :ui[history.search.file] 仍用來依變更檔案篩選提交歷史。
+
+整頁開啟提交詳細資訊時，提交訊息會顯示完整內文，工具列搜尋選單也僅保留 :ui[history.changeset] 區段。
 
 ::screenshot[工具列搜尋欄按檔名篩選目前選取提交的變更檔案，列表顯示符合項目。]{name="history-file-search" frame="window"}
 

@@ -32,23 +32,64 @@ public struct RevisionComparison: Sendable {
         self.target = target
     }
 
-    /// 一页目标独有的提交，按拓扑序从新到旧。
-    public func commits(offset: Int = 0, limit: Int = 100) async throws -> HistoryPage {
+    /// 一页目标独有的提交，按拓扑序从新到旧，支持按条件搜索。
+    public func commits(
+        offset: Int = 0,
+        limit: Int = 100,
+        query: HistoryQuery = HistoryQuery()
+    ) async throws -> HistoryPage {
         guard isValid, offset >= 0, (1 ... 1000).contains(limit) else {
             throw RepositoryReadError.invalidQuery
         }
 
+        let history = RepositoryHistory(runner: runner)
+
+        // 条件编译不了时没有结果，不执行 Git
+        guard let resolved = try await history.resolved(query) else {
+            return HistoryPage(commits: [], hasMore: false)
+        }
+
+        // 按哈希搜索先确认提交在目标可达且不在基准可达，再按其余条件筛选与分页
+        if !resolved.hashPrefixes.isEmpty {
+            let commits = try await history.commits(
+                matchingHashesIn: resolved,
+                roots: [target],
+                excluding: [base]
+            )
+            let pageCommits = Array(commits.dropFirst(offset).prefix(limit))
+
+            return HistoryPage(commits: pageCommits, hasMore: commits.count > offset + limit)
+        }
+
         // 多取一条判断是否还有下一页
         let output = try await runner.immutableRun(
-            RepositoryHistory.logOptions + [
+            RepositoryFileViews.storedPathOptions + RepositoryHistory.logOptions + [
                 "log", "--no-color", "--no-decorate", "--no-patch", "--topo-order", "-z", HistoryCommit.format,
-                "--max-count=\(limit + 1)", "--skip=\(offset)", target, "^" + base, "--",
             ]
+                + resolved.filterArguments
+                + ["--max-count=\(limit + 1)", "--skip=\(offset)", target, "^" + base, "--"]
+                + resolved.paths
         )
 
         let commits = try HistoryCommit.parse(output)
 
         return HistoryPage(commits: Array(commits.prefix(limit)), hasMore: commits.count > limit)
+    }
+
+    /// 目标独有提交中的原始作者与提交人，不经 `.mailmap` 合并，按从新到旧第一次出现的顺序排列，供搜索补全。
+    public func searchContributors() async throws -> RepositoryContributors {
+        guard isValid else {
+            throw RepositoryReadError.invalidQuery
+        }
+
+        let output = try await runner.immutableRun(
+            RepositoryHistory.logOptions + [
+                "log", "--no-color", "--no-decorate", "--no-patch", "-z",
+                "--format=tformat:%an%x00%ae%x00%cn%x00%ce", target, "^" + base, "--",
+            ]
+        )
+
+        return try RepositoryContributors.parse(output)
     }
 
     /// 目标独有的提交的作者，经仓库的 `.mailmap` 合并，按提交数从多到少排列。

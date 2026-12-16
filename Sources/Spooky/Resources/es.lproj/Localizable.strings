@@ -1616,7 +1616,7 @@
 /* 分支整理、批量与自动归档、与基准分支比较、完全合并与陈旧提示、Update Branch。 */
 "review.title" = "Revisión de ramas";
 "review.show" = "Mostrar revisión de ramas";
-"review.compareTo" = "Comparar ramas locales con:";
+"review.compareTo" = "Comparar ramas con:";
 "review.noBase" = "Sin ramas";
 "review.filter" = "Filtrar ramas";
 "review.filterHeading" = "Filtro";
