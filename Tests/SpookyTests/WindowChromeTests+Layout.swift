@@ -17,6 +17,11 @@ extension WindowChromeTests {
         await StandardPreferences.acquire()
         defer { StandardPreferences.release() }
 
+        // 外层分栏的位置记在所有仓库窗口共用的标准偏好里，测试结束时还原
+        let framesKey = RepositoryWindowController.splitFramesKey(RepositoryWindowController.repositorySplitName)
+        let savedFrames = UserDefaults.standard.object(forKey: framesKey)
+        defer { UserDefaults.standard.set(savedFrames, forKey: framesKey) }
+
         let fixture = try await NavigationTests.makeWindow(isolatesToolbar: true)
         defer { fixture.close() }
 
