@@ -201,7 +201,7 @@ Spooky 第一次開啟 Terminal、iTerm 或用 Rex 開啟伺服器儲存庫時�
 | :ui[customTerminal.method.runProgram] | 用你填的參數執行一個程式。選好 App 時，程式會填成這個 App 自己的執行檔。 |
 | :ui[customTerminal.method.launchOnly] | 只開啟 App。 |
 
-參數裡的 `{directory}` 換成這台 Mac 上的資料夾，`{command}` 換成登入伺服器並進入資料夾的 SSH 指令。它們各自作為一個完整的參數傳入，含空格或引號也一樣，所以不用再加引號。參數按空格切開，裡面的引號不做解析。
+參數裡的 `{directory}` 換成這台 Mac 上的資料夾，`{command}` 換成登入伺服器並進入資料夾的 SSH 指令。它們各自作為一個完整的參數傳入，含空格或引號也一樣，所以不用再加引號。參數按空格切開；要讓一個參數裡帶空格，用單引號或雙引號括起來。
 
 例如 Alacritty，兩邊都選 :ui[customTerminal.method.runProgram]：
 

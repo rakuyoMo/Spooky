@@ -41,7 +41,7 @@ extension CustomTerminal {
         /// 启动方式。
         var method: Method
 
-        /// 参数模板：按空白切成参数，占位符换成目标位置；只在 “运行程序” 时使用。
+        /// 参数模板：按空白与引号切成参数，占位符换成目标位置；只在 “运行程序” 时使用。
         var arguments: String
     }
 
@@ -77,9 +77,12 @@ extension CustomTerminal {
     /// 服务器仓库参数模板里的占位符，换成交互式 SSH 命令。
     static let commandPlaceholder = "{command}"
 
-    /// 把参数模板展开成参数：先按空白切分，再在每个参数里替换占位符。
+    /// 把参数模板展开成参数：先按空白与引号切分，再在每个参数里替换占位符。
     ///
-    /// 替换进去的值不再切分，也不转义，所以含空格、引号或 `$` 时仍是一个完整的参数；模板本身不解析引号。
+    /// 空白分隔参数；单引号或双引号括起的内容原样属于同一个参数，空白也算在内，引号本身去掉，括起空内容是一个空参数。
+    /// 两种引号行为相同，没有转义：要写某种引号字符，就用另一种引号括起来；没闭合的引号延续到模板末尾。
+    ///
+    /// 替换进去的值不再切分，也不解析引号，所以含空格、引号或 `$` 时仍是一个完整的参数。
     ///
     /// - Parameters:
     ///   - template: 参数模板。
@@ -90,9 +93,56 @@ extension CustomTerminal {
         replacing placeholder: String,
         with value: String
     ) -> [String] {
-        template
-            .split(whereSeparator: \.isWhitespace)
-            .map { $0.replacingOccurrences(of: placeholder, with: value) }
+        var arguments: [String] = []
+        var current = ""
+
+        // 括起空内容的引号也算一个参数，所以另用标记，不看 current 是否为空
+        var hasCurrent = false
+
+        // 正在括起内容的引号字符；不在引号里时为 nil
+        var quote: Character? = nil
+
+        for character in template {
+            // 引号里的内容原样收下，直到遇到同一种引号
+            if let opening = quote {
+                if character == opening {
+                    quote = nil
+                } else {
+                    current.append(character)
+                }
+
+                continue
+            }
+
+            // 引号只界定内容，本身不进参数；紧挨着的文字仍属于同一个参数
+            if character == "'" || character == "\"" {
+                quote = character
+                hasCurrent = true
+
+                continue
+            }
+
+            // 引号外的空白结束当前参数
+            if character.isWhitespace {
+                if hasCurrent {
+                    arguments.append(current)
+                    current = ""
+                    hasCurrent = false
+                }
+
+                continue
+            }
+
+            current.append(character)
+            hasCurrent = true
+        }
+
+        // 模板末尾的参数没有空白收尾；没闭合的引号也在这里结束
+        if hasCurrent {
+            arguments.append(current)
+        }
+
+        return arguments.map { $0.replacingOccurrences(of: placeholder, with: value) }
     }
 }
 

@@ -8,9 +8,10 @@ import Testing
 
 /// General 页添加的其他终端：参数模板的展开、配置的保存与选中，以及只能启动时提示的内容。
 struct CustomTerminalTests {
-    /// 参数模板先按空白切分再替换占位符：替换进去的目录或 SSH 命令含空格、引号与 `$` 时仍是一个完整的参数，
-    /// 不会被切开或被 shell 解释；占位符可以嵌在参数中间。
-    @Test("参数模板按空白切分，占位符换成的值是一个完整的参数")
+    /// 参数模板先按空白与引号切分再替换占位符：引号括起的内容连空白算同一个参数，两种引号互不转义，
+    /// 空内容是空参数，没闭合的引号延续到末尾；替换进去的目录或 SSH 命令含空格、引号与 `$` 时仍是一个完整的参数，
+    /// 不会被切开、解析引号或被 shell 解释；占位符可以嵌在参数中间，也可以在引号里。
+    @Test("参数模板按空白与引号切分，占位符换成的值是一个完整的参数")
     func argumentTemplates() {
         let directory = "/tmp/仓 库'\"$HOME"
 
@@ -49,6 +50,50 @@ struct CustomTerminalTests {
                 replacing: CustomTerminal.directoryPlaceholder,
                 with: directory
             ) == ["--new-window", "-q"]
+        )
+
+        // 引号括起的内容连空白算同一个参数，引号本身去掉；引号与前后的文字连成一个参数
+        #expect(
+            CustomTerminal.arguments(
+                "--title \"My  Term\" 'a b' --name=\"x y\"z",
+                replacing: CustomTerminal.directoryPlaceholder,
+                with: directory
+            ) == ["--title", "My  Term", "a b", "--name=x yz"]
+        )
+
+        // 括起空内容的引号是一个空参数
+        #expect(
+            CustomTerminal.arguments(
+                "--class \"\" '' -q",
+                replacing: CustomTerminal.directoryPlaceholder,
+                with: directory
+            ) == ["--class", "", "", "-q"]
+        )
+
+        // 两种引号互相包含，没有转义；没闭合的引号延续到模板末尾
+        #expect(
+            CustomTerminal.arguments(
+                "\"it's here\" 'say \"hi\"' -e \"open  end ",
+                replacing: CustomTerminal.directoryPlaceholder,
+                with: directory
+            ) == ["it's here", "say \"hi\"", "-e", "open  end "]
+        )
+
+        // 引号里的占位符照样替换，换进去的值不再切分，也不解析引号
+        #expect(
+            CustomTerminal.arguments(
+                "--cwd \"{directory}\" '--at={directory}/a b'",
+                replacing: CustomTerminal.directoryPlaceholder,
+                with: directory
+            ) == ["--cwd", directory, "--at=" + directory + "/a b"]
+        )
+
+        #expect(
+            CustomTerminal.arguments(
+                "-e /bin/sh -c \"{command}\"",
+                replacing: CustomTerminal.commandPlaceholder,
+                with: command
+            ) == ["-e", "/bin/sh", "-c", command]
         )
     }
 

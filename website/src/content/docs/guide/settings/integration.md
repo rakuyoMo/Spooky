@@ -201,7 +201,7 @@ To use a terminal that isn’t in the list, choose :ui[settings.terminal.other] 
 | :ui[customTerminal.method.runProgram] | Runs a program with the arguments you type. When you pick the app, the program is set to the app’s own executable. |
 | :ui[customTerminal.method.launchOnly] | Only opens the app. |
 
-In the arguments, `{directory}` becomes the folder on this Mac, and `{command}` becomes the SSH command that logs in to the server and goes to the folder. Each is passed as one whole argument, even with spaces or quotes in it, so don’t put quotes around it. The arguments are split at spaces, and quotes in them aren’t read.
+In the arguments, `{directory}` becomes the folder on this Mac, and `{command}` becomes the SSH command that logs in to the server and goes to the folder. Each is passed as one whole argument, even with spaces or quotes in it, so there’s no need to put quotes around it. The arguments are split at spaces. To keep spaces inside one argument, put that argument in single or double quotes.
 
 For example, Alacritty works with :ui[customTerminal.method.runProgram] on both sides:
 

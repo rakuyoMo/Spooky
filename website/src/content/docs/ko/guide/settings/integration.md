@@ -201,7 +201,7 @@ Spooky가 터미널이나 iTerm을 처음 열거나 Rex에서 서버 저장소�
 | :ui[customTerminal.method.runProgram] | 입력한 인수로 프로그램을 실행합니다. 앱을 고르면 프로그램에 그 앱의 실행 파일이 채워집니다. |
 | :ui[customTerminal.method.launchOnly] | 앱만 엽니다. |
 
-인수의 `{directory}`는 이 Mac의 폴더로, `{command}`는 서버에 로그인해 폴더로 이동하는 SSH 명령으로 바뀝니다. 공백이나 따옴표가 들어 있어도 각각 하나의 완전한 인수로 전달되므로 따옴표로 감싸지 않아도 됩니다. 인수는 공백으로 나뉘고, 그 안의 따옴표는 해석하지 않습니다.
+인수의 `{directory}`는 이 Mac의 폴더로, `{command}`는 서버에 로그인해 폴더로 이동하는 SSH 명령으로 바뀝니다. 공백이나 따옴표가 들어 있어도 각각 하나의 완전한 인수로 전달되므로 따옴표로 감싸지 않아도 됩니다. 인수는 공백으로 나뉩니다. 하나의 인수 안에 공백을 넣으려면 작은따옴표나 큰따옴표로 감쌉니다.
 
 예를 들어 Alacritty는 양쪽 모두 :ui[customTerminal.method.runProgram]을 선택합니다.
 

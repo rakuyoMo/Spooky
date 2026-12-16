@@ -398,7 +398,9 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 - “在终端中打开” 的入口都经 `RepositoryWindowController.openLocationInTerminal`，由 `TerminalLauncher` 交给 General 页选中的终端；本机仓库给目录，服务器仓库给交互式 SSH 命令（`RepositoryLocation.terminalCommand`）
   - 其他终端（`CustomTerminal`）是不在内置列表里的终端 App，以 JSON 存在偏好 `customTerminal` 里，同一时间只有一个，Reset User Defaults 时保留；偏好 `terminalApplication` 取标记值 `custom` 时选中它，配置读不出时沿用内置终端
   - 本机与服务器仓库各选一种启动方式：交给 App 打开目录（只用于本机）、运行程序、只启动
-  - 运行程序时，参数模板先按空白切分，再在各个参数里把 `{directory}` 换成本机目录、`{command}` 换成交互式 SSH 命令；换进去的值不切分、不转义，总是一个完整的参数，模板本身不解析引号
+  - 运行程序时，参数模板先按空白与引号切分，再在各个参数里把 `{directory}` 换成本机目录、`{command}` 换成交互式 SSH 命令；换进去的值不切分、不解析引号、不转义，总是一个完整的参数
+    - 单引号或双引号括起的内容连空白算同一个参数，引号本身去掉；引号与相邻的文字连成一个参数，括起空内容是一个空参数
+    - 两种引号行为相同，没有反斜杠转义：要写某种引号字符，就用另一种引号括起来；没闭合的引号延续到模板末尾
   - 程序的输入输出接空设备，不等它退出：它可能就是终端本身；只有起不来时才报错
   - 只启动时先在发起操作的窗口上挂 `TerminalLaunchNotice`，给出要粘贴的目录路径或 SSH 命令与复制按钮，选打开后才启动 App
 - 诊断报告与崩溃报告离开本机前经 `DiagnosticRedactor` 脱敏；崩溃报告只打开预填的 GitHub 新问题页，由用户自己提交

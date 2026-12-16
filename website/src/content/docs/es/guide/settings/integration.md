@@ -201,7 +201,7 @@ Para usar un terminal que no está en la lista, elige :ui[settings.terminal.othe
 | :ui[customTerminal.method.runProgram] | Ejecuta un programa con los argumentos que escribas. Al elegir la app, el programa pasa a ser el ejecutable de la propia app. |
 | :ui[customTerminal.method.launchOnly] | Solo abre la app. |
 
-En los argumentos, `{directory}` se convierte en la carpeta de este Mac, y `{command}` en el comando SSH que inicia sesión en el servidor y va a la carpeta. Cada uno se pasa como un argumento completo, aunque tenga espacios o comillas, así que no lo pongas entre comillas. Los argumentos se separan por los espacios, y las comillas que contengan no se interpretan.
+En los argumentos, `{directory}` se convierte en la carpeta de este Mac, y `{command}` en el comando SSH que inicia sesión en el servidor y va a la carpeta. Cada uno se pasa como un argumento completo, aunque tenga espacios o comillas, así que no hace falta ponerlo entre comillas. Los argumentos se separan por los espacios. Para que un argumento lleve espacios, ponlo entre comillas simples o dobles.
 
 Por ejemplo, Alacritty funciona con :ui[customTerminal.method.runProgram] en los dos lados:
 
