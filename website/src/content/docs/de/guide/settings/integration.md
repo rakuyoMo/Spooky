@@ -171,7 +171,7 @@ In einem Server-Repository öffnen Visual Studio Code, Visual Studio Code Inside
 
 ## Terminal {#terminal}
 
-:ui[settings.terminal] auf der Seite :ui[settings.general] wählt die App für :ui[action.openTerminal]. Spooky arbeitet mit Terminal, iTerm, Warp, Ghostty, WezTerm, Otty und Rex. Das Menü führt die installierten auf. Anfangs wird Terminal verwendet.
+:ui[settings.terminal] auf der Seite :ui[settings.general] wählt die App für :ui[action.openTerminal]. Spooky arbeitet mit Terminal, iTerm, Warp, Ghostty, WezTerm, Otty und Rex. Das Menü führt die installierten auf, dazu das andere Terminal, das Sie hinzugefügt haben. Anfangs wird Terminal verwendet.
 
 ::screenshot[Die Seite „Allgemein“ in den Spooky-Einstellungen mit Rex als ausgewähltem Terminal.]{name="settings-terminal" frame="closeup"}
 
@@ -190,6 +190,27 @@ Bei einem lokalen Repository öffnet sich das Terminal im Ordner auf diesem Mac.
 Mit [Rex](https://www.superlogical.com/rex) öffnen sich Ordner auf Ihrem Mac in einem Rex-Tab. Für ein Server-Repository erstellt Rex eine neue lokale Sitzung und verbindet sich per SSH über den vorhandenen Host-Alias. Für Server-Repositorys ist Rex 0.1.0-preview.28 oder neuer erforderlich.
 
 macOS fragt nach der Berechtigung zur Automation, wenn Spooky zum ersten Mal Terminal oder iTerm öffnet oder ein Server-Repository in Rex öffnet. Wenn Sie es nicht erlauben, zeigt Spooky :ui[error.terminal]. Um es später zu erlauben, gehen Sie zu **Apple-Menü › Systemeinstellungen › Datenschutz & Sicherheit › Automation** und schalten Sie die App unter Spooky ein.
+
+### Andere Terminals {#other-terminal}
+
+Um ein Terminal zu verwenden, das nicht in der Liste steht, wählen Sie im Menü :ui[settings.terminal.other]. Klicken Sie auf :ui[customTerminal.choose], um die App auszuwählen. Wählen Sie dann, wie Spooky sie öffnet, getrennt für lokale Repositorys und für Server-Repositorys:
+
+| Option | Was sie tut |
+|---|---|
+| :ui[customTerminal.method.openDirectory] | Übergibt den Ordner an die App, so als ob Sie ihn auf ihr Symbol ziehen. Nur für lokale Repositorys. |
+| :ui[customTerminal.method.runProgram] | Führt ein Programm mit den Argumenten aus, die Sie eingeben. Wenn Sie die App auswählen, wird das Programm auf die ausführbare Datei der App gesetzt. |
+| :ui[customTerminal.method.launchOnly] | Öffnet nur die App. |
+
+In den Argumenten wird `{directory}` durch den Ordner auf diesem Mac ersetzt und `{command}` durch den SSH-Befehl, der sich beim Server anmeldet und in den Ordner wechselt. Beide werden jeweils als ein ganzes Argument übergeben, auch mit Leerzeichen oder Anführungszeichen darin. Setzen Sie sie also nicht in Anführungszeichen. Die Argumente werden an Leerzeichen getrennt, Anführungszeichen darin werden nicht ausgewertet.
+
+Alacritty zum Beispiel funktioniert auf beiden Seiten mit :ui[customTerminal.method.runProgram]:
+
+- :ui[customTerminal.local] `--working-directory {directory}`
+- :ui[customTerminal.remote] `-e /bin/sh -c {command}`
+
+Mit :ui[customTerminal.method.launchOnly] zeigt :ui[action.openTerminal] zuerst den Pfad des Ordners, bei einem Server-Repository den SSH-Befehl, mit einer Taste zum Kopieren. Öffnen Sie dort das Terminal und fügen Sie ihn ein.
+
+Spooky merkt sich nur ein anderes Terminal. Um es zu ändern, wählen Sie erneut :ui[settings.terminal.other].
 
 ## Finder {#finder}
 

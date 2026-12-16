@@ -92,7 +92,7 @@ Spooky 从不推出它挂载的卷。之后再打开这个仓库时，Spooky 会
 
 下面这些在服务器仓库里不需要在这台 Mac 上的位置也能用：
 
-- **:ui[action.openTerminal]** 打开 :ui[app.name > settings.title] › :ui[settings.general] 里选的终端 App，用 `ssh -t` 和主机别名登录，进入仓库文件夹。服务器不允许终端的话，Spooky 会不带终端再连一次。命令照样能执行，只是没有行编辑，也用不了全屏程序。它在 :ui[menu.file] 菜单里，也是工具栏上的 :ui[toolbar.terminal]；右键点按工作区或仓库管理窗口里的仓库也能找到。终端 App 的选择见 [终端](/guide/settings/integration/#terminal)。
+- **:ui[action.openTerminal]** 打开 :ui[app.name > settings.title] › :ui[settings.general] 里选的终端 App，用 `ssh -t` 和主机别名登录，进入仓库文件夹。服务器不允许终端的话，Spooky 会不带终端再连一次。命令照样能执行，只是没有行编辑，也用不了全屏程序。它在 :ui[menu.file] 菜单里，也是工具栏上的 :ui[toolbar.terminal]；右键点按工作区或仓库管理窗口里的仓库也能找到。终端 App 的选择见 [终端](/guide/settings/integration/#terminal)。添加的其他终端只能打开时，Spooky 改为显示 SSH 命令，由你自己粘贴。见 [其他终端](/guide/settings/integration/#other-terminal)。
 - **:ui[action.copyPath]** 复制的路径前面带着主机别名，比如 `driftwood-server:/srv/git/driftwood`。
 - 工作区里的 **:ui[files.open] 与 :ui[files.openWith]** 用别的 App 打开文件。装了 Remote SSH 扩展的 Visual Studio Code、Visual Studio Code Insiders 与 Cursor 会直接打开服务器上的文件。别的 App 拿到的是 Mac 上的副本，保存后 Spooky 把副本写回服务器。
 

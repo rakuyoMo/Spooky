@@ -171,7 +171,7 @@ Spooky には、エディタを選ぶ独自の設定はありません。ファ�
 
 ## ターミナル {#terminal}
 
-:ui[settings.general] ページの :ui[settings.terminal] で、:ui[action.openTerminal] に使うアプリケーションを選びます。Spooky は、ターミナル、iTerm、Warp、Ghostty、WezTerm、Otty、Rex に対応しています。メニューには、インストールされているものが並びます。最初はターミナルが使われます。
+:ui[settings.general] ページの :ui[settings.terminal] で、:ui[action.openTerminal] に使うアプリケーションを選びます。Spooky は、ターミナル、iTerm、Warp、Ghostty、WezTerm、Otty、Rex に対応しています。メニューには、インストールされているものと、追加したその他のターミナルが並びます。最初はターミナルが使われます。
 
 ::screenshot[Spooky の設定の一般ページで、ターミナルに Rex を選択した状態。]{name="settings-terminal" frame="closeup"}
 
@@ -190,6 +190,27 @@ Spooky には、エディタを選ぶ独自の設定はありません。ファ�
 [Rex](https://www.superlogical.com/rex) を選ぶと、Mac 上のフォルダは Rex のタブで開きます。サーバリポジトリの場合は、Rex がローカルにセッションを作成し、既存のホストエイリアスで SSH 接続します。サーバリポジトリを開くには Rex 0.1.0-preview.28 以降が必要です。
 
 Spooky がターミナルや iTerm を初めて開くとき、または Rex でサーバリポジトリを初めて開くとき、macOS はオートメーションの許可を求めます。許可しないと、Spooky は :ui[error.terminal] と表示します。あとで許可するには、**アップルメニュー › システム設定 › プライバシーとセキュリティ › オートメーション** と選択し、Spooky の下でそのアプリケーションをオンにします。
+
+### その他のターミナル {#other-terminal}
+
+一覧にないターミナルを使うには、メニューで :ui[settings.terminal.other] を選びます。:ui[customTerminal.choose] でアプリケーションを選び、ローカルリポジトリとサーバリポジトリのそれぞれで、Spooky がそれを開く方法を選びます。
+
+| 方法 | 内容 |
+|---|---|
+| :ui[customTerminal.method.openDirectory] | フォルダをアプリケーションに渡します。アイコンにフォルダをドロップするのと同じです。ローカルリポジトリでのみ使えます。 |
+| :ui[customTerminal.method.runProgram] | 入力した引数でプログラムを実行します。アプリケーションを選ぶと、プログラムにはそのアプリケーション自身の実行ファイルが入ります。 |
+| :ui[customTerminal.method.launchOnly] | アプリケーションを開くだけです。 |
+
+引数の `{directory}` はこの Mac 上のフォルダに、`{command}` はサーバにログインしてフォルダに移動する SSH コマンドに置き換わります。どちらも、スペースや引用符を含んでいても 1 つの完全な引数として渡されるので、引用符で囲む必要はありません。引数はスペースで区切られ、その中の引用符は解釈されません。
+
+たとえば Alacritty では、両方で :ui[customTerminal.method.runProgram] を選びます。
+
+- :ui[customTerminal.local] `--working-directory {directory}`
+- :ui[customTerminal.remote] `-e /bin/sh -c {command}`
+
+:ui[customTerminal.method.launchOnly] の場合、:ui[action.openTerminal] はまずフォルダのパス（サーバリポジトリでは SSH コマンド）とコピーボタンを表示します。そこからターミナルを開いて、ペーストします。
+
+Spooky が保存するその他のターミナルは 1 つです。変更するには、もう一度 :ui[settings.terminal.other] を選びます。
 
 ## Finder {#finder}
 

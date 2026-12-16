@@ -4,14 +4,10 @@ import SwiftUI
 
 // MARK: - GeneralSettingsView
 
-/// 通用设置立即生效，候选仅显示本机已安装的受支持终端。
+/// 通用设置，改动立即生效。
 struct GeneralSettingsView: View {
     /// 可选的引擎配置存储；核心运行配置改动时显式刷新快照以通知订阅者。
     var settings: EngineSettingsStore? = nil
-
-    /// 偏好只保存终端 Bundle Identifier。
-    @AppStorage("terminalApplication")
-    private var terminal = TerminalApplication.terminal.rawValue
 
     /// 单次补丁的警告阈值，单位为 1000 字节。
     @AppStorage("diffWarningKilobytes")
@@ -58,7 +54,7 @@ struct GeneralSettingsView: View {
         SettingsForm {
             CloneDirectoryRow()
 
-            terminalRow
+            TerminalSettingsRow()
                 .padding(.top, SettingsFormLayout.popUpSpacing)
 
             SettingsSeparator()
@@ -164,28 +160,6 @@ extension GeneralSettingsView {
             .settingsColumnWidth()
         }
         .padding(.top, SettingsFormLayout.rowSpacing)
-    }
-
-    /// 终端选择行，每个候选显示应用图标与名称。
-    private var terminalRow: some View {
-        SettingsRow(AppLocalization.text("settings.terminal")) {
-            Picker(AppLocalization.text("settings.terminal"), selection: $terminal) {
-                ForEach(TerminalApplication.allCases.filter { $0.applicationURL != nil }) { application in
-                    HStack(spacing: 8) {
-                        if let url = application.applicationURL {
-                            Image(nsImage: NSWorkspace.shared.menuIcon(forFile: url.path))
-                                .accessibilityHidden(true)
-                        }
-
-                        Text(application.displayName)
-                    }
-                    .tag(application.rawValue)
-                }
-            }
-            .labelsHidden()
-            .settingsColumnWidth()
-            .accessibilityIdentifier("terminal-application")
-        }
     }
 
     /// 标签列留空、控件列放一个勾选框的一行。

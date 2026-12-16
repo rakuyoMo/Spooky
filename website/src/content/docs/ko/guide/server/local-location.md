@@ -92,7 +92,7 @@ Spooky는 자신이 마운트한 볼륨을 추출하지 않습니다. 나중에 
 
 다음 명령은 이 Mac의 위치가 없어도 서버 저장소에서 동작합니다.
 
-- **:ui[action.openTerminal]**는 :ui[app.name > settings.title] › :ui[settings.general]에서 고른 터미널 앱을 열고, `ssh -t`와 호스트 별칭으로 로그인해 저장소 폴더로 이동합니다. 서버가 터미널을 허용하지 않으면 Spooky가 터미널 없이 다시 연결합니다. 명령은 여전히 동작하지만 줄 편집과 전체 화면 프로그램은 동작하지 않습니다. 이 명령은 :ui[menu.file] 메뉴, 도구 막대의 :ui[toolbar.terminal], 작업 사본이나 저장소 윈도우의 저장소를 오른쪽 클릭했을 때 나오는 메뉴에 있습니다. 터미널 앱을 고르는 방법은 [터미널](/guide/settings/integration/#terminal)을 참고하세요.
+- **:ui[action.openTerminal]**는 :ui[app.name > settings.title] › :ui[settings.general]에서 고른 터미널 앱을 열고, `ssh -t`와 호스트 별칭으로 로그인해 저장소 폴더로 이동합니다. 서버가 터미널을 허용하지 않으면 Spooky가 터미널 없이 다시 연결합니다. 명령은 여전히 동작하지만 줄 편집과 전체 화면 프로그램은 동작하지 않습니다. 이 명령은 :ui[menu.file] 메뉴, 도구 막대의 :ui[toolbar.terminal], 작업 사본이나 저장소 윈도우의 저장소를 오른쪽 클릭했을 때 나오는 메뉴에 있습니다. 터미널 앱을 고르는 방법은 [터미널](/guide/settings/integration/#terminal)을 참고하세요. 추가한 기타 터미널이 열기만 할 수 있으면 대신 SSH 명령이 표시되므로 직접 붙여넣습니다. [기타 터미널](/guide/settings/integration/#other-terminal)을 참고하세요.
 - **:ui[action.copyPath]**는 `driftwood-server:/srv/git/driftwood`처럼 앞에 호스트 별칭이 붙은 경로를 복사합니다.
 - 작업 사본의 **:ui[files.open]와 :ui[files.openWith]**는 파일을 다른 앱에서 엽니다. Visual Studio Code, Visual Studio Code Insiders, Cursor는 Remote SSH 확장 프로그램이 설치되어 있으면 서버의 파일을 직접 엽니다. 다른 앱은 이 Mac에 있는 사본을 받습니다. 저장하면 Spooky가 사본을 서버에 다시 씁니다.
 

@@ -171,7 +171,7 @@ Spooky 沒有單獨的編輯器設定。想用別的 App 開啟檔案，在工�
 
 ## 終端機 {#terminal}
 
-:ui[settings.general] 頁的 :ui[settings.terminal] 決定 :ui[action.openTerminal] 用哪個 App。Spooky 支援 Terminal、iTerm、Warp、Ghostty、WezTerm、Otty 與 Rex，選單裡只列出已安裝的。起初用 Terminal。
+:ui[settings.general] 頁的 :ui[settings.terminal] 決定 :ui[action.openTerminal] 用哪個 App。Spooky 支援 Terminal、iTerm、Warp、Ghostty、WezTerm、Otty 與 Rex，選單裡列出已安裝的，以及你加入的其他終端機。起初用 Terminal。
 
 ::screenshot[Spooky 設定的一般頁面，終端機選項已選取 Rex。]{name="settings-terminal" frame="closeup"}
 
@@ -190,6 +190,27 @@ Spooky 沒有單獨的編輯器設定。想用別的 App 開啟檔案，在工�
 選用 [Rex](https://www.superlogical.com/rex) 時，本機資料夾會在 Rex 的分頁中開啟。開啟伺服器儲存庫時，Rex 會建立本機工作階段，用現有的主機別名透過 SSH 連線。開啟伺服器儲存庫需要 Rex 0.1.0-preview.28 或更新版本。
 
 Spooky 第一次開啟 Terminal、iTerm 或用 Rex 開啟伺服器儲存庫時，macOS 會詢問是否允許自動化控制。不允許的話，Spooky 會顯示 :ui[error.terminal]。之後想允許，選 **蘋果選單 › 系統設定 › 隱私權與安全性 › 自動化**，在 Spooky 下面開啟那個 App。
+
+### 其他終端機 {#other-terminal}
+
+想用不在列表裡的終端機，在選單裡選 :ui[settings.terminal.other]。按 :ui[customTerminal.choose] 選好 App，再分別為本機儲存庫和伺服器儲存庫選擇 Spooky 開啟它的方式：
+
+| 方式 | 作用 |
+|---|---|
+| :ui[customTerminal.method.openDirectory] | 把資料夾交給 App，就像把資料夾拖到 App 的圖像上。只用於本機儲存庫。 |
+| :ui[customTerminal.method.runProgram] | 用你填的參數執行一個程式。選好 App 時，程式會填成這個 App 自己的執行檔。 |
+| :ui[customTerminal.method.launchOnly] | 只開啟 App。 |
+
+參數裡的 `{directory}` 換成這台 Mac 上的資料夾，`{command}` 換成登入伺服器並進入資料夾的 SSH 指令。它們各自作為一個完整的參數傳入，含空格或引號也一樣，所以不用再加引號。參數按空格切開，裡面的引號不做解析。
+
+例如 Alacritty，兩邊都選 :ui[customTerminal.method.runProgram]：
+
+- :ui[customTerminal.local] `--working-directory {directory}`
+- :ui[customTerminal.remote] `-e /bin/sh -c {command}`
+
+選 :ui[customTerminal.method.launchOnly] 時，:ui[action.openTerminal] 會先顯示資料夾路徑（伺服器儲存庫是 SSH 指令）和拷貝按鈕。從那裡開啟終端機，再貼上。
+
+Spooky 只儲存一個其他終端機。要修改，再選一次 :ui[settings.terminal.other]。
 
 ## Finder {#finder}
 

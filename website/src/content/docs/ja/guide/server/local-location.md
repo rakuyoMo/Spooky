@@ -92,7 +92,7 @@ Spooky が自分でマウントしたボリュームを取り出すことはあ�
 
 次のコマンドは、この Mac 上の場所がなくてもサーバリポジトリで使えます。
 
-- **:ui[action.openTerminal]** は、:ui[app.name > settings.title] › :ui[settings.general] で選んだターミナルアプリケーションを開き、`ssh -t` とホストエイリアスでログインして、リポジトリのフォルダに移動します。サーバが端末を許可しないときは、Spooky が端末なしでもう一度接続します。コマンドは使えますが、行編集とフルスクリーンのプログラムは使えません。:ui[menu.file] メニュー、ツールバーの :ui[toolbar.terminal]、作業コピーやリポジトリウインドウのリポジトリを右クリックしたときのメニューにあります。ターミナルアプリケーションを選ぶには、[ターミナル](/guide/settings/integration/#terminal) を参照してください。
+- **:ui[action.openTerminal]** は、:ui[app.name > settings.title] › :ui[settings.general] で選んだターミナルアプリケーションを開き、`ssh -t` とホストエイリアスでログインして、リポジトリのフォルダに移動します。サーバが端末を許可しないときは、Spooky が端末なしでもう一度接続します。コマンドは使えますが、行編集とフルスクリーンのプログラムは使えません。:ui[menu.file] メニュー、ツールバーの :ui[toolbar.terminal]、作業コピーやリポジトリウインドウのリポジトリを右クリックしたときのメニューにあります。ターミナルアプリケーションを選ぶには、[ターミナル](/guide/settings/integration/#terminal) を参照してください。追加したその他のターミナルが開くことしかできない場合は、代わりに SSH コマンドが表示されるので、自分でペーストします。[その他のターミナル](/guide/settings/integration/#other-terminal) を参照してください。
 - **:ui[action.copyPath]** は、`driftwood-server:/srv/git/driftwood` のように、先頭にホストエイリアスを付けたパスをコピーします。
 - 作業コピーの **:ui[files.open] と :ui[files.openWith]** は、ファイルをほかのアプリケーションで開きます。Visual Studio Code、Visual Studio Code Insiders、Cursor は、Remote SSH 拡張機能がインストールされていれば、サーバ上のファイルを直接開きます。ほかのアプリケーションには、この Mac 上のコピーが渡されます。保存すると、Spooky がコピーをサーバに書き戻します。
 
