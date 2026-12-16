@@ -11,7 +11,7 @@ import TestSupport
 extension WindowChromeTests {
     /// 同一个仓库窗口依次核对：收窄后换成极窄版式，列表与详情上下排列，工具栏的仓库管理与 Clone 排到标题之前，
     /// 换主视图时视图导航留着；拉宽后回到常规版式，分栏随窗口变宽回到收窄前的宽度；
-    /// 来回切换时所在的视图、选中的文件与提交草稿都不变。
+    /// 来回切换时所在的视图、选中的文件与提交草稿都不变；换成仓库管理后，被换下的外层分栏不再保存分栏记录。
     @Test("极窄版式的切换、工具栏、视图导航与分栏宽度的恢复")
     func narrowLayout() async throws {
         await StandardPreferences.acquire()
@@ -125,6 +125,9 @@ extension WindowChromeTests {
 
         // 常规版式下收起与展开侧边栏，并同步更新 View 菜单标题
         try await Self.expectRegularSidebarToggle(in: controller)
+
+        // 换成仓库管理，被换下的仓库视图外层分栏不再保存分栏记录
+        try Self.expectRepositorySplitReleased(in: controller)
     }
 
 }
@@ -166,6 +169,16 @@ extension WindowChromeTests {
             ])
         )
         #expect(others.allSatisfy { $0 < sync })
+    }
+
+    /// 常规版式的仓库视图换成仓库管理：被换下的外层分栏不再带共用的 autosave 名称，不会再写所有仓库窗口共用的分栏记录。
+    private static func expectRepositorySplitReleased(in controller: RepositoryWindowController) throws {
+        let repositorySplit = try #require(controller.outerSplit)
+
+        controller.showRepositories()
+
+        #expect(controller.showsManager)
+        #expect(repositorySplit.splitView.autosaveName == nil)
     }
 
     /// 常规版式显示收起侧边栏按钮，经动作收起与展开侧边栏时 View 菜单项标题随状态切换。

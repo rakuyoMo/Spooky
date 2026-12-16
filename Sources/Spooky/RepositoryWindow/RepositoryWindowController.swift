@@ -55,7 +55,18 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     var layout = RepositoryWindowLayout.regular
 
     /// 侧边栏与详情的外层分栏，仓库管理在极窄版式里是上下排列的书签列表与详情；极窄版式的仓库视图没有。
-    var outerSplit: NSSplitViewController?
+    ///
+    /// 所有仓库窗口共用分栏的尺寸记录，所以被换下的分栏立刻清掉 autosave 名称，脱离窗口后不再写它。
+    var outerSplit: NSSplitViewController? {
+        didSet {
+            // 重新赋成同一个分栏时它仍在窗口里，保留名称
+            guard let oldValue, oldValue !== outerSplit else {
+                return
+            }
+
+            oldValue.splitView.autosaveName = nil
+        }
+    }
 
     /// 使用悬浮侧边栏时的窗口内容；固定分栏与仓库管理时为 nil。
     var overlayContent: RepositoryOverlayViewController?
