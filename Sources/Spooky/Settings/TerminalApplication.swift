@@ -26,6 +26,9 @@ enum TerminalApplication: String, CaseIterable, Identifiable {
     /// Rex。
     case rex = "com.superlogical.rex"
 
+    /// 偏好键，值为选中终端的 Bundle Identifier，或选中其他终端时的 `CustomTerminal.selectionTag`。
+    static let key = "terminalApplication"
+
     /// SwiftUI 列表使用 Bundle Identifier 作为稳定身份。
     var id: String { rawValue }
 
@@ -65,10 +68,17 @@ enum TerminalLauncher {
     /// Warp 启动配置只保留到本次 App 会话结束。
     private static var temporaryFiles: [URL] = []
 
-    /// 本机进入目录，服务器在所选终端运行系统 SSH。
+    /// 本机进入目录，服务器在所选终端运行系统 SSH；选中其他终端时按它的启动方式。
     static func open(_ location: RepositoryLocation) async throws {
-        let selected = UserDefaults.standard.string(forKey: "terminalApplication")
+        // 选中了其他终端时按它的配置启动；标记值在而配置读不出时沿用内置终端
+        if let terminal = CustomTerminal.selected() {
+            try await open(location, in: terminal)
+            return
+        }
+
+        let selected = UserDefaults.standard.string(forKey: TerminalApplication.key)
             .flatMap(TerminalApplication.init(rawValue:)) ?? .terminal
+
         guard let application = selected.applicationURL else {
             throw TerminalLaunchError(diagnostic: AppLocalization.text("terminal.notInstalled", selected.displayName))
         }

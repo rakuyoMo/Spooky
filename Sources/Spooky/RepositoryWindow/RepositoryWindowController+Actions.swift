@@ -11,10 +11,18 @@ extension RepositoryWindowController {
     }
 
     /// 右键菜单可直接指定记录，错误显示在发起操作的窗口。
+    ///
+    /// 选中的其他终端对这类仓库只能启动时，先在这个窗口上提示要自己粘贴的目录路径或 SSH 命令，选打开后才启动。
     func openLocationInTerminal(_ location: RepositoryLocation) {
-        Task { [weak self] in
-            do { try await TerminalLauncher.open(location) }
-            catch { self?.showFailure(AppFailure(error: error, opening: false, location: location)) }
+        guard let terminal = CustomTerminal.launchOnly(for: location) else {
+            launchTerminal(location)
+            return
+        }
+
+        presentDialog { close in
+            TerminalLaunchNotice(terminal: terminal, location: location, close: close) { [weak self] in
+                self?.launchTerminal(location)
+            }
         }
     }
 
@@ -266,6 +274,14 @@ extension RepositoryWindowController {
 
         default:
             return true
+        }
+    }
+
+    /// 在所选终端中打开位置，失败时错误显示在这个窗口。
+    private func launchTerminal(_ location: RepositoryLocation) {
+        Task { [weak self] in
+            do { try await TerminalLauncher.open(location) }
+            catch { self?.showFailure(AppFailure(error: error, opening: false, location: location)) }
         }
     }
 

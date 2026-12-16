@@ -92,7 +92,7 @@ Spooky 從不退出它掛載的卷宗。之後再開啟這個儲存庫時，Spoo
 
 下面這些在伺服器儲存庫裡不需要在這台 Mac 上的位置也能用：
 
-- **:ui[action.openTerminal]** 開啟 :ui[app.name > settings.title] › :ui[settings.general] 裡選的終端機 App，用 `ssh -t` 和主機別名登入，進入儲存庫資料夾。伺服器不允許終端機的話，Spooky 會不帶終端機再連一次。指令照樣能執行，只是沒有行編輯，也用不了全螢幕程式。它在 :ui[menu.file] 選單裡，也是工具列上的 :ui[toolbar.terminal]；在工作區或儲存庫管理視窗裡的儲存庫上按右鍵也能找到。終端機 App 的選擇見 [終端機](/guide/settings/integration/#terminal)。
+- **:ui[action.openTerminal]** 開啟 :ui[app.name > settings.title] › :ui[settings.general] 裡選的終端機 App，用 `ssh -t` 和主機別名登入，進入儲存庫資料夾。伺服器不允許終端機的話，Spooky 會不帶終端機再連一次。指令照樣能執行，只是沒有行編輯，也用不了全螢幕程式。它在 :ui[menu.file] 選單裡，也是工具列上的 :ui[toolbar.terminal]；在工作區或儲存庫管理視窗裡的儲存庫上按右鍵也能找到。終端機 App 的選擇見 [終端機](/guide/settings/integration/#terminal)。加入的其他終端機只能開啟時，Spooky 改為顯示 SSH 指令，由你自行貼上。見 [其他終端機](/guide/settings/integration/#other-terminal)。
 - **:ui[action.copyPath]** 拷貝的路徑前面帶著主機別名，例如 `driftwood-server:/srv/git/driftwood`。
 - 工作區裡的 **:ui[files.open] 與 :ui[files.openWith]** 用別的 App 開啟檔案。裝了 Remote SSH 延伸模組的 Visual Studio Code、Visual Studio Code Insiders 與 Cursor 會直接開啟伺服器上的檔案。別的 App 拿到的是 Mac 上的副本，儲存後 Spooky 把副本寫回伺服器。
 

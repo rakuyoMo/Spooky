@@ -717,6 +717,10 @@ extension RepositoryWindowController {
     }
 
     /// 跟随分隔符改跟当前的目标；窗口换成整页时隐藏，仍跟着原来的分栏。
+    ///
+    /// 换跟的分栏时分隔符保持隐藏，换好后再按目标显示：显示着的分隔符跟的分栏不在窗口里时（如换版式后原来的分栏已被换下），
+    /// 标题栏挂起它的登记并观察它的分栏；这时把它换到窗口里的分栏，登记会在 `splitView` 的 KVO 通知当中完成并移除观察，
+    /// macOS 27.3 的 AppKit 因此抛出 “Cannot remove an observer … splitView._peeking” 的异常。隐藏的分隔符不挂起登记。
     private func updateDetailSeparator(_ item: NSToolbarItem) {
         guard let item = item as? NSTrackingSeparatorToolbarItem else {
             return
@@ -727,20 +731,20 @@ extension RepositoryWindowController {
             return
         }
 
+        if item.splitView !== target.splitView || item.dividerIndex != target.divider {
+            item.isHidden = true
+
+            // 换跟的中途也不能与侧边栏分隔符跟同一条分隔线：跟内层时先换分栏再改分隔线，停到外层时先改分隔线再换分栏
+            if target.isShown {
+                item.splitView = target.splitView
+                item.dividerIndex = target.divider
+            } else {
+                item.dividerIndex = target.divider
+                item.splitView = target.splitView
+            }
+        }
+
         item.isHidden = !target.isShown
-
-        guard item.splitView !== target.splitView || item.dividerIndex != target.divider else {
-            return
-        }
-
-        // 换跟的中途也不能与侧边栏分隔符跟同一条分隔线：跟内层时先换分栏再改分隔线，停到外层时先改分隔线再换分栏
-        if target.isShown {
-            item.splitView = target.splitView
-            item.dividerIndex = target.divider
-        } else {
-            item.dividerIndex = target.divider
-            item.splitView = target.splitView
-        }
     }
 }
 
