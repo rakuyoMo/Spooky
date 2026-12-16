@@ -289,7 +289,8 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
             return
         }
 
-        if !showsManager, layout == .regular {
+        // 只从仓库视图离开时记下侧边栏的显隐与宽度；丢失页与克隆进度页没有侧边栏，沿用之前记下的
+        if !showsManager, layout == .regular, hasRepositoryContent {
             regularSidebarShown = isSidebarShown
             rememberRegularSplitWidths()
         }

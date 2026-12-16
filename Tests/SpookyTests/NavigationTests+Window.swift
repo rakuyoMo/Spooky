@@ -532,7 +532,8 @@ extension NavigationTests {
         #expect(controller.openingRequest == nil)
     }
 
-    /// 重试期间窗口回到了仓库管理时，仓库回来了也不把窗口换回仓库界面。
+    /// 重试期间窗口回到了仓库管理时，仓库回来了也不把窗口换回仓库界面；
+    /// 丢失页上没有侧边栏，从它回到仓库管理不改记下的侧边栏显隐。
     private func expectRetryAfterLeaving(
         in controller: RepositoryWindowController,
         of fixture: CoordinatorFixture
@@ -540,10 +541,16 @@ extension NavigationTests {
         // 先发起一次重试占住窗口，页面出现时的重试就不会抢先换回仓库；验证要等测试让出主线程才开始
         let task = fixture.coordinator.retryMissingRepository(fixture.location, in: controller) { location, _ in location }
 
+        // 丢失页出现之前记下的侧边栏显隐
+        let sidebarShown = controller.regularSidebarShown
+
         let appearanceRetry = controller.showMissingRepository(fixture.location, reason: .notFound)
         #expect(controller.missingLocation == fixture.location)
 
+        // 从丢失页回到仓库管理，记下的显隐不变
         controller.showRepositories()
+        #expect(controller.regularSidebarShown == sidebarShown)
+
         await appearanceRetry.value
         await task?.value
 
