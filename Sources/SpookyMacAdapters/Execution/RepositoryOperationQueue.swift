@@ -77,12 +77,16 @@ public final class RepositoryWriteHandle: Sendable {
     /// 远端子目录使用体检得出的规范仓库位置。
     let location: RepositoryLocation
 
+    /// 远端写事务对应底层 Rust 会话的事务标识；本机仓库为 `nil`。
+    let remoteTransactionID: UInt64?
+
     /// 持锁区间结束后使派生执行器上的句柄失效。
     private let active = Mutex(true)
 
     /// 仅在成功取得写锁后创建。
-    init(location: RepositoryLocation) {
+    init(location: RepositoryLocation, remoteTransactionID: UInt64? = nil) {
         self.location = location
+        self.remoteTransactionID = remoteTransactionID
     }
 
     /// 是否仍持有目标仓库的写锁。
@@ -100,25 +104,14 @@ public final class RepositoryWriteHandle: Sendable {
 
 /// 同一主机的通道上限与同一工作区的写锁跨执行器共享。
 actor RepositoryOperationQueue {
-    /// 同一服务器同时执行的命令数：经常驻通道执行的命令不另开会话，另开的会话由 ``maximumConnectionSessions`` 限量。
+    /// 同一服务器同时执行的远端命令数上限。
     static let maximumHostCommands = 16
 
     /// 本机同时执行的命令数。
     static let maximumLocalCommands = 8
 
-    /// 每条连接同时另开的会话数：逐条执行的命令、SFTP 与重新打开常驻通道各占一个；
-    /// 加上常驻通道（通道不在时是取消通道）与一个还没释放的会话，不超过 OpenSSH 默认的每条连接 10 个会话（`MaxSessions`）。
-    static let maximumConnectionSessions = 8
-
-    /// 同一主机同时打开的取消通道数：被取消的命令在 B 上结束之前一直占着会话，取消得到确认时那个会话也可能还没释放，取消通道只开一条；
-    /// 常驻通道在时取消经它发出，不另开会话。
-    static let maximumHostCancellations = 1
-
     /// 主机级并发门闩。
     private var hosts: [String: OperationPermitPool] = [:]
-
-    /// 主机级取消通道门闩。
-    private var cancellations: [String: OperationPermitPool] = [:]
 
     /// 仓库级写操作门闩。
     private var writers: [RepositoryLocation: OperationPermitPool] = [:]
@@ -169,22 +162,6 @@ actor RepositoryOperationQueue {
             throw error
         }
     }
-
-    /// 打开取消通道期间占着主机的一个取消名额，名额用完时按到达顺序等待，任何退出路径都释放名额。
-    ///
-    /// - Parameters:
-    ///   - host: 主机别名。
-    ///   - action: 打开取消通道并等它结束的动作。
-    func performCancellation<T: Sendable>(
-        on host: String,
-        action: @Sendable () async throws -> T
-    ) async throws -> T {
-        let pool = cancellations[host] ?? OperationPermitPool(capacity: Self.maximumHostCancellations)
-        cancellations[host] = pool
-
-        return try await pool.withPermit(action)
-    }
-
 }
 
 // MARK: - GitOperationEvent

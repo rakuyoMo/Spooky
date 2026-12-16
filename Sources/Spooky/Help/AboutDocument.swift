@@ -55,7 +55,7 @@ struct AboutLibrary: Equatable {
     /// 编进 App 的第三方库，版本与 `Package.resolved`、`Cargo.lock` 及 README 的第三方列表一致。
     ///
     /// - Parameters:
-    ///   - resources: App 包的 `Contents/Resources`，放着打包时拷进来的 Sparkle、swift-subprocess 与 Rust 依赖的许可证。
+    ///   - resources: App 包的 `Contents/Resources`，放着打包时拷进来的 Sparkle 与 Rust 依赖的许可证。
     ///   - highlightJS: 资源包里 highlight.js 的目录，许可证与脚本放在一起。
     ///   - octicons: 资源包里 Octicons 的目录，许可证与图标放在一起。
     ///   - primer: 资源包里 Primer Primitives 的许可证，内置的 GitHub 主题取它的配色。
@@ -88,13 +88,6 @@ struct AboutLibrary: Equatable {
                 homepage: "https://github.com/primer/primitives",
                 licenseName: "MIT License",
                 licenseURL: primer
-            ),
-            Self(
-                name: "swift-subprocess",
-                version: "1.0.1",
-                homepage: "https://github.com/swiftlang/swift-subprocess",
-                licenseName: "Apache License 2.0",
-                licenseURL: resources?.appending(path: "Subprocess-LICENSE.txt")
             ),
         ] + rustCoreLibraries(resources: resources)
     }
@@ -212,7 +205,7 @@ enum AboutDocument {
         Bundle.main.url(forResource: "LICENSE", withExtension: "txt")
     }
 
-    /// 这个构建里的第三方库与配色：Sparkle、swift-subprocess 与 Rust 依赖的许可证在 App 包，其余的在 SwiftPM 资源包。
+    /// 这个构建里的第三方库与配色：Sparkle 与 Rust 依赖的许可证在 App 包，其余的在 SwiftPM 资源包。
     static var libraries: [AboutLibrary] {
         AboutLibrary.bundled(
             resources: Bundle.main.resourceURL,

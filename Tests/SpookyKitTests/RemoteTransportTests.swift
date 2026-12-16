@@ -13,28 +13,56 @@ struct RemoteTransportTests {
         .deletingLastPathComponent()
         .appending(path: "Sources/SpookyMacAdapters/Resources/spooky-remote.pl")
 
-    /// 完成帧跨任意输出块仍能识别，Git 的 255 与 SSH 的 255 分开处理。
-    @Test("完成帧与 stderr 跨块解析")
-    func completionFrame() throws {
-        let id = UUID().uuidString.lowercased()
-        let captured = Mutex(Data())
-        let filter = RemoteOutputFilter(operation: id) {
-            if case .standardError(let data) = $0 { captured.withLock { $0.append(data) } }
-        }
-        let stderr = Data(("git diagnostic\n" + "\u{1e}SPOOKY:\(id):255:0:0\u{1f}").utf8)
+    /// 系统 SSH 参数禁止交互提示、代理转发、端口转发与连接复用控制套接字。
+    @Test("SSH 选项禁止 ControlMaster 与反向隧道")
+    func sshOptionsForbidControlMasterAndReverseTunnel() {
+        let options = SSHConfiguration().options
 
-        for byte in stderr { filter.receive(.standardError(Data([byte]))) }
-        #expect(captured.withLock { $0 } == Data("git diagnostic\n".utf8))
-        let result = try filter.completed(result(stderr: stderr, exit: 255))
-        #expect(result.exitCode == 255)
-        #expect(result.standardError == Data("git diagnostic\n".utf8))
-        #expect(captured.withLock { $0 } == result.standardError)
+        #expect(options.contains("BatchMode=yes"))
+        #expect(options.contains("ForwardAgent=no"))
+        #expect(options.contains("StrictHostKeyChecking=yes"))
+        #expect(options.contains("ClearAllForwardings=yes"))
 
-        let missing = RemoteOutputFilter(operation: id, onOutput: { _ in })
-        let error = #expect(throws: RemoteConnectionError.self) {
-            try missing.completed(self.result(stderr: Data("Connection closed by remote host\n".utf8), exit: 255))
-        }
-        #expect(error?.kind == .unavailable)
+        #expect(!options.contains("-R"))
+        #expect(!options.contains { option in
+            option.contains("ControlMaster")
+                || option.contains("ControlPath")
+                || option.contains("ControlPersist")
+        })
+    }
+
+    /// 包装器的单文件流式读取模式按原字节输出文件，区分缺失与目录或权限错误。
+    @Test("包装器 read-file 模式输出原始字节并区分错误退出码")
+    func wrapperReadFileMode() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "spooky-read-file-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let regular = directory.appending(path: "文件 ' [*].bin")
+        let content = Data([0, 1, 2, 255]) + Data("内容\n".utf8)
+        try content.write(to: regular)
+
+        let normal = try await standaloneWrapper(["read-file", regular.path])
+
+        #expect(normal.exitCode == 0)
+        #expect(normal.standardOutput == content)
+        #expect(normal.standardError.isEmpty)
+
+        let missing = try await standaloneWrapper(["read-file", directory.appending(path: "missing").path])
+
+        #expect(missing.exitCode == 2)
+
+        let locked = directory.appending(path: "locked")
+        try Data("x".utf8).write(to: locked)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+
+        let folder = try await standaloneWrapper(["read-file", directory.path])
+        let denied = try await standaloneWrapper(["read-file", locked.path])
+
+        #expect(folder.exitCode == 1)
+        #expect(String(decoding: folder.standardError, as: UTF8.self) == directory.path + ": Is a directory\n")
+        #expect(denied.exitCode == 1)
+        #expect(String(decoding: denied.standardError, as: UTF8.self) == locked.path + ": Permission denied\n")
     }
 
     /// 口令的不同字节分别到达时，日志和失败结果都不能泄露原文。
@@ -136,67 +164,15 @@ struct RemoteTransportTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == ["link", "run.sh"])
     }
 
-    /// 伪造令牌、重复请求和已结束的操作均不能取得回调应答。
-    @Test("回调会话认证与一次性应答")
-    func callbackAuthentication() async throws {
-        let directory = URL(fileURLWithPath: "/tmp/spooky-relay-" + UUID().uuidString.lowercased())
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let calls = Mutex(0)
-        let relay = try CallbackRelay(path: directory.appending(path: "relay").path, host: "test") { _ in
-            calls.withLock { $0 += 1 }
-            return "test-answer"
-        }
-        try relay.start()
-        defer { relay.stop() }
-        let operation = UUID().uuidString.lowercased()
-        relay.register(operation)
-
-        let invalid = try await request(relay, token: "wrong", id: "first", operation: operation)
-        #expect(!(invalid["accepted"] as? Bool ?? true))
-        #expect(calls.withLock { $0 } == 0)
-
-        let valid = try await request(relay, token: relay.token, id: "once", operation: operation)
-        #expect(valid["value"] as? String == "test-answer")
-        let repeated = try await request(relay, token: relay.token, id: "once", operation: operation)
-        #expect(!(repeated["accepted"] as? Bool ?? true))
-        #expect(calls.withLock { $0 } == 1)
-
-        relay.unregister(operation)
-        let expired = try await request(relay, token: relay.token, id: "late", operation: operation)
-        #expect(!(expired["accepted"] as? Bool ?? true))
-        relay.stop()
-        #expect(!FileManager.default.fileExists(atPath: relay.path))
-    }
-
-    /// 使用真实 Unix socket 发送一条 JSON 报文，不绕过生产解析器。
-    private func request(
-        _ relay: CallbackRelay,
-        token: String,
-        id: String,
-        operation: String
-    ) async throws -> [String: Any] {
-        let message = try JSONSerialization.data(withJSONObject: [
-            "token": token, "id": id, "operation": operation, "kind": "askpass", "prompt": "Password:",
-        ]) + Data([10])
-        let script = """
-            use IO::Socket::UNIX;
-            my $socket = IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $ARGV[0]) or die;
-            local $/;
-            my $request = <STDIN>;
-            print {$socket} $request;
-            print scalar <$socket>;
-            """
-        let response = try await CommandExecutor.execute(
+    /// 单独启动包装器执行一个模式，接受任何退出码。
+    ///
+    /// - Parameter arguments: 模式与它的参数。
+    func standaloneWrapper(_ arguments: [String]) async throws -> GitCommandResult {
+        try await CommandExecutor.execute(
             executable: "/usr/bin/perl",
-            processArguments: ["-e", script, relay.path],
-            input: message
+            processArguments: [Self.wrapper.path] + arguments,
+            acceptedExitCodes: Set(0 ... 255)
         )
-        return try #require(JSONSerialization.jsonObject(with: response.standardOutput) as? [String: Any])
     }
 
     /// 启动替换写入并让输入一直打开，等目录里出现临时文件、包装器停在读取上时发 TERM，再等它退出。

@@ -66,11 +66,6 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(
-            url: "https://github.com/swiftlang/swift-subprocess.git",
-            .upToNextMinor(from: "1.0.1")
-        ),
-
         // 代码规范：提供 `swift package format` 命令插件
         .package(
             url: "https://github.com/RakuyoKit/swift.git",
@@ -108,7 +103,6 @@ let package = Package(
                 "SpookyCoreBindings",
                 "SpookyDomain",
                 "SpookyEngine",
-                .product(name: "Subprocess", package: "swift-subprocess"),
             ],
             resources: [
                 .copy("Resources/spooky-remote.pl"),
@@ -185,9 +179,6 @@ let package = Package(
         // 发布脚本的检查与更新清单的合成，在临时仓库与临时目录里运行 scripts/ 下的脚本
         .testTarget(
             name: "ReleaseTests",
-            dependencies: [
-                .product(name: "Subprocess", package: "swift-subprocess"),
-            ],
             exclude: ["Fixtures"]
         ),
     ]

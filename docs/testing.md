@@ -98,26 +98,16 @@ SPOOKY_REMOTE_TESTS=1 swift test --filter RemoteConnectionTests
 
 | 测试套件 | 覆盖 |
 |---|---|
-| `RemoteConnectionTests` | 连接、连接体检、包装器的安装与复用、常驻通道、断线恢复与回调 |
-| `RemoteWorkingCopyTests` | 服务器文件的读写与替换写入、服务器提交与服务器文件缓存 |
-| `RemoteHistorySyncTests` | 历史、同步与取消，以及 Sync、变基、安全强推、Push To、不询问用户的获取与停在冲突上的合并 |
-| `RemoteBranchSyncTests` | 分支的新建、跟踪、改名与删除，两种获取映射的清理，只有未跟踪文件的拉取与合并，租约拒绝，自动储藏，获取的取消与断线，自动获取的远端筛选 |
-| `RemoteWorkingCopyFilesTests` | 文件操作与应用补丁 |
-| `RemoteDiffTests` | Diff 选项与图片 |
-| `RemoteStashTests` | 储藏与 Auto Stash 的断线 |
-| `RemoteConflictTests` | 冲突向导、合并工具结果的写回、进行中操作的分类、用编辑后的信息继续、空提交与断线 |
-| `RemoteFileViewsTests` | 文件历史、Blame、原文与 NFD 路径 |
-| `RemoteCommitSigningTests` | 提交签名 |
-| `RemoteHistorySearchTests` | 历史搜索、计数与可达性 |
-| `RemoteHistoryDetailsTests` | 合并 Diff、文件树、比较、签名与导出 |
-| `RemoteSidebarTests` | 标签说明、分支状态、置顶归档与标签检出 |
-| `RemoteReferenceManagementTests` | 分支、标签与远端管理，同名分支的跟踪检出、父分支、归档与撤销、非 HEAD 分支的安全强推与单分支推送 |
-| `RemoteRewriteTests` | 反转、摘取、重置、交互式变基与修补旧提交 |
-| `RemoteBranchesReviewTests` | 分支比较、分叉点、归档标记与 Update Branch |
-| `RemoteReflogUndoTests` | Reflog 与撤销、重做 |
-| `RemoteHostOperationsTests` | 列目录、新建、扫描与克隆，以及带 LFS 的克隆 |
-| `RemoteRepositoryExtensionsTests` | 子模块、工作树与 Git LFS |
-| `RemotePullRequestsTests` | Pull Request 与 Merge Request 的取回与检出 |
+| `RemoteConnectionTests` | 连接、体检与错误分类、包装器安装与复用、常驻通道与并发配额、大文件流式传输、断线重连核对、远端取消与通道内回调 |
+| `RemoteWorkingCopyTests` | 服务器文件的读写与替换写入（权限、符号链接与 umask）、本机文件缓存、按行暂存、提交、Amend、丢弃与断线拒绝 |
+| `RemoteHistorySyncTests` | 服务器历史、变更集与 Diff、分支、Fetch / Pull / Push、推送取消与主连接中断、合并冲突与断线 |
+| `RemoteWorkingCopyFilesTests` | 忽略与排除规则、停止跟踪、文件移动与永久删除、应用补丁与前像核对 |
+| `RemoteDiffTests` | 服务器单文件补丁边界、旁支隔离与快照过期核对 |
+| `RemoteStashTests` | 自动储藏的断线中断与重连状态核对 |
+| `RemoteConflictTests` | 冲突向导（三方内容、恢复与采用一侧）、本机合并工具缓存副本与写回核对、断线保护 |
+| `RemoteCommitSigningTests` | 服务器 SSH 提交签名回调与签名失败诊断 |
+| `RemoteHostOperationsTests` | 主机级列目录、新建、扫描、克隆与带 LFS 的克隆 |
+| `RemoteRepositoryExtensionsTests` | 服务器子模块、工作树与 Git LFS |
 
 ### github.com
 

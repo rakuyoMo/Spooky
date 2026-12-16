@@ -5,7 +5,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 - Rust 跨平台核心（`crates/`）：包含跨平台核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi`、轻量原生回调入口 `crates/spooky-callback` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
 - 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议；通过 `SpookyCoreBindings` 桥接调用 Rust 核心能力
 - 无头引擎 `SpookyEngine`：仅依赖 `SpookyDomain` 的跨平台状态机与协调器（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁块指纹行选区、书签树、运行配置与语法协调），通过增量事件流（`AsyncStream`）发布变化、以显式 `close()` 释放资源
-- macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、SSH 复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
+- macOS 适配层 `SpookyMacAdapters`：面向本机与服务器的平台端口实现（`GitRunner`、经 Rust 核心实现的 SSH 单通道复用、文件读写与缓存、FSEvents 文件监听、`NWPathMonitor`、卷挂载观察、桌面交互面板与系统通知、JavaScriptCore + highlight.js 语法引擎、`UserDefaults` 与 Keychain 持久化）及仓库服务
 - App `Spooky`：薄 `@Observable` 桥接层与原生界面，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 - CLI `SpookyCLI`：解析终端参数、验证仓库路径，并将 `spooky://open` 链接交给 App；不承载仓库界面
 
@@ -19,8 +19,8 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 | 目录 | 职责 |
 |---|---|
-| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时、跨平台本机进程执行器与跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则） |
-| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销，并导出基础能力、协作取消令牌、本机进程执行接口与回调中继 / 转义接口 |
+| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时、跨平台本机进程执行器、跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则）与跨平台 SSH 单通道复用传输层（连接状态机、stdio 帧编解码与多路复用、RTT 探测与 `flate2` 流式压缩、并发配额与仓库写事务、体检 / 部署脚本及通道内回调复用） |
+| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片与 36 字节定长 Little-Endian 平面行缓冲区降低跨 FFI 拷贝开销，并导出基础能力、协作取消令牌、本机进程执行接口、回调中继 / 转义接口以及 SSH 连接状态机、运行时注册表与远端操作接口 |
 | `crates/spooky-callback/` | 轻量跨平台原生回调入口二进制 `spooky-callback`，随包分发于 `Contents/Helpers/spooky-callback`，覆盖 `credential` / `askpass` / `ssh-askpass` / `signing` / `editor` 5 类本机回调，经回环 TCP 与主程序通信 |
 | `crates/uniffi-bindgen/` | 构建期 UniFFI Swift 6 绑定生成器，生成本地 `SpookyCoreBindings` 与 `SpookyCoreFFI` |
 | `crates/licenses/` | 随包分发的 Rust 核心依赖第三方许可证，打包时拷入 App 的 `Contents/Resources/` 并在关于窗口展示 |
@@ -46,9 +46,9 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 |---|---|
 | `Adapters/` | macOS 平台端口实现：`UserDefaultsPersistence`、`SecurityKeychain`、`FSEventsFileWatcher`、`SystemNetworkPath`、`WorkspaceVolumeObserver`、`MacHostInteraction`、`HighlightRuntime` / `HighlightSyntaxEngine`、`ExternalToolLauncher`、`RecentRepositoryDocuments`、`SystemNotifications` |
 | `Execution/` | Git 命令执行、经 Rust 执行器的异步本机子进程与取消（`CommandExecutor`、`RustCancellationBridge`、`ProcessEnvironment`）、命令结果与错误分类、仓库写队列、只读结果缓存 |
-| `Remote/` | SSH 主连接、连接体检、断线重连与写入核对、远端取消、包装器安装、远端输出的解析与脱敏、服务器目录在本机的挂载位置、SMB 与 sshfs 挂载、`~/.ssh/config` 里主机别名的读写 |
+| `Remote/` | `RemoteConnection` 桥接 Rust SSH 单通道复用传输层，管理连接状态、断线重连核对、远端文件与废纸篓、本机挂载与 `~/.ssh/config` 主机别名读写 |
 | `Host/` | 仓库还不存在时在目标机器上的操作：列目录、检查目标路径、新建、克隆与扫描 |
-| `Callback/` | 口令、密码、签名口令与编辑器的回调服务：本机仓库与 sshfs 挂载经 `RustCallbackRelay` 与 `LocalCallbackSession`（调用随包分发的原生 `spooky-callback`）处理，服务器仓库经 `CallbackRelay` 处理 |
+| `Callback/` | 口令、密码、签名口令与编辑器的回调服务：本机仓库与 sshfs 挂载经 `RustCallbackRelay` 与 `LocalCallbackSession`（调用随包分发的原生 `spooky-callback`）处理，服务器仓库在 Rust SSH 复用通道内共用 `CallbackCore` 经 `RustCallbackRelay` 处理器回到本机 |
 | `Environment/` | 本机执行 Git 时的程序与环境：Git 程序、登录 shell 的环境变量、SSH agent、`RustCryptoAndRandom`（`flate2` / `sha2` / `getrandom`）、`RustDiagnostics`（经 `tracing` 桥接至 `OSLogDiagnostics`） |
 | `Configuration/` | 全局与仓库本地的 Git 配置 |
 | `Repository/` | 仓库位置、本机仓库识别、文件读写、交给本机程序的文件副本、仓库概况 |
@@ -117,7 +117,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 ### 写操作
 
-- 写命令经 `RepositoryOperationQueue` 按仓库串行；纯读取命令登记在 `RepositoryOperationQueue.isReadOnly`
+- 写命令经 `RepositoryOperationQueue` 按仓库串行；纯读取命令登记在 `GitCommand.isReadOnly`
 - 组合操作用 `GitRunner.writeTransaction` 持有仓库锁
 - 工作区的写入经 `WorkingCopyOperations` 发起：补丁以原始字节生成并核对快照，文件级操作的路径列表经字面 NUL 输入传递
   - 状态解析、统一 Diff 与组合 Diff 解析、`DiffFileMetadata`、按行补丁重组、`InlineDiff`、`PatchPreimage` 与快照 SHA-256 指纹在 `crates/spooky-core` 中实现；`SpookyDomain/WorkingCopy/` 经 `SpookyCoreBindings` 桥接调用，`crates/spooky-ffi` 对状态记录与补丁块返回原输入字节偏移切片、对差异行写入 36 字节定长平面缓冲区，在降低跨 FFI 拷贝的同时保持上层零感知
@@ -201,65 +201,49 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 ## 服务器仓库
 
-- 只通过 `~/.ssh/config` 中的主机别名访问；连接、认证、主机指纹与复用交给系统 SSH
+- 只通过 `~/.ssh/config` 中的主机别名访问；连接、认证与主机指纹交给系统 SSH，单条通道内的命令复用由 Spooky 协议承载
   - 设置窗口的 SSH Hosts 页经 `SSHConfigFile` 增删改这份文件里的别名：按行修改，只动涉及的行，其它主机、注释与没有列出的选项逐字保留
     - 只列出 `Host` 行有且只有一个名称、名称不带通配符的段；几个名称共用的段、带通配符的段与 `Match` 段不列出、不改动，查重名时算在内
     - 新别名写在第一个带通配符的 `Host` 段或 `Match` 段之前，没有这样的段时写在文件末尾：SSH 的每个选项取先读到的值，写在这些段后面会被它们盖过
     - 写进文件的值先经 `SSHHostAlias.invalidField` 核对，含空格或引号的值加引号写出：写错的端口或没有闭合的引号会让 SSH 拒绝整份配置
     - 文件也由 SSH 与别的程序读写：页面出现与 App 回到前台时重新读取；写入前再读一遍，文件已经不是修改所依据的内容时不写入，列表换成新的内容（`SSHHostsModel`）
     - 改了别名并写入后，按原来的别名记下的内容一起换到新别名（`HostAliasRecords`）：书签里这台主机上的仓库，以仓库的显示路径为键的偏好（本机位置、侧边栏的展开状态、文件列表的显示模式、各远端上次获取的时刻、认出的托管服务、上次检查自动归档的时刻），在这台主机上克隆时记住的目录，以及钥匙串里保存的凭据
-- `RemoteConnection` 为每个工作区管理专属的 ControlMaster，空闲 10 分钟后退出
+- `RemoteConnection` 桥接底层的 Rust `FfiSshConnection`（`SshConnection`），由 `SshRuntime` 按主机别名与工作区路径的 UTF-8 字节管理单条系统 `ssh` stdio 复用通道：空闲无活跃命令超过 10 分钟（`idleTimeoutSecs = 600`）后自动关闭
   - 工作区按别名与路径的 UTF-8 字节区分：规范等价、字节不同的两个目录是两个仓库，各用各的连接与写队列；本机仓库的路径按字符串比较
-  - 控制与中继 socket 位于 `0700` 的会话目录
-  - 不使用也不关闭用户的其它 SSH 主连接
-  - 连接体检的各项检查由 B 上的一个脚本依次执行，一次往返完成：遇到第一个失败的检查就停下，每步的输出按分隔标记切开，各自归入对应的错误类别
-    - 分隔标记由脚本取 B 的内核随机数生成，只放在不导出的变量里，不进参数与环境变量；两路输出的开头各写一次宣告，宣告之前的字节是登录 shell 自己打印的内容，不算进任何一步
-    - 两路的标记对不上或格式不对时按协议错误处理；没有宣告时按脚本没有执行完处理，保留输出里的诊断
-    - 第一步在 B 上已经装好这一版包装器时直接用它新建会话：包装器与四个回调入口都可执行、包装器的字节数与本机一致才算装好；这一步失败时不停下，体检之后部署包装器
-    - 会话令牌只经标准输入传递：使用常驻通道时经体检的会话写入，逐条执行时由脚本的最后一步从脚本的标准输入读取；其余各步启动的程序都拿不到脚本的标准输入
-    - 找 Git 的那一步输出 Git 的绝对路径：之后的只读命令直接执行它，省掉 macOS 上 `/usr/bin/git` 转发壳每次查找开发者工具的开销；其余命令照旧按 PATH 执行 `git`
-  - 建立连接的顺序：开主连接 → 启动本机中继 → 体检，与确认主连接同时进行
-    - 体检读到新建会话那一步的分隔帧就记下会话，同时开始把中继转发进会话目录、写入令牌，不等其余检查
-    - 使用常驻通道时，检查都通过后体检的会话 `exec` 到包装器的 `serve`，转成常驻通道；写入令牌是这条通道的第一个请求，就绪之后执行。体检、转发、写入令牌与通道就绪都完成后启用通道
-    - 体检没有新建会话时部署包装器，部署脚本同时新建会话、写入令牌；之后转发中继，使用常驻通道时另开 serve 会话，与转发同时进行
-    - 写入令牌之后 B 上才分出会话看守：它等到转发的 socket 出现才开始心跳，过了心跳容忍期还没有出现就清理会话；体检期间还没有看守，其余检查再慢也不会清理会话
-    - 会话目录一经得到就记下，之后任何一步失败，关闭连接的流程都先停下转发与写入令牌，再关掉这个会话
-    - 从子目录打开、工作区根已经有连接时，同样关掉体检新建的会话与这条主连接，改用那条连接
-- 远端包装器由资源 `spooky-remote.pl` 按内容摘要版本化，体检没能用已装好的包装器新建会话时原子安装到 B 的 `~/.spooky/bin`
-  - 安装与新建会话在同一次往返里完成，包装器源码与会话令牌先后经标准输入传入
-  - 旧版本按访问时间清理：新建会话时与会话看守每次清理过期命令时（默认每分钟），都把包装器的访问时间更新为当时，修改时间不变；部署脚本安装之后删掉 `~/.spooky/bin` 里超过 30 天（`RemoteConnection.wrapperRetentionDays`）没有更新访问时间的 `spooky-remote-v1-*` 普通文件，清理失败不影响部署
+  - 传输层默认调用系统 `/usr/bin/ssh`，开启 `BatchMode=yes`、`StrictHostKeyChecking=yes`、`ForwardAgent=no` 与 `ClearAllForwardings=yes`（`ServerAliveInterval=5`、`ServerAliveCountMax=2`、`Compression=no`），不启用多路控制 socket，也不触碰用户的其它 SSH 连接
+  - B 上的会话目录为 `0700` 的 `/tmp/spooky-<16 位 hex>`，A 上不创建会话目录或控制 socket
+  - 连接体检由一次往返脚本执行（工作区连接 10 步 `REPOSITORY_STEPS`、主机连接 4 步 `HOST_STEPS`），遇到第一个失败的检查（`Session` 与 `Environment` 除外）就停下，每步的输出按分隔标记切开并归入对应的错误类别
+    - 分隔标记由脚本读取 B 的 `/dev/urandom` 生成 32 位小写 hex 随机串，只放在不导出的变量里，不进参数与环境变量；stdout 与 stderr 开头各写一次 `\x1E<marker>\x1F` 宣告帧，每步结尾写 `\x1E<marker>:<code>\x1F` 分隔帧，宣告之前的字节是登录 shell 自己打印的内容，不算进任何一步
+    - 两路的标记对不上或格式损坏时按 `ProtocolFailure` 处理；没有宣告时按脚本没有执行完处理，保留输出里的诊断
+    - `Session` 步骤在 B 上已经装好同版本包装器及其 4 个回调入口（`askpass`、`git-askpass`、`gpg`、`ssh-keygen`）且字节数一致时，直接调用 `create-session` 新建会话；这一步失败时不停下，体检后走原子部署通道
+    - 找到 Git 的那一步解析 Git 的绝对路径（并展开 macOS `/usr/bin/git` shim）：之后的只读命令直接执行它，其余命令按 PATH 执行 `git`
+  - 建立连接的顺序（流程 A / 流程 B 引导）：
+    - **流程 A（复用已有包装器）**：体检通过且 `Session` 步骤已建好会话目录后，脚本在 stdout / stderr 写出 `:channel` 标记并直接 `exec` 进入包装器的 `serve` 模式，在同一条 `ssh` stdio 上转入常驻通道
+    - **流程 B（原子部署包装器）**：体检未复用已有包装器时，关闭体检通道后启动原子部署脚本，通过 `initial_raw_stdin` 在同一条流里先后写入包装器源码与后续通道帧流，将包装器及 4 个硬链接原子安装到 `~/.spooky/bin/`、清理旧版本、新建会话目录、写出 `:channel` 标记并直接 `exec` 进入 `serve`
+    - 收到 `READY` 帧（就绪超时 10 秒）后，A 经通道发出 `start-session` 请求写入 64 字符十六进制会话令牌，B 上随后分出会话看守；之后清理此前断线未关掉的旧会话（`unclosed_sessions`），若上次断线发生在写操作期间或取消未确认则执行恢复核对，最后转入 `Connected` 状态
+    - 从子目录打开、工作区根已经有规范连接时，经 `close` 关掉体检新建的冗余会话与通道，改用已有规范连接并镜像其状态
+- 远端包装器由资源 `spooky-remote.pl` 按内容摘要版本化（`spooky-remote-v1-*`），原子安装到 B 的 `~/.spooky/bin`
+  - 旧版本按访问时间清理：新建会话时与会话看守每轮定期清理时，都把包装器的访问时间更新为当时、修改时间保持不变；部署脚本安装完成后删掉 `~/.spooky/bin` 里超过 30 天（`WRAPPER_RETENTION_DAYS = 30`）未更新访问时间的 `spooky-remote-v1-*` 普通文件，清理失败不影响部署
     - 别的 Mac 上还没升级的 Spooky 可能仍在用旧版本，所以按最后一次使用的时间判断，不按安装时间
     - 挂载选项可能让读取文件不更新访问时间，经常驻通道执行的命令也不会重新读取包装器，所以由新建会话与看守明确更新
-    - 回调入口是同一文件的硬链接，访问时间相同，随包装器一起删掉
-  - 负责远端进程组、回调客户端与签名、校验程序的入口
-  - 依赖 B 的系统 Perl 核心模块，不安装常驻服务
+    - 4 个回调入口是指向同一文件的硬链接，访问时间相同，随包装器一起删掉
+  - 依赖 B 的系统 `/usr/bin/perl` 核心模块（`IO::Select`、`IO::Socket::UNIX`、`JSON::PP`、`POSIX`），不安装常驻服务
   - 包装器自己的会话文件按 umask `0077` 建立；`run` 启动的命令按登录时的 umask 运行，Git 新建的文件与直接登录执行时权限相同
-  - `run` 要执行的是包装器自己的模式（如替换、删除、移动文件与建目录）时，在分出的子进程里照单独启动时的状态直接执行，不再启动一次 Perl：umask 回到 `0077`、忽略 SIGPIPE、进程标题写成命令行，环境照样清洗；要执行 `serve` 时照旧另外启动
-- 常驻通道：连上之后，`RemoteCommandChannel` 在主连接上开一个运行包装器 `serve` 模式的 SSH 会话，之后以包装器开头的命令都作为请求经它执行，不再每条命令另开 SSH 会话
-  - 帧：每帧以 4 字节的长度开头，接着是 1 字节的类型与 4 字节的标识
-    - A 发请求帧与放弃帧；请求帧的负载是参数个数、逐个参数的长度与内容，余下的是标准输入
-    - A 另发探测帧，B 不分出子进程、立即回应答帧，A 据此量往返时间
-    - B 发就绪帧（标识处是协议版本，负载是能力）、标准输出帧、压缩的标准输出帧、标准错误帧与结束帧；每个输出帧不超过 64 KiB，结束帧的负载是 1 字节的退出码
-  - B 为每个请求另起子进程，按单独启动包装器的方式执行，标准输入由另一个子进程写入；命令退出就发结束帧，不等脱离进程组的后代关掉输出管道
-  - 取消或超出输出上限时 A 发放弃帧：B 关掉这个请求的输出管道，不再为它发帧，命令照 SSH 会话被关掉时的方式处理
-  - 不经通道的命令：标准输入来自文件的写入，按块转交标准输出的导出与保存补丁，编码后超过 1 MiB 的请求，以及体检、部署、SFTP 与主连接的控制
-  - 打开：建立连接时是体检转成的那条，从读到转入通道的标记起算，10 秒内没有就绪时作废，写入令牌随之失败、连接建立失败；另开的 serve 会话与转发中继同时开始，10 秒内没有就绪时作废，命令另开会话执行。转发失败或建立连接被取消时关掉还没启用的通道
-  - 压缩标准输出：B 能加载 `Compress::Raw::Zlib` 时在就绪帧里报出这项能力
-    - `SSHConfiguration.outputCompression` 默认按往返时间决定：就绪之后在后台发 3 次探测，最短的一次不短于 3 ms 才要求压缩，量完之前的请求不压缩；回环与有线局域网上压缩只会更慢
-    - 要求压缩的请求，B 把不短于 512 字节的输出块压缩后发出，每块以同步刷新结尾，A 收到就能全部解出；某块压完不小于原来的 90% 时，这个请求之后的块原样发
-    - A 由发起请求的任务各自解开，输出上限按解开后的字节数算；解不开时关掉通道
-  - 回退：通道不在时命令另开会话执行，并在后台重新打开通道；连续 3 次打不开就不再尝试，等到重新连接
-    - 通道断开时，已经写出去的请求按 SSH 断开（退出码 255）结束，还没写完的请求另开会话执行
-    - 断开后先确认一次主连接，主连接也断了时立即转为不可用
-  - `RemoteConnection.check()` 确认主连接还在：常驻通道就绪时直接算作还在，不另发控制请求；否则执行 `ssh -O check`
-  - `SSHConfiguration.usesResidentChannel` 为 false 时不开通道，每条命令另开会话，测试据此核对逐条执行的路径
-- 文件读写经 `RepositoryFiles`，由包装器的模式在一次往返里完成，通道在时经常驻通道执行；读与只读命令一样占主机名额，其余与写命令一样排进仓库写队列
-  - `read`：一次读多个文件，逐个写出记录：不存在、带内容，或超出预算只带修改时间；前面已带上的内容加上这个文件不超过 16 MiB（`RepositoryFiles.inlineReadBudget`）时内容随记录取回，超出的文件再经 SFTP 取回
-  - `replace`：先写进目标所在目录里独占的临时文件，读满声明的字节数才改名替换；出错、断线或取消时原文件不变，临时文件随之删掉
-    - 目标是符号链接时替换它最终指向的文件；已有文件要可写，权限位照旧，新文件按登录时的 umask
-    - 内容随请求发出；超出通道的请求上限时先落到 A 上的私有临时文件，ssh 直接从它读标准输入：连接中途断开时 App 没有写到一半的管道，不会因 SIGPIPE 退出
-  - `delete` 按顺序删文件，遇到第一个失败就停下，不删目录；`move` 的目标已存在时不覆盖，以专用的退出码结束；`mkdir` 从根目录起逐级建出目录，新目录按登录时的 umask
-  - SFTP 经 `RemoteConnection.sftpCommand()` 接入同一主连接，另占本连接的一个会话名额
+  - `run` 要执行的是包装器自己的模式（`replace`、`delete`、`move`、`mkdir` 等）时，在分出的子进程里直接分派执行，不再另起 Perl 进程：umask 回到 `0077`、忽略 SIGPIPE、进程标题写成命令行，环境照样清洗
+- 常驻通道（`SshChannel` 与 `serve` v3 协议）：所有远端 Git 命令、包装器文件操作、取消控制与回调均在单条系统 `ssh` 进程的 stdio 上以二进制帧多路复用；B 端主循环基于 `IO::Select` 非阻塞复用标准输入帧、各请求子进程管道、自唤醒信号管道与 `$session/relay.sock` 回调连接
+  - 帧格式：每帧以 9 字节大端帧头开头（4 字节负载总长［含 1 字节类型、4 字节标识与负载字节，即 `5 + payload_len`］、1 字节类型、4 字节请求 / 回调 / 取消标识），A 端 `FrameDecoder` 按任意分片边界流式解码
+    - A → B：`EXEC_START`（1，含压缩与流式 stdin 标志、参数列表及内联标准输入）、`ABORT`（2）、`PROBE`（3）、`STDIN_DATA`（4）、`STDIN_EOF`（5）、`CANCEL`（6，携带目标请求 ID、宽限毫秒与操作 UUID）、`CALLBACK_RESP`（7）
+    - B → A：`READY`（0，标识为协议版本 `3`，负载为 1 字节压缩能力位）、`STDOUT`（1，每块不超过 64 KiB）、`STDERR`（2，每块不超过 64 KiB）、`EXIT`（3，1 字节退出码，信号终止为 `128 + signal`）、`STDOUT_COMPRESSED`（4，每块不超过 65 KiB）、`PROBE_REPLY`（5）、`STDIN_ACK`（6，4 字节写入子进程管道字节数）、`CALLBACK_REQ`（7，最大 8 MiB）、`CANCEL_RESULT`（8，1 字节确认状态）
+  - 流式标准输入：编码后不超过 1 MiB（`FRAME_INLINE_REQUEST_LIMIT`）的内存输入随 `EXEC_START` 内联发送；超出 1 MiB 的内存输入或来自本机文件的标准输入启用流式传输，遵循 1 MiB 滑动窗口（`STDIN_WINDOW_BYTES`），B 端每向子进程管道写入累计 256 KiB 发回 `STDIN_ACK` 归还信用，写任务始终优先发出高优先级控制帧
+  - 通道内回调复用：A 侧 `SshChannel` 持有 `CallbackCore`；B 侧子进程连接 `$session/relay.sock` 后，由 `serve` 转为 `CALLBACK_REQ` 帧经通道发往 A，A 侧 `CallbackCore` 校验 256 位会话令牌并经 `RustCallbackRelay` 处理器（`CallbackHandler`）应答后发回 `CALLBACK_RESP` 帧，B 侧写回对应回调 socket 并关闭连接
+  - 输出压缩与 RTT 探测：B 能加载 `Compress::Raw::Zlib` 时在 `READY` 帧报告压缩能力；`SSHConfiguration.outputCompression` 默认 `.automatic`，通道就绪后在后台发 3 次 `PROBE` 探测帧，最短 RTT 不短于 3 ms 时才对后续请求要求压缩（回环与有线局域网上压缩只会更慢）；要求压缩时 B 对不短于 512 字节的输出块以 raw deflate 压缩并做 `Z_SYNC_FLUSH`（某块压完不小于原文 90% 时，该请求之后的块改发未压缩帧），A 由各自请求任务用 `flate2`（`RawDeflateInflater`）流式解压并按解压后字节计输出上限；解压失败或收到非法帧时立即中止通道
+  - 子进程与排空：B 为每个请求另起独立会话与进程组子进程（`setsid`），主命令退出后每个输出管道最多再排空 1 MiB 即发出 `EXIT` 帧，不等脱离进程组的后代关掉输出管道
+  - 通道断线与检查：通道意外断开时，尚未写出的请求返回未执行、已写出的请求按退出码 255 结束，连接随即记录未关闭会话并转为 `Unavailable`；`RemoteConnection.check()` 直接核对当前 `SshChannel` 是否就绪且未关闭
+- 文件读写经 `RepositoryFiles` 与 `RemoteConnection` 在同一常驻通道内由包装器模式完成；`read` 与 `read-file` 按只读命令占主机并发槽位，其余写入模式（`replace`、`delete`、`move`、`mkdir`、`rm -rf`）排进仓库写队列
+  - `read`：一次往返读多个文件，逐个写出记录（不存在、带内容，或超出预算只带修改时间）；前面已带上的内容加上这个文件不超过 16 MiB（`RepositoryFiles.inlineReadBudget`）时内容随记录取回
+  - `read-file`：超出 16 MiB 内联预算的大文件（及 `download`）经通道调用包装器 `read-file` 模式流式读取，并由 `SshChannel::stream_to_file` 直接流式落盘（或读入 `maxReadBytes = 256 MiB` 上限内存）；缺失以专用退出码 `2` 区分
+  - `replace`：先写进目标所在目录里独占的临时文件（`.spooky-*`），读满声明的字节数才改名替换；出错、断线或取消时原文件不变，临时文件随之删掉；目标是符号链接时替换它最终指向的文件，已有文件要可写且权限位照旧，新文件按登录时的 umask；大文件或超出内联上限的写入通过 `STDIN_DATA` / `STDIN_ACK` 1 MiB 滑动窗口流式传输
+  - `delete` 按顺序删文件，遇到第一个失败就停下，不删目录；`move` 的目标已存在时不覆盖，以专用退出码 `3` 结束；`mkdir` 从根目录起逐级建出目录，新目录按登录时的 umask
 - 删除文件与丢弃未跟踪文件移进 B 的废纸篓：连接体检找出 B 上的程序，macOS 用系统自带的 `/usr/bin/trash`，Linux 依次找 `gio` 与 `trash-put`；都找不到时界面先确认，再永久删除
 - 服务器仓库里删除或覆盖文件前的确认都可以勾选不再提醒，Settings → General 逐项列出
 - 本机位置：服务器仓库目录在这台 Mac 上的位置，用于 Show in Finder
@@ -298,18 +282,11 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
     - 同一提交的变更集，以及展开与选中文件的补丁，读到的与已显示的相同时不替换；不在新变更集里的文件移出展开与选中
     - 文件历史在 HEAD 移动后同样处理时间线与所选提交的详情
     - 选中的提交不在新的列表里时，选择与详情照常清空
-- 断线：保留上次读取的状态并在后台重连；写入中途断线时不重试，重连后先核对分支、工作区、暂存区锁、远端跟踪分支与进行中的合并或变基，再允许写入
-  - 包装器在 B 上为每个会话留一个看守，经中继发心跳：连不上中继、通道被关闭或请求被拒绝时立即结束会话，取消其中的命令；心跳没有回应算网络停顿，连续 20 秒（`SSHConfiguration.heartbeatTolerance`）没有回应才结束
-  - 断线时没能关掉的会话，重新连上后先经新的主连接关掉，再核对仓库、算作连上；这一步只在连接本身失败时让重连失败，会话留到下次再关，包装器确认不了其中的命令已结束时记下错误、不再重试
-- 取消：先关闭命令的通道（经常驻通道执行的命令是发放弃帧），再由包装器结束远端的整组进程，发 TERM、2 秒后发 KILL，并确认进程已退出；没能确认时，重连核对之前不能写入
-  - 命令发出之前就被取消时，B 上没有开始执行，不必确认取消
-  - 命令结束后，包装器在会话目录里留着它的结束标记 5 分钟（`SSHConfiguration.operationRetention`），这期间对它的取消直接得到确认；看守连上后先清理一遍，之后每过保留期的五分之一（默认 1 分钟）清理一遍，删掉过期命令的目录与取消标记，没开始执行的命令留下的取消标记同样过期删掉
-  - 同一主机同时执行的命令最多 16 条（`RepositoryOperationQueue.maximumHostCommands`），经常驻通道执行的同样计入
-  - 每条连接同时另开的会话最多 8 个（`RepositoryOperationQueue.maximumConnectionSessions`）：逐条执行的命令、SFTP 与重新打开常驻通道各占一个
-  - 常驻通道本身占 1 个会话，取消在它就绪时经它直接发出，不等取消名额
-    - 通道不在或没有执行这条取消时另开会话，另开会话的取消同时最多 1 条
-    - 通道执行过的取消以它的结果为准，执行中途通道断开时同样不另开会话重发
-  - 被取消的命令在 B 上结束之前一直占着会话，取消得到确认时那个会话也可能还没释放；算上它，合计不超过 OpenSSH 默认的每条连接 10 个会话（`MaxSessions`）
+- 断线：保留上次读取的状态并在后台重连；写入中途断线时不重试，将未关闭的会话记入 `unclosed_sessions`，重连后先经新通道发出 `close` 关掉旧会话，再在通道上执行恢复核对（`reconcile_on_channel`：采集分支与工作区状态、`index.lock` / `MERGE_HEAD` / `rebase-merge` / `rebase-apply` 存在性以及 `refs/remotes` 引用快照），全部完成后才允许写入；旧会话清理只在连接本身失败时让重连失败，会话留到下次再关，包装器确认不了其中的命令已结束时记下错误、不再重试
+  - 包装器在 B 上为每个会话留一个看守，经 `$session/relay.sock` 向通道内 `CallbackCore` 发心跳：连不上 `$session/relay.sock`、通道被关闭或请求被拒绝时立即结束会话并清理其中的命令；心跳没有回应算网络停顿，连续 20 秒（`SSHConfiguration.heartbeatTolerance`）没有回应才结束
+- 取消：若请求仍在 A 端写队列排队未发出，直接移除并返回未执行；已发出后，A 通过高优先级控制队列发送 `ABORT` 与 `CANCEL` 帧（携带目标请求标识、宽限期［默认 2 秒，上限 30 秒］与操作 UUID），B 派生轻量取消子进程写入 `cancel-<op_uuid>` 标记并连接 `$session/$op_uuid/control.sock` 结束远端的整组进程，发 TERM、宽限期后发 KILL，回收后发回 `CANCEL_RESULT` 确认帧；没能确认时标记 `requiresReconciliation`，重连核对之前不能写入
+  - 命令结束后，包装器在会话目录里留着它的结束标记（`done`）5 分钟（`SSHConfiguration.operationRetention` = 300 秒），这期间对它的取消直接得到确认；看守连上后先清理一遍，之后每过保留期的五分之一（默认 1 分钟）清理一遍，删掉过期命令的目录与取消标记，没开始执行的命令留下的取消标记同样过期删掉，并同步更新包装器访问时间
+  - 并发配额（`SshQuotaPool` / `RepositoryOperationQueue`）：同一主机同时执行的远端命令最多 16 条（`RepositoryOperationQueue.maximumHostCommands = 16` / `DEFAULT_MAX_HOST_COMMANDS = 16`），同一仓库写操作严格串行（写事务内嵌套写命令可重入）；所有命令、文件传输、取消与回调均复用同一条系统 `ssh` 通道的 stdio，连接上只占 1 个 SSH 会话
 - 新建、克隆、扫描与目录浏览在仓库存在之前进行：
   - 服务器经 `RemoteConnection.host(_:)` 的主机连接在 B 上执行，App 先用 `RemoteConnection.presentingHost(_:)` 装上询问凭据的处理器
   - 本机与服务器执行同一份脚本，扫描只在用户选定的目录里进行
@@ -317,7 +294,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 ## 凭据、签名与回调
 
-- 口令、密码、签名口令与编辑器的请求回到 A：本机仓库经 Rust 跨平台回环 TCP 中继（`RustCallbackRelay`，绑定 `127.0.0.1` 随机端口，采用 256 位一次性随机会话令牌、常时比较、防重放与 120 秒超时）与随包分发的原生 `spooky-callback`（`Contents/Helpers/spooky-callback`）回传请求，不再依赖系统 Perl；服务器仓库经 `CallbackRelay` 与当前主连接上的反向 Unix socket 回到 A
+- 口令、密码、签名口令与编辑器的请求回到 A：本机仓库经 Rust 跨平台回环 TCP 中继（`RustCallbackRelay`，绑定 `127.0.0.1` 随机端口，采用 256 位一次性随机会话令牌、常时比较、防重放与 120 秒超时）与随包分发的原生 `spooky-callback`（`Contents/Helpers/spooky-callback`）回传请求；服务器仓库经 B 端 `$session/relay.sock` 与 SSH 复用通道内 `CALLBACK_REQ` / `CALLBACK_RESP` 帧接入 Rust `CallbackCore` 回到 A
   - 每个请求带会话令牌，只能应答一次，120 秒后超时
   - 凭据不进入记录、日志或错误对象；用户选择保存时只写 A 的钥匙串，服务名 `com.rakuyo.spooky.remote.<主机别名>`，本机仓库是 `com.rakuyo.spooky.remote.<仓库路径>`
   - 钥匙串里的条目经系统的 `security` 命令读写（`SecurityKeychain`），托管账号的令牌也一样：钥匙串按代码签名辨认能读条目的程序，而 Spooky 的签名每个版本都不同，由 `security` 创建与读取的条目在更新后不用再输钥匙串密码

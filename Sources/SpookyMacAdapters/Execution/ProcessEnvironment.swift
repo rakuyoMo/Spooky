@@ -1,10 +1,9 @@
 import Foundation
 import SpookyCoreBindings
-import Subprocess
 
 // MARK: - ProcessEnvironment
 
-/// 与底层进程库解耦的子进程环境变量配置，统一桥接 Rust 执行器与遗留 SSH 会话。
+/// 与底层进程库解耦的子进程环境变量配置，统一桥接 Rust 本地进程执行器。
 package struct ProcessEnvironment: Sendable, Equatable {
     /// 原样继承当前宿主进程环境变量的配置。
     package static let inherit = Self(inheritsCurrent: true, overrides: [:])
@@ -58,33 +57,5 @@ package struct ProcessEnvironment: Sendable, Equatable {
             inheritCurrent: inheritsCurrent,
             overrides: entries
         )
-    }
-
-    /// 转换为 `swift-subprocess` 使用的环境配置，供尚未迁入 Rust 的 `ssh -f` 与常驻通道调用。
-    func toSubprocessEnvironment() -> Subprocess.Environment {
-        if inheritsCurrent {
-            let keyed = Dictionary(
-                uniqueKeysWithValues: overrides.compactMap { key, value in
-                    Subprocess.Environment.Key(rawValue: key).map { ($0, value) }
-                }
-            )
-
-            return .inherit.updating(keyed)
-        }
-
-        let customValues = Dictionary(
-            uniqueKeysWithValues: overrides.compactMap { key, value -> (Subprocess.Environment.Key, String)? in
-                guard
-                    let value,
-                    let envKey = Subprocess.Environment.Key(rawValue: key)
-                else {
-                    return nil
-                }
-
-                return (envKey, value)
-            }
-        )
-
-        return .custom(customValues)
     }
 }

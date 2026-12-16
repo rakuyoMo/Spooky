@@ -1,7 +1,6 @@
 import Foundation
 import SpookyCoreBindings
 import SpookyDomain
-import Subprocess
 
 // MARK: - CommandExecutor
 
@@ -83,115 +82,6 @@ enum CommandExecutor {
             ffiResult,
             arguments: arguments,
             acceptedExitCodes: acceptedExitCodes
-        )
-    }
-
-    /// 把启动进程或读取输出时抛出的错误转成 ``GitError``，结果带上此前收到的输出；常驻通道的前导同样按它处理。
-    ///
-    /// - Parameters:
-    ///   - error: 抛出的错误。
-    ///   - collector: 这次执行的输出收集器。
-    ///   - arguments: 记进结果与错误的业务参数。
-    static func failure(_ error: any Error, collector: GitOutputCollector, arguments: [String]) async -> GitError {
-        let cancelled = Task.isCancelled || error is CancellationError
-
-        let result = await collector.result(
-            arguments: arguments,
-            termination: nil,
-            cancelled: cancelled
-        )
-
-        let category: GitError.Category =
-            if cancelled {
-                .cancelled
-            } else if error is GitOutputLimitError {
-                .outputLimitExceeded
-            } else if
-                let processError = error as? SubprocessError,
-                [.spawnFailed, .executableNotFound, .failedToChangeWorkingDirectory]
-                    .contains(processError.code)
-            {
-                .launchFailed
-            } else {
-                .processIOFailed
-            }
-
-        return GitError(
-            result: result,
-            category: category,
-            diagnostic: cancelled || error is GitOutputLimitError ? nil : String(describing: error)
-        )
-    }
-}
-
-// MARK: - GitOutputLimitError
-
-/// 输出超限时结束读取，由常驻通道负责结束命令。
-struct GitOutputLimitError: Error { }
-
-// MARK: - GitOutputCollector
-
-/// 同时收集两条输出管道，失败时仍能取回此前收到的数据；供常驻通道及前导使用。
-actor GitOutputCollector {
-    /// 已收集的标准输出。
-    private var standardOutput = Data()
-
-    /// 已收集的标准错误。
-    private var standardError = Data()
-
-    /// 可选的流式输出订阅者。
-    private let onOutput: (@Sendable (GitOutputEvent) -> Void)?
-
-    /// 标准输出只转交订阅者，不收集。
-    private let outputMode: OutputMode
-
-    /// 创建一次命令专用的输出收集器。
-    init(outputMode: OutputMode = .buffered, onOutput: (@Sendable (GitOutputEvent) -> Void)?) {
-        self.outputMode = outputMode
-        self.onOutput = onOutput
-    }
-
-    /// 收下一块输出并转交订阅者；超出上限时只保留上限内的字节并抛出 ``GitOutputLimitError``。
-    ///
-    /// - Parameters:
-    ///   - data: 这一块输出。
-    ///   - isError: 是否来自标准错误。
-    func receive(_ data: Data, isError: Bool) throws {
-        // 写盘的输出可能远超内存上限，原样转交后不再保留
-        if !isError, outputMode == .streamed {
-            onOutput?(.standardOutput(data))
-            return
-        }
-
-        let limit = isError ? 1024 * 1024 : 256 * 1024 * 1024
-        let count = isError ? standardError.count : standardOutput.count
-        let retained = data.prefix(max(0, limit - count))
-
-        if isError {
-            standardError.append(retained)
-            onOutput?(.standardError(Data(retained)))
-        } else {
-            standardOutput.append(retained)
-            onOutput?(.standardOutput(Data(retained)))
-        }
-
-        guard data.count <= limit - count else {
-            throw GitOutputLimitError()
-        }
-    }
-
-    /// 为成功、失败或取消建立同一种结果快照。
-    func result(
-        arguments: [String],
-        termination: GitTerminationStatus?,
-        cancelled: Bool
-    ) -> GitCommandResult {
-        GitCommandResult(
-            arguments: arguments,
-            standardOutput: standardOutput,
-            standardError: standardError,
-            terminationStatus: termination,
-            isCancelled: cancelled
         )
     }
 }

@@ -1,12 +1,10 @@
 import Foundation
-import os
+import SpookyCoreBindings
 import SpookyDomain
-import Subprocess
-import System
 
 // MARK: - RemoteConnection
 
-/// 每个服务器工作区的专属主连接、体检、回调与远端进程生命周期。
+/// 每个服务器工作区或主机的专属 SSH 连接代理，将生命周期、通道调度、体检与回调转发至 Rust 核心。
 public actor RemoteConnection {
     /// 前台轮询间隔。
     public static let foregroundPollInterval = Duration.seconds(2)
@@ -17,115 +15,88 @@ public actor RemoteConnection {
     /// 重连失败后的重试间隔。
     public static let reconnectInterval = Duration.seconds(5)
 
-    /// 连接状态、远端会话、常驻通道与取消结果的日志；主机别名按私有记录。
-    static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "RemoteConnection")
+    /// 底层跨平台 Rust SSH 连接状态机实例。
+    nonisolated let ffi: FfiSshConnection
 
-    /// 此连接的调度器也负责同一仓库上的组合写操作。
+    /// 打包资源中是否包含远端包装器脚本；缺失时连接打开须报部署错误。
+    nonisolated let hasBundledWrapper: Bool
+
+    /// 此连接的调度器。
     nonisolated let queue: RepositoryOperationQueue
 
     /// 在已有连接上使用最新的执行设置和凭据范围。
     nonisolated let transportConfiguration: TransportConfiguration
 
-    /// 体检后重新登记子目录别名，连接自身持有执行需要的配置。
-    private weak var runtime: TransportRuntime? = nil
-
     /// SSH 配置中的主机别名。
     public nonisolated let host: String
 
-    /// 用户指定的绝对路径，体检成功后使用规范根路径。
+    /// 用户指定的绝对路径，体检成功后可由规范连接提供根路径。
     public nonisolated let requestedPath: String
 
     /// 为 true 时连接整台主机而不是某个工作区：新建、克隆、扫描与目录浏览在仓库存在之前使用。
     public nonisolated let isHostScoped: Bool
 
+    /// 打包资源缺失时本地记录的部署故障。
+    private var deploymentFailure: RemoteConnectionError? = nil
+
     /// 当前连接状态。
-    public private(set) var state = RemoteConnectionState.unavailable
+    public var state: RemoteConnectionState {
+        Self.convert(ffi.state())
+    }
 
     /// 上次连接错误。
-    public internal(set) var failure: RemoteConnectionError? = nil
+    public var failure: RemoteConnectionError? {
+        ffi.failure().map(Self.convert) ?? deploymentFailure
+    }
 
     /// 最近一次体检确认的仓库身份。
-    public private(set) var repository: RemoteRepository? = nil
+    public var repository: RemoteRepository? {
+        ffi.repository().map(Self.convert)
+    }
 
     /// 写操作断线后取得的核对结果。
-    public private(set) var recovery: RemoteRecoverySnapshot? = nil
+    public var recovery: RemoteRecoverySnapshot? {
+        ffi.recovery().flatMap(Self.convert)
+    }
 
     /// 最近一次体检读到的 B 端环境，体检失败时同样保留，供界面给出修复方向。
-    public internal(set) var environment: RemoteHostEnvironment? = nil
+    public var environment: RemoteHostEnvironment? {
+        ffi.environment().map(Self.convert)
+    }
 
-    /// 最近一次体检找到的 Git 的绝对路径，只读命令直接执行它；没有找到绝对路径时为 nil。
-    var gitExecutable: String? = nil
+    /// 最近一次体检找到的 Git 绝对路径，只读命令直接执行它；没有找到绝对路径时为 nil。
+    var gitExecutable: String? {
+        ffi.gitExecutable()
+    }
 
-    /// 同一主机的每条连接使用独立控制目录。
-    private(set) var localDirectory: URL? = nil
+    /// 已原子部署或复用的远端包装器路径。
+    var wrapper: String? {
+        ffi.wrapperPath()
+    }
 
     /// B 上的 0700 会话目录。
-    private(set) var remoteDirectory: String? = nil
-
-    /// 没能经当时的主连接关掉的旧会话目录，其中的操作可能仍在 B 上执行；重新连接后先关掉它们。
-    private var unclosedSessions: [String] = []
-
-    /// 已原子部署的版本化包装器。
-    private(set) var wrapper: String? = nil
-
-    /// 从子目录打开时复用已登记的工作区根会话。
-    private(set) var canonical: RemoteConnection? = nil
-
-    /// 本机回调服务，凭据只通过此对象在内存中流转。
-    private(set) var relay: CallbackRelay? = nil
-
-    /// 主连接检查任务。
-    private var monitor: Task<Void, Never>? = nil
-
-    /// 合并同时发起的连接请求。
-    private var connecting: Task<Void, Error>? = nil
-
-    /// 关闭流程合并执行，重新打开必须等待旧会话清理完毕。
-    private var closing: Task<Void, Never>? = nil
-
-    /// 状态的多订阅者事件流。
-    private var observers: [UUID: AsyncStream<RemoteConnectionState>.Continuation] = [:]
-
-    /// 写操作断线或取消未确认时阻止继续写入。
-    var requiresReconciliation = false
-
-    /// 最近一条命令结束的单调时间，心跳不延长空闲期限。
-    private var lastCommand = ContinuousClock.now
-
-    /// 尚未结束的命令不能被空闲清理打断。
-    private var activeChannels = 0
-
-    /// 系统 SSH 参数与隔离测试选项。
-    let configuration: SSHConfiguration
-
-    /// 应用提供的凭据及编辑器交互入口。
-    private var callbackHandler: RemoteCallbackHandler? = nil
-
-    /// 主连接上常驻的命令通道，就绪之后才放在这里。
-    var resident: RemoteCommandChannel? = nil
-
-    /// 建立连接期间打开、还没启用的常驻通道；连接到一半失败或关闭时随 ``closeChannel()`` 关掉。
-    var pendingChannel: RemoteCommandChannel? = nil
-
-    /// 体检新建会话之后、与其余步骤同时开始的转发中继与写入令牌，由 ``startSession()`` 等它们完成；
-    /// 连接到一半失败或关闭时先停下它们，再关会话。
-    var sessionSetup: (forward: Task<Void, any Error>, token: Task<Void, any Error>)? = nil
-
-    /// 正在后台重新打开常驻通道的任务。
-    var reopening: Task<Void, Never>? = nil
-
-    /// 连续打不开常驻通道的次数，到上限后等重新连接再试。
-    var channelFailures = 0
+    var remoteDirectory: String? {
+        ffi.remoteDirectory()
+    }
 
     /// 经常驻通道执行完的命令数，测试据此确认命令走了通道。
-    var channelCommands = 0
+    var channelCommands: Int {
+        Int(ffi.channelCommands())
+    }
 
-    /// 另开会话的名额，见 ``RepositoryOperationQueue/maximumConnectionSessions``。
-    let sessions = OperationPermitPool(capacity: RepositoryOperationQueue.maximumConnectionSessions)
+    /// 写操作断线或取消未确认时阻止继续写入。
+    var requiresReconciliation: Bool {
+        ffi.requiresReconciliation()
+    }
 
     /// 创建会话不产生网络访问，首次 open 或 execute 才建立连接。
     ///
-    /// - Parameter hostScoped: 是否连接整台主机；主机连接不检查工作区，`path` 不使用。
+    /// - Parameters:
+    ///   - host: 用户 SSH 配置中的主机别名。
+    ///   - path: 远端工作区绝对路径。
+    ///   - hostScoped: 是否连接整台主机；主机连接不检查工作区，`path` 不使用。
+    ///   - configuration: 系统 SSH 参数与隔离测试选项。
+    ///   - runtime: 共享传输运行环境；未指定时创建独立运行时以便单测直接使用。
     init(
         host: String,
         path: String,
@@ -133,127 +104,121 @@ public actor RemoteConnection {
         configuration: SSHConfiguration = SSHConfiguration(),
         runtime: TransportRuntime? = nil
     ) {
+        let resolvedRuntime = runtime ?? TransportRuntime()
+        let ffiConfig = configuration.toFfiConfig()
+
         self.host = host
         requestedPath = path
         isHostScoped = hostScoped
-        self.configuration = configuration
-        self.runtime = runtime
-        transportConfiguration = runtime?.configuration ?? TransportConfiguration()
-        queue = runtime?.queue ?? RepositoryOperationQueue()
+        hasBundledWrapper = resolvedRuntime.hasBundledWrapper
+        queue = resolvedRuntime.queue
+        transportConfiguration = resolvedRuntime.configuration
+
+        if hostScoped {
+            ffi = resolvedRuntime.sshRuntime.hostConnection(host: host, config: ffiConfig)
+        } else {
+            ffi = resolvedRuntime.sshRuntime.connection(host: host, path: path, config: ffiConfig)
+        }
     }
 
-    /// 释放别名执行器时结束状态转发；失去本机中继后 B 的会话看守会自行清理。
-    deinit {
-        monitor?.cancel()
-        relay?.stop()
-    }
-
-    /// 在连接建立前安装 UI 回调，测试可以提供受控应答。
+    /// 在连接建立前后安装或替换交互回调处理器，由底层立即生效并转发给规范连接。
     public func setCallbackHandler(_ handler: @escaping RemoteCallbackHandler) async {
-        callbackHandler = handler
-        await canonical?.setCallbackHandler(handler)
+        ffi.setCallbackHandler(handler: CallbackHandlerBridge(handler: handler))
     }
 
     /// 每个窗口拥有独立的状态订阅，不互相抢占事件。
     public func states() -> AsyncStream<RemoteConnectionState> {
-        let id = UUID()
         let (stream, continuation) = AsyncStream<RemoteConnectionState>.makeStream()
-        observers[id] = continuation
-        continuation.yield(state)
-        continuation.onTermination = { [weak self] _ in
-            Task { await self?.removeObserver(id) }
+        let observer = StateObserverAdapter { state in
+            continuation.yield(state)
         }
+        let observerID = ffi.addStateObserver(observer: observer)
+        let connection = ffi
+
+        continuation.onTermination = { _ in
+            connection.removeStateObserver(id: observerID)
+        }
+
         return stream
     }
 
-    /// 按规定顺序完成 SSH、Git、路径、工作区与状态格式检查。
+    /// 按规定顺序完成 SSH、Git、路径、工作区与状态格式检查，返回规范仓库身份。
     public func open() async throws -> RemoteRepository {
-        try await connect()
+        try requireBundledWrapper()
 
-        // 从子目录打开时，规范会话的仓库身份在共享会话时已经记下
-        guard let repository else { throw RemoteConnectionError(.unavailable) }
-        return repository
+        do {
+            let repo = try await withRustCancellation { token in
+                try await self.ffi.open(cancelToken: token)
+            }
+            return Self.convert(repo)
+        } catch {
+            throw Self.mapConnectionError(error)
+        }
     }
 
     /// 建立或复用主连接：工作区连接按顺序体检后启动会话，主机连接只体检 Git 与 B 端环境。
     func connect() async throws {
-        try Task.checkCancellation()
+        try requireBundledWrapper()
 
-        if let canonical {
-            try await canonical.connect()
-            return
-        }
-
-        if let closing { await closing.value }
-        if state == .connected, isHostScoped || repository != nil { return }
-
-        if let connecting {
-            try await connecting.value
-            return
-        }
-
-        try validateLocation()
-        let established = isHostScoped ? environment != nil : repository != nil
-        updateState(established ? .reconnecting : .connecting)
-
-        let task = Task { try await self.establish() }
-        connecting = task
-
-        return try await withTaskCancellationHandler {
-            do {
-                try await task.value
-                connecting = nil
-            } catch {
-                connecting = nil
-                if let closing { await closing.value }
-                else { await Task.detached { await self.tearDown() }.value }
-
-                let problem = (error as? RemoteConnectionError)
-                    ?? RemoteConnectionError(.deployment, diagnostic: String(describing: error))
-                failure = problem
-                updateState(.unavailable)
-                throw error
+        do {
+            try await withRustCancellation { token in
+                try await self.ffi.connect(cancelToken: token)
             }
-        } onCancel: {
-            task.cancel()
+        } catch {
+            throw Self.mapConnectionError(error)
         }
     }
 
-    /// 换网络或重连先关闭本会话主连接，绝不触碰用户的控制 socket。
+    /// 主动关闭旧会话并重新建立连接，绝不触碰用户的控制 socket。
     public func reconnect() async throws -> RemoteRepository {
-        if let canonical { return try await canonical.reconnect() }
-        await close()
-        updateState(.reconnecting)
-        return try await open()
+        try requireBundledWrapper()
+
+        do {
+            let repo = try await withRustCancellation { token in
+                try await self.ffi.reconnect(cancelToken: token)
+            }
+            return Self.convert(repo)
+        } catch {
+            throw Self.mapConnectionError(error)
+        }
     }
 
-    /// 仓库或应用关闭时回收远端包装器状态及本机临时目录。
+    /// 仓库或应用关闭时优雅关闭连接、尽力关闭远端会话并回收本机资源。
     public func close() async {
-        if let canonical {
-            await canonical.close()
-            updateState(.unavailable)
-            return
-        }
+        await ffi.close()
+    }
 
-        if let closing {
-            await closing.value
-            return
+    /// 检查当前常驻通道是否仍然活跃可用。
+    public func check() async throws {
+        do {
+            try await ffi.check()
+        } catch {
+            throw Self.mapConnectionError(error)
         }
+    }
 
-        let attempt = connecting
-        connecting = nil
-        attempt?.cancel()
-        monitor?.cancel()
-        updateState(.unavailable)
+    /// 用于断线验收：模拟通道突然断线并转入不可用状态。
+    func interruptMaster() async throws {
+        await ffi.interruptTransport()
+    }
 
-        // 先等待被取消的安装任务结束，避免它在清理后重新创建远端文件。
-        let task = Task.detached {
-            _ = try? await attempt?.value
-            await self.tearDown()
+    /// 开启跨多条写命令的仓库写事务并持有 Rust 串行写锁，返回唯一非零事务标识。
+    func beginWriteTransaction() async throws -> UInt64 {
+        try requireBundledWrapper()
+
+        do {
+            return try await withRustCancellation { token in
+                try await self.ffi.beginWriteTransaction(cancelToken: token)
+            }
+        } catch {
+            throw Self.mapOperationError(error)
         }
-        closing = task
-        await task.value
-        closing = nil
+    }
+
+    /// 显式结束指定写事务并释放 Rust 仓库写锁。
+    nonisolated func endWriteTransaction(_ txID: UInt64) {
+        // swiftformat:disable:next acronyms
+        ffi.endWriteTransaction(txId: txID)
     }
 
     /// 创建可取消、可观察的远端操作；未知命令按写操作处理。
@@ -266,20 +231,21 @@ public actor RemoteConnection {
         transaction: RepositoryWriteHandle? = nil,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) -> GitOperation {
-        GitOperation { event in
-            try await self.perform(
-                arguments,
+        let options = ExecutionOptions(
+            acceptedExitCodes: acceptedExitCodes,
+            outputMode: outputMode,
+            allowsInteraction: allowsInteraction
+        )
+
+        return GitOperation { event in
+            try await self.executeGitOperation(
+                arguments: arguments,
                 input: input,
-                options: ExecutionOptions(
-                    acceptedExitCodes: acceptedExitCodes,
-                    outputMode: outputMode,
-                    allowsInteraction: allowsInteraction
-                ),
-                transaction: transaction
-            ) {
-                event($0)
-                if case .output(let output) = $0 { onOutput?(output) }
-            }
+                options: options,
+                transaction: transaction,
+                event: event,
+                onOutput: onOutput
+            )
         }
     }
 
@@ -298,308 +264,7 @@ public actor RemoteConnection {
         ).value
     }
 
-    /// 只检查主连接，不允许 SSH 因复用失败悄悄新建连接；常驻通道连着时主连接一定还在，不另开控制请求。
-    public func check() async throws {
-        if let canonical {
-            try await canonical.check()
-            return
-        }
-
-        if let resident, resident.isReady { return }
-
-        guard localDirectory != nil else { throw RemoteConnectionError(.unavailable) }
-        let result = try await ssh(["-O", "check"], arguments: ["connection-check"])
-
-        guard result.exitCode == 0 else {
-            let error = RemoteConnectionError.ssh(result)
-            failure = error
-            updateState(.unavailable)
-            throw error
-        }
-    }
-
-    /// 为 SFTP 批处理提供同主连接的启动接口，复用失效时禁止新建连接。
-    public func sftpCommand() async throws -> (executable: String, arguments: [String]) {
-        if let canonical { return try await canonical.sftpCommand() }
-        try await check()
-        guard let localDirectory else { throw RemoteConnectionError(.unavailable) }
-
-        // sftp 的 -S 指定 SSH 程序，控制 socket 必须通过 ControlPath 传递。
-        let arguments = ["-b", "-"] + Array(configuration.options.dropFirst(2)) + [
-            "-o", "ControlPath=" + localDirectory.appending(path: "master.sock").path,
-            "-o", "ControlMaster=no",
-            "-o", "ProxyCommand=/usr/bin/false",
-            "--", host,
-        ]
-        return ("/usr/bin/sftp", arguments)
-    }
-
-    /// 经 SFTP 取回大文件：与只读命令一样占用主机槽，另占本连接的一个会话名额；取消只终止本次 SFTP 通道。
-    func transferSFTP(_ input: Data) async throws -> GitCommandResult {
-        if let canonical { return try await canonical.transferSFTP(input) }
-
-        let location = repository?.location ?? .remote(host: host, path: requestedPath)
-
-        return try await queue.perform(at: location, writing: false) {
-            try await self.sessions.withPermit { try await self.runSFTP(input) }
-        }
-    }
-
-    /// 用于断线验收：仅关闭 Spooky 自己的 SSH 主连接。
-    func interruptMaster() async throws {
-        if let canonical {
-            try await canonical.interruptMaster()
-            return
-        }
-
-        _ = try await ssh(["-O", "exit"], arguments: ["connection-close"])
-    }
-
-    /// 阶段失败归入对应体检错误；SSH 255 优先按连接诊断识别。
-    func probe(
-        _ command: [String],
-        input: Data? = nil,
-        kind: RemoteConnectionError.Kind
-    ) async throws -> GitCommandResult {
-        let result = try await commandChannel(command, input: input, arguments: [kind.rawValue])
-        if result.exitCode == 255 { throw RemoteConnectionError.ssh(result) }
-        guard result.exitCode == 0 else { throw RemoteConnectionError(kind, result: result) }
-        return result
-    }
-
-}
-
-// MARK: - Private
-
-extension RemoteConnection {
-    /// 同一仓库写入串行，同一服务器同时执行的命令数不超过 ``RepositoryOperationQueue/maximumHostCommands``。
-    private func perform(
-        _ arguments: [String],
-        input: Data?,
-        options: ExecutionOptions,
-        transaction: RepositoryWriteHandle?,
-        event: @escaping @Sendable (GitOperationEvent) -> Void
-    ) async throws -> GitCommandResult {
-        try Task.checkCancellation()
-        if repository == nil { _ = try await open() }
-
-        if let canonical {
-            return try await canonical.perform(
-                arguments,
-                input: input,
-                options: options,
-                transaction: transaction,
-                event: event
-            )
-        }
-
-        let path = repository?.path ?? requestedPath
-        let location = RepositoryLocation.remote(host: host, path: path)
-        let writing = !GitCommand.isReadOnly(arguments)
-
-        return try await queue.perform(at: location, writing: writing, transaction: transaction) {
-            try await self.runConnected(
-                arguments,
-                input: input,
-                options: options,
-                writing: writing,
-                event: event
-            )
-        }
-    }
-
-    /// 获得执行槽后再次检查连接和核对状态，排队期间的断线不能被忽略。
-    ///
-    /// 读取不另外确认主连接：主连接失效时命令通道以 SSH 的 255 结束，同样记下失败、转为不可用状态。
-    private func runConnected(
-        _ arguments: [String],
-        input: Data?,
-        options: ExecutionOptions,
-        writing: Bool,
-        event: @escaping @Sendable (GitOperationEvent) -> Void
-    ) async throws -> GitCommandResult {
-        guard state == .connected else { throw failure ?? RemoteConnectionError(.unavailable) }
-        guard !writing || !requiresReconciliation else {
-            throw RemoteConnectionError(.interruptedWrite)
-        }
-
-        // 写入之前确认主连接还在：主连接已经失效时写入不开始，重连后不必为它核对仓库
-        if writing { try await check() }
-
-        event(.started)
-        return try await runWrapped(
-            arguments,
-            input: input,
-            acceptedExitCodes: options.acceptedExitCodes,
-            outputMode: options.outputMode,
-            allowsInteraction: options.allowsInteraction,
-            writing: writing,
-            onOutput: { event(.output($0)) }
-        )
-    }
-
-    /// 活跃传输阻止空闲回收，失败后检查主连接以区分文件错误与断线。
-    private func runSFTP(_ input: Data) async throws -> GitCommandResult {
-        let command = try await sftpCommand()
-        activeChannels += 1
-        defer {
-            activeChannels -= 1
-            lastCommand = .now
-        }
-
-        do {
-            return try await CommandExecutor.execute(
-                executable: command.executable,
-                processArguments: command.arguments,
-                arguments: ["sftp"],
-                environment: .inherit
-                    .updating(transportConfiguration.local.withLock { $0 }.sshOverrides)
-                    .updating(["LC_ALL": "en_US.UTF-8"]),
-                input: input
-            )
-        } catch {
-            let original = error
-            let result = (error as? GitError)?.result
-
-            if Task.isCancelled { throw original }
-
-            do { try await check() }
-            catch {
-                let failure = RemoteConnectionError(.unavailable, result: result)
-                self.failure = failure
-                updateState(.unavailable)
-                throw failure
-            }
-
-            throw original
-        }
-    }
-
-    /// 检查输入结构：别名按 `SSHHostAlias.isConnectable(_:)` 核对，工作区路径要是绝对路径。
-    private func validateLocation() throws {
-        guard SSHHostAlias.isConnectable(host) else {
-            throw RemoteConnectionError(.invalidHost)
-        }
-
-        // 主机连接没有工作区路径
-        guard !isHostScoped else { return }
-
-        guard requestedPath.hasPrefix("/"), !requestedPath.utf8.contains(0) else {
-            throw RemoteConnectionError(.absolutePathRequired)
-        }
-    }
-
-    /// 建立无命令主连接，体检成功后才启动会话并允许仓库进入列表。
-    private func establish() async throws {
-        let directory = URL(fileURLWithPath: "/tmp/spooky-" + UUID().uuidString.lowercased())
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        localDirectory = directory
-        let master = try await ssh([
-            "-M", "-N", "-f",
-            "-o", "ControlPersist=600",
-            "-o", "ClearAllForwardings=yes",
-        ], arguments: ["connection-open"])
-        guard master.exitCode == 0 else { throw RemoteConnectionError.ssh(master) }
-
-        // 中继先于体检启动：体检新建会话之后就要把它的令牌写进会话
-        try startRelay(in: directory)
-
-        // 主机连接没有工作区：体检 Git 与 B 端环境后直接启动会话
-        if isHostScoped {
-            try await verifyWhileChecking { try await verifyHost() }
-            try await startSession()
-
-            // 先关掉上一个会话里的操作，再算连上
-            try await closeUnclosedSessions()
-            try Task.checkCancellation()
-            failure = nil
-            updateState(.connected)
-            startMonitoring()
-            return
-        }
-
-        let repository = try await verifyWhileChecking { try await verifyRepository() }
-        let existing = runtime?.canonical(
-            repository.location,
-            requested: .remote(host: host, path: requestedPath),
-            connection: self
-        )
-
-        if let existing {
-            // 子目录和根目录指向同一个工作区，关闭额外的体检连接与体检新建的会话后共享规范会话。
-            await tearDown()
-            canonical = existing
-            if let callbackHandler { await existing.setCallbackHandler(callbackHandler) }
-            let repository = try await existing.open()
-            self.repository = repository
-            updateState(await existing.state)
-            mirrorState(from: existing)
-            return
-        }
-
-        try await startSession()
-
-        // 先关掉上一个会话里的操作再核对仓库，读到的才不会再被它们改动
-        try await closeUnclosedSessions()
-        try Task.checkCancellation()
-        self.repository = repository
-        failure = nil
-
-        if requiresReconciliation { recovery = try await reconcile() }
-        updateState(.connected)
-        startMonitoring()
-    }
-
-    /// 启动本机回调服务；处理器在请求到达时才取，主机连接为多种操作共用，连接建立后才安装的处理器同样生效。
-    private func startRelay(in directory: URL) throws {
-        let relay = try CallbackRelay(
-            path: directory.appending(path: "relay.sock").path,
-            host: host,
-            handler: { [weak self] request in
-                let handler = await self?.callbackHandler
-                return await handler?(request) ?? nil
-            }
-        )
-
-        try relay.start()
-        self.relay = relay
-    }
-
-    /// 记下包装器路径与新建的会话目录：输出的第一行是包装器路径，最后一行是会话目录。
-    ///
-    /// 记下之后，连接建立到一半失败时，关闭连接的流程会关掉这个会话。
-    func recordSession(_ result: GitCommandResult) throws {
-        guard
-            let output = String(data: result.standardOutput, encoding: .utf8),
-            output.hasSuffix("\n"),
-            let separator = output.dropLast().lastIndex(of: "\n")
-        else { throw RemoteConnectionError(.deployment, result: result) }
-
-        let wrapper = String(output[..<separator])
-        let remoteDirectory = String(output[output.index(after: separator)...].dropLast())
-
-        guard wrapper.hasPrefix("/"), remoteDirectory.hasPrefix("/tmp/spooky-") else {
-            throw RemoteConnectionError(.deployment, result: result)
-        }
-
-        self.wrapper = wrapper
-        self.remoteDirectory = remoteDirectory
-
-        let filename = RemotePosixPath(wrapper).name
-        Self.logger.info("远端包装器已就绪：\(filename, privacy: .public)")
-    }
-
-    /// 远端输出携带操作专属的结束标记，Git 返回 255 时仍保留 Git 错误身份。
-    ///
-    /// - Parameters:
-    ///   - command: 在 B 上执行的完整命令，由包装器放进独立进程组。
-    ///   - arguments: 记进结果与错误的业务参数。
-    ///   - inputFile: 标准输入改从这个本机文件读取，大段内容经它传给 B。
-    ///   - writing: 中断后是否要求重连核对；主机级命令没有可核对的仓库，传 false。
+    /// 经包装器在独立进程组里执行原始远端命令，供废纸篓、移除目录及测试调用。
     func runOperation(
         _ command: [String],
         arguments: [String],
@@ -611,353 +276,129 @@ extension RemoteConnection {
         writing: Bool,
         onOutput: @escaping @Sendable (GitOutputEvent) -> Void
     ) async throws -> GitCommandResult {
-        guard let wrapper, let remoteDirectory, let relay else {
-            throw RemoteConnectionError(.unavailable)
-        }
+        try requireBundledWrapper()
 
-        let operation = UUID().uuidString.lowercased()
-        relay.register(operation, allowsInteraction: allowsInteraction)
-        defer { relay.unregister(operation) }
-        let command = [
-            wrapper, "run", remoteDirectory, operation, String(configuration.cancellationGrace),
-        ] + command
-        let redactor = RemoteOutputRedactor(
-            arguments: arguments,
-            values: { relay.sensitiveValues(for: operation) },
-            output: onOutput
-        )
-        let output = RemoteOutputFilter(operation: operation, onOutput: { redactor.receive($0) })
-        defer { redactor.finish() }
+        let stdin = Self.makeProcessStdin(input: input, inputFile: inputFile)
+        let sink = Self.makeOutputSink(onOutput: onOutput)
 
         do {
-            let raw = try await commandChannel(
-                command,
-                input: input,
-                inputFile: inputFile,
-                arguments: arguments,
-                outputMode: outputMode
-            ) {
-                output.receive($0)
-            }
-            let result = redactor.result(try output.completed(raw))
+            let result = try await withRustCancellation { token in
+                try await self.ffi.executeRawOperation(
+                    command: command,
+                    arguments: arguments,
+                    stdin: stdin,
+                    acceptedExitCodes: acceptedExitCodes.sorted(),
+                    outputMode: outputMode == .streamed ? .streamed : .buffered,
+                    allowsInteraction: allowsInteraction,
+                    writing: writing,
 
-            guard let code = result.exitCode, acceptedExitCodes.contains(code) else {
-                throw GitError(result: result, category: GitError.category(for: result), diagnostic: nil)
+                    // swiftformat:disable:next acronyms
+                    transactionId: nil,
+                    acquireQuota: true,
+                    sink: sink,
+                    cancelToken: token
+                )
             }
 
-            return result
-        } catch let error as CancellationError {
-            // 命令发出之前就被取消：B 上没有开始执行，不必确认取消
-            throw error
+            return Self.convert(result)
         } catch {
-            let redacted: any Error =
-                if let remote = error as? RemoteConnectionError {
-                    RemoteConnectionError(
-                        remote.kind,
-                        result: remote.result.map { redactor.result($0) },
-                        diagnostic: remote.diagnostic
-                    )
-                } else {
-                    error
-                }
-
-            let gitFailure = redacted as? GitError
-            if
-                Task.isCancelled || (gitFailure?.isCancelled ?? false)
-                || gitFailure?.category == .outputLimitExceeded
-                || gitFailure?.category == .processIOFailed
-            {
-                // 本机已经不再接收这条命令的输出，B 上的进程组由取消确认结束；确认使用不继承取消状态的控制任务。
-                let confirmed = await Task.detached {
-                    await self.cancelRemote(operation, directory: remoteDirectory, wrapper: wrapper)
-                }.value
-
-                if !confirmed {
-                    requiresReconciliation = writing || requiresReconciliation
-                    throw RemoteConnectionError(
-                        .cancellationUnconfirmed,
-                        result: gitFailure.map { redactor.result($0.result) }
-                    )
-                }
-
-                if let gitFailure, !gitFailure.isCancelled {
-                    throw GitError(result: redactor.result(gitFailure.result), category: gitFailure.category, diagnostic: nil)
-                }
-
-                throw CancellationError()
-            }
-
-            if
-                let connection = redacted as? RemoteConnectionError,
-                [.unavailable, .protocolFailure].contains(connection.kind)
-            {
-                requiresReconciliation = writing || requiresReconciliation
-                failure = connection
-                updateState(.unavailable)
-            }
-
-            throw redacted
+            throw Self.mapOperationError(error)
         }
     }
 
-    /// 取消通道只发送随机操作标识，包装器负责 TERM、宽限期、KILL 和退出确认。
-    private func cancelRemote(_ operation: String, directory: String, wrapper: String) async -> Bool {
-        let host = host
-        let grace = String(configuration.cancellationGrace)
+    /// 确认打包的包装器资源可用，缺失时记录并返回部署错误。
+    func requireBundledWrapper() throws {
+        guard hasBundledWrapper else {
+            let error = RemoteConnectionError(.deployment)
+            deploymentFailure = error
+            throw error
+        }
 
-        let result = try? await commandChannel(
-            [wrapper, "cancel", directory, operation, grace],
-            arguments: ["cancel"],
-            cancelling: true
-        )
-        let confirmed = result?.exitCode == 0
+        deploymentFailure = nil
+    }
+}
 
-        // 未确认的取消要等重连核对后才能继续写入，记为错误便于事后排查
-        Self.logger.log(
-            level: confirmed ? .info : .error,
-            "远端取消\(confirmed ? "已确认，进程组已退出" : "未得到确认", privacy: .public)：\(host, privacy: .private)"
-        )
+// MARK: - Helpers
 
-        return confirmed
+extension RemoteConnection {
+    /// 构造向 ``GitOperation`` 事件流和可选增量回调分发的 FFI 事件接收端。
+    nonisolated static func makeOperationSink(
+        event: @escaping @Sendable (GitOperationEvent) -> Void,
+        onOutput: (@Sendable (GitOutputEvent) -> Void)?
+    ) -> OperationSinkAdapter {
+        OperationSinkAdapter { ffiEvent in
+            switch ffiEvent {
+            case .started:
+                event(.started)
+
+            case .stdout(let data):
+                let chunk = GitOutputEvent.standardOutput(data)
+                event(.output(chunk))
+                onOutput?(chunk)
+
+            case .stderr(let data):
+                let chunk = GitOutputEvent.standardError(data)
+                event(.output(chunk))
+                onOutput?(chunk)
+            }
+        }
     }
 
-    /// 能经常驻通道执行时经它执行，否则另开会话；每个远端参数独立转义，主连接失效时禁止回退到新连接执行写操作。
-    ///
-    /// - Parameters:
-    ///   - inputFile: 标准输入改从这个本机文件读取。
-    ///   - cancelling: 这条命令是取消：经常驻通道执行时直接发出，另开会话时先取得主机的取消名额。
-    /// - Throws: 命令发出之前任务已被取消时抛出 `CancellationError`，B 上没有开始执行。
-    func commandChannel(
-        _ command: [String],
-        input: Data? = nil,
-        inputFile: URL? = nil,
+    /// 构造仅向 ``GitOutputEvent`` 回调转发字节分片的 FFI 事件接收端。
+    private nonisolated static func makeOutputSink(
+        onOutput: @escaping @Sendable (GitOutputEvent) -> Void
+    ) -> OperationSinkAdapter {
+        OperationSinkAdapter { ffiEvent in
+            switch ffiEvent {
+            case .started:
+                break
+
+            case .stdout(let data):
+                onOutput(.standardOutput(data))
+
+            case .stderr(let data):
+                onOutput(.standardError(data))
+            }
+        }
+    }
+
+    /// 转发已连接的远端 Git 执行请求给 Rust `FfiSshConnection` 并映射结果与错误。
+    private func executeGitOperation(
         arguments: [String],
-        cancelling: Bool = false,
-        outputMode: OutputMode = .buffered,
-        onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
+        input: Data?,
+        options: ExecutionOptions,
+        transaction: RepositoryWriteHandle?,
+        event: @escaping @Sendable (GitOperationEvent) -> Void,
+        onOutput: (@Sendable (GitOutputEvent) -> Void)?
     ) async throws -> GitCommandResult {
-        activeChannels += 1
-        defer {
-            activeChannels -= 1
-            lastCommand = .now
-        }
+        try requireBundledWrapper()
 
-        let channeled = try await executeThroughChannel(
-            command,
-            input: input,
-            inputFile: inputFile,
-            arguments: arguments,
-            outputMode: outputMode,
-            onOutput: onOutput
-        )
+        let stdin = Self.makeProcessStdin(input: input, inputFile: nil)
+        let writing = !GitCommand.isReadOnly(arguments)
+        let transactionID = transaction?.remoteTransactionID
+        let outputMode: FfiOutputMode = options.outputMode == .streamed ? .streamed : .buffered
+        let sink = Self.makeOperationSink(event: event, onOutput: onOutput)
 
-        // 通道执行过的命令以通道的结果为准，执行中途通道断开时同样不另开会话重发
-        if let channeled { return channeled }
+        do {
+            let result = try await withRustCancellation { token in
+                try await self.ffi.executeGit(
+                    arguments: arguments,
+                    stdin: stdin,
+                    acceptedExitCodes: options.acceptedExitCodes.sorted(),
+                    outputMode: outputMode,
+                    allowsInteraction: options.allowsInteraction,
+                    writing: writing,
 
-        let shell = (configuration.environmentPrefix + command).map(GitRunner.shellQuoted).joined(separator: " ")
-        let separate: @Sendable () async throws -> GitCommandResult = {
-            // 发出之前任务已被取消时不开会话，B 上没有开始执行
-            try Task.checkCancellation()
-
-            return try await self.ssh(
-                ["-o", "ControlMaster=no", "-o", "ProxyCommand=/usr/bin/false"],
-                command: shell,
-                input: input,
-                inputFile: inputFile,
-                arguments: arguments,
-                outputMode: outputMode,
-                onOutput: onOutput
-            )
-        }
-
-        // 另开的会话占本连接的一个会话名额
-        guard cancelling else { return try await sessions.withPermit(separate) }
-
-        // 被取消的命令在 B 上结束之前仍占着会话，另开会话的取消按主机限量，B 才不会拒绝开新会话
-        return try await queue.performCancellation(on: host, action: separate)
-    }
-
-    /// 本机 SSH 进程固定 locale，原始输出与业务参数分开收集。
-    ///
-    /// - Parameter inputFile: 标准输入改从这个本机文件读取。
-    func ssh(
-        _ options: [String],
-        command: String? = nil,
-        input: Data? = nil,
-        inputFile: URL? = nil,
-        arguments: [String],
-        outputMode: OutputMode = .buffered,
-        onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
-    ) async throws -> GitCommandResult {
-        guard let localDirectory else { throw RemoteConnectionError(.unavailable) }
-        let control = localDirectory.appending(path: "master.sock").path
-        let processArguments = configuration.options + ["-S", control] + options
-            + ["--", host] + (command.map { [$0] } ?? [])
-
-        if options.contains("-f") {
-            // 后台主进程会继承管道，改由专属日志接收诊断，避免等待十分钟才收到 EOF。
-            let log = localDirectory.appending(path: "ssh.log")
-            let result = try await Subprocess.run(
-                .path(FilePath("/usr/bin/ssh")),
-                arguments: Arguments(["-E", log.path] + processArguments),
-                environment: sshEnvironment.toSubprocessEnvironment(),
-                input: .none,
-                output: .discarded,
-                error: .discarded
-            )
-            let status: GitTerminationStatus =
-                switch result.terminationStatus {
-                case .exited(let code): .exited(code)
-                case .signaled(let signal): .signaled(signal)
-                }
-
-            return GitCommandResult(
-                arguments: arguments,
-                standardOutput: Data(),
-                standardError: (try? Data(contentsOf: log)) ?? Data(),
-                terminationStatus: status,
-                isCancelled: Task.isCancelled
-            )
-        }
-
-        return try await CommandExecutor.execute(
-            executable: "/usr/bin/ssh",
-            processArguments: processArguments,
-            arguments: arguments,
-            environment: sshEnvironment,
-            input: input,
-            inputFile: inputFile,
-            acceptedExitCodes: Set(0 ... 255),
-            outputMode: outputMode,
-            onOutput: onOutput
-        )
-    }
-
-    /// 已持有子目录执行器的调用者也能继续观察规范会话的断线与核对结果。
-    private func mirrorState(from connection: RemoteConnection) {
-        monitor?.cancel()
-        monitor = Task { [weak self] in
-            for await state in await connection.states() {
-                guard !Task.isCancelled else { return }
-                await self?.receiveCanonicalState(state, from: connection)
+                    // swiftformat:disable:next acronyms
+                    transactionId: transactionID,
+                    sink: sink,
+                    cancelToken: token
+                )
             }
+
+            return Self.convert(result)
+        } catch {
+            throw Self.mapOperationError(error)
         }
-    }
-
-    /// 转发状态时一并取得诊断，保证所有窗口呈现同一连接事实。
-    private func receiveCanonicalState(_ state: RemoteConnectionState, from connection: RemoteConnection) async {
-        failure = await connection.failure
-        recovery = await connection.recovery
-        updateState(state)
-    }
-
-    /// 连接检测不阻塞主线程，断线后由窗口的重连循环接管。
-    private func startMonitoring() {
-        monitor?.cancel()
-        monitor = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: Self.foregroundPollInterval)
-                    guard let self else { return }
-
-                    if await closeIfIdle() { return }
-
-                    try await check()
-                } catch { return }
-            }
-        }
-    }
-
-    /// 心跳不算仓库活动，连续十分钟无命令时结束专属主连接。
-    private func closeIfIdle() async -> Bool {
-        guard activeChannels == 0, lastCommand.duration(to: .now) >= .seconds(600) else { return false }
-        await close()
-        return true
-    }
-
-    /// 经新的主连接尽力关掉没能经旧连接关掉的会话：包装器取消其中全部操作并等待确认，会话目录已不在也算关掉。
-    ///
-    /// 只有连接本身失败时这次连接才失败，会话留到下次重连再关；包装器确认不了操作结束时记下错误、不再重试，
-    /// 旧操作的监管进程已不在时永远等不到确认，不能因此一直连不上。
-    private func closeUnclosedSessions() async throws {
-        guard let wrapper else { throw RemoteConnectionError(.unavailable) }
-
-        for session in unclosedSessions {
-            let result = try await commandChannel([wrapper, "close", session], arguments: ["session-close"])
-            if result.exitCode == 255 { throw RemoteConnectionError.ssh(result) }
-
-            // 包装器已执行完关闭，确认与否都移出列表：后面的会话连接失败时，这一个不再重试
-            unclosedSessions.removeAll { $0 == session }
-
-            let host = host
-            let closed = result.exitCode == 0
-            Self.logger.log(
-                level: closed ? .info : .error,
-                "\(closed ? "已关闭上一个远端会话" : "上一个远端会话里的操作未能确认结束，不再重试", privacy: .public)：\(host, privacy: .private)"
-            )
-        }
-    }
-
-    /// 清理顺序保证远端进程仍可通过主连接收到取消，然后才移除本机中继。
-    private func tearDown() async {
-        monitor?.cancel()
-        monitor = nil
-
-        // 先停下体检期间开始的转发与写入令牌，再关会话
-        if let setup = sessionSetup {
-            setup.forward.cancel()
-            setup.token.cancel()
-            _ = await (setup.forward.result, setup.token.result)
-        }
-
-        sessionSetup = nil
-
-        if let wrapper, let remoteDirectory {
-            let closed = try? await commandChannel([wrapper, "close", remoteDirectory], arguments: ["session-close"])
-
-            // 主连接已断或取消没能确认时，会话里的操作可能仍在 B 上执行，看守可能要过了心跳容忍期才清理；记下来，重新连接后先关掉它
-            if closed?.exitCode != 0 {
-                let host = host
-                Self.logger.error("远端会话未能关闭，重新连接后再关闭：\(host, privacy: .private)")
-                unclosedSessions.append(remoteDirectory)
-            }
-        }
-
-        // 关闭会话的请求经常驻通道发出并结束之后，才关掉通道
-        closeChannel()
-
-        if localDirectory != nil {
-            let host = host
-            Self.logger.info("关闭专属主连接：\(host, privacy: .private)")
-            _ = try? await ssh(["-O", "exit"], arguments: ["connection-close"])
-        }
-
-        relay?.stop()
-        relay = nil
-
-        if let localDirectory { try? FileManager.default.removeItem(at: localDirectory) }
-        localDirectory = nil
-        remoteDirectory = nil
-        wrapper = nil
-    }
-
-    /// 广播连接状态供工具栏、横幅和测试观察；测试也经它切换连接状态。
-    func updateState(_ state: RemoteConnectionState) {
-        // 只记录真正发生的切换；进入不可用时附上失败类别，便于定位断线原因
-        if state != self.state {
-            let host = host
-            let reason = state == .unavailable ? failure?.kind.rawValue ?? "-" : "-"
-            Self.logger.info(
-                "连接状态 \(self.state.rawValue, privacy: .public) → \(state.rawValue, privacy: .public)：\(host, privacy: .private)，失败类别 \(reason, privacy: .public)"
-            )
-        }
-
-        self.state = state
-        for observer in observers.values { observer.yield(state) }
-    }
-
-    /// 订阅释放时移除其写入端。
-    private func removeObserver(_ id: UUID) {
-        observers[id] = nil
     }
 }

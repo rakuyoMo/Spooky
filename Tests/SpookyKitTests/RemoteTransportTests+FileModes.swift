@@ -106,8 +106,8 @@ extension RemoteTransportTests {
         let dangling = try await standaloneWrapper(["move", second.path, link.path])
         let free = try await standaloneWrapper(["move", second.path, moved.path])
 
-        #expect(occupied.exitCode == RemoteConnection.destinationExistsCode)
-        #expect(dangling.exitCode == RemoteConnection.destinationExistsCode)
+        #expect(occupied.exitCode == 3)
+        #expect(dangling.exitCode == 3)
         #expect(free.exitCode == 0)
         #expect(try Data(contentsOf: moved) == Data("2".utf8))
 

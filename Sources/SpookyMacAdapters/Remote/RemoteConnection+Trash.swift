@@ -73,7 +73,6 @@ extension RemoteConnection {
     /// - Throws: B 上没有可用的废纸篓时抛出 ``RepositoryFileError/trashUnavailable``。
     func moveToTrash(_ paths: [String], transaction: RepositoryWriteHandle? = nil) async throws -> [TrashedItem] {
         if repository == nil { _ = try await open() }
-        if let canonical { return try await canonical.moveToTrash(paths, transaction: transaction) }
 
         guard let trash = environment?.trash else {
             throw RepositoryFileError.trashUnavailable
@@ -104,7 +103,6 @@ extension RemoteConnection {
     /// - Throws: B 上没有可用的废纸篓时抛出 ``RepositoryFileError/trashUnavailable``；连接与移动的失败照原样抛出。
     public func moveRepositoryToTrash(_ path: String) async throws -> RepositoryTrashResult {
         if repository == nil { _ = try await open() }
-        if let canonical { return try await canonical.moveRepositoryToTrash(path) }
 
         let check = try await performWrite(arguments: ["trash"], acceptedExitCodes: [0, 4, 5]) { _ in
             ["/bin/sh", "-c", Self.repositoryTrashCheckScript, "spooky-trash-check", path]
@@ -129,11 +127,6 @@ extension RemoteConnection {
     /// - Throws: 有的项已不在废纸篓里或原位置已被占用时抛出 ``RepositoryFileError/trashedItemsUnavailable``。
     func putBack(_ moves: [(from: String, to: String)], transaction: RepositoryWriteHandle? = nil) async throws {
         if repository == nil { _ = try await open() }
-
-        if let canonical {
-            try await canonical.putBack(moves, transaction: transaction)
-            return
-        }
 
         let program = ["/bin/sh", "-c", Self.putBackScript, "spooky-put-back"] + moves.flatMap { [$0.from, $0.to] }
         let result = try await performWrite(transaction: transaction, arguments: ["trash"], acceptedExitCodes: [0, 3]) { _ in

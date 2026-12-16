@@ -244,16 +244,42 @@ public struct GitRunner: Sendable {
     func writeTransaction<T: Sendable>(
         _ action: @Sendable (Self) async throws -> T
     ) async throws -> T {
-        let target = try await remote?.open().location ?? location
+        if let remote {
+            // 已打开过的工作区连接不再重新打开，避免断线状态下静默重连。
+            let target =
+                if let existing = await remote.repository {
+                    existing.location
+                } else {
+                    try await remote.open().location
+                }
 
-        if let transaction, transaction.holds(target) {
+            if let transaction, transaction.holds(target) {
+                return try await action(self)
+            }
+
+            let txID = try await remote.beginWriteTransaction()
+            let handle = RepositoryWriteHandle(location: target, remoteTransactionID: txID)
+
+            defer {
+                handle.finish()
+                remote.endWriteTransaction(txID)
+            }
+
+            var scoped = self
+            scoped.transaction = handle
+            try Task.checkCancellation()
+            return try await action(scoped)
+        }
+
+        if let transaction, transaction.holds(location) {
             return try await action(self)
         }
 
         // 只把句柄交给持锁期间的子操作。等候该仓库的其它窗口仍从队列取得写锁。
-        let pool = await (remote?.queue ?? transport.queue).permits(for: target).write
+        let pool = await transport.queue.permits(for: location).write
+
         return try await pool.withPermit {
-            let handle = RepositoryWriteHandle(location: target)
+            let handle = RepositoryWriteHandle(location: location)
             defer { handle.finish() }
 
             var scoped = self

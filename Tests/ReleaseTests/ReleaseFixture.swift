@@ -1,6 +1,5 @@
 import Foundation
-import Subprocess
-import System
+import Synchronization
 
 // MARK: - CommandResult
 
@@ -88,37 +87,81 @@ struct ReleaseFixture {
         in directory: URL,
         environment: [String: String] = [:]
     ) async throws -> CommandResult {
-        var overrides: [Environment.Key: String?] = [
-            "GIT_CONFIG_GLOBAL": "/dev/null",
-            "GIT_CONFIG_SYSTEM": "/dev/null",
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_PARAMETERS": nil,
-            "GIT_CONFIG_COUNT": nil,
-        ]
+        var processEnvironment = ProcessInfo.processInfo.environment
+        processEnvironment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        processEnvironment["GIT_CONFIG_SYSTEM"] = "/dev/null"
+        processEnvironment["GIT_CONFIG_NOSYSTEM"] = "1"
+        processEnvironment["GIT_CONFIG_PARAMETERS"] = nil
+        processEnvironment["GIT_CONFIG_COUNT"] = nil
 
         for (key, value) in environment {
-            overrides[Environment.Key(stringLiteral: key)] = value
+            processEnvironment[key] = value
         }
 
-        let result = try await Subprocess.run(
-            .path(FilePath(executable)),
-            arguments: Arguments(arguments),
-            environment: .inherit.updating(overrides),
-            workingDirectory: FilePath(directory.path),
-            output: .string(limit: 1 << 20),
-            error: .string(limit: 1 << 20)
-        )
+        let resolvedEnvironment = processEnvironment
+
+        return try await Task.detached {
+            try Self.executeProcess(
+                executable: executable,
+                arguments: arguments,
+                directory: directory,
+                environment: resolvedEnvironment
+            )
+        }.value
+    }
+
+    /// 使用 `Foundation.Process` 启动子进程并并发排空 stdout/stderr 双管道。
+    private static func executeProcess(
+        executable: String,
+        arguments: [String],
+        directory: URL,
+        environment: [String: String]
+    ) throws -> CommandResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        try process.run()
+
+        let stdoutHandle = stdoutPipe.fileHandleForReading
+        let stderrHandle = stderrPipe.fileHandleForReading
+        let stdoutData = Mutex(Data())
+        let stderrData = Mutex(Data())
+        let group = DispatchGroup()
+
+        // 并发读取两条输出管道，防止任一缓冲区写满导致子进程死锁。
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = stdoutHandle.readDataToEndOfFile()
+            stdoutData.withLock { $0 = data }
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = stderrHandle.readDataToEndOfFile()
+            stderrData.withLock { $0 = data }
+            group.leave()
+        }
+
+        process.waitUntilExit()
+        group.wait()
 
         let status: Int32 =
-            switch result.terminationStatus {
-            case .exited(let code): code
-            case .signaled: -1
-            }
+            process.terminationReason == .exit ? process.terminationStatus : -1
 
         return CommandResult(
             status: status,
-            output: result.standardOutput,
-            error: result.standardError
+            output: String(decoding: stdoutData.withLock { $0 }, as: UTF8.self),
+            error: String(decoding: stderrData.withLock { $0 }, as: UTF8.self)
         )
     }
 
