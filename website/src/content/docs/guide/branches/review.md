@@ -37,7 +37,7 @@ The filter button at the top right shows only some of the branches:
 
 The view settings button next to it sorts the list by :ui[review.sort.name] or :ui[review.sort.date], in :ui[review.sort.ascending] or :ui[review.sort.descending] order. Spooky remembers both the filter and the order.
 
-With a branch selected, use the toolbar search field to search its comparison: choose a scope under :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], or :ui[history.search.untilDate]), or filter files under :ui[history.changeset] (:ui[history.search.fileName] or :ui[history.search.path]). Typing a search switches to the matching tab automatically.
+By default, the toolbar search field filters the list by :ui[review.search.branchName], covering both local branches and `origin` remote branches. A branch matches as long as its name contains the characters you type in that order, even with other characters in between. With one branch selected, you can switch to searching its comparison in the magnifying glass menu: choose a scope under :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], or :ui[history.search.untilDate]), or filter files under :ui[history.changeset] (:ui[history.search.fileName] or :ui[history.search.path]). Typing a search then switches to the matching tab automatically.
 
 ## Details {#details}
 

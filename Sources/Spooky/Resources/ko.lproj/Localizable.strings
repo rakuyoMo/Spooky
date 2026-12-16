@@ -1653,6 +1653,7 @@
 "review.sort.date" = "마지막 업데이트";
 "review.sort.ascending" = "오름차순";
 "review.sort.descending" = "내림차순";
+"review.search.branchName" = "브랜치 이름";
 "review.empty" = "검토할 브랜치 없음";
 "review.status.mergeable" = "선택한 기준 브랜치에 병합할 수 있음";
 "review.status.conflicts" = "선택한 기준 브랜치에 병합하면 충돌이 발생함";

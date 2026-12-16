@@ -114,12 +114,22 @@ final class BranchesReviewState {
     /// 用户选的基准分支；为 nil 时按默认规则选。
     var selectedBase: String? = nil
 
-    /// 列表的多选。
+    /// 列表的多选；不再是恰好一个分支时，工具栏搜索回到分支名范围，搜索框因此保持可用。
     var selectedIDs = Set<String>() {
         didSet {
             if selectedIDs != oldValue { openDetail() }
+
+            if selectedIDs.count != 1 {
+                searchesBranchNames = true
+            }
         }
     }
+
+    /// 工具栏搜索的范围是否为分支名；为 false 时按详情比较的提交或变更集范围搜索。
+    var searchesBranchNames = true
+
+    /// 按分支名过滤列表的搜索文本，换到提交或变更集范围后仍然生效。
+    var branchSearchText = ""
 
     /// 以分支的完整引用名为键的比较结果。
     private(set) var comparisons: [String: BranchComparison] = [:]
@@ -309,9 +319,16 @@ final class BranchesReviewState {
         snapshot = nil
         runner = nil
         comparison.close()
+        clearSearch()
     }
 
-    /// 按筛选与排序得到的列表行。
+    /// 工具栏搜索回到默认：分支名范围、文本为空；进入视图与关闭仓库时调用。
+    func clearSearch() {
+        searchesBranchNames = true
+        branchSearchText = ""
+    }
+
+    /// 按筛选、分支名搜索与排序得到的列表行。
     ///
     /// - Parameters:
     ///   - conditions: 分支的整理状态。
@@ -329,6 +346,9 @@ final class BranchesReviewState {
         let baseID = base?.id
         let candidates = Self.localBranches(in: snapshot) + Self.originRemoteBranches(in: snapshot)
 
+        // 分支名搜索不区分大小写，输入的字符按顺序出现在分支名里即算匹配
+        let needle = branchSearchText.lowercased()
+
         let items = candidates
             .filter { $0.id != baseID }
             .map { reference in
@@ -341,6 +361,10 @@ final class BranchesReviewState {
             }
             .filter {
                 Self.matches($0, filter: order.filter, staleMonths: staleMonths, now: now, knowsPullRequests: pullRequests != nil)
+            }
+            .filter {
+                needle.isEmpty
+                    || ContributorSuggestion.isSubsequence(needle, of: $0.reference.name.lowercased())
             }
 
         return Self.sorted(items, by: order)

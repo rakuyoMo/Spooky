@@ -37,7 +37,7 @@ El botón de filtro, arriba a la derecha, muestra solo algunas de las ramas:
 
 El botón de ajustes de visualización que hay al lado ordena la lista por :ui[review.sort.name] o :ui[review.sort.date], en orden :ui[review.sort.ascending] o :ui[review.sort.descending]. Spooky recuerda tanto el filtro como el orden.
 
-Con una rama seleccionada, usa el campo de búsqueda de la barra de herramientas para buscar en su comparación: elige un tipo en :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] o :ui[history.search.untilDate]), o filtra archivos en :ui[history.changeset] (:ui[history.search.fileName] o :ui[history.search.path]). Al escribir, cambia automáticamente a la pestaña correspondiente.
+Al principio, el campo de búsqueda de la barra de herramientas filtra la lista por :ui[review.search.branchName], tanto en ramas locales como en ramas remotas de `origin`. Una rama coincide si su nombre contiene los caracteres que escribes en ese orden, aunque haya otros en medio. Con una rama seleccionada, puedes pasar en el menú de la lupa a buscar en su comparación: elige un tipo en :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] o :ui[history.search.untilDate]), o filtra archivos en :ui[history.changeset] (:ui[history.search.fileName] o :ui[history.search.path]). Entonces, al escribir, cambia automáticamente a la pestaña correspondiente.
 
 ## Detalles {#details}
 

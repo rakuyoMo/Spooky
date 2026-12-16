@@ -85,8 +85,9 @@ struct ComparisonSearchTests {
         #expect(comparison.fileSearchText.isEmpty)
     }
 
-    /// 分支整理搜索菜单为 “提交 + 变更集”，仅单选可用，输入自动切 Tab，空搜索切 Tab 同步默认范围且不覆写菜单主动选择。
-    @Test("分支整理搜索菜单、启用条件与 Tab 联动")
+    /// 分支整理搜索菜单为 “分支 + 提交 + 变更集”，默认按分支名过滤列表且始终可用；单选时可换到提交或变更集范围，
+    /// 之后输入自动切 Tab，空搜索切 Tab 同步默认范围且不覆写菜单主动选择；选区不再是单选或重新进入视图时回到分支名范围。
+    @Test("分支整理的分支名搜索、搜索菜单、启用条件与 Tab 联动")
     func branchesReviewToolbarSearchAndTabSync() async throws {
         let fixture = try await NavigationTests.makeWindow(isolatesToolbar: true)
         defer { fixture.close() }
@@ -95,6 +96,10 @@ struct ComparisonSearchTests {
         let session = controller.session
         let runner = try #require(session.runner)
         try await prepareComparisonBranches(in: fixture.directory, runner: runner)
+
+        // 再造一个 `origin` 远端分支，核对分支名搜索同时命中本地与远端分支
+        let featureSHA = try await RepositoryReferences(runner: runner).resolve("refs/heads/feature")
+        _ = try await runner.run(["update-ref", "refs/remotes/origin/fast-track", featureSHA])
 
         session.refresh(full: true)
         await session.waitForRefresh()
@@ -110,8 +115,9 @@ struct ComparisonSearchTests {
         )
         let searchField = item.searchField
 
-        try await verifyBranchesSelectionAvailability(review: review, searchField: searchField)
+        try await verifyBranchNameSearch(controller: controller, searchField: searchField)
         try await verifyBranchesTabAndMenuInteraction(review: review, searchField: searchField)
+        try await verifyBranchNameScopeFallback(controller: controller, searchField: searchField)
     }
 
     /// PR/MR 搜索菜单为 “提交 + 变更集”，无选中或待获取时禁用，在 `.conversation` 下搜索自动切 `.commits`/`.changeset`。
@@ -222,83 +228,6 @@ extension ComparisonSearchTests {
         _ = try await runner.run(["add", "-A"])
         _ = try await runner.run(["commit", "-q", "-m", "chore: other"])
         _ = try await runner.run(["switch", "-q", "main"])
-    }
-
-    /// 核对分支整理下无选区/多选禁用、单选启用以及默认变更集搜索范围。
-    private func verifyBranchesSelectionAvailability(
-        review: BranchesReviewState,
-        searchField: NSSearchField
-    ) async throws {
-        review.selectedIDs = []
-        await until { !searchField.isEnabled }
-        #expect(!searchField.isEnabled)
-        #expect(sectionTitles(of: searchField) == [
-            AppLocalization.text("compare.commits"),
-            AppLocalization.text("history.changeset"),
-        ])
-
-        review.selectedIDs = ["refs/heads/feature", "refs/heads/other"]
-        await until { !review.comparison.isActive }
-        #expect(!searchField.isEnabled)
-
-        review.selectedIDs = ["refs/heads/feature"]
-        await until {
-            review.comparison.isActive
-                && !review.comparison.isLoadingCommits
-                && !review.comparison.isLoadingChanges
-                && searchField.isEnabled
-        }
-        await until { review.comparison.fileSearchKind == .fileName }
-
-        #expect(searchField.isEnabled)
-        #expect(review.comparison.showsChangeset)
-        #expect(review.comparison.fileSearchKind == .fileName)
-    }
-
-    /// 核对分支整理中菜单主动切范围不覆写、输入自动切 Tab、空搜索切 Tab 恢复默认范围。
-    private func verifyBranchesTabAndMenuInteraction(
-        review: BranchesReviewState,
-        searchField: NSSearchField
-    ) async throws {
-        // 仍在变更集 Tab 下，主动点菜单切换为 Message：不切 Tab 也不覆写为 .fileName
-        try selectMenuItem(titled: HistorySearchCondition.Kind.message.title, in: searchField)
-        await until { review.comparison.primarySearchKind == .message && review.comparison.fileSearchKind == nil }
-        #expect(review.comparison.showsChangeset)
-        #expect(review.comparison.fileSearchKind == nil)
-
-        // 输入非空提交关键字：自动切到提交 Tab 并过滤提交，同时保留完整 unfilteredCommits
-        searchField.stringValue = "alpha"
-        searchField.sendAction(searchField.action, to: searchField.target)
-        #expect(!review.comparison.showsChangeset)
-        await until { !review.comparison.isLoadingCommits && review.comparison.commits.count == 1 }
-        #expect(review.comparison.commits.map(\.subject) == ["feat: alpha"])
-        #expect(review.comparison.unfilteredCommits.count == 2)
-
-        // 清空提交搜索后手动切到变更集 Tab：自动同步为 .fileName
-        searchField.stringValue = ""
-        searchField.sendAction(searchField.action, to: searchField.target)
-        await until { !review.comparison.isLoadingCommits && review.comparison.commits.count == 2 }
-        review.comparison.showsChangeset = true
-        await until { review.comparison.fileSearchKind == .fileName }
-        #expect(review.comparison.fileSearchKind == .fileName)
-
-        // 在提交 Tab 选 File Name 并输入非空文件名：自动切回变更集 Tab 并过滤变更集
-        review.comparison.showsChangeset = false
-        await until { review.comparison.fileSearchKind == nil }
-        #expect(review.comparison.fileSearchKind == nil)
-
-        try selectMenuItem(titled: HistoryFileSearchKind.fileName.title, in: searchField)
-        searchField.stringValue = "Beta"
-        searchField.sendAction(searchField.action, to: searchField.target)
-        #expect(review.comparison.showsChangeset)
-        #expect(review.comparison.filteredChanges.map(\.path) == ["Beta.swift"])
-
-        // 清空搜索后手动切到提交 Tab：自动同步为 nil
-        searchField.stringValue = ""
-        searchField.sendAction(searchField.action, to: searchField.target)
-        review.comparison.showsChangeset = false
-        await until { review.comparison.fileSearchKind == nil }
-        #expect(review.comparison.fileSearchKind == nil)
     }
 
     /// 核对 PR/MR 详情在 `.conversation` 下搜索提交/变更集自动切 Tab，以及空搜索切 Tab 默认范围联动。
@@ -434,5 +363,187 @@ extension ComparisonSearchTests {
         let item = try #require(searchField.searchMenuTemplate?.items.first { $0.title == title })
         let sent = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
         #expect(sent)
+    }
+}
+
+// MARK: - Branches Review Helpers
+
+extension ComparisonSearchTests {
+    /// 核对进入分支整理后的分支名搜索：三节菜单、默认范围与占位、不依赖选区的可用性，
+    /// 以及按顺序包含输入字符、不区分大小写地同时过滤本地与远端分支。
+    private func verifyBranchNameSearch(
+        controller: RepositoryWindowController,
+        searchField: NSSearchField
+    ) async throws {
+        let review = controller.session.branchesReview
+        let branchName = AppLocalization.text("review.search.branchName")
+
+        // 进入视图：菜单是 “分支 + 提交 + 变更集” 三节，默认分支名范围，只勾选 “分支名”
+        await until {
+            searchField.isEnabled
+                && sectionTitles(of: searchField) == [
+                    AppLocalization.text("branch.group"),
+                    AppLocalization.text("compare.commits"),
+                    AppLocalization.text("history.changeset"),
+                ]
+        }
+
+        #expect(review.searchesBranchNames)
+        #expect(searchField.placeholderString == branchName)
+        #expect(checkedTitles(of: searchField) == [branchName])
+
+        // 没有选区、多选时搜索框仍可用，范围保持分支名
+        review.selectedIDs = []
+        #expect(controller.isSearchEnabled)
+
+        review.selectedIDs = ["refs/heads/feature", "refs/heads/other"]
+        #expect(controller.isSearchEnabled)
+        #expect(review.searchesBranchNames)
+
+        // 输入不连续、大小写混合的字符：本地 `feature` 与远端 `origin/fast-track` 都命中，`other` 被滤掉
+        review.selectedIDs = ["refs/heads/other"]
+        searchField.stringValue = "FAtr"
+        searchField.sendAction(searchField.action, to: searchField.target)
+
+        let matched: Set = ["refs/heads/feature", "refs/remotes/origin/fast-track"]
+        #expect(review.branchSearchText == "FAtr")
+        #expect(visibleBranchIDs(of: review) == matched)
+
+        // 选中的行被滤掉后列表改选第一行，范围仍是分支名
+        await until { !review.selectedIDs.isEmpty && review.selectedIDs.isSubset(of: matched) }
+        #expect(review.searchesBranchNames)
+        #expect(searchField.stringValue == "FAtr")
+
+        // 清空后列表恢复全部分支
+        searchField.stringValue = ""
+        searchField.sendAction(searchField.action, to: searchField.target)
+
+        #expect(review.branchSearchText.isEmpty)
+        #expect(visibleBranchIDs(of: review) == matched.union(["refs/heads/other"]))
+    }
+
+    /// 核对单选后从分支名切到提交或变更集范围：文字不带过去、列表过滤保留、切回 “分支名” 显示原文本；
+    /// 切走之后菜单主动切范围不覆写、输入自动切 Tab、空搜索切 Tab 恢复默认范围。
+    private func verifyBranchesTabAndMenuInteraction(
+        review: BranchesReviewState,
+        searchField: NSSearchField
+    ) async throws {
+        // 单选并等比较就绪：选区与比较目标的变化不改变分支名范围
+        review.selectedIDs = ["refs/heads/feature"]
+        await until {
+            review.comparison.isActive
+                && !review.comparison.isLoadingCommits
+                && !review.comparison.isLoadingChanges
+        }
+
+        #expect(review.searchesBranchNames)
+        #expect(review.comparison.showsChangeset)
+
+        // 按分支名过滤后，在变更集 Tab 下主动点菜单切换为 Message：搜索框换成提交搜索的文字，列表仍按分支名过滤
+        searchField.stringValue = "feat"
+        searchField.sendAction(searchField.action, to: searchField.target)
+        try selectMenuItem(titled: HistorySearchCondition.Kind.message.title, in: searchField)
+
+        #expect(!review.searchesBranchNames)
+        #expect(searchField.stringValue.isEmpty)
+        #expect(review.branchSearchText == "feat")
+        #expect(visibleBranchIDs(of: review) == ["refs/heads/feature"])
+        #expect(checkedTitles(of: searchField) == [HistorySearchCondition.Kind.message.title])
+
+        // 主动选的 Message 不切 Tab，也不被覆写为 .fileName
+        await until { review.comparison.primarySearchKind == .message && review.comparison.fileSearchKind == nil }
+        #expect(review.comparison.showsChangeset)
+        #expect(review.comparison.fileSearchKind == nil)
+
+        // 输入非空提交关键字：自动切到提交 Tab 并过滤提交，同时保留完整 unfilteredCommits
+        searchField.stringValue = "alpha"
+        searchField.sendAction(searchField.action, to: searchField.target)
+        #expect(!review.comparison.showsChangeset)
+
+        await until { !review.comparison.isLoadingCommits && review.comparison.commits.count == 1 }
+        #expect(review.comparison.commits.map(\.subject) == ["feat: alpha"])
+        #expect(review.comparison.unfilteredCommits.count == 2)
+
+        // 清空提交搜索后手动切到变更集 Tab：自动同步为 .fileName
+        searchField.stringValue = ""
+        searchField.sendAction(searchField.action, to: searchField.target)
+        await until { !review.comparison.isLoadingCommits && review.comparison.commits.count == 2 }
+
+        review.comparison.showsChangeset = true
+        await until { review.comparison.fileSearchKind == .fileName }
+        #expect(review.comparison.fileSearchKind == .fileName)
+
+        // 在提交 Tab 选 File Name 并输入非空文件名：自动切回变更集 Tab 并过滤变更集
+        review.comparison.showsChangeset = false
+        await until { review.comparison.fileSearchKind == nil }
+        #expect(review.comparison.fileSearchKind == nil)
+
+        try selectMenuItem(titled: HistoryFileSearchKind.fileName.title, in: searchField)
+        searchField.stringValue = "Beta"
+        searchField.sendAction(searchField.action, to: searchField.target)
+        #expect(review.comparison.showsChangeset)
+        #expect(review.comparison.filteredChanges.map(\.path) == ["Beta.swift"])
+
+        // 清空搜索后手动切到提交 Tab：自动同步为 nil
+        searchField.stringValue = ""
+        searchField.sendAction(searchField.action, to: searchField.target)
+        review.comparison.showsChangeset = false
+        await until { review.comparison.fileSearchKind == nil }
+        #expect(review.comparison.fileSearchKind == nil)
+
+        // 切回 “分支名”：搜索框显示保留着的分支名搜索文本
+        try selectMenuItem(titled: AppLocalization.text("review.search.branchName"), in: searchField)
+        #expect(review.searchesBranchNames)
+        #expect(searchField.stringValue == "feat")
+        #expect(searchField.placeholderString == AppLocalization.text("review.search.branchName"))
+    }
+
+    /// 核对选区不再是单选时回到分支名范围、非单选时点提交范围不生效，以及离开视图再回来时搜索复位。
+    private func verifyBranchNameScopeFallback(
+        controller: RepositoryWindowController,
+        searchField: NSSearchField
+    ) async throws {
+        let review = controller.session.branchesReview
+
+        // 处在提交范围时多选：回到分支名范围，搜索框保持可用并显示分支名搜索文本
+        try selectMenuItem(titled: HistorySearchCondition.Kind.message.title, in: searchField)
+        #expect(!review.searchesBranchNames)
+
+        review.selectedIDs = ["refs/heads/feature", "refs/heads/other"]
+        #expect(review.searchesBranchNames)
+        #expect(controller.isSearchEnabled)
+        await until { searchField.stringValue == "feat" }
+
+        // 多选时点提交范围不生效
+        try selectMenuItem(titled: HistorySearchCondition.Kind.author.title, in: searchField)
+        #expect(review.searchesBranchNames)
+        #expect(review.comparison.primarySearchKind == .message)
+
+        // 离开视图再回来：分支名搜索文本清空，范围回到分支名
+        controller.showHistory()
+        controller.showBranchesReview()
+
+        #expect(review.searchesBranchNames)
+        #expect(review.branchSearchText.isEmpty)
+
+        let item = try #require(
+            WindowChromeTests.item(RepositoryToolbar.search, in: controller) as? NSSearchToolbarItem
+        )
+        await until {
+            item.searchField.stringValue.isEmpty
+                && item.searchField.placeholderString == AppLocalization.text("review.search.branchName")
+        }
+    }
+
+    /// 表头不筛选时，分支整理列表按当前分支名搜索留下的各行引用名。
+    private func visibleBranchIDs(of review: BranchesReviewState) -> Set<String> {
+        Set(review.items(conditions: [:], order: BranchesReviewOrder(), staleMonths: 3).map(\.id))
+    }
+
+    /// 读取工具栏搜索菜单里勾选着的菜单项标题。
+    private func checkedTitles(of searchField: NSSearchField) -> [String] {
+        (searchField.searchMenuTemplate?.items ?? [])
+            .filter { $0.state == .on }
+            .map(\.title)
     }
 }

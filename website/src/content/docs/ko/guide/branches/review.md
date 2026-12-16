@@ -37,7 +37,7 @@ description: "로컬 브랜치와 origin 원격 브랜치를 기준 브랜치와
 
 그 옆의 보기 설정 버튼은 목록을 :ui[review.sort.name] 또는 :ui[review.sort.date] 기준으로, :ui[review.sort.ascending] 또는 :ui[review.sort.descending]으로 정렬합니다. Spooky는 필터와 정렬 순서를 모두 기억합니다.
 
-브랜치를 선택한 뒤 도구 막대의 검색 필드에서 비교 결과를 검색할 수 있습니다. 돋보기 메뉴에서 :ui[compare.commits] 범위(:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], :ui[history.search.untilDate])나 :ui[history.changeset] 범위(:ui[history.search.fileName], :ui[history.search.path])를 고릅니다. 검색어를 입력하면 해당하는 탭으로 자동으로 바뀝니다.
+도구 막대의 검색 필드는 기본적으로 :ui[review.search.branchName]으로 목록을 필터링하며, 로컬 브랜치와 `origin` 원격 브랜치를 모두 찾습니다. 입력한 글자가 순서대로 브랜치 이름에 들어 있으면 사이에 다른 글자가 있어도 일치합니다. 브랜치를 하나 선택하면 돋보기 메뉴에서 비교 결과 검색으로 바꿀 수 있습니다. :ui[compare.commits] 범위(:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], :ui[history.search.untilDate])나 :ui[history.changeset] 범위(:ui[history.search.fileName], :ui[history.search.path])를 고릅니다. 이때 검색어를 입력하면 해당하는 탭으로 자동으로 바뀝니다.
 
 ## 세부사항 {#details}
 

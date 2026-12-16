@@ -456,73 +456,68 @@ fn lock_mutex<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::Poll;
     use std::time::Duration;
-
-    use tokio::sync::{Barrier, oneshot};
 
     use crate::runtime::runtime;
 
     use super::*;
 
+    /// 主机槽位同时只授出上限个名额，且等待者严格按排队的先后放行。
     #[test]
     fn host_pool_enforces_concurrency_limit_and_fifo_order() {
         let pool = SshQuotaPool::with_max_host_commands(2);
-        let active = Arc::new(AtomicUsize::new(0));
-        let max_seen = Arc::new(AtomicUsize::new(0));
 
         runtime().block_on(async {
-            let p1 = pool
-                .acquire("host-a", None, false, None, None)
-                .await
-                .unwrap();
-            let p2 = pool
+            let first = pool
                 .acquire("host-a", None, false, None, None)
                 .await
                 .unwrap();
 
-            let order = Arc::new(Mutex::new(Vec::new()));
-            let mut handles = Vec::new();
+            let second = pool
+                .acquire("host-a", None, false, None, None)
+                .await
+                .unwrap();
+
+            // 等待者在首次轮询时于锁内登记进 FIFO 队列，按编号依次轮询一次，排队顺序就是编号顺序。
+            let mut queued = Vec::new();
 
             for index in 0..4usize {
-                let pool_clone = pool.clone();
-                let order_clone = Arc::clone(&order);
-                let active_clone = Arc::clone(&active);
-                let max_clone = Arc::clone(&max_seen);
-                let (entered_tx, entered_rx) = oneshot::channel();
+                let mut waiter = Box::pin(pool.acquire("host-a", None, false, None, None));
+                assert!(poll_once(&mut waiter).await.is_pending());
 
-                let handle = tokio::spawn(async move {
-                    let _ = entered_tx.send(());
-                    let _permit = pool_clone
-                        .acquire("host-a", None, false, None, None)
-                        .await
-                        .unwrap();
-                    let cur = active_clone.fetch_add(1, Ordering::SeqCst) + 1;
-                    max_clone.fetch_max(cur, Ordering::SeqCst);
-                    order_clone.lock().unwrap().push(index);
-                    tokio::task::yield_now().await;
-                    active_clone.fetch_sub(1, Ordering::SeqCst);
-                });
-
-                entered_rx.await.unwrap();
-
-                // 等待任务进入 FIFO 队列，确保按序排队。
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                handles.push(handle);
+                queued.push((index, waiter));
             }
 
-            drop(p1);
-            drop(p2);
+            // 每归还一个名额，轮询全部等待者：只有队首一个拿到名额，持有数始终不超过上限。
+            let mut held = VecDeque::from([first, second]);
 
-            for handle in handles {
-                handle.await.unwrap();
+            for expected in 0..4usize {
+                drop(held.pop_front());
+
+                let mut granted = Vec::new();
+                let mut still_queued = Vec::new();
+
+                for (index, mut waiter) in queued {
+                    match poll_once(&mut waiter).await {
+                        Poll::Ready(permit) => granted.push((index, permit.unwrap())),
+                        Poll::Pending => still_queued.push((index, waiter)),
+                    }
+                }
+
+                queued = still_queued;
+
+                let granted_indices: Vec<usize> = granted.iter().map(|(index, _)| *index).collect();
+                assert_eq!(granted_indices, vec![expected]);
+
+                held.extend(granted.into_iter().map(|(_, permit)| permit));
             }
-
-            assert_eq!(*order.lock().unwrap(), vec![0, 1, 2, 3]);
-            assert!(max_seen.load(Ordering::SeqCst) <= 2);
         });
     }
 
+    /// 同一仓库的写命令互相串行，只读命令不受写锁阻塞。
     #[test]
     fn repo_writes_serialize_while_reads_run_concurrently() {
         let pool = SshQuotaPool::with_max_host_commands(4);
@@ -540,30 +535,18 @@ mod tests {
                 .await
                 .unwrap();
 
-            // 另一个写命令必须等待写锁释放。
-            let second_entered = Arc::new(AtomicBool::new(false));
-            let second_entered_clone = Arc::clone(&second_entered);
-            let pool_clone = pool.clone();
-            let key_clone = key.clone();
-
-            let writer = tokio::spawn(async move {
-                let _p = pool_clone
-                    .acquire("host-a", Some(&key_clone), true, None, None)
-                    .await
-                    .unwrap();
-                second_entered_clone.store(true, Ordering::SeqCst);
-            });
-
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            assert!(!second_entered.load(Ordering::SeqCst));
+            // 另一个写命令首次轮询即排进写锁队列，写锁释放前一直等待。
+            let mut writer = Box::pin(pool.acquire("host-a", Some(&key), true, None, None));
+            assert!(poll_once(&mut writer).await.is_pending());
 
             drop(read_permit);
             drop(write_permit);
+
             writer.await.unwrap();
-            assert!(second_entered.load(Ordering::SeqCst));
         });
     }
 
+    /// 写事务内的同仓库写命令可重入，事务外的同仓库写命令等到事务结束。
     #[test]
     fn write_transaction_allows_reentrant_writes_and_blocks_external_writers() {
         let pool = SshQuotaPool::with_max_host_commands(4);
@@ -583,19 +566,10 @@ mod tests {
                 .await
                 .unwrap();
 
-            // 同一仓库无事务写命令必须排队阻塞。
-            let blocked_acquired = Arc::new(AtomicBool::new(false));
-            let blocked_clone = Arc::clone(&blocked_acquired);
-            let pool_clone = pool.clone();
-            let key_clone = key.clone();
-
-            let external_writer = tokio::spawn(async move {
-                let _p = pool_clone
-                    .acquire("host-a", Some(&key_clone), true, None, None)
-                    .await
-                    .unwrap();
-                blocked_clone.store(true, Ordering::SeqCst);
-            });
+            // 同一仓库无事务写命令首次轮询即排进写锁队列，事务持有写锁期间一直等待。
+            let mut external_writer =
+                Box::pin(pool.acquire("host-a", Some(&key), true, None, None));
+            assert!(poll_once(&mut external_writer).await.is_pending());
 
             // 不同仓库写命令不与该事务互斥。
             let other_repo_write = pool
@@ -604,17 +578,16 @@ mod tests {
                 .unwrap();
             drop(other_repo_write);
 
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            assert!(!blocked_acquired.load(Ordering::SeqCst));
+            assert!(poll_once(&mut external_writer).await.is_pending());
 
             drop(nested);
             tx.finish();
 
             external_writer.await.unwrap();
-            assert!(blocked_acquired.load(Ordering::SeqCst));
         });
     }
 
+    /// 排队中的等待者被取消时不吞掉唤醒，等主机槽位时被取消会归还已拿到的仓库写锁。
     #[test]
     fn cancelling_queued_waiter_never_loses_wakeup_and_rolls_back_repo_lock() {
         // 验证竞态取消：容量为 1 的仓库写锁上，等待者 1 在取消的同时持有者释放锁，等待者 2 必须被正常唤醒。
@@ -629,28 +602,25 @@ mod tests {
                     .unwrap();
 
                 let cancel_1 = CancelToken::new();
-                let barrier = Arc::new(Barrier::new(3));
 
                 let p1 = pool.clone();
                 let k1 = key.clone();
                 let c1 = cancel_1.clone();
-                let b1 = Arc::clone(&barrier);
-                let t1 = tokio::spawn(async move {
-                    b1.wait().await;
-                    p1.acquire("host-a", Some(&k1), true, None, Some(&c1)).await
-                });
+                let w1 =
+                    async move { p1.acquire("host-a", Some(&k1), true, None, Some(&c1)).await };
+                let mut w1 = Box::pin(w1);
 
                 let p2 = pool.clone();
                 let k2 = key.clone();
-                let b2 = Arc::clone(&barrier);
-                let t2 = tokio::spawn(async move {
-                    b2.wait().await;
-                    tokio::time::sleep(Duration::from_millis(2)).await;
-                    p2.acquire("host-a", Some(&k2), true, None, None).await
-                });
+                let w2 = async move { p2.acquire("host-a", Some(&k2), true, None, None).await };
+                let mut w2 = Box::pin(w2);
 
-                barrier.wait().await;
-                tokio::time::sleep(Duration::from_millis(1)).await;
+                // 先后各轮询一次，让等待者 1、2 依次排进写锁队列，再交给运行时的工作线程，与下面的取消和释放竞争。
+                assert!(poll_once(&mut w1).await.is_pending());
+                assert!(poll_once(&mut w2).await.is_pending());
+
+                let t1 = tokio::spawn(w1);
+                let t2 = tokio::spawn(w2);
 
                 // 同时触发 waiter 1 取消与持有者释放，测试无丢失唤醒。
                 cancel_1.cancel();
@@ -672,19 +642,16 @@ mod tests {
                 .unwrap();
 
             let cancel = CancelToken::new();
-            let tp = tight_pool.clone();
             let k_b = SshQuotaPool::repo_key("host-b", "/srv/repo");
-            let c_b = cancel.clone();
 
-            let waiter = tokio::spawn(async move {
-                tp.acquire("host-b", Some(&k_b), true, None, Some(&c_b))
-                    .await
-            });
+            // 首次轮询拿到空闲的仓库写锁，再排进已满的主机槽位队列，此时取消才落在 “持有写锁、等待槽位” 这一步。
+            let mut waiter =
+                Box::pin(tight_pool.acquire("host-b", Some(&k_b), true, None, Some(&cancel)));
+            assert!(poll_once(&mut waiter).await.is_pending());
 
-            tokio::time::sleep(Duration::from_millis(15)).await;
             cancel.cancel();
 
-            let err = waiter.await.unwrap().unwrap_err();
+            let err = waiter.await.unwrap_err();
             assert_eq!(err, QuotaCancelled);
 
             drop(host_holder);
@@ -705,5 +672,13 @@ mod tests {
             .unwrap();
             drop(next);
         });
+    }
+
+    /// 在当前任务的上下文里把 future 轮询恰好一次并返回结果，用来确定性地推进到 “已排队” 这一步。
+    async fn poll_once<F>(future: &mut Pin<Box<F>>) -> Poll<F::Output>
+    where
+        F: Future + ?Sized,
+    {
+        std::future::poll_fn(|context| Poll::Ready(future.as_mut().poll(context))).await
     }
 }

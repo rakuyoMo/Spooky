@@ -37,7 +37,7 @@ Le bouton de filtre en haut à droite n’affiche qu’une partie des branches 
 
 Le bouton des réglages d’affichage, juste à côté, trie la liste par :ui[review.sort.name] ou :ui[review.sort.date], dans l’ordre :ui[review.sort.ascending] ou :ui[review.sort.descending]. Spooky retient le filtre et l’ordre.
 
-Une fois une branche sélectionnée, utilisez le champ de recherche de la barre d’outils pour explorer sa comparaison : choisissez une portée sous :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] ou :ui[history.search.untilDate]), ou filtrez les fichiers sous :ui[history.changeset] (:ui[history.search.fileName] ou :ui[history.search.path]). La saisie bascule automatiquement vers l’onglet correspondant.
+Par défaut, le champ de recherche de la barre d’outils filtre la liste par :ui[review.search.branchName], branches locales et branches distantes `origin` comprises. Une branche correspond si son nom contient les caractères saisis dans cet ordre, même avec d’autres caractères entre eux. Une fois une branche sélectionnée, le menu de la loupe permet de passer à la recherche dans sa comparaison : choisissez une portée sous :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] ou :ui[history.search.untilDate]), ou filtrez les fichiers sous :ui[history.changeset] (:ui[history.search.fileName] ou :ui[history.search.path]). La saisie bascule alors automatiquement vers l’onglet correspondant.
 
 ## Détails {#details}
 

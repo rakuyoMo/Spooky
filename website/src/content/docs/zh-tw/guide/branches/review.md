@@ -37,7 +37,7 @@ description: "把本機分支與 origin 遠端分支和一個基準分支比較�
 
 旁邊的顯示設定按鈕可以按 :ui[review.sort.name] 或 :ui[review.sort.date] 排序，按 :ui[review.sort.ascending] 或 :ui[review.sort.descending] 排列。篩選和排序 Spooky 都會記住。
 
-選取一個分支後，可以在工具列的搜尋欄裡搜尋它的比較結果：在放大鏡選單裡選 :ui[compare.commits] 下的範圍（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]），或選 :ui[history.changeset] 下的檔案範圍（:ui[history.search.fileName] 或 :ui[history.search.path]）。輸入搜尋時，Spooky 會自動切到對應的分頁。
+工具列的搜尋欄預設按 :ui[review.search.branchName] 篩選列表，本機分支和 `origin` 遠端分支都會找。輸入的字元依序出現在分支名稱裡就算符合，不必連在一起。選取一個分支後，可以在放大鏡選單裡改成搜尋它的比較結果：選 :ui[compare.commits] 下的範圍（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]），或選 :ui[history.changeset] 下的檔案範圍（:ui[history.search.fileName] 或 :ui[history.search.path]）。這時輸入搜尋，Spooky 會自動切到對應的分頁。
 
 ## 詳細資訊 {#details}
 

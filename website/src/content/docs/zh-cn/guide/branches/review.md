@@ -37,7 +37,7 @@ description: "把本地分支和 origin 远端分支与基准分支比较，无�
 
 旁边的视图设置按钮可以按 :ui[review.sort.name] 或 :ui[review.sort.date] 排序，按 :ui[review.sort.ascending] 或 :ui[review.sort.descending] 排列。筛选和排序 Spooky 都会记住。
 
-选中一个分支后，可以在工具栏的搜索框里搜索它的比较结果：在放大镜菜单里选 :ui[compare.commits] 下的范围（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]），或选 :ui[history.changeset] 下的文件范围（:ui[history.search.fileName] 或 :ui[history.search.path]）。输入搜索时，Spooky 会自动切到对应的页签。
+工具栏的搜索框默认按 :ui[review.search.branchName] 过滤列表，本地分支和 `origin` 远端分支都会找。输入的字符按顺序出现在分支名里就算匹配，不用挨着。选中一个分支后，可以在放大镜菜单里换成搜索它的比较结果：选 :ui[compare.commits] 下的范围（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]），或选 :ui[history.changeset] 下的文件范围（:ui[history.search.fileName] 或 :ui[history.search.path]）。这时输入搜索，Spooky 会自动切到对应的页签。
 
 ## 详情 {#details}
 
