@@ -5,10 +5,9 @@ import Testing
 
 /// 连接时按 B 上是否装好了这一版包装器，在体检里直接新建会话，或者部署包装器。
 extension RemoteConnectionTests {
-    /// 主目录里没有这一版包装器时连接会安装它，另开一个 serve 会话作常驻通道；
-    /// 重新连接时体检直接用它新建会话，体检的会话转成常驻通道，B 上这个会话只有这一个 serve，包装器还是原来那个文件。
-    /// 从子目录打开同一个工作区时，体检转成的通道与体检新建的会话都被关掉，连接共享规范会话。
-    @Test("连接时安装包装器，已安装时体检的会话转成常驻通道")
+    /// 主目录里没有这一版包装器时连接会安装它并运行 1 个 serve 会话；
+    /// 重新连接时复用同一 inode 包装器，不重新安装；从子目录打开同一个工作区时共享规范会话且只留 1 个活跃看守。
+    @Test("连接时安装包装器，已安装时复用并共享规范会话")
     func wrapperInstallation() async throws {
         let fixture = try await RemoteFixture.create()
         let bundled = try #require(WrapperResourceProvider.load())
@@ -21,26 +20,24 @@ extension RemoteConnectionTests {
         let connection = fixture.connection(configuration: configuration)
 
         do {
-            // 没有安装：连接时部署，常驻通道是另开的 serve 会话
+            // 没有安装：连接时部署并启动 1 个 serve
             _ = try await connection.open()
             _ = try await connection.execute(status)
 
             #expect(await connection.wrapper == wrapper)
-            #expect(await connection.resident?.preamble == nil)
             #expect(try await servers(of: connection) == 1)
 
             let installed = try await RemoteFixture.raw(["/bin/ls", "-i", wrapper]).standardOutput
 
-            // 已安装：重新连接时体检里新建会话，不再重新安装；常驻通道就是体检的会话
+            // 已安装：重新连接时复用同 inode 包装器，不再重新安装
             _ = try await connection.reconnect()
             _ = try await connection.execute(status)
 
             #expect(await connection.wrapper == wrapper)
             #expect(try await RemoteFixture.raw(["/bin/ls", "-i", wrapper]).standardOutput == installed)
-            #expect(await connection.resident?.preamble != nil)
             #expect(try await servers(of: connection) == 1)
 
-            // 从子目录打开：体检转成的通道关掉，体检新建的会话经 close 关掉，只留规范会话
+            // 从子目录打开：复用规范连接，只留 1 个活跃看守会话
             _ = try await RemoteFixture.raw(["/bin/mkdir", fixture.repository + "/nested"])
             let child = RemoteConnection(
                 host: "spooky-test",
@@ -52,8 +49,7 @@ extension RemoteConnectionTests {
             _ = try await child.open()
             let session = try #require(await connection.remoteDirectory)
 
-            #expect(await child.pendingChannel == nil)
-            #expect(await child.resident == nil)
+            #expect(await child.remoteDirectory == session)
             #expect(try await watchedSessions(of: wrapper) == [session])
 
             await connection.close()
@@ -65,13 +61,14 @@ extension RemoteConnectionTests {
         }
     }
 
-    /// 已安装包装器时，体检新建会话之后，转发中继在其余步骤还没结束时就开始，开始会话的请求随之发进还没就绪的通道：
-    /// 状态检查停在闸门上时中继已经转发进会话，B 上还没有这个会话的看守；
-    /// 放行之后常驻通道就是体检的会话，令牌已经写入，看守有且只有一个。
-    /// 新建会话之后的检查失败时，体检新建的会话随连接一起关掉。
-    @Test("体检期间开始转发，检查成功之后才分出看守，失败时关掉会话")
+    /// 首次部署后关闭连接，再次打开在状态检查闸门暂停时看守为 0；
+    /// 放行后连接成功且会话目录含合法 64 字符十六进制令牌、`relay.sock` 与 1 个看守；
+    /// 状态格式异常时连接以 `.statusFormat` 失败且无残留会话看守或目录。
+    @Test("体检停在闸门时无看守，放行后写入令牌并启动看守，失败时清理会话")
     func sessionDuringHealthCheck() async throws {
         let fixture = try await RemoteFixture.create()
+        let bundled = try #require(WrapperResourceProvider.load())
+        let wrapper = fixture.root + "/home/.spooky/bin/" + bundled.filename
         let gate = try await RemoteProcessGate(in: fixture)
         let configuration = try await gatedConfiguration(fixture, gate: gate)
         let connection = fixture.connection(configuration: configuration)
@@ -81,44 +78,48 @@ extension RemoteConnectionTests {
             _ = try await connection.open()
             await connection.close()
 
-            // 状态检查停住时转发就能完成：会话已经记下，B 的会话目录里已有 relay.sock；
-            // 会话还没有开始，状态检查再慢也没有看守会清理它
+            // 状态检查停在闸门上时还没有分出看守
             try await gate.arm()
             let opening = Task { try await connection.open() }
             try await gate.wait()
 
-            try await #require(await connection.sessionSetup).forward.value
-            let session = try #require(await connection.remoteDirectory)
+            #expect(try await watchedSessions(of: wrapper).isEmpty)
 
-            #expect(try await sessionFiles(session).contains("relay.sock"))
-            #expect(try await watchers(of: session) == 0)
-
-            // 放行之后：常驻通道是体检的会话，令牌经它写入，同时分出看守
+            // 放行之后：连接成功，session.json 含 64 字符十六进制令牌，relay.sock 与 1 个看守就位
             try await gate.release()
             _ = try await opening.value
-            let token = try #require(await connection.relay?.token)
+            let session = try #require(await connection.remoteDirectory)
             let written = try await RemoteFixture.raw(["/bin/cat", session + "/session.json"]).standardOutput
+            let payload = try #require(try JSONSerialization.jsonObject(with: written) as? [String: Any])
+            let token = try #require(payload["token"] as? String)
 
-            #expect(await connection.resident?.preamble != nil)
-            #expect(await connection.sessionSetup == nil)
-            #expect(written == Data(#"{"token":"\#(token)"}"#.utf8))
+            #expect(token.count == 64)
+            #expect(token.unicodeScalars.allSatisfy { scalar in
+                ("0" ... "9").contains(scalar) || ("a" ... "f").contains(scalar)
+            })
+            #expect(try await sessionFiles(session).contains("relay.sock"))
             #expect(try await watchers(of: session) == 1)
 
             await connection.close()
 
-            // 状态检查失败：停住时会话已经建好，连接失败之后它被关掉
+            // 状态检查失败：连接以 .statusFormat 失败且无残留看守或会话目录
+            let existingSessions = try await activeSessionDirectories()
             _ = try await RemoteFixture.raw(["/usr/bin/touch", fixture.root + "/malformed"])
             try await gate.arm()
             let failing = Task { try await connection.open() }
             try await gate.wait()
 
-            try await #require(await connection.sessionSetup).forward.value
-            let created = try #require(await connection.remoteDirectory)
+            let createdSessions = Set(try await activeSessionDirectories()).subtracting(existingSessions)
+            #expect(try await watchedSessions(of: wrapper).isEmpty)
             try await gate.release()
 
             let error = await #expect(throws: RemoteConnectionError.self) { try await failing.value }
             #expect(error?.kind == .statusFormat)
-            #expect(try await sessionFiles(created).isEmpty)
+            #expect(try await watchedSessions(of: wrapper).isEmpty)
+
+            for created in createdSessions {
+                #expect(try await sessionFiles(created).isEmpty)
+            }
 
             await connection.close()
             try await fixture.remove()
@@ -129,9 +130,8 @@ extension RemoteConnectionTests {
         }
     }
 
-    /// 逐条执行命令时令牌经体检脚本的标准输入写入，体检之后转发中继，没有常驻通道；
-    /// 主机连接同样在体检里新建会话，体检的会话转成常驻通道。
-    @Test("逐条执行与主机连接时体检新建的会话")
+    /// 主机级连接在体检里新建会话并转成常驻通道，会话目录包含 `relay.sock` 与 `session.json` 且只有 1 个 `serve`，关闭后清理目录。
+    @Test("主机级连接体检新建会话与关闭清理")
     func sessionWithoutWorkTree() async throws {
         let fixture = try await RemoteFixture.create()
 
@@ -140,32 +140,17 @@ extension RemoteConnectionTests {
         configuration.remoteEnvironment["HOME"] = fixture.root + "/home"
         let host = RemoteConnection(host: "spooky-test", path: "", hostScoped: true, configuration: configuration)
 
-        configuration.usesResidentChannel = false
-        let separate = fixture.connection(configuration: configuration)
-
         do {
-            // 逐条执行：第一次连接安装包装器，重新连接时体检新建会话，会话目录里有转发的 relay.sock 与令牌
-            _ = try await separate.open()
-            _ = try await separate.reconnect()
-            let session = try #require(await separate.remoteDirectory)
-            _ = try await separate.execute(["status", "--porcelain=v2", "-z"])
-
-            #expect(await separate.resident == nil)
-            #expect(await separate.pendingChannel == nil)
-            #expect(try await Set(sessionFiles(session)).isSuperset(of: ["relay.sock", "session.json"]))
-
-            // 主机连接：体检的会话转成常驻通道
             _ = try await host.connectHost()
             let hostSession = try #require(await host.remoteDirectory)
 
-            #expect(await host.resident?.preamble != nil)
             #expect(try await Set(sessionFiles(hostSession)).isSuperset(of: ["relay.sock", "session.json"]))
+            #expect(try await servers(of: host) == 1)
 
-            await separate.close()
             await host.close()
+            #expect(try await sessionFiles(hostSession).isEmpty)
             try await fixture.remove()
         } catch {
-            await separate.close()
             await host.close()
             try await fixture.remove()
             throw error
@@ -210,6 +195,15 @@ extension RemoteConnectionTests {
         configuration.remoteEnvironment["HOME"] = fixture.root + "/home"
         configuration.remoteEnvironment["PATH"] = fixture.root + "/bin:/usr/bin:/bin"
         return configuration
+    }
+
+    /// B 上 `/tmp/spooky-*` 会话目录列表。
+    private func activeSessionDirectories() async throws -> [String] {
+        let listed = try await RemoteFixture.raw([
+            "/bin/sh", "-c", #"for dir in /tmp/spooky-*; do test -d "$dir" && printf '%s\n' "$dir"; done || :"#,
+        ])
+
+        return String(decoding: listed.standardOutput, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 
     /// B 上会话目录里的文件名，按名字排序；会话目录不在时为空。

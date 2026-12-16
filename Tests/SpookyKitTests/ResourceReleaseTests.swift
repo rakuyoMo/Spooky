@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import TestSupport
 
 @testable import SpookyMacAdapters
 
@@ -86,58 +87,14 @@ struct ResourceReleaseTests {
         }
     }
 
-    /// 常驻通道反复经历持有者关闭、通道进程被结束、没有就绪、前导没写完就结束与等前导时被取消之后，
-    /// 进程打开的描述符数量不随次数增长。
+    /// 常驻通道反复经历正常关闭、强杀中断、启动即退出与打开期间取消四条结束路径后，
+    /// 进程打开的文件描述符数量不随次数增长。
     ///
-    /// 与 ``descriptors()`` 一样在只运行这一项的子进程里计数；通道进程直接以 serve 模式运行本机的包装器。
+    /// 与 ``descriptors()`` 一样在只运行这一项的子进程里计数，并通过本机模拟 `ssh` 驱动真实 ``RemoteConnection``。
     @Test("常驻通道的各条结束路径都释放文件描述符")
     func channelDescriptors() async {
         await #expect(processExitsWith: .success) {
-            let transport = RemoteTransportTests()
-            let session = try await transport.createSession()
-            defer { try? FileManager.default.removeItem(atPath: session) }
-
-            let before = try openDescriptors()
-
-            for _ in 0 ..< 20 {
-                // 执行一条请求后由持有者关闭
-                let closed = transport.openChannel(in: session)
-                _ = try await closed.execute(["inspect", session], input: Data(), resultArguments: [])
-                closed.close()
-
-                // 就绪之后通道进程被结束
-                let (disconnected, disconnect) = AsyncStream<Void>.makeStream()
-                let killed = transport.openChannel(in: session) { _ in disconnect.finish() }
-
-                #expect(await killed.waitUntilReady())
-
-                _ = try await CommandExecutor.execute(
-                    executable: "/usr/bin/pkill",
-                    processArguments: ["-KILL", "-f", "serv[e] " + session]
-                )
-
-                for await _ in disconnected { }
-
-                // 通道进程读到请求的第一个字节就退出，没有就绪
-                let starting = RemoteCommandChannel(
-                    executable: "/usr/bin/perl",
-                    arguments: ["-e", "sysread STDIN, my $byte, 1"],
-                    environment: .inherit,
-                    onDisconnect: { _ in }
-                )
-
-                await #expect(throws: RemoteCommandChannel.NotExecuted.self) {
-                    try await starting.execute(["inspect"], input: Data(), resultArguments: [])
-                }
-
-                // 前导没写完就结束，或等前导时被取消
-                try await endPreambleChannels()
-            }
-
-            let after = try openDescriptors()
-
-            // 任一条路径每次泄漏一个，20 次就多出 20 个
-            #expect(after - before < 16)
+            try await runChannelDescriptorLeakCheck()
         }
     }
 
@@ -250,30 +207,121 @@ private func cancelAfterStart(_ runner: GitRunner) async throws -> Int32 {
     return try #require(Int32(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)))
 }
 
-/// 让两条帧之前带前导的通道在前导阶段结束：一条没写转入通道的标记就退出，一条在等前导时被取消。
-private func endPreambleChannels() async throws {
-    let open: ([String]) -> RemoteCommandChannel = {
-        RemoteCommandChannel(
-            executable: "/bin/sh",
-            arguments: $0,
-            environment: .inherit,
-            preamble: RemoteCommandChannel.Preamble(arguments: []),
-            onDisconnect: { _ in }
+/// 在隔离的子进程内执行 20 轮常驻通道四条结束路径，并核对文件描述符增量没有随次数增长。
+private func runChannelDescriptorLeakCheck() async throws {
+    let temporary = try TemporaryRepository()
+    defer { temporary.remove() }
+    try await temporary.initialize()
+
+    let home = temporary.directory.appending(path: "home")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+
+    let fakeSSH = try script(in: temporary, name: "fake-ssh", body: """
+        last=""
+        for arg in "$@"; do
+            last="$arg"
+        done
+        exec /bin/sh -c "$last"
+        """)
+    let exitingSSH = try script(in: temporary, name: "exiting-ssh", body: "exit 3")
+    let gate = try ProcessGate(in: temporary.directory, name: "channel-open-gate")
+    let blockingSSH = try script(in: temporary, name: "blocking-ssh", body: """
+        if \(gate.claim); then
+            exec /bin/sleep 60
+        fi
+        exec /bin/sleep 60
+        """)
+
+    let before = try openDescriptors()
+
+    for _ in 0 ..< 20 {
+        try await runChannelReleaseRound(
+            repositoryPath: temporary.directory.path,
+            homePath: home.path,
+            fakeSSHPath: fakeSSH.path,
+            exitingSSHPath: exitingSSH.path,
+            blockingSSHPath: blockingSSH.path,
+            gate: gate
         )
     }
 
-    // 以 3 退出，没写转入通道的标记：前导带着结束状态，通道随之关闭
-    let unfinished = open(["-c", "exit 3"])
+    let after = try openDescriptors()
 
-    #expect(try await unfinished.preambleResult().exitCode == 3)
-    #expect(await !unfinished.waitUntilReady())
+    // 任一条路径每次泄漏一个，20 次就多出 20 个
+    #expect(after - before < 16)
+}
 
-    // 等前导期间被取消：通道关闭，通道进程随之结束
-    let waiting = open(["-c", "exec /bin/sleep 60"])
-    let task = Task { try await waiting.preambleResult() }
-    task.cancel()
+/// 运行一轮四条常驻通道结束路径：正常关闭、强杀中断、启动失败与打开期间取消。
+private func runChannelReleaseRound(
+    repositoryPath: String,
+    homePath: String,
+    fakeSSHPath: String,
+    exitingSSHPath: String,
+    blockingSSHPath: String,
+    gate: ProcessGate
+) async throws {
+    let environment = [
+        "HOME": homePath,
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    ]
 
-    await #expect(throws: GitError.self) { try await task.value }
+    // 1. 正常打开、执行一条只读命令并关闭
+    let normal = RemoteConnection(
+        host: "release-ok",
+        path: repositoryPath,
+        configuration: SSHConfiguration(executable: fakeSSHPath, remoteEnvironment: environment)
+    )
+    _ = try await normal.open()
+    _ = try await normal.execute(["status", "--porcelain=v2", "-z"])
+    await normal.close()
+
+    // 2. 正常打开后强杀通道进程，等待状态转为不可用后关闭
+    let interrupted = RemoteConnection(
+        host: "release-kill",
+        path: repositoryPath,
+        configuration: SSHConfiguration(executable: fakeSSHPath, remoteEnvironment: environment)
+    )
+    _ = try await interrupted.open()
+    let states = await interrupted.states()
+    try await interrupted.interruptMaster()
+
+    for await state in states where state == .unavailable {
+        break
+    }
+
+    await interrupted.close()
+
+    // 3. 通道进程启动即异常退出（exit 3）导致 open 失败
+    let failed = RemoteConnection(
+        host: "release-exit",
+        path: repositoryPath,
+        configuration: SSHConfiguration(executable: exitingSSHPath, remoteEnvironment: environment)
+    )
+
+    await #expect(throws: RemoteConnectionError.self) {
+        try await failed.open()
+    }
+
+    await failed.close()
+
+    // 4. 通道进程阻塞在 open 期间被取消并抛出 CancellationError
+    try gate.arm()
+    let blocked = RemoteConnection(
+        host: "release-cancel",
+        path: repositoryPath,
+        configuration: SSHConfiguration(executable: blockingSSHPath, remoteEnvironment: environment)
+    )
+    let opening = Task { try await blocked.open() }
+    await gate.arrival()
+    opening.cancel()
+
+    await #expect(throws: CancellationError.self) {
+        try await opening.value
+    }
+
+    await blocked.close()
 }
 
 /// 当前进程打开的文件描述符数量。

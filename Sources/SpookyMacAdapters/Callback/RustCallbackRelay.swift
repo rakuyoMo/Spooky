@@ -3,6 +3,9 @@ import SpookyCoreBindings
 import SpookyDomain
 import Synchronization
 
+/// UI 返回 `nil` 表示取消；应答通过本地回调中继交回请求进程。
+public typealias RemoteCallbackHandler = @Sendable (RemoteCallbackRequest) async -> String?
+
 // MARK: - RustCallbackRelay
 
 /// 基于 Rust `TcpCallbackRelay` 与本地回环 TCP 传输层的本机回调中继封装。
@@ -105,7 +108,7 @@ extension RustCallbackRelay {
 // MARK: - CallbackHandlerBridge
 
 /// 将 UniFFI 同步回调接口桥接为 Swift 异步 `RemoteCallbackHandler` 任务并支持立即取消。
-private final class CallbackHandlerBridge: FfiCallbackHandler, Sendable {
+final class CallbackHandlerBridge: FfiCallbackHandler, Sendable {
     /// 受互斥锁保护的在途任务表与预取消请求集合。
     private struct State {
         /// 尚未完成的回调请求任务，按 `request.id` 索引。

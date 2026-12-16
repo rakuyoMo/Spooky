@@ -3,10 +3,10 @@ import Testing
 
 @testable import SpookyMacAdapters
 
-/// 主连接上的常驻通道：命令、文件读写与取消经它执行，通道断开后另开会话执行并重新打开；关掉通道时逐条执行的流程照常可用。
+/// 主连接上的常驻通道：命令、文件读写与取消都经单条复用通道执行，通道断开后经重连恢复。
 extension RemoteConnectionTests {
-    /// 连上后命令经常驻通道执行；通道被结束后，下一条命令另开会话照常完成，通道随后重新打开。
-    @Test("命令经常驻通道执行，通道断开后重新打开")
+    /// 连上后命令经通道执行；通道进程被强杀后在途命令报不可用且状态切为 `.unavailable`，重连后新通道恢复执行。
+    @Test("命令经通道执行，强杀通道后转入不可用并经重连恢复")
     func residentChannel() async throws {
         let fixture = try await RemoteFixture.create()
         let connection = fixture.connection()
@@ -22,40 +22,38 @@ extension RemoteConnectionTests {
 
             #expect(await connection.channelCommands > before)
 
-            // 通道里留一条一直执行的请求，通道被结束时它以 255 结束，这时连接已经知道通道断了
-            let channel = try #require(await connection.resident)
+            // 通道里留一条一直执行的请求，强杀 B 上 serve 进程后请求以不可用失败、连接转为不可用
             let session = try #require(await connection.remoteDirectory)
-            let (started, start) = AsyncStream<Void>.makeStream()
+            let pending = connection.operation(["-c", "alias.wait=!printf started; exec sleep 600", "wait"])
+            var output = Data()
 
-            let pending = Task {
-                try await channel.execute(
-                    ["run", session, UUID().uuidString.lowercased(), "2", "/bin/sh", "-c", "echo started; exec sleep 600"],
-                    input: Data(),
-                    resultArguments: []
-                ) { _ in start.finish() }
+            for await event in pending.events {
+                if case .output(.standardOutput(let data)) = event {
+                    output.append(data)
+
+                    if output.contains(Data("started".utf8)) {
+                        break
+                    }
+                }
             }
-
-            for await _ in started { }
 
             _ = try await RemoteFixture.raw(["/usr/bin/pkill", "-KILL", "-f", "serv[e] " + session])
-            #expect(try await pending.value.exitCode == 255)
 
-            // 下一条命令另开会话执行
-            let afterLoss = await connection.channelCommands
-            _ = try await connection.execute(status)
-
-            #expect(await connection.channelCommands == afterLoss)
-            #expect(await connection.state == .connected)
-
-            // 断开的通知到达之后，命令触发后台重新打开；打开之后命令重新经通道执行
-            while await connection.channelCommands == afterLoss, await connection.channelFailures == 0 {
-                if let reopening = await connection.reopening { await reopening.value }
-
-                _ = try await connection.execute(status)
+            let lossError = await #expect(throws: RemoteConnectionError.self) {
+                try await pending.value
             }
 
-            #expect(await connection.channelFailures == 0)
-            #expect(await connection.resident !== channel)
+            #expect(lossError?.kind == .unavailable)
+            #expect(await connection.state == .unavailable)
+
+            // 显式重连建立新通道，后续命令照常经新通道执行
+            _ = try await connection.reconnect()
+            #expect(await connection.state == .connected)
+
+            let beforeReconnect = await connection.channelCommands
+            _ = try await connection.execute(status)
+
+            #expect(await connection.channelCommands > beforeReconnect)
 
             await connection.close()
             try await fixture.remove()
@@ -66,8 +64,8 @@ extension RemoteConnectionTests {
         }
     }
 
-    /// 建目录、写入、移动、读取、下载与删除都经常驻通道执行；超出内联预算的大文件经 SFTP 取回与下载，内容与写入的一致。
-    @Test("文件读写经常驻通道执行，大文件经 SFTP 取回")
+    /// 建目录、写入、移动、读取、下载与删除都经常驻通道执行；超出内联预算的大文件经流式通道取回与下载，内容与写入的一致。
+    @Test("文件读写经常驻通道执行，大文件经流式通道取回")
     func filesThroughChannel() async throws {
         let fixture = try await RemoteFixture.create()
         let connection = fixture.connection()
@@ -110,7 +108,7 @@ extension RemoteConnectionTests {
                 try await files.download(note, to: local.appending(path: "missing"))
             }
 
-            // 比内联预算大一个字节的文件：写入经本机临时文件，读取与下载经 SFTP
+            // 比内联预算大一个字节的文件：写入、读取与下载都经流式通道完成
             let size = RepositoryFiles.inlineReadBudget + 1
             var content = Data(count: size)
             content.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, size) }
@@ -131,104 +129,40 @@ extension RemoteConnectionTests {
         }
     }
 
-    /// 这台主机的取消名额被占着时，经常驻通道发出的取消照常得到确认；取消要是等名额，这项测试会一直等下去。
-    @Test("经常驻通道的取消不等取消名额")
+    /// 经常驻通道发出的取消经控制帧迅速终止 B 上进程并抛出取消错误，同一连接上的后续命令照常执行。
+    @Test("经常驻通道的取消终止远端进程且连接保持可用")
     func channelCancellation() async throws {
         let fixture = try await RemoteFixture.create()
         let connection = fixture.connection()
-        let (released, release) = AsyncStream<Void>.makeStream()
 
         do {
             _ = try await connection.open()
 
-            let operation = connection.operation(["-c", "alias.wait=!printf ready; sleep 60", "wait"])
+            let operation = connection.operation([
+                "-c", "alias.wait=!echo $$ > own-process; printf ready; sleep 60", "wait",
+            ])
+            var output = Data()
 
             for await event in operation.events {
-                if case .output(.standardOutput(let data)) = event, data == Data("ready".utf8) { break }
-            }
+                if case .output(.standardOutput(let data)) = event {
+                    output.append(data)
 
-            // 命令开始执行之后再占住名额，取消得到确认之后才放开
-            let (held, hold) = AsyncStream<Void>.makeStream()
-
-            let holder = Task {
-                try await connection.queue.performCancellation(on: connection.host) {
-                    hold.finish()
-
-                    for await _ in released { }
+                    if output.contains(Data("ready".utf8)) {
+                        break
+                    }
                 }
             }
 
-            for await _ in held { }
-
             operation.cancel()
             await #expect(throws: CancellationError.self) { try await operation.value }
 
-            release.finish()
-            try await holder.value
-
-            await connection.close()
-            try await fixture.remove()
-        } catch {
-            release.finish()
-            await connection.close()
-            try await fixture.remove()
-            throw error
-        }
-    }
-
-    /// 关掉常驻通道后，读取、写入、文件读写与取消都逐条另开会话执行，B 上不开 serve 会话。
-    @Test("关掉常驻通道时逐条执行的读取、写入与取消")
-    func withoutResidentChannel() async throws {
-        let fixture = try await RemoteFixture.create()
-        var configuration = RemoteFixture.configuration
-        configuration.usesResidentChannel = false
-        let connection = fixture.connection(configuration: configuration)
-
-        do {
-            let location = try await connection.open().location
-
-            // 写入与读取
-            _ = try await connection.execute(["commit", "--allow-empty", "-m", "message"])
-            let log = try await connection.execute(["log", "-1", "--format=%s"])
-
-            #expect(log.standardOutput == Data("message\n".utf8))
-
-            // 文件的写入、建目录、移动、读取与删除
-            let files = RepositoryFiles(runner: GitRunner(location: location, remote: connection))
-            let note = fixture.repository + "/folder/note.txt"
-
-            try await files.write(Data("note\n".utf8), to: fixture.repository + "/note.txt")
-            try await files.createDirectory(fixture.repository + "/folder")
-            try await files.move(fixture.repository + "/note.txt", to: note)
-
-            #expect(try await files.read([note]) == [note: Data("note\n".utf8)])
-
-            try await files.remove([note])
-
-            #expect(try await files.read([note]).isEmpty)
-
-            // 取消执行中的命令后，连接照常可用
-            let operation = connection.operation(["-c", "alias.wait=!printf ready; sleep 60", "wait"])
-
-            for await event in operation.events {
-                if case .output(.standardOutput(let data)) = event, data == Data("ready".utf8) { break }
-            }
-
-            operation.cancel()
-            await #expect(throws: CancellationError.self) { try await operation.value }
-            _ = try await connection.execute(["status", "--porcelain=v2", "-z", "--branch"])
-
-            #expect(await connection.channelCommands == 0)
-            #expect(await connection.resident == nil)
-
-            // B 上这个会话没有 serve，看守照样由新建会话分出
-            let session = try #require(await connection.remoteDirectory)
-            let watchers = try await RemoteFixture.raw([
-                "/bin/sh", "-c", #"pgrep -f "watc[h] $1" || :"#, "spooky-watchers", session,
+            let pid = try await RemoteFixture.raw(["/bin/cat", fixture.repository + "/own-process"])
+            let process = String(decoding: pid.standardOutput, as: UTF8.self).trimmingCharacters(in: .newlines)
+            _ = try await RemoteFixture.raw([
+                "/bin/sh", "-c", "if kill -0 \"$1\" 2>/dev/null; then exit 7; fi", "fixture", process,
             ])
 
-            #expect(try await servers(of: connection) == 0)
-            #expect(!watchers.standardOutput.isEmpty)
+            _ = try await connection.execute(["status", "--porcelain=v2", "-z", "--branch"])
 
             await connection.close()
             try await fixture.remove()

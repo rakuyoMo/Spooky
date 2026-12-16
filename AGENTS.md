@@ -41,7 +41,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 - Rust 1.100.1（Cargo workspace，由 `mise.toml` 的 `[tools]` 在 macOS 上统一管理）与 UniFFI 0.33.0（生成 Swift 6 绑定与 XCFramework）
 - 测试与发布始终用同一版 Xcode：改版本时，`ci.yml` 与 `release.yml` 的 `runs-on` 和 `DEVELOPER_DIR` 一起改
 - 包的最低平台为 macOS 15，定义于 `Package.swift`
-- Git 子进程通过 [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 启动
+- 本机子进程执行器与 SSH 单通道复用传输层由 Rust 跨平台核心（`crates/spooky-core`）实现并经 UniFFI 桥接
 - 自动更新使用 [Sparkle 2](https://github.com/sparkle-project/Sparkle)
 - 单元测试使用 Swift Testing（`import Testing`），不使用 XCTest
 - `Spooky` executable target 使用 AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
@@ -119,7 +119,7 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 - 只用 Git 2.41 已有的选项；要解析输出的子命令能用 `-z` 就用
 - 远端仓库只通过 `~/.ssh/config` 中的主机别名访问，不把主机名、用户、路径或网络地址写死在库代码里
 - 远端命令使用非交互模式；需要标准输入时（如 `commit -F -` 的提交信息）通过 `input` 参数传入
-- 新增纯读取命令时在 `RepositoryOperationQueue.isReadOnly` 明确登记，其余命令都按写操作排队
+- 新增纯读取命令时在 `GitCommand.isReadOnly` 明确登记，其余命令都按写操作排队
 - 写操作经 `RepositorySession.performGit(undo:)` 声明与撤销记录的关系
 - 菜单、工具栏、右键菜单与拖放统一使用 `RepositorySession` 的 `can…` 可用性规则
 - `GitRunner.immutableRun` 只用于只由对象哈希决定的读取；结果会随工作区、索引或配置变化的命令不能使用它
@@ -137,7 +137,7 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 - 使用 `os.Logger`，subsystem 为 `com.rakuyo.spooky`，category 为所在类型名；每个类型声明一个 `private static let logger`，`@MainActor` 类型再加 `nonisolated`
 - 日志用中文，只记连接状态切换、远端会话的建立与关闭、Git 命令的失败与取消、写操作的起止与失败、回调请求、文件监听失败和退出超时；成功的读取不记
 - 退出码、错误类别、状态名、Git 子命令名与操作名用 `privacy: .public`；仓库路径、主机别名等用户数据用 `privacy: .private`
-- 不记命令参数、命令输出、提交信息、凭据、口令与环境变量；Git 命令只记 `RepositoryOperationQueue.command(in:)` 取出的子命令名
+- 不记命令参数、命令输出、提交信息、凭据、口令与环境变量；Git 命令只记 `GitCommand.command(in:)` 取出的子命令名
 - 实时查看：`log stream --predicate 'subsystem == "com.rakuyo.spooky"' --level info`
 
 ### 测试

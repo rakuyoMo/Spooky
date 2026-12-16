@@ -87,11 +87,10 @@ find "$sparkle_framework" -type f -print0 | while IFS= read -r -d '' file; do
     fi
 done
 
-# 关于窗口的 License 显示 Spooky 的许可证，Acknowledgements 列出 Sparkle（MIT）、swift-subprocess（Apache 2.0）与 Rust 依赖的许可证；
+# 关于窗口的 License 显示 Spooky 的许可证，Acknowledgements 列出 Sparkle（MIT）与 Rust 依赖的许可证；
 # 这些依赖库的版权与许可声明也随 App 一同分发。
 cp LICENSE "$app_directory/Contents/Resources/LICENSE.txt"
 cp .build/artifacts/sparkle/Sparkle/LICENSE "$app_directory/Contents/Resources/Sparkle-LICENSE.txt"
-cp .build/checkouts/swift-subprocess/LICENSE "$app_directory/Contents/Resources/Subprocess-LICENSE.txt"
 cp -f crates/licenses/*.txt "$app_directory/Contents/Resources/"
 
 # 嵌套代码由内向外签名：先是 XPC 服务与辅助程序，再是框架；XPC 服务保留各自的 entitlements。

@@ -190,7 +190,7 @@ impl FfiCallbackRelay {
         host: String,
         handler: Box<dyn FfiCallbackHandler>,
     ) -> Result<Arc<Self>, FfiCallbackError> {
-        let adapter = Arc::new(FfiCallbackHandlerAdapter { inner: handler });
+        let adapter = Arc::new(FfiCallbackHandlerAdapter::new(handler));
         let inner = TcpCallbackRelay::start(host, adapter)?;
 
         Ok(Arc::new(Self { inner }))
@@ -203,7 +203,7 @@ impl FfiCallbackRelay {
         timeout_ms: u64,
         handler: Box<dyn FfiCallbackHandler>,
     ) -> Result<Arc<Self>, FfiCallbackError> {
-        let adapter = Arc::new(FfiCallbackHandlerAdapter { inner: handler });
+        let adapter = Arc::new(FfiCallbackHandlerAdapter::new(handler));
         let timeout = Duration::from_millis(timeout_ms.max(1));
         let inner = TcpCallbackRelay::start_with_timeout(host, timeout, adapter)?;
 
@@ -255,9 +255,16 @@ pub fn quote_local_callback_command(executable: String, arguments: Vec<String>) 
 }
 
 /// 将 `FfiCallbackHandler` 回调接口适配为 `spooky_core::callback::CallbackHandler`。
-struct FfiCallbackHandlerAdapter {
+pub(crate) struct FfiCallbackHandlerAdapter {
     /// 宿主侧提供的回调处理器实现。
     inner: Box<dyn FfiCallbackHandler>,
+}
+
+impl FfiCallbackHandlerAdapter {
+    /// 使用宿主侧回调处理器构造内部适配器实例。
+    pub(crate) fn new(inner: Box<dyn FfiCallbackHandler>) -> Self {
+        Self { inner }
+    }
 }
 
 impl CallbackHandler for FfiCallbackHandlerAdapter {

@@ -162,13 +162,16 @@ extension RepositoryWriteQueueTests {
         let status = try Self.snapshot("file.txt")
         let session = RepositorySession(loadStatus: { _ in status }, engine: SpookyEngine(activities: activities))
 
-        let remote = try #require(session.engine.transport.connection(for: location))
-
-        // 连接状态由测试切换，不连服务器；先连上再打开仓库，会话订阅时读到的就是已连上
-        await remote.updateState(.connected)
+        // 连接状态由测试切换，不连服务器；取消状态观察与重连任务，避免初始状态回写覆盖模拟切换
         session.display(location)
         defer { session.close() }
 
+        session.connectionTask?.cancel()
+        session.connectionTask = nil
+        session.reconnectTask?.cancel()
+        session.reconnectTask = nil
+
+        session.connectionState = .connected
         await until { session.canWrite }
 
         let order = QueueRecorder()
@@ -180,7 +183,7 @@ extension RepositoryWriteQueueTests {
         }
 
         // 断开：排着的两项随连接状态的变化取消
-        await remote.updateState(.reconnecting)
+        session.connectionState = .reconnecting
         await until { session.connectionState == .reconnecting }
 
         let queued = activities.items.filter { ["Again", "Other"].contains($0.title) }
@@ -190,7 +193,7 @@ extension RepositoryWriteQueueTests {
         #expect(queued.allSatisfy { $0.status == .cancelled && $0.log.contains(reason) })
 
         // 重连后执行中的一项结束，没有别的轮到
-        await remote.updateState(.connected)
+        session.connectionState = .connected
         await until { session.canWrite }
 
         release.finish()

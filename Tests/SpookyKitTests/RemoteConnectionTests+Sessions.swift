@@ -3,17 +3,14 @@ import Testing
 
 @testable import SpookyMacAdapters
 
-/// 关掉常驻通道时另开会话的名额：每条连接同时另开的会话不超过上限，等名额时被取消的命令不发取消。
+/// 单条复用通道上的主机并发配额：同时执行的读取不超过主机上限，多出的排队，排队中取消的不在 B 上启动。
 extension RemoteConnectionTests {
-    /// 关掉常驻通道时，超出会话名额的读取等前面的读取结束才在 B 上开始，B 上同时执行的读取正好占满名额；
-    /// 等名额时被取消的读取立即以取消结束、不为它发出取消，主机的取消名额被占着时它也不等。
-    @Test("关掉常驻通道时另开会话按连接限量")
-    func sessionsWithoutChannel() async throws {
+    /// 单条复用通道上同时发起超过主机上限的读取时，B 上并发峰值等于上限、超出部分排队等待；
+    /// 排队阶段取消的读取立即返回取消错误且不在 B 上启动。
+    @Test("单条复用通道按主机限制并发并支持排队取消")
+    func multiplexedHostConcurrencyQuota() async throws {
         let fixture = try await RemoteFixture.create()
-        var configuration = RemoteFixture.configuration
-        configuration.usesResidentChannel = false
-        let connection = fixture.connection(configuration: configuration)
-        let (released, release) = AsyncStream<Void>.makeStream()
+        let connection = fixture.connection()
 
         do {
             // 留一处没有提交的改动，Diff 才会调用外部程序
@@ -29,7 +26,7 @@ extension RemoteConnectionTests {
             let gate = try await RemoteProcessGate(in: fixture)
             let registry = GitRunner.shellQuoted(fixture.root + "/running")
             let program = "mkdir \(registry)/$$ && ls \(registry) | wc -l && \(gate.command); rmdir \(registry)/$$; :"
-            let limit = RepositoryOperationQueue.maximumConnectionSessions
+            let limit = RepositoryOperationQueue.maximumHostCommands
 
             let reads = (0 ..< limit + 4).map { _ in
                 connection.operation(["-c", "diff.external=" + program, "diff"])
@@ -37,31 +34,18 @@ extension RemoteConnectionTests {
 
             try await gate.wait(for: limit)
 
-            // 占住主机的取消名额：被取消的读取如果发出取消，就会一直等这个名额
-            let (held, hold) = AsyncStream<Void>.makeStream()
-
-            let holder = Task {
-                try await connection.queue.performCancellation(on: connection.host) {
-                    hold.finish()
-
-                    for await _ in released { }
-                }
-            }
-
-            for await _ in held { }
-
-            // 会话名额已经占满，再发起的读取开始执行后停在等名额上，这时取消它
-            let waiting = connection.operation(["-c", "diff.external=" + program, "diff"])
+            // 主机名额已经占满，再发起的读取在排队阶段取消，不会在 B 上启动
+            let marker = GitRunner.shellQuoted(fixture.root + "/cancelled-must-not-run")
+            let waiting = connection.operation(["-c", "diff.external=touch \(marker); :", "diff"])
 
             for await event in waiting.events {
-                if case .started = event { break }
+                if case .queued = event {
+                    break
+                }
             }
 
             waiting.cancel()
             await #expect(throws: CancellationError.self) { try await waiting.value }
-
-            release.finish()
-            try await holder.value
 
             // 放行全部读取：先报到的结束之后，其余的才在 B 上开始
             try await gate.release(limit)
@@ -76,11 +60,11 @@ extension RemoteConnectionTests {
             }
 
             #expect(counts.max() == limit)
+            _ = try await RemoteFixture.raw(["/bin/test", "!", "-e", fixture.root + "/cancelled-must-not-run"])
 
             await connection.close()
             try await fixture.remove()
         } catch {
-            release.finish()
             await connection.close()
             try await fixture.remove()
             throw error

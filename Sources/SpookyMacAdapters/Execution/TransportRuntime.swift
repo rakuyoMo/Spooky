@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 import Synchronization
 
@@ -8,6 +9,12 @@ import Synchronization
 public final class TransportRuntime: Sendable {
     /// 配置更新对已有执行器的下一条命令生效。
     let configuration = TransportConfiguration()
+
+    /// Rust 跨连接共享配置、配额池与规范工作区注册表的 SSH 运行时实例。
+    let sshRuntime: FfiSshRuntime
+
+    /// 打包资源中是否成功读取到远端包装器脚本；缺失时连接打开须报部署错误。
+    let hasBundledWrapper: Bool
 
     /// 本机与服务器命令共用的调度器。
     let queue = RepositoryOperationQueue()
@@ -21,7 +28,7 @@ public final class TransportRuntime: Sendable {
     /// 核心层结构化诊断日志端口。
     package let diagnostics: any DiagnosticsPort
 
-    /// 按工作区位置登记的连接。别名路径经体检后归到规范位置。
+    /// 按工作区位置登记的连接，与底层 Rust 规范连接保持一致。
     private let connections = Mutex<[RepositoryLocation: RemoteConnection]>([:])
 
     /// 开仓库前使用的主机连接。别名按传给 SSH 的 UTF-8 字节比较。
@@ -30,19 +37,35 @@ public final class TransportRuntime: Sendable {
     /// 本机 Git、SSH 与相关工具使用的设置。
     public var localSettings: LocalExecutionSettings {
         get { configuration.local.withLock { $0 } }
-        set { configuration.local.withLock { $0 = newValue } }
+        set {
+            configuration.local.withLock { $0 = newValue }
+
+            let overrides = newValue.sshOverrides
+                .sorted { $0.key < $1.key }
+                .compactMap { key, value in
+                    value.map { FfiKeyValue(key: key, value: $0) }
+                }
+            sshRuntime.setLocalSshOverrides(overrides: overrides)
+        }
     }
 
     /// 托管账号负责回答凭据的 HTTPS 地址前缀。
     public var credentialScopes: [String] {
         get { configuration.scopes.withLock { $0 } }
-        set { configuration.scopes.withLock { $0 = newValue } }
+        set {
+            configuration.scopes.withLock { $0 = newValue }
+            sshRuntime.setCredentialScopes(scopes: newValue)
+        }
     }
 
     /// 创建隔离的执行环境，首次访问仓库或主机时才建立连接。
     public init() {
         crypto = RustCryptoAndRandom()
         diagnostics = RustDiagnostics()
+
+        let (runtime, hasWrapper) = Self.makeSshRuntime(using: configuration)
+        sshRuntime = runtime
+        hasBundledWrapper = hasWrapper
     }
 
     /// 注入平台加密与诊断端口，供测试替换默认实现。
@@ -52,6 +75,10 @@ public final class TransportRuntime: Sendable {
     ) {
         self.crypto = crypto
         self.diagnostics = diagnostics
+
+        let (runtime, hasWrapper) = Self.makeSshRuntime(using: configuration)
+        sshRuntime = runtime
+        hasBundledWrapper = hasWrapper
     }
 
     /// 取得工作区连接，本机仓库由本机执行。
@@ -97,23 +124,6 @@ public final class TransportRuntime: Sendable {
         }
     }
 
-    /// 体检得到规范根路径时，把子目录别名指向同一工作区已有的连接。
-    func canonical(
-        _ identity: RepositoryLocation,
-        requested: RepositoryLocation,
-        connection: RemoteConnection
-    ) -> RemoteConnection? {
-        connections.withLock { connections in
-            if let existing = connections[identity], existing !== connection {
-                connections[requested] = existing
-                return existing
-            }
-
-            connections[identity] = connection
-            return nil
-        }
-    }
-
     /// 关闭本引擎的全部服务器会话。多个请求位置可能复用同一条连接，只关闭一次。
     public func close() async {
         let repositories = connections.withLock { connections in
@@ -134,6 +144,25 @@ public final class TransportRuntime: Sendable {
         for connection in repositories + hostConnections {
             await connection.close()
         }
+
+        await sshRuntime.closeAll()
+    }
+}
+
+// MARK: - Helpers
+
+extension TransportRuntime {
+    /// 用打包包装器资源构造底层 Rust SSH 运行时实例；缺失资源时传入空束并标记缺失。
+    private static func makeSshRuntime(
+        using configuration: TransportConfiguration
+    ) -> (runtime: FfiSshRuntime, hasBundledWrapper: Bool) {
+        if let bundled = configuration.bundledWrapper() {
+            let bundle = FfiWrapperBundle(filename: bundled.filename, source: bundled.source)
+            return (FfiSshRuntime(wrapper: bundle), true)
+        }
+
+        let empty = FfiWrapperBundle(filename: "", source: Data())
+        return (FfiSshRuntime(wrapper: empty), false)
     }
 }
 

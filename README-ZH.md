@@ -23,7 +23,7 @@ Spooky 既能打开本机的 Git 仓库，也能经 SSH 直接操作另一台机
 
 服务器仓库的工作区始终留在服务器上：Git 命令与文件读写都在服务器上执行，不需要把仓库克隆到本机。
 
-连接使用系统自带的 SSH 和 `~/.ssh/config` 里的主机别名，认证、主机指纹和连接复用都交给 OpenSSH 处理。
+连接使用系统自带的 SSH 和 `~/.ssh/config` 里的主机别名，认证与主机指纹由 OpenSSH 处理，单条 SSH 通道内的命令复用、回调与文件传输由 Spooky 协议承载。
 
 本文写给开发者：需要哪些工具，怎样构建、运行、测试与调试 Spooky，以及怎样参与贡献。
 
@@ -46,10 +46,8 @@ Spooky 在仓库所在的机器上执行 Git，用来测试的机器需要：
   - 服务器仓库使用该主机上的 Git
 
 - 服务器上：
-  - 支持反向 Unix socket 转发的 OpenSSH
   - 在服务器上为 Git 输入 SSH 私钥口令时，OpenSSH 需要 `8.4` 或更高版本
-  - sshd 的 `MaxSessions` 不小于 10（OpenSSH 的默认值）
-  - `/usr/bin/perl`，以及核心模块 `IO::Socket::UNIX`、`JSON::PP`、`POSIX`
+  - `/usr/bin/perl`，以及核心模块 `IO::Select`、`IO::Socket::UNIX`、`JSON::PP`、`POSIX`
   - 不需要 root 权限，也不安装常驻服务
 
 - 使用 Git LFS 的仓库，需要仓库所在的机器上有 Git LFS `2.9.0` 或更高版本，并在那里 Git 使用的 `PATH` 里
@@ -102,7 +100,7 @@ mise run bundle
 
 Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继与原生 `spooky-callback` 二进制
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层与原生 `spooky-callback` 二进制
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
@@ -118,11 +116,11 @@ Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 ta
 
 - **Git 一律经 `GitRunner` 执行**：本机与服务器仓库共用一套接口。本机仓库执行设置里选的 Git 程序，服务器仓库经 `/usr/bin/ssh` 在服务器上执行
 
-- **一次一个写操作**：每个仓库一条写队列，打开它的窗口共用；写操作按发起的先后一次执行一个，正有写操作时发起的排队等着轮到。纯读取的 Git 命令登记在 `RepositoryOperationQueue.isReadOnly`，其余命令都按写操作处理
+- **一次一个写操作**：每个仓库一条写队列，打开它的窗口共用；写操作按发起的先后一次执行一个，正有写操作时发起的排队等着轮到。纯读取的 Git 命令登记在 `GitCommand.isReadOnly`，其余命令都按写操作处理
 
-- **服务器连接**：每个服务器工作区使用专属的 SSH 主连接（ControlMaster），空闲 10 分钟后退出。首次连接检查通过后，Perl 写的远端包装器 `spooky-remote.pl` 按内容摘要命名，安装到服务器的 `~/.spooky/bin/`，负责远端进程与回调。文件同样由包装器读写，命令经主连接上一个常驻的包装器会话执行；只有一次读取放不下的大文件经 SFTP 取回
+- **服务器连接**：每个服务器工作区在单条系统 SSH 通道上复用全部会话与命令，空闲 10 分钟后退出。首次连接检查通过后，Perl 写的远端包装器 `spooky-remote.pl` 按内容摘要命名，安装到服务器的 `~/.spooky/bin/`，在通道内以二进制帧协议并发执行命令、流式读写与传输文件、确认远端取消并按往返时延动态启用输出压缩
 
-- **回调**：Git 需要密码、口令或编辑器时，本机仓库经 Rust 回环 TCP 中继（`RustCallbackRelay`）与原生 `spooky-callback` 二进制回到本机，服务器仓库经 `CallbackRelay` 与主连接上的反向 Unix socket 回到本机
+- **回调**：Git 需要密码、口令或编辑器时，本机仓库经 Rust 回环 TCP 中继（`RustCallbackRelay`）与原生 `spooky-callback` 二进制回到本机，服务器仓库经服务器会话目录里的 Unix socket 接入 SSH 复用通道内的回调帧回到本机 Rust `CallbackCore`
 
 - **刷新**：本机仓库在 FSEvents 报告文件变化时刷新；服务器仓库在前台每 2 秒、后台每 10 秒轮询一次，服务器持续回得慢时间隔拉长
 
@@ -210,7 +208,7 @@ Spooky 的日志写在 `com.rakuyo.spooky` 子系统下，category 是所在的�
 | 存入钥匙串的凭据 | 钥匙串，服务名 `com.rakuyo.spooky.remote.<主机别名>` |
 | 托管账号的令牌 | 钥匙串，服务名 `com.rakuyo.spooky.hosting.<实例地址>` |
 | 在设置的 “SSH 主机” 页管理的主机别名 | `~/.ssh/config`，系统 SSH 读的那份配置 |
-| 连接与回调 | 私有的 `/tmp/spooky-*` 目录，关闭会话后清理 |
+| 本机回调与签名校验 | 私有的 `/tmp/spooky-local-*` 与 `/tmp/spooky-verify-*` 目录，结束后清理 |
 | 交给 Quick Look 和其它程序的文件副本 | 私有的 `spooky-files-*` 临时目录，关闭仓库后清理 |
 
 服务器：
@@ -292,13 +290,12 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [Primer Primitives](https://github.com/primer/primitives) 11.10.0，用于内置 GitHub 主题的配色。Copyright (c) 2018 GitHub Inc.，以 MIT 许可证发布；许可证全文见 [`Sources/Spooky/Resources/PrimerPrimitives-LICENSE.txt`](Sources/Spooky/Resources/PrimerPrimitives-LICENSE.txt)，并随 App 一同分发
 - 内置编辑器的配色来自 [One Dark Theme](https://github.com/one-dark/jetbrains-one-dark-theme)、[Dracula for JetBrains](https://github.com/dracula/jetbrains)、[Material Theme UI Lite](https://github.com/AtomMaterialUI/material-theme-ui-lite) 与 [Rakuyo 的 Xcode 主题](https://github.com/rakuyoMo/xcode-theme)。各项目的许可证与版权声明随 App 分发，见 [One Dark](Sources/Spooky/Resources/OneDark-LICENSE.txt)、[Dracula](Sources/Spooky/Resources/Dracula-LICENSE.txt)、[Material Theme UI Lite](Sources/Spooky/Resources/MaterialThemeUILite-LICENSE.txt) 与 [Mariana · Rakuyo](Sources/Spooky/Resources/RakuyoXcodeTheme-LICENSE.txt)
 - [intellij-community](https://github.com/JetBrains/intellij-community)，用于两栏 Diff 里修改行的默认颜色，以 Apache License 2.0 发布
-- [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.1，用于启动 Git 等子进程，以 Apache License 2.0 发布；许可证随 App 附在 `Contents/Resources/Subprocess-LICENSE.txt`
 - [uniffi-rs](https://github.com/mozilla/uniffi-rs) 0.33.0，用于生成 Rust / Swift FFI 绑定，以 MPL-2.0 发布；许可证全文见 [`crates/licenses/uniffi-LICENSE.txt`](crates/licenses/uniffi-LICENSE.txt)，并随 App 一同分发
-- [flate2](https://github.com/rust-lang/flate2-rs) 1.1.11，用于 Rust 核心的原始 Deflate 流解压，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/flate2-LICENSE.txt`](crates/licenses/flate2-LICENSE.txt)，并随 App 一同分发
+- [flate2](https://github.com/rust-lang/flate2-rs) 1.1.11，用于 Rust 核心的原始 Deflate 流解压（含 SSH 复用通道输出解压），以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/flate2-LICENSE.txt`](crates/licenses/flate2-LICENSE.txt)，并随 App 一同分发
 - [getrandom](https://github.com/rust-random/getrandom) 0.4.4，用于 Rust 核心的安全随机字节生成，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/getrandom-LICENSE.txt`](crates/licenses/getrandom-LICENSE.txt)，并随 App 一同分发
 - [sha2](https://github.com/RustCrypto/hashes) 0.11.3，用于 Rust 核心的快照 SHA-256 校验，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/sha2-LICENSE.txt`](crates/licenses/sha2-LICENSE.txt)，并随 App 一同分发
 - [tracing](https://github.com/tokio-rs/tracing) 0.1.45，用于 Rust 核心的结构化诊断日志分发，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt)，并随 App 一同分发
-- [tokio](https://tokio.rs) 1.54.2，用于 Rust 核心的共享异步运行时与本机进程执行，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt)，并随 App 一同分发
+- [tokio](https://tokio.rs) 1.54.2，用于 Rust 核心的共享异步运行时、本机进程执行与 SSH 复用传输，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt)，并随 App 一同分发
 - [libc](https://github.com/rust-lang/libc) 0.2.191，用于 Rust 核心在类 Unix 平台的进程组隔离与描述符处理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/libc-LICENSE.txt`](crates/licenses/libc-LICENSE.txt)，并随 App 一同分发
 - [serde](https://serde.rs) 1.0.230，用于 Rust 回调中继与回调二进制的结构化序列化，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde-LICENSE.txt`](crates/licenses/serde-LICENSE.txt)，并随 App 一同分发
 - [serde_json](https://github.com/serde-rs/json) 1.0.157，用于 Rust 回调中继与回调二进制的 JSON 报文编解码，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde_json-LICENSE.txt`](crates/licenses/serde_json-LICENSE.txt)，并随 App 一同分发

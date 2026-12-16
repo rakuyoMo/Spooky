@@ -33,11 +33,6 @@ struct RemoteConnectionTests {
                 runtime: fixture.transport
             )
             #expect(try await child.open().location == repository.location)
-            let transfer = try await connection.sftpCommand()
-            let childTransfer = try await child.sftpCommand()
-            #expect(transfer.executable == "/usr/bin/sftp")
-            #expect(transfer.arguments == childTransfer.arguments)
-            #expect(transfer.arguments.contains("ProxyCommand=/usr/bin/false"))
             let childSession = try await child.execute([
                 "-c", "alias.session=!printf '%s' \"$SPOOKY_SESSION\"", "session",
             ])
@@ -49,17 +44,12 @@ struct RemoteConnectionTests {
             #expect(childSession.standardOutput == session.standardOutput)
             let wrapper = try await connection.execute(["config", "--get", "core.askPass"])
             let wrapperPath = String(decoding: wrapper.standardOutput.dropLast(), as: UTF8.self)
-            let localDirectory = try await Self.checkSessionPermissions(
-                session: sessionPath,
-                wrapper: wrapperPath,
-                transfer: transfer
-            )
+            try await Self.checkSessionPermissions(session: sessionPath, wrapper: wrapperPath)
 
             await connection.close()
 
-            // 关闭后两端的会话目录连同里面的 socket 都删掉
+            // 关闭后 B 上的会话目录连同里面的 socket 都删掉
             _ = try await RemoteFixture.raw(["/bin/test", "!", "-e", sessionPath])
-            #expect(!FileManager.default.fileExists(atPath: localDirectory.path))
 
             try await fixture.remove()
         } catch {
@@ -286,13 +276,9 @@ struct RemoteConnectionTests {
 // MARK: - Steps
 
 extension RemoteConnectionTests {
-    /// 两端的会话文件只有登录用户能用：B 上的会话目录与包装器是 0700，中继 socket 在会话目录里、
-    /// 不给同组与其他用户任何权限；本机的会话目录是 0700，控制 socket 与中继 socket 都在里面。返回本机的会话目录。
-    private static func checkSessionPermissions(
-        session: String,
-        wrapper: String,
-        transfer: (executable: String, arguments: [String])
-    ) async throws -> URL {
+    /// B 上的会话文件只有登录用户能用：会话目录与包装器是 0700，中继 socket 在会话目录里、
+    /// 不给同组与其他用户任何权限。
+    private static func checkSessionPermissions(session: String, wrapper: String) async throws {
         let relay = session + "/relay.sock"
         _ = try await RemoteFixture.raw(["/bin/test", "-S", relay])
 
@@ -305,20 +291,6 @@ extension RemoteConnectionTests {
         let modes = String(decoding: permissions.standardOutput, as: UTF8.self).split(separator: "\n")
         #expect(modes.prefix(2) == ["700", "700"])
         #expect(Int(modes.last ?? "", radix: 8).map { $0 & 0o077 == 0 } ?? false)
-
-        // 本机的会话目录取自 sftp 的控制 socket 路径
-        let control = try #require(transfer.arguments.first { $0.hasPrefix("ControlPath=") })
-        let local = URL(fileURLWithPath: String(control.dropFirst("ControlPath=".count)))
-            .deletingLastPathComponent()
-
-        let attributes = try FileManager.default.attributesOfItem(atPath: local.path)
-        #expect(attributes[.posixPermissions] as? Int == 0o700)
-
-        for name in ["master.sock", "relay.sock"] {
-            #expect(FileManager.default.fileExists(atPath: local.appending(path: name).path))
-        }
-
-        return local
     }
 }
 

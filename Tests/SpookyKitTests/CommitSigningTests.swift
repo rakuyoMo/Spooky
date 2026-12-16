@@ -9,11 +9,15 @@ import Testing
 /// 签名口令只在确实需要时经中继询问，任何失败都以签名类别报告并保留 gpg 或 ssh-keygen 的原始输出。
 @Suite(.serialized)
 struct CommitSigningTests {
-    /// 仓库根目录，用来读取包装器源码。
-    private static let package = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
+    /// 模拟 `ssh` 在本机执行最后一段远端 shell 命令的脚本文本。
+    private static let fakeSSH = """
+        #!/bin/sh
+        last=""
+        for arg in "$@"; do
+          last="$arg"
+        done
+        exec /bin/sh -c "$last"
+        """
 
     /// 模拟 gpg 的 loopback 协议：需要口令时在状态输出里索取，并从命令管道读取应答。
     private static let fakeGPG = """
@@ -164,11 +168,12 @@ extension CommitSigningTests {
         }
     }
 
-    /// 在私有临时会话里经包装器的 gpg 入口提交；口令由测试给定的处理器应答。
+    /// 通过真实 ``RemoteConnection`` 与本机模拟 `ssh` 经包装器的 gpg 入口提交；口令由测试给定的处理器应答。
     ///
     /// - Parameters:
     ///   - passphrase: 模拟 gpg 要求的口令；为空表示密钥不需要口令。
     ///   - program: 仓库配置的 gpg 程序；为 nil 时使用模拟 gpg。
+    ///   - handler: 应答签名口令回调的处理器。
     private static func commitThroughWrapper(
         passphrase: String,
         program: String? = nil,
@@ -179,58 +184,61 @@ extension CommitSigningTests {
 
         try await repository.initialize()
 
-        let session = try Self.privateDirectory()
-        defer { try? FileManager.default.removeItem(at: session) }
+        let home = try Self.privateDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
 
-        // 与本机中继相同的会话布局：随机令牌、私有 socket 与按调用名区分模式的包装器入口。
-        let relay = try CallbackRelay(path: session.appending(path: "relay.sock").path, host: "test", handler: handler)
-        try relay.start()
-        defer { relay.stop() }
+        let fakeSSH = home.appending(path: "fake-ssh")
+        try Data(Self.fakeSSH.utf8).write(to: fakeSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let operation = UUID().uuidString.lowercased()
-        relay.register(operation)
-        defer { relay.unregister(operation) }
-
-        let wrapper = session.appending(path: "callback")
-        try FileManager.default.copyItem(
-            at: Self.package.appending(path: "Sources/SpookyMacAdapters/Resources/spooky-remote.pl"),
-            to: wrapper
-        )
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
-        try FileManager.default.createSymbolicLink(atPath: wrapper.path + "-gpg", withDestinationPath: wrapper.path)
-        try JSONSerialization.data(withJSONObject: ["token": relay.token])
-            .write(to: session.appending(path: "session.json"))
-
-        let gpg = session.appending(path: "fake gpg")
+        let gpg = home.appending(path: "fake gpg")
         try Data(Self.fakeGPG.utf8).write(to: gpg)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gpg.path)
+
         _ = try await repository.runner.run(["config", "--local", "gpg.program", program ?? gpg.path])
         _ = try await repository.runner.run(["config", "--local", "commit.gpgsign", "true"])
 
-        let runner = Self.isolatedRunner(repository, extra: [
-            "SPOOKY_SESSION": session.path,
-            "SPOOKY_OPERATION": operation,
-            "FAKE_PASSPHRASE": passphrase,
-        ])
-        try Data("signed\n".utf8).write(to: repository.directory.appending(path: "a.txt"))
-        _ = try await runner.run(["add", "a.txt"])
+        let configuration = SSHConfiguration(
+            executable: fakeSSH.path,
+            remoteEnvironment: [
+                "HOME": home.path,
+                "FAKE_PASSPHRASE": passphrase,
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_SYSTEM": "/dev/null",
+                "GIT_CONFIG_NOSYSTEM": "1",
+            ]
+        )
 
-        var failure: GitError?
+        let connection = RemoteConnection(
+            host: "fake-signing",
+            path: repository.directory.path,
+            configuration: configuration
+        )
+        await connection.setCallbackHandler(handler)
 
         do {
-            _ = try await runner.run(
-                ["-c", "gpg.program=" + wrapper.path + "-gpg", "commit", "-F", "-"],
-                input: Data("签名提交\n".utf8)
-            )
-        } catch let error as GitError {
-            failure = error
+            _ = try await connection.open()
+            try Data("signed\n".utf8).write(to: repository.directory.appending(path: "a.txt"))
+            _ = try await connection.execute(["add", "a.txt"])
+
+            var failure: GitError?
+
+            do {
+                _ = try await connection.execute(["commit", "-F", "-"], input: Data("签名提交\n".utf8))
+            } catch let error as GitError {
+                failure = error
+            }
+
+            let head = try await connection.execute(["cat-file", "-p", "HEAD"], acceptedExitCodes: [0, 128])
+            let text = String(decoding: head.standardOutput, as: UTF8.self)
+            let signed = text.contains("gpgsig -----BEGIN PGP SIGNATURE-----")
+
+            await connection.close()
+            return SigningResult(error: failure, signed: signed)
+        } catch {
+            await connection.close()
+            throw error
         }
-
-        let head = try await runner.execute(["cat-file", "-p", "HEAD"], acceptedExitCodes: [0, 128])
-        let text = String(decoding: head.standardOutput, as: UTF8.self)
-        let signed = text.contains("gpgsig -----BEGIN PGP SIGNATURE-----")
-
-        return SigningResult(error: failure, signed: signed)
     }
 
     /// 与临时仓库相同的隔离环境，另外不接入用户的 SSH agent。

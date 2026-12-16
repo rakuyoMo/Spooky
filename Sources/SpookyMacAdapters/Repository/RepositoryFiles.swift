@@ -5,7 +5,7 @@ import SpookyDomain
 
 /// 文件访问失败的类别，界面负责本地化，底层诊断保留在关联的命令结果中。
 public enum RepositoryFileError: Error, Sendable {
-    /// SFTP 批处理无法表示换行或 NUL 路径。
+    /// 路径包含不受支持的换行或空字符。
     case unsupportedPath
 
     /// 文件超过当前内容读取上限。
@@ -20,13 +20,13 @@ public enum RepositoryFileError: Error, Sendable {
 
 // MARK: - RepositoryFiles
 
-/// 工作区所在机器的文件访问边界：服务器上的文件由 B 上的包装器读写，超出内联预算的大文件经 SFTP 取回，远端路径不交给本机文件 API。
+/// 工作区所在机器的文件访问边界：服务器上的文件由 B 上的包装器读写与流式传输，远端路径不交给本机文件 API。
 public struct RepositoryFiles: Sendable {
-    /// 一次读取随记录取回的内容的总字节数上限，超出的文件经 SFTP 取回。
+    /// 一次读取随记录取回的内容的总字节数上限，超出的文件由大文件流式通道取回。
     static let inlineReadBudget = 16 * 1024 * 1024
 
-    /// 随请求发出的写入内容的上限：常驻通道的请求上限里给包装器、路径等参数留出 64 KiB，超出时 ssh 从本机临时文件读取内容。
-    private static let inlineWriteLimit = RemoteCommandChannel.requestLimit - 64 * 1024
+    /// 单文件读取允许的最大字节数（256 MiB）。
+    private static let maxReadBytes = 256 * 1024 * 1024
 
     /// 文件访问与 Git 使用相同的仓库和 SSH 会话。
     let runner: GitRunner
@@ -36,37 +36,14 @@ public struct RepositoryFiles: Sendable {
         self.runner = runner
     }
 
-    /// SFTP 自动将引号内通配符视为字面值，只转义引号与反斜杠。
-    static func quoted(_ path: String) throws -> String {
-        guard !path.contains("\n"), !path.contains("\r"), !path.utf8.contains(0) else {
-            throw RepositoryFileError.unsupportedPath
-        }
-
-        var result = "\""
-
-        for character in path {
-            if "\\\"".contains(character) { result.append("\\") }
-            result.append(character)
-        }
-
-        return result + "\""
-    }
-
-    /// 中继文件只落在本次调用独占的 0700 目录中。
-    private static func temporaryDirectory() throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "spooky-transfer-" + UUID().uuidString)
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        return directory
-    }
-
     /// 使用映射读取并验证上限，避免把异常大的状态文件复制进内存。
     private static func boundedRead(_ url: URL) throws -> Data {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard data.count <= 256 * 1024 * 1024 else { throw RepositoryFileError.tooLarge }
+
+        guard data.count <= maxReadBytes else {
+            throw RepositoryFileError.tooLarge
+        }
+
         return data
     }
 
@@ -82,7 +59,9 @@ public struct RepositoryFiles: Sendable {
 
     /// 从本机 Git 元数据的已定位路径中筛出存在的目录，目录内容保持在文件系统上。
     func existingLocalDirectories(_ paths: [String]) -> [String] {
-        guard runner.remote == nil else { return [] }
+        guard runner.remote == nil else {
+            return []
+        }
 
         return paths.filter {
             var directory: ObjCBool = false
@@ -106,7 +85,9 @@ public struct RepositoryFiles: Sendable {
         _ paths: [String],
         preservingDates: Bool
     ) async throws -> [String: (data: Data, modified: Date?)] {
-        guard !paths.isEmpty else { return [:] }
+        guard !paths.isEmpty else {
+            return [:]
+        }
 
         guard let remote = runner.remote else {
             var result: [String: (data: Data, modified: Date?)] = [:]
@@ -127,7 +108,7 @@ public struct RepositoryFiles: Sendable {
             return result
         }
 
-        // 一次往返取回内容与修改时间，不存在的文件不进结果；超出内联预算的大文件再经 SFTP 取回
+        // 一次往返取回内容与修改时间，不存在的文件不进结果；超出内联预算的大文件再经远端大文件通道取回
         let records = try await remote.readFiles(paths, inlineBudget: Self.inlineReadBudget)
         var contents: [String: (data: Data, modified: Date?)] = [:]
         var oversized: [(path: String, modified: Date)] = []
@@ -149,7 +130,9 @@ public struct RepositoryFiles: Sendable {
 
         // 读取之后又被删掉的大文件同样按不存在处理
         for (path, modified) in oversized {
-            guard let data = fetched[path] else { continue }
+            guard let data = fetched[path] else {
+                continue
+            }
 
             contents[path] = (data, preservingDates ? modified : nil)
         }
@@ -168,20 +151,12 @@ public struct RepositoryFiles: Sendable {
                 return
             }
 
-            // 内容装得进一个请求时随请求发出
-            guard data.count > Self.inlineWriteLimit else {
-                try await remote.replaceFile(path, size: data.count, input: data, transaction: runner.transaction)
-                return
-            }
-
-            // 装不下时先落到私有临时文件，ssh 直接读它：连接中途断开时本进程没有写到一半的管道
-            let directory = try Self.temporaryDirectory()
-            defer { try? FileManager.default.removeItem(at: directory) }
-
-            let file = directory.appending(path: "content")
-            try data.write(to: file)
-
-            try await remote.replaceFile(path, size: data.count, inputFile: file, transaction: runner.transaction)
+            try await remote.replaceFile(
+                path,
+                size: data.count,
+                input: data,
+                transaction: runner.transaction
+            )
         }
     }
 
@@ -204,8 +179,11 @@ public struct RepositoryFiles: Sendable {
             try data.write(to: destination)
 
         case .oversized:
-            // 大文件经 SFTP 取回：不带 “-” 前缀的 get 失败时 SFTP 以非零状态退出
-            _ = try await transfer(["get " + (try Self.quoted(path)) + " " + (try Self.quoted(destination.path))])
+            let found = try await remote.downloadFile(path, to: destination)
+
+            guard found else {
+                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: path])
+            }
 
         case .missing:
             throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: path])
@@ -214,7 +192,9 @@ public struct RepositoryFiles: Sendable {
 
     /// 永久删除明确选中的文件，不递归进入嵌套仓库。
     func remove(_ paths: [String]) async throws {
-        guard !paths.isEmpty else { return }
+        guard !paths.isEmpty else {
+            return
+        }
 
         guard let remote = runner.remote else {
             for path in paths {
@@ -275,59 +255,34 @@ public struct RepositoryFiles: Sendable {
             if FileManager.default.fileExists(atPath: path) {
                 try FileManager.default.removeItem(atPath: path)
             }
+
             return
         }
 
         try await remote.removeTree(path, transaction: runner.transaction)
     }
 
-    /// 经 SFTP 取回超出内联预算的文件；取回之前已被删掉的文件不进结果，权限与传输失败仍抛错。
+    /// 逐个通过远端大文件通道取回超出内联预算的文件；已消失的文件跳过，超出读取上限时抛 ``RepositoryFileError/tooLarge``。
     ///
     /// - Parameter paths: 工作区所在机器上的绝对路径。
     /// - Returns: 取回的内容。
     private func fetchOversized(_ paths: [String]) async throws -> [String: Data] {
-        guard !paths.isEmpty else { return [:] }
-
-        let directory = try Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        // 独立编号避免把远端路径解释为本机路径，也避免文件名的规范化碰撞
-        let commands = try paths.enumerated().map {
-            "-get " + (try Self.quoted($0.element)) + " "
-                + (try Self.quoted(directory.appending(path: String($0.offset)).path))
-        }
-        let result = try await transfer(commands)
-        let diagnostics = String(decoding: result.standardError, as: UTF8.self)
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter {
-                !$0.contains("No such file or directory")
-                    && !($0.hasPrefix("File \"") && $0.hasSuffix("\" not found."))
-                    && !$0.isEmpty
-            }
-
-        // -get 只容忍已被删掉的文件，不能把权限错误或中断当成文件不存在
-        guard diagnostics.isEmpty else {
-            throw GitError(result: result, category: .processIOFailed, diagnostic: nil)
+        guard let remote = runner.remote, !paths.isEmpty else {
+            return [:]
         }
 
         var contents: [String: Data] = [:]
 
-        for (index, path) in paths.enumerated() {
-            let local = directory.appending(path: String(index))
-
-            if FileManager.default.fileExists(atPath: local.path) {
-                contents[path] = try Self.boundedRead(local)
+        for path in paths {
+            do {
+                if let data = try await remote.readLargeFile(path, maxBytes: Self.maxReadBytes) {
+                    contents[path] = data
+                }
+            } catch let error as GitError where error.category == .outputLimitExceeded {
+                throw RepositoryFileError.tooLarge
             }
         }
 
         return contents
     }
-
-    /// 执行一批 SFTP 命令取回文件；取消会直接结束本批子进程，SSH 主连接保留。
-    private func transfer(_ commands: [String]) async throws -> GitCommandResult {
-        guard let remote = runner.remote else { throw RepositoryFileError.unsupportedPath }
-        return try await remote.transferSFTP(Data((commands.joined(separator: "\n") + "\n").utf8))
-    }
-
 }

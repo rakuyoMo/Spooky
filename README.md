@@ -23,7 +23,7 @@ Spooky opens Git repositories on your Mac, and works directly with repositories 
 
 A server repository's working tree stays on the server: Git commands and file reads and writes all run there, so the repository never has to be cloned to your Mac.
 
-Connections use the system's SSH and the host aliases in `~/.ssh/config`. OpenSSH handles authentication, host keys, and connection sharing.
+Connections use the system's SSH and the host aliases in `~/.ssh/config`. OpenSSH handles authentication and host keys, while command multiplexing, callbacks, and file transfers over a single SSH channel are carried by the Spooky protocol.
 
 This README is for developers. It covers the tools you need, how to build, run, test, and debug Spooky, and how to contribute.
 
@@ -46,10 +46,8 @@ Spooky runs Git on the machine where each repository is, so the machines you tes
   - Server repositories use the Git on that host
 
 - On servers:
-  - OpenSSH with reverse Unix socket forwarding
   - OpenSSH `8.4` or later, to enter SSH private key passphrases for Git on the server
-  - `MaxSessions` of 10 or more in the sshd configuration (the OpenSSH default)
-  - `/usr/bin/perl` with the core modules `IO::Socket::UNIX`, `JSON::PP`, and `POSIX`
+  - `/usr/bin/perl` with the core modules `IO::Select`, `IO::Socket::UNIX`, `JSON::PP`, and `POSIX`
   - No root access or background services
 
 - Git LFS `2.9.0` or later for repositories that use it, on the machine where the repository is and in the `PATH` that Git uses there
@@ -102,7 +100,7 @@ mise run bundle
 
 Spooky combines a Rust cross-platform core workspace (`crates/`) with a five-target Swift package (`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`, plus `SpookyCLI` depending on `SpookyDomain` and `SpookyMacAdapters`):
 
-- `crates/` (`spooky-core`, `spooky-ffi`, `spooky-callback`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, snapshot verification, foundation utilities (`flate2`, `sha2`, `getrandom`, `tracing`), the local process executor, the cross-platform callback relay, and the native `spooky-callback` binary
+- `crates/` (`spooky-core`, `spooky-ffi`, `spooky-callback`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, snapshot verification, foundation utilities (`flate2`, `sha2`, `getrandom`, `tracing`), the local process executor, the cross-platform callback relay, the cross-platform single-channel multiplexed SSH transport, and the native `spooky-callback` binary
 
 - `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports (bridging `WorkingCopy` core operations to `SpookyCoreBindings`)
 
@@ -118,11 +116,11 @@ A few designs run through the whole codebase:
 
 - **One way to run Git**: every Git call goes through `GitRunner`, which works the same way for local and server repositories. Local repositories run the Git program chosen in Settings, and server repositories run Git on the server through `/usr/bin/ssh`
 
-- **One write at a time**: each repository has one write queue shared by all its windows. Writes run one at a time in the order they were started, and a write started while another is running waits its turn. Read-only Git commands are registered in `RepositoryOperationQueue.isReadOnly`, and every other command is treated as a write
+- **One write at a time**: each repository has one write queue shared by all its windows. Writes run one at a time in the order they were started, and a write started while another is running waits its turn. Read-only Git commands are registered in `GitCommand.isReadOnly`, and every other command is treated as a write
 
-- **Server connections**: each server working tree gets its own SSH master connection (ControlMaster), which exits after 10 idle minutes. After the first connection check, the Perl helper `spooky-remote.pl` is installed in `~/.spooky/bin/` on the server, named after a digest of its contents, to manage remote processes and callbacks. Files are read and written by the same helper, and commands go through one long-lived helper session on the master connection. Only files too large to read in one request are fetched over SFTP
+- **Server connections**: each server working tree multiplexes its sessions and commands over a single system SSH channel, exiting after 10 idle minutes. After the first connection check, the Perl helper `spooky-remote.pl` is installed in `~/.spooky/bin/` on the server, named after a digest of its contents, and speaks a binary framing protocol over the channel to run commands concurrently, stream file reads and writes, confirm remote cancellations, and adaptively compress output based on round-trip latency
 
-- **Callbacks**: when Git asks for a password, a passphrase, or an editor, local repositories bring the request back through the Rust loopback TCP relay (`RustCallbackRelay`) and the native `spooky-callback` binary, while server repositories use `CallbackRelay` over a reverse Unix socket on the master SSH connection
+- **Callbacks**: when Git asks for a password, a passphrase, or an editor, local repositories bring the request back through the Rust loopback TCP relay (`RustCallbackRelay`) and the native `spooky-callback` binary, while server repositories relay requests from the session Unix socket on the server into callback frames inside the multiplexed SSH channel back to the Rust `CallbackCore` on your Mac
 
 - **Refreshing**: local repositories refresh when FSEvents reports a change. Server repositories are polled every 2 seconds in the foreground and every 10 seconds in the background, and less often while the server stays slow to answer
 
@@ -210,7 +208,7 @@ On your Mac:
 | Credentials saved to the Keychain | Keychain service `com.rakuyo.spooky.remote.<host alias>` |
 | Hosting account tokens | Keychain service `com.rakuyo.spooky.hosting.<instance address>` |
 | Host aliases managed on the SSH Hosts page of Settings | `~/.ssh/config`, the file the system's SSH reads |
-| Connections and callbacks | Private `/tmp/spooky-*` directories, removed when the session closes |
+| Local callbacks and signature verification | Private `/tmp/spooky-local-*` and `/tmp/spooky-verify-*` directories, removed when finished |
 | File copies for Quick Look and other apps | Private `spooky-files-*` temporary directories, removed when the repository closes |
 
 On servers:
@@ -292,13 +290,12 @@ Spooky is licensed under the [GNU General Public License v3.0](LICENSE).
 - [Primer Primitives](https://github.com/primer/primitives) 11.10.0, used for the colors of the built-in GitHub themes. Copyright (c) 2018 GitHub Inc. Licensed under the MIT License; the full license is in [`Sources/Spooky/Resources/PrimerPrimitives-LICENSE.txt`](Sources/Spooky/Resources/PrimerPrimitives-LICENSE.txt) and ships with the app
 - [One Dark Theme](https://github.com/one-dark/jetbrains-one-dark-theme), [Dracula for JetBrains](https://github.com/dracula/jetbrains), [Material Theme UI Lite](https://github.com/AtomMaterialUI/material-theme-ui-lite), and [Rakuyo’s Xcode themes](https://github.com/rakuyoMo/xcode-theme) provide built-in editor colors. The license notices ship with the app. [One Dark (ISC)](Sources/Spooky/Resources/OneDark-LICENSE.txt), [Dracula (MIT)](Sources/Spooky/Resources/Dracula-LICENSE.txt), [Material Theme UI Lite (MIT)](Sources/Spooky/Resources/MaterialThemeUILite-LICENSE.txt), [Mariana · Rakuyo (MIT)](Sources/Spooky/Resources/RakuyoXcodeTheme-LICENSE.txt)
 - [intellij-community](https://github.com/JetBrains/intellij-community), used for the default color of modified lines in the side-by-side diff. Licensed under the Apache License 2.0
-- [swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.1, used to launch Git and other subprocesses. Licensed under the Apache License 2.0; the license ships with the app as `Contents/Resources/Subprocess-LICENSE.txt`
 - [uniffi-rs](https://github.com/mozilla/uniffi-rs) 0.33.0, used to generate Rust / Swift FFI bindings. Licensed under the MPL-2.0; the full license is in [`crates/licenses/uniffi-LICENSE.txt`](crates/licenses/uniffi-LICENSE.txt) and ships with the app
-- [flate2](https://github.com/rust-lang/flate2-rs) 1.1.11, used for raw deflate stream decompression in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/flate2-LICENSE.txt`](crates/licenses/flate2-LICENSE.txt) and ships with the app
+- [flate2](https://github.com/rust-lang/flate2-rs) 1.1.11, used for raw deflate stream decompression in the Rust core (including multiplexed SSH channel output). Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/flate2-LICENSE.txt`](crates/licenses/flate2-LICENSE.txt) and ships with the app
 - [getrandom](https://github.com/rust-random/getrandom) 0.4.4, used for cryptographically secure random byte generation in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/getrandom-LICENSE.txt`](crates/licenses/getrandom-LICENSE.txt) and ships with the app
 - [sha2](https://github.com/RustCrypto/hashes) 0.11.3, used for snapshot SHA-256 verification in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/sha2-LICENSE.txt`](crates/licenses/sha2-LICENSE.txt) and ships with the app
 - [tracing](https://github.com/tokio-rs/tracing) 0.1.45, used for structured diagnostics dispatch in the Rust core. Licensed under the MIT License; the full license is in [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt) and ships with the app
-- [tokio](https://tokio.rs) 1.54.2, used as the shared async runtime and local process executor in the Rust core. Licensed under the MIT License; the full license is in [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt) and ships with the app
+- [tokio](https://tokio.rs) 1.54.2, used as the shared async runtime, local process executor, and multiplexed SSH transport in the Rust core. Licensed under the MIT License; the full license is in [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt) and ships with the app
 - [libc](https://github.com/rust-lang/libc) 0.2.191, used for Unix process group isolation and descriptor handling in the Rust core. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/libc-LICENSE.txt`](crates/licenses/libc-LICENSE.txt) and ships with the app
 - [serde](https://serde.rs) 1.0.230, used for structured serialization in the Rust callback relay and callback binary. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/serde-LICENSE.txt`](crates/licenses/serde-LICENSE.txt) and ships with the app
 - [serde_json](https://github.com/serde-rs/json) 1.0.157, used for JSON message encoding and decoding in the Rust callback relay and callback binary. Dual-licensed under MIT / Apache-2.0; the full license is in [`crates/licenses/serde_json-LICENSE.txt`](crates/licenses/serde_json-LICENSE.txt) and ships with the app

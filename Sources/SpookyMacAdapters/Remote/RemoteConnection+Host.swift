@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - HostCommand
@@ -14,7 +15,18 @@ enum HostCommand: Sendable {
     /// 记进结果与错误的业务参数。
     var arguments: [String] {
         switch self {
-        case .git(let arguments), .program(let arguments): arguments
+        case .git(let arguments), .program(let arguments):
+            arguments
+        }
+    }
+
+    /// 转换为 Rust FFI 主机命令描述。
+    var ffiCommand: FfiSshHostCommand {
+        switch self {
+        case .git(let arguments):
+            .git(arguments: arguments)
+        case .program(let arguments):
+            .program(arguments: arguments)
         }
     }
 }
@@ -26,10 +38,16 @@ extension RemoteConnection {
     ///
     /// 凭据与口令请求经 ``setCallbackHandler(_:)`` 安装的处理器回到 A，处理器要在第一次连接前安装。
     public func connectHost() async throws -> RemoteHostEnvironment {
-        try await connect()
+        try requireBundledWrapper()
 
-        guard let environment else { throw RemoteConnectionError(.unavailable) }
-        return environment
+        do {
+            let env = try await withRustCancellation { token in
+                try await self.ffi.connectHost(cancelToken: token)
+            }
+            return Self.convert(env)
+        } catch {
+            throw Self.mapConnectionError(error)
+        }
     }
 
     /// 建立可取消、可观察的主机操作；取消经包装器按操作标识终止 B 上的进程组。
@@ -55,12 +73,15 @@ extension RemoteConnection {
                 acceptedExitCodes: acceptedExitCodes
             ) {
                 event($0)
-                if case .output(let output) = $0 { onOutput?(output) }
+
+                if case .output(let output) = $0 {
+                    onOutput?(output)
+                }
             }
         }
     }
 
-    /// 先确认主机连接，再按目标路径占用主机槽与写槽，最后交给包装器执行。
+    /// 通过底层 Rust 主机连接针对指定远端路径执行命令并实时分发操作事件。
     func runOnHost(
         _ command: HostCommand,
         at path: String,
@@ -68,45 +89,27 @@ extension RemoteConnection {
         acceptedExitCodes: Set<Int32>,
         event: @escaping @Sendable (GitOperationEvent) -> Void
     ) async throws -> GitCommandResult {
-        _ = try await connectHost()
-        let location = RepositoryLocation.remote(host: host, path: path)
+        try requireBundledWrapper()
 
-        return try await queue.perform(at: location, writing: writing) {
-            try await self.runHostConnected(command, acceptedExitCodes: acceptedExitCodes, event: event)
-        }
-    }
+        let ffiCommand = command.ffiCommand
+        let exitCodes = acceptedExitCodes.sorted()
+        let sink = Self.makeOperationSink(event: event, onOutput: nil)
 
-    /// 获得执行槽后再次确认主连接，排队期间的断线不能被忽略。
-    ///
-    /// 主机级命令没有可核对的仓库：断线或取消未确认时只如实报告，不阻止之后的写入。
-    private func runHostConnected(
-        _ command: HostCommand,
-        acceptedExitCodes: Set<Int32>,
-        event: @escaping @Sendable (GitOperationEvent) -> Void
-    ) async throws -> GitCommandResult {
-        guard state == .connected, let wrapper else { throw failure ?? RemoteConnectionError(.unavailable) }
-
-        try await check()
-        event(.started)
-
-        let full: [String] =
-            switch command {
-            case .git(let arguments):
-                [Self.gitCommand(for: arguments, executable: gitExecutable)]
-                    + GitRunner.globalOptions
-                    + Self.callbackOptions(wrapper: wrapper, scopes: transportConfiguration.scopes.withLock { $0 })
-                    + arguments
-
-            case .program(let program):
-                program
+        do {
+            let result = try await withRustCancellation { token in
+                try await self.ffi.executeHost(
+                    command: ffiCommand,
+                    atPath: path,
+                    writing: writing,
+                    acceptedExitCodes: exitCodes,
+                    sink: sink,
+                    cancelToken: token
+                )
             }
 
-        return try await runOperation(
-            full,
-            arguments: command.arguments,
-            acceptedExitCodes: acceptedExitCodes,
-            writing: false,
-            onOutput: { event(.output($0)) }
-        )
+            return Self.convert(result)
+        } catch {
+            throw Self.mapOperationError(error)
+        }
     }
 }
