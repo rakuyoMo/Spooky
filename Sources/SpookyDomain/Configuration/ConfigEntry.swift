@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - ConfigEntry
 
@@ -20,11 +21,6 @@ public struct ConfigEntry: Sendable, Equatable {
     ///
     /// 每条记录是 “键、换行、值、NUL”，没有值的键只有 “键、NUL”。
     package static func parse(_ data: Data) -> [Self] {
-        data.split(separator: 0).map { record in
-            Self(
-                key: String(decoding: record.prefix { $0 != 10 }, as: UTF8.self),
-                value: record.firstIndex(of: 10).map { String(decoding: record[($0 + 1)...], as: UTF8.self) }
-            )
-        }
+        configParseEntries(data: data).map { Self(key: $0.key, value: $0.value) }
     }
 }

@@ -1213,6 +1213,13 @@ impl FfiSshConnection {
     }
 }
 
+impl FfiSshConnection {
+    /// 取出底层 `Arc<SshConnection>` 句柄，供同 crate 内 Git 执行器复用共享连接。
+    pub(crate) fn inner(&self) -> Arc<SshConnection> {
+        Arc::clone(&self.inner)
+    }
+}
+
 /// 判断名称能否作为单个 SSH 配置别名安全交给系统 `ssh`。
 #[uniffi::export]
 pub fn ssh_is_connectable_host_alias(name: String) -> bool {
@@ -1380,7 +1387,7 @@ fn map_operation_join_error(error: tokio::task::JoinError) -> FfiSshOperationErr
 }
 
 /// 格式化 `FfiSshErrorKind` 与可选内部诊断说明。
-fn format_ssh_error(
+pub(crate) fn format_ssh_error(
     formatter: &mut fmt::Formatter<'_>,
     kind: FfiSshErrorKind,
     diagnostic: Option<&str>,

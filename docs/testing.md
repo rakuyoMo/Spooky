@@ -4,12 +4,17 @@
 
 `mise run test` 先构建 debug 版 Rust 静态库与绑定，再串联运行 Rust 测试与默认开启的 Swift 测试：
 
-- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具的契约等价性测试
+- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具的契约等价性测试，以及 Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
 - `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
-- `Tests/SpookyKitTests/`：领域解析与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
+- `Tests/SpookyKitTests/`：领域解析、`SpookyServices` 与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
 - `Tests/SpookyTests/`：App 的会话、窗口、导航、设置、本地化等测试
 - `Tests/ReleaseTests/`：发布检查、发版脚本与更新清单合成的测试，在临时仓库与临时目录里运行 `scripts/release/` 下的脚本
+
+### Rust Git 测试支撑与双侧测试分工
+
+- `crates/spooky-core/src/git/test_support.rs` 的 `TempGitRepo` 提供跨平台 Git 测试支撑：隔离系统与用户全局 Git 配置（`GIT_CONFIG_NOSYSTEM=1`、将 `GIT_CONFIG_GLOBAL` 指向空设备）、写入固定提交者身份与时间戳、统一禁用行尾自动转换（`core.autocrlf=false`、`core.eol=lf`）并规范路径（在 Windows 上启用 `core.longpaths=true` 并剥离 `\\?\` 逐字前缀），保证 macOS 与 Windows 上输出与路径行为一致。
+- Stage 4 服务迁移遵循明确的 Rust / Swift 测试分工：先以既有 Swift 测试原样通过作为等价性基准，再将 Git 命令组装、输出解析、错误分类、排队 / 事务 / 缓存 / 脱敏与核心服务行为核对迁入 Rust 单元测试；Swift 侧只保留薄桥接往返、错误 / `CoreFailure` 映射、macOS 平台适配、App 会话 / 界面规则与 `SPOOKY_REMOTE_TESTS=1` 真实服务器测试，同一行为不在两侧重复核对。
 
 `Tests/TestSupport/` 是两个测试目标共用的工具：等待主线程状态的 `until`、让脚本里的命令停在闸门上的 `ProcessGate`、直接写出空仓库 `.git` 的 `RepositoryTemplate`。App 测试还链接 `Tests/InvisibleWindows/`：测试进程里的窗口一律透明、sheet 不播动画，运行期间屏幕上不出现窗口。
 
@@ -24,6 +29,8 @@ Git LFS 的测试只在 `PATH` 或 Homebrew 的目录里找得到 `git-lfs` 时�
 经辅助功能接口读本进程窗口的测试（表单行的名称、确认对话框勾选框与按钮的操作、推送对话框与回调输入控件），只在运行测试的进程有辅助功能权限时运行，没有时跳过；在终端里运行时，权限跟随终端程序。
 
 普通 PR 和推送到 `main` 的 CI 分别为编译、测试和打包缓存 Swift Build 产物。Xcode、SDK、包清单、锁文件或 App 的 `Info.plist` 变更时换一份缓存。测试每次都会运行。发版 PR 与发布 workflow 从空的构建目录编译。
+
+CI 的 `.github/workflows/ci.yml` 另包含 `windows` job（`windows-latest`），从 `mise.toml` 同步安装同版本 Rust 工具链并缓存构建产物，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback`。
 
 CI 的编译、测试与打包步骤，以及发布的打包步骤，都会记录 runner 配置、命令耗时、CPU 时间和峰值内存。每 15 秒采样整台 runner 的 CPU、内存、交换和磁盘读写，在命令退出后按 UTC 时间打印。排查测试编译耗时时，用日志里的 `Build complete!` 区分编译与用例执行时段。
 

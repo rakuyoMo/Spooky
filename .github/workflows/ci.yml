@@ -1,4 +1,4 @@
-# 提 PR 与推送到 main 时，检查代码规范、编译、测试并打包；分成三个 job，各占一台机器并行运行
+# 提 PR 与推送到 main 时，检查代码规范、编译、测试并打包；分成四个 job，各占一台机器并行运行
 
 name: CI
 
@@ -149,3 +149,55 @@ jobs:
 
       - name: 打包
         run: scripts/ci/measure-build.sh mise run bundle
+
+  windows:
+    name: Windows 核心检查与测试
+    runs-on: windows-latest
+
+    # 测试不给单项测试或等待设时间上限，卡死的测试由这里结束
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Windows 不运行 macOS 专用的 mise 工具链，直接读取 mise.toml 中的 Rust 版本并通过 rustup 对齐
+      - name: 安装 Rust 工具链
+        shell: bash
+        run: |
+          rust_version="$(
+            tr -d '\r' < mise.toml | awk '
+              /^\[tools\]/ { in_tools = 1; next }
+              /^\[/ { in_tools = 0 }
+              in_tools && /^rust[ \t]*=/ {
+                if (match($0, /version[ \t]*=[ \t]*"[^"]+"/) ||
+                    match($0, /^rust[ \t]*=[ \t]*"[^"]+"/)) {
+                  val = substr($0, RSTART, RLENGTH)
+                  split(val, parts, "\"")
+                  print parts[2]
+                  exit
+                }
+              }
+            '
+          )"
+
+          if [ -z "$rust_version" ]; then
+            echo "未能从 mise.toml 解析 Rust 版本号" >&2
+            exit 1
+          fi
+
+          rustup toolchain install "$rust_version" --profile minimal --component clippy && rustup default "$rust_version"
+          rustc --version
+          cargo --version
+
+      - name: 缓存 Rust 依赖与编译产物
+        uses: ./.github/actions/rust-build-cache
+        with:
+          cache-target: ${{ env.INCREMENTAL_BUILD }}
+
+      - name: 检查 Rust Clippy
+        shell: bash
+        run: cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings
+
+      - name: 运行 Rust 测试
+        shell: bash
+        run: cargo test -p spooky-core -p spooky-callback

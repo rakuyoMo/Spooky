@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - GlobalGitConfiguration
 
@@ -80,19 +81,44 @@ public struct GlobalGitConfiguration: Sendable, Equatable {
         self.allowedSignersFile = allowedSignersFile
     }
 
+    /// 从 Rust FFI 全局配置快照构造领域层快照。
+    package init(ffiConfig: FfiGlobalGitConfiguration) {
+        self.init(
+            userName: ffiConfig.userName,
+            userEmail: ffiConfig.userEmail,
+            signingKey: ffiConfig.signingKey,
+            signingFormat: ffiConfig.signingFormat.map(SigningFormat.init(ffiFormat:)),
+            signsCommits: ffiConfig.signsCommits,
+            gpgProgram: ffiConfig.gpgProgram,
+            sshProgram: ffiConfig.sshProgram,
+            allowedSignersFile: ffiConfig.allowedSignersFile
+        )
+    }
+
     /// 解析 `config -z --get-regexp` 的输出；同一键出现多次时与 Git 一样以最后一个为准。
     package static func parse(_ data: Data) throws -> Self {
-        let values = try ConfigRecords.parse(data, pattern: pattern, context: "global config")
+        do {
+            return Self(ffiConfig: try configParseGlobalConfiguration(data: data))
+        } catch FfiConfigurationError.MalformedOutput(let context) {
+            throw RepositoryReadError.malformedOutput(context)
+        }
+    }
+}
 
-        return Self(
-            userName: ConfigRecords.nonEmpty(values[Key.userName]),
-            userEmail: ConfigRecords.nonEmpty(values[Key.userEmail]),
-            signingKey: ConfigRecords.nonEmpty(values[Key.signingKey]),
-            signingFormat: values[Key.signingFormat].flatMap { $0 }.flatMap(SigningFormat.init(rawValue:)),
-            signsCommits: values[Key.signsCommits].map(ConfigRecords.boolean) ?? false,
-            gpgProgram: ConfigRecords.nonEmpty(values[Key.gpgProgram]),
-            sshProgram: ConfigRecords.nonEmpty(values[Key.sshProgram]),
-            allowedSignersFile: ConfigRecords.nonEmpty(values[Key.allowedSignersFile])
-        )
+// MARK: - SigningFormat + FFI
+
+extension SigningFormat {
+    /// 从 Rust FFI 签名格式枚举转换。
+    package init(ffiFormat: FfiSigningFormat) {
+        switch ffiFormat {
+        case .openPgp:
+            self = .openpgp
+
+        case .x509:
+            self = .x509
+
+        case .ssh:
+            self = .ssh
+        }
     }
 }

@@ -4,24 +4,23 @@ import Testing
 
 @testable import SpookyMacAdapters
 
-/// 命令结果、流式输出和真正回收本机子进程的验证。
+// MARK: - GitCommandResultTests
+
+/// Swift 侧命令结果桥接、任务取消映射以及 `WorkingCopyStatus` 特殊路径解析的验证。
 struct GitCommandResultTests {
-    /// 调用方接受的退出码照常返回完整结果，没有接受时抛错；标准输入经同一执行层传递，失败结果不丢 stdout 或 stderr；
-    /// 启动失败保留进程库诊断；stderr 先超过管道容量时不会阻塞等待 stdout，超出输出上限时保留已读取的原文。
-    @Test("退出码、标准输入与两条输出管道、启动失败与输出上限")
-    func results() async throws {
+    /// 核对 `acceptedExitCodes` 放行非零结果、未接受退出码映射为 `.commandFailed`，以及启动失败映射为 `.launchFailed`。
+    @Test("接受的退出码与 GitError 桥接映射")
+    func exitCodeAndErrorMapping() async throws {
         let temporary = try TemporaryRepository()
         defer { temporary.remove() }
 
         try await temporary.initialize()
 
-        // 接受退出 1 时取得完整结果，没有接受时抛出带原始参数的错误
         let arguments = ["rev-parse", "--verify", "--quiet", "refs/heads/missing"]
         let accepted = try await temporary.runner.execute(arguments, acceptedExitCodes: [0, 1])
 
         #expect(accepted.arguments == arguments)
         #expect(accepted.terminationStatus == .exited(1))
-        #expect(accepted.standardOutput.isEmpty && accepted.standardError.isEmpty)
         #expect(!accepted.isCancelled)
 
         let rejected = await #expect(throws: GitError.self) {
@@ -29,36 +28,8 @@ struct GitCommandResultTests {
         }
 
         #expect(rejected?.exitCode == 1)
-        #expect(rejected?.arguments == arguments)
+        #expect(rejected?.category == .commandFailed)
 
-        // 标准输入原样到达程序，非零退出时两条输出都保留
-        let input = Data("空 格'\"\\[*]?\n\0尾部".utf8)
-        let streams = try script(in: temporary, name: "streams-git", body: "/bin/cat\nprintf '原始错误\\n' >&2\nexit 7")
-
-        let failed = await #expect(throws: GitError.self) {
-            try await streams.execute(["status"], input: input)
-        }
-
-        #expect(failed?.result.standardOutput == input)
-        #expect(failed?.message == "原始错误\n")
-        #expect(failed?.exitCode == 7)
-        #expect(failed?.category == .commandFailed)
-
-        // 子进程不读取输入就失败时，保留退出码与原始错误，调用方继续执行。
-        let earlyExit = try script(
-            in: temporary,
-            name: "early-exit-git",
-            body: "exec 0<&-\nprintf 'closed input\\n' >&2\nexit 7"
-        )
-
-        let earlyFailure = await #expect(throws: GitError.self) {
-            try await earlyExit.execute(["status"], input: Data(repeating: 65, count: 4 * 1024 * 1024))
-        }
-
-        #expect(earlyFailure?.exitCode == 7)
-        #expect(earlyFailure?.message == "closed input\n")
-
-        // 启动失败没有 stderr，使用独立的错误类别
         let missing = temporary.runner(at: "/", executable: temporary.directory.appending(path: "missing-git").path)
 
         let unlaunched = await #expect(throws: GitError.self) {
@@ -67,31 +38,6 @@ struct GitCommandResultTests {
 
         #expect(unlaunched?.category == .launchFailed)
         #expect(unlaunched?.exitCode == nil)
-        #expect(!(unlaunched?.diagnostic?.isEmpty ?? true))
-        #expect(unlaunched?.result.arguments == ["--version"])
-
-        // 两条管道各写 128 KiB 时并发排空
-        let large = try script(
-            in: temporary,
-            name: "large-output-git",
-            body: "/usr/bin/head -c 131072 /dev/zero >&2\n/usr/bin/head -c 131072 /dev/zero"
-        )
-
-        let drained = try await large.execute(["status"])
-
-        #expect(drained.standardOutput.count == 131_072)
-        #expect(drained.standardError.count == 131_072)
-
-        // 超过 1 MiB 的输出上限时保留已读取的部分，不算取消
-        let excessive = try script(in: temporary, name: "excessive-git", body: "/usr/bin/head -c 1048577 /dev/zero >&2")
-
-        let exceeded = await #expect(throws: GitError.self) {
-            try await excessive.execute(["status"])
-        }
-
-        #expect(exceeded?.category == .outputLimitExceeded)
-        #expect(exceeded?.result.standardError.count == 1_048_576)
-        #expect(!(exceeded?.isCancelled ?? true))
     }
 
     /// 运行中取消：流式回调在进程退出前可用，取消后输出仍保留且 PID 已消失；任务启动前已取消时不启动程序，结果仍带取消状态。

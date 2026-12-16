@@ -98,15 +98,17 @@ mise run bundle
 
 ## 架构
 
-Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的依赖链；`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
+Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含六个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成主依赖链（`SpookyEngine` 依赖 `SpookyDomain`，`SpookyMacAdapters` 依赖 `SpookyDomain`、`SpookyEngine` 与 `SpookyServices`，`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`）：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层与原生 `spooky-callback` 二进制
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写与原生 `spooky-callback` 二进制
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
 - `SpookyEngine`（`Sources/SpookyEngine/`）：无头核心引擎（`CoreEngine`、`RepositoryEngineHandle`）与核心状态机（写队列、乐观暂存、撤销栈、补丁行选区、书签树、运行配置与语法协调），经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源
 
-- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层与仓库服务，负责在本机或服务器上执行 Git、读写仓库文件、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js 语法引擎以及 `UserDefaults`、钥匙串与桌面面板适配
+- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`GlobalGitConfig`、`RepositorySettings`、回调中继与结构化错误映射
+
+- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层（本机 Git / shell / SSH agent 发现、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js、`UserDefaults`、钥匙串、桌面面板与 `RepositoryFileCache`）与尚待迁出的仓库服务
 
 - `Spooky`（`Sources/Spooky/`）：macOS 原生 App 与薄 `@Observable` 桥接层，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 
@@ -114,9 +116,9 @@ Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 ta
 
 贯穿整个代码库的几项设计：
 
-- **Git 一律经 `GitRunner` 执行**：本机与服务器仓库共用一套接口。本机仓库执行设置里选的 Git 程序，服务器仓库经 `/usr/bin/ssh` 在服务器上执行
+- **Git 一律经 `GitRunner` 执行**：由 `crates/spooky-core` 实现并经 `SpookyServices` 桥接，本机与服务器仓库共用一套接口。本机仓库执行设置里选的 Git 程序，服务器仓库经 `/usr/bin/ssh` 在服务器上执行
 
-- **一次一个写操作**：每个仓库一条写队列，打开它的窗口共用；写操作按发起的先后一次执行一个，正有写操作时发起的排队等着轮到。纯读取的 Git 命令登记在 `GitCommand.isReadOnly`，其余命令都按写操作处理
+- **一次一个写操作**：每个仓库一条写队列，打开它的窗口共用；写操作按发起的先后一次执行一个，正有写操作时发起的排队等着轮到。纯读取的 Git 命令登记在 `is_git_read_only`（Swift 侧 `GitCommand.isReadOnly` 仅作转发），其余命令都按写操作处理
 
 - **服务器连接**：每个服务器工作区在单条系统 SSH 通道上复用全部会话与命令，空闲 10 分钟后退出。首次连接检查通过后，Perl 写的远端包装器 `spooky-remote.pl` 按内容摘要命名，安装到服务器的 `~/.spooky/bin/`，在通道内以二进制帧协议并发执行命令、流式读写与传输文件、确认远端取消并按往返时延动态启用输出压缩
 
@@ -266,7 +268,7 @@ SwiftLint 以严格模式运行，警告同样算不通过。其余编码约定�
 
 ## 参与贡献
 
-- 提交 PR 前，请运行 `mise run swift:lint`、`mise run rust:lint`、`mise run build` 和 `mise run test`，确认都能通过；CI 会在每个 PR 与推送到 `main` 时运行同样的检查，并打包 App
+- 提交 PR 前，请运行 `mise run swift:lint`、`mise run rust:lint`、`mise run build` 和 `mise run test`，确认都能通过；CI 会在每个 PR 与推送到 `main` 时在 macOS 上运行同样的检查并打包 App，同时在 `windows-latest` 上运行 `spooky-core` 与 `spooky-callback` 的 Clippy 检查与单元测试
 
 - 改动 App 时，还要实际启动 App，确认改动的效果
 

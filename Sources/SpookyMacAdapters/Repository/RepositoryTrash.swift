@@ -1,66 +1,21 @@
 import Foundation
 import SpookyDomain
-import Synchronization
-
-// MARK: - TrashedItem
-
-/// 移进废纸篓的一项：原来的位置与它在废纸篓里的位置，撤销时据此移回原处。
-public struct TrashedItem: Sendable, Equatable {
-    /// 原来的绝对路径，在工作区所在的机器上。
-    public let path: String
-
-    /// 在废纸篓里的绝对路径；废纸篓命令不报告位置时为 nil，这一项不能由 Spooky 移回。
-    public let location: String?
-
-    /// 记下移进废纸篓的一项。
-    ///
-    /// - Parameters:
-    ///   - path: 原来的绝对路径。
-    ///   - location: 在废纸篓里的绝对路径；不知道时为 nil。
-    public init(path: String, location: String?) {
-        self.path = path
-        self.location = location
-    }
-}
-
-// MARK: - RepositoryTrashResult
-
-/// 把整个仓库目录移进废纸篓的结果。
-public enum RepositoryTrashResult: Sendable, Equatable {
-    /// 已移进废纸篓。
-    case moved
-
-    /// 目录已不存在，跳过。
-    case missing
-
-    /// 是家目录、它的上级目录，或是卷、挂载点的顶层，没有移动。
-    case protected
-}
-
-// MARK: - TrashLog
-
-/// 一次写操作里移进废纸篓的项，按移进的先后排列；由写操作的执行器收集，撤销时据此移回。
-public final class TrashLog: Sendable {
-    /// 已记下的项。
-    private let storage = Mutex<[TrashedItem]>([])
-
-    /// 按移进废纸篓的先后排列的全部项。
-    public var items: [TrashedItem] {
-        storage.withLock { $0 }
-    }
-
-    /// 创建空的记录。
-    public init() { }
-
-    /// 记下新移进废纸篓的项。
-    func append(_ items: [TrashedItem]) {
-        storage.withLock { $0 += items }
-    }
-}
 
 // MARK: - Trash
 
 extension RepositoryFiles {
+    /// 从本机 Git 元数据的已定位路径中筛出存在的目录，目录内容保持在文件系统上。
+    func existingLocalDirectories(_ paths: [String]) -> [String] {
+        guard runner.remote == nil else {
+            return []
+        }
+
+        return paths.filter {
+            var directory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0, isDirectory: &directory) && directory.boolValue
+        }
+    }
+
     /// 把文件或目录移进工作区所在机器的废纸篓，并记进当前写操作的 ``TrashLog``。
     ///
     /// 服务器上使用连接体检找到的程序，远端路径只作为参数交给 B 上的程序。

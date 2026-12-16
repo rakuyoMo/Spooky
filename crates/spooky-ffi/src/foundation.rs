@@ -199,8 +199,8 @@ pub trait FfiDiagnosticsSink: Send + Sync {
 /// 注册或清除全局诊断日志接收端，并幂等安装全局默认 `tracing` 订阅者。
 #[uniffi::export]
 pub fn install_diagnostics_sink(sink: Option<Box<dyn FfiDiagnosticsSink>>) {
-    let core_sink =
-        sink.map(|inner| Arc::new(FfiDiagnosticsSinkAdapter { inner }) as Arc<dyn DiagnosticsSink>);
+    let core_sink = sink
+        .map(|inner| Arc::new(FfiDiagnosticsSinkAdapter::new(inner)) as Arc<dyn DiagnosticsSink>);
 
     foundation::install_diagnostics_sink(core_sink);
 }
@@ -218,9 +218,16 @@ pub fn emit_diagnostic(
 }
 
 /// 将 `FfiDiagnosticsSink` 回调接口适配为 `spooky_core::foundation::DiagnosticsSink`。
-struct FfiDiagnosticsSinkAdapter {
+pub(crate) struct FfiDiagnosticsSinkAdapter {
     /// 宿主侧提供的回调实现对象。
     inner: Box<dyn FfiDiagnosticsSink>,
+}
+
+impl FfiDiagnosticsSinkAdapter {
+    /// 使用宿主侧诊断日志接收端构造适配器实例。
+    pub(crate) fn new(inner: Box<dyn FfiDiagnosticsSink>) -> Self {
+        Self { inner }
+    }
 }
 
 impl DiagnosticsSink for FfiDiagnosticsSinkAdapter {

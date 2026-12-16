@@ -18,7 +18,7 @@ public struct RemoteCallbackRequest: Sendable {
         /// 提交签名密钥的口令，来自 gpg 的 loopback 索取或 ssh-keygen 解锁签名私钥。
         case signing
 
-        /// Git 凭据助手协议的请求：HTTPS 地址属于 ``GitCredentialScopes`` 时由账号令牌回答，不询问用户。
+        /// Git 凭据助手协议的请求：HTTPS 地址属于凭据作用域时由账号令牌回答，不询问用户。
         case credential
     }
 

@@ -1,6 +1,6 @@
 //! `spooky-callback` 二进制端到端集成测试，通过真实 `TcpCallbackRelay` 验证所有回调模式、超时与安全拦截。
 
-use std::fs::{self, File};
+use std::fs;
 use std::future::Future;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -231,7 +231,7 @@ fn init_isolated_git_repo(repo_dir: &Path, config_key: &str, config_value: &Path
 fn write_executable_script(path: &Path, script: &str) {
     use std::os::unix::fs::PermissionsExt;
 
-    let mut file = File::create(path).expect("create mock script");
+    let mut file = fs::File::create(path).expect("create mock script");
     file.write_all(script.as_bytes())
         .expect("write mock script");
     drop(file);

@@ -249,7 +249,7 @@ fn create_command_pipe() -> Result<CommandPipe, ()> {
 /// 在 Windows 上通过 `CreatePipe` 创建可继承管道，并仅关闭写端继承权以保证子进程读取端可收到 EOF。
 #[cfg(windows)]
 fn create_command_pipe() -> Result<CommandPipe, ()> {
-    use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
     use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -259,17 +259,25 @@ fn create_command_pipe() -> Result<CommandPipe, ()> {
     let mut write_raw: HANDLE = std::ptr::null_mut();
 
     let security = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        nLength: u32::try_from(std::mem::size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
         lpSecurityDescriptor: std::ptr::null_mut(),
         bInheritHandle: 1,
     };
 
-    if unsafe { CreatePipe(&mut read_raw, &mut write_raw, &security, 0) } == 0 {
+    if unsafe {
+        CreatePipe(
+            &raw mut read_raw,
+            &raw mut write_raw,
+            &raw const security,
+            0,
+        )
+    } == 0
+    {
         return Err(());
     }
 
-    let read_handle = unsafe { OwnedHandle::from_raw_handle(read_raw as RawHandle) };
-    let write_handle = unsafe { OwnedHandle::from_raw_handle(write_raw as RawHandle) };
+    let read_handle = unsafe { OwnedHandle::from_raw_handle(read_raw) };
+    let write_handle = unsafe { OwnedHandle::from_raw_handle(write_raw) };
 
     if unsafe { SetHandleInformation(write_raw, HANDLE_FLAG_INHERIT, 0) } == 0 {
         return Err(());

@@ -365,7 +365,7 @@ exit(($st & 127) ? 128 + ($st & 127) : ($st >> 8));
             init_git_repository(&repo_path);
 
             let perl_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../Sources/SpookyMacAdapters/Resources/spooky-remote.pl");
+                .join("../../Sources/SpookyServices/Resources/spooky-remote.pl");
             let source = std::fs::read(&perl_path).expect("read spooky-remote.pl");
             let digest = sha256_hex(&[&source]);
             let filename = format!("spooky-remote-v1-{}", &digest[..16]);

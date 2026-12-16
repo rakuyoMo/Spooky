@@ -71,6 +71,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         bookmarks: RepositoryBookmarks = RepositoryBookmarks(),
         recentDocuments: RecentRepositoryDocuments = .system
     ) {
+        OSLogDiagnostics.installRustSink()
         engine = SpookyEngine(bookmarks: bookmarks, hostInteraction: HostInteractionAdapter.live())
         self.bookmarks = bookmarks
         self.recentDocuments = recentDocuments

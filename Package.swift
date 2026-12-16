@@ -53,6 +53,10 @@ let package = Package(
             targets: ["SpookyEngine"]
         ),
         .library(
+            name: "SpookyServices",
+            targets: ["SpookyServices"]
+        ),
+        .library(
             name: "SpookyMacAdapters",
             targets: ["SpookyMacAdapters"]
         ),
@@ -98,15 +102,24 @@ let package = Package(
             dependencies: ["SpookyDomain"]
         ),
         .target(
+            name: "SpookyServices",
+            dependencies: [
+                "SpookyCoreBindings",
+                "SpookyDomain",
+            ],
+            resources: [
+                .copy("Resources/spooky-remote.pl"),
+            ]
+        ),
+        .target(
             name: "SpookyMacAdapters",
             dependencies: [
                 "SpookyCoreBindings",
                 "SpookyDomain",
                 "SpookyEngine",
+                "SpookyServices",
             ],
             resources: [
-                .copy("Resources/spooky-remote.pl"),
-
                 // highlight.js 的脚本与许可证保持原有目录结构，`.process` 会把子目录摊平到资源包根目录
                 .copy("HighlightJS"),
             ]
