@@ -1983,6 +1983,18 @@ async fn writer_task(
         return;
     };
 
+    // Swift 宿主可能保留 SIGPIPE 的默认动作。只保护当前管道，让部署源码与协议帧的断管写入都返回 EPIPE。
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+
+        // 写任务独占 stdin，描述符在调用期间有效。设置失败时沿用写入失败的通道回收路径。
+        if unsafe { libc::fcntl(stdin.as_raw_fd(), libc::F_SETNOSIGPIPE, 1) } == -1 {
+            inner.request_terminate(false, false);
+            return;
+        }
+    }
+
     if let Some(raw_bytes) = initial_raw_stdin {
         for chunk in raw_bytes.chunks(IO_CHUNK_SIZE) {
             if stdin.write_all(chunk).await.is_err() {

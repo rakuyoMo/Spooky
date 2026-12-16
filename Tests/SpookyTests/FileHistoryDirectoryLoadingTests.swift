@@ -93,9 +93,6 @@ struct FileHistoryDirectoryLoadingTests {
         let directory = try FileViewsTests.temporaryDirectory()
         let tools = try FileViewsTests.temporaryDirectory()
 
-        // 偏好文件放进随用例删除的临时目录；按名称建的偏好域即使清空，也会在用户的偏好目录里留下空文件
-        let defaults = try #require(UserDefaults(suiteName: tools.appending(path: "defaults").path))
-
         defer {
             try? FileManager.default.removeItem(at: directory)
             try? FileManager.default.removeItem(at: tools)
@@ -129,22 +126,24 @@ struct FileHistoryDirectoryLoadingTests {
             gates: zip(contexts.map(String.init), gates).map { ($0, $1) }
         )
 
+        // 连续覆盖同一偏好键，使用内存持久化避免临时路径偏好域在重读后返回旧值
+        let persistence = InMemoryPersistence()
         let activities = RepositoryActivities()
-        let state = FileHistoryDirectoryState(persistence: UserDefaultsPersistence(defaults: defaults))
+        let state = FileHistoryDirectoryState(persistence: persistence)
         defer { state.close() }
 
         // 每次改选项后都等到带新上下文行数的查询真正启动
-        defaults.set(1, forKey: DiffPreferences.contextLinesKey)
+        persistence.set(1, forKey: DiffPreferences.contextLinesKey)
         state.open(commit: head, files: files, runner: gated, activities: activities, records: true)
         state.setVisible("a.txt", visible: true, identity: state.identity)
         await gates[0].arrival()
 
-        defaults.set(5, forKey: DiffPreferences.contextLinesKey)
+        persistence.set(5, forKey: DiffPreferences.contextLinesKey)
         state.reloadDiffs()
         await gates[1].arrival()
 
-        defaults.set(10, forKey: DiffPreferences.contextLinesKey)
-        defaults.set(true, forKey: DiffPreferences.ignoresWhitespaceKey)
+        persistence.set(10, forKey: DiffPreferences.contextLinesKey)
+        persistence.set(true, forKey: DiffPreferences.ignoresWhitespaceKey)
         state.reloadDiffs()
         await gates[2].arrival()
 
