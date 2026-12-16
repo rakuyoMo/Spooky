@@ -42,16 +42,34 @@ public struct RepositoryHistory: Sendable {
             return HistoryPage(commits: Array(commits.dropFirst(offset).prefix(limit)), hasMore: false)
         }
 
-        // 根集合经 stdin 传递，引用数量不会扩大进程参数长度；固定根与固定条件的分页结果不再变化，可按哈希复用。
+        let rootArguments: [String]
+        let input: Data?
+
+        if
+            roots.count == 1,
+            let root = roots.first,
+            root.utf8.count == 40 || root.utf8.count == 64
+        {
+            // 完整对象标识已通过十六进制校验，可直接作为修订参数传入。
+            rootArguments = [root]
+            input = nil
+        } else {
+            rootArguments = ["--stdin"]
+            input = Self.rootsInput(roots)
+        }
+
+        // 多根或非完整标识经 stdin 传递，固定根与固定条件的分页结果可按哈希复用。
         let output = try await runner.immutableRun(
             RepositoryFileViews.storedPathOptions + Self.logOptions + [
                 "log", "--no-color", "--no-decorate", "--no-patch", "-z", HistoryCommit.format,
             ]
                 + query.orderArguments
                 + query.filterArguments
-                + ["--max-count=\(limit + 1)", "--skip=\(offset)", "--stdin", "--"]
+                + ["--max-count=\(limit + 1)", "--skip=\(offset)"]
+                + rootArguments
+                + ["--"]
                 + query.paths,
-            input: Self.rootsInput(roots)
+            input: input
         )
         let commits = try HistoryCommit.parse(output)
         return HistoryPage(commits: Array(commits.prefix(limit)), hasMore: commits.count > limit)

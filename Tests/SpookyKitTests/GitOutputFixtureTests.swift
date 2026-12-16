@@ -100,7 +100,8 @@ struct GitOutputFixtureTests {
         let date = try #require(ISO8601DateFormatter().date(from: "2026-10-01T08:01:00+08:00"))
 
         for (name, hashLength, count) in [("log-sha1.bin", 40, 5), ("log-sha256.bin", 64, 4)] {
-            let commits = try HistoryCommit.parse(try fixture(name))
+            let output = try fixture(name)
+            let commits = try HistoryCommit.parse(output)
 
             #expect(commits.count == count, "\(name)")
             #expect(commits.allSatisfy { $0.id.count == hashLength && $0.tree.count == hashLength }, "\(name)")
@@ -121,6 +122,15 @@ struct GitOutputFixtureTests {
 
             if name == "log-sha1.bin" {
                 #expect(root.message == "Root commit\n\nBody with\ttab and 中文\n\u{1f} control\n")
+
+                // 最后一条提交的正文可以为空，少了整个正文字段则不能返回前几条提交。
+                let truncated = output.dropLast(root.message.utf8.count + 1)
+                let emptyMessage = try HistoryCommit.parse(truncated + Data([0]))
+                #expect(emptyMessage.last?.message.isEmpty ?? false)
+
+                #expect(throws: RepositoryReadError.malformedOutput("log")) {
+                    try HistoryCommit.parse(truncated)
+                }
             }
         }
     }

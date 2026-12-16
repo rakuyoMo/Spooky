@@ -297,6 +297,7 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [tracing](https://github.com/tokio-rs/tracing) 0.1.45，用于 Rust 核心的结构化诊断日志分发，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt)，并随 App 一同分发
 - [tokio](https://tokio.rs) 1.54.2，用于 Rust 核心的共享异步运行时、本机进程执行与 SSH 复用传输，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tokio-LICENSE.txt`](crates/licenses/tokio-LICENSE.txt)，并随 App 一同分发
 - [libc](https://github.com/rust-lang/libc) 0.2.191，用于 Rust 核心在类 Unix 平台的进程组隔离与描述符处理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/libc-LICENSE.txt`](crates/licenses/libc-LICENSE.txt)，并随 App 一同分发
+- [memchr](https://github.com/BurntSushi/memchr) 2.8.4，用于 Diff 解析和补丁重组时定位换行符，[MIT 许可证](crates/licenses/memchr-LICENSE.txt) 随 App 一同分发。
 - [serde](https://serde.rs) 1.0.230，用于 Rust 回调中继与回调二进制的结构化序列化，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde-LICENSE.txt`](crates/licenses/serde-LICENSE.txt)，并随 App 一同分发
 - [serde_json](https://github.com/serde-rs/json) 1.0.157，用于 Rust 回调中继与回调二进制的 JSON 报文编解码，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde_json-LICENSE.txt`](crates/licenses/serde_json-LICENSE.txt)，并随 App 一同分发
 - [windows-sys](https://github.com/microsoft/windows-rs) 0.61.2（仅 Windows 目标），用于 Rust 核心在 Windows 平台的 Job Object 进程树管理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/windows-sys-LICENSE.txt`](crates/licenses/windows-sys-LICENSE.txt)

@@ -109,7 +109,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
   - `immutableRun` 缓存只由对象哈希决定的读取，如历史分页、提交变更集与补丁、双向计数、指定提交的信息
   - 每条调用都带上 `--no-pager`、`--no-optional-locks`、`color.ui=never` 与 `core.quotepath=off`
 - 本机执行 Settings → Git Config 所选的 Git 程序，默认 `/usr/bin/git`
-  - `openLocalRepository()` 先检查最低版本 `2.41.0`，再由 Git 识别工作区根目录
+  - `openLocalRepository()` 并行查询 Git 版本与工作区根目录，优先报告程序不可用或版本低于 `2.41.0` 等错误
   - Git 程序、登录 shell 与自定义环境变量、SSH agent 集中在 `LocalExecutionSettings.current`，作用于本机的每条 Git 调用
 - 服务器仓库经 `/usr/bin/ssh` 在 B 上执行，用 B 自己的环境，Settings → Environment 只能检查
 - 远端命令使用非交互模式：需要标准输入时（如 `commit -F -` 的提交信息）经 `input` 传入；交互式变基的提交序列与信息由内联在命令里的编辑器写入，在仓库所在的机器上运行
@@ -121,6 +121,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 - 组合操作用 `GitRunner.writeTransaction` 持有仓库锁
 - 工作区的写入经 `WorkingCopyOperations` 发起：补丁以原始字节生成并核对快照，文件级操作的路径列表经字面 NUL 输入传递
   - 状态解析、统一 Diff 与组合 Diff 解析、`DiffFileMetadata`、按行补丁重组、`InlineDiff`、`PatchPreimage` 与快照 SHA-256 指纹在 `crates/spooky-core` 中实现；`SpookyDomain/WorkingCopy/` 经 `SpookyCoreBindings` 桥接调用，`crates/spooky-ffi` 对状态记录与补丁块返回原输入字节偏移切片、对差异行写入 36 字节定长平面缓冲区，在降低跨 FFI 拷贝的同时保持上层零感知
+  - 按行重组补丁时，Swift 将解析时保留的原始块与选中行号一起传给 Rust。Rust 按行扫描原始字节，无换行标记跟随前一行的取舍，不占行号
   - 单文件 Diff 用字面包含与子项排除，只比较真实新旧路径；新旧路径互为祖先时，从当前完整状态确定旁支排除范围，每轮重新计算，路径比较使用 UTF-8 字节
   - 状态展示与快照共用严格记录解析；先验证完整输出再过滤，保留原始字段、重命名双 NUL 路径、记录顺序及同路径重复条目。旧重命名条目须匹配当前新旧路径和同一暂存侧
   - 一轮采样中的两侧逐字节补丁和忽略空白的显示补丁共用范围。前后目标状态不同立即拒绝；仅排除范围改变时丢弃整轮结果，最多完整重读一次。指纹只包含选项、所选原始状态及补丁，不包含旁支状态或排除计划

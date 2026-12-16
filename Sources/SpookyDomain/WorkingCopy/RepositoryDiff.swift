@@ -267,18 +267,11 @@ public struct RepositoryDiff: Sendable, Equatable {
         let ffiHunk = FfiPatchHunkInput(
             oldStart: Int64(hunk.oldStart),
             newStart: Int64(hunk.newStart),
-            lines: hunk.lines.map {
-                FfiPatchLineInput(
-                    id: Int64($0.id),
-                    prefix: $0.prefix,
-                    content: $0.content,
-                    noNewline: $0.noNewline
-                )
-            },
             isCombined: hunk.combinedRanges != nil,
             isSingleHunk: file.hunks.count == 1,
             addedMode: file.addedMode,
-            deletedMode: file.deletedMode
+            deletedMode: file.deletedMode,
+            rawContent: hunk.rawContent
         )
 
         do {

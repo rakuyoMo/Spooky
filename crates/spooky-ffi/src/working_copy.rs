@@ -6,9 +6,8 @@ use spooky_core::working_copy::{
     self, BranchStatus, CombinedDiffLine, CombinedDiffRange, ConflictStages, DiffFileMetadata,
     DiffFileMode, DiffFileModeKind, DiffFileRename, FileChange, InlineDiffHunkLine,
     InlineDiffToken, MatchHunkInput, MatchLineInput, MatchedChanges, ParsedDiff,
-    ParsedStatusRecord, ParsedStatusRecords, PatchHunkInput, PatchLineInput, PatchPreimage,
-    StatusEntry, StatusEntryKind, StatusParseError, Utf16Range, WorkingCopyError,
-    WorkingCopyStatus,
+    ParsedStatusRecord, ParsedStatusRecords, PatchHunkInput, PatchPreimage, StatusEntry,
+    StatusEntryKind, StatusParseError, Utf16Range, WorkingCopyError, WorkingCopyStatus,
 };
 
 /// `git status` 输出不符合 porcelain v2 格式时抛出的 FFI 错误。
@@ -608,7 +607,7 @@ impl TryFrom<ParsedDiff> for FfiParsedDiff {
 
                         let index = u32::try_from(combined_lines.len())
                             .map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
-                        combined_lines.push(combined.into());
+                        combined_lines.push((*combined).into());
                         index
                     } else {
                         0
@@ -659,33 +658,6 @@ impl TryFrom<ParsedDiff> for FfiParsedDiff {
     }
 }
 
-/// 重组补丁时描述单行的 FFI 输入。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiPatchLineInput {
-    /// 块内行序号。
-    pub id: i64,
-
-    /// 行前缀字节（空格、`+` 或 `-`）。
-    pub prefix: u8,
-
-    /// 不含前缀与换行符的行原始字节。
-    pub content: Vec<u8>,
-
-    /// 行尾无换行标记。
-    pub no_newline: bool,
-}
-
-impl From<FfiPatchLineInput> for PatchLineInput {
-    fn from(line: FfiPatchLineInput) -> Self {
-        Self {
-            id: line.id,
-            prefix: line.prefix,
-            content: line.content,
-            no_newline: line.no_newline,
-        }
-    }
-}
-
 /// 重组单块补丁所需的 FFI 输入。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPatchHunkInput {
@@ -694,9 +666,6 @@ pub struct FfiPatchHunkInput {
 
     /// 新版范围起点。
     pub new_start: i64,
-
-    /// 块内行序列。
-    pub lines: Vec<FfiPatchLineInput>,
 
     /// 是否为组合块。
     pub is_combined: bool,
@@ -709,6 +678,9 @@ pub struct FfiPatchHunkInput {
 
     /// 文件的 `deleted file mode `。
     pub deleted_mode: Option<String>,
+
+    /// 包含块头与无换行标记的原始块字节。
+    pub raw_content: Vec<u8>,
 }
 
 impl From<FfiPatchHunkInput> for PatchHunkInput {
@@ -716,7 +688,7 @@ impl From<FfiPatchHunkInput> for PatchHunkInput {
         Self {
             old_start: hunk.old_start,
             new_start: hunk.new_start,
-            lines: hunk.lines.into_iter().map(Into::into).collect(),
+            raw_content: hunk.raw_content,
             is_combined: hunk.is_combined,
             is_single_hunk: hunk.is_single_hunk,
             added_mode: hunk.added_mode,

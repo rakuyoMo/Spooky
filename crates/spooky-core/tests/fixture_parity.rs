@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use spooky_core::working_copy::{
-    DiffFileModeKind, FileChange, PatchHunkInput, PatchLineInput, StatusEntry, StatusEntryKind,
-    WorkingCopyError, build_hunk_patch, parse_repository_diff, parse_status, parse_status_records,
+    DiffFileModeKind, FileChange, PatchHunkInput, StatusEntry, StatusEntryKind, WorkingCopyError,
+    build_hunk_patch, parse_repository_diff, parse_status, parse_status_records,
 };
 
 /// 夹具 2：`status-records.json` 的单条夹具结构。
@@ -379,24 +379,11 @@ fn diff_hunks_and_binary_rename_parity() {
     );
 
     let target_hunk = &file.hunks[1];
+    let start = target_hunk.raw_start as usize;
     let hunk_input = PatchHunkInput {
         old_start: target_hunk.old_start,
         new_start: target_hunk.new_start,
-        lines: target_hunk
-            .lines
-            .iter()
-            .map(|line| {
-                let start = line.content_start as usize;
-                let end = start + line.content_len as usize;
-
-                PatchLineInput {
-                    id: line.id,
-                    prefix: line.prefix,
-                    content: hunks_bytes[start..end].to_vec(),
-                    no_newline: line.no_newline,
-                }
-            })
-            .collect(),
+        raw_content: hunks_bytes[start..start + target_hunk.raw_len as usize].to_vec(),
         is_combined: target_hunk.combined_ranges.is_some(),
         is_single_hunk: file.hunks.len() == 1,
         added_mode: file.added_mode.clone(),
@@ -777,24 +764,11 @@ fn diff_combined_json_parity() {
             assert_eq!(counts, expected_counts);
 
             // 组合块绝不能生成单侧可写补丁。
+            let start = hunk.raw_start as usize;
             let combined_input = PatchHunkInput {
                 old_start: hunk.old_start,
                 new_start: hunk.new_start,
-                lines: hunk
-                    .lines
-                    .iter()
-                    .map(|line| {
-                        let start = line.content_start as usize;
-                        let end = start + line.content_len as usize;
-
-                        PatchLineInput {
-                            id: line.id,
-                            prefix: line.prefix,
-                            content: patch[start..end].to_vec(),
-                            no_newline: line.no_newline,
-                        }
-                    })
-                    .collect(),
+                raw_content: patch[start..start + hunk.raw_len as usize].to_vec(),
                 is_combined: true,
                 is_single_hunk: file.hunks.len() == 1,
                 added_mode: file.added_mode.clone(),
