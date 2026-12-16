@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
 
@@ -158,7 +159,7 @@ struct ConflictFileList: View {
 
 // MARK: - BranchesReviewMenu
 
-/// 列表行的右键菜单，与侧边栏同一分支的菜单相同：右键点在多选之内时作用于全部所选，否则只作用于被点的一行。
+/// 列表行的右键菜单：单选沿用侧边栏菜单（本地分支有冲突时追加解决冲突）；多选按全本地、全远端与混选分别给出对应操作。
 struct BranchesReviewMenu: View {
     /// 当前仓库会话。
     let session: RepositorySession
@@ -172,7 +173,7 @@ struct BranchesReviewMenu: View {
     /// 新建分支等参数表单由窗口呈现。
     let request: (RepositoryActionRequest) -> Void
 
-    /// 侧边栏的分支菜单；只作用于一个分支且并入基准会冲突时，最后加解决冲突一项。
+    /// 单选或全本地多选交给 `BranchMenu`，远端或混选仅提供安全操作与两项比较。
     var body: some View {
         let selected = session.branchesReview.selectedIDs
         let targets =
@@ -180,15 +181,54 @@ struct BranchesReviewMenu: View {
                 ? items.filter { selected.contains($0.id) }.map(\.reference)
                 : [item.reference]
 
-        BranchMenu(session: session, references: targets, request: request)
+        if targets.count == 1 {
+            BranchMenu(session: session, references: targets, request: request)
 
-        if targets.count == 1, case .conflicts = item.comparison?.merge, let base = session.branchesReview.base {
-            Divider()
+            if
+                item.reference.isLocal,
+                case .conflicts = item.comparison?.merge,
+                let base = session.branchesReview.base
+            {
+                Divider()
 
-            Button(AppLocalization.text("review.resolveConflicts")) {
-                session.mergeBase(base, into: item.reference)
+                Button(AppLocalization.text("review.resolveConflicts")) {
+                    session.mergeBase(base, into: item.reference)
+                }
+                .disabled(!session.canWrite || session.context?.operation != nil)
             }
-            .disabled(!session.canWrite || session.context?.operation != nil)
+        } else if targets.allSatisfy(\.isLocal) {
+            BranchMenu(session: session, references: targets, request: request)
+        } else {
+            multipleNonLocalMenu(targets)
+        }
+    }
+
+    /// 全远端多选提供批量删除远端分支与两项比较；混合多选只在恰好 2 项时提供比较，不提供仅限本地的操作。
+    @ViewBuilder
+    private func multipleNonLocalMenu(_ targets: [RepositoryReference]) -> some View {
+        let allRemote = targets.allSatisfy(\.isRemote)
+
+        if allRemote {
+            Button(AppLocalization.text("branch.deleteRemoteMenu.multiple", targets.count)) {
+                session.requestReference(.deleteRemoteBranches(targets))
+            }
+            .disabled(!session.canDeleteRemoteBranches(targets))
+        }
+
+        let ordered = ReferenceOrder.candidates(targets, in: session.history.snapshot)
+
+        if ordered.count == 2 {
+            if allRemote {
+                Divider()
+            }
+
+            // 两项按版本候选的顺序，先者作为比较的基准
+            Button(AppLocalization.text("reference.compareMenuPair", ordered[0].name, ordered[1].name)) {
+                session.compare(
+                    base: RevisionComparisonState.Side(id: ordered[0].objectID, title: ordered[0].name),
+                    target: RevisionComparisonState.Side(id: ordered[1].objectID, title: ordered[1].name)
+                )
+            }
         }
     }
 }

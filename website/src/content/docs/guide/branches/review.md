@@ -1,9 +1,9 @@
 ---
 title: "Branches Review"
-description: "Compare your local branches with a base branch, find the ones you can clean up, follow archive suggestions, and archive branches automatically."
+description: "Compare local and origin remote branches with a base branch, review them without checking them out, follow archive suggestions, and archive branches automatically."
 ---
 
-Branches Review lists your local branches and compares each one with a base branch. It shows which branches can be merged, which would conflict, which are stale, and which no longer have their remote branch. That helps you decide what to merge, archive, or delete.
+Branches Review lists your local branches and `origin` remote branches and compares each one with a base branch. You can inspect and review remote branches directly without checking them out first, and see which branches can be merged, which would conflict, which are stale, and which no longer have their remote branch. That helps you decide what to review, merge, archive, or delete.
 
 To open it, click :ui[review.title] at the top of the sidebar, or choose :ui[menu.view > review.show] (<kbd>⌘5</kbd>).
 
@@ -16,13 +16,13 @@ To open it, click :ui[review.title] at the top of the sidebar, or choose :ui[men
 
 ## The list {#list}
 
-Pick the base branch in :ui[review.compareTo] at the top of the list. At first it’s the first of `next`, `develop`, `dev`, `main`, and `master` that the repository has, otherwise the branch you’re on.
+Pick the base branch from local branches or `origin` remote branches in :ui[review.compareTo] at the top of the list. At first it’s the first of `next`, `develop`, `dev`, `main`, and `master` that the repository has, otherwise the branch you’re on.
 
-Each branch gets a row:
+The list shows both local branches and `origin` remote branches (grouped when both are present). Each branch gets a row:
 
 - An icon on the left says whether the branch can be merged into the base cleanly or would lead to conflicts. Hold the pointer over it for details.
 - On the right, how many commits the branch is ahead of and behind the base. It says :ui[review.comparing] while Spooky compares.
-- The second line shows the remote branch it tracks, or :ui[review.noTracking]. When the remote branch is gone, the name turns red.
+- The second line shows the remote branch a local branch tracks (or :ui[review.noTracking], turning red when the remote branch is gone), or the remote name for an `origin` remote branch.
 - When the branch was last updated, and the latest pull request or merge request for the branch, with its number and a color for its state.
 
 ## Filter and sort {#filter}
@@ -37,13 +37,13 @@ The filter button at the top right shows only some of the branches:
 
 The view settings button next to it sorts the list by :ui[review.sort.name] or :ui[review.sort.date], in :ui[review.sort.ascending] or :ui[review.sort.descending] order. Spooky remembers both the filter and the order.
 
-To find a branch by name, type in the search field in the toolbar.
+With a branch selected, use the toolbar search field to search its comparison: choose a scope under :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate], or :ui[history.search.untilDate]), or filter files under :ui[history.changeset] (:ui[history.search.fileName] or :ui[history.search.path]). Typing a search switches to the matching tab automatically.
 
 ## Details {#details}
 
 Select a branch to see how it compares with the base on the right. The top shows the branch and the base. When merging would conflict, a button there lists the files.
 
-:ui[compare.commits] lists the commits the branch has made since it split off from the base. Click a commit to select it, or double-click to open it. :ui[history.changeset] shows what those commits changed. Above both, a summary shows :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], and :ui[review.summary.mergeStatus].
+:ui[compare.commits] lists the commits the branch has made since it split off from the base. Click a commit to select it, or double-click to open its full-page commit details—where the full commit message including the body is shown and toolbar search filters only by :ui[history.changeset]. :ui[history.changeset] shows what those commits changed. Above both, a summary shows :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking], and :ui[review.summary.mergeStatus].
 
 Files in :ui[history.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare). Click :ui[history.expandAll] or :ui[history.collapseAll] above the list, or press <kbd>⌃⌘→</kbd> or <kbd>⌃⌘←</kbd>, to show or hide the changes of every file.
 
@@ -53,11 +53,9 @@ You can select several branches at once, for example to archive or delete them t
 
 ## Work with branches {#actions}
 
-Right-click a branch for the same menu as in the sidebar. With several branches selected, the menu applies to all of them.
+Right-click a branch for its context menu. Local branches keep the same menu as in the sidebar, and when a branch would conflict with the base, the menu also has :ui[review.resolveConflicts] (Spooky checks out the branch and merges the base into it, then you resolve the conflicts on the branch; see [Resolve Conflicts](/guide/work/conflicts/)). Remote `origin` branches offer remote branch actions for reviewing or acting without checking them out first. When several branches of the same kind are selected, the menu offers actions for all of them. If exactly two are selected and at least one is an `origin` remote branch, the menu also lets you compare them.
 
-When a branch would conflict with the base, its menu also has :ui[review.resolveConflicts]. Spooky checks out the branch and merges the base into it. Then you resolve the conflicts on the branch. See [Resolve Conflicts](/guide/work/conflicts/).
-
-To delete branches, select them and press <kbd>⌘⌫</kbd>, or swipe left on a row and click :ui[review.delete]. Spooky asks first, as it does in the sidebar.
+To delete local branches, select them and press <kbd>⌘⌫</kbd>, or swipe left on a row and click :ui[review.delete]. Spooky asks first, as it does in the sidebar.
 
 ## Archive suggestions {#archive-suggestions}
 

@@ -36,6 +36,7 @@ struct RepositoryHistoryTests {
         #expect(first.hasMore)
         #expect(first.commits.first?.author == "李 café 🐈")
         #expect(first.commits.first?.subject == subject + " 2")
+        #expect(first.commits.first?.body == "正文\u{1f}\u{1d}")
         #expect(first.commits.first?.id.count == (objectFormat == "sha1" ? 40 : 64))
 
         // 翻页前多出的新提交不影响以固定根读取的下一页
@@ -74,5 +75,44 @@ struct RepositoryHistoryTests {
         #expect(throws: RepositoryReadError.self) {
             try RemoteReferenceUpdate.parsePush(Data("! broken".utf8))
         }
+    }
+
+    /// 提取提交正文时兼容 LF 与 CRLF，去掉首行后的空行与纯空白正文，保留段落内空行与缩进。
+    @Test("提交正文的换行、空行与缩进提取")
+    func commitBody() {
+        let oid = String(repeating: "a", count: 40)
+
+        let makeCommit = { (message: String) in
+            HistoryCommit(
+                id: oid,
+                tree: oid,
+                parents: [],
+                author: "Spooky",
+                authorEmail: "spooky@example.invalid",
+                authorDate: Date(timeIntervalSince1970: 0),
+                committer: "Spooky",
+                committerEmail: "spooky@example.invalid",
+                commitDate: Date(timeIntervalSince1970: 0),
+                message: message
+            )
+        }
+
+        // 仅标题与末尾单独换行没有正文
+        #expect(makeCommit("feat: only subject").body == nil)
+        #expect(makeCommit("feat: trailing lf\n").body == nil)
+        #expect(makeCommit("feat: trailing crlf\r\n").body == nil)
+
+        // 纯空白正文返回 nil
+        #expect(makeCommit("feat: blank body\n\n   \n\t \n").body == nil)
+
+        // 标准空行分隔正文
+        #expect(makeCommit("feat: title\n\nbody line\n").body == "body line")
+
+        // 多段落正文保留段落间空行与行首缩进
+        let multiParagraph = "feat: multi\n\n    indented line\n  sub\n\nsecond paragraph\n\n   \n"
+        #expect(makeCommit(multiParagraph).body == "    indented line\n  sub\n\nsecond paragraph")
+
+        // CRLF 换行兼容提取
+        #expect(makeCommit("feat: crlf\r\n\r\nline one\r\n\r\nline two\r\n").body == "line one\n\nline two")
     }
 }

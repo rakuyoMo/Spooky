@@ -1,9 +1,9 @@
 ---
 title: "Revisión de ramas"
-description: "Compara tus ramas locales con una rama base, encuentra las que puedes limpiar, sigue las sugerencias de archivado y archiva ramas automáticamente."
+description: "Compara ramas locales y ramas remotas de origin con una rama base, revísalas sin hacer checkout, sigue las sugerencias de archivado y archiva ramas automáticamente."
 ---
 
-La revisión de ramas muestra tus ramas locales y compara cada una con una rama base. Indica qué ramas se pueden fusionar, cuáles darían conflictos, cuáles son obsoletas y cuáles ya no tienen su rama remota. Así decides qué fusionar, archivar o eliminar.
+La revisión de ramas muestra tus ramas locales y las ramas remotas de `origin`, y compara cada una con una rama base. Puedes ver y revisar ramas remotas directamente sin hacer checkout antes, y saber qué ramas se pueden fusionar, cuáles darían conflictos, cuáles son obsoletas y cuáles ya no tienen su rama remota. Así decides qué revisar, fusionar, archivar o eliminar.
 
 Para abrirla, haz clic en :ui[review.title] en la parte superior de la barra lateral, o selecciona :ui[menu.view > review.show] (<kbd>⌘5</kbd>).
 
@@ -16,13 +16,13 @@ Para abrirla, haz clic en :ui[review.title] en la parte superior de la barra lat
 
 ## La lista {#list}
 
-Elige la rama base en :ui[review.compareTo], en la parte superior de la lista. Al principio es la primera de `next`, `develop`, `dev`, `main` y `master` que tenga el repositorio; si no tiene ninguna, la rama en la que estás.
+Elige la rama base entre las ramas locales y las ramas remotas de `origin` en :ui[review.compareTo], en la parte superior de la lista. Al principio es la primera de `next`, `develop`, `dev`, `main` y `master` que tenga el repositorio; si no tiene ninguna, la rama en la que estás.
 
-Cada rama ocupa una fila:
+La lista muestra tanto las ramas locales como las ramas remotas de `origin` (agrupadas cuando hay de los dos tipos). Cada rama ocupa una fila:
 
 - Un icono a la izquierda indica si la rama se puede fusionar en la base sin conflictos o si los daría. Deja el puntero sobre él para ver los detalles.
 - A la derecha, cuántos commits lleva la rama por delante y por detrás de la base. Pone :ui[review.comparing] mientras Spooky compara.
-- La segunda línea muestra la rama remota a la que sigue, o :ui[review.noTracking]. Cuando la rama remota ya no existe, el nombre se pone rojo.
+- La segunda línea muestra, en una rama local, la rama remota a la que sigue (o :ui[review.noTracking], y se pone rojo cuando la rama remota ya no existe), y en una rama remota de `origin`, el nombre del remoto.
 - Cuándo se actualizó la rama por última vez, y la pull request o merge request más reciente de la rama, con su número y un color según su estado.
 
 ## Filtrar y ordenar {#filter}
@@ -37,13 +37,13 @@ El botón de filtro, arriba a la derecha, muestra solo algunas de las ramas:
 
 El botón de ajustes de visualización que hay al lado ordena la lista por :ui[review.sort.name] o :ui[review.sort.date], en orden :ui[review.sort.ascending] o :ui[review.sort.descending]. Spooky recuerda tanto el filtro como el orden.
 
-Para buscar una rama por su nombre, escribe en el campo de búsqueda de la barra de herramientas.
+Con una rama seleccionada, usa el campo de búsqueda de la barra de herramientas para buscar en su comparación: elige un tipo en :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] o :ui[history.search.untilDate]), o filtra archivos en :ui[history.changeset] (:ui[history.search.fileName] o :ui[history.search.path]). Al escribir, cambia automáticamente a la pestaña correspondiente.
 
 ## Detalles {#details}
 
 Selecciona una rama para ver a la derecha cómo queda frente a la base. Arriba se muestran la rama y la base. Cuando la fusión daría conflictos, un botón que hay ahí muestra los archivos.
 
-:ui[compare.commits] muestra los commits que ha hecho la rama desde que se separó de la base. Haz clic en un commit para seleccionarlo, o haz doble clic para abrirlo. :ui[history.changeset] muestra qué cambiaron esos commits. Encima de los dos, un resumen muestra :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] y :ui[review.summary.mergeStatus].
+:ui[compare.commits] muestra los commits que ha hecho la rama desde que se separó de la base. Haz clic en un commit para seleccionarlo, o haz doble clic para abrir sus detalles a página completa, donde se muestra el mensaje completo con su cuerpo y la búsqueda de la barra de herramientas filtra solo por :ui[history.changeset]. :ui[history.changeset] muestra qué cambiaron esos commits. Encima de los dos, un resumen muestra :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] y :ui[review.summary.mergeStatus].
 
 Los archivos de :ui[history.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare). Para mostrar u ocultar los cambios de todos los archivos, haz clic en :ui[history.expandAll] o :ui[history.collapseAll] sobre la lista, o pulsa <kbd>⌃⌘→</kbd> o <kbd>⌃⌘←</kbd>.
 
@@ -53,11 +53,9 @@ Puedes seleccionar varias ramas a la vez, por ejemplo para archivarlas o elimina
 
 ## Trabajar con las ramas {#actions}
 
-Haz clic derecho en una rama para ver el mismo menú que en la barra lateral. Con varias ramas seleccionadas, el menú se aplica a todas.
+Haz clic derecho en una rama para abrir su menú contextual. Las ramas locales tienen el mismo menú que en la barra lateral, y cuando una rama daría conflictos con la base, incluye también :ui[review.resolveConflicts] (Spooky hace checkout de la rama y fusiona la base en ella, y después resuelves los conflictos en la rama; consulta [Resolver conflictos](/guide/work/conflicts/)). Las ramas remotas de `origin` ofrecen acciones remotas para revisarlas u operar con ellas sin hacer checkout antes. Al seleccionar varias ramas del mismo tipo, el menú ofrece acciones para todas. Si seleccionas exactamente dos ramas y al menos una es remota de `origin`, el menú también permite compararlas.
 
-Cuando una rama daría conflictos con la base, su menú tiene también :ui[review.resolveConflicts]. Spooky hace checkout de la rama y fusiona la base en ella. Después resuelves los conflictos en la rama. Consulta [Resolver conflictos](/guide/work/conflicts/).
-
-Para eliminar ramas, selecciónalas y pulsa <kbd>⌘⌫</kbd>, o desliza una fila hacia la izquierda y haz clic en :ui[review.delete]. Spooky pregunta antes, igual que en la barra lateral.
+Para eliminar ramas locales, selecciónalas y pulsa <kbd>⌘⌫</kbd>, o desliza una fila hacia la izquierda y haz clic en :ui[review.delete]. Spooky pregunta antes, igual que en la barra lateral.
 
 ## Sugerencias de archivado {#archive-suggestions}
 

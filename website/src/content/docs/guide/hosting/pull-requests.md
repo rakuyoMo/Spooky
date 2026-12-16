@@ -46,6 +46,8 @@ Select a request to see it on the right. Switch between four views at the top:
 
 Files in :ui[pullRequests.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare).
 
+Once the request’s commits are in your repository, use the toolbar search field to search its commits under :ui[compare.commits] or filter its changed files under :ui[history.changeset]. Typing a search switches to the matching tab automatically. Double-click a commit to open its full-page details, where the full commit message including the body is shown and toolbar search filters only by :ui[history.changeset].
+
 In the conversation, double-click a commit or press <kbd>Return</kbd> to open it. Right-click a commit to copy its hash. Click a link in the text to open it.
 
 :ui[pullRequests.commits] and :ui[pullRequests.changeset] need the request’s commits in your repository. If they aren’t there yet, click :ui[pullRequests.fetch]. Spooky gets them from the remote without changing your branches.

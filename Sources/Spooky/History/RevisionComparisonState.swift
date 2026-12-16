@@ -36,6 +36,9 @@ final class RevisionComparisonState {
     /// 已加载的目标独有提交。
     private(set) var commits: [HistoryCommit] = []
 
+    /// 最近一次未按条件过滤时加载的目标独有提交，搜索提交期间保持稳定。
+    private(set) var unfilteredCommits: [HistoryCommit] = []
+
     /// 还有下一页提交。
     private(set) var hasMoreCommits = false
 
@@ -60,9 +63,25 @@ final class RevisionComparisonState {
     /// 提交列表的选区；换一组版本或结束比较时清空。
     var selectedCommitIDs = Set<String>()
 
-    /// 仅当前变更集的每个文件都展开时成立，忽略残留的其它身份。
+    /// 提交搜索条件，按界面中的顺序；工具栏搜索框对应第一个文字条件。
+    var searchConditions: [HistorySearchCondition] = []
+
+    /// 工具栏搜索框的范围菜单所选的提交搜索种类。
+    var searchScope = HistorySearchCondition.Kind.message
+
+    /// 当前提交列表使用的查询。
+    var query = HistoryQuery()
+
+    /// 当前变更文件搜索的范围；为 nil 时工具栏搜索提交。
+    var fileSearchKind: HistoryFileSearchKind? = nil
+
+    /// 当前变更文件搜索文本。
+    var fileSearchText = ""
+
+    /// 仅当前可见变更集的每个文件都展开时成立，忽略被筛选隐藏的其它身份。
     var allItemsExpanded: Bool {
-        !changes.isEmpty && changes.allSatisfy { expandedPaths.contains($0.path) }
+        let files = filteredChanges
+        return !files.isEmpty && files.allSatisfy { expandedPaths.contains($0.path) }
     }
 
     /// 已读取的文件补丁。
@@ -75,13 +94,29 @@ final class RevisionComparisonState {
     @ObservationIgnored
     private(set) var runner: GitRunner? = nil
 
-    /// 提交、改动与补丁的读取任务，关闭比较时取消。
+    /// 改动与补丁的读取任务，关闭比较时取消。
     @ObservationIgnored
     private var tasks: [Task<Void, Never>] = []
 
+    /// 提交搜索条件变化后的延迟重读，输入期间合并为一次。
+    @ObservationIgnored
+    var searchTask: Task<Void, Never>? = nil
+
+    /// 提交分页的读取任务，仅在重载提交或关闭比较时取消。
+    @ObservationIgnored
+    var commitTasks: [Task<Void, Never>] = []
+
+    /// 搜索重载提交时递增，丢弃旧提交请求结果而不影响已读取的变更集与补丁。
+    @ObservationIgnored
+    var commitsGeneration = 0
+
+    /// 比较范围内的贡献者补全读取任务。
+    @ObservationIgnored
+    var contributorsTask: Task<RepositoryContributors, Error>? = nil
+
     /// 关闭或换一组版本时递增，丢弃迟到的结果。
     @ObservationIgnored
-    private var generation = 0
+    var generation = 0
 
     /// 补丁选项改变时递增，丢弃按旧选项读取的补丁。
     @ObservationIgnored
@@ -100,19 +135,32 @@ final class RevisionComparisonState {
         loadChanges()
     }
 
-    /// 结束比较并取消全部读取。
+    /// 结束比较并取消全部读取，重置全部搜索状态与未过滤提交缓存。
     func close() {
         generation += 1
+        commitsGeneration += 1
 
         for task in tasks {
             task.cancel()
         }
 
         tasks = []
+
+        for task in commitTasks {
+            task.cancel()
+        }
+
+        commitTasks = []
+        searchTask?.cancel()
+        searchTask = nil
+        contributorsTask?.cancel()
+        contributorsTask = nil
+
         base = nil
         target = nil
         runner = nil
         commits = []
+        unfilteredCommits = []
         hasMoreCommits = false
         isLoadingCommits = false
         changes = []
@@ -123,6 +171,11 @@ final class RevisionComparisonState {
         selectedCommitIDs = []
         diffs = [:]
         diffFailures = [:]
+        searchConditions = []
+        searchScope = .message
+        query = HistoryQuery()
+        fileSearchKind = nil
+        fileSearchText = ""
     }
 
     /// 列表滚到底时读取下一页提交。
@@ -132,29 +185,46 @@ final class RevisionComparisonState {
         }
 
         let request = generation
+        let commitRequest = commitsGeneration
         let offset = commits.count
+        let activeQuery = query
         isLoadingCommits = true
 
-        track { [weak self] in
+        let task = Task { @MainActor [weak self] in
             do {
-                let page = try await comparison.commits(offset: offset)
+                let page = try await comparison.commits(offset: offset, query: activeQuery)
 
-                guard let self, generation == request else {
+                guard
+                    let self,
+                    generation == request,
+                    commitsGeneration == commitRequest,
+                    !Task.isCancelled
+                else {
                     return
                 }
 
                 commits += page.commits
                 hasMoreCommits = page.hasMore
+
+                if !activeQuery.isSearching {
+                    unfilteredCommits = commits
+                }
             } catch {
-                self?.report(error, request: request)
+                self?.reportCommit(error, request: request, commitRequest: commitRequest)
             }
 
-            guard let self, generation == request else {
+            guard
+                let self,
+                generation == request,
+                commitsGeneration == commitRequest
+            else {
                 return
             }
 
             isLoadingCommits = false
         }
+
+        commitTasks.append(task)
     }
 
     /// 展开文件时才读取它的补丁；放行大 Diff 只影响这个文件。
@@ -194,6 +264,19 @@ final class RevisionComparisonState {
             }
         }
     }
+}
+
+// MARK: - Actions
+
+extension RevisionComparisonState {
+    /// 当前两侧对应的比较服务。
+    var comparison: RevisionComparison? {
+        guard let runner, let base, let target else {
+            return nil
+        }
+
+        return RevisionComparison(runner: runner, base: base.id, target: target.id)
+    }
 
     /// 上下文行数或忽略空白改变后丢弃已读的补丁，重新读取展开的文件。
     func reloadDiffs() {
@@ -206,12 +289,19 @@ final class RevisionComparisonState {
         }
     }
 
-    /// 全部展开时逐个读取补丁，全部收起不丢弃已读的补丁。
+    /// 全部展开时逐个读取可见文件补丁，全部收起不丢弃已读的补丁；文件搜索生效时仅操作当前可见文件。
     func expandAll(_ expanded: Bool) {
-        expandedPaths = expanded ? Set(changes.map(\.path)) : []
+        let files = filteredChanges
+        let paths = Set(files.map(\.path))
+
+        if hasActiveFileSearch {
+            expandedPaths = expanded ? expandedPaths.union(paths) : expandedPaths.subtracting(paths)
+        } else {
+            expandedPaths = expanded ? paths : []
+        }
 
         if expanded {
-            for file in changes {
+            for file in files {
                 loadDiff(file.path)
             }
         }
@@ -226,20 +316,26 @@ final class RevisionComparisonState {
 
         return CommitFileDiffDescriptor(commit: target.id, file: file, base: base.id)
     }
+
+    /// 取消进行中的提交分页并清空提交列表状态，供搜索重载前复位。
+    func resetCommitsForReload() {
+        commitsGeneration += 1
+
+        for task in commitTasks {
+            task.cancel()
+        }
+
+        commitTasks = []
+        commits = []
+        hasMoreCommits = false
+        isLoadingCommits = false
+        failure = nil
+    }
 }
 
 // MARK: - Private
 
 extension RevisionComparisonState {
-    /// 当前两侧对应的比较服务。
-    private var comparison: RevisionComparison? {
-        guard let runner, let base, let target else {
-            return nil
-        }
-
-        return RevisionComparison(runner: runner, base: base.id, target: target.id)
-    }
-
     /// 读取全部改动；文件数不超过自动展开阈值时全部展开。
     private func loadChanges() {
         guard let comparison else {
@@ -276,12 +372,21 @@ extension RevisionComparisonState {
         }
     }
 
-    /// 登记读取任务，关闭比较时一起取消。
+    /// 登记改动与补丁读取任务，关闭比较时一起取消。
     private func track(_ operation: @escaping @MainActor () async -> Void) {
         tasks.append(Task { await operation() })
     }
 
-    /// 读取失败保留可复制的诊断；被取消或已过期的请求不报告。
+    /// 提交分页读取失败保留可复制的诊断；被取消或已过期的请求不报告。
+    private func reportCommit(_ error: Error, request: Int, commitRequest: Int) {
+        guard generation == request, commitsGeneration == commitRequest, !Task.isCancelled else {
+            return
+        }
+
+        failure = CoreFailure(error: error, opening: false, location: runner?.location)
+    }
+
+    /// 改动读取失败保留可复制的诊断；被取消或已过期的请求不报告。
     private func report(_ error: Error, request: Int) {
         guard generation == request, !Task.isCancelled else {
             return

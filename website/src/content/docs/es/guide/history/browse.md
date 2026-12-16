@@ -82,9 +82,11 @@ Pulsa <kbd>Esc</kbd> para salir del campo de búsqueda. La lista sigue filtrada.
 
 ## Filtrar los archivos de un commit seleccionado {#file-search}
 
-La sección :ui[history.search.file], independiente al final del menú de la lupa, filtra los archivos modificados en el commit seleccionado. Elige :ui[history.search.fileName] para buscar el nombre completo del archivo, incluida la extensión, o :ui[history.search.path] para buscar la ruta de su carpeta padre. Ambas opciones buscan una subcadena literal sin distinguir mayúsculas y minúsculas. Por ejemplo, `.sql` coincide con un nombre de archivo y `Tests/` con una carpeta padre. El texto se conserva al cambiar de tipo. Haz clic en × o borra el campo de búsqueda para volver a mostrar todos los archivos. Si no hay coincidencias, la lista de cambios muestra :ui[history.search.noFiles].
+La sección :ui[history.changeset], independiente al final del menú de la lupa, filtra los archivos modificados en el commit seleccionado. Elige :ui[history.search.fileName] para buscar el nombre completo del archivo, incluida la extensión, o :ui[history.search.path] para buscar la ruta de su carpeta padre. Ambas opciones buscan una subcadena literal sin distinguir mayúsculas y minúsculas. Por ejemplo, `.sql` coincide con un nombre de archivo y `Tests/` con una carpeta padre. El texto se conserva al cambiar de tipo. Haz clic en × o borra el campo de búsqueda para volver a mostrar todos los archivos. Si no hay coincidencias, la lista de cambios muestra :ui[history.search.noFiles].
 
 La opción :ui[history.search.file] de la sección :ui[history.title] anterior sigue filtrando los commits según los archivos que cambiaron.
+
+Al abrir los detalles de un commit a página completa, se muestra el mensaje completo con su cuerpo y el menú de búsqueda de la barra de herramientas conserva solo la sección :ui[history.changeset].
 
 ::screenshot[El campo de búsqueda de la barra de herramientas filtra por nombre los archivos modificados del commit seleccionado.]{name="history-file-search" frame="window"}
 

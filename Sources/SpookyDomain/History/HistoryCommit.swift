@@ -51,6 +51,27 @@ public struct HistoryCommit: Sendable, Equatable, Identifiable {
     /// 列表只展示第一行，详情保留全文。
     public var subject: String { String(message.prefix { $0 != "\n" }) }
 
+    /// 标题之外的提交正文；没有正文或只有空白时为 nil。
+    public var body: String? {
+        let lines = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+
+        guard lines.count > 1 else {
+            return nil
+        }
+
+        let body = lines.dropFirst()
+        let content = body.drop(while: { $0.allSatisfy(\.isWhitespace) })
+            .reversed()
+            .drop(while: { $0.allSatisfy(\.isWhitespace) })
+            .reversed()
+
+        guard !content.isEmpty else {
+            return nil
+        }
+
+        return content.joined(separator: "\n")
+    }
+
     /// 短哈希只用于显示，动作始终使用完整对象标识。
     public var shortID: String { String(id.prefix(8)) }
 

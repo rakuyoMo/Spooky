@@ -161,7 +161,7 @@ export function renderActions(context: RenderContext): string {
     );
 }
 
-/** 工具栏搜索菜单中的文件范围与输入框。 */
+/** 工具栏搜索菜单中的变更集范围与输入框。 */
 function renderHistoryFileSearch({ ui, text }: RenderContext): string {
     const scopes = [
         ['fileName', 'history.search.fileName'],
@@ -183,8 +183,8 @@ function renderHistoryFileSearch({ ui, text }: RenderContext): string {
 
     return (
         `<div class="sd-history-file-search">` +
-        `<span class="sd-history-file-search-title">${esc(text.t('history.search.file'))}</span>` +
-        `<span class="sd-segments" role="group" aria-label="${esc(text.t('history.search.file'))}">${options}</span>` +
+        `<span class="sd-history-file-search-title">${esc(text.t('history.changeset'))}</span>` +
+        `<span class="sd-segments" role="group" aria-label="${esc(text.t('history.changeset'))}">${options}</span>` +
         `<input type="search" class="sd-history-file-search-input" data-input="history-file-query" ` +
         `placeholder="${esc(text.t(placeholder))}" aria-label="${esc(text.t(placeholder))}">` +
         `</div>`

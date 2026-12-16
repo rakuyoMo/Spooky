@@ -1616,7 +1616,7 @@
 /* 分支整理、批量与自动归档、与基准分支比较、完全合并与陈旧提示、Update Branch。 */
 "review.title" = "分支整理";
 "review.show" = "顯示分支整理";
-"review.compareTo" = "本地分支對照：";
+"review.compareTo" = "分支對照：";
 "review.noBase" = "沒有分支";
 "review.filter" = "篩選分支";
 "review.filterHeading" = "篩選";

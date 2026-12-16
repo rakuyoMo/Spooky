@@ -13,7 +13,6 @@ extension BranchesReviewTests {
         let review = session.branchesReview
         let ids = review.items(
             conditions: [:],
-            search: "",
             order: BranchesReviewOrder(filter: .all, sort: .name, ascending: true),
             staleMonths: 3
         )
@@ -52,31 +51,49 @@ extension BranchesReviewTests {
 // MARK: - Helpers
 
 extension BranchesReviewTests {
-    /// 基准菜单：顶部过滤框，当前基准、分隔线，其它本地分支按原顺序；过滤后只留名字含这段文字的分支。
+    /// 基准菜单：顶部过滤框，当前基准、分隔线、本地分支、分隔线、远端分支；某组无剩余项时不生成多余分隔线；过滤与恢复正常。
     private func checkBaseMenu(session: RepositorySession) throws {
         let branches = session.history.branches.filter(\.isLocal)
         let base = try #require(session.branchesReview.base)
         let menu = ReferenceFilterMenu()
+        let localEntries = branches.map { ReferenceFilterMenu.Entry(id: $0.id, title: $0.name) }
+        let remoteEntries = [
+            ReferenceFilterMenu.Entry(id: "refs/remotes/origin/main", title: "origin/main"),
+            ReferenceFilterMenu.Entry(id: "refs/remotes/origin/feature", title: "origin/feature"),
+        ]
+        let baseEntry = ReferenceFilterMenu.Entry(id: base.id, title: base.name)
 
-        menu.rebuild(
-            entries: branches.map { ReferenceFilterMenu.Entry(id: $0.id, title: $0.name) },
-            current: ReferenceFilterMenu.Entry(id: base.id, title: base.name),
-            emptyTitle: ""
-        )
-
-        let items = menu.menu.items
-        #expect(items.first?.view != nil)
-
+        // 单组（Reflog 等调用路径）
+        menu.rebuild(groups: [localEntries], current: baseEntry, emptyTitle: "")
+        #expect(menu.menu.items.first?.view != nil)
         #expect(
-            items.dropFirst().map { $0.isSeparatorItem ? "|" : $0.title }
+            menu.menu.items.dropFirst().map { $0.isSeparatorItem ? "|" : $0.title }
                 == [base.name, "|"] + branches.filter { $0.id != base.id }.map(\.name)
         )
 
+        // 双组：搜索、选中分支、分隔线、本地分支、分隔线、远端分支
+        let otherLocals = branches.filter { $0.id != base.id }.map(\.name)
+        menu.rebuild(groups: [localEntries, remoteEntries], current: baseEntry, emptyTitle: "")
+        #expect(
+            menu.menu.items.dropFirst().map { $0.isSeparatorItem ? "|" : $0.title }
+                == [base.name, "|"] + otherLocals + ["|", "origin/main", "origin/feature"]
+        )
+
         menu.filter("CON")
-        #expect(items.dropFirst().filter { !$0.isHidden }.map(\.title) == ["conflict"])
+        #expect(menu.menu.items.dropFirst().filter { !$0.isHidden }.map(\.title) == ["conflict"])
 
         menu.filter("")
-        #expect(items.allSatisfy { !$0.isHidden })
+        #expect(menu.menu.items.allSatisfy { !$0.isHidden })
+
+        // 某组仅剩当前选中项或为空时，不产生连续或悬空分隔线
+        menu.rebuild(groups: [[baseEntry], remoteEntries], current: baseEntry, emptyTitle: "")
+        #expect(
+            menu.menu.items.dropFirst().map { $0.isSeparatorItem ? "|" : $0.title }
+                == [base.name, "|", "origin/main", "origin/feature"]
+        )
+
+        menu.rebuild(groups: [[baseEntry], []], current: baseEntry, emptyTitle: "")
+        #expect(menu.menu.items.dropFirst().map { $0.isSeparatorItem ? "|" : $0.title } == [base.name])
     }
 
     /// 轻扫删除：当前分支不打开删除确认，其它分支打开与右键删除相同的确认。

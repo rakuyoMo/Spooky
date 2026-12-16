@@ -1616,7 +1616,7 @@
 /* 分支整理、批量与自动归档、与基准分支比较、完全合并与陈旧提示、Update Branch。 */
 "review.title" = "브랜치 검토";
 "review.show" = "브랜치 검토 보기";
-"review.compareTo" = "로컬 브랜치 비교 대상:";
+"review.compareTo" = "브랜치 비교 대상:";
 "review.noBase" = "브랜치 없음";
 "review.filter" = "브랜치 필터";
 "review.filterHeading" = "필터";

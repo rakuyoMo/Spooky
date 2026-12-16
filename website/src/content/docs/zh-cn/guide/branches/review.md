@@ -1,9 +1,9 @@
 ---
 title: "分支整理"
-description: "把本地分支和一个基准分支比较，找出可以清理的分支，参考归档建议，以及自动归档分支。"
+description: "把本地分支和 origin 远端分支与基准分支比较，无需检出即可查看与评审，参考归档建议，以及自动归档分支。"
 ---
 
-分支整理列出你的本地分支，把每一个都和一个基准分支比较。哪些分支可以合并、哪些会冲突、哪些已经陈旧、哪些的远端分支已经不在了，一眼就能看到。这样你就能决定合并、归档还是删除。
+分支整理列出你的本地分支和 `origin` 远端分支，把每一个都和一个基准分支比较。不用先检出远端分支，就能直接查看与评审；哪些分支可以合并、哪些会冲突、哪些已经陈旧、哪些的远端分支已经不在了，一眼就能看到。这样你就能决定评审、合并、归档还是删除。
 
 想打开它，点侧边栏顶部的 :ui[review.title]，或者选 :ui[menu.view > review.show]（<kbd>⌘5</kbd>）。
 
@@ -16,13 +16,13 @@ description: "把本地分支和一个基准分支比较，找出可以清理的
 
 ## 列表 {#list}
 
-在列表顶部的 :ui[review.compareTo] 里选基准分支。一开始是仓库里有的 `next`、`develop`、`dev`、`main`、`master` 中排在最前的一个，都没有时是当前所在的分支。
+在列表顶部的 :ui[review.compareTo] 下拉菜单里选基准分支，本地分支与 `origin` 远端分支都可以作为基准。一开始是仓库里有的 `next`、`develop`、`dev`、`main`、`master` 中排在最前的一个，都没有时是当前所在的分支。
 
-每个分支一行：
+列表会同时列出本地分支与 `origin` 远端分支（两种都有时会分组显示），每个分支一行：
 
 - 左边的图标说明这个分支能不能干净地并入基准，还是会产生冲突。把指针停在上面可以看到说明。
 - 右边是这个分支比基准领先、落后几个提交。Spooky 比较时显示 :ui[review.comparing]。
-- 第二行是它跟踪的远端分支，没有时写 :ui[review.noTracking]。远端分支已经不在时，名字会变红。
+- 第二行显示本地分支跟踪的远端分支（没有时写 :ui[review.noTracking]，远端分支已经不在时名字会变红），或显示 `origin` 远端分支所在的远端名称。
 - 分支最后更新的时间，以及这个分支最近的 Pull Request 或 Merge Request，带着编号和表示状态的颜色。
 
 ## 筛选与排序 {#filter}
@@ -37,13 +37,13 @@ description: "把本地分支和一个基准分支比较，找出可以清理的
 
 旁边的视图设置按钮可以按 :ui[review.sort.name] 或 :ui[review.sort.date] 排序，按 :ui[review.sort.ascending] 或 :ui[review.sort.descending] 排列。筛选和排序 Spooky 都会记住。
 
-想按名字找分支，在工具栏的搜索框里输入。
+选中一个分支后，可以在工具栏的搜索框里搜索它的比较结果：在放大镜菜单里选 :ui[compare.commits] 下的范围（:ui[history.search.message]、:ui[history.search.author]、:ui[history.search.committer]、:ui[history.search.file]、:ui[history.search.hash]、:ui[history.search.sinceDate] 或 :ui[history.search.untilDate]），或选 :ui[history.changeset] 下的文件范围（:ui[history.search.fileName] 或 :ui[history.search.path]）。输入搜索时，Spooky 会自动切到对应的页签。
 
 ## 详情 {#details}
 
 选中一个分支，右边会显示它和基准的比较。顶部写着分支和基准。并入会冲突时，那里有一个按钮列出冲突的文件。
 
-:ui[compare.commits] 列出这个分支从基准分出来之后的提交。点一下可以选中提交，连按可以打开它。:ui[history.changeset] 显示这些提交改了什么。两者上方的摘要写着 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 与 :ui[review.summary.mergeStatus]。
+:ui[compare.commits] 列出这个分支从基准分出来之后的提交。点一下可以选中提交，连按可以打开整页提交详情，查看完整的提交说明（含正文），此时工具栏搜索仅按 :ui[history.changeset] 筛选文件。:ui[history.changeset] 显示这些提交改了什么。两者上方的摘要写着 :ui[review.summary.contributors]、:ui[review.summary.updated]、:ui[review.summary.tracking] 与 :ui[review.summary.mergeStatus]。
 
 :ui[history.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。点列表上方的 :ui[history.expandAll] 或 :ui[history.collapseAll]，或者按 <kbd>⌃⌘→</kbd> 或 <kbd>⌃⌘←</kbd>，可以展开或收起所有文件的改动。
 
@@ -53,11 +53,9 @@ description: "把本地分支和一个基准分支比较，找出可以清理的
 
 ## 处理分支 {#actions}
 
-右键点按一个分支，菜单和侧边栏里的一样。选中了几个分支时，菜单作用于全部所选。
+右键点按一个分支可以看到对应的菜单。本地分支和侧边栏里的菜单一样，分支和基准会冲突时还多一项 :ui[review.resolveConflicts]（Spooky 会检出这个分支并把基准合并进来，然后你在分支上解决冲突，见 [解决冲突](/guide/work/conflicts/)）；`origin` 远端分支提供远端分支的右键操作与评审，不用先检出。选中几个同类分支时，菜单会提供适用于全部所选项的操作。恰好选中两个分支且其中至少一个是 `origin` 远端分支时，菜单还可以比较它们。
 
-分支和基准会冲突时，菜单里还有 :ui[review.resolveConflicts]。Spooky 会检出这个分支，把基准合并进来。然后你在分支上解决冲突，见 [解决冲突](/guide/work/conflicts/)。
-
-想删除分支，选中后按 <kbd>⌘⌫</kbd>，或者在一行上向左轻扫，点 :ui[review.delete]。和在侧边栏里一样，Spooky 会先问一下。
+想删除本地分支，选中后按 <kbd>⌘⌫</kbd>，或者在一行上向左轻扫，点 :ui[review.delete]。和在侧边栏里一样，Spooky 会先问一下。
 
 ## 归档建议 {#archive-suggestions}
 

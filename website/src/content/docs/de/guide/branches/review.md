@@ -1,9 +1,9 @@
 ---
 title: "Branch-Übersicht"
-description: "Lokale Branches mit einem Basis-Branch vergleichen, Kandidaten zum Aufräumen finden, Archivierungsvorschlägen folgen und Branches automatisch archivieren."
+description: "Lokale Branches und origin-Remote-Branches mit einem Basis-Branch vergleichen, ohne Checkout prüfen, Archivierungsvorschlägen folgen und Branches automatisch archivieren."
 ---
 
-Die Branch-Übersicht listet Ihre lokalen Branches auf und vergleicht jeden mit einem Basis-Branch. Sie zeigt, welche Branches sich zusammenführen lassen, welche Konflikte ergäben, welche veraltet sind und welche ihren Remote-Branch verloren haben. So entscheiden Sie leichter, was Sie zusammenführen, archivieren oder löschen.
+Die Branch-Übersicht listet Ihre lokalen Branches und `origin`-Remote-Branches auf und vergleicht jeden mit einem Basis-Branch. Sie können Remote-Branches direkt ansehen und prüfen, ohne sie vorher auszuchecken, und sehen, welche Branches sich zusammenführen lassen, welche Konflikte ergäben, welche veraltet sind und welche ihren Remote-Branch verloren haben. So entscheiden Sie leichter, was Sie prüfen, zusammenführen, archivieren oder löschen.
 
 Um sie zu öffnen, klicken Sie oben in der Seitenleiste auf :ui[review.title] oder wählen Sie :ui[menu.view > review.show] (<kbd>⌘5</kbd>).
 
@@ -16,13 +16,13 @@ Um sie zu öffnen, klicken Sie oben in der Seitenleiste auf :ui[review.title] od
 
 ## Die Liste {#list}
 
-Wählen Sie den Basis-Branch oben in der Liste unter :ui[review.compareTo]. Anfangs ist das der erste von `next`, `develop`, `dev`, `main` und `master`, den das Repository hat, sonst der Branch, auf dem Sie sich befinden.
+Wählen Sie den Basis-Branch oben in der Liste unter :ui[review.compareTo] aus lokalen Branches oder `origin`-Remote-Branches. Anfangs ist das der erste von `next`, `develop`, `dev`, `main` und `master`, den das Repository hat, sonst der Branch, auf dem Sie sich befinden.
 
-Jeder Branch bekommt eine Zeile:
+Die Liste zeigt sowohl lokale Branches als auch `origin`-Remote-Branches (gruppiert, wenn beide vorhanden sind). Jeder Branch bekommt eine Zeile:
 
 - Ein Symbol links sagt, ob sich der Branch ohne Konflikte in die Basis zusammenführen lässt oder zu Konflikten führen würde. Bewegen Sie den Zeiger darauf, um Details zu sehen.
 - Rechts steht, wie viele Commits der Branch der Basis voraus ist und wie viele er zurückliegt. Während Spooky vergleicht, steht dort :ui[review.comparing].
-- Die zweite Zeile zeigt den Remote-Branch, den er verfolgt, oder :ui[review.noTracking]. Wenn der Remote-Branch nicht mehr existiert, wird der Name rot.
+- Die zweite Zeile zeigt bei einem lokalen Branch den verfolgten Remote-Branch (oder :ui[review.noTracking]; existiert der Remote-Branch nicht mehr, wird der Name rot), bei einem `origin`-Remote-Branch den Namen des Remotes.
 - Wann der Branch zuletzt aktualisiert wurde, und der neueste Pull Request oder Merge Request für den Branch, mit seiner Nummer und einer Farbe für seinen Status.
 
 ## Filtern und sortieren {#filter}
@@ -37,13 +37,13 @@ Die Filtertaste oben rechts zeigt nur einen Teil der Branches:
 
 Die Taste für die Darstellungsoptionen daneben sortiert die Liste nach :ui[review.sort.name] oder :ui[review.sort.date], in der Reihenfolge :ui[review.sort.ascending] oder :ui[review.sort.descending]. Spooky merkt sich Filter und Reihenfolge.
 
-Um einen Branch nach Namen zu finden, tippen Sie in das Suchfeld in der Symbolleiste.
+Wenn ein Branch ausgewählt ist, durchsuchen Sie seinen Vergleich über das Suchfeld in der Symbolleiste: Wählen Sie im Lupenmenü einen Bereich unter :ui[compare.commits] (:ui[history.search.message], :ui[history.search.author], :ui[history.search.committer], :ui[history.search.file], :ui[history.search.hash], :ui[history.search.sinceDate] oder :ui[history.search.untilDate]) oder unter :ui[history.changeset] (:ui[history.search.fileName] oder :ui[history.search.path]). Sobald Sie tippen, wechselt Spooky automatisch zum passenden Tab.
 
 ## Details {#details}
 
 Wählen Sie einen Branch aus, um rechts den Vergleich mit der Basis zu sehen. Oben stehen der Branch und die Basis. Wenn ein Merge Konflikte ergäbe, listet eine Taste dort die Dateien auf.
 
-:ui[compare.commits] listet die Commits auf, die der Branch seit der Abzweigung von der Basis erstellt hat. Klicken Sie auf einen Commit, um ihn auszuwählen, oder doppelklicken Sie darauf, um ihn zu öffnen. :ui[history.changeset] zeigt, was diese Commits geändert haben. Über beiden zeigt eine Zusammenfassung :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] und :ui[review.summary.mergeStatus].
+:ui[compare.commits] listet die Commits auf, die der Branch seit der Abzweigung von der Basis erstellt hat. Klicken Sie auf einen Commit, um ihn auszuwählen, oder doppelklicken Sie darauf, um die Ganzseiten-Commit-Details zu öffnen; dort wird die vollständige Commit-Nachricht samt Textkörper angezeigt und die Symbolleistensuche filtert nur noch nach :ui[history.changeset]. :ui[history.changeset] zeigt, was diese Commits geändert haben. Über beiden zeigt eine Zusammenfassung :ui[review.summary.contributors], :ui[review.summary.updated], :ui[review.summary.tracking] und :ui[review.summary.mergeStatus].
 
 Die Dateien in :ui[history.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare). Um die Änderungen aller Dateien ein- oder auszublenden, klicken Sie über der Liste auf :ui[history.expandAll] oder :ui[history.collapseAll], oder drücken Sie <kbd>⌃⌘→</kbd> oder <kbd>⌃⌘←</kbd>.
 
@@ -53,11 +53,9 @@ Sie können mehrere Branches gleichzeitig auswählen, etwa um sie gemeinsam zu a
 
 ## Mit Branches arbeiten {#actions}
 
-Ein Rechtsklick auf einen Branch öffnet dasselbe Menü wie in der Seitenleiste. Sind mehrere Branches ausgewählt, gilt das Menü für alle.
+Ein Rechtsklick auf einen Branch öffnet das passende Kontextmenü. Lokale Branches haben dasselbe Menü wie in der Seitenleiste; stünde der Branch mit der Basis in Konflikt, enthält es außerdem :ui[review.resolveConflicts] (Spooky checkt den Branch aus und führt die Basis in ihn zusammen, anschließend lösen Sie die Konflikte auf dem Branch; siehe [Konflikte lösen](/guide/work/conflicts/)). `origin`-Remote-Branches bieten Remote-Aktionen zum Prüfen und Weiterarbeiten ohne vorheriges Auschecken. Sind mehrere gleichartige Branches ausgewählt, gelten die passenden Aktionen für alle. Bei genau zwei ausgewählten Branches enthält das Menü auch den Vergleich, sofern mindestens einer davon ein `origin`-Remote-Branch ist.
 
-Wenn ein Branch mit der Basis in Konflikt stünde, enthält sein Menü außerdem :ui[review.resolveConflicts]. Spooky checkt den Branch aus und führt die Basis in ihn zusammen. Dann lösen Sie die Konflikte auf dem Branch. Siehe [Konflikte lösen](/guide/work/conflicts/).
-
-Um Branches zu löschen, wählen Sie sie aus und drücken Sie <kbd>⌘⌫</kbd>, oder streichen Sie auf einer Zeile nach links und klicken Sie auf :ui[review.delete]. Spooky fragt zuerst nach, wie in der Seitenleiste.
+Um lokale Branches zu löschen, wählen Sie sie aus und drücken Sie <kbd>⌘⌫</kbd>, oder streichen Sie auf einer Zeile nach links und klicken Sie auf :ui[review.delete]. Spooky fragt zuerst nach, wie in der Seitenleiste.
 
 ## Archivierungsvorschläge {#archive-suggestions}
 

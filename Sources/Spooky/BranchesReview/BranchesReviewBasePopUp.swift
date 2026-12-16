@@ -7,7 +7,10 @@ import SwiftUI
 /// 基准分支的弹出按钮，带上下箭头；宽度不够时先截断按钮上的分支名，让表头的说明与右侧两个按钮保持完整。
 struct BranchesReviewBasePopUp: NSViewRepresentable {
     /// 全部本地分支，按显示顺序。
-    let branches: [RepositoryReference]
+    let localBranches: [RepositoryReference]
+
+    /// 可供对照的 `origin` 远端分支，按显示顺序。
+    let remoteBranches: [RepositoryReference]
 
     /// 当前基准；没有时按钮写 No Branches。
     let base: RepositoryReference?
@@ -37,7 +40,10 @@ struct BranchesReviewBasePopUp: NSViewRepresentable {
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.select = select
         context.coordinator.rebuild(
-            entries: branches.map { ReferenceFilterMenu.Entry(id: $0.id, title: $0.name) },
+            groups: [
+                localBranches.map { ReferenceFilterMenu.Entry(id: $0.id, title: $0.name) },
+                remoteBranches.map { ReferenceFilterMenu.Entry(id: $0.id, title: $0.name) },
+            ],
             current: base.map { ReferenceFilterMenu.Entry(id: $0.id, title: $0.name) },
             emptyTitle: AppLocalization.text("review.noBase")
         )

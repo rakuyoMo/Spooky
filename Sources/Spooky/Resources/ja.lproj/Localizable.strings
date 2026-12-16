@@ -1616,7 +1616,7 @@
 /* 分支整理、批量与自动归档、与基准分支比较、完全合并与陈旧提示、Update Branch。 */
 "review.title" = "ブランチの整理";
 "review.show" = "ブランチの整理を表示";
-"review.compareTo" = "ローカルブランチの比較先：";
+"review.compareTo" = "ブランチの比較先：";
 "review.noBase" = "ブランチなし";
 "review.filter" = "ブランチを絞り込む";
 "review.filterHeading" = "フィルタ";
