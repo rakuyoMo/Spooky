@@ -134,6 +134,10 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 **主要改动：**
 
 - **引擎状态机迁移**：将 `SpookyEngine` 全部模块（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、Diff 分块行选、书签树、Activity 归档与基准、自动获取、托管账号与凭据匹配、分支整理、PR 状态缓存、主题与工具栏按钮存储）以及 `Spooky/Session/` 中的跨平台会话编排逻辑统一迁入 Rust。
+- **引擎与会话之外的跨平台规则**：下列逻辑不在 `SpookyEngine` 与 `Spooky/Session/` 中，同样迁入 Rust：
+  - SSH 主机配置：`SpookyDomain` 中 `~/.ssh/config` 的解析与按行编辑（`SSHConfigFile`、`SSHConfigLine`、`SSHHostAlias`）、`SpookyMacAdapters` 中这份文件的读写，以及 SSH Hosts 设置页的重新读取与写入前核对（`SSHHostsModel`）。
+  - 诊断报告与崩溃报告离开本机前的脱敏（`DiagnosticRedactor`）。
+  - 后退 / 前进、窗口恢复与 `spooky://` 链接共用的视图引用及其字符串编码（`ViewReference`）。
 - **跨平台运行时替换**：
   - 文件监听使用 Rust `notify`（统一 macOS FSEvents、Windows `ReadDirectoryChangesW` 与 Linux `inotify`）。
   - 语法高亮使用 `tree-sitter` 或 `syntect` 替代 Apple `JavaScriptCore` + highlight.js，保留主题颜色键 `SyntaxStyle` 兼容。
