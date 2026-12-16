@@ -171,7 +171,7 @@ Spooky 没有单独的编辑器设置。想用别的 App 打开文件，在工�
 
 ## 终端 {#terminal}
 
-:ui[settings.general] 页的 :ui[settings.terminal] 决定 :ui[action.openTerminal] 用哪个 App。Spooky 支持 Terminal、iTerm、Warp、Ghostty、WezTerm、Otty 与 Rex，菜单里只列出已安装的。起初用 Terminal。
+:ui[settings.general] 页的 :ui[settings.terminal] 决定 :ui[action.openTerminal] 用哪个 App。Spooky 支持 Terminal、iTerm、Warp、Ghostty、WezTerm、Otty 与 Rex，菜单里列出已安装的，以及你添加的其他终端。起初用 Terminal。
 
 ::screenshot[Spooky 设置的通用页，终端选项已选中 Rex。]{name="settings-terminal" frame="closeup"}
 
@@ -190,6 +190,29 @@ Spooky 没有单独的编辑器设置。想用别的 App 打开文件，在工�
 选用 [Rex](https://www.superlogical.com/rex) 时，本机文件夹在 Rex 的标签页里打开。打开服务器仓库时，Rex 会新建一个本机会话，用已有的主机别名经 SSH 连接。打开服务器仓库需要 Rex 0.1.0-preview.28 或更高版本。
 
 Spooky 第一次打开 Terminal、iTerm 或用 Rex 打开服务器仓库时，macOS 会询问是否允许自动化控制。不允许的话，Spooky 会显示 :ui[error.terminal]。之后想允许，选 **苹果菜单 › 系统设置 › 隐私与安全性 › 自动化**，在 Spooky 下面打开那个 App。
+
+### 其他终端 {#other-terminal}
+
+想用不在列表里的终端，在菜单里选 :ui[settings.terminal.other]。点 :ui[customTerminal.choose] 选好 App，再分别为本机仓库和服务器仓库选择 Spooky 打开它的方式：
+
+| 方式 | 作用 |
+|---|---|
+| :ui[customTerminal.method.openDirectory] | 把文件夹交给 App，就像把文件夹拖到 App 的图标上。只用于本机仓库。 |
+| :ui[customTerminal.method.runProgram] | 用你填的参数运行一个程序。选好 App 时，程序会填成这个 App 自己的可执行文件。 |
+| :ui[customTerminal.method.launchOnly] | 只打开 App。 |
+
+参数里的 `{directory}` 换成这台 Mac 上的文件夹，`{command}` 换成登录服务器并进入文件夹的 SSH 命令。它们各自作为一个完整的参数传入，含空格或引号也一样，所以不用再加引号。参数按空格切开，里面的引号不做解析。
+
+比如 Alacritty，两边都选 :ui[customTerminal.method.runProgram]：
+
+- :ui[customTerminal.local] `--working-directory {directory}`
+- :ui[customTerminal.remote] `-e /bin/sh -c {command}`
+
+::screenshot[为 Alacritty 设置的其他终端对话框。本机仓库与服务器仓库都选了 “运行程序”，启动程序是 Alacritty.app 里的可执行文件，参数分别是 `--working-directory {directory}` 与 `-e /bin/sh -c {command}`。按钮是 “取消” 与 “保存”。]{name="settings-terminal-other" frame="dialog"}
+
+选 :ui[customTerminal.method.launchOnly] 时，:ui[action.openTerminal] 会先显示文件夹路径（服务器仓库是 SSH 命令）和复制按钮。从那里打开终端，再粘贴进去。
+
+Spooky 只保存一个其他终端。要修改，再选一次 :ui[settings.terminal.other]。
 
 ## 访达 {#finder}
 

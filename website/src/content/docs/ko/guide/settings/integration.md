@@ -171,7 +171,7 @@ Spooky에는 편집기 설정이 따로 없습니다. 파일을 다른 앱에서
 
 ## 터미널 {#terminal}
 
-:ui[settings.general] 페이지의 :ui[settings.terminal]에서 :ui[action.openTerminal]에 쓸 앱을 고릅니다. Spooky는 터미널, iTerm, Warp, Ghostty, WezTerm, Otty, Rex와 함께 동작합니다. 메뉴에는 설치된 앱이 나옵니다. 처음에는 터미널을 사용합니다.
+:ui[settings.general] 페이지의 :ui[settings.terminal]에서 :ui[action.openTerminal]에 쓸 앱을 고릅니다. Spooky는 터미널, iTerm, Warp, Ghostty, WezTerm, Otty, Rex와 함께 동작합니다. 메뉴에는 설치된 앱과 추가한 기타 터미널이 나옵니다. 처음에는 터미널을 사용합니다.
 
 ::screenshot[Spooky 설정의 일반 페이지에서 터미널로 Rex를 선택한 모습.]{name="settings-terminal" frame="closeup"}
 
@@ -190,6 +190,29 @@ Spooky에는 편집기 설정이 따로 없습니다. 파일을 다른 앱에서
 [Rex](https://www.superlogical.com/rex)를 선택하면 이 Mac의 폴더가 Rex 탭에서 열립니다. 서버 저장소의 경우 Rex에서 새 로컬 세션을 만들고 기존 호스트 별칭으로 SSH 연결을 엽니다. 서버 저장소를 열려면 Rex 0.1.0-preview.28 이상이 필요합니다.
 
 Spooky가 터미널이나 iTerm을 처음 열거나 Rex에서 서버 저장소를 처음 열 때 macOS가 자동화 권한을 요청합니다. 허용하지 않으면 Spooky가 :ui[error.terminal]을 표시합니다. 나중에 허용하려면 **Apple 메뉴 › 시스템 설정 › 개인정보 보호 및 보안 › 자동화**로 이동해 Spooky 아래의 앱을 켭니다.
+
+### 기타 터미널 {#other-terminal}
+
+목록에 없는 터미널을 쓰려면 메뉴에서 :ui[settings.terminal.other]를 선택합니다. :ui[customTerminal.choose]를 눌러 앱을 고른 다음, 로컬 저장소와 서버 저장소 각각에 대해 Spooky가 앱을 여는 방식을 고릅니다.
+
+| 방식 | 하는 일 |
+|---|---|
+| :ui[customTerminal.method.openDirectory] | 폴더를 앱에 넘깁니다. 앱 아이콘에 폴더를 놓는 것과 같습니다. 로컬 저장소에서만 쓸 수 있습니다. |
+| :ui[customTerminal.method.runProgram] | 입력한 인수로 프로그램을 실행합니다. 앱을 고르면 프로그램에 그 앱의 실행 파일이 채워집니다. |
+| :ui[customTerminal.method.launchOnly] | 앱만 엽니다. |
+
+인수의 `{directory}`는 이 Mac의 폴더로, `{command}`는 서버에 로그인해 폴더로 이동하는 SSH 명령으로 바뀝니다. 공백이나 따옴표가 들어 있어도 각각 하나의 완전한 인수로 전달되므로 따옴표로 감싸지 않아도 됩니다. 인수는 공백으로 나뉘고, 그 안의 따옴표는 해석하지 않습니다.
+
+예를 들어 Alacritty는 양쪽 모두 :ui[customTerminal.method.runProgram]을 선택합니다.
+
+- :ui[customTerminal.local] `--working-directory {directory}`
+- :ui[customTerminal.remote] `-e /bin/sh -c {command}`
+
+::screenshot[Alacritty로 설정한 기타 터미널 대화상자. 로컬 저장소와 서버 저장소 모두 프로그램 실행을 선택했고, 실행 프로그램은 Alacritty.app 안의 실행 파일, 인수는 각각 `--working-directory {directory}`와 `-e /bin/sh -c {command}`입니다. 버튼은 취소와 저장입니다.]{name="settings-terminal-other" frame="dialog"}
+
+:ui[customTerminal.method.launchOnly]를 고르면 :ui[action.openTerminal]이 먼저 폴더 경로(서버 저장소는 SSH 명령)와 복사 버튼을 보여 줍니다. 거기서 터미널을 열고 붙여넣습니다.
+
+Spooky는 기타 터미널을 하나만 저장합니다. 바꾸려면 :ui[settings.terminal.other]를 다시 선택합니다.
 
 ## Finder {#finder}
 
