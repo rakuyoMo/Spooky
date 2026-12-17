@@ -94,44 +94,17 @@ struct GitOutputFixtureTests {
         #expect(!mixed.files[1].isBinary)
     }
 
-    /// 合并提交、Unicode 作者、正文控制字符与日期都按固定字段读取，哈希长度随对象格式变化。
-    @Test("log 夹具：SHA-1 与 SHA-256")
+    /// 夹具原始字节经 Rust FFI 解码为提交列表的烟雾断言，以及畸形输出的错误映射。
+    @Test("log 夹具：HistoryCommit 解码烟雾与错误映射")
     func history() throws {
-        let date = try #require(ISO8601DateFormatter().date(from: "2026-10-01T08:01:00+08:00"))
+        let output = try fixture("log-sha1.bin")
+        let commits = try HistoryCommit.parse(output)
 
-        for (name, hashLength, count) in [("log-sha1.bin", 40, 5), ("log-sha256.bin", 64, 4)] {
-            let output = try fixture(name)
-            let commits = try HistoryCommit.parse(output)
+        #expect(commits.count == 5)
+        #expect(commits.allSatisfy { !$0.id.isEmpty && !$0.tree.isEmpty })
 
-            #expect(commits.count == count, "\(name)")
-            #expect(commits.allSatisfy { $0.id.count == hashLength && $0.tree.count == hashLength }, "\(name)")
-            #expect(commits.filter { $0.parents.count == 2 }.count == 1, "\(name)")
-            #expect(commits.last?.parents.isEmpty ?? false, "\(name)")
-            #expect(commits.allSatisfy { $0.author == "Zoë Ünicode" && $0.committer == "Spooky Test" }, "\(name)")
-
-            let root = try #require(commits.last, "\(name)")
-
-            #expect(root.commitDate == date, "\(name)")
-
-            // 提交图按拓扑序逐行生成，合并提交从圆点分出第二条线
-            var graph = CommitGraph()
-            let rows = commits.map { graph.append($0) }
-            let merge = try #require(commits.firstIndex { $0.parents.count == 2 }, "\(name)")
-
-            #expect(rows[merge].segments.contains { $0.startsAtCommit && $0.end != rows[merge].column }, "\(name)")
-
-            if name == "log-sha1.bin" {
-                #expect(root.message == "Root commit\n\nBody with\ttab and 中文\n\u{1f} control\n")
-
-                // 最后一条提交的正文可以为空，少了整个正文字段则不能返回前几条提交。
-                let truncated = output.dropLast(root.message.utf8.count + 1)
-                let emptyMessage = try HistoryCommit.parse(truncated + Data([0]))
-                #expect(emptyMessage.last?.message.isEmpty ?? false)
-
-                #expect(throws: RepositoryReadError.malformedOutput("log")) {
-                    try HistoryCommit.parse(truncated)
-                }
-            }
+        #expect(throws: RepositoryReadError.malformedOutput("log")) {
+            try HistoryCommit.parse(Data("bad\0".utf8))
         }
     }
 

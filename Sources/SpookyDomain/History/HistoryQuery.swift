@@ -1,4 +1,18 @@
 import Foundation
+import SpookyCoreBindings
+
+// MARK: - RustRegexValidator
+
+/// 使用 Rust POSIX 正则引擎试编译历史搜索条件。
+package struct RustRegexValidator: RegexValidator {
+    /// 创建 Rust 正则校验器。
+    package init() { }
+
+    /// 基本与扩展正则均转交 Rust 跨平台正则引擎校验。
+    package func accepts(_ pattern: String, extended: Bool) -> Bool {
+        historyValidatePosixRegex(pattern: pattern, extended: extended)
+    }
+}
 
 // MARK: - HistorySearchCondition
 
@@ -191,6 +205,40 @@ public struct HistoryQuery: Sendable, Equatable {
             case .perl: "--perl-regexp"
             }
         }
+
+        /// 从 Rust FFI 正则写法枚举构造领域枚举。
+        package init(ffi: FfiHistoryPatternType) {
+            switch ffi {
+            case .basic:
+                self = .basic
+
+            case .extended:
+                self = .extended
+
+            case .fixed:
+                self = .fixed
+
+            case .perl:
+                self = .perl
+            }
+        }
+
+        /// 转换为 Rust FFI 正则写法枚举。
+        package var ffiValue: FfiHistoryPatternType {
+            switch self {
+            case .basic:
+                .basic
+
+            case .extended:
+                .extended
+
+            case .fixed:
+                .fixed
+
+            case .perl:
+                .perl
+            }
+        }
     }
 
     /// 排列方式。
@@ -271,6 +319,11 @@ public struct HistoryQuery: Sendable, Equatable {
         conditions.filter { $0.kind == .hash && $0.isActive }.map { $0.trimmedText.lowercased() }
     }
 
+    /// 使用当前平台的 Rust POSIX 正则校验器判断是否存在无法编译的搜索条件。
+    package var hasInvalidPattern: Bool {
+        hasInvalidPattern(using: RustRegexValidator())
+    }
+
     /// 创建查询，默认按拓扑序、不筛选。
     public init(
         order: Order = .topological,
@@ -282,6 +335,69 @@ public struct HistoryQuery: Sendable, Equatable {
         self.firstParentOnly = firstParentOnly
         self.conditions = conditions
         self.calendar = calendar
+    }
+
+    /// 将查询条件与本地日历换算的时间边界打包为 Rust FFI 查询结构。
+    package func toFfiQuery() -> FfiHistoryQuery {
+        let ffiOrder: FfiHistoryOrder =
+            switch order {
+            case .default:
+                .default
+
+            case .topological:
+                .topological
+
+            case .date:
+                .date
+            }
+
+        // 无筛选条件时跳过多次闭包过滤，直接构造空条件结构。
+        guard !conditions.isEmpty else {
+            return FfiHistoryQuery(
+                order: ffiOrder,
+                firstParentOnly: firstParentOnly,
+                messages: [],
+                authors: [],
+                committers: [],
+                since: nil,
+                until: nil,
+                paths: [],
+                hashPrefixes: [],
+                patternType: patternType.ffiValue
+            )
+        }
+
+        let active = conditions.filter(\.isActive)
+
+        let messages = active
+            .filter { $0.kind == .message }
+            .map(\.trimmedText)
+
+        let authors = active
+            .filter { $0.kind == .author }
+            .map(\.trimmedText)
+
+        let committers = active
+            .filter { $0.kind == .committer }
+            .map(\.trimmedText)
+
+        // 多个日期条件取交集：下限取最晚的，上限取最早的。
+        let bounds = active
+            .filter { [.date, .sinceDate, .untilDate].contains($0.kind) }
+            .map { $0.bounds(in: calendar) }
+
+        return FfiHistoryQuery(
+            order: ffiOrder,
+            firstParentOnly: firstParentOnly,
+            messages: messages,
+            authors: authors,
+            committers: committers,
+            since: bounds.compactMap(\.since).max(),
+            until: bounds.compactMap(\.until).min(),
+            paths: paths,
+            hashPrefixes: hashPrefixes,
+            patternType: patternType.ffiValue
+        )
     }
 
     /// 只有依赖 POSIX 正则的条件需要调用平台校验器，Perl 由仓库上的 Git 校验。

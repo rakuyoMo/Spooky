@@ -560,101 +560,106 @@ pub struct FfiParsedDiff {
     pub combined_lines: Vec<FfiCombinedDiffLine>,
 }
 
+/// 将核心解析结果 `ParsedDiff` 编码为包含 36 字节定长平面行缓冲区的 `FfiParsedDiff`。
+pub(crate) fn encode_parsed_diff(diff: ParsedDiff) -> Result<FfiParsedDiff, FfiWorkingCopyError> {
+    // 提前汇总总行数以一次性预分配紧凑平面缓冲区，避免中途多次扩容。
+    let total_lines: usize = diff
+        .files
+        .iter()
+        .flat_map(|file| file.hunks.iter())
+        .map(|hunk| hunk.lines.len())
+        .sum();
+
+    let blob_capacity = total_lines
+        .checked_mul(DIFF_LINE_RECORD_STRIDE)
+        .ok_or(FfiWorkingCopyError::MalformedDiff)?;
+
+    let mut lines_blob = Vec::with_capacity(blob_capacity);
+    let mut combined_lines = Vec::new();
+    let mut files = Vec::with_capacity(diff.files.len());
+
+    for file in diff.files {
+        let mut hunks = Vec::with_capacity(file.hunks.len());
+
+        for hunk in file.hunks {
+            let line_start = u32::try_from(lines_blob.len() / DIFF_LINE_RECORD_STRIDE)
+                .map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
+            let line_count =
+                u32::try_from(hunk.lines.len()).map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
+
+            // 将块内每行按 36 字节 Little-Endian 定长结构连续写入平面缓冲区。
+            for line in hunk.lines {
+                let line_id =
+                    u32::try_from(line.id).map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
+                let old_number = line.old_number.unwrap_or(-1);
+                let new_number = line.new_number.unwrap_or(-1);
+
+                let mut flags = 0u8;
+
+                if line.no_newline {
+                    flags |= DIFF_LINE_FLAG_NO_NEWLINE;
+                }
+
+                let combined_index = if let Some(combined) = line.combined {
+                    flags |= DIFF_LINE_FLAG_HAS_COMBINED;
+
+                    let index = u32::try_from(combined_lines.len())
+                        .map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
+                    combined_lines.push((*combined).into());
+                    index
+                } else {
+                    0
+                };
+
+                lines_blob.extend_from_slice(&line_id.to_le_bytes());
+                lines_blob.extend_from_slice(&line.content_start.to_le_bytes());
+                lines_blob.extend_from_slice(&line.content_len.to_le_bytes());
+                lines_blob.extend_from_slice(&old_number.to_le_bytes());
+                lines_blob.extend_from_slice(&new_number.to_le_bytes());
+                lines_blob.push(line.prefix);
+                lines_blob.push(flags);
+                lines_blob.extend_from_slice(&0u16.to_le_bytes());
+                lines_blob.extend_from_slice(&combined_index.to_le_bytes());
+            }
+
+            hunks.push(FfiParsedDiffHunk {
+                id: hunk.id,
+                header: hunk.header,
+                old_start: hunk.old_start,
+                new_start: hunk.new_start,
+                line_start,
+                line_count,
+                raw_start: hunk.raw_start,
+                raw_len: hunk.raw_len,
+                combined_ranges: hunk
+                    .combined_ranges
+                    .map(|ranges| ranges.into_iter().map(Into::into).collect()),
+            });
+        }
+
+        files.push(FfiParsedDiffFile {
+            id: file.id,
+            headers: file.headers,
+            metadata: file.metadata.into(),
+            is_binary: file.is_binary,
+            added_mode: file.added_mode,
+            deleted_mode: file.deleted_mode,
+            hunks,
+        });
+    }
+
+    Ok(FfiParsedDiff {
+        files,
+        lines_blob,
+        combined_lines,
+    })
+}
+
 impl TryFrom<ParsedDiff> for FfiParsedDiff {
     type Error = FfiWorkingCopyError;
 
     fn try_from(diff: ParsedDiff) -> Result<Self, Self::Error> {
-        // 提前汇总总行数以一次性预分配紧凑平面缓冲区，避免中途多次扩容。
-        let total_lines: usize = diff
-            .files
-            .iter()
-            .flat_map(|file| file.hunks.iter())
-            .map(|hunk| hunk.lines.len())
-            .sum();
-
-        let blob_capacity = total_lines
-            .checked_mul(DIFF_LINE_RECORD_STRIDE)
-            .ok_or(FfiWorkingCopyError::MalformedDiff)?;
-
-        let mut lines_blob = Vec::with_capacity(blob_capacity);
-        let mut combined_lines = Vec::new();
-        let mut files = Vec::with_capacity(diff.files.len());
-
-        for file in diff.files {
-            let mut hunks = Vec::with_capacity(file.hunks.len());
-
-            for hunk in file.hunks {
-                let line_start = u32::try_from(lines_blob.len() / DIFF_LINE_RECORD_STRIDE)
-                    .map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
-                let line_count = u32::try_from(hunk.lines.len())
-                    .map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
-
-                // 将块内每行按 36 字节 Little-Endian 定长结构连续写入平面缓冲区。
-                for line in hunk.lines {
-                    let line_id =
-                        u32::try_from(line.id).map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
-                    let old_number = line.old_number.unwrap_or(-1);
-                    let new_number = line.new_number.unwrap_or(-1);
-
-                    let mut flags = 0u8;
-
-                    if line.no_newline {
-                        flags |= DIFF_LINE_FLAG_NO_NEWLINE;
-                    }
-
-                    let combined_index = if let Some(combined) = line.combined {
-                        flags |= DIFF_LINE_FLAG_HAS_COMBINED;
-
-                        let index = u32::try_from(combined_lines.len())
-                            .map_err(|_| FfiWorkingCopyError::MalformedDiff)?;
-                        combined_lines.push((*combined).into());
-                        index
-                    } else {
-                        0
-                    };
-
-                    lines_blob.extend_from_slice(&line_id.to_le_bytes());
-                    lines_blob.extend_from_slice(&line.content_start.to_le_bytes());
-                    lines_blob.extend_from_slice(&line.content_len.to_le_bytes());
-                    lines_blob.extend_from_slice(&old_number.to_le_bytes());
-                    lines_blob.extend_from_slice(&new_number.to_le_bytes());
-                    lines_blob.push(line.prefix);
-                    lines_blob.push(flags);
-                    lines_blob.extend_from_slice(&0u16.to_le_bytes());
-                    lines_blob.extend_from_slice(&combined_index.to_le_bytes());
-                }
-
-                hunks.push(FfiParsedDiffHunk {
-                    id: hunk.id,
-                    header: hunk.header,
-                    old_start: hunk.old_start,
-                    new_start: hunk.new_start,
-                    line_start,
-                    line_count,
-                    raw_start: hunk.raw_start,
-                    raw_len: hunk.raw_len,
-                    combined_ranges: hunk
-                        .combined_ranges
-                        .map(|ranges| ranges.into_iter().map(Into::into).collect()),
-                });
-            }
-
-            files.push(FfiParsedDiffFile {
-                id: file.id,
-                headers: file.headers,
-                metadata: file.metadata.into(),
-                is_binary: file.is_binary,
-                added_mode: file.added_mode,
-                deleted_mode: file.deleted_mode,
-                hunks,
-            });
-        }
-
-        Ok(Self {
-            files,
-            lines_blob,
-            combined_lines,
-        })
+        encode_parsed_diff(diff)
     }
 }
 

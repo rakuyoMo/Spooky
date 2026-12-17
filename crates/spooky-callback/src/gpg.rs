@@ -79,6 +79,7 @@ fn sign_with_relay(program: &OsStr, args: &[OsString]) -> i32 {
     let mut command = Command::new(program);
 
     command
+        .env_remove("SPOOKY_CALLBACK_MODE")
         .arg("--pinentry-mode")
         .arg("loopback")
         .arg("--command-fd")

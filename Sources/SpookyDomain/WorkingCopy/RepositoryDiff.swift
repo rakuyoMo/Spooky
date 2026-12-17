@@ -22,6 +22,9 @@ public struct DiffOptions: Sendable, Equatable {
     /// 未设置偏好时的上下文行数。
     public static let defaultContextLines = 7
 
+    /// 按单次补丁计算的大 Diff 默认阈值，单位为 kB（按 1000 字节换算）。
+    public static let defaultWarningKilobytes = 20_000
+
     /// 显示整个文件时的上下文行数：改动前后 10 万行以内的内容都会显示，不超过这个行数的文件因此只有一块。
     package static let entireFileContext = 100_000
 
@@ -38,6 +41,15 @@ public struct DiffOptions: Sendable, Equatable {
     package var arguments: [String] {
         let context = showsEntireFile ? Self.entireFileContext : max(1, contextLines)
         return ["--unified=\(context)"] + (ignoresWhitespace ? ["--ignore-all-space"] : [])
+    }
+
+    /// 转换为 Rust FFI Diff 选项记录。
+    package var ffiValue: FfiDiffOptions {
+        FfiDiffOptions(
+            contextLines: Int32(clamping: contextLines),
+            showsEntireFile: showsEntireFile,
+            ignoresWhitespace: ignoresWhitespace
+        )
     }
 
     /// 创建选项，默认值即工作区 Diff 的固定格式。
@@ -223,6 +235,11 @@ public struct RepositoryDiff: Sendable, Equatable {
             throw WorkingCopyError(ffi: error)
         }
 
+        self.init(patch: patch, parsed: parsed)
+    }
+
+    /// 根据已解析的 FFI 平面缓冲区与原补丁字节构造 `RepositoryDiff`，供工作区与提交 Diff 复用。
+    package init(patch: Data, parsed: FfiParsedDiff) {
         if parsed.files.isEmpty {
             files = []
             return

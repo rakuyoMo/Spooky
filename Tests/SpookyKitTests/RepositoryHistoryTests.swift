@@ -3,82 +3,60 @@ import Testing
 
 @testable import SpookyMacAdapters
 
-/// 真实 Git 验证历史协议、分页、第一父补丁及图模型。
+// MARK: - RepositoryHistoryTests
+
+/// 历史服务 `RepositoryHistory` 的 FFI 往返烟雾、提交正文计算属性与 `RepositoryReadError` 错误映射。
 struct RepositoryHistoryTests {
-    /// 空仓库不执行无界 log，固定根使翻页不受新提交影响；提交哈希的长度随对象格式变化。
-    @Test("历史空仓库、Unicode、长标题、分页与动态哈希", arguments: ["sha1", "sha256"])
-    func pagination(objectFormat: String) async throws {
+    /// 验证 `RepositoryHistory.page`、`changes` 与 `diff` 经 FFI 的正常往返与空根列表行为。
+    @Test("RepositoryHistory FFI 往返：page、changes 与 diff")
+    func ffiRoundTrip() async throws {
         let fixture = try TemporaryRepository()
         defer { fixture.remove() }
 
-        try await fixture.initialize(objectFormat: objectFormat)
-        let history = RepositoryHistory(runner: fixture.runner)
-        let refs = RepositoryReferences(runner: fixture.runner)
+        try await fixture.initialize()
+
+        let runner = fixture.runner
+        let history = RepositoryHistory(runner: runner)
 
         #expect(try await history.page(roots: []).commits.isEmpty)
-        #expect(try await refs.snapshot().references.isEmpty)
 
-        // 作者名带 Unicode，标题很长，正文里有日志格式用到的分隔字符
-        _ = try await fixture.runner.run(["config", "--local", "user.name", "李 café 🐈"])
-        let subject = String(repeating: "长标题", count: 100)
+        try Data("line 1\n".utf8).write(to: fixture.directory.appending(path: "note.txt"))
+        _ = try await runner.run(["add", "--", "note.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "initial commit"])
 
-        for index in 0 ..< 3 {
-            _ = try await fixture.runner.run(
-                ["commit", "--allow-empty", "-F", "-"],
-                input: Data("\(subject) \(index)\n\n正文\u{1f}\u{1d}\n".utf8)
-            )
-        }
+        let head = try await RepositoryReferences(runner: runner).resolve("HEAD")
+        let page = try await history.page(roots: [head])
+        let commit = try #require(page.commits.first)
 
-        let root = try await refs.resolve("HEAD")
-        let first = try await history.page(roots: [root], limit: 2)
+        #expect(commit.id == head)
+        #expect(commit.subject == "initial commit")
 
-        #expect(first.commits.count == 2)
-        #expect(first.hasMore)
-        #expect(first.commits.first?.author == "李 café 🐈")
-        #expect(first.commits.first?.subject == subject + " 2")
-        #expect(first.commits.first?.body == "正文\u{1f}\u{1d}")
-        #expect(first.commits.first?.id.count == (objectFormat == "sha1" ? 40 : 64))
+        let changes = try await history.changes(in: head)
+        let change = try #require(changes.first)
 
-        // 翻页前多出的新提交不影响以固定根读取的下一页
-        _ = try await fixture.runner.run(["commit", "--allow-empty", "-m", "new"])
-        let second = try await history.page(roots: [root], offset: 2, limit: 2)
+        #expect(change.path == "note.txt")
+        #expect(change.status == "A")
 
-        #expect(second.commits.count == 1)
-        #expect(!second.hasMore)
-        #expect(second.commits.first?.subject == subject + " 0")
-        #expect(Set((first.commits + second.commits).map(\.id)).count == 3)
+        let diff = try await history.diff(in: head, file: change)
+
+        #expect(diff.diff?.files.count == 1)
+        #expect(!(diff.diff?.files.first?.hunks.isEmpty ?? true))
     }
 
-    /// 非法协议不能被静默当作空列表。
-    @Test("历史、引用和变更集的损坏格式拒绝")
+    /// 验证 `HistoryCommit.parse` 与 `CommitFileChange.parse` 的 `RepositoryReadError` 错误映射。
+    @Test("HistoryCommit 与 CommitFileChange 的 RepositoryReadError 错误映射")
     func malformed() throws {
         #expect(throws: RepositoryReadError.self) {
             try HistoryCommit.parse(Data("bad\0".utf8))
         }
 
         #expect(throws: RepositoryReadError.self) {
-            try RepositoryReference.parse(Data("bad\0\n".utf8))
-        }
-
-        #expect(throws: RepositoryReadError.self) {
             try CommitFileChange.parse(Data("1\t2\tfile\0".utf8))
-        }
-
-        #expect(throws: RepositoryReadError.self) {
-            try ReferenceDivergence.parse(Data("-1\t2".utf8))
-        }
-
-        #expect(throws: RepositoryReadError.self) {
-            try RemoteReferenceUpdate.parseFetch(Data("* broken".utf8))
-        }
-
-        #expect(throws: RepositoryReadError.self) {
-            try RemoteReferenceUpdate.parsePush(Data("! broken".utf8))
         }
     }
 
-    /// 提取提交正文时兼容 LF 与 CRLF，去掉首行后的空行与纯空白正文，保留段落内空行与缩进。
-    @Test("提交正文的换行、空行与缩进提取")
+    /// 提取提交标题与正文时兼容 LF 与 CRLF，去掉首行后的空行与纯空白正文，保留段落内空行与缩进。
+    @Test("提交标题与正文的换行、空行与缩进提取")
     func commitBody() {
         let oid = String(repeating: "a", count: 40)
 
@@ -97,22 +75,69 @@ struct RepositoryHistoryTests {
             )
         }
 
-        // 仅标题与末尾单独换行没有正文
+        // 仅标题与末尾单独换行没有正文。
+        #expect(makeCommit("feat: only subject").subject == "feat: only subject")
         #expect(makeCommit("feat: only subject").body == nil)
         #expect(makeCommit("feat: trailing lf\n").body == nil)
         #expect(makeCommit("feat: trailing crlf\r\n").body == nil)
 
-        // 纯空白正文返回 nil
+        // 纯空白正文返回 nil。
         #expect(makeCommit("feat: blank body\n\n   \n\t \n").body == nil)
 
-        // 标准空行分隔正文
-        #expect(makeCommit("feat: title\n\nbody line\n").body == "body line")
+        // 标准空行分隔标题与正文。
+        let standard = makeCommit("feat: title\n\nbody line\n")
 
-        // 多段落正文保留段落间空行与行首缩进
+        #expect(standard.subject == "feat: title")
+        #expect(standard.body == "body line")
+
+        // 多段落正文保留段落间空行与行首缩进。
         let multiParagraph = "feat: multi\n\n    indented line\n  sub\n\nsecond paragraph\n\n   \n"
+
         #expect(makeCommit(multiParagraph).body == "    indented line\n  sub\n\nsecond paragraph")
 
-        // CRLF 换行兼容提取
+        // CRLF 换行兼容提取。
         #expect(makeCommit("feat: crlf\r\n\r\nline one\r\n\r\nline two\r\n").body == "line one\n\nline two")
+    }
+
+    /// 验证页内相邻提交身份字符串复用后，同作者、跨作者、空字段及非 ASCII 姓名均解码准确。
+    @Test("HistoryCommit.parse 页内身份字符串复用一致性")
+    func identityReuseDecoding() throws {
+        let oid1 = String(repeating: "1", count: 40)
+        let oid2 = String(repeating: "2", count: 40)
+        let oid3 = String(repeating: "3", count: 40)
+        let oid4 = String(repeating: "4", count: 40)
+        let tree = String(repeating: "a", count: 40)
+
+        // 依次覆盖：同作者长邮箱、同作者不同提交人、空作者复用提交人、非 ASCII 与多父提交。
+        let raw = [
+            "\(oid1)\0\(tree)\0\0Ada Lovelace Long Name\0ada.lovelace@example.invalid\01700000001\0Ada Lovelace Long Name\0ada.lovelace@example.invalid\01700000001\0First commit\0",
+            "\(oid2)\0\(tree)\0\(oid1)\0Ada Lovelace Long Name\0ada.lovelace@example.invalid\01700000002\0Maintainer Bot\0bot@example.invalid\01700000002\0Second commit\0",
+            "\(oid3)\0\(tree)\0\(oid2)\0\0empty.author@example.invalid\01700000003\0Maintainer Bot\0bot@example.invalid\01700000003\0Third commit\0",
+            "\(oid4)\0\(tree)\0\(oid3) \(oid1)\0张小幽灵 UTF-8\0ghost@example.invalid\01700000004\0\0\01700000004\0Fourth commit\0",
+        ].joined()
+
+        let commits = try HistoryCommit.parse(Data(raw.utf8))
+        #expect(commits.count == 4)
+
+        #expect(commits[0].author == "Ada Lovelace Long Name")
+        #expect(commits[0].authorEmail == "ada.lovelace@example.invalid")
+        #expect(commits[0].committer == "Ada Lovelace Long Name")
+        #expect(commits[0].committerEmail == "ada.lovelace@example.invalid")
+
+        #expect(commits[1].author == "Ada Lovelace Long Name")
+        #expect(commits[1].authorEmail == "ada.lovelace@example.invalid")
+        #expect(commits[1].committer == "Maintainer Bot")
+        #expect(commits[1].committerEmail == "bot@example.invalid")
+
+        #expect(commits[2].author.isEmpty)
+        #expect(commits[2].authorEmail == "empty.author@example.invalid")
+        #expect(commits[2].committer == "Maintainer Bot")
+        #expect(commits[2].committerEmail == "bot@example.invalid")
+
+        #expect(commits[3].author == "张小幽灵 UTF-8")
+        #expect(commits[3].authorEmail == "ghost@example.invalid")
+        #expect(commits[3].committer.isEmpty)
+        #expect(commits[3].committerEmail.isEmpty)
+        #expect(commits[3].parents == [oid3, oid1])
     }
 }

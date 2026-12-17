@@ -423,6 +423,18 @@ impl GitRunner {
         self.push_log.as_ref()
     }
 
+    /// 返回当前执行器是否指向远端 SSH 仓库。
+    pub(crate) fn is_remote(&self) -> bool {
+        self.remote.is_some() || matches!(self.location, GitLocation::Remote { .. })
+    }
+
+    /// 返回当前生效的本机 Git 设置：优先使用固定设置，否则读取运行时共享设置快照。
+    pub(crate) fn effective_local_settings(&self) -> LocalGitSettings {
+        self.fixed_settings
+            .clone()
+            .unwrap_or_else(|| self.runtime.local_settings())
+    }
+
     /// 返回当前活跃的远端写事务 ID，供上层文件服务与 FFI 桥接读取。
     pub fn active_remote_transaction_id(&self) -> Option<u64> {
         self.transaction
@@ -456,6 +468,20 @@ impl GitRunner {
         arguments: &[String],
         input: Option<&[u8]>,
         options: &GitExecutionOptions,
+        sink: Option<Arc<dyn GitOperationSink>>,
+        cancel: CancelToken,
+    ) -> Result<GitCommandResult, GitExecutionError> {
+        self.execute_with_local_env(arguments, input, options, &[], sink, cancel)
+            .await
+    }
+
+    /// 执行 Git 子命令并返回完整结果，允许调用方在仅限本机执行时追加额外环境变量覆盖。
+    pub(crate) async fn execute_with_local_env(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+        options: &GitExecutionOptions,
+        extra_local_env: &[EnvOverride],
         sink: Option<Arc<dyn GitOperationSink>>,
         cancel: CancelToken,
     ) -> Result<GitCommandResult, GitExecutionError> {
@@ -494,7 +520,7 @@ impl GitRunner {
             return result;
         }
 
-        if matches!(self.location, GitLocation::Remote { .. }) {
+        if self.is_remote() {
             return Err(GitExecutionError::Ssh(SshError::new(
                 SshErrorKind::Unavailable,
             )));
@@ -534,6 +560,7 @@ impl GitRunner {
                 arguments,
                 input,
                 options,
+                extra_local_env,
                 effective_interaction,
                 sink,
                 cancel,
@@ -678,7 +705,7 @@ impl GitRunner {
             });
         }
 
-        if matches!(self.location, GitLocation::Remote { .. }) {
+        if self.is_remote() {
             return Err(GitExecutionError::Ssh(SshError::new(
                 SshErrorKind::Unavailable,
             )));
@@ -732,22 +759,29 @@ impl GitRunner {
     }
 
     /// 在本机启动 Git 子进程；需要认证或签名的命令在挂载回调处理器时经 `LocalAuthSession` 执行。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "本机执行需要透传额外环境变量与回调参数"
+    )]
     async fn execute_locally(
         &self,
         arguments: &[String],
         input: Option<&[u8]>,
         options: &GitExecutionOptions,
+        extra_local_env: &[EnvOverride],
         effective_interaction: bool,
         sink: Option<Arc<dyn GitOperationSink>>,
         cancel: CancelToken,
     ) -> Result<GitCommandResult, GitExecutionError> {
-        let settings = self
-            .fixed_settings
-            .clone()
-            .unwrap_or_else(|| self.runtime.local_settings());
+        let settings = self.effective_local_settings();
 
         let git_executable = settings.effective_git_executable().to_owned();
         let mut environment = self.build_local_environment(&settings, &git_executable);
+
+        // 追加调用方指定的本机额外环境变量（在固定 Git 变量之后、认证会话覆盖之前，避免覆盖认证会话变量）。
+        environment
+            .overrides
+            .extend(extra_local_env.iter().cloned());
 
         let session = if requires_local_authentication(arguments)
             && let Some(handler) = &self.credential_handler

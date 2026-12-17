@@ -213,6 +213,13 @@ fn command_identification_read_only_and_local_auth_match_swift() {
             "--get-regexp",
             "^core\\.",
         ],
+        vec![
+            "config",
+            "-z",
+            "--type=bool-or-str",
+            "--get-regexp",
+            "^grep\\.(patterntype|extendedregexp)$",
+        ],
         vec!["config", "-z", "--type=path", "--get-regexp", "^core\\."],
         vec!["config", "-z", "--local", "--get-regexp", "^remote\\."],
         vec!["branch", "--show-current"],
@@ -240,6 +247,7 @@ fn command_identification_read_only_and_local_auth_match_swift() {
         vec![],
         vec!["config", "user.name", "Alice"],
         vec!["config", "--get", "user.name"],
+        vec!["config", "--local", "grep.patternType", "perl"],
         vec!["branch", "feature"],
         vec!["remote", "add", "origin", "https://example.com/repo.git"],
         vec!["worktree", "add", "/tmp/wt"],
@@ -1599,6 +1607,106 @@ fn local_git_handles_early_closed_stdin_and_stderr_output_limit() {
         assert_eq!(exceeded_git_err.kind, GitErrorKind::OutputLimitExceeded);
         assert_eq!(exceeded_git_err.result.stderr.len(), DEFAULT_STDERR_LIMIT);
         assert!(!exceeded_git_err.is_cancelled());
+    });
+}
+
+#[test]
+fn runner_reports_remote_state_and_effective_local_settings() {
+    let runtime = Arc::new(GitRuntime::new());
+    runtime.set_local_settings(LocalGitSettings {
+        git_executable: "/runtime/git".to_owned(),
+        ..LocalGitSettings::default()
+    });
+
+    let local_runner = GitRunner::new_local("/tmp/repo", Arc::clone(&runtime));
+    assert!(!local_runner.is_remote());
+    assert_eq!(
+        local_runner.effective_local_settings().git_executable,
+        "/runtime/git"
+    );
+
+    let fixed_runner = local_runner.clone().with_fixed_settings(LocalGitSettings {
+        git_executable: "/fixed/git".to_owned(),
+        ..LocalGitSettings::default()
+    });
+    assert_eq!(
+        fixed_runner.effective_local_settings().git_executable,
+        "/fixed/git"
+    );
+
+    let ssh_runtime = Arc::new(SshRuntime::new(WrapperBundle {
+        filename: String::new(),
+        source: Vec::new(),
+    }));
+    let conn = ssh_runtime.connection("prod", "/srv/repo", SshConfig::default());
+
+    let remote_runner = GitRunner::new_remote(
+        GitLocation::Remote {
+            host: "prod".to_owned(),
+            path: "/srv/repo".to_owned(),
+        },
+        conn,
+        runtime,
+    );
+    assert!(remote_runner.is_remote());
+}
+
+#[cfg(unix)]
+#[test]
+fn execute_with_local_env_injects_extra_env_without_overwriting_auth_session() {
+    use crate::process::EnvOverride;
+
+    let repo = TempGitRepo::new();
+    let script_dir = repo.path().join(".git/test-scripts");
+    std::fs::create_dir_all(&script_dir).expect("create script dir");
+
+    let env_script = write_unix_script(
+        &script_dir,
+        "print-env-git.sh",
+        "printf '%s|%s\\n' \"$SPOOKY_EXTRA_ENV\" \"$SPOOKY_OPERATION\"\n",
+    );
+
+    let current_exe = std::env::current_exe().expect("current exe");
+    let exe_str = current_exe.to_string_lossy().into_owned();
+
+    let runner = GitRunner::new_local(repo.path_str(), Arc::clone(repo.runtime()))
+        .with_fixed_settings(LocalGitSettings {
+            git_executable: env_script.to_string_lossy().into_owned(),
+            callback_executable: Some(exe_str),
+            ..LocalGitSettings::default()
+        })
+        .with_credential_handler(Arc::new(NoopCallbackHandler));
+
+    let extra_env = [
+        EnvOverride {
+            key: "SPOOKY_EXTRA_ENV".to_owned(),
+            value: Some("custom-value".to_owned()),
+        },
+        EnvOverride {
+            key: "SPOOKY_OPERATION".to_owned(),
+            value: Some("spoofed-op".to_owned()),
+        },
+    ];
+
+    runtime().block_on(async {
+        // 使用需要认证的 `fetch` 触发 `LocalAuthSession`，验证额外变量生效且不覆盖认证变量。
+        let result = runner
+            .execute_with_local_env(
+                &args(&["fetch"]),
+                None,
+                &GitExecutionOptions::default(),
+                &extra_env,
+                None,
+                CancelToken::new(),
+            )
+            .await
+            .expect("execute_with_local_env should succeed");
+
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let (extra_val, op_val) = stdout.trim().split_once('|').expect("output delimiter");
+        assert_eq!(extra_val, "custom-value");
+        assert_ne!(op_val, "spoofed-op");
+        assert!(!op_val.is_empty());
     });
 }
 

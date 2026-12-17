@@ -294,6 +294,7 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [intellij-community](https://github.com/JetBrains/intellij-community)，用于两栏 Diff 里修改行的默认颜色，以 Apache License 2.0 发布
 - [uniffi-rs](https://github.com/mozilla/uniffi-rs) 0.33.0，用于生成 Rust / Swift FFI 绑定，以 MPL-2.0 发布；许可证全文见 [`crates/licenses/uniffi-LICENSE.txt`](crates/licenses/uniffi-LICENSE.txt)，并随 App 一同分发
 - [flate2](https://github.com/rust-lang/flate2-rs) 1.1.11，用于 Rust 核心的原始 Deflate 流解压（含 SSH 复用通道输出解压），以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/flate2-LICENSE.txt`](crates/licenses/flate2-LICENSE.txt)，并随 App 一同分发
+- [tar](https://github.com/alexcrichton/tar-rs) 0.4.47，用于 Rust 核心读取 TAR 归档，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/tar-LICENSE.txt`](crates/licenses/tar-LICENSE.txt)，并随 App 一同分发
 - [getrandom](https://github.com/rust-random/getrandom) 0.4.4，用于 Rust 核心的安全随机字节生成，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/getrandom-LICENSE.txt`](crates/licenses/getrandom-LICENSE.txt)，并随 App 一同分发
 - [sha2](https://github.com/RustCrypto/hashes) 0.11.3，用于 Rust 核心的快照 SHA-256 校验，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/sha2-LICENSE.txt`](crates/licenses/sha2-LICENSE.txt)，并随 App 一同分发
 - [tracing](https://github.com/tokio-rs/tracing) 0.1.45，用于 Rust 核心的结构化诊断日志分发，以 MIT 许可证发布；许可证全文见 [`crates/licenses/tracing-LICENSE.txt`](crates/licenses/tracing-LICENSE.txt)，并随 App 一同分发

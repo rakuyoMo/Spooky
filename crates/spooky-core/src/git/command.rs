@@ -5,6 +5,26 @@ pub use crate::ssh::config::{
     global_git_options,
 };
 
+/// 屏蔽用户配置中的签名、编码与根提交显示选项，保持协议稳定；历史与文件视图沿用同一组选项。
+pub const LOG_OPTIONS: &[&str] = &[
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "i18n.logOutputEncoding=UTF-8",
+    "-c",
+    "log.date=default",
+    "-c",
+    "log.showRoot=true",
+];
+
+/// 校验 Git 对象 ID：拒绝空值、选项和修订表达式，仅允许长度 ≥ 4 的小写十六进制串（兼容 SHA-1、SHA-256 与短哈希）。
+pub fn is_valid_object_id(value: &str) -> bool {
+    value.len() >= 4
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// 跳过受支持的前置全局参数，定位真正的 Git 子命令在参数切片中的索引。
 pub fn git_command_index(arguments: &[String]) -> Option<usize> {
     let mut index = 0usize;

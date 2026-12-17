@@ -1,4 +1,4 @@
-import Foundation
+import SpookyCoreBindings
 
 // MARK: - MergeDiffMode
 
@@ -26,6 +26,20 @@ public enum MergeDiffMode: Int, Sendable, CaseIterable {
 
         case .mergedFilePaths:
             ["--diff-merges=combined"]
+        }
+    }
+
+    /// 转换为 Rust FFI 合并 Diff 模式枚举。
+    package var ffiValue: FfiMergeDiffMode {
+        switch self {
+        case .off:
+            .off
+
+        case .firstParent:
+            .firstParent
+
+        case .mergedFilePaths:
+            .mergedFilePaths
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - SignatureStatus
 
@@ -27,6 +28,35 @@ public enum SignatureStatus: String, Sendable, CaseIterable {
 
     /// 没有签名。
     case unsigned = "N"
+
+    /// 从 Rust FFI 签名状态构造领域枚举。
+    package init(ffi: FfiSignatureStatus) {
+        switch ffi {
+        case .good:
+            self = .good
+
+        case .bad:
+            self = .bad
+
+        case .unknownValidity:
+            self = .unknownValidity
+
+        case .expired:
+            self = .expiredSignature
+
+        case .expiredKey:
+            self = .expiredKey
+
+        case .revokedKey:
+            self = .revokedKey
+
+        case .cannotCheck:
+            self = .cannotCheck
+
+        case .unsigned:
+            self = .unsigned
+        }
+    }
 }
 
 // MARK: - CommitSignature
@@ -35,9 +65,6 @@ public enum SignatureStatus: String, Sendable, CaseIterable {
 public struct CommitSignature: Sendable, Equatable {
     /// 与 ``parse(_:)`` 配套的 log 格式：哈希、状态、签名者、签名密钥、主密钥指纹与签名密钥指纹，以 NUL 分隔。
     package static let format = "--format=tformat:%H%x00%G?%x00%GS%x00%GK%x00%GP%x00%GF"
-
-    /// 每个提交在 ``format`` 输出里的字段数。
-    private static let fieldCount = 6
 
     /// 校验结果。
     public let status: SignatureStatus
@@ -102,41 +129,32 @@ public struct CommitSignature: Sendable, Equatable {
         self.fingerprint = fingerprint
     }
 
-    /// 解析 ``format`` 的输出，每个提交六个 NUL 字段。
+    /// 从 Rust FFI 签名记录构造领域模型。
+    package init(ffi: FfiCommitSignature) {
+        self.init(
+            status: SignatureStatus(ffi: ffi.status),
+            signer: ffi.signer,
+            key: ffi.key,
+            primaryFingerprint: ffi.primaryFingerprint,
+            fingerprint: ffi.fingerprint
+        )
+    }
+
+    /// 经 Rust 核心解析 ``format`` 的输出，每个提交六个 NUL 字段。
     package static func parse(_ data: Data) throws -> [String: Self] {
-        guard !data.isEmpty else {
-            return [:]
+        let entries: [FfiSignatureEntry]
+
+        do {
+            entries = try historyParseCommitSignatures(data: data)
+        } catch {
+            throw RepositoryReadError.fromFfiHistoryError(error)
         }
 
-        guard data.last == 0 else {
-            throw RepositoryReadError.malformedOutput("signature")
-        }
-
-        let fields = data.dropLast()
-            .split(separator: 0, omittingEmptySubsequences: false)
-            .map { String(decoding: $0, as: UTF8.self) }
-
-        guard fields.count.isMultiple(of: Self.fieldCount) else {
-            throw RepositoryReadError.malformedOutput("signature")
-        }
-
-        var signatures: [String: Self] = [:]
-
-        for start in stride(from: 0, to: fields.count, by: Self.fieldCount) {
-            guard
-                GitObjectID.isValid(fields[start]),
-                let status = SignatureStatus(rawValue: fields[start + 1])
-            else { throw RepositoryReadError.malformedOutput("signature") }
-
-            signatures[fields[start]] = Self(
-                status: status,
-                signer: fields[start + 2],
-                key: fields[start + 3],
-                primaryFingerprint: fields[start + 4],
-                fingerprint: fields[start + 5]
-            )
-        }
-
-        return signatures
+        return Dictionary(
+            uniqueKeysWithValues: entries.map {
+                // swiftformat:disable:next acronyms
+                ($0.commitId, Self(ffi: $0.signature))
+            }
+        )
     }
 }

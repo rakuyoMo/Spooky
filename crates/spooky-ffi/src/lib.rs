@@ -4,9 +4,12 @@ uniffi::setup_scaffolding!();
 
 pub mod callback;
 pub mod configuration;
+pub mod export;
+pub mod file_views;
 pub mod files;
 pub mod foundation;
 pub mod git;
+pub mod history;
 pub mod process;
 pub mod runtime;
 pub mod ssh;
@@ -14,9 +17,12 @@ pub mod working_copy;
 
 pub use callback::*;
 pub use configuration::*;
+pub use export::*;
+pub use file_views::*;
 pub use files::*;
 pub use foundation::*;
 pub use git::*;
+pub use history::*;
 pub use process::*;
 pub use runtime::*;
 pub use ssh::*;

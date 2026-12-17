@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - RepositoryReadError
 
@@ -9,6 +10,24 @@ public enum RepositoryReadError: Error, Sendable, Equatable {
 
     /// 查询参数不能表示单个提交或有界分页。
     case invalidQuery
+
+    /// 将同步历史解析抛出的 FFI 错误映射为领域读取错误；其它错误原样透传。
+    package static func fromFfiHistoryError(_ error: any Error) -> any Error {
+        guard let ffiError = error as? FfiHistoryError else {
+            return error
+        }
+
+        switch ffiError {
+        case .InvalidQuery:
+            return Self.invalidQuery
+
+        case .MalformedOutput(let context):
+            return Self.malformedOutput(context)
+
+        case .MalformedDiff, .Git, .Ssh:
+            return error
+        }
+    }
 }
 
 // MARK: - HistoryCommit
@@ -17,6 +36,9 @@ public enum RepositoryReadError: Error, Sendable, Equatable {
 public struct HistoryCommit: Sendable, Equatable, Identifiable {
     /// 与 ``parse(_:)`` 配套的 log 格式：十个以 NUL 分隔的字段，正文在最后。
     package static let format = "--format=tformat:%H%x00%T%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B"
+
+    /// 平面索引记录表中每条提交描述符的固定字节步长。
+    package static let recordStride = 80
 
     /// 完整对象标识，不限定 SHA-1 的长度。
     public let id: String
@@ -100,31 +122,130 @@ public struct HistoryCommit: Sendable, Equatable, Identifiable {
         self.message = message
     }
 
-    /// 逐组读取固定数量的 NUL 字段，正文中的换行和分隔控制字符不影响边界。
+    /// 经 Rust 核心单遍扫描并验证字段边界，再由定长描述符表直接切分原始字节构造提交列表。
     package static func parse(_ data: Data) throws -> [Self] {
-        guard !data.isEmpty else { return [] }
-        guard data.last == 0 else { throw RepositoryReadError.malformedOutput("log") }
+        let records: Data
 
-        // 从整页的连续字节中直接解码，每十个字段复用一次数组，保留空父列表与空正文。
-        return try data.withUnsafeBytes { bytes in
-            var commits: [Self] = []
-            var fields: [String] = []
-            fields.reserveCapacity(10)
-            var start = 0
+        do {
+            records = try historyParseCommitsRecords(data: data)
+        } catch {
+            throw RepositoryReadError.fromFfiHistoryError(error)
+        }
 
-            for end in bytes.indices where bytes[end] == 0 {
-                fields.append(String(decoding: bytes[start ..< end], as: UTF8.self))
-                start = end + 1
+        return decode(from: data, records: records)
+    }
 
-                if fields.count == 10 {
-                    commits.append(try Self(fields: fields))
-                    fields.removeAll(keepingCapacity: true)
+    /// 单遍读取 80 字节小端序描述符表并从 `rawBytes` 切片构造提交数组。
+    package static func decode(from rawBytes: Data, records: Data) -> [Self] {
+        guard !records.isEmpty, records.count.isMultiple(of: Self.recordStride) else {
+            return []
+        }
+
+        let count = records.count / Self.recordStride
+
+        return rawBytes.withUnsafeBytes { rawBuffer in
+            records.withUnsafeBytes { recordBuffer in
+                guard let recordBase = recordBuffer.baseAddress else {
+                    return []
                 }
-            }
 
-            // 尾部残留字段说明最后一条提交被截断，整页都不能展示。
-            guard fields.isEmpty else { throw RepositoryReadError.malformedOutput("log") }
-            return commits
+                var commits: [Self] = []
+                commits.reserveCapacity(count)
+
+                var identityCache = IdentityStringCache()
+
+                for index in 0 ..< count {
+                    let recordPointer = recordBase + index * Self.recordStride
+                    commits.append(
+                        decodeSingle(
+                            from: rawBuffer.baseAddress,
+                            rawCount: rawBuffer.count,
+                            recordPointer: recordPointer,
+                            identityCache: &identityCache
+                        )
+                    )
+                }
+
+                return commits
+            }
+        }
+    }
+
+    /// 从指向单条 80 字节提交描述符的指针切分出 `HistoryCommit`，供提交列表与引用日志复用。
+    package static func decodeSingle(
+        from rawBase: UnsafeRawPointer?,
+        rawCount: Int,
+        recordPointer: UnsafeRawPointer
+    ) -> Self {
+        let authorTimestamp = Int64(
+            littleEndian: recordPointer.loadUnaligned(fromByteOffset: 40, as: Int64.self)
+        )
+        let commitTimestamp = Int64(
+            littleEndian: recordPointer.loadUnaligned(fromByteOffset: 64, as: Int64.self)
+        )
+
+        return Self(
+            id: sliceString(recordPointer: recordPointer, spanOffset: 0, rawBase: rawBase, rawCount: rawCount),
+            tree: sliceString(recordPointer: recordPointer, spanOffset: 8, rawBase: rawBase, rawCount: rawCount),
+            parents: decodeParents(recordPointer: recordPointer, rawBase: rawBase, rawCount: rawCount),
+            author: sliceString(recordPointer: recordPointer, spanOffset: 24, rawBase: rawBase, rawCount: rawCount),
+            authorEmail: sliceString(recordPointer: recordPointer, spanOffset: 32, rawBase: rawBase, rawCount: rawCount),
+            authorDate: Date(timeIntervalSince1970: Double(authorTimestamp)),
+            committer: sliceString(recordPointer: recordPointer, spanOffset: 48, rawBase: rawBase, rawCount: rawCount),
+            committerEmail: sliceString(recordPointer: recordPointer, spanOffset: 56, rawBase: rawBase, rawCount: rawCount),
+            commitDate: Date(timeIntervalSince1970: Double(commitTimestamp)),
+            message: sliceString(recordPointer: recordPointer, spanOffset: 72, rawBase: rawBase, rawCount: rawCount)
+        )
+    }
+
+    /// 按小端序 `(offset, len)` 描述符从原始字节缓冲区安全解码 UTF-8 字符串。
+    package static func sliceString(
+        recordPointer: UnsafeRawPointer,
+        spanOffset: Int,
+        rawBase: UnsafeRawPointer?,
+        rawCount: Int
+    ) -> String {
+        let start = Int(
+            UInt32(littleEndian: recordPointer.loadUnaligned(fromByteOffset: spanOffset, as: UInt32.self))
+        )
+        let length = Int(
+            UInt32(littleEndian: recordPointer.loadUnaligned(fromByteOffset: spanOffset + 4, as: UInt32.self))
+        )
+
+        guard length > 0, let rawBase, start + length <= rawCount else {
+            return ""
+        }
+
+        let slice = UnsafeRawBufferPointer(start: rawBase + start, count: length)
+        return String(decoding: slice, as: UTF8.self)
+    }
+
+    /// 解码父提交列表：空切片返回空数组，单父提交不含空格时直接构造单元素数组。
+    private static func decodeParents(
+        recordPointer: UnsafeRawPointer,
+        rawBase: UnsafeRawPointer?,
+        rawCount: Int
+    ) -> [String] {
+        let start = Int(
+            UInt32(littleEndian: recordPointer.loadUnaligned(fromByteOffset: 16, as: UInt32.self))
+        )
+        let length = Int(
+            UInt32(littleEndian: recordPointer.loadUnaligned(fromByteOffset: 20, as: UInt32.self))
+        )
+
+        guard length > 0, let rawBase, start + length <= rawCount else {
+            return []
+        }
+
+        let slice = UnsafeRawBufferPointer(start: rawBase + start, count: length)
+
+        // 单父提交没有空格字节，借助 memchr 快速判定并直接构造字符串。
+        guard memchr(rawBase + start, 32, length) != nil else {
+            return [String(decoding: slice, as: UTF8.self)]
+        }
+
+        return slice.split(separator: 32, omittingEmptySubsequences: true).map {
+            String(decoding: $0, as: UTF8.self)
         }
     }
 }
@@ -166,6 +287,180 @@ extension HistoryCommit {
             commitDate: Date(timeIntervalSince1970: Double(commitTime)),
             message: values[9]
         )
+    }
+
+    /// 结合页内单槽身份缓存从 80 字节提交描述符解码单条提交，供分页批量解码热路径使用。
+    fileprivate static func decodeSingle(
+        from rawBase: UnsafeRawPointer?,
+        rawCount: Int,
+        recordPointer: UnsafeRawPointer,
+        identityCache: inout IdentityStringCache
+    ) -> Self {
+        let authorTimestamp = Int64(
+            littleEndian: recordPointer.loadUnaligned(fromByteOffset: 40, as: Int64.self)
+        )
+        let commitTimestamp = Int64(
+            littleEndian: recordPointer.loadUnaligned(fromByteOffset: 64, as: Int64.self)
+        )
+        let identities = identityCache.decodeIdentities(
+            recordPointer: recordPointer,
+            rawBase: rawBase,
+            rawCount: rawCount
+        )
+
+        return Self(
+            id: sliceString(recordPointer: recordPointer, spanOffset: 0, rawBase: rawBase, rawCount: rawCount),
+            tree: sliceString(recordPointer: recordPointer, spanOffset: 8, rawBase: rawBase, rawCount: rawCount),
+            parents: decodeParents(recordPointer: recordPointer, rawBase: rawBase, rawCount: rawCount),
+            author: identities.author,
+            authorEmail: identities.authorEmail,
+            authorDate: Date(timeIntervalSince1970: Double(authorTimestamp)),
+            committer: identities.committer,
+            committerEmail: identities.committerEmail,
+            commitDate: Date(timeIntervalSince1970: Double(commitTimestamp)),
+            message: sliceString(recordPointer: recordPointer, spanOffset: 72, rawBase: rawBase, rawCount: rawCount)
+        )
+    }
+}
+
+// MARK: - IdentityStringCache
+
+/// 页内相邻提交的身份字符串单槽复用器。
+///
+/// 在单页 `decode(from:records:)` 循环期间，`rawBytes` 缓冲区地址固定不变；
+/// 通过比对原始字节偏移与 `memcmp` 复用相同作者或提交人字符串，避免重复 UTF-8 校验与堆分配。
+private struct IdentityStringCache {
+    /// 单条身份字段的页内复用槽位，保存上一次在原始字节缓冲中的位置与已构造字符串。
+    private struct Slot {
+        /// 上次命中的原始字节起始偏移。
+        var start = 0
+
+        /// 上次命中的原始字节长度。
+        var length = 0
+
+        /// 对应的已解码字符串。
+        var value = ""
+
+        /// 判断候选字节切片是否与本槽位完全相等。
+        func matches(
+            start candidateStart: Int,
+            length candidateLength: Int,
+            rawBase: UnsafeRawPointer
+        ) -> Bool {
+            length == candidateLength
+                && length > 0
+                && memcmp(rawBase + start, rawBase + candidateStart, length) == 0
+        }
+    }
+
+    /// 上一条提交的作者姓名槽位。
+    private var lastAuthor = Slot()
+
+    /// 上一条提交的作者邮箱槽位。
+    private var lastAuthorEmail = Slot()
+
+    /// 上一条提交的提交人姓名槽位。
+    private var lastCommitter = Slot()
+
+    /// 上一条提交的提交人邮箱槽位。
+    private var lastCommitterEmail = Slot()
+
+    /// 解码本条提交的作者姓名、作者邮箱、提交人姓名与提交人邮箱。
+    mutating func decodeIdentities(
+        recordPointer: UnsafeRawPointer,
+        rawBase: UnsafeRawPointer?,
+        rawCount: Int
+    ) -> (author: String, authorEmail: String, committer: String, committerEmail: String) {
+        let authorSpan = readSpan(recordPointer: recordPointer, spanOffset: 24, rawCount: rawCount)
+        let author = decodeCached(span: authorSpan, rawBase: rawBase, slot: &lastAuthor)
+
+        let authorEmailSpan = readSpan(recordPointer: recordPointer, spanOffset: 32, rawCount: rawCount)
+        let authorEmail = decodeCached(span: authorEmailSpan, rawBase: rawBase, slot: &lastAuthorEmail)
+
+        let committerSpan = readSpan(recordPointer: recordPointer, spanOffset: 48, rawCount: rawCount)
+        let committer = decodeCommitterField(
+            span: committerSpan,
+            authorSpan: authorSpan,
+            authorValue: author,
+            rawBase: rawBase,
+            slot: &lastCommitter
+        )
+
+        let committerEmailSpan = readSpan(recordPointer: recordPointer, spanOffset: 56, rawCount: rawCount)
+        let committerEmail = decodeCommitterField(
+            span: committerEmailSpan,
+            authorSpan: authorEmailSpan,
+            authorValue: authorEmail,
+            rawBase: rawBase,
+            slot: &lastCommitterEmail
+        )
+
+        return (author, authorEmail, committer, committerEmail)
+    }
+
+    /// 读取并校验小端序 `(offset, len)` 切片范围；越界或空切片返回长度 `0`。
+    private func readSpan(
+        recordPointer: UnsafeRawPointer,
+        spanOffset: Int,
+        rawCount: Int
+    ) -> (start: Int, length: Int) {
+        let start = Int(
+            UInt32(littleEndian: recordPointer.loadUnaligned(fromByteOffset: spanOffset, as: UInt32.self))
+        )
+        let length = Int(
+            UInt32(littleEndian: recordPointer.loadUnaligned(fromByteOffset: spanOffset + 4, as: UInt32.self))
+        )
+
+        guard length > 0, start + length <= rawCount else {
+            return (0, 0)
+        }
+
+        return (start, length)
+    }
+
+    /// 按单槽缓存解码字段：命中上一条字节切片时直接复用，否则按 UTF-8 解码并刷新槽位。
+    private func decodeCached(
+        span: (start: Int, length: Int),
+        rawBase: UnsafeRawPointer?,
+        slot: inout Slot
+    ) -> String {
+        guard span.length > 0, let rawBase else {
+            return ""
+        }
+
+        if slot.matches(start: span.start, length: span.length, rawBase: rawBase) {
+            return slot.value
+        }
+
+        let slice = UnsafeRawBufferPointer(start: rawBase + span.start, count: span.length)
+        let decoded = String(decoding: slice, as: UTF8.self)
+
+        slot = Slot(start: span.start, length: span.length, value: decoded)
+        return decoded
+    }
+
+    /// 解码提交人字段：优先与本条作者字段比对，再尝试复用上一条提交人缓存，最后回退按 UTF-8 解码。
+    private func decodeCommitterField(
+        span: (start: Int, length: Int),
+        authorSpan: (start: Int, length: Int),
+        authorValue: String,
+        rawBase: UnsafeRawPointer?,
+        slot: inout Slot
+    ) -> String {
+        guard span.length > 0, let rawBase else {
+            return ""
+        }
+
+        let matchesAuthor = span.length == authorSpan.length
+            && memcmp(rawBase + span.start, rawBase + authorSpan.start, span.length) == 0
+
+        // 本条提交人字节与作者完全一致时直接复用，省去 UTF-8 校验与堆分配。
+        if matchesAuthor {
+            slot = Slot(start: span.start, length: span.length, value: authorValue)
+            return authorValue
+        }
+
+        return decodeCached(span: span, rawBase: rawBase, slot: &slot)
     }
 }
 
@@ -233,6 +528,17 @@ public struct CommitFileChange: Sendable, Equatable, Identifiable {
     /// 新路径作为变更集内的稳定标识。
     public var id: String { path }
 
+    /// 转换为 Rust FFI 文件变更记录。
+    package var ffiValue: FfiCommitFileChange {
+        FfiCommitFileChange(
+            path: path,
+            originalPath: originalPath,
+            status: status,
+            additions: additions.flatMap { UInt64(exactly: $0) },
+            deletions: deletions.flatMap { UInt64(exactly: $0) }
+        )
+    }
+
     /// 组合读取出的原始字段，供调用方发布快照。
     package init(path: String, originalPath: String?, status: String, additions: Int?, deletions: Int?) {
         self.path = path
@@ -242,176 +548,27 @@ public struct CommitFileChange: Sendable, Equatable, Identifiable {
         self.deletions = deletions
     }
 
-    /// raw 与 numstat 通过原始路径配对，二进制和重命名不会让后续统计错位。
+    /// 从 Rust FFI 文件变更记录构造领域模型。
+    package init(ffi: FfiCommitFileChange) {
+        self.init(
+            path: ffi.path,
+            originalPath: ffi.originalPath,
+            status: ffi.status,
+            additions: ffi.additions.map(Int.init),
+            deletions: ffi.deletions.map(Int.init)
+        )
+    }
+
+    /// 经 Rust 核心解析 `--raw --numstat -z` 输出，保留二进制与重命名的准确统计配对。
     ///
     /// - Parameter combined: 请求的是组合 Diff。合并提交的记录以 `::` 开头、没有增删行数；
     ///   同一输出里的 numstat 是与第一父提交比较的结果，对不上单父记录的统计忽略。
     package static func parse(_ data: Data, combined: Bool = false) throws -> [Self] {
-        guard !data.isEmpty else { return [] }
-        guard data.last == 0 else { throw RepositoryReadError.malformedOutput("changeset") }
-
-        let fields = data
-            .dropLast()
-            .split(separator: 0, omittingEmptySubsequences: false)
-            .map { String(decoding: $0, as: UTF8.self) }
-
-        var records: [(file: Self, combined: Bool)] = []
-        var statistics: [ChangeStatistic] = []
-        var cursor = 0
-
-        // 组合 Diff 的 numstat 排在 raw 之前，先分别收集两种记录，再按路径配对。
-        while cursor < fields.count {
-            let field = fields[cursor]
-            cursor += 1
-
-            if field.hasPrefix(":") {
-                records.append(try record(field, fields: fields, cursor: &cursor))
-            } else {
-                statistics.append(try ChangeStatistic(field, fields: fields, cursor: &cursor))
-            }
+        do {
+            return try historyParseCommitFileChanges(data: data, combined: combined).map(Self.init(ffi:))
+        } catch {
+            throw RepositoryReadError.fromFfiHistoryError(error)
         }
-
-        return try counted(records, statistics: statistics, strict: !combined)
-    }
-
-    /// 解析一条 raw 记录：单父为 “:旧模式 新模式 旧哈希 新哈希 状态”，组合 Diff 的冒号、模式与哈希随父提交数增加。
-    private static func record(
-        _ header: String,
-        fields: [String],
-        cursor: inout Int
-    ) throws -> (file: Self, combined: Bool) {
-        let parents = header.prefix { $0 == ":" }.count
-        let parts = header.dropFirst(parents).split(separator: " ")
-
-        guard
-            parts.count == 2 * (parents + 1) + 1,
-            parts.prefix(parents + 1).allSatisfy({ $0.count == 6 && $0.allSatisfy { "01234567".contains($0) } }),
-            parts.dropFirst(parents + 1).dropLast().allSatisfy({ GitObjectID.isValid(String($0)) }),
-            let letters = parts.last,
-            cursor < fields.count
-        else { throw RepositoryReadError.malformedOutput("changeset") }
-
-        // 单父的状态可带相似度分数，如 R100；组合 Diff 每个父提交一个字母
-        let statuses = parents == 1 ? String(letters.prefix(1)) : String(letters)
-
-        guard
-            statuses.count == parents,
-            statuses.allSatisfy({ "ADMCRTU".contains($0) })
-        else { throw RepositoryReadError.malformedOutput("changeset") }
-
-        let original = fields[cursor]
-        cursor += 1
-
-        // 组合 Diff 只给出合并结果里的路径，重命名的来源路径只出现在单父记录里
-        let renamed = parents == 1 && (statuses == "R" || statuses == "C")
-
-        guard !renamed || cursor < fields.count else {
-            throw RepositoryReadError.malformedOutput("changeset")
-        }
-
-        let path = renamed ? fields[cursor] : original
-        if renamed { cursor += 1 }
-
-        guard !path.isEmpty, !original.isEmpty else { throw RepositoryReadError.malformedOutput("changeset") }
-
-        // 组合 Diff 相对各父提交的状态不同时按修改显示
-        let status = Set(statuses).count == 1 ? String(statuses.prefix(1)) : "M"
-
-        let file = Self(
-            path: path,
-            originalPath: renamed ? original : nil,
-            status: status,
-            additions: nil,
-            deletions: nil
-        )
-
-        return (file, parents > 1)
-    }
-
-    /// 把增删行数填回对应的单父记录；严格模式下每条统计都必须配对，两种模式下每条单父记录都必须有统计。
-    private static func counted(
-        _ records: [(file: Self, combined: Bool)],
-        statistics: [ChangeStatistic],
-        strict: Bool
-    ) throws -> [Self] {
-        var files = records.map(\.file)
-        var indices: [String: Int] = [:]
-
-        for (index, file) in files.enumerated() {
-            guard indices[file.path] == nil else { throw RepositoryReadError.malformedOutput("changeset") }
-            indices[file.path] = index
-        }
-
-        var counted = Set<String>()
-
-        for statistic in statistics {
-            guard
-                let index = indices[statistic.path],
-                !records[index].combined,
-                !counted.contains(statistic.path),
-                files[index].originalPath == statistic.original
-            else {
-                if strict { throw RepositoryReadError.malformedOutput("numstat") }
-                continue
-            }
-
-            files[index].additions = statistic.additions
-            files[index].deletions = statistic.deletions
-            counted.insert(statistic.path)
-        }
-
-        guard counted.count == records.count(where: { !$0.combined }) else {
-            throw RepositoryReadError.malformedOutput("numstat")
-        }
-
-        return files
-    }
-}
-
-// MARK: - ChangeStatistic
-
-/// 一条 numstat 记录；二进制文件的增删行数为 nil。
-private struct ChangeStatistic {
-    /// 修改后的路径。
-    let path: String
-
-    /// 重命名或复制的来源路径。
-    let original: String?
-
-    /// 新增行数。
-    let additions: Int?
-
-    /// 删除行数。
-    let deletions: Int?
-
-    /// 解析 “增\t删\t路径”；重命名的路径字段为空，随后是来源与目标两个 NUL 字段。
-    init(_ field: String, fields: [String], cursor: inout Int) throws {
-        let stats = field.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-        guard stats.count == 3 else { throw RepositoryReadError.malformedOutput("numstat") }
-
-        var path = String(stats[2])
-        var original: String? = nil
-
-        if path.isEmpty {
-            guard cursor + 1 < fields.count else { throw RepositoryReadError.malformedOutput("numstat") }
-
-            original = fields[cursor]
-            path = fields[cursor + 1]
-            cursor += 2
-        }
-
-        let binary = stats[0] == "-" && stats[1] == "-"
-        let additions = Int(stats[0])
-        let deletions = Int(stats[1])
-
-        guard binary || ((additions ?? -1) >= 0 && (deletions ?? -1) >= 0) else {
-            throw RepositoryReadError.malformedOutput("numstat")
-        }
-
-        self.path = path
-        self.original = original
-        self.additions = additions
-        self.deletions = deletions
     }
 }
 
@@ -433,6 +590,15 @@ public struct CommitDiff: Sendable, Equatable {
         self.byteCount = byteCount
         self.diff = diff
         self.onlyWhitespaceChanges = onlyWhitespaceChanges
+    }
+
+    /// 从 Rust FFI 提交补丁与平面解析缓冲区构造领域模型。
+    package init(ffi: FfiCommitDiff) {
+        self.init(
+            byteCount: Int(ffi.byteCount),
+            diff: ffi.parsedDiff.map { RepositoryDiff(patch: ffi.patch, parsed: $0) },
+            onlyWhitespaceChanges: ffi.onlyWhitespaceChanges
+        )
     }
 }
 
