@@ -543,12 +543,14 @@ async fn drain_remaining_pipes(
         let wait_stdout = async {
             if let Some(handle) = stdout_task.as_mut() {
                 let _ = handle.await;
+                stdout_task = None;
             }
         };
 
         let wait_stderr = async {
             if let Some(handle) = stderr_task.as_mut() {
                 let _ = handle.await;
+                stderr_task = None;
             }
         };
 
