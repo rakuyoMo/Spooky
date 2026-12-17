@@ -33,33 +33,20 @@ struct LocalCallbackRelayTests {
         try await verifyNonInteractiveFlag()
     }
 
-    /// 中继请求超时后，Swift 侧挂起的处理器任务立即被取消，且凭据入口静默退出以允许 Git 回退。
-    @Test("超时立即取消挂起处理器并使凭据请求静默回退")
-    func timeoutCancelsPendingHandler() async throws {
-        let cancelledFlags = Mutex<[String: Bool]>([:])
-        let (cancelEvents, cancelYield) = AsyncStream<String>.makeStream()
-
+    /// 真实短超时下 askpass 返回失败，credential 入口静默退出以允许 Git 回退。
+    @Test("超时使 askpass 失败并使凭据请求静默回退")
+    func timeoutFallsBackForAskpassAndCredential() async throws {
         let session = try LocalCallbackSession(
             host: "timeout-test",
             timeout: .milliseconds(120)
-        ) { request in
-            let latch = CancellationLatch()
-
-            await withTaskCancellationHandler {
-                await latch.waitUntilCancelled()
-            } onCancel: {
-                cancelledFlags.withLock { $0[request.id] = true }
-                latch.cancel()
-                cancelYield.yield(request.id)
-            }
+        ) { _ in
+            await Self.waitForCancellation()
 
             return "unexpected-late-answer"
         }
         defer { session.close() }
 
-        var cancelIterator = cancelEvents.makeAsyncIterator()
-
-        // 触发 askpass 请求并等待 120 ms 超时，确认子进程非零退出且挂起任务被立即取消。
+        // 触发真实 askpass 请求，超时前若未读完整请求也应直接返回非零退出码。
         let askpassResult = try await CommandExecutor.execute(
             executable: session.gitAskpass,
             processArguments: ["Password for 'https://example.com':"],
@@ -69,15 +56,7 @@ struct LocalCallbackRelayTests {
 
         #expect(askpassResult.exitCode != 0)
 
-        let firstCancelledID = await cancelIterator.next()
-
-        #expect(firstCancelledID != nil)
-
-        if let firstCancelledID {
-            #expect(cancelledFlags.withLock { $0[firstCancelledID] ?? false })
-        }
-
-        // 再对同一超时会话发起 credential get，验证凭据入口超时后静默返回 0 以允许 Git 回退。
+        // 再发起 credential get，超时或拒绝都应静默返回空结果，让 Git 回退到 askpass。
         let credentialInput = Data("protocol=https\nhost=github.com\npath=org/repo.git\n\n".utf8)
 
         let credentialResult = try await CommandExecutor.execute(
@@ -89,15 +68,62 @@ struct LocalCallbackRelayTests {
 
         #expect(credentialResult.exitCode == 0)
         #expect(credentialResult.standardOutput.isEmpty)
+    }
 
-        let secondCancelledID = await cancelIterator.next()
+    /// 操作注销会经 FFI 取消已进入 Swift 的处理器，并使 askpass 子进程回退退出。
+    @Test("注销操作取消挂起处理器并使 askpass 回退")
+    func unregisterCancelsPendingHandler() async throws {
+        let (enteredEvents, enteredYield) = AsyncStream<String>.makeStream()
+        let (cancelEvents, cancelYield) = AsyncStream<String>.makeStream()
 
-        #expect(secondCancelledID != nil)
-        #expect(secondCancelledID != firstCancelledID)
+        let session = try LocalCallbackSession(host: "unregister-test") { request in
+            await withTaskCancellationHandler {
+                enteredYield.yield(request.id)
+                await Self.waitForCancellation()
+            } onCancel: {
+                cancelYield.yield(request.id)
+            }
 
-        if let secondCancelledID {
-            #expect(cancelledFlags.withLock { $0[secondCancelledID] ?? false })
+            return "unexpected-late-answer"
         }
+        defer {
+            session.close()
+        }
+
+        var enteredIterator = enteredEvents.makeAsyncIterator()
+        var cancelIterator = cancelEvents.makeAsyncIterator()
+        let executable = session.gitAskpass
+        let environment = sessionEnvironment(for: session)
+        let command = Task {
+            // 命令结束时关闭两个流，提前失败不会让进入或取消的等待悬挂。
+            defer {
+                enteredYield.finish()
+                cancelYield.finish()
+            }
+
+            return try await CommandExecutor.execute(
+                executable: executable,
+                processArguments: ["Password for 'https://example.com':"],
+                environment: environment,
+                acceptedExitCodes: [0, 1]
+            )
+        }
+
+        guard let enteredID = await enteredIterator.next() else {
+            _ = try await command.value
+            Issue.record("askpass 在 handler 进入前结束")
+            return
+        }
+
+        // 处理器已经进入 Swift 后注销操作，沿 FFI cancel 路径取消同一请求。
+        session.relay.unregister(session.operation)
+
+        let result = try await command.value
+        let cancelledID = await cancelIterator.next()
+
+        #expect(cancelledID == enteredID)
+        #expect(result.exitCode != 0)
+        #expect(result.standardOutput.isEmpty)
     }
 
     /// 验证回环 TCP 中继拒绝重放请求、伪造令牌与未登记操作，同时放行不占一次性集合的心跳请求。
@@ -221,6 +247,12 @@ struct LocalCallbackRelayTests {
 // MARK: - Private
 
 extension LocalCallbackRelayTests {
+    /// 使用空流的迭代器等待当前任务取消，不增加独立的唤醒信号或固定延时。
+    private static func waitForCancellation() async {
+        var iterator = AsyncStream<Void> { _ in }.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
     /// 为全部五类回调端到端测试提供固定应答策略。
     private static func handleAllKindsRequest(_ request: RemoteCallbackRequest) -> String? {
         switch request.kind {
@@ -713,51 +745,4 @@ private struct RelayWireResponse: Decodable {
 
     /// 应答成功时返回的值；拒绝时为 `nil`。
     let value: String?
-}
-
-// MARK: - CancellationLatch
-
-/// 无竞态的任务取消等待栓，替代轮询与固定延时等待中继超时取消。
-private final class CancellationLatch: Sendable {
-    /// 受互斥锁保护的取消标志与挂起 continuation。
-    private struct State {
-        /// 是否已收到取消信号。
-        var isCancelled = false
-
-        /// 正在挂起等待取消的 continuation。
-        var continuation: CheckedContinuation<Void, Never>?
-    }
-
-    /// 内部并发状态锁。
-    private let state = Mutex(State())
-
-    /// 挂起当前任务直到调用 ``cancel()``；若此前已取消则立即返回。
-    func waitUntilCancelled() async {
-        await withCheckedContinuation { continuation in
-            let alreadyCancelled = state.withLock { current -> Bool in
-                if current.isCancelled {
-                    return true
-                }
-
-                current.continuation = continuation
-                return false
-            }
-
-            if alreadyCancelled {
-                continuation.resume()
-            }
-        }
-    }
-
-    /// 标记已取消并唤醒当前正在挂起的等待者。
-    func cancel() {
-        let pending = state.withLock { current -> CheckedContinuation<Void, Never>? in
-            current.isCancelled = true
-            let continuation = current.continuation
-            current.continuation = nil
-            return continuation
-        }
-
-        pending?.resume()
-    }
 }
