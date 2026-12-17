@@ -98,15 +98,17 @@ mise run bundle
 
 ## Architecture
 
-Spooky combines a Rust cross-platform core workspace (`crates/`) with a five-target Swift package (`SpookyDomain` ← `SpookyEngine` ← `SpookyMacAdapters` ← `Spooky`, plus `SpookyCLI` depending on `SpookyDomain` and `SpookyMacAdapters`):
+Spooky combines a Rust cross-platform core workspace (`crates/`) with a six-target Swift package (`SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky`, with `SpookyEngine` depending on `SpookyDomain`, `SpookyMacAdapters` depending on `SpookyDomain`, `SpookyEngine`, and `SpookyServices`, and `SpookyCLI` depending on `SpookyDomain` and `SpookyMacAdapters`):
 
-- `crates/` (`spooky-core`, `spooky-ffi`, `spooky-callback`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, snapshot verification, foundation utilities (`flate2`, `sha2`, `getrandom`, `tracing`), the local process executor, the cross-platform callback relay, the cross-platform single-channel multiplexed SSH transport, and the native `spooky-callback` binary
+- `crates/` (`spooky-core`, `spooky-ffi`, `spooky-callback`, `uniffi-bindgen`): the Rust cross-platform core workspace, bridged into SwiftPM via locally generated `SpookyCoreFFI` (XCFramework) and `SpookyCoreBindings`. Currently handles `WorkingCopy` pure parsing, diffing, inline diffing, patch reconstruction, `PatchPreimage`, snapshot verification, foundation utilities (`flate2`, `sha2`, `getrandom`, `tracing`), the local process executor, the cross-platform callback relay, the cross-platform single-channel multiplexed SSH transport, Git execution (`GitRunner`, queues, write transactions, immutable read cache, authentication, redaction), repository file access (`RepositoryFiles`), Git configuration reading and writing, and the native `spooky-callback` binary
 
 - `SpookyDomain`, in `Sources/SpookyDomain/`: pure Git and protocol models, parsers, cross-platform path semantics, line layout algorithms, and platform port protocols with no Apple or POSIX framework imports (bridging `WorkingCopy` core operations to `SpookyCoreBindings`)
 
 - `SpookyEngine`, in `Sources/SpookyEngine/`: headless application engine (`CoreEngine`, `RepositoryEngineHandle`) and core state machines (write queue, optimistic staging, undo stacks, diff hunk selection, bookmarks, settings, syntax coordination), publishing incremental `AsyncStream` events with explicit `close()` lifecycle
 
-- `SpookyMacAdapters`, in `Sources/SpookyMacAdapters/`: macOS platform adapters and repository services running Git locally or over SSH, reading and writing files, watching FSEvents / network / volumes, hosting JavaScriptCore highlight.js, and integrating with `UserDefaults`, Keychain, and desktop panels
+- `SpookyServices`, in `Sources/SpookyServices/`: cross-platform thin Swift bridge layer depending only on `SpookyCoreBindings` and `SpookyDomain` (with no AppKit, Security, CryptoKit, or os imports), exposing `GitRunner`, `RemoteConnection`, `RepositoryFiles`, `GlobalGitConfig`, `RepositorySettings`, callback relay, and structured error mapping
+
+- `SpookyMacAdapters`, in `Sources/SpookyMacAdapters/`: macOS platform adapters (local Git/shell/SSH agent discovery, FSEvents / network / volume monitors, JavaScriptCore highlight.js, `UserDefaults`, Keychain, desktop panels, and `RepositoryFileCache`) and remaining repository services
 
 - `Spooky`, in `Sources/Spooky/`: the macOS app with thin `@Observable` bridges, where AppKit manages windows, split views, toolbars, and menus, and SwiftUI provides the content
 
@@ -114,9 +116,9 @@ Spooky combines a Rust cross-platform core workspace (`crates/`) with a five-tar
 
 A few designs run through the whole codebase:
 
-- **One way to run Git**: every Git call goes through `GitRunner`, which works the same way for local and server repositories. Local repositories run the Git program chosen in Settings, and server repositories run Git on the server through `/usr/bin/ssh`
+- **One way to run Git**: every Git call goes through `GitRunner` (implemented in `crates/spooky-core` and bridged through `SpookyServices`), which works the same way for local and server repositories. Local repositories run the Git program chosen in Settings, and server repositories run Git on the server through `/usr/bin/ssh`
 
-- **One write at a time**: each repository has one write queue shared by all its windows. Writes run one at a time in the order they were started, and a write started while another is running waits its turn. Read-only Git commands are registered in `GitCommand.isReadOnly`, and every other command is treated as a write
+- **One write at a time**: each repository has one write queue shared by all its windows. Writes run one at a time in the order they were started, and a write started while another is running waits its turn. Read-only Git commands are registered in `is_git_read_only` (forwarded by `GitCommand.isReadOnly`), and every other command is treated as a write
 
 - **Server connections**: each server working tree multiplexes its sessions and commands over a single system SSH channel, exiting after 10 idle minutes. After the first connection check, the Perl helper `spooky-remote.pl` is installed in `~/.spooky/bin/` on the server, named after a digest of its contents, and speaks a binary framing protocol over the channel to run commands concurrently, stream file reads and writes, confirm remote cancellations, and adaptively compress output based on round-trip latency
 
@@ -266,7 +268,7 @@ SwiftLint runs in strict mode, so warnings fail the check too. The other coding 
 
 ## Contributing
 
-- Before opening a pull request, run `mise run swift:lint`, `mise run rust:lint`, `mise run build`, and `mise run test`, and make sure they all pass. CI runs the same checks on every pull request and push to `main`, and bundles the app as well
+- Before opening a pull request, run `mise run swift:lint`, `mise run rust:lint`, `mise run build`, and `mise run test`, and make sure they all pass. CI runs the same checks on macOS on every pull request and push to `main`, bundles the app, and also checks and tests `spooky-core` and `spooky-callback` on `windows-latest`
 
 - If you change the app, launch it and check that your change works
 

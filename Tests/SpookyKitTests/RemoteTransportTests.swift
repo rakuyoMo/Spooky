@@ -11,7 +11,7 @@ struct RemoteTransportTests {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-        .appending(path: "Sources/SpookyMacAdapters/Resources/spooky-remote.pl")
+        .appending(path: "Sources/SpookyServices/Resources/spooky-remote.pl")
 
     /// 系统 SSH 参数禁止交互提示、代理转发、端口转发与连接复用控制套接字。
     @Test("SSH 选项禁止 ControlMaster 与反向隧道")
@@ -63,62 +63,6 @@ struct RemoteTransportTests {
         #expect(String(decoding: folder.standardError, as: UTF8.self) == directory.path + ": Is a directory\n")
         #expect(denied.exitCode == 1)
         #expect(String(decoding: denied.standardError, as: UTF8.self) == locked.path + ": Permission denied\n")
-    }
-
-    /// 口令的不同字节分别到达时，日志和失败结果都不能泄露原文。
-    @Test("跨块口令脱敏与原始诊断保留")
-    func secretRedaction() {
-        let secret = Data("secret-'中文-$".utf8)
-        let captured = Mutex(Data())
-        let redactor = RemoteOutputRedactor(arguments: [], values: { [secret] }) {
-            if case .standardError(let data) = $0 { captured.withLock { $0.append(data) } }
-        }
-        let message = Data("before ".utf8) + secret + Data(" after\n".utf8)
-        for byte in message { redactor.receive(.standardError(Data([byte]))) }
-        redactor.finish()
-        let expected = Data("before [REDACTED] after\n".utf8)
-        #expect(captured.withLock { $0 } == expected)
-        #expect(redactor.result(result(stderr: message, exit: 1)).standardError == expected)
-    }
-
-    /// 参数里地址带的口令换成占位文字：结果的参数、逐字节到达的输出与结果里的输出都不留原文，解码后的写法同样替换；
-    /// 只有账号的地址与其它参数原样保留。
-    @Test("地址口令的参数与输出脱敏")
-    func urlPasswordRedaction() {
-        let arguments = [
-            "-c", "remote.origin.url=https://review:p%40ss@example.invalid/a.git",
-            "ls-remote", "--", "ssh://git:secret@[::1]:22/b", "https://user@example.invalid:8443/c",
-        ]
-        let captured = Mutex(Data())
-
-        let redactor = RemoteOutputRedactor(arguments: arguments, values: { [] }) {
-            if case .standardError(let data) = $0 { captured.withLock { $0.append(data) } }
-        }
-
-        // Git 原样打出地址，口令可能被拆在任意两个输出块之间
-        let message = Data("clone of 'https://review:p%40ss@example.invalid/a.git' failed: p@ss secret\n".utf8)
-
-        for byte in message { redactor.receive(.standardError(Data([byte]))) }
-        redactor.finish()
-
-        let failed = GitCommandResult(
-            arguments: arguments,
-            standardOutput: Data(),
-            standardError: message,
-            terminationStatus: .exited(128),
-            isCancelled: false
-        )
-        let expected = Data(
-            "clone of 'https://review:[REDACTED]@example.invalid/a.git' failed: [REDACTED] [REDACTED]\n".utf8
-        )
-
-        #expect(captured.withLock { $0 } == expected)
-        #expect(redactor.result(failed).standardError == expected)
-
-        #expect(failed.arguments == [
-            "-c", "remote.origin.url=https://review:[REDACTED]@example.invalid/a.git",
-            "ls-remote", "--", "ssh://git:[REDACTED]@[::1]:22/b", "https://user@example.invalid:8443/c",
-        ])
     }
 
     /// 包装器替换写入：经符号链接写到它指向的文件并沿用权限位；输入提前结束或读到一半被 TERM 结束时原文件不变，不留临时文件。
@@ -235,16 +179,5 @@ struct RemoteTransportTests {
         process.terminate()
 
         for await _ in exits { }
-    }
-
-    /// 协议测试的输入只包含输出字节与退出码。
-    private func result(stderr: Data, exit: Int32) -> GitCommandResult {
-        GitCommandResult(
-            arguments: ["test"],
-            standardOutput: Data(),
-            standardError: stderr,
-            terminationStatus: .exited(exit),
-            isCancelled: false
-        )
     }
 }

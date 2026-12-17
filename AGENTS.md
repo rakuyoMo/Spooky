@@ -6,7 +6,7 @@
 
 Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能经 SSH 直接操作另一台机器上的仓库。
 
-- `SpookyDomain` 是纯领域层、`SpookyEngine` 是无头核心引擎、`SpookyMacAdapters` 是 macOS 平台适配与仓库服务层，`Spooky` 是可运行的桌面 App
+- `SpookyDomain` 是纯领域层、`SpookyEngine` 是无头核心引擎、`SpookyServices` 是跨平台薄桥接层、`SpookyMacAdapters` 是 macOS 平台适配与仓库服务层，`Spooky` 是可运行的桌面 App
 - 远端仓库的工作区留在远端机器，客户端经系统 SSH、用 `~/.ssh/config` 中的主机别名访问
 - 纯开源的个人工具，只在 GitHub 分发
 - 许可证为 [GPL-3.0](LICENSE)
@@ -41,7 +41,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 - Rust 1.100.1（Cargo workspace，由 `mise.toml` 的 `[tools]` 在 macOS 上统一管理）与 UniFFI 0.33.0（生成 Swift 6 绑定与 XCFramework）
 - 测试与发布始终用同一版 Xcode：改版本时，`ci.yml` 与 `release.yml` 的 `runs-on` 和 `DEVELOPER_DIR` 一起改
 - 包的最低平台为 macOS 15，定义于 `Package.swift`
-- 本机子进程执行器与 SSH 单通道复用传输层由 Rust 跨平台核心（`crates/spooky-core`）实现并经 UniFFI 桥接
+- 本机子进程执行器、SSH 单通道复用传输层、Git 执行层、文件读写与配置读写由 Rust 跨平台核心（`crates/spooky-core`）实现并经 UniFFI 桥接至 `SpookyServices`
 - 自动更新使用 [Sparkle 2](https://github.com/sparkle-project/Sparkle)
 - 单元测试使用 Swift Testing（`import Testing`），不使用 XCTest
 - `Spooky` executable target 使用 AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
@@ -91,7 +91,8 @@ Cargo.lock                 Rust 依赖锁文件
 crates/                    Rust 核心、UniFFI 桥接、绑定生成器与依赖许可证
 Sources/SpookyDomain/      纯领域模型、解析器与平台端口协议
 Sources/SpookyEngine/      无头核心引擎与跨平台状态机
-Sources/SpookyMacAdapters/ macOS 平台适配与 Git / SSH / 仓库服务，按功能分目录
+Sources/SpookyServices/    跨平台薄桥接层，桥接 Rust 核心服务
+Sources/SpookyMacAdapters/ macOS 平台适配与仓库服务，按功能分目录
 Sources/Spooky/            App，薄 @Observable 桥接层与原生 UI，按功能分目录
 Tests/SpookyEngineTests/   纯无头引擎契约测试，不链接 AppKit 与窗口
 Tests/SpookyKitTests/      核心与适配层测试，Fixtures/ 是固定的 Git 输出夹具
@@ -115,17 +116,17 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 
 写代码时必须遵守；背后的设计见 [架构](docs/architecture.md)。
 
-- Git 调用一律经 `GitRunner`；UI 不组装进程参数
+- Git 调用一律经 `crates/spooky-core/src/git/` 的 `GitRunner`（Swift 侧经 `SpookyServices` 的 `GitRunner` 薄桥接）；UI 不组装进程参数
 - 只用 Git 2.41 已有的选项；要解析输出的子命令能用 `-z` 就用
 - 远端仓库只通过 `~/.ssh/config` 中的主机别名访问，不把主机名、用户、路径或网络地址写死在库代码里
 - 远端命令使用非交互模式；需要标准输入时（如 `commit -F -` 的提交信息）通过 `input` 参数传入
-- 新增纯读取命令时在 `GitCommand.isReadOnly` 明确登记，其余命令都按写操作排队
+- 新增纯读取命令时在 `crates/spooky-core/src/git/command.rs` 的 `is_git_read_only` 明确登记（Swift 侧 `GitCommand.isReadOnly` 仅作转发），其余命令都按写操作排队
 - 写操作经 `RepositorySession.performGit(undo:)` 声明与撤销记录的关系
 - 菜单、工具栏、右键菜单与拖放统一使用 `RepositorySession` 的 `can…` 可用性规则
-- `GitRunner.immutableRun` 只用于只由对象哈希决定的读取；结果会随工作区、索引或配置变化的命令不能使用它
-- 文件读写使用 `RepositoryFiles`；交给本机程序的文件一律经 `RepositoryFileCache`，远端路径不交给本机文件 API
+- `GitRunner::immutable_run`（`crates/spooky-core/src/git/runner.rs`，Swift 侧经 `SpookyServices` 的 `GitRunner.immutableRun` 桥接）只用于只由对象哈希决定的读取；结果会随工作区、索引或配置变化的命令不能使用它
+- 文件读写使用 `crates/spooky-core/src/files/` 的 `RepositoryFiles`（Swift 侧经 `SpookyServices` 的 `RepositoryFiles` 桥接）；交给本机程序的文件一律经 `RepositoryFileCache`，远端路径不交给本机文件 API
 - 凭据不进入记录、日志或错误对象
-- 不由用户直接发起的操作用 `GitRunner.allowingInteraction(false)` 执行
+- 不由用户直接发起的操作用 `GitRunner::allowing_interaction(false)`（Swift 侧经 `SpookyServices` 的 `GitRunner.allowingInteraction(false)` 桥接）执行
 - 托管服务的接口一律经 `HostingClient` 发起
 - 新增主视图时，`ViewReference` 的后退 / 前进、窗口恢复与 `spooky://` 链接三处一起覆盖
 - 新增保存用户数据的偏好键时，登记进 `DeveloperPreferences.dataKeys`，否则 Reset User Defaults 会把它删掉
@@ -134,10 +135,10 @@ artifacts/promo/         宣传片：分镜、画面与渲染脚本，fonts/ 是
 
 ### 日志
 
-- 使用 `os.Logger`，subsystem 为 `com.rakuyo.spooky`，category 为所在类型名；每个类型声明一个 `private static let logger`，`@MainActor` 类型再加 `nonisolated`
+- Swift 侧使用 `os.Logger`，subsystem 为 `com.rakuyo.spooky`，category 为所在类型名；每个类型声明一个 `private static let logger`，`@MainActor` 类型再加 `nonisolated`。Rust 侧通过 `spooky_core::foundation::emit_diagnostic` 上报（经 `tracing` 接入 macOS `OSLogDiagnostics` / `os.Logger`），沿用以下相同规则
 - 日志用中文，只记连接状态切换、远端会话的建立与关闭、Git 命令的失败与取消、写操作的起止与失败、回调请求、文件监听失败和退出超时；成功的读取不记
-- 退出码、错误类别、状态名、Git 子命令名与操作名用 `privacy: .public`；仓库路径、主机别名等用户数据用 `privacy: .private`
-- 不记命令参数、命令输出、提交信息、凭据、口令与环境变量；Git 命令只记 `GitCommand.command(in:)` 取出的子命令名
+- 退出码、错误类别、状态名、Git 子命令名与操作名用 `privacy: .public`（Rust 侧对应 `DiagnosticField::Public`）；仓库路径、主机别名等用户数据用 `privacy: .private`（Rust 侧对应 `DiagnosticField::Private`）
+- 不记命令参数、命令输出、提交信息、凭据、口令与环境变量；Git 命令只记 `crates/spooky-core/src/git/command.rs` 的 `git_command_name` 取出的子命令名（Swift 侧经 `GitCommand.command(in:)` 转发）
 - 实时查看：`log stream --predicate 'subsystem == "com.rakuyo.spooky"' --level info`
 
 ### 测试

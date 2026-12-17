@@ -101,6 +101,27 @@ extension GitRunner {
         return try await repository
     }
 
+    /// 版本检查在文件系统根目录进行，避免失效的仓库路径掩盖 Git 版本问题。
+    ///
+    /// - Throws: 所选的 Git 程序不存在或不可执行时抛出 ``RepositoryOpenError/gitUnavailable(path:)``。
+    func versionResult() async throws -> GitCommandResult {
+        let settings = settings ?? transport.localSettings
+
+        // 先确认程序还在：所选的程序被删除或移动后，报出它的路径，而不是笼统的启动失败。
+        guard FileManager.default.isExecutableFile(atPath: settings.gitExecutable) else {
+            throw RepositoryOpenError.gitUnavailable(path: settings.gitExecutable)
+        }
+
+        let runner = Self(
+            location: .local(path: "/"),
+            settings: settings,
+            environment: environment,
+            transport: transport
+        )
+
+        return try await runner.execute(["--version"])
+    }
+
     /// 只在本机绝对路径执行根目录查询，子目录和符号链接统一到同一工作区。
     private func resolveLocalRepository() async throws -> LocalRepository {
         guard case .local(let path) = location, path.hasPrefix("/") else {

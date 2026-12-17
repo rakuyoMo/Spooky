@@ -45,14 +45,14 @@ struct PermitPoolState {
 
 /// 支持严格 FIFO 公平性与可取消等待（且保证不丢失唤醒）的异步信号量。
 #[derive(Debug)]
-struct PermitPool {
+pub(crate) struct PermitPool {
     /// 受互斥锁保护的剩余名额与 FIFO 队列。
     state: Mutex<PermitPoolState>,
 }
 
 impl PermitPool {
     /// 使用指定总容量创建信号量（至少为 1）。
-    fn new(capacity: usize) -> Arc<Self> {
+    pub(crate) fn new(capacity: usize) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(PermitPoolState {
                 available: capacity.max(1),
@@ -62,7 +62,7 @@ impl PermitPool {
     }
 
     /// 异步申请一个名额；支持在排队前与排队期间响应协作取消令牌。
-    async fn acquire(
+    pub(crate) async fn acquire(
         self: &Arc<Self>,
         cancel: Option<&CancelToken>,
     ) -> Result<PoolPermit, QuotaCancelled> {
@@ -153,7 +153,7 @@ impl PermitPool {
 
 /// 持有单个信号量名额的 RAII 守卫，离开作用域自动归还。
 #[derive(Debug)]
-struct PoolPermit {
+pub(crate) struct PoolPermit {
     /// 所属信号量实例。
     pool: Arc<PermitPool>,
 }

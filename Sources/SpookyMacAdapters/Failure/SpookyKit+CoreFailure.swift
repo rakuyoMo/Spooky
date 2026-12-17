@@ -148,46 +148,6 @@ extension ReferenceError: CoreFailureConvertible {
     }
 }
 
-// MARK: - RepositoryFileError + CoreFailureConvertible
-
-extension RepositoryFileError: CoreFailureConvertible {
-    /// 归类仓库文件访问错误。
-    public func coreFailureClassification(remote _: Bool, writing _: Bool) -> CoreFailureClassification {
-        switch self {
-        case .unsupportedPath:
-            CoreFailureClassification(kind: .repository, reason: .workingCopy(.unsupportedPath))
-
-        case .tooLarge:
-            CoreFailureClassification(kind: .output, reason: .workingCopy(.fileTooLarge))
-
-        case .trashUnavailable:
-            CoreFailureClassification(kind: .repository, reason: .workingCopy(.trashUnavailable))
-
-        case .trashedItemsUnavailable:
-            CoreFailureClassification(kind: .repository, reason: .workingCopy(.trashedItemsUnavailable))
-        }
-    }
-}
-
-// MARK: - WorkingCopyFileError + CoreFailureConvertible
-
-extension WorkingCopyFileError: CoreFailureConvertible {
-    /// 归类工作区文件移动与补丁应用错误。
-    public func coreFailureClassification(remote _: Bool, writing _: Bool) -> CoreFailureClassification {
-        switch self {
-        case .patchPreimageMismatch(let paths):
-            CoreFailureClassification(
-                kind: .repository,
-                reason: .workingCopy(.patchPreimageMismatch),
-                diagnostic: paths.joined(separator: "\n")
-            )
-
-        case .destinationExists:
-            CoreFailureClassification(kind: .repository, reason: .workingCopy(.destinationExists))
-        }
-    }
-}
-
 // MARK: - FileDeletionError + CoreFailureConvertible
 
 extension FileDeletionError: CoreFailureConvertible {

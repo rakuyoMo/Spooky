@@ -693,6 +693,7 @@ impl SshConnection {
                 continue;
             }
 
+            self.ensure_wrapper_available()?;
             validate_location(&self.host, &self.requested_path, self.is_host_scoped)?;
 
             let Some(self_arc) = self.self_weak.upgrade() else {
@@ -922,6 +923,8 @@ impl SshConnection {
             ])));
         }
 
+        self.ensure_wrapper_available()?;
+
         if self.repository().is_none() && !self.is_host_scoped {
             self.open().await?;
         }
@@ -981,6 +984,8 @@ impl SshConnection {
                 true,
             )));
         }
+
+        self.ensure_wrapper_available()?;
 
         if self.repository().is_none() {
             self.open().await?;
@@ -1086,6 +1091,8 @@ impl SshConnection {
             )));
         }
 
+        self.ensure_wrapper_available()?;
+
         if self.environment().is_none() {
             self.connect_host().await?;
         }
@@ -1172,6 +1179,8 @@ impl SshConnection {
                 true,
             )));
         }
+
+        self.ensure_wrapper_available()?;
 
         if self.is_host_scoped {
             if self.environment().is_none() {
@@ -3200,6 +3209,19 @@ impl SshConnection {
         }
     }
 
+    /// 确认运行时已提供非空远端包装器资源，缺失时记录部署失败并返回错误。
+    fn ensure_wrapper_available(&self) -> Result<(), SshError> {
+        let wrapper = self.runtime.wrapper();
+
+        if wrapper.filename.is_empty() || wrapper.source.is_empty() {
+            let err = SshError::new(SshErrorKind::Deployment);
+            self.set_failure_and_unavailable(err.clone());
+            return Err(err);
+        }
+
+        Ok(())
+    }
+
     /// 更新连接失败信息并切为 `Unavailable`。
     fn set_failure_and_unavailable(&self, err: SshError) {
         lock_mutex(&self.state).failure = Some(err);
@@ -3566,111 +3588,9 @@ impl Drop for CallbackOperationGuard {
     }
 }
 
-/// 按 Swift `GitCommand.isReadOnly` 的严格规则判断远端 Git 命令是否为纯只读查询。
+/// 按 `crate::git::command::is_git_read_only` 的严格规则判断远端 Git 命令是否为纯只读查询。
 pub fn is_git_read_only(arguments: &[String]) -> bool {
-    let Some(index) = git_command_index(arguments) else {
-        return false;
-    };
-
-    let command = arguments[index].as_str();
-    let mut options = &arguments[index + 1..];
-
-    if command == "config" {
-        if options.starts_with(&["--global".to_owned(), "--includes".to_owned()]) {
-            options = &options[2..];
-        }
-
-        let submodules =
-            options.len() == 5 && options[..4] == ["-z", "--file", ".gitmodules", "--get-regexp"];
-
-        let normalized_typed = options.len() == 4
-            && (options[..3] == ["-z", "--type=bool-or-str", "--get-regexp"]
-                || options[..3] == ["-z", "--type=path", "--get-regexp"]);
-
-        let merged_regexp = options.len() == 3 && options[..2] == ["-z", "--get-regexp"];
-        let local_regexp = options.len() == 4 && options[..3] == ["-z", "--local", "--get-regexp"];
-
-        return submodules || normalized_typed || merged_regexp || local_regexp;
-    }
-
-    if command == "branch" {
-        return options.len() == 1 && options[0] == "--show-current";
-    }
-
-    if command == "remote" {
-        return options.first().map(String::as_str) == Some("get-url");
-    }
-
-    if command == "worktree" {
-        return options.first().map(String::as_str) == Some("list");
-    }
-
-    if command == "submodule--helper" {
-        return options.first().map(String::as_str) == Some("status");
-    }
-
-    if command == "lfs" {
-        return options.len() == 1 && options[0] == "version";
-    }
-
-    if command == "svn" {
-        return options.len() == 1 && options[0] == "--version";
-    }
-
-    if command == "hash-object" {
-        return !options.iter().any(|opt| opt == "-w");
-    }
-
-    if command == "stash" {
-        return matches!(options.first().map(String::as_str), Some("list" | "show"));
-    }
-
-    if command == "format-patch" {
-        return options.iter().any(|opt| opt == "--stdout");
-    }
-
-    matches!(
-        command,
-        "status"
-            | "rev-parse"
-            | "rev-list"
-            | "merge-base"
-            | "check-ref-format"
-            | "show"
-            | "log"
-            | "ls-files"
-            | "for-each-ref"
-            | "diff"
-            | "var"
-            | "cat-file"
-            | "--version"
-            | "ls-tree"
-            | "blame"
-            | "shortlog"
-            | "archive"
-            | "verify-tag"
-            | "diff-tree"
-            | "ls-remote"
-    )
-}
-
-/// 跳过前置路径规格开关与 `-c`/`-C` 参数，定位真正的 Git 子命令索引。
-fn git_command_index(arguments: &[String]) -> Option<usize> {
-    let mut index = 0usize;
-
-    while index < arguments.len() {
-        let arg = arguments[index].as_str();
-
-        if matches!(arg, "--literal-pathspecs" | "--no-literal-pathspecs") {
-            index += 1;
-        } else if matches!(arg, "-c" | "-C") && index + 1 < arguments.len() {
-            index += 2;
-        } else {
-            break;
-        }
-    }
-
-    (index < arguments.len()).then_some(index)
+    crate::git::command::is_git_read_only(arguments)
 }
 
 /// 只读 Git 命令优先直接执行体检找到的绝对路径，绕过 macOS `/usr/bin/git` shim 开销。

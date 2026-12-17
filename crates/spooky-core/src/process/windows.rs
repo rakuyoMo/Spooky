@@ -72,7 +72,7 @@ impl JobObject {
             return;
         };
 
-        let assigned = unsafe { AssignProcessToJobObject(self.handle, raw_handle as HANDLE) };
+        let assigned = unsafe { AssignProcessToJobObject(self.handle, raw_handle) };
 
         if assigned == 0 {
             tracing::warn!(target: "spooky.process", "绑定子进程到 Windows Job Object 失败");

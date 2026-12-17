@@ -76,6 +76,14 @@ impl ProcessOutputSink for RecordingSink {
     }
 }
 
+/// 平台相关的进程标识整数类型。
+#[cfg(unix)]
+type PlatformPid = libc::pid_t;
+
+/// 平台相关的进程标识整数类型。
+#[cfg(windows)]
+type PlatformPid = u32;
+
 /// 构造带默认限制的本机进程请求。
 fn base_request(executable: &str, arguments: Vec<String>) -> LocalProcessRequest {
     LocalProcessRequest {
@@ -429,6 +437,405 @@ fn runtime_cancellation_kills_process_and_term_ignoring_descendants() {
     });
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_native_arguments_and_environment_overrides() {
+    // 1. 通过 PowerShell `-File` 验证原生参数传递与 UTF-8 字符保留。
+    let temp_dir = TempTestDir::new("spooky-win-args");
+    let script_path = temp_dir.path.join("dump-args.ps1");
+
+    let script = concat!(
+        "$out = [Console]::OpenStandardOutput()\n",
+        "foreach ($item in $args) {\n",
+        "    $bytes = [System.Text.Encoding]::UTF8.GetBytes($item)\n",
+        "    $out.Write($bytes, 0, $bytes.Length)\n",
+        "    $out.WriteByte(0)\n",
+        "}\n",
+        "$out.Flush()\n",
+    );
+
+    std::fs::write(&script_path, script).expect("failed to write powershell args script");
+
+    let raw_args = vec![
+        "with spaces".to_owned(),
+        "single'quote".to_owned(),
+        r#"double"quote"#.to_owned(),
+        r"back\slash\path".to_owned(),
+        "line1\nline2".to_owned(),
+        "$HOME".to_owned(),
+        "$(echo bad)".to_owned(),
+        "[*]?glob".to_owned(),
+        "中文 UTF-8 参数 🚀".to_owned(),
+    ];
+
+    let mut command_args = vec![
+        "-NoProfile".to_owned(),
+        "-NonInteractive".to_owned(),
+        "-File".to_owned(),
+        script_path.to_string_lossy().into_owned(),
+    ];
+
+    command_args.extend(raw_args.iter().cloned());
+
+    let args_req = base_request("powershell.exe", command_args);
+
+    let args_res = runtime().block_on(execute_local_process(args_req, CancelToken::new(), None));
+
+    assert_eq!(
+        args_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert!(!args_res.is_cancelled);
+    assert_eq!(args_res.failure_kind, ProcessFailureKind::None);
+
+    let expected_args: Vec<u8> = raw_args
+        .iter()
+        .flat_map(|item| {
+            let mut bytes = item.as_bytes().to_vec();
+
+            bytes.push(0);
+            bytes
+        })
+        .collect();
+
+    assert_eq!(args_res.stdout, expected_args);
+
+    // 2. 验证环境变量覆盖与 `None` 移除语义。
+    let mut env_req = base_request(
+        "powershell.exe",
+        vec![
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            concat!(
+                "$out = [Console]::OpenStandardOutput(); ",
+                "$text = '{0}|{1}' -f ",
+                "[Environment]::GetEnvironmentVariable('SPOOKY_KEEP'), ",
+                "([Environment]::GetEnvironmentVariable('SPOOKY_DROP') -eq $null); ",
+                "$b = [System.Text.Encoding]::UTF8.GetBytes($text); ",
+                "$out.Write($b, 0, $b.Length); ",
+                "$out.Flush()"
+            )
+            .to_owned(),
+        ],
+    );
+
+    env_req.environment.overrides = vec![
+        EnvOverride {
+            key: "SPOOKY_KEEP".to_owned(),
+            value: Some("win-override-值".to_owned()),
+        },
+        EnvOverride {
+            key: "SPOOKY_DROP".to_owned(),
+            value: Some("temporary".to_owned()),
+        },
+        EnvOverride {
+            key: "SPOOKY_DROP".to_owned(),
+            value: None,
+        },
+    ];
+
+    let env_res = runtime().block_on(execute_local_process(env_req, CancelToken::new(), None));
+
+    assert_eq!(
+        env_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(env_res.failure_kind, ProcessFailureKind::None);
+    assert_eq!(env_res.stdout, "win-override-值|True".as_bytes());
+
+    // 3. 验证 `inherit_current = false` 时清理父进程环境变量。
+    let mut isolated_req = base_request(
+        "cmd.exe",
+        vec![
+            "/C".to_owned(),
+            "if defined PATH (echo HAS_PATH) else (echo %SPOOKY_ONLY%)".to_owned(),
+        ],
+    );
+
+    isolated_req.environment.inherit_current = false;
+    isolated_req.environment.overrides = vec![EnvOverride {
+        key: "SPOOKY_ONLY".to_owned(),
+        value: Some("isolated".to_owned()),
+    }];
+
+    let isolated_res = runtime().block_on(execute_local_process(
+        isolated_req,
+        CancelToken::new(),
+        None,
+    ));
+
+    assert_eq!(
+        isolated_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&isolated_res.stdout).trim(),
+        "isolated"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_stdin_supports_binary_bytes_file_path_and_early_close() {
+    // 1. 含 NUL 的二进制字节输入（经 `DELETE_ON_CLOSE` 临时文件送入子进程）。
+    let binary_input = b"\x00\x01\xffspooky-win-binary\x00end\n".to_vec();
+
+    let mut binary_req = base_request(
+        "powershell.exe",
+        vec![
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())".to_owned(),
+        ],
+    );
+
+    binary_req.stdin = ProcessStdin::Bytes(binary_input.clone());
+
+    let binary_res =
+        runtime().block_on(execute_local_process(binary_req, CancelToken::new(), None));
+
+    assert_eq!(
+        binary_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(binary_res.failure_kind, ProcessFailureKind::None);
+    assert_eq!(binary_res.stdout, binary_input);
+
+    // 2. 文件路径输入。
+    let temp_dir = TempTestDir::new("spooky-win-stdin-file");
+    let file_path = temp_dir.path.join("input.bin");
+    let file_bytes = b"file-stdin-payload\x00line2\n";
+
+    std::fs::write(&file_path, file_bytes).expect("failed to write stdin fixture");
+
+    let mut file_req = base_request(
+        "powershell.exe",
+        vec![
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())".to_owned(),
+        ],
+    );
+
+    file_req.stdin = ProcessStdin::FilePath(file_path);
+
+    let file_res = runtime().block_on(execute_local_process(file_req, CancelToken::new(), None));
+
+    assert_eq!(
+        file_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(file_res.stdout, file_bytes);
+
+    // 3. 子进程不读取大输入并立即带 stderr 与退出码 7 退出。
+    let mut early_close_req = base_request(
+        "cmd.exe",
+        vec![
+            "/C".to_owned(),
+            "echo closed-early>&2 & exit /B 7".to_owned(),
+        ],
+    );
+
+    early_close_req.stdin = ProcessStdin::Bytes(vec![b'A'; 4 * 1024 * 1024]);
+
+    let early_close_res = runtime().block_on(execute_local_process(
+        early_close_req,
+        CancelToken::new(),
+        None,
+    ));
+
+    assert_eq!(
+        early_close_res.termination,
+        Some(ProcessTerminationStatus::Exited(7))
+    );
+    assert!(!early_close_res.is_cancelled);
+    assert_eq!(early_close_res.failure_kind, ProcessFailureKind::None);
+    assert_eq!(
+        String::from_utf8_lossy(&early_close_res.stderr).trim(),
+        "closed-early"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_buffered_and_streamed_output_limits_enforce_exact_prefix_and_pass_through() {
+    // 1. 缓冲模式 stdout 超限：精确保留到上限并通知 sink。
+    let out_sink = Arc::new(RecordingSink::default());
+
+    let mut out_limit_req = base_request(
+        "powershell.exe",
+        vec![
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            concat!(
+                "$b = New-Object byte[] 65536; ",
+                "$out = [Console]::OpenStandardOutput(); ",
+                "$out.Write($b, 0, $b.Length); ",
+                "$out.Flush(); ",
+                "Start-Sleep -Seconds 10"
+            )
+            .to_owned(),
+        ],
+    );
+
+    out_limit_req.stdout_limit = 4096;
+
+    let out_limit_res = runtime().block_on(execute_local_process(
+        out_limit_req,
+        CancelToken::new(),
+        Some(Arc::clone(&out_sink) as Arc<dyn ProcessOutputSink>),
+    ));
+
+    assert!(!out_limit_res.is_cancelled);
+    assert_eq!(out_limit_res.termination, None);
+    assert_eq!(
+        out_limit_res.failure_kind,
+        ProcessFailureKind::OutputLimitExceeded
+    );
+    assert_eq!(out_limit_res.diagnostic, None);
+    assert_eq!(out_limit_res.stdout.len(), 4096);
+    assert_eq!(out_sink.snapshot().0.len(), 4096);
+
+    // 2. Streamed 模式：stdout 超过 stdout_limit 仍完整透传至 sink，stderr 仍受 stderr_limit 限制。
+    let streamed_sink = Arc::new(RecordingSink::default());
+
+    let mut streamed_req = base_request(
+        "powershell.exe",
+        vec![
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            concat!(
+                "$out = [Console]::OpenStandardOutput(); ",
+                "$b = New-Object byte[] 65536; ",
+                "$out.Write($b, 0, $b.Length); ",
+                "$out.Flush(); ",
+                "$err = [Console]::OpenStandardError(); ",
+                "$ok = [System.Text.Encoding]::UTF8.GetBytes('ok'); ",
+                "$err.Write($ok, 0, $ok.Length); ",
+                "$err.Flush()"
+            )
+            .to_owned(),
+        ],
+    );
+
+    streamed_req.output_mode = OutputMode::Streamed;
+    streamed_req.stdout_limit = 1024;
+    streamed_req.stderr_limit = 64;
+
+    let streamed_res = runtime().block_on(execute_local_process(
+        streamed_req,
+        CancelToken::new(),
+        Some(Arc::clone(&streamed_sink) as Arc<dyn ProcessOutputSink>),
+    ));
+
+    assert_eq!(
+        streamed_res.termination,
+        Some(ProcessTerminationStatus::Exited(0))
+    );
+    assert_eq!(streamed_res.failure_kind, ProcessFailureKind::None);
+    assert!(streamed_res.stdout.is_empty());
+    assert_eq!(streamed_res.stderr, b"ok");
+
+    let (sink_out, sink_err) = streamed_sink.snapshot();
+
+    assert_eq!(sink_out.len(), 64 * 1024);
+    assert_eq!(sink_err, b"ok");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_runtime_cancellation_terminates_process_tree_via_job_object() {
+    runtime().block_on(async {
+        // 1. 验证运行中取消保留已收输出并立即回收单进程 PID。
+        let single_sink = Arc::new(RecordingSink::default());
+        let single_token = CancelToken::new();
+
+        let mut single_req = base_request(
+            "powershell.exe",
+            vec![
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-Command".to_owned(),
+                "[Console]::Out.WriteLine('READY:' + $PID); [Console]::Out.Flush(); Start-Sleep -Seconds 30".to_owned(),
+            ],
+        );
+
+        single_req.cancellation_grace_ms = 100;
+
+        let exec_sink = Arc::clone(&single_sink) as Arc<dyn ProcessOutputSink>;
+        let exec_token = single_token.clone();
+
+        let single_handle = tokio::spawn(async move {
+            execute_local_process(single_req, exec_token, Some(exec_sink)).await
+        });
+
+        let child_pid = wait_for_pid_line(&single_sink, "READY:").await;
+
+        single_token.cancel();
+
+        let single_res = single_handle.await.expect("executor join should succeed");
+
+        assert!(single_res.is_cancelled);
+        assert_eq!(single_res.termination, None);
+        assert!(
+            String::from_utf8_lossy(&single_res.stdout).contains(&format!("READY:{child_pid}"))
+        );
+        assert!(is_pid_gone(child_pid));
+
+        // 2. 验证 Job Object 进程树清理：父进程与派生的后代进程均被彻底终止。
+        let tree_sink = Arc::new(RecordingSink::default());
+        let tree_token = CancelToken::new();
+
+        let mut tree_req = base_request(
+            "powershell.exe",
+            vec![
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-Command".to_owned(),
+                concat!(
+                    "$psi = New-Object System.Diagnostics.ProcessStartInfo; ",
+                    "$psi.FileName = 'powershell.exe'; ",
+                    "$psi.Arguments = '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30'; ",
+                    "$psi.UseShellExecute = $false; ",
+                    "$psi.CreateNoWindow = $true; ",
+                    "$grand = [System.Diagnostics.Process]::Start($psi); ",
+                    "[Console]::Out.WriteLine(('PIDS:{0}:{1}' -f $PID, $grand.Id)); ",
+                    "[Console]::Out.Flush(); ",
+                    "Start-Sleep -Seconds 30"
+                )
+                .to_owned(),
+            ],
+        );
+
+        tree_req.cancellation_grace_ms = 150;
+
+        let tree_exec_sink = Arc::clone(&tree_sink) as Arc<dyn ProcessOutputSink>;
+        let tree_exec_token = tree_token.clone();
+
+        let tree_handle = tokio::spawn(async move {
+            execute_local_process(tree_req, tree_exec_token, Some(tree_exec_sink)).await
+        });
+
+        let (parent_pid, grandchild_pid) = wait_for_parent_and_grandchild_pids(&tree_sink).await;
+
+        tree_token.cancel();
+
+        let tree_res = tree_handle
+            .await
+            .expect("tree executor join should succeed");
+
+        assert!(tree_res.is_cancelled);
+        assert_eq!(tree_res.termination, None);
+        assert!(is_pid_gone(parent_pid));
+        assert!(is_pid_gone(grandchild_pid));
+    });
+}
+
 #[test]
 fn missing_executable_returns_launch_failed_without_leaking_arguments() {
     let mut request = base_request(
@@ -450,8 +857,8 @@ fn missing_executable_returns_launch_failed_without_leaking_arguments() {
     assert!(!diagnostic.contains("spooky-definitely-missing-executable-42"));
 }
 
-#[cfg(unix)]
-async fn wait_for_pid_line(sink: &RecordingSink, prefix: &str) -> libc::pid_t {
+/// 等待实时输出中出现指定前缀的进程 PID 行。
+async fn wait_for_pid_line(sink: &RecordingSink, prefix: &str) -> PlatformPid {
     loop {
         // 先注册并激活通知再读快照，彻底消除状态更新发生在检查与 await 之间导致的遗漏唤醒。
         let notified = sink.notify.notified();
@@ -463,7 +870,7 @@ async fn wait_for_pid_line(sink: &RecordingSink, prefix: &str) -> libc::pid_t {
 
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix(prefix)
-                && let Ok(pid) = rest.trim().parse::<libc::pid_t>()
+                && let Ok(pid) = rest.trim().parse::<PlatformPid>()
             {
                 return pid;
             }
@@ -473,8 +880,8 @@ async fn wait_for_pid_line(sink: &RecordingSink, prefix: &str) -> libc::pid_t {
     }
 }
 
-#[cfg(unix)]
-async fn wait_for_parent_and_grandchild_pids(sink: &RecordingSink) -> (libc::pid_t, libc::pid_t) {
+/// 等待实时输出中出现 `PIDS:<parent>:<grandchild>` 行并返回两个进程 PID。
+async fn wait_for_parent_and_grandchild_pids(sink: &RecordingSink) -> (PlatformPid, PlatformPid) {
     loop {
         // 先注册并激活通知再读快照，彻底消除状态更新发生在检查与 await 之间导致的遗漏唤醒。
         let notified = sink.notify.notified();
@@ -490,8 +897,8 @@ async fn wait_for_parent_and_grandchild_pids(sink: &RecordingSink) -> (libc::pid
 
                 if let (Some(parent_str), Some(grand_str)) = (parts.next(), parts.next())
                     && let (Ok(parent), Ok(grand)) = (
-                        parent_str.parse::<libc::pid_t>(),
-                        grand_str.parse::<libc::pid_t>(),
+                        parent_str.parse::<PlatformPid>(),
+                        grand_str.parse::<PlatformPid>(),
                     )
                 {
                     return (parent, grand);
@@ -503,9 +910,39 @@ async fn wait_for_parent_and_grandchild_pids(sink: &RecordingSink) -> (libc::pid
     }
 }
 
+/// 检查指定 Unix 进程是否已彻底退出并被回收。
 #[cfg(unix)]
-fn is_pid_gone(pid: libc::pid_t) -> bool {
+fn is_pid_gone(pid: PlatformPid) -> bool {
     let result = unsafe { libc::kill(pid, 0) };
 
     result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// 检查指定 Windows 进程是否已终止并退出。
+#[cfg(windows)]
+fn is_pid_gone(pid: PlatformPid) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+
+    if handle.is_null() {
+        return true;
+    }
+
+    let wait_result = unsafe { WaitForSingleObject(handle, 5_000) };
+
+    unsafe {
+        CloseHandle(handle);
+    }
+
+    wait_result == WAIT_OBJECT_0
 }

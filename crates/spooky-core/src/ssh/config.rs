@@ -4,16 +4,10 @@ use crate::process::platform::null_device_path;
 
 use super::{SshConfig, SshError, SshErrorKind};
 
-/// 远端执行前统一清除的 Git 与 SSH 环境变量列表（共 22 项），避免宿主环境劫持仓库定位、编辑器或认证流程。
-const REMOVED_REMOTE_ENV_VARS: [&str; 22] = [
+/// 本机与远端 Git 执行前共同清除的 14 项环境变量，避免外部环境劫持仓库定位、编辑器或路径规格。
+pub const COMMON_REMOVED_GIT_ENV_VARS: [&str; 14] = [
     "GIT_EDITOR",
     "GIT_SEQUENCE_EDITOR",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "SSH_ASKPASS_REQUIRE",
-    "GIT_SSH",
-    "GIT_SSH_COMMAND",
-    "GIT_SSH_VARIANT",
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
@@ -22,12 +16,29 @@ const REMOVED_REMOTE_ENV_VARS: [&str; 22] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
     "GIT_PREFIX",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
     "GIT_LITERAL_PATHSPECS",
     "GIT_GLOB_PATHSPECS",
     "GIT_NOGLOB_PATHSPECS",
     "GIT_ICASE_PATHSPECS",
+];
+
+/// 仅远端 Git 执行前额外清除的 8 项环境变量，防止远端宿主拦截认证或注入全局配置。
+const REMOTE_ONLY_REMOVED_GIT_ENV_VARS: [&str; 8] = [
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "SSH_ASKPASS_REQUIRE",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+];
+
+/// 本机与远端 Git 执行时统一固定的英文 locale 与禁用终端交互提示环境变量。
+pub const FIXED_GIT_ENV_VARS: [(&str, &str); 3] = [
+    ("LANG", "en_US.UTF-8"),
+    ("LC_ALL", "en_US.UTF-8"),
+    ("GIT_TERMINAL_PROMPT", "0"),
 ];
 
 /// 每条 Git 命令统一附加的全局选项，禁止分页与颜色并保护外部工作区锁。
@@ -157,13 +168,18 @@ pub fn posix_shell_quote(arg: &str) -> String {
 
 /// 构造远端 `/usr/bin/env` 环境清洗与注入前缀，固定英文 locale 并禁用终端交互提示。
 pub fn build_remote_environment_prefix(remote_env: &[(String, String)]) -> Vec<String> {
+    let removed_count = COMMON_REMOVED_GIT_ENV_VARS.len() + REMOTE_ONLY_REMOVED_GIT_ENV_VARS.len();
+
     let mut prefix =
-        Vec::with_capacity(1 + REMOVED_REMOTE_ENV_VARS.len() * 2 + remote_env.len() + 3);
+        Vec::with_capacity(1 + removed_count * 2 + remote_env.len() + FIXED_GIT_ENV_VARS.len());
     prefix.push("/usr/bin/env".to_owned());
 
-    for var in REMOVED_REMOTE_ENV_VARS {
+    for var in COMMON_REMOVED_GIT_ENV_VARS
+        .iter()
+        .chain(REMOTE_ONLY_REMOVED_GIT_ENV_VARS.iter())
+    {
         prefix.push("-u".to_owned());
-        prefix.push(var.to_owned());
+        prefix.push((*var).to_owned());
     }
 
     let mut sorted_env = remote_env.to_vec();
@@ -173,9 +189,10 @@ pub fn build_remote_environment_prefix(remote_env: &[(String, String)]) -> Vec<S
         prefix.push(format!("{key}={value}"));
     }
 
-    prefix.push("LANG=en_US.UTF-8".to_owned());
-    prefix.push("LC_ALL=en_US.UTF-8".to_owned());
-    prefix.push("GIT_TERMINAL_PROMPT=0".to_owned());
+    for (key, value) in FIXED_GIT_ENV_VARS {
+        prefix.push(format!("{key}={value}"));
+    }
+
     prefix
 }
 
@@ -191,10 +208,9 @@ pub fn build_remote_shell_command(config: &SshConfig, command: &[String]) -> Str
         .join(" ")
 }
 
-/// 为远端 Git 命令生成凭据助手、askpass、编辑器与签名回调的 `-c` 配置项列表。
-pub fn build_callback_options(wrapper: &str, scopes: &[String]) -> Vec<String> {
-    let callback = posix_shell_quote(wrapper);
-    let mut options = vec!["-c".to_owned(), "credential.helper=".to_owned()];
+/// 为指定凭据作用域前缀列表生成 Git `-c credential.<scope>.*` 配置选项，自动过滤含 `=` 或换行符的前缀。
+pub fn build_credential_scope_options(callback_quoted: &str, scopes: &[String]) -> Vec<String> {
+    let mut options = Vec::new();
 
     // Git 按第一个 `=` 分割配置键值，因此过滤含 `=` 或换行符的作用域前缀。
     for scope in scopes {
@@ -205,10 +221,21 @@ pub fn build_callback_options(wrapper: &str, scopes: &[String]) -> Vec<String> {
         options.push("-c".to_owned());
         options.push(format!("credential.{scope}.helper="));
         options.push("-c".to_owned());
-        options.push(format!("credential.{scope}.helper=!{callback} credential"));
+        options.push(format!(
+            "credential.{scope}.helper=!{callback_quoted} credential"
+        ));
         options.push("-c".to_owned());
         options.push(format!("credential.{scope}.useHttpPath=true"));
     }
+
+    options
+}
+
+/// 为远端 Git 命令生成凭据助手、askpass、编辑器与签名回调的 `-c` 配置项列表。
+pub fn build_callback_options(wrapper: &str, scopes: &[String]) -> Vec<String> {
+    let callback = posix_shell_quote(wrapper);
+    let mut options = vec!["-c".to_owned(), "credential.helper=".to_owned()];
+    options.extend(build_credential_scope_options(&callback, scopes));
 
     options.extend([
         "-c".to_owned(),

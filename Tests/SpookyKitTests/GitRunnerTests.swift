@@ -7,7 +7,7 @@ import Testing
 
 // MARK: - GitRunnerTests
 
-/// git 调用的拼装与执行
+/// Git 执行器的 Swift 桥接边界、诊断端口、运行环境与 `immutableRun` 缓存验证。
 struct GitRunnerTests {
     /// 参数作为 shell 数据往返，别名、路径和提交信息都不能执行命令替换。
     @Test("远端参数经过 POSIX shell 后原样保留")
@@ -77,8 +77,11 @@ struct GitRunnerTests {
 
         #expect(connection !== GitRunner(location: decomposed, transport: transport).remote)
         #expect(
-            connection === GitRunner(location: .remote(host: "spooky-identity", path: "/srv/caf\u{e9}"), transport: transport)
-                .remote
+            connection === GitRunner(
+                location: .remote(host: "spooky-identity", path: "/srv/caf\u{e9}"),
+                transport: transport
+            )
+            .remote
         )
 
         // 主机连接的别名同样按字节区分
@@ -104,54 +107,83 @@ struct GitRunnerTests {
         let secondRunner = GitRunner(location: fixture.runner.location, transport: second)
 
         // 两个执行器都已创建，分别更新其所属运行环境。
-        first.localSettings = LocalExecutionSettings(gitExecutable: program.path, customVariables: ["SPOOKY_TEST_MARKER": "one"])
-        second.localSettings = LocalExecutionSettings(gitExecutable: program.path, customVariables: ["SPOOKY_TEST_MARKER": "two"])
+        first.localSettings = LocalExecutionSettings(
+            gitExecutable: program.path,
+            customVariables: ["SPOOKY_TEST_MARKER": "one"]
+        )
+        second.localSettings = LocalExecutionSettings(
+            gitExecutable: program.path,
+            customVariables: ["SPOOKY_TEST_MARKER": "two"]
+        )
 
         async let firstOutput = firstRunner.run(["status"])
         async let secondOutput = secondRunner.run(["status"])
 
         let (one, two) = try await (firstOutput, secondOutput)
+
         #expect(one == Data("one".utf8))
         #expect(two == Data("two".utf8))
     }
 
-    /// 地址里的口令不进入错误与流式输出：经凭据中继与不经中继的两条本机路径都替换 Git 原样打出的地址。
-    @Test("地址口令不进入错误与输出")
-    func urlPasswordStaysOutOfFailures() async throws {
+    /// 相同的不可变查询只经 Rust 缓存执行一次；参数或输入不同的查询各自执行，失败不缓存。
+    @Test("不可变查询经 Rust 缓存复用成功结果")
+    func immutableRunCacheBridge() async throws {
         let temporary = try TemporaryRepository()
         defer { temporary.remove() }
 
-        try await temporary.initialize()
+        let log = temporary.directory.appending(path: "invocations")
+        let executable = temporary.directory.appending(path: "counting-git")
 
-        // 回环上没有服务的端口立即拒绝连接；子模块克隆失败时 Git 在 stderr 里原样打出带口令的地址
-        let secret = "spooky-secret-" + UUID().uuidString
-        let address = "https://review:" + secret + "@127.0.0.1:1/repository"
-        var relayed = temporary.runner
-        relayed.credentialHandler = { _ in nil }
+        let script = """
+            #!/bin/sh
+            printf 'run\\n' >> \(GitRunner.shellQuoted(log.path))
+            for argument in "$@"; do
+                if test "$argument" = fail; then printf 'failed\\n' >&2; exit 1; fi
+            done
+            cat
+            printf 'output\\n'
+            """
 
-        for runner in [temporary.runner, relayed] {
-            let output = Mutex(Data())
+        try Data(script.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
 
-            let failure = await #expect(throws: GitError.self) {
-                try await runner.execute(["submodule", "add", "--", address, "sub"]) { event in
-                    switch event {
-                    case .standardOutput(let data), .standardError(let data):
-                        output.withLock { $0.append(data) }
-                    }
-                }
-            }
+        let runner = temporary.runner(at: temporary.directory.path, executable: executable.path)
 
-            let error = try #require(failure)
-            let streamed = String(decoding: output.withLock { $0 }, as: UTF8.self)
+        let first = try await runner.immutableRun(["log", "abc123"], input: Data("root\n".utf8))
+        let second = try await runner.immutableRun(["log", "abc123"], input: Data("root\n".utf8))
 
-            #expect(error.arguments.contains("https://review:[REDACTED]@127.0.0.1:1/repository"))
-            #expect(error.message.contains("https://review:[REDACTED]@127.0.0.1:1/repository"))
-            #expect(!error.arguments.joined().contains(secret))
-            #expect(!error.message.contains(secret))
-            #expect(!streamed.contains(secret))
-        }
+        #expect(first == Data("root\noutput\n".utf8))
+        #expect(second == first)
+        #expect(try invocations(log) == 1)
+
+        _ = try await runner.immutableRun(["log", "abc123"], input: Data("other\n".utf8))
+        _ = try await runner.immutableRun(["log", "def456"])
+
+        #expect(try invocations(log) == 3)
+
+        await #expect(throws: GitError.self) { try await runner.immutableRun(["log", "fail"]) }
+        await #expect(throws: GitError.self) { try await runner.immutableRun(["log", "fail"]) }
+
+        #expect(try invocations(log) == 5)
     }
 
+    /// 核对 `GitCommand` 薄转发入口保留子命令识别与读写分类。
+    @Test("GitCommand 薄转发入口保留读写分类")
+    func gitCommandForwarding() {
+        let prefix = ["-c", "core.quotepath=false", "--literal-pathspecs", "-C", "directory"]
+
+        #expect(GitCommand.command(in: prefix + ["status", "--porcelain=v2", "-z"]) == "status")
+        #expect(GitCommand.isReadOnly(prefix + ["status", "--porcelain=v2", "-z"]))
+        #expect(!GitCommand.isReadOnly(prefix + ["apply", "--cached", "-"]))
+        #expect(GitCommand.command(in: ["--literal-pathspecs"]) == nil)
+    }
+
+    /// 计数文件中每行代表一次进程启动。
+    private func invocations(_ log: URL) throws -> Int {
+        String(decoding: try Data(contentsOf: log), as: UTF8.self)
+            .split(separator: "\n")
+            .count
+    }
 }
 
 // MARK: - RecordingGitDiagnostics

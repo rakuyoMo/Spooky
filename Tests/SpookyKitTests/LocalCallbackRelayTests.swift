@@ -212,9 +212,6 @@ struct LocalCallbackRelayTests {
         #expect(!recordedSecrets.contains(Data("alice".utf8)))
         #expect(!recordedSecrets.contains(Data("editor-visible".utf8)))
 
-        // 校验逐字节流式输出与命令结果均仅将上述 4 个口令替换为 [REDACTED]。
-        verifyOutputRedaction(for: session)
-
         // 注销操作后应立即清空内存中的敏感口令集合。
         session.relay.unregister(session.operation)
         #expect(session.relay.sensitiveValues(for: session.operation).isEmpty)
@@ -509,54 +506,6 @@ extension LocalCallbackRelayTests {
             processArguments: [editorFile.path],
             environment: sessionEnvironment(for: session)
         )
-    }
-
-    /// 校验流式输出与最终命令结果都只替换 4 个口令而保留用户名与编辑器明文。
-    private func verifyOutputRedaction(for session: LocalCallbackSession) {
-        let operation = session.operation
-        let relay = session.relay
-        let captured = Mutex(Data())
-
-        let redactor = RemoteOutputRedactor(
-            arguments: [],
-            values: { relay.sensitiveValues(for: operation) },
-            output: { event in
-                if case .standardError(let chunk) = event {
-                    captured.withLock { $0.append(chunk) }
-                }
-            }
-        )
-
-        let rawText =
-            "user=octocat alice cred=cred-secret ask=ask-secret "
-                + "ssh=ssh-secret sign=sign-secret note=editor-visible\n"
-
-        let expectedText =
-            "user=octocat alice cred=[REDACTED] ask=[REDACTED] "
-                + "ssh=[REDACTED] sign=[REDACTED] note=editor-visible\n"
-
-        let rawData = Data(rawText.utf8)
-        let expectedData = Data(expectedText.utf8)
-
-        for byte in rawData {
-            redactor.receive(.standardError(Data([byte])))
-        }
-
-        redactor.finish()
-        #expect(captured.withLock { $0 } == expectedData)
-
-        let rawResult = GitCommandResult(
-            arguments: ["fetch"],
-            standardOutput: rawData,
-            standardError: rawData,
-            terminationStatus: .exited(1),
-            isCancelled: false
-        )
-
-        let redactedResult = redactor.result(rawResult)
-
-        #expect(redactedResult.standardOutput == expectedData)
-        #expect(redactedResult.standardError == expectedData)
     }
 
     /// 在指定目录安装模拟 loopback `gpg` 脚本，校验参数、`--command-fd` 口令并输出签名块。

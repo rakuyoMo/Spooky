@@ -26,17 +26,6 @@ public enum IgnorePatternScope: Sendable {
     case type
 }
 
-// MARK: - WorkingCopyFileError
-
-/// 工作区文件操作在交给 Git 之前就能判断的失败
-public enum WorkingCopyFileError: Error, Sendable, Equatable {
-    /// 补丁要修改的文件已经不是生成补丁时的版本，关联值是这些文件的路径
-    case patchPreimageMismatch([String])
-
-    /// 移动的目标位置已经有文件，不覆盖
-    case destinationExists
-}
-
 // MARK: - File Operations
 
 extension WorkingCopyOperations {

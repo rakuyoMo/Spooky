@@ -972,6 +972,17 @@ impl OutputRedactor {
         (stdout, stderr)
     }
 
+    /// 使用静态 URL 密码与动态回调口令脱敏单个字节切片；无敏感值时直接返回原字节拷贝。
+    pub fn redact_bytes_with(&self, data: &[u8], dynamic_secrets: &[Vec<u8>]) -> Vec<u8> {
+        let secrets = self.combined_secrets(dynamic_secrets);
+
+        if secrets.is_empty() {
+            return data.to_vec();
+        }
+
+        redact_bytes(data, &secrets)
+    }
+
     /// 对命令最终收集到的结果对象执行完整脱敏替换。
     pub fn redact_result(
         &self,

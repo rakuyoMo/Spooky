@@ -1,6 +1,5 @@
 import Foundation
 import SpookyDomain
-import Synchronization
 
 // MARK: - RevisionExport
 
@@ -399,74 +398,6 @@ extension RevisionExport {
         }
 
         return details
-    }
-}
-
-// MARK: - Streaming
-
-extension GitRunner {
-    /// 把只读命令的标准输出边读边写进本机文件，不整份留在内存里；失败或取消时删除写了一半的文件。
-    func stream(_ arguments: [String], to destination: URL) async throws {
-        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
-        }
-
-        let sink = try OutputFileSink(destination)
-
-        do {
-            _ = try await execute(arguments, outputMode: .streamed) { event in
-                if case .standardOutput(let data) = event {
-                    sink.write(data)
-                }
-            }
-
-            try sink.finish()
-        } catch {
-            try? sink.finish()
-            try? FileManager.default.removeItem(at: destination)
-            throw error
-        }
-    }
-}
-
-// MARK: - OutputFileSink
-
-/// 输出回调里写文件；回调不能抛错，第一次写入失败记下来，之后的数据丢弃，结束时再报告。
-private final class OutputFileSink: Sendable {
-    /// 打开的文件与第一次写入失败。
-    private let state: Mutex<(handle: FileHandle?, failure: (any Error)?)>
-
-    /// 以写入方式打开已创建的空文件。
-    init(_ url: URL) throws {
-        state = Mutex((try FileHandle(forWritingTo: url), nil))
-    }
-
-    /// 追加一段输出。
-    func write(_ data: Data) {
-        state.withLock { state in
-            guard state.failure == nil, let handle = state.handle else {
-                return
-            }
-
-            do {
-                try handle.write(contentsOf: data)
-            } catch {
-                state.failure = error
-            }
-        }
-    }
-
-    /// 关闭文件，报告写入中的失败。
-    func finish() throws {
-        let failure = try state.withLock { state -> (any Error)? in
-            try state.handle?.close()
-            state.handle = nil
-            return state.failure
-        }
-
-        if let failure {
-            throw failure
-        }
     }
 }
 

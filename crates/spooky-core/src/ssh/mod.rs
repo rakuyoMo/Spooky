@@ -19,7 +19,8 @@ pub use channel::{
     ChannelError, ChannelExecution, ChannelOutputSink, SshChannel, SshChannelSpawn, SshStdin,
 };
 pub use config::{
-    build_callback_options, build_remote_environment_prefix, build_remote_shell_command,
+    COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, build_callback_options,
+    build_credential_scope_options, build_remote_environment_prefix, build_remote_shell_command,
     build_ssh_options, default_ssh_executable, global_git_options, is_connectable_host_alias,
     posix_shell_quote, validate_location,
 };

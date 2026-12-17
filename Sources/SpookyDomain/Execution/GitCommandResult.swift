@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - GitCommandResult
 
@@ -28,6 +29,17 @@ public struct GitCommandResult: Sendable, Equatable {
         return code
     }
 
+    /// 转换为 Rust FFI 命令结果结构，供跨边界错误分类使用。
+    package var ffiResult: FfiGitCommandResult {
+        FfiGitCommandResult(
+            arguments: arguments,
+            stdout: standardOutput,
+            stderr: standardError,
+            termination: terminationStatus?.ffiStatus,
+            isCancelled: isCancelled
+        )
+    }
+
     /// 建立结果；参数里地址带的口令在这里换掉，结果与错误都不保留口令，真正执行的参数不受影响。
     package init(
         arguments: [String],
@@ -36,11 +48,21 @@ public struct GitCommandResult: Sendable, Equatable {
         terminationStatus: GitTerminationStatus?,
         isCancelled: Bool
     ) {
-        self.arguments = arguments.map(Self.redactingPasswords)
+        // swiftformat:disable:next acronyms
+        self.arguments = arguments.map { gitRedactUrlPasswordsInArg(argument: $0) }
         self.standardOutput = standardOutput
         self.standardError = standardError
         self.terminationStatus = terminationStatus
         self.isCancelled = isCancelled
+    }
+
+    /// 从已完成脱敏的 Rust FFI 命令结果直接构造，避免重复扫描参数。
+    package init(ffiResult: FfiGitCommandResult) {
+        arguments = ffiResult.arguments
+        standardOutput = ffiResult.stdout
+        standardError = ffiResult.stderr
+        terminationStatus = ffiResult.termination.map(GitTerminationStatus.init(ffiStatus:))
+        isCancelled = ffiResult.isCancelled
     }
 }
 
@@ -49,71 +71,8 @@ public struct GitCommandResult: Sendable, Equatable {
 extension GitCommandResult {
     /// 参数里地址带的口令，原样的写法与百分号解码后的写法都算；输出脱敏据此替换 Git 原样打出的地址。
     package static func passwords(in arguments: [String]) -> [Data] {
-        var passwords: [Data] = []
-
-        for argument in arguments {
-            let bytes = Array(argument.utf8)
-
-            for range in passwordRanges(in: bytes) {
-                let password = String(decoding: bytes[range], as: UTF8.self)
-                passwords.append(Data(password.utf8))
-
-                // Git 认证时用的是解码后的口令
-                if let decoded = password.removingPercentEncoding, decoded != password {
-                    passwords.append(Data(decoded.utf8))
-                }
-            }
-        }
-
-        return passwords
-    }
-
-    /// 把一个参数里地址带的口令换成 `[REDACTED]`，其余字节原样保留。
-    private static func redactingPasswords(_ argument: String) -> String {
-        let bytes = Array(argument.utf8)
-        let ranges = passwordRanges(in: bytes)
-
-        guard !ranges.isEmpty else {
-            return argument
-        }
-
-        var result: [UInt8] = []
-        var position = 0
-
-        for range in ranges {
-            result += bytes[position ..< range.lowerBound]
-            result += Array("[REDACTED]".utf8)
-            position = range.upperBound
-        }
-
-        result += bytes[position...]
-        return String(decoding: result, as: UTF8.self)
-    }
-
-    /// 每个 `scheme://user:password@host` 里口令的字节范围：账号信息到主机前的最后一个 “@” 为止，口令从其中第一个冒号之后开始。
-    private static func passwordRanges(in bytes: [UInt8]) -> [Range<Int>] {
-        let terminators = Array("/?#".utf8) + [UInt8(ascii: " "), UInt8(ascii: "\t"), UInt8(ascii: "\n")]
-        var ranges: [Range<Int>] = []
-        var position = 0
-
-        while let scheme = bytes[position...].firstRange(of: Array("://".utf8)) {
-            let start = scheme.upperBound
-
-            // 账号信息与主机到路径、查询、片段或空白为止
-            let end = bytes[start...].firstIndex { terminators.contains($0) } ?? bytes.count
-
-            if
-                let at = bytes[start ..< end].lastIndex(of: UInt8(ascii: "@")),
-                let colon = bytes[start ..< at].firstIndex(of: UInt8(ascii: ":")),
-                colon + 1 < at
-            {
-                ranges.append(colon + 1 ..< at)
-            }
-
-            position = end
-        }
-
-        return ranges
+        // swiftformat:disable:next acronyms
+        gitExtractUrlPasswords(arguments: arguments)
     }
 }
 
@@ -126,6 +85,28 @@ public enum GitTerminationStatus: Sendable, Equatable {
 
     /// 进程被指定信号终止。
     case signaled(Int32)
+
+    /// 转换为 Rust FFI 终止状态枚举。
+    package var ffiStatus: FfiTerminationStatus {
+        switch self {
+        case .exited(let code):
+            .exited(code)
+
+        case .signaled(let signal):
+            .signaled(signal)
+        }
+    }
+
+    /// 从 Rust FFI 终止状态枚举构造领域层终止状态。
+    package init(ffiStatus: FfiTerminationStatus) {
+        switch ffiStatus {
+        case .exited(let code):
+            self = .exited(code)
+
+        case .signaled(let signal):
+            self = .signaled(signal)
+        }
+    }
 }
 
 // MARK: - GitOutputEvent
@@ -204,6 +185,71 @@ public struct GitError: Error, Sendable {
 
         /// Git 或 SSH 返回了调用方未接受的状态。
         case commandFailed
+
+        /// 从 Rust FFI 错误类别构造领域层错误类别。
+        package init(ffiKind: FfiGitErrorKind) {
+            switch ffiKind {
+            case .launchFailed:
+                self = .launchFailed
+
+            case .notRepository:
+                self = .notRepository
+
+            case .notWorkingTree:
+                self = .notWorkingTree
+
+            case .pathUnavailable:
+                self = .pathUnavailable
+
+            case .unsafeRepository:
+                self = .unsafeRepository
+
+            case .indexLocked:
+                self = .indexLocked
+
+            case .pushRejected:
+                self = .pushRejected
+
+            case .authenticationFailed:
+                self = .authenticationFailed
+
+            case .remoteNotFound:
+                self = .remoteNotFound
+
+            case .connectionTimedOut:
+                self = .connectionTimedOut
+
+            case .connectionUnavailable:
+                self = .connectionUnavailable
+
+            case .noUpstream:
+                self = .noUpstream
+
+            case .branchNotMerged:
+                self = .branchNotMerged
+
+            case .localChanges:
+                self = .localChanges
+
+            case .signingFailed:
+                self = .signingFailed
+
+            case .lfsUnavailable:
+                self = .lfsUnavailable
+
+            case .cancelled:
+                self = .cancelled
+
+            case .outputLimitExceeded:
+                self = .outputLimitExceeded
+
+            case .processIoFailed:
+                self = .processIOFailed
+
+            case .commandFailed:
+                self = .commandFailed
+            }
+        }
     }
 
     /// 本次调用已取得的结果，包括失败前收到的输出。
@@ -243,99 +289,6 @@ public struct GitError: Error, Sendable {
 extension GitError {
     /// 固定 locale 下区分仓库、分支与网络失败，原始输出仍保留在结果中。
     package static func category(for result: GitCommandResult) -> GitError.Category {
-        let stderr = String(decoding: result.standardError, as: UTF8.self).lowercased()
-        let stdout = String(decoding: result.standardOutput, as: UTF8.self).lowercased()
-        let command = GitCommand.command(in: result.arguments)
-
-        // 网络错误按具体诊断分类；凭据与仓库权限错误不使用宽泛的 “not found” 匹配。
-        if
-            stderr.contains("has no upstream branch") || stderr.contains("no upstream configured")
-            || stderr.contains("no tracking information")
-        {
-            return .noUpstream
-        }
-        if stderr.contains("is not fully merged") { return .branchNotMerged }
-
-        // 变基开始前检查已跟踪的文件，有改动时以 “cannot rebase: You have …” 或 “… Your index …” 拒绝
-        if stderr.contains("would be overwritten by") || stderr.contains("cannot rebase: you") { return .localChanges }
-        if
-            command == "push",
-            stderr.contains("[rejected]") || stderr.contains("[remote rejected]")
-            || stdout.split(separator: "\n").contains(where: { $0.hasPrefix("!\t") })
-        {
-            return .pushRejected
-        }
-        if stderr.contains("connection timed out") || stderr.contains("operation timed out") {
-            return .connectionTimedOut
-        }
-        if
-            stderr.contains("authentication failed") || stderr.contains("permission denied (publickey")
-            || stderr.contains("too many authentication failures")
-            || stderr.contains("could not read username")
-            || stderr.contains("could not read password")
-        {
-            return .authenticationFailed
-        }
-        if
-            stderr.contains("does not appear to be a git repository")
-            || stderr.contains("repository not found")
-            || (stderr.contains("repository '") && stderr.contains("' not found"))
-        {
-            return .remoteNotFound
-        }
-        if
-            [
-                "connection refused", "could not resolve hostname", "could not resolve host:",
-                "connection reset", "connection closed", "network is unreachable", "broken pipe",
-            ]
-                .contains(where: stderr.contains)
-        {
-            return .connectionUnavailable
-        }
-
-        if stderr.contains("index.lock"), stderr.contains("file exists") {
-            return .indexLocked
-        }
-
-        // OpenPGP 签名失败有固定文案；SSH 签名只转述 ssh-keygen 的输出，随后以无法写入提交对象结束，标签则报无法签名。
-        if
-            stderr.contains("gpg failed to sign the data")
-            || stderr.contains("unable to sign the tag")
-            || stderr.contains("failed to write commit object")
-            && [
-                "ssh-keygen", "load key", "public key", "private key", "signingkey", "signing key",
-                "sign message", "fingerprint",
-            ]
-            .contains(where: stderr.contains)
-        {
-            return .signingFailed
-        }
-
-        // Git 经 /bin/sh 启动 LFS 过滤器，找不到 git-lfs 时 bash 报 “git-lfs: command not found”，dash 报 “git-lfs: not found”
-        if stderr.contains(/git-lfs: (command )?not found/) {
-            return .lfsUnavailable
-        }
-
-        guard result.exitCode == 128 else {
-            return .commandFailed
-        }
-
-        if stderr.hasPrefix("fatal: not a git repository") {
-            return .notRepository
-        }
-
-        if stderr.hasPrefix("fatal: this operation must be run in a work tree") {
-            return .notWorkingTree
-        }
-
-        if stderr.hasPrefix("fatal: cannot change to") {
-            return .pathUnavailable
-        }
-
-        if stderr.hasPrefix("fatal: detected dubious ownership") {
-            return .unsafeRepository
-        }
-
-        return .commandFailed
+        Category(ffiKind: gitClassifyError(result: result.ffiResult))
     }
 }

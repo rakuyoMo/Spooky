@@ -24,16 +24,14 @@ enum HostExecution {
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws -> GitCommandResult {
         guard case .remote(let host, let path) = location else {
-            return try await transport.queue.perform(at: location, writing: writing) {
-                try await CommandExecutor.execute(
-                    executable: program[0],
-                    processArguments: Array(program.dropFirst()),
-                    arguments: program,
-                    environment: .inherit.updating(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"]),
-                    acceptedExitCodes: acceptedExitCodes,
-                    onOutput: onOutput
-                )
-            }
+            return try await CommandExecutor.execute(
+                executable: program[0],
+                processArguments: Array(program.dropFirst()),
+                arguments: program,
+                environment: .inherit.updating(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"]),
+                acceptedExitCodes: acceptedExitCodes,
+                onOutput: onOutput
+            )
         }
 
         return try await transport.host(host)
