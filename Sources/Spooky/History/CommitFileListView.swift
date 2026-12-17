@@ -131,6 +131,24 @@ struct CommitFileListView: View {
         return AppLocalization.text("history.committedWith", commit.author, commit.committer, date)
     }
 
+    /// 提交卡片按内容自然高度排版，正文超过上限时切换为滚动内容。
+    func card(_ commit: HistoryCommit) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CommitCardLayout {
+                ViewThatFits(in: .vertical) {
+                    cardContent(commit)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ScrollView {
+                        cardContent(commit)
+                    }
+                }
+            }
+
+            Divider()
+        }
+    }
+
     /// 40 pt 工具条：左边是版本按钮，右边是文件数；下方与卡片之间隔一条分隔线。
     private func toolbar(_ commit: HistoryCommit) -> some View {
         HStack {
@@ -164,23 +182,6 @@ struct CommitFileListView: View {
                 choosingRevision = false
                 session.showCommit($0)
             }
-        }
-    }
-
-    /// 提交卡片：短消息按自然高度展示，超出最大高度时放入滚动容器并由分隔线隔开文件列表。
-    private func card(_ commit: HistoryCommit) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .vertical) {
-                cardContent(commit)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                ScrollView {
-                    cardContent(commit)
-                }
-            }
-            .frame(maxHeight: 180)
-
-            Divider()
         }
     }
 
@@ -237,6 +238,45 @@ struct CommitFileListView: View {
             .filter { paths.contains($0) }
 
         session.open(ordered, at: commit.id)
+    }
+}
+
+// MARK: - CommitCardLayout
+
+/// 提交卡片的同步布局：先量出唯一子视图的理想高度，再给它实际的有限高度提议。
+private struct CommitCardLayout: Layout {
+    /// 正文卡片的最大高度。
+    private static let maxHeight: CGFloat = 180
+
+    /// 按固定宽度量出内容高度，并限制卡片的总高度。
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) -> CGSize {
+        guard let content = subviews.first else {
+            return .zero
+        }
+
+        // 只取消高度提议，保留父视图给出的宽度，让内容按实际列宽计算换行后的理想高度。
+        let ideal = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let height = min(ideal.height, Self.maxHeight)
+
+        return CGSize(width: proposal.width ?? ideal.width, height: height)
+    }
+
+    /// 将自然高度或上限高度交给 `ViewThatFits`，由它选择内容或滚动分支。
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal _: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) {
+        subviews.first?.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(bounds.size)
+        )
     }
 }
 
