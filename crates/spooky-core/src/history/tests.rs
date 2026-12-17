@@ -5,8 +5,10 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+use crate::git::test_support::TempGitRepo;
 use crate::git::test_support::{
-    TempGitRepo, build_isolated_git_environment, find_git_executable, strip_windows_verbatim_prefix,
+    build_isolated_git_environment, find_git_executable, strip_windows_verbatim_prefix,
 };
 use crate::git::{
     COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, GitCommandResult, GitExecutionOptions,
@@ -721,50 +723,54 @@ fn posix_regex_validator_matches_bre_and_ere_rules_and_real_git() {
     }
 
     // 与真实 Git 编译结果逐一对照（`git log --grep` 编译参数时返回 0 或 128）。
-    let repo = TempGitRepo::new();
-    repo.write_file("a.txt", b"hello\n");
-    repo.commit_all("init");
-    let runner = repo.runner();
+    // 仅在 Unix 下对照：Windows 版 Git 使用 GNU `compat/regex`（`RE_DUP_MAX = 32767` 等规则与 POSIX / macOS / Linux 不同）。
+    #[cfg(unix)]
+    {
+        let repo = TempGitRepo::new();
+        repo.write_file("a.txt", b"hello\n");
+        repo.commit_all("init");
+        let runner = repo.runner();
 
-    block_on(async {
-        for (extended, patterns) in [
-            (false, bre_valid.iter().chain(bre_invalid.iter())),
-            (true, ere_valid.iter().chain(ere_invalid.iter())),
-        ] {
-            let flag = if extended {
-                "--extended-regexp"
-            } else {
-                "--basic-regexp"
-            };
-
-            for pat in patterns {
-                let args = vec![
-                    "log".to_owned(),
-                    "--format=%H".to_owned(),
-                    flag.to_owned(),
-                    format!("--grep={pat}"),
-                ];
-
-                let options = GitExecutionOptions {
-                    accepted_exit_codes: vec![0, 128],
-                    ..GitExecutionOptions::default()
+        block_on(async {
+            for (extended, patterns) in [
+                (false, bre_valid.iter().chain(bre_invalid.iter())),
+                (true, ere_valid.iter().chain(ere_invalid.iter())),
+            ] {
+                let flag = if extended {
+                    "--extended-regexp"
+                } else {
+                    "--basic-regexp"
                 };
 
-                let result = runner
-                    .execute(&args, None, &options, None, CancelToken::new())
-                    .await
-                    .expect("git grep check");
+                for pat in patterns {
+                    let args = vec![
+                        "log".to_owned(),
+                        "--format=%H".to_owned(),
+                        flag.to_owned(),
+                        format!("--grep={pat}"),
+                    ];
 
-                let git_accepts = result.exit_code() == Some(0);
+                    let options = GitExecutionOptions {
+                        accepted_exit_codes: vec![0, 128],
+                        ..GitExecutionOptions::default()
+                    };
 
-                assert_eq!(
-                    accepts_posix_regex(pat, extended),
-                    git_accepts,
-                    "mismatch with git for extended={extended} pat={pat:?}"
-                );
+                    let result = runner
+                        .execute(&args, None, &options, None, CancelToken::new())
+                        .await
+                        .expect("git grep check");
+
+                    let git_accepts = result.exit_code() == Some(0);
+
+                    assert_eq!(
+                        accepts_posix_regex(pat, extended),
+                        git_accepts,
+                        "mismatch with git for extended={extended} pat={pat:?}"
+                    );
+                }
             }
-        }
-    });
+        });
+    }
 }
 
 #[test]

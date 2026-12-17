@@ -1026,11 +1026,15 @@ fn file_pathspecs_integration_submodules_directory_transitions_and_special_paths
             }
         }
 
-        // 3. 含魔法前缀、通配符、制表符、换行符、NFD 与短横线开头的特殊路径通过索引写入并按字面精确隔离。
-        for special in [
-            ":(glob)目录 [*]? back\\slash\ttab\nline cafe\u{301}",
-            "-name",
-        ] {
+        // 3. 含魔法前缀、通配符、NFD 与短横线开头的特殊路径通过索引写入并按字面精确隔离。
+        #[cfg(unix)]
+        let special_path = ":(glob)目录 [*]? back\\slash\ttab\nline cafe\u{301}";
+
+        // Windows Git `verify_path` 拒绝反斜杠及控制字符，改用合法特殊路径验证魔法前缀、字符类、NFD 与 `-name`。
+        #[cfg(windows)]
+        let special_path = ":(glob)目录 [x] cafe\u{301}";
+
+        for special in [special_path, "-name"] {
             let blob_old = hash_blob(&runner, b"old\n").await;
             let blob_new = hash_blob(&runner, b"child\n").await;
 
