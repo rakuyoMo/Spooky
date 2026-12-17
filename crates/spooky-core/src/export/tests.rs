@@ -16,14 +16,18 @@ use crate::git::{
     GitExecutionError, GitRunner, GitRuntime, LocalGitSettings, global_git_options,
     is_git_read_only,
 };
-use crate::process::{EnvOverride, ProcessEnvironment};
+#[cfg(unix)]
+use crate::process::EnvOverride;
+use crate::process::ProcessEnvironment;
 use crate::runtime::CancelToken;
 use crate::ssh::{SshError, SshErrorKind};
 
+#[cfg(unix)]
+use super::move_or_replace;
 use super::replace::two_step_replace;
 use super::{
     ArchiveFormat, COVER_LETTER_NAME, ExportError, RevisionExport, existing_items,
-    extract_tar_safely, move_or_replace, patch_name,
+    extract_tar_safely, patch_name,
 };
 
 /// 导出测试专用临时根目录自增计数器。
@@ -236,9 +240,15 @@ async fn archive_supports_zip_tar_literal_paths_cancellation_and_validation() {
     #[cfg(windows)]
     let special = "目录/文件.txt";
 
+    #[cfg(unix)]
+    let literal_wildcard = "[*].txt";
+
+    #[cfg(windows)]
+    let literal_wildcard = "[a].txt";
+
     repo.write_file(special, b"one\n");
     repo.write_file("binary", &[0, 1, 2, 255]);
-    repo.write_file("[*].txt", b"star\n");
+    repo.write_file(literal_wildcard, b"star\n");
     repo.write_file("a.txt", b"plain\n");
     repo.write_file("large.txt", &vec![b'a'; 100_000]);
     repo.commit_all("initial");
@@ -266,13 +276,13 @@ async fn archive_supports_zip_tar_literal_paths_cancellation_and_validation() {
     let zip_bytes = fs::read(&zip_path).expect("failed to read zip");
     assert_eq!(&zip_bytes[..2], b"PK");
 
-    // 按字面路径 `[*].txt` 归档成 tar，确保通配符不会多选 `a.txt`。
+    // 按字面路径归档成 tar，确保通配符不会多选 `a.txt`。
     let tar_path = output.path().join("部分.tar");
 
     export
         .archive(
             &revision,
-            &["[*].txt".to_owned()],
+            &[literal_wildcard.to_owned()],
             ArchiveFormat::Tar,
             &tar_path,
             CancelToken::new(),
@@ -300,7 +310,7 @@ async fn archive_supports_zip_tar_literal_paths_cancellation_and_validation() {
         );
     }
 
-    assert_eq!(entry_paths, vec!["[*].txt"]);
+    assert_eq!(entry_paths, vec![literal_wildcard]);
 
     // 失败、预取消与非法修订写入独立空目录，结束后均不留任何残片。
     let failed_dir = output.path().join("失败");
@@ -640,6 +650,40 @@ async fn export_items_replaces_selected_preserves_rest_checks_dangling_and_repor
         assert!(fs::read_dir(&locked).expect("read locked").next().is_none());
     }
 
+    // 非 Unix 平台通过普通文件占用父目录路径构造确定性写入失败，验证 `PartialExport` 收集与继续执行。
+    #[cfg(not(unix))]
+    {
+        write_rel_files(
+            output.path(),
+            &[("locked", "file-blocks-dir\n"), ("top.txt", "old top\n")],
+        );
+
+        let err = export
+            .export_items(
+                &revision,
+                &["locked/x.txt".to_owned(), "top.txt".to_owned()],
+                output.path(),
+                CancelToken::new(),
+            )
+            .await
+            .expect_err("file blocking parent dir should cause PartialExport");
+
+        match err {
+            ExportError::PartialExport(failures) => {
+                assert_eq!(failures.len(), 1);
+                assert_eq!(failures[0].path, "locked/x.txt");
+                assert!(!failures[0].reason.is_empty());
+            }
+
+            other => panic!("expected PartialExport, got {other:?}"),
+        }
+
+        assert_eq!(
+            fs::read_to_string(output.path().join("top.txt")).expect("top.txt updated"),
+            "new top\n"
+        );
+    }
+
     // 空路径列表与非法修订均拒绝。
     assert_eq!(
         export
@@ -769,12 +813,14 @@ async fn save_patches_handles_merges_prefixes_auto_cover_letter_and_suffix_isola
         .await
         .expect("save_patches_to_repository_root should succeed");
 
-    let expected_rooted: Vec<String> = expected_names
+    let rooted_paths: Vec<PathBuf> = rooted.iter().map(PathBuf::from).collect();
+
+    let expected_rooted: Vec<PathBuf> = expected_names
         .iter()
-        .map(|name| format!("{root_str}/{name}"))
+        .map(|name| repo.repo_path.join(name))
         .collect();
 
-    assert_eq!(rooted, expected_rooted);
+    assert_eq!(rooted_paths, expected_rooted);
 
     for (path, commit) in rooted.iter().zip([&first, &second]) {
         let content = runner
@@ -843,8 +889,11 @@ async fn save_patches_handles_merges_prefixes_auto_cover_letter_and_suffix_isola
         .expect("merge skips index 1");
 
     assert_eq!(
-        merge_second_rooted,
-        vec![format!("{root_str}/0002-side.patch")]
+        merge_second_rooted
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>(),
+        vec![repo.repo_path.join("0002-side.patch")]
     );
 
     // 仓库配置 `format.suffix = .diff` 不应改变写入根目录的文件后缀。
@@ -856,8 +905,11 @@ async fn save_patches_handles_merges_prefixes_auto_cover_letter_and_suffix_isola
         .expect("suffix should stay .patch");
 
     assert_eq!(
-        suffix_isolated,
-        vec![format!("{root_str}/0001-second-two.patch")]
+        suffix_isolated
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>(),
+        vec![repo.repo_path.join("0001-second-two.patch")]
     );
 
     // 校验 `format-patch --stdout` 与 `-o` 的读写排队分类。
@@ -969,19 +1021,14 @@ async fn save_patches_splits_cover_letter_for_sha1_and_sha256() {
             .await
             .expect("quick save with cover letter");
 
-        let root_str = repo.repo_path.to_string_lossy().into_owned();
+        let quick_paths: Vec<PathBuf> = quick.iter().map(PathBuf::from).collect();
 
-        let expected_quick: Vec<String> = saved
+        let expected_quick: Vec<PathBuf> = saved
             .iter()
-            .map(|path| {
-                format!(
-                    "{root_str}/{}",
-                    path.file_name().expect("file name").to_string_lossy()
-                )
-            })
+            .map(|path| repo.repo_path.join(path.file_name().expect("file name")))
             .collect();
 
-        assert_eq!(quick, expected_quick);
+        assert_eq!(quick_paths, expected_quick);
 
         for (root_file, dir_file) in quick.iter().zip(saved.iter()).skip(1) {
             assert_eq!(
@@ -1634,6 +1681,7 @@ impl<'a> RawTarEntry<'a> {
     }
 
     /// 构造符号链接原始条目。
+    #[cfg(unix)]
     fn symlink(path: &'a [u8], target: &'a [u8]) -> Self {
         Self {
             path,

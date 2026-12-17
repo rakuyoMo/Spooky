@@ -278,6 +278,10 @@ fn set_writable_dir(path: &Path) -> io::Result<()> {
 
 /// Windows 下清除目录的只读标记。
 #[cfg(windows)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "Windows 清理只读目录与文件前需清除只读属性，不涉及 Unix 权限位"
+)]
 fn set_writable_dir(path: &Path) -> io::Result<()> {
     let mut permissions = fs::metadata(path)?.permissions();
 
@@ -299,6 +303,10 @@ fn set_writable_file(path: &Path, _meta: &fs::Metadata) -> io::Result<()> {
 
 /// Windows 下清除文件的只读标记。
 #[cfg(windows)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "Windows 清理只读目录与文件前需清除只读属性，不涉及 Unix 权限位"
+)]
 fn set_writable_file(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
     let mut permissions = meta.permissions();
 

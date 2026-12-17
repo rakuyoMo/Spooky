@@ -1238,7 +1238,11 @@ esac
 #[test]
 fn merge_diff_modes_octopus_and_build_commit_diff() {
     let repo = IsolatedRepo::new("sha1");
+    #[cfg(unix)]
     let path = "合并 [*]'\".txt";
+
+    #[cfg(windows)]
+    let path = "合并 [x]'.txt";
 
     repo.commit_with_meta(path, b"a\nb\nc\n", "root", None, None, 1_700_000_000);
     repo.commit_with_meta("g.txt", b"x\n", "g", None, None, 1_700_000_050);

@@ -454,7 +454,9 @@ fn parse_openpgp_tag(text: &str) -> CommitSignature {
     let mut primary_fingerprint = String::new();
     let mut trusted = false;
 
-    for line in text.split('\n') {
+    for raw_line in text.split('\n') {
+        let line = raw_line.trim_end_matches('\r');
+
         if !line.starts_with("[GNUPG:] ") {
             continue;
         }
@@ -516,7 +518,9 @@ fn openpgp_status(keyword: &str) -> Option<SignatureStatus> {
 fn parse_ssh_tag(text: &str) -> CommitSignature {
     let good_prefix = "Good \"git\" signature ";
 
-    for line in text.split('\n') {
+    for raw_line in text.split('\n') {
+        let line = raw_line.trim_end_matches('\r');
+
         if !line.starts_with(good_prefix) {
             continue;
         }

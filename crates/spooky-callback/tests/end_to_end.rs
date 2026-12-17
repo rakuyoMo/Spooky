@@ -1565,6 +1565,10 @@ fn verify_commit_and_tag_openpgp_signatures_via_spooky_callback() {
 }
 
 /// 隔离的临时 `GNUPGHOME` 守卫，退出作用域时先关闭 `gpg-agent` 再删除临时目录。
+///
+/// 仅在 Unix 下运行真实 `gpg` 集成测试：Windows Git Bash 中的 MSYS2 `gpg.exe` 会按 POSIX 路径解析
+/// `GNUPGHOME` 与 `--homedir` 且后台进程可能持有目录句柄，Windows OpenPGP 流程由模拟脚本测试覆盖。
+#[cfg(unix)]
 struct GpgHomeGuard {
     /// 隔离 `GNUPGHOME` 根目录（保持简短路径以满足 Unix 域套接字长度上限）。
     path: PathBuf,
@@ -1573,6 +1577,7 @@ struct GpgHomeGuard {
     gpgconf_exe: Option<PathBuf>,
 }
 
+#[cfg(unix)]
 impl GpgHomeGuard {
     /// 在系统临时目录下创建权限为 `0700` 的隔离 `GNUPGHOME`。
     fn new(gpgconf_exe: Option<PathBuf>) -> Self {
@@ -1593,6 +1598,7 @@ impl GpgHomeGuard {
     }
 }
 
+#[cfg(unix)]
 impl Drop for GpgHomeGuard {
     fn drop(&mut self) {
         if let Some(gpgconf) = &self.gpgconf_exe {
@@ -1610,6 +1616,7 @@ impl Drop for GpgHomeGuard {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn verify_real_gpg_commit_and_tag_signatures_when_gpg_available() {
     let search_path = std::env::var("PATH").ok();
