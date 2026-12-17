@@ -491,24 +491,31 @@ async fn hash_blob(runner: &GitRunner, content: &[u8]) -> String {
         .to_owned()
 }
 
-/// 按 `--index-info` 格式直接修改索引，支持跨平台写入 NFD、大小写冲突或含控制字符的路径。
+/// 按 `--index-info` 格式直接修改索引，并在 Git 静默忽略非法路径时立刻报错。
 async fn update_index(runner: &GitRunner, info: &[u8]) {
     let args = strings(&["update-index", "--add", "-z", "--index-info"]);
 
-    runner
-        .run(&args, Some(info), CancelToken::new())
+    let result = runner
+        .execute(
+            &args,
+            Some(info),
+            &GitExecutionOptions::default(),
+            None,
+            CancelToken::new(),
+        )
         .await
         .expect("update-index");
+
+    assert!(
+        result.stderr.is_empty(),
+        "update-index rejected path: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
-/// 使用指定作者与提交人身份提交当前索引，返回新建提交的完整哈希。
-async fn commit_index_with_identity(
-    runner: &GitRunner,
-    message: &str,
-    author: (&str, &str),
-    committer: (&str, &str),
-) -> String {
-    let extra_env = [
+/// 构造指定作者与提交人身份的本地环境变量覆盖。
+fn identity_env(author: (&str, &str), committer: (&str, &str)) -> [EnvOverride; 4] {
+    [
         EnvOverride {
             key: "GIT_AUTHOR_NAME".to_owned(),
             value: Some(author.0.to_owned()),
@@ -525,7 +532,83 @@ async fn commit_index_with_identity(
             key: "GIT_COMMITTER_EMAIL".to_owned(),
             value: Some(committer.1.to_owned()),
         },
+    ]
+}
+
+/// 通过 `mktree -z` 直接写入树对象，避开 Windows 索引校验对合法对象库路径的限制。
+async fn make_tree(runner: &GitRunner, entries: &[u8]) -> String {
+    let args = strings(&["mktree", "-z"]);
+
+    let out = runner
+        .run(&args, Some(entries), CancelToken::new())
+        .await
+        .expect("mktree");
+
+    String::from_utf8(out)
+        .expect("utf8 tree id")
+        .trim()
+        .to_owned()
+}
+
+/// 基于指定树与父提交直接生成提交对象并推进 `HEAD`，供测试跨平台写入特殊树路径。
+async fn commit_tree_with_identity(
+    runner: &GitRunner,
+    tree_id: &str,
+    parent_id: &str,
+    message: &str,
+    author: (&str, &str),
+    committer: (&str, &str),
+) -> String {
+    let extra_env = identity_env(author, committer);
+
+    let args = vec![
+        "commit-tree".to_owned(),
+        tree_id.to_owned(),
+        "-p".to_owned(),
+        parent_id.to_owned(),
+        "-m".to_owned(),
+        message.to_owned(),
     ];
+
+    let result = runner
+        .execute_with_local_env(
+            &args,
+            None,
+            &GitExecutionOptions::default(),
+            &extra_env,
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("commit-tree with custom identity");
+
+    let commit_id = String::from_utf8(result.stdout)
+        .expect("utf8 commit id")
+        .trim()
+        .to_owned();
+
+    let update_args = vec![
+        "update-ref".to_owned(),
+        "HEAD".to_owned(),
+        commit_id.clone(),
+    ];
+
+    runner
+        .run(&update_args, None, CancelToken::new())
+        .await
+        .expect("update-ref HEAD");
+
+    commit_id
+}
+
+/// 使用指定作者与提交人身份提交当前索引，返回新建提交的完整哈希。
+async fn commit_index_with_identity(
+    runner: &GitRunner,
+    message: &str,
+    author: (&str, &str),
+    committer: (&str, &str),
+) -> String {
+    let extra_env = identity_env(author, committer);
 
     let args = vec![
         "commit".to_owned(),
@@ -1026,38 +1109,59 @@ fn file_pathspecs_integration_submodules_directory_transitions_and_special_paths
             }
         }
 
-        // 3. 含魔法前缀、通配符、NFD 与短横线开头的特殊路径通过索引写入并按字面精确隔离。
+        // 3. 含魔法前缀、通配符、制表符、换行符、NFD 与短横线开头的特殊路径通过树对象写入并按字面精确隔离。
         #[cfg(unix)]
         let special_path = ":(glob)目录 [*]? back\\slash\ttab\nline cafe\u{301}";
 
-        // Windows Git `verify_path` 拒绝反斜杠及控制字符，改用合法特殊路径验证魔法前缀、字符类、NFD 与 `-name`。
+        // Windows Git 会在 pathspec 归一化阶段将 `\` 转为 `/`，其余字符通过 `mktree` 写入对象库以跨平台覆盖字面匹配。
         #[cfg(windows)]
-        let special_path = ":(glob)目录 [x] cafe\u{301}";
+        let special_path = ":(glob)目录 [*]? \ttab\nline cafe\u{301}";
+
+        let mut current_head = rename_target.clone();
 
         for special in [special_path, "-name"] {
             let blob_old = hash_blob(&runner, b"old\n").await;
             let blob_new = hash_blob(&runner, b"child\n").await;
 
-            let add_info = format!("100644 blob {blob_old}\t{special}\0");
-            update_index(&runner, add_info.as_bytes()).await;
-            let _c1 = commit_index_with_identity(
+            let file_tree = make_tree(
                 &runner,
+                format!("100644 blob {blob_old}\t{special}\0").as_bytes(),
+            )
+            .await;
+
+            let c1 = commit_tree_with_identity(
+                &runner,
+                &file_tree,
+                &current_head,
                 "special file",
                 ("Spooky", "s@e"),
                 ("Spooky", "s@e"),
             )
             .await;
 
-            let replace_info =
-                format!("0 {zero}\t{special}\0100644 blob {blob_new}\t{special}/child.txt\0");
-            update_index(&runner, replace_info.as_bytes()).await;
-            let c2 = commit_index_with_identity(
+            let child_tree = make_tree(
                 &runner,
+                format!("100644 blob {blob_new}\tchild.txt\0").as_bytes(),
+            )
+            .await;
+
+            let dir_tree = make_tree(
+                &runner,
+                format!("040000 tree {child_tree}\t{special}\0").as_bytes(),
+            )
+            .await;
+
+            let c2 = commit_tree_with_identity(
+                &runner,
+                &dir_tree,
+                &c1,
                 "special dir",
                 ("Spooky", "s@e"),
                 ("Spooky", "s@e"),
             )
             .await;
+
+            current_head = c2.clone();
 
             let special_changes = history
                 .changes(&c2, MergeDiffMode::FirstParent, cancel.clone())
