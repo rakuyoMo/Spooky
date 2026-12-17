@@ -24,8 +24,8 @@ pub use cache::{
     ImmutableReadKey,
 };
 pub use command::{
-    COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, build_credential_scope_options,
-    git_command_index, git_command_name, global_git_options, is_git_read_only,
+    COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, LOG_OPTIONS, build_credential_scope_options,
+    git_command_index, git_command_name, global_git_options, is_git_read_only, is_valid_object_id,
     requires_local_authentication,
 };
 pub use error::{GitCommandResult, GitError, GitErrorKind, GitExecutionError, classify_git_error};

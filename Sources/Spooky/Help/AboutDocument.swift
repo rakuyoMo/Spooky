@@ -112,6 +112,13 @@ struct AboutLibrary: Equatable {
                 licenseURL: resources?.appending(path: "flate2-LICENSE.txt")
             ),
             Self(
+                name: "tar",
+                version: "0.4.47",
+                homepage: "https://github.com/alexcrichton/tar-rs",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "tar-LICENSE.txt")
+            ),
+            Self(
                 name: "getrandom",
                 version: "0.4.4",
                 homepage: "https://github.com/rust-random/getrandom",

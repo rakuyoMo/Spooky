@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - BlameCommit
 
@@ -70,152 +71,84 @@ public struct FileBlame: Sendable, Equatable {
     /// 各行原文，不含行尾换行。
     public let lines: [String]
 
-    /// 解析 `blame --porcelain`：每行先有 “哈希 原行号 终行号 [段行数]” 的头，
-    /// 提交第一次出现时随后给出元信息，最后是以制表符开头的原文。
-    package static func parse(_ data: Data) throws -> Self {
-        var parser = Parser()
-
-        // 每条记录以换行结尾，最后一行原文后同样有换行
-        guard data.isEmpty || data.last == 10 else {
-            throw RepositoryReadError.malformedOutput("blame")
-        }
-
-        for record in data.split(separator: 10, omittingEmptySubsequences: false).dropLast() {
-            try parser.consume(record)
-        }
-
-        return try parser.finish()
+    /// 创建逐行追溯结果。
+    package init(commits: [String: BlameCommit], groups: [BlameGroup], lines: [String]) {
+        self.commits = commits
+        self.groups = groups
+        self.lines = lines
     }
-}
 
-// MARK: FileBlame.Parser
+    /// 从 Rust FFI 紧凑缓冲区结构解包各提交、分段与逐行文本。
+    package init(ffi: FfiFileBlame) {
+        let commitEntries = ffi.commits.map { commit in
+            let converted = BlameCommit(
+                id: commit.id,
+                author: commit.author,
+                authorEmail: commit.authorEmail,
+                authorDate: Date(timeIntervalSince1970: Double(commit.authorTimestamp)),
+                committer: commit.committer,
+                committerEmail: commit.committerEmail,
+                commitDate: Date(timeIntervalSince1970: Double(commit.commitTimestamp)),
+                summary: commit.summary
+            )
 
-extension FileBlame {
-    /// 逐条消费 porcelain 记录的状态机，任何错位都视为格式错误。
-    private struct Parser {
-        /// 已完成元信息的提交。
-        var commits: [String: BlameCommit] = [:]
-
-        /// 已开始的段。
-        var groups: [BlameGroup] = []
-
-        /// 已读到的各行原文。
-        var lines: [String] = []
-
-        /// 当前行的提交；读到头之后、原文之前不为 nil。
-        var pendingCommit: String? = nil
-
-        /// 第一次出现的提交正在收集的元信息。
-        var fields: [String: String] = [:]
-
-        /// 当前段还剩多少行。
-        var remainingInGroup = 0
-
-        /// 处理一条记录：头、元信息或原文。
-        mutating func consume(_ record: Data) throws {
-            // 原文以制表符开头；原文本身可以含有任意字符
-            if record.first == 9 {
-                try finishLine(String(decoding: record.dropFirst(), as: UTF8.self))
-                return
-            }
-
-            let text = String(decoding: record, as: UTF8.self)
-
-            guard pendingCommit != nil else {
-                try startLine(text)
-                return
-            }
-
-            // 元信息形如 “键 值”，boundary 等标记没有值
-            let pair = text.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
-            fields[String(pair[0])] = pair.count > 1 ? String(pair[1]) : ""
+            return (commit.id, converted)
         }
 
-        /// 读到行头：段的第一行带段行数，其余行必须延续当前段的提交与行号。
-        mutating func startLine(_ header: String) throws {
-            let values = header.split(separator: " ").map(String.init)
-
-            guard
-                [3, 4].contains(values.count),
-                GitObjectID.isValid(values[0]),
-                let original = Int(values[1]), original > 0,
-                let final = Int(values[2]), final == lines.count + 1
-            else { throw RepositoryReadError.malformedOutput("blame") }
-
-            if values.count == 4 {
-                guard remainingInGroup == 0, let count = Int(values[3]), count > 0 else {
-                    throw RepositoryReadError.malformedOutput("blame")
-                }
-
-                groups.append(
-                    BlameGroup(commitID: values[0], firstLine: final, lineCount: count, originalLine: original)
-                )
-                remainingInGroup = count
-            } else {
-                guard remainingInGroup > 0, groups.last?.commitID == values[0] else {
-                    throw RepositoryReadError.malformedOutput("blame")
-                }
-            }
-
-            pendingCommit = values[0]
-            fields = [:]
-        }
-
-        /// 读到原文：提交第一次出现时用收集到的元信息建立记录。
-        mutating func finishLine(_ content: String) throws {
-            guard let commit = pendingCommit else {
-                throw RepositoryReadError.malformedOutput("blame")
-            }
-
-            if commits[commit] == nil {
-                commits[commit] = try makeCommit(commit)
-            }
-
-            lines.append(content)
-            remainingInGroup -= 1
-            pendingCommit = nil
-        }
-
-        /// 结果必须以完整的段结束。
-        func finish() throws -> FileBlame {
-            guard pendingCommit == nil, remainingInGroup == 0 else {
-                throw RepositoryReadError.malformedOutput("blame")
-            }
-
-            return FileBlame(commits: commits, groups: groups, lines: lines)
-        }
-
-        /// 提交第一次出现时必须带齐作者、提交人与标题。
-        private func makeCommit(_ id: String) throws -> BlameCommit {
-            guard
-                let author = fields["author"],
-                let authorEmail = fields["author-mail"],
-                let authorTime = fields["author-time"].flatMap({ Int64($0) }),
-                let committer = fields["committer"],
-                let committerEmail = fields["committer-mail"],
-                let commitTime = fields["committer-time"].flatMap({ Int64($0) }),
-                let summary = fields["summary"]
-            else { throw RepositoryReadError.malformedOutput("blame") }
-
-            return BlameCommit(
-                id: id,
-                author: author,
-                authorEmail: Self.unwrapped(authorEmail),
-                authorDate: Date(timeIntervalSince1970: Double(authorTime)),
-                committer: committer,
-                committerEmail: Self.unwrapped(committerEmail),
-                commitDate: Date(timeIntervalSince1970: Double(commitTime)),
-                summary: summary
+        let groups = ffi.groups.map {
+            BlameGroup(
+                // swiftformat:disable:next acronyms
+                commitID: $0.commitId,
+                firstLine: Int($0.firstLine),
+                lineCount: Int($0.lineCount),
+                originalLine: Int($0.originalLine)
             )
         }
 
-        /// 去掉邮箱两侧的尖括号。
-        private static func unwrapped(_ email: String) -> String {
-            guard email.hasPrefix("<"), email.hasSuffix(">"), email.count >= 2 else {
-                return email
+        // 单遍按 `lineLengths` 从紧凑拼接缓冲区切分出逐行原文。
+        let lines: [String] = ffi.linesBytes.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else {
+                return ffi.lineLengths.map { _ in "" }
             }
 
-            return String(email.dropFirst().dropLast())
+            var decoded: [String] = []
+            decoded.reserveCapacity(ffi.lineLengths.count)
+            var cursor = 0
+
+            for rawLength in ffi.lineLengths {
+                let length = Int(rawLength)
+
+                guard length > 0, cursor + length <= buffer.count else {
+                    decoded.append("")
+                    cursor += length
+                    continue
+                }
+
+                let slice = UnsafeRawBufferPointer(start: base + cursor, count: length)
+                decoded.append(String(decoding: slice, as: UTF8.self))
+                cursor += length
+            }
+
+            return decoded
         }
+
+        self.init(
+            commits: Dictionary(uniqueKeysWithValues: commitEntries),
+            groups: groups,
+            lines: lines
+        )
+    }
+
+    /// 经 Rust 核心解析 `blame --porcelain` 输出并解包为领域模型。
+    package static func parse(_ data: Data) throws -> Self {
+        let ffi: FfiFileBlame
+
+        do {
+            ffi = try fileViewsParseBlame(data: data)
+        } catch {
+            throw RepositoryReadError.fromFfiHistoryError(error)
+        }
+
+        return Self(ffi: ffi)
     }
 }

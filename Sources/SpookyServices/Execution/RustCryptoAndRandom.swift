@@ -6,7 +6,7 @@ import SpookyDomain
 
 /// 使用 Rust 核心能力实现领域层的摘要、安全随机、原始 Deflate 解压与正则校验端口。
 package struct RustCryptoAndRandom: CryptoAndRandomPort {
-    /// 可选的平台正则校验器；未传入时使用 Foundation 正则校验。
+    /// 可选的平台正则校验器；未传入时使用 Rust 跨平台 POSIX 正则引擎。
     private let regexValidator: (any RegexValidator)?
 
     /// 创建 Rust 平台加密与随机端口实例。
@@ -43,13 +43,13 @@ package struct RustCryptoAndRandom: CryptoAndRandomPort {
         RustRawDeflateInflater()
     }
 
-    /// 按注入的校验器或 Foundation 正则表达式判断模式是否合法。
+    /// 按注入的校验器或 Rust POSIX 正则引擎判断模式是否合法。
     package func accepts(_ pattern: String, extended: Bool) -> Bool {
         if let regexValidator {
             return regexValidator.accepts(pattern, extended: extended)
         }
 
-        return (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])) != nil
+        return historyValidatePosixRegex(pattern: pattern, extended: extended)
     }
 }
 

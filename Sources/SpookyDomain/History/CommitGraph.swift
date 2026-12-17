@@ -1,3 +1,5 @@
+import SpookyCoreBindings
+
 // MARK: - CommitGraphRow
 
 /// 一行提交图的几何模型，与 Git 颜色和界面框架无关。
@@ -38,20 +40,8 @@ public struct CommitGraphSegment: Sendable, Equatable {
 
 /// 按拓扑序增量分配父链，分页时保留活动线即可连续绘制。
 public struct CommitGraph: Sendable {
-    /// 等待父提交到来的线段。
-    private struct Lane: Sendable {
-        /// 生命周期内保持不变的颜色标识。
-        let id: Int
-
-        /// 下一次汇合的提交。
-        var target: String
-    }
-
-    /// 顺序就是当前列位置。
-    private var lanes: [Lane] = []
-
-    /// 每条新线取得新的身份，避免合并后颜色跳变。
-    private var nextID = 1
+    /// 持有底层 Rust 提交图状态机；结构体拷贝写入时按引用计数复制以保持值语义。
+    private var core = FfiCommitGraph()
 
     /// 新的历史快照从空图开始。
     public init() { }
@@ -60,58 +50,29 @@ public struct CommitGraph: Sendable {
     ///
     /// - Parameter firstParentOnly: 历史只沿第一父读取时为 true，其余父提交不会出现，不为它们分叉。
     public mutating func append(_ commit: HistoryCommit, firstParentOnly: Bool = false) -> CommitGraphRow {
-        let parents = firstParentOnly ? Array(commit.parents.prefix(1)) : commit.parents
-        let before = lanes
-        let matching = before.filter { $0.target == commit.id }
-        let primary = matching.first
-        let column = before.firstIndex { $0.target == commit.id } ?? before.count
-
-        // 已有主线保留身份，汇合进来的其它线从活动表移除。
-        lanes.removeAll { $0.target == commit.id && $0.id != primary?.id }
-        var starting: [Int] = []
-
-        if parents.isEmpty {
-            lanes.removeAll { $0.id == primary?.id }
-        } else {
-            for (index, parent) in parents.enumerated() {
-                if index == 0, let primary, let position = lanes.firstIndex(where: { $0.id == primary.id }) {
-                    lanes[position].target = parent
-                } else if primary != nil, let existing = lanes.first(where: { $0.target == parent }) {
-                    starting.append(existing.id)
-                } else {
-                    lanes.append(Lane(id: nextID, target: parent))
-                    starting.append(nextID)
-                    nextID += 1
-                }
-            }
+        // 写时复制：多个视图或快照共享同一图状态时，修改前先复制底层状态机。
+        if !isKnownUniquelyReferenced(&core) {
+            core = core.duplicate()
         }
 
-        // 快照记录上沿，更新后的表记录下沿，移除列后右侧线自然左移。
-        let positions = Dictionary(
-            uniqueKeysWithValues: lanes.enumerated().map { ($0.element.id, $0.offset) }
+        let row = core.append(
+            // swiftformat:disable:next acronyms
+            commitId: commit.id,
+            parents: commit.parents,
+            firstParentOnly: firstParentOnly
         )
-        var segments = before.enumerated()
-            .map { index, lane in
+
+        return CommitGraphRow(
+            column: Int(row.column),
+            segments: row.segments.map {
                 CommitGraphSegment(
-                    line: lane.id,
-                    start: index,
-                    end: positions[lane.id] ?? column,
-                    startsAtCommit: false,
-                    endsAtCommit: positions[lane.id] == nil
+                    line: Int($0.line),
+                    start: Int($0.start),
+                    end: Int($0.end),
+                    startsAtCommit: $0.startsAtCommit,
+                    endsAtCommit: $0.endsAtCommit
                 )
             }
-        segments += starting.compactMap { id in
-            positions[id]
-                .map {
-                    CommitGraphSegment(
-                        line: id,
-                        start: column,
-                        end: $0,
-                        startsAtCommit: true,
-                        endsAtCommit: false
-                    )
-                }
-        }
-        return CommitGraphRow(column: column, segments: segments)
+        )
     }
 }

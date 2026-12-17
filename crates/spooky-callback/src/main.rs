@@ -42,8 +42,10 @@ fn main() -> ExitCode {
     let argv0_os = raw_args.first().cloned().unwrap_or_default();
     let argv0 = argv0_os.to_string_lossy();
     let tail_args = raw_args.get(1..).unwrap_or(&[]);
+    let env_mode = std::env::var("SPOOKY_CALLBACK_MODE").ok();
 
-    let Some((mode, mode_args)) = resolve_mode(&argv0, tail_args) else {
+    let Some((mode, mode_args)) = resolve_mode_with_env(&argv0, tail_args, env_mode.as_deref())
+    else {
         eprintln!("unknown callback operation");
         return ExitCode::from(1);
     };
@@ -62,7 +64,17 @@ fn main() -> ExitCode {
 }
 
 /// 根据程序调用名 `argv0` 的后缀或首个子命令参数解析目标回调模式与透传参数切片。
+#[cfg(test)]
 fn resolve_mode<'a>(argv0: &str, args: &'a [OsString]) -> Option<(Mode, &'a [OsString])> {
+    resolve_mode_with_env(argv0, args, None)
+}
+
+/// 按 `argv0` 后缀、`SPOOKY_CALLBACK_MODE` 与首个子命令参数的优先级解析目标回调模式与透传参数切片。
+fn resolve_mode_with_env<'a>(
+    argv0: &str,
+    args: &'a [OsString],
+    env_mode: Option<&str>,
+) -> Option<(Mode, &'a [OsString])> {
     let program_name = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
     let stem = strip_exe_suffix(program_name);
 
@@ -85,20 +97,29 @@ fn resolve_mode<'a>(argv0: &str, args: &'a [OsString]) -> Option<(Mode, &'a [OsS
         return Some((mode, args));
     }
 
-    let subcommand = args.first()?.to_str()?;
+    // 未命中 `argv0` 后缀时优先检查 `SPOOKY_CALLBACK_MODE`，命中则原样透传全部参数。
+    if let Some(mode) = env_mode.and_then(parse_mode_name) {
+        return Some((mode, args));
+    }
 
-    let subcommand_mode = match subcommand {
-        "askpass" => Mode::Askpass,
-        "ssh-askpass" => Mode::SshAskpass,
-        "signing" => Mode::Signing,
-        "editor" => Mode::Editor,
-        "credential" => Mode::Credential,
-        "gpg" => Mode::Gpg,
-        "ssh-keygen" => Mode::SshKeygen,
-        _ => return None,
-    };
+    let subcommand = args.first()?.to_str()?;
+    let subcommand_mode = parse_mode_name(subcommand)?;
 
     Some((subcommand_mode, &args[1..]))
+}
+
+/// 将模式名称字符串映射为对应的 `Mode` 枚举值。
+fn parse_mode_name(name: &str) -> Option<Mode> {
+    match name {
+        "askpass" => Some(Mode::Askpass),
+        "ssh-askpass" => Some(Mode::SshAskpass),
+        "signing" => Some(Mode::Signing),
+        "editor" => Some(Mode::Editor),
+        "credential" => Some(Mode::Credential),
+        "gpg" => Some(Mode::Gpg),
+        "ssh-keygen" => Some(Mode::SshKeygen),
+        _ => None,
+    }
 }
 
 /// 剥离程序名末尾不区分大小写的 `.exe` 扩展名。
@@ -214,5 +235,52 @@ mod tests {
         let unknown_args = os_args(&["serve"]);
         assert_eq!(resolve_mode("spooky-callback", &unknown_args), None);
         assert_eq!(resolve_mode("spooky-callback.exe", &[]), None);
+    }
+
+    #[test]
+    fn resolve_mode_with_env_respects_priority_and_passes_all_args() {
+        let prompt_args = os_args(&["Password:"]);
+
+        // `argv0` 后缀优先级必须高于 `SPOOKY_CALLBACK_MODE`。
+        assert_eq!(
+            resolve_mode_with_env("/tmp/callback-gpg", &prompt_args, Some("editor")),
+            Some((Mode::Gpg, prompt_args.as_slice()))
+        );
+
+        let all_modes = [
+            ("askpass", Mode::Askpass),
+            ("ssh-askpass", Mode::SshAskpass),
+            ("signing", Mode::Signing),
+            ("editor", Mode::Editor),
+            ("credential", Mode::Credential),
+            ("gpg", Mode::Gpg),
+            ("ssh-keygen", Mode::SshKeygen),
+        ];
+
+        for (mode_name, expected_mode) in all_modes {
+            assert_eq!(
+                resolve_mode_with_env("spooky-callback", &prompt_args, Some(mode_name)),
+                Some((expected_mode, prompt_args.as_slice()))
+            );
+        }
+
+        // 未命中 `SPOOKY_CALLBACK_MODE` 时，应回退到首参数子命令分派并剥离首参数。
+        let subcommand_args = os_args(&["editor", "/tmp/COMMIT_EDITMSG"]);
+
+        assert_eq!(
+            resolve_mode_with_env("spooky-callback", &subcommand_args, Some("")),
+            Some((Mode::Editor, &subcommand_args[1..]))
+        );
+
+        assert_eq!(
+            resolve_mode_with_env("spooky-callback", &subcommand_args, Some("unknown")),
+            Some((Mode::Editor, &subcommand_args[1..]))
+        );
+
+        let unknown_args = os_args(&["serve"]);
+        assert_eq!(
+            resolve_mode_with_env("spooky-callback", &unknown_args, Some("unknown")),
+            None
+        );
     }
 }

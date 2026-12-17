@@ -4,7 +4,7 @@
 
 `mise run test` 先构建 debug 版 Rust 静态库与绑定，再串联运行 Rust 测试与默认开启的 Swift 测试：
 
-- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具的契约等价性测试，以及 Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试
+- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin` 与 `reflog-*.bin`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
 - `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
 - `Tests/SpookyKitTests/`：领域解析、`SpookyServices` 与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`

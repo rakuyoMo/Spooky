@@ -11,6 +11,15 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use spooky_core::callback::{CallbackHandler, CallbackKind, CallbackRequest, TcpCallbackRelay};
+use spooky_core::files::strip_windows_verbatim_prefix;
+use spooky_core::git::{
+    COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, GitRunner, GitRuntime, LocalGitSettings,
+    global_git_options,
+};
+use spooky_core::history::{SignatureStatus, verify_commit_signatures, verify_tag_signature};
+use spooky_core::process::platform::{null_device_path, resolve_executable};
+use spooky_core::process::{EnvOverride, ProcessEnvironment};
+use spooky_core::runtime::{CancelToken, runtime};
 
 /// 编译期注入的 `spooky-callback` 原生可执行文件路径。
 const CALLBACK_BIN: &str = env!("CARGO_BIN_EXE_spooky-callback");
@@ -965,5 +974,1061 @@ fn timeout_security_validation_and_unregistered_operation_rejections() {
         assert_eq!(symlink_out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&symlink_out.stderr).contains("invalid session directory"));
         assert!(sec_handler.recorded_requests().is_empty());
+    }
+}
+
+/// 跨平台查找本机 `git` 可执行文件绝对路径。
+fn find_git_executable() -> String {
+    let search_path = std::env::var("PATH").ok();
+    let pathext = std::env::var("PATHEXT").ok();
+
+    resolve_executable("git", search_path.as_deref(), pathext.as_deref())
+        .map(|path| {
+            strip_windows_verbatim_prefix(&path)
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_else(|| "git".to_owned())
+}
+
+/// 构造完全隔离宿主与全局配置的跨平台测试环境变量。
+fn build_isolated_git_env(home_dir: &Path) -> ProcessEnvironment {
+    let mut overrides = Vec::new();
+
+    for key in [
+        "PATH",
+        "SYSTEMROOT",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "PATHEXT",
+        "WINDIR",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            overrides.push(EnvOverride {
+                key: key.to_owned(),
+                value: Some(value),
+            });
+        }
+    }
+
+    let home_str = home_dir.to_string_lossy().into_owned();
+    let xdg_dir = home_dir.join("xdg");
+    fs::create_dir_all(&xdg_dir).expect("create isolated xdg dir");
+
+    overrides.extend([
+        EnvOverride {
+            key: "GIT_CONFIG_NOSYSTEM".to_owned(),
+            value: Some("1".to_owned()),
+        },
+        EnvOverride {
+            key: "GIT_CONFIG_GLOBAL".to_owned(),
+            value: Some(null_device_path().to_owned()),
+        },
+        EnvOverride {
+            key: "HOME".to_owned(),
+            value: Some(home_str.clone()),
+        },
+        EnvOverride {
+            key: "XDG_CONFIG_HOME".to_owned(),
+            value: Some(xdg_dir.to_string_lossy().into_owned()),
+        },
+        EnvOverride {
+            key: "USERPROFILE".to_owned(),
+            value: Some(home_str),
+        },
+        EnvOverride {
+            key: "GIT_AUTHOR_NAME".to_owned(),
+            value: Some("Spooky Tester".to_owned()),
+        },
+        EnvOverride {
+            key: "GIT_AUTHOR_EMAIL".to_owned(),
+            value: Some("tester@spooky.local".to_owned()),
+        },
+        EnvOverride {
+            key: "GIT_AUTHOR_DATE".to_owned(),
+            value: Some("1700000000 +0000".to_owned()),
+        },
+        EnvOverride {
+            key: "GIT_COMMITTER_NAME".to_owned(),
+            value: Some("Spooky Tester".to_owned()),
+        },
+        EnvOverride {
+            key: "GIT_COMMITTER_EMAIL".to_owned(),
+            value: Some("tester@spooky.local".to_owned()),
+        },
+        EnvOverride {
+            key: "GIT_COMMITTER_DATE".to_owned(),
+            value: Some("1700000000 +0000".to_owned()),
+        },
+    ]);
+
+    ProcessEnvironment {
+        inherit_current: false,
+        overrides,
+    }
+}
+
+/// 跨平台隔离 Git 仓库封装，负责初始化指定对象格式的仓库并配置 `callback_executable`。
+struct IsolatedGitTestRepo {
+    /// 隔离根目录守卫（退出作用域后清理）。
+    _guard: TempDirGuard,
+
+    /// 规范化后去掉 Windows `\\?\` 前缀的根目录路径。
+    root: PathBuf,
+
+    /// 仓库工作区路径。
+    repo_path: PathBuf,
+
+    /// 本机 `git` 可执行文件路径。
+    git_executable: String,
+
+    /// 隔离的基础子进程环境变量。
+    isolated_env: ProcessEnvironment,
+
+    /// 共享 `GitRuntime`。
+    runtime: Arc<GitRuntime>,
+}
+
+impl IsolatedGitTestRepo {
+    /// 初始化指定对象格式（`sha1` 或 `sha256`）的隔离测试仓库。
+    fn new(label: &str, object_format: &str) -> Self {
+        let guard = TempDirGuard::new(label);
+        let canonical = fs::canonicalize(&guard.path).unwrap_or_else(|_| guard.path.clone());
+        let root = strip_windows_verbatim_prefix(&canonical);
+
+        let home_dir = root.join("home");
+        let repo_path = root.join("repo");
+        fs::create_dir_all(&home_dir).expect("create isolated home dir");
+        fs::create_dir_all(&repo_path).expect("create isolated repo dir");
+
+        let git_executable = find_git_executable();
+        let isolated_env = build_isolated_git_env(&home_dir);
+
+        let repo = Self {
+            _guard: guard,
+            root,
+            repo_path,
+            git_executable,
+            isolated_env,
+            runtime: Arc::new(GitRuntime::new()),
+        };
+
+        repo.run_git(
+            &[
+                "init",
+                "-b",
+                "main",
+                &format!("--object-format={object_format}"),
+            ],
+            None,
+        );
+
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut configs = vec![
+            ("user.name", "Spooky Tester"),
+            ("user.email", "tester@spooky.local"),
+            ("core.autocrlf", "false"),
+            ("core.eol", "lf"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+        ];
+
+        #[cfg(windows)]
+        configs.push(("core.longpaths", "true"));
+
+        for (key, value) in configs {
+            repo.run_git(&["config", key, value], None);
+        }
+
+        repo
+    }
+
+    /// 构造配置了 `spooky-callback` 与额外环境变量的 `GitRunner`。
+    fn runner_with_extra_env(&self, extra_overrides: Vec<EnvOverride>) -> GitRunner {
+        let mut env = self.isolated_env.clone();
+        env.overrides.extend(extra_overrides);
+
+        GitRunner::new_local(
+            self.repo_path.to_string_lossy().into_owned(),
+            Arc::clone(&self.runtime),
+        )
+        .with_base_environment(env)
+        .with_fixed_settings(LocalGitSettings {
+            git_executable: self.git_executable.clone(),
+            callback_executable: Some(CALLBACK_BIN.to_owned()),
+            ..LocalGitSettings::default()
+        })
+    }
+
+    /// 在隔离环境中同步执行一条 Git 命令并返回标准输出字节。
+    fn run_git(&self, arguments: &[&str], stdin_bytes: Option<&[u8]>) -> Vec<u8> {
+        self.run_git_with_env(arguments, stdin_bytes, &[])
+    }
+
+    /// 在隔离环境中附带额外环境变量同步执行一条 Git 命令并返回标准输出字节。
+    fn run_git_with_env(
+        &self,
+        arguments: &[&str],
+        stdin_bytes: Option<&[u8]>,
+        extra_env: &[(&str, &str)],
+    ) -> Vec<u8> {
+        let mut command = Command::new(&self.git_executable);
+        command.arg("-C").arg(&self.repo_path);
+        command.args(global_git_options());
+        command.args(arguments);
+        command.env_clear();
+        command.stdout(Stdio::piped());
+        command.stderr(Stdio::piped());
+
+        for entry in &self.isolated_env.overrides {
+            match &entry.value {
+                Some(value) => {
+                    command.env(&entry.key, value);
+                }
+
+                None => {
+                    command.env_remove(&entry.key);
+                }
+            }
+        }
+
+        for key in COMMON_REMOVED_GIT_ENV_VARS {
+            command.env_remove(key);
+        }
+
+        for (key, value) in FIXED_GIT_ENV_VARS {
+            command.env(key, value);
+        }
+
+        for &(key, value) in extra_env {
+            command.env(key, value);
+        }
+
+        let output = if let Some(bytes) = stdin_bytes {
+            command.stdin(Stdio::piped());
+            let mut child = command.spawn().expect("spawn isolated git");
+
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(bytes).expect("write isolated git stdin");
+            }
+
+            child.wait_with_output().expect("wait isolated git")
+        } else {
+            command.stdin(Stdio::null());
+            command.output().expect("run isolated git")
+        };
+
+        assert!(
+            output.status.success(),
+            "isolated git {arguments:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        output.stdout
+    }
+
+    /// 构造一个应用了仓库隔离环境的通用子进程命令。
+    fn apply_isolated_env(&self, command: &mut Command) {
+        command.env_clear();
+
+        for entry in &self.isolated_env.overrides {
+            match &entry.value {
+                Some(value) => {
+                    command.env(&entry.key, value);
+                }
+
+                None => {
+                    command.env_remove(&entry.key);
+                }
+            }
+        }
+
+        for key in COMMON_REMOVED_GIT_ENV_VARS {
+            command.env_remove(key);
+        }
+
+        for (key, value) in FIXED_GIT_ENV_VARS {
+            command.env(key, value);
+        }
+    }
+}
+
+/// 创建带空格路径的跨平台模拟 `gpg` 脚本，记录参数、`SPOOKY_CALLBACK_MODE` 存在性并按需输出状态行。
+fn create_mock_gpg_script(dir: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let script_path = dir.join("fake gpg.sh");
+
+        let script = r#"#!/bin/sh
+set -eu
+if [ -n "${SPOOKY_CALLBACK_MODE+x}" ]; then
+    printf 'SET:%s\n' "$SPOOKY_CALLBACK_MODE" > "$SPOOKY_GPG_ENV_OUT"
+else
+    printf 'UNSET\n' > "$SPOOKY_GPG_ENV_OUT"
+fi
+printf '%s\n' "$@" > "$SPOOKY_GPG_ARG_OUT"
+if [ -n "${SPOOKY_GPG_STATUS_FILE:-}" ]; then
+    cat "$SPOOKY_GPG_STATUS_FILE"
+fi
+exit "${SPOOKY_GPG_EXIT:-0}"
+"#;
+
+        write_executable_script(&script_path, script);
+        script_path
+    }
+
+    #[cfg(windows)]
+    {
+        let script_path = dir.join("fake gpg.cmd");
+
+        let script = concat!(
+            "@echo off\r\n",
+            "if defined SPOOKY_CALLBACK_MODE (\r\n",
+            "    > \"%SPOOKY_GPG_ENV_OUT%\" echo SET:%SPOOKY_CALLBACK_MODE%\r\n",
+            ") else (\r\n",
+            "    > \"%SPOOKY_GPG_ENV_OUT%\" echo UNSET\r\n",
+            ")\r\n",
+            "type nul > \"%SPOOKY_GPG_ARG_OUT%\"\r\n",
+            ":arg_loop\r\n",
+            "if \"%~1\"==\"\" goto args_done\r\n",
+            ">> \"%SPOOKY_GPG_ARG_OUT%\" echo(%~1\r\n",
+            "shift\r\n",
+            "goto arg_loop\r\n",
+            ":args_done\r\n",
+            "if defined SPOOKY_GPG_STATUS_FILE type \"%SPOOKY_GPG_STATUS_FILE%\"\r\n",
+            "if not defined SPOOKY_GPG_EXIT exit /b 0\r\n",
+            "exit /b %SPOOKY_GPG_EXIT%\r\n",
+        );
+
+        fs::write(&script_path, script).expect("write mock gpg cmd");
+        script_path
+    }
+}
+
+/// 统一按行分割跨平台输出文本（剥离可选 `\r` 与末尾空行）。
+fn read_non_empty_lines(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .expect("read recorded lines")
+        .lines()
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// 构造包含 `-----BEGIN PGP SIGNATURE-----` 头的伪造已签名提交对象并返回其完整哈希。
+fn create_fake_pgp_commit(repo: &IsolatedGitTestRepo, object_format: &str) -> String {
+    repo.run_git(
+        &["commit", "-q", "--allow-empty", "-m", "base commit"],
+        None,
+    );
+
+    let base_id = String::from_utf8(repo.run_git(&["rev-parse", "--verify", "HEAD"], None))
+        .expect("utf8 base id")
+        .trim()
+        .to_owned();
+
+    let raw_obj = repo.run_git(&["cat-file", "commit", &base_id], None);
+    let obj_text = String::from_utf8(raw_obj).expect("utf8 commit object");
+
+    let header_name = if object_format == "sha256" {
+        "gpgsig-sha256"
+    } else {
+        "gpgsig"
+    };
+
+    let fake_header = format!(
+        "{header_name} -----BEGIN PGP SIGNATURE-----\n \n iQEz\n -----END PGP SIGNATURE-----\n\n"
+    );
+    let signed_obj = obj_text.replacen("\n\n", &format!("\n{fake_header}"), 1);
+
+    let out = repo.run_git(
+        &["hash-object", "-t", "commit", "-w", "--stdin"],
+        Some(signed_obj.as_bytes()),
+    );
+
+    String::from_utf8(out)
+        .expect("utf8 signed commit id")
+        .trim()
+        .to_owned()
+}
+
+/// 构造包含 `-----BEGIN PGP SIGNATURE-----` 签名块的附注标签并返回标签完整引用名。
+fn create_fake_pgp_tag(repo: &IsolatedGitTestRepo, tag_name: &str, commit_id: &str) -> String {
+    let tag_object = format!(
+        "object {commit_id}\n\
+         type commit\n\
+         tag {tag_name}\n\
+         tagger Spooky Tester <tester@spooky.local> 1700000000 +0000\n\
+         \n\
+         signed tag message\n\
+         -----BEGIN PGP SIGNATURE-----\n\
+         \n\
+         iQEz\n\
+         -----END PGP SIGNATURE-----\n"
+    );
+
+    let tag_id_out = repo.run_git(
+        &["hash-object", "-t", "tag", "-w", "--stdin"],
+        Some(tag_object.as_bytes()),
+    );
+    let tag_id = String::from_utf8(tag_id_out)
+        .expect("utf8 tag id")
+        .trim()
+        .to_owned();
+
+    let reference = format!("refs/tags/{tag_name}");
+    repo.run_git(&["update-ref", &reference, &tag_id], None);
+    reference
+}
+
+#[test]
+fn gpg_mode_verify_injects_offline_flags_and_strips_callback_mode_env() {
+    let repo = IsolatedGitTestRepo::new("gpg-mode-verify", "sha1");
+    let mock_gpg = create_mock_gpg_script(&repo.root);
+    let mock_gpg_str = mock_gpg.to_string_lossy().into_owned();
+
+    repo.run_git(&["config", "--local", "gpg.program", &mock_gpg_str], None);
+
+    let arg_log = repo.root.join("direct-args.txt");
+    let env_log = repo.root.join("direct-env.txt");
+
+    let mut command = Command::new(CALLBACK_BIN);
+    repo.apply_isolated_env(&mut command);
+
+    command
+        .current_dir(&repo.repo_path)
+        .args(["--verify", "sig.asc", "payload"])
+        .env("SPOOKY_CALLBACK_MODE", "gpg")
+        .env("SPOOKY_GIT_EXECUTABLE", &repo.git_executable)
+        .env("SPOOKY_GPG_ARG_OUT", &arg_log)
+        .env("SPOOKY_GPG_ENV_OUT", &env_log)
+        .env("SPOOKY_GPG_EXIT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let output = command.output().expect("run callback gpg --verify");
+    assert!(
+        output.status.success(),
+        "spooky-callback gpg --verify failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let recorded_args = read_non_empty_lines(&arg_log);
+    assert_eq!(
+        recorded_args.get(0..2),
+        Some(
+            [
+                "--no-auto-key-retrieve".to_owned(),
+                "--no-auto-check-trustdb".to_owned(),
+            ]
+            .as_slice()
+        )
+    );
+    assert!(recorded_args.iter().any(|arg| arg == "--verify"));
+    assert!(recorded_args.iter().any(|arg| arg == "sig.asc"));
+    assert!(recorded_args.iter().any(|arg| arg == "payload"));
+
+    let recorded_env = fs::read_to_string(&env_log).expect("read gpg child env");
+    assert_eq!(recorded_env.trim(), "UNSET");
+}
+
+#[test]
+fn verify_commit_and_tag_openpgp_signatures_via_spooky_callback() {
+    for object_format in ["sha1", "sha256"] {
+        let repo =
+            IsolatedGitTestRepo::new(&format!("openpgp-verify-{object_format}"), object_format);
+        let mock_gpg = create_mock_gpg_script(&repo.root);
+        let mock_gpg_str = mock_gpg.to_string_lossy().into_owned();
+
+        repo.run_git(&["config", "--local", "gpg.program", &mock_gpg_str], None);
+
+        let signed_commit = create_fake_pgp_commit(&repo, object_format);
+        let tag_ref = create_fake_pgp_tag(&repo, "pgp-v1", &signed_commit);
+
+        let arg_log = repo.root.join("verify-args.txt");
+        let env_log = repo.root.join("verify-env.txt");
+        let status_file = repo.root.join("gnupg-status.txt");
+
+        // 1. 校验提交 OpenPGP 签名：确认 `spooky-callback` 被调用并向带空格路径的假 `gpg` 注入离线参数。
+        let commit_runner = repo.runner_with_extra_env(vec![
+            EnvOverride {
+                key: "SPOOKY_GPG_ARG_OUT".to_owned(),
+                value: Some(arg_log.to_string_lossy().into_owned()),
+            },
+            EnvOverride {
+                key: "SPOOKY_GPG_ENV_OUT".to_owned(),
+                value: Some(env_log.to_string_lossy().into_owned()),
+            },
+            EnvOverride {
+                key: "SPOOKY_GPG_EXIT".to_owned(),
+                value: Some("2".to_owned()),
+            },
+        ]);
+
+        runtime().block_on(async {
+            let cancel = CancelToken::new();
+            let sigs = verify_commit_signatures(
+                &commit_runner,
+                std::slice::from_ref(&signed_commit),
+                cancel,
+            )
+            .await
+            .expect("verify_commit_signatures should succeed");
+
+            assert_ne!(sigs[&signed_commit].status, SignatureStatus::Good);
+        });
+
+        let commit_args = read_non_empty_lines(&arg_log);
+        assert_eq!(
+            commit_args.get(0..2),
+            Some(
+                [
+                    "--no-auto-key-retrieve".to_owned(),
+                    "--no-auto-check-trustdb".to_owned(),
+                ]
+                .as_slice()
+            )
+        );
+        assert!(commit_args.iter().any(|arg| arg == "--verify"));
+        assert_eq!(
+            fs::read_to_string(&env_log)
+                .expect("read commit gpg env")
+                .trim(),
+            "UNSET"
+        );
+
+        // 2. 校验标签 OpenPGP 签名：模拟返回完整 `[GNUPG:]` 状态行并核对状态、签名人与指纹解析。
+        let _ = fs::remove_file(&arg_log);
+        let _ = fs::remove_file(&env_log);
+
+        fs::write(
+            &status_file,
+            "[GNUPG:] GOODSIG ABCDEF0123456789 Spooky Tag <tag@example.invalid>\n\
+             [GNUPG:] VALIDSIG SUBKEYFP0123456789 2023-11-14 1700000000 0 4 0 1 8 00 PRIMARYFP0123456789\n\
+             [GNUPG:] TRUST_ULTIMATE 0 pgp\n",
+        )
+        .expect("write mock gnupg status");
+
+        let tag_runner = repo.runner_with_extra_env(vec![
+            EnvOverride {
+                key: "SPOOKY_GPG_ARG_OUT".to_owned(),
+                value: Some(arg_log.to_string_lossy().into_owned()),
+            },
+            EnvOverride {
+                key: "SPOOKY_GPG_ENV_OUT".to_owned(),
+                value: Some(env_log.to_string_lossy().into_owned()),
+            },
+            EnvOverride {
+                key: "SPOOKY_GPG_STATUS_FILE".to_owned(),
+                value: Some(status_file.to_string_lossy().into_owned()),
+            },
+            EnvOverride {
+                key: "SPOOKY_GPG_EXIT".to_owned(),
+                value: Some("0".to_owned()),
+            },
+        ]);
+
+        runtime().block_on(async {
+            let cancel = CancelToken::new();
+            let tag_sig = verify_tag_signature(&tag_runner, &tag_ref, cancel)
+                .await
+                .expect("verify_tag_signature should succeed");
+
+            assert_eq!(tag_sig.status, SignatureStatus::Good);
+            assert_eq!(tag_sig.signer, "Spooky Tag <tag@example.invalid>");
+            assert_eq!(tag_sig.key, "ABCDEF0123456789");
+            assert_eq!(tag_sig.fingerprint, "SUBKEYFP0123456789");
+            assert_eq!(tag_sig.primary_fingerprint, "PRIMARYFP0123456789");
+        });
+
+        let tag_args = read_non_empty_lines(&arg_log);
+        assert_eq!(
+            tag_args.get(0..2),
+            Some(
+                [
+                    "--no-auto-key-retrieve".to_owned(),
+                    "--no-auto-check-trustdb".to_owned(),
+                ]
+                .as_slice()
+            )
+        );
+        assert!(tag_args.iter().any(|arg| arg == "--verify"));
+        assert_eq!(
+            fs::read_to_string(&env_log)
+                .expect("read tag gpg env")
+                .trim(),
+            "UNSET"
+        );
+    }
+}
+
+/// 隔离的临时 `GNUPGHOME` 守卫，退出作用域时先关闭 `gpg-agent` 再删除临时目录。
+///
+/// 仅在 Unix 下运行真实 `gpg` 集成测试：Windows Git Bash 中的 MSYS2 `gpg.exe` 会按 POSIX 路径解析
+/// `GNUPGHOME` 与 `--homedir` 且后台进程可能持有目录句柄，Windows OpenPGP 流程由模拟脚本测试覆盖。
+#[cfg(unix)]
+struct GpgHomeGuard {
+    /// 隔离 `GNUPGHOME` 根目录（保持简短路径以满足 Unix 域套接字长度上限）。
+    path: PathBuf,
+
+    /// 可选 `gpgconf` 可执行文件路径，用于在清理前停止关联的 `gpg-agent`。
+    gpgconf_exe: Option<PathBuf>,
+}
+
+#[cfg(unix)]
+impl GpgHomeGuard {
+    /// 在系统临时目录下创建权限为 `0700` 的隔离 `GNUPGHOME`。
+    fn new(gpgconf_exe: Option<PathBuf>) -> Self {
+        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("sgpg-{}-{seq}", std::process::id()));
+
+        fs::create_dir_all(&path).expect("create isolated GNUPGHOME");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+                .expect("set 0700 permissions on GNUPGHOME");
+        }
+
+        Self { path, gpgconf_exe }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for GpgHomeGuard {
+    fn drop(&mut self) {
+        if let Some(gpgconf) = &self.gpgconf_exe {
+            let _ = Command::new(gpgconf)
+                .arg("--homedir")
+                .arg(&self.path)
+                .args(["--kill", "gpg-agent"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_real_gpg_commit_and_tag_signatures_when_gpg_available() {
+    let search_path = std::env::var("PATH").ok();
+    let pathext = std::env::var("PATHEXT").ok();
+
+    let Some(gpg_path) = resolve_executable("gpg", search_path.as_deref(), pathext.as_deref())
+    else {
+        return;
+    };
+
+    let gpg_exe = strip_windows_verbatim_prefix(&gpg_path)
+        .to_string_lossy()
+        .into_owned();
+
+    let version_ok = Command::new(&gpg_exe)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+
+    if !version_ok {
+        return;
+    }
+
+    let gpgconf_exe = resolve_executable("gpgconf", search_path.as_deref(), pathext.as_deref())
+        .map(|path| strip_windows_verbatim_prefix(&path));
+
+    let gpg_home = GpgHomeGuard::new(gpgconf_exe);
+    let gpg_home_str = gpg_home.path.to_string_lossy().into_owned();
+
+    // 在隔离 `GNUPGHOME` 中生成无口令 ed25519 密钥并初始化信任库。
+    let batch_spec = concat!(
+        "Key-Type: EDDSA\n",
+        "Key-Curve: ed25519\n",
+        "Key-Usage: sign\n",
+        "Name-Real: Spooky PGP\n",
+        "Name-Email: pgp@example.invalid\n",
+        "Expire-Date: 0\n",
+        "%no-protection\n",
+        "%commit\n",
+    );
+
+    let mut gen_cmd = Command::new(&gpg_exe);
+    gen_cmd
+        .args(["--homedir", &gpg_home_str, "--batch", "--yes", "--gen-key"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    let mut gen_child = gen_cmd.spawn().expect("spawn gpg --gen-key");
+
+    if let Some(mut stdin) = gen_child.stdin.take() {
+        stdin
+            .write_all(batch_spec.as_bytes())
+            .expect("write gpg batch spec");
+    }
+
+    let gen_out = gen_child.wait_with_output().expect("wait gpg --gen-key");
+    assert!(
+        gen_out.status.success(),
+        "gpg --gen-key failed: {}",
+        String::from_utf8_lossy(&gen_out.stderr)
+    );
+
+    let trust_out = Command::new(&gpg_exe)
+        .args(["--homedir", &gpg_home_str, "--batch", "--check-trustdb"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run gpg --check-trustdb");
+    assert!(
+        trust_out.status.success(),
+        "gpg --check-trustdb failed: {}",
+        String::from_utf8_lossy(&trust_out.stderr)
+    );
+
+    let list_out = Command::new(&gpg_exe)
+        .args([
+            "--homedir",
+            &gpg_home_str,
+            "--batch",
+            "--with-colons",
+            "--list-secret-keys",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("list secret keys");
+    assert!(
+        list_out.status.success(),
+        "gpg --list-secret-keys failed: {}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+
+    let key_fpr = String::from_utf8_lossy(&list_out.stdout)
+        .lines()
+        .find(|line| line.starts_with("fpr:"))
+        .and_then(|line| line.split(':').nth(9))
+        .expect("extract ed25519 key fingerprint")
+        .to_owned();
+
+    for object_format in ["sha1", "sha256"] {
+        let repo = IsolatedGitTestRepo::new("real-gpg", object_format);
+
+        repo.run_git(&["config", "--local", "gpg.format", "openpgp"], None);
+        repo.run_git(&["config", "--local", "gpg.program", &gpg_exe], None);
+        repo.run_git(&["config", "--local", "user.signingkey", &key_fpr], None);
+
+        let gpg_env = [("GNUPGHOME", gpg_home_str.as_str())];
+
+        repo.run_git_with_env(
+            &["commit", "-q", "--allow-empty", "-S", "-m", "signed pgp"],
+            None,
+            &gpg_env,
+        );
+        let good_id = String::from_utf8(repo.run_git(&["rev-parse", "--verify", "HEAD"], None))
+            .expect("utf8 good commit id")
+            .trim()
+            .to_owned();
+
+        repo.run_git_with_env(
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "--no-gpg-sign",
+                "-m",
+                "unsigned pgp",
+            ],
+            None,
+            &gpg_env,
+        );
+        let unsigned_id = String::from_utf8(repo.run_git(&["rev-parse", "--verify", "HEAD"], None))
+            .expect("utf8 unsigned commit id")
+            .trim()
+            .to_owned();
+
+        repo.run_git_with_env(
+            &["tag", "-s", "-m", "signed pgp tag", "pgp-good-v1"],
+            None,
+            &gpg_env,
+        );
+
+        let raw_good = String::from_utf8(repo.run_git(&["cat-file", "commit", &good_id], None))
+            .expect("utf8 signed commit object");
+        let edited = raw_good.replacen("signed pgp\n", "tampered pgp\n", 1);
+        let tampered_id = String::from_utf8(repo.run_git(
+            &["hash-object", "-t", "commit", "-w", "--stdin"],
+            Some(edited.as_bytes()),
+        ))
+        .expect("utf8 tampered commit id")
+        .trim()
+        .to_owned();
+
+        let runner = repo.runner_with_extra_env(vec![EnvOverride {
+            key: "GNUPGHOME".to_owned(),
+            value: Some(gpg_home_str.clone()),
+        }]);
+
+        runtime().block_on(async {
+            let cancel = CancelToken::new();
+
+            let sigs = verify_commit_signatures(
+                &runner,
+                &[good_id.clone(), unsigned_id.clone(), tampered_id.clone()],
+                cancel.clone(),
+            )
+            .await
+            .expect("verify_commit_signatures real gpg");
+
+            let good_sig = &sigs[&good_id];
+            assert_eq!(good_sig.status, SignatureStatus::Good);
+            assert_eq!(good_sig.signer, "Spooky PGP <pgp@example.invalid>");
+            assert!(!good_sig.is_ssh());
+            assert_eq!(good_sig.primary_fingerprint, key_fpr);
+            assert!(!good_sig.fingerprint.is_empty());
+
+            assert_eq!(sigs[&unsigned_id].status, SignatureStatus::Unsigned);
+            assert_eq!(sigs[&tampered_id].status, SignatureStatus::Bad);
+
+            let tag_sig = verify_tag_signature(&runner, "refs/tags/pgp-good-v1", cancel)
+                .await
+                .expect("verify_tag_signature real gpg");
+
+            assert_eq!(tag_sig.status, SignatureStatus::Good);
+            assert_eq!(tag_sig.signer, "Spooky PGP <pgp@example.invalid>");
+            assert!(!tag_sig.is_ssh());
+            assert_eq!(tag_sig.primary_fingerprint, key_fpr);
+            assert!(!tag_sig.fingerprint.is_empty());
+        });
+    }
+}
+
+#[test]
+fn verify_ssh_commit_and_tag_signatures_when_ssh_keygen_available() {
+    let search_path = std::env::var("PATH").ok();
+    let pathext = std::env::var("PATHEXT").ok();
+
+    let Some(ssh_keygen_path) =
+        resolve_executable("ssh-keygen", search_path.as_deref(), pathext.as_deref())
+    else {
+        return;
+    };
+
+    let ssh_keygen = strip_windows_verbatim_prefix(&ssh_keygen_path)
+        .to_string_lossy()
+        .into_owned();
+
+    for object_format in ["sha1", "sha256"] {
+        let repo = IsolatedGitTestRepo::new("ssh-verify", object_format);
+        let keys_dir = repo.root.join("keys");
+        fs::create_dir_all(&keys_dir).expect("create ssh keys dir");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(&keys_dir, fs::Permissions::from_mode(0o700))
+                .expect("chmod 0700 on keys dir");
+        }
+
+        let trusted_key = keys_dir.join("trusted key");
+        let other_key = keys_dir.join("other key");
+
+        for (key_path, comment) in [(&trusted_key, "trusted key"), (&other_key, "other key")] {
+            let status = Command::new(&ssh_keygen)
+                .args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"])
+                .arg(key_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .status()
+                .expect("generate test ed25519 key");
+
+            assert!(status.success(), "ssh-keygen should create {comment}");
+        }
+
+        let trusted_pub =
+            fs::read_to_string(trusted_key.with_extension("pub")).expect("read trusted public key");
+        let signers_file = keys_dir.join("allowed signers");
+        fs::write(
+            &signers_file,
+            format!("spooky@example.invalid {trusted_pub}"),
+        )
+        .expect("write allowed signers");
+
+        let trusted_str = trusted_key.to_string_lossy().into_owned();
+        let other_str = other_key.to_string_lossy().into_owned();
+        let signers_str = signers_file.to_string_lossy().into_owned();
+
+        repo.run_git(&["config", "--local", "gpg.format", "ssh"], None);
+        repo.run_git(&["config", "--local", "gpg.ssh.program", &ssh_keygen], None);
+        repo.run_git(
+            &["config", "--local", "user.signingkey", &trusted_str],
+            None,
+        );
+        repo.run_git(
+            &[
+                "config",
+                "--local",
+                "gpg.ssh.allowedSignersFile",
+                &signers_str,
+            ],
+            None,
+        );
+
+        // 生成受信任签名提交、未签名提交、带签名附注标签、普通附注标签与轻量标签。
+        repo.run_git(
+            &["commit", "-q", "--allow-empty", "-S", "-m", "signed"],
+            None,
+        );
+        let good_id = String::from_utf8(repo.run_git(&["rev-parse", "--verify", "HEAD"], None))
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        repo.run_git(
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "--no-gpg-sign",
+                "-m",
+                "unsigned",
+            ],
+            None,
+        );
+        let unsigned_id = String::from_utf8(repo.run_git(&["rev-parse", "--verify", "HEAD"], None))
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        repo.run_git(&["tag", "-s", "-m", "good", "签名/v1.0"], None);
+        repo.run_git(&["tag", "-a", "-m", "plain", "plain"], None);
+        repo.run_git(&["tag", "light"], None);
+
+        // 切换至未登记在 `allowedSignersFile` 中的陌生密钥再签一个提交与标签。
+        repo.run_git(&["config", "--local", "user.signingkey", &other_str], None);
+        repo.run_git(
+            &["commit", "-q", "--allow-empty", "-S", "-m", "other"],
+            None,
+        );
+        let unknown_id = String::from_utf8(repo.run_git(&["rev-parse", "--verify", "HEAD"], None))
+            .unwrap()
+            .trim()
+            .to_owned();
+
+        repo.run_git(&["tag", "-s", "-m", "other", "other"], None);
+
+        // 篡改受信任签名提交的提交信息，保留原始签名头以构造 `Bad` 签名提交。
+        let raw_good = String::from_utf8(repo.run_git(&["cat-file", "commit", &good_id], None))
+            .expect("utf8 signed commit");
+        let edited = raw_good.replacen("signed\n", "tampered\n", 1);
+        let tampered_id = String::from_utf8(repo.run_git(
+            &["hash-object", "-t", "commit", "-w", "--stdin"],
+            Some(edited.as_bytes()),
+        ))
+        .unwrap()
+        .trim()
+        .to_owned();
+
+        let runner = repo.runner_with_extra_env(Vec::new());
+
+        runtime().block_on(async {
+            let cancel = CancelToken::new();
+
+            let sigs = verify_commit_signatures(
+                &runner,
+                &[
+                    good_id.clone(),
+                    unsigned_id.clone(),
+                    unknown_id.clone(),
+                    tampered_id.clone(),
+                ],
+                cancel.clone(),
+            )
+            .await
+            .expect("verify_commit_signatures ssh");
+
+            let good_sig = &sigs[&good_id];
+            assert_eq!(good_sig.status, SignatureStatus::Good);
+            assert_eq!(good_sig.signer, "spooky@example.invalid");
+            assert!(good_sig.is_ssh());
+            assert!(good_sig.fingerprint.starts_with("SHA256:"));
+            assert_eq!(
+                good_sig.short_key_id(),
+                Some(&good_sig.fingerprint[good_sig.fingerprint.len() - 8..])
+            );
+            assert_eq!(good_sig.name(), None);
+            assert_eq!(good_sig.email(), None);
+
+            assert_eq!(sigs[&unsigned_id].status, SignatureStatus::Unsigned);
+            assert_eq!(sigs[&unknown_id].status, SignatureStatus::UnknownValidity);
+            assert_eq!(sigs[&tampered_id].status, SignatureStatus::Bad);
+
+            // 校验 SSH 签名标签、陌生密钥签名标签、未签名附注标签与轻量标签。
+            let good_tag = verify_tag_signature(&runner, "refs/tags/签名/v1.0", cancel.clone())
+                .await
+                .unwrap();
+            assert_eq!(good_tag.status, SignatureStatus::Good);
+            assert_eq!(good_tag.signer, "spooky@example.invalid");
+            assert!(good_tag.is_ssh());
+
+            assert_eq!(
+                verify_tag_signature(&runner, "refs/tags/other", cancel.clone())
+                    .await
+                    .unwrap()
+                    .status,
+                SignatureStatus::UnknownValidity
+            );
+            assert_eq!(
+                verify_tag_signature(&runner, "refs/tags/plain", cancel.clone())
+                    .await
+                    .unwrap()
+                    .status,
+                SignatureStatus::Unsigned
+            );
+            assert_eq!(
+                verify_tag_signature(&runner, "refs/tags/light", cancel.clone())
+                    .await
+                    .unwrap()
+                    .status,
+                SignatureStatus::Unsigned
+            );
+
+            // 取消 `allowedSignersFile` 配置后，带签名头的提交与标签均升级为 `CannotCheck`。
+            repo.run_git(
+                &["config", "--local", "--unset", "gpg.ssh.allowedSignersFile"],
+                None,
+            );
+
+            let unconfigured = verify_commit_signatures(
+                &runner,
+                &[good_id.clone(), unsigned_id.clone()],
+                cancel.clone(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(unconfigured[&good_id].status, SignatureStatus::CannotCheck);
+            assert_eq!(unconfigured[&unsigned_id].status, SignatureStatus::Unsigned);
+
+            assert_eq!(
+                verify_tag_signature(&runner, "refs/tags/签名/v1.0", cancel)
+                    .await
+                    .unwrap()
+                    .status,
+                SignatureStatus::CannotCheck
+            );
+        });
     }
 }

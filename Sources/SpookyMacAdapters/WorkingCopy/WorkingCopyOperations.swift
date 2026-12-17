@@ -88,7 +88,7 @@ extension StatusEntry {
 /// 工作区读写的业务边界，所有 Git 参数与写入编排集中在核心库。
 public struct WorkingCopyOperations: Sendable {
     /// 按单次补丁计算的大 Diff 默认阈值。
-    public static let defaultWarningKilobytes = 20_000
+    public static let defaultWarningKilobytes = DiffOptions.defaultWarningKilobytes
 
     /// 所有支持批量路径的写命令使用同一 NUL 输入协议。
     static let pathInputOptions = ["--pathspec-from-file=-", "--pathspec-file-nul"]

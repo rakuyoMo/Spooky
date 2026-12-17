@@ -30,7 +30,7 @@ flowchart LR
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
-| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）已完成 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）与 PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）已完成 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
@@ -113,7 +113,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 **分段规划（10 个顺序 PR）：**
 
 - **PR 1（已完成）**：Rust Git 执行层、仓库文件读写与配置读写（含 Windows CI），PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)
-- **PR 2**：历史、提交图、文件视图、版本导出与签名校验
+- **PR 2（已完成）**：历史、提交图、文件视图、版本导出与签名校验，PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)
 - **PR 3**：引用、分支、标签、远端与工作树
 - **PR 4**：工作区操作、冲突与提交
 - **PR 5**：储藏、同步与 Git SVN
@@ -155,14 +155,26 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 
 三轮安静本机结果显示首屏中位数低于迁移前基线，历史加载与大 Diff 合计均在 `1%` 以内，内存增量不高于基线。首轮较慢结果作为单独样本保留，后续三轮用于汇总。
 
+**PR 2 Release 实测（同机 A / B 对照）：**
+
+本轮同机测量环境为 Apple M4、macOS 27.0.1、Xcode 27.2，以 PR 1（`main`）与 PR 2 的 Release 构建做同机对照：
+
+| 指标 | PR 1（`main`） | PR 2 | 对比 |
+|---|---:|---:|---:|
+| 本机 10 万文件 + 6 万条历史内存增量中位数 | `38 MiB` | `30 MiB` | `−8 MiB` / `−21.1%` |
+| 大 Diff 内存增量 | `19 MiB` | `19 MiB` | `持平` |
+| 本机 10 万文件 6 万条历史耗时（含跨 FFI 解码与转换） | 中位数 `10.176 s`（`10.172–10.326 s`） | 安静运行 `10.294–11.191 s` | 噪声水平以内 |
+
+说明：未改动的 10 万文件首屏与大 Diff 吞吐在同批连续运行中亦受机身热节流影响呈现同幅波动，纯解析与跨 FFI 开销已通过 80 字节定长描述符表与页内身份字符串复用压至噪声水平以下。
+
 **主要改动：**
 
 - **仓库服务迁移**：按领域分批迁移工作区操作、历史查询与提交图、文件视图（文件历史 / Blame / 原文）、引用 / 分支 / 标签 / 远端管理、Sync（Fetch / Pull / Push / Merge / Rebase）、Rewrite、Undo 快照与反向操作、Stash、Submodules、Worktrees、LFS、配置读写、外部工具文件准备与主机级操作（新建 / 克隆 / 扫描 / 目录浏览）。
 - **清零残留的 POSIX 外部命令假设**：
   - 将交互式变基（`Rewrite`）依赖的内联 POSIX `awk` / `printf` 编辑器改为调用跨平台原生回调入口或 Rust 子命令。
-  - 将 `RevisionExport` 对 `/usr/bin/tar` 的依赖改为 Rust 原生归档库（`tar` / `flate2` / `zip`）。
+  - 将 `RevisionExport` 对 `/usr/bin/tar` 的依赖改为纯 Rust `tar` 归档解包（ZIP 归档继续直接流式输出 `git archive --format=zip`）。
   - 将本机目录浏览与仓库扫描摆脱 `/usr/bin/perl` 与 BSD `find`，改为 Rust 原生文件系统遍历；将签名校验摆脱本机临时 Perl 包装器。
-  - 将 `HistoryQuery` 的正则校验改为纯 Rust `regex` 实现。
+  - 将 `HistoryQuery` 的正则校验从 Darwin `regcomp` 改为零外部依赖的纯 Rust POSIX BRE / ERE 校验器。
 - **托管服务客户端迁移**：将 GitHub / GitLab `HostingClient`、OAuth Device Flow、GitLab 密码换 Token、CI 日志拉取与清洗迁入 Rust（基于 `reqwest` / `rustls`，保留内存会话、不落盘缓存与不携带令牌跟随跳转的安全约束）。
 
 **验收标准：**

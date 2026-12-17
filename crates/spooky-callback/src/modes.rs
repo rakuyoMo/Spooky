@@ -203,6 +203,7 @@ pub(crate) fn configured_program(pattern: &str, fallback: &str) -> OsString {
 
     let output = Command::new(git_executable)
         .args(["config", "--type=path", "-z", "--get-regexp", pattern])
+        .env_remove("SPOOKY_CALLBACK_MODE")
         .env_remove("GIT_CONFIG_PARAMETERS")
         .env_remove("GIT_CONFIG_COUNT")
         .stdin(Stdio::null())
@@ -229,6 +230,9 @@ pub(crate) fn exec_program(
 ) -> i32 {
     let mut command = Command::new(program);
     command.args(args);
+
+    // 防止本入口的模式环境变量泄漏到真实 git、gpg 或 ssh-keygen 子进程。
+    command.env_remove("SPOOKY_CALLBACK_MODE");
 
     for &(key, value) in env_overrides {
         command.env(key, value);
