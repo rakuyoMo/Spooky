@@ -910,7 +910,7 @@ impl GitOperationSink for FfiGitOperationSinkAdapter {
 }
 
 /// 将可选 FFI 事件接收端包装为线程安全核心 trait 对象。
-fn wrap_operation_sink(
+pub(crate) fn wrap_operation_sink(
     sink: Option<Box<dyn FfiGitOperationSink>>,
 ) -> Option<Arc<dyn GitOperationSink>> {
     sink.map(|inner| Arc::new(FfiGitOperationSinkAdapter { inner }) as Arc<dyn GitOperationSink>)

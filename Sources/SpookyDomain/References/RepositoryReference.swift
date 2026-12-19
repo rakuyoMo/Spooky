@@ -16,41 +16,12 @@ public struct ReferenceDivergence: Sendable, Equatable {
         self.behind = behind
     }
 
-    /// 只接受 rev-list 的两个非负整数，不解析 branch 的人读文字。
-    package static func parse(_ data: Data) throws -> Self {
-        let fields = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace)
-
-        guard
-            fields.count == 2, let ahead = Int(fields[0]), let behind = Int(fields[1]), ahead >= 0,
-            behind >= 0
-        else {
-            throw RepositoryReadError.malformedOutput("rev-list")
-        }
-
-        return Self(ahead: ahead, behind: behind)
-    }
 }
 
 // MARK: - RepositoryReference
 
 /// 同一次 for-each-ref 快照中的引用。
 public struct RepositoryReference: Sendable, Equatable, Identifiable {
-    /// `snapshot()` 的 for-each-ref 格式；字段以 NUL 结尾，顺序与 `parse(_:)` 一一对应。
-    ///
-    /// 标签说明只对附注标签输出，分支不带回提交说明。
-    package static let format = [
-        "%(refname)", "%(objectname)", "%(objecttype)", "%(*objectname)", "%(*objecttype)",
-        "%(upstream)", "%(upstream:remotename)", "%(upstream:remoteref)", "%(symref)",
-        "%(creatordate:unix)",
-        "%(if:equals=tag)%(objecttype)%(then)%(contents:subject)%(end)",
-        "%(if:equals=tag)%(objecttype)%(then)%(contents:body)%(end)",
-    ]
-    .map { $0 + "%00" }
-    .joined()
-
-    /// 每条记录的字段数。
-    private static let fieldCount = 12
-
     /// 完整引用名，操作不使用有歧义的缩写。
     public let id: String
 
@@ -137,63 +108,6 @@ public struct RepositoryReference: Sendable, Equatable, Identifiable {
         )
     }
 
-    /// 解析固定 NUL 字段，仅移除 Git 在记录间额外插入的一个换行。
-    package static func parse(_ data: Data) throws -> [Self] {
-        guard !data.isEmpty else { return [] }
-
-        let fields = data.split(separator: 0, omittingEmptySubsequences: false)
-
-        guard fields.count % fieldCount == 1, fields.last == Data([10]) else {
-            throw RepositoryReadError.malformedOutput("for-each-ref")
-        }
-
-        return try stride(from: 0, to: fields.count - 1, by: fieldCount)
-            .map { start in
-                var values = fields[start ..< (start + fieldCount)].map { String(decoding: $0, as: UTF8.self) }
-                if start > 0, values[0].hasPrefix("\n") { values[0].removeFirst() }
-
-                guard
-                    values[0].hasPrefix("refs/"), GitObjectID.isValid(values[1]),
-                    values[3].isEmpty || GitObjectID.isValid(values[3])
-                else {
-                    throw RepositoryReadError.malformedOutput("for-each-ref")
-                }
-
-                // 时间是 Unix 秒数；符号引用等读不到时间的记录留空
-                let date: Date?
-
-                if values[9].isEmpty {
-                    date = nil
-                } else if let seconds = Int64(values[9]) {
-                    date = Date(timeIntervalSince1970: TimeInterval(seconds))
-                } else {
-                    throw RepositoryReadError.malformedOutput("for-each-ref")
-                }
-
-                return Self(
-                    id: values[0],
-                    objectID: values[3].isEmpty ? values[1] : values[3],
-                    objectType: values[4].isEmpty ? values[2] : values[4],
-                    upstream: values[5].isEmpty ? nil : values[5],
-                    upstreamRemote: values[6].isEmpty ? nil : values[6],
-                    upstreamBranch: values[7].isEmpty ? nil : values[7],
-                    symbolicTarget: values[8].isEmpty ? nil : values[8],
-                    date: date,
-                    message: tagMessage(subject: values[10], body: values[11])
-                )
-            }
-    }
-
-    /// 标题与正文之间按 Git 的写法空一行；两者都空时没有说明。
-    private static func tagMessage(subject: String, body: String) -> String? {
-        let body = body.trimmingCharacters(in: .newlines)
-
-        if body.isEmpty {
-            return subject.isEmpty ? nil : subject
-        }
-
-        return subject + "\n\n" + body
-    }
 }
 
 // MARK: - RepositoryRemote
@@ -228,17 +142,30 @@ public struct ReferenceSnapshot: Sendable, Equatable {
     /// 各远端全部 `remote.<名字>.*` 配置的 SHA-256 摘要，以远端名为键，供比较远端设置是否变化；地址可能带凭据，只留摘要。
     public let remoteSettingsDigests: [String: String]
 
+    /// 核心随读取一并计算的默认基准与整理状态，供 Swift 重用。
+    package let branchOrganization: (bases: [String], conditions: [String: BranchCondition])?
+
     /// 创建快照；附加信息与远端设置的摘要可省略，供只关心引用关系的调用方使用。
     package init(
         references: [RepositoryReference],
         remotes: [RepositoryRemote],
         metadata: [String: BranchMetadata] = [:],
-        remoteSettingsDigests: [String: String] = [:]
+        remoteSettingsDigests: [String: String] = [:],
+        branchOrganization: (bases: [String], conditions: [String: BranchCondition])? = nil
     ) {
         self.references = references
         self.remotes = remotes
         self.metadata = metadata
         self.remoteSettingsDigests = remoteSettingsDigests
+        self.branchOrganization = branchOrganization
+    }
+
+    /// 比较 Git 读取得到的内容，派生的整理状态不影响快照身份。
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.references == rhs.references
+            && lhs.remotes == rhs.remotes
+            && lhs.metadata == rhs.metadata
+            && lhs.remoteSettingsDigests == rhs.remoteSettingsDigests
     }
 
     /// 按引用名倒序排列一组引用，并将 HEAD 所在分支置顶。

@@ -20,8 +20,8 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 | 目录 | 职责 |
 |---|---|
-| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时与取消令牌、跨平台本机进程执行器、跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则）、跨平台 SSH 单通道复用传输层（连接状态机、stdio 帧编解码与多路复用、RTT 探测与 `flate2` 流式压缩、并发配额与仓库写事务、体检 / 部署脚本及通道内回调复用）、Git 执行层（`GitRunner`、`GitRuntime`、命令与错误分类、本机并发队列、可重入写事务、`ImmutableReadCache`、流式写盘 `stream_to_file`、`LocalAuthSession`、URL 口令脱敏、`TrashLog` / `PushLog`）、仓库文件读写与路径检查（`RepositoryFiles`）、配置读写（`GlobalGitConfiguration`、`RepositorySettings`），以及 `history/`（历史分页与查询、纯 Rust POSIX BRE / ERE 正则校验、提交图、提交详情与版本比较、Reflog、签名校验）、`file_views/`（文件历史、Blame、原文与共用路径规则）和 `export/`（版本归档、纯 Rust 安全 `tar` 解包、同卷原子替换与补丁保存） |
-| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片、36 字节定长 Little-Endian 平面行缓冲区、80 字节 `HistoryCommit` / 104 字节 `ReflogEntry` 平面描述符表、`FfiCommitGraph` 与 `FfiFileBlame` 紧凑行缓冲降低跨 FFI 拷贝开销，并导出基础能力、协作取消令牌、本机进程执行接口、回调中继 / 转义接口、SSH 连接状态机与运行时注册表、Git 执行器（`FfiGitRunner` / `FfiGitRuntime` / `FfiGitWriteTransaction` / `FfiTrashLog` / `FfiPushLog` / `FfiGitOperationSink`）、文件与配置无状态导出函数以及 `history` / `file_views` / `export` 异步与同步导出函数 |
+| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时与取消令牌、跨平台本机进程执行器、跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则）、跨平台 SSH 单通道复用传输层（连接状态机、stdio 帧编解码与多路复用、RTT 探测与 `flate2` 流式压缩、并发配额与仓库写事务、体检 / 部署脚本及通道内回调复用）、Git 执行层（`GitRunner`、`GitRuntime`、命令与错误分类、本机并发队列、可重入写事务、`ImmutableReadCache`、流式写盘 `stream_to_file`、`LocalAuthSession`、URL 口令脱敏、`TrashLog` / `PushLog`）、仓库文件读写与路径检查（`RepositoryFiles`）、配置读写（`GlobalGitConfiguration`、`RepositorySettings`），以及 `history/`（历史分页与查询、纯 Rust POSIX BRE / ERE 正则校验、提交图、提交详情与版本比较、Reflog、签名校验）、`file_views/`（文件历史、Blame、原文与共用路径规则）、`export/`（版本归档、纯 Rust 安全 `tar` 解包、同卷原子替换与补丁保存）以及 `references/`（引用快照、分支操作与比较、标签、远端配置及工作树） |
+| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片、36 字节定长 Little-Endian 平面行缓冲区、80 字节 `HistoryCommit` / 104 字节 `ReflogEntry` 平面描述符表、`FfiCommitGraph` 与 `FfiFileBlame` 紧凑行缓冲、引用快照的连续记录降低跨 FFI 拷贝开销；引用快照同时返回默认基准与整理状态，并导出基础能力、协作取消令牌、本机进程执行接口、回调中继 / 转义接口、SSH 连接状态机与运行时注册表、Git 执行器（`FfiGitRunner` / `FfiGitRuntime` / `FfiGitWriteTransaction` / `FfiTrashLog` / `FfiPushLog` / `FfiGitOperationSink`）、文件与配置无状态导出函数以及 `history` / `file_views` / `export` / `references` 异步与同步导出函数 |
 | `crates/spooky-callback/` | 轻量跨平台原生回调入口二进制 `spooky-callback`，随包分发于 `Contents/Helpers/spooky-callback`，覆盖 `credential` / `askpass` / `ssh-askpass` / `signing` / `editor` 5 类本机回调（经回环 TCP 与主程序通信）以及本机 GPG 离线验签包装入口（`SPOOKY_CALLBACK_MODE=gpg`，向仓库配置的 `gpg.program` 注入 `--no-auto-key-retrieve --no-auto-check-trustdb`） |
 | `crates/uniffi-bindgen/` | 构建期 UniFFI Swift 6 绑定生成器，生成本地 `SpookyCoreBindings` 与 `SpookyCoreFFI` |
 | `crates/licenses/` | 随包分发的 Rust 核心依赖第三方许可证，打包时拷入 App 的 `Contents/Resources/` 并在关于窗口展示 |
@@ -52,7 +52,8 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `Repository/` | `RepositoryFiles` 跨平台文件读写与路径检查桥接 |
 | `History/` | `RepositoryHistory`、`RevisionComparison`、`RepositoryReflog`、`RevisionExport` 与 `SignatureVerification` 的跨平台薄桥接 |
 | `FileViews/` | `RepositoryFileViews` 的跨平台薄桥接 |
-| `Failure/` | `RustErrorMapping` 将 Rust FFI 执行、文件、配置与传输错误集中映射为领域错误类型 |
+| `References/` | 引用快照、分支管理与比较、标签、远端配置及工作树的跨平台薄桥接 |
+| `Failure/` | `RustErrorMapping` 将 Rust FFI 执行、文件、配置、引用与传输错误集中映射为领域错误类型 |
 | `Resources/` | 远端包装器 `spooky-remote.pl` |
 
 ### SpookyMacAdapters
@@ -68,14 +69,13 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `Failure/` | 核心错误分类 `CoreFailure` 映射 |
 | `ExternalTools/` | 交给外部比较与合并工具、编辑器的文件，以及写回前的版本核对 |
 | `WorkingCopy/` | 工作区状态、Diff 与选区补丁、暂存与丢弃、文件操作、冲突，以及提交的身份、签名与信息 |
-| `History/` | 历史、比较、Reflog、导出与签名校验主体已迁入 `SpookyServices/History/`，此处仅保留依赖尚未迁移的 `RepositoryReferences` 的 `signature(ofTag:)` 转发扩展 |
-| `References/` | 引用快照、分支、标签、远端、分支元数据与分支比较 |
+| `References/` | 分支、标签与远端管理的撤销记录和反向操作 |
 | `Sync/` | Fetch、Pull、Push、Sync、合并与更新分支 |
 | `Rewrite/` | 反转、摘取、重置、检出版本、变基与交互式变基 |
 | `Undo/` | 撤销记录与恢复 |
 | `Stash/` | 储藏与 Auto Stash |
 | `Hosting/` | 托管服务的实例与账号、REST 接口、Pull Request 与 Merge Request |
-| `Submodules/`、`Worktrees/`、`LFS/`、`SVN/` | 子模块、工作树、Git LFS 与 Git SVN |
+| `Submodules/`、`LFS/`、`SVN/` | 子模块、Git LFS 与 Git SVN |
 | `HighlightJS/` | 随适配层资源包打包的 highlight.js 与它的许可证 |
 
 ### Spooky

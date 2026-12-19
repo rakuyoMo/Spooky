@@ -9,6 +9,7 @@ pub mod foundation;
 pub mod git;
 pub mod history;
 pub mod process;
+pub mod references;
 pub mod runtime;
 pub mod ssh;
 pub mod working_copy;

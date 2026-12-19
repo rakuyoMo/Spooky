@@ -114,6 +114,72 @@ package enum RustErrorMapping {
         }
     }
 
+    /// 将引用、工作树修复与执行错误映射回现有领域类型。
+    package static func mapReferenceError(_ error: any Error) -> any Error {
+        guard let ffiError = error as? FfiReferenceError else {
+            return error
+        }
+
+        switch ffiError {
+        case .InvalidQuery:
+            return RepositoryReadError.invalidQuery
+
+        case .MalformedOutput(let context):
+            return RepositoryReadError.malformedOutput(context)
+
+        case .Execution(let error):
+            return mapGitExecutionError(error)
+
+        case .File(let error):
+            return mapRepositoryFileError(error)
+
+        case .InvalidName(let name, let problem, let output):
+            return ReferenceError.invalidName(
+                name,
+                problem: problem.map(ReferenceNameProblem.init(ffi:)),
+                output: output.map(GitCommandResult.init(ffiResult:))
+            )
+
+        case .InvalidRefspec(let refspec):
+            return ReferenceError.invalidRefspec(refspec)
+
+        // swiftformat:disable:next acronyms
+        case .InvalidUrl(let url):
+            return ReferenceError.invalidURL(url)
+
+        case .Diverged(let branch, let upstream):
+            return ReferenceError.diverged(branch: branch, upstream: upstream)
+
+        case .CurrentBranch(let name):
+            return ReferenceError.currentBranch(name)
+
+        case .RemoteBranchExists(let name, let remote):
+            return ReferenceError.remoteBranchExists(name, remote: remote)
+
+        case .UnmergedBranches(let branches, let failure):
+            return ReferenceError.unmergedBranches(branches, gitError(failure))
+
+        case .CheckedOutInWorktree(let name, let path):
+            return ReferenceError.checkedOutInWorktree(name, path: path)
+
+        case .TrackingCheckoutFailed(let name, let upstream, let failure):
+            return ReferenceError.trackingCheckoutFailed(name, upstream: upstream, gitError(failure))
+
+        case .WorktreeRepair(let problem):
+            switch problem {
+            case .notNeeded: return WorktreeRepairProblem.notNeeded
+
+            case .directoryMissing: return WorktreeRepairProblem.directoryMissing
+
+            case .gitFileMissing: return WorktreeRepairProblem.gitFileMissing
+
+            case .gitFileUnreadable: return WorktreeRepairProblem.gitFileUnreadable
+
+            case .otherRepository: return WorktreeRepairProblem.otherRepository
+            }
+        }
+    }
+
     /// 将 Rust FFI 导出错误映射为 ``RepositoryReadError``、``RevisionExportFailure``、取消或本机错误。
     package static func mapExportError(_ error: any Error) -> any Error {
         guard let ffiError = error as? FfiExportError else {
@@ -242,6 +308,11 @@ extension RustErrorMapping {
         )
     }
 
+    /// 从附带的 Git 失败中保留原始结果及分类。
+    private static func gitError(_ failure: FfiReferenceGitFailure) -> GitError {
+        gitError(result: failure.result, kind: failure.kind, diagnostic: failure.diagnostic)
+    }
+
     /// 构造保留远端分类、命令结果与诊断信息的 ``RemoteConnectionError``。
     private static func sshError(
         kind: FfiSshErrorKind,
@@ -264,5 +335,28 @@ extension RustErrorMapping {
         }
 
         return CocoaError(.fileReadUnknown, userInfo: userInfo)
+    }
+}
+
+// MARK: - ReferenceNameProblem
+
+extension ReferenceNameProblem {
+    /// UniFFI 传回的名称规则，与应用已有提示类别对应。
+    fileprivate init(ffi: FfiReferenceNameProblem) {
+        switch ffi {
+        case .leadingHyphen: self = .leadingHyphen
+
+        case .character: self = .character
+
+        case .sequence: self = .sequence
+
+        case .boundary: self = .boundary
+
+        case .component: self = .component
+
+        case .ambiguous: self = .ambiguous
+
+        case .other: self = .other
+        }
     }
 }

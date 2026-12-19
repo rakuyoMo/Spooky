@@ -108,56 +108,6 @@ struct GitOutputFixtureTests {
         }
     }
 
-    /// 一次 for-each-ref 同时给出上游、远端默认分支和附注标签剥离后的提交。
-    @Test("引用夹具：上游、符号引用与附注标签")
-    func references() throws {
-        let references = try RepositoryReference.parse(try fixture("refs.bin"))
-        let byID = Dictionary(uniqueKeysWithValues: references.map { ($0.id, $0) })
-
-        #expect(references.count == 7)
-
-        let main = try #require(byID["refs/heads/main"])
-
-        #expect(main.upstream == "refs/remotes/origin/main")
-        #expect(main.upstreamRemote == "origin")
-        #expect(main.upstreamBranch == "refs/heads/main")
-
-        let tag = try #require(byID["refs/tags/v1.0"])
-
-        #expect(tag.objectType == "commit")
-        #expect(tag.objectID == byID["refs/remotes/origin/main"]?.objectID)
-
-        // 附注标签带回打标签的时间与完整说明，轻量标签和分支没有说明，分支的时间是顶端提交的提交时间
-        #expect(tag.date == Date(timeIntervalSince1970: 1_778_051_289))
-        #expect(tag.message == "Release “1.0”\n\n第一行说明\nsecond line")
-        #expect(byID["refs/tags/light"]?.message == nil)
-        #expect(main.message == nil)
-        #expect(main.date == Date(timeIntervalSince1970: 1_775_369_228))
-
-        let snapshot = ReferenceSnapshot(references: references, remotes: [RepositoryRemote(name: "origin")])
-
-        #expect(snapshot.defaultBranch(for: RepositoryRemote(name: "origin")) == "refs/remotes/origin/main")
-        #expect(snapshot.remote(for: try #require(byID["refs/remotes/origin/side"]))?.name == "origin")
-
-        let objectID = main.objectID
-        let single = snapshot.decorations(of: objectID, headBranch: "refs/heads/main")
-        let grouped = snapshot.decorationsByObjectID(headBranch: "refs/heads/main")
-
-        #expect(grouped[objectID] == single)
-        #expect(grouped[objectID]?.map(\.id) == ["refs/heads/main"])
-
-        let tagObjectID = tag.objectID
-        let remoteHeadGrouped = snapshot.decorationsByObjectID(headBranch: "refs/remotes/origin/main")
-
-        #expect(remoteHeadGrouped[tagObjectID]?.map(\.id) == [
-            "refs/remotes/origin/main",
-            "refs/tags/v1.0",
-            "refs/tags/light",
-            "refs/remotes/origin/HEAD",
-        ])
-        #expect(grouped.keys.count == Set(references.map(\.objectID)).count)
-    }
-
     /// Fetch porcelain 覆盖快进、强制更新、新建、清理与标签；Push porcelain 跳过 To / Done 行，保留被拒原因，
     /// 每行的标志对应推送结果：新建、快进与已是最新，删除没有结果；中文引用名原样保留。
     @Test("fetch 与 push 夹具：引用更新标志与推送结果")
