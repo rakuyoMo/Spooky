@@ -169,7 +169,12 @@ impl TempGitRepo {
 
     /// 返回针对本临时仓库、注入隔离环境与 `git` 路径的 `GitRunner`。
     pub fn runner(&self) -> GitRunner {
-        GitRunner::new_local(&self.repo_path_str, Arc::clone(&self.runtime))
+        self.runner_at(&self.repo_path)
+    }
+
+    /// 复用临时仓库的隔离环境与运行时，在指定工作区运行 Git。
+    pub fn runner_at(&self, path: &Path) -> GitRunner {
+        GitRunner::new_local(path.to_string_lossy(), Arc::clone(&self.runtime))
             .with_base_environment(self.isolated_env.clone())
             .with_fixed_settings(LocalGitSettings {
                 git_executable: self.git_executable.clone(),

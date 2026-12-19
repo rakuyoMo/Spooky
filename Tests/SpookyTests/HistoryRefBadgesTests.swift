@@ -10,6 +10,46 @@ import Testing
 /// 引用标记按前缀折叠时保持完整显示、窄宽度与省略号边界。
 @MainActor
 struct HistoryRefBadgesTests {
+    /// 当前引用标记置顶，其余按 Git 引用名倒排，按提交分组时顺序一致。
+    @Test("提交的引用标记按 Git 顺序显示")
+    func referenceOrder() {
+        let ids = [
+            "refs/heads/main",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+            "refs/tags/light",
+            "refs/tags/v1.0",
+        ]
+        let objectID = String(repeating: "a", count: 40)
+        let remote = RepositoryRemote(name: "origin")
+        let references = ids.map { id in
+            RepositoryReference(
+                id: id,
+                objectID: objectID,
+                objectType: "commit",
+                upstream: nil,
+                upstreamRemote: nil,
+                upstreamBranch: nil,
+                symbolicTarget: id.hasSuffix("/HEAD") ? "refs/remotes/origin/main" : nil
+            )
+        }
+
+        let snapshot = ReferenceSnapshot(references: references, remotes: [remote])
+        let head = "refs/heads/main"
+        let decorations = snapshot.decorations(of: objectID, headBranch: head)
+
+        #expect(snapshot.defaultBranch(for: remote) == "refs/remotes/origin/main")
+        #expect(snapshot.remote(for: references[2]) == remote)
+        #expect(snapshot.decorationsByObjectID(headBranch: head)[objectID] == decorations)
+        #expect(decorations.map(\.id) == [
+            head,
+            "refs/tags/v1.0",
+            "refs/tags/light",
+            "refs/remotes/origin/main",
+            "refs/remotes/origin/HEAD",
+        ])
+    }
+
     /// 刚好放下时保留全部，少一项时保留前缀加省略号，过窄时只放省略号。
     @Test("引用标记按宽度选择前缀")
     func visiblePrefix() {

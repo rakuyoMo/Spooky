@@ -63,7 +63,7 @@ public struct RemoteRemovalRecord: Sendable, Equatable {
 extension RepositoryRemotes {
     /// 这个远端在仓库配置里的全部项，按配置文件中的顺序；修改远端设置之前记下，撤销时整段换回。
     public func settings(of name: String) async throws -> [ConfigEntry] {
-        try await localEntries().filter { RemoteConfiguration.remoteName(inKey: $0.key) == name }
+        try await localEntries().filter { RepositoryRemotes.remoteName(inKey: $0.key) == name }
     }
 
     /// 撤销添加远端：前提是这个远端还在。
@@ -84,7 +84,7 @@ extension RepositoryRemotes {
         try await runner.writeTransaction { runner in
             let service = Self(runner: runner)
 
-            let names = Set(try await service.localEntries().compactMap { RemoteConfiguration.remoteName(inKey: $0.key) })
+            let names = Set(try await service.localEntries().compactMap { RepositoryRemotes.remoteName(inKey: $0.key) })
 
             guard names.contains(newName), !names.contains(name) else {
                 throw RepositoryUndoError.repositoryChanged
@@ -138,7 +138,7 @@ extension RepositoryRemotes {
 
         return RemoteRemovalRecord(
             names: names,
-            settings: settings.filter { RemoteConfiguration.remoteName(inKey: $0.key).map(wanted.contains) ?? false },
+            settings: settings.filter { RepositoryRemotes.remoteName(inKey: $0.key).map(wanted.contains) ?? false },
             references: references.objects,
             symbolicReferences: references.symbolic,
             branchSettings: branchSettings.filter { sections[$0.branch] != nil },
@@ -159,7 +159,7 @@ extension RepositoryRemotes {
             let current = try await undo.branchSettings()
 
             guard
-                !entries.contains(where: { RemoteConfiguration.remoteName(inKey: $0.key).map(wanted.contains) ?? false }),
+                !entries.contains(where: { RepositoryRemotes.remoteName(inKey: $0.key).map(wanted.contains) ?? false }),
                 record.canRestoreBranchSettings(from: current)
             else {
                 throw RepositoryUndoError.repositoryChanged

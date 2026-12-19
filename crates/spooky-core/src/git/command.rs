@@ -80,6 +80,10 @@ pub fn is_git_read_only(arguments: &[String]) -> bool {
         return submodules || normalized_typed || merged_regexp || local_regexp;
     }
 
+    if command == "symbolic-ref" && options == ["--quiet", "HEAD"] {
+        return true;
+    }
+
     if command == "branch" {
         return options.len() == 1 && options[0] == "--show-current";
     }

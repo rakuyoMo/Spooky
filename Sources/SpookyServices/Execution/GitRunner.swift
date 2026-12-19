@@ -340,7 +340,7 @@ extension GitRunner {
 // MARK: - GitOperationSinkAdapter
 
 /// 将 Rust `FfiGitOperationSink` 事件转发至 ``GitOperation`` 事件流及可选输出回调。
-private final class GitOperationSinkAdapter: FfiGitOperationSink {
+final class GitOperationSinkAdapter: FfiGitOperationSink {
     /// 转发给操作流的状态或输出回调。
     private let event: @Sendable (GitOperationEvent) -> Void
 

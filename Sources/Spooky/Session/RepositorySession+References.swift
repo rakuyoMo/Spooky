@@ -352,7 +352,7 @@ extension RepositorySession {
                     .first { $0.name == remote }
 
                 guard let url = configuration?.webURL else {
-                    throw ReferenceError.noWebAddress(configuration?.url ?? remote)
+                    throw ReferenceError.noWebAddress(remoteAddress: configuration?.url ?? remote)
                 }
 
                 guard let self else { return }
