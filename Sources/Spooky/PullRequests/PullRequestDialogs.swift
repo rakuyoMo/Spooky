@@ -185,12 +185,22 @@ extension MergePullRequestDialog {
                 try await client.mergeOptions(for: request)
             }
 
+            let canDeleteSourceBranch: Bool =
+                if options.canDeleteSourceBranch {
+                    (try? await client.canDeleteSourceBranch(of: request)) ?? false
+                } else {
+                    false
+                }
+
             // 转圈一行换成 1–3 行选项，对话框高度随之同步变化
             DialogAnimation.perform {
                 self.options = options
                 method = Self.preselectedMethod(in: options.methods)
                 squash = options.squashesByDefault
-                deletesBranch = options.deletesSourceBranchByDefault && options.canDeleteSourceBranch
+                deletesBranch = Self.deleteBranchDefault(
+                    projectDefault: options.deletesSourceBranchByDefault,
+                    canDeleteSourceBranch: options.canDeleteSourceBranch && canDeleteSourceBranch
+                )
             }
         } catch {
             failure = AppFailure(error: error, opening: false, location: nil).details
@@ -217,6 +227,15 @@ extension MergePullRequestDialog {
         }
 
         close()
+    }
+}
+
+// MARK: - Merge Defaults
+
+extension MergePullRequestDialog {
+    /// 项目默认开启且源分支可删除时才预选删除分支。
+    nonisolated static func deleteBranchDefault(projectDefault: Bool, canDeleteSourceBranch: Bool) -> Bool {
+        projectDefault && canDeleteSourceBranch
     }
 }
 

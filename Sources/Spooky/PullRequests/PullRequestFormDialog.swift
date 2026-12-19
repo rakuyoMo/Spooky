@@ -44,6 +44,26 @@ struct PullRequestFormDialog: View {
     @State
     private var description = ""
 
+    /// 标题是否由用户直接编辑。
+    @State
+    private var titleWasEdited = false
+
+    /// 描述是否由用户直接编辑。
+    @State
+    private var descriptionWasEdited = false
+
+    /// 标题与描述是否来自上一次自动预填。
+    @State
+    private var titleWasAutoFilled = false
+
+    /// 描述是否来自上一次自动预填。
+    @State
+    private var descriptionWasAutoFilled = false
+
+    /// 标题与描述是否正在由自动预填逻辑更新。
+    @State
+    private var isApplyingCommitMessage = false
+
     /// 480 宽的对话框骨架：标题与说明写出服务名与目标项目，表单的输入框从输入列开始，右缘与表单的右边距对齐。
     var body: some View {
         let texts = Self.texts(editing: request, instance: instance, project: targetProject, in: session)
@@ -71,7 +91,7 @@ struct PullRequestFormDialog: View {
                 }
 
                 DialogFormRow(label: AppLocalization.text("pullRequests.titleField")) {
-                    TextField("", text: $title, prompt: Text(AppLocalization.text("pullRequests.required")))
+                    TextField("", text: titleBinding, prompt: Text(AppLocalization.text("pullRequests.required")))
                         .frame(maxWidth: .infinity)
                 }
 
@@ -82,12 +102,34 @@ struct PullRequestFormDialog: View {
         }
         .onAppear(perform: prepare)
         .onChange(of: session.pullRequests.target) { prepare() }
+        .onChange(of: commitComparisonKey) { clearStaleCommitMessage() }
+        .task(id: commitComparisonKey) { await loadSingleCommitMessage() }
     }
 }
 
 // MARK: - Rules
 
 extension PullRequestFormDialog {
+    /// 只有唯一差集提交时提供标题与正文，并保留用户已编辑的字段。
+    nonisolated static func commitMessagePrefill(
+        commits: [HistoryCommit],
+        preservesTitle: Bool,
+        preservesBody: Bool,
+        isCancelled: Bool = false,
+        comparisonIsCurrent: Bool = true
+    ) -> (title: String?, body: String?)? {
+        guard !isCancelled, comparisonIsCurrent, commits.count == 1 else {
+            return nil
+        }
+
+        let commit = commits[0]
+
+        return (
+            preservesTitle ? nil : commit.subject,
+            preservesBody ? nil : commit.body ?? ""
+        )
+    }
+
     /// 标题、说明与主按钮的文案：写出服务名与目标项目，修改时还写出编号。
     ///
     /// - Parameters:
@@ -139,6 +181,128 @@ extension PullRequestFormDialog {
 
         return !request.isFromFork && target.branch == request.source.branch
     }
+}
+
+// MARK: - Commit Message
+
+extension PullRequestFormDialog {
+    /// 标题输入绑定：用户编辑后不再被异步提交信息覆盖。
+    private var titleBinding: Binding<String> {
+        Binding(
+            get: { title },
+            set: {
+                title = $0
+
+                if !isApplyingCommitMessage {
+                    titleWasEdited = true
+                }
+            }
+        )
+    }
+
+    /// 描述输入绑定：用户编辑后不再被异步提交信息覆盖。
+    private var descriptionBinding: Binding<String> {
+        Binding(
+            get: { description },
+            set: {
+                description = $0
+
+                if !isApplyingCommitMessage {
+                    descriptionWasEdited = true
+                }
+            }
+        )
+    }
+
+    /// 源分支与目标分支引用，变化时取消前一次提交信息读取。
+    private var commitComparisonKey: String {
+        let references = session.history.snapshot?.references ?? []
+        let sourceID = references.first {
+            $0.id == "refs/remotes/\(sourceRemote)/\(sourceBranch)"
+        }?.objectID ?? ""
+        let targetID = references.first {
+            $0.id == "refs/remotes/\(targetRemote)/\(targetBranch)"
+        }?.objectID ?? ""
+
+        return [sourceRemote, sourceBranch, sourceID, targetRemote, targetBranch, targetID]
+            .joined(separator: "\u{0}")
+    }
+
+    /// 分支变化时清掉旧差集自动填入的内容。
+    private func clearStaleCommitMessage() {
+        guard request == nil else {
+            return
+        }
+
+        if titleWasAutoFilled, !titleWasEdited {
+            title = sourceBranch
+            titleWasAutoFilled = false
+        }
+
+        if descriptionWasAutoFilled, !descriptionWasEdited {
+            description = ""
+            descriptionWasAutoFilled = false
+        }
+    }
+
+    /// 按源与目标分支的实际提交差集预填唯一提交的信息。
+    private func loadSingleCommitMessage() async {
+        let comparisonKey = commitComparisonKey
+
+        guard
+            request == nil,
+            let runner = session.runner,
+            let references = session.history.snapshot?.references,
+            !sourceBranch.isEmpty,
+            !targetBranch.isEmpty
+        else {
+            return
+        }
+
+        let sourceReference = "refs/remotes/\(sourceRemote)/\(sourceBranch)"
+        let targetReference = "refs/remotes/\(targetRemote)/\(targetBranch)"
+
+        guard
+            let source = references.first(where: { $0.id == sourceReference })?.objectID,
+            let target = references.first(where: { $0.id == targetReference })?.objectID
+        else {
+            return
+        }
+
+        do {
+            let page = try await RevisionComparison(runner: runner, base: target, target: source)
+                .commits(limit: 2)
+
+            guard
+                let prefill = Self.commitMessagePrefill(
+                    commits: page.commits,
+                    preservesTitle: titleWasEdited,
+                    preservesBody: descriptionWasEdited,
+                    isCancelled: Task.isCancelled,
+                    comparisonIsCurrent: commitComparisonKey == comparisonKey
+                )
+            else {
+                return
+            }
+
+            isApplyingCommitMessage = true
+
+            if let title = prefill.title {
+                self.title = title
+                titleWasAutoFilled = true
+            }
+
+            if let body = prefill.body {
+                description = body
+                descriptionWasAutoFilled = !body.isEmpty
+            }
+
+            isApplyingCommitMessage = false
+        } catch {
+            return
+        }
+    }
+
 }
 
 // MARK: - Form
@@ -207,20 +371,22 @@ extension PullRequestFormDialog {
 
     /// 占满输入列、高 64 的描述，带边框，回车换行；内容为空时叠上 “Optional” 的占位文字。
     private var descriptionEditor: some View {
-        TextEditor(text: $description)
-            .font(.system(size: 13))
-            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 64)
-            .overlay(alignment: .topLeading) {
-                if description.isEmpty {
-                    Text(AppLocalization.text("pullRequests.optional"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
-                        .padding(.leading, 5)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+        TextEditor(
+            text: descriptionBinding
+        )
+        .font(.system(size: 13))
+        .frame(maxWidth: .infinity, minHeight: 64, maxHeight: 64)
+        .overlay(alignment: .topLeading) {
+            if description.isEmpty {
+                Text(AppLocalization.text("pullRequests.optional"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                    .padding(.leading, 5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(AppPalette.color("general_border_color")))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(AppPalette.color("general_border_color")))
     }
 
     /// 修改时的 Source 一行：远端与分支两个下拉平分输入列的宽度，各只有一项，不可改；有远端对应源项目时写 “远端 (项目)”，否则只写项目路径。
