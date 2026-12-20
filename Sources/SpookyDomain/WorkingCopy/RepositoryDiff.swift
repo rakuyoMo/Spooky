@@ -280,16 +280,7 @@ public struct RepositoryDiff: Sendable, Equatable {
 
         let file = files[index]
         let hunk = file.hunks[hunkIndex]
-
-        let ffiHunk = FfiPatchHunkInput(
-            oldStart: Int64(hunk.oldStart),
-            newStart: Int64(hunk.newStart),
-            isCombined: hunk.combinedRanges != nil,
-            isSingleHunk: file.hunks.count == 1,
-            addedMode: file.addedMode,
-            deletedMode: file.deletedMode,
-            rawContent: hunk.rawContent
-        )
+        let ffiHunk = hunk.ffiPatchHunkInput(in: file)
 
         do {
             return try SpookyCoreBindings.buildHunkPatch(
@@ -317,12 +308,12 @@ public struct RepositoryDiff: Sendable, Equatable {
         let ffiHunks = files[0].hunks.map { hunk in
             FfiMatchHunkInput(
                 id: Int64(hunk.id),
-                lines: hunk.lines.map(Self.makeMatchLineInput),
+                lines: hunk.lines.map(\.ffiMatchLineInput),
                 isCombined: hunk.combinedRanges != nil
             )
         }
 
-        let ffiLines = lines.map(Self.makeMatchLineInput)
+        let ffiLines = lines.map(\.ffiMatchLineInput)
 
         guard let matched = SpookyCoreBindings.matchDiffChanges(hunks: ffiHunks, lines: ffiLines) else {
             return nil
@@ -497,23 +488,42 @@ extension RepositoryDiff {
             noNewline: (flags & lineFlagNoNewline) != 0
         )
     }
+}
 
-    /// 把 DiffLine 映射为忽略空白行匹配所需的 FFI 输入记录。
-    private static func makeMatchLineInput(_ line: DiffLine) -> FfiMatchLineInput {
+// MARK: - FFI
+
+extension DiffHunk {
+    /// 构造重组块补丁所需的 Rust FFI 块输入记录，直接切片既有原始块内容而不重复解析。
+    package func ffiPatchHunkInput(in file: DiffFile) -> FfiPatchHunkInput {
+        FfiPatchHunkInput(
+            oldStart: Int64(oldStart),
+            newStart: Int64(newStart),
+            isCombined: combinedRanges != nil,
+            isSingleHunk: file.hunks.count == 1,
+            addedMode: file.addedMode,
+            deletedMode: file.deletedMode,
+            rawContent: rawContent
+        )
+    }
+}
+
+extension DiffLine {
+    /// 转换为忽略空白行匹配所需的 Rust FFI 输入记录。
+    package var ffiMatchLineInput: FfiMatchLineInput {
         FfiMatchLineInput(
-            id: Int64(line.id),
-            prefix: line.prefix,
-            content: line.content,
-            oldNumber: line.oldNumber.map(Int64.init),
-            newNumber: line.newNumber.map(Int64.init),
-            isCombined: line.combined != nil
+            id: Int64(id),
+            prefix: prefix,
+            content: content,
+            oldNumber: oldNumber.map(Int64.init),
+            newNumber: newNumber.map(Int64.init),
+            isCombined: combined != nil
         )
     }
 }
 
 extension WorkingCopyError {
     /// 将 FFI 工作区错误映射为领域错误枚举。
-    fileprivate init(ffi error: FfiWorkingCopyError) {
+    package init(ffi error: FfiWorkingCopyError) {
         switch error {
         case .StaleSnapshot:
             self = .staleSnapshot

@@ -1,40 +1,6 @@
 import Foundation
 import SpookyCoreBindings
-
-// MARK: - TrashedItem
-
-/// 移进废纸篓的一项：原来的位置与它在废纸篓里的位置，撤销时据此移回原处。
-public struct TrashedItem: Sendable, Equatable {
-    /// 原来的绝对路径，在工作区所在的机器上。
-    public let path: String
-
-    /// 在废纸篓里的绝对路径；废纸篓命令不报告位置时为 nil，这一项不能由 Spooky 移回。
-    public let location: String?
-
-    /// 记下移进废纸篓的一项。
-    ///
-    /// - Parameters:
-    ///   - path: 原来的绝对路径。
-    ///   - location: 在废纸篓里的绝对路径；不知道时为 nil。
-    public init(path: String, location: String?) {
-        self.path = path
-        self.location = location
-    }
-}
-
-// MARK: - RepositoryTrashResult
-
-/// 把整个仓库目录移进废纸篓的结果。
-public enum RepositoryTrashResult: Sendable, Equatable {
-    /// 已移进废纸篓。
-    case moved
-
-    /// 目录已不存在，跳过。
-    case missing
-
-    /// 是家目录、它的上级目录，或是卷、挂载点的顶层，没有移动。
-    case protected
-}
+import SpookyDomain
 
 // MARK: - TrashLog
 
@@ -45,7 +11,7 @@ public final class TrashLog: Sendable {
 
     /// 按移进废纸篓的先后排列的全部项。
     public var items: [TrashedItem] {
-        ffi.items().map { TrashedItem(path: $0.path, location: $0.location) }
+        ffi.items().map(TrashedItem.init(ffi:))
     }
 
     /// 创建空的记录。
@@ -55,6 +21,36 @@ public final class TrashLog: Sendable {
 
     /// 记下新移进废纸篓的项。
     package func append(_ items: [TrashedItem]) {
-        ffi.append(items: items.map { FfiTrashedItem(path: $0.path, location: $0.location) })
+        ffi.append(items: items.map(\.ffiValue))
+    }
+}
+
+// MARK: - FFI Conversions
+
+extension TrashedItem {
+    /// 转换为 Rust FFI 废纸篓项记录。
+    package var ffiValue: FfiTrashedItem {
+        FfiTrashedItem(path: path, location: location)
+    }
+
+    /// 从 Rust FFI 废纸篓项记录构造领域模型。
+    package init(ffi item: FfiTrashedItem) {
+        self.init(path: item.path, location: item.location)
+    }
+}
+
+extension RepositoryTrashResult {
+    /// 从 Rust FFI 仓库废纸篓结果构造领域模型。
+    package init(ffi result: FfiRepositoryTrashResult) {
+        switch result {
+        case .moved:
+            self = .moved
+
+        case .missing:
+            self = .missing
+
+        case .protected:
+            self = .protected
+        }
     }
 }

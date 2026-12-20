@@ -100,13 +100,13 @@ mise run bundle
 
 Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含六个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成主依赖链（`SpookyEngine` 依赖 `SpookyDomain`，`SpookyMacAdapters` 依赖 `SpookyDomain`、`SpookyEngine` 与 `SpookyServices`，`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`）：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、引用 / 分支 / 标签 / 远端 / 工作树与原生 `spooky-callback` 二进制
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源与原生 `spooky-callback` 二进制
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
 - `SpookyEngine`（`Sources/SpookyEngine/`）：无头核心引擎（`CoreEngine`、`RepositoryEngineHandle`）与核心状态机（写队列、乐观暂存、撤销栈、补丁行选区、书签树、运行配置与语法协调），经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源
 
-- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`GlobalGitConfig`、`RepositorySettings`、回调中继、历史与文件视图、引用与工作树服务及结构化错误映射
+- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`GlobalGitConfig`、`RepositorySettings`、回调中继、历史与文件视图、引用与工作树服务、工作区操作 / 冲突 / 文件与废纸篓 / 进行中的操作 / 提交 / 签名密钥与图片 Diff 服务及结构化错误映射
 
 - `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层（本机 Git / shell / SSH agent 发现、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js、`UserDefaults`、钥匙串、桌面面板与 `RepositoryFileCache`）与尚待迁出的仓库服务
 

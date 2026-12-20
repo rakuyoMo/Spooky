@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use crate::callback::CallbackHandler;
+use crate::files::LocalTrashPort;
 use crate::foundation::diagnostics::{
     DiagnosticEntry, DiagnosticField, DiagnosticLevel, DiagnosticsSink, emit_diagnostic,
 };
@@ -166,6 +167,9 @@ pub struct GitRuntime {
     /// 托管服务配置的 HTTPS 凭据作用域前缀列表。
     credential_scopes: RwLock<Vec<String>>,
 
+    /// 宿主平台提供的本机废纸篓访问端口。
+    local_trash: Mutex<Option<Arc<dyn LocalTrashPort>>>,
+
     /// 可选的运行时专属诊断接收端；未设置时转发到全局诊断总线。
     diagnostics: Option<Arc<dyn DiagnosticsSink>>,
 }
@@ -193,6 +197,7 @@ impl GitRuntime {
             immutable_cache: ImmutableReadCache::default(),
             local_settings: RwLock::new(LocalGitSettings::default()),
             credential_scopes: RwLock::new(Vec::new()),
+            local_trash: Mutex::new(None),
             diagnostics: None,
         }
     }
@@ -204,6 +209,7 @@ impl GitRuntime {
             immutable_cache: ImmutableReadCache::default(),
             local_settings: RwLock::new(LocalGitSettings::default()),
             credential_scopes: RwLock::new(Vec::new()),
+            local_trash: Mutex::new(None),
             diagnostics: Some(sink),
         }
     }
@@ -236,6 +242,16 @@ impl GitRuntime {
             .read()
             .map(|guard| guard.clone())
             .unwrap_or_default()
+    }
+
+    /// 注册或清除本机废纸篓访问端口。
+    pub fn set_local_trash_port(&self, port: Option<Arc<dyn LocalTrashPort>>) {
+        *lock_mutex(&self.local_trash) = port;
+    }
+
+    /// 返回当前已注册的本机废纸篓访问端口（若有）。
+    pub fn local_trash_port(&self) -> Option<Arc<dyn LocalTrashPort>> {
+        lock_mutex(&self.local_trash).clone()
     }
 
     /// 返回不可变只读结果缓存引用。
@@ -426,6 +442,15 @@ impl GitRunner {
     /// 返回当前执行器是否指向远端 SSH 仓库。
     pub(crate) fn is_remote(&self) -> bool {
         self.remote.is_some() || matches!(self.location, GitLocation::Remote { .. })
+    }
+
+    /// 返回仓库所在机器的空设备路径：远端固定为 `"/dev/null"`，本机取当前平台空设备。
+    pub fn null_device_path(&self) -> &'static str {
+        if self.is_remote() {
+            "/dev/null"
+        } else {
+            crate::process::platform::null_device_path()
+        }
     }
 
     /// 返回当前生效的本机 Git 设置：优先使用固定设置，否则读取运行时共享设置快照。

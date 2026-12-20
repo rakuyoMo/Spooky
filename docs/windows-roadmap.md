@@ -30,7 +30,7 @@ flowchart LR
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
-| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）与 PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）已完成 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）与 PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）已完成 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
@@ -115,7 +115,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 - **PR 1（已完成）**：Rust Git 执行层、仓库文件读写与配置读写（含 Windows CI），PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)
 - **PR 2（已完成）**：历史、提交图、文件视图、版本导出与签名校验，PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)
 - **PR 3（已完成）**：引用、分支、标签、远端与工作树，PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)
-- **PR 4**：工作区操作、冲突与提交
+- **PR 4（已完成）**：工作区操作、冲突与提交，PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)
 - **PR 5**：储藏、同步与 Git SVN
 - **PR 6**：改写历史与撤销
 - **PR 7**：子模块与 Git LFS
@@ -193,6 +193,20 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 | 完整链路总耗时 | `338.340 ms`（`300.969–434.929 ms`） | `251.667 ms`（`208.406–406.692 ms`） |
 
 完整链路中位数下降 25.6%。快照单项在完整链路中升高 3.7%。反序按 B / A / A / B 单独交替测量快照与对应的 3 条 Git 命令时，每组采集 14 个样本，快照中位数从 `230.776 ms` 降至 `220.573 ms`（−4.4%），Git 命令中位数从 `216.444 ms` 升至 `222.305 ms`。引用集中指向 2 个对象，1,500 个能匹配的上游都指向同一条引用。双向计数结果反映大量引用在共享对象和缓存命中时的开销。
+
+**PR 4 Release 实测（同机 A / B 对照）**
+
+测量在 Apple M4、macOS 27.0.1、Xcode 27.2 上进行。基线为 `main`（`976c14aa`），两组各跑 3 轮，首轮在 Release 构建结束后执行，后两轮复用构建。表中列出中位数与测量范围。
+
+| 指标 | 迁移前 | 迁移后 |
+|---|---:|---:|
+| 本机 10 万文件首屏 | `0.292 s`（`0.263–0.364 s`） | `0.248 s`（`0.244–0.348 s`） |
+| 本机 6 万条历史 | `10.923 s`（`10.914–11.474 s`） | `10.822 s`（`10.786–11.615 s`） |
+| 持有全部历史后的内存增量 | `30 MiB`（`30–30 MiB`） | `30 MiB`（`30–30 MiB`） |
+| 大 Diff 四项合计 | `39.56 ms`（`37.32–40.07 ms`） | `37.59 ms`（`37.32–42.74 ms`） |
+| 大 Diff 内存增量 | `19 MiB`（`19–19 MiB`） | `20 MiB`（`19–20 MiB`） |
+
+本机大仓库与大 Diff 用例每轮通过，服务器性能用例未启用。首屏、历史加载与大 Diff 四项合计中位数均优于或持平迁移前基线，持有全部历史后的内存增量持平 `30 MiB`，大 Diff 内存增量中位数在 `19–20 MiB` 波动。
 
 **主要改动：**
 

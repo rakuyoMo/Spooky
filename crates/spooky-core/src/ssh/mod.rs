@@ -11,6 +11,7 @@ pub mod connection;
 pub mod protocol;
 pub mod quota;
 pub mod scripts;
+pub mod trash;
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,9 @@ pub use scripts::{
     REMOTE_HOST_ENVIRONMENT_SCRIPT, REPOSITORY_STEPS, build_deploy_script,
     build_health_check_script, is_supported_git_version, parse_git_executable, parse_git_version,
     parse_host_environment,
+};
+pub use trash::{
+    PUT_BACK_SCRIPT, REPOSITORY_TRASH_CHECK_SCRIPT, TRASH_SCRIPT, parse_trashed_items,
 };
 
 /// 单台远端主机默认允许的最大并发命令槽位数。
