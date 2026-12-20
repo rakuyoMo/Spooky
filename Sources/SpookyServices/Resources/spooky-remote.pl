@@ -1641,9 +1641,161 @@ sub dispatch {
 
         close($file) or $fail->("cannot write content: $!");
         rename($temporary, $target) or $fail->("cannot replace file: $!");
+    } elsif ($mode eq 'rewrite-sequence') {
+        rewrite_sequence(@ARGV);
+    } elsif ($mode eq 'rewrite-message') {
+        rewrite_message(@ARGV);
     } else {
         die "unknown wrapper operation\n";
     }
+}
+
+# 读取并解析交互式变基编辑器使用的 JSON 规格文件，限制体积防止异常输入。
+sub read_rewrite_spec {
+    my ($spec_path) = @_;
+    require JSON::PP;
+    require Encode;
+
+    unless (defined($spec_path) && length($spec_path) && -f $spec_path) {
+        print STDERR "rewrite spec unavailable\n";
+        exit 1;
+    }
+
+    my $size = (stat $spec_path)[7];
+
+    if (!defined($size) || $size > 64 * 1024 * 1024) {
+        print STDERR "rewrite spec too large\n";
+        exit 1;
+    }
+
+    open my $file, '<:raw', $spec_path or do {
+        print STDERR "rewrite spec unavailable\n";
+        exit 1;
+    };
+
+    local $/;
+    my $raw = <$file>;
+    close $file;
+
+    my $spec = eval { JSON::PP::decode_json($raw) };
+
+    if (!$spec || ref($spec) ne 'HASH' || ref($spec->{expected}) ne 'ARRAY' || ref($spec->{instructions}) ne 'ARRAY') {
+        print STDERR "invalid rewrite spec\n";
+        exit 1;
+    }
+
+    return $spec;
+}
+
+# 核对 Git 生成的交互式变基 todo 提交序列并按规格覆写指令；序列变化时向标准错误写标记并以 1 退出。
+sub rewrite_sequence {
+    my ($spec_path, $todo_path) = @_;
+
+    unless (defined($spec_path) && length($spec_path) && defined($todo_path) && length($todo_path)) {
+        print STDERR "rewrite-sequence arguments unavailable\n";
+        exit 1;
+    }
+
+    my $spec = read_rewrite_spec($spec_path);
+
+    open my $todo_fh, '<:raw', $todo_path or do {
+        print STDERR "rewrite-sequence input unavailable\n";
+        exit 1;
+    };
+
+    local $/;
+    my $raw_todo = <$todo_fh>;
+    close $todo_fh;
+
+    my $todo_text = Encode::decode('UTF-8', $raw_todo // '', Encode::FB_DEFAULT());
+    my $expected = $spec->{expected};
+    my $instructions = $spec->{instructions};
+    my $ordered = $spec->{ordered} ? 1 : 0;
+    my $marker = $spec->{marker} // '';
+
+    my @used = (0) x scalar(@$expected);
+    my $count = 0;
+    my $failed = 0;
+
+    for my $line (split /\n/, $todo_text, -1) {
+        $line =~ s/\r\z//;
+        next if $line =~ /\A\s*(?:#|\z)/;
+
+        # `fixup -C <sha>` 与 `fixup -c <sha>` 在第 2 字段带选项，提交哈希位于第 3 字段。
+        my @fields = split ' ', $line;
+        my $second = $fields[1] // '';
+        my $hash = ($second =~ /\A-/) ? ($fields[2] // '') : $second;
+
+        my $row = $count++;
+        my $matched = 0;
+
+        for my $k (0 .. $#$expected) {
+            if (!$used[$k] && (!$ordered || $k == $row) && length($hash) >= 4 && index($expected->[$k], $hash) == 0) {
+                $used[$k] = 1;
+                $matched = 1;
+                last;
+            }
+        }
+
+        $failed = 1 unless $matched;
+    }
+
+    if ($failed || $count != scalar(@$expected)) {
+        print STDERR Encode::encode('UTF-8', $marker) . "\n";
+        exit 1;
+    }
+
+    if (@$instructions) {
+        open my $out, '>:raw', $todo_path or do {
+            print STDERR "rewrite-sequence output unavailable\n";
+            exit 1;
+        };
+
+        print {$out} join('', map { Encode::encode('UTF-8', $_) . "\n" } @$instructions) or do {
+            close $out;
+            print STDERR "rewrite-sequence output unavailable\n";
+            exit 1;
+        };
+
+        close $out or do {
+            print STDERR "rewrite-sequence output unavailable\n";
+            exit 1;
+        };
+    }
+
+    exit 0;
+}
+
+# 按规格改写交互式变基的提交信息文件；规格未提供新信息时保留原文件不变。
+sub rewrite_message {
+    my ($spec_path, $message_path) = @_;
+
+    unless (defined($spec_path) && length($spec_path) && defined($message_path) && length($message_path)) {
+        print STDERR "rewrite-message arguments unavailable\n";
+        exit 1;
+    }
+
+    my $spec = read_rewrite_spec($spec_path);
+
+    if (defined($spec->{message})) {
+        open my $out, '>:raw', $message_path or do {
+            print STDERR "rewrite-message output unavailable\n";
+            exit 1;
+        };
+
+        print {$out} Encode::encode('UTF-8', $spec->{message}) or do {
+            close $out;
+            print STDERR "rewrite-message output unavailable\n";
+            exit 1;
+        };
+
+        close $out or do {
+            print STDERR "rewrite-message output unavailable\n";
+            exit 1;
+        };
+    }
+
+    exit 0;
 }
 
 # 常驻通道只由单独启动的包装器打开，通道里的请求不能再开通道

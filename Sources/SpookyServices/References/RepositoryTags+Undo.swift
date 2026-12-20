@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - Undo
@@ -10,12 +11,13 @@ extension RepositoryTags {
     ///
     /// - Parameter name: 标签短名。
     public func publicationLease(of name: String) async throws -> String {
-        guard !name.isEmpty else {
-            throw RepositoryReadError.invalidQuery
+        try await runner.withUndoFFI { ffiRunner, token in
+            try await ffiUndoTagPublicationLease(
+                runner: ffiRunner,
+                name: name,
+                cancelToken: token
+            )
         }
-
-        return try await RepositoryUndo(runner: runner)
-            .objectID(["rev-parse", "--verify", "--end-of-options", "refs/tags/" + name])
     }
 
     /// 撤销发布标签：在远端删掉它，远端标签必须仍指向发布时的对象，被别人改过时推送被拒绝，原样报错。
@@ -32,21 +34,17 @@ extension RepositoryTags {
         object: String,
         onOutput: (@Sendable (GitOutputEvent) -> Void)? = nil
     ) async throws {
-        guard !name.isEmpty, GitObjectID.isValid(object) else {
-            throw RepositoryReadError.invalidQuery
-        }
+        // Rust 仍按命令执行次序流出进度，由调用方同步转发到活动记录。
+        let sink = onOutput.map { GitOperationSinkAdapter(event: { _ in }, onOutput: $0) }
 
-        try await runner.writeTransaction { runner in
-            guard try await !RepositoryRemotes(runner: runner).settings(of: remote).isEmpty else {
-                throw RepositoryUndoError.repositoryChanged
-            }
-
-            let reference = "refs/tags/" + name
-
-            _ = try await runner.execute(
-                RepositoryReferences.pushCommand(remote: remote)
-                    + ["--force-with-lease=" + reference + ":" + object, "--", remote, ":" + reference],
-                onOutput: onOutput
+        try await runner.withUndoFFI { ffiRunner, token in
+            try await ffiUndoUndoPublishTag(
+                runner: ffiRunner,
+                name: name,
+                remote: remote,
+                object: object,
+                sink: sink,
+                cancelToken: token
             )
         }
     }

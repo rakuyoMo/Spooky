@@ -579,6 +579,30 @@ impl SshConnection {
         lock_mutex(&self.state).remote_directory.clone()
     }
 
+    /// 返回当前活跃连接已部署的远端包装器路径与会话目录；未就绪时返回 `None`。
+    pub(crate) fn active_wrapper_and_session(&self) -> Option<(String, String)> {
+        if let Some(canonical) = self.canonical_target() {
+            return canonical.active_wrapper_and_session();
+        }
+
+        let guard = lock_mutex(&self.state);
+
+        if guard.state != SshConnectionState::Connected {
+            return None;
+        }
+
+        let wrapper = guard
+            .wrapper_path
+            .as_ref()
+            .filter(|value| !value.is_empty())?;
+        let session = guard
+            .remote_directory
+            .as_ref()
+            .filter(|value| !value.is_empty())?;
+
+        Some((wrapper.clone(), session.clone()))
+    }
+
     /// 返回体检解析到的远端 Git 绝对路径。
     pub fn git_executable(&self) -> Option<String> {
         if let Some(canonical) = self.canonical_target() {
