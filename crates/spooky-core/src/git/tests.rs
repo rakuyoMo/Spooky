@@ -222,6 +222,7 @@ fn command_identification_read_only_and_local_auth_match_swift() {
         ],
         vec!["config", "-z", "--type=path", "--get-regexp", "^core\\."],
         vec!["config", "-z", "--local", "--get-regexp", "^remote\\."],
+        vec!["config", "-z", "--get", "user.signingkey"],
         vec!["branch", "--show-current"],
         vec!["remote", "get-url", "origin"],
         vec!["worktree", "list", "--porcelain"],
@@ -246,6 +247,7 @@ fn command_identification_read_only_and_local_auth_match_swift() {
     let write_cases = [
         vec![],
         vec!["config", "user.name", "Alice"],
+        vec!["config", "user.signingkey", "foo"],
         vec!["config", "--get", "user.name"],
         vec!["config", "--local", "grep.patternType", "perl"],
         vec!["branch", "feature"],

@@ -5,322 +5,127 @@ import Testing
 
 // MARK: - ExternalToolFilesTests
 
-/// 外部比较、合并工具与编辑器拿到的都是本机文件：用真实 Git 在临时仓库里核对各版本的内容、结果判定与写回前的核对。
+/// 验证 `ExternalToolFiles`、`MergeToolFiles`、`EditingCopy` 经 `SpookyServices` 的 FFI 薄桥接往返与错误映射。
 struct ExternalToolFilesTests {
-    /// 比较的每一侧都取自对应的版本；版本里没有的文件是同名空文件，本机工作区文件直接交出原路径；
-    /// 还没有提交的仓库没有 HEAD，比较 HEAD 一侧是空文件而不是失败；目录对比的两侧按相对路径放入文件。
-    @Test("比较两侧的版本内容与目录对比")
-    func comparedVersions() async throws {
+    /// 核对 `file(_:at:)` 与 `directories(_:left:right:)` 的 FFI 往返。
+    @Test("外部比较文件与目录对比桥接往返")
+    func comparisonBridge() async throws {
         let repository = try TemporaryRepository()
         defer { repository.remove() }
 
         try await repository.initialize()
-        try await unbornHead(in: repository)
 
-        let path = "目 录/文件 '[*]'.txt"
-        let first = try await commit(repository, [path: "first\n"], message: "first")
-        try await commit(repository, [path: "second\n"], message: "second")
+        let path = "a.txt"
 
-        // 暂存区与工作区各是不同的内容
-        try write("staged\n", to: path, in: repository)
-        _ = try await repository.runner.run(["add", "--", path])
-        try write("working\n", to: path, in: repository)
+        try Data("base\n".utf8).write(to: repository.directory.appending(path: path))
+        _ = try await repository.runner.run(["add", path])
+        _ = try await repository.runner.run(["commit", "-q", "-m", "base"])
+
+        let baseCommit = String(decoding: try await repository.runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+            .trimmingCharacters(in: .newlines)
+
+        try Data("working\n".utf8).write(to: repository.directory.appending(path: path))
 
         let cache = RepositoryFileCache(runner: repository.runner)
         defer { cache.removeAll() }
 
-        let files = ExternalToolFiles(cache: cache)
-        #expect(try await text(files.file(path, at: .commit(first))) == "first\n")
-        #expect(try await text(files.file(path, at: .head)) == "second\n")
-        #expect(try await text(files.file(path, at: .index)) == "staged\n")
+        let tools = ExternalToolFiles(cache: cache)
+        let committed = try await tools.file(path, at: .commit(baseCommit))
+        let working = try await tools.file(path, at: .workingTree)
 
-        // 工具里对工作区一侧的修改直接落在工作区
-        let working = try await files.file(path, at: .workingTree)
+        #expect(try String(contentsOf: committed, encoding: .utf8) == "base\n")
         #expect(working.standardizedFileURL == repository.directory.appending(path: path).standardizedFileURL)
 
-        // 版本里没有的文件给出同名的空文件，副本只保留文件名
-        let missing = try await files.file("新文件.txt", at: .head)
-        #expect(missing.lastPathComponent == "新文件.txt")
-        #expect(try Data(contentsOf: missing).isEmpty)
+        let (left, right) = try await tools.directories(
+            [ComparedFile(path: path)],
+            left: (.head, "HEAD"),
+            right: (.workingTree, "WORK")
+        )
 
-        let empty = try await files.file(path, at: .blob(nil))
-        #expect(try Data(contentsOf: empty).isEmpty)
-
-        try await compareDirectories(in: repository)
+        #expect(try String(contentsOf: left.appending(path: path), encoding: .utf8) == "base\n")
+        #expect(try String(contentsOf: right.appending(path: path), encoding: .utf8) == "working\n")
     }
 
-    /// 合并工具的四个文件：三方取自索引，结果文件是带冲突标记的工作区内容，没有动过结果文件就没有结果；
-    /// 写回前核对工作区文件仍是准备时的内容，改过就拒绝覆盖，用户确认后才覆盖；写回后文件解除冲突，按需留下备份；
-    /// 删除与修改的冲突没有可合并的两侧，不交给合并工具；三方副本的版本标记插在扩展名之前。
-    @Test("合并工具的文件与结果判定，写回前的核对、备份与确认后的覆盖")
-    func mergeTool() async throws {
+    /// 核对 `prepareMerge`、`applyMergeResult`、`editingCopy`、`writeBack` 往返及全部服务错误映射。
+    @Test("合并工具、编辑器副本桥接往返与错误映射")
+    func mergeEditingAndErrorMappingBridge() async throws {
         let repository = try TemporaryRepository()
         defer { repository.remove() }
 
         try await repository.initialize()
 
-        // 一次合并让四个文件都冲突，每个文件核对一个方面
-        try await diverge(
-            repository,
-            paths: ["src/冲突 [1].swift", "file.txt", "other.txt"],
-            deleted: "gone.txt"
-        )
-        _ = try await repository.runner.execute(["merge", "--no-edit", "side"], acceptedExitCodes: [1])
+        let fileURL = repository.directory.appending(path: "file.txt")
+        let goneURL = repository.directory.appending(path: "gone.txt")
 
-        try await mergeFiles(of: "src/冲突 [1].swift", in: repository)
-        try await applyMergeResult(to: "file.txt", in: repository)
-        try await overwriteMergeResult(of: "other.txt", in: repository)
-
-        // 一侧删除、一侧修改的冲突
-        let deletion = try #require(try await repository.runner.status().entries.first { $0.path == "gone.txt" })
-        let cache = RepositoryFileCache(runner: repository.runner)
-        defer { cache.removeAll() }
-
-        await #expect(throws: ConflictResolutionError.versionUnavailable) {
-            _ = try await ExternalToolFiles(cache: cache).prepareMerge(deletion)
-        }
-
-        // 没有扩展名或以点开头的文件名，标记放在最后
-        #expect(ExternalToolFiles.name("dir/a.tar.gz", marker: "LOCAL") == "a.tar.LOCAL.gz")
-        #expect(ExternalToolFiles.name("Makefile", marker: "BASE") == "Makefile.BASE")
-        #expect(ExternalToolFiles.name(".gitignore", marker: "REMOTE") == ".gitignore.REMOTE")
-    }
-
-    /// 编辑器副本：没改不写回；改了且原文件没动过就写回；原文件在别处改过时拒绝，确认后覆盖。关闭仓库时副本随缓存删除。
-    @Test("编辑器副本的写回与清理")
-    func editingCopy() async throws {
-        let repository = try TemporaryRepository()
-        defer { repository.remove() }
-
-        let path = ".gitignore"
-        try write("*.o\n", to: path, in: repository)
-
-        let cache = RepositoryFileCache(runner: repository.runner)
-        let copy = try await cache.editingCopy(of: path)
-
-        #expect(copy.file.lastPathComponent == ".gitignore")
-        #expect(copy.path == repository.directory.path + "/" + path)
-        #expect(try await !cache.writeBack(copy))
-
-        try Data("*.o\n*.a\n".utf8).write(to: copy.file)
-        #expect(try await cache.writeBack(copy))
-        #expect(try text(repository.directory.appending(path: path)) == "*.o\n*.a\n")
-
-        // 原文件在别处被改：不覆盖，原文件保持别处的修改
-        try write("changed elsewhere\n", to: path, in: repository)
-        try Data("*.o\n*.a\n*.so\n".utf8).write(to: copy.file)
-
-        await #expect(throws: ExternalToolError.fileChanged) {
-            try await cache.writeBack(copy)
-        }
-
-        #expect(try text(repository.directory.appending(path: path)) == "changed elsewhere\n")
-
-        #expect(try await cache.writeBack(copy, overwrite: true))
-        #expect(try text(repository.directory.appending(path: path)) == "*.o\n*.a\n*.so\n")
-
-        // 关闭仓库时缓存连同副本一起删除
-        cache.removeAll()
-        #expect(!FileManager.default.fileExists(atPath: copy.file.path))
-    }
-}
-
-// MARK: - Comparison Steps
-
-extension ExternalToolFilesTests {
-    /// 还没有提交时 HEAD 与暂存区一侧都是空文件；用单独的缓存，不影响之后的比较。
-    private func unbornHead(in repository: TemporaryRepository) async throws {
-        try write("new\n", to: "a.txt", in: repository)
-
-        let cache = RepositoryFileCache(runner: repository.runner)
-        defer { cache.removeAll() }
-
-        let files = ExternalToolFiles(cache: cache)
-        #expect(try await Data(contentsOf: files.file("a.txt", at: .head)).isEmpty)
-        #expect(try await Data(contentsOf: files.file("a.txt", at: .index)).isEmpty)
-    }
-
-    /// 目录对比的两侧按仓库内的相对路径放入文件，一侧没有的文件不放入；重命名的左侧按原路径读取。
-    private func compareDirectories(in repository: TemporaryRepository) async throws {
-        let parent = try await commit(repository, ["a/old.txt": "same\n", "gone.txt": "gone\n"], message: "parent")
-        _ = try await repository.runner.run(["mv", "a/old.txt", "a/new.txt"])
-        let child = try await commit(repository, ["gone.txt": nil, "b/added.txt": "added\n"], message: "child")
-
-        let cache = RepositoryFileCache(runner: repository.runner)
-        defer { cache.removeAll() }
-
-        let (left, right) = try await ExternalToolFiles(cache: cache).directories(
-            [
-                ComparedFile(path: "a/new.txt", originalPath: "a/old.txt"),
-                ComparedFile(path: "gone.txt"),
-                ComparedFile(path: "b/added.txt"),
-            ],
-            left: (.commit(parent), String(parent.prefix(7))),
-            right: (.commit(child), String(child.prefix(7)))
-        )
-
-        // 左侧是父提交，没有新增的文件
-        #expect(left.lastPathComponent == String(parent.prefix(7)))
-        #expect(try text(left.appending(path: "a/old.txt")) == "same\n")
-        #expect(try text(left.appending(path: "gone.txt")) == "gone\n")
-        #expect(!FileManager.default.fileExists(atPath: left.appending(path: "b/added.txt").path))
-
-        // 右侧是子提交，没有删除的文件
-        #expect(try text(right.appending(path: "a/new.txt")) == "same\n")
-        #expect(try text(right.appending(path: "b/added.txt")) == "added\n")
-        #expect(!FileManager.default.fileExists(atPath: right.appending(path: "gone.txt").path))
-    }
-}
-
-// MARK: - Merge Tool Steps
-
-extension ExternalToolFilesTests {
-    /// 合并工具的四个文件：三方取自索引，结果文件是带冲突标记的工作区内容；没有动过结果文件就没有结果。
-    private func mergeFiles(of path: String, in repository: TemporaryRepository) async throws {
-        let entry = try #require(try await repository.runner.status().entries.first { $0.path == path })
-        let cache = RepositoryFileCache(runner: repository.runner)
-        defer { cache.removeAll() }
-
-        let files = try await ExternalToolFiles(cache: cache).prepareMerge(entry)
-
-        #expect(files.hasBase)
-        #expect(files.base.lastPathComponent == "冲突 [1].BASE.swift")
-        #expect(files.local.lastPathComponent == "冲突 [1].LOCAL.swift")
-        #expect(files.remote.lastPathComponent == "冲突 [1].REMOTE.swift")
-        #expect(files.merged.lastPathComponent == "冲突 [1].swift")
-        #expect(try text(files.base) == "base\n")
-        #expect(try text(files.local) == "ours\n")
-        #expect(try text(files.remote) == "theirs\n")
-        #expect(try text(files.merged).contains("<<<<<<<"))
-
-        // 工具没有写结果文件：没有结果
-        #expect(try files.result() == nil)
-
-        // 只保存不改内容也算产生了结果：修改时间晚于准备时
-        let later = Date().addingTimeInterval(5)
-        try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: files.merged.path)
-        #expect(try files.result() == (try Data(contentsOf: files.merged)))
-
-        // 内容改了即是结果
-        try Data("merged\n".utf8).write(to: files.merged)
-        #expect(try files.result() == Data("merged\n".utf8))
-    }
-
-    /// 写回前核对工作区文件仍是准备时的内容；改过就拒绝覆盖，确认后才覆盖；写回后文件解除冲突，按需留下备份。
-    private func applyMergeResult(to path: String, in repository: TemporaryRepository) async throws {
-        let entry = try #require(try await repository.runner.status().entries.first { $0.path == path })
-        let cache = RepositoryFileCache(runner: repository.runner)
-        defer { cache.removeAll() }
-
-        let files = try await ExternalToolFiles(cache: cache).prepareMerge(entry)
-        let service = WorkingCopyOperations(runner: repository.runner)
-        let marked = try Data(contentsOf: repository.directory.appending(path: path))
-
-        // 合并工具运行期间文件在别处被改：不覆盖
-        try write("edited elsewhere\n", to: path, in: repository)
-
-        await #expect(throws: ExternalToolError.fileChanged) {
-            try await service.applyMergeResult(Data("merged\n".utf8), for: files, keepBackup: true)
-        }
-
-        #expect(try text(repository.directory.appending(path: path)) == "edited elsewhere\n")
-        #expect(try await repository.runner.status().entries.first { $0.path == path }?.kind == .conflicted)
-
-        // 改回准备时的内容后写回：结果进入工作区与索引，被覆盖的内容留作 .orig
-        try marked.write(to: repository.directory.appending(path: path))
-        try await service.applyMergeResult(Data("merged\n".utf8), for: files, keepBackup: true)
-
-        #expect(try text(repository.directory.appending(path: path)) == "merged\n")
-        #expect(try Data(contentsOf: repository.directory.appending(path: path + ".orig")) == marked)
-
-        // 其它文件的冲突还在，只看写回的这个文件
-        let status = try await repository.runner.status()
-        #expect(status.entries.first { $0.path == path }?.kind != .conflicted)
-        #expect(status.entries.first { $0.path == path }?.staged == .modified)
-    }
-
-    /// 用户确认覆盖时，即使文件已在别处改过也写入；不保留备份时不留下 .orig。
-    private func overwriteMergeResult(of path: String, in repository: TemporaryRepository) async throws {
-        let entry = try #require(try await repository.runner.status().entries.first { $0.path == path })
-        let cache = RepositoryFileCache(runner: repository.runner)
-        defer { cache.removeAll() }
-
-        let files = try await ExternalToolFiles(cache: cache).prepareMerge(entry)
-
-        try write("edited elsewhere\n", to: path, in: repository)
-        try await WorkingCopyOperations(runner: repository.runner)
-            .applyMergeResult(Data("merged\n".utf8), for: files, keepBackup: false, overwrite: true)
-
-        #expect(try text(repository.directory.appending(path: path)) == "merged\n")
-
-        #expect(
-            !FileManager.default.fileExists(atPath: repository.directory.appending(path: path + ".orig").path)
-        )
-    }
-}
-
-// MARK: - Helpers
-
-extension ExternalToolFilesTests {
-    /// 文件内容按 UTF-8 读出。
-    private func text(_ url: URL) throws -> String {
-        try String(contentsOf: url, encoding: .utf8)
-    }
-
-    /// 在工作区写入文件，按需创建目录。
-    private func write(_ content: String, to path: String, in repository: TemporaryRepository) throws {
-        let url = repository.directory.appending(path: path)
-
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(content.utf8).write(to: url)
-    }
-
-    /// 写入或删除文件后提交全部改动，返回新提交的哈希。
-    ///
-    /// - Parameter files: 相对路径与内容；值为 nil 的文件被删除。
-    @discardableResult
-    private func commit(
-        _ repository: TemporaryRepository,
-        _ files: [String: String?],
-        message: String
-    ) async throws -> String {
-        for (path, content) in files {
-            if let content {
-                try write(content, to: path, in: repository)
-            } else {
-                try FileManager.default.removeItem(at: repository.directory.appending(path: path))
-            }
-        }
-
+        try Data("base\n".utf8).write(to: fileURL)
+        try Data("base\n".utf8).write(to: goneURL)
         _ = try await repository.runner.run(["add", "-A"])
-        _ = try await repository.runner.run(["commit", "-q", "-m", message])
-
-        return try #require(try await repository.runner.status().branch.oid)
-    }
-
-    /// 同一组文件在 main 与 side 上各改一次，合并 side 时每个文件都产生两侧都修改的冲突；
-    /// 另一个文件在 side 上删除、在 main 上修改，产生删除与修改的冲突。
-    ///
-    /// - Parameters:
-    ///   - paths: 两侧都修改的文件。
-    ///   - deleted: 在 side 上删除的文件。
-    private func diverge(
-        _ repository: TemporaryRepository,
-        paths: [String],
-        deleted: String
-    ) async throws {
-        // 每次提交把这组文件都写成同一份内容
-        let contents = { (content: String) -> [String: String?] in
-            Dictionary(uniqueKeysWithValues: (paths + [deleted]).map { ($0, content) })
-        }
-
-        try await commit(repository, contents("base\n"), message: "base")
+        _ = try await repository.runner.run(["commit", "-q", "-m", "base"])
 
         _ = try await repository.runner.run(["checkout", "-q", "-b", "side"])
-        let theirs = contents("theirs\n").merging([deleted: nil]) { _, new in new }
-        try await commit(repository, theirs, message: "theirs")
+        try Data("theirs\n".utf8).write(to: fileURL)
+        try FileManager.default.removeItem(at: goneURL)
+        _ = try await repository.runner.run(["add", "-A"])
+        _ = try await repository.runner.run(["commit", "-q", "-m", "theirs"])
 
         _ = try await repository.runner.run(["checkout", "-q", "main"])
-        try await commit(repository, contents("ours\n"), message: "ours")
+        try Data("ours\n".utf8).write(to: fileURL)
+        try Data("ours\n".utf8).write(to: goneURL)
+        _ = try await repository.runner.run(["add", "-A"])
+        _ = try await repository.runner.run(["commit", "-q", "-m", "ours"])
+
+        _ = try await repository.runner.execute(["merge", "--no-edit", "side"], acceptedExitCodes: [1])
+
+        let cache = RepositoryFileCache(runner: repository.runner)
+        defer { cache.removeAll() }
+
+        let tools = ExternalToolFiles(cache: cache)
+        let entries = try await repository.runner.status().entries
+
+        let conflict = try #require(entries.first { $0.path == "file.txt" })
+        let mergeFiles = try await tools.prepareMerge(conflict)
+
+        #expect(mergeFiles.path == "file.txt")
+        #expect(mergeFiles.hasBase)
+        #expect(try mergeFiles.result() == nil)
+
+        try Data("merged\n".utf8).write(to: mergeFiles.merged)
+        #expect(try mergeFiles.result() == Data("merged\n".utf8))
+
+        // 外部改写触发 `ExternalToolError.fileChanged`。
+        let marked = try Data(contentsOf: fileURL)
+
+        try Data("elsewhere\n".utf8).write(to: fileURL)
+
+        let service = WorkingCopyOperations(runner: repository.runner)
+
+        await #expect(throws: ExternalToolError.fileChanged) {
+            try await service.applyMergeResult(Data("merged\n".utf8), for: mergeFiles, keepBackup: true)
+        }
+
+        try marked.write(to: fileURL)
+        try await service.applyMergeResult(Data("merged\n".utf8), for: mergeFiles, keepBackup: false)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "merged\n")
+
+        // 删除与修改的冲突映射为 `ConflictResolutionError.versionUnavailable`。
+        let gone = try #require(entries.first { $0.path == "gone.txt" })
+
+        await #expect(throws: ConflictResolutionError.versionUnavailable) {
+            _ = try await tools.prepareMerge(gone)
+        }
+
+        // `editingCopy` 缺失文件映射为 `CocoaError(.fileReadNoSuchFile)`，正常副本可写回并检测 `fileChanged`。
+        let missingError = await #expect(throws: CocoaError.self) {
+            _ = try await cache.editingCopy(of: "no-such-file.txt")
+        }
+
+        #expect(missingError?.code == .fileReadNoSuchFile)
+
+        let copy = try await cache.editingCopy(of: "file.txt")
+
+        #expect(try await !cache.writeBack(copy))
+        try Data("edited\n".utf8).write(to: copy.file)
+        #expect(try await cache.writeBack(copy))
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "edited\n")
     }
 }

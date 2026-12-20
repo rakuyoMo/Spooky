@@ -790,5 +790,68 @@ mod tests {
             Some(RemoteTrashProgram::Gio("/usr/bin/gio".to_owned()))
         );
         assert_eq!(env.git_variables, vec!["GIT_CUSTOM".to_owned()]);
+
+        // 缺失 Git 与废纸篓、无 GIT_ 变量时应返回空/None。
+        let minimal = parse_host_environment(b"/Users/b\0/usr/bin\0\0\0", &HashSet::new()).unwrap();
+        assert_eq!(minimal.git_path, None);
+        assert_eq!(minimal.trash, None);
+        assert!(minimal.git_variables.is_empty());
+
+        // 非法相对主目录与字段数量不足应返回 None。
+        assert_eq!(
+            parse_host_environment(b"relative\0/usr/bin\0\0\0", &HashSet::new()),
+            None
+        );
+        assert_eq!(
+            parse_host_environment(b"/Users/b\0/usr/bin\0\0", &HashSet::new()),
+            None
+        );
+
+        // 三种废纸篓探测写法与非法探测字符串校验。
+        assert_eq!(
+            parse_trash_program("trash:/usr/bin/trash"),
+            Some(RemoteTrashProgram::MacOs)
+        );
+        assert_eq!(
+            parse_trash_program("gio:/usr/bin/gio"),
+            Some(RemoteTrashProgram::Gio("/usr/bin/gio".to_owned()))
+        );
+        assert_eq!(
+            parse_trash_program("trash-put:/home/b/.local/bin/trash-put"),
+            Some(RemoteTrashProgram::TrashPut(
+                "/home/b/.local/bin/trash-put".to_owned()
+            ))
+        );
+
+        for invalid in ["", "gio:relative", "trash:/opt/trash", "rm:/bin/rm"] {
+            assert_eq!(parse_trash_program(invalid), None);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_environment_script_runs_on_local_unix_host() {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", REMOTE_HOST_ENVIRONMENT_SCRIPT])
+            .output()
+            .expect("execute REMOTE_HOST_ENVIRONMENT_SCRIPT");
+
+        assert!(output.status.success());
+
+        let env = parse_host_environment(&output.stdout, &HashSet::new())
+            .expect("parse local host environment output");
+
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let has_trash = std::fs::metadata("/usr/bin/trash")
+                .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0));
+            let expected = has_trash.then_some(RemoteTrashProgram::MacOs);
+            assert_eq!(env.trash, expected);
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        let _ = env;
     }
 }

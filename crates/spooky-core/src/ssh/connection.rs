@@ -1103,6 +1103,30 @@ impl SshConnection {
         sink: Option<Arc<dyn SshOperationSink>>,
         cancel: CancelToken,
     ) -> Result<RemoteCommandResult, SshOperationError> {
+        self.execute_host_with_output_mode(
+            command,
+            at_path,
+            writing,
+            accepted_exit_codes,
+            OutputMode::Buffered,
+            sink,
+            cancel,
+        )
+        .await
+    }
+
+    /// 在主机作用域上针对指定远端路径执行 Git 或任意程序，支持显式指定标准输出收集模式。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_host_with_output_mode(
+        &self,
+        command: SshHostCommand,
+        at_path: &str,
+        writing: bool,
+        accepted_exit_codes: &[i32],
+        output_mode: OutputMode,
+        sink: Option<Arc<dyn SshOperationSink>>,
+        cancel: CancelToken,
+    ) -> Result<RemoteCommandResult, SshOperationError> {
         let result_args = command.result_arguments().to_vec();
 
         if cancel.is_cancelled() {
@@ -1169,7 +1193,7 @@ impl SshConnection {
             &result_args,
             SshStdin::None,
             accepted_exit_codes,
-            OutputMode::Buffered,
+            output_mode,
             true,
             false,
             sink,

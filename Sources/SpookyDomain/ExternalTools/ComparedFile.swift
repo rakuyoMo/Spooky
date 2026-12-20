@@ -30,9 +30,6 @@ public struct ComparedFile: Sendable, Hashable {
     /// 左侧的路径；没有重命名时为 nil，与右侧相同。
     public let originalPath: String?
 
-    /// 左侧读取时使用的路径。
-    package var leftPath: String { originalPath ?? path }
-
     /// 创建一个比较文件。
     ///
     /// - Parameters:

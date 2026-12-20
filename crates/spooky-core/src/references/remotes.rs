@@ -12,7 +12,7 @@ use crate::ssh::redact_url_passwords_in_arg;
 use super::{ReferenceError, args, names};
 
 /// 一个远端的配置，重复的地址及 refspec 按 Git 输出顺序保留。
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteConfiguration {
     /// 远端名。
     pub name: String,

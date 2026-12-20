@@ -77,7 +77,10 @@ pub fn is_git_read_only(arguments: &[String]) -> bool {
         let merged_regexp = options.len() == 3 && options[..2] == ["-z", "--get-regexp"];
         let local_regexp = options.len() == 4 && options[..3] == ["-z", "--local", "--get-regexp"];
 
-        return submodules || normalized_typed || merged_regexp || local_regexp;
+        // 单个配置键的 NUL 分隔读取（如 `user.signingkey`）。
+        let single_get = options.len() == 3 && options[..2] == ["-z", "--get"];
+
+        return submodules || normalized_typed || merged_regexp || local_regexp || single_get;
     }
 
     if command == "symbolic-ref" && options == ["--quiet", "HEAD"] {

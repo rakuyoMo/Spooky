@@ -3,14 +3,17 @@
 pub mod callback;
 pub mod configuration;
 pub mod export;
+pub mod external_tools;
 pub mod file_views;
 pub mod files;
 pub mod foundation;
 pub mod git;
 pub mod history;
+pub mod host;
 pub mod lfs;
 pub mod process;
 pub mod references;
+pub mod repository;
 pub mod rewrite;
 pub mod runtime;
 pub mod ssh;
