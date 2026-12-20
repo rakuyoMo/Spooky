@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - SubmoduleFetchMode
 
@@ -19,12 +20,16 @@ public enum SubmoduleFetchMode: String, Sendable, CaseIterable {
     ///
     /// - Parameter configValue: 配置里的原值。
     public init?(configValue: String) {
-        switch configValue.lowercased() {
-        case "on-demand": self = .onDemand
-        case "true", "yes", "on", "1": self = .always
-        case "false", "no", "off", "0": self = .never
-        default: return nil
+        guard let mode = ffiParseSubmoduleFetchMode(configValue: configValue) else {
+            return nil
         }
+
+        self =
+            switch mode {
+            case .always: .always
+            case .onDemand: .onDemand
+            case .never: .never
+            }
     }
 }
 
@@ -50,7 +55,17 @@ public enum SubmoduleIgnoreMode: String, Sendable, CaseIterable {
     ///
     /// - Parameter configValue: 配置里的原值。
     public init?(configValue: String) {
-        self.init(rawValue: configValue.lowercased())
+        guard let mode = ffiParseSubmoduleIgnoreMode(configValue: configValue) else {
+            return nil
+        }
+
+        self =
+            switch mode {
+            case .all: .all
+            case .dirty: .dirty
+            case .untracked: .untracked
+            case .nothing: .nothing
+            }
     }
 }
 
@@ -76,7 +91,17 @@ public enum SubmoduleUpdateStrategy: String, Sendable, CaseIterable {
     ///
     /// - Parameter configValue: 配置里的原值。
     public init?(configValue: String) {
-        self.init(rawValue: configValue.lowercased())
+        guard let strategy = ffiParseSubmoduleUpdateStrategy(configValue: configValue) else {
+            return nil
+        }
+
+        self =
+            switch strategy {
+            case .rebase: .rebase
+            case .merge: .merge
+            case .checkout: .checkout
+            case .skip: .skip
+            }
     }
 }
 

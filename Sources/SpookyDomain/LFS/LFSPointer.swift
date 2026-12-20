@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - LFSPointer
 
@@ -31,11 +32,21 @@ public struct LFSPointer: Sendable, Equatable {
     ///   - oid: 64 位小写十六进制 SHA-256 摘要。
     ///   - size: 原始对象的字节数，必须大于等于 0。
     public init?(oid: String, size: Int64) {
-        guard Self.isValidOID(oid), size >= 0 else {
+        guard size >= 0, ffiIsValidLfsOid(oid: oid) else {
             return nil
         }
 
         self.oid = oid
+        self.size = size
+    }
+
+    /// 从 Rust FFI 指针记录构造已校验的指针值。
+    fileprivate init?(ffi pointer: FfiLfsPointer) {
+        guard let size = Int64(exactly: pointer.size) else {
+            return nil
+        }
+
+        oid = pointer.oid
         self.size = size
     }
 
@@ -44,19 +55,7 @@ public struct LFSPointer: Sendable, Equatable {
     /// - Parameter data: 待解析的文件字节。
     /// - Returns: 合法的指针对象；否则返回 nil。
     public static func parse(_ data: Data) -> Self? {
-        guard !data.isEmpty, data.count <= maxByteCount, !data.contains(0) else {
-            return nil
-        }
-
-        // 去掉单个末尾换行，兼容 LF 与 CRLF 行尾。
-        var body = data
-
-        if body.last == 10 {
-            body = body.dropLast()
-        }
-
-        let lines = body.split(separator: 10, omittingEmptySubsequences: false).map { Data($0) }
-        return parse(lines: lines)
+        ffiParseLfsPointer(data: data).flatMap(Self.init(ffi:))
     }
 
     /// 从按行拆分的字节序列解析 Git LFS 指针，供 Diff 块按侧还原内容时使用。
@@ -64,108 +63,7 @@ public struct LFSPointer: Sendable, Equatable {
     /// - Parameter lines: 不含 LF 的逐行内容，可带末尾 CR。
     /// - Returns: 合法的指针对象；否则返回 nil。
     public static func parse(lines: [Data]) -> Self? {
-        guard lines.count >= 3 else {
-            return nil
-        }
-
-        // 限制总字节数，避免把普通文本文件误判为指针。
-        let totalBytes = lines.reduce(0) { $0 + $1.count + 1 }
-
-        guard totalBytes <= maxByteCount else {
-            return nil
-        }
-
-        guard let firstLine = utf8Line(lines[0]), firstLine == versionLine else {
-            return nil
-        }
-
-        var seenKeys: Set<String> = ["version"]
-        var oid: String? = nil
-        var size: Int64? = nil
-
-        // 逐行校验键值格式，不允许重复键或非法空白。
-        for rawLine in lines.dropFirst() {
-            guard
-                let line = utf8Line(rawLine),
-                let space = line.firstIndex(of: " ")
-            else {
-                return nil
-            }
-
-            let key = String(line[..<space])
-            let value = String(line[line.index(after: space)...])
-
-            guard
-                isValidKey(key),
-                !value.isEmpty,
-                !value.contains(where: \.isWhitespace),
-                seenKeys.insert(key).inserted
-            else {
-                return nil
-            }
-
-            if key == "oid" {
-                guard value.hasPrefix("sha256:") else {
-                    return nil
-                }
-
-                let digest = String(value.dropFirst(7))
-
-                guard isValidOID(digest) else {
-                    return nil
-                }
-
-                oid = digest
-            } else if key == "size" {
-                guard let parsed = parseSize(value) else {
-                    return nil
-                }
-
-                size = parsed
-            }
-        }
-
-        guard let oid, let size else {
-            return nil
-        }
-
-        return Self(oid: oid, size: size)
-    }
-
-    /// 将单行原始字节解码为 UTF-8 字符串，并去掉可能存在的末尾 CR。
-    private static func utf8Line(_ data: Data) -> String? {
-        guard !data.contains(0) else {
-            return nil
-        }
-
-        let trimmed = data.last == 13 ? Data(data.dropLast()) : data
-        return String(data: trimmed, encoding: .utf8)
-    }
-
-    /// 校验摘要是否是 64 位小写十六进制字符串，防止拼装存储路径时出现非法字符。
-    private static func isValidOID(_ oid: String) -> Bool {
-        oid.utf8.count == 64 && oid.utf8.allSatisfy { byte in
-            (48 ... 57).contains(byte) || (97 ... 102).contains(byte)
-        }
-    }
-
-    /// 校验指针键名是否只包含规范允许的 ASCII 小写字母、数字、点号与连字符。
-    private static func isValidKey(_ key: String) -> Bool {
-        !key.isEmpty && key.utf8.allSatisfy { byte in
-            (97 ... 122).contains(byte)
-                || (48 ... 57).contains(byte)
-                || byte == 46
-                || byte == 45
-        }
-    }
-
-    /// 将纯 ASCII 十进制数字解析为非负字节数。
-    private static func parseSize(_ text: String) -> Int64? {
-        guard !text.isEmpty, text.utf8.allSatisfy({ (48 ... 57).contains($0) }) else {
-            return nil
-        }
-
-        return Int64(text)
+        ffiParseLfsPointerLines(lines: lines).flatMap(Self.init(ffi:))
     }
 }
 
@@ -180,57 +78,28 @@ extension DiffFile {
             let hunk = hunks.first,
             hunk.combinedRanges == nil,
             hunk.oldStart <= 1,
-            hunk.newStart <= 1
+            hunk.newStart <= 1,
+            hunk.lines.count <= LFSPointer.maxByteCount * 2
         else {
             return nil
         }
 
-        // 从单个补丁块分别还原旧侧与新侧的完整行序列。
-        var oldLines: [Data] = []
-        var newLines: [Data] = []
+        let prefixes = Data(hunk.lines.map(\.prefix))
+        let lines = hunk.lines.map(\.content)
 
-        for line in hunk.lines {
-            if line.prefix != 43 {
-                oldLines.append(line.content)
-            }
-
-            if line.prefix != 45 {
-                newLines.append(line.content)
-            }
+        guard
+            let pointers = ffiParseDiffLfsPointers(
+                oldStart: Int64(hunk.oldStart),
+                newStart: Int64(hunk.newStart),
+                prefixes: prefixes,
+                lines: lines
+            )
+        else {
+            return nil
         }
 
-        // 空侧必须对应零起始行号，非空侧必须严格符合 Git LFS 指针格式。
-        let oldPointer: LFSPointer?
-
-        if oldLines.isEmpty {
-            guard hunk.oldStart == 0 else {
-                return nil
-            }
-
-            oldPointer = nil
-        } else {
-            guard let parsed = LFSPointer.parse(lines: oldLines) else {
-                return nil
-            }
-
-            oldPointer = parsed
-        }
-
-        let newPointer: LFSPointer?
-
-        if newLines.isEmpty {
-            guard hunk.newStart == 0 else {
-                return nil
-            }
-
-            newPointer = nil
-        } else {
-            guard let parsed = LFSPointer.parse(lines: newLines) else {
-                return nil
-            }
-
-            newPointer = parsed
-        }
+        let oldPointer = pointers.old.flatMap(LFSPointer.init(ffi:))
+        let newPointer = pointers.new.flatMap(LFSPointer.init(ffi:))
 
         guard oldPointer != nil || newPointer != nil else {
             return nil
