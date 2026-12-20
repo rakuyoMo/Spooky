@@ -30,7 +30,7 @@ flowchart LR
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
-| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）与 PR 7 已完成 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）与 PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)（PR 7）已完成 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
@@ -118,7 +118,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 - **PR 4（已完成）**：工作区操作、冲突与提交，PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)
 - **PR 5（已完成）**：储藏、同步与 Git SVN，PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)
 - **PR 6（已完成）**：改写历史与撤销，PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)
-- **PR 7（已完成）**：子模块与 Git LFS
+- **PR 7（已完成）**：子模块与 Git LFS，PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)
 - **PR 8**：主机级操作、仓库识别与外部工具文件
 - **PR 9**：HTTP 传输、托管客户端核心与账号认证
 - **PR 10**：Pull Request / Merge Request、CI 检查与日志，Stage 4 收尾验收
@@ -249,7 +249,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 
 本机大仓库与大 Diff 用例每轮通过，服务器大仓库性能用例未启用。改写历史与撤销全部 6 项核心热路径耗时均显著低于基线（`−16.8%` 至 `−75.1%`），持有全部历史后内存增量与大 Diff 内存增量均与基线持平。
 
-**PR 7 Release 实测（同机 A / B 对照）**
+**PR 7 Release 实测（[#254](https://github.com/rakuyoMo/Spooky/pull/254)，同机 A / B 对照）**
 
 测量在 Apple M4、macOS 27.0.1、Xcode 27.2（27B52）上进行。基线为 `main`（`69b1a13a`），标准 `PerformanceTests` 两组各 3 轮交叉运行，子模块与 Git LFS 核心热路径按 A / B / B / A 交替每组采集 12 个样本。表中列出中位数与测量范围。
 
