@@ -1,6 +1,6 @@
 //! 提交写入、提交配置与钩子检查、身份配置、本机签名密钥探测及图片 Diff（含 Git LFS）数据源。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +26,7 @@ use super::is_valid_object_id;
 use super::types::split_spaces_max;
 
 pub use crate::configuration::SigningFormat;
+pub use crate::lfs::{LfsPointer, parse_lfs_pointer};
 
 /// 读取提交配置时传入 `git config -z --get-regexp` 的键名正则。
 const COMMIT_CONFIG_PATTERN: &str = "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.format|core\\.(commentchar|commentstring))$";
@@ -35,12 +36,6 @@ const COMMIT_HOOKS: [&str; 2] = ["pre-commit", "commit-msg"];
 
 /// `user.signingkey` 中字面 SSH 公钥的前缀。
 const SSH_LITERAL_PREFIX: &str = "key::";
-
-/// Git LFS v1 指针文件要求的首行版本声明。
-const LFS_VERSION_LINE: &str = "version https://git-lfs.github.com/spec/v1";
-
-/// Git LFS 指针文件的最大字节数；超过该大小的内容不视为指针文件。
-const LFS_MAX_BYTE_COUNT: usize = 1024;
 
 /// 读取自定义 `lfs.storage` 配置时的键名正则。
 const LFS_STORAGE_CONFIG_PATTERN: &str = "^lfs\\.storage$";
@@ -156,23 +151,6 @@ impl GnuPgVersion {
 impl fmt::Display for GnuPgVersion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
-    }
-}
-
-/// Git LFS v1 指针文件解析结果，包含 SHA-256 摘要与原始字节数。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LfsPointer {
-    /// 64 位小写十六进制 SHA-256 对象摘要，不含 `sha256:` 前缀。
-    pub oid: String,
-
-    /// 原始对象的字节数。
-    pub size: u64,
-}
-
-impl LfsPointer {
-    /// 对象在 LFS `objects/` 存储目录下的相对路径，形如 `ab/cd/abcd…`。
-    pub fn object_relative_path(&self) -> String {
-        format!("{}/{}/{}", &self.oid[..2], &self.oid[2..4], self.oid)
     }
 }
 
@@ -666,85 +644,6 @@ pub async fn gnu_pg_version(program: &str, cancel: &CancelToken) -> Option<GnuPg
     }
 
     parse_gpg_version(&result.stdout)
-}
-
-/// 从原始字节解析 Git LFS v1 指针；空数据、含 NUL、超过 1024 字节或格式不符时返回 `None`。
-pub fn parse_lfs_pointer(data: &[u8]) -> Option<LfsPointer> {
-    if data.is_empty() || data.len() > LFS_MAX_BYTE_COUNT || data.contains(&0) {
-        return None;
-    }
-
-    // 去掉单个末尾 LF，兼容 LF 与 CRLF 行尾。
-    let body = if data.last() == Some(&b'\n') {
-        &data[..data.len() - 1]
-    } else {
-        data
-    };
-
-    let lines: Vec<&[u8]> = body.split(|&byte| byte == b'\n').collect();
-
-    if lines.len() < 3 {
-        return None;
-    }
-
-    let total_bytes: usize = lines.iter().map(|line| line.len() + 1).sum();
-
-    if total_bytes > LFS_MAX_BYTE_COUNT {
-        return None;
-    }
-
-    let first_line = decode_lfs_line(lines[0])?;
-
-    if first_line != LFS_VERSION_LINE {
-        return None;
-    }
-
-    let mut seen_keys = HashSet::new();
-    seen_keys.insert("version");
-
-    let mut oid: Option<String> = None;
-    let mut size: Option<u64> = None;
-
-    for raw_line in &lines[1..] {
-        let line = decode_lfs_line(raw_line)?;
-        let (key, value) = line.split_once(' ')?;
-
-        if !is_valid_lfs_key(key)
-            || value.is_empty()
-            || value.chars().any(char::is_whitespace)
-            || !seen_keys.insert(key)
-        {
-            return None;
-        }
-
-        if key == "oid" {
-            let digest = value.strip_prefix("sha256:")?;
-
-            if !is_valid_lfs_oid(digest) {
-                return None;
-            }
-
-            oid = Some(digest.to_owned());
-        } else if key == "size" {
-            if !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-
-            let parsed = value.parse::<u64>().ok()?;
-
-            // 与 Swift `LFSPointer.parse` 按有符号 64 位整数解析保持一致，拒绝超过 `i64::MAX` 的声明。
-            if parsed > i64::MAX as u64 {
-                return None;
-            }
-
-            size = Some(parsed);
-        }
-    }
-
-    Some(LfsPointer {
-        oid: oid?,
-        size: size?,
-    })
 }
 
 /// 并发读取图片 Diff 两侧内容；遇 Git LFS 指针时自动定位仓库 LFS 存储目录并批量读取真实对象。
@@ -1442,37 +1341,6 @@ fn base64_value(byte: u8) -> Option<u8> {
         b'/' => Some(63),
         _ => None,
     }
-}
-
-/// 解码 LFS 指针单行：拒绝 NUL，剥离末尾单个 CR，严格按 UTF-8 解码。
-fn decode_lfs_line(data: &[u8]) -> Option<&str> {
-    if data.contains(&0) {
-        return None;
-    }
-
-    let trimmed = if data.last() == Some(&b'\r') {
-        &data[..data.len() - 1]
-    } else {
-        data
-    };
-
-    std::str::from_utf8(trimmed).ok()
-}
-
-/// 校验 LFS 指针键名是否只含规范允许的 ASCII 小写字母、数字、`.` 与 `-`。
-fn is_valid_lfs_key(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'))
-}
-
-/// 校验 LFS 对象摘要是否为 64 位小写十六进制字符串。
-fn is_valid_lfs_oid(oid: &str) -> bool {
-    oid.len() == 64
-        && oid
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// 按换行切分非空行并剥离 Windows `\r`。

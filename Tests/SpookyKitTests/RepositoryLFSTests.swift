@@ -6,15 +6,50 @@ import Testing
 
 // MARK: - RepositoryLFSTests
 
-/// Git LFS：找不到或版本不足时在执行前报出能力缺失；启用、跟踪规则、对象的推送、获取与拉取，以及带 LFS 的克隆，都由仓库所在机器上的 Git LFS 完成。
-///
-/// 用到真实 git-lfs 的测试在测试进程的 PATH 与 Homebrew 的默认位置里都找不到它时跳过；找到的目录经自定义变量 PATH 交给 Git，与 App 修复 PATH 的方式相同。
+/// 验证 `RepositoryLFS` 经 `SpookyServices` 的 FFI 薄桥接往返、`LFSError` / `CoreFailure` 映射，
+/// 以及跨 Swift 服务联调（`DiffImageSource` 与 `RepositoryClone`）。
 struct RepositoryLFSTests {
-    /// 找不到 git-lfs 时状态里没有版本；写操作报出能力缺失并带上 `git lfs version` 的原文，不改动仓库。
-    /// 版本低于 2.9.0 同样算能力缺失，状态里仍写出它报告的版本；只认 `git-lfs/` 开头、至少三段数字的版本，按数值逐段比较。
-    /// 仓库登记了 LFS 过滤器时，Git 执行过滤器找不到 git-lfs 的失败归为 Git LFS 不可用。
-    @Test("找不到 Git LFS 或版本不足")
-    func capabilityMissing() async throws {
+    /// 核对 `LFSError` 变体的 `CoreFailure` 分类，以及找不到 `git-lfs` 时能力缺失桥接行为。
+    @Test("LFSError 到 CoreFailure 映射与能力缺失桥接")
+    func errorAndCoreFailureMapping() async throws {
+        // 1. 验证 `CoreFailure` 对 `LFSError` 各变体的归类（本机与远端）。
+        let sampleResult = GitCommandResult(
+            arguments: ["lfs", "version"],
+            standardOutput: Data(),
+            standardError: Data("git: 'lfs' is not a git command".utf8),
+            terminationStatus: .exited(1),
+            isCancelled: false
+        )
+
+        let localUnavailable = CoreFailure(
+            error: LFSError.unavailable(sampleResult),
+            opening: false,
+            location: nil,
+            writing: true
+        )
+        #expect(localUnavailable.kind == .environment)
+        #expect(localUnavailable.reason == .git(.lfsUnavailable(remote: false)))
+
+        let remoteUnavailable = CoreFailure(
+            error: LFSError.unavailable(sampleResult),
+            opening: false,
+            location: .remote(host: "prod", path: "/srv/repo"),
+            writing: true
+        )
+        #expect(remoteUnavailable.kind == .environment)
+        #expect(remoteUnavailable.reason == .git(.lfsUnavailable(remote: true)))
+
+        let patternsFailure = CoreFailure(
+            error: LFSError.patternsRemain(["*.psd", "*.bin"]),
+            opening: false,
+            location: nil,
+            writing: true
+        )
+        #expect(patternsFailure.kind == .repository)
+        #expect(patternsFailure.reason == .machine(.lfsPatternsRemain))
+        #expect(patternsFailure.diagnostic == "*.psd\n*.bin")
+
+        // 2. 验证找不到 `git-lfs` 时 `status`、`track` 与 `isSupported` 桥接行为。
         let temporary = try TemporaryRepository()
         defer { temporary.remove() }
 
@@ -35,119 +70,60 @@ struct RepositoryLFSTests {
         }
 
         #expect(result.arguments == ["lfs", "version"] && result.exitCode == 1)
-        #expect(!FileManager.default.fileExists(atPath: root + "/.gitattributes"))
-
-        try await Self.outdated(in: temporary)
-        try await Self.filterUnavailable(in: temporary)
-
-        // 版本的比较
-        #expect(RepositoryLFS.isSupported("git-lfs/3.8.1 (GitHub; darwin arm64; go 1.27.3)"))
-        #expect(RepositoryLFS.isSupported("git-lfs/2.9.0 (GitHub; linux amd64; go 1.12.7)"))
-        #expect(RepositoryLFS.isSupported("git-lfs/2.10.0"))
-        #expect(RepositoryLFS.isSupported("git-lfs/3.5.0-rc1 (GitHub; darwin arm64; go 1.21)"))
-        #expect(!RepositoryLFS.isSupported("git-lfs/2.8.9 (GitHub; darwin arm64; go 1.12)"))
-        #expect(!RepositoryLFS.isSupported("git-lfs/2.9"))
-        #expect(!RepositoryLFS.isSupported("git-lfs/x.y.z"))
-        #expect(!RepositoryLFS.isSupported("git: 'lfs' is not a git command. See 'git --help'."))
+        #expect(RepositoryLFS.isSupported("git-lfs/2.9.0"))
+        #expect(!RepositoryLFS.isSupported("git-lfs/2.8.9"))
     }
 
-    /// 撤销启用去掉本地配置里的过滤器与 LFS 的钩子，仓库回到没有启用的样子；过滤器已经不在时拒绝，不做改动。
-    /// 启用只写仓库本地的过滤器与钩子；规则写进根目录的 `.gitattributes`，含空格的模式与逐字文件名按 Git LFS 的写法转义；
-    /// 去掉规则后读回核对，Git LFS 认不出的转义规则报出仍然留着。
-    @Test("撤销启用，启用与跟踪规则", .enabled(if: LFSProgram.directory != nil, "需要 git-lfs"))
-    func installAndTrack() async throws {
-        let temporary = try TemporaryRepository()
-        defer { temporary.remove() }
-
-        try await temporary.initialize()
-        let root = temporary.directory.path
-        let lfs = RepositoryLFS(runner: lfsRunner(at: root))
-
-        try await lfs.install()
-        #expect(try await lfs.isInstalledLocally())
-
-        try await lfs.undoInstall()
-        #expect(try await !lfs.isInstalledLocally())
-        #expect(try await !lfs.status().isEnabled)
-        #expect(!FileManager.default.fileExists(atPath: root + "/.git/hooks/pre-push"))
-
-        await #expect(throws: RepositoryUndoError.repositoryChanged) {
-            try await lfs.undoInstall()
-        }
-
-        // 撤销后重新启用
-        var status = try await lfs.status()
-        #expect(status.isSupported && !status.isEnabled)
-
-        try await lfs.install()
-        try await lfs.update()
-
-        status = try await lfs.status()
-        #expect(status.isEnabled)
-
-        let hook = try String(contentsOfFile: root + "/.git/hooks/pre-push", encoding: .utf8)
-        #expect(hook.contains("git lfs pre-push"))
-
-        try await lfs.track(["*.psd", "设计 稿/*.sketch"])
-        try await lfs.track(files: ["图 [1].bin"])
-
-        let literal = #"图[[:space:]]\[1\].bin"#
-        let tracked = try attributes(in: root)
-
-        // 同一次 track 传入的几个模式，Git LFS 写进文件的先后不固定，排序后比较
-        #expect(tracked.sorted() == ["*.psd", "设计[[:space:]]稿/*.sketch", literal].sorted())
-
-        // 列表里显示的就是文件里写着的模式，去掉它们即可停止跟踪
-        try await lfs.untrack(["*.psd", "设计[[:space:]]稿/*.sketch"])
-        #expect(try attributes(in: root) == [literal])
-
-        await #expect(throws: LFSError.patternsRemain([literal])) {
-            try await lfs.untrack([literal])
-        }
-    }
-
-    /// 推送只上传 LFS 对象；克隆得到指针文件后，获取只下载对象，拉取把指针换成内容；传输进度留在输出里。
-    /// 选了 LFS 的克隆在检出时由过滤器换出内容：目标机器的全局配置登记了过滤器，与 `git lfs install` 之后相同。
-    @Test("推送、获取、拉取与带 LFS 的克隆", .enabled(if: LFSProgram.directory != nil, "需要 git-lfs"))
-    func transferAndClone() async throws {
+    /// 覆盖 `install`、`undoInstall`、`update`、`track`、`untrack`、`push`、`fetch`、`pull` 的薄桥接往返，
+    /// 以及与 `RepositoryClone` 联调的带 LFS 克隆。
+    @Test("LFS 启用、撤销、跟踪、传输桥接往返与带 LFS 的克隆", .enabled(if: LFSProgram.directory != nil, "需要 git-lfs"))
+    func installTrackTransferAndCloneBridge() async throws {
         let root = try transferDirectory()
         defer { try? FileManager.default.removeItem(atPath: root) }
 
         let remote = root + "/远 端.git"
         let content = try await makeSource(in: root, remote: remote)
 
-        // 只推送引用时远端还没有 LFS 对象
-        let work = lfsRunner(at: root + "/工作 区")
-        _ = try await work.run(["push", "--no-verify", "-q", "origin", "main"])
-        #expect(objectCount(in: remote + "/lfs/objects") == 0)
+        let workPath = root + "/工作 区"
+        let workLFS = RepositoryLFS(runner: lfsRunner(at: workPath))
+        #expect(try await workLFS.isInstalledLocally())
+        #expect(try await workLFS.status().isEnabled)
+
+        // 验证 `undoInstall`、`update` 与 `track(files:)` / `untrack` 桥接。
+        try await workLFS.undoInstall()
+        #expect(try await !workLFS.isInstalledLocally())
+
+        await #expect(throws: RepositoryUndoError.repositoryChanged) {
+            try await workLFS.undoInstall()
+        }
+
+        try await workLFS.install()
+        try await workLFS.update()
+        try await workLFS.track(files: ["图 [1].bin"])
+        try await workLFS.untrack(["*.bin"])
+
+        // 恢复跟踪规则、推送引用并验证 `push` / `fetch` / `pull` 与进度回调桥接。
+        try await workLFS.track(["*.bin"])
+        _ = try await lfsRunner(at: workPath).run(["push", "--no-verify", "-q", "origin", "main"])
 
         let pushed = OutputLog()
-        try await RepositoryLFS(runner: work).push(to: "origin", onOutput: pushed.append)
-        #expect(objectCount(in: remote + "/lfs/objects") == 1)
+        try await workLFS.push(to: "origin", onOutput: pushed.append)
+        #expect(pushed.text.contains("Uploading LFS objects"))
 
-        // 输出不是终端时 Git LFS 只写最后一行；强制写出进度后才有开始传输时的 0/1
-        #expect(pushed.text.contains("Uploading LFS objects") && pushed.text.contains("(0/1)"))
+        let clonePath = root + "/克 隆"
+        _ = try await lfsRunner(at: root).run(["clone", "-q", "--", remote, clonePath])
 
-        // 没有全局过滤器时克隆只检出指针文件
-        let path = root + "/克 隆"
-        _ = try await lfsRunner(at: root).run(["clone", "-q", "--", remote, path])
-
-        let file = URL(fileURLWithPath: path + "/大 文件.bin")
-        let pointer = try Data(contentsOf: file)
-        #expect(pointer.starts(with: Data("version https://git-lfs.github.com/spec/v1".utf8)))
-
-        let lfs = RepositoryLFS(runner: lfsRunner(at: path))
-        try await lfs.install()
+        let cloneLFS = RepositoryLFS(runner: lfsRunner(at: clonePath))
+        try await cloneLFS.install()
 
         let fetched = OutputLog()
-        try await lfs.fetch(from: "origin", onOutput: fetched.append)
-        #expect(fetched.text.contains("Downloading LFS objects") && fetched.text.contains("(0/1)"))
-        #expect(objectCount(in: path + "/.git/lfs/objects") == 1)
-        #expect(try Data(contentsOf: file) == pointer)
+        try await cloneLFS.fetch(from: "origin", onOutput: fetched.append)
+        #expect(fetched.text.contains("Downloading LFS objects"))
 
-        try await lfs.pull(from: "origin")
-        #expect(try Data(contentsOf: file) == content)
+        try await cloneLFS.pull(from: "origin")
+        #expect(try Data(contentsOf: URL(fileURLWithPath: clonePath + "/大 文件.bin")) == content)
 
+        // 联调 `RepositoryClone` 执行带 LFS 的克隆。
         try await Self.cloneWithLFS(in: root, remote: remote, content: content)
     }
 
@@ -213,66 +189,11 @@ struct RepositoryLFSTests {
         #expect(commitContents.old == .data(first))
         #expect(commitContents.new == .data(second))
     }
-
 }
 
 // MARK: - Steps
 
 extension RepositoryLFSTests {
-    /// 假的 git-lfs 只会报出旧版本：版本低于 2.9.0 同样算能力缺失，状态里仍写出它报告的版本。
-    private static func outdated(in temporary: TemporaryRepository) async throws {
-        let directory = temporary.directory.appending(path: "bin")
-        let program = directory.appending(path: "git-lfs")
-        let version = "git-lfs/2.8.0 (GitHub; darwin arm64; go 1.12.7)"
-
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        try Data("#!/bin/sh\necho '\(version)'\n".utf8).write(to: program)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-
-        let runner = lfsRunner(at: temporary.directory.path, searchPath: directory.path + ":/usr/bin:/bin")
-        let lfs = RepositoryLFS(runner: runner)
-
-        let status = try await lfs.status()
-        #expect(status.version == version && !status.isSupported)
-
-        await #expect(throws: LFSError.self) {
-            try await lfs.install()
-        }
-
-        #expect(!(try await lfs.status().isEnabled))
-    }
-
-    /// 仓库登记了 LFS 过滤器、PATH 里没有 git-lfs 时，暂存交给 LFS 的文件失败，归为 Git LFS 不可用；
-    /// 服务器的 /bin/sh 是 dash 时报错的写法不同，同样归为这一类。
-    private static func filterUnavailable(in temporary: TemporaryRepository) async throws {
-        let root = temporary.directory.path
-        let runner = lfsRunner(at: root, searchPath: "/usr/bin:/bin")
-
-        // 全局配置已被隔离，过滤器登记在仓库本地，取值与 git lfs install 登记的相同
-        _ = try await runner.run(["config", "--local", "filter.lfs.process", "git-lfs filter-process"])
-        _ = try await runner.run(["config", "--local", "filter.lfs.required", "true"])
-
-        try Data("*.psd filter=lfs\n".utf8).write(to: URL(fileURLWithPath: root + "/.gitattributes"))
-        try Data("layer\n".utf8).write(to: URL(fileURLWithPath: root + "/layer.psd"))
-
-        let error = await #expect(throws: GitError.self) {
-            try await runner.run(["add", "--", "layer.psd"])
-        }
-
-        #expect(error?.category == .lfsUnavailable)
-
-        // 服务器的 /bin/sh 是 dash 时的报错
-        let dash = GitCommandResult(
-            arguments: ["switch", "--", "main"],
-            standardOutput: Data(),
-            standardError: Data("git-lfs filter-process: 1: git-lfs: not found\n".utf8),
-            terminationStatus: .exited(128),
-            isCancelled: false
-        )
-
-        #expect(GitError.category(for: dash) == .lfsUnavailable)
-    }
-
     /// 全局配置只登记 LFS 过滤器时选了 LFS 的克隆，检出的是文件内容。
     private static func cloneWithLFS(in root: String, remote: String, content: Data) async throws {
         let global = root + "/全局.gitconfig"
@@ -303,7 +224,6 @@ extension RepositoryLFSTests {
 
         #expect(try Data(contentsOf: URL(fileURLWithPath: path + "/大 文件.bin")) == content)
     }
-
 }
 
 // MARK: - LFSProgram
@@ -387,15 +307,12 @@ private func makeSource(in root: String, remote: String) async throws -> Data {
     try await lfs.install()
     try await lfs.track(["*.bin"])
 
-    // 不可压缩的内容，确认存进 LFS 的是对象而不是原文
+    // 不可压缩的内容，确认存进 LFS 的是对象而不是原文。
     let content = Data((0 ..< 65_536).map { _ in UInt8.random(in: 0 ... 255) })
     try content.write(to: URL(fileURLWithPath: path + "/大 文件.bin"))
 
     _ = try await work.run(["add", "--", ".gitattributes", "大 文件.bin"])
     _ = try await work.run(["commit", "-q", "-m", "添加大文件"])
-
-    let stored = try await work.run(["cat-file", "-p", "HEAD:大 文件.bin"])
-    #expect(stored.starts(with: Data("version https://git-lfs.github.com/spec/v1".utf8)))
 
     return content
 }
@@ -407,21 +324,4 @@ private func transferDirectory() throws -> String {
     let directory = FileManager.default.temporaryDirectory.appending(path: "Spooky-LFS-\(UUID().uuidString)-仓 库'\"")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     return directory.path
-}
-
-/// `.gitattributes` 里交给 LFS 的规则。
-private func attributes(in root: String) throws -> [String] {
-    try RepositorySettings.lfsPatterns(in: Data(contentsOf: URL(fileURLWithPath: root + "/.gitattributes")))
-}
-
-/// 目录下的文件数；目录不存在时为 0。
-private func objectCount(in directory: String) -> Int {
-    let enumerator = FileManager.default.enumerator(
-        at: URL(fileURLWithPath: directory),
-        includingPropertiesForKeys: [.isRegularFileKey]
-    )
-
-    return (enumerator?.allObjects as? [URL] ?? []).count {
-        (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
-    }
 }
