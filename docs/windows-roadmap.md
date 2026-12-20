@@ -30,7 +30,7 @@ flowchart LR
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
-| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）与 PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)（PR 7）已完成 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）、PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)（PR 7）与 PR 8 已完成 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
@@ -119,7 +119,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 - **PR 5（已完成）**：储藏、同步与 Git SVN，PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)
 - **PR 6（已完成）**：改写历史与撤销，PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)
 - **PR 7（已完成）**：子模块与 Git LFS，PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)
-- **PR 8**：主机级操作、仓库识别与外部工具文件
+- **PR 8（已完成）**：主机级操作、仓库识别与外部工具文件
 - **PR 9**：HTTP 传输、托管客户端核心与账号认证
 - **PR 10**：Pull Request / Merge Request、CI 检查与日志，Stage 4 收尾验收
 
@@ -276,6 +276,36 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 | `RepositoryLFS.status()` | `26.10 ms`（`23.94–32.67 ms`） | `26.38 ms`（`24.30–29.88 ms`） | `+1.1%`（进程启动噪声内） |
 
 说明：`LFSPointer.parse` × 200 与 `DiffFile.isLFSPointerDiff` × 100 两项合并实测从 `34.82 ms`（`31.16–37.19 ms`）降至 `0.19 ms`（`0.19–0.20 ms`），降幅 `−99.5%`。本机大仓库与大 Diff 用例每轮通过，持有全部历史后内存增量与大 Diff 内存增量均与基线持平；子模块列表与摘要耗时分别下降 `10.0%` 与 `49.4%`，纯指针解析与单块 Diff 识别耗时下降 `74.6%–100.0%`。
+
+**PR 8 Release 实测（同机 A / B 对照）**
+
+测量在 Apple M4、macOS 27.0.1、Xcode 27.2（27B52）上进行。基线为 `main`（`2e2e66cc`），标准 `PerformanceTests` 两组各 3 轮交叉运行，主机级操作、仓库识别与外部工具文件核心热路径按 A / B / B / A 交替对照。表中列出中位数与测量范围。
+
+标准 `PerformanceTests`：
+
+| 指标 | 迁移前 | 迁移后 |
+|---|---:|---:|
+| 本机 10 万文件首屏 | `0.322 s`（`0.219–0.337 s`） | `0.287 s`（`0.282–0.363 s`） |
+| 本机 6 万条历史 | `11.225 s`（`10.965–11.341 s`） | `11.088 s`（`11.044–11.225 s`） |
+| 持有全部历史后的内存增量 | `30 MiB` | `30 MiB` |
+| 大 Diff 四项合计 | `36.53 ms`（`36.30–42.28 ms`） | `38.67 ms`（`37.73–40.64 ms`） |
+| 大 Diff 内存增量 | `19 MiB` | `20 MiB` |
+
+核心热路径（A / B / B / A 对照）：
+
+| 指标 | 迁移前 | 迁移后 | 对比 |
+|---|---:|---:|---:|
+| `HostDirectories.list`（100 子目录 × 20 次） | `115.32 ms` | `36.42 ms` | `−68.4%` |
+| `HostDirectories.list` 复测（20 子目录 × 20 次） | `90.60–92.04 ms` | `12.54–12.82 ms` | `−86.1%` |
+| `HostDirectories.status`（4 类路径 × 25 次，共 100 次） | `420.61 ms` | `24.59 ms` | `−94.2%` |
+| `RepositoryScan.repositories`（30 个仓库 × 5 次） | `95.21 ms` | `4.54 ms` | `−95.2%` |
+| `RepositoryFileCache.store` + `removeAll`（100 文件 × 10 次） | `290.39 ms` | `261.44 ms` | `−10.0%` |
+| `ExternalToolFiles.prepareMerge`（× 20 次） | `21.77–22.31 ms` | `18.68–18.79 ms` | `−15.0%` |
+| `ExternalToolFiles.directories`（× 20 次） | `788.70–790.89 ms` | `757.90–762.65 ms` | `−3.6%` |
+| `GitRunner.openLocalRepository()`（× 20 次，冷机 / 稳态） | `174.20 ms` / `249.73–251.15 ms` | `172.54 ms` / `251.38–255.51 ms` | 持平 |
+| `GitRunner.repositorySummary()`（× 20 次，冷机 / 稳态） | `291.00 ms` / `365.18–371.19 ms` | `301.50 ms` / `366.64–373.17 ms` | 持平 |
+
+说明：标准 `PerformanceTests` 中 10 万文件首屏中位数下降 `10.9%`、6 万条历史中位数下降 `1.2%`、持有全部历史后内存增量持平 `30 MiB`、大 Diff 四项合计与内存增量位于噪声范围内。移除 `/usr/bin/perl` 与 BSD `find` 进程启动后，本机目录浏览、路径检查与仓库扫描耗时下降 `68.4%–95.2%`；会话缓存、外部工具目录对比与合并准备耗时下降 `3.6%–15.0%`；以真实 `git` 子进程为主导的 `openLocalRepository()` 与 `repositorySummary()` 耗时与基线持平。
 
 **主要改动：**
 

@@ -213,32 +213,6 @@ struct RepositoryTrashTests {
             Issue.record("未归类为 fileDeletion：\(unstagedFailure.reason)")
         }
     }
-
-    /// 体检记下的废纸篓程序认得出三种写法，体检脚本在本机执行时找到系统程序。
-    @Test("远端废纸篓程序探测与体检脚本")
-    func trashProgramAndEnvironment() async throws {
-        // 体检输出里认得出的三种程序，其余写法都不算
-        #expect(RemoteTrash(probe: "trash:/usr/bin/trash") == .macOS)
-        #expect(RemoteTrash(probe: "gio:/usr/bin/gio") == .gio("/usr/bin/gio"))
-        #expect(
-            RemoteTrash(probe: "trash-put:/home/b/.local/bin/trash-put")
-                == .trashPut("/home/b/.local/bin/trash-put")
-        )
-
-        for probe in ["", "gio:relative", "trash:/opt/trash", "rm:/bin/rm"] {
-            #expect(RemoteTrash(probe: probe) == nil)
-        }
-
-        // 体检脚本在本机执行，系统有废纸篓程序时记为 macOS
-        let result = try await HostExecution.run(
-            ["/bin/sh", "-c", RemoteHostEnvironment.script],
-            at: .local(path: "/")
-        )
-        let environment = try #require(RemoteHostEnvironment(output: result.standardOutput, excluding: []))
-        let expected: RemoteTrash? = FileManager.default.isExecutableFile(atPath: "/usr/bin/trash") ? .macOS : nil
-
-        #expect(environment.trash == expected)
-    }
 }
 
 // MARK: - Helpers

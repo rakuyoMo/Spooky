@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import SpookyCoreBindings
 
 // MARK: - CloneProgress
 
@@ -30,6 +30,36 @@ public struct CloneProgress: Sendable, Hashable {
 
         /// SVN 已导入的最新修订号。
         case svnRevision = "SVN revision"
+
+        /// 从 Rust FFI 克隆进度阶段构造领域枚举。
+        package init(ffi phase: FfiCloneProgressPhase) {
+            self =
+                switch phase {
+                case .enumerating:
+                    .enumerating
+
+                case .counting:
+                    .counting
+
+                case .compressing:
+                    .compressing
+
+                case .receiving:
+                    .receiving
+
+                case .resolving:
+                    .resolving
+
+                case .checkingOut:
+                    .checkingOut
+
+                case .filtering:
+                    .filtering
+
+                case .svnRevision:
+                    .svnRevision
+                }
+        }
     }
 
     /// 当前阶段。
@@ -54,72 +84,14 @@ public struct CloneProgress: Sendable, Hashable {
         self.completed = completed
         self.total = total
     }
-}
 
-// MARK: CloneProgress.Parser
-
-extension CloneProgress {
-    /// 把 stderr 的数据块还原成进度行：按 `\r` 与 `\n` 切行，跨块的半行留到下一块。
-    ///
-    /// 只解析完整的行，行内的多字节字符因此不会被块边界切开；Git 用 `\r` 原地刷新百分比。
-    package final class Parser: Sendable {
-        /// 尚未遇到行尾的字节；输出回调可能来自不同线程，用锁保持顺序。
-        private let pending = Mutex(Data())
-
-        /// 建立一个空的进度解析器。
-        package init() { }
-
-        /// 读入一块 stderr，返回其中最新的一条进度；这一块没有完整的进度行时返回 nil。
-        package func receive(_ data: Data) -> CloneProgress? {
-            pending.withLock { pending in
-                pending.append(data)
-                var latest: CloneProgress?
-
-                // 每遇到 \r 或 \n 结束一行；行尾之后的残片留在缓冲里
-                while let end = pending.firstIndex(where: { $0 == 13 || $0 == 10 }) {
-                    let line = String(decoding: pending[pending.startIndex ..< end], as: UTF8.self)
-                    pending.removeSubrange(pending.startIndex ... end)
-
-                    if let progress = Self.parse(line) {
-                        latest = progress
-                    }
-                }
-
-                return latest
-            }
-        }
-
-        /// 解析一行；标题不是已知阶段或格式不符时返回 nil。
-        package static func parse(_ line: String) -> CloneProgress? {
-            // git-svn 的导入行带修订号和对象标识；路径和其它原始输出不呈现。
-            if let match = line.firstMatch(of: /^r(\d+) = [a-f0-9]+ \(/), let revision = Int(match.1) {
-                return CloneProgress(phase: .svnRevision, percent: nil, completed: revision, total: nil)
-            }
-
-            // 带百分比的进度行，如 “Receiving objects:  45% (555/1234), 1.20 MiB | 2.30 MiB/s”
-            let percentLine = /^(?:remote: )?([A-Za-z ]+): +(\d+)% \((\d+)\/(\d+)\)/
-
-            // 只有数量的进度行，如 “remote: Enumerating objects: 1234, done.”
-            let countLine = /^(?:remote: )?([A-Za-z ]+): +(\d+)(?:,|$)/
-
-            if let match = line.firstMatch(of: percentLine) {
-                guard
-                    let phase = Phase(rawValue: String(match.1)),
-                    let percent = Int(match.2),
-                    let completed = Int(match.3),
-                    let total = Int(match.4)
-                else { return nil }
-
-                return CloneProgress(phase: phase, percent: percent, completed: completed, total: total)
-            }
-
-            guard
-                let match = line.firstMatch(of: countLine),
-                let phase = Phase(rawValue: String(match.1)),
-                let completed = Int(match.2)
-            else { return nil }
-
-            return CloneProgress(phase: phase, percent: nil, completed: completed, total: nil)
-        }
+    /// 从 Rust FFI 克隆进度快照构造领域模型。
+    package init(ffi progress: FfiCloneProgress) {
+        self.init(
+            phase: Phase(ffi: progress.phase),
+            percent: progress.percent.map(Int.init),
+            completed: Int(progress.completed),
+            total: progress.total.map(Int.init)
+        )
     }
 }
