@@ -1710,6 +1710,57 @@ fn execute_with_local_env_injects_extra_env_without_overwriting_auth_session() {
     });
 }
 
+#[test]
+fn for_local_path_preserves_settings_and_drops_transaction_and_remote() {
+    let repo = TempGitRepo::new();
+    let trash = TrashLog::new();
+    let pushes = PushLog::new();
+    let base = repo
+        .runner()
+        .allowing_interaction(false)
+        .recording(Some(trash.clone()), Some(pushes.clone()))
+        .with_credential_handler(Arc::new(NoopCallbackHandler));
+
+    runtime().block_on(async {
+        let tx = base
+            .begin_write_transaction(CancelToken::new())
+            .await
+            .expect("begin_write_transaction");
+
+        let common_dir = format!("{}/.git", repo.path_str());
+        let derived = tx.runner().for_local_path(&common_dir);
+
+        assert_eq!(
+            derived.location(),
+            &GitLocation::Local {
+                path: common_dir.clone()
+            }
+        );
+        assert!(Arc::ptr_eq(derived.runtime(), tx.runner().runtime()));
+        assert!(!derived.allows_interaction());
+        assert!(derived.remote().is_none());
+        assert!(derived.trash_log().is_some());
+        assert!(derived.push_log().is_some());
+
+        // 派生执行器不继承原写事务句柄，因此可对不同路径独立开启写事务；对同一路径再次加锁也能持有独立锁。
+        let common_tx = derived
+            .begin_write_transaction(CancelToken::new())
+            .await
+            .expect("derived runner should acquire independent transaction");
+
+        let output = common_tx
+            .runner()
+            .run(&args(&["rev-parse", "--git-dir"]), None, CancelToken::new())
+            .await
+            .expect("git rev-parse in derived runner");
+
+        assert!(!output.is_empty());
+
+        common_tx.finish();
+        tx.finish();
+    });
+}
+
 /// 在 Unix 测试目录中写入带 `0700` 执行权限的 `/bin/sh` 脚本并返回路径。
 #[cfg(unix)]
 fn write_unix_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {

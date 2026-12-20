@@ -9,9 +9,9 @@ public enum RemoteAddress {
 
     /// 按 Git 的地址写法取出主机。
     ///
-    /// - `<协议>://[用户@]主机[:端口]/路径`：协议限 ssh、git、http(s)、ftp(s)，IPv6 主机写在方括号里
-    /// - scp 写法 `[用户@]主机:路径`：第一个 “:” 之前没有 “/” 时成立；主机带端口或是 IPv6 时整段写在方括号里
-    /// - `file://`、本机路径与 `<传输>::<地址>` 等写不出主机的地址为 nil
+    /// - `<协议>://[用户@]主机[:端口]/路径`：协议限 `ssh`、`git`、`http`、`https`、`ftp`、`ftps`，IPv6 主机写在方括号里
+    /// - scp 写法 `[用户@]主机:路径`：第一个 “:” 之前没有 “/” 与 “\” 时成立；主机带端口或是 IPv6 时整段写在方括号里
+    /// - `file://`、本机路径（含 Windows 盘符路径与 UNC 路径）与 `<传输>::<地址>` 等写不出主机的地址为 `nil`
     ///
     /// - Parameter url: `git remote get-url` 读出的地址。
     public static func host(in url: String) -> String? {
@@ -31,9 +31,15 @@ public enum RemoteAddress {
             return nil
         }
 
+        // 先排除 `<ASCII 字母>:\` 与 `<ASCII 字母>:/` 形式的 Windows 盘符路径，避免被误认作 scp 主机
+        if isWindowsDrivePath(url) {
+            return nil
+        }
+
         guard
             let colon = scpColon(in: url),
-            !url[..<colon].contains("/")
+            !url[..<colon].contains("/"),
+            !url[..<colon].contains("\\")
         else {
             return nil
         }
@@ -86,5 +92,23 @@ public enum RemoteAddress {
     /// 是否是远端辅助程序的传输名。
     private static func isTransportName(_ text: Substring) -> Bool {
         !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) }
+    }
+
+    /// 是否是 `<ASCII 字母>:\` 或 `<ASCII 字母>:/` 形式的 Windows 盘符路径。
+    private static func isWindowsDrivePath(_ url: String) -> Bool {
+        var chars = url.makeIterator()
+
+        guard
+            let drive = chars.next(),
+            let colon = chars.next(),
+            let separator = chars.next()
+        else {
+            return false
+        }
+
+        return drive.isASCII
+            && drive.isLetter
+            && colon == ":"
+            && (separator == "\\" || separator == "/")
     }
 }

@@ -394,6 +394,22 @@ impl GitRunner {
         runner
     }
 
+    /// 派生指向指定本机路径的执行器，复用运行时与设置但不继承远端连接或原写事务句柄。
+    pub fn for_local_path(&self, path: impl Into<String>) -> Self {
+        Self {
+            location: GitLocation::Local { path: path.into() },
+            runtime: Arc::clone(&self.runtime),
+            remote: None,
+            base_environment: self.base_environment.clone(),
+            fixed_settings: self.fixed_settings.clone(),
+            allows_interaction: self.allows_interaction,
+            credential_handler: self.credential_handler.clone(),
+            trash_log: self.trash_log.clone(),
+            push_log: self.push_log.clone(),
+            transaction: None,
+        }
+    }
+
     /// 派生绑定废纸篓或推送记录的执行器，传入 `None` 的一方保留原有日志引用。
     pub fn recording(&self, trash: Option<TrashLog>, pushes: Option<PushLog>) -> Self {
         let mut runner = self.clone();

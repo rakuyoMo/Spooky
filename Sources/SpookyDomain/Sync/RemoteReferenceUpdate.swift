@@ -1,3 +1,6 @@
+import Foundation
+import SpookyCoreBindings
+
 // MARK: - RemoteReferenceUpdate
 
 /// Fetch / Push porcelain 的引用更新结果，原始输出仍留在命令结果中。
@@ -36,6 +39,22 @@ public struct RemoteReferenceUpdate: Sendable, Equatable {
         self.source = source
         self.summary = summary
     }
+
+    /// 从 Rust FFI 引用更新记录构造领域模型。
+    package init?(ffi: FfiRemoteReferenceUpdate) {
+        guard ffi.flag.count == 1, let flag = ffi.flag.first else {
+            return nil
+        }
+
+        self.init(
+            flag: flag,
+            reference: ffi.reference,
+            oldObject: ffi.oldObject,
+            newObject: ffi.newObject,
+            source: ffi.source,
+            summary: ffi.summary
+        )
+    }
 }
 
 // MARK: - Fetch Line
@@ -46,33 +65,18 @@ extension RemoteReferenceUpdate {
     ///
     /// 写入 `FETCH_HEAD` 的那一行没有旧对象，Git 把它写成全 0。
     public init?(fetchLine line: some StringProtocol) {
+        guard !line.contains("\n"), !line.contains("\r") else {
+            return nil
+        }
+
         guard
-            line.count > 2,
-            let flag = line.first,
-            " *+-=!t".contains(flag),
-            line.dropFirst().first == " "
+            let updates = try? syncParseFetch(data: Data(line.utf8)),
+            updates.count == 1,
+            let update = Self(ffi: updates[0])
         else {
             return nil
         }
 
-        let fields = line.dropFirst(2).split(separator: " ", omittingEmptySubsequences: false)
-
-        guard
-            fields.count == 3,
-            GitObjectID.isValid(String(fields[0])),
-            GitObjectID.isValid(String(fields[1])),
-            !fields[2].isEmpty
-        else {
-            return nil
-        }
-
-        self.init(
-            flag: flag,
-            reference: String(fields[2]),
-            oldObject: String(fields[0]),
-            newObject: String(fields[1]),
-            source: nil,
-            summary: nil
-        )
+        self = update
     }
 }

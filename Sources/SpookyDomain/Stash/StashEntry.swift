@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - StashEntry
 
@@ -40,6 +41,17 @@ public struct StashEntry: Sendable, Equatable, Identifiable {
         return parts.isGenerated || parts.rest.isEmpty ? nil : parts.rest
     }
 
+    /// 转换为 Rust FFI 储藏条目记录。
+    package var ffiValue: FfiStashEntry {
+        FfiStashEntry(
+            index: UInt64(max(0, index)),
+            id: id,
+            parents: parents,
+            dateUnix: Int64(date.timeIntervalSince1970),
+            subject: subject
+        )
+    }
+
     /// 创建储藏列表条目。
     package init(index: Int, id: String, parents: [String], date: Date, subject: String) {
         self.index = index
@@ -49,57 +61,32 @@ public struct StashEntry: Sendable, Equatable, Identifiable {
         self.subject = subject
     }
 
+    /// 从 Rust FFI 储藏条目构造领域模型。
+    package init(ffi entry: FfiStashEntry) {
+        self.init(
+            index: Int(entry.index),
+            id: entry.id,
+            parents: entry.parents,
+            date: Date(timeIntervalSince1970: Double(entry.dateUnix)),
+            subject: entry.subject
+        )
+    }
+
     /// 解析 `stash list -z --format=tformat:%gd%x00%H%x00%P%x00%ct%x00%s` 的输出。
     ///
     /// 每条记录 5 个字段，字段与记录都以 NUL 结束；任何一条不符合格式都拒绝整份列表，避免序号与哈希错位。
     package static func parse(_ data: Data) throws -> [Self] {
-        guard !data.isEmpty else { return [] }
-        guard data.last == 0 else { throw RepositoryReadError.malformedOutput("stash list") }
-
-        let fields = data.dropLast().split(separator: 0, omittingEmptySubsequences: false)
-        guard fields.count.isMultiple(of: 5) else { throw RepositoryReadError.malformedOutput("stash list") }
-
-        return try stride(from: 0, to: fields.count, by: 5)
-            .map { start in
-                let values = fields[start ..< (start + 5)].map { String(decoding: $0, as: UTF8.self) }
-                let parents = values[2].split(separator: " ").map(String.init)
-
-                // 储藏提交至少有基准提交与暂存区两个父提交，序号只接受 stash@{N} 的形式
-                guard
-                    let index = Self.index(in: values[0]),
-                    GitObjectID.isValid(values[1]),
-                    parents.count >= 2, parents.allSatisfy(GitObjectID.isValid),
-                    let time = Int64(values[3])
-                else { throw RepositoryReadError.malformedOutput("stash list") }
-
-                return Self(
-                    index: index,
-                    id: values[1],
-                    parents: parents,
-                    date: Date(timeIntervalSince1970: Double(time)),
-                    subject: values[4]
-                )
-            }
+        do {
+            return try stashParseList(data: data).map(Self.init(ffi:))
+        } catch FfiStashError.MalformedOutput(let context) {
+            throw RepositoryReadError.malformedOutput(context)
+        }
     }
 }
 
 // MARK: - Private
 
 extension StashEntry {
-    /// 从 `stash@{N}` 中取出 N；日期形式或其它引用返回 nil。
-    private static func index(in selector: String) -> Int? {
-        guard selector.hasPrefix("stash@{"), selector.hasSuffix("}") else {
-            return nil
-        }
-
-        let digits = selector.dropFirst(7).dropLast()
-        guard !digits.isEmpty, digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber) else {
-            return nil
-        }
-
-        return Int(digits)
-    }
-
     /// 拆开 Git 生成的 `WIP on <分支>: …` 与 `On <分支>: <说明>`；分支名不能含冒号，第一个 `: ` 就是分界。
     private static func split(_ subject: String) -> (branch: String, rest: String, isGenerated: Bool)? {
         let generated = subject.hasPrefix("WIP on ")
