@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::callback::quote_git_shell_path;
+use crate::files::strip_windows_verbatim_prefix;
 use crate::process::EnvOverride;
 use crate::process::platform::current_platform;
 use crate::runtime::CancelToken;
@@ -105,8 +106,11 @@ impl LocalRewriteEditorSession {
         }
 
         let platform = current_platform();
-        let spec_path_str = spec_path.to_string_lossy();
-        let quoted_callback = quote_git_shell_path(callback, platform);
+        let callback_clean = strip_windows_verbatim_prefix(Path::new(callback));
+        let callback_str = callback_clean.to_string_lossy();
+        let spec_clean = strip_windows_verbatim_prefix(&spec_path);
+        let spec_path_str = spec_clean.to_string_lossy();
+        let quoted_callback = quote_git_shell_path(&callback_str, platform);
         let quoted_spec = quote_git_shell_path(&spec_path_str, platform);
 
         let sequence_editor = format!("{quoted_callback} 'rewrite-sequence' {quoted_spec}");

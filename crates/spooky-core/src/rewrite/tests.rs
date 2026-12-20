@@ -14,10 +14,10 @@ use crate::working_copy::{
 
 use super::{
     CheckoutTarget, ContainingReference, PickOptions, RebaseInstructionCommand, ResetMode,
-    RewriteAction, RewriteError, SEQUENCE_CHANGED_MARKER, autosquash_commit_count,
-    autosquash_reference, autosquash_targets, checkout, checkout_target, cherry_pick,
-    cherry_pick_file, commits_leaving, oldest_autosquash_target, parse_containing_references, plan,
-    rebase, rebase_preview, reset, resolve, revert,
+    RewriteAction, RewriteError, autosquash_commit_count, autosquash_reference, autosquash_targets,
+    checkout, checkout_target, cherry_pick, cherry_pick_file, commits_leaving,
+    oldest_autosquash_target, parse_containing_references, plan, rebase, rebase_preview, reset,
+    resolve, revert,
 };
 
 /// 跨平台安全测试文件名，覆盖空格、中文、单引号与方括号。
@@ -942,6 +942,8 @@ fn autosquash_boundary_cases_and_containing_references_parsing() {
 #[test]
 fn remote_perl_script_handles_rewrite_sequence_and_rewrite_message() {
     use std::process::Command;
+
+    use super::SEQUENCE_CHANGED_MARKER;
 
     let repo = TempGitRepo::new();
     let work_dir = repo.path().join(".git/perl-rewrite-test");

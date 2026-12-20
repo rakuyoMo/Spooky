@@ -612,6 +612,10 @@ fn relativize_trashed_path(root: &str, item_path: &str, is_remote: bool) -> Opti
     let item_norm = normalize_local_slash_path(item_path);
     let prefix = format!("{root_norm}/");
 
+    if cfg!(windows) || (is_windows_style_path(&root_norm) && is_windows_style_path(&item_norm)) {
+        return strip_case_insensitive_prefix(&item_norm, &prefix);
+    }
+
     item_norm.strip_prefix(&prefix).map(str::to_owned)
 }
 
@@ -624,6 +628,30 @@ fn normalize_local_slash_path(raw: &str) -> String {
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_owned()
+}
+
+/// 判断规范化后的本地路径是否带有 Windows 盘符或 UNC 前缀。
+fn is_windows_style_path(normalized: &str) -> bool {
+    let bytes = normalized.as_bytes();
+
+    normalized.starts_with("//")
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+}
+
+/// 按字符逐个执行不区分大小写的前缀剥离，并保留剩余相对路径的原始大小写。
+fn strip_case_insensitive_prefix(path: &str, prefix: &str) -> Option<String> {
+    let mut path_chars = path.char_indices();
+
+    for prefix_ch in prefix.chars() {
+        let (_, path_ch) = path_chars.next()?;
+
+        if !path_ch.to_lowercase().eq(prefix_ch.to_lowercase()) {
+            return None;
+        }
+    }
+
+    let (rest_start, _) = path_chars.next()?;
+    Some(path[rest_start..].to_owned())
 }
 
 /// 按数量上限与字节预算将路径列表切分为安全批次，避免超出平台命令行长度限制。
@@ -672,6 +700,32 @@ mod tests {
             )
             .as_deref(),
             Some("sub/file.txt")
+        );
+
+        assert_eq!(
+            relativize_trashed_path(
+                r"\\?\C:\Users\dev\repo\",
+                r"c:\users\dev\repo\sub\File.txt",
+                false
+            )
+            .as_deref(),
+            Some("sub/File.txt")
+        );
+
+        assert_eq!(
+            relativize_trashed_path(
+                r"\\?\UNC\server\share\repo",
+                r"\\SERVER\Share\repo\a\b.txt",
+                false
+            )
+            .as_deref(),
+            Some("a/b.txt")
+        );
+
+        #[cfg(unix)]
+        assert_eq!(
+            relativize_trashed_path("/Tmp/repo", "/tmp/repo/a.txt", false),
+            None
         );
 
         assert_eq!(

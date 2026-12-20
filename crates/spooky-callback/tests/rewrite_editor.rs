@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use spooky_core::files::strip_windows_verbatim_prefix;
 use spooky_core::git::{
-    COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, GitErrorKind, GitExecutionError, GitRunner,
-    GitRuntime, LocalGitSettings, global_git_options,
+    COMMON_REMOVED_GIT_ENV_VARS, FIXED_GIT_ENV_VARS, GitRunner, GitRuntime, LocalGitSettings,
+    global_git_options,
 };
 use spooky_core::process::platform::{null_device_path, resolve_executable};
 use spooky_core::process::{EnvOverride, ProcessEnvironment};
@@ -1206,6 +1206,7 @@ fn cancel_during_rebase_kills_hooked_git_process_without_mutating_repo() {
     use std::sync::mpsc;
 
     use spooky_core::callback::quote_posix_shell_arg;
+    use spooky_core::git::{GitErrorKind, GitExecutionError};
     use spooky_core::runtime::spawn;
 
     enum WaitEvent {
