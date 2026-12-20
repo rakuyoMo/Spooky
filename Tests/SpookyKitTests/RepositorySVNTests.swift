@@ -8,25 +8,60 @@ import TestSupport
 
 /// git-svn 机器输出、依赖检查与取消路径，无需安装 Subversion。
 struct RepositorySVNTests {
-    /// 保留含空格的配置路径与带点号的远端名，输出损坏时拒绝生成发布确认。
-    @Test("读取 SVN 映射与实际发布范围，拒绝不完整的 Git 输出")
-    func parse() throws {
-        let config = Data("svn-remote.site.dev.fetch\napp trunk:refs/remotes/svn/trunk\0".utf8)
-        let entry = try #require(RepositorySVN.configEntries(config).first)
+    /// 核对 `SVNFailure` 到 `CoreFailure` 的结构化归类及 `remotes` / `pendingRemote` 薄桥接往返。
+    @Test("SVNFailure 核心错误归类与 remotes / pendingRemote 薄桥接往返")
+    func svnBridgeAndFailureMapping() async throws {
+        // 验证 `SVNFailure` 全部枚举值到 `CoreFailure` 的结构化归类。
+        for reason in SVNFailure.allCases {
+            let failure = CoreFailure(error: reason, opening: false, location: nil, writing: true)
+            let expectedKind: FailureKind = reason == .unavailable ? .environment : .repository
 
-        #expect(entry.name == "site.dev")
-        #expect(entry.value == "app trunk:refs/remotes/svn/trunk")
-        #expect(throws: SVNFailure.target) {
-            try RepositorySVN.configEntries(Data("svn-remote.site.dev.fetch\0".utf8))
+            #expect(failure.kind == expectedKind)
+            #expect(failure.reason == .svn(reason))
         }
 
-        let hash = String(repeating: "a", count: 40)
-        let output = "Committing to svn://example.invalid/svn/trunk ...\ndiff-tree \(hash)~1 \(hash)\n"
-        let plan = try RepositorySVN.parsePublishPreview(Data(output.utf8))
-        #expect(plan.url == "svn://example.invalid/svn/trunk")
-        #expect(plan.commits == [hash])
-        #expect(throws: SVNFailure.target) {
-            try RepositorySVN.parsePublishPreview(Data((output + "diff-tree bad record\n").utf8))
+        // 验证 `remotes` 与 `pendingRemote` 经 FFI 的薄桥接往返与错误映射。
+        let fixture = try TemporaryRepository()
+        defer { fixture.remove() }
+
+        try await fixture.initialize()
+
+        let runner = fixture.runner
+
+        _ = try await runner.run(["commit", "--allow-empty", "-m", "root"])
+
+        let head = String(decoding: try await runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+            .trimmingCharacters(in: .newlines)
+
+        _ = try await runner.run(["config", "svn-remote.svn.url", "https://Example.COM/svn/"])
+        _ = try await runner.run(["config", "svn-remote.svn.fetch", "trunk:refs/remotes/svn/trunk"])
+        _ = try await runner.run(["update-ref", "refs/remotes/svn/trunk", head])
+
+        try FileManager.default.createDirectory(
+            at: fixture.directory.appending(path: ".git/svn/refs/remotes/svn/trunk"),
+            withIntermediateDirectories: true
+        )
+
+        let svn = RepositorySVN(runner: runner)
+        let remotes = try await svn.remotes(includingTrackedReferences: true)
+
+        #expect(remotes.count == 1)
+        #expect(remotes[0].id == "svn")
+        #expect(remotes[0].url == "https://example.com/svn")
+        #expect(remotes[0].trackedReferences == ["refs/remotes/svn/trunk"])
+        #expect(try await svn.pendingRemote() == nil)
+
+        // 写入损坏的待核对记录，验证 FFI 抛出 `SVNFailure.pending`。
+        let badBlob = String(
+            decoding: try await runner.run(["hash-object", "-w", "--stdin"], input: Data("{bad".utf8)),
+            as: UTF8.self
+        )
+        .trimmingCharacters(in: .newlines)
+
+        _ = try await runner.run(["update-ref", "refs/spooky/svn-publish", badBlob])
+
+        await #expect(throws: SVNFailure.pending) {
+            _ = try await svn.pendingRemote()
         }
     }
 

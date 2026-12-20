@@ -4,7 +4,7 @@
 
 `mise run test` 先构建 debug 版 Rust 静态库与绑定，再串联运行 Rust 测试与默认开启的 Swift 测试：
 
-- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin`、`reflog-*.bin` 与 `refs.bin`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）、引用 / 分支 / 标签 / 远端 / 工作树与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，工作区操作（含快照与单文件 Diff 范围）、冲突、文件操作与删除（含本机与远端废纸篓）、进行中的操作、提交、签名密钥与图片 Diff 测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试
+- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin`、`reflog-*.bin`、`refs.bin`、`stash-list*.bin`、`fetch.txt` 与 `push*.txt`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）、引用 / 分支 / 标签 / 远端 / 工作树与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，工作区操作（含快照与单文件 Diff 范围）、冲突、文件操作与删除（含本机与远端废纸篓）、进行中的操作、提交、签名密钥与图片 Diff 测试，储藏（`stash`）、同步（`sync`）与 Git SVN（`svn`）单元测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
 - `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
 - `Tests/SpookyKitTests/`：领域解析、`SpookyServices` 与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`

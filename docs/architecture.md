@@ -20,8 +20,8 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 | 目录 | 职责 |
 |---|---|
-| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时与取消令牌、跨平台本机进程执行器、跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则）、跨平台 SSH 单通道复用传输层（连接状态机、stdio 帧编解码与多路复用、RTT 探测与 `flate2` 流式压缩、并发配额与仓库写事务、体检 / 部署脚本及通道内回调复用）、Git 执行层（`GitRunner`、`GitRuntime`、命令与错误分类、本机并发队列、可重入写事务、`ImmutableReadCache`、流式写盘 `stream_to_file`、`LocalAuthSession`、URL 口令脱敏、`TrashLog` / `PushLog`）、仓库文件读写与路径检查（`RepositoryFiles`）、配置读写（`GlobalGitConfiguration`、`RepositorySettings`），以及 `history/`（历史分页与查询、纯 Rust POSIX BRE / ERE 正则校验、提交图、提交详情与版本比较、Reflog、签名校验）、`file_views/`（文件历史、Blame、原文与共用路径规则）、`export/`（版本归档、纯 Rust 安全 `tar` 解包、同卷原子替换与补丁保存）、`references/`（引用快照、分支操作与比较、标签、远端配置及工作树）、`working_copy/` 服务（工作区状态加载与快照、选区补丁、暂存 / 取消暂存 / 丢弃、单文件 Diff 范围、文件操作与删除、冲突处理与三方阶段内容、进行中操作进度、提交与身份配置、本机签名密钥列表、图片 Diff 数据源与 LFS 读取），以及 `files/trash.rs` 与 `ssh/trash.rs`（本机经 `LocalTrashPort` 移入 / 放回，远端文件与仓库废纸篓） |
-| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片、36 字节定长 Little-Endian 平面行缓冲区、80 字节 `HistoryCommit` / 104 字节 `ReflogEntry` 平面描述符表、`FfiCommitGraph` 与 `FfiFileBlame` 紧凑行缓冲、引用快照的连续记录降低跨 FFI 拷贝开销；引用快照同时返回默认基准与整理状态，并导出基础能力、协作取消令牌、本机进程执行接口、回调中继 / 转义接口、SSH 连接状态机与运行时注册表、Git 执行器（`FfiGitRunner` / `FfiGitRuntime` / `FfiGitWriteTransaction` / `FfiTrashLog` / `FfiPushLog` / `FfiGitOperationSink`）、文件与配置无状态导出函数、`history` / `file_views` / `export` / `references` / `working_copy/` 异步与同步导出函数及错误类型，以及 `FfiLocalTrashPort` / `FfiTrashedItem` / `FfiRepositoryTrashResult` 与 `files` / `git` / `ssh` 的废纸篓导出 |
+| `crates/spooky-core/` | 跨平台 Rust 核心库，零 UI 与 Apple 框架耦合；承载 WorkingCopy 状态解析、Diff / 组合 Diff / `DiffFileMetadata` / 补丁重组、行内 Diff、`PatchPreimage`、基础能力（`flate2` / `sha2` / `getrandom` / `tracing`）、共享 Tokio 运行时与取消令牌、跨平台本机进程执行器、跨平台回调中继（`CallbackCore` / `TcpCallbackRelay` 及参数与路径转义规则）、跨平台 SSH 单通道复用传输层（连接状态机、stdio 帧编解码与多路复用、RTT 探测与 `flate2` 流式压缩、并发配额与仓库写事务、体检 / 部署脚本及通道内回调复用）、Git 执行层（`GitRunner`、`GitRuntime`、命令与错误分类、本机并发队列、可重入写事务、`ImmutableReadCache`、流式写盘 `stream_to_file`、`LocalAuthSession`、URL 口令脱敏、`TrashLog` / `PushLog`）、仓库文件读写与路径检查（`RepositoryFiles`）、配置读写（`GlobalGitConfiguration`、`RepositorySettings`），以及 `history/`（历史分页与查询、纯 Rust POSIX BRE / ERE 正则校验、提交图、提交详情与版本比较、Reflog、签名校验）、`file_views/`（文件历史、Blame、原文与共用路径规则）、`export/`（版本归档、纯 Rust 安全 `tar` 解包、同卷原子替换与补丁保存）、`references/`（引用快照、分支操作与比较、标签、远端配置及工作树）、`working_copy/` 服务（工作区状态加载与快照、选区补丁、暂存 / 取消暂存 / 丢弃、单文件 Diff 范围、文件操作与删除、冲突处理与三方阶段内容、进行中操作进度、提交与身份配置、本机签名密钥列表、图片 Diff 数据源与 LFS 读取）、`stash/`（储藏列表 / 保存 / 快照 / 应用 / 弹出 / 删除与 Auto Stash）、`sync/`（获取 / 拉取 / 推送 / 安全强推 / 同步 / 合并 / 变基 / 更新分支与 Porcelain 解析）、`svn/`（Git SVN 获取 / 变基 / 发布计划 / 共用 Git 目录加锁与停止后逐笔核对），以及 `files/trash.rs` 与 `ssh/trash.rs`（本机经 `LocalTrashPort` 移入 / 放回，远端文件与仓库废纸篓） |
+| `crates/spooky-ffi/` | UniFFI 静态库导出层：通过原输入字节偏移切片、36 字节定长 Little-Endian 平面行缓冲区、80 字节 `HistoryCommit` / 104 字节 `ReflogEntry` 平面描述符表、`FfiCommitGraph` 与 `FfiFileBlame` 紧凑行缓冲、引用快照的连续记录降低跨 FFI 拷贝开销；引用快照同时返回默认基准与整理状态，并导出基础能力、协作取消令牌、本机进程执行接口、回调中继 / 转义接口、SSH 连接状态机与运行时注册表、Git 执行器（`FfiGitRunner` / `FfiGitRuntime` / `FfiGitWriteTransaction` / `FfiTrashLog` / `FfiPushLog` / `FfiGitOperationSink`）、文件与配置无状态导出函数、`history` / `file_views` / `export` / `references` / `working_copy/` / `stash` / `sync` / `svn` 异步与同步导出函数、类型与错误枚举（含 `FfiSyncEventSink` 跨 FFI 事件回调），以及 `FfiLocalTrashPort` / `FfiTrashedItem` / `FfiRepositoryTrashResult` 与 `files` / `git` / `ssh` 的废纸篓导出 |
 | `crates/spooky-callback/` | 轻量跨平台原生回调入口二进制 `spooky-callback`，随包分发于 `Contents/Helpers/spooky-callback`，覆盖 `credential` / `askpass` / `ssh-askpass` / `signing` / `editor` 5 类本机回调（经回环 TCP 与主程序通信）以及本机 GPG 离线验签包装入口（`SPOOKY_CALLBACK_MODE=gpg`，向仓库配置的 `gpg.program` 注入 `--no-auto-key-retrieve --no-auto-check-trustdb`） |
 | `crates/uniffi-bindgen/` | 构建期 UniFFI Swift 6 绑定生成器，生成本地 `SpookyCoreBindings` 与 `SpookyCoreFFI` |
 | `crates/licenses/` | 随包分发的 Rust 核心依赖第三方许可证，打包时拷入 App 的 `Contents/Resources/` 并在关于窗口展示 |
@@ -54,7 +54,10 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `FileViews/` | `RepositoryFileViews` 的跨平台薄桥接 |
 | `References/` | 引用快照、分支管理与比较、标签、远端配置及工作树的跨平台薄桥接 |
 | `WorkingCopy/` | 薄桥接 `WorkingCopyOperations`（状态、Diff 与快照、暂存 / 丢弃 / 补丁、文件操作与删除、冲突、序列继续 / 结束、身份与提交）、`OperationProgress`、`DiffImageSource`、`SigningKeys` 与 `WorkingCopyStatus` 仓库读取扩展 |
-| `Failure/` | `RustErrorMapping` 将 Rust FFI 执行、文件、配置、引用、工作区与传输错误集中映射为领域错误类型 |
+| `Stash/` | `RepositoryStashes` 储藏列表、保存、快照、应用 / 弹出 / 删除与 Auto Stash 的跨平台薄桥接 |
+| `Sync/` | `RepositorySync` 获取、拉取、推送、安全强推、同步、合并、变基、更新分支、Porcelain 解析及 `onRemote` / `onStep` 单流序回调的跨平台薄桥接 |
+| `SVN/` | `RepositorySVN`、`SVNCommand` 与 `SVNPublishPlan` 对本机 `git-svn` 配置、获取、变基与发布计划核对的跨平台薄桥接 |
+| `Failure/` | `RustErrorMapping` 将 Rust FFI 执行、文件、配置、引用、工作区、储藏、同步、SVN 与传输错误集中映射为领域错误类型 |
 | `Resources/` | 远端包装器 `spooky-remote.pl` |
 
 ### SpookyMacAdapters
@@ -71,12 +74,11 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 | `ExternalTools/` | 交给外部比较与合并工具、编辑器的文件，以及写回前的版本核对 |
 | `WorkingCopy/` | macOS 签名密钥查找路径适配（`SigningKeys+macOS`，提供 macOS 的 `gpg` 查找路径与 `/usr/bin/ssh-add`） |
 | `References/` | 分支、标签与远端管理的撤销记录和反向操作 |
-| `Sync/` | Fetch、Pull、Push、Sync、合并与更新分支 |
+| `Sync/` | 分支发布撤销记录及反向操作（`RepositorySync+Undo`） |
 | `Rewrite/` | 反转、摘取、重置、检出版本、变基与交互式变基 |
 | `Undo/` | 撤销记录与恢复 |
-| `Stash/` | 储藏与 Auto Stash |
 | `Hosting/` | 托管服务的实例与账号、REST 接口、Pull Request 与 Merge Request |
-| `Submodules/`、`LFS/`、`SVN/` | 子模块、Git LFS 与 Git SVN |
+| `Submodules/`、`LFS/` | 子模块与 Git LFS（`RepositoryClone+SVN.swift` 仍在 `Host/` 中） |
 | `HighlightJS/` | 随适配层资源包打包的 highlight.js 与它的许可证 |
 
 ### Spooky
@@ -188,7 +190,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
   - 同步只在拉取那一步显示，获取与推送开始时撤下
 - 写操作经 `RepositorySession.performGit(target:)` 声明记在 Activity 的哪一页：传了连接的对象（`ActivityTarget`：传输方向、远端名与 refspec）就记在 Remote 页，记录的标题与图标由它写出；没传的记在 Repository 页
   - 一次写操作连接几个对象时分成几条记录，如获取全部远端时每个远端一条，同步的拉取与推送各一条：动作里经 task-local 的 `ActivityRecording` 另起记录，这些事件与 Git 输出走同一个流，先后不乱
-  - 核心库不知道 Activity，只报出分界：`RepositorySync.fetch` 获取全部远端时在每个远端开始前经 `onRemote` 报出远端名，`RepositorySync.sync` 在每一步开始前经 `onStep` 报出步骤；App 据此为每个远端、为同步的推送另起记录
+  - 核心库不知道 Activity，只报出分界：`RepositorySync.fetch` 获取全部远端时在每个远端开始前经 `onRemote` 报出远端名，`RepositorySync.sync` 在每一步开始前经 `onStep` 报出步骤（由 Rust `sync` 模块经 `FfiSyncEventSink` 与 Git 输出同流保序回传）；App 据此为每个远端、为同步的推送另起记录
 - 写操作经 `RepositorySession.performGit(undo:)` 声明与撤销记录的关系：
   - `.reversible`：只改仓库自己的引用、索引、工作区、储藏与 `branch.*` 配置
     - 操作经 task-local 的 `UndoSteps` 可以把先做完的部分单独记一步（新建并检出分支记成新建与检出两步），或按实际结果改写名称（多选删除只删掉一部分时按删掉的个数命名）
@@ -216,7 +218,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
 
 ### SVN 同步
 
-- 本机的克隆与同步都经当前设置的 `GitRunner` 调用 `git svn`。仓库侧边栏按 `svn-remote` 映射展示 SVN 跟踪引用；Git 远端继续使用原有的获取、拉取与推送。
+- 本机的克隆与同步都经当前设置的 `GitRunner` 调用 `git svn`（同步与发布计划核对由 `crates/spooky-core/src/svn/` 实现并经 `SpookyServices/SVN/` 桥接，克隆由 `SpookyMacAdapters/Host/` 的 `RepositoryClone+SVN` 承载）。仓库侧边栏按 `svn-remote` 映射展示 SVN 跟踪引用；Git 远端继续使用原有的获取、拉取与推送。
 - `svn fetch` 只更新跟踪引用；`svn rebase` 使用已有的工作区冲突界面处理继续与中止。SVN 使用本机客户端的认证缓存和证书信任设置，Activity 与错误说明只记录结构化结果。
 - 发布前用 `svn dcommit --dry-run` 确认实际 URL 和线性提交范围。取得共用 Git 目录与工作区的写锁后，先刷新 SVN 跟踪引用，再比对确认过的计划。只有发布和回读指向同一个 SVN 路径时才允许执行。
 - 开始发布前在共用 Git 目录登记计划。发布停止后按原路径获取修订，逐笔比较范围、树和提交信息。核对过的 SVN 修订与剩余提交数写入 Activity；当前分支从已发布修订继续，且剩余提交与计划相符时才清除登记。

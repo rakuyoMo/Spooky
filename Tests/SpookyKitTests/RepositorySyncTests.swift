@@ -1,121 +1,70 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import SpookyMacAdapters
 
 // MARK: - RepositorySyncTests
 
-/// 同步测试的远端只指向测试目录中的裸仓库。
-struct RepositorySyncTests { }
+/// 验证同步服务的 FFI 薄桥接往返、异步步骤流顺序与 `RepositorySyncError` / `CoreFailure` 结构化归类。
+struct RepositorySyncTests {
+    /// 覆盖跨 FFI 的 `fetch`（含 `onRemote` 与 `onOutput` 同流先后顺序）、`autoFetchTargets`、`pull`、
+    /// `merge`（`.merged` 与 `.conflicts`）、`previewMerge`、`push`（含 `PushLog`）、`forcePushPreview`、
+    /// `push(revision:remote:to:)`、`pushBranchesAndTags`、`rebase`、`updateBranch` 与 `sync`（含异步 `onStep` 同流顺序）。
+    @Test("同步服务跨 FFI 往返、PushLog 写入与事件流顺序")
+    func syncBridgeRoundTrip() async throws {
+        let fixture = try await SyncBridgeFixture.make()
+        defer { fixture.repository.remove() }
 
-// MARK: - Untracked Files
+        try await verifyFetchAndAutoTargets(in: fixture)
+        try await verifyPullMergePreviewAndRebase(in: fixture)
+        try await verifyPushAndSyncOrdering(in: fixture)
+    }
 
-extension RepositorySyncTests {
-    /// 只有未跟踪的文件时拉取与合并照常执行，文件不动；合并预览把快进算作干净，HEAD 自身与已并入的分支算作无需合并。
-    /// 远端或所选版本带来同名文件时由 Git 拒绝：HEAD 与未跟踪文件的内容都不变，错误保留 Git 的原文。
-    @Test("只有未跟踪文件时直接拉取与合并，同名文件由 Git 拒绝")
-    func untrackedFiles() async throws {
-        let fixture = try TemporaryRepository()
-        defer { fixture.remove() }
+    /// 核对 `RepositorySyncError` 全部 4 个 case 到 `CoreFailure` 的结构化归类、跨 FFI 错误抛回及 `MalformedOutput` 映射。
+    @Test("RepositorySyncError 与 MalformedOutput 的 FFI 映射及 CoreFailure 归类")
+    func errorAndCoreFailureMapping() async throws {
+        let cases: [(RepositorySyncError, FailureReason)] = [
+            (.dirtyWorkingCopy(rebase: false), .git(.dirtyWorkingCopy(.merge))),
+            (.dirtyWorkingCopy(rebase: true), .git(.dirtyWorkingCopy(.rebase))),
+            (.requiresBranch, .requiresBranch),
+            (.missingRemote, .git(.remoteNotFound)),
+            (.missingUpstream, .git(.noUpstream)),
+        ]
 
-        try await fixture.initialize()
-        let runner = fixture.runner
-        let sync = RepositorySync(runner: runner)
-        let bare = fixture.directory.appendingPathComponent("remote.git").path
+        for (error, reason) in cases {
+            let failure = CoreFailure(error: error, opening: false, location: nil, writing: true)
 
-        try Self.exclude("remote.git/\nother/\n", in: fixture)
-        _ = try await runner.run(["init", "--bare", bare])
-        _ = try await runner.run(["remote", "add", "origin", bare])
-        _ = try await runner.run(["commit", "--allow-empty", "-m", "root"])
-        _ = try await sync.push(branch: "main", remote: "origin", destination: "main", setUpstream: true)
-
-        let other = try await Self.otherClone(of: bare, in: fixture)
-
-        // 另一个克隆提交一个新文件并推上远端
-        func pushFile(_ name: String) async throws {
-            let file = fixture.directory.appendingPathComponent("other/" + name)
-            try Data("remote\n".utf8).write(to: file)
-            _ = try await other.run(["add", name])
-            _ = try await other.run(["commit", "-m", name])
-            _ = try await other.run(["push", "origin", "main"])
+            #expect(failure.kind == .repository)
+            #expect(failure.reason == reason)
         }
 
-        let notes = fixture.directory.appendingPathComponent("notes.txt")
-        try Data("mine\n".utf8).write(to: notes)
+        // 验证 FFI `MalformedOutput` 映射。
+        #expect(throws: RepositoryReadError.malformedOutput("fetch --porcelain")) {
+            try RemoteReferenceUpdate.parseFetch(Data("bad line\n".utf8))
+        }
 
-        // 拉取：远端带来别的文件
-        try await pushFile("incoming.txt")
-        try await sync.pull(rebase: false)
+        #expect(throws: RepositoryReadError.malformedOutput("push --porcelain")) {
+            try RemoteReferenceUpdate.parsePush(Data("?\trefs/heads/main:refs/heads/main\t[x]\n".utf8))
+        }
 
-        let incoming = fixture.directory.appendingPathComponent("incoming.txt")
+        // 验证真实仓库经 FFI 抛回 `RepositorySyncError`。
+        let repository = try TemporaryRepository()
+        defer { repository.remove() }
 
-        #expect(FileManager.default.fileExists(atPath: incoming.path))
-        #expect(try String(contentsOf: notes, encoding: .utf8) == "mine\n")
+        try await repository.initialize()
+        _ = try await repository.runner.run(["commit", "--allow-empty", "-m", "root"])
 
-        // 合并：本地分支领先 HEAD 一个提交，可以快进
-        _ = try await runner.run(["switch", "-q", "-c", "topic"])
-        try Data("topic\n".utf8).write(to: fixture.directory.appendingPathComponent("topic.txt"))
-        _ = try await runner.run(["add", "topic.txt"])
-        _ = try await runner.run(["commit", "-m", "topic"])
-        _ = try await runner.run(["switch", "-q", "main"])
-
-        #expect(try await sync.previewMerge("refs/heads/topic") == .clean)
-        #expect(try await sync.previewMerge("refs/heads/main") == .unchanged)
-        #expect(try await sync.merge("refs/heads/topic") == .merged)
-        #expect(try await sync.previewMerge("refs/heads/topic") == .unchanged)
-        #expect(try String(contentsOf: notes, encoding: .utf8) == "mine\n")
-
-        try await Self.expectUntrackedConflicts(in: fixture, pushing: pushFile)
-    }
-}
-
-// MARK: - Publish
-
-extension RepositorySyncTests {
-    /// 仓库还没有分支与标签时，发布仓库照样推送；Git 报出的失败原样交给调用方，也不会给任何分支设上游。
-    /// 发布仓库推上全部本地分支与标签，别的远端的跟踪分支不跟着推；原来没有上游的分支跟踪新远端，已有的上游不被换掉。
-    @Test("推送全部分支与标签，只给没有上游的分支设上游；没有分支与标签时推送失败")
-    func pushBranchesAndTags() async throws {
-        let fixture = try TemporaryRepository()
-        defer { fixture.remove() }
-
-        try await fixture.initialize()
-        let runner = fixture.runner
-        let sync = RepositorySync(runner: runner)
-        let old = fixture.directory.appendingPathComponent("old.git").path
-        let new = fixture.directory.appendingPathComponent("new.git").path
-
-        try Self.exclude("old.git/\nnew.git/\n", in: fixture)
-        _ = try await runner.run(["init", "-q", "--bare", old])
-        _ = try await runner.run(["init", "-q", "--bare", new])
-        _ = try await runner.run(["remote", "add", "new", new])
-
-        try await Self.pushWithoutReferences(sync, runner: runner, remote: new)
-
-        _ = try await runner.run(["commit", "--allow-empty", "-m", "root"])
-        _ = try await runner.run(["tag", "-a", "-m", "发布", "v1"])
-
-        // feature/中文 跟踪 old 上的同名分支；old 还有一个只在本地的跟踪分支 x
-        _ = try await runner.run(["remote", "add", "old", old])
-        _ = try await runner.run(["branch", "feature/中文"])
-        _ = try await runner.run(["push", "-q", "-u", "old", "feature/中文"])
-        _ = try await runner.run(["update-ref", "refs/remotes/old/x", "HEAD"])
-
-        let pushed: Set<String> = ["refs/heads/main", "refs/heads/feature/中文", "refs/tags/v1"]
-        let updates = try await sync.pushBranchesAndTags(to: "new")
-        #expect(Set(updates.map(\.reference)) == pushed)
-
-        // 新远端上只有本地分支与标签，没有任何远端跟踪分支
-        let remoteReferences = try await fixture.runner(at: new).run(["for-each-ref", "--format=%(refname)"])
-        let names = String(decoding: remoteReferences, as: UTF8.self).split(separator: "\n").map(String.init)
-        #expect(Set(names) == pushed)
-
-        let refs = RepositoryReferences(runner: runner)
-        #expect(try await Self.upstream(of: "refs/heads/main", in: refs) == "refs/remotes/new/main")
-        #expect(try await Self.upstream(of: "refs/heads/feature/中文", in: refs) == "refs/remotes/old/feature/中文")
+        let sync = RepositorySync(runner: repository.runner)
 
         await #expect(throws: RepositorySyncError.missingRemote) {
-            _ = try await sync.pushBranchesAndTags(to: "missing")
+            _ = try await sync.fetch(remote: "missing")
+        }
+
+        try Data("dirty\n".utf8).write(to: repository.directory.appending(path: "dirty.txt"))
+
+        await #expect(throws: RepositorySyncError.dirtyWorkingCopy(rebase: true)) {
+            try await sync.rebase(onto: "HEAD")
         }
     }
 }
@@ -123,91 +72,242 @@ extension RepositorySyncTests {
 // MARK: - Steps
 
 extension RepositorySyncTests {
-    /// 没有分支与标签时推送失败，Git 原文不变；远端仍在，本地配置里没有任何分支的上游。
-    private static func pushWithoutReferences(
-        _ sync: RepositorySync,
-        runner: GitRunner,
-        remote: String
-    ) async throws {
-        do {
-            _ = try await sync.pushBranchesAndTags(to: "new")
-            Issue.record("没有分支与标签的推送应失败")
-        } catch let error as GitError {
-            #expect(error.exitCode == 1)
-            #expect(error.message.contains("No refs in common"))
-        }
-
-        let config = try await runner.run(["config", "--local", "--list"])
-        let entries = String(decoding: config, as: UTF8.self).split(separator: "\n")
-        #expect(entries.contains("remote.new.url=" + remote))
-        #expect(!entries.contains { $0.hasPrefix("branch.") })
-    }
-
-    /// 远端带来与未跟踪文件同名的文件：拉取与合并都被 Git 拒绝，文件内容与 HEAD 不变。
-    ///
-    /// - Parameter pushing: 让远端多出一个这个名字的文件。
-    private static func expectUntrackedConflicts(
-        in fixture: TemporaryRepository,
-        pushing: (String) async throws -> Void
-    ) async throws {
+    /// 核对 `fetch` 的 `onRemote` 与 `onOutput` 同流严格先后顺序及 `autoFetchTargets` 过滤。
+    private func verifyFetchAndAutoTargets(in fixture: SyncBridgeFixture) async throws {
         let runner = fixture.runner
-        let sync = RepositorySync(runner: runner)
-        let clash = fixture.directory.appendingPathComponent("clash.txt")
-        let head = try await RepositoryReferences(runner: runner).resolve("HEAD")
+        let sync = fixture.sync
 
-        try await pushing("clash.txt")
-        try Data("mine\n".utf8).write(to: clash)
+        try await fixture.pushFromOther("remote-fetch")
 
-        do {
-            try await sync.pull(rebase: false)
-            Issue.record("会覆盖未跟踪文件的拉取应被 Git 拒绝")
-        } catch let error as GitError {
-            #expect(error.message.contains("untracked working tree files would be overwritten"))
+        _ = try await runner.run(["remote", "add", "second", fixture.bare])
+        _ = try await runner.run(["remote", "add", "skip", fixture.bare])
+        _ = try await runner.run(["config", "--local", "remote.skip.skipFetchAll", "true"])
+
+        let streamEvents = Mutex<[String]>([])
+
+        let updates = try await sync.fetch(
+            onRemote: { name in
+                streamEvents.withLock { $0.append("remote:" + name) }
+            },
+            onOutput: { _ in
+                streamEvents.withLock { $0.append("output") }
+            }
+        )
+
+        #expect(updates.contains { $0.reference == "refs/remotes/origin/main" })
+        #expect(updates.contains { $0.reference == "refs/remotes/second/main" })
+
+        let recorded = streamEvents.withLock { $0 }
+        let originIndex = try #require(recorded.firstIndex(of: "remote:origin"))
+        let secondIndex = try #require(recorded.firstIndex(of: "remote:second"))
+
+        #expect(originIndex == 0)
+        #expect(originIndex < secondIndex)
+        #expect(recorded[(originIndex + 1) ..< secondIndex].contains("output"))
+        #expect(recorded[(secondIndex + 1)...].contains("output"))
+
+        _ = try await runner.run(["remote", "add", "hosted", "https://github.com/example/repo.git"])
+
+        let candidates = ["origin", "skip", "second", "hosted"]
+
+        #expect(try await sync.autoFetchTargets(among: candidates, requiresHost: false) == ["origin", "second", "hosted"])
+        #expect(try await sync.autoFetchTargets(among: candidates, requiresHost: true) == ["hosted"])
+
+        for extra in ["second", "skip", "hosted"] {
+            _ = try await runner.run(["remote", "remove", extra])
         }
-
-        // 拉取的获取已更新远端跟踪分支，再直接合并它
-        do {
-            try await sync.merge("refs/remotes/origin/main")
-            Issue.record("会覆盖未跟踪文件的合并应被 Git 拒绝")
-        } catch let error as GitError {
-            #expect(error.message.contains("untracked working tree files would be overwritten"))
-        }
-
-        #expect(try String(contentsOf: clash, encoding: .utf8) == "mine\n")
-        #expect(try await RepositoryReferences(runner: runner).resolve("HEAD") == head)
     }
 
-    /// 从裸远端克隆 `main` 到 `other`，提交身份只写进克隆自己的本地配置。
-    private static func otherClone(of bare: String, in fixture: TemporaryRepository) async throws -> GitRunner {
-        let path = fixture.directory.appendingPathComponent("other").path
-        _ = try await fixture.runner.run(["clone", "-b", "main", bare, path])
+    /// 核对 `pull`、`previewMerge`、`merge`（`.merged` 与 `.conflicts`）、`rebase` 与 `updateBranch` 的 FFI 往返。
+    private func verifyPullMergePreviewAndRebase(in fixture: SyncBridgeFixture) async throws {
+        let runner = fixture.runner
+        let sync = fixture.sync
 
-        let other = fixture.runner(at: path)
-        _ = try await other.run(["config", "--local", "user.name", "Other"])
-        _ = try await other.run(["config", "--local", "user.email", "other@example.invalid"])
-        _ = try await other.run(["config", "--local", "commit.gpgSign", "false"])
+        try await fixture.pushFromOther("remote-pull")
+        try await sync.pull(rebase: false)
+        #expect(try await runner.status().branch.behind == 0)
 
-        return other
+        // 验证 `.clean`、`.merged` 与 `.unchanged`。
+        _ = try await runner.run(["switch", "-q", "-c", "clean-topic"])
+        try Data("topic\n".utf8).write(to: fixture.repository.directory.appending(path: "topic.txt"))
+        _ = try await runner.run(["add", "topic.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "topic"])
+        _ = try await runner.run(["switch", "-q", "main"])
+
+        #expect(try await sync.previewMerge("refs/heads/clean-topic") == .clean)
+        #expect(try await sync.merge("refs/heads/clean-topic") == .merged)
+        #expect(try await sync.previewMerge("refs/heads/clean-topic") == .unchanged)
+
+        // 验证 `.conflicts` 与冲突中止。
+        try Data("base\n".utf8).write(to: fixture.repository.directory.appending(path: "conflict.txt"))
+        _ = try await runner.run(["add", "conflict.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "conflict-base"])
+
+        _ = try await runner.run(["switch", "-q", "-c", "conflict-topic"])
+        try Data("side\n".utf8).write(to: fixture.repository.directory.appending(path: "conflict.txt"))
+        _ = try await runner.run(["commit", "-q", "-am", "side"])
+
+        _ = try await runner.run(["switch", "-q", "main"])
+        try Data("main\n".utf8).write(to: fixture.repository.directory.appending(path: "conflict.txt"))
+        _ = try await runner.run(["commit", "-q", "-am", "main"])
+
+        #expect(try await sync.previewMerge("refs/heads/conflict-topic") == .conflicts(["conflict.txt"]))
+        #expect(try await sync.merge("refs/heads/conflict-topic") == .conflicts)
+        _ = try await runner.run(["merge", "--abort"])
+
+        // 验证 `rebase` 与 `updateBranch`。
+        _ = try await runner.run(["switch", "-q", "clean-topic"])
+        try await sync.rebase(onto: "refs/heads/main")
+
+        _ = try await runner.run(["switch", "-q", "main"])
+        _ = try await runner.run(["commit", "--allow-empty", "-m", "main-for-update"])
+        try await sync.updateBranch("refs/heads/clean-topic", from: "refs/heads/main", rebase: false)
+        _ = try await runner.run(["switch", "-q", "main"])
+    }
+
+    /// 核对 `forcePushPreview`、`push`（含 `PushLog`）、`push(revision:remote:to:)`、`pushBranchesAndTags` 与 `sync` 异步步骤流顺序。
+    private func verifyPushAndSyncOrdering(in fixture: SyncBridgeFixture) async throws {
+        let runner = fixture.runner
+        let sync = fixture.sync
+
+        let preview = try await sync.forcePushPreview(
+            branch: "refs/heads/main",
+            destination: "refs/remotes/origin/main"
+        )
+
+        #expect(preview.status == .fastForward)
+        #expect(preview.introduced >= 1)
+
+        // `push` 写入 `PushLog` 并可回读。
+        let pushLog = PushLog()
+        let loggedSync = RepositorySync(runner: runner.recording(pushes: pushLog))
+
+        _ = try await loggedSync.push(
+            branch: "main",
+            remote: "origin",
+            destination: "main",
+            setUpstream: false
+        )
+
+        #expect(pushLog.result(of: "refs/heads/main", on: "origin") == .updated)
+
+        // `push(revision:remote:to:)` 支持完整引用 `refs/for/`。
+        let forUpdates = try await sync.push(revision: "main", remote: "origin", to: "refs/for/review")
+
+        #expect(forUpdates.contains { $0.reference == "refs/for/review" })
+
+        // `pushBranchesAndTags` 推送到新远端。
+        let publishBare = fixture.repository.directory.appending(path: "publish.git").path
+
+        _ = try await runner.run(["init", "-q", "--bare", publishBare])
+        _ = try await runner.run(["remote", "add", "publish", publishBare])
+
+        let published = try await sync.pushBranchesAndTags(to: "publish")
+
+        #expect(published.contains { $0.reference == "refs/heads/main" })
+        _ = try await runner.run(["remote", "remove", "publish"])
+
+        // `sync` 异步 `onStep` 与 `onOutput` 同流严格先后顺序。
+        try await fixture.pushFromOther("remote-sync")
+        _ = try await runner.run(["commit", "--allow-empty", "-m", "local-sync"])
+
+        let syncEvents = Mutex<[String]>([])
+        var options = SyncOptions()
+        options.rebase = true
+
+        try await sync.sync(
+            remote: "origin",
+            branch: "refs/heads/main",
+            options: options,
+            onStep: { step in
+                await Task.yield()
+                syncEvents.withLock { $0.append("step:\(step)") }
+            },
+            onOutput: { _ in
+                syncEvents.withLock { $0.append("output") }
+            }
+        )
+
+        let events = syncEvents.withLock { $0 }
+        let fetchPos = try #require(events.firstIndex(of: "step:fetch"))
+        let pullPos = try #require(events.firstIndex(of: "step:pull"))
+        let pushPos = try #require(events.firstIndex(of: "step:push"))
+
+        #expect(fetchPos == 0)
+        #expect(fetchPos < pullPos && pullPos < pushPos)
+        #expect(events[(fetchPos + 1) ..< pullPos].contains("output"))
+        #expect(events[(pullPos + 1) ..< pushPos].contains("output"))
+        #expect(events[(pushPos + 1)...].contains("output"))
     }
 }
 
-// MARK: - Helpers
+// MARK: - SyncBridgeFixture
 
-extension RepositorySyncTests {
-    /// 把放在工作区目录里的裸远端与克隆写进 `.git/info/exclude`，不影响工作区状态。
-    ///
-    /// - Parameter patterns: 排除规则，每行一条。
-    static func exclude(_ patterns: String, in fixture: TemporaryRepository) throws {
+/// 包含本地工作区、裸远端与协作克隆的同步桥接测试夹具。
+private struct SyncBridgeFixture {
+    /// 本地临时仓库。
+    let repository: TemporaryRepository
+
+    /// 裸远端仓库路径。
+    let bare: String
+
+    /// 本地执行器。
+    var runner: GitRunner {
+        repository.runner
+    }
+
+    /// 同步服务实例。
+    var sync: RepositorySync {
+        RepositorySync(runner: runner)
+    }
+
+    /// 初始化本地工作区、裸远端 `origin` 并首次发布 `main`。
+    static func make() async throws -> Self {
+        let repository = try TemporaryRepository()
+
+        try await repository.initialize()
+
+        let runner = repository.runner
+        let bare = repository.directory.appending(path: "remote.git").path
+
         try FileManager.default.createDirectory(
-            at: fixture.directory.appendingPathComponent(".git/info"),
+            at: repository.directory.appending(path: ".git/info"),
             withIntermediateDirectories: true
         )
 
-        try Data(patterns.utf8).write(to: fixture.directory.appendingPathComponent(".git/info/exclude"))
+        try Data("remote.git/\nother/\npublish.git/\n".utf8).write(
+            to: repository.directory.appending(path: ".git/info/exclude")
+        )
+
+        _ = try await runner.run(["init", "-q", "--bare", bare])
+        _ = try await runner.run(["remote", "add", "origin", bare])
+        _ = try await runner.run(["commit", "--allow-empty", "-m", "root"])
+
+        let initialLog = PushLog()
+
+        _ = try await RepositorySync(runner: runner.recording(pushes: initialLog))
+            .push(branch: "main", remote: "origin", destination: "main", setUpstream: true)
+
+        #expect(initialLog.result(of: "refs/heads/main", on: "origin") == .created)
+
+        return Self(repository: repository, bare: bare)
     }
 
-    /// 本地分支的上游；没有设上游时为 nil。
-    private static func upstream(of branch: String, in refs: RepositoryReferences) async throws -> String? {
-        try await refs.snapshot().references.first { $0.id == branch }?.upstream
+    /// 模拟协作者在裸远端 `main` 上推送一次空提交。
+    func pushFromOther(_ message: String) async throws {
+        let path = repository.directory.appending(path: "other").path
+        let clone = repository.runner(at: path)
+
+        if !FileManager.default.fileExists(atPath: path) {
+            _ = try await runner.run(["clone", "-q", "-b", "main", bare, path])
+            _ = try await clone.run(["config", "--local", "user.name", "Other"])
+            _ = try await clone.run(["config", "--local", "user.email", "other@example.invalid"])
+            _ = try await clone.run(["config", "--local", "commit.gpgSign", "false"])
+        }
+
+        _ = try await clone.run(["fetch", "-q", "origin"])
+        _ = try await clone.run(["reset", "-q", "--hard", "origin/main"])
+        _ = try await clone.run(["commit", "--allow-empty", "-m", message])
+        _ = try await clone.run(["push", "-q", "origin", "HEAD:main"])
     }
 }

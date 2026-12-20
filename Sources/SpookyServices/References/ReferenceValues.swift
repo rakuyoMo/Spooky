@@ -15,16 +15,7 @@ public struct BranchComparison: Sendable, Equatable {
     /// 将 Rust 比较结果转换为应用的领域值。
     init(ffi: FfiBranchComparison) {
         divergence = ReferenceDivergence(ffi: ffi.divergence)
-
-        switch ffi.merge {
-        case .unchanged: merge = .unchanged
-
-        case .clean: merge = .clean
-
-        case .conflicts(let paths): merge = .conflicts(paths)
-
-        case .unavailable(let message): merge = .unavailable(message)
-        }
+        merge = MergePreview(ffi: ffi.merge)
     }
 }
 

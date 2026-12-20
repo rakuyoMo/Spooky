@@ -108,46 +108,34 @@ struct GitOutputFixtureTests {
         }
     }
 
-    /// Fetch porcelain 覆盖快进、强制更新、新建、清理与标签；Push porcelain 跳过 To / Done 行，保留被拒原因，
-    /// 每行的标志对应推送结果：新建、快进与已是最新，删除没有结果；中文引用名原样保留。
-    @Test("fetch 与 push 夹具：引用更新标志与推送结果")
+    /// 夹具原始字节经 Rust FFI 解码为引用更新列表的烟雾断言、`pushResult` 映射及畸形输出的错误映射。
+    @Test("fetch 与 push 夹具：RemoteReferenceUpdate 解码烟雾、pushResult 与错误映射")
     func transfers() throws {
         let fetched = try RemoteReferenceUpdate.parseFetch(try fixture("fetch.txt"))
-        let flags = Dictionary(uniqueKeysWithValues: fetched.map { ($0.reference, $0.flag) })
 
         #expect(fetched.count == 5)
-        #expect(flags["refs/remotes/origin/gone-local"] == "-")
-        #expect(flags["refs/remotes/origin/main"] == " ")
-        #expect(flags["refs/remotes/origin/fresh"] == "*")
-        #expect(flags["refs/remotes/origin/side"] == "+")
-        #expect(flags["refs/tags/v2.0"] == "*")
-        #expect(fetched.first { $0.flag == "*" }?.oldObject?.allSatisfy { $0 == "0" } ?? false)
+        #expect(fetched.allSatisfy { !$0.reference.isEmpty })
 
-        // 新分支、快进与被拒
         let pushed = try RemoteReferenceUpdate.parsePush(try fixture("push.txt"))
 
         #expect(pushed.map(\.flag) == [" ", "*", "!"])
-        #expect(pushed[1].reference == "refs/heads/published")
-        #expect(pushed[2].source == "refs/heads/side")
-        #expect(pushed[2].summary == "[rejected] (non-fast-forward)")
+        #expect(pushed[2].pushResult == nil)
 
-        // 推送结果
         let updates = try RemoteReferenceUpdate.parsePush(try fixture("push-results.txt"))
         let results = Dictionary(uniqueKeysWithValues: updates.map { ($0.reference, $0.pushResult) })
 
         #expect(updates.count == 6)
         #expect(results["refs/heads/功能/发布"] == .created)
-        #expect(results["refs/tags/v2"] == .created)
         #expect(results["refs/heads/main"] == .updated)
         #expect(results["refs/heads/same"] == .upToDate)
-        #expect(results["refs/tags/v1"] == .upToDate)
         #expect(results["refs/heads/old"] == .some(nil))
 
-        // 标志不认识、或少了 refspec 一栏时按格式错误抛出
-        for line in ["?\trefs/heads/main:refs/heads/main\t[x]", "*\t[new branch]"] {
-            #expect(throws: RepositoryReadError.malformedOutput("push --porcelain"), "\(line)") {
-                try RemoteReferenceUpdate.parsePush(Data(line.utf8))
-            }
+        #expect(throws: RepositoryReadError.malformedOutput("fetch --porcelain")) {
+            try RemoteReferenceUpdate.parseFetch(Data("bad line\n".utf8))
+        }
+
+        #expect(throws: RepositoryReadError.malformedOutput("push --porcelain")) {
+            try RemoteReferenceUpdate.parsePush(Data("?\trefs/heads/main:refs/heads/main\t[x]\n".utf8))
         }
     }
 

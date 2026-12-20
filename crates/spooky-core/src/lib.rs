@@ -12,4 +12,7 @@ pub mod process;
 pub mod references;
 pub mod runtime;
 pub mod ssh;
+pub mod stash;
+pub mod svn;
+pub mod sync;
 pub mod working_copy;

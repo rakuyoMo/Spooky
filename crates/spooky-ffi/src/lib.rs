@@ -14,6 +14,9 @@ pub mod process;
 pub mod references;
 pub mod runtime;
 pub mod ssh;
+pub mod stash;
+pub mod svn;
+pub mod sync;
 pub mod working_copy;
 
 pub use callback::*;
@@ -28,4 +31,7 @@ pub use process::*;
 pub use references::*;
 pub use runtime::*;
 pub use ssh::*;
+pub use stash::*;
+pub use svn::*;
+pub use sync::*;
 pub use working_copy::*;
