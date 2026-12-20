@@ -3,6 +3,7 @@
 mod client;
 mod gpg;
 mod modes;
+mod rewrite;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -30,6 +31,12 @@ enum Mode {
 
     /// SSH 签名密钥 `ssh-keygen` 包装入口。
     SshKeygen,
+
+    /// 交互式变基 todo 序列核对与替换入口。
+    RewriteSequence,
+
+    /// 交互式变基提交信息改写入口。
+    RewriteMessage,
 }
 
 fn main() -> ExitCode {
@@ -58,6 +65,8 @@ fn main() -> ExitCode {
         Mode::Credential => modes::run_credential(mode_args),
         Mode::Gpg => gpg::run_gpg(mode_args),
         Mode::SshKeygen => modes::run_ssh_keygen(&argv0_os, mode_args),
+        Mode::RewriteSequence => rewrite::run_rewrite_sequence(mode_args),
+        Mode::RewriteMessage => rewrite::run_rewrite_message(mode_args),
     };
 
     ExitCode::from(u8::try_from(code).unwrap_or(1))
@@ -118,6 +127,8 @@ fn parse_mode_name(name: &str) -> Option<Mode> {
         "credential" => Some(Mode::Credential),
         "gpg" => Some(Mode::Gpg),
         "ssh-keygen" => Some(Mode::SshKeygen),
+        "rewrite-sequence" => Some(Mode::RewriteSequence),
+        "rewrite-message" => Some(Mode::RewriteMessage),
         _ => None,
     }
 }
@@ -231,6 +242,18 @@ mod tests {
             Some((Mode::SshKeygen, &keygen_args[1..]))
         );
 
+        let rewrite_seq_args = os_args(&["rewrite-sequence", "/tmp/spec.json", "/tmp/todo"]);
+        assert_eq!(
+            resolve_mode("spooky-callback", &rewrite_seq_args),
+            Some((Mode::RewriteSequence, &rewrite_seq_args[1..]))
+        );
+
+        let rewrite_msg_args = os_args(&["rewrite-message", "/tmp/spec.json", "/tmp/msg"]);
+        assert_eq!(
+            resolve_mode("spooky-callback", &rewrite_msg_args),
+            Some((Mode::RewriteMessage, &rewrite_msg_args[1..]))
+        );
+
         // 未知子命令与空参数必须返回 None。
         let unknown_args = os_args(&["serve"]);
         assert_eq!(resolve_mode("spooky-callback", &unknown_args), None);
@@ -255,6 +278,8 @@ mod tests {
             ("credential", Mode::Credential),
             ("gpg", Mode::Gpg),
             ("ssh-keygen", Mode::SshKeygen),
+            ("rewrite-sequence", Mode::RewriteSequence),
+            ("rewrite-message", Mode::RewriteMessage),
         ];
 
         for (mode_name, expected_mode) in all_modes {

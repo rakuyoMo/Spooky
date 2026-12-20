@@ -3,7 +3,7 @@ import Foundation
 // MARK: - RewriteError
 
 /// 改写操作在执行前或执行中发现、Git 自己不会报告的问题。
-public enum RewriteError: Error, Sendable {
+public enum RewriteError: Error, Sendable, Equatable {
     /// Git 给出的提交序列与计划时读到的不一致：分支在这期间被其它操作改变，变基没有开始；结果是 Git 的原始输出。
     case sequenceChanged(GitCommandResult?)
 
@@ -176,38 +176,10 @@ public struct RebaseInstruction: Sendable, Equatable {
     }
 }
 
-// MARK: - ContainingReference
-
-/// 包含某个提交的分支。
-package struct ContainingReference: Equatable, Sendable {
-    /// 完整引用名。
-    package let name: String
-
-    /// 上游的完整引用名；没有上游时为空。
-    package let upstream: String
-
-    /// 是否是指向别的引用的符号引用，如远端的 HEAD。
-    package let isSymbolic: Bool
-
-    /// 是否是当前检出的分支。
-    package let isHead: Bool
-
-    /// 创建包含指定提交的分支记录。
-    package init(name: String, upstream: String, isSymbolic: Bool, isHead: Bool) {
-        self.name = name
-        self.upstream = upstream
-        self.isSymbolic = isSymbolic
-        self.isHead = isHead
-    }
-}
-
 // MARK: - RewritePlan
 
 /// 交互式变基执行前的计划：会被改写的范围、事先算好的 todo 与风险提示，确认界面据此列出影响范围。
 public struct RewritePlan: Sendable {
-    /// 交互式变基中止时，序列编辑器写到标准错误的标记。
-    package static let sequenceChangedMarker = "spooky-rewrite: commit sequence changed"
-
     /// 计划的动作。
     public let action: RewriteAction
 
@@ -253,11 +225,6 @@ public struct RewritePlan: Sendable {
         self.merged = merged
     }
 
-    /// 是否是序列编辑器发现提交序列被改变而中止的失败。
-    package static func isSequenceChange(_ result: GitCommandResult) -> Bool {
-        String(decoding: result.standardError, as: UTF8.self).contains(sequenceChangedMarker)
-    }
-
     /// 改信息的计划换成编辑后的新信息；范围与 todo 不随信息变化，其它动作原样返回。
     public func rewording(_ message: String) -> Self {
         guard case .reword(let commit, _) = action else {
@@ -274,52 +241,5 @@ public struct RewritePlan: Sendable {
             pushed: pushed,
             merged: merged
         )
-    }
-
-    /// 根据脚本构建器端口生成交互式变基的完整 Git 参数，不依赖特定宿主的 shell 语法。
-    package func rebaseArguments(
-        skipHooks: Bool,
-        editorBuilder: any GitEditorScriptBuilder
-    ) -> [String] {
-        let autosquash = action == .autosquash
-        let message: String? =
-            if case .reword(_, let text) = action {
-                text
-            } else {
-                nil
-            }
-
-        let editor = editorBuilder.messageEditor(for: message)
-        let sequence = editorBuilder.sequenceEditor(
-            expected: commits.map(\.id),
-            instructions: instructions,
-            ordered: !autosquash,
-            marker: Self.sequenceChangedMarker
-        )
-
-        var arguments = [
-            "-c", "core.trustctime=false",
-            "-c", "core.commentChar=#",
-            "-c", "rebase.updateRefs=false",
-            "-c", "rebase.rebaseMerges=false",
-            "-c", "sequence.editor=" + sequence,
-            "-c", "core.editor=" + editor,
-        ]
-
-        // 新信息已按提交区的规则处理过注释行，只整理空白
-        if case .reword = action { arguments += ["-c", "commit.cleanup=whitespace"] }
-
-        arguments += [
-            "rebase", "--interactive",
-            autosquash ? "--autosquash" : "--no-autosquash",
-            "--no-autostash",
-        ]
-
-        if skipHooks { arguments.append("--no-verify") }
-
-        if let onto { arguments += ["--onto", onto] }
-
-        arguments.append(base ?? "--root")
-        return arguments
     }
 }

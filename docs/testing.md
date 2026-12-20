@@ -4,7 +4,7 @@
 
 `mise run test` 先构建 debug 版 Rust 静态库与绑定，再串联运行 Rust 测试与默认开启的 Swift 测试：
 
-- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin`、`reflog-*.bin`、`refs.bin`、`stash-list*.bin`、`fetch.txt` 与 `push*.txt`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）、引用 / 分支 / 标签 / 远端 / 工作树与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，工作区操作（含快照与单文件 Diff 范围）、冲突、文件操作与删除（含本机与远端废纸篓）、进行中的操作、提交、签名密钥与图片 Diff 测试，储藏（`stash`）、同步（`sync`）与 Git SVN（`svn`）单元测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试
+- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin`、`reflog-*.bin`、`refs.bin`、`stash-list*.bin`、`fetch.txt` 与 `push*.txt`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）、引用 / 分支 / 标签 / 远端 / 工作树与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，工作区操作（含快照与单文件 Diff 范围）、冲突、文件操作与删除（含本机与远端废纸篓）、进行中的操作、提交、签名密钥与图片 Diff 测试，储藏（`stash`）、同步（`sync`）、Git SVN（`svn`）、改写历史（`rewrite`，含直接执行 `spooky-remote.pl` 的 Perl 编辑器测试）与撤销（`undo`，快照恢复、未跟踪与隐藏改动核对、模拟废纸篓与引用 / 远端 / 标签 / 同步反向操作）单元测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试与 `rewrite_editor` 端到端交互式变基测试
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
 - `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
 - `Tests/SpookyKitTests/`：领域解析、`SpookyServices` 与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
@@ -107,7 +107,7 @@ SPOOKY_REMOTE_TESTS=1 swift test --filter RemoteConnectionTests
 |---|---|
 | `RemoteConnectionTests` | 连接、体检与错误分类、包装器安装与复用、常驻通道与并发配额、大文件流式传输、断线重连核对、远端取消与通道内回调 |
 | `RemoteWorkingCopyTests` | 服务器文件的读写与替换写入（权限、符号链接与 umask）、本机文件缓存、按行暂存、提交、Amend、丢弃与断线拒绝 |
-| `RemoteHistorySyncTests` | 服务器历史、变更集与 Diff、分支、Fetch / Pull / Push、推送取消与主连接中断、合并冲突与断线 |
+| `RemoteHistorySyncTests` | 服务器历史、变更集与 Diff、分支、Fetch / Pull / Push、推送取消与主连接中断、合并冲突与断线、服务器交互式变基、过期计划与远端撤销恢复 |
 | `RemoteWorkingCopyFilesTests` | 忽略与排除规则、停止跟踪、文件移动与永久删除、应用补丁与前像核对 |
 | `RemoteDiffTests` | 服务器单文件补丁边界、旁支隔离与快照过期核对 |
 | `RemoteStashTests` | 自动储藏的断线中断与重连状态核对 |

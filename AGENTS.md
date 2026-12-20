@@ -41,7 +41,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 - Rust 1.100.1（Cargo workspace，由 `mise.toml` 的 `[tools]` 在 macOS 上统一管理）与 UniFFI 0.33.0（生成 Swift 6 绑定与 XCFramework）
 - 测试与发布始终用同一版 Xcode：改版本时，`ci.yml` 与 `release.yml` 的 `runs-on` 和 `DEVELOPER_DIR` 一起改
 - 包的最低平台为 macOS 15，定义于 `Package.swift`
-- 本机子进程执行器、SSH 单通道复用传输层、Git 执行层、文件读写、配置读写、历史查询 / 提交图 / 签名校验、文件视图、版本导出、引用 / 分支 / 标签 / 远端管理与工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步与 Git SVN 由 Rust 跨平台核心（`crates/spooky-core`）实现并经 UniFFI 桥接至 `SpookyServices`
+- 本机子进程执行器、SSH 单通道复用传输层、Git 执行层、文件读写、配置读写、历史查询 / 提交图 / 签名校验、文件视图、版本导出、引用 / 分支 / 标签 / 远端管理与工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步、Git SVN、改写历史（含跨平台交互式变基编辑器）、撤销快照与引用 / 远端 / 标签 / 同步反向操作由 Rust 跨平台核心（`crates/spooky-core`）实现并经 UniFFI 桥接至 `SpookyServices`
 - 自动更新使用 [Sparkle 2](https://github.com/sparkle-project/Sparkle)
 - 单元测试使用 Swift Testing（`import Testing`），不使用 XCTest
 - `Spooky` executable target 使用 AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
