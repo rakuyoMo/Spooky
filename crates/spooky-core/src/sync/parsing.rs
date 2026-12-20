@@ -163,8 +163,8 @@ pub fn parse_skipped_remotes(data: &[u8]) -> Result<HashSet<String>, SyncError> 
 /// 按 Git 的远端地址写法取出主机；写不出主机时返回 `None`。
 ///
 /// - `<协议>://[用户@]主机[:端口]/路径`：协议限 `ssh`、`git`、`http`、`https`、`ftp`、`ftps`，IPv6 主机写在方括号里
-/// - scp 写法 `[用户@]主机:路径`：第一个 “:” 之前没有 “/” 时成立；主机带端口或是 IPv6 时整段写在方括号里
-/// - `file://`、本机路径与 `<传输>::<地址>` 等地址返回 `None`
+/// - scp 写法 `[用户@]主机:路径`：第一个 “:” 之前没有 “/” 与 “\” 时成立；主机带端口或是 IPv6 时整段写在方括号里
+/// - `file://`、本机路径（含 Windows 盘符路径与 UNC 路径）与 `<传输>::<地址>` 等地址返回 `None`
 pub fn remote_address_host(url: &str) -> Option<String> {
     if let Some(scheme_end) = url.find("://") {
         let scheme = url[..scheme_end].to_ascii_lowercase();
@@ -189,9 +189,14 @@ pub fn remote_address_host(url: &str) -> Option<String> {
         return None;
     }
 
+    // 先排除 `<ASCII 字母>:\` 与 `<ASCII 字母>:/` 形式的 Windows 盘符路径，避免被误认作 scp 主机。
+    if is_windows_drive_path(url) {
+        return None;
+    }
+
     let colon = scp_colon_index(url)?;
 
-    if url[..colon].contains('/') {
+    if url[..colon].contains('/') || url[..colon].contains('\\') {
         return None;
     }
 
@@ -249,4 +254,14 @@ fn is_transport_name(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+}
+
+/// 判断地址是否为 `<ASCII 字母>:\` 或 `<ASCII 字母>:/` 形式的 Windows 盘符路径。
+fn is_windows_drive_path(url: &str) -> bool {
+    let bytes = url.as_bytes();
+
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
 }

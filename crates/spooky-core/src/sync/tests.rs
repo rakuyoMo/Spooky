@@ -512,7 +512,7 @@ fn parse_fetch_and_push_fixtures_and_malformed() {
     }
 }
 
-/// 验证远端地址主机提取的 13 种标准与边界用例（与 Swift `RemoteAddressTests` 一致）。
+/// 验证远端地址主机提取的 17 种标准与边界用例（与 Swift `RemoteAddressTests` 一致）。
 #[test]
 fn remote_address_host_cases() {
     let cases = [
@@ -529,6 +529,10 @@ fn remote_address_host_cases() {
         ("/srv/repo.git", None),
         ("./dir:name/repo.git", None),
         ("../repo.git", None),
+        (r"C:\Users\runner\repo.git", None),
+        ("c:/Users/runner/repo.git", None),
+        (r".\dir:name\repo.git", None),
+        (r"\\server\share\dir:name\repo.git", None),
         ("foo://host/repo.git", None),
         ("ext::ssh -p 22 host %S repo", None),
         (":repo.git", None),
