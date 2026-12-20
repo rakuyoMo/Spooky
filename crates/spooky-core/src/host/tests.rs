@@ -6,10 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use crate::files::strip_windows_verbatim_prefix;
 use crate::git::test_support::TempGitRepo;
-use crate::git::{GitError, GitErrorKind, GitExecutionError, GitOperationEvent};
+use crate::git::{GitError, GitExecutionError, GitOperationEvent};
 use crate::process::ProcessTerminationStatus;
 use crate::runtime::CancelToken;
 use crate::ssh::{RemoteCommandResult, SshError, SshErrorKind, SshOperationError};
+
+#[cfg(unix)]
+use crate::git::GitErrorKind;
 
 use super::progress::{CloneProgress, CloneProgressParser, CloneProgressPhase};
 use super::{
@@ -135,6 +138,7 @@ struct RecordingCloneSink {
     progress: Mutex<Vec<CloneProgress>>,
 
     /// 首次收到 `10%` 进度时触发的异步通知器（用于确定性取消测试）。
+    #[cfg(unix)]
     notify_on_percent_10: Option<Arc<tokio::sync::Notify>>,
 }
 
@@ -144,11 +148,13 @@ impl RecordingCloneSink {
         Self {
             started_count: Mutex::new(0),
             progress: Mutex::new(Vec::new()),
+            #[cfg(unix)]
             notify_on_percent_10: None,
         }
     }
 
     /// 创建在收到 `10%` 进度后立即唤醒指定通知器的接收端。
+    #[cfg(unix)]
     fn notifying_on_10(notify: Arc<tokio::sync::Notify>) -> Self {
         Self {
             started_count: Mutex::new(0),
@@ -176,9 +182,12 @@ impl CloneOperationSink for RecordingCloneSink {
     }
 
     fn on_progress(&self, progress: CloneProgress) {
+        #[cfg(unix)]
         let reached_ten = progress.percent == Some(10);
+
         self.progress.lock().expect("progress lock").push(progress);
 
+        #[cfg(unix)]
         if reached_ten && let Some(notify) = &self.notify_on_percent_10 {
             notify.notify_one();
         }
@@ -217,10 +226,17 @@ async fn directory_listing_covers_entries_permissions_symlinks_and_failures() {
     let temp = TempHostDir::new("host-list");
     let root = temp.path();
 
+    // Windows NTFS 禁止文件名包含 `"` 等保留字符，分别使用各平台合法的极端字符。
+    #[cfg(unix)]
+    let special_name = "仓 库'\"";
+
+    #[cfg(windows)]
+    let special_name = "仓 库'[1]";
+
     for name in [
         "b",
         "A",
-        "仓 库'\"",
+        special_name,
         ".hidden",
         "repo/.git",
         "worktree",
@@ -259,7 +275,7 @@ async fn directory_listing_covers_entries_permissions_symlinks_and_failures() {
             "locked",
             "repo",
             "worktree",
-            "仓 库'\""
+            special_name
         ]
     );
 
@@ -273,7 +289,7 @@ async fn directory_listing_covers_entries_permissions_symlinks_and_failures() {
             "locked",
             "repo",
             "worktree",
-            "仓 库'\""
+            special_name
         ]
     );
 
@@ -281,9 +297,9 @@ async fn directory_listing_covers_entries_permissions_symlinks_and_failures() {
     assert!(!names.contains(&"f.txt"));
     let special = entries
         .iter()
-        .find(|entry| entry.name == "仓 库'\"")
+        .find(|entry| entry.name == special_name)
         .expect("special entry");
-    assert_eq!(Path::new(&special.path), root.join("仓 库'\""));
+    assert_eq!(Path::new(&special.path), root.join(special_name));
 
     let repo_entry = entries.iter().find(|entry| entry.name == "repo").unwrap();
     let worktree_entry = entries
@@ -507,11 +523,23 @@ fn classify_remote_script_error_maps_exit_codes_and_cancellation() {
 async fn local_scan_and_collector_cover_pruning_symlinks_root_cases_and_cancel() {
     let fixture = TempHostDir::new("host-scan-root");
     let outside = TempHostDir::new("host-scan-outside");
-    let root = fixture.path().join("扫描 根'\"");
+
+    // Windows NTFS 禁止路径包含 `"` 等保留字符，分别使用各平台合法的极端字符。
+    #[cfg(unix)]
+    let (scan_root_name, special_repo, special_sub) =
+        ("扫描 根'\"", "b c/仓'库\"", "b c/仓'库\"/sub");
+
+    #[cfg(windows)]
+    let (scan_root_name, special_repo, special_sub) =
+        ("扫描 根'[1]", "b c/仓'库[1]", "b c/仓'库[1]/sub");
+
+    let root = fixture.path().join(scan_root_name);
+
+    #[cfg(unix)]
     let locked = root.join("locked");
 
-    let repos = ["a", "b c/仓'库\"", "deep/er/repo"];
-    let skipped = ["a/nested", ".hidden/repo", "locked/repo", "b c/仓'库\"/sub"];
+    let repos = ["a", special_repo, "deep/er/repo"];
+    let skipped = ["a/nested", ".hidden/repo", "locked/repo", special_sub];
 
     for rel in repos.iter().chain(skipped.iter()) {
         std::fs::create_dir_all(root.join(rel).join(".git")).expect("create repo dir");
@@ -674,14 +702,20 @@ async fn initialize_local_creates_nested_repos_and_rejects_invalid_paths() {
     let base = repo.path().parent().expect("temp root");
     let runner = repo.runner();
 
-    let target = base.join("新 建").join("仓'库\"");
+    #[cfg(unix)]
+    let repo_leaf = "仓'库\"";
+
+    #[cfg(windows)]
+    let repo_leaf = "仓'库[1]";
+
+    let target = base.join("新 建").join(repo_leaf);
     let target_with_slash = format!("{}/", target.to_string_lossy());
     let initialized = initialize_local(&runner, &target_with_slash, CancelToken::new())
         .await
         .expect("initialize nested repo");
 
     assert_eq!(initialized, target.to_string_lossy());
-    assert!(target.join(".git/HEAD").exists());
+    assert!(target.join(".git").join("HEAD").exists());
 
     let existing = base.join("existing");
     std::fs::create_dir_all(&existing).expect("create existing dir");
@@ -690,7 +724,7 @@ async fn initialize_local_creates_nested_repos_and_rejects_invalid_paths() {
     initialize_local(&runner, &existing_str, CancelToken::new())
         .await
         .expect("initialize existing dir");
-    assert!(existing.join(".git/HEAD").exists());
+    assert!(existing.join(".git").join("HEAD").exists());
 
     let plain_file = base.join("plain-file");
     std::fs::write(&plain_file, b"x").expect("write file");
@@ -833,7 +867,14 @@ async fn local_clone_and_connection_check_cover_progress_events_and_cleanup() {
     source.commit_all("commit 1");
 
     let base = TempHostDir::new("host-clone-dest");
-    let target = base.path().join("克 隆'\"");
+
+    #[cfg(unix)]
+    let target_name = "克 隆'\"";
+
+    #[cfg(windows)]
+    let target_name = "克 隆'[1]";
+
+    let target = base.path().join(target_name);
     let target_str = target.to_string_lossy().into_owned();
     let url = local_file_url(source.path());
     let sink = Arc::new(RecordingCloneSink::new());

@@ -13,10 +13,13 @@ use crate::git::{
 use crate::runtime::CancelToken;
 
 use super::{
-    GitVersion, LocalRepository, RepositoryOpenError, RepositorySummaryCommit,
-    RepositorySummaryError, RepositorySummaryIdentity, open_local_repository, parse_summary_commit,
-    parse_summary_identity, repository_description, repository_summary, set_repository_description,
+    GitVersion, RepositoryOpenError, RepositorySummaryCommit, RepositorySummaryError,
+    RepositorySummaryIdentity, open_local_repository, parse_summary_commit, parse_summary_identity,
+    repository_description, repository_summary, set_repository_description,
 };
+
+#[cfg(unix)]
+use super::LocalRepository;
 
 /// 生成唯一临时目录的全局自增计数器。
 static TEMP_REPO_TEST_COUNTER: AtomicU64 = AtomicU64::new(1);

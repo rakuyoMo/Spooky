@@ -531,8 +531,11 @@ async fn merge_tool_files_and_apply_merge_result_handle_conflicts_backups_and_ov
     assert!(read_text(&prepared.merged).contains("<<<<<<<"));
     assert_eq!(prepared.result().expect("unchanged result"), None);
 
-    // 仅将 mtime 推后 5 秒（零 sleep），即使内容相同也判定产生了结果。
-    let merged_file = std::fs::File::open(&prepared.merged).expect("open merged");
+    // 仅将 mtime 推后 5 秒（零 sleep），即使内容相同也判定产生了结果（Windows 需写权限才允许改 mtime）。
+    let merged_file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&prepared.merged)
+        .expect("open merged");
     merged_file
         .set_modified(SystemTime::now() + Duration::from_secs(5))
         .expect("set future mtime");

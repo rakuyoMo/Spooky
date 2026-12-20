@@ -339,7 +339,11 @@ mod tests {
         let merged = base.join("merged.txt");
         std::fs::write(&merged, b"initial").expect("write merged");
 
-        let file = std::fs::File::open(&merged).expect("open merged");
+        // Windows 修改文件时间需要写权限句柄。
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&merged)
+            .expect("open merged");
         let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         file.set_modified(t0).expect("set initial mtime");
         drop(file);
@@ -358,8 +362,11 @@ mod tests {
 
         assert_eq!(files.result().expect("unchanged check"), None);
 
-        // 仅修改时间为更晚但内容相同时（例如用户未改内容直接保存），同样视作产生了结果。
-        let file = std::fs::File::open(&merged).expect("open merged");
+        // 仅修改时间为更晚但内容相同时（例如用户未改内容直接保存），同样视作产生了结果（Windows 修改文件时间需要写权限句柄）。
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&merged)
+            .expect("open merged");
         file.set_modified(t0 + Duration::from_secs(2))
             .expect("advance mtime");
         drop(file);
@@ -369,9 +376,12 @@ mod tests {
             Some(b"initial".to_vec())
         );
 
-        // 时间回退回原值但内容变化时，仍返回新内容。
+        // 时间回退回原值但内容变化时，仍返回新内容（Windows 修改文件时间需要写权限句柄）。
         std::fs::write(&merged, b"resolved").expect("write new content");
-        let file = std::fs::File::open(&merged).expect("open merged");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&merged)
+            .expect("open merged");
         file.set_modified(t0).expect("reset mtime");
         drop(file);
 
