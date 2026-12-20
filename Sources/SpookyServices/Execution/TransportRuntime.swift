@@ -25,6 +25,9 @@ public final class TransportRuntime: Sendable {
     /// 核心层结构化诊断日志端口。
     package let diagnostics: any DiagnosticsPort
 
+    /// 当前挂载的本机废纸篓访问端口。
+    private let localTrashPort: Mutex<(any LocalTrashPort)?>
+
     /// 按工作区位置登记的连接，与底层 Rust 规范连接保持一致。
     private let connections = Mutex<[RepositoryLocation: RemoteConnection]>([:])
 
@@ -50,31 +53,53 @@ public final class TransportRuntime: Sendable {
         }
     }
 
+    /// 本机废纸篓访问端口；为 nil 时所有本机废纸篓操作均报不可用。
+    public var localTrash: (any LocalTrashPort)? {
+        get { localTrashPort.withLock { $0 } }
+        set {
+            localTrashPort.withLock { $0 = newValue }
+            gitRuntime.setLocalTrashPort(port: newValue.map(LocalTrashPortBridge.init))
+        }
+    }
+
     /// 创建隔离的执行环境，首次访问仓库或主机时才建立连接。
-    public init() {
+    ///
+    /// - Parameter localTrash: 可选的本机废纸篓端口实现。
+    public init(localTrash: (any LocalTrashPort)? = nil) {
         crypto = RustCryptoAndRandom()
         diagnostics = RustDiagnostics()
+        localTrashPort = Mutex(localTrash)
 
         let (runtime, hasWrapper) = Self.makeSshRuntime(using: configuration)
         sshRuntime = runtime
         hasBundledWrapper = hasWrapper
         gitRuntime = FfiGitRuntime()
 
+        if let localTrash {
+            gitRuntime.setLocalTrashPort(port: LocalTrashPortBridge(localTrash))
+        }
+
         Self.syncLocalSettings(LocalExecutionSettings(), sshRuntime: sshRuntime, gitRuntime: gitRuntime)
     }
 
-    /// 注入平台加密与诊断端口，供测试替换默认实现。
+    /// 注入平台加密、诊断与废纸篓端口，供测试替换默认实现。
     package init(
         crypto: any CryptoAndRandomPort,
-        diagnostics: any DiagnosticsPort
+        diagnostics: any DiagnosticsPort,
+        localTrash: (any LocalTrashPort)? = nil
     ) {
         self.crypto = crypto
         self.diagnostics = diagnostics
+        localTrashPort = Mutex(localTrash)
 
         let (runtime, hasWrapper) = Self.makeSshRuntime(using: configuration)
         sshRuntime = runtime
         hasBundledWrapper = hasWrapper
         gitRuntime = FfiGitRuntime.withDiagnostics(sink: DiagnosticsPortSinkBridge(diagnostics))
+
+        if let localTrash {
+            gitRuntime.setLocalTrashPort(port: LocalTrashPortBridge(localTrash))
+        }
 
         Self.syncLocalSettings(LocalExecutionSettings(), sshRuntime: sshRuntime, gitRuntime: gitRuntime)
     }
@@ -181,6 +206,61 @@ extension TransportRuntime {
         gitRuntime.setLocalSettings(
             settings: settings.toFfiGitSettings(callbackExecutable: callbackPath)
         )
+    }
+}
+
+// MARK: - LocalTrashPortBridge
+
+/// 将宿主平台的 ``LocalTrashPort`` 桥接至 Rust `FfiLocalTrashPort` 回调接口，并无损映射错误类型。
+private final class LocalTrashPortBridge: FfiLocalTrashPort {
+    /// 实际执行本机废纸篓操作的宿主端口。
+    private let port: any LocalTrashPort
+
+    /// 使用宿主端口实现构造桥接器。
+    init(_ port: any LocalTrashPort) {
+        self.port = port
+    }
+
+    /// 将 Swift ``LocalTrashPort`` 错误映射为 Rust `FfiRepositoryFileError`。
+    private static func mapError(_ error: any Error, defaultPath: String?) -> FfiRepositoryFileError {
+        if let fileError = error as? RepositoryFileError {
+            switch fileError {
+            case .trashUnavailable:
+                return .TrashUnavailable
+
+            case .trashedItemsUnavailable:
+                return .TrashedItemsUnavailable
+
+            case .unsupportedPath:
+                return .UnsupportedPath
+
+            case .tooLarge:
+                return .TooLarge
+            }
+        }
+
+        let nsError = error as NSError
+        let path = (nsError.userInfo[NSFilePathErrorKey] as? String) ?? defaultPath
+
+        return .Io(message: error.localizedDescription, path: path)
+    }
+
+    /// 把本机文件或目录移进废纸篓。
+    func moveToTrash(paths: [String]) throws -> [FfiTrashedItem] {
+        do {
+            return try port.moveToTrash(paths).map(\.ffiValue)
+        } catch {
+            throw Self.mapError(error, defaultPath: paths.first)
+        }
+    }
+
+    /// 把废纸篓里的项移回原处。
+    func putBack(items: [FfiTrashedItem]) throws {
+        do {
+            try port.putBack(items.map(TrashedItem.init(ffi:)))
+        } catch {
+            throw Self.mapError(error, defaultPath: items.first?.path)
+        }
     }
 }
 

@@ -5,8 +5,8 @@ import Testing
 
 // MARK: - RepositoryTrashTests
 
-/// 丢弃与删除经废纸篓：本机移进废纸篓、撤销时移回、重做时再移进去；
-/// 服务器上 macOS 的废纸篓脚本在本机执行同一份，核对输出的解析与移回前的核对。
+/// 丢弃与删除经废纸篓：本机 `MacLocalTrashPort` / `FileManager.trashItem` 移进废纸篓、撤销时移回、重做时再移进去，
+/// 以及远端废纸篓程序探测。
 ///
 /// 移进本机废纸篓的项在测试结束时从废纸篓删除。
 @Suite(.serialized)
@@ -173,6 +173,17 @@ struct RepositoryTrashTests {
         #expect(FileManager.default.fileExists(atPath: locked.appending(path: "x.txt").path))
         #expect(try await runner.status().entries.first { $0.path == "partial.txt" }?.unstaged == .deleted)
 
+        let partialFailure = CoreFailure(error: partial, opening: false, location: nil, writing: true)
+
+        #expect(partialFailure.kind == .repository)
+
+        if case .workingCopy(.fileDeletion(let removedAll, let removedPaths, _)) = partialFailure.reason {
+            #expect(!removedAll)
+            #expect(removedPaths == ["partial.txt"])
+        } else {
+            Issue.record("未归类为 fileDeletion：\(partialFailure.reason)")
+        }
+
         // 索引被锁住：文件已在废纸篓里，删除没有暂存
         let lock = repository.directory.appending(path: ".git/index.lock")
         let log = TrashLog()
@@ -190,81 +201,22 @@ struct RepositoryTrashTests {
         #expect(unstaged.removedAll)
         #expect(log.items.count == 1)
         #expect(try await runner.status().entries.first { $0.path == "tracked [*].txt" }?.unstaged == .deleted)
-    }
 
-    /// 服务器上 macOS 的废纸篓脚本在本机执行同一份：输出与路径一一对应，名字里的引号、换行与中文都能取出位置；
-    /// 移回前先核对，原位置被占用时一项也不移动。
-    @Test(
-        "废纸篓脚本：逐项移进与移回",
-        .enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/trash"))
-    )
-    func trashScripts() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "spooky-trash-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let unstagedFailure = CoreFailure(error: unstaged, opening: false, location: nil, writing: true)
 
-        try FileManager.default.createDirectory(
-            at: directory.appending(path: "目录 x"),
-            withIntermediateDirectories: true
-        )
+        #expect(unstagedFailure.kind == .repository)
 
-        let names = ["a \"q\" \" to \".txt", "line\nbreak.txt", "中文 名.txt", "目录 x"]
-        let paths = names.map { directory.appending(path: $0).path }
-
-        for path in paths.dropLast() {
-            try Data(path.utf8).write(to: URL(fileURLWithPath: path))
+        if case .workingCopy(.fileDeletion(let removedAll, let removedPaths, _)) = unstagedFailure.reason {
+            #expect(removedAll)
+            #expect(removedPaths == ["tracked [*].txt"])
+        } else {
+            Issue.record("未归类为 fileDeletion：\(unstagedFailure.reason)")
         }
-
-        // 逐项移进废纸篓，输出里取出每一项的位置
-        let location = RepositoryLocation.local(path: directory.path)
-        let moved = try await HostExecution.run(
-            ["/bin/sh", "-c", RemoteConnection.trashScript, "spooky-trash"] + paths,
-            at: location,
-            writing: true
-        )
-        let items = RemoteConnection.trashedItems(paths, output: moved.standardOutput)
-        defer { Self.empty(items) }
-
-        #expect(items.map(\.path) == paths)
-        #expect(items.allSatisfy { $0.location.map(FileManager.default.fileExists(atPath:)) ?? false })
-        #expect(paths.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
-
-        let arguments = ["/bin/sh", "-c", RemoteConnection.putBackScript, "spooky-put-back"]
-            + items.flatMap { [$0.location ?? "", $0.path] }
-
-        // 原位置已被占用：以 3 退出，废纸篓里的项都没动
-        try Data("occupied".utf8).write(to: URL(fileURLWithPath: paths[2]))
-
-        let blocked = try await HostExecution.run(
-            arguments,
-            at: location,
-            writing: true,
-            acceptedExitCodes: [0, 3]
-        )
-        #expect(blocked.exitCode == 3)
-        #expect(items.allSatisfy { $0.location.map(FileManager.default.fileExists(atPath:)) ?? false })
-
-        // 腾出原位置后全部移回
-        try FileManager.default.removeItem(atPath: paths[2])
-
-        _ = try await HostExecution.run(arguments, at: location, writing: true)
-        #expect(try String(contentsOfFile: paths[1], encoding: .utf8) == paths[1])
-        #expect(FileManager.default.fileExists(atPath: paths[3]))
-        #expect(items.allSatisfy { !($0.location.map(FileManager.default.fileExists(atPath:)) ?? true) })
     }
 
-    /// `/usr/bin/trash -v` 每一项的输出取出废纸篓里的位置，格式不符、不是绝对路径或缺少的项没有位置；
     /// 体检记下的废纸篓程序认得出三种写法，体检脚本在本机执行时找到系统程序。
-    @Test("废纸篓脚本的输出与体检找到的程序")
-    func trashOutputAndProgram() async throws {
-        let paths = ["/r/a \"b\" c.txt", "/r/x", "/r/y", "/r/z"]
-        let output = "# Moved \"/r/a \"b\" c.txt\" to \"/Users/u/.Trash/a \"b\" c.txt 10-20-30-400.txt\"\n\u{0}"
-            + "unexpected\n\u{0}"
-            + "# Moved \"/r/y\" to \"relative\"\n\u{0}"
-        let items = RemoteConnection.trashedItems(paths, output: Data(output.utf8))
-
-        #expect(items.map(\.path) == paths)
-        #expect(items.map(\.location) == ["/Users/u/.Trash/a \"b\" c.txt 10-20-30-400.txt", nil, nil, nil])
-
+    @Test("远端废纸篓程序探测与体检脚本")
+    func trashProgramAndEnvironment() async throws {
         // 体检输出里认得出的三种程序，其余写法都不算
         #expect(RemoteTrash(probe: "trash:/usr/bin/trash") == .macOS)
         #expect(RemoteTrash(probe: "gio:/usr/bin/gio") == .gio("/usr/bin/gio"))
@@ -286,49 +238,6 @@ struct RepositoryTrashTests {
         let expected: RemoteTrash? = FileManager.default.isExecutableFile(atPath: "/usr/bin/trash") ? .macOS : nil
 
         #expect(environment.trash == expected)
-    }
-
-    /// 服务器上移走仓库目录前的核对在本机执行同一份，家目录换成临时目录：
-    /// 家目录、它的上级（含 `/`）、指向家目录的符号链接与挂载点的顶层不移，不存在的跳过，其余可以移。
-    @Test("移走仓库目录前的核对")
-    func repositoryTrashCheck() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "spooky-trash-check-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let home = directory.appending(path: "home 目录")
-        let repository = home.appending(path: "repo")
-        let link = directory.appending(path: "link")
-
-        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home)
-
-        let cases: [(path: String, exitCode: Int32)] = [
-            (repository.path, 0),
-            (directory.appending(path: "missing").path, 4),
-            (home.path, 5),
-            (directory.path, 5),
-            (link.path, 5),
-            ("/", 5),
-            ("/System/Volumes/Data", 5),
-        ]
-
-        for (path, exitCode) in cases {
-            let result = try await HostExecution.run(
-                [
-                    "/usr/bin/env",
-                    "HOME=" + home.path,
-                    "/bin/sh",
-                    "-c",
-                    RemoteConnection.repositoryTrashCheckScript,
-                    "spooky-trash-check",
-                    path,
-                ],
-                at: .local(path: directory.path),
-                acceptedExitCodes: [0, 4, 5]
-            )
-
-            #expect(result.exitCode == exitCode, "\(path)")
-        }
     }
 }
 

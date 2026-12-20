@@ -47,8 +47,21 @@ public struct ConflictStages: Sendable, Equatable {
 }
 
 extension ConflictStages {
+    /// 转换为 Rust FFI 冲突阶段记录。
+    package var ffiValue: FfiConflictStages {
+        FfiConflictStages(
+            base: base,
+            ours: ours,
+            theirs: theirs,
+            existsInWorktree: existsInWorktree,
+            baseMode: baseMode,
+            oursMode: oursMode,
+            theirsMode: theirsMode
+        )
+    }
+
     /// 从 FFI 冲突阶段记录构造领域模型。
-    init(ffi stages: FfiConflictStages) {
+    package init(ffi stages: FfiConflictStages) {
         self.init(
             base: stages.base,
             ours: stages.ours,

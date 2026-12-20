@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - SigningFormat
 
@@ -28,13 +29,6 @@ public enum SigningFormat: String, Sendable, CaseIterable {
 
 /// 提交区需要的生效配置：身份、签名、注释字符与提交钩子，都取自仓库所在机器。
 public struct CommitConfiguration: Sendable, Equatable {
-    /// 读取的配置键；`--get-regexp` 匹配的是 Git 规范化后的小写键名。
-    package static let pattern =
-        "^(user\\.(name|email|signingkey)|commit\\.gpgsign|gpg\\.format|core\\.(commentchar|commentstring))$"
-
-    /// `--no-verify` 跳过的两个钩子。
-    package static let hooks = ["pre-commit", "commit-msg"]
-
     /// 生效的 `user.name`；未配置时为 nil。
     public let userName: String?
 
@@ -75,30 +69,16 @@ public struct CommitConfiguration: Sendable, Equatable {
         self.hasCommitHooks = hasCommitHooks
     }
 
-    /// 解析 `config -z --get-regexp` 的输出；同一键出现多次时与 Git 一样以最后一个为准。
-    package static func parse(_ data: Data, hasCommitHooks: Bool) throws -> Self {
-        let values = try ConfigRecords.parse(data, pattern: pattern, context: "commit config")
-
-        // commentString 与 commentChar 互为别名，后读到的生效；Git 的读取顺序就是输出顺序。
-        let comment = Self.lastComment(in: data) ?? "#"
-        let format = values["gpg.format"].flatMap { $0 }.flatMap(SigningFormat.init(rawValue:))
-
-        return Self(
-            userName: ConfigRecords.nonEmpty(values["user.name"]),
-            userEmail: ConfigRecords.nonEmpty(values["user.email"]),
-            signingKey: ConfigRecords.nonEmpty(values["user.signingkey"]),
-            signingFormat: format ?? .openpgp,
-            signsCommits: values["commit.gpgsign"].map(ConfigRecords.boolean) ?? false,
-            commentPrefix: comment.lowercased() == "auto" || comment.isEmpty ? nil : comment,
-            hasCommitHooks: hasCommitHooks
+    /// 从 FFI 提交配置记录构造领域模型。
+    package init(ffi config: FfiCommitConfiguration) {
+        self.init(
+            userName: config.userName,
+            userEmail: config.userEmail,
+            signingKey: config.signingKey,
+            signingFormat: SigningFormat(ffiFormat: config.signingFormat),
+            signsCommits: config.signsCommits,
+            commentPrefix: config.commentPrefix,
+            hasCommitHooks: config.hasCommitHooks
         )
-    }
-
-    /// 注释前缀的两个别名中最后出现的那个值。
-    private static func lastComment(in data: Data) -> String? {
-        data.split(separator: 0)
-            .map { String(decoding: $0, as: UTF8.self) }
-            .last { $0.hasPrefix("core.commentchar\n") || $0.hasPrefix("core.commentstring\n") }
-            .map { String($0.drop { $0 != "\n" }.dropFirst()) }
     }
 }

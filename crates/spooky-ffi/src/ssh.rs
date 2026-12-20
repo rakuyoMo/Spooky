@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use spooky_core::callback::CallbackHandler;
+use spooky_core::files::RepositoryFileError;
 use spooky_core::ssh::{
     RemoteCommandResult, RemoteFileRecord, RemoteHostEnvironment, RemoteRecoverySnapshot,
     RemoteRepositoryInfo, RemoteTrashProgram, SshConfig, SshConnection, SshConnectionState,
@@ -17,6 +18,8 @@ use spooky_core::ssh::{
 };
 
 use crate::callback::{FfiCallbackHandler, FfiCallbackHandlerAdapter};
+use crate::files::{FfiRepositoryFileError, FfiRepositoryTrashResult};
+use crate::git::{FfiTrashedItem, core_termination_status};
 use crate::process::{FfiOutputMode, FfiProcessStdin, FfiTerminationStatus};
 use crate::runtime::FfiCancelToken;
 
@@ -206,6 +209,30 @@ impl From<SshErrorKind> for FfiSshErrorKind {
     }
 }
 
+impl From<FfiSshErrorKind> for SshErrorKind {
+    fn from(kind: FfiSshErrorKind) -> Self {
+        match kind {
+            FfiSshErrorKind::InvalidHost => Self::InvalidHost,
+            FfiSshErrorKind::AbsolutePathRequired => Self::AbsolutePathRequired,
+            FfiSshErrorKind::UnknownHostKey => Self::UnknownHostKey,
+            FfiSshErrorKind::ChangedHostKey => Self::ChangedHostKey,
+            FfiSshErrorKind::Authentication => Self::Authentication,
+            FfiSshErrorKind::Unavailable => Self::Unavailable,
+            FfiSshErrorKind::GitUnavailable => Self::GitUnavailable,
+            FfiSshErrorKind::GitVersion => Self::GitVersion,
+            FfiSshErrorKind::PathUnavailable => Self::PathUnavailable,
+            FfiSshErrorKind::PathPermission => Self::PathPermission,
+            FfiSshErrorKind::DiskAccess => Self::DiskAccess,
+            FfiSshErrorKind::NotWorkingTree => Self::NotWorkingTree,
+            FfiSshErrorKind::StatusFormat => Self::StatusFormat,
+            FfiSshErrorKind::Deployment => Self::Deployment,
+            FfiSshErrorKind::ProtocolFailure => Self::ProtocolFailure,
+            FfiSshErrorKind::CancellationUnconfirmed => Self::CancellationUnconfirmed,
+            FfiSshErrorKind::InterruptedWrite => Self::InterruptedWrite,
+        }
+    }
+}
+
 /// 远端命令或体检步骤执行结果的 FFI 表示（参数中携带的 URL 密码已脱敏）。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiRemoteCommandResult {
@@ -234,6 +261,18 @@ impl From<RemoteCommandResult> for FfiRemoteCommandResult {
             termination: result.termination.map(Into::into),
             is_cancelled: result.is_cancelled,
         }
+    }
+}
+
+impl From<FfiRemoteCommandResult> for RemoteCommandResult {
+    fn from(result: FfiRemoteCommandResult) -> Self {
+        Self::new(
+            result.arguments,
+            result.stdout,
+            result.stderr,
+            result.termination.map(core_termination_status),
+            result.is_cancelled,
+        )
     }
 }
 
@@ -1211,6 +1250,55 @@ impl FfiSshConnection {
         })
         .await
     }
+
+    /// 把远端主机上的文件或目录移进废纸篓，使用连接体检找到的程序。
+    pub async fn move_to_trash(
+        &self,
+        paths: Vec<String>,
+        transaction_id: Option<u64>,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Vec<FfiTrashedItem>, FfiRepositoryFileError> {
+        let cancel = cancel_token.inner();
+
+        run_file_operation_task(Arc::clone(&self.inner), move |conn| async move {
+            conn.move_to_trash(&paths, transaction_id, &cancel)
+                .await
+                .map(|items| items.into_iter().map(Into::into).collect())
+        })
+        .await
+    }
+
+    /// 删除书签时把远端仓库目录整个移进废纸篓；家目录、其上级目录与挂载点顶层不移，目录不存在时返回 `Missing`。
+    pub async fn move_repository_to_trash(
+        &self,
+        path: String,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiRepositoryTrashResult, FfiRepositoryFileError> {
+        let cancel = cancel_token.inner();
+
+        run_file_operation_task(Arc::clone(&self.inner), move |conn| async move {
+            conn.move_repository_to_trash(&path, &cancel)
+                .await
+                .map(Into::into)
+        })
+        .await
+    }
+
+    /// 把远端废纸篓里的项移回原处，缺少的上级目录一并建出；任何一项不满足时一项也不移动。
+    pub async fn put_back(
+        &self,
+        moves: Vec<FfiKeyValue>,
+        transaction_id: Option<u64>,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiRepositoryFileError> {
+        let cancel = cancel_token.inner();
+        let pairs: Vec<(String, String)> = moves.into_iter().map(Into::into).collect();
+
+        run_file_operation_task(Arc::clone(&self.inner), move |conn| async move {
+            conn.put_back(&pairs, transaction_id, &cancel).await
+        })
+        .await
+    }
 }
 
 impl FfiSshConnection {
@@ -1350,6 +1438,26 @@ where
     spooky_core::runtime::spawn(async move { action(connection).await.map_err(Into::into) })
         .await
         .unwrap_or_else(|error| Err(map_operation_join_error(error)))
+}
+
+/// 在共享 Tokio 运行时上执行远端废纸篓操作并映射为 `FfiRepositoryFileError`。
+async fn run_file_operation_task<T, F, Fut>(
+    connection: Arc<SshConnection>,
+    action: F,
+) -> Result<T, FfiRepositoryFileError>
+where
+    T: Send + 'static,
+    F: FnOnce(Arc<SshConnection>) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, RepositoryFileError>> + Send + 'static,
+{
+    spooky_core::runtime::spawn(async move { action(connection).await.map_err(Into::into) })
+        .await
+        .unwrap_or_else(|error| {
+            Err(FfiRepositoryFileError::Io {
+                message: format!("ssh trash task failed: {error}"),
+                path: None,
+            })
+        })
 }
 
 /// 将可选的 FFI 操作事件接收端包装为跨线程核心 trait 对象。

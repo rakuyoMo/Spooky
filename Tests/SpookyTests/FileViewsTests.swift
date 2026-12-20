@@ -32,7 +32,8 @@ struct FileViewsTests {
                 "GIT_CONFIG_COUNT": allowsFileSubmodules ? "1" : nil,
                 "GIT_CONFIG_KEY_0": allowsFileSubmodules ? "protocol.file.allow" : nil,
                 "GIT_CONFIG_VALUE_0": allowsFileSubmodules ? "always" : nil,
-            ])
+            ]),
+            transport: TransportRuntime(localTrash: MacLocalTrashPort())
         )
 
         try await RepositoryTemplate.create(at: URL(filePath: location.path, directoryHint: .isDirectory))

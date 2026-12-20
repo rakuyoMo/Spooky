@@ -135,8 +135,18 @@ impl TempGitRepo {
         Self::with_runtime(Arc::new(GitRuntime::new()))
     }
 
+    /// 使用默认 `GitRuntime` 与指定对象哈希格式（如 `sha1` 或 `sha256`）创建并初始化隔离 Git 仓库。
+    pub fn initialize_with_object_format(object_format: &str) -> Self {
+        Self::create(Arc::new(GitRuntime::new()), Some(object_format))
+    }
+
     /// 使用指定的 `GitRuntime` 创建并初始化一个空的隔离 Git 仓库。
     pub fn with_runtime(git_runtime: Arc<GitRuntime>) -> Self {
+        Self::create(git_runtime, None)
+    }
+
+    /// 按可选对象哈希格式构造临时目录并完成仓库初始化。
+    fn create(git_runtime: Arc<GitRuntime>, object_format: Option<&str>) -> Self {
         let seq = TEMP_REPO_COUNTER.fetch_add(1, Ordering::Relaxed);
         let raw_root =
             std::env::temp_dir().join(format!("spooky-git-test-{}-{seq}", std::process::id()));
@@ -163,7 +173,7 @@ impl TempGitRepo {
             runtime: git_runtime,
         };
 
-        repo.initialize();
+        repo.initialize(object_format);
         repo
     }
 
@@ -258,9 +268,14 @@ impl TempGitRepo {
         );
     }
 
-    /// 执行 `git init -b main` 并写入本地测试身份与跨平台换行符、禁用签名配置。
-    fn initialize(&self) {
-        self.run_sync(&["init", "-b", "main"]);
+    /// 执行 `git init`（可选 `--object-format`）并写入本地测试身份与跨平台换行符、禁用签名配置。
+    fn initialize(&self, object_format: Option<&str>) {
+        if let Some(format) = object_format {
+            let format_arg = format!("--object-format={format}");
+            self.run_sync(&["init", &format_arg, "-b", "main"]);
+        } else {
+            self.run_sync(&["init", "-b", "main"]);
+        }
 
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut configs = vec![

@@ -10,7 +10,10 @@ public struct HostEngine: Sendable {
     private let callbacks: RemoteCallbackHandler?
 
     /// 由应用传入运行环境与回调，测试可独立运行。
-    public init(transport: TransportRuntime = TransportRuntime(), callbacks: RemoteCallbackHandler? = nil) {
+    public init(
+        transport: TransportRuntime = TransportRuntime(localTrash: MacLocalTrashPort()),
+        callbacks: RemoteCallbackHandler? = nil
+    ) {
         self.transport = transport
         self.callbacks = callbacks
     }

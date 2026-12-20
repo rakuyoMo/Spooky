@@ -7,10 +7,16 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
-use spooky_core::files::{FileSnapshotEntry, PathInspection, RepositoryFileError, RepositoryFiles};
-use spooky_core::git::{GitExecutionError, GitRunner};
+use spooky_core::files::{
+    FileSnapshotEntry, LocalTrashPort, PathInspection, RepositoryFileError, RepositoryFiles,
+    RepositoryTrashResult,
+};
+use spooky_core::git::{GitError, GitExecutionError, GitRunner, TrashedItem};
+use spooky_core::ssh::SshError;
 
-use crate::git::{FfiGitCommandResult, FfiGitErrorKind, FfiGitRunner, format_git_error};
+use crate::git::{
+    FfiGitCommandResult, FfiGitErrorKind, FfiGitRunner, FfiTrashedItem, format_git_error,
+};
 use crate::runtime::FfiCancelToken;
 use crate::ssh::{FfiRemoteCommandResult, FfiSshErrorKind, format_ssh_error};
 
@@ -35,6 +41,42 @@ impl From<FfiPathInspection> for PathInspection {
             FfiPathInspection::Hook => Self::Hook,
         }
     }
+}
+
+/// 把整个仓库目录移进废纸篓结果的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiRepositoryTrashResult {
+    /// 已移进废纸篓。
+    Moved,
+
+    /// 目录已不存在，跳过。
+    Missing,
+
+    /// 是家目录、它的上级目录，或是卷、挂载点的顶层，没有移动。
+    Protected,
+}
+
+impl From<RepositoryTrashResult> for FfiRepositoryTrashResult {
+    fn from(result: RepositoryTrashResult) -> Self {
+        match result {
+            RepositoryTrashResult::Moved => Self::Moved,
+            RepositoryTrashResult::Missing => Self::Missing,
+            RepositoryTrashResult::Protected => Self::Protected,
+        }
+    }
+}
+
+/// 宿主侧实现的本机废纸篓访问端口回调接口。
+#[uniffi::export(callback_interface)]
+pub trait FfiLocalTrashPort: Send + Sync {
+    /// 把本机文件或目录移进废纸篓，返回与输入路径一一对应的转移记录。
+    fn move_to_trash(
+        &self,
+        paths: Vec<String>,
+    ) -> Result<Vec<FfiTrashedItem>, FfiRepositoryFileError>;
+
+    /// 把废纸篓中的项移回原处；缺少的上级目录由宿主实现一并建出。
+    fn put_back(&self, items: Vec<FfiTrashedItem>) -> Result<(), FfiRepositoryFileError>;
 }
 
 /// 批量文件读取快照返回的单条文件记录 FFI 表示。
@@ -175,6 +217,49 @@ impl From<RepositoryFileError> for FfiRepositoryFileError {
                 result: err.result.map(Into::into),
                 diagnostic: err.diagnostic,
             },
+        }
+    }
+}
+
+impl From<FfiRepositoryFileError> for RepositoryFileError {
+    fn from(error: FfiRepositoryFileError) -> Self {
+        match error {
+            FfiRepositoryFileError::UnsupportedPath => Self::UnsupportedPath,
+            FfiRepositoryFileError::TooLarge => Self::TooLarge,
+            FfiRepositoryFileError::TrashUnavailable => Self::TrashUnavailable,
+            FfiRepositoryFileError::TrashedItemsUnavailable => Self::TrashedItemsUnavailable,
+            FfiRepositoryFileError::DestinationExists => Self::DestinationExists,
+            FfiRepositoryFileError::NotFound { path } => Self::NotFound { path },
+            FfiRepositoryFileError::Io { message, path } => Self::Io { message, path },
+
+            FfiRepositoryFileError::Git {
+                result,
+                kind,
+                diagnostic,
+            } => Self::Execution(GitExecutionError::Git(GitError {
+                result: result.into(),
+                kind: kind.into(),
+                diagnostic,
+            })),
+
+            FfiRepositoryFileError::Ssh {
+                kind,
+                result,
+                diagnostic,
+            } => Self::Execution(GitExecutionError::Ssh(SshError::from_parts(
+                kind.into(),
+                result.map(Into::into),
+                diagnostic,
+            ))),
+        }
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for FfiRepositoryFileError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Io {
+            message: error.reason,
+            path: None,
         }
     }
 }
@@ -336,6 +421,68 @@ pub async fn repository_files_inspect(
 #[uniffi::export]
 pub fn repository_files_normalized(runner: Arc<FfiGitRunner>, path: String) -> String {
     RepositoryFiles::new(runner.inner().clone()).normalized(&path)
+}
+
+/// 把文件或目录移进工作区所在机器的废纸篓，并记进当前写操作的 `TrashLog`。
+#[uniffi::export]
+pub async fn repository_files_move_to_trash(
+    runner: Arc<FfiGitRunner>,
+    paths: Vec<String>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<Vec<FfiTrashedItem>, FfiRepositoryFileError> {
+    let cancel = cancel_token.inner();
+
+    run_file_task(runner.inner().clone(), move |files| async move {
+        files
+            .move_to_trash(&paths, &cancel)
+            .await
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+    .await
+}
+
+/// 把废纸篓里的项移回原处，缺少的上级目录一并建出；任何一项位置不明时返回 `TrashedItemsUnavailable`。
+#[uniffi::export]
+pub async fn repository_files_put_back(
+    runner: Arc<FfiGitRunner>,
+    items: Vec<FfiTrashedItem>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<(), FfiRepositoryFileError> {
+    let cancel = cancel_token.inner();
+    let core_items: Vec<TrashedItem> = items.into_iter().map(Into::into).collect();
+
+    run_file_task(runner.inner().clone(), move |files| async move {
+        files.put_back(&core_items, &cancel).await
+    })
+    .await
+}
+
+/// 将 `FfiLocalTrashPort` 回调接口适配为 `spooky_core::files::LocalTrashPort`。
+pub(crate) struct FfiLocalTrashPortAdapter {
+    /// 宿主侧提供的本机废纸篓回调实现。
+    inner: Box<dyn FfiLocalTrashPort>,
+}
+
+impl FfiLocalTrashPortAdapter {
+    /// 使用宿主侧废纸篓端口实现构造适配器实例。
+    pub(crate) fn new(inner: Box<dyn FfiLocalTrashPort>) -> Self {
+        Self { inner }
+    }
+}
+
+impl LocalTrashPort for FfiLocalTrashPortAdapter {
+    fn move_to_trash(&self, paths: &[String]) -> Result<Vec<TrashedItem>, RepositoryFileError> {
+        self.inner
+            .move_to_trash(paths.to_vec())
+            .map(|items| items.into_iter().map(Into::into).collect())
+            .map_err(Into::into)
+    }
+
+    fn put_back(&self, items: &[TrashedItem]) -> Result<(), RepositoryFileError> {
+        let ffi_items = items.iter().cloned().map(Into::into).collect();
+
+        self.inner.put_back(ffi_items).map_err(Into::into)
+    }
 }
 
 /// 在共享 Tokio 运行时上执行仓库文件任务并统一映射调度异常。
@@ -536,5 +683,79 @@ mod tests {
         )
         .await
         .expect("cleanup temp dir");
+    }
+
+    /// 内存桩实现的 `FfiLocalTrashPort`，用于验证 FFI 废纸篓回调往返。
+    struct StubFfiLocalTrashPort;
+
+    impl FfiLocalTrashPort for StubFfiLocalTrashPort {
+        fn move_to_trash(
+            &self,
+            paths: Vec<String>,
+        ) -> Result<Vec<FfiTrashedItem>, FfiRepositoryFileError> {
+            Ok(paths
+                .into_iter()
+                .map(|path| FfiTrashedItem {
+                    location: Some(format!("/Trash{path}")),
+                    path,
+                })
+                .collect())
+        }
+
+        fn put_back(&self, items: Vec<FfiTrashedItem>) -> Result<(), FfiRepositoryFileError> {
+            if items.iter().any(|item| item.location.is_none()) {
+                return Err(FfiRepositoryFileError::TrashedItemsUnavailable);
+            }
+
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn repository_files_trash_ffi_delegates_to_local_port_and_converts_results() {
+        assert_eq!(
+            FfiRepositoryTrashResult::from(RepositoryTrashResult::Moved),
+            FfiRepositoryTrashResult::Moved
+        );
+        assert_eq!(
+            FfiRepositoryTrashResult::from(RepositoryTrashResult::Missing),
+            FfiRepositoryTrashResult::Missing
+        );
+        assert_eq!(
+            FfiRepositoryTrashResult::from(RepositoryTrashResult::Protected),
+            FfiRepositoryTrashResult::Protected
+        );
+
+        let runtime = FfiGitRuntime::new();
+        runtime.set_local_trash_port(Some(Box::new(StubFfiLocalTrashPort)));
+
+        let trash_log = crate::git::FfiTrashLog::new();
+        let runner = runtime
+            .new_local_runner(
+                "/tmp/repo".to_owned(),
+                FfiProcessEnvironment {
+                    inherit_current: true,
+                    overrides: Vec::new(),
+                },
+                None,
+            )
+            .recording(Some(Arc::clone(&trash_log)), None);
+        let cancel = FfiCancelToken::new();
+
+        let moved = repository_files_move_to_trash(
+            Arc::clone(&runner),
+            vec!["/tmp/repo/a.txt".to_owned()],
+            Arc::clone(&cancel),
+        )
+        .await
+        .expect("ffi move_to_trash");
+
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].location.as_deref(), Some("/Trash/tmp/repo/a.txt"));
+        assert_eq!(trash_log.items(), moved);
+
+        repository_files_put_back(Arc::clone(&runner), moved, cancel)
+            .await
+            .expect("ffi put_back");
     }
 }

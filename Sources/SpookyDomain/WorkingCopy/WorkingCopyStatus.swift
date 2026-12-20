@@ -135,13 +135,12 @@ public struct StatusParseError: Error, Sendable, Equatable {
 }
 
 extension WorkingCopyStatus {
-    /// 一条完整的原始状态记录；重命名的第二个 NUL 路径属于同一记录。
-    package struct Record {
-        /// 包括末尾 NUL 的原始字节，模式、对象哈希与分数不经重组。
-        package let raw: Data
-
-        /// 分支头没有文件条目，其余记录保留已有严格解析结果。
-        package let entry: StatusEntry?
+    /// 从 FFI 工作区状态构造领域模型。
+    package init(ffi status: FfiWorkingCopyStatus) {
+        self.init(
+            branch: BranchStatus(ffi: status.branch),
+            entries: status.entries.map(StatusEntry.init(ffi:))
+        )
     }
 
     /// 解析 `git status --porcelain=v2 -z --branch` 的输出
@@ -152,73 +151,29 @@ extension WorkingCopyStatus {
 
         do {
             parsed = try SpookyCoreBindings.parseWorkingCopyStatus(output: output)
-        } catch FfiStatusParseError.InvalidRecord(let record) {
-            throw StatusParseError(record: record)
+        } catch let error as FfiStatusParseError {
+            throw StatusParseError(ffi: error)
         }
 
-        self.init(
-            branch: BranchStatus(ffi: parsed.branch),
-            entries: parsed.entries.map(StatusEntry.init(ffi:))
-        )
-    }
-
-    /// 请求生产者生成 NUL 分隔的状态输出，再使用同一解析器处理。
-    package static func load(
-        from transport: some GitTransportPort,
-        collapsesUntrackedDirectories: Bool,
-        options: ExecutionOptions
-    ) async throws -> Self {
-        let result = try await transport.execute(
-            [
-                "status",
-                "--porcelain=v2",
-                "-z",
-                "--branch",
-                collapsesUntrackedDirectories ? "--untracked-files=normal" : "--untracked-files=all",
-            ],
-            input: nil,
-            options: options,
-            onOutput: nil
-        )
-
-        return try WorkingCopyStatus(porcelainV2: result.standardOutput)
-    }
-
-    /// 先验证整份输出，再供状态展示或精确文件快照过滤使用。
-    package static func records(in output: Data) throws -> (branch: BranchStatus, records: [Record]) {
-        let parsed: FfiWorkingCopyStatusRecords
-
-        do {
-            parsed = try SpookyCoreBindings.parseWorkingCopyStatusRecords(output: output)
-        } catch FfiStatusParseError.InvalidRecord(let record) {
-            throw StatusParseError(record: record)
-        }
-
-        // 按 Rust 返回的字节偏移从原始输出直接切片，确保 Data 从 0 开始且避免经 FFI 重复拷贝原始字节。
-        let records: [Record] = try output.withUnsafeBytes { buffer in
-            try parsed.records.map { item in
-                let start = Int(item.rawStart)
-                let count = Int(item.rawLen)
-
-                guard let base = buffer.baseAddress, start >= 0, count >= 0, start <= buffer.count - count else {
-                    throw StatusParseError(record: item.entry?.path ?? "")
-                }
-
-                let raw = count > 0 ? Data(bytes: base + start, count: count) : Data()
-
-                return Record(raw: raw, entry: item.entry.map(StatusEntry.init(ffi:)))
-            }
-        }
-
-        return (BranchStatus(ffi: parsed.branch), records)
+        self.init(ffi: parsed)
     }
 }
 
-// MARK: - Private
+// MARK: - FFI
+
+extension StatusParseError {
+    /// 从 FFI 状态解析错误构造领域模型。
+    package init(ffi error: FfiStatusParseError) {
+        switch error {
+        case .InvalidRecord(let record):
+            self.init(record: record)
+        }
+    }
+}
 
 extension BranchStatus {
     /// 从 FFI 分支状态构造领域模型。
-    fileprivate init(ffi branch: FfiBranchStatus) {
+    package init(ffi branch: FfiBranchStatus) {
         self.init(
             head: branch.head,
             oid: branch.oid,
@@ -230,8 +185,34 @@ extension BranchStatus {
 }
 
 extension FileChange {
+    /// 转换为 Rust FFI 文件变化枚举。
+    package var ffiValue: FfiFileChange {
+        switch self {
+        case .modified:
+            .modified
+
+        case .typeChanged:
+            .typeChanged
+
+        case .added:
+            .added
+
+        case .deleted:
+            .deleted
+
+        case .renamed:
+            .renamed
+
+        case .copied:
+            .copied
+
+        case .unmerged:
+            .unmerged
+        }
+    }
+
     /// 从 FFI 文件变化枚举构造领域模型。
-    fileprivate init(ffi change: FfiFileChange) {
+    package init(ffi change: FfiFileChange) {
         switch change {
         case .modified:
             self = .modified
@@ -258,8 +239,28 @@ extension FileChange {
 }
 
 extension StatusEntry.Kind {
+    /// 转换为 Rust FFI 状态条目类别枚举。
+    package var ffiValue: FfiStatusEntryKind {
+        switch self {
+        case .tracked:
+            .tracked
+
+        case .conflicted:
+            .conflicted
+
+        case .untracked:
+            .untracked
+
+        case .ignored:
+            .ignored
+
+        case .unchanged:
+            .unchanged
+        }
+    }
+
     /// 从 FFI 状态条目类别枚举构造领域模型。
-    fileprivate init(ffi kind: FfiStatusEntryKind) {
+    package init(ffi kind: FfiStatusEntryKind) {
         switch kind {
         case .tracked:
             self = .tracked
@@ -280,8 +281,20 @@ extension StatusEntry.Kind {
 }
 
 extension StatusEntry {
+    /// 转换为 Rust FFI 状态条目记录。
+    package var ffiValue: FfiStatusEntry {
+        FfiStatusEntry(
+            kind: kind.ffiValue,
+            path: path,
+            originalPath: originalPath,
+            staged: staged?.ffiValue,
+            unstaged: unstaged?.ffiValue,
+            conflict: conflict?.ffiValue
+        )
+    }
+
     /// 从 FFI 状态条目构造领域模型。
-    fileprivate init(ffi entry: FfiStatusEntry) {
+    package init(ffi entry: FfiStatusEntry) {
         self.init(
             kind: Kind(ffi: entry.kind),
             path: entry.path,

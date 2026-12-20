@@ -17,7 +17,7 @@ struct TemporaryRepository: Sendable {
     /// 创建独占目录，路径覆盖特殊字符；派生执行器共享注入的运行环境。
     ///
     /// - Parameter transport: 仓库共用的调度、缓存与诊断端口。
-    init(transport: TransportRuntime = TransportRuntime()) throws {
+    init(transport: TransportRuntime = TransportRuntime(localTrash: MacLocalTrashPort())) throws {
         self.transport = transport
 
         directory = FileManager.default.temporaryDirectory

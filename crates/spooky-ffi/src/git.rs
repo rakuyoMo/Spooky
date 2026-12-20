@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use spooky_core::callback::CallbackHandler;
+use spooky_core::files::LocalTrashPort;
 use spooky_core::foundation::DiagnosticsSink;
 use spooky_core::git::{
     self, GitCommandResult, GitErrorKind, GitExecutionError, GitExecutionOptions, GitLocation,
@@ -19,6 +20,7 @@ use spooky_core::process::ProcessTerminationStatus;
 use spooky_core::ssh;
 
 use crate::callback::{FfiCallbackHandler, FfiCallbackHandlerAdapter};
+use crate::files::{FfiLocalTrashPort, FfiLocalTrashPortAdapter};
 use crate::foundation::{FfiDiagnosticsSink, FfiDiagnosticsSinkAdapter};
 use crate::process::{FfiOutputMode, FfiProcessEnvironment, FfiTerminationStatus};
 use crate::runtime::FfiCancelToken;
@@ -212,6 +214,33 @@ impl From<GitErrorKind> for FfiGitErrorKind {
             GitErrorKind::OutputLimitExceeded => Self::OutputLimitExceeded,
             GitErrorKind::ProcessIoFailed => Self::ProcessIoFailed,
             GitErrorKind::CommandFailed => Self::CommandFailed,
+        }
+    }
+}
+
+impl From<FfiGitErrorKind> for GitErrorKind {
+    fn from(kind: FfiGitErrorKind) -> Self {
+        match kind {
+            FfiGitErrorKind::LaunchFailed => Self::LaunchFailed,
+            FfiGitErrorKind::NotRepository => Self::NotRepository,
+            FfiGitErrorKind::NotWorkingTree => Self::NotWorkingTree,
+            FfiGitErrorKind::PathUnavailable => Self::PathUnavailable,
+            FfiGitErrorKind::UnsafeRepository => Self::UnsafeRepository,
+            FfiGitErrorKind::IndexLocked => Self::IndexLocked,
+            FfiGitErrorKind::PushRejected => Self::PushRejected,
+            FfiGitErrorKind::AuthenticationFailed => Self::AuthenticationFailed,
+            FfiGitErrorKind::RemoteNotFound => Self::RemoteNotFound,
+            FfiGitErrorKind::ConnectionTimedOut => Self::ConnectionTimedOut,
+            FfiGitErrorKind::ConnectionUnavailable => Self::ConnectionUnavailable,
+            FfiGitErrorKind::NoUpstream => Self::NoUpstream,
+            FfiGitErrorKind::BranchNotMerged => Self::BranchNotMerged,
+            FfiGitErrorKind::LocalChanges => Self::LocalChanges,
+            FfiGitErrorKind::SigningFailed => Self::SigningFailed,
+            FfiGitErrorKind::LfsUnavailable => Self::LfsUnavailable,
+            FfiGitErrorKind::Cancelled => Self::Cancelled,
+            FfiGitErrorKind::OutputLimitExceeded => Self::OutputLimitExceeded,
+            FfiGitErrorKind::ProcessIoFailed => Self::ProcessIoFailed,
+            FfiGitErrorKind::CommandFailed => Self::CommandFailed,
         }
     }
 }
@@ -602,6 +631,14 @@ impl FfiGitRuntime {
         self.inner.set_credential_scopes(scopes);
     }
 
+    /// 注册或清除本机废纸篓访问端口。
+    pub fn set_local_trash_port(&self, port: Option<Box<dyn FfiLocalTrashPort>>) {
+        let adapter = port
+            .map(|inner| Arc::new(FfiLocalTrashPortAdapter::new(inner)) as Arc<dyn LocalTrashPort>);
+
+        self.inner.set_local_trash_port(adapter);
+    }
+
     /// 返回当前不可变只读结果缓存中的条目数量。
     pub fn immutable_cache_count(&self) -> u64 {
         self.inner.immutable_cache().len() as u64
@@ -944,7 +981,7 @@ fn map_git_join_error(error: tokio::task::JoinError) -> FfiGitExecutionError {
 }
 
 /// 将 `FfiTerminationStatus` 转换回核心进程终止状态枚举。
-fn core_termination_status(status: FfiTerminationStatus) -> ProcessTerminationStatus {
+pub(crate) fn core_termination_status(status: FfiTerminationStatus) -> ProcessTerminationStatus {
     match status {
         FfiTerminationStatus::Exited(code) => ProcessTerminationStatus::Exited(code),
         FfiTerminationStatus::Signaled(signal) => ProcessTerminationStatus::Signaled(signal),

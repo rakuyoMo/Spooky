@@ -224,6 +224,64 @@ package enum RustErrorMapping {
         }
     }
 
+    /// 将 Rust FFI 工作区服务错误映射回既有 Swift 领域与服务错误类型。
+    package static func mapWorkingCopyServiceError(_ error: any Error) -> any Error {
+        guard let ffiError = error as? FfiWorkingCopyServiceError else {
+            return error
+        }
+
+        switch ffiError {
+        case .Execution(let error):
+            return mapGitExecutionError(error)
+
+        case .File(let error):
+            return mapRepositoryFileError(error)
+
+        case .StatusParse(let error):
+            return StatusParseError(ffi: error)
+
+        case .WorkingCopy(let error):
+            return WorkingCopyError(ffi: error)
+
+        case .PatchPreimageMismatch(let paths):
+            return WorkingCopyFileError.patchPreimageMismatch(paths)
+
+        case .DestinationExists:
+            return WorkingCopyFileError.destinationExists
+
+        case .ConflictVersionUnavailable:
+            return ConflictResolutionError.versionUnavailable
+
+        case .MalformedOutput(let context):
+            return RepositoryReadError.malformedOutput(context)
+
+        case .InvalidQuery:
+            return RepositoryReadError.invalidQuery
+
+        case .UndoRepositoryChanged:
+            return RepositoryUndoError.repositoryChanged
+
+        case .UndoTrashedItemsUnavailable:
+            return RepositoryUndoError.trashedItemsUnavailable
+
+        case .FileDeletion(let removed, let removedAll, let execution, let file, let diagnostic):
+            let underlying: any Error =
+                if let execution {
+                    mapGitExecutionError(execution)
+                } else if let file {
+                    mapRepositoryFileError(file)
+                } else {
+                    fileIoError(message: diagnostic ?? "file deletion failed", path: nil)
+                }
+
+            return FileDeletionError(
+                removed: removed,
+                removedAll: removedAll,
+                underlying: underlying
+            )
+        }
+    }
+
     /// 将 Rust FFI SSH 错误分类映射为领域层 ``RemoteConnectionError/Kind``。
     package static func mapSshErrorKind(_ kind: FfiSshErrorKind) -> RemoteConnectionError.Kind {
         switch kind {

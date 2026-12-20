@@ -16,6 +16,10 @@ use crate::ssh::{RemoteFileRecord, SshError, SshErrorKind, SshOperationError, Ss
 #[cfg(test)]
 mod tests;
 
+pub mod trash;
+
+pub use trash::{LocalTrashPort, RepositoryTrashResult};
+
 /// 远端批量读取时随记录内联取回的内容总字节上限（16 MiB）。
 pub const INLINE_READ_BUDGET: u64 = 16 * 1024 * 1024;
 
@@ -858,14 +862,14 @@ fn map_ssh_error(error: SshOperationError) -> RepositoryFileError {
 }
 
 /// 构造远端连接尚未就绪时的统一传输不可用错误。
-fn remote_unavailable_error() -> RepositoryFileError {
+pub(super) fn remote_unavailable_error() -> RepositoryFileError {
     RepositoryFileError::Execution(GitExecutionError::Ssh(SshError::new(
         SshErrorKind::Unavailable,
     )))
 }
 
 /// 构造协作取消错误。
-fn cancelled_error(operation: &str) -> RepositoryFileError {
+pub(super) fn cancelled_error(operation: &str) -> RepositoryFileError {
     RepositoryFileError::Execution(GitExecutionError::Git(GitError::cancelled(&[
         operation.to_owned()
     ])))
