@@ -35,7 +35,6 @@ use super::runtime::HostingRuntime;
 use super::types::{
     DeviceAuthorization, HostingAuthentication, HostingInstance, HostingIssue, HostingOwner,
     HostingRepository, HostingService, HostingUser, HostingVisibility, OAuthToken,
-    RawHostingResponse,
 };
 
 /// 固定有效测试 CA 根证书（DER，ECDSA P-256，SAN 含 `localhost` 与 `127.0.0.1`，2020–2099 有效）。
@@ -448,7 +447,7 @@ fn read_http1_request<S: Read>(stream: &mut S) -> Option<CapturedRequest> {
 type MockHandler = Box<dyn Fn(&HttpRequest) -> Result<HttpResponse, HostingError> + Send + Sync>;
 
 /// 内存 HTTP 传输替身，用于托管协议层与认证流程的确定性测试。
-struct MockHttpTransport {
+pub(super) struct MockHttpTransport {
     /// 已发出的请求列表。
     requests: Mutex<Vec<HttpRequest>>,
 
@@ -458,7 +457,7 @@ struct MockHttpTransport {
 
 impl MockHttpTransport {
     /// 使用固定处理闭包构造替身。
-    fn with_handler<F>(handler: F) -> Arc<Self>
+    pub(super) fn with_handler<F>(handler: F) -> Arc<Self>
     where
         F: Fn(&HttpRequest) -> Result<HttpResponse, HostingError> + Send + Sync + 'static,
     {
@@ -472,7 +471,7 @@ impl MockHttpTransport {
     }
 
     /// 使用按次消费的响应序列构造替身（最后一项在队列仅剩一项时不会自动弹出，或按需排队）。
-    fn with_sequence(items: Vec<Result<HttpResponse, HostingError>>) -> Arc<Self> {
+    pub(super) fn with_sequence(items: Vec<Result<HttpResponse, HostingError>>) -> Arc<Self> {
         let mut handlers: VecDeque<MockHandler> = VecDeque::new();
 
         for item in items {
@@ -486,7 +485,7 @@ impl MockHttpTransport {
     }
 
     /// 替换当前响应处理器并清空历史请求。
-    fn reset<F>(&self, handler: F)
+    pub(super) fn reset<F>(&self, handler: F)
     where
         F: Fn(&HttpRequest) -> Result<HttpResponse, HostingError> + Send + Sync + 'static,
     {
@@ -497,7 +496,7 @@ impl MockHttpTransport {
     }
 
     /// 替换当前按次序返回的响应队列并清空历史请求。
-    fn reset_sequence(&self, items: Vec<Result<HttpResponse, HostingError>>) {
+    pub(super) fn reset_sequence(&self, items: Vec<Result<HttpResponse, HostingError>>) {
         self.requests.lock().expect("lock requests").clear();
         let mut guard = self.handlers.lock().expect("lock handlers");
         guard.clear();
@@ -508,12 +507,12 @@ impl MockHttpTransport {
     }
 
     /// 获取已发出请求的快照。
-    fn sent_requests(&self) -> Vec<HttpRequest> {
+    pub(super) fn sent_requests(&self) -> Vec<HttpRequest> {
         self.requests.lock().expect("lock requests").clone()
     }
 
     /// 返回已发出请求的数量。
-    fn request_count(&self) -> usize {
+    pub(super) fn request_count(&self) -> usize {
         self.requests.lock().expect("lock requests").len()
     }
 }
@@ -642,7 +641,7 @@ impl DiagnosticsSink for MemoryDiagnosticsSink {
 }
 
 /// 构造 JSON 响应的测试辅助方法。
-fn json_response(status: u16, headers: Vec<(&str, &str)>, json: &str) -> HttpResponse {
+pub(super) fn json_response(status: u16, headers: Vec<(&str, &str)>, json: &str) -> HttpResponse {
     HttpResponse::new(
         status,
         headers
@@ -1541,7 +1540,7 @@ fn hosting_client_repositories_members_issues_and_raw_channels() {
             }]
         );
 
-        // GitLab：命名空间排序、新建项目、成员仅留 active、Issue 用 iid、raw_send & raw_perform。
+        // GitLab：命名空间排序、新建项目、成员仅留 active、Issue 用 iid。
         let gl_runtime = Arc::new(HostingRuntime::with_transport(
             Arc::clone(&transport) as Arc<dyn HttpTransport>,
         ));
@@ -1621,37 +1620,6 @@ fn hosting_client_repositories_members_issues_and_raw_channels() {
                 title: "文档".to_owned(),
             }]
         );
-
-        // raw_send 与 raw_perform。
-        transport.reset(|_| {
-            Ok(json_response(
-                200,
-                vec![("Link", r#"<https://gitlab.com/api/v4/x?page=9>; rel="next""#)],
-                r#"{"ok":true}"#,
-            ))
-        });
-        let raw = gl_client
-            .raw_send(
-                "GET",
-                "projects/g%2Fp/notes",
-                &[("page".to_owned(), "1".to_owned())],
-                None,
-                CancelToken::new(),
-            )
-            .await
-            .expect("raw send");
-        assert_eq!(
-            raw,
-            RawHostingResponse {
-                body: br#"{"ok":true}"#.to_vec(),
-                next_page: Some(9),
-            }
-        );
-
-        gl_client
-            .raw_perform("DELETE", "projects/g%2Fp/notes/1", None, CancelToken::new())
-            .await
-            .expect("raw perform");
 
         // 响应 JSON 缺字段时返回 Incompatible。
         transport.reset(|_| Ok(json_response(200, Vec::new(), r#"{"id":1}"#)));

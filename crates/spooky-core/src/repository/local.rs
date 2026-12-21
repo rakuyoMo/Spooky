@@ -8,7 +8,22 @@ use std::path::Path;
 use crate::git::{
     GitCommandResult, GitError, GitErrorKind, GitExecutionError, GitExecutionOptions, GitRunner,
 };
+use crate::process::{
+    DEFAULT_CANCELLATION_GRACE_MS, DEFAULT_STDERR_LIMIT, DEFAULT_STDOUT_LIMIT, EnvOverride,
+    LocalProcessRequest, OutputMode, ProcessEnvironment, ProcessFailureKind, ProcessStdin,
+    ProcessTerminationStatus, execute_local_process,
+};
 use crate::runtime::CancelToken;
+
+/// 探测到的本机 Git 程序版本及去前缀的原文输出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedGitProgram {
+    /// 解析出的数值版本。
+    pub version: GitVersion,
+
+    /// 去掉 `git version ` 前缀并裁剪空白后的原文。
+    pub version_text: String,
+}
 
 /// Git 版本的数值部分，兼容 Apple Git 与 Git for Windows 的附加版本说明。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,6 +71,19 @@ impl GitVersion {
             major,
             minor,
             patch,
+        })
+    }
+
+    /// 解析 `git --version` 输出并附带去掉 `git version ` 前缀的版本原文。
+    pub fn parse_with_text(output: &[u8]) -> Option<ProbedGitProgram> {
+        let version = Self::parse(output)?;
+        let text = String::from_utf8_lossy(output)
+            .trim()
+            .replacen("git version ", "", 1);
+
+        Some(ProbedGitProgram {
+            version,
+            version_text: text,
         })
     }
 }
@@ -215,6 +243,79 @@ pub async fn open_local_repository(
     }
 
     resolve_outcome.expect("resolve task completed")
+}
+
+/// 运行指定路径的 `<path> --version` 探测本机 Git 程序；不可执行或输出无效时返回 `None`。
+pub async fn probe_git_program(path: &str, cancel: CancelToken) -> Option<ProbedGitProgram> {
+    if !is_executable_file(path) {
+        return None;
+    }
+
+    let request = LocalProcessRequest {
+        executable: path.to_owned(),
+        arguments: vec!["--version".to_owned()],
+        working_directory: None,
+        environment: ProcessEnvironment {
+            inherit_current: true,
+            overrides: vec![
+                EnvOverride {
+                    key: "LANG".to_owned(),
+                    value: Some("en_US.UTF-8".to_owned()),
+                },
+                EnvOverride {
+                    key: "LC_ALL".to_owned(),
+                    value: Some("en_US.UTF-8".to_owned()),
+                },
+            ],
+        },
+        stdin: ProcessStdin::None,
+        output_mode: OutputMode::Buffered,
+        stdout_limit: DEFAULT_STDOUT_LIMIT,
+        stderr_limit: DEFAULT_STDERR_LIMIT,
+        cancellation_grace_ms: DEFAULT_CANCELLATION_GRACE_MS,
+    };
+
+    let result = execute_local_process(request, cancel, None).await;
+
+    if result.is_cancelled
+        || result.failure_kind != ProcessFailureKind::None
+        || result.termination != Some(ProcessTerminationStatus::Exited(0))
+    {
+        return None;
+    }
+
+    GitVersion::parse_with_text(&result.stdout)
+}
+
+/// 读取当前 `GitRunner` 对应的 `git --version` 裁剪文本。
+pub async fn local_git_version(
+    runner: &GitRunner,
+    cancel: CancelToken,
+) -> Result<String, GitExecutionError> {
+    let args = vec!["--version".to_owned()];
+    let output = runner.run(&args, None, cancel).await?;
+
+    Ok(String::from_utf8_lossy(&output).trim().to_owned())
+}
+
+/// 查询指定目录对应的 `--absolute-git-dir`；输出为空时返回 `None`。
+pub async fn absolute_git_dir(
+    runner: &GitRunner,
+    path: &str,
+    cancel: CancelToken,
+) -> Result<Option<String>, GitExecutionError> {
+    let args = vec![
+        "-C".to_owned(),
+        path.to_owned(),
+        "rev-parse".to_owned(),
+        "--absolute-git-dir".to_owned(),
+    ];
+
+    let output = runner.run(&args, None, cancel).await?;
+    let text = String::from_utf8_lossy(&output);
+    let trimmed = text.trim_matches(['\r', '\n']);
+
+    Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
 }
 
 /// 校验路径是否为本机绝对路径（Unix 以 `'/'` 开头，Windows 为盘符根或 UNC 根）。
@@ -496,5 +597,68 @@ mod tests {
         assert_eq!(parse_worktree_toplevel(b"true\nrelative/path\n"), None);
         assert_eq!(parse_worktree_toplevel(b"true\n/tmp/repo"), None);
         assert_eq!(parse_worktree_toplevel(b"true\n/tmp/\xff\n"), None);
+    }
+
+    #[test]
+    fn parse_with_text_strips_single_prefix_and_trims() {
+        let probed = GitVersion::parse_with_text(b"  git version 2.50.1 (Apple Git-155)\n")
+            .expect("valid version");
+
+        assert_eq!(
+            probed,
+            ProbedGitProgram {
+                version: GitVersion {
+                    major: 2,
+                    minor: 50,
+                    patch: 1,
+                },
+                version_text: "2.50.1 (Apple Git-155)".to_owned(),
+            }
+        );
+
+        assert_eq!(GitVersion::parse_with_text(b"not git"), None);
+    }
+
+    #[test]
+    fn probe_git_program_local_git_version_and_absolute_git_dir_work() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current_thread runtime");
+
+        runtime.block_on(async {
+            let repo = crate::git::test_support::TempGitRepo::new();
+            let missing = repo.path().join("missing-git");
+
+            assert_eq!(
+                probe_git_program(&missing.to_string_lossy(), CancelToken::new()).await,
+                None
+            );
+
+            let probed = probe_git_program(repo.git_executable(), CancelToken::new())
+                .await
+                .expect("probe real git");
+            assert!(probed.version >= GitVersion::MINIMUM);
+            assert!(!probed.version_text.is_empty());
+
+            let runner = repo.runner();
+            let version_str = local_git_version(&runner, CancelToken::new())
+                .await
+                .expect("local git version");
+            assert!(version_str.starts_with("git version "));
+
+            let sub = repo.path().join("sub");
+            std::fs::create_dir_all(&sub).expect("create sub");
+
+            let git_dir = absolute_git_dir(&runner, &sub.to_string_lossy(), CancelToken::new())
+                .await
+                .expect("absolute git dir")
+                .expect("non-empty git dir");
+
+            assert_eq!(
+                std::path::Path::new(&git_dir),
+                repo.path().join(".git").as_path()
+            );
+        });
     }
 }

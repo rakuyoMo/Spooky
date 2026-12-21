@@ -230,13 +230,3 @@ impl fmt::Debug for DeviceAuthorization {
             .finish()
     }
 }
-
-/// 原始 API 响应体与分页下一页页码。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RawHostingResponse {
-    /// 原始响应字节。
-    pub body: Vec<u8>,
-
-    /// 解析 `Link` 响应头得到的下一页页码；无下一页时为 `None`。
-    pub next_page: Option<i64>,
-}

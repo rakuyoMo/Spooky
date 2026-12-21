@@ -23,7 +23,7 @@ use super::http::{HttpRequest, HttpResponse};
 use super::runtime::HostingRuntime;
 use super::types::{
     HostingAuthentication, HostingInstance, HostingIssue, HostingOwner, HostingRepository,
-    HostingService, HostingUser, HostingVisibility, RawHostingResponse,
+    HostingService, HostingUser, HostingVisibility,
 };
 
 /// 每次请求前获取访问令牌的异步提供方抽象（由调用方负责缓存与到期续期）。
@@ -224,7 +224,7 @@ impl HostingClient {
             HostingService::GitLab => gitlab_project_path(project),
         };
 
-        match self.raw_perform("GET", &path, None, cancel).await {
+        match self.perform_no_body("GET", &path, None, cancel).await {
             Ok(()) => Ok(true),
             Err(HostingError::NotFound(_)) => Ok(false),
             Err(err) => Err(err),
@@ -413,7 +413,11 @@ impl HostingClient {
     }
 
     /// 读取纯文本响应体（如作业日志）；遇到 3xx 重定向时以不带任何令牌与自定义头的全新请求读取目标地址。
-    pub async fn text(&self, path: &str, cancel: CancelToken) -> Result<String, HostingError> {
+    pub(super) async fn text(
+        &self,
+        path: &str,
+        cancel: CancelToken,
+    ) -> Result<String, HostingError> {
         let known_path = self.known_gitlab_project_path(path);
         let token = self.token_provider.token(cancel.clone()).await?;
         let mut request = self.make_request("GET", &known_path, &[], None, &token)?;
@@ -472,26 +476,8 @@ impl HostingClient {
         Ok(String::from_utf8_lossy(&http.body).into_owned())
     }
 
-    /// 原始请求通道：执行完整的令牌注入、GitLab `%2F` 404 编号回退、状态校验与诊断记录，返回原始字节与下一页页码。
-    pub async fn raw_send(
-        &self,
-        method: &str,
-        path: &str,
-        query: &[(String, String)],
-        body: Option<Vec<u8>>,
-        cancel: CancelToken,
-    ) -> Result<RawHostingResponse, HostingError> {
-        let http = self.perform_raw(method, path, query, body, cancel).await?;
-        let next = next_page(&http);
-
-        Ok(RawHostingResponse {
-            body: http.body,
-            next_page: next,
-        })
-    }
-
-    /// 无返回值原始请求通道：执行请求并校验 2xx 状态码。
-    pub async fn raw_perform(
+    /// 无返回值请求通道：执行请求并校验 2xx 状态码。
+    pub(super) async fn perform_no_body(
         &self,
         method: &str,
         path: &str,
@@ -503,7 +489,7 @@ impl HostingClient {
     }
 
     /// 发送请求并反序列化 JSON 响应体，同时返回分页下一页页码。
-    async fn send_json<T: DeserializeOwned>(
+    pub(super) async fn send_json<T: DeserializeOwned>(
         &self,
         method: &str,
         path: &str,
@@ -751,6 +737,42 @@ pub(crate) fn now_epoch_secs() -> f64 {
 /// 辅助函数：将解码失败的响应体原文提取后包装为 `Incompatible` 错误。
 pub(crate) fn incompatible_body_error(data: &[u8]) -> HostingError {
     HostingError::Incompatible(message_in(data))
+}
+
+/// 序列化 JSON 请求体，失败时归类为协议不兼容错误。
+pub(super) fn serialize_json<T: Serialize>(value: &T) -> Result<Vec<u8>, HostingError> {
+    serde_json::to_vec(value).map_err(|err| HostingError::Incompatible(err.to_string()))
+}
+
+/// 校验检查项外链：须是不含未编码空白、控制字符或非法 URI 字符的带主机名 HTTP(S) 绝对地址。
+pub(super) fn check_web_url(raw: Option<&str>) -> Option<String> {
+    let text = raw?;
+
+    let has_invalid_char = text.bytes().any(|b| {
+        b <= 0x20
+            || b >= 0x7F
+            || matches!(
+                b,
+                b'"' | b'<' | b'>' | b'\\' | b'^' | b'`' | b'{' | b'|' | b'}'
+            )
+    });
+
+    if has_invalid_char {
+        return None;
+    }
+
+    let parsed = Url::parse(text).ok()?;
+    let scheme = parsed.scheme();
+
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+
+    Some(parsed.into())
 }
 
 /// GitHub `GET /user` 响应字段。

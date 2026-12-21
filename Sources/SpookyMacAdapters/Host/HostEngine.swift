@@ -125,8 +125,10 @@ public struct HostEngine: Sendable {
         let executable = transport.localSettings.gitExecutable
 
         do {
-            let output = try await GitRunner(location: .local(path: NSHomeDirectory()), transport: transport).run(["--version"])
-            let version = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let version = try await GitRunner(
+                location: .local(path: NSHomeDirectory()),
+                transport: transport
+            ).localGitVersion()
             return (executable, .success(version))
         } catch {
             return (executable, .failure(error))

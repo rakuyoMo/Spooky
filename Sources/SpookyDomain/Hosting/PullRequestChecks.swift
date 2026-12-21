@@ -41,58 +41,6 @@ public enum PullRequestCheckState: String, Sendable, Hashable, CaseIterable {
     }
 }
 
-// MARK: - Service States
-
-extension PullRequestCheckState {
-    /// GitHub 检查运行的状态：结束了的看结论，其余按是否已开始运行。
-    ///
-    /// - Parameters:
-    ///   - status: `completed`、`in_progress`，或 `queued`、`waiting`、`requested`、`pending` 这些还没开始的状态。
-    ///   - conclusion: 结束后的结论；还没结束时为 nil。
-    package init(githubStatus status: String, conclusion: String?) {
-        guard status == "completed" else {
-            self = status == "in_progress" ? .running : .pending
-            return
-        }
-
-        self =
-            switch conclusion {
-            case "success": .success
-            case "failure", "timed_out", "startup_failure": .failure
-            case "cancelled": .cancelled
-            case "skipped": .skipped
-            case "action_required": .manual
-            default: .neutral
-            }
-    }
-
-    /// GitHub 提交状态：`success`、`pending`，或算作失败的 `failure` 与 `error`。
-    package init(githubState state: String) {
-        self =
-            switch state {
-            case "success": .success
-            case "pending": .pending
-            case "failure", "error": .failure
-            default: .neutral
-            }
-    }
-
-    /// GitLab 流水线或作业的状态；`canceling` 与取消完成一样算被取消。
-    package init(gitlabStatus status: String) {
-        self =
-            switch status {
-            case "success": .success
-            case "failed": .failure
-            case "canceled", "canceling": .cancelled
-            case "skipped": .skipped
-            case "manual": .manual
-            case "running": .running
-            case "created", "waiting_for_resource", "preparing", "waiting_for_callback", "pending", "scheduled": .pending
-            default: .neutral
-            }
-    }
-}
-
 // MARK: - PullRequestCheck
 
 /// 请求 CI/CD 里的一项：GitHub 的检查运行或提交状态，GitLab 流水线里的一个作业。

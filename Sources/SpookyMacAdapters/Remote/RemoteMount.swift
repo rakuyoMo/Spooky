@@ -79,14 +79,9 @@ public struct RemoteMountLocator: Sendable {
         guard
             let local = mount.localURL(for: path),
             let localGitDirectory = localGitDirectory(of: local, through: mount),
-            let output = try? await runner.run(["-C", path, "rev-parse", "--absolute-git-dir"])
+            let gitDirectory = try? await runner.absoluteGitDirectory(at: path),
+            gitDirectory.hasPrefix("/")
         else { return false }
-
-        let gitDirectory = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)
-
-        guard gitDirectory.hasPrefix("/") else {
-            return false
-        }
 
         let marker = markerPrefix + UUID().uuidString
         let remoteMarker = gitDirectory + "/" + marker

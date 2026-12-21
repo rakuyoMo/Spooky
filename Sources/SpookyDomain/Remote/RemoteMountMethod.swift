@@ -217,22 +217,4 @@ public struct RemoteRecoverySnapshot: Sendable, Equatable {
         self.checkedAt = checkedAt
         self.remoteReferences = remoteReferences
     }
-
-    /// 解析 `for-each-ref --format=%(refname)%00%(objectname)` 的输出：每行一个引用名、NUL、对象标识。
-    package static func parseReferences(_ data: Data) throws -> [String: String] {
-        var references: [String: String] = [:]
-
-        for line in data.split(separator: 10) {
-            let fields = line.split(separator: 0, omittingEmptySubsequences: false)
-            let object = fields.count == 2 ? String(decoding: fields[1], as: UTF8.self) : ""
-
-            guard fields.count == 2, !fields[0].isEmpty, GitObjectID.isValid(object) else {
-                throw RepositoryReadError.malformedOutput("for-each-ref")
-            }
-
-            references[String(decoding: fields[0], as: UTF8.self)] = object
-        }
-
-        return references
-    }
 }

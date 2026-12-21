@@ -1,4 +1,4 @@
-//! 跨平台托管服务运行时、REST API 客户端、认证流程与 HTTP 回调端口的 UniFFI 导出层。
+//! 跨平台托管服务运行时、REST API 客户端、Pull Request / Merge Request、CI/CD 与认证流程的 UniFFI 导出层。
 
 #![allow(clippy::result_large_err)]
 
@@ -13,14 +13,20 @@ use spooky_core::hosting::{
     DeviceAuthorization, DeviceFlowSleeper, GitHubDeviceFlow, GitLabPasswordGrant,
     HostingAuthentication, HostingClient, HostingError, HostingInstance, HostingIssue,
     HostingOwner, HostingRepository, HostingRuntime, HostingService, HostingUser,
-    HostingVisibility, HttpRequest, HttpResponse, HttpTransport, OAuthToken, RawHostingResponse,
-    StaticTokenProvider, TokenProvider, encoded_segment, github_repository_path,
-    gitlab_project_path,
+    HostingVisibility, HttpRequest, HttpResponse, HttpTransport, OAuthToken, PullRequest,
+    PullRequestCheck, PullRequestDraft, PullRequestId, PullRequestMergeMethod, StaticTokenProvider,
+    TokenProvider,
 };
 use spooky_core::runtime::CancelToken;
 use tokio::sync::oneshot;
 
 use crate::runtime::FfiCancelToken;
+
+pub mod pull_requests;
+pub mod repo_pull_requests;
+
+pub use pull_requests::*;
+pub use repo_pull_requests::*;
 
 /// 托管服务类型的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -214,6 +220,16 @@ impl From<HostingUser> for FfiHostingUser {
     }
 }
 
+impl From<FfiHostingUser> for HostingUser {
+    fn from(user: FfiHostingUser) -> Self {
+        Self {
+            username: user.username,
+            name: user.name,
+            avatar_url: user.avatar_url,
+        }
+    }
+}
+
 /// 可用于新建仓库所有者的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct FfiHostingOwner {
@@ -343,35 +359,6 @@ impl From<FfiDeviceAuthorization> for DeviceAuthorization {
             expires_at_epoch_secs: authorization.expires_at_epoch_secs,
         }
     }
-}
-
-/// 原始 API 响应体与分页下一页页码的 FFI 表示。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiRawHostingResponse {
-    /// 原始响应字节。
-    pub body: Vec<u8>,
-
-    /// 解析 `Link` 响应头得到的下一页页码；无下一页时为 `None`。
-    pub next_page: Option<i64>,
-}
-
-impl From<RawHostingResponse> for FfiRawHostingResponse {
-    fn from(response: RawHostingResponse) -> Self {
-        Self {
-            body: response.body,
-            next_page: response.next_page,
-        }
-    }
-}
-
-/// URL 查询参数键值对的 FFI 表示。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct FfiQueryItem {
-    /// 查询参数名称。
-    pub name: String,
-
-    /// 查询参数值。
-    pub value: String,
 }
 
 /// HTTP 请求头或响应头键值对的 FFI 表示。
@@ -943,56 +930,387 @@ impl FfiHostingClient {
         .await
     }
 
-    /// 读取纯文本响应体（如作业日志）。
-    pub async fn text(
+    /// 分页读取 Pull Request 或 Merge Request 列表。
+    pub async fn pull_requests(
         &self,
-        path: String,
+        project: String,
+        page: i64,
+        includes_closed: bool,
         cancel_token: Arc<FfiCancelToken>,
-    ) -> Result<String, FfiHostingError> {
+    ) -> Result<FfiPullRequestPage, FfiHostingError> {
         let cancel = cancel_token.inner();
-
-        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
-            client.text(&path, cancel).await
-        })
-        .await
-    }
-
-    /// 临时原始请求通道：执行完整的令牌注入、GitLab 编号回退与状态分类，返回原始响应体与下一页页码。
-    pub async fn raw_send(
-        &self,
-        method: String,
-        path: String,
-        query: Vec<FfiQueryItem>,
-        body: Option<Vec<u8>>,
-        cancel_token: Arc<FfiCancelToken>,
-    ) -> Result<FfiRawHostingResponse, FfiHostingError> {
-        let cancel = cancel_token.inner();
-        let pairs: Vec<(String, String)> = query
-            .into_iter()
-            .map(|item| (item.name, item.value))
-            .collect();
 
         run_hosting_task(Arc::clone(&self.inner), move |client| async move {
             client
-                .raw_send(&method, &path, &pairs, body, cancel)
+                .pull_requests(&project, page, includes_closed, cancel)
                 .await
                 .map(Into::into)
         })
         .await
     }
 
-    /// 临时无返回值原始请求通道：执行请求并校验 2xx 状态码。
-    pub async fn raw_perform(
+    /// 读取单个请求详情。
+    pub async fn pull_request(
         &self,
-        method: String,
-        path: String,
-        body: Option<Vec<u8>>,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiPullRequest, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.pull_request(&core_id, cancel).await.map(Into::into)
+        })
+        .await
+    }
+
+    /// 读取请求下的全部评论。
+    pub async fn comments(
+        &self,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Vec<FfiPullRequestComment>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            let items = client.comments(&core_id, cancel).await?;
+            Ok(items.into_iter().map(Into::into).collect())
+        })
+        .await
+    }
+
+    /// 发表一条评论。
+    pub async fn add_comment(
+        &self,
+        body: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.add_comment(&body, &core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 修改一条评论的内容。
+    pub async fn edit_comment(
+        &self,
+        comment_id: i64,
+        body: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .edit_comment(comment_id, &body, &core_id, cancel)
+                .await
+        })
+        .await
+    }
+
+    /// 删除一条评论。
+    pub async fn delete_comment(
+        &self,
+        comment_id: i64,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.delete_comment(comment_id, &core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 回复一条评论。
+    pub async fn reply_to_comment(
+        &self,
+        comment_id: i64,
+        body: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .reply_to_comment(comment_id, &body, &core_id, cancel)
+                .await
+        })
+        .await
+    }
+
+    /// 只修改请求描述。
+    pub async fn update_description(
+        &self,
+        body: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.update_description(&body, &core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 只修改请求标题。
+    pub async fn update_title(
+        &self,
+        title: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.update_title(&title, &core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 新建 Pull Request 或 Merge Request。
+    pub async fn create_pull_request(
+        &self,
+        draft: FfiPullRequestDraft,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiPullRequest, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_draft: PullRequestDraft = draft.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .create_pull_request(&core_draft, cancel)
+                .await
+                .map(Into::into)
+        })
+        .await
+    }
+
+    /// 更新请求的标题、描述与目标分支。
+    pub async fn update_pull_request(
+        &self,
+        id: FfiPullRequestId,
+        title: String,
+        body: String,
+        target_branch: String,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .update_pull_request(&core_id, &title, &body, &target_branch, cancel)
+                .await
+        })
+        .await
+    }
+
+    /// 关闭请求，不合并。
+    pub async fn close_pull_request(
+        &self,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.close_pull_request(&core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 查询请求的合并选项与阻塞原因。
+    pub async fn merge_options(
+        &self,
+        request: FfiPullRequest,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiPullRequestMergeOptions, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_request: PullRequest = request.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .merge_options(&core_request, cancel)
+                .await
+                .map(Into::into)
+        })
+        .await
+    }
+
+    /// 在托管服务上合并请求。
+    pub async fn merge(
+        &self,
+        request: FfiPullRequest,
+        method: FfiPullRequestMergeMethod,
+        deletes_source_branch: bool,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiPullRequestMergeResult, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_request: PullRequest = request.into();
+        let core_method: PullRequestMergeMethod = method.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .merge(&core_request, core_method, deletes_source_branch, cancel)
+                .await
+                .map(Into::into)
+        })
+        .await
+    }
+
+    /// 查询请求源分支是否允许删除。
+    pub async fn can_delete_source_branch(
+        &self,
+        request: FfiPullRequest,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<bool, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_request: PullRequest = request.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.can_delete_source_branch(&core_request, cancel).await
+        })
+        .await
+    }
+
+    /// 读取项目里可用的全部标签。
+    pub async fn labels(
+        &self,
+        project: String,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Vec<FfiPullRequestLabel>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            let items = client.labels(&project, cancel).await?;
+            Ok(items.into_iter().map(Into::into).collect())
+        })
+        .await
+    }
+
+    /// 在项目里新建一个标签。
+    pub async fn create_label(
+        &self,
+        name: String,
+        color: String,
+        project: String,
         cancel_token: Arc<FfiCancelToken>,
     ) -> Result<(), FfiHostingError> {
         let cancel = cancel_token.inner();
 
         run_hosting_task(Arc::clone(&self.inner), move |client| async move {
-            client.raw_perform(&method, &path, body, cancel).await
+            client.create_label(&name, &color, &project, cancel).await
+        })
+        .await
+    }
+
+    /// 给请求加上项目里已有的一个标签。
+    pub async fn add_label(
+        &self,
+        name: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.add_label(&name, &core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 从请求上去掉一个标签。
+    pub async fn remove_label(
+        &self,
+        name: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.remove_label(&name, &core_id, cancel).await
+        })
+        .await
+    }
+
+    /// 读取请求的 CI/CD 检查项与整体状态。
+    pub async fn checks(
+        &self,
+        request: FfiPullRequest,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiPullRequestChecks, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_request: PullRequest = request.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.checks(&core_request, cancel).await.map(Into::into)
+        })
+        .await
+    }
+
+    /// 仅读取请求的 CI/CD 整体状态。
+    pub async fn check_state(
+        &self,
+        request: FfiPullRequest,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Option<FfiPullRequestCheckState>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_request: PullRequest = request.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            let state = client.check_state(&core_request, cancel).await?;
+            Ok(state.map(Into::into))
+        })
+        .await
+    }
+
+    /// 读取并清理一项检查或作业的日志；无日志路径时返回 `None`。
+    pub async fn log(
+        &self,
+        check: FfiPullRequestCheck,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Option<FfiPullRequestCheckLog>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_check: PullRequestCheck = check.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            let log = client.log(&core_check, cancel).await?;
+            Ok(log.map(Into::into))
+        })
+        .await
+    }
+
+    /// 读取 GitHub Actions 作业的步骤列表；无步骤路径时返回 `None`。
+    pub async fn steps(
+        &self,
+        check: FfiPullRequestCheck,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Option<Vec<FfiPullRequestCheckStep>>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_check: PullRequestCheck = check.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            let steps = client.steps(&core_check, cancel).await?;
+            Ok(steps.map(|list| list.into_iter().map(Into::into).collect()))
         })
         .await
     }
@@ -1126,24 +1444,6 @@ impl FfiGitLabPasswordGrant {
         })
         .await
     }
-}
-
-/// 对单个路径段执行严格百分号编码：仅保留 `A-Za-z0-9-._~`，其余 UTF-8 字节转为大写 `%XX`。
-#[uniffi::export]
-pub fn hosting_encoded_segment(text: String) -> String {
-    encoded_segment(&text)
-}
-
-/// 构造 GitHub 仓库 API 路径：`repos/<owner>/<repo>`。
-#[uniffi::export]
-pub fn hosting_github_repository_path(project: String) -> String {
-    github_repository_path(&project)
-}
-
-/// 构造 GitLab 项目 API 路径：`projects/<转义后的完整路径>`。
-#[uniffi::export]
-pub fn hosting_gitlab_project_path(project: String) -> String {
-    gitlab_project_path(&project)
 }
 
 /// 将 `FfiHttpTransportPort` 回调接口适配为 `spooky_core::hosting::HttpTransport`。
@@ -1395,7 +1695,7 @@ mod tests {
     }
 
     #[test]
-    fn sensitive_debug_outputs_and_path_helpers() {
+    fn sensitive_debug_outputs_redact_tokens_and_codes() {
         let token = FfiOAuthToken {
             access_token: "secret-at".to_owned(),
             refresh_token: Some("secret-rt".to_owned()),
@@ -1414,19 +1714,6 @@ mod tests {
         };
         let auth_debug = format!("{auth:?}");
         assert!(!auth_debug.contains("secret-dc"));
-
-        assert_eq!(
-            hosting_encoded_segment("group/子 组+x".to_owned()),
-            "group%2F%E5%AD%90%20%E7%BB%84%2Bx"
-        );
-        assert_eq!(
-            hosting_github_repository_path("owner/repo".to_owned()),
-            "repos/owner/repo"
-        );
-        assert_eq!(
-            hosting_gitlab_project_path("group/sub/repo".to_owned()),
-            "projects/group%2Fsub%2Frepo"
-        );
     }
 
     #[tokio::test]

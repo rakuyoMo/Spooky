@@ -239,4 +239,25 @@ extension RustErrorMapping {
             nil
         }
     }
+
+    /// 将 Rust FFI 请求仓库操作错误映射为 ``PullRequestCheckoutError``、``PullRequestFetchError``、引用或执行错误。
+    package static func mapPullRequestRepositoryError(_ error: any Error) -> any Error {
+        guard let ffiError = error as? FfiPullRequestRepositoryError else {
+            return error
+        }
+
+        switch ffiError {
+        case .BranchMismatch(let name):
+            return PullRequestCheckoutError.branchMismatch(name)
+
+        case .HeadUnavailable(let reference):
+            return PullRequestFetchError.headUnavailable(reference)
+
+        case .Reference(let error):
+            return mapReferenceError(error)
+
+        case .Execution(let error):
+            return mapGitExecutionError(error)
+        }
+    }
 }

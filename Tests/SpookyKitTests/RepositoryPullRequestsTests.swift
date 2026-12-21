@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import TestSupport
 
@@ -6,99 +7,106 @@ import TestSupport
 
 // MARK: - RepositoryPullRequestsTests
 
-/// 请求在仓库里的 Git 动作：远端用本机裸仓库，在其中写入托管服务为请求保留的 `refs/pull/1/head`。
+/// ``RepositoryPullRequests`` 的 Rust FFI 薄桥接往返与 ``CoreFailure`` 错误归类测试。
 struct RepositoryPullRequestsTests {
-    /// 克隆不会取回请求的引用，请求的提交只能经托管服务保留的引用取回：取回后提交可用，比较基准由本机的 merge-base 算出；
-    /// 托管服务没有给出目标分支的提交（GitLab 10.8 以前没有 diff_refs）时用目标远端的跟踪分支求基准，跟踪分支不存在时没有基准。
-    /// 来自 Fork 的请求从提交新建不跟踪的分支；同名分支指向别处时拒绝；同仓库的请求在远端跟踪分支一致时跟踪它。
-    @Test("取回源分支提交与比较基准，检出请求")
-    func fetchAndCheckout() async throws {
+    /// 验证 `headReference`、`hasCommit`、`comparisonBase`、`fetchHead`、`checkout` 及错误映射往返。
+    @Test("RepositoryPullRequests 经 Rust FFI 薄桥接往返")
+    func repositoryPullRequestsBridgeRoundTrip() async throws {
+        let githubID = PullRequestID(instance: .github, project: "o/r", number: 1)
+        let gitlabID = PullRequestID(instance: .gitlabCom, project: "g/p", number: 2)
+
+        #expect(RepositoryPullRequests.headReference(of: githubID) == "refs/pull/1/head")
+        #expect(RepositoryPullRequests.headReference(of: gitlabID) == "refs/merge-requests/2/head")
+
         let temporary = try TemporaryRepository()
         defer { temporary.remove() }
 
         let fixture = try await PullRequestFixture(temporary)
         let pulls = RepositoryPullRequests(runner: fixture.clone)
-        let request = fixture.request(fork: true)
+        let forkRequest = fixture.request(fork: true)
 
-        // 取回之前克隆里没有请求的提交，也就没有比较基准
         #expect(try await !pulls.hasCommit(fixture.feature))
-        #expect(try await pulls.comparisonBase(for: request, remote: "origin") == nil)
-
-        try await pulls.fetchHead(of: request.id, from: "origin")
-
-        #expect(try await pulls.hasCommit(fixture.feature))
-        #expect(try await pulls.comparisonBase(for: request, remote: "origin") == fixture.base)
         #expect(try await !pulls.hasCommit("not-a-hash"))
 
-        // 没有目标分支的提交：用目标远端的跟踪分支求 merge-base，跟踪分支不存在时没有基准
-        let main = fixture.request(
+        let fetchEvents = Mutex<[GitOutputEvent]>([])
+
+        try await pulls.fetchHead(of: forkRequest.id, from: "origin") { event in
+            fetchEvents.withLock { $0.append(event) }
+        }
+
+        #expect(!fetchEvents.withLock { $0.isEmpty })
+        #expect(try await pulls.hasCommit(fixture.feature))
+        #expect(try await pulls.comparisonBase(for: forkRequest, remote: "origin") == fixture.base)
+
+        // 托管服务未给目标分支提交时按远端跟踪分支求 merge-base
+        let noTargetSHA = fixture.request(
             fork: true,
             target: PullRequestBranch(project: "o/r", branch: "main", sha: "")
         )
 
-        #expect(try await pulls.comparisonBase(for: main, remote: "origin") == fixture.base)
-        #expect(try await pulls.comparisonBase(for: main, remote: nil) == nil)
+        #expect(try await pulls.comparisonBase(for: noTargetSHA, remote: "origin") == fixture.base)
 
-        let missing = fixture.request(
-            fork: true,
-            target: PullRequestBranch(project: "o/r", branch: "release", sha: "")
-        )
-
-        #expect(try await pulls.comparisonBase(for: missing, remote: "origin") == nil)
-
-        // 来自 Fork 的请求检出成不跟踪的新分支
-        try await pulls.checkout(request, remote: "origin", as: "pr-1")
+        try await pulls.checkout(forkRequest, remote: "origin", as: "pr-1")
 
         #expect(try await fixture.text(["rev-parse", "HEAD"]) == fixture.feature)
         #expect(try await fixture.text(["symbolic-ref", "--short", "HEAD"]) == "pr-1")
 
-        // 同名分支已指向源分支提交时直接检出
-        _ = try await fixture.clone.run(["switch", "-q", "main"])
-        try await pulls.checkout(request, remote: "origin", as: "pr-1")
-
-        #expect(try await fixture.text(["symbolic-ref", "--short", "HEAD"]) == "pr-1")
-
+        // 同名本地分支指向不同提交时映射为 PullRequestCheckoutError.branchMismatch
         await #expect(throws: PullRequestCheckoutError.branchMismatch("main")) {
-            try await pulls.checkout(request, remote: "origin", as: "main")
+            try await pulls.checkout(forkRequest, remote: "origin", as: "main")
         }
 
-        // 获取远端后 origin/feature 正是源分支提交
-        _ = try await fixture.clone.run(["fetch", "-q", "origin"])
-        try await pulls.checkout(fixture.request(fork: false), remote: "origin", as: "功能")
-
-        let upstream = try await fixture.text(["rev-parse", "--abbrev-ref", "功能@{upstream}"])
-
-        #expect(upstream == "origin/feature")
-    }
-
-    /// 托管服务删掉了请求的引用：取回时报出引用已不在，不是 Git 的原文；检出时源分支提交不在仓库里同样报出，
-    /// 已在仓库里就照常检出。远端本身读不了时仍是 Git 的错误。
-    @Test("请求的引用已不在远端")
-    func unavailableHead() async throws {
-        let temporary = try TemporaryRepository()
-        defer { temporary.remove() }
-
-        let fixture = try await PullRequestFixture(temporary)
-        let pulls = RepositoryPullRequests(runner: fixture.clone)
-        let unavailable = PullRequestFetchError.headUnavailable("refs/pull/2/head")
-
-        // 远端只有请求 1 的引用
+        // 远端不存在该 PR 引用时映射为 PullRequestFetchError.headUnavailable
         let gone = fixture.request(fork: true, number: 2)
 
-        await #expect(throws: unavailable) { try await pulls.fetchHead(of: gone.id, from: "origin") }
-        await #expect(throws: unavailable) { try await pulls.checkout(gone, remote: "origin", as: "pr-2") }
+        await #expect(throws: PullRequestFetchError.headUnavailable("refs/pull/2/head")) {
+            try await pulls.fetchHead(of: gone.id, from: "origin")
+        }
 
-        // 源分支提交是克隆里已有的 main
-        try await pulls.checkout(fixture.request(fork: true, number: 2, source: fixture.base), remote: "origin", as: "pr-2")
+        // 远端本身不存在时映射为 GitError
+        let gitError = await #expect(throws: GitError.self) {
+            try await pulls.fetchHead(of: gone.id, from: "nowhere")
+        }
 
-        #expect(try await fixture.text(["symbolic-ref", "--short", "HEAD"]) == "pr-2")
-        #expect(try await fixture.text(["rev-parse", "HEAD"]) == fixture.base)
+        #expect(gitError?.exitCode == 128)
+    }
 
-        // 没有这个远端
-        let error = await #expect(throws: GitError.self) { try await pulls.fetchHead(of: gone.id, from: "nowhere") }
+    /// 验证请求仓库错误与部分导出失败到 ``CoreFailure`` 的分类与诊断保留。
+    @Test("PullRequest 与 RevisionExportFailure 的 CoreFailure 分类")
+    func coreFailureClassification() {
+        let mismatch = CoreFailure(
+            error: PullRequestCheckoutError.branchMismatch("main"),
+            opening: false,
+            location: nil,
+            writing: true
+        )
 
-        #expect(error?.exitCode == 128)
-        #expect(error?.message.contains("does not appear to be a git repository") ?? false)
+        #expect(mismatch.kind == .repository)
+        #expect(mismatch.reason == .hosting(.pullRequestBranchMismatch))
+        #expect(mismatch.diagnostic == "main")
+
+        let unavailable = CoreFailure(
+            error: PullRequestFetchError.headUnavailable("refs/pull/2/head"),
+            opening: false,
+            location: nil,
+            writing: true
+        )
+
+        #expect(unavailable.kind == .repository)
+        #expect(unavailable.reason == .hosting(.pullRequestHeadUnavailable))
+        #expect(unavailable.diagnostic == "refs/pull/2/head")
+
+        let exportFailure = CoreFailure(
+            error: RevisionExportFailure(items: [
+                RevisionExportFailure.Item(path: "a.txt", reason: "permission denied"),
+            ]),
+            opening: false,
+            location: nil
+        )
+
+        #expect(exportFailure.kind == .environment)
+        #expect(exportFailure.reason == .machine(.partialExport))
+        #expect(exportFailure.diagnostic == "a.txt: permission denied")
     }
 }
 
@@ -137,7 +145,6 @@ private struct PullRequestFixture {
         base = try await Self.text(source, ["rev-parse", "main"])
         feature = try await Self.text(source, ["rev-parse", "feature"])
 
-        // 托管服务为请求保留的引用；在克隆之后才指向一个只在这里有的提交
         _ = try await temporary.runner(at: remote).run(["update-ref", "refs/pull/1/head", feature])
 
         _ = try await setup.run(["clone", "-q", "--", remote, root + "/克隆"])
@@ -146,13 +153,12 @@ private struct PullRequestFixture {
         _ = try await clone.run(["config", "--local", "user.name", "Spooky Test"])
         _ = try await clone.run(["config", "--local", "user.email", "spooky@example.invalid"])
 
-        // 克隆里只留 main，feature 的提交只能经请求的引用取回
         _ = try await clone.run(["update-ref", "-d", "refs/remotes/origin/feature"])
         _ = try await clone.run(["reflog", "expire", "--expire=now", "--all"])
         _ = try await clone.run(["gc", "-q", "--prune=now"])
     }
 
-    /// 一个请求，默认是请求 1：来自 Fork 时源项目不同；源分支提交默认是 feature 的提交，目标分支默认是带提交的 main。
+    /// 构造请求夹具。
     func request(
         fork: Bool,
         number: Int = 1,
