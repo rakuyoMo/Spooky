@@ -21,6 +21,12 @@ struct RepositoryFocusTests {
         await StandardPreferences.acquire()
         defer { StandardPreferences.release() }
 
+        let framesKey = RepositoryWindowController.splitFramesKey(RepositoryWindowController.repositorySplitName)
+        let savedFrames = UserDefaults.standard.object(forKey: framesKey)
+        defer { UserDefaults.standard.set(savedFrames, forKey: framesKey) }
+
+        UserDefaults.standard.removeObject(forKey: framesKey)
+
         let fixture = try await NavigationTests.makeWindow(commits: ["a", "b", "c"])
         defer { fixture.close() }
 
@@ -78,6 +84,84 @@ struct RepositoryFocusTests {
 
         // 再点回侧边栏时焦点交还给它
         #expect(repositoryWindow.unfocusedList(at: Self.center(of: outline)) === outline)
+    }
+
+    /// 固定侧边栏收起时，若焦点原本在侧边栏（列表或侧边栏内输入框），提前交出焦点，避免落入工具栏搜索框；
+    /// 若焦点在主内容列表，收起时保留在主内容列表；从两栏展开回三栏时同样不落入搜索框。
+    @Test("收起与展开固定侧边栏时的键盘焦点")
+    func regularSidebarToggleFocus() async throws {
+        await StandardPreferences.acquire()
+        defer { StandardPreferences.release() }
+
+        let framesKey = RepositoryWindowController.splitFramesKey(RepositoryWindowController.repositorySplitName)
+        let savedFrames = UserDefaults.standard.object(forKey: framesKey)
+        defer { UserDefaults.standard.set(savedFrames, forKey: framesKey) }
+
+        UserDefaults.standard.removeObject(forKey: framesKey)
+
+        let fixture = try await NavigationTests.makeWindow(commits: ["a", "b", "c"], isolatesToolbar: true)
+        defer { fixture.close() }
+
+        let controller = fixture.controller
+        let history = controller.session.history
+        let window = try #require(controller.window)
+        let root = try #require(window.contentView)
+        let search = try #require(controller.searchField)
+
+        controller.showHistory()
+        await untilFinished { history.activeTasks }
+
+        let split = try #require(window.contentViewController as? NSSplitViewController)
+        let sidebarView = split.splitViewItems[0].viewController.view
+        let outline = try #require(RepositorySidebarViewTests.outline(in: sidebarView))
+        let table = try #require(await Self.commitTable(in: root, rows: 3))
+
+        /// 当前第一响应者是否落在工具栏搜索框或其字段编辑器上。
+        func isInSearchField() -> Bool {
+            let responder = window.firstResponder
+            return responder === search || (search.currentEditor() != nil && responder === search.currentEditor())
+        }
+
+        // 1. 焦点在侧边栏列表时收起侧边栏，不进入工具栏搜索框
+        #expect(window.makeFirstResponder(outline))
+        controller.setSidebarShown(false)
+        await until { split.splitViewItems[0].isCollapsed }
+        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+
+        #expect(!isInSearchField())
+
+        // 2. 两栏展开回三栏时，不进入工具栏搜索框
+        controller.setSidebarShown(true)
+        await until { !split.splitViewItems[0].isCollapsed }
+        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+
+        #expect(!isInSearchField())
+
+        // 3. 焦点在侧边栏内输入框（field editor）时收起侧边栏，不进入工具栏搜索框
+        let sidebarField = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
+        sidebarView.addSubview(sidebarField)
+        defer { sidebarField.removeFromSuperview() }
+
+        #expect(window.makeFirstResponder(sidebarField))
+        #expect(sidebarField.currentEditor() != nil)
+
+        controller.setSidebarShown(false)
+        await until { split.splitViewItems[0].isCollapsed }
+        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+
+        #expect(!isInSearchField())
+
+        // 4. 展开回三栏后把焦点放在主内容列表，再次收起侧边栏时焦点留在主内容列表
+        controller.setSidebarShown(true)
+        await until { !split.splitViewItems[0].isCollapsed }
+
+        #expect(window.makeFirstResponder(table))
+        controller.setSidebarShown(false)
+        await until { split.splitViewItems[0].isCollapsed }
+        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+
+        #expect(window.firstResponder === table)
+        #expect(!isInSearchField())
     }
 }
 
