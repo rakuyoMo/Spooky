@@ -36,7 +36,7 @@ enum PrevBre {
     /// 模式开头或 `\(` 之后，紧跟的 `*` 视为字面量。
     StartOfUnit,
 
-    /// 锚点 `^` 紧跟在开头或 `\(` 之后，其后的 `*` 视为字面量。
+    /// 锚点 `^` 紧跟在开头或 `\(` 之后，以及词边界 `[[:<:]]` / `[[:>:]]` 之后：其后的 `*` 视为字面量，而 `\{...\}` 拒绝。
     CaretAtStart,
 
     /// 普通原子（字面字符、`.`、`[...]`、`\)`、反向引用等），可接受量词。
@@ -55,7 +55,7 @@ enum PrevEre {
     /// 分支符 `|` 之后，右侧不得为空。
     Pipe,
 
-    /// 锚点 `^` 或 `$` 之后，不得直接跟量词。
+    /// 锚点 `^`、`$` 或词边界 `[[:<:]]` / `[[:>:]]` 之后，不得直接跟量词。
     Anchor,
 
     /// 普通原子，可接受 `*`、`+`、`?` 与 `{m,n}`。
@@ -78,6 +78,12 @@ fn validate_bre(chars: &[char]) -> bool {
 
         match ch {
             '[' => {
+                if consume_word_boundary(chars, &mut pos) {
+                    // macOS BRE 中词边界之后的 `*` 视作字面量，而 `\{...\}` 会因缺少操作数被拒绝，与 `CaretAtStart` 一致。
+                    prev = PrevBre::CaretAtStart;
+                    continue;
+                }
+
                 if !parse_bracket(chars, &mut pos) {
                     return false;
                 }
@@ -221,6 +227,11 @@ fn validate_ere(chars: &[char]) -> bool {
 
         match ch {
             '[' => {
+                if consume_word_boundary(chars, &mut pos) {
+                    prev = PrevEre::Anchor;
+                    continue;
+                }
+
                 if !parse_bracket(chars, &mut pos) {
                     return false;
                 }
@@ -307,6 +318,24 @@ fn validate_ere(chars: &[char]) -> bool {
     }
 
     open_parens == 0 && prev != PrevEre::Pipe
+}
+
+/// 仅识别精确的独立 7 字符 POSIX / BSD 词边界断言 `[[:<:]]` 与 `[[:>:]]`。
+fn consume_word_boundary(chars: &[char], pos: &mut usize) -> bool {
+    const WORD_BOUNDARY_LEN: usize = 7;
+    let Some(slice) = chars.get(*pos..*pos + WORD_BOUNDARY_LEN) else {
+        return false;
+    };
+
+    if matches!(
+        slice,
+        ['[', '[', ':', '<', ':', ']', ']'] | ['[', '[', ':', '>', ':', ']', ']']
+    ) {
+        *pos += WORD_BOUNDARY_LEN;
+        return true;
+    }
+
+    false
 }
 
 /// 校验方括号表达式 `[...]`，支持取反、首字符字面 `]`、POSIX 字符类与字符范围。

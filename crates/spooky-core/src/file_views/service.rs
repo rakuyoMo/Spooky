@@ -89,7 +89,7 @@ impl RepositoryFileViews {
         })
     }
 
-    /// 统计指定版本起符合筛选条件的提交总数。
+    /// 统计指定版本起符合筛选条件的提交总数；受 `.git/shallow` 浅克隆边界影响，直接执行读取。
     pub async fn count(
         &self,
         path: &str,
@@ -109,7 +109,7 @@ impl RepositoryFileViews {
         args.push("--".to_owned());
         args.push(path.to_owned());
 
-        let output = self.runner.immutable_run(&args, None, cancel).await?;
+        let output = self.runner.run(&args, None, cancel).await?;
         let text = String::from_utf8_lossy(&output);
 
         text.trim()
@@ -370,7 +370,7 @@ impl RepositoryFileViews {
         args.push("--".to_owned());
         args.push(path.to_owned());
 
-        let mut raw_bytes = self.runner.immutable_run(&args, None, cancel).await?;
+        let mut raw_bytes = self.runner.run(&args, None, cancel).await?;
         let mut indices = parse_history_commits_indexed(&raw_bytes)?;
         let has_more = indices.len() > limit;
 

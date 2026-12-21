@@ -463,7 +463,7 @@ impl RevisionExport {
         Ok(saved)
     }
 
-    /// 批量查询各提交的父提交与 `%f` 整理标题；输出仅由哈希决定，复用不可变读取缓存。
+    /// 批量查询各提交的父提交与 `%f` 整理标题；父提交列表受 `.git/shallow` 浅克隆边界影响，直接执行读取。
     async fn patch_details(
         &self,
         commits: &[String],
@@ -486,7 +486,7 @@ impl RevisionExport {
 
         let output = self
             .runner
-            .immutable_run(&args, Some(input.as_bytes()), cancel.clone())
+            .run(&args, Some(input.as_bytes()), cancel.clone())
             .await?;
 
         if output.is_empty() {

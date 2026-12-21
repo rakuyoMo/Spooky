@@ -204,12 +204,12 @@ impl OperationProgress {
         let resolve_output = runner.run(&ls_args, None, cancel.clone()).await?;
         progress.resolved_paths = parse_resolve_undo(&resolve_output)?;
 
-        // 父提交只由提交哈希决定，停顿期间反复刷新可复用缓存；根提交没有父提交，输出为空。
+        // 父提交关系受 `.git/shallow` 浅克隆边界影响，直接执行读取；根提交没有父提交，输出为空。
         if let Some(edited) = progress.edited_commit.as_deref()
             && is_valid_object_id(edited)
         {
             let rev_args = vec!["rev-parse".to_owned(), format!("{edited}^@")];
-            let parents = runner.immutable_run(&rev_args, None, cancel).await?;
+            let parents = runner.run(&rev_args, None, cancel).await?;
             let text = String::from_utf8_lossy(&parents);
             progress.edited_parent = first_non_empty_line(&text);
         }

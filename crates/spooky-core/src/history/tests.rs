@@ -26,7 +26,7 @@ use super::{
     encode_history_records, encode_reflog_records, has_signature_header, parse_commit_file_changes,
     parse_commit_objects, parse_commit_signatures, parse_history_commits,
     parse_history_commits_indexed, parse_reflog_entries, parse_reflog_entries_indexed,
-    parse_tag_verification, verify_commit_signatures, verify_tag_signature,
+    parse_tag_verification, resolve_query, verify_commit_signatures, verify_tag_signature,
 };
 
 /// 独立 SHA-256 临时仓库自增计数器。
@@ -722,6 +722,39 @@ fn posix_regex_validator_matches_bre_and_ere_rules_and_real_git() {
         assert!(!accepts_posix_regex(pat, true), "ERE should reject {pat:?}");
     }
 
+    // 词边界断言 `[[:<:]]` 与 `[[:>:]]` 仅作为独立 7 字符标记被接受。
+    let wb_bre_valid = ["[[:<:]]fix[[:>:]]", "[[:<:]]**", "a[[:<:]]**", "[[:>:]]**"];
+
+    let wb_bre_invalid = [
+        "[[:<:]a]",
+        "[^[:<:]]",
+        "[[:<:]]\\{1,2\\}",
+        "a[[:<:]]\\{1,2\\}",
+    ];
+
+    let wb_ere_valid = ["[[:<:]]fix[[:>:]]"];
+
+    let wb_ere_invalid = ["[[:<:]a]", "[^[:<:]]", "[[:<:]]*", "[[:<:]]+"];
+
+    for pat in wb_bre_valid {
+        assert!(accepts_posix_regex(pat, false), "BRE should accept {pat:?}");
+    }
+
+    for pat in wb_bre_invalid {
+        assert!(
+            !accepts_posix_regex(pat, false),
+            "BRE should reject {pat:?}"
+        );
+    }
+
+    for pat in wb_ere_valid {
+        assert!(accepts_posix_regex(pat, true), "ERE should accept {pat:?}");
+    }
+
+    for pat in wb_ere_invalid {
+        assert!(!accepts_posix_regex(pat, true), "ERE should reject {pat:?}");
+    }
+
     // 与真实 Git 编译结果逐一对照（`git log --grep` 编译参数时返回 0 或 128）。
     // 仅在 Unix 下对照：Windows 版 Git 使用 GNU `compat/regex`（`RE_DUP_MAX = 32767` 等规则与 POSIX / macOS / Linux 不同）。
     #[cfg(unix)]
@@ -732,10 +765,25 @@ fn posix_regex_validator_matches_bre_and_ere_rules_and_real_git() {
         let runner = repo.runner();
 
         block_on(async {
-            for (extended, patterns) in [
-                (false, bre_valid.iter().chain(bre_invalid.iter())),
-                (true, ere_valid.iter().chain(ere_invalid.iter())),
-            ] {
+            let mut bre_patterns: Vec<&str> = bre_valid
+                .iter()
+                .chain(bre_invalid.iter())
+                .copied()
+                .collect();
+            let mut ere_patterns: Vec<&str> = ere_valid
+                .iter()
+                .chain(ere_invalid.iter())
+                .copied()
+                .collect();
+
+            // BSD 词边界 `[[:<:]]` 与 `[[:>:]]` 在 macOS Git 上对照真实编译结果。
+            #[cfg(target_os = "macos")]
+            {
+                bre_patterns.extend(wb_bre_valid.iter().chain(wb_bre_invalid.iter()).copied());
+                ere_patterns.extend(wb_ere_valid.iter().chain(wb_ere_invalid.iter()).copied());
+            }
+
+            for (extended, patterns) in [(false, bre_patterns), (true, ere_patterns)] {
                 let flag = if extended {
                     "--extended-regexp"
                 } else {
@@ -2968,4 +3016,509 @@ fn write_non_integer_count_git(dir: &Path) -> PathBuf {
         std::fs::write(&script_path, script).expect("write mock git cmd");
         script_path
     }
+}
+
+/// 在指定目录写出可执行的 Unix 替身 Git 脚本并返回路径。
+#[cfg(unix)]
+fn write_unix_mock_git(dir: &Path, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script_path = dir.join(name);
+    std::fs::write(&script_path, script).expect("write mock git script");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))
+        .expect("chmod mock git script");
+    script_path
+}
+
+/// 断言三种非法正则表达式在 `page`、`count` 与 `position` 中均返回空结果。
+async fn assert_invalid_regex_queries_empty(
+    history: &RepositoryHistory,
+    head: &str,
+    target: &str,
+    cancel: &CancelToken,
+) {
+    let roots = vec![head.to_owned()];
+
+    for bad in ["x[", "[[:<:]a]", "[^[:<:]]"] {
+        let bad_query = HistoryQuerySpec {
+            messages: vec![bad.to_owned()],
+            ..HistoryQuerySpec::default()
+        };
+
+        assert!(
+            history
+                .page(&roots, &bad_query, 0, 10, cancel.clone())
+                .await
+                .unwrap()
+                .commits
+                .is_empty()
+        );
+        assert_eq!(
+            history
+                .count(&roots, &bad_query, 10, cancel.clone())
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            history
+                .position(target, &roots, &bad_query, 10, cancel.clone())
+                .await
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn word_boundary_queries_and_repo_git_validation() {
+    let repo = IsolatedRepo::new("sha1");
+    let c_fix = repo.commit_with_meta("fix.txt", b"1\n", "fix foo", None, None, 1_700_000_100);
+    let _c_prefix = repo.commit_with_meta("pre.txt", b"2\n", "prefix", None, None, 1_700_000_200);
+    let head = String::from_utf8_lossy(&repo.run_git(&["rev-parse", "HEAD"], &[]))
+        .trim()
+        .to_owned();
+
+    let history = RepositoryHistory::new(repo.runner());
+    let cancel = CancelToken::new();
+
+    block_on(async {
+        let probe_options = GitExecutionOptions {
+            accepted_exit_codes: vec![0, 128],
+            ..GitExecutionOptions::default()
+        };
+
+        let probe = repo
+            .runner()
+            .execute(
+                &[
+                    "rev-list".to_owned(),
+                    "--stdin".to_owned(),
+                    "-i".to_owned(),
+                    "--basic-regexp".to_owned(),
+                    "--grep=[[:<:]]fix[[:>:]]".to_owned(),
+                ],
+                None,
+                &probe_options,
+                None,
+                cancel.clone(),
+            )
+            .await
+            .expect("probe word boundary support");
+
+        let supports_word_boundary = probe.exit_code() == Some(0);
+
+        #[cfg(target_os = "macos")]
+        assert!(supports_word_boundary, "macOS Git must support [[:<:]]");
+
+        let wb_query = HistoryQuerySpec {
+            messages: vec!["[[:<:]]fix[[:>:]]".to_owned()],
+            ..HistoryQuerySpec::default()
+        };
+
+        for mode in ["basic", "extended"] {
+            repo.run_git(&["config", "--local", "grep.patternType", mode], &[]);
+
+            let page = history
+                .page(
+                    std::slice::from_ref(&head),
+                    &wb_query,
+                    0,
+                    10,
+                    cancel.clone(),
+                )
+                .await
+                .expect("word boundary page");
+
+            let count = history
+                .count(std::slice::from_ref(&head), &wb_query, 10, cancel.clone())
+                .await
+                .expect("word boundary count");
+
+            let pos = history
+                .position(
+                    &c_fix,
+                    std::slice::from_ref(&head),
+                    &wb_query,
+                    10,
+                    cancel.clone(),
+                )
+                .await
+                .expect("word boundary position");
+
+            if supports_word_boundary {
+                assert_eq!(
+                    page.commits
+                        .iter()
+                        .map(|c| c.id.as_str())
+                        .collect::<Vec<_>>(),
+                    vec![c_fix.as_str()]
+                );
+                assert_eq!(count, 1);
+                assert_eq!(pos, Some(0));
+            } else {
+                assert!(page.commits.is_empty());
+                assert_eq!(count, 0);
+                assert_eq!(pos, None);
+            }
+
+            // 非法表达式在两种模式下均返回空页、`0` 与 `None`。
+            assert_invalid_regex_queries_empty(&history, &head, &c_fix, &cancel).await;
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_query_validates_basic_and_extended_against_repo_git() {
+    let repo = IsolatedRepo::new("sha1");
+    let root = "a".repeat(40);
+    let cancel = CancelToken::new();
+
+    for mode in ["basic", "extended"] {
+        let script = format!(
+            "#!/bin/sh\n\
+             case \" $* \" in\n\
+             *\" config \"*)\n\
+                 printf 'grep.patterntype\\n{mode}\\000'\n\
+                 ;;\n\
+             *\" --grep=. \"*)\n\
+                 cat > /dev/null\n\
+                 exit 0\n\
+                 ;;\n\
+             *\" rev-list \"*)\n\
+                 cat > /dev/null\n\
+                 echo 'fatal: invalid regex' >&2\n\
+                 exit 128\n\
+                 ;;\n\
+             *)\n\
+                 exit 1\n\
+                 ;;\n\
+             esac\n"
+        );
+
+        let script_path =
+            write_unix_mock_git(&repo.root, &format!("reject-{mode}-git.sh"), &script);
+
+        let runner = GitRunner::new_local(&repo.repo_path_str, Arc::clone(&repo.runtime))
+            .with_fixed_settings(LocalGitSettings {
+                git_executable: script_path.to_string_lossy().into_owned(),
+                ..LocalGitSettings::default()
+            });
+
+        let history = RepositoryHistory::new(runner.clone());
+
+        let query = HistoryQuerySpec {
+            messages: vec!["[[:<:]]fix[[:>:]]".to_owned()],
+            ..HistoryQuerySpec::default()
+        };
+
+        block_on(async {
+            assert_eq!(
+                resolve_query(&runner, &query, cancel.clone())
+                    .await
+                    .unwrap(),
+                None
+            );
+
+            assert!(
+                history
+                    .page(std::slice::from_ref(&root), &query, 0, 10, cancel.clone())
+                    .await
+                    .unwrap()
+                    .commits
+                    .is_empty()
+            );
+
+            assert_eq!(
+                history
+                    .count(std::slice::from_ref(&root), &query, 10, cancel.clone())
+                    .await
+                    .unwrap(),
+                0
+            );
+
+            assert_eq!(
+                history
+                    .position(
+                        &root,
+                        std::slice::from_ref(&root),
+                        &query,
+                        10,
+                        cancel.clone()
+                    )
+                    .await
+                    .unwrap(),
+                None
+            );
+        });
+    }
+
+    // 探针本身失败时原样透传 `HistoryError::Git`。
+    let broken_script = "#!/bin/sh\n\
+         case \" $* \" in\n\
+         *\" config \"*)\n\
+             printf 'grep.patterntype\\nbasic\\000'\n\
+             ;;\n\
+         *\" rev-list \"*)\n\
+             cat > /dev/null\n\
+             echo 'fatal: probe failed' >&2\n\
+             exit 128\n\
+             ;;\n\
+         *)\n\
+             exit 1\n\
+             ;;\n\
+         esac\n";
+
+    let broken_script_path = write_unix_mock_git(&repo.root, "broken-probe-git.sh", broken_script);
+
+    let broken_runner = GitRunner::new_local(&repo.repo_path_str, Arc::clone(&repo.runtime))
+        .with_fixed_settings(LocalGitSettings {
+            git_executable: broken_script_path.to_string_lossy().into_owned(),
+            ..LocalGitSettings::default()
+        });
+
+    let query = HistoryQuerySpec {
+        messages: vec!["fix".to_owned()],
+        ..HistoryQuerySpec::default()
+    };
+
+    block_on(async {
+        let err = resolve_query(&broken_runner, &query, cancel)
+            .await
+            .unwrap_err();
+
+        match err {
+            HistoryError::Git(git_err) => {
+                assert_eq!(git_err.result.exit_code(), Some(128));
+                assert!(String::from_utf8_lossy(&git_err.result.stderr).contains("probe failed"));
+            }
+
+            other => panic!("unexpected error: {other:?}"),
+        }
+    });
+}
+
+/// 校验同一提交的 `changes` 与 `diff` 在 `RepositoryHistory` 和 `RevisionComparison` 上是否按预期文本或二进制渲染。
+async fn assert_note_diff_state(
+    history: &RepositoryHistory,
+    comparison: &RevisionComparison,
+    target: &str,
+    expected_binary: bool,
+    cancel: &CancelToken,
+) {
+    let hist_changes = history
+        .changes(target, MergeDiffMode::FirstParent, cancel.clone())
+        .await
+        .expect("history changes");
+
+    let comp_changes = comparison
+        .changes(cancel.clone())
+        .await
+        .expect("comp changes");
+
+    let hist_note = hist_changes
+        .iter()
+        .find(|item| item.path == "note.txt")
+        .expect("history note.txt");
+
+    let comp_note = comp_changes
+        .iter()
+        .find(|item| item.path == "note.txt")
+        .expect("comp note.txt");
+
+    let hist_diff = history
+        .diff(
+            target,
+            hist_note,
+            MergeDiffMode::FirstParent,
+            &DiffOptions::default(),
+            DEFAULT_WARNING_KILOBYTES,
+            false,
+            cancel.clone(),
+        )
+        .await
+        .expect("history diff");
+
+    let comp_diff = comparison
+        .diff(
+            comp_note,
+            &DiffOptions::default(),
+            DEFAULT_WARNING_KILOBYTES,
+            false,
+            cancel.clone(),
+        )
+        .await
+        .expect("comp diff");
+
+    if expected_binary {
+        assert_eq!(hist_note.additions, None);
+        assert_eq!(hist_note.deletions, None);
+        assert_eq!(comp_note.additions, None);
+        assert_eq!(comp_note.deletions, None);
+        assert!(hist_diff.parsed_diff.unwrap().files[0].is_binary);
+        assert!(comp_diff.parsed_diff.unwrap().files[0].is_binary);
+        assert!(!String::from_utf8_lossy(&hist_diff.patch).contains("+line1"));
+        assert!(!String::from_utf8_lossy(&comp_diff.patch).contains("+line1"));
+    } else {
+        assert_eq!(hist_note.additions, Some(2));
+        assert_eq!(hist_note.deletions, Some(0));
+        assert_eq!(comp_note.additions, Some(2));
+        assert_eq!(comp_note.deletions, Some(0));
+        assert!(!hist_diff.parsed_diff.unwrap().files[0].is_binary);
+        assert!(!comp_diff.parsed_diff.unwrap().files[0].is_binary);
+        assert!(String::from_utf8_lossy(&hist_diff.patch).contains("+line1"));
+        assert!(String::from_utf8_lossy(&comp_diff.patch).contains("+line1"));
+    }
+}
+
+#[test]
+fn gitattributes_changes_and_diff_stay_fresh_within_same_runtime() {
+    let repo = IsolatedRepo::new("sha1");
+    let base = repo.commit_with_meta("init.txt", b"init\n", "base", None, None, 1_700_000_100);
+
+    let target = repo.commit_with_meta(
+        "note.txt",
+        b"line1\nline2\n",
+        "add note",
+        None,
+        None,
+        1_700_000_200,
+    );
+
+    let runner = repo.runner();
+    let history = RepositoryHistory::new(runner.clone());
+    let comparison = RevisionComparison::new(runner, &base, &target);
+    let cancel = CancelToken::new();
+
+    block_on(async {
+        assert_note_diff_state(&history, &comparison, &target, false, &cancel).await;
+
+        // 在工作区写入 `-diff` 属性规则，保持提交哈希与运行时完全不变。
+        repo.write_file(".gitattributes", b"*.txt -diff\n");
+        assert_note_diff_state(&history, &comparison, &target, true, &cancel).await;
+
+        // 移除属性规则后应恢复为新增 2 行文本统计与文本补丁。
+        std::fs::remove_file(repo.repo_path.join(".gitattributes")).expect("remove .gitattributes");
+        assert_note_diff_state(&history, &comparison, &target, false, &cancel).await;
+    });
+}
+
+/// 校验 `page`、`count`、`position`、`contains` 与 `RevisionComparison::commits` 在浅克隆与完整历史下的一致结果。
+async fn assert_shallow_history_state(
+    history: &RepositoryHistory,
+    comparison: &RevisionComparison,
+    head: &str,
+    parent: &str,
+    is_shallow: bool,
+    cancel: &CancelToken,
+) {
+    let default_query = HistoryQuerySpec::default();
+    let roots = vec![head.to_owned()];
+
+    let (expected_ids, expected_position, expected_contains) = if is_shallow {
+        (vec![head.to_owned()], None, false)
+    } else {
+        (vec![head.to_owned(), parent.to_owned()], Some(1), true)
+    };
+
+    let page = history
+        .page(&roots, &default_query, 0, 10, cancel.clone())
+        .await
+        .expect("shallow state page");
+
+    assert_eq!(
+        page.commits
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>(),
+        expected_ids
+    );
+    assert_eq!(
+        history
+            .count(&roots, &default_query, 10, cancel.clone())
+            .await
+            .expect("shallow state count"),
+        expected_ids.len()
+    );
+    assert_eq!(
+        history
+            .position(parent, &roots, &default_query, 10, cancel.clone())
+            .await
+            .expect("shallow state position"),
+        expected_position
+    );
+    assert_eq!(
+        history
+            .contains(parent, &roots, cancel.clone())
+            .await
+            .expect("shallow state contains"),
+        expected_contains
+    );
+
+    let comp = comparison
+        .commits(0, 10, &default_query, cancel.clone())
+        .await
+        .expect("shallow state comparison");
+
+    assert_eq!(
+        comp.commits
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>(),
+        expected_ids
+    );
+}
+
+#[test]
+fn shallow_boundary_removal_refreshes_history_and_comparison_within_same_runtime() {
+    let repo = IsolatedRepo::new("sha1");
+
+    // 在孤立分支准备一条不与 `main` 共享历史的提交，供 `RevisionComparison` 对照。
+    repo.run_git(&["checkout", "--orphan", "other"], &[]);
+    let other_base =
+        repo.commit_with_meta("other.txt", b"other\n", "other", None, None, 1_700_000_050);
+
+    repo.run_git(&["checkout", "--orphan", "main"], &[]);
+    repo.run_git(&["rm", "-rf", "-q", "."], &[]);
+    let parent = repo.commit_with_meta("a.txt", b"1\n", "parent", None, None, 1_700_000_100);
+    let head = repo.commit_with_meta("b.txt", b"2\n", "head", None, None, 1_700_000_200);
+
+    let shallow_file = repo.repo_path.join(".git/shallow");
+    std::fs::write(&shallow_file, format!("{head}\n")).expect("write .git/shallow");
+
+    let runner = repo.runner();
+    let history = RepositoryHistory::new(runner.clone());
+    let comparison = RevisionComparison::new(runner, &other_base, &head);
+    let cancel = CancelToken::new();
+
+    block_on(async {
+        // 1. 浅克隆边界生效时，`head` 被视作无父提交：仅返回 1 条提交且 `parent` 不可达。
+        assert_shallow_history_state(&history, &comparison, &head, &parent, true, &cancel).await;
+
+        // 2. 删除 `.git/shallow` 后保持 `HEAD` 与同一运行时不变，全部接口均应反映完整历史。
+        std::fs::remove_file(&shallow_file).expect("remove .git/shallow");
+        assert_shallow_history_state(&history, &comparison, &head, &parent, false, &cancel).await;
+
+        // 3. 与全新运行时查询结果完全一致。
+        let fresh_runner = GitRunner::new_local(&repo.repo_path_str, Arc::new(GitRuntime::new()))
+            .with_base_environment(repo.isolated_env.clone())
+            .with_fixed_settings(LocalGitSettings {
+                git_executable: repo.git_executable.clone(),
+                ..LocalGitSettings::default()
+            });
+
+        let fresh_history = RepositoryHistory::new(fresh_runner.clone());
+        let fresh_comparison = RevisionComparison::new(fresh_runner, &other_base, &head);
+
+        assert_shallow_history_state(
+            &fresh_history,
+            &fresh_comparison,
+            &head,
+            &parent,
+            false,
+            &cancel,
+        )
+        .await;
+    });
 }

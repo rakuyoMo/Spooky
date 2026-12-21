@@ -1,4 +1,4 @@
-//! 仓库历史查询服务与版本比较服务，严格区分不可变对象查询与受配置影响的动态查询。
+//! 仓库历史查询服务与版本比较服务。
 
 use crate::file_views::{
     FILE_PATH_OPTIONS, FileContributor, RepositoryContributors, STORED_PATH_OPTIONS,
@@ -74,7 +74,7 @@ impl RepositoryHistory {
         })
     }
 
-    /// 根提交显式显示全部新增，合并提交按指定方式比较；变更集只由提交哈希与方式决定。
+    /// 根提交显式显示全部新增，合并提交按指定方式比较；变更统计受 `.gitattributes` 等属性影响，直接执行读取。
     pub async fn changes(
         &self,
         commit: &str,
@@ -105,11 +105,11 @@ impl RepositoryHistory {
             "--".to_owned(),
         ]);
 
-        let output = self.runner.immutable_run(&args, None, cancel).await?;
+        let output = self.runner.run(&args, None, cancel).await?;
         parse_commit_file_changes(&output, merge_mode == MergeDiffMode::MergedFilePaths)
     }
 
-    /// 按需加载指定提交的文件补丁，不沿历史搜索更早修改；补丁按提交哈希、方式与路径缓存。
+    /// 按需加载指定提交的文件补丁，不沿历史搜索更早修改；补丁受 `.gitattributes` 等属性影响，直接执行读取。
     #[expect(
         clippy::too_many_arguments,
         reason = "需完整透传合并方式、Diff 选项、阈值与放行开关"
@@ -162,7 +162,7 @@ impl RepositoryHistory {
         args.push("--".to_owned());
         args.extend(pathspecs);
 
-        let patch = self.runner.immutable_run(&args, None, cancel).await?;
+        let patch = self.runner.run(&args, None, cancel).await?;
         build_commit_diff(patch, options, warning_kilobytes, show_large)
     }
 
@@ -206,10 +206,7 @@ impl RepositoryHistory {
         args.extend(resolved.effective_paths());
 
         let input = roots_input(roots);
-        let output = self
-            .runner
-            .immutable_run(&args, Some(&input), cancel)
-            .await?;
+        let output = self.runner.run(&args, Some(&input), cancel).await?;
 
         let text = String::from_utf8_lossy(&output);
 
@@ -253,10 +250,7 @@ impl RepositoryHistory {
         args.extend(resolved.effective_paths());
 
         let input = roots_input(roots);
-        let output = self
-            .runner
-            .immutable_run(&args, Some(&input), cancel)
-            .await?;
+        let output = self.runner.run(&args, Some(&input), cancel).await?;
 
         Self::parse_rev_list_position(commit, &output)
     }
@@ -309,7 +303,7 @@ impl RepositoryHistory {
 
         let output = self
             .runner
-            .immutable_run(&args, Some(excluded.as_bytes()), cancel)
+            .run(&args, Some(excluded.as_bytes()), cancel)
             .await?;
 
         Ok(output.is_empty())
@@ -408,10 +402,7 @@ impl RepositoryHistory {
             args.extend(resolved.effective_paths());
         }
 
-        let output = self
-            .runner
-            .immutable_run(&args, input.as_deref(), cancel)
-            .await?;
+        let output = self.runner.run(&args, input.as_deref(), cancel).await?;
 
         let indices = parse_history_commits_indexed(&output)?;
         Ok(truncate_to_limit(output, indices, limit))
@@ -600,7 +591,7 @@ impl RevisionComparison {
             "--".to_owned(),
         ]);
 
-        let output = self.runner.immutable_run(&args, None, cancel).await?;
+        let output = self.runner.run(&args, None, cancel).await?;
         Ok(parse_repository_contributors(&output)?)
     }
 
@@ -653,7 +644,7 @@ impl RevisionComparison {
             "--".to_owned(),
         ];
 
-        let output = self.runner.immutable_run(&args, None, cancel).await?;
+        let output = self.runner.run(&args, None, cancel).await?;
         parse_commit_file_changes(&output, false)
     }
 
@@ -699,7 +690,7 @@ impl RevisionComparison {
         args.push("--".to_owned());
         args.extend(pathspecs);
 
-        let patch = self.runner.immutable_run(&args, None, cancel).await?;
+        let patch = self.runner.run(&args, None, cancel).await?;
         build_commit_diff(patch, options, warning_kilobytes, show_large)
     }
 
@@ -759,7 +750,7 @@ impl RevisionComparison {
         ]);
         args.extend(resolved.effective_paths());
 
-        let output = self.runner.immutable_run(&args, None, cancel).await?;
+        let output = self.runner.run(&args, None, cancel).await?;
         let indices = parse_history_commits_indexed(&output)?;
         Ok(truncate_to_limit(output, indices, limit))
     }

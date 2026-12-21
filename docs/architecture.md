@@ -139,7 +139,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
   - `run` 只返回 stdout；`execute` 返回完整结果并提供流式数据块；`operation` 提供有界的进度事件流（`FfiGitOperationSink`）、完整结果与主动取消。
   - `stream(_:to:)` 经 Rust `GitRunner::stream_to_file`（远端走 `SshChannel::stream_to_file`）把导出、归档与补丁这类可能很大的输出边读边写进本机文件，不收进内存；失败或取消时先关闭句柄再删掉写了一半的文件。
     - 例外是快速保存补丁：在仓库所在的机器上用 `git format-patch -o` 直接写进仓库根目录，服务器仓库写在服务器上。
-  - `immutableRun` / `immutable_run` 经 `ImmutableReadCache` 缓存只由对象哈希决定的读取，如历史分页、提交变更集与补丁、双向计数、指定提交的信息。
+  - `immutableRun` / `immutable_run` 经 `ImmutableReadCache` 缓存仅由对象哈希决定、不受 `.gitattributes`、Git 配置与 `.git/shallow` 影响的读取，如 `cat-file` 读取对象、`ls-tree` 读取树条目与单提交消息原文。
   - 每条调用都由 Rust `global_git_options` 带上 `--no-pager`、`--no-optional-locks`、`color.ui=never` 与 `core.quotepath=off`。
   - 本机认证注入（`LocalAuthSession`）与命令行 / 输出中 URL 口令脱敏（替换为 `[REDACTED]`）在 `crates/spooky-core/src/git/` 完成；`TrashLog` 与 `PushLog` 跨派生执行器共享，由 `crates/spooky-core` 收集并经 FFI 同步到 Swift 侧。
 - `/usr/bin/git`、`/usr/bin/ssh` 等路径不写死在 Rust 核心，而是由平台设置 `LocalGitSettings` 传入（空配置回退按 `PATH` 解析 `git` 或平台默认 `ssh`）：

@@ -26,8 +26,8 @@ pub use commit::{
 };
 pub use graph::{CommitGraph, CommitGraphRow, CommitGraphSegment};
 pub use query::{
-    HistoryOrder, HistoryPatternType, HistoryQuerySpec, perl_patterns_compile,
-    resolve_pattern_type, resolve_query,
+    HistoryOrder, HistoryPatternType, HistoryQuerySpec, patterns_compile, resolve_pattern_type,
+    resolve_query,
 };
 pub use reflog::{
     REFLOG_FORMAT, REFLOG_RECORD_STRIDE, ReflogCategory, ReflogEntry, ReflogEntryIndex, ReflogPage,

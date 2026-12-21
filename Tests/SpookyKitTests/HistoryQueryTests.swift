@@ -111,6 +111,14 @@ struct HistoryQueryTests {
         #expect(validator.accepts("a|b", extended: true))
         #expect(!validator.accepts("(x", extended: true))
 
+        // 独立词边界断言 `[[:<:]]` 与 `[[:>:]]` 在 BRE / ERE 下均通过，内嵌或取反的非法方括号表达式被拒绝。
+        #expect(validator.accepts("[[:<:]]fix[[:>:]]", extended: false))
+        #expect(validator.accepts("[[:<:]]fix[[:>:]]", extended: true))
+        #expect(!validator.accepts("[[:<:]a]", extended: false))
+        #expect(!validator.accepts("[[:<:]a]", extended: true))
+        #expect(!validator.accepts("[^[:<:]]", extended: false))
+        #expect(!validator.accepts("[^[:<:]]", extended: true))
+
         #expect(!HistoryQuery(conditions: [.init(kind: .message, text: "a.c")]).hasInvalidPattern)
         #expect(HistoryQuery(conditions: [.init(kind: .message, text: "x[")]).hasInvalidPattern)
 
