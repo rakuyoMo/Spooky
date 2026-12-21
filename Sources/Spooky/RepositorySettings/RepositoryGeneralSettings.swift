@@ -162,7 +162,9 @@ extension RepositoryGeneralSettings {
                     return
                 }
 
-                chooseAllowedSigners(isServer: isServer)
+                MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                    chooseAllowedSigners(isServer: isServer, on: window)
+                }
             }
         )
 
@@ -184,13 +186,15 @@ extension RepositoryGeneralSettings {
     }
 
     /// 选择 allowed signers 文件：本机仓库打开文件面板，服务器仓库打开输入服务器上路径的对话框。
-    private func chooseAllowedSigners(isServer: Bool) {
+    private func chooseAllowedSigners(isServer: Bool, on window: NSWindow?) {
         guard !isServer else {
-            edit(.allowedSigners, in: session.presentingWindow)
+            edit(.allowedSigners, in: session.presentingWindow ?? window ?? NSApp.keyWindow)
             return
         }
 
-        SigningPrograms.chooseFile { setConfig(RepositorySettings.Key.allowedSignersFile, to: $0) }
+        SigningPrograms.chooseFile(on: window ?? session.presentingWindow ?? NSApp.keyWindow) {
+            setConfig(RepositorySettings.Key.allowedSignersFile, to: $0)
+        }
     }
 }
 

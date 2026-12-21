@@ -15,25 +15,22 @@ extension RepositoryWindowController {
             return
         }
 
-        // 退出当前事件或 SwiftUI 手势分发后再进入模态循环，避免弹窗控件被外层手势拦住，
-        // 同时改用主 RunLoop 调度以防在主队列排空帧内阻塞 `@MainActor` 任务执行
-        RunLoop.main.perform(inModes: [.common]) { [weak coordinator] in
-            MainActor.assumeIsolated {
-                guard let coordinator, NSApp.modalWindow == nil else {
-                    return
-                }
+        // 等待菜单关闭及当前事件或 SwiftUI 手势分发完成后再进入模态循环，避免弹窗控件被外层手势拦住或拖影
+        MenuAction.afterDismissal { [weak coordinator] in
+            guard let coordinator, NSApp.modalWindow == nil else {
+                return
+            }
 
-                let hosts = ServerCloneDirectories.hosts(in: coordinator.bookmarks)
+            let hosts = ServerCloneDirectories.hosts(in: coordinator.bookmarks)
 
-                DialogWindow.present(on: nil) { close in
-                    CloneRepositoryDialog(
-                        url: url,
-                        hosts: hosts,
-                        hostEngine: coordinator.engine.hosts,
-                        close: close
-                    ) { clone in
-                        coordinator.clones.start(clone, into: folder)
-                    }
+            DialogWindow.present(on: nil) { close in
+                CloneRepositoryDialog(
+                    url: url,
+                    hosts: hosts,
+                    hostEngine: coordinator.engine.hosts,
+                    close: close
+                ) { clone in
+                    coordinator.clones.start(clone, into: folder)
                 }
             }
         }

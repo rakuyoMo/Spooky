@@ -29,7 +29,13 @@ struct ConflictVersionMenu: View {
             Divider()
 
             Button(exportTitle) {
-                if let data { export(data) }
+                guard let data else {
+                    return
+                }
+
+                MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                    export(data, on: window)
+                }
             }
             .disabled(data == nil)
 
@@ -89,7 +95,11 @@ extension ConflictVersionMenu {
                 OpenWithMenuItems(
                     names: [entry.path],
                     open: { open(data, with: $0) },
-                    other: { ExternalToolDialogs.chooseApplication { open(data, with: $0) } }
+                    other: {
+                        MenuAction.afterDismissal {
+                            ExternalToolDialogs.chooseApplication { open(data, with: $0) }
+                        }
+                    }
                 )
             }
         } else {
@@ -149,7 +159,7 @@ extension ConflictVersionMenu {
     }
 
     /// 把这一侧的原文导出到用户选择的位置；服务器上的版本在载入时已经取到本机。
-    private func export(_ data: Data) {
+    private func export(_ data: Data, on window: NSWindow?) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = RepositorySession.fileName(entry.path)
 
@@ -166,8 +176,8 @@ extension ConflictVersionMenu {
             }
         }
 
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: completion)
+        if let targetWindow = window ?? NSApp.keyWindow {
+            panel.beginSheetModal(for: targetWindow, completionHandler: completion)
         } else {
             panel.begin(completionHandler: completion)
         }

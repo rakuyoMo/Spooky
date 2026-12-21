@@ -129,12 +129,22 @@ extension IdentityProfileMenu {
                 keys: keys
             )
 
-            Toggle(title, isOn: Binding(get: { isCurrent }, set: { _ in apply(profile) }))
-                .disabled(!canApply || isCurrent)
-                .help(
-                    profile.signingKey.map { AppLocalization.text("signing.key", $0, SigningFormat(key: $0).displayName) }
-                        ?? AppLocalization.text("signing.none")
+            Toggle(
+                title,
+                isOn: Binding(
+                    get: { isCurrent },
+                    set: { _ in
+                        MenuAction.afterDismissal {
+                            apply(profile)
+                        }
+                    }
                 )
+            )
+            .disabled(!canApply || isCurrent)
+            .help(
+                profile.signingKey.map { AppLocalization.text("signing.key", $0, SigningFormat(key: $0).displayName) }
+                    ?? AppLocalization.text("signing.none")
+            )
 
         case .identity:
             Toggle(Self.title(name: name, email: email, signingKey: signingKey, keys: keys), isOn: .constant(true))
@@ -145,13 +155,21 @@ extension IdentityProfileMenu {
 
         case .addCurrent:
             Button(AppLocalization.text("profiles.addCurrent", email)) {
-                guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+                MenuAction.afterDismissal { [weak window = NSApp.keyWindow ?? NSApp.mainWindow] in
+                    guard let targetWindow = window ?? NSApp.keyWindow ?? NSApp.mainWindow else {
+                        return
+                    }
 
-                UserProfiles.add(name: name, email: email, signingKey: signingKey, in: window)
+                    UserProfiles.add(name: name, email: email, signingKey: signingKey, in: targetWindow)
+                }
             }
 
         case .manage:
-            Button(AppLocalization.text("profiles.manage")) { SettingsWindowController.show(.accounts) }
+            Button(AppLocalization.text("profiles.manage")) {
+                MenuAction.afterDismissal {
+                    SettingsWindowController.show(.accounts)
+                }
+            }
         }
     }
 }

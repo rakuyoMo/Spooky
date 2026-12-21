@@ -57,11 +57,13 @@ enum SigningPrograms {
             }
     }
 
-    /// 在当前窗口上以 sheet 打开文件选择面板，只能选文件。
+    /// 在指定窗口或当前窗口上以 sheet 打开文件选择面板，只能选文件。
     ///
-    /// - Parameter choose: 选好后以文件路径回调。
+    /// - Parameters:
+    ///   - window: 发起选择的窗口；为 nil 时取当前主窗口。
+    ///   - choose: 选好后以文件路径回调。
     @MainActor
-    static func chooseFile(_ choose: @escaping (String) -> Void) {
+    static func chooseFile(on window: NSWindow? = nil, _ choose: @escaping (String) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -76,11 +78,11 @@ enum SigningPrograms {
             choose(url.path)
         }
 
-        guard let window = NSApp.keyWindow else {
+        guard let targetWindow = window ?? NSApp.keyWindow else {
             finish(panel.runModal())
             return
         }
 
-        panel.beginSheetModal(for: window, completionHandler: finish)
+        panel.beginSheetModal(for: targetWindow, completionHandler: finish)
     }
 }

@@ -146,7 +146,9 @@ extension AddRemoteRepositoryView {
             get: { hostChoice.selectedTag },
             set: { tag in
                 guard tag != AddRemoteHostChoice.manageTag else {
-                    SettingsWindowController.show(.sshHosts)
+                    MenuAction.afterDismissal {
+                        SettingsWindowController.show(.sshHosts)
+                    }
                     return
                 }
 

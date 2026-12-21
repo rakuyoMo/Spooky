@@ -67,7 +67,15 @@ struct AddSubmoduleDialog: View {
             "",
             selection: Binding(
                 get: { path },
-                set: { $0 == Self.chooseTag ? selectDestination() : () }
+                set: { selected in
+                    guard selected == Self.chooseTag else {
+                        return
+                    }
+
+                    MenuAction.afterDismissal {
+                        selectDestination()
+                    }
+                }
             )
         ) {
             if path.isEmpty {
