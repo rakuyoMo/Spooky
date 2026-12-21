@@ -192,7 +192,7 @@ enum QuickActionObject: Equatable {
         case .worktree(let worktree): "worktree:" + worktree.path
         case .remote(let name): "remote:" + name
         case .submodule(let submodule): "submodule:" + submodule.path
-        case .stash(let stash): "stash:" + stash.id
+        case .stash(let stash): "stash:" + stash.selectionID.dragReference
         case .userProfile(let profile): "profile:" + profile.id.uuidString
         case .appearance(let appearance): "appearance:\(appearance.rawValue)"
         case .theme(let id, _): "theme:" + id

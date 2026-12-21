@@ -5,11 +5,32 @@ import SpookyCoreBindings
 
 /// 储藏列表中的一条记录；序号随列表增减而变化，哈希唯一确定储藏的内容。
 public struct StashEntry: Sendable, Equatable, Identifiable {
+    /// 选择标识：同时包含列表序号与提交哈希，用于区分同一哈希的多条储藏记录。
+    public struct SelectionID: Hashable, Sendable {
+        /// `stash@{N}` 中的 N，从 0 开始，与列表当前快照的序号对应。
+        public let index: Int
+
+        /// 储藏提交的完整哈希。
+        public let id: String
+
+        /// 拖放载荷中唯一标识一条储藏记录的字符串，格式为 `<序号>:<哈希>`。
+        package var dragReference: String { "\(index):\(id)" }
+
+        /// 创建储藏选择标识。
+        public init(index: Int, id: String) {
+            self.index = index
+            self.id = id
+        }
+    }
+
     /// `stash@{N}` 中的 N，从 0 开始，取自 Git 的引用日志选择器。
     public let index: Int
 
     /// 储藏提交的完整哈希，长度由仓库的哈希算法决定。
     public let id: String
+
+    /// 区分列表中同一提交哈希多条储藏的选择标识。
+    public var selectionID: SelectionID { SelectionID(index: index, id: id) }
 
     /// 储藏提交的父提交：基准提交、暂存区，带未跟踪文件保存时还有第三个。
     public let parents: [String]

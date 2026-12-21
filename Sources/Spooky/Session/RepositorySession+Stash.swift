@@ -71,7 +71,7 @@ extension RepositorySession {
 
     /// 应用指定储藏或其中的文件。
     func canApply(_ stash: StashEntry) -> Bool {
-        canWrite && conflictCount == 0 && stashes.entries.contains { $0.id == stash.id }
+        canWrite && conflictCount == 0 && stashes.entries.contains { $0.selectionID == stash.selectionID }
     }
 
     /// 删除所选储藏。

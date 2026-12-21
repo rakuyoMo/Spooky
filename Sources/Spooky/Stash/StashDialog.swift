@@ -21,9 +21,9 @@ struct StashDialog: View {
     @State
     private var message = ""
 
-    /// 应用储藏时选中的储藏哈希。
+    /// 应用储藏时选中的储藏标识。
     @State
-    private var selectedStash = ""
+    private var selectedStash: StashEntry.SelectionID? = nil
 
     /// 保存储藏时是否包含未跟踪文件，跨仓库记忆。
     @AppStorage("stashIncludeUntracked")
@@ -105,7 +105,9 @@ extension StashDialog {
     private var applyRows: some View {
         DialogFormRow(label: AppLocalization.text("stash.picker")) {
             Picker("", selection: $selectedStash) {
-                ForEach(session.stashes.entries) { Text($0.subject).tag($0.id) }
+                ForEach(session.stashes.entries, id: \.selectionID) {
+                    Text($0.subject).tag(Optional($0.selectionID))
+                }
             }
             .labelsHidden()
             .flexibleButtonSizing()
@@ -219,7 +221,9 @@ extension StashDialog {
             return session.canSaveStash && (includeUntracked || !onlyUntracked)
 
         case .apply:
-            return session.stashes.entries.first { $0.id == selectedStash }.map(session.canApply) ?? false
+            return session.stashes.entries
+                .first { $0.selectionID == selectedStash }
+                .map(session.canApply) ?? false
 
         case .autoStash:
             return true
@@ -229,7 +233,8 @@ extension StashDialog {
     /// 应用储藏预选入口指定的储藏，否则选最新的一个。
     private func prepare() {
         guard case .apply(let preselected) = request else { return }
-        selectedStash = preselected?.id ?? session.stashes.entries.first?.id ?? ""
+
+        selectedStash = preselected?.selectionID ?? session.stashes.entries.first?.selectionID
     }
 
     /// 自动储藏的操作完成后是否恢复改动：修补旧提交时总是保留储藏，其余按选项。
@@ -261,7 +266,10 @@ extension StashDialog {
             )
 
         case .apply:
-            guard let stash = session.stashes.entries.first(where: { $0.id == selectedStash }) else { return }
+            guard let stash = session.stashes.entries.first(where: { $0.selectionID == selectedStash }) else {
+                return
+            }
+
             started = session.applyStash(stash, restoreIndex: restoreIndex, drop: deleteAfterApply)
 
         case .autoStash(let pending):

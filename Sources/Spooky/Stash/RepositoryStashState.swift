@@ -25,8 +25,8 @@ final class RepositoryStashState {
     /// 最近一次读取列表的失败，显示在列表中。
     private(set) var failure: CoreFailure? = nil
 
-    /// 列表中选中的储藏哈希；选择变化后重新读取详情。
-    var selectedIDs = Set<String>() {
+    /// 列表中选中的储藏标识；选择变化后重新读取详情。
+    var selectedIDs = Set<StashEntry.SelectionID>() {
         didSet {
             if selectedIDs != oldValue { loadChanges() }
         }
@@ -89,12 +89,12 @@ final class RepositoryStashState {
             return nil
         }
 
-        return entries.first { $0.id == id }
+        return entries.first { $0.selectionID == id }
     }
 
     /// 选中的全部储藏，按列表顺序。
     var selectedStashes: [StashEntry] {
-        entries.filter { selectedIDs.contains($0.id) }
+        entries.filter { selectedIDs.contains($0.selectionID) }
     }
 
     /// 正在运行的读取任务，退出前等待它们结束。
@@ -102,26 +102,62 @@ final class RepositoryStashState {
         [listTask, changeTask].compactMap { $0 } + Array(diffTasks.values)
     }
 
-    /// 列表重读后的选择：仍在的保留；选中的都被删掉时选原位置上的那一项；原来没有选中时选第一个。
+    /// 列表重读后的选择：按哈希差分对齐前后仍保留的记录以迁移序号；所选项都被删掉时选原位置上的那一项；原来没有选中时选第一个。
     ///
     /// - Parameters:
     ///   - selected: 重读前的选择。
     ///   - previous: 重读前的列表。
     ///   - current: 重读后的列表。
     static func selection(
-        after selected: Set<String>,
+        after selected: Set<StashEntry.SelectionID>,
         previous: [StashEntry],
         current: [StashEntry]
-    ) -> Set<String> {
-        let kept = selected.intersection(current.map(\.id))
+    ) -> Set<StashEntry.SelectionID> {
+        guard !current.isEmpty else {
+            return []
+        }
 
-        guard kept.isEmpty, !current.isEmpty else {
-            return kept
+        // 首次载入前已有预设选择时直接按现有选择交集匹配
+        if previous.isEmpty, !selected.isEmpty {
+            let direct = selected.intersection(current.map(\.selectionID))
+
+            if !direct.isEmpty {
+                return direct
+            }
+        }
+
+        // 用 Myers 差分对齐前后未被删除的条目，把选中项的旧序号映射到新序号
+        let diff = current.difference(from: previous) { $0.id == $1.id }
+        var removedOffsets = Set<Int>()
+        var insertedOffsets = Set<Int>()
+
+        for change in diff {
+            switch change {
+            case .remove(let offset, _, _):
+                removedOffsets.insert(offset)
+
+            case .insert(let offset, _, _):
+                insertedOffsets.insert(offset)
+            }
+        }
+
+        let keptPrevious = (0 ..< previous.count).filter { !removedOffsets.contains($0) }
+        let keptCurrent = (0 ..< current.count).filter { !insertedOffsets.contains($0) }
+        var mapped = Set<StashEntry.SelectionID>()
+
+        for (prevOffset, currOffset) in zip(keptPrevious, keptCurrent)
+            where selected.contains(previous[prevOffset].selectionID)
+        {
+            mapped.insert(current[currOffset].selectionID)
+        }
+
+        if !mapped.isEmpty {
+            return mapped
         }
 
         // 取原来最靠前的选中项所在的位置，超出列表时取最后一个
-        let position = previous.firstIndex { selected.contains($0.id) } ?? 0
-        return [current[min(position, current.count - 1)].id]
+        let position = previous.firstIndex { selected.contains($0.selectionID) } ?? 0
+        return [current[min(position, current.count - 1)].selectionID]
     }
 
     /// 重新读取储藏列表；选择按 ``selection(after:previous:current:)`` 更新。
@@ -241,7 +277,10 @@ extension RepositoryStashState {
                 async let changed = RepositoryStashes(runner: runner).changes(in: stash)
                 let (commits, files) = try await (metadata, changed)
 
-                guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
+                guard
+                    let self, generation == request,
+                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
+                else { return }
 
                 commit = commits.first
                 changes = files
@@ -250,12 +289,18 @@ extension RepositoryStashState {
 
                 if threshold > 0, files.count <= threshold { expandAll(true) }
             } catch {
-                guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
+                guard
+                    let self, generation == request,
+                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
+                else { return }
 
                 changesFailure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
-            guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
+            guard
+                let self, generation == request,
+                selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
+            else { return }
 
             isLoadingChanges = false
             changeTask = nil
@@ -289,14 +334,23 @@ extension RepositoryStashState {
                         warningKilobytes: threshold,
                         showLarge: showLarge
                     )
-                guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
+                guard
+                    let self, generation == request,
+                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
+                else { return }
                 diffs[path] = diff
             } catch {
-                guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
+                guard
+                    let self, generation == request,
+                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
+                else { return }
                 diffFailures[path] = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
-            guard let self, generation == request, selectedStash?.id == stash.id, !Task.isCancelled else { return }
+            guard
+                let self, generation == request,
+                selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
+            else { return }
             loadingPaths.remove(path)
             diffTasks[path] = nil
         }

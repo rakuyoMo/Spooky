@@ -127,7 +127,7 @@ final class ChangesetFixture {
         await untilFinished { self.session.history.activeTasks }
 
         session.history.show(commits[2], runner: runner)
-        session.stashes.selectedIDs = [try #require(session.stashes.entries.first).id]
+        session.stashes.selectedIDs = [try #require(session.stashes.entries.first).selectionID]
         session.reflog.selectedID = try #require(session.reflog.entries.first { $0.commit.id == commits[2].id }).id
         session.branchesReview.selectedIDs = ["refs/heads/main"]
 

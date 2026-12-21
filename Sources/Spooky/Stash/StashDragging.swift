@@ -33,7 +33,7 @@ enum StashDropAction: Sendable {
         guard
             [.workingCopy, .head].contains(destination),
             !alternate,
-            let stash = session.stashes.entries.first(where: { $0.id == payload.reference }),
+            let stash = session.stashes.entries.first(where: { $0.selectionID.dragReference == payload.reference }),
             session.canApply(stash)
         else { return nil }
 
@@ -44,7 +44,7 @@ enum StashDropAction: Sendable {
         case .stashFile:
             // 文件只能来自当前显示的储藏详情
             guard
-                session.stashes.selectedStash?.id == stash.id,
+                session.stashes.selectedStash?.selectionID == stash.selectionID,
                 let change = session.stashes.changes.first(where: { $0.id == payload.path })
             else { return nil }
 
