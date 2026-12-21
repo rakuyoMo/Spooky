@@ -52,6 +52,8 @@ Cliquez sur un worktree avec le bouton droit et choisissez :ui[worktree.move.men
 
 Cliquez sur un worktree avec le bouton droit et choisissez :ui[worktree.remove.menu] dans le menu. Cela supprime le dossier du worktree. La branche qui y était extraite reste dans le dépôt.
 
+Si le worktree contient une branche locale extraite, la boîte de dialogue propose :ui[worktree.remove.branch]{1="branche"}. L’option est désactivée par défaut. Cochez-la pour supprimer d’abord le worktree, puis supprimer cette branche en toute sécurité.
+
 Si le worktree contient des modifications ou des fichiers non suivis, Git refuse de le supprimer. Cochez :ui[worktree.remove.force] pour le supprimer avec eux.
 
 Le worktree principal du dépôt, le dossier qui contient son répertoire `.git`, ne peut être ni déplacé ni supprimé. Il figure dans la liste quand vous avez un autre worktree ouvert.

@@ -2578,6 +2578,8 @@
 "worktree.relocate.panel" = "選擇工作樹的位置";
 "worktree.relocate.submit" = "重新定位工作樹";
 "worktree.remove" = "刪除工作樹";
+"worktree.remove.branch" = "同時刪除本機分支「%@」";
+"worktree.remove.branch.help" = "刪除工作樹後，安全刪除在這裡檢出的本機分支。";
 "worktree.remove.force" = "強制刪除";
 "worktree.remove.force.help" = "連同未提交的變更一起刪除工作樹。";
 "worktree.remove.menu" = "刪除工作樹…";

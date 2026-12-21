@@ -2578,6 +2578,8 @@
 "worktree.relocate.panel" = "Choisir l’emplacement du worktree";
 "worktree.relocate.submit" = "Relocaliser le worktree";
 "worktree.remove" = "Supprimer le worktree";
+"worktree.remove.branch" = "Supprimer aussi la branche locale « %@ »";
+"worktree.remove.branch.help" = "Après la suppression du worktree, supprime de façon sûre la branche locale qui y était extraite.";
 "worktree.remove.force" = "Forcer la suppression";
 "worktree.remove.force.help" = "Supprime le worktree avec toutes les modifications non validées.";
 "worktree.remove.menu" = "Supprimer le worktree…";

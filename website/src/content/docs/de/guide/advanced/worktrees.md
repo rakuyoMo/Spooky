@@ -52,6 +52,8 @@ Klicken Sie mit der rechten Maustaste auf einen Worktree und wählen Sie :ui[wor
 
 Klicken Sie mit der rechten Maustaste auf einen Worktree und wählen Sie :ui[worktree.remove.menu] aus dem Menü. Das löscht den Ordner des Worktrees. Der Branch, den er ausgecheckt hatte, bleibt im Repository.
 
+Wenn im Worktree ein lokaler Branch ausgecheckt ist, bietet der Dialog :ui[worktree.remove.branch]{1="Branch"} an. Die Option ist standardmäßig deaktiviert. Wenn Sie sie aktivieren, wird zuerst der Worktree und danach dieser Branch sicher gelöscht.
+
 Hat der Worktree Änderungen oder nicht verfolgte Dateien, weigert sich Git, ihn zu entfernen. Aktivieren Sie :ui[worktree.remove.force], um ihn zusammen mit ihnen zu löschen.
 
 Der Haupt-Worktree des Repositorys, also der Ordner mit dem Verzeichnis `.git`, lässt sich weder verschieben noch entfernen. Er steht in der Liste, wenn Sie einen anderen Worktree geöffnet haben.
