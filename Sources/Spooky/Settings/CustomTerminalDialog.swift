@@ -108,6 +108,12 @@ extension CustomTerminalDialog {
 // MARK: - Private
 
 extension CustomTerminalDialog {
+    /// 还没有选任何 App 时的占位标识，不可能是任何有效路径。
+    private static let noneTag = ""
+
+    /// 应用程序菜单里 “Choose…” 一项的标识，不可能是任何有效路径。
+    private static let chooseTag = "\u{0}choose"
+
     /// 本机或服务器任一方选了 “运行程序”：要填启动程序，并说明占位符。
     private var usesProgram: Bool {
         localMethod == .runProgram || remoteMethod == .runProgram
@@ -123,27 +129,52 @@ extension CustomTerminalDialog {
         program.trimmingCharacters(in: .whitespaces)
     }
 
-    /// 应用程序一行：所选 App 的图标与名称（没有选时是灰掉的 “None Selected”）与 Choose…。
+    /// 应用程序一行：填满输入列的弹出菜单；未选择时是灰掉的 “None Selected”，已选择时显示 16 pt 图标与名称，末尾是 “Choose…”。
     private var applicationRow: some View {
         DialogFormRow(label: AppLocalization.text("customTerminal.application")) {
-            HStack(spacing: 8) {
-                if let application {
+            applicationPicker
+        }
+    }
+
+    /// 应用程序弹出菜单。
+    private var applicationPicker: some View {
+        Picker(
+            "",
+            selection: Binding(
+                get: { application ?? Self.noneTag },
+                set: { selected in
+                    guard selected == Self.chooseTag else {
+                        return
+                    }
+
+                    MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                        chooseApplication(on: window)
+                    }
+                }
+            )
+        ) {
+            if let application {
+                HStack(spacing: 8) {
                     Image(nsImage: NSWorkspace.shared.menuIcon(forFile: application))
                         .accessibilityHidden(true)
+
+                    Text(CustomTerminal.displayName(of: application))
                 }
-
-                Text(
-                    application.map(CustomTerminal.displayName(of:))
-                        ?? AppLocalization.text("submodule.path.none")
-                )
-                .foregroundStyle(application == nil ? .secondary : .primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button(AppLocalization.text("customTerminal.choose"), action: chooseApplication)
+                .tag(application)
+            } else {
+                Text(AppLocalization.text("submodule.path.none"))
+                    .tag(Self.noneTag)
+                    .disabled(true)
             }
+
+            Divider()
+
+            Text(AppLocalization.text("customTerminal.choose"))
+                .tag(Self.chooseTag)
         }
+        .labelsHidden()
+        .flexibleButtonSizing()
+        .accessibilityLabel(AppLocalization.text("customTerminal.application"))
     }
 
     /// 启动方式在弹出菜单里的名称。
@@ -172,7 +203,7 @@ extension CustomTerminalDialog {
                 }
             }
             .labelsHidden()
-            .fixedSize()
+            .flexibleButtonSizing()
             .accessibilityLabel(label)
         }
 
@@ -205,7 +236,7 @@ extension CustomTerminalDialog {
 
     /// 以 sheet 在对话框上打开选择面板，只能选 App 包，从 /Applications 开始；
     /// 选定后启动程序预填成这个 App 的主可执行文件，启动方式回到本机交给 App 打开目录、服务器只启动。
-    private func chooseApplication() {
+    private func chooseApplication(on window: NSWindow?) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -226,12 +257,12 @@ extension CustomTerminalDialog {
             }
         }
 
-        guard let window = NSApp.keyWindow else {
+        guard let targetWindow = window ?? NSApp.keyWindow else {
             finish(panel.runModal())
             return
         }
 
-        panel.beginSheetModal(for: window, completionHandler: finish)
+        panel.beginSheetModal(for: targetWindow, completionHandler: finish)
     }
 
     /// 写入配置并选中它，再关闭对话框。
