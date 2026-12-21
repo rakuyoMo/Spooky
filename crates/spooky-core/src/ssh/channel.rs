@@ -654,6 +654,10 @@ struct ChannelInner {
     /// 仅在 Unix 测试下观测未消费标准输出积压与消费进度的统计器。
     #[cfg(all(test, unix))]
     stdout_backlog: Arc<StdoutBacklogStats>,
+
+    /// 仅在 Unix 测试下用于确定性暂停 `writer_task` 推进 `ExecStart` 的互斥锁。
+    #[cfg(all(test, unix))]
+    writer_pause: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// 仅在 Unix 测试下用于确定性观测未消费标准输出积压与消费进度的统计器。
@@ -962,19 +966,17 @@ impl ChannelInner {
             }
 
             FrameEvent::Stdout { id, data } => {
-                let tx = {
-                    let guard = lock_mutex(&self.state);
-                    guard.requests.get(&id).map(|entry| entry.events.clone())
-                };
+                // 在通道状态锁内同步完成积压记账与事件投递，避免提前丢弃 Future 时观测到短暂未归零。
+                let guard = lock_mutex(&self.state);
 
-                if let Some(tx) = tx {
+                if let Some(entry) = guard.requests.get(&id) {
                     #[cfg(all(test, unix))]
                     let len = data.len();
 
                     #[cfg(all(test, unix))]
                     self.stdout_backlog.record_add(len);
 
-                    let sent = tx.send(ChannelEvent::Stdout(data));
+                    let sent = entry.events.send(ChannelEvent::Stdout(data));
 
                     #[cfg(all(test, unix))]
                     if sent.is_err() {
@@ -1001,19 +1003,17 @@ impl ChannelInner {
             }
 
             FrameEvent::StdoutCompressed { id, data } => {
-                let tx = {
-                    let guard = lock_mutex(&self.state);
-                    guard.requests.get(&id).map(|entry| entry.events.clone())
-                };
+                // 与非压缩分片保持同一原子顺序，防止状态表移除与排空期间出现积压统计竞态。
+                let guard = lock_mutex(&self.state);
 
-                if let Some(tx) = tx {
+                if let Some(entry) = guard.requests.get(&id) {
                     #[cfg(all(test, unix))]
                     let len = data.len();
 
                     #[cfg(all(test, unix))]
                     self.stdout_backlog.record_add(len);
 
-                    let sent = tx.send(ChannelEvent::StdoutCompressed(data));
+                    let sent = entry.events.send(ChannelEvent::StdoutCompressed(data));
 
                     #[cfg(all(test, unix))]
                     if sent.is_err() {
@@ -1204,6 +1204,9 @@ impl SshChannel {
             reaped_rx,
             #[cfg(all(test, unix))]
             stdout_backlog: StdoutBacklogStats::new(),
+
+            #[cfg(all(test, unix))]
+            writer_pause: Arc::new(tokio::sync::Mutex::new(())),
         });
 
         let mut command =
@@ -1488,6 +1491,45 @@ impl SshChannel {
         result_arguments: &[String],
         cancel: CancelToken,
     ) -> Result<RemoteCommandResult, ChannelError> {
+        /// `stream_to_file` 提前释放时的局部清理守卫，负责中止取消桥接任务并删除未落盘文件。
+        struct StreamToFileGuard {
+            /// 监听调用方取消令牌并转发至内部合并令牌的桥接任务。
+            cancel_bridge: Option<JoinHandle<()>>,
+
+            /// 目标文件流式写入接收器。
+            sink: Arc<FileStreamSink>,
+
+            /// 析构时是否删除尚未确认成功落盘的目标文件。
+            remove_file_on_drop: bool,
+        }
+
+        impl StreamToFileGuard {
+            /// 在正常路径中止并等待取消桥接任务结束。
+            async fn stop_bridge(&mut self) {
+                if let Some(handle) = self.cancel_bridge.take() {
+                    handle.abort();
+                    let _ = handle.await;
+                }
+            }
+
+            /// 目标文件成功落盘后解除析构删档武装。
+            fn disarm_file(&mut self) {
+                self.remove_file_on_drop = false;
+            }
+        }
+
+        impl Drop for StreamToFileGuard {
+            fn drop(&mut self) {
+                if let Some(handle) = self.cancel_bridge.take() {
+                    handle.abort();
+                }
+
+                if self.remove_file_on_drop {
+                    self.sink.remove_file();
+                }
+            }
+        }
+
         if cancel.is_cancelled() {
             return Err(ChannelError::NotExecuted);
         }
@@ -1504,6 +1546,12 @@ impl SshChannel {
 
         sink.set_abort_token(combined_cancel.clone());
 
+        let mut file_guard = StreamToFileGuard {
+            cancel_bridge: Some(cancel_bridge),
+            sink: Arc::clone(&sink),
+            remove_file_on_drop: true,
+        };
+
         let execution = self
             .execute(
                 arguments,
@@ -1517,8 +1565,7 @@ impl SshChannel {
             )
             .await;
 
-        cancel_bridge.abort();
-        let _ = cancel_bridge.await;
+        file_guard.stop_bridge().await;
 
         if let Some(io_error) = sink.take_write_error() {
             sink.remove_file();
@@ -1575,6 +1622,7 @@ impl SshChannel {
                     });
                 }
 
+                file_guard.disarm_file();
                 Ok(result)
             }
 
@@ -1645,6 +1693,18 @@ impl SshChannel {
         }
 
         let _ = rx.wait_for(|&done| done).await;
+    }
+
+    /// 返回当前仍登记在通道状态表中的活跃请求数量。
+    #[cfg(all(test, unix))]
+    pub(crate) fn active_request_count(&self) -> usize {
+        lock_mutex(&self.inner.state).requests.len()
+    }
+
+    /// 获取写任务暂停锁，确定性地将后续 `ExecStart` 请求停留在 `Queued` 阶段。
+    #[cfg(all(test, unix))]
+    pub(crate) async fn pause_writer(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        Arc::clone(&self.inner.writer_pause).lock_owned().await
     }
 
     /// 返回当前尚未被请求消费端取出的标准输出积压字节数。
@@ -1902,6 +1962,55 @@ impl Drop for BacklogDrainGuard {
     }
 }
 
+/// 单条通道请求在事件循环退出或 Future 被提前释放时的 RAII 清理守卫。
+struct RequestCleanupGuard {
+    /// 通道内部共享核心。
+    inner: Arc<ChannelInner>,
+
+    /// 当前请求的协议标识。
+    request_id: u32,
+
+    /// 流式标准输入写入任务句柄。
+    stdin_task: Option<JoinHandle<()>>,
+
+    /// 析构时是否仍需调用 `abort_request` 清理通道状态表。
+    armed: bool,
+}
+
+impl RequestCleanupGuard {
+    /// 创建处于武装状态的请求清理守卫。
+    fn new(inner: Arc<ChannelInner>, request_id: u32, stdin_task: Option<JoinHandle<()>>) -> Self {
+        Self {
+            inner,
+            request_id,
+            stdin_task,
+            armed: true,
+        }
+    }
+
+    /// 在正常退出路径中止并等待流式输入任务结束，确保底层文件句柄立刻释放。
+    async fn abort_stdin(&mut self) {
+        abort_stdin_task(self.stdin_task.take()).await;
+    }
+
+    /// 解除析构时的 `abort_request` 清理。
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RequestCleanupGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.stdin_task.take() {
+            handle.abort();
+        }
+
+        if self.armed {
+            self.inner.abort_request(self.request_id);
+        }
+    }
+}
+
 /// 消费单条通道请求的事件流，执行流控、解压、限流与取消清理。
 #[allow(clippy::too_many_arguments)]
 async fn receive_request_events(
@@ -1932,11 +2041,14 @@ async fn receive_request_events(
     #[cfg(not(all(test, unix)))]
     let events_rx_ref = &mut events_rx;
 
+    // 声明在 `backlog_guard` 之后，按逆序析构确保先移除请求并发送 `ABORT` 再排空事件队列。
+    let mut request_guard = RequestCleanupGuard::new(Arc::clone(&inner), request_id, stdin_task);
+
     receive_request_events_loop(
         inner,
         request_id,
         events_rx_ref,
-        stdin_task,
+        &mut request_guard,
         result_arguments,
         output_mode,
         stdout_limit,
@@ -1954,7 +2066,7 @@ async fn receive_request_events_loop(
     inner: Arc<ChannelInner>,
     request_id: u32,
     events_rx: &mut mpsc::UnboundedReceiver<ChannelEvent>,
-    mut stdin_task: Option<JoinHandle<()>>,
+    request_guard: &mut RequestCleanupGuard,
     result_arguments: &[String],
     output_mode: OutputMode,
     stdout_limit: usize,
@@ -1974,8 +2086,9 @@ async fn receive_request_events_loop(
             biased;
 
             () = cancel.cancelled() => {
-                abort_stdin_task(stdin_task.take()).await;
+                request_guard.abort_stdin().await;
                 let was_queued = inner.abort_request(request_id);
+                request_guard.disarm();
 
                 if was_queued {
                     return Err(ChannelError::NotExecuted);
@@ -2000,13 +2113,15 @@ async fn receive_request_events_loop(
 
         match event {
             ChannelEvent::NotExecuted => {
-                abort_stdin_task(stdin_task.take()).await;
+                request_guard.abort_stdin().await;
+                request_guard.disarm();
                 return Err(ChannelError::NotExecuted);
             }
 
             ChannelEvent::StdinIoFailed(diagnostic) => {
-                abort_stdin_task(stdin_task.take()).await;
+                request_guard.abort_stdin().await;
                 let was_queued = inner.abort_request(request_id);
+                request_guard.disarm();
 
                 if was_queued {
                     return Err(ChannelError::IoFailed {
@@ -2045,8 +2160,9 @@ async fn receive_request_events_loop(
                     &mut stdout_buf,
                     sink.as_deref(),
                 ) {
-                    abort_stdin_task(stdin_task.take()).await;
+                    request_guard.abort_stdin().await;
                     inner.abort_request(request_id);
+                    request_guard.disarm();
 
                     return Err(output_limit_or_cancelled(
                         &cancel,
@@ -2074,8 +2190,9 @@ async fn receive_request_events_loop(
                     &mut stderr_buf,
                     sink.as_deref(),
                 ) {
-                    abort_stdin_task(stdin_task.take()).await;
+                    request_guard.abort_stdin().await;
                     inner.abort_request(request_id);
+                    request_guard.disarm();
 
                     return Err(output_limit_or_cancelled(
                         &cancel,
@@ -2093,8 +2210,9 @@ async fn receive_request_events_loop(
                 let current_inflater = inflater.get_or_insert_with(RawDeflateInflater::new);
 
                 let Ok(plain) = current_inflater.inflate(&data) else {
-                    abort_stdin_task(stdin_task.take()).await;
+                    request_guard.abort_stdin().await;
                     let diag = inner.break_channel(request_id);
+                    request_guard.disarm();
                     let _ = append_output(
                         &diag,
                         true,
@@ -2115,8 +2233,9 @@ async fn receive_request_events_loop(
                     &mut stdout_buf,
                     sink.as_deref(),
                 ) {
-                    abort_stdin_task(stdin_task.take()).await;
+                    request_guard.abort_stdin().await;
                     inner.abort_request(request_id);
+                    request_guard.disarm();
 
                     return Err(output_limit_or_cancelled(
                         &cancel,
@@ -2137,12 +2256,12 @@ async fn receive_request_events_loop(
             }
 
             ChannelEvent::Exit(code) => {
-                abort_stdin_task(stdin_task.take()).await;
+                request_guard.abort_stdin().await;
                 termination = Some(ProcessTerminationStatus::Exited(code));
             }
 
             ChannelEvent::Disconnected(diag) => {
-                abort_stdin_task(stdin_task.take()).await;
+                request_guard.abort_stdin().await;
                 let _ = append_output(
                     &diag,
                     true,
@@ -2156,7 +2275,8 @@ async fn receive_request_events_loop(
         }
     }
 
-    abort_stdin_task(stdin_task.take()).await;
+    request_guard.abort_stdin().await;
+    request_guard.disarm();
 
     if cancel.is_cancelled() || termination.is_none() {
         let partial = RemoteCommandResult::new(
@@ -2406,6 +2526,10 @@ async fn write_high_item(
         HighPriorityWrite::Control(frame) => stdin.write_all(&frame).await.is_ok(),
 
         HighPriorityWrite::ExecStart { id, frame } => {
+            // 测试持有暂停锁时停留在 `Queued` 阶段，待锁释放后再推进状态与写出帧。
+            #[cfg(all(test, unix))]
+            drop(inner.writer_pause.lock().await);
+
             let proceeds = {
                 let mut guard = lock_mutex(&inner.state);
 

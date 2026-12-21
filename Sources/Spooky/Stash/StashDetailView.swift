@@ -165,7 +165,7 @@ extension StashDetailView {
         }
     }
 
-    /// 储藏文件的拖动载荷：储藏哈希与文件路径。
+    /// 储藏文件的拖动载荷：储藏选择标识与文件路径。
     private func dragProvider(_ file: CommitFileChange, in stash: StashEntry) -> NSItemProvider {
         guard let repository = session.repository else {
             return NSItemProvider()
@@ -174,7 +174,7 @@ extension StashDetailView {
         return RepositoryDragPayload(
             repository: repository,
             kind: .stashFile,
-            reference: stash.id,
+            reference: stash.selectionID.dragReference,
             path: file.path
         )
         .provider()

@@ -103,7 +103,7 @@ extension ChangesetAutoExpandTests {
         } else {
             session.stashes.refresh(runner: fixture.runner, records: false)
             await until { !session.stashes.isLoading }
-            session.stashes.selectedIDs = [try #require(session.stashes.entries.last).id]
+            session.stashes.selectedIDs = [try #require(session.stashes.entries.last).selectionID]
         }
     }
 

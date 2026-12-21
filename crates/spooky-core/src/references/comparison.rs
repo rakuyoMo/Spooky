@@ -47,7 +47,7 @@ pub struct BranchComparison {
     pub merge: MergePreview,
 }
 
-/// 按对象哈希缓存双向提交计数。
+/// 查询两个提交对象之间的双向提交计数；结果受 `.git/shallow` 浅克隆边界影响，直接执行读取。
 pub async fn divergence(
     runner: &GitRunner,
     local: &str,
@@ -59,7 +59,7 @@ pub async fn divergence(
     }
 
     let output = runner
-        .immutable_run(
+        .run(
             &args([
                 "rev-list",
                 "--left-right",

@@ -68,15 +68,15 @@ extension StashListView {
     /// 原生选择、右键菜单与 Edit › Delete（⌘⌫）作用于同一组选择；单独的 ⌫ 不删除。
     private func list(_ visible: [StashEntry]) -> some View {
         List(selection: Bindable(session.stashes).selectedIDs) {
-            ForEach(visible) { stash in
-                StashRow(stash: stash, selected: session.stashes.selectedIDs.contains(stash.id))
+            ForEach(visible, id: \.selectionID) { stash in
+                StashRow(stash: stash, selected: session.stashes.selectedIDs.contains(stash.selectionID))
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .tag(stash.id)
+                    .tag(stash.selectionID)
                     .onDrag { dragProvider(stash) }
             }
         }
         .listStyle(.inset)
-        .contextMenu(forSelectionType: String.self) { ids in
+        .contextMenu(forSelectionType: StashEntry.SelectionID.self) { ids in
             menu(ids)
         }
         .onCommand(#selector(NSText.delete(_:))) {
@@ -86,8 +86,8 @@ extension StashListView {
 
     /// 单选：应用与删除这个储藏；多选：删除全部所选储藏。
     @ViewBuilder
-    private func menu(_ ids: Set<String>) -> some View {
-        let selected = session.stashes.entries.filter { ids.contains($0.id) }
+    private func menu(_ ids: Set<StashEntry.SelectionID>) -> some View {
+        let selected = session.stashes.entries.filter { ids.contains($0.selectionID) }
 
         if selected.count == 1, let stash = selected.first {
             Button(AppLocalization.text("stash.applyNamed", stash.title)) {
@@ -113,7 +113,12 @@ extension StashListView {
             return NSItemProvider()
         }
 
-        return RepositoryDragPayload(repository: repository, kind: .stash, reference: stash.id).provider()
+        return RepositoryDragPayload(
+            repository: repository,
+            kind: .stash,
+            reference: stash.selectionID.dragReference
+        )
+        .provider()
     }
 }
 

@@ -223,6 +223,48 @@ async fn expect_stash_kept(repo: &TempGitRepo, messages: &[&str]) {
     assert_eq!(read_repo_file(repo, "tracked x.txt"), "base\n");
 }
 
+/// 清空现有储藏并制造序号 `0` 与 `2` 共享哈希 `A`、序号 `1` 为哈希 `B` 的储藏列表。
+async fn build_shared_hash_stashes(
+    repo: &TempGitRepo,
+    runner: &GitRunner,
+) -> (String, String, Vec<StashEntry>) {
+    runner
+        .run(&args(["stash", "clear"]), None, CancelToken::new())
+        .await
+        .expect("stash clear");
+
+    repo.write_file("tracked x.txt", b"stash A\n");
+    let id_a = save(runner, "A", false, None, CancelToken::new())
+        .await
+        .expect("save A");
+
+    repo.write_file("tracked x.txt", b"stash B\n");
+    let id_b = save(runner, "B", false, None, CancelToken::new())
+        .await
+        .expect("save B");
+
+    runner
+        .run(
+            &args(["stash", "store", "-m", "On main: A", &id_a]),
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("stash store A");
+
+    let entries = list(runner, CancelToken::new()).await.expect("list shared");
+
+    let actual: Vec<(usize, &str)> = entries
+        .iter()
+        .map(|entry| (entry.index, entry.id.as_str()))
+        .collect();
+
+    let expected = [(0, id_a.as_str()), (1, id_b.as_str()), (2, id_a.as_str())];
+    assert_eq!(actual, expected);
+
+    (id_a, id_b, entries)
+}
+
 #[test]
 fn parse_fixtures_malformed_and_command_classification() {
     let stashes = parse_stash_list(&read_fixture("stash-list.bin")).expect("sha1 stash list");
@@ -872,6 +914,116 @@ fn changed_index_and_apply_conflict() {
                 .iter()
                 .any(|entry| entry.kind == StatusEntryKind::Conflicted)
         );
+    });
+}
+
+#[test]
+fn drop_stashes_duplicate_indices_and_shared_hashes() {
+    let repo = make_repo();
+    let runner = repo.runner();
+
+    block_on(async {
+        for message in ["one", "two", "three"] {
+            repo.write_file("tracked x.txt", format!("{message}\n").as_bytes());
+            save(&runner, message, false, None, CancelToken::new())
+                .await
+                .expect("save item");
+        }
+
+        let all = list(&runner, CancelToken::new()).await.expect("list");
+
+        let expected_messages = vec![
+            Some("three".to_owned()),
+            Some("two".to_owned()),
+            Some("one".to_owned()),
+        ];
+
+        // 同一 `stash@{0}` 重复传入两次时必须在写入前整批拒绝，不能误删 `two` 与 `one`。
+        let duplicate_same = [all[0].clone(), all[0].clone()];
+
+        assert_eq!(
+            drop_stashes(&runner, &duplicate_same, CancelToken::new()).await,
+            Err(StashError::InvalidSelection)
+        );
+
+        let after_same = list(&runner, CancelToken::new()).await.expect("list");
+
+        let after_same_messages: Vec<Option<String>> =
+            after_same.iter().map(StashEntry::message).collect();
+
+        assert_eq!(after_same, all);
+        assert_eq!(after_same_messages, expected_messages);
+
+        // 同一序号对应不同哈希时整批拒绝，三条储藏均保持原样。
+        let conflicting_hash = [
+            all[0].clone(),
+            StashEntry {
+                index: all[0].index,
+                ..all[1].clone()
+            },
+        ];
+
+        assert_eq!(
+            drop_stashes(&runner, &conflicting_hash, CancelToken::new()).await,
+            Err(StashError::InvalidSelection)
+        );
+
+        let after_conflict = list(&runner, CancelToken::new()).await.expect("list");
+        assert_eq!(after_conflict, all);
+
+        // 混入另一条有效记录 `stash@{1}` 时同样必须在写入前整批拒绝，有效记录也不能被删。
+        let mixed_with_valid = [
+            all[1].clone(),
+            all[0].clone(),
+            StashEntry {
+                index: all[0].index,
+                ..all[1].clone()
+            },
+        ];
+
+        assert_eq!(
+            drop_stashes(&runner, &mixed_with_valid, CancelToken::new()).await,
+            Err(StashError::InvalidSelection)
+        );
+
+        let after_mixed = list(&runner, CancelToken::new()).await.expect("list");
+        assert_eq!(after_mixed, all);
+
+        // 序号 `0` 与 `2` 共享同一哈希 `A`、序号 `1` 为 `B`：仅删除 `stash@{2}` 时保留 `0` 与 `1`。
+        let (id_a, id_b, shared_for_single) = build_shared_hash_stashes(&repo, &runner).await;
+
+        drop_stashes(&runner, &[shared_for_single[2].clone()], CancelToken::new())
+            .await
+            .expect("drop index 2 with shared hash");
+
+        let remaining_after_single: Vec<(usize, String)> = list(&runner, CancelToken::new())
+            .await
+            .expect("list after single drop")
+            .into_iter()
+            .map(|entry| (entry.index, entry.id))
+            .collect();
+
+        assert_eq!(remaining_after_single, vec![(0, id_a), (1, id_b)]);
+
+        // 同时删除共享同一哈希的 `stash@{0}` 与 `stash@{2}` 时应按降序删除，只保留 `B`。
+        let (_, expected_b, shared_for_both) = build_shared_hash_stashes(&repo, &runner).await;
+
+        drop_stashes(
+            &runner,
+            &[shared_for_both[0].clone(), shared_for_both[2].clone()],
+            CancelToken::new(),
+        )
+        .await
+        .expect("drop indices 0 and 2 with shared hash");
+
+        let remaining_after_both: Vec<(usize, String)> = list(&runner, CancelToken::new())
+            .await
+            .expect("list after dropping 0 and 2")
+            .into_iter()
+            .map(|entry| (entry.index, entry.id))
+            .collect();
+
+        assert_eq!(remaining_after_both, vec![(0, expected_b)]);
     });
 }
 

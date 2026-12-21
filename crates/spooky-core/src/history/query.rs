@@ -1,4 +1,4 @@
-//! 历史列表查询条件、排序方式、Git `grep` 配置解析与 Perl 正则预编译探测。
+//! 历史列表查询条件、排序方式、Git `grep` 配置解析与正则预编译校验。
 
 use crate::configuration::{
     ConfigurationError, parse_config_boolean, parse_config_records_matching,
@@ -279,8 +279,8 @@ pub async fn resolve_pattern_type(
     })
 }
 
-/// 将 Perl 正则交给仓库所在机器上的 Git 编译校验；若 Git 本身不支持 PCRE，则原样抛出 Git 错误。
-pub async fn perl_patterns_compile(
+/// 将 `Basic`、`Extended` 或 `Perl` 正则交给仓库所在机器上的 Git 编译校验；若探针本身也失败，则原样抛出 Git 错误。
+pub async fn patterns_compile(
     runner: &GitRunner,
     query: &HistoryQuerySpec,
     cancel: CancelToken,
@@ -302,12 +302,12 @@ pub async fn perl_patterns_compile(
         return Ok(true);
     }
 
-    // 一个必定合法的条件也编译不了，说明失败源于 Git 缺少 PCRE 支持而非条件写法，抛出 Git 错误原文。
+    // 一个必定合法的条件也编译不了，说明失败源于 Git 环境异常或缺少 PCRE 支持而非条件写法，抛出 Git 错误原文。
     let probe_args = vec![
         "rev-list".to_owned(),
         "--stdin".to_owned(),
         "-i".to_owned(),
-        "--perl-regexp".to_owned(),
+        query.pattern_type.argument().to_owned(),
         "--grep=.".to_owned(),
     ];
 
@@ -328,11 +328,11 @@ pub async fn resolve_query(
     let mut resolved = query.clone();
     resolved.pattern_type = resolve_pattern_type(runner, cancel.clone()).await?;
 
-    if resolved.pattern_type != HistoryPatternType::Perl {
-        return Ok((!resolved.has_invalid_pattern()).then_some(resolved));
+    if resolved.pattern_type == HistoryPatternType::Fixed {
+        return Ok(Some(resolved));
     }
 
-    if perl_patterns_compile(runner, &resolved, cancel).await? {
+    if patterns_compile(runner, &resolved, cancel).await? {
         Ok(Some(resolved))
     } else {
         Ok(None)
