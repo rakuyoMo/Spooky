@@ -30,13 +30,14 @@ pub use connection::{
     SshStateObserver, is_git_read_only,
 };
 pub use protocol::{
-    COMPRESSION_CAPABILITY, FLAG_COMPRESS_STDOUT, FLAG_STREAM_STDIN, FRAME_CALLBACK_LIMIT,
-    FRAME_CHUNK_LIMIT, FRAME_COMPRESSED_CHUNK_LIMIT, FRAME_INLINE_REQUEST_LIMIT, FrameDecoder,
-    FrameEvent, HealthSplitter, HealthSplitterFrame, HealthSplitterScan, InvalidFrame,
-    OutputFilter, OutputRedactor, SERVE_VERSION, STDIN_WINDOW_BYTES, encode_abort,
-    encode_callback_response, encode_cancel, encode_exec_start, encode_probe, encode_stdin_data,
-    encode_stdin_eof, exec_start_size, extract_url_passwords, parse_file_records,
-    parse_remote_references, redact_url_passwords_in_arg,
+    COMPRESSION_CAPABILITY, FLAG_COMPRESS_STDOUT, FLAG_FLOW_CONTROL_STDOUT, FLAG_STREAM_STDIN,
+    FRAME_CALLBACK_LIMIT, FRAME_CHUNK_LIMIT, FRAME_COMPRESSED_CHUNK_LIMIT,
+    FRAME_INLINE_REQUEST_LIMIT, FrameDecoder, FrameEvent, HealthSplitter, HealthSplitterFrame,
+    HealthSplitterScan, InvalidFrame, OutputFilter, OutputRedactor, SERVE_VERSION,
+    STDIN_WINDOW_BYTES, STDOUT_ACK_THRESHOLD, STDOUT_FLOW_CONTROL_CAPABILITY, STDOUT_WINDOW_BYTES,
+    encode_abort, encode_callback_response, encode_cancel, encode_exec_start, encode_probe,
+    encode_stdin_data, encode_stdin_eof, encode_stdout_ack, exec_start_size, extract_url_passwords,
+    parse_file_records, parse_remote_references, redact_url_passwords_in_arg,
 };
 pub use quota::{QuotaCancelled, QuotaPermit, SshQuotaPool, WriteTransaction};
 pub use scripts::{

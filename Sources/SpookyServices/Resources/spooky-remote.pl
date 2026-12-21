@@ -553,16 +553,17 @@ sub sign_with_relay {
 
 # 常驻通道的帧，两个方向相同：长度（其后的字节数）、类型、请求标识、负载，整数都是大端。
 # A 发来的类型：
-#   1 执行（EXEC_START），负载是 1 字节的标志（第 0 位：可压缩标准输出；第 1 位：流式标准输入）、
+#   1 执行（EXEC_START），负载是 1 字节的标志（第 0 位：可压缩标准输出；第 1 位：流式标准输入；第 2 位：标准输出滑动窗口流控）、
 #     参数个数、逐个参数的长度与内容，其余字节是初始标准输入；
 #   2 放弃（ABORT），不再要这个请求的输出并关掉它的管道；
 #   3 探测（PROBE），没有负载；
 #   4 流式标准输入数据块（STDIN_DATA）；
 #   5 流式标准输入结束（STDIN_EOF），没有负载；
 #   6 取消（CANCEL），负载是目标请求标识、宽限毫秒数与操作 UUID；
-#   7 回调应答（CALLBACK_RESP），负载是 JSON 响应字节。
+#   7 回调应答（CALLBACK_RESP），负载是 JSON 响应字节；
+#   8 标准输出确认（STDOUT_ACK），负载是 4 字节大端无符号确认字节数。
 # 发给 A 的类型：
-#   0 就绪（READY），标识是协议版本，负载是 1 字节的能力标志（第 0 位：能压缩）；
+#   0 就绪（READY），标识是协议版本，负载是 1 字节的能力标志（第 0 位：能压缩；第 1 位：支持标准输出滑动窗口流控）；
 #   1、2 是标准输出、标准错误的一块；
 #   3 退出（EXIT），负载是 1 字节退出码；
 #   4 压缩过的一块标准输出（STDOUT_COMPRESSED）；
@@ -577,6 +578,7 @@ use constant {
     SERVE_CHUNK => 64 * 1024,
     SERVE_STDIN_WINDOW => 1024 * 1024,
     SERVE_STDIN_ACK_THRESHOLD => 256 * 1024,
+    SERVE_STDOUT_WINDOW => 2 * 1024 * 1024,
     SERVE_CALLBACK_LIMIT => 8 * 1024 * 1024,
     SERVE_MAX_CALLBACK_CLIENTS => 64,
     SERVE_CALLBACK_READ_TIMEOUT => 30,
@@ -632,7 +634,7 @@ sub serve {
 
     my $ok = eval {
         my $checked = time();
-        write_frame(0, SERVE_VERSION, pack('C', $state->{compresses}));
+        write_frame(0, SERVE_VERSION, pack('C', ($state->{compresses} ? 1 : 0) | 2));
 
         while (1) {
             my $read_sel = IO::Select->new(
@@ -726,32 +728,81 @@ sub relay_outputs {
     my ($state, $readable) = @_;
 
     for my $id (keys %{$state->{requests}}) {
+        my $request = $state->{requests}{$id};
+
+        # 已回收的请求交由 finish_requests 按剩余排空额度统一收尾。
+        next if defined $request->{status};
+
         for my $stream ('output', 'error') {
-            my $handle = $state->{requests}{$id}{$stream};
+            my $handle = $request->{$stream};
             relay_chunk($state, $id, $stream) if defined($handle) && $readable->{fileno($handle)};
         }
     }
 }
 
-# 子进程已回收的请求：不等管道读到末尾，转发完管道里已有的输出就发出退出帧。
-# 脱离进程组的后代仍可能拿着管道，读到末尾要等它们全部退出；每个管道最多再转发 SERVE_DRAIN_LIMIT 字节。
+# 子进程已回收的请求：排空管道内既有输出后发出退出帧；开启标准输出流控且信用耗尽时保留请求等待 STDOUT_ACK 补足信用。
+# 脱离进程组的后代仍可能拿着管道，遇到 EAGAIN 或达到 SERVE_DRAIN_LIMIT 即关闭管道避免卡死。
 sub finish_requests {
     my ($state) = @_;
 
     for my $id (grep { defined $state->{requests}{$_}{status} } keys %{$state->{requests}}) {
-        for my $stream ('output', 'error') {
-            my $left = SERVE_DRAIN_LIMIT;
+        my $request = $state->{requests}{$id};
 
-            while ($left > 0 && defined($state->{requests}{$id}{$stream})) {
-                my $count = relay_chunk($state, $id, $stream) or last;
-                $left -= $count;
+        while ($request->{error_drain_left} > 0 && defined($request->{error})) {
+            my $count = relay_chunk($state, $id, 'error', $request->{error_drain_left});
+            last unless $count;
+            $request->{error_drain_left} -= $count;
+        }
+
+        if (defined $request->{error}) {
+            close $request->{error};
+            $request->{error} = undef;
+        }
+
+        if (!$request->{flow_control_stdout}) {
+            while ($request->{output_drain_left} > 0 && defined($request->{output})) {
+                my $count = relay_chunk($state, $id, 'output', $request->{output_drain_left});
+                last unless $count;
+                $request->{output_drain_left} -= $count;
+            }
+
+            if (defined $request->{output}) {
+                close $request->{output};
+                $request->{output} = undef;
+            }
+        } else {
+            while (
+                defined($request->{output})
+                && $request->{output_drain_left} > 0
+                && $request->{stdout_credit} > 0
+            ) {
+                my $count = relay_chunk($state, $id, 'output', $request->{output_drain_left});
+
+                if ($count) {
+                    $request->{output_drain_left} -= $count;
+                } else {
+                    # 信用大于 0 仍读出 0（真实 EOF 或当前缓冲已空 EAGAIN）时立即关闭，防止孤儿进程握住写端卡死。
+                    if (defined $request->{output}) {
+                        close $request->{output};
+                        $request->{output} = undef;
+                    }
+
+                    last;
+                }
+            }
+
+            if (defined($request->{output}) && $request->{output_drain_left} <= 0) {
+                close $request->{output};
+                $request->{output} = undef;
             }
         }
 
-        my $request = delete $state->{requests}{$id};
-        my $status = $request->{status};
-        close $_ for grep { defined } @{$request}{qw(output error stdin_write)};
-        write_frame(3, $id, pack('C', $status & 127 ? 128 + ($status & 127) : $status >> 8));
+        if (!defined($request->{output}) && !defined($request->{error})) {
+            delete $state->{requests}{$id};
+            my $status = $request->{status};
+            close $request->{stdin_write} if defined $request->{stdin_write};
+            write_frame(3, $id, pack('C', $status & 127 ? 128 + ($status & 127) : $status >> 8));
+        }
     }
 }
 
@@ -941,16 +992,28 @@ sub prune_stale_callbacks {
     }
 }
 
-# 从请求的一个输出管道读一块转发给 A，读到末尾时关掉管道；返回转发的字节数。
+# 从请求的一个输出管道读一块转发给 A，读到末尾或出错时关掉管道；返回转发的未压缩原始字节数。
 sub relay_chunk {
-    my ($state, $id, $stream) = @_;
+    my ($state, $id, $stream, $max_bytes) = @_;
+    return 0 if defined($max_bytes) && $max_bytes <= 0;
+
     my $request = $state->{requests}{$id};
+    my $limit = SERVE_CHUNK;
+    $limit = $max_bytes if defined($max_bytes) && $max_bytes < $limit;
+
+    if ($stream eq 'output' && $request->{flow_control_stdout}) {
+        return 0 if $request->{stdout_credit} <= 0;
+        $limit = $request->{stdout_credit} if $request->{stdout_credit} < $limit;
+    }
+
     my $count;
 
     do {
-        $count = sysread($request->{$stream}, my $chunk, SERVE_CHUNK);
+        $count = sysread($request->{$stream}, my $chunk, $limit);
 
         if ($count && $stream eq 'output') {
+            # 按未压缩原始字节数立即扣减滑动窗口信用。
+            $request->{stdout_credit} -= $count if $request->{flow_control_stdout};
             relay_output($request, $id, $chunk);
         } elsif ($count) {
             # 标准错误不压缩
@@ -1001,6 +1064,9 @@ sub read_requests {
             cancel_request($state, $id, $payload);
         } elsif ($type == 7) {
             receive_callback_response($state, $id, $payload);
+        } elsif ($type == 8) {
+            die "invalid request frame\n" unless length($payload) == 4;
+            receive_stdout_ack($state, $id, unpack('N', $payload));
         } else {
             die "invalid request frame\n";
         }
@@ -1030,12 +1096,13 @@ sub request_arguments {
 }
 
 # 在子进程里执行一个请求；需要输入时建立非阻塞管道并由主循环写缓冲送入，避免额外的写入进程。
-# 标志的第 0 位表示 A 要求压缩标准输出，第 1 位表示流式标准输入。
+# 标志的第 0 位表示 A 要求压缩标准输出，第 1 位表示流式标准输入，第 2 位表示启用标准输出滑动窗口流控。
 sub start_request {
     my ($state, $id, $flags, $arguments, $input) = @_;
     die "duplicate request\n" if $state->{requests}{$id};
 
     my $stream_stdin = ($flags & 2) ? 1 : 0;
+    my $flow_control_stdout = ($flags & 4) ? 1 : 0;
     pipe(my $output_read, my $output_write) or die "cannot start request\n";
     pipe(my $error_read, my $error_write) or die "cannot start request\n";
     my ($input_read, $input_write);
@@ -1070,6 +1137,10 @@ sub start_request {
         error => $error_read,
         compresses => $state->{compresses} && ($flags & 1),
         stream_stdin => $stream_stdin,
+        flow_control_stdout => $flow_control_stdout,
+        stdout_credit => SERVE_STDOUT_WINDOW,
+        output_drain_left => SERVE_DRAIN_LIMIT,
+        error_drain_left => SERVE_DRAIN_LIMIT,
         stdin_write => $input_write,
         stdin_buf => $input,
         stdin_eof => $stream_stdin ? 0 : 1,
@@ -1077,6 +1148,18 @@ sub start_request {
         stdin_unacked => 0,
     };
     $state->{processes}{$pid} = $id;
+}
+
+# 处理客户端发回的 STDOUT_ACK，校验确认字节数后补足该请求的标准输出滑动窗口信用。
+sub receive_stdout_ack {
+    my ($state, $id, $bytes) = @_;
+    die "invalid request frame\n" unless $bytes > 0;
+
+    my $request = $state->{requests}{$id} or return;
+    return unless $request->{flow_control_stdout};
+
+    die "stdout window exceeded\n" if $request->{stdout_credit} + $bytes > SERVE_STDOUT_WINDOW;
+    $request->{stdout_credit} += $bytes;
 }
 
 # 处理流式标准输入数据块，超出滑动窗口上限时以协议错误结束通道。
@@ -1243,10 +1326,18 @@ sub execute_mode {
     exit 0;
 }
 
-# 执行中请求的输出管道。
+# 执行中请求的输出管道；开启标准输出流控且信用耗尽时暂不监听标准输出，标准错误始终保持监听。
 sub serve_outputs {
     my ($state) = @_;
-    return grep { defined } map { @{$_}{qw(output error)} } values %{$state->{requests}};
+    my @handles;
+
+    for my $request (values %{$state->{requests}}) {
+        push @handles, $request->{output}
+            if defined($request->{output}) && (!$request->{flow_control_stdout} || $request->{stdout_credit} > 0);
+        push @handles, $request->{error} if defined($request->{error});
+    }
+
+    return @handles;
 }
 
 # 处于读取状态、需要监听可读事件的回调连接。
