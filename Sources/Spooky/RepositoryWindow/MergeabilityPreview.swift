@@ -34,26 +34,23 @@ struct MergeabilityPreview: View {
 
         let visible = checking || message != nil
 
-        DialogInputColumnReader { inputColumn in
-            // 状态行不占表单的行距，显示时自己与上一行相隔 20；表单左边距 20，这一组再从输入列往左 20
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if checking {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 18, height: 18)
+        // 状态行不占表单的行距，显示时自己与上一行相隔 20；由 `DialogForm` 单遍放到输入列左侧 20 pt 处
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if checking {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 18, height: 18)
 
-                    Text(AppLocalization.text("merge.checking"))
-                } else if let preview, let message {
-                    status(of: preview, message: message)
-                }
+                Text(AppLocalization.text("merge.checking"))
+            } else if let preview, let message {
+                status(of: preview, message: message)
             }
-
-            // 说明里有 HEAD 分支名与冲突数，放不下时换行，不截断
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, visible ? 20 : 0)
-            .padding(.leading, inputColumn - 20 - 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+
+        // 说明里有 HEAD 分支名与冲突数，放不下时换行，不截断
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, visible ? 20 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .task(id: revision) { await load() }

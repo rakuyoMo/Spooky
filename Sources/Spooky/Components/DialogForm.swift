@@ -13,9 +13,6 @@ enum DialogMetrics {
     /// 头部图标与文字的间距。
     static let iconSpacing: CGFloat = 16
 
-    /// 对话框骨架的坐标空间，`dialogInputColumn()` 在其中量出输入列的位置。
-    static let coordinateSpace = "DialogLayout"
-
     /// 输入框从这个位置开始时标签列的宽度：表单左边距 20 pt，右对齐的标签与输入框相隔 8 pt。
     static func labelWidth(for inputColumn: CGFloat) -> CGFloat {
         inputColumn - 20 - 8
@@ -25,6 +22,22 @@ enum DialogMetrics {
     static func textLeading(for inputColumn: CGFloat?) -> CGFloat {
         max(inputColumn ?? alignment, 32 + 64 + iconSpacing)
     }
+}
+
+// MARK: - HorizontalAlignment + DialogInputColumn
+
+extension HorizontalAlignment {
+    /// 对话框输入列左缘的对齐线；没有标出的视图不按输入列排。
+    private enum DialogInputColumn: AlignmentID {
+        /// 没有标出时取视图的左缘。
+        static func defaultValue(in context: ViewDimensions) -> CGFloat {
+            context[.leading]
+        }
+    }
+
+    /// 表单输入列的左缘：``DialogFormRow`` 与 ``DialogFormField`` 在控件左缘标出它，
+    /// ``DialogForm`` 与 ``DialogLayout`` 据此在单遍布局内排齐状态行、头部、错误区与备选底栏。
+    static let dialogInputColumn = HorizontalAlignment(DialogInputColumn.self)
 }
 
 // MARK: - DialogForm
@@ -42,11 +55,11 @@ struct DialogForm<Rows: View>: View {
     @ViewBuilder
     let rows: () -> Rows
 
-    /// 标签列右对齐、输入列左对齐的网格，状态行接在网格下方。
+    /// 标签列右对齐、输入列左对齐的网格，状态行在单遍布局内接在网格下方。
     var body: some View {
         Group(subviews: rows()) { subviews in
             if !subviews.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
+                DialogFormStack {
                     Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 8) {
                         ForEach(subviews.filter { !$0.containerValues.isDialogFormStatus }) { $0 }
                     }
@@ -58,6 +71,85 @@ struct DialogForm<Rows: View>: View {
                 .padding(.bottom, insets.bottom)
             }
         }
+    }
+}
+
+// MARK: - DialogFormStack
+
+/// 表单区的单遍排布：先量出 `Grid` 的高度与输入列左缘，再把状态行放在输入列左侧 20 pt 处，并把输入列透传给外层骨架。
+private struct DialogFormStack: Layout {
+    /// 状态行相对 `DialogFormStack` 左缘的起点：输入列左侧 20 pt。
+    private static func statusLeading(for gridDimensions: ViewDimensions) -> CGFloat {
+        let column = gridDimensions[explicit: .dialogInputColumn] ?? (DialogMetrics.alignment - 20)
+        return max(column - 20, 0)
+    }
+
+    /// 宽度取提议的宽度，高度是网格与全部状态行之和。
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) -> CGSize {
+        let width = proposal.width ?? 0
+
+        guard let grid = subviews.first else {
+            return .zero
+        }
+
+        let gridDimensions = grid.dimensions(in: ProposedViewSize(width: width, height: nil))
+        let statusLeading = Self.statusLeading(for: gridDimensions)
+        let statusWidth = max(width - statusLeading, 0)
+
+        let statusHeight = subviews.dropFirst().reduce(CGFloat(0)) { total, subview in
+            total + subview.sizeThatFits(ProposedViewSize(width: statusWidth, height: nil)).height
+        }
+
+        return CGSize(width: width, height: gridDimensions.height + statusHeight)
+    }
+
+    /// 网格从顶边开始，状态行依次接在网格下方，左缘缩进到输入列左侧 20 pt 处。
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal _: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) {
+        guard let grid = subviews.first else {
+            return
+        }
+
+        let gridDimensions = grid.dimensions(in: ProposedViewSize(width: bounds.width, height: nil))
+        grid.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: gridDimensions.height))
+
+        let statusLeading = Self.statusLeading(for: gridDimensions)
+        let statusWidth = max(bounds.width - statusLeading, 0)
+        var y = bounds.minY + gridDimensions.height
+
+        for subview in subviews.dropFirst() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: statusWidth, height: nil))
+
+            subview.place(
+                at: CGPoint(x: bounds.minX + statusLeading, y: y),
+                proposal: ProposedViewSize(width: statusWidth, height: size.height)
+            )
+            y += size.height
+        }
+    }
+
+    /// 把 `Grid` 内控件标出的输入列位置透传给外层布局（外层的 `.padding(.horizontal, 20)` 会自动补上左边距）。
+    func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal _: ProposedViewSize,
+        subviews: Subviews,
+        cache _: inout ()
+    ) -> CGFloat? {
+        guard guide == .dialogInputColumn, let grid = subviews.first else {
+            return nil
+        }
+
+        let gridDimensions = grid.dimensions(in: ProposedViewSize(width: bounds.width, height: nil))
+        return gridDimensions[explicit: .dialogInputColumn].map { bounds.minX + $0 }
     }
 }
 
@@ -97,7 +189,7 @@ struct DialogFormRow<Field: View>: View {
 
             field()
                 .accessibilityLabeledPair(role: .content, id: 0, in: accessibility)
-                .dialogInputColumn()
+                .alignmentGuide(.dialogInputColumn) { $0[.leading] }
         }
     }
 }
@@ -170,12 +262,12 @@ struct DialogFormField<Content: View>: View {
 
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .dialogInputColumn()
+                .alignmentGuide(.dialogInputColumn) { $0[.leading] }
         }
     }
 }
 
-// MARK: - View + DialogInputColumn
+// MARK: - View + DialogFieldWidth
 
 extension View {
     /// 输入列里宽度有上限的控件：不超过上限，靠左；输入列比上限宽时余下的宽度留在控件右侧，标签列不随之变宽。
@@ -185,45 +277,11 @@ extension View {
         frame(maxWidth: limit, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    /// 把这个视图的左缘报给外层的对话框骨架，作为输入列：头部与错误文字对齐它。
-    func dialogInputColumn() -> some View {
-        background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: DialogInputColumnKey.self,
-                    value: proxy.frame(in: .named(DialogMetrics.coordinateSpace)).minX
-                )
-            }
-        }
-    }
-}
-
-// MARK: - DialogInputColumnReader
-
-/// 按外层对话框骨架的输入列排版的内容，如固定为输入列宽度的文字、与输入列对齐的选项区。
-struct DialogInputColumnReader<Content: View>: View {
-    /// 由输入列的左缘生成内容。
-    @ViewBuilder
-    let content: (CGFloat) -> Content
-
-    /// 外层骨架的输入列。
-    @Environment(\.dialogInputColumn)
-    private var inputColumn
-
-    /// 用输入列生成的内容。
-    var body: some View {
-        content(inputColumn)
-    }
 }
 
 // MARK: - EnvironmentValues + DialogInputColumn
 
 extension EnvironmentValues {
-    /// 外层对话框骨架里输入列的左缘，也是头部与错误文字的左缘；不在骨架里时是 `DialogMetrics.alignment`。
-    @Entry
-    var dialogInputColumn = DialogMetrics.alignment
-
     /// 表单输入列的起点：标签都不长时输入框从这里开始，由外层的对话框骨架给出。
     @Entry
     var dialogMinimumInputColumn = DialogMetrics.inputColumn
@@ -235,21 +293,4 @@ extension ContainerValues {
     /// 是否为表单末尾的状态行，如合并可行性预览：排在网格之后，与上一行的间距由它自己留，没有内容时不占高度。
     @Entry
     var isDialogFormStatus = false
-}
-
-// MARK: - DialogInputColumnKey
-
-/// 表单输入列的左缘，由 `dialogInputColumn()` 报给外层的对话框骨架，头部与错误文字据此对齐；几行时取最靠左的。
-struct DialogInputColumnKey: PreferenceKey {
-    /// 没有表单行时为 nil。
-    static let defaultValue: CGFloat? = nil
-
-    /// 合并几行报上来的位置。
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        guard let next = nextValue() else {
-            return
-        }
-
-        value = min(value ?? next, next)
-    }
 }

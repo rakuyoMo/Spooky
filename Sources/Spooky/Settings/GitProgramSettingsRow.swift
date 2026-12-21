@@ -58,7 +58,16 @@ extension GitProgramSettingsRow {
             "",
             selection: Binding(
                 get: { preferences.gitExecutable },
-                set: { $0 == Self.chooseTag ? choose() : preferences.selectGitExecutable($0) }
+                set: { selected in
+                    guard selected == Self.chooseTag else {
+                        preferences.selectGitExecutable(selected)
+                        return
+                    }
+
+                    MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                        choose(on: window)
+                    }
+                }
             )
         ) {
             ForEach(menuPaths, id: \.self) { path in
@@ -137,7 +146,7 @@ extension GitProgramSettingsRow {
     }
 
     /// 选择一个可执行文件；版本满足要求才换成它，否则说明原因并保留原来的选择。
-    private func choose() {
+    private func choose(on window: NSWindow?) {
         let panel = NSOpenPanel()
         let filter = ExecutableFileFilter()
 
@@ -156,8 +165,8 @@ extension GitProgramSettingsRow {
             Task { await accept(url.path) }
         }
 
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: completion)
+        if let targetWindow = window ?? NSApp.keyWindow {
+            panel.beginSheetModal(for: targetWindow, completionHandler: completion)
         } else {
             panel.begin(completionHandler: completion)
         }

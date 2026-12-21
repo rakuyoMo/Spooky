@@ -342,11 +342,14 @@ private struct PatchFilePopUp: NSViewRepresentable {
             select(url)
         }
 
-        /// 选择新文件这一项不是一种选择，按钮先回到当前选择，再打开面板。
+        /// 选择新文件这一项不是一种选择，按钮先回到当前选择，再等待菜单关闭后打开面板。
         @objc
         func chooseFile(_: NSMenuItem) {
             button?.select(current)
-            choose()
+
+            MenuAction.afterDismissal { [weak self] in
+                self?.choose()
+            }
         }
     }
 

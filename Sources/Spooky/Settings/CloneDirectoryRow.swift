@@ -74,13 +74,15 @@ extension CloneDirectoryRow {
     /// “Select…” 一项的标记，不是任何目录的路径。
     private static let selectTag = ""
 
-    /// 选中候选目录时直接保存；选中 “Select…” 时打开面板，菜单仍显示原来的目录。
+    /// 选中候选目录时直接保存；选中 “Select…” 时等待菜单关闭后再打开面板，菜单仍显示原来的目录。
     private var selection: Binding<String> {
         Binding(
             get: { directory },
             set: { path in
                 guard path != Self.selectTag else {
-                    chooseDirectory()
+                    MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                        chooseDirectory(on: window)
+                    }
                     return
                 }
 
@@ -90,7 +92,7 @@ extension CloneDirectoryRow {
     }
 
     /// 在设置窗口上以 sheet 打开目录选择面板，允许新建目录；选好后保存。
-    private func chooseDirectory() {
+    private func chooseDirectory(on window: NSWindow?) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -106,11 +108,11 @@ extension CloneDirectoryRow {
             directory = url.path
         }
 
-        guard let window = NSApp.keyWindow else {
+        guard let targetWindow = window ?? NSApp.keyWindow else {
             save(panel.runModal())
             return
         }
 
-        panel.beginSheetModal(for: window, completionHandler: save)
+        panel.beginSheetModal(for: targetWindow, completionHandler: save)
     }
 }

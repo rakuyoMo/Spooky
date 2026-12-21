@@ -193,7 +193,7 @@ Spooky 第一次開啟 Terminal、iTerm 或用 Rex 開啟伺服器儲存庫時�
 
 ### 其他終端機 {#other-terminal}
 
-想用不在列表裡的終端機，在選單裡選 :ui[settings.terminal.other]。按 :ui[customTerminal.choose] 選好 App，再分別為本機儲存庫和伺服器儲存庫選擇 Spooky 開啟它的方式：
+想用不在列表裡的終端機，在選單裡選 :ui[settings.terminal.other]。在 :ui[customTerminal.application] 選單裡選 :ui[customTerminal.choose] 選好 App，再分別為本機儲存庫和伺服器儲存庫選擇 Spooky 開啟它的方式：
 
 | 方式 | 作用 |
 |---|---|

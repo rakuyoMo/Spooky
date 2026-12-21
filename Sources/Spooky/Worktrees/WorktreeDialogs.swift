@@ -354,7 +354,15 @@ struct RelocateWorktreeDialog: View {
             "",
             selection: Binding(
                 get: { path },
-                set: { $0 == Self.chooseTag ? selectDestination() : () }
+                set: { selected in
+                    guard selected == Self.chooseTag else {
+                        return
+                    }
+
+                    MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                        selectDestination(on: window)
+                    }
+                }
             )
         ) {
             Label {
@@ -417,7 +425,7 @@ extension RelocateWorktreeDialog {
     }
 
     /// 本机仓库用目录面板，以 sheet 挂在对话框上；服务器仓库浏览 B 上的目录。
-    private func selectDestination() {
+    private func selectDestination(on window: NSWindow?) {
         guard session.repository?.localURL != nil else {
             isBrowsing = true
             return
@@ -434,12 +442,12 @@ extension RelocateWorktreeDialog {
             if response == .OK, let url = panel.url { path = url.path }
         }
 
-        guard let window = NSApp.keyWindow else {
+        guard let targetWindow = window ?? NSApp.keyWindow else {
             finish(panel.runModal())
             return
         }
 
-        panel.beginSheetModal(for: window, completionHandler: finish)
+        panel.beginSheetModal(for: targetWindow, completionHandler: finish)
     }
 
     /// 开始修复；服务器已断开时表单保持打开。

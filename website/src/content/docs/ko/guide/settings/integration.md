@@ -193,7 +193,7 @@ Spooky가 터미널이나 iTerm을 처음 열거나 Rex에서 서버 저장소�
 
 ### 기타 터미널 {#other-terminal}
 
-목록에 없는 터미널을 쓰려면 메뉴에서 :ui[settings.terminal.other]를 선택합니다. :ui[customTerminal.choose]를 눌러 앱을 고른 다음, 로컬 저장소와 서버 저장소 각각에 대해 Spooky가 앱을 여는 방식을 고릅니다.
+목록에 없는 터미널을 쓰려면 메뉴에서 :ui[settings.terminal.other]를 선택합니다. :ui[customTerminal.application] 메뉴에서 :ui[customTerminal.choose]을 선택해 앱을 고른 다음, 로컬 저장소와 서버 저장소 각각에 대해 Spooky가 앱을 여는 방식을 고릅니다.
 
 | 방식 | 하는 일 |
 |---|---|

@@ -119,32 +119,29 @@ extension SyncDialog {
     private var leaseStatus: some View {
         let line = lease.flatMap { Self.leaseLine(for: $0.status) }
 
-        return DialogInputColumnReader { inputColumn in
-            // 表单左边距 20，16 pt 的图标加 4 pt 间距挂在输入列左侧
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if checkingLease {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 16, height: 16)
+        // 由 `DialogForm` 单遍放到输入列左侧 20 pt 处，16 pt 图标加 4 pt 间距挂在输入列外侧
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if checkingLease {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 16, height: 16)
 
-                    Text(AppLocalization.text("sync.lease.checking"))
-                } else if let line {
-                    Image(systemName: line.icon)
-                        .font(.system(size: 13))
-                        .foregroundStyle(line.color)
-                        .frame(width: 16, height: 16)
-                        .accessibilityHidden(true)
+                Text(AppLocalization.text("sync.lease.checking"))
+            } else if let line {
+                Image(systemName: line.icon)
+                    .font(.system(size: 13))
+                    .foregroundStyle(line.color)
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
 
-                    Text(line.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(line.text)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .padding(.top, showsLeaseStatus ? 20 : 0)
-            .padding(.leading, inputColumn - 20 - 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.top, showsLeaseStatus ? 20 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .containerValue(\.isDialogFormStatus, true)
     }
 

@@ -265,7 +265,9 @@ struct RepositorySidebarView: View {
 
             Menu {
                 Button(AppLocalization.text("branch.createMenu")) {
-                    request(RepositoryActionRequest(kind: .create))
+                    MenuAction.afterDismissal {
+                        request(RepositoryActionRequest(kind: .create))
+                    }
                 }
                 .disabled(!session.canCreateBranch)
 

@@ -193,7 +193,7 @@ macOS pide permiso de automatización la primera vez que Spooky abre Terminal o 
 
 ### Otros terminales {#other-terminal}
 
-Para usar un terminal que no está en la lista, elige :ui[settings.terminal.other] en el menú. Haz clic en :ui[customTerminal.choose] para elegir la app y luego elige cómo la abre Spooky, por un lado para los repositorios locales y por otro para los de servidor:
+Para usar un terminal que no está en la lista, elige :ui[settings.terminal.other] en el menú. Selecciona :ui[customTerminal.choose] en el menú :ui[customTerminal.application] para elegir la app y luego elige cómo la abre Spooky, por un lado para los repositorios locales y por otro para los de servidor:
 
 | Opción | Qué hace |
 |---|---|

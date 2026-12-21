@@ -1,3 +1,4 @@
+import AppKit
 import SpookyMacAdapters
 import SwiftUI
 
@@ -140,7 +141,11 @@ extension GitSigningRows {
                     return
                 }
 
-                SigningPrograms.chooseFile { binding.wrappedValue = $0 }
+                MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                    SigningPrograms.chooseFile(on: window ?? NSApp.keyWindow) {
+                        binding.wrappedValue = $0
+                    }
+                }
             }
         )
     }
@@ -160,14 +165,16 @@ extension GitSigningRows {
                     return
                 }
 
-                SigningPrograms.chooseFile { path in
-                    Task {
-                        let notice = await Self.gpgNotice(for: path)
+                MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                    SigningPrograms.chooseFile(on: window ?? NSApp.keyWindow) { path in
+                        Task {
+                            let notice = await Self.gpgNotice(for: path)
 
-                        if case .outdatedGPG = notice {
-                            shownNotice = notice
-                        } else {
-                            binding.wrappedValue = path
+                            if case .outdatedGPG = notice {
+                                shownNotice = notice
+                            } else {
+                                binding.wrappedValue = path
+                            }
                         }
                     }
                 }

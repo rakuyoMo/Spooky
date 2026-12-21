@@ -100,18 +100,7 @@ extension AccountsSettingsView {
     /// 底部 20 pt 的操作条：添加菜单、移除与重新认证；没有选中账号时后两项不可用。
     private var actions: some View {
         HStack(spacing: 0) {
-            Menu {
-                ForEach(AccountDialog.Kind.allCases, id: \.self) { kind in
-                    Button(kind.menuTitle) {
-                        AccountDialog.present(.add(kind), accountEngine: accountEngine, in: NSApp.keyWindow)
-                    }
-                }
-            } label: {
-                Image(systemName: "plus").frame(width: 24, height: 20)
-            }
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel(AppLocalization.text("accounts.add"))
+            addAccountMenu
 
             Button {
                 removing = selected
@@ -133,6 +122,28 @@ extension AccountsSettingsView {
         }
         .buttonStyle(.borderless)
         .frame(height: 22)
+    }
+
+    /// 添加各托管服务账号的菜单。
+    private var addAccountMenu: some View {
+        Menu {
+            ForEach(AccountDialog.Kind.allCases, id: \.self) { kind in
+                Button(kind.menuTitle) {
+                    MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                        AccountDialog.present(
+                            .add(kind),
+                            accountEngine: accountEngine,
+                            in: window ?? NSApp.keyWindow
+                        )
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "plus").frame(width: 24, height: 20)
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(AppLocalization.text("accounts.add"))
     }
 
     /// 选中的账号。

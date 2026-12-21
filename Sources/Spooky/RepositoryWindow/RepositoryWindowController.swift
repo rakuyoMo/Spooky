@@ -96,7 +96,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     var widthsBeforeConflictWizard: (sidebar: CGFloat?, list: CGFloat?)? = nil
 
     /// 历史、整页提交详情与文件历史拥有各自保存宽度的内层分栏。
-    private var historySplit: NSSplitViewController?
+    var historySplit: NSSplitViewController?
 
     /// 窗口级快捷键跨越 AppKit 文件列表与 SwiftUI 信息框。
     private var keyMonitor: Any?

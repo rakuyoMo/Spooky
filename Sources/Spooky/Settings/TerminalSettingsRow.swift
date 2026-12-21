@@ -54,16 +54,18 @@ extension TerminalSettingsRow {
     /// “Other Terminal…” 一项的标记，不是任何 Bundle Identifier，也不是其他终端的标记值。
     private static let otherTag = ""
 
-    /// 选中终端时直接保存；选中 “Other Terminal…” 时打开配置对话框，菜单仍显示原来的终端。
+    /// 选中终端时直接保存；选中 “Other Terminal…” 时等待菜单关闭后再打开配置对话框，菜单仍显示原来的终端。
     private var selection: Binding<String> {
         Binding(
             get: { terminal },
             set: { value in
                 guard value != Self.otherTag else {
-                    CustomTerminalDialog.present(
-                        editing: CustomTerminal.decode(customTerminal),
-                        on: NSApp.keyWindow
-                    )
+                    MenuAction.afterDismissal { [weak window = NSApp.keyWindow] in
+                        CustomTerminalDialog.present(
+                            editing: CustomTerminal.decode(customTerminal),
+                            on: window ?? NSApp.keyWindow
+                        )
+                    }
                     return
                 }
 

@@ -206,12 +206,45 @@ extension WindowChromeTests {
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
 
-        // 再次调用恢复展开，标题回到隐藏侧边栏
+        // 再次调用恢复展开，标题回到隐藏侧边栏；内层分栏重建容器以清除标题栏拆分背景，并保持跟随分隔符与子视图跟踪
         controller.toggleSidebarVisibility()
         await until { !(controller.outerSplit?.splitViewItems.first?.isCollapsed ?? true) }
 
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.hideSidebar"))
+
+        let window = try #require(controller.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let inner = try #require(controller.innerSplit)
+        let detailSeparator = try #require(
+            Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
+        )
+
+        #expect(!detailSeparator.isHidden)
+        #expect(detailSeparator.splitView === inner.splitView)
+        #expect(detailSeparator.dividerIndex == 0)
+        #expect(!inner.splitView.subviews.contains { $0.className.contains("TitlebarBackground") })
+        #expect(controller.workingCopySplit === inner)
+
+        // 历史视图下同样清除标题栏拆分背景并更新 `historySplit` 引用
+        controller.showHistory()
+        controller.toggleSidebarVisibility()
+        await until { controller.outerSplit?.splitViewItems.first?.isCollapsed ?? false }
+        controller.toggleSidebarVisibility()
+        await until { !(controller.outerSplit?.splitViewItems.first?.isCollapsed ?? true) }
+
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let historyInner = try #require(controller.innerSplit)
+        let historySeparator = try #require(
+            Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
+        )
+
+        #expect(!historySeparator.isHidden)
+        #expect(historySeparator.splitView === historyInner.splitView)
+        #expect(!historyInner.splitView.subviews.contains { $0.className.contains("TitlebarBackground") })
+        #expect(controller.historySplit === historyInner)
     }
 
     /// 极窄版式隐藏工具栏收起侧边栏按钮，经动作切换浮层侧边栏时菜单项标题随之变化。

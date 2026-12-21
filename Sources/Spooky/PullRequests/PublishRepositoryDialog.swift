@@ -139,18 +139,16 @@ extension PublishRepositoryDialog {
         }
     }
 
-    /// 将要添加的地址与推送目标，宽度固定为输入列：从输入列到对话框右边 20。
+    /// 将要添加的地址与推送目标，占满输入列。
     ///
-    /// 不固定宽度时，表格按较窄的宽度量多行文字的高度，这一行会比文字高出一截。
+    /// 加 `.frame(maxWidth: .infinity, alignment: .leading)` 使表格按完整输入列宽度量多行文字高度，不会高出一截。
     private var targetRow: some View {
         DialogFormRow(label: AppLocalization.text("publish.target")) {
-            DialogInputColumnReader { inputColumn in
-                Text(target)
-                    .textSelection(.enabled)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 480 - inputColumn - 20, alignment: .leading)
-            }
+            Text(target)
+                .textSelection(.enabled)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
