@@ -305,15 +305,22 @@ extension RepositoryWindowController {
             return
         }
 
+        let focusedView = currentFocusedView
+
         // 固定侧边栏收起时，若焦点还在侧边栏内部则提前让出，避免视图隐藏后 AppKit 沿 key view 环推入工具栏搜索框
         if !shown, let sidebarView = item.viewController.viewIfLoaded {
-            if let responder = currentFocusedView, responder.isDescendant(of: sidebarView) {
-                window?.makeFirstResponder(nil)
+            if let focusedView, focusedView.isDescendant(of: sidebarView) {
+                let detailView = outerSplit?.splitViewItems.last?.viewController.view
+                if let responder = detailView.flatMap(firstTableView(in:)) {
+                    window?.makeFirstResponder(responder)
+                } else if let responder = window?.contentView, responder.acceptsFirstResponder {
+                    window?.makeFirstResponder(responder)
+                }
             }
         }
 
         if shown {
-            expandRegularSidebar(item)
+            expandRegularSidebar(item, restoring: focusedView)
         } else {
             item.isCollapsed = true
         }
@@ -486,9 +493,7 @@ extension RepositoryWindowController {
     /// 展开固定侧边栏，并重建双栏主视图的内层分栏容器以清除收起期间残留的标题栏拆分背景。
     ///
     /// - Parameter sidebarItem: 外层分栏的侧边栏项。
-    private func expandRegularSidebar(_ sidebarItem: NSSplitViewItem) {
-        let responder = currentFocusedView
-
+    private func expandRegularSidebar(_ sidebarItem: NSSplitViewItem, restoring responder: NSView?) {
         // 换下内层分栏前先隐藏跟随分隔符，避免 macOS 27.3 在 KVO 期间移除仍挂起登记的观察
         window?.toolbar?.items
             .first { $0.itemIdentifier == RepositoryToolbar.detailSeparator }?
@@ -556,5 +561,20 @@ extension RepositoryWindowController {
         if let responder, responder.window === window, !responder.isHiddenOrHasHiddenAncestor {
             window?.makeFirstResponder(responder)
         }
+    }
+
+    /// 在主内容里找列表作为稳定焦点目标，避免选中搜索框等输入控件。
+    private func firstTableView(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView, table.acceptsFirstResponder {
+            return table
+        }
+
+        for subview in view.subviews {
+            if let responder = firstTableView(in: subview) {
+                return responder
+            }
+        }
+
+        return nil
     }
 }

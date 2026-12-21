@@ -128,6 +128,8 @@ extension WindowChromeTests {
         #expect(session.selectedIDs == [row])
         #expect(session.commitSubject == "draft")
 
+        try Self.expectToolbarStableDuringResize(controller, window: window)
+
         // 常规版式下收起与展开侧边栏，并同步更新 View 菜单标题
         try await Self.expectRegularSidebarToggle(in: controller)
 
@@ -203,8 +205,13 @@ extension WindowChromeTests {
         controller.toggleSidebarVisibility()
         await until { controller.outerSplit?.splitViewItems.first?.isCollapsed ?? false }
 
+        let detailSeparator = try #require(
+            Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
+        )
+
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
+        #expect(detailSeparator.isHidden)
 
         // 再次调用恢复展开，标题回到隐藏侧边栏；内层分栏重建容器以清除标题栏拆分背景，并保持跟随分隔符与子视图跟踪
         controller.toggleSidebarVisibility()
@@ -217,15 +224,13 @@ extension WindowChromeTests {
         window.contentView?.layoutSubtreeIfNeeded()
 
         let inner = try #require(controller.innerSplit)
-        let detailSeparator = try #require(
-            Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
-        )
-
         #expect(!detailSeparator.isHidden)
         #expect(detailSeparator.splitView === inner.splitView)
         #expect(detailSeparator.dividerIndex == 0)
         #expect(!inner.splitView.subviews.contains { $0.className.contains("TitlebarBackground") })
         #expect(controller.workingCopySplit === inner)
+
+        try Self.expectToolbarStableWithNarrowDetail(controller, window: window, split: inner)
 
         // 历史视图下同样清除标题栏拆分背景并更新 `historySplit` 引用
         controller.showHistory()
@@ -274,5 +279,57 @@ extension WindowChromeTests {
         #expect(!controller.compactNavigation.showsSidebar)
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
+    }
+
+    /// 固定窗口宽度拖窄详情区时，工具栏按钮的显示与优先级保持稳定。
+    private static func expectToolbarStableWithNarrowDetail(
+        _ controller: RepositoryWindowController,
+        window: NSWindow,
+        split: NSSplitViewController
+    ) throws {
+        let identifiers = [RepositoryToolbar.sync, RepositoryToolbar.finder, RepositoryToolbar.terminal]
+        let states = identifiers.compactMap { identifier in
+            Self.item(identifier, in: controller).map {
+                "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
+            }
+        }
+        let dividerPosition = split.splitView.bounds.width - 180
+
+        split.splitView.setPosition(dividerPosition, ofDividerAt: 0)
+        window.layoutIfNeeded()
+
+        #expect((split.splitView.bounds.width - dividerPosition) < 200)
+        #expect(states == identifiers.compactMap { identifier in
+            Self.item(identifier, in: controller).map {
+                "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
+            }
+        })
+    }
+
+    /// 外窗宽度来回越过版式边界时，工具栏按钮状态不受布局轮次影响。
+    private static func expectToolbarStableDuringResize(
+        _ controller: RepositoryWindowController,
+        window: NSWindow
+    ) throws {
+        let identifiers = [RepositoryToolbar.sync, RepositoryToolbar.finder, RepositoryToolbar.terminal]
+
+        for width in [840.0, 819.0, 840.0, 819.0, 1200.0] {
+            window.setContentSize(NSSize(width: width, height: 700))
+            window.layoutIfNeeded()
+
+            let states = identifiers.compactMap { identifier in
+                Self.item(identifier, in: controller).map {
+                    "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
+                }
+            }
+
+            window.layoutIfNeeded()
+
+            #expect(states == identifiers.compactMap { identifier in
+                Self.item(identifier, in: controller).map {
+                    "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
+                }
+            })
+        }
     }
 }
