@@ -9,7 +9,8 @@ pub mod summary;
 mod tests;
 
 pub use local::{
-    GitVersion, LocalRepository, RepositoryOpenError, is_local_absolute_path, open_local_repository,
+    GitVersion, LocalRepository, ProbedGitProgram, RepositoryOpenError, absolute_git_dir,
+    is_local_absolute_path, local_git_version, open_local_repository, probe_git_program,
 };
 pub use summary::{
     RepositorySummary, RepositorySummaryCommit, RepositorySummaryError, RepositorySummaryIdentity,

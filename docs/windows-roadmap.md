@@ -14,7 +14,7 @@
 flowchart LR
     S1["Stage 1: Swift 四层解耦 (已完成)"] --> S2["Stage 2: Rust 工具链与首个 PoC (已完成)"]
     S2 --> S3["Stage 3: 跨平台进程 / 回调 / SSH 复用 (已完成)"]
-    S3 --> S4["Stage 4: 仓库服务与托管客户端迁入 Rust"]
+    S3 --> S4["Stage 4: 仓库服务与托管客户端迁入 Rust (已完成)"]
     S4 --> S5["Stage 5: 无头引擎与运行时迁入 Rust"]
     S5 --> S6["Stage 6: Windows 平台适配层"]
     S6 --> S7["Stage 7: Windows 桌面 UI (Tauri)"]
@@ -30,7 +30,7 @@ flowchart LR
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
-| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）、PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)（PR 7）、PR [#255](https://github.com/rakuyoMo/Spooky/pull/255)（PR 8）与 PR [#256](https://github.com/rakuyoMo/Spooky/pull/256)（PR 9）已完成 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **已完成** | 10 个顺序 PR 全部合入 `main`：PR 1（[#246](https://github.com/rakuyoMo/Spooky/pull/246)）、PR 2（[#248](https://github.com/rakuyoMo/Spooky/pull/248)）、PR 3（[#250](https://github.com/rakuyoMo/Spooky/pull/250)）、PR 4（[#251](https://github.com/rakuyoMo/Spooky/pull/251)）、PR 5（[#252](https://github.com/rakuyoMo/Spooky/pull/252)）、PR 6（[#253](https://github.com/rakuyoMo/Spooky/pull/253)）、PR 7（[#254](https://github.com/rakuyoMo/Spooky/pull/254)）、PR 8（[#255](https://github.com/rakuyoMo/Spooky/pull/255)）、PR 9（[#256](https://github.com/rakuyoMo/Spooky/pull/256)）与 PR 10（收尾验收） |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
@@ -106,21 +106,19 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 
 ---
 
-### Stage 4：Git 仓库服务与托管客户端迁入 Rust
+### Stage 4：Git 仓库服务与托管客户端迁入 Rust（已完成）
 
-**目标**：将仍留在 `SpookyMacAdapters` 中的全部跨平台 Git 仓库服务与托管服务客户端迁入 Rust 核心，使 Swift 侧彻底退出 Git 命令拼装与解析职责。
+**已达成状态（10 个顺序 PR 全部合入）：**
 
-**分段规划（10 个顺序 PR）：**
-
-- **PR 1（已完成）**：Rust Git 执行层、仓库文件读写与配置读写（含 Windows CI），PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)
-- **PR 2（已完成）**：历史、提交图、文件视图、版本导出与签名校验，PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)
-- **PR 3（已完成）**：引用、分支、标签、远端与工作树，PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)
-- **PR 4（已完成）**：工作区操作、冲突与提交，PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)
-- **PR 5（已完成）**：储藏、同步与 Git SVN，PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)
-- **PR 6（已完成）**：改写历史与撤销，PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)
-- **PR 7（已完成）**：子模块与 Git LFS，PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)
-- **PR 8（已完成）**：主机级操作、仓库识别与外部工具文件，PR [#255](https://github.com/rakuyoMo/Spooky/pull/255)
-- **PR 9（已完成）**：HTTP 传输、托管客户端核心与账号认证，PR [#256](https://github.com/rakuyoMo/Spooky/pull/256)
+- **PR 1（[#246](https://github.com/rakuyoMo/Spooky/pull/246)）**：Rust Git 执行层、仓库文件读写与配置读写（含 Windows CI）
+- **PR 2（[#248](https://github.com/rakuyoMo/Spooky/pull/248)）**：历史、提交图、文件视图、版本导出与签名校验
+- **PR 3（[#250](https://github.com/rakuyoMo/Spooky/pull/250)）**：引用、分支、标签、远端与工作树
+- **PR 4（[#251](https://github.com/rakuyoMo/Spooky/pull/251)）**：工作区操作、冲突与提交
+- **PR 5（[#252](https://github.com/rakuyoMo/Spooky/pull/252)）**：储藏、同步与 Git SVN
+- **PR 6（[#253](https://github.com/rakuyoMo/Spooky/pull/253)）**：改写历史与撤销
+- **PR 7（[#254](https://github.com/rakuyoMo/Spooky/pull/254)）**：子模块与 Git LFS
+- **PR 8（[#255](https://github.com/rakuyoMo/Spooky/pull/255)）**：主机级操作、仓库识别与外部工具文件
+- **PR 9（[#256](https://github.com/rakuyoMo/Spooky/pull/256)）**：HTTP 传输、托管客户端核心与账号认证
 - **PR 10**：Pull Request / Merge Request、CI 检查与日志，Stage 4 收尾验收
 
 **PR 1 性能基线（迁移前）：**
@@ -333,6 +331,32 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 
 说明：标准 `PerformanceTests` 内存增量持平或略低（`30 MiB` / `19 MiB`），首屏与大 Diff 位于噪声范围内。托管核心热路径上，Rust 原生 `ReqwestHttpTransport` 在全部 4 项回环路径较基线下降 `47.6%–72.7%`；macOS 注入 `URLSessionHTTPTransport` 在 `owners()`、`openIssues(in:)`、`members(of:)` 等多条目 JSON 解码路径下降 `3.9%–23.8%`，仅在 30 字节级极短正文空载往返存在约 `38 µs/req` 的跨 FFI 回调边界开销。
 
+**PR 10 Release 实测（同机 A / B 对照）**
+
+测量在 Apple M4、macOS 27.0.1（`26A434`）、Xcode 27.2（`27B52`）上以 Release 构建进行，基线为 `main`（`bb57c0a6`）。标准 `PerformanceTests` 两组按 `A / B / B / A / A / B` 交替各跑 3 轮，PR 10 核心热路径按 `A / B / B / A` 交替各采集 10 个样本。表中列出中位数与测量范围。
+
+标准 `PerformanceTests`：
+
+| 指标 | 迁移前 | 迁移后 |
+|---|---:|---:|
+| 本机 10 万文件首屏 | `0.355 s`（`0.262–0.367 s`） | `0.380 s`（`0.185–0.391 s`） |
+| 本机 6 万条历史 | `11.802 s`（`10.925–12.557 s`） | `11.490 s`（`10.946–11.955 s`，`−2.6%`） |
+| 持有全部历史后的内存增量 | `30 MiB`（`30–30 MiB`） | `30 MiB`（`30–31 MiB`，持平，低于 PR 1 基线 `39 MiB`） |
+| 大 Diff 四项合计 | `40.07 ms`（`36.36–46.21 ms`） | `36.97 ms`（`36.75–39.68 ms`，`−7.7%`） |
+| 大 Diff 内存增量 | `19 MiB`（`19–19 MiB`） | `19 MiB`（`19–20 MiB`，持平 PR 1 基线 `19 MiB`） |
+
+PR 10 核心热路径（中位数与范围，单位 `ms`）：
+
+| 指标 | 迁移前 | 迁移后 | 对比 |
+|---|---:|---:|---:|
+| `PullRequestCheckLog(.github)`（5,000 行 × 10） | `449.792`（`418.434–564.026`） | `20.210`（`17.437–23.368`） | `−95.5%` |
+| `PullRequestCheckLog(.gitlab)`（5,000 行 × 10） | `3445.456`（`3053.338–4677.143`） | `14.859`（`13.058–18.752`） | `−99.6%` |
+| `HostingClient.pullRequests(in:)`（GitHub 50 PRs × 50，`HostingStub`） | `67.409`（`62.844–99.902`） | `49.017`（`43.436–65.346`） | `−27.3%` |
+| `HostingClient.pullRequests(in:)`（GitLab 50 MRs 含标签详情 × 50，`HostingStub`） | `80.308`（`74.299–108.342`） | `50.069`（`43.922–63.055`） | `−37.7%` |
+| `HostingClient.pullRequests(in:)`（GitLab 50 MRs × 50，回环 TCP） | `88.765`（`81.512–115.252`） | macOS `URLSessionHTTPTransport` `61.407`（`52.208–90.240`）/ Rust `ReqwestHttpTransport` `47.754`（`41.196–63.626`） | `−30.8%` / `−46.2%` |
+| `HostingClient.checks(for:)`（GitHub 50 runs + 10 statuses × 50，`HostingStub`） | `22.330`（`20.046–27.910`） | `19.654`（`16.860–31.381`） | `−12.0%` |
+| `RepositoryPullRequests`（`hasCommit` + `comparisonBase` × 20） | `745.967`（`670.973–906.753`） | `734.353`（`644.908–955.724`） | `−1.6%` |
+
 **主要改动：**
 
 - **仓库服务迁移**：按领域分批迁移工作区操作、历史查询与提交图、文件视图（文件历史 / Blame / 原文）、引用 / 分支 / 标签 / 远端管理、Sync（Fetch / Pull / Push / Merge / Rebase）、Rewrite、Undo 快照与反向操作、Stash、Submodules、Worktrees、LFS、配置读写、外部工具文件准备与主机级操作（新建 / 克隆 / 扫描 / 目录浏览）。
@@ -341,12 +365,12 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
   - 将 `RevisionExport` 对 `/usr/bin/tar` 的依赖改为纯 Rust `tar` 归档解包（ZIP 归档继续直接流式输出 `git archive --format=zip`）。
   - 将本机目录浏览与仓库扫描摆脱 `/usr/bin/perl` 与 BSD `find`，改为 Rust 原生文件系统遍历；将签名校验摆脱本机临时 Perl 包装器。
   - 将 `HistoryQuery` 的正则校验从 Darwin `regcomp` 改为零外部依赖的纯 Rust POSIX BRE / ERE 校验器。
-- **托管服务客户端迁移**：将 GitHub / GitLab `HostingClient`、OAuth Device Flow、GitLab 密码换 Token、CI 日志拉取与清洗迁入 Rust（基于 `reqwest` / `rustls`，保留内存会话、不落盘缓存与不携带令牌跟随跳转的安全约束）。
+- **托管服务客户端迁移**：将 GitHub / GitLab `HostingClient`、OAuth Device Flow、GitLab 密码换 Token、Pull Request / Merge Request 列表 / 详情 / 新建 / 更新 / 关闭、评论与回复、标签、合并选项与合并、CI/CD 检查与作业步骤、日志拉取与 `PullRequestCheckLog` 清洗以及 `RepositoryPullRequests` 迁入 Rust（基于 `reqwest` / `rustls`，保留内存会话、不落盘缓存与不携带令牌跟随跳转的安全约束）。
 
-**验收标准：**
+**阶段验收结论：**
 
-- `SpookyMacAdapters` 中不再保留跨平台 Git 业务服务与 HTTP 协议实现，仅留 macOS 系统端口适配代码。
-- 全部本机、远端与托管服务测试在 macOS 与 Windows（核心 crate 测试）均通过。
+- `SpookyMacAdapters` 仅保留 macOS 平台端口适配（以及按路线图归属 Stage 5 的 `Remote/SSHConfigFile.swift` 与 `HighlightRuntime.swift` / `HighlightJS/`），Swift 侧零 Git 参数拼装、零 Git 输出解析、零托管 HTTP 协议与 JSON 解码。
+- 全量 Rust（468 项）、Swift（475 项）、`SPOOKY_SVN_TESTS=1`（9 项）、`SPOOKY_REMOTE_TESTS=1`（10 组服务器套件）、`SPOOKY_GITHUB_TESTS=1`、开发版 App 实测及 Release 性能基准全部通过，准予进入 Stage 5。
 
 ---
 

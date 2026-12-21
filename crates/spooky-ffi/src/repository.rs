@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use spooky_core::git::{GitErrorKind, GitRunner};
 use spooky_core::repository::{
-    self, GitVersion, LocalRepository, RepositoryOpenError, RepositorySummary,
+    self, GitVersion, LocalRepository, ProbedGitProgram, RepositoryOpenError, RepositorySummary,
     RepositorySummaryCommit, RepositorySummaryError, RepositorySummaryIdentity,
 };
 
 use crate::files::FfiRepositoryFileError;
-use crate::git::{FfiGitCommandResult, FfiGitExecutionError, FfiGitRunner};
+use crate::git::{FfiGitCommandResult, FfiGitExecutionError, FfiGitRunner, run_git_task};
 use crate::references::{FfiReferenceError, FfiRemoteConfiguration};
 use crate::runtime::FfiCancelToken;
 
@@ -36,6 +36,25 @@ impl From<GitVersion> for FfiGitVersion {
             major: version.major,
             minor: version.minor,
             patch: version.patch,
+        }
+    }
+}
+
+/// 探测到的本机 Git 程序版本及去前缀原文的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiProbedGitProgram {
+    /// 解析出的数值版本。
+    pub version: FfiGitVersion,
+
+    /// 去掉 `git version ` 前缀并裁剪空白后的原文。
+    pub version_text: String,
+}
+
+impl From<ProbedGitProgram> for FfiProbedGitProgram {
+    fn from(program: ProbedGitProgram) -> Self {
+        Self {
+            version: program.version.into(),
+            version_text: program.version_text,
         }
     }
 }
@@ -291,6 +310,52 @@ pub fn ffi_parse_git_version(output: Vec<u8>) -> Option<FfiGitVersion> {
     GitVersion::parse(&output).map(Into::into)
 }
 
+/// 探测指定路径的本机 Git 程序版本；不可执行或输出无效时返回 `None`。
+#[uniffi::export]
+pub async fn ffi_probe_git_program(
+    path: String,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Option<FfiProbedGitProgram> {
+    let cancel = cancel_token.inner();
+
+    spooky_core::runtime::spawn(async move {
+        repository::probe_git_program(&path, cancel)
+            .await
+            .map(Into::into)
+    })
+    .await
+    .unwrap_or(None)
+}
+
+/// 读取当前执行器对应的 `git --version` 裁剪文本。
+#[uniffi::export]
+pub async fn ffi_local_git_version(
+    runner: Arc<FfiGitRunner>,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<String, FfiGitExecutionError> {
+    let cancel = cancel_token.inner();
+
+    run_git_task(runner.inner().clone(), move |core| async move {
+        repository::local_git_version(&core, cancel).await
+    })
+    .await
+}
+
+/// 查询指定目录对应的 `--absolute-git-dir`；输出为空时返回 `None`。
+#[uniffi::export]
+pub async fn ffi_absolute_git_dir(
+    runner: Arc<FfiGitRunner>,
+    path: String,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<Option<String>, FfiGitExecutionError> {
+    let cancel = cancel_token.inner();
+
+    run_git_task(runner.inner().clone(), move |core| async move {
+        repository::absolute_git_dir(&core, &path, cancel).await
+    })
+    .await
+}
+
 /// 并发检查本机 Git 版本与工作区根目录，优先报告程序不可用与版本错误。
 #[uniffi::export]
 pub async fn ffi_open_local_repository(
@@ -433,5 +498,16 @@ mod tests {
                 path: "/missing/git".to_owned(),
             }
         );
+
+        let probed = FfiProbedGitProgram::from(ProbedGitProgram {
+            version: GitVersion {
+                major: 2,
+                minor: 41,
+                patch: 0,
+            },
+            version_text: "2.41.0 (Apple Git-200)".to_owned(),
+        });
+        assert_eq!(probed.version, parsed);
+        assert_eq!(probed.version_text, "2.41.0 (Apple Git-200)");
     }
 }

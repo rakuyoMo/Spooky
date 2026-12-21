@@ -5,65 +5,57 @@ import Testing
 
 // MARK: - Pull Requests
 
-/// Pull Request 与 Merge Request：列表与 Fork、新建、合并选项与合并的请求和解析；与 ``HostingClientTests`` 同属一组依次执行。
+/// Pull Request / Merge Request、评论、合并选项、分支删除与标签薄桥接往返测试；与 ``HostingClientTests`` 同属一组依次执行。
 extension HostingClientTests {
-    /// GitHub 列表：Fork 的源仓库与目标仓库不同，已合并的按 merged_at 认出，下一页取 Link 头里 `rel="next"` 的页码；
-    /// 标签带名称、颜色与说明，颜色统一成小写；从 Fork 新建时 head 写成 `owner:branch`，请求发到目标仓库。
-    @Test("GitHub 的 Pull Request 列表与从 Fork 新建")
-    func githubList() async throws {
-        let body = """
-            [{"number":7,"title":"修复","body":null,"state":"open","draft":true,
-              "user":{"login":"alice","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"},
-              "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-02T00:00:00Z","merged_at":null,
-              "html_url":"https://github.com/o/r/pull/7","assignees":[{"login":"bob"}],
-              "labels":[{"name":"bug","color":"D73A4A","description":"出错了"},
-                        {"name":"help wanted","color":"008672","description":null}],
-              "head":{"ref":"fix/登录","sha":"aaa","repo":{"full_name":"alice/r"}},
-              "base":{"ref":"main","sha":"bbb","repo":{"full_name":"o/r"}}}]
-            """
-
-        let link = #"<https://api.github.com/repos/o/r/pulls?page=1>; rel="prev", "#
-            + #"<https://api.github.com/repos/o/r/pulls?per_page=50&page=3>; rel="next""#
-
-        let requests = HostingStub.respond { _ in (200, ["Link": link], Data(body.utf8)) }
-        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
-
-        let (items, next) = try await client.pullRequests(in: "o/r")
-        let request = try #require(items.first)
-
-        #expect(next == 3)
-        #expect(request.id == PullRequestID(instance: .github, project: "o/r", number: 7))
-        #expect(request.id.reference == "#7")
-        #expect(request.isDraft && request.isFromFork && request.state == .open)
-        #expect(request.source == PullRequestBranch(project: "alice/r", branch: "fix/登录", sha: "aaa"))
-        #expect(request.assignees.map(\.username) == ["bob"] && request.body.isEmpty)
-
-        #expect(
-            request.labels == [
-                PullRequestLabel(name: "bug", color: "d73a4a", description: "出错了"),
-                PullRequestLabel(name: "help wanted", color: "008672"),
-            ]
+    /// 验证 GitHub 的请求列表、详情、新建/更新/关闭、合并与分支删除权限薄桥接往返。
+    @Test("GitHub PR 核心与合并接口经 Rust FFI 薄桥接往返")
+    func githubPullRequestsBridgeRoundTrip() async throws {
+        let client = HostingClient(
+            instance: .github,
+            token: "t",
+            runtime: HostingRuntime(session: HostingStub.session())
         )
+        let id = PullRequestID(instance: .github, project: "o/r", number: 7)
+        let link = #"<https://api.github.com/repos/o/r/pulls?per_page=50&page=3>; rel="next""#
 
-        #expect(
-            request.author
-                == HostingUser(
-                    username: "alice",
-                    name: nil,
-                    avatarURL: URL(string: "https://avatars.githubusercontent.com/u/1?v=4")
+        let detailJSON = Self.githubPRJSON(mergeable: "true", state: "clean")
+
+        let requests = HostingStub.respond { request in
+            switch (request.httpMethod, request.url?.path()) {
+            case ("GET", "/repos/o/r/pulls"):
+                (200, ["Link": link], Data("[\(detailJSON)]".utf8))
+
+            case ("GET", "/repos/o/r/pulls/7"), ("POST", "/repos/o/r/pulls"):
+                (200, [:], Data(detailJSON.utf8))
+
+            case ("GET", "/repos/o/r"), ("GET", "/repos/alice/r"):
+                (
+                    200,
+                    [:],
+                    Data(
+                        #"{"default_branch":"main","allow_rebase_merge":false,"delete_branch_on_merge":true,"permissions":{"push":true}}"#
+                            .utf8
+                    )
                 )
-        )
 
-        #expect(request.webURL?.absoluteString == "https://github.com/o/r/pull/7")
+            case ("GET", "/repos/alice/r/branches/feature%2Fx"):
+                (200, [:], Data(#"{"protected":false}"#.utf8))
 
-        let url = try #require(requests.withLock { $0.first?.url?.absoluteString })
+            case ("PUT", "/repos/o/r/pulls/7/merge"):
+                (200, [:], Data(#"{"sha":"ccc","merged":true,"message":"merged"}"#.utf8))
 
-        #expect(url == "https://api.github.com/repos/o/r/pulls?state=open&per_page=50&page=1")
+            case ("DELETE", _):
+                (204, [:], Data())
 
-        // 从 Fork 新建
-        let created = HostingStub.respond { _ in
-            (201, [:], Data(Self.githubDetail(mergeable: "null", state: "unknown").utf8))
+            default:
+                (200, [:], Data("{}".utf8))
+            }
         }
+
+        let (items, next) = try await client.pullRequests(in: "o/r", page: 1, includesClosed: true)
+        let fetched = try await client.pullRequest(id)
+
+        #expect(next == 3 && items.count == 1 && fetched.id == id && fetched.isFromFork)
 
         let draft = PullRequestDraft(
             sourceProject: "alice/r",
@@ -73,270 +65,231 @@ extension HostingClientTests {
             title: "标题",
             body: "描述"
         )
+        let created = try await client.createPullRequest(draft)
 
-        _ = try await client.createPullRequest(draft)
+        #expect(created.id == id)
 
-        let sent = try #require(created.withLock { $0.first })
-        let payload = try JSONSerialization.jsonObject(with: HostingStub.body(of: sent)) as? [String: String]
+        try await client.updatePullRequest(id, title: "改标题", body: "改描述", targetBranch: "main")
+        try await client.updateDescription("只改描述", of: id)
+        try await client.updateTitle("只改标题", of: id)
+        try await client.closePullRequest(id)
 
-        #expect(sent.url?.absoluteString == "https://api.github.com/repos/o/r/pulls")
-        #expect(payload == ["title": "标题", "body": "描述", "head": "alice:feature/x", "base": "main"])
+        let options = try await client.mergeOptions(for: fetched)
+
+        #expect(options.methods == [.merge, .squash] && options.block == nil)
+        #expect(try await client.canDeleteSourceBranch(of: fetched))
+
+        let merged = try await client.merge(fetched, method: .squash, deletesSourceBranch: true)
+
+        #expect(merged == PullRequestMergeResult(sha: "ccc", message: "merged"))
+        #expect(requests.withLock { !$0.isEmpty })
     }
 
-    /// GitHub 合并选项：按 Merge、Rebase、Squash 的顺序列出，仓库不允许的方式不列出，没有写权限或有冲突时说明原因；
-    /// 合并带上源分支提交，再删除同仓库的源分支。
-    @Test("GitHub 的合并选项与合并")
-    func githubMerge() async throws {
-        let request = Self.githubRequest(fork: false)
-
-        HostingStub.respond { request in
-            request.url?.path() == "/repos/o/r"
-                ? (
-                    200,
-                    [:],
-                    Data(
-                        #"{"allow_rebase_merge":false,"delete_branch_on_merge":true,"permissions":{"push":true}}"#
-                            .utf8
-                    )
-                )
-                : (200, [:], Data(Self.githubDetail(mergeable: "false", state: "dirty").utf8))
-        }
-
-        let client = HostingClient(instance: .github, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
-        let options = try await client.mergeOptions(for: request)
-
-        #expect(options.methods == [.merge, .squash])
-        #expect(options.deletesSourceBranchByDefault && options.canDeleteSourceBranch)
-        #expect(options.block == .conflicts)
-
-        HostingStub.respond { request in
-            request.url?.path() == "/repos/o/r"
-                ? (200, [:], Data(#"{"permissions":{"push":false}}"#.utf8))
-                : (200, [:], Data(Self.githubDetail(mergeable: "true", state: "clean").utf8))
-        }
-
-        // 仓库没有给出设置时三种方式都列出
-        let readOnly = try await client.mergeOptions(for: request)
-
-        #expect(readOnly.methods == [.merge, .rebase, .squash])
-        #expect(readOnly.block == .permission)
+    /// 验证 GitHub 评论与标签接口的薄桥接往返，以及不支持评论回复时的本地拒绝。
+    @Test("GitHub 评论与标签接口经 Rust FFI 薄桥接往返")
+    func githubCommentsAndLabelsBridgeRoundTrip() async throws {
+        let client = HostingClient(
+            instance: .github,
+            token: "t",
+            runtime: HostingRuntime(session: HostingStub.session())
+        )
+        let id = PullRequestID(instance: .github, project: "o/r", number: 7)
+        let commentJSON = """
+            [{"id":1,"body":"看过了","user":{"login":"bob","avatar_url":"https://example.com/b.png"},
+              "created_at":"2026-10-03T00:00:00Z","updated_at":"2026-10-04T00:00:00Z"}]
+            """
+        let labelJSON = #"[{"name":"bug","color":"D73A4A","description":"出错了"}]"#
 
         let requests = HostingStub.respond { request in
-            request.httpMethod == "PUT"
-                ? (200, [:], Data(#"{"sha":"ccc","merged":true,"message":"Pull Request successfully merged"}"#.utf8))
-                : (204, [:], Data())
+            switch (request.httpMethod, request.url?.path()) {
+            case ("GET", "/repos/o/r/issues/7/comments"):
+                (200, [:], Data(commentJSON.utf8))
+
+            case ("GET", "/repos/o/r/labels"):
+                (200, [:], Data(labelJSON.utf8))
+
+            case ("DELETE", _):
+                (204, [:], Data())
+
+            default:
+                (200, [:], Data("{}".utf8))
+            }
         }
 
-        let result = try await client.merge(request, method: .squash, deletesSourceBranch: true)
+        let comments = try await client.comments(on: id)
 
-        #expect(result == PullRequestMergeResult(sha: "ccc", message: "Pull Request successfully merged"))
+        #expect(comments.map(\.id) == [1] && comments.first?.author.username == "bob")
 
-        let sent = requests.withLock { $0 }
+        try await client.addComment("新评论", to: id)
+        try await client.editComment(5, body: "修改", on: id)
+        try await client.deleteComment(5, on: id)
 
-        #expect(sent.map { $0.httpMethod ?? "" } == ["PUT", "DELETE"])
-        #expect(sent.last?.url?.absoluteString == "https://api.github.com/repos/o/r/git/refs/heads/feature/x")
+        await #expect(throws: HostingError.self) {
+            try await client.replyToComment(5, body: "回复", on: id)
+        }
 
-        let merge = try JSONSerialization.jsonObject(with: HostingStub.body(of: try #require(sent.first)))
-            as? [String: String]
+        let labels = try await client.labels(in: "o/r")
 
-        #expect(merge == ["merge_method": "squash", "sha": "aaa"])
+        #expect(labels == [PullRequestLabel(name: "bug", color: "d73a4a", description: "出错了")])
+
+        try await client.createLabel("review", color: "fbca04", in: "o/r")
+        try await client.addLabel("review", to: id)
+        try await client.removeLabel("review/2", from: id)
+
+        #expect(requests.withLock { $0.count } == 8)
     }
 
-    /// GitLab 列表：多层命名空间的项目路径整体转义，同一个 Fork 的源项目路径只读一次；旧版的单个 `assignee` 当作指派人，
-    /// 带上名字与头像地址，`reopened` 当作打开，没有 `diff_refs` 时没有目标分支提交与合并基准。
-    @Test("GitLab 的 Merge Request 列表与旧版的请求字段")
-    func gitlabList() async throws {
-        let instance = try #require(HostingInstance.gitlab(address: "https://git.example.com/gitlab"))
+    /// 验证 GitLab 的 MR 列表、详情、新建/更新/关闭、合并与分支删除权限薄桥接往返。
+    @Test("GitLab MR 核心与合并接口经 Rust FFI 薄桥接往返")
+    func gitlabMergeRequestsBridgeRoundTrip() async throws {
+        let client = HostingClient(
+            instance: .gitlabCom,
+            token: "t",
+            runtime: HostingRuntime(session: HostingStub.session())
+        )
+        let id = PullRequestID(instance: .gitlabCom, project: "group/project", number: 3)
+        let openedJSON = Self.gitlabMRJSON(state: "opened")
+        let mergedJSON = Self.gitlabMRJSON(state: "merged")
+
+        HostingStub.respond { request in
+            let path = request.url?.path() ?? ""
+
+            switch (request.httpMethod, path) {
+            case ("GET", "/api/v4/projects/group%2Fproject/merge_requests"),
+                 ("GET", "/api/v4/projects/group%2Fproject/merge_requests/3"),
+                 ("POST", "/api/v4/projects/alice%2Fproject/merge_requests"):
+                let payload = path.hasSuffix("/merge_requests") && request.httpMethod == "GET"
+                    ? "[\(openedJSON)]"
+                    : openedJSON
+                return (200, [:], Data(payload.utf8))
+
+            case ("GET", "/api/v4/projects/group%2Fproject"):
+                return (200, [:], Data(#"{"id":1,"merge_method":"ff","squash_option":"always"}"#.utf8))
+
+            case ("GET", "/api/v4/projects/group%2Fproject/repository/branches/feature"):
+                return (200, [:], Data(#"{"protected":false,"default":false,"can_push":true}"#.utf8))
+
+            case ("PUT", "/api/v4/projects/group%2Fproject/merge_requests/3/merge"):
+                return (200, [:], Data(mergedJSON.utf8))
+
+            default:
+                return (200, [:], Data("{}".utf8))
+            }
+        }
+
+        let (items, next) = try await client.pullRequests(in: "group/project")
+        let detail = try await client.pullRequest(id)
+
+        #expect(next == nil && items.map(\.id.reference) == ["!3"] && detail.mergeBase == "mmm")
+
+        let draft = PullRequestDraft(
+            sourceProject: "alice/project",
+            sourceBranch: "feature",
+            targetProject: "group/project",
+            targetBranch: "main",
+            title: "标题",
+            body: "描述"
+        )
+        let created = try await client.createPullRequest(draft)
+
+        #expect(created.id.number == 3)
+
+        try await client.updatePullRequest(id, title: "新标题", body: "新描述", targetBranch: "main")
+        try await client.updateDescription("改描述", of: id)
+        try await client.updateTitle("改标题", of: id)
+        try await client.closePullRequest(id)
+
+        let options = try await client.mergeOptions(for: detail)
+
+        #expect(options.methods == [.squash] && options.requiresSquash && options.projectMergeMethod == "ff")
+        #expect(try await client.canDeleteSourceBranch(of: detail))
+
+        let merged = try await client.merge(detail, method: .squash, deletesSourceBranch: false)
+
+        #expect(merged == PullRequestMergeResult(sha: "ccc", message: "merged"))
+    }
+
+    /// 验证 GitLab 评论、讨论回复与标签接口的薄桥接往返。
+    @Test("GitLab 评论、回复与标签接口经 Rust FFI 薄桥接往返")
+    func gitlabCommentsAndLabelsBridgeRoundTrip() async throws {
+        let client = HostingClient(
+            instance: .gitlabCom,
+            token: "t",
+            runtime: HostingRuntime(session: HostingStub.session())
+        )
+        let id = PullRequestID(instance: .gitlabCom, project: "group/project", number: 3)
+        let noteJSON = """
+            [{"id":9,"body":"不错","author":{"username":"carol","name":"Carol"},
+              "created_at":"2026-10-03T00:00:00Z","system":false}]
+            """
+        let discussionsJSON = #"[{"id":"d1","individual_note":false,"notes":[{"id":9}]}]"#
+        let labelJSON = ##"[{"id":1,"name":"bug","color":"#d73a4a","description":null}]"##
 
         let requests = HostingStub.respond { request in
-            guard request.url?.path().hasSuffix("/projects/42") ?? false else {
-                return (
-                    200,
-                    [:],
-                    Data("[\(Self.gitlabRequest(iid: 3, source: 42)),\(Self.gitlabRequest(iid: 4, source: 42))]".utf8)
-                )
+            switch (request.httpMethod, request.url?.path()) {
+            case ("GET", "/api/v4/projects/group%2Fproject/merge_requests/3/notes"):
+                (200, [:], Data(noteJSON.utf8))
+
+            case ("GET", "/api/v4/projects/group%2Fproject/merge_requests/3/discussions"):
+                (200, [:], Data(discussionsJSON.utf8))
+
+            case ("GET", "/api/v4/projects/group%2Fproject/labels"):
+                (200, [:], Data(labelJSON.utf8))
+
+            case ("DELETE", _):
+                (204, [:], Data())
+
+            default:
+                (200, [:], Data("{}".utf8))
             }
-
-            return (200, [:], Data(#"{"id":42,"path_with_namespace":"alice/项目"}"#.utf8))
         }
 
-        let client = HostingClient(instance: instance, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
-        let (items, next) = try await client.pullRequests(in: "group/子组/项目")
+        let notes = try await client.comments(on: id)
 
-        #expect(next == nil)
-        #expect(items.map(\.id.reference) == ["!3", "!4"])
-        #expect(items.first?.webURL?.absoluteString == "https://gitlab.com/group/project/-/merge_requests/3")
-        #expect(items.first?.mergeBase == "mmm" && items.first?.target.sha == "bbb")
+        #expect(notes.map(\.id) == [9] && notes.first?.updatedAt == nil)
 
-        #expect(
-            items.allSatisfy {
-                $0.source.project == "alice/项目" && $0.target.project == "group/子组/项目" && $0.isFromFork
-            }
-        )
+        try await client.addComment("评论", to: id)
+        try await client.editComment(9, body: "改过", on: id)
+        try await client.deleteComment(9, on: id)
+        try await client.replyToComment(9, body: "回复", on: id)
 
-        let urls = requests.withLock { $0.map { $0.url?.absoluteString ?? "" } }
-        let encoded = "group%2F%E5%AD%90%E7%BB%84%2F%E9%A1%B9%E7%9B%AE"
+        let labels = try await client.labels(in: "group/project")
 
-        #expect(urls.count == 2)
-        #expect(
-            urls.first?.hasPrefix("https://git.example.com/gitlab/api/v4/projects/\(encoded)/merge_requests?")
-                ?? false
-        )
-        #expect(urls.last == "https://git.example.com/gitlab/api/v4/projects/42")
+        #expect(labels == [PullRequestLabel(name: "bug", color: "d73a4a")])
 
-        // 路径里的空格与 “+” 同样转义
-        #expect(HostingClient.encodedSegment("group/子 组+x") == "group%2F%E5%AD%90%20%E7%BB%84%2Bx")
+        try await client.createLabel("review", color: "fbca04", in: "group/project")
+        try await client.addLabel("review", to: id)
+        try await client.removeLabel("bug", from: id)
 
-        // 不同项目的同号请求是不同的身份
-        #expect(
-            PullRequestID(instance: instance, project: "a/b", number: 3) !=
-                PullRequestID(instance: instance, project: "a/c", number: 3)
-        )
-
-        try Self.expectLegacyFields()
-    }
-
-    /// GitLab 列请求时带上 `with_labels_details`：标签带颜色与说明，3 位的颜色补成 6 位，认不出的颜色当作没有；
-    /// 12.7 以前不认这个参数，标签只有名称。单个请求的接口只给名称，有标签时按编号再列一次取颜色与说明。
-    @Test("GitLab 的标签：列表带颜色与说明，单个请求另读一次")
-    func gitlabLabels() async throws {
-        let detailed = ##"[{"id":1,"name":"bug","color":"#F00","description":"出错了","text_color":"#FFFFFF"},"##
-            + ##"{"id":2,"name":"group::runner","color":"#6699CC","description":null},"##
-            + ##"{"id":3,"name":"旧","color":"red","description":""}]"##
-        let names = #"["bug","group::runner","旧"]"#
-        let api = "https://gitlab.com/api/v4/projects/group%2Fproject/merge_requests"
-        let client = HostingClient(instance: .gitlabCom, token: "t", runtime: HostingRuntime(session: HostingStub.session()))
-
-        let labels = [
-            PullRequestLabel(name: "bug", color: "ff0000", description: "出错了"),
-            PullRequestLabel(name: "group::runner", color: "6699cc"),
-            PullRequestLabel(name: "旧"),
-        ]
-
-        // 列表：一个请求带颜色与说明，一个只有名称
-        let listed = HostingStub.respond { _ in
-            let first = Self.gitlabRequest(iid: 3, source: 1, labels: detailed)
-            let second = Self.gitlabRequest(iid: 4, source: 1, labels: names)
-
-            return (200, [:], Data("[\(first),\(second)]".utf8))
-        }
-
-        let (items, _) = try await client.pullRequests(in: "group/project")
-
-        #expect(items.map(\.labels) == [labels, labels.map { PullRequestLabel(name: $0.name) }])
-        #expect(
-            listed.withLock { $0.map { $0.url?.absoluteString ?? "" } } == [
-                api + "?state=opened&with_labels_details=true&per_page=50&page=1",
-            ]
-        )
-
-        // 单个请求只给名称，再按编号列一次
-        let detail = HostingStub.respond { sent in
-            let single = Self.gitlabRequest(iid: 3, source: 1, labels: names)
-            let list = "[" + Self.gitlabRequest(iid: 3, source: 1, labels: detailed) + "]"
-
-            return (200, [:], Data((sent.url?.path().hasSuffix("/merge_requests") ?? false ? list : single).utf8))
-        }
-
-        let request = try await client.pullRequest(PullRequestID(instance: .gitlabCom, project: "group/project", number: 3))
-
-        #expect(request.labels == labels)
-        #expect(
-            detail.withLock { $0.map { $0.url?.absoluteString ?? "" } } == [
-                api + "/3",
-                api + "?iids%5B%5D=3&with_labels_details=true",
-            ]
-        )
+        #expect(requests.withLock { $0.count } == 10)
     }
 }
 
 // MARK: - Fixtures
 
 extension HostingClientTests {
-    /// 同仓库或来自 Fork 的 GitHub 请求，源分支是 `feature/x`，提交是 `aaa`。
-    static func githubRequest(fork: Bool) -> PullRequest {
-        PullRequest(
-            id: PullRequestID(instance: .github, project: "o/r", number: 7),
-            title: "t",
-            body: "",
-            state: .open,
-            isDraft: false,
-            author: HostingUser(username: "alice", name: nil),
-            createdAt: Date(),
-            updatedAt: Date(),
-            source: PullRequestBranch(project: fork ? "alice/r" : "o/r", branch: "feature/x", sha: "aaa"),
-            target: PullRequestBranch(project: "o/r", branch: "main", sha: "bbb")
-        )
-    }
-
-    /// GitHub 请求详情的 JSON。
-    static func githubDetail(mergeable: String, state: String) -> String {
+    /// 生成 GitHub 请求测试用 JSON。
+    private static func githubPRJSON(mergeable: String, state: String) -> String {
         """
-        {"number":7,"title":"t","body":"","state":"open","draft":false,"user":{"login":"alice"},
+        {"number":7,"title":"修复","body":"","state":"open","draft":false,
+         "user":{"login":"alice","avatar_url":"https://example.com/a.png"},
          "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-02T00:00:00Z","merged_at":null,
-         "head":{"ref":"feature/x","sha":"aaa","repo":{"full_name":"o/r"}},
+         "html_url":"https://github.com/o/r/pull/7",
+         "head":{"ref":"feature/x","sha":"aaa","repo":{"full_name":"alice/r"}},
          "base":{"ref":"main","sha":"bbb","repo":{"full_name":"o/r"}},
          "mergeable":\(mergeable),"mergeable_state":"\(state)"}
         """
     }
 
-    /// GitLab 请求的 JSON；source 是源项目编号，目标项目编号是 1，labels 是标签数组的 JSON。
-    static func gitlabRequest(iid: Int, source: Int, labels: String = "[]") -> String {
+    /// 生成 GitLab 请求测试用 JSON。
+    private static func gitlabMRJSON(state: String) -> String {
         """
-        {"iid":\(iid),"title":"t","description":"d","state":"opened","draft":false,"author":{"username":"alice"},
-         "created_at":"2026-10-01T00:00:00.000Z","updated_at":"2026-10-02T00:00:00.000Z",
-         "source_branch":"feature","target_branch":"main","source_project_id":\(source),"target_project_id":1,
-         "sha":"aaa","web_url":"https://gitlab.com/group/project/-/merge_requests/\(iid)","labels":\(labels),
+        {"iid":3,"title":"t","description":"d","state":"\(state)","draft":false,"author":{"username":"alice"},
+         "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-02T00:00:00Z",
+         "source_branch":"feature","target_branch":"main","source_project_id":1,"target_project_id":1,
+         "sha":"aaa","merge_commit_sha":"ccc","web_url":"https://gitlab.com/group/project/-/merge_requests/3",
          "diff_refs":{"base_sha":"mmm","head_sha":"aaa","start_sha":"bbb"},
-         "detailed_merge_status":"mergeable","user":{"can_merge":false},"squash":false}
+         "detailed_merge_status":"mergeable","user":{"can_merge":true},"squash":false}
         """
-    }
-}
-
-// MARK: - Legacy Fields
-
-extension HostingClientTests {
-    /// 核对旧版 GitLab 请求的指派人、状态与提交字段。
-    fileprivate static func expectLegacyFields() throws {
-        let single = try decodeLegacy(
-            legacyRequest(
-                [
-                    "assignee": [
-                        "username": "bob",
-                        "name": "Bob 王",
-                        "avatar_url": "https://gitlab.example.com/uploads/bob.png",
-                    ],
-                    "state": "reopened",
-                ],
-                removing: ["assignees"]
-            )
-        )
-
-        #expect(
-            single.assignees == [
-                HostingUser(
-                    username: "bob",
-                    name: "Bob 王",
-                    avatarURL: URL(string: "https://gitlab.example.com/uploads/bob.png")
-                ),
-            ]
-        )
-
-        #expect(single.state == .open)
-        #expect(single.target.sha.isEmpty && single.mergeBase == nil && single.source.sha == "aaa")
-
-        let unassigned = try decodeLegacy(legacyRequest(removing: ["assignees"]))
-
-        #expect(unassigned.assignees.isEmpty)
-
-        // 单个与多个指派人同时给出时取多个
-        let both = try decodeLegacy(
-            legacyRequest([
-                "assignee": ["username": "bob"],
-                "assignees": [["username": "bob"], ["username": "carol"]],
-            ])
-        )
-
-        #expect(both.assignees.map(\.username) == ["bob", "carol"])
     }
 }

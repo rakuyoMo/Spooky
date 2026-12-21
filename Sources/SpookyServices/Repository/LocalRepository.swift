@@ -55,11 +55,33 @@ public struct GitVersion: Sendable, Equatable, Comparable {
         )
     }
 
+    /// 从 Rust FFI 版本数值结构构造版本。
+    package init(ffi version: FfiGitVersion) {
+        self.init(
+            major: Int(version.major),
+            minor: Int(version.minor),
+            patch: Int(version.patch)
+        )
+    }
+
     /// 用已验证的数值创建版本。
     private init(major: Int, minor: Int, patch: Int) {
         self.major = major
         self.minor = minor
         self.patch = patch
+    }
+
+    /// 探测指定路径的本机 Git 程序并返回解析后的版本与去前缀的版本原文；不可执行或输出无效时返回 `nil`。
+    public static func probeProgram(at path: String) async -> (version: Self, versionText: String)? {
+        guard
+            let probed = try? await withRustCancellation({ token in
+                await ffiProbeGitProgram(path: path, cancelToken: token)
+            })
+        else {
+            return nil
+        }
+
+        return (version: Self(ffi: probed.version), versionText: probed.versionText)
     }
 
     /// 按数值比较版本，避免把 2.9 当作高于 2.41。
@@ -103,6 +125,34 @@ extension GitRunner {
             return LocalRepository(ffi: repository)
         } catch {
             throw RustErrorMapping.mapRepositoryOpenError(error)
+        }
+    }
+
+    /// 经 Rust 核心读取当前执行器对应的 `git --version` 裁剪文本。
+    public func localGitVersion() async throws -> String {
+        try await remote?.requireBundledWrapper()
+        let ffiRunner = ffi
+
+        do {
+            return try await withRustCancellation { token in
+                try await ffiLocalGitVersion(runner: ffiRunner, cancelToken: token)
+            }
+        } catch {
+            throw RustErrorMapping.mapGitExecutionError(error)
+        }
+    }
+
+    /// 经 Rust 核心查询指定目录对应的 `--absolute-git-dir`；输出为空时返回 `nil`。
+    public func absoluteGitDirectory(at path: String) async throws -> String? {
+        try await remote?.requireBundledWrapper()
+        let ffiRunner = ffi
+
+        do {
+            return try await withRustCancellation { token in
+                try await ffiAbsoluteGitDir(runner: ffiRunner, path: path, cancelToken: token)
+            }
+        } catch {
+            throw RustErrorMapping.mapGitExecutionError(error)
         }
     }
 }

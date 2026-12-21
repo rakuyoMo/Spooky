@@ -25,3 +25,16 @@ public struct RevisionExportFailure: Error, Sendable, Equatable {
         self.items = items
     }
 }
+
+// MARK: CoreFailureConvertible
+
+extension RevisionExportFailure: CoreFailureConvertible {
+    /// 归类导出部分条目失败的错误。
+    public func coreFailureClassification(remote _: Bool, writing _: Bool) -> CoreFailureClassification {
+        CoreFailureClassification(
+            kind: .environment,
+            reason: .machine(.partialExport),
+            diagnostic: items.map { $0.path + ": " + $0.reason }.joined(separator: "\n")
+        )
+    }
+}

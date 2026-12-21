@@ -3,41 +3,12 @@ import SpookyCoreBindings
 import SpookyDomain
 import Synchronization
 
-// MARK: - HostingResponse
-
-/// 一次 API 请求解码后的结果，以及分页时的下一页页码。
-package struct HostingResponse<Value: Sendable>: Sendable {
-    /// 解码后的结果。
-    package let value: Value
-
-    /// 下一页的页码；没有下一页时为 `nil`。
-    package let nextPage: Int?
-}
-
 // MARK: - HostingClient
 
 /// 一个账号对托管服务 REST API 的访问，经 Rust 核心层发起并执行协议处理。
 ///
 /// 令牌只放在请求头里，不进 URL、日志与错误；失败按 ``HostingError`` 分类，保留服务端返回的原文。
 public struct HostingClient: Sendable {
-    /// JSON 结果的解码器：字段名从蛇形转成驼峰，时间兼容带与不带小数秒的 ISO 8601。
-    package static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let text = try decoder.singleValueContainer().decode(String.self)
-
-            guard let date = Self.date(from: text) else {
-                throw DecodingError.dataCorrupted(
-                    .init(codingPath: decoder.codingPath, debugDescription: text)
-                )
-            }
-
-            return date
-        }
-        return decoder
-    }()
-
     /// 账号所在的实例。
     public let instance: HostingInstance
 
@@ -170,57 +141,8 @@ public struct HostingClient: Sendable {
         return items.map(HostingIssue.init(ffi:))
     }
 
-    /// 读取纯文本的响应体，如作业的日志。
-    ///
-    /// - Parameter path: API 根地址之后的路径，已按需转义。
-    package func text(_ path: String) async throws -> String {
-        try await invoke { client, cancel in
-            try await client.text(path: path, cancelToken: cancel)
-        }
-    }
-
-    /// 发出请求并解码 JSON 结果（供未迁移的 Pull Request 扩展复用）。
-    ///
-    /// - Parameters:
-    ///   - method: HTTP 方法。
-    ///   - path: API 根地址之后的路径，已按需转义。
-    ///   - query: 查询参数。
-    ///   - body: JSON 请求体。
-    package func send<Value: Decodable & Sendable>(
-        _ method: String,
-        _ path: String,
-        query: [URLQueryItem] = [],
-        body: Data? = nil
-    ) async throws -> HostingResponse<Value> {
-        let queryItems = query.map { FfiQueryItem(name: $0.name, value: $0.value ?? "") }
-
-        let raw = try await invoke { client, cancel in
-            try await client.rawSend(
-                method: method,
-                path: path,
-                query: queryItems,
-                body: body,
-                cancelToken: cancel
-            )
-        }
-
-        do {
-            let value = try Self.decoder.decode(Value.self, from: raw.body)
-            return HostingResponse(value: value, nextPage: raw.nextPage.map(Int.init))
-        } catch {
-            throw HostingError.incompatible(Self.describe(error))
-        }
-    }
-
-    /// 发出不需要解码结果的请求，如删除与没有响应体的操作。
-    package func perform(_ method: String, _ path: String, body: Data? = nil) async throws {
-        try await invoke { client, cancel in
-            try await client.rawPerform(method: method, path: path, body: body, cancelToken: cancel)
-        }
-    }
-
     /// 统一桥接 Swift 任务取消并映射 Rust 返回的托管错误。
-    private func invoke<T: Sendable>(
+    func invoke<T: Sendable>(
         _ operation: @escaping @Sendable (FfiHostingClient, FfiCancelToken) async throws -> T
     ) async throws -> T {
         let client = ffi
@@ -231,48 +153,6 @@ public struct HostingClient: Sendable {
             }
         } catch {
             throw RustErrorMapping.mapHostingError(error, opaqueErrors: opaqueErrors)
-        }
-    }
-}
-
-// MARK: - Helpers
-
-extension HostingClient {
-    /// GitLab 的项目路径作为 API 路径的一段：除字母、数字与 `-._~` 外都转义，“/” 写成 `%2F`。
-    package static func encodedSegment(_ text: String) -> String {
-        hostingEncodedSegment(text: text)
-    }
-
-    /// GitHub 仓库的 API 路径：`repos/<owner>/<repo>`，每段单独转义。
-    package static func githubRepository(_ project: String) -> String {
-        hostingGithubRepositoryPath(project: project)
-    }
-
-    /// GitLab 项目的 API 路径：`projects/<转义后的完整路径>`，“/” 写成 `%2F`。
-    package static func gitlabProject(_ project: String) -> String {
-        hostingGitlabProjectPath(project: project)
-    }
-
-    /// 解析 ISO 8601 时间，带不带小数秒都可以。
-    package static func date(from text: String) -> Date? {
-        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        return (try? Date(text, strategy: fractional)) ?? (try? Date(text, strategy: .iso8601))
-    }
-
-    /// 解码失败的简短说明。
-    private static func describe(_ error: any Error) -> String {
-        guard let decoding = error as? DecodingError else {
-            return String(describing: error)
-        }
-
-        switch decoding {
-        case .typeMismatch(_, let context), .valueNotFound(_, let context), .keyNotFound(_, let context),
-             .dataCorrupted(let context):
-            let path = context.codingPath.map(\.stringValue).joined(separator: ".")
-            return path.isEmpty ? context.debugDescription : path + ": " + context.debugDescription
-
-        @unknown default:
-            return String(describing: error)
         }
     }
 }
@@ -412,6 +292,15 @@ extension HostingOwner {
 }
 
 extension HostingUser {
+    /// 转换为 Rust FFI 用户记录。
+    package var ffi: FfiHostingUser {
+        FfiHostingUser(
+            username: username,
+            name: name,
+            avatarUrl: avatarURL?.absoluteString
+        )
+    }
+
     /// 从 Rust FFI 用户记录构造领域模型。
     package init(ffi user: FfiHostingUser) {
         self.init(

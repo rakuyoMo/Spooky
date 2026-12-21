@@ -36,26 +36,11 @@ public struct GitProgram: Sendable, Equatable, Identifiable {
     ///
     /// - Parameter path: 程序的绝对路径。
     public static func probe(_ path: String) async -> Self {
-        guard FileManager.default.isExecutableFile(atPath: path) else {
+        guard let probed = await GitVersion.probeProgram(at: path) else {
             return Self(path: path, versionText: nil, version: nil)
         }
 
-        let result = try? await CommandExecutor.execute(
-            executable: path,
-            processArguments: ["--version"],
-            arguments: ["--version"],
-            environment: .inherit.updating(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"])
-        )
-
-        guard let output = result?.standardOutput, let version = GitVersion(output: output) else {
-            return Self(path: path, versionText: nil, version: nil)
-        }
-
-        let text = String(decoding: output, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacing("git version ", with: "", maxReplacements: 1)
-
-        return Self(path: path, versionText: text, version: version)
+        return Self(path: path, versionText: probed.versionText, version: probed.version)
     }
 
     /// 列出可选的 Git：常见位置与附加位置里版本满足要求的程序，按给出的顺序、去掉重复的路径。

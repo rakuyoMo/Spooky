@@ -954,7 +954,10 @@ pub(crate) fn wrap_operation_sink(
 }
 
 /// 在共享 Tokio 运行时上调度异步 Git 任务并统一映射调度异常。
-async fn run_git_task<T, F, Fut>(runner: GitRunner, action: F) -> Result<T, FfiGitExecutionError>
+pub(crate) async fn run_git_task<T, F, Fut>(
+    runner: GitRunner,
+    action: F,
+) -> Result<T, FfiGitExecutionError>
 where
     T: Send + 'static,
     F: FnOnce(GitRunner) -> Fut + Send + 'static,
