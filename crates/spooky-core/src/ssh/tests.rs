@@ -139,6 +139,7 @@ mod e2e {
     use std::process::Command as StdCommand;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
+    use std::task::{Context, Poll, Waker};
     use std::time::Duration;
 
     use tokio::sync::{Notify, watch};
@@ -155,10 +156,10 @@ mod e2e {
         FRAME_CHUNK_LIMIT, STDOUT_FLOW_CONTROL_CAPABILITY, STDOUT_WINDOW_BYTES, encode_exec_start,
     };
     use crate::ssh::{
-        ChannelError, ChannelOutputSink, SshChannel, SshChannelSpawn, SshConfig,
-        SshConnectionState, SshErrorKind, SshHostCommand, SshOperationError, SshOperationEvent,
-        SshOperationSink, SshOutputCompression, SshRuntime, SshStateObserver, SshStdin,
-        WrapperBundle,
+        ChannelError, ChannelOutputSink, RemoteCommandResult, SshChannel, SshChannelSpawn,
+        SshConfig, SshConnectionState, SshErrorKind, SshHostCommand, SshOperationError,
+        SshOperationEvent, SshOperationSink, SshOutputCompression, SshRuntime, SshStateObserver,
+        SshStdin, WrapperBundle,
     };
 
     /// 生成唯一临时目录的递增序号。
@@ -2103,6 +2104,371 @@ close $fifo;
 
             std::fs::write(&fifo_path, b"x").expect("unblock fifo");
             run_concurrent_inspects(&channel, &marker_path, 4).await;
+
+            channel.close_and_wait().await;
+        });
+    }
+
+    /// 以空唤醒器对指定 Future 执行单次轮询，用于确定性发起请求后停止消费。
+    fn poll_once<F: Future + Unpin>(future: &mut F) -> Poll<F::Output> {
+        let mut cx = Context::from_waker(Waker::noop());
+        Pin::new(future).poll(&mut cx)
+    }
+
+    /// 在指定通道上连续顺序执行 `count` 条 `inspect` 小查询并验证全部成功。
+    async fn run_sequential_inspects(channel: &SshChannel, target: &Path, count: usize) {
+        let target_str = target.to_string_lossy().into_owned();
+
+        for _ in 0..count {
+            let exec = channel
+                .execute(
+                    &["inspect".to_owned(), target_str.clone()],
+                    SshStdin::None,
+                    &["inspect".to_owned()],
+                    OutputMode::Buffered,
+                    DEFAULT_STDOUT_LIMIT,
+                    DEFAULT_STDERR_LIMIT,
+                    None,
+                    CancelToken::new(),
+                )
+                .await;
+
+            let res = exec.result.expect("sequential inspect should succeed");
+            assert_eq!(res.exit_code(), Some(0));
+            assert_eq!(res.stdout, b"1\n");
+        }
+    }
+
+    #[test]
+    fn e2e_drop_queued_request_removes_record_without_sending_to_remote() {
+        runtime().block_on(async {
+            let (root, session_dir, channel) =
+                spawn_real_serve_channel("spooky-e2e-drop-queued", SshOutputCompression::Never)
+                    .await;
+
+            let probe_path = root.path.join("probe.txt");
+            std::fs::write(&probe_path, b"ok").expect("write probe file");
+
+            let marker_path = root.path.join("queued-should-not-exist.marker");
+            let marker_str = marker_path.to_string_lossy().into_owned();
+            let session_str = session_dir.to_string_lossy().into_owned();
+
+            // 持有写任务暂停锁，保证后续请求稳态停留在 `Queued` 阶段。
+            let pause_guard = channel.pause_writer().await;
+
+            let queued_args = [
+                "run".to_owned(),
+                session_str,
+                "00000000-0000-4000-8000-000000000011".to_owned(),
+                "1".to_owned(),
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                format!("touch '{marker_str}'"),
+            ];
+            let queued_result_args = ["queued-marker".to_owned()];
+
+            let mut queued_fut = Box::pin(channel.execute(
+                &queued_args,
+                SshStdin::None,
+                &queued_result_args,
+                OutputMode::Buffered,
+                DEFAULT_STDOUT_LIMIT,
+                DEFAULT_STDERR_LIMIT,
+                None,
+                CancelToken::new(),
+            ));
+
+            assert!(poll_once(&mut queued_fut).is_pending());
+            assert_eq!(channel.active_request_count(), 1);
+
+            // 排队中直接丢弃 Future，应立即清理状态表且绝不发出 `ExecStart` 或 `ABORT`。
+            drop(queued_fut);
+            assert_eq!(channel.active_request_count(), 0);
+
+            drop(pause_guard);
+
+            // 同一通道按 FIFO 顺序完成 4 个小查询，确认排在前面的已丢弃请求从未执行。
+            run_sequential_inspects(&channel, &probe_path, 4).await;
+            assert!(!marker_path.exists());
+            assert_eq!(channel.active_request_count(), 0);
+
+            channel.close_and_wait().await;
+        });
+    }
+
+    #[test]
+    fn e2e_drop_in_flight_request_sends_abort_closes_remote_pipe_and_reuses_channel() {
+        runtime().block_on(async {
+            let (root, session_dir, channel) =
+                spawn_real_serve_channel("spooky-e2e-drop-inflight", SshOutputCompression::Never)
+                    .await;
+
+            let probe_path = root.path.join("probe.txt");
+            std::fs::write(&probe_path, b"ok").expect("write probe file");
+
+            let fifo_path = root.path.join("epipe.fifo");
+            let fifo_cstr = std::ffi::CString::new(fifo_path.to_string_lossy().as_bytes())
+                .expect("fifo cstring");
+            assert_eq!(unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) }, 0);
+
+            let fifo_str = fifo_path.to_string_lossy().into_owned();
+            let session_str = session_dir.to_string_lossy().into_owned();
+
+            let perl_stream_until_epipe = r#"
+use strict;
+use warnings;
+use POSIX qw(EINTR EPIPE);
+$SIG{PIPE} = 'IGNORE';
+binmode STDOUT;
+my $chunk = "X" x 65536;
+my $saw_epipe = 0;
+while (1) {
+    my $w = syswrite(STDOUT, $chunk);
+    if (!defined $w) {
+        next if $! == EINTR;
+        $saw_epipe = ($! == EPIPE) ? 1 : 0;
+        last;
+    }
+}
+open(my $fifo, ">", $ARGV[0]) or die $!;
+syswrite($fifo, $saw_epipe ? "EPIPE\n" : "OTHER:$!\n");
+close $fifo;
+"#;
+
+            let in_flight_args = [
+                "run".to_owned(),
+                session_str,
+                "00000000-0000-4000-8000-000000000012".to_owned(),
+                "1".to_owned(),
+                "/usr/bin/perl".to_owned(),
+                "-e".to_owned(),
+                perl_stream_until_epipe.to_owned(),
+                fifo_str,
+            ];
+            let in_flight_result_args = ["stream-epipe".to_owned()];
+
+            let mut in_flight_fut = Box::pin(channel.execute(
+                &in_flight_args,
+                SshStdin::None,
+                &in_flight_result_args,
+                OutputMode::Buffered,
+                DEFAULT_STDOUT_LIMIT,
+                DEFAULT_STDERR_LIMIT,
+                None,
+                CancelToken::new(),
+            ));
+
+            // 单次轮询发出请求并等到至少收到 1 帧标准输出，确保请求已进入 `Written` 传输阶段。
+            assert!(poll_once(&mut in_flight_fut).is_pending());
+            channel.wait_for_stdout_frames_at_least(1).await;
+            assert_eq!(channel.active_request_count(), 1);
+
+            let fifo_for_reader = fifo_path.clone();
+            let fifo_reader =
+                tokio::task::spawn_blocking(move || std::fs::read_to_string(&fifo_for_reader));
+
+            // 丢弃传输中的 Future，应立即清理请求并向远端发送 `ABORT` 关闭输出管道。
+            drop(in_flight_fut);
+            assert_eq!(channel.active_request_count(), 0);
+            assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+            let signal = fifo_reader
+                .await
+                .expect("fifo reader join")
+                .expect("read epipe signal");
+            assert_eq!(signal, "EPIPE\n");
+
+            run_sequential_inspects(&channel, &probe_path, 4).await;
+            assert_eq!(channel.active_request_count(), 0);
+
+            channel.close_and_wait().await;
+        });
+    }
+
+    #[test]
+    fn e2e_drop_request_with_full_stdout_window_clears_backlog_and_reuses_channel() {
+        let payload = make_incompressible_bytes(8 * 1024 * 1024);
+
+        runtime().block_on(async {
+            let (root, _session_dir, channel) = spawn_real_serve_channel(
+                "spooky-e2e-drop-window-full",
+                SshOutputCompression::Never,
+            )
+            .await;
+
+            let file_path = root.path.join("drop-8m.bin");
+            std::fs::write(&file_path, &payload).expect("write 8 MiB file");
+
+            let probe_path = root.path.join("probe.txt");
+            std::fs::write(&probe_path, b"ok").expect("write probe file");
+
+            let read_args = [
+                "read-file".to_owned(),
+                file_path.to_string_lossy().into_owned(),
+            ];
+            let read_result_args = ["read-file".to_owned()];
+
+            let mut read_fut = Box::pin(channel.execute(
+                &read_args,
+                SshStdin::None,
+                &read_result_args,
+                OutputMode::Buffered,
+                DEFAULT_STDOUT_LIMIT,
+                DEFAULT_STDERR_LIMIT,
+                None,
+                CancelToken::new(),
+            ));
+
+            // 单次轮询发出请求后立即停止消费，确定性等到 2 MiB 标准输出窗口完全填满。
+            assert!(poll_once(&mut read_fut).is_pending());
+            channel
+                .wait_for_stdout_backlog_at_least(STDOUT_WINDOW_BYTES)
+                .await;
+            assert_eq!(channel.active_request_count(), 1);
+            assert_eq!(channel.stdout_backlog_bytes(), STDOUT_WINDOW_BYTES);
+
+            // 直接丢弃 Future，要求立即释放活跃请求记录并排空未消费积压。
+            drop(read_fut);
+            assert_eq!(channel.active_request_count(), 0);
+            assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+            run_sequential_inspects(&channel, &probe_path, 4).await;
+            assert_eq!(channel.active_request_count(), 0);
+
+            channel.close_and_wait().await;
+        });
+    }
+
+    #[test]
+    fn e2e_try_join_drop_cleans_up_backpressured_and_stream_to_file_requests() {
+        let payload = make_incompressible_bytes(8 * 1024 * 1024);
+
+        runtime().block_on(async {
+            let (root, session_dir, channel) =
+                spawn_real_serve_channel("spooky-e2e-try-join-drop", SshOutputCompression::Never)
+                    .await;
+
+            let file_path = root.path.join("try-join-8m.bin");
+            std::fs::write(&file_path, &payload).expect("write 8 MiB file");
+
+            let probe_path = root.path.join("probe.txt");
+            std::fs::write(&probe_path, b"ok").expect("write probe file");
+
+            let missing_path = root.path.join("missing.bin");
+            let missing_dest = root.path.join("missing-dest.bin");
+            let cancel = CancelToken::new();
+
+            // 分支一仅发起 8 MiB 读取请求后停止消费以触发背压；分支二在窗口满后触发错误。
+            let backpressured_branch = async {
+                let read_args = [
+                    "read-file".to_owned(),
+                    file_path.to_string_lossy().into_owned(),
+                ];
+                let read_result_args = ["read-file".to_owned()];
+
+                let mut read_fut = Box::pin(channel.execute(
+                    &read_args,
+                    SshStdin::None,
+                    &read_result_args,
+                    OutputMode::Buffered,
+                    DEFAULT_STDOUT_LIMIT,
+                    DEFAULT_STDERR_LIMIT,
+                    None,
+                    cancel.clone(),
+                ));
+
+                if let Poll::Ready(exec) = poll_once(&mut read_fut) {
+                    return exec.result;
+                }
+
+                std::future::pending::<Result<RemoteCommandResult, ChannelError>>().await
+            };
+
+            let failing_branch = async {
+                channel
+                    .wait_for_stdout_backlog_at_least(STDOUT_WINDOW_BYTES)
+                    .await;
+
+                channel
+                    .stream_to_file(
+                        &[
+                            "read-file".to_owned(),
+                            missing_path.to_string_lossy().into_owned(),
+                        ],
+                        &missing_dest,
+                        &["read-file".to_owned()],
+                        cancel.clone(),
+                    )
+                    .await
+            };
+
+            let joined = tokio::try_join!(backpressured_branch, failing_branch);
+            assert!(matches!(joined, Err(ChannelError::FileMissing)));
+            assert!(!cancel.is_cancelled());
+            assert_eq!(channel.active_request_count(), 0);
+            assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+            run_sequential_inspects(&channel, &probe_path, 4).await;
+
+            // 额外核对 `try_join!` 丢弃正在落盘的 `stream_to_file` 分支时，半截文件与桥接任务一并清理。
+            let fifo_path = root.path.join("try-join-hold.fifo");
+            let fifo_cstr = std::ffi::CString::new(fifo_path.to_string_lossy().as_bytes())
+                .expect("fifo cstring");
+            assert_eq!(unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) }, 0);
+
+            let partial_dest = root.path.join("try-join-partial.bin");
+            let base_consumed = channel.stdout_consumed_bytes();
+            let fifo_str = fifo_path.to_string_lossy().into_owned();
+            let session_str = session_dir.to_string_lossy().into_owned();
+
+            let perl_hold = r#"
+use strict;
+use warnings;
+binmode STDOUT;
+open(my $fifo, "+<", $ARGV[0]) or die $!;
+my $chunk = "Z" x 65536;
+syswrite(STDOUT, $chunk) for 1 .. 4;
+sysread($fifo, my $byte, 1);
+close $fifo;
+"#;
+
+            let stream_args = [
+                "run".to_owned(),
+                session_str,
+                "00000000-0000-4000-8000-000000000013".to_owned(),
+                "1".to_owned(),
+                "/usr/bin/perl".to_owned(),
+                "-e".to_owned(),
+                perl_hold.to_owned(),
+                fifo_str,
+            ];
+            let stream_result_args = ["stream-hold".to_owned()];
+
+            let stream_branch = channel.stream_to_file(
+                &stream_args,
+                &partial_dest,
+                &stream_result_args,
+                cancel.clone(),
+            );
+
+            let immediate_err_branch = async {
+                channel
+                    .wait_for_stdout_consumed_at_least(base_consumed + 64 * 1024)
+                    .await;
+                assert!(partial_dest.exists());
+                Err::<RemoteCommandResult, ChannelError>(ChannelError::NotExecuted)
+            };
+
+            let joined_stream = tokio::try_join!(stream_branch, immediate_err_branch);
+            assert!(matches!(joined_stream, Err(ChannelError::NotExecuted)));
+            assert!(!cancel.is_cancelled());
+            assert!(!partial_dest.exists());
+            assert_eq!(channel.active_request_count(), 0);
+            assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+            std::fs::write(&fifo_path, b"x").expect("unblock fifo");
+            run_sequential_inspects(&channel, &probe_path, 4).await;
+            assert_eq!(channel.active_request_count(), 0);
 
             channel.close_and_wait().await;
         });
