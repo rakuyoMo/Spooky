@@ -85,6 +85,12 @@ private final class HttpTransportPortBridge: FfiHttpTransportPort, Sendable {
             tasks.withLock { _ = $0.removeValue(forKey: requestID) }
         }
 
+        // 若任务在被调度执行前已被取消，立即结束并避免发起多余的网络请求。
+        if Task.isCancelled {
+            responder.fail(error: .Cancelled)
+            return
+        }
+
         do {
             let response = try await transport.send(request)
 

@@ -207,6 +207,12 @@ private final class TokenProviderBridge: FfiTokenProvider, Sendable {
             tasks.withLock { _ = $0.removeValue(forKey: requestID) }
         }
 
+        // 若任务在被调度执行前已被取消，立即结束并避免触发取令牌闭包。
+        if Task.isCancelled {
+            responder.fail(error: .Cancelled)
+            return
+        }
+
         do {
             let token = try await provider()
 

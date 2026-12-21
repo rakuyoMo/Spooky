@@ -201,6 +201,12 @@ private final class DeviceFlowSleeperBridge: FfiDeviceFlowSleeper, Sendable {
             tasks.withLock { _ = $0.removeValue(forKey: requestID) }
         }
 
+        // 若任务在被调度执行前已被取消，立即结束并避免进入等待闭包。
+        if Task.isCancelled {
+            responder.fail(error: .Cancelled)
+            return
+        }
+
         do {
             try await sleep(.seconds(seconds))
 
