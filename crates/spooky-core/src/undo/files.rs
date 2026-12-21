@@ -601,26 +601,30 @@ async fn content_hashes(
     Ok(all_hashes)
 }
 
-/// 把废纸篓路径规范化并相对化为仓库内 POSIX 路径；不在仓库根目录下时返回 `None`。
+/// 把废纸篓路径相对化为仓库内 POSIX 路径；按路径所属平台处理分隔符，不在仓库根目录下时返回 `None`。
 fn relativize_trashed_path(root: &str, item_path: &str, is_remote: bool) -> Option<String> {
-    if is_remote {
-        let prefix = format!("{}/", root.trim_end_matches('/'));
-        return item_path.strip_prefix(&prefix).map(str::to_owned);
-    }
+    if !is_remote
+        && (cfg!(windows)
+            || (is_windows_style_raw_path(root) && is_windows_style_raw_path(item_path)))
+    {
+        let root_norm = normalize_windows_slash_path(root);
+        let item_norm = normalize_windows_slash_path(item_path);
+        let prefix = format!("{root_norm}/");
 
-    let root_norm = normalize_local_slash_path(root);
-    let item_norm = normalize_local_slash_path(item_path);
-    let prefix = format!("{root_norm}/");
-
-    if cfg!(windows) || (is_windows_style_path(&root_norm) && is_windows_style_path(&item_norm)) {
         return strip_case_insensitive_prefix(&item_norm, &prefix);
     }
 
-    item_norm.strip_prefix(&prefix).map(str::to_owned)
+    // 远端与 Unix / macOS 本机 POSIX 路径保留原始 `\` 且不做逐字前缀剥离，按区分大小写方式匹配前缀。
+    let prefix = format!("{}/", root.trim_end_matches('/'));
+
+    item_path
+        .strip_prefix(&prefix)
+        .filter(|relative| !relative.is_empty())
+        .map(str::to_owned)
 }
 
 /// 剥离 Windows 逐字路径前缀、统一斜杠为 `/` 并去掉末尾斜杠。
-fn normalize_local_slash_path(raw: &str) -> String {
+fn normalize_windows_slash_path(raw: &str) -> String {
     let stripped = strip_windows_verbatim_prefix(Path::new(raw));
 
     stripped
@@ -630,11 +634,11 @@ fn normalize_local_slash_path(raw: &str) -> String {
         .to_owned()
 }
 
-/// 判断规范化后的本地路径是否带有 Windows 盘符或 UNC 前缀。
-fn is_windows_style_path(normalized: &str) -> bool {
-    let bytes = normalized.as_bytes();
+/// 判断原始路径是否带有 Windows 逐字 / UNC 前缀（`\\...`）或盘符前缀（如 `C:\...`、`C:/...`）。
+fn is_windows_style_raw_path(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
 
-    normalized.starts_with("//")
+    raw.starts_with(r"\\")
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
@@ -728,9 +732,46 @@ mod tests {
             None
         );
 
+        #[cfg(unix)]
+        assert_eq!(
+            relativize_trashed_path("/tmp/repo", r"/tmp/repo/a\b", false).as_deref(),
+            Some(r"a\b")
+        );
+
+        #[cfg(unix)]
+        assert_eq!(
+            relativize_trashed_path("/tmp/repo", r"/tmp/repo/dir/a\b", false).as_deref(),
+            Some(r"dir/a\b")
+        );
+
+        #[cfg(unix)]
+        assert_eq!(
+            relativize_trashed_path("/tmp/repo", r"/tmp/repo/dir\sub/a\b", false).as_deref(),
+            Some(r"dir\sub/a\b")
+        );
+
+        #[cfg(unix)]
+        assert_eq!(
+            relativize_trashed_path("/", r"/a\b", false).as_deref(),
+            Some(r"a\b")
+        );
+
+        #[cfg(unix)]
+        assert_eq!(relativize_trashed_path("/", "/", false), None);
+
         assert_eq!(
             relativize_trashed_path("/srv/repo/", "/srv/repo/a/b.txt", true).as_deref(),
             Some("a/b.txt")
+        );
+
+        assert_eq!(
+            relativize_trashed_path("/srv/repo", r"/srv/repo/a\b", true).as_deref(),
+            Some(r"a\b")
+        );
+
+        assert_eq!(
+            relativize_trashed_path("/srv/repo/", r"/srv/repo/dir\sub/a\b", true).as_deref(),
+            Some(r"dir\sub/a\b")
         );
 
         assert_eq!(
