@@ -30,7 +30,7 @@ flowchart LR
 | **Stage 1** | Swift 四层架构解耦与边界固化 | **已完成** | PR [#178](https://github.com/rakuyoMo/Spooky/pull/178)、[#179](https://github.com/rakuyoMo/Spooky/pull/179)、[#180](https://github.com/rakuyoMo/Spooky/pull/180)、[#181](https://github.com/rakuyoMo/Spooky/pull/181) 已合入 `main` |
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
-| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）、PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)（PR 7）、PR [#255](https://github.com/rakuyoMo/Spooky/pull/255)（PR 8）与 PR 9（PR 编号待开 PR 后补录）已完成 |
+| **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **进行中** | 拆分为 10 个顺序 PR 推进，PR [#246](https://github.com/rakuyoMo/Spooky/pull/246)（PR 1）、PR [#248](https://github.com/rakuyoMo/Spooky/pull/248)（PR 2）、PR [#250](https://github.com/rakuyoMo/Spooky/pull/250)（PR 3）、PR [#251](https://github.com/rakuyoMo/Spooky/pull/251)（PR 4）、PR [#252](https://github.com/rakuyoMo/Spooky/pull/252)（PR 5）、PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)（PR 6）、PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)（PR 7）、PR [#255](https://github.com/rakuyoMo/Spooky/pull/255)（PR 8）与 PR [#256](https://github.com/rakuyoMo/Spooky/pull/256)（PR 9）已完成 |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 未开始 | macOS 端完整切换至 Rust Core 底座 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
@@ -120,7 +120,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 - **PR 6（已完成）**：改写历史与撤销，PR [#253](https://github.com/rakuyoMo/Spooky/pull/253)
 - **PR 7（已完成）**：子模块与 Git LFS，PR [#254](https://github.com/rakuyoMo/Spooky/pull/254)
 - **PR 8（已完成）**：主机级操作、仓库识别与外部工具文件，PR [#255](https://github.com/rakuyoMo/Spooky/pull/255)
-- **PR 9（已完成）**：HTTP 传输、托管客户端核心与账号认证
+- **PR 9（已完成）**：HTTP 传输、托管客户端核心与账号认证，PR [#256](https://github.com/rakuyoMo/Spooky/pull/256)
 - **PR 10**：Pull Request / Merge Request、CI 检查与日志，Stage 4 收尾验收
 
 **PR 1 性能基线（迁移前）：**
@@ -307,7 +307,7 @@ Stage 3 已确立 **“单条系统 `ssh` 协议复用”** 路线，整体按�
 
 说明：标准 `PerformanceTests` 中 10 万文件首屏中位数下降 `10.9%`、6 万条历史中位数下降 `1.2%`、持有全部历史后内存增量持平 `30 MiB`、大 Diff 四项合计与内存增量位于噪声范围内。移除 `/usr/bin/perl` 与 BSD `find` 进程启动后，本机目录浏览、路径检查与仓库扫描耗时下降 `68.4%–95.2%`；会话缓存、外部工具目录对比与合并准备耗时下降 `3.6%–15.0%`；以真实 `git` 子进程为主导的 `openLocalRepository()` 与 `repositorySummary()` 耗时与基线持平。
 
-**PR 9 Release 实测（同机 A / B 对照）**
+**PR 9 Release 实测（[#256](https://github.com/rakuyoMo/Spooky/pull/256)，同机 A / B 对照）**
 
 测量在 Apple M4、macOS 27.0.1（26A434）、Xcode 27.2（27B52）上以 Release 构建进行，基线为 `main`（`508449f4`）。标准 `PerformanceTests` 两组交替各跑 3 轮；托管客户端核心热路径按 A / B1 / B2 / B2 / B1 / A 交替共跑 10 轮，其中 A 为 `main` Swift `HostingClient` + `URLSession`，B1 为迁移后 Rust `HostingClient` + macOS `URLSessionHTTPTransport`，B2 为迁移后 Rust `HostingClient` + Rust 原生 `ReqwestHttpTransport`（已绕过本机回环代理查询并启用 `tcp_nodelay` 与响应体零拷贝转换）。表中列出中位数与测量范围。
 
