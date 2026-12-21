@@ -193,7 +193,7 @@ Spooky 第一次打开 Terminal、iTerm 或用 Rex 打开服务器仓库时，ma
 
 ### 其他终端 {#other-terminal}
 
-想用不在列表里的终端，在菜单里选 :ui[settings.terminal.other]。点 :ui[customTerminal.choose] 选好 App，再分别为本机仓库和服务器仓库选择 Spooky 打开它的方式：
+想用不在列表里的终端，在菜单里选 :ui[settings.terminal.other]。在 :ui[customTerminal.application] 菜单里选 :ui[customTerminal.choose] 选好 App，再分别为本机仓库和服务器仓库选择 Spooky 打开它的方式：
 
 | 方式 | 作用 |
 |---|---|

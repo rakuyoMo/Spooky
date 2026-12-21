@@ -193,7 +193,7 @@ Spooky がターミナルや iTerm を初めて開くとき、または Rex で�
 
 ### その他のターミナル {#other-terminal}
 
-一覧にないターミナルを使うには、メニューで :ui[settings.terminal.other] を選びます。:ui[customTerminal.choose] でアプリケーションを選び、ローカルリポジトリとサーバリポジトリのそれぞれで、Spooky がそれを開く方法を選びます。
+一覧にないターミナルを使うには、メニューで :ui[settings.terminal.other] を選びます。:ui[customTerminal.application] メニューで :ui[customTerminal.choose] を選んでアプリケーションを指定し、ローカルリポジトリとサーバリポジトリのそれぞれで、Spooky がそれを開く方法を選びます。
 
 | 方法 | 内容 |
 |---|---|

@@ -193,7 +193,7 @@ macOS asks for Automation permission the first time Spooky opens Terminal or iTe
 
 ### Other terminals {#other-terminal}
 
-To use a terminal that isn’t in the list, choose :ui[settings.terminal.other] in the menu. Click :ui[customTerminal.choose] to pick the app, then choose how Spooky opens it, once for local repositories and once for server repositories:
+To use a terminal that isn’t in the list, choose :ui[settings.terminal.other] in the menu. Choose :ui[customTerminal.choose] in the :ui[customTerminal.application] menu to pick the app, then choose how Spooky opens it, once for local repositories and once for server repositories:
 
 | Option | What it does |
 |---|---|
