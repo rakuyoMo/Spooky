@@ -118,7 +118,7 @@ struct EditorSettingsView: View {
     @AppStorage(CommitEditorSettings.completesIssuesKey)
     private var completesIssues = true
 
-    /// 标签列右对齐，控件列左对齐；页高至少 360 pt，勾选框与说明折行多时随内容增高。
+    /// 标签列右对齐，控件列左对齐。
     var body: some View {
         SettingsForm {
             SettingsRow {
@@ -154,7 +154,6 @@ struct EditorSettingsView: View {
 
             issueRow
         }
-        .frame(minHeight: 360, alignment: .top)
     }
 }
 
