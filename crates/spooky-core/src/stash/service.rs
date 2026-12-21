@@ -133,6 +133,8 @@ pub async fn apply(
 }
 
 /// 删除所选储藏；先核对全部序号，再按序号降序逐个删除，避免较新储藏改变较旧储藏的序号。
+///
+/// 写入前会拒绝包含重复序号的批次（无论对应哈希是否相同），整批返回 `InvalidSelection`。
 pub async fn drop_stashes(
     runner: &GitRunner,
     stashes: &[StashEntry],
@@ -140,6 +142,15 @@ pub async fn drop_stashes(
 ) -> Result<(), StashError> {
     if stashes.is_empty() {
         return Ok(());
+    }
+
+    // 写入前校验批次中是否存在重复序号，避免连续删除导致后续条目落到已偏移的序号上。
+    let mut seen_indices = HashSet::with_capacity(stashes.len());
+
+    for stash in stashes {
+        if !seen_indices.insert(stash.index) {
+            return Err(StashError::InvalidSelection);
+        }
     }
 
     runner
