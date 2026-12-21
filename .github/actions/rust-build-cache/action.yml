@@ -6,6 +6,15 @@ inputs:
     description: 是否缓存 target 目录的增量编译产物（仅在增量构建时启用）
     required: false
     default: 'true'
+  cache-generated:
+    description: 是否将 Generated 目录与 target 一并缓存（仅 macOS 构建开启）
+    required: false
+    default: 'false'
+
+outputs:
+  target-cache-hit:
+    description: Rust 构建产物缓存是否精确命中
+    value: ${{ steps.target-cache-with-generated.outputs.cache-hit || steps.target-cache-only.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -27,18 +36,30 @@ runs:
       if: inputs.cache-target == 'true'
       shell: bash
 
-      # 工具链与 Cargo 清单变化时从空的 target 前缀开始，避免混入不兼容的编译产物。
+      # 工具链、Cargo 清单与构建脚本变化时从空的 target 前缀开始，避免混入不兼容的编译产物。
       env:
-        CARGO_INPUTS: ${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock') }}
+        CARGO_INPUTS: ${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh') }}
       run: |
-        echo "prefix=rust-target-v1-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$CARGO_INPUTS" >> "$GITHUB_OUTPUT"
+        echo "prefix=rust-target-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$CARGO_INPUTS" >> "$GITHUB_OUTPUT"
 
         # 只改文档、官网或 Swift 代码时，继续使用同一份 Rust 编译缓存。
         crates_tree="$(git rev-parse HEAD:crates)"
         echo "crates-tree=$crates_tree" >> "$GITHUB_OUTPUT"
 
+    - name: 恢复和保存 Rust 编译缓存（含 Generated）
+      id: target-cache-with-generated
+      if: inputs.cache-target == 'true' && inputs.cache-generated == 'true'
+      uses: actions/cache@v6
+      with:
+        path: |
+          target
+          Generated
+        key: ${{ steps.cache.outputs.prefix }}-${{ steps.cache.outputs.crates-tree }}
+        restore-keys: ${{ steps.cache.outputs.prefix }}-
+
     - name: 恢复和保存 Rust 编译缓存
-      if: inputs.cache-target == 'true'
+      id: target-cache-only
+      if: inputs.cache-target == 'true' && inputs.cache-generated != 'true'
       uses: actions/cache@v6
       with:
         path: target

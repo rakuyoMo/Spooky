@@ -59,6 +59,8 @@ case "$arch" in
         ;;
 esac
 
+native_arch="$(uname -m)"
+
 case "$host_arch" in
     arm64)
         rust_target="aarch64-apple-darwin"
@@ -100,27 +102,12 @@ copy_if_changed() {
     cp "$src" "$dst"
 }
 
-cargo_args=(build -p spooky-ffi -p spooky-callback --target "$rust_target")
-
-if [[ "$profile" == "release" ]]; then
-    cargo_args+=(--release)
-fi
-
-# 1. 编译静态库与原生回调二进制。
-cargo "${cargo_args[@]}"
-
-target_profile_dir="${CARGO_TARGET_DIR:-$project_root/target}/$rust_target/$profile"
-lib_path="$target_profile_dir/libspooky_ffi.a"
-callback_src="$target_profile_dir/spooky-callback"
 callback_dst="$project_root/Generated/SpookyCallback/spooky-callback"
-
-copy_if_changed "$callback_src" "$callback_dst"
-chmod 755 "$callback_dst"
 bindings_dir="$project_root/Generated/SpookyCoreBindings"
 xcframework_dir="$project_root/Generated/SpookyCoreFFI.xcframework"
 slice_dir="$xcframework_dir/$slice"
 
-# 检查是否已存在全部产物且无残留旧架构 slice 目录。
+# 检查是否已存在残留的旧架构 slice 目录。
 has_stale_slice=false
 
 if [[ -d "$xcframework_dir" ]]; then
@@ -139,6 +126,40 @@ swift_binding="$bindings_dir/SpookyCoreFFI.swift"
 header_file="$slice_dir/Headers/spooky_ffiFFI.h"
 modulemap_file="$slice_dir/Headers/module.modulemap"
 info_plist="$xcframework_dir/Info.plist"
+
+# CI 精确命中缓存时直接复用预编译产物，跳过 Cargo 构建与 uniffi-bindgen。
+if [[ "${SPOOKY_RUST_PREBUILT:-0}" == "1" ]] \
+    && [[ "$has_stale_slice" == false ]] \
+    && [[ -x "$callback_dst" ]] \
+    && [[ -f "$info_plist" ]] \
+    && [[ -f "$xcframework_lib" ]] \
+    && [[ -f "$header_file" ]] \
+    && [[ -f "$modulemap_file" ]] \
+    && [[ -f "$swift_binding" ]]; then
+    exit 0
+fi
+
+# 本机默认架构不传 --target，与 cargo test / clippy / uniffi-bindgen 共用 target/<profile> 目录。
+if [[ "$host_arch" == "$native_arch" ]]; then
+    cargo_args=(build -p spooky-ffi -p spooky-callback)
+    target_profile_dir="${CARGO_TARGET_DIR:-$project_root/target}/$profile"
+else
+    cargo_args=(build -p spooky-ffi -p spooky-callback --target "$rust_target")
+    target_profile_dir="${CARGO_TARGET_DIR:-$project_root/target}/$rust_target/$profile"
+fi
+
+if [[ "$profile" == "release" ]]; then
+    cargo_args+=(--release)
+fi
+
+# 1. 编译静态库与原生回调二进制。
+cargo "${cargo_args[@]}"
+
+lib_path="$target_profile_dir/libspooky_ffi.a"
+callback_src="$target_profile_dir/spooky-callback"
+
+copy_if_changed "$callback_src" "$callback_dst"
+chmod 755 "$callback_dst"
 
 # 若全部 5 份产物齐全、无旧架构残留且静态库字节完全一致，直接跳过耗时的 uniffi-bindgen。
 if [[ "$has_stale_slice" == false ]] \
