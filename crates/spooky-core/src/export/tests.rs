@@ -1084,36 +1084,48 @@ fn extract_tar_safely_rejects_malicious_archives_without_escaping_destination() 
     let abs_tar_2 = build_raw_tar(
         sandbox.path(),
         "abs-tmp.tar",
-        &[RawTarEntry::file(b"/tmp/evil.txt", b"pwned")],
+        &[
+            RawTarEntry::file(b"/tmp/evil.txt", b"pwned"),
+            RawTarEntry::file(b"/etc/passwd", b"pwned"),
+        ],
     );
 
     let dest_2 = sandbox.path().join("dest-2");
 
     let err_2 = extract_tar_safely(&abs_tar_2, &dest_2, &CancelToken::new())
-        .expect_err("/tmp/evil.txt must be rejected");
+        .expect_err("absolute paths must be rejected");
 
     assert!(matches!(err_2, ExportError::Archive(_)));
 
-    // 2. 父目录穿越：`../outside/evil.txt` 与 `sub/../../outside/evil2.txt` 全部拒绝且不写到外面。
-    let traversal_tar = build_raw_tar(
-        sandbox.path(),
-        "traversal.tar",
-        &[
-            RawTarEntry::file(b"../outside/evil.txt", b"pwned1"),
-            RawTarEntry::file(b"sub/../../outside/evil2.txt", b"pwned2"),
-        ],
-    );
+    // 2. 父目录穿越：`../escape`、`a/../b`、`../outside/evil.txt` 与 `sub/../../outside/evil2.txt` 全部拒绝。
+    for (index, raw_path) in [
+        b"../escape".as_slice(),
+        b"a/../b".as_slice(),
+        b"../outside/evil.txt".as_slice(),
+        b"sub/../../outside/evil2.txt".as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let traversal_tar = build_raw_tar(
+            sandbox.path(),
+            &format!("traversal-{index}.tar"),
+            &[RawTarEntry::file(raw_path, b"pwned")],
+        );
 
-    let dest_3 = sandbox.path().join("dest-3");
+        let dest_3 = sandbox.path().join(format!("dest-3-{index}"));
 
-    let err_3 = extract_tar_safely(&traversal_tar, &dest_3, &CancelToken::new())
-        .expect_err("parent traversal must be rejected");
+        let err_3 = extract_tar_safely(&traversal_tar, &dest_3, &CancelToken::new())
+            .expect_err("parent traversal must be rejected");
 
-    assert!(matches!(err_3, ExportError::Archive(_)));
+        assert!(matches!(err_3, ExportError::Archive(_)));
+    }
+
+    assert!(!sandbox.path().join("escape").exists());
     assert!(!outside.join("evil.txt").exists());
     assert!(!outside.join("evil2.txt").exists());
 
-    // 3. 经符号链接写到目录外：先建 `escape -> outside`（以及 `escape -> ..`），再写 `escape/pwned.txt`。
+    // 3. 经符号链接写到目录外：先建 `escape -> outside`（以及 `escape -> ..`），再写普通与反斜杠文件名均拒绝。
     #[cfg(unix)]
     {
         let symlink_escape_abs = build_raw_tar(
@@ -1132,6 +1144,30 @@ fn extract_tar_safely_rejects_malicious_archives_without_escaping_destination() 
 
         assert!(matches!(err_4, ExportError::Archive(_)));
         assert!(!outside.join("pwned.txt").exists());
+
+        let symlink_escape_backslash = build_raw_tar(
+            sandbox.path(),
+            "symlink-backslash.tar",
+            &[
+                RawTarEntry::symlink(b"escape", outside.to_string_lossy().as_bytes()),
+                RawTarEntry::file(br"escape/\evil", b"pwned"),
+            ],
+        );
+
+        let dest_4_backslash = sandbox.path().join("dest-4-backslash");
+
+        let err_4_backslash = extract_tar_safely(
+            &symlink_escape_backslash,
+            &dest_4_backslash,
+            &CancelToken::new(),
+        )
+        .expect_err("writing backslash filename through symlink must be rejected");
+
+        assert!(matches!(err_4_backslash, ExportError::Archive(_)));
+
+        let mut escaped_backslash = outside.clone();
+        escaped_backslash.push(r"\evil");
+        assert!(!escaped_backslash.exists());
 
         let symlink_escape_rel = build_raw_tar(
             sandbox.path(),
@@ -1206,6 +1242,221 @@ fn extract_tar_safely_rejects_malicious_archives_without_escaping_destination() 
 
     assert!(matches!(err_8, ExportError::Archive(_)));
     assert!(!dest_8.join("pipe_node").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn export_handles_backslash_prefixed_filenames_on_unix() {
+    let repo = TempGitRepo::new();
+    let root_name = r"\file";
+    let nested_rel = r"sub/\nested";
+    let nested_name = r"\nested";
+    let mid_name = r"a\b";
+
+    repo.write_file(root_name, b"root-backslash\n");
+    repo.write_file(nested_rel, b"nested-backslash\n");
+    repo.write_file(mid_name, b"mid-backslash\n");
+    repo.commit_all("backslash filenames");
+
+    let runner = repo.runner();
+    let revision = resolve_head(&runner).await;
+    let export = RevisionExport::new(runner);
+    let output = TempExportDir::new("backslash");
+
+    let join_name = |dir: &Path, name: &str| {
+        let mut path = dir.to_path_buf();
+        path.push(name);
+        path
+    };
+
+    // 1. 整树导出应保留前导与中间反斜杠文件名及原内容。
+    let tree_dest = output.path().join("tree");
+
+    export
+        .export_tree(&revision, &tree_dest, CancelToken::new())
+        .await
+        .expect("export_tree should succeed for backslash filenames");
+
+    assert_eq!(
+        fs::read(join_name(&tree_dest, root_name)).expect("read exported \\file"),
+        b"root-backslash\n"
+    );
+    assert_eq!(
+        fs::read(join_name(&tree_dest.join("sub"), nested_name))
+            .expect("read exported sub/\\nested"),
+        b"nested-backslash\n"
+    );
+    assert_eq!(
+        fs::read(join_name(&tree_dest, mid_name)).expect("read exported a\\b"),
+        b"mid-backslash\n"
+    );
+
+    let mut tree_entries: Vec<String> = fs::read_dir(&tree_dest)
+        .expect("read tree dest")
+        .map(|entry| {
+            entry
+                .expect("tree dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+
+    tree_entries.sort();
+    assert_eq!(tree_entries, vec![root_name, mid_name, "sub"]);
+
+    let sub_entries: Vec<String> = fs::read_dir(tree_dest.join("sub"))
+        .expect("read tree sub")
+        .map(|entry| {
+            entry
+                .expect("sub dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+
+    assert_eq!(sub_entries, vec![nested_name]);
+
+    // 2. 同名项检测应精准识别 `\file` 与 `sub/\nested`，同时拒绝越界或空字节路径。
+    let items_dest = output.path().join("items");
+    fs::create_dir(&items_dest).expect("create items dest");
+    fs::write(output.path().join("escape"), b"outside").expect("write outside escape");
+
+    write_rel_files(
+        &items_dest,
+        &[
+            (root_name, "old-root\n"),
+            (nested_rel, "old-nested\n"),
+            ("keep.txt", "keep\n"),
+            ("sub/keep-sub.txt", "keep-sub\n"),
+            ("b", "inside-b\n"),
+        ],
+    );
+
+    assert_eq!(
+        existing_items(
+            &[
+                root_name.to_owned(),
+                nested_rel.to_owned(),
+                mid_name.to_owned(),
+                "/etc/passwd".to_owned(),
+                "../escape".to_owned(),
+                "a/../b".to_owned(),
+                "bad\0name".to_owned(),
+            ],
+            &items_dest,
+        ),
+        vec![root_name, nested_rel]
+    );
+
+    // 3. 单项导出覆盖既有 `\file`、新建 `a\b`，随后覆盖 `sub/\nested` 且保留同目录其它文件。
+    export
+        .export_items(
+            &revision,
+            &[root_name.to_owned(), mid_name.to_owned()],
+            &items_dest,
+            CancelToken::new(),
+        )
+        .await
+        .expect("export_items should overwrite \\file and create a\\b");
+
+    assert_eq!(
+        fs::read_to_string(join_name(&items_dest, root_name)).expect("read overwritten \\file"),
+        "root-backslash\n"
+    );
+    assert_eq!(
+        fs::read_to_string(join_name(&items_dest, mid_name)).expect("read created a\\b"),
+        "mid-backslash\n"
+    );
+    assert_eq!(
+        fs::read_to_string(items_dest.join("keep.txt")).expect("read kept top file"),
+        "keep\n"
+    );
+    assert_eq!(
+        fs::read_to_string(join_name(&items_dest.join("sub"), nested_name))
+            .expect("read untouched sub/\\nested"),
+        "old-nested\n"
+    );
+
+    export
+        .export_items(
+            &revision,
+            &[nested_rel.to_owned()],
+            &items_dest,
+            CancelToken::new(),
+        )
+        .await
+        .expect("export_items should overwrite sub/\\nested");
+
+    assert_eq!(
+        fs::read_to_string(join_name(&items_dest.join("sub"), nested_name))
+            .expect("read overwritten sub/\\nested"),
+        "nested-backslash\n"
+    );
+    assert_eq!(
+        fs::read_to_string(items_dest.join("sub/keep-sub.txt")).expect("read kept sub file"),
+        "keep-sub\n"
+    );
+
+    // 4. 在空目标目录中新建 `\file` 与 `sub/\nested` 时自动创建缺失父目录并保留无关文件。
+    let fresh_items = output.path().join("fresh-items");
+    fs::create_dir(&fresh_items).expect("create fresh items dest");
+    fs::write(fresh_items.join("other.txt"), b"other\n").expect("write other file");
+
+    export
+        .export_items(
+            &revision,
+            &[root_name.to_owned(), nested_rel.to_owned()],
+            &fresh_items,
+            CancelToken::new(),
+        )
+        .await
+        .expect("export_items should create \\file and sub/\\nested in fresh dir");
+
+    assert_eq!(
+        fs::read_to_string(join_name(&fresh_items, root_name)).expect("read fresh \\file"),
+        "root-backslash\n"
+    );
+    assert_eq!(
+        fs::read_to_string(join_name(&fresh_items.join("sub"), nested_name))
+            .expect("read fresh sub/\\nested"),
+        "nested-backslash\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fresh_items.join("other.txt")).expect("read preserved other file"),
+        "other\n"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_rejects_backslash_prefixed_paths_in_export_and_tar() {
+    let sandbox = TempExportDir::new("win-backslash");
+    let dest = sandbox.path().join("dest");
+    fs::create_dir(&dest).expect("create dest");
+
+    for (index, raw_path) in [br"\file".as_slice(), br"sub/\nested".as_slice()]
+        .into_iter()
+        .enumerate()
+    {
+        let tar_path = build_raw_tar(
+            sandbox.path(),
+            &format!("win-backslash-{index}.tar"),
+            &[RawTarEntry::file(raw_path, b"payload")],
+        );
+
+        let err = extract_tar_safely(
+            &tar_path,
+            &dest.join(format!("out-{index}")),
+            &CancelToken::new(),
+        )
+        .expect_err("windows must reject backslash-prefixed archive path");
+
+        assert!(matches!(err, ExportError::Archive(_)));
+    }
+
+    assert!(existing_items(&[r"\file".to_owned(), r"sub/\nested".to_owned()], &dest).is_empty());
 }
 
 #[cfg(unix)]
