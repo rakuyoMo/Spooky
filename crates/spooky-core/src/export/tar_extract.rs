@@ -166,7 +166,7 @@ fn parse_safe_entry_path<R: Read>(entry: &Entry<'_, R>) -> Result<Vec<OsString>,
     sanitize_relative_path(raw_bytes.as_ref(), entry_path.as_ref())
 }
 
-/// 校验路径字节与 `Path` 组件：拒绝 NUL、前导斜杠、绝对路径、盘符前缀与 `..`。
+/// 校验路径字节与 `Path` 组件：拒绝 NUL、平台前导路径分隔符、Windows 反斜杠、绝对路径、盘符前缀与 `..`。
 fn sanitize_relative_path(raw_bytes: &[u8], path: &Path) -> Result<Vec<OsString>, ExportError> {
     if raw_bytes.contains(&0) {
         return Err(ExportError::Archive(
@@ -174,9 +174,22 @@ fn sanitize_relative_path(raw_bytes: &[u8], path: &Path) -> Result<Vec<OsString>
         ));
     }
 
-    if raw_bytes.starts_with(b"/") || raw_bytes.starts_with(b"\\") || path.is_absolute() {
+    // 仅 Windows 将前导 `\` 视作根路径分隔符；Unix 下 `\` 属于普通文件名的合法首字符。
+    let has_leading_separator =
+        raw_bytes.starts_with(b"/") || (cfg!(windows) && raw_bytes.starts_with(b"\\"));
+
+    if has_leading_separator || path.is_absolute() {
         return Err(ExportError::Archive(format!(
             "archive path must be relative: {}",
+            path.display()
+        )));
+    }
+
+    // Windows 上 `Path::components` 会将任意位置的 `\` 视作目录分隔符并拆成多层路径，
+    // 为避免与 POSIX tar 路径语义产生歧义，Windows 统一拒绝包含 `\` 的条目路径。
+    if cfg!(windows) && raw_bytes.contains(&b'\\') {
+        return Err(ExportError::Archive(format!(
+            "archive path contains unsupported backslash on Windows: {}",
             path.display()
         )));
     }

@@ -33,9 +33,10 @@ use crate::process::windows as platform_proc;
 
 use super::protocol::{
     COMPRESSION_CAPABILITY, FRAME_CHUNK_LIMIT, FRAME_INLINE_REQUEST_LIMIT, FrameDecoder,
-    FrameEvent, HealthSplitter, SERVE_VERSION, STDIN_WINDOW_BYTES, encode_abort,
-    encode_callback_response, encode_cancel, encode_exec_start, encode_probe, encode_stdin_data,
-    encode_stdin_eof, exec_start_size,
+    FrameEvent, HealthSplitter, SERVE_VERSION, STDIN_WINDOW_BYTES, STDOUT_ACK_THRESHOLD,
+    STDOUT_FLOW_CONTROL_CAPABILITY, encode_abort, encode_callback_response, encode_cancel,
+    encode_exec_start, encode_probe, encode_stdin_data, encode_stdin_eof, encode_stdout_ack,
+    exec_start_size,
 };
 use super::{FILE_MISSING_EXIT_CODE, RemoteCommandResult, SshOutputCompression};
 
@@ -649,6 +650,92 @@ struct ChannelInner {
 
     /// 指示子进程已被回收且 `shutdown` 已执行完毕的广播接收端。
     reaped_rx: watch::Receiver<bool>,
+
+    /// 仅在 Unix 测试下观测未消费标准输出积压与消费进度的统计器。
+    #[cfg(all(test, unix))]
+    stdout_backlog: Arc<StdoutBacklogStats>,
+}
+
+/// 仅在 Unix 测试下用于确定性观测未消费标准输出积压与消费进度的统计器。
+#[cfg(all(test, unix))]
+struct StdoutBacklogStats {
+    /// 当前尚未被请求消费端取出的标准输出字节数。
+    current: AtomicUsize,
+
+    /// 观测到的历史峰值未消费标准输出字节数。
+    peak: AtomicUsize,
+
+    /// 已由请求消费端完成消费的累计原始标准输出字节数。
+    consumed: AtomicUsize,
+
+    /// 已从远端收到的标准输出帧数（含压缩与未压缩分片）。
+    frames: AtomicUsize,
+
+    /// 积压或消费进度更新时的唤醒器。
+    notify: Notify,
+}
+
+#[cfg(all(test, unix))]
+impl StdoutBacklogStats {
+    /// 创建初始计数值全部为零的统计器。
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            current: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            consumed: AtomicUsize::new(0),
+            frames: AtomicUsize::new(0),
+            notify: Notify::new(),
+        })
+    }
+
+    /// 记入一段已入队待消费的标准输出字节并刷新峰值。
+    fn record_add(&self, bytes: usize) {
+        self.frames.fetch_add(1, Ordering::AcqRel);
+
+        if bytes > 0 {
+            let updated = self.current.fetch_add(bytes, Ordering::AcqRel) + bytes;
+            self.peak.fetch_max(updated, Ordering::AcqRel);
+        }
+
+        self.notify.notify_waiters();
+    }
+
+    /// 在消费端取出或放弃分片时扣减未消费积压字节数。
+    fn record_sub(&self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+
+        self.current.fetch_sub(bytes, Ordering::AcqRel);
+        self.notify.notify_waiters();
+    }
+
+    /// 在消费端完成 `append_output` 后累加已消费的原始标准输出字节数。
+    fn record_consumed(&self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+
+        self.consumed.fetch_add(bytes, Ordering::AcqRel);
+        self.notify.notify_waiters();
+    }
+
+    /// 确定性挂起直到统计状态满足给定条件。
+    async fn wait_until(&self, predicate: impl Fn(&Self) -> bool) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+
+            // 先注册唤醒器再检查条件，避免并发更新丢失唤醒。
+            notified.as_mut().enable();
+
+            if predicate(self) {
+                return;
+            }
+
+            notified.await;
+        }
+    }
 }
 
 impl ChannelInner {
@@ -881,7 +968,20 @@ impl ChannelInner {
                 };
 
                 if let Some(tx) = tx {
-                    let _ = tx.send(ChannelEvent::Stdout(data));
+                    #[cfg(all(test, unix))]
+                    let len = data.len();
+
+                    #[cfg(all(test, unix))]
+                    self.stdout_backlog.record_add(len);
+
+                    let sent = tx.send(ChannelEvent::Stdout(data));
+
+                    #[cfg(all(test, unix))]
+                    if sent.is_err() {
+                        self.stdout_backlog.record_sub(len);
+                    }
+
+                    let _ = sent;
                 }
 
                 true
@@ -907,7 +1007,20 @@ impl ChannelInner {
                 };
 
                 if let Some(tx) = tx {
-                    let _ = tx.send(ChannelEvent::StdoutCompressed(data));
+                    #[cfg(all(test, unix))]
+                    let len = data.len();
+
+                    #[cfg(all(test, unix))]
+                    self.stdout_backlog.record_add(len);
+
+                    let sent = tx.send(ChannelEvent::StdoutCompressed(data));
+
+                    #[cfg(all(test, unix))]
+                    if sent.is_err() {
+                        self.stdout_backlog.record_sub(len);
+                    }
+
+                    let _ = sent;
                 }
 
                 true
@@ -1089,6 +1202,8 @@ impl SshChannel {
             writer_stop: Notify::new(),
             terminate_notify: Notify::new(),
             reaped_rx,
+            #[cfg(all(test, unix))]
+            stdout_backlog: StdoutBacklogStats::new(),
         });
 
         let mut command =
@@ -1282,6 +1397,8 @@ impl SshChannel {
             } else {
                 let id = ChannelInner::allocate_identifier(&mut guard);
                 let compresses = guard.compresses_output;
+                let flow_control_stdout =
+                    (guard.capabilities & STDOUT_FLOW_CONTROL_CAPABILITY) != 0;
 
                 guard.requests.insert(
                     id,
@@ -1292,11 +1409,11 @@ impl SshChannel {
                     },
                 );
 
-                Some((id, compresses))
+                Some((id, compresses, flow_control_stdout))
             }
         };
 
-        let Some((request_id, compresses_output)) = registration else {
+        let Some((request_id, compresses_output, flow_control_stdout)) = registration else {
             return ChannelExecution {
                 request_id: 0,
                 result: Err(ChannelError::NotExecuted),
@@ -1309,6 +1426,7 @@ impl SshChannel {
             &inline_bytes,
             compresses_output,
             stream_stdin,
+            flow_control_stdout,
         );
 
         if self
@@ -1352,6 +1470,7 @@ impl SshChannel {
             stdout_limit,
             stderr_limit,
             sink,
+            flow_control_stdout,
             cancel,
         )
         .await;
@@ -1526,6 +1645,57 @@ impl SshChannel {
         }
 
         let _ = rx.wait_for(|&done| done).await;
+    }
+
+    /// 返回当前尚未被请求消费端取出的标准输出积压字节数。
+    #[cfg(all(test, unix))]
+    pub(crate) fn stdout_backlog_bytes(&self) -> usize {
+        self.inner.stdout_backlog.current.load(Ordering::Acquire)
+    }
+
+    /// 返回通道生命周期内观测到的峰值未消费标准输出积压字节数。
+    #[cfg(all(test, unix))]
+    pub(crate) fn peak_stdout_backlog_bytes(&self) -> usize {
+        self.inner.stdout_backlog.peak.load(Ordering::Acquire)
+    }
+
+    /// 返回通道生命周期内已被请求消费端累计消费的原始标准输出字节数。
+    #[cfg(all(test, unix))]
+    pub(crate) fn stdout_consumed_bytes(&self) -> usize {
+        self.inner.stdout_backlog.consumed.load(Ordering::Acquire)
+    }
+
+    /// 返回通道生命周期内已收到的标准输出帧总数。
+    #[cfg(all(test, unix))]
+    pub(crate) fn stdout_frames_received(&self) -> usize {
+        self.inner.stdout_backlog.frames.load(Ordering::Acquire)
+    }
+
+    /// 确定性等待直到未消费标准输出积压字节数达到至少 `threshold`。
+    #[cfg(all(test, unix))]
+    pub(crate) async fn wait_for_stdout_backlog_at_least(&self, threshold: usize) {
+        self.inner
+            .stdout_backlog
+            .wait_until(|stats| stats.current.load(Ordering::Acquire) >= threshold)
+            .await;
+    }
+
+    /// 确定性等待直到消费端累计消费的原始标准输出字节数达到至少 `threshold`。
+    #[cfg(all(test, unix))]
+    pub(crate) async fn wait_for_stdout_consumed_at_least(&self, threshold: usize) {
+        self.inner
+            .stdout_backlog
+            .wait_until(|stats| stats.consumed.load(Ordering::Acquire) >= threshold)
+            .await;
+    }
+
+    /// 确定性等待直到已收到的标准输出帧数达到至少 `threshold`。
+    #[cfg(all(test, unix))]
+    pub(crate) async fn wait_for_stdout_frames_at_least(&self, threshold: usize) {
+        self.inner
+            .stdout_backlog
+            .wait_until(|stats| stats.frames.load(Ordering::Acquire) >= threshold)
+            .await;
     }
 }
 
@@ -1705,24 +1875,99 @@ async fn stream_stdin_task(
     }
 }
 
+/// 请求事件循环退出或被提前丢弃时排空未取出的标准输出分片，确保测试统计精确归零。
+#[cfg(all(test, unix))]
+struct BacklogDrainGuard {
+    /// 通道积压统计器句柄。
+    stats: Arc<StdoutBacklogStats>,
+
+    /// 请求级事件接收端。
+    events_rx: mpsc::UnboundedReceiver<ChannelEvent>,
+}
+
+#[cfg(all(test, unix))]
+impl Drop for BacklogDrainGuard {
+    fn drop(&mut self) {
+        self.events_rx.close();
+
+        while let Ok(event) = self.events_rx.try_recv() {
+            match event {
+                ChannelEvent::Stdout(data) | ChannelEvent::StdoutCompressed(data) => {
+                    self.stats.record_sub(data.len());
+                }
+
+                _ => {}
+            }
+        }
+    }
+}
+
 /// 消费单条通道请求的事件流，执行流控、解压、限流与取消清理。
 #[allow(clippy::too_many_arguments)]
 async fn receive_request_events(
     inner: Arc<ChannelInner>,
     request_id: u32,
-    mut events_rx: mpsc::UnboundedReceiver<ChannelEvent>,
+    events_rx: mpsc::UnboundedReceiver<ChannelEvent>,
+    stdin_task: Option<JoinHandle<()>>,
+    result_arguments: &[String],
+    output_mode: OutputMode,
+    stdout_limit: usize,
+    stderr_limit: usize,
+    sink: Option<Arc<dyn ChannelOutputSink>>,
+    flow_control_stdout: bool,
+    cancel: CancelToken,
+) -> Result<RemoteCommandResult, ChannelError> {
+    #[cfg(all(test, unix))]
+    let mut backlog_guard = BacklogDrainGuard {
+        stats: Arc::clone(&inner.stdout_backlog),
+        events_rx,
+    };
+
+    #[cfg(all(test, unix))]
+    let events_rx_ref = &mut backlog_guard.events_rx;
+
+    #[cfg(not(all(test, unix)))]
+    let mut events_rx = events_rx;
+
+    #[cfg(not(all(test, unix)))]
+    let events_rx_ref = &mut events_rx;
+
+    receive_request_events_loop(
+        inner,
+        request_id,
+        events_rx_ref,
+        stdin_task,
+        result_arguments,
+        output_mode,
+        stdout_limit,
+        stderr_limit,
+        sink,
+        flow_control_stdout,
+        cancel,
+    )
+    .await
+}
+
+/// 在事件循环内处理通道分片、消费后触发标准输出滑动窗口确认与退出收尾。
+#[allow(clippy::too_many_arguments)]
+async fn receive_request_events_loop(
+    inner: Arc<ChannelInner>,
+    request_id: u32,
+    events_rx: &mut mpsc::UnboundedReceiver<ChannelEvent>,
     mut stdin_task: Option<JoinHandle<()>>,
     result_arguments: &[String],
     output_mode: OutputMode,
     stdout_limit: usize,
     stderr_limit: usize,
     sink: Option<Arc<dyn ChannelOutputSink>>,
+    flow_control_stdout: bool,
     cancel: CancelToken,
 ) -> Result<RemoteCommandResult, ChannelError> {
     let mut stdout_buf = Vec::new();
     let mut stderr_buf = Vec::new();
     let mut termination: Option<ProcessTerminationStatus> = None;
     let mut inflater: Option<RawDeflateInflater> = None;
+    let mut unacked_stdout: usize = 0;
 
     loop {
         let next_event = tokio::select! {
@@ -1789,6 +2034,9 @@ async fn receive_request_events(
             }
 
             ChannelEvent::Stdout(data) => {
+                #[cfg(all(test, unix))]
+                inner.stdout_backlog.record_sub(data.len());
+
                 if !append_output(
                     &data,
                     false,
@@ -1806,6 +2054,14 @@ async fn receive_request_events(
                         stdout_buf,
                         stderr_buf,
                     ));
+                }
+
+                #[cfg(all(test, unix))]
+                inner.stdout_backlog.record_consumed(data.len());
+
+                if flow_control_stdout {
+                    unacked_stdout += data.len();
+                    send_stdout_ack(&inner, request_id, &mut unacked_stdout, &cancel);
                 }
             }
 
@@ -1831,6 +2087,9 @@ async fn receive_request_events(
             }
 
             ChannelEvent::StdoutCompressed(data) => {
+                #[cfg(all(test, unix))]
+                inner.stdout_backlog.record_sub(data.len());
+
                 let current_inflater = inflater.get_or_insert_with(RawDeflateInflater::new);
 
                 let Ok(plain) = current_inflater.inflate(&data) else {
@@ -1865,6 +2124,15 @@ async fn receive_request_events(
                         stdout_buf,
                         stderr_buf,
                     ));
+                }
+
+                #[cfg(all(test, unix))]
+                inner.stdout_backlog.record_consumed(plain.len());
+
+                if flow_control_stdout {
+                    // 远端按未压缩原始字节扣减信用，确认必须按解压后的原始字节数上报。
+                    unacked_stdout += plain.len();
+                    send_stdout_ack(&inner, request_id, &mut unacked_stdout, &cancel);
                 }
             }
 
@@ -1908,6 +2176,35 @@ async fn receive_request_events(
         termination,
         false,
     ))
+}
+
+/// 当已消费的原始标准输出累计达到确认阈值且未取消时，经高优先级控制队列发送 `STDOUT_ACK`。
+fn send_stdout_ack(
+    inner: &ChannelInner,
+    request_id: u32,
+    unacked_stdout: &mut usize,
+    cancel: &CancelToken,
+) {
+    if *unacked_stdout < STDOUT_ACK_THRESHOLD || cancel.is_cancelled() {
+        return;
+    }
+
+    let mut remaining = std::mem::take(unacked_stdout);
+
+    while remaining > 0 {
+        let ack = remaining.min(u32::MAX as usize) as u32;
+        remaining -= ack as usize;
+
+        if inner
+            .high_tx
+            .send(HighPriorityWrite::Control(encode_stdout_ack(
+                request_id, ack,
+            )))
+            .is_err()
+        {
+            break;
+        }
+    }
 }
 
 /// 立即中止并等待流式输入写入任务，确保底层文件句柄立刻释放。

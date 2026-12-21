@@ -627,9 +627,13 @@ fn is_descendant(path: &str, parent: &str) -> bool {
     path_bytes.starts_with(parent_bytes) && path_bytes.get(parent_bytes.len()) == Some(&b'/')
 }
 
-/// 按 `/` 分段安全拼接仓库相对路径，拒绝包含 `..`、空段或系统前缀的非法路径。
+/// 按 `/` 分段安全拼接仓库相对路径，拒绝空串、NUL、前导路径分隔符、`..`、空段或系统前缀。
 fn join_repo_relative_path(base: &Path, relative: &str) -> Option<PathBuf> {
-    if relative.is_empty() || relative.starts_with('/') || relative.starts_with('\\') {
+    // 仅 Windows 将前导 `\` 视作路径分隔符；Unix 下允许以 `\` 开头的普通文件名。
+    let has_leading_separator =
+        relative.starts_with('/') || (cfg!(windows) && relative.starts_with('\\'));
+
+    if relative.is_empty() || relative.contains('\0') || has_leading_separator {
         return None;
     }
 

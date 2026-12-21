@@ -868,6 +868,132 @@ async fn trash_put_back_redo_and_unavailable_items() {
     assert_eq!(none_loc_err, UndoError::TrashedItemsUnavailable);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn unix_backslash_untracked_files_can_restore_and_put_back() {
+    let cancel = CancelToken::new();
+    let repo = TempGitRepo::new();
+    let trash_dir = repo
+        .path()
+        .parent()
+        .expect("TempGitRepo 父目录")
+        .join("mock-trash-backslash");
+    let port = Arc::new(MockLocalTrashPort::new(trash_dir));
+
+    repo.runtime()
+        .set_local_trash_port(Some(Arc::clone(&port) as Arc<dyn LocalTrashPort>));
+
+    let runner = repo.runner();
+
+    // 初始化提交后创建对照组 “ab” 与含反斜杠文件名 “a\b”。
+    repo.write_file("tracked.txt", b"base\n");
+    repo.commit_all("initial");
+
+    repo.write_file("ab", b"content-ab\n");
+    repo.write_file(r"a\b", b"content-a-backslash-b\n");
+
+    let before = capture(&runner, cancel.clone()).await.expect("丢弃前快照");
+
+    let status = load_status(&runner, false, cancel.clone())
+        .await
+        .expect("读取状态");
+
+    let entry_ab = status
+        .entries
+        .iter()
+        .find(|entry| entry.path == "ab")
+        .cloned()
+        .expect("应包含未跟踪文件 ab");
+
+    let entry_backslash = status
+        .entries
+        .iter()
+        .find(|entry| entry.path == r"a\b")
+        .cloned()
+        .expect(r"应包含未跟踪文件 a\b");
+
+    // 先将 “ab” 移进仓库外模拟废纸篓，再以移出前快照核对 `can_restore`。
+    let log_ab = TrashLog::new();
+    let trashed_ab = crate::working_copy::discard(
+        &runner.recording(Some(log_ab.clone()), None),
+        &[entry_ab],
+        FileRemoval::Trash,
+        cancel.clone(),
+    )
+    .await
+    .expect("移出 ab 到模拟废纸篓");
+
+    assert_eq!(log_ab.items(), trashed_ab);
+
+    let after_ab = capture(&runner, cancel.clone())
+        .await
+        .expect("移出 ab 后快照");
+
+    assert!(
+        can_restore(&runner, &before, &after_ab, &trashed_ab, cancel.clone())
+            .await
+            .expect("ab 应可通过撤销检查")
+    );
+
+    // 再将 “a\b” 移进仓库外模拟废纸篓，分别核对单项及合并撤销检查。
+    let log_backslash = TrashLog::new();
+    let trashed_backslash = crate::working_copy::discard(
+        &runner.recording(Some(log_backslash.clone()), None),
+        &[entry_backslash],
+        FileRemoval::Trash,
+        cancel.clone(),
+    )
+    .await
+    .expect(r"移出 a\b 到模拟废纸篓");
+
+    assert_eq!(log_backslash.items(), trashed_backslash);
+
+    let after_both = capture(&runner, cancel.clone())
+        .await
+        .expect(r"移出 a\b 后快照");
+
+    assert!(!repo.path().join("ab").exists());
+    assert!(!repo.path().join(r"a\b").exists());
+
+    assert!(
+        can_restore(
+            &runner,
+            &after_ab,
+            &after_both,
+            &trashed_backslash,
+            cancel.clone(),
+        )
+        .await
+        .expect(r"a\b 应可通过撤销检查")
+    );
+
+    let all_trashed = vec![trashed_ab[0].clone(), trashed_backslash[0].clone()];
+
+    assert!(
+        can_restore(&runner, &before, &after_both, &all_trashed, cancel.clone())
+            .await
+            .expect(r"同时撤销 ab 与 a\b 应可通过检查")
+    );
+
+    // 恢复后 “ab” 与 “a\b” 均应回到原路径，且文件名与内容保持原样。
+    restore(
+        &runner,
+        &before,
+        &after_both,
+        "undo",
+        &all_trashed,
+        &[],
+        cancel.clone(),
+    )
+    .await
+    .expect(r"恢复 ab 与 a\b 应成功");
+
+    assert_eq!(read_repo_file(&repo, "ab"), "content-ab\n");
+    assert_eq!(read_repo_file(&repo, r"a\b"), "content-a-backslash-b\n");
+    assert!(!repo.path().join("a").exists());
+    assert_eq!(capture(&runner, cancel).await.expect("恢复后快照"), before);
+}
+
 // MARK: - Remote Config Undo
 
 #[tokio::test]

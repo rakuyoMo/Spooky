@@ -336,6 +336,105 @@ struct HostingClientTests {
     }
 }
 
+// MARK: - Cancellation Propagation
+
+extension HostingClientTests {
+    /// 验证 `HostingRuntime(transport:)` 在并发失败提前丢弃在途请求、正常完成与外层任务取消时的取消传播。
+    @Test("HostingRuntime 并发请求提前失败取消、正常完成与任务取消")
+    func hostingRuntimeTransportCancellationPropagation() async throws {
+        // 1. `mergeOptions` 并发两条请求时第二条提前失败，第一条在途请求必须收到精确 1 次取消。
+        let firstRequest = SuspendableHTTPRequest()
+
+        let concurrentTransport = ScriptedHTTPTransport { request in
+            switch request.url.path() {
+            case "/repos/o/r":
+                return try await firstRequest.suspend()
+
+            case "/repos/o/r/pulls/7":
+                await firstRequest.waitUntilStarted()
+                throw HostingError.unreachable("second failed")
+
+            default:
+                throw HostingError.incompatible("unexpected path: \(request.url.path())")
+            }
+        }
+
+        let concurrentClient = HostingClient(
+            instance: .github,
+            token: "secret-token",
+            runtime: HostingRuntime(transport: concurrentTransport)
+        )
+
+        let pullRequest = PullRequest(
+            id: PullRequestID(instance: .github, project: "o/r", number: 7),
+            title: "t",
+            body: "",
+            state: .open,
+            isDraft: false,
+            author: HostingUser(username: "alice", name: nil),
+            createdAt: .distantPast,
+            updatedAt: .distantPast,
+            source: PullRequestBranch(project: "alice/r", branch: "feature/x", sha: "aaa"),
+            target: PullRequestBranch(project: "o/r", branch: "main", sha: "bbb")
+        )
+
+        let concurrentError = await #expect(throws: HostingError.self) {
+            try await concurrentClient.mergeOptions(for: pullRequest)
+        }
+
+        #expect(concurrentError == .unreachable("second failed"))
+        await firstRequest.waitUntilFinished()
+        #expect(firstRequest.cancellations == 1)
+        #expect(concurrentTransport.cancellations == 1)
+
+        // 2. 正常完成时不得向传输层触发任何取消。
+        let normalTransport = ScriptedHTTPTransport { _ in
+            HTTPResponse(
+                statusCode: 200,
+                headers: [:],
+                data: Data(#"{"login":"rakuyo","name":"鸡翅"}"#.utf8)
+            )
+        }
+
+        let normalClient = HostingClient(
+            instance: .github,
+            token: "secret-token",
+            runtime: HostingRuntime(transport: normalTransport)
+        )
+
+        #expect(try await normalClient.currentUser() == HostingUser(username: "rakuyo", name: "鸡翅"))
+        #expect(normalTransport.cancellations == 0)
+
+        // 3. 外层 Swift `Task` 取消时应向下传播并触发精确 1 次取消。
+        let hangingRequest = SuspendableHTTPRequest()
+
+        let hangingTransport = ScriptedHTTPTransport { _ in
+            try await hangingRequest.suspend()
+        }
+
+        let hangingClient = HostingClient(
+            instance: .github,
+            token: "secret-token",
+            runtime: HostingRuntime(transport: hangingTransport)
+        )
+
+        let task = Task {
+            try await hangingClient.currentUser()
+        }
+
+        await hangingRequest.waitUntilStarted()
+        task.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+
+        await hangingRequest.waitUntilFinished()
+        #expect(hangingRequest.cancellations == 1)
+        #expect(hangingTransport.cancellations == 1)
+    }
+}
+
 // MARK: - LoopbackRedirectServer
 
 /// 绑定 `127.0.0.1:0` 的极简回环 HTTP 服务器，用于真实验证 ``URLSessionHTTPTransport`` 的重定向拒绝代理。
@@ -593,4 +692,138 @@ final class HostingStub: URLProtocol {
 
     /// 没有需要停止的工作。
     override func stopLoading() { }
+}
+
+// MARK: - SuspendableHTTPRequest
+
+/// 支持协作取消的挂起请求状态机，确保 `CheckedContinuation` 至多恢复一次。
+private final class SuspendableHTTPRequest: Sendable {
+    /// 挂起状态机枚举。
+    private enum State {
+        /// 尚未进入 continuation 构造。
+        case initial
+
+        /// 已挂起并持有等待恢复的 continuation。
+        case waiting(CheckedContinuation<HTTPResponse, any Error>)
+
+        /// 在进入 continuation 前已被取消。
+        case cancelled
+
+        /// 已恢复并结束。
+        case finished
+    }
+
+    /// 状态机互斥锁。
+    private let state = Mutex<State>(.initial)
+
+    /// 收到的取消次数。
+    private let cancelCount = Mutex(0)
+
+    /// 首次进入挂起态时发出的启动通知流。
+    private let started = AsyncStream<Void>.makeStream()
+
+    /// 请求结束时收尾的完成通知流。
+    private let finished = AsyncStream<Void>.makeStream()
+
+    /// 当前累计收到的取消次数。
+    var cancellations: Int {
+        cancelCount.withLock { $0 }
+    }
+
+    /// 等待请求进入挂起状态。
+    func waitUntilStarted() async {
+        for await _ in started.stream {
+            break
+        }
+    }
+
+    /// 等待请求完成或取消后彻底退出。
+    func waitUntilFinished() async {
+        for await _ in finished.stream {
+            break
+        }
+    }
+
+    /// 在任务取消处理器中挂起等待外部取消或唤醒。
+    func suspend() async throws -> HTTPResponse {
+        defer {
+            finished.continuation.finish()
+        }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let wasCancelled = state.withLock { state in
+                    switch state {
+                    case .initial:
+                        state = .waiting(continuation)
+                        return false
+
+                    case .cancelled:
+                        state = .finished
+                        return true
+
+                    case .waiting, .finished:
+                        fatalError("SuspendableHTTPRequest 不支持重复挂起")
+                    }
+                }
+
+                // 仅在 continuation 已安全登记或确认已取消后再发出启动信号。
+                started.continuation.yield()
+                started.continuation.finish()
+
+                if wasCancelled {
+                    continuation.resume(throwing: CancellationError())
+                }
+            }
+        } onCancel: {
+            cancelCount.withLock { $0 += 1 }
+
+            let continuation = state.withLock { state -> CheckedContinuation<HTTPResponse, any Error>? in
+                switch state {
+                case .initial:
+                    state = .cancelled
+                    return nil
+
+                case .waiting(let continuation):
+                    state = .finished
+                    return continuation
+
+                case .cancelled, .finished:
+                    return nil
+                }
+            }
+
+            continuation?.resume(throwing: CancellationError())
+        }
+    }
+}
+
+// MARK: - ScriptedHTTPTransport
+
+/// 可编程的 ``HTTPTransportPort`` 测试替身，用于确定性验证并发请求取消与正常完成路径。
+private final class ScriptedHTTPTransport: HTTPTransportPort, Sendable {
+    /// 收到请求时的异步处理闭包。
+    private let handler: @Sendable (HTTPRequest) async throws -> HTTPResponse
+
+    /// 累计触发的任务取消次数。
+    private let cancelCount = Mutex(0)
+
+    /// 当前累计取消次数。
+    var cancellations: Int {
+        cancelCount.withLock { $0 }
+    }
+
+    /// 使用请求处理闭包初始化传输替身。
+    init(_ handler: @escaping @Sendable (HTTPRequest) async throws -> HTTPResponse) {
+        self.handler = handler
+    }
+
+    /// 在取消计数处理器包裹下执行请求闭包。
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await withTaskCancellationHandler {
+            try await handler(request)
+        } onCancel: {
+            cancelCount.withLock { $0 += 1 }
+        }
+    }
 }

@@ -138,10 +138,10 @@ mod e2e {
     use std::pin::Pin;
     use std::process::Command as StdCommand;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::time::Duration;
 
-    use tokio::sync::watch;
+    use tokio::sync::{Notify, watch};
 
     use crate::callback::{
         CallbackCore, CallbackHandler, CallbackKind, CallbackRequest, WireRequest,
@@ -151,11 +151,14 @@ mod e2e {
         DEFAULT_STDERR_LIMIT, DEFAULT_STDOUT_LIMIT, OutputMode, ProcessEnvironment,
     };
     use crate::runtime::{CancelToken, runtime};
-    use crate::ssh::protocol::encode_exec_start;
+    use crate::ssh::protocol::{
+        FRAME_CHUNK_LIMIT, STDOUT_FLOW_CONTROL_CAPABILITY, STDOUT_WINDOW_BYTES, encode_exec_start,
+    };
     use crate::ssh::{
-        SshChannel, SshChannelSpawn, SshConfig, SshConnectionState, SshErrorKind, SshHostCommand,
-        SshOperationError, SshOperationEvent, SshOperationSink, SshOutputCompression, SshRuntime,
-        SshStateObserver, SshStdin, WrapperBundle,
+        ChannelError, ChannelOutputSink, SshChannel, SshChannelSpawn, SshConfig,
+        SshConnectionState, SshErrorKind, SshHostCommand, SshOperationError, SshOperationEvent,
+        SshOperationSink, SshOutputCompression, SshRuntime, SshStateObserver, SshStdin,
+        WrapperBundle,
     };
 
     /// 生成唯一临时目录的递增序号。
@@ -1077,7 +1080,7 @@ sleep 5;
                 .result
                 .expect("corrupted deflate finishes with exit 255");
             assert_eq!(res.exit_code(), Some(255));
-            let _ = encode_exec_start(1, &[], &[], true, false);
+            let _ = encode_exec_start(1, &[], &[], true, false, false);
 
             // 等待进程回收后通道必须处于未就绪且关闭状态。
             channel.close_and_wait().await;
@@ -1548,6 +1551,560 @@ printf 'ERR:ask=%s\n' "$ask" >&2
             }
 
             rt.close_all().await;
+        });
+    }
+
+    /// 慢速消费接收器的确定性门控状态。
+    struct SlowSinkGate {
+        /// 允许通过 `on_output` 的剩余分片配额。
+        permits: usize,
+
+        /// 是否已彻底放行全部后续分片。
+        released_all: bool,
+
+        /// 已完成消费的 stdout 分片数量。
+        consumed_chunks: usize,
+    }
+
+    /// 可确定性暂停与逐步放行的测试用输出接收器，用于验证标准输出滑动窗口背压。
+    struct SlowSink {
+        /// 门控状态。
+        gate: Mutex<SlowSinkGate>,
+
+        /// 阻塞在 `on_output` 中的条件变量。
+        cv: Condvar,
+
+        /// 已完成消费的 stdout 原始字节缓冲。
+        stdout: Mutex<Vec<u8>>,
+
+        /// 每次消费进度更新时广播通知。
+        notify: Notify,
+    }
+
+    impl SlowSink {
+        /// 创建初始阻塞在首块输出上的慢速接收器。
+        fn paused() -> Arc<Self> {
+            Arc::new(Self {
+                gate: Mutex::new(SlowSinkGate {
+                    permits: 0,
+                    released_all: false,
+                    consumed_chunks: 0,
+                }),
+                cv: Condvar::new(),
+                stdout: Mutex::new(Vec::new()),
+                notify: Notify::new(),
+            })
+        }
+
+        /// 放行指定数量的 stdout 分片。
+        fn release_chunks(&self, count: usize) {
+            {
+                let mut gate = self.gate.lock().expect("gate lock");
+                gate.permits += count;
+            }
+
+            self.cv.notify_all();
+        }
+
+        /// 放行全部后续 stdout 分片直到请求结束。
+        fn release_all(&self) {
+            {
+                let mut gate = self.gate.lock().expect("gate lock");
+                gate.released_all = true;
+            }
+
+            self.cv.notify_all();
+        }
+
+        /// 返回已完成消费的 stdout 分片数。
+        fn consumed_chunks(&self) -> usize {
+            self.gate.lock().expect("gate lock").consumed_chunks
+        }
+
+        /// 取出累计已消费的全部 stdout 字节。
+        fn take_stdout(&self) -> Vec<u8> {
+            std::mem::take(&mut *self.stdout.lock().expect("stdout lock"))
+        }
+
+        /// 确定性等待直到已完成消费至少 `target` 个 stdout 分片。
+        async fn wait_consumed_chunks(&self, target: usize) {
+            loop {
+                let notified = self.notify.notified();
+                tokio::pin!(notified);
+
+                // 先注册唤醒器再检查计数，避免并发唤醒丢失。
+                notified.as_mut().enable();
+
+                if self.consumed_chunks() >= target {
+                    return;
+                }
+
+                notified.await;
+            }
+        }
+    }
+
+    impl ChannelOutputSink for SlowSink {
+        fn on_output(&self, data: &[u8], is_error: bool) {
+            if is_error {
+                return;
+            }
+
+            // 释放 Tokio 工作线程，避免阻塞影响同通道上的并发小请求。
+            tokio::task::block_in_place(|| {
+                let mut gate = self.gate.lock().expect("gate lock");
+
+                while !gate.released_all && gate.permits == 0 {
+                    gate = self.cv.wait(gate).expect("gate wait");
+                }
+
+                if !gate.released_all {
+                    gate.permits -= 1;
+                }
+            });
+
+            self.stdout
+                .lock()
+                .expect("stdout lock")
+                .extend_from_slice(data);
+
+            {
+                let mut gate = self.gate.lock().expect("gate lock");
+                gate.consumed_chunks += 1;
+            }
+
+            self.notify.notify_waiters();
+        }
+    }
+
+    /// 直接以真实 `spooky-remote.pl serve` 启动常驻通道，并返回临时根目录守卫、会话目录与通道句柄。
+    async fn spawn_real_serve_channel(
+        prefix: &str,
+        compression: SshOutputCompression,
+    ) -> (TempDirGuard, PathBuf, SshChannel) {
+        let root = TempDirGuard::new(prefix);
+        let session_dir = root.path.join("session");
+        std::fs::create_dir_all(&session_dir).expect("create session dir");
+        std::fs::set_permissions(&session_dir, PermissionsExt::from_mode(0o700))
+            .expect("chmod session dir");
+
+        let perl_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Sources/SpookyServices/Resources/spooky-remote.pl");
+
+        let channel = SshChannel::spawn(SshChannelSpawn {
+            executable: "/usr/bin/perl".to_owned(),
+            arguments: vec![
+                perl_path.to_string_lossy().into_owned(),
+                "serve".to_owned(),
+                session_dir.to_string_lossy().into_owned(),
+            ],
+            environment: ProcessEnvironment::default(),
+            initial_raw_stdin: None,
+            has_preamble: false,
+            preamble_arguments: Vec::new(),
+            callback_core: None,
+            readiness_timeout: Duration::from_secs(5),
+            cancellation_grace: Duration::from_millis(200),
+            on_disconnect: None,
+        });
+
+        assert!(channel.wait_until_ready().await);
+        assert_ne!(
+            channel.capabilities() & STDOUT_FLOW_CONTROL_CAPABILITY,
+            0,
+            "remote wrapper should advertise stdout flow control capability"
+        );
+        channel.choose_output_compression(compression);
+
+        (root, session_dir, channel)
+    }
+
+    /// 构造不可压缩的伪随机确定性字节序列（LCG），防止 deflate 压缩掩盖真实背压字节量。
+    fn make_incompressible_bytes(len: usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(len);
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+
+        for _ in 0..len {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            bytes.push((state >> 33) as u8);
+        }
+
+        bytes
+    }
+
+    /// 在指定通道上同时并发执行多条 `inspect` 小请求，验证未被慢速大文件请求阻塞。
+    async fn run_concurrent_inspects(channel: &SshChannel, target: &Path, count: usize) {
+        let target_str = target.to_string_lossy().into_owned();
+        let mut handles = Vec::with_capacity(count);
+
+        for _ in 0..count {
+            let ch = channel.clone();
+            let path = target_str.clone();
+
+            handles.push(tokio::spawn(async move {
+                ch.execute(
+                    &["inspect".to_owned(), path],
+                    SshStdin::None,
+                    &["inspect".to_owned()],
+                    OutputMode::Buffered,
+                    DEFAULT_STDOUT_LIMIT,
+                    DEFAULT_STDERR_LIMIT,
+                    None,
+                    CancelToken::new(),
+                )
+                .await
+            }));
+        }
+
+        for handle in handles {
+            let exec = handle.await.expect("inspect task join");
+            let res = exec.result.expect("concurrent inspect should succeed");
+            assert_eq!(res.exit_code(), Some(0));
+            assert_eq!(res.stdout, b"1\n");
+        }
+    }
+
+    #[test]
+    fn e2e_stdout_backpressure_bounds_backlog_and_unblocks_concurrent_requests() {
+        let incompressible = make_incompressible_bytes(32 * 1024 * 1024);
+        let incompressible_hash = sha256_hex(&[&incompressible]);
+
+        runtime().block_on(async {
+            for compression in [SshOutputCompression::Never, SshOutputCompression::Always] {
+                let (root, _session_dir, channel) =
+                    spawn_real_serve_channel("spooky-e2e-stdout-bp", compression).await;
+
+                let file_path = root.path.join("large-32m.bin");
+                std::fs::write(&file_path, &incompressible).expect("write 32 MiB file");
+
+                let marker_path = root.path.join("probe.txt");
+                std::fs::write(&marker_path, b"ok").expect("write probe file");
+
+                let sink = SlowSink::paused();
+                let dl_channel = channel.clone();
+                let dl_sink = Arc::clone(&sink);
+                let dl_path = file_path.to_string_lossy().into_owned();
+
+                let dl_handle = tokio::spawn(async move {
+                    dl_channel
+                        .execute(
+                            &["read-file".to_owned(), dl_path],
+                            SshStdin::None,
+                            &["read-file".to_owned()],
+                            OutputMode::Streamed,
+                            DEFAULT_STDOUT_LIMIT,
+                            DEFAULT_STDERR_LIMIT,
+                            Some(dl_sink),
+                            CancelToken::new(),
+                        )
+                        .await
+                });
+
+                // 确定性等待背压窗口填满至接近 2 MiB，再于消费端暂停期间并发执行多条小请求。
+                channel
+                    .wait_for_stdout_backlog_at_least(STDOUT_WINDOW_BYTES - FRAME_CHUNK_LIMIT)
+                    .await;
+                run_concurrent_inspects(&channel, &marker_path, 8).await;
+
+                // 验证同通道标准错误不受大文件标准输出滑动窗口阻塞。
+                let dir_err_exec = channel
+                    .execute(
+                        &[
+                            "read-file".to_owned(),
+                            root.path.to_string_lossy().into_owned(),
+                        ],
+                        SshStdin::None,
+                        &["read-file".to_owned()],
+                        OutputMode::Buffered,
+                        DEFAULT_STDOUT_LIMIT,
+                        DEFAULT_STDERR_LIMIT,
+                        None,
+                        CancelToken::new(),
+                    )
+                    .await;
+                let dir_err_res = dir_err_exec.result.expect("dir read-file finishes");
+                assert_eq!(dir_err_res.exit_code(), Some(1));
+                assert!(String::from_utf8_lossy(&dir_err_res.stderr).contains("Is a directory"));
+
+                let paused_backlog = channel.stdout_backlog_bytes();
+                assert!(
+                    paused_backlog <= STDOUT_WINDOW_BYTES,
+                    "backlog {paused_backlog} exceeded window {STDOUT_WINDOW_BYTES} ({compression:?})"
+                );
+
+                // 逐步放行 10 块（超过 512 KiB 确认阈值）触发至少一轮 STDOUT_ACK，核对峰值仍严格有界。
+                sink.release_chunks(10);
+                sink.wait_consumed_chunks(10).await;
+                run_concurrent_inspects(&channel, &marker_path, 4).await;
+
+                assert!(
+                    channel.stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES,
+                    "backlog exceeded window after partial ack ({compression:?})"
+                );
+
+                sink.release_all();
+                let exec = dl_handle.await.expect("download join");
+                let res = exec.result.expect("download should succeed");
+                assert_eq!(res.exit_code(), Some(0));
+
+                let downloaded = sink.take_stdout();
+                assert_eq!(downloaded.len(), incompressible.len());
+                assert_eq!(sha256_hex(&[&downloaded]), incompressible_hash);
+                assert!(
+                    channel.peak_stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES,
+                    "peak backlog {} exceeded window ({compression:?})",
+                    channel.peak_stdout_backlog_bytes()
+                );
+                assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+                channel.close_and_wait().await;
+            }
+
+            // 验证开启压缩且输出高度可压缩（16 MiB 重复文本）时，仍严格按未压缩原始字节流控且不阻塞 stderr。
+            let line = b"spooky-compressible-backpressure-line-0123456789abcdef\n";
+            let target_len = 16 * 1024 * 1024;
+            let mut expected = Vec::with_capacity(target_len);
+
+            while expected.len() < target_len {
+                let take = line.len().min(target_len - expected.len());
+                expected.extend_from_slice(&line[..take]);
+            }
+
+            let expected_hash = sha256_hex(&[&expected]);
+
+            let (root, _session_dir, channel) =
+                spawn_real_serve_channel("spooky-e2e-stdout-bp-comp", SshOutputCompression::Always)
+                    .await;
+
+            let comp_file = root.path.join("compressible-16m.txt");
+            std::fs::write(&comp_file, &expected).expect("write 16 MiB compressible file");
+
+            let marker_path = root.path.join("probe.txt");
+            std::fs::write(&marker_path, b"ok").expect("write probe file");
+
+            let sink = SlowSink::paused();
+            let dl_channel = channel.clone();
+            let dl_sink = Arc::clone(&sink);
+            let comp_str = comp_file.to_string_lossy().into_owned();
+
+            let dl_handle = tokio::spawn(async move {
+                dl_channel
+                    .execute(
+                        &["read-file".to_owned(), comp_str],
+                        SshStdin::None,
+                        &["read-file".to_owned()],
+                        OutputMode::Streamed,
+                        DEFAULT_STDOUT_LIMIT,
+                        DEFAULT_STDERR_LIMIT,
+                        Some(dl_sink),
+                        CancelToken::new(),
+                    )
+                    .await
+            });
+
+            // 16 MiB 重复文本共 256 块 64 KiB 原始输出；消费端暂停时远端按 2 MiB 未压缩窗口只发出约 32 帧即暂停。
+            channel.wait_for_stdout_frames_at_least(32).await;
+            run_concurrent_inspects(&channel, &marker_path, 8).await;
+
+            let paused_frames = channel.stdout_frames_received();
+            assert!(
+                paused_frames < 128,
+                "compressed mode should pause at 2 MiB uncompressed window, got {paused_frames} frames"
+            );
+            assert!(channel.stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES);
+
+            sink.release_all();
+            let exec = dl_handle.await.expect("compressible stream join");
+            let res = exec.result.expect("compressible stream should succeed");
+            assert_eq!(res.exit_code(), Some(0));
+
+            let downloaded = sink.take_stdout();
+            assert_eq!(downloaded.len(), expected.len());
+            assert_eq!(sha256_hex(&[&downloaded]), expected_hash);
+            assert!(channel.peak_stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES);
+            assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+            channel.close_and_wait().await;
+        });
+    }
+
+    #[test]
+    fn e2e_stdout_backpressure_tail_boundary_drains_after_ack_without_early_exit() {
+        let tail_size = STDOUT_WINDOW_BYTES + 32 * 1024;
+        let payload = make_incompressible_bytes(tail_size);
+        let payload_hash = sha256_hex(&[&payload]);
+
+        runtime().block_on(async {
+            for compression in [SshOutputCompression::Never, SshOutputCompression::Always] {
+                let (root, _session_dir, channel) =
+                    spawn_real_serve_channel("spooky-e2e-tail-boundary", compression).await;
+
+                let file_path = root.path.join("tail-boundary.bin");
+                std::fs::write(&file_path, &payload).expect("write tail boundary file");
+
+                let marker_path = root.path.join("probe.txt");
+                std::fs::write(&marker_path, b"ok").expect("write probe file");
+
+                let sink = SlowSink::paused();
+                let dl_channel = channel.clone();
+                let dl_sink = Arc::clone(&sink);
+                let dl_path = file_path.to_string_lossy().into_owned();
+
+                let dl_handle = tokio::spawn(async move {
+                    dl_channel
+                        .execute(
+                            &["read-file".to_owned(), dl_path],
+                            SshStdin::None,
+                            &["read-file".to_owned()],
+                            OutputMode::Streamed,
+                            DEFAULT_STDOUT_LIMIT,
+                            DEFAULT_STDERR_LIMIT,
+                            Some(dl_sink),
+                            CancelToken::new(),
+                        )
+                        .await
+                });
+
+                // 2 MiB + 32 KiB 写入管道后 read-file 子进程立即退出；在收到 STDOUT_ACK 前绝不能提前发送 EXIT。
+                channel
+                    .wait_for_stdout_backlog_at_least(STDOUT_WINDOW_BYTES - FRAME_CHUNK_LIMIT)
+                    .await;
+                run_concurrent_inspects(&channel, &marker_path, 4).await;
+                assert!(
+                    !dl_handle.is_finished(),
+                    "finish_requests must wait for STDOUT_ACK before emitting EXIT ({compression:?})"
+                );
+                assert!(channel.stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES);
+
+                sink.release_all();
+                let exec = dl_handle.await.expect("tail boundary join");
+                let res = exec.result.expect("tail boundary download should succeed");
+                assert_eq!(res.exit_code(), Some(0));
+
+                let downloaded = sink.take_stdout();
+                assert_eq!(downloaded.len(), tail_size);
+                assert_eq!(sha256_hex(&[&downloaded]), payload_hash);
+                assert!(channel.peak_stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES);
+                assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+                channel.close_and_wait().await;
+            }
+        });
+    }
+
+    #[test]
+    fn e2e_stdout_backpressure_cancel_while_full_cleans_up_and_keeps_channel_healthy() {
+        let payload = make_incompressible_bytes(8 * 1024 * 1024);
+
+        runtime().block_on(async {
+            // 1. 慢速消费器在窗口满后触发协同取消，放行后立即返回 Cancelled 且同通道持续可用。
+            let (root, session_dir, channel) =
+                spawn_real_serve_channel("spooky-e2e-cancel-bp", SshOutputCompression::Never).await;
+
+            let file_path = root.path.join("cancel-8m.bin");
+            std::fs::write(&file_path, &payload).expect("write 8 MiB file");
+
+            let marker_path = root.path.join("probe.txt");
+            std::fs::write(&marker_path, b"ok").expect("write probe file");
+
+            let sink = SlowSink::paused();
+            let cancel = CancelToken::new();
+            let dl_channel = channel.clone();
+            let dl_sink = Arc::clone(&sink);
+            let dl_cancel = cancel.clone();
+            let dl_path = file_path.to_string_lossy().into_owned();
+
+            let dl_handle = tokio::spawn(async move {
+                dl_channel
+                    .execute(
+                        &["read-file".to_owned(), dl_path],
+                        SshStdin::None,
+                        &["read-file".to_owned()],
+                        OutputMode::Streamed,
+                        DEFAULT_STDOUT_LIMIT,
+                        DEFAULT_STDERR_LIMIT,
+                        Some(dl_sink),
+                        dl_cancel,
+                    )
+                    .await
+            });
+
+            channel
+                .wait_for_stdout_backlog_at_least(STDOUT_WINDOW_BYTES - FRAME_CHUNK_LIMIT)
+                .await;
+            assert!(channel.stdout_backlog_bytes() <= STDOUT_WINDOW_BYTES);
+
+            cancel.cancel();
+            sink.release_all();
+
+            let exec = dl_handle.await.expect("cancelled download join");
+            assert!(matches!(exec.result, Err(ChannelError::Cancelled(_))));
+            assert_eq!(channel.stdout_backlog_bytes(), 0);
+
+            run_concurrent_inspects(&channel, &marker_path, 4).await;
+
+            // 2. stream_to_file 在写入部分数据后取消，残留目标文件必须被清理且同通道后续小命令正常完成。
+            let fifo_path = root.path.join("hold.fifo");
+            let fifo_cstr = std::ffi::CString::new(fifo_path.to_string_lossy().as_bytes())
+                .expect("fifo cstring");
+            assert_eq!(unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) }, 0);
+
+            let dest_path = root.path.join("cancelled-download.bin");
+            let stream_cancel = CancelToken::new();
+            let base_consumed = channel.stdout_consumed_bytes();
+            let st_channel = channel.clone();
+            let st_dest = dest_path.clone();
+            let st_cancel = stream_cancel.clone();
+            let fifo_str = fifo_path.to_string_lossy().into_owned();
+            let session_str = session_dir.to_string_lossy().into_owned();
+
+            let perl_hold = r#"
+use strict;
+use warnings;
+binmode STDOUT;
+open(my $fifo, "+<", $ARGV[0]) or die $!;
+my $chunk = "Z" x 65536;
+syswrite(STDOUT, $chunk) for 1 .. 4;
+sysread($fifo, my $byte, 1);
+close $fifo;
+"#;
+
+            let st_handle = tokio::spawn(async move {
+                st_channel
+                    .stream_to_file(
+                        &[
+                            "run".to_owned(),
+                            session_str,
+                            "00000000-0000-4000-8000-000000000002".to_owned(),
+                            "1".to_owned(),
+                            "/usr/bin/perl".to_owned(),
+                            "-e".to_owned(),
+                            perl_hold.to_owned(),
+                            fifo_str,
+                        ],
+                        &st_dest,
+                        &["stream-hold".to_owned()],
+                        st_cancel,
+                    )
+                    .await
+            });
+
+            channel
+                .wait_for_stdout_consumed_at_least(base_consumed + 64 * 1024)
+                .await;
+            assert!(dest_path.exists());
+
+            stream_cancel.cancel();
+            let st_res = st_handle.await.expect("stream_to_file join");
+            assert!(matches!(st_res, Err(ChannelError::Cancelled(_))));
+            assert!(!dest_path.exists());
+
+            std::fs::write(&fifo_path, b"x").expect("unblock fifo");
+            run_concurrent_inspects(&channel, &marker_path, 4).await;
+
+            channel.close_and_wait().await;
         });
     }
 }

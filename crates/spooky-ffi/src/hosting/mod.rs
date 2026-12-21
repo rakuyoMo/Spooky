@@ -1486,20 +1486,24 @@ impl HttpTransport for FfiHttpTransportAdapter {
 
             self.inner.send(request_id, ffi_request, responder);
 
+            // 无论经 `CancelToken` 取消还是 Future 提前 drop，均由守卫在退出时触发一次取消。
+            let mut cancel_guard = DropCancelGuard::new(|| self.inner.cancel(request_id));
+
             tokio::select! {
                 biased;
 
-                () = cancel.cancelled() => {
-                    self.inner.cancel(request_id);
-                    Err(HostingError::Cancelled)
-                }
+                () = cancel.cancelled() => Err(HostingError::Cancelled),
 
-                res = rx => match res {
-                    Ok(result) => result,
-                    Err(_) => Err(HostingError::Unreachable(
-                        "http transport responder dropped".to_owned(),
-                    )),
-                },
+                res = rx => {
+                    cancel_guard.disarm();
+
+                    match res {
+                        Ok(result) => result,
+                        Err(_) => Err(HostingError::Unreachable(
+                            "http transport responder dropped".to_owned(),
+                        )),
+                    }
+                }
             }
         })
     }
@@ -1543,20 +1547,24 @@ impl TokenProvider for FfiTokenProviderAdapter {
 
             self.inner.fetch_token(request_id, responder);
 
+            // 无论经 `CancelToken` 取消还是 Future 提前 drop，均由守卫在退出时触发一次取消。
+            let mut cancel_guard = DropCancelGuard::new(|| self.inner.cancel(request_id));
+
             tokio::select! {
                 biased;
 
-                () = cancel.cancelled() => {
-                    self.inner.cancel(request_id);
-                    Err(HostingError::Cancelled)
-                }
+                () = cancel.cancelled() => Err(HostingError::Cancelled),
 
-                res = rx => match res {
-                    Ok(result) => result,
-                    Err(_) => Err(HostingError::Unauthorized(
-                        "token provider responder dropped".to_owned(),
-                    )),
-                },
+                res = rx => {
+                    cancel_guard.disarm();
+
+                    match res {
+                        Ok(result) => result,
+                        Err(_) => Err(HostingError::Unauthorized(
+                            "token provider responder dropped".to_owned(),
+                        )),
+                    }
+                }
             }
         })
     }
@@ -1602,20 +1610,53 @@ impl DeviceFlowSleeper for FfiDeviceFlowSleeperAdapter {
 
             self.inner.sleep(request_id, seconds, responder);
 
+            // 无论经 `CancelToken` 取消还是 Future 提前 drop，均由守卫在退出时触发一次取消。
+            let mut cancel_guard = DropCancelGuard::new(|| self.inner.cancel(request_id));
+
             tokio::select! {
                 biased;
 
-                () = cancel.cancelled() => {
-                    self.inner.cancel(request_id);
-                    Err(HostingError::Cancelled)
-                }
+                () = cancel.cancelled() => Err(HostingError::Cancelled),
 
-                res = rx => match res {
-                    Ok(result) => result,
-                    Err(_) => Err(HostingError::Cancelled),
-                },
+                res = rx => {
+                    cancel_guard.disarm();
+
+                    match res {
+                        Ok(result) => result,
+                        Err(_) => Err(HostingError::Cancelled),
+                    }
+                }
             }
         })
+    }
+}
+
+/// 在异步等待提前退出（显式取消或 Future 被 drop）时兜底触发宿主取消回调的 RAII 守卫。
+struct DropCancelGuard<F: FnOnce()> {
+    /// 尚未解除的取消闭包；执行或解除后置为 `None` 以保证至多调用一次。
+    cancel: Option<F>,
+}
+
+impl<F: FnOnce()> DropCancelGuard<F> {
+    /// 使用待执行的取消闭包构造守卫。
+    fn new(cancel: F) -> Self {
+        Self {
+            cancel: Some(cancel),
+        }
+    }
+
+    /// 在正常收到宿主应答后解除取消回调。
+    fn disarm(&mut self) {
+        self.cancel = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for DropCancelGuard<F> {
+    /// 若守卫未解除，则在析构时触发一次宿主取消回调。
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel();
+        }
     }
 }
 
@@ -1646,7 +1687,130 @@ fn take_sender<T>(mutex: &Mutex<Option<oneshot::Sender<T>>>) -> Option<oneshot::
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use tokio::sync::Notify;
+
     use super::*;
+
+    /// 供三种 FFI 回调适配器复用的在途请求集合与取消计数状态。
+    #[derive(Default)]
+    struct MockPortState {
+        /// 尚未收到应答或取消的在途请求编号集合。
+        in_flight: Mutex<HashSet<u64>>,
+
+        /// 每个请求编号累计收到的 `cancel` 回调次数。
+        cancel_counts: Mutex<HashMap<u64, usize>>,
+    }
+
+    impl MockPortState {
+        /// 登记一条新派发的在途请求。
+        fn insert_in_flight(&self, request_id: u64) {
+            self.in_flight
+                .lock()
+                .expect("in_flight lock")
+                .insert(request_id);
+        }
+
+        /// 在请求完成回复时从在途集合移除记录。
+        fn finish_in_flight(&self, request_id: u64) {
+            self.in_flight
+                .lock()
+                .expect("in_flight lock")
+                .remove(&request_id);
+        }
+
+        /// 记录一次取消回调并将请求从在途集合移除。
+        fn record_cancel(&self, request_id: u64) {
+            let mut counts = self.cancel_counts.lock().expect("cancel_counts lock");
+            *counts.entry(request_id).or_insert(0) += 1;
+
+            self.in_flight
+                .lock()
+                .expect("in_flight lock")
+                .remove(&request_id);
+        }
+
+        /// 读取指定请求编号收到的取消次数。
+        fn cancel_count(&self, request_id: u64) -> usize {
+            self.cancel_counts
+                .lock()
+                .expect("cancel_counts lock")
+                .get(&request_id)
+                .copied()
+                .unwrap_or(0)
+        }
+
+        /// 判断当前是否已无在途请求。
+        fn is_empty(&self) -> bool {
+            self.in_flight.lock().expect("in_flight lock").is_empty()
+        }
+    }
+
+    /// 模拟宿主 `FfiHttpTransportPort` 以验证取消与在途任务清理。
+    struct MockHttpTransportPort {
+        /// 共享在途与取消计数状态。
+        state: Arc<MockPortState>,
+
+        /// 每次 `send` 调用时执行的测试脚本回调。
+        on_send: Box<dyn Fn(u64, FfiHttpRequest, Arc<FfiHttpTransportResponder>) + Send + Sync>,
+    }
+
+    impl FfiHttpTransportPort for MockHttpTransportPort {
+        fn send(
+            &self,
+            request_id: u64,
+            request: FfiHttpRequest,
+            responder: Arc<FfiHttpTransportResponder>,
+        ) {
+            self.state.insert_in_flight(request_id);
+            (self.on_send)(request_id, request, responder);
+        }
+
+        fn cancel(&self, request_id: u64) {
+            self.state.record_cancel(request_id);
+        }
+    }
+
+    /// 模拟宿主 `FfiTokenProvider` 以验证提前 drop 时的取消清理。
+    struct MockTokenProvider {
+        /// 共享在途与取消计数状态。
+        state: Arc<MockPortState>,
+
+        /// 每次 `fetch_token` 调用时执行的测试脚本回调。
+        on_fetch: Box<dyn Fn(u64, Arc<FfiTokenResponder>) + Send + Sync>,
+    }
+
+    impl FfiTokenProvider for MockTokenProvider {
+        fn fetch_token(&self, request_id: u64, responder: Arc<FfiTokenResponder>) {
+            self.state.insert_in_flight(request_id);
+            (self.on_fetch)(request_id, responder);
+        }
+
+        fn cancel(&self, request_id: u64) {
+            self.state.record_cancel(request_id);
+        }
+    }
+
+    /// 模拟宿主 `FfiDeviceFlowSleeper` 以验证提前 drop 时的取消清理。
+    struct MockDeviceFlowSleeper {
+        /// 共享在途与取消计数状态。
+        state: Arc<MockPortState>,
+
+        /// 每次 `sleep` 调用时执行的测试脚本回调。
+        on_sleep: Box<dyn Fn(u64, f64, Arc<FfiSleepResponder>) + Send + Sync>,
+    }
+
+    impl FfiDeviceFlowSleeper for MockDeviceFlowSleeper {
+        fn sleep(&self, request_id: u64, seconds: f64, responder: Arc<FfiSleepResponder>) {
+            self.state.insert_in_flight(request_id);
+            (self.on_sleep)(request_id, seconds, responder);
+        }
+
+        fn cancel(&self, request_id: u64) {
+            self.state.record_cancel(request_id);
+        }
+    }
 
     #[test]
     fn error_round_trip_preserves_all_variants() {
@@ -1735,5 +1899,255 @@ mod tests {
         sleeper.complete();
         sleeper.fail(FfiHostingError::Cancelled);
         assert_eq!(rx.await.expect("receive sleep"), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn http_transport_concurrent_failure_cancels_dropped_in_flight_request() {
+        let state = Arc::new(MockPortState::default());
+        let first_dispatched = Arc::new(Notify::new());
+        let pending_responders = Arc::new(Mutex::new(Vec::new()));
+        let first_id = Arc::new(AtomicU64::new(0));
+        let second_id = Arc::new(AtomicU64::new(0));
+
+        let port = MockHttpTransportPort {
+            state: Arc::clone(&state),
+            on_send: Box::new({
+                let state = Arc::clone(&state);
+                let first_dispatched = Arc::clone(&first_dispatched);
+                let pending_responders = Arc::clone(&pending_responders);
+                let first_id = Arc::clone(&first_id);
+                let second_id = Arc::clone(&second_id);
+
+                move |request_id, request, responder| {
+                    if request.url == "https://example.test/first" {
+                        first_id.store(request_id, Ordering::Release);
+                        pending_responders
+                            .lock()
+                            .expect("pending_responders lock")
+                            .push(responder);
+                        first_dispatched.notify_one();
+                        return;
+                    }
+
+                    second_id.store(request_id, Ordering::Release);
+
+                    let state = Arc::clone(&state);
+                    let first_dispatched = Arc::clone(&first_dispatched);
+
+                    // 等待第一条请求已进入在途状态后再让第二条请求失败，触发 `try_join!` 提前 drop 第一条 Future。
+                    tokio::spawn(async move {
+                        first_dispatched.notified().await;
+                        state.finish_in_flight(request_id);
+                        responder.fail(FfiHostingError::Cancelled);
+                    });
+                }
+            }),
+        };
+
+        let adapter = FfiHttpTransportAdapter::new(Box::new(port));
+        let cancel = CancelToken::new();
+
+        let result = tokio::try_join!(
+            adapter.send(
+                HttpRequest::new("https://example.test/first", true),
+                cancel.clone(),
+            ),
+            adapter.send(
+                HttpRequest::new("https://example.test/second", true),
+                cancel.clone(),
+            ),
+        );
+
+        assert_eq!(result, Err(HostingError::Cancelled));
+        assert!(!cancel.is_cancelled());
+        assert_eq!(state.cancel_count(first_id.load(Ordering::Acquire)), 1);
+        assert_eq!(state.cancel_count(second_id.load(Ordering::Acquire)), 0);
+        assert!(state.is_empty());
+    }
+
+    #[tokio::test]
+    async fn http_transport_explicit_cancel_triggers_single_cancel_and_clears_in_flight() {
+        let state = Arc::new(MockPortState::default());
+        let dispatched = Arc::new(Notify::new());
+        let pending_responders = Arc::new(Mutex::new(Vec::new()));
+        let captured_id = Arc::new(AtomicU64::new(0));
+
+        let port = MockHttpTransportPort {
+            state: Arc::clone(&state),
+            on_send: Box::new({
+                let dispatched = Arc::clone(&dispatched);
+                let pending_responders = Arc::clone(&pending_responders);
+                let captured_id = Arc::clone(&captured_id);
+
+                move |request_id, _, responder| {
+                    captured_id.store(request_id, Ordering::Release);
+                    pending_responders
+                        .lock()
+                        .expect("pending_responders lock")
+                        .push(responder);
+                    dispatched.notify_one();
+                }
+            }),
+        };
+
+        let adapter = FfiHttpTransportAdapter::new(Box::new(port));
+        let cancel = CancelToken::new();
+        let cancel_trigger = cancel.clone();
+
+        let (result, ()) = tokio::join!(
+            adapter.send(HttpRequest::new("https://example.test/slow", true), cancel),
+            async move {
+                dispatched.notified().await;
+                cancel_trigger.cancel();
+            },
+        );
+
+        assert_eq!(result, Err(HostingError::Cancelled));
+        assert_eq!(state.cancel_count(captured_id.load(Ordering::Acquire)), 1);
+        assert!(state.is_empty());
+    }
+
+    #[tokio::test]
+    async fn http_transport_normal_completion_never_cancels_and_clears_in_flight() {
+        let state = Arc::new(MockPortState::default());
+        let captured_id = Arc::new(AtomicU64::new(0));
+
+        let port = MockHttpTransportPort {
+            state: Arc::clone(&state),
+            on_send: Box::new({
+                let state = Arc::clone(&state);
+                let captured_id = Arc::clone(&captured_id);
+
+                move |request_id, _, responder| {
+                    captured_id.store(request_id, Ordering::Release);
+
+                    let state = Arc::clone(&state);
+
+                    tokio::spawn(async move {
+                        state.finish_in_flight(request_id);
+                        responder.succeed(FfiHttpResponse {
+                            status_code: 200,
+                            headers: Vec::new(),
+                            body: b"ok".to_vec(),
+                        });
+                    });
+                }
+            }),
+        };
+
+        let adapter = FfiHttpTransportAdapter::new(Box::new(port));
+        let result = adapter
+            .send(
+                HttpRequest::new("https://example.test/ok", true),
+                CancelToken::new(),
+            )
+            .await;
+
+        assert_eq!(
+            result,
+            Ok(HttpResponse::new(200, Vec::new(), b"ok".to_vec())),
+        );
+        assert_eq!(state.cancel_count(captured_id.load(Ordering::Acquire)), 0);
+        assert!(state.is_empty());
+    }
+
+    #[tokio::test]
+    async fn token_provider_early_drop_triggers_single_cancel_and_clears_in_flight() {
+        let state = Arc::new(MockPortState::default());
+        let first_dispatched = Arc::new(Notify::new());
+        let pending_responders = Arc::new(Mutex::new(Vec::new()));
+        let call_index = Arc::new(AtomicU64::new(0));
+        let first_id = Arc::new(AtomicU64::new(0));
+        let second_id = Arc::new(AtomicU64::new(0));
+
+        let provider = MockTokenProvider {
+            state: Arc::clone(&state),
+            on_fetch: Box::new({
+                let state = Arc::clone(&state);
+                let first_dispatched = Arc::clone(&first_dispatched);
+                let pending_responders = Arc::clone(&pending_responders);
+                let call_index = Arc::clone(&call_index);
+                let first_id = Arc::clone(&first_id);
+                let second_id = Arc::clone(&second_id);
+
+                move |request_id, responder| {
+                    if call_index.fetch_add(1, Ordering::AcqRel) == 0 {
+                        first_id.store(request_id, Ordering::Release);
+                        pending_responders
+                            .lock()
+                            .expect("pending_responders lock")
+                            .push(responder);
+                        first_dispatched.notify_one();
+                        return;
+                    }
+
+                    second_id.store(request_id, Ordering::Release);
+
+                    let state = Arc::clone(&state);
+                    let first_dispatched = Arc::clone(&first_dispatched);
+
+                    tokio::spawn(async move {
+                        first_dispatched.notified().await;
+                        state.finish_in_flight(request_id);
+                        responder.fail(FfiHostingError::Cancelled);
+                    });
+                }
+            }),
+        };
+
+        let adapter = FfiTokenProviderAdapter::new(Box::new(provider));
+        let cancel = CancelToken::new();
+
+        let first = adapter.token(cancel.clone());
+        let second = adapter.token(cancel.clone());
+        let result = tokio::try_join!(first, second);
+
+        assert_eq!(result, Err(HostingError::Cancelled));
+        assert!(!cancel.is_cancelled());
+        assert_eq!(state.cancel_count(first_id.load(Ordering::Acquire)), 1);
+        assert_eq!(state.cancel_count(second_id.load(Ordering::Acquire)), 0);
+        assert!(state.is_empty());
+    }
+
+    #[tokio::test]
+    async fn device_flow_sleeper_early_drop_triggers_single_cancel_and_clears_in_flight() {
+        let state = Arc::new(MockPortState::default());
+        let dispatched = Arc::new(Notify::new());
+        let pending_responders = Arc::new(Mutex::new(Vec::new()));
+        let captured_id = Arc::new(AtomicU64::new(0));
+
+        let sleeper = MockDeviceFlowSleeper {
+            state: Arc::clone(&state),
+            on_sleep: Box::new({
+                let dispatched = Arc::clone(&dispatched);
+                let pending_responders = Arc::clone(&pending_responders);
+                let captured_id = Arc::clone(&captured_id);
+
+                move |request_id, _, responder| {
+                    captured_id.store(request_id, Ordering::Release);
+                    pending_responders
+                        .lock()
+                        .expect("pending_responders lock")
+                        .push(responder);
+                    dispatched.notify_one();
+                }
+            }),
+        };
+
+        let adapter = FfiDeviceFlowSleeperAdapter::new(Box::new(sleeper));
+
+        // 第一分支挂起并完成派发通知后，由 `select!` 主动 drop 等待中的 `sleep` Future。
+        tokio::select! {
+            biased;
+
+            result = adapter.sleep(Duration::from_secs(60), CancelToken::new()) => {
+                panic!("sleep should stay pending until dropped: {result:?}");
+            }
+
+            () = dispatched.notified() => {}
+        }
+
+        assert_eq!(state.cancel_count(captured_id.load(Ordering::Acquire)), 1);
+        assert!(state.is_empty());
     }
 }

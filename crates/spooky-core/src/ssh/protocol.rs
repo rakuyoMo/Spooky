@@ -16,11 +16,17 @@ pub const SERVE_VERSION: u32 = 3;
 /// 就绪帧能力位：支持对标准输出执行 raw deflate 压缩。
 pub const COMPRESSION_CAPABILITY: u8 = 1;
 
+/// 就绪帧能力位：支持按单请求标准输出滑动窗口流控。
+pub const STDOUT_FLOW_CONTROL_CAPABILITY: u8 = 2;
+
 /// 执行请求帧标志位：允许远端压缩该请求的标准输出。
 pub const FLAG_COMPRESS_STDOUT: u8 = 1;
 
 /// 执行请求帧标志位：启用流式标准输入写入与滑动窗口确认。
 pub const FLAG_STREAM_STDIN: u8 = 2;
+
+/// 执行请求帧标志位：启用单请求标准输出滑动窗口流控。
+pub const FLAG_FLOW_CONTROL_STDOUT: u8 = 4;
 
 /// 单帧未压缩标准输出或标准错误的最大负载字节数（64 KiB）。
 pub const FRAME_CHUNK_LIMIT: usize = 64 * 1024;
@@ -36,6 +42,12 @@ pub const FRAME_CALLBACK_LIMIT: usize = 8 * 1024 * 1024;
 
 /// 远端流式标准输入滑动窗口容量（1 MiB）。
 pub const STDIN_WINDOW_BYTES: usize = 1024 * 1024;
+
+/// 远端单请求标准输出滑动窗口容量（2 MiB）。
+pub const STDOUT_WINDOW_BYTES: usize = 2 * 1024 * 1024;
+
+/// 每消费指定字节数的原始未压缩标准输出后向远端发回一次 `STDOUT_ACK`（512 KiB）。
+pub const STDOUT_ACK_THRESHOLD: usize = 512 * 1024;
 
 /// 帧头固定长度（4 字节大端负载长度 + 1 字节类型 + 4 字节大端标识）。
 const FRAME_HEADER_BYTES: usize = 9;
@@ -153,12 +165,18 @@ pub fn encode_exec_start(
     initial_stdin: &[u8],
     compress_stdout: bool,
     stream_stdin: bool,
+    flow_control_stdout: bool,
 ) -> Vec<u8> {
     let flags = (if compress_stdout {
         FLAG_COMPRESS_STDOUT
     } else {
         0
-    }) | (if stream_stdin { FLAG_STREAM_STDIN } else { 0 });
+    }) | (if stream_stdin { FLAG_STREAM_STDIN } else { 0 })
+        | (if flow_control_stdout {
+            FLAG_FLOW_CONTROL_STDOUT
+        } else {
+            0
+        });
 
     let payload_len =
         1 + 4 + args.iter().map(|arg| 4 + arg.len()).sum::<usize>() + initial_stdin.len();
@@ -233,6 +251,14 @@ pub fn encode_callback_response(callback_id: u32, json_bytes: &[u8]) -> Vec<u8> 
     let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + json_bytes.len());
     append_frame_header(&mut frame, json_bytes.len(), 7, callback_id);
     frame.extend_from_slice(json_bytes);
+    frame
+}
+
+/// 编码 A → B 的 `STDOUT_ACK` 标准输出滑动窗口确认帧（类型 8）。
+pub fn encode_stdout_ack(req_id: u32, bytes: u32) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + 4);
+    append_frame_header(&mut frame, 4, 8, req_id);
+    frame.extend_from_slice(&bytes.to_be_bytes());
     frame
 }
 
@@ -1332,6 +1358,7 @@ mod tests {
             b"in",
             true,
             true,
+            true,
         );
         assert_eq!(
             exec.len(),
@@ -1343,8 +1370,15 @@ mod tests {
         );
         assert_eq!(exec[4], 1);
         assert_eq!(u32::from_be_bytes(exec[5..9].try_into().unwrap()), 7);
-        assert_eq!(exec[9], FLAG_COMPRESS_STDOUT | FLAG_STREAM_STDIN);
+        assert_eq!(
+            exec[9],
+            FLAG_COMPRESS_STDOUT | FLAG_STREAM_STDIN | FLAG_FLOW_CONTROL_STDOUT
+        );
         assert_eq!(u32::from_be_bytes(exec[10..14].try_into().unwrap()), 2);
+
+        let exec_without_fc =
+            encode_exec_start(8, &["status".to_owned()], b"", false, false, false);
+        assert_eq!(exec_without_fc[9], 0);
 
         let abort = encode_abort(9);
         assert_eq!(abort, [0, 0, 0, 5, 2, 0, 0, 0, 9]);
@@ -1373,6 +1407,12 @@ mod tests {
         assert_eq!(cb_resp[4], 7);
         assert_eq!(u32::from_be_bytes(cb_resp[5..9].try_into().unwrap()), 3);
         assert_eq!(&cb_resp[9..], b"{\"ok\":true}");
+
+        let stdout_ack = encode_stdout_ack(15, 524_288);
+        assert_eq!(stdout_ack[0..4], 9u32.to_be_bytes());
+        assert_eq!(stdout_ack[4], 8);
+        assert_eq!(stdout_ack[5..9], 15u32.to_be_bytes());
+        assert_eq!(stdout_ack[9..13], 524_288u32.to_be_bytes());
     }
 
     #[test]
