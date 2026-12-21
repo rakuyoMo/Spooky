@@ -230,7 +230,12 @@ extension WindowChromeTests {
         #expect(!inner.splitView.subviews.contains { $0.className.contains("TitlebarBackground") })
         #expect(controller.workingCopySplit === inner)
 
-        try Self.expectToolbarStableWithNarrowDetail(controller, window: window, split: inner)
+        try Self.expectToolbarStableWithNarrowDetail(
+            controller,
+            window: window,
+            split: inner,
+            separator: detailSeparator
+        )
 
         // 历史视图下同样清除标题栏拆分背景并更新 `historySplit` 引用
         controller.showHistory()
@@ -285,7 +290,8 @@ extension WindowChromeTests {
     private static func expectToolbarStableWithNarrowDetail(
         _ controller: RepositoryWindowController,
         window: NSWindow,
-        split: NSSplitViewController
+        split: NSSplitViewController,
+        separator: NSTrackingSeparatorToolbarItem
     ) throws {
         let identifiers = [RepositoryToolbar.sync, RepositoryToolbar.finder, RepositoryToolbar.terminal]
         let states = identifiers.compactMap { identifier in
@@ -298,12 +304,36 @@ extension WindowChromeTests {
         split.splitView.setPosition(dividerPosition, ofDividerAt: 0)
         window.layoutIfNeeded()
 
-        #expect((split.splitView.bounds.width - dividerPosition) < 200)
+        let detailWidth = split.splitViewItems.last?.viewController.view.frame.width ?? 0
+
+        #expect(detailWidth < 200)
+
+        let requiredWidth = try Self.toolbarWidth(after: RepositoryToolbar.detailSeparator, in: window)
+
+        #expect(detailWidth < requiredWidth)
+        #expect(try #require(Self.item(RepositoryToolbar.detailSeparator, in: controller)).isHidden)
+        window.layoutIfNeeded()
+        #expect(separator.isHidden)
         #expect(states == identifiers.compactMap { identifier in
             Self.item(identifier, in: controller).map {
                 "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
             }
         })
+
+        split.splitView.setPosition(150, ofDividerAt: 0)
+        window.layoutIfNeeded()
+
+        #expect(!separator.isHidden)
+
+        split.splitView.setPosition(dividerPosition, ofDividerAt: 0)
+        window.layoutIfNeeded()
+
+        #expect(separator.isHidden)
+
+        split.splitView.setPosition(150, ofDividerAt: 0)
+        window.layoutIfNeeded()
+
+        #expect(!separator.isHidden)
     }
 
     /// 外窗宽度来回越过版式边界时，工具栏按钮状态不受布局轮次影响。
@@ -316,6 +346,17 @@ extension WindowChromeTests {
         for width in [840.0, 819.0, 840.0, 819.0, 1200.0] {
             window.setContentSize(NSSize(width: width, height: 700))
             window.layoutIfNeeded()
+
+            let separator = try #require(Self.item(RepositoryToolbar.detailSeparator, in: controller))
+
+            if let split = controller.innerSplit {
+                let detailWidth = split.splitViewItems.last?.viewController.view.frame.width ?? 0
+                let requiredWidth = try toolbarWidth(after: RepositoryToolbar.detailSeparator, in: window)
+
+                #expect(separator.isHidden == (!controller.isSidebarShown || detailWidth < requiredWidth))
+            } else {
+                #expect(separator.isHidden)
+            }
 
             let states = identifiers.compactMap { identifier in
                 Self.item(identifier, in: controller).map {
@@ -330,6 +371,24 @@ extension WindowChromeTests {
                     "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
                 }
             })
+        }
+    }
+
+    /// 取工具栏跟随分隔符右侧可见项的宽度，保持与生产逻辑一致。
+    private static func toolbarWidth(after anchor: NSToolbarItem.Identifier, in window: NSWindow) throws -> CGFloat {
+        let toolbar = try #require(window.toolbar)
+        let anchorIndex = try #require(toolbar.items.firstIndex { $0.itemIdentifier == anchor })
+
+        return toolbar.items.dropFirst(anchorIndex + 1).reduce(CGFloat.zero) { width, item in
+            guard
+                item.itemIdentifier != RepositoryToolbar.detailSeparator,
+                item.itemIdentifier != .flexibleSpace,
+                item.itemIdentifier != .space
+            else {
+                return width
+            }
+
+            return width + max(item.view?.frame.width ?? 0, 32) + 8
         }
     }
 }

@@ -263,11 +263,19 @@ extension RepositoryWindowController {
 
     /// 窗口的宽度越过极窄版式的界线时换版式；常规版式的仓库视图随着窗口变宽，继续放回进入极窄版式时记下的分栏宽度。
     func windowDidResize(_: Notification) {
-        guard !refitLayout(), !showsManager, session.repository != nil else {
+        let didRefit = refitLayout()
+
+        guard !showsManager, session.repository != nil else {
             return
         }
 
+        if didRefit {
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
+
         applyRegularSplitWidths()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        updateToolbarItems()
     }
 
     /// View › Window Layout 的三项：记下取版式的方式，所有仓库窗口一起按它重排。
@@ -465,10 +473,23 @@ extension RepositoryWindowController {
     /// 窗口缩放带来的分栏变化不带分隔线的序号，不算在内。
     @objc
     private func splitViewDidResize(_ notification: Notification) {
+        guard let splitView = notification.object as? NSSplitView else {
+            return
+        }
+
+        if
+            layout == .regular,
+            !showsManager,
+            !isArrangingSplits,
+            splitView === outerSplit?.splitView || splitView === innerSplit?.splitView,
+            let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == RepositoryToolbar.detailSeparator })
+        {
+            updateDetailSeparator(item)
+        }
+
         guard
             layout == .regular, !showsManager, !isArrangingSplits,
-            notification.userInfo?["NSSplitViewDividerIndex"] != nil,
-            let splitView = notification.object as? NSSplitView
+            notification.userInfo?["NSSplitViewDividerIndex"] != nil
         else {
             return
         }

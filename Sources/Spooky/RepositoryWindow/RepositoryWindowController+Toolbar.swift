@@ -663,7 +663,10 @@ extension RepositoryWindowController {
             isSidebarShown,
             let inner = innerSplit
         {
-            return (inner.splitView, 0, true)
+            let detailWidth = inner.splitViewItems.last?.viewController.view.frame.width ?? .infinity
+            let requiredWidth = toolbarWidth(after: RepositoryToolbar.detailSeparator)
+
+            return (inner.splitView, 0, detailWidth >= requiredWidth)
         }
 
         guard let outer = window?.contentViewController as? NSSplitViewController else {
@@ -726,7 +729,7 @@ extension RepositoryWindowController {
     /// 换跟的分栏时分隔符保持隐藏，换好后再按目标显示：显示着的分隔符跟的分栏不在窗口里时（如换版式后原来的分栏已被换下），
     /// 标题栏挂起它的登记并观察它的分栏；这时把它换到窗口里的分栏，登记会在 `splitView` 的 KVO 通知当中完成并移除观察，
     /// macOS 27.3 的 AppKit 因此抛出 “Cannot remove an observer … splitView._peeking” 的异常。隐藏的分隔符不挂起登记。
-    private func updateDetailSeparator(_ item: NSToolbarItem) {
+    func updateDetailSeparator(_ item: NSToolbarItem) {
         guard let item = item as? NSTrackingSeparatorToolbarItem else {
             return
         }
@@ -750,6 +753,30 @@ extension RepositoryWindowController {
         }
 
         item.isHidden = !target.isShown
+    }
+
+    /// 固定取侧边栏分隔符右侧可见工具项的固有宽度，不受跟随线显隐引起的布局变化影响。
+    private func toolbarWidth(after anchor: NSToolbarItem.Identifier) -> CGFloat {
+        guard
+            let toolbar = window?.toolbar,
+            let anchorIndex = toolbar.items.firstIndex(where: { $0.itemIdentifier == anchor })
+        else {
+            return 0
+        }
+
+        return toolbar.items.dropFirst(anchorIndex + 1).reduce(CGFloat.zero) { width, item in
+            guard
+                item.itemIdentifier != RepositoryToolbar.detailSeparator,
+                item.itemIdentifier != .flexibleSpace,
+                item.itemIdentifier != .space
+            else {
+                return width
+            }
+
+            // 系统原生按钮没有公开的视图时，按图标按钮的标准最小宽度计入。
+            let itemWidth = max(item.view?.frame.width ?? 0, 32)
+            return width + itemWidth + 8
+        }
     }
 }
 
