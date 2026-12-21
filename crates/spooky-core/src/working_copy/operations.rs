@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use memchr::memmem;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::file_views::path_rules::{file_pathspecs, needs_file_change_scope};
 use crate::git::{GitError, GitExecutionOptions, GitRunner, TrashedItem};
@@ -597,14 +596,11 @@ async fn discard_locked(
         );
     }
 
-    let selected: HashSet<String> = entries
-        .iter()
-        .map(|entry| entry.path.nfc().collect::<String>())
-        .collect();
+    let selected: HashSet<&[u8]> = entries.iter().map(|entry| entry.path.as_bytes()).collect();
 
     let targets: Vec<StatusEntry> = current
         .into_iter()
-        .filter(|entry| selected.contains(&entry.path.nfc().collect::<String>()))
+        .filter(|entry| selected.contains(entry.path.as_bytes()))
         .collect();
 
     let tracked: Vec<&StatusEntry> = targets
@@ -672,6 +668,34 @@ async fn discard_locked(
             .map(|entry| entry.path.as_str())
             .filter(|path| !tracked_paths.contains(path.as_bytes())),
     );
+
+    // 恢复已跟踪条目后，若仍有待删未跟踪项，再核对状态，避免文件系统别名导致误删。
+    if !tracked.is_empty() && !deletions.is_empty() {
+        let refreshed = load_status(scoped, false, cancel.clone()).await?;
+
+        let mut still_untracked: HashSet<Vec<u8>> = refreshed
+            .entries
+            .into_iter()
+            .filter(|entry| entry.kind == StatusEntryKind::Untracked)
+            .map(|entry| entry.path.into_bytes())
+            .collect();
+
+        if deletions.iter().any(|path| path.ends_with('/')) {
+            let collapsed = load_status(scoped, true, cancel.clone()).await?;
+
+            still_untracked.extend(
+                collapsed
+                    .entries
+                    .into_iter()
+                    .filter(|entry| {
+                        entry.kind == StatusEntryKind::Untracked && entry.path.ends_with('/')
+                    })
+                    .map(|entry| entry.path.into_bytes()),
+            );
+        }
+
+        deletions.retain(|path| still_untracked.contains(path.as_bytes()));
+    }
 
     deletions.sort();
 

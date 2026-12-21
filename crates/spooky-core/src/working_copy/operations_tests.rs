@@ -1,11 +1,15 @@
 //! 工作区状态读取、Diff 快照采样、块级与按行补丁写回及暂存 / 丢弃 / 恢复单元测试。
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use unicode_normalization::UnicodeNormalization;
 
+use crate::files::{LocalTrashPort, RepositoryFileError};
 use crate::git::test_support::TempGitRepo;
-use crate::git::{GitErrorKind, GitExecutionError, GitLocation, GitRunner, GitRuntime};
+use crate::git::{
+    GitErrorKind, GitExecutionError, GitLocation, GitRunner, GitRuntime, TrashedItem,
+};
 use crate::runtime::CancelToken;
 
 use super::operations::{
@@ -1739,4 +1743,414 @@ async fn empty_repo_discard_and_worktree_hash_lifecycle() {
             .expect("删除后查询不应报错"),
         None
     );
+}
+
+/// 真实将路径重命名进临时目录的模拟废纸篓端口，用于核对 `discard` 触发的废纸篓调用。
+struct MockDiscardTrashPort {
+    /// 承接移走文件的临时废纸篓目录。
+    trash_dir: PathBuf,
+
+    /// 记录每次 `move_to_trash` 传入的路径批次。
+    moved_batches: Mutex<Vec<Vec<String>>>,
+}
+
+impl MockDiscardTrashPort {
+    /// 创建在指定目录下模拟废纸篓的桩实现。
+    fn new(trash_dir: PathBuf) -> Self {
+        std::fs::create_dir_all(&trash_dir).expect("创建模拟废纸篓目录失败");
+
+        Self {
+            trash_dir,
+            moved_batches: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// 返回按调用顺序汇总的已移入废纸篓路径列表。
+    fn moved_paths(&self) -> Vec<String> {
+        self.moved_batches
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+}
+
+impl LocalTrashPort for MockDiscardTrashPort {
+    fn move_to_trash(&self, paths: &[String]) -> Result<Vec<TrashedItem>, RepositoryFileError> {
+        self.moved_batches.lock().unwrap().push(paths.to_vec());
+        let mut items = Vec::with_capacity(paths.len());
+
+        for (index, path) in paths.iter().enumerate() {
+            let batch_id = self.moved_batches.lock().unwrap().len();
+            let dest = self
+                .trash_dir
+                .join(format!("batch-{batch_id}-item-{index}"));
+
+            std::fs::rename(path, &dest).map_err(|err| RepositoryFileError::Io {
+                message: err.to_string(),
+                path: Some(path.clone()),
+            })?;
+
+            items.push(TrashedItem {
+                path: path.clone(),
+                location: Some(dest.to_string_lossy().into_owned()),
+            });
+        }
+
+        Ok(items)
+    }
+
+    fn put_back(&self, items: &[TrashedItem]) -> Result<(), RepositoryFileError> {
+        for item in items {
+            let Some(location) = &item.location else {
+                return Err(RepositoryFileError::TrashedItemsUnavailable);
+            };
+
+            if std::fs::symlink_metadata(location).is_err()
+                || std::fs::symlink_metadata(&item.path).is_ok()
+            {
+                return Err(RepositoryFileError::TrashedItemsUnavailable);
+            }
+
+            if let Some(parent) = Path::new(&item.path).parent() {
+                std::fs::create_dir_all(parent).map_err(|err| RepositoryFileError::Io {
+                    message: err.to_string(),
+                    path: Some(item.path.clone()),
+                })?;
+            }
+
+            std::fs::rename(location, &item.path).map_err(|err| RepositoryFileError::Io {
+                message: err.to_string(),
+                path: Some(item.path.clone()),
+            })?;
+        }
+
+        Ok(())
+    }
+}
+
+/// 宿主文件系统对 Unicode NFC / NFD 路径的处理模式。
+enum UnicodeFsKind {
+    /// 规范等价（如 macOS APFS）：NFC 与 NFD 命中同一磁盘文件。
+    CanonicalEquivalent,
+
+    /// 允许共存（如 Linux ext4 / Windows NTFS）：NFC 与 NFD 作为两个独立文件存在。
+    Coexistent,
+}
+
+/// 探测临时仓库所在文件系统对 Unicode NFC 与 NFD 路径的处理方式。
+fn probe_unicode_fs(base: &Path) -> Option<UnicodeFsKind> {
+    let probe_dir = base.join(".unicode-probe");
+    std::fs::create_dir_all(&probe_dir).expect("创建 Unicode 探测目录失败");
+
+    let nfc_path = probe_dir.join("\u{00e9}");
+    let nfd_path = probe_dir.join("e\u{0301}");
+
+    let result = if std::fs::write(&nfc_path, b"nfc").is_err() {
+        None
+    } else if nfd_path.exists() {
+        Some(UnicodeFsKind::CanonicalEquivalent)
+    } else if std::fs::write(&nfd_path, b"nfd").is_ok() {
+        let nfc_ok = std::fs::read(&nfc_path).ok().as_deref() == Some(b"nfc");
+        let nfd_ok = std::fs::read(&nfd_path).ok().as_deref() == Some(b"nfd");
+
+        if nfc_ok && nfd_ok {
+            Some(UnicodeFsKind::Coexistent)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let _ = std::fs::remove_dir_all(&probe_dir);
+    result
+}
+
+/// 在规范等价文件系统上构造 NFC 已暂存删除条目与 NFD 未跟踪条目并存的现场。
+async fn setup_canonical_nfc_nfd_mismatch(
+    repo: &TempGitRepo,
+    runner: &GitRunner,
+    cancel: &CancelToken,
+) -> (StatusEntry, StatusEntry) {
+    let nfc = "\u{00e9}";
+    let nfd = "e\u{0301}";
+
+    runner
+        .run(
+            &[
+                "config".to_owned(),
+                "core.precomposeUnicode".to_owned(),
+                "true".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("开启 precomposeUnicode 失败");
+
+    repo.write_file(nfc, b"head\n");
+    stage_all(runner, true, cancel.clone())
+        .await
+        .expect("初始暂存 NFC 文件应成功");
+    repo.commit_all("commit nfc");
+
+    runner
+        .run(
+            &[
+                "config".to_owned(),
+                "core.precomposeUnicode".to_owned(),
+                "false".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("关闭 precomposeUnicode 失败");
+
+    runner
+        .run(
+            &[
+                "--literal-pathspecs".to_owned(),
+                "rm".to_owned(),
+                "--cached".to_owned(),
+                "--".to_owned(),
+                nfc.to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("移出索引 NFC 条目应成功");
+
+    // 经中间文件名改名为 NFD 并改写内容，确保磁盘目录项呈现为 NFD 字节。
+    let intermediate = repo.path().join("intermediate-nfd-rename");
+    std::fs::rename(repo.path().join(nfc), &intermediate).expect("重命名为中间文件失败");
+    std::fs::rename(&intermediate, repo.path().join(nfd)).expect("重命名为 NFD 失败");
+    repo.write_file(nfd, b"modified-nfd\n");
+
+    let entries = load_status(runner, false, cancel.clone())
+        .await
+        .expect("读取状态失败")
+        .entries;
+
+    let tracked = entries
+        .iter()
+        .find(|entry| {
+            entry.path.as_bytes() == nfc.as_bytes() && entry.staged == Some(FileChange::Deleted)
+        })
+        .cloned()
+        .expect("应存在 NFC 已暂存删除条目");
+
+    let untracked = entries
+        .iter()
+        .find(|entry| {
+            entry.path.as_bytes() == nfd.as_bytes() && entry.kind == StatusEntryKind::Untracked
+        })
+        .cloned()
+        .expect("应存在 NFD 未跟踪条目");
+
+    (tracked, untracked)
+}
+
+/// 在规范等价文件系统（如 macOS APFS）验证单选 NFC 或全选 NFC + NFD 时，丢弃改动不误删恢复文件。
+#[tokio::test]
+async fn discard_unicode_canonical_equivalence_preserves_restored_file() {
+    let probe_repo = TempGitRepo::new();
+
+    if !matches!(
+        probe_unicode_fs(probe_repo.path()),
+        Some(UnicodeFsKind::CanonicalEquivalent)
+    ) {
+        return;
+    }
+
+    drop(probe_repo);
+
+    let nfc = "\u{00e9}";
+    let cancel = CancelToken::new();
+
+    // 1. 仅选中 NFC 已暂存删除条目调用 discard。
+    let repo_single = TempGitRepo::new();
+    let runner_single = repo_single.runner();
+    let trash_single = Arc::new(MockDiscardTrashPort::new(
+        repo_single
+            .path()
+            .parent()
+            .expect("存在父目录")
+            .join("trash-single"),
+    ));
+
+    repo_single
+        .runtime()
+        .set_local_trash_port(Some(Arc::clone(&trash_single) as Arc<dyn LocalTrashPort>));
+
+    let (tracked_single, _) =
+        setup_canonical_nfc_nfd_mismatch(&repo_single, &runner_single, &cancel).await;
+
+    let trashed_single = discard(
+        &runner_single,
+        &[tracked_single],
+        FileRemoval::Trash,
+        cancel.clone(),
+    )
+    .await
+    .expect("单选 NFC 丢弃应成功");
+
+    assert!(trashed_single.is_empty());
+    assert!(trash_single.moved_paths().is_empty());
+    assert_eq!(
+        std::fs::read(repo_single.path().join(nfc)).expect("读取恢复文件失败"),
+        b"head\n"
+    );
+
+    let status_single = load_status(&runner_single, false, cancel.clone())
+        .await
+        .expect("读取恢复后状态失败");
+    assert!(
+        status_single.entries.is_empty(),
+        "单选恢复后工作区应干净，实际条目: {:?}",
+        status_single.entries
+    );
+
+    // 2. 同时选中 NFC 已暂存删除条目与 NFD 未跟踪条目调用 discard。
+    let repo_both = TempGitRepo::new();
+    let runner_both = repo_both.runner();
+    let trash_both = Arc::new(MockDiscardTrashPort::new(
+        repo_both
+            .path()
+            .parent()
+            .expect("存在父目录")
+            .join("trash-both"),
+    ));
+
+    repo_both
+        .runtime()
+        .set_local_trash_port(Some(Arc::clone(&trash_both) as Arc<dyn LocalTrashPort>));
+
+    let (tracked_both, untracked_both) =
+        setup_canonical_nfc_nfd_mismatch(&repo_both, &runner_both, &cancel).await;
+
+    let trashed_both = discard(
+        &runner_both,
+        &[tracked_both, untracked_both],
+        FileRemoval::Trash,
+        cancel.clone(),
+    )
+    .await
+    .expect("全选 NFC 与 NFD 丢弃应成功");
+
+    assert!(trashed_both.is_empty());
+    assert!(trash_both.moved_paths().is_empty());
+    assert_eq!(
+        std::fs::read(repo_both.path().join(nfc)).expect("读取恢复文件失败"),
+        b"head\n"
+    );
+
+    let status_both = load_status(&runner_both, false, cancel)
+        .await
+        .expect("读取恢复后状态失败");
+    assert!(
+        status_both.entries.is_empty(),
+        "全选恢复后工作区应干净，实际条目: {:?}",
+        status_both.entries
+    );
+}
+
+/// 在允许 NFC 与 NFD 共存的文件系统上，验证单选 NFC 丢弃不误删独立 NFD 未跟踪文件。
+#[tokio::test]
+async fn discard_unicode_coexistent_preserves_unselected_nfd_file() {
+    let repo = TempGitRepo::new();
+
+    if !matches!(
+        probe_unicode_fs(repo.path()),
+        Some(UnicodeFsKind::Coexistent)
+    ) {
+        return;
+    }
+
+    let runner = repo.runner();
+    let cancel = CancelToken::new();
+    let trash_port = Arc::new(MockDiscardTrashPort::new(
+        repo.path().parent().expect("存在父目录").join("trash"),
+    ));
+
+    repo.runtime()
+        .set_local_trash_port(Some(Arc::clone(&trash_port) as Arc<dyn LocalTrashPort>));
+
+    let nfc = "\u{00e9}";
+    let nfd = "e\u{0301}";
+
+    repo.write_file(nfc, b"head\n");
+    stage_all(&runner, true, cancel.clone())
+        .await
+        .expect("初始暂存 NFC 文件应成功");
+    repo.commit_all("commit nfc");
+
+    // 暂存删除 NFC 文件并创建独立的 NFD 未跟踪文件。
+    runner
+        .run(
+            &[
+                "--literal-pathspecs".to_owned(),
+                "rm".to_owned(),
+                "--cached".to_owned(),
+                "--".to_owned(),
+                nfc.to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("移出索引 NFC 条目应成功");
+
+    repo.write_file(nfc, b"modified-nfc\n");
+    repo.write_file(nfd, b"independent\n");
+
+    let entries = load_status(&runner, false, cancel.clone())
+        .await
+        .expect("读取状态失败")
+        .entries;
+
+    let tracked_nfc = entries
+        .iter()
+        .find(|entry| {
+            entry.path.as_bytes() == nfc.as_bytes() && entry.staged == Some(FileChange::Deleted)
+        })
+        .cloned()
+        .expect("应存在 NFC 已暂存删除条目");
+
+    let untracked_nfd = entries
+        .iter()
+        .find(|entry| {
+            entry.path.as_bytes() == nfd.as_bytes() && entry.kind == StatusEntryKind::Untracked
+        })
+        .cloned()
+        .expect("应存在独立 NFD 未跟踪条目");
+
+    // 只选中 NFC 时，恢复 NFC 为 HEAD，独立 NFD 文件完全不受影响。
+    let trashed = discard(&runner, &[tracked_nfc], FileRemoval::Trash, cancel.clone())
+        .await
+        .expect("单选 NFC 丢弃应成功");
+
+    assert!(trashed.is_empty());
+    assert!(trash_port.moved_paths().is_empty());
+    assert_eq!(
+        std::fs::read(repo.path().join(nfc)).expect("读取恢复 NFC 文件失败"),
+        b"head\n"
+    );
+    assert_eq!(
+        std::fs::read(repo.path().join(nfd)).expect("读取独立 NFD 文件失败"),
+        b"independent\n"
+    );
+
+    // 若明确选中独立的 NFD 未跟踪条目，则正常移入废纸篓。
+    let trashed_nfd = discard(&runner, &[untracked_nfd], FileRemoval::Trash, cancel)
+        .await
+        .expect("丢弃独立 NFD 未跟踪文件应成功");
+
+    assert_eq!(trashed_nfd.len(), 1);
+    assert_eq!(trash_port.moved_paths().len(), 1);
+    assert!(!repo.path().join(nfd).exists());
 }
