@@ -167,7 +167,7 @@ struct AboutLibrary: Equatable {
                 licenseName: "MIT / Apache-2.0",
                 licenseURL: resources?.appending(path: "serde_json-LICENSE.txt")
             ),
-        ] + rustUnicodeLibraries(resources: resources)
+        ] + rustUnicodeLibraries(resources: resources) + rustNetworkingLibraries(resources: resources)
     }
 
     /// 编进 App 的 Rust Unicode 处理依赖，用于行内 Diff 的字符分类、规范化与分词。
@@ -195,6 +195,56 @@ struct AboutLibrary: Equatable {
                 homepage: "https://github.com/unicode-rs/unicode-segmentation",
                 licenseName: "MIT / Apache-2.0",
                 licenseURL: resources?.appending(path: "unicode-segmentation-LICENSE.txt")
+            ),
+        ]
+    }
+
+    /// 编进 App 的 Rust HTTP 与 TLS 依赖，用于托管平台接口请求与系统证书校验。
+    ///
+    /// - Parameter resources: App 包的 `Contents/Resources` 目录。
+    private static func rustNetworkingLibraries(resources: URL?) -> [Self] {
+        [
+            Self(
+                name: "reqwest",
+                version: "0.13.5",
+                homepage: "https://github.com/seanmonstar/reqwest",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "reqwest-LICENSE.txt")
+            ),
+            Self(
+                name: "rustls",
+                version: "0.23.49",
+                homepage: "https://rustls.dev",
+                licenseName: "Apache-2.0 / ISC / MIT",
+                licenseURL: resources?.appending(path: "rustls-LICENSE.txt")
+            ),
+            Self(
+                name: "rustls-graviola",
+                version: "0.4.6",
+                homepage: "https://github.com/ctz/graviola",
+                licenseName: "Apache-2.0 / ISC / MIT-0",
+                licenseURL: resources?.appending(path: "rustls-graviola-LICENSE.txt")
+            ),
+            Self(
+                name: "graviola",
+                version: "0.4.6",
+                homepage: "https://github.com/ctz/graviola",
+                licenseName: "Apache-2.0 / ISC / MIT-0",
+                licenseURL: resources?.appending(path: "graviola-LICENSE.txt")
+            ),
+            Self(
+                name: "rustls-platform-verifier",
+                version: "0.7.1",
+                homepage: "https://github.com/rustls/rustls-platform-verifier",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "rustls-platform-verifier-LICENSE.txt")
+            ),
+            Self(
+                name: "url",
+                version: "2.5.9",
+                homepage: "https://github.com/servo/rust-url",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "url-LICENSE.txt")
             ),
         ]
     }
