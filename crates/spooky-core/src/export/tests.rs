@@ -1436,9 +1436,16 @@ fn windows_rejects_backslash_prefixed_paths_in_export_and_tar() {
     let dest = sandbox.path().join("dest");
     fs::create_dir(&dest).expect("create dest");
 
-    for (index, raw_path) in [br"\file".as_slice(), br"sub/\nested".as_slice()]
-        .into_iter()
-        .enumerate()
+    // 预先放入同名展开路径，确保 `existing_items` 真正因路径校验拒绝而非文件不存在返回空。
+    write_rel_files(&dest, &[("file", "x"), ("sub/nested", "x"), ("a/b", "x")]);
+
+    for (index, raw_path) in [
+        br"\file".as_slice(),
+        br"sub/\nested".as_slice(),
+        br"a\b".as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let tar_path = build_raw_tar(
             sandbox.path(),
@@ -1451,12 +1458,22 @@ fn windows_rejects_backslash_prefixed_paths_in_export_and_tar() {
             &dest.join(format!("out-{index}")),
             &CancelToken::new(),
         )
-        .expect_err("windows must reject backslash-prefixed archive path");
+        .expect_err("windows must reject backslash archive path");
 
         assert!(matches!(err, ExportError::Archive(_)));
     }
 
-    assert!(existing_items(&[r"\file".to_owned(), r"sub/\nested".to_owned()], &dest).is_empty());
+    assert!(
+        existing_items(
+            &[
+                r"\file".to_owned(),
+                r"sub/\nested".to_owned(),
+                r"a\b".to_owned(),
+            ],
+            &dest,
+        )
+        .is_empty()
+    );
 }
 
 #[cfg(unix)]
