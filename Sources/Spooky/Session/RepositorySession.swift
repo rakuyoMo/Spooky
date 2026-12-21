@@ -696,6 +696,8 @@ extension RepositorySession {
         while let task = refreshTask ?? contextTask ?? history.referenceTask {
             await task.value
         }
+
+        await worktrees.waitForRefresh()
     }
 
     /// 写操作走到占用工作区的一步时换上整页进度，离开这一步时撤下，如同步只在拉取那一步显示；

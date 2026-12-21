@@ -2578,6 +2578,8 @@
 "worktree.relocate.panel" = "ワークツリーの場所を選択";
 "worktree.relocate.submit" = "ワークツリーの場所を指定";
 "worktree.remove" = "ワークツリーを削除";
+"worktree.remove.branch" = "ローカルブランチ「%@」も削除";
+"worktree.remove.branch.help" = "ワークツリーの削除後、そこでチェックアウトしたローカルブランチを安全に削除します。";
 "worktree.remove.force" = "強制削除";
 "worktree.remove.force.help" = "コミットしていない変更ごとワークツリーを削除します。";
 "worktree.remove.menu" = "ワークツリーを削除…";

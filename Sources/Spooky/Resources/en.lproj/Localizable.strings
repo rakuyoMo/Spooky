@@ -2578,6 +2578,8 @@
 "worktree.relocate.panel" = "Select Worktree Destination";
 "worktree.relocate.submit" = "Relocate Worktree";
 "worktree.remove" = "Remove Worktree";
+"worktree.remove.branch" = "Also delete local branch “%@”";
+"worktree.remove.branch.help" = "After the worktree is removed, safely deletes the local branch checked out there.";
 "worktree.remove.force" = "Force Deletion";
 "worktree.remove.force.help" = "Deletes the worktree together with any uncommitted changes.";
 "worktree.remove.menu" = "Remove Worktree…";

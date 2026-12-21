@@ -460,7 +460,7 @@ extension RelocateWorktreeDialog {
 
 // MARK: - RemoveWorktreeDialog
 
-/// 删除工作树：普通删除遇到改动时 Git 拒绝，勾选强制删除后连同未提交的改动一起删除。
+/// 删除工作树：普通删除遇到改动时 Git 拒绝，勾选强制删除后连同未提交的改动一起删除；可选删除明确关联的本地分支。
 struct RemoveWorktreeDialog: View {
     /// 发起动作的窗口会话。
     let session: RepositorySession
@@ -474,6 +474,19 @@ struct RemoveWorktreeDialog: View {
     /// 强制删除。
     @State
     private var force = false
+
+    /// 工作树删除成功后删除关联的本地分支。
+    @State
+    private var deleteBranch = false
+
+    /// 工作树明确检出的、仍存在的本地分支。
+    private var associatedBranch: RepositoryReference? {
+        guard let branch = worktree.branch, branch.hasPrefix("refs/heads/") else {
+            return nil
+        }
+
+        return session.history.branches.first { $0.id == branch && $0.isLocal }
+    }
 
     /// 说明与强制删除的勾选项；勾选项紧贴头部，下方留 20。
     var body: some View {
@@ -494,12 +507,22 @@ struct RemoveWorktreeDialog: View {
                 help: AppLocalization.text("worktree.remove.force.help"),
                 isOn: $force
             )
+
+            if let branch = associatedBranch {
+                DialogFormOption(
+                    title: AppLocalization.text("worktree.remove.branch", branch.name),
+                    help: AppLocalization.text("worktree.remove.branch.help"),
+                    isOn: $deleteBranch
+                )
+            }
         }
     }
 
     /// 开始删除；服务器已断开时表单保持打开。
     private func submit() {
-        if session.removeWorktree(worktree, force: force) {
+        let branch = deleteBranch ? associatedBranch?.id : nil
+
+        if session.removeWorktree(worktree, force: force, deletingBranch: branch) {
             close()
         }
     }

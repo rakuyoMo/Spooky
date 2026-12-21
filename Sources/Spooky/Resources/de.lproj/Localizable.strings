@@ -2578,6 +2578,8 @@
 "worktree.relocate.panel" = "Ort des Worktrees auswählen";
 "worktree.relocate.submit" = "Worktree neu zuordnen";
 "worktree.remove" = "Worktree entfernen";
+"worktree.remove.branch" = "Lokalen Branch „%@“ ebenfalls löschen";
+"worktree.remove.branch.help" = "Löscht nach dem Worktree auch den dort ausgecheckten lokalen Branch sicher.";
 "worktree.remove.force" = "Löschen erzwingen";
 "worktree.remove.force.help" = "Löscht den Worktree mitsamt allen nicht committeten Änderungen.";
 "worktree.remove.menu" = "Worktree entfernen …";

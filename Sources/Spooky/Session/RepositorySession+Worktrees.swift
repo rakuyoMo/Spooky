@@ -103,14 +103,55 @@ extension RepositorySession {
         )
     }
 
-    /// 删除工作树。
+    /// 删除工作树；可以在工作树删除成功后安全删除它明确检出的本地分支。
+    ///
+    /// - Parameters:
+    ///   - worktree: 要删除的工作树。
+    ///   - force: 是否连同未提交的改动一起删除工作树。
+    ///   - deletingBranch: 工作树明确检出的本地分支；为 nil 时只删除工作树。
     @discardableResult
-    func removeWorktree(_ worktree: Worktree, force: Bool) -> Bool {
-        performGit(
-            { runner, _ in try await RepositoryWorktrees(runner: runner).remove(worktree, force: force) },
+    func removeWorktree(_ worktree: Worktree, force: Bool, deletingBranch: String? = nil) -> Bool {
+        guard deletingBranch == nil || deletingBranch == worktree.branch else {
+            return false
+        }
+
+        return performGit(
+            { runner, _ in
+                let worktrees = RepositoryWorktrees(runner: runner)
+
+                if let deletingBranch {
+                    let current = try await worktrees.list().first { $0.path == worktree.path }
+
+                    // 以写入队列内的实时清单确认路径仍检出目标分支，避免陈旧界面快照误删分支。
+                    guard current?.branch == deletingBranch else {
+                        return
+                    }
+                }
+
+                try await worktrees.remove(worktree, force: force)
+
+                // 工作树先成功删除后才删除分支，第一步失败时不会触及分支。
+                if let deletingBranch {
+                    try await RepositoryReferences(runner: runner).delete([deletingBranch])
+                }
+            },
             operation: .worktree(.remove),
             touchesWorkingCopy: false,
-            available: { $0.canRemove(worktree) }
+            available: { session in
+                guard session.canRemove(worktree) else {
+                    return false
+                }
+
+                guard let deletingBranch else {
+                    return true
+                }
+
+                // 排队期间工作树或分支发生变化时放弃整项，避免陈旧选择删除同名的新分支。
+                return session.worktrees.items.first { $0.path == worktree.path } == worktree
+                    && session.history.branches.contains {
+                        $0.id == deletingBranch && $0.isLocal
+                    }
+            }
         )
     }
 

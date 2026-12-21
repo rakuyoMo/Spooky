@@ -2578,6 +2578,8 @@
 "worktree.relocate.panel" = "작업 트리 위치 선택";
 "worktree.relocate.submit" = "작업 트리 위치 지정";
 "worktree.remove" = "작업 트리 삭제";
+"worktree.remove.branch" = "로컬 브랜치 “%@”도 삭제";
+"worktree.remove.branch.help" = "작업 트리를 삭제한 다음 여기에서 체크아웃한 로컬 브랜치를 안전하게 삭제합니다.";
 "worktree.remove.force" = "강제 삭제";
 "worktree.remove.force.help" = "커밋하지 않은 변경 사항과 함께 작업 트리를 삭제합니다.";
 "worktree.remove.menu" = "작업 트리 삭제…";

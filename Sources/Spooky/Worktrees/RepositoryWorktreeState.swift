@@ -101,6 +101,13 @@ final class RepositoryWorktreeState {
         }
     }
 
+    /// 等工作树清单及其接力读取全部结束。
+    func waitForRefresh() async {
+        while let task {
+            await task.value
+        }
+    }
+
     /// 写入前取消读取，避免旧清单在写入后覆盖新快照。
     func suspend() {
         generation += 1

@@ -52,6 +52,8 @@ Haz clic derecho en un worktree y selecciona :ui[worktree.move.menu] en el menú
 
 Haz clic derecho en un worktree y selecciona :ui[worktree.remove.menu] en el menú. Esto elimina la carpeta del worktree. La rama de la que tenía hecho checkout sigue en el repositorio.
 
+Si el worktree tiene una rama local en checkout, el diálogo ofrece :ui[worktree.remove.branch]{1="rama"}. Está desactivada de forma predeterminada. Selecciónala para eliminar primero el worktree y después borrar esa rama de forma segura.
+
 Si el worktree tiene cambios o archivos sin seguimiento, Git se niega a eliminarlo. Marca :ui[worktree.remove.force] para eliminarlo junto con ellos.
 
 El worktree principal del repositorio, la carpeta que contiene su directorio `.git`, no se puede mover ni eliminar. Aparece en la lista cuando tienes abierto otro worktree.

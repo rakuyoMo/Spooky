@@ -52,6 +52,8 @@ Right-click a worktree and choose :ui[worktree.move.menu] from the menu. Enter t
 
 Right-click a worktree and choose :ui[worktree.remove.menu] from the menu. This deletes the worktree’s folder. The branch it had checked out stays in the repository.
 
+When the worktree has a local branch checked out, the dialog offers :ui[worktree.remove.branch]{1="branch"}. It is off by default. Select it to remove the worktree first, then safely delete that branch.
+
 If the worktree has changes or untracked files, Git refuses to remove it. Select :ui[worktree.remove.force] to delete it along with them.
 
 The repository’s main worktree, the folder that holds its `.git` directory, can’t be moved or removed. It’s in the list when you have another worktree open.
