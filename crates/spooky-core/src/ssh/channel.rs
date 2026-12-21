@@ -1696,7 +1696,7 @@ impl SshChannel {
     }
 
     /// 返回当前仍登记在通道状态表中的活跃请求数量。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn active_request_count(&self) -> usize {
         lock_mutex(&self.inner.state).requests.len()
     }

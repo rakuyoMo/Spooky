@@ -26,7 +26,7 @@ use super::{
     encode_history_records, encode_reflog_records, has_signature_header, parse_commit_file_changes,
     parse_commit_objects, parse_commit_signatures, parse_history_commits,
     parse_history_commits_indexed, parse_reflog_entries, parse_reflog_entries_indexed,
-    parse_tag_verification, resolve_query, verify_commit_signatures, verify_tag_signature,
+    parse_tag_verification, verify_commit_signatures, verify_tag_signature,
 };
 
 /// 独立 SHA-256 临时仓库自增计数器。
@@ -765,23 +765,38 @@ fn posix_regex_validator_matches_bre_and_ere_rules_and_real_git() {
         let runner = repo.runner();
 
         block_on(async {
-            let mut bre_patterns: Vec<&str> = bre_valid
+            // BSD 词边界 `[[:<:]]` 与 `[[:>:]]` 仅在 macOS Git 上对照真实编译结果。
+            #[cfg(target_os = "macos")]
+            let bre_patterns: Vec<&str> = bre_valid
+                .iter()
+                .chain(bre_invalid.iter())
+                .chain(wb_bre_valid.iter())
+                .chain(wb_bre_invalid.iter())
+                .copied()
+                .collect();
+
+            #[cfg(not(target_os = "macos"))]
+            let bre_patterns: Vec<&str> = bre_valid
                 .iter()
                 .chain(bre_invalid.iter())
                 .copied()
                 .collect();
-            let mut ere_patterns: Vec<&str> = ere_valid
+
+            #[cfg(target_os = "macos")]
+            let ere_patterns: Vec<&str> = ere_valid
+                .iter()
+                .chain(ere_invalid.iter())
+                .chain(wb_ere_valid.iter())
+                .chain(wb_ere_invalid.iter())
+                .copied()
+                .collect();
+
+            #[cfg(not(target_os = "macos"))]
+            let ere_patterns: Vec<&str> = ere_valid
                 .iter()
                 .chain(ere_invalid.iter())
                 .copied()
                 .collect();
-
-            // BSD 词边界 `[[:<:]]` 与 `[[:>:]]` 在 macOS Git 上对照真实编译结果。
-            #[cfg(target_os = "macos")]
-            {
-                bre_patterns.extend(wb_bre_valid.iter().chain(wb_bre_invalid.iter()).copied());
-                ere_patterns.extend(wb_ere_valid.iter().chain(wb_ere_invalid.iter()).copied());
-            }
 
             for (extended, patterns) in [(false, bre_patterns), (true, ere_patterns)] {
                 let flag = if extended {
@@ -3171,6 +3186,8 @@ fn word_boundary_queries_and_repo_git_validation() {
 #[cfg(unix)]
 #[test]
 fn resolve_query_validates_basic_and_extended_against_repo_git() {
+    use super::resolve_query;
+
     let repo = IsolatedRepo::new("sha1");
     let root = "a".repeat(40);
     let cancel = CancelToken::new();
