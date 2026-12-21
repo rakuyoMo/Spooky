@@ -263,11 +263,19 @@ extension RepositoryWindowController {
 
     /// 窗口的宽度越过极窄版式的界线时换版式；常规版式的仓库视图随着窗口变宽，继续放回进入极窄版式时记下的分栏宽度。
     func windowDidResize(_: Notification) {
-        guard !refitLayout(), !showsManager, session.repository != nil else {
+        let didRefit = refitLayout()
+
+        guard !showsManager, session.repository != nil else {
             return
         }
 
+        if didRefit {
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
+
         applyRegularSplitWidths()
+        window?.contentView?.layoutSubtreeIfNeeded()
+        updateToolbarItems()
     }
 
     /// View › Window Layout 的三项：记下取版式的方式，所有仓库窗口一起按它重排。
@@ -305,15 +313,22 @@ extension RepositoryWindowController {
             return
         }
 
+        let focusedView = currentFocusedView
+
         // 固定侧边栏收起时，若焦点还在侧边栏内部则提前让出，避免视图隐藏后 AppKit 沿 key view 环推入工具栏搜索框
         if !shown, let sidebarView = item.viewController.viewIfLoaded {
-            if let responder = currentFocusedView, responder.isDescendant(of: sidebarView) {
-                window?.makeFirstResponder(nil)
+            if let focusedView, focusedView.isDescendant(of: sidebarView) {
+                let detailView = outerSplit?.splitViewItems.last?.viewController.view
+                if let responder = detailView.flatMap(firstTableView(in:)) {
+                    window?.makeFirstResponder(responder)
+                } else if let responder = window?.contentView, responder.acceptsFirstResponder {
+                    window?.makeFirstResponder(responder)
+                }
             }
         }
 
         if shown {
-            expandRegularSidebar(item)
+            expandRegularSidebar(item, restoring: focusedView)
         } else {
             item.isCollapsed = true
         }
@@ -458,10 +473,23 @@ extension RepositoryWindowController {
     /// 窗口缩放带来的分栏变化不带分隔线的序号，不算在内。
     @objc
     private func splitViewDidResize(_ notification: Notification) {
+        guard let splitView = notification.object as? NSSplitView else {
+            return
+        }
+
+        if
+            layout == .regular,
+            !showsManager,
+            !isArrangingSplits,
+            splitView === outerSplit?.splitView || splitView === innerSplit?.splitView,
+            let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == RepositoryToolbar.detailSeparator })
+        {
+            updateDetailSeparator(item)
+        }
+
         guard
             layout == .regular, !showsManager, !isArrangingSplits,
-            notification.userInfo?["NSSplitViewDividerIndex"] != nil,
-            let splitView = notification.object as? NSSplitView
+            notification.userInfo?["NSSplitViewDividerIndex"] != nil
         else {
             return
         }
@@ -486,9 +514,7 @@ extension RepositoryWindowController {
     /// 展开固定侧边栏，并重建双栏主视图的内层分栏容器以清除收起期间残留的标题栏拆分背景。
     ///
     /// - Parameter sidebarItem: 外层分栏的侧边栏项。
-    private func expandRegularSidebar(_ sidebarItem: NSSplitViewItem) {
-        let responder = currentFocusedView
-
+    private func expandRegularSidebar(_ sidebarItem: NSSplitViewItem, restoring responder: NSView?) {
         // 换下内层分栏前先隐藏跟随分隔符，避免 macOS 27.3 在 KVO 期间移除仍挂起登记的观察
         window?.toolbar?.items
             .first { $0.itemIdentifier == RepositoryToolbar.detailSeparator }?
@@ -556,5 +582,20 @@ extension RepositoryWindowController {
         if let responder, responder.window === window, !responder.isHiddenOrHasHiddenAncestor {
             window?.makeFirstResponder(responder)
         }
+    }
+
+    /// 在主内容里找列表作为稳定焦点目标，避免选中搜索框等输入控件。
+    private func firstTableView(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView, table.acceptsFirstResponder {
+            return table
+        }
+
+        for subview in view.subviews {
+            if let responder = firstTableView(in: subview) {
+                return responder
+            }
+        }
+
+        return nil
     }
 }

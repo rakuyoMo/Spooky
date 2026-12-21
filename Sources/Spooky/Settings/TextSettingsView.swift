@@ -4,9 +4,6 @@ import SwiftUI
 
 /// 设置 → Text：Diff 视图、语法着色、不可见字符与 Tab 宽度四组，组间是横贯整页的分隔线，修改立即生效。
 struct TextSettingsView: View {
-    /// 页高：比四组合起来高，Tab 宽度一行下方留出空白。
-    private static let pageHeight: CGFloat = 326
-
     /// 语法着色总开关。
     @AppStorage(TextPreferences.syntaxColoringKey)
     private var colorsSyntax = true
@@ -57,7 +54,6 @@ struct TextSettingsView: View {
                 tabWidthControl
             }
         }
-        .frame(height: Self.pageHeight, alignment: .top)
     }
 
     /// 30 pt 宽的数字框、1–100 的步进器与单位。
