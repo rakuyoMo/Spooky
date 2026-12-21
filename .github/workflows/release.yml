@@ -60,6 +60,24 @@ jobs:
             exit 1
           fi
 
+      # 只读恢复 SwiftPM 与 Cargo 依赖缓存，不恢复任何编译产物（target、Generated、.build/out），保持发布包 100% 干净编译
+      - name: 恢复 SwiftPM 依赖缓存
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-
+
+      - name: 恢复 Cargo 依赖缓存
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: 打包
         run: scripts/ci/measure-build.sh mise run bundle
 

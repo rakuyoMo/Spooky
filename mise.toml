@@ -13,7 +13,9 @@ run = "./scripts/rust/build-rust.sh --profile release --arch arm64"
 [tasks."rust:test"]
 description = "运行 Rust workspace 单元测试"
 depends = ["rust:build"]
-run = "cargo test --workspace"
+
+# 排除仅含单行入口的 uniffi-bindgen，避免其 cli 特性改变 syn 特性集导致第三方依赖与 rust:build 重复编译
+run = "cargo test --workspace --exclude uniffi-bindgen"
 
 [tasks."rust:fmt"]
 description = "格式化 Rust 代码"

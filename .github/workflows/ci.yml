@@ -1,4 +1,4 @@
-# 提 PR 与推送到 main 时，检查代码规范、编译、测试并打包；分成四个 job，各占一台机器并行运行
+# 提 PR 与推送到 main 时，先按变更路径分流并校验基线，再按需并行运行 Rust 检查、Swift 检查、测试、打包与 Windows 检查
 
 name: CI
 
@@ -24,17 +24,75 @@ env:
       || (!startsWith(github.event.pull_request.title, 'release:')
           && !startsWith(github.head_ref, 'release/')) }}
 
-# 测试与发布用同一个镜像与同一版 Xcode，改版本时各 job 的 runs-on 与上面的 DEVELOPER_DIR 和 release.yml 一起改
+# 测试与打包用同一个镜像与同一版 Xcode，改版本时各 job 的 runs-on 与上面的 DEVELOPER_DIR 和 release.yml 一起改
 jobs:
-  lint:
-    name: 检查代码规范与编译
-    runs-on: xcode-27
+  detect:
+    name: 检测变更与基线
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      actions: read
+
+    outputs:
+      run-rust-lint: ${{ steps.detect.outputs.run-rust-lint }}
+      run-swift-lint: ${{ steps.detect.outputs.run-swift-lint }}
+      run-rust-test: ${{ steps.detect.outputs.run-rust-test }}
+      run-test: ${{ steps.detect.outputs.run-test }}
+      run-bundle: ${{ steps.detect.outputs.run-bundle }}
+      run-windows: ${{ steps.detect.outputs.run-windows }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # PR 标题由用户填写，只经环境变量交给脚本，不直接展开进 shell
+      - name: 检测变更路径与基线 CI
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/detect-changes.sh
+
+  rust-lint:
+    name: 检查 Rust 代码规范
+    needs: detect
+    if: needs.detect.outputs.run-rust-lint == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: rustfmt,clippy
+
+      - name: 缓存 Rust 依赖与编译产物
+        uses: ./.github/actions/rust-build-cache
+        with:
+          cache-target: ${{ env.INCREMENTAL_BUILD }}
+          cache-generated: 'false'
+
+      - name: 检查 Rust 格式
+        run: cargo fmt --all -- --check
+
+      - name: 检查 Rust Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  swift-lint:
+    name: 检查 Swift 代码规范
+    needs: detect
+    if: needs.detect.outputs.run-swift-lint == 'true'
+    runs-on: macos-26
 
     steps:
       - uses: actions/checkout@v7
 
       # SwiftPM 把依赖的 Git 镜像和下载过的二进制存进共享缓存，恢复后解析依赖直接取用，不再每次从 GitHub Release 下载
-      # 三个 job 各占一台机器，各自恢复；Package.resolved 变了就按前缀恢复旧缓存，只下载变化的部分
       - name: 缓存 SwiftPM 依赖
         uses: actions/cache@v6
         with:
@@ -42,31 +100,67 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      - uses: jdx/mise-action@v4
-
-      - name: 缓存 Rust 依赖与编译产物
-        uses: ./.github/actions/rust-build-cache
-        with:
-          cache-target: ${{ env.INCREMENTAL_BUILD }}
-
-      - name: 缓存 Swift 编译产物
-        if: env.INCREMENTAL_BUILD == 'true'
-        uses: ./.github/actions/swift-build-cache
-
-      - name: 检查 Rust 代码规范
-        run: mise run rust:lint
-
-      - name: 检查代码规范
-        run: mise run swift:lint
-
-      # 编译测试时只能复用 swift build 的少量产物，编译放在这里，不拖长测试的 job
-      - name: 编译
+      # macos-26 镜像不含 Xcode_27.2.app，取消 DEVELOPER_DIR 改用镜像自带 Swift 6.2 计算插件缓存键
+      - name: 计算插件工具缓存键
+        id: plugin-key
         run: |
-          scripts/ci/measure-build.sh mise run build \
-            ${{ env.INCREMENTAL_BUILD == 'true' && '-Xswiftc -enable-incremental-file-hashing' || '' }}
+          unset DEVELOPER_DIR
+          swift_version="$(swift --version)"
+          workspace="$(pwd -P)"
+          swift_hash="$(printf '%s\n' "$swift_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "swift-hash=$swift_hash" >> "$GITHUB_OUTPUT"
+
+      - name: 缓存 SwiftLint 插件构建产物
+        uses: actions/cache@v6
+        with:
+          path: .build
+          key: swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-
+
+      # 仅写入最小占位以满足 Package.swift 的 binaryTarget 与 SpookyCoreBindings 解析，不安装或编译 Rust
+      - name: 准备最小 Generated 占位
+        run: |
+          mkdir -p Generated/SpookyCoreBindings Generated/SpookyCoreFFI.xcframework
+          : > Generated/SpookyCoreBindings/SpookyCoreFFI.swift
+          cat > Generated/SpookyCoreFFI.xcframework/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>AvailableLibraries</key>
+          	<array>
+          		<dict>
+          			<key>HeadersPath</key>
+          			<string>Headers</string>
+          			<key>LibraryIdentifier</key>
+          			<string>macos-arm64</string>
+          			<key>LibraryPath</key>
+          			<string>libspooky_ffi.a</string>
+          			<key>SupportedArchitectures</key>
+          			<array>
+          				<string>arm64</string>
+          			</array>
+          			<key>SupportedPlatform</key>
+          			<string>macos</string>
+          		</dict>
+          	</array>
+          	<key>CFBundlePackageType</key>
+          	<string>XFWK</string>
+          	<key>XCFrameworkFormatVersion</key>
+          	<string>1.0</string>
+          </dict>
+          </plist>
+          EOF
+
+      - name: 检查 Swift 代码规范
+        run: |
+          unset DEVELOPER_DIR
+          swift package --allow-writing-to-package-directory format --lint --paths Sources --paths Tests --paths Package.swift
 
   test:
     name: 测试
+    needs: detect
+    if: needs.detect.outputs.run-test == 'true'
     runs-on: xcode-27
 
     # 测试不给单项测试或等待设时间上限，卡死的测试由这里结束
@@ -85,19 +179,35 @@ jobs:
       - uses: jdx/mise-action@v4
 
       - name: 缓存 Rust 依赖与编译产物
+        id: rust-cache
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
+          cache-generated: ${{ env.INCREMENTAL_BUILD }}
 
       - name: 缓存 Swift 编译产物
         if: env.INCREMENTAL_BUILD == 'true'
         uses: ./.github/actions/swift-build-cache
 
+      # 需要运行 Rust 测试时，精确命中缓存可直接跳过 build-rust.sh 再跑 cargo test
+      - name: 运行 Rust 测试
+        if: needs.detect.outputs.run-rust-test == 'true'
+        env:
+          SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
+        run: mise run rust:test
+
+      # 未改动 Rust 时仅确保 Generated/ 就绪；精确命中缓存则直接跳过构建
+      - name: 准备 Rust 构建产物
+        if: needs.detect.outputs.run-rust-test != 'true'
+        env:
+          SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
+        run: mise run rust:build
+
       # 测试的输出接到管道上时攒成整块再写，日志里每行的时间不是测试结束的时间；事件流里每个事件都带着发生的时间
       # 这两个选项不列在 swift test 的帮助里
       - name: 测试
         run: |
-          scripts/ci/measure-build.sh mise run test \
+          scripts/ci/measure-build.sh swift test \
             ${{ env.INCREMENTAL_BUILD == 'true' && '-Xswiftc -enable-incremental-file-hashing' || '' }} \
             --event-stream-output-path "$RUNNER_TEMP/test-events.jsonl" \
             --event-stream-version 0
@@ -124,6 +234,8 @@ jobs:
 
   bundle:
     name: 打包
+    needs: detect
+    if: needs.detect.outputs.run-bundle == 'true'
     runs-on: xcode-27
 
     steps:
@@ -139,19 +251,25 @@ jobs:
       - uses: jdx/mise-action@v4
 
       - name: 缓存 Rust 依赖与编译产物
+        id: rust-cache
         uses: ./.github/actions/rust-build-cache
         with:
-          cache-target: 'false'
+          cache-target: ${{ env.INCREMENTAL_BUILD }}
+          cache-generated: ${{ env.INCREMENTAL_BUILD }}
 
       - name: 缓存 Swift 编译产物
         if: env.INCREMENTAL_BUILD == 'true'
         uses: ./.github/actions/swift-build-cache
 
       - name: 打包
+        env:
+          SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: scripts/ci/measure-build.sh mise run bundle
 
   windows:
     name: Windows 核心检查与测试
+    needs: detect
+    if: needs.detect.outputs.run-windows == 'true'
     runs-on: windows-latest
 
     # 测试不给单项测试或等待设时间上限，卡死的测试由这里结束
@@ -160,39 +278,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Windows 不运行 macOS 专用的 mise 工具链，直接读取 mise.toml 中的 Rust 版本并通过 rustup 对齐
-      - name: 安装 Rust 工具链
-        shell: bash
-        run: |
-          rust_version="$(
-            tr -d '\r' < mise.toml | awk '
-              /^\[tools\]/ { in_tools = 1; next }
-              /^\[/ { in_tools = 0 }
-              in_tools && /^rust[ \t]*=/ {
-                if (match($0, /version[ \t]*=[ \t]*"[^"]+"/) ||
-                    match($0, /^rust[ \t]*=[ \t]*"[^"]+"/)) {
-                  val = substr($0, RSTART, RLENGTH)
-                  split(val, parts, "\"")
-                  print parts[2]
-                  exit
-                }
-              }
-            '
-          )"
-
-          if [ -z "$rust_version" ]; then
-            echo "未能从 mise.toml 解析 Rust 版本号" >&2
-            exit 1
-          fi
-
-          rustup toolchain install "$rust_version" --profile minimal --component clippy && rustup default "$rust_version"
-          rustc --version
-          cargo --version
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: clippy
 
       - name: 缓存 Rust 依赖与编译产物
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
+          cache-generated: 'false'
 
       - name: 检查 Rust Clippy
         shell: bash

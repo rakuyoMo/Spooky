@@ -1,0 +1,58 @@
+name: 安装 Rust 工具链
+description: 从 mise.toml 读取 Rust 版本并通过 rustup 安装指定组件
+
+inputs:
+  components:
+    description: 逗号分隔的 rustup 组件列表（例如 rustfmt,clippy 或 clippy）
+    required: false
+    default: 'clippy'
+
+runs:
+  using: composite
+  steps:
+
+    # Linux 与 Windows 不运行 macOS 专用的 mise 工具链，直接从 mise.toml 提取 Rust 版本并用 rustup 对齐。
+    - name: 安装 Rust 工具链
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        rust_version="$(
+          tr -d '\r' < mise.toml | awk '
+            /^\[tools\]/ { in_tools = 1; next }
+            /^\[/ { in_tools = 0 }
+            in_tools && /^rust[ \t]*=/ {
+              if (match($0, /version[ \t]*=[ \t]*"[^"]+"/) ||
+                  match($0, /^rust[ \t]*=[ \t]*"[^"]+"/)) {
+                val = substr($0, RSTART, RLENGTH)
+                split(val, parts, "\"")
+                print parts[2]
+                exit
+              }
+            }
+          '
+        )"
+
+        if [[ -z "$rust_version" ]]; then
+          echo "未能从 mise.toml 解析 Rust 版本号" >&2
+          exit 1
+        fi
+
+        component_args=()
+
+        if [[ -n "${COMPONENTS:-}" ]]; then
+          IFS=',' read -ra component_list <<< "$COMPONENTS"
+
+          for component in "${component_list[@]}"; do
+            component="$(printf '%s' "$component" | tr -d '[:space:]\r')"
+
+            if [[ -n "$component" ]]; then
+              component_args+=(--component "$component")
+            fi
+          done
+        fi
+
+        rustup toolchain install "$rust_version" --profile minimal ${component_args[@]+"${component_args[@]}"} \
+          && rustup default "$rust_version"
+        rustc --version
+        cargo --version

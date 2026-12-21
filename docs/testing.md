@@ -4,7 +4,7 @@
 
 `mise run test` 先构建 debug 版 Rust 静态库与绑定，再串联运行 Rust 测试与默认开启的 Swift 测试：
 
-- `crates/`（`cargo test --workspace`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin`、`reflog-*.bin`、`refs.bin`、`stash-list*.bin`、`fetch.txt`、`push*.txt` 与 `clone-progress.txt`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）、引用 / 分支 / 标签 / 远端 / 工作树与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，工作区操作（含快照与单文件 Diff 范围）、冲突、文件操作与删除（含本机与远端废纸篓）、进行中的操作、提交、签名密钥与图片 Diff 测试，储藏（`stash`）、同步（`sync`）、Git SVN（`svn`）、改写历史（`rewrite`，含直接执行 `spooky-remote.pl` 的 Perl 编辑器测试）、撤销（`undo`，快照恢复、未跟踪与隐藏改动核对、模拟废纸篓与引用 / 远端 / 标签 / 同步反向操作）、子模块（`submodules`，含纯解析、跨平台相对路径与增删 / 改移 / 撤销集成测试）、Git LFS（`lfs`，含 `LFSPointer` 解析、能力缺失 / 伪造旧版与真实 `git-lfs` 启用 / 撤销 / 跟踪 / 推拉进度测试）、主机级操作（`host`，含原生目录浏览 / 路径状态 / 仓库扫描、新建、克隆进度解析、连接检查与清理）、仓库识别与概况（`repository`，含 `repository::local` 探测、`open_local_repository` 版本校验、简介读写与概况查询）及外部工具与会话缓存（`external_tools`，含 `RepositoryFileCache` 槽位与清理、`ExternalToolFiles` 单文件与目录对比、`MergeToolFiles` 准备 / 核对与 `EditingCopy` 写回冲突检测）及托管服务（`hosting`，基于本地 `127.0.0.1:0` HTTP 与 `rustls` HTTPS 替身服务器及桩传输，核对请求头、重定向剥离令牌、分页、限流重置、受信任 CA 与自签名证书分类、GitLab `%2F` 项目编号回退缓存、`GitHubDeviceFlow` / `GitLabPasswordGrant`、诊断脱敏、Pull Request / Merge Request CRUD、评论与回复、合并选项与旧版 GitLab 退化、标签与源分支可删除性、CI/CD 检查与作业步骤、`PullRequestCheckLog` 清洗及 `repo_pull_requests` 真实 Git 集成测试）单元测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试与 `rewrite_editor` 端到端交互式变基测试
+- `crates/`（`cargo test --workspace --exclude uniffi-bindgen`）：Rust 核心与 FFI 单元测试，含直接消费 `Tests/SpookyKitTests/Fixtures/` 真实 Git 夹具（包括 `log-*.bin`、`reflog-*.bin`、`refs.bin`、`stash-list*.bin`、`fetch.txt`、`push*.txt` 与 `clone-progress.txt`）的契约等价性测试，Git 执行、队列、写事务、缓存、脱敏、文件读写与配置服务测试，历史（纯 Rust POSIX BRE / ERE 正则校验、提交图与签名校验）、文件视图（含 Blame、NFD 路径与 pathspec）、引用 / 分支 / 标签 / 远端 / 工作树与版本导出（含安全 `tar` 解包、同卷原子替换与补丁保存）测试，工作区操作（含快照与单文件 Diff 范围）、冲突、文件操作与删除（含本机与远端废纸篓）、进行中的操作、提交、签名密钥与图片 Diff 测试，储藏（`stash`）、同步（`sync`）、Git SVN（`svn`）、改写历史（`rewrite`，含直接执行 `spooky-remote.pl` 的 Perl 编辑器测试）、撤销（`undo`，快照恢复、未跟踪与隐藏改动核对、模拟废纸篓与引用 / 远端 / 标签 / 同步反向操作）、子模块（`submodules`，含纯解析、跨平台相对路径与增删 / 改移 / 撤销集成测试）、Git LFS（`lfs`，含 `LFSPointer` 解析、能力缺失 / 伪造旧版与真实 `git-lfs` 启用 / 撤销 / 跟踪 / 推拉进度测试）、主机级操作（`host`，含原生目录浏览 / 路径状态 / 仓库扫描、新建、克隆进度解析、连接检查与清理）、仓库识别与概况（`repository`，含 `repository::local` 探测、`open_local_repository` 版本校验、简介读写与概况查询）及外部工具与会话缓存（`external_tools`，含 `RepositoryFileCache` 槽位与清理、`ExternalToolFiles` 单文件与目录对比、`MergeToolFiles` 准备 / 核对与 `EditingCopy` 写回冲突检测）及托管服务（`hosting`，基于本地 `127.0.0.1:0` HTTP 与 `rustls` HTTPS 替身服务器及桩传输，核对请求头、重定向剥离令牌、分页、限流重置、受信任 CA 与自签名证书分类、GitLab `%2F` 项目编号回退缓存、`GitHubDeviceFlow` / `GitLabPasswordGrant`、诊断脱敏、Pull Request / Merge Request CRUD、评论与回复、合并选项与旧版 GitLab 退化、标签与源分支可删除性、CI/CD 检查与作业步骤、`PullRequestCheckLog` 清洗及 `repo_pull_requests` 真实 Git 集成测试）单元测试，以及 `spooky-callback` 的本机 GPG / SSH 验签集成测试与 `rewrite_editor` 端到端交互式变基测试
 - `Tests/SpookyEngineTests/`：纯无头核心引擎的契约测试，仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit 或窗口
 - `Tests/SpookyCLITests/`：命令行参数校验与生成链接的测试，核对链接仍符合 App 的 `SpookyURL` 解析规则
 - `Tests/SpookyKitTests/`：领域解析、`SpookyServices` 与 `SpookyMacAdapters` 的单元测试，以及在临时仓库里运行的本机 Git 测试；解析器的固定输入在 `Fixtures/`
@@ -28,11 +28,19 @@ Git LFS 的测试只在 `PATH` 或 Homebrew 的目录里找得到 `git-lfs` 时�
 
 经辅助功能接口读本进程窗口的测试（表单行的名称、确认对话框勾选框与按钮的操作、推送对话框与回调输入控件），只在运行测试的进程有辅助功能权限时运行，没有时跳过；在终端里运行时，权限跟随终端程序。
 
-普通 PR 和推送到 `main` 的 CI 分别为编译、测试和打包缓存 Swift Build 产物。Xcode、SDK、包清单、锁文件或 App 的 `Info.plist` 变更时换一份缓存。测试每次都会运行。发版 PR 与发布 workflow 从空的构建目录编译。
+CI（`.github/workflows/ci.yml`）由 `detect` job（`ubuntu-latest`）先根据变更路径分流并校验基线状态，再按需触发各并行 job：
 
-CI 的 `.github/workflows/ci.yml` 另包含 `windows` job（`windows-latest`），从 `mise.toml` 同步安装同版本 Rust 工具链并缓存构建产物，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback`。
+- `rust-lint`（`ubuntu-latest`）：从 `mise.toml` 对齐 Rust 工具链并检查 `cargo fmt` 与 `cargo clippy`
+- `swift-lint`（`macos-26`）：使用镜像自带 Swift、`.build` 插件缓存与最小 `Generated/` 占位，运行 `swift package format --lint`
+- `test`（`xcode-27`）：按需运行 `mise run rust:test` 或 `mise run rust:build`，随后运行 `swift test`
+- `bundle`（`xcode-27`）：仅在修改 Rust 核心、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist` 或未知路径，以及推送到 `main` 且包含 `Sources/*.swift` 源码改动时执行发布打包
+- `windows`（`windows-latest`）：通过 `.github/actions/setup-rust` 从 `mise.toml` 同步安装同版本 Rust 工具链并缓存 `target/`，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback`
 
-CI 的编译、测试与打包步骤，以及发布的打包步骤，都会记录 runner 配置、命令耗时、CPU 时间和峰值内存。每 15 秒采样整台 runner 的 CPU、内存、交换和磁盘读写，在命令退出后按 UTC 时间打印。排查测试编译耗时时，用日志里的 `Build complete!` 区分编译与用例执行时段。
+纯文档或普通非 App 文件的 PR 直接跳过全部重型 job；仅改 `Info.plist` 版本号 / 构建号与 `docs/release-notes/` 更新说明的 release PR，以及合入 `main` 且无源码 / 构建变动的 `push`，会在确认基准提交的 `main` CI 已通过后跳过，未通过时回退全量运行。
+
+普通 PR 和推送到 `main` 的 CI 分别为各 job 缓存 SwiftPM 依赖、Cargo 依赖、Rust `target/` 与 Swift Build 产物（`.build/out`）；macOS 的 `test` 与 `bundle` 还会将 `Generated/` 与 `target/` 一并缓存，并在精确命中时由 `SPOOKY_RUST_PREBUILT=1` 跳过 Rust 增量编译与绑定生成。Xcode、SDK、包清单、锁文件、`mise.toml`、`scripts/rust/build-rust.sh` 或 App 的 `Info.plist` 变更时按对应范围更换缓存。发版 PR 与发布 workflow 不恢复编译产物，始终从空构建目录编译。
+
+CI 的 `test`（Swift 测试）与 `bundle`（打包）步骤，以及发布的打包步骤，都会通过 `scripts/ci/measure-build.sh` 记录 runner 配置、命令耗时、CPU 时间和峰值内存。每 15 秒采样整台 runner 的 CPU、内存、交换和磁盘读写，在命令退出后按 UTC 时间打印。排查测试编译耗时时，用日志里的 `Build complete!` 区分编译与用例执行时段。
 
 GitHub 的 macOS 机器不够时，job 排队约 15 分钟仍分配不到机器就被结束，这次运行记为失败。“重跑未分配到机器的 job” workflow 把 CI、“发布检查” 与 “发布” 里这样的运行重跑，同一次运行最多跑 5 次：
 

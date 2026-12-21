@@ -376,7 +376,7 @@ mod tests {
             std::fs::create_dir_all(&repository).expect("create repo dir");
             std::os::unix::fs::symlink(&home, &link).expect("create home symlink");
 
-            let mut cases: Vec<(String, i32)> = vec![
+            let cases: Vec<(String, i32)> = vec![
                 (repository.to_string_lossy().into_owned(), 0),
                 (missing.to_string_lossy().into_owned(), 4),
                 (home.to_string_lossy().into_owned(), 5),
@@ -386,9 +386,15 @@ mod tests {
             ];
 
             #[cfg(target_os = "macos")]
-            if std::path::Path::new("/System/Volumes/Data").exists() {
-                cases.push(("/System/Volumes/Data".to_owned(), 5));
-            }
+            let cases = {
+                let mut cases = cases;
+
+                if std::path::Path::new("/System/Volumes/Data").exists() {
+                    cases.push(("/System/Volumes/Data".to_owned(), 5));
+                }
+
+                cases
+            };
 
             for (path, expected_code) in cases {
                 let status = Command::new("/bin/sh")
