@@ -100,15 +100,15 @@ mise run bundle
 
 Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含六个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成主依赖链（`SpookyEngine` 依赖 `SpookyDomain`，`SpookyMacAdapters` 依赖 `SpookyDomain`、`SpookyEngine` 与 `SpookyServices`，`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`）：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源与原生 `spooky-callback` 二进制
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；当前承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、托管服务 HTTP 传输（`ReqwestHttpTransport`）、`HostingClient` 核心与账号认证（`GitHubDeviceFlow`、`GitLabPasswordGrant`）及原生 `spooky-callback` 二进制
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
 - `SpookyEngine`（`Sources/SpookyEngine/`）：无头核心引擎（`CoreEngine`、`RepositoryEngineHandle`）与核心状态机（写队列、乐观暂存、撤销栈、补丁行选区、书签树、运行配置与语法协调），经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源
 
-- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`GlobalGitConfig`、`RepositorySettings`、回调中继、历史与文件视图、引用与工作树服务、工作区操作 / 冲突 / 文件与废纸篓 / 进行中的操作 / 提交 / 签名密钥与图片 Diff 服务及结构化错误映射
+- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`GlobalGitConfig`、`RepositorySettings`、回调中继、历史与文件视图、引用与工作树服务、工作区操作 / 冲突 / 文件与废纸篓 / 进行中的操作 / 提交 / 签名密钥与图片 Diff 服务、托管服务（`HostingClient`、`HostingRuntime`、`GitHubDeviceFlow`、`GitLabPasswordGrant`）及结构化错误映射
 
-- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层（本机 Git / shell / SSH agent 发现、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js、`UserDefaults`、钥匙串、桌面面板与 `RepositoryFileCache`）与尚待迁出的仓库服务
+- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层（本机 Git / shell / SSH agent 发现、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js、`UserDefaults`、钥匙串、桌面面板、`URLSessionHTTPTransport` 与 `RepositoryFileCache` 集成）与尚待迁出的 Pull Request / Merge Request 服务
 
 - `Spooky`（`Sources/Spooky/`）：macOS 原生 App 与薄 `@Observable` 桥接层，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 
@@ -128,7 +128,7 @@ Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含六个产品 ta
 
 - **交给其它程序的文件**：Quick Look、外部工具与拖出的文件一律经 `RepositoryFileCache` 取得，服务器上的路径不会交给本机的文件 API
 
-- **托管服务**：对 GitHub 与 GitLab 的请求都经 `HostingClient` 从本机发出
+- **托管服务**：对 GitHub 与 GitLab 的请求都经 `HostingClient` 从本机发出（由 `crates/spooky-core` 实现并经 `SpookyServices` 桥接，macOS 通过 `URLSessionHTTPTransport` 注入平台 HTTP 传输）
 
 各目录的职责与跨模块的设计见 [架构](docs/architecture.md)，写代码时必须遵守的约束见 [AGENTS.md](AGENTS.md)。
 
@@ -307,4 +307,10 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0，用于行内 Diff 的 Unicode 字符分类，以 Apache-2.0 发布；许可证全文见 [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt)，并随 App 一同分发
 - [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26，用于行内 Diff 的 Unicode 规范化，以 MIT / Unicode-3.0 双许可发布；许可证全文见 [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt)，并随 App 一同分发
 - [unicode-segmentation](https://github.com/unicode-rs/unicode-segmentation) 1.14.0，用于行内 Diff 的字素与分词切分，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/unicode-segmentation-LICENSE.txt`](crates/licenses/unicode-segmentation-LICENSE.txt)，并随 App 一同分发
+- [reqwest](https://github.com/seanmonstar/reqwest) 0.13.5，用于 Rust 核心托管服务请求的跨平台 HTTP 传输，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/reqwest-LICENSE.txt`](crates/licenses/reqwest-LICENSE.txt)，并随 App 一同分发
+- [rustls](https://rustls.dev) 0.23.49，用于 Rust 核心 HTTP 传输的 TLS 支持，以 Apache-2.0 / ISC / MIT 多许可发布；许可证全文见 [`crates/licenses/rustls-LICENSE.txt`](crates/licenses/rustls-LICENSE.txt)，并随 App 一同分发
+- [rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier) 0.7.1，用于 Rust 核心 HTTP 传输的系统证书校验，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/rustls-platform-verifier-LICENSE.txt`](crates/licenses/rustls-platform-verifier-LICENSE.txt)，并随 App 一同分发
+- [rustls-graviola](https://github.com/ctz/graviola) 0.4.6，用于 Rust 核心 HTTP 传输的 `rustls` 密码学后端，以 Apache-2.0 / ISC / MIT-0 多许可发布；许可证全文见 [`crates/licenses/rustls-graviola-LICENSE.txt`](crates/licenses/rustls-graviola-LICENSE.txt)，并随 App 一同分发
+- [graviola](https://github.com/ctz/graviola) 0.4.6，用于 Rust 核心 HTTP 传输中 `rustls-graviola` 的底层密码学原语，以 Apache-2.0 / ISC / MIT-0 多许可发布；许可证全文见 [`crates/licenses/graviola-LICENSE.txt`](crates/licenses/graviola-LICENSE.txt)，并随 App 一同分发
+- [url](https://github.com/servo/rust-url) 2.5.9，用于 Rust 核心 HTTP 与托管模块的 URL 解析及编码，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/url-LICENSE.txt`](crates/licenses/url-LICENSE.txt)，并随 App 一同分发
 - [Inter](https://rsms.me/inter/) 4.001 与 [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 2.004，用于宣传片的文字，以 SIL Open Font License 1.1 发布；许可证全文见 [`artifacts/promo/fonts/`](artifacts/promo/fonts/)

@@ -10,6 +10,7 @@ pub mod foundation;
 pub mod git;
 pub mod history;
 pub mod host;
+pub mod hosting;
 pub mod lfs;
 pub mod process;
 pub mod references;

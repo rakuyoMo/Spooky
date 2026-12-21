@@ -124,15 +124,17 @@ final class HostingAccounts {
     ) {
         self.persistence = persistence
         self.credentials = credentials
-        runtime = HostingRuntime(session: session)
+        let hostingRuntime = HostingRuntime(session: session)
+        runtime = hostingRuntime
         self.renewToken = renewToken ?? { instance, refreshToken in
             switch instance.service {
             case .github:
-                try await GitHubDeviceFlow(clientID: try Self.githubClientID(), session: session)
+                try await GitHubDeviceFlow(clientID: try Self.githubClientID(), runtime: hostingRuntime)
                     .refresh(refreshToken)
 
             case .gitlab:
-                try await GitLabPasswordGrant(instance: instance, session: session).refresh(refreshToken)
+                try await GitLabPasswordGrant(instance: instance, runtime: hostingRuntime)
+                    .refresh(refreshToken)
             }
         }
         items = persistence.data(forKey: Self.key)

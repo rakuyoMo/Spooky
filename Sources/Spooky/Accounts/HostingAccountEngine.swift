@@ -72,7 +72,7 @@ final class HostingAccountEngine {
         onValidating: @MainActor () -> Void
     ) async throws -> HostingAccount {
         let resolvedClientID = try clientID ?? HostingAccounts.githubClientID()
-        let flow = GitHubDeviceFlow(clientID: resolvedClientID, session: accounts.runtime.session)
+        let flow = GitHubDeviceFlow(clientID: resolvedClientID, runtime: accounts.runtime)
 
         // 先获取一次性设备授权码并交由界面复制与打开浏览器
         let authorization = try await flow.start()
@@ -133,7 +133,7 @@ final class HostingAccountEngine {
             operation: .hosting(.verifyAccount),
             repository: nil
         ) {
-            let token = try await GitLabPasswordGrant(instance: instance, session: runtime.session).token(
+            let token = try await GitLabPasswordGrant(instance: instance, runtime: runtime).token(
                 username: username,
                 password: password
             )

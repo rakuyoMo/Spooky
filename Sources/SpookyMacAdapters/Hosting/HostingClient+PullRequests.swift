@@ -202,17 +202,3 @@ extension HostingClient {
         }
     }
 }
-
-// MARK: - Paths
-
-extension HostingClient {
-    /// GitHub 仓库的 API 路径：`repos/<owner>/<repo>`，每段单独转义。
-    static func githubRepository(_ project: String) -> String {
-        "repos/" + project.split(separator: "/").map { encodedSegment(String($0)) }.joined(separator: "/")
-    }
-
-    /// GitLab 项目的 API 路径：`projects/<转义后的完整路径>`，“/” 写成 `%2F`。
-    static func gitlabProject(_ project: String) -> String {
-        "projects/" + encodedSegment(project)
-    }
-}

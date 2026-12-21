@@ -42,7 +42,7 @@ package struct HTTPResponse: Sendable {
     package let statusCode: Int
 
     /// 响应头的小写名称与原始值。
-    private let headers: [String: String]
+    package let headers: [String: String]
 
     /// 不经字符串转码的响应体。
     package let data: Data

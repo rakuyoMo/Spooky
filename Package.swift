@@ -91,7 +91,11 @@ let package = Package(
         .target(
             name: "SpookyCoreBindings",
             dependencies: ["SpookyCoreFFI"],
-            path: "Generated/SpookyCoreBindings"
+            path: "Generated/SpookyCoreBindings",
+            linkerSettings: [
+                .linkedFramework("Security"),
+                .linkedFramework("SystemConfiguration"),
+            ]
         ),
         .target(
             name: "SpookyDomain",
