@@ -30,6 +30,15 @@ extension RepositoryWindowController {
         layout == .narrow && (overlayContent != nil || showsManager)
     }
 
+    /// 窗口的焦点视图；字段编辑器的焦点按它正在编辑的控件识别。
+    var currentFocusedView: NSView? {
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            return editor.delegate as? NSView
+        }
+
+        return window?.firstResponder as? NSView
+    }
+
     /// 常规版式里外层分栏与当前内层分栏首栏的宽度，键是分栏的 autosave 名称；已收起的首栏不记入。
     private var currentSplitWidths: [String: CGFloat] {
         var widths: [String: CGFloat] = [:]
@@ -126,6 +135,12 @@ extension RepositoryWindowController {
 
         // 键盘焦点先落在内容的根视图上，提交信息框不因为换版式或打开仓库进入编辑
         window?.initialFirstResponder = content.view
+
+        // 搜索框留在标题栏内，换装内容时保留已经开始的搜索编辑。
+        if let focusedView = currentFocusedView, focusedView === searchField {
+            return
+        }
+
         window?.makeFirstResponder(content.view)
     }
 
@@ -313,29 +328,56 @@ extension RepositoryWindowController {
             return
         }
 
-        let focusedView = currentFocusedView
+        // 先把内层分隔符停到外层，保持主内容和正在编辑的控件始终在窗口中。
+        if !shown {
+            let wasArranging = isArrangingSplits
+            isArrangingSplits = true
+            defer { isArrangingSplits = wasArranging }
 
-        // 固定侧边栏收起时，若焦点还在侧边栏内部则提前让出，避免视图隐藏后 AppKit 沿 key view 环推入工具栏搜索框
-        if !shown, let sidebarView = item.viewController.viewIfLoaded {
-            if let focusedView, focusedView.isDescendant(of: sidebarView) {
-                let detailView = outerSplit?.splitViewItems.last?.viewController.view
-                if let responder = detailView.flatMap(firstTableView(in:)) {
-                    window?.makeFirstResponder(responder)
-                } else if let responder = window?.contentView, responder.acceptsFirstResponder {
-                    window?.makeFirstResponder(responder)
-                }
+            let focusedView = currentFocusedView
+
+            if focusedView == nil || (focusedView?.isDescendant(of: item.viewController.view) ?? false) {
+                focusPrimaryContent()
             }
-        }
 
-        if shown {
-            expandRegularSidebar(item, restoring: focusedView)
-        } else {
+            parkDetailSeparator()
             item.isCollapsed = true
+        } else {
+            if currentFocusedView == nil {
+                focusPrimaryContent()
+            }
+
+            item.isCollapsed = false
         }
 
         regularSidebarShown = isSidebarShown
         settleRegularSplitWidths()
-        updateToolbarItems()
+        updateToolbarItems(refreshSearch: false)
+    }
+
+    /// 在可见的主内容中尝试接收键盘焦点，供原来的控件即将隐藏或已经失效时使用。
+    func focusPrimaryContent() {
+        guard let window else {
+            return
+        }
+
+        if let detail = outerSplit?.splitViewItems.last?.viewController.view {
+            let candidates = [firstTableView(in: detail), detail]
+
+            for case let responder? in candidates where responder.window === window {
+                if
+                    !responder.isHiddenOrHasHiddenAncestor,
+                    responder.acceptsFirstResponder,
+                    window.makeFirstResponder(responder),
+                    window.firstResponder === responder
+                {
+                    return
+                }
+            }
+        }
+
+        // 没有可接键盘的内容时停在窗口，防止 AppKit 沿键盘导航走到工具栏输入框。
+        window.makeFirstResponder(nil)
     }
 
     /// View › Hide / Show Sidebar（⌃⌘S）：常规版式收起或展开外层侧边栏，极窄版式显示或收起盖在主视图上的侧边栏。
@@ -378,15 +420,6 @@ extension RepositoryWindowController {
 // MARK: - Private
 
 extension RepositoryWindowController {
-    /// 窗口当前拥有焦点的视图；若第一响应者是字段编辑器，则取它正在编辑的控件。
-    private var currentFocusedView: NSView? {
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            return editor.delegate as? NSView
-        }
-
-        return window?.firstResponder as? NSView
-    }
-
     /// 仓库管理换版式：沿用同一份书签列表与详情区，选中、展开与读到的仓库概况都留着。
     private func rearrangeManager() {
         guard let split = outerSplit, split.splitViewItems.count == 2 else {
@@ -511,81 +544,12 @@ extension RepositoryWindowController {
         }
     }
 
-    /// 展开固定侧边栏，并重建双栏主视图的内层分栏容器以清除收起期间残留的标题栏拆分背景。
-    ///
-    /// - Parameter sidebarItem: 外层分栏的侧边栏项。
-    private func expandRegularSidebar(_ sidebarItem: NSSplitViewItem, restoring responder: NSView?) {
-        // 换下内层分栏前先隐藏跟随分隔符，避免 macOS 27.3 在 KVO 期间移除仍挂起登记的观察
-        window?.toolbar?.items
-            .first { $0.itemIdentifier == RepositoryToolbar.detailSeparator }?
-            .isHidden = true
-
-        isArrangingSplits = true
-        defer { isArrangingSplits = false }
-
-        sidebarItem.isCollapsed = false
-
-        guard
-            let outer = outerSplit,
-            outer.splitViewItems.count == 2,
-            let oldInner = innerSplit
-        else {
-            return
-        }
-
-        window?.contentView?.layoutSubtreeIfNeeded()
-
-        let oldDetail = outer.splitViewItems[1]
-        let savedName = oldInner.splitView.autosaveName
-        let sidebarWidth = sidebarItem.viewController.view.frame.width
-        let width = oldInner.splitViewItems.first?.viewController.view.frame.width ?? 0
-
-        // 换下的分栏不再保存：各栏取走之后，它会把名下记着的分隔线位置写成空记录
-        oldInner.splitView.autosaveName = nil
-
-        let items = oldInner.splitViewItems
-        items.forEach(oldInner.removeSplitViewItem)
-        outer.removeSplitViewItem(oldDetail)
-
-        let freshInner = NSSplitViewController()
-        freshInner.splitView.isVertical = oldInner.splitView.isVertical
-        freshInner.splitView.dividerStyle = oldInner.splitView.dividerStyle
-
-        if let savedName {
-            Self.setAutosaveName(savedName, of: freshInner)
-        }
-
-        items.forEach(freshInner.addSplitViewItem)
-
-        if workingCopySplit === oldInner {
-            workingCopySplit = freshInner
-        }
-
-        if historySplit === oldInner {
-            historySplit = freshInner
-        }
-
-        let freshDetail = NSSplitViewItem(viewController: freshInner)
-        freshDetail.holdingPriority = oldDetail.holdingPriority
-        freshDetail.titlebarSeparatorStyle = oldDetail.titlebarSeparatorStyle
-        outer.addSplitViewItem(freshDetail)
-        window?.contentView?.layoutSubtreeIfNeeded()
-
-        if sidebarWidth > 0 {
-            outer.splitView.setPosition(sidebarWidth, ofDividerAt: 0)
-        }
-
-        if width > 0 {
-            freshInner.splitView.setPosition(width, ofDividerAt: 0)
-        }
-
-        if let responder, responder.window === window, !responder.isHiddenOrHasHiddenAncestor {
-            window?.makeFirstResponder(responder)
-        }
-    }
-
     /// 在主内容里找列表作为稳定焦点目标，避免选中搜索框等输入控件。
     private func firstTableView(in view: NSView) -> NSTableView? {
+        guard !view.isHidden else {
+            return nil
+        }
+
         if let table = view as? NSTableView, table.acceptsFirstResponder {
             return table
         }

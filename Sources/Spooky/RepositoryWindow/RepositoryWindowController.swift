@@ -1040,8 +1040,19 @@ extension RepositoryWindowController {
         }
 
         // AppKit 装入窗口时会恢复分栏，在它之后应用本窗口的显隐，避免覆盖迁移前的状态。
-        if name == Self.repositorySplitName, let shown = regularSidebarShown {
-            split.splitViewItems[0].isCollapsed = !shown
+        if
+            name == Self.repositorySplitName,
+            let shown = regularSidebarShown,
+            split.splitViewItems[0].isCollapsed == shown
+        {
+            let sidebarItem = split.splitViewItems[0]
+
+            // 浮层回到固定分栏时，刚安装的侧边栏可能已被 AppKit 选为第一响应者。收起前先安置焦点。
+            if !shown, currentFocusedView?.isDescendant(of: sidebarItem.viewController.view) ?? false {
+                focusPrimaryContent()
+            }
+
+            sidebarItem.isCollapsed = !shown
         }
 
         // 换了外层分栏后，工具栏的侧边栏分隔符改跟新的分隔线

@@ -136,12 +136,8 @@ extension RepositoryWindowController {
         }
 
         let shown = isSidebarShown
-        let responder: NSView? =
-            if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-                editor.delegate as? NSView
-            } else {
-                window?.firstResponder as? NSView
-            }
+        let responder = currentFocusedView
+        let selection = (window?.firstResponder as? NSTextView)?.selectedRanges
 
         regularSidebarShown = shown
         rememberRegularSplitWidths()
@@ -155,6 +151,8 @@ extension RepositoryWindowController {
 
         // 主视图直接迁移，保留列表、输入框与它们的焦点身份。
         if let split = detail.parent as? NSSplitViewController, let item = split.splitViewItems.last {
+            // 旧外层尚在窗口内时结束跟踪，内层携带原生标题栏背景迁出会让按钮在后续拖动中闪烁。
+            parkDetailSeparator()
             split.splitView.autosaveName = nil
             split.removeSplitViewItem(item)
         } else {
@@ -164,9 +162,21 @@ extension RepositoryWindowController {
 
         installRepositoryContent(detail: detail)
 
-        // 仍在新容器中的控件保留焦点，展开浮层时也能记下正确的返回位置。
-        if let responder, responder.window === window, !responder.isHiddenOrHasHiddenAncestor {
-            window?.makeFirstResponder(responder)
+        // 仍在新容器中的控件接回焦点。编辑器在迁移时重建之后，恢复原选区。
+        if responder !== currentFocusedView || responder == nil {
+            if
+                let responder,
+                responder.window === window,
+                !responder.isHiddenOrHasHiddenAncestor,
+                window?.makeFirstResponder(responder) ?? false,
+                currentFocusedView === responder
+            {
+                if let selection, let editor = window?.firstResponder as? NSTextView {
+                    editor.selectedRanges = selection
+                }
+            } else if overlayContent == nil {
+                focusPrimaryContent()
+            }
         }
 
         if overlayContent != nil {
@@ -174,6 +184,6 @@ extension RepositoryWindowController {
         }
 
         settleRegularSplitWidths()
-        updateToolbarItems()
+        updateToolbarItems(refreshSearch: false)
     }
 }
