@@ -139,7 +139,7 @@ export function createUi(data: RepoData): UiState {
         location: { method: 'automatic', folder: '' },
         locationMethod: 'automatic',
         stashSelected: false,
-        metadataCollapsed: false,
+        metadataCollapsed: true,
         pinned: false,
         closedGroups: [],
         sidebarOpen: false,

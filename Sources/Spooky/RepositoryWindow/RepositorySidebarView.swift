@@ -225,6 +225,9 @@ struct RepositorySidebarView: View {
             worktreeGroup
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .tint(WindowTheme.current.accent)
+        .background(ConsoleBackground())
         .environment(\.sidebarRowSize, rowSize.listSize)
         .environment(\.defaultMinListHeaderHeight, 20)
         .environment(reveal)

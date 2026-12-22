@@ -16,9 +16,9 @@ enum AppAppearance: Int, CaseIterable, Identifiable {
     /// 偏好键，保存 `rawValue`。
     static let key = "appAppearance"
 
-    /// 当前保存的外观；没有记录或记录无法识别时跟随系统。
+    /// 当前保存的外观；没有记录或记录无法识别时使用深色。
     static var current: Self {
-        Self(rawValue: UserDefaults.standard.integer(forKey: key)) ?? .system
+        Self(rawValue: UserDefaults.standard.object(forKey: key) as? Int ?? Self.dark.rawValue) ?? .dark
     }
 
     /// SwiftUI 列表以 `rawValue` 作为稳定身份。

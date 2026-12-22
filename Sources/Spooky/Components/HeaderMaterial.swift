@@ -209,15 +209,15 @@ extension HeaderMaterialView {
 
         let layers = hasFooter
             ? [
-                HeaderMaterialLayer(fill: .clear, border: .separatorColor, cornerRadius: 5),
+                HeaderMaterialLayer(fill: .clear, border: .separatorColor, cornerRadius: 9),
                 HeaderMaterialLayer(
                     fill: fill,
-                    cornerRadius: 4,
+                    cornerRadius: 8,
                     corners: [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
                 ),
                 HeaderMaterialLayer(fill: .separatorColor),
             ]
-            : [HeaderMaterialLayer(fill: fill, border: .separatorColor, cornerRadius: 5)]
+            : [HeaderMaterialLayer(fill: fill, border: .separatorColor, cornerRadius: 9)]
 
         for layer in layers {
             addSubview(layer)

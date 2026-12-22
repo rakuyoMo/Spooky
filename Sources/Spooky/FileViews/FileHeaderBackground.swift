@@ -8,6 +8,7 @@ struct FileHeaderBackground: View {
     /// 背景不改变头部的总高度。
     var body: some View {
         HeaderMaterial()
+            .overlay(LinearGradient.repositoryBar.allowsHitTesting(false))
             .overlay(alignment: .bottom) {
                 Color(nsColor: .separatorColor).frame(height: 1)
             }

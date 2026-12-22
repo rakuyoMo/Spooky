@@ -58,6 +58,7 @@ extension WorkingCopyListView {
         .padding(.trailing, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 40)
+        .background(LinearGradient.repositoryBar)
         .background(HeaderMaterial(showsBottomSeparator: true))
     }
 
@@ -69,7 +70,8 @@ extension WorkingCopyListView {
     private var branchSummary: some View {
         if let branch = session.status?.branch {
             HStack(spacing: 0) {
-                summaryText(Self.branchTitle(branch), color: .secondaryLabelColor)
+                summaryText(Self.branchTitle(branch), color: WindowTheme.current.accentColor)
+                    .fontWeight(.semibold)
                     .layoutPriority(1)
 
                 if branch.head != nil {
@@ -81,7 +83,7 @@ extension WorkingCopyListView {
 
                     summaryText(
                         branch.upstream ?? AppLocalization.text("branch.noTracking"),
-                        color: .tertiaryLabelColor
+                        color: .secondaryLabelColor
                     )
                     .frame(minWidth: 50, alignment: .leading)
                 }

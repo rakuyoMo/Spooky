@@ -122,13 +122,16 @@ struct HistoryListView: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 所选引用与它的跟踪分支：引用名贴合文字，与分隔图、跟踪名首尾相接，跟踪名至少 50 pt 宽。
     private var referenceTitle: some View {
         HStack(spacing: 0) {
             Text(session.history.title)
+                .fontWeight(.semibold)
+                .foregroundStyle(WindowTheme.current.accent)
                 .lineLimit(1)
 
             // 本地分支有跟踪分支时写在后面
@@ -138,7 +141,7 @@ struct HistoryListView: View {
                     .accessibilityHidden(true)
 
                 Text(tracking)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
                     .frame(minWidth: 50, alignment: .leading)
             }
@@ -588,7 +591,14 @@ struct HistoryCommitTable: NSViewRepresentable {
     }
 
     /// 数据不变时不 reload，避免进度和选择更新打断滚动。
-    func updateNSView(_: NSScrollView, context: Context) {
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let surface = WindowTheme.current.surfaceColor
+        if scroll.backgroundColor != surface {
+            scroll.backgroundColor = surface
+            (scroll.documentView as? NSTableView)?.backgroundColor = surface
+            scroll.documentView?.needsDisplay = true
+        }
+
         context.coordinator.update(self)
     }
 

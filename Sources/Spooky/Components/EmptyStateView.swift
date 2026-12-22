@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - EmptyStateView
 
-/// 通用空状态：图标、18 pt 标题、说明与按钮行自上而下相隔 8，铺满容器，背景是 `contentBackground` 材质。
+/// 通用空状态：图标、18 pt 标题、说明与按钮行自上而下相隔 8，铺满容器，整页状态使用网格背景。
 ///
 /// 整块以标题定位，标题的中心比容器中心低 32；容器包括窗口工具栏下面的那一段。
 /// 图标与按钮行可以没有，没有的不占位置；说明为空时仍留出一行的高度。
@@ -41,26 +41,32 @@ struct EmptyStateView<Actions: View>: View {
                 maxHeight: .infinity,
                 alignment: Alignment(horizontal: .center, vertical: .emptyStateTitle)
             )
-            .background(ContentBackgroundView())
+            .background(ConsoleBackground())
             .ignoresSafeArea(.container, edges: .top)
         }
     }
 
-    /// 两种容器共用标题、说明、按钮与原有文本样式。
+    /// 两种容器共用图标、标题、说明与按钮。
     @ViewBuilder
     private var content: some View {
         if let symbol {
             AppSymbolImage(name: symbol)
-                .font(.system(size: 58, weight: .light))
+                .font(.system(size: 44, weight: .regular))
                 .frame(width: 128, height: 100)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(WindowTheme.current.accent)
+                .shadow(color: WindowTheme.current == .neon ? WindowTheme.current.accent.opacity(0.4) : .clear, radius: 8)
+                .background {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(LinearGradient.repositoryBar)
+                        .frame(width: 88, height: 88)
+                }
                 .accessibilityHidden(true)
         }
 
         // 容器的中心对齐到标题中心以上 32 处，标题因此比容器中心低 32
         Text(title)
-            .font(.system(size: 18))
-            .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.primary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 8)
             .alignmentGuide(.emptyStateTitle) { $0[VerticalAlignment.center] - 32 }
@@ -68,7 +74,7 @@ struct EmptyStateView<Actions: View>: View {
         // 说明为空时同样占一行，按钮行与标题之间隔着这一行
         Text(message)
             .font(.system(size: 13))
-            .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+            .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 20)
             .accessibilityHidden(message.isEmpty)

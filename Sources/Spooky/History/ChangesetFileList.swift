@@ -66,6 +66,7 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
             ScrollView {
                 content(proxy: proxy)
             }
+            .background(WindowTheme.current.surface)
         }
     }
 
@@ -79,7 +80,7 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
         let selectionColor = NSColor.listSelection(
             emphasized: emphasized,
             key: appearsActive,
-            background: .windowBackgroundColor
+            background: WindowTheme.current.surfaceColor
         )
 
         return LazyVStack(alignment: .leading, spacing: 0) {

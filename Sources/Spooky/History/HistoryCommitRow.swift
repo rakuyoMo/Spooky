@@ -146,9 +146,7 @@ extension HistoryCommitRow {
         }
     }
 
-    /// 中号双行：作者头像在左；右侧上行为作者、引用、日期与箭头位，下行为短哈希、标题与箭头正下方的签名按钮。
-    ///
-    /// 作者名先于引用取得宽度，放不下的引用先折成 “…”；箭头位始终占 12 pt，有没有箭头日期都在同一列。
+    /// 中号双行：首行显示标题、引用与同步箭头，次行显示短哈希、作者、日期和签名。
     private var mediumLayout: some View {
         HStack(spacing: Self.spacing) {
             InitialsAvatar(name: commit.author, email: commit.authorEmail, size: 32)
@@ -157,22 +155,20 @@ extension HistoryCommitRow {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    HStack(spacing: 8) {
-                        author
-                            .layoutPriority(0.6)
-
-                        badges
-                        Spacer(minLength: 0)
-                        date
-                    }
-
+                    Text(commit.subject)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    badges
                     arrow
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     hash
-                    Text(commit.subject).lineLimit(1)
+                        .fixedSize()
+                    author
                     Spacer(minLength: 0)
+                    date
                     signatureButton
                 }
             }
@@ -193,7 +189,7 @@ extension HistoryCommitRow {
         selected && emphasized
     }
 
-    /// 作者、短哈希与日期的颜色。
+    /// 作者、日期与弱化文字的颜色。
     private var secondaryText: Color {
         showsSelectedColors && !isDimmed ? Self.selectedText : Self.dimmedText
     }
@@ -208,8 +204,8 @@ extension HistoryCommitRow {
     /// 哈希使用等宽字体，动作仍使用完整 ID。
     private var hash: some View {
         Text(commit.shortID)
-            .font(.system(size: small ? 10 : 12, design: .monospaced))
-            .foregroundStyle(secondaryText)
+            .font(.system(size: small ? 10 : 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(isDimmed || showsSelectedColors ? secondaryText : WindowTheme.current.accent)
     }
 
     /// 列表按日期格式偏好显示提交人日期，完整两种日期在详情中展示。
@@ -225,7 +221,7 @@ extension HistoryCommitRow {
         isHead || !references.isEmpty
     }
 
-    /// 引用标记：小号行里先于作者与标题取得宽度，中号行里让给作者，日期仍最先。小号行里距短哈希 4 pt。
+    /// 小号行的标记优先于标题，中号行与标题分配首行宽度。
     @ViewBuilder
     private var badges: some View {
         if hasBadges {
@@ -236,7 +232,7 @@ extension HistoryCommitRow {
                 signatures: signatures
             )
             .padding(.leading, small ? 4 : 0)
-            .layoutPriority(0.5)
+            .layoutPriority(small ? 0.5 : 0)
         }
     }
 
@@ -272,8 +268,8 @@ extension HistoryCommitRow {
             )
     }
 
-    /// 图的宽度：每列 10 pt，另加 7 pt。
+    /// 图的宽度：每列 14 pt，另加 9 pt。
     private static func graphWidth(_ graph: CommitGraphRow) -> CGFloat {
-        CGFloat(graph.columnCount) * 10 + 7
+        CGFloat(graph.columnCount) * 14 + 9
     }
 }

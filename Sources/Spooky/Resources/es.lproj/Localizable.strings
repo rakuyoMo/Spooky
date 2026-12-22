@@ -1826,6 +1826,12 @@
 "appearance.system" = "Automático";
 "appearance.light" = "Claro";
 "appearance.dark" = "Oscuro";
+"appearance.palette.label" = "Tema de ventana:";
+"appearance.palette.graphite" = "Grafito";
+"appearance.palette.sage" = "Salvia";
+"appearance.palette.sand" = "Arena";
+"appearance.palette.dusk" = "Ocaso";
+"appearance.palette.neon" = "Neón";
 "settings.appearance" = "Apariencia";
 "settings.gitConfig" = "Configuración de Git";
 "settings.integration" = "Integración";

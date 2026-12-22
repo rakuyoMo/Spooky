@@ -1826,6 +1826,12 @@
 "appearance.system" = "Automatisch";
 "appearance.light" = "Hell";
 "appearance.dark" = "Dunkel";
+"appearance.palette.label" = "Fensterdesign:";
+"appearance.palette.graphite" = "Graphit";
+"appearance.palette.sage" = "Salbei";
+"appearance.palette.sand" = "Sand";
+"appearance.palette.dusk" = "Abendrot";
+"appearance.palette.neon" = "Neon";
 "settings.appearance" = "Erscheinungsbild";
 "settings.gitConfig" = "Git-Konfiguration";
 "settings.integration" = "Integration";

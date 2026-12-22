@@ -13,7 +13,7 @@ struct BookmarkRepositoryDetailView: View {
     /// 选中的仓库书签。
     let bookmark: Bookmark
 
-    /// 头部固定 52 pt，表格可滚动。
+    /// 头部固定 68 pt，表格可滚动。
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -28,7 +28,7 @@ struct BookmarkRepositoryDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(WindowTheme.current.surface)
     }
 
     /// 详情里的日期时间：今天写成 “Today at 2:57 PM”，其它日子写长日期加时间，如 “October 20, 2026 at 10:00 AM”。
@@ -46,24 +46,25 @@ struct BookmarkRepositoryDetailView: View {
 // MARK: - Layout
 
 extension BookmarkRepositoryDetailView {
-    /// 32 pt 图标与次级色的仓库名。
+    /// 仓库图标与名称。
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             Image(systemName: bookmark.symbolName)
-                .font(.system(size: 22))
-                .frame(width: 32, height: 32)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(WindowTheme.current.accent)
+                .frame(width: 38, height: 38)
+                .background(WindowTheme.current.accent.opacity(0.1), in: .rect(cornerRadius: 10))
                 .accessibilityHidden(true)
 
             Text(bookmark.displayName)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 18, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
 
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-        .frame(height: 52)
+        .frame(height: 68)
     }
 
     /// 按读取状态排出各行；读到之前只有书签自己的位置与最近打开时间。

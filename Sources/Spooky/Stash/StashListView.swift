@@ -38,7 +38,8 @@ extension StashListView {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 读取失败、没有储藏、搜索无结果与列表各有明确状态；第一次读取完成前显示读取中。

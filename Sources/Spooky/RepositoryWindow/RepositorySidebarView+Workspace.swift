@@ -39,7 +39,7 @@ extension RepositorySidebarView {
                     RepositoryDropTarget(session: session, destination: .workingCopy, request: request)
                 )
 
-            Label(AppLocalization.text("history.title"), systemImage: "clock").tag("history")
+            Label(AppLocalization.text("history.title"), systemImage: "clock.fill").tag("history")
 
             // 工作区文件拖到这里保存部分储藏
             stashes
@@ -54,7 +54,7 @@ extension RepositorySidebarView {
             }
             .tag("pullRequests")
 
-            Label(AppLocalization.text("review.title"), systemImage: "arrow.left.arrow.right.circle")
+            Label(AppLocalization.text("review.title"), systemImage: "arrow.left.arrow.right.circle.fill")
                 .tag("branchesReview")
 
             // 视图设置打开 Show Reflog 时才显示
@@ -80,7 +80,7 @@ extension RepositorySidebarView {
             Label {
                 Text(AppLocalization.text("workspace.title"))
             } icon: {
-                Image(systemName: "folder")
+                Image(systemName: "folder.fill")
                     .modifier(SidebarWorkingCopyProgress(session: session))
             }
 
@@ -103,7 +103,7 @@ extension RepositorySidebarView {
     /// 储藏入口；视图设置打开时带储藏个数，样式与工作区的改动数相同。
     private var stashes: some View {
         HStack {
-            Label(AppLocalization.text("stash.title"), systemImage: "tray.full")
+            Label(AppLocalization.text("stash.title"), systemImage: "tray.full.fill")
             Spacer(minLength: 4)
 
             if showsStashCount, session.stashes.isLoaded {

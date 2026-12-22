@@ -1826,6 +1826,12 @@
 "appearance.system" = "自动";
 "appearance.light" = "浅色";
 "appearance.dark" = "深色";
+"appearance.palette.label" = "界面主题：";
+"appearance.palette.graphite" = "石墨灰";
+"appearance.palette.sage" = "鼠尾草";
+"appearance.palette.sand" = "暖砂";
+"appearance.palette.dusk" = "暮紫";
+"appearance.palette.neon" = "霓虹";
 "settings.appearance" = "外观";
 "settings.gitConfig" = "Git 配置";
 "settings.integration" = "集成";

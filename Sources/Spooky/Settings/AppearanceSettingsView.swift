@@ -2,11 +2,11 @@ import SwiftUI
 
 // MARK: - AppearanceSettingsView
 
-/// Appearance 页：跟随系统、浅色、深色三张缩略图，点一张即切换整个 App 的外观；下方一行预览并选择应用图标。
+/// Appearance 页：跟随系统、浅色、深色三张缩略图，点一张即切换整个 App 的外观；下方选择窗口配色与应用图标。
 struct AppearanceSettingsView: View {
     /// 当前外观的 `rawValue`；与快捷操作的外观项读写同一个偏好。
     @AppStorage(AppAppearance.key)
-    private var selection = AppAppearance.system.rawValue
+    private var selection = AppAppearance.dark.rawValue
 
     /// 右对齐的标签与 510 pt 宽控件列里从左缘起的缩略图选择器，下方是应用图标一行。
     var body: some View {
@@ -26,8 +26,48 @@ struct AppearanceSettingsView: View {
                 }
             }
 
+            SettingsRow(AppLocalization.text("appearance.palette.label"), alignment: .center) {
+                HStack(spacing: 6) {
+                    ForEach(WindowTheme.allCases, id: \.self) { theme in
+                        SettingsThumbnailOption(title: theme.title, isSelected: WindowTheme.current == theme) {
+                            WindowTheme.current = theme
+                        } thumbnail: {
+                            ThemeThumbnail(theme: theme)
+                        }
+                    }
+                }
+            }
+
             AppIconSettingsRow()
         }
+    }
+}
+
+// MARK: - ThemeThumbnail
+
+/// 用背景、分栏、节点与选中行预览当前深浅外观下的配色。
+private struct ThemeThumbnail: View {
+    /// 当前选项的配色。
+    let theme: WindowTheme
+
+    /// 缩略图取与历史列表相同的颜色。
+    var body: some View {
+        HStack(spacing: 0) {
+            theme.panel.frame(width: 19)
+            VStack(spacing: 3) {
+                ForEach(0 ..< 3) { index in
+                    HStack(spacing: 5) {
+                        Circle().fill(theme.accent).frame(width: 6, height: 6)
+                        Capsule().fill(index == 1 ? Color.white : theme.accent).frame(height: 3)
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: 12)
+                    .background(index == 1 ? theme.selection : .clear, in: .rect(cornerRadius: 3))
+                }
+            }
+            .padding(.horizontal, 5)
+        }
+        .background(theme.surface)
     }
 }
 

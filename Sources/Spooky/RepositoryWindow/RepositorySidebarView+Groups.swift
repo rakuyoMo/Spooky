@@ -173,6 +173,8 @@ extension RepositorySidebarView {
         } header: {
             // 列表给标题留出的左边距是 14 pt，再让出 6 pt
             header()
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(WindowTheme.current.accent)
                 .padding(.leading, 6)
         }
     }

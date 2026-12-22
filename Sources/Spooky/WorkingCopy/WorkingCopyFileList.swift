@@ -87,7 +87,14 @@ struct WorkingCopyFileList: NSViewRepresentable {
     }
 
     /// 数据或显示选项变化才重建树，普通选区变化不打断键盘焦点；提交成功后列表接过焦点。
-    func updateNSView(_: NSScrollView, context: Context) {
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let surface = WindowTheme.current.surfaceColor
+        if scroll.backgroundColor != surface {
+            scroll.backgroundColor = surface
+            (scroll.documentView as? NSTableView)?.backgroundColor = surface
+            scroll.documentView?.needsDisplay = true
+        }
+
         let listing = WorkingCopyListing(
             mode: session.listMode,
             showsIgnored: showsIgnored,

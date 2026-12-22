@@ -1826,6 +1826,12 @@
 "appearance.system" = "자동";
 "appearance.light" = "라이트";
 "appearance.dark" = "다크";
+"appearance.palette.label" = "화면 테마:";
+"appearance.palette.graphite" = "흑연";
+"appearance.palette.sage" = "세이지";
+"appearance.palette.sand" = "모래";
+"appearance.palette.dusk" = "황혼";
+"appearance.palette.neon" = "네온";
 "settings.appearance" = "모양";
 "settings.gitConfig" = "Git 구성";
 "settings.integration" = "통합";

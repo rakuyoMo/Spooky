@@ -100,7 +100,8 @@ struct FileHistoryTimelineView: View {
         .font(.system(size: 13))
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 子模块与空结果显示说明，否则显示按月分组的时间线。

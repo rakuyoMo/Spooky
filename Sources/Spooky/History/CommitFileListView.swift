@@ -163,7 +163,8 @@ struct CommitFileListView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 短哈希按钮：点开版本选择器，双击其中一个提交换成它的整页详情。

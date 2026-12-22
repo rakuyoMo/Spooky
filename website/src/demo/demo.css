@@ -9,10 +9,10 @@
 /* MARK: 外层与颜色 */
 
 .sd {
-    --sd-bg: #292929;
-    --sd-list: #2a2827;
+    --sd-bar-tint: linear-gradient(90deg, color-mix(in srgb, var(--sd-graphite_accent) 11%, transparent), transparent);
+    --sd-bg: var(--sd-graphite_surface);
+    --sd-list: var(--sd-graphite_surface);
     --sd-toolbar: #333031;
-    --sd-side: #2c2928;
     --sd-side-selected: #4a4846;
     --sd-separator: #363636;
     --sd-field: #393939;
@@ -45,7 +45,6 @@
     --sd-bg: #fff;
     --sd-list: #fff;
     --sd-toolbar: #fff;
-    --sd-side: #eee;
     --sd-side-selected: #d7d7d7;
     --sd-separator: #e5e5e5;
     --sd-field: #f2f2f2;
@@ -135,7 +134,11 @@
     user-select: none;
 }
 
-.sd-window:is([data-view='history'], [data-view='stashes'], [data-view='requests']) {
+.sd-window[data-view='history'] {
+    --sd-mid: clamp(315px, 45cqw - 117px, 459px);
+}
+
+.sd-window:is([data-view='stashes'], [data-view='requests']) {
     --sd-mid: 320px;
 }
 
@@ -249,7 +252,7 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    background: var(--sd-side);
+    background: var(--sd-graphite_surface);
     box-shadow: inset -1px 0 var(--sd-separator);
 }
 
@@ -288,9 +291,9 @@
 
 .sd-side-head {
     padding: 14px 20px 4px;
-    color: var(--sd-text-3);
+    color: var(--sd-graphite_accent);
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 .sd-side-head:first-child {
@@ -314,7 +317,7 @@
 .sd-sidebar .sd-row .sd-icon {
     width: 20px;
     height: 20px;
-    color: var(--sd-accent);
+    color: var(--sd-graphite_accent);
 }
 
 .sd-sidebar .sd-row.is-selected {
@@ -638,6 +641,10 @@
 
 /* 常规版式隐藏或悬浮侧边栏时，主内容占满宽度，工具栏按两栏内容排布。 */
 @container sd (width >= 820px) {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating])[data-view='history'] {
+        --sd-mid: clamp(432px, 45cqw, 480px);
+    }
+
     .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) {
         grid-template-columns: var(--sd-mid, 400px) minmax(0, 1fr);
         grid-template-areas:
@@ -716,6 +723,13 @@
     font-size: 12px;
 }
 
+.sd-bar,
+.sd-diff-head,
+.sd-detail-head,
+.sd-diff-foot {
+    background: var(--sd-bar-tint) var(--sd-graphite_panel);
+}
+
 .sd-bar {
     display: flex;
     flex: none;
@@ -733,7 +747,8 @@
 }
 
 .sd-branch-name {
-    color: var(--sd-text-2);
+    color: var(--sd-graphite_accent);
+    font-weight: 600;
     padding-inline-start: 2px;
 }
 
@@ -744,11 +759,12 @@
 }
 
 .sd-branch-upstream {
-    color: var(--sd-text-3);
+    color: var(--sd-text-2);
 }
 
 .sd-commit {
     display: flex;
+    background: var(--sd-bar-tint);
     flex: none;
     flex-direction: column;
     gap: 10px;
@@ -758,7 +774,7 @@
 .sd-field {
     position: relative;
     display: block;
-    border-radius: 6px;
+    border-radius: 9px;
     background: var(--sd-field);
 }
 
@@ -928,6 +944,11 @@
 
 .sd-button:disabled {
     color: var(--sd-text-3);
+}
+
+.sd-button[data-action="commit"]:enabled {
+    background: var(--sd-graphite_selection);
+    color: white;
 }
 
 .sd-default,
@@ -1186,6 +1207,7 @@
 
 .sd-hunk-head {
     display: flex;
+    background: color-mix(in srgb, var(--sd-graphite_accent) 7.5%, var(--sd-graphite_panel));
     align-items: center;
     gap: 6px;
     min-height: 32px;
@@ -1321,19 +1343,24 @@
 }
 
 .sd-empty {
+    background: var(--sd-graphite_surface);
     display: grid;
     flex: 1;
     align-content: center;
     justify-items: center;
     gap: 12px;
-    color: var(--sd-text-3);
-    font-size: 15px;
+    color: var(--sd-text);
+    font-size: 18px;
+    font-weight: 600;
 }
 
 .sd-empty-icon {
-    width: 56px;
-    height: 56px;
-    opacity: 0.7;
+    width: 88px;
+    height: 88px;
+    padding: 22px;
+    border-radius: 14px;
+    background: var(--sd-bar-tint);
+    color: var(--sd-graphite_accent);
 }
 
 /* 语法着色：类别与 App 主题里的颜色一一对应 */
@@ -1430,7 +1457,8 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    color: var(--sd-text-2);
+    color: var(--sd-graphite_accent);
+    font-weight: 600;
     font-size: 13px;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1509,6 +1537,11 @@
     white-space: nowrap;
 }
 
+.sd-author {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .sd-author,
 .sd-date {
     color: var(--sd-text-2);
@@ -1529,8 +1562,14 @@
 
 .sd-hash {
     flex: none;
-    color: var(--sd-text-2);
-    font: 12px var(--sd-mono);
+    color: var(--sd-graphite_accent);
+    font: 500 12px var(--sd-mono);
+}
+
+.sd-row-top .sd-subject {
+    margin-inline-end: auto;
+    font-size: 13px;
+    font-weight: 500;
 }
 
 .sd-subject {
@@ -1581,7 +1620,7 @@
 }
 
 .sd-history-list .sd-row.is-selected {
-    background: var(--sd-accent);
+    background: var(--sd-graphite_selection);
     color: var(--sd-accent-text);
 }
 
@@ -1604,8 +1643,8 @@
 }
 
 .sd-dot {
-    fill: var(--sd-repository_history_commit_bubble_bg_color);
-    stroke: var(--sd-repository_history_commit_bubble_border_color);
+    fill: var(--sd-graphite_surface);
+    stroke: var(--sd-graphite_accent);
 }
 
 .sd-graph .l0 {
@@ -1613,7 +1652,7 @@
 }
 
 .sd-graph .l1 {
-    stroke: var(--sd-blue_history_graph_line_color);
+    stroke: var(--sd-graphite_accent);
 }
 
 .sd-graph .l2 {
@@ -1652,15 +1691,16 @@
 
 .sd-detail-head code {
     flex: 1;
-    color: var(--sd-text-2);
-    font: 14px var(--sd-font);
+    color: var(--sd-graphite_accent);
+    font: 600 13px var(--sd-mono);
 }
 
 .sd-meta {
     position: relative;
     display: flex;
     gap: 16px;
-    padding: 10px 20px 16px 22px;
+    padding: 12px 20px;
+    background: var(--sd-graphite_panel);
     box-shadow: inset 0 -1px var(--sd-separator);
 }
 
@@ -1676,13 +1716,13 @@
 }
 
 .sd-meta dt {
-    color: var(--sd-text-3);
+    color: var(--sd-text-2);
     text-align: end;
 }
 
 .sd-meta dd {
     overflow: hidden;
-    color: var(--sd-text-2);
+    color: var(--sd-text);
     text-overflow: ellipsis;
     white-space: nowrap;
     user-select: text;
@@ -1755,7 +1795,8 @@
 
 .sd-message {
     padding: 24px 22px;
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 500;
     white-space: pre-wrap;
     user-select: text;
 }

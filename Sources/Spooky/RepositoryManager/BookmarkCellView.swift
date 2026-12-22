@@ -221,7 +221,7 @@ extension BookmarkCellView {
     private func configureViews() {
         let icon = NSImageView()
         icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = .controlAccentColor
         imageView = icon
 
         let name = BookmarkNameField(labelWithString: "")

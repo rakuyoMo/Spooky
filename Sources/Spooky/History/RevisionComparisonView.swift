@@ -76,7 +76,8 @@ struct RevisionComparisonView: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 目标独有的提交，滚到最后一行时续载；单击选中，双击打开提交详情。第一页读出之前显示读取中。

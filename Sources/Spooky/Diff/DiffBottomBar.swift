@@ -42,7 +42,8 @@ struct DiffBottomBar: View {
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
         .frame(height: 32)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 左侧显示开关组成固定宽度的一组。

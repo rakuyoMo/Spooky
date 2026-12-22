@@ -33,7 +33,7 @@ const groupHeight = 30;
 const badgeLimit = 300;
 
 /** 历史一栏在宽版式里的宽度，估算徽标放得下几个时用。 */
-const columnWidth = 320;
+const columnWidth = 459;
 
 /** 中间一栏：所看范围与显示选项、提交列表。 */
 export function renderHistoryColumn({ text }: RenderContext): string {
@@ -182,7 +182,7 @@ export function commitDetail(
 
 // MARK: - Commit Row
 
-/** 一个提交行：提交图、头像，上一行是作者、引用与日期，下一行是短标识与标题。 */
+/** 一个提交行：提交图、头像，上一行是标题和引用，下一行是短标识、作者与日期。 */
 function commitRow(
     context: RenderContext,
     commit: CommitData,
@@ -192,12 +192,14 @@ function commitRow(
     const { state, data, text } = context;
     const selected = state.selectedCommit === commit.hash;
     const isHead = headBranch(state).hash === commit.hash;
-    const graphWidth = graph ? columnCount(graph) * 10 + 7 : 0;
+    const graphWidth = graph ? columnCount(graph) * 14 + 9 : 0;
     const author = commit.author[0];
     const date = formatDate(commit.committer, 'short', text.lang);
 
-    // 作者、日期与两侧间距之外剩下的宽度留给徽标
-    const available = columnWidth - 98 - graphWidth - textWidth(author, 12) - textWidth(date, 12) - 16;
+    // 长标题和引用平分首行，短标题余下的空间供引用使用
+    const subject = subjectOf(commit.message);
+    const width = columnWidth - 98 - graphWidth;
+    const available = width - Math.min(width / 2, textWidth(subject, 13));
 
     const arrow = flags.unpushed
         ? `<span class="sd-arrow" role="img" aria-label="${esc(text.t('history.unpushed'))}">↑</span>`
@@ -208,11 +210,11 @@ function commitRow(
         `tabindex="${flags.focusable ? 0 : -1}" data-action="select-commit" data-arg="${commit.hash}" ` +
         `style="--g:${graphWidth}px">` +
         `${graph ? commitGraph(graph) : ''}${avatar(author, 32)}` +
-        `<span class="sd-row-text"><span class="sd-row-top"><span class="sd-author">${esc(author)}</span>` +
+        `<span class="sd-row-text"><span class="sd-row-top"><span class="sd-subject">${esc(subject)}</span>` +
         `${fittedBadges(isHead, decorations(state, data, commit.hash), Math.min(badgeLimit, available))}` +
-        `<span class="sd-date">${esc(date)}</span>${arrow}</span>` +
+        `${arrow}</span>` +
         `<span class="sd-row-bottom"><code class="sd-hash" translate="no">${esc(commit.hash.slice(0, 8))}</code>` +
-        `<span class="sd-subject">${esc(subjectOf(commit.message))}</span></span></span></div>`
+        `<span class="sd-author">${esc(author)}</span><span class="sd-date">${esc(date)}</span></span></span></div>`
     );
 }
 
@@ -255,18 +257,18 @@ function refBadges(isHead: boolean, decorated: readonly Decoration[]): string {
 
 /** 提交行的图：先画线段，圆点最后盖在线上。 */
 function commitGraph(row: GraphRow): string {
-    const width = columnCount(row) * 10 + 7;
+    const width = columnCount(row) * 14 + 9;
 
     const paths = row.segments.map((segment) => {
-        const x0 = segment.start * 10 + 7;
-        const x1 = segment.end * 10 + 7;
+        const x0 = segment.start * 14 + 9;
+        const x1 = segment.end * 14 + 9;
         const y0 = segment.startsAtCommit ? dotCenter : 0;
         const y1 = segment.endsAtCommit ? dotCenter : rowHeight;
 
         return `<path class="l${segment.line % 10}" d="${curve(x0, y0, x1, y1)}"/>`;
     });
 
-    const dot = `<circle class="sd-dot" cx="${row.column * 10 + 7}" cy="${dotCenter}" r="4.25"/>`;
+    const dot = `<circle class="sd-dot" cx="${row.column * 14 + 9}" cy="${dotCenter}" r="4.25"/>`;
 
     return (
         `<svg class="sd-graph" width="${width}" height="${rowHeight}" viewBox="0 0 ${width} ${rowHeight}" aria-hidden="true">` +
@@ -278,10 +280,10 @@ function commitGraph(row: GraphRow): string {
 function passingGraph(next: GraphRow | undefined): string {
     const passing = next?.segments.filter((segment) => !segment.startsAtCommit) ?? [];
     const columns = Math.max(1, ...passing.map((segment) => segment.start + 1));
-    const width = columns * 10 + 7;
+    const width = columns * 14 + 9;
 
     const paths = passing.map((segment) => {
-        const x = segment.start * 10 + 7;
+        const x = segment.start * 14 + 9;
 
         return `<path class="l${segment.line % 10}" d="M${x} 0V${groupHeight}"/>`;
     });
@@ -308,7 +310,7 @@ function curve(x0: number, y0: number, x1: number, y1: number): string {
 
 // MARK: - Metadata
 
-/** 元信息：标签右对齐、值用次要色，右边是作者的大头像；右上角的三角收起或展开提交者与各个哈希。 */
+/** 元信息：标签右对齐、值用主要文字色，右边是作者的大头像；右上角的三角收起或展开提交者与各个哈希。 */
 function metadata(context: RenderContext, commit: CommitData, refs: string): string {
     const { text, ui } = context;
     const expanded = !ui.metadataCollapsed;
@@ -333,8 +335,8 @@ function metadata(context: RenderContext, commit: CommitData, refs: string): str
     // 提交者与作者不是同一个人时，提交者的头像排在作者前面
     const avatars =
         commit.committer[1].toLowerCase() === commit.author[1].toLowerCase()
-            ? avatar(commit.author[0], 80)
-            : `${avatar(commit.committer[0], 80)}${avatar(commit.author[0], 80)}`;
+            ? avatar(commit.author[0], 40)
+            : `${avatar(commit.committer[0], 40)}${avatar(commit.author[0], 40)}`;
 
     const toggle = button({
         action: 'toggle-metadata',

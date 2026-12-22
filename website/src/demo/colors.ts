@@ -15,6 +15,10 @@ interface ColorValue {
 
 /** 演示窗口用到的命名颜色。 */
 const namedKeys = [
+    'graphite_accent',
+    'graphite_surface',
+    'graphite_panel',
+    'graphite_selection',
     'general_info_background_color',
     'sidebarBadgeBackgroundColor',
     'blue_badge_background_color',
@@ -36,7 +40,6 @@ const namedKeys = [
     'repository_pullrequests_state_closed_color',
     'repository_pullrequests_state_merged_color',
     'gray_history_graph_line_color',
-    'blue_history_graph_line_color',
     'pink_history_graph_line_color',
     'green_history_graph_line_color',
     'yellow_history_graph_line_color',
@@ -45,8 +48,6 @@ const namedKeys = [
     'red_history_graph_line_color',
     'teal_history_graph_line_color',
     'purple_history_graph_line_color',
-    'repository_history_commit_bubble_bg_color',
-    'repository_history_commit_bubble_border_color',
     'avatar_background_color',
 ] as const;
 

@@ -1826,6 +1826,12 @@
 "appearance.system" = "自動";
 "appearance.light" = "ライト";
 "appearance.dark" = "ダーク";
+"appearance.palette.label" = "画面テーマ：";
+"appearance.palette.graphite" = "グラファイト";
+"appearance.palette.sage" = "セージ";
+"appearance.palette.sand" = "サンド";
+"appearance.palette.dusk" = "夕暮れ";
+"appearance.palette.neon" = "ネオン";
 "settings.appearance" = "外観";
 "settings.gitConfig" = "Git 設定";
 "settings.integration" = "連携";

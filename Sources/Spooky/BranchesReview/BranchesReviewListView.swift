@@ -221,7 +221,8 @@ private struct BranchesReviewHeader: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 基准分支的弹出按钮；表头放不下时先截断它。

@@ -13,7 +13,7 @@ enum DeveloperPreferences {
     static let autoReloadKey = "autoReloadRepository"
 
     /// Reset User Defaults 保留的数据：书签与最近打开列表的清空时间、身份档案、托管账号、远端地址与账号的关联、
-    /// 服务器仓库的本机位置（含迁移前只记手动指定文件夹的旧记录）、工具栏的自定义按钮、其他终端的配置与常规版式的侧边栏呈现方式。
+    /// 服务器仓库的本机位置（含迁移前只记手动指定文件夹的旧记录）、工具栏的自定义按钮、其他终端的配置与常规版式的侧边栏呈现方式、界面主题。
     @MainActor
     static let dataKeys = [
         RepositoryBookmarks.key,
@@ -26,6 +26,7 @@ enum DeveloperPreferences {
         CustomToolbarButtonStore.key,
         CustomTerminal.key,
         SidebarPresentation.key,
+        WindowTheme.key,
     ]
 
     /// 文件监听与轮询发现变化时是否刷新仓库。

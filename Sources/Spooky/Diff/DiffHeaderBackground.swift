@@ -29,6 +29,7 @@ struct DiffHeaderBackground: NSViewRepresentable {
 
     /// 吸顶状态只改变边线绘制，不改变布局。
     func updateNSView(_ view: DiffHeaderBackgroundView, context _: Context) {
+        view.theme = WindowTheme.current
         view.showsTopBorder = showsTopBorder
         view.needsDisplay = true
     }
@@ -38,6 +39,9 @@ struct DiffHeaderBackground: NSViewRepresentable {
 
 /// 分隔线始终叠在 32 pt 矩形内部，动态系统色跟随外观。
 final class DiffHeaderBackgroundView: NSView {
+    /// 当前窗口的配色。
+    var theme = WindowTheme.graphite
+
     /// 顶线仅属于正常位置的后续块。
     var showsTopBorder = false
 
@@ -58,7 +62,9 @@ final class DiffHeaderBackgroundView: NSView {
 
     /// 先填满不透明底色，再绘制上下边线。
     override func draw(_: NSRect) {
-        NSColor.controlBackgroundColor.setFill()
+        theme.panelColor.setFill()
+        bounds.fill()
+        theme.accentColor.withAlphaComponent(0.075).setFill()
         bounds.fill()
         NSColor.separatorColor.setFill()
         for border in borders { border.fill() }

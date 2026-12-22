@@ -100,7 +100,8 @@ private struct BranchesReviewDetailHeader: View {
         .font(.system(size: 13))
         .padding(.horizontal, 20)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 冲突数的徽标按钮；点开列出冲突文件。

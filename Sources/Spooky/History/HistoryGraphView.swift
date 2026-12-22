@@ -8,8 +8,11 @@ import SwiftUI
 ///
 /// 提交行画出本行的线段与圆点；日期分组行只画从上一行穿到下一行的竖线。
 struct HistoryGraphView: NSViewRepresentable {
-    /// 10 pt 列距、2 pt 线宽与 7 pt 圆点的原生绘制。
+    /// 14 pt 列距、2 pt 线宽与 8 pt 圆点的原生绘制。
     final class GraphCanvas: NSView {
+        /// 当前节点和轨道的配色。
+        var theme = WindowTheme.graphite
+
         /// 提交行的模型；分组行为 nil。
         var row: CommitGraphRow?
 
@@ -35,12 +38,12 @@ struct HistoryGraphView: NSViewRepresentable {
         /// 线段换列时在中间三分之一使用贝塞尔过渡。
         override func draw(_: NSRect) {
             for segment in passing {
-                let x = CGFloat(segment.start) * 10 + 7
+                let x = CGFloat(segment.start) * 14 + 9
                 let path = NSBezierPath()
                 path.lineWidth = 2
                 path.move(to: NSPoint(x: x, y: 0))
                 path.line(to: NSPoint(x: x, y: bounds.height))
-                Self.color(of: segment).setStroke()
+                color(of: segment).setStroke()
                 path.stroke()
             }
 
@@ -50,11 +53,11 @@ struct HistoryGraphView: NSViewRepresentable {
 
             for segment in row.segments {
                 let start = NSPoint(
-                    x: CGFloat(segment.start) * 10 + 7,
+                    x: CGFloat(segment.start) * 14 + 9,
                     y: segment.startsAtCommit ? center : 0
                 )
                 let end = NSPoint(
-                    x: CGFloat(segment.end) * 10 + 7,
+                    x: CGFloat(segment.end) * 14 + 9,
                     y: segment.endsAtCommit ? center : bounds.height
                 )
                 let distance = (end.y - start.y) / 3
@@ -68,25 +71,35 @@ struct HistoryGraphView: NSViewRepresentable {
                     controlPoint2: NSPoint(x: end.x, y: end.y - distance * 1.5)
                 )
                 path.line(to: end)
-                Self.color(of: segment).setStroke()
+                color(of: segment).setStroke()
                 path.stroke()
             }
 
-            // 圆点最后覆盖连接线，外圈厚度为 1.5 pt。
+            // 发光描边围住实心底，遮住经过节点的轨道。
             let dot = NSBezierPath(
-                ovalIn: NSRect(x: CGFloat(row.column) * 10 + 3.5, y: center - 3.5, width: 7, height: 7)
+                ovalIn: NSRect(x: CGFloat(row.column) * 14 + 5, y: center - 4, width: 8, height: 8)
             )
+            NSGraphicsContext.saveGraphicsState()
+            if theme == .neon {
+                let glow = NSShadow()
+                glow.shadowColor = theme.accentColor.withAlphaComponent(0.6)
+                glow.shadowBlurRadius = 5
+                glow.shadowOffset = .zero
+                glow.set()
+            }
             dot.lineWidth = 3
-            AppPalette.nsColor("repository_history_commit_bubble_border_color").setStroke()
+            theme.accentColor.setStroke()
             dot.stroke()
-            AppPalette.nsColor("repository_history_commit_bubble_bg_color").setFill()
+            NSGraphicsContext.restoreGraphicsState()
+            theme.surfaceColor.setFill()
             dot.fill()
         }
 
         /// 十条泳道颜色按命名色循环，深浅外观由命名色自动切换。
-        private static func color(of segment: CommitGraphSegment) -> NSColor {
+        private func color(of segment: CommitGraphSegment) -> NSColor {
             let names = ["gray", "blue", "pink", "green", "yellow", "orange", "indigo", "red", "teal", "purple"]
-            return AppPalette.nsColor(names[segment.line % 10] + "_history_graph_line_color")
+            let lane = names[segment.line % 10]
+            return lane == "blue" ? theme.accentColor : AppPalette.nsColor(lane + "_history_graph_line_color")
         }
     }
 
@@ -102,7 +115,7 @@ struct HistoryGraphView: NSViewRepresentable {
     /// 画布宽度：提交行按本行的列数，分组行按穿过的最右一列，没有线穿过时也按一列排。
     var width: CGFloat {
         let columns = row?.columnCount ?? max(passing.map(\.start).max().map { $0 + 1 } ?? 0, 1)
-        return CGFloat(columns) * 10 + 7
+        return CGFloat(columns) * 14 + 9
     }
 
     /// 提交行的图。
@@ -128,7 +141,9 @@ struct HistoryGraphView: NSViewRepresentable {
 
     /// 分页只更新对应行的几何模型。
     func updateNSView(_ view: GraphCanvas, context _: Context) {
-        let changed = view.row != row || view.passing != passing || view.dotCenter != dotCenter
+        let changed = view.row != row || view.passing != passing || view.dotCenter != dotCenter || view.theme != WindowTheme
+            .current
+        view.theme = WindowTheme.current
 
         view.row = row
         view.passing = passing

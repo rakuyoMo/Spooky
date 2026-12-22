@@ -107,6 +107,7 @@ struct WorkingCopyCommitView: View {
             }
         }
         .coordinateSpace(.named(Self.coordinateSpace))
+        .background(LinearGradient.repositoryBar.opacity(0.55))
         .background(
             // 提交后正文区收起时，材质里的正文框与正文区按同一动画淡出
             HeaderMaterial(fields: materialFields)
@@ -421,10 +422,14 @@ extension WorkingCopyCommitView {
 
             if session.continuesSequence {
                 Button(AppLocalization.text("working.continue")) { session.continueSequence() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WindowTheme.current.selection)
                     .disabled(!session.canWrite)
                     .help(AppLocalization.text("commit.continueHelp"))
             } else {
                 Button(AppLocalization.text(session.amend ? "working.amend" : "working.commit")) { session.commit() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WindowTheme.current.selection)
                     .disabled(!session.canCommit)
                     .help(AppLocalization.text(session.amend ? "commit.amendHelp" : "commit.commitHelp"))
                     .accessibilityIdentifier("commit-button")
@@ -443,7 +448,7 @@ extension WorkingCopyCommitView {
     @ViewBuilder
     private func focusRing(_ isFocused: Bool) -> some View {
         if isFocused {
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: 9)
                 .stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
                 .allowsHitTesting(false)
         }

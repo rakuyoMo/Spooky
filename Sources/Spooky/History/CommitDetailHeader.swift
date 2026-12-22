@@ -16,8 +16,8 @@ struct CommitDetailBar: View {
     var body: some View {
         HStack {
             Text(commit.shortID)
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(WindowTheme.current.accent)
                 .textSelection(.enabled)
 
             Spacer()
@@ -34,7 +34,8 @@ struct CommitDetailBar: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 }
 
@@ -69,11 +70,11 @@ struct CommitMetadataView: View {
     /// 窗口的签名校验入口。
     let signatures: CommitSignatureStore
 
-    /// 展开时显示全部字段；没有保存过时展开。
+    /// 展开时显示全部字段；默认只显示作者、日期和引用。
     @AppStorage(Self.expandedKey)
-    private var expanded = true
+    private var expanded = false
 
-    /// 信息区上 8、下 4、左右 0，放在左右各 20 pt 的详情容器里；三角距顶、距右 8 pt。
+    /// 信息区上下各 12 pt，放在左右各 20 pt 的详情容器里；三角距顶、距右 8 pt。
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
@@ -86,10 +87,10 @@ struct CommitMetadataView: View {
 
             avatars
         }
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.vertical, 12)
         .padding(.horizontal, CommitDetailView.contentInset)
         .font(.system(size: 12))
+        .background(WindowTheme.current.panel)
         .overlay(alignment: .topTrailing) {
             DisclosureTriangleButton(isExpanded: $expanded)
                 .frame(width: 13, height: 13)
@@ -113,14 +114,14 @@ struct CommitMetadataView: View {
         return rows + Self.signatureRows(signature).map { .text(key: $0.key, value: $0.value) }
     }
 
-    /// 提交人头像在左、作者头像在右，各 80 pt；提交人邮箱与作者相同时只有作者头像。
+    /// 提交人头像在左、作者头像在右，各 40 pt；提交人邮箱与作者相同时只有作者头像。
     private var avatars: some View {
         HStack(spacing: 8) {
             if commit.committerEmail.caseInsensitiveCompare(commit.authorEmail) != .orderedSame {
-                InitialsAvatar(name: commit.committer, email: commit.committerEmail, size: 80)
+                InitialsAvatar(name: commit.committer, email: commit.committerEmail, size: 40)
             }
 
-            InitialsAvatar(name: commit.author, email: commit.authorEmail, size: 80)
+            InitialsAvatar(name: commit.author, email: commit.authorEmail, size: 40)
         }
         .padding(.trailing, 12)
     }
@@ -208,7 +209,7 @@ struct CommitMetadataView: View {
             + [("history.signingStatus", status)]
     }
 
-    /// 一行：标签用三级文字色；值用二级文字色，单行、可选中、尾部截断；
+    /// 一行：标签用次要文字色；值用主要文字色，单行、可选中、尾部截断；
     /// 引用行是高 16 的引用标记，按值一列的可用宽度排，放不下时才从第一个放不下的起折成 “…”。
     @ViewBuilder
     private func row(_ row: Row) -> some View {
@@ -218,7 +219,7 @@ struct CommitMetadataView: View {
                 label(key)
 
                 Text(value)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .textSelection(.enabled)
@@ -243,7 +244,7 @@ struct CommitMetadataView: View {
     /// 行首的标签：整列右对齐，按最长的标签定宽、不被压缩，详情窄时只截值。
     private func label(_ key: String) -> some View {
         Text(AppLocalization.text(key))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
             .gridColumnAlignment(.trailing)

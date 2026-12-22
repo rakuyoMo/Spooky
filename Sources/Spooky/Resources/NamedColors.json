@@ -598,5 +598,205 @@
       "hex": "#323232",
       "alpha": 0.4
     }
+  },
+  "console_accent": {
+    "light": {
+      "hex": "#006F7C",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#44F5F0",
+      "alpha": 1
+    }
+  },
+  "console_surface": {
+    "light": {
+      "hex": "#F7FBFC",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#060A0D",
+      "alpha": 1
+    }
+  },
+  "console_panel": {
+    "light": {
+      "hex": "#EFF6F7",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#0B1318",
+      "alpha": 1
+    }
+  },
+  "console_selection": {
+    "light": {
+      "hex": "#00687D",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#005B68",
+      "alpha": 1
+    }
+  },
+  "graphite_accent": {
+    "light": {
+      "hex": "#45617F",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#A1B1C4",
+      "alpha": 1
+    }
+  },
+  "graphite_surface": {
+    "light": {
+      "hex": "#F6F7F9",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#1C1F24",
+      "alpha": 1
+    }
+  },
+  "graphite_panel": {
+    "light": {
+      "hex": "#E9EDF1",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#252930",
+      "alpha": 1
+    }
+  },
+  "graphite_selection": {
+    "light": {
+      "hex": "#425E7C",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#405369",
+      "alpha": 1
+    }
+  },
+  "sage_accent": {
+    "light": {
+      "hex": "#396950",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#94BBA5",
+      "alpha": 1
+    }
+  },
+  "sage_surface": {
+    "light": {
+      "hex": "#F4F7F1",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#19221F",
+      "alpha": 1
+    }
+  },
+  "sage_panel": {
+    "light": {
+      "hex": "#E4ECE3",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#232F29",
+      "alpha": 1
+    }
+  },
+  "sage_selection": {
+    "light": {
+      "hex": "#416B56",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#365C4B",
+      "alpha": 1
+    }
+  },
+  "sand_accent": {
+    "light": {
+      "hex": "#825931",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#CFAC82",
+      "alpha": 1
+    }
+  },
+  "sand_surface": {
+    "light": {
+      "hex": "#F9F5EB",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#27231F",
+      "alpha": 1
+    }
+  },
+  "sand_panel": {
+    "light": {
+      "hex": "#F0E8DA",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#322D27",
+      "alpha": 1
+    }
+  },
+  "sand_selection": {
+    "light": {
+      "hex": "#805A37",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#705339",
+      "alpha": 1
+    }
+  },
+  "dusk_accent": {
+    "light": {
+      "hex": "#725B8B",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#B9A5D0",
+      "alpha": 1
+    }
+  },
+  "dusk_surface": {
+    "light": {
+      "hex": "#F7F5FA",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#211F2A",
+      "alpha": 1
+    }
+  },
+  "dusk_panel": {
+    "light": {
+      "hex": "#EBE7F1",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#2C2937",
+      "alpha": 1
+    }
+  },
+  "dusk_selection": {
+    "light": {
+      "hex": "#705486",
+      "alpha": 1
+    },
+    "dark": {
+      "hex": "#57456F",
+      "alpha": 1
+    }
   }
 }

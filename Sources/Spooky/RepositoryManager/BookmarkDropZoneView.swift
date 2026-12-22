@@ -16,21 +16,43 @@ struct BookmarkDropZoneView: View {
     @State
     private var target: DropKind?
 
-    /// 两栏与底部一行在详情区居中，底色与选中书签时的详情页相同。
+    /// 内容居中，窄窗口里两栏上下排，超出窗口高度时可滚动。
     var body: some View {
-        VStack(spacing: 20) {
-            // 先并排；并排放不下而上下排整个放得下时上下排；都放不下时仍并排，左右借用页边的留白
-            ViewThatFits {
-                sideBySide
-                stacked
-                sideBySide
-            }
+        ScrollView {
+            VStack(spacing: 28) {
+                VStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        branchGraph
+                        Image(systemName: "terminal")
+                            .font(.system(size: 56, weight: .medium))
+                            .foregroundStyle(WindowTheme.current.accent)
+                            .shadow(
+                                color: WindowTheme.current == .neon ? WindowTheme.current.accent.opacity(0.65) : .clear,
+                                radius: 12
+                            )
+                            .frame(width: 88, height: 88)
+                        branchGraph
+                            .rotationEffect(.degrees(180))
+                    }
+                    .frame(maxWidth: 520)
+                    .accessibilityHidden(true)
 
-            footer
+                    Text(AppLocalization.text("app.name"))
+                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    sideBySide
+                    stacked
+                }
+
+                footer
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .defaultScrollAnchor(.center, for: .alignment)
+        .background(ConsoleBackground())
         .dropDestination(for: URL.self) { urls, _ in
             let folders = urls.filter {
                 $0.isFileURL && ((try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false)
@@ -89,7 +111,34 @@ struct BookmarkDropZoneView: View {
         .buttonStyle(.link)
     }
 
-    /// 一栏：虚线框下面是两个与框同宽的按钮，栏宽至少 200 pt，按钮文字更长时随文字放宽。
+    /// 图标两侧的提交图，分支汇入靠近图标的主线。
+    private var branchGraph: some View {
+        let accent = WindowTheme.current.accent
+        return Canvas { context, size in
+            let width = size.width
+            let middle = size.height / 2
+            var lines = Path()
+            lines.move(to: CGPoint(x: 0, y: middle))
+            lines.addLine(to: CGPoint(x: width, y: middle))
+            lines.move(to: CGPoint(x: 0, y: middle - 22))
+            lines.addLine(to: CGPoint(x: width * 0.4, y: middle - 22))
+            lines.addCurve(
+                to: CGPoint(x: width * 0.77, y: middle),
+                control1: CGPoint(x: width * 0.6, y: middle - 22),
+                control2: CGPoint(x: width * 0.57, y: middle)
+            )
+            context.stroke(lines, with: .color(accent.opacity(0.45)), lineWidth: 1.5)
+
+            for (position, offset) in [(0.28, -22.0), (0.45, 0.0), (0.84, 0.0)] {
+                let node = CGRect(x: width * position - 4, y: middle + offset - 4, width: 8, height: 8)
+                context.fill(Path(ellipseIn: node), with: .color(accent))
+            }
+        }
+        .frame(height: 60)
+        .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .leading, endPoint: .trailing))
+    }
+
+    /// 一栏：虚线框下面是两个与框同宽的按钮，按钮文字较长时随文字放宽。
     ///
     /// - Parameter kind: 文件夹一栏添加本机或服务器仓库，地址一栏克隆 Git 或 SVN 仓库。
     private func column(_ kind: DropKind) -> some View {
@@ -100,6 +149,7 @@ struct BookmarkDropZoneView: View {
             switch kind {
             case .folder:
                 columnButton("bookmarks.add", identifier: "add-repository", action: manager.addRepositories)
+                    .buttonStyle(.borderedProminent)
                 columnButton(
                     "action.addRemote",
                     identifier: "add-remote-repository",
@@ -108,39 +158,57 @@ struct BookmarkDropZoneView: View {
 
             case .address:
                 columnButton("clone.menu", identifier: "clone-repository") { manager.cloneRepository() }
+                    .buttonStyle(.borderedProminent)
                 columnButton("svn.clone", identifier: "clone-svn-repository", action: manager.cloneSVNRepository)
             }
         }
+        .tint(WindowTheme.current.selection)
+        .controlSize(.large)
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(WindowTheme.current.panel)
+                .shadow(color: .black.opacity(0.07), radius: 12, y: 5)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(WindowTheme.current.accent.opacity(0.32))
+                .allowsHitTesting(false)
+        }
     }
 
-    /// 虚线圆角框：图标下面是两行 15 pt 的提示，上下各留 28 pt；理想宽度 200 pt，
-    /// 并排时随另一栏拉高，两个框一样大。
+    /// 拖放区用图标与标题区分两种操作，拖动经过时加深对应区域的底色与边线。
     ///
-    /// - Parameter kind: 决定图标、提示，以及拖动经过时是否换成强调色。
+    /// - Parameter kind: 文件夹或远端地址。
     private func dropZone(_ kind: DropKind) -> some View {
-        VStack(spacing: 8) {
+        let active = target == kind
+        let shape = RoundedRectangle(cornerRadius: 8)
+
+        return VStack(spacing: 5) {
             Image(systemName: kind.symbol)
-                .font(.system(size: 44, weight: .ultraLight))
-                .frame(height: 56)
+                .font(.system(size: 38, weight: .medium))
+                .foregroundStyle(WindowTheme.current.accent.gradient)
+                .frame(height: 52)
+                .padding(.bottom, 6)
                 .accessibilityHidden(true)
 
-            // 两行在同一段文字里，按默认行距排；栏宽不够时折行
-            Text(kind.prompt)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(kind.title)
+                .font(.system(size: 17, weight: .semibold))
+
+            Text(kind.subtitle)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
         }
-        .font(.system(size: 15))
-        .foregroundStyle(Color.primary.opacity(0.25))
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 28)
-        .frame(minWidth: 200, idealWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 24)
+        .frame(idealWidth: 228, maxWidth: .infinity, maxHeight: .infinity)
+        .background(WindowTheme.current.accent.opacity(active ? 0.16 : 0.055), in: shape)
         .overlay {
-            // 虚线 2 pt 粗、6 pt 实 8 pt 空，平时是 `bookmarks_drop_zone_border_color` 的灰色，拖动的内容与这一栏对应时换成强调色
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(
-                    target == kind ? Color.accentColor : AppPalette.color("bookmarks_drop_zone_border_color"),
-                    style: StrokeStyle(lineWidth: 2, dash: [6, 8])
-                )
+            shape.strokeBorder(
+                active ? WindowTheme.current.accent : AppPalette.color("bookmarks_drop_zone_border_color").opacity(0.4),
+                style: StrokeStyle(lineWidth: active ? 2 : 1, dash: [5, 5])
+            )
         }
         .accessibilityElement(children: .combine)
     }
@@ -178,18 +246,19 @@ private enum DropKind {
         }
     }
 
-    /// 框里的两行提示：先说拖进什么，再说会做什么。
-    var prompt: String {
+    /// 可拖入的内容。
+    var title: String {
         switch self {
-        case .folder:
-            AppLocalization.text("bookmarks.dropZone.folder.title")
-                + "\n"
-                + AppLocalization.text("bookmarks.dropZone.folder.subtitle")
+        case .folder: AppLocalization.text("bookmarks.dropZone.folder.title")
+        case .address: AppLocalization.text("bookmarks.dropZone.address.title")
+        }
+    }
 
-        case .address:
-            AppLocalization.text("bookmarks.dropZone.address.title")
-                + "\n"
-                + AppLocalization.text("bookmarks.dropZone.address.subtitle")
+    /// 放下时执行的操作。
+    var subtitle: String {
+        switch self {
+        case .folder: AppLocalization.text("bookmarks.dropZone.folder.subtitle")
+        case .address: AppLocalization.text("bookmarks.dropZone.address.subtitle")
         }
     }
 }

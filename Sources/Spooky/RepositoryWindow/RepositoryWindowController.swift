@@ -16,7 +16,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     private static let frameName = "Spooky.RepositoryWindow"
 
     /// 还没有记下宽度时，仓库视图外层侧边栏的宽度，不随窗口宽度变化。
-    static let repositorySidebarWidth: CGFloat = 428
+    static let repositorySidebarWidth: CGFloat = 260
 
     /// 历史的提交列表与提交详情所在内层分栏在常规版式下的 autosave 名称。
     private static let historySplitName = "Spooky.History"
@@ -791,7 +791,8 @@ extension RepositoryWindowController {
     /// 首次使用或恢复失败后内层分栏第一栏的尺寸，此后交给 NSSplitView 的 autosave 恢复；
     /// 分栏放进窗口之后才定位，否则列表会被压到分栏项的最小尺寸。
     ///
-    /// 常规版式里工作区的列表宽 400 pt，历史、文件历史、储藏、Reflog 与 Pull Requests 的列表宽 320 pt，
+    /// 常规版式里提交图最多占内层宽度的 45%，上限 480 pt。工作区的列表宽 400 pt，
+    /// 整页提交、文件历史、储藏、Reflog 与 Pull Requests 的列表宽 320 pt，
     /// Branches Review 的列表宽 420 pt；极窄版式里列表与详情各占一半的高度。
     private func positionInnerSplitIfNeeded() {
         guard
@@ -809,6 +810,7 @@ extension RepositoryWindowController {
         let width: CGFloat? =
             switch session.activeView {
             case .workingCopy: 400
+            case .history where !session.history.showsCommitPage: min(480, split.splitView.bounds.width * 0.45)
             case .history, .fileHistory, .stashes, .reflog, .pullRequests: 320
             case .branchesReview: 420
             default: nil

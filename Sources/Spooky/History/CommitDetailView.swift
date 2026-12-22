@@ -143,7 +143,7 @@ struct CommitDetailView: View {
 
         // 提交说明的文字容器横向 3、纵向 8，右侧另留 20，放在与头部相同的详情容器里
         Text(commit.message)
-            .font(.system(size: 13))
+            .font(.system(size: 14, weight: .medium))
             .lineSpacing(3)
             .textSelection(.enabled)
             .padding(.horizontal, 3)

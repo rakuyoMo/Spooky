@@ -66,7 +66,8 @@ extension ReflogListView {
         .font(.system(size: 13))
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(.bar)
+        .background(LinearGradient.repositoryBar)
+        .background(WindowTheme.current.panel)
     }
 
     /// 读取失败、首次读取、没有记录与列表各有明确状态。
