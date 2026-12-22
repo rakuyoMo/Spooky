@@ -358,8 +358,8 @@ extension RepositoryWindowController {
     }
 
     /// 换视图、换仓库或换显示方式后刷新工具栏：侧边栏开关、仓库管理入口的选中状态、主机前缀、搜索框、跟随内层分栏的分隔符与各项的提示，
-    /// 再重新校验可用性。
-    func updateToolbarItems() {
+    /// 再重新校验可用性。侧边栏重新排版时，搜索仍过滤同一个视图，保留正在进行的编辑。
+    func updateToolbarItems(refreshSearch: Bool = true) {
         guard let toolbar = window?.toolbar else {
             return
         }
@@ -405,7 +405,7 @@ extension RepositoryWindowController {
                 item.isHidden = showsManager || session.superprojectLocation == nil
 
             case RepositoryToolbar.search:
-                if let item = item as? NSSearchToolbarItem {
+                if refreshSearch, let item = item as? NSSearchToolbarItem {
                     configureSearchItem(item)
                 }
 
@@ -653,10 +653,15 @@ extension RepositoryWindowController {
 // MARK: - Detail Separator
 
 extension RepositoryWindowController {
-    /// 跟随分隔符要跟的分栏与分隔线，以及是否显示：常规版式里侧边栏展开且当前视图有内层分栏时，显示并跟内层分栏的第一条分隔线；
+    /// 跟随分隔符要跟的分栏与分隔线，以及是否显示：固定侧边栏展开且当前视图有内层分栏时，按详情宽度决定是否显示，并跟内层第一条分隔线；
     /// 其余时候隐藏，停在外层分栏末尾之后并不存在的那条分隔线上，不与侧边栏分隔符跟同一条。
     /// 窗口换成整页或极窄版式、没有外层分栏时为 nil。
     private var detailSeparatorTarget: (splitView: NSSplitView, divider: Int, isShown: Bool)? {
+        // 悬浮侧边栏即使展开，也没有参与窗口标题栏排版的外层分栏。
+        guard let outer = window?.contentViewController as? NSSplitViewController else {
+            return nil
+        }
+
         if
             window?.toolbar?.displayMode == .iconOnly,
             layout == .regular,
@@ -667,10 +672,6 @@ extension RepositoryWindowController {
             let requiredWidth = toolbarWidth(after: RepositoryToolbar.detailSeparator)
 
             return (inner.splitView, 0, detailWidth >= requiredWidth)
-        }
-
-        guard let outer = window?.contentViewController as? NSSplitViewController else {
-            return nil
         }
 
         return (outer.splitView, outer.splitViewItems.count - 1, false)
@@ -724,35 +725,63 @@ extension RepositoryWindowController {
         toolbar.insertItem(withItemIdentifier: RepositoryToolbar.detailSeparator, at: sidebar + 1)
     }
 
-    /// 跟随分隔符改跟当前的目标；窗口换成整页时隐藏，仍跟着原来的分栏。
-    ///
-    /// 换跟的分栏时分隔符保持隐藏，换好后再按目标显示：显示着的分隔符跟的分栏不在窗口里时（如换版式后原来的分栏已被换下），
-    /// 标题栏挂起它的登记并观察它的分栏；这时把它换到窗口里的分栏，登记会在 `splitView` 的 KVO 通知当中完成并移除观察，
-    /// macOS 27.3 的 AppKit 因此抛出 “Cannot remove an observer … splitView._peeking” 的异常。隐藏的分隔符不挂起登记。
+    /// 收起固定侧边栏或迁移主视图前，让标题栏释放内层分栏上的跟踪布局。
+    func parkDetailSeparator() {
+        guard
+            let outer = outerSplit,
+            let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == RepositoryToolbar.detailSeparator })
+            as? NSTrackingSeparatorToolbarItem
+        else {
+            return
+        }
+
+        // 趁外层仍在窗口里解除内层跟踪，让 AppKit 清掉内层已有的标题栏背景。
+        bindDetailSeparator(item, to: outer.splitView, divider: outer.splitViewItems.count - 1, shown: false)
+    }
+
+    /// 跟随分隔符改跟当前的目标；窗口没有外层分栏时隐藏。
     func updateDetailSeparator(_ item: NSToolbarItem) {
         guard let item = item as? NSTrackingSeparatorToolbarItem else {
             return
         }
 
         guard let target = detailSeparatorTarget else {
-            item.isHidden = true
+            if !item.isHidden {
+                item.isHidden = true
+            }
+
             return
         }
 
-        if item.splitView !== target.splitView || item.dividerIndex != target.divider {
-            item.isHidden = true
+        bindDetailSeparator(item, to: target.splitView, divider: target.divider, shown: target.isShown)
+    }
 
-            // 换跟的中途也不能与侧边栏分隔符跟同一条分隔线：跟内层时先换分栏再改分隔线，停到外层时先改分隔线再换分栏
-            if target.isShown {
-                item.splitView = target.splitView
-                item.dividerIndex = target.divider
+    /// 在隐藏状态更新跟踪关系，避免 AppKit 在分栏的 KVO 回调里摘除它挂起的观察。
+    private func bindDetailSeparator(
+        _ item: NSTrackingSeparatorToolbarItem,
+        to split: NSSplitView,
+        divider: Int,
+        shown: Bool
+    ) {
+        if item.splitView !== split || item.dividerIndex != divider {
+            if !item.isHidden {
+                item.isHidden = true
+            }
+
+            // 中间状态也要避开侧边栏分隔符正在跟的外层第 0 条线。窄详情即使隐藏，仍跟内层第 0 条线。
+            if split === innerSplit?.splitView {
+                item.splitView = split
+                item.dividerIndex = divider
             } else {
-                item.dividerIndex = target.divider
-                item.splitView = target.splitView
+                item.dividerIndex = divider
+                item.splitView = split
             }
         }
 
-        item.isHidden = !target.isShown
+        // 拖动分栏会连续通知。只有实际显隐变化才让 AppKit 更新标题栏。
+        if item.isHidden == shown {
+            item.isHidden = !shown
+        }
     }
 
     /// 固定取侧边栏分隔符右侧可见工具项的固有宽度，不受跟随线显隐引起的布局变化影响。

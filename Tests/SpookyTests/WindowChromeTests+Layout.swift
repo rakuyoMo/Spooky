@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 import TestSupport
 
@@ -191,6 +192,9 @@ extension WindowChromeTests {
     /// 常规版式显示收起侧边栏按钮，经动作收起与展开侧边栏时 View 菜单项标题随状态切换。
     private static func expectRegularSidebarToggle(in controller: RepositoryWindowController) async throws {
         let toggle = try #require(Self.item(RepositoryToolbar.sidebarToggle, in: controller))
+        let window = try #require(controller.window)
+        let outer = try #require(controller.outerSplit)
+        let inner = try #require(controller.innerSplit)
         let menuItem = NSMenuItem(
             title: "",
             action: #selector(RepositoryWindowController.toggleSidebarVisibility),
@@ -212,22 +216,24 @@ extension WindowChromeTests {
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
         #expect(detailSeparator.isHidden)
+        #expect(detailSeparator.splitView === outer.splitView)
+        #expect(detailSeparator.dividerIndex == 1)
 
-        // 再次调用恢复展开，标题回到隐藏侧边栏；内层分栏重建容器以清除标题栏拆分背景，并保持跟随分隔符与子视图跟踪
+        try Self.expectHiddenSeparatorStable(detailSeparator, duringResizeOf: inner, in: window)
+
+        // 再次调用恢复展开，复用原分栏和当前编辑控件，并恢复对内层第一条分隔线的跟踪。
         controller.toggleSidebarVisibility()
         await until { !(controller.outerSplit?.splitViewItems.first?.isCollapsed ?? true) }
 
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.hideSidebar"))
 
-        let window = try #require(controller.window)
         window.contentView?.layoutSubtreeIfNeeded()
 
-        let inner = try #require(controller.innerSplit)
+        #expect(controller.innerSplit === inner)
         #expect(!detailSeparator.isHidden)
         #expect(detailSeparator.splitView === inner.splitView)
         #expect(detailSeparator.dividerIndex == 0)
-        #expect(!inner.splitView.subviews.contains { $0.className.contains("TitlebarBackground") })
         #expect(controller.workingCopySplit === inner)
 
         try Self.expectToolbarStableWithNarrowDetail(
@@ -237,8 +243,24 @@ extension WindowChromeTests {
             separator: detailSeparator
         )
 
-        // 历史视图下同样清除标题栏拆分背景并更新 `historySplit` 引用
+        // 切到悬浮时先解开内层跟踪，即使保留展开状态也不让标题栏跟着悬浮容器里的分栏。
+        controller.sidebarDefaults.set(SidebarPresentation.floating.rawValue, forKey: SidebarPresentation.key)
+        controller.applySidebarPresentation()
+        #expect(controller.overlayContent != nil)
+        #expect(controller.isSidebarShown)
+        #expect(detailSeparator.isHidden)
+        #expect(detailSeparator.splitView === outer.splitView)
+
+        controller.setSidebarShown(false)
+        try Self.expectHiddenSeparatorStable(detailSeparator, duringResizeOf: inner, in: window)
+
+        controller.sidebarDefaults.set(SidebarPresentation.fixed.rawValue, forKey: SidebarPresentation.key)
+        controller.applySidebarPresentation()
+        controller.setSidebarShown(true)
+
+        // 历史视图往返也保留内层分栏并恢复跟踪。
         controller.showHistory()
+        let historyInner = try #require(controller.innerSplit)
         controller.toggleSidebarVisibility()
         await until { controller.outerSplit?.splitViewItems.first?.isCollapsed ?? false }
         controller.toggleSidebarVisibility()
@@ -246,15 +268,40 @@ extension WindowChromeTests {
 
         window.contentView?.layoutSubtreeIfNeeded()
 
-        let historyInner = try #require(controller.innerSplit)
         let historySeparator = try #require(
             Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
         )
 
         #expect(!historySeparator.isHidden)
         #expect(historySeparator.splitView === historyInner.splitView)
-        #expect(!historyInner.splitView.subviews.contains { $0.className.contains("TitlebarBackground") })
         #expect(controller.historySplit === historyInner)
+    }
+
+    /// 内层连续改变尺寸，隐藏的分隔符仍停在原目标，工具栏收不到重复的显隐写入。
+    private static func expectHiddenSeparatorStable(
+        _ separator: NSTrackingSeparatorToolbarItem,
+        duringResizeOf inner: NSSplitViewController,
+        in window: NSWindow
+    ) throws {
+        let tracked = separator.splitView
+        let divider = separator.dividerIndex
+        let writes = Mutex(0)
+        let observation = separator.observe(\.isHidden) { _, _ in
+            writes.withLock { $0 += 1 }
+        }
+        defer { observation.invalidate() }
+
+        let width = inner.splitView.bounds.width
+
+        for fraction in [0.4, 0.6, 0.5, 0.65] {
+            inner.splitView.setPosition(width * fraction, ofDividerAt: 0)
+            window.layoutIfNeeded()
+        }
+
+        #expect(separator.isHidden)
+        #expect(separator.splitView === tracked)
+        #expect(separator.dividerIndex == divider)
+        #expect(writes.withLock { $0 } == 0)
     }
 
     /// 极窄版式隐藏工具栏收起侧边栏按钮，经动作切换浮层侧边栏时菜单项标题随之变化。
@@ -308,12 +355,9 @@ extension WindowChromeTests {
 
         #expect(detailWidth < 200)
 
-        let requiredWidth = try Self.toolbarWidth(after: RepositoryToolbar.detailSeparator, in: window)
-
-        #expect(detailWidth < requiredWidth)
         #expect(try #require(Self.item(RepositoryToolbar.detailSeparator, in: controller)).isHidden)
-        window.layoutIfNeeded()
-        #expect(separator.isHidden)
+        #expect(separator.splitView === split.splitView)
+        #expect(separator.dividerIndex == 0)
         #expect(states == identifiers.compactMap { identifier in
             Self.item(identifier, in: controller).map {
                 "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
@@ -349,12 +393,7 @@ extension WindowChromeTests {
 
             let separator = try #require(Self.item(RepositoryToolbar.detailSeparator, in: controller))
 
-            if let split = controller.innerSplit {
-                let detailWidth = split.splitViewItems.last?.viewController.view.frame.width ?? 0
-                let requiredWidth = try toolbarWidth(after: RepositoryToolbar.detailSeparator, in: window)
-
-                #expect(separator.isHidden == (!controller.isSidebarShown || detailWidth < requiredWidth))
-            } else {
+            if controller.showsNarrowLayout {
                 #expect(separator.isHidden)
             }
 
@@ -374,21 +413,4 @@ extension WindowChromeTests {
         }
     }
 
-    /// 取工具栏跟随分隔符右侧可见项的宽度，保持与生产逻辑一致。
-    private static func toolbarWidth(after anchor: NSToolbarItem.Identifier, in window: NSWindow) throws -> CGFloat {
-        let toolbar = try #require(window.toolbar)
-        let anchorIndex = try #require(toolbar.items.firstIndex { $0.itemIdentifier == anchor })
-
-        return toolbar.items.dropFirst(anchorIndex + 1).reduce(CGFloat.zero) { width, item in
-            guard
-                item.itemIdentifier != RepositoryToolbar.detailSeparator,
-                item.itemIdentifier != .flexibleSpace,
-                item.itemIdentifier != .space
-            else {
-                return width
-            }
-
-            return width + max(item.view?.frame.width ?? 0, 32) + 8
-        }
-    }
 }

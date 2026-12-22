@@ -126,15 +126,17 @@ struct RepositoryFocusTests {
         #expect(window.makeFirstResponder(outline))
         controller.setSidebarShown(false)
         await until { split.splitViewItems[0].isCollapsed }
-        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+        root.layoutSubtreeIfNeeded()
 
+        #expect(window.firstResponder === table)
         #expect(!isInSearchField())
 
         // 2. 两栏展开回三栏时，不进入工具栏搜索框
         controller.setSidebarShown(true)
         await until { !split.splitViewItems[0].isCollapsed }
-        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+        root.layoutSubtreeIfNeeded()
 
+        #expect(window.firstResponder === table)
         #expect(!isInSearchField())
 
         // 3. 焦点在侧边栏内输入框（field editor）时收起侧边栏，不进入工具栏搜索框
@@ -147,7 +149,7 @@ struct RepositoryFocusTests {
 
         controller.setSidebarShown(false)
         await until { split.splitViewItems[0].isCollapsed }
-        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+        root.layoutSubtreeIfNeeded()
 
         #expect(!isInSearchField())
 
@@ -158,16 +160,61 @@ struct RepositoryFocusTests {
         #expect(window.makeFirstResponder(table))
         controller.setSidebarShown(false)
         await until { split.splitViewItems[0].isCollapsed }
-        await runLoopTurns(3) { root.layoutSubtreeIfNeeded() }
+        root.layoutSubtreeIfNeeded()
 
         #expect(window.firstResponder === table)
         #expect(!isInSearchField())
+
+        // 脚本先迁回隐藏的固定侧边栏，再单独展开；迁移时窗口没有可恢复的内容焦点。
+        controller.sidebarDefaults.set(SidebarPresentation.floating.rawValue, forKey: SidebarPresentation.key)
+        controller.applySidebarPresentation()
+        #expect(window.makeFirstResponder(nil))
+
+        controller.sidebarDefaults.set(SidebarPresentation.fixed.rawValue, forKey: SidebarPresentation.key)
+        controller.applySidebarPresentation()
+        #expect(!controller.isSidebarShown)
+        #expect(window.firstResponder === table)
+
+        controller.setSidebarShown(true)
+        #expect(window.firstResponder === table)
+        #expect(!isInSearchField())
+
+        try Self.expectEditorPreserved(in: controller)
     }
 }
 
 // MARK: - Helpers
 
 extension RepositoryFocusTests {
+    /// 固定侧边栏显隐时保留主内容和工具栏里正编辑的原控件、文本与选区。
+    private static func expectEditorPreserved(in controller: RepositoryWindowController) throws {
+        let window = try #require(controller.window)
+        let main = try #require(controller.innerSplit?.splitViewItems.first?.viewController.view)
+        let search = try #require(controller.searchField)
+        let title = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
+        main.addSubview(title)
+        defer { title.removeFromSuperview() }
+
+        // 用原生输入框代表主内容中的编辑控件；搜索输入框走实际的工具栏入口。
+        for field in [title, search] {
+            field.stringValue = "work"
+            #expect(window.makeFirstResponder(field))
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            let selection = NSRange(location: 1, length: 2)
+            editor.setSelectedRange(selection)
+
+            for shown in [false, true] {
+                controller.setSidebarShown(shown)
+                window.layoutIfNeeded()
+
+                #expect(window.firstResponder === editor)
+                #expect(field.currentEditor() === editor)
+                #expect(editor.string == "work")
+                #expect(editor.selectedRange() == selection)
+            }
+        }
+    }
+
     /// 视图可见部分的中心，窗口坐标。
     static func center(of view: NSView) -> NSPoint {
         view.convert(NSPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil)
