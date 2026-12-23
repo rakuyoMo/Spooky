@@ -42,7 +42,7 @@ Spooky 新增這個資料夾，把它初始化為一個空的 Git 儲存庫，�
 
 複製（clone）就是把遠端的儲存庫連同歷史，拷貝到一個新資料夾裡。
 
-::screenshot[複製對話框，填好 GitHub 網址。目標是 staging 伺服器上的 /srv/git 檔案夾。]{name="repositories-clone" frame="dialog"}
+::screenshot[複製對話框，填好 GitHub 網址。目標是 staging 伺服器上的 /srv/git 檔案夾。掛載到這台 Mac 選的是「不掛載」。]{name="repositories-clone" frame="dialog"}
 
 1. 在加入按鈕的選單裡選 :ui[clone.menu]，或按 <kbd>⌃⌘C</kbd>。
 2. 在 :ui[clone.url] 裡填寫儲存庫的位址，例如以 `https://` 或 `git@` 開頭的位址。
@@ -58,7 +58,7 @@ Spooky 先檢查能不能連上遠端。連不上時，對話框不關，會寫�
 有最近的複製時，工具列上會出現 :ui[toolbar.clone]。按一下它會顯示 :ui[clone.recent.title]。在那裡可以停止正在進行的複製，用 :ui[clone.retry] 重新開始失敗或取消的複製，或者把它 :ui[clone.remove]。按兩下完成的複製就能開啟它。:ui[clone.recent.clear] 清空這份列表。
 
 :::note[伺服器儲存庫]
-複製到伺服器時，Spooky 在伺服器上檢查連線、執行複製。新儲存庫作為伺服器儲存庫加進列表。資料夾要填伺服器上的絕對路徑，也可以按一下 :ui[clone.browse] 挑選。Spooky 會記住每台伺服器上次用的資料夾。
+複製到伺服器時，Spooky 在伺服器上檢查連線、執行複製。新儲存庫作為伺服器儲存庫加進列表。資料夾要填伺服器上的絕對路徑，也可以按一下 :ui[clone.browse] 挑選。還可以選 :ui[remote.mount]，複製完成後把資料夾掛載到這台 Mac；切回 :ui[clone.machine.local] 時這一項會隱藏，見 [加入時掛載](/guide/server/local-location/#when-adding)。
 :::
 
 也可以把儲存庫的位址拖進列表，或者用連結發起複製，見 [視窗與導覽](/guide/repositories/navigation/)。

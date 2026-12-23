@@ -88,6 +88,8 @@ Cuando [añades un repositorio de servidor](/guide/server/add/), :ui[remote.moun
 
 Si cambias el alias de host, el menú vuelve a :ui[remote.mount.none].
 
+La misma opción :ui[remote.mount] aparece al [clonar en un servidor](/guide/repositories/manager/#clone); el montaje se realiza cuando termina el clon.
+
 ## Terminal y otras apps {#terminal}
 
 Estos comandos funcionan en un repositorio de servidor sin una ubicación en este Mac:

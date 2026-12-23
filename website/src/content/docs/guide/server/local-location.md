@@ -88,6 +88,8 @@ When you [add a server repository](/guide/server/add/), :ui[remote.mount] sets u
 
 If you change the host alias, the menu goes back to :ui[remote.mount.none].
 
+The same :ui[remote.mount] option appears when you [clone to a server](/guide/repositories/manager/#clone). Spooky mounts the folder once the clone finishes.
+
 ## Terminal and other apps {#terminal}
 
 These commands work in a server repository without a location on this Mac:

@@ -42,7 +42,7 @@ Spooky がフォルダを作成して空の Git リポジトリにし、選択�
 
 クローンは、リポジトリとその履歴をリモートから新しいフォルダにコピーします。
 
-::screenshot[GitHub の URL を入力したクローンのダイアログ。クローン先は staging サーバの /srv/git フォルダです。]{name="repositories-clone" frame="dialog"}
+::screenshot[GitHub の URL を入力したクローンのダイアログ。クローン先は staging サーバの /srv/git フォルダです。この Mac へのマウントは「マウントしない」になっています。]{name="repositories-clone" frame="dialog"}
 
 1. 追加ボタンのメニューから :ui[clone.menu] を選ぶか、<kbd>⌃⌘C</kbd> を押します。
 2. :ui[clone.url] にリポジトリのアドレスを入力します。たとえば `https://` や `git@` で始まるアドレスです。
@@ -58,7 +58,7 @@ Spooky はまず、リモートにアクセスできるかを確認します。�
 最近のクローンがある間は、ツールバーに :ui[toolbar.clone] が表示されます。クリックすると :ui[clone.recent.title] が表示されます。ここでは、実行中のクローンを停止したり、失敗またはキャンセルしたクローンを :ui[clone.retry] でやり直したり、:ui[clone.remove] で一覧から取り除いたりできます。完了したクローンはダブルクリックで開けます。:ui[clone.recent.clear] は一覧を空にします。
 
 :::note[サーバリポジトリ]
-サーバにクローンするときは、Spooky が接続を確認し、サーバ上でクローンを実行します。新しいリポジトリはサーバリポジトリとして追加されます。フォルダは、サーバ上の絶対パスを入力するか、:ui[clone.browse] をクリックして選びます。Spooky は、サーバごとに最後に使ったフォルダを覚えています。
+サーバにクローンするときは、Spooky が接続を確認し、サーバ上でクローンを実行します。新しいリポジトリはサーバリポジトリとして追加されます。フォルダは、サーバ上の絶対パスを入力するか、:ui[clone.browse] をクリックして選びます。:ui[remote.mount] を選んでクローン後にこの Mac にマウントすることもできます。:ui[clone.machine.local] に戻すと、この項目は隠れます。[追加時にマウントする](/guide/server/local-location/#when-adding) を参照してください。
 :::
 
 リポジトリのアドレスを一覧にドラッグしてクローンを始めることもできます。リンクから始めることもできます。[ウインドウとナビゲーション](/guide/repositories/navigation/) を参照してください。

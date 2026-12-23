@@ -42,7 +42,7 @@ Spooky erstellt den Ordner, macht daraus ein leeres Git-Repository, fügt es der
 
 Beim Klonen wird ein Repository samt Verlauf von einem Remote in einen neuen Ordner kopiert.
 
-::screenshot[Der Dialog zum Klonen mit einer GitHub-URL. Der Zielrechner ist staging und der Ordner auf dem Server ist /srv/git.]{name="repositories-clone" frame="dialog"}
+::screenshot[Der Dialog zum Klonen mit einer GitHub-URL. Der Zielrechner ist staging und der Ordner auf dem Server ist /srv/git. Für das Einbinden auf diesem Mac ist „nicht einbinden“ gewählt.]{name="repositories-clone" frame="dialog"}
 
 1. Wählen Sie aus dem Menü der Hinzufügen-Taste :ui[clone.menu] oder drücken Sie <kbd>⌃⌘C</kbd>.
 2. Geben Sie unter :ui[clone.url] die Adresse des Repositorys ein, zum Beispiel eine, die mit `https://` oder `git@` beginnt.
@@ -58,7 +58,7 @@ Auf Ihrem Mac ist Ihr Benutzerordner vorgegeben oder der Ordner, der unter :ui[a
 Solange es kürzlich geklonte Repositorys gibt, erscheint :ui[toolbar.clone] in der Symbolleiste. Klicken Sie darauf, um :ui[clone.recent.title] zu sehen. Dort können Sie einen laufenden Klon stoppen, einen fehlgeschlagenen oder abgebrochenen mit :ui[clone.retry] neu starten oder mit :ui[clone.remove] aus der Liste nehmen. Doppelklicken Sie auf einen fertigen Klon, um ihn zu öffnen. :ui[clone.recent.clear] leert die Liste.
 
 :::note[Server-Repositorys]
-Wenn Sie auf einen Server klonen, prüft Spooky die Verbindung und führt den Klon dort aus. Das neue Repository wird als Server-Repository hinzugefügt. Geben Sie für den Ordner einen absoluten Pfad auf dem Server ein oder klicken Sie auf :ui[clone.browse], um einen auszusuchen. Spooky merkt sich für jeden Server den zuletzt verwendeten Ordner.
+Wenn Sie auf einen Server klonen, prüft Spooky die Verbindung und führt den Klon dort aus. Das neue Repository wird als Server-Repository hinzugefügt. Geben Sie für den Ordner einen absoluten Pfad auf dem Server ein oder klicken Sie auf :ui[clone.browse], um einen auszusuchen. Sie können auch :ui[remote.mount] wählen, um den Ordner nach dem Klonen auf diesem Mac einzubinden; wenn Sie zurück zu :ui[clone.machine.local] wechseln, wird diese Option ausgeblendet. Siehe [Beim Hinzufügen einbinden](/guide/server/local-location/#when-adding).
 :::
 
 Sie können auch die Adresse eines Repositorys in die Liste ziehen, um einen Klon zu starten. Auch ein Link kann einen starten. Siehe [Fenster und Navigation](/guide/repositories/navigation/).

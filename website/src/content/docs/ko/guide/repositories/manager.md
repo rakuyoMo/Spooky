@@ -42,7 +42,7 @@ Spooky가 폴더를 만들고, 그 폴더를 빈 Git 저장소로 만들고, 선
 
 복제는 원격에 있는 저장소와 그 기록을 새 폴더로 복사합니다.
 
-::screenshot[GitHub URL을 입력한 복제 대화상자입니다. 대상은 staging 서버에 있는 /srv/git 폴더입니다.]{name="repositories-clone" frame="dialog"}
+::screenshot[GitHub URL을 입력한 복제 대화상자입니다. 대상은 staging 서버에 있는 /srv/git 폴더입니다. 이 Mac에 마운트는 마운트 안 함으로 설정되어 있습니다.]{name="repositories-clone" frame="dialog"}
 
 1. 추가 버튼의 메뉴에서 :ui[clone.menu]를 선택하거나 <kbd>⌃⌘C</kbd>를 누릅니다.
 2. :ui[clone.url]에 저장소의 주소를 입력합니다. 예를 들어 `https://`나 `git@`로 시작하는 주소입니다.
@@ -58,7 +58,7 @@ Mac에서는 폴더가 홈 폴더에서 시작하거나, :ui[app.name > settings
 최근에 복제한 항목이 있는 동안에는 도구 막대에 :ui[toolbar.clone]가 나타납니다. 클릭하면 :ui[clone.recent.title]가 보입니다. 여기에서 진행 중인 복제를 중단하거나, 실패했거나 취소된 복제를 :ui[clone.retry]으로 다시 시작하거나, :ui[clone.remove]로 목록에서 뺄 수 있습니다. 끝난 복제를 이중 클릭하면 열립니다. :ui[clone.recent.clear]는 목록을 비웁니다.
 
 :::note[서버 저장소]
-서버로 복제하면 Spooky가 연결을 확인하고 서버에서 복제를 실행합니다. 새 저장소는 서버 저장소로 추가됩니다. 폴더에는 서버의 절대 경로를 입력하거나, :ui[clone.browse]을 클릭해 고릅니다. Spooky는 서버마다 마지막으로 사용한 폴더를 기억합니다.
+서버로 복제하면 Spooky가 연결을 확인하고 서버에서 복제를 실행합니다. 새 저장소는 서버 저장소로 추가됩니다. 폴더에는 서버의 절대 경로를 입력하거나, :ui[clone.browse]을 클릭해 고릅니다. :ui[remote.mount]를 선택해 복제가 끝난 뒤 이 Mac에 마운트할 수도 있으며, :ui[clone.machine.local]로 다시 바꾸면 이 항목은 숨겨집니다. [추가하면서 마운트하기](/guide/server/local-location/#when-adding)를 참고하세요.
 :::
 
 저장소의 주소를 목록으로 드래그해서 복제를 시작할 수도 있습니다. 링크로도 시작할 수 있습니다. [윈도우와 탐색](/guide/repositories/navigation/)을 참고하세요.

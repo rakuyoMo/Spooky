@@ -243,7 +243,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
     - 新别名写在第一个带通配符的 `Host` 段或 `Match` 段之前，没有这样的段时写在文件末尾：SSH 的每个选项取先读到的值，写在这些段后面会被它们盖过
     - 写进文件的值先经 `SSHHostAlias.invalidField` 核对，含空格或引号的值加引号写出：写错的端口或没有闭合的引号会让 SSH 拒绝整份配置
     - 文件也由 SSH 与别的程序读写：页面出现与 App 回到前台时重新读取；写入前再读一遍，文件已经不是修改所依据的内容时不写入，列表换成新的内容（`SSHHostsModel`）
-    - 改了别名并写入后，按原来的别名记下的内容一起换到新别名（`HostAliasRecords`）：书签里这台主机上的仓库，以仓库的显示路径为键的偏好（本机位置、侧边栏的展开状态、文件列表的显示模式、各远端上次获取的时刻、认出的托管服务、上次检查自动归档的时刻），在这台主机上克隆时记住的目录，以及钥匙串里保存的凭据
+    - 改了别名并写入后，按原来的别名记下的内容一起换到新别名（`HostAliasRecords`）：书签里这台主机上的仓库，以仓库的显示路径为键的偏好（本机位置、侧边栏的展开状态、文件列表的显示模式、各远端上次获取的时刻、认出的托管服务、上次检查自动归档的时刻），以及钥匙串里保存的凭据
 - `RemoteConnection` 桥接底层的 Rust `FfiSshConnection`（`SshConnection`），由 `SshRuntime` 按主机别名与工作区路径的 UTF-8 字节管理单条系统 `ssh` stdio 复用通道：空闲无活跃命令超过 10 分钟（`idleTimeoutSecs = 600`）后自动关闭
   - 工作区按别名与路径的 UTF-8 字节区分：规范等价、字节不同的两个目录是两个仓库，各用各的连接与写队列；本机仓库的路径按字符串比较
   - 传输层默认调用系统 `/usr/bin/ssh`，开启 `BatchMode=yes`、`StrictHostKeyChecking=yes`、`ForwardAgent=no` 与 `ClearAllForwardings=yes`（`ServerAliveInterval=5`、`ServerAliveCountMax=2`、`Compression=no`），不启用多路控制 socket，也不触碰用户的其它 SSH 连接
@@ -328,6 +328,7 @@ Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rus
   - 服务器经 `RemoteConnection.host(_:)` 的主机连接在 B 上执行，App 先用 `RemoteConnection.presentingHost(_:)` 装上询问凭据的处理器
   - 本机目录浏览、路径检查与仓库扫描改用 `crates/spooky-core/src/host/` 的 Rust 原生文件系统遍历（不再依赖 Perl 与 BSD `find`），服务器侧照旧在 B 上执行现有脚本；扫描只在用户选定的目录里进行
   - 克隆先在目标机器上用 `ls-remote` 确认能连上远端，连上之后才关闭对话框、加入书签并开始克隆
+  - 克隆到服务器时不再记忆各主机上次使用的目录，并提供与添加服务器仓库一致的本机挂载选项，克隆完成后保存并立即挂载
 
 ## 凭据、签名与回调
 

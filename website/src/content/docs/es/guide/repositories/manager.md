@@ -42,7 +42,7 @@ Spooky crea la carpeta, la convierte en un repositorio de Git vacío, la añade 
 
 Clonar copia un repositorio y su historial desde un remoto a una carpeta nueva.
 
-::screenshot[El diálogo de clonación con una URL de GitHub. El equipo de destino es staging y la carpeta en ese servidor es /srv/git.]{name="repositories-clone" frame="dialog"}
+::screenshot[El diálogo de clonación con una URL de GitHub. El equipo de destino es staging y la carpeta en ese servidor es /srv/git. El montaje en este Mac está definido como No montar.]{name="repositories-clone" frame="dialog"}
 
 1. En el menú del botón de añadir, selecciona :ui[clone.menu], o pulsa <kbd>⌃⌘C</kbd>.
 2. En :ui[clone.url], introduce la dirección del repositorio, por ejemplo una que empiece por `https://` o `git@`.
@@ -58,7 +58,7 @@ En tu Mac, la carpeta empieza en tu carpeta de inicio, o en la carpeta definida 
 Mientras tienes clones recientes, :ui[toolbar.clone] aparece en la barra de herramientas. Haz clic en él para ver :ui[clone.recent.title]. Allí puedes detener un clon en curso, volver a iniciar uno fallido o cancelado con :ui[clone.retry], o quitarlo de la lista con :ui[clone.remove]. Haz doble clic en un clon terminado para abrirlo. :ui[clone.recent.clear] vacía la lista.
 
 :::note[Repositorios de servidor]
-Cuando clonas en un servidor, Spooky comprueba la conexión y ejecuta el clon allí. El nuevo repositorio se añade como repositorio de servidor. Para la carpeta, escribe una ruta absoluta del servidor o haz clic en :ui[clone.browse] para elegir una. Spooky recuerda la última carpeta que usaste en cada servidor.
+Cuando clonas en un servidor, Spooky comprueba la conexión y ejecuta el clon allí. El nuevo repositorio se añade como repositorio de servidor. Para la carpeta, escribe una ruta absoluta del servidor o haz clic en :ui[clone.browse] para elegir una. También puedes elegir :ui[remote.mount] para montarla en este Mac cuando termine el clon; esta opción se oculta si vuelves a :ui[clone.machine.local]. Consulta [Montar al añadir](/guide/server/local-location/#when-adding).
 :::
 
 También puedes arrastrar la dirección de un repositorio a la lista para iniciar un clon. Un enlace también puede iniciarlo. Consulta [Ventanas y navegación](/guide/repositories/navigation/).

@@ -42,7 +42,7 @@ Spooky crée le dossier, en fait un dépôt Git vide, l’ajoute au groupe séle
 
 Le clonage copie un dépôt et son historique depuis un dépôt distant dans un nouveau dossier.
 
-::screenshot[La boîte de dialogue de clonage avec une URL GitHub. La machine de destination est staging et le dossier sur ce serveur est /srv/git.]{name="repositories-clone" frame="dialog"}
+::screenshot[La boîte de dialogue de clonage avec une URL GitHub. La machine de destination est staging et le dossier sur ce serveur est /srv/git. Le montage sur ce Mac est réglé sur Ne pas monter.]{name="repositories-clone" frame="dialog"}
 
 1. Dans le menu du bouton d’ajout, choisissez :ui[clone.menu], ou appuyez sur <kbd>⌃⌘C</kbd>.
 2. Dans :ui[clone.url], saisissez l’adresse du dépôt, par exemple une adresse qui commence par `https://` ou `git@`.
@@ -58,7 +58,7 @@ Sur votre Mac, le choix du dossier part de votre dossier de départ, ou du dossi
 Tant que vous avez des clones récents, :ui[toolbar.clone] apparaît dans la barre d’outils. Cliquez dessus pour voir :ui[clone.recent.title]. Vous pouvez y arrêter un clonage en cours, relancer un clonage échoué ou annulé avec :ui[clone.retry], ou le retirer de la liste avec :ui[clone.remove]. Double-cliquez sur un clone terminé pour l’ouvrir. :ui[clone.recent.clear] vide la liste.
 
 :::note[Dépôts sur un serveur]
-Quand vous clonez sur un serveur, Spooky vérifie la connexion et y exécute le clonage. Le nouveau dépôt est ajouté comme dépôt sur un serveur. Pour le dossier, tapez un chemin absolu sur le serveur, ou cliquez sur :ui[clone.browse] pour en choisir un. Spooky retient le dernier dossier utilisé sur chaque serveur.
+Quand vous clonez sur un serveur, Spooky vérifie la connexion et y exécute le clonage. Le nouveau dépôt est ajouté comme dépôt sur un serveur. Pour le dossier, tapez un chemin absolu sur le serveur, ou cliquez sur :ui[clone.browse] pour en choisir un. Vous pouvez aussi choisir :ui[remote.mount] pour monter le dossier sur ce Mac une fois le clonage terminé ; l’option disparaît quand vous revenez à :ui[clone.machine.local]. Consultez [Monter lors de l’ajout](/guide/server/local-location/#when-adding).
 :::
 
 Vous pouvez aussi faire glisser l’adresse d’un dépôt dans la liste pour lancer un clonage. Un lien peut en lancer un également. Consultez [Fenêtres et navigation](/guide/repositories/navigation/).

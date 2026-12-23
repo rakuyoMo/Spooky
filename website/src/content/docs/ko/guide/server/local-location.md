@@ -88,6 +88,8 @@ Spooky는 자신이 마운트한 볼륨을 추출하지 않습니다. 나중에 
 
 호스트 별칭을 바꾸면 메뉴가 :ui[remote.mount.none]으로 돌아갑니다.
 
+[서버로 복제](/guide/repositories/manager/#clone)할 때도 같은 :ui[remote.mount] 옵션이 나오며, 복제가 끝난 뒤 마운트합니다.
+
 ## 터미널과 다른 앱 {#terminal}
 
 다음 명령은 이 Mac의 위치가 없어도 서버 저장소에서 동작합니다.
