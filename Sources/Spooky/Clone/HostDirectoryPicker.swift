@@ -1,102 +1,237 @@
 import AppKit
+import Observation
 import SpookyMacAdapters
 import SwiftUI
 
-// MARK: - ServerCloneDirectories
+// MARK: - HostDirectoryChoice
 
-/// 每台主机记住的克隆目录：上次在这台主机上克隆时选的目录。
-enum ServerCloneDirectories {
-    /// 偏好键，值为主机别名到 B 上目录的字典。
-    static let key = "serverCloneDirectories"
+/// 对话框里选择目标机器与目录的状态模型：在本机、书签中已知服务器或手动输入的主机之间切换。
+///
+/// 切换到已知服务器时不缓存旧目录，先清空路径并异步读取服务器用户主目录。
+@MainActor
+@Observable
+final class HostDirectoryChoice {
+    /// 菜单中 “This Mac” 选项的标记，使用空字符前缀避免与主机别名冲突。
+    static let localTag = "\u{0}local"
 
-    /// 这台主机记住的目录；还没有在它上面克隆过时为 nil。
-    static func directory(for host: String, in defaults: UserDefaults = .standard) -> String? {
-        (defaults.dictionary(forKey: key) as? [String: String])?[host]
+    /// 菜单中 “Other Server…” 选项的标记，使用空字符前缀避免与主机别名冲突。
+    static let otherTag = "\u{0}other"
+
+    /// 菜单里列出的已知服务器主机别名。
+    let hosts: [String]
+
+    /// 切回本机时使用的默认目录路径。
+    let localDefaultPath: String
+
+    /// 是否选了 “Other Server…” 以手动输入主机别名。
+    private(set) var usesOtherHost: Bool
+
+    /// 当前选中的目标目录（本机或某台服务器上的绝对路径）。
+    private(set) var directory: RepositoryLocation
+
+    /// 是否正在弹出远端目录浏览面板。
+    var isBrowsing = false
+
+    /// 读取服务器主目录的服务入口。
+    @ObservationIgnored
+    private let hostEngine: HostEngine
+
+    /// 切换已知服务器时异步获取远端用户主目录的任务。
+    @ObservationIgnored
+    private var homeTask: Task<Void, Never>? = nil
+
+    /// 机器弹出菜单当前应选中的标记：本机返回 `localTag`，手填或未知主机返回 `otherTag`，其余返回主机别名。
+    var selectedTag: String {
+        guard let host = directory.host else {
+            return Self.localTag
+        }
+
+        return usesOtherHost || !hosts.contains(host) ? Self.otherTag : host
     }
 
-    /// 记住在这台主机上克隆时选的目录。
-    static func remember(_ directory: String, for host: String, in defaults: UserDefaults = .standard) {
-        var directories = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
-        directories[host] = directory
-        defaults.set(directories, forKey: key)
+    /// 创建目标机器与目录选择状态。
+    ///
+    /// - Parameters:
+    ///   - directory: 初始目标位置。
+    ///   - localDefaultPath: 切回本机时恢复的默认目录路径。
+    ///   - hosts: 下拉菜单列出的服务器主机别名。
+    ///   - hostEngine: 用于读取远端主目录的主机服务。
+    init(
+        directory: RepositoryLocation,
+        localDefaultPath: String,
+        hosts: [String],
+        hostEngine: HostEngine = HostEngine()
+    ) {
+        self.directory = directory
+        self.localDefaultPath = localDefaultPath
+        self.hosts = hosts
+        self.hostEngine = hostEngine
+
+        if let host = directory.host {
+            usesOtherHost = host.isEmpty || !hosts.contains(host)
+        } else {
+            usesOtherHost = false
+        }
     }
 
-    /// 选择目标机器时列出的主机：书签里服务器仓库的主机与克隆过的主机，按名称排序。
-    @MainActor
-    static func hosts(in bookmarks: RepositoryBookmarks, defaults: UserDefaults = .standard) -> [String] {
-        let bookmarked = bookmarks.repositories.compactMap(\.location?.host)
-        let cloned = (defaults.dictionary(forKey: key) as? [String: String]).map { Array($0.keys) } ?? []
+    /// 从书签中提取去重且按本地化标准顺序升序排列的服务器主机别名列表。
+    ///
+    /// - Parameter bookmarks: 仓库书签存储。
+    static func knownHosts(in bookmarks: RepositoryBookmarks) -> [String] {
+        Set(bookmarks.repositories.compactMap(\.location?.host))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 
-        return Set(bookmarked + cloned).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    /// 切换目标机器并按机器类型重置目录状态。
+    ///
+    /// - Parameter tag: 机器弹出菜单选中的标记或主机别名。
+    func selectMachine(_ tag: String) {
+        homeTask?.cancel()
+        homeTask = nil
+
+        switch tag {
+        case Self.localTag:
+            usesOtherHost = false
+            directory = .local(path: localDefaultPath)
+
+        case Self.otherTag:
+            usesOtherHost = true
+            directory = .remote(host: "", path: "")
+
+        default:
+            usesOtherHost = false
+            directory = .remote(host: tag, path: "")
+
+            let engine = hostEngine
+
+            homeTask = Task { [weak self] in
+                let environment = try? await engine.environment(on: tag)
+
+                // 等待读取主目录期间用户可能已经切换机器或手填路径
+                guard
+                    !Task.isCancelled,
+                    let self,
+                    directory == .remote(host: tag, path: ""),
+                    let home = environment?.homeDirectory
+                else {
+                    return
+                }
+
+                directory = .remote(host: tag, path: home)
+            }
+        }
+    }
+
+    /// 更新手动输入的主机别名，并在别名变更时清空路径与未完成的主目录任务。
+    ///
+    /// - Parameter host: 输入的主机别名。
+    func setCustomHost(_ host: String) {
+        guard directory.host != host else {
+            return
+        }
+
+        homeTask?.cancel()
+        homeTask = nil
+        directory = .remote(host: host, path: "")
+    }
+
+    /// 更新当前服务器的目标路径，并取消未完成的主目录读取任务。
+    ///
+    /// - Parameter path: 服务器上的目标目录路径。
+    func setRemotePath(_ path: String) {
+        guard let host = directory.host else {
+            return
+        }
+
+        homeTask?.cancel()
+        homeTask = nil
+        directory = .remote(host: host, path: path)
+    }
+
+    /// 更新本机目标路径，并关闭手动输入主机状态。
+    ///
+    /// - Parameter path: 本机目标目录路径。
+    func setLocalPath(_ path: String) {
+        homeTask?.cancel()
+        homeTask = nil
+        usesOtherHost = false
+        directory = .local(path: path)
+    }
+
+    /// 取消未完成的远端主目录读取任务。
+    func cancelTasks() {
+        homeTask?.cancel()
+        homeTask = nil
     }
 }
 
-// MARK: - HostDirectoryPicker
+// MARK: - HostDirectoryRows
 
-/// 对话框表单里选目标目录的两行：先选本机或一台服务器，再选那台机器上的目录。
-///
-/// 本机目录经系统的目录面板选择；服务器目录可以手填，也可以浏览 B 上的目录。换到服务器时填入这台主机记住的目录，
-/// 没有记住的目录时取 B 上用户的主目录。
-struct HostDirectoryPicker: View {
-    /// 机器一行的标签，带冒号。
-    let label: String
-
-    /// 菜单里列出的服务器主机别名。
-    let hosts: [String]
-
-    /// 切换主机时据此读取家目录。
-    var hostEngine = HostEngine()
-
-    /// 选中的目录：本机或某台服务器上的绝对路径。
-    @Binding
-    var directory: RepositoryLocation
-
-    /// 选了 “Other Server…”，主机别名手填。
-    @State
-    private var choosesOtherHost = false
-
-    /// 正在浏览服务器上的目录。
-    @State
-    private var isBrowsing = false
-
-    /// 机器、主机别名与目录各占一行。
-    var body: some View {
+/// 展平的目标机器与目录表单行：直接返回 `DialogFormRow` 序列，避免中间 `View` 包装与嵌套 `@State` 影响首次切换刷新。
+@MainActor
+enum HostDirectoryRows {
+    /// 生成目标机器、条件性主机别名输入与目录选择表单行。
+    ///
+    /// - Parameters:
+    ///   - label: 目标机器一行的标签文字。
+    ///   - choice: 机器与目录选择状态。
+    ///   - onMachineChange: 菜单切换机器后的附加回调。
+    @ViewBuilder
+    static func rows(
+        label: String,
+        choice: HostDirectoryChoice,
+        onMachineChange: (() -> Void)? = nil
+    ) -> some View {
         DialogFormRow(label: label) {
-            Picker("", selection: machine) {
-                Text(AppLocalization.text("clone.machine.local")).tag(Self.localTag)
-
-                if !hosts.isEmpty {
-                    Divider()
+            HostDirectoryPopUp(
+                items: machineItems(for: choice),
+                selectedTag: choice.selectedTag,
+                accessibilityLabel: label
+            ) { tag in
+                // 主机别名行与挂载行同时出现或收起时，由外层动画事务同步驱动对话框高度变化
+                DialogAnimation.perform {
+                    choice.selectMachine(tag)
+                    onMachineChange?()
                 }
-
-                ForEach(hosts, id: \.self) { host in
-                    Text(host).tag(host)
-                }
-
-                Divider()
-
-                Text(AppLocalization.text("clone.machine.other")).tag(Self.otherTag)
             }
-            .labelsHidden()
         }
 
-        if choosesOtherHost {
+        if choice.usesOtherHost {
             DialogFormRow(label: AppLocalization.text("remote.host")) {
-                TextField("", text: hostAlias)
-                    .accessibilityIdentifier("destination-host")
+                TextField(
+                    "",
+                    text: customHostBinding(for: choice),
+                    prompt: Text(AppLocalization.text("remote.host.placeholder"))
+                )
+                .accessibilityIdentifier("destination-host")
             }
         }
 
         DialogFormRow(label: AppLocalization.text("clone.directory")) {
-            directoryField
-        }
-        .sheet(isPresented: $isBrowsing) {
-            if let host = directory.host {
-                ServerDirectoryBrowser(host: host, path: directory.path, hosts: hostEngine) { chosen in
-                    isBrowsing = false
+            if let host = choice.directory.host {
+                HStack(spacing: 8) {
+                    TextField(
+                        "",
+                        text: remotePathBinding(for: choice),
+                        prompt: Text(AppLocalization.text("clone.directory.prompt"))
+                    )
+                    .accessibilityIdentifier("destination-path")
 
-                    if let chosen {
-                        directory = .remote(host: host, path: chosen)
+                    Button(AppLocalization.text("clone.browse")) {
+                        choice.isBrowsing = true
+                    }
+                    .disabled(host.isEmpty)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(choice.directory.path)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button(AppLocalization.text("bookmarks.create.choose")) {
+                        chooseLocalDirectory(choice: choice)
                     }
                 }
             }
@@ -104,108 +239,163 @@ struct HostDirectoryPicker: View {
     }
 }
 
+// MARK: - HostDirectoryPopUp
+
+/// 目标机器选择弹出按钮：使用原生 `NSPopUpButton` 在本机、书签中已知服务器与 “其他服务器…” 之间切换，
+/// 确保模态对话框中的首次选择同步立即生效。
+private struct HostDirectoryPopUp: NSViewRepresentable {
+    /// 菜单项模型，区分可选项与分隔线。
+    enum Item: Equatable {
+        /// 普通可选项，携带显示标题与选择标记。
+        case option(title: String, tag: String)
+
+        /// 菜单分隔线。
+        case separator
+    }
+
+    /// 菜单项列表。
+    let items: [Item]
+
+    /// 当前选中的选择标记。
+    let selectedTag: String
+
+    /// 辅助功能标签文字。
+    let accessibilityLabel: String
+
+    /// 选中某一项后的回调。
+    let select: (String) -> Void
+
+    /// 创建弹出按钮动作协调器。
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    /// 创建系统样式的 `NSPopUpButton`，内容过长时在中间截断。
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.autoenablesItems = false
+        button.cell?.lineBreakMode = .byTruncatingMiddle
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.choose(_:))
+        button.setAccessibilityLabel(accessibilityLabel)
+
+        return button
+    }
+
+    /// 菜单项变化时重建菜单并同步选中项，表单禁用时按钮随之禁用。
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.select = select
+        button.isEnabled = context.environment.isEnabled
+
+        if coordinator.items != items {
+            coordinator.items = items
+            button.removeAllItems()
+
+            for item in items {
+                switch item {
+                case .option(let title, _):
+                    let menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    button.menu?.addItem(menuItem)
+
+                case .separator:
+                    button.menu?.addItem(.separator())
+                }
+            }
+
+            button.invalidateIntrinsicContentSize()
+        }
+
+        let index = items.firstIndex {
+            if case .option(_, let tag) = $0 { tag == selectedTag } else { false }
+        }
+
+        button.selectItem(at: index ?? 0)
+    }
+
+    /// 宽度不超过提议宽度，放不下时由按钮截断标题，高度沿用按钮固有高度。
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView button: NSPopUpButton, context _: Context) -> CGSize? {
+        let fitting = button.intrinsicContentSize
+
+        guard let width = proposal.width else {
+            return fitting
+        }
+
+        return CGSize(width: min(fitting.width, width), height: fitting.height)
+    }
+}
+
+// MARK: HostDirectoryPopUp.Coordinator
+
+extension HostDirectoryPopUp {
+    /// 处理 `NSPopUpButton` 选择动作的协调器。
+    @MainActor
+    final class Coordinator: NSObject {
+        /// 菜单项列表，与 `NSPopUpButton` 中的菜单项下标一一对应。
+        var items: [Item] = []
+
+        /// 选中可选项后的回调。
+        var select: (String) -> Void = { _ in }
+
+        /// 响应菜单选择并回调对应项的选择标记。
+        @objc
+        func choose(_ sender: NSPopUpButton) {
+            let index = sender.indexOfSelectedItem
+
+            guard items.indices.contains(index), case .option(_, let tag) = items[index] else {
+                return
+            }
+
+            select(tag)
+        }
+    }
+}
+
 // MARK: - Private
 
-extension HostDirectoryPicker {
-    /// 菜单里 “This Mac” 一项的标记。
-    private static let localTag = ""
+extension HostDirectoryRows {
+    /// 生成目标机器弹出按钮的菜单项列表：本机、已知服务器别名以及 “其他服务器…”。
+    private static func machineItems(for choice: HostDirectoryChoice) -> [HostDirectoryPopUp.Item] {
+        var items: [HostDirectoryPopUp.Item] = [
+            .option(title: AppLocalization.text("clone.machine.local"), tag: HostDirectoryChoice.localTag),
+        ]
 
-    /// 菜单里 “Other Server…” 一项的标记，不会是主机别名。
-    private static let otherTag = "\u{0}other"
-
-    /// 机器菜单的选择：本机、某台已知主机或手填别名。
-    private var machine: Binding<String> {
-        Binding(
-            get: {
-                guard let host = directory.host else { return Self.localTag }
-                return choosesOtherHost || !hosts.contains(host) ? Self.otherTag : host
-            },
-            set: { tag in
-                // 主机别名一行出现、消失时对话框高度随之同步变化
-                DialogAnimation.perform { choosesOtherHost = tag == Self.otherTag }
-
-                switch tag {
-                case Self.localTag:
-                    directory = .local(path: CloneDirectory.current)
-
-                case Self.otherTag:
-                    directory = .remote(host: "", path: "")
-
-                default:
-                    select(host: tag)
-                }
-            }
-        )
-    }
-
-    /// 手填的主机别名；改别名时目录换成这台主机记住的目录。
-    private var hostAlias: Binding<String> {
-        Binding(
-            get: { directory.host ?? "" },
-            set: { directory = .remote(host: $0, path: ServerCloneDirectories.directory(for: $0) ?? directory.path) }
-        )
-    }
-
-    /// 本机显示目录与 “Choose…”；服务器是可以手填的路径与 “Browse…”。
-    @ViewBuilder
-    private var directoryField: some View {
-        if let host = directory.host {
-            HStack(spacing: 8) {
-                TextField("", text: remotePath, prompt: Text(AppLocalization.text("clone.directory.prompt")))
-                    .accessibilityIdentifier("destination-path")
-
-                Button(AppLocalization.text("clone.browse")) { isBrowsing = true }
-                    .disabled(host.isEmpty)
-            }
-        } else {
-            HStack(spacing: 8) {
-                Text(directory.path)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button(AppLocalization.text("bookmarks.create.choose"), action: chooseLocalDirectory)
-            }
-        }
-    }
-
-    /// 服务器路径的输入。
-    private var remotePath: Binding<String> {
-        Binding(
-            get: { directory.path },
-            set: { directory = .remote(host: directory.host ?? "", path: $0) }
-        )
-    }
-
-    /// 换到一台已知主机：填入它记住的目录；没有记住的目录时连接这台主机，取 B 上用户的主目录。
-    private func select(host: String) {
-        guard let remembered = ServerCloneDirectories.directory(for: host) else {
-            directory = .remote(host: host, path: "")
-
-            Task {
-                let environment = try? await hostEngine.environment(on: host)
-
-                // 等待期间用户可能已换了机器或填了路径
-                if directory == .remote(host: host, path: ""), let home = environment?.homeDirectory {
-                    directory = .remote(host: host, path: home)
-                }
-            }
-
-            return
+        if !choice.hosts.isEmpty {
+            items.append(.separator)
+            items.append(contentsOf: choice.hosts.map { .option(title: $0, tag: $0) })
         }
 
-        directory = .remote(host: host, path: remembered)
+        items.append(.separator)
+        items.append(.option(title: AppLocalization.text("clone.machine.other"), tag: HostDirectoryChoice.otherTag))
+
+        return items
     }
 
-    /// 以 sheet 弹出系统的目录面板，可以在里面新建目录。
-    private func chooseLocalDirectory() {
+    /// 手动输入主机别名的绑定。
+    private static func customHostBinding(for choice: HostDirectoryChoice) -> Binding<String> {
+        Binding(
+            get: { choice.directory.host ?? "" },
+            set: { choice.setCustomHost($0) }
+        )
+    }
+
+    /// 远端目录路径的绑定。
+    private static func remotePathBinding(for choice: HostDirectoryChoice) -> Binding<String> {
+        Binding(
+            get: { choice.directory.path },
+            set: { choice.setRemotePath($0) }
+        )
+    }
+
+    /// 以 sheet 弹出本机目录选择面板，支持新建目录。
+    private static func chooseLocalDirectory(choice: HostDirectoryChoice) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.directoryURL = URL(fileURLWithPath: directory.path)
+        panel.directoryURL = URL(fileURLWithPath: choice.directory.path)
         panel.prompt = AppLocalization.text("bookmarks.create.choosePrompt")
 
         // 应用级模态对话框里优先挂在模态窗口上，避免附到下层窗口
@@ -215,7 +405,7 @@ extension HostDirectoryPicker {
 
         panel.beginSheetModal(for: window) { response in
             if response == .OK, let url = panel.url {
-                directory = .local(path: url.path)
+                choice.setLocalPath(url.path)
             }
         }
     }

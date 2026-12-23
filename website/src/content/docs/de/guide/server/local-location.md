@@ -88,6 +88,8 @@ Wenn Sie [ein Server-Repository hinzufügen](/guide/server/add/), richtet :ui[re
 
 Wenn Sie den Host-Alias ändern, springt das Menü zurück auf :ui[remote.mount.none].
 
+Dieselbe Option :ui[remote.mount] steht auch beim [Klonen auf einen Server](/guide/repositories/manager/#clone) bereit; eingebunden wird, sobald der Klon abgeschlossen ist.
+
 ## Terminal und andere Apps {#terminal}
 
 Diese Befehle funktionieren in einem Server-Repository auch ohne Ort auf diesem Mac:

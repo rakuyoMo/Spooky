@@ -318,9 +318,12 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         autoFetch.pause()
 
         // 侧边栏与详情区共用本窗口的仓库管理状态
-        let manager = RepositoryManagerController(bookmarks: coordinator.bookmarks, session: session)
+        let manager = RepositoryManagerController(
+            bookmarks: coordinator.bookmarks,
+            session: session,
+            coordinator: coordinator
+        )
         manager.window = self
-        manager.coordinator = coordinator
 
         let detail = NSHostingController(rootView: RepositoryManagerDetailView(manager: manager))
         detail.sizingOptions = [.minSize]

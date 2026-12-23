@@ -119,7 +119,7 @@ extension RepositoryManagerController {
     /// 在本机或服务器的目录里寻找仓库；勾选的仓库加入书签，放进选中的文件夹。
     func scanRepositories() {
         let folder = selectedFolder
-        let hosts = ServerCloneDirectories.hosts(in: bookmarks)
+        let hosts = HostDirectoryChoice.knownHosts(in: bookmarks)
         let existing = Set(bookmarks.repositories.compactMap(\.location))
 
         let hostEngine = session.engine.hosts

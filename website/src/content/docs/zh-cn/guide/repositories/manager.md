@@ -42,7 +42,7 @@ Spooky 新建这个文件夹，把它初始化为一个空的 Git 仓库，加�
 
 克隆就是把远端的仓库连同历史，复制到一个新文件夹里。
 
-::screenshot[克隆对话框，填好了 GitHub 地址。目标是 staging 服务器上的 /srv/git 文件夹。]{name="repositories-clone" frame="dialog"}
+::screenshot[克隆对话框，填好了 GitHub 地址。目标是 staging 服务器上的 /srv/git 文件夹。挂载到这台 Mac 选的是 “不挂载”。]{name="repositories-clone" frame="dialog"}
 
 1. 在添加按钮的菜单里选 :ui[clone.menu]，或按 <kbd>⌃⌘C</kbd>。
 2. 在 :ui[clone.url] 里填写仓库的地址，例如以 `https://` 或 `git@` 开头的地址。
@@ -58,7 +58,7 @@ Spooky 先检查能不能连上远端。连不上时，对话框不关，会写�
 有最近的克隆时，工具栏上会出现 :ui[toolbar.clone]。点它会显示 :ui[clone.recent.title]。在那里可以停止正在进行的克隆，用 :ui[clone.retry] 重新开始失败或取消的克隆，或者把它 :ui[clone.remove]。连按完成的克隆就能打开它。:ui[clone.recent.clear] 清空这份列表。
 
 :::note[服务器仓库]
-克隆到服务器时，Spooky 在服务器上检查连接、执行克隆。新仓库作为服务器仓库加进列表。文件夹要填服务器上的绝对路径，也可以点 :ui[clone.browse] 挑选。Spooky 会记住每台服务器上次用的文件夹。
+克隆到服务器时，Spooky 在服务器上检查连接、执行克隆。新仓库作为服务器仓库加进列表。文件夹要填服务器上的绝对路径，也可以点 :ui[clone.browse] 挑选。还可以选 :ui[remote.mount]，克隆完成后把文件夹挂载到这台 Mac；切回 :ui[clone.machine.local] 时这一项会隐藏，见 [添加时挂载](/guide/server/local-location/#when-adding)。
 :::
 
 也可以把仓库的地址拖进列表，或者用链接发起克隆，见 [窗口与导航](/guide/repositories/navigation/)。

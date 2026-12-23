@@ -42,7 +42,7 @@ Spooky creates the folder, makes it an empty Git repository, adds it to the sele
 
 Cloning copies a repository and its history from a remote into a new folder.
 
-::screenshot[The clone dialog with a GitHub URL. The destination machine is staging and the folder on that server is /srv/git.]{name="repositories-clone" frame="dialog"}
+::screenshot[The clone dialog with a GitHub URL. The destination machine is staging and the folder on that server is /srv/git. Mount on This Mac is set to Don’t Mount.]{name="repositories-clone" frame="dialog"}
 
 1. From the add button’s menu, choose :ui[clone.menu], or press <kbd>⌃⌘C</kbd>.
 2. In :ui[clone.url], enter the address of the repository, for example one that starts with `https://` or `git@`.
@@ -58,7 +58,7 @@ On your Mac, the folder starts at your home folder, or at the folder set in :ui[
 While you have recent clones, :ui[toolbar.clone] appears in the toolbar. Click it to see :ui[clone.recent.title]. There you can stop a running clone, start a failed or cancelled one again with :ui[clone.retry], or :ui[clone.remove] it from the list. Double-click a finished clone to open it. :ui[clone.recent.clear] empties the list.
 
 :::note[Server repositories]
-When you clone to a server, Spooky checks the connection and runs the clone there. The new repository is added as a server repository. For the folder, type an absolute path on the server, or click :ui[clone.browse] to pick one. Spooky remembers the last folder you used on each server.
+When you clone to a server, Spooky checks the connection and runs the clone there. The new repository is added as a server repository. For the folder, type an absolute path on the server, or click :ui[clone.browse] to pick one. You can also choose :ui[remote.mount] to mount the folder on this Mac after the clone finishes; it hides when you switch back to :ui[clone.machine.local]. See [Mount while adding](/guide/server/local-location/#when-adding).
 :::
 
 You can also drag a repository’s address into the list to start a clone. A link can start one too. See [Windows and Navigation](/guide/repositories/navigation/).

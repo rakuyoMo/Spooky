@@ -88,6 +88,8 @@ Spooky 从不推出它挂载的卷。之后再打开这个仓库时，Spooky 会
 
 改了主机别名，菜单会回到 :ui[remote.mount.none]。
 
+[克隆到服务器](/guide/repositories/manager/#clone) 时也提供同样的 :ui[remote.mount] 选项，克隆完成后挂载。
+
 ## 终端与其它 App {#terminal}
 
 下面这些在服务器仓库里不需要在这台 Mac 上的位置也能用：

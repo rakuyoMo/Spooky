@@ -88,6 +88,8 @@ Spooky 從不退出它掛載的卷宗。之後再開啟這個儲存庫時，Spoo
 
 改了主機別名，選單會回到 :ui[remote.mount.none]。
 
+[複製到伺服器](/guide/repositories/manager/#clone) 時也提供同樣的 :ui[remote.mount] 選項，複製完成後掛載。
+
 ## 終端機與其他 App {#terminal}
 
 下面這些在伺服器儲存庫裡不需要在這台 Mac 上的位置也能用：

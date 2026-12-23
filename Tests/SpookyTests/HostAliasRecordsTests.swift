@@ -11,7 +11,7 @@ import TestSupport
 /// 主机别名改名后，按原来的别名记下的内容都要跟到新别名：留在旧别名下的书签连不上服务器，偏好与凭据等于丢了。
 @MainActor
 struct HostAliasRecordsTests {
-    /// 这台主机上的仓库书签改指向新别名，文件夹里的也算，名称前缀随之更换；按仓库记的偏好、克隆目录与保存的凭据换到新别名下。
+    /// 这台主机上的仓库书签改指向新别名，文件夹里的也算，名称前缀随之更换；按仓库记的偏好与保存的凭据换到新别名下。
     /// 别的主机与本机仓库的书签、偏好与凭据都不动。
     @Test("单字母别名改名后书签、偏好与凭据换到新别名")
     func rename() throws {
@@ -59,9 +59,6 @@ struct HostAliasRecordsTests {
         // 只在旧偏好键里指定过文件夹、还没读过的仓库
         defaults.set([library.displayPath: "/Volumes/lib"], forKey: ServerLocalLocation.legacyKey)
 
-        ServerCloneDirectories.remember("/srv", for: "b", in: defaults)
-        ServerCloneDirectories.remember("/data", for: "box", in: defaults)
-
         let services = (
             old: RemoteCallbackPresenter.keychainService(for: "b"),
             new: RemoteCallbackPresenter.keychainService(for: "new"),
@@ -108,11 +105,6 @@ struct HostAliasRecordsTests {
             ServerLocalLocation
                 .stored(for: renamedLibrary, defaults: defaults) == .chosenFolder(URL(filePath: "/Volumes/lib"))
         )
-
-        // 克隆目录
-        #expect(ServerCloneDirectories.directory(for: "new", in: defaults) == "/srv")
-        #expect(ServerCloneDirectories.directory(for: "b", in: defaults) == nil)
-        #expect(ServerCloneDirectories.directory(for: "box", in: defaults) == "/data")
 
         // 保存的凭据
         #expect(keychain.password(service: services.new, account: "password") == "secret")

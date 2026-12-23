@@ -88,6 +88,8 @@ Quand vous [ajoutez un dépôt sur un serveur](/guide/server/add/), :ui[remote.m
 
 Si vous changez l’alias d’hôte, le menu revient à :ui[remote.mount.none].
 
+La même option :ui[remote.mount] est proposée quand vous [clonez sur un serveur](/guide/repositories/manager/#clone) ; le montage se fait une fois le clonage terminé.
+
 ## Terminal et autres apps {#terminal}
 
 Ces commandes fonctionnent dans un dépôt sur un serveur sans emplacement sur ce Mac :

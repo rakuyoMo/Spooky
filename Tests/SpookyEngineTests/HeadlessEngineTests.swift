@@ -227,7 +227,6 @@ struct HeadlessEngineTests {
         WorkingCopyListMode.store(.tree, for: oldRepo, persistence: persistence)
         RemoteFetchTimes.record("origin", in: oldRepo, at: Date(timeIntervalSince1970: 1_700_000_000), persistence: persistence)
         PullRequestServices.store(.gitlab, for: oldRepo, persistence: persistence)
-        persistence.set(["old-box": "/srv"], forKey: HostAliasRecordsEngine.cloneDirectoriesKey)
         try secrets.setPassword("secret-pass", service: HostAliasRecordsEngine.remoteKeychainPrefix + "old-box", account: "git")
 
         HostAliasRecordsEngine.rename(
@@ -246,7 +245,6 @@ struct HeadlessEngineTests {
                 .lastFetch(of: "origin", in: newRepo, persistence: persistence) == Date(timeIntervalSince1970: 1_700_000_000)
         )
         #expect(PullRequestServices.stored(for: newRepo, persistence: persistence) == .gitlab)
-        #expect(persistence.stringDictionary(forKey: HostAliasRecordsEngine.cloneDirectoriesKey)?["new-box"] == "/srv")
         #expect(secrets.password(service: HostAliasRecordsEngine.remoteKeychainPrefix + "old-box", account: "git") == nil)
         #expect(
             secrets

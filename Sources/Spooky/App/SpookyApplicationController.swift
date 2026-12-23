@@ -56,6 +56,12 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// 仓库管理与最近克隆里进行中的 Show in Finder 流程：按服务器仓库计数，交还连接时跳过它们。
     var finderFlows: [RepositoryLocation: Int] = [:]
 
+    /// 克隆完成后在后台进行的首次挂载任务，按仓库位置索引，便于退出或测试确定性等待。
+    var cloneMountTasks: [RepositoryLocation: Task<Void, Never>] = [:]
+
+    /// 克隆完成后首次挂载的测试注入与任务代次状态。
+    var cloneMountState = CloneMountState()
+
     /// 当前响应菜单动作的仓库窗口。
     var activeWindow: RepositoryWindowController? {
         (NSApp.keyWindow?.windowController as? RepositoryWindowController)
@@ -77,6 +83,10 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         self.recentDocuments = recentDocuments
         clones = CloneActivities(bookmarks: bookmarks, hosts: engine.hosts)
         super.init()
+
+        clones.onFinished = { [weak self] activity in
+            self?.handleFinishedClone(activity)
+        }
     }
 
     /// 经链接或文件启动时，系统在启动完成之前交来它们；先存下，等外观与 Git 程序都就绪后再处理。
@@ -297,6 +307,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         guard !isTerminating else { return .terminateNow }
         isTerminating = true
         let pending = Array(openingTasks.values) + Array(addingTasks.values)
+            + Array(cloneMountTasks.values)
             + [bookmarks.stopValidation()].compactMap { $0 }
         let sessions = windows.map(\.session)
         TerminalLauncher.cleanup()
@@ -409,6 +420,7 @@ extension SpookyApplicationController {
     /// - Parameters:
     ///   - destination: 打开后切到的视图；nil 时显示仓库保存的视图状态。
     ///   - staysInSource: 后退、前进与窗口恢复在发起窗口里打开，不改用已显示这个仓库的其它窗口。
+    ///   - localLocation: 克隆完成后直接打开时选定的远端挂载方式；打开后立即触发首次挂载。
     /// - Returns: 验证与打开的任务，结束时仓库或打开失败的说明已经显示；仓库还在克隆、直接显示进度时为 nil。
     @discardableResult
     func openRepository(
@@ -416,7 +428,8 @@ extension SpookyApplicationController {
         from source: RepositoryWindowController?,
         inNewWindow: Bool,
         showing destination: RepositoryDestination? = nil,
-        staysInSource: Bool = false
+        staysInSource: Bool = false,
+        mountedAs localLocation: ServerLocalLocation? = nil
     ) -> Task<Void, Never>? {
         if let source {
             cancelOpening(in: source)
@@ -450,34 +463,58 @@ extension SpookyApplicationController {
                 }
             }
 
-            do {
-                let repository = try await engine.hosts.verify(location)
-                let addsBookmark = await addsBookmark(opening: location, verifiedAs: repository)
-                try Task.checkCancellation()
-
-                // 书签指向子目录或符号链接时改指向工作区根目录，不另建一个书签
-                bookmarks.relocate(location, to: repository)
-
-                displayRepository(
-                    repository,
-                    from: source,
-                    inNewWindow: inNewWindow,
-                    showing: destination,
-                    staysInSource: staysInSource,
-                    bookmarking: addsBookmark
-                )
-            } catch {
-                guard !Task.isCancelled else {
-                    return
-                }
-
-                bookmarks.markMissing(location, directoryGone: RepositoryManagerController.isDirectoryGone(error))
-                showOpeningFailure(error, at: location, from: source, inNewWindow: inNewWindow)
-            }
+            await performOpenRepository(
+                at: location,
+                from: source,
+                inNewWindow: inNewWindow,
+                showing: destination,
+                staysInSource: staysInSource,
+                mountedAs: localLocation
+            )
         }
 
         openingTasks[request] = task
         return task
+    }
+
+    /// 验证并打开仓库，克隆后直接打开时一并触发首次挂载；失败时标记缺失或展示错误提示。
+    private func performOpenRepository(
+        at location: RepositoryLocation,
+        from source: RepositoryWindowController?,
+        inNewWindow: Bool,
+        showing destination: RepositoryDestination?,
+        staysInSource: Bool,
+        mountedAs localLocation: ServerLocalLocation?
+    ) async {
+        do {
+            let repository = try await engine.hosts.verify(location)
+            let addsBookmark = await addsBookmark(opening: location, verifiedAs: repository)
+            try Task.checkCancellation()
+
+            // 书签指向子目录或符号链接时改指向工作区根目录，不另建一个书签
+            bookmarks.relocate(location, to: repository)
+
+            let destinationWindow = displayRepository(
+                repository,
+                from: source,
+                inNewWindow: inNewWindow,
+                showing: destination,
+                staysInSource: staysInSource,
+                bookmarking: addsBookmark
+            )
+
+            // 克隆完成后直接打开仓库时，若已选定远端挂载方式则由新会话立即挂载
+            if let localLocation {
+                destinationWindow.session.mountAddedRepository(localLocation)
+            }
+        } catch {
+            guard !Task.isCancelled else {
+                return
+            }
+
+            bookmarks.markMissing(location, directoryGone: RepositoryManagerController.isDirectoryGone(error))
+            showOpeningFailure(error, at: location, from: source, inNewWindow: inNewWindow)
+        }
     }
 
     /// 已验证的本机和远端仓库共用窗口去重规则；显式新窗口不并进已有的标签组。
@@ -787,8 +824,10 @@ extension SpookyApplicationController {
     }
 
     /// 创建控制器并纳入应用生命周期。
-    func makeWindow() -> RepositoryWindowController {
-        let controller = RepositoryWindowController(coordinator: self)
+    ///
+    /// - Parameter session: 可选的仓库会话；测试据此注入隔离读取边界。
+    func makeWindow(session: RepositorySession? = nil) -> RepositoryWindowController {
+        let controller = RepositoryWindowController(coordinator: self, session: session)
         windows.append(controller)
         return controller
     }

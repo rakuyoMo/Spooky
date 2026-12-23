@@ -118,7 +118,8 @@ extension LocalLocationDialog {
             }
         }
 
-        guard let window = NSApp.keyWindow else {
+        // 应用级模态对话框里优先挂在模态窗口上，避免附到下层窗口
+        guard let window = NSApp.modalWindow ?? NSApp.keyWindow else {
             finish(panel.runModal())
             return
         }

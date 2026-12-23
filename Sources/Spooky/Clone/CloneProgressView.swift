@@ -13,7 +13,7 @@ struct CloneProgressView: View {
     /// 重试取消或失败的克隆。
     let retry: () -> Void
 
-    /// 克隆完成。
+    /// 克隆完成回调；全屏进度页传入打开仓库的动作，详情页使用默认空实现。
     var finished: () -> Void = { }
 
     /// 标题与按状态变化的内容竖排居中。
