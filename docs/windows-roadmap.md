@@ -31,7 +31,7 @@ flowchart LR
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
 | **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **已完成** | 10 个顺序 PR 全部合入 `main`：PR 1（[#246](https://github.com/rakuyoMo/Spooky/pull/246)）、PR 2（[#248](https://github.com/rakuyoMo/Spooky/pull/248)）、PR 3（[#250](https://github.com/rakuyoMo/Spooky/pull/250)）、PR 4（[#251](https://github.com/rakuyoMo/Spooky/pull/251)）、PR 5（[#252](https://github.com/rakuyoMo/Spooky/pull/252)）、PR 6（[#253](https://github.com/rakuyoMo/Spooky/pull/253)）、PR 7（[#254](https://github.com/rakuyoMo/Spooky/pull/254)）、PR 8（[#255](https://github.com/rakuyoMo/Spooky/pull/255)）、PR 9（[#256](https://github.com/rakuyoMo/Spooky/pull/256)）与 PR 10（[#257](https://github.com/rakuyoMo/Spooky/pull/257)，收尾验收） |
-| **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 进行中（1 / 9） | 拆分为 9 个顺序 PR 推进：PR 1 / 9（SSH 主机配置、视图引用与诊断脱敏）已完成 |
+| **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 进行中（1 / 9） | 拆分为 9 个顺序 PR 推进：PR 1（[#272](https://github.com/rakuyoMo/Spooky/pull/272)，SSH 主机配置、视图引用与诊断脱敏）已完成 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
 | **Stage 8** | Windows 测试、CI、打包签名、自动更新与官网 | 未开始 | 补齐持续交付与用户文档 |
@@ -395,7 +395,7 @@ PR 10 核心热路径（中位数与范围，单位 `ms`）：
 
 **分段规划与当前进展（9 个顺序 PR）：**
 
-- **PR 1 / 9（已完成）：SSH 主机配置、视图引用与诊断脱敏** — 先行迁入引擎与会话之外的三项跨平台纯规则：`crates/spooky-core/src/ssh/config_file.rs`（`~/.ssh/config` 解析与按行无损编辑、跟随符号链接的同目录临时文件原子替换、`0700` / `0600` 权限语义及 `SshHostsState` 写入前重读核对）、`crates/spooky-core/src/navigation/`（`ViewReference`、`NavigationHistory` 与 `SpookyUrl` 统一编解码，兼容 `<host>:<path>` 与 Windows 盘符路径，`Spooky` 与 `SpookyCLI` 共用薄桥接并返回结构化错误）及 `crates/spooky-core/src/foundation/redactor.rs`（`DiagnosticRedactor` 跨平台脱敏，覆盖 URL 口令、`gh[pousr]_*` / `glpat-*` 令牌、邮箱、IPv4、显式 `home`、macOS / Linux / Windows 用户目录与词边界用户名，核心层零隐式环境读取），彻底移除 `SpookyMacAdapters/Remote/SSHConfigFile.swift` 与 `SpookyDomain/Remote/SSHConfigLine.swift`。
+- **PR 1 / 9（[#272](https://github.com/rakuyoMo/Spooky/pull/272)，已完成）：SSH 主机配置、视图引用与诊断脱敏** — 先行迁入引擎与会话之外的三项跨平台纯规则：`crates/spooky-core/src/ssh/config_file.rs`（`~/.ssh/config` 解析与按行无损编辑、跟随符号链接的同目录临时文件原子替换、`0700` / `0600` 权限语义及 `SshHostsState` 写入前重读核对）、`crates/spooky-core/src/navigation/`（`ViewReference`、`NavigationHistory` 与 `SpookyUrl` 统一编解码，兼容 `<host>:<path>` 与 Windows 盘符路径，`Spooky` 与 `SpookyCLI` 共用薄桥接并返回结构化错误）及 `crates/spooky-core/src/foundation/redactor.rs`（`DiagnosticRedactor` 跨平台脱敏，覆盖 URL 口令、`gh[pousr]_*` / `glpat-*` 令牌、邮箱、IPv4、显式 `home`、macOS / Linux / Windows 用户目录与词边界用户名，核心层零隐式环境读取），彻底移除 `SpookyMacAdapters/Remote/SSHConfigFile.swift` 与 `SpookyDomain/Remote/SSHConfigLine.swift`。
 - **PR 2 / 9（待开始）：跨平台持久化存储、运行配置与一次性平滑迁移** — 确立跨平台用户数据与配置目录布局（macOS `~/Library/Application Support/Spooky/`、Windows `%APPDATA%\Spooky\`、Linux `$XDG_CONFIG_HOME/spooky/`），在 Rust 核心实现原子持久化存储、`EngineSettingsStore`、`ThemeStore` 与 `CustomToolbarButtonEngine`，并编写 macOS 存量 `UserDefaults` 用户数据的一次性平滑迁移器（迁移前保留兜底可读性与回滚安全）。
 - **PR 3 / 9（待开始）：书签树、主机别名跨存储迁移、Activity 归档与托管账号凭据引擎** — 迁入应用级无头子引擎：`BookmarkEngine`、`HostAliasRecordsEngine`、`ActivityArchive` 与读取增减基准、`RemoteFetchTimes`、`BranchArchiving`、`PullRequestStorage`，以及 `HostingAccountEngine` / `AccountGitCredentials`（令牌续期串行化、凭据作用域 `GitCredentialScopes` 与令牌拒绝内存标记）。
 - **PR 4 / 9（待开始）：跨平台文件监听运行时（Rust `notify`）** — 引入 GPL-3.0 兼容的 Rust `notify` 统一封装 macOS FSEvents、Windows `ReadDirectoryChangesW` 与 Linux `inotify`，实现工作区与 `.git` 目录递归监听、去抖合并、忽略路径过滤与生命周期托管，替换 `SpookyMacAdapters` 的 `FSEventsFileWatcher` 并补齐许可证清单。
@@ -405,7 +405,7 @@ PR 10 核心热路径（中位数与范围，单位 `ms`）：
 - **PR 8 / 9（待开始）：仓库命令分派、可用性规则与协作子状态收敛** — 将 `Spooky/Session/` 其余跨平台命令与视图子状态迁入 Rust 会话句柄：统一结构化 `RepositoryCommand` 分派、全量 `can…` 操作可用性规则、工作区与引用 / 子模块 / 工作树 / LFS / 储藏 / 同步 / SVN / 改写历史 / 外部工具与 `EditingCopy` 编排，以及 `BranchesReviewState` 与 `RepositoryPullRequestState`（冲突状态缓存、CI/CD 轮询与日志展开生命周期）。
 - **PR 9 / 9（待开始）：macOS `@Observable` 薄绑定桥收口、`SpookyEngine` 退役与 Stage 5 验收** — 将 `Spooky` 收敛为订阅 Rust 增量事件流与按需读取大对象句柄的薄 `@MainActor @Observable` 绑定桥与原生界面，退役过渡性的 Swift `SpookyEngine` target，完成 macOS / Windows 全量测试、`SPOOKY_REMOTE_TESTS=1` 服务器套件、存量数据迁移回滚实机验证与 `PerformanceTests` Release 终验。
 
-**PR 1 Release 实测（同机 A / B 对照）**
+**PR 1 Release 实测（[#272](https://github.com/rakuyoMo/Spooky/pull/272)，同机 A / B 对照）**
 
 测量在 Apple M5、macOS 27.3（`26C62`）、Xcode 27.3（`27C47`）上以 Release 构建进行，基线为 `main`（`63436a4a`）。标准 `PerformanceTests` 两组按 `A / B / B / A / A / B` 交替各跑 3 轮，PR 1 核心热路径按 `A / B / B / A` 交替各采集 10 个样本。表中列出中位数与测量范围。
 
