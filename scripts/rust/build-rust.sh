@@ -126,8 +126,10 @@ swift_binding="$bindings_dir/SpookyCoreFFI.swift"
 header_file="$slice_dir/Headers/spooky_ffiFFI.h"
 modulemap_file="$slice_dir/Headers/module.modulemap"
 info_plist="$xcframework_dir/Info.plist"
+profile_file="$project_root/Generated/.profile"
+expected_profile="$profile-$slice"
 
-# CI 精确命中缓存时直接复用预编译产物，跳过 Cargo 构建与 uniffi-bindgen。
+# CI 精确命中缓存时核对构建配置标记后直接复用预编译产物，跳过 Cargo 构建与 uniffi-bindgen。
 if [[ "${SPOOKY_RUST_PREBUILT:-0}" == "1" ]] \
     && [[ "$has_stale_slice" == false ]] \
     && [[ -x "$callback_dst" ]] \
@@ -135,7 +137,9 @@ if [[ "${SPOOKY_RUST_PREBUILT:-0}" == "1" ]] \
     && [[ -f "$xcframework_lib" ]] \
     && [[ -f "$header_file" ]] \
     && [[ -f "$modulemap_file" ]] \
-    && [[ -f "$swift_binding" ]]; then
+    && [[ -f "$swift_binding" ]] \
+    && [[ -f "$profile_file" ]] \
+    && [[ "$(cat "$profile_file")" == "$expected_profile" ]]; then
     exit 0
 fi
 
@@ -161,7 +165,7 @@ callback_src="$target_profile_dir/spooky-callback"
 copy_if_changed "$callback_src" "$callback_dst"
 chmod 755 "$callback_dst"
 
-# 若全部 5 份产物齐全、无旧架构残留且静态库字节完全一致，直接跳过耗时的 uniffi-bindgen。
+# 若全部 5 份产物齐全、无旧架构残留且静态库字节完全一致，更新配置标记后直接跳过耗时的 uniffi-bindgen。
 if [[ "$has_stale_slice" == false ]] \
     && [[ -f "$info_plist" ]] \
     && [[ -f "$xcframework_lib" ]] \
@@ -169,6 +173,7 @@ if [[ "$has_stale_slice" == false ]] \
     && [[ -f "$modulemap_file" ]] \
     && [[ -f "$swift_binding" ]] \
     && cmp -s "$lib_path" "$xcframework_lib"; then
+    printf '%s' "$expected_profile" > "$profile_file"
     exit 0
 fi
 
@@ -225,3 +230,6 @@ for entry in "$xcframework_dir"/*; do
         rm -rf "$entry"
     fi
 done
+
+# 5. 记录当前产物对应的构建配置与架构，供下一次预构建校验。
+printf '%s' "$expected_profile" > "$profile_file"

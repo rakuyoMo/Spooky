@@ -1,4 +1,4 @@
-# 提 PR 与推送到 main 时，先按变更路径分流并校验基线，再按需并行运行 Rust 检查、Swift 检查、测试、打包与 Windows 检查
+# 提 PR 与推送到 main 时，先按变更路径分流并校验基线，再先规范检查、后同机串行测试与打包并按需运行 Windows 检查
 
 name: CI
 
@@ -158,13 +158,19 @@ jobs:
           swift package --allow-writing-to-package-directory format --lint --paths Sources --paths Tests --paths Package.swift
 
   test:
-    name: 测试
-    needs: detect
-    if: needs.detect.outputs.run-test == 'true'
+    name: 测试与打包
+    needs: [detect, rust-lint, swift-lint]
+    if: >-
+      always()
+      && !cancelled()
+      && needs.detect.result == 'success'
+      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
+      && (needs.swift-lint.result == 'success' || needs.swift-lint.result == 'skipped')
+      && (needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true')
     runs-on: xcode-27
 
-    # 测试不给单项测试或等待设时间上限，卡死的测试由这里结束
-    timeout-minutes: 30
+    # 覆盖完整测试与随后的 release 打包上限；单项 Swift 测试超时由下方步骤的 timeout-minutes 控制
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v7
@@ -189,23 +195,25 @@ jobs:
         if: env.INCREMENTAL_BUILD == 'true'
         uses: ./.github/actions/swift-build-cache
 
-      # 需要运行 Rust 测试时，精确命中缓存可直接跳过 build-rust.sh 再跑 cargo test
+      # 需要运行 Rust 测试时，精确命中缓存且配置标记匹配时直接跳过 build-rust.sh 再跑 cargo test
       - name: 运行 Rust 测试
-        if: needs.detect.outputs.run-rust-test == 'true'
+        if: needs.detect.outputs.run-test == 'true' && needs.detect.outputs.run-rust-test == 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: mise run rust:test
 
-      # 未改动 Rust 时仅确保 Generated/ 就绪；精确命中缓存则直接跳过构建
+      # 未改动 Rust 时仅确保 Generated/ 就绪；精确命中缓存且配置标记匹配时直接跳过构建
       - name: 准备 Rust 构建产物
-        if: needs.detect.outputs.run-rust-test != 'true'
+        if: needs.detect.outputs.run-test == 'true' && needs.detect.outputs.run-rust-test != 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: mise run rust:build
 
       # 测试的输出接到管道上时攒成整块再写，日志里每行的时间不是测试结束的时间；事件流里每个事件都带着发生的时间
-      # 这两个选项不列在 swift test 的帮助里
+      # 这两个选项不列在 swift test 的帮助里；测试不给单项测试或等待设时间上限，卡死的测试由步骤超时结束
       - name: 测试
+        if: needs.detect.outputs.run-test == 'true'
+        timeout-minutes: 30
         run: |
           scripts/ci/measure-build.sh swift test \
             ${{ env.INCREMENTAL_BUILD == 'true' && '-Xswiftc -enable-incremental-file-hashing' || '' }} \
@@ -215,7 +223,7 @@ jobs:
       # swift test 运行中把每个测试目标的事件流写在临时目录的 swiftpm-test-output-* 里，全部跑完才合并成上面那一份
       # 超时被取消时来不及合并，从临时目录取出各自的一份
       - name: 取出未合并的测试事件
-        if: ${{ always() }}
+        if: ${{ always() && needs.detect.outputs.run-test == 'true' }}
         run: |
           [ -f "$RUNNER_TEMP/test-events.jsonl" ] && exit 0
           mkdir -p "$RUNNER_TEMP/test-events-unmerged"
@@ -224,7 +232,7 @@ jobs:
 
       # 测试失败或超时被取消时同样上传，卡住的测试从事件流里找；产物名带上第几次运行，重跑时不与前一次重名
       - name: 上传测试事件
-        if: ${{ always() }}
+        if: ${{ always() && needs.detect.outputs.run-test == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: test-events-${{ github.run_attempt }}
@@ -232,44 +240,22 @@ jobs:
             ${{ runner.temp }}/test-events.jsonl
             ${{ runner.temp }}/test-events-unmerged/
 
-  bundle:
-    name: 打包
-    needs: detect
-    if: needs.detect.outputs.run-bundle == 'true'
-    runs-on: xcode-27
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: 缓存 SwiftPM 依赖
-        uses: actions/cache@v6
-        with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: swiftpm-${{ runner.os }}-
-
-      - uses: jdx/mise-action@v4
-
-      - name: 缓存 Rust 依赖与编译产物
-        id: rust-cache
-        uses: ./.github/actions/rust-build-cache
-        with:
-          cache-target: ${{ env.INCREMENTAL_BUILD }}
-          cache-generated: ${{ env.INCREMENTAL_BUILD }}
-
-      - name: 缓存 Swift 编译产物
-        if: env.INCREMENTAL_BUILD == 'true'
-        uses: ./.github/actions/swift-build-cache
-
+      # 仅在前面测试阶段全部成功且需要发布打包时执行；有 Generated/.profile 核对，测试后再打包会自动编 release
       - name: 打包
+        if: needs.detect.outputs.run-bundle == 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: scripts/ci/measure-build.sh mise run bundle
 
   windows:
     name: Windows 核心检查与测试
-    needs: detect
-    if: needs.detect.outputs.run-windows == 'true'
+    needs: [detect, rust-lint]
+    if: >-
+      always()
+      && !cancelled()
+      && needs.detect.result == 'success'
+      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
+      && needs.detect.outputs.run-windows == 'true'
     runs-on: windows-latest
 
     # 测试不给单项测试或等待设时间上限，卡死的测试由这里结束
