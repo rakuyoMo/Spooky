@@ -5,6 +5,20 @@ import SwiftUI
 // MARK: - Clone
 
 extension RepositoryWindowController {
+    /// 窗口正在显示仓库管理时返回对应的管理器控制器；其余页面为 nil。
+    var repositoryManager: RepositoryManagerController? {
+        guard showsManager else {
+            return nil
+        }
+
+        return (outerSplit?.splitViewItems.first?.viewController as? BookmarkSidebarController)?.manager
+    }
+
+    /// 窗口正在全屏显示克隆进度页时返回对应的克隆活动；其余页面为 nil。
+    var cloneProgressActivity: CloneActivity? {
+        (window?.contentViewController as? NSHostingController<CloneProgressView>)?.rootView.activity
+    }
+
     /// 弹出克隆对话框：不挂在本窗口上，是应用级的模态窗口；开始后克隆在后台进行，书签立即出现在仓库管理里。
     ///
     /// - Parameters:
@@ -21,16 +35,17 @@ extension RepositoryWindowController {
                 return
             }
 
-            let hosts = ServerCloneDirectories.hosts(in: coordinator.bookmarks)
+            let hosts = HostDirectoryChoice.knownHosts(in: coordinator.bookmarks)
 
             DialogWindow.present(on: nil) { close in
                 CloneRepositoryDialog(
                     url: url,
                     hosts: hosts,
                     hostEngine: coordinator.engine.hosts,
+                    mounter: .live(transport: coordinator.engine.transport),
                     close: close
-                ) { clone in
-                    coordinator.clones.start(clone, into: folder)
+                ) { clone, localLocation in
+                    coordinator.clones.start(clone, into: folder, localLocation: localLocation)
                 }
             }
         }
@@ -46,7 +61,7 @@ extension RepositoryWindowController {
                     return
                 }
 
-                coordinator?.openRepository(at: activity.clone.destination, from: self, inNewWindow: false)
+                coordinator?.openClonedRepository(activity, from: self)
             }
         ))
         page.sizingOptions = [.minSize]

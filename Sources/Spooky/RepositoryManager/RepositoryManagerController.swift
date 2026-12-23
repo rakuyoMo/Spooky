@@ -89,9 +89,15 @@ final class RepositoryManagerController {
     /// - Parameters:
     ///   - bookmarks: 跨窗口共享的书签。
     ///   - session: 所在窗口的会话。
-    init(bookmarks: RepositoryBookmarks, session: RepositorySession) {
+    ///   - coordinator: 跨窗口的应用协调器；在初始化详情前注入，避免未完成克隆被提前读取。
+    init(
+        bookmarks: RepositoryBookmarks,
+        session: RepositorySession,
+        coordinator: SpookyApplicationController? = nil
+    ) {
         self.bookmarks = bookmarks
         self.session = session
+        self.coordinator = coordinator
         folderTrash = .system(hosts: session.engine.hosts)
 
         if let location = session.selectedRecentLocation, let bookmark = bookmarks.bookmark(for: location) {
@@ -190,14 +196,15 @@ extension RepositoryManagerController {
         detailLocation = location
         detailState = nil
 
-        if location != nil {
+        // 正在克隆中的目录尚未成为可用仓库，避免提前读取并误标缺失
+        if let location, !hasUnfinishedClone(at: location) {
             reloadDetail()
         }
     }
 
     /// 重新读取详情区的仓库概况；写入描述或身份后同样调用。
     func reloadDetail() {
-        guard let location = detailLocation else {
+        guard let location = detailLocation, !hasUnfinishedClone(at: location) else {
             return
         }
 
@@ -235,5 +242,23 @@ extension RepositoryManagerController {
                 bookmarks.markMissing(location, directoryGone: Self.isDirectoryGone(error))
             }
         }
+    }
+
+    /// 克隆完成后立即触发详情区读取；仅当当前正选中该位置且已无未完成克隆时执行。
+    func cloneDidFinish(at location: RepositoryLocation) {
+        guard detailLocation == location, !hasUnfinishedClone(at: location) else {
+            return
+        }
+
+        reloadDetail()
+    }
+}
+
+// MARK: - Private
+
+extension RepositoryManagerController {
+    /// 指定位置是否仍有进行中、已取消或失败的未完成克隆。
+    private func hasUnfinishedClone(at location: RepositoryLocation) -> Bool {
+        coordinator?.clones.unfinished(at: location) != nil
     }
 }

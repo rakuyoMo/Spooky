@@ -78,7 +78,7 @@ struct ServerEnvironmentCheck: View {
 extension ServerEnvironmentCheck {
     /// 书签里服务器仓库的主机。
     private var knownHosts: [String] {
-        ServerCloneDirectories.hosts(in: bookmarks)
+        HostDirectoryChoice.knownHosts(in: bookmarks)
     }
 
     /// 检查结果：Git 的位置与版本、PATH 的每一段，以及会改变 Git 行为的变量名。

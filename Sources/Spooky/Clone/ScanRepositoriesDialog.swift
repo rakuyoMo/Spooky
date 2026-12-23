@@ -7,9 +7,6 @@ import SwiftUI
 ///
 /// 服务器只在 B 上扫描，结果边找边显示，按主机分组；已有书签的仓库不列出。可以多次扫描不同的机器，结果累加。
 struct ScanRepositoriesDialog: View {
-    /// 菜单里列出的服务器主机别名。
-    let hosts: [String]
-
     /// 浏览与扫描所选机器的目录。
     let hostEngine: HostEngine
 
@@ -22,9 +19,9 @@ struct ScanRepositoriesDialog: View {
     /// 把勾选的仓库加入书签。
     let add: ([RepositoryLocation]) -> Void
 
-    /// 要扫描的目录。
+    /// 要扫描的目标机器与目录选择状态。
     @State
-    private var directory = RepositoryLocation.local(path: NSHomeDirectory())
+    private var directoryChoice: HostDirectoryChoice
 
     /// 找到的仓库，按找到的顺序。
     @State
@@ -40,11 +37,11 @@ struct ScanRepositoriesDialog: View {
 
     /// 正在进行的扫描。
     @State
-    private var scan: Task<Void, Never>?
+    private var scan: Task<Void, Never>? = nil
 
     /// 扫描失败的说明与原文。
     @State
-    private var failure: AppFailure?
+    private var failure: AppFailure? = nil
 
     /// 目录、结果列表与状态行。
     var body: some View {
@@ -56,26 +53,23 @@ struct ScanRepositoriesDialog: View {
             canSubmit: !selected.isEmpty,
             cancel: {
                 scan?.cancel()
+                directoryChoice.cancelTasks()
                 close()
             },
             submit: {
                 scan?.cancel()
+                directoryChoice.cancelTasks()
                 close()
                 add(results.filter(selected.contains))
             }
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 DialogForm {
-                    HostDirectoryPicker(
-                        label: AppLocalization.text("scan.in"),
-                        hosts: hosts,
-                        hostEngine: hostEngine,
-                        directory: $directory
-                    )
+                    HostDirectoryRows.rows(label: AppLocalization.text("scan.in"), choice: directoryChoice)
 
                     DialogFormRow(label: "") {
                         Button(AppLocalization.text(scan == nil ? "scan.start" : "scan.stop"), action: toggleScan)
-                            .disabled(scan == nil && !directory.path.hasPrefix("/"))
+                            .disabled(scan == nil && !directoryChoice.directory.path.hasPrefix("/"))
                     }
                 }
 
@@ -88,8 +82,56 @@ struct ScanRepositoriesDialog: View {
 
                 statusRow
             }
-            .onDisappear { scan?.cancel() }
         }
+        .sheet(isPresented: $directoryChoice.isBrowsing) {
+            if let host = directoryChoice.directory.host {
+                ServerDirectoryBrowser(
+                    host: host,
+                    path: directoryChoice.directory.path,
+                    hosts: hostEngine
+                ) { chosen in
+                    directoryChoice.isBrowsing = false
+
+                    if let chosen {
+                        directoryChoice.setRemotePath(chosen)
+                    }
+                }
+            }
+        }
+        .onDisappear {
+            scan?.cancel()
+            directoryChoice.cancelTasks()
+        }
+    }
+
+    /// 创建扫描仓库对话框。
+    ///
+    /// - Parameters:
+    ///   - hosts: 菜单里列出的服务器主机别名。
+    ///   - hostEngine: 浏览与扫描所选机器目录的主机服务。
+    ///   - existing: 已有书签的仓库集合，结果中不再列出。
+    ///   - close: 关闭对话框。
+    ///   - add: 把勾选的仓库加入书签。
+    init(
+        hosts: [String],
+        hostEngine: HostEngine,
+        existing: Set<RepositoryLocation>,
+        close: @escaping () -> Void,
+        add: @escaping ([RepositoryLocation]) -> Void
+    ) {
+        self.hostEngine = hostEngine
+        self.existing = existing
+        self.close = close
+        self.add = add
+
+        _directoryChoice = State(
+            initialValue: HostDirectoryChoice(
+                directory: .local(path: NSHomeDirectory()),
+                localDefaultPath: NSHomeDirectory(),
+                hosts: hosts,
+                hostEngine: hostEngine
+            )
+        )
     }
 }
 
@@ -227,7 +269,7 @@ extension ScanRepositoriesDialog {
         }
 
         DialogAnimation.perform { failure = nil }
-        let target = directory
+        let target = directoryChoice.directory
 
         scan = Task {
             // 服务器的主机连接先装上询问凭据与口令的处理器

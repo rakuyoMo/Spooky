@@ -3,30 +3,31 @@ import SwiftUI
 
 // MARK: - CloneRepositoryDialog
 
-/// 克隆远端仓库：地址、克隆到的机器与目录，以及初始化子模块与 LFS 克隆两个勾选框。
+/// 克隆远端仓库：地址、克隆到的机器与目录、服务器仓库挂载方式，以及初始化子模块与 LFS 克隆两个勾选框。
 ///
 /// 点 Clone 先在目标所在的机器上检查能否连上远端，连不上时在错误区写出原因、对话框不关；
-/// 连上后对话框关闭，克隆在后台进行。服务器目标在 B 上检查与克隆，并记住这台主机的克隆目录。
+/// 连上后对话框关闭，克隆在后台进行。
 struct CloneRepositoryDialog: View {
-    /// 菜单里列出的服务器主机别名。
-    let hosts: [String]
-
     /// 校验克隆地址与浏览远端目录的服务。
     let hostEngine: HostEngine
 
     /// 关闭对话框。
     let close: () -> Void
 
-    /// 开始克隆。
-    let submit: (RepositoryClone) -> Void
+    /// 开始克隆，并附带服务器仓库可选的本机挂载配置。
+    let submit: (RepositoryClone, ServerLocalLocation?) -> Void
 
     /// 远端地址。
     @State
     private var url: String
 
-    /// 克隆到的目录，仓库在它下面以地址里的仓库名建目录。
+    /// 目标机器与目录的选择状态。
     @State
-    private var parent: RepositoryLocation
+    private var directoryChoice: HostDirectoryChoice
+
+    /// 远端仓库挂载到这台 Mac 的选择状态。
+    @State
+    private var mount: AddRemoteMountChoice
 
     /// 克隆后初始化并检出子模块，默认勾上。
     @State
@@ -38,49 +39,54 @@ struct CloneRepositoryDialog: View {
 
     /// 正在进行的连接检查，取消对话框时一并取消。
     @State
-    private var task: Task<Void, Never>?
+    private var task: Task<Void, Never>? = nil
 
     /// 连接检查失败的说明与原始输出；改了地址或目标后清除。
     @State
-    private var failure: AppFailure?
+    private var failure: AppFailure? = nil
 
-    /// 地址、目标与两个勾选框；检查连接时底栏写出进度，表单与主按钮不可用。
+    /// 地址、目标、挂载方式与两个勾选框；检查连接时底栏写出进度，表单与主按钮不可用。
     var body: some View {
         DialogLayout(
             title: AppLocalization.text("clone.title"),
             message: AppLocalization.text("clone.message"),
             submitTitle: AppLocalization.text("clone.submit"),
-            error: CloneTarget.notice(for: failure) ?? problem,
+            error: errorNotice,
             progress: task == nil ? nil : AppLocalization.text("accounts.validating"),
             helpArticle: .clone,
-            canSubmit: destination != nil && problem == nil && task == nil,
+            canSubmit: canSubmit,
             cancel: cancel,
             submit: start
         ) {
-            DialogForm {
-                DialogFormRow(label: AppLocalization.text("clone.url")) {
-                    TextField("", text: $url.animation(DialogAnimation.current))
-                        .accessibilityIdentifier("clone-url")
+            form
+        }
+        .sheet(isPresented: $directoryChoice.isBrowsing) {
+            if let host = directoryChoice.directory.host {
+                ServerDirectoryBrowser(
+                    host: host,
+                    path: directoryChoice.directory.path,
+                    hosts: hostEngine
+                ) { chosen in
+                    directoryChoice.isBrowsing = false
+
+                    if let chosen {
+                        directoryChoice.setRemotePath(chosen)
+                    }
                 }
-
-                HostDirectoryPicker(
-                    label: AppLocalization.text("clone.to"),
-                    hosts: hosts,
-                    hostEngine: hostEngine,
-                    directory: $parent.animation(DialogAnimation.current)
-                )
-
-                // 两个勾选框与上一行相隔 10，彼此相隔 8
-                DialogFormOption(title: AppLocalization.text("clone.submodules"), isOn: $submodules)
-                    .padding(.top, 2)
-
-                DialogFormOption(title: AppLocalization.text("clone.lfs"), isOn: $lfs)
             }
-            .disabled(task != nil)
         }
         .onChange(of: url) { failure = nil }
-        .onChange(of: parent) { failure = nil }
-        .onDisappear { task?.cancel() }
+        .onChange(of: directoryChoice.directory) { failure = nil }
+        .onChange(of: directoryChoice.directory.host ?? "", initial: true) {
+            // 手填主机别名变更导致挂载方式重置时，一并动画收起 sshfs 挂载文件夹行
+            DialogAnimation.perform {
+                mount.setHost(directoryChoice.directory.host ?? "")
+            }
+        }
+        .onDisappear {
+            task?.cancel()
+            directoryChoice.cancelTasks()
+        }
     }
 
     /// 预填地址，如拖进来的 URL。
@@ -89,46 +95,129 @@ struct CloneRepositoryDialog: View {
     ///   - url: 预填的远端地址。
     ///   - parent: 默认克隆到的目录，默认为偏好里的克隆目录。
     ///   - hosts: 菜单里列出的服务器主机别名。
+    ///   - hostEngine: 校验克隆地址、读取远端主目录与浏览目录的主机服务。
+    ///   - mounter: 远端挂载方式检测器。
     ///   - close: 关闭对话框。
-    ///   - submit: 开始克隆。
+    ///   - submit: 开始克隆，服务器目标一并传入挂载配置。
     init(
         url: String = "",
         parent: RepositoryLocation = .local(path: CloneDirectory.current),
         hosts: [String],
         hostEngine: HostEngine = HostEngine(),
+        mounter: RemoteMounter = .live(transport: TransportRuntime()),
         close: @escaping () -> Void,
-        submit: @escaping (RepositoryClone) -> Void
+        submit: @escaping (RepositoryClone, ServerLocalLocation?) -> Void
     ) {
         _url = State(initialValue: url)
-        _parent = State(initialValue: parent)
-        self.hosts = hosts
+
+        _directoryChoice = State(
+            initialValue: HostDirectoryChoice(
+                directory: parent,
+                localDefaultPath: CloneDirectory.current,
+                hosts: hosts,
+                hostEngine: hostEngine
+            )
+        )
+
+        _mount = State(initialValue: AddRemoteMountChoice(mounter: mounter))
         self.hostEngine = hostEngine
         self.close = close
         self.submit = submit
     }
-
 }
 
 // MARK: - Private
 
 extension CloneRepositoryDialog {
+    /// 地址、目标机器与目录、服务器挂载选项及子模块 / LFS 选项。
+    private var form: some View {
+        DialogForm {
+            DialogFormRow(label: AppLocalization.text("clone.url")) {
+                TextField("", text: $url.animation(DialogAnimation.current))
+                    .accessibilityIdentifier("clone-url")
+            }
+
+            HostDirectoryRows.rows(label: AppLocalization.text("clone.to"), choice: directoryChoice) {
+                mount.setHost(directoryChoice.directory.host ?? "")
+            }
+
+            // 仅在选中服务器目标时展示挂载选项，切回本机后隐藏
+            if let host = directoryChoice.directory.host {
+                DialogFormRow(label: AppLocalization.text("remote.mount")) {
+                    AddRemoteMountPopUp(
+                        items: mount.items,
+                        selected: .method(mount.method),
+                        open: mount.detect,
+                        select: selectMount
+                    )
+                    .fixedSize()
+                    .disabled(host.isEmpty)
+                }
+
+                if mount.method == .sshfsMount {
+                    LocalLocationDialog.folderRow("localLocation.mountAt", folder: mount.mountFolder) {
+                        LocalLocationDialog.chooseDirectory(from: mount.mountFolder, canCreate: true) {
+                            mount.selectMountFolder($0)
+                        }
+                    }
+                }
+            }
+
+            // 两个勾选框与上一行相隔 10，彼此相隔 8
+            DialogFormOption(title: AppLocalization.text("clone.submodules"), isOn: $submodules)
+                .padding(.top, 2)
+
+            DialogFormOption(title: AppLocalization.text("clone.lfs"), isOn: $lfs)
+        }
+        .disabled(task != nil)
+    }
+
     /// 克隆的目标：目录下以仓库名命名的新目录；地址取不出仓库名或目录不完整时为 nil。
     private var destination: RepositoryLocation? {
-        CloneTarget.destination(url: url, parent: parent)
+        CloneTarget.destination(url: url, parent: directoryChoice.directory)
     }
 
     /// 地址或目标的问题；地址还没填时不提示。
     private var problem: String? {
-        CloneTarget.problem(url: url, parent: parent)
+        CloneTarget.problem(url: url, parent: directoryChoice.directory)
     }
 
-    /// 取消连接检查并关闭对话框。
+    /// 主按钮是否可用：目标有效、无校验问题、未在检查连接，且服务器 sshfs 挂载已就绪。
+    private var canSubmit: Bool {
+        destination != nil
+            && problem == nil
+            && task == nil
+            && (directoryChoice.directory.host == nil || mount.isReady)
+    }
+
+    /// 错误区显示的提示：服务器使用 sshfs 时优先展示挂载文件夹问题，否则显示连接失败或目标校验问题。
+    private var errorNotice: String? {
+        if
+            directoryChoice.directory.host != nil,
+            mount.method == .sshfsMount,
+            let mountProblem = mount.mountFolderProblem
+        {
+            return mountProblem
+        }
+
+        return CloneTarget.notice(for: failure) ?? problem
+    }
+
+    /// 取消连接检查与主目录读取并关闭对话框。
     private func cancel() {
         task?.cancel()
+        directoryChoice.cancelTasks()
         close()
     }
 
-    /// 先检查能否连上远端；连上后关闭对话框并开始克隆，服务器目标记住这台主机的克隆目录。
+    /// 切换挂载方式时伴随对话框高度同步动画。
+    private func selectMount(_ item: AddRemoteMountChoice.Item) {
+        DialogAnimation.perform {
+            mount.select(item)
+        }
+    }
+
+    /// 先检查能否连上远端；连上后关闭对话框并提交克隆与挂载配置。
     private func start() {
         guard let destination else {
             return
@@ -158,12 +247,10 @@ extension CloneRepositoryDialog {
 
             task = nil
 
-            if let host = parent.host {
-                ServerCloneDirectories.remember(parent.path, for: host)
-            }
+            let localLocation = directoryChoice.directory.host == nil ? nil : mount.location
 
             close()
-            submit(clone)
+            submit(clone, localLocation)
         }
     }
 }

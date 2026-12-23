@@ -85,23 +85,26 @@ final class AddRemoteMountChoice {
         }
     }
 
-    /// 主机别名变了：回到不挂载，检测结果作废。
-    ///
     /// 从所在引擎取得挂载检测与执行入口。
     init(mounter: RemoteMounter = .live(transport: TransportRuntime())) {
         self.mounter = mounter
     }
 
+    /// 主机别名变了：取消进行中的检测，回到不挂载并清空旧挂载文件夹与校验错误。
+    ///
     /// - Parameter host: 新的主机别名。
     func setHost(_ host: String) {
         guard host != self.host else {
             return
         }
 
+        detection?.cancel()
+        detection = nil
         self.host = host
         method = .automatic
         methods = nil
-        detection = nil
+        mountFolder = nil
+        mountFolderProblem = nil
     }
 
     /// 弹出菜单点开时检测；主机别名为空、已检测过或正在检测时不再检测。
@@ -116,7 +119,9 @@ final class AddRemoteMountChoice {
             let methods = await mounter.methods(host)
 
             // 检测期间改了主机别名时，结果不再采用
-            guard host == self.host else { return }
+            guard !Task.isCancelled, host == self.host else {
+                return
+            }
 
             self.methods = methods
         }

@@ -30,6 +30,9 @@ final class CloneActivity: Identifiable {
     /// 地址、目标位置与选项。
     let clone: RepositoryClone
 
+    /// 克隆远端仓库时选定的本机挂载方式；未选择或本机克隆时为 nil。
+    let localLocation: ServerLocalLocation?
+
     /// 当前状态。
     private(set) var state = State.running(nil)
 
@@ -59,9 +62,12 @@ final class CloneActivity: Identifiable {
 
     /// 只记下参数，由 ``start(_:)`` 开始克隆。
     ///
-    /// - Parameter clone: 地址、目标位置与选项。
-    init(clone: RepositoryClone) {
+    /// - Parameters:
+    ///   - clone: 地址、目标位置与选项。
+    ///   - localLocation: 远端克隆选定的本机挂载方式；未选择时为 nil。
+    init(clone: RepositoryClone, localLocation: ServerLocalLocation? = nil) {
         self.clone = clone
+        self.localLocation = localLocation
     }
 
     /// 克隆抛出的错误对应的状态：用户取消算取消，其余保留原始输出。
@@ -139,6 +145,10 @@ final class CloneActivities {
     /// 克隆使用应用共用的主机连接与凭据。
     private let hosts: HostEngine
 
+    /// 克隆顺利完成时触发的回调，供应用层刷新书签详情并执行后续挂载。
+    @ObservationIgnored
+    var onFinished: (@MainActor (CloneActivity) -> Void)? = nil
+
     /// 有克隆在进行，工具栏的 Clone 项据此出现。
     var isEmpty: Bool {
         items.isEmpty
@@ -162,9 +172,14 @@ final class CloneActivities {
     /// - Parameters:
     ///   - clone: 地址、目标位置与选项。
     ///   - folder: 书签放进的文件夹；nil 表示最外层。
+    ///   - localLocation: 远端克隆选定的本机挂载方式；未选择时为 nil。
     @discardableResult
-    func start(_ clone: RepositoryClone, into folder: Bookmark.ID? = nil) -> CloneActivity {
-        let activity = CloneActivity(clone: clone)
+    func start(
+        _ clone: RepositoryClone,
+        into folder: Bookmark.ID? = nil,
+        localLocation: ServerLocalLocation? = nil
+    ) -> CloneActivity {
+        let activity = CloneActivity(clone: clone, localLocation: localLocation)
         items.insert(activity, at: 0)
         bookmarks.add(clone.destination, into: folder)
         run(activity)
@@ -202,7 +217,7 @@ final class CloneActivities {
         }
     }
 
-    /// 开始克隆；完成后书签去掉失效标记，并发出系统通知，失败与取消都不发。
+    /// 开始克隆；完成后书签去掉失效标记、通知应用协调器并发出系统通知，失败与取消都不发。
     private func run(_ activity: CloneActivity) {
         activity.start(on: hosts) { [weak self] activity in
             guard case .finished = activity.state else {
@@ -210,6 +225,7 @@ final class CloneActivities {
             }
 
             self?.bookmarks.markAvailable(activity.clone.destination)
+            self?.onFinished?(activity)
             SystemNotifications.shared.postCloneFinished(activity.clone)
         }
     }

@@ -3,12 +3,9 @@ import SpookyDomain
 
 // MARK: - HostAliasRecordsEngine
 
-/// 主机别名改名时的跨存储迁移规则：同步迁移书签树、按仓库键控的持久化记录、主机克隆目录记录与安全凭据。
+/// 主机别名改名时的跨存储迁移规则：同步迁移书签树、按仓库键控的持久化记录与安全凭据。
 @MainActor
 public enum HostAliasRecordsEngine {
-    /// 在指定主机上克隆仓库时记住的默认目录持久化键。
-    public static let cloneDirectoriesKey = "serverCloneDirectories"
-
     /// 侧边栏展开状态的持久化键（由界面层按仓库显示路径保存）。
     public static let sidebarExpansionKey = "sidebarExpansion"
 
@@ -42,15 +39,6 @@ public enum HostAliasRecordsEngine {
         renameNestedDoubleDictionary(key: RemoteFetchTimes.key, from: alias, to: renamed, in: persistence)
         renameStringDictionary(key: PullRequestServices.key, from: alias, to: renamed, in: persistence)
         renameDoubleDictionary(key: BranchArchiving.lastCheckKey, from: alias, to: renamed, in: persistence)
-
-        // 在该主机上克隆时记住的目录
-        if
-            var directories = persistence.stringDictionary(forKey: cloneDirectoriesKey),
-            let directory = directories.removeValue(forKey: alias)
-        {
-            directories[renamed] = directory
-            persistence.set(directories, forKey: cloneDirectoriesKey)
-        }
 
         // 凭据存储中按主机别名保存的用户名、密码与口令
         secrets.moveItems(

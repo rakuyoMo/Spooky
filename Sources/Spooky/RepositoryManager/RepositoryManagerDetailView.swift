@@ -1,3 +1,4 @@
+import Foundation
 import SpookyMacAdapters
 import SwiftUI
 
@@ -12,6 +13,12 @@ struct RepositoryManagerDetailView: View {
     var body: some View {
         content
             .frame(minWidth: 400, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
+            .onChange(of: unfinishedCloneID) { oldValue, newValue in
+                // 正常路径会由 cloneDidFinish(at:) 提前把 detailState 置为 .loading，此处仅作防御性兜底
+                if oldValue != nil, newValue == nil, manager.detailState == nil {
+                    manager.reloadDetail()
+                }
+            }
             .overlay(alignment: .bottom) {
                 if manager.session.isOpening {
                     ProgressView(AppLocalization.text("loading.open"))
@@ -19,6 +26,18 @@ struct RepositoryManagerDetailView: View {
                         .padding(12)
                 }
             }
+    }
+
+    /// 当前选中书签对应未完成克隆的标识；用于在视图未卸载的外层捕捉克隆完成切回详情的时机。
+    private var unfinishedCloneID: UUID? {
+        guard
+            case .repository(let bookmark) = manager.content,
+            let location = bookmark.location
+        else {
+            return nil
+        }
+
+        return manager.coordinator?.clones.unfinished(at: location)?.id
     }
 
     /// 选择对应的页面。
@@ -29,7 +48,8 @@ struct RepositoryManagerDetailView: View {
             BookmarkDropZoneView(manager: manager)
 
         case .repository(let bookmark):
-            // 还没有克隆完的仓库显示克隆进度，完成后重新读取概况
+
+            // 还没有克隆完的仓库显示克隆进度；完成后由应用协调器刷新详情并挂载
             if
                 let location = bookmark.location,
                 let clones = manager.coordinator?.clones,
@@ -37,8 +57,7 @@ struct RepositoryManagerDetailView: View {
             {
                 CloneProgressView(
                     activity: activity,
-                    retry: { clones.restart(activity) },
-                    finished: manager.reloadDetail
+                    retry: { clones.restart(activity) }
                 )
             } else {
                 BookmarkRepositoryDetailView(manager: manager, bookmark: bookmark)
