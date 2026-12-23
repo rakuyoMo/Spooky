@@ -7,6 +7,7 @@ use crate::process::ProcessTerminationStatus;
 
 pub mod channel;
 pub mod config;
+pub mod config_file;
 pub mod connection;
 pub mod protocol;
 pub mod quota;
@@ -25,6 +26,7 @@ pub use config::{
     build_ssh_options, default_ssh_executable, global_git_options, is_connectable_host_alias,
     posix_shell_quote, validate_location,
 };
+pub use config_file::*;
 pub use connection::{
     SshConnection, SshHostCommand, SshOperationEvent, SshOperationSink, SshRuntime,
     SshStateObserver, is_git_read_only,

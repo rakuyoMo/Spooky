@@ -350,6 +350,30 @@ package enum RustErrorMapping {
     }
 }
 
+// MARK: - SSH Config
+
+extension RustErrorMapping {
+    /// 将 Rust FFI SSH 配置文件读写错误映射为脱敏后的 ``CocoaError``。
+    package static func mapSshConfigIoError(_ error: any Error, reading: Bool) -> any Error {
+        guard let ffiError = error as? FfiSshConfigIoError else {
+            return error
+        }
+
+        switch ffiError {
+        case .InvalidUtf8:
+            return CocoaError(
+                reading ? .fileReadInapplicableStringEncoding : .fileWriteInapplicableStringEncoding
+            )
+
+        case .Io(let message):
+            return CocoaError(
+                reading ? .fileReadUnknown : .fileWriteUnknown,
+                userInfo: [NSLocalizedDescriptionKey: message]
+            )
+        }
+    }
+}
+
 // MARK: - Private
 
 extension RustErrorMapping {

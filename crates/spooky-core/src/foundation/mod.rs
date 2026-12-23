@@ -5,6 +5,7 @@ use std::fmt;
 pub mod compression;
 pub mod crypto;
 pub mod diagnostics;
+pub mod redactor;
 
 pub use compression::RawDeflateInflater;
 pub use crypto::{random_bytes, sha256, sha256_chunks, sha256_hex};
@@ -12,6 +13,7 @@ pub use diagnostics::{
     DiagnosticEntry, DiagnosticField, DiagnosticLevel, DiagnosticsSink, SpookyTracingSubscriber,
     emit_diagnostic, install_diagnostics_sink,
 };
+pub use redactor::redact_diagnostic;
 
 /// 基础设施操作失败时的统一错误类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

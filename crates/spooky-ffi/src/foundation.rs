@@ -89,6 +89,12 @@ pub fn foundation_random_bytes(count: u32) -> Result<Vec<u8>, FfiFoundationError
     foundation::random_bytes(len).map_err(Into::into)
 }
 
+/// 对诊断文本执行脱敏：清除凭据、令牌、邮箱、IP 地址、主目录路径与独立用户名。
+#[uniffi::export]
+pub fn foundation_redact_diagnostic(text: String, home: String, user_name: String) -> String {
+    foundation::redact_diagnostic(&text, &home, &user_name)
+}
+
 /// 诊断日志级别的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiDiagnosticLevel {

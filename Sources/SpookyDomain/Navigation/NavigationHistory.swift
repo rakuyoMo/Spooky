@@ -1,3 +1,5 @@
+import SpookyCoreBindings
+
 // MARK: - NavigationHistory
 
 /// 一个窗口的后退 / 前进记录：按到达顺序排列的视图引用，以及当前所在的位置。
@@ -32,34 +34,50 @@ public struct NavigationHistory: Sendable, Equatable {
     /// 创建空的导航记录。
     public init() { }
 
-    /// 记下新到达的视图：与当前视图相同时不记；从中间位置到达新视图时，截掉当前位置之后的记录。
+    /// 记下新到达的视图：与当前视图规范等价时不记；从中间位置到达新视图时，截断当前位置之后的记录。
     public mutating func record(_ reference: ViewReference) {
-        guard reference != current else {
+        let delta = navigationCursorRecord(
+            len: UInt64(entries.count),
+            index: Int64(index),
+            matchesCurrent: reference == current
+        )
+
+        guard delta.changed else {
             return
         }
 
-        entries.removeSubrange((index + 1)...)
+        entries.removeSubrange(Int(delta.truncatedTo)...)
         entries.append(reference)
-        index = entries.count - 1
+        index = Int(delta.index)
     }
 
     /// 退到上一个视图并返回它；已在最前面时返回 nil。
     public mutating func goBack() -> ViewReference? {
-        guard canGoBack else {
+        guard
+            let nextIndex = navigationCursorGoBack(
+                len: UInt64(entries.count),
+                index: Int64(index)
+            )
+        else {
             return nil
         }
 
-        index -= 1
+        index = Int(nextIndex)
         return entries[index]
     }
 
     /// 进到下一个视图并返回它；已在最后面时返回 nil。
     public mutating func goForward() -> ViewReference? {
-        guard canGoForward else {
+        guard
+            let nextIndex = navigationCursorGoForward(
+                len: UInt64(entries.count),
+                index: Int64(index)
+            )
+        else {
             return nil
         }
 
-        index += 1
+        index = Int(nextIndex)
         return entries[index]
     }
 }

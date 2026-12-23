@@ -1,4 +1,53 @@
 import Foundation
+import SpookyCoreBindings
+
+// MARK: - SpookyURLError
+
+/// 解析或校验外部链接时返回的结构化错误类别。
+public enum SpookyURLError: Error, Equatable, Sendable {
+    /// 链接语法或百分号编码损坏。
+    case malformedURL
+
+    /// 链接协议不受支持。
+    case unsupportedScheme
+
+    /// `spooky://` 链接动作不受支持。
+    case unsupportedAction
+
+    /// 仓库位置或种类无效。
+    case invalidRepositoryLocation
+
+    /// 视图、分支或提交参数无效。
+    case invalidDestination
+
+    /// 克隆地址无效。
+    case invalidCloneURL
+
+    /// GitHub Desktop 链接指向不受信任或格式非法的仓库地址。
+    case invalidGitHubRepository
+
+    // swiftformat:disable acronyms
+    /// 从 Rust UniFFI 错误类型还原领域层错误。
+    package init(ffi: FfiSpookyUrlError) {
+        switch ffi {
+        case .MalformedUrl: self = .malformedURL
+
+        case .UnsupportedScheme: self = .unsupportedScheme
+
+        case .UnsupportedAction: self = .unsupportedAction
+
+        case .InvalidRepositoryLocation: self = .invalidRepositoryLocation
+
+        case .InvalidDestination: self = .invalidDestination
+
+        case .InvalidCloneUrl: self = .invalidCloneURL
+
+        case .InvalidGitHubRepository: self = .invalidGitHubRepository
+        }
+    }
+
+    // swiftformat:enable acronyms
+}
 
 // MARK: - SpookyURL
 
@@ -12,7 +61,7 @@ import Foundation
 /// - github.com 的 “Open with Desktop” 链接 `x-github-client://openRepo/<仓库网址>` 与 `github-mac://openRepo/<仓库网址>`：
 ///   只接受 github.com 的 https 仓库网址，打开克隆对话框
 ///
-/// 解析不出、参数不全或地址不可信的链接为 nil，App 只显示错误、不执行任何动作。
+/// 解析不出、参数不全或地址不可信的链接抛出结构化错误或返回 nil，App 只显示错误、不执行任何动作。
 public enum SpookyURL: Equatable, Sendable {
     /// 打开仓库；视图为 nil 时显示仓库保存的视图状态。
     case open(RepositoryLocation, RepositoryDestination?)
@@ -26,105 +75,90 @@ public enum SpookyURL: Equatable, Sendable {
     /// github.com 的 “Open with Desktop” 链接使用的两个协议。
     public static let githubSchemes = ["x-github-client", "github-mac"]
 
+    /// 编码为规范 `spooky://` 链接字符串。
+    public var string: String {
+        // swiftformat:disable:next acronyms
+        spookyUrlEncode(url: ffiValue)
+    }
+
+    // swiftformat:disable acronyms
+    /// 转为 Rust UniFFI 导出的外部链接枚举。
+    package var ffiValue: FfiSpookyUrl {
+        switch self {
+        case .open(let location, let destination):
+            .open(location: location.ffiValue, destination: destination?.ffiValue)
+
+        case .clone(let url):
+            .clone(url: url)
+        }
+    }
+
+    /// 从 Rust UniFFI 导出的外部链接还原领域模型。
+    package init(ffi: FfiSpookyUrl) {
+        switch ffi {
+        case .open(let location, let destination):
+            self = .open(
+                RepositoryLocation(ffi: location),
+                destination.map(RepositoryDestination.init(ffi:))
+            )
+
+        case .clone(let url):
+            self = .clone(url)
+        }
+    }
+
+    // swiftformat:enable acronyms
+
+    /// 解析链接文本；不认识或不可信时返回 nil。
+    public init?(string: String) {
+        guard let parsed = try? Self.parse(string) else {
+            return nil
+        }
+
+        self = parsed
+    }
+
     /// 解析链接；不认识或不可信时返回 nil。
     public init?(_ url: URL) {
-        guard let scheme = url.scheme?.lowercased() else {
+        guard let parsed = try? Self.parse(url) else {
             return nil
         }
 
-        if Self.githubSchemes.contains(scheme) {
-            guard let clone = Self.githubRepository(in: url) else { return nil }
-            self = .clone(clone)
-            return
-        }
+        self = parsed
+    }
 
-        guard scheme == Self.scheme, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return nil
-        }
-
-        // 同名参数只取第一个；ref 可以出现多次，按视图引用的规则收集
-        var parameters: [String: [String]] = [:]
-
-        for item in components.queryItems ?? [] {
-            if let value = item.value {
-                parameters[item.name, default: []].append(value)
-            }
-        }
-
-        switch components.host {
-        case "open":
-            guard let request = Self.open(parameters) else { return nil }
-            self = request
-
-        case "clone":
-            guard let url = parameters["url"]?.first, ReferenceURLValidator.isValid(url) else {
-                return nil
-            }
-
-            self = .clone(url)
-
-        default:
-            return nil
+    // swiftformat:disable acronyms
+    /// 解析外部链接文本；无效或不可信时抛出结构化 ``SpookyURLError``。
+    ///
+    /// - Parameter string: 待解析的原始链接文本。
+    public static func parse(_ string: String) throws(SpookyURLError) -> Self {
+        do {
+            return try Self(ffi: spookyUrlParse(input: string))
+        } catch let error as FfiSpookyUrlError {
+            throw SpookyURLError(ffi: error)
+        } catch {
+            throw .malformedURL
         }
     }
 
-    /// `open` 的参数：位置必填，`branch` 与 `commit` 是视图引用的简写。
-    private static func open(_ parameters: [String: [String]]) -> Self? {
-        guard
-            let location = parameters["repository"]?.first.flatMap({
-                RepositoryLocation(
-                    displayPath: $0,
-                    kind: parameters["repositoryKind"]?.first.flatMap(RepositoryLocation.Kind.init(rawValue:)),
-                    legacyPOSIX: true
-                )
-            })
-        else {
-            return nil
-        }
+    // swiftformat:enable acronyms
 
-        var view = parameters
-
-        if let branch = parameters["branch"]?.first {
-            view["view"] = ["history"]
-            view["ref"] = ["refs/heads/" + branch]
-        } else if let commit = parameters["commit"]?.first {
-            view["view"] = ["commit"]
-            view["commit"] = [commit]
-        }
-
-        // 没有视图时打开仓库保存的视图状态；写了视图但不认识时整个链接无效
-        guard view["view"] != nil else {
-            return .open(location, nil)
-        }
-
-        guard let destination = RepositoryDestination(parameters: view) else {
-            return nil
-        }
-
-        return .open(location, destination)
+    /// 解析 `URL` 形式的外部链接；无效或不可信时抛出结构化 ``SpookyURLError``。
+    ///
+    /// - Parameter url: 待解析的系统 `URL`。
+    public static func parse(_ url: URL) throws(SpookyURLError) -> Self {
+        try Self.parse(url.absoluteString)
     }
 
-    /// “Open with Desktop” 链接里的仓库网址：只接受 github.com 上 `/<所有者>/<仓库>` 形式的 https 网址，返回它的克隆地址。
-    private static func githubRepository(in url: URL) -> String? {
-        let text = url.absoluteString
-        let prefix = (url.scheme ?? "") + "://openRepo/"
+    /// 编码为字符串并经解析器往返校验后构造 `URL`，确保发往系统与 CLI 的链接完全合法。
+    public func validatedURL() throws(SpookyURLError) -> URL {
+        let encoded = string
+        let reparsed = try Self.parse(encoded)
 
-        guard
-            text.lowercased().hasPrefix(prefix.lowercased()),
-            let repository = URLComponents(string: String(text.dropFirst(prefix.count))),
-            repository.scheme == "https",
-            repository.host?.lowercased() == "github.com"
-        else {
-            return nil
+        guard reparsed == self, let url = URL(string: encoded) else {
+            throw .malformedURL
         }
 
-        let segments = repository.path.split(separator: "/").map(String.init)
-
-        guard segments.count == 2, segments.allSatisfy({ !$0.hasPrefix(".") && !$0.hasPrefix("-") }) else {
-            return nil
-        }
-
-        let name = segments[1].hasSuffix(".git") ? String(segments[1].dropLast(4)) : segments[1]
-        return "https://github.com/" + segments[0] + "/" + name + ".git"
+        return url
     }
 }

@@ -13,6 +13,7 @@ pub mod host;
 pub mod hosting;
 pub mod lfs;
 pub mod markdown;
+pub mod navigation;
 pub mod process;
 pub mod references;
 pub mod repository;

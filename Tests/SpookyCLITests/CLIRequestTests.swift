@@ -76,6 +76,23 @@ struct CLIRequestTests {
         #expect(SpookyURL(url) == .open(.local(path: "/tmp/repo"), .commit("deadbeef")))
     }
 
+    /// 共享 ``SpookyURL`` 桥接应拒绝相对路径等无效根路径，并无损往返 Windows 风格与特殊字符路径。
+    @Test("无效或相对根目录抛出 invalidLink 且 Windows 路径可往返")
+    func validatesRootsAndSupportsWindowsPaths() throws {
+        let request = try CLIRequest(arguments: ["--view", "settings"])
+
+        for invalidRoot in ["", "relative/path", "host:/srv/app"] {
+            #expect(throws: CLIError.invalidLink) {
+                try request.url(repositoryRoot: invalidRoot)
+            }
+        }
+
+        let windowsRoot = #"C:\Users\alice\仓 库 #&"#
+        let url = try request.url(repositoryRoot: windowsRoot)
+
+        #expect(SpookyURL(url) == .open(.local(path: windowsRoot), .settings))
+    }
+
     /// 当前目录、相对子目录与绝对子目录都由 Git 归一到同一仓库根目录。
     @Test("从仓库目录与子目录生成根目录链接")
     func resolvesRepositoryRoot() async throws {
