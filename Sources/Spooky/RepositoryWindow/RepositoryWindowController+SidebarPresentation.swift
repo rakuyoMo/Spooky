@@ -151,8 +151,6 @@ extension RepositoryWindowController {
 
         // 主视图直接迁移，保留列表、输入框与它们的焦点身份。
         if let split = detail.parent as? NSSplitViewController, let item = split.splitViewItems.last {
-            // 旧外层尚在窗口内时结束跟踪，内层携带原生标题栏背景迁出会让按钮在后续拖动中闪烁。
-            parkDetailSeparator()
             split.splitView.autosaveName = nil
             split.removeSplitViewItem(item)
         } else {

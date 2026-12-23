@@ -101,7 +101,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
     /// 窗口级快捷键跨越 AppKit 文件列表与 SwiftUI 信息框。
     private var keyMonitor: Any?
 
-    /// 观察工具栏的显示方式，改变后重写提示与跟随分隔符。
+    /// 观察工具栏的显示方式，改变后重写提示。
     var displayModeObservation: NSKeyValueObservation?
 
     /// 应用级侧边栏偏好的主线程观察，随窗口控制器释放。

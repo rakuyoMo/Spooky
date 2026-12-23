@@ -411,26 +411,15 @@
     box-shadow: inset 0 -1px var(--sd-separator);
 }
 
-/* 标题占中间一栏的宽度；按钮排不下时让出宽度，文字截短 */
+/* 标题按内容自然占宽；空间收窄时让出宽度并截短文字 */
 .sd-titlebar {
-    position: relative;
     display: flex;
-    flex: 0 1 var(--sd-mid, 400px);
+    flex: 0 1 auto;
     align-items: center;
     gap: 12px;
-    min-width: 216px;
+    min-width: 140px;
     padding-inline: 8px 12px;
     overflow: clip;
-}
-
-/* 标题占满中间一栏时，分隔线与下面的分栏接上 */
-.sd-titlebar::before {
-    position: absolute;
-    inset-block: 0;
-    left: calc(var(--sd-mid, 400px) - 1px);
-    width: 1px;
-    background: var(--sd-separator);
-    content: '';
 }
 
 .sd-capsule,
@@ -497,22 +486,22 @@
     font-size: 12px;
 }
 
-/* 按钮从标题后面排起；排不下时收起来的项进 »，» 与搜索靠右 */
+/* 所有可见操作按钮组、» 与搜索框整体紧凑贴靠右侧 */
 .sd-actions-bar {
     display: flex;
     flex: 1 0 auto;
     align-items: center;
+    justify-content: flex-end;
     gap: 8px;
     min-width: 0;
     padding-inline: 12px 8px;
 }
 
-.sd-more {
-    margin-inline-start: auto;
-}
-
 .sd-search-hint {
     display: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .sd-search {
@@ -549,8 +538,28 @@
     background: var(--sd-control);
 }
 
-/* 工具栏排得下完整搜索框时，展开带搜索提示的按钮。 */
-@container sd (width >= 1200px) {
+/* 工具栏排得下完整搜索框时，展开带搜索提示的按钮：两栏自 1145 起、三栏自 1255 起。 */
+@container sd (width >= 1145px) {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-search:has(.sd-search-hint) {
+        width: 146px;
+    }
+
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-search:has(.sd-search-hint) .sd-search-tool {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        padding-inline: 10px;
+        border-radius: 18px;
+        color: var(--sd-text-2);
+    }
+
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-search-hint {
+        display: block;
+    }
+}
+
+@container sd (width >= 1255px) {
     .sd-search:has(.sd-search-hint) {
         width: 146px;
     }
@@ -567,9 +576,6 @@
 
     .sd-search-hint {
         display: block;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
     }
 }
 
@@ -587,49 +593,27 @@
     display: none;
 }
 
-/* 常规版式的工具栏：窗口不窄于 1080 时按钮都排得下，各组之间平分余下的宽度 */
-@container sd (width >= 1080px) {
-    .sd-spread {
-        margin-inline-start: auto;
-    }
-
+/* 常规三栏工具栏：窗口不窄于 980 时全部按钮排得下，隐藏 » */
+@container sd (width >= 980px) {
     .sd-more {
         display: none;
     }
 }
 
 /* 窗口窄于 `data-regular` 的那一项收进 » */
-@container sd (820px <= width < 1080px) {
-    .sd-window [data-regular='1080'] {
-        display: none;
-    }
-}
-
-@container sd (820px <= width < 1070px) {
-    .sd-window [data-regular='1070'] {
-        display: none;
-    }
-}
-
 @container sd (820px <= width < 980px) {
     .sd-window [data-regular='980'] {
         display: none;
     }
+}
 
-    /* 安全强推与新建分支挨在一起：两块底各裁掉相邻的一侧，连成一块 */
-    .sd-join-end {
-        border-radius: 18px 0 0 18px;
-        clip-path: inset(-6px 0 -6px -6px);
+@container sd (820px <= width < 890px) {
+    .sd-window [data-regular='890'] {
+        display: none;
     }
 
-    .sd-join-start {
-        margin-inline-start: -8px;
-        border-radius: 0 18px 18px 0;
-        clip-path: inset(-6px -6px -6px 0);
-    }
-
-    /* 推送收进了 »，悬停或聚焦推送那一步时改描 » */
-    .sd-window[data-highlight='push'] [data-guide='push-overflow'] {
+    /* 常规三栏下推送收进了 »，悬停或聚焦推送那一步时改描 » */
+    .sd-window[data-highlight='push']:not([data-sidebar-collapsed], [data-sidebar-floating]) [data-guide='push-overflow'] {
         outline: 2px solid var(--sl-color-accent);
         outline-offset: 2px;
         animation: sd-pulse 1.2s ease-in-out infinite;
@@ -656,45 +640,31 @@
     }
 
     .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-titlebar {
-        flex: 0 1 max(var(--sd-mid, 400px), 400px);
-        min-width: 396px;
         padding-inline: 136px 12px;
-    }
-
-    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]):is(
-        [data-view='history'],
-        [data-view='stashes'],
-        [data-view='requests'],
-        [data-view='settings']
-    ) .sd-titlebar::before {
-        display: none;
     }
 
     .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-only-narrow {
         display: inline-flex;
     }
 
-    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-glass[data-regular] {
+    /* 常规两栏下同步按钮始终可见 */
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-glass[data-regular='890'] {
+        display: inline-flex;
+    }
+}
+
+/* 常规两栏自 895 起全部按钮可见，隐藏 » */
+@container sd (width >= 895px) {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-glass[data-regular='980'] {
         display: inline-flex;
     }
 
-    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-tool-slot[data-regular] {
+    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-tool-slot[data-regular='980'] {
         display: contents;
-    }
-
-    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-spread {
-        margin-inline-start: auto;
     }
 
     .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-more {
         display: none;
-    }
-
-    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-join-end,
-    .sd-window:is([data-sidebar-collapsed], [data-sidebar-floating]) .sd-join-start {
-        margin-inline-start: 0;
-        border-radius: 18px;
-        clip-path: none;
     }
 }
 
@@ -2810,10 +2780,6 @@
         padding-inline: 96px 0;
     }
 
-    .sd-titlebar::before {
-        display: none;
-    }
-
     .sd-heading {
         width: 148px;
     }
@@ -2891,8 +2857,8 @@
     }
 }
 
-@container sd (width < 688px) {
-    .sd-window [data-narrow='688'] {
+@container sd (width < 690px) {
+    .sd-window [data-narrow='690'] {
         display: none;
     }
 }
@@ -2903,8 +2869,8 @@
     }
 }
 
-@container sd (width < 585px) {
-    .sd-window [data-narrow='585'] {
+@container sd (width < 590px) {
+    .sd-window [data-narrow='590'] {
         display: none;
     }
 

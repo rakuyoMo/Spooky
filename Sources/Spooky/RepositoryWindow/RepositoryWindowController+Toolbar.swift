@@ -17,9 +17,6 @@ enum RepositoryToolbar {
     /// 跟随侧边栏分隔线的分隔符。
     static let sidebarSeparator = NSToolbarItem.Identifier("sidebarSeparator")
 
-    /// 跟随内层分栏第一条分隔线的分隔符，插在侧边栏分隔符之后；只显示图标、窗口显示仓库且当前视图有内层分栏时出现。
-    static let detailSeparator = NSToolbarItem.Identifier("detailSeparator")
-
     /// 回到父仓库；本仓库不是子模块时隐藏。
     static let parentRepository = NSToolbarItem.Identifier("parentRepository")
 
@@ -68,12 +65,13 @@ enum RepositoryToolbar {
     /// 在终端中打开。
     static let terminal = NSToolbarItem.Identifier("terminal")
 
-    /// 默认排布：侧边栏上方先是收起 / 展开侧边栏，靠右是仓库管理入口与 Clone，主视图上方先是父仓库与后退 / 前进，后面五组之间各隔一段伸缩的空白：
+    /// 默认排布：侧边栏上方先是收起 / 展开侧边栏，靠右是仓库管理入口与 Clone，主视图上方先是父仓库与后退 / 前进，
+    /// 之后仅留一段伸缩空白将右侧五组整体推向右边，五组之间以固定空白分隔：
     /// Finder 与终端，主机前缀、Fetch | Pull | Push 与安全强推，储藏，新建分支与刷新，搜索框。
     static let defaultItems: [NSToolbarItem.Identifier] = [
         Self.sidebarToggle, .flexibleSpace, repositories, clone, sidebarSeparator, parentRepository, navigation,
-        .flexibleSpace, finder, terminal, .flexibleSpace, host, sync, forcePush, .flexibleSpace, stashes,
-        .flexibleSpace, createBranch, refresh, .flexibleSpace, search,
+        .flexibleSpace, finder, terminal, .space, host, sync, forcePush, .space, stashes,
+        .space, createBranch, refresh, .space, search,
     ]
 
     /// 自定义面板里可选的项：默认项之外另有快捷操作、Sync、Merge | Rebase 与推送任意版本，以及系统的空白。
@@ -84,9 +82,9 @@ enum RepositoryToolbar {
     ]
 
     /// 不能移除或移动的项：侧边栏开关在常规版式的仓库视图出现，父仓库在仓库是子模块时出现，主机前缀标明服务器仓库，
-    /// 跟随内层分栏的分隔符在有内层分栏时出现，不显示时都隐藏而不移除。
+    /// 不显示时都隐藏而不移除。
     static let immovableItems: Set<NSToolbarItem.Identifier> = [
-        Self.sidebarToggle, parentRepository, host, detailSeparator,
+        Self.sidebarToggle, parentRepository, host,
     ]
 
     /// 创建单项动作按钮，Sequoia 显式启用边框以和旁边的分段控件对齐。
@@ -194,30 +192,7 @@ extension RepositoryWindowController {
     ///
     /// - Parameter identifier: 构造窗口时传入的工具栏标识。
     func configureToolbar(_ identifier: NSToolbar.Identifier) {
-        let configurationKey = "NSToolbar Configuration " + identifier
-
-        if var configuration = UserDefaults.standard.dictionary(forKey: configurationKey) {
-            // 已保存的工具栏沿用原有位置，将系统按钮迁移到支持两种呈现方式的显隐按钮。
-            var changed = false
-
-            for key in ["TB Item Identifiers", "TB Default Item Identifiers"] {
-                guard
-                    let items = configuration[key] as? [String],
-                    items.contains(NSToolbarItem.Identifier.toggleSidebar.rawValue)
-                else {
-                    continue
-                }
-
-                configuration[key] = items.map {
-                    $0 == NSToolbarItem.Identifier.toggleSidebar.rawValue ? RepositoryToolbar.sidebarToggle.rawValue : $0
-                }
-                changed = true
-            }
-
-            if changed {
-                UserDefaults.standard.set(configuration, forKey: configurationKey)
-            }
-        }
+        migrateToolbarConfiguration(for: identifier)
 
         let toolbar = NSToolbar(identifier: identifier)
         toolbar.delegate = self
@@ -241,7 +216,7 @@ extension RepositoryWindowController {
             toolbar.insertItem(withItemIdentifier: RepositoryToolbar.parentRepository, at: index)
         }
 
-        // 显示方式改变后重写提示、更新跟随分隔符；别的仓库窗口改的显示方式同步过来时同样如此
+        // 显示方式改变后重写提示并同步工具栏项；别的仓库窗口改的显示方式同步过来时同样如此
         displayModeObservation = toolbar.observe(\.displayMode) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.updateToolbarItems()
@@ -349,22 +324,17 @@ extension RepositoryWindowController {
             let split = (window?.contentViewController as? NSSplitViewController)?.splitView ?? NSSplitView()
             return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split, dividerIndex: 0)
 
-        case RepositoryToolbar.detailSeparator:
-            return makeDetailSeparator()
-
         default:
             return makeButton(identifier) ?? makeCustomButtonItem(identifier)
         }
     }
 
-    /// 换视图、换仓库或换显示方式后刷新工具栏：侧边栏开关、仓库管理入口的选中状态、主机前缀、搜索框、跟随内层分栏的分隔符与各项的提示，
+    /// 换视图、换仓库或换显示方式后刷新工具栏：侧边栏开关、仓库管理入口的选中状态、主机前缀、搜索框与各项的提示，
     /// 再重新校验可用性。侧边栏重新排版时，搜索仍过滤同一个视图，保留正在进行的编辑。
     func updateToolbarItems(refreshSearch: Bool = true) {
         guard let toolbar = window?.toolbar else {
             return
         }
-
-        insertDetailSeparatorIfNeeded(in: toolbar)
 
         // 极窄版式里没有侧边栏：仓库管理与 Clone 随后退 / 前进排在标题之前，仓库管理与后退 / 前进最后才进溢出菜单；
         // 标题之后的其余各项排不下时都进溢出菜单，Fetch | Pull | Push 在其中最后才进，新建分支与安全强推不再优先
@@ -408,9 +378,6 @@ extension RepositoryWindowController {
                 if refreshSearch, let item = item as? NSSearchToolbarItem {
                     configureSearchItem(item)
                 }
-
-            case RepositoryToolbar.detailSeparator:
-                updateDetailSeparator(item)
 
             default:
                 break
@@ -648,163 +615,76 @@ extension RepositoryWindowController {
 
         return item
     }
-}
 
-// MARK: - Detail Separator
-
-extension RepositoryWindowController {
-    /// 跟随分隔符要跟的分栏与分隔线，以及是否显示：固定侧边栏展开且当前视图有内层分栏时，按详情宽度决定是否显示，并跟内层第一条分隔线；
-    /// 其余时候隐藏，停在外层分栏末尾之后并不存在的那条分隔线上，不与侧边栏分隔符跟同一条。
-    /// 窗口换成整页或极窄版式、没有外层分栏时为 nil。
-    private var detailSeparatorTarget: (splitView: NSSplitView, divider: Int, isShown: Bool)? {
-        // 悬浮侧边栏即使展开，也没有参与窗口标题栏排版的外层分栏。
-        guard let outer = window?.contentViewController as? NSSplitViewController else {
-            return nil
-        }
-
-        if
-            window?.toolbar?.displayMode == .iconOnly,
-            layout == .regular,
-            isSidebarShown,
-            let inner = innerSplit
-        {
-            let detailWidth = inner.splitViewItems.last?.viewController.view.frame.width ?? .infinity
-            let requiredWidth = toolbarWidth(after: RepositoryToolbar.detailSeparator)
-
-            return (inner.splitView, 0, detailWidth >= requiredWidth)
-        }
-
-        return (outer.splitView, outer.splitViewItems.count - 1, false)
-    }
-
-    /// 跟随分隔符：跟的分栏必须在本窗口里，窗口换成整页时不建，回到有内层分栏的视图后再插入；
-    /// 别的仓库窗口插入它时会同步到本窗口，本窗口已经有了就不再建第二个。
-    private func makeDetailSeparator() -> NSToolbarItem? {
-        let exists = window?.toolbar?.items.contains {
-            $0.itemIdentifier == RepositoryToolbar.detailSeparator
-        } ?? false
-
-        guard let target = detailSeparatorTarget, !exists else {
-            return nil
-        }
-
-        let item = NSTrackingSeparatorToolbarItem(
-            identifier: RepositoryToolbar.detailSeparator,
-            splitView: target.splitView,
-            dividerIndex: target.divider
-        )
-        item.isHidden = !target.isShown
-        return item
-    }
-
-    /// 需要显示跟随分隔符而工具栏里还没有时，把它插在侧边栏分隔符之后；侧边栏分隔符被移出工具栏时不插。
+    /// 迁移旧版工具栏自动保存的配置：替换系统侧边栏切换项、移除旧的详情分隔符，并将旧版默认排布升级为紧凑贴右排布；
+    /// 用户自定义过的排布完整保留。
     ///
-    /// 同一标识的工具栏按位置同步删除，删掉它会连带删掉别的仓库窗口同一位置上的项，所以插入后一直留着，不需要时隐藏。
-    ///
-    /// 插入同样同步给同一标识的工具栏，其中已经有这一项的会抛出重复项的异常，所以别的窗口已经有它时不插。
-    private func insertDetailSeparatorIfNeeded(in toolbar: NSToolbar) {
-        let identifiers = toolbar.items.map(\.itemIdentifier)
+    /// - Parameter identifier: 工具栏标识。
+    private func migrateToolbarConfiguration(for identifier: NSToolbar.Identifier) {
+        let configurationKey = "NSToolbar Configuration " + identifier
 
-        guard
-            detailSeparatorTarget?.isShown ?? false,
-            !identifiers.contains(RepositoryToolbar.detailSeparator),
-            let sidebar = identifiers.firstIndex(of: RepositoryToolbar.sidebarSeparator)
-        else {
+        guard var configuration = UserDefaults.standard.dictionary(forKey: configurationKey) else {
             return
         }
 
-        let isInSibling = NSApp.windows.compactMap(\.toolbar).contains {
-            $0 !== toolbar && $0.identifier == toolbar.identifier
-                && $0.items.contains { $0.itemIdentifier == RepositoryToolbar.detailSeparator }
-        }
+        let defaultRawValues = RepositoryToolbar.defaultItems.map(\.rawValue)
 
-        guard !isInSibling else {
-            return
-        }
+        let legacyDefaultRawValues = [
+            RepositoryToolbar.sidebarToggle,
+            .flexibleSpace,
+            RepositoryToolbar.repositories,
+            RepositoryToolbar.clone,
+            RepositoryToolbar.sidebarSeparator,
+            RepositoryToolbar.parentRepository,
+            RepositoryToolbar.navigation,
+            .flexibleSpace,
+            RepositoryToolbar.finder,
+            RepositoryToolbar.terminal,
+            .flexibleSpace,
+            RepositoryToolbar.host,
+            RepositoryToolbar.sync,
+            RepositoryToolbar.forcePush,
+            .flexibleSpace,
+            RepositoryToolbar.stashes,
+            .flexibleSpace,
+            RepositoryToolbar.createBranch,
+            RepositoryToolbar.refresh,
+            .flexibleSpace,
+            RepositoryToolbar.search,
+        ].map(\.rawValue)
 
-        toolbar.insertItem(withItemIdentifier: RepositoryToolbar.detailSeparator, at: sidebar + 1)
-    }
+        var changed = false
 
-    /// 收起固定侧边栏或迁移主视图前，让标题栏释放内层分栏上的跟踪布局。
-    func parkDetailSeparator() {
-        guard
-            let outer = outerSplit,
-            let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == RepositoryToolbar.detailSeparator })
-            as? NSTrackingSeparatorToolbarItem
-        else {
-            return
-        }
-
-        // 趁外层仍在窗口里解除内层跟踪，让 AppKit 清掉内层已有的标题栏背景。
-        bindDetailSeparator(item, to: outer.splitView, divider: outer.splitViewItems.count - 1, shown: false)
-    }
-
-    /// 跟随分隔符改跟当前的目标；窗口没有外层分栏时隐藏。
-    func updateDetailSeparator(_ item: NSToolbarItem) {
-        guard let item = item as? NSTrackingSeparatorToolbarItem else {
-            return
-        }
-
-        guard let target = detailSeparatorTarget else {
-            if !item.isHidden {
-                item.isHidden = true
+        for key in ["TB Item Identifiers", "TB Default Item Identifiers"] {
+            guard let items = configuration[key] as? [String] else {
+                continue
             }
 
-            return
-        }
+            // 先迁移系统侧边栏按钮并剔除已移除的详情分隔符，再判断是否仍为旧版默认排布。
+            var migrated = items.compactMap { raw -> String? in
+                if raw == "detailSeparator" {
+                    return nil
+                }
 
-        bindDetailSeparator(item, to: target.splitView, divider: target.divider, shown: target.isShown)
-    }
+                if raw == NSToolbarItem.Identifier.toggleSidebar.rawValue {
+                    return RepositoryToolbar.sidebarToggle.rawValue
+                }
 
-    /// 在隐藏状态更新跟踪关系，避免 AppKit 在分栏的 KVO 回调里摘除它挂起的观察。
-    private func bindDetailSeparator(
-        _ item: NSTrackingSeparatorToolbarItem,
-        to split: NSSplitView,
-        divider: Int,
-        shown: Bool
-    ) {
-        if item.splitView !== split || item.dividerIndex != divider {
-            if !item.isHidden {
-                item.isHidden = true
+                return raw
             }
 
-            // 中间状态也要避开侧边栏分隔符正在跟的外层第 0 条线。窄详情即使隐藏，仍跟内层第 0 条线。
-            if split === innerSplit?.splitView {
-                item.splitView = split
-                item.dividerIndex = divider
-            } else {
-                item.dividerIndex = divider
-                item.splitView = split
+            if migrated == legacyDefaultRawValues {
+                migrated = defaultRawValues
+            }
+
+            if migrated != items {
+                configuration[key] = migrated
+                changed = true
             }
         }
 
-        // 拖动分栏会连续通知。只有实际显隐变化才让 AppKit 更新标题栏。
-        if item.isHidden == shown {
-            item.isHidden = !shown
-        }
-    }
-
-    /// 固定取侧边栏分隔符右侧可见工具项的固有宽度，不受跟随线显隐引起的布局变化影响。
-    private func toolbarWidth(after anchor: NSToolbarItem.Identifier) -> CGFloat {
-        guard
-            let toolbar = window?.toolbar,
-            let anchorIndex = toolbar.items.firstIndex(where: { $0.itemIdentifier == anchor })
-        else {
-            return 0
-        }
-
-        return toolbar.items.dropFirst(anchorIndex + 1).reduce(CGFloat.zero) { width, item in
-            guard
-                item.itemIdentifier != RepositoryToolbar.detailSeparator,
-                item.itemIdentifier != .flexibleSpace,
-                item.itemIdentifier != .space
-            else {
-                return width
-            }
-
-            // 系统原生按钮没有公开的视图时，按图标按钮的标准最小宽度计入。
-            let itemWidth = max(item.view?.frame.width ?? 0, 32)
-            return width + itemWidth + 8
+        if changed {
+            UserDefaults.standard.set(configuration, forKey: configurationKey)
         }
     }
 }
