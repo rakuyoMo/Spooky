@@ -25,7 +25,7 @@ Choose a remote from the menu at the top of the list. Each row shows:
 - The number, the author, and when it was opened
 - The source branch and the branch it goes into. For a request from a fork, the source branch comes with its project.
 - Its labels, each in its own color. Hold the pointer over a label to see its description. Labels that don’t fit on one line are left out.
-- On the right, an icon for its [CI/CD status](#checks), when it has one
+- On the right, a warning icon when an open request has merge conflicts, and an icon for its [CI/CD status](#checks) when it has one
 
 Scroll to the bottom to load more. To read the list again, click :ui[action.refresh] or press <kbd>⌘R</kbd>.
 
@@ -37,14 +37,14 @@ When the list can’t tell which account to use, see [Which account a remote use
 
 ## Read a request {#details}
 
-Select a request to see it on the right. Switch between four views at the top:
+Select a request to see it on the right. For an open request, the top bar shows whether it has merge conflicts. Switch between four views at the top:
 
-- :ui[pullRequests.conversation]: the title and state, the labels, the description, the comments, and the commits grouped by day, oldest first.
+- :ui[pullRequests.conversation]: the title and state, the labels, the description, the comments, activity events, and the commits grouped by day, oldest first.
 - :ui[pullRequests.commits]: the request’s commits. Click a commit to select it, or double-click to open it. The bar above lists the contributors and how many commits there are.
 - :ui[pullRequests.changeset]: what the request changes, compared with where its source branch split off.
 - :ui[pullRequests.checks]: the request’s checks or pipeline jobs. See [CI/CD status](#checks).
 
-Files in :ui[pullRequests.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare).
+Files in :ui[pullRequests.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare). Files and diff chunks with code review comments show the comment count and display the comment threads inline.
 
 Once the request’s commits are in your repository, use the toolbar search field to search its commits under :ui[compare.commits] or filter its changed files under :ui[history.changeset]. Typing a search switches to the matching tab automatically. Double-click a commit to open its full-page details, where the full commit message including the body is shown and toolbar search filters only by :ui[history.changeset].
 
@@ -94,9 +94,15 @@ In the dialog:
 
 The source and target can’t be the same branch.
 
+As you choose the source and target branches, Spooky checks whether merging causes conflicts and lists conflicting files if any. If an open request already exists for those branches, the dialog warns you and prevents creating a duplicate.
+
 ## Discuss {#discuss}
 
 To add a comment, click :ui[pullRequests.addComment] at the end of the conversation, or press <kbd>⌘S</kbd>.
+
+Besides comments and commits, the timeline shows changes to labels, milestones, assignees, the title, target branch, and state, along with code review comment cards. Each card shows the code snippet, line numbers, and whether the thread is outdated or resolved, and lets you reply to, edit, or delete comments.
+
+Descriptions and comments support GitHub and GitLab Markdown, including task lists, collapsible sections, alerts, syntax-highlighted code blocks, tables, math formulas, emoji, footnotes, and images.
 
 To mention someone in a comment, type `@`. Spooky lists the people in the request and the members of the project, and narrows the list as you go on typing a username or a name. Press <kbd>↑</kbd> or <kbd>↓</kbd> to choose one, <kbd>Return</kbd> to insert the username, and <kbd>Esc</kbd> to close the list.
 

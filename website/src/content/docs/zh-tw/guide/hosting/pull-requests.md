@@ -25,7 +25,7 @@ Spooky 會列出儲存庫遠端上的 GitHub Pull Request 和 GitLab Merge Reque
 - 編號、作者和開啟的時間
 - 來源分支和要併入的分支。來自 Fork 的請求，來源分支前會寫出它所在的專案。
 - 標籤，底色是標籤自己的顏色。把指標停在標籤上，可以看到它的說明。一行放不下的標籤不顯示。
-- 有 [CI/CD 狀態](#checks) 時，右邊有一個表示狀態的圖示
+- 有合併衝突的開啟中請求，右邊會有一個警告圖示；有 [CI/CD 狀態](#checks) 時，旁邊有一個表示狀態的圖示
 
 捲到底部會接著讀取更多。想把列表重新讀一遍，按一下 :ui[action.refresh] 或按 <kbd>⌘R</kbd>。
 
@@ -37,14 +37,14 @@ Spooky 會列出儲存庫遠端上的 GitHub Pull Request 和 GitLab Merge Reque
 
 ## 檢視請求 {#details}
 
-選取一個請求，右邊會顯示它。頂部可以在四個視圖間切換：
+選取一個請求，右邊會顯示它。開啟著的請求，頂部會顯示是否有合併衝突。頂部可以在四個視圖間切換：
 
-- :ui[pullRequests.conversation]：標題和狀態、標籤、描述、留言，以及按天分組的提交，按時間從早到晚排列。
+- :ui[pullRequests.conversation]：標題和狀態、標籤、描述、留言、變更記錄，以及按天分組的提交，按時間從早到晚排列。
 - :ui[pullRequests.commits]：請求裡的提交。按一下可以選取提交，按兩下可以開啟它。上方一欄列出參與者和提交的數量。
 - :ui[pullRequests.changeset]：請求改了什麼，比較的是來源分支分出來的位置。
 - :ui[pullRequests.checks]：請求的各項檢查或流水線裡的作業，見 [CI/CD 狀態](#checks)。
 
-:ui[pullRequests.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。
+:ui[pullRequests.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。有程式碼審查留言的檔案和變更區塊，會顯示留言數並在行內展開對應的留言。
 
 請求的提交已經在儲存庫裡時，可以用工具列搜尋框按 :ui[compare.commits] 搜尋請求裡的提交，或按 :ui[history.changeset] 篩選變更的檔案；輸入搜尋時會自動切到對應的分頁。按兩下提交開啟整頁提交詳細資訊後，提交訊息顯示完整內文，工具列搜尋僅保留 :ui[history.changeset]。
 
@@ -94,9 +94,15 @@ GitLab 在 Merge Request 關閉或合併 14 天後不再保留它的提交。這
 
 來源和目標不能是同一個分支。
 
+選好來源分支和目標分支後，Spooky 會檢查合併是否有衝突，有衝突時會列出衝突檔案。如果這兩個分支之間已經有開啟著的請求，對話框會提醒並阻止重複新增。
+
 ## 討論 {#discuss}
 
 想發表留言，按一下討論末尾的 :ui[pullRequests.addComment]，或者按 <kbd>⌘S</kbd>。
+
+時間線裡除了留言和提交，還會列出標籤、里程碑、指派、標題、目標分支與狀態等變更記錄，以及針對程式碼片段的審查留言卡片。卡片上標出了程式碼片段、行號和過時 / 已解決狀態，可以直接回覆、編輯或刪除留言。
+
+描述和留言完整支援 GitHub 與 GitLab 的 Markdown 語法，包括工作清單、摺疊區塊、提示框、帶語法突顯的程式碼區塊、表格、數學公式、Emoji、腳註和圖片。
 
 想在留言裡提及某個人，輸入 `@`。Spooky 會列出參與這個請求的人和專案的成員，並隨著你繼續輸入使用者名稱或名字縮小範圍。按 <kbd>↑</kbd> 或 <kbd>↓</kbd> 選一項，按 <kbd>Return</kbd> 插入使用者名稱，按 <kbd>Esc</kbd> 關掉列表。
 

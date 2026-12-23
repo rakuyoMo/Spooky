@@ -25,7 +25,7 @@ Choisissez un dépôt distant dans le menu en haut de la liste. Chaque ligne aff
 - Le numéro, l’auteur et la date d’ouverture
 - La branche source et la branche de destination. Pour une requête venant d’un fork, la branche source est accompagnée de son projet.
 - Ses étiquettes, chacune dans sa couleur. Placez le pointeur sur une étiquette pour voir sa description. Les étiquettes qui ne tiennent pas sur une ligne ne sont pas affichées.
-- À droite, une icône pour son [statut CI/CD](#checks), quand elle en a un
+- À droite, une icône d’avertissement lorsqu’une requête ouverte présente des conflits de fusion, et une icône pour son [statut CI/CD](#checks) quand elle en a un
 
 Faites défiler jusqu’en bas pour en charger d’autres. Pour relire la liste, cliquez sur :ui[action.refresh] ou appuyez sur <kbd>⌘R</kbd>.
 
@@ -37,14 +37,14 @@ Quand la liste ne sait pas quel compte utiliser, consultez [Quel compte un dép�
 
 ## Lire une requête {#details}
 
-Sélectionnez une requête pour l’afficher à droite. Passez d’une vue à l’autre en haut, parmi quatre :
+Sélectionnez une requête pour l’afficher à droite. Pour une requête ouverte, la barre supérieure indique si elle présente des conflits de fusion. Passez d’une vue à l’autre en haut, parmi quatre :
 
-- :ui[pullRequests.conversation] : le titre et l’état, les étiquettes, la description, les commentaires, et les commits groupés par jour, du plus ancien au plus récent.
+- :ui[pullRequests.conversation] : le titre et l’état, les étiquettes, la description, les commentaires, les événements d’activité et les commits groupés par jour, du plus ancien au plus récent.
 - :ui[pullRequests.commits] : les commits de la requête. Cliquez sur un commit pour le sélectionner, ou double-cliquez dessus pour l’ouvrir. La barre du dessus liste les contributeurs et le nombre de commits.
 - :ui[pullRequests.changeset] : ce que la requête modifie, par rapport à l’endroit où sa branche source s’est séparée.
 - :ui[pullRequests.checks] : les vérifications de la requête ou les jobs de son pipeline. Consultez [Statut CI/CD](#checks).
 
-Les fichiers de :ui[pullRequests.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare).
+Les fichiers de :ui[pullRequests.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare). Les fichiers et blocs de modifications contenant des commentaires de revue affichent le nombre de commentaires et les présentent en ligne.
 
 Une fois les commits de la requête dans votre dépôt, le champ de recherche de la barre d’outils permet de chercher dans ses commits sous :ui[compare.commits] ou de filtrer les fichiers modifiés sous :ui[history.changeset]. La saisie bascule automatiquement vers l’onglet correspondant. Un double-clic sur un commit ouvre ses détails en pleine page, avec le message complet (corps compris) et une recherche limitée à :ui[history.changeset].
 
@@ -94,9 +94,15 @@ Dans la zone de dialogue :
 
 La source et la cible ne peuvent pas être la même branche.
 
+Lors du choix des branches source et cible, Spooky vérifie automatiquement si la fusion provoque des conflits et liste les fichiers concernés. Si une requête ouverte existe déjà pour ces branches, la zone de dialogue vous avertit et empêche toute création en double.
+
 ## Discuter {#discuss}
 
 Pour ajouter un commentaire, cliquez sur :ui[pullRequests.addComment] à la fin de la conversation, ou appuyez sur <kbd>⌘S</kbd>.
+
+En plus des commentaires et des commits, la chronologie affiche les changements d’étiquettes, de jalons, d’assignations, de titre, de branche cible et d’état, ainsi que des cartes de commentaires de revue de code. Chaque carte indique l’extrait de code, les numéros de ligne et l’état obsolète ou résolu, et permet de répondre, modifier ou supprimer directement.
+
+Les descriptions et commentaires prennent en charge la syntaxe Markdown de GitHub et GitLab, notamment les listes de tâches, blocs dépliables, alertes, blocs de code avec coloration syntaxique, tableaux, formules mathématiques, emoji, notes de bas de page et images.
 
 Pour mentionner quelqu’un dans un commentaire, saisissez `@`. Spooky liste les participants de la requête et les membres du projet, et réduit la liste à mesure que vous saisissez un nom d’utilisateur ou un nom. Appuyez sur <kbd>↑</kbd> ou <kbd>↓</kbd> pour choisir une personne, sur <kbd>Retour</kbd> pour insérer son nom d’utilisateur et sur <kbd>Esc</kbd> pour fermer la liste.
 
