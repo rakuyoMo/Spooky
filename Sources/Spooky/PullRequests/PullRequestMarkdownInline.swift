@@ -473,18 +473,20 @@ extension PullRequestMarkdownInline {
                 raw
             }
 
-        guard let value = UInt64(normalized, radix: 16) else {
-            return nil
+        let sixDigitHex = String(normalized.prefix(6))
+        let alpha: Double
+
+        if normalized.count == 8 {
+            guard let alphaByte = UInt8(normalized.suffix(2), radix: 16) else {
+                return nil
+            }
+
+            alpha = Double(alphaByte) / 255
+        } else {
+            alpha = 1
         }
 
-        let hasAlpha = normalized.count == 8
-        let shift = hasAlpha ? 8 : 0
-        let r = CGFloat((value >> (16 + shift)) & 0xFF) / 255
-        let g = CGFloat((value >> (8 + shift)) & 0xFF) / 255
-        let b = CGFloat((value >> shift) & 0xFF) / 255
-        let a = hasAlpha ? CGFloat(value & 0xFF) / 255 : 1
-
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+        return PaletteColor(hex: "#" + sixDigitHex, alpha: alpha).nsColor
     }
 
     /// 按可选宽高与最大限制缩放行内图片尺寸。

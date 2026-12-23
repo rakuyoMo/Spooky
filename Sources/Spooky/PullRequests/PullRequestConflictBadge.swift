@@ -5,8 +5,8 @@ import SwiftUI
 
 /// 请求列表行里的紧凑合并冲突警示图标，仅在存在冲突时显示。
 struct PullRequestConflictIcon: View {
-    /// 橙红色警示色。
-    fileprivate static let conflictColor = Color(red: 0.90, green: 0.32, blue: 0.10)
+    /// 橙色警示色。
+    fileprivate static let conflictColor = Color.orange
 
     /// 请求的合并冲突状态。
     let status: PullRequestConflictStatus
