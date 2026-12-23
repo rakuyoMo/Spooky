@@ -2,9 +2,12 @@
 
 use spooky_core::hosting::{
     PullRequest, PullRequestBranch, PullRequestCheck, PullRequestCheckLog, PullRequestCheckState,
-    PullRequestCheckStep, PullRequestChecks, PullRequestComment, PullRequestDraft, PullRequestId,
-    PullRequestLabel, PullRequestMergeBlock, PullRequestMergeMethod, PullRequestMergeOptions,
-    PullRequestMergeResult, PullRequestPage, PullRequestState, clean_check_log, head_reference,
+    PullRequestCheckStep, PullRequestChecks, PullRequestCodeLocation, PullRequestComment,
+    PullRequestConflictStatus, PullRequestDiffSide, PullRequestDiscussion, PullRequestDraft,
+    PullRequestEvent, PullRequestEventKind, PullRequestId, PullRequestLabel, PullRequestMergeBlock,
+    PullRequestMergeMethod, PullRequestMergeOptions, PullRequestMergeResult, PullRequestPage,
+    PullRequestReviewState, PullRequestReviewThread, PullRequestState, clean_check_log,
+    head_reference,
 };
 
 use super::{FfiHostingInstance, FfiHostingService, FfiHostingUser};
@@ -53,6 +56,44 @@ pub enum FfiPullRequestState {
 
     /// 已合并。
     Merged,
+}
+
+/// 请求合并代码冲突状态的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiPullRequestConflictStatus {
+    /// 可以干净合并，没有代码冲突。
+    Clean,
+
+    /// 与目标分支存在代码冲突。
+    Conflicts,
+
+    /// 托管服务仍在后台计算合并状态。
+    Checking,
+
+    /// 无法确定合并冲突状态。
+    Unknown,
+}
+
+impl From<PullRequestConflictStatus> for FfiPullRequestConflictStatus {
+    fn from(status: PullRequestConflictStatus) -> Self {
+        match status {
+            PullRequestConflictStatus::Clean => Self::Clean,
+            PullRequestConflictStatus::Conflicts => Self::Conflicts,
+            PullRequestConflictStatus::Checking => Self::Checking,
+            PullRequestConflictStatus::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<FfiPullRequestConflictStatus> for PullRequestConflictStatus {
+    fn from(status: FfiPullRequestConflictStatus) -> Self {
+        match status {
+            FfiPullRequestConflictStatus::Clean => Self::Clean,
+            FfiPullRequestConflictStatus::Conflicts => Self::Conflicts,
+            FfiPullRequestConflictStatus::Checking => Self::Checking,
+            FfiPullRequestConflictStatus::Unknown => Self::Unknown,
+        }
+    }
 }
 
 impl From<PullRequestState> for FfiPullRequestState {
@@ -185,6 +226,9 @@ pub struct FfiPullRequest {
 
     /// 托管服务算出的合并基准；GitHub 不提供时为 `None`。
     pub merge_base: Option<String>,
+
+    /// 请求与目标分支合并时的代码冲突状态。
+    pub conflict_status: FfiPullRequestConflictStatus,
 }
 
 impl From<PullRequest> for FfiPullRequest {
@@ -204,6 +248,7 @@ impl From<PullRequest> for FfiPullRequest {
             labels: request.labels.into_iter().map(Into::into).collect(),
             web_url: request.web_url,
             merge_base: request.merge_base,
+            conflict_status: request.conflict_status.into(),
         }
     }
 }
@@ -225,6 +270,7 @@ impl From<FfiPullRequest> for PullRequest {
             labels: request.labels.into_iter().map(Into::into).collect(),
             web_url: request.web_url,
             merge_base: request.merge_base,
+            conflict_status: request.conflict_status.into(),
         }
     }
 }
@@ -265,6 +311,12 @@ pub struct FfiPullRequestComment {
 
     /// 最后更新时刻的 Unix 纪元秒数；托管服务未提供时为 `None`。
     pub updated_at_epoch_secs: Option<f64>,
+
+    /// 是否为代码 Review 行内或文件级评论。
+    pub is_review_comment: bool,
+
+    /// 所属讨论线程编号（GitLab 为十六进制讨论 ID，GitHub 通常为 `None`）。
+    pub discussion_id: Option<String>,
 }
 
 impl From<PullRequestComment> for FfiPullRequestComment {
@@ -275,6 +327,340 @@ impl From<PullRequestComment> for FfiPullRequestComment {
             body: comment.body,
             created_at_epoch_secs: comment.created_at_epoch_secs,
             updated_at_epoch_secs: comment.updated_at_epoch_secs,
+            is_review_comment: comment.is_review_comment,
+            discussion_id: comment.discussion_id,
+        }
+    }
+}
+
+/// 代码评审提交状态的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiPullRequestReviewState {
+    /// 批准通过。
+    Approved,
+
+    /// 要求修改。
+    ChangesRequested,
+
+    /// 仅发表评审意见。
+    Commented,
+
+    /// 评审已被驳回或撤销。
+    Dismissed,
+}
+
+impl From<PullRequestReviewState> for FfiPullRequestReviewState {
+    fn from(state: PullRequestReviewState) -> Self {
+        match state {
+            PullRequestReviewState::Approved => Self::Approved,
+            PullRequestReviewState::ChangesRequested => Self::ChangesRequested,
+            PullRequestReviewState::Commented => Self::Commented,
+            PullRequestReviewState::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
+/// 请求讨论时间线事件类型的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiPullRequestEventKind {
+    /// 添加了标签。
+    Labeled {
+        /// 标签详情。
+        label: FfiPullRequestLabel,
+    },
+
+    /// 移除了标签。
+    Unlabeled {
+        /// 标签详情。
+        label: FfiPullRequestLabel,
+    },
+
+    /// 关联了里程碑。
+    Milestoned {
+        /// 里程碑标题。
+        title: String,
+    },
+
+    /// 取消了里程碑。
+    Demilestoned {
+        /// 里程碑标题。
+        title: String,
+    },
+
+    /// 指派了负责人。
+    Assigned {
+        /// 被指派的用户。
+        user: FfiHostingUser,
+    },
+
+    /// 取消了负责人。
+    Unassigned {
+        /// 被取消指派的用户。
+        user: FfiHostingUser,
+    },
+
+    /// 请求指定用户或团队评审。
+    ReviewRequested {
+        /// 被请求的评审人或团队名称。
+        reviewer: String,
+    },
+
+    /// 取消了对指定用户或团队的评审请求。
+    ReviewRequestRemoved {
+        /// 被取消请求的评审人或团队名称。
+        reviewer: String,
+    },
+
+    /// 修改了标题。
+    Renamed {
+        /// 原标题。
+        from: String,
+
+        /// 新标题。
+        to: String,
+    },
+
+    /// 关闭了请求。
+    Closed,
+
+    /// 重新打开了请求。
+    Reopened,
+
+    /// 合并了请求。
+    Merged,
+
+    /// 转为草稿状态。
+    MarkedDraft,
+
+    /// 标记为可评审状态。
+    MarkedReady,
+
+    /// 修改了目标分支。
+    TargetBranchChanged {
+        /// 原目标分支。
+        from: Option<String>,
+
+        /// 新目标分支。
+        to: Option<String>,
+    },
+
+    /// 源分支被强制推送更新。
+    ForcePushed,
+
+    /// 源分支被删除。
+    SourceBranchDeleted,
+
+    /// 源分支被恢复。
+    SourceBranchRestored,
+
+    /// 锁定了对话。
+    Locked {
+        /// 锁定原因。
+        reason: Option<String>,
+    },
+
+    /// 解锁了对话。
+    Unlocked,
+
+    /// 提交了一次代码评审。
+    ReviewSubmitted {
+        /// 评审结论状态。
+        state: FfiPullRequestReviewState,
+
+        /// 评审附带的总结说明。
+        body: String,
+    },
+
+    /// 托管服务生成的其余系统事件文本。
+    SystemNote {
+        /// 系统事件文本。
+        body: String,
+    },
+}
+
+impl From<PullRequestEventKind> for FfiPullRequestEventKind {
+    fn from(kind: PullRequestEventKind) -> Self {
+        match kind {
+            PullRequestEventKind::Labeled(label) => Self::Labeled {
+                label: label.into(),
+            },
+            PullRequestEventKind::Unlabeled(label) => Self::Unlabeled {
+                label: label.into(),
+            },
+            PullRequestEventKind::Milestoned(title) => Self::Milestoned { title },
+            PullRequestEventKind::Demilestoned(title) => Self::Demilestoned { title },
+            PullRequestEventKind::Assigned(user) => Self::Assigned { user: user.into() },
+            PullRequestEventKind::Unassigned(user) => Self::Unassigned { user: user.into() },
+            PullRequestEventKind::ReviewRequested(reviewer) => Self::ReviewRequested { reviewer },
+            PullRequestEventKind::ReviewRequestRemoved(reviewer) => {
+                Self::ReviewRequestRemoved { reviewer }
+            }
+            PullRequestEventKind::Renamed { from, to } => Self::Renamed { from, to },
+            PullRequestEventKind::Closed => Self::Closed,
+            PullRequestEventKind::Reopened => Self::Reopened,
+            PullRequestEventKind::Merged => Self::Merged,
+            PullRequestEventKind::MarkedDraft => Self::MarkedDraft,
+            PullRequestEventKind::MarkedReady => Self::MarkedReady,
+            PullRequestEventKind::TargetBranchChanged { from, to } => {
+                Self::TargetBranchChanged { from, to }
+            }
+            PullRequestEventKind::ForcePushed => Self::ForcePushed,
+            PullRequestEventKind::SourceBranchDeleted => Self::SourceBranchDeleted,
+            PullRequestEventKind::SourceBranchRestored => Self::SourceBranchRestored,
+            PullRequestEventKind::Locked { reason } => Self::Locked { reason },
+            PullRequestEventKind::Unlocked => Self::Unlocked,
+            PullRequestEventKind::ReviewSubmitted { state, body } => Self::ReviewSubmitted {
+                state: state.into(),
+                body,
+            },
+            PullRequestEventKind::SystemNote(body) => Self::SystemNote { body },
+        }
+    }
+}
+
+/// 请求讨论时间线事件的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPullRequestEvent {
+    /// 事件唯一标识。
+    pub id: String,
+
+    /// 触发事件的用户；系统操作或账号已注销时为 `None`。
+    pub actor: Option<FfiHostingUser>,
+
+    /// 事件发生时刻的 Unix 纪元秒数。
+    pub created_at_epoch_secs: f64,
+
+    /// 事件类型与详情。
+    pub kind: FfiPullRequestEventKind,
+}
+
+impl From<PullRequestEvent> for FfiPullRequestEvent {
+    fn from(event: PullRequestEvent) -> Self {
+        Self {
+            id: event.id,
+            actor: event.actor.map(Into::into),
+            created_at_epoch_secs: event.created_at_epoch_secs,
+            kind: event.kind.into(),
+        }
+    }
+}
+
+/// 代码评审评论 Diff 侧别的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiPullRequestDiffSide {
+    /// 变更前（左侧 / 旧版本）。
+    Left,
+
+    /// 变更后（右侧 / 新版本）。
+    Right,
+}
+
+impl From<PullRequestDiffSide> for FfiPullRequestDiffSide {
+    fn from(side: PullRequestDiffSide) -> Self {
+        match side {
+            PullRequestDiffSide::Left => Self::Left,
+            PullRequestDiffSide::Right => Self::Right,
+        }
+    }
+}
+
+/// 代码评审评论位置的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiPullRequestCodeLocation {
+    /// 文件路径。
+    pub path: String,
+
+    /// 重命名前的旧路径。
+    pub original_path: Option<String>,
+
+    /// 多行评论的起始行号。
+    pub start_line: Option<i64>,
+
+    /// 目标行号。
+    pub end_line: Option<i64>,
+
+    /// 目标行所在的 Diff 侧别。
+    pub side: FfiPullRequestDiffSide,
+
+    /// 多行评论起始行所在的 Diff 侧别。
+    pub start_side: Option<FfiPullRequestDiffSide>,
+
+    /// 带 `@@ ... @@` 头的统一 Diff 上下文片段。
+    pub diff_hunk: String,
+
+    /// 对应代码行在最新提交中是否已过时。
+    pub is_outdated: bool,
+
+    /// 是否为整文件级评论。
+    pub is_file_level: bool,
+}
+
+impl From<PullRequestCodeLocation> for FfiPullRequestCodeLocation {
+    fn from(location: PullRequestCodeLocation) -> Self {
+        Self {
+            path: location.path,
+            original_path: location.original_path,
+            start_line: location.start_line,
+            end_line: location.end_line,
+            side: location.side.into(),
+            start_side: location.start_side.map(Into::into),
+            diff_hunk: location.diff_hunk,
+            is_outdated: location.is_outdated,
+            is_file_level: location.is_file_level,
+        }
+    }
+}
+
+/// 代码评审评论线程的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPullRequestReviewThread {
+    /// 线程唯一标识。
+    pub id: String,
+
+    /// 线程关联的代码位置与 Diff 片段。
+    pub location: FfiPullRequestCodeLocation,
+
+    /// 线程是否已解决。
+    pub is_resolved: bool,
+
+    /// 线程内的评论列表。
+    pub comments: Vec<FfiPullRequestComment>,
+}
+
+impl From<PullRequestReviewThread> for FfiPullRequestReviewThread {
+    fn from(thread: PullRequestReviewThread) -> Self {
+        Self {
+            id: thread.id,
+            location: thread.location.into(),
+            is_resolved: thread.is_resolved,
+            comments: thread.comments.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// 请求讨论区完整内容的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPullRequestDiscussion {
+    /// 普通对话评论列表。
+    pub comments: Vec<FfiPullRequestComment>,
+
+    /// 时间线事件列表。
+    pub events: Vec<FfiPullRequestEvent>,
+
+    /// 行内或文件级代码评审线程列表。
+    pub review_threads: Vec<FfiPullRequestReviewThread>,
+}
+
+impl From<PullRequestDiscussion> for FfiPullRequestDiscussion {
+    fn from(discussion: PullRequestDiscussion) -> Self {
+        Self {
+            comments: discussion.comments.into_iter().map(Into::into).collect(),
+            events: discussion.events.into_iter().map(Into::into).collect(),
+            review_threads: discussion
+                .review_threads
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         }
     }
 }
@@ -693,6 +1079,7 @@ mod tests {
             }],
             web_url: Some("https://github.com/owner/repo/pull/42".to_owned()),
             merge_base: None,
+            conflict_status: PullRequestConflictStatus::Clean,
         };
 
         let ffi_pr = FfiPullRequest::from(core_pr.clone());
@@ -736,5 +1123,80 @@ mod tests {
             ),
             vec!["hello"]
         );
+
+        let core_discussion = PullRequestDiscussion {
+            comments: vec![PullRequestComment {
+                id: 1,
+                author: spooky_core::hosting::HostingUser {
+                    username: "alice".to_owned(),
+                    name: None,
+                    avatar_url: None,
+                },
+                body: "hello".to_owned(),
+                created_at_epoch_secs: 10.0,
+                updated_at_epoch_secs: None,
+                is_review_comment: false,
+                discussion_id: Some("d1".to_owned()),
+            }],
+            events: vec![PullRequestEvent {
+                id: "ev-1".to_owned(),
+                actor: None,
+                created_at_epoch_secs: 20.0,
+                kind: PullRequestEventKind::ReviewSubmitted {
+                    state: PullRequestReviewState::Approved,
+                    body: "LGTM".to_owned(),
+                },
+            }],
+            review_threads: vec![PullRequestReviewThread {
+                id: "t1".to_owned(),
+                location: PullRequestCodeLocation {
+                    path: "a.rs".to_owned(),
+                    original_path: Some("old.rs".to_owned()),
+                    start_line: Some(1),
+                    end_line: Some(3),
+                    side: PullRequestDiffSide::Right,
+                    start_side: Some(PullRequestDiffSide::Left),
+                    diff_hunk: "@@ -1,2 +1,3 @@\n a".to_owned(),
+                    is_outdated: true,
+                    is_file_level: false,
+                },
+                is_resolved: true,
+                comments: vec![PullRequestComment {
+                    id: 2,
+                    author: spooky_core::hosting::HostingUser {
+                        username: "bob".to_owned(),
+                        name: None,
+                        avatar_url: None,
+                    },
+                    body: "fix".to_owned(),
+                    created_at_epoch_secs: 30.0,
+                    updated_at_epoch_secs: Some(31.0),
+                    is_review_comment: true,
+                    discussion_id: Some("t1".to_owned()),
+                }],
+            }],
+        };
+
+        let ffi_discussion = FfiPullRequestDiscussion::from(core_discussion);
+        assert_eq!(ffi_discussion.comments.len(), 1);
+        assert_eq!(
+            ffi_discussion.comments[0].discussion_id.as_deref(),
+            Some("d1")
+        );
+        assert!(!ffi_discussion.comments[0].is_review_comment);
+        assert_eq!(
+            ffi_discussion.events[0].kind,
+            FfiPullRequestEventKind::ReviewSubmitted {
+                state: FfiPullRequestReviewState::Approved,
+                body: "LGTM".to_owned(),
+            }
+        );
+        assert!(ffi_discussion.review_threads[0].is_resolved);
+        assert!(ffi_discussion.review_threads[0].location.is_outdated);
+        assert_eq!(
+            ffi_discussion.review_threads[0].location.start_side,
+            Some(FfiPullRequestDiffSide::Left)
+        );
+        assert!(ffi_discussion.review_threads[0].comments[0].is_review_comment);
     }
 }

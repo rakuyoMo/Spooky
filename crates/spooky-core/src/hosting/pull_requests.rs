@@ -8,8 +8,9 @@ use super::client::{HostingClient, serialize_json};
 use super::encoding::{github_repository_path, gitlab_project_path};
 use super::error::HostingError;
 use super::pull_request_types::{
-    PullRequest, PullRequestComment, PullRequestDraft, PullRequestId, PullRequestLabel,
-    PullRequestMergeMethod, PullRequestMergeOptions, PullRequestMergeResult, PullRequestPage,
+    PullRequest, PullRequestComment, PullRequestDiscussion, PullRequestDraft, PullRequestId,
+    PullRequestLabel, PullRequestMergeMethod, PullRequestMergeOptions, PullRequestMergeResult,
+    PullRequestPage,
 };
 use super::types::HostingService;
 
@@ -117,6 +118,40 @@ impl HostingClient {
         }
     }
 
+    /// 查找同源分支和目标分支下已存在且处于打开状态的 Pull Request / Merge Request。
+    pub async fn find_open_pull_request(
+        &self,
+        source_project: &str,
+        source_branch: &str,
+        target_project: &str,
+        target_branch: &str,
+        cancel: CancelToken,
+    ) -> Result<Option<PullRequest>, HostingError> {
+        match self.instance.service {
+            HostingService::GitHub => {
+                self.github_find_open_pull_request(
+                    source_project,
+                    source_branch,
+                    target_project,
+                    target_branch,
+                    cancel,
+                )
+                .await
+            }
+
+            HostingService::GitLab => {
+                self.gitlab_find_open_pull_request(
+                    source_project,
+                    source_branch,
+                    target_project,
+                    target_branch,
+                    cancel,
+                )
+                .await
+            }
+        }
+    }
+
     /// 请求下的全部评论，按时间从早到晚。
     pub async fn comments(
         &self,
@@ -126,6 +161,18 @@ impl HostingClient {
         match self.instance.service {
             HostingService::GitHub => self.github_comments(id, cancel).await,
             HostingService::GitLab => self.gitlab_notes(id, cancel).await,
+        }
+    }
+
+    /// 请求下的完整讨论区：普通评论、时间线事件与代码评审线程。
+    pub async fn discussion(
+        &self,
+        id: &PullRequestId,
+        cancel: CancelToken,
+    ) -> Result<PullRequestDiscussion, HostingError> {
+        match self.instance.service {
+            HostingService::GitHub => self.github_discussion(id, cancel).await,
+            HostingService::GitLab => self.gitlab_discussion(id, cancel).await,
         }
     }
 
@@ -233,6 +280,79 @@ impl HostingClient {
 
         self.reply_to_gitlab_note(comment_id, body, id, cancel)
             .await
+    }
+
+    /// 修改一条代码评审评论的正文。
+    pub async fn edit_review_comment(
+        &self,
+        comment_id: i64,
+        body: &str,
+        id: &PullRequestId,
+        cancel: CancelToken,
+    ) -> Result<(), HostingError> {
+        match self.instance.service {
+            HostingService::GitHub => {
+                self.github_edit_review_comment(comment_id, body, id, cancel)
+                    .await
+            }
+
+            HostingService::GitLab => {
+                let payload = serialize_json(&CommentBodyPayload { body })?;
+                let path = format!(
+                    "{}/merge_requests/{}/notes/{comment_id}",
+                    gitlab_project_path(&id.project),
+                    id.number
+                );
+                self.perform_no_body("PUT", &path, Some(payload), cancel)
+                    .await
+            }
+        }
+    }
+
+    /// 删除一条代码评审评论。
+    pub async fn delete_review_comment(
+        &self,
+        comment_id: i64,
+        id: &PullRequestId,
+        cancel: CancelToken,
+    ) -> Result<(), HostingError> {
+        match self.instance.service {
+            HostingService::GitHub => {
+                self.github_delete_review_comment(comment_id, id, cancel)
+                    .await
+            }
+
+            HostingService::GitLab => {
+                let path = format!(
+                    "{}/merge_requests/{}/notes/{comment_id}",
+                    gitlab_project_path(&id.project),
+                    id.number
+                );
+                self.perform_no_body("DELETE", &path, None, cancel).await
+            }
+        }
+    }
+
+    /// 回复一条代码评审评论（或指定讨论线程）；GitLab 优先使用 `discussion_id`，缺失时按 `comment_id` 查找。
+    pub async fn reply_to_review_comment(
+        &self,
+        comment_id: i64,
+        discussion_id: Option<&str>,
+        body: &str,
+        id: &PullRequestId,
+        cancel: CancelToken,
+    ) -> Result<(), HostingError> {
+        match self.instance.service {
+            HostingService::GitHub => {
+                self.github_reply_to_review_comment(comment_id, body, id, cancel)
+                    .await
+            }
+
+            HostingService::GitLab => {
+                self.reply_to_gitlab_review_comment(comment_id, discussion_id, body, id, cancel)
+                    .await
+            }
+        }
     }
 
     /// 只修改描述，标题与目标分支不变。

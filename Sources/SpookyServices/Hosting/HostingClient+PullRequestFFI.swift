@@ -69,6 +69,28 @@ extension PullRequestState {
     }
 }
 
+extension PullRequestConflictStatus {
+    /// 转换为 Rust FFI 合并冲突状态枚举。
+    package var ffi: FfiPullRequestConflictStatus {
+        switch self {
+        case .clean: .clean
+        case .conflicts: .conflicts
+        case .checking: .checking
+        case .unknown: .unknown
+        }
+    }
+
+    /// 从 Rust FFI 合并冲突状态枚举构造领域模型。
+    package init(ffi status: FfiPullRequestConflictStatus) {
+        switch status {
+        case .clean: self = .clean
+        case .conflicts: self = .conflicts
+        case .checking: self = .checking
+        case .unknown: self = .unknown
+        }
+    }
+}
+
 extension PullRequestBranch {
     /// 转换为 Rust FFI 请求分支记录。
     package var ffi: FfiPullRequestBranch {
@@ -110,7 +132,8 @@ extension PullRequest {
             assignees: assignees.map(\.ffi),
             labels: labels.map(\.ffi),
             webUrl: webURL?.absoluteString,
-            mergeBase: mergeBase
+            mergeBase: mergeBase,
+            conflictStatus: conflictStatus.ffi
         )
     }
 
@@ -130,7 +153,8 @@ extension PullRequest {
             assignees: request.assignees.map(HostingUser.init(ffi:)),
             labels: request.labels.map(PullRequestLabel.init(ffi:)),
             webURL: request.webUrl.flatMap { URL(string: $0) },
-            mergeBase: request.mergeBase
+            mergeBase: request.mergeBase,
+            conflictStatus: PullRequestConflictStatus(ffi: request.conflictStatus)
         )
     }
 }
@@ -143,7 +167,9 @@ extension PullRequestComment {
             author: HostingUser(ffi: comment.author),
             body: comment.body,
             createdAt: Date(timeIntervalSince1970: comment.createdAtEpochSecs),
-            updatedAt: comment.updatedAtEpochSecs.map { Date(timeIntervalSince1970: $0) }
+            updatedAt: comment.updatedAtEpochSecs.map { Date(timeIntervalSince1970: $0) },
+            isReviewComment: comment.isReviewComment,
+            discussionID: comment.discussionId
         )
     }
 }

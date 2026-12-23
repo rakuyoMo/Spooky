@@ -2402,3 +2402,145 @@ fn loopback_url_detection_covers_ipv4_ipv6_and_localhost() {
     assert!(!is_loopback_url("https://192.168.1.10/api/v4/user"));
     assert!(!is_loopback_url("not-a-valid-url"));
 }
+
+#[test]
+fn same_host_bytes_attaches_token_only_on_same_host_and_drops_on_redirect() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    rt.block_on(async {
+        let transport = MockHttpTransport::with_handler(|_| {
+            Ok(HttpResponse::new(200, Vec::new(), b"PNGDATA".to_vec()))
+        });
+        let runtime = Arc::new(HostingRuntime::with_transport(
+            Arc::clone(&transport) as Arc<dyn HttpTransport>
+        ));
+
+        let github_client = HostingClient::with_static_token(
+            HostingInstance::github(),
+            "secret-gh-token",
+            Arc::clone(&runtime),
+        );
+
+        // 同主机（大小写不敏感）时带 Bearer 令牌并返回字节体。
+        let bytes = github_client
+            .same_host_bytes(
+                "https://GITHUB.COM/owner/repo/assets/1",
+                1024,
+                CancelToken::new(),
+            )
+            .await
+            .expect("same host fetch");
+        assert_eq!(bytes, Some(b"PNGDATA".to_vec()));
+
+        let sent = transport.sent_requests();
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].follows_redirects);
+        assert_eq!(
+            sent[0].header("authorization"),
+            Some("Bearer secret-gh-token")
+        );
+
+        // 跨主机、不同端口或非 HTTP(S) 协议一律直接拒绝，绝不发送任何请求或认证令牌。
+        transport.reset(|_| Ok(HttpResponse::new(200, Vec::new(), b"LEAK".to_vec())));
+        assert_eq!(
+            github_client
+                .same_host_bytes(
+                    "https://evil.example.com/steal.png",
+                    1024,
+                    CancelToken::new()
+                )
+                .await
+                .expect("cross host"),
+            None
+        );
+        assert_eq!(
+            github_client
+                .same_host_bytes(
+                    "https://github.com:8443/owner/repo/assets/1",
+                    1024,
+                    CancelToken::new()
+                )
+                .await
+                .expect("different port"),
+            None
+        );
+        assert_eq!(
+            github_client
+                .same_host_bytes("file:///etc/passwd", 1024, CancelToken::new())
+                .await
+                .expect("non http"),
+            None
+        );
+        assert_eq!(transport.request_count(), 0);
+
+        // 超过 max_bytes 或 404/410 返回 Ok(None)。
+        transport.reset(|_| Ok(HttpResponse::new(200, Vec::new(), vec![1; 16])));
+        assert_eq!(
+            github_client
+                .same_host_bytes(
+                    "https://github.com/owner/repo/assets/big",
+                    8,
+                    CancelToken::new()
+                )
+                .await
+                .expect("oversized"),
+            None
+        );
+
+        transport.reset(|_| Ok(HttpResponse::new(404, Vec::new(), Vec::new())));
+        assert_eq!(
+            github_client
+                .same_host_bytes(
+                    "https://github.com/owner/repo/assets/missing",
+                    1024,
+                    CancelToken::new()
+                )
+                .await
+                .expect("404"),
+            None
+        );
+
+        // GitLab 3xx 跳转至 CDN 时剥离认证头再跟随。
+        let gitlab_instance = HostingInstance {
+            service: HostingService::GitLab,
+            web_url: "https://gitlab.example.com".to_owned(),
+        };
+        let gitlab_client =
+            HostingClient::with_static_token(gitlab_instance, "glpat-secret", runtime);
+
+        transport.reset_sequence(vec![
+            Ok(HttpResponse::new(
+                302,
+                vec![(
+                    "Location".to_owned(),
+                    "https://cdn.example.com/signed/image.png".to_owned(),
+                )],
+                Vec::new(),
+            )),
+            Ok(HttpResponse::new(200, Vec::new(), b"CDN_IMG".to_vec())),
+        ]);
+
+        let redirected = gitlab_client
+            .same_host_bytes(
+                "https://gitlab.example.com/group/repo/uploads/1/image.png",
+                1024,
+                CancelToken::new(),
+            )
+            .await
+            .expect("redirected");
+        assert_eq!(redirected, Some(b"CDN_IMG".to_vec()));
+
+        let redirect_requests = transport.sent_requests();
+        assert_eq!(redirect_requests.len(), 2);
+        assert_eq!(
+            redirect_requests[0].header("private-token"),
+            Some("glpat-secret")
+        );
+        assert_eq!(redirect_requests[1].header("private-token"), None);
+        assert_eq!(redirect_requests[1].header("authorization"), None);
+        assert!(redirect_requests[1].follows_redirects);
+    });
+}

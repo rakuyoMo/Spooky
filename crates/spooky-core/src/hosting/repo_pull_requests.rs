@@ -9,6 +9,7 @@ use crate::git::{
     GitExecutionError, GitExecutionOptions, GitOperationSink, GitRunner, is_valid_object_id,
 };
 use crate::references::ReferenceError;
+use crate::references::comparison::{MergePreview, merge_preview};
 use crate::references::names::validate_branch;
 use crate::runtime::CancelToken;
 
@@ -296,6 +297,66 @@ pub async fn checkout(
         .await?;
 
     Ok(())
+}
+
+/// 使用 `git merge-tree` 预览将 `head` 并入 `base` 时的合并与冲突情况，不改动工作区。
+pub async fn preview_merge(
+    runner: &GitRunner,
+    base: &str,
+    head: &str,
+    cancel: CancelToken,
+) -> Result<MergePreview, PullRequestRepositoryError> {
+    if base == head {
+        return Ok(MergePreview::Unchanged);
+    }
+
+    let Some(base_sha) = commit_of(runner, base, cancel.clone()).await? else {
+        return Ok(MergePreview::Unavailable(format!(
+            "unresolved revision: {base}"
+        )));
+    };
+
+    let Some(head_sha) = commit_of(runner, head, cancel.clone()).await? else {
+        return Ok(MergePreview::Unavailable(format!(
+            "unresolved revision: {head}"
+        )));
+    };
+
+    if base_sha == head_sha {
+        return Ok(MergePreview::Unchanged);
+    }
+
+    let ancestor_args = vec![
+        "merge-base".to_owned(),
+        "--is-ancestor".to_owned(),
+        head_sha.clone(),
+        base_sha.clone(),
+    ];
+
+    let options = GitExecutionOptions {
+        accepted_exit_codes: vec![0, 1],
+        ..GitExecutionOptions::default()
+    };
+
+    match runner
+        .execute(&ancestor_args, None, &options, None, cancel.clone())
+        .await
+    {
+        Ok(res) if res.exit_code() == Some(0) => return Ok(MergePreview::Unchanged),
+        Ok(_) => {}
+
+        Err(GitExecutionError::Git(err)) if !err.is_cancelled() => {
+            return Ok(MergePreview::Unavailable(
+                String::from_utf8_lossy(&err.result.stderr).into_owned(),
+            ));
+        }
+
+        Err(err) => return Err(err.into()),
+    }
+
+    merge_preview(runner, &head_sha, &base_sha, cancel)
+        .await
+        .map_err(Into::into)
 }
 
 /// 查询引用当前指向的提交哈希；引用不存在时返回 `Ok(None)`。

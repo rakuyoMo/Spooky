@@ -43,6 +43,43 @@ extension HostingClient {
         return PullRequest(ffi: item)
     }
 
+    /// 查找匹配源分支与目标分支的打开中请求；无匹配时返回 nil。
+    ///
+    /// - Parameters:
+    ///   - sourceProject: 源分支所在项目路径。
+    ///   - sourceBranch: 源分支名称。
+    ///   - targetProject: 目标分支所在项目路径。
+    ///   - targetBranch: 目标分支名称。
+    public func findOpenPullRequest(
+        sourceProject: String,
+        sourceBranch: String,
+        targetProject: String,
+        targetBranch: String
+    ) async throws -> PullRequest? {
+        let item = try await invoke { client, cancel in
+            try await client.findOpenPullRequest(
+                sourceProject: sourceProject,
+                sourceBranch: sourceBranch,
+                targetProject: targetProject,
+                targetBranch: targetBranch,
+                cancelToken: cancel
+            )
+        }
+
+        return item.map(PullRequest.init(ffi:))
+    }
+
+    /// 读取请求讨论区的完整内容（普通评论、时间线事件与代码评审线程）。
+    public func discussion(of id: PullRequestID) async throws -> PullRequestDiscussion {
+        let ffiID = id.ffi
+
+        let result = try await invoke { client, cancel in
+            try await client.discussion(id: ffiID, cancelToken: cancel)
+        }
+
+        return PullRequestDiscussion(ffi: result)
+    }
+
     /// 请求下的全部评论，按时间从早到晚。
     public func comments(on id: PullRequestID) async throws -> [PullRequestComment] {
         let ffiID = id.ffi
@@ -118,6 +155,72 @@ extension HostingClient {
             try await client.replyToComment(
                 // swiftformat:disable:next acronyms
                 commentId: Int64(commentID),
+                body: body,
+                id: ffiID,
+                cancelToken: cancel
+            )
+        }
+    }
+
+    /// 修改一条代码评审行内或文件级评论的内容。
+    ///
+    /// - Parameters:
+    ///   - commentID: 托管服务上的评审评论编号。
+    ///   - body: 新的内容，Markdown。
+    ///   - id: 评论所在的请求。
+    public func editReviewComment(_ commentID: Int, body: String, on id: PullRequestID) async throws {
+        let ffiID = id.ffi
+
+        try await invoke { client, cancel in
+            try await client.editReviewComment(
+                // swiftformat:disable:next acronyms
+                commentId: Int64(commentID),
+                body: body,
+                id: ffiID,
+                cancelToken: cancel
+            )
+        }
+    }
+
+    /// 删除一条代码评审行内或文件级评论。
+    ///
+    /// - Parameters:
+    ///   - commentID: 托管服务上的评审评论编号。
+    ///   - id: 评论所在的请求。
+    public func deleteReviewComment(_ commentID: Int, on id: PullRequestID) async throws {
+        let ffiID = id.ffi
+
+        try await invoke { client, cancel in
+            try await client.deleteReviewComment(
+                // swiftformat:disable:next acronyms
+                commentId: Int64(commentID),
+                id: ffiID,
+                cancelToken: cancel
+            )
+        }
+    }
+
+    /// 回复一条代码评审线程中的评论。
+    ///
+    /// - Parameters:
+    ///   - commentID: 被回复的评论编号。
+    ///   - discussionID: GitLab 所属讨论线程编号；GitHub 可传 nil。
+    ///   - body: 回复的内容，Markdown。
+    ///   - id: 评论所在的请求。
+    public func replyToReviewComment(
+        _ commentID: Int,
+        discussionID: String?,
+        body: String,
+        on id: PullRequestID
+    ) async throws {
+        let ffiID = id.ffi
+
+        try await invoke { client, cancel in
+            try await client.replyToReviewComment(
+                // swiftformat:disable:next acronyms
+                commentId: Int64(commentID),
+                // swiftformat:disable:next acronyms
+                discussionId: discussionID,
                 body: body,
                 id: ffiID,
                 cancelToken: cancel
