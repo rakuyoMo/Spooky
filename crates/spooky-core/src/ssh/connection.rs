@@ -8,6 +8,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(all(test, unix))]
+use tokio::sync::Notify;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
@@ -463,6 +465,10 @@ pub struct SshConnection {
 
     /// 受短临界区互斥锁保护的连接状态机。
     state: Mutex<ConnectionState>,
+
+    /// 测试用环境探测完成通知，用于确定性等待建连中途写入 `environment`。
+    #[cfg(all(test, unix))]
+    environment_notify: Arc<Notify>,
 }
 
 impl fmt::Debug for SshConnection {
@@ -494,6 +500,10 @@ impl SshConnection {
             is_host_scoped,
             config,
             callback_handler: Arc::new(DynamicCallbackHandler::default()),
+
+            #[cfg(all(test, unix))]
+            environment_notify: Arc::new(Notify::new()),
+
             state: Mutex::new(ConnectionState {
                 state: SshConnectionState::Unavailable,
                 failure: None,
@@ -693,28 +703,53 @@ impl SshConnection {
                 continue;
             }
 
-            let existing_connect = {
+            enum ConnectFastCheck {
+                Ready,
+                Stale(Option<Arc<SshChannel>>),
+                Join(SharedConnect),
+                StartNew,
+            }
+
+            let fast_check = {
                 let guard = lock_mutex(&self.state);
 
                 if guard.state == SshConnectionState::Connected
                     && (self.is_host_scoped || guard.repository.is_some())
                 {
-                    return Ok(());
+                    if guard.channel.as_ref().is_some_and(|ch| ch.is_ready()) {
+                        ConnectFastCheck::Ready
+                    } else {
+                        ConnectFastCheck::Stale(guard.channel.clone())
+                    }
+                } else if let Some(shared) = guard.connect_task.clone() {
+                    ConnectFastCheck::Join(shared)
+                } else {
+                    ConnectFastCheck::StartNew
                 }
-
-                guard.connect_task.clone()
             };
 
-            if let Some(shared) = existing_connect {
-                let mut rx = shared.rx;
+            match fast_check {
+                ConnectFastCheck::Ready => return Ok(()),
 
-                if rx.wait_for(Option::is_some).await.is_ok()
-                    && let Some(result) = rx.borrow().clone()
-                {
-                    return result;
+                ConnectFastCheck::Stale(stale_channel) => {
+                    // 通道已不再就绪但断线回调尚未清理状态时，先清理失效通道再重新建连。
+                    self.record_disconnection(stale_channel.as_ref());
+                    continue;
                 }
 
-                continue;
+                ConnectFastCheck::Join(shared) => {
+                    let mut rx = shared.rx;
+
+                    if rx.wait_for(Option::is_some).await.is_ok()
+                        && let Some(result) = rx.borrow().clone()
+                    {
+                        return result;
+                    }
+
+                    continue;
+                }
+
+                ConnectFastCheck::StartNew => {}
             }
 
             self.ensure_wrapper_available()?;
@@ -1141,7 +1176,7 @@ impl SshConnection {
 
         self.ensure_wrapper_available()?;
 
-        if self.environment().is_none() {
+        if !self.is_host_channel_ready() {
             self.connect_host().await?;
         }
 
@@ -1231,7 +1266,7 @@ impl SshConnection {
         self.ensure_wrapper_available()?;
 
         if self.is_host_scoped {
-            if self.environment().is_none() {
+            if !self.is_host_channel_ready() {
                 self.connect_host().await?;
             }
         } else if self.repository().is_none() {
@@ -2163,6 +2198,9 @@ impl SshConnection {
         };
 
         lock_mutex(&self.state).environment = env.clone();
+
+        #[cfg(all(test, unix))]
+        self.environment_notify.notify_waiters();
 
         if self.is_host_scoped && env.is_none() {
             return Err(SshError::with_diagnostic(
@@ -3360,6 +3398,33 @@ impl SshConnection {
             },
             &fields,
         );
+    }
+
+    /// 判断主机级连接的常驻通道、状态与远端环境是否均已就绪。
+    fn is_host_channel_ready(&self) -> bool {
+        let guard = lock_mutex(&self.state);
+
+        guard.state == SshConnectionState::Connected
+            && guard.environment.is_some()
+            && guard.channel.as_ref().is_some_and(|ch| ch.is_ready())
+    }
+
+    /// 确定性等待直到远端非交互环境信息完成探测并写入连接状态。
+    #[cfg(all(test, unix))]
+    pub(crate) async fn wait_for_environment(&self) {
+        loop {
+            let notified = self.environment_notify.notified();
+            tokio::pin!(notified);
+
+            // 先注册唤醒器再检查条件，防止并发唤醒丢失。
+            notified.as_mut().enable();
+
+            if self.environment().is_some() {
+                return;
+            }
+
+            notified.await;
+        }
     }
 
     /// 返回当前连接的规范连接目标（若有）。

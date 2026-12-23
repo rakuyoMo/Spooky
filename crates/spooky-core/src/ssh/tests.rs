@@ -285,6 +285,15 @@ my $in_buf = "";
 my $in_eof = 0;
 my $out_open = 1;
 my $err_open = 1;
+my $gate_fifo = $ENV{SPOOKY_FAKE_SSH_CHANNEL_GATE_FIFO};
+my $gate_enabled = defined($gate_fifo) && length($gate_fifo) > 0;
+my $gate_done = 0;
+my $saw_out_channel = 0;
+my $saw_err_channel = 0;
+my $out_scan = "";
+my $out_sent_len = 0;
+my $err_scan = "";
+my $held_out = "";
 
 sub write_all {
     my ($fh, $data) = @_;
@@ -329,15 +338,75 @@ while ($out_open || $err_open) {
                 $in_buf .= $chunk;
             }
         } elsif ($fh == $out_r) {
-            if ($n == 0 || !write_all(\*STDOUT, $chunk)) {
+            if ($n == 0) {
+                if ($gate_enabled && !$gate_done) {
+                    if (length($out_scan) > $out_sent_len) {
+                        write_all(\*STDOUT, substr($out_scan, $out_sent_len));
+                    }
+                    if (length($held_out) > 0) {
+                        write_all(\*STDOUT, $held_out);
+                        $held_out = "";
+                    }
+                }
                 $out_open = 0;
                 close $out_r;
+            } elsif (!$gate_enabled || $gate_done) {
+                if (!write_all(\*STDOUT, $chunk)) {
+                    $out_open = 0;
+                    close $out_r;
+                }
+            } elsif ($saw_out_channel) {
+                $held_out .= $chunk;
+            } else {
+                $out_scan .= $chunk;
+                if ($out_scan =~ /\x1e[0-9a-f]{32}:channel\x1f/g) {
+                    my $end = pos($out_scan);
+                    my $to_send = substr($out_scan, $out_sent_len, $end - $out_sent_len);
+                    if (length($to_send) > 0 && !write_all(\*STDOUT, $to_send)) {
+                        $out_open = 0;
+                        close $out_r;
+                    }
+                    $held_out = substr($out_scan, $end);
+                    $out_scan = "";
+                    $out_sent_len = 0;
+                    $saw_out_channel = 1;
+                } else {
+                    my $last_rs = rindex($out_scan, "\x1e");
+                    if ($last_rs > $out_sent_len) {
+                        my $to_send = substr($out_scan, $out_sent_len, $last_rs - $out_sent_len);
+                        if (!write_all(\*STDOUT, $to_send)) {
+                            $out_open = 0;
+                            close $out_r;
+                        }
+                        $out_sent_len = $last_rs;
+                    }
+                }
             }
         } elsif ($fh == $err_r) {
             if ($n == 0 || !write_all(\*STDERR, $chunk)) {
                 $err_open = 0;
                 close $err_r;
+            } elsif ($gate_enabled && !$gate_done && !$saw_err_channel) {
+                $err_scan .= $chunk;
+                if ($err_scan =~ /\x1e[0-9a-f]{32}:channel\x1f/) {
+                    $saw_err_channel = 1;
+                    $err_scan = "";
+                }
             }
+        }
+    }
+
+    if ($gate_enabled && !$gate_done && $saw_out_channel && $saw_err_channel) {
+        open(my $gfh, "<", $gate_fifo) or die $!;
+        sysread($gfh, my $dummy, 1);
+        close($gfh);
+        $gate_done = 1;
+        if (length($held_out) > 0) {
+            if (!write_all(\*STDOUT, $held_out)) {
+                $out_open = 0;
+                close $out_r;
+            }
+            $held_out = "";
         }
     }
 
@@ -2471,6 +2540,193 @@ close $fifo;
             assert_eq!(channel.active_request_count(), 0);
 
             channel.close_and_wait().await;
+        });
+    }
+
+    #[test]
+    fn e2e_host_connection_auto_reconnects_after_close_and_interrupt() {
+        let fixture = FakeSshFixture::new("spooky-e2e-host-reconnect");
+        let rt = fixture.runtime();
+        let repo_str = canonical_repo_str(&fixture.repo_path);
+
+        runtime().block_on(async {
+            let host_conn = rt.host_connection("fake-host", fixture.ssh_config());
+
+            let initial_env = host_conn
+                .connect_host()
+                .await
+                .expect("initial connect_host should succeed");
+            assert_eq!(
+                initial_env.home_directory,
+                fixture.remote_home.to_string_lossy().as_ref()
+            );
+            assert_eq!(host_conn.state(), SshConnectionState::Connected);
+            assert!(host_conn.is_channel_ready());
+
+            // 主动 close 后仍保留环境信息，再次直接调用 execute_host 应自动重连。
+            host_conn.close().await;
+            assert_eq!(host_conn.state(), SshConnectionState::Unavailable);
+            assert!(!host_conn.is_channel_ready());
+            assert!(host_conn.environment().is_some());
+
+            let after_close = host_conn
+                .execute_host(
+                    SshHostCommand::Git(vec!["--version".to_owned()]),
+                    &repo_str,
+                    false,
+                    &[0],
+                    None,
+                    CancelToken::new(),
+                )
+                .await
+                .expect("execute_host after close should auto-reconnect");
+            assert!(String::from_utf8_lossy(&after_close.stdout).contains("git version"));
+            assert_eq!(host_conn.state(), SshConnectionState::Connected);
+            assert!(host_conn.is_channel_ready());
+
+            // 模拟意外断线后仍保留环境信息，直接调用 execute_host 应自动重连并成功。
+            host_conn.interrupt_transport().await;
+            assert_eq!(host_conn.state(), SshConnectionState::Unavailable);
+            assert!(!host_conn.is_channel_ready());
+            assert!(host_conn.environment().is_some());
+
+            let after_interrupt = host_conn
+                .execute_host(
+                    SshHostCommand::Git(vec!["--version".to_owned()]),
+                    &repo_str,
+                    false,
+                    &[0],
+                    None,
+                    CancelToken::new(),
+                )
+                .await
+                .expect("execute_host after interrupt should auto-reconnect");
+            assert!(String::from_utf8_lossy(&after_interrupt.stdout).contains("git version"));
+            assert_eq!(host_conn.state(), SshConnectionState::Connected);
+            assert!(host_conn.is_channel_ready());
+
+            // 再次模拟意外断线后直接调用 execute_raw_operation，也应自动重连并执行成功。
+            host_conn.interrupt_transport().await;
+            assert_eq!(host_conn.state(), SshConnectionState::Unavailable);
+            assert!(!host_conn.is_channel_ready());
+            assert!(host_conn.environment().is_some());
+
+            let raw_after_interrupt = host_conn
+                .execute_raw_operation(
+                    &[
+                        "/bin/sh".to_owned(),
+                        "-c".to_owned(),
+                        "printf 'raw-reconnected\\n'".to_owned(),
+                    ],
+                    &["raw-reconnect-probe".to_owned()],
+                    SshStdin::None,
+                    &[0],
+                    OutputMode::Buffered,
+                    false,
+                    false,
+                    None,
+                    true,
+                    None,
+                    CancelToken::new(),
+                )
+                .await
+                .expect("execute_raw_operation after interrupt should auto-reconnect");
+            assert_eq!(raw_after_interrupt.stdout, b"raw-reconnected\n");
+            assert_eq!(host_conn.state(), SshConnectionState::Connected);
+            assert!(host_conn.is_channel_ready());
+
+            rt.close_all().await;
+        });
+    }
+
+    #[test]
+    fn e2e_host_connection_concurrent_execute_host_waits_for_in_flight_connect() {
+        let fixture = FakeSshFixture::new("spooky-e2e-host-mid-connect");
+        let repo_str = canonical_repo_str(&fixture.repo_path);
+
+        runtime().block_on(async {
+            // 先预部署远端包装器，确保受控连接走单步 Flow A 并在 `:channel` 后进入门控。
+            let setup_rt = fixture.runtime();
+            let setup_conn = setup_rt.host_connection("fake-host", fixture.ssh_config());
+            setup_conn
+                .connect_host()
+                .await
+                .expect("setup connect_host should succeed");
+            setup_rt.close_all().await;
+
+            let gate_fifo = fixture.root.path.join("channel-gate.fifo");
+            let gate_cstr = std::ffi::CString::new(gate_fifo.to_string_lossy().as_bytes())
+                .expect("gate fifo cstring");
+            assert_eq!(unsafe { libc::mkfifo(gate_cstr.as_ptr(), 0o600) }, 0);
+
+            let rt = Arc::new(SshRuntime::new(fixture.wrapper.clone()));
+            rt.set_local_ssh_overrides(vec![
+                (
+                    "SPOOKY_FAKE_REMOTE_HOME".to_owned(),
+                    fixture.remote_home.to_string_lossy().into_owned(),
+                ),
+                (
+                    "SPOOKY_FAKE_SSH_CHANNEL_GATE_FIFO".to_owned(),
+                    gate_fifo.to_string_lossy().into_owned(),
+                ),
+            ]);
+
+            let host_conn = rt.host_connection("fake-host", fixture.ssh_config());
+            assert!(host_conn.environment().is_none());
+
+            let connect_conn = Arc::clone(&host_conn);
+            let mut connect_handle = tokio::spawn(async move { connect_conn.connect_host().await });
+
+            // 确定性等待 `validate_health_environment` 完成，此时通道仍在 `READY` 前停住。
+            tokio::select! {
+                () = host_conn.wait_for_environment() => {}
+
+                early = &mut connect_handle => {
+                    panic!("connect_host exited before writing environment: {early:?}");
+                }
+            }
+
+            assert!(host_conn.environment().is_some());
+            assert_ne!(host_conn.state(), SshConnectionState::Connected);
+            assert!(!host_conn.is_channel_ready());
+
+            // 建连中途并发发起 execute_host：必须等待共享 connect_task，绝不能提前报错。
+            let mut exec_fut = Box::pin(host_conn.execute_host(
+                SshHostCommand::Git(vec!["--version".to_owned()]),
+                &repo_str,
+                false,
+                &[0],
+                None,
+                CancelToken::new(),
+            ));
+
+            assert!(poll_once(&mut exec_fut).is_pending());
+
+            // 放行建连闸门以发送 READY，随后两者应均成功返回。
+            let release_fifo = gate_fifo.clone();
+            tokio::task::spawn_blocking(move || {
+                std::fs::write(&release_fifo, b"1").expect("release channel gate fifo");
+            })
+            .await
+            .expect("release gate writer join");
+
+            let env = connect_handle
+                .await
+                .expect("connect_host join")
+                .expect("connect_host should succeed after gate release");
+            assert_eq!(
+                env.home_directory,
+                fixture.remote_home.to_string_lossy().as_ref()
+            );
+
+            let exec_res = exec_fut
+                .await
+                .expect("concurrent execute_host should succeed after gate release");
+            assert!(String::from_utf8_lossy(&exec_res.stdout).contains("git version"));
+            assert_eq!(host_conn.state(), SshConnectionState::Connected);
+            assert!(host_conn.is_channel_ready());
+
+            rt.close_all().await;
         });
     }
 }
