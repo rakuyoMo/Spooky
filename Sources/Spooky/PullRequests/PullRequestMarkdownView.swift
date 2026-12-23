@@ -1,71 +1,53 @@
-import AppKit
+import SpookyDomain
+import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - PullRequestMarkdownView
 
-/// 评论与描述的正文：不能编辑、可以选中的文字区，按给出的宽度折行，高度随内容。
+/// 评论与描述的原生 Markdown 视图：基于 Rust 核心解析的 `MarkdownDocument` AST 按块级原生渲染。
 ///
-/// 用 TextKit 1 的 `NSTextView`：代码块、引用块与表格的框只在 TextKit 1 下排版。
-/// 行片段边距与内边距都是 0，不画底色；右键是文字区自己的菜单，双击选中单词，链接交给系统打开。
-struct PullRequestMarkdownView: NSViewRepresentable {
+/// 保持向后兼容，仅传 `text` 时按默认外观与无上下文模式解析；传入 `context`、`themes`、`imageClient`
+/// 与 `onHeightChange` 后可支持平台链接补全、主题代码高亮、同源图片拉取与折叠/图片加载后的行高重算。
+struct PullRequestMarkdownView: View {
     /// 正文的 Markdown 原文。
     let text: String
 
-    /// 记下文字区正在显示的原文。
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    /// 可选托管平台上下文，用于补全相对路径与 `#12` / `!12` / `@user` 等平台引用。
+    var context: MarkdownContext? = nil
 
-    /// 建立只读的文字区：宽度跟随视图，高度不限。
-    func makeNSView(context _: Context) -> NSTextView {
-        let view = NSTextView(usingTextLayoutManager: false)
-        view.isEditable = false
-        view.isSelectable = true
-        view.allowsUndo = false
-        view.drawsBackground = false
-        view.usesFindBar = false
-        view.usesFontPanel = false
-        view.usesInspectorBar = false
-        view.isContinuousSpellCheckingEnabled = false
-        view.isAutomaticSpellingCorrectionEnabled = false
+    /// 可选文本主题存储，用于代码块语法高亮与 `diff` / `patch` 增删底色。
+    var themes: ThemeStore? = nil
 
-        // 尺寸由 SwiftUI 给出，文字区自己不改变大小
-        view.isVerticallyResizable = false
-        view.isHorizontallyResizable = false
-        view.textContainerInset = .zero
-        view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
-        view.textContainer?.heightTracksTextView = false
-        view.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
-        return view
-    }
+    /// 可选托管服务客户端，供同主机私有图片加载参考。
+    var imageClient: HostingClient? = nil
 
-    /// 原文变化时才换上新的文字，不打断已有的选区。
-    func updateNSView(_ view: NSTextView, context: Context) {
-        guard context.coordinator.text != text else {
-            return
+    /// 折叠切换或图片加载完成后需要外层重算行高时的回调。
+    var onHeightChange: (() -> Void)? = nil
+
+    /// 按块级 AST 纵向排布正文内容与文末脚注区。
+    var body: some View {
+        let document = PullRequestMarkdown.document(for: text, context: context)
+
+        VStack(alignment: .leading, spacing: 10) {
+            if !document.blocks.isEmpty {
+                PullRequestMarkdownBlockList(
+                    blocks: document.blocks,
+                    themes: themes,
+                    imageClient: imageClient,
+                    spacing: 10,
+                    onHeightChange: onHeightChange
+                )
+            }
+
+            if !document.footnotes.isEmpty {
+                PullRequestMarkdownFootnotesView(
+                    footnotes: document.footnotes,
+                    themes: themes,
+                    imageClient: imageClient,
+                    onHeightChange: onHeightChange
+                )
+            }
         }
-
-        context.coordinator.text = text
-        view.textStorage?.setAttributedString(PullRequestMarkdown.attributedString(text))
-    }
-
-    /// 按给出的宽度排版量出高度；没有给出宽度时交给 SwiftUI 决定。
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: NSTextView, context _: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite, width > 0 else {
-            return nil
-        }
-
-        let height = PullRequestMarkdown.height(of: PullRequestMarkdown.attributedString(text), width: width)
-        return CGSize(width: width, height: height)
-    }
-}
-
-// MARK: PullRequestMarkdownView.Coordinator
-
-extension PullRequestMarkdownView {
-    /// 文字区正在显示的原文，原文相同时不重设文字。
-    @MainActor
-    final class Coordinator {
-        /// 上次设置的原文；还没设置时为 nil。
-        var text: String? = nil
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

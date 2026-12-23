@@ -64,6 +64,14 @@ struct PullRequestFormDialog: View {
     @State
     private var isApplyingCommitMessage = false
 
+    /// 新建模式下源分支并入目标分支的冲突预览状态。
+    @State
+    private var conflictPreviewState = MergeConflictPreviewState.idle
+
+    /// 新建模式下同一 “源 → 目标” 打开中请求的查重状态。
+    @State
+    private var duplicateState = DuplicatePullRequestState.idle
+
     /// 480 宽的对话框骨架：标题与说明写出服务名与目标项目，表单的输入框从输入列开始，右缘与表单的右边距对齐。
     var body: some View {
         let texts = Self.texts(editing: request, instance: instance, project: targetProject, in: session)
@@ -98,12 +106,16 @@ struct PullRequestFormDialog: View {
                 DialogFormRow(label: AppLocalization.text("pullRequests.description"), alignment: .top) {
                     descriptionEditor
                 }
+
+                checksStatusSection
             }
         }
         .onAppear(perform: prepare)
         .onChange(of: session.pullRequests.target) { prepare() }
         .onChange(of: commitComparisonKey) { clearStaleCommitMessage() }
         .task(id: commitComparisonKey) { await loadSingleCommitMessage() }
+        .task(id: commitComparisonKey) { await loadConflictPreview() }
+        .task(id: duplicateCheckKey) { await loadDuplicateCheck() }
     }
 }
 
@@ -214,15 +226,11 @@ extension PullRequestFormDialog {
         )
     }
 
-    /// 源分支与目标分支引用，变化时取消前一次提交信息读取。
-    private var commitComparisonKey: String {
+    /// 源分支与目标分支引用，变化时取消前一次提交信息读取与冲突预览。
+    var commitComparisonKey: String {
         let references = session.history.snapshot?.references ?? []
-        let sourceID = references.first {
-            $0.id == "refs/remotes/\(sourceRemote)/\(sourceBranch)"
-        }?.objectID ?? ""
-        let targetID = references.first {
-            $0.id == "refs/remotes/\(targetRemote)/\(targetBranch)"
-        }?.objectID ?? ""
+        let sourceID = Self.remoteObjectID(remote: sourceRemote, branch: sourceBranch, in: references) ?? ""
+        let targetID = Self.remoteObjectID(remote: targetRemote, branch: targetBranch, in: references) ?? ""
 
         return [sourceRemote, sourceBranch, sourceID, targetRemote, targetBranch, targetID]
             .joined(separator: "\u{0}")
@@ -309,7 +317,7 @@ extension PullRequestFormDialog {
 
 extension PullRequestFormDialog {
     /// 与所选账号在同一实例上的远端与它们的项目路径。
-    private var candidates: [(remote: String, project: String)] {
+    var candidates: [(remote: String, project: String)] {
         guard let account = session.pullRequests.account else {
             return []
         }
@@ -332,7 +340,7 @@ extension PullRequestFormDialog {
     }
 
     /// 目标项目的路径：修改时是请求所在的项目，新建时随 Target 的远端变化。
-    private var targetProject: String {
+    var targetProject: String {
         if let request {
             return request.id.project
         }
@@ -341,7 +349,7 @@ extension PullRequestFormDialog {
     }
 
     /// 两侧是同一个分支。
-    private var isIdentical: Bool {
+    var isIdentical: Bool {
         Self.isIdentical(
             source: (sourceRemote, sourceBranch),
             target: (targetRemote, targetBranch),
@@ -349,11 +357,41 @@ extension PullRequestFormDialog {
         )
     }
 
-    /// 错误区：没有可用的远端、两侧是同一个分支，以及服务器已断开；都没有时为 nil。
+    /// 当前选中的源远端与源分支。
+    var currentSource: (remote: String, branch: String) {
+        (sourceRemote, sourceBranch)
+    }
+
+    /// 当前选中的目标远端与目标分支。
+    var currentTarget: (remote: String, branch: String) {
+        (targetRemote, targetBranch)
+    }
+
+    /// 当前合并冲突预览状态。
+    var currentConflictPreviewState: MergeConflictPreviewState {
+        conflictPreviewState
+    }
+
+    /// 当前重复请求检查状态。
+    var currentDuplicateState: DuplicatePullRequestState {
+        duplicateState
+    }
+
+    /// 错误区：没有可用的远端、两侧是同一个分支、已存在相同打开中请求，以及服务器已断开；都没有时为 nil。
     private var error: String? {
+        let duplicateMessage = request == nil
+            ? Self.duplicateErrorMessage(state: duplicateState) { key, arguments in
+                AppLocalization.text(
+                    (session.usesMergeRequests ? "mr." : "pr.") + key,
+                    arguments: arguments
+                )
+            }
+            : nil
+
         let messages = [
             candidates.isEmpty ? AppLocalization.text("pullRequests.noProjects") : nil,
             isIdentical ? AppLocalization.text("pullRequests.error.sameBranch") : nil,
+            duplicateMessage,
             session.canWrite ? nil : AppLocalization.text("dialog.blocked"),
         ]
 
@@ -361,12 +399,18 @@ extension PullRequestFormDialog {
         return text.isEmpty ? nil : text
     }
 
-    /// 两侧分支都选了、标题不全是空白、两侧不是同一个分支，且仓库可写时才能提交。
+    /// 两侧分支都选了、标题不全是空白、两侧不是同一个分支、仓库可写，且新建时未处于查重中或存在重复请求时才能提交。
     private var canSubmit: Bool {
         let hasBranches = !targetBranch.isEmpty && (request != nil || !sourceBranch.isEmpty)
-        let hasTitle = !title.trimmingCharacters(in: .whitespaces).isEmpty
 
-        return hasBranches && hasTitle && !isIdentical && session.canWrite
+        return Self.canSubmitForm(
+            hasBranches: hasBranches,
+            title: title,
+            isIdentical: isIdentical,
+            canWrite: session.canWrite,
+            duplicateState: duplicateState,
+            isEditing: request != nil
+        )
     }
 
     /// 占满输入列、高 64 的描述，带边框，回车换行；内容为空时叠上 “Optional” 的占位文字。
@@ -387,6 +431,28 @@ extension PullRequestFormDialog {
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(AppPalette.color("general_border_color")))
+    }
+
+    /// 在对话框动画里更新冲突预览状态。
+    func setConflictPreviewState(_ next: MergeConflictPreviewState) {
+        guard conflictPreviewState != next else {
+            return
+        }
+
+        DialogAnimation.perform {
+            conflictPreviewState = next
+        }
+    }
+
+    /// 在对话框动画里更新查重状态。
+    func setDuplicateState(_ next: DuplicatePullRequestState) {
+        guard duplicateState != next else {
+            return
+        }
+
+        DialogAnimation.perform {
+            duplicateState = next
+        }
     }
 
     /// 修改时的 Source 一行：远端与分支两个下拉平分输入列的宽度，各只有一项，不可改；有远端对应源项目时写 “远端 (项目)”，否则只写项目路径。

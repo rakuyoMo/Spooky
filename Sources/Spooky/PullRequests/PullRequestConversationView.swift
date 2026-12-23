@@ -18,6 +18,12 @@ struct PullRequestConversationView: NSViewRepresentable {
     /// 请求的评论。
     let comments: [PullRequestComment]
 
+    /// 请求的时间线事件记录。
+    var events: [PullRequestEvent] = []
+
+    /// 请求的代码评审线程。
+    var reviewThreads: [PullRequestReviewThread] = []
+
     /// 比较范围里的提交，按拓扑序从新到旧；还没读完、需要获取或比较没打开时为 nil。
     let commits: [HistoryCommit]?
 

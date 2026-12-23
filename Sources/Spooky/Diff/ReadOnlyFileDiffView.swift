@@ -144,6 +144,12 @@ struct ReadOnlyFileDiffView: View {
     /// 只读补丁沿用所属窗口的主题选择。
     var themes: ThemeStore? = nil
 
+    /// 展示在文件头下方（或两栏模式下）的额外代码评审评论视图。
+    var reviewCommentsHeader: (() -> AnyView)? = nil
+
+    /// 在单栏模式下紧随对应差异块之后渲染的内联代码评审评论视图。
+    var hunkOverlay: ((DiffHunk) -> AnyView)? = nil
+
     /// 放行大 Diff 后重新读取。
     let showLarge: () -> Void
 
@@ -295,6 +301,10 @@ struct ReadOnlyFileDiffView: View {
                         try await source.imageContents(of: file)
                     }
                 }
+
+                if let header = reviewCommentsHeader?() {
+                    header
+                }
             }
 
         case .hunk(let file, let hunk):
@@ -310,6 +320,10 @@ struct ReadOnlyFileDiffView: View {
                 hasPrecedingHunk: file.hunks.first?.id != hunk.id,
                 colorsSyntax: colorsSyntax && colorsDiffSyntax
             ) { _, _ in }
+
+            if let overlay = hunkOverlay?(hunk) {
+                overlay
+            }
 
         case .sideBySide(let file):
             DiffSideBySideView(

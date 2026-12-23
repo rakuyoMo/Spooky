@@ -18,6 +18,16 @@ struct RevisionComparisonView: View {
     /// 显示自带的顶栏；分支整理的详情用自己的头部时关掉。
     var showsHeader = true
 
+    /// 代码评审线程列表；在 Pull Request 详情页传入。
+    var reviewThreads: [PullRequestReviewThread] = []
+
+    /// 所属的请求；在 Pull Request 详情页传入，用于解析评审卡片上下文与操作评论。
+    var pullRequest: PullRequest? = nil
+
+    /// 当前 Diff 展示模式，决定评论内联在差异块下方还是汇总在文件顶部。
+    @AppStorage(DiffViewMode.preferenceKey)
+    private var diffViewMode = DiffViewMode.unified
+
     /// 读取失败时在内容上方显示诊断；两侧还没定下来时显示读取中。
     var body: some View {
         VStack(spacing: 0) {
@@ -140,7 +150,9 @@ struct RevisionComparisonView: View {
         } menu: { files in
             menu(for: files)
         } diff: { file in
-            fileDiff(file.path)
+            fileDiff(file)
+        } badge: { file in
+            fileReviewBadge(for: file)
         }
         .onChange(of: state.filteredChanges.map(\.path)) {
             state.fileSelection = state.fileSelection.retaining(state.filteredChanges.map(\.path))
@@ -179,20 +191,176 @@ struct RevisionComparisonView: View {
         }
     }
 
-    /// 文件补丁的失败、读取中与已读取三种状态。
+    /// 文件补丁的失败、读取中与已读取三种状态，并按需内联代码评审线程卡片。
     @ViewBuilder
-    private func fileDiff(_ path: String) -> some View {
+    private func fileDiff(_ file: CommitFileChange) -> some View {
+        let path = file.path
+
         if let failure = state.diffFailures[path] {
             FailureDetailsView(failure: failure) { state.loadDiff(path) }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if let result = state.diffs[path], let source = state.diffSource(path: path) {
-            ReadOnlyFileDiffView(result: result, source: source, themes: session.engine.themes) {
-                state.loadDiff(path, showLarge: true)
+            let fileThreads = threads(for: file)
+
+            if let pullRequest, !fileThreads.isEmpty {
+                let matchedIDs = matchedHunkThreadIDs(in: result.diff, threads: fileThreads)
+                let headerThreads = fileThreads.filter { !matchedIDs.contains($0.id) }
+
+                ReadOnlyFileDiffView(
+                    result: result,
+                    source: source,
+                    themes: session.engine.themes,
+                    reviewCommentsHeader: headerThreads.isEmpty
+                        ? nil
+                        : {
+                            reviewThreadStack(headerThreads, request: pullRequest, showsDiffSnippet: true)
+                        },
+                    hunkOverlay: diffViewMode == .unified
+                        ? { hunk in
+                            let inlineThreads = Self.threadsMatching(hunk: hunk, in: fileThreads)
+
+                            return inlineThreads.isEmpty
+                                ? AnyView(EmptyView())
+                                : reviewThreadStack(inlineThreads, request: pullRequest, showsDiffSnippet: false)
+                        }
+                        : nil
+                ) {
+                    state.loadDiff(path, showLarge: true)
+                }
+            } else {
+                ReadOnlyFileDiffView(result: result, source: source, themes: session.engine.themes) {
+                    state.loadDiff(path, showLarge: true)
+                }
             }
         } else {
             ChangesetDiffLoadingView()
         }
+    }
+}
+
+// MARK: - Review Threads
+
+extension RevisionComparisonView {
+    /// 按文件路径或重命名前路径筛选归属该文件的代码评审线程。
+    static func matchingThreads(
+        for file: CommitFileChange,
+        in reviewThreads: [PullRequestReviewThread]
+    ) -> [PullRequestReviewThread] {
+        guard !reviewThreads.isEmpty else {
+            return []
+        }
+
+        return reviewThreads.filter { thread in
+            if thread.location.path == file.path {
+                return true
+            }
+
+            if
+                let originalPath = file.originalPath,
+                thread.location.originalPath == originalPath || thread.location.path == originalPath
+            {
+                return true
+            }
+
+            return false
+        }
+    }
+
+    /// 返回落在指定差异块行号范围内的代码评审线程。
+    static func threadsMatching(
+        hunk: DiffHunk,
+        in threads: [PullRequestReviewThread]
+    ) -> [PullRequestReviewThread] {
+        threads.filter { thread in
+            guard !thread.location.isFileLevel, !thread.location.isOutdated, let end = thread.location.endLine else {
+                return false
+            }
+
+            let start = thread.location.startLine ?? end
+            let range = min(start, end) ... max(start, end)
+
+            return hunk.lines.contains { line in
+                let number = thread.location.side == .left ? line.oldNumber : line.newNumber
+                return number.map { range.contains($0) } ?? false
+            }
+        }
+    }
+
+    /// 文件行右侧展示的评审评论数量徽标。
+    @ViewBuilder
+    private func fileReviewBadge(for file: CommitFileChange) -> some View {
+        let count = threads(for: file).reduce(0) { $0 + $1.comments.count }
+
+        if count > 0 {
+            let tooltip = count == 1
+                ? AppLocalization.text("pullRequests.review.commentsCount.one")
+                : AppLocalization.text("pullRequests.review.commentsCount", count)
+
+            HStack(spacing: 3) {
+                Image(systemName: "bubble.left")
+                    .font(.system(size: 10))
+
+                Text("\(count)")
+                    .font(.system(size: 11))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.trailing, 4)
+            .help(tooltip)
+            .accessibilityLabel(tooltip)
+        }
+    }
+
+    /// 按文件路径或重命名前路径筛选归属该文件的代码评审线程。
+    private func threads(for file: CommitFileChange) -> [PullRequestReviewThread] {
+        guard pullRequest != nil else {
+            return []
+        }
+
+        return Self.matchingThreads(for: file, in: reviewThreads)
+    }
+
+    /// 单栏模式下找出能够精准锚定到任意差异块上的线程编号集合。
+    private func matchedHunkThreadIDs(
+        in diff: RepositoryDiff?,
+        threads: [PullRequestReviewThread]
+    ) -> Set<String> {
+        guard diffViewMode == .unified, let diff else {
+            return []
+        }
+
+        var matched = Set<String>()
+
+        for file in diff.files {
+            for hunk in file.hunks {
+                for thread in Self.threadsMatching(hunk: hunk, in: threads) {
+                    matched.insert(thread.id)
+                }
+            }
+        }
+
+        return matched
+    }
+
+    /// 渲染一组垂直排列的代码评审线程卡片。
+    private func reviewThreadStack(
+        _ threads: [PullRequestReviewThread],
+        request: PullRequest,
+        showsDiffSnippet: Bool
+    ) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(threads) { thread in
+                    PullRequestReviewThreadRow(
+                        session: session,
+                        request: request,
+                        thread: thread,
+                        showsDiffSnippet: showsDiffSnippet && !thread.location.isFileLevel,
+                        contentPadding: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+                    )
+                }
+            }
+        )
     }
 }
 

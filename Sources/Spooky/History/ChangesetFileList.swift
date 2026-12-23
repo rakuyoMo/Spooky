@@ -9,7 +9,7 @@ import SwiftUI
 /// 提交详情（含 Reflog）、储藏详情、比较视图（比较两个版本、Branches Review、Pull Request）与目录的文件历史共用。
 /// 单击选中一行，⇧ 单击从锚点连续选，⌘ 单击切换一行；滚动内容有键盘焦点时 ↑ ↓ 移动选中；
 /// 右键点在选区里作用于整个选区，点在选区外只作用于被点的一行，选区不变。
-struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
+struct ChangesetFileList<Header: View, Menu: View, Diff: View, FileBadge: View>: View {
     /// 可见文件只服务于键盘移动，不参与视图排版；用引用存储避免滚动回调写回列表状态。
     private final class VisibleFiles {
         /// 当前完整露出的文件路径。
@@ -48,6 +48,10 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
     @ViewBuilder
     let diff: (CommitFileChange) -> Diff
 
+    /// 文件行右侧附带的额外标记（例如评审评论计数）。
+    @ViewBuilder
+    let badge: (CommitFileChange) -> FileBadge
+
     /// 滚动内容有键盘焦点时，↑ ↓ 移动文件的选中。
     @FocusState
     private var focused: Bool
@@ -67,6 +71,31 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
                 content(proxy: proxy)
             }
         }
+    }
+
+    /// 创建带文件行右侧标记的文件列表。
+    init(
+        files: [CommitFileChange],
+        selection: Binding<ChangesetFileSelection>,
+        expandedPaths: Binding<Set<String>>,
+        inset: CGFloat = 0,
+        loadDiff: @escaping (String) -> Void,
+        drag: ((CommitFileChange) -> NSItemProvider)? = nil,
+        @ViewBuilder header: @escaping () -> Header,
+        @ViewBuilder menu: @escaping ([CommitFileChange]) -> Menu,
+        @ViewBuilder diff: @escaping (CommitFileChange) -> Diff,
+        @ViewBuilder badge: @escaping (CommitFileChange) -> FileBadge
+    ) {
+        self.files = files
+        _selection = selection
+        _expandedPaths = expandedPaths
+        self.inset = inset
+        self.loadDiff = loadDiff
+        self.drag = drag
+        self.header = header
+        self.menu = menu
+        self.diff = diff
+        self.badge = badge
     }
 
     /// 滚动内容：头部与逐个文件行，整块接收键盘焦点。
@@ -126,14 +155,18 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
             select: { click(file.path) },
             drag: drag.map { provider in { provider(file) } }
         ) {
-            CommitFileLabel(file: file, emphasized: selected && emphasized)
-                .onScrollVisibilityChange(threshold: 1) { visible in
-                    if visible {
-                        visibleFiles.paths.insert(file.path)
-                    } else {
-                        visibleFiles.paths.remove(file.path)
-                    }
+            HStack(spacing: 6) {
+                CommitFileLabel(file: file, emphasized: selected && emphasized)
+
+                badge(file)
+            }
+            .onScrollVisibilityChange(threshold: 1) { visible in
+                if visible {
+                    visibleFiles.paths.insert(file.path)
+                } else {
+                    visibleFiles.paths.remove(file.path)
                 }
+            }
         } menu: {
             menu(affectedFiles(file))
         } diff: {
@@ -189,5 +222,35 @@ struct ChangesetFileList<Header: View, Menu: View, Diff: View>: View {
         }
 
         return .handled
+    }
+}
+
+// MARK: - Convenience Init
+
+extension ChangesetFileList where FileBadge == EmptyView {
+    /// 不附带右侧标记的默认初始化器，保持既有调用方无需改动。
+    init(
+        files: [CommitFileChange],
+        selection: Binding<ChangesetFileSelection>,
+        expandedPaths: Binding<Set<String>>,
+        inset: CGFloat = 0,
+        loadDiff: @escaping (String) -> Void,
+        drag: ((CommitFileChange) -> NSItemProvider)? = nil,
+        @ViewBuilder header: @escaping () -> Header,
+        @ViewBuilder menu: @escaping ([CommitFileChange]) -> Menu,
+        @ViewBuilder diff: @escaping (CommitFileChange) -> Diff
+    ) {
+        self.init(
+            files: files,
+            selection: selection,
+            expandedPaths: expandedPaths,
+            inset: inset,
+            loadDiff: loadDiff,
+            drag: drag,
+            header: header,
+            menu: menu,
+            diff: diff,
+            badge: { _ in EmptyView() }
+        )
     }
 }

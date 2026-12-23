@@ -9,6 +9,15 @@ extension RepositorySession {
         discussionAccount?.instance.service.supportsCommentReplies ?? false
     }
 
+    /// 能回复指定评论：有可用的账号时，代码评审评论在 GitHub 与 GitLab 均允许回复；其余评论沿用服务能力。
+    func canReply(to comment: PullRequestComment) -> Bool {
+        guard discussionAccount != nil else {
+            return false
+        }
+
+        return comment.isReviewComment || canReplyToComments
+    }
+
     /// 能修改或删除这条评论：评论的作者是当前账号，且内容不为空。
     ///
     /// 这一组规则由右键菜单、评论上的动作条、双击与回车共用。
@@ -91,30 +100,50 @@ extension RepositorySession {
 // MARK: - Comment Actions
 
 extension RepositorySession {
-    /// 修改一条评论。
+    /// 修改一条普通评论或代码评审评论。
     func editComment(_ comment: PullRequestComment, body: String, on request: PullRequest) -> Bool {
         performHosting(operation: .hosting(.pullRequest(.editComment, service: pullRequestService))) { client in
-            try await client.editComment(comment.id, body: body, on: request.id)
+            if comment.isReviewComment {
+                try await client.editReviewComment(comment.id, body: body, on: request.id)
+            } else {
+                try await client.editComment(comment.id, body: body, on: request.id)
+            }
+
             return nil
         }
     }
 
-    /// 回复一条评论。
+    /// 回复一条普通评论或代码评审线程中的评论。
     func replyToComment(_ comment: PullRequestComment, body: String, on request: PullRequest) -> Bool {
         performHosting(operation: .hosting(.pullRequest(.replyComment, service: pullRequestService))) { client in
-            try await client.replyToComment(comment.id, body: body, on: request.id)
+            if comment.isReviewComment {
+                try await client.replyToReviewComment(
+                    comment.id,
+                    discussionID: comment.discussionID,
+                    body: body,
+                    on: request.id
+                )
+            } else {
+                try await client.replyToComment(comment.id, body: body, on: request.id)
+            }
+
             return nil
         }
     }
 
-    /// 删除一条评论。
+    /// 删除一条普通评论或代码评审评论。
     func deleteComment(_ comment: PullRequestComment, on request: PullRequest) -> Bool {
         let operation = OperationDescriptor.hosting(
             .pullRequest(.deleteComment(instance: request.id.instance), service: pullRequestService)
         )
 
         return performHosting(operation: operation) { client in
-            try await client.deleteComment(comment.id, on: request.id)
+            if comment.isReviewComment {
+                try await client.deleteReviewComment(comment.id, on: request.id)
+            } else {
+                try await client.deleteComment(comment.id, on: request.id)
+            }
+
             return nil
         }
     }

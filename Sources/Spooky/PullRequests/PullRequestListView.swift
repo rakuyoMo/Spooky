@@ -153,15 +153,19 @@ extension PullRequestListView {
     private var list: some View {
         List(selection: Binding(get: { state.selectedID }, set: { select($0) })) {
             ForEach(state.items) { request in
-                PullRequestRow(request: request, checkState: state.checks.states[request.id])
-                    .tag(request.id)
-                    .onDoubleClick { edit(request) }
-                    .contextMenu { menu(for: request) }
-                    .onAppear {
-                        if request.id == state.items.last?.id {
-                            state.loadMore()
-                        }
+                PullRequestRow(
+                    request: request,
+                    checkState: state.checks.states[request.id],
+                    conflictStatus: state.effectiveConflictStatus(for: request)
+                )
+                .tag(request.id)
+                .onDoubleClick { edit(request) }
+                .contextMenu { menu(for: request) }
+                .onAppear {
+                    if request.id == state.items.last?.id {
+                        state.loadMore()
                     }
+                }
             }
         }
         .listStyle(.inset)
@@ -282,6 +286,9 @@ private struct PullRequestRow: View {
     /// CI/CD 的整体状态；没有检查或流水线、还没读到时为 nil。
     let checkState: PullRequestCheckState?
 
+    /// 当前有效的合并冲突状态。
+    let conflictStatus: PullRequestConflictStatus
+
     /// Settings → General 选的日期格式。
     @AppStorage(CommitDateFormat.key)
     private var dateFormat = CommitDateFormat.absolute
@@ -325,11 +332,17 @@ private struct PullRequestRow: View {
                     .lineLimit(2)
             }
 
-            if let checkState {
+            if conflictStatus == .conflicts || checkState != nil {
                 Spacer(minLength: 0)
 
-                PullRequestCheckIcon(state: checkState)
-                    .font(.system(size: 12))
+                HStack(spacing: 4) {
+                    PullRequestConflictIcon(status: conflictStatus)
+
+                    if let checkState {
+                        PullRequestCheckIcon(state: checkState)
+                            .font(.system(size: 12))
+                    }
+                }
             }
         }
     }
