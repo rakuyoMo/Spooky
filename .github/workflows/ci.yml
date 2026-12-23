@@ -1,4 +1,4 @@
-# 提 PR 与推送到 main 时，先按变更路径分流并校验基线，再先规范检查、后同机串行测试与打包并按需运行 Windows 检查
+# 提 PR 与推送到 main 时，先按变更路径分流并校验基线，再先检查 Rust 规范，随后并行运行 Windows 检查与 macOS 单机门禁链路（Swift 规范、测试与打包）
 
 name: CI
 
@@ -83,11 +83,19 @@ jobs:
       - name: 检查 Rust Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-  swift-lint:
-    name: 检查 Swift 代码规范
-    needs: detect
-    if: needs.detect.outputs.run-swift-lint == 'true'
-    runs-on: macos-26
+  test:
+    name: 检查、测试与打包
+    needs: [detect, rust-lint]
+    if: >-
+      always()
+      && !cancelled()
+      && needs.detect.result == 'success'
+      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
+      && (needs.detect.outputs.run-swift-lint == 'true' || needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true')
+    runs-on: xcode-27
+
+    # 覆盖 Swift 规范、完整测试与随后的 release 打包上限；单项 Swift 测试超时由下方步骤的 timeout-minutes 控制
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v7
@@ -100,25 +108,14 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      # macos-26 镜像不含 Xcode_27.2.app，取消 DEVELOPER_DIR 改用镜像自带 Swift 6.2 计算插件缓存键
-      - name: 计算插件工具缓存键
-        id: plugin-key
-        run: |
-          unset DEVELOPER_DIR
-          swift_version="$(swift --version)"
-          workspace="$(pwd -P)"
-          swift_hash="$(printf '%s\n' "$swift_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
-          echo "swift-hash=$swift_hash" >> "$GITHUB_OUTPUT"
-
-      - name: 缓存 SwiftLint 插件构建产物
-        uses: actions/cache@v6
-        with:
-          path: .build
-          key: swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-
+      # 放在 Swift 规范检查之前，让 SwiftLint 插件构建与后续测试、打包共用 .build/out 且不产生重叠缓存路径
+      - name: 缓存 Swift 编译产物
+        if: env.INCREMENTAL_BUILD == 'true'
+        uses: ./.github/actions/swift-build-cache
 
       # 仅写入最小占位以满足 Package.swift 的 binaryTarget 与 SpookyCoreBindings 解析，不安装或编译 Rust
       - name: 准备最小 Generated 占位
+        if: needs.detect.outputs.run-swift-lint == 'true'
         run: |
           mkdir -p Generated/SpookyCoreBindings Generated/SpookyCoreFFI.xcframework
           : > Generated/SpookyCoreBindings/SpookyCoreFFI.swift
@@ -152,48 +149,26 @@ jobs:
           </plist>
           EOF
 
+      # Swift 规范检查作为快速失败门禁；直接使用 Xcode 27.2，避免在规范不通过时浪费 Rust 缓存恢复与测试资源
       - name: 检查 Swift 代码规范
-        run: |
-          unset DEVELOPER_DIR
-          swift package --allow-writing-to-package-directory format --lint --paths Sources --paths Tests --paths Package.swift
+        if: needs.detect.outputs.run-swift-lint == 'true'
+        run: swift package --allow-writing-to-package-directory format --lint --paths Sources --paths Tests --paths Package.swift
 
-  test:
-    name: 测试与打包
-    needs: [detect, rust-lint, swift-lint]
-    if: >-
-      always()
-      && !cancelled()
-      && needs.detect.result == 'success'
-      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
-      && (needs.swift-lint.result == 'success' || needs.swift-lint.result == 'skipped')
-      && (needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true')
-    runs-on: xcode-27
-
-    # 覆盖完整测试与随后的 release 打包上限；单项 Swift 测试超时由下方步骤的 timeout-minutes 控制
-    timeout-minutes: 45
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: 缓存 SwiftPM 依赖
-        uses: actions/cache@v6
-        with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: swiftpm-${{ runner.os }}-
+      # 规范检查通过后清除最小占位，确保后续恢复 rust-build-cache 时目录干净
+      - name: 清理最小 Generated 占位
+        if: needs.detect.outputs.run-swift-lint == 'true'
+        run: rm -rf Generated
 
       - uses: jdx/mise-action@v4
+        if: needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true'
 
       - name: 缓存 Rust 依赖与编译产物
         id: rust-cache
+        if: needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true'
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
           cache-generated: ${{ env.INCREMENTAL_BUILD }}
-
-      - name: 缓存 Swift 编译产物
-        if: env.INCREMENTAL_BUILD == 'true'
-        uses: ./.github/actions/swift-build-cache
 
       # 需要运行 Rust 测试时，精确命中缓存且配置标记匹配时直接跳过 build-rust.sh 再跑 cargo test
       - name: 运行 Rust 测试
@@ -212,6 +187,7 @@ jobs:
       # 测试的输出接到管道上时攒成整块再写，日志里每行的时间不是测试结束的时间；事件流里每个事件都带着发生的时间
       # 这两个选项不列在 swift test 的帮助里；测试不给单项测试或等待设时间上限，卡死的测试由步骤超时结束
       - name: 测试
+        id: swift-test
         if: needs.detect.outputs.run-test == 'true'
         timeout-minutes: 30
         run: |
@@ -221,9 +197,9 @@ jobs:
             --event-stream-version 0
 
       # swift test 运行中把每个测试目标的事件流写在临时目录的 swiftpm-test-output-* 里，全部跑完才合并成上面那一份
-      # 超时被取消时来不及合并，从临时目录取出各自的一份
+      # 超时被取消时来不及合并，从临时目录取出各自的一份；仅在真正执行过 swift test 后采集，避免前置失败时产出空目录告警
       - name: 取出未合并的测试事件
-        if: ${{ always() && needs.detect.outputs.run-test == 'true' }}
+        if: ${{ always() && steps.swift-test.outcome != '' }}
         run: |
           [ -f "$RUNNER_TEMP/test-events.jsonl" ] && exit 0
           mkdir -p "$RUNNER_TEMP/test-events-unmerged"
@@ -232,7 +208,7 @@ jobs:
 
       # 测试失败或超时被取消时同样上传，卡住的测试从事件流里找；产物名带上第几次运行，重跑时不与前一次重名
       - name: 上传测试事件
-        if: ${{ always() && needs.detect.outputs.run-test == 'true' }}
+        if: ${{ always() && steps.swift-test.outcome != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: test-events-${{ github.run_attempt }}
@@ -240,12 +216,31 @@ jobs:
             ${{ runner.temp }}/test-events.jsonl
             ${{ runner.temp }}/test-events-unmerged/
 
-      # 仅在前面测试阶段全部成功且需要发布打包时执行；有 Generated/.profile 核对，测试后再打包会自动编 release
+      # 仅在前面全部门禁与测试步骤成功且需要发布打包时执行；打包前后暂存并还原 debug 版 Generated/，防止 release 产物污染缓存
       - name: 打包
         if: needs.detect.outputs.run-bundle == 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
-        run: scripts/ci/measure-build.sh mise run bundle
+        run: |
+          debug_generated=""
+
+          # 打包会写出 release 版 Generated；若当前已有 debug 版则先暂存，打包结束后还原以保持缓存纯净。
+          if [[ -f Generated/.profile ]] && [[ "$(cat Generated/.profile)" == debug-* ]]; then
+            debug_generated="$RUNNER_TEMP/generated-debug"
+            rm -rf "$debug_generated"
+            cp -a Generated "$debug_generated"
+          fi
+
+          # 无论打包成功或失败都在退出前还原 debug 版 Generated，避免半成品或 release 产物写入缓存。
+          restore_debug_generated() {
+            if [[ -n "$debug_generated" ]] && [[ -d "$debug_generated" ]]; then
+              rm -rf Generated
+              mv "$debug_generated" Generated
+            fi
+          }
+          trap restore_debug_generated EXIT
+
+          scripts/ci/measure-build.sh mise run bundle
 
   windows:
     name: Windows 核心检查与测试

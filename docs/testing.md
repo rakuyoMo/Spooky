@@ -28,16 +28,16 @@ Git LFS 的测试只在 `PATH` 或 Homebrew 的目录里找得到 `git-lfs` 时�
 
 经辅助功能接口读本进程窗口的测试（表单行的名称、确认对话框勾选框与按钮的操作、推送对话框与回调输入控件），只在运行测试的进程有辅助功能权限时运行，没有时跳过；在终端里运行时，权限跟随终端程序。
 
-CI（`.github/workflows/ci.yml`）由 `detect` job（`ubuntu-latest`）先根据变更路径分流并校验基线状态，再按 “规范检查前置，测试与打包后置” 的顺序触发各 job：
+CI（`.github/workflows/ci.yml`）由 `detect` job（`ubuntu-latest`）先根据变更路径分流并校验基线状态，再触发 `rust-lint`，通过或跳过后并行运行 `test` 与 `windows`（共 4 个 job）：
 
+- `detect`（`ubuntu-latest`）：按变更路径计算需要触发的检查、测试、打包与 Windows 任务，并校验基准提交状态
 - `rust-lint`（`ubuntu-latest`）：从 `mise.toml` 对齐 Rust 工具链并检查 `cargo fmt` 与 `cargo clippy`
-- `swift-lint`（`macos-26`）：使用镜像自带 Swift、`.build` 插件缓存与最小 `Generated/` 占位，运行 `swift package format --lint`
-- `test`（`测试与打包`，`xcode-27`）：等待 `rust-lint` 与 `swift-lint` 均通过或跳过后执行（job 上限 45 min）；先按需运行 `mise run rust:test` 或 `mise run rust:build` 与 `swift test`（测试步骤单独限时 30 min），测试阶段全部通过且需要发布打包时（如修改 Rust 核心、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist` 或未知路径，以及推送到 `main` 且包含 `Sources/*.swift` 源码改动），同一 job 内继续串行执行 release 打包
-- `windows`（`windows-latest`）：等待 `rust-lint` 通过或跳过后执行，通过 `.github/actions/setup-rust` 从 `mise.toml` 同步安装同版本 Rust 工具链并缓存 `target/`，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback`
+- `test`（`检查、测试与打包`，`xcode-27`）：在 `rust-lint` 通过或跳过后执行（job 上限 45 min）；先以最小 `Generated/` 占位快速运行 `swift package format --lint` 作为前置门禁并在通过后清理占位，随后按顺序执行 `mise run rust:test` 或 `mise run rust:build`、`swift test`（测试步骤单独限时 30 min），全部通过且需要发布打包时（如修改 Rust 核心、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist` 或未知路径，以及推送到 `main` 且包含 `Sources/*.swift` 源码改动）在同一 job 内继续串行执行 release 打包
+- `windows`（`windows-latest`）：在 `rust-lint` 通过或跳过后执行，通过 `.github/actions/setup-rust` 从 `mise.toml` 同步安装同版本 Rust 工具链并缓存 `target/`，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback`
 
 纯文档或普通非 App 文件的 PR 直接跳过全部重型 job；仅改 `Info.plist` 版本号 / 构建号与 `docs/release-notes/` 更新说明的 release PR，以及合入 `main` 且无源码 / 构建变动的 `push`，会在确认基准提交的 `main` CI 已通过后跳过，未通过时回退全量运行。
 
-普通 PR 和推送到 `main` 的 CI 分别为各 job 缓存 SwiftPM 依赖、Cargo 依赖、Rust `target/` 与 Swift Build 产物（`.build/out`）；macOS `test` 共用同一份 `.build/out`（debug 与 release 子目录各自隔离），并将 `Generated/` 与 `target/` 一并缓存。`scripts/rust/build-rust.sh` 在 `Generated/.profile` 记录当前产物的配置与架构标记，在 `SPOOKY_RUST_PREBUILT=1` 时仅当标记与目标配置一致才跳过 Rust 构建与绑定生成；同 job 先跑完 debug 测试再执行 release 打包时不会误跳过，而是按需增量构建并更新标记。Xcode、SDK、包清单、锁文件、`mise.toml`、`scripts/rust/build-rust.sh` 或 App 的 `Info.plist` 变更时按对应范围更换缓存。发版 PR 与发布 workflow 不恢复编译产物，始终从空构建目录编译。
+普通 PR 和推送到 `main` 的 CI 分别为各 job 缓存 SwiftPM 依赖、Cargo 依赖、Rust `target/` 与 Swift Build 产物（`.build/out`）；macOS `test` 共用同一份 `.build/out`（供 SwiftLint 插件构建、debug 测试与 release 打包复用，debug 与 release 子目录各自隔离），并将 `Generated/` 与 `target/` 一并缓存。`scripts/rust/build-rust.sh` 在 `Generated/.profile` 记录当前产物的配置与架构标记，在 `SPOOKY_RUST_PREBUILT=1` 时仅当标记与目标配置一致才跳过 Rust 构建与绑定生成；同 job 先跑完 debug 测试再执行 release 打包时不会误跳过，而是按需增量构建，且打包步骤会在执行前后通过 `trap` 暂存并还原 debug 版 `Generated/`，确保无论打包成功或失败都不污染缓存。Xcode、SDK、包清单、锁文件、`mise.toml`、`scripts/rust/build-rust.sh` 或 App 的 `Info.plist` 变更时按对应范围更换缓存。发版 PR 与发布 workflow 不恢复编译产物，始终从空构建目录编译。
 
 CI 的 `test`（Swift 测试）与 `打包` 步骤，以及发布的打包步骤，都会通过 `scripts/ci/measure-build.sh` 记录 runner 配置、命令耗时、CPU 时间和峰值内存。每 15 秒采样整台 runner 的 CPU、内存、交换和磁盘读写，在命令退出后按 UTC 时间打印。排查测试编译耗时时，用日志里的 `Build complete!` 区分编译与用例执行时段。
 
