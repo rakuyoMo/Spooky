@@ -930,6 +930,22 @@ impl FfiHostingClient {
         .await
     }
 
+    /// 仅在与托管实例同主机时附带认证头安全读取二进制资源，绝不向第三方主机发送认证令牌。
+    pub async fn same_host_bytes(
+        &self,
+        url: String,
+        max_bytes: u64,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Option<Vec<u8>>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.same_host_bytes(&url, limit, cancel).await
+        })
+        .await
+    }
+
     /// 分页读取 Pull Request 或 Merge Request 列表。
     pub async fn pull_requests(
         &self,
@@ -964,6 +980,32 @@ impl FfiHostingClient {
         .await
     }
 
+    /// 查找同源分支和目标分支下已存在且处于打开状态的 Pull Request / Merge Request。
+    pub async fn find_open_pull_request(
+        &self,
+        source_project: String,
+        source_branch: String,
+        target_project: String,
+        target_branch: String,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Option<FfiPullRequest>, FfiHostingError> {
+        let cancel = cancel_token.inner();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            let found = client
+                .find_open_pull_request(
+                    &source_project,
+                    &source_branch,
+                    &target_project,
+                    &target_branch,
+                    cancel,
+                )
+                .await?;
+            Ok(found.map(Into::into))
+        })
+        .await
+    }
+
     /// 读取请求下的全部评论。
     pub async fn comments(
         &self,
@@ -976,6 +1018,21 @@ impl FfiHostingClient {
         run_hosting_task(Arc::clone(&self.inner), move |client| async move {
             let items = client.comments(&core_id, cancel).await?;
             Ok(items.into_iter().map(Into::into).collect())
+        })
+        .await
+    }
+
+    /// 读取请求的完整讨论区：普通评论、时间线事件与代码评审线程。
+    pub async fn discussion(
+        &self,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<FfiPullRequestDiscussion, FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client.discussion(&core_id, cancel).await.map(Into::into)
         })
         .await
     }
@@ -1045,6 +1102,69 @@ impl FfiHostingClient {
         run_hosting_task(Arc::clone(&self.inner), move |client| async move {
             client
                 .reply_to_comment(comment_id, &body, &core_id, cancel)
+                .await
+        })
+        .await
+    }
+
+    /// 修改一条代码评审评论的正文。
+    pub async fn edit_review_comment(
+        &self,
+        comment_id: i64,
+        body: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .edit_review_comment(comment_id, &body, &core_id, cancel)
+                .await
+        })
+        .await
+    }
+
+    /// 删除一条代码评审评论。
+    pub async fn delete_review_comment(
+        &self,
+        comment_id: i64,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .delete_review_comment(comment_id, &core_id, cancel)
+                .await
+        })
+        .await
+    }
+
+    /// 回复一条代码评审评论（或指定讨论线程）。
+    pub async fn reply_to_review_comment(
+        &self,
+        comment_id: i64,
+        discussion_id: Option<String>,
+        body: String,
+        id: FfiPullRequestId,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<(), FfiHostingError> {
+        let cancel = cancel_token.inner();
+        let core_id: PullRequestId = id.into();
+
+        run_hosting_task(Arc::clone(&self.inner), move |client| async move {
+            client
+                .reply_to_review_comment(
+                    comment_id,
+                    discussion_id.as_deref(),
+                    &body,
+                    &core_id,
+                    cancel,
+                )
                 .await
         })
         .await

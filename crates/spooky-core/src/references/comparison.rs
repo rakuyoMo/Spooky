@@ -378,7 +378,7 @@ async fn merge_previews<'a>(
 }
 
 /// 一次预览区分已知冲突、无冲突和 Git 无法计算这三种结果。
-async fn merge_preview(
+pub(crate) async fn merge_preview(
     runner: &GitRunner,
     tip: &str,
     base: &str,

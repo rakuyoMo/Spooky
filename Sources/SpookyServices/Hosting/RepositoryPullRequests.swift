@@ -139,6 +139,24 @@ public struct RepositoryPullRequests: Sendable {
         }
     }
 
+    /// 预览把 `head` 并入 `base` 时的合并与冲突情况，不改动工作树。
+    ///
+    /// - Parameters:
+    ///   - base: 目标基准分支或提交引用。
+    ///   - head: 待合并的源分支或提交引用。
+    public func previewMerge(base: String, head: String) async throws -> MergePreview {
+        let preview = try await withPullRequestFFI { ffiRunner, token in
+            try await ffiPrPreviewMerge(
+                runner: ffiRunner,
+                base: base,
+                head: head,
+                cancelToken: token
+            )
+        }
+
+        return MergePreview(ffi: preview)
+    }
+
     /// 确认远端包装器就绪，经协作取消执行请求仓库 FFI 调用并映射错误。
     private func withPullRequestFFI<T: Sendable>(
         _ operation: @escaping @Sendable (FfiGitRunner, FfiCancelToken) async throws -> T

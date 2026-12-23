@@ -25,7 +25,7 @@ Wählen Sie im Menü oben in der Liste ein Remote. Jede Zeile zeigt:
 - Die Nummer, den Autor und wann der Request geöffnet wurde
 - Den Quell-Branch und den Branch, in den er geht. Bei einem Request aus einem Fork steht beim Quell-Branch sein Projekt.
 - Die Labels, jedes in seiner Farbe. Bewegen Sie den Zeiger über ein Label, um seine Beschreibung zu sehen. Labels, die nicht in eine Zeile passen, werden weggelassen.
-- Rechts ein Symbol für den [CI/CD-Status](#checks), wenn es einen gibt
+- Rechts ein Warnsymbol, wenn ein offener Request Merge-Konflikte hat, sowie ein Symbol für den [CI/CD-Status](#checks), wenn es einen gibt
 
 Scrollen Sie nach unten, um mehr zu laden. Um die Liste neu einzulesen, klicken Sie auf :ui[action.refresh] oder drücken Sie <kbd>⌘R</kbd>.
 
@@ -37,14 +37,14 @@ Wenn die Liste nicht erkennt, welcher Account zu verwenden ist, lesen Sie [Welch
 
 ## Einen Request lesen {#details}
 
-Wählen Sie einen Request aus, um ihn rechts zu sehen. Oben wechseln Sie zwischen vier Ansichten:
+Wählen Sie einen Request aus, um ihn rechts zu sehen. Bei einem offenen Request zeigt die obere Leiste an, ob Merge-Konflikte vorliegen. Oben wechseln Sie zwischen vier Ansichten:
 
-- :ui[pullRequests.conversation]: Titel und Status, die Labels, die Beschreibung, die Kommentare und die Commits nach Tagen gruppiert, die ältesten zuerst.
+- :ui[pullRequests.conversation]: Titel und Status, die Labels, die Beschreibung, die Kommentare, Aktivitätsereignisse und die Commits nach Tagen gruppiert, die ältesten zuerst.
 - :ui[pullRequests.commits]: die Commits des Requests. Klicken Sie auf einen Commit, um ihn auszuwählen, oder doppelklicken Sie darauf, um ihn zu öffnen. Die Leiste darüber führt die Mitwirkenden und die Anzahl der Commits auf.
 - :ui[pullRequests.changeset]: was der Request ändert, verglichen mit der Stelle, an der sein Quell-Branch abgezweigt ist.
 - :ui[pullRequests.checks]: die Checks oder Pipeline-Jobs des Requests. Siehe [CI/CD-Status](#checks).
 
-Die Dateien in :ui[pullRequests.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare).
+Die Dateien in :ui[pullRequests.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare). Dateien und Änderungsblöcke mit Code-Review-Kommentaren zeigen die Anzahl der Kommentare und blenden den zugehörigen Thread direkt inline ein.
 
 Sobald die Commits des Requests in Ihrem Repository liegen, können Sie über das Suchfeld in der Symbolleiste seine Commits unter :ui[compare.commits] durchsuchen oder geänderte Dateien unter :ui[history.changeset] filtern. Beim Tippen wechselt Spooky automatisch zum passenden Tab. Ein Doppelklick auf einen Commit öffnet die Ganzseiten-Details; dort wird die vollständige Commit-Nachricht samt Textkörper angezeigt und die Symbolleistensuche behält nur :ui[history.changeset].
 
@@ -94,9 +94,15 @@ Im Dialogfenster:
 
 Quelle und Ziel dürfen nicht derselbe Branch sein.
 
+Beim Auswählen von Quell- und Ziel-Branch prüft Spooky automatisch auf Merge-Konflikte und listet betroffene Dateien auf. Wenn für diese Branches bereits ein offener Request existiert, warnt das Dialogfenster und verhindert eine doppelte Erstellung.
+
 ## Diskutieren {#discuss}
 
 Um einen Kommentar hinzuzufügen, klicken Sie am Ende der Konversation auf :ui[pullRequests.addComment] oder drücken Sie <kbd>⌘S</kbd>.
+
+Neben Kommentaren und Commits zeigt die Zeitleiste Änderungen an Labels, Meilensteinen, Zuweisungen, Titel, Ziel-Branch und Status sowie Review-Kommentarkarten zu bestimmten Code-Stellen. Die Karten zeigen Code-Ausschnitt, Zeilennummern und den Veraltet-/Gelöst-Status und erlauben direktes Antworten, Bearbeiten oder Löschen.
+
+Beschreibungen und Kommentare unterstützen GitHub- und GitLab-Markdown vollständig, einschließlich Aufgabenlisten, einklappbaren Bereichen, Hinweiskästen, Code-Blöcken mit Syntaxhervorhebung, Tabellen, mathematischen Formeln, Emoji, Fußnoten und Bildern.
 
 Um jemanden in einem Kommentar zu erwähnen, geben Sie `@` ein. Spooky listet die Beteiligten des Requests und die Mitglieder des Projekts auf und grenzt die Liste ein, während Sie einen Benutzernamen oder Namen weitertippen. Drücken Sie <kbd>↑</kbd> oder <kbd>↓</kbd>, um einen Eintrag zu wählen, den <kbd>Zeilenschalter</kbd>, um den Benutzernamen einzufügen, und <kbd>Esc</kbd>, um die Liste zu schließen.
 

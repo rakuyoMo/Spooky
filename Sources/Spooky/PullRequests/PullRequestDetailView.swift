@@ -58,6 +58,11 @@ extension PullRequestDetailView {
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
 
+            PullRequestConflictBadge(
+                request: request,
+                status: state.effectiveConflictStatus(for: request)
+            )
+
             Spacer(minLength: 8)
 
             Picker("", selection: Binding(get: { state.page }, set: { select($0) })) {
@@ -83,6 +88,8 @@ extension PullRequestDetailView {
                 session: session,
                 request: request,
                 comments: state.comments,
+                events: state.events,
+                reviewThreads: state.reviewThreads,
                 commits: state.conversation.commits,
                 canComment: state.client != nil
             )
@@ -119,7 +126,13 @@ extension PullRequestDetailView {
                         Divider()
                     }
 
-                    RevisionComparisonView(state: state.comparison, session: session, showsHeader: false)
+                    RevisionComparisonView(
+                        state: state.comparison,
+                        session: session,
+                        showsHeader: false,
+                        reviewThreads: state.reviewThreads,
+                        pullRequest: request
+                    )
                 }
             }
 

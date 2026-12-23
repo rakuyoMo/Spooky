@@ -25,7 +25,7 @@ Elige un remoto en el menú de la parte superior de la lista. Cada fila muestra:
 - El número, el autor y cuándo se abrió
 - La rama de origen y la rama a la que va. En una solicitud desde un fork, la rama de origen va con su proyecto.
 - Sus etiquetas, cada una con su color. Deja el puntero sobre una etiqueta para ver su descripción. Las etiquetas que no caben en una línea no se muestran.
-- A la derecha, un icono con su [estado de CI/CD](#checks), cuando lo tiene
+- A la derecha, un icono de advertencia si una solicitud abierta tiene conflictos de fusión, y un icono con su [estado de CI/CD](#checks) cuando lo tiene
 
 Desplázate hasta el final para cargar más. Para volver a leer la lista, haz clic en :ui[action.refresh] o pulsa <kbd>⌘R</kbd>.
 
@@ -37,14 +37,14 @@ Cuando la lista no sabe qué cuenta usar, consulta [Qué cuenta usa un remoto](/
 
 ## Leer una solicitud {#details}
 
-Selecciona una solicitud para verla a la derecha. Arriba puedes cambiar entre cuatro vistas:
+Selecciona una solicitud para verla a la derecha. Si está abierta, la barra superior indica si tiene conflictos de fusión. Arriba puedes cambiar entre cuatro vistas:
 
-- :ui[pullRequests.conversation]: el título y el estado, las etiquetas, la descripción, los comentarios y los commits agrupados por día, del más antiguo al más reciente.
+- :ui[pullRequests.conversation]: el título y el estado, las etiquetas, la descripción, los comentarios, los eventos de actividad y los commits agrupados por día, del más antiguo al más reciente.
 - :ui[pullRequests.commits]: los commits de la solicitud. Haz clic en un commit para seleccionarlo, o haz doble clic para abrirlo. La barra de encima muestra los colaboradores y cuántos commits hay.
 - :ui[pullRequests.changeset]: lo que cambia la solicitud, comparado con el punto en el que se separó su rama de origen.
 - :ui[pullRequests.checks]: las comprobaciones de la solicitud o los jobs de su pipeline. Consulta [Estado de CI/CD](#checks).
 
-Los archivos de :ui[pullRequests.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare).
+Los archivos de :ui[pullRequests.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare). Los archivos y bloques de cambios con comentarios de revisión de código muestran el número de comentarios y despliegan sus hilos en línea.
 
 Cuando los commits de la solicitud ya están en tu repositorio, puedes usar el campo de búsqueda de la barra de herramientas para buscar en sus commits bajo :ui[compare.commits] o filtrar los archivos cambiados bajo :ui[history.changeset]. Al escribir, cambia automáticamente a la pestaña correspondiente. Al hacer doble clic en un commit se abren sus detalles a página completa, donde se muestra el mensaje completo con su cuerpo y la búsqueda de la barra de herramientas conserva solo :ui[history.changeset].
 
@@ -94,9 +94,15 @@ En el diálogo:
 
 El origen y el destino no pueden ser la misma rama.
 
+Al elegir las ramas de origen y destino, Spooky comprueba automáticamente si la fusión genera conflictos y muestra los archivos afectados. Si ya existe una solicitud abierta entre esas ramas, el diálogo avisa e impide crear un duplicado.
+
 ## Comentar {#discuss}
 
 Para añadir un comentario, haz clic en :ui[pullRequests.addComment] al final de la conversación, o pulsa <kbd>⌘S</kbd>.
+
+Además de comentarios y commits, la línea temporal muestra cambios de etiquetas, hitos, asignaciones, título, rama de destino y estado, junto con tarjetas de revisión de código. Cada tarjeta incluye el fragmento de código, los números de línea y el estado de obsoleto o resuelto, y permite responder, editar o eliminar directamente.
+
+Las descripciones y comentarios admiten la sintaxis Markdown de GitHub y GitLab, incluidas listas de tareas, bloques desplegables, alertas, bloques de código con resaltado de sintaxis, tablas, fórmulas matemáticas, emoji, notas al pie e imágenes.
 
 Para mencionar a alguien en un comentario, escribe `@`. Spooky muestra las personas que participan en la solicitud y los miembros del proyecto, y reduce la lista a medida que sigues escribiendo un nombre de usuario o un nombre. Pulsa <kbd>↑</kbd> o <kbd>↓</kbd> para elegir a alguien, <kbd>Retorno</kbd> para insertar su nombre de usuario y <kbd>Esc</kbd> para cerrar la lista.
 

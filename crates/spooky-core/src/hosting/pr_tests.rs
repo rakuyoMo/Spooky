@@ -19,12 +19,14 @@ use super::error::HostingError;
 use super::http::{HttpResponse, HttpTransport};
 use super::iso8601::parse_iso8601_epoch_secs;
 use super::pull_request_types::{
-    PullRequest, PullRequestBranch, PullRequestCheck, PullRequestCheckState, PullRequestDraft,
+    PullRequest, PullRequestBranch, PullRequestCheck, PullRequestCheckState,
+    PullRequestConflictStatus, PullRequestDiffSide, PullRequestDraft, PullRequestEventKind,
     PullRequestId, PullRequestLabel, PullRequestMergeBlock, PullRequestMergeMethod,
-    PullRequestMergeResult, PullRequestState, normalize_label_color,
+    PullRequestMergeResult, PullRequestReviewState, PullRequestState, normalize_label_color,
 };
 use super::repo_pull_requests::{
     PullRequestRepositoryError, checkout, comparison_base, fetch_head, has_commit, head_reference,
+    preview_merge,
 };
 use super::runtime::HostingRuntime;
 use super::tests::{MockHttpTransport, json_response};
@@ -86,6 +88,7 @@ fn sample_pr(instance: HostingInstance, project: &str, fork: bool) -> PullReques
         labels: Vec::new(),
         web_url: None,
         merge_base: None,
+        conflict_status: PullRequestConflictStatus::Clean,
     }
 }
 
@@ -1857,5 +1860,1124 @@ fn repo_pull_requests_fetch_comparison_base_checkout_and_unavailable_head() {
         }
 
         let _ = &fixture.clone_path;
+    });
+}
+
+#[test]
+fn conflict_status_mappings_for_github_and_gitlab() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    rt.block_on(async {
+        // 1. GitHub 详情与列表冲突状态映射全分支。
+        let gh_cases = [
+            (
+                "closed",
+                json!(false),
+                json!("dirty"),
+                true,
+                PullRequestConflictStatus::Unknown,
+            ),
+            (
+                "open",
+                json!(null),
+                json!("dirty"),
+                true,
+                PullRequestConflictStatus::Conflicts,
+            ),
+            (
+                "open",
+                json!(true),
+                json!("clean"),
+                true,
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                "open",
+                json!(false),
+                json!("blocked"),
+                true,
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                "open",
+                json!(false),
+                json!("behind"),
+                true,
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                "open",
+                json!(false),
+                json!("unstable"),
+                true,
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                "open",
+                json!(false),
+                json!("has_hooks"),
+                true,
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                "open",
+                json!(false),
+                json!(null),
+                true,
+                PullRequestConflictStatus::Conflicts,
+            ),
+            (
+                "open",
+                json!(null),
+                json!("unknown"),
+                false,
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                "open",
+                json!(null),
+                json!(null),
+                true,
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                "open",
+                json!(null),
+                json!(null),
+                false,
+                PullRequestConflictStatus::Unknown,
+            ),
+        ];
+
+        for (state, mergeable, mergeable_state, is_detail, expected) in gh_cases {
+            let body_obj = json!({
+                "number": 7,
+                "title": "t",
+                "state": state,
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-02T00:00:00Z",
+                "merged_at": null,
+                "head": { "ref": "f", "sha": "aaa", "repo": { "full_name": "o/r" } },
+                "base": { "ref": "main", "sha": "bbb", "repo": { "full_name": "o/r" } },
+                "mergeable": mergeable,
+                "mergeable_state": mergeable_state
+            });
+            let payload = if is_detail {
+                body_obj.to_string()
+            } else {
+                serde_json::Value::Array(vec![body_obj]).to_string()
+            };
+
+            let transport = MockHttpTransport::with_handler(move |_| {
+                Ok(json_response(200, Vec::new(), &payload))
+            });
+            let client = make_client(HostingInstance::github(), Arc::clone(&transport));
+
+            let actual = if is_detail {
+                let id = PullRequestId {
+                    instance: HostingInstance::github(),
+                    project: "o/r".to_owned(),
+                    number: 7,
+                };
+                client
+                    .pull_request(&id, CancelToken::new())
+                    .await
+                    .expect("gh detail")
+                    .conflict_status
+            } else {
+                client
+                    .pull_requests("o/r", 1, true, CancelToken::new())
+                    .await
+                    .expect("gh list")
+                    .items[0]
+                    .conflict_status
+            };
+
+            assert_eq!(actual, expected);
+        }
+
+        // 2. GitLab 冲突状态映射全分支（已关闭 / 合并、新旧字段冲突、计算中、干净、未知）。
+        let gl_cases = [
+            (
+                json!({ "state": "merged", "has_conflicts": true }),
+                PullRequestConflictStatus::Unknown,
+            ),
+            (
+                json!({ "state": "closed", "detailed_merge_status": "conflict" }),
+                PullRequestConflictStatus::Unknown,
+            ),
+            (
+                json!({ "has_conflicts": true }),
+                PullRequestConflictStatus::Conflicts,
+            ),
+            (
+                json!({ "has_conflicts": false, "detailed_merge_status": "broken_status" }),
+                PullRequestConflictStatus::Conflicts,
+            ),
+            (
+                json!({ "merge_status": "cannot_be_merged" }),
+                PullRequestConflictStatus::Conflicts,
+            ),
+            (
+                json!({ "merge_status": "cannot_be_merged_recheck" }),
+                PullRequestConflictStatus::Conflicts,
+            ),
+            (
+                json!({ "detailed_merge_status": "checking" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "detailed_merge_status": "unchecked" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "detailed_merge_status": "preparing" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "detailed_merge_status": "approvals_syncing" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "merge_status": "checking" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "merge_status": "unchecked" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "has_conflicts": false, "merge_status": "unchecked" }),
+                PullRequestConflictStatus::Checking,
+            ),
+            (
+                json!({ "has_conflicts": false }),
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                json!({ "detailed_merge_status": "mergeable", "merge_status": "can_be_merged" }),
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                json!({ "detailed_merge_status": "ci_must_pass", "merge_status": "can_be_merged" }),
+                PullRequestConflictStatus::Clean,
+            ),
+            (
+                json!({ "detailed_merge_status": "draft_status" }),
+                PullRequestConflictStatus::Unknown,
+            ),
+        ];
+
+        for (overrides, expected) in gl_cases {
+            let map = overrides.as_object().cloned().unwrap_or_default();
+            let removing: &[&str] = if map.contains_key("merge_status") {
+                &[]
+            } else {
+                &["merge_status"]
+            };
+            let mr = legacy_gitlab_mr(map, removing);
+            let list_payload = serde_json::Value::Array(vec![mr]).to_string();
+            let transport = MockHttpTransport::with_handler(move |_| {
+                Ok(json_response(200, Vec::new(), &list_payload))
+            });
+            let client = make_client(HostingInstance::gitlab_com(), Arc::clone(&transport));
+
+            let page = client
+                .pull_requests("group/project", 1, true, CancelToken::new())
+                .await
+                .expect("gl list");
+
+            assert_eq!(page.items[0].conflict_status, expected);
+        }
+    });
+}
+
+#[test]
+fn find_open_pull_request_matches_same_repo_and_cross_fork() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    rt.block_on(async {
+        // 1. GitHub 同仓与跨 Fork 精确匹配与未命中场景。
+        let gh_items = json!([
+            {
+                "number": 10,
+                "title": "Other fork",
+                "state": "open",
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-01T00:00:00Z",
+                "head": { "ref": "feat", "sha": "111", "repo": { "full_name": "other/repo" } },
+                "base": { "ref": "main", "sha": "000", "repo": { "full_name": "Owner/Repo" } }
+            },
+            {
+                "number": 11,
+                "title": "Target fork",
+                "state": "open",
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-01T00:00:00Z",
+                "head": { "ref": "feat", "sha": "222", "repo": { "full_name": "Alice/Repo" } },
+                "base": { "ref": "main", "sha": "000", "repo": { "full_name": "Owner/Repo" } }
+            }
+        ])
+        .to_string();
+
+        let transport =
+            MockHttpTransport::with_handler(move |_| Ok(json_response(200, Vec::new(), &gh_items)));
+        let gh_client = make_client(HostingInstance::github(), Arc::clone(&transport));
+
+        let found_fork = gh_client
+            .find_open_pull_request(
+                "alice/repo",
+                "feat",
+                "owner/repo",
+                "main",
+                CancelToken::new(),
+            )
+            .await
+            .expect("find gh fork")
+            .expect("matched fork");
+        assert_eq!(found_fork.id.number, 11);
+
+        let sent = &transport.sent_requests()[0];
+        assert!(sent.url.contains("state=open"));
+        assert!(sent.url.contains("head=alice%3Afeat"));
+        assert!(sent.url.contains("base=main"));
+        assert!(sent.url.contains("per_page=10"));
+
+        let missing = gh_client
+            .find_open_pull_request("bob/repo", "feat", "owner/repo", "main", CancelToken::new())
+            .await
+            .expect("miss gh fork");
+        assert!(missing.is_none());
+
+        // 同仓匹配。
+        let same_repo = json!([{
+            "number": 12,
+            "title": "Same repo",
+            "state": "open",
+            "created_at": "2026-10-01T00:00:00Z",
+            "updated_at": "2026-10-01T00:00:00Z",
+            "head": { "ref": "fix/1", "sha": "333", "repo": { "full_name": "owner/repo" } },
+            "base": { "ref": "main", "sha": "000", "repo": { "full_name": "owner/repo" } }
+        }])
+        .to_string();
+        transport.reset(move |_| Ok(json_response(200, Vec::new(), &same_repo)));
+
+        let found_same = gh_client
+            .find_open_pull_request(
+                "owner/repo",
+                "fix/1",
+                "owner/repo",
+                "main",
+                CancelToken::new(),
+            )
+            .await
+            .expect("find same repo")
+            .expect("matched same");
+        assert_eq!(found_same.id.number, 12);
+
+        // 2. GitLab 同仓与跨 Fork 过滤不同源项目同名分支。
+        let gl_items = json!([
+            {
+                "iid": 20,
+                "title": "Other fork same branch",
+                "state": "opened",
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-01T00:00:00Z",
+                "source_branch": "feat",
+                "target_branch": "main",
+                "source_project_id": 100,
+                "target_project_id": 1,
+                "sha": "aaa"
+            },
+            {
+                "iid": 21,
+                "title": "Matching fork",
+                "state": "opened",
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-01T00:00:00Z",
+                "source_branch": "feat",
+                "target_branch": "main",
+                "source_project_id": 200,
+                "target_project_id": 1,
+                "sha": "bbb"
+            }
+        ])
+        .to_string();
+
+        let gl_transport = MockHttpTransport::with_handler(move |req| {
+            if req.url.ends_with("/projects/100") {
+                Ok(json_response(
+                    200,
+                    Vec::new(),
+                    r#"{"id":100,"path_with_namespace":"bob/repo"}"#,
+                ))
+            } else if req.url.ends_with("/projects/200") {
+                Ok(json_response(
+                    200,
+                    Vec::new(),
+                    r#"{"id":200,"path_with_namespace":"Alice/Repo"}"#,
+                ))
+            } else {
+                Ok(json_response(200, Vec::new(), &gl_items))
+            }
+        });
+        let gl_client = make_client(HostingInstance::gitlab_com(), Arc::clone(&gl_transport));
+
+        let found_gl = gl_client
+            .find_open_pull_request(
+                "alice/repo",
+                "feat",
+                "group/repo",
+                "main",
+                CancelToken::new(),
+            )
+            .await
+            .expect("find gl fork")
+            .expect("matched gl fork");
+        assert_eq!(found_gl.id.number, 21);
+
+        let query_url = &gl_transport.sent_requests()[0].url;
+        assert!(query_url.contains("state=opened"));
+        assert!(query_url.contains("source_branch=feat"));
+        assert!(query_url.contains("target_branch=main"));
+        assert!(query_url.contains("per_page=20"));
+
+        // 同仓命中。
+        let gl_same = json!([{
+            "iid": 22,
+            "title": "Same project",
+            "state": "opened",
+            "created_at": "2026-10-01T00:00:00Z",
+            "updated_at": "2026-10-01T00:00:00Z",
+            "source_branch": "feat",
+            "target_branch": "main",
+            "source_project_id": 1,
+            "target_project_id": 1,
+            "sha": "ccc"
+        }])
+        .to_string();
+        gl_transport.reset(move |_| Ok(json_response(200, Vec::new(), &gl_same)));
+
+        let found_gl_same = gl_client
+            .find_open_pull_request(
+                "group/repo",
+                "feat",
+                "group/repo",
+                "main",
+                CancelToken::new(),
+            )
+            .await
+            .expect("find gl same")
+            .expect("matched gl same");
+        assert_eq!(found_gl_same.id.number, 22);
+    });
+}
+
+#[test]
+fn github_discussion_timeline_reviews_threads_and_review_comment_crud() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    rt.block_on(async {
+        let issue_comments = json!([
+            {
+                "id": 1,
+                "user": { "login": "alice" },
+                "body": "Looks good overall",
+                "created_at": "2026-10-01T01:00:00Z"
+            }
+        ])
+        .to_string();
+
+        let timeline = json!([
+            { "id": 100, "event": "commented", "created_at": "2026-10-01T01:00:00Z" },
+            { "event": "committed", "sha": "abc" },
+            { "id": 101, "event": "reviewed", "created_at": "2026-10-01T01:05:00Z" },
+            {
+                "id": 102,
+                "event": "labeled",
+                "actor": { "login": "bob" },
+                "created_at": "2026-10-01T02:00:00Z",
+                "label": { "name": "bug", "color": "D73A4A", "description": "Bug" }
+            },
+            {
+                "id": 103,
+                "event": "unlabeled",
+                "created_at": "2026-10-01T02:01:00Z",
+                "label": { "name": "wip", "color": "cccccc" }
+            },
+            {
+                "id": 104,
+                "event": "milestoned",
+                "created_at": "2026-10-01T02:02:00Z",
+                "milestone": { "title": "v1.0" }
+            },
+            {
+                "id": 105,
+                "event": "demilestoned",
+                "created_at": "2026-10-01T02:03:00Z",
+                "milestone": { "title": "v0.9" }
+            },
+            {
+                "id": 106,
+                "event": "assigned",
+                "created_at": "2026-10-01T02:04:00Z",
+                "assignee": { "login": "carol" }
+            },
+            {
+                "id": 107,
+                "event": "unassigned",
+                "created_at": "2026-10-01T02:05:00Z",
+                "assignee": { "login": "dave" }
+            },
+            {
+                "id": 108,
+                "event": "review_requested",
+                "created_at": "2026-10-01T02:06:00Z",
+                "requested_reviewer": { "login": "eve" }
+            },
+            {
+                "id": 109,
+                "event": "review_request_removed",
+                "created_at": "2026-10-01T02:07:00Z",
+                "requested_team": { "name": "Core Team" }
+            },
+            {
+                "id": 110,
+                "event": "renamed",
+                "created_at": "2026-10-01T02:08:00Z",
+                "rename": { "from": "Old", "to": "New" }
+            },
+            { "id": 111, "event": "convert_to_draft", "created_at": "2026-10-01T02:09:00Z" },
+            { "id": 112, "event": "ready_for_review", "created_at": "2026-10-01T02:10:00Z" },
+            { "id": 113, "event": "base_ref_changed", "created_at": "2026-10-01T02:11:00Z" },
+            { "id": 114, "event": "head_ref_force_pushed", "created_at": "2026-10-01T02:12:00Z" },
+            { "id": 115, "event": "head_ref_deleted", "created_at": "2026-10-01T02:13:00Z" },
+            { "id": 116, "event": "head_ref_restored", "created_at": "2026-10-01T02:14:00Z" },
+            {
+                "id": 117,
+                "event": "locked",
+                "created_at": "2026-10-01T02:15:00Z",
+                "lock_reason": "resolved"
+            },
+            { "id": 118, "event": "unlocked", "created_at": "2026-10-01T02:16:00Z" },
+            { "id": 119, "event": "closed", "created_at": "2026-10-01T02:17:00Z" },
+            { "id": 120, "event": "reopened", "created_at": "2026-10-01T02:18:00Z" },
+            { "id": 121, "event": "merged", "created_at": "2026-10-01T02:19:00Z" }
+        ])
+        .to_string();
+
+        let reviews = json!([
+            {
+                "id": 201,
+                "user": { "login": "bob" },
+                "body": "LGTM",
+                "state": "APPROVED",
+                "submitted_at": "2026-10-01T03:00:00Z"
+            },
+            {
+                "id": 202,
+                "user": { "login": "carol" },
+                "body": "",
+                "state": "COMMENTED",
+                "submitted_at": "2026-10-01T03:01:00Z"
+            },
+            {
+                "id": 203,
+                "user": { "login": "carol" },
+                "body": "Please rename",
+                "state": "CHANGES_REQUESTED",
+                "submitted_at": "2026-10-01T03:02:00Z"
+            },
+            {
+                "id": 204,
+                "user": { "login": "dave" },
+                "body": "Note",
+                "state": "COMMENTED",
+                "submitted_at": "2026-10-01T03:03:00Z"
+            },
+            {
+                "id": 205,
+                "user": { "login": "eve" },
+                "body": "Stale",
+                "state": "DISMISSED",
+                "submitted_at": "2026-10-01T03:04:00Z"
+            },
+            {
+                "id": 206,
+                "user": { "login": "frank" },
+                "body": "Draft",
+                "state": "PENDING"
+            }
+        ])
+        .to_string();
+
+        let long_hunk = "\
+@@ -1,14 +1,15 @@
+ l1
+ l2
+ l3
+ l4
+ l5
+ l6
+ l7
+ l8
+ l9
+ l10
+ l11
+ l12
+-old13
++new13
++new14
+ l14";
+
+        let review_comments = json!([
+            {
+                "id": 302,
+                "in_reply_to_id": 301,
+                "user": { "login": "alice" },
+                "body": "Fixed!",
+                "created_at": "2026-10-01T04:05:00Z",
+                "path": "src/main.rs",
+                "side": "RIGHT",
+                "line": 14,
+                "diff_hunk": long_hunk
+            },
+            {
+                "id": 301,
+                "user": { "login": "bob" },
+                "body": "Check range",
+                "created_at": "2026-10-01T04:00:00Z",
+                "path": "src/main.rs",
+                "subject_type": "line",
+                "side": "RIGHT",
+                "start_side": "LEFT",
+                "start_line": 13,
+                "line": 14,
+                "diff_hunk": long_hunk
+            },
+            {
+                "id": 303,
+                "user": { "login": "carol" },
+                "body": "Old comment",
+                "created_at": "2026-10-01T04:10:00Z",
+                "path": "src/old.rs",
+                "side": "LEFT",
+                "line": null,
+                "original_line": 8,
+                "original_start_line": 6,
+                "diff_hunk": "@@ -6,3 +6,2 @@\n-a\n-b\n c"
+            },
+            {
+                "id": 304,
+                "user": { "login": "dave" },
+                "body": "File note",
+                "created_at": "2026-10-01T04:20:00Z",
+                "path": "README.md",
+                "subject_type": "file"
+            }
+        ])
+        .to_string();
+
+        let initial_issue_comments = issue_comments.clone();
+        let transport = MockHttpTransport::with_handler(move |req| {
+            if req.url.contains("/issues/7/comments") {
+                Ok(json_response(200, Vec::new(), &initial_issue_comments))
+            } else if req.url.contains("/issues/7/timeline") {
+                Ok(json_response(200, Vec::new(), &timeline))
+            } else if req.url.contains("/pulls/7/reviews") {
+                Ok(json_response(200, Vec::new(), &reviews))
+            } else {
+                Ok(json_response(200, Vec::new(), &review_comments))
+            }
+        });
+
+        let client = make_client(HostingInstance::github(), Arc::clone(&transport));
+        let id = PullRequestId {
+            instance: HostingInstance::github(),
+            project: "o/r".to_owned(),
+            number: 7,
+        };
+
+        let discussion = client
+            .discussion(&id, CancelToken::new())
+            .await
+            .expect("gh discussion");
+
+        assert_eq!(discussion.comments.len(), 1);
+        assert!(!discussion.comments[0].is_review_comment);
+
+        // 20 个 timeline 事件 + 4 个有效 review（忽略空 COMMENTED 与 PENDING）。
+        assert_eq!(discussion.events.len(), 24);
+        assert!(matches!(
+            &discussion.events[0].kind,
+            PullRequestEventKind::Labeled(label) if label.name == "bug"
+        ));
+        assert!(matches!(
+            &discussion.events[7].kind,
+            PullRequestEventKind::ReviewRequestRemoved(name) if name == "Core Team"
+        ));
+        assert!(matches!(
+            &discussion.events[8].kind,
+            PullRequestEventKind::Renamed { from, to } if from == "Old" && to == "New"
+        ));
+        assert!(matches!(
+            &discussion.events[15].kind,
+            PullRequestEventKind::Locked { reason: Some(reason) } if reason == "resolved"
+        ));
+        assert!(matches!(
+            &discussion.events[20].kind,
+            PullRequestEventKind::ReviewSubmitted {
+                state: PullRequestReviewState::Approved,
+                body
+            } if body == "LGTM"
+        ));
+        assert!(matches!(
+            &discussion.events[21].kind,
+            PullRequestEventKind::ReviewSubmitted {
+                state: PullRequestReviewState::ChangesRequested,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &discussion.events[22].kind,
+            PullRequestEventKind::ReviewSubmitted {
+                state: PullRequestReviewState::Commented,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &discussion.events[23].kind,
+            PullRequestEventKind::ReviewSubmitted {
+                state: PullRequestReviewState::Dismissed,
+                ..
+            }
+        ));
+
+        // 3 个行内 / 文件级线程，按首评时间排序；第 1 个线程包含 301 与 302 且裁剪 diff_hunk。
+        assert_eq!(discussion.review_threads.len(), 3);
+        let t0 = &discussion.review_threads[0];
+        assert_eq!(t0.id, "301");
+        assert_eq!(
+            t0.comments.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![301, 302]
+        );
+        assert!(t0.comments.iter().all(|c| c.is_review_comment));
+        assert_eq!(t0.location.start_line, Some(13));
+        assert_eq!(t0.location.end_line, Some(14));
+        assert_eq!(t0.location.start_side, Some(PullRequestDiffSide::Left));
+        assert_eq!(t0.location.side, PullRequestDiffSide::Right);
+        assert!(!t0.location.is_outdated);
+        assert!(t0.location.diff_hunk.starts_with("@@ -5,10 +5,11 @@\n"));
+
+        let t1 = &discussion.review_threads[1];
+        assert!(t1.location.is_outdated);
+        assert_eq!(t1.location.start_line, Some(6));
+        assert_eq!(t1.location.end_line, Some(8));
+        assert_eq!(t1.location.side, PullRequestDiffSide::Left);
+
+        let t2 = &discussion.review_threads[2];
+        assert!(t2.location.is_file_level);
+        assert!(!t2.location.is_outdated);
+
+        // 404 / 410 降级为空。
+        transport.reset(move |req| {
+            if req.url.contains("/issues/7/comments") {
+                Ok(json_response(200, Vec::new(), &issue_comments))
+            } else if req.url.contains("/timeline") {
+                Ok(json_response(410, Vec::new(), r#"{"message":"Gone"}"#))
+            } else {
+                Ok(json_response(404, Vec::new(), r#"{"message":"Not Found"}"#))
+            }
+        });
+        let degraded = client
+            .discussion(&id, CancelToken::new())
+            .await
+            .expect("gh degraded");
+        assert_eq!(degraded.comments.len(), 1);
+        assert!(degraded.events.is_empty());
+        assert!(degraded.review_threads.is_empty());
+
+        // Review comment CRUD。
+        transport.reset(|req| {
+            let status = if req.method == "DELETE" { 204 } else { 200 };
+            Ok(json_response(status, Vec::new(), "{}"))
+        });
+        client
+            .edit_review_comment(301, "updated", &id, CancelToken::new())
+            .await
+            .expect("edit gh review comment");
+        client
+            .delete_review_comment(301, &id, CancelToken::new())
+            .await
+            .expect("delete gh review comment");
+        client
+            .reply_to_review_comment(301, None, "reply", &id, CancelToken::new())
+            .await
+            .expect("reply gh review comment");
+
+        let sent = transport.sent_requests();
+        assert_eq!(sent[0].method, "PATCH");
+        assert!(sent[0].url.ends_with("/repos/o/r/pulls/comments/301"));
+        assert_eq!(body_json(&sent[0]), json!({ "body": "updated" }));
+        assert_eq!(sent[1].method, "DELETE");
+        assert!(sent[1].url.ends_with("/repos/o/r/pulls/comments/301"));
+        assert_eq!(sent[2].method, "POST");
+        assert!(
+            sent[2]
+                .url
+                .ends_with("/repos/o/r/pulls/7/comments/301/replies")
+        );
+        assert_eq!(body_json(&sent[2]), json!({ "body": "reply" }));
+    });
+}
+
+#[test]
+fn gitlab_discussion_events_dedup_system_notes_diffs_and_review_crud() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    rt.block_on(async {
+        let discussions = json!([
+            {
+                "id": "disc-plain",
+                "notes": [
+                    {
+                        "id": 10,
+                        "body": "General discussion",
+                        "author": { "username": "alice" },
+                        "created_at": "2026-10-01T01:00:00Z",
+                        "system": false
+                    }
+                ]
+            },
+            {
+                "id": "disc-diff-1",
+                "notes": [
+                    {
+                        "id": 11,
+                        "body": "Inline comment",
+                        "author": { "username": "bob" },
+                        "created_at": "2026-10-01T01:10:00Z",
+                        "system": false,
+                        "resolvable": true,
+                        "resolved": true,
+                        "position": {
+                            "old_path": "src/lib.rs",
+                            "new_path": "src/lib.rs",
+                            "position_type": "text",
+                            "new_line": 12
+                        }
+                    },
+                    {
+                        "id": 12,
+                        "body": "Reply inline",
+                        "author": { "username": "alice" },
+                        "created_at": "2026-10-01T01:11:00Z",
+                        "system": false,
+                        "resolvable": true,
+                        "resolved": true
+                    }
+                ]
+            },
+            {
+                "id": "disc-diff-outdated",
+                "notes": [
+                    {
+                        "id": 13,
+                        "body": "Outdated line",
+                        "author": { "username": "carol" },
+                        "created_at": "2026-10-01T01:20:00Z",
+                        "system": false,
+                        "resolvable": true,
+                        "resolved": false,
+                        "position": {
+                            "old_path": "src/lib.rs",
+                            "new_path": "src/lib.rs",
+                            "position_type": "text",
+                            "line_range": {
+                                "start": { "type": "new", "new_line": 90 },
+                                "end": { "type": "new", "new_line": 92 }
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "id": "disc-sys",
+                "notes": [
+                    { "id": 20, "body": "added 2 commits\n\n<ul><li>abc</li></ul>", "created_at": "2026-10-01T02:00:00Z", "system": true },
+                    { "id": 21, "body": "added ~\"bug\" label", "created_at": "2026-10-01T02:01:00Z", "system": true },
+                    { "id": 22, "body": "changed milestone to %1", "created_at": "2026-10-01T02:02:00Z", "system": true },
+                    { "id": 23, "body": "closed", "created_at": "2026-10-01T02:03:00Z", "system": true },
+                    { "id": 24, "body": "changed title from **Fix {-old-}** to **Fix {+new+}**", "created_at": "2026-10-01T02:04:00Z", "system": true },
+                    { "id": 25, "body": "assigned to @bob", "created_at": "2026-10-01T02:05:00Z", "system": true },
+                    { "id": 26, "body": "unassigned @dave", "created_at": "2026-10-01T02:06:00Z", "system": true },
+                    { "id": 27, "body": "requested review from @carol", "created_at": "2026-10-01T02:07:00Z", "system": true },
+                    { "id": 28, "body": "removed review request for @eve", "created_at": "2026-10-01T02:08:00Z", "system": true },
+                    { "id": 29, "body": "marked this merge request as **draft**", "created_at": "2026-10-01T02:09:00Z", "system": true },
+                    { "id": 30, "body": "marked this merge request as **ready**", "created_at": "2026-10-01T02:10:00Z", "system": true },
+                    { "id": 31, "body": "changed target branch from `main` to `release`", "created_at": "2026-10-01T02:11:00Z", "system": true },
+                    { "id": 32, "body": "locked the discussion in this merge request", "created_at": "2026-10-01T02:12:00Z", "system": true },
+                    { "id": 33, "body": "unlocked the discussion in this merge request", "created_at": "2026-10-01T02:13:00Z", "system": true },
+                    { "id": 34, "body": "changed the description", "created_at": "2026-10-01T02:14:00Z", "system": true }
+                ]
+            }
+        ])
+        .to_string();
+
+        let label_events = json!([
+            {
+                "id": 1,
+                "user": { "username": "alice" },
+                "created_at": "2026-10-01T02:01:00Z",
+                "action": "add",
+                "label": { "name": "bug", "color": "#D73A4A", "description": "Bug" }
+            }
+        ])
+        .to_string();
+
+        let milestone_events = json!([
+            {
+                "id": 2,
+                "user": { "username": "alice" },
+                "created_at": "2026-10-01T02:02:00Z",
+                "action": "add",
+                "milestone": { "title": "v1.0" }
+            }
+        ])
+        .to_string();
+
+        let state_events = json!([
+            {
+                "id": 3,
+                "user": { "username": "alice" },
+                "created_at": "2026-10-01T02:03:00Z",
+                "state": "closed"
+            }
+        ])
+        .to_string();
+
+        let diffs = json!([
+            {
+                "old_path": "src/lib.rs",
+                "new_path": "src/lib.rs",
+                "diff": "@@ -10,4 +10,5 @@\n a\n b\n+added12\n c\n d"
+            }
+        ])
+        .to_string();
+
+        let transport = MockHttpTransport::with_handler(move |req| {
+            if req.url.contains("/discussions") {
+                Ok(json_response(200, Vec::new(), &discussions))
+            } else if req.url.contains("/resource_label_events") {
+                Ok(json_response(200, Vec::new(), &label_events))
+            } else if req.url.contains("/resource_milestone_events") {
+                Ok(json_response(200, Vec::new(), &milestone_events))
+            } else if req.url.contains("/resource_state_events") {
+                Ok(json_response(200, Vec::new(), &state_events))
+            } else if req.url.contains("/diffs") {
+                Ok(json_response(200, Vec::new(), &diffs))
+            } else {
+                Ok(json_response(404, Vec::new(), "{}"))
+            }
+        });
+
+        let client = make_client(HostingInstance::gitlab_com(), Arc::clone(&transport));
+        let id = PullRequestId {
+            instance: HostingInstance::gitlab_com(),
+            project: "group/project".to_owned(),
+            number: 3,
+        };
+
+        let discussion = client
+            .discussion(&id, CancelToken::new())
+            .await
+            .expect("gl discussion");
+
+        assert_eq!(discussion.comments.len(), 1);
+        assert_eq!(discussion.comments[0].discussion_id.as_deref(), Some("disc-plain"));
+        assert!(!discussion.comments[0].is_review_comment);
+
+        assert_eq!(discussion.review_threads.len(), 2);
+        let t0 = &discussion.review_threads[0];
+        assert!(t0.is_resolved);
+        assert!(!t0.location.is_outdated);
+        assert!(t0.location.diff_hunk.contains("+added12"));
+        assert!(t0.comments.iter().all(|c| c.is_review_comment));
+        assert!(
+            t0.comments
+                .iter()
+                .all(|c| c.discussion_id.as_deref() == Some("disc-diff-1"))
+        );
+
+        let t1 = &discussion.review_threads[1];
+        assert!(!t1.is_resolved);
+        assert!(t1.location.is_outdated);
+
+        // 3 个资源事件 + 11 个去重后的 system notes（跳过 20/21/22/23）。
+        assert_eq!(discussion.events.len(), 14);
+        assert!(discussion.events.iter().any(|e| matches!(
+            &e.kind,
+            PullRequestEventKind::Renamed { from, to } if from == "Fix old" && to == "Fix new"
+        )));
+        assert!(discussion.events.iter().any(|e| matches!(
+            &e.kind,
+            PullRequestEventKind::TargetBranchChanged {
+                from: Some(from),
+                to: Some(to)
+            } if from == "main" && to == "release"
+        )));
+        assert!(discussion.events.iter().any(|e| matches!(
+            &e.kind,
+            PullRequestEventKind::SystemNote(body) if body == "changed the description"
+        )));
+
+        // 资源事件返回 404 时回退保留 system note，且 `/discussions` 404 降级调用 `/notes`。
+        let fallback_notes = json!([
+            { "id": 50, "body": "Plain note", "created_at": "2026-10-01T01:00:00Z", "system": false },
+            { "id": 51, "body": "added ~\"bug\" label", "created_at": "2026-10-01T02:00:00Z", "system": true },
+            { "id": 52, "body": "changed milestone to %1", "created_at": "2026-10-01T02:01:00Z", "system": true },
+            { "id": 53, "body": "closed", "created_at": "2026-10-01T02:02:00Z", "system": true },
+            { "id": 54, "body": "added 1 commit", "created_at": "2026-10-01T02:03:00Z", "system": true }
+        ])
+        .to_string();
+
+        transport.reset(move |req| {
+            if req.url.contains("/notes") {
+                Ok(json_response(200, Vec::new(), &fallback_notes))
+            } else {
+                Ok(json_response(404, Vec::new(), r#"{"error":"Not Found"}"#))
+            }
+        });
+        let degraded = client
+            .discussion(&id, CancelToken::new())
+            .await
+            .expect("gl fallback discussion");
+        assert_eq!(degraded.comments.len(), 1);
+        assert!(degraded.review_threads.is_empty());
+        assert_eq!(degraded.events.len(), 3);
+        assert!(degraded
+            .events
+            .iter()
+            .all(|e| matches!(e.kind, PullRequestEventKind::SystemNote(_))));
+
+        // GitLab review comment 编辑、删除与带/不带 discussion_id 回复。
+        transport.reset(|req| {
+            let status = if req.method == "DELETE" { 204 } else { 200 };
+            Ok(json_response(status, Vec::new(), "{}"))
+        });
+        client
+            .edit_review_comment(11, "edited", &id, CancelToken::new())
+            .await
+            .expect("edit gl note");
+        client
+            .delete_review_comment(11, &id, CancelToken::new())
+            .await
+            .expect("delete gl note");
+        client
+            .reply_to_review_comment(11, Some("disc-diff-1"), "direct", &id, CancelToken::new())
+            .await
+            .expect("reply gl with discussion_id");
+
+        let sent = transport.sent_requests();
+        assert_eq!(sent[0].method, "PUT");
+        assert!(sent[0].url.ends_with("/merge_requests/3/notes/11"));
+        assert_eq!(sent[1].method, "DELETE");
+        assert!(sent[1].url.ends_with("/merge_requests/3/notes/11"));
+        assert_eq!(sent[2].method, "POST");
+        assert!(sent[2].url.ends_with("/discussions/disc-diff-1/notes"));
+        assert_eq!(body_json(&sent[2]), json!({ "body": "direct" }));
+    });
+}
+
+#[test]
+fn repo_pull_requests_preview_merge_clean_unchanged_and_conflict() {
+    use crate::references::comparison::MergePreview;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    rt.block_on(async {
+        let repo = TempGitRepo::new();
+        let runner = repo.runner();
+
+        let switch_branch = |args: &[&str]| {
+            let runner = runner.clone();
+            let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+            async move {
+                runner
+                    .run(&owned, None, CancelToken::new())
+                    .await
+                    .expect("git switch");
+            }
+        };
+
+        repo.write_file("shared.txt", b"base\n");
+        repo.commit_all("base");
+
+        // 1. 同分支 / 已合并（Unchanged）。
+        assert_eq!(
+            preview_merge(&runner, "main", "main", CancelToken::new())
+                .await
+                .expect("same branch"),
+            MergePreview::Unchanged
+        );
+
+        switch_branch(&["switch", "-c", "clean-branch"]).await;
+        repo.write_file("extra.txt", b"extra\n");
+        repo.commit_all("extra");
+
+        // 2. 可干净合并（Clean）。
+        assert_eq!(
+            preview_merge(&runner, "main", "clean-branch", CancelToken::new())
+                .await
+                .expect("clean merge"),
+            MergePreview::Clean
+        );
+
+        // `main` 并入 `clean-branch` 时因 `main` 已是祖先，应返回 `Unchanged`。
+        assert_eq!(
+            preview_merge(&runner, "clean-branch", "main", CancelToken::new())
+                .await
+                .expect("ancestor unchanged"),
+            MergePreview::Unchanged
+        );
+
+        // 3. 真实冲突（Conflicts）。
+        switch_branch(&["switch", "main"]).await;
+        repo.write_file("shared.txt", b"main-change\n");
+        repo.commit_all("main edit");
+
+        switch_branch(&["switch", "-c", "conflict-branch", "HEAD~1"]).await;
+        repo.write_file("shared.txt", b"branch-change\n");
+        repo.commit_all("branch edit");
+
+        assert_eq!(
+            preview_merge(&runner, "main", "conflict-branch", CancelToken::new())
+                .await
+                .expect("conflict merge"),
+            MergePreview::Conflicts(vec!["shared.txt".to_owned()])
+        );
+
+        // 4. 不存在的引用返回 `Unavailable`。
+        assert!(matches!(
+            preview_merge(&runner, "main", "does-not-exist", CancelToken::new())
+                .await
+                .expect("missing branch"),
+            MergePreview::Unavailable(_)
+        ));
     });
 }

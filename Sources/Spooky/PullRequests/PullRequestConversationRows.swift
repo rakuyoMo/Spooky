@@ -18,6 +18,9 @@ struct PullRequestConversationTextRow: View {
     /// 这一行：描述或评论。
     let item: PullRequestConversationItem
 
+    /// 异步图片等导致正文高度变化时的回调。
+    var onHeightChange: (() -> Void)? = nil
+
     /// Settings → General 选的日期格式。
     @AppStorage(CommitDateFormat.key)
     private var dateFormat = CommitDateFormat.absolute
@@ -114,14 +117,26 @@ extension PullRequestConversationTextRow {
             Text(AppLocalization.text("pullRequests.noDescription"))
 
         case .description:
-            PullRequestMarkdownView(text: request.body)
+            PullRequestMarkdownView(
+                text: request.body,
+                context: PullRequestMarkdown.context(for: request),
+                themes: session.engine.themes,
+                imageClient: session.pullRequests.client,
+                onHeightChange: onHeightChange
+            )
 
         case .comment(let comment) where comment.body.isEmpty:
             Text(AppLocalization.text("pullRequests.comment.deleted"))
                 .foregroundStyle(.secondary)
 
         case .comment(let comment):
-            PullRequestMarkdownView(text: comment.body)
+            PullRequestMarkdownView(
+                text: comment.body,
+                context: PullRequestMarkdown.context(for: request),
+                themes: session.engine.themes,
+                imageClient: session.pullRequests.client,
+                onHeightChange: onHeightChange
+            )
 
         default:
             EmptyView()
@@ -142,7 +157,7 @@ extension PullRequestConversationTextRow {
             })
         }
 
-        if session.canReplyToComments {
+        if session.canReply(to: comment) {
             actions.append(FileViewAction(title: AppLocalization.text("pullRequests.comment.reply")) {
                 session.requestPullRequest(.replyToComment(request, comment))
             })

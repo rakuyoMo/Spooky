@@ -476,6 +476,90 @@ impl HostingClient {
         Ok(String::from_utf8_lossy(&http.body).into_owned())
     }
 
+    /// 仅在与托管实例同主机时附带认证头安全读取原始二进制资源；跨域、404/410 或超出 `max_bytes` 时返回 `Ok(None)`。
+    pub async fn same_host_bytes(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        cancel: CancelToken,
+    ) -> Result<Option<Vec<u8>>, HostingError> {
+        if cancel.is_cancelled() {
+            return Err(HostingError::Cancelled);
+        }
+
+        let Some(target_url) = self.validated_same_host_url(url) else {
+            return Ok(None);
+        };
+
+        let token = self.token_provider.token(cancel.clone()).await?;
+        let mut request = HttpRequest::new(target_url.as_str(), true);
+        request.follows_redirects = false;
+        request.set_header("Accept", "*/*");
+        request.set_header("User-Agent", "Spooky");
+        self.apply_auth_header(&mut request, &token);
+
+        let mut http = self
+            .runtime
+            .transport()
+            .send(request, cancel.clone())
+            .await?;
+
+        // 遇到 3xx 重定向时剥离认证头并只跟随至合法 HTTP(S) 地址，防止令牌泄露给第三方主机。
+        if (300..400).contains(&http.status_code) {
+            let Some(location) = http.header("location") else {
+                return Ok(None);
+            };
+
+            let Ok(resolved) = target_url.join(location) else {
+                return Ok(None);
+            };
+
+            if !is_http_or_https(&resolved) {
+                return Ok(None);
+            }
+
+            let mut redirect_request = HttpRequest::new(resolved, true);
+            redirect_request.follows_redirects = true;
+            redirect_request.set_header("Accept", "*/*");
+            redirect_request.set_header("User-Agent", "Spooky");
+
+            http = self
+                .runtime
+                .transport()
+                .send(redirect_request, cancel)
+                .await?;
+        }
+
+        if matches!(http.status_code, 404 | 410) {
+            return Ok(None);
+        }
+
+        if !(200..300).contains(&http.status_code) {
+            emit_diagnostic(
+                "HostingClient",
+                DiagnosticLevel::Error,
+                "托管服务的同源资源读取失败",
+                &[DiagnosticEntry {
+                    label: "status".to_owned(),
+                    value: DiagnosticField::Public(http.status_code.to_string()),
+                }],
+            );
+
+            return Err(classify_status(
+                http.status_code,
+                &http.body,
+                &http,
+                now_epoch_secs(),
+            ));
+        }
+
+        if http.body.len() > max_bytes {
+            return Ok(None);
+        }
+
+        Ok(Some(http.body))
+    }
+
     /// 无返回值请求通道：执行请求并校验 2xx 状态码。
     pub(super) async fn perform_no_body(
         &self,
@@ -615,11 +699,44 @@ impl HostingClient {
             request.set_header("Content-Type", "application/json");
         }
 
+        self.apply_auth_header(&mut request, token);
+
+        if self.instance.service == HostingService::GitHub {
+            request.set_header("Accept", "application/vnd.github+json");
+            request.set_header("X-GitHub-Api-Version", "2022-11-28");
+        }
+
+        Ok(request)
+    }
+
+    /// 校验目标 URL 为 `http`/`https` 且主机（忽略大小写）与端口均与实例 `web_url` 一致。
+    fn validated_same_host_url(&self, raw: &str) -> Option<Url> {
+        let target = Url::parse(raw).ok()?;
+
+        if !is_http_or_https(&target) {
+            return None;
+        }
+
+        let instance_url = Url::parse(&self.instance.web_url).ok()?;
+        let target_host = target.host_str()?;
+        let instance_host = instance_url.host_str()?;
+
+        if target_host.is_empty() || !target_host.eq_ignore_ascii_case(instance_host) {
+            return None;
+        }
+
+        if target.port_or_known_default() != instance_url.port_or_known_default() {
+            return None;
+        }
+
+        Some(target)
+    }
+
+    /// 按服务类型与认证方式为请求附加认证头。
+    fn apply_auth_header(&self, request: &mut HttpRequest, token: &str) {
         match self.instance.service {
             HostingService::GitHub => {
                 request.set_header("Authorization", format!("Bearer {token}"));
-                request.set_header("Accept", "application/vnd.github+json");
-                request.set_header("X-GitHub-Api-Version", "2022-11-28");
             }
 
             // 密码登录获取的是 OAuth 令牌，按 Bearer 方式提交给 GitLab。
@@ -631,8 +748,6 @@ impl HostingClient {
                 request.set_header("PRIVATE-TOKEN", token);
             }
         }
-
-        Ok(request)
     }
 
     /// 若此前已记住该项目路径对应的 GitLab 数字编号，则替换为 `projects/<id>...` 形式。
@@ -707,6 +822,11 @@ impl HostingClient {
 
         Ok(Some(format!("projects/{}{rest}", found.id)))
     }
+}
+
+/// 判断 URL 协议是否为 `http` 或 `https` 且含有非空主机名。
+fn is_http_or_https(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|host| !host.is_empty())
 }
 
 /// 从 `projects/<encoded_path>/...` 中拆出解码后的完整项目路径与剩余后缀。

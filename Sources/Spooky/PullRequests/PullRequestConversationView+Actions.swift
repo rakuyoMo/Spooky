@@ -139,7 +139,7 @@ extension PullRequestConversationView.Coordinator {
 
         let reply = FileViewAction(
             title: AppLocalization.text("pullRequests.replyComment.menu"),
-            enabled: session.canReplyToComments
+            enabled: session.canReply(to: comment)
         ) {
             session.requestPullRequest(.replyToComment(request, comment))
         }
@@ -151,7 +151,8 @@ extension PullRequestConversationView.Coordinator {
             session.requestPullRequest(.deleteComment(request, comment))
         }
 
-        let replies = request.id.instance.service.supportsCommentReplies ? [FileViewMenuItem(reply)] : []
+        let supportsReplies = request.id.instance.service.supportsCommentReplies || comment.isReviewComment
+        let replies = supportsReplies ? [FileViewMenuItem(reply)] : []
 
         return [FileViewMenuItem(edit)] + replies + [.separator(), FileViewMenuItem(delete)]
     }

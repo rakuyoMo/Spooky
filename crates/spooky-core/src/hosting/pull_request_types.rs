@@ -28,6 +28,22 @@ pub enum PullRequestState {
     Merged,
 }
 
+/// 请求与目标分支合并时的代码冲突状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PullRequestConflictStatus {
+    /// 可以干净合并，没有代码冲突。
+    Clean,
+
+    /// 与目标分支存在代码冲突。
+    Conflicts,
+
+    /// 托管服务仍在后台计算合并状态。
+    Checking,
+
+    /// 无法确定（如请求已关闭 / 合并，或列表接口未提供合并字段）。
+    Unknown,
+}
+
 /// 请求的一侧：所在项目、分支与提交。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PullRequestBranch {
@@ -138,6 +154,9 @@ pub struct PullRequest {
 
     /// 托管服务算出的合并基准；GitHub 不提供，为 `None`。
     pub merge_base: Option<String>,
+
+    /// 请求与目标分支合并时的代码冲突状态。
+    pub conflict_status: PullRequestConflictStatus,
 }
 
 impl PullRequest {
@@ -174,6 +193,205 @@ pub struct PullRequestComment {
 
     /// 最后更新时刻的 Unix 纪元秒数；托管服务没有给出时为 `None`。
     pub updated_at_epoch_secs: Option<f64>,
+
+    /// 是否为代码 Review 行内或文件级评论。
+    pub is_review_comment: bool,
+
+    /// 所属讨论线程编号（GitLab 为十六进制讨论 ID，GitHub 通常为 `None`）。
+    pub discussion_id: Option<String>,
+}
+
+/// 代码评审提交的状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PullRequestReviewState {
+    /// 批准通过。
+    Approved,
+
+    /// 要求修改。
+    ChangesRequested,
+
+    /// 仅发表评审意见。
+    Commented,
+
+    /// 评审已被驳回或撤销。
+    Dismissed,
+}
+
+/// 请求讨论时间线中的事件类型。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PullRequestEventKind {
+    /// 添加了标签。
+    Labeled(PullRequestLabel),
+
+    /// 移除了标签。
+    Unlabeled(PullRequestLabel),
+
+    /// 关联了里程碑。
+    Milestoned(String),
+
+    /// 取消了里程碑。
+    Demilestoned(String),
+
+    /// 指派了负责人。
+    Assigned(HostingUser),
+
+    /// 取消了负责人。
+    Unassigned(HostingUser),
+
+    /// 请求指定用户或团队评审。
+    ReviewRequested(String),
+
+    /// 取消了对指定用户或团队的评审请求。
+    ReviewRequestRemoved(String),
+
+    /// 修改了标题。
+    Renamed {
+        /// 原标题。
+        from: String,
+
+        /// 新标题。
+        to: String,
+    },
+
+    /// 关闭了请求。
+    Closed,
+
+    /// 重新打开了请求。
+    Reopened,
+
+    /// 合并了请求。
+    Merged,
+
+    /// 转为草稿状态。
+    MarkedDraft,
+
+    /// 标记为可评审状态。
+    MarkedReady,
+
+    /// 修改了目标分支。
+    TargetBranchChanged {
+        /// 原目标分支；服务端未提供时为 `None`。
+        from: Option<String>,
+
+        /// 新目标分支；服务端未提供时为 `None`。
+        to: Option<String>,
+    },
+
+    /// 源分支被强制推送更新。
+    ForcePushed,
+
+    /// 源分支被删除。
+    SourceBranchDeleted,
+
+    /// 源分支被恢复。
+    SourceBranchRestored,
+
+    /// 锁定了对话。
+    Locked {
+        /// 锁定原因；未指定时为 `None`。
+        reason: Option<String>,
+    },
+
+    /// 解锁了对话。
+    Unlocked,
+
+    /// 提交了一次代码评审。
+    ReviewSubmitted {
+        /// 评审结论状态。
+        state: PullRequestReviewState,
+
+        /// 评审附带的总结说明。
+        body: String,
+    },
+
+    /// 托管服务生成的其余系统事件文本。
+    SystemNote(String),
+}
+
+/// 请求讨论区中的一条时间线事件。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PullRequestEvent {
+    /// 事件唯一标识。
+    pub id: String,
+
+    /// 触发事件的用户；系统操作或账号已注销时为 `None`。
+    pub actor: Option<HostingUser>,
+
+    /// 事件发生时刻的 Unix 纪元秒数。
+    pub created_at_epoch_secs: f64,
+
+    /// 事件类型与详情。
+    pub kind: PullRequestEventKind,
+}
+
+/// 代码评审评论所在的 Diff 侧别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PullRequestDiffSide {
+    /// 变更前（左侧 / 旧版本）。
+    Left,
+
+    /// 变更后（右侧 / 新版本）。
+    Right,
+}
+
+/// 代码评审评论在 Diff 中的精确位置及片段上下文。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PullRequestCodeLocation {
+    /// 文件路径（通常为新版本路径）。
+    pub path: String,
+
+    /// 重命名前的旧路径；未重命名或服务端未给出时为 `None`。
+    pub original_path: Option<String>,
+
+    /// 多行评论的起始行号；单行或文件级评论为 `None`。
+    pub start_line: Option<i64>,
+
+    /// 目标行号（单行评论所在行，或多行评论的结束行）；文件级评论为 `None`。
+    pub end_line: Option<i64>,
+
+    /// 目标行所在的 Diff 侧别。
+    pub side: PullRequestDiffSide,
+
+    /// 多行评论起始行所在的 Diff 侧别；未单独给出时为 `None`。
+    pub start_side: Option<PullRequestDiffSide>,
+
+    /// 带 `@@ ... @@` 头的统一 Diff 上下文片段。
+    pub diff_hunk: String,
+
+    /// 对应代码行在最新提交中是否已过时或被移动。
+    pub is_outdated: bool,
+
+    /// 是否为整文件级评论（不指向具体代码行）。
+    pub is_file_level: bool,
+}
+
+/// 一组围绕同一代码位置展开的评审评论线程。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PullRequestReviewThread {
+    /// 线程唯一标识（GitHub 为根评论编号字符串，GitLab 为讨论 ID）。
+    pub id: String,
+
+    /// 线程关联的代码位置与 Diff 片段。
+    pub location: PullRequestCodeLocation,
+
+    /// 线程是否已标记为已解决。
+    pub is_resolved: bool,
+
+    /// 线程内的评论列表，按时间先后排序。
+    pub comments: Vec<PullRequestComment>,
+}
+
+/// 请求讨论区的完整内容：普通评论、时间线事件与代码评审线程。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PullRequestDiscussion {
+    /// 普通对话评论列表。
+    pub comments: Vec<PullRequestComment>,
+
+    /// 时间线事件列表。
+    pub events: Vec<PullRequestEvent>,
+
+    /// 行内或文件级代码评审线程列表。
+    pub review_threads: Vec<PullRequestReviewThread>,
 }
 
 /// 合并方式：GitHub 可选其一；GitLab 的合并策略由项目决定，此处仅区分是否压缩。

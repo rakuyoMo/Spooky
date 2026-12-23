@@ -141,6 +141,23 @@ public struct HostingClient: Sendable {
         return items.map(HostingIssue.init(ffi:))
     }
 
+    /// 仅在目标地址与托管实例同主机时附带认证头读取原始字节；跨主机、不存在或超过限制时返回 nil。
+    ///
+    /// - Parameters:
+    ///   - url: 目标 HTTP(S) 资源地址。
+    ///   - maxBytes: 允许接收的最大响应体字节数，默认 16 MB。
+    public func sameHostBytes(at url: URL, maxBytes: Int = 16 * 1024 * 1024) async throws -> Data? {
+        let limit = UInt64(max(0, maxBytes))
+
+        return try await invoke { client, cancel in
+            try await client.sameHostBytes(
+                url: url.absoluteString,
+                maxBytes: limit,
+                cancelToken: cancel
+            )
+        }
+    }
+
     /// 统一桥接 Swift 任务取消并映射 Rust 返回的托管错误。
     func invoke<T: Sendable>(
         _ operation: @escaping @Sendable (FfiHostingClient, FfiCancelToken) async throws -> T

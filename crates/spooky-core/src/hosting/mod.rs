@@ -8,6 +8,7 @@ pub mod encoding;
 pub mod error;
 pub mod github;
 pub mod gitlab;
+pub mod gitlab_diff;
 pub mod gitlab_merge;
 pub mod http;
 pub mod iso8601;
@@ -31,16 +32,20 @@ pub use encoding::{
     percent_decode_utf8,
 };
 pub use error::{HostingError, classify_status, message_in, next_page};
+pub use gitlab_diff::extract_diff_hunk;
 pub use http::{HttpRequest, HttpResponse, HttpTransport, ReqwestHttpTransport};
 pub use iso8601::parse_iso8601_epoch_secs;
 pub use pull_request_types::{
     PullRequest, PullRequestBranch, PullRequestCheck, PullRequestCheckState, PullRequestCheckStep,
-    PullRequestChecks, PullRequestComment, PullRequestDraft, PullRequestId, PullRequestLabel,
-    PullRequestMergeBlock, PullRequestMergeMethod, PullRequestMergeOptions, PullRequestMergeResult,
-    PullRequestPage, PullRequestState, normalize_label_color,
+    PullRequestChecks, PullRequestCodeLocation, PullRequestComment, PullRequestConflictStatus,
+    PullRequestDiffSide, PullRequestDiscussion, PullRequestDraft, PullRequestEvent,
+    PullRequestEventKind, PullRequestId, PullRequestLabel, PullRequestMergeBlock,
+    PullRequestMergeMethod, PullRequestMergeOptions, PullRequestMergeResult, PullRequestPage,
+    PullRequestReviewState, PullRequestReviewThread, PullRequestState, normalize_label_color,
 };
 pub use repo_pull_requests::{
     PullRequestRepositoryError, checkout, comparison_base, fetch_head, has_commit, head_reference,
+    preview_merge,
 };
 pub use runtime::HostingRuntime;
 pub use types::{

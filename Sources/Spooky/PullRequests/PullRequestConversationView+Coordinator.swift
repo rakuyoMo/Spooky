@@ -28,6 +28,12 @@ extension PullRequestConversationView {
         /// 请求的评论。
         let comments: [PullRequestComment]
 
+        /// 请求的时间线事件记录。
+        let events: [PullRequestEvent]
+
+        /// 请求的代码评审线程。
+        let reviewThreads: [PullRequestReviewThread]
+
         /// 列出的提交的哈希；还没读完时为 nil。
         let commits: [String]?
 
@@ -72,6 +78,15 @@ extension PullRequestConversationView {
         /// 量标签行高用的 SwiftUI 宿主，第一次量时创建。
         private var labelSizing: NSHostingController<PullRequestLabelsRow>? = nil
 
+        /// 量事件行高用的 SwiftUI 宿主，第一次量时创建。
+        private var eventSizing: NSHostingController<PullRequestConversationEventRow>? = nil
+
+        /// 量代码评审卡片行高用的 SwiftUI 宿主，第一次量时创建。
+        private var reviewSizing: NSHostingController<PullRequestReviewThreadRow>? = nil
+
+        /// 用户手动展开的已解决代码评审线程编号集合。
+        private var expandedResolvedThreads: Set<String> = []
+
         /// 程序重建与恢复期间不改写选择与折叠的记忆。
         private var updating = false
 
@@ -89,6 +104,8 @@ extension PullRequestConversationView {
             let snapshot = Snapshot(
                 request: parent.request,
                 comments: parent.comments,
+                events: parent.events,
+                reviewThreads: parent.reviewThreads,
                 commits: parent.commits?.map(\.id),
                 canComment: parent.canComment,
                 canEditLabels: parent.session.canEditLabels,
@@ -96,6 +113,10 @@ extension PullRequestConversationView {
             )
 
             guard snapshot != self.snapshot else { return }
+
+            if self.snapshot?.request.id != parent.request.id {
+                expandedResolvedThreads = []
+            }
 
             self.snapshot = snapshot
 
@@ -107,6 +128,8 @@ extension PullRequestConversationView {
             roots = Self.nodes(
                 hasLabels: !parent.request.labels.isEmpty || snapshot.canEditLabels,
                 comments: parent.comments,
+                events: parent.events,
+                reviewThreads: parent.reviewThreads,
                 commits: parent.commits ?? []
             )
 
@@ -138,7 +161,7 @@ extension PullRequestConversationView {
 
             switch node.item {
             case .header: return 98
-            case .labels, .description, .comment: return measuredHeight(of: node.item)
+            case .labels, .description, .comment, .event, .reviewThread: return measuredHeight(of: node.item)
             case .group: return 34
             case .commit: return 24
             case .spacer: return 8
@@ -164,7 +187,7 @@ extension PullRequestConversationView {
             guard let node = item as? Node else { return nil }
 
             switch node.item {
-            case .header, .labels: return PullRequestConversationRowView(style: .plain)
+            case .header, .labels, .event, .reviewThread: return PullRequestConversationRowView(style: .plain)
             case .description, .comment, .addComment: return PullRequestConversationRowView(style: .separated)
             case .group: return PullRequestConversationRowView(style: .eventGroup)
             case .commit, .spacer: return PullRequestConversationRowView(style: .event)
@@ -190,8 +213,48 @@ extension PullRequestConversationView {
                 return Self.fill(outlineView.hostingView(row, identifier: "conversation-labels"))
 
             case .description, .comment:
-                let row = PullRequestConversationTextRow(session: parent.session, request: parent.request, item: node.item)
+                let key = node.item.key
+
+                let row = PullRequestConversationTextRow(
+                    session: parent.session,
+                    request: parent.request,
+                    item: node.item
+                ) { [weak self] in
+                    self?.invalidateHeight(for: key)
+                }
+
                 return Self.fill(outlineView.hostingView(row, identifier: "conversation-text"))
+
+            case .event(let group):
+                let key = node.item.key
+
+                let row = PullRequestConversationEventRow(
+                    session: parent.session,
+                    request: parent.request,
+                    group: group
+                ) { [weak self] in
+                    self?.invalidateHeight(for: key)
+                }
+
+                return Self.fill(outlineView.hostingView(row, identifier: "conversation-event"))
+
+            case .reviewThread(let thread):
+                let key = node.item.key
+
+                let row = PullRequestReviewThreadRow(
+                    session: parent.session,
+                    request: parent.request,
+                    thread: thread,
+                    externalExpanded: isReviewThreadExpanded(thread),
+                    onToggleExpanded: { [weak self] in
+                        self?.toggleReviewThread(thread.id, key: key)
+                    },
+                    onHeightChange: { [weak self] in
+                        self?.invalidateHeight(for: key)
+                    }
+                )
+
+                return Self.fill(outlineView.hostingView(row, identifier: "conversation-review"))
 
             case .group(let group):
                 let row = PullRequestCommitGroupRow(group: group)
@@ -252,17 +315,26 @@ extension PullRequestConversationView.Coordinator {
     private static func nodes(
         hasLabels: Bool,
         comments: [PullRequestComment],
+        events: [PullRequestEvent],
+        reviewThreads: [PullRequestReviewThread],
         commits: [HistoryCommit]
     ) -> [PullRequestConversationView.Node] {
         typealias Node = PullRequestConversationView.Node
 
-        let timeline = PullRequestConversationItem.timeline(comments: comments, commits: commits).map { item in
-            guard case .group(let group) = item else {
-                return Node(item)
-            }
+        let timeline = PullRequestConversationItem
+            .timeline(
+                comments: comments,
+                events: events,
+                reviewThreads: reviewThreads,
+                commits: commits
+            )
+            .map { item in
+                guard case .group(let group) = item else {
+                    return Node(item)
+                }
 
-            return Node(item, children: group.commits.map { Node(.commit($0)) } + [Node(.spacer(group.day))])
-        }
+                return Node(item, children: group.commits.map { Node(.commit($0)) } + [Node(.spacer(group.day))])
+            }
 
         return [Node(.header)] + (hasLabels ? [Node(.labels)] : []) + [Node(.description)] + timeline
             + [Node(.addComment)]
@@ -324,24 +396,102 @@ extension PullRequestConversationView.Coordinator {
         }
 
         // 同一种行共用一个 SwiftUI 宿主，换上这一行的内容按列宽量出高度
-        let fitting =
-            if case .labels = item {
-                Self.fittingHeight(
-                    of: PullRequestLabelsRow(session: parent.session, request: parent.request),
-                    in: &labelSizing,
-                    width: width
-                )
-            } else {
-                Self.fittingHeight(
-                    of: PullRequestConversationTextRow(session: parent.session, request: parent.request, item: item),
-                    in: &sizing,
-                    width: width
-                )
-            }
+        let fitting = fittingHeight(for: item, width: width)
 
         let height = max(1, ceil(fitting))
         heights[item.key] = height
         return height
+    }
+
+    /// 按行类型在对应测量宿主中量出视图在指定列宽下的理想高度。
+    private func fittingHeight(for item: PullRequestConversationItem, width: CGFloat) -> CGFloat {
+        switch item {
+        case .labels:
+            Self.fittingHeight(
+                of: PullRequestLabelsRow(session: parent.session, request: parent.request),
+                in: &labelSizing,
+                width: width
+            )
+
+        case .event(let group):
+            Self.fittingHeight(
+                of: PullRequestConversationEventRow(session: parent.session, request: parent.request, group: group),
+                in: &eventSizing,
+                width: width
+            )
+
+        case .reviewThread(let thread):
+            Self.fittingHeight(
+                of: PullRequestReviewThreadRow(
+                    session: parent.session,
+                    request: parent.request,
+                    thread: thread,
+                    externalExpanded: isReviewThreadExpanded(thread)
+                ),
+                in: &reviewSizing,
+                width: width
+            )
+
+        default:
+            Self.fittingHeight(
+                of: PullRequestConversationTextRow(session: parent.session, request: parent.request, item: item),
+                in: &sizing,
+                width: width
+            )
+        }
+    }
+
+    /// 返回指定代码评审线程当前是否应处于展开状态。
+    private func isReviewThreadExpanded(_ thread: PullRequestReviewThread) -> Bool {
+        !thread.isResolved || expandedResolvedThreads.contains(thread.id)
+    }
+
+    /// 切换已解决代码评审线程的展开状态，并刷新该行的单元格视图与高度。
+    private func toggleReviewThread(_ threadID: String, key: PullRequestConversationItem.Key) {
+        if expandedResolvedThreads.contains(threadID) {
+            expandedResolvedThreads.remove(threadID)
+        } else {
+            expandedResolvedThreads.insert(threadID)
+        }
+
+        heights[key] = nil
+
+        guard let outline, let node = roots.first(where: { $0.item.key == key }) else {
+            return
+        }
+
+        let row = outline.row(forItem: node)
+
+        guard row >= 0 else {
+            return
+        }
+
+        outline.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            outline.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+        }
+    }
+
+    /// 清除指定行的高度缓存并触发列表无动画重算行高。
+    private func invalidateHeight(for key: PullRequestConversationItem.Key) {
+        heights[key] = nil
+
+        guard let outline, let node = roots.first(where: { $0.item.key == key }) else {
+            return
+        }
+
+        let row = outline.row(forItem: node)
+
+        guard row >= 0 else {
+            return
+        }
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            outline.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+        }
     }
 
     /// 提交组默认展开，这个请求折叠过的保持折叠。

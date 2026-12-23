@@ -42,6 +42,23 @@ public enum PullRequestState: String, Sendable, Hashable {
     case merged
 }
 
+// MARK: - PullRequestConflictStatus
+
+/// 请求与目标分支合并时的代码冲突状态。
+public enum PullRequestConflictStatus: String, Sendable, Hashable {
+    /// 可以干净合并，没有代码冲突。
+    case clean
+
+    /// 与目标分支存在代码冲突。
+    case conflicts
+
+    /// 托管服务仍在后台计算合并状态。
+    case checking
+
+    /// 无法确定（如请求已关闭或已合并，或列表接口未提供合并字段）。
+    case unknown
+}
+
 // MARK: - PullRequestBranch
 
 /// 请求的一侧：所在项目、分支与提交。
@@ -149,6 +166,9 @@ public struct PullRequest: Sendable, Hashable, Identifiable {
     /// 托管服务算出的合并基准；GitHub 不提供，为 nil。
     public let mergeBase: String?
 
+    /// 请求与目标分支合并时的代码冲突状态。
+    public let conflictStatus: PullRequestConflictStatus
+
     /// 源分支在另一个项目里，即来自 Fork。
     public var isFromFork: Bool {
         source.project != target.project
@@ -169,7 +189,8 @@ public struct PullRequest: Sendable, Hashable, Identifiable {
         assignees: [HostingUser] = [],
         labels: [PullRequestLabel] = [],
         webURL: URL? = nil,
-        mergeBase: String? = nil
+        mergeBase: String? = nil,
+        conflictStatus: PullRequestConflictStatus = .unknown
     ) {
         self.id = id
         self.title = title
@@ -185,6 +206,7 @@ public struct PullRequest: Sendable, Hashable, Identifiable {
         self.labels = labels
         self.webURL = webURL
         self.mergeBase = mergeBase
+        self.conflictStatus = conflictStatus
     }
 }
 
@@ -207,6 +229,12 @@ public struct PullRequestComment: Sendable, Hashable, Identifiable {
     /// 最后更新的时间；托管服务没有给出时为 nil。
     public let updatedAt: Date?
 
+    /// 是否为代码 Review 行内或文件级评论。
+    public let isReviewComment: Bool
+
+    /// 所属讨论线程编号（GitLab 为十六进制讨论 ID，GitHub 通常为 nil）。
+    public let discussionID: String?
+
     /// 创建评论；解析与测试使用。
     ///
     /// - Parameters:
@@ -215,12 +243,24 @@ public struct PullRequestComment: Sendable, Hashable, Identifiable {
     ///   - body: 内容。
     ///   - createdAt: 发表的时间。
     ///   - updatedAt: 最后更新的时间。
-    public init(id: Int, author: HostingUser, body: String, createdAt: Date, updatedAt: Date? = nil) {
+    ///   - isReviewComment: 是否为代码 Review 行内或文件级评论。
+    ///   - discussionID: 所属讨论线程编号。
+    public init(
+        id: Int,
+        author: HostingUser,
+        body: String,
+        createdAt: Date,
+        updatedAt: Date? = nil,
+        isReviewComment: Bool = false,
+        discussionID: String? = nil
+    ) {
         self.id = id
         self.author = author
         self.body = body
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.isReviewComment = isReviewComment
+        self.discussionID = discussionID
     }
 }
 

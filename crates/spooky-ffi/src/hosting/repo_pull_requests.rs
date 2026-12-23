@@ -13,7 +13,7 @@ use crate::git::{
     FfiGitCommandResult, FfiGitExecutionError, FfiGitOperationSink, FfiGitRunner,
     wrap_operation_sink,
 };
-use crate::references::FfiReferenceError;
+use crate::references::{FfiReferenceError, FfiReferenceMergePreview};
 use crate::runtime::FfiCancelToken;
 
 use super::FfiHostingService;
@@ -179,6 +179,24 @@ pub async fn ffi_pr_checkout(
             cancel,
         )
         .await
+    })
+    .await
+}
+
+/// 预览把 `head` 并入 `base` 时的合并与冲突情况，不改动工作树。
+#[uniffi::export]
+pub async fn ffi_pr_preview_merge(
+    runner: Arc<FfiGitRunner>,
+    base: String,
+    head: String,
+    cancel_token: Arc<FfiCancelToken>,
+) -> Result<FfiReferenceMergePreview, FfiPullRequestRepositoryError> {
+    let cancel = cancel_token.inner();
+
+    run_pr_repo_task(runner.inner().clone(), move |core| async move {
+        hosting::preview_merge(&core, &base, &head, cancel)
+            .await
+            .map(Into::into)
     })
     .await
 }

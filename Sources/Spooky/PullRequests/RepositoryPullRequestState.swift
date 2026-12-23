@@ -114,6 +114,19 @@ final class RepositoryPullRequestState {
     /// 选中请求的评论。
     private(set) var comments: [PullRequestComment] = []
 
+    /// 选中请求的时间线事件记录。
+    private(set) var events: [PullRequestEvent] = []
+
+    /// 选中请求的代码评审线程。
+    private(set) var reviewThreads: [PullRequestReviewThread] = []
+
+    /// 各请求最新已知的合并冲突状态。
+    private(set) var conflictStatuses: [PullRequestID: PullRequestConflictStatus] = [:]
+
+    /// 列表请求冲突状态的后台懒加载管理器。
+    @ObservationIgnored
+    let conflictLoading = ConflictLoading()
+
     /// 正在读取详情。
     private(set) var isLoadingDetail = false
 
@@ -258,6 +271,7 @@ final class RepositoryPullRequestState {
         nextPage = nil
         selectedID = nil
         checks.close()
+        clearConflicts()
         clearDetail()
         load(runner: runner)
     }
@@ -299,6 +313,7 @@ final class RepositoryPullRequestState {
                 items += added
                 nextPage = result.nextPage
                 checks.loadStates(of: added, restarts: false, client: client, repository: location)
+                loadConflictStatuses(of: added, restarts: false, client: client)
             } catch {
                 guard let self, generation == request, !Task.isCancelled else { return }
                 report(error, location: nil)
@@ -404,6 +419,7 @@ final class RepositoryPullRequestState {
         failureError = nil
         selectedID = nil
         checks.close()
+        clearConflicts()
         clearDetail()
     }
 }
@@ -625,6 +641,7 @@ extension RepositoryPullRequestState {
             failure = nil
             failureError = nil
             checks.loadStates(of: result.items, restarts: true, client: client, repository: location)
+            loadConflictStatuses(of: result.items, restarts: true, client: client)
 
             // 选中的请求已不在列表里时清掉详情
             if let selectedID, !items.contains(where: { $0.id == selectedID }) {
@@ -651,23 +668,34 @@ extension RepositoryPullRequestState {
 
         detailTask = Task { [weak self, activities] in
             do {
-                // 详情与评论合成 Activity 里的一条记录
+                // 详情与完整讨论合成 Activity 里的一条记录
                 let loaded = try await activities.recordHosting(
                     operation: operation,
                     repository: runner.location
                 ) {
                     async let detail = client.pullRequest(id)
-                    async let comments = client.comments(on: id)
-                    return try await (detail, comments)
+                    async let discussion = client.discussion(of: id)
+                    return try await (detail, discussion)
                 }
 
                 guard let self, generation == request, selectedID == id else { return }
 
-                (detail, comments) = loaded
+                let (loadedDetail, discussion) = loaded
+
+                detail = loadedDetail
+                comments = discussion.comments
+                events = discussion.events
+                reviewThreads = discussion.reviewThreads
                 detailFailure = nil
                 detailRevision += 1
 
-                try await openComparison(loaded.0, runner: runner)
+                if loadedDetail.conflictStatus != .unknown {
+                    conflictStatuses[id] = loadedDetail.conflictStatus
+                }
+
+                replaceItemIfPresent(loadedDetail)
+
+                try await openComparison(loadedDetail, runner: runner)
             } catch {
                 guard let self, generation == request, selectedID == id, !Task.isCancelled else { return }
                 detailFailure = CoreFailure(error: error, opening: false, location: nil)
@@ -710,6 +738,8 @@ extension RepositoryPullRequestState {
         detailTask = nil
         detail = nil
         comments = []
+        events = []
+        reviewThreads = []
         isLoadingDetail = false
         isEditingLabels = false
         detailFailure = nil
@@ -760,5 +790,24 @@ extension RepositoryPullRequestState {
     private func markRejectedToken(_ error: any Error) {
         guard case HostingError.unauthorized = error, let account else { return }
         accounts.markNeedsReauthentication(account)
+    }
+
+    /// 供冲突状态扩展写入单个请求的冲突状态。
+    func storeConflictStatus(_ status: PullRequestConflictStatus, for id: PullRequestID) {
+        conflictStatuses[id] = status
+    }
+
+    /// 供冲突状态扩展清空缓存的冲突状态表。
+    func resetConflictStatuses() {
+        conflictStatuses = [:]
+    }
+
+    /// 若列表中已存在对应请求，则使用最新读取的详情同步刷新该项。
+    func replaceItemIfPresent(_ updated: PullRequest) {
+        guard let index = items.firstIndex(where: { $0.id == updated.id }) else {
+            return
+        }
+
+        items[index] = updated
     }
 }

@@ -65,7 +65,7 @@ struct LocalizationTests {
                 "load.title", "loadDetail.title", "description.title", "comment.title", "editComment.title",
                 "replyComment.title", "deleteComment.title", "deleteComment.message", "editDescription.title",
                 "editDescription.message", "editTitle.title", "editTitle.message", "archive.merged",
-                "createLabel.message",
+                "createLabel.message", "duplicate.checking", "duplicate.exists",
             ].map { prefix + $0 }
         }
 

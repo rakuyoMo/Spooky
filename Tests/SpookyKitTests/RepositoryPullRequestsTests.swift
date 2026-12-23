@@ -71,6 +71,48 @@ struct RepositoryPullRequestsTests {
         #expect(gitError?.exitCode == 128)
     }
 
+    /// 验证 `previewMerge` 覆盖无变化、干净合并与真实代码冲突三种情况。
+    @Test("RepositoryPullRequests previewMerge 覆盖无变化、干净合并与冲突")
+    func previewMergeCoversUnchangedCleanAndConflicts() async throws {
+        let temporary = try TemporaryRepository()
+        defer { temporary.remove() }
+
+        try await temporary.initialize()
+        let runner = temporary.runner
+        let pulls = RepositoryPullRequests(runner: runner)
+        let sharedURL = temporary.directory.appending(path: "shared.txt")
+        let extraURL = temporary.directory.appending(path: "extra.txt")
+
+        // 基线提交
+        try Data("base\n".utf8).write(to: sharedURL)
+        _ = try await runner.run(["add", "shared.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "base"])
+
+        // 1. 相同分支时返回 unchanged
+        #expect(try await pulls.previewMerge(base: "main", head: "main") == .unchanged)
+
+        // 2. 新增互不冲突的文件分支返回 clean
+        _ = try await runner.run(["switch", "-q", "-c", "clean-branch"])
+        try Data("extra\n".utf8).write(to: extraURL)
+        _ = try await runner.run(["add", "extra.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "clean"])
+
+        #expect(try await pulls.previewMerge(base: "main", head: "clean-branch") == .clean)
+
+        // 3. 在 main 与 conflict-branch 修改同一文件同一行产生真实冲突
+        _ = try await runner.run(["switch", "-q", "main"])
+        try Data("main-change\n".utf8).write(to: sharedURL)
+        _ = try await runner.run(["add", "shared.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "main-change"])
+
+        _ = try await runner.run(["switch", "-q", "-c", "conflict-branch", "clean-branch"])
+        try Data("branch-change\n".utf8).write(to: sharedURL)
+        _ = try await runner.run(["add", "shared.txt"])
+        _ = try await runner.run(["commit", "-q", "-m", "conflict-change"])
+
+        #expect(try await pulls.previewMerge(base: "main", head: "conflict-branch") == .conflicts(["shared.txt"]))
+    }
+
     /// 验证请求仓库错误与部分导出失败到 ``CoreFailure`` 的分类与诊断保留。
     @Test("PullRequest 与 RevisionExportFailure 的 CoreFailure 分类")
     func coreFailureClassification() {
