@@ -93,6 +93,7 @@ let package = Package(
             dependencies: ["SpookyCoreFFI"],
             path: "Generated/SpookyCoreBindings",
             linkerSettings: [
+                .linkedFramework("CoreServices"),
                 .linkedFramework("Security"),
                 .linkedFramework("SystemConfiguration"),
             ]

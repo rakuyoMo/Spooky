@@ -17,6 +17,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 getrandom = "0.4.4"
 libc = "0.2.191"
 memchr = "2.8.4"
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "system-proxy", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 rustls-graviola = "0.4"

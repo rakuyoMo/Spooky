@@ -28,6 +28,7 @@ pub mod submodules;
 pub mod svn;
 pub mod sync;
 pub mod undo;
+pub mod watcher;
 pub mod working_copy;
 
 pub use callback::*;
@@ -56,4 +57,5 @@ pub use submodules::*;
 pub use svn::*;
 pub use sync::*;
 pub use undo::*;
+pub use watcher::*;
 pub use working_copy::*;
