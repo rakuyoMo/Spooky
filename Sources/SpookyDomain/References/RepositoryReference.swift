@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - ReferenceDivergence
 
@@ -229,8 +230,7 @@ public struct ReferenceSnapshot: Sendable, Equatable {
 public enum ReferenceURLValidator {
     /// 判断远端地址是否满足非空、无首尾空白、不以 `-` 开头且不含控制字符的约束。
     public static func isValid(_ url: String) -> Bool {
-        let trimmed = url.trimmingCharacters(in: .whitespaces)
-        return !trimmed.isEmpty && trimmed == url && !url.hasPrefix("-")
-            && !url.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
+        // swiftformat:disable:next acronyms
+        navigationIsValidReferenceUrl(url: url)
     }
 }

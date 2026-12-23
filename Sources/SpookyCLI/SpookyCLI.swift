@@ -224,40 +224,45 @@ struct CLIRequest {
 
     /// 生成并用 App 的真实链接解析器验证最终链接。
     func url(repositoryRoot: String) throws -> URL {
-        var components = URLComponents()
-        components.scheme = SpookyURL.scheme
-        components.host = "open"
-
-        var queryItems = [URLQueryItem(name: "repository", value: repositoryRoot)]
-
-        switch destination {
-        case .view(let view):
-            queryItems.append(URLQueryItem(name: "view", value: view))
-
-        case .branch(let branch):
-            queryItems.append(URLQueryItem(name: "branch", value: branch))
-
-        case .commit(let commit):
-            queryItems.append(URLQueryItem(name: "commit", value: commit))
-
-        case nil:
-            break
-        }
-
-        components.queryItems = queryItems
-
-        guard let url = components.url, SpookyURL(url) != nil else {
+        // 只接受本机绝对路径（含 POSIX、Windows 盘符与 UNC 路径），避免生成带相对路径的链接
+        guard case .local(let path) = RepositoryLocation(displayPath: repositoryRoot) else {
             throw CLIError.invalidLink
         }
 
-        return url
+        let mappedDestination: RepositoryDestination?
+
+        switch destination {
+        case .view(let view):
+            guard let parsed = RepositoryDestination(parameters: ["view": [view]]) else {
+                throw CLIError.invalidLink
+            }
+
+            mappedDestination = parsed
+
+        case .branch(let branch):
+            mappedDestination = .history(references: ["refs/heads/" + branch])
+
+        case .commit(let commit):
+            mappedDestination = .commit(commit)
+
+        case nil:
+            mappedDestination = nil
+        }
+
+        let link = SpookyURL.open(.local(path: path), mappedDestination)
+
+        do {
+            return try link.validatedURL()
+        } catch {
+            throw CLIError.invalidLink
+        }
     }
 }
 
 // MARK: - CLIError
 
 /// 命令行输入、链接构造或 App 启动失败。
-enum CLIError: LocalizedError {
+enum CLIError: LocalizedError, Equatable {
     /// 视图选择器不能同时指定多个。
     case conflictingDestination
 

@@ -1,4 +1,35 @@
 import Foundation
+import SpookyCoreBindings
+
+// MARK: - ViewReferenceError
+
+/// 解析视图引用失败时返回的结构化错误类别。
+public enum ViewReferenceError: Error, Equatable, Sendable {
+    /// 输入包含非法空白、控制字符或格式错误的百分号编码。
+    case malformedReference
+
+    /// 引用前缀既不是 `repositories` 也不是 `repository`。
+    case unknownKind
+
+    /// 仓库位置缺失或格式非法。
+    case invalidLocation
+
+    /// 视图名称未知或缺少必需参数。
+    case invalidDestination
+
+    /// 从 Rust UniFFI 错误类型还原领域层错误。
+    package init(ffi: FfiViewReferenceError) {
+        switch ffi {
+        case .MalformedReference: self = .malformedReference
+
+        case .UnknownKind: self = .unknownKind
+
+        case .InvalidLocation: self = .invalidLocation
+
+        case .InvalidDestination: self = .invalidDestination
+        }
+    }
+}
 
 // MARK: - ViewReference
 
@@ -14,73 +45,56 @@ public enum ViewReference: Hashable, Sendable {
     /// 一个仓库里的视图。
     case repository(RepositoryLocation, RepositoryDestination)
 
-    /// 文字形式的路径部分。
-    private enum Kind: String {
-        /// 仓库管理。
-        case repositories
+    /// 文字形式，可以存进窗口恢复的状态，也可以由 `parse(_:)` 或 `init?(string:)` 解析回来。
+    public var string: String {
+        if case .repositories = self {
+            return "repositories"
+        }
 
-        /// 仓库里的视图。
-        case repository
+        return viewReferenceEncode(reference: ffiValue)
     }
 
-    /// 查询参数里放得下而不必转义的字符：`&`、`=`、`+`、`#` 会改变查询的结构，一律转义。
-    private static let allowed: CharacterSet = {
-        var characters = CharacterSet.urlQueryAllowed
-        characters.remove(charactersIn: "&=+#")
-        return characters
-    }()
-
-    /// 文字形式，可以存进窗口恢复的状态，也可以由 `init?(string:)` 解析回来。
-    public var string: String {
+    /// 转为 Rust UniFFI 导出的视图引用枚举。
+    package var ffiValue: FfiViewReference {
         switch self {
         case .repositories:
-            return Kind.repositories.rawValue
+            .repositories
 
         case .repository(let location, let destination):
-            let kind = location.host == nil && LocalPath(location.path).hasDriveRoot ? [("locationKind", "local")] : []
-            let parameters = [("location", location.displayPath)] + kind + destination.parameters
+            .repository(location: location.ffiValue, destination: destination.ffiValue)
+        }
+    }
 
-            let query = parameters
-                .map { name, value in
-                    name + "=" + (value.addingPercentEncoding(withAllowedCharacters: Self.allowed) ?? value)
-                }
-                .joined(separator: "&")
+    /// 从 Rust UniFFI 导出的视图引用还原领域模型。
+    package init(ffi: FfiViewReference) {
+        switch ffi {
+        case .repositories:
+            self = .repositories
 
-            return Kind.repository.rawValue + "?" + query
+        case .repository(let location, let destination):
+            self = .repository(RepositoryLocation(ffi: location), RepositoryDestination(ffi: destination))
         }
     }
 
     /// 解析文字形式；种类、位置或视图无法识别，或视图缺少必需的参数时返回 nil。
     public init?(string: String) {
-        guard
-            let components = URLComponents(string: string),
-            let kind = Kind(rawValue: components.path)
-        else { return nil }
+        guard let parsed = try? Self.parse(string) else {
+            return nil
+        }
 
-        switch kind {
-        case .repositories:
-            self = .repositories
+        self = parsed
+    }
 
-        case .repository:
-            // 同名参数可以出现多次，如历史选中的多个引用
-            let parameters = (components.queryItems ?? []).reduce(into: [String: [String]]()) { result, item in
-                if let value = item.value {
-                    result[item.name, default: []].append(value)
-                }
-            }
-
-            guard
-                let location = parameters["location"]?.first.flatMap({
-                    RepositoryLocation(
-                        displayPath: $0,
-                        kind: parameters["locationKind"]?.first.flatMap(RepositoryLocation.Kind.init(rawValue:)),
-                        legacyPOSIX: true
-                    )
-                }),
-                let destination = RepositoryDestination(parameters: parameters)
-            else { return nil }
-
-            self = .repository(location, destination)
+    /// 解析文字形式；格式、前缀、位置或视图参数非法时抛出结构化 ``ViewReferenceError``。
+    ///
+    /// - Parameter string: 待解析的视图引用文本。
+    public static func parse(_ string: String) throws(ViewReferenceError) -> Self {
+        do {
+            return try Self(ffi: viewReferenceParse(input: string))
+        } catch let error as FfiViewReferenceError {
+            throw ViewReferenceError(ffi: error)
+        } catch {
+            throw .malformedReference
         }
     }
 }
@@ -128,113 +142,60 @@ public enum RepositoryDestination: Hashable, Sendable {
     /// 某个版本的文件原文或逐行追溯；`revision` 为 nil 时跟随 HEAD。
     case file(path: String, revision: String?, mode: FileContentMode)
 
-    /// 文字形式里的视图名。
-    private enum Name: String {
-        /// 工作区。
-        case workingCopy
-
-        /// 历史。
-        case history
-
-        /// 提交整页详情。
-        case commit
-
-        /// 储藏。
-        case stashes
-
-        /// 引用日志。
-        case reflog
-
-        /// Pull Request 或 Merge Request。
-        case pullRequests
-
-        /// 分支整理。
-        case branchesReview
-
-        /// 仓库设置。
-        case settings
-
-        /// 远端设置。
-        case remote
-
-        /// 子模块。
-        case submodule
-
-        /// 工作树。
-        case worktree
-
-        /// 文件历史。
-        case fileHistory
-
-        /// 文件原文与逐行追溯。
-        case file
-    }
-
-    /// 写进文字形式的参数，视图名在前。
-    fileprivate var parameters: [(String, String)] {
+    /// 转为 Rust UniFFI 导出的目标视图枚举。
+    package var ffiValue: FfiNavRepositoryDestination {
         switch self {
         case .workingCopy:
-            [("view", Name.workingCopy.rawValue)]
+            .workingCopy
 
         case .history(let references):
-            [("view", Name.history.rawValue)] + references.map { ("ref", $0) }
+            .history(references: references)
 
         case .commit(let commit):
-            [("view", Name.commit.rawValue), ("commit", commit)]
+            .commit(commit: commit)
 
         case .stashes:
-            [("view", Name.stashes.rawValue)]
+            .stashes
 
         case .reflog:
-            [("view", Name.reflog.rawValue)]
+            .reflog
 
         case .pullRequests:
-            [("view", Name.pullRequests.rawValue)]
+            .pullRequests
 
         case .branchesReview:
-            [("view", Name.branchesReview.rawValue)]
+            .branchesReview
 
         case .settings:
-            [("view", Name.settings.rawValue)]
+            .settings
 
         case .remote(let name):
-            [("view", Name.remote.rawValue), ("remote", name)]
+            .remote(name: name)
 
         case .submodule(let path):
-            [("view", Name.submodule.rawValue), ("path", path)]
+            .submodule(path: path)
 
         case .worktree(let path):
-            [("view", Name.worktree.rawValue), ("path", path)]
+            .worktree(path: path)
 
         case .fileHistory(let path):
-            [("view", Name.fileHistory.rawValue), ("path", path)]
+            .fileHistory(path: path)
 
         case .file(let path, let revision, let mode):
-            [("view", Name.file.rawValue), ("path", path)]
-                + (revision.map { [("revision", $0)] } ?? [])
-                + [("mode", mode == .blame ? "blame" : "raw")]
+            .file(path: path, revision: revision, mode: mode.ffiValue)
         }
     }
 
-    /// 从解析出的参数还原视图；视图名无法识别或缺少必需的参数时返回 nil。
-    public init?(parameters: [String: [String]]) {
-        guard let name = parameters["view"]?.first.flatMap(Name.init(rawValue:)) else {
-            return nil
-        }
-
-        let value: (String) -> String? = { key in
-            parameters[key]?.first.flatMap { $0.isEmpty ? nil : $0 }
-        }
-
-        switch name {
+    /// 从 Rust UniFFI 导出的目标视图还原领域模型。
+    package init(ffi: FfiNavRepositoryDestination) {
+        switch ffi {
         case .workingCopy:
             self = .workingCopy
 
-        case .history:
-            self = .history(references: (parameters["ref"] ?? []).filter { !$0.isEmpty }.sorted())
+        case .history(let references):
+            self = .history(references: references)
 
-        case .commit:
-            guard let commit = value("commit") else { return nil }
+        case .commit(let commit):
             self = .commit(commit)
 
         case .stashes:
@@ -252,25 +213,55 @@ public enum RepositoryDestination: Hashable, Sendable {
         case .settings:
             self = .settings
 
-        case .remote:
-            guard let remote = value("remote") else { return nil }
-            self = .remote(remote)
+        case .remote(let name):
+            self = .remote(name)
 
-        case .submodule:
-            guard let path = value("path") else { return nil }
+        case .submodule(let path):
             self = .submodule(path: path)
 
-        case .worktree:
-            guard let path = value("path") else { return nil }
+        case .worktree(let path):
             self = .worktree(path: path)
 
-        case .fileHistory:
-            guard let path = value("path") else { return nil }
+        case .fileHistory(let path):
             self = .fileHistory(path: path)
 
-        case .file:
-            guard let path = value("path") else { return nil }
-            self = .file(path: path, revision: value("revision"), mode: value("mode") == "blame" ? .blame : .raw)
+        case .file(let path, let revision, let mode):
+            self = .file(path: path, revision: revision, mode: FileContentMode(ffi: mode))
+        }
+    }
+
+    /// 从解析出的参数还原视图；视图名无法识别或缺少必需的参数时返回 nil。
+    public init?(parameters: [String: [String]]) {
+        let items = parameters.map { key, values in
+            FfiKeyValues(key: key, values: values)
+        }
+
+        guard let destination = navigationDestinationFromParameters(parameters: items) else {
+            return nil
+        }
+
+        self.init(ffi: destination)
+    }
+}
+
+// MARK: - FileContentMode + FFI
+
+extension FileContentMode {
+    /// 转为 Rust UniFFI 导出的文件内容模式枚举。
+    fileprivate var ffiValue: FfiNavFileContentMode {
+        switch self {
+        case .raw: .raw
+
+        case .blame: .blame
+        }
+    }
+
+    /// 从 Rust UniFFI 导出的文件内容模式还原领域模型。
+    fileprivate init(ffi: FfiNavFileContentMode) {
+        switch ffi {
+        case .raw: self = .raw
+
+        case .blame: self = .blame
         }
     }
 }

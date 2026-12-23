@@ -14,6 +14,7 @@ struct HelpTests {
     func redaction() {
         let text = """
             /Users/alice/Projects/app 打开失败；/Users/bob/x
+            linux:/home/bob/x windows:C:\\Users\\bob\\x
             git@github.com:me/app.git https://alice:s3cret@example.invalid/a.git
             token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 from 192.168.1.20, Git 2.41.0, alice wrote it
             """
@@ -22,6 +23,8 @@ struct HelpTests {
 
         #expect(redacted.contains("~/Projects/app"))
         #expect(redacted.contains("/Users/<user>/x"))
+        #expect(redacted.contains("/home/<user>/x"))
+        #expect(redacted.contains(#"C:\Users\<user>\x"#))
         #expect(redacted.contains("<email>:me/app.git"))
         #expect(redacted.contains("https://<credentials>@example.invalid"))
         #expect(redacted.contains("token <token>"))

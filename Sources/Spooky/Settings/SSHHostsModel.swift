@@ -4,7 +4,7 @@ import SpookyMacAdapters
 
 // MARK: - SSHHostsModel
 
-/// SSH Hosts 页的状态：读出的 SSH 配置、选中的别名与最近一次读写失败。
+/// SSH Hosts 页的状态：经 ``SSHHostsStore`` 桥接至 Rust 状态机，维护读出的 SSH 配置、选中的别名与最近一次读写失败。
 ///
 /// 配置文件也由终端里的 SSH 与别的程序读写：修改按列表里的位置找别名，写入前核对文件还是修改所依据的内容。
 @MainActor
@@ -25,38 +25,38 @@ final class SSHHostsModel {
     /// 最近一次读出的配置。
     private(set) var file = SSHConfigFile()
 
-    /// 选中的别名在列表里的位置。
-    var selection: Int? = nil
+    /// 选中的别名在列表里的位置；界面改动时同步给 Rust 状态机。
+    var selection: Int? = nil {
+        didSet {
+            guard !isApplyingSnapshot, selection != oldValue else {
+                return
+            }
+
+            store.setSelection(selection)
+        }
+    }
 
     /// 最近一次读写失败；成功读写后清空。
     private(set) var failure: Failure? = nil
 
-    /// 配置文件的位置。
-    private let url: URL
+    /// 跨平台 Rust SSH Hosts 状态存储。
+    private let store: SSHHostsStore
+
+    /// 正在将 Rust 快照写回可观察属性时置真，避免触发冗余 FFI 同步。
+    private var isApplyingSnapshot = false
 
     /// 创建状态。
     ///
     /// - Parameter url: 配置文件的位置；测试传入临时文件。
     init(url: URL = SSHConfigFile.userFile) {
-        self.url = url
+        store = SSHHostsStore(url: url)
     }
 
     /// 读出文件；失败时保留上一次的内容并记下原因。
     ///
     /// 内容变了时取消选中：同一位置上可能已经是另一个别名。
     func reload() {
-        do {
-            let read = try SSHConfigFile(contentsOf: url)
-
-            if read != file {
-                selection = nil
-            }
-
-            file = read
-            failure = nil
-        } catch {
-            failure = .read(error.localizedDescription)
-        }
+        apply(store.reload())
     }
 
     /// 把一次修改写进文件。
@@ -69,28 +69,56 @@ final class SSHHostsModel {
     /// - Returns: 是否已写入。
     @discardableResult
     func save(from listed: SSHConfigFile, _ change: (inout SSHConfigFile) -> Void) -> Bool {
-        reload()
+        let prepared = store.prepareSave(from: listed)
+        apply(prepared.snapshot)
 
-        guard failure == nil else {
-            return false
-        }
-
-        guard file == listed else {
-            failure = .changed
+        guard prepared.allowed else {
             return false
         }
 
         var edited = file
         change(&edited)
 
-        do {
-            try edited.write(to: url)
-            file = edited
-        } catch {
-            failure = .write(error.localizedDescription)
-            return false
+        let committed = store.commitWrite(edited)
+        apply(committed.snapshot)
+
+        return committed.written
+    }
+
+    /// 将服务层快照同步至可观察属性。
+    private func apply(_ snapshot: SSHHostsStore.Snapshot) {
+        isApplyingSnapshot = true
+        defer { isApplyingSnapshot = false }
+
+        if file != snapshot.file {
+            file = snapshot.file
         }
 
-        return true
+        if selection != snapshot.selection {
+            selection = snapshot.selection
+        }
+
+        let mappedFailure = Self.mapFailure(snapshot.failure)
+
+        if failure != mappedFailure {
+            failure = mappedFailure
+        }
+    }
+}
+
+// MARK: - Helpers
+
+extension SSHHostsModel {
+    /// 将服务层失败状态映射为界面层枚举。
+    private static func mapFailure(_ failure: SSHHostsStore.Failure?) -> Failure? {
+        switch failure {
+        case .read(let message): .read(message)
+
+        case .write(let message): .write(message)
+
+        case .changed: .changed
+
+        case nil: nil
+        }
     }
 }

@@ -254,25 +254,7 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         let openings = files.isEmpty ? [] : openFiles(files)
 
         for url in urls where !url.isFileURL {
-            guard let request = SpookyURL(url) else {
-                // 链接不是从哪个窗口发起的，提示是应用级的模态窗口
-                DialogWindow.present(on: nil) { Self.invalidLinkNotice(for: url, close: $0) }
-                continue
-            }
-
-            switch request {
-            case .open(let location, let destination):
-                // 一个窗口都没有时先开一个，打开中的状态与服务器的询问显示在里面，打开后仓库也显示在这里
-                let source = activeWindow ?? (windows.isEmpty ? makeWindow() : nil)
-                source?.showWindow(nil)
-
-                openRepository(at: location, from: source, inNewWindow: false, showing: destination)
-
-            case .clone(let remote):
-                let controller = activeWindow ?? makeWindow()
-                controller.showWindow(nil)
-                controller.presentClone(url: remote)
-            }
+            openExternalURL(url)
         }
 
         return openings
@@ -415,6 +397,33 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
 // MARK: - Repository Opening
 
 extension SpookyApplicationController {
+    /// 解析并分发单条外部链接（`spooky://` 或 GitHub Desktop）；无效链接弹出提示窗口。
+    private func openExternalURL(_ url: URL) {
+        let request: SpookyURL
+
+        do {
+            request = try SpookyURL.parse(url)
+        } catch {
+            // 链接不是从哪个窗口发起的，提示是应用级的模态窗口
+            DialogWindow.present(on: nil) { Self.invalidLinkNotice(for: url, close: $0) }
+            return
+        }
+
+        switch request {
+        case .open(let location, let destination):
+            // 一个窗口都没有时先开一个，打开中的状态与服务器的询问显示在里面，打开后仓库也显示在这里
+            let source = activeWindow ?? (windows.isEmpty ? makeWindow() : nil)
+            source?.showWindow(nil)
+
+            openRepository(at: location, from: source, inNewWindow: false, showing: destination)
+
+        case .clone(let remote):
+            let controller = activeWindow ?? makeWindow()
+            controller.showWindow(nil)
+            controller.presentClone(url: remote)
+        }
+    }
+
     /// 验证后按规范根路径去重；显式新窗口打开跳过去重。
     ///
     /// - Parameters:
