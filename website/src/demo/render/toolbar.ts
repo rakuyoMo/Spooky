@@ -6,10 +6,10 @@ import type { RenderContext } from './context.ts';
 import { button, esc, icon, shortRef } from './format.ts';
 
 /**
- * 工具栏：后退、前进与窗口标题排在中间一栏上方，后面接 Finder、终端、获取、拉取、推送等按钮；
+ * 工具栏：后退、前进与窗口标题排在左侧，后面接 Finder、终端、获取、拉取、推送等按钮；
  * 极窄版式里书签按钮排在后退前面。
  *
- * 标题后面的按钮排不下时按 App 的顺序收进末尾的 »：`data-regular` 是一项在常规版式里留在工具栏上的最小窗口宽度，
+ * 标题后面的按钮排不下时按 App 的顺序收进末尾的 »：`data-regular` 是一项在常规三栏版式里留在工具栏上的最小窗口宽度，
  * `data-narrow` 是它在极窄版式里的最小窗口宽度，`none` 表示极窄版式里一直收着。这些宽度量自 App。
  */
 
@@ -82,12 +82,7 @@ export function renderTitle(context: RenderContext): string {
     );
 }
 
-/**
- * 标题后面的按钮。
- *
- * `sd-spread` 标出 App 的工具栏里前面有一段伸缩空白的项：按钮都排得下时，各组之间平分余下的宽度。
- * 常规版式里中间的几组收起后，安全强推与新建分支挨在一起，`sd-join-end` 与 `sd-join-start` 让两块底连成一块。
- */
+/** 标题后面的按钮：所有可见按钮组、» 与搜索框统一贴右，各组之间留固定空白。 */
 export function renderActions(context: RenderContext): string {
     const { state, text, ui } = context;
 
@@ -141,23 +136,23 @@ export function renderActions(context: RenderContext): string {
     const historySearch = isHistory && ui.historySearchOpen ? renderHistoryFileSearch(context) : '';
 
     return (
-        `<div class="sd-glass sd-cluster sd-spread" data-narrow="645">` +
+        `<div class="sd-glass sd-cluster" data-narrow="645">` +
         `${tool('finder', 'unavailable', 'finder', 'toolbar.finder')}` +
-        `<span class="sd-tool-slot" data-narrow="688">` +
+        `<span class="sd-tool-slot" data-narrow="690">` +
         `${tool('terminal', 'unavailable', 'terminal', 'toolbar.terminal')}</span></div>` +
-        `<div class="sd-glass sd-capsule" data-regular="980" data-narrow="585">${fetch}` +
+        `<div class="sd-glass sd-capsule" data-regular="890" data-narrow="590">${fetch}` +
         `${tool('pull', 'unavailable', 'pull', 'sync.pull')}${tool('push', 'push', 'push', 'sync.push', 'push')}</div>` +
-        `<div class="sd-glass sd-round sd-join-end" data-narrow="735">` +
+        `<div class="sd-glass sd-round" data-narrow="735">` +
         `${tool('forcePush', 'unavailable', 'forcePush', 'toolbar.forcePush')}</div>` +
-        `<div class="sd-glass sd-capsule sd-spread" data-regular="1070" data-narrow="none">` +
+        `<div class="sd-glass sd-capsule" data-regular="980" data-narrow="none">` +
         `${tool('applyStash', 'unavailable', 'trayDown', 'toolbar.applyStash')}` +
         `${tool('saveStash', 'unavailable', 'trayUp', 'toolbar.saveStash')}</div>` +
-        `<div class="sd-glass sd-cluster sd-spread sd-join-start" data-narrow="none">` +
+        `<div class="sd-glass sd-cluster" data-narrow="none">` +
         `${tool('createBranch', 'unavailable', 'createBranch', 'toolbar.createBranch')}` +
-        `<span class="sd-tool-slot" data-regular="1080">` +
+        `<span class="sd-tool-slot" data-regular="980">` +
         `${tool('refresh', 'unavailable', 'refresh', 'action.refresh')}</span></div>` +
         `<div class="sd-glass sd-round sd-more">${more}</div>` +
-        `<div class="sd-glass sd-round sd-spread sd-search">${search}${historySearch}</div>`
+        `<div class="sd-glass sd-round sd-search">${search}${historySearch}</div>`
     );
 }
 

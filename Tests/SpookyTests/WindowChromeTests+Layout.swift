@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Synchronization
 import Testing
 import TestSupport
 
@@ -67,7 +66,7 @@ extension WindowChromeTests {
         #expect(try !isStacked())
         #expect(firstWidths() == [400, 400])
 
-        // 收到最窄：侧边栏换成视图导航，列表与详情上下排列，跟随内层分栏的分隔符隐藏
+        // 收到最窄：侧边栏换成视图导航，列表与详情上下排列
         window.setContentSize(NSSize(width: RepositoryWindowLayout.narrowMinimumWidth, height: 700))
 
         let content = try #require(controller.overlayContent)
@@ -76,7 +75,6 @@ extension WindowChromeTests {
         #expect(window.contentViewController === content)
         #expect(controller.outerSplit == nil)
         #expect(try isStacked())
-        #expect(Self.item(RepositoryToolbar.detailSeparator, in: controller)?.isHidden ?? true)
         #expect(session.activeView == .workingCopy)
         #expect(session.selectedIDs == [row])
         #expect(session.commitSubject == "draft")
@@ -193,7 +191,6 @@ extension WindowChromeTests {
     private static func expectRegularSidebarToggle(in controller: RepositoryWindowController) async throws {
         let toggle = try #require(Self.item(RepositoryToolbar.sidebarToggle, in: controller))
         let window = try #require(controller.window)
-        let outer = try #require(controller.outerSplit)
         let inner = try #require(controller.innerSplit)
         let menuItem = NSMenuItem(
             title: "",
@@ -209,19 +206,10 @@ extension WindowChromeTests {
         controller.toggleSidebarVisibility()
         await until { controller.outerSplit?.splitViewItems.first?.isCollapsed ?? false }
 
-        let detailSeparator = try #require(
-            Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
-        )
-
         #expect(controller.validateUserInterfaceItem(menuItem))
         #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
-        #expect(detailSeparator.isHidden)
-        #expect(detailSeparator.splitView === outer.splitView)
-        #expect(detailSeparator.dividerIndex == 1)
 
-        try Self.expectHiddenSeparatorStable(detailSeparator, duringResizeOf: inner, in: window)
-
-        // 再次调用恢复展开，复用原分栏和当前编辑控件，并恢复对内层第一条分隔线的跟踪。
+        // 再次调用恢复展开，复用原分栏和当前编辑控件。
         controller.toggleSidebarVisibility()
         await until { !(controller.outerSplit?.splitViewItems.first?.isCollapsed ?? true) }
 
@@ -231,34 +219,22 @@ extension WindowChromeTests {
         window.contentView?.layoutSubtreeIfNeeded()
 
         #expect(controller.innerSplit === inner)
-        #expect(!detailSeparator.isHidden)
-        #expect(detailSeparator.splitView === inner.splitView)
-        #expect(detailSeparator.dividerIndex == 0)
         #expect(controller.workingCopySplit === inner)
 
-        try Self.expectToolbarStableWithNarrowDetail(
-            controller,
-            window: window,
-            split: inner,
-            separator: detailSeparator
-        )
+        try Self.expectToolbarIndependentOfDetailWidth(controller, window: window)
 
-        // 切到悬浮时先解开内层跟踪，即使保留展开状态也不让标题栏跟着悬浮容器里的分栏。
+        // 切到悬浮时保留展开状态并保持工具栏与内层分栏解耦。
         controller.sidebarDefaults.set(SidebarPresentation.floating.rawValue, forKey: SidebarPresentation.key)
         controller.applySidebarPresentation()
         #expect(controller.overlayContent != nil)
         #expect(controller.isSidebarShown)
-        #expect(detailSeparator.isHidden)
-        #expect(detailSeparator.splitView === outer.splitView)
 
         controller.setSidebarShown(false)
-        try Self.expectHiddenSeparatorStable(detailSeparator, duringResizeOf: inner, in: window)
-
         controller.sidebarDefaults.set(SidebarPresentation.fixed.rawValue, forKey: SidebarPresentation.key)
         controller.applySidebarPresentation()
         controller.setSidebarShown(true)
 
-        // 历史视图往返也保留内层分栏并恢复跟踪。
+        // 历史视图往返也保留内层分栏。
         controller.showHistory()
         let historyInner = try #require(controller.innerSplit)
         controller.toggleSidebarVisibility()
@@ -268,40 +244,7 @@ extension WindowChromeTests {
 
         window.contentView?.layoutSubtreeIfNeeded()
 
-        let historySeparator = try #require(
-            Self.item(RepositoryToolbar.detailSeparator, in: controller) as? NSTrackingSeparatorToolbarItem
-        )
-
-        #expect(!historySeparator.isHidden)
-        #expect(historySeparator.splitView === historyInner.splitView)
         #expect(controller.historySplit === historyInner)
-    }
-
-    /// 内层连续改变尺寸，隐藏的分隔符仍停在原目标，工具栏收不到重复的显隐写入。
-    private static func expectHiddenSeparatorStable(
-        _ separator: NSTrackingSeparatorToolbarItem,
-        duringResizeOf inner: NSSplitViewController,
-        in window: NSWindow
-    ) throws {
-        let tracked = separator.splitView
-        let divider = separator.dividerIndex
-        let writes = Mutex(0)
-        let observation = separator.observe(\.isHidden) { _, _ in
-            writes.withLock { $0 += 1 }
-        }
-        defer { observation.invalidate() }
-
-        let width = inner.splitView.bounds.width
-
-        for fraction in [0.4, 0.6, 0.5, 0.65] {
-            inner.splitView.setPosition(width * fraction, ofDividerAt: 0)
-            window.layoutIfNeeded()
-        }
-
-        #expect(separator.isHidden)
-        #expect(separator.splitView === tracked)
-        #expect(separator.dividerIndex == divider)
-        #expect(writes.withLock { $0 } == 0)
     }
 
     /// 极窄版式隐藏工具栏收起侧边栏按钮，经动作切换浮层侧边栏时菜单项标题随之变化。
@@ -333,51 +276,89 @@ extension WindowChromeTests {
         #expect(menuItem.title == AppLocalization.text("menu.showSidebar"))
     }
 
-    /// 固定窗口宽度拖窄详情区时，工具栏按钮的显示与优先级保持稳定。
-    private static func expectToolbarStableWithNarrowDetail(
+    /// 固定窗口宽度下，工具栏在三栏（工作区、两栏 Diff、历史）与两栏（折叠侧边栏、悬浮侧边栏）中均不受内层详情区窄 / 宽影响。
+    private static func expectToolbarIndependentOfDetailWidth(
         _ controller: RepositoryWindowController,
-        window: NSWindow,
-        split: NSSplitViewController,
-        separator: NSTrackingSeparatorToolbarItem
+        window: NSWindow
     ) throws {
-        let identifiers = [RepositoryToolbar.sync, RepositoryToolbar.finder, RepositoryToolbar.terminal]
-        let states = identifiers.compactMap { identifier in
-            Self.item(identifier, in: controller).map {
-                "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
+        let savedDiffView = UserDefaults.standard.object(forKey: DiffViewMode.preferenceKey)
+        defer { UserDefaults.standard.set(savedDiffView, forKey: DiffViewMode.preferenceKey) }
+
+        window.setContentSize(NSSize(width: 1400, height: 700))
+
+        // 常规三栏：工作区（单栏 Diff）
+        UserDefaults.standard.set(DiffViewMode.unified.rawValue, forKey: DiffViewMode.preferenceKey)
+        controller.showWorkingCopy()
+        try expectInnerDetailWidthDoesNotAffectToolbar(in: controller, window: window)
+
+        // 常规三栏：工作区（两栏 Diff）
+        UserDefaults.standard.set(DiffViewMode.sideBySide.rawValue, forKey: DiffViewMode.preferenceKey)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try expectInnerDetailWidthDoesNotAffectToolbar(in: controller, window: window)
+
+        // 常规三栏：历史
+        controller.showHistory()
+        try expectInnerDetailWidthDoesNotAffectToolbar(in: controller, window: window)
+
+        // 两栏：折叠固定侧边栏
+        controller.showWorkingCopy()
+        controller.setSidebarShown(false)
+        try expectInnerDetailWidthDoesNotAffectToolbar(in: controller, window: window)
+
+        // 两栏：悬浮侧边栏
+        controller.setSidebarShown(true)
+        controller.sidebarDefaults.set(SidebarPresentation.floating.rawValue, forKey: SidebarPresentation.key)
+        controller.applySidebarPresentation()
+        controller.setSidebarShown(false)
+        try expectInnerDetailWidthDoesNotAffectToolbar(in: controller, window: window)
+
+        // 还原为固定且展开的侧边栏
+        controller.sidebarDefaults.set(SidebarPresentation.fixed.rawValue, forKey: SidebarPresentation.key)
+        controller.applySidebarPresentation()
+        controller.setSidebarShown(true)
+    }
+
+    /// 同一窗口宽度下将内层分栏的详情区分别拖到极窄与较宽，确认工具栏没有内层跟踪分隔符且可见项与位置完全一致。
+    private static func expectInnerDetailWidthDoesNotAffectToolbar(
+        in controller: RepositoryWindowController,
+        window: NSWindow
+    ) throws {
+        let split = try #require(controller.innerSplit)
+        let toolbar = try #require(window.toolbar)
+
+        window.layoutIfNeeded()
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+
+        let hasInnerTracker = toolbar.items.contains { item in
+            guard let separator = item as? NSTrackingSeparatorToolbarItem else {
+                return false
             }
+
+            return separator.splitView === split.splitView
         }
-        let dividerPosition = split.splitView.bounds.width - 180
 
-        split.splitView.setPosition(dividerPosition, ofDividerAt: 0)
-        window.layoutIfNeeded()
+        #expect(!hasInnerTracker)
 
-        let detailWidth = split.splitViewItems.last?.viewController.view.frame.width ?? 0
-
-        #expect(detailWidth < 200)
-
-        #expect(try #require(Self.item(RepositoryToolbar.detailSeparator, in: controller)).isHidden)
-        #expect(separator.splitView === split.splitView)
-        #expect(separator.dividerIndex == 0)
-        #expect(states == identifiers.compactMap { identifier in
-            Self.item(identifier, in: controller).map {
-                "\($0.isHidden)-\($0.visibilityPriority.rawValue)"
-            }
-        })
-
+        // 先将内层列表压到靠左，确保详情区宽于 500 pt
         split.splitView.setPosition(150, ofDividerAt: 0)
         window.layoutIfNeeded()
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
 
-        #expect(!separator.isHidden)
+        let wideDetailWidth = split.splitViewItems.last?.viewController.view.frame.width ?? 0
+        #expect(wideDetailWidth > 500)
 
-        split.splitView.setPosition(dividerPosition, ofDividerAt: 0)
+        let wideSnapshot = try toolbarLayoutSnapshot(in: controller, window: window)
+
+        // 再将内层分栏拖向右缘，使详情区窄于 200 pt
+        split.splitView.setPosition(split.splitView.bounds.width - 180, ofDividerAt: 0)
         window.layoutIfNeeded()
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
 
-        #expect(separator.isHidden)
+        let narrowDetailWidth = split.splitViewItems.last?.viewController.view.frame.width ?? 0
+        #expect(narrowDetailWidth < 200)
 
-        split.splitView.setPosition(150, ofDividerAt: 0)
-        window.layoutIfNeeded()
-
-        #expect(!separator.isHidden)
+        let narrowSnapshot = try toolbarLayoutSnapshot(in: controller, window: window)
+        #expect(narrowSnapshot == wideSnapshot)
     }
 
     /// 外窗宽度来回越过版式边界时，工具栏按钮状态不受布局轮次影响。
@@ -390,12 +371,6 @@ extension WindowChromeTests {
         for width in [840.0, 819.0, 840.0, 819.0, 1200.0] {
             window.setContentSize(NSSize(width: width, height: 700))
             window.layoutIfNeeded()
-
-            let separator = try #require(Self.item(RepositoryToolbar.detailSeparator, in: controller))
-
-            if controller.showsNarrowLayout {
-                #expect(separator.isHidden)
-            }
 
             let states = identifiers.compactMap { identifier in
                 Self.item(identifier, in: controller).map {

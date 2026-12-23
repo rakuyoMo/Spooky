@@ -278,19 +278,12 @@ extension RepositoryWindowController {
 
     /// 窗口的宽度越过极窄版式的界线时换版式；常规版式的仓库视图随着窗口变宽，继续放回进入极窄版式时记下的分栏宽度。
     func windowDidResize(_: Notification) {
-        let didRefit = refitLayout()
-
-        guard !showsManager, session.repository != nil else {
+        // 跨越版式边界时重排会同步分栏与工具栏；常规缩放只需恢复分栏宽度。
+        guard !refitLayout(), !showsManager, session.repository != nil else {
             return
         }
 
-        if didRefit {
-            window?.contentView?.layoutSubtreeIfNeeded()
-        }
-
         applyRegularSplitWidths()
-        window?.contentView?.layoutSubtreeIfNeeded()
-        updateToolbarItems()
     }
 
     /// View › Window Layout 的三项：记下取版式的方式，所有仓库窗口一起按它重排。
@@ -328,7 +321,7 @@ extension RepositoryWindowController {
             return
         }
 
-        // 先把内层分隔符停到外层，保持主内容和正在编辑的控件始终在窗口中。
+        // 收起前先安放焦点，避免原焦点随侧边栏隐藏而误入工具栏搜索框。
         if !shown {
             let wasArranging = isArrangingSplits
             isArrangingSplits = true
@@ -340,7 +333,6 @@ extension RepositoryWindowController {
                 focusPrimaryContent()
             }
 
-            parkDetailSeparator()
             item.isCollapsed = true
         } else {
             if currentFocusedView == nil {
@@ -506,21 +498,8 @@ extension RepositoryWindowController {
     /// 窗口缩放带来的分栏变化不带分隔线的序号，不算在内。
     @objc
     private func splitViewDidResize(_ notification: Notification) {
-        guard let splitView = notification.object as? NSSplitView else {
-            return
-        }
-
-        if
-            layout == .regular,
-            !showsManager,
-            !isArrangingSplits,
-            splitView === outerSplit?.splitView || splitView === innerSplit?.splitView,
-            let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == RepositoryToolbar.detailSeparator })
-        {
-            updateDetailSeparator(item)
-        }
-
         guard
+            let splitView = notification.object as? NSSplitView,
             layout == .regular, !showsManager, !isArrangingSplits,
             notification.userInfo?["NSSplitViewDividerIndex"] != nil
         else {
