@@ -25,4 +25,5 @@ pub mod submodules;
 pub mod svn;
 pub mod sync;
 pub mod undo;
+pub mod watcher;
 pub mod working_copy;

@@ -80,7 +80,7 @@ final class SpookyEngine {
         bookmarks: RepositoryBookmarks? = nil,
         accounts: HostingAccounts? = nil,
         transport: TransportRuntime = TransportRuntime(localTrash: MacLocalTrashPort()),
-        fileWatcher: any FileWatcherPort = FSEventsFileWatcher(),
+        fileWatcher: any FileWatcherPort = RustFileWatcher(),
         networkMonitor: any NetworkMonitorPort = SystemNetworkPath.shared,
         volumeObserver: any VolumeObserverPort = WorkspaceVolumeObserver(),
         hostInteraction: any HostInteractionPort = MacHostInteraction(),

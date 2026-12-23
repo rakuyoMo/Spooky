@@ -11,7 +11,7 @@ package protocol FileWatcherToken: Sendable {
 
 // MARK: - FileWatcherPort
 
-/// 本机工作区递归文件变更监听端口，由各平台适配层实现（macOS 为 FSEvents）。
+/// 本机工作区递归文件变更监听端口，由跨平台服务层桥接 Rust 文件监听实现，测试可注入替身。
 package protocol FileWatcherPort: Sendable {
     /// 开始递归监听指定路径，短时间内的连续写入由实现层防抖后经 `onChange` 通知。
     ///

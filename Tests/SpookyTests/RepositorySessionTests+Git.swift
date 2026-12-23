@@ -8,7 +8,8 @@ import TestSupport
 /// 以真实本机 Git 仓库验证文件监听、动作可用性、写入回滚与 History 跨视图刷新。
 extension RepositorySessionTests {
     /// 新文件由文件监听进入列表；菜单、工具栏、右键菜单与拖放共用的可用性规则随仓库状态与写入状态变化；
-    /// 暂存失败回滚勾选框，成功后选区跟到暂存后的条目；写入后 History 与引用跟随更新，关闭仓库后清空 History。
+    /// 暂存失败回滚勾选框，成功后选区跟到暂存后的条目；写入后 History 与引用跟随更新，关闭仓库后清空 History；
+    /// 关闭与重新开启自动重载开关时，正确拦截或恢复文件监听触发的刷新。
     @Test("本机仓库的文件监听、动作可用性、写入回滚与 History 刷新")
     func localRepository() async throws {
         let directory = try FileViewsTests.temporaryDirectory()
@@ -19,7 +20,8 @@ extension RepositorySessionTests {
         _ = try await runner.run(["commit", "--allow-empty", "-m", "root"])
         _ = try await runner.run(["remote", "add", "origin", directory.appending(path: "missing.git").path])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let engine = SpookyEngine(persistence: InMemoryPersistence())
+        let session = RepositorySession(makeRunner: { _ in runner }, engine: engine)
 
         defer { session.close() }
 
@@ -39,6 +41,28 @@ extension RepositorySessionTests {
         try await checkAvailability(session)
         try await stageWithRollback(session, directory: directory)
         try await followHistory(session)
+
+        // followHistory 结尾会关闭会话；重新打开工作区以验证自动重载开关对文件监听的拦截与恢复。
+        session.display(location)
+        session.refresh()
+        await session.waitForRefresh()
+
+        // 关闭自动重载后，挂接独立探针确认底层文件监听事件已送达，同时会话未自动刷新出新文件。
+        session.engine.settings.setBool(false, forKey: DeveloperPreferences.autoReloadKey)
+
+        var watcherDelivered = false
+        let probe = RustFileWatcher().watch(path: directory.path) { watcherDelivered = true }
+        defer { probe.stop() }
+
+        try Data("paused\n".utf8).write(to: directory.appending(path: "paused-file"))
+        await until { watcherDelivered }
+        #expect(!(session.status?.entries.contains { $0.path == "paused-file" } ?? false))
+
+        // 重新打开自动重载后，新写入的文件应立即由文件监听自动刷新进入状态列表。
+        session.engine.settings.setBool(true, forKey: DeveloperPreferences.autoReloadKey)
+
+        try Data("resumed\n".utf8).write(to: directory.appending(path: "resumed-file"))
+        await until { session.status?.entries.contains { $0.path == "resumed-file" } ?? false }
     }
 }
 

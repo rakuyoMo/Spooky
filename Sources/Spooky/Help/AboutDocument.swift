@@ -167,6 +167,13 @@ struct AboutLibrary: Equatable {
                 licenseName: "MIT / Apache-2.0",
                 licenseURL: resources?.appending(path: "serde_json-LICENSE.txt")
             ),
+            Self(
+                name: "notify",
+                version: "8.2.2",
+                homepage: "https://github.com/notify-rs/notify",
+                licenseName: "CC0-1.0",
+                licenseURL: resources?.appending(path: "notify-LICENSE.txt")
+            ),
         ] + rustUnicodeLibraries(resources: resources) + rustNetworkingLibraries(resources: resources)
     }
 

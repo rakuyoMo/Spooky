@@ -100,15 +100,15 @@ mise run bundle
 
 Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含六个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成主依赖链（`SpookyEngine` 依赖 `SpookyDomain`，`SpookyMacAdapters` 依赖 `SpookyDomain`、`SpookyEngine` 与 `SpookyServices`，`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`）：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、版本导出、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步、Git SVN、改写历史（含交互式变基编辑器）、撤销快照与反向操作、子模块、Git LFS（`LFSPointer` 与 LFS 操作）、主机级操作（目录浏览、仓库扫描、新建与克隆）、仓库识别与概况（`LocalRepository`、`RepositorySummary`）、外部工具文件与会话缓存（`ExternalToolFiles`、`MergeToolFiles`、`EditingCopy`、`RepositoryFileCache`）、完整托管服务客户端（HTTP 传输 `ReqwestHttpTransport`、`HostingClient`、`GitHubDeviceFlow`、`GitLabPasswordGrant`、Pull Request / Merge Request、评论、标签、合并、CI/CD 检查、作业步骤、检查日志清洗与 `RepositoryPullRequests`）及原生 `spooky-callback` 二进制
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、版本导出、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步、Git SVN、改写历史（含交互式变基编辑器）、撤销快照与反向操作、子模块、Git LFS（`LFSPointer` 与 LFS 操作）、主机级操作（目录浏览、仓库扫描、新建与克隆）、仓库识别与概况（`LocalRepository`、`RepositorySummary`）、外部工具文件与会话缓存（`ExternalToolFiles`、`MergeToolFiles`、`EditingCopy`、`RepositoryFileCache`）、完整托管服务客户端（HTTP 传输 `ReqwestHttpTransport`、`HostingClient`、`GitHubDeviceFlow`、`GitLabPasswordGrant`、Pull Request / Merge Request、评论、标签、合并、CI/CD 检查、作业步骤、检查日志清洗与 `RepositoryPullRequests`）、SSH 主机配置（`ssh::config_file`）、视图引用与链接编解码（`ViewReference`、`NavigationHistory`、`SpookyUrl`）、诊断脱敏（`redact_diagnostic`）、跨平台本机工作区文件事件监听（`notify`）及原生 `spooky-callback` 二进制
 
 - `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算经 `SpookyCoreBindings` 桥接调用）
 
 - `SpookyEngine`（`Sources/SpookyEngine/`）：无头核心引擎（`CoreEngine`、`RepositoryEngineHandle`）与核心状态机（写队列、乐观暂存、撤销栈、补丁行选区、书签树、运行配置与语法协调），经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源
 
-- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`LocalRepository`、`RepositorySummary`、`RepositoryFileCache`、`GlobalGitConfig`、`RepositorySettings`、回调中继、主机级与外部工具服务、历史 / 文件视图 / 版本导出、引用与工作树服务、工作区操作 / 冲突 / 文件与废纸篓 / 进行中的操作 / 提交 / 签名密钥与图片 Diff 服务、储藏 / 同步 / SVN / 改写历史 / 撤销 / 子模块 / LFS 服务、完整托管服务（`HostingClient`、Pull Request / Merge Request、CI/CD 检查与日志、`RepositoryPullRequests`、`HostingRuntime`、`GitHubDeviceFlow`、`GitLabPasswordGrant`）及结构化错误与 `CoreFailure` 映射
+- `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`LocalRepository`、`RepositorySummary`、`RepositoryFileCache`、`RustFileWatcher`、`GlobalGitConfig`、`RepositorySettings`、`SSHConfigFile` / `SSHHostsStore`、回调中继、主机级与外部工具服务、历史 / 文件视图 / 版本导出、引用与工作树服务、工作区操作 / 冲突 / 文件与废纸篓 / 进行中的操作 / 提交 / 签名密钥与图片 Diff 服务、储藏 / 同步 / SVN / 改写历史 / 撤销 / 子模块 / LFS 服务、完整托管服务（`HostingClient`、Pull Request / Merge Request、CI/CD 检查与日志、`RepositoryPullRequests`、`HostingRuntime`、`GitHubDeviceFlow`、`GitLabPasswordGrant`）及结构化错误与 `CoreFailure` 映射
 
-- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层（本机 Git / shell / SSH agent 发现、FSEvents / 网络 / 卷监听、JavaScriptCore highlight.js、`UserDefaults`、钥匙串、桌面面板、本地挂载、`SSHConfigFile`、`URLSessionHTTPTransport`、`HostEngine` 与 `LocalCallbackSession`）
+- `SpookyMacAdapters`（`Sources/SpookyMacAdapters/`）：macOS 平台适配层（本机 Git / shell / SSH agent 发现、网络与卷监听、JavaScriptCore highlight.js、`UserDefaults`、钥匙串、桌面面板、本地挂载、`URLSessionHTTPTransport`、`HostEngine` 与 `LocalCallbackSession`）
 
 - `Spooky`（`Sources/Spooky/`）：macOS 原生 App 与薄 `@Observable` 桥接层，AppKit 管理窗口、分栏、工具栏和菜单，SwiftUI 承载内容
 
@@ -124,7 +124,7 @@ Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含六个产品 ta
 
 - **回调**：Git 需要密码、口令或编辑器时，本机仓库经 Rust 回环 TCP 中继（`RustCallbackRelay`）与原生 `spooky-callback` 二进制回到本机，服务器仓库经服务器会话目录里的 Unix socket 接入 SSH 复用通道内的回调帧回到本机 Rust `CallbackCore`
 
-- **刷新**：本机仓库在 FSEvents 报告文件变化时刷新；服务器仓库在前台每 2 秒、后台每 10 秒轮询一次，服务器持续回得慢时间隔拉长
+- **刷新**：本机仓库在跨平台文件监听器（`RustFileWatcher`，基于 `notify`，macOS 底层为 FSEvents）报告文件变化时刷新；服务器仓库在前台每 2 秒、后台每 10 秒轮询一次，服务器持续回得慢时间隔拉长
 
 - **交给其它程序的文件**：Quick Look、外部工具与拖出的文件一律经 `RepositoryFileCache` 取得，服务器上的路径不会交给本机的文件 API
 
@@ -303,6 +303,7 @@ Spooky 以 [GNU General Public License v3.0](LICENSE) 许可证发布。
 - [memchr](https://github.com/BurntSushi/memchr) 2.8.4，用于 Diff 解析和补丁重组时定位换行符，[MIT 许可证](crates/licenses/memchr-LICENSE.txt) 随 App 一同分发。
 - [serde](https://serde.rs) 1.0.230，用于 Rust 回调中继与回调二进制的结构化序列化，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde-LICENSE.txt`](crates/licenses/serde-LICENSE.txt)，并随 App 一同分发
 - [serde_json](https://github.com/serde-rs/json) 1.0.157，用于 Rust 回调中继与回调二进制的 JSON 报文编解码，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/serde_json-LICENSE.txt`](crates/licenses/serde_json-LICENSE.txt)，并随 App 一同分发
+- [notify](https://github.com/notify-rs/notify) 8.2.2，用于 Rust 核心的跨平台本机工作区文件事件监听，以 CC0-1.0 发布；许可证全文见 [`crates/licenses/notify-LICENSE.txt`](crates/licenses/notify-LICENSE.txt)，并随 App 一同分发
 - [windows-sys](https://github.com/microsoft/windows-rs) 0.61.2（仅 Windows 目标），用于 Rust 核心在 Windows 平台的 Job Object 进程树管理，以 MIT / Apache-2.0 双许可发布；许可证全文见 [`crates/licenses/windows-sys-LICENSE.txt`](crates/licenses/windows-sys-LICENSE.txt)
 - [unicode-general-category](https://github.com/yeslogic/unicode-general-category) 1.1.0，用于行内 Diff 的 Unicode 字符分类，以 Apache-2.0 发布；许可证全文见 [`crates/licenses/unicode-general-category-LICENSE.txt`](crates/licenses/unicode-general-category-LICENSE.txt)，并随 App 一同分发
 - [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) 0.1.26，用于行内 Diff 的 Unicode 规范化，以 MIT / Unicode-3.0 双许可发布；许可证全文见 [`crates/licenses/unicode-normalization-LICENSE.txt`](crates/licenses/unicode-normalization-LICENSE.txt)，并随 App 一同分发
