@@ -56,10 +56,9 @@ struct AboutLibrary: Equatable {
     ///
     /// - Parameters:
     ///   - resources: App 包的 `Contents/Resources`，放着打包时拷进来的 Sparkle 与 Rust 依赖的许可证。
-    ///   - highlightJS: 资源包里 highlight.js 的目录，许可证与脚本放在一起。
     ///   - octicons: 资源包里 Octicons 的目录，许可证与图标放在一起。
     ///   - primer: 资源包里 Primer Primitives 的许可证，内置的 GitHub 主题取它的配色。
-    static func bundled(resources: URL?, highlightJS: URL?, octicons: URL?, primer: URL?) -> [Self] {
+    static func bundled(resources: URL?, octicons: URL?, primer: URL?) -> [Self] {
         [
             Self(
                 name: "Sparkle",
@@ -67,13 +66,6 @@ struct AboutLibrary: Equatable {
                 homepage: "https://sparkle-project.org",
                 licenseName: "MIT License",
                 licenseURL: resources?.appending(path: "Sparkle-LICENSE.txt")
-            ),
-            Self(
-                name: "highlight.js",
-                version: "11.12.0",
-                homepage: "https://highlightjs.org",
-                licenseName: "BSD 3-Clause License",
-                licenseURL: highlightJS?.appending(path: "LICENSE")
             ),
             Self(
                 name: "Octicons",
@@ -174,7 +166,46 @@ struct AboutLibrary: Equatable {
                 licenseName: "CC0-1.0",
                 licenseURL: resources?.appending(path: "notify-LICENSE.txt")
             ),
-        ] + rustUnicodeLibraries(resources: resources) + rustNetworkingLibraries(resources: resources)
+        ]
+            + rustExtraLibraries(resources: resources)
+    }
+
+    /// 编进 App 的 Rust 扩展依赖，涵盖 Unicode 文本处理、网络请求与语法高亮。
+    ///
+    /// - Parameter resources: App 包的 `Contents/Resources` 目录。
+    private static func rustExtraLibraries(resources: URL?) -> [Self] {
+        rustUnicodeLibraries(resources: resources)
+            + rustNetworkingLibraries(resources: resources)
+            + rustSyntaxLibraries(resources: resources)
+    }
+
+    /// 编进 App 的 Rust 语法高亮依赖，用于跨平台词法高亮、语法包嵌入与正则匹配。
+    ///
+    /// - Parameter resources: App 包的 `Contents/Resources` 目录。
+    private static func rustSyntaxLibraries(resources: URL?) -> [Self] {
+        [
+            Self(
+                name: "syntect",
+                version: "5.3.0",
+                homepage: "https://github.com/trishume/syntect",
+                licenseName: "MIT",
+                licenseURL: resources?.appending(path: "syntect-LICENSE.txt")
+            ),
+            Self(
+                name: "two-face",
+                version: "0.5.3",
+                homepage: "https://github.com/CosmicHorrorDev/two-face",
+                licenseName: "MIT / Apache-2.0",
+                licenseURL: resources?.appending(path: "two-face-LICENSE.txt")
+            ),
+            Self(
+                name: "fancy-regex",
+                version: "0.16.2",
+                homepage: "https://github.com/fancy-regex/fancy-regex",
+                licenseName: "MIT",
+                licenseURL: resources?.appending(path: "fancy-regex-LICENSE.txt")
+            ),
+        ]
     }
 
     /// 编进 App 的 Rust Unicode 处理依赖，用于行内 Diff 的字符分类、规范化与分词。
@@ -273,7 +304,6 @@ enum AboutDocument {
     static var libraries: [AboutLibrary] {
         AboutLibrary.bundled(
             resources: Bundle.main.resourceURL,
-            highlightJS: HighlightRuntime.highlightJSDirectory,
             octicons: PullRequestStateIcon.directory,
             primer: Bundle.module.url(forResource: "PrimerPrimitives-LICENSE", withExtension: "txt")
         ) + AboutLibrary.editorThemes

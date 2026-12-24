@@ -1,5 +1,6 @@
 import AppKit
 import SpookyDomain
+import SwiftUI
 import Testing
 
 @testable import Spooky
@@ -278,6 +279,68 @@ struct PullRequestMarkdownTests {
         #expect(glIssueURL.absoluteString == "https://gitlab.example.com/group/project/-/issues/123")
         #expect(glMRURL.absoluteString == "https://gitlab.example.com/group/project/-/merge_requests/456")
         #expect(glUserURL.absoluteString == "https://gitlab.example.com/bob")
+    }
+}
+
+// MARK: - Code Block Rendering
+
+extension PullRequestMarkdownTests {
+    /// 验证 Swift 与 `diff` 代码块的语法着色片段、富文本渲染、增删行底色以及 `NSHostingView` 排版渲染。
+    @Test("PR Markdown 代码块语法着色与 diff 增删底色")
+    @MainActor
+    func markdownCodeBlockHighlightingAndDiffBackground() async throws {
+        _ = NSApplication.shared
+
+        let theme = TextTheme.builtin[0]
+        let style = TextStyle(theme: theme, tabWidth: 4, showsInvisibles: false)
+
+        // 验证 Swift 代码块语法着色及 `TextLineRenderer` 渲染属性
+        let swiftCode = "let value = 1"
+        let swiftSpans = await PullRequestMarkdownCodeBlockView.highlightedSpans(for: swiftCode, language: "swift")
+        let swiftLineSpans = try #require(swiftSpans.first)
+        #expect(swiftLineSpans.first == SyntaxSpan(length: 3, style: .keyword))
+        #expect(swiftLineSpans.contains { $0.style == .number })
+
+        let renderedSwift = TextLineRenderer.attributed(swiftCode, spans: swiftLineSpans, style: style)
+        let keywordRun = try #require(renderedSwift.runs.first {
+            String(renderedSwift[$0.range].characters) == "let"
+        })
+        #expect(keywordRun.foregroundColor == style.color("keyword"))
+
+        // 验证 Swift 代码块视图在 `NSHostingView` 中可正常排版渲染
+        let swiftView = PullRequestMarkdownCodeBlockView(language: "swift", code: "\(swiftCode)\n")
+        let swiftHost = NSHostingView(rootView: swiftView)
+        swiftHost.frame = NSRect(x: 0, y: 0, width: 600, height: 200)
+        swiftHost.layoutSubtreeIfNeeded()
+        #expect(swiftHost.fittingSize.height > 0)
+
+        // 验证 `diff` 代码块语法着色以及新增、删除、区块头与文件头行底色规则
+        let diffBody = "@@ -1,2 +1,2 @@\n-let old = 1\n+let new = 2"
+        let diffSpans = await PullRequestMarkdownCodeBlockView.highlightedSpans(for: diffBody, language: "diff")
+        #expect(diffSpans.count == 3)
+
+        let diffView = PullRequestMarkdownCodeBlockView(language: "diff", code: "\(diffBody)\n")
+        let diffHost = NSHostingView(rootView: diffView)
+        diffHost.frame = NSRect(x: 0, y: 0, width: 600, height: 200)
+        diffHost.layoutSubtreeIfNeeded()
+        #expect(diffHost.fittingSize.height > 0)
+
+        #expect(PullRequestMarkdownCodeBlockView.isDiffLanguage("diff"))
+        #expect(PullRequestMarkdownCodeBlockView.isDiffLanguage("patch"))
+        #expect(
+            PullRequestMarkdownCodeBlockView.diffBackground(for: "+let new = 2", isDiff: true, theme: theme)
+                == theme.colors["added"]?.calibratedColor
+        )
+        #expect(
+            PullRequestMarkdownCodeBlockView.diffBackground(for: "-let old = 1", isDiff: true, theme: theme)
+                == theme.colors["deleted"]?.calibratedColor
+        )
+        #expect(
+            PullRequestMarkdownCodeBlockView.diffBackground(for: "@@ -1,2 +1,2 @@", isDiff: true, theme: theme)
+                == theme.colors["modified"]?.calibratedColor.opacity(0.5)
+        )
+        #expect(PullRequestMarkdownCodeBlockView.diffBackground(for: "+++ b/a.swift", isDiff: true, theme: theme) == .clear)
+        #expect(PullRequestMarkdownCodeBlockView.diffBackground(for: "--- a/a.swift", isDiff: true, theme: theme) == .clear)
     }
 }
 

@@ -326,8 +326,11 @@ extension FileTextView {
         let path = path
         let text = lines.joined(separator: "\n")
         let key = coordinator.syntaxKey
+        let fingerprint = Data(contentID.utf8)
+        let syntaxEnabled = colorsSyntax
+        let maxBytes = RepositorySession.diffWarningBytes(in: UserDefaultsPersistence())
 
-        guard text.utf8.count <= RepositorySession.diffWarningBytes(in: UserDefaultsPersistence()) else {
+        guard text.utf8.count <= maxBytes else {
             return
         }
 
@@ -335,8 +338,14 @@ extension FileTextView {
             var spans: [[SyntaxSpan]]?
 
             // 无法识别语言也是完成状态，正文用主题的普通文本色显示。
-            if let language = await SyntaxHighlighter.language(forPath: path, content: text) {
-                spans = await SyntaxHighlighter.highlight(text, as: language)
+            if let language = SyntaxHighlighter.language(forPath: path, content: text) {
+                spans = await SyntaxHighlighter.highlight(
+                    text,
+                    as: language,
+                    fingerprint: fingerprint,
+                    syntaxEnabled: syntaxEnabled,
+                    maxBytes: maxBytes
+                )
             }
 
             // 着色期间内容或开关变化时丢弃旧结果，当前任务负责绘制自己的正文。

@@ -65,7 +65,7 @@ struct CommitFileDiffSource: Sendable {
 
         guard
             TextPreferences.colorsDiffSyntax,
-            await DiffSyntax.mayColor(diff, oldPath: oldPath, newPath: newPath)
+            DiffSyntax.mayColor(diff, oldPath: oldPath, newPath: newPath)
         else { return nil }
 
         var full = diff

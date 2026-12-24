@@ -151,7 +151,7 @@ extension PullRequestMarkdownCodeBlockView {
     }
 
     /// 判断是否为 `diff` 或 `patch` 语言。
-    private static func isDiffLanguage(_ raw: String?) -> Bool {
+    static func isDiffLanguage(_ raw: String?) -> Bool {
         guard let normalized = trimmedLanguage(raw)?.lowercased() else {
             return false
         }
@@ -160,7 +160,7 @@ extension PullRequestMarkdownCodeBlockView {
     }
 
     /// 为 `diff` / `patch` 代码块按行首标记提供主题增删或 hunk 底色。
-    private static func diffBackground(for line: String, isDiff: Bool, theme: TextTheme) -> Color {
+    static func diffBackground(for line: String, isDiff: Bool, theme: TextTheme) -> Color {
         guard isDiff else {
             return .clear
         }
@@ -181,6 +181,26 @@ extension PullRequestMarkdownCodeBlockView {
         return .clear
     }
 
+    /// 按语言名或伪路径扩展名解析规范语言并计算逐行语法着色片段；语言未知或内容为空时返回空数组。
+    static func highlightedSpans(for code: String, language: String?) async -> [[SyntaxSpan]] {
+        guard let raw = trimmedLanguage(language), !code.isEmpty else {
+            return []
+        }
+
+        let resolved: String? =
+            if let direct = SyntaxHighlighter.language(named: raw) {
+                direct
+            } else {
+                SyntaxHighlighter.language(forPath: "code.\(raw)", content: nil)
+            }
+
+        guard !Task.isCancelled, let resolved else {
+            return []
+        }
+
+        return await SyntaxHighlighter.highlight(code, as: resolved)
+    }
+
     /// 将代码写入系统剪贴板并展示短暂的已复制状态。
     private func copyCode() {
         NSPasteboard.general.clearContents()
@@ -197,28 +217,13 @@ extension PullRequestMarkdownCodeBlockView {
         }
     }
 
-    /// 异步解析语言规范名并计算逐行语法着色片段；语言未知时保持纯文本。
+    /// 异步加载代码块的逐行语法着色片段，并在任务未取消时更新视图状态。
     private func loadHighlights(code: String) async {
-        guard let raw = Self.trimmedLanguage(language), !code.isEmpty else {
-            spans = []
+        let highlighted = await Self.highlightedSpans(for: code, language: language)
+
+        guard !Task.isCancelled else {
             return
         }
-
-        let resolved: String? =
-            if let direct = await HighlightSyntaxEngine.shared.language(named: raw) {
-                direct
-            } else {
-                await SyntaxHighlighter.language(forPath: "code.\(raw)", content: nil)
-            }
-
-        guard !Task.isCancelled, let resolved else {
-            spans = []
-            return
-        }
-
-        let highlighted = await SyntaxHighlighter.highlight(code, as: resolved)
-
-        guard !Task.isCancelled else { return }
 
         spans = highlighted
     }

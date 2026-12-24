@@ -83,8 +83,7 @@ final class SpookyEngine {
         fileWatcher: any FileWatcherPort = RustFileWatcher(),
         networkMonitor: any NetworkMonitorPort = SystemNetworkPath.shared,
         volumeObserver: any VolumeObserverPort = WorkspaceVolumeObserver(),
-        hostInteraction: any HostInteractionPort = MacHostInteraction(),
-        syntaxEngine: any SyntaxEnginePort = HighlightSyntaxEngine.shared
+        hostInteraction: any HostInteractionPort = MacHostInteraction()
     ) {
         let resolvedPersistence = persistence ?? bookmarks?.persistence ?? UserDefaultsPersistence()
         let coreEngine = CoreEngine(
@@ -93,8 +92,7 @@ final class SpookyEngine {
             fileWatcher: fileWatcher,
             networkMonitor: networkMonitor,
             volumeObserver: volumeObserver,
-            hostInteraction: hostInteraction,
-            syntaxEngine: syntaxEngine
+            hostInteraction: hostInteraction
         )
         let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(core: coreEngine.bookmarks)
         let resolvedAccounts = accounts ?? HostingAccounts(

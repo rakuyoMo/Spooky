@@ -24,6 +24,7 @@ pub mod stash;
 pub mod submodules;
 pub mod svn;
 pub mod sync;
+pub mod syntax;
 pub mod undo;
 pub mod watcher;
 pub mod working_copy;

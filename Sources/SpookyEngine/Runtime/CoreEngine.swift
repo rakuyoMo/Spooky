@@ -54,7 +54,6 @@ public final class CoreEngine {
         networkMonitor: any NetworkMonitorPort = StaticNetworkMonitor(),
         volumeObserver: any VolumeObserverPort = NoopVolumeObserver(),
         hostInteraction: any HostInteractionPort = NoopHostInteraction(),
-        syntaxEngine: any SyntaxEnginePort = NoopSyntaxEngine(),
         diagnostics: any DiagnosticsPort = NoopDiagnostics()
     ) {
         self.persistence = persistence
@@ -67,7 +66,7 @@ public final class CoreEngine {
         self.networkMonitor = networkMonitor
         self.volumeObserver = volumeObserver
         self.hostInteraction = hostInteraction
-        syntax = SyntaxHighlightCoordinator(engine: syntaxEngine)
+        syntax = SyntaxHighlightCoordinator()
         self.diagnostics = diagnostics
     }
 

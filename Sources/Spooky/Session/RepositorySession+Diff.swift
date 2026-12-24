@@ -86,7 +86,7 @@ extension RepositorySession {
         guard
             TextPreferences.colorsDiffSyntax,
             let runner,
-            await DiffSyntax.mayColor(diff, oldPath: oldPath, newPath: entry.path)
+            DiffSyntax.mayColor(diff, oldPath: oldPath, newPath: entry.path)
         else { return nil }
 
         var full = diff
@@ -106,7 +106,12 @@ extension RepositorySession {
         }
 
         // 在当前任务中着色：视图换掉内容、任务取消时，尚未开始的着色直接跳过
-        return await DiffSyntax.make(from: full, oldPath: oldPath, newPath: entry.path)
+        return await DiffSyntax.make(
+            from: full,
+            oldPath: oldPath,
+            newPath: entry.path,
+            fingerprint: snapshot.fingerprint
+        )
     }
 
     /// 显示整个文件的 Diff，两栏展开折叠段时从中取未改动的行；服务器仓库在服务器上生成。
