@@ -64,19 +64,29 @@ struct PullRequestDiffSnippetView: View {
 
     /// 识别语言并按行生成语法高亮片段；未启用着色或识别失败时清空片段回退纯文本。
     private func loadHighlights(for rows: [SnippetRow]) async {
-        guard colorsSyntax, colorsDiffSyntax else {
+        let enabled = SyntaxHighlighter.effectiveEnabled(
+            syntaxEnabled: colorsSyntax,
+            isDiff: true,
+            diffSyntaxEnabled: colorsDiffSyntax
+        )
+
+        guard enabled else {
             highlightedLines = []
             return
         }
 
         let sourceText = rows.map(\.code).joined(separator: "\n")
 
-        guard let language = await SyntaxHighlighter.language(forPath: location.path, content: sourceText) else {
+        guard let language = SyntaxHighlighter.language(forPath: location.path, content: sourceText) else {
             highlightedLines = []
             return
         }
 
-        let spans = await SyntaxHighlighter.highlight(sourceText, as: language)
+        let spans = await SyntaxHighlighter.highlight(
+            sourceText,
+            as: language,
+            syntaxEnabled: enabled
+        )
 
         guard !Task.isCancelled else {
             return

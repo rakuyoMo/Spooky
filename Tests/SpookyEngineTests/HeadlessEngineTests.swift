@@ -279,6 +279,24 @@ struct HeadlessEngineTests {
         #expect(dark.isDark)
         #expect(dark.offset(by: 0.2) == PaletteColor(hex: "#515151", alpha: 0.8))
     }
+
+    /// 无头语法协调器经 Rust FFI 识别语言并解码紧凑平面缓冲区为 `[SyntaxSpan]`。
+    @Test("无头语法协调器薄桥接与平面缓冲区解码")
+    func headlessSyntaxCoordinatorRoundTrip() async throws {
+        let engine = CoreEngine()
+        defer { engine.close() }
+
+        let code = "let count = 42 // 注释"
+        let language = try #require(engine.syntax.language(forPath: "Sample.swift", content: code))
+        let lines = await engine.syntax.highlight(code, as: language)
+        let firstLine = try #require(lines.first)
+
+        #expect(lines.count == 1)
+        #expect(firstLine.reduce(0) { $0 + $1.length } == code.utf16.count)
+        #expect(firstLine.first == SyntaxSpan(length: 3, style: .keyword))
+        #expect(firstLine.contains { $0.style == .number })
+        #expect(firstLine.contains { $0.style == .comment })
+    }
 }
 
 // MARK: - Archives & Lifecycle

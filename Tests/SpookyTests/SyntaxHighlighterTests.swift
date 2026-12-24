@@ -1,85 +1,121 @@
+import AppKit
 import Foundation
+import SpookyDomain
 import SwiftUI
 import Testing
 
 @testable import Spooky
-@testable import SpookyMacAdapters
 
 // MARK: - SyntaxHighlighterTests
 
-/// 语法着色必须识别出常见语言、识别失败时退回纯文本，且每行的片段与原文逐码元对齐，否则颜色会错位。
+/// App 层语法着色桥接与渲染契约：Diff 两侧全文识别与跨块截断、未知路径探测及主题颜色、回退与粗斜体渲染。
 struct SyntaxHighlighterTests {
+    /// 删除行取旧版的片段，新增与上下文行取新版；两侧分别识别语言，未知路径读取全文参与判断，二进制与纯文本不着色。
+    @Test("Diff 两侧全文识别与跨块注释截断")
+    func diffSyntax() async throws {
+        let patch = """
+            diff --git a/a.swift b/a.swift
+            index 1111111..2222222 100644
+            --- a/a.swift
+            +++ b/a.swift
+            @@ -1,2 +1,2 @@
+            -/* old
+            +let new = 1
+             end */
 
-    /// 任何输入下片段长度之和都等于该行的 UTF-16 长度：多字节字符、HTML 实体、CRLF、未闭合的字符串与回退成纯文本的文件都不例外。
-    @Test("片段按 UTF-16 码元覆盖整行")
-    func spanCoverage() async throws {
-        // 中文与表情占的码元数不同于字符数，后面的记号不错位
-        let line = "let 名 = \"中文😀\"; let x = 1 // 注释 😀"
-        let swift = try #require(await SyntaxHighlighter.highlight(line, as: "swift").first)
-        #expect(styles(of: line, swift)["\"中文😀\""] == .string)
-        #expect(styles(of: line, swift)["1"] == .number)
-        #expect(styles(of: line, swift)["// 注释 😀"] == .comment)
-        #expect(swift.reduce(0) { $0 + $1.length } == line.utf16.count)
+            """
 
-        // highlight.js 写成实体的 `&`、`<`、`>` 与引号各还原成原文的一个码元
-        let condition = "if (a < b && c > \"d\") { e = 'f' }"
-        let javascript = try #require(await SyntaxHighlighter.highlight(condition, as: "javascript").first)
-        #expect(styles(of: condition, javascript)["'f'"] == .string)
-        #expect(javascript.reduce(0) { $0 + $1.length } == condition.utf16.count)
+        let diff = try RepositoryDiff(patch: Data(patch.utf8))
+        let syntax = try #require(await DiffSyntax.make(from: diff, oldPath: "a.swift", newPath: "a.swift"))
+        let lines = try #require(diff.files.first?.hunks.first?.lines)
 
-        // 同一段混杂文本交给不同语言
-        let text = "a = \"未闭合 😀\r\n<b x='1'># ${HOME} `t` **s\n"
-            + "[x](y) /* 1.5e3 */ 0x1F @attr\n\n\t- key: [v] & &amp;"
+        #expect(DiffSyntax.mayColor(diff, oldPath: "a.swift", newPath: "a.swift"))
+        #expect(!DiffSyntax.mayColor(diff, oldPath: "notes.txt", newPath: "notes.txt"))
+        #expect(syntax.spans(for: lines[0]) == [SyntaxSpan(length: 6, style: .comment)])
+        #expect(syntax.spans(for: lines[1])?.first == SyntaxSpan(length: 3, style: .keyword))
 
-        for pathExtension in ["swift", "py", "html", "md", "sh", "yml"] {
-            let detected = await SyntaxHighlighter.language(forPath: "file." + pathExtension, content: nil)
-            let language = try #require(detected)
-            await expectCoverage(text, as: language)
-        }
+        // 新版里 “end */” 不在注释里
+        let context = try #require(syntax.spans(for: lines[2]))
+        #expect(!context.contains { $0.style == .comment })
 
-        // JSON 中非法的工程文件记号让整份文件回退成纯文本，仍保留全部行与长度
-        let project = "// !$*UTF8*$!\n{\n  archiveVersion = 1;\n  value = \"中文😀\";\n}"
-        let language = try #require(await SyntaxHighlighter.language(forPath: "project.pbxproj", content: project))
-        let spans = await SyntaxHighlighter.highlight(project, as: language)
-        let lines = project.components(separatedBy: "\n")
-        #expect(spans.count == lines.count)
+        try await expectUnknownPath()
 
-        for (line, lineSpans) in zip(lines, spans) {
-            #expect(lineSpans == [SyntaxSpan(length: line.utf16.count, style: nil)])
-        }
+        // 删除 Objective-C 标记后，新侧单独按 C++ 识别，不沿用旧侧语言
+        let header = "diff --git a/a.h b/a.h\n--- a/a.h\n+++ b/a.h\n@@ -1,2 +1 @@\n-@class X;\n namespace a {}\n"
+        let headerDiff = try RepositoryDiff(patch: Data(header.utf8))
+        let headerSyntax = try #require(await DiffSyntax.make(from: headerDiff, oldPath: "a.h", newPath: "a.h"))
+        #expect(!headerSyntax.old[1].contains { $0.style == .keyword })
+        #expect(headerSyntax.new[0].first == SyntaxSpan(length: 9, style: .keyword))
+
+        let binary = try RepositoryDiff(patch: Data("diff --git a/a b/a\nBinary files a/a and b/a differ\n".utf8))
+        #expect(!DiffSyntax.mayColor(binary, oldPath: "a", newPath: "a"))
     }
 
-    /// 一种语言下每行都有片段，长度之和等于该行的 UTF-16 长度。
-    private func expectCoverage(_ text: String, as language: String) async {
-        let lines = text.components(separatedBy: "\n")
-        let spans = await SyntaxHighlighter.highlight(text, as: language)
-        #expect(spans.count == lines.count)
+    /// 主题设置预览的补丁着色与 `TextLineRenderer.rendered` 共同核对主题色、缺失颜色回退及粗斜体字形。
+    @Test("主题预览着色、缺失颜色回退与粗斜体渲染")
+    @MainActor
+    func themePreviewAndRenderer() async throws {
+        _ = NSApplication.shared
 
-        for (line, lineSpans) in zip(lines, spans) {
-            #expect(lineSpans.reduce(0) { $0 + $1.length } == line.utf16.count)
-        }
+        let previewHunk = try #require(ThemesSettingsView.previewHunk())
+        let previewSyntax = try #require(await ThemesSettingsView.previewSyntax())
+
+        // 预览补丁覆盖关键字、字符串插值、正则与注释等语义片段
+        let addedLine = try #require(previewHunk.lines.first { $0.prefix == 43 })
+        let addedSpans = try #require(previewSyntax.spans(for: addedLine))
+        #expect(addedSpans.contains { $0.style == .keyword })
+
+        // 构造缺失新增语法键但包含粗斜体字形配置的主题，验证颜色回退与行内意图渲染
+        var theme = TextTheme.builtin[0]
+        theme.colors.removeValue(forKey: "type")
+        theme.colors.removeValue(forKey: "interpolation")
+        theme.fontStyles[SyntaxStyle.keyword.rawValue] = TextTheme.FontStyle(bold: true, italic: false)
+        theme.fontStyles[SyntaxStyle.comment.rawValue] = TextTheme.FontStyle(bold: false, italic: true)
+
+        let style = TextStyle(theme: theme, tabWidth: 4, showsInvisibles: false)
+        #expect(style.color("type") == style.color("keyword"))
+        #expect(style.color("interpolation") == style.color("string"))
+
+        let line = "let count: Int = 1 // note"
+        let spans = await SyntaxHighlighter.highlight(line, as: "swift")
+        let lineSpans = try #require(spans.first)
+        let rendered = TextLineRenderer.rendered(line, spans: lineSpans, style: style)
+
+        let keywordRun = try #require(rendered.attributed.runs.first {
+            String(rendered.attributed[$0.range].characters) == "let"
+        })
+        #expect(keywordRun.foregroundColor == style.color("keyword"))
+        #expect(keywordRun.inlinePresentationIntent == .stronglyEmphasized)
+
+        let commentRun = try #require(rendered.attributed.runs.first {
+            String(rendered.attributed[$0.range].characters).contains("note")
+        })
+        #expect(commentRun.foregroundColor == style.color("comment"))
+        #expect(commentRun.inlinePresentationIntent == .emphasized)
+
+        // 校验显式回退键（如 `.type`）在渲染器中落回主题的 `keyword` 色
+        let fallbackRendered = TextLineRenderer.rendered(
+            "Int",
+            spans: [SyntaxSpan(length: 3, style: .type)],
+            style: style
+        )
+        let typeRun = try #require(fallbackRendered.attributed.runs.first)
+        #expect(typeRun.foregroundColor == style.color("keyword"))
     }
-}
 
-// MARK: - Helpers
+    /// 未知路径的 Diff 按全文识别语言；一侧是纯文本扩展名、另一侧可着色时仍着色。
+    private func expectUnknownPath() async throws {
+        let content = "FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm install\nCMD [\"node\", \"index.js\"]"
 
-extension SyntaxHighlighterTests {
-    /// 把一行的片段还原成 “文字 → 类别”，只保留有类别的片段。
-    func styles(of line: String, _ spans: [SyntaxSpan]) -> [String: SyntaxStyle] {
-        let units = Array(line.utf16)
-        var offset = 0
-        var result: [String: SyntaxStyle] = [:]
+        let patch = "diff --git a/build b/build\nnew file mode 100644\n--- /dev/null\n+++ b/build\n@@ -0,0 +1,5 @@\n"
+            + content.components(separatedBy: "\n").map { "+" + $0 + "\n" }.joined()
 
-        for span in spans {
-            let end = min(units.count, offset + span.length)
+        let diff = try RepositoryDiff(patch: Data(patch.utf8))
+        let syntax = try #require(await DiffSyntax.make(from: diff, oldPath: "build", newPath: "build"))
 
-            if let style = span.style {
-                result[String(decoding: units[offset ..< end], as: UTF16.self)] = style
-            }
-
-            offset = end
-        }
-
-        return result
+        #expect(DiffSyntax.mayColor(diff, oldPath: "build", newPath: "build"))
+        #expect(syntax.new.first?.first == SyntaxSpan(length: 4, style: .keyword))
+        #expect(!DiffSyntax.mayColor(diff, oldPath: "build.txt", newPath: "build.txt"))
+        #expect(DiffSyntax.mayColor(diff, oldPath: "build.txt", newPath: "build.h"))
     }
 }

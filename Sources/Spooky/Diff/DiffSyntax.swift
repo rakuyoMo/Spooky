@@ -1,5 +1,5 @@
 import Foundation
-import SpookyMacAdapters
+import SpookyDomain
 
 // MARK: - DiffSyntax
 
@@ -14,16 +14,12 @@ struct DiffSyntax: Sendable, Equatable {
     let new: [[SyntaxSpan]]
 
     /// 显示的 Diff 能否着色：二进制与两侧路径都明确对应纯文本的文件不着色，其余取全文后识别。
-    static func mayColor(_ diff: RepositoryDiff, oldPath: String, newPath: String) async -> Bool {
-        guard let file = diff.files.first, !file.isBinary else {
+    static func mayColor(_ diff: RepositoryDiff, oldPath: String, newPath: String) -> Bool {
+        guard let file = diff.files.first else {
             return false
         }
 
-        if await SyntaxHighlighter.pathLanguage(forPath: newPath, content: nil) != .plaintext {
-            return true
-        }
-
-        return await SyntaxHighlighter.pathLanguage(forPath: oldPath, content: nil) != .plaintext
+        return SyntaxHighlighter.mayColorDiff(isBinary: file.isBinary, oldPath: oldPath, newPath: newPath)
     }
 
     /// 显示的 Diff 已经包含两侧全文：显示整个文件，或整份文件新增、删除。
@@ -37,13 +33,23 @@ struct DiffSyntax: Sendable, Equatable {
             || file.deletedMode != nil
     }
 
-    /// 从整文件上下文的 Diff 重建两侧全文再着色，两侧按各自的路径识别语言。
+    /// 从整文件上下文的 Diff 重建两侧全文再并行着色，两侧按各自的路径识别语言。
     ///
-    /// 全文重建在后台执行，着色借用 highlight.js 的上下文完成。
-    ///
+    /// - Parameters:
+    ///   - full: 包含两侧全文上下文的 Diff。
+    ///   - oldPath: 旧版文件路径。
+    ///   - newPath: 新版文件路径。
+    ///   - scope: 可选视图作用域标识，用于同作用域新请求非阻塞抢占旧任务。
+    ///   - fingerprint: 快照指纹，供 Rust 协调器执行 LRU 去重。
     /// - Returns: 两侧都识别不了语言时为空，调用方按纯文本显示。
     @concurrent
-    static func make(from full: RepositoryDiff, oldPath: String, newPath: String) async -> Self? {
+    static func make(
+        from full: RepositoryDiff,
+        oldPath: String,
+        newPath: String,
+        scope: String? = nil,
+        fingerprint: Data = Data()
+    ) async -> Self? {
         guard let file = full.files.first, !file.isBinary else {
             return nil
         }
@@ -66,25 +72,19 @@ struct DiffSyntax: Sendable, Equatable {
 
         let oldText = joined(oldLines)
         let newText = joined(newLines)
-        let oldLanguage = await SyntaxHighlighter.language(forPath: oldPath, content: oldText)
-        let newLanguage = await SyntaxHighlighter.language(forPath: newPath, content: newText)
 
-        guard oldLanguage != nil || newLanguage != nil else {
-            return nil
-        }
+        guard
+            let result = await SyntaxHighlighter.highlightDiff(
+                oldPath: oldPath,
+                oldText: oldText,
+                newPath: newPath,
+                newText: newText,
+                scope: scope,
+                fingerprint: fingerprint
+            )
+        else { return nil }
 
-        var old: [[SyntaxSpan]] = []
-        var new: [[SyntaxSpan]] = []
-
-        if let oldLanguage {
-            old = await SyntaxHighlighter.highlight(oldText, as: oldLanguage)
-        }
-
-        if let newLanguage {
-            new = await SyntaxHighlighter.highlight(newText, as: newLanguage)
-        }
-
-        return Self(old: old, new: new)
+        return Self(old: result.old, new: result.new)
     }
 
     /// 按行号拼回全文，缺失的行留空，行号与原文保持一致。
