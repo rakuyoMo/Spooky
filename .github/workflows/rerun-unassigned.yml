@@ -1,4 +1,4 @@
-# GitHub 的 macOS 机器不够时，job 排队约 15 分钟仍分配不到机器就被结束，这次运行记为失败；这里把这样的运行重跑
+# 回退到 GitHub 托管 macOS 机器时，若机器不足导致 job 排队约 15 分钟仍分配不到机器而被结束，这里自动重跑
 # 机器不足的情况见 https://github.com/actions/runner-images/issues/15291
 
 name: 重跑未分配到机器的 job
@@ -7,7 +7,6 @@ on:
   workflow_run:
     workflows:
       - CI
-      - 发布检查
       - 发布
     types:
       - completed

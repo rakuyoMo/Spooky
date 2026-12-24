@@ -1,4 +1,5 @@
-# 提 PR 与推送到 main 时，先按变更路径分流并校验基线，再先检查 Rust 规范，随后并行运行 Windows 检查与 macOS 单机门禁链路（Swift 规范、测试与打包）
+# 提 PR 与推送到 main 时，先按变更路径分流、校验基线并路由 macOS Runner，
+# 再并行执行 Rust / Swift 规范门禁，通过后并行运行 Windows 检查、macOS 测试与 macOS 打包
 
 name: CI
 
@@ -16,15 +17,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# 固定 Xcode 版本，镜像更新默认版本时不跟着变
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  # GitHub 托管机固定 Xcode 版本，镜像更新默认版本时不跟着变；自托管 Tart VM 使用镜像内 xcode-select 指定的 Xcode
+  GITHUB_HOSTED_DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   INCREMENTAL_BUILD: >-
     ${{ github.event_name == 'push'
       || (!startsWith(github.event.pull_request.title, 'release:')
           && !startsWith(github.head_ref, 'release/')) }}
 
-# 测试与打包用同一个镜像与同一版 Xcode，改版本时各 job 的 runs-on 与上面的 DEVELOPER_DIR 和 release.yml 一起改
+# 测试与发布始终使用同一版 Xcode：改 GitHub 托管机版本时与 release.yml 一起改；启用 Tart 临时 VM 时保持基础镜像内版本一致
 jobs:
   detect:
     name: 检测变更与基线
@@ -41,6 +42,9 @@ jobs:
       run-test: ${{ steps.detect.outputs.run-test }}
       run-bundle: ${{ steps.detect.outputs.run-bundle }}
       run-windows: ${{ steps.detect.outputs.run-windows }}
+      use-self-hosted-macos: ${{ steps.runner.outputs.use-self-hosted-macos }}
+      macos-lint-runner: ${{ steps.runner.outputs.macos-lint-runner }}
+      macos-build-runner: ${{ steps.runner.outputs.macos-build-runner }}
 
     steps:
       - uses: actions/checkout@v7
@@ -57,6 +61,29 @@ jobs:
           FORCED: ${{ github.event.forced }}
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/detect-changes.sh
+
+      # 仅在开启仓库变量 SPOOKY_MACOS_SELF_HOSTED=true 且来源属于本仓库（push 到 main 或非 Fork PR）时路由至本机 Tart 临时 VM；
+      # 外部 Fork PR 一律回退 GitHub 托管机，避免不可信代码落入宿主机
+      - name: 选择 macOS Runner
+        id: runner
+        env:
+          SELF_HOSTED_ENABLED: ${{ vars.SPOOKY_MACOS_SELF_HOSTED }}
+          IS_TRUSTED_SOURCE: >-
+            ${{ github.event_name == 'push'
+              || (github.event_name == 'pull_request'
+                  && github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          if [[ "$SELF_HOSTED_ENABLED" == "true" && "$IS_TRUSTED_SOURCE" == "true" ]]; then
+            echo 'use-self-hosted-macos=true' >> "$GITHUB_OUTPUT"
+            echo 'macos-lint-runner=["self-hosted","macOS","ARM64","tart"]' >> "$GITHUB_OUTPUT"
+            echo 'macos-build-runner=["self-hosted","macOS","ARM64","tart"]' >> "$GITHUB_OUTPUT"
+            echo "macOS Runner：本机 Tart 临时 VM（self-hosted, macOS, ARM64, tart）"
+          else
+            echo 'use-self-hosted-macos=false' >> "$GITHUB_OUTPUT"
+            echo 'macos-lint-runner="macos-26"' >> "$GITHUB_OUTPUT"
+            echo 'macos-build-runner="xcode-27"' >> "$GITHUB_OUTPUT"
+            echo "macOS Runner：GitHub 托管机（swift-lint=macos-26，test/bundle=xcode-27）"
+          fi
 
   rust-lint:
     name: 检查 Rust 代码规范
@@ -83,19 +110,12 @@ jobs:
       - name: 检查 Rust Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-  test:
-    name: 检查、测试与打包
-    needs: [detect, rust-lint]
-    if: >-
-      always()
-      && !cancelled()
-      && needs.detect.result == 'success'
-      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
-      && (needs.detect.outputs.run-swift-lint == 'true' || needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true')
-    runs-on: xcode-27
-
-    # 覆盖 Swift 规范、完整测试与随后的 release 打包上限；单项 Swift 测试超时由下方步骤的 timeout-minutes 控制
-    timeout-minutes: 45
+  swift-lint:
+    name: 检查 Swift 代码规范
+    needs: detect
+    if: needs.detect.outputs.run-swift-lint == 'true'
+    runs-on: ${{ fromJSON(needs.detect.outputs.macos-lint-runner) }}
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7
@@ -108,14 +128,24 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      # 放在 Swift 规范检查之前，让 SwiftLint 插件构建与后续测试、打包共用 .build/out 且不产生重叠缓存路径
-      - name: 缓存 Swift 编译产物
-        if: env.INCREMENTAL_BUILD == 'true'
-        uses: ./.github/actions/swift-build-cache
+      # 使用当前 runner 自带 Swift 版本与工作目录路径计算插件缓存键，避免 Tart VM 与 GitHub 托管机混用插件产物
+      - name: 计算插件工具缓存键
+        id: plugin-key
+        run: |
+          swift_version="$(swift --version)"
+          workspace="$(pwd -P)"
+          swift_hash="$(printf '%s\n' "$swift_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "swift-hash=$swift_hash" >> "$GITHUB_OUTPUT"
+
+      - name: 缓存 SwiftLint 插件构建产物
+        uses: actions/cache@v6
+        with:
+          path: .build
+          key: swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-
 
       # 仅写入最小占位以满足 Package.swift 的 binaryTarget 与 SpookyCoreBindings 解析，不安装或编译 Rust
       - name: 准备最小 Generated 占位
-        if: needs.detect.outputs.run-swift-lint == 'true'
         run: |
           mkdir -p Generated/SpookyCoreBindings Generated/SpookyCoreFFI.xcframework
           : > Generated/SpookyCoreBindings/SpookyCoreFFI.swift
@@ -149,37 +179,62 @@ jobs:
           </plist>
           EOF
 
-      # Swift 规范检查作为快速失败门禁；直接使用 Xcode 27.2，避免在规范不通过时浪费 Rust 缓存恢复与测试资源
       - name: 检查 Swift 代码规范
-        if: needs.detect.outputs.run-swift-lint == 'true'
         run: swift package --allow-writing-to-package-directory format --lint --paths Sources --paths Tests --paths Package.swift
 
-      # 规范检查通过后清除最小占位，确保后续恢复 rust-build-cache 时目录干净
-      - name: 清理最小 Generated 占位
-        if: needs.detect.outputs.run-swift-lint == 'true'
-        run: rm -rf Generated
+  test:
+    name: 测试
+    needs: [detect, rust-lint, swift-lint]
+    if: >-
+      always()
+      && !cancelled()
+      && needs.detect.result == 'success'
+      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
+      && (needs.swift-lint.result == 'success' || needs.swift-lint.result == 'skipped')
+      && needs.detect.outputs.run-test == 'true'
+    runs-on: ${{ fromJSON(needs.detect.outputs.macos-build-runner) }}
+
+    # 覆盖准备环境、Rust 测试与 Swift 测试上限；单项 Swift 测试超时由下方步骤的 timeout-minutes 控制
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # GitHub 托管机固定 Xcode 版本；自托管 Tart VM 使用镜像内 xcode-select 指定的 Xcode
+      - name: 固定 GitHub 托管机 Xcode 版本
+        if: needs.detect.outputs.use-self-hosted-macos != 'true'
+        run: echo "DEVELOPER_DIR=$GITHUB_HOSTED_DEVELOPER_DIR" >> "$GITHUB_ENV"
+
+      - name: 缓存 SwiftPM 依赖
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-
 
       - uses: jdx/mise-action@v4
-        if: needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true'
 
       - name: 缓存 Rust 依赖与编译产物
         id: rust-cache
-        if: needs.detect.outputs.run-test == 'true' || needs.detect.outputs.run-bundle == 'true'
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
           cache-generated: ${{ env.INCREMENTAL_BUILD }}
 
+      - name: 缓存 Swift 编译产物
+        if: env.INCREMENTAL_BUILD == 'true'
+        uses: ./.github/actions/swift-build-cache
+
       # 需要运行 Rust 测试时，精确命中缓存且配置标记匹配时直接跳过 build-rust.sh 再跑 cargo test
       - name: 运行 Rust 测试
-        if: needs.detect.outputs.run-test == 'true' && needs.detect.outputs.run-rust-test == 'true'
+        if: needs.detect.outputs.run-rust-test == 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: mise run rust:test
 
       # 未改动 Rust 时仅确保 Generated/ 就绪；精确命中缓存且配置标记匹配时直接跳过构建
       - name: 准备 Rust 构建产物
-        if: needs.detect.outputs.run-test == 'true' && needs.detect.outputs.run-rust-test != 'true'
+        if: needs.detect.outputs.run-rust-test != 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: mise run rust:build
@@ -188,7 +243,6 @@ jobs:
       # 这两个选项不列在 swift test 的帮助里；测试不给单项测试或等待设时间上限，卡死的测试由步骤超时结束
       - name: 测试
         id: swift-test
-        if: needs.detect.outputs.run-test == 'true'
         timeout-minutes: 30
         run: |
           scripts/ci/measure-build.sh swift test \
@@ -216,31 +270,52 @@ jobs:
             ${{ runner.temp }}/test-events.jsonl
             ${{ runner.temp }}/test-events-unmerged/
 
-      # 仅在前面全部门禁与测试步骤成功且需要发布打包时执行；打包前后暂存并还原 debug 版 Generated/，防止 release 产物污染缓存
+  bundle:
+    name: 打包
+    needs: [detect, rust-lint, swift-lint]
+    if: >-
+      always()
+      && !cancelled()
+      && needs.detect.result == 'success'
+      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
+      && (needs.swift-lint.result == 'success' || needs.swift-lint.result == 'skipped')
+      && needs.detect.outputs.run-bundle == 'true'
+    runs-on: ${{ fromJSON(needs.detect.outputs.macos-build-runner) }}
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # GitHub 托管机固定 Xcode 版本；自托管 Tart VM 使用镜像内 xcode-select 指定的 Xcode
+      - name: 固定 GitHub 托管机 Xcode 版本
+        if: needs.detect.outputs.use-self-hosted-macos != 'true'
+        run: echo "DEVELOPER_DIR=$GITHUB_HOSTED_DEVELOPER_DIR" >> "$GITHUB_ENV"
+
+      - name: 缓存 SwiftPM 依赖
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-
+
+      - uses: jdx/mise-action@v4
+
+      - name: 缓存 Rust 依赖与编译产物
+        id: rust-cache
+        uses: ./.github/actions/rust-build-cache
+        with:
+          cache-target: ${{ env.INCREMENTAL_BUILD }}
+          cache-generated: ${{ env.INCREMENTAL_BUILD }}
+
+      - name: 缓存 Swift 编译产物
+        if: env.INCREMENTAL_BUILD == 'true'
+        uses: ./.github/actions/swift-build-cache
+
+      # 独立 job 拥有专属的 release 构建缓存命名空间，与 test 的 debug 缓存互不污染
       - name: 打包
-        if: needs.detect.outputs.run-bundle == 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
-        run: |
-          debug_generated=""
-
-          # 打包会写出 release 版 Generated；若当前已有 debug 版则先暂存，打包结束后还原以保持缓存纯净。
-          if [[ -f Generated/.profile ]] && [[ "$(cat Generated/.profile)" == debug-* ]]; then
-            debug_generated="$RUNNER_TEMP/generated-debug"
-            rm -rf "$debug_generated"
-            cp -a Generated "$debug_generated"
-          fi
-
-          # 无论打包成功或失败都在退出前还原 debug 版 Generated，避免半成品或 release 产物写入缓存。
-          restore_debug_generated() {
-            if [[ -n "$debug_generated" ]] && [[ -d "$debug_generated" ]]; then
-              rm -rf Generated
-              mv "$debug_generated" Generated
-            fi
-          }
-          trap restore_debug_generated EXIT
-
-          scripts/ci/measure-build.sh mise run bundle
+        run: scripts/ci/measure-build.sh mise run bundle
 
   windows:
     name: Windows 核心检查与测试

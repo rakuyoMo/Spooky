@@ -39,7 +39,7 @@ Spooky 是一个原生 macOS Git 客户端：既能打开本机仓库，也能�
 
 - Swift 6.2，工程由 Swift Package Manager 管理
 - Rust 1.100.1（Cargo workspace，由 `mise.toml` 的 `[tools]` 在 macOS 上统一管理）与 UniFFI 0.33.0（生成 Swift 6 绑定与 XCFramework）
-- 测试与发布始终用同一版 Xcode：改版本时，`ci.yml` 与 `release.yml` 的 `runs-on` 和 `DEVELOPER_DIR` 一起改
+- 测试与发布始终用同一版 Xcode：改 GitHub 托管机版本时，`ci.yml` 与 `release.yml` 的托管机 `runs-on` 和 `GITHUB_HOSTED_DEVELOPER_DIR` 一起改；开启自托管 Tart 临时 VM（`SPOOKY_MACOS_SELF_HOSTED=true`）时，保持基础镜像内 Xcode 版本一致
 - 包的最低平台为 macOS 15，定义于 `Package.swift`
 - 本机子进程执行器、SSH 单通道复用传输层、Git 执行层、文件读写、配置读写、历史查询 / 提交图 / 签名校验、文件视图、版本导出、引用 / 分支 / 标签 / 远端管理与工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步、Git SVN、改写历史（含跨平台交互式变基编辑器）、撤销快照与引用 / 远端 / 标签 / 同步反向操作、子模块（含解析与 `+Undo` 反向操作）、Git LFS 与 `LFSPointer` 解析、主机级操作（本机原生目录浏览 / 路径检查 / 仓库扫描、新建、Git 与 Git SVN 克隆及进度解析）、仓库识别与概况（`LocalRepository`、`RepositorySummary`）、外部工具文件与会话缓存（`ExternalToolFiles`、`MergeToolFiles`、`EditingCopy`、`RepositoryFileCache`）、托管服务 HTTP 传输、`HostingClient` 核心、账号认证（`GitHubDeviceFlow`、`GitLabPasswordGrant`）、Pull Request / Merge Request（含评论与回复、合并、标签）、CI/CD 检查与作业步骤、`PullRequestCheckLog` 清洗和 `RepositoryPullRequests`，以及 SSH 主机配置解析与按行编辑 / 原子写盘 / 重读核对（`SSHConfigFile`、`SSHHostsStore`）、视图引用 / 导航历史与外部链接编解码（`ViewReference`、`NavigationHistory`、`SpookyURL`）、诊断与崩溃报告跨平台脱敏（`DiagnosticRedactor`）、跨平台本机工作区文件事件监听（`FileWatcher` / `RustFileWatcher`）以及跨平台语法识别、逐行着色与语法协调器（`syntect` + `two-face`、`SyntaxHighlightCoordinator`），由 Rust 跨平台核心（`crates/spooky-core`）实现并经 UniFFI 桥接至 `SpookyDomain` 与 `SpookyServices`
 - 自动更新使用 [Sparkle 2](https://github.com/sparkle-project/Sparkle)

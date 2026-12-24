@@ -33,7 +33,7 @@ Spooky requires a Mac with Apple silicon running macOS 15 or later.
 
 ### Development
 
-- Xcode with Swift 6.2 or later, on a macOS version supported by that Xcode. CI and releases build with the Xcode set by `DEVELOPER_DIR` in [`ci.yml`](.github/workflows/ci.yml). Use the same version to reproduce those builds
+- Xcode with Swift 6.2 or later, on a macOS version supported by that Xcode. GitHub-hosted CI and releases build with the Xcode set by `GITHUB_HOSTED_DEVELOPER_DIR` in [`ci.yml`](.github/workflows/ci.yml) (or the Xcode installed in the self-hosted Tart VM image when `SPOOKY_MACOS_SELF_HOSTED=true`). Use the same version to reproduce those builds
 
 - [mise](https://mise.jdx.dev), which runs the build, test, code style, release, and website tasks defined in `mise.toml`, and automatically manages Rust `1.100.1` on macOS via `[tools]`
 
