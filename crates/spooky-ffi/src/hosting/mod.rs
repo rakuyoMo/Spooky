@@ -787,11 +787,30 @@ impl FfiHostingRuntime {
     }
 }
 
+impl FfiHostingRuntime {
+    /// 取出底层 `HostingRuntime` 句柄，供同 crate 内引擎模块复用。
+    pub(crate) fn inner(&self) -> Arc<HostingRuntime> {
+        Arc::clone(&self.inner)
+    }
+
+    /// 用已有的 `HostingRuntime` 包装为 FFI 对象。
+    pub(crate) fn from_inner(inner: Arc<HostingRuntime>) -> Arc<Self> {
+        Arc::new(Self { inner })
+    }
+}
+
 /// 托管服务 REST API 客户端 FFI 对象。
 #[derive(uniffi::Object)]
 pub struct FfiHostingClient {
     /// 底层跨平台托管客户端实例。
     inner: Arc<HostingClient>,
+}
+
+impl FfiHostingClient {
+    /// 用已有的 `HostingClient` 包装为 FFI 对象。
+    pub(crate) fn from_inner(inner: Arc<HostingClient>) -> Arc<Self> {
+        Arc::new(Self { inner })
+    }
 }
 
 #[uniffi::export]
@@ -1691,7 +1710,7 @@ impl TokenProvider for FfiTokenProviderAdapter {
 }
 
 /// 将 `FfiDeviceFlowSleeper` 回调接口适配为 `spooky_core::hosting::DeviceFlowSleeper`。
-struct FfiDeviceFlowSleeperAdapter {
+pub(crate) struct FfiDeviceFlowSleeperAdapter {
     /// 宿主侧提供的设备流等待器实现。
     inner: Box<dyn FfiDeviceFlowSleeper>,
 
@@ -1701,7 +1720,7 @@ struct FfiDeviceFlowSleeperAdapter {
 
 impl FfiDeviceFlowSleeperAdapter {
     /// 使用宿主侧等待器构造适配器。
-    fn new(inner: Box<dyn FfiDeviceFlowSleeper>) -> Self {
+    pub(crate) fn new(inner: Box<dyn FfiDeviceFlowSleeper>) -> Self {
         Self {
             inner,
             next_request_id: AtomicU64::new(1),

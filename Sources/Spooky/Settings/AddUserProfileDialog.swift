@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 
 // MARK: - AddUserProfileDialog
@@ -16,12 +17,11 @@ struct AddUserProfileDialog: View {
     /// 档案的签名密钥；为 nil 时档案不带密钥。
     let signingKey: String?
 
+    /// 身份档案状态存储。
+    let profiles: UserProfilesStore
+
     /// 关闭对话框。
     let close: () -> Void
-
-    /// 全部档案的 JSON。
-    @AppStorage(UserProfiles.key)
-    private var storage = Data()
 
     /// 档案标题。
     @State
@@ -64,8 +64,8 @@ extension AddUserProfileDialog {
     }
 
     /// 要添加的档案与已有档案的重复。
-    private var duplicate: UserProfiles.Duplicate? {
-        UserProfiles.duplicate(of: profile, in: UserProfiles.decode(storage))
+    private var duplicate: UserProfileDuplicate? {
+        profiles.duplicate(of: profile)
     }
 
     /// 要添加的档案：输入的标题与仓库当前的身份。
@@ -75,7 +75,10 @@ extension AddUserProfileDialog {
 
     /// 追加新档案，已有档案原样保留。
     private func add() {
-        storage = UserProfiles.encode(UserProfiles.decode(storage) + [profile])
+        guard (try? profiles.save(profile)) != nil else {
+            return
+        }
+
         close()
     }
 }
@@ -89,11 +92,24 @@ extension UserProfiles {
     ///   - name: 当前的 `user.name`。
     ///   - email: 当前的 `user.email`。
     ///   - signingKey: 当前的 `user.signingkey`；为 nil 时档案不带密钥。
+    ///   - profiles: 身份档案状态存储。
     ///   - window: 提交区所在的窗口。
     @MainActor
-    static func add(name: String, email: String, signingKey: String?, in window: NSWindow) {
+    static func add(
+        name: String,
+        email: String,
+        signingKey: String?,
+        profiles: UserProfilesStore,
+        in window: NSWindow
+    ) {
         DialogWindow.present(on: window.attachedSheet ?? window) { close in
-            AddUserProfileDialog(name: name, email: email, signingKey: signingKey, close: close)
+            AddUserProfileDialog(
+                name: name,
+                email: email,
+                signingKey: signingKey,
+                profiles: profiles,
+                close: close
+            )
         }
     }
 }

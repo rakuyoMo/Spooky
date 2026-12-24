@@ -41,17 +41,16 @@ struct IdentityProfileMenu: View {
     /// 仓库可写时才能选用档案。
     let canApply: Bool
 
+    /// 应用级身份档案状态存储。
+    let profiles: UserProfilesStore
+
     /// 选用一个档案。
     let apply: (UserProfile) -> Void
-
-    /// 全部身份档案的 JSON。
-    @AppStorage(UserProfiles.key)
-    private var storage = Data()
 
     /// 按 `items(profiles:name:email:signingKey:)` 的顺序列出各项。
     var body: some View {
         let items = Self.items(
-            profiles: UserProfiles.decode(storage),
+            profiles: profiles.items,
             name: name,
             email: email,
             signingKey: signingKey
@@ -160,7 +159,13 @@ extension IdentityProfileMenu {
                         return
                     }
 
-                    UserProfiles.add(name: name, email: email, signingKey: signingKey, in: targetWindow)
+                    UserProfiles.add(
+                        name: name,
+                        email: email,
+                        signingKey: signingKey,
+                        profiles: profiles,
+                        in: targetWindow
+                    )
                 }
             }
 

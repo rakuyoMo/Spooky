@@ -1,11 +1,10 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - RemoteFetchTimes
 
-/// 各远端上次获取的时刻，跨重启保留：自动获取据此逐个判断远端是否到期。
-///
-/// 记的是获取尝试：手动与自动、成功与失败的获取在开始获取这个远端时都会更新。
+/// 各远端上次获取的时刻：薄转发至 Rust ``ffiRemoteFetchTimes*`` 函数。
 @MainActor
 public enum RemoteFetchTimes {
     /// 持久化键名；值按仓库的显示路径、再按远端名记 Unix 秒。
@@ -17,8 +16,12 @@ public enum RemoteFetchTimes {
         in repository: RepositoryLocation,
         persistence: any PersistencePort
     ) -> Date? {
-        let times = persistence.nestedDoubleDictionary(forKey: key)?[repository.displayPath]
-        return times?[remote].map(Date.init(timeIntervalSince1970:))
+        ffiRemoteFetchTimesLastFetch(
+            remote: remote,
+            repository: EngineFFI.toFFI(repository),
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
+        .map(Date.init(timeIntervalSince1970:))
     }
 
     /// 记下这个远端开始获取的时刻。
@@ -28,12 +31,12 @@ public enum RemoteFetchTimes {
         at date: Date,
         persistence: any PersistencePort
     ) {
-        var all = persistence.nestedDoubleDictionary(forKey: key) ?? [:]
-        var times = all[repository.displayPath] ?? [:]
-
-        times[remote] = date.timeIntervalSince1970
-        all[repository.displayPath] = times
-        persistence.set(all, forKey: key)
+        ffiRemoteFetchTimesRecord(
+            remote: remote,
+            repository: EngineFFI.toFFI(repository),
+            atUnixSecs: date.timeIntervalSince1970,
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
     }
 
     /// 筛出本次检查已到期的远端名单。
@@ -53,16 +56,13 @@ public enum RemoteFetchTimes {
         ignoreInterval: Bool,
         persistence: any PersistencePort
     ) -> [String] {
-        guard !ignoreInterval else {
-            return remotes
-        }
-
-        return remotes.filter { remote in
-            guard let last = lastFetch(of: remote, in: repository, persistence: persistence) else {
-                return true
-            }
-
-            return now.timeIntervalSince(last) >= TimeInterval(interval)
-        }
+        ffiRemoteFetchTimesDueRemotes(
+            remotes: remotes,
+            repository: EngineFFI.toFFI(repository),
+            nowUnixSecs: now.timeIntervalSince1970,
+            intervalSecs: Int64(interval),
+            ignoreInterval: ignoreInterval,
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
     }
 }

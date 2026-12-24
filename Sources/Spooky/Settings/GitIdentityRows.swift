@@ -11,9 +11,8 @@ struct GitIdentityRows: View {
     /// 全局配置的读写状态。
     let model: GlobalGitConfigModel
 
-    /// 全部身份档案的 JSON。
-    @AppStorage(UserProfiles.key)
-    private var storage = Data()
+    /// 应用级身份档案状态存储。
+    let profiles: UserProfilesStore
 
     /// 姓名输入框里的内容。
     @State
@@ -67,12 +66,9 @@ extension GitIdentityRows {
     /// 头像的边长：两行输入框的可见边框连同行距共 56 pt，上下各收进系统输入框的边框宽度。
     private static let avatarSize = 54.0
 
-    /// 解码后的档案。
-    private var profiles: [UserProfile] { UserProfiles.decode(storage) }
-
     /// 与全局身份相同的档案。
     private var current: UserProfile? {
-        profiles.first { $0.name == model.configuration.userName && $0.email == model.configuration.userEmail }
+        profiles.items.first { $0.name == model.configuration.userName && $0.email == model.configuration.userEmail }
     }
 
     /// 头像按钮：点开是身份档案菜单。
@@ -96,7 +92,7 @@ extension GitIdentityRows {
     /// 档案逐项列出并勾选与全局身份相同的一项；全局身份没有对应档案时可以存成档案，最后是档案管理入口。
     @ViewBuilder
     private var profileMenu: some View {
-        ForEach(profiles) { profile in
+        ForEach(profiles.items) { profile in
             Toggle(
                 profile.name + " <" + profile.email + "> (" + profile.title + ")",
                 isOn: Binding(get: { profile == current }, set: { _ in apply(profile) })
@@ -104,7 +100,7 @@ extension GitIdentityRows {
             .disabled(profile == current)
         }
 
-        if !profiles.isEmpty {
+        if !profiles.items.isEmpty {
             Divider()
         }
 
@@ -116,6 +112,7 @@ extension GitIdentityRows {
                     name: userName,
                     email: model.configuration.userEmail ?? "",
                     signingKey: model.configuration.signingKey,
+                    profiles: profiles,
                     in: window
                 )
             }

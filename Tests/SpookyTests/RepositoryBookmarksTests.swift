@@ -3,6 +3,7 @@ import Foundation
 import SpookyMacAdapters
 import SwiftUI
 import Testing
+import TestSupport
 
 @testable import Spooky
 
@@ -117,6 +118,77 @@ struct RepositoryBookmarksTests {
 
         #expect(trailing.minX > leading.maxX)
         #expect(abs(dotMidX - host.bounds.midX) <= 0.5)
+    }
+
+    /// `BookmarkWorktrees` 委托底层 Rust 引擎完成去重、非交互读取、替换 `reader`、`others_of` 过滤与 `reset()` 取消收尾。
+    @Test("BookmarkWorktrees 下沉 Rust 引擎去重、动态 reader 与 reset 取消")
+    func bookmarkWorktreesDelegation() async throws {
+        let (defaults, directory) = try Self.defaults()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let repoA = RepositoryLocation.remote(host: "srv", path: "/srv/a")
+        let repoB = RepositoryLocation.remote(host: "srv", path: "/srv/b")
+        let worktrees = BookmarkWorktrees(defaults: defaults, hosts: HostEngine())
+
+        var readerCalls: [(location: RepositoryLocation, allowsInteraction: Bool)] = []
+        var loaded: [RepositoryLocation] = []
+        var finished: [RepositoryLocation] = []
+
+        worktrees.onLoad = { loaded.append($0) }
+        worktrees.onFinish = { finished.append($0) }
+
+        // 使用 AsyncStream 闸门阻塞第一次读取，验证去重与 reset 取消
+        let (gateStream, gateContinuation) = AsyncStream<Void>.makeStream()
+        let (startedStream, startedSignal) = AsyncStream<Void>.makeStream()
+        worktrees.reader = { location, allowsInteraction in
+            readerCalls.append((location, allowsInteraction))
+            startedSignal.yield()
+
+            for await _ in gateStream {
+                break
+            }
+
+            return []
+        }
+
+        worktrees.load([repoA, repoA])
+
+        for await _ in startedStream {
+            break
+        }
+
+        #expect(readerCalls.count == 1)
+        #expect(readerCalls.first?.location == repoA)
+        #expect(!(readerCalls.first?.allowsInteraction ?? true))
+        #expect(worktrees.inFlightCount == 1)
+
+        worktrees.reset()
+        #expect(worktrees.inFlightCount == 0)
+        #expect(worktrees.lists.isEmpty)
+
+        // 放行被取消的读取并等待 onFinish 回调（不应触发 onLoad 或写入 lists）
+        gateContinuation.finish()
+        await until { finished.contains(repoA) }
+        #expect(worktrees.lists[repoA] == nil)
+        #expect(loaded.isEmpty)
+
+        // 替换为快速 reader 后正常完成并按 others_of 过滤（排除 isCurrent 与 isBare）
+        worktrees.reader = { location, allowsInteraction in
+            readerCalls.append((location, allowsInteraction))
+
+            return [
+                Worktree(path: location.path, head: "h1", branch: "refs/heads/main", isMain: true, isCurrent: true),
+                Worktree(path: "/srv/bare", head: nil, branch: nil, isMain: false, isCurrent: false, isBare: true),
+                Worktree(path: "/srv/wt-10", head: "h2", branch: "refs/heads/feat", isMain: false, isCurrent: false),
+                Worktree(path: "/srv/wt-2", head: "h3", branch: "refs/heads/fix", isMain: false, isCurrent: false),
+            ]
+        }
+
+        worktrees.load([repoB])
+        await until { loaded.contains(repoB) && finished.contains(repoB) }
+
+        #expect(worktrees.lists[repoB]?.map(\.path) == ["/srv/wt-2", "/srv/wt-10"])
+        #expect(!(readerCalls.last?.allowsInteraction ?? true))
     }
 }
 

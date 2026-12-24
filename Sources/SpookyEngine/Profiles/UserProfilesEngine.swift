@@ -1,0 +1,141 @@
+import Foundation
+import SpookyCoreBindings
+import SpookyDomain
+
+// MARK: - UserProfilesEngine
+
+/// 用户提交身份档案的无头存取引擎：薄转发至 Rust ``FfiUserProfilesEngine``，不依赖 `Observation` 或 AppKit。
+@MainActor
+public final class UserProfilesEngine {
+    /// 持久化键，值为档案数组的 JSON。
+    public static let key = UserProfile.key
+
+    /// 底层 Rust 身份档案引擎句柄。
+    package let ffi: FfiUserProfilesEngine
+
+    /// 全部已保存的身份档案列表。
+    public private(set) var profiles: [UserProfile]
+
+    /// 列表变化回调，供表现层桥接同步。
+    public var onChange: (@MainActor ([UserProfile]) -> Void)? = nil
+
+    /// 是否已连接到 `CoreEngine` 事件总线。
+    private let hasEventBus: Bool
+
+    /// 标记当前 FFI 调用过程中是否已收到总线推送的事件。
+    private var receivedBusEvent = false
+
+    /// 异步事件流续体表。
+    private var streamContinuations: [UUID: AsyncStream<[UserProfile]>.Continuation] = [:]
+
+    /// 独立构造用户身份档案引擎。
+    ///
+    /// - Parameter persistence: 持久化端口。
+    public init(persistence: any PersistencePort) {
+        hasEventBus = false
+        ffi = FfiUserProfilesEngine(persistence: PersistencePortBridge(persistence: persistence))
+        profiles = ffi.profiles().map(EngineFFI.fromFFI)
+    }
+
+    /// 包装核心引擎持有的 ``FfiUserProfilesEngine`` 句柄。
+    ///
+    /// - Parameter ffi: 底层 Rust 身份档案引擎句柄。
+    package init(ffi: FfiUserProfilesEngine) {
+        hasEventBus = true
+        self.ffi = ffi
+        profiles = ffi.profiles().map(EngineFFI.fromFFI)
+    }
+
+    /// 订阅档案列表变化事件流。
+    public func events() -> AsyncStream<[UserProfile]> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<[UserProfile]>.makeStream()
+        streamContinuations[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.streamContinuations.removeValue(forKey: id)
+            }
+        }
+        return stream
+    }
+
+    /// 检查目标档案是否与已有档案冲突。
+    public func duplicate(of profile: UserProfile) -> UserProfileDuplicate? {
+        ffi.duplicateOf(profile: EngineFFI.toFFI(profile)).map(EngineFFI.fromFFI)
+    }
+
+    /// 保存档案并返回裁剪空白后的结果；与已有档案冲突时抛出 ``UserProfileDuplicate``。
+    @discardableResult
+    public func save(_ profile: UserProfile) throws -> UserProfile {
+        receivedBusEvent = false
+
+        let saved: FfiUserProfile
+
+        do {
+            saved = try ffi.save(profile: EngineFFI.toFFI(profile))
+        } catch let error as FfiUserProfileDuplicate {
+            throw EngineFFI.fromFFI(error)
+        }
+
+        if !hasEventBus || !receivedBusEvent {
+            syncAndNotify()
+        }
+
+        return EngineFFI.fromFFI(saved)
+    }
+
+    /// 删除指定标识的身份档案。
+    public func delete(_ id: UserProfile.ID) {
+        receivedBusEvent = false
+        ffi.delete(id: id.uuidString)
+
+        if !hasEventBus || !receivedBusEvent {
+            syncAndNotify()
+        }
+    }
+
+    /// 从持久化端口重新加载身份档案列表。
+    @discardableResult
+    public func reload() -> [UserProfile] {
+        receivedBusEvent = false
+        let reloaded = ffi.reload().map(EngineFFI.fromFFI)
+
+        if !hasEventBus || !receivedBusEvent {
+            profiles = reloaded
+            notify()
+        }
+
+        return profiles
+    }
+
+    /// 显式关闭并结束所有事件流。
+    public func close() {
+        for continuation in streamContinuations.values {
+            continuation.finish()
+        }
+
+        streamContinuations.removeAll()
+    }
+
+    /// 接收事件总线推送的档案变更事件并同步最新列表。
+    package func handleBusChanged() {
+        receivedBusEvent = true
+        syncAndNotify()
+    }
+
+    /// 从 FFI 同步最新档案列表并通知监听方。
+    private func syncAndNotify() {
+        profiles = ffi.profiles().map(EngineFFI.fromFFI)
+        notify()
+    }
+
+    /// 广播档案变化。
+    private func notify() {
+        let snapshot = profiles
+        onChange?(snapshot)
+
+        for continuation in streamContinuations.values {
+            continuation.yield(snapshot)
+        }
+    }
+}

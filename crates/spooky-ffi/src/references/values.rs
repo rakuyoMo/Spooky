@@ -55,6 +55,22 @@ impl From<FfiRepositoryReference> for RepositoryReference {
     }
 }
 
+impl From<RepositoryReference> for FfiRepositoryReference {
+    fn from(value: RepositoryReference) -> Self {
+        Self {
+            id: value.id,
+            object_id: value.object_id,
+            object_type: value.object_type,
+            upstream: value.upstream,
+            upstream_remote: value.upstream_remote,
+            upstream_branch: value.upstream_branch,
+            symbolic_target: value.symbolic_target,
+            timestamp: value.timestamp,
+            message: value.message,
+        }
+    }
+}
+
 /// 本地分支附加信息的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiBranchMetadata {
@@ -211,6 +227,16 @@ impl From<(String, BranchCondition)> for FfiBranchCondition {
     }
 }
 
+impl From<FfiBranchCondition> for BranchCondition {
+    fn from(value: FfiBranchCondition) -> Self {
+        Self {
+            last_updated: value.last_updated,
+            missing_upstream: value.missing_upstream,
+            is_base: value.is_base,
+        }
+    }
+}
+
 /// 相对指定提交的双向计数。
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiReferenceDivergence {
@@ -223,6 +249,15 @@ pub struct FfiReferenceDivergence {
 
 impl From<ReferenceDivergence> for FfiReferenceDivergence {
     fn from(value: ReferenceDivergence) -> Self {
+        Self {
+            ahead: value.ahead,
+            behind: value.behind,
+        }
+    }
+}
+
+impl From<FfiReferenceDivergence> for ReferenceDivergence {
+    fn from(value: FfiReferenceDivergence) -> Self {
         Self {
             ahead: value.ahead,
             behind: value.behind,

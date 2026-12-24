@@ -302,16 +302,15 @@ struct HeadlessEngineTests {
 // MARK: - Archives & Lifecycle
 
 extension HeadlessEngineTests {
-    /// 活动归档（结构化 + 旧版兼容）及基于摘要端口的基准归档，不依赖 CryptoKit。
-    @Test("活动归档与摘要端口基准存储")
+    /// 活动归档（结构化 + 旧版兼容）及基准归档往返（由 Rust SHA-256 摘要驱动）。
+    @Test("活动归档与摘要基准存储")
     func activityArchivesWithoutCryptoKit() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appending(path: "spooky-engine-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let crypto = StubCrypto()
         let repo = RepositoryLocation.local(path: "/tmp/demo")
-        let baselineArchive = ActivityBaselineArchive(directory: tempDir, crypto: crypto)
+        let baselineArchive = ActivityBaselineArchive(directory: tempDir)
 
         let stashes = [
             StashEntry(
@@ -322,11 +321,218 @@ extension HeadlessEngineTests {
                 subject: "wip"
             ),
         ]
-        let inventory = ActivityInventory.stashes(stashes, crypto: crypto)
+        let inventory = ActivityInventory.stashes(stashes)
         baselineArchive.save([.stashes: inventory], of: repo)
 
         let restored = baselineArchive.load(repo)
         #expect(restored[.stashes] == inventory)
+    }
+
+    /// 默认 `CoreEngine` 不配置活动与基准归档目录（纯内存隔离）；显式设置后由 Rust 落盘并可恢复。
+    @Test("CoreEngine 活动与基准默认内存隔离及显式落盘恢复")
+    func coreEngineActivityDiskIsolationAndExplicitDirectories() async {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-activity-isolation-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let supportDir = tempRoot.appending(path: "Support", directoryHint: .isDirectory)
+        let persistence = InMemoryPersistence(
+            applicationSupportDirectory: supportDir,
+            cachesDirectory: tempRoot.appending(path: "Caches", directoryHint: .isDirectory)
+        )
+        let engine = CoreEngine(persistence: persistence)
+        defer { engine.close() }
+
+        #expect(engine.activities.archiveDirectory == nil)
+        #expect(engine.activities.baselineDirectory == nil)
+
+        let repo = RepositoryLocation.local(path: "/tmp/isolated-repo")
+        let memEntry = HeadlessActivityEntry(
+            kind: .remote,
+            target: .fetch("origin"),
+            repository: repo,
+            operation: .sync(.quickFetch),
+            started: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        engine.activities.insert(memEntry)
+        engine.activities.finish(memEntry.id, status: .finished)
+        _ = engine.activities.changes(of: .branches, items: ["refs/heads/main": "a1"], in: repo)
+
+        #expect(!FileManager.default.fileExists(atPath: supportDir.appending(path: "Activity").path))
+        #expect(!FileManager.default.fileExists(atPath: supportDir.appending(path: "Baselines").path))
+
+        // 显式指定目录后，写入与恢复全部走 Rust ActivityEngine
+        let activityDir = tempRoot.appending(path: "CustomActivity", directoryHint: .isDirectory)
+        let baselinesDir = tempRoot.appending(path: "CustomBaselines", directoryHint: .isDirectory)
+
+        engine.activities.setArchiveDirectory(activityDir)
+        engine.activities.setBaselineDirectory(baselinesDir)
+        #expect(engine.activities.archiveDirectory == activityDir)
+        #expect(engine.activities.baselineDirectory == baselinesDir)
+
+        let now = Date(timeIntervalSince1970: 1_700_000_100)
+        let diskEntry = HeadlessActivityEntry(
+            kind: .remote,
+            target: .fetch("origin"),
+            repository: repo,
+            operation: .sync(.quickFetch),
+            started: now
+        )
+        engine.activities.insert(diskEntry)
+        engine.activities.finish(diskEntry.id, status: .finished, ended: now)
+        _ = engine.activities.changes(of: .branches, items: ["refs/heads/main": "b2"], in: repo)
+
+        #expect(FileManager.default.fileExists(atPath: activityDir.appending(path: "\(diskEntry.id.uuidString).json").path))
+        #expect(!ActivityBaselineArchive(directory: baselinesDir).load(repo).isEmpty)
+
+        // 另一独立实例从同一目录恢复，应读回未过期记录
+        let restoredEngine = HeadlessActivityEngine()
+        let restored = await restoredEngine.restore(from: activityDir, now: now)
+        #expect(restored.map(\.id) == [diskEntry.id])
+        #expect(restoredEngine.archiveDirectory == activityDir)
+    }
+
+    /// 书签内存 O(1) 读索引与快照同步在嵌套移动、最近打开、失效标记与目录不存在场景下保持一致。
+    @Test("BookmarkEngine 单次快照同步与内存读索引一致性")
+    func bookmarkEngineSnapshotAndReadIndices() {
+        let persistence = InMemoryPersistence()
+        let bookmarks = BookmarkEngine(persistence: persistence)
+
+        let folderID = bookmarks.addFolder(named: "Group")
+        let nestedID = bookmarks.addFolder(named: "Sub", into: folderID)
+        let repoA = RepositoryLocation.local(path: "/tmp/repo-a")
+        let repoB = RepositoryLocation.remote(host: "box", path: "/srv/repo-b")
+        let idA = bookmarks.add(repoA, into: nestedID)
+        let idB = bookmarks.add(repoB)
+
+        #expect(bookmarks.repositories.map(\.id) == [idA, idB])
+        #expect(bookmarks.bookmark(idA)?.location == repoA)
+        #expect(bookmarks.bookmark(folderID)?.isFolder ?? false)
+        #expect(bookmarks.bookmark(for: repoB)?.id == idB)
+        #expect(bookmarks.parent(of: idA) == nestedID)
+        #expect(bookmarks.parent(of: nestedID) == folderID)
+        #expect(bookmarks.parent(of: idB) == nil)
+        #expect(bookmarks.parent(of: UUID()) == nil)
+
+        // 最近打开时间、清空时间与失效集合同步更新
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_100)
+        bookmarks.recordOpened(repoA, at: t1)
+        bookmarks.recordOpened(repoB, at: t2)
+        #expect(bookmarks.recentlyOpened.map(\.id) == [idB, idA])
+
+        bookmarks.clearRecentlyOpened(at: t1)
+        #expect(bookmarks.recentlyOpened.map(\.id) == [idB])
+
+        bookmarks.markMissing(repoB, directoryGone: true)
+        #expect(bookmarks.isMissing(repoB))
+        #expect(bookmarks.isDirectoryGone(repoB))
+        #expect(!bookmarks.isMissing(repoA))
+
+        // 重定向位置与移动节点后索引同步刷新
+        let repoARelocated = RepositoryLocation.local(path: "/tmp/repo-a-real")
+        bookmarks.relocate(repoA, to: repoARelocated)
+        #expect(bookmarks.bookmark(for: repoA) == nil)
+        #expect(bookmarks.bookmark(for: repoARelocated)?.id == idA)
+
+        bookmarks.move([idA], into: nil, at: 0)
+        #expect(bookmarks.parent(of: idA) == nil)
+        #expect(bookmarks.repositories.map(\.id) == [idA, idB])
+    }
+
+    /// `CoreEngine` 全部无头子引擎通过 FFI 往返协作与 `coreEvents()` 增量事件流广播。
+    @Test("CoreEngine 应用级子引擎与增量事件流契约")
+    func coreEngineSubEnginesAndEventsRoundTrip() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-core-engine-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let persistence = InMemoryPersistence(
+            applicationSupportDirectory: tempRoot.appending(path: "Support", directoryHint: .isDirectory),
+            cachesDirectory: tempRoot.appending(path: "Caches", directoryHint: .isDirectory)
+        )
+        let secrets = InMemorySecretStore()
+        let repo = RepositoryLocation.remote(host: "srv-a", path: "/srv/app")
+
+        let engine = CoreEngine(
+            persistence: persistence,
+            secrets: secrets,
+            worktreeReader: { location, _ in
+                [Worktree(path: location.path, head: "abc", branch: "refs/heads/main", isMain: false, isCurrent: true)]
+            }
+        )
+        let stream = engine.coreEvents()
+        let collector = Task<[CoreEngineDeltaEvent], Never> {
+            var events: [CoreEngineDeltaEvent] = []
+
+            for await event in stream {
+                events.append(event)
+            }
+
+            return events
+        }
+
+        // 1. 设置、书签、工作树、身份档案、主题与自定义按钮子引擎经 FFI 同步更新
+        engine.settings.setAutoFetchInterval(300)
+        #expect(engine.settings.current.autoFetchInterval == 300)
+
+        let bookmarkID = engine.bookmarks.add(repo)
+        engine.worktrees.setExpanded(bookmarkID, true)
+        #expect(engine.worktrees.isExpanded(bookmarkID))
+
+        let savedProfile = try engine.userProfiles.save(
+            UserProfile(title: "Work", name: "Alice", email: "alice@example.com")
+        )
+        #expect(engine.userProfiles.profiles == [savedProfile])
+
+        try engine.themes.installDefaultThemes()
+        let customTheme = try engine.themes.create(named: "Headless", dark: true)
+        #expect(engine.themes.current(dark: true) == customTheme)
+
+        engine.toolbarButtons.save(CustomToolbarButton(name: "Deploy", script: "echo ok"))
+        #expect(engine.toolbarButtons.buttons.map(\.name) == ["Deploy"])
+
+        // 2. 活动引擎、托管账号与凭据引擎、主机别名迁移联动
+        let entry = HeadlessActivityEntry(kind: .repository, repository: repo, operation: .sync(.quickFetch))
+        engine.activities.insert(entry)
+        engine.activities.finish(entry.id, status: .finished)
+
+        let account = try engine.hostingAccounts.saveToken(
+            HostingUser(username: "rakuyo", name: nil),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_headless"
+        )
+        #expect(engine.credentials.scopes() == ["https://github.com"])
+        #expect(engine.credentials.account(for: "https://github.com/o/r.git")?.id == account.id)
+
+        try secrets.setPassword("pw", service: HostAliasRecordsEngine.remoteKeychainPrefix + "srv-a", account: "user")
+        engine.renameHostAlias("srv-a", to: "srv-b")
+        let renamedRepo = RepositoryLocation.remote(host: "srv-b", path: "/srv/app")
+        #expect(engine.bookmarks.bookmark(for: renamedRepo)?.id == bookmarkID)
+        #expect(secrets.password(service: HostAliasRecordsEngine.remoteKeychainPrefix + "srv-b", account: "user") == "pw")
+
+        // 3. 异步工作树读取经事件信号完成并触发 `.worktreesUpdated`
+        let (loadedStream, loadedSignal) = AsyncStream<RepositoryLocation>.makeStream()
+        engine.worktrees.onLoad = { location in loadedSignal.yield(location) }
+        engine.worktrees.load([renamedRepo])
+
+        for await loadedLocation in loadedStream {
+            #expect(loadedLocation == renamedRepo)
+            break
+        }
+
+        engine.close()
+        let received = await collector.value
+        #expect(received.contains(.settingsChanged(engine.settings.current)))
+        #expect(received.contains(.userProfilesChanged))
+        #expect(received.contains(.themesChanged))
+        #expect(received.contains(.toolbarButtonsChanged))
+        #expect(received.contains(.hostingAccountsChanged))
+        #expect(received.contains(.credentialScopesChanged(["https://github.com"])))
+        #expect(received.contains(.activitiesChanged))
+        #expect(received.contains(.worktreeExpansionChanged))
+        #expect(received.contains(.worktreesUpdated(location: renamedRepo)))
     }
 
     /// 无头引擎句柄：打开、增量事件流、文件监听释放与显式关闭生命周期。
@@ -453,59 +659,9 @@ extension HeadlessEngineTests {
     }
 }
 
-// MARK: - Stubs
+// MARK: HeadlessEngineTests.SpyFileWatcher
 
 extension HeadlessEngineTests {
-    /// 供无头测试注入的可控摘要端口，不依赖平台加密框架。
-    private struct StubCrypto: CryptoAndRandomPort {
-        /// 确定性 FNV-1a 扩展为 32 字节摘要，满足不同输入不同摘要、相同输入相同摘要的测试前提。
-        func sha256(_ chunks: [Data]) -> Data {
-            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-
-            for chunk in chunks {
-                for byte in chunk {
-                    hash ^= UInt64(byte)
-                    hash = hash &* 0x0000_0100_0000_01b3
-                }
-            }
-
-            var output = Data(capacity: 32)
-
-            for step in 0 ..< 4 {
-                var value = (hash ^ UInt64(step &* 0x9e37_79b9)).bigEndian
-                withUnsafeBytes(of: &value) { output.append(contentsOf: $0) }
-            }
-
-            return output
-        }
-
-        /// 返回固定字节序列用于测试。
-        func randomBytes(count: Int) throws -> Data {
-            Data(repeating: 0x42, count: count)
-        }
-
-        /// 测试用直通解压器。
-        func makeRawDeflateInflater() -> any RawDeflateInflater {
-            PassthroughInflater()
-        }
-
-        /// 基础正则校验。
-        func isValidBasicRegex(_ pattern: String) -> Bool {
-            !pattern.hasSuffix("\\")
-        }
-
-        /// `RegexValidator` 协议要求的正向校验入口。
-        func accepts(_ pattern: String, extended _: Bool) -> Bool {
-            isValidBasicRegex(pattern)
-        }
-    }
-
-    /// 供测试使用的直通解压器。
-    private final class PassthroughInflater: RawDeflateInflater {
-        /// 原样返回字节。
-        func inflate(_ data: Data) throws -> Data { data }
-    }
-
     /// 记录文件监听创建与停止次数的内存桩。
     @MainActor
     private final class SpyFileWatcher: FileWatcherPort {

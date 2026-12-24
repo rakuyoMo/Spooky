@@ -71,17 +71,19 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// 注入持久化的书签与最近文稿的登记，测试与应用使用同一打开规则。
     ///
     /// - Parameters:
-    ///   - bookmarks: 仓库书签。
+    ///   - bookmarks: 可选外部注入的仓库书签；为 nil 时共用引擎书签。
     ///   - recentDocuments: 系统最近文稿的登记；测试换成不碰系统的记录器。
     init(
-        bookmarks: RepositoryBookmarks = RepositoryBookmarks(),
+        bookmarks: RepositoryBookmarks? = nil,
         recentDocuments: RecentRepositoryDocuments = .system
     ) {
         OSLogDiagnostics.installRustSink()
-        engine = SpookyEngine(bookmarks: bookmarks, hostInteraction: HostInteractionAdapter.live())
-        self.bookmarks = bookmarks
+        let engine = SpookyEngine(bookmarks: bookmarks, hostInteraction: HostInteractionAdapter.live())
+        let resolvedBookmarks = bookmarks ?? engine.bookmarks
+        self.engine = engine
+        self.bookmarks = resolvedBookmarks
         self.recentDocuments = recentDocuments
-        clones = CloneActivities(bookmarks: bookmarks, hosts: engine.hosts)
+        clones = CloneActivities(bookmarks: resolvedBookmarks, hosts: engine.hosts)
         super.init()
 
         clones.onFinished = { [weak self] activity in
@@ -766,17 +768,21 @@ extension SpookyApplicationController {
         verifiedAs repository: RepositoryLocation,
         allowsInteraction: Bool = true
     ) async -> Bool {
-        guard
-            !RepositoryManagerPreferences.showsWorktrees(in: bookmarks.persistence),
-            bookmarks.bookmark(for: location) == nil,
-            bookmarks.bookmark(for: repository) == nil
-        else {
+        let showsWorktrees = RepositoryManagerPreferences.showsWorktrees(in: bookmarks.persistence)
+
+        // 快速路径：已有书签或列表已展开工作树时直接加入，无需列工作树
+        if showsWorktrees || bookmarks.bookmark(for: location) != nil || bookmarks.bookmark(for: repository) != nil {
             return true
         }
 
         let worktrees = try? await engine.hosts.listWorktrees(at: location, allowsInteraction: allowsInteraction)
 
-        return worktrees?.first(where: \.isCurrent)?.isMain ?? true
+        return bookmarks.core.shouldAddOnOpen(
+            opening: location,
+            verified: repository,
+            showsWorktrees: showsWorktrees,
+            worktrees: worktrees
+        )
     }
 
     /// 丢失页的重试验证通过后，在这个窗口换回仓库界面。

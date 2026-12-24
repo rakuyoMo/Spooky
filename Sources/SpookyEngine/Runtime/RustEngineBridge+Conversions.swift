@@ -1,0 +1,365 @@
+import Foundation
+import SpookyCoreBindings
+import SpookyDomain
+
+// MARK: - EngineFFI
+
+/// 引擎层专用的领域模型与 Rust FFI 类型静态转换表，不扩展领域类型以免与 `SpookyServices` 的包内扩展冲突。
+enum EngineFFI {
+    /// 将领域层 ``RepositoryLocation`` 转为 ``FfiEngineRepositoryLocation``。
+    static func toFFI(_ location: RepositoryLocation) -> FfiEngineRepositoryLocation {
+        switch location {
+        case .local(let path): .local(path: path)
+        case .remote(let host, let path): .remote(host: host, path: path)
+        }
+    }
+
+    /// 将 ``FfiEngineRepositoryLocation`` 转为领域层 ``RepositoryLocation``。
+    static func fromFFI(_ location: FfiEngineRepositoryLocation) -> RepositoryLocation {
+        switch location {
+        case .local(let path): .local(path: path)
+        case .remote(let host, let path): .remote(host: host, path: path)
+        }
+    }
+
+    /// 将领域层 ``Worktree`` 转为 ``FfiWorktree``。
+    static func toFFI(_ worktree: Worktree) -> FfiWorktree {
+        FfiWorktree(
+            path: worktree.path,
+            head: worktree.head,
+            branch: worktree.branch,
+            isMain: worktree.isMain,
+            isCurrent: worktree.isCurrent,
+            isBare: worktree.isBare,
+            lockReason: worktree.lockReason,
+            prunableReason: worktree.prunableReason
+        )
+    }
+
+    /// 将 ``FfiWorktree`` 转为领域层 ``Worktree``。
+    static func fromFFI(_ worktree: FfiWorktree) -> Worktree {
+        Worktree(
+            path: worktree.path,
+            head: worktree.head,
+            branch: worktree.branch,
+            isMain: worktree.isMain,
+            isCurrent: worktree.isCurrent,
+            isBare: worktree.isBare,
+            lockReason: worktree.lockReason,
+            prunableReason: worktree.prunableReason
+        )
+    }
+
+    /// 将 ``FfiBookmark`` 转为领域层 ``Bookmark``。
+    static func fromFFI(_ bookmark: FfiBookmark) -> Bookmark {
+        Bookmark(
+            id: UUID(uuidString: bookmark.id) ?? UUID(),
+            name: bookmark.name,
+            location: bookmark.location.map(fromFFI),
+            children: bookmark.children.map(fromFFI),
+            lastOpened: bookmark.lastOpenedUnixSecs.map(Date.init(timeIntervalSince1970:))
+        )
+    }
+
+    /// 将领域层 ``UserProfile`` 转为 ``FfiUserProfile``。
+    static func toFFI(_ profile: UserProfile) -> FfiUserProfile {
+        FfiUserProfile(
+            id: profile.id.uuidString,
+            title: profile.title,
+            name: profile.name,
+            email: profile.email,
+            signingKey: profile.signingKey
+        )
+    }
+
+    /// 将 ``FfiUserProfile`` 转为领域层 ``UserProfile``。
+    static func fromFFI(_ profile: FfiUserProfile) -> UserProfile {
+        UserProfile(
+            id: UUID(uuidString: profile.id) ?? UUID(),
+            title: profile.title,
+            name: profile.name,
+            email: profile.email,
+            signingKey: profile.signingKey
+        )
+    }
+
+    /// 将 ``FfiUserProfileDuplicate`` 转为领域层 ``UserProfileDuplicate``。
+    static func fromFFI(_ duplicate: FfiUserProfileDuplicate) -> UserProfileDuplicate {
+        switch duplicate {
+        case .Title: .title
+        case .Identity: .identity
+        }
+    }
+
+    /// 将领域层 ``TextTheme`` 转为 ``FfiTextTheme``。
+    static func toFFI(_ theme: TextTheme) -> FfiTextTheme {
+        FfiTextTheme(
+            id: theme.id,
+            name: theme.name,
+            fontName: theme.fontName,
+            fontSize: theme.fontSize,
+            colors: theme.colors.mapValues { FfiPaletteColor(hex: $0.hex, alpha: $0.alpha) },
+            fontStyles: theme.fontStyles.mapValues { FfiFontStyle(bold: $0.bold, italic: $0.italic) }
+        )
+    }
+
+    /// 将 ``FfiTextTheme`` 转为领域层 ``TextTheme``。
+    static func fromFFI(_ theme: FfiTextTheme) -> TextTheme {
+        TextTheme(
+            id: theme.id,
+            name: theme.name,
+            fontName: theme.fontName,
+            fontSize: theme.fontSize,
+            colors: theme.colors.mapValues { PaletteColor(hex: $0.hex, alpha: $0.alpha) },
+            fontStyles: theme.fontStyles.mapValues { TextTheme.FontStyle(bold: $0.bold, italic: $0.italic) }
+        )
+    }
+
+    /// 将 ``FfiThemeStoreError`` 映射为领域层 ``ThemeStoreError`` 或通用 `NSError`。
+    static func mapThemeError(_ error: any Error) -> any Error {
+        guard let ffiError = error as? FfiThemeStoreError else {
+            return error
+        }
+
+        switch ffiError {
+        case .InvalidFile:
+            return ThemeStoreError.invalidFile
+
+        case .NameInUse(let name):
+            return ThemeStoreError.nameInUse(name)
+
+        case .FileExists(let path):
+            return ThemeStoreError.fileExists(URL(fileURLWithPath: path))
+
+        case .Io(let message):
+            return CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+    }
+
+    /// 将领域层 ``CustomToolbarButton`` 转为 ``FfiCustomToolbarButton``。
+    static func toFFI(_ button: CustomToolbarButton) -> FfiCustomToolbarButton {
+        FfiCustomToolbarButton(
+            id: button.id.uuidString,
+            symbol: button.symbol,
+            name: button.name,
+            script: button.script
+        )
+    }
+
+    /// 将 ``FfiCustomToolbarButton`` 转为领域层 ``CustomToolbarButton``。
+    static func fromFFI(_ button: FfiCustomToolbarButton) -> CustomToolbarButton {
+        CustomToolbarButton(
+            id: UUID(uuidString: button.id) ?? UUID(),
+            symbol: button.symbol,
+            name: button.name,
+            script: button.script
+        )
+    }
+
+    /// 将 ``FfiEngineEvent`` 转为 ``CoreEngineDeltaEvent``。
+    static func fromFFI(_ event: FfiEngineEvent) -> CoreEngineDeltaEvent {
+        switch event {
+        case .settingsChanged(let settings):
+            .settingsChanged(EngineSettings(ffi: settings))
+
+        case .bookmarksUpdated(let count, let missingCount):
+            .bookmarksUpdated(count: Int(count), missingCount: Int(missingCount))
+
+        case .worktreesUpdated(let location):
+            .worktreesUpdated(location: fromFFI(location))
+
+        case .worktreeExpansionChanged:
+            .worktreeExpansionChanged
+
+        case .userProfilesChanged:
+            .userProfilesChanged
+
+        case .themesChanged:
+            .themesChanged
+
+        case .toolbarButtonsChanged:
+            .toolbarButtonsChanged
+
+        case .hostingAccountsChanged:
+            .hostingAccountsChanged
+
+        case .credentialScopesChanged(let scopes):
+            .credentialScopesChanged(scopes)
+
+        case .activitiesChanged:
+            .activitiesChanged
+        }
+    }
+}
+
+// MARK: - Activity & Git Reference Conversions
+
+extension EngineFFI {
+    /// 将领域层 ``ActivityKind`` 转为 ``FfiActivityKind``。
+    static func toFFI(_ kind: ActivityKind) -> FfiActivityKind {
+        switch kind {
+        case .remote: .remote
+        case .repository: .repository
+        case .service: .service
+        }
+    }
+
+    /// 将 ``FfiActivityKind`` 转为领域层 ``ActivityKind``。
+    static func fromFFI(_ kind: FfiActivityKind) -> ActivityKind {
+        switch kind {
+        case .remote: .remote
+        case .repository: .repository
+        case .service: .service
+        }
+    }
+
+    /// 将领域层 ``ActivityTransfer`` 转为 ``FfiActivityTransfer``。
+    static func toFFI(_ transfer: ActivityTransfer) -> FfiActivityTransfer {
+        switch transfer {
+        case .fetch: .fetch
+        case .pull: .pull
+        case .push: .push
+        }
+    }
+
+    /// 将 ``FfiActivityTransfer`` 转为领域层 ``ActivityTransfer``。
+    static func fromFFI(_ transfer: FfiActivityTransfer) -> ActivityTransfer {
+        switch transfer {
+        case .fetch: .fetch
+        case .pull: .pull
+        case .push: .push
+        }
+    }
+
+    /// 将领域层 ``ActivityTarget`` 转为 ``FfiActivityTarget``。
+    static func toFFI(_ target: ActivityTarget) -> FfiActivityTarget {
+        FfiActivityTarget(
+            transfer: toFFI(target.transfer),
+            remote: target.remote,
+            refspec: target.refspec
+        )
+    }
+
+    /// 将 ``FfiActivityTarget`` 转为领域层 ``ActivityTarget``。
+    static func fromFFI(_ target: FfiActivityTarget) -> ActivityTarget {
+        ActivityTarget(
+            transfer: fromFFI(target.transfer),
+            remote: target.remote,
+            refspec: target.refspec
+        )
+    }
+
+    /// 将领域层 ``ActivityStatus`` 转为 ``FfiActivityStatus``。
+    static func toFFI(_ status: ActivityStatus) -> FfiActivityStatus {
+        switch status {
+        case .waiting: .waiting
+        case .running: .running
+        case .syncStep(.fetch): .syncStep(step: .fetch)
+        case .syncStep(.pull): .syncStep(step: .pull)
+        case .syncStep(.push): .syncStep(step: .push)
+        case .finished: .finished
+        case .failed: .failed
+        case .cancelled: .cancelled
+        case .skipped: .skipped
+        }
+    }
+
+    /// 将 ``FfiActivityStatus`` 转为领域层 ``ActivityStatus``。
+    static func fromFFI(_ status: FfiActivityStatus) -> ActivityStatus {
+        switch status {
+        case .waiting: .waiting
+        case .running: .running
+        case .syncStep(.fetch): .syncStep(.fetch)
+        case .syncStep(.pull): .syncStep(.pull)
+        case .syncStep(.push): .syncStep(.push)
+        case .finished: .finished
+        case .failed: .failed
+        case .cancelled: .cancelled
+        case .skipped: .skipped
+        }
+    }
+
+    /// 将领域层 ``ActivityInventory`` 转为 ``FfiActivityInventory``。
+    static func toFFI(_ inventory: ActivityInventory) -> FfiActivityInventory {
+        switch inventory {
+        case .branches: .branches
+        case .remotes: .remotes
+        case .stashes: .stashes
+        case .submodules: .submodules
+        }
+    }
+
+    /// 将 ``FfiActivityInventory`` 转为领域层 ``ActivityInventory``。
+    static func fromFFI(_ inventory: FfiActivityInventory) -> ActivityInventory {
+        switch inventory {
+        case .branches: .branches
+        case .remotes: .remotes
+        case .stashes: .stashes
+        case .submodules: .submodules
+        }
+    }
+
+    /// 将 ``FfiActivityChangeCounts`` 转为领域层 ``ActivityChangeCounts``。
+    static func fromFFI(_ counts: FfiActivityChangeCounts) -> ActivityChangeCounts {
+        ActivityChangeCounts(
+            updated: Int(counts.updated),
+            added: Int(counts.added),
+            deleted: Int(counts.deleted)
+        )
+    }
+
+    /// 将领域层 ``RepositoryReference`` 转为 ``FfiRepositoryReference``。
+    static func toFFI(_ reference: RepositoryReference) -> FfiRepositoryReference {
+        FfiRepositoryReference(
+            id: reference.id,
+
+            // swiftformat:disable:next acronyms
+            objectId: reference.objectID,
+            objectType: reference.objectType,
+            upstream: reference.upstream,
+            upstreamRemote: reference.upstreamRemote,
+            upstreamBranch: reference.upstreamBranch,
+            symbolicTarget: reference.symbolicTarget,
+            timestamp: reference.date?.timeIntervalSince1970,
+            message: reference.message
+        )
+    }
+
+    /// 将 ``FfiRepositoryReference`` 转为领域层 ``RepositoryReference``。
+    static func fromFFI(_ reference: FfiRepositoryReference) -> RepositoryReference {
+        RepositoryReference(
+            id: reference.id,
+
+            // swiftformat:disable:next acronyms
+            objectID: reference.objectId,
+            objectType: reference.objectType,
+            upstream: reference.upstream,
+            upstreamRemote: reference.upstreamRemote,
+            upstreamBranch: reference.upstreamBranch,
+            symbolicTarget: reference.symbolicTarget,
+            date: reference.timestamp.map(Date.init(timeIntervalSince1970:)),
+            message: reference.message
+        )
+    }
+
+    /// 将领域层 ``BranchMetadata`` 转为 ``FfiBranchMetadata``。
+    static func toFFI(_ metadata: BranchMetadata) -> FfiBranchMetadata {
+        FfiBranchMetadata(
+            isPinned: metadata.isPinned,
+            isArchived: metadata.isArchived,
+            parent: metadata.parent,
+            skipsAutoArchive: metadata.skipsAutoArchive,
+            needsArchiveReview: metadata.needsArchiveReview
+        )
+    }
+
+    /// 将领域层 ``BranchCondition`` 转为 ``FfiBranchCondition``。
+    static func toFFI(_ condition: BranchCondition) -> FfiBranchCondition {
+        FfiBranchCondition(
+            reference: condition.reference,
+            lastUpdated: condition.lastUpdated?.timeIntervalSince1970,
+            missingUpstream: condition.missingUpstream,
+            isBase: condition.isBase
+        )
+    }
+}

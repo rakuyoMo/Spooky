@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - BookmarkEngineEvent
@@ -11,8 +12,7 @@ public enum BookmarkEngineEvent: Sendable, Equatable {
 
 // MARK: - BookmarkEngine
 
-/// 跨窗口共享的无头仓库书签引擎：管理本机与服务器仓库书签树、文件夹、最近打开时间与失效标记，
-/// 通过 `PersistencePort` 持久化，不依赖 `Observation` 或平台 UI 框架。
+/// 跨窗口共享的无头仓库书签引擎：薄转发至 Rust ``FfiBookmarkEngine``，不依赖 `Observation` 或平台 UI 框架。
 @MainActor
 public final class BookmarkEngine {
     /// 书签树在持久化存储里的键。
@@ -21,69 +21,116 @@ public final class BookmarkEngine {
     /// 最近一次清空最近打开列表的时间在持久化存储里的键。
     public static let recentsClearedKey = "recentlyOpenedClearedDate"
 
-    /// 旧版本最近记录的键：位置列表，最近使用的在前。
-    private static let legacyKey = "recentRepositories"
-
-    /// 更早版本最近记录的键：本机路径列表。
-    private static let legacyPathsKey = "recentRepositoryPaths"
+    /// 底层 Rust 书签引擎句柄。
+    package let ffi: FfiBookmarkEngine
 
     /// 存储只有名称、位置、顺序与打开时间，不含仓库内容或凭据。
     public let persistence: any PersistencePort
 
     /// 最外层的书签，按手动顺序排列。
-    public private(set) var items: [Bookmark]
+    public var items: [Bookmark] {
+        ensureSnapshot()
+        return cachedItems
+    }
+
+    /// 按树的先序排列的全部仓库书签。
+    public var repositories: [Bookmark] {
+        ensureIndices()
+        return cachedRepositories
+    }
+
+    /// 上次清空最近打开列表之后打开过的仓库书签，最近打开的在前。
+    public var recentlyOpened: [Bookmark] {
+        ensureIndices()
+        return cachedRecentlyOpened
+    }
 
     /// 最近一次清空最近打开列表的时间。
-    public private(set) var recentsCleared: Date? = nil
+    public var recentsCleared: Date? {
+        ensureSnapshot()
+        return cachedRecentsCleared
+    }
 
     /// 最近一次检查或打开失败的仓库位置。
-    public private(set) var missing: Set<RepositoryLocation> = []
+    public var missing: Set<RepositoryLocation> {
+        ensureSnapshot()
+        return cachedMissing
+    }
 
     /// 最近一次选中或打开时认出目录已不存在的服务器仓库，是 `missing` 的子集。
-    public private(set) var directoryGone: Set<RepositoryLocation> = []
+    public var directoryGone: Set<RepositoryLocation> {
+        ensureSnapshot()
+        return cachedDirectoryGone
+    }
 
     /// 状态变更回调，供 `@Observable` UI 桥接层同步。
     public var onChange: (@MainActor (BookmarkEngineEvent) -> Void)? = nil
 
+    /// 是否已连接到 `CoreEngine` 事件总线（已连接时由事件总线驱动通知，避免重复回调）。
+    private let hasEventBus: Bool
+
+    /// 标记当前 FFI 调用过程中是否已收到总线推送的 `BookmarksUpdated`。
+    private var receivedBusEvent = false
+
+    /// 标记本地缓存的 4 个基础快照字段是否需要从 Rust FFI 重新拉取。
+    private var snapshotDirty = true
+
+    /// 标记内存 O(1) 读索引与派生列表是否需要按最新快照重建。
+    private var indicesDirty = true
+
+    /// 缓存的最外层书签树。
+    private var cachedItems: [Bookmark] = []
+
+    /// 缓存的按树先序排列的全部仓库书签。
+    private var cachedRepositories: [Bookmark] = []
+
+    /// 缓存的最近打开仓库书签列表。
+    private var cachedRecentlyOpened: [Bookmark] = []
+
+    /// 缓存的最近一次清空最近打开列表的时间。
+    private var cachedRecentsCleared: Date? = nil
+
+    /// 缓存的最近一次检查或打开失败的仓库位置集合。
+    private var cachedMissing: Set<RepositoryLocation> = []
+
+    /// 缓存的服务器目录已不存在的仓库位置集合。
+    private var cachedDirectoryGone: Set<RepositoryLocation> = []
+
     /// 异步事件流续体表。
     private var streamContinuations: [UUID: AsyncStream<BookmarkEngineEvent>.Continuation] = [:]
 
-    /// 按树的先序排列的全部仓库书签。
-    public var repositories: [Bookmark] { items.repositories }
+    /// 按书签标识索引的 O(1) 查找表。
+    private var bookmarksByID: [Bookmark.ID: Bookmark] = [:]
 
-    /// 上次清空最近打开列表之后打开过的仓库书签，最近打开的在前。
-    public var recentlyOpened: [Bookmark] {
-        repositories
-            .filter { ($0.lastOpened ?? .distantPast) > (recentsCleared ?? .distantPast) }
-            .sorted { ($0.lastOpened ?? .distantPast) > ($1.lastOpened ?? .distantPast) }
+    /// 按书签标识索引的父文件夹查找表（键存在且值为 `nil` 表示位于根层级）。
+    private var parentByID: [Bookmark.ID: Bookmark.ID?] = [:]
+
+    /// 按仓库位置索引的 O(1) 查找表。
+    private var bookmarksByLocation: [RepositoryLocation: Bookmark] = [:]
+
+    /// 当前是否存在外部观察者（回调或异步事件流）。
+    private var hasObservers: Bool {
+        onChange != nil || !streamContinuations.isEmpty
     }
 
-    /// 读取保存的书签；还没有书签时迁移旧版本的最近记录，不连接服务器也不删除失效记录。
+    /// 独立构造仓库书签引擎，自动执行旧版最近记录迁移。
     ///
     /// - Parameter persistence: 持久化端口。
     public init(persistence: any PersistencePort) {
         self.persistence = persistence
-        recentsCleared = persistence.date(forKey: Self.recentsClearedKey)
+        hasEventBus = false
+        ffi = FfiBookmarkEngine(persistence: PersistencePortBridge(persistence: persistence))
+    }
 
-        if let data = persistence.data(forKey: Self.key) {
-            items = (try? JSONDecoder().decode([Bookmark].self, from: data)) ?? []
-            return
-        }
-
-        items = Self.legacyLocations(in: persistence).map(Bookmark.repository)
-
-        // 没有旧记录时等第一次修改再写入
-        let hasLegacyData = persistence.data(forKey: Self.legacyKey) != nil
-        let hasLegacyPaths = persistence.stringArray(forKey: Self.legacyPathsKey) != nil
-
-        guard hasLegacyData || hasLegacyPaths else {
-            return
-        }
-
-        // 迁移结果立即写入新键，旧键随之删除，之后不再重复迁移
-        save()
-        persistence.removeObject(forKey: Self.legacyKey)
-        persistence.removeObject(forKey: Self.legacyPathsKey)
+    /// 包装核心引擎持有的 ``FfiBookmarkEngine`` 句柄。
+    ///
+    /// - Parameters:
+    ///   - ffi: 底层 Rust 书签引擎句柄。
+    ///   - persistence: 持久化端口。
+    package init(ffi: FfiBookmarkEngine, persistence: any PersistencePort) {
+        self.ffi = ffi
+        self.persistence = persistence
+        hasEventBus = true
     }
 
     /// 订阅书签变更事件流。
@@ -101,168 +148,150 @@ public final class BookmarkEngine {
 
     /// 找到指定的书签。
     public func bookmark(_ id: Bookmark.ID) -> Bookmark? {
-        items.bookmark(id)
+        ensureIndices()
+        return bookmarksByID[id]
     }
 
     /// 指向某个仓库位置的书签。
     public func bookmark(for location: RepositoryLocation) -> Bookmark? {
-        repositories.first { $0.location == location }
+        ensureIndices()
+        return bookmarksByLocation[location]
     }
 
     /// 书签所在的文件夹；在最外层或找不到时为 nil。
     public func parent(of id: Bookmark.ID) -> Bookmark.ID? {
-        items.parent(of: id) ?? nil
+        ensureIndices()
+        return parentByID[id] ?? nil
     }
 
     /// 仓库是否已失效。
     public func isMissing(_ location: RepositoryLocation) -> Bool {
-        missing.contains(location)
+        ensureSnapshot()
+        return cachedMissing.contains(location)
     }
 
     /// 服务器上是否已没有这个仓库的目录。
     public func isDirectoryGone(_ location: RepositoryLocation) -> Bool {
-        directoryGone.contains(location)
+        ensureSnapshot()
+        return cachedDirectoryGone.contains(location)
+    }
+
+    /// 判定打开仓库时是否应自动加入书签。
+    public func shouldAddOnOpen(
+        opening: RepositoryLocation,
+        verified: RepositoryLocation,
+        showsWorktrees: Bool,
+        worktrees: [Worktree]?
+    ) -> Bool {
+        ffi.shouldAddOnOpen(
+            opening: EngineFFI.toFFI(opening),
+            verified: EngineFFI.toFFI(verified),
+            showsWorktrees: showsWorktrees,
+            worktrees: worktrees?.map(EngineFFI.toFFI)
+        )
     }
 
     /// 清空最近打开列表：记下清空时间并写入存储，书签与打开时间保留。
     public func clearRecentlyOpened(at date: Date = Date()) {
-        recentsCleared = date
-        persistence.set(date, forKey: Self.recentsClearedKey)
-        notify()
+        performMutation(alwaysNotifyWhenStandalone: true) {
+            ffi.clearRecentlyOpened(atUnixSecs: date.timeIntervalSince1970)
+        }
     }
 
     /// 标记打开或检查失败的仓库，书签仍保留供重试。
     public func markMissing(_ location: RepositoryLocation, directoryGone isGone: Bool = false) {
-        guard bookmark(for: location) != nil else {
-            return
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            ffi.markMissing(location: EngineFFI.toFFI(location), directoryGone: isGone)
         }
-
-        missing.insert(location)
-
-        if isGone {
-            directoryGone.insert(location)
-        } else {
-            directoryGone.remove(location)
-        }
-
-        notify()
     }
 
     /// 仓库重新可用时去掉失效标记。
     public func markAvailable(_ location: RepositoryLocation) {
-        missing.remove(location)
-        directoryGone.remove(location)
-        notify()
+        performMutation(alwaysNotifyWhenStandalone: true) {
+            ffi.markAvailable(location: EngineFFI.toFFI(location))
+        }
     }
 
     /// 加入一个仓库书签；同一位置已有书签时不重复加入，返回已有的标识。
     @discardableResult
     public func add(_ location: RepositoryLocation, into folder: Bookmark.ID? = nil, at index: Int? = nil) -> Bookmark.ID {
-        if let existing = bookmark(for: location) {
-            return existing.id
+        var addedID = ""
+
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            addedID = ffi.add(
+                location: EngineFFI.toFFI(location),
+                intoFolder: folder?.uuidString,
+                atIndex: index.map(UInt64.init)
+            )
         }
 
-        let bookmark = Bookmark.repository(location)
-        insert([bookmark], into: folder, at: index)
-        return bookmark.id
+        return UUID(uuidString: addedID) ?? UUID()
     }
 
     /// 新建文件夹并返回标识。
     @discardableResult
     public func addFolder(named name: String, into folder: Bookmark.ID? = nil, at index: Int? = nil) -> Bookmark.ID {
-        let bookmark = Bookmark.folder(named: name)
-        insert([bookmark], into: folder, at: index)
-        return bookmark.id
+        var addedID = ""
+
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            addedID = ffi.addFolder(
+                name: name,
+                intoFolder: folder?.uuidString,
+                atIndex: index.map(UInt64.init)
+            )
+        }
+
+        return UUID(uuidString: addedID) ?? UUID()
     }
 
     /// 记下仓库在窗口中打开的时间并去掉失效标记；尚无书签的仓库追加到最外层末尾。
     public func recordOpened(_ location: RepositoryLocation, at date: Date = Date()) {
-        let id = add(location)
-        change { $0.update(id) { $0.lastOpened = date } }
-        markAvailable(location)
+        performMutation(alwaysNotifyWhenStandalone: true) {
+            ffi.recordOpened(location: EngineFFI.toFFI(location), atUnixSecs: date.timeIntervalSince1970)
+        }
     }
 
     /// 书签位置经确认重定向到新位置时更新书签；目标已有书签时不改动。
     public func relocate(_ location: RepositoryLocation, to canonical: RepositoryLocation) {
-        guard
-            location != canonical,
-            bookmark(for: canonical) == nil,
-            let original = bookmark(for: location)
-        else {
-            return
-        }
-
-        let defaultName = Bookmark.repository(location).name
-
-        change { items in
-            items.update(original.id) {
-                $0.location = canonical
-
-                // 用户未改过的默认名称随新位置更新
-                if $0.name == defaultName {
-                    $0.name = Bookmark.repository(canonical).name
-                }
-            }
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            ffi.relocate(location: EngineFFI.toFFI(location), toCanonical: EngineFFI.toFFI(canonical))
         }
     }
 
     /// 改名；去掉首尾空白后为空的名字不接受。
     public func rename(_ id: Bookmark.ID, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !trimmed.isEmpty else {
-            return
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            ffi.rename(id: id.uuidString, toName: name)
         }
-
-        change { $0.update(id) { $0.name = trimmed } }
     }
 
     /// 能否把这些书签移进目标文件夹：目标须为现有文件夹，且文件夹不能移进自身或子文件夹。
     public func canMove(_ ids: [Bookmark.ID], into folder: Bookmark.ID?) -> Bool {
-        guard let folder else {
-            return true
-        }
-
-        guard items.bookmark(folder)?.isFolder ?? false else {
-            return false
-        }
-
-        return !ids.contains { $0 == folder || items.isInside(folder, folder: $0) }
+        ffi.canMove(ids: ids.map(\.uuidString), intoFolder: folder?.uuidString)
     }
 
     /// 移动书签并保持原有先后顺序。
     public func move(_ ids: [Bookmark.ID], into folder: Bookmark.ID?, at index: Int?) {
-        guard canMove(ids, into: folder) else {
-            return
-        }
-
-        let moving = Set(ids)
-        let siblings = items.children(of: folder)
-        let target = min(index ?? siblings.count, siblings.count)
-
-        // 插入位置前面被移走的同级书签要扣掉，否则会往后错位
-        let shift = siblings.prefix(target).filter { moving.contains($0.id) }.count
-
-        change { items in
-            let removed = items.remove(moving)
-
-            items.updateChildren(of: folder) {
-                $0.insert(contentsOf: removed, at: target - shift)
-            }
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            ffi.moveBookmarks(
+                ids: ids.map(\.uuidString),
+                intoFolder: folder?.uuidString,
+                atIndex: index.map(UInt64.init)
+            )
         }
     }
 
     /// 删除书签；文件夹连同子项一并删除。
     public func delete(_ ids: [Bookmark.ID]) {
-        change { _ = $0.remove(Set(ids)) }
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            ffi.delete(ids: ids.map(\.uuidString))
+        }
     }
 
     /// 文件夹的子项按显示名排序，不进入下一层；nil 表示最外层。
     public func sortChildren(of folder: Bookmark.ID?) {
-        change { items in
-            items.updateChildren(of: folder) {
-                $0.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-            }
+        performMutation(alwaysNotifyWhenStandalone: false) {
+            ffi.sortChildren(ofFolder: folder?.uuidString)
         }
     }
 
@@ -274,56 +303,211 @@ public final class BookmarkEngine {
 
         streamContinuations.removeAll()
     }
+
+    /// 接收核心引擎事件总线推送的书签更新并同步状态。
+    package func handleBusUpdate() {
+        receivedBusEvent = true
+
+        guard hasObservers else {
+            markDirty()
+            return
+        }
+
+        syncSnapshotFromFFI()
+        notify()
+    }
+
+    /// 无事件总线时从底层 FFI 重新同步快照，并在状态变化时广播通知。
+    package func refreshIfNoEventBus() {
+        guard !hasEventBus else {
+            return
+        }
+
+        guard hasObservers else {
+            markDirty()
+            return
+        }
+
+        refreshAndNotify(alwaysNotify: false)
+    }
 }
 
 // MARK: - Private
 
 extension BookmarkEngine {
-    /// 读取旧版本的最近仓库记录。
-    private static func legacyLocations(in persistence: any PersistencePort) -> [RepositoryLocation] {
-        if
-            let data = persistence.data(forKey: legacyKey),
-            let saved = try? JSONDecoder().decode([RepositoryLocation].self, from: data)
-        {
-            return saved
+    /// 执行会改写底层状态的 FFI 调用；无观察者时仅标记脏状态，有观察者时再同步快照并广播。
+    private func performMutation(alwaysNotifyWhenStandalone: Bool, _ work: () -> Void) {
+        guard hasObservers else {
+            receivedBusEvent = false
+            work()
+
+            if hasEventBus, receivedBusEvent {
+                return
+            }
+
+            markDirty()
+            return
         }
 
-        return (persistence.stringArray(forKey: legacyPathsKey) ?? []).map { .local(path: $0) }
+        // 仅在需要比对变化时提前物化基线快照，避免无谓的 FFI 跨边界拷贝
+        if !alwaysNotifyWhenStandalone {
+            ensureSnapshot()
+        }
+
+        let previousItems = cachedItems
+        let previousRecentsCleared = cachedRecentsCleared
+        let previousMissing = cachedMissing
+        let previousGone = cachedDirectoryGone
+
+        receivedBusEvent = false
+        work()
+
+        if hasEventBus, receivedBusEvent {
+            return
+        }
+
+        refreshAndNotify(
+            alwaysNotify: alwaysNotifyWhenStandalone,
+            wasSnapshotDirty: false,
+            previousItems: previousItems,
+            previousRecentsCleared: previousRecentsCleared,
+            previousMissing: previousMissing,
+            previousGone: previousGone
+        )
     }
 
-    /// 插入书签到目标文件夹的指定位置，文件夹不存在时落到最外层末尾。
-    private func insert(_ bookmarks: [Bookmark], into folder: Bookmark.ID?, at index: Int?) {
-        let destination = folder.flatMap { (items.bookmark($0)?.isFolder ?? false) ? $0 : nil }
-        let position = destination == folder ? index : nil
+    /// 同步最新快照，并在状态发生变更或要求强制通知时广播事件。
+    private func refreshAndNotify(alwaysNotify: Bool) {
+        refreshAndNotify(
+            alwaysNotify: alwaysNotify,
+            wasSnapshotDirty: snapshotDirty,
+            previousItems: cachedItems,
+            previousRecentsCleared: cachedRecentsCleared,
+            previousMissing: cachedMissing,
+            previousGone: cachedDirectoryGone
+        )
+    }
 
-        change { items in
-            items.updateChildren(of: destination) {
-                $0.insert(contentsOf: bookmarks, at: min(position ?? $0.count, $0.count))
+    /// 对比调用前后状态并按需广播事件；仅更新基础快照字段，O(1) 读索引延后到实际查询时重建。
+    private func refreshAndNotify(
+        alwaysNotify: Bool,
+        wasSnapshotDirty: Bool,
+        previousItems: [Bookmark],
+        previousRecentsCleared: Date?,
+        previousMissing: Set<RepositoryLocation>,
+        previousGone: Set<RepositoryLocation>
+    ) {
+        syncSnapshotFromFFI()
+
+        let changed = cachedItems != previousItems
+            || cachedRecentsCleared != previousRecentsCleared
+            || cachedMissing != previousMissing
+            || cachedDirectoryGone != previousGone
+
+        if alwaysNotify || wasSnapshotDirty || changed {
+            notify()
+        }
+    }
+
+    /// 标记快照与读索引均已失效，延后到下一次读取再物化。
+    private func markDirty() {
+        snapshotDirty = true
+        indicesDirty = true
+    }
+
+    /// 按需从 Rust 引擎拉取一次基础快照。
+    private func ensureSnapshot() {
+        guard snapshotDirty else {
+            return
+        }
+
+        syncSnapshotFromFFI()
+    }
+
+    /// 按需先确保快照有效，再一次性重建 O(1) 读索引与派生列表。
+    private func ensureIndices() {
+        ensureSnapshot()
+
+        guard indicesDirty else {
+            return
+        }
+
+        rebuildIndices()
+    }
+
+    /// 从 Rust 引擎单次拉取快照并标记派生索引待按需重建。
+    private func syncSnapshotFromFFI() {
+        let snapshot = ffi.snapshot()
+        cachedItems = snapshot.items.map(EngineFFI.fromFFI)
+        cachedRecentsCleared = snapshot.recentsCleared.map(Date.init(timeIntervalSince1970:))
+        cachedMissing = Set(snapshot.missing.map(EngineFFI.fromFFI))
+        cachedDirectoryGone = Set(snapshot.directoryGone.map(EngineFFI.fromFFI))
+        snapshotDirty = false
+        indicesDirty = true
+    }
+
+    /// 按树先序重建仓库列表、按 ID 索引、父节点索引、按位置索引与最近打开列表。
+    private func rebuildIndices() {
+        var collectedRepositories: [Bookmark] = []
+        var byID: [Bookmark.ID: Bookmark] = [:]
+        var parentMap: [Bookmark.ID: Bookmark.ID?] = [:]
+        var byLocation: [RepositoryLocation: Bookmark] = [:]
+
+        func visit(_ nodes: [Bookmark], parentID: Bookmark.ID?) {
+            for node in nodes {
+                if byID[node.id] == nil {
+                    byID[node.id] = node
+                    parentMap[node.id] = parentID
+                }
+
+                if node.isFolder {
+                    visit(node.children, parentID: node.id)
+                } else {
+                    collectedRepositories.append(node)
+
+                    if let location = node.location, byLocation[location] == nil {
+                        byLocation[location] = node
+                    }
+                }
             }
         }
+
+        visit(cachedItems, parentID: nil)
+
+        cachedRepositories = collectedRepositories
+        bookmarksByID = byID
+        parentByID = parentMap
+        bookmarksByLocation = byLocation
+        cachedRecentlyOpened = buildRecentlyOpened(
+            repositories: collectedRepositories,
+            recentsCleared: cachedRecentsCleared
+        )
+        indicesDirty = false
     }
 
-    /// 整树写回持久化端口。
-    private func save() {
-        if let data = try? JSONEncoder().encode(items) {
-            persistence.set(data, forKey: Self.key)
-        }
-    }
+    /// 按最近清空时间过滤并按最后打开时间降序排列仓库书签。
+    private func buildRecentlyOpened(
+        repositories: [Bookmark],
+        recentsCleared: Date?
+    ) -> [Bookmark] {
+        repositories
+            .filter { bookmark in
+                guard let opened = bookmark.lastOpened else {
+                    return false
+                }
 
-    /// 改写书签树、写回存储并清理已删除仓库的失效标记。
-    private func change(_ edit: (inout [Bookmark]) -> Void) {
-        edit(&items)
-        save()
+                guard let cleared = recentsCleared else {
+                    return true
+                }
 
-        let locations = Set(repositories.compactMap(\.location))
-        missing.formIntersection(locations)
-        directoryGone.formIntersection(locations)
-        notify()
+                return opened > cleared
+            }
+            .sorted { ($0.lastOpened ?? .distantPast) > ($1.lastOpened ?? .distantPast) }
     }
 
     /// 广播书签变化事件。
     private func notify() {
-        let event = BookmarkEngineEvent.updated(count: items.count, missingCount: missing.count)
+        let event = BookmarkEngineEvent.updated(count: cachedItems.count, missingCount: cachedMissing.count)
         onChange?(event)
 
         for continuation in streamContinuations.values {

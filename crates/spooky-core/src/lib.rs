@@ -2,6 +2,7 @@
 
 pub mod callback;
 pub mod configuration;
+pub mod engine;
 pub mod export;
 pub mod external_tools;
 pub mod file_views;

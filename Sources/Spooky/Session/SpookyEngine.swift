@@ -50,6 +50,15 @@ final class SpookyEngine {
     /// 全部窗口共用的仓库书签。
     let bookmarks: RepositoryBookmarks
 
+    /// 跨窗口共用的提交人身份档案存储。
+    let userProfiles: UserProfilesStore
+
+    /// 窗口、设置与快速操作共用主题存储，首次使用时登记本机 Xcode 预设。
+    let themes: ThemeStore
+
+    /// 工具栏自定义按钮存储。
+    let toolbarButtons: CustomToolbarButtonStore
+
     /// 托管账号及其 API 客户端共用的运行环境。
     let accounts: HostingAccounts
 
@@ -58,13 +67,6 @@ final class SpookyEngine {
 
     /// Git 回调使用同一份账号回答凭据。
     let credentials: AccountGitCredentials
-
-    /// 窗口、设置与快速操作共用主题存储，首次使用时登记本机 Xcode 预设。
-    private(set) lazy var themes = ThemeStore(
-        directory: persistence.applicationSupportDirectory.appending(path: "Themes", directoryHint: .isDirectory),
-        persistence: persistence,
-        additionalPresets: XcodeTextThemes.installed
-    )
 
     /// 各仓库的写入队列。
     let writeQueue = RepositoryWriteQueue()
@@ -76,7 +78,7 @@ final class SpookyEngine {
     init(
         persistence: (any PersistencePort)? = nil,
         secrets: any SecretStorePort = SecurityKeychain.shared,
-        activities: RepositoryActivities = RepositoryActivities(),
+        activities: RepositoryActivities? = nil,
         bookmarks: RepositoryBookmarks? = nil,
         accounts: HostingAccounts? = nil,
         transport: TransportRuntime = TransportRuntime(localTrash: MacLocalTrashPort()),
@@ -86,36 +88,62 @@ final class SpookyEngine {
         hostInteraction: any HostInteractionPort = MacHostInteraction()
     ) {
         let resolvedPersistence = persistence ?? bookmarks?.persistence ?? UserDefaultsPersistence()
+        let hostingRuntime = accounts?.runtime ?? HostingRuntime()
+        let extraPresets = XcodeTextThemes.installed
+        let themesDir = resolvedPersistence.applicationSupportDirectory.appending(
+            path: "Themes",
+            directoryHint: .isDirectory
+        )
+
         let coreEngine = CoreEngine(
             persistence: resolvedPersistence,
             secrets: secrets,
             fileWatcher: fileWatcher,
             networkMonitor: networkMonitor,
             volumeObserver: volumeObserver,
-            hostInteraction: hostInteraction
+            hostInteraction: hostInteraction,
+            additionalThemePresets: extraPresets,
+            themesDirectory: themesDir,
+            copyNameFormatter: { AppLocalization.text("themes.copyName", $0) },
+            hostingRuntime: hostingRuntime.ffi,
+            githubClientID: try? HostingAccounts.githubClientID()
         )
-        let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(core: coreEngine.bookmarks)
-        let resolvedAccounts = accounts ?? HostingAccounts(
-            persistence: resolvedPersistence,
-            credentials: KeychainHostingCredentials(secrets: secrets)
-        )
-        let credentials = AccountGitCredentials(accounts: resolvedAccounts, persistence: resolvedPersistence)
-        let presenter = RemoteCallbackPresenter(credentials: credentials)
-
-        // 账号增删或重新认证状态变更时显式刷新凭据作用域
-        let previousAccountsChanged = resolvedAccounts.onChanged
-        resolvedAccounts.onChanged = { [weak credentials] in
-            previousAccountsChanged?()
-            credentials?.reload()
-        }
 
         core = coreEngine
         self.transport = transport
-        self.credentials = credentials
+
+        let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(core: coreEngine.bookmarks)
+        let resolvedActivities = activities ?? RepositoryActivities(core: coreEngine.activities)
+        let resolvedAccounts = accounts ?? HostingAccounts(
+            core: coreEngine.hostingAccounts,
+            runtime: hostingRuntime
+        )
+        let resolvedCredentials: AccountGitCredentials
+
+        if accounts != nil {
+            resolvedCredentials = AccountGitCredentials(
+                accounts: resolvedAccounts,
+                persistence: resolvedPersistence
+            )
+            let previousAccountsChanged = resolvedAccounts.onChanged
+            resolvedAccounts.onChanged = { [weak resolvedCredentials] in
+                previousAccountsChanged?()
+                resolvedCredentials?.reload()
+            }
+        } else {
+            resolvedCredentials = AccountGitCredentials(core: coreEngine.credentials)
+        }
+
+        let presenter = RemoteCallbackPresenter(credentials: resolvedCredentials)
+
         self.bookmarks = resolvedBookmarks
+        userProfiles = UserProfilesStore(core: coreEngine.userProfiles)
+        themes = ThemeStore(core: coreEngine.themes, additionalPresets: extraPresets)
+        toolbarButtons = CustomToolbarButtonStore(core: coreEngine.toolbarButtons)
+        self.activities = resolvedActivities
         self.accounts = resolvedAccounts
-        self.activities = activities
-        accountEngine = HostingAccountEngine(accounts: resolvedAccounts, activities: activities)
+        credentials = resolvedCredentials
+        accountEngine = HostingAccountEngine(accounts: resolvedAccounts, activities: resolvedActivities)
         callbacks = presenter
         hosts = HostEngine(transport: transport) { await presenter.respond(to: $0) }
 

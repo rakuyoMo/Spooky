@@ -63,6 +63,41 @@ public enum RepositoryEngineEvent: Sendable, Equatable {
     case closed(generation: Int)
 }
 
+// MARK: - CoreEngineDeltaEvent
+
+/// 应用级无头核心引擎广播的增量事件，对应 Rust `FfiEngineEvent`。
+public enum CoreEngineDeltaEvent: Sendable, Equatable {
+    /// 核心运行配置快照已变更。
+    case settingsChanged(EngineSettings)
+
+    /// 仓库书签树、最近清空时间或失效标记已更新。
+    case bookmarksUpdated(count: Int, missingCount: Int)
+
+    /// 仓库列表中的指定仓库工作树读取已结束。
+    case worktreesUpdated(location: RepositoryLocation)
+
+    /// 仓库书签的工作树展开状态已切换。
+    case worktreeExpansionChanged
+
+    /// 用户提交身份档案列表已更新。
+    case userProfilesChanged
+
+    /// 文本区主题列表、无效文件清单或外观选中项已更新。
+    case themesChanged
+
+    /// 自定义工具栏按钮列表已更新。
+    case toolbarButtonsChanged
+
+    /// 托管服务账号列表已更新。
+    case hostingAccountsChanged
+
+    /// Git 凭据作用域已变更。
+    case credentialScopesChanged([String])
+
+    /// 活动记录列表已变更。
+    case activitiesChanged
+}
+
 // MARK: - DiffSelectionScope
 
 /// 补丁行选区所属的文件与比较侧，纯值可跨引擎边界传递。

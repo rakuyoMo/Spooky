@@ -1,57 +1,23 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
 
-// MARK: - UserProfile
+// MARK: - UserProfileDuplicate + Localization
 
-/// 一组可以套用到仓库的提交人身份，保存在本机偏好里，本机与服务器仓库共用。
-struct UserProfile: Codable, Identifiable, Equatable {
-    /// 档案的稳定标识。
-    var id = UUID()
-
-    /// 列表与菜单中显示的档案标题。
-    var title: String
-
-    /// 写入 `user.name` 的姓名。
-    var name: String
-
-    /// 写入 `user.email` 的邮箱。
-    var email: String
-
-    /// 写入 `user.signingkey` 的签名密钥；为 nil 时套用档案不改动签名配置。
-    var signingKey: String?
+extension UserProfileDuplicate {
+    /// 显示在对话框错误区的本地化冲突说明。
+    var message: String {
+        AppLocalization.text(self == .title ? "profiles.titleExists" : "profiles.identityExists")
+    }
 }
 
 // MARK: - UserProfiles
 
-/// 身份档案的存取；设置页与提交区的身份菜单读写同一偏好键。
+/// 身份档案的键名常量与签名密钥界面文案格式化辅助工具；读写与判重统一交由 ``UserProfilesStore``。
 enum UserProfiles {
-    /// 档案与其它档案的重复，有重复时不能保存。
-    enum Duplicate {
-        /// 标题与另一个档案相同。
-        case title
-
-        /// 姓名与邮箱都与另一个档案相同。
-        case identity
-
-        /// 显示在对话框错误区的原因。
-        var message: String {
-            AppLocalization.text(self == .title ? "profiles.titleExists" : "profiles.identityExists")
-        }
-    }
-
-    /// 偏好键，值为档案数组的 JSON。
-    static let key = "userProfiles"
-
-    /// 解码偏好中的档案；内容损坏时视为没有档案。
-    static func decode(_ data: Data) -> [UserProfile] {
-        (try? JSONDecoder().decode([UserProfile].self, from: data)) ?? []
-    }
-
-    /// 编码后写回偏好。
-    static func encode(_ profiles: [UserProfile]) -> Data {
-        (try? JSONEncoder().encode(profiles)) ?? Data()
-    }
+    /// 持久化键，值为档案数组的 JSON。
+    static let key = UserProfile.key
 
     /// 签名密钥的简短写法：字面 SSH 公钥换成指纹，OpenPGP 指纹取末 16 位，其它写法原样显示。
     ///
@@ -112,41 +78,17 @@ enum UserProfiles {
     static func shortTitle(of key: SigningKey) -> String {
         (key.format == .ssh ? "SSH: " : "GPG: ") + key.fingerprint.suffix(8)
     }
-
-    /// 档案与其它档案的重复：先看标题，再看姓名与邮箱是否同时相同；没有重复时为 nil。
-    ///
-    /// 标题去掉首尾空格后比较，与保存时的写法一致；姓名与邮箱按原字符串比较，签名密钥不参与。
-    ///
-    /// - Parameters:
-    ///   - profile: 要保存的档案。
-    ///   - profiles: 已有的全部档案；与 `profile` 标识相同的是它自己，编辑时不和自己比较。
-    static func duplicate(of profile: UserProfile, in profiles: [UserProfile]) -> Duplicate? {
-        let others = profiles.filter { $0.id != profile.id }
-        let title = profile.title.trimmingCharacters(in: .whitespaces)
-
-        if others.contains(where: { $0.title == title }) {
-            return .title
-        }
-
-        if others.contains(where: { $0.name == profile.name && $0.email == profile.email }) {
-            return .identity
-        }
-
-        return nil
-    }
 }
 
 // MARK: - UserProfilesSettingsView
 
 /// 身份档案区：左侧档案列表与增删按钮，右侧所选档案的详情与编辑入口。
 struct UserProfilesSettingsView: View {
-
     /// 读取本机签名密钥的主机引擎。
     let hosts: HostEngine
 
-    /// 全部档案的 JSON。
-    @AppStorage(UserProfiles.key)
-    private var storage = Data()
+    /// 应用级身份档案状态存储。
+    let profiles: UserProfilesStore
 
     /// 列表中选中的档案。
     @State
@@ -199,13 +141,10 @@ struct UserProfilesSettingsView: View {
 // MARK: - Private
 
 extension UserProfilesSettingsView {
-    /// 解码后的档案。
-    private var profiles: [UserProfile] { UserProfiles.decode(storage) }
-
     /// 单列、无表头的表格与贴在底部的 + / − 操作条。
     private var profileList: some View {
         VStack(spacing: 0) {
-            Table(profiles, selection: $selection) {
+            Table(profiles.items, selection: $selection) {
                 TableColumn(AppLocalization.text("settings.profiles")) { profile in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(profile.title)
@@ -237,7 +176,7 @@ extension UserProfilesSettingsView {
             .accessibilityLabel(AppLocalization.text("profiles.add"))
 
             Button {
-                deleting = profiles.first { $0.id == selection }
+                deleting = profiles.items.first { $0.id == selection }
             } label: {
                 Image(systemName: "minus").frame(width: 24, height: 20)
             }
@@ -254,7 +193,7 @@ extension UserProfilesSettingsView {
         ZStack(alignment: .topLeading) {
             Color.clear
 
-            if let profile = profiles.first(where: { $0.id == selection }) {
+            if let profile = profiles.items.first(where: { $0.id == selection }) {
                 profileDetail(profile)
             } else {
                 EmptyStateView(title: AppLocalization.text("profiles.noSelection"), message: "", symbol: nil)
@@ -316,10 +255,9 @@ extension UserProfilesSettingsView {
         }
     }
 
-    /// 已有档案原位替换，新档案追加到末尾并选中。
     /// 确认后删除档案；删除只改档案列表，不动任何 Git 配置。
     private func delete(_ profile: UserProfile) {
-        storage = UserProfiles.encode(profiles.filter { $0.id != profile.id })
+        profiles.delete(profile.id)
         deleting = nil
 
         if selection == profile.id {
@@ -339,18 +277,13 @@ extension UserProfilesSettingsView {
         )
     }
 
-    /// 新建的档案追加到列表末尾，已有的档案原位更新，并选中它。
+    /// 新建或更新档案并选中它。
     private func save(_ profile: UserProfile) {
-        var current = profiles
-
-        if let index = current.firstIndex(where: { $0.id == profile.id }) {
-            current[index] = profile
-        } else {
-            current.append(profile)
+        guard let saved = try? profiles.save(profile) else {
+            return
         }
 
-        storage = UserProfiles.encode(current)
-        selection = profile.id
+        selection = saved.id
     }
 }
 
@@ -370,8 +303,8 @@ struct UserProfileEditor: View {
     /// 新建档案；否则是更新已有的档案。
     let isNew: Bool
 
-    /// 已有的全部档案，用来检查重复。
-    let profiles: [UserProfile]
+    /// 用于判重的身份档案存储。
+    let profiles: UserProfilesStore
 
     /// 保存回调。
     let onSave: (UserProfile) -> Void
@@ -424,7 +357,7 @@ struct UserProfileEditor: View {
     /// - Parameters:
     ///   - profile: 要编辑的档案。
     ///   - isNew: 是否新建档案。
-    ///   - profiles: 已有的全部档案。
+    ///   - profiles: 身份档案存储。
     ///   - keys: 已列出的签名密钥。
     ///   - hosts: 读取本机签名密钥的主机引擎。
     ///   - onSave: 保存回调。
@@ -432,7 +365,7 @@ struct UserProfileEditor: View {
     init(
         profile: UserProfile,
         isNew: Bool,
-        profiles: [UserProfile],
+        profiles: UserProfilesStore,
         keys: [SigningKey],
         hosts: HostEngine,
         onSave: @escaping (UserProfile) -> Void,
@@ -455,7 +388,7 @@ extension UserProfileEditor {
     /// 以 sheet 编辑档案；保存交回设置页，关窗时由设置页重新读取签名密钥。
     static func present(
         _ profile: UserProfile,
-        profiles: [UserProfile],
+        profiles: UserProfilesStore,
         keys: [SigningKey],
         hosts: HostEngine,
         in window: NSWindow?,
@@ -468,7 +401,7 @@ extension UserProfileEditor {
         DialogWindow.present(on: window) { close in
             UserProfileEditor(
                 profile: profile,
-                isNew: !profiles.contains { $0.id == profile.id },
+                isNew: !profiles.items.contains { $0.id == profile.id },
                 profiles: profiles,
                 keys: keys,
                 hosts: hosts,
@@ -485,8 +418,8 @@ extension UserProfileEditor {
 
 extension UserProfileEditor {
     /// 编辑中的档案与其它档案的重复。
-    private var duplicate: UserProfiles.Duplicate? {
-        UserProfiles.duplicate(of: profile, in: profiles)
+    private var duplicate: UserProfileDuplicate? {
+        profiles.duplicate(of: profile)
     }
 
     /// 本机找不到的已配置密钥，菜单里显示为不可选的一项。

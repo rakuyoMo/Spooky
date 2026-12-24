@@ -1,0 +1,237 @@
+import Foundation
+import SpookyCoreBindings
+import SpookyDomain
+
+// MARK: - HeadlessThemeEngine
+
+/// 文本区主题与外观选择无头引擎：薄转发至 Rust ``FfiThemeEngine``。
+@MainActor
+public final class HeadlessThemeEngine {
+    /// 底层 Rust 主题引擎句柄。
+    package let ffi: FfiThemeEngine
+
+    /// 主题目录路径。
+    public let directory: URL
+
+    /// 按名称自然排序后的全部主题列表。
+    public private(set) var themes: [TextTheme]
+
+    /// 无法加载或写回失败的主题文件列表。
+    public private(set) var invalidFiles: [URL]
+
+    /// 浅色外观当前选中的主题标识。
+    public private(set) var lightThemeID: String? = nil
+
+    /// 深色外观当前选中的主题标识。
+    public private(set) var darkThemeID: String? = nil
+
+    /// 主题列表或外观选择变化回调。
+    public var onChange: (@MainActor () -> Void)? = nil
+
+    /// 是否已连接到 `CoreEngine` 事件总线。
+    private let hasEventBus: Bool
+
+    /// 标记当前 FFI 调用过程中是否已收到总线推送的事件。
+    private var receivedBusEvent = false
+
+    /// 独立构造文本区主题引擎。
+    ///
+    /// - Parameters:
+    ///   - directory: 主题所在目录。
+    ///   - persistence: 记录外观选择的持久化端口。
+    ///   - additionalPresets: 宿主额外预设主题。
+    ///   - copyNameFormatter: 副本命名格式化闭包。
+    public init(
+        directory: URL,
+        persistence: any PersistencePort,
+        additionalPresets: [TextTheme] = [],
+        copyNameFormatter: (@Sendable (String) -> String)? = nil
+    ) {
+        hasEventBus = false
+        self.directory = directory
+        ffi = FfiThemeEngine(
+            directory: directory.path,
+            persistence: PersistencePortBridge(persistence: persistence),
+            additionalPresets: additionalPresets.map(EngineFFI.toFFI),
+            copyNameFormatter: copyNameFormatter.map(CopyNameFormatterBridge.init)
+        )
+        themes = ffi.themes().map(EngineFFI.fromFFI)
+        invalidFiles = ffi.invalidFiles().map { URL(fileURLWithPath: $0) }
+        // swiftformat:disable acronyms
+        lightThemeID = ffi.lightThemeId()
+        darkThemeID = ffi.darkThemeId()
+        // swiftformat:enable acronyms
+    }
+
+    /// 包装核心引擎持有的 ``FfiThemeEngine`` 句柄。
+    ///
+    /// - Parameter ffi: 底层 Rust 主题引擎句柄。
+    package init(ffi: FfiThemeEngine) {
+        hasEventBus = true
+        self.ffi = ffi
+        directory = URL(fileURLWithPath: ffi.directory(), isDirectory: true)
+        themes = ffi.themes().map(EngineFFI.fromFFI)
+        invalidFiles = ffi.invalidFiles().map { URL(fileURLWithPath: $0) }
+        // swiftformat:disable acronyms
+        lightThemeID = ffi.lightThemeId()
+        darkThemeID = ffi.darkThemeId()
+        // swiftformat:enable acronyms
+    }
+
+    /// 返回 Rust 内置标准主题列表。
+    public static func builtin() -> [TextTheme] {
+        ffiTextThemeBuiltin().map(EngineFFI.fromFFI)
+    }
+
+    /// 判断主题是否为受保护的预设。
+    public func isPreset(_ theme: TextTheme) -> Bool {
+        ffi.isPreset(theme: EngineFFI.toFFI(theme))
+    }
+
+    /// 重新扫描主题目录。
+    public func reload() {
+        performMutation {
+            ffi.reload()
+        }
+    }
+
+    /// 退役旧版默认主题并安装缺失或损坏的预设主题。
+    public func installDefaultThemes() throws {
+        try performThrowingMutation {
+            try ffi.installDefaultThemes()
+        }
+    }
+
+    /// 将指定主题设为浅色或深色外观选中项。
+    public func select(_ identifier: String, dark: Bool) {
+        performMutation {
+            ffi.select(identifier: identifier, dark: dark)
+        }
+    }
+
+    /// 基于内置对应外观主题新建主题并选中。
+    @discardableResult
+    public func create(named baseName: String, dark: Bool) throws -> TextTheme {
+        let created = try performThrowingMutation {
+            try ffi.create(baseName: baseName, dark: dark)
+        }
+
+        return EngineFFI.fromFFI(created)
+    }
+
+    /// 复制指定主题并选中副本。
+    @discardableResult
+    public func duplicate(_ identifier: String, dark: Bool) throws -> TextTheme? {
+        let copied = try performThrowingMutation {
+            try ffi.duplicate(identifier: identifier, dark: dark)
+        }
+
+        return copied.map(EngineFFI.fromFFI)
+    }
+
+    /// 返回指定主题标识对应的磁盘文件路径。
+    public func fileURL(for identifier: String) -> URL? {
+        ffi.filePath(identifier: identifier).map { URL(fileURLWithPath: $0) }
+    }
+
+    /// 更新指定主题并写回磁盘。
+    public func update(_ theme: TextTheme) throws {
+        try performThrowingMutation {
+            try ffi.updateTheme(theme: EngineFFI.toFFI(theme))
+        }
+    }
+
+    /// 修改指定标识的主题字体或配色并写回磁盘。
+    public func update(_ identifier: String, _ change: (inout TextTheme) -> Void) throws {
+        guard var theme = themes.first(where: { $0.id == identifier }) else {
+            return
+        }
+
+        change(&theme)
+        try update(theme)
+    }
+
+    /// 重命名主题并移动磁盘文件。
+    public func rename(_ identifier: String, to newName: String) throws {
+        try performThrowingMutation {
+            try ffi.rename(identifier: identifier, newName: newName)
+        }
+    }
+
+    /// 删除指定主题文件。
+    public func delete(_ identifier: String) throws {
+        try performThrowingMutation {
+            try ffi.delete(identifier: identifier)
+        }
+    }
+
+    /// 导入外部主题文件到主题目录。
+    @discardableResult
+    public func importTheme(at url: URL, replacing: Bool) throws -> TextTheme {
+        let imported = try performThrowingMutation {
+            try ffi.importTheme(path: url.path, replacing: replacing)
+        }
+
+        return EngineFFI.fromFFI(imported)
+    }
+
+    /// 在内存中补齐预设主题缺失的 `modified` 色并返回展示用主题。
+    public func displayed(_ theme: TextTheme) -> TextTheme {
+        EngineFFI.fromFFI(ffi.displayed(theme: EngineFFI.toFFI(theme)))
+    }
+
+    /// 按外观取当前有效主题。
+    public func current(dark: Bool) -> TextTheme {
+        EngineFFI.fromFFI(ffi.current(dark: dark))
+    }
+
+    /// 接收事件总线推送的主题变更事件并同步缓存。
+    package func handleBusChanged() {
+        receivedBusEvent = true
+        syncFromFFI()
+        onChange?()
+    }
+
+    /// 执行非抛出型状态修改并在未由总线同步时立即刷新缓存。
+    private func performMutation(_ work: () -> Void) {
+        receivedBusEvent = false
+        work()
+
+        if !hasEventBus || !receivedBusEvent {
+            syncFromFFI()
+            onChange?()
+        }
+    }
+
+    /// 执行可抛出型状态修改，映射错误并在需要时刷新缓存。
+    private func performThrowingMutation<T>(_ work: () throws -> T) throws -> T {
+        receivedBusEvent = false
+
+        do {
+            let result = try work()
+
+            if !hasEventBus || !receivedBusEvent {
+                syncFromFFI()
+                onChange?()
+            }
+
+            return result
+        } catch {
+            if !hasEventBus || !receivedBusEvent {
+                syncFromFFI()
+            }
+
+            throw EngineFFI.mapThemeError(error)
+        }
+    }
+
+    /// 从 FFI 同步最新主题列表、无效文件与外观选择。
+    private func syncFromFFI() {
+        themes = ffi.themes().map(EngineFFI.fromFFI)
+        invalidFiles = ffi.invalidFiles().map { URL(fileURLWithPath: $0) }
+        // swiftformat:disable acronyms
+        lightThemeID = ffi.lightThemeId()
+        darkThemeID = ffi.darkThemeId()
+        // swiftformat:enable acronyms
+    }
+}

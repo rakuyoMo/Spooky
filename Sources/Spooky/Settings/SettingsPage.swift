@@ -72,7 +72,7 @@ extension SettingsPage {
     static let accounts = SettingsPage(key: "settings.accounts", symbol: "person.crop.circle") { engine in
         AnyView(
             VStack(alignment: .leading, spacing: 20) {
-                UserProfilesSettingsView(hosts: engine.hosts)
+                UserProfilesSettingsView(hosts: engine.hosts, profiles: engine.userProfiles)
 
                 AccountsSettingsView(accountEngine: engine.accountEngine)
             }
@@ -93,8 +93,8 @@ extension SettingsPage {
     }
 
     /// 在仓库窗口工具栏里运行脚本的自定义按钮。
-    static let toolbar = SettingsPage(key: "settings.toolbar", symbol: "macwindow") { _ in
-        AnyView(ToolbarSettingsView(store: .shared))
+    static let toolbar = SettingsPage(key: "settings.toolbar", symbol: "macwindow") { engine in
+        AnyView(ToolbarSettingsView(store: engine.toolbarButtons))
     }
 
     /// 本机执行 Git 时附加的环境变量。

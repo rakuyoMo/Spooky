@@ -15,9 +15,6 @@ struct QuickActionCatalog {
     /// 所在窗口的会话。
     let session: RepositorySession
 
-    /// 身份档案所在的偏好域。
-    var defaults = UserDefaults.standard
-
     /// 主题与两种外观的主题选择。
     var themes: ThemeStore { session.engine.themes }
 
@@ -30,7 +27,7 @@ struct QuickActionCatalog {
 
         let navigation = QuickActionDestination.allCases.map(QuickActionObject.navigation)
         let remotes = session.history.snapshot?.remotes.map { QuickActionObject.remote($0.name) } ?? []
-        let profiles = UserProfiles.decode(defaults.data(forKey: UserProfiles.key) ?? Data())
+        let profiles = session.engine.userProfiles.items
 
         return navigation
             + locals.map(QuickActionObject.branch)

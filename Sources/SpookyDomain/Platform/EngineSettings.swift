@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - ServerConfirmationKind
 
@@ -251,93 +252,107 @@ public struct EngineSettings: Equatable, Sendable {
 
     /// 从持久化端口读取当前核心运行配置快照。
     public static func load(from persistence: any PersistencePort) -> Self {
-        let configuredPageSize = persistence.integer(forKey: EngineSettingsKey.historyPageSize) ?? 0
-        let pageSize = allowedHistoryPageSizes.contains(configuredPageSize)
-            ? configuredPageSize
-            : defaultHistoryPageSize
-
-        let diffThreshold = persistence.integer(forKey: EngineSettingsKey.diffWarningKilobytes)
-            ?? defaultDiffWarningKilobytes
-
-        let storedContext = persistence.integer(forKey: EngineSettingsKey.diffContextLines)
-            ?? DiffOptions.defaultContextLines
-        let contextLines = DiffOptions.contextChoices.contains(storedContext)
-            ? storedContext
-            : DiffOptions.defaultContextLines
-
-        let diffOptions = DiffOptions(
-            contextLines: contextLines,
-            showsEntireFile: false,
-            ignoresWhitespace: persistence.bool(forKey: EngineSettingsKey.diffIgnoresWhitespace) ?? false
-        )
-
-        let rawInterval = persistence.integer(forKey: EngineSettingsKey.autoFetchInterval) ?? defaultAutoFetchInterval
-        let interval = allowedAutoFetchIntervals.contains(rawInterval) ? rawInterval : defaultAutoFetchInterval
-
-        let mergeMode = persistence.integer(forKey: EngineSettingsKey.defaultMergeDiffMode)
-            .flatMap(MergeDiffMode.init(rawValue:)) ?? .firstParent
-
-        var pushOptions = PushOptions()
-        pushOptions.allTags = persistence.bool(forKey: EngineSettingsKey.pushAllTags) ?? false
-
-        if persistence.bool(forKey: EngineSettingsKey.pushRecurseSubmodules) ?? false {
-            let mode = persistence.string(forKey: EngineSettingsKey.pushSubmoduleMode) ?? ""
-            pushOptions.submodules = SubmodulePushMode(rawValue: mode) ?? .onDemand
-        }
-
-        var mergeOptions = MergeOptions()
-        mergeOptions.alwaysCreateCommit = persistence.bool(forKey: EngineSettingsKey.mergeAlwaysCreateCommit) ?? false
-        mergeOptions.commit = mergeOptions.alwaysCreateCommit
-            ? (persistence.bool(forKey: EngineSettingsKey.mergeAutoCommit) ?? true)
-            : true
-        mergeOptions.verifySignatures = persistence.bool(forKey: EngineSettingsKey.mergeVerifySignatures) ?? false
-
-        let confirmations = Dictionary(
-            uniqueKeysWithValues: ServerConfirmationKind.allCases.map { kind in
-                (kind, persistence.bool(forKey: kind.key) ?? true)
-            }
-        )
-
-        let rawStaleMonths = persistence.integer(forKey: EngineSettingsKey.staleBranchInterval)
-            ?? defaultStaleBranchMonths
-        let staleMonths = allowedStaleBranchMonths.contains(rawStaleMonths)
-            ? rawStaleMonths
-            : defaultStaleBranchMonths
-
-        return Self(
-            historyPageSize: pageSize,
-            diffWarningKilobytes: diffThreshold,
-            diffOptions: diffOptions,
-            autoFetchInterval: interval,
-            fetchesOnEnter: persistence.bool(forKey: EngineSettingsKey.fetchOnEnterRepository) ?? true,
-            autoUpdatesSubmodules: persistence.bool(forKey: EngineSettingsKey.submoduleAlwaysUpdate) ?? false,
-            defaultMergeDiffMode: mergeMode,
-            autoReloadsRepository: persistence.bool(forKey: EngineSettingsKey.autoReloadRepository) ?? true,
-            offersAutoStash: persistence.bool(forKey: EngineSettingsKey.offerAutoStash) ?? true,
-            stashIncludesUntracked: persistence.bool(forKey: EngineSettingsKey.stashIncludeUntracked) ?? false,
-            warnsEmptyCommit: persistence.bool(forKey: EngineSettingsKey.warnsEmptyCommit) ?? true,
-            omitsPatchPrefixes: persistence.bool(forKey: EngineSettingsKey.omitsPatchPrefixes) ?? false,
-            showsIgnoredFiles: persistence.bool(forKey: EngineSettingsKey.workingCopyShowIgnored) ?? false,
-            showsAssumeUnchangedFiles: persistence.bool(forKey: EngineSettingsKey.workingCopyShowAssumeUnchanged)
-                ?? false,
-            showsOnlyConflictFiles: persistence.bool(forKey: EngineSettingsKey.workingCopyShowOnlyConflicts) ?? false,
-            fetchAllRemotes: persistence.bool(forKey: EngineSettingsKey.fetchAllRemotes) ?? false,
-            fetchPrune: persistence.bool(forKey: EngineSettingsKey.fetchPrune) ?? true,
-            fetchSubmodules: persistence.bool(forKey: EngineSettingsKey.fetchSubmodules) ?? false,
-            pullUseRebase: persistence.bool(forKey: EngineSettingsKey.pullUseRebase) ?? false,
-            pullVerifySignatures: persistence.bool(forKey: EngineSettingsKey.pullVerifySignatures) ?? false,
-            pushOptions: pushOptions,
-            mergeOptions: mergeOptions,
-            confirmations: confirmations,
-            staleBranchMonths: staleMonths,
-            warnsCommitComments: persistence.bool(forKey: EngineSettingsKey.commitWarnsComments) ?? true,
-            stripsCommitComments: persistence.bool(forKey: EngineSettingsKey.commitStripsComments) ?? false,
-            addsCommitSignOff: persistence.bool(forKey: EngineSettingsKey.commitSignOff) ?? false
-        )
+        let store = FfiEngineSettingsStore(persistence: PersistencePortBridge(persistence: persistence))
+        return Self(ffi: store.current())
     }
 
     /// 检查某项确认提示是否处于启用状态。
     public func isConfirmationEnabled(_ kind: ServerConfirmationKind) -> Bool {
         confirmations[kind] ?? true
+    }
+}
+
+// MARK: - EngineSettings + FFI
+
+extension EngineSettings {
+    /// 从 Rust FFI 核心配置快照构造领域模型。
+    package init(ffi settings: FfiEngineSettings) {
+        let diffOptions = DiffOptions(
+            contextLines: Int(settings.diffOptions.contextLines),
+            showsEntireFile: settings.diffOptions.showsEntireFile,
+            ignoresWhitespace: settings.diffOptions.ignoresWhitespace
+        )
+
+        let mergeMode: MergeDiffMode =
+            switch settings.defaultMergeDiffMode {
+            case .off: .off
+            case .firstParent: .firstParent
+            case .mergedFilePaths: .mergedFilePaths
+            }
+
+        var pushOptions = PushOptions()
+        pushOptions.allTags = settings.pushOptions.allTags
+        pushOptions.skipHooks = settings.pushOptions.skipHooks
+
+        if let submodules = settings.pushOptions.submodules {
+            pushOptions.submodules = submodules == .onDemand ? .onDemand : .check
+        }
+
+        var mergeOptions = MergeOptions()
+        mergeOptions.squash = settings.mergeOptions.squash
+        mergeOptions.alwaysCreateCommit = settings.mergeOptions.alwaysCreateCommit
+        mergeOptions.commit = settings.mergeOptions.commit
+        mergeOptions.verifySignatures = settings.mergeOptions.verifySignatures
+        mergeOptions.skipHooks = settings.mergeOptions.skipHooks
+
+        let confirmations = Dictionary(
+            uniqueKeysWithValues: settings.confirmations.map { kind, enabled in
+                (ServerConfirmationKind(ffi: kind), enabled)
+            }
+        )
+
+        self.init(
+            historyPageSize: Int(settings.historyPageSize),
+            diffWarningKilobytes: Int(settings.diffWarningKilobytes),
+            diffOptions: diffOptions,
+            autoFetchInterval: Int(settings.autoFetchInterval),
+            fetchesOnEnter: settings.fetchesOnEnter,
+            autoUpdatesSubmodules: settings.autoUpdatesSubmodules,
+            defaultMergeDiffMode: mergeMode,
+            autoReloadsRepository: settings.autoReloadsRepository,
+            offersAutoStash: settings.offersAutoStash,
+            stashIncludesUntracked: settings.stashIncludesUntracked,
+            warnsEmptyCommit: settings.warnsEmptyCommit,
+            omitsPatchPrefixes: settings.omitsPatchPrefixes,
+            showsIgnoredFiles: settings.showsIgnoredFiles,
+            showsAssumeUnchangedFiles: settings.showsAssumeUnchangedFiles,
+            showsOnlyConflictFiles: settings.showsOnlyConflictFiles,
+            fetchAllRemotes: settings.fetchAllRemotes,
+            fetchPrune: settings.fetchPrune,
+            fetchSubmodules: settings.fetchSubmodules,
+            pullUseRebase: settings.pullUseRebase,
+            pullVerifySignatures: settings.pullVerifySignatures,
+            pushOptions: pushOptions,
+            mergeOptions: mergeOptions,
+            confirmations: confirmations,
+            staleBranchMonths: Int(settings.staleBranchMonths),
+            warnsCommitComments: settings.warnsCommitComments,
+            stripsCommitComments: settings.stripsCommitComments,
+            addsCommitSignOff: settings.addsCommitSignOff
+        )
+    }
+}
+
+// MARK: - ServerConfirmationKind + FFI
+
+extension ServerConfirmationKind {
+    /// 转换为 Rust FFI 服务器确认类型枚举。
+    package var ffiValue: FfiServerConfirmationKind {
+        switch self {
+        case .discardChunks: .discardChunks
+        case .discardChanges: .discardChanges
+        case .deletePermanently: .deletePermanently
+        case .restoreFiles: .restoreFiles
+        }
+    }
+
+    /// 从 Rust FFI 服务器确认类型枚举构造领域模型。
+    package init(ffi kind: FfiServerConfirmationKind) {
+        switch kind {
+        case .discardChunks: self = .discardChunks
+        case .discardChanges: self = .discardChanges
+        case .deletePermanently: self = .deletePermanently
+        case .restoreFiles: self = .restoreFiles
+        }
     }
 }

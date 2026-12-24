@@ -820,6 +820,13 @@ impl FfiSshRuntime {
     }
 }
 
+impl FfiSshRuntime {
+    /// 取出底层 `SshRuntime` 句柄，供同 crate 内凭据作用域联动模块复用。
+    pub(crate) fn inner(&self) -> Arc<SshRuntime> {
+        Arc::clone(&self.inner)
+    }
+}
+
 /// 单个远端仓库或远端主机 SSH 连接状态机的 FFI 对象。
 #[derive(uniffi::Object)]
 pub struct FfiSshConnection {

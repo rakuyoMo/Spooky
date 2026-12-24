@@ -1,13 +1,11 @@
 import Foundation
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - Reads
 
 extension RepositoryActivities {
     /// 把一次读取记进 Repository 页：读取结束时按操作描述符各插入一条已结束的记录，开始时刻是读取开始的时刻。
-    ///
-    /// 成功写 Finished，一行结构化结果同时作为日志；任务被取消或被新的读取取代时写 Cancelled；失败写 Failed，日志是结构化错误。
-    /// 读取的结果与错误照常交给调用方。
     ///
     /// - Parameters:
     ///   - operations: 各条记录的结构化操作描述符；一次读取同时读出几类内容时，按类各记一条。
@@ -74,9 +72,6 @@ extension RepositoryActivities {
 
     /// 与这个仓库这一类的基准比较，计算更新、新增与删除的个数，并把基准换成这次的清单。
     ///
-    /// 新出现的身份算新增，消失的算删除，身份相同而比较值不同算更新；没有基准时全算新增。
-    /// 设了保存位置时，第一次用到这个仓库的基准前先从本机读回，换上新基准后写回本机。
-    ///
     /// - Parameters:
     ///   - inventory: 清单的种类。
     ///   - items: 这次读到的清单，每项是 “身份 → 比较值的摘要”。
@@ -87,7 +82,12 @@ extension RepositoryActivities {
         items: [String: String],
         in repository: RepositoryLocation
     ) async -> ActivityChangeCounts {
-        // 上次运行留下的基准要在比较之前读回
+        // 默认或命中 core 基准目录时直接委托 Rust ActivityEngine 计算与落盘
+        if baselineArchive == nil || baselineArchive?.directory == core.baselineDirectory {
+            return core.changes(of: inventory, items: items, in: repository)
+        }
+
+        // 外部注入自定义目录归档时沿用异步读取 + FFI ActivityBaselineArchive 落盘
         await loadBaselines(of: repository)
 
         let previous = baselines[repository]?[inventory] ?? [:]

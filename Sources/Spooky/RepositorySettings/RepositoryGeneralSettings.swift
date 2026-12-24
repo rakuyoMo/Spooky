@@ -86,6 +86,7 @@ extension RepositoryGeneralSettings {
                 signingKey: summary.signingKey,
                 keys: keys,
                 canApply: session.canWrite,
+                profiles: session.engine.userProfiles,
                 apply: session.applyProfile
             )
         }

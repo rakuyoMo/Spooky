@@ -33,7 +33,7 @@ extension SettingsWindowTests {
 
         let window = Self.host(
             SettingsForm(layout: .gitConfig) {
-                GitIdentityRows(model: model)
+                GitIdentityRows(model: model, profiles: UserProfilesStore(persistence: InMemoryPersistence()))
             }
         )
 
