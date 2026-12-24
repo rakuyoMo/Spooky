@@ -57,6 +57,8 @@ jobs:
 
       - name: 安装 mise
         uses: jdx/mise-action@v4
+        with:
+          cache: ${{ vars.SPOOKY_MACOS_SELF_HOSTED != 'true' }}
 
       # 缺少签名密钥时不发布不能自动安装的版本
       - name: 检查更新签名配置
@@ -69,7 +71,26 @@ jobs:
           fi
 
       # 只读恢复 SwiftPM 与 Cargo 依赖缓存，不恢复任何编译产物（target、Generated、.build/out），保持发布包 100% 干净编译
+      - name: 恢复本地 SwiftPM 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --restore-prefix "swiftpm-${{ runner.os }}-" \
+            --base "$HOME"
+
+      - name: 恢复本地 Cargo 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket cargo-registry \
+            --key "cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}" \
+            --restore-prefix "cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-" \
+            --base "$HOME"
+
       - name: 恢复 SwiftPM 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED != 'true'
         uses: actions/cache/restore@v6
         with:
           path: ~/Library/Caches/org.swift.swiftpm
@@ -77,6 +98,7 @@ jobs:
           restore-keys: swiftpm-${{ runner.os }}-
 
       - name: 恢复 Cargo 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED != 'true'
         uses: actions/cache/restore@v6
         with:
           path: |

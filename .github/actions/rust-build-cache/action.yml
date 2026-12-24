@@ -10,26 +10,62 @@ inputs:
     description: 是否将 Generated 目录与 target 一并缓存（仅 macOS 构建开启）
     required: false
     default: 'false'
+  use-local-cache:
+    description: 是否改用自托管 Tart VM 的宿主机本地缓存（跳过 GitHub 云端 actions/cache）
+    required: false
+    default: 'false'
 
 outputs:
   target-cache-hit:
     description: Rust 构建产物缓存是否精确命中
-    value: ${{ steps.target-cache-with-generated.outputs.cache-hit || steps.target-cache-only.outputs.cache-hit }}
+    value: >-
+      ${{ steps.local-target-cache.outputs.cache-hit
+        || steps.target-cache-with-generated.outputs.cache-hit
+        || steps.target-cache-only.outputs.cache-hit }}
+  cargo-cache-key:
+    description: Cargo 依赖缓存键（供本地缓存保存步骤复用）
+    value: ${{ steps.cargo-key.outputs.key }}
+  target-cache-key:
+    description: Rust 编译产物缓存键（供本地缓存保存步骤复用）
+    value: ${{ steps.cache.outputs.key }}
 
 runs:
   using: composite
   steps:
 
-    # Cargo 把索引、下载的 crate 压缩包与 Git 依赖存进共享缓存；Cargo.lock 变化时按前缀恢复旧缓存，只下载新增或变更的 crate。
+    # 计算 Cargo 依赖缓存键，供云端缓存与宿主机本地缓存共用同一份口径。
+    - name: 确定 Cargo 依赖缓存键
+      id: cargo-key
+      shell: bash
+      env:
+        LOCK_HASH: ${{ hashFiles('Cargo.lock') }}
+      run: |
+        prefix="cargo-registry-v1-$RUNNER_OS-$RUNNER_ARCH-"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=${prefix}${LOCK_HASH}" >> "$GITHUB_OUTPUT"
+
+    # 自托管 Tart VM 优先从宿主机共享目录恢复 Cargo 依赖，零公网传输。
+    - name: 恢复本地 Cargo 依赖缓存
+      if: inputs.use-local-cache == 'true'
+      shell: bash
+      run: |
+        ./scripts/ci/local-cache.sh restore \
+          --bucket cargo-registry \
+          --key "${{ steps.cargo-key.outputs.key }}" \
+          --restore-prefix "${{ steps.cargo-key.outputs.prefix }}" \
+          --base "$HOME"
+
+    # GitHub 托管机经云端 actions/cache 复用 Cargo 索引、crate 压缩包与 Git 依赖。
     - name: 缓存 Cargo 依赖
+      if: inputs.use-local-cache != 'true'
       uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-        key: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-        restore-keys: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-
+        key: ${{ steps.cargo-key.outputs.key }}
+        restore-keys: ${{ steps.cargo-key.outputs.prefix }}
 
     - name: 确定 Rust 构建缓存范围
       id: cache
@@ -50,28 +86,42 @@ runs:
           env_tag="-$env_hash"
         fi
 
-        echo "prefix=rust-target-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB$env_tag-$CARGO_INPUTS" >> "$GITHUB_OUTPUT"
+        prefix="rust-target-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB$env_tag-$CARGO_INPUTS"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
 
         # 只改文档、官网或 Swift 代码时，继续使用同一份 Rust 编译缓存。
         crates_tree="$(git rev-parse HEAD:crates)"
         echo "crates-tree=$crates_tree" >> "$GITHUB_OUTPUT"
+        echo "key=${prefix}-${crates_tree}" >> "$GITHUB_OUTPUT"
+
+    - name: 恢复本地 Rust 编译缓存
+      id: local-target-cache
+      if: inputs.use-local-cache == 'true' && inputs.cache-target == 'true'
+      shell: bash
+      run: |
+        ./scripts/ci/local-cache.sh restore \
+          --bucket "rust-target-$GITHUB_JOB" \
+          --key "${{ steps.cache.outputs.key }}" \
+          --restore-prefix "${{ steps.cache.outputs.prefix }}-" \
+          --base "$PWD" \
+          --output-key cache-hit
 
     - name: 恢复和保存 Rust 编译缓存（含 Generated）
       id: target-cache-with-generated
-      if: inputs.cache-target == 'true' && inputs.cache-generated == 'true'
+      if: inputs.use-local-cache != 'true' && inputs.cache-target == 'true' && inputs.cache-generated == 'true'
       uses: actions/cache@v6
       with:
         path: |
           target
           Generated
-        key: ${{ steps.cache.outputs.prefix }}-${{ steps.cache.outputs.crates-tree }}
+        key: ${{ steps.cache.outputs.key }}
         restore-keys: ${{ steps.cache.outputs.prefix }}-
 
     - name: 恢复和保存 Rust 编译缓存
       id: target-cache-only
-      if: inputs.cache-target == 'true' && inputs.cache-generated != 'true'
+      if: inputs.use-local-cache != 'true' && inputs.cache-target == 'true' && inputs.cache-generated != 'true'
       uses: actions/cache@v6
       with:
         path: target
-        key: ${{ steps.cache.outputs.prefix }}-${{ steps.cache.outputs.crates-tree }}
+        key: ${{ steps.cache.outputs.key }}
         restore-keys: ${{ steps.cache.outputs.prefix }}-
