@@ -13,12 +13,12 @@ extension RepositorySession {
     /// 文件列表的勾选与文件动作能否点：仓库能接受写入，改动工作区或索引的写操作又没有在执行（文件列表没有变灰），
     /// 本会话的暂存执行期间只有勾选框可点；获取、推送这类写操作执行或排队时照样可点，点了排队。
     var canWriteFiles: Bool {
-        canWrite && !isWorkingCopyLocked && !isStaging
+        canWrite && !isWorkingCopyLocked && !isOwnStagingExecuting
     }
 
     /// 文件列表的勾选框能否点：文件动作可用，或本会话正在暂存、新的请求并进它。
     var canToggleStaging: Bool {
-        canWriteFiles || isStaging
+        canWriteFiles || isOwnStagingExecuting
     }
 
     /// 这个仓库有用户发起的写操作在执行或排队，不论是哪个窗口提交的；只有后台自动获取在执行时为假。
@@ -26,13 +26,13 @@ extension RepositorySession {
         repository.map(engine.writeQueue.hasUserWrite(in:)) ?? false
     }
 
-    /// 改动工作区或索引的写操作正在执行（含别的窗口提交的），又不是本会话正在合并请求的暂存；文件列表的图标与文件名随之变灰。
+    /// 改动工作区或索引的写操作正在执行（含别的窗口提交的），又不是本会话正在执行的文件级暂存；文件列表的图标与文件名随之变灰。
     var isWorkingCopyLocked: Bool {
         guard let repository, let write = engine.writeQueue.executing(in: repository) else {
             return false
         }
 
-        return write.touchesWorkingCopy && !isStaging
+        return write.touchesWorkingCopy && !isOwnStagingExecuting
     }
 
     /// 新建请求的条件：有远端属于已登录账号的托管服务，对应到一个账号或同一实例上有几个账号待选都算。
@@ -108,6 +108,20 @@ extension RepositorySession {
     /// 当前分支已附着、已有提交且没有进行中的操作。
     var hasCurrentBranch: Bool {
         status?.branch.head != nil && status?.branch.oid != nil && context?.operation == nil
+    }
+
+    /// 本会话的文件级暂存写操作是否仍在执行（含出队完毕后等待撤销快照结算与工作区刷新的收尾窗口）。
+    private var isOwnStagingExecuting: Bool {
+        if isStaging {
+            return true
+        }
+
+        guard let repository, let write = engine.writeQueue.executing(in: repository) else {
+            return false
+        }
+
+        return write.owner === self
+            && (write.operation == .workingCopy(.stage) || write.operation == .workingCopy(.unstage))
     }
 
     /// 至少配置了一个远端。

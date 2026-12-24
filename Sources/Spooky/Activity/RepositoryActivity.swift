@@ -345,6 +345,29 @@ final class RepositoryActivities {
         archive.save(record)
     }
 
+    /// 排队等待中的记录未执行即结束：记下结束时间与等待结束标记，不写磁盘归档。
+    func finishWaiting(_ activity: RepositoryActivity) {
+        let ended = Date()
+        activity.ended = ended
+        activity.cancel = nil
+        activity.endedWhileWaiting = true
+        core.finishWaiting(activity.id, status: activity.status, ended: ended)
+    }
+
+    /// 排队等待中的记录轮到开始执行时切入运行态，并更新开始时刻。
+    func markRunning(_ activity: RepositoryActivity, started: Date = Date()) {
+        activity.status = .running
+        activity.started = started
+        activity.endedWhileWaiting = false
+        core.markRunning(activity.id, started: started)
+    }
+
+    /// 从列表及底层活动引擎移除指定记录。
+    func remove(_ activity: RepositoryActivity) {
+        items.removeAll { $0 === activity }
+        _ = core.remove(activity.id)
+    }
+
     /// 把一次托管服务请求记进 Service 页：开始时插入进行中的记录，结束时按结果写状态与结构化错误日志。
     func recordHosting<Value>(
         operation: OperationDescriptor,

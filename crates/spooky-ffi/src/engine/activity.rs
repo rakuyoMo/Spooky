@@ -340,6 +340,9 @@ pub struct FfiActivityEntry {
     /// 当前生命周期状态。
     pub status: FfiActivityStatus,
 
+    /// 是否在写队列等待阶段即被取消或跳过。
+    pub ended_while_waiting: bool,
+
     /// 标准输出字节。
     pub stdout: Vec<u8>,
 
@@ -362,6 +365,7 @@ impl From<ActivityEntry> for FfiActivityEntry {
             started_unix_secs: entry.started,
             ended_unix_secs: entry.ended,
             status: entry.status.into(),
+            ended_while_waiting: entry.ended_while_waiting,
             stdout: entry.stdout,
             stderr: entry.stderr,
         }
@@ -381,6 +385,7 @@ impl From<FfiActivityEntry> for ActivityEntry {
             started: entry.started_unix_secs,
             ended: entry.ended_unix_secs,
             status: entry.status.into(),
+            ended_while_waiting: entry.ended_while_waiting,
             stdout: entry.stdout,
             stderr: entry.stderr,
         }
@@ -556,6 +561,32 @@ impl FfiActivityEngine {
     /// 结束指定活动并更新状态与归档。
     pub fn finish(&self, id: String, status: FfiActivityStatus, ended_unix_secs: Option<f64>) {
         self.inner.finish(&id, status.into(), ended_unix_secs);
+    }
+
+    /// 标记等待中的记录在排队阶段即已结束（不写磁盘归档）。
+    pub fn finish_waiting(&self, id: String, status: FfiActivityStatus, ended_unix_secs: f64) {
+        self.inner
+            .finish_waiting(&id, status.into(), ended_unix_secs);
+    }
+
+    /// 等待中的记录轮到开始执行时切入运行态，并更新实际开始时间戳。
+    pub fn mark_running(&self, id: String, started_unix_secs: f64) {
+        self.inner.mark_running(&id, started_unix_secs);
+    }
+
+    /// 从内存中移除指定 `id` 的条目。
+    pub fn remove(&self, id: String) -> bool {
+        self.inner.remove(&id)
+    }
+
+    /// 筛选并排序侧边栏活动区应显示的条目 ID。
+    pub fn sidebar_item_ids(
+        &self,
+        repository: FfiEngineRepositoryLocation,
+        now_unix_secs: f64,
+    ) -> Vec<String> {
+        self.inner
+            .sidebar_item_ids(&repository.into(), now_unix_secs)
     }
 
     /// 清除指定分页下已结束记录。

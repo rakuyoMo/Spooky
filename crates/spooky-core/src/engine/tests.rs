@@ -2845,3 +2845,387 @@ fn host_alias_records_rename_migrates_single_letter_alias_and_isolates_local_dri
         Some("kept")
     );
 }
+
+#[test]
+fn repository_handle_integrates_events_availability_disconnect_and_core_close() {
+    use crate::ssh::SshConnectionState;
+    use crate::undo::RepositoryState;
+    use crate::working_copy::{DiffSide, FileChange, StatusEntry, StatusEntryKind};
+
+    use super::diff_selection::{DiffHunkLineMeta, ReconcileHunkInput};
+    use super::operation::WorkingCopyOperationKind;
+    use super::repository_handle::RepositoryEngineEvent;
+    use super::staging::{StagingPhase, StatusRowId};
+    use super::undo::UndoEntry;
+    use super::write_queue::{WriteQueueItemSpec, WriteQueueReason};
+
+    let core = CoreEngine::in_memory();
+    let handle_a = core.open_repository_handle();
+    let handle_b = core.open_repository_handle();
+
+    let events_a = Arc::new(Mutex::new(Vec::new()));
+    let events_a_clone = Arc::clone(&events_a);
+    let sub_a = handle_a.subscribe(Arc::new(move |event| {
+        events_a_clone.lock().expect("events_a").push(event);
+    }));
+    assert_ne!(sub_a, 0);
+
+    let local_a = EngineRepositoryLocation::local("/tmp/handle-repo-a");
+    let remote_b = EngineRepositoryLocation::remote("prod", "/srv/repo-b");
+
+    // 打开仓库后触发 Opened，且本机仓库立即可写。
+    let (gen_1, cancelled_init, retired_init) = handle_a.open(local_a.clone());
+    assert_eq!(gen_1, 1);
+    assert!(cancelled_init.ended.is_empty());
+    assert!(retired_init.is_empty());
+    assert!(handle_a.can_write());
+    assert!(handle_a.can_write_files());
+    assert!(handle_a.can_toggle_staging());
+
+    // handle_b 打开另一仓库，其写队列与撤销变更不应污染 handle_a。
+    handle_b.open(remote_b.clone());
+    assert!(!handle_b.can_write());
+    assert_eq!(
+        handle_b.update_connection_state(Some(SshConnectionState::Connected)),
+        None
+    );
+    assert!(handle_b.can_write());
+
+    let commit_op =
+        super::operation::OperationDescriptor::WorkingCopy(WorkingCopyOperationKind::Commit);
+    let empty_state = RepositoryState {
+        head_branch: Some("refs/heads/main".to_owned()),
+        head: None,
+        references: BTreeMap::new(),
+        peeled_references: BTreeMap::new(),
+        branch_settings: Vec::new(),
+        stashes: Vec::new(),
+        index: "0".repeat(40),
+        worktree: "0".repeat(40),
+        entries: Vec::new(),
+    };
+    core.undo_history(&remote_b).record(UndoEntry::snapshot(
+        commit_op.clone(),
+        empty_state.clone(),
+        empty_state.clone(),
+        vec![],
+        false,
+    ));
+
+    // staging、diff_selections、settings、write_queue 与 undo_history 事件均转发到 handle_a。
+    let tracked = StatusEntry {
+        kind: StatusEntryKind::Tracked,
+        path: "file.txt".to_owned(),
+        original_path: None,
+        staged: None,
+        unstaged: Some(FileChange::Modified),
+        conflict: None,
+    };
+    let row = StatusRowId::from_entry(&tracked);
+    assert!(
+        handle_a
+            .staging
+            .submit(vec![tracked], true, handle_a.can_write())
+    );
+    assert!(handle_a.can_toggle_staging());
+
+    // 正在执行其它修改工作区的写操作时锁定文件写入；staging 运行中时例外。
+    assert!(core.write_queue.begin(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "exec-a".to_owned(),
+        location: local_a.clone(),
+        owner_id: Some(handle_a.id().to_owned()),
+        owner_generation: Some(gen_1),
+        operation: commit_op.clone(),
+        is_background: false,
+        touches_working_copy: true,
+    }));
+    assert!(handle_a.has_user_write());
+    assert!(handle_a.is_working_copy_locked());
+    assert!(!handle_a.can_write_files());
+    assert!(!handle_a.can_toggle_staging());
+
+    handle_a.staging.mark_started();
+    assert!(!handle_a.is_working_copy_locked());
+    assert!(handle_a.can_toggle_staging());
+
+    // 完成暂存与写操作后刷新工作区快照，递增值并广播 WorkingCopyUpdated。
+    assert!(handle_a.staging.dequeue_next().is_none());
+    assert!(core.write_queue.finish(&local_a, "exec-a").is_none());
+    assert_eq!(handle_a.record_working_copy_snapshot(3), 1);
+
+    // 补丁选区发布与作用域切换事件。
+    handle_a
+        .diff_selections
+        .set_scope(Some(row.clone()), DiffSide::Unstaged);
+    let summary = handle_a.diff_selections.reconcile(&[ReconcileHunkInput {
+        address: super::diff_selection::DiffHunkAddress {
+            file_id: 1,
+            hunk_id: 1,
+        },
+        raw: b"@@ -1 +1 @@\n-a\n+b\n",
+        lines: &[DiffHunkLineMeta {
+            id: 10,
+            prefix: b'+',
+            no_newline: false,
+        }],
+    }]);
+    let model = &summary.active[0].1;
+    model.activate(0, false);
+
+    // 全局设置变更同步转发到句柄。
+    core.settings
+        .set_integer(super::settings::EngineSettingsKey::HISTORY_PAGE_SIZE, 500);
+
+    // 撤销栈更新转发到句柄，并在切换仓库后跨关窗保留。
+    let undo_a = handle_a.undo_history().expect("undo_a");
+    undo_a.record(UndoEntry::snapshot(
+        commit_op.clone(),
+        empty_state.clone(),
+        empty_state,
+        vec![],
+        false,
+    ));
+
+    // 校验 handle_a 收到了各类预期事件且未包含 remote_b 的噪声。
+    {
+        let recorded = events_a.lock().expect("events_a");
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::Opened { location, generation: 1 } if location == &local_a
+        )));
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::StagingChanged {
+                phase: StagingPhase::Waiting,
+                ..
+            }
+        )));
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::DiffSelectionChanged {
+                hunk: Some(_),
+                published_count: 1,
+                ..
+            }
+        )));
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::WorkingCopyUpdated {
+                revision: 1,
+                entry_count: 3,
+            }
+        )));
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::SettingsChanged(s) if s.history_page_size == 500
+        )));
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::WriteQueueChanged { location, is_idle: true, .. } if location == &local_a
+        )));
+        assert!(recorded.iter().any(|e| matches!(
+            e,
+            RepositoryEngineEvent::UndoHistoryChanged {
+                location,
+                can_undo: true,
+                can_redo: false,
+            } if location == &local_a
+        )));
+        assert!(!recorded.iter().any(|e| match e {
+            RepositoryEngineEvent::WriteQueueChanged { location, .. }
+            | RepositoryEngineEvent::UndoHistoryChanged { location, .. } => location == &remote_b,
+            _ => false,
+        }));
+    }
+
+    // handle_b 排队一项后再模拟断线（Connected -> Reconnecting），应自动取消排队项。
+    assert!(core.write_queue.begin(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "b-exec".to_owned(),
+        location: remote_b.clone(),
+        owner_id: Some(handle_b.id().to_owned()),
+        owner_generation: Some(1),
+        operation: commit_op.clone(),
+        is_background: false,
+        touches_working_copy: true,
+    }));
+    core.write_queue.enqueue(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "b-wait".to_owned(),
+        location: remote_b.clone(),
+        owner_id: Some(handle_b.id().to_owned()),
+        owner_generation: Some(1),
+        operation: commit_op.clone(),
+        is_background: false,
+        touches_working_copy: true,
+    });
+    let disconnect_outcome = handle_b
+        .update_connection_state(Some(SshConnectionState::Reconnecting))
+        .expect("disconnect outcome");
+    assert_eq!(disconnect_outcome.ended.len(), 1);
+    assert_eq!(
+        disconnect_outcome.ended[0].reason,
+        WriteQueueReason::Disconnected
+    );
+
+    // 置为 None 不触发断线。
+    assert_eq!(
+        handle_b.update_connection_state(Some(SshConnectionState::Connected)),
+        None
+    );
+    assert_eq!(handle_b.update_connection_state(None), None);
+
+    // handle_a 切换到新仓库时取消自身排队写入、退役选区模型并递增代次。
+    assert!(core.write_queue.begin(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "a-hold".to_owned(),
+        location: local_a.clone(),
+        owner_id: Some("other-win".to_owned()),
+        owner_generation: Some(1),
+        operation: commit_op.clone(),
+        is_background: false,
+        touches_working_copy: true,
+    }));
+    core.write_queue.enqueue(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "a-mine".to_owned(),
+        location: local_a.clone(),
+        owner_id: Some(handle_a.id().to_owned()),
+        owner_generation: Some(gen_1),
+        operation: commit_op,
+        is_background: false,
+        touches_working_copy: true,
+    });
+
+    let local_c = EngineRepositoryLocation::local("/tmp/handle-repo-c");
+    let (gen_2, cancelled_switch, retired_switch) = handle_a.open(local_c.clone());
+    assert_eq!(gen_2, 2);
+    assert_eq!(cancelled_switch.ended.len(), 1);
+    assert_eq!(cancelled_switch.ended[0].id, "a-mine");
+    assert_eq!(cancelled_switch.ended[0].reason, WriteQueueReason::Closed);
+    assert!(!retired_switch.is_empty());
+
+    // detach_repository 分离仓库后保留句柄供复用。
+    let (gen_3, _, _) = handle_a.detach_repository();
+    assert_eq!(gen_3, 3);
+    assert_eq!(handle_a.location(), None);
+    assert!(!handle_a.is_closed());
+
+    // 重新打开后再次关闭 CoreEngine，应关闭全部活跃句柄与底层引擎。
+    handle_a.open(local_a.clone());
+    core.close();
+
+    assert!(handle_a.is_closed());
+    assert!(handle_b.is_closed());
+    assert!(handle_a.close().is_none());
+    assert_eq!(handle_a.subscribe(Arc::new(|_| {})), 0);
+    assert_eq!(core.write_queue.subscribe(Arc::new(|_| {})), 0);
+
+    // 跨关窗保留的撤销栈在关闭前依然保有记录。
+    assert!(core.undo_history(&local_a).can_undo());
+}
+
+#[test]
+fn staging_tail_window_keeps_checkboxes_unlocked_for_own_session_only() {
+    use crate::working_copy::{FileChange, StatusEntry, StatusEntryKind};
+
+    use super::operation::{OperationDescriptor, WorkingCopyOperationKind};
+    use super::staging::{StagingPhase, StatusRowId};
+    use super::write_queue::WriteQueueItemSpec;
+
+    let core = CoreEngine::in_memory();
+    let handle_a = core.open_repository_handle();
+    let handle_b = core.open_repository_handle();
+    let repo = EngineRepositoryLocation::local("/tmp/staging-tail-window");
+
+    handle_a.open(repo.clone());
+    handle_b.open(repo.clone());
+
+    let file_a = StatusEntry {
+        kind: StatusEntryKind::Tracked,
+        path: "a.swift".to_owned(),
+        original_path: None,
+        staged: None,
+        unstaged: Some(FileChange::Modified),
+        conflict: None,
+    };
+    let file_b = StatusEntry {
+        kind: StatusEntryKind::Tracked,
+        path: "b.swift".to_owned(),
+        original_path: None,
+        staged: None,
+        unstaged: Some(FileChange::Modified),
+        conflict: None,
+    };
+
+    let stage_op = OperationDescriptor::WorkingCopy(WorkingCopyOperationKind::Stage);
+
+    // 本窗口启动暂存写操作并进入执行中。
+    assert!(
+        handle_a
+            .staging
+            .submit(vec![file_a.clone()], true, handle_a.can_write())
+    );
+    assert!(core.write_queue.begin(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "stage-own".to_owned(),
+        location: repo.clone(),
+        owner_id: Some(handle_a.id().to_owned()),
+        owner_generation: Some(1),
+        operation: stage_op,
+        is_background: false,
+        touches_working_copy: true,
+    }));
+    handle_a.staging.mark_started();
+
+    // 队列出队完毕回到 “Idle”，但写队列槽位仍在结算撤销快照。
+    assert!(handle_a.staging.dequeue_next().is_none());
+    assert_eq!(handle_a.staging.phase(), StagingPhase::Idle);
+
+    // 本窗口仍允许继续勾选，且不会因此触发列表变灰锁定。
+    assert!(!handle_a.is_working_copy_locked());
+    assert!(!handle_a.can_write_files());
+    assert!(handle_a.can_toggle_staging());
+
+    // 在该收尾窗口内提交新文件，不清空前一批未刷新的覆盖并返回 “true” 排入下一写队列批次。
+    assert!(
+        handle_a
+            .staging
+            .submit(vec![file_b.clone()], true, handle_a.can_write())
+    );
+    assert_eq!(handle_a.staging.phase(), StagingPhase::Waiting);
+    assert!(
+        handle_a
+            .staging
+            .is_row_busy(&StatusRowId::from_entry(&file_a))
+    );
+    assert!(
+        handle_a
+            .staging
+            .is_row_busy(&StatusRowId::from_entry(&file_b))
+    );
+
+    // 同时打开同仓库的另一窗口必须被锁定并禁用勾选框。
+    assert!(handle_b.is_working_copy_locked());
+    assert!(!handle_b.can_write_files());
+    assert!(!handle_b.can_toggle_staging());
+
+    // 同一窗口按块应用（非 Stage / Unstage）仍正常锁定其它行勾选框。
+    assert!(core.write_queue.finish(&repo, "stage-own").is_none());
+    assert!(core.write_queue.begin(WriteQueueItemSpec {
+        slot_id: 0,
+        id: "stage-chunk-own".to_owned(),
+        location: repo.clone(),
+        owner_id: Some(handle_a.id().to_owned()),
+        owner_generation: Some(1),
+        operation: OperationDescriptor::WorkingCopy(WorkingCopyOperationKind::StageChunk),
+        is_background: false,
+        touches_working_copy: true,
+    }));
+    assert!(handle_a.is_working_copy_locked());
+    assert!(!handle_a.can_toggle_staging());
+
+    assert!(core.write_queue.finish(&repo, "stage-chunk-own").is_none());
+    core.close();
+}

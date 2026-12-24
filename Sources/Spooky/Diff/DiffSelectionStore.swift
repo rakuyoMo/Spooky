@@ -17,7 +17,7 @@ final class DiffSelectionStore {
 
     /// 底层无头选区存储。
     @ObservationIgnored
-    let core = DiffSelectionStoreCore()
+    let core: DiffSelectionStoreCore
 
     /// 当前范围，切换后不会恢复旧范围的选择。
     private(set) var scope: Scope? = nil
@@ -29,8 +29,12 @@ final class DiffSelectionStore {
     @ObservationIgnored
     private var wrappers: [ObjectIdentifier: DiffLineSelection] = [:]
 
-    /// 创建补丁行选区桥接存储。
-    init() {
+    /// 创建补丁行选区桥接存储，默认使用独立的无头选区存储。
+    ///
+    /// - Parameter core: 无头行选区存储实例。
+    init(core: DiffSelectionStoreCore = DiffSelectionStoreCore()) {
+        self.core = core
+        scope = core.scope
         revision = core.revision
 
         core.onEvent = { [weak self] event in
@@ -51,9 +55,14 @@ final class DiffSelectionStore {
     func reconcile(_ diff: RepositoryDiff?) {
         core.reconcile(diff)
 
+        let files = diff?.files ?? []
+        let hunkCount = files.reduce(0) { total, file in
+            total + file.hunks.count
+        }
         var active: [ObjectIdentifier: DiffLineSelection] = [:]
+        active.reserveCapacity(hunkCount)
 
-        for file in diff?.files ?? [] {
+        for file in files {
             for hunk in file.hunks where hunk.combinedRanges == nil {
                 guard let model = core.selection(file: file.id, hunk: hunk.id) else {
                     continue

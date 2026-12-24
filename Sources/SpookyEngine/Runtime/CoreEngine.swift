@@ -1,11 +1,12 @@
 import Foundation
 import SpookyCoreBindings
 import SpookyDomain
+import Synchronization
 
 // MARK: - CoreEngine
 
-/// 无头核心应用引擎根容器：收编 Rust ``FfiCoreEngine`` 及其全部跨窗口子引擎、写队列、语法协调器与增量事件流，
-/// 不依赖任何 UI 框架、Apple 专属框架或隐式全局态，测试可并行创建多个互不干扰的实例。
+/// 无头核心应用引擎根容器：收编 Rust ``FfiCoreEngine`` 及其全部跨窗口子引擎、写队列、撤销栈注册表、
+/// 语法协调器与增量事件流，不依赖任何 UI 框架、Apple 专属框架或隐式全局态，测试可并行创建多个互不干扰的实例。
 @MainActor
 public final class CoreEngine {
     /// 底层 Rust 核心引擎根容器句柄。
@@ -68,6 +69,9 @@ public final class CoreEngine {
     /// 已打开的无头仓库句柄表，关闭引擎时统一回收。
     private var handles: [UUID: RepositoryEngineHandle] = [:]
 
+    /// 按仓库位置缓存的无头撤销栈引擎表，跨关窗保留。
+    private var undoHistories: [RepositoryLocation: HeadlessRepositoryUndoEngine] = [:]
+
     /// Rust 事件总线订阅句柄。
     private var ffiSubscriptionID: UInt64? = nil
 
@@ -121,7 +125,7 @@ public final class CoreEngine {
         self.persistence = persistence
         self.secrets = secrets
         settings = EngineSettingsStore(ffi: coreFFI.settings(), persistence: persistence)
-        writeQueue = WriteQueueEngine(diagnostics: diagnostics)
+        writeQueue = WriteQueueEngine(ffi: coreFFI.writeQueue())
         bookmarks = BookmarkEngine(ffi: coreFFI.bookmarks(), persistence: persistence)
         worktrees = BookmarkWorktreesEngine(ffi: coreFFI.worktrees())
         userProfiles = UserProfilesEngine(ffi: coreFFI.profiles())
@@ -171,9 +175,22 @@ public final class CoreEngine {
         ffi.renameHostAlias(oldAlias: oldAlias, newAlias: newAlias)
     }
 
+    /// 获取或创建指定仓库的跨关窗撤销栈引擎句柄。
+    public func undoHistory(for location: RepositoryLocation) -> HeadlessRepositoryUndoEngine {
+        if let existing = undoHistories[location] {
+            return existing
+        }
+
+        let created = HeadlessRepositoryUndoEngine(
+            ffi: ffi.undoHistory(location: EngineFFI.toFFI(location))
+        )
+        undoHistories[location] = created
+        return created
+    }
+
     /// 打开或创建一个无头仓库引擎句柄，生命周期由调用方显式调用 ``RepositoryEngineHandle/close()`` 释放。
     public func openRepositoryHandle() -> RepositoryEngineHandle {
-        let handle = RepositoryEngineHandle(engine: self)
+        let handle = RepositoryEngineHandle(engine: self, ffi: ffi.openRepositoryHandle())
         handles[handle.id] = handle
         return handle
     }
@@ -193,6 +210,12 @@ public final class CoreEngine {
             handle.close()
         }
 
+        for undo in undoHistories.values {
+            undo.close()
+        }
+
+        undoHistories.removeAll()
+
         ffi.close()
         writeQueue.close()
         bookmarks.close()
@@ -205,7 +228,11 @@ public final class CoreEngine {
 
         coreEventContinuations.removeAll()
     }
+}
 
+// MARK: - CoreEngine Event Dispatch
+
+extension CoreEngine {
     /// 分发 Rust 事件总线发出的增量事件到各子引擎与订阅流。
     private func dispatchCoreEvent(_ event: CoreEngineDeltaEvent) {
         switch event {
@@ -253,76 +280,98 @@ public final class CoreEngine {
 
 // MARK: - RepositoryEngineHandle
 
-/// 单个仓库会话的无头句柄：承载仓库身份代次、工作区乐观暂存、补丁行选区、文件监听令牌与增量事件流，
-/// 关闭时由显式 `close()` 同步释放监听令牌、取消挂起队列项并终止事件流。
+/// 单个仓库会话的无头句柄：薄桥接至 Rust ``FfiRepositoryEngineHandle``，
+/// 承载仓库身份代次、工作区乐观暂存、补丁行选区、本机文件监听令牌与增量事件流。
 @MainActor
 public final class RepositoryEngineHandle {
+    /// 底层 Rust 仓库句柄对象。
+    package let ffi: FfiRepositoryEngineHandle
+
     /// 句柄唯一标识，同时用作写队列归属会话标识。
-    public let id = UUID()
+    public let id: UUID
 
     /// 所属无头应用引擎。
     public let engine: CoreEngine
 
     /// 工作区乐观暂存状态机。
-    public let staging = WorkingCopyStagingEngine()
+    public let staging: WorkingCopyStagingEngine
 
     /// 补丁按块原文字节指纹复用的行选区存储。
-    public let diffSelections = DiffSelectionStoreCore()
+    public let diffSelections: DiffSelectionStoreCore
 
-    /// 当前打开的仓库位置；关闭或尚未打开时为 nil。
+    /// 当前打开的仓库位置；关闭或尚未打开时为 `nil`。
     public private(set) var location: RepositoryLocation? = nil
 
     /// 仓库切换代次，用于丢弃迟到异步结果。
-    public private(set) var generation = 0
+    public private(set) var generation: Int
 
     /// 最新工作区快照的递增修订号，表现层据此决定是否按需读取完整条目。
-    public private(set) var workingCopyRevision: UInt64 = 0
+    public private(set) var workingCopyRevision: UInt64
 
     /// 最近一次记录的远端连接状态。
     public private(set) var connectionState: RemoteConnectionState? = nil
 
+    /// 仓库当前是否具备写入前提：本机仓库直接可写，远端仓库需已建立连接。
+    public var canWrite: Bool {
+        ffi.canWrite()
+    }
+
+    /// 当前仓库写队列中是否存在用户发起的写操作。
+    public var hasUserWrite: Bool {
+        ffi.hasUserWrite()
+    }
+
+    /// 是否有涉及工作区或索引的其它写操作正在执行。
+    public var isWorkingCopyLocked: Bool {
+        ffi.isWorkingCopyLocked()
+    }
+
+    /// 当前是否允许发起修改工作区文件或索引的写操作。
+    public var canWriteFiles: Bool {
+        ffi.canWriteFiles()
+    }
+
+    /// 当前是否允许点击文件列表的暂存勾选框（允许在暂存进行中继续合并排队）。
+    public var canToggleStaging: Bool {
+        ffi.canToggleStaging()
+    }
+
     /// 当前工作区文件监听令牌。
     private var watcherToken: (any FileWatcherToken)? = nil
 
-    /// 引擎设置订阅令牌。
-    private var settingsToken: UUID? = nil
+    /// Rust 事件订阅句柄。
+    private let ffiSubscriptionID = Mutex<UInt64>(0)
 
-    /// 增量事件流续体表。
+    /// 异步事件流续体表。
     private var continuations: [UUID: AsyncStream<RepositoryEngineEvent>.Continuation] = [:]
 
-    /// 创建绑定到指定核心引擎的仓库句柄。
-    init(engine: CoreEngine) {
+    /// 句柄是否已显式关闭。
+    private var isClosed = false
+
+    /// 创建绑定到指定核心引擎的仓库句柄；事件订阅按需惰性注册。
+    package init(engine: CoreEngine, ffi: FfiRepositoryEngineHandle) {
         self.engine = engine
+        self.ffi = ffi
+        id = UUID(uuidString: ffi.id()) ?? UUID()
+        staging = WorkingCopyStagingEngine(ffi: ffi.staging())
+        diffSelections = DiffSelectionStoreCore(ffi: ffi.diffSelections())
+        location = ffi.location().map(EngineFFI.fromFFI)
+        generation = Int(ffi.generation())
+        workingCopyRevision = ffi.workingCopyRevision()
+        connectionState = ffi.connectionState().map(EngineFFI.fromFFI)
+    }
 
-        staging.onChange = { [weak self] event in
-            if case .changed(let phase, let overrides) = event {
-                self?.emit(.stagingChanged(phase: phase, overrides: overrides))
-            }
-        }
+    deinit {
+        let subID = ffiSubscriptionID.withLock { $0 }
 
-        diffSelections.onEvent = { [weak self] event in
-            switch event {
-            case .scopeChanged(let scope, let revision):
-                self?.emit(.diffSelectionChanged(scope: scope, revision: revision, hunk: nil, publishedCount: 0))
-
-            case .hunkSelectionPublished(let address, let selected):
-                guard let self else { return }
-                emit(.diffSelectionChanged(
-                    scope: diffSelections.scope,
-                    revision: diffSelections.revision,
-                    hunk: address,
-                    publishedCount: selected.count
-                ))
-            }
-        }
-
-        settingsToken = engine.settings.subscribe { [weak self] settings in
-            self?.emit(.settingsChanged(settings))
+        if subID != 0 {
+            ffi.unsubscribeEvents(id: subID)
         }
     }
 
     /// 订阅该仓库句柄发出的增量事件流；流取消时自动回收订阅。
     public func events() -> AsyncStream<RepositoryEngineEvent> {
+        ensureFFISubscription()
         let token = UUID()
         let (stream, continuation) = AsyncStream<RepositoryEngineEvent>.makeStream()
         continuations[token] = continuation
@@ -334,6 +383,38 @@ public final class RepositoryEngineHandle {
         return stream
     }
 
+    /// 仅在存在外部流消费者时向 Rust 注册反向回调，避免常规运行期触发冗余序列化开销。
+    private func ensureFFISubscription() {
+        guard !isClosed else {
+            return
+        }
+
+        let alreadySubscribed = ffiSubscriptionID.withLock { $0 != 0 }
+
+        guard !alreadySubscribed else {
+            return
+        }
+
+        let sink = RepositoryEventSinkBridge { [weak self] event in
+            self?.emit(event)
+        }
+
+        let subID = ffi.subscribeEvents(sink: sink)
+
+        ffiSubscriptionID.withLock { current in
+            if current == 0 {
+                current = subID
+            } else if subID != 0 {
+                ffi.unsubscribeEvents(id: subID)
+            }
+        }
+    }
+
+    /// 返回当前打开仓库对应的跨关窗撤销栈引擎句柄（未打开仓库时为 `nil`）。
+    public func undoHistory() -> HeadlessRepositoryUndoEngine? {
+        location.map { engine.undoHistory(for: $0) }
+    }
+
     /// 打开指定仓库，切换前先清理上一仓库的排队写操作与监听资源。
     ///
     /// - Parameters:
@@ -343,51 +424,81 @@ public final class RepositoryEngineHandle {
         _ repository: RepositoryLocation,
         onLocalFileChange: (@MainActor @Sendable () -> Void)? = nil
     ) {
-        resetRepositoryState()
+        watcherToken?.stop()
+        watcherToken = nil
+
+        let outcome = ffi.open(repository: EngineFFI.toFFI(repository))
         location = repository
-        generation += 1
+        generation = Int(outcome.generation)
+        workingCopyRevision = 0
+        connectionState = nil
+
+        engine.writeQueue.handleOutcome(outcome.writeOutcome)
+        diffSelections.retireModels(outcome.retiredDiffModels)
 
         if repository.host == nil, let onLocalFileChange {
             watcherToken = engine.fileWatcher.watch(path: repository.path, onChange: onLocalFileChange)
         }
-
-        emit(.opened(location: repository, generation: generation))
     }
 
     /// 记录一次工作区状态快照更新并发布增量修订事件（不拷贝整份状态列表）。
     public func recordWorkingCopySnapshot(entryCount: Int) {
-        workingCopyRevision &+= 1
-        staging.dropOverridesIfNotWaiting()
-        emit(.workingCopyUpdated(revision: workingCopyRevision, entryCount: entryCount))
+        workingCopyRevision = ffi.recordWorkingCopySnapshot(entryCount: UInt64(max(0, entryCount)))
     }
 
-    /// 更新远端连接状态并广播增量事件。
+    /// 更新远端连接状态并广播增量事件；从已连接切到断线时同步取消未执行写队列条目。
     public func updateConnectionState(_ state: RemoteConnectionState?) {
         guard connectionState != state else { return }
+
         connectionState = state
-        emit(.connectionStateChanged(state))
+
+        if let outcome = ffi.updateConnectionState(state: state.map(EngineFFI.toFFI)) {
+            engine.writeQueue.handleOutcome(outcome)
+        }
     }
 
     /// 分离当前仓库并释放文件监听与内存状态，同时保留句柄及外层事件流以便切换到下一仓库。
     public func detachRepository() {
-        resetRepositoryState()
-        generation += 1
-        emit(.closed(generation: generation))
+        watcherToken?.stop()
+        watcherToken = nil
+
+        let outcome = ffi.detachRepository()
+        location = nil
+        connectionState = nil
+        workingCopyRevision = 0
+        generation = Int(outcome.generation)
+
+        engine.writeQueue.handleOutcome(outcome.writeOutcome)
+        diffSelections.retireModels(outcome.retiredDiffModels)
     }
 
     /// 显式关闭仓库句柄：释放文件监听、取消该句柄排队的写操作、退役选区模型并结束事件流。
     public func close() {
-        resetRepositoryState()
-        generation += 1
+        isClosed = true
+        watcherToken?.stop()
+        watcherToken = nil
 
-        if let settingsToken {
-            engine.settings.unsubscribe(settingsToken)
-            self.settingsToken = nil
+        guard let outcome = ffi.close() else {
+            return
         }
 
-        staging.close()
-        diffSelections.close()
-        emit(.closed(generation: generation))
+        let subID = ffiSubscriptionID.withLock { id in
+            let current = id
+            id = 0
+            return current
+        }
+
+        if subID != 0 {
+            ffi.unsubscribeEvents(id: subID)
+        }
+
+        location = nil
+        connectionState = nil
+        workingCopyRevision = 0
+        generation = Int(outcome.generation)
+
+        engine.writeQueue.handleOutcome(outcome.writeOutcome)
+        diffSelections.retireModels(outcome.retiredDiffModels)
 
         for continuation in continuations.values {
             continuation.finish()
@@ -397,24 +508,38 @@ public final class RepositoryEngineHandle {
         engine.detachHandle(id)
     }
 
-    /// 清理当前仓库的监听令牌、写队列等待项与内存状态，保留外层事件流订阅。
-    private func resetRepositoryState() {
-        if let location {
-            engine.writeQueue.closed(ownerID: id, in: location)
-        }
-
-        watcherToken?.stop()
-        watcherToken = nil
-        staging.withdraw()
-        diffSelections.setScope(nil, side: .unstaged)
-        connectionState = nil
-        location = nil
-    }
-
     /// 广播增量事件到所有活跃订阅流。
     private func emit(_ event: RepositoryEngineEvent) {
         for continuation in continuations.values {
             continuation.yield(event)
+        }
+    }
+}
+
+// MARK: - RepositoryEventSinkBridge
+
+/// 将 Rust ``FfiRepositoryEventSink`` 回调安全转发至 `@MainActor`。
+private final class RepositoryEventSinkBridge: FfiRepositoryEventSink, Sendable {
+    /// 主线程事件处理器。
+    private let handler: @MainActor @Sendable (RepositoryEngineEvent) -> Void
+
+    /// 创建桥接监听器。
+    init(handler: @escaping @MainActor @Sendable (RepositoryEngineEvent) -> Void) {
+        self.handler = handler
+    }
+
+    /// 接收 Rust 仓库句柄事件并安全派发至主线程。
+    func onEvent(event: FfiRepositoryEngineEvent) {
+        let mapped = EngineFFI.fromFFI(event)
+
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                handler(mapped)
+            }
+        } else {
+            Task { @MainActor [handler] in
+                handler(mapped)
+            }
         }
     }
 }

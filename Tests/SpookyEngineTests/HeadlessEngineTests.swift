@@ -573,6 +573,48 @@ extension HeadlessEngineTests {
     }
 }
 
+// MARK: - Write Queue
+
+extension HeadlessEngineTests {
+    /// 显式指定自定义 UUID 的排队条目在取消时，events() 流必须无损还原该 UUID。
+    @Test("写队列显式 UUID 事件流无损还原")
+    func writeQueueExplicitUUIDEvents() async {
+        let queue = WriteQueueEngine()
+        let repo = RepositoryLocation.remote(host: "srv", path: "/srv/app")
+        let ownerA = UUID()
+        var streamIterator = queue.events().makeAsyncIterator()
+        let customID = UUID()
+        let blocker = WriteQueueItem(location: repo, ownerID: ownerA, operation: .sync(.fetch))
+        let explicitItem = WriteQueueItem(
+            id: customID,
+            location: repo,
+            ownerID: ownerA,
+            operation: .sync(.push)
+        )
+
+        #expect(explicitItem.hasExplicitID)
+        #expect(queue.begin(blocker))
+        queue.enqueue(explicitItem)
+        queue.cancel(explicitItem)
+        queue.finish(blocker)
+
+        var endedID: UUID? = nil
+
+        while let event = await streamIterator.next() {
+            if
+                case .itemEnded(let id, _, let operation, let reason) = event,
+                operation == .sync(.push),
+                reason == .user
+            {
+                endedID = id
+                break
+            }
+        }
+
+        #expect(endedID == customID)
+    }
+}
+
 // MARK: - Side-by-Side Selection
 
 extension HeadlessEngineTests {

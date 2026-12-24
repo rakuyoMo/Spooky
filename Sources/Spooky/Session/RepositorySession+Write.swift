@@ -129,7 +129,7 @@ extension RepositorySession {
 
         guard operation.recordsActivity else {
             if let waiting {
-                activities.items.removeAll { $0 === waiting }
+                activities.remove(waiting)
             }
 
             return nil

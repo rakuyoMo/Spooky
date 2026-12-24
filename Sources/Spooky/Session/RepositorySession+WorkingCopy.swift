@@ -15,25 +15,19 @@ extension RepositorySession {
     func stage(_ entries: [StatusEntry], staged: Bool) {
         guard !entries.isEmpty else { return }
 
-        let targets = entries.map { (StatusRowID(path: $0.path, kind: $0.kind), staged) }
+        let request = generation
 
-        // 暂存排着或正在执行：这些行先显示目标状态，请求并进它
-        if staging != .idle {
-            stagingOverrides.merge(targets) { $1 }
-            queuedStaging.append((entries, staged))
+        // 暂存排着或正在执行时由无头状态机合并入队；不可写时拒绝并返回
+        guard engineHandle.staging.submit(entries, staged: staged, canWrite: canWrite) else {
             return
         }
 
-        guard canWrite else { return }
-
-        stagingOverrides = Dictionary(uniqueKeysWithValues: targets)
-        staging = .waiting
-
-        let request = generation
-
-        performGit(
+        let submitted = performGit(
             { [weak self] runner, _ in
-                var next: (entries: [StatusEntry], staged: Bool)? = (entries, staged)
+                var next: WorkingCopyStagingEngine.Request? = WorkingCopyStagingEngine.Request(
+                    entries: entries,
+                    staged: staged
+                )
 
                 // 一次执行一个请求，做完再取排在后面的；失败时后面的请求不再执行
                 do {
@@ -52,17 +46,20 @@ extension RepositorySession {
             recordsActivity: false,
             undo: .reversible,
             withdrawn: { [weak self] in self?.withdrawStaging(request) },
-            started: { [weak self] in self?.staging = .running }
+            started: { [weak self] in
+                guard let self, generation == request else { return }
+                engineHandle.staging.markStarted()
+            }
         )
+
+        if !submitted {
+            engineHandle.staging.withdraw()
+        }
     }
 
     /// 撤回勾选框的临时状态；本会话的暂存还排在队列里时保留，它轮到时照样执行。
     func dropStagingOverrides() {
-        guard staging != .waiting else {
-            return
-        }
-
-        stagingOverrides = [:]
+        engineHandle.staging.dropOverridesIfNotWaiting()
     }
 
     /// 全部动作同时供主菜单、工具栏与提交区调用。
@@ -400,15 +397,9 @@ extension RepositorySession {
     /// 取出排在后面的下一个暂存请求；没有时结束暂存，之后的请求按仓库是否可写处理。仓库已切换时不再取。
     ///
     /// - Parameter request: 暂存开始时的仓库代数。
-    private func nextStaging(_ request: Int) -> (entries: [StatusEntry], staged: Bool)? {
+    private func nextStaging(_ request: Int) -> WorkingCopyStagingEngine.Request? {
         guard generation == request else { return nil }
-
-        guard !queuedStaging.isEmpty else {
-            staging = .idle
-            return nil
-        }
-
-        return queuedStaging.removeFirst()
+        return engineHandle.staging.dequeueNext()
     }
 
     /// 暂存失败或被取消：结束暂存，排在后面的请求一并丢弃，它们的临时状态随之后的刷新撤回。
@@ -416,9 +407,7 @@ extension RepositorySession {
     /// - Parameter request: 暂存开始时的仓库代数。
     private func endStaging(_ request: Int) {
         guard generation == request else { return }
-
-        staging = .idle
-        queuedStaging = []
+        engineHandle.staging.failOrCancel()
     }
 
     /// 排着的暂存在队列里被取消或轮到时没有执行：撤回目标状态，并进它的请求一并丢弃。
@@ -426,23 +415,6 @@ extension RepositorySession {
     /// - Parameter request: 暂存提交时的仓库代数。
     private func withdrawStaging(_ request: Int) {
         guard generation == request else { return }
-
-        staging = .idle
-        stagingOverrides = [:]
-        queuedStaging = []
+        engineHandle.staging.withdraw()
     }
-}
-
-// MARK: - StagingPhase
-
-/// 本会话的暂存所处的阶段。
-enum StagingPhase {
-    /// 没有暂存。
-    case idle
-
-    /// 排在仓库的写队列里，还没开始执行。
-    case waiting
-
-    /// 正在执行。
-    case running
 }
