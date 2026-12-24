@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - ThemeStoreError
 
@@ -183,11 +184,7 @@ public struct TextTheme: Codable, Identifiable, Sendable, Equatable {
 
     /// 主题名称对应的文件名；`/` 与 `:` 不能出现在文件名里，换成 `-`。
     public static func fileName(for name: String) -> String {
-        let safe = name
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-
-        return safe + "." + fileExtension
+        ffiTextThemeFileName(name: name)
     }
 
     /// 取一种颜色；主题缺少时按 `colorFallbacks` 依次改用相近的颜色，都没有时为 nil。

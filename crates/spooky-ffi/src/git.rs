@@ -675,6 +675,13 @@ impl FfiGitRuntime {
     }
 }
 
+impl FfiGitRuntime {
+    /// 取出底层 `GitRuntime` 句柄，供同 crate 内凭据作用域联动模块复用。
+    pub(crate) fn inner(&self) -> Arc<GitRuntime> {
+        Arc::clone(&self.inner)
+    }
+}
+
 impl Default for FfiGitRuntime {
     fn default() -> Self {
         Self {

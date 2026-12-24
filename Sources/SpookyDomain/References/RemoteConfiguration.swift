@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - RemoteConfiguration
 
@@ -42,72 +43,7 @@ public struct RemoteConfiguration: Sendable, Equatable, Identifiable {
     /// 由远端地址换算网页地址：HTTP(S) 保留协议与端口，SSH、git 协议与 scp 写法换成 HTTPS 并去掉端口；
     /// 用户名、口令、末尾的 “/” 与 “.git” 都去掉。本机路径、`file://` 与其它协议换算不出，返回 nil。
     public static func webURL(for remoteURL: String) -> URL? {
-        var components = URLComponents()
-        let value = remoteURL.trimmingCharacters(in: .whitespaces)
-        var path: String
-
-        if value.contains("://") {
-            guard
-                let parsed = URLComponents(string: value),
-                let scheme = parsed.scheme?.lowercased(),
-                let host = parsed.host,
-                !host.isEmpty
-            else {
-                return nil
-            }
-
-            switch scheme {
-            case "http", "https":
-                components.scheme = scheme
-                components.port = parsed.port
-
-            case "ssh", "git", "git+ssh", "ssh+git":
-                components.scheme = "https"
-
-            default:
-                return nil
-            }
-
-            components.host = host
-            path = parsed.path
-        } else if let scp = scpParts(of: value) {
-            components.scheme = "https"
-            components.host = scp.host
-            path = "/" + scp.path.drop { $0 == "/" }
-        } else {
-            return nil
-        }
-
-        while path.hasSuffix("/") {
-            path.removeLast()
-        }
-
-        if path.lowercased().hasSuffix(".git") {
-            path.removeLast(4)
-        }
-
-        guard path.count > 1 else {
-            return nil
-        }
-
-        components.path = path
-        return components.url
-    }
-
-    /// scp 写法 `[用户@]主机:路径` 的主机与路径；冒号前含 “/” 的是本机路径，不是 scp 写法。
-    private static func scpParts(of value: String) -> (host: String, path: String)? {
-        guard let colon = value.firstIndex(of: ":") else {
-            return nil
-        }
-
-        let authority = value[..<colon]
-        let path = String(value[value.index(after: colon)...])
-        let host = authority.split(separator: "@", omittingEmptySubsequences: false).last.map(String.init) ?? ""
-
-        guard !host.isEmpty, !authority.contains("/"), !path.isEmpty else {
-            return nil
-        }
-
-        return (host, path)
+        // swiftformat:disable:next acronyms
+        ffiRemoteWebUrl(remoteUrl: remoteURL).flatMap { URL(string: $0) }
     }
 }

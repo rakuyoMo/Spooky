@@ -1,0 +1,637 @@
+//! 远端与托管账号关联、PR/MR 服务记录及 Git 凭据助手匹配引擎。
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::git::GitRuntime;
+use crate::hosting::{HostingAuthentication, HostingInstance, HostingService};
+use crate::runtime::CancelToken;
+use crate::ssh::SshRuntime;
+
+use super::hosting_accounts::{
+    HostingAccount, HostingAccountsEngine, project_path_for_remote, remote_web_url,
+};
+use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::wire::{EngineRepositoryLocation, uuid_eq_ignore_ascii_case};
+
+/// 一个远端地址手动关联或选定的账号，以及可选的手动项目路径。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PullRequestAssociation {
+    /// 关联的托管账号稳定 UUID。
+    pub account: String,
+
+    /// 手动填写的项目路径；为 `None` 时按账号实例从远端地址推导。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+impl PullRequestAssociation {
+    /// 构造远端地址与托管账号的关联记录。
+    pub fn new(account: impl Into<String>, project: Option<String>) -> Self {
+        Self {
+            account: account.into(),
+            project,
+        }
+    }
+}
+
+/// 远端地址到账号与项目的手动关联持久化工具（全局共享）。
+pub struct PullRequestAssociations;
+
+impl PullRequestAssociations {
+    /// 持久化键，值为远端地址到关联对象的 JSON 字典。
+    pub const KEY: &'static str = "hostingAssociations";
+
+    /// 读取全部关联；内容缺失或损坏时回退为空字典。
+    pub fn load(persistence: &dyn PersistencePort) -> HashMap<String, PullRequestAssociation> {
+        persistence
+            .data(Self::KEY)
+            .and_then(|bytes| {
+                serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(&bytes).ok()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 保存或移除指定远端地址的关联记录。
+    pub fn set(
+        association: Option<PullRequestAssociation>,
+        remote_url: &str,
+        persistence: &dyn PersistencePort,
+    ) {
+        let mut all = Self::load(persistence);
+
+        match association {
+            Some(value) => {
+                all.insert(remote_url.to_owned(), value);
+            }
+
+            None => {
+                all.remove(remote_url);
+            }
+        }
+
+        if let Ok(bytes) = serde_json::to_vec(&all) {
+            persistence.set_data(Self::KEY, bytes);
+        }
+    }
+}
+
+/// 各仓库最近一次识别出的托管服务类型，供加载远端前决定 PR / MR 文案。
+pub struct PullRequestServices;
+
+impl PullRequestServices {
+    /// 持久化键，值为仓库显示路径到服务原始值（`"github"` / `"gitlab"`）的字典。
+    pub const KEY: &'static str = "hostingServices";
+
+    /// 读取上次为指定仓库记下的托管服务类型。
+    pub fn stored(
+        repository: &EngineRepositoryLocation,
+        persistence: &dyn PersistencePort,
+    ) -> Option<HostingService> {
+        let dict = persistence.string_dictionary(Self::KEY)?;
+        let raw = dict.get(&repository.display_path())?;
+
+        match raw.as_str() {
+            "github" => Some(HostingService::GitHub),
+            "gitlab" => Some(HostingService::GitLab),
+            _ => None,
+        }
+    }
+
+    /// 记下指定仓库的托管服务类型；值未变化时不写存储。
+    pub fn store(
+        service: Option<HostingService>,
+        repository: &EngineRepositoryLocation,
+        persistence: &dyn PersistencePort,
+    ) {
+        if service == Self::stored(repository, persistence) {
+            return;
+        }
+
+        let mut services = persistence.string_dictionary(Self::KEY).unwrap_or_default();
+        let key = repository.display_path();
+
+        match service {
+            Some(svc) => {
+                let raw = match svc {
+                    HostingService::GitHub => "github",
+                    HostingService::GitLab => "gitlab",
+                };
+                services.insert(key, raw.to_owned());
+            }
+
+            None => {
+                services.remove(&key);
+            }
+        }
+
+        persistence.set_string_dictionary(Self::KEY, services);
+    }
+}
+
+/// 一个远端在托管服务上对应的账号与项目，或无法自动对应时的归类原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestTarget {
+    /// 唯一确定到指定账号与项目路径。
+    Resolved {
+        /// 对应的托管账号。
+        account: HostingAccount,
+
+        /// 规范化项目路径。
+        project: String,
+    },
+
+    /// 远端属于已知公开托管实例（`github.com` / `gitlab.com`），但尚未登录该实例账号。
+    NoAccount(HostingInstance),
+
+    /// 同一实例下存在多个候选账号，需要用户择一或手动关联。
+    ChooseAccount {
+        /// 候选账号列表。
+        accounts: Vec<HostingAccount>,
+
+        /// 解析出的项目路径。
+        project: String,
+    },
+
+    /// 远端不属于支持的托管服务，或缺少手动关联。
+    Unsupported,
+}
+
+impl PullRequestTarget {
+    /// 返回目标所属的托管服务类型；无法对应时为 `None`。
+    pub fn service(&self) -> Option<HostingService> {
+        match self {
+            Self::Resolved { account, .. } => Some(account.instance.service),
+            Self::NoAccount(instance) => Some(instance.service),
+            Self::ChooseAccount { accounts, .. } => accounts.first().map(|a| a.instance.service),
+            Self::Unsupported => None,
+        }
+    }
+
+    /// 按手动关联、已登录账号实例与已知公共实例顺序解析远端对应目标。
+    pub fn resolve(
+        remote_url: &str,
+        accounts: &[HostingAccount],
+        associations: &HashMap<String, PullRequestAssociation>,
+    ) -> Self {
+        // 手动关联优先；若关联的账号已被移除，则视作未关联并继续走自动匹配。
+        if let Some(association) = associations.get(remote_url)
+            && let Some(account) = accounts
+                .iter()
+                .find(|item| uuid_eq_ignore_ascii_case(&item.id, &association.account))
+        {
+            let Some(project) = association
+                .project
+                .clone()
+                .or_else(|| project_path_for_remote(&account.instance, remote_url))
+            else {
+                return Self::Unsupported;
+            };
+
+            return Self::Resolved {
+                account: account.clone(),
+                project,
+            };
+        }
+
+        let matches: Vec<(HostingAccount, String)> = accounts
+            .iter()
+            .filter_map(|account| {
+                project_path_for_remote(&account.instance, remote_url)
+                    .map(|project| (account.clone(), project))
+            })
+            .collect();
+
+        if matches.len() == 1 {
+            let (account, project) = matches.into_iter().next().expect("length checked");
+            return Self::Resolved { account, project };
+        }
+
+        if matches.len() > 1 {
+            let project = matches[0].1.clone();
+            let candidate_accounts = matches.into_iter().map(|(account, _)| account).collect();
+
+            return Self::ChooseAccount {
+                accounts: candidate_accounts,
+                project,
+            };
+        }
+
+        for instance in [HostingInstance::github(), HostingInstance::gitlab_com()] {
+            if project_path_for_remote(&instance, remote_url).is_some() {
+                return Self::NoAccount(instance);
+            }
+        }
+
+        Self::Unsupported
+    }
+}
+
+/// 缓存中已预排序并预规范化的单条手动关联。
+#[derive(Clone)]
+struct CachedAssociationEntry {
+    /// 原始远端地址键。
+    raw_key: String,
+
+    /// 供 `account_for_address` 比较的规范化 HTTPS 地址。
+    normalized_https: Option<String>,
+
+    /// 供 `scopes` 输出的去用户名与口令后的前缀。
+    scope_prefix: Option<String>,
+
+    /// 关联记录本体。
+    association: PullRequestAssociation,
+}
+
+/// 基于原始序列化字节比对的关联表轻量缓存。
+#[derive(Default)]
+struct AssociationsCache {
+    /// 是否已完成首次读取。
+    initialized: bool,
+
+    /// 上次解析时的原始存储字节；字节未变时直接命中预规范化表。
+    raw_bytes: Option<Vec<u8>>,
+
+    /// 按 `raw_key` 字典序升序排列的预规范化关联项。
+    entries: Vec<CachedAssociationEntry>,
+}
+
+/// 一次使用账号令牌回答 Git `get` 请求的记录，供后续同操作 `erase` 识别令牌被拒。
+struct Answer {
+    /// 发起请求的 Git 操作标识。
+    operation: String,
+
+    /// 请求的目标远端地址。
+    address: String,
+
+    /// 回答所使用的托管账号 ID。
+    account: String,
+}
+
+/// 绑定的底层传输运行时。
+#[derive(Default)]
+struct BoundRuntimes {
+    /// 本机 Git 运行时。
+    git: Option<Arc<GitRuntime>>,
+
+    /// 远端 SSH 运行时。
+    ssh: Option<Arc<SshRuntime>>,
+}
+
+/// 托管账号 Git 凭据助手引擎：计算 HTTPS 凭据作用域、回答 `get` / `erase` 请求并联动拒签状态。
+pub struct AccountGitCredentialsEngine {
+    /// 最多记住的回答条数，覆盖并发网络操作即可。
+    answer_limit: usize,
+
+    /// 托管账号存储引擎。
+    accounts: Arc<HostingAccountsEngine>,
+
+    /// 持久化端口。
+    persistence: Arc<dyn PersistencePort>,
+
+    /// 可选引擎事件总线。
+    event_bus: Option<Arc<EngineEventBus>>,
+
+    /// 手动关联表的轻量字节比对缓存。
+    cache: Mutex<AssociationsCache>,
+
+    /// 最近回答过的环形缓冲区（上限 64 条）。
+    answers: Mutex<VecDeque<Answer>>,
+
+    /// 绑定的 Git / SSH 运行时集合。
+    runtimes: Mutex<BoundRuntimes>,
+}
+
+impl AccountGitCredentialsEngine {
+    /// 回答记录环形缓冲上限。
+    pub const ANSWER_LIMIT: usize = 64;
+
+    /// 创建托管账号 Git 凭据助手引擎。
+    pub fn new(
+        accounts: Arc<HostingAccountsEngine>,
+        persistence: Arc<dyn PersistencePort>,
+        event_bus: Option<Arc<EngineEventBus>>,
+    ) -> Self {
+        Self {
+            answer_limit: Self::ANSWER_LIMIT,
+            accounts,
+            persistence,
+            event_bus,
+            cache: Mutex::new(AssociationsCache::default()),
+            answers: Mutex::new(VecDeque::with_capacity(Self::ANSWER_LIMIT)),
+            runtimes: Mutex::new(BoundRuntimes::default()),
+        }
+    }
+
+    /// 绑定 `GitRuntime` 与 `SshRuntime` 并立即同步当前凭据作用域。
+    pub fn bind_runtimes(
+        &self,
+        git_runtime: Option<Arc<GitRuntime>>,
+        ssh_runtime: Option<Arc<SshRuntime>>,
+    ) {
+        {
+            let mut guard = self.runtimes.lock().expect("runtimes lock poisoned");
+            guard.git = git_runtime;
+            guard.ssh = ssh_runtime;
+        }
+
+        self.reload();
+    }
+
+    /// 重新计算凭据作用域，同步更新已绑定的 `GitRuntime` / `SshRuntime` 并发出 `CredentialScopesChanged` 事件。
+    pub fn reload(&self) -> Vec<String> {
+        let next = self.scopes();
+
+        let (git, ssh) = {
+            let guard = self.runtimes.lock().expect("runtimes lock poisoned");
+            (guard.git.clone(), guard.ssh.clone())
+        };
+
+        if let Some(git_runtime) = git {
+            git_runtime.set_credential_scopes(next.clone());
+        }
+
+        if let Some(ssh_runtime) = ssh {
+            ssh_runtime.set_credential_scopes(next.clone());
+        }
+
+        if let Some(bus) = &self.event_bus {
+            bus.emit(CoreEngineEvent::CredentialScopesChanged(next.clone()));
+        }
+
+        next
+    }
+
+    /// 返回托管账号及有效手动关联对应的 HTTPS 凭据作用域前缀列表（保序去重）。
+    pub fn scopes(&self) -> Vec<String> {
+        let items = self.accounts.items();
+        let associations = self.cached_associations();
+
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+
+        for account in &items {
+            let prefix = &account.instance.web_url;
+
+            if is_https(prefix) && seen.insert(prefix.clone()) {
+                out.push(prefix.clone());
+            }
+        }
+
+        for entry in associations {
+            if !items
+                .iter()
+                .any(|item| uuid_eq_ignore_ascii_case(&item.id, &entry.association.account))
+            {
+                continue;
+            }
+
+            if let Some(prefix) = entry.scope_prefix
+                && is_https(&prefix)
+                && seen.insert(prefix.clone())
+            {
+                out.push(prefix);
+            }
+        }
+
+        out
+    }
+
+    /// 更新指定远端地址的手动关联并刷新凭据作用域。
+    pub fn set_association(&self, association: Option<PullRequestAssociation>, remote_url: &str) {
+        PullRequestAssociations::set(association, remote_url, self.persistence.as_ref());
+        self.reload();
+    }
+
+    /// 查找 HTTPS 远端地址对应的托管账号：先匹配手动关联，再回退到唯一实例匹配。
+    pub fn account_for_address(&self, address: &str) -> Option<HostingAccount> {
+        let items = self.accounts.items();
+
+        if let Some(key) = normalized_https(address) {
+            let associations = self.cached_associations();
+
+            for entry in associations {
+                if entry.normalized_https.as_deref() == Some(key.as_str())
+                    && let Some(account) = items.iter().find(|item| {
+                        uuid_eq_ignore_ascii_case(&item.id, &entry.association.account)
+                    })
+                {
+                    return Some(account.clone());
+                }
+            }
+        }
+
+        let target = PullRequestTarget::resolve(address, &items, &HashMap::new());
+
+        match target {
+            PullRequestTarget::Resolved { account, .. } => Some(account),
+            _ => None,
+        }
+    }
+
+    /// 回答 Git 凭据助手的 `get` / `erase` 请求；仅处理 HTTPS 地址。
+    pub async fn respond(
+        &self,
+        prompt: &str,
+        content: Option<&str>,
+        operation: &str,
+        cancel: CancelToken,
+    ) -> Option<String> {
+        let address = content?;
+
+        if !is_https(address) {
+            return None;
+        }
+
+        match prompt {
+            "get" => self.answer_get(address, operation, cancel).await,
+
+            "erase" => {
+                self.reject_erase(address, operation);
+                Some(String::new())
+            }
+
+            _ => None,
+        }
+    }
+
+    /// 从 Git askpass 提示中提取首个 `'` 与末个 `'` 之间的地址，若对应账号已被 Git 拒签则返回该账号。
+    pub fn rejected_account_for_prompt(&self, prompt: &str) -> Option<HostingAccount> {
+        let start = prompt.find('\'')?;
+        let end = prompt.rfind('\'')?;
+
+        if start >= end {
+            return None;
+        }
+
+        let address = &prompt[start + 1..end];
+        let account = self.account_for_address(address)?;
+
+        self.accounts
+            .is_git_token_rejected(&account.id)
+            .then_some(account)
+    }
+
+    /// 使用账号令牌回答 `get` 请求，并将本次回答记入环形缓冲以供后续 `erase` 对照。
+    async fn answer_get(
+        &self,
+        address: &str,
+        operation: &str,
+        cancel: CancelToken,
+    ) -> Option<String> {
+        let account = self.account_for_address(address)?;
+
+        if account.needs_reauthentication || self.accounts.is_git_token_rejected(&account.id) {
+            return None;
+        }
+
+        let token = self
+            .accounts
+            .token_for_account(&account.id, cancel)
+            .await
+            .ok()
+            .flatten()?;
+
+        // GitLab 密码登录换来的 OAuth 令牌需搭配固定用户名 `oauth2`。
+        let username = if account.authentication == HostingAuthentication::Password {
+            "oauth2"
+        } else {
+            account.username.as_str()
+        };
+
+        // 凭据助手协议以换行为字段分隔符，包含换行符的凭据可注入伪造字段，必须直接拒绝。
+        if contains_newline(username) || contains_newline(&token) {
+            return None;
+        }
+
+        {
+            let mut guard = self
+                .answers
+                .lock()
+                .expect("credential answers lock poisoned");
+            guard.push_back(Answer {
+                operation: operation.to_owned(),
+                address: address.to_owned(),
+                account: account.id,
+            });
+
+            while guard.len() > self.answer_limit {
+                guard.pop_front();
+            }
+        }
+
+        Some(format!("username={username}\npassword={token}\n"))
+    }
+
+    /// 收到 `erase` 时按 `operation` 与 `address` 从后往前查找对应回答，命中后标记该账号令牌被拒。
+    fn reject_erase(&self, address: &str, operation: &str) {
+        let matched = {
+            let mut guard = self
+                .answers
+                .lock()
+                .expect("credential answers lock poisoned");
+
+            let Some(index) = guard
+                .iter()
+                .rposition(|answer| answer.operation == operation && answer.address == address)
+            else {
+                return;
+            };
+
+            guard.remove(index)
+        };
+
+        if let Some(answer) = matched {
+            self.accounts.mark_git_token_rejected(&answer.account);
+        }
+    }
+
+    /// 读取关联表缓存：当 `PersistencePort` 原始字节未发生变化时直接返回已规范化缓存。
+    fn cached_associations(&self) -> Vec<CachedAssociationEntry> {
+        let current_bytes = self.persistence.data(PullRequestAssociations::KEY);
+        let mut guard = self.cache.lock().expect("associations cache lock poisoned");
+
+        if guard.initialized && guard.raw_bytes == current_bytes {
+            return guard.entries.clone();
+        }
+
+        let decoded: HashMap<String, PullRequestAssociation> = current_bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default();
+
+        let mut entries: Vec<CachedAssociationEntry> = decoded
+            .into_iter()
+            .map(|(raw_key, association)| CachedAssociationEntry {
+                normalized_https: normalized_https(&raw_key),
+                scope_prefix: scope_prefix(&raw_key),
+                raw_key,
+                association,
+            })
+            .collect();
+
+        entries.sort_by(|left, right| left.raw_key.cmp(&right.raw_key));
+
+        guard.initialized = true;
+        guard.raw_bytes = current_bytes;
+        guard.entries = entries.clone();
+
+        entries
+    }
+}
+
+/// 判断地址是否使用 HTTPS 协议（忽略大小写）。
+fn is_https(address: &str) -> bool {
+    address.len() >= 8 && address[..8].eq_ignore_ascii_case("https://")
+}
+
+/// 剥离远端地址中的用户名与口令作为凭据作用域前缀。
+fn scope_prefix(address: &str) -> Option<String> {
+    let mut parsed = Url::parse(address).ok()?;
+
+    if parsed.set_username("").is_err() || parsed.set_password(None).is_err() {
+        return None;
+    }
+
+    let formatted: String = parsed.into();
+    let authority_end = address.split(['?', '#']).next().unwrap_or("");
+
+    // 若原输入未写根路径斜杠且无 query/fragment，保持与 `URLComponents` 一致的无末尾 `/` 形式。
+    if formatted.ends_with('/') && !authority_end.ends_with('/') {
+        let trimmed = formatted.trim_end_matches('/');
+
+        if !trimmed.is_empty() && !trimmed.contains("://") {
+            return Some(formatted);
+        }
+
+        let after_scheme = trimmed.split_once("://").map_or("", |(_, rest)| rest);
+
+        if !after_scheme.contains('/') {
+            return Some(trimmed.to_owned());
+        }
+    }
+
+    Some(formatted)
+}
+
+/// 规范化 HTTPS 地址以供手动关联匹配：去用户名、口令、末尾 `"/"` 与 `".git"`，并小写主机名。
+fn normalized_https(address: &str) -> Option<String> {
+    if !is_https(address) {
+        return None;
+    }
+
+    remote_web_url(address)
+}
+
+/// 检查文本是否包含任意换行或行分隔字符，防止 Git 凭据协议注入。
+fn contains_newline(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch,
+            '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+        )
+    })
+}

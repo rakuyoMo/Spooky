@@ -66,6 +66,11 @@ extension SpookyApplicationController {
 
             DeveloperPreferences.removeValues(in: UserDefaults.appDomain, of: .standard, keepingData: true)
             engine.settings.reload()
+            engine.userProfiles.reload()
+            engine.toolbarButtons.reload()
+            engine.themes.reload()
+            engine.accounts.reload()
+            engine.credentials.reload()
 
             // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
             appIconController.reload()
@@ -77,6 +82,11 @@ extension SpookyApplicationController {
     func clearUserDefaults() {
         DeveloperPreferences.removeValues(in: UserDefaults.appDomain, of: .standard, keepingData: false)
         engine.settings.reload()
+        engine.userProfiles.reload()
+        engine.toolbarButtons.reload()
+        engine.themes.reload()
+        engine.accounts.reload()
+        engine.credentials.reload()
 
         // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
         appIconController.reload()

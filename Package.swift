@@ -104,7 +104,10 @@ let package = Package(
         ),
         .target(
             name: "SpookyEngine",
-            dependencies: ["SpookyDomain"]
+            dependencies: [
+                "SpookyCoreBindings",
+                "SpookyDomain",
+            ]
         ),
         .target(
             name: "SpookyServices",

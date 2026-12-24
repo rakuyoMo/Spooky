@@ -21,6 +21,19 @@ public struct HostingClient: Sendable {
     /// 动态令牌回调抛出非 ``HostingError`` 错误时的不透明暂存箱；静态令牌客户端为 `nil`。
     private let opaqueErrors: OpaqueErrorBox?
 
+    /// 使用已构造的底层 Rust FFI 托管客户端句柄创建客户端（如带动态续期的账号客户端）。
+    ///
+    /// - Parameters:
+    ///   - instance: 账号所在的实例。
+    ///   - runtime: 发请求与缓存项目编号的托管运行环境。
+    ///   - ffi: 底层 Rust FFI 托管客户端句柄。
+    package init(instance: HostingInstance, runtime: HostingRuntime, ffi: FfiHostingClient) {
+        self.instance = instance
+        self.runtime = runtime
+        opaqueErrors = nil
+        self.ffi = ffi
+    }
+
     /// 用固定的令牌创建客户端，不立即发请求；GitLab 的令牌按个人访问令牌放进 `PRIVATE-TOKEN` 头。
     ///
     /// - Parameters:

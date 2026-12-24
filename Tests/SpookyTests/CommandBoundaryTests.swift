@@ -68,11 +68,18 @@ struct CommandBoundaryTests {
         }
 
         // 重新认证时若返回不同用户应报错
-        let other = HostingAccount(instance: .github, username: "someone-else", authentication: .personalAccessToken)
+        let other = try accounts.save(
+            HostingUser(username: "someone-else", name: nil),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_other"
+        )
 
         await #expect(throws: HostingError.differentUser("rakuyo")) {
             try await accountEngine.savePersonalAccessToken("ghp_reauth", on: .github, reauthenticating: other)
         }
+
+        accounts.remove(other)
 
         // 发布服务并发读取所有者并检查同名仓库，均记入 Activity
         let publish = PublishRepositoryService(

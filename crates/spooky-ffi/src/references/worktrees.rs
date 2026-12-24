@@ -52,6 +52,21 @@ impl From<Worktree> for FfiWorktree {
     }
 }
 
+impl From<FfiWorktree> for Worktree {
+    fn from(value: FfiWorktree) -> Self {
+        Self {
+            path: value.path,
+            head: value.head,
+            branch: value.branch,
+            is_main: value.is_main,
+            is_current: value.is_current,
+            is_bare: value.is_bare,
+            lock_reason: value.lock_reason,
+            prunable_reason: value.prunable_reason,
+        }
+    }
+}
+
 /// 修复工作树前发现的第一个问题。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiWorktreeRepairProblem {

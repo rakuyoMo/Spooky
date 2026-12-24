@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - PaletteColor
 
@@ -27,8 +28,7 @@ public struct PaletteColor: Codable, Sendable, Equatable, Hashable {
 
     /// 红、绿、蓝三个分量都低于 0.5 时算深色，不看不透明度。
     public var isDark: Bool {
-        let components = rgbComponents
-        return components.red < 0.5 && components.green < 0.5 && components.blue < 0.5
+        ffiPaletteColorIsDark(color: FfiPaletteColor(hex: hex, alpha: alpha))
     }
 
     /// 创建纯色值模型。
@@ -45,12 +45,11 @@ public struct PaletteColor: Codable, Sendable, Equatable, Hashable {
     ///
     /// - Parameter amount: 偏移量（正值变亮、负值变暗）。
     public func offset(by amount: Double) -> Self {
-        let components = rgbComponents
-        let bytes = [components.red, components.green, components.blue]
-            .map { Int((min(max($0 + amount, 0), 1) * 255).rounded()) }
+        let shifted = ffiPaletteColorOffset(
+            color: FfiPaletteColor(hex: hex, alpha: alpha),
+            amount: amount
+        )
 
-        // 不透明度直接沿用，不经过两位小数的取整
-        let shiftedHex = String(format: "#%02X%02X%02X", bytes[0], bytes[1], bytes[2])
-        return Self(hex: shiftedHex, alpha: alpha)
+        return Self(hex: shifted.hex, alpha: shifted.alpha)
     }
 }

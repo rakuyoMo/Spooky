@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - ActivityNoteEntry
@@ -136,14 +137,25 @@ final class RepositoryActivity: Identifiable {
         )
     }
 
+    /// 对应的无头活动引擎条目快照。
+    var coreEntry: HeadlessActivityEntry {
+        HeadlessActivityEntry(
+            id: id,
+            kind: kind,
+            target: target,
+            repository: repository,
+            isRestored: isRestored,
+            operation: operation,
+            legacyTitle: legacyTitle,
+            started: started,
+            ended: ended,
+            status: status,
+            stdout: stdout.data,
+            stderr: stderr.data
+        )
+    }
+
     /// 建立一个进行中的记录。
-    ///
-    /// - Parameters:
-    ///   - kind: 记录所在的页。
-    ///   - repository: 带主机前缀的仓库身份；不属于仓库的托管服务请求为 nil。
-    ///   - operation: 结构化操作描述符。
-    ///   - started: 开始时间；读取结束后才插入的记录传入读取开始的时刻。
-    ///   - target: Remote 页记录连接的对象；其余两页为 nil。
     init(
         kind: ActivityKind,
         repository: RepositoryLocation?,
@@ -162,11 +174,6 @@ final class RepositoryActivity: Identifiable {
     }
 
     /// 建立一条进行中的写操作记录：连接远端的记在 Remote 页，其余的记在 Repository 页。
-    ///
-    /// - Parameters:
-    ///   - repository: 带主机前缀的仓库身份。
-    ///   - operation: 结构化操作描述符。
-    ///   - target: 连接的对象；不连接远端的写操作为 nil。
     convenience init(repository: RepositoryLocation, operation: OperationDescriptor, target: ActivityTarget?) {
         self.init(
             kind: target == nil ? .repository : .remote,
@@ -189,6 +196,28 @@ final class RepositoryActivity: Identifiable {
         status = record.status
         stdout = ActivityOutput(data: record.stdout)
         stderr = ActivityOutput(data: record.stderr)
+    }
+
+    /// 从无头活动引擎恢复的条目构造只读历史记录。
+    convenience init?(entry: HeadlessActivityEntry) {
+        guard let repository = entry.repository else {
+            return nil
+        }
+
+        self.init(
+            record: ActivityRecord(
+                id: entry.id,
+                kind: entry.kind,
+                target: entry.target,
+                repository: repository,
+                operation: entry.operation,
+                legacyTitle: entry.legacyTitle,
+                started: entry.started,
+                status: entry.status,
+                stdout: entry.stdout,
+                stderr: entry.stderr
+            )
+        )
     }
 
     /// 执行器已经脱敏，此处只按管道追加原始数据，整段保留；stderr 改写过的行里有进度阶段时更新进度。
@@ -218,115 +247,92 @@ final class RepositoryActivity: Identifiable {
             )
         )
     }
-}
 
-// MARK: - Progress
-
-extension RepositoryActivity {
-    /// 推送算进度的阶段。
-    private static let pushStages = [
-        "Compressing objects",
-        "Writing objects",
-        "Unpacking objects",
-    ]
-
-    /// 推送以外的操作算进度的阶段。
-    private static let receiveStages = [
-        "Compressing objects",
-        "Receiving objects",
-        "Resolving deltas",
-        "Unpacking objects",
-    ]
-
-    /// 从 stderr 改写过的文字里记下各阶段最新的百分比，再按本记录的阶段求平均。
-    ///
-    /// 阶段行如 “remote: Compressing objects:  45% (5/11)” “Receiving objects:  45% (555/1234)”；
-    /// 不是这些阶段的输出不改动已有的值。
-    ///
-    /// - Parameter text: 这一块输出改写过的部分，从追加前的当前行起。
+    /// 委托 Rust 解析 stderr 进度行并更新阶段百分比与平均进度。
     private func updateProgress(with text: String) {
-        let stages = target?.transfer == .push ? Self.pushStages : Self.receiveStages
-        var matched = false
+        let updated = HeadlessActivityEngine.parseTransferProgress(
+            isPush: target?.transfer == .push,
+            stagePercents: stagePercents,
+            stderrChunk: text
+        )
 
-        for line in text.split(separator: "\n") {
-            for stage in stages {
-                guard
-                    let range = line.range(of: stage + ":"),
-                    let match = line[range.upperBound...].firstMatch(of: /^ +(\d+)%/),
-                    let percent = Int(match.1)
-                else { continue }
+        stagePercents = updated.stagePercents
 
-                stagePercents[stage] = percent
-                matched = true
-            }
+        if let progress = updated.progress {
+            self.progress = progress
         }
-
-        guard matched else {
-            return
-        }
-
-        // 没出现过的阶段算 0，平均值封顶 100%
-        let total = stages.reduce(0) { $0 + (stagePercents[$1] ?? 0) }
-        progress = min(Double(total) / Double(stages.count), 100) / 100
     }
 }
 
 // MARK: - RepositoryActivities
 
-/// Activity 跨窗口保留记录，关闭一个仓库不会抹掉已完成日志；设了保存位置后，Remote 记录与读取增减计数的基准另存到本机，
-/// 重新启动后读回。
+/// Activity 跨窗口保留记录：7 天保留期、100 条淘汰、归档与增减基准委托给无头 ``HeadlessActivityEngine``。
 @MainActor
 @Observable
 final class RepositoryActivities {
     /// Repository 页保留的条数上限，超出时先删最早的已结束记录。
-    static let repositoryLimit = 100
+    static let repositoryLimit = HeadlessActivityEngine.repositoryLimit
 
     /// Remote 记录保存的时长，开始于此前的记录被删掉。
-    static let retention: TimeInterval = 7 * 24 * 60 * 60
+    static let retention = HeadlessActivityEngine.retention
 
     /// App 运行期间删一次过期 Remote 记录的间隔。
     static let expiryInterval = Duration.seconds(300)
 
+    /// 底层无头活动引擎。
+    @ObservationIgnored
+    let core: HeadlessActivityEngine
+
     /// 最新活动排在最前面。
     var items: [RepositoryActivity] = []
 
-    /// 读取增减计数的基准：按仓库、按类保存上一次记录读取时的清单，每项是 “身份 → 比较值的摘要”。
-    ///
-    /// 还没有某个仓库的项时，第一次用到它的基准前先从本机读回。
+    /// 读取增减计数的基准缓存（用于兼容注入自定义 `baselineArchive` 的场景）。
     @ObservationIgnored
     var baselines: [RepositoryLocation: [ActivityInventory: [String: String]]] = [:]
 
-    /// 基准在本机的保存位置；没有设置时基准只在内存里。
+    /// 基准在本机的保存位置；设置后同步到底层无头引擎。
     @ObservationIgnored
-    var baselineArchive: ActivityBaselineArchive? = nil
+    var baselineArchive: ActivityBaselineArchive? = nil {
+        didSet {
+            core.setBaselineDirectory(baselineArchive?.directory)
+        }
+    }
 
     /// 最近一次把基准写回本机的任务；后一次写入等前一次写完，文件里总是较新的基准。
     @ObservationIgnored
     var baselineWrite: Task<Void, Never>? = nil
 
-    /// Remote 记录的保存位置；没有设置时只在内存里。
+    /// Remote 记录的保存位置；没有设置时使用 `core` 默认配置或内存。
     private var archive: ActivityArchive? = nil
 
-    /// 新活动插到最前；Repository 页超过上限时删最早的已结束记录，进行中的保留。
+    /// 构造活动记录存储，默认使用独立的无头活动引擎。
+    ///
+    /// - Parameter core: 无头活动引擎实例。
+    init(core: HeadlessActivityEngine = HeadlessActivityEngine()) {
+        self.core = core
+        archive = core.archiveDirectory.map(ActivityArchive.init(directory:))
+        baselineArchive = core.baselineDirectory.map { ActivityBaselineArchive(directory: $0) }
+    }
+
+    /// 新活动插到最前；Repository 页超过上限时由无头引擎淘汰最早的已结束记录，进行中的保留。
     func insert(_ activity: RepositoryActivity) {
+        core.insert(activity.coreEntry)
         items.insert(activity, at: 0)
 
         guard activity.kind == .repository else {
             return
         }
 
-        while
-            items.count(where: { $0.kind == .repository }) > Self.repositoryLimit,
-            let index = items.lastIndex(where: { $0.kind == .repository && $0.isEnded })
-        {
-            items.remove(at: index)
-        }
+        let keptIDs = Set(core.items().map(\.id))
+        items.removeAll { !keptIDs.contains($0.id) }
     }
 
     /// 记录结束：记下结束时间、清掉取消入口；设了保存位置时把 Remote 记录写进去。
     func finish(_ activity: RepositoryActivity) {
-        activity.ended = Date()
+        let ended = Date()
+        activity.ended = ended
         activity.cancel = nil
+        core.finish(activity.id, status: activity.status, ended: ended)
 
         guard
             activity.kind == .remote,
@@ -340,13 +346,6 @@ final class RepositoryActivities {
     }
 
     /// 把一次托管服务请求记进 Service 页：开始时插入进行中的记录，结束时按结果写状态与结构化错误日志。
-    ///
-    /// - Parameters:
-    ///   - operation: 结构化操作描述符。
-    ///   - repository: 请求所属的仓库；校验账号这类不属于仓库的请求为 nil。
-    ///   - log: 成功时要写进日志的服务端结果；读取不写响应内容。
-    ///   - request: 经账号的客户端发出的请求。
-    /// - Returns: 请求的结果。
     func recordHosting<Value>(
         operation: OperationDescriptor,
         repository: RepositoryLocation?,
@@ -385,11 +384,15 @@ final class RepositoryActivities {
 
     /// 清除一页里已结束的记录，进行中的保留；Remote 记录同时删掉保存的文件。
     func clearEnded(_ kind: ActivityKind) {
+        core.clearEnded(kind)
         remove { $0.kind == kind && $0.isEnded }
     }
 
     /// App 启动时设好保存位置并读回已保存的 Remote 记录，之后每 300 秒删一次过期记录。
     func startSaving(in directory: URL) {
+        core.setArchiveDirectory(directory)
+        archive = ActivityArchive(directory: directory)
+
         Task {
             await restore(from: directory)
 
@@ -401,29 +404,21 @@ final class RepositoryActivities {
     }
 
     /// 设好保存位置，在后台读回已保存的记录，按开始时间从新到旧接在列表后面；读回时删掉过期的记录。
-    ///
-    /// - Parameters:
-    ///   - directory: 保存 Remote 记录的目录。
-    ///   - now: 判断过期所用的当前时间。
     func restore(from directory: URL, now: Date = Date()) async {
-        let archive = ActivityArchive(directory: directory)
-        self.archive = archive
-
-        let cutoff = now.addingTimeInterval(-Self.retention)
-        let records = await Task.detached { archive.load(since: cutoff) }.value
+        archive = ActivityArchive(directory: directory)
+        let restored = await core.restore(from: directory, now: now)
 
         // 读回期间结束的记录已经在列表里，不重复加入
         let known = Set(items.map(\.id))
 
-        items += records
+        items += restored
             .filter { !known.contains($0.id) }
-            .map { RepositoryActivity(record: $0) }
+            .compactMap(RepositoryActivity.init(entry:))
     }
 
     /// 删掉开始于保存时长之前的已结束 Remote 记录与它们的文件。
-    ///
-    /// - Parameter now: 判断过期所用的当前时间。
     func removeExpired(now: Date = Date()) {
+        _ = core.removeExpired(now: now)
         let cutoff = now.addingTimeInterval(-Self.retention)
         remove { $0.kind == .remote && $0.isEnded && $0.started < cutoff }
     }
@@ -465,8 +460,6 @@ private struct ActivityOutput {
     }
 
     /// 最后一个不只有空白、又符合条件的行，原样返回；没有这样的行时为 nil。
-    ///
-    /// - Parameter isIncluded: 一行算不算；省略时每一行都算。
     func lastLine(where isIncluded: (String) -> Bool = { _ in true }) -> String? {
         var end = data.endIndex
 
@@ -485,10 +478,7 @@ private struct ActivityOutput {
         return nil
     }
 
-    /// 追加一块原始输出。UTF-8 的多字节字符里没有换行与回车的字节，按字节切分不会切坏字符。
-    ///
-    /// - Parameter chunk: 一块原始输出。
-    /// - Returns: 这一块改写过的部分，从追加前的当前行起到末尾；跨块的行由此拼成整行。
+    /// 追加一块原始输出。
     @discardableResult
     mutating func append(_ chunk: Data) -> String {
         let touched = lineStart

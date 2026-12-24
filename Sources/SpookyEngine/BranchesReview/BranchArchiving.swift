@@ -1,9 +1,10 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - BranchArchiving
 
-/// 归档建议与自动归档的规则：哪些分支可以归档、自动归档多久做一次。
+/// 归档建议与自动归档的规则：薄转发至 Rust ``ffiBranchArchiving*`` 函数。
 public enum BranchArchiving {
     /// 记录各仓库上次检查自动归档的时刻，键是仓库的显示路径，值是 Unix 秒。
     public static let lastCheckKey = "autoArchiveLastCheck"
@@ -20,24 +21,17 @@ public enum BranchArchiving {
         mergedOnServer: Set<String> = [],
         now: Date = Date()
     ) -> [RepositoryReference] {
-        snapshot.references
-            .filter { reference in
-                let metadata = snapshot.metadata(for: reference.id)
+        let converted = ffiBranchArchivingCandidates(
+            references: snapshot.references.map(EngineFFI.toFFI),
+            metadata: snapshot.metadata.mapValues(EngineFFI.toFFI),
+            conditions: conditions.values.map(EngineFFI.toFFI),
+            staleMonths: Int64(staleMonths),
+            automatic: automatic,
+            mergedOnServer: Array(mergedOnServer),
+            nowUnixSecs: now.timeIntervalSince1970
+        )
 
-                guard
-                    reference.isLocal,
-                    !metadata.isArchived,
-                    !metadata.isPinned,
-                    !(automatic && metadata.skipsAutoArchive),
-                    let condition = conditions[reference.id],
-                    !condition.isBase
-                else {
-                    return false
-                }
-
-                return mergedOnServer.contains(reference.id) || condition.isStale(months: staleMonths, now: now)
-            }
-            .sorted { $0.id < $1.id }
+        return converted.map(EngineFFI.fromFFI)
     }
 
     /// 距上次检查已满一天，该再检查一次自动归档。
@@ -46,13 +40,11 @@ public enum BranchArchiving {
         persistence: any PersistencePort,
         now: Date = Date()
     ) -> Bool {
-        let checks = persistence.doubleDictionary(forKey: lastCheckKey) ?? [:]
-
-        guard let last = checks[repository.displayPath] else {
-            return true
-        }
-
-        return now.timeIntervalSince1970 - last >= interval
+        ffiBranchArchivingIsDue(
+            repository: EngineFFI.toFFI(repository),
+            persistence: PersistencePortBridge(persistence: persistence),
+            nowUnixSecs: now.timeIntervalSince1970
+        )
     }
 
     /// 记下这次检查的时刻；无论是否归档、用户是否确认，都等一天后再检查。
@@ -61,8 +53,10 @@ public enum BranchArchiving {
         persistence: any PersistencePort,
         now: Date = Date()
     ) {
-        var checks = persistence.doubleDictionary(forKey: lastCheckKey) ?? [:]
-        checks[repository.displayPath] = now.timeIntervalSince1970
-        persistence.set(checks, forKey: lastCheckKey)
+        ffiBranchArchivingRecordCheck(
+            repository: EngineFFI.toFFI(repository),
+            persistence: PersistencePortBridge(persistence: persistence),
+            nowUnixSecs: now.timeIntervalSince1970
+        )
     }
 }

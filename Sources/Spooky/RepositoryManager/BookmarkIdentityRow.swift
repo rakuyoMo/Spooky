@@ -30,6 +30,7 @@ struct BookmarkIdentityRow: View {
                 signingKey: summary.signingKey,
                 keys: keys,
                 canApply: manager.canEditDetail,
+                profiles: manager.session.engine.userProfiles,
                 apply: manager.applyProfile
             )
         }

@@ -139,13 +139,13 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         coordinator: SpookyApplicationController,
         session: RepositorySession? = nil,
         toolbarIdentifier: NSToolbar.Identifier = RepositoryToolbar.identifier,
-        toolbarButtons: CustomToolbarButtonStore = .shared,
+        toolbarButtons: CustomToolbarButtonStore? = nil,
         sidebarDefaults: UserDefaults = .standard
     ) {
         self.coordinator = coordinator
         let session = session ?? RepositorySession(engine: coordinator.engine)
         self.session = session
-        self.toolbarButtons = toolbarButtons
+        self.toolbarButtons = toolbarButtons ?? session.engine.toolbarButtons
         self.sidebarDefaults = sidebarDefaults
 
         let window = RepositoryWindow(

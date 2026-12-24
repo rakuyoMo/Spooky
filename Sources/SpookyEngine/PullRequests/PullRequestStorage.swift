@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
 
 // MARK: - PullRequestTarget
@@ -33,35 +34,14 @@ public enum PullRequestTarget: Equatable, Sendable {
         accounts: [HostingAccount],
         associations: [String: PullRequestAssociation]
     ) -> Self {
-        // 手动关联优先，账号已被移除时当作没有关联
-        if let association = associations[remoteURL], let account = accounts.first(where: { $0.id == association.account }) {
-            guard let project = association.project ?? account.instance.projectPath(forRemote: remoteURL) else {
-                return .unsupported
-            }
+        let resolved = ffiPullRequestTargetResolve(
+            // swiftformat:disable:next acronyms
+            remoteUrl: remoteURL,
+            accounts: accounts.map(EngineFFI.toFFI),
+            associations: associations.mapValues(EngineFFI.toFFI)
+        )
 
-            return .resolved(account: account, project: project)
-        }
-
-        // 地址属于某个已登录账号的实例
-        let matches = accounts.compactMap { account in
-            account.instance.projectPath(forRemote: remoteURL).map { (account, $0) }
-        }
-
-        if let (account, project) = matches.first {
-            return matches.count == 1
-                ? .resolved(account: account, project: project)
-                : .chooseAccount(
-                    matches.map(\.0),
-                    project: project
-                )
-        }
-
-        // 地址在 github.com 或 GitLab.com 上，只是还没有账号
-        for instance in [HostingInstance.github, .gitlabCom] where instance.projectPath(forRemote: remoteURL) != nil {
-            return .noAccount(instance)
-        }
-
-        return .unsupported
+        return EngineFFI.fromFFI(resolved)
     }
 }
 
@@ -84,15 +64,15 @@ public struct PullRequestAssociation: Codable, Equatable, Sendable {
 
 // MARK: - PullRequestAssociations
 
-/// 远端地址到账号与项目的手动关联，经持久化端口读写，全部窗口共用。
+/// 远端地址到账号与项目的手动关联，薄转发至 Rust ``ffiPullRequestAssociationsLoad`` / ``ffiPullRequestAssociationsSet``。
 public enum PullRequestAssociations {
     /// 持久化键，值为远端地址到关联的 JSON。
     public static let key = "hostingAssociations"
 
     /// 读出全部关联；内容损坏时视为没有关联。
     public static func load(from persistence: any PersistencePort) -> [String: PullRequestAssociation] {
-        persistence.data(forKey: key)
-            .flatMap { try? JSONDecoder().decode([String: PullRequestAssociation].self, from: $0) } ?? [:]
+        ffiPullRequestAssociationsLoad(persistence: PersistencePortBridge(persistence: persistence))
+            .mapValues(EngineFFI.fromFFI)
     }
 
     /// 保存或删除一个远端地址的关联。
@@ -101,25 +81,29 @@ public enum PullRequestAssociations {
         for remoteURL: String,
         in persistence: any PersistencePort
     ) {
-        var all = load(from: persistence)
-        all[remoteURL] = association
-
-        if let data = try? JSONEncoder().encode(all) {
-            persistence.set(data, forKey: key)
-        }
+        ffiPullRequestAssociationsSet(
+            association: association.map(EngineFFI.toFFI),
+            // swiftformat:disable:next acronyms
+            remoteUrl: remoteURL,
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
     }
 }
 
 // MARK: - PullRequestServices
 
-/// 各仓库上次认出的托管服务，经持久化端口读写：打开仓库后、读出远端之前，界面按它取 Pull Request 或 Merge Request 的叫法。
+/// 各仓库上次认出的托管服务，薄转发至 Rust ``ffiPullRequestServicesStored`` / ``ffiPullRequestServicesStore``。
 public enum PullRequestServices {
     /// 持久化键，值以仓库的显示路径为键，记服务的原始值。
     public static let key = "hostingServices"
 
     /// 上次打开这个仓库时认出的服务；没有记过或记录无法识别时为 nil。
     public static func stored(for repository: RepositoryLocation, persistence: any PersistencePort) -> HostingService? {
-        persistence.stringDictionary(forKey: key)?[repository.displayPath].flatMap(HostingService.init)
+        ffiPullRequestServicesStored(
+            repository: EngineFFI.toFFI(repository),
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
+        .map(EngineFFI.fromFFI)
     }
 
     /// 记下这个仓库的服务；与已记的相同时不写存储。
@@ -128,12 +112,10 @@ public enum PullRequestServices {
         for repository: RepositoryLocation,
         persistence: any PersistencePort
     ) {
-        guard service != stored(for: repository, persistence: persistence) else {
-            return
-        }
-
-        var services = persistence.stringDictionary(forKey: key) ?? [:]
-        services[repository.displayPath] = service?.rawValue
-        persistence.set(services, forKey: key)
+        ffiPullRequestServicesStore(
+            service: service.map(EngineFFI.toFFI),
+            repository: EngineFFI.toFFI(repository),
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
     }
 }

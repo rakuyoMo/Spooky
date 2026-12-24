@@ -1,0 +1,1294 @@
+//! 活动记录模型、7 天归档清理、清单 SHA-256 摘要、基准比较与跨窗口活动引擎。
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::de::{self, MapAccess, Visitor};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sha2::{Digest, Sha256};
+
+use crate::foundation::sha256_hex;
+use crate::references::comparison::ReferenceDivergence;
+use crate::references::snapshot::ReferenceSnapshot;
+use crate::stash::StashEntry;
+use crate::submodules::{Submodule, SubmoduleProblem, SubmoduleState, SubmoduleSummary};
+use crate::sync::SyncStep;
+
+use super::ports::{CoreEngineEvent, EngineEventBus};
+use super::wire::{
+    EngineRepositoryLocation, atomic_write_file, generate_uuid_v4_upper, serde_apple_date,
+    serde_base64,
+};
+
+/// Activity 按操作类型分的三页。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityKind {
+    /// 要连接远端传输对象或引用的操作，如获取、拉取与推送；记录保存在本机。
+    Remote,
+
+    /// 各仓库的其它 Git 操作，只在内存里保留最近 100 条。
+    Repository,
+
+    /// 对托管服务的接口请求。
+    Service,
+}
+
+/// Remote 页记录的传输方向，决定图标、标题动词与进度阶段计算方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityTransfer {
+    /// 获取。
+    Fetch,
+
+    /// 拉取，以及子模块、Pull Request 检出等其余连接远端的操作。
+    Pull,
+
+    /// 推送，包括发布、删除与重命名远端引用。
+    Push,
+}
+
+/// Remote 页记录连接的对象：传输方向、远端名与传给 git 的 refspec。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityTarget {
+    /// 传输方向。
+    pub transfer: ActivityTransfer,
+
+    /// 远端名；同时连接多个远端或连接外部地址时为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+
+    /// 拉取或推送分支时附带的引用或 refspec。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refspec: Option<String>,
+}
+
+impl ActivityTarget {
+    /// 构造连接对象描述。
+    pub fn new(
+        transfer: ActivityTransfer,
+        remote: Option<String>,
+        refspec: Option<String>,
+    ) -> Self {
+        Self {
+            transfer,
+            remote,
+            refspec,
+        }
+    }
+
+    /// 构造获取目标；获取全部远端时传入 `None`。
+    pub fn fetch(remote: Option<String>) -> Self {
+        Self::new(ActivityTransfer::Fetch, remote, None)
+    }
+
+    /// 构造拉取目标。
+    pub fn pull(remote: Option<String>, refspec: Option<String>) -> Self {
+        Self::new(ActivityTransfer::Pull, remote, refspec)
+    }
+
+    /// 构造推送目标。
+    pub fn push(remote: Option<String>, refspec: Option<String>) -> Self {
+        Self::new(ActivityTransfer::Push, remote, refspec)
+    }
+}
+
+/// Activity 记录的结构化生命周期状态；反序列化同时兼容新版短标识与旧版 `"activity.*"` / `"sync.step.*"` 键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActivityStatus {
+    /// 正在写队列中等待执行。
+    Waiting,
+
+    /// 正在执行中。
+    Running,
+
+    /// 正在执行同步中的某一步。
+    SyncStep(SyncStep),
+
+    /// 已成功完成。
+    Finished,
+
+    /// 执行失败。
+    Failed,
+
+    /// 已取消。
+    Cancelled,
+
+    /// 轮到时前提不符，已跳过。
+    Skipped,
+}
+
+impl ActivityStatus {
+    /// 是否已到达终态；同步步骤与等待中均未结束。
+    pub fn is_ended(&self) -> bool {
+        matches!(
+            self,
+            Self::Finished | Self::Failed | Self::Cancelled | Self::Skipped
+        )
+    }
+
+    /// 序列化为新版结构化短标识符。
+    pub const fn as_wire_str(&self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Running => "running",
+            Self::SyncStep(SyncStep::Fetch) => "syncStep.fetch",
+            Self::SyncStep(SyncStep::Pull) => "syncStep.pull",
+            Self::SyncStep(SyncStep::Push) => "syncStep.push",
+            Self::Finished => "finished",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
+        }
+    }
+
+    /// 从新版短标识或旧版归档本地化键解析状态。
+    pub fn from_wire_str(raw: &str) -> Option<Self> {
+        match raw {
+            "waiting" | "activity.waiting" => Some(Self::Waiting),
+            "running" | "activity.running" => Some(Self::Running),
+            "syncStep.fetch" | "sync.step.fetch" => Some(Self::SyncStep(SyncStep::Fetch)),
+            "syncStep.pull" | "sync.step.pull" => Some(Self::SyncStep(SyncStep::Pull)),
+            "syncStep.push" | "sync.step.push" => Some(Self::SyncStep(SyncStep::Push)),
+            "finished" | "activity.finished" => Some(Self::Finished),
+            "failed" | "activity.failed" => Some(Self::Failed),
+            "cancelled" | "activity.cancelled" => Some(Self::Cancelled),
+            "skipped" | "activity.skipped" => Some(Self::Skipped),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for ActivityStatus {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_wire_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ActivityStatus {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::from_wire_str(&raw)
+            .ok_or_else(|| de::Error::custom(format!("Unknown ActivityStatus: {raw}")))
+    }
+}
+
+/// 与上一次读取基准比较得到的增减统计。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActivityChangeCounts {
+    /// 已存在且摘要发生变化的条目数。
+    pub updated: usize,
+
+    /// 新出现的条目数。
+    pub added: usize,
+
+    /// 消失的条目数。
+    pub deleted: usize,
+}
+
+/// 保存到本机的一条已结束 Remote 记录；兼容旧版 `title` 与 `state` 字段。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityRecord {
+    /// 记录的身份，也是归档文件名。
+    pub id: String,
+
+    /// 记录所在的页。
+    pub kind: ActivityKind,
+
+    /// Remote 记录连接的对象；较早保存没有这一项时为 `None`。
+    pub target: Option<ActivityTarget>,
+
+    /// 带主机前缀的仓库身份。
+    pub repository: EngineRepositoryLocation,
+
+    /// 结构化操作描述符 JSON；读取升级前旧归档时为 `None`。
+    pub operation: Option<serde_json::Value>,
+
+    /// 兼容旧归档的纯文本标题；`operation` 存在时不写出该字段。
+    pub legacy_title: Option<String>,
+
+    /// 开始时间（Unix 秒）；JSON 中以 Apple `Date` 纪元写出。
+    pub started: f64,
+
+    /// 完成、失败、取消或已跳过状态。
+    pub status: ActivityStatus,
+
+    /// 整理后的标准输出字节（JSON 中为 Base64）。
+    pub stdout: Vec<u8>,
+
+    /// 整理后的标准错误字节（JSON 中为 Base64）。
+    pub stderr: Vec<u8>,
+}
+
+impl ActivityRecord {
+    /// 返回序列化后的 `operation` JSON 字符串（若存在）。
+    pub fn operation_json(&self) -> Option<String> {
+        self.operation
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok())
+    }
+
+    /// 从可选 JSON 字符串解析并设置 `operation`。
+    pub fn set_operation_json(&mut self, json: Option<&str>) -> Result<(), serde_json::Error> {
+        self.operation = match json {
+            Some(raw) => Some(serde_json::from_str(raw)?),
+            None => None,
+        };
+        Ok(())
+    }
+}
+
+/// 包装 Apple 时间戳与 Base64 字节用于结构化序列化。
+#[derive(Serialize)]
+struct AppleDateRef(#[serde(with = "serde_apple_date")] f64);
+
+/// 包装 Base64 字节切片用于序列化。
+#[derive(Serialize)]
+struct Base64BytesRef<'a>(#[serde(with = "serde_base64")] &'a [u8]);
+
+/// 包装 Apple 时间戳用于反序列化。
+#[derive(Deserialize)]
+struct AppleDateVal(#[serde(with = "serde_apple_date")] f64);
+
+/// 包装 Base64 字节用于反序列化。
+#[derive(Deserialize)]
+struct Base64BytesVal(#[serde(with = "serde_base64")] Vec<u8>);
+
+impl Serialize for ActivityRecord {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut state = serializer.serialize_struct("ActivityRecord", 10)?;
+        state.serialize_field("id", &self.id)?;
+        state.serialize_field("kind", &self.kind)?;
+
+        if let Some(target) = &self.target {
+            state.serialize_field("target", target)?;
+        }
+
+        state.serialize_field("repository", &self.repository)?;
+
+        if let Some(operation) = &self.operation {
+            state.serialize_field("operation", operation)?;
+        } else if let Some(legacy_title) = &self.legacy_title {
+            state.serialize_field("legacyTitle", legacy_title)?;
+        }
+
+        state.serialize_field("started", &AppleDateRef(self.started))?;
+        state.serialize_field("status", &self.status)?;
+        state.serialize_field("stdout", &Base64BytesRef(&self.stdout))?;
+        state.serialize_field("stderr", &Base64BytesRef(&self.stderr))?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for ActivityRecord {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RecordVisitor;
+
+        impl<'de> Visitor<'de> for RecordVisitor {
+            type Value = ActivityRecord;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("ActivityRecord JSON object")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: MapAccess<'de>,
+            {
+                let mut id: Option<String> = None;
+                let mut kind: Option<ActivityKind> = None;
+                let mut target: Option<Option<ActivityTarget>> = None;
+                let mut repository: Option<EngineRepositoryLocation> = None;
+                let mut operation: Option<Option<serde_json::Value>> = None;
+                let mut legacy_title: Option<Option<String>> = None;
+                let mut title: Option<Option<String>> = None;
+                let mut started: Option<AppleDateVal> = None;
+                let mut status: Option<ActivityStatus> = None;
+                let mut legacy_state: Option<ActivityStatus> = None;
+                let mut stdout: Option<Base64BytesVal> = None;
+                let mut stderr: Option<Base64BytesVal> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "id" => id = Some(map.next_value()?),
+                        "kind" => kind = Some(map.next_value()?),
+                        "target" => target = Some(map.next_value()?),
+                        "repository" => repository = Some(map.next_value()?),
+                        "operation" => operation = Some(map.next_value()?),
+                        "legacyTitle" => legacy_title = Some(map.next_value()?),
+                        "title" => title = Some(map.next_value()?),
+                        "started" => started = Some(map.next_value()?),
+                        "status" => status = Some(map.next_value()?),
+                        "state" => legacy_state = Some(map.next_value()?),
+                        "stdout" => stdout = Some(map.next_value()?),
+                        "stderr" => stderr = Some(map.next_value()?),
+                        _ => {
+                            let _: de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                let resolved_legacy_title = legacy_title.flatten().or_else(|| title.flatten());
+                let resolved_status = status
+                    .or(legacy_state)
+                    .ok_or_else(|| de::Error::missing_field("status"))?;
+
+                Ok(ActivityRecord {
+                    id: id.ok_or_else(|| de::Error::missing_field("id"))?,
+                    kind: kind.ok_or_else(|| de::Error::missing_field("kind"))?,
+                    target: target.flatten(),
+                    repository: repository.ok_or_else(|| de::Error::missing_field("repository"))?,
+                    operation: operation.flatten(),
+                    legacy_title: resolved_legacy_title,
+                    started: started
+                        .ok_or_else(|| de::Error::missing_field("started"))?
+                        .0,
+                    status: resolved_status,
+                    stdout: stdout.ok_or_else(|| de::Error::missing_field("stdout"))?.0,
+                    stderr: stderr.ok_or_else(|| de::Error::missing_field("stderr"))?.0,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(RecordVisitor)
+    }
+}
+
+/// Remote 记录在本机的持久化归档：每条记录一个 JSON 文件，以记录 `id` 命名。
+#[derive(Debug, Clone)]
+pub struct ActivityArchive {
+    /// 保存记录的目录，首次写入时自动创建。
+    pub directory: PathBuf,
+}
+
+impl ActivityArchive {
+    /// 创建活动归档存储。
+    pub fn new(directory: PathBuf) -> Self {
+        Self { directory }
+    }
+
+    /// 返回指定记录标识对应的 JSON 文件路径。
+    pub fn file_path(&self, id: &str) -> PathBuf {
+        self.directory.join(format!("{id}.json"))
+    }
+
+    /// 原子写入一条已结束记录（写入失败静默忽略，对齐 Swift 实现）。
+    pub fn save(&self, record: &ActivityRecord) {
+        let Ok(bytes) = serde_json::to_vec(record) else {
+            return;
+        };
+
+        let _ = atomic_write_file(&self.file_path(&record.id), &bytes, false);
+    }
+
+    /// 删除指定记录对应的归档文件。
+    pub fn delete(&self, id: &str) {
+        let _ = fs::remove_file(self.file_path(id));
+    }
+
+    /// 读回开始于 `since_cutoff_unix_secs` 之后的记录并按开始时间降序排列；更早的记录连同文件一并删除。
+    pub fn load(&self, since_cutoff_unix_secs: f64) -> Vec<ActivityRecord> {
+        let Ok(entries) = fs::read_dir(&self.directory) else {
+            return Vec::new();
+        };
+
+        let mut records = Vec::new();
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+
+            let Ok(record) = serde_json::from_slice::<ActivityRecord>(&bytes) else {
+                continue;
+            };
+
+            if record.started < since_cutoff_unix_secs {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+
+            records.push(record);
+        }
+
+        records.sort_by(|left, right| right.started.total_cmp(&left.started));
+        records
+    }
+}
+
+/// Repository 页写增减计数的四类清单，以名称作为 JSON 对象键保存到本机。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityInventory {
+    /// 本地分支；远端分支变化归属在对应远端上。
+    Branches,
+
+    /// 远端配置与分支。
+    Remotes,
+
+    /// 储藏。
+    Stashes,
+
+    /// 子模块。
+    Submodules,
+}
+
+impl ActivityInventory {
+    /// 逐字节计算比较值切片列表的 SHA-256 小写十六进制摘要，与 Swift `ActivityInventory.fingerprint` 逐字节对齐。
+    pub fn fingerprint(parts: &[Option<&str>]) -> String {
+        let mut hasher = Sha256::new();
+
+        for part in parts {
+            match part {
+                Some(text) => {
+                    hasher.update([1u8]);
+                    hasher.update(text.as_bytes());
+                    hasher.update([0u8]);
+                }
+
+                None => {
+                    hasher.update([0u8]);
+                }
+            }
+        }
+
+        let digest = hasher.finalize();
+        let mut hex = String::with_capacity(64);
+
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+        }
+
+        hex
+    }
+}
+
+/// 构建本地分支清单：`refs/heads/...` → `[objectID, upstream, ahead, behind]` 摘要。
+pub fn branches_inventory(
+    snapshot: &ReferenceSnapshot,
+    divergence: &HashMap<String, ReferenceDivergence>,
+) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+
+    for branch in &snapshot.references {
+        if !branch.is_local() {
+            continue;
+        }
+
+        let counts = divergence.get(&branch.id);
+        let ahead = counts.map(|value| value.ahead.to_string());
+        let behind = counts.map(|value| value.behind.to_string());
+
+        let digest = ActivityInventory::fingerprint(&[
+            Some(branch.object_id.as_str()),
+            branch.upstream.as_deref(),
+            ahead.as_deref(),
+            behind.as_deref(),
+        ]);
+
+        items.insert(branch.id.clone(), digest);
+    }
+
+    items
+}
+
+/// 构建远端清单：远端名 → `[remoteSettingsDigest, (refId, objectId, symbolicTarget)...]` 摘要。
+pub fn remotes_inventory(snapshot: &ReferenceSnapshot) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+
+    for remote in &snapshot.remotes {
+        let mut parts: Vec<Option<&str>> = vec![
+            snapshot
+                .remote_settings_digests
+                .get(remote)
+                .map(String::as_str),
+        ];
+
+        for reference in &snapshot.references {
+            if !reference.id.starts_with("refs/remotes/") {
+                continue;
+            }
+
+            if longest_matching_remote(&snapshot.remotes, &reference.id) == Some(remote.as_str()) {
+                parts.push(Some(reference.id.as_str()));
+                parts.push(Some(reference.object_id.as_str()));
+                parts.push(reference.symbolic_target.as_deref());
+            }
+        }
+
+        items.insert(remote.clone(), ActivityInventory::fingerprint(&parts));
+    }
+
+    items
+}
+
+/// 构建储藏清单：储藏提交哈希 → 序号摘要。
+pub fn stashes_inventory(entries: &[StashEntry]) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+
+    for entry in entries {
+        let index_str = entry.index.to_string();
+        items
+            .entry(entry.id.clone())
+            .or_insert_with(|| ActivityInventory::fingerprint(&[Some(index_str.as_str())]));
+    }
+
+    items
+}
+
+/// 构建子模块清单：路径 → 名称、指针、检出提交、状态、问题、同步标记、工作区概况与两段配置的摘要。
+pub fn submodules_inventory(
+    submodules: &[Submodule],
+    summaries: &HashMap<String, SubmoduleSummary>,
+) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+
+    for submodule in submodules {
+        let summary_text = summaries
+            .get(&submodule.path)
+            .map(|summary| format!("{} {} {}", summary.changes, summary.ahead, summary.behind));
+        let needs_sync_str = if submodule.needs_synchronizing {
+            "true"
+        } else {
+            "false"
+        };
+
+        let mut parts: Vec<Option<&str>> = vec![
+            Some(submodule.name.as_str()),
+            submodule.pointer.as_deref(),
+            submodule.checked_out.as_deref(),
+            Some(submodule_state_name(submodule.state)),
+            submodule.problem.map(submodule_problem_name),
+            Some(needs_sync_str),
+            summary_text.as_deref(),
+        ];
+
+        for section in [&submodule.shared, &submodule.local] {
+            if let Some(settings) = section {
+                parts.push(settings.path.as_deref());
+                parts.push(settings.url.as_deref());
+                parts.push(settings.fetch_recurse_submodules.as_deref());
+                parts.push(settings.ignore.as_deref());
+                parts.push(settings.update.as_deref());
+            } else {
+                parts.extend([None, None, None, None, None]);
+            }
+        }
+
+        items.insert(
+            submodule.path.clone(),
+            ActivityInventory::fingerprint(&parts),
+        );
+    }
+
+    items
+}
+
+/// 磁盘保存的仓库基准结构。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedBaseline {
+    /// 带主机前缀的仓库身份，用于读回校验避免哈希冲突。
+    repository: EngineRepositoryLocation,
+
+    /// 各类清单摘要映射。
+    inventories: HashMap<ActivityInventory, HashMap<String, String>>,
+}
+
+/// 读取增减计数基准的本机存储：每个仓库一个 JSON 文件，以 `display_path` 的 SHA-256 命名。
+#[derive(Debug, Clone)]
+pub struct ActivityBaselineArchive {
+    /// 保存基准的目录，首次写入时自动创建。
+    pub directory: PathBuf,
+}
+
+impl ActivityBaselineArchive {
+    /// 创建基准归档存储。
+    pub fn new(directory: PathBuf) -> Self {
+        Self { directory }
+    }
+
+    /// 计算仓库基准文件路径：`<dir>/<sha256_hex(display_path)>.json`。
+    pub fn file_path(&self, repository: &EngineRepositoryLocation) -> PathBuf {
+        let display = repository.display_path();
+        let name = sha256_hex(&[display.as_bytes()]);
+        self.directory.join(format!("{name}.json"))
+    }
+
+    /// 原子写入仓库的全部基准映射（失败静默忽略）。
+    pub fn save(
+        &self,
+        inventories: &HashMap<ActivityInventory, HashMap<String, String>>,
+        repository: &EngineRepositoryLocation,
+    ) {
+        let baseline = SavedBaseline {
+            repository: repository.clone(),
+            inventories: inventories.clone(),
+        };
+
+        let Ok(bytes) = serde_json::to_vec(&baseline) else {
+            return;
+        };
+
+        let _ = atomic_write_file(&self.file_path(repository), &bytes, false);
+    }
+
+    /// 读回仓库的全部基准；文件缺失、损坏或仓库身份不匹配时返回空映射。
+    pub fn load(
+        &self,
+        repository: &EngineRepositoryLocation,
+    ) -> HashMap<ActivityInventory, HashMap<String, String>> {
+        let Ok(bytes) = fs::read(self.file_path(repository)) else {
+            return HashMap::new();
+        };
+
+        let Ok(baseline) = serde_json::from_slice::<SavedBaseline>(&bytes) else {
+            return HashMap::new();
+        };
+
+        if &baseline.repository != repository {
+            return HashMap::new();
+        }
+
+        baseline.inventories
+    }
+}
+
+/// 推送进度计算涉及的阶段名称。
+const PUSH_STAGES: [&str; 3] = [
+    "Compressing objects",
+    "Writing objects",
+    "Unpacking objects",
+];
+
+/// 拉取与获取进度计算涉及的阶段名称。
+const RECEIVE_STAGES: [&str; 4] = [
+    "Compressing objects",
+    "Receiving objects",
+    "Resolving deltas",
+    "Unpacking objects",
+];
+
+/// 从 Git stderr 输出块中解析并累加传输阶段百分比，返回 `0.0..=1.0` 的整体平均进度。
+pub fn parse_transfer_progress(
+    is_push: bool,
+    stage_percents: &mut HashMap<String, u32>,
+    stderr_chunk: &str,
+) -> Option<f64> {
+    let stages: &[&str] = if is_push {
+        &PUSH_STAGES
+    } else {
+        &RECEIVE_STAGES
+    };
+
+    let mut matched = false;
+
+    for line in stderr_chunk.split('\n') {
+        for &stage in stages {
+            let Some(pos) = line.find(stage) else {
+                continue;
+            };
+
+            let after_stage = &line[pos + stage.len()..];
+            let Some(after_colon) = after_stage.strip_prefix(':') else {
+                continue;
+            };
+
+            // 匹配 /^ +(\d+)%/：至少一个 ASCII 空格后跟十进制数字与百分号。
+            let spaces_trimmed = after_colon.trim_start_matches(' ');
+
+            if spaces_trimmed.len() == after_colon.len() {
+                continue;
+            }
+
+            let digit_count = spaces_trimmed
+                .bytes()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+
+            if digit_count == 0 {
+                continue;
+            }
+
+            let rest = &spaces_trimmed[digit_count..];
+
+            if !rest.starts_with('%') {
+                continue;
+            }
+
+            if let Ok(percent) = spaces_trimmed[..digit_count].parse::<u32>() {
+                stage_percents.insert(stage.to_owned(), percent);
+                matched = true;
+            }
+        }
+    }
+
+    if !matched {
+        return None;
+    }
+
+    let total: u32 = stages
+        .iter()
+        .map(|stage| stage_percents.get(*stage).copied().unwrap_or(0))
+        .sum();
+    let average = (total as f64 / stages.len() as f64).min(100.0) / 100.0;
+    Some(average)
+}
+
+/// 内存中的一条活动记录条目（涵盖进行中、已结束与从归档恢复的条目）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityEntry {
+    /// 活动唯一标识。
+    pub id: String,
+
+    /// 所在分页类型。
+    pub kind: ActivityKind,
+
+    /// Remote 操作目标；非 Remote 操作为 `None`。
+    pub target: Option<ActivityTarget>,
+
+    /// 所属仓库位置；不属于单个仓库的服务请求可为 `None`。
+    pub repository: Option<EngineRepositoryLocation>,
+
+    /// 是否为从本机归档恢复的历史记录。
+    pub is_restored: bool,
+
+    /// 结构化操作描述符 JSON。
+    pub operation: Option<serde_json::Value>,
+
+    /// 兼容旧归档的纯文本操作名称。
+    pub legacy_title: Option<String>,
+
+    /// 开始时间戳（Unix 秒）。
+    pub started: f64,
+
+    /// 结束时间戳（Unix 秒）；进行中或恢复的历史记录为 `None`。
+    pub ended: Option<f64>,
+
+    /// 当前生命周期状态。
+    pub status: ActivityStatus,
+
+    /// 标准输出字节。
+    pub stdout: Vec<u8>,
+
+    /// 标准错误字节。
+    pub stderr: Vec<u8>,
+}
+
+impl ActivityEntry {
+    /// 返回序列化后的 `operation` JSON 字符串（若存在）。
+    pub fn operation_json(&self) -> Option<String> {
+        self.operation
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok())
+    }
+
+    /// 将可选 JSON 字符串解析为结构化 `operation` 值。
+    pub fn parse_operation_json(json: Option<&str>) -> Option<serde_json::Value> {
+        json.and_then(|raw| serde_json::from_str(raw).ok())
+    }
+
+    /// 使用新随机 UUID 创建进行中的活动条目。
+    pub fn new(
+        kind: ActivityKind,
+        repository: Option<EngineRepositoryLocation>,
+        operation: Option<serde_json::Value>,
+        target: Option<ActivityTarget>,
+        started: f64,
+    ) -> Self {
+        Self {
+            id: generate_uuid_v4_upper(),
+            kind,
+            target,
+            repository,
+            is_restored: false,
+            operation,
+            legacy_title: None,
+            started,
+            ended: None,
+            status: ActivityStatus::Running,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        }
+    }
+
+    /// 从磁盘归档记录还原只读历史条目。
+    pub fn from_record(record: ActivityRecord) -> Self {
+        Self {
+            id: record.id,
+            kind: record.kind,
+            target: record.target,
+            repository: Some(record.repository),
+            is_restored: true,
+            operation: record.operation,
+            legacy_title: record.legacy_title,
+            started: record.started,
+            ended: None,
+            status: record.status,
+            stdout: record.stdout,
+            stderr: record.stderr,
+        }
+    }
+
+    /// 转换为可持久化归档记录；无所属仓库的条目返回 `None`。
+    pub fn to_record(&self) -> Option<ActivityRecord> {
+        let repository = self.repository.clone()?;
+
+        Some(ActivityRecord {
+            id: self.id.clone(),
+            kind: self.kind,
+            target: self.target.clone(),
+            repository,
+            operation: self.operation.clone(),
+            legacy_title: self.legacy_title.clone(),
+            started: self.started,
+            status: self.status,
+            stdout: self.stdout.clone(),
+            stderr: self.stderr.clone(),
+        })
+    }
+}
+
+/// 活动引擎内部受互斥锁保护的内存状态。
+struct ActivityState {
+    /// 最新活动在前的有序列表。
+    items: Vec<ActivityEntry>,
+
+    /// Remote 记录归档存储。
+    archive: Option<ActivityArchive>,
+
+    /// 仓库增减计数基准归档存储。
+    baseline_archive: Option<ActivityBaselineArchive>,
+
+    /// 内存基准缓存：`仓库位置 -> 清单类别 -> 身份 -> 摘要`。
+    baselines:
+        HashMap<EngineRepositoryLocation, HashMap<ActivityInventory, HashMap<String, String>>>,
+}
+
+/// 跨窗口共享的活动记录与增减计数基准引擎。
+pub struct ActivityEngine {
+    /// 可选引擎事件总线。
+    event_bus: Option<Arc<EngineEventBus>>,
+
+    /// 内存活动状态表。
+    state: Mutex<ActivityState>,
+
+    /// 串行化基准磁盘写盘，确保后一次变更不会与前一次写入乱序覆盖。
+    baseline_write_lock: Mutex<()>,
+}
+
+impl ActivityEngine {
+    /// Repository 页保留条数上限，超出时淘汰最早的已结束记录。
+    pub const REPOSITORY_LIMIT: usize = 100;
+
+    /// Remote 记录持久化保留时长（7 天，秒）。
+    pub const RETENTION_SECS: f64 = 7.0 * 24.0 * 60.0 * 60.0;
+
+    /// 创建跨窗口活动引擎。
+    pub fn new(
+        archive_dir: Option<PathBuf>,
+        baseline_dir: Option<PathBuf>,
+        event_bus: Option<Arc<EngineEventBus>>,
+    ) -> Self {
+        Self {
+            event_bus,
+            state: Mutex::new(ActivityState {
+                items: Vec::new(),
+                archive: archive_dir.map(ActivityArchive::new),
+                baseline_archive: baseline_dir.map(ActivityBaselineArchive::new),
+                baselines: HashMap::new(),
+            }),
+            baseline_write_lock: Mutex::new(()),
+        }
+    }
+
+    /// 返回当前全部活动记录列表拷贝。
+    pub fn items(&self) -> Vec<ActivityEntry> {
+        self.state
+            .lock()
+            .expect("activity lock poisoned")
+            .items
+            .clone()
+    }
+
+    /// 返回当前配置的 Remote 归档目录（未配置磁盘归档时为 `None`）。
+    pub fn archive_directory(&self) -> Option<PathBuf> {
+        self.state
+            .lock()
+            .expect("activity lock poisoned")
+            .archive
+            .as_ref()
+            .map(|archive| archive.directory.clone())
+    }
+
+    /// 返回当前配置的读取基准归档目录（未配置磁盘归档时为 `None`）。
+    pub fn baseline_directory(&self) -> Option<PathBuf> {
+        self.state
+            .lock()
+            .expect("activity lock poisoned")
+            .baseline_archive
+            .as_ref()
+            .map(|archive| archive.directory.clone())
+    }
+
+    /// 动态设置或清空 Remote 活动归档目录；传入 `None` 时切回纯内存模式。
+    pub fn set_archive_directory(&self, directory: Option<PathBuf>) {
+        let mut guard = self.state.lock().expect("activity lock poisoned");
+        guard.archive = directory.map(ActivityArchive::new);
+    }
+
+    /// 动态设置或清空读取基准归档目录；传入 `None` 时切回纯内存模式。
+    pub fn set_baseline_directory(&self, directory: Option<PathBuf>) {
+        let mut guard = self.state.lock().expect("activity lock poisoned");
+        guard.baseline_archive = directory.map(ActivityBaselineArchive::new);
+    }
+
+    /// 返回指定仓库内存及归档目录配置下的缓存基准。
+    pub fn baselines_for(
+        &self,
+        repository: &EngineRepositoryLocation,
+    ) -> HashMap<ActivityInventory, HashMap<String, String>> {
+        self.state
+            .lock()
+            .expect("activity lock poisoned")
+            .baselines
+            .get(repository)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 插入新活动到列表最前；Repository 页超过上限时删除最早的已结束记录，保留进行中记录。
+    pub fn insert(&self, entry: ActivityEntry) {
+        {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+            guard.items.insert(0, entry);
+
+            let is_repository = guard
+                .items
+                .first()
+                .is_some_and(|item| item.kind == ActivityKind::Repository);
+
+            if is_repository {
+                while guard
+                    .items
+                    .iter()
+                    .filter(|item| item.kind == ActivityKind::Repository)
+                    .count()
+                    > Self::REPOSITORY_LIMIT
+                {
+                    let Some(oldest_ended_index) = guard.items.iter().rposition(|item| {
+                        item.kind == ActivityKind::Repository && item.status.is_ended()
+                    }) else {
+                        break;
+                    };
+
+                    guard.items.remove(oldest_ended_index);
+                }
+            }
+        }
+
+        self.emit_changed();
+    }
+
+    /// 结束指定活动并更新状态；若为 Remote 记录且已配置归档目录，则落盘保存。
+    pub fn finish(&self, id: &str, status: ActivityStatus, ended_unix_secs: Option<f64>) {
+        let ended_at = ended_unix_secs.unwrap_or_else(current_unix_secs);
+
+        let to_save: Option<(ActivityArchive, ActivityRecord)> = {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+            let archive = guard.archive.clone();
+
+            let Some(item) = guard.items.iter_mut().find(|item| item.id == id) else {
+                return;
+            };
+
+            item.status = status;
+            item.ended = Some(ended_at);
+
+            if item.kind == ActivityKind::Remote {
+                archive.zip(item.to_record())
+            } else {
+                None
+            }
+        };
+
+        if let Some((archive, record)) = to_save {
+            archive.save(&record);
+        }
+
+        self.emit_changed();
+    }
+
+    /// 清除指定分页下已结束的记录，保留进行中记录；Remote 记录同时删除归档文件。
+    pub fn clear_ended(&self, kind: ActivityKind) {
+        let to_delete: Option<(ActivityArchive, Vec<String>)> = {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+            let mut removed_ids = Vec::new();
+
+            guard.items.retain(|item| {
+                if item.kind == kind && item.status.is_ended() {
+                    if kind == ActivityKind::Remote {
+                        removed_ids.push(item.id.clone());
+                    }
+
+                    false
+                } else {
+                    true
+                }
+            });
+
+            if removed_ids.is_empty() {
+                None
+            } else {
+                guard.archive.clone().map(|archive| (archive, removed_ids))
+            }
+        };
+
+        if let Some((archive, ids)) = to_delete {
+            for id in ids {
+                archive.delete(&id);
+            }
+        }
+
+        self.emit_changed();
+    }
+
+    /// 从持久化归档恢复未过期 Remote 记录（并删除 7 天前文件），按时间降序追加到现有列表末尾。
+    pub fn restore_from_archive(&self, now_unix_secs: Option<f64>) -> Vec<ActivityEntry> {
+        let now = now_unix_secs.unwrap_or_else(current_unix_secs);
+        let cutoff = now - Self::RETENTION_SECS;
+
+        let archive = {
+            self.state
+                .lock()
+                .expect("activity lock poisoned")
+                .archive
+                .clone()
+        };
+
+        let Some(archive) = archive else {
+            return Vec::new();
+        };
+
+        let records = archive.load(cutoff);
+
+        let appended = {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+            let known: HashSet<String> = guard.items.iter().map(|item| item.id.clone()).collect();
+            let mut added = Vec::new();
+
+            for record in records {
+                if known.contains(&record.id) {
+                    continue;
+                }
+
+                let entry = ActivityEntry::from_record(record);
+                added.push(entry.clone());
+                guard.items.push(entry);
+            }
+
+            added
+        };
+
+        if !appended.is_empty() {
+            self.emit_changed();
+        }
+
+        appended
+    }
+
+    /// 删除开始时刻早于 7 天保留窗口的已结束 Remote 记录及其归档文件。
+    pub fn remove_expired(&self, now_unix_secs: Option<f64>) -> usize {
+        let now = now_unix_secs.unwrap_or_else(current_unix_secs);
+        let cutoff = now - Self::RETENTION_SECS;
+
+        let (removed_count, to_delete) = {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+            let mut removed_ids = Vec::new();
+
+            guard.items.retain(|item| {
+                if item.kind == ActivityKind::Remote
+                    && item.status.is_ended()
+                    && item.started < cutoff
+                {
+                    removed_ids.push(item.id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+
+            let count = removed_ids.len();
+            let delete_pair = if count > 0 {
+                guard.archive.clone().map(|archive| (archive, removed_ids))
+            } else {
+                None
+            };
+
+            (count, delete_pair)
+        };
+
+        if let Some((archive, ids)) = to_delete {
+            for id in ids {
+                archive.delete(&id);
+            }
+        }
+
+        if removed_count > 0 {
+            self.emit_changed();
+        }
+
+        removed_count
+    }
+
+    /// 与仓库该类别的基准比较，计算更新、新增与删除个数，并将基准替换为本次清单后落盘。
+    pub fn changes(
+        &self,
+        repository: &EngineRepositoryLocation,
+        inventory: ActivityInventory,
+        items: HashMap<String, String>,
+    ) -> ActivityChangeCounts {
+        let maybe_archive = {
+            let guard = self.state.lock().expect("activity lock poisoned");
+
+            if guard.baselines.contains_key(repository) {
+                None
+            } else {
+                guard.baseline_archive.clone()
+            }
+        };
+
+        let loaded_from_disk = maybe_archive.map(|archive| archive.load(repository));
+
+        let (counts, to_save) = {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            if let Some(loaded) = loaded_from_disk {
+                let entry = guard.baselines.entry(repository.clone()).or_default();
+
+                for (kind, map) in loaded {
+                    entry.entry(kind).or_insert(map);
+                }
+            }
+
+            let repo_baselines = guard.baselines.entry(repository.clone()).or_default();
+            let previous = repo_baselines.get(&inventory);
+
+            let updated = items
+                .iter()
+                .filter(|(identity, value)| {
+                    previous
+                        .and_then(|map| map.get(*identity))
+                        .is_some_and(|prev| prev != *value)
+                })
+                .count();
+
+            let added = items
+                .keys()
+                .filter(|identity| !previous.is_some_and(|map| map.contains_key(*identity)))
+                .count();
+
+            let deleted = previous
+                .map(|map| {
+                    map.keys()
+                        .filter(|identity| !items.contains_key(*identity))
+                        .count()
+                })
+                .unwrap_or(0);
+
+            repo_baselines.insert(inventory, items);
+
+            let snapshot = repo_baselines.clone();
+            let save_target = guard
+                .baseline_archive
+                .clone()
+                .map(|archive| (archive, snapshot));
+
+            (
+                ActivityChangeCounts {
+                    updated,
+                    added,
+                    deleted,
+                },
+                save_target,
+            )
+        };
+
+        if let Some((archive, snapshot)) = to_save {
+            let _write_guard = self
+                .baseline_write_lock
+                .lock()
+                .expect("baseline write lock poisoned");
+            archive.save(&snapshot, repository);
+        }
+
+        counts
+    }
+
+    /// 向事件总线广播活动变更通知。
+    fn emit_changed(&self) {
+        if let Some(bus) = &self.event_bus {
+            bus.emit(CoreEngineEvent::ActivitiesChanged);
+        }
+    }
+}
+
+/// 用最长前缀匹配带斜杠的远端名，对齐 Swift `ReferenceSnapshot.remote(for:)`。
+fn longest_matching_remote<'a>(remotes: &'a [String], reference_id: &str) -> Option<&'a str> {
+    remotes
+        .iter()
+        .filter(|remote| reference_id.starts_with(&format!("refs/remotes/{remote}/")))
+        .max_by_key(|remote| remote.len())
+        .map(String::as_str)
+}
+
+/// 返回子模块状态在 Swift 字符串插值中的小写枚举名。
+const fn submodule_state_name(state: SubmoduleState) -> &'static str {
+    match state {
+        SubmoduleState::Unknown => "unknown",
+        SubmoduleState::Uninitialized => "uninitialized",
+        SubmoduleState::Clean => "clean",
+        SubmoduleState::Updated => "updated",
+        SubmoduleState::Unmerged => "unmerged",
+    }
+}
+
+/// 返回子模块问题在 Swift 字符串插值中的驼峰枚举名。
+const fn submodule_problem_name(problem: SubmoduleProblem) -> &'static str {
+    match problem {
+        SubmoduleProblem::MissingConfiguration => "missingConfiguration",
+        SubmoduleProblem::MissingPointer => "missingPointer",
+    }
+}
+
+/// 获取当前系统 Unix 秒时间戳。
+fn current_unix_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0)
+}

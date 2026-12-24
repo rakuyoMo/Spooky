@@ -333,6 +333,16 @@ impl From<SubmoduleSummary> for FfiSubmoduleSummary {
     }
 }
 
+impl From<FfiSubmoduleSummary> for SubmoduleSummary {
+    fn from(summary: FfiSubmoduleSummary) -> Self {
+        Self {
+            changes: summary.changes,
+            ahead: summary.ahead,
+            behind: summary.behind,
+        }
+    }
+}
+
 /// 子模块可检出分支或标签的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct FfiSubmoduleRevision {

@@ -33,6 +33,7 @@ struct CommitIdentityView: View {
                     signingKey: session.commitConfiguration?.signingKey,
                     keys: keys,
                     canApply: session.canWrite,
+                    profiles: session.engine.userProfiles,
                     apply: session.applyProfile
                 )
             } label: {

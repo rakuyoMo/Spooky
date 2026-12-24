@@ -4,6 +4,7 @@ uniffi::setup_scaffolding!();
 
 pub mod callback;
 pub mod configuration;
+pub mod engine;
 pub mod export;
 pub mod external_tools;
 pub mod file_views;
@@ -34,6 +35,7 @@ pub mod working_copy;
 
 pub use callback::*;
 pub use configuration::*;
+pub use engine::*;
 pub use export::*;
 pub use external_tools::*;
 pub use file_views::*;

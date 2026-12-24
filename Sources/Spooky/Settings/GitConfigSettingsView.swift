@@ -8,6 +8,9 @@ struct GitConfigSettingsView: View {
     /// 本机 Git 程序的选择与全局配置使用同一运行环境。
     let preferences: LocalExecutionPreferences
 
+    /// 应用级身份档案状态存储。
+    let profiles: UserProfilesStore
+
     /// 全局配置的读写状态。
     @State
     private var model: GlobalGitConfigModel
@@ -19,7 +22,7 @@ struct GitConfigSettingsView: View {
 
             SettingsSeparator()
 
-            GitIdentityRows(model: model)
+            GitIdentityRows(model: model, profiles: profiles)
 
             SettingsSeparator()
 
@@ -45,6 +48,7 @@ struct GitConfigSettingsView: View {
     /// 创建与应用执行环境相连的配置页。
     init(engine: SpookyEngine) {
         preferences = engine.executionPreferences
+        profiles = engine.userProfiles
         _model = State(initialValue: GlobalGitConfigModel(transport: engine.transport))
     }
 }

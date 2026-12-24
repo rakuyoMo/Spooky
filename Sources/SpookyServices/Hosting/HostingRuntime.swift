@@ -21,7 +21,7 @@ public final class HostingRuntime: Sendable {
     /// 使用已构造的 Rust FFI 运行时句柄初始化。
     ///
     /// - Parameter ffi: 底层托管运行时句柄。
-    private init(ffi: FfiHostingRuntime) {
+    package init(ffi: FfiHostingRuntime) {
         self.ffi = ffi
     }
 

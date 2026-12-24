@@ -1,0 +1,294 @@
+//! 应用根容器基础、跨平台端口桥接与全局配置 / 书签 / 档案 / 主题 / 工具栏 / 活动引擎。
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use crate::git::GitRuntime;
+use crate::hosting::HostingRuntime;
+use crate::references::worktrees::Worktree;
+use crate::runtime::CancelToken;
+use crate::ssh::SshRuntime;
+
+pub mod activity;
+pub mod bookmarks;
+pub mod credentials;
+pub mod host_aliases;
+pub mod hosting_accounts;
+pub mod ports;
+pub mod profiles;
+pub mod settings;
+pub mod storage;
+pub mod themes;
+pub mod toolbar;
+pub mod wire;
+
+#[cfg(test)]
+mod tests;
+
+use activity::ActivityEngine;
+use bookmarks::{BookmarkEngine, BookmarkWorktreesEngine, WorktreeFinishCallback, WorktreeReader};
+use credentials::AccountGitCredentialsEngine;
+use host_aliases::HostAliasRecordsEngine;
+use hosting_accounts::{ClockFn, DefaultOAuthRenewer, HostingAccountsEngine, OAuthRenewer};
+use ports::{
+    EngineEventBus, InMemoryPersistence, InMemorySecretStore, PersistencePort, SecretStorePort,
+};
+use profiles::UserProfilesEngine;
+use settings::EngineSettingsStore;
+use themes::{CopyNameFormatter, TextTheme, ThemeEngine};
+use toolbar::CustomToolbarButtonEngine;
+use wire::EngineRepositoryLocation;
+
+/// 构建 `CoreEngine` 时的可选定制参数。
+#[derive(Default)]
+pub struct CoreEngineOptions {
+    /// 从宿主环境读取的额外主题预设（如 macOS 上的 Xcode 主题）。
+    pub additional_theme_presets: Vec<TextTheme>,
+
+    /// 自定义主题或副本命名格式化函数。
+    pub copy_name_format: Option<CopyNameFormatter>,
+
+    /// 工作树读取结束（成功、失败或取消）时的收尾回调。
+    pub worktree_on_finish: Option<WorktreeFinishCallback>,
+
+    /// 显式覆盖主题目录；为空时默认使用 `applicationSupportDirectory/Themes`。
+    pub themes_directory: Option<PathBuf>,
+
+    /// 显式覆盖 Remote 活动归档目录；为空时不启用磁盘归档（纯内存模式）。
+    pub activity_directory: Option<PathBuf>,
+
+    /// 显式覆盖读取基准归档目录；为空时不启用磁盘归档（纯内存模式）。
+    pub baselines_directory: Option<PathBuf>,
+
+    /// 注入托管 HTTP 运行时；为空时默认构建跨平台 `HostingRuntime::new()`。
+    pub hosting_runtime: Option<Arc<HostingRuntime>>,
+
+    /// GitHub OAuth App Client ID（供默认续期器使用）。
+    pub github_client_id: Option<String>,
+
+    /// 自定义 OAuth 令牌续期器；为空时使用默认 GitHub / GitLab 续期实现。
+    pub oauth_renewer: Option<Arc<dyn OAuthRenewer>>,
+
+    /// 自定义时钟函数；为空时使用系统当前时间。
+    pub clock: Option<ClockFn>,
+}
+
+/// 空工作树读取器：未提供实际读取器时默认返回空列表。
+struct NoopWorktreeReader;
+
+impl WorktreeReader for NoopWorktreeReader {
+    fn list_worktrees(
+        &self,
+        _location: EngineRepositoryLocation,
+        _allows_interaction: bool,
+        _cancel: CancelToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<Worktree>, String>> + Send>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+/// 无头核心应用根容器：集中装配端口、事件总线与各跨窗口全局引擎。
+pub struct CoreEngine {
+    /// 宿主或内存持久化端口。
+    pub persistence: Arc<dyn PersistencePort>,
+
+    /// 宿主或内存凭据存储端口。
+    pub secrets: Arc<dyn SecretStorePort>,
+
+    /// 无锁重入安全的全局事件总线。
+    pub event_bus: Arc<EngineEventBus>,
+
+    /// 核心运行配置存储。
+    pub settings: Arc<EngineSettingsStore>,
+
+    /// 仓库书签引擎。
+    pub bookmarks: Arc<BookmarkEngine>,
+
+    /// 仓库管理列表的工作树协调引擎。
+    pub worktrees: Arc<BookmarkWorktreesEngine>,
+
+    /// 用户提交身份档案引擎。
+    pub profiles: Arc<UserProfilesEngine>,
+
+    /// 文本区主题存储引擎。
+    pub themes: Arc<ThemeEngine>,
+
+    /// 工具栏自定义按钮引擎。
+    pub toolbar_buttons: Arc<CustomToolbarButtonEngine>,
+
+    /// 跨窗口活动记录与增减计数基准引擎。
+    pub activities: Arc<ActivityEngine>,
+
+    /// 托管服务账号与 OAuth 串行续期引擎。
+    pub hosting_accounts: Arc<HostingAccountsEngine>,
+
+    /// 托管账号 Git 凭据匹配与作用域同步引擎。
+    pub credentials: Arc<AccountGitCredentialsEngine>,
+}
+
+impl CoreEngine {
+    /// 使用指定端口与工作树读取器构建默认配置的核心引擎容器。
+    pub fn new(
+        persistence: Arc<dyn PersistencePort>,
+        secrets: Arc<dyn SecretStorePort>,
+        worktree_reader: Arc<dyn WorktreeReader>,
+    ) -> Self {
+        Self::with_options(
+            persistence,
+            secrets,
+            worktree_reader,
+            CoreEngineOptions::default(),
+        )
+    }
+
+    /// 使用纯内存端口构建核心引擎容器，便于无头单元测试与基准验证。
+    pub fn in_memory() -> Self {
+        Self::new(
+            Arc::new(InMemoryPersistence::default()),
+            Arc::new(InMemorySecretStore::new()),
+            Arc::new(NoopWorktreeReader),
+        )
+    }
+
+    /// 使用自定义装配选项构建核心引擎容器。
+    pub fn with_options(
+        persistence: Arc<dyn PersistencePort>,
+        secrets: Arc<dyn SecretStorePort>,
+        worktree_reader: Arc<dyn WorktreeReader>,
+        options: CoreEngineOptions,
+    ) -> Self {
+        let support_dir = persistence.application_support_directory();
+        let themes_dir = options
+            .themes_directory
+            .unwrap_or_else(|| support_dir.join("Themes"));
+
+        let hosting_runtime = options.hosting_runtime.unwrap_or_else(|| {
+            Arc::new(HostingRuntime::new().expect("default hosting runtime unavailable"))
+        });
+
+        let event_bus = Arc::new(EngineEventBus::new());
+        let settings = Arc::new(EngineSettingsStore::new(
+            Arc::clone(&persistence),
+            Some(Arc::clone(&event_bus)),
+        ));
+        let bookmarks = Arc::new(BookmarkEngine::new(
+            Arc::clone(&persistence),
+            Some(Arc::clone(&event_bus)),
+        ));
+        let worktrees = Arc::new(BookmarkWorktreesEngine::new(
+            Arc::clone(&persistence),
+            worktree_reader,
+            Some(Arc::clone(&event_bus)),
+            options.worktree_on_finish,
+        ));
+        let profiles = Arc::new(UserProfilesEngine::new(
+            Arc::clone(&persistence),
+            Some(Arc::clone(&event_bus)),
+        ));
+        let themes = Arc::new(ThemeEngine::new(
+            themes_dir,
+            Arc::clone(&persistence),
+            options.additional_theme_presets,
+            options.copy_name_format,
+            Some(Arc::clone(&event_bus)),
+        ));
+        let toolbar_buttons = Arc::new(CustomToolbarButtonEngine::new(
+            Arc::clone(&persistence),
+            Some(Arc::clone(&event_bus)),
+        ));
+        let activities = Arc::new(ActivityEngine::new(
+            options.activity_directory,
+            options.baselines_directory,
+            Some(Arc::clone(&event_bus)),
+        ));
+
+        let renewer = options.oauth_renewer.unwrap_or_else(|| {
+            Arc::new(DefaultOAuthRenewer::new(
+                Arc::clone(&hosting_runtime),
+                options.github_client_id,
+            ))
+        });
+
+        let hosting_accounts = match options.clock {
+            Some(clock) => Arc::new(HostingAccountsEngine::with_dependencies(
+                Arc::clone(&persistence),
+                Arc::clone(&secrets),
+                hosting_runtime,
+                renewer,
+                clock,
+                Some(Arc::clone(&event_bus)),
+            )),
+
+            None => Arc::new(HostingAccountsEngine::with_dependencies(
+                Arc::clone(&persistence),
+                Arc::clone(&secrets),
+                hosting_runtime,
+                renewer,
+                Arc::new(|| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_secs_f64())
+                        .unwrap_or(0.0)
+                }),
+                Some(Arc::clone(&event_bus)),
+            )),
+        };
+
+        let credentials = Arc::new(AccountGitCredentialsEngine::new(
+            Arc::clone(&hosting_accounts),
+            Arc::clone(&persistence),
+            Some(Arc::clone(&event_bus)),
+        ));
+
+        // 账号列表每次持久化变化时同步刷新 Git / SSH 凭据作用域。
+        let credentials_for_cb = Arc::downgrade(&credentials);
+        hosting_accounts.set_on_changed(Arc::new(move || {
+            if let Some(creds) = credentials_for_cb.upgrade() {
+                creds.reload();
+            }
+        }));
+
+        Self {
+            persistence,
+            secrets,
+            event_bus,
+            settings,
+            bookmarks,
+            worktrees,
+            profiles,
+            themes,
+            toolbar_buttons,
+            activities,
+            hosting_accounts,
+            credentials,
+        }
+    }
+
+    /// 绑定底层 `GitRuntime` 与 `SshRuntime`，立即下发并持续同步托管 HTTPS 凭据作用域。
+    pub fn bind_credential_runtimes(
+        &self,
+        git_runtime: Option<Arc<GitRuntime>>,
+        ssh_runtime: Option<Arc<SshRuntime>>,
+    ) {
+        self.credentials.bind_runtimes(git_runtime, ssh_runtime);
+    }
+
+    /// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名。
+    pub fn rename_host_alias(&self, old_alias: &str, new_alias: &str) {
+        HostAliasRecordsEngine::rename(
+            old_alias,
+            new_alias,
+            self.bookmarks.as_ref(),
+            self.persistence.as_ref(),
+            self.secrets.as_ref(),
+        );
+    }
+
+    /// 显式关闭核心引擎：停止进行中的工作树读取并关闭事件总线。
+    pub fn close(&self) {
+        self.worktrees.reset();
+        self.event_bus.close();
+    }
+}

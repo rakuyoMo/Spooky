@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - HostingService
 
@@ -69,31 +70,11 @@ public struct HostingInstance: Codable, Sendable, Hashable {
     /// - Parameter address: 用户输入的地址，如 `https://git.example.com:8443/gitlab/`。
     /// - Returns: 地址不合法时为 nil。
     public static func gitlab(address: String) -> Self? {
-        guard
-            var components = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-            let scheme = components.scheme?.lowercased(),
-            ["http", "https"].contains(scheme),
-            let host = components.host,
-            !host.isEmpty,
-            components.user == nil,
-            components.password == nil
-        else {
+        guard let parsed = ffiHostingParseGitlabInstance(address: address) else {
             return nil
         }
 
-        var path = components.path
-
-        while path.hasSuffix("/") {
-            path.removeLast()
-        }
-
-        components.scheme = scheme
-        components.host = host.lowercased()
-        components.path = path
-        components.query = nil
-        components.fragment = nil
-
-        return components.url.map { Self(service: .gitlab, webURL: $0) }
+        return fromFFIInstance(parsed)
     }
 
     /// 远端地址在这个实例上的项目路径，如 `owner/repo` 或 `group/subgroup/project`；地址不属于这个实例时为 nil。
@@ -103,55 +84,33 @@ public struct HostingInstance: Codable, Sendable, Hashable {
     ///
     /// - Parameter remoteURL: `remote.<名称>.url` 的值。
     public func projectPath(forRemote remoteURL: String) -> String? {
-        guard let remote = RemoteConfiguration.webURL(for: remoteURL), let host = remote.host()?.lowercased() else {
-            return nil
-        }
-
-        let isHTTP = remoteURL.lowercased().hasPrefix("http://") || remoteURL.lowercased().hasPrefix("https://")
-        let instanceHost = webURL.host()?.lowercased()
-
-        // github.com 的 SSH 也可以经 ssh.github.com 的 443 端口连接
-        let sameHost = host == instanceHost || (service == .github && !isHTTP && host == "ssh.github.com")
-
-        guard sameHost else {
-            return nil
-        }
-
-        var path = remote.path(percentEncoded: false).split(separator: "/").joined(separator: "/")
-        let prefix = webURL.path(percentEncoded: false).split(separator: "/").joined(separator: "/")
-
-        if isHTTP {
-            guard Self.port(of: remote) == Self.port(of: webURL) else {
-                return nil
-            }
-
-            // HTTP(S) 地址里带着部署路径，项目路径在它之后
-            if !prefix.isEmpty {
-                guard path.hasPrefix(prefix + "/") else {
-                    return nil
-                }
-
-                path.removeFirst(prefix.count + 1)
-            }
-        }
-
-        let segments = path.split(separator: "/")
-
-        switch service {
-        case .github:
-            return segments.count == 2 ? path : nil
-
-        case .gitlab:
-            return segments.count >= 2 ? path : nil
-        }
+        // swiftformat:disable:next acronyms
+        ffiHostingProjectPathForRemote(instance: toFFIInstance(), remoteUrl: remoteURL)
     }
 }
 
 // MARK: - Private
 
 extension HostingInstance {
-    /// 地址的端口；没有写出时按协议取默认端口。
-    private static func port(of url: URL) -> Int? {
-        url.port ?? (url.scheme?.lowercased() == "http" ? 80 : 443)
+    // swiftformat:disable acronyms
+
+    /// 从 Rust FFI 实例记录构造领域模型。
+    private static func fromFFIInstance(_ instance: FfiHostingInstance) -> Self? {
+        guard let url = URL(string: instance.webUrl) else {
+            return nil
+        }
+
+        let mappedService: HostingService = instance.service == .gitHub ? .github : .gitlab
+        return Self(service: mappedService, webURL: url)
     }
+
+    /// 转换为 Rust FFI 实例记录。
+    private func toFFIInstance() -> FfiHostingInstance {
+        FfiHostingInstance(
+            service: service == .github ? .gitHub : .gitLab,
+            webUrl: webURL.absoluteString
+        )
+    }
+
+    // swiftformat:enable acronyms
 }
