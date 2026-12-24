@@ -29,15 +29,25 @@ use crate::ssh::FfiSshRuntime;
 
 pub mod activity;
 pub mod hosting_credentials;
+pub mod operation;
 pub mod profiles_themes_toolbar;
+pub mod repository_handle;
 pub mod settings_bookmarks;
+pub mod staging_diff;
 pub mod storage_aliases;
+pub mod undo;
+pub mod write_queue;
 
 pub use activity::*;
 pub use hosting_credentials::*;
+pub use operation::*;
 pub use profiles_themes_toolbar::*;
+pub use repository_handle::*;
 pub use settings_bookmarks::*;
+pub use staging_diff::*;
 pub use storage_aliases::*;
+pub use undo::*;
+pub use write_queue::*;
 
 /// 本机文件系统路径等价规则的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -887,6 +897,24 @@ impl FfiCoreEngine {
     /// 返回托管账号 Git 凭据助手引擎句柄。
     pub fn credentials(&self) -> Arc<FfiAccountGitCredentialsEngine> {
         FfiAccountGitCredentialsEngine::from_inner(Arc::clone(&self.inner.credentials))
+    }
+
+    /// 返回跨窗口共享的仓库写队列引擎句柄。
+    pub fn write_queue(&self) -> Arc<FfiWriteQueueEngine> {
+        FfiWriteQueueEngine::from_inner(Arc::clone(&self.inner.write_queue))
+    }
+
+    /// 获取或创建指定仓库的跨关窗撤销栈引擎句柄。
+    pub fn undo_history(
+        &self,
+        location: FfiEngineRepositoryLocation,
+    ) -> Arc<FfiRepositoryUndoEngine> {
+        FfiRepositoryUndoEngine::from_inner(self.inner.undo_history(&location.into()))
+    }
+
+    /// 创建并登记一个单窗口仓库无头引擎句柄。
+    pub fn open_repository_handle(&self) -> Arc<FfiRepositoryEngineHandle> {
+        FfiRepositoryEngineHandle::from_inner(self.inner.open_repository_handle())
     }
 
     /// 订阅全局增量事件，返回用于取消订阅的句柄。

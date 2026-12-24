@@ -81,8 +81,7 @@ final class WriteActivity {
             return
         }
 
-        waiting.status = .running
-        waiting.started = Date()
+        activities.markRunning(waiting)
         current = waiting
     }
 

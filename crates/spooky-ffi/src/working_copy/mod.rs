@@ -135,6 +135,18 @@ impl From<BranchStatus> for FfiBranchStatus {
     }
 }
 
+impl From<FfiBranchStatus> for BranchStatus {
+    fn from(branch: FfiBranchStatus) -> Self {
+        Self {
+            head: branch.head,
+            oid: branch.oid,
+            upstream: branch.upstream,
+            ahead: branch.ahead,
+            behind: branch.behind,
+        }
+    }
+}
+
 /// 文件变化类型的 FFI 枚举。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiFileChange {
@@ -189,7 +201,7 @@ impl From<FfiFileChange> for FileChange {
 }
 
 /// 状态条目类别的 FFI 枚举。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum FfiStatusEntryKind {
     /// 已跟踪文件，包括重命名与复制。
     Tracked,
@@ -344,6 +356,15 @@ pub struct FfiWorkingCopyStatus {
 
 impl From<WorkingCopyStatus> for FfiWorkingCopyStatus {
     fn from(status: WorkingCopyStatus) -> Self {
+        Self {
+            branch: status.branch.into(),
+            entries: status.entries.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiWorkingCopyStatus> for WorkingCopyStatus {
+    fn from(status: FfiWorkingCopyStatus) -> Self {
         Self {
             branch: status.branch.into(),
             entries: status.entries.into_iter().map(Into::into).collect(),

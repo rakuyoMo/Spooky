@@ -1,5 +1,7 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
+import Synchronization
 
 // MARK: - DiffSelectionEvent
 
@@ -14,23 +16,30 @@ public enum DiffSelectionEvent: Sendable, Equatable {
 
 // MARK: - DiffLineSelectionCore
 
-/// 单个补丁块的无头逻辑行选区模型：显示行用于范围定位，正文与无换行提示共享同一逻辑标识，不依赖 `Observation`。
+/// 单个补丁块的无头逻辑行选区模型：薄桥接至 Rust ``FfiDiffLineSelection``，
+/// 本地缓存选中集与行映射以零 FFI 开销响应高频绘制读取。
 @MainActor
 public final class DiffLineSelectionCore {
+    /// 底层 Rust 单块行选区模型句柄。
+    package let ffi: FfiDiffLineSelection
+
+    /// 底层模型全局唯一标识。
+    package let modelID: UInt64
+
     /// 当前用于立即绘制的选中逻辑行标识集合。
-    public private(set) var selected: Set<Int> = []
+    public private(set) var selected: Set<Int>
 
     /// 松开鼠标或完成键盘 / 辅助功能动作后发布的块头计数。
-    public private(set) var publishedCount = 0
+    public private(set) var publishedCount: Int
 
     /// 范围起点（显示行序号，非补丁行标识）。
     public private(set) var anchor: Int? = nil
 
-    /// 每个显示行对应的可选逻辑标识，上下文行为 nil。
-    public private(set) var rows: [Int?] = []
+    /// 每个显示行对应的可选逻辑标识，上下文行为 `nil`。
+    public private(set) var rows: [Int?]
 
     /// 范围切换后旧视图事件不能重新激活已退役模型。
-    public private(set) var isActive = true
+    public private(set) var isActive: Bool
 
     /// 状态变化回调，供薄 `@Observable` 桥接层同步。
     public var onChange: (@MainActor () -> Void)? = nil
@@ -38,42 +47,52 @@ public final class DiffLineSelectionCore {
     /// 发布计数变化回调，供外层发出增量事件。
     public var onPublish: (@MainActor (Set<Int>) -> Void)? = nil
 
-    /// 鼠标最初按下的位置，拖动期间不改写。
-    private var dragStart: Int? = nil
-
-    /// 本次拖动已锁定的增选或取消方向。
-    private var dragSelecting: Bool? = nil
-
-    /// 两栏视图里本次拖动按下的一栏；单栏为 nil。
-    private var dragSide: DiffHunkSegment.Side? = nil
-
-    /// 两栏视图里每个显示行只在哪一栏：删除行与它的无换行提示在左栏，新增行与它的提示在右栏；
-    /// 上下文行两栏都有，为 nil。
-    private var sides: [DiffHunkSegment.Side?] = []
-
     /// 初始没有块内容，挂载时绑定显示映射。
-    public init() { }
+    public convenience init() {
+        self.init(ffi: FfiDiffLineSelection())
+    }
+
+    /// 包装已有 ``FfiDiffLineSelection`` 句柄，按需复用外部已取出的初始快照。
+    package init(
+        ffi: FfiDiffLineSelection,
+        modelID: UInt64? = nil,
+        rows: [Int?]? = nil,
+        snapshot: FfiLineSelectionSnapshot? = nil
+    ) {
+        self.ffi = ffi
+        // swiftformat:disable:next acronyms
+        self.modelID = modelID ?? ffi.modelId()
+
+        let resolvedRows = rows ?? ffi.rows().map { $0.map(Int.init) }
+        let resolvedSnap = snapshot ?? ffi.snapshot()
+
+        self.rows = resolvedRows
+        selected = Set(resolvedSnap.selected.map(Int.init))
+        publishedCount = Int(resolvedSnap.publishedCount)
+        anchor = resolvedSnap.anchor.map(Int.init)
+        isActive = resolvedSnap.isActive
+    }
 
     /// 绑定当前块的显示映射，组合块没有可选行。
     public func bind(_ hunk: DiffHunk) {
         guard isActive else { return }
 
-        let display = DiffDisplayLine.rows(in: hunk)
-        let prefixes = Dictionary(uniqueKeysWithValues: hunk.lines.map { ($0.id, $0.prefix) })
-
-        // 每个显示行按所属逻辑行的前缀归栏；无换行提示自己没有前缀，跟着所属的行
-        sides = display.map { row in
-            [DiffHunkSegment.Side.old, .new].first { $0.prefix == prefixes[row.lineID] }
+        let metas = hunk.lines.map {
+            FfiDiffHunkLineMeta(
+                id: Int64($0.id),
+                prefix: $0.prefix,
+                noNewline: $0.noNewline
+            )
         }
 
-        let allowed = Set(hunk.combinedRanges == nil ? hunk.lines.filter(\.isChange).map(\.id) : [])
-        let next = display.map { allowed.contains($0.lineID) ? $0.lineID : nil }
+        let result = ffi.bind(lines: metas, isCombined: hunk.combinedRanges != nil)
 
-        guard rows != next else { return }
+        guard result.changed else { return }
 
-        clear()
-        rows = next
+        rows = result.rows.map { $0.map(Int.init) }
+        applySnapshot(result.snapshot)
         onChange?()
+        onPublish?(selected)
     }
 
     /// 按下即修改当前选区，块头计数仍保持上次发布值。
@@ -81,135 +100,119 @@ public final class DiffLineSelectionCore {
     /// - Parameters:
     ///   - index: 按下的显示行序号。
     ///   - extending: 按住 ⇧ 时从范围起点扩选到这一行。
-    ///   - side: 两栏视图里按下的一栏，扩选与随后的拖动按这一栏取范围；单栏为 nil，范围是连续的显示行。
+    ///   - side: 两栏视图里按下的一栏，扩选与随后的拖动按这一栏取范围；单栏为 `nil`，范围是连续的显示行。
     public func begin(at index: Int, extending: Bool, side: DiffHunkSegment.Side? = nil) {
         guard isActive, rows.indices.contains(index) else { return }
 
-        dragStart = index
-        dragSelecting = nil
-        dragSide = side
+        let ffiSide = side.map(Self.toFFISide)
+        let snap = ffi.begin(index: UInt64(index), extending: extending, side: ffiSide)
 
-        guard let id = rows[index] else { return }
+        guard rows[index] != nil else { return }
 
-        if extending {
-            // 扩选只增不减，随后的拖动沿用增选，不会取消刚扩选进来的行
-            dragSelecting = true
-            extend(to: index, side: side)
-        } else {
-            dragSelecting = !selected.contains(id)
-            toggle(id, at: index)
-        }
-
+        applySnapshot(snap)
         onChange?()
     }
 
     /// 沿初始位置到当前位置累计处理，回拖不撤销已经改变的单位。
     public func drag(to index: Int) {
-        guard isActive, let start = dragStart, rows.indices.contains(index) else { return }
+        guard isActive, rows.indices.contains(index) else { return }
 
-        let identifiers = span(from: start, to: index, side: dragSide).compactMap { rows[$0] }
-        guard let first = identifiers.first else { return }
-
-        if dragSelecting == nil { dragSelecting = !selected.contains(first) }
-
-        let range = Set(identifiers)
-
-        if dragSelecting ?? false {
-            selected.formUnion(range)
-        } else {
-            selected.subtract(range)
-        }
-
+        let snap = ffi.drag(index: UInt64(index))
+        applySnapshot(snap)
         onChange?()
     }
 
     /// 鼠标松开才把逻辑单位数量发布给块头。
     public func end() {
-        cancelDrag()
-        publishedCount = selected.count
+        let snap = ffi.end()
+        applySnapshot(snap)
         onChange?()
         onPublish?(selected)
     }
 
     /// Space 与辅助功能按下是完整的一次选择，立即发布。
     public func activate(at index: Int, extending: Bool = false) {
-        guard isActive, rows.indices.contains(index), let id = rows[index] else { return }
+        guard isActive, rows.indices.contains(index), rows[index] != nil else { return }
 
-        if extending {
-            extend(to: index, side: nil)
-        } else {
-            toggle(id, at: index)
-        }
-
-        end()
+        let snap = ffi.activate(index: UInt64(index), extending: extending)
+        applySnapshot(snap)
+        onChange?()
+        onPublish?(selected)
     }
 
     /// 禁用时只结束临时拖动，不修改现有选择和范围起点。
     public func cancelDrag() {
-        dragStart = nil
-        dragSelecting = nil
-        dragSide = nil
+        ffi.cancelDrag()
     }
 
     /// 清空本块选择与全部交互状态。
     public func clear() {
-        selected = []
-        publishedCount = 0
-        anchor = nil
-        cancelDrag()
+        let snap = ffi.clear()
+        applySnapshot(snap)
         onChange?()
         onPublish?([])
     }
 
     /// 退出当前范围后清空并永久停止接收旧视图的事件。
     public func invalidate() {
-        clear()
+        let snap = ffi.invalidate()
+        applySnapshot(snap)
+        onChange?()
+        onPublish?([])
+    }
+
+    /// 由存储引擎同步通知本模型已被清空（Rust 侧已执行 `clear`）。
+    package func applyClearedFromStore() {
+        selected = []
+        publishedCount = 0
+        anchor = nil
+        onChange?()
+        onPublish?([])
+    }
+
+    /// 由存储引擎同步通知本模型已退役（Rust 侧已执行 `invalidate`）。
+    package func applyInvalidatedFromStore() {
+        selected = []
+        publishedCount = 0
+        anchor = nil
         isActive = false
+        onChange?()
+        onPublish?([])
+    }
+
+    /// 由存储引擎同步对齐复用后 `end()` 产生的发布计数更新。
+    package func applyReconciledEndFromStore() {
+        guard publishedCount != selected.count else { return }
+
+        publishedCount = selected.count
         onChange?()
     }
 
-    /// 单击取消时清空范围起点，添加时记住当前显示行。
-    private func toggle(_ id: Int, at index: Int) {
-        if selected.contains(id) {
-            selected.remove(id)
-            anchor = nil
-        } else {
-            selected.insert(id)
-            anchor = index
+    /// 同步 Rust 返回的选区快照到本地缓存字段。
+    private func applySnapshot(_ snap: FfiLineSelectionSnapshot) {
+        selected = Set(snap.selected.map(Int.init))
+        publishedCount = Int(snap.publishedCount)
+        anchor = snap.anchor.map(Int.init)
+        isActive = snap.isActive
+    }
+}
+
+// MARK: - DiffLineSelectionCore Private
+
+extension DiffLineSelectionCore {
+    /// 将两栏视图侧转为 ``FfiDiffHunkSide``。
+    private static func toFFISide(_ side: DiffHunkSegment.Side) -> FfiDiffHunkSide {
+        switch side {
+        case .old: .old
+        case .new: .new
         }
-    }
-
-    /// 无起点时取最后一个已选显示行，空选区则从块首开始；`side` 是两栏视图里点到的一栏，单栏为 nil。
-    private func extend(to index: Int, side: DiffHunkSegment.Side?) {
-        let start = anchor ?? rows.indices.last { rows[$0].map { selected.contains($0) } ?? false } ?? 0
-        anchor = start
-
-        selected.formUnion(span(from: start, to: index, side: side).compactMap { rows[$0] })
-    }
-
-    /// 从一个显示行到另一个显示行经过的显示行，含两端，按从起点到终点的顺序排列。
-    ///
-    /// 单栏，以及两栏里起点在另一栏时，经过两者之间连续的显示行，即按补丁的顺序取两点之间的全部改动行。
-    /// 两栏里起点也在终点所在的一栏时，只经过两者之间这一栏的增删行。
-    ///
-    /// - Parameters:
-    ///   - start: 起点的显示行序号。
-    ///   - end: 终点的显示行序号。
-    ///   - side: 两栏视图里终点所在的一栏；单栏为 nil。
-    private func span(from start: Int, to end: Int, side: DiffHunkSegment.Side?) -> [Int] {
-        let between = start <= end ? Array(start ... end) : Array((end ... start).reversed())
-
-        // 单栏与跨栏取两者之间的全部显示行；上下文行两栏都有，以它为起点算在终点这一栏
-        guard let side, (sides[start] ?? side) == side else { return between }
-
-        return between.filter { sides[$0] == side }
     }
 }
 
 // MARK: - DiffSelectionStoreCore
 
-/// 会话当前文件和暂存侧的无头行选区存储：按完整块原文字节指纹在成功重载后复用模型，
-/// 跨边界只传递块地址与逻辑行集合，不依赖 `Observation`。
+/// 会话当前文件和暂存侧的无头行选区存储：薄桥接至 Rust ``FfiDiffSelectionStore``，
+/// 经紧凑二进制协议跨 FFI 对齐普通块并按 `modelID` 复用既有包装实例。
 @MainActor
 public final class DiffSelectionStoreCore {
     /// 延迟确认捕获的块身份，阻止切走再切回后误清掉新选区。
@@ -222,37 +225,61 @@ public final class DiffSelectionStoreCore {
 
         /// 发起动作时的无头选择模型实例。
         public let selection: DiffLineSelectionCore
+
+        /// 底层 FFI 目标记录。
+        package let ffi: FfiDiffSelectionTarget
     }
 
-    /// 当前快照中一个普通块的绑定。
-    private struct Entry {
-        /// 仅用于当前快照寻址的文件段与块序号。
-        let address: DiffHunkAddress
-
-        /// 跨重载身份只由原始块字节决定。
-        let raw: Data
-
-        /// 可复用的逻辑选择模型。
-        let selection: DiffLineSelectionCore
-    }
+    /// 底层 Rust 行选区存储引擎句柄。
+    package let ffi: FfiDiffSelectionStore
 
     /// 当前作用域，切换后不恢复旧作用域的选择。
     public private(set) var scope: DiffSelectionScope? = nil
 
     /// 文件 / 侧 / 设置重置时更新，普通重载不重建整个视图树。
-    public private(set) var revision = UUID()
+    public private(set) var revision: UUID
 
     /// 状态变更回调。
     public var onEvent: (@MainActor (DiffSelectionEvent) -> Void)? = nil
 
-    /// 当前快照的行选择映射。
-    private var entries: [Entry] = []
+    /// Rust 事件订阅句柄。
+    private let ffiSubscriptionID = Mutex<UInt64>(0)
+
+    /// 按 `modelID` 缓存的活跃模型包装表，确保跨重载复用块时对象身份不变。
+    private var modelsByID: [UInt64: DiffLineSelectionCore] = [:]
+
+    /// 当前快照下各块地址对应的 `modelID`。
+    private var addressToModelID: [DiffHunkAddress: UInt64] = [:]
 
     /// 异步事件流续体表。
     private var streamContinuations: [UUID: AsyncStream<DiffSelectionEvent>.Continuation] = [:]
 
     /// 创建无头行选区存储。
-    public init() { }
+    public convenience init() {
+        self.init(ffi: FfiDiffSelectionStore())
+    }
+
+    /// 包装已有 ``FfiDiffSelectionStore`` 句柄。
+    package init(ffi: FfiDiffSelectionStore) {
+        self.ffi = ffi
+        scope = ffi.scope().map(EngineFFI.fromFFI)
+        revision = UUID(uuidString: ffi.revision()) ?? UUID()
+
+        let sink = DiffSelectionEventSinkBridge { [weak self] event in
+            self?.handleFFIEvent(event)
+        }
+
+        let subID = ffi.subscribe(sink: sink)
+        ffiSubscriptionID.withLock { $0 = subID }
+    }
+
+    deinit {
+        let subID = ffiSubscriptionID.withLock { $0 }
+
+        if subID != 0 {
+            ffi.unsubscribe(id: subID)
+        }
+    }
 
     /// 订阅增量选区事件流。
     public func events() -> AsyncStream<DiffSelectionEvent> {
@@ -269,79 +296,129 @@ public final class DiffSelectionStoreCore {
 
     /// 切换到当前文件 / 侧，退役旧视图仍可能持有的模型。
     public func setScope(_ row: StatusRowID?, side: DiffSide) {
-        let next = row.map { DiffSelectionScope(row: $0, side: side) }
-        guard next != scope else { return }
-
-        scope = next
-        reset()
+        let retired = ffi.setScope(
+            row: row.map(EngineFFI.toFFI),
+            side: EngineFFI.toFFI(side)
+        )
+        retireModels(retired)
     }
+
+    // swiftformat:disable acronyms
 
     /// 成功读取后按块原文字节指纹逐块匹配复用，重复原文仍各自保有独立模型。
     public func reconcile(_ diff: RepositoryDiff?) {
-        var previous = Dictionary(grouping: entries, by: \.raw)
-        var next: [Entry] = []
+        let blob = Self.packHunks(diff)
+        let knownIDSet = Set(modelsByID.keys)
+        let knownIDs = Array(knownIDSet)
+        let result = ffi.reconcilePacked(blob: blob, knownModelIds: knownIDs)
 
-        for file in diff?.files ?? [] {
-            for hunk in file.hunks where hunk.combinedRanges == nil {
-                let address = DiffHunkAddress(fileID: file.id, hunkID: hunk.id)
-                let selection: DiffLineSelectionCore
+        retireModels(result.retiredModelIds)
 
-                if var matches = previous[hunk.rawContent], !matches.isEmpty {
-                    selection = matches.removeFirst().selection
-                    previous[hunk.rawContent] = matches
-                } else {
-                    selection = DiffLineSelectionCore()
-                }
-
-                selection.onPublish = { [weak self] selected in
-                    self?.emit(.hunkSelectionPublished(address: address, selectedLineIDs: selected))
-                }
-                selection.bind(hunk)
-                selection.end()
-                next.append(Entry(address: address, raw: hunk.rawContent, selection: selection))
-            }
+        for item in result.newModels {
+            let model = DiffLineSelectionCore(
+                ffi: item.model,
+                modelID: item.modelId,
+                rows: item.rows.map { $0.map(Int.init) },
+                snapshot: item.snapshot
+            )
+            modelsByID[item.modelId] = model
         }
 
-        for entry in previous.values.joined() { entry.selection.invalidate() }
-        entries = next
+        let active = Self.unpackActiveIndex(result.activePacked)
+        addressToModelID = active
+
+        for modelID in Set(active.values) where knownIDSet.contains(modelID) {
+            modelsByID[modelID]?.applyReconciledEndFromStore()
+        }
     }
 
     /// 当前快照的普通块选区模型；组合 Diff 不进入可写选择路径。
     public func selection(file: Int, hunk: Int) -> DiffLineSelectionCore? {
         let address = DiffHunkAddress(fileID: file, hunkID: hunk)
-        return entries.first { $0.address == address }?.selection
+
+        if let modelID = addressToModelID[address], let cached = modelsByID[modelID] {
+            return cached
+        }
+
+        guard let ffiModel = ffi.selection(fileId: Int64(file), hunkId: Int64(hunk)) else {
+            return nil
+        }
+
+        let modelID = ffiModel.modelId()
+
+        if let existing = modelsByID[modelID] {
+            addressToModelID[address] = modelID
+            return existing
+        }
+
+        let created = DiffLineSelectionCore(ffi: ffiModel, modelID: modelID)
+        modelsByID[modelID] = created
+        addressToModelID[address] = modelID
+        return created
     }
 
     /// 捕获本次确认真正执行后应清空的原文块。
     public func target(file: Int, hunk: Int) -> Target? {
-        let address = DiffHunkAddress(fileID: file, hunkID: hunk)
-        guard let scope, let entry = entries.first(where: { $0.address == address }) else { return nil }
+        guard let ffiTarget = ffi.target(fileId: Int64(file), hunkId: Int64(hunk)) else {
+            return nil
+        }
 
-        return Target(scope: scope, raw: entry.raw, selection: entry.selection)
+        let model: DiffLineSelectionCore
+
+        if let existing = modelsByID[ffiTarget.modelId] {
+            model = existing
+        } else if let ffiModel = ffi.selection(fileId: Int64(file), hunkId: Int64(hunk)) {
+            let created = DiffLineSelectionCore(ffi: ffiModel, modelID: ffiTarget.modelId)
+            modelsByID[ffiTarget.modelId] = created
+            model = created
+        } else {
+            return nil
+        }
+
+        return Target(
+            scope: EngineFFI.fromFFI(ffiTarget.scope),
+            raw: ffiTarget.raw,
+            selection: model,
+            ffi: ffiTarget
+        )
     }
+
+    // swiftformat:enable acronyms
 
     /// 动作被接受后只清发起块；作用域切换或原文变化后的确认不影响新状态。
     public func clear(_ target: Target?) {
-        guard
-            let target, target.scope == scope,
-            entries.contains(where: { $0.raw == target.raw && $0.selection === target.selection })
-        else { return }
+        guard let target else { return }
 
-        target.selection.clear()
+        if let clearedID = ffi.clearTarget(target: target.ffi) {
+            modelsByID[clearedID]?.applyClearedFromStore()
+        }
     }
 
     /// 设置重置时保留当前作用域，但退役全部旧模型与视图身份。
     public func reset() {
-        for entry in entries { entry.selection.invalidate() }
-        entries = []
-        revision = UUID()
-        emit(.scopeChanged(scope: scope, revision: revision))
+        let retired = ffi.reset()
+        retireModels(retired)
     }
 
     /// 显式关闭并释放全部模型与事件流。
     public func close() {
+        let subID = ffiSubscriptionID.withLock { id in
+            let current = id
+            id = 0
+            return current
+        }
+
+        if subID != 0 {
+            ffi.unsubscribe(id: subID)
+        }
+
+        let retired = ffi.close()
+        retireModels(retired)
         scope = nil
-        reset()
+        addressToModelID.removeAll()
+        revision = UUID(uuidString: ffi.revision()) ?? UUID()
+
+        emit(.scopeChanged(scope: nil, revision: revision))
 
         for continuation in streamContinuations.values {
             continuation.finish()
@@ -350,12 +427,191 @@ public final class DiffSelectionStoreCore {
         streamContinuations.removeAll()
     }
 
+    /// 同步退役指定模型标识列表（由句柄切换或关闭触发时同样调用）。
+    package func retireModels(_ retiredIDs: [UInt64]) {
+        guard !retiredIDs.isEmpty else { return }
+
+        for id in retiredIDs {
+            if let model = modelsByID.removeValue(forKey: id) {
+                model.applyInvalidatedFromStore()
+            }
+        }
+    }
+
+    /// 处理 Rust 选区引擎推送的增量事件。
+    private func handleFFIEvent(_ event: DiffSelectionEvent) {
+        if case .scopeChanged(let nextScope, let nextRevision) = event {
+            scope = nextScope
+            revision = nextRevision
+            addressToModelID.removeAll()
+        }
+
+        emit(event)
+    }
+
     /// 向回调与流消费者广播选区增量事件。
     private func emit(_ event: DiffSelectionEvent) {
         onEvent?(event)
 
         for continuation in streamContinuations.values {
             continuation.yield(event)
+        }
+    }
+}
+
+// MARK: - Packed Binary Codec
+
+extension DiffSelectionStoreCore {
+    /// 将普通块打包为紧凑小端二进制协议供 `reconcile_packed` 消费。
+    private static func packHunks(_ diff: RepositoryDiff?) -> Data {
+        guard let files = diff?.files, !files.isEmpty else {
+            return Data()
+        }
+
+        var normalHunks: [(fileID: Int64, hunk: DiffHunk)] = []
+        var estimatedBytes = 4
+
+        for file in files {
+            for hunk in file.hunks where hunk.combinedRanges == nil {
+                normalHunks.append((Int64(file.id), hunk))
+                estimatedBytes += 24 + hunk.rawContent.count + hunk.lines.count * 8
+            }
+        }
+
+        guard !normalHunks.isEmpty else {
+            return Data()
+        }
+
+        var data = Data(count: estimatedBytes)
+
+        data.withUnsafeMutableBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+
+            var offset = 0
+            writeLE(UInt32(normalHunks.count), to: base, offset: &offset)
+
+            for (fileID, hunk) in normalHunks {
+                writePackedHunk(hunk, fileID: fileID, to: base, offset: &offset)
+            }
+        }
+
+        return data
+    }
+
+    /// 将单个普通块按紧凑二进制布局写入预分配缓冲区。
+    private static func writePackedHunk(
+        _ hunk: DiffHunk,
+        fileID: Int64,
+        to base: UnsafeMutableRawPointer,
+        offset: inout Int
+    ) {
+        writeLE(fileID, to: base, offset: &offset)
+        writeLE(Int64(hunk.id), to: base, offset: &offset)
+        writeLE(UInt32(hunk.rawContent.count), to: base, offset: &offset)
+        writeLE(UInt32(hunk.lines.count), to: base, offset: &offset)
+
+        if !hunk.rawContent.isEmpty {
+            hunk.rawContent.withUnsafeBytes { src in
+                guard let srcBase = src.baseAddress else { return }
+
+                base.advanced(by: offset).copyMemory(from: srcBase, byteCount: src.count)
+            }
+
+            offset += hunk.rawContent.count
+        }
+
+        for line in hunk.lines {
+            let packedLine = (
+                UInt64(UInt32(bitPattern: Int32(truncatingIfNeeded: line.id)))
+                    | (UInt64(line.prefix) << 32)
+                    | (UInt64(line.noNewline ? 1 : 0) << 40)
+            ).littleEndian
+
+            withUnsafeBytes(of: packedLine) { src in
+                guard let srcBase = src.baseAddress else { return }
+
+                base.advanced(by: offset).copyMemory(from: srcBase, byteCount: 8)
+            }
+
+            offset += 8
+        }
+    }
+
+    /// 将小端定长整数写入缓冲区当前偏移并前移偏移量。
+    private static func writeLE(
+        _ value: some FixedWidthInteger,
+        to base: UnsafeMutableRawPointer,
+        offset: inout Int
+    ) {
+        let littleEndian = value.littleEndian
+
+        withUnsafeBytes(of: littleEndian) { src in
+            guard let srcBase = src.baseAddress else { return }
+
+            base.advanced(by: offset).copyMemory(from: srcBase, byteCount: src.count)
+        }
+
+        offset += MemoryLayout.size(ofValue: littleEndian)
+    }
+
+    /// 解析 Rust 返回的 24 字节 / 块激活索引表。
+    private static func unpackActiveIndex(_ data: Data) -> [DiffHunkAddress: UInt64] {
+        let entrySize = 24
+        let count = data.count / entrySize
+        var map: [DiffHunkAddress: UInt64] = [:]
+        map.reserveCapacity(count)
+
+        data.withUnsafeBytes { rawBuffer in
+            for idx in 0 ..< count {
+                let base = idx * entrySize
+                let fileID = Int64(littleEndian: rawBuffer.loadUnaligned(fromByteOffset: base, as: Int64.self))
+                let hunkID = Int64(littleEndian: rawBuffer.loadUnaligned(fromByteOffset: base + 8, as: Int64.self))
+                let modelID = UInt64(littleEndian: rawBuffer.loadUnaligned(fromByteOffset: base + 16, as: UInt64.self))
+                map[DiffHunkAddress(fileID: Int(fileID), hunkID: Int(hunkID))] = modelID
+            }
+        }
+
+        return map
+    }
+}
+
+// MARK: - DiffSelectionEventSinkBridge
+
+/// 将 Rust ``FfiDiffSelectionEventSink`` 回调安全转发至 `@MainActor`。
+private final class DiffSelectionEventSinkBridge: FfiDiffSelectionEventSink, Sendable {
+    /// 主线程事件处理器。
+    private let handler: @MainActor @Sendable (DiffSelectionEvent) -> Void
+
+    /// 创建桥接监听器。
+    init(handler: @escaping @MainActor @Sendable (DiffSelectionEvent) -> Void) {
+        self.handler = handler
+    }
+
+    /// 接收 Rust 选区事件并安全派发至主线程。
+    func onEvent(event: FfiDiffSelectionEvent) {
+        let mapped: DiffSelectionEvent =
+            switch event {
+            case .scopeChanged(let scope, let revision):
+                .scopeChanged(
+                    scope: scope.map(EngineFFI.fromFFI),
+                    revision: UUID(uuidString: revision) ?? UUID()
+                )
+
+            case .hunkSelectionPublished(let address, let selectedLineIDs):
+                .hunkSelectionPublished(
+                    address: EngineFFI.fromFFI(address),
+                    selectedLineIDs: Set(selectedLineIDs.map(Int.init))
+                )
+            }
+
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                handler(mapped)
+            }
+        } else {
+            Task { @MainActor [handler] in
+                handler(mapped)
+            }
         }
     }
 }

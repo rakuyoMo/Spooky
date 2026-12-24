@@ -1,9 +1,10 @@
 //! 应用根容器基础、跨平台端口桥接与全局配置 / 书签 / 档案 / 主题 / 工具栏 / 活动引擎。
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::git::GitRuntime;
 use crate::hosting::HostingRuntime;
@@ -14,15 +15,21 @@ use crate::ssh::SshRuntime;
 pub mod activity;
 pub mod bookmarks;
 pub mod credentials;
+pub mod diff_selection;
 pub mod host_aliases;
 pub mod hosting_accounts;
+pub mod operation;
 pub mod ports;
 pub mod profiles;
+pub mod repository_handle;
 pub mod settings;
+pub mod staging;
 pub mod storage;
 pub mod themes;
 pub mod toolbar;
+pub mod undo;
 pub mod wire;
+pub mod write_queue;
 
 #[cfg(test)]
 mod tests;
@@ -36,10 +43,13 @@ use ports::{
     EngineEventBus, InMemoryPersistence, InMemorySecretStore, PersistencePort, SecretStorePort,
 };
 use profiles::UserProfilesEngine;
+use repository_handle::RepositoryEngineHandle;
 use settings::EngineSettingsStore;
 use themes::{CopyNameFormatter, TextTheme, ThemeEngine};
 use toolbar::CustomToolbarButtonEngine;
+use undo::{RepositoryUndoEngine, UndoHistoryRegistry};
 use wire::EngineRepositoryLocation;
+use write_queue::WriteQueueEngine;
 
 /// 构建 `CoreEngine` 时的可选定制参数。
 #[derive(Default)]
@@ -126,6 +136,15 @@ pub struct CoreEngine {
 
     /// 托管账号 Git 凭据匹配与作用域同步引擎。
     pub credentials: Arc<AccountGitCredentialsEngine>,
+
+    /// 跨窗口共享的仓库写队列引擎。
+    pub write_queue: Arc<WriteQueueEngine>,
+
+    /// 跨关窗按仓库保留的撤销历史注册表。
+    pub undo_histories: Arc<UndoHistoryRegistry>,
+
+    /// 当前活跃的单窗口仓库引擎句柄表。
+    handles: Arc<Mutex<HashMap<String, Arc<RepositoryEngineHandle>>>>,
 }
 
 impl CoreEngine {
@@ -250,6 +269,10 @@ impl CoreEngine {
             }
         }));
 
+        let write_queue = Arc::new(WriteQueueEngine::new());
+        let undo_histories = Arc::new(UndoHistoryRegistry::new());
+        let handles = Arc::new(Mutex::new(HashMap::new()));
+
         Self {
             persistence,
             secrets,
@@ -263,7 +286,32 @@ impl CoreEngine {
             activities,
             hosting_accounts,
             credentials,
+            write_queue,
+            undo_histories,
+            handles,
         }
+    }
+
+    /// 创建并登记一个单窗口仓库无头引擎句柄。
+    pub fn open_repository_handle(&self) -> Arc<RepositoryEngineHandle> {
+        let handle = RepositoryEngineHandle::create(
+            Arc::clone(&self.write_queue),
+            Arc::clone(&self.undo_histories),
+            Arc::clone(&self.event_bus),
+            Arc::downgrade(&self.handles),
+        );
+
+        self.handles
+            .lock()
+            .expect("core handles lock poisoned")
+            .insert(handle.id().to_owned(), Arc::clone(&handle));
+
+        handle
+    }
+
+    /// 获取或创建指定仓库的跨关窗撤销栈引擎句柄。
+    pub fn undo_history(&self, location: &EngineRepositoryLocation) -> Arc<RepositoryUndoEngine> {
+        self.undo_histories.for_repository(location)
     }
 
     /// 绑定底层 `GitRuntime` 与 `SshRuntime`，立即下发并持续同步托管 HTTPS 凭据作用域。
@@ -286,8 +334,19 @@ impl CoreEngine {
         );
     }
 
-    /// 显式关闭核心引擎：停止进行中的工作树读取并关闭事件总线。
+    /// 显式关闭核心引擎：依次关闭活跃仓库句柄、写队列、撤销注册表、工作树读取与全局事件总线。
     pub fn close(&self) {
+        let active_handles: Vec<Arc<RepositoryEngineHandle>> = {
+            let mut guard = self.handles.lock().expect("core handles lock poisoned");
+            guard.drain().map(|(_, handle)| handle).collect()
+        };
+
+        for handle in active_handles {
+            handle.close();
+        }
+
+        self.write_queue.close();
+        self.undo_histories.close();
         self.worktrees.reset();
         self.event_bus.close();
     }

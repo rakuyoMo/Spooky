@@ -36,6 +36,9 @@ public struct HeadlessActivityEntry: Sendable, Equatable, Identifiable {
     /// 当前生命周期状态。
     public let status: ActivityStatus
 
+    /// 是否在写队列等待阶段即被取消或跳过（用于侧边栏临时留存显示）。
+    public var endedWhileWaiting: Bool
+
     /// 标准输出字节。
     public let stdout: Data
 
@@ -54,6 +57,7 @@ public struct HeadlessActivityEntry: Sendable, Equatable, Identifiable {
         started: Date = Date(),
         ended: Date? = nil,
         status: ActivityStatus = .running,
+        endedWhileWaiting: Bool = false,
         stdout: Data = Data(),
         stderr: Data = Data()
     ) {
@@ -67,6 +71,7 @@ public struct HeadlessActivityEntry: Sendable, Equatable, Identifiable {
         self.started = started
         self.ended = ended
         self.status = status
+        self.endedWhileWaiting = endedWhileWaiting
         self.stdout = stdout
         self.stderr = stderr
     }
@@ -225,6 +230,56 @@ public final class HeadlessActivityEngine {
         }
     }
 
+    /// 标记等待中的记录在排队阶段即已结束（不写磁盘归档）。
+    public func finishWaiting(_ id: UUID, status: ActivityStatus, ended: Date = Date()) {
+        receivedBusEvent = false
+        ffi.finishWaiting(
+            id: id.uuidString,
+            status: EngineFFI.toFFI(status),
+            endedUnixSecs: ended.timeIntervalSince1970
+        )
+
+        if !hasEventBus || !receivedBusEvent {
+            onChange?()
+        }
+    }
+
+    /// 等待中的记录轮到开始执行时切入运行态，并更新实际开始时间戳。
+    public func markRunning(_ id: UUID, started: Date = Date()) {
+        receivedBusEvent = false
+        ffi.markRunning(
+            id: id.uuidString,
+            startedUnixSecs: started.timeIntervalSince1970
+        )
+
+        if !hasEventBus || !receivedBusEvent {
+            onChange?()
+        }
+    }
+
+    /// 从内存中移除指定活动条目。
+    @discardableResult
+    public func remove(_ id: UUID) -> Bool {
+        receivedBusEvent = false
+        let removed = ffi.remove(id: id.uuidString)
+
+        if removed, !hasEventBus || !receivedBusEvent {
+            onChange?()
+        }
+
+        return removed
+    }
+
+    /// 筛选并排序侧边栏活动区应显示的条目标识列表。
+    public func sidebarItemIDs(in repository: RepositoryLocation, now: Date = Date()) -> [UUID] {
+        // swiftformat:disable:next acronyms
+        ffi.sidebarItemIds(
+            repository: EngineFFI.toFFI(repository),
+            nowUnixSecs: now.timeIntervalSince1970
+        )
+        .compactMap(UUID.init(uuidString:))
+    }
+
     /// 清除指定分页下已结束记录。
     public func clearEnded(_ kind: ActivityKind) {
         receivedBusEvent = false
@@ -331,6 +386,7 @@ extension EngineFFI {
             startedUnixSecs: entry.started.timeIntervalSince1970,
             endedUnixSecs: entry.ended?.timeIntervalSince1970,
             status: toFFI(entry.status),
+            endedWhileWaiting: entry.endedWhileWaiting,
             stdout: entry.stdout,
             stderr: entry.stderr
         )
@@ -349,6 +405,7 @@ extension EngineFFI {
             started: Date(timeIntervalSince1970: entry.startedUnixSecs),
             ended: entry.endedUnixSecs.map(Date.init(timeIntervalSince1970:)),
             status: fromFFI(entry.status),
+            endedWhileWaiting: entry.endedWhileWaiting,
             stdout: entry.stdout,
             stderr: entry.stderr
         )

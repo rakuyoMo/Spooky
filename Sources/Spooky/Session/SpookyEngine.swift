@@ -69,7 +69,7 @@ final class SpookyEngine {
     let credentials: AccountGitCredentials
 
     /// 各仓库的写入队列。
-    let writeQueue = RepositoryWriteQueue()
+    let writeQueue: RepositoryWriteQueue
 
     /// 按仓库位置保留的撤销栈，关窗后重新打开仍可撤销。
     private var histories: [RepositoryLocation: RepositoryUndoHistory] = [:]
@@ -111,6 +111,7 @@ final class SpookyEngine {
 
         core = coreEngine
         self.transport = transport
+        writeQueue = RepositoryWriteQueue(core: coreEngine.writeQueue)
 
         let resolvedBookmarks = bookmarks ?? RepositoryBookmarks(core: coreEngine.bookmarks)
         let resolvedActivities = activities ?? RepositoryActivities(core: coreEngine.activities)
@@ -159,7 +160,7 @@ final class SpookyEngine {
             return history
         }
 
-        let history = RepositoryUndoHistory()
+        let history = RepositoryUndoHistory(core: core.undoHistory(for: location))
         histories[location] = history
         return history
     }

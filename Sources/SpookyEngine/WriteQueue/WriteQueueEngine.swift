@@ -1,182 +1,133 @@
 import Foundation
+import SpookyCoreBindings
 import SpookyDomain
-
-// MARK: - WriteQueueReason
-
-/// 等待中的写操作未执行即结束的原因。
-public enum WriteQueueReason: Equatable, Sendable {
-    /// 用户主动取消。
-    case user
-
-    /// 执行中的用户写操作失败，携带失败操作描述符。
-    case failure(OperationDescriptor)
-
-    /// 提交它的会话已关闭或切换仓库，或应用退出。
-    case closed
-
-    /// 服务器仓库断开连接。
-    case disconnected
-
-    /// 轮到时前提核对不通过。
-    case changed
-
-    /// 记录的结构化状态：核对不通过记为已跳过，其余记为取消。
-    public var status: ActivityStatus {
-        switch self {
-        case .changed: .skipped
-        case .user, .failure, .closed, .disconnected: .cancelled
-        }
-    }
-
-    /// 附加到活动记录输出的结构化说明；用户取消、关窗与退出不写。
-    public var note: ActivityLogNote? {
-        switch self {
-        case .failure(let operation): .queueCancelledAfterFailure(operation)
-        case .changed: .queueSkipped
-        case .disconnected: .queueCancelledDisconnected
-        case .user, .closed: nil
-        }
-    }
-
-    /// 诊断日志使用的原因类别名。
-    public var category: String {
-        switch self {
-        case .user: "user"
-        case .failure: "failure"
-        case .closed: "closed"
-        case .disconnected: "disconnected"
-        case .changed: "changed"
-        }
-    }
-}
-
-// MARK: - WriteQueueEvent
-
-/// 无头写队列发出的增量事件。
-public enum WriteQueueEvent: Sendable, Equatable {
-    /// 指定仓库的队列状态发生变化。
-    case laneChanged(
-        location: RepositoryLocation,
-        isIdle: Bool,
-        hasUserWrite: Bool,
-        executingOperation: OperationDescriptor?
-    )
-
-    /// 等待中的写操作未执行即结束。
-    case itemEnded(id: UUID, location: RepositoryLocation, operation: OperationDescriptor, reason: WriteQueueReason)
-}
-
-// MARK: - WriteQueueItem
-
-/// 交给无头仓库写队列的单次写操作登记，不依赖任何窗口或视图类型。
-@MainActor
-public final class WriteQueueItem {
-    /// 唯一标识。
-    public let id: UUID
-
-    /// 写操作所属仓库。
-    public let location: RepositoryLocation
-
-    /// 提交它的会话标识；无会话的后台 / 管理写入为 nil。
-    public let ownerID: UUID?
-
-    /// 结构化操作描述符。
-    public let operation: OperationDescriptor
-
-    /// 是否不由用户直接发起（如自动获取）：不排队，用户写操作进来时让路，失败不级联取消。
-    public let isBackground: Bool
-
-    /// 是否改动工作区或索引。
-    public let touchesWorkingCopy: Bool
-
-    /// 后台写操作执行期间给用户写操作让路的回调，队列只触发一次。
-    public var giveWay: (@MainActor (OperationDescriptor) -> Void)? = nil
-
-    /// 轮到前等待提交方与前一项刷新完成。
-    let waitForRefresh: (@MainActor () async -> Void)?
-
-    /// 轮到时判断提交会话是否仍然持有当前仓库。
-    let isOwnerAlive: @MainActor () -> Bool
-
-    /// 轮到时的前提可用性核对。
-    let isAvailable: @MainActor () -> Bool
-
-    /// 轮到时开始执行；返回 false 表示正在询问用户并占着轮次等待答复。
-    let start: @MainActor (WriteQueueItem) -> Bool
-
-    /// 未执行即结束时的收尾回调（更新等待中的活动记录并撤回乐观 UI 状态）。
-    let onEnd: @MainActor (WriteQueueReason) -> Void
-
-    /// 创建无头写队列条目。
-    public init(
-        id: UUID = UUID(),
-        location: RepositoryLocation,
-        ownerID: UUID? = nil,
-        operation: OperationDescriptor,
-        isBackground: Bool = false,
-        touchesWorkingCopy: Bool = true,
-        waitForRefresh: (@MainActor () async -> Void)? = nil,
-        isOwnerAlive: @escaping @MainActor () -> Bool = { true },
-        isAvailable: @escaping @MainActor () -> Bool = { true },
-        start: @escaping @MainActor (WriteQueueItem) -> Bool = { _ in true },
-        onEnd: @escaping @MainActor (WriteQueueReason) -> Void = { _ in }
-    ) {
-        self.id = id
-        self.location = location
-        self.ownerID = ownerID
-        self.operation = operation
-        self.isBackground = isBackground
-        self.touchesWorkingCopy = touchesWorkingCopy
-        self.waitForRefresh = waitForRefresh
-        self.isOwnerAlive = isOwnerAlive
-        self.isAvailable = isAvailable
-        self.start = start
-        self.onEnd = onEnd
-    }
-}
+import Synchronization
 
 // MARK: - WriteQueueEngine
 
-/// 跨窗口共享的无头仓库写队列引擎：每个仓库同一时刻仅允许一个写操作执行，
-/// 其余按提交顺序排队，支持失败级联取消、断线取消、后台让路与显式增量事件流。
+/// 跨窗口共享的无头仓库写队列引擎：薄桥接至 Rust ``FfiWriteQueueEngine``，
+/// 使用紧凑整数槽位走纯寄存器 FFI 路径，并仅在存在外部订阅者时惰性开启 Rust 事件回调。
 @MainActor
 public final class WriteQueueEngine {
-    /// 单个仓库的队列通道。
-    private struct Lane {
-        /// 正在执行，或轮到时正在等刷新、核对与询问用户的条目。
-        var current: WriteQueueItem? = nil
+    /// 单个仓库通道只读投影。
+    private struct LaneProjection {
+        /// 通道是否完全空闲（常规容量内保留槽位以避免高频哈希节点增删）。
+        var isIdle: Bool
 
-        /// `current` 是否已进入执行态。
-        var isExecuting = false
+        /// 是否有用户发起的写操作在执行或排队。
+        var hasUserWrite: Bool
 
-        /// 排队等待中的条目，按先进先出排列。
-        var pending: [WriteQueueItem] = []
-
-        /// 通道是否完全空闲。
-        var isEmpty: Bool { current == nil && pending.isEmpty }
+        /// 当前正在执行的写操作条目；进入非执行态或清理队列时置 `nil`，避免每轮分配弱引用边表。
+        var executingItem: WriteQueueItem? = nil
     }
 
-    /// 诊断日志端口。
-    private let diagnostics: any DiagnosticsPort
+    /// 底层 Rust 写队列引擎句柄。
+    package let ffi: FfiWriteQueueEngine
 
-    /// 各仓库的写队列通道，空闲仓库不保留键。
-    private var lanes: [RepositoryLocation: Lane] = [:]
+    /// 队列变化事件订阅回调；仅在设为非 `nil` 时按需注册 Rust 反向回调。
+    public var onChange: (@MainActor (WriteQueueEvent) -> Void)? = nil {
+        didSet {
+            if onChange != nil {
+                ensureFFISubscription()
+            }
+        }
+    }
 
-    /// 队列变化事件订阅回调。
-    public var onChange: (@MainActor (WriteQueueEvent) -> Void)? = nil
+    /// 供 `@Observable` 桥接层使用的轻量修订通知，不经由 `WriteQueueEvent` 序列化往返。
+    package var onRevisionChanged: (@MainActor () -> Void)? = nil
+
+    /// 内部观察回调表。
+    private var observers: [UUID: @MainActor (WriteQueueEvent) -> Void] = [:]
+
+    /// 活跃写队列条目表（键为整数 `item.slotID`）。
+    private var items: [UInt32: WriteQueueItem] = [:]
+
+    /// 显式指定自定义 `UUID` 的条目映射，仅在 `hasExplicitID` 为真时写入以在常规期保持零分配。
+    private var explicitItemIDs: [UInt32: UUID] = [:]
+
+    /// 活跃仓库通道只读投影表（以驻留仓库整数代码为键，避免热点查询重复哈希路径）。
+    private var activeLanes: [UInt32: LaneProjection] = [:]
+
+    /// 当前非空闲通道数量；为 `0` 时全部通道状态查询直接常数时间返回。
+    private var activeLaneCount = 0
+
+    /// 仓库位置驻留代码缓存。
+    private var locationCodes: [RepositoryLocation: UInt32] = [:]
+
+    /// 宿主窗口标识驻留代码缓存。
+    private var ownerCodes: [UUID: UInt32] = [:]
+
+    /// 操作描述符驻留代码缓存（超过 `1024` 条时清空重建）。
+    private var operationCodes: [OperationDescriptor: UInt32] = [:]
+
+    /// 最近一次命中的仓库位置驻留缓存，消除单仓库连续操作时的重复哈希计算。
+    private var lastLocationCode: (location: RepositoryLocation, code: UInt32)? = nil
+
+    /// 最近一次命中的宿主标识驻留缓存。
+    private var lastOwnerCode: (id: UUID, code: UInt32)? = nil
+
+    /// 最近一次命中的操作描述符驻留缓存。
+    private var lastOperationCode: (operation: OperationDescriptor, code: UInt32)? = nil
+
+    /// Rust 事件订阅句柄（按需惰性注册，常规运行期保持为 `0`）。
+    private let ffiSubscriptionID = Mutex<UInt64>(0)
 
     /// 异步事件流续体表。
     private var streamContinuations: [UUID: AsyncStream<WriteQueueEvent>.Continuation] = [:]
 
+    /// 引擎是否已关闭。
+    private var isClosed = false
+
     /// 创建无头写队列引擎。
     ///
-    /// - Parameter diagnostics: 结构化诊断日志端口。
-    package init(diagnostics: any DiagnosticsPort = NoopDiagnostics()) {
-        self.diagnostics = diagnostics
+    /// - Parameter diagnostics: 兼容既有构造签名的诊断日志端口（诊断日志已由 Rust 核心直接上报）。
+    package convenience init(diagnostics _: any DiagnosticsPort = NoopDiagnostics()) {
+        self.init(ffi: FfiWriteQueueEngine())
     }
 
-    /// 订阅队列状态与条目结束事件流。
+    /// 包装已有 ``FfiWriteQueueEngine`` 句柄；默认不注册反向事件订阅。
+    package init(ffi: FfiWriteQueueEngine) {
+        self.ffi = ffi
+    }
+
+    deinit {
+        let subID = ffiSubscriptionID.withLock { $0 }
+
+        if subID != 0 {
+            ffi.unsubscribe(id: subID)
+        }
+    }
+
+    /// 注册内部写队列事件观察回调并返回注销句柄。
+    @discardableResult
+    package func addObserver(_ observer: @escaping @MainActor (WriteQueueEvent) -> Void) -> UUID {
+        ensureFFISubscription()
+        let id = UUID()
+        observers[id] = observer
+        return id
+    }
+
+    /// 注销指定句柄对应的内部观察回调。
+    package func removeObserver(_ id: UUID) {
+        observers.removeValue(forKey: id)
+    }
+
+    /// 指定条目是否仍在队列引擎的活跃条目表中。
+    package func contains(_ item: WriteQueueItem) -> Bool {
+        if items[item.slotID] != nil {
+            return true
+        }
+
+        guard let locCode = cachedLocationCode(for: item.location) else {
+            return false
+        }
+
+        return activeLanes[locCode]?.executingItem === item
+    }
+
+    /// 订阅队列状态与条目结束事件流（按需惰性注册 Rust 反向回调）。
     public func events() -> AsyncStream<WriteQueueEvent> {
+        ensureFFISubscription()
         let id = UUID()
         let (stream, continuation) = AsyncStream<WriteQueueEvent>.makeStream()
         streamContinuations[id] = continuation
@@ -190,117 +141,366 @@ public final class WriteQueueEngine {
 
     /// 仓库是否完全空闲（无执行中、也无排队的写操作）。
     public func isIdle(_ location: RepositoryLocation) -> Bool {
-        lanes[location] == nil
+        if activeLaneCount == 0 {
+            return true
+        }
+
+        guard let code = cachedLocationCode(for: location) else {
+            return true
+        }
+
+        return activeLanes[code]?.isIdle ?? true
     }
 
     /// 仓库是否有用户发起的写操作在执行或排队；仅有后台写操作执行时为假。
     public func hasUserWrite(in location: RepositoryLocation) -> Bool {
-        guard let lane = lanes[location] else {
+        if activeLaneCount == 0 {
             return false
         }
 
-        return !lane.pending.isEmpty || lane.current.map { !$0.isBackground } ?? false
+        guard let code = cachedLocationCode(for: location) else {
+            return false
+        }
+
+        return activeLanes[code]?.hasUserWrite ?? false
     }
 
     /// 仓库当前正在执行的写操作；轮到时还在刷新核对或询问用户的不算。
     public func executing(in location: RepositoryLocation) -> WriteQueueItem? {
-        guard let lane = lanes[location], lane.isExecuting else {
+        if activeLaneCount == 0 {
             return nil
         }
 
-        return lane.current
+        guard let code = cachedLocationCode(for: location) else {
+            return nil
+        }
+
+        return activeLanes[code]?.executingItem
     }
 
-    /// 仓库空闲时将条目登记为执行中并返回 true；不空闲时返回 false。
+    /// 一次查询指定仓库的空闲、用户写入状态与正在执行的条目，避免桥接层重复查表。
+    package func laneSnapshot(
+        for location: RepositoryLocation
+    ) -> (isIdle: Bool, hasUserWrite: Bool, executingItem: WriteQueueItem?) {
+        if activeLaneCount == 0 {
+            return (true, false, nil)
+        }
+
+        guard let code = cachedLocationCode(for: location), let lane = activeLanes[code] else {
+            return (true, false, nil)
+        }
+
+        return (lane.isIdle, lane.hasUserWrite, lane.executingItem)
+    }
+}
+
+// MARK: - WriteQueueEngine + Operations
+
+extension WriteQueueEngine {
+    // swiftformat:disable acronyms
+
+    /// 仓库空闲时将条目登记为执行中并返回 `true`；不空闲时返回 `false`。
     public func begin(_ item: WriteQueueItem) -> Bool {
-        guard isIdle(item.location) else {
+        let slotID = item.slotID
+        let locCode = locationCode(for: item.location)
+
+        let accepted = ffi.beginSlot(
+            locationId: locCode,
+            slotId: slotID,
+            ownerCode: ownerCode(for: item.ownerID),
+            ownerGeneration: item.ownerGeneration ?? 0,
+            hasGeneration: item.ownerGeneration != nil,
+            opCode: operationCode(for: item.operation),
+            isBackground: item.isBackground,
+            touchesWorkingCopy: item.touchesWorkingCopy
+        )
+
+        guard accepted else {
+            item.retainedOwner = nil
             return false
         }
 
-        lanes[item.location] = Lane(current: item, isExecuting: true)
-        emitLaneChanged(for: item.location)
+        if item.hasExplicitID {
+            explicitItemIDs[slotID] = item.id
+        }
+
+        setLaneState(
+            locCode: locCode,
+            isIdle: false,
+            hasUserWrite: !item.isBackground,
+            executingItem: item
+        )
+        onRevisionChanged?()
         return true
     }
 
-    /// 将写操作排入仓库队列末尾；若当前正在执行的是后台写操作且可让路，则通知其立即停下让路。
+    /// 将写操作排入仓库队列末尾；若当前正在执行的是后台写操作且可让路，则同步通知其立即停下让路。
     public func enqueue(_ item: WriteQueueItem) {
-        var lane = lanes[item.location] ?? Lane()
-        lane.pending.append(item)
-        lanes[item.location] = lane
-        emitLaneChanged(for: item.location)
+        let slotID = item.slotID
+        let locCode = locationCode(for: item.location)
+        items[slotID] = item
 
-        // 自动获取等后台写操作不阻挡用户发起的写操作，停下不算失败
-        guard
-            !item.isBackground,
-            lane.isExecuting,
-            let current = lane.current,
-            let giveWay = current.giveWay
-        else {
+        if item.hasExplicitID {
+            explicitItemIDs[slotID] = item.id
+        }
+
+        let packed = ffi.enqueueSlot(
+            locationId: locCode,
+            slotId: slotID,
+            ownerCode: ownerCode(for: item.ownerID),
+            ownerGeneration: item.ownerGeneration ?? 0,
+            hasGeneration: item.ownerGeneration != nil,
+            opCode: operationCode(for: item.operation),
+            isBackground: item.isBackground,
+            touchesWorkingCopy: item.touchesWorkingCopy
+        )
+
+        let hasUserWrite = (packed & (1 << 62)) != 0
+        let existingExecuting = activeLanes[locCode]?.executingItem
+
+        setLaneState(
+            locCode: locCode,
+            isIdle: false,
+            hasUserWrite: hasUserWrite,
+            executingItem: existingExecuting
+        )
+
+        onRevisionChanged?()
+
+        let giveWaySlotID = UInt32(truncatingIfNeeded: packed)
+
+        guard giveWaySlotID != 0 else {
             return
         }
 
-        current.giveWay = nil
+        let currentItem = items[giveWaySlotID] ?? (
+            existingExecuting?.slotID == giveWaySlotID ? existingExecuting : nil
+        )
+
+        guard let currentItem, let giveWay = currentItem.giveWay else {
+            return
+        }
+
+        currentItem.giveWay = nil
         giveWay(item.operation)
     }
 
-    /// 轮到时在询问用户的写操作获得确认后转为执行中；已被取消时返回 false。
+    /// 轮到时在询问用户的写操作获得确认后转为执行中；已被取消时返回 `false`。
     public func resume(_ item: WriteQueueItem) -> Bool {
-        guard let lane = lanes[item.location], lane.current === item, !lane.isExecuting else {
-            return false
+        let locCode = locationCode(for: item.location)
+        let resumed = ffi.resumeSlot(
+            locationId: locCode,
+            slotId: item.slotID
+        )
+
+        if resumed {
+            let hasUserWrite = activeLanes[locCode]?.hasUserWrite ?? !item.isBackground
+            setLaneState(
+                locCode: locCode,
+                isIdle: false,
+                hasUserWrite: hasUserWrite,
+                executingItem: item
+            )
+            onRevisionChanged?()
         }
 
-        lanes[item.location]?.isExecuting = true
-        emitLaneChanged(for: item.location)
-        return true
+        return resumed
+    }
+
+    /// 执行中条目需要询问用户时挂起轮次，释放执行标记但继续占住队列槽位。
+    public func holdTurnForPrompt(_ item: WriteQueueItem) -> Bool {
+        let locCode = locationCode(for: item.location)
+        let held = ffi.holdTurnSlot(
+            locationId: locCode,
+            slotId: item.slotID
+        )
+
+        if held, let existing = activeLanes[locCode], !existing.isIdle {
+            if items[item.slotID] == nil {
+                items[item.slotID] = item
+            }
+
+            if item.hasExplicitID {
+                explicitItemIDs[item.slotID] = item.id
+            }
+
+            setLaneState(
+                locCode: locCode,
+                isIdle: false,
+                hasUserWrite: existing.hasUserWrite,
+                executingItem: nil
+            )
+            onRevisionChanged?()
+        }
+
+        return held
     }
 
     /// 执行中的写操作结束：释放当前槽位并推进队列中的下一项。
     public func finish(_ item: WriteQueueItem) {
-        guard var lane = lanes[item.location], lane.current === item else {
+        let locCode = locationCode(for: item.location)
+        let packed = ffi.finishSlot(locationId: locCode, slotId: item.slotID)
+
+        guard (packed & (1 << 60)) != 0 else {
             return
         }
 
-        lane.current = nil
-        lane.isExecuting = false
-        store(lane, for: item.location)
+        let isIdle = (packed & (1 << 61)) != 0
+        let hasUserWrite = (packed & (1 << 62)) != 0
+        let nextSlotID = UInt32(truncatingIfNeeded: packed)
+        let advanceToken = UInt32((packed >> 32) & 0x0FFF_FFFF)
 
-        advance(item.location, after: item.waitForRefresh)
+        let existingExecuting = activeLanes[locCode]?.executingItem
+        let removedFromItems = items.isEmpty ? nil : items.removeValue(forKey: item.slotID)
+
+        if !explicitItemIDs.isEmpty {
+            explicitItemIDs.removeValue(forKey: item.slotID)
+        }
+        let previousItem = removedFromItems ?? (
+            existingExecuting?.slotID == item.slotID ? existingExecuting : nil
+        )
+
+        setLaneState(
+            locCode: locCode,
+            isIdle: isIdle,
+            hasUserWrite: hasUserWrite,
+            executingItem: nil
+        )
+        onRevisionChanged?()
+
+        if nextSlotID != 0 {
+            Task { @MainActor in
+                await self.driveAdvance(
+                    locationCode: locCode,
+                    nextSlotID: nextSlotID,
+                    advanceToken: advanceToken,
+                    previousItem: previousItem
+                )
+            }
+        } else {
+            previousItem?.retainedOwner = nil
+        }
     }
 
     /// 用户写操作执行失败：取消后面排队的全部条目并携带失败操作描述符；后台写操作失败不级联取消。
     public func failed(_ item: WriteQueueItem) {
-        guard !item.isBackground else {
-            return
-        }
-
-        remove(in: item.location, reason: .failure(item.operation)) { _ in true }
+        let outcome = ffi.failedSlot(
+            locationId: locationCode(for: item.location),
+            slotId: item.slotID
+        )
+        handleOutcome(outcome)
     }
 
     /// 取消指定的等待条目。
     public func cancel(_ item: WriteQueueItem) {
-        remove(in: item.location, reason: .user) { $0 === item }
+        let locCode = locationCode(for: item.location)
+        let packed = ffi.cancelSlot(locationId: locCode, slotId: item.slotID)
+
+        guard (packed & (1 << 60)) != 0 else {
+            return
+        }
+
+        let isIdle = (packed & (1 << 61)) != 0
+        let hasUserWrite = (packed & (1 << 62)) != 0
+        let nextSlotID = UInt32(truncatingIfNeeded: packed)
+        let advanceToken = UInt32((packed >> 32) & 0x0FFF_FFFF)
+
+        if !items.isEmpty, let endedItem = items.removeValue(forKey: item.slotID) {
+            endedItem.performEnd(.user)
+        }
+
+        if !explicitItemIDs.isEmpty {
+            explicitItemIDs.removeValue(forKey: item.slotID)
+        }
+
+        let existingExecuting = activeLanes[locCode]?.executingItem
+        let nextExecuting = existingExecuting?.slotID == item.slotID ? nil : existingExecuting
+
+        setLaneState(
+            locCode: locCode,
+            isIdle: isIdle,
+            hasUserWrite: hasUserWrite,
+            executingItem: nextExecuting
+        )
+        onRevisionChanged?()
+
+        if nextSlotID != 0 {
+            Task { @MainActor in
+                await self.driveAdvance(
+                    locationCode: locCode,
+                    nextSlotID: nextSlotID,
+                    advanceToken: advanceToken,
+                    previousItem: nil
+                )
+            }
+        }
     }
+
+    // swiftformat:enable acronyms
 
     /// 服务器仓库断开连接：取消全部尚未执行的条目，不在重连后继续执行。
     public func disconnected(_ location: RepositoryLocation) {
-        remove(in: location, reason: .disconnected) { _ in true }
+        let outcome = ffi.disconnected(location: EngineFFI.toFFI(location))
+        handleOutcome(outcome)
     }
 
     /// 指定会话关闭或切换仓库：取消该会话在仓库中排队的条目，其它会话的条目不受影响。
     public func closed(ownerID: UUID, in location: RepositoryLocation) {
-        remove(in: location, reason: .closed) { $0.ownerID == ownerID }
+        // swiftformat:disable acronyms
+        let outcome = ffi.closedOwner(
+            ownerId: ownerID.uuidString,
+            location: EngineFFI.toFFI(location)
+        )
+        // swiftformat:enable acronyms
+        handleOutcome(outcome)
     }
 
     /// 取消全部仓库中等待中的条目，供应用退出或引擎关闭调用。
     public func cancelAllPending() {
-        for location in Array(lanes.keys) {
-            remove(in: location, reason: .closed) { _ in true }
+        for outcome in ffi.cancelAllPending() {
+            handleOutcome(outcome)
         }
     }
 
-    /// 显式关闭写队列引擎：取消所有等待条目并结束事件流。
+    /// 显式关闭写队列引擎：取消所有等待条目、释放宿主强引用并结束事件流。
     public func close() {
-        cancelAllPending()
+        isClosed = true
+
+        let subID = ffiSubscriptionID.withLock { id in
+            let current = id
+            id = 0
+            return current
+        }
+
+        if subID != 0 {
+            ffi.unsubscribe(id: subID)
+        }
+
+        for outcome in ffi.close() {
+            handleOutcome(outcome)
+        }
+
+        for item in items.values {
+            item.retainedOwner = nil
+        }
+
+        for lane in activeLanes.values {
+            lane.executingItem?.retainedOwner = nil
+        }
+
+        items.removeAll()
+        explicitItemIDs.removeAll()
+        activeLanes.removeAll()
+        activeLaneCount = 0
+        observers.removeAll()
+        onRevisionChanged?()
+        onRevisionChanged = nil
+        locationCodes.removeAll()
+        ownerCodes.removeAll()
+        operationCodes.removeAll()
+        lastLocationCode = nil
+        lastOwnerCode = nil
+        lastOperationCode = nil
 
         for continuation in streamContinuations.values {
             continuation.finish()
@@ -308,121 +508,466 @@ public final class WriteQueueEngine {
 
         streamContinuations.removeAll()
     }
+}
 
-    /// 写回通道状态并广播增量事件；空通道直接移除。
-    private func store(_ lane: Lane, for location: RepositoryLocation) {
-        lanes[location] = lane.isEmpty ? nil : lane
-        emitLaneChanged(for: location)
-    }
+// MARK: - Turn Advancement & Projections
 
-    /// 没有正在执行或核对的条目时取出下一项：等待前后刷新完成后再核对并启动。
-    private func advance(
-        _ location: RepositoryLocation,
-        after previousRefresh: (@MainActor () async -> Void)?
-    ) {
-        guard var lane = lanes[location], lane.current == nil, !lane.pending.isEmpty else {
+extension WriteQueueEngine {
+    // swiftformat:disable acronyms
+
+    /// 仅在存在外部事件消费者时向 Rust 注册反向回调，常规运行期保持零 FFI 回调。
+    private func ensureFFISubscription() {
+        guard !isClosed else {
             return
         }
 
-        let next = lane.pending.removeFirst()
-        lane.current = next
-        lanes[location] = lane
-        emitLaneChanged(for: location)
+        let alreadySubscribed = ffiSubscriptionID.withLock { $0 != 0 }
 
-        Task {
-            // 核对与执行看到的是前一次写入刷新完成后的真实状态
-            await previousRefresh?()
-            await next.waitForRefresh?()
+        guard !alreadySubscribed else {
+            return
+        }
 
-            // 等待刷新期间若已被取消则不再推进
-            guard lanes[location]?.current === next else {
+        let sink = WriteQueueEventSinkBridge { [weak self] event, executingID, endedSlotID in
+            self?.handleFFIEvent(event, executingID: executingID, endedSlotID: endedSlotID)
+        }
+
+        let subID = ffi.subscribe(sink: sink)
+
+        ffiSubscriptionID.withLock { current in
+            if current == 0 {
+                current = subID
+            } else if subID != 0 {
+                ffi.unsubscribe(id: subID)
+            }
+        }
+    }
+
+    /// 仅从本地缓存查找已有仓库位置代码（不触发 FFI 驻留）。
+    private func cachedLocationCode(for location: RepositoryLocation) -> UInt32? {
+        if let lastLocationCode, lastLocationCode.location == location {
+            return lastLocationCode.code
+        }
+
+        if let cached = locationCodes[location] {
+            lastLocationCode = (location, cached)
+            return cached
+        }
+
+        return nil
+    }
+
+    /// 统一更新仓库通道只读投影并维护 `activeLaneCount` 计数。
+    private func setLaneState(
+        locCode: UInt32,
+        isIdle: Bool,
+        hasUserWrite: Bool,
+        executingItem: WriteQueueItem?
+    ) {
+        if let index = activeLanes.index(forKey: locCode) {
+            let wasIdle = activeLanes[index].value.isIdle
+
+            if wasIdle, !isIdle {
+                activeLaneCount += 1
+            } else if !wasIdle, isIdle {
+                activeLaneCount -= 1
+            }
+
+            if isIdle, activeLanes.count > 64 {
+                activeLanes.remove(at: index)
+            } else {
+                activeLanes.values[index] = LaneProjection(
+                    isIdle: isIdle,
+                    hasUserWrite: isIdle ? false : hasUserWrite,
+                    executingItem: isIdle ? nil : executingItem
+                )
+            }
+        } else if !isIdle {
+            activeLaneCount += 1
+            activeLanes[locCode] = LaneProjection(
+                isIdle: false,
+                hasUserWrite: hasUserWrite,
+                executingItem: executingItem
+            )
+        }
+    }
+
+    /// 解析或驻留仓库位置整数代码。
+    private func locationCode(for location: RepositoryLocation) -> UInt32 {
+        if let cached = cachedLocationCode(for: location) {
+            return cached
+        }
+
+        let code = ffi.internLocation(location: EngineFFI.toFFI(location))
+        locationCodes[location] = code
+        lastLocationCode = (location, code)
+        return code
+    }
+
+    /// 解析或驻留宿主标识整数代码（无宿主为 `0`）。
+    private func ownerCode(for ownerID: UUID?) -> UInt32 {
+        guard let ownerID else {
+            return 0
+        }
+
+        if let lastOwnerCode, lastOwnerCode.id == ownerID {
+            return lastOwnerCode.code
+        }
+
+        if let cached = ownerCodes[ownerID] {
+            lastOwnerCode = (ownerID, cached)
+            return cached
+        }
+
+        let code = ffi.internOwner(ownerId: ownerID.uuidString)
+        ownerCodes[ownerID] = code
+        lastOwnerCode = (ownerID, code)
+        return code
+    }
+
+    /// 解析或驻留操作描述符整数代码（超过 `1024` 条时清空本地字典重建）。
+    private func operationCode(for operation: OperationDescriptor) -> UInt32 {
+        if let lastOperationCode, lastOperationCode.operation == operation {
+            return lastOperationCode.code
+        }
+
+        if let cached = operationCodes[operation] {
+            lastOperationCode = (operation, cached)
+            return cached
+        }
+
+        if operationCodes.count >= 1024 {
+            operationCodes.removeAll(keepingCapacity: true)
+            lastOperationCode = nil
+        }
+
+        let code = ffi.internOperation(operation: EngineFFI.toFFI(operation))
+        operationCodes[operation] = code
+        lastOperationCode = (operation, code)
+        return code
+    }
+
+    /// 同步处理 Rust 冷路径转换返回的移除项、通道快照与下一项推进票据。
+    package func handleOutcome(_ outcome: FfiWriteQueueOutcome) {
+        finishEndedItems(outcome.ended)
+
+        var changed = !outcome.ended.isEmpty
+
+        if let laneState = outcome.laneState {
+            applyLaneSnapshot(laneState)
+            changed = true
+        }
+
+        if changed {
+            onRevisionChanged?()
+        }
+
+        if let ticket = outcome.advance {
+            let location = EngineFFI.fromFFI(ticket.location)
+            let locCode = locationCode(for: location)
+
+            if ticket.nextSlotId != 0 {
+                let nextSlotID = ticket.nextSlotId
+                let advanceToken = UInt32(ticket.advanceToken & 0x0FFF_FFFF)
+
+                Task { @MainActor in
+                    await self.driveAdvance(
+                        locationCode: locCode,
+                        nextSlotID: nextSlotID,
+                        advanceToken: advanceToken,
+                        previousItem: nil
+                    )
+                }
+            }
+        }
+    }
+
+    /// 依次等待前后刷新完成后通过寄存器快路径循环核对轮次并启动下一项。
+    private func driveAdvance(
+        locationCode locCode: UInt32,
+        nextSlotID initialNextSlotID: UInt32,
+        advanceToken initialAdvanceToken: UInt32,
+        previousItem initialPreviousItem: WriteQueueItem?
+    ) async {
+        var nextSlotID = initialNextSlotID
+        var advanceToken = initialAdvanceToken
+        var previousItem = initialPreviousItem
+
+        while true {
+            if let prev = previousItem {
+                previousItem = nil
+                await prev.performWaitForRefresh()
+                prev.retainedOwner = nil
+            }
+
+            if let nextItem = items[nextSlotID] {
+                await nextItem.performWaitForRefresh()
+            }
+
+            guard let latestItem = items[nextSlotID] else {
                 return
             }
 
-            turn(next)
+            let ownerAlive = latestItem.checkOwnerAlive()
+            let available = ownerAlive && latestItem.checkAvailable()
+
+            let packed = ffi.resolveTurnSlot(
+                locationId: locCode,
+                slotId: nextSlotID,
+                advanceToken: advanceToken,
+                ownerAlive: ownerAlive,
+                available: available
+            )
+
+            guard (packed & (1 << 60)) != 0 else {
+                return
+            }
+
+            let isIdle = (packed & (1 << 61)) != 0
+            let hasUserWrite = (packed & (1 << 62)) != 0
+            let startedExecuting = (packed & (1 << 63)) != 0
+
+            if startedExecuting {
+                setLaneState(
+                    locCode: locCode,
+                    isIdle: false,
+                    hasUserWrite: hasUserWrite,
+                    executingItem: latestItem
+                )
+                onRevisionChanged?()
+
+                if !latestItem.performStart() {
+                    _ = holdTurnForPrompt(latestItem)
+                }
+
+                return
+            }
+
+            let reason: WriteQueueReason = ownerAlive ? .changed : .closed
+
+            if let endedItem = items.removeValue(forKey: nextSlotID) {
+                endedItem.performEnd(reason)
+            }
+
+            if !explicitItemIDs.isEmpty {
+                explicitItemIDs.removeValue(forKey: nextSlotID)
+            }
+
+            setLaneState(
+                locCode: locCode,
+                isIdle: isIdle,
+                hasUserWrite: hasUserWrite,
+                executingItem: nil
+            )
+
+            onRevisionChanged?()
+
+            let upcomingSlotID = UInt32(truncatingIfNeeded: packed)
+
+            guard upcomingSlotID != 0 else {
+                return
+            }
+
+            nextSlotID = upcomingSlotID
+            advanceToken = UInt32((packed >> 32) & 0x0FFF_FFFF)
         }
     }
 
-    /// 轮到某个条目：依次核对会话存活与操作前提，通过后开始执行。
-    private func turn(_ item: WriteQueueItem) {
-        guard item.isOwnerAlive() else {
-            remove(in: item.location, reason: .closed) { $0 === item }
-            return
-        }
+    /// 同步清理未执行即移出队列的条目并触发收尾回调。
+    private func finishEndedItems(_ ended: [FfiEndedWriteItem]) {
+        for entry in ended {
+            let removedItem: WriteQueueItem? =
+                if entry.slotId != 0 {
+                    items.removeValue(forKey: entry.slotId)
+                } else if let uuid = UUID(uuidString: entry.id) {
+                    items.values
+                        .first { $0.id == uuid }
+                        .flatMap { items.removeValue(forKey: $0.slotID) }
+                } else {
+                    nil
+                }
 
-        guard item.isAvailable() else {
-            remove(in: item.location, reason: .changed) { $0 === item }
-            return
-        }
+            if entry.slotId != 0, !explicitItemIDs.isEmpty {
+                explicitItemIDs.removeValue(forKey: entry.slotId)
+            }
 
-        lanes[item.location]?.isExecuting = true
-        emitLaneChanged(for: item.location)
-
-        // 若条目需要先询问用户则释放执行标记，但保留轮次直至答复或取消
-        if !item.start(item) {
-            lanes[item.location]?.isExecuting = false
-            emitLaneChanged(for: item.location)
+            removedItem?.performEnd(EngineFFI.fromFFI(entry.reason))
         }
     }
 
-    /// 移除尚未开始执行的匹配条目并通知原因，再尝试推进下一项。
-    private func remove(
-        in location: RepositoryLocation,
-        reason: WriteQueueReason,
-        where matches: (WriteQueueItem) -> Bool
-    ) {
-        guard var lane = lanes[location] else {
+    /// 将冷路径返回的通道快照同步到本地只读投影。
+    private func applyLaneSnapshot(_ snapshot: FfiLaneStateSnapshot) {
+        let location = EngineFFI.fromFFI(snapshot.location)
+        let locCode = locationCode(for: location)
+
+        if snapshot.isIdle {
+            setLaneState(locCode: locCode, isIdle: true, hasUserWrite: false, executingItem: nil)
             return
         }
 
-        var removed = lane.pending.filter(matches)
-        lane.pending.removeAll(where: matches)
+        let executingItem: WriteQueueItem? =
+            if snapshot.executingSlotId != 0 {
+                items[snapshot.executingSlotId] ?? (
+                    activeLanes[locCode]?.executingItem?.slotID == snapshot.executingSlotId
+                        ? activeLanes[locCode]?.executingItem
+                        : nil
+                )
+            } else {
+                nil
+            }
 
-        if let current = lane.current, !lane.isExecuting, matches(current) {
-            removed.insert(current, at: 0)
-            lane.current = nil
+        setLaneState(
+            locCode: locCode,
+            isIdle: false,
+            hasUserWrite: snapshot.hasUserWrite,
+            executingItem: executingItem
+        )
+    }
+
+    // swiftformat:enable acronyms
+
+    /// 仅在开启事件订阅时同步 Rust 写队列增量事件并广播给消费者。
+    private func handleFFIEvent(_ event: WriteQueueEvent, executingID: String?, endedSlotID: UInt32?) {
+        if case .laneChanged(let location, let isIdle, let hasUserWrite, _) = event {
+            let locCode = locationCode(for: location)
+
+            if isIdle {
+                setLaneState(locCode: locCode, isIdle: true, hasUserWrite: false, executingItem: nil)
+            } else {
+                let executingItem: WriteQueueItem? =
+                    if let executingID {
+                        if let slotID = UInt32(executingID) {
+                            items[slotID] ?? (
+                                activeLanes[locCode]?.executingItem?.slotID == slotID
+                                    ? activeLanes[locCode]?.executingItem
+                                    : nil
+                            )
+                        } else if let uuid = UUID(uuidString: executingID) {
+                            items.values.first { $0.id == uuid }
+                        } else {
+                            activeLanes[locCode]?.executingItem
+                        }
+                    } else {
+                        nil
+                    }
+
+                setLaneState(
+                    locCode: locCode,
+                    isIdle: false,
+                    hasUserWrite: hasUserWrite,
+                    executingItem: executingItem
+                )
+            }
+
+            onRevisionChanged?()
         }
 
-        guard !removed.isEmpty else {
-            return
-        }
+        var resolvedEvent = event
 
-        store(lane, for: location)
-
-        for item in removed {
-            item.onEnd(reason)
-            emit(.itemEnded(id: item.id, location: location, operation: item.operation, reason: reason))
-
-            diagnostics.log(
-                category: "RepositoryWriteQueue",
-                level: .info,
-                message: "排队的写操作没有执行",
-                fields: [
-                    DiagnosticEntry("operation", .public(item.operation.logName)),
-                    DiagnosticEntry("reason", .public(reason.category)),
-                ]
+        if
+            case .itemEnded(_, let location, let operation, let reason) = event,
+            let endedSlotID,
+            let explicitUUID = explicitItemIDs.removeValue(forKey: endedSlotID)
+        {
+            resolvedEvent = .itemEnded(
+                id: explicitUUID,
+                location: location,
+                operation: operation,
+                reason: reason
             )
         }
 
-        advance(location, after: nil)
+        emit(resolvedEvent)
     }
 
-    /// 发送指定仓库的通道状态变更事件。
-    private func emitLaneChanged(for location: RepositoryLocation) {
-        emit(.laneChanged(
-            location: location,
-            isIdle: isIdle(location),
-            hasUserWrite: hasUserWrite(in: location),
-            executingOperation: executing(in: location)?.operation
-        ))
-    }
-
-    /// 向回调与全部流消费者广播事件。
+    /// 向回调、内部观察者与全部流消费者广播事件。
     private func emit(_ event: WriteQueueEvent) {
         onChange?(event)
 
+        for observer in observers.values {
+            observer(event)
+        }
+
         for continuation in streamContinuations.values {
             continuation.yield(event)
+        }
+    }
+}
+
+// MARK: - WriteQueue Conversions
+
+extension EngineFFI {
+    /// 将 ``FfiWriteQueueReason`` 转为 ``WriteQueueReason``。
+    static func fromFFI(_ reason: FfiWriteQueueReason) -> WriteQueueReason {
+        switch reason {
+        case .user: .user
+        case .failure(let operation): .failure(fromFFI(operation))
+        case .closed: .closed
+        case .disconnected: .disconnected
+        case .changed: .changed
+        }
+    }
+}
+
+// MARK: - WriteQueueEventSinkBridge
+
+/// 将 Rust ``FfiWriteQueueEventSink`` 回调安全转发至 `@MainActor`。
+private final class WriteQueueEventSinkBridge: FfiWriteQueueEventSink, Sendable {
+    /// 主线程事件处理器。
+    private let handler: @MainActor @Sendable (WriteQueueEvent, String?, UInt32?) -> Void
+
+    /// 创建桥接监听器。
+    init(handler: @escaping @MainActor @Sendable (WriteQueueEvent, String?, UInt32?) -> Void) {
+        self.handler = handler
+    }
+
+    /// 接收 Rust 写队列事件并安全派发至主线程。
+    func onEvent(event: FfiWriteQueueEvent) {
+        let mapped: WriteQueueEvent
+        let executingID: String?
+        let endedSlotID: UInt32?
+
+        switch event {
+        // swiftformat:disable:next acronyms
+        case .laneChanged(let location, let isIdle, let hasUserWrite, let executingOperation, let executingId):
+            mapped = .laneChanged(
+                location: EngineFFI.fromFFI(location),
+                isIdle: isIdle,
+                hasUserWrite: hasUserWrite,
+                executingOperation: executingOperation.map(EngineFFI.fromFFI)
+            )
+            // swiftformat:disable:next acronyms
+            executingID = executingId
+            endedSlotID = nil
+
+        case .itemEnded(let id, let location, let operation, let reason):
+            let slotID = UInt32(id)
+            let resolvedUUID: UUID =
+                if let parsed = UUID(uuidString: id) {
+                    parsed
+                } else if let slotID {
+                    WriteQueueItem.synthesizedUUID(for: slotID)
+                } else {
+                    UUID()
+                }
+
+            mapped = .itemEnded(
+                id: resolvedUUID,
+                location: EngineFFI.fromFFI(location),
+                operation: EngineFFI.fromFFI(operation),
+                reason: EngineFFI.fromFFI(reason)
+            )
+            executingID = nil
+            endedSlotID = slotID
+        }
+
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                handler(mapped, executingID, endedSlotID)
+            }
+        } else {
+            Task { @MainActor [handler] in
+                handler(mapped, executingID, endedSlotID)
+            }
         }
     }
 }

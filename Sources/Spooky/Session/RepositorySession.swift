@@ -114,7 +114,7 @@ final class RepositorySession {
     var diffSnapshot: DiffSnapshot? = nil
 
     /// 当前文件和暂存侧的行选择，不进入偏好或窗口恢复。
-    let diffSelections = DiffSelectionStore()
+    let diffSelections: DiffSelectionStore
 
     /// 已观察的有效主题和着色选项。
     @ObservationIgnored
@@ -144,14 +144,16 @@ final class RepositorySession {
     /// Diff 失败显示在详情中，并保留可复制原文。
     var diffFailure: CoreFailure? = nil
 
-    /// 点击勾选框后的临时状态，刷新成功或失败后撤回。
-    var stagingOverrides: [StatusRowID: Bool] = [:]
+    /// 点击勾选框后的临时状态，刷新成功或失败后由 `engineHandle.staging` 自动撤回。
+    private(set) var stagingOverrides: [StatusRowID: Bool] = [:]
 
-    /// 本会话的暂存排在队列里或正在执行；这时新点的请求并进它，排进 ``queuedStaging``。
-    var staging = StagingPhase.idle
+    /// 本会话的暂存排在队列里或正在执行；由 `engineHandle.staging` 增量事件同步。
+    private(set) var staging = StagingPhase.idle
 
     /// 暂存排队或执行期间收到的请求，在同一个写操作里依次执行；失败或取消时一并丢弃。
-    var queuedStaging: [(entries: [StatusEntry], staged: Bool)] = []
+    var queuedStaging: [WorkingCopyStagingEngine.Request] {
+        engineHandle.staging.queued
+    }
 
     /// 列表多选使用的稳定标识。
     var selectedIDs: Set<StatusRowID> = []
@@ -411,7 +413,12 @@ final class RepositorySession {
         self.loadStatus = loadStatus ?? { try await makeRunner($0).status(collapsesUntrackedDirectories: true) }
         let activities = engine.activities
         self.engine = engine
-        engineHandle = engine.core.openRepositoryHandle()
+        let handle = engine.core.openRepositoryHandle()
+        engineHandle = handle
+        diffSelections = DiffSelectionStore(core: handle.diffSelections)
+        staging = handle.staging.phase
+        stagingOverrides = handle.staging.overrides
+
         mounts = RepositoryMountState(
             transport: transport,
             persistence: engine.persistence,
@@ -455,6 +462,16 @@ final class RepositorySession {
 
         // 回到的提交排得很靠后时，由窗口询问是否继续加载
         history.onSlowLookup = { [weak self] in self?.onConfirm?($0) }
+
+        // 将无头乐观暂存状态机变更同步至 `@Observable` 属性
+        handle.staging.onChange = { [weak self] event in
+            guard let self else { return }
+
+            if case .changed(let phase, let overrides) = event {
+                staging = phase
+                stagingOverrides = overrides
+            }
+        }
     }
 
 }
@@ -606,8 +623,9 @@ extension RepositorySession {
         generation += 1
         closeRepositoryViews()
 
-        // 窗口仍在时保留句柄和订阅，供它下次打开仓库使用
+        // 窗口仍在时保留句柄和订阅，供它下次打开仓库使用；关窗前先撤回暂存状态并经 `onChange` 同步
         if releasingHandle {
+            engineHandle.staging.withdraw()
             engineHandle.close()
         } else {
             engineHandle.detachRepository()
@@ -634,9 +652,6 @@ extension RepositorySession {
         diffSnapshot = nil
         diffFailure = nil
         contentHash = nil
-        stagingOverrides = [:]
-        staging = .idle
-        queuedStaging = []
         selectedIDs = []
         commitSubject = ""
         commitBody = ""

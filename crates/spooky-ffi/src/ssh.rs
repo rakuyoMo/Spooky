@@ -105,6 +105,17 @@ impl From<SshConnectionState> for FfiSshConnectionState {
     }
 }
 
+impl From<FfiSshConnectionState> for SshConnectionState {
+    fn from(state: FfiSshConnectionState) -> Self {
+        match state {
+            FfiSshConnectionState::Connecting => Self::Connecting,
+            FfiSshConnectionState::Connected => Self::Connected,
+            FfiSshConnectionState::Reconnecting => Self::Reconnecting,
+            FfiSshConnectionState::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 /// 远端连接体检、协议解析与基础设施故障细粒度分类的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum FfiSshErrorKind {

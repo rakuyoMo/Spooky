@@ -31,7 +31,7 @@ flowchart LR
 | **Stage 2** | Rust 工具链集成与首个 UniFFI PoC | **已完成** | PR [#233](https://github.com/rakuyoMo/Spooky/pull/233)（Go / No-Go 门禁通过，10 万文件与大 Diff 性能优于 Swift 基线） |
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
 | **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **已完成** | 10 个顺序 PR 全部合入 `main`：PR 1（[#246](https://github.com/rakuyoMo/Spooky/pull/246)）、PR 2（[#248](https://github.com/rakuyoMo/Spooky/pull/248)）、PR 3（[#250](https://github.com/rakuyoMo/Spooky/pull/250)）、PR 4（[#251](https://github.com/rakuyoMo/Spooky/pull/251)）、PR 5（[#252](https://github.com/rakuyoMo/Spooky/pull/252)）、PR 6（[#253](https://github.com/rakuyoMo/Spooky/pull/253)）、PR 7（[#254](https://github.com/rakuyoMo/Spooky/pull/254)）、PR 8（[#255](https://github.com/rakuyoMo/Spooky/pull/255)）、PR 9（[#256](https://github.com/rakuyoMo/Spooky/pull/256)）与 PR 10（[#257](https://github.com/rakuyoMo/Spooky/pull/257)，收尾验收） |
-| **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 进行中（4 / 9） | 拆分为 9 个顺序 PR 推进：PR 1（[#272](https://github.com/rakuyoMo/Spooky/pull/272)，SSH 主机配置、视图引用与诊断脱敏）、PR 2（[#273](https://github.com/rakuyoMo/Spooky/pull/273)，跨平台文件监听运行时）、PR 3（[#274](https://github.com/rakuyoMo/Spooky/pull/274)，跨平台语法高亮引擎与协调器）与 PR 4（[#277](https://github.com/rakuyoMo/Spooky/pull/277)，应用级无头引擎容器）已完成 |
+| **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | 进行中（5 / 9） | 拆分为 9 个顺序 PR 推进：PR 1（[#272](https://github.com/rakuyoMo/Spooky/pull/272)，SSH 主机配置、视图引用与诊断脱敏）、PR 2（[#273](https://github.com/rakuyoMo/Spooky/pull/273)，跨平台文件监听运行时）、PR 3（[#274](https://github.com/rakuyoMo/Spooky/pull/274)，跨平台语法高亮引擎与协调器）、PR 4（[#277](https://github.com/rakuyoMo/Spooky/pull/277)，应用级无头引擎容器）与 PR 5（仓库写队列、撤销栈、乐观暂存与 Diff 分块行选状态机）已完成 |
 | **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
 | **Stage 8** | Windows 测试、CI、打包签名、自动更新与官网 | 未开始 | 补齐持续交付与用户文档 |
@@ -399,7 +399,7 @@ PR 10 核心热路径（中位数与范围，单位 `ms`）：
 - **PR 2 / 9（[#273](https://github.com/rakuyoMo/Spooky/pull/273)，已完成）：跨平台文件监听运行时（Rust `notify`）** — 引入 `GPL-3.0` 兼容的 `notify 8.2.2`（`CC0-1.0`）在 `crates/spooky-core/src/watcher/` 统一封装 macOS FSEvents、Windows `ReadDirectoryChangesW` 与 Linux `inotify`，递归覆盖工作区、运行期新建子目录及链接工作树的外部 `.git` / `commondir`（自动祖先折叠），实现纯读取事件过滤、250 ms 零分配相对纳秒滑动防抖、双层同步停止门禁（非 macOS 显式 `unwatch` 及 Windows 通道栅栏确保同步释放目录句柄、严格零迟到回调）与仅失败时上报 `Private` 路径的结构化中文错误诊断；经 UniFFI 导出 `FfiFileWatcher` 并在 `SpookyServices` 实现 `RustFileWatcher: FileWatcherPort`，彻底移除 `SpookyMacAdapters` 的 `FSEventsFileWatcher` / `RepositoryFileMonitor` 及 `CoreServices` 直调，保持 `DeveloperPreferences.autoReloadKey` 语义不变并补齐 `crates/licenses/notify-LICENSE.txt`、关于窗口（`AboutDocument`）与双语 README 清单。
 - **PR 3 / 9（[#274](https://github.com/rakuyoMo/Spooky/pull/274)，已完成）：跨平台语法高亮引擎与协调器** — 引入与 `GPL-3.0` 兼容的 `syntect 5.3.0`（`MIT`，纯 Rust `fancy-regex 0.16.2` 后端）与 `two-face 0.5.3`（`MIT / Apache-2.0`，221 套扩展语法定义）落地 `crates/spooky-core/src/syntax/`，支持大小写无关语言名 / 别名 / 文件名 / 扩展名查找、`#!` 解释器行与 8 KiB 前缀多特征词法自动探测（`.h` C++ / Objective-C 判别、`20,000` 字符上限及严格 JSON 回退）、33 种 `SyntaxStyle` 作用域映射、512 行细粒度无锁工作窃取并行推测着色（64 行状态检查点收敛保证与单线程顺序解析逐 UTF-16 码元一致，保留 CRLF 末尾 CR）、紧凑 Little-Endian 平面缓冲区跨 FFI 导出，以及按快照指纹与规范语言做有界 LRU 去重、按视图作用域代际与 `FfiCancelToken` 实现非阻塞抢占取消的 `SyntaxHighlightCoordinator`；Swift 侧在 `SpookyDomain` 提供同名薄桥接与 `SyntaxStyle`，彻底移除 `SpookyMacAdapters` 的 `HighlightRuntime`、`HighlightSyntaxEngine`、`HighlightJS/` 与 `SpookyDomain` 的 `SyntaxEnginePort` / `HighlightMarkup` 及 `SpookyEngine/Syntax/`，并补齐 `crates/licenses/` 许可证文本（含 `two-face` 70 份上游语法声明）、关于窗口（`AboutDocument`）与双语 README 清单。
 - **PR 4 / 9（[#277](https://github.com/rakuyoMo/Spooky/pull/277)，已完成）：应用级无头引擎容器** — 在 `crates/spooky-core/src/engine/` 与 `crates/spooky-ffi/src/engine/` 建立应用级无头核心容器 `CoreEngine`（`FfiCoreEngine`）与无锁重入增量事件总线 `EngineEventBus`（`FfiEngineEvent`），经 UniFFI 回调端口桥接 `PersistencePort`（`PersistencePortBridge`）与 `SecretStorePort`（`SecretStorePortBridge`），遵守架构重构与数据迁移分离原则，保持 macOS 既有 `UserDefaults` 键名、钥匙串服务名与 `Application Support` 磁盘文件格式不变；统一迁入 `EngineSettingsStore`、`BookmarkEngine` / `BookmarkWorktreesEngine`、`UserProfilesEngine`（在 `Spooky` 建立薄 `@Observable` 桥接 `UserProfilesStore`，彻底清除视图与快捷操作中的 `@AppStorage(UserProfiles.key)` 与 `UserDefaults` 直读）、`ThemeEngine`（保留本地预设表使 `TextTheme.current(dark:)` 零跨 FFI 开销并兼容旧版 `LegacyBuiltinThemes` 退役与 `modified` 色内存补齐）、`CustomToolbarButtonEngine`、`ActivityArchive` / `ActivityBaselineArchive` / `ActivityEngine`、`HostingAccountsEngine` / `HostingAccountAuthService`（同账号并发 OAuth 续期串行化、迟到写回隔离与旧版纯文本令牌兼容）、`AccountGitCredentialsEngine`（作用域同步与 `erase` 令牌拒绝内存标记降级）、`PullRequestAssociations` / `PullRequestServices`、`BranchArchivingEngine`、`RemoteFetchTimesEngine` 与 `HostAliasRecordsEngine`（含 Windows 盘符隔离），并补齐对应 Rust 核心与 `SpookyEngineTests` 无头契约测试。
-- **PR 5 / 9（待开始）：仓库写队列、乐观暂存、Diff 分块行选与撤销栈引擎** — 迁入仓库级核心状态机：`WriteQueueEngine` / `RepositoryWriteQueue`（按仓库串行排队、前置 `can…` 复核与撤回、检出储藏轮次询问、失败与断线级联取消）、`WorkingCopyStagingEngine`（两段式乐观暂存）、`DiffSelectionEngine`（按块字节指纹复用行选区）与 `UndoHistoryEngine`（四类撤销关系与阻塞判定）。
+- **PR 5 / 9（已完成）：仓库写队列、撤销栈、乐观暂存与 Diff 分块行选状态机** — 在 `crates/spooky-core/src/engine/`、`crates/spooky-ffi/src/engine/` 与 `SpookyEngine` 落地仓库级核心状态机与桥接：`OperationDescriptor` 零 JSON 结构化描述符与 `RepositoryEngineHandle` / `RepositoryEventBus` 单窗口仓库句柄及惰性挂载无锁增量事件流、`WriteQueueEngine`（支持紧凑整数槽位纯寄存器标量 FFI 快路径、双刷新闸门后前置 `can…` 复核跳过与撤回、检出储藏 `AskingUser` 轮次挂起询问、自动获取让路、失败与断线级联取消及多窗口关闭隔离）、`RepositoryUndoEngine` / `UndoHistoryRegistry` / `UndoSteps`（四类撤销策略、进行中操作阻塞与合并 / 反转冲突停顿豁免、`TrashLog` / `PushLog` 可撤销性确认与回调标识回收，并经 `SpookyMacAdapters/Undo/UndoEngineBridge` 衔接快照结算与反向操作确认）、`WorkingCopyStagingEngine`（两段式乐观暂存、`Waiting` / `Running` 顺序合并、本会话暂存收尾窗口保持其余行可点与未刷新覆盖保留）及 `DiffSelectionEngine` / `DiffLineSelectionModel`（按完整补丁块原文字节指纹跨重载 FIFO 复用行选区与 `reconcile_packed` 紧凑小端平面二进制对齐协议）；`Spooky` 侧 `RepositoryWriteQueue`、`RepositoryUndoHistory` / `UndoSteps` 与 `DiffSelectionStore` 收口为薄 `@Observable` UI 桥接，并补齐 Rust 无延时门控测试与 `SpookyEngineTests` 桥接契约测试。
 - **PR 6 / 9（待开始）：无头仓库会话核心编排（连接生命周期、刷新轮询、工作区与历史读取）** — 在 Rust 建立 `RepositoryEngineHandle` 会话主状态机，统一编排仓库打开校验、SSH 连接状态订阅与断线重连恢复、文件监听与远端自适应轮询刷新（2 s / 10 s 与慢速退避）、`RepositoryAutoFetch`、工作区与 Diff 加载、提交草稿三模式状态机，以及历史分页、提交详情、文件视图、Reflog 与搜索补全缓存。
 - **PR 7 / 9（待开始）：仓库命令分派、可用性规则与协作子状态收敛** — 将 `Spooky/Session/` 其余跨平台命令与视图子状态迁入 Rust 会话句柄：统一结构化 `RepositoryCommand` 分派、全量 `can…` 操作可用性规则、工作区与引用 / 子模块 / 工作树 / LFS / 储藏 / 同步 / SVN / 改写历史 / 外部工具与 `EditingCopy` 编排，以及 `BranchesReviewState` 与 `RepositoryPullRequestState`（冲突状态缓存、CI/CD 轮询与日志展开生命周期）。
 - **PR 8 / 9（待开始）：macOS `@Observable` 薄绑定桥收口与 `SpookyEngine` 退役** — 将 `Spooky` 收敛为订阅 Rust 增量事件流与按需读取大对象句柄的薄 `@MainActor @Observable` 绑定桥与原生界面，退役过渡性的 Swift `SpookyEngine` target。
@@ -531,6 +531,37 @@ PR 1 核心热路径（中位数与范围，单位 `ms`）：
 - `Spooky.app` 整包：`116M → 120M`（文件总字节数 `120,464,938 → 125,323,504` bytes，`+4.63 MiB` / `+4.03%`）
 
 本机大仓库与大 Diff 用例每轮通过，服务器大仓库性能用例未启用。标准 `PerformanceTests` 的 6 万条历史与两项内存增量均与基线持平，10 万文件首屏与大 Diff 四项合计中位数优于基线；四大核心热路径整体显著提速（除书签树 JSON 重载位于 `4.1%` 噪声范围外，其余项耗时下降 `13.0%–99.1%`）。
+
+**PR 5 Release 实测（同机 A / B 对照）**
+
+1. **标准 `PerformanceTests`（Apple M5、macOS 27.3［`26C62`］、Xcode 27.3［`27C47`］，基线 `main` `a5e2d632`，`A / B / B / A / A / B` 交替 6 轮）：**
+
+| 指标 | 迁移前 | 迁移后 |
+|---|---:|---:|
+| 本机 10 万文件首屏 | `0.221 s`（`0.220–0.328 s`） | `0.187 s`（`0.154–0.291 s`，`−15.4%`） |
+| 本机 6 万条历史 | `11.048 s`（`9.304–13.051 s`） | `9.710 s`（`9.205–9.908 s`，`−12.1%`） |
+| 持有全部历史后的内存增量 | `21 MiB`（`21–26 MiB`） | `−11 MiB`（`−32–22 MiB`，不高于基线） |
+| 大 Diff 四项合计 | `32.75 ms`（`26.35–42.71 ms`） | `31.97 ms`（`30.89–49.42 ms`，`−2.4%`） |
+| 大 Diff 内存增量 | `20 MiB`（`20–20 MiB`） | `20 MiB`（`20–20 MiB`，持平） |
+
+大 Diff 单项中位数：解析 `9.13 ms → 9.78 ms`、按行补丁 `0.60 ms → 0.89 ms`、行内比较 `21.01 ms → 19.54 ms`、前像提取 `2.01 ms → 1.76 ms`。
+
+2. **仓库级四大状态机核心热路径（`A1 → B1 → B2 → A2` 交替，每方 2 轮预热 + 16 样本，中位数与范围，单位 `ms`）：**
+
+| 指标 | 迁移前 | 迁移后 | 对比 |
+|---|---:|---:|---:|
+| 5 万行大 Diff 首次块选区绑定（100 文件 / 1,000 块 / 50,000 行，`DiffSelectionStore.reconcile` × 20 轮） | `376.281`（`372.313–415.437`） | `339.309`（`334.880–358.073`） | `−9.8%`（`1.11×`） |
+| 5 万行大 Diff 块指纹重载复用（1,000 块中 50 块持活跃选区，999 块未改 + 1 块修改，`reconcile` 重载 × 50 轮） | `1137.159`（`1102.051–1188.373`） | `209.343`（`208.412–210.432`） | `−81.6%`（`5.43×`） |
+| 跨窗口写队列调度与可用性查询（10 仓库 × 40 轮排队 / 让路 / 取消 / 跳过 / 询问恢复 + 24,000 次状态读取） | `2.365`（`2.341–2.527`） | `1.908`（`1.824–1.967`） | `−19.3%`（`1.24×`） |
+| 3,000 变更列表乐观暂存勾选与三态渲染查询（× 50 轮） | `9.877`（`9.509–10.150`） | `9.174`（`8.940–9.509`） | `−7.1%`（`1.08×`） |
+| 撤销栈记录、移栈与菜单可用性判定（`RepositoryUndoHistory`） | `3.280`（`2.967–3.652`） | `3.209`（`3.069–3.632`） | `−2.2%`（`1.02×`） |
+
+3. **Release 包体积对比：**
+
+- `Spooky` 主可执行文件（`Contents/MacOS/Spooky`）：`40M → 41M`（`41,549,680 → 42,930,896` bytes，`+1.32 MiB` / `+3.32%`）
+- `Spooky.app` 整包：`120M → 124M`（文件总字节数 `125,316,168 → 129,069,299` bytes，`+3.58 MiB` / `+3.00%`）
+
+本机大仓库与大 Diff 用例每轮通过，服务器大仓库性能用例未启用。标准 `PerformanceTests` 的大 Diff 内存增量与基线持平，10 万文件首屏、6 万条历史与大 Diff 四项合计中位数均优于基线；仓库级全部 5 项核心热路径耗时均低于基线（`−2.2%` 至 `−81.6%`，其中 5 万行大 Diff 块指纹重载复用提速 `5.43×`，写队列跨 FFI 调度与查询较纯 Swift 基线提速 `1.24×`）。
 
 **验收标准：**
 

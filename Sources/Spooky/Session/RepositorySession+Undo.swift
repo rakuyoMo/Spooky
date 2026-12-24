@@ -19,49 +19,19 @@ extension RepositorySession {
             return .empty
         }
 
-        guard let entry = redo ? history.redoEntries.last : history.undoEntries.last else {
-            return !redo ? history.irreversibleOperation.map(UndoMenuState.irreversible) ?? .empty : .empty
-        }
+        let availabilityContext = HeadlessUndoAvailabilityContext(
+            isRemote: repository.host != nil,
+            isConnected: connectionState == .connected,
+            hasInterruptedWrite: interruptedWrite != nil,
+            hasUserWrite: hasUserWrite,
+            isRefreshing: isRefreshing,
+            inProgressOperation: context?.operation?.headlessAbortedOperation,
+            status: status,
+            peeledReferences: undoComparedReferences,
+            stashIDs: stashes.isLoaded ? stashes.entries.map(\.id) : nil
+        )
 
-        // 撤销放弃的正是仓库停着的那个操作时，进行中的操作不挡住它
-        let aborted: RepositoryOperationState? =
-            if !redo, case .inverse(_, _, _, let inverse) = entry.change {
-                inverse.abortedOperation
-            } else {
-                nil
-            }
-
-        // 用户发起的写操作（执行中或排队）与合并、变基等进行中的操作都要等它结束；只有自动获取在执行时它让路
-        let operation = context?.operation
-
-        let busy = hasUserWrite
-            || (operation != nil && operation != aborted)
-
-        if busy {
-            return .blocked(entry.operation, reason: .busy)
-        }
-
-        // 服务器断线时结果未知，重连后的完整刷新核对过才允许
-        if repository.host != nil, connectionState != .connected || interruptedWrite != nil {
-            return .blocked(entry.operation, reason: .disconnected)
-        }
-
-        // 反向操作的前提在执行时核对
-        guard case .snapshot(let before, let after, _) = entry.change else {
-            return .available(entry.operation)
-        }
-
-        // 仓库应处的状态：撤销时是操作后，重做时是操作前
-        let expected = redo ? before : after
-        let references = undoComparedReferences
-        let stashIDs = stashes.isLoaded ? stashes.entries.map(\.id) : nil
-
-        // 正在刷新时读到的可能还是写入前的状态，对不上时先当作忙碌
-        guard let status, expected.resembles(status: status, references: references, stashes: stashIDs) else {
-            return .blocked(entry.operation, reason: isRefreshing ? .busy : .changed)
-        }
-
-        return .available(entry.operation)
+        return history.menuState(redo: redo, context: availabilityContext)
     }
 
     /// 撤销最近一次操作：快照记录核对仓库仍是操作后的状态，再恢复成操作前，移进废纸篓的项移回原处；反向操作记录执行反向操作。
@@ -141,26 +111,27 @@ extension RepositorySession {
             // 反向操作带着专门的重做时用它代替原操作
             let redo = inverse.redo ?? action
 
+            let inverseContext = UndoInverseContext(
+                operation: entry.operation,
+                action: action,
+                target: target,
+                prepare: prepare
+            )
+
             // 新的反向操作在原操作之前读出，原操作成功后按推送结果核对再换上；重做与原操作记在 Activity 的同一页
             performGit(
                 { runner, output in
-                    let prepared = await PreparedInverse(prepare, runner: runner)
+                    let prepared = await PreparedInverseResult.prepare(prepare, runner: runner)
                     let log = PushLog()
                     try await prepared.perform(redo, runner: runner, output: output, pushes: log)
 
-                    switch prepared.confirmed(by: log) {
-                    case .inverse(let inverse):
-                        await history.finishRedo(
-                            entry,
-                            change: .inverse(prepare: prepare, action: action, target: target, inverse: inverse)
-                        )
-
-                    case .unchanged:
-                        await history.finishRedo(entry, change: nil)
-
-                    case .unavailable:
-                        await history.recordIrreversible(entry.operation)
-                    }
+                    await history.confirmAndFinishRedoInverse(
+                        entry: entry,
+                        context: inverseContext,
+                        prepared: prepared,
+                        trashLog: prepared.trashLog,
+                        pushLog: log
+                    )
                 },
                 operation: operation,
                 target: target,
@@ -208,27 +179,25 @@ extension RepositorySession {
             }
 
         case .inverse(let prepare):
+            let inverseContext = UndoInverseContext(
+                operation: operation,
+                action: action,
+                target: target,
+                prepare: prepare
+            )
+
             // 准备在操作之前读出撤销要用的内容，操作成功后按准备与推送的结果登记
             return { runner, output in
-                let prepared = await PreparedInverse(prepare, runner: runner)
+                let prepared = await PreparedInverseResult.prepare(prepare, runner: runner)
                 let log = PushLog()
                 try await prepared.perform(action, runner: runner, output: output, pushes: log)
 
-                switch prepared.confirmed(by: log) {
-                case .inverse(let inverse):
-                    await history.record(
-                        RepositoryUndoEntry(
-                            operation: operation,
-                            change: .inverse(prepare: prepare, action: action, target: target, inverse: inverse)
-                        )
-                    )
-
-                case .unchanged:
-                    break
-
-                case .unavailable:
-                    await history.recordIrreversible(operation)
-                }
+                await history.confirmAndRecordInverse(
+                    context: inverseContext,
+                    prepared: prepared,
+                    trashLog: prepared.trashLog,
+                    pushLog: log
+                )
             }
 
         case .reversible:
@@ -312,220 +281,38 @@ extension RepositorySession {
             let undo = RepositoryUndo(runner: runner)
             let before = try? await undo.capture()
             let log = TrashLog()
+            let steps = UndoSteps()
 
-            let recording = SnapshotRecording(
+            let snapshotContext = UndoSnapshotContext(
+                defaultOperation: operation,
                 action: action,
-                operation: operation,
                 target: target,
-                asksToStash: asksToStash,
-                steps: UndoSteps(),
-                undo: undo
+                asksToStash: asksToStash
             )
 
             do {
                 var context = output
-                context.steps = recording.steps
+                context.steps = steps
                 try await action(runner.recording(trash: log), context)
             } catch {
                 // 停在冲突上的反转以失败结束，同样记成放弃它的反向操作，失败照常报告
-                if before != nil, let entry = await recording.stopped() {
-                    await history.record(entry)
-                }
+                await history.finalizeSnapshotFailure(
+                    runner: runner,
+                    context: snapshotContext,
+                    beforeCaptured: before != nil,
+                    steps: steps
+                )
 
                 throw error
             }
 
-            guard let entries = await recording.entries(before: before, trashed: log.items) else {
-                await history.recordIrreversible(recording.resolvedOperation)
-                return
-            }
-
-            for entry in entries {
-                await history.record(entry)
-            }
-        }
-    }
-}
-
-// MARK: - SnapshotRecording
-
-/// 一次按快照记录撤销的写操作：结束后把前后状态与中间单独记下的状态切成各步撤销记录。
-private struct SnapshotRecording {
-    /// 写操作本身，停在冲突上的合并与反转重做时再执行它。
-    let action: @Sendable (GitRunner, WriteContext) async throws -> Void
-
-    /// 写操作的结构化描述符。
-    let operation: OperationDescriptor
-
-    /// 写操作记在 Activity 的 Remote 页的对象，重做时记在同一页。
-    let target: ActivityTarget?
-
-    /// 撤销最后一步时工作区有已跟踪文件的改动，先询问是否储藏。
-    let asksToStash: Bool
-
-    /// 操作执行中对撤销记录的说明。
-    let steps: UndoSteps
-
-    /// 读取与核对仓库状态。
-    let undo: RepositoryUndo
-
-    /// 最后一步的操作描述符：操作改写过时用改写后的。
-    var resolvedOperation: OperationDescriptor {
-        steps.operation ?? operation
-    }
-
-    /// 操作成功结束后的撤销记录，按先后排列：没有改动仓库时为空，撤销不了时为 nil。
-    func entries(before: RepositoryState?, trashed: [TrashedItem]) async -> [RepositoryUndoEntry]? {
-        guard let before else {
-            return nil
-        }
-
-        // 停在进行中的状态时，只有停在冲突上的合并与反转能撤销
-        guard let after = try? await undo.capture() else {
-            guard steps.marks.isEmpty else {
-                return nil
-            }
-
-            return await stopped().map { [$0] }
-        }
-
-        // 废纸篓命令没有报告位置的项移不回来
-        guard trashed.allSatisfy({ $0.location != nil }) else {
-            return nil
-        }
-
-        return await split(from: before, to: after, trashed: trashed)
-    }
-
-    /// 合并或反转停在冲突上时的撤销记录：撤销是放弃它；重做时再执行一次原操作，再次停在冲突上不算失败。
-    func stopped() async -> RepositoryUndoEntry? {
-        guard let operation = try? await undo.stoppedOperation() else {
-            return nil
-        }
-
-        let action = action
-
-        let inverse = UndoInverse(
-            abortedOperation: operation,
-            undo: { runner, _ in try await RepositoryUndo(runner: runner).abort(operation) },
-            redo: { runner, output in
-                do {
-                    try await action(runner, output)
-                } catch {
-                    guard (try? await RepositoryUndo(runner: runner).stoppedOperation()) == operation else {
-                        throw error
-                    }
-                }
-            }
-        )
-
-        return RepositoryUndoEntry(
-            operation: resolvedOperation,
-            change: .inverse(prepare: { _ in inverse }, action: action, target: target, inverse: inverse)
-        )
-    }
-
-    /// 把前后状态按中间单独记下的状态切成各步，按先后排列；没有改动仓库的步不记，有一步撤销不了时为 nil。
-    private func split(
-        from before: RepositoryState,
-        to after: RepositoryState,
-        trashed: [TrashedItem]
-    ) async -> [RepositoryUndoEntry]? {
-        let marks = steps.marks
-        let middle = marks.compactMap(\.state)
-
-        // 中间有读不到的状态时撤销不了
-        guard middle.count == marks.count else {
-            return nil
-        }
-
-        let states = [before] + middle + [after]
-        let operations = marks.map(\.operation) + [resolvedOperation]
-        let bounds = [0] + marks.map(\.trashed) + [trashed.count]
-        var entries: [RepositoryUndoEntry] = []
-
-        for index in operations.indices where states[index] != states[index + 1] {
-            let items = Array(trashed[bounds[index] ..< bounds[index + 1]])
-
-            let restorable =
-                (try? await undo.canRestore(states[index], from: states[index + 1], trashed: items)) ?? false
-
-            guard restorable else {
-                return nil
-            }
-
-            entries.append(
-                RepositoryUndoEntry(
-                    operation: operations[index],
-                    change: .snapshot(before: states[index], after: states[index + 1], trashed: items),
-                    asksToStash: asksToStash && index == operations.count - 1
-                )
+            await history.finalizeSnapshotSuccess(
+                runner: runner,
+                context: snapshotContext,
+                before: before,
+                steps: steps,
+                trashed: log.items
             )
-        }
-
-        return entries
-    }
-}
-
-// MARK: - PreparedInverse
-
-/// 在原操作之前执行准备闭包的结果，原操作成功后据此登记。
-private enum PreparedInverse {
-    /// 读出了反向操作。
-    case inverse(UndoInverse)
-
-    /// 这次操作不改动要撤销的内容。
-    case unchanged
-
-    /// 准备失败，这次操作撤销不了。
-    case unavailable
-
-    /// 执行准备闭包；失败不抛出，原操作照常执行。
-    init(_ prepare: @Sendable (GitRunner) async throws -> UndoInverse?, runner: GitRunner) async {
-        do {
-            self = try await prepare(runner).map(Self.inverse) ?? .unchanged
-        } catch {
-            self = .unavailable
-        }
-    }
-
-    /// 执行原操作：推送的逐条结果记进 `log`；反向操作带着废纸篓记录时，原操作移进废纸篓的项记进它。
-    func perform(
-        _ action: @Sendable (GitRunner, WriteContext) async throws -> Void,
-        runner: GitRunner,
-        output: WriteContext,
-        pushes log: PushLog
-    ) async throws {
-        let trashLog: TrashLog? =
-            if case .inverse(let inverse) = self {
-                inverse.trashLog
-            } else {
-                nil
-            }
-
-        try await action(runner.recording(trash: trashLog, pushes: log), output)
-    }
-
-    /// 原操作结束后核对：移进废纸篓的项有的不知道位置时撤销不了；反向操作要撤销的是推送新建的引用时，
-    /// 推送确实新建了它才保留，已是最新算作没有改动，更新了远端已有的引用或没有推送它都撤销不了。
-    func confirmed(by log: PushLog) -> Self {
-        guard case .inverse(let inverse) = self else {
-            return self
-        }
-
-        // 废纸篓命令没有报告位置的项移不回来
-        if let trashed = inverse.trashLog?.items, trashed.contains(where: { $0.location == nil }) {
-            return .unavailable
-        }
-
-        guard let pushed = inverse.pushedReference else {
-            return self
-        }
-
-        switch log.result(of: pushed.reference, on: pushed.remote) {
-        case .created: return self
-        case .upToDate: return .unchanged
-        case .updated, nil: return .unavailable
         }
     }
 }

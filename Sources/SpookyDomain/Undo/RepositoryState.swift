@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - RepositoryUndoError
 
@@ -139,70 +140,50 @@ public struct RepositoryState: Sendable, Equatable {
         references: [String: String]?,
         stashes: [String]?
     ) -> Bool {
-        let headBranch = status.branch.head.map { "refs/heads/" + $0 }
-
-        guard
-            headBranch == self.headBranch,
-            status.branch.oid == head,
-            Self.listedEntries(status.entries, match: entries)
-        else { return false }
-
-        if let references, references != peeledReferences {
-            return false
-        }
-
-        if let stashes, stashes != self.stashes.map(\.id) {
-            return false
-        }
-
-        return true
+        ffiUndoStateResembles(
+            expected: makeFFIState(),
+            status: Self.makeFFIStatus(status),
+            peeledReferences: references,
+            stashes: stashes
+        )
     }
 }
 
 // MARK: - Private
 
 extension RepositoryState {
-    /// 界面读到的条目与记下的条目是否一致：界面把整个未跟踪的目录记成一个以 “/” 结尾的条目，记下的状态逐个列出其中的文件。
-    ///
-    /// 未跟踪以外的条目逐一相同；每个记下的未跟踪文件都落在界面的某个未跟踪条目里，界面的每个未跟踪条目也都对应着记下的文件。
-    private static func listedEntries(_ listed: [StatusEntry], match recorded: [StatusEntry]) -> Bool {
-        let isUntracked = { (entry: StatusEntry) in entry.kind == .untracked }
+    /// 转换为供 `ffiUndoStateResembles` 使用的 Rust FFI 工作区状态。
+    private static func makeFFIStatus(_ status: WorkingCopyStatus) -> FfiWorkingCopyStatus {
+        let branch = FfiBranchStatus(
+            head: status.branch.head,
+            oid: status.branch.oid,
+            upstream: status.branch.upstream,
+            ahead: UInt64(max(0, status.branch.ahead)),
+            behind: UInt64(max(0, status.branch.behind))
+        )
 
-        guard listed.filter({ !isUntracked($0) }) == recorded.filter({ !isUntracked($0) }) else {
-            return false
-        }
-
-        let listedPaths = Set(listed.filter(isUntracked).map(\.path))
-        var covered: Set<String> = []
-
-        for file in recorded where isUntracked(file) {
-            guard let path = coveringPath(of: file.path, in: listedPaths) else { return false }
-
-            covered.insert(path)
-        }
-
-        return covered == listedPaths
+        return FfiWorkingCopyStatus(
+            branch: branch,
+            entries: status.entries.map(\.ffiValue)
+        )
     }
 
-    /// 界面上覆盖这个未跟踪文件的条目：文件自身，或它某一级上层目录的条目；嵌套的仓库两边都是同一个目录条目。
-    private static func coveringPath(of path: String, in listed: Set<String>) -> String? {
-        if listed.contains(path) {
-            return path
-        }
-
-        // 由浅到深逐级取上层目录，目录条目以 “/” 结尾
-        var index = path.startIndex
-
-        while let slash = path[index...].firstIndex(of: "/") {
-            let directory = String(path[...slash])
-
-            if listed.contains(directory) {
-                return directory
-            }
-
-            index = path.index(after: slash)
-        }
-
-        return nil
+    /// 转换为供 `ffiUndoStateResembles` 使用的 Rust FFI 仓库状态快照。
+    private func makeFFIState() -> FfiRepositoryState {
+        FfiRepositoryState(
+            headBranch: headBranch,
+            head: head,
+            references: references,
+            peeledReferences: peeledReferences,
+            branchSettings: branchSettings.map {
+                FfiBranchSetting(branch: $0.branch, key: $0.key, value: $0.value)
+            },
+            stashes: stashes.map {
+                FfiStashRecord(id: $0.id, message: $0.message, untracked: $0.untracked)
+            },
+            index: index,
+            worktree: worktree,
+            entries: entries.map(\.ffiValue)
+        )
     }
 }

@@ -792,6 +792,9 @@ pub struct ActivityEntry {
     /// 当前生命周期状态。
     pub status: ActivityStatus,
 
+    /// 是否在写队列等待阶段即被取消或跳过（用于侧边栏临时留存显示）。
+    pub ended_while_waiting: bool,
+
     /// 标准输出字节。
     pub stdout: Vec<u8>,
 
@@ -831,6 +834,7 @@ impl ActivityEntry {
             started,
             ended: None,
             status: ActivityStatus::Running,
+            ended_while_waiting: false,
             stdout: Vec::new(),
             stderr: Vec::new(),
         }
@@ -849,6 +853,7 @@ impl ActivityEntry {
             started: record.started,
             ended: None,
             status: record.status,
+            ended_while_waiting: false,
             stdout: record.stdout,
             stderr: record.stderr,
         }
@@ -907,6 +912,9 @@ impl ActivityEngine {
 
     /// Remote 记录持久化保留时长（7 天，秒）。
     pub const RETENTION_SECS: f64 = 7.0 * 24.0 * 60.0 * 60.0;
+
+    /// 侧边栏活动区已结束条目留存时长（秒）。
+    pub const SIDEBAR_LINGERING_SECS: f64 = 4.0;
 
     /// 创建跨窗口活动引擎。
     pub fn new(
@@ -1041,6 +1049,97 @@ impl ActivityEngine {
         }
 
         self.emit_changed();
+    }
+
+    /// 标记等待中的记录在排队阶段即已结束（不写磁盘归档），并广播变更通知。
+    pub fn finish_waiting(&self, id: &str, status: ActivityStatus, ended_unix_secs: f64) {
+        {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            let Some(item) = guard.items.iter_mut().find(|item| item.id == id) else {
+                return;
+            };
+
+            item.ended_while_waiting = true;
+            item.status = status;
+            item.ended = Some(ended_unix_secs);
+        }
+
+        self.emit_changed();
+    }
+
+    /// 等待中的记录轮到开始执行时切入运行态，并更新实际开始时间戳。
+    pub fn mark_running(&self, id: &str, started_unix_secs: f64) {
+        {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            let Some(item) = guard.items.iter_mut().find(|item| item.id == id) else {
+                return;
+            };
+
+            item.status = ActivityStatus::Running;
+            item.started = started_unix_secs;
+            item.ended_while_waiting = false;
+        }
+
+        self.emit_changed();
+    }
+
+    /// 从内存中移除指定 `id` 的条目（用于不保留记录的写操作开始执行时移除排队占位）。
+    pub fn remove(&self, id: &str) -> bool {
+        let removed = {
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            if let Some(index) = guard.items.iter().position(|item| item.id == id) {
+                guard.items.remove(index);
+                true
+            } else {
+                false
+            }
+        };
+
+        if removed {
+            self.emit_changed();
+        }
+
+        removed
+    }
+
+    /// 筛选并排序侧边栏活动区应显示的条目 ID（对齐 `SidebarActivityView.items`）。
+    pub fn sidebar_item_ids(
+        &self,
+        repository: &EngineRepositoryLocation,
+        now_unix_secs: f64,
+    ) -> Vec<String> {
+        let guard = self.state.lock().expect("activity lock poisoned");
+        let mut non_waiting = Vec::new();
+        let mut waiting = Vec::new();
+
+        for item in &guard.items {
+            if item.is_restored || item.repository.as_ref() != Some(repository) {
+                continue;
+            }
+
+            if item.status == ActivityStatus::Waiting {
+                waiting.push(item.id.clone());
+                continue;
+            }
+
+            if item.kind != ActivityKind::Remote && !item.ended_while_waiting {
+                continue;
+            }
+
+            let within_lingering = item
+                .ended
+                .is_none_or(|ended| now_unix_secs < ended + Self::SIDEBAR_LINGERING_SECS);
+
+            if within_lingering {
+                non_waiting.push(item.id.clone());
+            }
+        }
+
+        non_waiting.extend(waiting.into_iter().rev());
+        non_waiting
     }
 
     /// 清除指定分页下已结束的记录，保留进行中记录；Remote 记录同时删除归档文件。
@@ -1291,4 +1390,106 @@ fn current_unix_secs() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_item_ids_filters_and_orders_waiting_and_lingering_entries() {
+        let engine = ActivityEngine::new(None, None, None);
+        let repo = EngineRepositoryLocation::local("/tmp/repo-a");
+        let other_repo = EngineRepositoryLocation::local("/tmp/repo-b");
+
+        // 1. 插入的等待条目（先插的先轮到，应出现在 waiting 段落最前面）。
+        let mut w1 = ActivityEntry::new(
+            ActivityKind::Repository,
+            Some(repo.clone()),
+            None,
+            None,
+            100.0,
+        );
+        w1.status = ActivityStatus::Waiting;
+        let w1_id = w1.id.clone();
+
+        let mut w2 =
+            ActivityEntry::new(ActivityKind::Remote, Some(repo.clone()), None, None, 101.0);
+        w2.status = ActivityStatus::Waiting;
+        let w2_id = w2.id.clone();
+
+        // 2. 进行中与刚结束的 Remote 条目。
+        let remote_finished =
+            ActivityEntry::new(ActivityKind::Remote, Some(repo.clone()), None, None, 102.0);
+        let remote_finished_id = remote_finished.id.clone();
+
+        let remote_expired =
+            ActivityEntry::new(ActivityKind::Remote, Some(repo.clone()), None, None, 90.0);
+        let remote_expired_id = remote_expired.id.clone();
+
+        // 3. 其它仓库、恢复条目与运行中的 Repository 条目应被过滤。
+        let mut restored =
+            ActivityEntry::new(ActivityKind::Remote, Some(repo.clone()), None, None, 103.0);
+        restored.is_restored = true;
+
+        let running_repo = ActivityEntry::new(
+            ActivityKind::Repository,
+            Some(repo.clone()),
+            None,
+            None,
+            104.0,
+        );
+        let other = ActivityEntry::new(ActivityKind::Remote, Some(other_repo), None, None, 105.0);
+
+        // 4. 在队列等待阶段被取消的 Repository 条目应在留存时间内显示。
+        let mut cancelled_waiting = ActivityEntry::new(
+            ActivityKind::Repository,
+            Some(repo.clone()),
+            None,
+            None,
+            106.0,
+        );
+        cancelled_waiting.status = ActivityStatus::Waiting;
+        let cancelled_waiting_id = cancelled_waiting.id.clone();
+
+        engine.insert(w1);
+        engine.insert(w2);
+        engine.insert(remote_expired);
+        engine.insert(remote_finished);
+        engine.insert(restored);
+        engine.insert(running_repo);
+        engine.insert(other);
+        engine.insert(cancelled_waiting);
+
+        engine.finish(&remote_expired_id, ActivityStatus::Finished, Some(100.0));
+        engine.finish(&remote_finished_id, ActivityStatus::Finished, Some(107.0));
+        engine.finish_waiting(&cancelled_waiting_id, ActivityStatus::Cancelled, 108.0);
+
+        // 在 109.0 秒时：100.0 + 4.0 = 104.0 已过期；107.0 与 108.0 仍在留存窗口内。
+        let ids = engine.sidebar_item_ids(&repo, 109.0);
+        assert_eq!(
+            ids,
+            vec![
+                cancelled_waiting_id.clone(),
+                remote_finished_id.clone(),
+                w1_id.clone(),
+                w2_id.clone(),
+            ]
+        );
+
+        // mark_running 使 w1 脱离 waiting 并刷新开始时间；对 Repository 类型随后不再列在侧边栏。
+        engine.mark_running(&w1_id, 110.0);
+        let w1_entry = engine
+            .items()
+            .into_iter()
+            .find(|item| item.id == w1_id)
+            .expect("w1");
+        assert_eq!(w1_entry.status, ActivityStatus::Running);
+        assert_eq!(w1_entry.started, 110.0);
+        assert!(!w1_entry.ended_while_waiting);
+
+        // remove 移除条目。
+        assert!(engine.remove(&w1_id));
+        assert!(!engine.remove(&w1_id));
+    }
 }
