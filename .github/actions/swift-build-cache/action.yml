@@ -1,6 +1,20 @@
 name: 缓存 Swift 编译产物
 description: 在同一 CI job 的多次运行之间复用 Swift Build 的增量编译产物
 
+inputs:
+  use-local-cache:
+    description: 是否改用自托管 Tart VM 的宿主机本地缓存（跳过 GitHub 云端 actions/cache）
+    required: false
+    default: 'false'
+
+outputs:
+  cache-key:
+    description: Swift 编译产物缓存键（供本地缓存保存步骤复用）
+    value: ${{ steps.cache.outputs.key }}
+  cache-hit:
+    description: Swift 编译产物缓存是否精确命中
+    value: ${{ steps.local-cache.outputs.cache-hit || steps.remote-cache.outputs.cache-hit }}
+
 runs:
   using: composite
   steps:
@@ -18,18 +32,34 @@ runs:
         # 构建产物记录检出目录的绝对路径，只在同一路径下复用。
         workspace="$(pwd -P)"
         fingerprint="$(printf '%s\n' "$xcode_version" "$sdk_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
-        echo "prefix=swift-build-v1-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$fingerprint-$PACKAGE_INPUTS" >> "$GITHUB_OUTPUT"
+        prefix="swift-build-v1-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$fingerprint-$PACKAGE_INPUTS"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
 
         # 只改文档或官网时，继续使用同一份编译缓存；crates 变动会影响经 FFI 链接的静态库。
         source_trees="$(git rev-parse HEAD:Sources HEAD:Tests HEAD:crates | paste -sd '-' -)"
         echo "source-trees=$source_trees" >> "$GITHUB_OUTPUT"
+        echo "key=${prefix}-${source_trees}" >> "$GITHUB_OUTPUT"
 
         # 全新检出会更新文件时间，Swift Build 按文件内容判断需要重做的构建任务。
         echo 'FileSystemMode=checksum-only' >> "$GITHUB_ENV"
 
+    - name: 恢复本地 Swift 编译缓存
+      id: local-cache
+      if: inputs.use-local-cache == 'true'
+      shell: bash
+      run: |
+        ./scripts/ci/local-cache.sh restore \
+          --bucket "swift-build-$GITHUB_JOB" \
+          --key "${{ steps.cache.outputs.key }}" \
+          --restore-prefix "${{ steps.cache.outputs.prefix }}-" \
+          --base "$PWD" \
+          --output-key cache-hit
+
     - name: 恢复和保存构建缓存
+      id: remote-cache
+      if: inputs.use-local-cache != 'true'
       uses: actions/cache@v6
       with:
         path: .build/out
-        key: ${{ steps.cache.outputs.prefix }}-${{ steps.cache.outputs.source-trees }}
+        key: ${{ steps.cache.outputs.key }}
         restore-keys: ${{ steps.cache.outputs.prefix }}-

@@ -55,8 +55,10 @@ jobs:
       - name: 发布检查
         run: ./scripts/release/check-release.sh --title "$PR_TITLE" --base "${MERGE_COMMIT_SHA}^" >> "$GITHUB_ENV"
 
-      - name: 安装 mise
+      - name: 准备 mise 与 Rust 工具链
         uses: jdx/mise-action@v4
+        with:
+          cache: ${{ vars.SPOOKY_MACOS_SELF_HOSTED != 'true' }}
 
       # 缺少签名密钥时不发布不能自动安装的版本
       - name: 检查更新签名配置
@@ -69,14 +71,34 @@ jobs:
           fi
 
       # 只读恢复 SwiftPM 与 Cargo 依赖缓存，不恢复任何编译产物（target、Generated、.build/out），保持发布包 100% 干净编译
-      - name: 恢复 SwiftPM 依赖缓存
+      - name: 恢复本地 SwiftPM 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --restore-prefix "swiftpm-${{ runner.os }}-" \
+            --base "$HOME"
+
+      - name: 恢复本地 Cargo 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket cargo-registry \
+            --key "cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}" \
+            --restore-prefix "cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-" \
+            --base "$HOME"
+
+      - name: 恢复云端 SwiftPM 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED != 'true'
         uses: actions/cache/restore@v6
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      - name: 恢复 Cargo 依赖缓存
+      - name: 恢复云端 Cargo 依赖缓存
+        if: vars.SPOOKY_MACOS_SELF_HOSTED != 'true'
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -86,7 +108,7 @@ jobs:
           key: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: 打包
+      - name: 构建并打包 App
         run: scripts/ci/measure-build.sh mise run bundle
 
       # App 读标为 latest 的 Release 上的更新清单，pre-release 不能标为 latest，所以这一份总在最新的稳定版上；

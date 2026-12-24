@@ -47,7 +47,8 @@ jobs:
       macos-build-runner: ${{ steps.runner.outputs.macos-build-runner }}
 
     steps:
-      - uses: actions/checkout@v7
+      - name: 检出代码
+        uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
@@ -92,13 +93,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
+      - name: 检出代码
+        uses: actions/checkout@v7
 
-      - uses: ./.github/actions/setup-rust
+      - name: 安装 Rust 工具链
+        uses: ./.github/actions/setup-rust
         with:
           components: rustfmt,clippy
 
-      - name: 缓存 Rust 依赖与编译产物
+      - name: Rust 依赖与编译缓存
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
@@ -118,10 +121,21 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - name: 检出代码
+        uses: actions/checkout@v7
 
-      # SwiftPM 把依赖的 Git 镜像和下载过的二进制存进共享缓存，恢复后解析依赖直接取用，不再每次从 GitHub Release 下载
-      - name: 缓存 SwiftPM 依赖
+      # 自托管 Tart VM 经宿主机共享目录恢复 SwiftPM 依赖，零公网传输；GitHub 托管机走云端 actions/cache
+      - name: 恢复本地 SwiftPM 依赖缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --restore-prefix "swiftpm-${{ runner.os }}-" \
+            --base "$HOME"
+
+      - name: 缓存云端 SwiftPM 依赖
+        if: needs.detect.outputs.use-self-hosted-macos != 'true'
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/org.swift.swiftpm
@@ -137,7 +151,17 @@ jobs:
           swift_hash="$(printf '%s\n' "$swift_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
           echo "swift-hash=$swift_hash" >> "$GITHUB_OUTPUT"
 
-      - name: 缓存 SwiftLint 插件构建产物
+      - name: 恢复本地 SwiftLint 插件缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket swift-lint-plugin \
+            --key "swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-${{ hashFiles('Package.resolved') }}" \
+            --restore-prefix "swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-" \
+            --base "$PWD"
+
+      - name: 缓存云端 SwiftLint 插件构建产物
+        if: needs.detect.outputs.use-self-hosted-macos != 'true'
         uses: actions/cache@v6
         with:
           path: .build
@@ -182,6 +206,23 @@ jobs:
       - name: 检查 Swift 代码规范
         run: swift package --allow-writing-to-package-directory format --lint --paths Sources --paths Tests --paths Package.swift
 
+      - name: 保存本地缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh save \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --base "$HOME" \
+            --keep 2 \
+            Library/Caches/org.swift.swiftpm
+
+          ./scripts/ci/local-cache.sh save \
+            --bucket swift-lint-plugin \
+            --key "swift-lint-plugin-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plugin-key.outputs.swift-hash }}-${{ hashFiles('Package.resolved') }}" \
+            --base "$PWD" \
+            --keep 2 \
+            .build
+
   test:
     name: 测试
     needs: [detect, rust-lint, swift-lint]
@@ -198,32 +239,51 @@ jobs:
     timeout-minutes: 35
 
     steps:
-      - uses: actions/checkout@v7
+      - name: 检出代码
+        uses: actions/checkout@v7
 
       # GitHub 托管机固定 Xcode 版本；自托管 Tart VM 使用镜像内 xcode-select 指定的 Xcode
       - name: 固定 GitHub 托管机 Xcode 版本
         if: needs.detect.outputs.use-self-hosted-macos != 'true'
         run: echo "DEVELOPER_DIR=$GITHUB_HOSTED_DEVELOPER_DIR" >> "$GITHUB_ENV"
 
-      - name: 缓存 SwiftPM 依赖
+      - name: 恢复本地 SwiftPM 依赖缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --restore-prefix "swiftpm-${{ runner.os }}-" \
+            --base "$HOME"
+
+      - name: 缓存云端 SwiftPM 依赖
+        if: needs.detect.outputs.use-self-hosted-macos != 'true'
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      - uses: jdx/mise-action@v4
+      # 自托管 Tart VM 镜像已预装 mise 与 Rust 工具链，关闭云端缓存避免无谓网络传输
+      - name: 准备 mise 与 Rust 工具链
+        uses: jdx/mise-action@v4
+        with:
+          cache: ${{ needs.detect.outputs.use-self-hosted-macos != 'true' }}
 
-      - name: 缓存 Rust 依赖与编译产物
+      - name: Rust 依赖与编译缓存
         id: rust-cache
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
           cache-generated: ${{ env.INCREMENTAL_BUILD }}
+          use-local-cache: ${{ needs.detect.outputs.use-self-hosted-macos }}
 
-      - name: 缓存 Swift 编译产物
+      - name: Swift 编译缓存
+        id: swift-cache
         if: env.INCREMENTAL_BUILD == 'true'
         uses: ./.github/actions/swift-build-cache
+        with:
+          use-local-cache: ${{ needs.detect.outputs.use-self-hosted-macos }}
 
       # 需要运行 Rust 测试时，精确命中缓存且配置标记匹配时直接跳过 build-rust.sh 再跑 cargo test
       - name: 运行 Rust 测试
@@ -241,7 +301,7 @@ jobs:
 
       # 测试的输出接到管道上时攒成整块再写，日志里每行的时间不是测试结束的时间；事件流里每个事件都带着发生的时间
       # 这两个选项不列在 swift test 的帮助里；测试不给单项测试或等待设时间上限，卡死的测试由步骤超时结束
-      - name: 测试
+      - name: 运行 Swift 测试
         id: swift-test
         timeout-minutes: 30
         run: |
@@ -270,6 +330,43 @@ jobs:
             ${{ runner.temp }}/test-events.jsonl
             ${{ runner.temp }}/test-events-unmerged/
 
+      # 仅在测试全部通过后写入宿主机本地缓存；非增量构建（如 release PR）只保存依赖，不保存编译产物
+      - name: 保存本地缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh save \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --base "$HOME" \
+            --keep 2 \
+            Library/Caches/org.swift.swiftpm
+
+          ./scripts/ci/local-cache.sh save \
+            --bucket cargo-registry \
+            --key "${{ steps.rust-cache.outputs.cargo-cache-key }}" \
+            --base "$HOME" \
+            --keep 2 \
+            .cargo/registry/index \
+            .cargo/registry/cache \
+            .cargo/git/db
+
+          if [[ "$INCREMENTAL_BUILD" == "true" ]]; then
+            ./scripts/ci/local-cache.sh save \
+              --bucket "rust-target-$GITHUB_JOB" \
+              --key "${{ steps.rust-cache.outputs.target-cache-key }}" \
+              --base "$PWD" \
+              --keep 3 \
+              target \
+              Generated
+
+            ./scripts/ci/local-cache.sh save \
+              --bucket "swift-build-$GITHUB_JOB" \
+              --key "${{ steps.swift-cache.outputs.cache-key }}" \
+              --base "$PWD" \
+              --keep 3 \
+              .build/out
+          fi
+
   bundle:
     name: 打包
     needs: [detect, rust-lint, swift-lint]
@@ -284,38 +381,93 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v7
+      - name: 检出代码
+        uses: actions/checkout@v7
 
       # GitHub 托管机固定 Xcode 版本；自托管 Tart VM 使用镜像内 xcode-select 指定的 Xcode
       - name: 固定 GitHub 托管机 Xcode 版本
         if: needs.detect.outputs.use-self-hosted-macos != 'true'
         run: echo "DEVELOPER_DIR=$GITHUB_HOSTED_DEVELOPER_DIR" >> "$GITHUB_ENV"
 
-      - name: 缓存 SwiftPM 依赖
+      - name: 恢复本地 SwiftPM 依赖缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh restore \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --restore-prefix "swiftpm-${{ runner.os }}-" \
+            --base "$HOME"
+
+      - name: 缓存云端 SwiftPM 依赖
+        if: needs.detect.outputs.use-self-hosted-macos != 'true'
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      - uses: jdx/mise-action@v4
+      - name: 准备 mise 与 Rust 工具链
+        uses: jdx/mise-action@v4
+        with:
+          cache: ${{ needs.detect.outputs.use-self-hosted-macos != 'true' }}
 
-      - name: 缓存 Rust 依赖与编译产物
+      - name: Rust 依赖与编译缓存
         id: rust-cache
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}
           cache-generated: ${{ env.INCREMENTAL_BUILD }}
+          use-local-cache: ${{ needs.detect.outputs.use-self-hosted-macos }}
 
-      - name: 缓存 Swift 编译产物
+      - name: Swift 编译缓存
+        id: swift-cache
         if: env.INCREMENTAL_BUILD == 'true'
         uses: ./.github/actions/swift-build-cache
+        with:
+          use-local-cache: ${{ needs.detect.outputs.use-self-hosted-macos }}
 
       # 独立 job 拥有专属的 release 构建缓存命名空间，与 test 的 debug 缓存互不污染
-      - name: 打包
+      - name: 构建并打包 App
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
         run: scripts/ci/measure-build.sh mise run bundle
+
+      # 仅在打包成功后写入宿主机本地缓存；非增量构建（如 release PR）只保存依赖，不保存编译产物
+      - name: 保存本地缓存
+        if: needs.detect.outputs.use-self-hosted-macos == 'true'
+        run: |
+          ./scripts/ci/local-cache.sh save \
+            --bucket swiftpm \
+            --key "swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}" \
+            --base "$HOME" \
+            --keep 2 \
+            Library/Caches/org.swift.swiftpm
+
+          ./scripts/ci/local-cache.sh save \
+            --bucket cargo-registry \
+            --key "${{ steps.rust-cache.outputs.cargo-cache-key }}" \
+            --base "$HOME" \
+            --keep 2 \
+            .cargo/registry/index \
+            .cargo/registry/cache \
+            .cargo/git/db
+
+          if [[ "$INCREMENTAL_BUILD" == "true" ]]; then
+            ./scripts/ci/local-cache.sh save \
+              --bucket "rust-target-$GITHUB_JOB" \
+              --key "${{ steps.rust-cache.outputs.target-cache-key }}" \
+              --base "$PWD" \
+              --keep 3 \
+              target \
+              Generated
+
+            ./scripts/ci/local-cache.sh save \
+              --bucket "swift-build-$GITHUB_JOB" \
+              --key "${{ steps.swift-cache.outputs.cache-key }}" \
+              --base "$PWD" \
+              --keep 3 \
+              .build/out
+          fi
 
   windows:
     name: Windows 核心检查与测试
@@ -332,13 +484,15 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v7
+      - name: 检出代码
+        uses: actions/checkout@v7
 
-      - uses: ./.github/actions/setup-rust
+      - name: 安装 Rust 工具链
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy
 
-      - name: 缓存 Rust 依赖与编译产物
+      - name: Rust 依赖与编译缓存
         uses: ./.github/actions/rust-build-cache
         with:
           cache-target: ${{ env.INCREMENTAL_BUILD }}

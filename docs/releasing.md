@@ -33,7 +33,7 @@
    - 推送或开 PR 失败时，脚本删掉本机与远端的发布分支，更新说明留在工作区
 4. 标题以 `release:` 开头的 PR 由 “发布检查” workflow（运行在 `ubuntu-latest`）调用 `scripts/release/check-release.sh`（使用 Python 标准库 `plistlib` 解析 `Info.plist`）：核对标题格式、Info.plist 的版本号与标题一致、构建号比 `main` 增加 `1`、更新说明齐全、远端没有同名标签；改标题时也会重新检查
    - 仅改版本号 / 构建号与更新说明的 release PR，以及其合入 `main` 后的推送，在基准提交的 `main` CI 已通过时跳过重型 CI job
-5. 检查通过后合并 PR；“发布” workflow（开启 `SPOOKY_MACOS_SELF_HOSTED=true` 时运行在本机 Tart 临时 VM，否则回退 GitHub 托管机 `xcode-27`）对合并提交再做一次同样的检查，仅以只读方式恢复 SwiftPM 与 Cargo 依赖缓存并从空构建目录干净编译打包，然后：
+5. 检查通过后合并 PR；“发布” workflow（开启 `SPOOKY_MACOS_SELF_HOSTED=true` 时运行在本机 Tart 临时 VM 并以只读方式从宿主机本地共享目录恢复 SwiftPM 与 Cargo 依赖缓存，否则回退 GitHub 托管机 `xcode-27` 与云端依赖缓存）对合并提交再做一次同样的检查，不恢复任何编译产物并从空构建目录干净编译打包，然后：
    - 打包并压缩为 `Spooky-<版本号>.zip`，生成签名的更新清单，每种语言的更新说明都嵌在清单里
    - 同一次编译的调试符号压缩为 `Spooky.dSYM.zip`：发布的 App 去掉了可执行文件的符号表，崩溃报告里 Spooky 的栈帧只有地址，用它还原成函数名
    - 在合并提交上打标签 `v<版本号>`，创建同名的 GitHub Release：正文是这一版的 `en.md`，附上更新包、更新清单与调试符号；稳定版标为 latest，公测版与内测版标为 pre-release
