@@ -33,17 +33,43 @@ fail() {
     exit 1
 }
 
-# 读出 Info.plist 的一个键；第二个参数给出提交时读那个提交里的版本
+# 读出 Info.plist 的一个键；第二个参数给出提交时读那个提交里的版本。
+# 使用 Python 标准库 plistlib 解析，使脚本在 macOS 与 Linux runner 上行为一致。
 plist_value() {
     local key="$1"
     local commit="${2:-}"
 
-    if [[ -z "$commit" ]]; then
-        /usr/libexec/PlistBuddy -c "Print :$key" "$info_plist"
-        return
-    fi
+    python3 - "$info_plist" "$key" "$commit" <<'PY'
+import plistlib
+import subprocess
+import sys
 
-    git show "$commit:$info_plist" | plutil -extract "$key" raw -o - -
+info_plist, key, commit = sys.argv[1], sys.argv[2], sys.argv[3]
+
+try:
+    if commit:
+        raw = subprocess.check_output(
+            ["git", "show", f"{commit}:{info_plist}"],
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        with open(info_plist, "rb") as file:
+            raw = file.read()
+
+    plist = plistlib.loads(raw)
+except Exception:
+    sys.exit(1)
+
+if not isinstance(plist, dict) or key not in plist:
+    sys.exit(1)
+
+value = plist[key]
+
+if isinstance(value, bool) or not isinstance(value, (str, int)):
+    sys.exit(1)
+
+print(value)
+PY
 }
 
 # 1. 解析参数：本机直接给出版本号，PR 与发布工作流给出标题与基准提交

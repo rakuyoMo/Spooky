@@ -40,7 +40,17 @@ runs:
       env:
         CARGO_INPUTS: ${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh') }}
       run: |
-        echo "prefix=rust-target-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$CARGO_INPUTS" >> "$GITHUB_OUTPUT"
+        env_tag=""
+
+        # macOS 区分自托管 Tart VM 与 GitHub 托管机的 SDK 版本和工作目录，避免跨环境复用 target 或 Generated 产物。
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          sdk_version="$(xcrun --sdk macosx --show-sdk-build-version)"
+          workspace="$(pwd -P)"
+          env_hash="$(printf '%s\n' "$sdk_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
+          env_tag="-$env_hash"
+        fi
+
+        echo "prefix=rust-target-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB$env_tag-$CARGO_INPUTS" >> "$GITHUB_OUTPUT"
 
         # 只改文档、官网或 Swift 代码时，继续使用同一份 Rust 编译缓存。
         crates_tree="$(git rev-parse HEAD:crates)"
