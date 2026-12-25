@@ -6,8 +6,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::file_views::{FileContributor, TreeEntry};
+use crate::git::GitRunner;
 use crate::git::test_support::TempGitRepo;
-use crate::git::{GitRunner, LocalGitSettings};
 use crate::history::{
     CommitFileChange, CommitSignature, HistoryCommitIndex, HistoryPageRaw, HistoryQuerySpec,
     SignatureStatus, encode_history_records, parse_history_commits_indexed,
@@ -561,6 +561,8 @@ fn suggestions_cache_lifecycle_immediate_cancellation_and_file_lazy_load() {
     #[cfg(unix)]
     runtime().block_on(async {
         use std::os::unix::fs::PermissionsExt;
+
+        use crate::git::LocalGitSettings;
 
         let head = git_output(&runner, &["rev-parse", "HEAD"]).await;
         let head_prev = git_output(&runner, &["rev-parse", "HEAD~1"]).await;

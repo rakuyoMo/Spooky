@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::git::GitRunner;
-use crate::git::test_support::TempGitRepo;
+use crate::git::test_support::{TempGitRepo, strip_windows_verbatim_prefix};
 use crate::history::reflog::{REFLOG_RECORD_STRIDE, RepositoryReflog};
 use crate::references::worktrees::Worktree;
 use crate::runtime::{CancelToken, runtime};
@@ -358,7 +358,9 @@ fn submodule_single_flight_partial_failure_degradation_and_reset() {
         git_output(&upstream_runner, &["add", "lib.txt"]).await;
         git_output(&upstream_runner, &["commit", "-qm", "lib"]).await;
 
-        let upstream_path = upstream.path().to_string_lossy().into_owned();
+        let upstream_path = strip_windows_verbatim_prefix(upstream.path())
+            .to_string_lossy()
+            .replace('\\', "/");
 
         // 添加一个已检出子模块和一个指向不存在路径导致未初始化的子模块（验证单个子模块概览不影响整表）。
         git_output(
@@ -474,7 +476,9 @@ fn worktree_others_of_branch_map_and_handle_events() {
 
         let wt_holder = TempGitRepo::new();
         let wt_path = wt_holder.path().join("side");
-        let wt_path_str = wt_path.to_string_lossy().into_owned();
+        let wt_path_str = strip_windows_verbatim_prefix(&wt_path)
+            .to_string_lossy()
+            .replace('\\', "/");
         git_output(
             &runner,
             &["worktree", "add", "-q", "-b", "side", &wt_path_str],

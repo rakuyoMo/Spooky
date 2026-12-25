@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 use crate::file_views::FileHistoryFilterScope;
 use crate::git::GitRunner;
-use crate::git::test_support::TempGitRepo;
+use crate::git::test_support::{TempGitRepo, strip_windows_verbatim_prefix};
 use crate::history::{CommitFileChange, HistoryError, HistoryQuerySpec, RepositoryHistory};
 use crate::runtime::{CancelToken, runtime};
 
@@ -750,7 +750,9 @@ fn file_content_engine_handles_binary_with_raw_data_and_submodule_reason() {
         let sub = TempGitRepo::new();
         sub.write_file("lib.txt", b"lib\n");
         sub.commit_all("sub init");
-        let sub_url = sub.path().to_string_lossy().into_owned();
+        let sub_url = strip_windows_verbatim_prefix(sub.path())
+            .to_string_lossy()
+            .replace('\\', "/");
         git_output(
             &runner,
             &[
