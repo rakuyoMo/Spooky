@@ -59,6 +59,9 @@ public enum RepositoryEngineEvent: Sendable, Equatable {
     /// 引擎设置快照更新。
     case settingsChanged(EngineSettings)
 
+    /// 远端后台轮询周期到期，请求执行一次轻量工作区刷新。
+    case pollRefreshRequested(generation: Int, epoch: UInt64)
+
     /// 仓库引擎句柄已显式关闭并释放资源。
     case closed(generation: Int)
 }

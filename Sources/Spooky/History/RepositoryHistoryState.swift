@@ -253,6 +253,9 @@ final class RepositoryHistoryState {
     /// 引用快照与分支状态读完后调用，窗口据此检查自动归档。
     var onReferencesLoaded: (() -> Void)? = nil
 
+    /// 引用快照替换或清空时调用，会话据此向无头仓库引擎同步可用性摘要。
+    var onSnapshotChanged: ((ReferenceSnapshot?) -> Void)? = nil
+
     /// 打开 Compare Branches 时所选分支与基准分支的比较；没打开或所选不是单个本地分支时为 nil。
     var baseComparison: HistoryBaseComparison? = nil
 
@@ -414,6 +417,7 @@ extension RepositoryHistoryState {
         cancelLookupCheck()
         runner = nil
         snapshot = nil
+        onSnapshotChanged?(nil)
         branch = nil
         divergence = [:]
         conditions = [:]
@@ -820,6 +824,7 @@ extension RepositoryHistoryState {
     ) {
         let changed = self.snapshot != snapshot || branch?.oid != status.branch.oid
         self.snapshot = snapshot
+        onSnapshotChanged?(snapshot)
         branch = status.branch
         self.divergence = divergence
 

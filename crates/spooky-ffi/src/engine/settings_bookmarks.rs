@@ -180,6 +180,44 @@ impl From<EngineSettings> for FfiEngineSettings {
     }
 }
 
+impl From<FfiEngineSettings> for EngineSettings {
+    fn from(settings: FfiEngineSettings) -> Self {
+        Self {
+            history_page_size: settings.history_page_size,
+            diff_warning_kilobytes: settings.diff_warning_kilobytes,
+            diff_options: settings.diff_options.into(),
+            auto_fetch_interval: settings.auto_fetch_interval,
+            fetches_on_enter: settings.fetches_on_enter,
+            auto_updates_submodules: settings.auto_updates_submodules,
+            default_merge_diff_mode: settings.default_merge_diff_mode.into(),
+            auto_reloads_repository: settings.auto_reloads_repository,
+            offers_auto_stash: settings.offers_auto_stash,
+            stash_includes_untracked: settings.stash_includes_untracked,
+            warns_empty_commit: settings.warns_empty_commit,
+            omits_patch_prefixes: settings.omits_patch_prefixes,
+            shows_ignored_files: settings.shows_ignored_files,
+            shows_assume_unchanged_files: settings.shows_assume_unchanged_files,
+            shows_only_conflict_files: settings.shows_only_conflict_files,
+            fetch_all_remotes: settings.fetch_all_remotes,
+            fetch_prune: settings.fetch_prune,
+            fetch_submodules: settings.fetch_submodules,
+            pull_use_rebase: settings.pull_use_rebase,
+            pull_verify_signatures: settings.pull_verify_signatures,
+            push_options: settings.push_options.into(),
+            merge_options: settings.merge_options.into(),
+            confirmations: settings
+                .confirmations
+                .into_iter()
+                .map(|(kind, enabled)| (kind.into(), enabled))
+                .collect(),
+            stale_branch_months: settings.stale_branch_months,
+            warns_commit_comments: settings.warns_commit_comments,
+            strips_commit_comments: settings.strips_commit_comments,
+            adds_commit_sign_off: settings.adds_commit_sign_off,
+        }
+    }
+}
+
 /// 核心运行配置存储的 UniFFI 对象。
 #[derive(uniffi::Object)]
 pub struct FfiEngineSettingsStore {
@@ -191,6 +229,11 @@ impl FfiEngineSettingsStore {
     /// 包装已有存储句柄。
     pub(crate) fn from_inner(inner: Arc<EngineSettingsStore>) -> Arc<Self> {
         Arc::new(Self { inner })
+    }
+
+    /// 取出底层配置存储共享句柄。
+    pub(crate) fn inner(&self) -> &Arc<EngineSettingsStore> {
+        &self.inner
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - Connection
@@ -14,29 +15,21 @@ extension RepositorySession {
     ///   - base: 前台或后台的基础间隔。
     ///   - recentReads: 最近几次轮询的读取用时，每次从轮询开始算到它发起的刷新结束。
     nonisolated static func pollInterval(base: Duration, recentReads: [Duration]) -> Duration {
-        guard
-            recentReads.count >= pollReadWindow,
-            let shortest = recentReads.min()
-        else { return base }
-
-        return max(base, shortest * 5)
+        RepositoryEngineHandle.pollInterval(base: base, recentReads: recentReads)
     }
 
     /// 窗口重新激活后立即完整刷新一次；前后台切换重新计算下一次轮询时间。
     func setActive(_ active: Bool) {
-        let wasActive = isActive
         isActive = active
+        let outcome = engineHandle.setActive(active)
+        bumpEngineRevision()
 
-        guard let repository else {
-            return
-        }
-
-        if repository.host != nil {
+        if outcome.restartPolling, pollingTask == nil {
             startPolling()
         }
 
         // 应用激活与窗口成为主窗口会先后通知，只有从后台回到前台时刷新。
-        if active, !wasActive {
+        if outcome.triggerFullRefresh {
             refresh(full: true)
         }
     }
@@ -189,6 +182,7 @@ extension RepositorySession {
     /// - Parameter previous: 变化前的连接状态。
     func connectionStateChanged(from previous: RemoteConnectionState?) {
         engineHandle.updateConnectionState(connectionState)
+        bumpEngineRevision()
 
         // 关闭会话时置为 nil，不算断开
         guard
@@ -201,39 +195,43 @@ extension RepositorySession {
         engine.writeQueue.disconnected(repository)
     }
 
-    /// 轮询只读状态，任何失败都不重放写操作；两次轮询开始之间的间隔由 ``pollInterval(base:recentReads:)`` 决定，读取用时的记录只属于这一个轮询任务。
+    /// 轮询只读状态，任何失败都不重放写操作；轮询调度与退避间隔由 `engineHandle` 驱动。
     func startPolling() {
         pollingTask?.cancel()
-        let base = isActive
-            ? RemoteConnection.foregroundPollInterval
-            : RemoteConnection.backgroundPollInterval
+        engineHandle.stopRemotePolling()
+
+        guard repository?.host != nil else {
+            pollingTask = nil
+            return
+        }
+
+        let requests = engineHandle.pollRequests()
+        let request = generation
 
         pollingTask = Task { [weak self] in
-            let clock = ContinuousClock()
-            var started = clock.now
-            var reads: [Duration] = []
+            for await poll in requests {
+                guard let self, generation == request, !Task.isCancelled else {
+                    return
+                }
 
-            while !Task.isCancelled {
-                let interval = Self.pollInterval(base: base, recentReads: reads)
+                guard poll.generation == request, repository?.host != nil else {
+                    engineHandle.completePollRefresh(epoch: poll.epoch, didStartRefresh: false)
+                    continue
+                }
 
-                do { try await clock.sleep(until: started + interval) }
-                catch { return }
-
-                guard let self, repository?.host != nil else { return }
-
-                started = clock.now
-                guard connectionState == .connected else { continue }
-
-                // 等这次轮询发起的刷新结束，记下读取用时，只留最近几次；没有发起新的刷新时不记
                 let previous = refreshTask
                 autoReload()
 
-                guard let reading = refreshTask, reading != previous else { continue }
+                guard let reading = refreshTask, reading != previous else {
+                    engineHandle.completePollRefresh(epoch: poll.epoch, didStartRefresh: false)
+                    continue
+                }
 
                 await reading.value
-                reads.append(started.duration(to: clock.now))
-                reads = Array(reads.suffix(Self.pollReadWindow))
+                engineHandle.completePollRefresh(epoch: poll.epoch, didStartRefresh: true)
             }
         }
+
+        engineHandle.startRemotePolling()
     }
 }

@@ -57,11 +57,12 @@ final class RepositorySession {
     private(set) var repository: RepositoryLocation? = nil
 
     /// 最近一次成功读取的状态。
-    private(set) var status: WorkingCopyStatus? = nil
+    var status: WorkingCopyStatus? = nil
 
     /// 服务器连接状态，本机仓库为 nil；从已连上变为没连上时，这个仓库排着的写操作全部取消。
     var connectionState: RemoteConnectionState? = nil {
         didSet {
+            guard !isSyncingFromEngine else { return }
             connectionStateChanged(from: oldValue)
         }
     }
@@ -76,22 +77,26 @@ final class RepositorySession {
     private(set) var interruptedWrite: InterruptedWrite? = nil
 
     /// 写操作期间所有写入口共用锁定状态。
-    private(set) var isWriting = false
+    var isWriting = false
 
     /// 占用工作区的写操作执行期间，工作区换成的整页进度；其它写操作与没有写操作时为 nil。
-    private(set) var workspaceProgress: WorkspaceProgress? = nil
+    var workspaceProgress: WorkspaceProgress? = nil
 
     /// 标题草稿，失败时保留。
-    var commitSubject = ""
+    var commitSubject = "" {
+        didSet { handleCommitDraftDidSet(subjectChanged: commitSubject != oldValue) }
+    }
 
     /// 正文草稿，失败时保留。
-    var commitBody = ""
+    var commitBody = "" {
+        didSet { handleCommitDraftDidSet(bodyChanged: commitBody != oldValue) }
+    }
 
     /// 显式修补选项。
     var amend = false
 
     /// Git 返回的身份和进行中操作。
-    private(set) var context: WorkingCopyContext? = nil
+    var context: WorkingCopyContext? = nil
 
     /// 本机仓库的 SVN 远端与路径映射。
     var svnRemotes: [SVNRemote] = []
@@ -108,7 +113,7 @@ final class RepositorySession {
     var svnPlanTask: Task<Void, Never>?
 
     /// 进行中的操作里刚解决、上下文还没重读到的冲突文件：解决先出现在状态里，resolve-undo 记录随之后读到的上下文才有。
-    private(set) var pendingResolvedPaths: Set<String> = []
+    var pendingResolvedPaths: Set<String> = []
 
     /// 当前文件的补丁快照。
     var diffSnapshot: DiffSnapshot? = nil
@@ -122,24 +127,32 @@ final class RepositorySession {
 
     /// 当前显示哪一侧改动，切侧立即隔离旧行选择。
     var diffSide = DiffSide.unstaged {
-        didSet {
-            guard diffSide != oldValue else { return }
-            diffSelections.setScope(selectedID, side: diffSide)
-        }
+        didSet { handleDiffSideDidSet(from: oldValue) }
     }
 
     /// 最近一次读取的 Diff 是哪一侧；暂存侧变化时据此判断这一侧是否已经在读。
     @ObservationIgnored
-    var loadedDiffSide: DiffSide? = nil
+    var loadedDiffSide: DiffSide? = nil {
+        didSet { if !isSyncingFromEngine, loadedDiffSide != oldValue { engineHandle.setLoadedDiffSide(loadedDiffSide) } }
+    }
 
     /// 大 Diff 放行只对当前文件有效。
-    var showsLargeDiff = false
+    var showsLargeDiff = false {
+        didSet { if !isSyncingFromEngine, showsLargeDiff != oldValue { engineHandle.setShowsLargeDiff(showsLargeDiff) } }
+    }
 
     /// Diff 底栏的显示整个文件开关，只属于本窗口的工作区视图，不写偏好。
-    var diffShowsEntireFile = false
+    var diffShowsEntireFile = false {
+        didSet { if
+            !isSyncingFromEngine,
+            diffShowsEntireFile != oldValue { engineHandle.setDiffShowsEntireFile(diffShowsEntireFile) }
+        }
+    }
 
     /// Diff 加载中仍保留旧内容。
-    var isLoadingDiff = false
+    var isLoadingDiff = false {
+        didSet { if !isSyncingFromEngine, isLoadingDiff != oldValue { engineHandle.setIsLoadingDiff(isLoadingDiff) } }
+    }
 
     /// Diff 失败显示在详情中，并保留可复制原文。
     var diffFailure: CoreFailure? = nil
@@ -151,12 +164,12 @@ final class RepositorySession {
     private(set) var staging = StagingPhase.idle
 
     /// 暂存排队或执行期间收到的请求，在同一个写操作里依次执行；失败或取消时一并丢弃。
-    var queuedStaging: [WorkingCopyStagingEngine.Request] {
-        engineHandle.staging.queued
-    }
+    var queuedStaging: [WorkingCopyStagingEngine.Request] { engineHandle.staging.queued }
 
     /// 列表多选使用的稳定标识。
-    var selectedIDs: Set<StatusRowID> = []
+    var selectedIDs: Set<StatusRowID> = [] {
+        didSet { handleSelectedIDsDidSet(from: oldValue) }
+    }
 
     /// 请求聚焦提交标题：主菜单，以及在正文里按 ⇧Tab。
     var commitFocusRequest = 0
@@ -174,7 +187,11 @@ final class RepositorySession {
     var configurationTask: Task<Void, Never>? = nil
 
     /// 本次提交跳过 pre-commit 与 commit-msg 钩子，只对当前仓库有效。
-    var skipHooks = false
+    var skipHooks = false {
+        didSet { if !isSyncingFromEngine, skipHooks != oldValue { engineHandle.setSkipHooks(skipHooks)
+            bumpEngineRevision()
+        } }
+    }
 
     /// 提交成功后等待清空提交信息的任务；存在期间提交区保持锁定。
     var commitResetTask: Task<Void, Never>? = nil
@@ -246,7 +263,7 @@ final class RepositorySession {
     var selectedRecentLocation: RepositoryLocation? = nil
 
     /// 是否正在刷新。
-    private(set) var isRefreshing = false
+    var isRefreshing = false
 
     /// 是否正在验证要打开的目录。
     var isOpening = false
@@ -267,7 +284,7 @@ final class RepositorySession {
     var onRewriteRequest: ((RewriteRequest) -> Void)? = nil
 
     /// 当前刷新任务，关闭仓库时取消。
-    private(set) var refreshTask: Task<Void, Never>? = nil
+    var refreshTask: Task<Void, Never>? = nil
 
     /// 进入修补前保存的普通草稿，取消修补或修补成功后恢复；进入合并时丢弃。
     var originalDraft: (subject: String, body: String)? = nil
@@ -276,14 +293,21 @@ final class RepositorySession {
     var diffTask: Task<Void, Never>? = nil
 
     /// 提交信息与进行中状态的读取任务。
-    private var contextTask: Task<Void, Never>? = nil
+    var contextTask: Task<Void, Never>? = nil
 
     /// 读取进行中状态期间收到的重读请求，本次结束后补做。
-    private var pendingContext = false
+    var pendingContext = false
 
     /// 窗口负责呈现外部对比与合并工具的选择及确认对话框。
     @ObservationIgnored
     var externalToolPrompts = ExternalToolPrompts()
+
+    /// 无头句柄状态修订号，供委托给 `engineHandle` 的计算属性建立 `@Observable` 追踪。
+    var engineStateRevision = 0
+
+    /// 从 `engineHandle` 回填 `@Observable` 属性期间置位，屏蔽 `didSet` 反向写回。
+    @ObservationIgnored
+    var isSyncingFromEngine = false
 
     /// 底层无头仓库引擎句柄，管理本机文件监听、增量事件流与显式关闭生命周期。
     @ObservationIgnored
@@ -293,7 +317,7 @@ final class RepositorySession {
     let loadsRepositoryDetails: Bool
 
     /// 测试注入隔离配置，生产环境按仓库位置取得共享执行器。
-    private let makeRunner: @Sendable (RepositoryLocation) -> GitRunner
+    let makeRunner: @Sendable (RepositoryLocation) -> GitRunner
 
     /// 窗口是否活跃，决定状态轮询频率。
     var isActive = true
@@ -315,14 +339,10 @@ final class RepositorySession {
     @ObservationIgnored
     var reconnectWaiters: [CheckedContinuation<CoreFailure?, Never>] = []
 
-    /// 刷新进行中收到的完整刷新请求，本次结束后补做。
-    private var pendingFullRefresh = false
-
-    /// 当前刷新的身份；写入取消旧刷新后，迟到的收尾不能清掉新刷新。
-    private var refreshID = UUID()
-
     /// 已显示 Diff 对应的工作区内容哈希，服务器轮询据此判断文件内容是否变化。
-    var contentHash: (id: StatusRowID, hash: String?)? = nil
+    var contentHash: (id: StatusRowID, hash: String?)? = nil {
+        didSet { handleContentHashDidSet(from: oldValue) }
+    }
 
     /// 本窗口打开过的仓库视图状态，切换回仓库时恢复。
     @ObservationIgnored
@@ -367,7 +387,7 @@ final class RepositorySession {
     var selectedRemote: String? = nil
 
     /// 快照读取边界，测试可控制响应顺序和失败。
-    private let loadStatus: @Sendable (RepositoryLocation) async throws -> WorkingCopyStatus
+    let loadStatus: @Sendable (RepositoryLocation) async throws -> WorkingCopyStatus
 
     /// 所属引擎决定会话与哪些窗口共享仓库服务。
     let engine: SpookyEngine
@@ -375,19 +395,12 @@ final class RepositorySession {
     /// 写操作与读取记进的 Activity 列表；测试注入自己的列表，不碰 App 内共享的那一份。
     let activities: RepositoryActivities
 
-    /// 请求代数，阻止已取消的旧请求覆盖新仓库。
-    private(set) var generation = 0
+    /// 请求代数，阻止已取消的旧请求覆盖新仓库，与无头引擎句柄同步。
+    var generation: Int { engineHandle.generation }
 
     /// 当前选中的文件行。
     var selectedID: StatusRowID? = nil {
-        didSet {
-            guard selectedID != oldValue else { return }
-            showsLargeDiff = false
-            diffSnapshot = nil
-            diffSide = (selectedEntry?.hasUnstagedChanges ?? false) ? .unstaged : .staged
-            diffSelections.setScope(selectedID, side: diffSide)
-            loadDiff()
-        }
+        didSet { handleSelectedIDDidSet(from: oldValue) }
     }
 
     /// 对话框可读取同一执行器，保持本机凭据与测试隔离环境一致。
@@ -460,8 +473,13 @@ final class RepositorySession {
             self?.onViewReset?()
         }
 
-        // 回到的提交排得很靠后时，由窗口询问是否继续加载
+        // 回到历史时要找的提交排得很靠后时，由窗口询问是否继续加载
         history.onSlowLookup = { [weak self] in self?.onConfirm?($0) }
+
+        // 历史引用快照变化时同步轻量的引用可用性摘要到无头引擎句柄
+        history.onSnapshotChanged = { [weak self] snapshot in
+            self?.syncReferenceSummary(snapshot)
+        }
 
         // 将无头乐观暂存状态机变更同步至 `@Observable` 属性
         handle.staging.onChange = { [weak self] event in
@@ -494,6 +512,14 @@ extension RepositorySession {
         // 工作区列表用这个仓库记下的显示模式
         listMode = WorkingCopyListMode.stored(for: repository, persistence: engine.persistence)
 
+        if repository.host == nil, loadsRepositoryDetails {
+            engineHandle.open(repository) { [weak self] in
+                self?.autoReload()
+            }
+        } else {
+            engineHandle.open(repository)
+        }
+
         // 正在显示的仓库也计入缓存上限，超出时淘汰最久未使用的仓库。
         let saved = viewStates.state(for: repository)
         viewStates.store(saved ?? RepositoryViewState(), for: repository)
@@ -503,103 +529,17 @@ extension RepositorySession {
         }
 
         if repository.host != nil {
-            engineHandle.open(repository)
             observeConnection(repository)
             startPolling()
-
             loadLocalLocation()
-        } else if loadsRepositoryDetails {
-            engineHandle.open(repository) { [weak self] in
-                self?.autoReload()
-            }
-        } else {
-            engineHandle.open(repository)
         }
+
+        bumpEngineRevision()
     }
 
     /// 订阅该仓库会话的无头增量事件流，供表现层或无头测试消费。
     func events() -> AsyncStream<RepositoryEngineEvent> {
         engineHandle.events()
-    }
-
-    /// 读取状态；本机仓库与完整刷新重读全部视图数据，服务器轮询只在状态或所选文件内容变化时连带读取。
-    ///
-    /// - Parameter full: 是否重读身份、引用、历史与 Diff；写入完成、重连、重新激活和手动刷新使用完整刷新，只有它的读取记进 Activity。
-    func refresh(full: Bool = false) {
-        guard let repository, !isWriting else {
-            return
-        }
-
-        // 正在刷新时合并请求；完整刷新不能丢弃，留到本次结束后补做。
-        guard !isRefreshing else {
-            pendingFullRefresh = pendingFullRefresh || full
-            return
-        }
-
-        // 只有完整刷新记进 Activity；文件变化、服务器轮询与外部工具结束后的刷新，连同它引起的重读都不记
-        let records = full
-        let full = full || repository.host == nil
-        isRefreshing = true
-        failure = nil
-        let request = generation
-        let id = UUID()
-        refreshID = id
-        let previous = status
-
-        // 读取工作区状态，记录时写出读到的条数，未跟踪的文件也算在内
-        let load: @MainActor () async throws -> WorkingCopyStatus = { [activities, loadStatus] in
-            try await activities.recordRead(
-                [.read(.status)],
-                in: repository,
-                records: records,
-                results: { [.readEntries($0.entries.count)] }
-            ) {
-                try await loadStatus(repository)
-            }
-        }
-
-        // 轮询时顺带读取所选文件的内容哈希，与状态并发，服务器上只占一次往返的等待时间。
-        let probe = full || !loadsRepositoryDetails ? nil : selectedEntry.flatMap { $0.hasWorkingCopyDiff ? $0 : nil }
-        let service = WorkingCopyOperations(runner: makeRunner(repository))
-
-        refreshTask = Task { [weak self] in
-            do {
-                async let probed = Self.contentHash(of: probe, service: service)
-                let status = try await load()
-                let hash = await probed
-
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                let statusChanged = status != previous
-                replaceStatus(status, records: records)
-
-                // 状态没有变化的轮询不再重复读取身份、引用、补充清单和 Diff，减少服务器往返。
-                if loadsRepositoryDetails {
-                    loadDetails(
-                        of: status,
-                        in: repository,
-                        full: full,
-                        records: records,
-                        statusChanged: statusChanged,
-                        contentChanged: contentChanged(probe, hash: hash)
-                    )
-                }
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                reportRefreshFailure(error, in: repository)
-            }
-
-            guard let self, generation == request, refreshID == id else {
-                return
-            }
-
-            finishRefresh()
-        }
     }
 }
 
@@ -609,8 +549,11 @@ extension RepositorySession {
     /// 结束当前读取并清空仓库，视图状态存入窗口缓存；关窗时一并释放引擎句柄。
     func close(releasingHandle: Bool = false) {
         // 提交后还没重置的信息属于已完成的提交，不能随视图状态存下来。
-        if commitResetTask != nil {
-            resetCommittedMessage()
+        commitResetTask?.cancel()
+        commitResetTask = nil
+
+        if engineHandle.finalizePendingCommitReset() {
+            syncCommitDraftFromEngine()
         }
 
         if let repository {
@@ -620,7 +563,6 @@ extension RepositorySession {
             engine.writeQueue.closed(self, in: repository)
         }
 
-        generation += 1
         closeRepositoryViews()
 
         // 窗口仍在时保留句柄和订阅，供它下次打开仓库使用；关窗前先撤回暂存状态并经 `onChange` 同步
@@ -643,20 +585,10 @@ extension RepositorySession {
         writeTask = nil
         diffTask = nil
         contextTask = nil
-        isWriting = false
-        workspaceProgress = nil
-        isLoadingDiff = false
         context = nil
         resetSVN()
-        pendingResolvedPaths = []
         diffSnapshot = nil
         diffFailure = nil
-        contentHash = nil
-        selectedIDs = []
-        commitSubject = ""
-        commitBody = ""
-        amend = false
-        originalDraft = nil
         endCommitProgress()
         collapsesCommitBody = false
         isEditingCommitMessage = false
@@ -671,21 +603,17 @@ extension RepositorySession {
         // 等重连结果的 Show in Finder 随仓库关闭结束，之后取不到执行器
         resumeReconnectWaiters(with: nil)
 
-        connectionState = nil
-        serverHasTrash = false
-        recovery = nil
-        interruptedWrite = nil
+        resetObservableEngineMirrorFields()
+
         refreshTask?.cancel()
         refreshTask = nil
-        pendingFullRefresh = false
         repository = nil
         status = nil
-        selectedID = nil
         selectedRecentLocation = nil
         failure = nil
         activeView = .workingCopy
         searchText = ""
-        isRefreshing = false
+        bumpEngineRevision()
     }
 
     /// 退出前取消本窗口的全部任务并等待结束，本机子进程与远端操作随之回收。
@@ -722,11 +650,14 @@ extension RepositorySession {
     ///   - kind: 整页进度的结构化描述符；为 nil 时撤下。
     ///   - request: 发起写操作时的仓库代次。
     func showWorkspaceProgress(_ kind: WorkspaceProgressDescriptor?, request: Int) {
-        guard generation == request, isWriting, workspaceProgress?.kind != kind else {
+        guard engineHandle.showWorkspaceProgress(kind, requestGeneration: request) else {
             return
         }
 
-        workspaceProgress = kind.map { WorkspaceProgress(kind: $0) }
+        workspaceProgress = engineHandle.workspaceProgress.map {
+            WorkspaceProgress(kind: $0.kind, detail: $0.detail)
+        }
+        bumpEngineRevision()
     }
 }
 
@@ -741,12 +672,15 @@ extension RepositorySession {
     func execute(_ operation: GitWriteOperation, as write: RepositoryWrite) {
         let repository = write.location
         let branch = status?.branch
+        let request = generation
 
         suspendReadsForWriting()
-        isWriting = true
-        workspaceProgress = operation.progress.map { WorkspaceProgress(kind: $0) }
-
-        let request = generation
+        _ = engineHandle.beginWriting(requestGeneration: request, progress: operation.progress)
+        isWriting = engineHandle.isWriting
+        workspaceProgress = engineHandle.workspaceProgress.map {
+            WorkspaceProgress(kind: $0.kind, detail: $0.detail)
+        }
+        bumpEngineRevision()
         let runner = makeRunner(repository)
         let finished = onWriteFinished
         let record = activityRecord(for: operation, write: write)
@@ -826,10 +760,13 @@ extension RepositorySession {
     private func suspendReadsForWriting() {
         refreshTask?.cancel()
         refreshTask = nil
-        refreshID = UUID()
 
         contextTask?.cancel()
         contextTask = nil
+        configurationTask?.cancel()
+        configurationTask = nil
+        svnReadTask?.cancel()
+        svnReadTask = nil
         diffTask?.cancel()
 
         history.suspend()
@@ -837,21 +774,23 @@ extension RepositorySession {
         submodules.suspend()
         worktrees.suspend()
 
+        engineHandle.suspendReadsForWriting()
         isRefreshing = false
-        pendingFullRefresh = false
+        bumpEngineRevision()
     }
 
     /// 写操作结束：解除写入状态并完整刷新；期间关闭或换了仓库时不动。
     ///
     /// - Parameter request: 发起写操作时的仓库代次。
     private func endWriting(request: Int) {
-        guard generation == request else {
+        guard engineHandle.endWriting(requestGeneration: request) else {
             return
         }
 
         isWriting = false
         workspaceProgress = nil
         writeTask = nil
+        bumpEngineRevision()
 
         refresh(full: true)
         offerSubmoduleUpdate()
@@ -879,126 +818,19 @@ extension RepositorySession {
 
                 // 没有整页进度时不写这个属性，免得观察它的界面随每块输出刷新
                 if let self, generation == request, workspaceProgress != nil, let record {
-                    workspaceProgress?.detail = record.current.rawLastLine
+                    let detail = record.current.rawLastLine
+
+                    if engineHandle.updateWorkspaceProgressDetail(detail, requestGeneration: request) {
+                        workspaceProgress?.detail = detail
+                    }
                 }
             }
         }
     }
 
-    /// 刷新成功后一次性替换快照；仍存在的文件继续选中。
-    ///
-    /// - Parameter records: 文件视图因 HEAD 移动而重读时是否记进 Activity，与引起它的刷新相同。
-    private func replaceStatus(_ status: WorkingCopyStatus, records: Bool) {
-        // 进行中的操作里不再冲突的文件先记下，重读到的上下文带上它们的 resolve-undo 记录之前就算作已解决
-        if context?.progress != nil {
-            let resolved = Self.conflictedPaths(in: self.status)
-                .subtracting(Self.conflictedPaths(in: status))
-
-            pendingResolvedPaths.formUnion(resolved)
-        }
-
-        self.status = status
-        engineHandle.recordWorkingCopySnapshot(entryCount: status.entries.count)
-
-        // 跟随 HEAD 的文件视图只在 HEAD 移动后重读
-        fileHistory.update(head: status.branch.oid, records: records)
-        fileContent.update(head: status.branch.oid, records: records)
-
-        // 搜索框补全用的贡献者在后台跟着 HEAD 读取，不等到第一次输入
-        if let runner, let head = status.branch.oid {
-            history.suggestions.prepareContributors(runner: runner, head: head)
-        }
-
-        dropStagingOverrides()
-
-        // 选区保留列表里仍有的条目，补充清单里的未改动与被忽略文件同样算数
-        let visible = listing.entries(status: status.entries, files: workingTreeFiles)
-        let ids = Set(visible.map { StatusRowID(path: $0.path, kind: $0.kind) })
-        var byPath: [String: StatusRowID] = [:]
-
-        for entry in visible where byPath[entry.path] == nil {
-            byPath[entry.path] = StatusRowID(path: entry.path, kind: entry.kind)
-        }
-
-        /// 暂存会把未跟踪项变为已跟踪项：同路径优先延续选择，双记录仍优先匹配类别。
-        func retainedID(_ selected: StatusRowID) -> StatusRowID? {
-            ids.contains(selected) ? selected : byPath[selected.path]
-        }
-
-        selectedIDs = Set(selectedIDs.compactMap(retainedID))
-
-        if let selected = selectedID {
-            selectedID = retainedID(selected)
-        }
-    }
-
-    /// 刷新成功后按需重读其余视图数据：状态变化或完整刷新时重读身份、提交配置、引用、储藏与补充清单，所选文件内容变化时另外重读 Diff。
-    ///
-    /// - Parameter records: 重读的引用、历史、储藏、子模块、工作树与 Diff 是否记进 Activity，与引起它的刷新相同。
-    private func loadDetails(
-        of status: WorkingCopyStatus,
-        in repository: RepositoryLocation,
-        full: Bool,
-        records: Bool,
-        statusChanged: Bool,
-        contentChanged: Bool
-    ) {
-        if full || statusChanged {
-            loadContext()
-            loadCommitConfiguration()
-            loadSVNRemotes(in: repository)
-            history.refresh(
-                status: status,
-                runner: makeRunner(repository),
-                reload: full,
-                records: records
-            )
-
-            stashes.refresh(runner: makeRunner(repository), records: records)
-            submodules.refresh(runner: makeRunner(repository), records: records)
-            worktrees.refresh(runner: makeRunner(repository), records: records)
-            loadWorkingTreeFiles()
-        }
-
-        if full || statusChanged || contentChanged {
-            loadDiff(records: records)
-        }
-    }
-
-    /// 刷新失败时撤回临时勾选并报告错误：取消不报告，断线交给重连，其余错误交给窗口呈现。
-    private func reportRefreshFailure(_ error: Error, in repository: RepositoryLocation) {
-        // 保留旧快照，错误反馈与数据展示互不覆盖。
-        dropStagingOverrides()
-
-        guard (error as? GitError)?.isCancelled != true, !(error is CancellationError) else {
-            return
-        }
-
-        let failure = CoreFailure(error: error, opening: false, location: repository)
+    /// 记录刷新失败的日志类别。
+    func logRefreshFailure(_ failure: CoreFailure) {
         Self.logger.error("刷新失败，类别 \(failure.kind.rawValue, privacy: .public)")
-        reportReadFailure(error, failure)
-    }
-
-    /// 记下读取失败：断线由连接横幅和重连接管，不额外弹出 sheet；其余错误交给窗口按它当前的显示处理。
-    private func reportReadFailure(_ error: any Error, _ failure: CoreFailure) {
-        self.failure = failure
-
-        if error is RemoteConnectionError {
-            reconnect()
-        } else {
-            onReadFailure?(error, failure)
-        }
-    }
-
-    /// 本次刷新结束：解除刷新状态，并补做刷新期间收到的完整刷新请求。
-    private func finishRefresh() {
-        isRefreshing = false
-        refreshTask = nil
-
-        if pendingFullRefresh {
-            pendingFullRefresh = false
-            refresh(full: true)
-        }
     }
 
     /// 写入失败时撤回临时勾选并报告错误，未合并分支的普通删除改为询问强制删除；服务器写入断线后结果未知，记下中断的写入等待重连核对。
@@ -1044,13 +876,16 @@ extension RepositorySession {
         if remoteFailure != nil {
             // 写入期间引用快照不刷新，此时读到的仍是写入前的远端跟踪分支
             let remotes = history.snapshot?.references.filter(\.isRemote) ?? []
-
-            interruptedWrite = InterruptedWrite(
+            let interrupted = InterruptedWrite(
                 operation: operation,
                 branch: branch,
                 time: Date(),
                 remoteReferences: Dictionary(uniqueKeysWithValues: remotes.map { ($0.id, $0.objectID) })
             )
+
+            engineHandle.recordInterruptedWrite(interrupted)
+            interruptedWrite = engineHandle.interruptedWrite
+            bumpEngineRevision()
             Self.logger.error("服务器写入在断线中中断，等待重连核对：\(operation.logName, privacy: .public)")
             reconnect()
         }
@@ -1088,21 +923,37 @@ extension RepositorySession {
     /// 重连成功后丢弃断线前的推断状态，报告中断写入的核对结果并完整刷新。
     func connectionRestored(_ remote: RemoteConnection, request: Int) async {
         let recovery = await remote.recovery
+        let hasTrash = await remote.environment?.trash != nil
 
         guard generation == request else { return }
 
-        connectionState = .connected
+        guard
+            let outcome = engineHandle.completeReconnectionRecovery(
+                requestGeneration: request,
+                recovery: recovery,
+                serverHasTrash: hasTrash
+            )
+        else {
+            return
+        }
+
+        withEngineSync {
+            connectionState = .connected
+            serverHasTrash = outcome.serverHasTrash
+            self.recovery = outcome.recovery
+            interruptedWrite = engineHandle.interruptedWrite
+        }
+
         failure = nil
         dropStagingOverrides()
-        self.recovery = recovery
+        bumpEngineRevision()
 
         // 之前没有挂载的目录在连上后可能已经挂上
         mounts.relocateUnmounted()
 
         // 只采用中断之后完成的核对；没有新的核对说明写入没有在服务器上开始。
-        if let interruptedWrite {
-            let checked = recovery.flatMap { $0.checkedAt >= interruptedWrite.time ? $0 : nil }
-            self.interruptedWrite = nil
+        if let interruptedWrite = outcome.interruptedWrite {
+            let checked = outcome.verifiedRecovery
             Self.logger.info(
                 "中断的写入已核对：\(interruptedWrite.operation.logName, privacy: .public)，\(checked == nil ? "未在服务器上开始" : "取得中断后的核对结果", privacy: .public)"
             )
@@ -1112,46 +963,17 @@ extension RepositorySession {
         refresh(full: true)
     }
 
-    /// 身份与状态加载失败仍展示诊断，不能误把未知状态当成普通改动。
-    private func loadContext() {
-        guard let repository else { return }
+    /// 在屏蔽 `didSet` 反向写回的作用域内执行状态同步。
+    func withEngineSync(_ body: () -> Void) {
+        let wasSyncing = isSyncingFromEngine
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = wasSyncing }
+        body()
+    }
 
-        // 正在读取时合并请求，结束后按那时的 HEAD 再读一次：正在进行的读取可能早于刚结束的 Git 命令
-        guard contextTask == nil else {
-            pendingContext = true
-            return
-        }
-
-        pendingContext = false
-        let request = generation
-        let head = status?.branch.oid
-        let service = WorkingCopyOperations(runner: makeRunner(repository))
-
-        // 这次读取开始前已经解决的冲突都会出现在读到的 resolve-undo 记录里
-        let covered = pendingResolvedPaths
-
-        contextTask = Task { [weak self] in
-            do {
-                let context = try await service.context(head: head)
-
-                guard let self, generation == request, !Task.isCancelled else { return }
-
-                let previous = self.context
-                self.context = context
-                pendingResolvedPaths.subtract(covered)
-                updateMessage(for: context, previous: previous)
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else { return }
-
-                let failure = CoreFailure(error: error, opening: false, location: repository)
-                reportReadFailure(error, failure)
-            }
-
-            guard let self, generation == request else { return }
-            contextTask = nil
-
-            // 被写入取消的读取不补做，写入结束后的完整刷新会重读
-            if pendingContext, !Task.isCancelled { loadContext() }
-        }
+    /// 清空连接恢复与中断写入的镜像状态。
+    func resetRecoveryMirror() {
+        recovery = nil
+        interruptedWrite = nil
     }
 }

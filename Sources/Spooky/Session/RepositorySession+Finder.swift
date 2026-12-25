@@ -14,18 +14,13 @@ extension RepositorySession {
         guard
             let repository,
             repository.host != nil,
-            let location = location(of: worktree)
+            location(of: worktree) != nil
         else { return nil }
 
-        if Self.path(worktree.path, isInside: repository.path) {
-            return mounts.unavailableIssue
-        }
-
-        guard mounts.lookups[worktree.path] == .notMounted else {
-            return nil
-        }
-
-        return .notMounted(repositoryDisplayPath: location.displayPath)
+        return mounts.core.worktreeUnavailableIssue(
+            worktree: worktree,
+            abbreviatedFolder: mounts.location.folder.map { HomePath.abbreviated($0.path) }
+        )
     }
 
     /// 仓库里的路径在这台 Mac 上的位置：本机仓库直接拼接；服务器仓库按手动指定的目录或查到的挂载换算，没有挂载或还在查找时为 nil。
@@ -133,9 +128,7 @@ extension RepositorySession {
             return
         }
 
-        let worktreePaths = worktrees.items
-            .filter { $0.isValid && !$0.isBare && !Self.path($0.path, isInside: repository.path) }
-            .map(\.path)
+        let worktreePaths = mounts.core.worktreePathsToLocate(worktrees.items)
 
         mounts.locate(
             [repository.path] + worktreePaths,

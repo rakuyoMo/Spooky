@@ -438,9 +438,33 @@ public final class DiffSelectionStoreCore {
         }
     }
 
-    /// 处理 Rust 选区引擎推送的增量事件。
+    /// 异步轮询或后台刷新完成后，在主线程同步拉取最新的选区作用域与修订号，防止乱序覆盖。
+    package func syncFromFFIIfNeeded() {
+        let nextScope = ffi.scope().map(EngineFFI.fromFFI)
+        let nextRevision = UUID(uuidString: ffi.revision()) ?? revision
+
+        guard scope != nextScope || revision != nextRevision else { return }
+
+        scope = nextScope
+        revision = nextRevision
+        addressToModelID.removeAll()
+
+        emit(.scopeChanged(scope: nextScope, revision: nextRevision))
+    }
+
+    /// 处理 Rust 选区引擎推送的增量事件，忽略已被更新修订号覆盖或重复应用的事件。
     private func handleFFIEvent(_ event: DiffSelectionEvent) {
         if case .scopeChanged(let nextScope, let nextRevision) = event {
+            let currentFFIRevision = UUID(uuidString: ffi.revision())
+
+            guard currentFFIRevision == nil || currentFFIRevision == nextRevision else {
+                return
+            }
+
+            guard scope != nextScope || revision != nextRevision else {
+                return
+            }
+
             scope = nextScope
             revision = nextRevision
             addressToModelID.removeAll()

@@ -265,6 +265,60 @@ public struct EngineSettings: Equatable, Sendable {
 // MARK: - EngineSettings + FFI
 
 extension EngineSettings {
+    /// 转换为 Rust FFI 核心配置快照。
+    package var ffiValue: FfiEngineSettings {
+        let submoduleMode: FfiSubmodulePushMode? =
+            switch pushOptions.submodules {
+            case .onDemand: .onDemand
+            case .check: .check
+            case nil: nil
+            }
+
+        let mappedConfirmations = Dictionary(
+            uniqueKeysWithValues: confirmations.map { ($0.key.ffiValue, $0.value) }
+        )
+
+        return FfiEngineSettings(
+            historyPageSize: Int64(historyPageSize),
+            diffWarningKilobytes: Int64(diffWarningKilobytes),
+            diffOptions: diffOptions.ffiValue,
+            autoFetchInterval: Int64(autoFetchInterval),
+            fetchesOnEnter: fetchesOnEnter,
+            autoUpdatesSubmodules: autoUpdatesSubmodules,
+            defaultMergeDiffMode: defaultMergeDiffMode.ffiValue,
+            autoReloadsRepository: autoReloadsRepository,
+            offersAutoStash: offersAutoStash,
+            stashIncludesUntracked: stashIncludesUntracked,
+            warnsEmptyCommit: warnsEmptyCommit,
+            omitsPatchPrefixes: omitsPatchPrefixes,
+            showsIgnoredFiles: showsIgnoredFiles,
+            showsAssumeUnchangedFiles: showsAssumeUnchangedFiles,
+            showsOnlyConflictFiles: showsOnlyConflictFiles,
+            fetchAllRemotes: fetchAllRemotes,
+            fetchPrune: fetchPrune,
+            fetchSubmodules: fetchSubmodules,
+            pullUseRebase: pullUseRebase,
+            pullVerifySignatures: pullVerifySignatures,
+            pushOptions: FfiPushOptions(
+                allTags: pushOptions.allTags,
+                submodules: submoduleMode,
+                skipHooks: pushOptions.skipHooks
+            ),
+            mergeOptions: FfiMergeOptions(
+                squash: mergeOptions.squash,
+                alwaysCreateCommit: mergeOptions.alwaysCreateCommit,
+                commit: mergeOptions.commit,
+                verifySignatures: mergeOptions.verifySignatures,
+                skipHooks: mergeOptions.skipHooks
+            ),
+            confirmations: mappedConfirmations,
+            staleBranchMonths: Int64(staleBranchMonths),
+            warnsCommitComments: warnsCommitComments,
+            stripsCommitComments: stripsCommitComments,
+            addsCommitSignOff: addsCommitSignOff
+        )
+    }
+
     /// 从 Rust FFI 核心配置快照构造领域模型。
     package init(ffi settings: FfiEngineSettings) {
         let diffOptions = DiffOptions(

@@ -89,14 +89,28 @@ final class SyncProgress {
 
 extension RepositorySession {
     /// Sync HEAD 对话框的入口只要可同步的当前分支；没有远端或远端分支时也能打开，由对话框禁止提交。
-    var canSync: Bool { canWrite && hasCurrentBranch }
+    var canSync: Bool {
+        _ = engineStateRevision
+        _ = repository
+        _ = connectionState
+        return engineHandle.canSync
+    }
 
     /// 变基当前分支需要可同步的当前分支与其它分支，规则与合并相同。
-    var canRebase: Bool { canMerge }
+    var canRebase: Bool {
+        _ = engineStateRevision
+        _ = repository
+        _ = connectionState
+        _ = history.snapshot
+        return engineHandle.canRebase
+    }
 
     /// 把任意版本推到远端引用的对话框入口：仓库至少有一个提交；没有远端时也能打开，由对话框禁止提交。
     var canPushRevision: Bool {
-        canWrite && status?.branch.oid != nil
+        _ = engineStateRevision
+        _ = repository
+        _ = connectionState
+        return engineHandle.canPushRevision
     }
 
     /// HEAD 所在的本地分支；分离或未出生时为 nil。

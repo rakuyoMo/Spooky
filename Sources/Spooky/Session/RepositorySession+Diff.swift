@@ -56,17 +56,23 @@ extension RepositorySession {
 
     /// 只有当前生效主题改变且着色开启时清空选择，首次观察只记录基线。
     func diffAppearanceChanged(_ appearance: DiffSelectionAppearance) {
-        let previous = diffSelectionAppearance
         diffSelectionAppearance = appearance
-        guard let previous, previous.theme != appearance.theme, appearance.colorsSyntax else { return }
 
-        diffSelections.reset()
-        diffSelections.reconcile(diffSnapshot?.diff)
+        let themeKey = Self.appearanceThemeKey(for: appearance.theme)
+
+        if
+            engineHandle.updateDiffAppearance(
+                themeID: themeKey,
+                colorsSyntax: appearance.colorsSyntax
+            )
+        {
+            diffSelections.reconcile(diffSnapshot?.diff)
+        }
     }
 
     /// 阈值改变清空选择并重读，当前文件的大 Diff 放行状态保持。
     func diffWarningThresholdChanged() {
-        diffSelections.reset()
+        engineHandle.notifyDiffWarningThresholdChanged()
         loadDiff()
     }
 
@@ -213,5 +219,24 @@ extension RepositorySession {
             guard let self, generation == request, !Task.isCancelled else { return }
             isLoadingDiff = false
         }
+    }
+}
+
+// MARK: - Private
+
+extension RepositorySession {
+    /// 生成包含完整外观字段的稳定比较键，确保仅修改字号或配色而不改 `id` 时也能触发选区重置。
+    private static func appearanceThemeKey(for theme: TextTheme) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+
+        if
+            let data = try? encoder.encode(theme),
+            let encoded = String(data: data, encoding: .utf8)
+        {
+            return encoded
+        }
+
+        return "\(theme.id)|\(theme.name)|\(theme.fontName)|\(theme.fontSize)"
     }
 }

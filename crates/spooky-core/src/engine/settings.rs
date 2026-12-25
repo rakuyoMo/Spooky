@@ -307,14 +307,7 @@ impl EngineSettings {
                 .unwrap_or(false),
         };
 
-        let raw_interval = persistence
-            .integer(EngineSettingsKey::AUTO_FETCH_INTERVAL)
-            .unwrap_or(Self::DEFAULT_AUTO_FETCH_INTERVAL);
-        let auto_fetch_interval = if Self::ALLOWED_AUTO_FETCH_INTERVALS.contains(&raw_interval) {
-            raw_interval
-        } else {
-            Self::DEFAULT_AUTO_FETCH_INTERVAL
-        };
+        let auto_fetch_interval = Self::load_auto_fetch_interval(persistence);
 
         let default_merge_diff_mode =
             match persistence.integer(EngineSettingsKey::DEFAULT_MERGE_DIFF_MODE) {
@@ -382,9 +375,7 @@ impl EngineSettings {
             diff_warning_kilobytes,
             diff_options,
             auto_fetch_interval,
-            fetches_on_enter: persistence
-                .bool(EngineSettingsKey::FETCH_ON_ENTER_REPOSITORY)
-                .unwrap_or(true),
+            fetches_on_enter: Self::load_fetches_on_enter(persistence),
             auto_updates_submodules: persistence
                 .bool(EngineSettingsKey::SUBMODULE_ALWAYS_UPDATE)
                 .unwrap_or(false),
@@ -448,6 +439,47 @@ impl EngineSettings {
     pub fn is_confirmation_enabled(&self, kind: ServerConfirmationKind) -> bool {
         self.confirmations.get(&kind).copied().unwrap_or(true)
     }
+
+    /// 仅读取并规范化自动获取间隔（秒），避免无关偏好键的跨端口查询开销。
+    pub fn load_auto_fetch_interval(persistence: &dyn PersistencePort) -> i64 {
+        let raw_interval = persistence
+            .integer(EngineSettingsKey::AUTO_FETCH_INTERVAL)
+            .unwrap_or(Self::DEFAULT_AUTO_FETCH_INTERVAL);
+
+        if Self::ALLOWED_AUTO_FETCH_INTERVALS.contains(&raw_interval) {
+            raw_interval
+        } else {
+            Self::DEFAULT_AUTO_FETCH_INTERVAL
+        }
+    }
+
+    /// 仅读取 “进入仓库视图时获取” 开关，避免加载全部配置快照。
+    pub fn load_fetches_on_enter(persistence: &dyn PersistencePort) -> bool {
+        persistence
+            .bool(EngineSettingsKey::FETCH_ON_ENTER_REPOSITORY)
+            .unwrap_or(true)
+    }
+}
+
+/// 配置变更本地回调类型。
+pub type SettingsChangeSink = Arc<dyn Fn(EngineSettings) + Send + Sync>;
+
+/// 配置存储内部订阅者表。
+struct SettingsSubscribers {
+    /// 递增订阅句柄计数。
+    next_id: u64,
+
+    /// 活跃订阅回调表。
+    sinks: HashMap<u64, SettingsChangeSink>,
+}
+
+impl Default for SettingsSubscribers {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            sinks: HashMap::new(),
+        }
+    }
 }
 
 /// 带增量变更事件通知的无头运行配置存储。
@@ -460,6 +492,9 @@ pub struct EngineSettingsStore {
 
     /// 当前已规范化的配置快照缓存。
     current: Mutex<EngineSettings>,
+
+    /// 脱离 `CoreEngine` 独立使用时仍可接收变更通知的本地订阅表。
+    subscribers: Mutex<SettingsSubscribers>,
 }
 
 impl EngineSettingsStore {
@@ -474,7 +509,39 @@ impl EngineSettingsStore {
             persistence,
             event_bus,
             current: Mutex::new(initial),
+            subscribers: Mutex::new(SettingsSubscribers::default()),
         }
+    }
+
+    /// 返回底层持久化端口引用。
+    pub fn persistence(&self) -> &Arc<dyn PersistencePort> {
+        &self.persistence
+    }
+
+    /// 订阅配置快照变更，返回用于注销的订阅句柄。
+    pub fn subscribe(&self, sink: SettingsChangeSink) -> u64 {
+        let mut guard = self
+            .subscribers
+            .lock()
+            .expect("settings subscribers lock poisoned");
+
+        let id = guard.next_id;
+        guard.next_id = guard.next_id.saturating_add(1);
+        guard.sinks.insert(id, sink);
+        id
+    }
+
+    /// 注销指定句柄对应的配置变更订阅。
+    pub fn unsubscribe(&self, id: u64) {
+        if id == 0 {
+            return;
+        }
+
+        self.subscribers
+            .lock()
+            .expect("settings subscribers lock poisoned")
+            .sinks
+            .remove(&id);
     }
 
     /// 返回当前内存缓存的配置快照。
@@ -497,8 +564,24 @@ impl EngineSettingsStore {
             }
         };
 
-        if changed && let Some(bus) = &self.event_bus {
-            bus.emit(CoreEngineEvent::SettingsChanged(next.clone()));
+        if changed {
+            if let Some(bus) = &self.event_bus {
+                bus.emit(CoreEngineEvent::SettingsChanged(next.clone()));
+            }
+
+            let sinks: Vec<SettingsChangeSink> = {
+                self.subscribers
+                    .lock()
+                    .expect("settings subscribers lock poisoned")
+                    .sinks
+                    .values()
+                    .cloned()
+                    .collect()
+            };
+
+            for sink in sinks {
+                sink(next.clone());
+            }
         }
 
         next

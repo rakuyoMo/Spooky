@@ -1,4 +1,5 @@
 import Foundation
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - LocalLocationFailure
@@ -100,38 +101,29 @@ extension RepositoryMountState {
             return
         }
 
-        guard let repository, location.method.mounting != nil else {
+        guard let ticket = core.beginMount() else {
             return
         }
 
-        let location = location
+        syncScalarStateFromCore()
 
         let task = Task { [weak self] in
             guard let self else { return }
 
-            let result = await mount(location, host: host, runner: runner, interactive: interactive)
-
-            // 挂载期间换了仓库或改了本机位置时，结果不再采用
-            guard self.repository == repository, self.location.method == location.method else {
-                return
-            }
-
-            switch result {
-            case .success(let mounted):
-                setMounting(nil)
-                save(mounted)
-
-            case .failure(let failure):
-                setMounting(nil, failure: failure)
-            }
+            await performMountTask(
+                ticket: ticket,
+                host: host,
+                runner: runner,
+                interactive: interactive
+            )
         }
 
-        setMounting(task)
+        mountTask = task
         await task.value
 
-        // 被换掉的挂载不会自己清除 “正在挂载”
         if mountTask == task {
-            setMounting(nil, failure: failure)
+            mountTask = nil
+            syncScalarStateFromCore()
         }
     }
 
@@ -141,15 +133,20 @@ extension RepositoryMountState {
     ///
     /// - Parameter location: 要记下的本机位置。
     func save(_ location: ServerLocalLocation) {
-        guard let repository else {
-            return
-        }
-
-        ServerLocalLocation.store(location, for: repository, persistence: persistence)
-        apply(location)
+        let probe = core.save(location, persistence: persistence)
 
         if location.folder != nil {
-            setFolderAvailable(true)
+            if let path = core.repository?.path {
+                clearLookup(for: path)
+            }
+
+            startObserving()
+        }
+
+        syncScalarStateFromCore()
+
+        if let probe {
+            executeFolderProbe(probe)
         }
     }
 
@@ -186,14 +183,30 @@ extension RepositoryMountState {
     ///   - host: 主机别名。
     ///   - runner: 仓库的执行器。
     func mountInBackground(host: String, runner: GitRunner) {
-        guard backgroundMountPending, let path = repository?.path else {
+        guard let plan = core.takeBackgroundMountPlan() else {
             return
         }
 
-        backgroundMountPending = false
-
         Task {
-            guard await needsBackgroundMount(of: path), await isAvailable(on: host) else {
+            if case .smbMount = plan.location {
+                await waitForSearch(of: plan.repository.path)
+            }
+
+            let sshfsIsVolumeRoot: Bool =
+                if case .sshfsMount(let folder) = plan.location {
+                    await Self.isVolumeRoot(folder)
+                } else {
+                    false
+                }
+
+            let supportedMethods = await mounter.methods(host)
+
+            guard
+                core.evaluateBackgroundMountEligibility(
+                    supportedMethods: Array(supportedMethods),
+                    sshfsFolderIsVolumeRoot: sshfsIsVolumeRoot
+                )
+            else {
                 return
             }
 
@@ -205,28 +218,50 @@ extension RepositoryMountState {
 // MARK: - Private
 
 extension RepositoryMountState {
-    /// 后台挂载前的判断：SMB 等仓库目录的查找结束、确认没有挂着且有记下的共享；sshfs 看文件夹是不是正挂着。
-    private func needsBackgroundMount(of path: String) async -> Bool {
-        switch location {
-        case .smbMount(let share):
-            await waitForSearch(of: path)
-            return share != nil && lookups[path] == .notMounted
+    /// 执行一次受票据保护的挂载尝试并结算到状态机与本地镜像字段。
+    private func performMountTask(
+        ticket: HeadlessMountTicket,
+        host: String,
+        runner: GitRunner,
+        interactive: Bool
+    ) async {
+        let result = await mount(ticket.location, host: host, runner: runner, interactive: interactive)
 
-        case .sshfsMount(let folder):
-            return await !Self.isVolumeRoot(folder)
+        let headlessResult: HeadlessMountResult =
+            switch result {
+            case .success(let mounted):
+                .success(mounted)
 
-        case .automatic, .chosenFolder:
-            return false
+            case .failure(let failure):
+                .failure(
+                    HeadlessLocalLocationFailureRecord(
+                        reasonKind: failure.reasonKind,
+                        output: failure.output
+                    )
+                )
+            }
+
+        let outcome = core.finishMount(
+            ticket: ticket,
+            result: headlessResult,
+            persistence: persistence
+        )
+
+        if case .saved(let savedLocation, let probe) = outcome {
+            if savedLocation.folder != nil {
+                if let path = repository?.path {
+                    clearLookup(for: path)
+                }
+
+                startObserving()
+            }
+
+            if let probe {
+                executeFolderProbe(probe)
+            }
         }
-    }
 
-    /// 现在的方式在这台 Mac 上可用。
-    private func isAvailable(on host: String) async -> Bool {
-        guard let mounting = location.method.mounting else {
-            return false
-        }
-
-        return await mounter.methods(host).contains(mounting)
+        syncScalarStateFromCore()
     }
 
     /// 挂载 SMB 共享，再按自动查找的办法在挂着的卷里找这个仓库；找不到时算失败，卷保持挂载。

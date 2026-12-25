@@ -11,13 +11,35 @@ public struct WorkingCopyStatus: Sendable, Equatable {
     /// 有变化的文件，顺序与 git 的输出一致
     public var entries: [StatusEntry]
 
+    /// 解析 `git status --porcelain=v2 -z` 时保留的原始字节，用于跨 FFI 快路径复用
+    package let rawPorcelainV2: Data?
+
     /// 创建从 Git 原始字段得到的值，也供使用固定数据的测试。
     package init(
         branch: BranchStatus,
         entries: [StatusEntry]
     ) {
+        self.init(
+            branch: branch,
+            entries: entries,
+            rawPorcelainV2: nil
+        )
+    }
+
+    /// 内部构造器，可同时保留解析来源的原始 porcelain v2 字节。
+    package init(
+        branch: BranchStatus,
+        entries: [StatusEntry],
+        rawPorcelainV2: Data?
+    ) {
         self.branch = branch
         self.entries = entries
+        self.rawPorcelainV2 = rawPorcelainV2
+    }
+
+    /// 判等仅比较分支与条目列表，不把缓存的原始 porcelain 字节算入等价性。
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.branch == rhs.branch && lhs.entries == rhs.entries
     }
 }
 
@@ -155,7 +177,11 @@ extension WorkingCopyStatus {
             throw StatusParseError(ffi: error)
         }
 
-        self.init(ffi: parsed)
+        self.init(
+            branch: BranchStatus(ffi: parsed.branch),
+            entries: parsed.entries.map(StatusEntry.init(ffi:)),
+            rawPorcelainV2: output
+        )
     }
 }
 

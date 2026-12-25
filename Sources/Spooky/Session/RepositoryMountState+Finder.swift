@@ -6,26 +6,10 @@ import SpookyMacAdapters
 extension RepositoryMountState {
     /// 仓库目录不能直接在 Finder 中显示的结构化原因；能直接显示或没有打开服务器仓库时为 nil。
     var unavailableIssue: RevealFinderIssue? {
-        guard let repository, let host = repository.host else {
-            return nil
-        }
-
-        switch status {
-        case .available:
-            return nil
-
-        case .folderMissing(let folder):
-            return .folderMissing(abbreviatedPath: HomePath.abbreviated(folder.path))
-
-        case .failed(let failure):
-            return .failed(failure.reasonKind)
-
-        case .notMounted, .mounting:
-            return .notMounted(repositoryDisplayPath: repository.displayPath)
-
-        case .unknown, .searching:
-            return .notConnected(host: host)
-        }
+        _ = engineRevision
+        return core.unavailableIssue(
+            abbreviatedFolder: location.folder.map { HomePath.abbreviated($0.path) }
+        )
     }
 
     /// Show in Finder 的查找：先等进行中的挂载结束；自动查找与 SMB 挂载重新查找仓库目录一次，不沿用之前 “没有挂载” 的结果，
@@ -57,10 +41,10 @@ extension RepositoryMountState {
     ///
     /// 不经连接 B，仓库管理与最近克隆据此决定能否直接打开 Finder。
     func checkFolder() async {
-        let location = location
+        let expected = location
         let available: Bool
 
-        switch location {
+        switch expected {
         case .chosenFolder(let folder):
             available = await Self.directoryExists(folder)
 
@@ -72,8 +56,8 @@ extension RepositoryMountState {
         }
 
         // 查看期间改换了本机位置时，结果不再采用
-        if self.location == location {
-            setFolderAvailable(available)
+        if core.completeSyncFolderCheck(expectedLocation: expected, available: available) {
+            syncScalarStateFromCore()
         }
     }
 }

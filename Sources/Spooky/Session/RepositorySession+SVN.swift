@@ -11,11 +11,14 @@ extension RepositorySession {
         svnPlanTask = nil
         svnRemotes = []
         pendingSVNRemote = nil
+        _ = engineHandle.applySVNRemotes(requestGeneration: generation, remotes: [], pendingRemote: nil)
+        bumpEngineRevision()
     }
 
     /// Git 远端的分支入口不能操作 git-svn 独立维护的跟踪引用。
     func isSVNTrackingReference(_ reference: String) -> Bool {
-        svnRemotes.contains { $0.trackedReferences.contains(reference) }
+        _ = engineStateRevision
+        return engineHandle.isSVNTrackingReference(reference)
     }
 
     /// 从本机仓库刷新 SVN 配置与中断发布标记；换仓库后丢弃旧结果。
@@ -23,29 +26,30 @@ extension RepositorySession {
         svnReadTask?.cancel()
         guard repository.host == nil, let runner else { return }
 
-        let service = RepositorySVN(runner: runner.allowingInteraction(false))
         let request = generation
+        let handle = engineHandle
+        let operations = WorkingCopyOperations(runner: runner)
+        let nonInteractiveRunner = runner.allowingInteraction(false)
+
         svnReadTask = Task { [weak self] in
-            guard let configured = try? await service.remotes(includingTrackedReferences: true) else { return }
-            let remote = configured.isEmpty ? nil : try? await service.pendingRemote()
+            let updated = try? await operations.withWorkingCopyFFI { token in
+                await handle.loadSVNRemotes(runner: nonInteractiveRunner.ffi, cancelToken: token)
+            }
 
             guard let self, request == generation, !Task.isCancelled else { return }
-            svnRemotes = configured
-            pendingSVNRemote = remote
+
+            if updated ?? false {
+                syncSVNRemotesFromEngine()
+            }
         }
     }
 
     /// 窗口与写队列共用的可用性规则。实际工作区与发布范围在执行时重新读取。
     func canUseSVN(_ operation: SVNOperation, on remote: String) -> Bool {
-        guard canWrite, repository?.host == nil, svnRemotes.contains(where: { $0.id == remote }) else {
-            return false
-        }
-
-        switch operation {
-        case .publish: return pendingSVNRemote == nil
-        case .verify: return pendingSVNRemote == remote
-        case .fetch, .update: return true
-        }
+        _ = engineStateRevision
+        _ = repository
+        _ = connectionState
+        return engineHandle.canUseSVN(operation, remote: remote)
     }
 
     /// 先查 git-svn 会实际发布到的位置，再由窗口呈现确认框。

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - ShowInFinderFlow
@@ -42,6 +43,10 @@ final class ShowInFinderFlow {
         case ended
     }
 
+    /// 跨平台无头流程状态机。
+    @ObservationIgnored
+    let core: HeadlessShowInFinderFlow
+
     /// 仓库的本机位置状态。
     let mounts: RepositoryMountState
 
@@ -70,20 +75,10 @@ final class ShowInFinderFlow {
     @ObservationIgnored
     private var revealing: Task<Void, Never>? = nil
 
-    /// 已经取消：进行中的连接、查找与挂载照常结束，之后不再往下走，也不打开 Finder。
-    @ObservationIgnored
-    private var isCancelled = false
-
-    /// sheet 已经关闭。
-    @ObservationIgnored
-    private var isClosed = false
-
     /// 流程是否仍处于连接、查找或挂载的进行中阶段；失败或切换到表单后为假。
     var isInProgress: Bool {
-        switch step {
-        case .connecting, .searching, .mounting: true
-        case .failed, .form: false
-        }
+        _ = step
+        return core.isInProgress
     }
 
     /// 创建流程。
@@ -101,6 +96,12 @@ final class ShowInFinderFlow {
         isConnected: Bool,
         connect: @escaping () async -> ConnectionResult
     ) {
+        core = HeadlessShowInFinderFlow(
+            mounts: mounts.core,
+            host: host,
+            paths: paths,
+            isConnected: isConnected
+        )
         self.mounts = mounts
         self.host = host
         self.paths = paths
@@ -123,7 +124,7 @@ final class ShowInFinderFlow {
         running = Task {
             if let urls = await run() {
                 reveal(urls)
-            } else if !isCancelled, isInProgress {
+            } else if !core.isCancelled, isInProgress {
                 // 没有换成错误区或表单就结束了：仓库在这期间关闭
                 end()
             }
@@ -140,43 +141,47 @@ final class ShowInFinderFlow {
         case .connected(let connected):
             runner = connected
 
+            guard core.onConnected() != .stop else {
+                return nil
+            }
+
         case .failed(let failure):
+            _ = core.onConnectionFailed()
             show(.failed(failure))
             return nil
 
         case .ended:
-            return nil
-        }
-
-        guard !isCancelled else {
+            _ = core.onConnectionEnded()
             return nil
         }
 
         step = .searching
         await mounts.relocateRepository(host: host, runner: runner)
 
-        if let urls = localURLs() {
-            return isCancelled ? nil : urls
-        }
+        let abbreviatedFolder = mounts.location.folder.map { HomePath.abbreviated($0.path) }
 
-        // 方式是挂载时由 Spooky 挂载；用户发起，允许系统的登录框与口令询问
-        if !isCancelled, mounts.location.method.mounting != nil {
+        switch core.onSearchFinished(abbreviatedFolder: abbreviatedFolder) {
+        case .reveal(let localPaths):
+            return localPaths.map { URL(filePath: $0) }
+
+        case .mount:
             step = .mounting
             await mounts.mountRepository(host: host, runner: runner, interactive: true)
+            return handleMountFinished(runner: runner)
 
-            if let urls = localURLs() {
-                return isCancelled ? nil : urls
-            }
+        case .showForm(let reason, let failure):
+            showForm(
+                runner: runner,
+                reason: reason.map(PromptLocalizer.revealFinderIssue),
+                failure: failure.map {
+                    LocalLocationFailure(reasonKind: $0.reasonKind, output: $0.output).message
+                }
+            )
+            return nil
 
-            // 挂载失败时表单的错误区写出原因与原始输出
-            let failure = mounts.failure?.message
-            showForm(runner: runner, reason: nil, failure: failure)
+        case .search, .failed, .ended, .stop:
             return nil
         }
-
-        // 自动查找没找到、指定的文件夹不在：说明前面先写原因
-        showForm(runner: runner, reason: mounts.unavailableReason, failure: nil)
-        return nil
     }
 
     /// 本机位置表单设置成功后的目标：改成自动查找时等保存后开始的那次查找结束。
@@ -187,7 +192,7 @@ final class ShowInFinderFlow {
             await mounts.waitForSearch(of: path)
         }
 
-        return localURLs()
+        return core.resolveSavedPaths()
     }
 
     /// 本机位置表单关闭：设置成功时等拿到本机位置后交给 `reveal`。
@@ -209,16 +214,14 @@ final class ShowInFinderFlow {
 
     /// 取消：sheet 随即关闭，进行中的连接、查找与挂载照常结束，设置不变。
     func cancel() {
-        isCancelled = true
+        core.cancel()
     }
 
     /// sheet 已关闭：等已开始的连接、查找、挂载、表单的核对与设置后的查找都结束，再执行一次收尾。
     func closed() {
-        guard !isClosed else {
+        guard core.markClosed() else {
             return
         }
-
-        isClosed = true
 
         Task {
             await running?.value
@@ -236,6 +239,27 @@ final class ShowInFinderFlow {
 // MARK: - Private
 
 extension ShowInFinderFlow {
+    /// 处理交互式挂载结束后的状态流转。
+    private func handleMountFinished(runner: GitRunner) -> [URL]? {
+        switch core.onMountFinished() {
+        case .reveal(let localPaths):
+            return localPaths.map { URL(filePath: $0) }
+
+        case .showForm(let reason, let failure):
+            showForm(
+                runner: runner,
+                reason: reason.map(PromptLocalizer.revealFinderIssue),
+                failure: failure.map {
+                    LocalLocationFailure(reasonKind: $0.reasonKind, output: $0.output).message
+                }
+            )
+            return nil
+
+        case .search, .mount, .failed, .ended, .stop:
+            return nil
+        }
+    }
+
     /// 在对话框的动画里换一步：内容换成错误区或表单时，sheet 的高度随之动画。
     private func show(_ step: Step) {
         DialogAnimation.perform {
@@ -245,7 +269,7 @@ extension ShowInFinderFlow {
 
     /// 换成本机位置表单；已经取消、或仓库在这期间关闭时不换。
     private func showForm(runner: GitRunner, reason: String?, failure: String?) {
-        guard !isCancelled, mounts.repository != nil else {
+        guard !core.isCancelled, mounts.repository != nil else {
             return
         }
 
@@ -258,16 +282,5 @@ extension ShowInFinderFlow {
         )
 
         show(.form(form))
-    }
-
-    /// 仓库目录现在的本机位置换算出的目标；拿不到时为 nil。
-    private func localURLs() -> [URL]? {
-        guard let mount = mounts.repositoryMount() else {
-            return nil
-        }
-
-        let urls = paths.compactMap { mount.localURL(for: $0) }
-
-        return urls.isEmpty ? nil : urls
     }
 }

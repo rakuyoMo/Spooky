@@ -13,15 +13,21 @@ use crate::runtime::CancelToken;
 use crate::ssh::SshRuntime;
 
 pub mod activity;
+pub mod auto_fetch;
 pub mod bookmarks;
 pub mod credentials;
 pub mod diff_selection;
 pub mod host_aliases;
 pub mod hosting_accounts;
+pub mod mount_state;
 pub mod operation;
 pub mod ports;
 pub mod profiles;
 pub mod repository_handle;
+pub mod session_availability;
+pub mod session_commit;
+pub mod session_connection;
+pub mod session_refresh;
 pub mod settings;
 pub mod staging;
 pub mod storage;
@@ -30,6 +36,12 @@ pub mod toolbar;
 pub mod undo;
 pub mod wire;
 pub mod write_queue;
+
+#[cfg(test)]
+mod session_part2_tests;
+
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod tests;
@@ -298,6 +310,9 @@ impl CoreEngine {
             Arc::clone(&self.write_queue),
             Arc::clone(&self.undo_histories),
             Arc::clone(&self.event_bus),
+            Arc::clone(&self.settings),
+            Arc::clone(&self.persistence),
+            Arc::clone(&self.hosting_accounts),
             Arc::downgrade(&self.handles),
         );
 

@@ -181,18 +181,9 @@ extension RepositorySession {
     func setAmend(_ enabled: Bool) {
         guard enabled != amend, commitResetTask == nil else { return }
 
-        if enabled {
-            guard !isCommitting, canAmend, let context else { return }
-
-            originalDraft = (commitSubject, commitBody)
-            setMessage(context.lastMessage)
-        } else if let originalDraft {
-            commitSubject = originalDraft.subject
-            commitBody = originalDraft.body
-            self.originalDraft = nil
+        if engineHandle.setAmend(enabled) {
+            syncCommitDraftFromEngine()
         }
-
-        amend = enabled
     }
 
     /// 提交失败保留草稿；注释行先按引擎运行配置询问或删除。
@@ -231,7 +222,13 @@ extension RepositorySession {
         let request = generation
 
         // 修补成功后回到的普通草稿：还在修补里时是进入修补前存下的，⌥ 快速修补已经退出时就是信息框里恢复的内容
-        let draft = amend ? (originalDraft ?? (commitSubject, commitBody)) : nil
+        let draft = amend
+            ? (
+                engineHandle.amendRestorationDraft().map { ($0.subject, $0.body) }
+                    ?? originalDraft
+                    ?? (commitSubject, commitBody)
+            )
+            : nil
 
         let action: (_ allowEmpty: Bool) -> Void = { [weak self] allowEmpty in
             guard let self, generation == request, canWrite else { return }
@@ -281,12 +278,8 @@ extension RepositorySession {
     func resetCommittedMessage() {
         commitResetTask?.cancel()
         commitResetTask = nil
-        commitSubject = originalDraft?.subject ?? ""
-        commitBody = originalDraft?.body ?? ""
-        amend = false
-        originalDraft = nil
-
-        skipHooks = false
+        engineHandle.resetCommittedMessage()
+        syncCommitDraftFromEngine()
     }
 
     /// 采用 Git 的 ours / theirs 语义，界面用两侧的引用名说明。
@@ -366,7 +359,8 @@ extension RepositorySession {
 
     /// 第一行成为标题，正文保留内部换行。
     func setMessage(_ message: String) {
-        (commitSubject, commitBody) = CommitMessage.parts(of: message)
+        engineHandle.setCommitMessageFromText(message)
+        syncCommitDraftFromEngine()
     }
 }
 

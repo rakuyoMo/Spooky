@@ -63,6 +63,16 @@ impl From<SigningFormat> for FfiSigningFormat {
     }
 }
 
+impl From<FfiSigningFormat> for SigningFormat {
+    fn from(format: FfiSigningFormat) -> Self {
+        match format {
+            FfiSigningFormat::OpenPgp => Self::OpenPgp,
+            FfiSigningFormat::X509 => Self::X509,
+            FfiSigningFormat::Ssh => Self::Ssh,
+        }
+    }
+}
+
 /// 本机全局 Git 配置中提交人身份与签名设置快照的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiGlobalGitConfiguration {

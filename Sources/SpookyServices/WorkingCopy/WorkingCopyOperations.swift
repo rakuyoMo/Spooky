@@ -376,6 +376,14 @@ public struct WorkingCopyOperations: Sendable {
 
     /// 一次读取状态文件快照与最近提交信息，组装提交区上下文。
     public func context(head: String?) async throws -> WorkingCopyContext {
+        try await rawContext(head: head).context
+    }
+
+    /// 一次读取状态文件快照与最近提交信息，同时返回领域上下文与原始 FFI 结构。
+    package func rawContext(head: String?) async throws -> (
+        context: WorkingCopyContext,
+        ffi: FfiWorkingCopyContext
+    ) {
         let ffiContext = try await withWorkingCopyFFI { token in
             try await workingCopyContext(
                 runner: runner.ffi,
@@ -384,7 +392,7 @@ public struct WorkingCopyOperations: Sendable {
             )
         }
 
-        return WorkingCopyContext(ffi: ffiContext)
+        return (WorkingCopyContext(ffi: ffiContext), ffiContext)
     }
 
     /// 工作区文件内容的对象哈希，文件不存在或无法读取时为 nil。
