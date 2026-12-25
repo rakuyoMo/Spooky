@@ -1,53 +1,238 @@
+import Observation
+import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 import SwiftUI
 
-// MARK: - MergeConflictPreviewState
+/// 新建请求时源分支并入目标分支的冲突预览状态（直接复用无头引擎状态类型）。
+typealias MergeConflictPreviewState = HeadlessMergeConflictPreviewState
 
-/// 新建请求时源分支并入目标分支的冲突预览状态。
-enum MergeConflictPreviewState: Equatable, Sendable {
-    /// 空闲或条件未满足，尚未触发冲突预览。
-    case idle
+/// 新建请求时检查 “源 → 目标” 是否已存在打开中请求的查重状态（直接复用无头引擎状态类型）。
+typealias DuplicatePullRequestState = HeadlessDuplicatePullRequestState
 
-    /// 正在计算合并冲突预览。
-    case checking
+// MARK: - PullRequestFormModel
 
-    /// 可以干净合并，没有代码冲突。
-    case clean
+/// 封装 ``HeadlessCreatePullRequestFormEngine`` 的薄 `@Observable` 表单状态桥接。
+@MainActor
+@Observable
+final class PullRequestFormModel {
+    /// 源远端。
+    var sourceRemote = ""
 
-    /// 源分支相对目标分支没有需要合并的新增改动。
-    case unchanged
+    /// 源分支。
+    var sourceBranch = ""
 
-    /// 检测到代码冲突，附带冲突文件路径列表。
-    case conflicts([String])
+    /// 目标远端。
+    var targetRemote = ""
 
-    /// 仓库不可读或检查失败，不阻断创建且不显示噪音错误。
-    case unavailable
-}
+    /// 目标分支。
+    var targetBranch = ""
 
-// MARK: - DuplicatePullRequestState
+    /// 标题。
+    private(set) var title = ""
 
-/// 新建请求时检查 “源 → 目标” 是否已存在打开中请求的查重状态。
-enum DuplicatePullRequestState: Equatable, Sendable {
-    /// 空闲或条件未满足，尚未开始查重。
-    case idle
+    /// 描述。
+    private(set) var description = ""
 
-    /// 正在查询托管服务是否存在重复请求。
-    case checking
+    /// 两侧是否为同一分支。
+    private(set) var isIdentical = false
 
-    /// 已存在匹配当前源分支与目标分支的打开中请求。
-    case found(PullRequest)
+    /// 新建模式下源分支并入目标分支的冲突预览状态。
+    private(set) var conflictPreviewState = MergeConflictPreviewState.idle
 
-    /// 确认不存在重复的打开中请求。
-    case absent
+    /// 新建模式下同一 “源 → 目标” 打开中请求的查重状态。
+    private(set) var duplicateState = DuplicatePullRequestState.idle
 
-    /// 查重请求失败，不阻断创建，交由服务端在提交时兜底。
-    case failed
+    /// 底层无头引擎是否已完成初始配置。
+    private(set) var isConfigured = false
+
+    /// 底层 Rust 表单无头状态机。
+    @ObservationIgnored
+    private var engine: HeadlessCreatePullRequestFormEngine? = nil
+
+    /// 唯一提交预填任务。
+    @ObservationIgnored
+    private var prefillTask: Task<Void, Never>? = nil
+
+    /// 本地合并冲突预览任务。
+    @ObservationIgnored
+    private var conflictTask: Task<Void, Never>? = nil
+
+    /// 同方向打开中请求查重任务。
+    @ObservationIgnored
+    private var duplicateTask: Task<Void, Never>? = nil
+
+    /// 初始化新建模式表单无头状态机并同步快照。
+    func configureCreate(
+        sourceRemote: String,
+        sourceBranch: String,
+        sourceProject: String,
+        targetRemote: String,
+        targetBranch: String,
+        targetProject: String
+    ) {
+        engine = HeadlessCreatePullRequestFormEngine.create(
+            sourceRemote: sourceRemote,
+            sourceBranch: sourceBranch,
+            sourceProject: sourceProject,
+            targetRemote: targetRemote,
+            targetBranch: targetBranch,
+            targetProject: targetProject
+        )
+        isConfigured = true
+        syncFromEngine(animatingStatus: false)
+    }
+
+    /// 初始化编辑模式表单无头状态机并同步快照。
+    func configureEdit(
+        request: PullRequest,
+        targetRemote: String,
+        targetProject: String
+    ) {
+        engine = HeadlessCreatePullRequestFormEngine.edit(
+            request: request,
+            targetRemote: targetRemote,
+            targetProject: targetProject
+        )
+        isConfigured = true
+        syncFromEngine(animatingStatus: false)
+    }
+
+    /// 记录用户手动修改标题。
+    func setUserTitle(_ value: String) {
+        guard let engine else {
+            title = value
+            return
+        }
+
+        engine.setUserTitle(value)
+        syncFromEngine(animatingStatus: false)
+    }
+
+    /// 记录用户手动修改描述。
+    func setUserDescription(_ value: String) {
+        guard let engine else {
+            description = value
+            return
+        }
+
+        engine.setUserDescription(value)
+        syncFromEngine(animatingStatus: false)
+    }
+
+    /// 查询表单当前是否允许提交。
+    func canSubmit(canWrite: Bool) -> Bool {
+        engine?.canSubmit(canWrite: canWrite) ?? false
+    }
+
+    /// 同步分支组合至 Rust 表单引擎，并按返回的异步票据执行预填、冲突预览与查重。
+    func updateBranches(
+        input: HeadlessCreatePullRequestBranchInput,
+        runner: GitRunner?,
+        client: HostingClient?
+    ) {
+        guard let engine else {
+            return
+        }
+
+        let outcome = engine.updateBranches(input)
+        syncFromEngine(animatingStatus: true)
+
+        if let ticket = outcome.comparisonTicket {
+            prefillTask?.cancel()
+            conflictTask?.cancel()
+
+            if let runner {
+                prefillTask = Task { [weak self] in
+                    await engine.executeCommitPrefill(ticket: ticket, runner: runner)
+                    self?.syncFromEngine(animatingStatus: false)
+                }
+
+                conflictTask = Task { [weak self] in
+                    await engine.executeConflictPreview(ticket: ticket, runner: runner)
+                    self?.syncFromEngine(animatingStatus: true)
+                }
+            } else {
+                prefillTask = nil
+                conflictTask = nil
+                applyStatusChange(conflict: .unavailable, duplicate: duplicateState, animating: true)
+            }
+        }
+
+        if let ticket = outcome.duplicateTicket {
+            duplicateTask?.cancel()
+
+            if let client {
+                duplicateTask = Task { [weak self] in
+                    await engine.executeDuplicateCheck(ticket: ticket, client: client)
+                    self?.syncFromEngine(animatingStatus: true)
+                }
+            } else {
+                duplicateTask = nil
+                engine.markDuplicateCheckUnavailable(ticket: ticket)
+                syncFromEngine(animatingStatus: true)
+            }
+        }
+    }
+
+    /// 关闭对话框时取消所有在途检查任务并关闭底层无头引擎。
+    func close() {
+        prefillTask?.cancel()
+        prefillTask = nil
+        conflictTask?.cancel()
+        conflictTask = nil
+        duplicateTask?.cancel()
+        duplicateTask = nil
+        engine?.close()
+    }
+
+    /// 从底层引擎拉取只读快照并刷新全部镜像字段。
+    private func syncFromEngine(animatingStatus: Bool) {
+        guard let snapshot = engine?.snapshot else {
+            return
+        }
+
+        sourceRemote = snapshot.sourceRemote
+        sourceBranch = snapshot.sourceBranch
+        targetRemote = snapshot.targetRemote
+        targetBranch = snapshot.targetBranch
+        title = snapshot.title
+        description = snapshot.description
+        isIdentical = snapshot.isIdentical
+
+        applyStatusChange(
+            conflict: snapshot.conflictPreview,
+            duplicate: snapshot.duplicateState,
+            animating: animatingStatus
+        )
+    }
+
+    /// 按需在对话框动画中更新冲突预览与查重状态。
+    private func applyStatusChange(
+        conflict: MergeConflictPreviewState,
+        duplicate: DuplicatePullRequestState,
+        animating: Bool
+    ) {
+        guard conflictPreviewState != conflict || duplicateState != duplicate else {
+            return
+        }
+
+        if animating {
+            DialogAnimation.perform {
+                conflictPreviewState = conflict
+                duplicateState = duplicate
+            }
+        } else {
+            conflictPreviewState = conflict
+            duplicateState = duplicate
+        }
+    }
 }
 
 // MARK: - Check Rules
 
 extension PullRequestFormDialog {
-    /// 判断当前表单是否允许提交；新建模式下查重中或已存在重复请求时禁止提交，冲突预览不阻断创建。
+    /// 判断当前表单是否允许提交：委托 Rust 核心规则。
     nonisolated static func canSubmitForm(
         hasBranches: Bool,
         title: String,
@@ -56,24 +241,14 @@ extension PullRequestFormDialog {
         duplicateState: DuplicatePullRequestState,
         isEditing: Bool
     ) -> Bool {
-        let hasTitle = !title.trimmingCharacters(in: .whitespaces).isEmpty
-
-        guard hasBranches, hasTitle, !isIdentical, canWrite else {
-            return false
-        }
-
-        // 编辑模式不做新建查重拦截，保持原有提交条件
-        guard !isEditing else {
-            return true
-        }
-
-        switch duplicateState {
-        case .checking, .found:
-            return false
-
-        case .idle, .absent, .failed:
-            return true
-        }
+        HeadlessCreatePullRequestFormEngine.canSubmitForm(
+            hasBranches: hasBranches,
+            title: title,
+            isIdentical: isIdentical,
+            canWrite: canWrite,
+            duplicateState: duplicateState,
+            isEditing: isEditing
+        )
     }
 
     /// 存在重复打开中请求时生成错误区提示文案；其余状态返回 nil。
@@ -103,17 +278,10 @@ extension PullRequestFormDialog {
     /// 将仓库层返回的合并预览结果映射为表单状态。
     nonisolated static func conflictPreviewState(from preview: MergePreview) -> MergeConflictPreviewState {
         switch preview {
-        case .clean:
-            .clean
-
-        case .unchanged:
-            .unchanged
-
-        case .conflicts(let files):
-            .conflicts(files)
-
-        case .unavailable:
-            .unavailable
+        case .clean: .clean
+        case .unchanged: .unchanged
+        case .conflicts(let files): .conflicts(files)
+        case .unavailable: .unavailable
         }
     }
 
@@ -128,33 +296,13 @@ extension PullRequestFormDialog {
         }
 
         let targetID = "refs/remotes/\(remote)/\(branch)"
-
         return references.first { $0.id == targetID }?.objectID
     }
 }
 
-// MARK: - Check Tasks & Status
+// MARK: - Status Layout
 
 extension PullRequestFormDialog {
-    /// 源与目标的远端及分支是否均已选齐。
-    var hasSelectedBranches: Bool {
-        !currentSource.remote.isEmpty
-            && !currentSource.branch.isEmpty
-            && !currentTarget.remote.isEmpty
-            && !currentTarget.branch.isEmpty
-    }
-
-    /// 源远端对应的托管项目路径。
-    var sourceProject: String {
-        candidates.first { $0.remote == currentSource.remote }?.project ?? ""
-    }
-
-    /// 查重任务的监听键，由源项目、源分支、目标项目与目标分支组成。
-    var duplicateCheckKey: String {
-        [sourceProject, currentSource.branch, targetProject, currentTarget.branch]
-            .joined(separator: "\u{0}")
-    }
-
     /// 放在 `DialogForm` 末尾的检查状态区，按 `isDialogFormStatus` 容器规范随状态平滑展开或收起。
     var checksStatusSection: some View {
         let visible = request == nil && (showsConflictStatus || showsDuplicateChecking)
@@ -181,11 +329,8 @@ extension PullRequestFormDialog {
     /// 当前是否需要渲染冲突预览状态行。
     private var showsConflictStatus: Bool {
         switch currentConflictPreviewState {
-        case .checking, .clean, .unchanged, .conflicts:
-            true
-
-        case .idle, .unavailable:
-            false
+        case .checking, .clean, .unchanged, .conflicts: true
+        case .idle, .unavailable: false
         }
     }
 
@@ -249,101 +394,6 @@ extension PullRequestFormDialog {
                 .frame(width: 18, height: 18)
 
             Text(session.pullRequestText("duplicate.checking"))
-        }
-    }
-
-    /// 新建模式下按 `commitComparisonKey` 异步执行合并冲突预览，杜绝过期结果倒灌。
-    func loadConflictPreview() async {
-        let key = commitComparisonKey
-
-        guard
-            request == nil,
-            hasSelectedBranches,
-            !isIdentical,
-            let references = session.history.snapshot?.references,
-            let sourceID = Self.remoteObjectID(
-                remote: currentSource.remote,
-                branch: currentSource.branch,
-                in: references
-            ),
-            let targetID = Self.remoteObjectID(
-                remote: currentTarget.remote,
-                branch: currentTarget.branch,
-                in: references
-            )
-        else {
-            setConflictPreviewState(.idle)
-            return
-        }
-
-        guard let runner = session.runner else {
-            setConflictPreviewState(.unavailable)
-            return
-        }
-
-        setConflictPreviewState(.checking)
-
-        do {
-            let preview = try await RepositoryPullRequests(runner: runner)
-                .previewMerge(base: targetID, head: sourceID)
-
-            // 提交引用已变化或任务已取消时丢弃过期预览
-            guard !Task.isCancelled, commitComparisonKey == key else {
-                return
-            }
-
-            setConflictPreviewState(Self.conflictPreviewState(from: preview))
-        } catch {
-            guard !Task.isCancelled, commitComparisonKey == key else {
-                return
-            }
-
-            setConflictPreviewState(.unavailable)
-        }
-    }
-
-    /// 新建模式下按 `duplicateCheckKey` 查询是否已存在相同方向的打开中请求。
-    func loadDuplicateCheck() async {
-        let key = duplicateCheckKey
-
-        guard
-            request == nil,
-            hasSelectedBranches,
-            !isIdentical,
-            !sourceProject.isEmpty,
-            !targetProject.isEmpty
-        else {
-            setDuplicateState(.idle)
-            return
-        }
-
-        guard let client = session.pullRequests.client else {
-            setDuplicateState(.failed)
-            return
-        }
-
-        setDuplicateState(.checking)
-
-        do {
-            let existing = try await client.findOpenPullRequest(
-                sourceProject: sourceProject,
-                sourceBranch: currentSource.branch,
-                targetProject: targetProject,
-                targetBranch: currentTarget.branch
-            )
-
-            // 分支组合已变化或任务已取消时丢弃过期结果
-            guard !Task.isCancelled, duplicateCheckKey == key else {
-                return
-            }
-
-            setDuplicateState(existing.map(DuplicatePullRequestState.found) ?? .absent)
-        } catch {
-            guard !Task.isCancelled, duplicateCheckKey == key else {
-                return
-            }
-
-            setDuplicateState(.failed)
         }
     }
 

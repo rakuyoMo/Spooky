@@ -362,4 +362,94 @@ extension EngineFFI {
             isBase: condition.isBase
         )
     }
+
+    /// 将 ``FfiBranchCondition`` 转为领域层 ``BranchCondition``。
+    static func fromFFI(_ condition: FfiBranchCondition) -> BranchCondition {
+        BranchCondition(
+            reference: condition.reference,
+            lastUpdated: condition.lastUpdated.map(Date.init(timeIntervalSince1970:)),
+            missingUpstream: condition.missingUpstream,
+            isBase: condition.isBase
+        )
+    }
+
+    /// 将领域层 ``ReferenceDivergence`` 转为 ``FfiReferenceDivergence``。
+    static func toFFI(_ divergence: ReferenceDivergence) -> FfiReferenceDivergence {
+        FfiReferenceDivergence(
+            ahead: Int64(max(0, divergence.ahead)),
+            behind: Int64(max(0, divergence.behind))
+        )
+    }
+
+    // swiftformat:disable acronyms
+
+    /// 将领域层 ``RemoteConfiguration`` 转为 ``FfiRemoteConfiguration``。
+    static func toFFI(_ remote: RemoteConfiguration) -> FfiRemoteConfiguration {
+        FfiRemoteConfiguration(
+            name: remote.name,
+            urls: remote.urls,
+            pushUrls: remote.pushURLs,
+            fetchRefspecs: remote.fetchRefspecs,
+            pushRefspecs: remote.pushRefspecs,
+            skipsFetchAll: remote.skipsFetchAll
+        )
+    }
+
+    /// 将 ``FfiRemoteConfiguration`` 转为领域层 ``RemoteConfiguration``。
+    static func fromFFI(_ remote: FfiRemoteConfiguration) -> RemoteConfiguration {
+        var config = RemoteConfiguration(name: remote.name)
+        config.urls = remote.urls
+        config.pushURLs = remote.pushUrls
+        config.fetchRefspecs = remote.fetchRefspecs
+        config.pushRefspecs = remote.pushRefspecs
+        config.skipsFetchAll = remote.skipsFetchAll
+        return config
+    }
+
+    // swiftformat:enable acronyms
+
+    /// 将领域层 ``HistoryCommit`` 转为 ``FfiHistoryCommit``。
+    static func toFFI(_ commit: HistoryCommit) -> FfiHistoryCommit {
+        FfiHistoryCommit(
+            id: commit.id,
+            tree: commit.tree,
+            parents: commit.parents,
+            author: commit.author,
+            authorEmail: commit.authorEmail,
+            authorTimestamp: Int64(commit.authorDate.timeIntervalSince1970),
+            committer: commit.committer,
+            committerEmail: commit.committerEmail,
+            commitTimestamp: Int64(commit.commitDate.timeIntervalSince1970),
+            message: commit.message
+        )
+    }
+
+    /// 将 ``FfiHistoryCommit`` 转为领域层 ``HistoryCommit``。
+    static func fromFFI(_ commit: FfiHistoryCommit) -> HistoryCommit {
+        HistoryCommit(
+            id: commit.id,
+            tree: commit.tree,
+            parents: commit.parents,
+            author: commit.author,
+            authorEmail: commit.authorEmail,
+            authorDate: Date(timeIntervalSince1970: TimeInterval(commit.authorTimestamp)),
+            committer: commit.committer,
+            committerEmail: commit.committerEmail,
+            commitDate: Date(timeIntervalSince1970: TimeInterval(commit.commitTimestamp)),
+            message: commit.message
+        )
+    }
+
+    /// 将 ``FfiCoreFailureKind`` 转为领域层 ``FailureKind``。
+    static func fromFFI(_ kind: FfiCoreFailureKind) -> FailureKind {
+        switch kind {
+        case .connection: .connection
+        case .git: .git
+        case .output: .output
+        case .cancelled: .cancelled
+        case .version: .version
+        case .repository: .repository
+        case .environment: .environment
+        }
+    }
 }

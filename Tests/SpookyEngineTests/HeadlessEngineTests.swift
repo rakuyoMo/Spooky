@@ -1,11 +1,11 @@
 import Foundation
 import SpookyDomain
-import SpookyEngine
+import SpookyServices
 import Testing
 
 // MARK: - HeadlessEngineTests
 
-/// 纯无头核心引擎行为规范测试：仅依赖 `SpookyDomain` 与 `SpookyEngine`，不链接 AppKit、窗口或 macOS 适配器。
+/// 纯无头核心引擎行为规范测试：仅依赖 `SpookyDomain` 与 `SpookyServices`，不链接 AppKit、窗口或 macOS 适配器。
 @Suite("无头核心引擎契约")
 @MainActor
 struct HeadlessEngineTests {

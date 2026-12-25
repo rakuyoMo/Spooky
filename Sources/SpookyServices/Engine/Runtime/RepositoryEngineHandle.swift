@@ -54,6 +54,12 @@ public final class RepositoryEngineHandle {
     /// 工作树清单无头状态机。
     public let worktrees: HeadlessWorktreeStateEngine
 
+    /// 分支整理无头状态机。
+    public let branchesReview: HeadlessBranchesReviewStateEngine
+
+    /// 仓库级 Pull Request / Merge Request 无头状态机。
+    public let pullRequests: HeadlessPullRequestStateEngine
+
     /// 当前打开的仓库位置；关闭或尚未打开时为 `nil`。
     public private(set) var location: RepositoryLocation? = nil
 
@@ -128,6 +134,8 @@ public final class RepositoryEngineHandle {
         reflog = HeadlessReflogStateEngine(ffi: ffi.reflog())
         submodules = HeadlessSubmoduleStateEngine(ffi: ffi.submodules())
         worktrees = HeadlessWorktreeStateEngine(ffi: ffi.worktrees())
+        branchesReview = HeadlessBranchesReviewStateEngine(ffi: ffi.branchesReview())
+        pullRequests = HeadlessPullRequestStateEngine(ffi: ffi.pullRequests())
         location = ffi.location().map(EngineFFI.fromFFI)
         generation = Int(ffi.generation())
         connectionState = ffi.connectionState().map(EngineFFI.fromFFI)

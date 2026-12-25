@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use crate::ssh::SshConnectionState;
 use crate::working_copy::DiffSide;
 
+use super::branches_review::BranchesReviewStateEngine;
 use super::diff_selection::{
     DiffHunkAddress, DiffSelectionEngine, DiffSelectionEvent, DiffSelectionScope,
 };
@@ -19,6 +20,7 @@ use super::history_suggestions::HistorySearchSuggestionsEngine;
 use super::hosting_accounts::HostingAccountsEngine;
 use super::operation::{OperationDescriptor, WorkingCopyOperationKind};
 use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::pull_requests::RepositoryPullRequestStateEngine;
 use super::revision_comparison::RevisionComparisonEngine;
 use super::session_availability::ReferenceAvailabilitySummary;
 use super::session_commit::SessionCommitState;
@@ -186,6 +188,36 @@ pub enum RepositoryEngineEvent {
 
         /// 当前工作树条数。
         count: usize,
+    },
+
+    /// 分支整理状态、批量比较或搜索范围已更新（携带修订号与候选条数）。
+    BranchesReviewUpdated {
+        /// 分支整理状态修订号。
+        revision: u64,
+
+        /// 剔除基准分支后的候选分支数量。
+        item_count: usize,
+    },
+
+    /// Pull Request / Merge Request 列表、详情或冲突状态已更新（携带修订号与列表条数）。
+    PullRequestsUpdated {
+        /// 请求主状态修订号。
+        revision: u64,
+
+        /// 当前列表请求数量。
+        item_count: usize,
+    },
+
+    /// Pull Request / Merge Request CI/CD 检查状态、步骤或日志已更新（携带修订号）。
+    PullRequestChecksUpdated {
+        /// 检查状态修订号。
+        revision: u64,
+    },
+
+    /// Pull Request / Merge Request 讨论提交与参与者状态已更新（携带修订号）。
+    PullRequestConversationUpdated {
+        /// 讨论状态修订号。
+        revision: u64,
     },
 
     /// 仓库引擎句柄已分离当前仓库或显式关闭。
@@ -390,6 +422,12 @@ pub struct RepositoryEngineHandle {
     /// 工作树清单无头状态机。
     pub worktrees: Arc<WorktreeStateEngine>,
 
+    /// 分支整理无头状态机。
+    pub branches_review: Arc<BranchesReviewStateEngine>,
+
+    /// Pull Request / Merge Request、CI 检查与讨论无头状态机。
+    pub pull_requests: Arc<RepositoryPullRequestStateEngine>,
+
     /// 共享写队列引擎。
     write_queue: Arc<WriteQueueEngine>,
 
@@ -544,6 +582,53 @@ impl RepositoryEngineHandle {
                 },
             )));
 
+            let weak_for_branches_review = weak.clone();
+            let branches_review_persistence = Arc::clone(&persistence);
+
+            let branches_review = Arc::new(BranchesReviewStateEngine::with_event_sink(
+                branches_review_persistence,
+                Arc::new(move |revision, item_count| {
+                    if let Some(this) = weak_for_branches_review.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::BranchesReviewUpdated {
+                                revision,
+                                item_count,
+                            });
+                    }
+                }),
+            ));
+
+            let weak_for_pr_state = weak.clone();
+            let weak_for_pr_checks = weak.clone();
+            let weak_for_pr_conversation = weak.clone();
+            let pull_requests_persistence = Arc::clone(&persistence);
+
+            let pull_requests = Arc::new(RepositoryPullRequestStateEngine::with_event_sinks(
+                pull_requests_persistence,
+                Arc::new(move |revision, item_count| {
+                    if let Some(this) = weak_for_pr_state.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::PullRequestsUpdated {
+                                revision,
+                                item_count,
+                            });
+                    }
+                }),
+                Arc::new(move |revision| {
+                    if let Some(this) = weak_for_pr_checks.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::PullRequestChecksUpdated { revision });
+                    }
+                }),
+                Arc::new(move |revision| {
+                    if let Some(this) = weak_for_pr_conversation.upgrade() {
+                        this.event_bus.emit(
+                            RepositoryEngineEvent::PullRequestConversationUpdated { revision },
+                        );
+                    }
+                }),
+            ));
+
             Self {
                 id: generate_uuid_v4_upper(),
                 staging: Arc::new(WorkingCopyStagingEngine::new()),
@@ -558,6 +643,8 @@ impl RepositoryEngineHandle {
                 reflog,
                 submodules,
                 worktrees,
+                branches_review,
+                pull_requests,
                 write_queue,
                 undo_histories,
                 core_event_bus,
@@ -984,6 +1071,8 @@ impl RepositoryEngineHandle {
         self.reflog.close();
         self.submodules.close();
         self.worktrees.close();
+        self.branches_review.close();
+        self.pull_requests.close();
 
         {
             let mut poll_guard = self.poll_bus.lock().expect("poll bus lock poisoned");
@@ -1117,6 +1206,8 @@ impl RepositoryEngineHandle {
         self.reflog.close();
         self.submodules.close();
         self.worktrees.close();
+        self.branches_review.close();
+        self.pull_requests.close();
 
         (cancelled, retired)
     }

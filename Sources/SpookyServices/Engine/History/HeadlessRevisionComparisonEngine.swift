@@ -56,6 +56,16 @@ public final class HeadlessRevisionComparisonEngine {
         ffi.allItemsExpanded()
     }
 
+    /// 工具栏主提交搜索范围。
+    public var searchScope: HistorySearchCondition.Kind {
+        HistorySearchCondition.Kind(ffi: ffi.searchScope())
+    }
+
+    /// 工具栏主提交搜索文本。
+    public var searchText: String {
+        ffi.searchText()
+    }
+
     /// 当前只读标量快照。
     public var snapshot: HeadlessRevisionComparisonSnapshot {
         Self.mapSnapshot(ffi.snapshot())
@@ -95,6 +105,26 @@ public final class HeadlessRevisionComparisonEngine {
     /// 更新变更集内存搜索范围与文本。
     public func setFileSearch(kind: HeadlessHistoryFileSearchKind?, text: String) {
         ffi.setFileSearch(kind: kind?.ffiValue, text: text)
+    }
+
+    /// 更新工具栏主提交搜索范围。
+    public func setSearchScope(_ kind: HistorySearchCondition.Kind) {
+        ffi.setSearchScope(kind: kind.ffiSearchKind)
+    }
+
+    /// 更新工具栏主提交搜索文本。
+    public func setSearchText(_ text: String) {
+        ffi.setSearchText(text: text)
+    }
+
+    /// 同步外部提交过滤面板是否存在条件。
+    public func setHasCommitSearchConditions(_ has: Bool) {
+        ffi.setHasCommitSearchConditions(has: has)
+    }
+
+    /// 清空全部提交与变更集搜索状态。
+    public func clearAllSearch() {
+        ffi.clearAllSearch()
     }
 
     /// 展开或收起当前可见变更集；展开时返回需要加载补丁的路径列表。

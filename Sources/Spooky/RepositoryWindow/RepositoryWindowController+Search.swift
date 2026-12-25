@@ -27,11 +27,7 @@ extension RepositoryWindowController {
 
         switch session.activeView {
         case .branchesReview:
-            let review = session.branchesReview
-
-            // 分支名范围不依赖详情比较，始终可用
-            return review.searchesBranchNames
-                || (review.selectedIDs.count == 1 && review.comparison.isActive)
+            return session.branchesReview.isSearchEnabled
 
         case .pullRequests:
             return session.pullRequests.detail != nil

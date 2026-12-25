@@ -64,6 +64,27 @@ impl RepositoryReference {
     pub fn is_local(&self) -> bool {
         self.id.starts_with("refs/heads/")
     }
+
+    /// 是否为远端跟踪分支引用。
+    pub fn is_remote(&self) -> bool {
+        self.id.starts_with("refs/remotes/")
+    }
+
+    /// 是否为标签引用。
+    pub fn is_tag(&self) -> bool {
+        self.id.starts_with("refs/tags/")
+    }
+
+    /// 供界面展示的短引用名，剥离标准命名空间前缀并保留远端前缀。
+    pub fn name(&self) -> &str {
+        for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+            if let Some(stripped) = self.id.strip_prefix(prefix) {
+                return stripped;
+            }
+        }
+
+        &self.id
+    }
 }
 
 /// 并发读取得到的引用、远端与分支配置快照。
@@ -93,6 +114,13 @@ pub struct BranchCondition {
 
     /// 分支是否为当前比较基准。
     pub is_base: bool,
+}
+
+impl BranchCondition {
+    /// 配置的上游是否已从快照消失。
+    pub fn has_tracking_error(&self) -> bool {
+        self.missing_upstream.is_some()
+    }
 }
 
 /// 同时读取引用、远端配置与分支配置，等待每条读取完成后合成快照。

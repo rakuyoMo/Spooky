@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
-import SpookyEngine
+import SpookyServices
 
 // MARK: - DiffSelectionStore
 

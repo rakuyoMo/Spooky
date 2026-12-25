@@ -49,10 +49,6 @@ let package = Package(
             targets: ["SpookyDomain"]
         ),
         .library(
-            name: "SpookyEngine",
-            targets: ["SpookyEngine"]
-        ),
-        .library(
             name: "SpookyServices",
             targets: ["SpookyServices"]
         ),
@@ -103,13 +99,6 @@ let package = Package(
             dependencies: ["SpookyCoreBindings"]
         ),
         .target(
-            name: "SpookyEngine",
-            dependencies: [
-                "SpookyCoreBindings",
-                "SpookyDomain",
-            ]
-        ),
-        .target(
             name: "SpookyServices",
             dependencies: [
                 "SpookyCoreBindings",
@@ -124,7 +113,6 @@ let package = Package(
             dependencies: [
                 "SpookyCoreBindings",
                 "SpookyDomain",
-                "SpookyEngine",
                 "SpookyServices",
             ]
         ),
@@ -132,7 +120,7 @@ let package = Package(
             name: "Spooky",
             dependencies: [
                 "SpookyDomain",
-                "SpookyEngine",
+                "SpookyServices",
                 "SpookyMacAdapters",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
@@ -169,16 +157,16 @@ let package = Package(
         ),
         .testTarget(
             name: "SpookyEngineTests",
-            dependencies: ["SpookyDomain", "SpookyEngine", "TestSupport"]
+            dependencies: ["SpookyDomain", "SpookyServices", "TestSupport"]
         ),
         .testTarget(
             name: "SpookyKitTests",
-            dependencies: ["SpookyDomain", "SpookyEngine", "SpookyMacAdapters", "TestSupport"],
+            dependencies: ["SpookyDomain", "SpookyServices", "SpookyMacAdapters", "TestSupport"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(
             name: "SpookyTests",
-            dependencies: ["Spooky", "SpookyDomain", "SpookyEngine", "SpookyMacAdapters", "TestSupport", "InvisibleWindows"]
+            dependencies: ["Spooky", "SpookyDomain", "SpookyServices", "SpookyMacAdapters", "TestSupport", "InvisibleWindows"]
         ),
 
         // 核心库与 App 测试共用：等待主线程状态、让脚本停在闸门上、写出空的测试仓库

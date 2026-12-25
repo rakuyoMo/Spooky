@@ -1,4 +1,5 @@
 import SpookyMacAdapters
+import SpookyServices
 import SwiftUI
 
 // MARK: - RevisionComparisonView
@@ -122,7 +123,9 @@ struct RevisionComparisonView: View {
 
     /// 改动摘要、全部展开 / 收起与逐个文件；文件行可以点选与右键，展开时才读取补丁。
     private var changeset: some View {
-        ChangesetFileList(
+        let commentCounts = fileReviewCommentCounts(for: state.filteredChanges)
+
+        return ChangesetFileList(
             files: state.filteredChanges,
             selection: $state.fileSelection,
             expandedPaths: $state.expandedPaths,
@@ -152,7 +155,7 @@ struct RevisionComparisonView: View {
         } diff: { file in
             fileDiff(file)
         } badge: { file in
-            fileReviewBadge(for: file)
+            fileReviewBadge(count: commentCounts[file.path] ?? 0)
         }
         .onChange(of: state.filteredChanges.map(\.path)) {
             state.fileSelection = state.fileSelection.retaining(state.filteredChanges.map(\.path))
@@ -204,21 +207,24 @@ struct RevisionComparisonView: View {
             let fileThreads = threads(for: file)
 
             if let pullRequest, !fileThreads.isEmpty {
-                let matchedIDs = matchedHunkThreadIDs(in: result.diff, threads: fileThreads)
-                let headerThreads = fileThreads.filter { !matchedIDs.contains($0.id) }
+                let anchored = anchorThreads(in: result.diff, threads: fileThreads)
+                let hunkLookup = Dictionary(
+                    anchored.hunkThreads.map { ($0.hunkID, $0.threads) },
+                    uniquingKeysWith: { first, _ in first }
+                )
 
                 ReadOnlyFileDiffView(
                     result: result,
                     source: source,
                     themes: session.engine.themes,
-                    reviewCommentsHeader: headerThreads.isEmpty
+                    reviewCommentsHeader: anchored.headerThreads.isEmpty
                         ? nil
                         : {
-                            reviewThreadStack(headerThreads, request: pullRequest, showsDiffSnippet: true)
+                            reviewThreadStack(anchored.headerThreads, request: pullRequest, showsDiffSnippet: true)
                         },
                     hunkOverlay: diffViewMode == .unified
                         ? { hunk in
-                            let inlineThreads = Self.threadsMatching(hunk: hunk, in: fileThreads)
+                            let inlineThreads = hunkLookup[hunk.id] ?? []
 
                             return inlineThreads.isEmpty
                                 ? AnyView(EmptyView())
@@ -242,56 +248,48 @@ struct RevisionComparisonView: View {
 // MARK: - Review Threads
 
 extension RevisionComparisonView {
-    /// 按文件路径或重命名前路径筛选归属该文件的代码评审线程。
+    /// 委托 Rust 按文件路径或重命名前路径筛选归属该文件的代码评审线程。
     static func matchingThreads(
         for file: CommitFileChange,
         in reviewThreads: [PullRequestReviewThread]
     ) -> [PullRequestReviewThread] {
-        guard !reviewThreads.isEmpty else {
-            return []
-        }
-
-        return reviewThreads.filter { thread in
-            if thread.location.path == file.path {
-                return true
-            }
-
-            if
-                let originalPath = file.originalPath,
-                thread.location.originalPath == originalPath || thread.location.path == originalPath
-            {
-                return true
-            }
-
-            return false
-        }
+        HeadlessPullRequestConversationEngine.matchingThreads(
+            forPath: file.path,
+            originalPath: file.originalPath,
+            in: reviewThreads
+        )
     }
 
-    /// 返回落在指定差异块行号范围内的代码评审线程。
+    /// 委托 Rust 返回落在指定差异块行号范围内的代码评审线程。
     static func threadsMatching(
         hunk: DiffHunk,
         in threads: [PullRequestReviewThread]
     ) -> [PullRequestReviewThread] {
-        threads.filter { thread in
-            guard !thread.location.isFileLevel, !thread.location.isOutdated, let end = thread.location.endLine else {
-                return false
-            }
+        HeadlessPullRequestConversationEngine.anchorThreadsToHunks(
+            hunks: [hunk],
+            threads: threads,
+            isUnified: true
+        )
+        .hunkThreads
+        .first?
+        .threads ?? []
+    }
 
-            let start = thread.location.startLine ?? end
-            let range = min(start, end) ... max(start, end)
-
-            return hunk.lines.contains { line in
-                let number = thread.location.side == .left ? line.oldNumber : line.newNumber
-                return number.map { range.contains($0) } ?? false
-            }
+    /// 批量委托 Rust 计算变更集各文件上的评审评论总数，避免主线程 O(F × T) 线性扫描。
+    private func fileReviewCommentCounts(for files: [CommitFileChange]) -> [String: Int] {
+        guard pullRequest != nil, !reviewThreads.isEmpty, !files.isEmpty else {
+            return [:]
         }
+
+        return HeadlessPullRequestConversationEngine.fileReviewCommentCounts(
+            files: files,
+            reviewThreads: reviewThreads
+        )
     }
 
     /// 文件行右侧展示的评审评论数量徽标。
     @ViewBuilder
-    private func fileReviewBadge(for file: CommitFileChange) -> some View {
-        let count = threads(for: file).reduce(0) { $0 + $1.comments.count }
-
+    private func fileReviewBadge(count: Int) -> some View {
         if count > 0 {
             let tooltip = count == 1
                 ? AppLocalization.text("pullRequests.review.commentsCount.one")
@@ -320,26 +318,18 @@ extension RevisionComparisonView {
         return Self.matchingThreads(for: file, in: reviewThreads)
     }
 
-    /// 单栏模式下找出能够精准锚定到任意差异块上的线程编号集合。
-    private func matchedHunkThreadIDs(
+    /// 委托 Rust 将文件评审线程一次性划分为文件头线程与各补丁块内联线程。
+    private func anchorThreads(
         in diff: RepositoryDiff?,
         threads: [PullRequestReviewThread]
-    ) -> Set<String> {
-        guard diffViewMode == .unified, let diff else {
-            return []
-        }
+    ) -> HeadlessAnchoredReviewThreads {
+        let hunks = (diff?.files ?? []).flatMap(\.hunks)
 
-        var matched = Set<String>()
-
-        for file in diff.files {
-            for hunk in file.hunks {
-                for thread in Self.threadsMatching(hunk: hunk, in: threads) {
-                    matched.insert(thread.id)
-                }
-            }
-        }
-
-        return matched
+        return HeadlessPullRequestConversationEngine.anchorThreadsToHunks(
+            hunks: hunks,
+            threads: threads,
+            isUnified: diffViewMode == .unified
+        )
     }
 
     /// 渲染一组垂直排列的代码评审线程卡片。

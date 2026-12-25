@@ -333,6 +333,20 @@ impl From<PullRequestComment> for FfiPullRequestComment {
     }
 }
 
+impl From<FfiPullRequestComment> for PullRequestComment {
+    fn from(comment: FfiPullRequestComment) -> Self {
+        Self {
+            id: comment.id,
+            author: comment.author.into(),
+            body: comment.body,
+            created_at_epoch_secs: comment.created_at_epoch_secs,
+            updated_at_epoch_secs: comment.updated_at_epoch_secs,
+            is_review_comment: comment.is_review_comment,
+            discussion_id: comment.discussion_id,
+        }
+    }
+}
+
 /// 代码评审提交状态的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum FfiPullRequestReviewState {
@@ -356,6 +370,17 @@ impl From<PullRequestReviewState> for FfiPullRequestReviewState {
             PullRequestReviewState::ChangesRequested => Self::ChangesRequested,
             PullRequestReviewState::Commented => Self::Commented,
             PullRequestReviewState::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
+impl From<FfiPullRequestReviewState> for PullRequestReviewState {
+    fn from(state: FfiPullRequestReviewState) -> Self {
+        match state {
+            FfiPullRequestReviewState::Approved => Self::Approved,
+            FfiPullRequestReviewState::ChangesRequested => Self::ChangesRequested,
+            FfiPullRequestReviewState::Commented => Self::Commented,
+            FfiPullRequestReviewState::Dismissed => Self::Dismissed,
         }
     }
 }
@@ -518,6 +543,44 @@ impl From<PullRequestEventKind> for FfiPullRequestEventKind {
     }
 }
 
+impl From<FfiPullRequestEventKind> for PullRequestEventKind {
+    fn from(kind: FfiPullRequestEventKind) -> Self {
+        match kind {
+            FfiPullRequestEventKind::Labeled { label } => Self::Labeled(label.into()),
+            FfiPullRequestEventKind::Unlabeled { label } => Self::Unlabeled(label.into()),
+            FfiPullRequestEventKind::Milestoned { title } => Self::Milestoned(title),
+            FfiPullRequestEventKind::Demilestoned { title } => Self::Demilestoned(title),
+            FfiPullRequestEventKind::Assigned { user } => Self::Assigned(user.into()),
+            FfiPullRequestEventKind::Unassigned { user } => Self::Unassigned(user.into()),
+            FfiPullRequestEventKind::ReviewRequested { reviewer } => {
+                Self::ReviewRequested(reviewer)
+            }
+            FfiPullRequestEventKind::ReviewRequestRemoved { reviewer } => {
+                Self::ReviewRequestRemoved(reviewer)
+            }
+            FfiPullRequestEventKind::Renamed { from, to } => Self::Renamed { from, to },
+            FfiPullRequestEventKind::Closed => Self::Closed,
+            FfiPullRequestEventKind::Reopened => Self::Reopened,
+            FfiPullRequestEventKind::Merged => Self::Merged,
+            FfiPullRequestEventKind::MarkedDraft => Self::MarkedDraft,
+            FfiPullRequestEventKind::MarkedReady => Self::MarkedReady,
+            FfiPullRequestEventKind::TargetBranchChanged { from, to } => {
+                Self::TargetBranchChanged { from, to }
+            }
+            FfiPullRequestEventKind::ForcePushed => Self::ForcePushed,
+            FfiPullRequestEventKind::SourceBranchDeleted => Self::SourceBranchDeleted,
+            FfiPullRequestEventKind::SourceBranchRestored => Self::SourceBranchRestored,
+            FfiPullRequestEventKind::Locked { reason } => Self::Locked { reason },
+            FfiPullRequestEventKind::Unlocked => Self::Unlocked,
+            FfiPullRequestEventKind::ReviewSubmitted { state, body } => Self::ReviewSubmitted {
+                state: state.into(),
+                body,
+            },
+            FfiPullRequestEventKind::SystemNote { body } => Self::SystemNote(body),
+        }
+    }
+}
+
 /// 请求讨论时间线事件的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiPullRequestEvent {
@@ -545,6 +608,17 @@ impl From<PullRequestEvent> for FfiPullRequestEvent {
     }
 }
 
+impl From<FfiPullRequestEvent> for PullRequestEvent {
+    fn from(event: FfiPullRequestEvent) -> Self {
+        Self {
+            id: event.id,
+            actor: event.actor.map(Into::into),
+            created_at_epoch_secs: event.created_at_epoch_secs,
+            kind: event.kind.into(),
+        }
+    }
+}
+
 /// 代码评审评论 Diff 侧别的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum FfiPullRequestDiffSide {
@@ -560,6 +634,15 @@ impl From<PullRequestDiffSide> for FfiPullRequestDiffSide {
         match side {
             PullRequestDiffSide::Left => Self::Left,
             PullRequestDiffSide::Right => Self::Right,
+        }
+    }
+}
+
+impl From<FfiPullRequestDiffSide> for PullRequestDiffSide {
+    fn from(side: FfiPullRequestDiffSide) -> Self {
+        match side {
+            FfiPullRequestDiffSide::Left => Self::Left,
+            FfiPullRequestDiffSide::Right => Self::Right,
         }
     }
 }
@@ -611,6 +694,22 @@ impl From<PullRequestCodeLocation> for FfiPullRequestCodeLocation {
     }
 }
 
+impl From<FfiPullRequestCodeLocation> for PullRequestCodeLocation {
+    fn from(location: FfiPullRequestCodeLocation) -> Self {
+        Self {
+            path: location.path,
+            original_path: location.original_path,
+            start_line: location.start_line,
+            end_line: location.end_line,
+            side: location.side.into(),
+            start_side: location.start_side.map(Into::into),
+            diff_hunk: location.diff_hunk,
+            is_outdated: location.is_outdated,
+            is_file_level: location.is_file_level,
+        }
+    }
+}
+
 /// 代码评审评论线程的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiPullRequestReviewThread {
@@ -629,6 +728,17 @@ pub struct FfiPullRequestReviewThread {
 
 impl From<PullRequestReviewThread> for FfiPullRequestReviewThread {
     fn from(thread: PullRequestReviewThread) -> Self {
+        Self {
+            id: thread.id,
+            location: thread.location.into(),
+            is_resolved: thread.is_resolved,
+            comments: thread.comments.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiPullRequestReviewThread> for PullRequestReviewThread {
+    fn from(thread: FfiPullRequestReviewThread) -> Self {
         Self {
             id: thread.id,
             location: thread.location.into(),

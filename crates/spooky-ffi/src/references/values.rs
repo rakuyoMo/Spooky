@@ -284,6 +284,15 @@ impl From<BranchComparison> for FfiBranchComparison {
     }
 }
 
+impl From<FfiBranchComparison> for BranchComparison {
+    fn from(value: FfiBranchComparison) -> Self {
+        Self {
+            divergence: value.divergence.into(),
+            merge: value.merge.into(),
+        }
+    }
+}
+
 /// 分支并入基准时得到的预览。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiReferenceMergePreview {
@@ -307,6 +316,17 @@ impl From<MergePreview> for FfiReferenceMergePreview {
             MergePreview::Clean => Self::Clean,
             MergePreview::Conflicts(paths) => Self::Conflicts { paths },
             MergePreview::Unavailable(message) => Self::Unavailable { message },
+        }
+    }
+}
+
+impl From<FfiReferenceMergePreview> for MergePreview {
+    fn from(value: FfiReferenceMergePreview) -> Self {
+        match value {
+            FfiReferenceMergePreview::Unchanged => Self::Unchanged,
+            FfiReferenceMergePreview::Clean => Self::Clean,
+            FfiReferenceMergePreview::Conflicts { paths } => Self::Conflicts(paths),
+            FfiReferenceMergePreview::Unavailable { message } => Self::Unavailable(message),
         }
     }
 }

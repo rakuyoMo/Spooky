@@ -1,6 +1,6 @@
 import AppKit
 import SpookyDomain
-import SpookyEngine
+import SpookyServices
 
 // MARK: - RepositoryUndoManager
 

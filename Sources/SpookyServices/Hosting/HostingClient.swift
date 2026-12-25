@@ -16,10 +16,10 @@ public struct HostingClient: Sendable {
     package let runtime: HostingRuntime
 
     /// 底层 Rust FFI 托管客户端句柄。
-    private let ffi: FfiHostingClient
+    package let ffi: FfiHostingClient
 
     /// 动态令牌回调抛出非 ``HostingError`` 错误时的不透明暂存箱；静态令牌客户端为 `nil`。
-    private let opaqueErrors: OpaqueErrorBox?
+    package let opaqueErrors: OpaqueErrorBox?
 
     /// 使用已构造的底层 Rust FFI 托管客户端句柄创建客户端（如带动态续期的账号客户端）。
     ///

@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 import SpookyDomain
-import SpookyEngine
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - RevisionComparisonState
 
@@ -95,10 +95,26 @@ final class RevisionComparisonState {
     }
 
     /// 提交搜索条件，按界面中的顺序；工具栏搜索框对应第一个文字条件。
-    var searchConditions: [HistorySearchCondition] = []
+    var searchConditions: [HistorySearchCondition] = [] {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            syncCommitSearchToEngine()
+        }
+    }
 
     /// 工具栏搜索框的范围菜单所选的提交搜索种类。
-    var searchScope = HistorySearchCondition.Kind.message
+    var searchScope = HistorySearchCondition.Kind.message {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            syncCommitSearchToEngine()
+        }
+    }
 
     /// 当前提交列表使用的查询。
     var query = HistoryQuery() {
@@ -167,10 +183,16 @@ final class RevisionComparisonState {
     /// 正在比较两个版本。
     var isActive: Bool { base != nil && target != nil }
 
-    /// 创建比较状态桥接；会话场景注入句柄共享的无头比较状态机。
-    init(core: HeadlessRevisionComparisonEngine = HeadlessRevisionComparisonEngine()) {
+    /// 创建独立比较状态桥接，默认读取标准用户偏好。
+    convenience init() {
+        let defaultPersistence = UserDefaultsPersistence()
+        self.init(core: HeadlessRevisionComparisonEngine(persistence: defaultPersistence))
+    }
+
+    /// 使用句柄共享的无头比较状态机构造桥接，不覆盖底层已绑定的持久化端口。
+    init(core: HeadlessRevisionComparisonEngine) {
         self.core = core
-        core.setPersistence(persistence)
+        syncSearchAndDisplayFromEngine()
     }
 
     /// 比较两个已解析的提交，读取第一页提交与全部改动。
@@ -217,10 +239,10 @@ final class RevisionComparisonState {
         fileSelection = ChangesetFileSelection()
         diffs = [:]
         diffFailures = [:]
-        searchConditions = []
-        searchScope = .message
 
         withEngineSync {
+            searchConditions = []
+            searchScope = .message
             expandedPaths = []
             selectedCommitIDs = []
             query = HistoryQuery()
@@ -309,11 +331,54 @@ extension RevisionComparisonState {
         isLoadingCommits = false
         failure = nil
     }
+
+    /// 从底层引擎同步分段切换与变更集搜索镜像字段，确保 `@Observable` 视图及时响应。
+    func syncSearchAndDisplayFromEngine() {
+        let snapshot = core.snapshot
+        let nextFileKind = snapshot.fileSearchKind.map(HistoryFileSearchKind.init(headless:))
+
+        withEngineSync {
+            if showsChangeset != snapshot.showsChangeset {
+                showsChangeset = snapshot.showsChangeset
+            }
+
+            if fileSearchKind != nextFileKind {
+                fileSearchKind = nextFileKind
+            }
+
+            if fileSearchText != snapshot.fileSearchText {
+                fileSearchText = snapshot.fileSearchText
+            }
+        }
+    }
+
+    /// 从底层引擎仅同步变更集文件搜索范围与文本镜像字段。
+    func syncFileSearchFromEngine() {
+        let snapshot = core.snapshot
+        let nextFileKind = snapshot.fileSearchKind.map(HistoryFileSearchKind.init(headless:))
+
+        withEngineSync {
+            if fileSearchKind != nextFileKind {
+                fileSearchKind = nextFileKind
+            }
+
+            if fileSearchText != snapshot.fileSearchText {
+                fileSearchText = snapshot.fileSearchText
+            }
+        }
+    }
 }
 
 // MARK: - Private
 
 extension RevisionComparisonState {
+    /// 将提交搜索主范围、主文本与条件存在性同步至底层引擎。
+    private func syncCommitSearchToEngine() {
+        core.setSearchScope(primarySearchKind)
+        core.setSearchText(primarySearchText)
+        core.setHasCommitSearchConditions(!searchConditions.isEmpty)
+    }
+
     /// 在抑制 `didSet` 回写的上下文中同步引擎状态。
     private func withEngineSync(_ action: () -> Void) {
         isSyncingFromEngine = true

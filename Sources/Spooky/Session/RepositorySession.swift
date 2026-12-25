@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import os
 import SpookyDomain
-import SpookyEngine
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - RepositorySession
 
@@ -36,7 +36,7 @@ final class RepositorySession {
     let comparison: RevisionComparisonState
 
     /// 分支整理视图的基准、比较与筛选。
-    let branchesReview = BranchesReviewState()
+    let branchesReview: BranchesReviewState
 
     /// 子模块清单、工作区概况与父仓库位置。
     let submodules: RepositorySubmoduleState
@@ -249,7 +249,6 @@ final class RepositorySession {
                 searchText = ""
                 history.clearSearch()
                 history.clearFileSearch()
-                branchesReview.comparison.clearAllSearch()
                 branchesReview.clearSearch()
                 pullRequests.comparison.clearAllSearch()
             }
@@ -434,6 +433,7 @@ final class RepositorySession {
             suggestions: HistorySearchSuggestions(core: handle.suggestions)
         )
         comparison = RevisionComparisonState(core: handle.comparison)
+        branchesReview = BranchesReviewState(core: handle.branchesReview)
         fileHistory = FileHistoryState(core: handle.fileHistory)
         fileContent = FileContentState(core: handle.fileContent)
         stashes = RepositoryStashState(core: handle.stashes)
@@ -451,6 +451,7 @@ final class RepositorySession {
             callbackHandler: { await presenter.respond(to: $0) }
         )
         pullRequests = RepositoryPullRequestState(
+            core: handle.pullRequests,
             activities: activities,
             accounts: engine.accounts,
             persistence: engine.persistence
@@ -464,7 +465,6 @@ final class RepositorySession {
         comparison.persistence = engine.persistence
         fileHistory.persistence = engine.persistence
         reflog.detail.persistence = engine.persistence
-        branchesReview.comparison.persistence = engine.persistence
 
         history.activities = activities
         stashes.activities = activities
@@ -637,6 +637,8 @@ extension RepositorySession {
             + reflog.activeTasks
             + submodules.activeTasks
             + worktrees.activeTasks
+            + branchesReview.activeTasks
+            + pullRequests.activeTasks
         close()
 
         for task in tasks {

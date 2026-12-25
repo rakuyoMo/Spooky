@@ -1,6 +1,6 @@
 import Observation
 import SpookyDomain
-import SpookyEngine
+import SpookyServices
 
 // MARK: - DiffLineSelection
 

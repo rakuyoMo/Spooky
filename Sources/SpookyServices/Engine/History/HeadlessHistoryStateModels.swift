@@ -18,6 +18,23 @@ public enum HeadlessMergePreview: Sendable, Equatable {
     /// 当前环境无法预览。
     case unavailable(String)
 
+    /// 转换为 Rust FFI 预览枚举。
+    package var ffiValue: FfiReferenceMergePreview {
+        switch self {
+        case .unchanged:
+            .unchanged
+
+        case .clean:
+            .clean
+
+        case .conflicts(let paths):
+            .conflicts(paths: paths)
+
+        case .unavailable(let message):
+            .unavailable(message: message)
+        }
+    }
+
     /// 从 Rust FFI 预览枚举构造。
     package init(ffi preview: FfiReferenceMergePreview) {
         switch preview {
@@ -45,6 +62,20 @@ public struct HeadlessBranchComparison: Sendable, Equatable {
 
     /// 分支并入基准时的合并预览。
     public let merge: HeadlessMergePreview
+
+    /// 转换为 Rust FFI 分支比较记录。
+    package var ffiValue: FfiBranchComparison {
+        FfiBranchComparison(
+            divergence: EngineFFI.toFFI(divergence),
+            merge: merge.ffiValue
+        )
+    }
+
+    /// 创建分支比较结果。
+    public init(divergence: ReferenceDivergence, merge: HeadlessMergePreview) {
+        self.divergence = divergence
+        self.merge = merge
+    }
 
     /// 从 Rust FFI 分支比较记录构造。
     package init(ffi: FfiBranchComparison) {

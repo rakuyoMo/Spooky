@@ -44,6 +44,19 @@ impl From<RemoteConfiguration> for FfiRemoteConfiguration {
     }
 }
 
+impl From<FfiRemoteConfiguration> for RemoteConfiguration {
+    fn from(value: FfiRemoteConfiguration) -> Self {
+        Self {
+            name: value.name,
+            urls: value.urls,
+            push_urls: value.push_urls,
+            fetch_refspecs: value.fetch_refspecs,
+            push_refspecs: value.push_refspecs,
+            skips_fetch_all: value.skips_fetch_all,
+        }
+    }
+}
+
 /// 对远端地址进行本地语法检查。
 #[uniffi::export]
 pub fn reference_validate_url(url: String) -> Result<(), FfiReferenceError> {

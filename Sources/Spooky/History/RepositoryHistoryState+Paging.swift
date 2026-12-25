@@ -1,7 +1,7 @@
 import Foundation
 import SpookyDomain
-import SpookyEngine
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - Paging & Commit Details Entry
 

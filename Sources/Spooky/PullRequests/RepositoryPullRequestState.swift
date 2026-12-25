@@ -1,6 +1,8 @@
 import Foundation
 import Observation
+import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - PullRequestRequest
 
@@ -51,9 +53,9 @@ enum PullRequestRequest {
 
 // MARK: - RepositoryPullRequestState
 
-/// 一个仓库窗口的请求视图：选中的远端、它对应的账号与项目、请求列表与所选请求的详情。
+/// 一个仓库窗口的请求视图：薄 `@Observable` 桥接至无头 ``HeadlessPullRequestStateEngine``。
 ///
-/// 托管服务的接口从本机调用；提交与改动在仓库所在的机器上比较。过期请求的结果不能倒灌。
+/// 列表追页、详情讨论、GitHub 冲突并发探测、标签编辑锁及分支 / Issue / 成员 60 秒缓存均由 Rust 核心托管。
 @MainActor
 @Observable
 final class RepositoryPullRequestState {
@@ -70,7 +72,40 @@ final class RepositoryPullRequestState {
 
         /// CI/CD 的整体状态与各项。
         case checks
+
+        /// 转换为无头核心详情分页枚举。
+        var headless: HeadlessPullRequestDetailPage {
+            switch self {
+            case .conversation: .conversation
+            case .commits: .commits
+            case .changeset: .changeset
+            case .checks: .checks
+            }
+        }
+
+        /// 从无头核心详情分页枚举构造。
+        init(headless: HeadlessPullRequestDetailPage) {
+            switch headless {
+            case .conversation: self = .conversation
+            case .commits: self = .commits
+            case .changeset: self = .changeset
+            case .checks: self = .checks
+            }
+        }
     }
+
+    /// 底层无头 Pull Request 主干状态机。
+    @ObservationIgnored
+    let core: HeadlessPullRequestStateEngine
+
+    /// 提交与改动两段共用的比较（共享 `core.comparison` 及其持久化端口）。
+    let comparison: RevisionComparisonState
+
+    /// 讨论列出的提交、Commits 段的参与者，以及讨论里的选择与折叠。
+    let conversation: PullRequestConversationState
+
+    /// 列表各行与所选请求的 CI/CD 状态。
+    let checks: PullRequestChecksState
 
     /// 仓库的远端名与获取地址。
     private(set) var remotes: [RemoteConfiguration] = []
@@ -123,10 +158,6 @@ final class RepositoryPullRequestState {
     /// 各请求最新已知的合并冲突状态。
     private(set) var conflictStatuses: [PullRequestID: PullRequestConflictStatus] = [:]
 
-    /// 列表请求冲突状态的后台懒加载管理器。
-    @ObservationIgnored
-    let conflictLoading = ConflictLoading()
-
     /// 正在读取详情。
     private(set) var isLoadingDetail = false
 
@@ -137,31 +168,39 @@ final class RepositoryPullRequestState {
     private(set) var detailRevision = 0
 
     /// 正在增删所选请求的标签：从写操作开始到重新读取开始。
-    var isEditingLabels = false
+    var isEditingLabels = false {
+        didSet {
+            guard !isSyncingFromEngine, isEditingLabels != oldValue else {
+                return
+            }
+
+            if isEditingLabels {
+                _ = core.beginLabelEdit()
+            } else {
+                core.endLabelEdit()
+            }
+        }
+    }
 
     /// 源分支的提交还不在仓库里，提交与改动要先获取。
     private(set) var needsFetch = false
 
     /// 详情显示的一段。
-    var page = Page.conversation
+    var page = Page.conversation {
+        didSet {
+            guard !isSyncingFromEngine, page != oldValue else {
+                return
+            }
+
+            core.setPage(page.headless)
+        }
+    }
 
     /// 分支整理用的各分支对应的请求：源分支名到同一项目里最近的一个请求，任何状态都算；还没读到或远端对应不上账号时为 nil。
     private(set) var branchRequests: [String: PullRequest]? = nil
 
     /// 读取分支对应的请求的失败。
     private(set) var branchRequestsFailure: CoreFailure? = nil
-
-    /// 提交与改动两段共用的比较。
-    let comparison = RevisionComparisonState()
-
-    /// 讨论列出的提交、Commits 段的参与者，以及讨论里的选择与折叠。
-    let conversation = PullRequestConversationState()
-
-    /// 列表各行与所选请求的 CI/CD 状态。
-    let checks: PullRequestChecksState
-
-    /// 与仓库会话共用的托管服务记录。
-    private let activities: RepositoryActivities
 
     /// 对话框由窗口呈现。
     @ObservationIgnored
@@ -173,7 +212,29 @@ final class RepositoryPullRequestState {
 
     /// 记下各仓库服务与关联的持久化端口；测试可注入内存态实现。
     @ObservationIgnored
-    var persistence: any PersistencePort
+    var persistence: any PersistencePort {
+        didSet { core.setPersistence(persistence) }
+    }
+
+    /// 与仓库会话共用的托管服务记录。
+    @ObservationIgnored
+    private let activities: RepositoryActivities
+
+    /// 桥接至 Rust 引擎的活动记账接收端。
+    @ObservationIgnored
+    private let activitySink: RepositoryActivitiesPullRequestSink
+
+    /// 从引擎回填 `@Observable` 镜像属性期间置位，抑制 `didSet` 反向写回。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
+
+    /// 底层 Rust 状态变更订阅句柄（随对象释放自动注销）。
+    @ObservationIgnored
+    private var changeSubscription: HeadlessPullRequestSubscription? = nil
+
+    /// 读出过远端的仓库（镜像 `core.snapshot.location`）。
+    @ObservationIgnored
+    private var location: RepositoryLocation? = nil
 
     /// 列表读取任务。
     @ObservationIgnored
@@ -183,25 +244,25 @@ final class RepositoryPullRequestState {
     @ObservationIgnored
     private var detailTask: Task<Void, Never>? = nil
 
-    /// 关闭仓库或重新读取时递增，丢弃迟到的结果。
+    /// 在途分页加载代次令牌，防止异步订阅回调在 `executeLoadMore` 进入引擎前覆盖 `isLoading`。
     @ObservationIgnored
-    private var generation = 0
+    private var activeLoadMoreToken: UInt64? = nil
 
-    /// 上次为 `#` 补全读到的 Issue：项目、结果与读取的时刻。
+    /// 在途详情加载代次令牌，防止异步订阅回调在 `executeLoadDetail` 进入引擎前覆盖 `isLoadingDetail`。
     @ObservationIgnored
-    private var issueCache: (project: String, issues: [HostingIssue], date: Date)? = nil
+    private var activeDetailLoadToken: UInt64? = nil
 
-    /// 上次为 `@` 补全读取项目成员的任务：项目与开始的时刻。
+    /// 分配在途加载令牌的单调计数器。
     @ObservationIgnored
-    private var memberCache: (project: String, date: Date, task: Task<[HostingUser]?, Never>)? = nil
+    private var nextPendingLoadToken: UInt64 = 0
 
-    /// 上次读取分支对应的请求的时刻。
+    /// 静默读出远端的任务。
     @ObservationIgnored
-    private var branchRequestsDate: Date? = nil
+    private var readRemotesTask: Task<Void, Never>? = nil
 
-    /// 读出过远端的仓库：读取下一页时记进 Activity，认出的服务记在它名下；关闭仓库时清掉。
+    /// 后台并发探测冲突状态的任务集合。
     @ObservationIgnored
-    private var location: RepositoryLocation? = nil
+    var conflictTasks: [Task<Void, Never>] = []
 
     /// 选中远端对应的账号；对应不上时为 nil。
     var account: HostingAccount? {
@@ -227,122 +288,132 @@ final class RepositoryPullRequestState {
         account.flatMap { accounts.client(for: $0) }
     }
 
-    /// 列表、详情和检查日志都归属打开此仓库的引擎。
+    /// 正在运行的异步任务，退出仓库前等待它们结束。
+    var activeTasks: [Task<Void, Never>] {
+        [listTask, detailTask, readRemotesTask].compactMap { $0 }
+            + conflictTasks
+            + checks.activeTasks
+            + conversation.activeTasks
+    }
+
+    /// 创建请求视图桥接；会话场景传入引擎句柄共享的 ``HeadlessPullRequestStateEngine``。
     init(
+        core: HeadlessPullRequestStateEngine? = nil,
         activities: RepositoryActivities,
         accounts: HostingAccounts,
         persistence: any PersistencePort = UserDefaultsPersistence()
     ) {
+        let resolvedCore = core ?? HeadlessPullRequestStateEngine(persistence: persistence)
+        self.core = resolvedCore
         self.accounts = accounts
         self.activities = activities
         self.persistence = persistence
-        checks = PullRequestChecksState(activities: activities)
-    }
+        activitySink = RepositoryActivitiesPullRequestSink(activities: activities)
+        comparison = RevisionComparisonState(core: resolvedCore.comparison)
+        conversation = PullRequestConversationState(core: resolvedCore.conversation)
+        checks = PullRequestChecksState(core: resolvedCore.checks, activities: activities)
 
+        changeSubscription = resolvedCore.subscribeChanges { [weak self] _ in
+            self?.syncFromEngine()
+        }
+
+        syncFromEngine()
+    }
+}
+
+// MARK: - Actions
+
+extension RepositoryPullRequestState {
     /// 读出远端，沿用已选的远端，否则选 origin 或第一个，再读取它的请求。
     func load(runner: GitRunner) {
-        generation += 1
         listTask?.cancel()
+        activeLoadMoreToken = nil
 
-        let request = generation
-        location = runner.location
-        isLoading = true
+        let generation = core.beginLoading(location: runner.location)
+        syncFromEngine()
 
         listTask = Task { [weak self] in
-            do {
-                let remotes = try await RepositoryRemotes(runner: runner).configurations()
-                guard let self, generation == request else { return }
-
-                select(remotes)
-                await loadList(request: request)
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else { return }
-                report(error, location: runner.location)
-            }
+            await self?.performLoad(runner: runner, generation: generation)
         }
     }
 
     /// 换一个远端并重新读取；上一个远端的列表不留到新远端下。
     func select(remote name: String, runner: GitRunner) {
-        guard name != remote else { return }
+        guard core.selectRemote(name) else {
+            return
+        }
 
-        remote = name
-        items = []
-        nextPage = nil
-        selectedID = nil
-        checks.close()
-        clearConflicts()
-        clearDetail()
+        cancelConflictTasks()
+        comparison.close()
+        checks.syncFromEngine()
+        conversation.syncFromEngine()
+        syncFromEngine()
         load(runner: runner)
     }
 
     /// 换一种状态筛选并重新读取；读到之前列表留着上一种筛选的请求。
     func select(includesClosed: Bool, runner: GitRunner) {
-        guard includesClosed != self.includesClosed else { return }
+        guard core.setIncludesClosed(includesClosed) else {
+            return
+        }
 
-        self.includesClosed = includesClosed
+        syncFromEngine()
         load(runner: runner)
     }
 
     /// 读取下一页请求。
     func loadMore() {
-        guard !isLoading, let page = nextPage, let client, let project else {
+        guard !isLoading, nextPage != nil, let client, let project else {
             return
         }
 
-        let request = generation
+        // 同步记录在途令牌并置位加载态，阻止 `Task` 调度前重入或被迟到的引擎通知复位
+        nextPendingLoadToken &+= 1
+        let token = nextPendingLoadToken
+        activeLoadMoreToken = token
         isLoading = true
 
-        let operation = OperationDescriptor.hosting(.pullRequest(.load, service: client.instance.service))
-        let location = location
-        let includesClosed = includesClosed
-
-        listTask = Task { [weak self, activities] in
-            do {
-                let result = try await activities.recordHosting(
-                    operation: operation,
-                    repository: location
-                ) {
-                    try await client.pullRequests(in: project, page: page, includesClosed: includesClosed)
-                }
-
-                guard let self, generation == request else { return }
-
-                let added = result.items.filter { item in !items.contains { $0.id == item.id } }
-
-                items += added
-                nextPage = result.nextPage
-                checks.loadStates(of: added, restarts: false, client: client, repository: location)
-                loadConflictStatuses(of: added, restarts: false, client: client)
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else { return }
-                report(error, location: nil)
-            }
-
-            self?.isLoading = false
+        listTask = Task { [weak self] in
+            await self?.performLoadMore(project: project, client: client, token: token)
         }
     }
 
     /// 选中一个请求，读取详情、评论与比较。
     func select(_ id: PullRequestID?, runner: GitRunner) {
-        guard id != selectedID || detail == nil else { return }
+        guard core.selectItem(id) else {
+            return
+        }
 
-        selectedID = id
-        clearDetail()
+        detailTask?.cancel()
+        detailTask = nil
+        activeDetailLoadToken = nil
+        comparison.close()
+        checks.syncFromEngine()
+        conversation.syncFromEngine()
+        syncFromEngine()
 
-        guard let id else { return }
+        guard let id else {
+            return
+        }
+
         reloadDetail(of: id, runner: runner)
     }
 
     /// 重新读取所选请求的详情与评论；源分支提交在仓库里时比较提交与改动。
     func reloadDetail(runner: GitRunner) {
-        guard let selectedID else { return }
+        guard let selectedID else {
+            return
+        }
+
         reloadDetail(of: selectedID, runner: runner)
     }
 
     /// 读取一个请求的 CI/CD 状态，在运行期间自动刷新，直到任务被取消；没有接口客户端时不读。
     func watchChecks(of request: PullRequest) async {
-        guard let client else { return }
+        guard let client else {
+            return
+        }
+
         await checks.watch(request, client: client, repository: location)
     }
 
@@ -362,412 +433,369 @@ final class RepositoryPullRequestState {
 
     /// 展开或收起所选请求的一项 CI/CD 步骤或日志；没有接口客户端时不动。
     func setCheckExpanded(_ expanded: Bool, _ check: PullRequestCheck) {
-        guard let client else { return }
+        guard let client else {
+            return
+        }
+
         checks.setExpanded(expanded, check, client: client, repository: location)
     }
 
-    /// 提交信息 `#` 补全用的打开着的 Issue；远端对应不上账号时没有；一分钟内复用上次的结果。
-    ///
-    /// - Parameters:
-    ///   - runner: 仓库的执行器，读取远端地址。
-    ///   - upstreamRemote: HEAD 跟踪的远端。
-    func openIssues(runner: GitRunner, upstreamRemote: String?) async -> [HostingIssue] {
-        guard let (_, project, client) = await mainTarget(runner: runner, upstreamRemote: upstreamRemote) else {
-            return []
-        }
+    /// 尝试获取标签编辑锁，防止连续重入。
+    func beginLabelEdit() -> Bool {
+        let acquired = core.beginLabelEdit()
+        syncFromEngine()
+        return acquired
+    }
 
-        if let cache = issueCache, cache.project == project, Date().timeIntervalSince(cache.date) < 60 {
-            return cache.issues
-        }
-
-        let issues = try? await activities.recordHosting(
-            operation: .hosting(.loadIssues),
-            repository: runner.location
-        ) {
-            try await client.openIssues(in: project)
-        }
-
-        guard let issues else {
-            return []
-        }
-
-        issueCache = (project, issues, Date())
-        return issues
+    /// 释放标签编辑锁。
+    func endLabelEdit() {
+        core.endLabelEdit()
+        syncFromEngine()
     }
 
     /// 关闭仓库时清空并取消全部读取。
     func close() {
-        generation += 1
-        issueCache = nil
-        memberCache?.task.cancel()
-        memberCache = nil
-        branchRequests = nil
-        branchRequestsFailure = nil
-        branchRequestsDate = nil
-        location = nil
-        hasReadRemotes = false
         listTask?.cancel()
         listTask = nil
-        remotes = []
-        remote = nil
-        target = nil
-        items = []
-        nextPage = nil
-        isLoading = false
-        isLoaded = false
-        failure = nil
-        failureError = nil
-        selectedID = nil
+        activeLoadMoreToken = nil
+        detailTask?.cancel()
+        detailTask = nil
+        activeDetailLoadToken = nil
+        readRemotesTask?.cancel()
+        readRemotesTask = nil
+        cancelConflictTasks()
+
+        core.close()
+        comparison.close()
         checks.close()
-        clearConflicts()
-        clearDetail()
+        conversation.close()
+        syncFromEngine()
     }
 }
 
-// MARK: - Branch Requests
+// MARK: - Queries & Caching
 
 extension RepositoryPullRequestState {
-    /// 读取分支整理用的各分支对应的请求：最近的三页，同一项目里每个源分支取最近的一个；一分钟内不重复读取。
-    ///
-    /// - Parameters:
-    ///   - runner: 仓库的执行器，读取远端地址。
-    ///   - upstreamRemote: HEAD 跟踪的远端。
-    func loadBranchRequests(runner: GitRunner, upstreamRemote: String?) async {
-        if let date = branchRequestsDate, Date().timeIntervalSince(date) < 60 {
-            return
-        }
-
-        branchRequestsDate = Date()
-
-        guard let (_, project, client) = await mainTarget(runner: runner, upstreamRemote: upstreamRemote) else {
-            branchRequests = nil
-            branchRequestsFailure = nil
-            return
-        }
-
-        do {
-            // 三页合成 Activity 里的一条记录
-            branchRequests = try await activities.recordHosting(
-                operation: .hosting(.pullRequest(.load, service: client.instance.service)),
-                repository: runner.location
-            ) {
-                var requests: [String: PullRequest] = [:]
-                var page: Int? = 1
-
-                while let current = page, current <= 3 {
-                    let result = try await client.pullRequests(
-                        in: project,
-                        page: current,
-                        includesClosed: true
-                    )
-
-                    // 列表从新到旧，同一分支只留最近的一个
-                    for request in result.items
-                        where request.source.project == project && requests[request.source.branch] == nil
-                    {
-                        requests[request.source.branch] = request
-                    }
-
-                    page = result.nextPage
-                }
-
-                return requests
-            }
-
-            branchRequestsFailure = nil
-        } catch {
-            branchRequests = nil
-            branchRequestsFailure = CoreFailure(error: error, opening: false, location: runner.location)
-            markRejectedToken(error)
-        }
-    }
-}
-
-// MARK: - Members
-
-extension RepositoryPullRequestState {
-    /// 评论里 `@` 补全用的项目成员；远端对应不上账号或读取失败时没有。
-    ///
-    /// 一分钟内复用上次的读取，还没读完时等同一次读取；失败的不留。
-    ///
-    /// - Parameter project: 项目路径。
-    func members(of project: String) async -> [HostingUser] {
-        if let cache = memberCache, cache.project == project, Date().timeIntervalSince(cache.date) < 60 {
-            return await cache.task.value ?? []
-        }
-
-        guard let client else {
-            return []
-        }
-
-        let date = Date()
-
-        let task = Task { [location, activities] in
-            try? await activities.recordHosting(
-                operation: .hosting(.loadMembers),
-                repository: location
-            ) {
-                try await client.members(of: project)
-            }
-        }
-
-        memberCache = (project, date, task)
-
-        let members = await task.value
-
-        // 读取期间仓库可能已关闭或开始了新的读取，只清掉这一次的记录
-        if members == nil, memberCache?.date == date {
-            memberCache = nil
-        }
-
-        return members ?? []
-    }
-}
-
-// MARK: - Loading
-
-extension RepositoryPullRequestState {
-    /// 从第一页读起：所选的请求还没读到时接着读下一页，直到读到它、读回原有的个数或没有下一页。
-    ///
-    /// - Parameters:
-    ///   - selected: 所选的请求；没有时只读第一页。
-    ///   - count: 读取前列表里的个数。
-    ///   - load: 按页码读一页。
-    /// - Returns: 读到的请求与下一页的页码。
-    private static func pages(
-        reaching selected: PullRequestID?,
-        within count: Int,
-        load: (Int) async throws -> (items: [PullRequest], nextPage: Int?)
-    ) async throws -> (items: [PullRequest], nextPage: Int?) {
-        var items: [PullRequest] = []
-        var page: Int? = 1
-
-        while let current = page {
-            let result = try await load(current)
-
-            // 两次读取之间有了新的请求时，这一页的开头会重复上一页末尾的几个
-            items += result.items.filter { item in !items.contains { $0.id == item.id } }
-            page = result.nextPage
-
-            guard let selected, items.count < count, !items.contains(where: { $0.id == selected }) else {
-                break
-            }
-        }
-
-        return (items, page)
-    }
-
     /// 只读出远端、选出远端并找出它对应的账号与项目，不读列表；请求视图还没读过时，新建请求的可用性与对话框用它。
-    ///
-    /// 读完时请求视图已开始读取或换了仓库，就不写入。
     func readRemotes(runner: GitRunner) {
-        let request = generation
+        readRemotesTask?.cancel()
 
-        Task { [weak self] in
-            let remotes = try? await RepositoryRemotes(runner: runner).configurations()
-            guard let self, let remotes, generation == request, !isLoading, !isLoaded else { return }
+        let accountsSnapshot = accounts.items
 
-            location = runner.location
-            select(remotes)
-            resolveTarget()
+        readRemotesTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
+            await core.executeReadRemotes(
+                runner: runner,
+                location: runner.location,
+                accounts: accountsSnapshot
+            )
+
+            syncFromEngine()
         }
     }
 
     /// 按选中远端的地址、已登录的账号与手动关联，重新找出对应的账号与项目；远端读出过时，记下它对应的服务。
     func resolveTarget() {
-        let associations = PullRequestAssociations.load(from: persistence)
-
-        target = remoteURL.map {
-            PullRequestTarget.resolve(remoteURL: $0, accounts: accounts.items, associations: associations)
-        }
-
-        if hasReadRemotes, let location {
-            PullRequestServices.store(target?.service, for: location, persistence: persistence)
-        }
+        _ = core.resolveTarget(accounts: accounts.items)
+        syncFromEngine()
     }
 
-    /// 仓库的选中远端对应的服务，对应不上时为 nil；远端读出之前，取上次打开这个仓库时认出的，界面的叫法从一开始就是对的。
-    ///
-    /// - Parameter repository: 会话打开着的仓库。
+    /// 仓库的选中远端对应的服务，对应不上时为 nil；远端读出之前，取上次打开这个仓库时认出的。
     func service(in repository: RepositoryLocation?) -> HostingService? {
-        guard !hasReadRemotes else {
-            return target?.service
-        }
-
-        return repository.flatMap { PullRequestServices.stored(for: $0, persistence: persistence) }
+        core.resolvedService(repository: repository)
     }
 
-    /// 记下读到的远端，沿用已选的远端，否则选 origin 或第一个。
-    private func select(_ remotes: [RemoteConfiguration]) {
-        self.remotes = remotes
-        hasReadRemotes = true
-
-        let names = remotes.map(\.name)
-        remote = remote.flatMap { names.contains($0) ? $0 : nil } ?? (names.contains("origin") ? "origin" : names.first)
-    }
-
-    /// 选中远端对应账号与项目后读第一页；所选的请求排在后面时，接着读到它所在的那一页。
-    private func loadList(request: Int) async {
-        resolveTarget()
-
-        guard let client, let project else {
-            items = []
-            nextPage = nil
-            failure = nil
-            failureError = nil
-            finishLoading(request)
-            return
+    /// 提交信息 `#` 补全用的打开着的 Issue；远端对应不上账号时没有；一分钟内由 Rust 核心复用缓存。
+    func openIssues(runner: GitRunner, upstreamRemote: String?) async -> [HostingIssue] {
+        guard let (_, project, client) = await mainTarget(runner: runner, upstreamRemote: upstreamRemote) else {
+            return []
         }
 
-        let selected = selectedID
-        let count = items.count
-        let includesClosed = includesClosed
-
-        do {
-            // 读到的几页合成 Activity 里的一条记录
-            let result = try await activities.recordHosting(
-                operation: .hosting(.pullRequest(.load, service: client.instance.service)),
-                repository: location
-            ) {
-                try await Self.pages(reaching: selected, within: count) {
-                    try await client.pullRequests(in: project, page: $0, includesClosed: includesClosed)
-                }
-            }
-
-            guard generation == request else { return }
-
-            items = result.items
-            nextPage = result.nextPage
-            failure = nil
-            failureError = nil
-            checks.loadStates(of: result.items, restarts: true, client: client, repository: location)
-            loadConflictStatuses(of: result.items, restarts: true, client: client)
-
-            // 选中的请求已不在列表里时清掉详情
-            if let selectedID, !items.contains(where: { $0.id == selectedID }) {
-                self.selectedID = nil
-                clearDetail()
-            }
-        } catch {
-            guard generation == request, !Task.isCancelled else { return }
-            report(error, location: nil)
-        }
-
-        finishLoading(request)
-    }
-
-    /// 读取详情、评论与比较基准。
-    private func reloadDetail(of id: PullRequestID, runner: GitRunner) {
-        guard let client else { return }
-
-        detailTask?.cancel()
-        isLoadingDetail = true
-
-        let request = generation
-        let operation = OperationDescriptor.hosting(.pullRequest(.loadDetail, service: client.instance.service))
-
-        detailTask = Task { [weak self, activities] in
-            do {
-                // 详情与完整讨论合成 Activity 里的一条记录
-                let loaded = try await activities.recordHosting(
-                    operation: operation,
-                    repository: runner.location
-                ) {
-                    async let detail = client.pullRequest(id)
-                    async let discussion = client.discussion(of: id)
-                    return try await (detail, discussion)
-                }
-
-                guard let self, generation == request, selectedID == id else { return }
-
-                let (loadedDetail, discussion) = loaded
-
-                detail = loadedDetail
-                comments = discussion.comments
-                events = discussion.events
-                reviewThreads = discussion.reviewThreads
-                detailFailure = nil
-                detailRevision += 1
-
-                if loadedDetail.conflictStatus != .unknown {
-                    conflictStatuses[id] = loadedDetail.conflictStatus
-                }
-
-                replaceItemIfPresent(loadedDetail)
-
-                try await openComparison(loadedDetail, runner: runner)
-            } catch {
-                guard let self, generation == request, selectedID == id, !Task.isCancelled else { return }
-                detailFailure = CoreFailure(error: error, opening: false, location: nil)
-                markRejectedToken(error)
-            }
-
-            guard let self, generation == request else { return }
-            isLoadingDetail = false
-        }
-    }
-
-    /// 源分支提交在仓库里时比较合并基准与源分支、读出讨论列出的提交与参与者，否则标出需要获取。
-    private func openComparison(_ request: PullRequest, runner: GitRunner) async throws {
-        let pulls = RepositoryPullRequests(runner: runner)
-
-        guard
-            try await pulls.hasCommit(request.source.sha),
-            let base = try await pulls.comparisonBase(for: request, remote: remote)
-        else {
-            needsFetch = true
-            comparison.close()
-            conversation.close()
-            return
-        }
-
-        needsFetch = false
-        comparison.open(
-            base: RevisionComparisonState.Side(id: base, title: request.target.branch),
-            target: RevisionComparisonState.Side(id: request.source.sha, title: request.source.branch),
-            runner: runner
+        let issues = await core.executeLoadOpenIssues(
+            project: project,
+            client: client,
+            repository: runner.location,
+            activitySink: activitySink
         )
 
-        // 讨论与参与者条在同一个比较范围里读出全部提交与参与者
-        conversation.load(base: base, target: request.source.sha, runner: runner)
+        activitySink.drain()
+        return issues
     }
 
-    /// 清掉详情、比较、讨论列出的提交与参与者，以及所选请求的 CI/CD 状态。
-    private func clearDetail() {
+    /// 读取分支整理用的各分支对应的请求：最近的三页，同一项目里每个源分支取最近的一个；一分钟内由 Rust 核心复用缓存。
+    func loadBranchRequests(runner: GitRunner, upstreamRemote: String?) async {
+        guard let (resolvedAccount, project, client) = await mainTarget(runner: runner, upstreamRemote: upstreamRemote)
+        else {
+            core.clearBranchRequests()
+            syncFromEngine()
+            return
+        }
+
+        await core.executeLoadBranchRequests(
+            project: project,
+            client: client,
+            repository: runner.location,
+            activitySink: activitySink
+        )
+
+        syncFromEngine()
+
+        if let error = core.snapshot.branchRequestsFailure?.hostingError {
+            markRejectedToken(error, for: resolvedAccount)
+        }
+    }
+
+    /// 评论里 `@` 补全用的项目成员；一分钟内单飞缓存与失败不缓存均由 Rust 核心托管。
+    func members(of project: String) async -> [HostingUser] {
+        guard let client else {
+            return []
+        }
+
+        let loaded = await core.executeLoadMembers(
+            project: project,
+            client: client,
+            activitySink: activitySink
+        )
+
+        activitySink.drain()
+        return loaded
+    }
+}
+
+// MARK: - Sync & Private Execution
+
+extension RepositoryPullRequestState {
+    /// 从底层无头引擎同步全部 `@Observable` 镜像属性并冲刷 Activity 队列。
+    func syncFromEngine() {
+        activitySink.drain()
+
+        let snapshot = core.snapshot
+
+        withEngineSync {
+            location = snapshot.location
+            remotes = snapshot.remotes
+            remote = snapshot.selectedRemote
+            target = snapshot.target
+            hasReadRemotes = snapshot.hasReadRemotes
+            includesClosed = snapshot.includesClosed
+            items = snapshot.items
+            nextPage = snapshot.nextPage
+            isLoading = snapshot.isLoading || activeLoadMoreToken != nil
+            isLoaded = snapshot.isLoaded
+            failure = snapshot.failure?.coreFailure
+            failureError = snapshot.failureError
+            selectedID = snapshot.selectedID
+            detail = snapshot.detail
+            comments = snapshot.comments
+            events = snapshot.events
+            reviewThreads = snapshot.reviewThreads
+            conflictStatuses = snapshot.conflictStatuses
+            isLoadingDetail = snapshot.isLoadingDetail || activeDetailLoadToken != nil
+            detailFailure = snapshot.detailFailure?.coreFailure
+            detailRevision = Int(snapshot.detailRevision)
+            isEditingLabels = snapshot.isEditingLabels
+            needsFetch = snapshot.needsFetch
+            page = Page(headless: snapshot.page)
+            branchRequests = snapshot.branchRequests
+            branchRequestsFailure = snapshot.branchRequestsFailure?.coreFailure
+        }
+    }
+
+    /// 在抑制 `didSet` 反向写回的上下文中更新镜像属性。
+    private func withEngineSync(_ action: () -> Void) {
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = false }
+        action()
+    }
+
+    /// 异步读出远端并按解析结果加载列表或直接收尾。
+    private func performLoad(runner: GitRunner, generation: UInt64) async {
+        do {
+            let loadedRemotes = try await RepositoryRemotes(runner: runner).configurations()
+
+            guard
+                !Task.isCancelled,
+                core.applyRemotesIfCurrent(
+                    generation: generation,
+                    remotes: loadedRemotes,
+                    accounts: accounts.items
+                )
+            else {
+                return
+            }
+
+            syncFromEngine()
+
+            guard let client, let project else {
+                core.finishWithoutClient(generation: generation)
+                syncFromEngine()
+                return
+            }
+
+            let loadedItems = try await core.executeLoadList(
+                project: project,
+                client: client,
+                activitySink: activitySink
+            )
+
+            syncFromEngine()
+
+            if detail == nil, comparison.isActive {
+                comparison.close()
+                conversation.syncFromEngine()
+                checks.syncFromEngine()
+            }
+
+            checks.loadStates(of: loadedItems, restarts: true, client: client, repository: location)
+            loadConflictStatuses(of: loadedItems, restarts: true, client: client)
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else {
+                syncFromEngine()
+                return
+            }
+
+            if let hostingError = error as? HostingError {
+                markRejectedToken(hostingError, for: account)
+                syncFromEngine()
+                return
+            }
+
+            let coreFailure = CoreFailure(error: error, opening: false, location: runner.location)
+
+            core.recordLoadFailure(
+                generation: generation,
+                kind: coreFailure.kind,
+                diagnostic: coreFailure.diagnostic,
+                location: runner.location
+            )
+
+            syncFromEngine()
+            failure = coreFailure
+        }
+    }
+
+    /// 异步加载下一页请求并启动新增项的 CI 状态与冲突探测。
+    private func performLoadMore(project: String, client: HostingClient, token: UInt64) async {
+        do {
+            let added = try await core.executeLoadMore(
+                project: project,
+                client: client,
+                activitySink: activitySink
+            )
+
+            clearLoadMoreToken(token)
+            syncFromEngine()
+
+            guard !added.isEmpty else {
+                return
+            }
+
+            checks.loadStates(of: added, restarts: false, client: client, repository: location)
+            loadConflictStatuses(of: added, restarts: false, client: client)
+        } catch {
+            clearLoadMoreToken(token)
+
+            guard !Task.isCancelled, !(error is CancellationError) else {
+                syncFromEngine()
+                return
+            }
+
+            markRejectedToken(error, for: account)
+            syncFromEngine()
+        }
+    }
+
+    /// 并行加载所选请求的详情与讨论区，完成后按 Rust 计算结果同步打开或关闭比较视图。
+    private func reloadDetail(of id: PullRequestID, runner: GitRunner) {
+        guard let client else {
+            return
+        }
+
         detailTask?.cancel()
-        detailTask = nil
-        detail = nil
-        comments = []
-        events = []
-        reviewThreads = []
-        isLoadingDetail = false
-        isEditingLabels = false
-        detailFailure = nil
-        needsFetch = false
-        comparison.close()
-        conversation.close()
-        checks.clearSelected()
+        nextPendingLoadToken &+= 1
+        let token = nextPendingLoadToken
+        activeDetailLoadToken = token
+        isLoadingDetail = true
+
+        detailTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
+            do {
+                try await core.executeLoadDetail(
+                    id: id,
+                    client: client,
+                    runner: runner,
+                    activitySink: activitySink
+                )
+
+                clearDetailLoadToken(token)
+                syncFromEngine()
+                conversation.syncFromEngine()
+
+                guard selectedID == id else {
+                    return
+                }
+
+                syncComparisonAfterDetailLoad(runner: runner)
+            } catch {
+                clearDetailLoadToken(token)
+
+                guard !Task.isCancelled, !(error is CancellationError) else {
+                    syncFromEngine()
+                    return
+                }
+
+                markRejectedToken(error, for: account)
+                syncFromEngine()
+            }
+        }
     }
 
-    /// 列表读取结束。
-    private func finishLoading(_ request: Int) {
-        guard generation == request else { return }
-
-        isLoading = false
-        isLoaded = true
+    /// 清除匹配代次的分页加载在途标记。
+    private func clearLoadMoreToken(_ token: UInt64) {
+        if activeLoadMoreToken == token {
+            activeLoadMoreToken = nil
+        }
     }
 
-    /// 记下失败；令牌被拒绝时标记账号需要重新认证。
-    private func report(_ error: any Error, location: RepositoryLocation?) {
-        failure = CoreFailure(error: error, opening: false, location: location)
-        failureError = error as? HostingError
-        isLoading = false
-        isLoaded = true
-        markRejectedToken(error)
+    /// 清除匹配代次的详情加载在途标记。
+    private func clearDetailLoadToken(_ token: UInt64) {
+        if activeDetailLoadToken == token {
+            activeDetailLoadToken = nil
+        }
+    }
+
+    /// 详情加载结束后按 Rust `comparison` 快照打开或关闭 Swift 比较视图。
+    private func syncComparisonAfterDetailLoad(runner: GitRunner) {
+        if needsFetch {
+            comparison.close()
+            return
+        }
+
+        let snapshot = core.comparison.snapshot
+
+        guard let base = snapshot.base, let target = snapshot.target else {
+            comparison.close()
+            return
+        }
+
+        comparison.open(
+            base: RevisionComparisonState.Side(id: base.id, title: base.title),
+            target: RevisionComparisonState.Side(id: target.id, title: target.title),
+            runner: runner
+        )
     }
 
     /// 补全与分支整理用的远端对应的账号、项目与客户端：远端按选中的、HEAD 跟踪的、origin、第一个的顺序取。
-    private func mainTarget(runner: GitRunner, upstreamRemote: String?) async -> (HostingAccount, String, HostingClient)? {
+    private func mainTarget(
+        runner: GitRunner,
+        upstreamRemote: String?
+    ) async -> (HostingAccount, String, HostingClient)? {
         guard let remotes = try? await RepositoryRemotes(runner: runner).configurations() else {
             return nil
         }
@@ -775,39 +803,24 @@ extension RepositoryPullRequestState {
         let names = [remote, upstreamRemote, "origin", remotes.first?.name].compactMap { $0 }
         let url = names.lazy.compactMap { name in remotes.first { $0.name == name }?.url }.first
         let associations = PullRequestAssociations.load(from: persistence)
-        let target = url.map {
+
+        let resolved = url.map {
             PullRequestTarget.resolve(remoteURL: $0, accounts: accounts.items, associations: associations)
         }
 
-        guard case .resolved(let account, let project) = target, let client = accounts.client(for: account) else {
+        guard case .resolved(let account, let project) = resolved, let client = accounts.client(for: account) else {
             return nil
         }
 
         return (account, project, client)
     }
 
-    /// 托管服务拒绝令牌时标记账号。
-    private func markRejectedToken(_ error: any Error) {
-        guard case HostingError.unauthorized = error, let account else { return }
-        accounts.markNeedsReauthentication(account)
-    }
-
-    /// 供冲突状态扩展写入单个请求的冲突状态。
-    func storeConflictStatus(_ status: PullRequestConflictStatus, for id: PullRequestID) {
-        conflictStatuses[id] = status
-    }
-
-    /// 供冲突状态扩展清空缓存的冲突状态表。
-    func resetConflictStatuses() {
-        conflictStatuses = [:]
-    }
-
-    /// 若列表中已存在对应请求，则使用最新读取的详情同步刷新该项。
-    func replaceItemIfPresent(_ updated: PullRequest) {
-        guard let index = items.firstIndex(where: { $0.id == updated.id }) else {
+    /// 托管服务拒绝令牌时标记对应账号需要重新认证。
+    private func markRejectedToken(_ error: any Error, for targetAccount: HostingAccount?) {
+        guard case HostingError.unauthorized = error, let targetAccount else {
             return
         }
 
-        items[index] = updated
+        accounts.markNeedsReauthentication(targetAccount)
     }
 }

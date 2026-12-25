@@ -1,5 +1,5 @@
 import AppKit
-import SpookyEngine
+import SpookyServices
 import SwiftUI
 
 // MARK: - Developer

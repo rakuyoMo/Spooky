@@ -1,6 +1,6 @@
 import Foundation
 import SpookyDomain
-import SpookyEngine
+import SpookyServices
 import Testing
 
 // MARK: - RustBridgeContractTests

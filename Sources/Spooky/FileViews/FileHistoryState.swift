@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import SpookyCoreBindings
 import SpookyDomain
-import SpookyEngine
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - FileHistoryState
 

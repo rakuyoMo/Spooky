@@ -24,6 +24,7 @@ use crate::working_copy::{
 };
 
 use super::FfiEngineRepositoryLocation;
+use super::branches_review::FfiBranchesReviewStateEngine;
 use super::extension_states::{
     FfiReflogStateEngine, FfiStashStateEngine, FfiSubmoduleStateEngine, FfiWorktreeStateEngine,
 };
@@ -35,6 +36,7 @@ use super::history_states::{
 use super::operation::{
     FfiConflictSideLabel, FfiOperationDescriptor, FfiSvnOperation, FfiWorkspaceProgressDescriptor,
 };
+use super::pull_requests_engine::FfiPullRequestStateEngine;
 use super::session::{
     FfiApplyRefreshOutcome, FfiCommitDraft, FfiCommitDraftSnapshot, FfiCommitMessagePlan,
     FfiCommitterIdentity, FfiContextReadTicket, FfiDiffAppearanceOutcome, FfiDiffViewState,
@@ -215,6 +217,36 @@ pub enum FfiRepositoryEngineEvent {
         count: u64,
     },
 
+    /// 分支整理状态、批量比较或搜索范围已更新。
+    BranchesReviewUpdated {
+        /// 分支整理状态修订号。
+        revision: u64,
+
+        /// 剔除基准分支后的候选分支条数。
+        item_count: u64,
+    },
+
+    /// Pull Request / Merge Request 列表、详情或冲突状态已更新。
+    PullRequestsUpdated {
+        /// 请求主状态修订号。
+        revision: u64,
+
+        /// 当前列表请求条数。
+        item_count: u64,
+    },
+
+    /// Pull Request / Merge Request CI/CD 检查状态、步骤或日志已更新。
+    PullRequestChecksUpdated {
+        /// 检查状态修订号。
+        revision: u64,
+    },
+
+    /// Pull Request / Merge Request 讨论提交与参与者状态已更新。
+    PullRequestConversationUpdated {
+        /// 讨论状态修订号。
+        revision: u64,
+    },
+
     /// 仓库引擎句柄已分离当前仓库或显式关闭。
     Closed {
         /// 递增后的会话代次。
@@ -347,6 +379,30 @@ impl From<RepositoryEngineEvent> for FfiRepositoryEngineEvent {
                 revision,
                 count: count as u64,
             },
+
+            RepositoryEngineEvent::BranchesReviewUpdated {
+                revision,
+                item_count,
+            } => Self::BranchesReviewUpdated {
+                revision,
+                item_count: item_count as u64,
+            },
+
+            RepositoryEngineEvent::PullRequestsUpdated {
+                revision,
+                item_count,
+            } => Self::PullRequestsUpdated {
+                revision,
+                item_count: item_count as u64,
+            },
+
+            RepositoryEngineEvent::PullRequestChecksUpdated { revision } => {
+                Self::PullRequestChecksUpdated { revision }
+            }
+
+            RepositoryEngineEvent::PullRequestConversationUpdated { revision } => {
+                Self::PullRequestConversationUpdated { revision }
+            }
 
             RepositoryEngineEvent::Closed { generation } => Self::Closed { generation },
         }
@@ -1564,5 +1620,15 @@ impl FfiRepositoryEngineHandle {
     /// 返回当前窗口绑定的工作树清单无头状态机句柄。
     pub fn worktrees(&self) -> Arc<FfiWorktreeStateEngine> {
         FfiWorktreeStateEngine::from_core(Arc::clone(&self.inner.worktrees))
+    }
+
+    /// 返回当前窗口绑定的分支整理无头状态机句柄。
+    pub fn branches_review(&self) -> Arc<FfiBranchesReviewStateEngine> {
+        FfiBranchesReviewStateEngine::from_core(Arc::clone(&self.inner.branches_review))
+    }
+
+    /// 返回当前窗口绑定的 Pull Request / Merge Request 无头状态机句柄。
+    pub fn pull_requests(&self) -> Arc<FfiPullRequestStateEngine> {
+        FfiPullRequestStateEngine::from_inner(Arc::clone(&self.inner.pull_requests))
     }
 }
