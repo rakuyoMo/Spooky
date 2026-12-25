@@ -28,10 +28,13 @@ use crate::references::FfiWorktree;
 use crate::ssh::FfiSshRuntime;
 
 pub mod activity;
+pub mod auto_fetch;
 pub mod hosting_credentials;
+pub mod mount_state;
 pub mod operation;
 pub mod profiles_themes_toolbar;
 pub mod repository_handle;
+pub mod session;
 pub mod settings_bookmarks;
 pub mod staging_diff;
 pub mod storage_aliases;
@@ -39,10 +42,13 @@ pub mod undo;
 pub mod write_queue;
 
 pub use activity::*;
+pub use auto_fetch::*;
 pub use hosting_credentials::*;
+pub use mount_state::*;
 pub use operation::*;
 pub use profiles_themes_toolbar::*;
 pub use repository_handle::*;
+pub use session::*;
 pub use settings_bookmarks::*;
 pub use staging_diff::*;
 pub use storage_aliases::*;

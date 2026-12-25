@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - RepositoryMountState
@@ -48,6 +49,10 @@ final class RepositoryMountState {
         case folderMissing(URL)
     }
 
+    /// 跨平台无头本机位置状态机。
+    @ObservationIgnored
+    let core = HeadlessMountStateEngine()
+
     /// 按 B 上的目录记下的查找结果；还没开始查找的目录，以及本机位置带文件夹时的仓库目录不在其中。
     private(set) var lookups: [String: Lookup] = [:]
 
@@ -65,6 +70,9 @@ final class RepositoryMountState {
 
     /// Spooky 上次挂载仓库目录失败的原因；再次挂载或改换本机位置时清除。
     private(set) var failure: LocalLocationFailure? = nil
+
+    /// 无头状态机修订号，供计算属性建立 `@Observable` 追踪。
+    var engineRevision = 0
 
     /// 检测与执行挂载；测试换成不做真实挂载的实现。
     @ObservationIgnored
@@ -91,11 +99,17 @@ final class RepositoryMountState {
 
     /// 进行中的挂载；Show in Finder 与后台挂载等它的结果。
     @ObservationIgnored
-    private(set) var mountTask: Task<Void, Never>? = nil
+    var mountTask: Task<Void, Never>? = nil
 
     /// 打开仓库后还没做过的后台挂载：方式是 SMB 或 sshfs 挂载时，连上 B 后挂载一次。
-    @ObservationIgnored
-    var backgroundMountPending = false
+    var backgroundMountPending: Bool {
+        get { core.backgroundMountPending }
+        set {
+            if !newValue {
+                core.clearBackgroundMountPending()
+            }
+        }
+    }
 
     /// 最近一次查找所在的主机与执行器，卷变化与重新连上 B 时用它重新查找。
     @ObservationIgnored
@@ -103,31 +117,33 @@ final class RepositoryMountState {
 
     /// 各目录最近一次查找的标识与任务；同一目录重新查找后，先前那次的结果不再采用。
     @ObservationIgnored
-    private var searches: [String: (id: UUID, task: Task<Void, Never>)] = [:]
-
-    /// 最近一次查看文件夹的标识；文件夹换了以后，先前那次的结果不再采用。
-    @ObservationIgnored
-    private var folderCheck = UUID()
+    var searches: [String: (id: UUID, task: Task<Void, Never>)] = [:]
 
     /// 仓库目录的本机位置或拿不到它的原因。
     var status: Status {
-        guard let path = repository?.path else {
+        _ = engineRevision
+
+        switch core.status {
+        case .available(let url):
+            return .available(url)
+
+        case .unknown:
             return .unknown
-        }
 
-        switch location {
-        case .chosenFolder(let folder):
-            return isFolderAvailable ? .available(folder) : .folderMissing(folder)
+        case .searching:
+            return .searching
 
-        case .sshfsMount(let folder):
-            if isFolderAvailable {
-                return .available(folder)
-            }
+        case .mounting:
+            return .mounting
 
-            return isMounting ? .mounting : failure.map(Status.failed) ?? .notMounted
+        case .notMounted:
+            return .notMounted
 
-        case .automatic, .smbMount:
-            return Self.status(of: lookups[path], isMounting: isMounting, failure: failure)
+        case .failed(let record):
+            return .failed(LocalLocationFailure(reasonKind: record.reasonKind, output: record.output))
+
+        case .folderMissing(let url):
+            return .folderMissing(url)
         }
     }
 
@@ -183,9 +199,19 @@ final class RepositoryMountState {
     ///   - repository: 打开的服务器仓库。
     ///   - mountsInBackground: 打开仓库时为 true：方式是 SMB 或 sshfs 挂载时，连上 B 后在后台挂载一次。
     func load(_ location: ServerLocalLocation, for repository: RepositoryLocation, mountsInBackground: Bool) {
-        self.repository = repository
-        backgroundMountPending = mountsInBackground && location.method.mounting != nil
-        apply(location)
+        let probe = core.load(location, for: repository, mountsInBackground: mountsInBackground)
+
+        if location.folder != nil {
+            lookups.removeValue(forKey: repository.path)
+            searches[repository.path] = nil
+            startObserving()
+        }
+
+        syncScalarStateFromCore()
+
+        if let probe {
+            executeFolderProbe(probe)
+        }
     }
 
     /// 改换仓库目录的本机位置：上次挂载失败的原因清除；带文件夹时仓库目录先前与进行中的自动查找结果不再采用，并查看文件夹能不能用。
@@ -194,25 +220,19 @@ final class RepositoryMountState {
     ///
     /// - Parameter location: 新的本机位置。
     func apply(_ location: ServerLocalLocation) {
-        if location != self.location {
-            self.location = location
+        let probe = core.apply(location)
+
+        if let path = core.repository?.path, location.folder != nil {
+            lookups.removeValue(forKey: path)
+            searches[path] = nil
+            startObserving()
         }
 
-        failure = nil
-        refreshFolder()
+        syncScalarStateFromCore()
 
-        guard let path = repository?.path, location.folder != nil else {
-            return
+        if let probe {
+            executeFolderProbe(probe)
         }
-
-        searches[path] = nil
-
-        if lookups[path] != nil {
-            lookups[path] = nil
-        }
-
-        // 文件夹随卷的挂载与卸载出现或消失
-        startObserving()
     }
 
     /// 在后台查找这些 B 上的目录，并开始观察卷的变化。
@@ -226,25 +246,17 @@ final class RepositoryMountState {
         source = (host, runner)
         startObserving()
 
-        let locator = makeLocator(host)
-        let pending = paths.filter { path in
-            !(path == repository?.path && location.folder != nil) && (refreshes || lookups[path] == nil)
-        }
+        let plans = core.planLocate(paths: paths, refreshes: refreshes)
 
-        for path in pending {
-            let id = UUID()
-            lookups[path] = .searching
-
-            let task = Task { [weak self] in
-                let mount = await locator.locate(path, runner: runner)
-
-                guard let self, searches[path]?.id == id else { return }
-
-                lookups[path] = mount.map(Lookup.found) ?? .notMounted
+        if !plans.isEmpty {
+            for plan in plans {
+                lookups[plan.remotePath] = .searching
             }
 
-            searches[path] = (id, task)
+            engineRevision &+= 1
         }
+
+        runLocatePlans(plans, host: host, runner: runner)
     }
 
     /// 重新连上 B 后，之前记为没有挂载的目录重新查找一次，不论本机位置是哪种方式。
@@ -253,13 +265,18 @@ final class RepositoryMountState {
             return
         }
 
-        let paths = lookups.filter { $0.value == .notMounted }.map(\.key)
+        let plans = core.planRelocateUnmounted()
 
-        guard !paths.isEmpty else {
+        guard !plans.isEmpty else {
             return
         }
 
-        locate(paths, host: source.host, runner: source.runner, refreshes: true)
+        for plan in plans {
+            lookups[plan.remotePath] = .searching
+        }
+
+        engineRevision &+= 1
+        runLocatePlans(plans, host: source.host, runner: source.runner)
     }
 
     /// 等这个目录进行中的查找结束；等待期间卷有变化、换成了新的一次查找时，等到最后一次结束。没有进行中的查找时立即返回。
@@ -273,38 +290,21 @@ final class RepositoryMountState {
 
     /// 服务器上仓库目录在这台 Mac 上的位置；拿不到时为 nil。
     func repositoryMount() -> RemoteMount? {
-        guard let path = repository?.path, case .available(let url) = status else {
-            return nil
+        _ = engineRevision
+        return core.repositoryMount.map {
+            RemoteMount(remotePath: $0.remotePath, localURL: $0.localURL)
         }
-
-        return RemoteMount(remotePath: path, localURL: url)
     }
 
     /// 关闭仓库时清除全部结果，停止观察卷的变化；进行中的查找与挂载照常结束，结果不再采用。
     func reset() {
-        lookups = [:]
-        repository = nil
-        location = .automatic
-        isFolderAvailable = false
-        isMounting = false
-        failure = nil
+        core.reset()
         mountTask = nil
-        backgroundMountPending = false
         searches = [:]
         source = nil
-        folderCheck = UUID()
         stopObserving()
-    }
-
-    /// 挂载开始与结束时更新状态：开始时清除上次失败的原因，结束时记下这次失败的原因。
-    ///
-    /// - Parameters:
-    ///   - task: 进行中的挂载；nil 表示已结束。
-    ///   - failure: 结束时这次失败的原因。
-    func setMounting(_ task: Task<Void, Never>?, failure: LocalLocationFailure? = nil) {
-        mountTask = task
-        isMounting = task != nil
-        self.failure = failure
+        lookups = [:]
+        syncScalarStateFromCore()
     }
 
     /// 记下仓库目录查找或挂载后找到的位置。
@@ -312,46 +312,90 @@ final class RepositoryMountState {
     /// - Parameter mount: 找到并核对过的位置。
     func record(_ mount: RemoteMount) {
         searches[mount.remotePath] = nil
+        core.recordFound(remotePath: mount.remotePath, localPath: mount.localURL.path)
         lookups[mount.remotePath] = .found(mount)
+        engineRevision &+= 1
     }
 
-    /// 记下方式带的文件夹现在能不能用；只在值变化时写入，避免无谓的界面更新。
-    ///
-    /// - Parameter available: 指定的文件夹在，或 sshfs 挂载到的文件夹正挂着。
-    func setFolderAvailable(_ available: Bool) {
-        if isFolderAvailable != available {
-            isFolderAvailable = available
-        }
-    }
-
-    /// 重新查看方式带的文件夹能不能用：指定的文件夹看在不在，sshfs 挂载的文件夹看是不是一个卷的根。
-    ///
-    /// 两种查看都在后台进行：文件夹多在网络卷上，卷没有响应时查看要等到系统超时，不能卡住主线程。
-    func refreshFolder() {
-        let check = UUID()
-        folderCheck = check
-
-        let probe: @Sendable () async -> Bool
-
-        switch location {
-        case .chosenFolder(let folder):
-            probe = { await Self.directoryExists(folder) }
-
-        case .sshfsMount(let folder):
-            probe = { await Self.isVolumeRoot(folder) }
-
-        case .automatic, .smbMount:
-            setFolderAvailable(false)
+    /// 开始观察这台 Mac 挂载与卸载卷；已在观察时什么也不做。
+    func startObserving() {
+        guard volumeToken == nil else {
             return
         }
 
+        volumeToken = volumeObserver.observeVolumeChanges { [weak self] in
+            self?.volumesChanged()
+        }
+    }
+
+    /// 同步无头本机位置全部状态（含全表 `lookups`）到 `@Observable` 属性。
+    func syncFromCore() {
+        let nextLookups = core.lookups.mapValues(Self.convertLookup)
+
+        if lookups != nextLookups {
+            lookups = nextLookups
+        }
+
+        syncScalarStateFromCore()
+    }
+
+    /// 清除指定远端路径的本地查找结果与在途搜索句柄。
+    func clearLookup(for path: String) {
+        lookups.removeValue(forKey: path)
+        searches[path] = nil
+    }
+
+    /// 仅同步无头本机位置标量状态到 `@Observable` 属性，避免全表拷贝 `lookups`。
+    func syncScalarStateFromCore() {
+        let nextRepository = core.repository
+
+        if repository != nextRepository {
+            repository = nextRepository
+        }
+
+        let nextLocation = core.location
+
+        if location != nextLocation {
+            location = nextLocation
+        }
+
+        let nextAvailable = core.isFolderAvailable
+
+        if isFolderAvailable != nextAvailable {
+            isFolderAvailable = nextAvailable
+        }
+
+        let nextMounting = core.isMounting
+
+        if isMounting != nextMounting {
+            isMounting = nextMounting
+        }
+
+        let nextFailure = core.failure.map {
+            LocalLocationFailure(reasonKind: $0.reasonKind, output: $0.output)
+        }
+
+        if failure != nextFailure {
+            failure = nextFailure
+        }
+
+        engineRevision &+= 1
+    }
+
+    /// 异步执行无头状态机下发的文件夹可用性探测指令。
+    func executeFolderProbe(_ probe: HeadlessFolderProbeCommand) {
         Task { [weak self] in
-            let available = await probe()
+            let available =
+                switch probe.kind {
+                case .directoryExists: await Self.directoryExists(probe.folder)
+                case .isVolumeRoot: await Self.isVolumeRoot(probe.folder)
+                }
 
-            // 查看期间改换了本机位置或又查看了一次时，这次的结果不再采用
-            guard let self, folderCheck == check else { return }
+            guard let self else { return }
 
-            setFolderAvailable(available)
+            if core.completeFolderProbe(token: probe.token, available: available) {
+                syncScalarStateFromCore()
+            }
         }
     }
 }
@@ -359,35 +403,51 @@ final class RepositoryMountState {
 // MARK: - Private
 
 extension RepositoryMountState {
-    /// 自动查找与 SMB 挂载时仓库目录的状态：找到了就是位置，其次是正在挂载、正在查找、上次失败与没有挂载。
-    private static func status(of lookup: Lookup?, isMounting: Bool, failure: LocalLocationFailure?) -> Status {
-        if case .found(let mount) = lookup {
-            return .available(mount.localURL)
-        }
+    /// 将无头查找结果转为本机状态枚举。
+    private static func convertLookup(_ lookup: HeadlessMountLookup) -> Lookup {
+        switch lookup {
+        case .searching:
+            .searching
 
-        if isMounting {
-            return .mounting
-        }
+        case .found(let mount):
+            .found(RemoteMount(remotePath: mount.remotePath, localURL: mount.localURL))
 
-        if lookup == .searching {
-            return .searching
+        case .notMounted:
+            .notMounted
         }
-
-        if let failure {
-            return .failed(failure)
-        }
-
-        return lookup == .notMounted ? .notMounted : .unknown
     }
 
-    /// 开始观察这台 Mac 挂载与卸载卷；已在观察时什么也不做。
-    private func startObserving() {
-        guard volumeToken == nil else {
+    /// 并发执行无头状态机生成的单目录挂载查找计划。
+    private func runLocatePlans(_ plans: [HeadlessLocateTaskPlan], host: String, runner: GitRunner) {
+        guard !plans.isEmpty else {
             return
         }
 
-        volumeToken = volumeObserver.observeVolumeChanges { [weak self] in
-            self?.volumesChanged()
+        let locator = makeLocator(host)
+
+        for plan in plans {
+            let id = UUID()
+            let path = plan.remotePath
+            let token = plan.token
+
+            let task = Task { [weak self] in
+                let mount = await locator.locate(path, runner: runner)
+
+                guard let self, searches[path]?.id == id else { return }
+
+                if
+                    core.completeLocate(
+                        path: path,
+                        token: token,
+                        foundLocalPath: mount?.localURL.path
+                    )
+                {
+                    lookups[path] = mount.map(Lookup.found) ?? .notMounted
+                    engineRevision &+= 1
+                }
+            }
+
+            searches[path] = (id, task)
         }
     }
 
@@ -399,12 +459,22 @@ extension RepositoryMountState {
 
     /// 卷有变化时，重新查看方式带的文件夹，已经查过的目录全部重新查找。
     private func volumesChanged() {
-        refreshFolder()
+        let plan = core.planVolumesChanged()
 
-        guard let source else {
-            return
+        if !plan.locatePlans.isEmpty {
+            for locatePlan in plan.locatePlans {
+                lookups[locatePlan.remotePath] = .searching
+            }
         }
 
-        locate(Array(lookups.keys), host: source.host, runner: source.runner, refreshes: true)
+        syncScalarStateFromCore()
+
+        if let probe = plan.folderProbe {
+            executeFolderProbe(probe)
+        }
+
+        if let source {
+            runLocatePlans(plan.locatePlans, host: source.host, runner: source.runner)
+        }
     }
 }

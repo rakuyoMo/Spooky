@@ -1,4 +1,5 @@
 import Foundation
+import SpookyCoreBindings
 
 // MARK: - RemoteMountMethod
 
@@ -9,6 +10,24 @@ public enum RemoteMountMethod: Sendable, Hashable {
 
     /// 用 sshfs 经 SFTP 挂载仓库目录。
     case sshfs
+}
+
+extension RemoteMountMethod {
+    /// 转换为 Rust FFI 挂载方式枚举。
+    package var ffiValue: FfiRemoteMountMethod {
+        switch self {
+        case .smb: .smb
+        case .sshfs: .sshfs
+        }
+    }
+
+    /// 从 Rust FFI 挂载方式枚举构造领域模型。
+    package init(ffi method: FfiRemoteMountMethod) {
+        switch method {
+        case .smb: self = .smb
+        case .sshfs: self = .sshfs
+        }
+    }
 }
 
 // MARK: - ServerLocalLocation
@@ -47,24 +66,18 @@ public enum ServerLocalLocation: Equatable, Sendable {
 
         /// 由 Spooky 挂载的方式对应的挂载办法；其余方式为 nil。
         public var mounting: RemoteMountMethod? {
+            ffiServerLocalLocationMethodMounting(method: ffiValue).map(RemoteMountMethod.init(ffi:))
+        }
+
+        /// 转换为 Rust FFI 本机位置方式枚举。
+        package var ffiValue: FfiServerLocalLocationMethod {
             switch self {
-            case .smbMount: .smb
-            case .sshfsMount: .sshfs
-            case .automatic, .chosenFolder: nil
+            case .automatic: .automatic
+            case .smbMount: .smbMount
+            case .sshfsMount: .sshfsMount
+            case .chosenFolder: .chosenFolder
             }
         }
-    }
-
-    /// 一条记录的字段名。
-    private enum Field {
-        /// 方式的原始值。
-        static let method = "method"
-
-        /// SMB 记下的共享。
-        static let share = "share"
-
-        /// sshfs 挂载到的文件夹或指定的文件夹。
-        static let folder = "folder"
     }
 
     /// 按仓库记下整条本机位置的持久化键，值以仓库的显示路径（`<别名>:<路径>`）为键。
@@ -91,45 +104,37 @@ public enum ServerLocalLocation: Equatable, Sendable {
         }
     }
 
-    /// 写进持久化端口的一条记录：方式与它带的共享或文件夹。
-    private var record: [String: String] {
-        var record = [Field.method: method.rawValue]
-
+    /// 转换为 Rust FFI 本机位置枚举。
+    package var ffiValue: FfiServerLocalLocation {
         switch self {
-        case .smbMount(let share):
-            record[Field.share] = share?.absoluteString
-
-        case .sshfsMount(let folder), .chosenFolder(let folder):
-            record[Field.folder] = folder.path
-
         case .automatic:
-            break
-        }
+            .automatic
 
-        return record
+        case .smbMount(let share):
+            .smbMount(share: share?.absoluteString)
+
+        case .sshfsMount(let folder):
+            .sshfsMount(folder: folder.path)
+
+        case .chosenFolder(let folder):
+            .chosenFolder(folder: folder.path)
+        }
     }
 
-    /// 从持久化记录读出本机位置；方式无法识别或缺少文件夹时为 nil。
-    private init?(record: [String: String]) {
-        let folder = record[Field.folder].map { URL(filePath: $0) }
-
-        switch record[Field.method].flatMap(Method.init(rawValue:)) {
+    /// 从 Rust FFI 本机位置枚举构造领域模型。
+    package init(ffi location: FfiServerLocalLocation) {
+        switch location {
         case .automatic:
             self = .automatic
 
-        case .smbMount:
-            self = .smbMount(share: record[Field.share].flatMap(URL.init(string:)))
+        case .smbMount(let share):
+            self = .smbMount(share: share.flatMap(URL.init(string:)))
 
-        case .sshfsMount:
-            guard let folder else { return nil }
-            self = .sshfsMount(folder: folder)
+        case .sshfsMount(let folder):
+            self = .sshfsMount(folder: URL(filePath: folder))
 
-        case .chosenFolder:
-            guard let folder else { return nil }
-            self = .chosenFolder(folder)
-
-        case nil:
-            return nil
+        case .chosenFolder(let folder):
+            self = .chosenFolder(URL(filePath: folder))
         }
     }
 
@@ -141,29 +146,12 @@ public enum ServerLocalLocation: Equatable, Sendable {
     ///   - repository: 服务器仓库。
     ///   - persistence: 存放记录的持久化端口。
     public static func stored(for repository: RepositoryLocation, persistence: any PersistencePort) -> Self {
-        let id = repository.displayPath
+        let ffiLocation = ffiServerLocalLocationStored(
+            repository: engineLocation(repository),
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
 
-        if let record = persistence.nestedStringDictionary(forKey: key)?[id] {
-            return Self(record: record) ?? .automatic
-        }
-
-        var legacy = persistence.stringDictionary(forKey: legacyKey) ?? [:]
-
-        guard let path = legacy.removeValue(forKey: id) else {
-            return .automatic
-        }
-
-        let location = Self.chosenFolder(URL(filePath: path))
-        store(location, for: repository, persistence: persistence)
-
-        // 旧键里的记录迁移完后删掉整个键
-        if legacy.isEmpty {
-            persistence.removeObject(forKey: legacyKey)
-        } else {
-            persistence.set(legacy, forKey: legacyKey)
-        }
-
-        return location
+        return Self(ffi: ffiLocation)
     }
 
     /// 记下这个服务器仓库的本机位置；自动查找是默认，记作删掉这一项。
@@ -173,9 +161,19 @@ public enum ServerLocalLocation: Equatable, Sendable {
     ///   - repository: 服务器仓库。
     ///   - persistence: 存放记录的持久化端口。
     public static func store(_ location: Self, for repository: RepositoryLocation, persistence: any PersistencePort) {
-        var records = persistence.nestedStringDictionary(forKey: key) ?? [:]
-        records[repository.displayPath] = location == .automatic ? nil : location.record
-        persistence.set(records, forKey: key)
+        ffiServerLocalLocationStore(
+            location: location.ffiValue,
+            repository: engineLocation(repository),
+            persistence: PersistencePortBridge(persistence: persistence)
+        )
+    }
+
+    /// 将领域层仓库位置转换为引擎 FFI 仓库位置。
+    private static func engineLocation(_ repository: RepositoryLocation) -> FfiEngineRepositoryLocation {
+        switch repository {
+        case .local(let path): .local(path: path)
+        case .remote(let host, let path): .remote(host: host, path: path)
+        }
     }
 }
 

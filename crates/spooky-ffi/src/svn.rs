@@ -151,6 +151,17 @@ impl From<SvnRemote> for FfiSvnRemote {
     }
 }
 
+impl From<FfiSvnRemote> for SvnRemote {
+    fn from(remote: FfiSvnRemote) -> Self {
+        Self {
+            id: remote.id,
+            url: remote.url,
+            mappings: remote.mappings.into_iter().map(Into::into).collect(),
+            tracked_references: remote.tracked_references,
+        }
+    }
+}
+
 /// SVN 发布确认快照与范围的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSvnPublishPlan {

@@ -577,6 +577,23 @@ impl From<RemoteRecoverySnapshot> for FfiRemoteRecoverySnapshot {
     }
 }
 
+impl From<FfiRemoteRecoverySnapshot> for RemoteRecoverySnapshot {
+    fn from(snapshot: FfiRemoteRecoverySnapshot) -> Self {
+        Self {
+            raw_status_porcelain_v2: snapshot.raw_status_porcelain_v2,
+            index_locked: snapshot.index_locked,
+            merging: snapshot.merging,
+            rebasing: snapshot.rebasing,
+            checked_at_unix_secs: snapshot.checked_at_unix_secs,
+            remote_references: snapshot
+                .remote_references
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
+}
+
 /// 远端包装器 `read` 子命令为单个路径返回的二进制记录的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiRemoteFileRecord {

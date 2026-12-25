@@ -9,9 +9,14 @@ use crate::working_copy::DiffSide;
 use super::diff_selection::{
     DiffHunkAddress, DiffSelectionEngine, DiffSelectionEvent, DiffSelectionScope,
 };
+use super::hosting_accounts::HostingAccountsEngine;
 use super::operation::{OperationDescriptor, WorkingCopyOperationKind};
-use super::ports::{CoreEngineEvent, EngineEventBus};
-use super::settings::EngineSettings;
+use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::session_availability::ReferenceAvailabilitySummary;
+use super::session_commit::SessionCommitState;
+use super::session_connection::SessionConnectionState;
+use super::session_refresh::{PollRefreshRequested, PollRefreshSink, SessionRefreshState};
+use super::settings::{EngineSettings, EngineSettingsStore};
 use super::staging::{
     StagingPhase, StatusRowId, WorkingCopyStagingEngine, WorkingCopyStagingEvent,
 };
@@ -96,6 +101,15 @@ pub enum RepositoryEngineEvent {
 
     /// 引擎设置快照更新。
     SettingsChanged(EngineSettings),
+
+    /// 远端后台轮询周期到期，请求执行一次轻量工作区刷新。
+    PollRefreshRequested {
+        /// 发起请求时的会话代次。
+        generation: u64,
+
+        /// 所属轮询周期代数。
+        epoch: u64,
+    },
 
     /// 仓库引擎句柄已分离当前仓库或显式关闭。
     Closed {
@@ -217,23 +231,42 @@ struct HandleSubscriptions {
     undo_sub: u64,
 }
 
+/// 无锁重入安全的轮询请求订阅总线。
+#[derive(Default)]
+struct PollRequestBusState {
+    /// 订阅者自增句柄计数。
+    next_id: u64,
+
+    /// 是否已关闭。
+    closed: bool,
+
+    /// 活跃轮询请求订阅者。
+    subscribers: HashMap<u64, PollRefreshSink>,
+}
+
 /// 仓库句柄内部受互斥锁保护的会话状态。
 #[derive(Default)]
-struct HandleState {
+pub(crate) struct HandleState {
     /// 当前打开的仓库位置；未打开或已分离时为 `None`。
-    location: Option<EngineRepositoryLocation>,
+    pub location: Option<EngineRepositoryLocation>,
 
     /// 会话代次，每次 `open`、`detach_repository` 与 `close` 递增。
-    generation: u64,
+    pub generation: u64,
 
-    /// 工作区快照修订号。
-    working_copy_revision: u64,
+    /// 远端连接与断线恢复编排状态。
+    pub connection: SessionConnectionState,
 
-    /// 远端 SSH 连接状态；本机仓库或未连接时为 `None`。
-    connection_state: Option<SshConnectionState>,
+    /// 工作区快照、代次刷新、自适应轮询与单文件 Diff 状态。
+    pub refresh: SessionRefreshState,
+
+    /// 进行中操作、冲突过渡、提交草稿、配置与 SVN 远端状态。
+    pub commit: SessionCommitState,
+
+    /// 引用快照可用性摘要（远端列表、URL 与本地 / 远端分支集合）。
+    pub reference_summary: ReferenceAvailabilitySummary,
 
     /// 是否已显式关闭。
-    closed: bool,
+    pub closed: bool,
 
     /// 内部跨模块事件转发订阅 ID。
     subscriptions: Option<HandleSubscriptions>,
@@ -259,6 +292,15 @@ pub struct RepositoryEngineHandle {
     /// 应用级事件总线。
     core_event_bus: Arc<EngineEventBus>,
 
+    /// 应用级运行配置存储（供轮询自动重载开关检查）。
+    settings: Arc<EngineSettingsStore>,
+
+    /// 宿主持久化端口（供 PR 关联配置加载等读取）。
+    persistence: Arc<dyn PersistencePort>,
+
+    /// 托管服务账号存储引擎（供 PR / 发布可用性判定读取）。
+    hosting_accounts: Arc<HostingAccountsEngine>,
+
     /// 所属 `CoreEngine` 的活跃句柄注册表弱引用。
     handles_registry: Weak<Mutex<HashMap<String, Arc<RepositoryEngineHandle>>>>,
 
@@ -270,6 +312,9 @@ pub struct RepositoryEngineHandle {
 
     /// 面向表现层的无锁派发事件总线。
     event_bus: RepositoryEventBus,
+
+    /// 远端轮询到期请求订阅表。
+    poll_bus: Mutex<PollRequestBusState>,
 }
 
 impl RepositoryEngineHandle {
@@ -278,6 +323,9 @@ impl RepositoryEngineHandle {
         write_queue: Arc<WriteQueueEngine>,
         undo_histories: Arc<UndoHistoryRegistry>,
         core_event_bus: Arc<EngineEventBus>,
+        settings: Arc<EngineSettingsStore>,
+        persistence: Arc<dyn PersistencePort>,
+        hosting_accounts: Arc<HostingAccountsEngine>,
         handles_registry: Weak<Mutex<HashMap<String, Arc<RepositoryEngineHandle>>>>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|weak| Self {
@@ -287,11 +335,111 @@ impl RepositoryEngineHandle {
             write_queue,
             undo_histories,
             core_event_bus,
+            settings,
+            persistence,
+            hosting_accounts,
             handles_registry,
             self_weak: weak.clone(),
             state: Mutex::new(HandleState::default()),
             event_bus: RepositoryEventBus::new(),
+            poll_bus: Mutex::new(PollRequestBusState {
+                next_id: 1,
+                closed: false,
+                subscribers: HashMap::new(),
+            }),
         })
+    }
+
+    /// 返回宿主持久化端口引用。
+    pub(crate) fn persistence(&self) -> &Arc<dyn PersistencePort> {
+        &self.persistence
+    }
+
+    /// 返回托管服务账号存储引擎引用。
+    pub(crate) fn hosting_accounts(&self) -> &Arc<HostingAccountsEngine> {
+        &self.hosting_accounts
+    }
+
+    /// 在持锁状态下读取会话内部状态。
+    pub(crate) fn with_state<R>(&self, reader: impl FnOnce(&HandleState) -> R) -> R {
+        let guard = self.state.lock().expect("repository handle lock poisoned");
+        reader(&guard)
+    }
+
+    /// 在持锁状态下修改会话内部状态。
+    pub(crate) fn with_state_mut<R>(&self, mutator: impl FnOnce(&mut HandleState) -> R) -> R {
+        let mut guard = self.state.lock().expect("repository handle lock poisoned");
+        mutator(&mut guard)
+    }
+
+    /// 在锁外广播增量事件。
+    pub(crate) fn emit_event(&self, event: RepositoryEngineEvent) {
+        self.event_bus.emit(event);
+    }
+
+    /// 通知写队列远端连接已断开，取消本仓库尚未执行的排队写入。
+    pub(crate) fn write_queue_disconnected(
+        &self,
+        location: &EngineRepositoryLocation,
+    ) -> WriteQueueOutcome {
+        self.write_queue.disconnected(location)
+    }
+
+    /// 将内部弱引用升级为强引用。
+    pub(crate) fn upgrade_self(&self) -> Option<Arc<Self>> {
+        self.self_weak.upgrade()
+    }
+
+    /// 读取当前自动重载仓库设置开关。
+    pub(crate) fn is_auto_reload_enabled(&self) -> bool {
+        self.settings.current().auto_reloads_repository
+    }
+
+    /// 注册远端轮询到期请求订阅者。
+    pub(crate) fn subscribe_poll_sink(&self, sink: PollRefreshSink) -> u64 {
+        let mut guard = self.poll_bus.lock().expect("poll bus lock poisoned");
+
+        if guard.closed {
+            return 0;
+        }
+
+        let id = guard.next_id;
+        guard.next_id = guard.next_id.saturating_add(1);
+        guard.subscribers.insert(id, sink);
+        id
+    }
+
+    /// 注销远端轮询到期请求订阅者。
+    pub(crate) fn unsubscribe_poll_sink(&self, id: u64) {
+        if id == 0 {
+            return;
+        }
+
+        let mut guard = self.poll_bus.lock().expect("poll bus lock poisoned");
+        guard.subscribers.remove(&id);
+    }
+
+    /// 在锁外向所有轮询订阅者广播到期刷新请求，并同步发往仓库增量事件总线。
+    pub(crate) fn emit_poll_requested(&self, event: PollRefreshRequested) {
+        let sinks: Vec<PollRefreshSink> = {
+            let guard = self.poll_bus.lock().expect("poll bus lock poisoned");
+
+            if guard.closed {
+                return;
+            }
+
+            guard.subscribers.values().cloned().collect()
+        };
+
+        for sink in sinks {
+            sink(event);
+        }
+
+        self.event_bus
+            .emit(RepositoryEngineEvent::PollRefreshRequested {
+                generation: event.generation,
+                epoch: event.epoch,
+            });
     }
 
     /// 解除全部子模块转发订阅。
@@ -450,15 +598,8 @@ impl RepositoryEngineHandle {
         self.state
             .lock()
             .expect("repository handle lock poisoned")
+            .refresh
             .working_copy_revision
-    }
-
-    /// 返回当前远端连接状态。
-    pub fn connection_state(&self) -> Option<SshConnectionState> {
-        self.state
-            .lock()
-            .expect("repository handle lock poisoned")
-            .connection_state
     }
 
     /// 返回句柄是否已关闭。
@@ -537,8 +678,9 @@ impl RepositoryEngineHandle {
     pub fn record_working_copy_snapshot(&self, entry_count: usize) -> u64 {
         let revision = {
             let mut guard = self.state.lock().expect("repository handle lock poisoned");
-            guard.working_copy_revision = guard.working_copy_revision.wrapping_add(1);
-            guard.working_copy_revision
+            guard.refresh.working_copy_revision =
+                guard.refresh.working_copy_revision.wrapping_add(1);
+            guard.refresh.working_copy_revision
         };
 
         self.staging.drop_overrides_if_not_waiting();
@@ -550,38 +692,6 @@ impl RepositoryEngineHandle {
             });
 
         revision
-    }
-
-    /// 更新远端连接状态；若从 `Connected` 切换到其它非 `None` 断线状态，则自动取消当前仓库未执行的写队列条目。
-    pub fn update_connection_state(
-        &self,
-        state: Option<SshConnectionState>,
-    ) -> Option<WriteQueueOutcome> {
-        let (previous, current_loc) = {
-            let mut guard = self.state.lock().expect("repository handle lock poisoned");
-
-            if guard.connection_state == state {
-                return None;
-            }
-
-            let previous = guard.connection_state;
-            guard.connection_state = state;
-            (previous, guard.location.clone())
-        };
-
-        self.event_bus
-            .emit(RepositoryEngineEvent::ConnectionStateChanged(state));
-
-        // 置为 `None` 代表关闭仓库而非连接断开，不触发断线级联取消。
-        if previous == Some(SshConnectionState::Connected)
-            && state.is_some()
-            && state != Some(SshConnectionState::Connected)
-            && let Some(loc) = current_loc
-        {
-            return Some(self.write_queue.disconnected(&loc));
-        }
-
-        None
     }
 
     /// 分离当前仓库并重置会话内部状态，但保留句柄及外层事件订阅供同一窗口切换到下一仓库复用。
@@ -615,8 +725,10 @@ impl RepositoryEngineHandle {
 
             guard.closed = true;
             let prev_loc = guard.location.take();
-            guard.connection_state = None;
-            guard.working_copy_revision = 0;
+            guard.connection.reset();
+            guard.refresh.reset();
+            guard.commit.reset();
+            guard.reference_summary = ReferenceAvailabilitySummary::default();
             guard.generation = guard.generation.saturating_add(1);
             let generation = guard.generation;
             let subs = guard.subscriptions.take();
@@ -635,6 +747,12 @@ impl RepositoryEngineHandle {
         self.staging.close();
         let retired_diff_models = self.diff_selections.close();
 
+        {
+            let mut poll_guard = self.poll_bus.lock().expect("poll bus lock poisoned");
+            poll_guard.closed = true;
+            poll_guard.subscribers.clear();
+        }
+
         self.event_bus
             .emit(RepositoryEngineEvent::Closed { generation });
         self.event_bus.close();
@@ -649,7 +767,7 @@ impl RepositoryEngineHandle {
         Some((generation, cancelled_previous_writes, retired_diff_models))
     }
 
-    /// 仓库当前是否具备写入前提：本机仓库直接可写，远端仓库需已建立连接。
+    /// 仓库当前是否具备写入前提：本机仓库直接可写，远端仓库需已建立连接且未处于等待断线恢复核对状态。
     pub fn can_write(&self) -> bool {
         let guard = self.state.lock().expect("repository handle lock poisoned");
 
@@ -657,7 +775,21 @@ impl RepositoryEngineHandle {
             return false;
         };
 
-        location.host().is_none() || guard.connection_state == Some(SshConnectionState::Connected)
+        if guard.connection.awaiting_recovery {
+            return false;
+        }
+
+        location.host().is_none()
+            || guard.connection.connection_state == Some(SshConnectionState::Connected)
+    }
+
+    /// 当前仓库写队列是否完全空闲（无排队与执行中写操作）。
+    pub fn is_write_queue_idle(&self) -> bool {
+        let Some(location) = self.location() else {
+            return false;
+        };
+
+        self.write_queue.is_idle(&location)
     }
 
     /// 当前仓库写队列中是否存在用户发起的写操作。
@@ -718,12 +850,14 @@ impl RepositoryEngineHandle {
             .map(|location| self.undo_histories.for_repository(&location))
     }
 
-    /// 重置当前仓库关联的临时状态（取消本句柄待执行写入、撤回暂存覆盖、清空补丁选区作用域与连接态）。
+    /// 重置当前仓库关联的临时状态（取消本句柄待执行写入、撤回暂存覆盖、清空补丁选区作用域与连接 / 刷新 / 提交状态）。
     fn reset_repository_state(&self) -> (WriteQueueOutcome, Vec<u64>) {
         let prev_loc = {
             let mut guard = self.state.lock().expect("repository handle lock poisoned");
-            guard.connection_state = None;
-            guard.working_copy_revision = 0;
+            guard.connection.reset();
+            guard.refresh.reset();
+            guard.commit.reset();
+            guard.reference_summary = ReferenceAvailabilitySummary::default();
             guard.location.take()
         };
 

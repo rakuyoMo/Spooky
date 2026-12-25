@@ -21,7 +21,12 @@ struct CommitMessageTests {
                 == "标题 #1\n\n# 注释\n  # 缩进不算注释\n正文"
         )
         #expect(!CommitMessage.hasComments(message, prefix: nil))
+        #expect(CommitMessage.hasComments(message, prefix: ""))
+        #expect(!CommitMessage.hasComments("no comment here", prefix: "#"))
+        #expect(!CommitMessage.hasComments("no double slash", prefix: "//"))
         #expect(CommitMessage.removingComments(message, prefix: nil) == message)
+        #expect(CommitMessage.removingComments("plain message", prefix: "#") == "plain message")
+        #expect(CommitMessage.parts(of: "single line subject") == ("single line subject", ""))
 
         // 拆分标题与正文时不按注释处理
         let parts = CommitMessage.parts(of: "# 只有注释\n\n正文\n")

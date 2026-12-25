@@ -276,6 +276,9 @@ extension EngineFFI {
         case .settingsChanged(let settings):
             return .settingsChanged(EngineSettings(ffi: settings))
 
+        case .pollRefreshRequested(let generation, let epoch):
+            return .pollRefreshRequested(generation: Int(generation), epoch: epoch)
+
         case .closed(let generation):
             return .closed(generation: Int(generation))
         }

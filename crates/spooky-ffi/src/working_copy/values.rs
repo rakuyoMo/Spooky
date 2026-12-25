@@ -363,6 +363,16 @@ impl From<OperationStepKind> for FfiOperationStepKind {
     }
 }
 
+impl From<FfiOperationStepKind> for OperationStepKind {
+    fn from(kind: FfiOperationStepKind) -> Self {
+        match kind {
+            FfiOperationStepKind::Applying => Self::Applying,
+            FfiOperationStepKind::Editing => Self::Editing,
+            FfiOperationStepKind::Reverting => Self::Reverting,
+        }
+    }
+}
+
 /// 进行中操作的两侧、序列进度与已解决冲突的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiOperationProgress {
@@ -434,6 +444,30 @@ impl From<OperationProgress> for FfiOperationProgress {
     }
 }
 
+impl From<FfiOperationProgress> for OperationProgress {
+    fn from(progress: FfiOperationProgress) -> Self {
+        Self {
+            state: progress.state.into(),
+            ours: progress.ours,
+            theirs: progress.theirs,
+            branch: progress.branch,
+            step: progress.step.and_then(|value| usize::try_from(value).ok()),
+            step_count: progress
+                .step_count
+                .and_then(|value| usize::try_from(value).ok()),
+            step_subject: progress.step_subject,
+            step_kind: progress.step_kind.map(Into::into),
+            edited_commit: progress.edited_commit,
+            edited_parent: progress.edited_parent,
+            rebase_head: progress.rebase_head,
+            is_sequence: progress.is_sequence,
+            is_pending_interactive: progress.is_pending_interactive,
+            resolved_paths: progress.resolved_paths,
+            is_apply_backend: progress.is_apply_backend,
+        }
+    }
+}
+
 /// 仓库 Git 目录下单个状态文件读取结果的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiStateFileEntry {
@@ -470,6 +504,17 @@ pub struct FfiWorkingCopyContext {
 
 impl From<WorkingCopyContext> for FfiWorkingCopyContext {
     fn from(context: WorkingCopyContext) -> Self {
+        Self {
+            last_message: context.last_message,
+            operation: context.operation.map(Into::into),
+            progress: context.progress.map(Into::into),
+            prepared_message: context.prepared_message,
+        }
+    }
+}
+
+impl From<FfiWorkingCopyContext> for WorkingCopyContext {
+    fn from(context: FfiWorkingCopyContext) -> Self {
         Self {
             last_message: context.last_message,
             operation: context.operation.map(Into::into),
@@ -575,6 +620,20 @@ pub struct FfiCommitConfiguration {
 
 impl From<CommitConfiguration> for FfiCommitConfiguration {
     fn from(config: CommitConfiguration) -> Self {
+        Self {
+            user_name: config.user_name,
+            user_email: config.user_email,
+            signing_key: config.signing_key,
+            signing_format: config.signing_format.into(),
+            signs_commits: config.signs_commits,
+            comment_prefix: config.comment_prefix,
+            has_commit_hooks: config.has_commit_hooks,
+        }
+    }
+}
+
+impl From<FfiCommitConfiguration> for CommitConfiguration {
+    fn from(config: FfiCommitConfiguration) -> Self {
         Self {
             user_name: config.user_name,
             user_email: config.user_email,
