@@ -31,11 +31,11 @@ use super::session::{
     FfiApplyRefreshOutcome, FfiCommitDraft, FfiCommitDraftSnapshot, FfiCommitMessagePlan,
     FfiCommitterIdentity, FfiContextReadTicket, FfiDiffAppearanceOutcome, FfiDiffViewState,
     FfiEntryAvailabilityFlags, FfiFinishRefreshOutcome, FfiInterruptedWriteRecord,
-    FfiPollRefreshSink, FfiPollRefreshSinkAdapter, FfiReconnectionRecoveryOutcome,
-    FfiReferenceAvailabilitySummary, FfiReferenceCandidate, FfiRefreshBeginOutcome,
-    FfiRefreshExecutionOutcome, FfiRefreshGitReadResult, FfiRemotePollingState,
-    FfiRemoteRecoveryRecord, FfiSessionCommitSnapshot, FfiSetActiveOutcome, FfiSvnRemotesState,
-    FfiWorkingCopySummary, FfiWorkspaceProgressState,
+    FfiPollRefreshSink, FfiPollRefreshSinkAdapter, FfiPreparedRefreshRead,
+    FfiReconnectionRecoveryOutcome, FfiReferenceAvailabilitySummary, FfiReferenceCandidate,
+    FfiRefreshBeginOutcome, FfiRefreshExecutionOutcome, FfiRefreshGitReadResult,
+    FfiRemotePollingState, FfiRemoteRecoveryRecord, FfiSessionCommitSnapshot, FfiSetActiveOutcome,
+    FfiSvnRemotesState, FfiWorkingCopySummary, FfiWorkspaceProgressState,
 };
 use super::settings_bookmarks::FfiEngineSettings;
 use super::staging_diff::{
@@ -558,6 +558,66 @@ impl FfiRepositoryEngineHandle {
                     .into(),
             )
         })
+    }
+
+    /// 在后台 Tokio 线程读取工作区状态与可选探测哈希，不修改句柄状态。
+    #[allow(clippy::result_large_err)]
+    pub async fn prepare_refresh_read(
+        &self,
+        request_generation: u64,
+        refresh_id: u64,
+        runner: Arc<FfiGitRunner>,
+        probe_row_id: Option<FfiStatusRowId>,
+        cancel_token: Arc<FfiCancelToken>,
+    ) -> Result<Arc<FfiPreparedRefreshRead>, FfiWorkingCopyServiceError> {
+        let handle = Arc::clone(&self.inner);
+        let core_runner = runner.inner().clone();
+        let core_probe: Option<StatusRowId> = probe_row_id.map(Into::into);
+        let cancel = cancel_token.inner();
+
+        spooky_core::runtime::spawn(async move {
+            handle
+                .prepare_refresh_read(
+                    request_generation,
+                    refresh_id,
+                    &core_runner,
+                    core_probe.as_ref(),
+                    &cancel,
+                )
+                .await
+                .map(FfiPreparedRefreshRead::from_inner)
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            Err(WorkingCopyServiceError::Internal(format!(
+                "prepare refresh read task failed: {error}"
+            ))
+            .into())
+        })
+    }
+
+    /// 在调用方线程同步提交已准备好的刷新快照，按最新选区延续状态并广播更新事件。
+    pub fn commit_prepared_refresh(
+        &self,
+        request_generation: u64,
+        refresh_id: u64,
+        prepared: Arc<FfiPreparedRefreshRead>,
+        supplementary_row_ids: Vec<FfiStatusRowId>,
+        include_porcelain_if_unchanged: bool,
+    ) -> FfiRefreshExecutionOutcome {
+        let core_supplementary: Vec<StatusRowId> =
+            supplementary_row_ids.into_iter().map(Into::into).collect();
+
+        self.inner
+            .commit_prepared_refresh(
+                request_generation,
+                refresh_id,
+                prepared.inner(),
+                &core_supplementary,
+                include_porcelain_if_unchanged,
+            )
+            .into()
     }
 
     /// 生产快路径：在单次 Tokio 任务内读取句柄缓存的探测条目、并发执行 `git status` 与工作区哈希探测，

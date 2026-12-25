@@ -225,6 +225,29 @@ pub struct RefreshGitReadResult {
     pub status_unchanged_from_previous: bool,
 }
 
+/// 在后台完成 Git 状态与探测哈希读取及解析、待主线程原子提交的刷新准备快照。
+#[derive(Debug, Clone)]
+pub struct PreparedRefreshRead {
+    /// 解析后的工作区状态快照。
+    pub status: Arc<WorkingCopyStatus>,
+
+    /// 原始 `git status --porcelain=v2 -z` 输出字节。
+    pub raw_porcelain: Arc<Vec<u8>>,
+
+    /// 本次顺带探测哈希的目标条目（若有）。
+    pub probed_entry: Option<StatusEntry>,
+
+    /// 探测到的工作区文件对象哈希（若有）。
+    pub probed_hash: Option<String>,
+}
+
+impl PreparedRefreshRead {
+    /// 返回本次读取到的工作区状态条目总数。
+    pub fn entry_count(&self) -> usize {
+        self.status.entries.len()
+    }
+}
+
 /// 生产刷新快路径单步执行与快照应用结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefreshExecutionOutcome {
@@ -957,18 +980,16 @@ impl RepositoryEngineHandle {
         })
     }
 
-    /// 生产快路径：在单次异步调用内从句柄读取缓存的 `probe_entry`、并发执行 `git status` 与工作区哈希探测，
-    /// 直接在 Rust 内存内解析并应用快照，仅在工作区状态发生变化或首次加载时返回原始 porcelain 字节。
-    #[allow(clippy::result_large_err, clippy::too_many_arguments)]
-    pub async fn execute_and_apply_refresh(
+    /// 在后台并发读取工作区状态与可选探测哈希并完成解析，不在工作线程修改句柄状态。
+    #[allow(clippy::result_large_err)]
+    pub async fn prepare_refresh_read(
         &self,
         request_generation: u64,
         refresh_id: u64,
         runner: &GitRunner,
         probe_row_id: Option<&StatusRowId>,
-        supplementary_row_ids: &[StatusRowId],
         cancel: &CancelToken,
-    ) -> Result<RefreshExecutionOutcome, WorkingCopyServiceError> {
+    ) -> Result<PreparedRefreshRead, WorkingCopyServiceError> {
         let probe_entry = probe_row_id.and_then(|row_id| {
             self.with_state(|guard| {
                 if guard.closed
@@ -990,8 +1011,23 @@ impl RepositoryEngineHandle {
             .execute_refresh_git_read(runner, probe_entry.as_ref(), cancel)
             .await?;
 
-        let entry_count = read_result.status.entries.len();
+        Ok(PreparedRefreshRead {
+            status: read_result.status,
+            raw_porcelain: read_result.raw_porcelain,
+            probed_entry: probe_entry,
+            probed_hash: read_result.probed_hash,
+        })
+    }
 
+    /// 在主线程同步提交已读取并解析完成的刷新快照，按实时选区延续选中状态并广播更新事件。
+    pub fn commit_prepared_refresh(
+        &self,
+        request_generation: u64,
+        refresh_id: u64,
+        prepared: &PreparedRefreshRead,
+        supplementary_row_ids: &[StatusRowId],
+        include_porcelain_if_unchanged: bool,
+    ) -> RefreshExecutionOutcome {
         let supplementary_rows: Vec<StatusEntry> = supplementary_row_ids
             .iter()
             .map(status_entry_from_row_id)
@@ -1000,23 +1036,48 @@ impl RepositoryEngineHandle {
         let applied = self.apply_refresh_snapshot(
             request_generation,
             refresh_id,
-            Arc::clone(&read_result.status),
-            Some(Arc::clone(&read_result.raw_porcelain)),
+            Arc::clone(&prepared.status),
+            Some(Arc::clone(&prepared.raw_porcelain)),
             &supplementary_rows,
-            probe_entry.as_ref(),
-            read_result.probed_hash.as_deref(),
+            prepared.probed_entry.as_ref(),
+            prepared.probed_hash.as_deref(),
         );
 
         let changed_raw_porcelain = applied
             .as_ref()
-            .filter(|outcome| outcome.status_changed)
-            .map(|_| (*read_result.raw_porcelain).clone());
+            .filter(|outcome| outcome.status_changed || include_porcelain_if_unchanged)
+            .map(|_| (*prepared.raw_porcelain).clone());
 
-        Ok(RefreshExecutionOutcome {
-            entry_count,
+        RefreshExecutionOutcome {
+            entry_count: prepared.entry_count(),
             applied,
             changed_raw_porcelain,
-        })
+        }
+    }
+
+    /// 生产快路径：在单次异步调用内从句柄读取缓存的 `probe_entry`、并发执行 `git status` 与工作区哈希探测，
+    /// 直接在 Rust 内存内解析并应用快照，仅在工作区状态发生变化或首次加载时返回原始 porcelain 字节。
+    #[allow(clippy::result_large_err, clippy::too_many_arguments)]
+    pub async fn execute_and_apply_refresh(
+        &self,
+        request_generation: u64,
+        refresh_id: u64,
+        runner: &GitRunner,
+        probe_row_id: Option<&StatusRowId>,
+        supplementary_row_ids: &[StatusRowId],
+        cancel: &CancelToken,
+    ) -> Result<RefreshExecutionOutcome, WorkingCopyServiceError> {
+        let prepared = self
+            .prepare_refresh_read(request_generation, refresh_id, runner, probe_row_id, cancel)
+            .await?;
+
+        Ok(self.commit_prepared_refresh(
+            request_generation,
+            refresh_id,
+            &prepared,
+            supplementary_row_ids,
+            false,
+        ))
     }
 
     /// 原始 porcelain v2 快路径：直接在 Rust 内解析 `raw_porcelain` 并应用刷新快照，

@@ -14,7 +14,6 @@ use flate2::write::GzEncoder;
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
 
 use crate::foundation::diagnostics::{
     DiagnosticEntry, DiagnosticField, DiagnosticLevel, DiagnosticsSink, SpookyTracingSubscriber,
@@ -208,7 +207,7 @@ struct LocalStubServer {
     addr: SocketAddr,
 
     /// 停止接收新连接的异步通知。
-    shutdown: Arc<Notify>,
+    shutdown: CancelToken,
 }
 
 impl LocalStubServer {
@@ -222,14 +221,14 @@ impl LocalStubServer {
             .await
             .expect("bind local http listener");
         let addr = listener.local_addr().expect("local addr");
-        let shutdown = Arc::new(Notify::new());
-        let shutdown_rx = Arc::clone(&shutdown);
+        let shutdown = CancelToken::new();
+        let shutdown_rx = shutdown.clone();
         let handler = Arc::new(handler);
 
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    () = shutdown_rx.notified() => break,
+                    () = shutdown_rx.cancelled() => break,
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else {
                             break;
@@ -243,6 +242,8 @@ impl LocalStubServer {
                             };
 
                             let _ = std_stream.set_nonblocking(false);
+                            let _ = std_stream.set_read_timeout(Some(Duration::from_secs(30)));
+                            let _ = std_stream.set_write_timeout(Some(Duration::from_secs(30)));
                             serve_http1_connection(&mut std_stream, conn_handler);
                         });
                     }
@@ -282,14 +283,14 @@ impl LocalStubServer {
             .await
             .expect("bind local https listener");
         let addr = listener.local_addr().expect("local addr");
-        let shutdown = Arc::new(Notify::new());
-        let shutdown_rx = Arc::clone(&shutdown);
+        let shutdown = CancelToken::new();
+        let shutdown_rx = shutdown.clone();
         let handler = Arc::new(handler);
 
         tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    () = shutdown_rx.notified() => break,
+                    () = shutdown_rx.cancelled() => break,
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else {
                             break;
@@ -304,6 +305,8 @@ impl LocalStubServer {
                             };
 
                             let _ = std_stream.set_nonblocking(false);
+                            let _ = std_stream.set_read_timeout(Some(Duration::from_secs(30)));
+                            let _ = std_stream.set_write_timeout(Some(Duration::from_secs(30)));
 
                             let Ok(server_conn) = rustls::ServerConnection::new(cfg) else {
                                 return;
@@ -333,7 +336,7 @@ impl LocalStubServer {
 
 impl Drop for LocalStubServer {
     fn drop(&mut self) {
-        self.shutdown.notify_waiters();
+        self.shutdown.cancel();
     }
 }
 
@@ -737,15 +740,15 @@ fn reqwest_transport_http_redirects_gzip_cancel_and_unreachable() {
     runtime.block_on(async {
         let recorded = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let recorded_clone = Arc::clone(&recorded);
-        let hang_started = Arc::new(Notify::new());
-        let hang_release = Arc::new(Notify::new());
-        let hang_started_srv = Arc::clone(&hang_started);
-        let hang_release_srv = Arc::clone(&hang_release);
+        let hang_started = CancelToken::new();
+        let hang_release = CancelToken::new();
+        let hang_started_srv = hang_started.clone();
+        let hang_release_srv = hang_release.clone();
 
         let server = LocalStubServer::start_http(move |req| {
             let recorded = Arc::clone(&recorded_clone);
-            let hang_started = Arc::clone(&hang_started_srv);
-            let hang_release = Arc::clone(&hang_release_srv);
+            let hang_started = hang_started_srv.clone();
+            let hang_release = hang_release_srv.clone();
 
             async move {
                 recorded.lock().expect("lock recorded").push(req.clone());
@@ -770,8 +773,8 @@ fn reqwest_transport_http_redirects_gzip_cancel_and_unreachable() {
                     "/redirect-target" => StubHttpReply::new(200, b"landed".to_vec()),
 
                     "/hang" => {
-                        hang_started.notify_one();
-                        hang_release.notified().await;
+                        hang_started.cancel();
+                        hang_release.cancelled().await;
                         StubHttpReply::new(200, b"late".to_vec())
                     }
 
@@ -838,7 +841,7 @@ fn reqwest_transport_http_redirects_gzip_cancel_and_unreachable() {
         assert_eq!(follow_resp.status_code, 200);
         assert_eq!(follow_resp.body, b"landed");
 
-        // 4. 在请求挂起途中触发取消，不依赖延时，通过 Notify 精确同步。
+        // 4. 在请求挂起途中触发取消，不依赖延时，通过 CancelToken 精确同步。
         let cancel = CancelToken::new();
         let cancel_clone = cancel.clone();
         let transport = Arc::new(transport);
@@ -851,12 +854,12 @@ fn reqwest_transport_http_redirects_gzip_cancel_and_unreachable() {
                 .await
         });
 
-        hang_started.notified().await;
+        hang_started.cancelled().await;
         cancel.cancel();
 
         let cancelled_result = send_task.await.expect("join cancelled send");
         assert_eq!(cancelled_result, Err(HostingError::Cancelled));
-        hang_release.notify_waiters();
+        hang_release.cancel();
 
         // 5. 连接被拒返回 `Unreachable` 且错误消息中绝不泄露 URL / 查询参数。
         let dead_listener = TcpListener::bind("127.0.0.1:0")

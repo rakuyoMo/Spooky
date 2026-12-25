@@ -37,20 +37,18 @@ extension RepositorySession {
         }
     }
 
-    /// 生产快路径刷新：在单次 Tokio 任务内读取状态与探测哈希并直接在 Rust 侧应用快照。
+    /// 生产快路径刷新：后台 Tokio 读取状态与探测哈希，回到 `@MainActor` 再按实时选区同步提交快照。
     private func startProductionRefresh(
         ticket: HeadlessRefreshTicket,
         in repository: RepositoryLocation
     ) {
         let probeRowID = ticket.probeEntry.map { StatusRowID(path: $0.path, kind: $0.kind) }
-        let supplementaryRowIDs = supplementarySelectionRowIDs()
         let runner = makeRunner(repository)
 
         refreshTask = Task { [weak self] in
             await self?.runProductionRefreshTask(
                 ticket: ticket,
                 probeRowID: probeRowID,
-                supplementaryRowIDs: supplementaryRowIDs,
                 runner: runner,
                 in: repository
             )
@@ -61,7 +59,6 @@ extension RepositorySession {
     private func runProductionRefreshTask(
         ticket: HeadlessRefreshTicket,
         probeRowID: StatusRowID?,
-        supplementaryRowIDs: [StatusRowID],
         runner: GitRunner,
         in repository: RepositoryLocation
     ) async {
@@ -72,19 +69,18 @@ extension RepositorySession {
         let records = ticket.recordsActivity
 
         do {
-            let outcome = try await activities.recordRead(
+            let prepared = try await activities.recordRead(
                 [.read(.status)],
                 in: repository,
                 records: records,
-                results: { [.readEntries($0.entryCount)] }
+                results: { [.readEntries(Int($0.entryCount()))] }
             ) {
                 try await WorkingCopyOperations(runner: runner).withWorkingCopyFFI { token in
-                    try await handle.executeAndApplyRefresh(
+                    try await handle.prepareRefreshRead(
                         requestGeneration: request,
                         refreshID: refreshID,
                         runner: runner.ffi,
                         probeRowID: probeRowID,
-                        supplementaryRowIDs: supplementaryRowIDs,
                         cancelToken: token
                     )
                 }
@@ -93,6 +89,16 @@ extension RepositorySession {
             guard generation == request, !Task.isCancelled else {
                 return
             }
+
+            let supplementaryRowIDs = supplementarySelectionRowIDs()
+
+            let outcome = handle.commitPreparedRefresh(
+                requestGeneration: request,
+                refreshID: refreshID,
+                prepared: prepared,
+                supplementaryRowIDs: supplementaryRowIDs,
+                includePorcelainIfUnchanged: status == nil
+            )
 
             try applyExecutionOutcome(
                 outcome,

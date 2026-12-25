@@ -871,6 +871,81 @@ async fn execute_and_apply_refresh_returns_raw_bytes_only_when_status_changes() 
     core.close();
 }
 
+#[tokio::test]
+async fn prepared_refresh_preserves_concurrent_selection_and_large_diff_before_commit() {
+    let repo = TempGitRepo::new();
+    repo.write_file("hello.txt", b"v1\n");
+    repo.commit_all("initial commit");
+    repo.write_file("hello.txt", b"v2\n");
+
+    let runner = repo.runner();
+    let cancel = CancelToken::new();
+    let core = CoreEngine::in_memory();
+    let handle = core.open_repository_handle();
+    let (generation, _, _) = handle.open(EngineRepositoryLocation::local(repo.path_str()));
+
+    // 1. 选区尚为空时发起刷新，并在后台完成 Git 状态读取。
+    assert_eq!(handle.diff_view_state().selected_id, None);
+
+    let RefreshBeginOutcome::Started(ticket_1) = handle.begin_refresh(true, true) else {
+        panic!("expected first refresh ticket");
+    };
+
+    let prepared_1 = handle
+        .prepare_refresh_read(generation, ticket_1.refresh_id, &runner, None, &cancel)
+        .await
+        .expect("prepare first refresh");
+
+    assert_eq!(prepared_1.entry_count(), 1);
+    assert_eq!(handle.working_copy_revision(), 0);
+    assert!(handle.working_copy_status().is_none());
+
+    // 2. 在主线程提交准备好的快照前并发选中目标文件并打开大 Diff 放行开关。
+    let modified_row = StatusRowId::new("hello.txt", StatusEntryKind::Tracked);
+    handle.select_entry(Some(modified_row.clone()), vec![modified_row.clone()], None);
+    handle.set_shows_large_diff(true);
+
+    // 3. 提交刷新快照后，并发设置的选区与大 Diff 放行状态应完整保留。
+    let outcome_1 =
+        handle.commit_prepared_refresh(generation, ticket_1.refresh_id, &prepared_1, &[], false);
+
+    assert_eq!(outcome_1.entry_count, 1);
+    let applied_1 = outcome_1.applied.expect("first prepared commit applied");
+    assert!(applied_1.status_changed);
+    assert_eq!(applied_1.selected_id, Some(modified_row.clone()));
+    assert!(!applied_1.selection_changed);
+    assert!(outcome_1.changed_raw_porcelain.is_some());
+
+    let diff_state = handle.diff_view_state();
+    assert_eq!(diff_state.selected_id, Some(modified_row));
+    assert!(diff_state.shows_large_diff);
+
+    handle.finish_refresh(generation, ticket_1.refresh_id);
+
+    // 4. 当 status_changed == false 且 include_porcelain_if_unchanged == true 时，仍应返回原始 porcelain 字节。
+    let RefreshBeginOutcome::Started(ticket_2) = handle.begin_refresh(true, true) else {
+        panic!("expected second refresh ticket");
+    };
+
+    let prepared_2 = handle
+        .prepare_refresh_read(generation, ticket_2.refresh_id, &runner, None, &cancel)
+        .await
+        .expect("prepare second refresh");
+
+    let outcome_2 =
+        handle.commit_prepared_refresh(generation, ticket_2.refresh_id, &prepared_2, &[], true);
+
+    let applied_2 = outcome_2.applied.expect("second prepared commit applied");
+    assert!(!applied_2.status_changed);
+    assert_eq!(
+        outcome_2.changed_raw_porcelain.as_deref(),
+        Some(prepared_2.raw_porcelain.as_slice())
+    );
+
+    handle.finish_refresh(generation, ticket_2.refresh_id);
+    core.close();
+}
+
 #[test]
 fn workspace_progress_tracks_writing_lifecycle_and_sync_steps() {
     assert_eq!(workspace_progress_for_sync_step(SyncStep::Fetch), None);

@@ -111,6 +111,53 @@ extension RepositoryEngineHandle {
         EngineFFI.fromFFI(ffi.beginRefresh(full: full, loadsDetails: loadsDetails))
     }
 
+    /// 生产快路径第一阶段：在后台并发读取工作区状态与可选探测哈希并完成解析，不在工作线程修改句柄状态。
+    package func prepareRefreshRead(
+        requestGeneration: Int,
+        refreshID: UInt64,
+        runner: FfiGitRunner,
+        probeRowID: StatusRowID?,
+        cancelToken: FfiCancelToken
+    ) async throws -> FfiPreparedRefreshRead {
+        // swiftformat:disable acronyms
+        try await ffi.prepareRefreshRead(
+            requestGeneration: UInt64(max(0, requestGeneration)),
+            refreshId: refreshID,
+            runner: runner,
+            probeRowId: probeRowID.map(EngineFFI.toFFI),
+            cancelToken: cancelToken
+        )
+        // swiftformat:enable acronyms
+    }
+
+    /// 生产快路径第二阶段：在 `@MainActor` 同步提交准备好的刷新快照，按实时选区延续状态。
+    package func commitPreparedRefresh(
+        requestGeneration: Int,
+        refreshID: UInt64,
+        prepared: FfiPreparedRefreshRead,
+        supplementaryRowIDs: [StatusRowID],
+        includePorcelainIfUnchanged: Bool
+    ) -> HeadlessRefreshExecutionOutcome {
+        // swiftformat:disable acronyms
+        let outcome = ffi.commitPreparedRefresh(
+            requestGeneration: UInt64(max(0, requestGeneration)),
+            refreshId: refreshID,
+            prepared: prepared,
+            supplementaryRowIds: supplementaryRowIDs.map(EngineFFI.toFFI),
+            includePorcelainIfUnchanged: includePorcelainIfUnchanged
+        )
+        // swiftformat:enable acronyms
+
+        let mapped = EngineFFI.fromFFI(outcome)
+
+        if let applied = mapped.applied {
+            diffSelections.retireModels(applied.retiredDiffModels)
+            diffSelections.syncFromFFIIfNeeded()
+        }
+
+        return mapped
+    }
+
     /// 生产快路径：在单次异步调用内从句柄读取缓存的 `probe_entry`、并发执行 `git status` 与工作区哈希探测，
     /// 直接在 Rust 内存内应用快照，仅当状态发生变化或首次加载时回传原始 porcelain 字节。
     package func executeAndApplyRefresh(

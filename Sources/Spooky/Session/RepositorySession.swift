@@ -763,6 +763,10 @@ extension RepositorySession {
 
         contextTask?.cancel()
         contextTask = nil
+        configurationTask?.cancel()
+        configurationTask = nil
+        svnReadTask?.cancel()
+        svnReadTask = nil
         diffTask?.cancel()
 
         history.suspend()

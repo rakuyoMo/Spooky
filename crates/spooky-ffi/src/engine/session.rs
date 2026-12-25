@@ -19,9 +19,10 @@ use spooky_core::engine::session_connection::{
 };
 use spooky_core::engine::session_refresh::{
     ApplyRefreshOutcome, DiffAppearanceOutcome, DiffViewState, FinishRefreshOutcome,
-    PollRefreshRequested, PollRefreshSink, RefreshBeginOutcome, RefreshExecutionOutcome,
-    RefreshGitReadResult, RefreshTicket, RemotePollingState, SetActiveOutcome, WorkingCopySummary,
-    WorkspaceProgressState, has_working_copy_diff, poll_interval, workspace_progress_for_sync_step,
+    PollRefreshRequested, PollRefreshSink, PreparedRefreshRead, RefreshBeginOutcome,
+    RefreshExecutionOutcome, RefreshGitReadResult, RefreshTicket, RemotePollingState,
+    SetActiveOutcome, WorkingCopySummary, WorkspaceProgressState, has_working_copy_diff,
+    poll_interval, workspace_progress_for_sync_step,
 };
 
 use crate::ssh::FfiRemoteRecoverySnapshot;
@@ -318,6 +319,33 @@ impl From<RefreshGitReadResult> for FfiRefreshGitReadResult {
             probed_hash: value.probed_hash,
             status_unchanged_from_previous: value.status_unchanged_from_previous,
         }
+    }
+}
+
+/// 后台完成 Git 状态读取但尚未提交至句柄的不透明刷新准备对象。
+#[derive(uniffi::Object)]
+pub struct FfiPreparedRefreshRead {
+    /// 底层刷新准备快照。
+    inner: PreparedRefreshRead,
+}
+
+impl FfiPreparedRefreshRead {
+    /// 从核心刷新准备快照包装生成 FFI 对象。
+    pub(crate) fn from_inner(inner: PreparedRefreshRead) -> Arc<Self> {
+        Arc::new(Self { inner })
+    }
+
+    /// 取出底层刷新准备快照引用。
+    pub(crate) fn inner(&self) -> &PreparedRefreshRead {
+        &self.inner
+    }
+}
+
+#[uniffi::export]
+impl FfiPreparedRefreshRead {
+    /// 返回本次读取到的工作区状态条目总数。
+    pub fn entry_count(&self) -> u64 {
+        self.inner.entry_count() as u64
     }
 }
 

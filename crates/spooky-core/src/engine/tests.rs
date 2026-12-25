@@ -1324,7 +1324,7 @@ struct ControlledRenewer {
     started_tx: mpsc::UnboundedSender<(HostingInstance, String)>,
 
     /// 测试端放行信号。
-    release: Arc<Notify>,
+    release: CancelToken,
 
     /// 是否在返回前等待 `release` 信号。
     wait_for_release: Mutex<bool>,
@@ -1337,7 +1337,7 @@ impl ControlledRenewer {
     /// 创建可控续期器桩。
     fn new(
         started_tx: mpsc::UnboundedSender<(HostingInstance, String)>,
-        release: Arc<Notify>,
+        release: CancelToken,
         wait_for_release: bool,
         initial_result: Result<OAuthToken, HostingError>,
     ) -> Self {
@@ -1364,7 +1364,7 @@ impl OAuthRenewer for ControlledRenewer {
     ) -> Pin<Box<dyn Future<Output = Result<OAuthToken, HostingError>> + Send>> {
         let _ = self.started_tx.send((instance, refresh_token));
         let should_wait = *self.wait_for_release.lock().expect("wait lock");
-        let release = Arc::clone(&self.release);
+        let release = self.release.clone();
         let outcome = self.next_result.lock().expect("next_result lock").clone();
 
         Box::pin(async move {
@@ -1373,7 +1373,7 @@ impl OAuthRenewer for ControlledRenewer {
                     biased;
 
                     () = cancel.cancelled() => return Err(HostingError::Cancelled),
-                    () = release.notified() => {}
+                    () = release.cancelled() => {}
                 }
             }
 
@@ -1571,7 +1571,7 @@ fn hosting_accounts_serialization_secret_failure_and_token_formats() {
         let (started_tx, _started_rx) = mpsc::unbounded_channel();
         let renewer = Arc::new(ControlledRenewer::new(
             started_tx,
-            Arc::new(Notify::new()),
+            CancelToken::new(),
             false,
             Err(HostingError::Unreachable("offline".to_owned())),
         ));
@@ -1779,10 +1779,10 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
         let persistence = Arc::new(InMemoryPersistence::default());
         let secrets = Arc::new(InMemorySecretStore::new());
         let (started_tx, mut started_rx) = mpsc::unbounded_channel();
-        let release = Arc::new(Notify::new());
+        let release = CancelToken::new();
         let renewer = Arc::new(ControlledRenewer::new(
             started_tx,
-            Arc::clone(&release),
+            release.clone(),
             true,
             Ok(OAuthToken {
                 access_token: "ghu_2".to_owned(),
@@ -1836,7 +1836,7 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
 
         // 让出调度确保第二协程进入等待槽后再放行。
         tokio::task::yield_now().await;
-        release.notify_waiters();
+        release.cancel();
 
         assert_eq!(
             first_task.await.expect("join first"),
@@ -1860,10 +1860,10 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
         // 2. 续期途中重新认证：无论迟到结果成功还是 Unauthorized，均不覆盖新令牌、不误标 needs_reauthentication。
         for rejected in [false, true] {
             let (reauth_tx, mut reauth_rx) = mpsc::unbounded_channel();
-            let reauth_release = Arc::new(Notify::new());
+            let reauth_release = CancelToken::new();
             let reauth_renewer = Arc::new(ControlledRenewer::new(
                 reauth_tx,
-                Arc::clone(&reauth_release),
+                reauth_release.clone(),
                 true,
                 if rejected {
                     Err(HostingError::Unauthorized("invalid_grant".to_owned()))
@@ -1924,7 +1924,7 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
                 .password(&fresh_acc.keychain_service(), &fresh_acc.id)
                 .expect("fresh stored");
 
-            reauth_release.notify_waiters();
+            reauth_release.cancel();
 
             assert_eq!(
                 pending.await.expect("join pending"),
@@ -1944,10 +1944,10 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
 
         // 3. 续期途中账号被移除：迟到续期不重建凭据，返回 Ok(None)。
         let (rm_tx, mut rm_rx) = mpsc::unbounded_channel();
-        let rm_release = Arc::new(Notify::new());
+        let rm_release = CancelToken::new();
         let rm_renewer = Arc::new(ControlledRenewer::new(
             rm_tx,
-            Arc::clone(&rm_release),
+            rm_release.clone(),
             true,
             Ok(OAuthToken {
                 access_token: "zombie".to_owned(),
@@ -1987,7 +1987,7 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
 
         let _ = rm_rx.recv().await.expect("renewal started");
         eng_rm.remove(&acc_rm.id);
-        rm_release.notify_waiters();
+        rm_release.cancel();
 
         assert_eq!(rm_task.await.expect("join removed"), Ok(None));
         assert!(

@@ -67,13 +67,15 @@ extension RepositorySession {
                 await handle.loadCommitConfiguration(runner: runner.ffi, cancelToken: token)
             }
 
-            guard let self, generation == request, !Task.isCancelled else { return }
+            guard let self, generation == request else { return }
+
+            configurationTask = nil
+
+            guard !Task.isCancelled else { return }
 
             if updated ?? false {
                 syncCommitConfigurationFromEngine()
             }
-
-            configurationTask = nil
         }
     }
 
