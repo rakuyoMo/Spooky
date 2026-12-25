@@ -119,6 +119,7 @@ extension RepositorySession {
     /// 执行获取远端更新。
     private func performFetch(_ fetch: RepositoryCommand.Fetch) -> Bool {
         let fetching = fetchingRemote()
+        let meta = RepositoryCommand.fetch(fetch).executionMeta
 
         return performGit(
             { runner, output in
@@ -132,8 +133,8 @@ extension RepositorySession {
                 )
             },
             operation: .sync(.fetch),
-            target: RepositoryCommand.fetch(fetch).activityTarget,
-            touchesWorkingCopy: false,
+            target: meta.activityTarget,
+            touchesWorkingCopy: meta.touchesWorkingCopy,
             undo: .unrecorded,
             available: { $0.canFetch }
         )
@@ -141,7 +142,9 @@ extension RepositorySession {
 
     /// 执行拉取远端分支。
     private func performPull(_ pull: RepositoryCommand.Pull) -> Bool {
-        performGit(
+        let meta = RepositoryCommand.pull(pull).executionMeta
+
+        return performGit(
             { runner, output in
                 try await RepositorySync(runner: runner).pull(
                     remote: pull.remote,
@@ -154,9 +157,9 @@ extension RepositorySession {
             },
             operation: .sync(.pull),
             progress: .syncPull,
-            target: RepositoryCommand.pull(pull).activityTarget,
+            target: meta.activityTarget,
             offersAutoStash: true,
-            touchesWorkingCopy: true,
+            touchesWorkingCopy: meta.touchesWorkingCopy,
             undo: .unrecorded,
             available: { $0.canPull }
         )
@@ -164,7 +167,9 @@ extension RepositorySession {
 
     /// 执行推送本地分支。
     private func performPush(_ push: RepositoryCommand.Push) -> Bool {
-        performGit(
+        let meta = RepositoryCommand.push(push).executionMeta
+
+        return performGit(
             { runner, output in
                 _ = try await RepositorySync(runner: runner).push(
                     branch: push.branch,
@@ -177,8 +182,8 @@ extension RepositorySession {
                 )
             },
             operation: .sync(.push),
-            target: RepositoryCommand.push(push).activityTarget,
-            touchesWorkingCopy: false,
+            target: meta.activityTarget,
+            touchesWorkingCopy: meta.touchesWorkingCopy,
             undo: .unrecorded,
             available: { $0.canPush }
         )
@@ -189,6 +194,7 @@ extension RepositorySession {
         var options = PushOptions()
         options.skipHooks = publish.skipHooks
         let pushOptions = options
+        let meta = RepositoryCommand.publishBranch(publish).executionMeta
 
         return performGit(
             { runner, output in
@@ -203,8 +209,8 @@ extension RepositorySession {
                 )
             },
             operation: .sync(.publishBranch),
-            target: RepositoryCommand.publishBranch(publish).activityTarget,
-            touchesWorkingCopy: false,
+            target: meta.activityTarget,
+            touchesWorkingCopy: meta.touchesWorkingCopy,
             undo: .publishingBranch(
                 publish.branch,
                 to: publish.remote,
@@ -252,7 +258,15 @@ extension RepositorySession {
         on remote: String,
         skipHooks: Bool
     ) -> Bool {
-        performGit(
+        let meta = RepositoryCommand.pushRevision(
+            revision: revision,
+            remote: remote,
+            destination: destination,
+            skipHooks: skipHooks
+        )
+        .executionMeta
+
+        return performGit(
             { runner, output in
                 _ = try await RepositorySync(runner: runner).push(
                     revision: revision,
@@ -263,8 +277,8 @@ extension RepositorySession {
                 )
             },
             operation: .sync(.pushRevision),
-            target: .push(remote),
-            touchesWorkingCopy: false,
+            target: meta.activityTarget,
+            touchesWorkingCopy: meta.touchesWorkingCopy,
             undo: .unrecorded,
             available: { $0.canPushRevision }
         )
@@ -276,9 +290,11 @@ extension RepositorySession {
 extension RepositorySession {
     /// 执行标签的新建、发布与删除命令。
     private func performTagCommand(_ command: RepositoryCommand) -> Bool {
+        let meta = command.executionMeta
+
         switch command {
         case .createTag(let name, let revision, let message, let sign, let signingKey):
-            performGit(
+            return performGit(
                 { runner, _ in
                     try await RepositoryTags(runner: runner).create(
                         name: name,
@@ -289,26 +305,26 @@ extension RepositorySession {
                     )
                 },
                 operation: .tag(.create),
-                touchesWorkingCopy: false,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .reversible,
                 available: { $0.canCreateTag }
             )
 
         case .publishTag(let name, let remote, let skipHooks):
-            performGit(
+            return performGit(
                 { runner, output in
                     try await RepositoryTags(runner: runner)
                         .publish(name, to: remote, skipHooks: skipHooks, onOutput: output.receive)
                 },
                 operation: .tag(.publish),
-                target: .push(remote),
-                touchesWorkingCopy: false,
+                target: meta.activityTarget,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .publishingTag(name, to: remote),
                 available: { $0.canPublishTag }
             )
 
         case .deleteTags(let names, let remote):
-            performGit(
+            return performGit(
                 { runner, output in
                     let tags = RepositoryTags(runner: runner)
                     try await tags.delete(names)
@@ -318,13 +334,13 @@ extension RepositorySession {
                     }
                 },
                 operation: names.count == 1 ? .tag(.delete) : .tag(.deleteMultiple),
-                target: remote.map { .push($0) },
-                touchesWorkingCopy: false,
+                target: meta.activityTarget,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: remote == nil ? .reversible : .irreversible
             )
 
         default:
-            false
+            return false
         }
     }
 
@@ -333,32 +349,34 @@ extension RepositorySession {
         _ command: RepositoryCommand,
         onSuccess: (@MainActor () -> Void)?
     ) -> Bool {
+        let meta = command.executionMeta
+
         switch command {
         case .renameLocalBranch(let referenceID, let name):
-            performGit(
+            return performGit(
                 { runner, _ in try await RepositoryReferences(runner: runner).rename(referenceID, to: name) },
                 operation: .branch(.rename),
-                touchesWorkingCopy: false,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .reversible
             )
 
         case .renameRemoteBranch(let branch, let remote, let name):
-            performGit(
+            return performGit(
                 { runner, output in
                     try await RepositoryReferences(runner: runner)
                         .renameRemoteBranch(branch, on: remote, to: name, onOutput: output.receive)
                 },
                 operation: .branch(.renameRemote),
-                target: .push(remote),
-                touchesWorkingCopy: false,
+                target: meta.activityTarget,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .renamingRemoteBranch(branch, on: remote, to: name)
             )
 
         case .renameRemote(let remote, let name):
-            performGit(
+            return performGit(
                 { runner, _ in try await RepositoryRemotes(runner: runner).rename(remote, to: name) },
                 operation: .remote(.rename),
-                touchesWorkingCopy: false,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .renamingRemote(remote, to: name),
                 success: { [weak self] in
                     if self?.selectedRemote == remote { self?.selectedRemote = name }
@@ -366,44 +384,44 @@ extension RepositorySession {
             )
 
         case .deleteRemoteBranches(let items):
-            performDeleteRemoteBranches(items)
+            return performDeleteRemoteBranches(items)
 
         case .removeRemotes(let names):
-            performRemoveRemotes(names)
+            return performRemoveRemotes(names)
 
         case .addRemoteRefspec(let value, let remote, let push):
-            performGit(
+            return performGit(
                 { runner, _ in try await RepositoryRemotes(runner: runner).addRefspec(value, to: remote, push: push) },
                 operation: push ? .remote(.addPushRefspec) : .remote(.addFetchRefspec),
-                touchesWorkingCopy: false,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .changingRemote(remote)
             )
 
         case .replaceRemoteRefspec(let original, let value, let remote, let push):
-            performGit(
+            return performGit(
                 { runner, _ in
                     try await RepositoryRemotes(runner: runner)
                         .replaceRefspec(original, with: value, in: remote, push: push)
                 },
                 operation: push ? .remote(.editPushRefspec) : .remote(.editFetchRefspec),
-                touchesWorkingCopy: false,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .changingRemote(remote)
             )
 
         case .setRemoteURL(let value, let remote, let push):
-            performGit(
+            return performGit(
                 { runner, output in
                     try await RepositoryRemotes(runner: runner)
                         .setURL(value, of: remote, push: push, onOutput: output.receive)
                 },
                 operation: push ? .remote(.editPushURL) : .remote(.editFetchURL),
-                touchesWorkingCopy: false,
+                touchesWorkingCopy: meta.touchesWorkingCopy,
                 undo: .changingRemote(remote),
                 success: onSuccess
             )
 
         default:
-            false
+            return false
         }
     }
 

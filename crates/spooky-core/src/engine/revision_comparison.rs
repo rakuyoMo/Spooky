@@ -309,6 +309,15 @@ struct RevisionComparisonInner {
     /// 当前提交列表查询条件。
     active_query: HistoryQuerySpec,
 
+    /// 工具栏主提交搜索范围（默认为提交说明）。
+    search_scope: HistorySearchConditionKind,
+
+    /// 工具栏主提交搜索文本。
+    search_text: String,
+
+    /// 当前是否存在非空的提交过滤条件（含过滤面板中的日期或多条件）。
+    has_commit_search_conditions: bool,
+
     /// 变更集过滤范围。
     file_search_kind: Option<HistoryFileSearchKind>,
 
@@ -360,6 +369,9 @@ impl RevisionComparisonInner {
             expanded_paths: HashSet::new(),
             selected_commit_ids: HashSet::new(),
             active_query: HistoryQuerySpec::default(),
+            search_scope: HistorySearchConditionKind::Message,
+            search_text: String::new(),
+            has_commit_search_conditions: false,
             file_search_kind: None,
             file_search_text: String::new(),
             diffs: HashMap::new(),
@@ -494,6 +506,132 @@ impl RevisionComparisonEngine {
         let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
         guard.file_search_kind = kind;
         guard.file_search_text = text;
+    }
+
+    /// 返回当前变更集搜索范围；为 `None` 时表示工具栏正在搜索提交。
+    pub fn file_search_kind(&self) -> Option<HistoryFileSearchKind> {
+        self.inner
+            .lock()
+            .expect("comparison engine lock poisoned")
+            .file_search_kind
+    }
+
+    /// 返回当前变更集搜索文本。
+    pub fn file_search_text(&self) -> String {
+        self.inner
+            .lock()
+            .expect("comparison engine lock poisoned")
+            .file_search_text
+            .clone()
+    }
+
+    /// 单独更新变更集搜索范围。
+    pub fn set_file_search_kind(&self, kind: Option<HistoryFileSearchKind>) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.file_search_kind = kind;
+    }
+
+    /// 单独更新变更集搜索文本。
+    pub fn set_file_search_text(&self, text: &str) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.file_search_text = text.to_owned();
+    }
+
+    /// 返回工具栏主提交搜索范围。
+    pub fn search_scope(&self) -> HistorySearchConditionKind {
+        self.inner
+            .lock()
+            .expect("comparison engine lock poisoned")
+            .search_scope
+    }
+
+    /// 返回工具栏主提交搜索文本。
+    pub fn search_text(&self) -> String {
+        self.inner
+            .lock()
+            .expect("comparison engine lock poisoned")
+            .search_text
+            .clone()
+    }
+
+    /// 更新工具栏主提交搜索范围。
+    pub fn set_search_scope(&self, kind: HistorySearchConditionKind) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.search_scope = kind;
+    }
+
+    /// 更新工具栏主提交搜索文本，并同步维护提交过滤条件存在标记。
+    pub fn set_search_text(&self, text: &str) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.search_text = text.to_owned();
+
+        if !text.is_empty() {
+            guard.has_commit_search_conditions = true;
+        } else if !guard.active_query.is_searching() {
+            guard.has_commit_search_conditions = false;
+        }
+    }
+
+    /// 返回当前是否存在提交过滤条件。
+    pub fn has_commit_search_conditions(&self) -> bool {
+        let guard = self.inner.lock().expect("comparison engine lock poisoned");
+
+        guard.has_commit_search_conditions
+            || !guard.search_text.is_empty()
+            || guard.active_query.is_searching()
+    }
+
+    /// 同步外部提交过滤面板是否存在条件（如日期条件或多条复合条件）。
+    pub fn set_has_commit_search_conditions(&self, has: bool) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.has_commit_search_conditions = has;
+    }
+
+    /// 切换工具栏到指定提交搜索范围：清空变更集文件搜索并保留原有提交搜索文本。
+    pub fn select_commit_search_scope(&self, kind: HistorySearchConditionKind) -> String {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.file_search_kind = None;
+        guard.file_search_text.clear();
+        guard.search_scope = kind;
+        guard.search_text.clone()
+    }
+
+    /// 切换工具栏到指定变更集搜索范围：原非文件搜索时文本归空，原已是文件搜索时沿用文本。
+    pub fn select_changeset_search_scope(&self, kind: HistoryFileSearchKind) -> String {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+
+        if guard.file_search_kind.is_none() {
+            guard.file_search_text.clear();
+        }
+
+        guard.file_search_kind = Some(kind);
+        guard.file_search_text.clone()
+    }
+
+    /// 按目标 Tab 在空搜索状态下同步默认范围：变更集默认按文件名，提交默认回到提交范围。
+    pub fn sync_default_scope_for_tab(&self, shows_changeset: bool) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+
+        let has_commit_conditions = guard.has_commit_search_conditions
+            || !guard.search_text.is_empty()
+            || guard.active_query.is_searching();
+
+        if shows_changeset && !has_commit_conditions && guard.file_search_text.is_empty() {
+            guard.file_search_kind = Some(HistoryFileSearchKind::FileName);
+        } else if !shows_changeset && guard.file_search_text.is_empty() {
+            guard.file_search_kind = None;
+        }
+    }
+
+    /// 清空全部提交与变更集搜索状态并恢复默认提交搜索范围。
+    pub fn clear_all_search(&self) {
+        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        guard.search_scope = HistorySearchConditionKind::Message;
+        guard.search_text.clear();
+        guard.has_commit_search_conditions = false;
+        guard.file_search_kind = None;
+        guard.file_search_text.clear();
+        guard.active_query = HistoryQuerySpec::default();
     }
 
     /// 更新当前激活的提交查询条件（用于状态对齐）。
@@ -1320,6 +1458,9 @@ fn reset_all_locked(
     guard.expanded_paths.clear();
     guard.selected_commit_ids.clear();
     guard.active_query = HistoryQuerySpec::default();
+    guard.search_scope = HistorySearchConditionKind::Message;
+    guard.search_text.clear();
+    guard.has_commit_search_conditions = false;
     guard.file_search_kind = None;
     guard.file_search_text.clear();
     guard.diffs.clear();

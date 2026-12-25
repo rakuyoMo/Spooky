@@ -15,6 +15,8 @@ use crate::ssh::SshRuntime;
 pub mod activity;
 pub mod auto_fetch;
 pub mod bookmarks;
+pub mod branches_review;
+pub mod command_plan;
 pub mod credentials;
 pub mod diff_selection;
 pub mod extension_states;
@@ -28,6 +30,7 @@ pub mod mount_state;
 pub mod operation;
 pub mod ports;
 pub mod profiles;
+pub mod pull_requests;
 pub mod repository_handle;
 pub mod revision_comparison;
 pub mod session_availability;
@@ -44,6 +47,9 @@ pub mod wire;
 pub mod write_queue;
 
 #[cfg(test)]
+mod branches_review_tests;
+
+#[cfg(test)]
 mod extension_states_tests;
 
 #[cfg(test)]
@@ -54,6 +60,9 @@ mod history_state_tests;
 
 #[cfg(test)]
 mod history_states_tests;
+
+#[cfg(test)]
+mod pull_requests_tests;
 
 #[cfg(test)]
 mod session_part2_tests;

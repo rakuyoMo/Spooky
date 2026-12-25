@@ -1,5 +1,6 @@
 import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 import SwiftUI
 
 // MARK: - PullRequestDiffSnippetView
@@ -134,10 +135,6 @@ extension PullRequestDiffSnippetView {
         /// 行高随字体自适应，选中范围与背景按行类型着色。
         var body: some View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Rectangle()
-                    .fill(row.isTarget ? Color.accentColor : .clear)
-                    .frame(width: 3)
-
                 lineNumber(row.oldNumber)
 
                 lineNumber(row.newNumber)
@@ -153,8 +150,15 @@ extension PullRequestDiffSnippetView {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 8)
             }
+            .padding(.leading, 3)
             .padding(.vertical, 1)
             .background(rowBackground)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(row.isTarget ? Color.accentColor : .clear)
+                    .frame(width: 3)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
 
         /// 单侧行号文本，定宽右对齐。
@@ -217,157 +221,28 @@ extension PullRequestDiffSnippetView {
 // MARK: PullRequestDiffSnippetView.SnippetParser
 
 extension PullRequestDiffSnippetView {
-    /// 解析统一格式的 `diffHunk` 字符串并截取目标行附近的上下文。
+    /// 委托 Rust ``HeadlessPullRequestConversationEngine.parseDiffSnippet`` 解析 `diffHunk` 并围绕目标行裁剪上下文。
     enum SnippetParser {
-        /// 片段过长时最多保留的行数。
-        private static let maxVisibleLines = 14
-
-        /// 围绕目标行上下保留的上下文行数。
-        private static let contextPadding = 4
-
         /// 解析 `diffHunk` 中的行号与增删标记，过长时围绕被评论行裁剪。
         static func parse(location: PullRequestCodeLocation) -> [SnippetRow] {
-            let trimmed = location.diffHunk.trimmingCharacters(in: .newlines)
+            HeadlessPullRequestConversationEngine.parseDiffSnippet(location: location)
+                .map { row in
+                    let kind: SnippetRow.Kind =
+                        switch row.kind {
+                        case .added: .added
+                        case .deleted: .deleted
+                        case .context: .context
+                        }
 
-            guard !trimmed.isEmpty else {
-                return []
-            }
-
-            let rawLines = trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-                .map { line -> String in
-                    line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+                    return SnippetRow(
+                        id: row.id,
+                        kind: kind,
+                        oldNumber: row.oldNumber,
+                        newNumber: row.newNumber,
+                        code: row.code,
+                        isTarget: row.isTarget
+                    )
                 }
-
-            var oldLine = 1
-            var newLine = 1
-            var parsed: [SnippetRow] = []
-
-            for raw in rawLines {
-                if let starts = parseHunkHeader(raw) {
-                    oldLine = starts.oldStart
-                    newLine = starts.newStart
-                    continue
-                }
-
-                if raw.hasPrefix("\\") {
-                    continue
-                }
-
-                let row = buildRow(raw, id: parsed.count, oldLine: &oldLine, newLine: &newLine, location: location)
-                parsed.append(row)
-            }
-
-            return trimAroundTargets(parsed)
-        }
-
-        /// 解析单行内容并推进对应侧的行号。
-        private static func buildRow(
-            _ raw: String,
-            id: Int,
-            oldLine: inout Int,
-            newLine: inout Int,
-            location: PullRequestCodeLocation
-        ) -> SnippetRow {
-            let kind: SnippetRow.Kind
-            let code: String
-            let oldNumber: Int?
-            let newNumber: Int?
-
-            if raw.hasPrefix("+") {
-                kind = .added
-                code = String(raw.dropFirst())
-                oldNumber = nil
-                newNumber = newLine
-                newLine += 1
-            } else if raw.hasPrefix("-") {
-                kind = .deleted
-                code = String(raw.dropFirst())
-                oldNumber = oldLine
-                newNumber = nil
-                oldLine += 1
-            } else {
-                kind = .context
-                code = raw.hasPrefix(" ") ? String(raw.dropFirst()) : raw
-                oldNumber = oldLine
-                newNumber = newLine
-                oldLine += 1
-                newLine += 1
-            }
-
-            let target = isTargetRow(oldNumber: oldNumber, newNumber: newNumber, location: location)
-
-            return SnippetRow(
-                id: id,
-                kind: kind,
-                oldNumber: oldNumber,
-                newNumber: newNumber,
-                code: code,
-                isTarget: target
-            )
-        }
-
-        /// 解析 `@@ -oldStart[,oldCount] +newStart[,newCount] @@` 中的起始行号。
-        private static func parseHunkHeader(_ line: String) -> (oldStart: Int, newStart: Int)? {
-            guard line.hasPrefix("@@") else {
-                return nil
-            }
-
-            guard let match = line.firstMatch(of: /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/) else {
-                return nil
-            }
-
-            guard let oldStart = Int(match.output.1), let newStart = Int(match.output.2) else {
-                return nil
-            }
-
-            return (oldStart, newStart)
-        }
-
-        /// 判断该行是否处于评论指定的单行或多行范围内。
-        private static func isTargetRow(
-            oldNumber: Int?,
-            newNumber: Int?,
-            location: PullRequestCodeLocation
-        ) -> Bool {
-            guard !location.isFileLevel, let end = location.endLine else {
-                return false
-            }
-
-            let start = location.startLine ?? end
-            let startSide = location.startSide ?? location.side
-
-            if startSide == location.side {
-                let number = location.side == .left ? oldNumber : newNumber
-                return number.map { $0 >= min(start, end) && $0 <= max(start, end) } ?? false
-            }
-
-            // 跨侧多行评论时按各自侧别的起止条件判断命中
-            if let oldNumber, startSide == .left, oldNumber >= start {
-                return newNumber.map { $0 <= end } ?? true
-            }
-
-            if let newNumber, location.side == .right, newNumber <= end {
-                return oldNumber.map { $0 >= start } ?? true
-            }
-
-            return false
-        }
-
-        /// 当 Diff 片段较长时，仅保留目标行前后各 `contextPadding` 行上下文或末尾片段。
-        private static func trimAroundTargets(_ rows: [SnippetRow]) -> [SnippetRow] {
-            guard rows.count > maxVisibleLines else {
-                return rows
-            }
-
-            let targetIndices = rows.indices.filter { rows[$0].isTarget }
-
-            guard let first = targetIndices.first, let last = targetIndices.last else {
-                return Array(rows.suffix(maxVisibleLines))
-            }
-
-            let lower = max(0, first - contextPadding)
-            let upper = min(rows.count - 1, last + contextPadding)
-            return Array(rows[lower ... upper])
         }
     }
 }

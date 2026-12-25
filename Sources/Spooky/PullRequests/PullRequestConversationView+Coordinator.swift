@@ -281,7 +281,7 @@ extension PullRequestConversationView {
             guard !updating, let outline else { return }
 
             let keys = outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? Node)?.item.key }
-            parent.session.pullRequests.conversation.selections[parent.request.id] = Set(keys)
+            parent.session.pullRequests.conversation.setSelection(Set(keys), for: parent.request.id)
         }
 
         /// 用户展开提交组时从折叠的记忆里去掉它。
@@ -496,7 +496,7 @@ extension PullRequestConversationView.Coordinator {
 
     /// 提交组默认展开，这个请求折叠过的保持折叠。
     private func restoreExpansion(in outline: NSOutlineView) {
-        let collapsed = parent.session.pullRequests.conversation.collapsedGroups[parent.request.id] ?? []
+        let collapsed = parent.session.pullRequests.conversation.collapsedGroups(for: parent.request.id)
 
         for node in roots {
             guard case .group(let group) = node.item, !collapsed.contains(group.day) else { continue }
@@ -506,7 +506,7 @@ extension PullRequestConversationView.Coordinator {
 
     /// 选中这个请求上次选中、现在还在的行。
     private func restoreSelection(in outline: NSOutlineView) {
-        let keys = parent.session.pullRequests.conversation.selections[parent.request.id] ?? []
+        let keys = parent.session.pullRequests.conversation.selection(for: parent.request.id)
 
         let rows = IndexSet((0 ..< outline.numberOfRows).filter { row in
             (outline.item(atRow: row) as? PullRequestConversationView.Node).map { keys.contains($0.item.key) } ?? false
@@ -523,12 +523,10 @@ extension PullRequestConversationView.Coordinator {
             case .group(let group) = node.item
         else { return }
 
-        let conversation = parent.session.pullRequests.conversation
-
-        if collapsed {
-            conversation.collapsedGroups[parent.request.id, default: []].insert(group.day)
-        } else {
-            conversation.collapsedGroups[parent.request.id]?.remove(group.day)
-        }
+        parent.session.pullRequests.conversation.setCollapsed(
+            collapsed,
+            day: group.day,
+            for: parent.request.id
+        )
     }
 }

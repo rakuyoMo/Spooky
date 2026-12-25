@@ -1,5 +1,6 @@
 import Foundation
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - Terminology
 
@@ -18,9 +19,9 @@ extension RepositorySession {
         pullRequests.service(in: repository) ?? .github
     }
 
-    /// 选中远端对应 GitLab 时界面叫 Merge Request，其余叫 Pull Request。
+    /// 选中远端对应 GitLab 时界面叫 Merge Request，其余叫 Pull Request（委托 Rust 核心）。
     var usesMergeRequests: Bool {
-        pullRequestService == .gitlab
+        pullRequests.core.usesMergeRequests(repository: repository)
     }
 }
 
@@ -33,7 +34,7 @@ extension RepositorySession {
         activeView = .pullRequests
         onActiveViewChange?()
 
-        if !pullRequests.isLoaded {
+        if pullRequests.core.shouldReloadOnEnter() {
             reloadPullRequests()
         }
     }
@@ -64,7 +65,7 @@ extension RepositorySession {
 // MARK: - Accounts
 
 extension RepositorySession {
-    /// 账号的变化是否要重新读取请求：有账号加入或移除，或者有账号的重新认证标记被清掉。
+    /// 账号的变化是否要重新读取请求：委托 Rust 核心判定。
     ///
     /// - Parameters:
     ///   - previous: 变化前的账号。
@@ -73,14 +74,7 @@ extension RepositorySession {
         from previous: [HostingAccount],
         to current: [HostingAccount]
     ) -> Bool {
-        guard Set(previous.map(\.id)) == Set(current.map(\.id)) else {
-            return true
-        }
-
-        return current.contains { account in
-            !account.needsReauthentication
-                && previous.contains { $0.id == account.id && $0.needsReauthentication }
-        }
+        HeadlessPullRequestStateEngine.accountsChangeRequiresReload(from: previous, to: current)
     }
 
     /// 账号变化后，已读过的请求视图重新找远端对应的账号并读取。
@@ -97,7 +91,7 @@ extension RepositorySession {
             return
         }
 
-        guard Self.accountsChangeReloadsPullRequests(from: previous, to: current) else {
+        guard pullRequests.core.shouldReloadOnAccountsChange(previous: previous, current: current) else {
             return
         }
 
@@ -108,26 +102,26 @@ extension RepositorySession {
 // MARK: - Remotes
 
 extension RepositorySession {
-    /// 远端加入、移除或设置变了之后，已读过的请求视图重新读出远端并读取请求；还没读到引用时不比较。
-    ///
-    /// 请求视图还没读过时只读出远端，新建请求的可用性要用到各远端的地址；仓库刚读出引用时也读一次。
+    /// 远端加入、移除或设置变了之后，按 Rust 核心判定仅读远端或重读请求列表。
     ///
     /// - Parameters:
     ///   - previous: 变化前各远端设置的摘要，以远端名为键。
     ///   - current: 变化后各远端设置的摘要，以远端名为键。
     func remotesDidChange(from previous: [String: String]?, to current: [String: String]?) {
-        guard let current, previous != current, let runner else {
+        guard let runner else {
             return
         }
 
-        guard pullRequests.isLoaded else {
+        switch pullRequests.core.remotesChangeAction(previous: previous, current: current) {
+        case .noAction:
+            return
+
+        case .readRemotesOnly:
             pullRequests.readRemotes(runner: runner)
-            return
+
+        case .reloadList:
+            reloadPullRequests()
         }
-
-        guard previous != nil else { return }
-
-        reloadPullRequests()
     }
 }
 

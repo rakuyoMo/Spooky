@@ -78,6 +78,21 @@ impl From<FfiHistorySearchConditionKind> for HistorySearchConditionKind {
     }
 }
 
+impl From<HistorySearchConditionKind> for FfiHistorySearchConditionKind {
+    fn from(kind: HistorySearchConditionKind) -> Self {
+        match kind {
+            HistorySearchConditionKind::Message => Self::Message,
+            HistorySearchConditionKind::Author => Self::Author,
+            HistorySearchConditionKind::Committer => Self::Committer,
+            HistorySearchConditionKind::File => Self::File,
+            HistorySearchConditionKind::Hash => Self::Hash,
+            HistorySearchConditionKind::Date => Self::Date,
+            HistorySearchConditionKind::SinceDate => Self::SinceDate,
+            HistorySearchConditionKind::UntilDate => Self::UntilDate,
+        }
+    }
+}
+
 /// 提交变更集内存文件搜索范围的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum FfiHistoryFileSearchKind {
@@ -1158,6 +1173,36 @@ impl FfiRevisionComparisonEngine {
     /// 更新变更集内存搜索范围与文本。
     pub fn set_file_search(&self, kind: Option<FfiHistoryFileSearchKind>, text: String) {
         self.inner.set_file_search(kind.map(Into::into), text);
+    }
+
+    /// 返回工具栏主提交搜索范围。
+    pub fn search_scope(&self) -> FfiHistorySearchConditionKind {
+        self.inner.search_scope().into()
+    }
+
+    /// 返回工具栏主提交搜索文本。
+    pub fn search_text(&self) -> String {
+        self.inner.search_text()
+    }
+
+    /// 更新工具栏主提交搜索范围。
+    pub fn set_search_scope(&self, kind: FfiHistorySearchConditionKind) {
+        self.inner.set_search_scope(kind.into());
+    }
+
+    /// 更新工具栏主提交搜索文本。
+    pub fn set_search_text(&self, text: String) {
+        self.inner.set_search_text(&text);
+    }
+
+    /// 同步外部提交过滤面板是否存在条件。
+    pub fn set_has_commit_search_conditions(&self, has: bool) {
+        self.inner.set_has_commit_search_conditions(has);
+    }
+
+    /// 清空全部提交与变更集搜索状态。
+    pub fn clear_all_search(&self) {
+        self.inner.clear_all_search();
     }
 
     /// 判断是否存在生效的变更集搜索。

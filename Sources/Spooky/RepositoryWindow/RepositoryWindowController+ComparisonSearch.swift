@@ -1,6 +1,7 @@
 import AppKit
 import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - ComparisonSearchObservationState
 
@@ -106,14 +107,17 @@ extension RepositoryWindowController {
         // 分支整理的菜单最前面多一节 “分支”，分支名范围下只按分支名过滤列表，不挂补全
         if session.activeView == .branchesReview {
             let review = session.branchesReview
-            insertBranchSearchSection(into: menu, isSelected: review.searchesBranchNames)
+            let isBranchScope = review.activeSearchScope == .branchName
+            insertBranchSearchSection(into: menu, isSelected: isBranchScope)
 
-            if review.searchesBranchNames {
+            if isBranchScope {
                 field.searchMenuTemplate = menu
                 field.placeholderString = AppLocalization.text("review.search.branchName")
 
-                if field.stringValue != review.branchSearchText {
-                    field.stringValue = review.branchSearchText
+                let text = review.activeSearchText
+
+                if field.stringValue != text {
+                    field.stringValue = text
                 }
 
                 field.delegate = nil
@@ -150,13 +154,18 @@ extension RepositoryWindowController {
 
     /// 比较视图搜索框输入改变时写入分支名、提交或变更集条件；提交或变更集的文本非空时自动切到对应的 Tab。
     func comparisonSearchChanged(_ text: String) {
-        guard isSearchEnabled, let comparison = activeComparisonState else {
+        guard isSearchEnabled else {
             return
         }
 
-        // 分支整理的分支名范围只过滤列表，不碰详情的比较
-        if session.activeView == .branchesReview, session.branchesReview.searchesBranchNames {
-            session.branchesReview.branchSearchText = text
+        // 分支整理全部搜索范围与自动切页规则由无头状态机统一协调
+        if session.activeView == .branchesReview {
+            _ = session.branchesReview.updateSearchText(text)
+            comparisonSearchObservation = currentComparisonObservation
+            return
+        }
+
+        guard let comparison = activeComparisonState else {
             return
         }
 
@@ -223,14 +232,6 @@ extension RepositoryWindowController {
 
         switch session.activeView {
         case .branchesReview:
-            // 分支名范围不随 Tab 或比较目标变化
-            guard
-                !session.branchesReview.searchesBranchNames,
-                current.branchesSelectedIDs.count == 1
-            else {
-                return
-            }
-
             let openedComparison = current.branchesBaseID != nil
                 && current.branchesTargetID != nil
                 && (
@@ -247,11 +248,7 @@ extension RepositoryWindowController {
                 return
             }
 
-            applyDefaultComparisonScope(
-                to: session.branchesReview.comparison,
-                isChangesetTab: current.branchesShowsChangeset,
-                isCommitsTab: !current.branchesShowsChangeset
-            )
+            session.branchesReview.syncDefaultScopeForTab(showsChangeset: current.branchesShowsChangeset)
 
         case .pullRequests:
             guard session.pullRequests.detail != nil, !current.pullRequestNeedsFetch else {
@@ -379,16 +376,9 @@ extension RepositoryWindowController {
             return
         }
 
-        // 分支整理从分支名范围切走只在恰好选中一个分支时生效；搜索框换成比较原有的文字，分支名搜索文本留着继续过滤列表
-        if session.activeView == .branchesReview, session.branchesReview.searchesBranchNames {
-            guard session.branchesReview.selectedIDs.count == 1 else {
-                return
-            }
-
-            session.branchesReview.searchesBranchNames = false
-            field.stringValue = comparison.fileSearchKind == nil
-                ? comparison.primarySearchText
-                : comparison.fileSearchText
+        if session.activeView == .branchesReview {
+            selectBranchesReviewComparisonScope(sender, in: field)
+            return
         }
 
         let text = comparison.fileSearchKind == nil ? field.stringValue : comparison.primarySearchText
@@ -419,6 +409,36 @@ extension RepositoryWindowController {
         }
     }
 
+    /// 将分支整理搜索菜单项委托给无头状态机切换提交或变更集范围，并同步刷新搜索框与补全弹窗。
+    private func selectBranchesReviewComparisonScope(_ sender: NSMenuItem, in field: NSSearchField) {
+        let scope: HeadlessBranchesReviewSearchScope
+
+        if Self.historyScopes.indices.contains(sender.tag) {
+            scope = .commit(Self.historyScopes[sender.tag])
+        } else {
+            let index = sender.tag - Self.historyScopes.count
+
+            guard Self.fileSearchScopes.indices.contains(index) else {
+                return
+            }
+
+            scope = .changeset(Self.fileSearchScopes[index].headless)
+        }
+
+        let outcome = session.branchesReview.selectSearchScope(scope)
+
+        guard outcome.accepted else {
+            return
+        }
+
+        session.searchText = outcome.activeText
+        configureComparisonSearch(field)
+
+        if session.branchesReview.comparison.fileSearchKind == nil, isSearchEnabled {
+            attachComparisonCompletion(to: field)
+        }
+    }
+
     /// 在放大镜菜单中选 “分支名”：回到分支名范围，搜索框显示保留着的分支名搜索文本。
     @objc
     private func selectBranchNameSearchScope(_: NSMenuItem) {
@@ -426,9 +446,8 @@ extension RepositoryWindowController {
             return
         }
 
-        let review = session.branchesReview
-        review.searchesBranchNames = true
-        session.searchText = review.branchSearchText
+        let outcome = session.branchesReview.selectSearchScope(.branchName)
+        session.searchText = outcome.activeText
         configureComparisonSearch(field)
     }
 

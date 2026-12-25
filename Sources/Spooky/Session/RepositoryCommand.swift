@@ -1,5 +1,6 @@
 import Foundation
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - RepositoryCommand
 
@@ -77,44 +78,71 @@ enum RepositoryCommand: Sendable {
     /// 设置或清除仓库本地签名密钥，并同步写入签名格式。
     case setSigningKey(String?)
 
-    /// 命令关联的远端传输对象，用于 Activity 分类与显示。
-    var activityTarget: ActivityTarget? {
+    /// 命令对应的无头远程传输与工作区触碰规划输入。
+    var commandPlan: HeadlessRepositoryCommandPlan {
         switch self {
         case .fetch(let fetch):
-            ActivityTarget(transfer: .fetch, remote: fetch.remote, refspec: nil)
+            .fetch(remote: fetch.remote)
 
         case .pull(let pull):
-            ActivityTarget(transfer: .pull, remote: pull.remote, refspec: pull.branch)
+            .pull(remote: pull.remote, branch: pull.branch)
 
         case .push(let push):
-            ActivityTarget(
-                transfer: .push,
-                remote: push.remote,
-                refspec: "refs/heads/" + push.branch + ":refs/heads/" + push.destination
-            )
+            .push(remote: push.remote, branch: push.branch, destination: push.destination)
 
         case .publishBranch(let publish):
-            ActivityTarget(
-                transfer: .push,
-                remote: publish.remote,
-                refspec: "refs/heads/" + publish.branch + ":refs/heads/" + publish.destination
-            )
+            .publishBranch(remote: publish.remote, branch: publish.branch, destination: publish.destination)
 
         case .pushRevision(_, let remote, _, _):
-            .push(remote)
+            .pushRevision(remote: remote)
 
         case .publishTag(_, let remote, _):
-            .push(remote)
+            .publishTag(remote: remote)
 
         case .deleteTags(_, let remote):
-            remote.map { .push($0) }
+            .deleteTags(remote: remote)
 
         case .renameRemoteBranch(_, let remote, _):
-            .push(remote)
+            .renameRemoteBranch(remote: remote)
 
-        default:
-            nil
+        case .createBranch(let creation):
+            .localOnly(touchesWorkingCopy: creation.checkout)
+
+        case .merge, .rebase:
+            .localOnly(touchesWorkingCopy: true)
+
+        case .svn(let operation, _, _):
+            .localOnly(touchesWorkingCopy: operation == .update)
+
+        case .createTag,
+             .renameLocalBranch,
+             .renameRemote,
+             .deleteRemoteBranches,
+             .removeRemotes,
+             .addRemoteRefspec,
+             .replaceRemoteRefspec,
+             .setRemoteURL,
+             .setRepositoryDescription,
+             .applyIdentity,
+             .setLocalConfig,
+             .setSigningKey:
+            .localOnly(touchesWorkingCopy: false)
         }
+    }
+
+    /// 经由 ``HeadlessCommandPlan`` 派生的静态执行元数据（活动目标与工作区触碰标记）。
+    var executionMeta: HeadlessRepositoryCommandExecutionMeta {
+        HeadlessCommandPlan.executionMeta(for: commandPlan)
+    }
+
+    /// 命令关联的远端传输对象，用于 Activity 分类与显示。
+    var activityTarget: ActivityTarget? {
+        HeadlessCommandPlan.activityTarget(for: commandPlan)
+    }
+
+    /// 该命令是否会修改工作区文件或暂存区索引。
+    var touchesWorkingCopy: Bool {
+        executionMeta.touchesWorkingCopy
     }
 }
 

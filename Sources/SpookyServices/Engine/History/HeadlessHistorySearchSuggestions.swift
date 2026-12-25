@@ -185,4 +185,18 @@ extension HistorySearchCondition.Kind {
         case .untilDate: .untilDate
         }
     }
+
+    /// 从 Rust FFI 搜索条件种类枚举构造。
+    package init(ffi kind: FfiHistorySearchConditionKind) {
+        switch kind {
+        case .message: self = .message
+        case .author: self = .author
+        case .committer: self = .committer
+        case .file: self = .file
+        case .hash: self = .hash
+        case .date: self = .date
+        case .sinceDate: self = .sinceDate
+        case .untilDate: self = .untilDate
+        }
+    }
 }

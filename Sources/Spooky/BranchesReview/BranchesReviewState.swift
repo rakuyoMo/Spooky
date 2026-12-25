@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - BranchesReviewFilter
 
@@ -44,6 +45,20 @@ enum BranchesReviewFilter: Int, CaseIterable {
     var isPullRequestFilter: Bool {
         self == .withPullRequest || self == .withoutPullRequest
     }
+
+    /// 转换为无头核心筛选项枚举。
+    var headless: HeadlessBranchesReviewFilter {
+        switch self {
+        case .all: .all
+        case .stale: .stale
+        case .active: .active
+        case .trackingError: .trackingError
+        case .mergeable: .mergeable
+        case .mergeConflicts: .mergeConflicts
+        case .withPullRequest: .withPullRequest
+        case .withoutPullRequest: .withoutPullRequest
+        }
+    }
 }
 
 // MARK: - BranchesReviewSort
@@ -55,6 +70,14 @@ enum BranchesReviewSort: Int, CaseIterable {
 
     /// 按最后更新时间。
     case date = 1
+
+    /// 转换为无头核心排序属性枚举。
+    var headless: HeadlessBranchesReviewSort {
+        switch self {
+        case .name: .name
+        case .date: .date
+        }
+    }
 }
 
 // MARK: - BranchesReviewOrder
@@ -93,9 +116,7 @@ struct BranchesReviewItem: Identifiable, Equatable {
 
 // MARK: - BranchesReviewState
 
-/// 分支整理视图的状态：基准分支、各分支与基准的比较、筛选排序与详情的比较。
-///
-/// 基准或分支顶端变化时重新比较；服务器仓库先去抖，新的比较开始时取消上一次。
+/// 分支整理视图的状态：薄 `@Observable` 桥接至无头 ``HeadlessBranchesReviewStateEngine``。
 @MainActor
 @Observable
 final class BranchesReviewState {
@@ -108,28 +129,38 @@ final class BranchesReviewState {
     /// 升序的偏好键。
     static let ascendingKey = "branchesReviewSortAscending"
 
-    /// 用户没选基准时默认取的分支名，按优先顺序排列。
-    private static let defaultBaseNames = ["next", "develop", "dev", "main", "master"]
+    /// 服务器仓库批量比较前的去抖时长（毫秒）。
+    private static let remoteCompareDebounceMilliseconds: UInt64 = 300
 
-    /// 用户选的基准分支；为 nil 时按默认规则选。
-    var selectedBase: String? = nil
+    /// 底层无头分支整理状态机。
+    @ObservationIgnored
+    let core: HeadlessBranchesReviewStateEngine
 
-    /// 列表的多选；不再是恰好一个分支时，工具栏搜索回到分支名范围，搜索框因此保持可用。
+    /// 单选时详情里的提交与改动，与底层 `core.comparison` 共享同一状态机。
+    let comparison: RevisionComparisonState
+
+    /// 用户显式选择的基准分支；为 nil 时按默认规则回退。
+    private(set) var selectedBase: String? = nil
+
+    /// 实际使用的基准分支（镜像 `core.resolvedBase`）。
+    private(set) var base: RepositoryReference? = nil
+
+    /// 列表的多选；不再是恰好一个分支时，工具栏搜索自动回到分支名范围。
     var selectedIDs = Set<String>() {
         didSet {
-            if selectedIDs != oldValue { openDetail() }
-
-            if selectedIDs.count != 1 {
-                searchesBranchNames = true
+            guard !isSyncingFromEngine, selectedIDs != oldValue else {
+                return
             }
+
+            applySelectedIDsChange()
         }
     }
 
     /// 工具栏搜索的范围是否为分支名；为 false 时按详情比较的提交或变更集范围搜索。
-    var searchesBranchNames = true
+    private(set) var searchesBranchNames = true
 
     /// 按分支名过滤列表的搜索文本，换到提交或变更集范围后仍然生效。
-    var branchSearchText = ""
+    private(set) var branchSearchText = ""
 
     /// 以分支的完整引用名为键的比较结果。
     private(set) var comparisons: [String: BranchComparison] = [:]
@@ -140,195 +171,218 @@ final class BranchesReviewState {
     /// 比较失败的原因；成功后清空。
     private(set) var failure: CoreFailure? = nil
 
-    /// 单选时详情里的提交与改动。
-    let comparison = RevisionComparisonState()
-
     /// 最近一次归档的分支；侧边栏据此说明归档了几个分支并提供撤销，关闭说明后清空。
-    var archivedBranches: [String]? = nil
+    var archivedBranches: [String]? = nil {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setArchivedBranches(archivedBranches)
+            syncScalarMirrorsFromEngine()
+        }
+    }
 
     /// 打开批量归档对话框：参数是否为自动归档的确认，以及建议归档的分支；由窗口呈现 sheet。
     var onArchiveRequest: ((Bool, [RepositoryReference]) -> Void)? = nil
 
-    /// 最近一次比较用的引用快照。
-    private var snapshot: ReferenceSnapshot? = nil
+    /// 引擎状态修订号，供依赖 `core.listItems(...)` 的视图建立 `@Observable` 追踪。
+    private(set) var stateRevision: UInt64 = 0
 
-    /// 最近一次比较用的执行器。
+    /// 正在从引擎同步镜像属性，抑制 `didSet` 递归回写。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
+
+    /// 最近一次写入引擎的引用快照，供紧凑下标查询零拷贝回拼列表展示行。
+    @ObservationIgnored
+    private var cachedSnapshot: ReferenceSnapshot? = nil
+
+    /// 最近一次比较与详情读取使用的执行器。
+    @ObservationIgnored
     private var runner: GitRunner? = nil
 
-    /// 已完成比较的基准顶端与各分支顶端，相同时不重算。
-    private var compared: (base: String, tips: [String: String])? = nil
-
-    /// 正在进行的比较。
+    /// 正在进行的批量比较任务。
+    @ObservationIgnored
     private var compareTask: Task<Void, Never>? = nil
 
-    /// 详情的分叉点读取。
+    /// 当前批量比较任务对应的票据代次。
+    @ObservationIgnored
+    private var activeCompareGeneration: UInt64? = nil
+
+    /// 正在进行的单选详情分叉点读取任务。
+    @ObservationIgnored
     private var detailTask: Task<Void, Never>? = nil
 
-    /// 过期结果不能写回。
-    private var generation = 0
+    /// 当前单选详情任务对应的票据代次。
+    @ObservationIgnored
+    private var activeDetailGeneration: UInt64? = nil
 
-    /// 实际使用的基准分支：用户选的仍然存在时用它，否则先按默认基准名单、当前分支与首个本地分支回退；
-    /// 仓库没有本地分支时，再按 `origin` 下的默认基准名单与首个 `origin` 远端分支回退。
-    var base: RepositoryReference? {
-        let locals = Self.localBranches(in: snapshot)
-        let remotes = Self.originRemoteBranches(in: snapshot)
-        let candidates = locals + remotes
-
-        if let selectedBase, let chosen = candidates.first(where: { $0.id == selectedBase }) {
-            return chosen
-        }
-
-        let preferredLocals = Self.defaultBaseNames.map { "refs/heads/" + $0 }
-
-        if !locals.isEmpty {
-            return preferredLocals.lazy.compactMap { name in locals.first { $0.id == name } }.first
-                ?? locals.first { $0.name == head }
-                ?? locals.first
-        }
-
-        let preferredRemotes = Self.defaultBaseNames.map { "refs/remotes/origin/" + $0 }
-
-        return preferredRemotes.lazy.compactMap { name in remotes.first { $0.id == name } }.first
-            ?? remotes.first
+    /// 工具栏搜索框当前是否可用。
+    var isSearchEnabled: Bool {
+        _ = searchesBranchNames
+        _ = selectedIDs
+        _ = comparison.base
+        _ = comparison.target
+        return core.isSearchEnabled
     }
 
-    /// 当前分支名，用来选默认的基准。
-    private var head: String? = nil
-
-    /// 详情显示比较。
-    init() {
-        comparison.showsChangeset = true
+    /// 当前工具栏搜索框应展示的文本。
+    var activeSearchText: String {
+        _ = searchesBranchNames
+        _ = branchSearchText
+        _ = comparison.fileSearchKind
+        _ = comparison.fileSearchText
+        _ = comparison.searchConditions
+        return core.activeSearchText
     }
 
-    /// 一行是否满足筛选项；还在比较或无法检查的分支不算已合并、能合并或有冲突，不知道请求状态时两项请求筛选都不满足。
-    static func matches(
-        _ item: BranchesReviewItem,
-        filter: BranchesReviewFilter,
-        staleMonths: Int,
-        now: Date,
-        knowsPullRequests: Bool = false
-    ) -> Bool {
-        // 远端分支没有预建的整理状态时，按顶端提交时间构造临时状态判断陈旧
-        let condition = item.condition ?? BranchCondition(
-            reference: item.id,
-            lastUpdated: item.reference.date,
-            missingUpstream: nil,
-            isBase: false
+    /// 当前工具栏生效的搜索范围。
+    var activeSearchScope: HeadlessBranchesReviewSearchScope {
+        _ = searchesBranchNames
+        _ = comparison.fileSearchKind
+        _ = comparison.searchScope
+        _ = comparison.searchConditions
+        return core.activeSearchScope
+    }
+
+    /// 正在运行的异步任务，退出仓库前等待它们结束。
+    var activeTasks: [Task<Void, Never>] {
+        [compareTask, detailTask].compactMap { $0 }
+    }
+
+    /// 创建分支整理状态桥接；会话场景注入句柄共享的无头分支整理状态机。
+    init(core: HeadlessBranchesReviewStateEngine = HeadlessBranchesReviewStateEngine()) {
+        self.core = core
+        comparison = RevisionComparisonState(core: core.comparison)
+        syncScalarMirrorsFromEngine()
+    }
+}
+
+// MARK: - Pure Branch Helpers
+
+extension BranchesReviewState {
+    /// 提取可供分支整理对照的本地分支。
+    static func localBranches(in snapshot: ReferenceSnapshot?) -> [RepositoryReference] {
+        HeadlessBranchesReviewStateEngine.localBranches(
+            in: snapshot.map(HeadlessBranchesReviewSnapshotInput.init(snapshot:))
         )
-        let stale = condition.isStale(months: staleMonths, now: now)
-
-        switch filter {
-        case .all:
-            return true
-
-        case .stale:
-            return stale
-
-        case .active:
-            return !stale
-
-        case .trackingError:
-            return item.reference.isLocal && (item.condition?.hasTrackingError ?? false)
-
-        case .mergeable:
-            return item.comparison?.merge == .clean
-
-        case .mergeConflicts:
-            guard case .conflicts = item.comparison?.merge else { return false }
-            return true
-
-        case .withPullRequest:
-            return knowsPullRequests && item.pullRequest?.state == .open
-
-        case .withoutPullRequest:
-            return knowsPullRequests && item.pullRequest?.state != .open
-        }
     }
 
-    /// 引用快照或基准变化后重新比较；结果不变时不重算。
+    /// 提取可供分支整理对照的 `origin` 远端分支，不含符号引用（如 `origin/HEAD`）。
+    static func originRemoteBranches(in snapshot: ReferenceSnapshot?) -> [RepositoryReference] {
+        HeadlessBranchesReviewStateEngine.originRemoteBranches(
+            in: snapshot.map(HeadlessBranchesReviewSnapshotInput.init(snapshot:))
+        )
+    }
+
+    /// 分支在远端上的名字：远端分支去掉远端前缀，本地分支若有上游则取上游去掉远端名的部分，否则用本地分支名。
+    static func remoteBranchName(
+        of reference: RepositoryReference,
+        in snapshot: ReferenceSnapshot?
+    ) -> String {
+        HeadlessBranchesReviewStateEngine.remoteBranchName(
+            for: reference,
+            in: snapshot.map(HeadlessBranchesReviewSnapshotInput.init(snapshot:))
+        )
+    }
+}
+
+// MARK: - Snapshot, Selection & Listing
+
+extension BranchesReviewState {
+    /// 引用快照或基准变化后按两阶段协议重新比较；结果不变时不重算。
     ///
     /// - Parameters:
     ///   - snapshot: 最新的引用快照。
     ///   - head: 当前分支名。
     ///   - runner: 仓库的执行器。
     func update(snapshot: ReferenceSnapshot?, head: String?, runner: GitRunner?) {
-        self.snapshot = snapshot
-        self.head = head
         self.runner = runner
+        cachedSnapshot = snapshot
 
-        guard let runner, let base, base.objectType == "commit" else {
-            cancel()
-            comparisons = [:]
-            compared = nil
-            return
-        }
+        let input = snapshot.map(HeadlessBranchesReviewSnapshotInput.init(snapshot:))
+        let plan = core.updateSnapshot(input, head: head, hasRunner: runner != nil)
 
-        let candidates = Self.localBranches(in: snapshot) + Self.originRemoteBranches(in: snapshot)
-        let tips = Dictionary(
-            candidates
-                .filter { $0.id != base.id && $0.objectType == "commit" }
-                .map { ($0.id, $0.objectID) }
-        ) { first, _ in first }
-
-        if let compared, compared.base == base.objectID, compared.tips == tips {
-            return
-        }
-
-        compare(tips, base: base.objectID, runner: runner)
+        applyComparePlan(plan, runner: runner)
+        syncScalarMirrorsFromEngine()
     }
 
     /// 列表的行变化后（进入、换基准、筛选或刷新），选中的行都不在列表里时改选第一行；还有选中的行在列表里时不动。
     ///
     /// - Parameter ids: 列表现在的行，按显示顺序。
     func selectFirstIfNeeded(in ids: [String]) {
-        guard let first = ids.first, selectedIDs.isDisjoint(with: ids) else {
-            return
+        let previousSelection = selectedIDs
+        let ticket = core.selectFirstIfNeeded(visibleIDs: ids, hasRunner: runner != nil)
+        let nextSelection = Set(core.selectedIDs)
+
+        if nextSelection != previousSelection {
+            detailTask?.cancel()
+            detailTask = nil
+            activeDetailGeneration = nil
+            comparison.close()
         }
 
-        selectedIDs = [first]
+        syncScalarMirrorsFromEngine()
+
+        if let ticket, let runner {
+            startDetailTask(ticket: ticket, runner: runner)
+        }
     }
 
-    /// 选择基准分支后立即重新比较。
+    /// 选择基准分支后立即清空旧比较、规划新比较并按新基准重算单选详情。
     func selectBase(_ id: String) {
-        selectedBase = id
-        compared = nil
-        comparisons = [:]
-        update(snapshot: snapshot, head: head, runner: runner)
-        openDetail()
-    }
-
-    /// 写入前或关闭仓库时取消比较。
-    func cancel() {
-        generation += 1
         compareTask?.cancel()
         compareTask = nil
-        isComparing = false
-    }
+        activeCompareGeneration = nil
 
-    /// 关闭仓库时清空全部状态。
-    func close() {
-        cancel()
         detailTask?.cancel()
         detailTask = nil
-        selectedBase = nil
-        selectedIDs = []
-        comparisons = [:]
-        compared = nil
-        failure = nil
-        archivedBranches = nil
-        snapshot = nil
-        runner = nil
+        activeDetailGeneration = nil
+
         comparison.close()
-        clearSearch()
+
+        let outcome = core.selectBase(id: id, hasRunner: runner != nil)
+        failure = nil
+        comparisons = [:]
+
+        applyComparePlan(outcome.comparePlan, runner: runner)
+        syncScalarMirrorsFromEngine()
+
+        if let detailTicket = outcome.detailTicket, let runner {
+            startDetailTask(ticket: detailTicket, runner: runner)
+        }
     }
 
-    /// 工具栏搜索回到默认：分支名范围、文本为空；进入视图与关闭仓库时调用。
-    func clearSearch() {
-        searchesBranchNames = true
-        branchSearchText = ""
+    /// 写入前或关闭仓库时取消在途批量比较。
+    func cancel() {
+        compareTask?.cancel()
+        compareTask = nil
+        activeCompareGeneration = nil
+        core.cancel()
+        syncScalarMirrorsFromEngine()
     }
 
-    /// 按筛选、分支名搜索与排序得到的列表行。
+    /// 关闭仓库时取消全部任务并清空全部状态。
+    func close() {
+        compareTask?.cancel()
+        compareTask = nil
+        activeCompareGeneration = nil
+
+        detailTask?.cancel()
+        detailTask = nil
+        activeDetailGeneration = nil
+
+        runner = nil
+        cachedSnapshot = nil
+        failure = nil
+        comparisons = [:]
+
+        core.close()
+        comparison.close()
+        syncScalarMirrorsFromEngine()
+    }
+
+    /// 一次跨 FFI 批量完成筛选、子序列搜索与自然 / 时间排序，构造列表展示行。
     ///
     /// - Parameters:
     ///   - conditions: 分支的整理状态。
@@ -343,165 +397,375 @@ final class BranchesReviewState {
         pullRequests: [String: PullRequest]? = nil,
         now: Date = Date()
     ) -> [BranchesReviewItem] {
-        let baseID = base?.id
-        let candidates = Self.localBranches(in: snapshot) + Self.originRemoteBranches(in: snapshot)
+        _ = stateRevision
+        _ = base
+        _ = comparisons
+        _ = branchSearchText
 
-        // 分支名搜索不区分大小写，输入的字符按顺序出现在分支名里即算匹配
-        let needle = branchSearchText.lowercased()
+        guard let snapshot = cachedSnapshot else {
+            return []
+        }
 
-        let items = candidates
-            .filter { $0.id != baseID }
-            .map { reference in
+        let references = snapshot.references
+        let indexed = core.listItemIndices(
+            conditions: conditions,
+            filter: order.filter.headless,
+            sort: order.sort.headless,
+            ascending: order.ascending,
+            staleMonths: staleMonths,
+            pullRequests: pullRequests,
+            now: now
+        )
+
+        var result: [BranchesReviewItem] = []
+        result.reserveCapacity(indexed.count)
+
+        for entry in indexed where references.indices.contains(entry.refIndex) {
+            let reference = references[entry.refIndex]
+            let pullRequest: PullRequest? =
+                if let pullRequests {
+                    pullRequests[entry.remoteBranchName ?? reference.name]
+                } else {
+                    nil
+                }
+
+            result.append(
                 BranchesReviewItem(
                     reference: reference,
                     comparison: comparisons[reference.id],
                     condition: conditions[reference.id],
-                    pullRequest: pullRequests?[Self.remoteBranchName(of: reference, in: snapshot)]
+                    pullRequest: pullRequest
                 )
-            }
-            .filter {
-                Self.matches($0, filter: order.filter, staleMonths: staleMonths, now: now, knowsPullRequests: pullRequests != nil)
-            }
-            .filter {
-                needle.isEmpty
-                    || ContributorSuggestion.isSubsequence(needle, of: $0.reference.name.lowercased())
-            }
+            )
+        }
 
-        return Self.sorted(items, by: order)
+        return result
     }
 
+    /// 基于当前引擎内部快照筛选建议归档的本地分支列表。
+    func archiveCandidates(
+        automatic: Bool,
+        conditions: [String: BranchCondition],
+        staleMonths: Int,
+        pullRequests: [String: PullRequest]? = nil,
+        now: Date = Date()
+    ) -> [RepositoryReference] {
+        core.archiveCandidates(
+            automatic: automatic,
+            conditions: Array(conditions.values),
+            staleMonths: staleMonths,
+            pullRequests: pullRequests,
+            now: now
+        )
+    }
+
+    /// 基于调用方提供的最新引用快照筛选建议归档的本地分支列表（不改动状态机内部快照）。
+    func archiveCandidates(
+        in snapshot: ReferenceSnapshot?,
+        automatic: Bool,
+        conditions: [String: BranchCondition],
+        staleMonths: Int,
+        pullRequests: [String: PullRequest]? = nil,
+        now: Date = Date()
+    ) -> [RepositoryReference] {
+        HeadlessBranchesReviewStateEngine.archiveCandidates(
+            in: snapshot.map(HeadlessBranchesReviewSnapshotInput.init(snapshot:)),
+            automatic: automatic,
+            conditions: Array(conditions.values),
+            staleMonths: staleMonths,
+            pullRequests: pullRequests,
+            now: now
+        )
+    }
+}
+
+// MARK: - Search Coordination
+
+extension BranchesReviewState {
+    /// 切换工具栏搜索范围，并同步刷新 `comparison` 的 `@Observable` 镜像状态。
+    @discardableResult
+    func selectSearchScope(
+        _ scope: HeadlessBranchesReviewSearchScope
+    ) -> HeadlessBranchesReviewSearchOutcome {
+        let outcome = core.selectSearchScope(scope)
+        syncScalarMirrorsFromEngine()
+
+        guard outcome.accepted else {
+            return outcome
+        }
+
+        switch outcome.scope {
+        case .branchName:
+            break
+
+        case .commit(let kind):
+            comparison.syncFileSearchFromEngine()
+            comparison.setSearchScope(kind)
+
+            if comparison.primarySearchText != outcome.activeText {
+                comparison.setSearchText(outcome.activeText)
+            }
+
+        case .changeset:
+            comparison.syncSearchAndDisplayFromEngine()
+        }
+
+        return outcome
+    }
+
+    /// 更新当前生效搜索范围的输入文本，并同步详情标签页与提交防抖查询。
+    @discardableResult
+    func updateSearchText(_ text: String) -> HeadlessBranchesReviewSearchOutcome {
+        let outcome = core.updateSearchText(text)
+        syncScalarMirrorsFromEngine()
+
+        switch outcome.scope {
+        case .branchName:
+            break
+
+        case .changeset:
+            comparison.syncSearchAndDisplayFromEngine()
+
+        case .commit:
+            comparison.syncSearchAndDisplayFromEngine()
+            comparison.setSearchText(text)
+        }
+
+        return outcome
+    }
+
+    /// 按目标标签页在空搜索状态下同步默认搜索范围，并刷新 `comparison` 镜像。
+    func syncDefaultScopeForTab(showsChangeset: Bool) {
+        core.syncDefaultScopeForTab(showsChangeset: showsChangeset)
+        syncScalarMirrorsFromEngine()
+        comparison.syncSearchAndDisplayFromEngine()
+    }
+
+    /// 工具栏搜索回到默认：分支名范围、文本为空，并清空右侧详情比较的全部搜索条件。
+    func clearSearch() {
+        core.clearSearch()
+        syncScalarMirrorsFromEngine()
+        comparison.clearAllSearch()
+    }
 }
 
 // MARK: - Private
 
 extension BranchesReviewState {
-    /// 提取可供分支整理对照的本地分支。
-    static func localBranches(in snapshot: ReferenceSnapshot?) -> [RepositoryReference] {
-        snapshot?.references.filter(\.isLocal) ?? []
+    /// 批量将无头比较映射转换为应用领域值字典。
+    private static func convertComparisons(
+        _ source: [String: HeadlessBranchComparison]
+    ) -> [String: BranchComparison] {
+        source.mapValues(branchComparison(from:))
     }
 
-    /// 提取可供分支整理对照的 `origin` 远端分支，不含符号引用（如 `origin/HEAD`）。
-    static func originRemoteBranches(in snapshot: ReferenceSnapshot?) -> [RepositoryReference] {
-        snapshot?.references.filter {
-            $0.isRemote && $0.symbolicTarget == nil && $0.id.hasPrefix("refs/remotes/origin/")
-        } ?? []
+    /// 将无头单条分支比较模型转换为应用领域值。
+    private static func branchComparison(from item: HeadlessBranchComparison) -> BranchComparison {
+        let merge: MergePreview =
+            switch item.merge {
+            case .unchanged: .unchanged
+            case .clean: .clean
+            case .conflicts(let paths): .conflicts(paths)
+            case .unavailable(let message): .unavailable(message)
+            }
+
+        return BranchComparison(divergence: item.divergence, merge: merge)
     }
 
-    /// 分支在远端上的名字：远端分支去掉远端前缀，本地分支若有上游则取上游去掉远端名的部分，否则用本地分支名。
-    static func remoteBranchName(of reference: RepositoryReference, in snapshot: ReferenceSnapshot?) -> String {
-        if reference.isRemote {
-            if let remote = snapshot?.remote(for: reference) {
-                return String(reference.id.dropFirst(("refs/remotes/" + remote.name + "/").count))
-            }
-
-            if let slash = reference.name.firstIndex(of: "/") {
-                return String(reference.name[reference.name.index(after: slash)...])
-            }
-
-            return reference.name
-        }
-
-        guard let upstream = reference.upstream, upstream.hasPrefix("refs/remotes/") else {
-            return reference.name
-        }
-
-        let remote = snapshot?.remotes
-            .filter { upstream.hasPrefix("refs/remotes/" + $0.name + "/") }
-            .max { $0.name.count < $1.name.count }
-
-        return remote.map { String(upstream.dropFirst(("refs/remotes/" + $0.name + "/").count)) } ?? reference.name
+    /// 在抑制 `didSet` 递归回写的上下文中同步引擎镜像属性。
+    private func withEngineSync(_ action: () -> Void) {
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = false }
+        action()
     }
 
-    /// 按排序属性与方向排列；同名或同时间时按引用名排列，结果稳定。
-    private static func sorted(
-        _ items: [BranchesReviewItem],
-        by order: BranchesReviewOrder
-    ) -> [BranchesReviewItem] {
-        let ascending = order.ascending
+    /// 从底层引擎一次性拉取标量只读快照并刷新全部 `@Observable` 镜像字段。
+    private func syncScalarMirrorsFromEngine() {
+        let snapshot = core.snapshot
 
-        return items.sorted { lhs, rhs in
-            switch order.sort {
-            case .name:
-                let order = lhs.reference.name.localizedStandardCompare(rhs.reference.name)
-
-                guard order != .orderedSame else { return lhs.id < rhs.id }
-
-                return (order == .orderedAscending) == ascending
-
-            case .date:
-                let left = lhs.reference.date ?? .distantPast
-                let right = rhs.reference.date ?? .distantPast
-
-                guard left != right else { return lhs.id < rhs.id }
-
-                return (left < right) == ascending
-            }
+        withEngineSync {
+            stateRevision = snapshot.revision
+            selectedBase = snapshot.selectedBase
+            base = snapshot.resolvedBase
+            selectedIDs = Set(snapshot.selectedIDs)
+            isComparing = snapshot.isComparing
+            searchesBranchNames = snapshot.searchesBranchNames
+            branchSearchText = snapshot.branchSearchText
+            archivedBranches = snapshot.archivedBranches
         }
     }
 
-    /// 去抖后批量比较；结果只在仍是最新一次比较时写回。
-    private func compare(_ tips: [String: String], base: String, runner: GitRunner) {
-        cancel()
-        generation += 1
-        let request = generation
-        let remote = runner.location.host != nil
-        isComparing = true
-
-        compareTask = Task { [weak self] in
-            do {
-                // 服务器上的每次比较都要往返，连续切换基准时只做最后一次
-                if remote {
-                    try await Task.sleep(for: .milliseconds(300))
-                }
-
-                let result = try await RepositoryReferences(runner: runner).compare(tips, toBase: base)
-
-                guard let self, generation == request, !Task.isCancelled else { return }
-
-                comparisons = result
-                compared = (base, tips)
-                failure = nil
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else { return }
-
-                failure = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard let self, generation == request else { return }
-
-            isComparing = false
-            compareTask = nil
-        }
-    }
-
-    /// 单选时比较基准与所选分支：从分叉点到分支顶端，多选或没有选择时关闭详情。
-    ///
-    /// 换了分支或基准就先撤下上一次的比较，算出分叉点之前详情显示读取中，不留着上一个分支的提交与改动。
-    private func openDetail() {
+    /// 处理列表选区变化：先关闭上一个分支的详情比较，再委托引擎决定是否启动分叉点读取。
+    private func applySelectedIDsChange() {
         detailTask?.cancel()
+        detailTask = nil
+        activeDetailGeneration = nil
         comparison.close()
 
-        guard
-            selectedIDs.count == 1,
-            let runner,
-            let base,
-            let branch = snapshot?.references.first(where: { selectedIDs.contains($0.id) })
-        else {
-            return
+        let ticket = core.setSelectedIDs(Array(selectedIDs), hasRunner: runner != nil)
+        syncScalarMirrorsFromEngine()
+
+        if let ticket, let runner {
+            startDetailTask(ticket: ticket, runner: runner)
         }
+    }
+
+    /// 按批量比较规划执行跳过、清空或启动后台比较任务。
+    private func applyComparePlan(
+        _ plan: HeadlessBranchesReviewComparePlan,
+        runner: GitRunner?
+    ) {
+        switch plan {
+        case .unchanged:
+            break
+
+        case .cleared:
+            compareTask?.cancel()
+            compareTask = nil
+            activeCompareGeneration = nil
+            comparisons = [:]
+
+        case .run(let ticket):
+            compareTask?.cancel()
+            compareTask = nil
+
+            guard let runner else {
+                activeCompareGeneration = nil
+                return
+            }
+
+            startCompareTask(ticket: ticket, runner: runner)
+        }
+    }
+
+    /// 在后台按两阶段协议执行批量比较（服务器 300ms 去抖、本机 0ms）。
+    private func startCompareTask(
+        ticket: HeadlessBranchesReviewCompareTicket,
+        runner: GitRunner
+    ) {
+        let debounce = runner.location.host != nil ? Self.remoteCompareDebounceMilliseconds : 0
+        activeCompareGeneration = ticket.generation
+
+        compareTask = Task { [weak self] in
+            await self?.performCompare(ticket: ticket, runner: runner, debounce: debounce)
+        }
+    }
+
+    /// 异步执行单轮批量比较，校验代次后写回比较缓存或失败原因。
+    private func performCompare(
+        ticket: HeadlessBranchesReviewCompareTicket,
+        runner: GitRunner,
+        debounce: UInt64
+    ) async {
+        defer {
+            if activeCompareGeneration == ticket.generation {
+                compareTask = nil
+                activeCompareGeneration = nil
+            }
+        }
+
+        do {
+            let prepared = try await core.prepareCompare(
+                runner: runner,
+                ticket: ticket,
+                debounceMilliseconds: debounce
+            )
+
+            guard !Task.isCancelled else {
+                _ = core.failCompare(ticket: ticket, failure: nil, cancelled: true)
+                syncScalarMirrorsFromEngine()
+                return
+            }
+
+            if core.commitCompare(ticket: ticket, prepared: prepared) {
+                failure = nil
+                comparisons = Self.convertComparisons(core.comparisons)
+                syncScalarMirrorsFromEngine()
+            }
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            let coreFailure = cancelled
+                ? nil
+                : CoreFailure(error: error, opening: false, location: runner.location)
+
+            let applied = core.failCompare(
+                ticket: ticket,
+                failure: cancelled ? nil : error.localizedDescription,
+                cancelled: cancelled
+            )
+
+            if applied {
+                failure = coreFailure
+            }
+
+            syncScalarMirrorsFromEngine()
+        }
+    }
+
+    /// 在后台按两阶段协议读取单选分支与基准的分叉点并打开右侧详情比较。
+    private func startDetailTask(
+        ticket: HeadlessBranchesReviewDetailTicket,
+        runner: GitRunner
+    ) {
+        activeDetailGeneration = ticket.generation
 
         detailTask = Task { [weak self] in
-            // 没有共同历史时直接与基准顶端比较
-            let fork = try? await RepositoryReferences(runner: runner)
-                .forkPoint(of: branch.objectID, base: base.objectID)
-
-            guard let self, !Task.isCancelled else { return }
-
-            comparison.open(
-                base: .init(id: fork ?? base.objectID, title: base.name),
-                target: .init(id: branch.objectID, title: branch.name),
-                runner: runner
-            )
+            await self?.performDetail(ticket: ticket, runner: runner)
         }
+    }
+
+    /// 异步执行单选分叉点读取并在代次有效时打开右侧双版本比较。
+    private func performDetail(
+        ticket: HeadlessBranchesReviewDetailTicket,
+        runner: GitRunner
+    ) async {
+        defer {
+            if activeDetailGeneration == ticket.generation {
+                detailTask = nil
+                activeDetailGeneration = nil
+            }
+        }
+
+        do {
+            let forkPoint = try await core.prepareDetail(runner: runner, ticket: ticket)
+
+            guard !Task.isCancelled else {
+                _ = core.failDetail(ticket: ticket)
+                return
+            }
+
+            if let openParams = core.commitDetail(ticket: ticket, forkPoint: forkPoint) {
+                openComparison(openParams, runner: runner)
+            }
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            if cancelled {
+                _ = core.failDetail(ticket: ticket)
+                return
+            }
+
+            // 分叉点读取失败时回退为与基准顶端直接比较，与既有容错行为保持一致
+            if let openParams = core.commitDetail(ticket: ticket, forkPoint: nil) {
+                openComparison(openParams, runner: runner)
+            }
+        }
+    }
+
+    /// 使用引擎结算的基准与目标参数打开右侧双版本比较视图。
+    private func openComparison(
+        _ params: HeadlessBranchesReviewOpenComparison,
+        runner: GitRunner
+    ) {
+        comparison.open(
+            base: RevisionComparisonState.Side(id: params.baseOID, title: params.baseTitle),
+            target: RevisionComparisonState.Side(id: params.targetOID, title: params.targetTitle),
+            runner: runner
+        )
     }
 }

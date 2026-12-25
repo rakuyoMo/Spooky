@@ -12,18 +12,22 @@ extension RepositorySession {
 
     /// 建议归档的分支；自动归档时还要跳过勾了 “自动归档时跳过” 的分支。
     ///
-    /// - Parameter staleMonths: 陈旧阈值的月数；省略时读偏好。
-    func archiveCandidates(automatic: Bool, staleMonths months: Int? = nil) -> [RepositoryReference] {
-        guard let snapshot = history.snapshot else {
-            return []
-        }
-
-        return BranchArchiving.candidates(
-            in: snapshot,
+    /// - Parameters:
+    ///   - automatic: 是否为自动归档筛选。
+    ///   - months: 陈旧阈值的月数；省略时读偏好。
+    ///   - now: 判断陈旧的基准时刻。
+    func archiveCandidates(
+        automatic: Bool,
+        staleMonths months: Int? = nil,
+        now: Date = Date()
+    ) -> [RepositoryReference] {
+        branchesReview.archiveCandidates(
+            in: history.snapshot,
+            automatic: automatic,
             conditions: history.conditions,
             staleMonths: months ?? staleMonths,
-            automatic: automatic,
-            mergedOnServer: Set(snapshot.references.filter { mergedPullRequest(of: $0) != nil }.map(\.id))
+            pullRequests: pullRequests.branchRequests,
+            now: now
         )
     }
 

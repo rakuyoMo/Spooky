@@ -160,6 +160,19 @@ extension PullRequest {
 }
 
 extension PullRequestComment {
+    /// 转换为 Rust FFI 评论记录。
+    package var ffi: FfiPullRequestComment {
+        FfiPullRequestComment(
+            id: Int64(id),
+            author: author.ffi,
+            body: body,
+            createdAtEpochSecs: createdAt.timeIntervalSince1970,
+            updatedAtEpochSecs: updatedAt?.timeIntervalSince1970,
+            isReviewComment: isReviewComment,
+            discussionId: discussionID
+        )
+    }
+
     /// 从 Rust FFI 评论记录构造领域模型。
     package init(ffi comment: FfiPullRequestComment) {
         self.init(

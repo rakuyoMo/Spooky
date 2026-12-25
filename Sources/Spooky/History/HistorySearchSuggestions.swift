@@ -1,6 +1,6 @@
 import Foundation
-import SpookyEngine
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - HistorySearchSuggestions
 

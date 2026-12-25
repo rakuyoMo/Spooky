@@ -811,6 +811,11 @@ impl FfiHostingClient {
     pub(crate) fn from_inner(inner: Arc<HostingClient>) -> Arc<Self> {
         Arc::new(Self { inner })
     }
+
+    /// 取出底层 `HostingClient` 共享句柄，供同 crate 引擎模块复用。
+    pub(crate) fn inner(&self) -> Arc<HostingClient> {
+        Arc::clone(&self.inner)
+    }
 }
 
 #[uniffi::export]

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
-import SpookyEngine
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - ActivityNoteEntry
 

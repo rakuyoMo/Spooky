@@ -1,5 +1,7 @@
 import Foundation
+import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - PullRequestConversationItem
 
@@ -35,7 +37,7 @@ enum PullRequestConversationItem {
     /// 发表评论的按钮。
     case addComment
 
-    /// 行的身份：选择与折叠按它记在内存里，重新读取后据此恢复。
+    /// 行的身份：选择与折叠按它记在底层无头引擎里，重新读取后据此恢复。
     enum Key: Hashable {
         /// 头部。
         case header
@@ -66,6 +68,38 @@ enum PullRequestConversationItem {
 
         /// 发表评论。
         case addComment
+
+        /// 转换为无头讨论引擎行身份键。
+        var headless: HeadlessConversationItemKey {
+            switch self {
+            case .header: .header
+            case .labels: .labels
+            case .description: .description
+            case .comment(let id): .comment(id)
+            case .event(let id): .event(id)
+            case .reviewThread(let id): .reviewThread(id)
+            case .group(let day): .group(Int64(day.timeIntervalSince1970.rounded()))
+            case .commit(let id): .commit(id)
+            case .spacer(let day): .spacer(Int64(day.timeIntervalSince1970.rounded()))
+            case .addComment: .addComment
+            }
+        }
+
+        /// 从无头讨论引擎行身份键构造。
+        init(headless: HeadlessConversationItemKey) {
+            switch headless {
+            case .header: self = .header
+            case .labels: self = .labels
+            case .description: self = .description
+            case .comment(let id): self = .comment(id)
+            case .event(let id): self = .event(id)
+            case .reviewThread(let id): self = .reviewThread(id)
+            case .group(let secs): self = .group(Date(timeIntervalSince1970: TimeInterval(secs)))
+            case .commit(let id): self = .commit(id)
+            case .spacer(let secs): self = .spacer(Date(timeIntervalSince1970: TimeInterval(secs)))
+            case .addComment: self = .addComment
+            }
+        }
     }
 
     /// 行的身份。
@@ -92,14 +126,7 @@ enum PullRequestConversationItem {
         }
     }
 
-    /// 描述之后的时间线：普通评论、事件组、代码评审线程与提交组按时间从早到晚排列，时间相同的保持原始相对顺序。
-    ///
-    /// - Parameters:
-    ///   - comments: 请求的普通评论。
-    ///   - events: 请求的时间线事件记录。
-    ///   - reviewThreads: 请求的代码评审线程。
-    ///   - commits: 比较范围里的提交，按拓扑序从新到旧。
-    ///   - calendar: 分天用的日历，默认是本机的。
+    /// 描述之后的时间线：委托 Rust ``HeadlessPullRequestConversationEngine.buildTimeline`` 完成稳定归并。
     static func timeline(
         comments: [PullRequestComment],
         events: [PullRequestEvent] = [],
@@ -107,19 +134,30 @@ enum PullRequestConversationItem {
         commits: [HistoryCommit],
         calendar: Calendar = .current
     ) -> [Self] {
-        let groups = PullRequestCommitGroup.groups(of: commits, calendar: calendar)
-        let eventGroups = PullRequestTimelineEventGroup.group(events)
+        let dayStarts = commits.map { calendar.startOfDay(for: $0.commitDate) }
 
-        let entries =
-            comments.map { (date: $0.createdAt, item: Self.comment($0)) }
-                + eventGroups.map { (date: $0.createdAt, item: Self.event($0)) }
-                + reviewThreads.map { (date: $0.createdAt, item: Self.reviewThread($0)) }
-                + groups.map { (date: $0.date, item: Self.group($0)) }
+        return HeadlessPullRequestConversationEngine.buildTimeline(
+            comments: comments,
+            events: events,
+            reviewThreads: reviewThreads,
+            commits: commits,
+            dayStarts: dayStarts
+        )
+        .map { entry in
+            switch entry {
+            case .comment(let comment):
+                .comment(comment)
 
-        // 时间相同的按原来的先后排，排序结果不随运行变化
-        return entries.enumerated()
-            .sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }
-            .map(\.element.item)
+            case .event(let group):
+                .event(PullRequestTimelineEventGroup(headless: group))
+
+            case .reviewThread(let thread):
+                .reviewThread(thread)
+
+            case .commitGroup(let group):
+                .group(PullRequestCommitGroup(headless: group))
+            }
+        }
     }
 }
 
@@ -127,9 +165,6 @@ enum PullRequestConversationItem {
 
 /// 讨论时间线上的一条事件或连续聚合的标签变更事件组。
 struct PullRequestTimelineEventGroup: Equatable {
-    /// 聚合窗口上限（秒）。
-    private static let labelMergeWindow: TimeInterval = 5
-
     /// 事件组的唯一标识，取组内第一条事件编号。
     let id: String
 
@@ -154,122 +189,20 @@ struct PullRequestTimelineEventGroup: Equatable {
     /// 是否为标签增删事件组。
     var isLabelGroup: Bool { !addedLabels.isEmpty || !removedLabels.isEmpty }
 
-    /// 将同一操作者在 5 秒窗口内连续产生的标签增删事件聚合为单条事件组，其余事件单条成组。
-    ///
-    /// - Parameter events: 原始时间线事件列表。
-    /// - Returns: 聚合后的事件组列表，按时间升序排列。
+    /// 从无头引擎聚合事件组构造。
+    init(headless: HeadlessPullRequestTimelineEventGroup) {
+        id = headless.id
+        actor = headless.actor
+        createdAt = headless.createdAt
+        events = headless.events
+        addedLabels = headless.addedLabels
+        removedLabels = headless.removedLabels
+    }
+
+    /// 委托 Rust ``HeadlessPullRequestConversationEngine.groupTimelineEvents`` 将 5 秒窗口内同操作者标签增删事件聚合。
     static func group(_ events: [PullRequestEvent]) -> [Self] {
-        let sorted = events.enumerated()
-            .sorted { ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset) }
-            .map(\.element)
-
-        var groups: [Self] = []
-
-        for event in sorted {
-            if let last = groups.last, canMerge(event, into: last) {
-                groups[groups.count - 1] = merging(event, into: last)
-            } else {
-                groups.append(makeGroup(from: event))
-            }
-        }
-
-        return groups
-    }
-
-    /// 判断事件是否可以合并进上一条标签事件组。
-    private static func canMerge(_ event: PullRequestEvent, into group: Self) -> Bool {
-        guard group.isLabelGroup, isLabelChange(event.kind) else {
-            return false
-        }
-
-        guard sameActor(event.actor, group.actor) else {
-            return false
-        }
-
-        return abs(event.createdAt.timeIntervalSince(group.createdAt)) <= labelMergeWindow
-    }
-
-    /// 将一条标签事件并入既有事件组。
-    private static func merging(_ event: PullRequestEvent, into group: Self) -> Self {
-        var added = group.addedLabels
-        var removed = group.removedLabels
-
-        switch event.kind {
-        case .labeled(let label):
-            appendUnique(label, to: &added)
-
-        case .unlabeled(let label):
-            appendUnique(label, to: &removed)
-
-        default:
-            break
-        }
-
-        return Self(
-            id: group.id,
-            actor: group.actor,
-            createdAt: group.createdAt,
-            events: group.events + [event],
-            addedLabels: added,
-            removedLabels: removed
-        )
-    }
-
-    /// 从单条事件构建事件组。
-    private static func makeGroup(from event: PullRequestEvent) -> Self {
-        var added: [PullRequestLabel] = []
-        var removed: [PullRequestLabel] = []
-
-        switch event.kind {
-        case .labeled(let label):
-            added = [label]
-
-        case .unlabeled(let label):
-            removed = [label]
-
-        default:
-            break
-        }
-
-        return Self(
-            id: event.id,
-            actor: event.actor,
-            createdAt: event.createdAt,
-            events: [event],
-            addedLabels: added,
-            removedLabels: removed
-        )
-    }
-
-    /// 是否为标签增删事件。
-    private static func isLabelChange(_ kind: PullRequestEventKind) -> Bool {
-        switch kind {
-        case .labeled, .unlabeled: true
-        default: false
-        }
-    }
-
-    /// 判断两个事件的操作者是否为同一用户。
-    private static func sameActor(_ lhs: HostingUser?, _ rhs: HostingUser?) -> Bool {
-        switch (lhs, rhs) {
-        case (nil, nil):
-            true
-
-        case (let left?, let right?):
-            left.username.caseInsensitiveCompare(right.username) == .orderedSame
-
-        default:
-            false
-        }
-    }
-
-    /// 按标签名去重追加标签。
-    private static func appendUnique(_ label: PullRequestLabel, to list: inout [PullRequestLabel]) {
-        guard !list.contains(where: { $0.name == label.name }) else {
-            return
-        }
-
-        list.append(label)
+        HeadlessPullRequestConversationEngine.groupTimelineEvents(events)
+            .map(Self.init(headless:))
     }
 }
 
@@ -286,32 +219,22 @@ struct PullRequestCommitGroup {
     /// 组里的提交，按提交者时间从早到晚。
     let commits: [HistoryCommit]
 
-    /// 按提交者时间所在的日历日分组，组按时间从早到晚。
-    ///
-    /// - Parameters:
-    ///   - commits: 比较范围里的提交，按拓扑序从新到旧。
-    ///   - calendar: 分天用的日历。
+    /// 从无头引擎按日提交组构造。
+    init(headless: HeadlessPullRequestCommitGroup) {
+        day = headless.day
+        date = headless.date
+        commits = headless.commits
+    }
+
+    /// 委托 Rust ``HeadlessPullRequestConversationEngine.groupCommitsByDay`` 按提交者时间所在日历日分组。
     static func groups(of commits: [HistoryCommit], calendar: Calendar) -> [Self] {
-        let days = Dictionary(grouping: commits.enumerated()) { calendar.startOfDay(for: $0.element.commitDate) }
+        let dayStarts = commits.map { calendar.startOfDay(for: $0.commitDate) }
 
-        return days
-            .compactMap { day, entries in
-                // 提交者时间相同的按拓扑序，父提交在前
-                let sorted = entries
-                    .sorted { left, right in
-                        left.element.commitDate == right.element.commitDate
-                            ? left.offset > right.offset
-                            : left.element.commitDate < right.element.commitDate
-                    }
-                    .map(\.element)
-
-                guard let first = sorted.first else {
-                    return nil
-                }
-
-                return Self(day: day, date: first.commitDate.addingTimeInterval(-2), commits: sorted)
-            }
-            .sorted { $0.date < $1.date }
+        return HeadlessPullRequestConversationEngine.groupCommitsByDay(
+            commits,
+            dayStarts: dayStarts
+        )
+        .map(Self.init(headless:))
     }
 
     /// 组的标题：几个提交在哪天加入，日期按 Settings → General 的日期格式。

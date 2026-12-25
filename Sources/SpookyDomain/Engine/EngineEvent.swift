@@ -86,6 +86,18 @@ public enum RepositoryEngineEvent: Sendable, Equatable {
     /// 工作树清单状态已更新（携带修订号与工作树数量）。
     case worktreesUpdated(revision: UInt64, count: Int)
 
+    /// 分支审阅清单、筛选或选择状态已更新（携带修订号与条目数量）。
+    case branchesReviewUpdated(revision: UInt64, itemCount: Int)
+
+    /// Pull Request / Merge Request 列表、关联或详情状态已更新（携带修订号与条目数量）。
+    case pullRequestsUpdated(revision: UInt64, itemCount: Int)
+
+    /// Pull Request 检查汇总与作业日志状态已更新（携带修订号）。
+    case pullRequestChecksUpdated(revision: UInt64)
+
+    /// Pull Request 对话时间线、行内评审线程或编辑器状态已更新（携带修订号）。
+    case pullRequestConversationUpdated(revision: UInt64)
+
     /// 仓库引擎句柄已显式关闭并释放资源。
     case closed(generation: Int)
 }

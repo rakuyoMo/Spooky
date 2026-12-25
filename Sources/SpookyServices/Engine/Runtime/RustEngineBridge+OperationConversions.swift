@@ -235,6 +235,59 @@ extension EngineFFI {
 extension EngineFFI {
     /// 将 ``FfiRepositoryEngineEvent`` 转为领域层 ``RepositoryEngineEvent``。
     static func fromFFI(_ event: FfiRepositoryEngineEvent) -> RepositoryEngineEvent {
+        if let mapped = mapViewStateEvent(event) {
+            return mapped
+        }
+
+        return mapCoreSessionEvent(event)
+    }
+
+    /// 映射历史、比较、文件视图、储藏、Reflog、子模块、工作树、分支整理与 PR 视图状态更新事件。
+    private static func mapViewStateEvent(_ event: FfiRepositoryEngineEvent) -> RepositoryEngineEvent? {
+        switch event {
+        case .revisionComparisonUpdated(let revision, let commitCount):
+            .revisionComparisonUpdated(revision: revision, commitCount: Int(commitCount))
+
+        case .historyUpdated(let revision, let commitCount):
+            .historyUpdated(revision: revision, commitCount: Int(commitCount))
+
+        case .fileHistoryUpdated(let revision, let commitCount):
+            .fileHistoryUpdated(revision: revision, commitCount: Int(commitCount))
+
+        case .fileContentUpdated(let revision):
+            .fileContentUpdated(revision: revision)
+
+        case .stashesUpdated(let revision, let count):
+            .stashesUpdated(revision: revision, count: Int(count))
+
+        case .reflogUpdated(let revision, let entryCount):
+            .reflogUpdated(revision: revision, entryCount: Int(entryCount))
+
+        case .submodulesUpdated(let revision, let count):
+            .submodulesUpdated(revision: revision, count: Int(count))
+
+        case .worktreesUpdated(let revision, let count):
+            .worktreesUpdated(revision: revision, count: Int(count))
+
+        case .branchesReviewUpdated(let revision, let itemCount):
+            .branchesReviewUpdated(revision: revision, itemCount: Int(itemCount))
+
+        case .pullRequestsUpdated(let revision, let itemCount):
+            .pullRequestsUpdated(revision: revision, itemCount: Int(itemCount))
+
+        case .pullRequestChecksUpdated(let revision):
+            .pullRequestChecksUpdated(revision: revision)
+
+        case .pullRequestConversationUpdated(let revision):
+            .pullRequestConversationUpdated(revision: revision)
+
+        default:
+            nil
+        }
+    }
+
+    /// 映射仓库打开、工作区、暂存、选区、写队列、撤销、连接、设置、轮询与关闭事件。
+    private static func mapCoreSessionEvent(_ event: FfiRepositoryEngineEvent) -> RepositoryEngineEvent {
         switch event {
         case .opened(let location, let generation):
             return .opened(location: fromFFI(location), generation: Int(generation))
@@ -279,32 +332,22 @@ extension EngineFFI {
         case .pollRefreshRequested(let generation, let epoch):
             return .pollRefreshRequested(generation: Int(generation), epoch: epoch)
 
-        case .revisionComparisonUpdated(let revision, let commitCount):
-            return .revisionComparisonUpdated(revision: revision, commitCount: Int(commitCount))
-
-        case .historyUpdated(let revision, let commitCount):
-            return .historyUpdated(revision: revision, commitCount: Int(commitCount))
-
-        case .fileHistoryUpdated(let revision, let commitCount):
-            return .fileHistoryUpdated(revision: revision, commitCount: Int(commitCount))
-
-        case .fileContentUpdated(let revision):
-            return .fileContentUpdated(revision: revision)
-
-        case .stashesUpdated(let revision, let count):
-            return .stashesUpdated(revision: revision, count: Int(count))
-
-        case .reflogUpdated(let revision, let entryCount):
-            return .reflogUpdated(revision: revision, entryCount: Int(entryCount))
-
-        case .submodulesUpdated(let revision, let count):
-            return .submodulesUpdated(revision: revision, count: Int(count))
-
-        case .worktreesUpdated(let revision, let count):
-            return .worktreesUpdated(revision: revision, count: Int(count))
-
         case .closed(let generation):
             return .closed(generation: Int(generation))
+
+        case .revisionComparisonUpdated,
+             .historyUpdated,
+             .fileHistoryUpdated,
+             .fileContentUpdated,
+             .stashesUpdated,
+             .reflogUpdated,
+             .submodulesUpdated,
+             .worktreesUpdated,
+             .branchesReviewUpdated,
+             .pullRequestsUpdated,
+             .pullRequestChecksUpdated,
+             .pullRequestConversationUpdated:
+            preconditionFailure("视图状态事件已在上一步处理")
         }
     }
 

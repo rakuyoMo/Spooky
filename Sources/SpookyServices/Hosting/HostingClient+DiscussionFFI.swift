@@ -7,6 +7,16 @@ import SpookyDomain
 // swiftformat:disable acronyms
 
 extension PullRequestReviewState {
+    /// 转换为 Rust FFI 代码评审状态枚举。
+    package var ffi: FfiPullRequestReviewState {
+        switch self {
+        case .approved: .approved
+        case .changesRequested: .changesRequested
+        case .commented: .commented
+        case .dismissed: .dismissed
+        }
+    }
+
     /// 从 Rust FFI 代码评审状态枚举构造领域模型。
     package init(ffi state: FfiPullRequestReviewState) {
         switch state {
@@ -19,6 +29,15 @@ extension PullRequestReviewState {
 }
 
 extension PullRequestEventKind {
+    /// 转换为 Rust FFI 讨论时间线事件类型枚举。
+    package var ffi: FfiPullRequestEventKind {
+        if let metadata = toFfiMetadataEvent() {
+            return metadata
+        }
+
+        return toFfiLifecycleOrReviewEvent()
+    }
+
     /// 从 Rust FFI 讨论时间线事件类型枚举构造领域模型。
     package init(ffi kind: FfiPullRequestEventKind) {
         if let metadata = Self.mapMetadataEvent(kind) {
@@ -119,9 +138,109 @@ extension PullRequestEventKind {
             preconditionFailure("元数据事件已在上一步处理")
         }
     }
+
+    /// 将标签、里程碑、指派与评审人变更等元数据事件转为 FFI 枚举。
+    private func toFfiMetadataEvent() -> FfiPullRequestEventKind? {
+        switch self {
+        case .labeled(let label):
+            .labeled(label: label.ffi)
+
+        case .unlabeled(let label):
+            .unlabeled(label: label.ffi)
+
+        case .milestoned(let title):
+            .milestoned(title: title)
+
+        case .demilestoned(let title):
+            .demilestoned(title: title)
+
+        case .assigned(let user):
+            .assigned(user: user.ffi)
+
+        case .unassigned(let user):
+            .unassigned(user: user.ffi)
+
+        case .reviewRequested(let reviewer):
+            .reviewRequested(reviewer: reviewer)
+
+        case .reviewRequestRemoved(let reviewer):
+            .reviewRequestRemoved(reviewer: reviewer)
+
+        case .renamed(let from, let to):
+            .renamed(from: from, to: to)
+
+        default:
+            nil
+        }
+    }
+
+    /// 将请求生命周期、分支变更、锁定、代码评审与系统说明事件转为 FFI 枚举。
+    private func toFfiLifecycleOrReviewEvent() -> FfiPullRequestEventKind {
+        switch self {
+        case .closed:
+            .closed
+
+        case .reopened:
+            .reopened
+
+        case .merged:
+            .merged
+
+        case .markedDraft:
+            .markedDraft
+
+        case .markedReady:
+            .markedReady
+
+        case .targetBranchChanged(let from, let to):
+            .targetBranchChanged(from: from, to: to)
+
+        case .forcePushed:
+            .forcePushed
+
+        case .sourceBranchDeleted:
+            .sourceBranchDeleted
+
+        case .sourceBranchRestored:
+            .sourceBranchRestored
+
+        case .locked(let reason):
+            .locked(reason: reason)
+
+        case .unlocked:
+            .unlocked
+
+        case .reviewSubmitted(let state, let body):
+            .reviewSubmitted(state: state.ffi, body: body)
+
+        case .systemNote(let body):
+            .systemNote(body: body)
+
+        case .labeled,
+             .unlabeled,
+             .milestoned,
+             .demilestoned,
+             .assigned,
+             .unassigned,
+             .reviewRequested,
+             .reviewRequestRemoved,
+             .renamed:
+            preconditionFailure("元数据事件已在上一步处理")
+        }
+    }
 }
 
 extension PullRequestEvent {
+    /// 转换为 Rust FFI 时间线事件记录。
+    package var ffi: FfiPullRequestEvent {
+        FfiPullRequestEvent(
+            id: id,
+            actor: actor?.ffi,
+            createdAtEpochSecs: createdAt.timeIntervalSince1970,
+            kind: kind.ffi
+        )
+    }
+
     /// 从 Rust FFI 时间线事件记录构造领域模型。
     package init(ffi event: FfiPullRequestEvent) {
         self.init(
@@ -134,6 +253,14 @@ extension PullRequestEvent {
 }
 
 extension PullRequestDiffSide {
+    /// 转换为 Rust FFI Diff 侧别枚举。
+    package var ffi: FfiPullRequestDiffSide {
+        switch self {
+        case .left: .left
+        case .right: .right
+        }
+    }
+
     /// 从 Rust FFI Diff 侧别枚举构造领域模型。
     package init(ffi side: FfiPullRequestDiffSide) {
         switch side {
@@ -144,6 +271,21 @@ extension PullRequestDiffSide {
 }
 
 extension PullRequestCodeLocation {
+    /// 转换为 Rust FFI 代码位置记录。
+    package var ffi: FfiPullRequestCodeLocation {
+        FfiPullRequestCodeLocation(
+            path: path,
+            originalPath: originalPath,
+            startLine: startLine.map(Int64.init),
+            endLine: endLine.map(Int64.init),
+            side: side.ffi,
+            startSide: startSide?.ffi,
+            diffHunk: diffHunk,
+            isOutdated: isOutdated,
+            isFileLevel: isFileLevel
+        )
+    }
+
     /// 从 Rust FFI 代码位置记录构造领域模型。
     package init(ffi location: FfiPullRequestCodeLocation) {
         self.init(
@@ -161,6 +303,16 @@ extension PullRequestCodeLocation {
 }
 
 extension PullRequestReviewThread {
+    /// 转换为 Rust FFI 代码评审评论线程记录。
+    package var ffi: FfiPullRequestReviewThread {
+        FfiPullRequestReviewThread(
+            id: id,
+            location: location.ffi,
+            isResolved: isResolved,
+            comments: comments.map(\.ffi)
+        )
+    }
+
     /// 从 Rust FFI 代码评审评论线程记录构造领域模型。
     package init(ffi thread: FfiPullRequestReviewThread) {
         self.init(

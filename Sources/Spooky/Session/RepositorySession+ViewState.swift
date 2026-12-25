@@ -1,5 +1,5 @@
 import Foundation
-import SpookyEngine
+import SpookyServices
 
 // MARK: - View State
 
@@ -62,7 +62,7 @@ extension RepositorySession {
 
         history.restore(references: state.historyReferences, commits: state.historyCommits)
 
-        if activeView == .pullRequests {
+        if pullRequests.core.shouldReloadOnRestore(isPRView: activeView == .pullRequests) {
             reloadPullRequests()
         }
     }

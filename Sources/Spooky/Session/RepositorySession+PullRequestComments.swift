@@ -1,5 +1,6 @@
 import Foundation
 import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - Comment Availability
 
@@ -9,91 +10,66 @@ extension RepositorySession {
         discussionAccount?.instance.service.supportsCommentReplies ?? false
     }
 
-    /// 能回复指定评论：有可用的账号时，代码评审评论在 GitHub 与 GitLab 均允许回复；其余评论沿用服务能力。
+    /// 能回复指定评论：委托 Rust 核心判定。
     func canReply(to comment: PullRequestComment) -> Bool {
-        guard discussionAccount != nil else {
-            return false
-        }
-
-        return comment.isReviewComment || canReplyToComments
+        HeadlessPullRequestConversationEngine.canReply(
+            to: comment,
+            service: discussionAccount?.instance.service,
+            hasAccount: discussionAccount != nil
+        )
     }
 
-    /// 能修改或删除这条评论：评论的作者是当前账号，且内容不为空。
-    ///
-    /// 这一组规则由右键菜单、评论上的动作条、双击与回车共用。
+    /// 能修改或删除这条评论：委托 Rust 核心判定。
     func canModify(_ comment: PullRequestComment) -> Bool {
-        guard let account = discussionAccount, !comment.body.isEmpty else {
-            return false
-        }
-
-        return Self.isAccount(account, comment.author)
+        HeadlessPullRequestConversationEngine.canModifyComment(
+            comment,
+            currentUser: discussionAccount?.username
+        )
     }
 
-    /// 能修改请求的描述：请求的作者是当前账号。
+    /// 能修改请求的描述：委托 Rust 核心判定。
     func canEditDescription(of request: PullRequest) -> Bool {
-        guard let account = discussionAccount else {
-            return false
-        }
-
-        return Self.isAccount(account, request.author)
+        HeadlessPullRequestConversationEngine.canEditDescription(
+            request,
+            currentUser: discussionAccount?.username
+        )
     }
 
-    /// 能修改请求的标题：请求的作者是当前账号。
+    /// 能修改请求的标题：委托 Rust 核心判定。
     func canEditTitle(of request: PullRequest) -> Bool {
-        guard let account = discussionAccount else {
-            return false
-        }
-
-        return Self.isAccount(account, request.author)
+        HeadlessPullRequestConversationEngine.canEditTitle(
+            request,
+            currentUser: discussionAccount?.username
+        )
     }
 }
 
 // MARK: - Request Availability
 
 extension RepositorySession {
-    /// 能增删请求的标签：有可用的账号；账号在项目里的权限由托管服务核对。
+    /// 能增删请求的标签：委托 Rust 核心判定。
     var canEditLabels: Bool {
-        discussionAccount != nil
+        HeadlessPullRequestConversationEngine.canEditLabels(hasAccount: discussionAccount != nil)
     }
 
-    /// 能修改请求的标题、描述与目标分支：请求的作者是当前账号，且源分支所在的项目还在。
-    ///
-    /// 请求列表的右键菜单与双击共用这条规则。
+    /// 能修改请求的标题、描述与目标分支：委托 Rust 核心判定。
     func canEditPullRequest(_ request: PullRequest) -> Bool {
-        guard let account = discussionAccount, request.source.project != nil else {
-            return false
-        }
-
-        return Self.isAccount(account, request.author)
+        HeadlessPullRequestConversationEngine.canEditPullRequest(
+            request,
+            currentUser: discussionAccount?.username
+        )
     }
 
-    /// 能检出请求：有选中的远端且仓库可写；跟踪源分支的本地分支有未推送的提交，或它就是当前分支且已在请求的提交上时不能。
-    ///
-    /// 请求列表的右键菜单与详情底栏共用这条规则。来自 Fork 的请求检出时不设上游，只看前两条。
+    /// 能检出请求：委托 Rust 核心判定。
     func canCheckOutPullRequest(_ request: PullRequest) -> Bool {
-        guard canWrite, let remote = pullRequests.remote else {
-            return false
-        }
-
-        // 检出同一项目的请求时，新建的分支跟踪的就是这个远端分支
-        let tracking = "refs/remotes/" + remote + "/" + request.source.branch
-
-        guard
-            !request.isFromFork,
-            let branch = history.branches.first(where: { $0.isLocal && $0.upstream == tracking })
-        else {
-            return true
-        }
-
-        if let divergence = history.divergence[branch.id], divergence.ahead > 0 {
-            return false
-        }
-
-        // 源分支提交未知时不算已在请求的提交上
-        let source = request.source.sha.lowercased()
-        let isCurrent = status?.branch.head == branch.name
-
-        return !(isCurrent && !source.isEmpty && branch.objectID.lowercased() == source)
+        HeadlessPullRequestConversationEngine.canCheckOutPullRequest(
+            request: request,
+            canWrite: canWrite,
+            selectedRemote: pullRequests.remote,
+            branches: history.branches,
+            divergence: history.divergence,
+            headBranch: status?.branch.head
+        )
     }
 }
 
@@ -220,23 +196,26 @@ extension RepositorySession {
         }
     }
 
-    /// 执行一次标签的增删：上一次还没写完时不开始；从开始到重新读取开始，请求视图记着正在增删。
+    /// 执行一次标签的增删：通过 Rust 核心标签编辑锁防止重入，直至重新读取开始时释放。
     private func editLabels(
         operation: OperationDescriptor,
         _ edit: @escaping @Sendable (HostingClient) async throws -> Void
     ) -> Bool {
         let state = pullRequests
 
-        guard !state.isEditingLabels else {
+        guard state.beginLabelEdit() else {
             return false
         }
 
-        let started = performHosting(operation: operation, completion: { state.isEditingLabels = false }) { client in
+        let started = performHosting(operation: operation, completion: { state.endLabelEdit() }) { client in
             try await edit(client)
             return nil
         }
 
-        state.isEditingLabels = started
+        if !started {
+            state.endLabelEdit()
+        }
+
         return started
     }
 }
@@ -256,10 +235,5 @@ extension RepositorySession {
         }
 
         return account
-    }
-
-    /// 托管用户就是这个账号：用户名不分大小写相同。
-    private static func isAccount(_ account: HostingAccount, _ user: HostingUser) -> Bool {
-        user.username.caseInsensitiveCompare(account.username) == .orderedSame
     }
 }
