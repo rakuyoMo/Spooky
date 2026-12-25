@@ -47,47 +47,35 @@ extension RevisionComparisonState: CommitSearchHost {
         loadCommits()
     }
 
-    /// 按条件种类与查询文本给出比较范围内的补全建议：作者与提交人取范围提交，文件取当前变更集路径（含重命名原路径）。
+    /// 按条件种类与查询文本给出比较范围内的补全建议：由 Rust 核心统一管理单次作用域缓存与路径匹配。
     func searchSuggestions(
         for kind: HistorySearchCondition.Kind,
         matching query: String
     ) async -> [ContributorSuggestion] {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-
-        guard !trimmed.isEmpty else {
+        guard let runner, isActive else {
             return []
         }
 
-        switch kind {
-        case .author:
-            let people = await contributors()
-            return ContributorSuggestion.matches(trimmed, in: people.authors)
-
-        case .committer:
-            let people = await contributors()
-            return ContributorSuggestion.matches(trimmed, in: people.committers)
-
-        case .file:
-            var seen = Set<String>()
-            var paths: [String] = []
-
-            for file in changes {
-                if seen.insert(file.path).inserted {
-                    paths.append(file.path)
-                }
-
-                if let original = file.originalPath, seen.insert(original).inserted {
-                    paths.append(original)
-                }
+        if kind == .author || kind == .committer {
+            do {
+                try await runner.remote?.requireBundledWrapper()
+            } catch {
+                return []
             }
-
-            return HistorySearchSuggestions.fileMatches(trimmed, in: paths).map {
-                ContributorSuggestion(text: $0, name: $0, email: nil, showsAvatar: false)
-            }
-
-        case .message, .hash, .date, .sinceDate, .untilDate:
-            return []
         }
+
+        let ffiRunner = runner.ffi
+
+        let items = await (try? withRustCancellation { token in
+            await self.core.searchSuggestions(
+                runner: ffiRunner,
+                kind: kind,
+                query: query,
+                cancelToken: token
+            )
+        }) ?? []
+
+        return items.map { ContributorSuggestion.fromHeadless($0) }
     }
 }
 
@@ -112,43 +100,6 @@ extension RevisionComparisonState {
             }
 
             reloadCommits()
-        }
-    }
-
-    /// 比较范围内的原始作者与提交人，缓存同一次读取；失败时不留缓存，下次输入时重试。
-    private func contributors() async -> RepositoryContributors {
-        guard let comparison else {
-            return RepositoryContributors()
-        }
-
-        let task: Task<RepositoryContributors, Error>
-
-        if let existing = contributorsTask {
-            task = existing
-        } else {
-            // 不由用户直接发起的读取，不弹出凭据或口令的询问
-            let targetComparison = RevisionComparison(
-                runner: comparison.runner.allowingInteraction(false),
-                base: comparison.base,
-                target: comparison.target
-            )
-
-            let created = Task {
-                try await targetComparison.searchContributors()
-            }
-
-            contributorsTask = created
-            task = created
-        }
-
-        do {
-            return try await task.value
-        } catch {
-            if contributorsTask == task {
-                contributorsTask = nil
-            }
-
-            return RepositoryContributors()
         }
     }
 }

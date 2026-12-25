@@ -129,3 +129,43 @@ extension StashEntry {
         )
     }
 }
+
+// MARK: - StashFileChange
+
+/// 储藏详情中的一个文件；已跟踪文件的改动在储藏提交里，未跟踪文件在第三个父提交里。
+public struct StashFileChange: Sendable, Equatable, Identifiable {
+    /// 读取这个文件补丁时使用的提交。
+    public let commit: String
+
+    /// 文件的变更记录。
+    public let file: CommitFileChange
+
+    /// 文件是否随 “包含未跟踪文件” 一起保存。
+    public let isUntracked: Bool
+
+    /// 同一个储藏中路径唯一。
+    public var id: String { file.path }
+
+    /// 转换为 Rust FFI 储藏文件变更记录。
+    package var ffiValue: FfiStashFileChange {
+        FfiStashFileChange(
+            commit: commit,
+            file: file.ffiValue,
+            isUntracked: isUntracked
+        )
+    }
+
+    /// 构造储藏详情文件变更记录。
+    package init(commit: String, file: CommitFileChange, isUntracked: Bool) {
+        self.commit = commit
+        self.file = file
+        self.isUntracked = isUntracked
+    }
+
+    /// 从 Rust FFI 储藏文件变更记录构造领域模型。
+    package init(ffi: FfiStashFileChange) {
+        commit = ffi.commit
+        file = CommitFileChange(ffi: ffi.file)
+        isUntracked = ffi.isUntracked
+    }
+}

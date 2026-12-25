@@ -29,6 +29,13 @@ use crate::ssh::FfiSshRuntime;
 
 pub mod activity;
 pub mod auto_fetch;
+pub mod extension_state_models;
+pub mod extension_states;
+pub mod file_views_state_models;
+pub mod file_views_states;
+pub mod history_state_engine;
+pub mod history_state_models;
+pub mod history_states;
 pub mod hosting_credentials;
 pub mod mount_state;
 pub mod operation;
@@ -43,6 +50,13 @@ pub mod write_queue;
 
 pub use activity::*;
 pub use auto_fetch::*;
+pub use extension_state_models::*;
+pub use extension_states::*;
+pub use file_views_state_models::*;
+pub use file_views_states::*;
+pub use history_state_engine::*;
+pub use history_state_models::*;
+pub use history_states::*;
 pub use hosting_credentials::*;
 pub use mount_state::*;
 pub use operation::*;

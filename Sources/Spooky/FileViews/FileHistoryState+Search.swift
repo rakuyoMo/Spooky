@@ -22,8 +22,13 @@ extension FileHistoryState {
                 return
             }
 
-            self?.searchText = text
-            self?.reload()
+            guard let self, !Task.isCancelled else {
+                return
+            }
+
+            searchText = text
+            core.setSearchText(text)
+            reload()
         }
     }
 }

@@ -24,7 +24,7 @@ pub use commit::{
     encode_history_records, parse_commit_file_changes, parse_history_commits,
     parse_history_commits_indexed,
 };
-pub use graph::{CommitGraph, CommitGraphRow, CommitGraphSegment};
+pub use graph::{CommitGraph, CommitGraphRow, CommitGraphSegment, encode_graph_rows_packed};
 pub use query::{
     HistoryOrder, HistoryPatternType, HistoryQuerySpec, patterns_compile, resolve_pattern_type,
     resolve_query,

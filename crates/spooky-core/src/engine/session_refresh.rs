@@ -1071,13 +1071,20 @@ impl RepositoryEngineHandle {
             .prepare_refresh_read(request_generation, refresh_id, runner, probe_row_id, cancel)
             .await?;
 
-        Ok(self.commit_prepared_refresh(
+        let outcome = self.commit_prepared_refresh(
             request_generation,
             refresh_id,
             &prepared,
             supplementary_row_ids,
             false,
-        ))
+        );
+
+        if outcome.applied.is_some() {
+            self.suggestions
+                .update_head(Some(runner), prepared.status.branch.oid.as_deref());
+        }
+
+        Ok(outcome)
     }
 
     /// 原始 porcelain v2 快路径：直接在 Rust 内解析 `raw_porcelain` 并应用刷新快照，
@@ -1310,6 +1317,11 @@ impl RepositoryEngineHandle {
             guard.refresh.suspend_reads_for_writing();
             guard.commit.suspend_reads_for_writing();
         });
+
+        self.history.suspend();
+        self.stashes.suspend();
+        self.submodules.suspend();
+        self.worktrees.suspend();
     }
 
     /// 进入写操作执行态并按需挂载整页进度，同时使在途刷新失效。

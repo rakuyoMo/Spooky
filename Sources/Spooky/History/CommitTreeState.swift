@@ -1,51 +1,49 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - CommitTreeState
 
-/// 提交详情 Tree 页的状态：提交的整棵树逐层展开，每层只在展开时读取。
+/// 提交详情 Tree 页的状态：薄 `@Observable` 桥接至无头 ``HeadlessCommitTreeEngine``。
 @MainActor
 @Observable
 final class CommitTreeState {
     /// 列表里可见的一行。
-    struct Row: Identifiable {
-        /// 树中的条目。
-        let entry: TreeEntry
-
-        /// 目录层级，根目录下为 0。
-        let depth: Int
-
-        /// 仓库内的路径作为行身份。
-        var id: String { entry.path }
-    }
+    typealias Row = HeadlessCommitTreeRow
 
     /// 正在显示的提交。
     private(set) var commit: String? = nil
 
-    /// 已读取的各层条目，键是目录路径，根目录为空字符串。
-    private(set) var children: [String: [TreeEntry]] = [:]
-
-    /// 展开的目录。
-    private(set) var expanded = Set<String>()
+    /// 按展开状态排成的可见行。
+    private(set) var rows: [Row] = []
 
     /// 选中的条目路径。
-    var selection = Set<String>()
+    var selection = Set<String>() {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setSelection(selection)
+        }
+    }
 
     /// 读取失败保留可复制的诊断。
     private(set) var failure: CoreFailure? = nil
 
-    /// 按展开状态排成的可见行。
-    var rows: [Row] {
-        var rows: [Row] = []
-        append(children[""] ?? [], depth: 0, to: &rows)
-        return rows
-    }
+    /// 底层无头提交树状态机。
+    @ObservationIgnored
+    private let core = HeadlessCommitTreeEngine()
+
+    /// 正在从引擎同步镜像字段，抑制 `didSet` 回写。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
 
     /// 目录是否展开。
     func isExpanded(_ entry: TreeEntry) -> Bool {
-        expanded.contains(entry.path)
+        core.isExpanded(entry.path)
     }
 
     /// 换成另一个提交时清空状态并读取根目录。
@@ -54,16 +52,12 @@ final class CommitTreeState {
         location: RepositoryLocation?,
         loadEntries: (String, String) async throws -> [TreeEntry]
     ) async {
-        guard self.commit != commit.id else {
+        guard let ticket = core.beginOpen(commitID: commit.id, treeID: commit.tree) else {
             return
         }
 
-        self.commit = commit.id
-        children = [:]
-        expanded = []
-        selection = []
-        failure = nil
-        await load(tree: commit.tree, directory: "", location: location, loadEntries: loadEntries)
+        syncStateFromEngine(resetFailure: true)
+        await load(ticket: ticket, location: location, loadEntries: loadEntries)
     }
 
     /// 读取失败后重试：清空记录的提交再打开。
@@ -72,8 +66,12 @@ final class CommitTreeState {
         location: RepositoryLocation?,
         loadEntries: (String, String) async throws -> [TreeEntry]
     ) async {
-        self.commit = nil
-        await open(commit, location: location, loadEntries: loadEntries)
+        guard let ticket = core.beginReopen(commitID: commit.id, treeID: commit.tree) else {
+            return
+        }
+
+        syncStateFromEngine(resetFailure: true)
+        await load(ticket: ticket, location: location, loadEntries: loadEntries)
     }
 
     /// 展开或收起目录；第一次展开时读取它的条目。
@@ -82,41 +80,34 @@ final class CommitTreeState {
         location: RepositoryLocation?,
         loadEntries: (String, String) async throws -> [TreeEntry]
     ) async {
-        guard entry.isDirectory else {
+        let ticket = core.beginToggle(entry)
+        rows = core.rows
+
+        guard let ticket else {
             return
         }
 
-        if expanded.contains(entry.path) {
-            expanded.remove(entry.path)
-            return
-        }
-
-        expanded.insert(entry.path)
-
-        if children[entry.path] == nil {
-            await load(tree: entry.objectID, directory: entry.path, location: location, loadEntries: loadEntries)
-        }
+        await load(ticket: ticket, location: location, loadEntries: loadEntries)
     }
 
-    /// 读取一层条目；提交已切换时丢弃结果。
+    /// 读取一层条目；提交或代次已切换时丢弃结果。
     private func load(
-        tree: String,
-        directory: String,
+        ticket: HeadlessTreeLoadTicket,
         location: RepositoryLocation?,
         loadEntries: (String, String) async throws -> [TreeEntry]
     ) async {
-        let commit = commit
-
         do {
-            let entries = try await loadEntries(tree, directory)
+            let entries = try await loadEntries(ticket.treeID, ticket.directory)
 
-            guard self.commit == commit, !Task.isCancelled else {
+            guard !Task.isCancelled else {
                 return
             }
 
-            children[directory] = entries
+            if core.applyEntries(ticket: ticket, entries: entries) {
+                rows = core.rows
+            }
         } catch {
-            guard self.commit == commit, !Task.isCancelled else {
+            guard !Task.isCancelled, core.failEntries(ticket: ticket) else {
                 return
             }
 
@@ -124,14 +115,17 @@ final class CommitTreeState {
         }
     }
 
-    /// 递归追加展开目录下的行。
-    private func append(_ entries: [TreeEntry], depth: Int, to rows: inout [Row]) {
-        for entry in entries {
-            rows.append(Row(entry: entry, depth: depth))
+    /// 从无头引擎刷新可见状态快照。
+    private func syncStateFromEngine(resetFailure: Bool) {
+        commit = core.commit
+        rows = core.rows
 
-            if entry.isDirectory, expanded.contains(entry.path) {
-                append(children[entry.path] ?? [], depth: depth + 1, to: &rows)
-            }
+        isSyncingFromEngine = true
+        selection = core.selection
+        isSyncingFromEngine = false
+
+        if resetFailure {
+            failure = nil
         }
     }
 }

@@ -17,6 +17,11 @@ pub mod auto_fetch;
 pub mod bookmarks;
 pub mod credentials;
 pub mod diff_selection;
+pub mod extension_states;
+pub mod file_views_state;
+pub mod history_aux;
+pub mod history_state;
+pub mod history_suggestions;
 pub mod host_aliases;
 pub mod hosting_accounts;
 pub mod mount_state;
@@ -24,6 +29,7 @@ pub mod operation;
 pub mod ports;
 pub mod profiles;
 pub mod repository_handle;
+pub mod revision_comparison;
 pub mod session_availability;
 pub mod session_commit;
 pub mod session_connection;
@@ -36,6 +42,18 @@ pub mod toolbar;
 pub mod undo;
 pub mod wire;
 pub mod write_queue;
+
+#[cfg(test)]
+mod extension_states_tests;
+
+#[cfg(test)]
+mod file_views_state_tests;
+
+#[cfg(test)]
+mod history_state_tests;
+
+#[cfg(test)]
+mod history_states_tests;
 
 #[cfg(test)]
 mod session_part2_tests;

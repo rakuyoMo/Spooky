@@ -1,17 +1,28 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - RepositoryStashState
 
-/// 一个仓库窗口的储藏列表、选择与只读储藏详情，过期请求不能倒灌。
+/// 一个仓库窗口的储藏列表、选择与只读储藏详情：薄 `@Observable` 桥接至无头 ``HeadlessStashStateEngine``。
 @MainActor
 @Observable
 final class RepositoryStashState {
+    /// 底层无头储藏状态机。
+    @ObservationIgnored
+    let core: HeadlessStashStateEngine
+
     /// 自动展开阈值与运行配置的持久化端口，测试可注入内存实现或临时偏好域。
     @ObservationIgnored
-    var persistence: any PersistencePort = UserDefaultsPersistence()
+    var persistence: any PersistencePort = UserDefaultsPersistence() {
+        didSet { core.setPersistence(persistence) }
+    }
+
+    /// 正在从引擎同步镜像属性，抑制 `didSet` 循环写回。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
 
     /// 最近一次读取的储藏，最新的在前。
     private(set) var entries: [StashEntry] = []
@@ -28,7 +39,10 @@ final class RepositoryStashState {
     /// 列表中选中的储藏标识；选择变化后重新读取详情。
     var selectedIDs = Set<StashEntry.SelectionID>() {
         didSet {
-            if selectedIDs != oldValue { loadChanges() }
+            guard !isSyncingFromEngine, selectedIDs != oldValue else { return }
+
+            core.setSelectedIDs(Array(selectedIDs))
+            loadChanges()
         }
     }
 
@@ -45,14 +59,22 @@ final class RepositoryStashState {
     private(set) var changesFailure: CoreFailure? = nil
 
     /// 已展开的文件路径。
-    var expandedPaths = Set<String>()
+    var expandedPaths = Set<String>() {
+        didSet {
+            if !isSyncingFromEngine {
+                core.setExpandedPaths(expandedPaths)
+            }
+        }
+    }
 
     /// 变更文件行的选区，与展开状态分开；换选储藏或重读变更文件时清空。
     var fileSelection = ChangesetFileSelection()
 
     /// 仅当前变更集的每个文件都展开时成立，忽略残留的其它身份。
     var allItemsExpanded: Bool {
-        !changes.isEmpty && changes.allSatisfy { expandedPaths.contains($0.id) }
+        _ = changes
+        _ = expandedPaths
+        return core.allItemsExpanded
     }
 
     /// 已读取的文件补丁，按路径保存。
@@ -75,9 +97,6 @@ final class RepositoryStashState {
 
     /// 各文件的补丁读取任务。
     private var diffTasks: [String: Task<Void, Never>] = [:]
-
-    /// 请求代数，写入或关闭后递增，旧请求的结果被丢弃。
-    private var generation = 0
 
     /// 列表的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
@@ -102,6 +121,12 @@ final class RepositoryStashState {
         [listTask, changeTask].compactMap { $0 } + Array(diffTasks.values)
     }
 
+    /// 创建储藏状态桥接；会话场景注入句柄共享的无头储藏状态机。
+    init(core: HeadlessStashStateEngine = HeadlessStashStateEngine()) {
+        self.core = core
+        core.setPersistence(persistence)
+    }
+
     /// 列表重读后的选择：按哈希差分对齐前后仍保留的记录以迁移序号；所选项都被删掉时选原位置上的那一项；原来没有选中时选第一个。
     ///
     /// - Parameters:
@@ -113,116 +138,47 @@ final class RepositoryStashState {
         previous: [StashEntry],
         current: [StashEntry]
     ) -> Set<StashEntry.SelectionID> {
-        guard !current.isEmpty else {
-            return []
-        }
-
-        // 首次载入前已有预设选择时直接按现有选择交集匹配
-        if previous.isEmpty, !selected.isEmpty {
-            let direct = selected.intersection(current.map(\.selectionID))
-
-            if !direct.isEmpty {
-                return direct
-            }
-        }
-
-        // 用 Myers 差分对齐前后未被删除的条目，把选中项的旧序号映射到新序号
-        let diff = current.difference(from: previous) { $0.id == $1.id }
-        var removedOffsets = Set<Int>()
-        var insertedOffsets = Set<Int>()
-
-        for change in diff {
-            switch change {
-            case .remove(let offset, _, _):
-                removedOffsets.insert(offset)
-
-            case .insert(let offset, _, _):
-                insertedOffsets.insert(offset)
-            }
-        }
-
-        let keptPrevious = (0 ..< previous.count).filter { !removedOffsets.contains($0) }
-        let keptCurrent = (0 ..< current.count).filter { !insertedOffsets.contains($0) }
-        var mapped = Set<StashEntry.SelectionID>()
-
-        for (prevOffset, currOffset) in zip(keptPrevious, keptCurrent)
-            where selected.contains(previous[prevOffset].selectionID)
-        {
-            mapped.insert(current[currOffset].selectionID)
-        }
-
-        if !mapped.isEmpty {
-            return mapped
-        }
-
-        // 取原来最靠前的选中项所在的位置，超出列表时取最后一个
-        let position = previous.firstIndex { selected.contains($0.selectionID) } ?? 0
-        return [current[min(position, current.count - 1)].selectionID]
+        Set(
+            HeadlessStashStateEngine.selectionAfterRefresh(
+                selected: Array(selected),
+                previous: previous,
+                current: current
+            )
+        )
     }
 
     /// 重新读取储藏列表；选择按 ``selection(after:previous:current:)`` 更新。
     ///
     /// - Parameter records: 是否记进 Activity；自动刷新引起的重读不记。
     func refresh(runner: GitRunner, records: Bool = true) {
-        guard listTask == nil else { return }
+        guard let ticket = core.beginRefresh() else { return }
+
         self.runner = runner
-        let request = generation
-        let activities = activities
-        let location = runner.location
         isLoading = true
 
         listTask = Task { [weak self] in
-            do {
-                let stashes = try await activities.recordRead(
-                    [.read(.stashes)],
-                    in: location,
-                    records: records,
-                    results: { stashes in
-                        let items = ActivityInventory.stashes(stashes)
-                        let counts = await activities.changes(of: .stashes, items: items, in: location)
-
-                        return [.readChanges(counts)]
-                    }
-                ) {
-                    try await RepositoryStashes(runner: runner).list()
-                }
-
-                guard let self, generation == request, !Task.isCancelled else { return }
-
-                let previous = entries
-                entries = stashes
-                failure = nil
-                selectedIDs = Self.selection(after: selectedIDs, previous: previous, current: stashes)
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else { return }
-                failure = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard let self, generation == request else { return }
-            isLoaded = true
-            isLoading = false
-            listTask = nil
+            await self?.performRefresh(runner: runner, ticket: ticket, records: records)
         }
     }
 
     /// 按说明过滤列表，大小写与变音符号不敏感；搜索为空时返回全部储藏。
     func filtered(by text: String) -> [StashEntry] {
-        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else {
-            return entries
-        }
-
-        return entries.filter { $0.title.localizedStandardContains(query) }
+        _ = entries
+        return core.filtered(by: text)
     }
 
     /// 写入前取消读取，避免旧列表或补丁在写入后覆盖新快照。
     func suspend() {
-        generation += 1
+        core.suspend()
         listTask?.cancel()
         listTask = nil
         changeTask?.cancel()
         changeTask = nil
-        for task in diffTasks.values { task.cancel() }
+
+        for task in diffTasks.values {
+            task.cancel()
+        }
+
         diffTasks = [:]
         loadingPaths = []
         isLoading = false
@@ -232,17 +188,20 @@ final class RepositoryStashState {
     /// 关闭仓库时清除全部快照和选区。
     func close() {
         suspend()
+        core.close()
         runner = nil
         entries = []
         isLoaded = false
         failure = nil
-        selectedIDs = []
+        withEngineSync {
+            selectedIDs = []
+            expandedPaths = []
+        }
         commit = nil
         changes = []
         changesFailure = nil
         diffs = [:]
         diffFailures = [:]
-        expandedPaths = []
         fileSelection = ChangesetFileSelection()
     }
 }
@@ -253,7 +212,12 @@ extension RepositoryStashState {
     /// 单选变化后丢弃上一储藏的补丁，重新读取储藏提交的元信息与变更文件。
     func loadChanges() {
         changeTask?.cancel()
-        for task in diffTasks.values { task.cancel() }
+        changeTask = nil
+
+        for task in diffTasks.values {
+            task.cancel()
+        }
+
         diffTasks = [:]
         commit = nil
         changes = []
@@ -261,127 +225,264 @@ extension RepositoryStashState {
         diffs = [:]
         diffFailures = [:]
         loadingPaths = []
-        expandedPaths = []
+        withEngineSync { expandedPaths = [] }
         fileSelection = ChangesetFileSelection()
         isLoadingChanges = false
 
-        guard let runner, let stash = selectedStash else { return }
+        guard let runner, let ticket = core.beginLoadChanges() else { return }
 
-        let request = generation
         isLoadingChanges = true
 
         changeTask = Task { [weak self] in
-            do {
-                // 元信息与变更文件同时读取，详情在两者都读出后一起显示
-                async let metadata = RepositoryRewrite(runner: runner).commits([stash.id])
-                async let changed = RepositoryStashes(runner: runner).changes(in: stash)
-                let (commits, files) = try await (metadata, changed)
-
-                guard
-                    let self, generation == request,
-                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
-                else { return }
-
-                commit = commits.first
-                changes = files
-
-                let threshold = persistence.integer(forKey: "historyAutoExpand") ?? 0
-
-                if threshold > 0, files.count <= threshold { expandAll(true) }
-            } catch {
-                guard
-                    let self, generation == request,
-                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
-                else { return }
-
-                changesFailure = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard
-                let self, generation == request,
-                selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
-            else { return }
-
-            isLoadingChanges = false
-            changeTask = nil
+            await self?.performLoadChanges(runner: runner, ticket: ticket)
         }
     }
 
     /// 展开时才读取文件补丁；放行大 Diff 只影响当前储藏的当前文件。
     func loadDiff(_ path: String, showLarge: Bool = false) {
-        guard
-            !loadingPaths.contains(path), showLarge || diffs[path] == nil,
-            let runner, let stash = selectedStash, let change = changes.first(where: { $0.id == path })
-        else { return }
+        guard let runner, let ticket = core.beginLoadDiff(path: path, showLarge: showLarge) else {
+            return
+        }
 
-        let request = generation
         loadingPaths.insert(path)
         diffFailures[path] = nil
 
-        // 与工作区和提交详情共用引擎运行配置中的阈值与补丁选项
-        let settings = EngineSettings.load(from: persistence)
-        let threshold = settings.diffWarningKilobytes
-        let options = settings.diffOptions
-
-        // 已跟踪文件比较储藏提交与基准提交，未跟踪文件读取第三个父提交里的新增
         diffTasks[path] = Task { [weak self] in
-            do {
-                let diff = try await RepositoryHistory(runner: runner)
-                    .diff(
-                        in: change.commit,
-                        file: change.file,
-                        options: options,
-                        warningKilobytes: threshold,
-                        showLarge: showLarge
-                    )
-                guard
-                    let self, generation == request,
-                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
-                else { return }
-                diffs[path] = diff
-            } catch {
-                guard
-                    let self, generation == request,
-                    selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
-                else { return }
-                diffFailures[path] = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard
-                let self, generation == request,
-                selectedStash?.selectionID == stash.selectionID, !Task.isCancelled
-            else { return }
-            loadingPaths.remove(path)
-            diffTasks[path] = nil
+            await self?.performLoadDiff(path: path, runner: runner, ticket: ticket)
         }
     }
 
     /// 上下文行数或忽略空白改变后丢弃已读的补丁，重新读取展开的文件。
     func reloadDiffs() {
-        for task in diffTasks.values { task.cancel() }
+        for task in diffTasks.values {
+            task.cancel()
+        }
+
         diffTasks = [:]
         loadingPaths = []
         diffs = [:]
         diffFailures = [:]
 
-        for path in expandedPaths {
+        for path in core.reloadDiffs() {
             loadDiff(path)
         }
     }
 
     /// 所选储藏里一个文件的纯值补丁描述符，不含平台视图类型；没有选中储藏或文件不在变更里时为空。
     func diffDescriptor(path: String) -> CommitFileDiffDescriptor? {
-        guard let change = changes.first(where: { $0.id == path }) else {
-            return nil
-        }
-
-        return CommitFileDiffDescriptor(commit: change.commit, file: change.file)
+        core.diffDescriptor(path: path)
     }
 
     /// 全部展开或收起；补丁仍逐文件按需读取。
     func expandAll(_ expanded: Bool) {
-        expandedPaths = expanded ? Set(changes.map(\.id)) : []
-        if expanded { for change in changes { loadDiff(change.id) } }
+        let outcome = core.expandAll(expanded)
+
+        withEngineSync {
+            expandedPaths = outcome.expandedPaths
+        }
+
+        for path in outcome.pathsToLoad {
+            loadDiff(path)
+        }
+    }
+
+    /// 在抑制 `didSet` 回写的上下文中同步引擎状态。
+    private func withEngineSync(_ action: () -> Void) {
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = false }
+        action()
+    }
+
+    /// 异步执行储藏列表刷新并同步状态与活动记录。
+    private func performRefresh(
+        runner: GitRunner,
+        ticket: HeadlessStashRefreshTicket,
+        records: Bool
+    ) async {
+        let core = core
+        let activities = activities
+        let location = runner.location
+
+        do {
+            let prepared = try await activities.recordRead(
+                [.read(.stashes)],
+                in: location,
+                records: records,
+                results: { prepared in
+                    let items = ActivityInventory.stashes(prepared.entries)
+                    let counts = await activities.changes(of: .stashes, items: items, in: location)
+
+                    return [.readChanges(counts)]
+                }
+            ) {
+                try await runner.withHistoryFFI { ffiRunner, token in
+                    try await core.prepareRefreshRead(
+                        runner: ffiRunner,
+                        ticket: ticket,
+                        cancelToken: token
+                    )
+                }
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failRefreshRead(ticket: ticket, cancelled: true)
+                return
+            }
+
+            let outcome = core.commitRefreshRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else { return }
+
+            entries = outcome.entries
+            failure = nil
+            withEngineSync { selectedIDs = Set(outcome.selectedIDs) }
+
+            if outcome.selectionChanged { loadChanges() }
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            let stillValid = core.failRefreshRead(ticket: ticket, cancelled: cancelled)
+
+            guard stillValid, core.isGenerationCurrent(ticket.generation), !cancelled else { return }
+
+            failure = CoreFailure(error: error, opening: false, location: runner.location)
+        }
+
+        guard core.isGenerationCurrent(ticket.generation) else { return }
+
+        isLoaded = true
+        isLoading = false
+        listTask = nil
+    }
+
+    /// 异步执行单选储藏的元信息与变更文件读取。
+    private func performLoadChanges(
+        runner: GitRunner,
+        ticket: HeadlessStashChangesTicket
+    ) async {
+        let core = core
+
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.prepareChangesRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failChangesRead(ticket: ticket, cancelled: true)
+                return
+            }
+
+            let outcome = core.commitChangesRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else { return }
+
+            commit = outcome.commit
+            changes = outcome.changes
+
+            if !outcome.autoExpandPaths.isEmpty {
+                withEngineSync { expandedPaths = outcome.expandedPaths }
+
+                for path in outcome.autoExpandPaths {
+                    loadDiff(path)
+                }
+            }
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            let stillValid = core.failChangesRead(ticket: ticket, cancelled: cancelled)
+
+            guard
+                stillValid,
+                core.isGenerationCurrent(ticket.generation),
+                selectedStash?.selectionID == ticket.selectionID,
+                !cancelled
+            else { return }
+
+            changesFailure = CoreFailure(error: error, opening: false, location: runner.location)
+        }
+
+        guard
+            core.isGenerationCurrent(ticket.generation),
+            selectedStash?.selectionID == ticket.selectionID,
+            !Task.isCancelled
+        else { return }
+
+        isLoadingChanges = false
+        changeTask = nil
+    }
+
+    /// 异步执行单文件储藏补丁读取并同步展示字段。
+    private func performLoadDiff(
+        path: String,
+        runner: GitRunner,
+        ticket: HeadlessStashDiffTicket
+    ) async {
+        let core = core
+
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.prepareDiffRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failDiffRead(ticket: ticket)
+                return
+            }
+
+            let outcome = try core.commitDiffRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            if let diff = outcome.diff {
+                diffs[path] = diff
+            }
+        } catch {
+            let stillValid = core.failDiffRead(ticket: ticket)
+
+            guard
+                stillValid,
+                core.isGenerationCurrent(ticket.generation),
+                selectedStash != nil,
+                !Task.isCancelled
+            else { return }
+
+            diffFailures[path] = CoreFailure(error: error, opening: false, location: runner.location)
+        }
+
+        guard
+            core.isGenerationCurrent(ticket.generation),
+            selectedStash != nil,
+            !Task.isCancelled
+        else { return }
+
+        loadingPaths.remove(path)
+        diffTasks[path] = nil
     }
 }
 

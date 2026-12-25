@@ -71,6 +71,43 @@ public struct FileBlame: Sendable, Equatable {
     /// 各行原文，不含行尾换行。
     public let lines: [String]
 
+    /// 转换为 Rust FFI 逐行追溯紧凑结构。
+    package var ffiValue: FfiFileBlame {
+        let ffiCommits = commits.values
+            .sorted { $0.id < $1.id }
+            .map { commit in
+                FfiBlameCommit(
+                    id: commit.id,
+                    author: commit.author,
+                    authorEmail: commit.authorEmail,
+                    authorTimestamp: Int64(commit.authorDate.timeIntervalSince1970),
+                    committer: commit.committer,
+                    committerEmail: commit.committerEmail,
+                    commitTimestamp: Int64(commit.commitDate.timeIntervalSince1970),
+                    summary: commit.summary
+                )
+            }
+
+        let ffiGroups = groups.map { group in
+            FfiBlameGroup(
+                // swiftformat:disable:next acronyms
+                commitId: group.commitID,
+                firstLine: UInt32(max(0, group.firstLine)),
+                lineCount: UInt32(max(0, group.lineCount)),
+                originalLine: UInt32(max(0, group.originalLine))
+            )
+        }
+
+        let packed = FileRevisionContent.encodeLines(lines)
+
+        return FfiFileBlame(
+            commits: ffiCommits,
+            groups: ffiGroups,
+            linesBytes: packed.bytes,
+            lineLengths: packed.lineLengths
+        )
+    }
+
     /// 创建逐行追溯结果。
     package init(commits: [String: BlameCommit], groups: [BlameGroup], lines: [String]) {
         self.commits = commits

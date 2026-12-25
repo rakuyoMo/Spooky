@@ -92,26 +92,7 @@ package enum RustErrorMapping {
 
     /// 将 Rust FFI 历史与文件视图错误映射为 ``RepositoryReadError``、``WorkingCopyError`` 或底层执行错误。
     package static func mapHistoryError(_ error: any Error) -> any Error {
-        guard let ffiError = error as? FfiHistoryError else {
-            return error
-        }
-
-        switch ffiError {
-        case .InvalidQuery:
-            return RepositoryReadError.invalidQuery
-
-        case .MalformedOutput(let context):
-            return RepositoryReadError.malformedOutput(context)
-
-        case .MalformedDiff:
-            return WorkingCopyError.malformedDiff
-
-        case .Git(let result, let kind, let diagnostic):
-            return gitError(result: result, kind: kind, diagnostic: diagnostic)
-
-        case .Ssh(let kind, let result, let diagnostic):
-            return sshError(kind: kind, result: result, diagnostic: diagnostic)
-        }
+        HistoryErrorMapping.mapHistoryError(error)
     }
 
     /// 将引用、工作树修复与执行错误映射回现有领域类型。
@@ -284,69 +265,12 @@ package enum RustErrorMapping {
 
     /// 将 Rust FFI SSH 错误分类映射为领域层 ``RemoteConnectionError/Kind``。
     package static func mapSshErrorKind(_ kind: FfiSshErrorKind) -> RemoteConnectionError.Kind {
-        switch kind {
-        case .invalidHost:
-            .invalidHost
-
-        case .absolutePathRequired:
-            .absolutePathRequired
-
-        case .unknownHostKey:
-            .unknownHostKey
-
-        case .changedHostKey:
-            .changedHostKey
-
-        case .authentication:
-            .authentication
-
-        case .unavailable:
-            .unavailable
-
-        case .gitUnavailable:
-            .gitUnavailable
-
-        case .gitVersion:
-            .gitVersion
-
-        case .pathUnavailable:
-            .pathUnavailable
-
-        case .pathPermission:
-            .pathPermission
-
-        case .diskAccess:
-            .diskAccess
-
-        case .notWorkingTree:
-            .notWorkingTree
-
-        case .statusFormat:
-            .statusFormat
-
-        case .deployment:
-            .deployment
-
-        case .protocolFailure:
-            .protocolFailure
-
-        case .cancellationUnconfirmed:
-            .cancellationUnconfirmed
-
-        case .interruptedWrite:
-            .interruptedWrite
-        }
+        HistoryErrorMapping.mapSshErrorKind(kind)
     }
 
     /// 将 Rust FFI 远端命令结果映射为领域层 ``GitCommandResult``。
     package static func mapRemoteCommandResult(_ result: FfiRemoteCommandResult) -> GitCommandResult {
-        GitCommandResult(
-            arguments: result.arguments,
-            standardOutput: result.stdout,
-            standardError: result.stderr,
-            terminationStatus: result.termination.map(GitTerminationStatus.init(ffiStatus:)),
-            isCancelled: result.isCancelled
-        )
+        HistoryErrorMapping.mapRemoteCommandResult(result)
     }
 }
 

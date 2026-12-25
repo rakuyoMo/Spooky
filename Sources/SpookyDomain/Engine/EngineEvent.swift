@@ -62,6 +62,30 @@ public enum RepositoryEngineEvent: Sendable, Equatable {
     /// 远端后台轮询周期到期，请求执行一次轻量工作区刷新。
     case pollRefreshRequested(generation: Int, epoch: UInt64)
 
+    /// 双版本比较状态、提交列表或变更集已更新（携带修订号与已加载提交数量）。
+    case revisionComparisonUpdated(revision: UInt64, commitCount: Int)
+
+    /// 历史列表状态、分页或引用快照已更新（携带修订号与已加载提交数量）。
+    case historyUpdated(revision: UInt64, commitCount: Int)
+
+    /// 文件历史列表、筛选或详情状态已更新（携带修订号与已加载提交数量）。
+    case fileHistoryUpdated(revision: UInt64, commitCount: Int)
+
+    /// 文件原文、Blame 或贡献者状态已更新（携带修订号）。
+    case fileContentUpdated(revision: UInt64)
+
+    /// 储藏列表或详情状态已更新（携带修订号与储藏数量）。
+    case stashesUpdated(revision: UInt64, count: Int)
+
+    /// 引用日志列表状态已更新（携带修订号与已加载条数）。
+    case reflogUpdated(revision: UInt64, entryCount: Int)
+
+    /// 子模块清单或概况状态已更新（携带修订号与子模块数量）。
+    case submodulesUpdated(revision: UInt64, count: Int)
+
+    /// 工作树清单状态已更新（携带修订号与工作树数量）。
+    case worktreesUpdated(revision: UInt64, count: Int)
+
     /// 仓库引擎句柄已显式关闭并释放资源。
     case closed(generation: Int)
 }

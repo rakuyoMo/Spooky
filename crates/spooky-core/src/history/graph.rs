@@ -87,23 +87,28 @@ impl CommitGraph {
         parents: &[String],
         first_parent_only: bool,
     ) -> CommitGraphRow {
+        let slices: Vec<&str> = parents.iter().map(String::as_str).collect();
+        self.append_slices(commit_id, &slices, first_parent_only)
+    }
+
+    /// 零额外克隆快路径：直接消费父提交切片数组，避免在活动线较少时每条提交新建 `HashMap`。
+    pub fn append_slices(
+        &mut self,
+        commit_id: &str,
+        parents: &[&str],
+        first_parent_only: bool,
+    ) -> CommitGraphRow {
         let effective_parents = if first_parent_only && parents.len() > 1 {
             &parents[..1]
         } else {
             parents
         };
 
-        let before = self.lanes.clone();
-
-        let primary_id = before
-            .iter()
-            .find(|lane| lane.target == commit_id)
-            .map(|lane| lane.id);
-
-        let column = before
-            .iter()
-            .position(|lane| lane.target == commit_id)
-            .unwrap_or(before.len());
+        // 仅记录各通道原来的颜色标识及首个匹配位置，避免逐条克隆 `Lane.target` 字符串。
+        let before_ids: Vec<usize> = self.lanes.iter().map(|lane| lane.id).collect();
+        let matching_pos = self.lanes.iter().position(|lane| lane.target == commit_id);
+        let primary_id = matching_pos.map(|pos| self.lanes[pos].id);
+        let column = matching_pos.unwrap_or(before_ids.len());
 
         // 已有主线保留身份，汇合进来的其它线从活动表移除。
         self.lanes
@@ -114,14 +119,15 @@ impl CommitGraph {
         if effective_parents.is_empty() {
             self.lanes.retain(|lane| Some(lane.id) != primary_id);
         } else {
-            for (index, parent) in effective_parents.iter().enumerate() {
+            for (index, &parent) in effective_parents.iter().enumerate() {
                 if index == 0
                     && let Some(pid) = primary_id
                     && let Some(lane) = self.lanes.iter_mut().find(|lane| lane.id == pid)
                 {
-                    lane.target = parent.clone();
+                    lane.target.clear();
+                    lane.target.push_str(parent);
                 } else if primary_id.is_some()
-                    && let Some(existing) = self.lanes.iter().find(|lane| lane.target == *parent)
+                    && let Some(existing) = self.lanes.iter().find(|lane| lane.target == parent)
                 {
                     starting.push(existing.id);
                 } else {
@@ -129,39 +135,51 @@ impl CommitGraph {
                     self.next_id += 1;
                     self.lanes.push(Lane {
                         id,
-                        target: parent.clone(),
+                        target: parent.to_owned(),
                     });
                     starting.push(id);
                 }
             }
         }
 
-        // 快照记录上沿，更新后的表记录下沿，移除列后右侧线自然左移。
-        let positions: HashMap<usize, usize> = self
-            .lanes
-            .iter()
-            .enumerate()
-            .map(|(index, lane)| (lane.id, index))
-            .collect();
+        // 通道较少时直接线性查找下沿位置，超过阈值再建表以避免逐行分配 `HashMap`。
+        let large_positions: Option<HashMap<usize, usize>> = if self.lanes.len() > 32 {
+            Some(
+                self.lanes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, lane)| (lane.id, index))
+                    .collect(),
+            )
+        } else {
+            None
+        };
 
-        let mut segments: Vec<CommitGraphSegment> = before
-            .iter()
-            .enumerate()
-            .map(|(index, lane)| {
-                let end_pos = positions.get(&lane.id).copied();
+        let find_end_pos = |id: usize| -> Option<usize> {
+            if let Some(map) = &large_positions {
+                map.get(&id).copied()
+            } else {
+                self.lanes.iter().position(|lane| lane.id == id)
+            }
+        };
 
-                CommitGraphSegment {
-                    line: lane.id,
-                    start: index,
-                    end: end_pos.unwrap_or(column),
-                    starts_at_commit: false,
-                    ends_at_commit: end_pos.is_none(),
-                }
-            })
-            .collect();
+        let mut segments: Vec<CommitGraphSegment> =
+            Vec::with_capacity(before_ids.len() + starting.len());
+
+        for (index, id) in before_ids.into_iter().enumerate() {
+            let end_pos = find_end_pos(id);
+
+            segments.push(CommitGraphSegment {
+                line: id,
+                start: index,
+                end: end_pos.unwrap_or(column),
+                starts_at_commit: false,
+                ends_at_commit: end_pos.is_none(),
+            });
+        }
 
         for id in starting {
-            if let Some(&end_pos) = positions.get(&id) {
+            if let Some(end_pos) = find_end_pos(id) {
                 segments.push(CommitGraphSegment {
                     line: id,
                     start: column,
@@ -174,4 +192,28 @@ impl CommitGraph {
 
         CommitGraphRow { column, segments }
     }
+}
+
+/// 将提交图行列表编码为小端序平面字节缓冲，避免跨 FFI 逐行传递大量结构化对象。
+///
+/// 每行头为 `column: u32` + `segment_count: u32`（8 字节）；
+/// 每条线段为 `line: u32` + `start: u32` + `end: u32` + `flags: u32`（16 字节，bit 0 = `starts_at_commit`，bit 1 = `ends_at_commit`）。
+pub fn encode_graph_rows_packed(rows: &[CommitGraphRow]) -> Vec<u8> {
+    let total_segments: usize = rows.iter().map(|row| row.segments.len()).sum();
+    let mut out = Vec::with_capacity(rows.len() * 8 + total_segments * 16);
+
+    for row in rows {
+        out.extend_from_slice(&(row.column as u32).to_le_bytes());
+        out.extend_from_slice(&(row.segments.len() as u32).to_le_bytes());
+
+        for seg in &row.segments {
+            let flags = u32::from(seg.starts_at_commit) | (u32::from(seg.ends_at_commit) << 1);
+            out.extend_from_slice(&(seg.line as u32).to_le_bytes());
+            out.extend_from_slice(&(seg.start as u32).to_le_bytes());
+            out.extend_from_slice(&(seg.end as u32).to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+        }
+    }
+
+    out
 }

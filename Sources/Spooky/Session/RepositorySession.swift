@@ -15,34 +15,34 @@ final class RepositorySession {
     private nonisolated static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "RepositorySession")
 
     /// 历史和引用与工作区共用一个窗口生命周期。
-    let history = RepositoryHistoryState()
+    let history: RepositoryHistoryState
 
     /// 储藏列表、选择与储藏详情。
-    let stashes = RepositoryStashState()
+    let stashes: RepositoryStashState
 
     /// Reflog 的记录、所看的引用、搜索与详情。
-    let reflog = RepositoryReflogState()
+    let reflog: RepositoryReflogState
 
     /// 文件历史的时间线、筛选与详情。
-    let fileHistory = FileHistoryState()
+    let fileHistory: FileHistoryState
 
     /// 文件原文与逐行追溯。
-    let fileContent = FileContentState()
+    let fileContent: FileContentState
 
     /// 历史列表与提交详情里校验过的提交签名。
-    let signatures = CommitSignatureStore()
+    let signatures: CommitSignatureStore
 
     /// 历史详情里两个版本的比较。
-    let comparison = RevisionComparisonState()
+    let comparison: RevisionComparisonState
 
     /// 分支整理视图的基准、比较与筛选。
     let branchesReview = BranchesReviewState()
 
     /// 子模块清单、工作区概况与父仓库位置。
-    let submodules = RepositorySubmoduleState()
+    let submodules: RepositorySubmoduleState
 
     /// 工作树清单。
-    let worktrees = RepositoryWorktreeState()
+    let worktrees: RepositoryWorktreeState
 
     /// 托管服务上的请求列表与所选请求的详情。
     let pullRequests: RepositoryPullRequestState
@@ -428,6 +428,18 @@ final class RepositorySession {
         self.engine = engine
         let handle = engine.core.openRepositoryHandle()
         engineHandle = handle
+        signatures = CommitSignatureStore(core: handle.signatures)
+        history = RepositoryHistoryState(
+            core: handle.history,
+            suggestions: HistorySearchSuggestions(core: handle.suggestions)
+        )
+        comparison = RevisionComparisonState(core: handle.comparison)
+        fileHistory = FileHistoryState(core: handle.fileHistory)
+        fileContent = FileContentState(core: handle.fileContent)
+        stashes = RepositoryStashState(core: handle.stashes)
+        reflog = RepositoryReflogState(core: handle.reflog)
+        submodules = RepositorySubmoduleState(core: handle.submodules)
+        worktrees = RepositoryWorktreeState(core: handle.worktrees)
         diffSelections = DiffSelectionStore(core: handle.diffSelections)
         staging = handle.staging.phase
         stagingOverrides = handle.staging.overrides
@@ -619,7 +631,12 @@ extension RepositorySession {
     /// 退出前取消本窗口的全部任务并等待结束，本机子进程与远端操作随之回收。
     func shutdown() async {
         let tasks = [writeTask, refreshTask, diffTask, contextTask, pollingTask, connectionTask, reconnectTask]
-            .compactMap { $0 } + history.activeTasks + stashes.activeTasks
+            .compactMap { $0 }
+            + history.activeTasks
+            + stashes.activeTasks
+            + reflog.activeTasks
+            + submodules.activeTasks
+            + worktrees.activeTasks
         close()
 
         for task in tasks {

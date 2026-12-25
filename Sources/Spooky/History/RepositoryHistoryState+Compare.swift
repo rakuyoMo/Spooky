@@ -1,4 +1,5 @@
 import Foundation
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - HistoryBaseComparison
@@ -22,7 +23,10 @@ struct HistoryBaseComparison: Equatable {
 
     /// 并入时冲突的文件；没有冲突或还在读取时为空。
     var conflicts: [String] {
-        guard case .conflicts(let paths) = comparison?.merge else { return [] }
+        guard case .conflicts(let paths) = comparison?.merge else {
+            return []
+        }
+
         return paths
     }
 
@@ -33,8 +37,42 @@ struct HistoryBaseComparison: Equatable {
         }
 
         switch comparison.merge {
-        case .clean, .unchanged: return true
-        case .conflicts, .unavailable: return false
+        case .clean, .unchanged:
+            return true
+
+        case .conflicts, .unavailable:
+            return false
+        }
+    }
+
+    /// 直接创建比较模型。
+    init(
+        branch: RepositoryReference,
+        base: RepositoryReference,
+        forkPoint: String? = nil,
+        comparison: BranchComparison? = nil
+    ) {
+        self.branch = branch
+        self.base = base
+        self.forkPoint = forkPoint
+        self.comparison = comparison
+    }
+
+    /// 从无头比较模型转换。
+    init(headless: HeadlessHistoryBaseComparison) {
+        branch = headless.branch
+        base = headless.base
+        forkPoint = headless.forkPoint
+        comparison = headless.comparison.map { item in
+            let merge: MergePreview =
+                switch item.merge {
+                case .unchanged: .unchanged
+                case .clean: .clean
+                case .conflicts(let paths): .conflicts(paths)
+                case .unavailable(let message): .unavailable(message)
+                }
+
+            return BranchComparison(divergence: item.divergence, merge: merge)
         }
     }
 }
@@ -42,42 +80,33 @@ struct HistoryBaseComparison: Equatable {
 // MARK: - Compare Branches
 
 extension RepositoryHistoryState {
-    /// Compare Branches 开关的偏好键。
-    static let comparesBranchesKey = "historyComparesBranches"
-
     /// 是否打开了 Compare Branches。
     var comparesBranches: Bool {
-        persistence.bool(forKey: Self.comparesBranchesKey) ?? false
+        core.comparesBranches
     }
 
     /// 单选的本地分支；多选、全部历史或分离 HEAD 时为 nil。
     var selectedLocalBranch: RepositoryReference? {
-        guard let id = selectedReference else { return nil }
-        return snapshot?.references.first { $0.id == id && $0.isLocal && $0.objectType == "commit" }
+        core.selectedLocalBranch
     }
 
     /// 所选分支的默认基准：父分支仍存在时用它，否则依次取标准名的基准分支与引用名排第一的其它本地分支。
     func defaultBase(for branch: RepositoryReference) -> RepositoryReference? {
-        let locals = (snapshot?.references ?? []).filter { $0.isLocal && $0.id != branch.id }
-
-        if
-            let parent = snapshot?.metadata(for: branch.id).parent,
-            let found = locals.first(where: { $0.id == parent })
-        {
-            return found
-        }
-
-        let standard = RepositoryReferences.standardBaseBranchNames.map { "refs/heads/" + $0 }
-
-        // 快照按引用名排序，没有标准名的分支时 locals.first 就是引用名排第一的
-        return standard.lazy.compactMap { name in locals.first { $0.id == name } }.first
-            ?? locals.first
+        core.defaultBase(for: branch)
     }
 
     /// 选择 Compare to 的基准分支后重新比较。
     func selectComparisonBase(_ id: String) {
+        comparisonTask?.cancel()
+        comparisonTask = nil
         comparisonBase = id
-        loadBaseComparison()
+
+        let ticket = core.selectComparisonBase(id)
+        syncComparisonHeadersFromEngine()
+
+        if let ticket {
+            runComparisonTask(ticket: ticket)
+        }
     }
 
     /// 读取所选分支与基准、父分支的比较；搜索时不比较，比较结果到达后重排表格行。
@@ -85,48 +114,19 @@ extension RepositoryHistoryState {
         comparisonTask?.cancel()
         comparisonTask = nil
 
-        guard let runner, let branch = selectedLocalBranch, !query.isSearching else {
-            clearComparison()
-            return
+        let ticket = core.prepareBaseComparison()
+        syncComparisonHeadersFromEngine()
+
+        if let ticket {
+            runComparisonTask(ticket: ticket)
         }
+    }
 
-        let parent = snapshot?.metadata(for: branch.id).parent.flatMap { id in
-            snapshot?.references.first { $0.id == id && $0.objectType == "commit" }
-        }
-
-        var base: RepositoryReference? = nil
-
-        if comparesBranches {
-            base = comparisonBase.flatMap { id in snapshot?.references.first { $0.id == id && $0.isLocal } }
-                ?? defaultBase(for: branch)
-        }
-
-        // 换了分支或基准时先清掉旧的分叉点，结果到达前不画分叉点行
-        baseComparison = base.map { Self.keep(baseComparison, branch: branch, base: $0) }
-        parentComparison = parent.map { Self.keep(parentComparison, branch: branch, base: $0) }
+    /// 从无头状态机同步当前基准与父分支比较头部，并重排表格行。
+    func syncComparisonHeadersFromEngine() {
+        baseComparison = core.baseComparison.map(HistoryBaseComparison.init(headless:))
+        parentComparison = core.parentComparison.map(HistoryBaseComparison.init(headless:))
         updateComparisonRows()
-
-        let request: (String?, String?, String?) = (branch.id, base?.id, parent?.id)
-
-        comparisonTask = Task { [weak self] in
-            let pairs = [base, parent].compactMap { $0 }
-            var results: [String: HistoryBaseComparison] = [:]
-
-            for other in pairs where results[other.id] == nil {
-                guard let result = await Self.compare(branch, with: other, runner: runner) else { continue }
-                results[other.id] = result
-            }
-
-            guard
-                let self, !Task.isCancelled,
-                (selectedLocalBranch?.id, baseComparison?.base.id, parentComparison?.base.id) == request
-            else { return }
-
-            baseComparison = base.flatMap { results[$0.id] }
-            parentComparison = parent.flatMap { results[$0.id] }
-            comparisonTask = nil
-            updateComparisonRows()
-        }
     }
 
     /// 按日期分组排好表格行，再插入分叉点行或 “没有新提交” 行。
@@ -157,74 +157,73 @@ extension RepositoryHistoryState {
         result.insert(.forkPoint(comparison.base.name, isParent: isParent), at: index)
         rows = result
     }
-}
 
-// MARK: - Private
-
-extension RepositoryHistoryState {
-    /// 同一对分支与基准、顶端都没变时沿用上一次的结果，避免刷新时分叉点行闪烁。
-    private static func keep(
-        _ previous: HistoryBaseComparison?,
-        branch: RepositoryReference,
-        base: RepositoryReference
-    ) -> HistoryBaseComparison {
-        if let previous, previous.branch == branch, previous.base == base {
-            return previous
-        }
-
-        return HistoryBaseComparison(branch: branch, base: base)
-    }
-
-    /// 读取一对分支的分叉点与比较；读取失败时为 nil，表头不显示比较结果。
-    private static func compare(
-        _ branch: RepositoryReference,
-        with base: RepositoryReference,
-        runner: GitRunner
-    ) async -> HistoryBaseComparison? {
-        let references = RepositoryReferences(runner: runner)
-
-        do {
-            async let fork = references.forkPoint(of: branch.objectID, base: base.objectID)
-            async let compared = references.compare([branch.id: branch.objectID], toBase: base.objectID)
-
-            return try await HistoryBaseComparison(
-                branch: branch,
-                base: base,
-                forkPoint: fork,
-                comparison: compared[branch.id]
-            )
-        } catch {
-            return nil
-        }
-    }
-
-    /// 关闭比较时清空结果与置灰的提交。
-    private func clearComparison() {
-        let hadRows = baseComparison?.forkPoint != nil
-        baseComparison = nil
-        parentComparison = nil
-        parentCommits = []
-
-        if hadRows {
-            rows = HistoryRow.rows(for: commits, grouping: grouping)
-        }
-    }
-
-    /// 分叉点与它的祖先属于基准分支：沿已加载的父链标出，拓扑序保证孩子先到达。
-    private func updateParentCommits() {
-        guard let fork = baseComparison?.forkPoint else {
-            parentCommits = []
+    /// 启动异步分叉点与双向比较任务，并在完成后同步置灰提交标记。
+    func runComparisonTask(ticket: HeadlessHistoryComparisonTicket) {
+        guard let runner else {
             return
         }
 
-        var ancestors: Set<String> = [fork]
-        var marked = Set<String>()
+        let core = core
 
-        for commit in commits where ancestors.contains(commit.id) {
-            marked.insert(commit.id)
-            ancestors.formUnion(commit.parents)
+        comparisonTask = Task { [weak self] in
+            let prepared = try? await runner.withHistoryFFI { ffiRunner, token in
+                await core.prepareComparisonRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            guard let self else {
+                return
+            }
+
+            guard !Task.isCancelled, let prepared else {
+                core.failComparisonRead(ticket: ticket)
+                return
+            }
+
+            let outcome = core.commitComparisonRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            baseComparison = outcome.baseComparison.map(HistoryBaseComparison.init(headless:))
+            parentComparison = outcome.parentComparison.map(HistoryBaseComparison.init(headless:))
+            comparisonTask = nil
+            updateComparisonRows()
+        }
+    }
+
+    /// 从 Rust 位标记数组的 bit 2 同步分叉点及其祖先集合，置灰显示。
+    private func updateParentCommits() {
+        guard baseComparison?.forkPoint != nil else {
+            if !parentCommits.isEmpty {
+                parentCommits = []
+            }
+
+            return
         }
 
-        parentCommits = marked
+        let flags = core.commitFlags()
+        var marked = Set<String>()
+
+        flags.withUnsafeBytes { buffer in
+            for (index, commit) in commits.enumerated() where index < buffer.count {
+                if (buffer[index] & 4) != 0 {
+                    marked.insert(commit.id)
+                }
+            }
+        }
+
+        if marked != parentCommits {
+            parentCommits = marked
+        }
     }
 }
