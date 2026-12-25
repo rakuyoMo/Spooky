@@ -1,13 +1,12 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - RevisionComparisonState
 
-/// 两个版本比较的读取状态：目标独有的提交分页，以及从基准到目标的改动与按需读取的补丁。
-///
-/// 与界面解耦，历史详情与分支整理的详情都可以持有一份。
+/// 两个版本比较的读取状态：薄 `@Observable` 桥接至无头 ``HeadlessRevisionComparisonEngine``。
 @MainActor
 @Observable
 final class RevisionComparisonState {
@@ -20,9 +19,19 @@ final class RevisionComparisonState {
         let title: String
     }
 
+    /// 底层无头比较状态机。
+    @ObservationIgnored
+    let core: HeadlessRevisionComparisonEngine
+
     /// 自动展开阈值与运行配置的持久化端口，测试可注入内存实现或临时偏好域。
     @ObservationIgnored
-    var persistence: any PersistencePort = UserDefaultsPersistence()
+    var persistence: any PersistencePort = UserDefaultsPersistence() {
+        didSet { core.setPersistence(persistence) }
+    }
+
+    /// 正在从引擎同步镜像属性，抑制 `didSet` 循环写回。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
 
     /// 比较的基准。
     private(set) var base: Side? = nil
@@ -31,7 +40,13 @@ final class RevisionComparisonState {
     private(set) var target: Side? = nil
 
     /// 显示改动；否则显示提交。
-    var showsChangeset = false
+    var showsChangeset = false {
+        didSet {
+            if !isSyncingFromEngine {
+                core.setShowsChangeset(showsChangeset)
+            }
+        }
+    }
 
     /// 已加载的目标独有提交。
     private(set) var commits: [HistoryCommit] = []
@@ -55,13 +70,29 @@ final class RevisionComparisonState {
     private(set) var failure: CoreFailure? = nil
 
     /// 展开的文件。
-    var expandedPaths = Set<String>()
+    var expandedPaths = Set<String>() {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setExpandedPaths(expandedPaths)
+        }
+    }
 
     /// 变更文件行的选区，与展开状态分开；换一组版本或结束比较时清空。
     var fileSelection = ChangesetFileSelection()
 
     /// 提交列表的选区；换一组版本或结束比较时清空。
-    var selectedCommitIDs = Set<String>()
+    var selectedCommitIDs = Set<String>() {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setSelectedCommitIDs(selectedCommitIDs)
+        }
+    }
 
     /// 提交搜索条件，按界面中的顺序；工具栏搜索框对应第一个文字条件。
     var searchConditions: [HistorySearchCondition] = []
@@ -70,18 +101,45 @@ final class RevisionComparisonState {
     var searchScope = HistorySearchCondition.Kind.message
 
     /// 当前提交列表使用的查询。
-    var query = HistoryQuery()
+    var query = HistoryQuery() {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setActiveQuery(query)
+        }
+    }
 
     /// 当前变更文件搜索的范围；为 nil 时工具栏搜索提交。
-    var fileSearchKind: HistoryFileSearchKind? = nil
+    var fileSearchKind: HistoryFileSearchKind? = nil {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setFileSearch(kind: fileSearchKind?.headless, text: fileSearchText)
+        }
+    }
 
     /// 当前变更文件搜索文本。
-    var fileSearchText = ""
+    var fileSearchText = "" {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setFileSearch(kind: fileSearchKind?.headless, text: fileSearchText)
+        }
+    }
 
     /// 仅当前可见变更集的每个文件都展开时成立，忽略被筛选隐藏的其它身份。
     var allItemsExpanded: Bool {
-        let files = filteredChanges
-        return !files.isEmpty && files.allSatisfy { expandedPaths.contains($0.path) }
+        _ = changes
+        _ = expandedPaths
+        _ = fileSearchKind
+        _ = fileSearchText
+        return core.allItemsExpanded
     }
 
     /// 已读取的文件补丁。
@@ -106,24 +164,14 @@ final class RevisionComparisonState {
     @ObservationIgnored
     var commitTasks: [Task<Void, Never>] = []
 
-    /// 搜索重载提交时递增，丢弃旧提交请求结果而不影响已读取的变更集与补丁。
-    @ObservationIgnored
-    var commitsGeneration = 0
-
-    /// 比较范围内的贡献者补全读取任务。
-    @ObservationIgnored
-    var contributorsTask: Task<RepositoryContributors, Error>? = nil
-
-    /// 关闭或换一组版本时递增，丢弃迟到的结果。
-    @ObservationIgnored
-    var generation = 0
-
-    /// 补丁选项改变时递增，丢弃按旧选项读取的补丁。
-    @ObservationIgnored
-    private var diffGeneration = 0
-
     /// 正在比较两个版本。
     var isActive: Bool { base != nil && target != nil }
+
+    /// 创建比较状态桥接；会话场景注入句柄共享的无头比较状态机。
+    init(core: HeadlessRevisionComparisonEngine = HeadlessRevisionComparisonEngine()) {
+        self.core = core
+        core.setPersistence(persistence)
+    }
 
     /// 比较两个已解析的提交，读取第一页提交与全部改动。
     func open(base: Side, target: Side, runner: GitRunner) {
@@ -131,15 +179,16 @@ final class RevisionComparisonState {
         self.base = base
         self.target = target
         self.runner = runner
+        core.open(
+            base: HeadlessComparisonSide(id: base.id, title: base.title),
+            target: HeadlessComparisonSide(id: target.id, title: target.title)
+        )
         loadCommits()
         loadChanges()
     }
 
     /// 结束比较并取消全部读取，重置全部搜索状态与未过滤提交缓存。
     func close() {
-        generation += 1
-        commitsGeneration += 1
-
         for task in tasks {
             task.cancel()
         }
@@ -153,8 +202,7 @@ final class RevisionComparisonState {
         commitTasks = []
         searchTask?.cancel()
         searchTask = nil
-        contributorsTask?.cancel()
-        contributorsTask = nil
+        core.close()
 
         base = nil
         target = nil
@@ -166,62 +214,33 @@ final class RevisionComparisonState {
         changes = []
         isLoadingChanges = false
         failure = nil
-        expandedPaths = []
         fileSelection = ChangesetFileSelection()
-        selectedCommitIDs = []
         diffs = [:]
         diffFailures = [:]
         searchConditions = []
         searchScope = .message
-        query = HistoryQuery()
-        fileSearchKind = nil
-        fileSearchText = ""
+
+        withEngineSync {
+            expandedPaths = []
+            selectedCommitIDs = []
+            query = HistoryQuery()
+            fileSearchKind = nil
+            fileSearchText = ""
+        }
     }
 
     /// 列表滚到底时读取下一页提交。
     func loadCommits() {
-        guard !isLoadingCommits, let comparison else {
+        guard let runner, let ticket = core.prepareLoadCommits(query: query) else {
             return
         }
 
-        let request = generation
-        let commitRequest = commitsGeneration
-        let offset = commits.count
-        let activeQuery = query
         isLoadingCommits = true
 
         let task = Task { @MainActor [weak self] in
-            do {
-                let page = try await comparison.commits(offset: offset, query: activeQuery)
-
-                guard
-                    let self,
-                    generation == request,
-                    commitsGeneration == commitRequest,
-                    !Task.isCancelled
-                else {
-                    return
-                }
-
-                commits += page.commits
-                hasMoreCommits = page.hasMore
-
-                if !activeQuery.isSearching {
-                    unfilteredCommits = commits
-                }
-            } catch {
-                self?.reportCommit(error, request: request, commitRequest: commitRequest)
+            if let self {
+                await performLoadCommits(runner: runner, ticket: ticket)
             }
-
-            guard
-                let self,
-                generation == request,
-                commitsGeneration == commitRequest
-            else {
-                return
-            }
-
-            isLoadingCommits = false
         }
 
         commitTasks.append(task)
@@ -229,39 +248,14 @@ final class RevisionComparisonState {
 
     /// 展开文件时才读取它的补丁；放行大 Diff 只影响这个文件。
     func loadDiff(_ path: String, showLarge: Bool = false) {
-        guard
-            showLarge || diffs[path] == nil,
-            let comparison,
-            let file = changes.first(where: { $0.path == path })
-        else { return }
+        guard let runner, let ticket = core.prepareLoadDiff(path: path, showLarge: showLarge) else {
+            return
+        }
 
-        let request = (generation, diffGeneration)
-        let settings = EngineSettings.load(from: persistence)
-        let options = settings.diffOptions
-        let threshold = settings.diffWarningKilobytes
         diffFailures[path] = nil
 
         track { [weak self] in
-            do {
-                let diff = try await comparison.diff(
-                    of: file,
-                    options: options,
-                    warningKilobytes: threshold,
-                    showLarge: showLarge
-                )
-
-                guard let self, (generation, diffGeneration) == request else {
-                    return
-                }
-
-                diffs[path] = diff
-            } catch {
-                guard let self, (generation, diffGeneration) == request, !Task.isCancelled else {
-                    return
-                }
-
-                diffFailures[path] = CoreFailure(error: error, opening: false, location: runner?.location)
-            }
+            await self?.performLoadDiff(path: path, runner: runner, ticket: ticket)
         }
     }
 }
@@ -269,41 +263,26 @@ final class RevisionComparisonState {
 // MARK: - Actions
 
 extension RevisionComparisonState {
-    /// 当前两侧对应的比较服务。
-    var comparison: RevisionComparison? {
-        guard let runner, let base, let target else {
-            return nil
-        }
-
-        return RevisionComparison(runner: runner, base: base.id, target: target.id)
-    }
-
     /// 上下文行数或忽略空白改变后丢弃已读的补丁，重新读取展开的文件。
     func reloadDiffs() {
-        diffGeneration += 1
         diffs = [:]
         diffFailures = [:]
 
-        for path in expandedPaths {
+        for path in core.reloadDiffs() {
             loadDiff(path)
         }
     }
 
     /// 全部展开时逐个读取可见文件补丁，全部收起不丢弃已读的补丁；文件搜索生效时仅操作当前可见文件。
     func expandAll(_ expanded: Bool) {
-        let files = filteredChanges
-        let paths = Set(files.map(\.path))
+        let pathsToLoad = core.expandAll(expanded)
 
-        if hasActiveFileSearch {
-            expandedPaths = expanded ? expandedPaths.union(paths) : expandedPaths.subtracting(paths)
-        } else {
-            expandedPaths = expanded ? paths : []
+        withEngineSync {
+            expandedPaths = core.expandedPaths
         }
 
-        if expanded {
-            for file in files {
-                loadDiff(file.path)
-            }
+        for path in pathsToLoad {
+            loadDiff(path)
         }
     }
 
@@ -319,13 +298,12 @@ extension RevisionComparisonState {
 
     /// 取消进行中的提交分页并清空提交列表状态，供搜索重载前复位。
     func resetCommitsForReload() {
-        commitsGeneration += 1
-
         for task in commitTasks {
             task.cancel()
         }
 
         commitTasks = []
+        core.resetCommitsForReload()
         commits = []
         hasMoreCommits = false
         isLoadingCommits = false
@@ -336,62 +314,207 @@ extension RevisionComparisonState {
 // MARK: - Private
 
 extension RevisionComparisonState {
-    /// 读取全部改动；文件数不超过自动展开阈值时全部展开。
-    private func loadChanges() {
-        guard let comparison else {
-            return
-        }
+    /// 在抑制 `didSet` 回写的上下文中同步引擎状态。
+    private func withEngineSync(_ action: () -> Void) {
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = false }
+        action()
+    }
 
-        let request = generation
-        isLoadingChanges = true
+    /// 异步执行比较提交分页读取并同步状态。
+    private func performLoadCommits(
+        runner: GitRunner,
+        ticket: HeadlessComparisonCommitsTicket
+    ) async {
+        let core = core
 
-        track { [weak self] in
-            do {
-                let files = try await comparison.changes()
-
-                guard let self, generation == request else {
-                    return
-                }
-
-                changes = files
-
-                let threshold = persistence.integer(forKey: "historyAutoExpand") ?? 0
-
-                if threshold > 0, files.count <= threshold {
-                    expandAll(true)
-                }
-            } catch {
-                self?.report(error, request: request)
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.prepareCommitsRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
             }
 
-            guard let self, generation == request else {
+            guard !Task.isCancelled else {
+                _ = core.failCommitsRead(ticket: ticket)
                 return
             }
 
+            let outcome = core.commitCommitsRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            if outcome.replacesExisting {
+                commits = outcome.commits
+            } else {
+                commits += outcome.commits
+            }
+
+            hasMoreCommits = outcome.hasMoreCommits
+
+            if outcome.updatesUnfiltered {
+                unfilteredCommits = commits
+            }
+
+            isLoadingCommits = false
+        } catch {
+            let shouldReport = core.failCommitsRead(ticket: ticket)
+
+            if shouldReport {
+                let cancelled = Task.isCancelled
+                    || error is CancellationError
+                    || ((error as? GitError)?.isCancelled ?? false)
+
+                if !cancelled {
+                    failure = CoreFailure(
+                        error: error,
+                        opening: false,
+                        location: runner.location
+                    )
+                }
+
+                isLoadingCommits = false
+            }
+        }
+    }
+
+    /// 异步执行单文件补丁读取并同步状态。
+    private func performLoadDiff(
+        path: String,
+        runner: GitRunner,
+        ticket: HeadlessComparisonDiffTicket
+    ) async {
+        let core = core
+
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.prepareDiffRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failDiffRead(ticket: ticket)
+                return
+            }
+
+            let diff = try core.commitDiffRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            if let diff {
+                diffs[path] = diff
+            }
+        } catch {
+            let shouldReport = core.failDiffRead(ticket: ticket)
+
+            if shouldReport {
+                let cancelled = Task.isCancelled
+                    || error is CancellationError
+                    || ((error as? GitError)?.isCancelled ?? false)
+
+                if !cancelled {
+                    diffFailures[path] = CoreFailure(
+                        error: error,
+                        opening: false,
+                        location: runner.location
+                    )
+                }
+            }
+        }
+    }
+
+    /// 读取全部改动；文件数不超过自动展开阈值时全部展开。
+    private func loadChanges() {
+        guard let runner, let ticket = core.prepareLoadChanges() else {
+            return
+        }
+
+        isLoadingChanges = true
+
+        track { [weak self] in
+            await self?.performLoadChanges(runner: runner, ticket: ticket)
+        }
+    }
+
+    /// 异步执行全部改动文件读取并同步自动展开状态。
+    private func performLoadChanges(
+        runner: GitRunner,
+        ticket: HeadlessComparisonChangesTicket
+    ) async {
+        let core = core
+
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.prepareChangesRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failChangesRead(ticket: ticket)
+                return
+            }
+
+            let outcome = core.commitChangesRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            changes = outcome.changes
             isLoadingChanges = false
+
+            if !outcome.autoExpandPaths.isEmpty {
+                withEngineSync {
+                    expandedPaths = outcome.expandedPaths
+                }
+
+                for path in outcome.autoExpandPaths {
+                    loadDiff(path)
+                }
+            }
+        } catch {
+            let shouldReport = core.failChangesRead(ticket: ticket)
+
+            if shouldReport {
+                let cancelled = Task.isCancelled
+                    || error is CancellationError
+                    || ((error as? GitError)?.isCancelled ?? false)
+
+                if !cancelled {
+                    failure = CoreFailure(
+                        error: error,
+                        opening: false,
+                        location: runner.location
+                    )
+                }
+
+                isLoadingChanges = false
+            }
         }
     }
 
     /// 登记改动与补丁读取任务，关闭比较时一起取消。
     private func track(_ operation: @escaping @MainActor () async -> Void) {
         tasks.append(Task { await operation() })
-    }
-
-    /// 提交分页读取失败保留可复制的诊断；被取消或已过期的请求不报告。
-    private func reportCommit(_ error: Error, request: Int, commitRequest: Int) {
-        guard generation == request, commitsGeneration == commitRequest, !Task.isCancelled else {
-            return
-        }
-
-        failure = CoreFailure(error: error, opening: false, location: runner?.location)
-    }
-
-    /// 改动读取失败保留可复制的诊断；被取消或已过期的请求不报告。
-    private func report(_ error: Error, request: Int) {
-        guard generation == request, !Task.isCancelled else {
-            return
-        }
-
-        failure = CoreFailure(error: error, opening: false, location: runner?.location)
     }
 }

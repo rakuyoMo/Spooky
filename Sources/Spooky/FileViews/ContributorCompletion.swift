@@ -59,12 +59,21 @@ struct ContributorSuggestion: Identifiable, Equatable {
     /// 所属的分组；不分组的建议为 nil。
     var group: Group? = nil
 
-    /// 分组与文字合起来是身份，同一个人可以同时是作者与提交人。
+    /// 组与文字合起来是身份，同一个人可以同时是作者与提交人。
     var id: String { (group.map { "\($0)" } ?? "") + "\n" + text }
 
-    /// 按 “姓名 <邮箱>” 匹配查询：查询的字符按顺序出现即命中，忽略大小写与变音符号；保持贡献者传入的顺序。
-    ///
-    /// 同名有多个邮箱时，只写姓名的一条排在这个姓名的第一条之前，选它会匹配全部邮箱。
+    /// 从无头引擎补全建议构造界面条目。
+    static func fromHeadless(_ headless: HeadlessContributorSuggestion, group: Group? = nil) -> Self {
+        Self(
+            text: headless.text,
+            name: headless.name,
+            email: headless.email,
+            showsAvatar: headless.showsAvatar,
+            group: group
+        )
+    }
+
+    /// 按 “姓名 <邮箱>” 匹配查询：委托 Rust 核心按顺序与变音折叠规则匹配，并保持贡献者传入顺序。
     ///
     /// - Parameters:
     ///   - query: 搜索框的输入。
@@ -75,32 +84,9 @@ struct ContributorSuggestion: Identifiable, Equatable {
         in contributors: [FileContributor],
         group: Group? = nil
     ) -> [Self] {
-        let needle = fold(query.trimmingCharacters(in: .whitespaces))
-
-        guard !needle.isEmpty else {
-            return []
+        HeadlessHistorySearchSuggestions.matchContributors(query, in: contributors).map {
+            Self.fromHeadless($0, group: group)
         }
-
-        let emailCounts = Dictionary(grouping: contributors, by: \.name).mapValues(\.count)
-        var named: Set<String> = []
-        var suggestions: [Self] = []
-
-        for contributor in contributors {
-            let text = contributor.name + " <" + contributor.email + ">"
-
-            guard isSubsequence(needle, of: fold(text)) else {
-                continue
-            }
-
-            // 同名的第一条之前插入只写姓名的一条
-            if emailCounts[contributor.name, default: 0] > 1, named.insert(contributor.name).inserted {
-                suggestions.append(Self(text: contributor.name, name: contributor.name, email: nil, group: group))
-            }
-
-            suggestions.append(Self(text: text, name: contributor.name, email: contributor.email, group: group))
-        }
-
-        return suggestions
     }
 
     /// 提交说明的建议：标题包含查询（忽略大小写与变音符号）即命中，按传入的顺序，相同的标题只列一次。
@@ -135,11 +121,6 @@ struct ContributorSuggestion: Identifiable, Equatable {
             showsAvatar: false,
             group: group
         )
-    }
-
-    /// 比较用的写法：忽略大小写与变音符号。
-    private static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
     /// needle 的字符是否按顺序出现在 haystack 里。

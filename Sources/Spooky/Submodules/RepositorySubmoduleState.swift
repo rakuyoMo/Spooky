@@ -1,14 +1,19 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - RepositorySubmoduleState
 
-/// 一个仓库窗口的子模块清单、各子模块的工作区概况与父仓库位置；过期请求的结果不能倒灌。
+/// 一个仓库窗口的子模块清单、各子模块的工作区概况与父仓库位置：薄 `@Observable` 桥接至无头 ``HeadlessSubmoduleStateEngine``。
 @MainActor
 @Observable
 final class RepositorySubmoduleState {
+    /// 底层无头子模块状态机。
+    @ObservationIgnored
+    let core: HeadlessSubmoduleStateEngine
+
     /// 最近一次读取的子模块，按路径排序。
     private(set) var items: [Submodule] = []
 
@@ -28,7 +33,9 @@ final class RepositorySubmoduleState {
     private(set) var failure: CoreFailure? = nil
 
     /// 子模块详情里显示的子模块路径。
-    var selectedPath: String? = nil
+    var selectedPath: String? = nil {
+        didSet { core.setSelectedPath(selectedPath) }
+    }
 
     /// 刚结束的写操作改动了指针、还没有更新的已初始化子模块，写入结束后询问是否更新。
     @ObservationIgnored
@@ -40,9 +47,6 @@ final class RepositorySubmoduleState {
 
     /// 清单与概况的读取任务。
     private var task: Task<Void, Never>? = nil
-
-    /// 请求代数，写入或关闭后递增，旧请求的结果被丢弃。
-    private var generation = 0
 
     /// 清单与概况的读取记进的 Activity 列表，由会话设成它自己的列表。
     @ObservationIgnored
@@ -58,111 +62,100 @@ final class RepositorySubmoduleState {
         items.filter(\.isInitialized)
     }
 
-    /// 各已检出子模块的概况与可以检出的版本，并发读取；单个子模块读取失败时不显示它的徽标与版本。
-    private nonisolated static func details(
-        of submodules: [Submodule],
-        service: RepositorySubmodules
-    ) async -> [String: (summary: SubmoduleSummary?, revisions: [SubmoduleRevision]?)] {
-        await withTaskGroup(of: (String, SubmoduleSummary?, [SubmoduleRevision]?).self) { group in
-            for submodule in submodules where submodule.isValid && submodule.isPopulated {
-                group.addTask {
-                    async let summary = try? service.summary(of: submodule)
-                    async let revisions = try? service.revisions(of: submodule)
-                    return (submodule.path, await summary, await revisions)
-                }
-            }
-
-            var details: [String: (summary: SubmoduleSummary?, revisions: [SubmoduleRevision]?)] = [:]
-
-            for await (path, summary, revisions) in group {
-                details[path] = (summary, revisions)
-            }
-
-            return details
-        }
+    /// 正在运行的读取任务，退出前等待它们结束。
+    var activeTasks: [Task<Void, Never>] {
+        [task].compactMap { $0 }
     }
 
-    /// 读取清单、父仓库位置与已检出子模块的概况；记录时写出子模块与上一次记录相比的增减。
-    ///
-    /// - Parameters:
-    ///   - activities: 读取记进的 Activity 列表。
-    ///   - records: 是否记进 Activity。
-    /// - Returns: 子模块、父仓库位置与各已检出子模块的概况和可以检出的版本。
-    private static func load(
-        runner: GitRunner,
-        activities: RepositoryActivities,
-        records: Bool
-    ) async throws -> (
-        submodules: [Submodule],
-        superproject: String?,
-        details: [String: (summary: SubmoduleSummary?, revisions: [SubmoduleRevision]?)]
-    ) {
-        let location = runner.location
-        let service = RepositorySubmodules(runner: runner)
-
-        return try await activities.recordRead(
-            [.read(.submodules)],
-            in: location,
-            records: records,
-            results: { loaded in
-                let items = ActivityInventory.submodules(
-                    loaded.submodules,
-                    summaries: loaded.details.compactMapValues(\.summary)
-                )
-                let counts = await activities.changes(of: .submodules, items: items, in: location)
-
-                return [.readChanges(counts)]
-            }
-        ) {
-            async let listed = service.list()
-            async let parent = service.superproject()
-
-            let submodules = try await listed
-            let superproject = try? await parent
-            let details = await Self.details(of: submodules, service: service)
-
-            return (submodules, superproject, details)
-        }
+    /// 创建子模块状态桥接；会话场景注入句柄共享的无头子模块状态机。
+    init(core: HeadlessSubmoduleStateEngine = HeadlessSubmoduleStateEngine()) {
+        self.core = core
     }
 
     /// 读取清单、父仓库位置与已检出子模块的概况；正在读取时不重复发起。
     ///
     /// - Parameter records: 是否记进 Activity；自动刷新引起的重读不记。
     func refresh(runner: GitRunner, records: Bool = true) {
-        guard task == nil else { return }
-
-        let request = generation
-        let activities = activities
+        guard let ticket = core.beginRefresh() else { return }
 
         task = Task { [weak self] in
-            do {
-                let (submodules, superproject, details) = try await Self.load(
-                    runner: runner,
-                    activities: activities,
-                    records: records
-                )
+            await self?.performRefresh(runner: runner, ticket: ticket, records: records)
+        }
+    }
 
-                guard let self, generation == request, !Task.isCancelled else { return }
+    /// 异步执行子模块刷新并在主线程同步结果与活动记录。
+    private func performRefresh(
+        runner: GitRunner,
+        ticket: HeadlessSubmoduleRefreshTicket,
+        records: Bool
+    ) async {
+        let core = core
+        let activities = activities
+        let location = runner.location
 
-                items = submodules
-                summaries = details.compactMapValues(\.summary)
-                revisions = details.compactMapValues(\.revisions)
-                self.superproject = superproject
-                failure = nil
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else { return }
-                failure = CoreFailure(error: error, opening: false, location: runner.location)
+        do {
+            let prepared = try await activities.recordRead(
+                [.read(.submodules)],
+                in: location,
+                records: records,
+                results: { loaded in
+                    let items = ActivityInventory.submodules(
+                        loaded.items,
+                        summaries: loaded.summaries
+                    )
+                    let counts = await activities.changes(of: .submodules, items: items, in: location)
+
+                    return [.readChanges(counts)]
+                }
+            ) {
+                try await runner.withHistoryFFI { ffiRunner, token in
+                    try await core.prepareRefreshRead(
+                        runner: ffiRunner,
+                        ticket: ticket,
+                        cancelToken: token
+                    )
+                }
             }
 
-            guard let self, generation == request else { return }
-            isLoaded = true
-            task = nil
+            guard !Task.isCancelled else {
+                _ = core.failRefreshRead(ticket: ticket, cancelled: true)
+                return
+            }
+
+            let outcome = core.commitRefreshRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else { return }
+
+            items = outcome.items
+            summaries = outcome.summaries
+            revisions = outcome.revisions
+            superproject = outcome.superproject
+            failure = nil
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            let stillValid = core.failRefreshRead(ticket: ticket, cancelled: cancelled)
+
+            guard stillValid, core.isGenerationCurrent(ticket.generation), !cancelled else { return }
+
+            failure = CoreFailure(error: error, opening: false, location: runner.location)
         }
+
+        guard core.isGenerationCurrent(ticket.generation) else { return }
+
+        isLoaded = true
+        task = nil
     }
 
     /// 写入前取消读取，避免旧清单在写入后覆盖新快照。
     func suspend() {
-        generation += 1
+        core.suspend()
         task?.cancel()
         task = nil
     }
@@ -170,6 +163,7 @@ final class RepositorySubmoduleState {
     /// 关闭仓库时清除全部快照。
     func close() {
         suspend()
+        core.close()
         items = []
         summaries = [:]
         revisions = [:]

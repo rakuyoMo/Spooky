@@ -24,6 +24,14 @@ use crate::working_copy::{
 };
 
 use super::FfiEngineRepositoryLocation;
+use super::extension_states::{
+    FfiReflogStateEngine, FfiStashStateEngine, FfiSubmoduleStateEngine, FfiWorktreeStateEngine,
+};
+use super::file_views_states::{FfiFileContentStateEngine, FfiFileHistoryStateEngine};
+use super::history_state_engine::FfiHistoryStateEngine;
+use super::history_states::{
+    FfiCommitSignatureEngine, FfiHistorySearchSuggestionsEngine, FfiRevisionComparisonEngine,
+};
 use super::operation::{
     FfiConflictSideLabel, FfiOperationDescriptor, FfiSvnOperation, FfiWorkspaceProgressDescriptor,
 };
@@ -138,6 +146,75 @@ pub enum FfiRepositoryEngineEvent {
         epoch: u64,
     },
 
+    /// 双版本比较状态、提交列表或变更集已更新。
+    RevisionComparisonUpdated {
+        /// 比较状态修订号。
+        revision: u64,
+
+        /// 已加载的提交数量。
+        commit_count: u64,
+    },
+
+    /// 历史列表状态、分页或引用快照已更新。
+    HistoryUpdated {
+        /// 历史状态修订号。
+        revision: u64,
+
+        /// 已加载的提交数量。
+        commit_count: u64,
+    },
+
+    /// 文件历史列表、筛选或详情状态已更新。
+    FileHistoryUpdated {
+        /// 文件历史状态修订号。
+        revision: u64,
+
+        /// 已加载的提交数量。
+        commit_count: u64,
+    },
+
+    /// 文件原文、Blame 或贡献者状态已更新。
+    FileContentUpdated {
+        /// 文件内容状态修订号。
+        revision: u64,
+    },
+
+    /// 储藏列表或详情状态已更新。
+    StashesUpdated {
+        /// 储藏状态修订号。
+        revision: u64,
+
+        /// 当前储藏条数。
+        count: u64,
+    },
+
+    /// 引用日志列表状态已更新。
+    ReflogUpdated {
+        /// 引用日志状态修订号。
+        revision: u64,
+
+        /// 已加载的引用日志条数。
+        entry_count: u64,
+    },
+
+    /// 子模块清单或概况状态已更新。
+    SubmodulesUpdated {
+        /// 子模块状态修订号。
+        revision: u64,
+
+        /// 当前子模块条数。
+        count: u64,
+    },
+
+    /// 工作树清单状态已更新。
+    WorktreesUpdated {
+        /// 工作树状态修订号。
+        revision: u64,
+
+        /// 当前工作树条数。
+        count: u64,
+    },
+
     /// 仓库引擎句柄已分离当前仓库或显式关闭。
     Closed {
         /// 递增后的会话代次。
@@ -217,6 +294,59 @@ impl From<RepositoryEngineEvent> for FfiRepositoryEngineEvent {
             RepositoryEngineEvent::PollRefreshRequested { generation, epoch } => {
                 Self::PollRefreshRequested { generation, epoch }
             }
+
+            RepositoryEngineEvent::RevisionComparisonUpdated {
+                revision,
+                commit_count,
+            } => Self::RevisionComparisonUpdated {
+                revision,
+                commit_count: commit_count as u64,
+            },
+
+            RepositoryEngineEvent::HistoryUpdated {
+                revision,
+                commit_count,
+            } => Self::HistoryUpdated {
+                revision,
+                commit_count: commit_count as u64,
+            },
+
+            RepositoryEngineEvent::FileHistoryUpdated {
+                revision,
+                commit_count,
+            } => Self::FileHistoryUpdated {
+                revision,
+                commit_count: commit_count as u64,
+            },
+
+            RepositoryEngineEvent::FileContentUpdated { revision } => {
+                Self::FileContentUpdated { revision }
+            }
+
+            RepositoryEngineEvent::StashesUpdated { revision, count } => Self::StashesUpdated {
+                revision,
+                count: count as u64,
+            },
+
+            RepositoryEngineEvent::ReflogUpdated {
+                revision,
+                entry_count,
+            } => Self::ReflogUpdated {
+                revision,
+                entry_count: entry_count as u64,
+            },
+
+            RepositoryEngineEvent::SubmodulesUpdated { revision, count } => {
+                Self::SubmodulesUpdated {
+                    revision,
+                    count: count as u64,
+                }
+            }
+
+            RepositoryEngineEvent::WorktreesUpdated { revision, count } => Self::WorktreesUpdated {
+                revision,
+                count: count as u64,
+            },
 
             RepositoryEngineEvent::Closed { generation } => Self::Closed { generation },
         }
@@ -1384,5 +1514,55 @@ impl FfiRepositoryEngineHandle {
     /// 判断本机仓库当前是否可执行指定 `git-svn` 远端操作。
     pub fn can_use_svn(&self, operation: FfiSvnOperation, remote: String) -> bool {
         self.inner.can_use_svn(operation.into(), &remote)
+    }
+
+    /// 返回当前窗口绑定的历史与文件历史搜索补全缓存引擎句柄。
+    pub fn suggestions(&self) -> Arc<FfiHistorySearchSuggestionsEngine> {
+        FfiHistorySearchSuggestionsEngine::from_core(Arc::clone(&self.inner.suggestions))
+    }
+
+    /// 返回当前窗口绑定的提交签名校验状态机句柄。
+    pub fn signatures(&self) -> Arc<FfiCommitSignatureEngine> {
+        FfiCommitSignatureEngine::from_core(Arc::clone(&self.inner.signatures))
+    }
+
+    /// 返回当前窗口绑定的仓库历史列表与提交详情状态机句柄。
+    pub fn history(&self) -> Arc<FfiHistoryStateEngine> {
+        FfiHistoryStateEngine::from_core(Arc::clone(&self.inner.history))
+    }
+
+    /// 返回当前窗口绑定的双版本比较状态机句柄。
+    pub fn comparison(&self) -> Arc<FfiRevisionComparisonEngine> {
+        FfiRevisionComparisonEngine::from_core(Arc::clone(&self.inner.comparison))
+    }
+
+    /// 返回当前窗口绑定的文件历史无头状态机句柄。
+    pub fn file_history(&self) -> Arc<FfiFileHistoryStateEngine> {
+        FfiFileHistoryStateEngine::from_core(Arc::clone(&self.inner.file_history))
+    }
+
+    /// 返回当前窗口绑定的文件原文与 Blame 无头状态机句柄。
+    pub fn file_content(&self) -> Arc<FfiFileContentStateEngine> {
+        FfiFileContentStateEngine::from_core(Arc::clone(&self.inner.file_content))
+    }
+
+    /// 返回当前窗口绑定的储藏列表与详情无头状态机句柄。
+    pub fn stashes(&self) -> Arc<FfiStashStateEngine> {
+        FfiStashStateEngine::from_core(Arc::clone(&self.inner.stashes))
+    }
+
+    /// 返回当前窗口绑定的引用日志无头状态机句柄。
+    pub fn reflog(&self) -> Arc<FfiReflogStateEngine> {
+        FfiReflogStateEngine::from_core(Arc::clone(&self.inner.reflog))
+    }
+
+    /// 返回当前窗口绑定的子模块清单与概况无头状态机句柄。
+    pub fn submodules(&self) -> Arc<FfiSubmoduleStateEngine> {
+        FfiSubmoduleStateEngine::from_core(Arc::clone(&self.inner.submodules))
+    }
+
+    /// 返回当前窗口绑定的工作树清单无头状态机句柄。
+    pub fn worktrees(&self) -> Arc<FfiWorktreeStateEngine> {
+        FfiWorktreeStateEngine::from_core(Arc::clone(&self.inner.worktrees))
     }
 }

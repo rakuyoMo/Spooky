@@ -16,16 +16,13 @@ extension RepositorySession {
 
     /// 为签名存储绑定当前仓库的提交与标签签名校验器。
     func bindSignatures(for runner: GitRunner) {
-        signatures.bind(
-            commitVerifier: { try await RepositoryHistory(runner: runner).signatures(of: $0) },
-            tagVerifier: { try await RepositoryReferences(runner: runner).signature(ofTag: $0) }
-        )
+        signatures.bind(runner: runner)
     }
 
     /// 清空并解除签名存储对当前仓库的绑定。
     func clearSignatures() {
         signatures.reset()
-        signatures.bind(commitVerifier: nil, tagVerifier: nil)
+        signatures.bind(runner: nil)
     }
 
     /// 校验分支名称是否符合 Git 引用规则。

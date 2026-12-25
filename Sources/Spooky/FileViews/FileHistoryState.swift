@@ -1,24 +1,20 @@
 import Foundation
 import Observation
+import SpookyCoreBindings
+import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
-
-// MARK: - FileHistoryDetailMode
-
-/// 文件历史详情显示所选提交里这个文件的补丁，还是该版本的原文。
-enum FileHistoryDetailMode: Hashable {
-    /// 与第一父提交比较的只读补丁。
-    case diff
-
-    /// 该版本的文件原文。
-    case raw
-}
 
 // MARK: - FileHistoryState
 
-/// 一个文件的提交时间线、筛选条件与所选提交的详情，过期请求不能覆盖新的结果。
+/// 一个文件的提交时间线、筛选条件与所选提交的详情：薄 `@Observable` 桥接至无头 ``HeadlessFileHistoryStateEngine``。
 @MainActor
 @Observable
 final class FileHistoryState {
+    /// 底层无头文件历史状态机。
+    @ObservationIgnored
+    let core: HeadlessFileHistoryStateEngine
+
     /// 当前查看的文件，使用树中存储的形式；没有打开文件时为 nil。
     private(set) var path: String? = nil
 
@@ -46,21 +42,36 @@ final class FileHistoryState {
     /// 搜索框的匹配范围。
     var scope = FileHistoryFilter.Scope.message {
         didSet {
-            if scope != oldValue { reload() }
+            guard !isSyncingFromEngine, scope != oldValue else {
+                return
+            }
+
+            core.setScope(scope)
+            reload()
         }
     }
 
     /// 时间线中选中的提交。
     var selectedID: String? = nil {
         didSet {
-            if selectedID != oldValue { loadDetail() }
+            guard !isSyncingFromEngine, selectedID != oldValue else {
+                return
+            }
+
+            core.setSelectedID(selectedID)
+            loadDetail()
         }
     }
 
     /// 详情显示补丁还是原文。
     var detailMode = FileHistoryDetailMode.diff {
         didSet {
-            if detailMode != oldValue { loadDetail() }
+            guard !isSyncingFromEngine, detailMode != oldValue else {
+                return
+            }
+
+            core.setDetailMode(detailMode)
+            loadDetail()
         }
     }
 
@@ -80,6 +91,7 @@ final class FileHistoryState {
     @ObservationIgnored
     var persistence: any PersistencePort = UserDefaultsPersistence() {
         didSet {
+            core.setPersistence(persistence)
             directory.persistence = persistence
         }
     }
@@ -93,19 +105,16 @@ final class FileHistoryState {
     /// 时间线固定的起点；HEAD 移动后才重读。
     private(set) var head: String? = nil
 
-    /// 打开文件后是否已按 HEAD 确定了树中存储的路径形式。
-    private var resolvedPath = false
-
-    /// 关闭、重读或换文件时变更代数，阻止旧结果回写。
-    var generation = 0
-
     /// 第一页与计数的读取任务。
+    @ObservationIgnored
     private var pageTask: Task<Void, Never>? = nil
 
     /// 详情的读取任务。
+    @ObservationIgnored
     var detailTask: Task<Void, Never>? = nil
 
     /// 搜索框输入的延迟任务。
+    @ObservationIgnored
     var searchTask: Task<Void, Never>? = nil
 
     /// 时间线与详情的读取记进的 Activity 列表，由会话设成它自己的列表。
@@ -113,22 +122,22 @@ final class FileHistoryState {
     var activities = RepositoryActivities()
 
     /// 当前目录详情的逐文件结果，与单文件详情互斥。
-    let directory = FileHistoryDirectoryState()
+    let directory: FileHistoryDirectoryState
 
     /// 当前目标路径下按提交哈希缓存的不可变对象能力。
     var targets: [String: FileHistoryTarget] = [:]
 
     /// 时间线可见行的类型读取任务。
+    @ObservationIgnored
     var targetTasks: [String: Task<Void, Never>] = [:]
 
     /// 目录比较的准备任务，换目标或关闭时取消。
+    @ObservationIgnored
     var comparisonTask: Task<Void, Never>? = nil
 
-    /// 当前详情请求身份，隔离同一提交的重试。
-    var detailRequest = UUID()
-
-    /// 自动刷新衍生的读取不触发交互。
-    var recordsReads = true
+    /// 正在从无头引擎回写镜像字段，抑制 `didSet` 循环同步。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
 
     /// 当前选中的提交记录。
     var selectedCommit: HistoryCommit? {
@@ -142,34 +151,37 @@ final class FileHistoryState {
 
     /// 所选提交里这个文件的纯值补丁描述符，不含平台视图类型；没有选中提交时为空。
     var detailDescriptor: CommitFileDiffDescriptor? {
-        guard let commit = selectedCommit, let path else {
-            return nil
-        }
+        core.detailDescriptor
+    }
 
-        return CommitFileDiffDescriptor(commit: commit.id, file: RepositoryFileViews.change(of: path))
+    /// 创建文件历史状态，仓库会话复用引擎句柄持有的文件历史状态机。
+    init(core: HeadlessFileHistoryStateEngine = HeadlessFileHistoryStateEngine()) {
+        self.core = core
+        core.setPersistence(persistence)
+        directory = FileHistoryDirectoryState(core: core.directory, persistence: persistence)
     }
 
     /// 打开一个文件的历史，从当前 HEAD 开始读取；条件与选择都重置。
     func open(_ path: String, head: String?, runner: GitRunner) {
         close()
         self.runner = runner
+        let outcome = core.open(path, head: head)
         self.head = head
         self.path = path
-        reload()
+        applyReloadPrepare(outcome)
     }
 
     /// 刷新后的 HEAD 与时间线的起点不同时重读，轮询不打断翻页或选择。
     ///
     /// - Parameter records: 重读的时间线与详情是否记进 Activity，与引起它的刷新相同。
     func update(head: String?, records: Bool = true) {
-        guard path != nil, head != self.head else {
+        guard let outcome = core.update(head: head, records: records) else {
             return
         }
 
         self.head = head
-        resolvedPath = false
         isSubmodule = false
-        reload(records: records, refreshing: true)
+        applyReloadPrepare(outcome)
     }
 
     /// 按当前条件读取第一页与总数，仍在结果中的提交保持选中。
@@ -178,155 +190,53 @@ final class FileHistoryState {
     ///   - records: 第一页、总数与随后重读的详情是否记进 Activity；自动刷新引起的重读不记。
     ///   - refreshing: HEAD 移动引起的重读：已显示的时间线与详情保留到新的读完，至少读回已加载的条数；读取在后台进行，不显示进度。
     func reload(records: Bool = true, refreshing: Bool = false) {
-        // 刷新时只取消时间线的读取，已显示的时间线、详情与各行的对象能力都保留
-        if refreshing {
-            pageTask?.cancel()
-            pageTask = nil
-        } else {
-            cancelTasks()
-            commits = []
-            totalCount = nil
-            hasMore = false
-        }
-
-        recordsReads = records
-        failure = nil
-        isLoading = false
-        isRefreshingCommits = false
-
-        guard let path, let runner else {
-            return
-        }
-
-        // 仓库还没有提交时没有历史
-        guard let head else {
-            commits = []
-            totalCount = 0
-            selectedID = nil
-            return
-        }
-
-        let request = generation
-        let filter = filter
-        let resolve = !resolvedPath
-        let activities = activities
-        let limit = max(pageSize, refreshing ? commits.count : 0)
-        isLoading = true
-        isRefreshingCommits = refreshing
-
-        pageTask = Task { [weak self] in
-            do {
-                let views = RepositoryFileViews(runner: runner)
-                let (path, entry) = try await FileHistoryTarget.resolvePath(path, head: head, views: views, resolve: resolve)
-                let root = try await Self.root(for: filter, head: head, runner: runner)
-                let result = try await Self.firstPage(
-                    of: path,
-                    from: root,
-                    filter: filter,
-                    limit: limit,
-                    views: views,
-                    activity: (activities, records)
-                )
-
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                apply(result, path: path, submodule: entry?.isSubmodule, records: records)
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                failure = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard let self, generation == request, !Task.isCancelled else {
-                return
-            }
-
-            isLoading = false
-            isRefreshingCommits = false
-        }
+        let outcome = core.prepareReload(records: records, refreshing: refreshing)
+        applyReloadPrepare(outcome)
     }
 
     /// 列表请求最后一行时续载下一页；按提交哈希筛选时只有一条。
     func loadNextPage() {
-        guard
-            !isLoading, hasMore,
-            let path, let runner, let head,
-            scope != .hash || filter.trimmedText.isEmpty
-        else { return }
+        guard let runner, let ticket = core.prepareNextPage() else {
+            return
+        }
 
-        let request = generation
-        let filter = filter
-        let offset = commits.count
-        let activities = activities
-        let limit = pageSize
         isLoading = true
 
         pageTask = Task { [weak self] in
-            do {
-                let page = try await Self.recordPage(
-                    in: runner.location,
-                    activities: activities,
-                    records: true
-                ) {
-                    try await RepositoryFileViews(runner: runner).page(
-                        of: path,
-                        from: head,
-                        filter: filter,
-                        offset: offset,
-                        limit: limit
-                    )
-                }
-
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                commits += page.commits
-                hasMore = page.hasMore
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                failure = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard let self, generation == request, !Task.isCancelled else {
-                return
-            }
-
-            isLoading = false
+            await self?.performNextPage(ticket: ticket, runner: runner)
         }
     }
 
     /// 关闭文件历史，清除全部结果与条件。
     func close() {
-        cancelTasks()
+        cancelLocalTasks()
         searchTask?.cancel()
         searchTask = nil
-        detailTask?.cancel()
-        detailTask = nil
-        targets = [:]
         comparisonTask?.cancel()
         comparisonTask = nil
-        path = nil
+
+        core.close()
+        directory.resetMirrorFromEngine()
+
+        targets = [:]
         runner = nil
+        path = nil
         head = nil
-        resolvedPath = false
         isSubmodule = false
         commits = []
         totalCount = nil
         hasMore = false
         isLoading = false
+        isRefreshingCommits = false
         failure = nil
         searchText = ""
+
+        isSyncingFromEngine = true
         scope = .message
         selectedID = nil
         detailMode = .diff
+        isSyncingFromEngine = false
+
         diff = nil
         content = nil
         isLoadingDetail = false
@@ -337,172 +247,268 @@ final class FileHistoryState {
 // MARK: - Private
 
 extension FileHistoryState {
-    /// 第一页与总数一起读取的结果。
-    private struct FirstPage {
-        /// 第一页的提交。
-        let commits: [HistoryCommit]
-
-        /// 是否还有下一页。
-        let hasMore: Bool
-
-        /// 符合条件的提交总数。
-        let count: Int
-    }
-
-    /// 每页条数沿用历史的设置。
-    private var pageSize: Int {
-        let configured = EngineSettings.load(from: persistence).historyPageSize
-        return [100, 200, 500, 1000].contains(configured) ? configured : 100
-    }
-
-    /// 时间线的起点：按提交哈希筛选时是输入的版本，版本不存在时没有起点，其余情况是 HEAD。
-    private static func root(
-        for filter: FileHistoryFilter,
-        head: String,
-        runner: GitRunner
-    ) async throws -> String? {
-        guard filter.scope == .hash, !filter.trimmedText.isEmpty else {
-            return head
+    /// 根据无头引擎同步准备结果更新本地镜像并按需发起后台加载。
+    private func applyReloadPrepare(_ outcome: HeadlessFileHistoryReloadPrepareOutcome) {
+        if outcome.refreshing {
+            pageTask?.cancel()
+            pageTask = nil
+        } else {
+            cancelLocalTasks()
+            directory.resetMirrorFromEngine()
+            commits = []
+            totalCount = nil
+            hasMore = false
+            diff = nil
+            content = nil
+            isLoadingDetail = false
+            detailFailure = nil
         }
 
-        do {
-            return try await RepositoryReferences(runner: runner).resolve(filter.trimmedText)
-        } catch let error as GitError where !error.isCancelled {
-            // 输入的不是一个提交时显示为没有结果，而不是读取失败
-            return nil
-        }
-    }
+        failure = nil
+        isLoading = false
+        isRefreshingCommits = false
 
-    /// 读取第一页与总数；按提交哈希筛选时只取该版本上最近一次修改这个文件的提交。
-    ///
-    /// - Parameters:
-    ///   - limit: 第一页读的条数，超过一页时接着往下读。
-    ///   - activity: 读取记进的 Activity 列表与是否记录；第一页记为 Load Commits，总数记为 Load Commit Count。
-    private static func firstPage(
-        of path: String,
-        from root: String?,
-        filter: FileHistoryFilter,
-        limit: Int,
-        views: RepositoryFileViews,
-        activity: (store: RepositoryActivities, records: Bool)
-    ) async throws -> FirstPage {
-        let (activities, records) = activity
-
-        guard let root else {
-            return FirstPage(commits: [], hasMore: false, count: 0)
+        guard let runner, !outcome.noTarget else {
+            return
         }
 
-        // 按提交哈希筛选时只读一页，不读总数
-        if filter.scope == .hash, !filter.trimmedText.isEmpty {
-            let latest = try await recordPage(
-                in: views.runner.location,
-                activities: activities,
-                records: records
-            ) {
-                try await views.page(of: path, from: root, filter: filter, limit: 1)
+        if outcome.headMissing {
+            commits = []
+            totalCount = 0
+
+            if outcome.selectedIDChanged {
+                selectedID = nil
             }
 
-            return FirstPage(commits: latest.commits, hasMore: false, count: latest.commits.count)
+            return
         }
 
-        // 第一页与计数互不依赖，服务器上只占一次往返的等待时间
-        async let page = recordPage(
-            in: views.runner.location,
-            activities: activities,
-            records: records
+        guard let ticket = outcome.ticket else {
+            return
+        }
+
+        isLoading = true
+        isRefreshingCommits = outcome.refreshing
+
+        pageTask = Task { [weak self] in
+            await self?.performFirstPage(ticket: ticket, runner: runner)
+        }
+    }
+
+    /// 异步执行首屏路径解析、分页与计数读取并写入差异字段。
+    private func performFirstPage(
+        ticket: HeadlessFileHistoryFirstPageTicket,
+        runner: GitRunner
+    ) async {
+        let core = core
+
+        do {
+            let resolved = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.executeResolveRoot(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            let (pageData, totalCount) = try await fetchFirstPageAndCount(
+                resolved: resolved,
+                ticket: ticket,
+                runner: runner
+            )
+
+            let outcome = core.applyFirstPage(
+                ticket: ticket,
+                resolvedPath: resolved.resolvedPath,
+                submodule: resolved.entry?.isSubmodule,
+                page: pageData,
+                totalCount: totalCount
+            )
+
+            guard outcome.applied, !Task.isCancelled else {
+                return
+            }
+
+            applyFirstPageOutcome(outcome)
+        } catch {
+            let wasCurrent = core.finishReloadFailed(ticket: ticket)
+
+            guard wasCurrent, !Task.isCancelled else {
+                return
+            }
+
+            failure = CoreFailure(error: error, opening: false, location: runner.location)
+            isLoading = false
+            isRefreshingCommits = false
+        }
+    }
+
+    /// 并发读取首屏提交与总数；按提交哈希筛选时仅读单条且不记总数 Activity。
+    private func fetchFirstPageAndCount(
+        resolved: HeadlessFileHistoryResolvedRootOutcome,
+        ticket: HeadlessFileHistoryFirstPageTicket,
+        runner: GitRunner
+    ) async throws -> (page: FfiHistoryPage, totalCount: Int) {
+        guard let root = resolved.root else {
+            return (FfiHistoryPage(rawBytes: Data(), records: Data(), hasMore: false), 0)
+        }
+
+        let core = core
+
+        if resolved.isHashLookup {
+            let page = try await activities.recordRead(
+                [.read(.commits)],
+                in: runner.location,
+                records: ticket.records,
+                results: { [.readCommits($0.records.count / HistoryCommit.recordStride)] }
+            ) {
+                try await runner.withHistoryFFI { ffiRunner, token in
+                    try await core.executeFirstPageRaw(
+                        runner: ffiRunner,
+                        ticket: ticket,
+                        resolvedPath: resolved.resolvedPath,
+                        root: root,
+                        isHashLookup: true,
+                        cancelToken: token
+                    )
+                }
+            }
+
+            return (page, page.records.count / HistoryCommit.recordStride)
+        }
+
+        async let page = activities.recordRead(
+            [.read(.commits)],
+            in: runner.location,
+            records: ticket.records,
+            results: { [.readCommits($0.records.count / HistoryCommit.recordStride)] }
         ) {
-            try await HistoryPage.reading(limit: limit) {
-                try await views.page(of: path, from: root, filter: filter, offset: $0, limit: $1)
+            try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.executeFirstPageRaw(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    resolvedPath: resolved.resolvedPath,
+                    root: root,
+                    isHashLookup: false,
+                    cancelToken: token
+                )
             }
         }
 
         async let count = activities.recordRead(
             [.read(.commitCount)],
-            in: views.runner.location,
-            records: records
+            in: runner.location,
+            records: ticket.records
         ) {
-            try await views.count(of: path, from: root, filter: filter)
+            try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.executeCount(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    resolvedPath: resolved.resolvedPath,
+                    root: root,
+                    cancelToken: token
+                )
+            }
         }
 
-        let (first, total) = try await (page, count)
-
-        return FirstPage(commits: first.commits, hasMore: first.hasMore, count: total)
+        return try await (page, count)
     }
 
-    /// 把读取修改过这个文件的一页提交记为 Load Commits，一行结果写出读到的提交数。
-    ///
-    /// - Parameters:
-    ///   - location: 读取所属的仓库。
-    ///   - activities: 读取记进的 Activity 列表。
-    ///   - records: 是否记进 Activity。
-    ///   - read: 读取这一页。
-    /// - Returns: 读到的一页。
-    private static func recordPage(
-        in location: RepositoryLocation,
-        activities: RepositoryActivities,
-        records: Bool,
-        _ read: () async throws -> HistoryPage
-    ) async throws -> HistoryPage {
-        try await activities.recordRead(
-            [.read(.commits)],
-            in: location,
-            records: records,
-            results: { [.readCommits($0.commits.count)] },
-            read
-        )
-    }
+    /// 同步首屏应用结果至 `@Observable` 属性：提交列表与选区未变时不改写。
+    private func applyFirstPageOutcome(_ outcome: HeadlessFileHistoryFirstPageOutcome) {
+        let samePath = path?.utf8.elementsEqual(outcome.path.utf8) ?? false
 
-    /// 写入第一页的结果：时间线没变时不替换；仍在结果中的提交保持选中，否则选中第一个提交。
-    ///
-    /// - Parameter records: 重读的详情是否记进 Activity，与第一页相同。
-    private func apply(_ result: FirstPage, path: String, submodule: Bool?, records: Bool) {
-        let samePath = self.path?.utf8.elementsEqual(path.utf8) ?? false
-
-        // 换了路径时各行的对象能力作废，还在读的一并取消
         if !samePath {
             targets = [:]
 
-            for task in targetTasks.values { task.cancel() }
+            for task in targetTasks.values {
+                task.cancel()
+            }
+
             targetTasks = [:]
         }
 
-        self.path = path
-        resolvedPath = true
+        path = outcome.path
+        isSubmodule = outcome.isSubmodule
 
-        isSubmodule = submodule ?? isSubmodule
-
-        if commits != result.commits {
-            commits = result.commits
+        if outcome.commitsModified, let newCommits = outcome.commits {
+            commits = newCommits
         }
 
-        hasMore = result.hasMore
-        totalCount = result.count
+        hasMore = outcome.hasMore
+        totalCount = outcome.totalCount
+        isLoading = false
+        isRefreshingCommits = false
 
-        // 原来选中的提交还在就保留，没有选中或它不在了选第一个
-        let kept = selectedID.flatMap { id in commits.first { $0.id == id }?.id }
-        let target = kept ?? commits.first?.id
-
-        // 选中没变时刷新详情：路径没变的刷新在后台重读，不先清空
-        if target != selectedID {
-            selectedID = target
+        if outcome.selectedIDChanged {
+            selectedID = outcome.selectedID
         } else {
-            loadDetail(records: records, refreshing: isRefreshingCommits && samePath)
+            loadDetail(records: outcome.detailRecords, refreshing: outcome.detailRefreshing)
         }
     }
 
-    /// 取消时间线的读取，并让进行中的旧请求失效。
-    private func cancelTasks() {
-        generation += 1
+    /// 取消时间线、详情与行对象能力读取的本地任务。
+    private func cancelLocalTasks() {
         pageTask?.cancel()
         pageTask = nil
         detailTask?.cancel()
         detailTask = nil
-        detailRequest = UUID()
-        directory.close()
-        diff = nil
-        content = nil
 
-        for task in targetTasks.values { task.cancel() }
+        for task in targetTasks.values {
+            task.cancel()
+        }
+
         targetTasks = [:]
+    }
+
+    /// 异步执行下一页提交读取并在主线程提交结果。
+    private func performNextPage(ticket: HeadlessFileHistoryNextPageTicket, runner: GitRunner) async {
+        let activities = activities
+        let core = core
+
+        do {
+            let prepared = try await activities.recordRead(
+                [.read(.commits)],
+                in: runner.location,
+                records: true,
+                results: { [.readCommits($0.sliceCount)] }
+            ) {
+                try await runner.withHistoryFFI { ffiRunner, token in
+                    try await core.prepareNextPageRead(
+                        runner: ffiRunner,
+                        ticket: ticket,
+                        cancelToken: token
+                    )
+                }
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failNextPageRead(ticket: ticket)
+                return
+            }
+
+            let outcome = core.commitNextPageRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            commits += outcome.commits
+            hasMore = outcome.hasMore
+            isLoading = false
+        } catch {
+            let stillCurrent = core.failNextPageRead(ticket: ticket)
+
+            guard stillCurrent, !Task.isCancelled else {
+                return
+            }
+
+            failure = CoreFailure(error: error, opening: false, location: runner.location)
+            isLoading = false
+        }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - HistoryFileSearchKind
@@ -11,27 +12,30 @@ enum HistoryFileSearchKind: Equatable {
     /// 文件的父目录路径。
     case path
 
+    /// 转换为无头核心变更集搜索范围。
+    var headless: HeadlessHistoryFileSearchKind {
+        switch self {
+        case .fileName: .fileName
+        case .path: .path
+        }
+    }
+
+    /// 从无头核心变更集搜索范围构造。
+    init(headless: HeadlessHistoryFileSearchKind) {
+        switch headless {
+        case .fileName: self = .fileName
+        case .path: self = .path
+        }
+    }
+
     /// 检查新旧路径是否满足当前搜索范围。
     func matches(path: String, originalPath: String?, query: String) -> Bool {
-        let paths = [path, originalPath].compactMap { $0 }
-
-        switch self {
-        case .fileName:
-            return paths.contains { path in
-                let name = path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? path
-                return name.localizedCaseInsensitiveContains(query)
-            }
-
-        case .path:
-            return paths.contains { path in
-                guard let separator = path.lastIndex(of: "/") else {
-                    return false
-                }
-
-                let parent = String(path[...separator])
-                return parent.localizedCaseInsensitiveContains(query)
-            }
-        }
+        HeadlessHistorySearchSuggestions.fileSearchMatches(
+            kind: headless,
+            path: path,
+            originalPath: originalPath,
+            query: query
+        )
     }
 }
 
@@ -94,7 +98,6 @@ extension RepositoryHistoryState: CommitSearchHost {
             head: head
         )
     }
-
 }
 
 // MARK: - Private
@@ -107,7 +110,9 @@ extension RepositoryHistoryState {
         searchTask = Task { [weak self] in
             try? await Task.sleep(for: Self.searchDelay)
 
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else {
+                return
+            }
 
             searchTask = nil
 

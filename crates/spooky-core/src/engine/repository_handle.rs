@@ -9,9 +9,17 @@ use crate::working_copy::DiffSide;
 use super::diff_selection::{
     DiffHunkAddress, DiffSelectionEngine, DiffSelectionEvent, DiffSelectionScope,
 };
+use super::extension_states::{
+    ReflogStateEngine, StashStateEngine, SubmoduleStateEngine, WorktreeStateEngine,
+};
+use super::file_views_state::{FileContentStateEngine, FileHistoryStateEngine};
+use super::history_aux::CommitSignatureEngine;
+use super::history_state::HistoryStateEngine;
+use super::history_suggestions::HistorySearchSuggestionsEngine;
 use super::hosting_accounts::HostingAccountsEngine;
 use super::operation::{OperationDescriptor, WorkingCopyOperationKind};
 use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::revision_comparison::RevisionComparisonEngine;
 use super::session_availability::ReferenceAvailabilitySummary;
 use super::session_commit::SessionCommitState;
 use super::session_connection::SessionConnectionState;
@@ -109,6 +117,75 @@ pub enum RepositoryEngineEvent {
 
         /// 所属轮询周期代数。
         epoch: u64,
+    },
+
+    /// 双版本比较状态、提交列表或变更集已更新（携带修订号与已加载提交数）。
+    RevisionComparisonUpdated {
+        /// 比较状态修订号。
+        revision: u64,
+
+        /// 已加载的提交数量。
+        commit_count: usize,
+    },
+
+    /// 历史列表状态、分页或引用快照已更新（携带修订号与已加载提交数）。
+    HistoryUpdated {
+        /// 历史状态修订号。
+        revision: u64,
+
+        /// 已加载的提交数量。
+        commit_count: usize,
+    },
+
+    /// 文件历史列表、筛选或详情状态已更新（携带修订号与已加载提交数）。
+    FileHistoryUpdated {
+        /// 文件历史状态修订号。
+        revision: u64,
+
+        /// 已加载的提交数量。
+        commit_count: usize,
+    },
+
+    /// 文件原文、Blame 或贡献者状态已更新（携带修订号）。
+    FileContentUpdated {
+        /// 文件内容状态修订号。
+        revision: u64,
+    },
+
+    /// 储藏列表或详情状态已更新（携带修订号与储藏条数）。
+    StashesUpdated {
+        /// 储藏状态修订号。
+        revision: u64,
+
+        /// 当前储藏条数。
+        count: usize,
+    },
+
+    /// 引用日志列表状态已更新（携带修订号与已加载条数）。
+    ReflogUpdated {
+        /// 引用日志状态修订号。
+        revision: u64,
+
+        /// 已加载的引用日志条数。
+        entry_count: usize,
+    },
+
+    /// 子模块清单或概况状态已更新（携带修订号与子模块条数）。
+    SubmodulesUpdated {
+        /// 子模块状态修订号。
+        revision: u64,
+
+        /// 当前子模块条数。
+        count: usize,
+    },
+
+    /// 工作树清单状态已更新（携带修订号与工作树条数）。
+    WorktreesUpdated {
+        /// 工作树状态修订号。
+        revision: u64,
+
+        /// 当前工作树条数。
+        count: usize,
     },
 
     /// 仓库引擎句柄已分离当前仓库或显式关闭。
@@ -283,6 +360,36 @@ pub struct RepositoryEngineHandle {
     /// 补丁块行选区状态机。
     pub diff_selections: Arc<DiffSelectionEngine>,
 
+    /// 历史与文件历史搜索补全缓存引擎。
+    pub suggestions: Arc<HistorySearchSuggestionsEngine>,
+
+    /// 提交与标签签名校验状态机。
+    pub signatures: Arc<CommitSignatureEngine>,
+
+    /// 仓库历史列表、引用刷新合并、范围记忆与详情状态机。
+    pub history: Arc<HistoryStateEngine>,
+
+    /// 双版本比较无头状态机。
+    pub comparison: Arc<RevisionComparisonEngine>,
+
+    /// 文件历史无头状态机。
+    pub file_history: Arc<FileHistoryStateEngine>,
+
+    /// 文件原文与 Blame 无头状态机。
+    pub file_content: Arc<FileContentStateEngine>,
+
+    /// 储藏列表、选择与详情无头状态机。
+    pub stashes: Arc<StashStateEngine>,
+
+    /// 引用日志与右栏详情无头状态机。
+    pub reflog: Arc<ReflogStateEngine>,
+
+    /// 子模块清单与概况无头状态机。
+    pub submodules: Arc<SubmoduleStateEngine>,
+
+    /// 工作树清单无头状态机。
+    pub worktrees: Arc<WorktreeStateEngine>,
+
     /// 共享写队列引擎。
     write_queue: Arc<WriteQueueEngine>,
 
@@ -328,25 +435,145 @@ impl RepositoryEngineHandle {
         hosting_accounts: Arc<HostingAccountsEngine>,
         handles_registry: Weak<Mutex<HashMap<String, Arc<RepositoryEngineHandle>>>>,
     ) -> Arc<Self> {
-        Arc::new_cyclic(|weak| Self {
-            id: generate_uuid_v4_upper(),
-            staging: Arc::new(WorkingCopyStagingEngine::new()),
-            diff_selections: Arc::new(DiffSelectionEngine::new()),
-            write_queue,
-            undo_histories,
-            core_event_bus,
-            settings,
-            persistence,
-            hosting_accounts,
-            handles_registry,
-            self_weak: weak.clone(),
-            state: Mutex::new(HandleState::default()),
-            event_bus: RepositoryEventBus::new(),
-            poll_bus: Mutex::new(PollRequestBusState {
-                next_id: 1,
-                closed: false,
-                subscribers: HashMap::new(),
-            }),
+        Arc::new_cyclic(|weak: &Weak<Self>| {
+            let weak_for_history = weak.clone();
+            let history_persistence = Arc::clone(&persistence);
+
+            let history = Arc::new(HistoryStateEngine::with_event_sink(
+                history_persistence,
+                Arc::new(move |revision, commit_count| {
+                    if let Some(this) = weak_for_history.upgrade() {
+                        this.event_bus.emit(RepositoryEngineEvent::HistoryUpdated {
+                            revision,
+                            commit_count,
+                        });
+                    }
+                }),
+            ));
+
+            let weak_for_comparison = weak.clone();
+            let comparison_persistence = Arc::clone(&persistence);
+
+            let comparison = Arc::new(RevisionComparisonEngine::with_event_sink(
+                comparison_persistence,
+                Arc::new(move |revision, commit_count| {
+                    if let Some(this) = weak_for_comparison.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::RevisionComparisonUpdated {
+                                revision,
+                                commit_count,
+                            });
+                    }
+                }),
+            ));
+
+            let weak_for_file_history = weak.clone();
+            let file_history_persistence = Arc::clone(&persistence);
+
+            let file_history = Arc::new(FileHistoryStateEngine::with_event_sink(
+                file_history_persistence,
+                Arc::new(move |revision, commit_count| {
+                    if let Some(this) = weak_for_file_history.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::FileHistoryUpdated {
+                                revision,
+                                commit_count,
+                            });
+                    }
+                }),
+            ));
+
+            let weak_for_file_content = weak.clone();
+
+            let file_content = Arc::new(FileContentStateEngine::with_event_sink(Arc::new(
+                move |revision| {
+                    if let Some(this) = weak_for_file_content.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::FileContentUpdated { revision });
+                    }
+                },
+            )));
+
+            let weak_for_stashes = weak.clone();
+            let stashes_persistence = Arc::clone(&persistence);
+
+            let stashes = Arc::new(StashStateEngine::with_event_sink(
+                stashes_persistence,
+                Arc::new(move |revision, count| {
+                    if let Some(this) = weak_for_stashes.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::StashesUpdated { revision, count });
+                    }
+                }),
+            ));
+
+            let weak_for_reflog = weak.clone();
+            let reflog_persistence = Arc::clone(&persistence);
+
+            let reflog = Arc::new(ReflogStateEngine::with_event_sink(
+                reflog_persistence,
+                Arc::new(move |revision, entry_count| {
+                    if let Some(this) = weak_for_reflog.upgrade() {
+                        this.event_bus.emit(RepositoryEngineEvent::ReflogUpdated {
+                            revision,
+                            entry_count,
+                        });
+                    }
+                }),
+            ));
+
+            let weak_for_submodules = weak.clone();
+
+            let submodules = Arc::new(SubmoduleStateEngine::with_event_sink(Arc::new(
+                move |revision, count| {
+                    if let Some(this) = weak_for_submodules.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::SubmodulesUpdated { revision, count });
+                    }
+                },
+            )));
+
+            let weak_for_worktrees = weak.clone();
+
+            let worktrees = Arc::new(WorktreeStateEngine::with_event_sink(Arc::new(
+                move |revision, count| {
+                    if let Some(this) = weak_for_worktrees.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::WorktreesUpdated { revision, count });
+                    }
+                },
+            )));
+
+            Self {
+                id: generate_uuid_v4_upper(),
+                staging: Arc::new(WorkingCopyStagingEngine::new()),
+                diff_selections: Arc::new(DiffSelectionEngine::new()),
+                suggestions: Arc::new(HistorySearchSuggestionsEngine::new()),
+                signatures: Arc::new(CommitSignatureEngine::new()),
+                history,
+                comparison,
+                file_history,
+                file_content,
+                stashes,
+                reflog,
+                submodules,
+                worktrees,
+                write_queue,
+                undo_histories,
+                core_event_bus,
+                settings,
+                persistence,
+                hosting_accounts,
+                handles_registry,
+                self_weak: weak.clone(),
+                state: Mutex::new(HandleState::default()),
+                event_bus: RepositoryEventBus::new(),
+                poll_bus: Mutex::new(PollRequestBusState {
+                    next_id: 1,
+                    closed: false,
+                    subscribers: HashMap::new(),
+                }),
+            }
         })
     }
 
@@ -746,6 +973,17 @@ impl RepositoryEngineHandle {
 
         self.staging.close();
         let retired_diff_models = self.diff_selections.close();
+        self.suggestions.close();
+        self.history.close();
+        self.signatures.set_can_verify(false);
+        self.signatures.reset();
+        self.comparison.close();
+        self.file_history.close();
+        self.file_content.close();
+        self.stashes.close();
+        self.reflog.close();
+        self.submodules.close();
+        self.worktrees.close();
 
         {
             let mut poll_guard = self.poll_bus.lock().expect("poll bus lock poisoned");
@@ -868,6 +1106,17 @@ impl RepositoryEngineHandle {
 
         self.staging.withdraw();
         let retired = self.diff_selections.set_scope(None, DiffSide::Unstaged);
+        self.suggestions.close();
+        self.history.close();
+        self.signatures.set_can_verify(false);
+        self.signatures.reset();
+        self.comparison.close();
+        self.file_history.close();
+        self.file_content.close();
+        self.stashes.close();
+        self.reflog.close();
+        self.submodules.close();
+        self.worktrees.close();
 
         (cancelled, retired)
     }

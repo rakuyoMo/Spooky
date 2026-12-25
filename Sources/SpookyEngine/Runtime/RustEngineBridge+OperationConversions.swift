@@ -279,6 +279,30 @@ extension EngineFFI {
         case .pollRefreshRequested(let generation, let epoch):
             return .pollRefreshRequested(generation: Int(generation), epoch: epoch)
 
+        case .revisionComparisonUpdated(let revision, let commitCount):
+            return .revisionComparisonUpdated(revision: revision, commitCount: Int(commitCount))
+
+        case .historyUpdated(let revision, let commitCount):
+            return .historyUpdated(revision: revision, commitCount: Int(commitCount))
+
+        case .fileHistoryUpdated(let revision, let commitCount):
+            return .fileHistoryUpdated(revision: revision, commitCount: Int(commitCount))
+
+        case .fileContentUpdated(let revision):
+            return .fileContentUpdated(revision: revision)
+
+        case .stashesUpdated(let revision, let count):
+            return .stashesUpdated(revision: revision, count: Int(count))
+
+        case .reflogUpdated(let revision, let entryCount):
+            return .reflogUpdated(revision: revision, entryCount: Int(entryCount))
+
+        case .submodulesUpdated(let revision, let count):
+            return .submodulesUpdated(revision: revision, count: Int(count))
+
+        case .worktreesUpdated(let revision, let count):
+            return .worktreesUpdated(revision: revision, count: Int(count))
+
         case .closed(let generation):
             return .closed(generation: Int(generation))
         }

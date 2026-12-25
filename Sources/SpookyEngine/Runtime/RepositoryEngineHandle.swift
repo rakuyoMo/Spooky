@@ -24,6 +24,36 @@ public final class RepositoryEngineHandle {
     /// 补丁按块原文字节指纹复用的行选区存储。
     public let diffSelections: DiffSelectionStoreCore
 
+    /// 历史与文件历史搜索补全缓存引擎。
+    public let suggestions: HeadlessHistorySearchSuggestions
+
+    /// 提交与标签签名校验状态机。
+    public let signatures: HeadlessCommitSignatureEngine
+
+    /// 仓库历史列表、引用刷新合并、范围记忆与提交详情状态机。
+    public let history: HeadlessHistoryStateEngine
+
+    /// 双版本比较无头状态机。
+    public let comparison: HeadlessRevisionComparisonEngine
+
+    /// 文件历史无头状态机。
+    public let fileHistory: HeadlessFileHistoryStateEngine
+
+    /// 文件原文与 Blame 无头状态机。
+    public let fileContent: HeadlessFileContentStateEngine
+
+    /// 储藏列表、选择与储藏详情无头状态机。
+    public let stashes: HeadlessStashStateEngine
+
+    /// 引用日志与右栏详情无头状态机。
+    public let reflog: HeadlessReflogStateEngine
+
+    /// 子模块清单与概况无头状态机。
+    public let submodules: HeadlessSubmoduleStateEngine
+
+    /// 工作树清单无头状态机。
+    public let worktrees: HeadlessWorktreeStateEngine
+
     /// 当前打开的仓库位置；关闭或尚未打开时为 `nil`。
     public private(set) var location: RepositoryLocation? = nil
 
@@ -88,6 +118,16 @@ public final class RepositoryEngineHandle {
         id = UUID(uuidString: ffi.id()) ?? UUID()
         staging = WorkingCopyStagingEngine(ffi: ffi.staging())
         diffSelections = DiffSelectionStoreCore(ffi: ffi.diffSelections())
+        suggestions = HeadlessHistorySearchSuggestions(ffi: ffi.suggestions())
+        signatures = HeadlessCommitSignatureEngine(ffi: ffi.signatures())
+        history = HeadlessHistoryStateEngine(ffi: ffi.history())
+        comparison = HeadlessRevisionComparisonEngine(ffi: ffi.comparison())
+        fileHistory = HeadlessFileHistoryStateEngine(ffi: ffi.fileHistory())
+        fileContent = HeadlessFileContentStateEngine(ffi: ffi.fileContent())
+        stashes = HeadlessStashStateEngine(ffi: ffi.stashes())
+        reflog = HeadlessReflogStateEngine(ffi: ffi.reflog())
+        submodules = HeadlessSubmoduleStateEngine(ffi: ffi.submodules())
+        worktrees = HeadlessWorktreeStateEngine(ffi: ffi.worktrees())
         location = ffi.location().map(EngineFFI.fromFFI)
         generation = Int(ffi.generation())
         connectionState = ffi.connectionState().map(EngineFFI.fromFFI)

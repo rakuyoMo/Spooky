@@ -1,12 +1,11 @@
 import Foundation
 import SpookyCoreBindings
-import SpookyDomain
 
 // MARK: - ReferenceSnapshot
 
 extension ReferenceSnapshot {
     /// 从一次跨 FFI 返回的连续记录构建快照，保持引用顺序。
-    init(ffi: FfiReferenceSnapshot) throws {
+    package init(ffi: FfiReferenceSnapshot) throws {
         let values = try ffi.records.withUnsafeBytes { bytes in
             // 引用记录至少有时间、八个字段长度与一个标记字节，分支配置有两个字段长度与四个标记字节。
             let integerSize = MemoryLayout<UInt64>.size

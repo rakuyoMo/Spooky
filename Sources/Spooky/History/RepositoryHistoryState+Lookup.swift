@@ -1,16 +1,12 @@
 import Foundation
+import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - Lookup
 
 extension RepositoryHistoryState {
     /// 读出提交在一段历史里的位置：是否排在询问的阈值以内，以及是否在这段历史里。
-    ///
-    /// - Parameters:
-    ///   - id: 要找的提交的完整哈希。
-    ///   - roots: 这段历史的起点。
-    ///   - query: 列表读取这段历史时的排序与筛选。
-    ///   - runner: 读取用的执行器。
     static func lookupPosition(
         of id: String,
         roots: [String],
@@ -34,73 +30,43 @@ extension RepositoryHistoryState {
     }
 
     /// 回到历史里的提交之前，先核对它在全部历史里的位置，核对与询问期间视图、列表与选择都不变。
-    ///
-    /// 已经加载或排在询问的阈值以内时执行 `proceed`；排在之后先询问，同意才执行，取消时什么都不做；
-    /// 不在历史里或读取失败时同样执行，由列表的查找说明原因。又要回到别的提交或关闭仓库时，这次核对作废。
-    ///
-    /// - Parameters:
-    ///   - id: 要回到的提交的完整哈希。
-    ///   - proceed: 放行后切换视图并定位这个提交的步骤。
     func confirmLookup(_ id: String, then proceed: @escaping () -> Void) {
-        // 后退 / 前进核对过的提交经显示视图引用再回到这里，直接放行
-        if releasedLookup == id {
+        let defaultQuery = HistoryViewSettings(persistence: persistence).query(conditions: [])
+        let action = core.confirmLookup(
+            id,
+            defaultQuery: defaultQuery,
+            hasSearchConditions: !searchConditions.isEmpty
+        )
+
+        switch action {
+        case .proceedImmediately:
             proceed()
-            return
-        }
 
-        cancelLookupCheck()
+        case .releaseAndProceed(let targetID):
+            releaseLookup(targetID, proceed)
 
-        // 列表已是全部历史并加载了这个提交，不用核对
-        if
-            selectedReferences.isEmpty,
-            searchConditions.isEmpty,
-            !query.isSearching,
-            commits.contains(where: { $0.id == id })
-        {
-            releaseLookup(id, proceed)
-            return
-        }
-
-        // 刚打开的仓库还没读到引用，读到后再核对
-        guard let runner, snapshot != nil else {
-            pendingLookupCheck = (id, proceed)
-            return
-        }
-
-        let request = lookupCheckRequest
-        let roots = allHistoryRoots
-        let query = HistoryViewSettings(persistence: persistence).query(conditions: [])
-
-        lookupCheckTask = Task { [weak self] in
-            let position = try? await Self.lookupPosition(
-                of: id,
-                roots: roots,
-                query: query,
-                runner: runner
-            )
-
-            guard let self, lookupCheckRequest == request, !Task.isCancelled else {
-                return
-            }
-
+        case .pendingSnapshot:
+            lookupCheckTask?.cancel()
             lookupCheckTask = nil
+            pendingLookupCheck = (id, proceed)
 
-            // 不在历史里或读取失败时照常回到，由列表的查找说明找不到或失败的原因
-            guard let position, position.isReachable else {
+        case .checkPosition(let ticket):
+            lookupCheckTask?.cancel()
+            lookupCheckTask = nil
+            pendingLookupCheck = nil
+
+            guard let runner else {
                 proceed()
                 return
             }
 
-            if position.isWithinThreshold {
-                releaseLookup(id, proceed)
-                return
-            }
-
-            askSlowLookup(id) { [weak self] in
-                // 询问期间又要回到别的提交或关闭了仓库时，这次同意不再生效
-                guard let self, lookupCheckRequest == request else { return }
-
-                releaseLookup(id, proceed)
+            lookupCheckTask = Task { [weak self] in
+                await self?.performLookupCheck(
+                    id: id,
+                    ticket: ticket,
+                    runner: runner,
+                    then: proceed
+                )
             }
         }
     }
@@ -121,17 +87,173 @@ extension RepositoryHistoryState {
         lookupCheckTask?.cancel()
         lookupCheckTask = nil
         pendingLookupCheck = nil
-        lookupCheckRequest += 1
+        core.cancelLookupCheck()
+    }
+
+    /// 在列表内执行位置核对并根据排位结果继续查找或弹窗确认。
+    func runPageLookupPositionTask(ticket: HeadlessHistoryLookupCheckTicket) {
+        guard let runner else {
+            return
+        }
+
+        let expectedGeneration = core.snapshot.generation
+        isLoading = true
+
+        pageTask = Task { [weak self] in
+            await self?.performPageLookupPosition(
+                ticket: ticket,
+                runner: runner,
+                expectedGeneration: expectedGeneration
+            )
+        }
+    }
+
+    /// 处理列表内部查找位置核对结果。
+    private func handlePageLookupOutcome(_ outcome: HeadlessHistoryPageLookupOutcome) {
+        switch outcome {
+        case .stale:
+            return
+
+        case .notFound(let shortID):
+            lookup = nil
+
+            withEngineSync {
+                lookupNotFoundShortID = shortID
+            }
+
+        case .loadNextPage(let nextTicket):
+            runPageTask(ticket: nextTicket)
+
+        case .askSlowLookup(let id, _, let expectedGeneration):
+            lookup = nil
+
+            askSlowLookup(id) { [weak self] in
+                guard let self else {
+                    return
+                }
+
+                let next = core.confirmSlowLookupInList(id, expectedGeneration: expectedGeneration)
+
+                if case .idle = next {
+                    return
+                }
+
+                lookup = id
+                handleContinueLookup(next)
+            }
+        }
     }
 
     /// 放行回到这个提交：执行放行的步骤期间记下它，步骤里的 `locate` 见到它就不再核对与询问。
     private func releaseLookup(_ id: String, _ proceed: () -> Void) {
-        releasedLookup = id
+        core.setReleasedLookup(id)
 
         defer {
-            releasedLookup = nil
+            core.setReleasedLookup(nil)
         }
 
         proceed()
+    }
+
+    /// 异步执行慢查找阈值核对并决定直接放行还是先弹窗确认。
+    private func performLookupCheck(
+        id: String,
+        ticket: HeadlessHistoryLookupCheckTicket,
+        runner: GitRunner,
+        then proceed: @escaping () -> Void
+    ) async {
+        let core = core
+
+        let prepared = try? await runner.withHistoryFFI { ffiRunner, token in
+            try await core.prepareLookupPosition(
+                runner: ffiRunner,
+                ticket: ticket,
+                cancelToken: token
+            )
+        }
+
+        guard !Task.isCancelled else {
+            core.failLookupCheck(ticket: ticket)
+            return
+        }
+
+        let outcome = core.commitLookupCheck(
+            ticket: ticket,
+            prepared: prepared,
+            cancelled: false
+        )
+
+        lookupCheckTask = nil
+
+        switch outcome {
+        case .stale:
+            return
+
+        case .proceedDirectly:
+            proceed()
+
+        case .releaseAndProceed(let targetID):
+            releaseLookup(targetID, proceed)
+
+        case .askSlowLookup(let request, _):
+            askSlowLookup(id) { [weak self] in
+                guard let self, core.isLookupCheckCurrent(request) else {
+                    return
+                }
+
+                releaseLookup(id, proceed)
+            }
+        }
+    }
+
+    /// 异步执行列表内部位置核对并根据结果同步翻页状态。
+    private func performPageLookupPosition(
+        ticket: HeadlessHistoryLookupCheckTicket,
+        runner: GitRunner,
+        expectedGeneration: Int
+    ) async {
+        let core = core
+
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.prepareLookupPosition(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
+                )
+            }
+
+            guard !Task.isCancelled else {
+                _ = core.failPageLookupPosition(ticket: ticket, cancelled: true)
+                return
+            }
+
+            let outcome = core.commitPageLookupPosition(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            isLoading = core.snapshot.isLoading
+            pageTask = nil
+            handlePageLookupOutcome(outcome)
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            let stillValid = core.failPageLookupPosition(ticket: ticket, cancelled: cancelled)
+
+            guard
+                stillValid,
+                !cancelled,
+                core.snapshot.generation == expectedGeneration
+            else { return }
+
+            failure = CoreFailure(error: error, opening: false, location: runner.location)
+            lookup = nil
+            isLoading = false
+            pageTask = nil
+        }
     }
 }

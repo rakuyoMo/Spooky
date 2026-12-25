@@ -405,9 +405,7 @@ extension RepositorySession {
         fileHistory.update(head: activeStatus.branch.oid, records: records)
         fileContent.update(head: activeStatus.branch.oid, records: records)
 
-        if let runner, let head = activeStatus.branch.oid {
-            history.suggestions.prepareContributors(runner: runner, head: head)
-        }
+        history.suggestions.updateHead(runner: runner, head: activeStatus.branch.oid)
 
         withEngineSync {
             let nextIDs = Set(applied.selectedIDs)

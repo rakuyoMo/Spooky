@@ -42,4 +42,18 @@ public enum MergeDiffMode: Int, Sendable, CaseIterable {
             .mergedFilePaths
         }
     }
+
+    /// 从 Rust FFI 合并 Diff 模式枚举构造领域模型。
+    package init(ffi: FfiMergeDiffMode) {
+        switch ffi {
+        case .off:
+            self = .off
+
+        case .firstParent:
+            self = .firstParent
+
+        case .mergedFilePaths:
+            self = .mergedFilePaths
+        }
+    }
 }

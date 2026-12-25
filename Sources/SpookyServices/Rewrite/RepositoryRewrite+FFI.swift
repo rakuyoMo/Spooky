@@ -2,42 +2,6 @@ import Foundation
 import SpookyCoreBindings
 import SpookyDomain
 
-// MARK: - HistoryCommit + FFI
-
-extension HistoryCommit {
-    /// 转换为 Rust FFI 历史提交记录。
-    package var ffiValue: FfiHistoryCommit {
-        FfiHistoryCommit(
-            id: id,
-            tree: tree,
-            parents: parents,
-            author: author,
-            authorEmail: authorEmail,
-            authorTimestamp: Int64(authorDate.timeIntervalSince1970),
-            committer: committer,
-            committerEmail: committerEmail,
-            commitTimestamp: Int64(commitDate.timeIntervalSince1970),
-            message: message
-        )
-    }
-
-    /// 从 Rust FFI 历史提交记录构造领域模型。
-    package init(ffi commit: FfiHistoryCommit) {
-        self.init(
-            id: commit.id,
-            tree: commit.tree,
-            parents: commit.parents,
-            author: commit.author,
-            authorEmail: commit.authorEmail,
-            authorDate: Date(timeIntervalSince1970: Double(commit.authorTimestamp)),
-            committer: commit.committer,
-            committerEmail: commit.committerEmail,
-            commitDate: Date(timeIntervalSince1970: Double(commit.commitTimestamp)),
-            message: commit.message
-        )
-    }
-}
-
 // MARK: - PickOptions + FFI
 
 extension PickOptions {

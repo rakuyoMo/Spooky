@@ -1,15 +1,21 @@
 import Foundation
 import Observation
+import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - FileHistoryDirectoryState
 
-/// 一次目录历史详情的逐文件读取状态，每项独立失败、重试与放行大 Diff。
+/// 一次目录历史详情的逐文件读取状态：薄 `@Observable` 桥接至无头 ``HeadlessFileHistoryDirectoryEngine``。
 @MainActor
 @Observable
 final class FileHistoryDirectoryState {
+    /// 底层无头目录文件历史状态机。
+    @ObservationIgnored
+    let core: HeadlessFileHistoryDirectoryEngine
+
     /// 换提交或关闭时改变，隔离旧视图的可见性回调。
-    private(set) var identity = UUID()
+    private(set) var identity: UUID
 
     /// 当前提交，目录变更固定与第一父提交比较。
     private(set) var commit: HistoryCommit? = nil
@@ -18,7 +24,15 @@ final class FileHistoryDirectoryState {
     private(set) var files: [CommitFileChange] = []
 
     /// 展开的文件；打开一个提交时全部展开。
-    var expandedPaths = Set<String>()
+    var expandedPaths = Set<String>() {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setExpandedPaths(expandedPaths)
+        }
+    }
 
     /// 文件行的选区，与展开状态分开；换提交或关闭时清空。
     var fileSelection = ChangesetFileSelection()
@@ -38,38 +52,49 @@ final class FileHistoryDirectoryState {
     /// 正在读取的文件。
     private(set) var loadingPaths: Set<String> = []
 
-    /// 出现在视口里的文件，偏好变化时重新读取。
-    private var visiblePaths: Set<String> = []
-
     /// 本次详情所属的执行器。
+    @ObservationIgnored
     private var runner: GitRunner? = nil
 
-    /// 延后可见读取是否记入 Activity，与发起目录读取的刷新一致。
-    private var records = true
-
     /// 会话所属的 Activity 存储。
+    @ObservationIgnored
     private var activities = RepositoryActivities()
 
     /// 逐文件任务，替换时必须先取消旧任务。
+    @ObservationIgnored
     private var tasks: [String: Task<Void, Never>] = [:]
 
     /// 每次读取取当前阈值，测试可提供隔离的配置来源。
     @ObservationIgnored
-    private let warningKilobytes: () -> Int
+    private let warningKilobytes: (() -> Int)?
+
+    /// 正在从无头引擎回写镜像字段，抑制 `didSet` 循环同步。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
 
     /// 上下文与空白选项的持久化来源，每次读取重新取值。
     @ObservationIgnored
-    var persistence: any PersistencePort
+    var persistence: any PersistencePort {
+        didSet {
+            core.setPersistence(persistence)
+        }
+    }
 
     /// 创建目录状态，阈值与工作区使用同一运行配置。
     init(
+        core: HeadlessFileHistoryDirectoryEngine? = nil,
         persistence: any PersistencePort = UserDefaultsPersistence(),
         warningKilobytes: (() -> Int)? = nil
     ) {
+        let resolvedCore = core ?? HeadlessFileHistoryDirectoryEngine(
+            persistence: persistence,
+            warningKilobytesOverride: warningKilobytes?()
+        )
+        self.core = resolvedCore
         self.persistence = persistence
-        self.warningKilobytes = warningKilobytes ?? {
-            EngineSettings.load(from: persistence).diffWarningKilobytes
-        }
+        self.warningKilobytes = warningKilobytes
+        identity = resolvedCore.identity
+        resolvedCore.setPersistence(persistence)
     }
 
     /// 接收已经核实的目录列表，不在视图里另建长期状态。
@@ -80,127 +105,207 @@ final class FileHistoryDirectoryState {
         activities: RepositoryActivities,
         records: Bool
     ) {
-        close()
-        self.commit = commit
-        self.files = files
+        cancelSwiftTasks()
         self.runner = runner
         self.activities = activities
-        self.records = records
+        fileSelection = ChangesetFileSelection()
 
-        // 目录历史直接看各文件的补丁，打开时每个文件都展开
-        expandedPaths = Set(files.map(\.path))
+        _ = core.open(commit: commit, files: files, records: records)
+        syncFullFromEngine()
+    }
+
+    /// 无头核心已打开新目录变更集时，同步绑定执行器与镜像状态。
+    func syncFromEngineOpen(runner: GitRunner, activities: RepositoryActivities) {
+        cancelSwiftTasks()
+        self.runner = runner
+        self.activities = activities
+        fileSelection = ChangesetFileSelection()
+        syncFullFromEngine()
+    }
+
+    /// 无头核心已关闭目录时，清理本地任务与镜像字段。
+    func resetMirrorFromEngine() {
+        cancelSwiftTasks()
+        runner = nil
+        fileSelection = ChangesetFileSelection()
+        syncFullFromEngine()
     }
 
     /// 旧视图的迟到回调不能改变新提交的可见集合。
     func setVisible(_ path: String, visible: Bool, identity: UUID) {
-        guard identity == self.identity else { return }
+        guard
+            let ticket = core.setVisible(
+                path,
+                visible: visible,
+                identity: identity,
+                warningKilobytesOverride: warningKilobytes?()
+            )
+        else { return }
 
-        if visible {
-            visiblePaths.insert(path)
-            load(path, records: records)
-        } else {
-            visiblePaths.remove(path)
-        }
+        startLoad(ticket: ticket)
     }
 
     /// 每项使用自己的真实新旧路径，图片与语法着色不会读到相邻文件。
     func source(for file: CommitFileChange) -> CommitFileDiffSource? {
-        guard let runner, let commit else { return nil }
+        guard let runner, let commit else {
+            return nil
+        }
+
         return CommitFileDiffSource(runner: runner, commit: commit.id, file: file)
     }
 
     /// 偏好变化只重读当前可见补丁，保留变更列表与已知对象能力。
     func reloadDiffs() {
-        cancelReads()
+        cancelSwiftTasks()
         diffs = [:]
         failures = [:]
 
-        for path in visiblePaths { load(path, records: records) }
+        let tickets = core.reloadDiffs(warningKilobytesOverride: warningKilobytes?())
+        let snapshot = core.snapshot
+        requests = snapshot.requests
+        loadingPaths = snapshot.loadingPaths
+
+        for ticket in tickets {
+            startLoad(ticket: ticket)
+        }
     }
 
     /// 显式重试或 Show Diff 仅替换这一文件的读取。
     func load(_ path: String, showLarge: Bool = false, records: Bool = true, retry: Bool = false) {
-        guard let runner, let commit, let file = files.first(where: { $0.path == path }) else { return }
-        guard retry || showLarge || (diffs[path] == nil && tasks[path] == nil && failures[path] == nil) else { return }
+        guard
+            let ticket = core.beginLoad(
+                path,
+                showLarge: showLarge,
+                records: records,
+                retry: retry,
+                warningKilobytesOverride: warningKilobytes?()
+            )
+        else { return }
 
-        tasks[path]?.cancel()
-        let request = UUID()
-        requests[path] = request
-        loadingPaths.insert(path)
-        failures[path] = nil
-        let options = EngineSettings.load(from: persistence).diffOptions
-        let threshold = warningKilobytes()
-        let activities = activities
-
-        tasks[path] = Task { [weak self] in
-            do {
-                let result = try await Self.read(
-                    file, commit: commit, runner: runner.allowingInteraction(records),
-                    activity: (activities, records), display: (options, threshold, showLarge)
-                )
-
-                guard let self, requests[path] == request, !Task.isCancelled else { return }
-                targets[path] = result.0
-                diffs[path] = result.1
-            } catch {
-                guard let self, requests[path] == request, !Task.isCancelled else { return }
-                failures[path] = CoreFailure(error: error, opening: false, location: runner.location)
-            }
-
-            guard let self, requests[path] == request, !Task.isCancelled else { return }
-            loadingPaths.remove(path)
-            tasks[path] = nil
-        }
+        startLoad(ticket: ticket)
     }
 
     /// 换目标、提交或仓库时取消全部任务并丢弃可见登记。
     func close() {
-        identity = UUID()
-        cancelReads()
-        commit = nil
-        files = []
-        expandedPaths = []
-        fileSelection = ChangesetFileSelection()
-        diffs = [:]
-        targets = [:]
-        failures = [:]
-        visiblePaths = []
+        cancelSwiftTasks()
         runner = nil
-    }
-
-    /// 清理请求身份，旧任务即使迟到也无法清除新任务。
-    private func cancelReads() {
-        for task in tasks.values { task.cancel() }
-        tasks = [:]
-        requests = [:]
-        loadingPaths = []
+        _ = core.close()
+        fileSelection = ChangesetFileSelection()
+        syncFullFromEngine()
     }
 }
 
 // MARK: - Private
 
 extension FileHistoryDirectoryState {
-    /// 类型解析与补丁属于同一文件读取，Activity 保留失败与取消状态。
-    private static func read(
-        _ file: CommitFileChange,
-        commit: HistoryCommit,
-        runner: GitRunner,
-        activity: (store: RepositoryActivities, records: Bool),
-        display: (options: DiffOptions, threshold: Int, showLarge: Bool)
-    ) async throws -> (FileHistoryTarget, CommitDiff) {
-        try await activity.store.recordRead(
-            [.read(.commitDiffs)],
-            in: runner.location,
-            records: activity.records
-        ) {
-            let target = try await FileHistoryTarget.load(
-                path: file.path, originalPath: file.originalPath, commit: commit, runner: runner
-            )
-            let diff = try await RepositoryHistory(runner: runner).diff(
-                in: commit.id, file: file, options: display.options,
-                warningKilobytes: display.threshold, showLarge: display.showLarge
-            )
-            return (target, diff)
+    /// 启动单文件加载任务并按请求身份回写状态。
+    private func startLoad(ticket: HeadlessDirectoryFileLoadTicket) {
+        guard let runner else {
+            return
         }
+
+        let path = ticket.path
+        tasks[path]?.cancel()
+        requests[path] = ticket.requestID
+        loadingPaths.insert(path)
+        failures[path] = nil
+
+        tasks[path] = Task { [weak self] in
+            await self?.performLoad(ticket: ticket, runner: runner)
+        }
+    }
+
+    /// 异步执行单文件对象能力与补丁加载并按请求身份回写状态。
+    private func performLoad(
+        ticket: HeadlessDirectoryFileLoadTicket,
+        runner: GitRunner
+    ) async {
+        let path = ticket.path
+        let core = core
+
+        do {
+            let prepared = try await activities.recordRead(
+                [.read(.commitDiffs)],
+                in: runner.location,
+                records: ticket.records
+            ) {
+                try await runner.withHistoryFFI { ffiRunner, token in
+                    try await core.prepareLoadRead(
+                        runner: ffiRunner,
+                        ticket: ticket,
+                        cancelToken: token
+                    )
+                }
+            }
+
+            guard requests[path] == ticket.requestID, !Task.isCancelled else {
+                _ = core.failLoadRead(ticket: ticket, cancelled: true)
+                return
+            }
+
+            let outcome = try core.commitLoadRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            if let target = outcome.target {
+                targets[path] = target
+            }
+
+            if let diff = outcome.diff {
+                diffs[path] = diff
+            }
+
+            loadingPaths.remove(path)
+            tasks[path] = nil
+        } catch {
+            let cancelled = Task.isCancelled
+                || error is CancellationError
+                || ((error as? GitError)?.isCancelled ?? false)
+
+            let stillCurrent = core.failLoadRead(ticket: ticket, cancelled: cancelled)
+
+            guard stillCurrent, requests[path] == ticket.requestID else {
+                return
+            }
+
+            if !cancelled {
+                failures[path] = CoreFailure(error: error, opening: false, location: runner.location)
+            }
+
+            loadingPaths.remove(path)
+            tasks[path] = nil
+        }
+    }
+
+    /// 取消全部本地 Swift 异步读取任务。
+    private func cancelSwiftTasks() {
+        for task in tasks.values {
+            task.cancel()
+        }
+
+        tasks = [:]
+    }
+
+    /// 将无头核心当前目录快照全量同步到 `@Observable` 镜像属性。
+    private func syncFullFromEngine() {
+        let snapshot = core.snapshot
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = false }
+
+        identity = snapshot.identity
+        commit = snapshot.commit
+        files = snapshot.files
+        expandedPaths = snapshot.expandedPaths
+        requests = snapshot.requests
+        loadingPaths = snapshot.loadingPaths
+        targets = core.targets
+        diffs = [:]
+        failures = [:]
     }
 }

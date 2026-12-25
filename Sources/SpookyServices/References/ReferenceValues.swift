@@ -12,6 +12,12 @@ public struct BranchComparison: Sendable, Equatable {
     /// 分支并入基准时的预览。
     public let merge: MergePreview
 
+    /// 创建分支比较结果。
+    package init(divergence: ReferenceDivergence, merge: MergePreview) {
+        self.divergence = divergence
+        self.merge = merge
+    }
+
     /// 将 Rust 比较结果转换为应用的领域值。
     init(ffi: FfiBranchComparison) {
         divergence = ReferenceDivergence(ffi: ffi.divergence)

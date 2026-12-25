@@ -1,18 +1,19 @@
 import Foundation
 import Observation
 import SpookyDomain
+import SpookyEngine
 import SpookyMacAdapters
 
 // MARK: - CommitSelectorState
 
-/// 整页提交详情版本选择器的读取状态：从 HEAD 起按页列出提交，可按提交说明搜索。
+/// 整页提交详情版本选择器的读取状态：薄 `@Observable` 桥接至无头 ``HeadlessCommitSelectorEngine``。
 ///
 /// 过期的读取不能覆盖新的结果；视图只管布局。
 @MainActor
 @Observable
 final class CommitSelectorState {
     /// 第一页与每次续载的条数。
-    static let pageSize = 50
+    static let pageSize = HeadlessCommitSelectorEngine.pageSize
 
     /// 搜索框输入停顿这么久之后才重新读取。
     private static let searchDelay = Duration.milliseconds(300)
@@ -30,23 +31,23 @@ final class CommitSelectorState {
     private(set) var failure: CoreFailure? = nil
 
     /// 高亮的提交；读完第一页后它不在列表里时改为第一行。
-    var highlightedID: String? = nil
+    var highlightedID: String? = nil {
+        didSet {
+            guard !isSyncingFromEngine else {
+                return
+            }
+
+            core.setHighlightedID(highlightedID)
+        }
+    }
+
+    /// 底层无头版本选择器状态机。
+    @ObservationIgnored
+    private let core = HeadlessCommitSelectorEngine()
 
     /// 当前仓库的执行器。
     @ObservationIgnored
     private var runner: GitRunner? = nil
-
-    /// 列表的起点，即 HEAD 指向的提交；仓库还没有提交时为 nil。
-    @ObservationIgnored
-    private var head: String? = nil
-
-    /// 停顿后生效的搜索内容。
-    @ObservationIgnored
-    private var searchText = ""
-
-    /// 重读或关闭时变更代数，阻止旧结果回写。
-    @ObservationIgnored
-    private var generation = 0
 
     /// 第一页或续载的读取任务。
     @ObservationIgnored
@@ -56,11 +57,15 @@ final class CommitSelectorState {
     @ObservationIgnored
     private var searchTask: Task<Void, Never>? = nil
 
+    /// 正在从引擎同步镜像字段，抑制 `didSet` 回写。
+    @ObservationIgnored
+    private var isSyncingFromEngine = false
+
     /// 从 HEAD 开始列出仓库的提交，搜索与高亮都重置。
     func open(runner: GitRunner?, head: String?) {
         close()
         self.runner = runner
-        self.head = head
+        core.open(head: head)
         reload()
     }
 
@@ -68,140 +73,167 @@ final class CommitSelectorState {
     func search(_ text: String) {
         searchTask?.cancel()
 
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard text != searchText else {
-            searchTask = nil
-            return
-        }
-
         searchTask = Task { [weak self] in
             try? await Task.sleep(for: Self.searchDelay)
 
-            // 停顿期间又有输入时，只按最后一次的内容重读
+            // 停顿期间又有输入时，只按最后一次的内容重读。
             guard let self, !Task.isCancelled else {
                 return
             }
 
-            searchText = text
             searchTask = nil
+
+            guard core.setSearchText(text) else {
+                return
+            }
+
             reload()
         }
     }
 
     /// 按当前搜索内容从第一页重读。
     func reload() {
-        cancelTask()
+        pageTask?.cancel()
+        pageTask = nil
+        core.prepareReload()
         commits = []
         hasMore = false
         failure = nil
         isLoading = false
 
-        load(offset: 0)
+        loadFirstPage()
     }
 
     /// 列表显示到最后一行时续载下一页，读到不满一页为止。
     func loadNextPage() {
-        guard !isLoading, hasMore, failure == nil else {
+        guard !isLoading, hasMore, failure == nil, let runner else {
             return
         }
 
-        load(offset: commits.count)
+        guard let ticket = core.beginNextPage() else {
+            return
+        }
+
+        runPageLoad(ticket: ticket, runner: runner)
     }
 
     /// ↑ ↓ 把高亮移到上一行或下一行，到第一行或最后一行时停住。
     func moveHighlight(by offset: Int) {
-        guard let index = commits.firstIndex(where: { $0.id == highlightedID }) else {
+        guard let next = core.moveHighlight(by: offset) else {
             return
         }
 
-        let target = min(max(index + offset, 0), commits.count - 1)
-        highlightedID = commits[target].id
+        withEngineSync {
+            highlightedID = next
+        }
     }
 
     /// 弹出框关闭时停止读取并清除全部结果。
     func close() {
-        cancelTask()
+        pageTask?.cancel()
+        pageTask = nil
         searchTask?.cancel()
         searchTask = nil
         runner = nil
-        head = nil
-        searchText = ""
+        core.close()
         commits = []
         hasMore = false
         isLoading = false
         failure = nil
-        highlightedID = nil
+
+        withEngineSync {
+            highlightedID = nil
+        }
     }
 }
 
 // MARK: - Private
 
 extension CommitSelectorState {
-    /// 从 HEAD 起按当前搜索内容读取一页，接在已读到的提交之后。
-    private func load(offset: Int) {
-        guard let runner, let head else {
+    /// 同步申请第 0 页票据并启动读取任务。
+    private func loadFirstPage() {
+        guard let runner else {
             return
         }
 
-        let request = generation
+        let ticket = core.beginFirstPage()
+        runPageLoad(ticket: ticket, runner: runner)
+    }
 
-        // 搜索框的内容只作为提交说明的条件，按仓库配置的正则写法匹配、忽略大小写；提交按日期排列
-        let query = HistoryQuery(
-            order: .date,
-            conditions: searchText.isEmpty ? [] : [HistorySearchCondition(kind: .message, text: searchText)]
-        )
-
+    /// 执行给定分页票据并按代次应用结果或错误。
+    private func runPageLoad(ticket: HeadlessCommitSelectorTicket, runner: GitRunner) {
         isLoading = true
 
         pageTask = Task { [weak self] in
-            do {
-                let page = try await RepositoryHistory(runner: runner).page(
-                    roots: [head],
-                    query: query,
-                    offset: offset,
-                    limit: Self.pageSize
+            await self?.performPageLoad(ticket: ticket, runner: runner)
+        }
+    }
+
+    /// 写入读到的一页并同步高亮状态。
+    private func apply(_ outcome: HeadlessCommitSelectorPageOutcome) {
+        if outcome.replacesExisting {
+            commits = outcome.commits
+        } else {
+            commits += outcome.commits
+        }
+
+        hasMore = outcome.hasMore
+
+        withEngineSync {
+            highlightedID = outcome.highlightedID
+        }
+    }
+
+    /// 在抑制 `didSet` 回写的上下文中更新高亮镜像属性。
+    private func withEngineSync(_ action: () -> Void) {
+        isSyncingFromEngine = true
+        defer { isSyncingFromEngine = false }
+        action()
+    }
+
+    /// 异步执行分页读取并按代次提交至引擎与状态属性。
+    private func performPageLoad(ticket: HeadlessCommitSelectorTicket, runner: GitRunner) async {
+        let core = core
+
+        do {
+            let prepared = try await runner.withHistoryFFI { ffiRunner, token in
+                try await core.preparePageRead(
+                    runner: ffiRunner,
+                    ticket: ticket,
+                    cancelToken: token
                 )
-
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                apply(page, offset: offset)
-            } catch {
-                guard let self, generation == request, !Task.isCancelled else {
-                    return
-                }
-
-                failure = CoreFailure(error: error, opening: false, location: runner.location)
             }
 
-            guard let self, generation == request, !Task.isCancelled else {
+            guard !Task.isCancelled else {
+                _ = core.failPageRead(ticket: ticket)
                 return
             }
 
-            isLoading = false
+            let outcome = core.commitPageRead(
+                ticket: ticket,
+                prepared: prepared,
+                cancelled: false
+            )
+
+            guard outcome.applied else {
+                return
+            }
+
+            apply(outcome)
+            isLoading = core.snapshot.isLoading
+        } catch {
+            let stillCurrent = core.failPageRead(ticket: ticket)
+
+            guard !Task.isCancelled else {
+                return
+            }
+
+            let snapshot = core.snapshot
+            isLoading = snapshot.isLoading
+
+            if stillCurrent, !snapshot.isLoading {
+                failure = CoreFailure(error: error, opening: false, location: runner.location)
+            }
         }
-    }
-
-    /// 写入读到的一页；第一页读完后，原来高亮的提交仍在列表里就保留，否则高亮第一行。
-    private func apply(_ page: HistoryPage, offset: Int) {
-        commits += page.commits
-        hasMore = page.hasMore
-
-        guard offset == 0 else {
-            return
-        }
-
-        if !commits.contains(where: { $0.id == highlightedID }) {
-            highlightedID = commits.first?.id
-        }
-    }
-
-    /// 取消进行中的读取，并让它的结果失效。
-    private func cancelTask() {
-        generation += 1
-        pageTask?.cancel()
-        pageTask = nil
     }
 }
