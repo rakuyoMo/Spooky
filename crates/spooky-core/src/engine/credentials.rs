@@ -55,27 +55,31 @@ impl PullRequestAssociations {
             .unwrap_or_default()
     }
 
-    /// 保存或移除指定远端地址的关联记录。
+    /// 保存或移除指定远端地址的关联记录；在存储写锁内基于最新磁盘字典合并，防止多实例互相覆盖。
     pub fn set(
         association: Option<PullRequestAssociation>,
         remote_url: &str,
         persistence: &dyn PersistencePort,
     ) {
-        let mut all = Self::load(persistence);
+        persistence.update_data(Self::KEY, &mut |current| {
+            let mut all = current
+                .and_then(|bytes| {
+                    serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(bytes).ok()
+                })
+                .unwrap_or_default();
 
-        match association {
-            Some(value) => {
-                all.insert(remote_url.to_owned(), value);
+            match &association {
+                Some(value) => {
+                    all.insert(remote_url.to_owned(), value.clone());
+                }
+
+                None => {
+                    all.remove(remote_url);
+                }
             }
 
-            None => {
-                all.remove(remote_url);
-            }
-        }
-
-        if let Ok(bytes) = serde_json::to_vec(&all) {
-            persistence.set_data(Self::KEY, bytes);
-        }
+            serde_json::to_vec(&all).ok()
+        });
     }
 }
 

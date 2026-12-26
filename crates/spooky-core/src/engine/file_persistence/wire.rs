@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::bookmarks::{BookmarkEngine, json_nesting_depth_within};
 use crate::engine::wire::{base64_decode, base64_encode};
 use crate::foundation::random_bytes;
 
@@ -29,6 +30,9 @@ pub(crate) const STORAGE_LOCK_FILE_NAME: &str = ".storage.lock";
 
 /// `JsonData` 内联落盘允许的最大容器嵌套深度（为分桶外层 `BucketDocument` 预留安全余量，避免超出 `serde_json` 默认 128 层上限）。
 pub(crate) const MAX_INLINE_JSON_DEPTH: usize = 120;
+
+/// 分桶 JSON 解码允许的最大容器嵌套深度（兼容历史版本写出的深层 `jsonData` 书签分桶并防止恶意深嵌套栈溢出）。
+pub(crate) const MAX_BUCKET_JSON_DECODE_DEPTH: usize = BookmarkEngine::MAX_BOOKMARK_JSON_DEPTH + 8;
 
 /// 同目录创建唯一临时文件的最大重试次数。
 const MAX_TEMP_FILE_ATTEMPTS: usize = 16;
@@ -522,14 +526,29 @@ pub fn encode_persisted_bucket(values: &BTreeMap<String, PersistedValue>) -> io:
     })
 }
 
-/// 解码并严格校验单个分桶文件字节，返回线格式键值表。
+/// 解码并严格校验单个分桶文件字节，返回线格式键值表（受控深度内兼容历史深层 `jsonData` 分桶）。
 pub fn decode_bucket_persisted(
     bytes: &[u8],
 ) -> Result<BTreeMap<String, PersistedValue>, DecodeError> {
     let text = std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidUtf8)?;
 
-    let root: serde_json::Value =
-        serde_json::from_str(text).map_err(|err| DecodeError::CorruptedJson {
+    if !json_nesting_depth_within(bytes, MAX_BUCKET_JSON_DECODE_DEPTH) {
+        return Err(DecodeError::CorruptedValue);
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    deserializer.disable_recursion_limit();
+
+    let root = serde_json::Value::deserialize(&mut deserializer).map_err(|err| {
+        DecodeError::CorruptedJson {
+            line: err.line(),
+            column: err.column(),
+        }
+    })?;
+
+    deserializer
+        .end()
+        .map_err(|err| DecodeError::CorruptedJson {
             line: err.line(),
             column: err.column(),
         })?;

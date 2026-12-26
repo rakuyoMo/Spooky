@@ -28,11 +28,13 @@ use crate::foundation::{
     DiagnosticEntry, DiagnosticField, DiagnosticLevel, DiagnosticsSink, SpookyTracingSubscriber,
 };
 use crate::history::MergeDiffMode;
-use crate::hosting::{HostingAuthentication, HostingInstance, HostingService};
+use crate::hosting::{HostingAuthentication, HostingInstance, HostingService, HostingUser};
 use crate::sync::SubmodulePushMode;
 
 use super::paths::{StoragePlatform, resolve_storage_directories_for};
-use super::wire::{STORAGE_SCHEMA_VERSION, StorageBucket, decode_bucket_persisted};
+use super::wire::{
+    STORAGE_LOCK_FILE_NAME, STORAGE_SCHEMA_VERSION, StorageBucket, decode_bucket_persisted,
+};
 use super::{FilePersistence, MIGRATION_FILE_NAME};
 
 /// 测试结束后自动清理的隔离临时目录。
@@ -2014,5 +2016,570 @@ fn v1_to_v2_migration_backfills_double_click_action_without_overwriting_user_cho
     assert_eq!(
         upgraded_b.string("workingCopyDoubleClickAction").as_deref(),
         Some("openFile")
+    );
+}
+
+#[test]
+fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() {
+    let temp = TempDir::new("spooky-storage-collection-merge");
+    let support = temp.path().join("support");
+    let caches = temp.path().join("caches");
+
+    let store_a = FilePersistence::new(support.clone(), caches.clone());
+    let store_b = FilePersistence::new(support.clone(), caches.clone());
+    let secrets = Arc::new(InMemorySecretStore::new());
+
+    let core_a = CoreEngine::with_options(
+        Arc::clone(&store_a) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn crate::engine::ports::SecretStorePort>,
+        Arc::new(TestWorktreeReader),
+        CoreEngineOptions::default(),
+    );
+    let core_b = CoreEngine::with_options(
+        Arc::clone(&store_b) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn crate::engine::ports::SecretStorePort>,
+        Arc::new(TestWorktreeReader),
+        CoreEngineOptions::default(),
+    );
+
+    // 1. BookmarkEngine：双实例并发新增保留全部书签；实例 A 删除后过期实例 B 改名/新增不得复活已删书签。
+    let folder_a = core_a.bookmarks.add_folder("FolderA", None, None);
+    let folder_b = core_b.bookmarks.add_folder("FolderB", None, None);
+
+    let after_add =
+        BookmarkEngine::new(FilePersistence::new(support.clone(), caches.clone()), None);
+    let names_after_add: Vec<String> = after_add.items().into_iter().map(|b| b.name).collect();
+    assert_eq!(names_after_add, vec!["FolderA", "FolderB"]);
+
+    core_a.bookmarks.delete(std::slice::from_ref(&folder_a));
+    core_b.bookmarks.rename(&folder_a, "ShouldNotResurrect");
+    let _folder_c = core_b.bookmarks.add_folder("FolderC", None, None);
+
+    let after_delete =
+        BookmarkEngine::new(FilePersistence::new(support.clone(), caches.clone()), None);
+    let ids_after_delete: Vec<String> = after_delete.items().iter().map(|b| b.id.clone()).collect();
+    let names_after_delete: Vec<String> =
+        after_delete.items().into_iter().map(|b| b.name).collect();
+    assert_eq!(names_after_delete, vec!["FolderB", "FolderC"]);
+    assert!(ids_after_delete.contains(&folder_b));
+    assert!(!ids_after_delete.contains(&folder_a));
+
+    // 2. UserProfilesEngine：并发新增保留全部档案；过期实例写入不得复活另一实例已删档案。
+    let profile_a = UserProfile {
+        id: "11111111-1111-4111-8111-111111111111".to_owned(),
+        title: "Work".to_owned(),
+        name: "Alice".to_owned(),
+        email: "alice@example.com".to_owned(),
+        signing_key: None,
+    };
+    let profile_b = UserProfile {
+        id: "22222222-2222-4222-8222-222222222222".to_owned(),
+        title: "Personal".to_owned(),
+        name: "Bob".to_owned(),
+        email: "bob@example.com".to_owned(),
+        signing_key: None,
+    };
+    let profile_c = UserProfile {
+        id: "33333333-3333-4333-8333-333333333333".to_owned(),
+        title: "OSS".to_owned(),
+        name: "Carol".to_owned(),
+        email: "carol@example.com".to_owned(),
+        signing_key: None,
+    };
+
+    assert!(core_a.profiles.save(profile_a.clone()).is_ok());
+    assert!(core_b.profiles.save(profile_b.clone()).is_ok());
+    core_a.profiles.delete(&profile_a.id);
+    assert!(core_b.profiles.save(profile_c.clone()).is_ok());
+
+    let reopened_profiles =
+        UserProfilesEngine::new(FilePersistence::new(support.clone(), caches.clone()), None);
+    let profile_ids: Vec<String> = reopened_profiles
+        .profiles()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(profile_ids, vec![profile_b.id, profile_c.id]);
+
+    // 3. CustomToolbarButtonEngine：并发新增与删除不互相覆盖。
+    let btn_a = CustomToolbarButton::new("BTN-A", "terminal", "Build", "cargo build");
+    let btn_b = CustomToolbarButton::new("BTN-B", "hammer", "Test", "cargo test");
+    let btn_c = CustomToolbarButton::new("BTN-C", "wrench", "Lint", "cargo clippy");
+
+    core_a.toolbar_buttons.save(btn_a.clone());
+    core_b.toolbar_buttons.save(btn_b.clone());
+    core_a.toolbar_buttons.remove(&btn_a.id);
+    core_b.toolbar_buttons.save(btn_c.clone());
+
+    let reopened_buttons =
+        CustomToolbarButtonEngine::new(FilePersistence::new(support.clone(), caches.clone()), None);
+    let button_ids: Vec<String> = reopened_buttons
+        .buttons()
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(button_ids, vec!["BTN-B", "BTN-C"]);
+
+    // 4. HostingAccountsEngine：双实例并发新增保留双方账号；过期实例标记重认证不得复活已删账号。
+    let acc_a = core_a
+        .hosting_accounts
+        .save_token(
+            &HostingUser {
+                username: "alice".to_owned(),
+                name: Some("Alice".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "tok-a",
+        )
+        .expect("save acc_a");
+    let acc_b = core_b
+        .hosting_accounts
+        .save_token(
+            &HostingUser {
+                username: "bob".to_owned(),
+                name: Some("Bob".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "tok-b",
+        )
+        .expect("save acc_b");
+
+    // 让 core_b 内存先缓存包含 acc_a 与 acc_b 的旧视图，随后 core_a 删除 acc_a。
+    assert_eq!(core_b.hosting_accounts.items().len(), 2);
+    core_a.hosting_accounts.remove(&acc_a.id);
+    core_b
+        .hosting_accounts
+        .mark_needs_reauthentication(&acc_a.id);
+
+    let acc_c = core_b
+        .hosting_accounts
+        .save_token(
+            &HostingUser {
+                username: "carol".to_owned(),
+                name: Some("Carol".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "tok-c",
+        )
+        .expect("save acc_c");
+
+    let reopened_accounts_core = CoreEngine::with_options(
+        FilePersistence::new(support.clone(), caches.clone()) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn crate::engine::ports::SecretStorePort>,
+        Arc::new(TestWorktreeReader),
+        CoreEngineOptions::default(),
+    );
+    let usernames: Vec<String> = reopened_accounts_core
+        .hosting_accounts
+        .items()
+        .into_iter()
+        .map(|a| a.username)
+        .collect();
+    assert_eq!(usernames, vec![acc_b.username, acc_c.username]);
+
+    // 5. PullRequestAssociations：双实例写入不同远端 URL 的关联记录全部保留。
+    PullRequestAssociations::set(
+        Some(PullRequestAssociation::new(
+            acc_b.id.clone(),
+            Some("org/repo-a".to_owned()),
+        )),
+        "https://github.com/org/repo-a.git",
+        store_a.as_ref(),
+    );
+    PullRequestAssociations::set(
+        Some(PullRequestAssociation::new(
+            acc_c.id.clone(),
+            Some("org/repo-b".to_owned()),
+        )),
+        "https://github.com/org/repo-b.git",
+        store_b.as_ref(),
+    );
+
+    let reopened_store = FilePersistence::new(support, caches);
+    let loaded_assoc = PullRequestAssociations::load(reopened_store.as_ref());
+    assert_eq!(loaded_assoc.len(), 2);
+    assert!(loaded_assoc.contains_key("https://github.com/org/repo-a.git"));
+    assert!(loaded_assoc.contains_key("https://github.com/org/repo-b.git"));
+
+    reopened_accounts_core.close();
+    core_b.close();
+    core_a.close();
+}
+
+#[test]
+fn pending_migration_deletions_merge_across_instances_restarts_and_resets() {
+    // 1. 两个并发未迁移实例分别删除不同键，最终迁移时两条删除都保留且未删键照常迁入。
+    let temp_multi = TempDir::new("spooky-storage-pending-multi-instance");
+    let support_a = temp_multi.path().join("support");
+    let caches_a = temp_multi.path().join("caches");
+    let legacy_a = Arc::new(LegacyMockPersistence::new(
+        support_a.clone(),
+        caches_a.clone(),
+    ));
+    legacy_a.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([("/tmp/repo".to_owned(), 1_700_000_000.0)]),
+    );
+    legacy_a.set_string(ThemeEngine::LIGHT_KEY, "legacy-light".to_owned());
+    legacy_a.set_string(ThemeEngine::DARK_KEY, "legacy-dark".to_owned());
+    legacy_a.set_integer(EngineSettingsKey::HISTORY_PAGE_SIZE, 500);
+
+    let inst_a = FilePersistence::with_legacy_fallback(
+        support_a.clone(),
+        caches_a.clone(),
+        Some(Arc::clone(&legacy_a) as Arc<dyn PersistencePort>),
+        false,
+    );
+    let inst_b = FilePersistence::with_legacy_fallback(
+        support_a.clone(),
+        caches_a.clone(),
+        Some(Arc::clone(&legacy_a) as Arc<dyn PersistencePort>),
+        false,
+    );
+
+    inst_a.remove_object(BranchArchivingEngine::LAST_CHECK_KEY);
+    inst_b.remove_object(ThemeEngine::LIGHT_KEY);
+
+    assert!(inst_a.migrate());
+    let reopened_a = FilePersistence::new(support_a, caches_a);
+    assert_eq!(
+        reopened_a.double_dictionary(BranchArchivingEngine::LAST_CHECK_KEY),
+        None
+    );
+    assert_eq!(reopened_a.string(ThemeEngine::LIGHT_KEY), None);
+    assert_eq!(
+        reopened_a.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("legacy-dark")
+    );
+    assert_eq!(
+        reopened_a.integer(EngineSettingsKey::HISTORY_PAGE_SIZE),
+        Some(500)
+    );
+
+    // 2. 连续两次启动均遇到 migration.json 不可读/被阻塞并各自删除不同键，解除阻塞后两条删除均不丢失。
+    let temp_restarts = TempDir::new("spooky-storage-pending-multi-restart");
+    let support_b = temp_restarts.path().join("support");
+    let caches_b = temp_restarts.path().join("caches");
+    fs::create_dir_all(&support_b).expect("create support_b");
+    let blocker_b = support_b.join(MIGRATION_FILE_NAME);
+    fs::create_dir_all(&blocker_b).expect("create marker dir blocker b");
+
+    let legacy_b = Arc::new(LegacyMockPersistence::new(
+        support_b.clone(),
+        caches_b.clone(),
+    ));
+    legacy_b.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([("/tmp/repo".to_owned(), 1_700_000_000.0)]),
+    );
+    legacy_b.set_string(ThemeEngine::LIGHT_KEY, "legacy-light".to_owned());
+    legacy_b.set_string(ThemeEngine::DARK_KEY, "legacy-dark".to_owned());
+
+    let run_1 = FilePersistence::with_legacy_fallback(
+        support_b.clone(),
+        caches_b.clone(),
+        Some(Arc::clone(&legacy_b) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(!run_1.is_migrated());
+    run_1.remove_object(BranchArchivingEngine::LAST_CHECK_KEY);
+
+    // 第二次启动时 migration.json 仍被阻塞（migration_marker_unreadable = true），再删另一个键不得冲掉第一次的删除记录。
+    let run_2 = FilePersistence::with_legacy_fallback(
+        support_b.clone(),
+        caches_b.clone(),
+        Some(Arc::clone(&legacy_b) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(!run_2.is_migrated());
+    run_2.remove_object(ThemeEngine::LIGHT_KEY);
+
+    fs::remove_dir(&blocker_b).expect("remove marker blocker b");
+
+    let run_3 = FilePersistence::with_legacy_fallback(
+        support_b,
+        caches_b,
+        Some(Arc::clone(&legacy_b) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(run_3.is_migrated());
+    assert_eq!(
+        run_3.double_dictionary(BranchArchivingEngine::LAST_CHECK_KEY),
+        None
+    );
+    assert_eq!(run_3.string(ThemeEngine::LIGHT_KEY), None);
+    assert_eq!(
+        run_3.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("legacy-dark")
+    );
+
+    // 3. 实例 A 删除键后，实例 B 重新写入该键，随后由实例 A 完成迁移：重新写入的新值必须保留。
+    let temp_reset = TempDir::new("spooky-storage-pending-unset-by-peer");
+    let support_c = temp_reset.path().join("support");
+    let caches_c = temp_reset.path().join("caches");
+    let legacy_c = Arc::new(LegacyMockPersistence::new(
+        support_c.clone(),
+        caches_c.clone(),
+    ));
+    legacy_c.set_string(ThemeEngine::DARK_KEY, "legacy-dark".to_owned());
+
+    let peer_a = FilePersistence::with_legacy_fallback(
+        support_c.clone(),
+        caches_c.clone(),
+        Some(Arc::clone(&legacy_c) as Arc<dyn PersistencePort>),
+        false,
+    );
+    let peer_b = FilePersistence::with_legacy_fallback(
+        support_c.clone(),
+        caches_c.clone(),
+        Some(Arc::clone(&legacy_c) as Arc<dyn PersistencePort>),
+        false,
+    );
+
+    peer_a.remove_object(ThemeEngine::DARK_KEY);
+    peer_b.set_string(ThemeEngine::DARK_KEY, "fresh-dark".to_owned());
+
+    assert!(peer_a.migrate());
+    assert_eq!(
+        peer_a.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("fresh-dark")
+    );
+    let reopened_c = FilePersistence::new(support_c, caches_c);
+    assert_eq!(
+        reopened_c.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("fresh-dark")
+    );
+}
+
+#[test]
+fn peer_completed_migration_reloads_disk_buckets_before_detaching_legacy() {
+    // 1. 另一实例完成 v2 迁移后，后迁移实例调用 migrate() 必须先重载磁盘分桶再解绑旧源。
+    let temp_v2 = TempDir::new("spooky-storage-peer-completed-v2");
+    let support_a = temp_v2.path().join("support");
+    let caches_a = temp_v2.path().join("caches");
+    let legacy_a = Arc::new(LegacyMockPersistence::new(
+        support_a.clone(),
+        caches_a.clone(),
+    ));
+    legacy_a.set_integer(EngineSettingsKey::HISTORY_PAGE_SIZE, 750);
+    legacy_a.set_string(ThemeEngine::DARK_KEY, "peer-dark".to_owned());
+    let repo_a = EngineRepositoryLocation::local("/tmp/peer-migrated-repo");
+    legacy_a.set_data(
+        BookmarkEngine::KEY,
+        serde_json::to_vec(&vec![Bookmark::repository(repo_a.clone())]).unwrap(),
+    );
+
+    let inst_a = FilePersistence::with_legacy_fallback(
+        support_a.clone(),
+        caches_a.clone(),
+        Some(Arc::clone(&legacy_a) as Arc<dyn PersistencePort>),
+        false,
+    );
+    assert!(!inst_a.is_migrated());
+
+    let inst_b = FilePersistence::with_legacy_fallback(
+        support_a,
+        caches_a,
+        Some(Arc::clone(&legacy_a) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(inst_b.is_migrated());
+
+    // inst_a 此前内存为空；发现其他实例已完成迁移后，应立刻能从内存读出全部已迁分桶而非丢失为 None。
+    assert!(inst_a.migrate());
+    assert!(inst_a.is_migrated());
+    assert_eq!(
+        inst_a.integer(EngineSettingsKey::HISTORY_PAGE_SIZE),
+        Some(750)
+    );
+    assert_eq!(
+        inst_a.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("peer-dark")
+    );
+    let bm_a = BookmarkEngine::new(Arc::clone(&inst_a) as Arc<dyn PersistencePort>, None);
+    assert!(bm_a.bookmark_for_location(&repo_a).is_some());
+
+    // 2. 启动时未见迁移标记、之后另一实例刚完成 v1 迁移时，本实例执行 v1 -> v2 也必须重载其余分桶。
+    let temp_v1 = TempDir::new("spooky-storage-peer-v1-to-v2");
+    let support_b = temp_v1.path().join("support");
+    let caches_b = temp_v1.path().join("caches");
+    let legacy_b = Arc::new(LegacyMockPersistence::new(
+        support_b.clone(),
+        caches_b.clone(),
+    ));
+    legacy_b.set_string("workingCopyDoubleClickAction", "openDiff".to_owned());
+
+    let inst_c = FilePersistence::with_legacy_fallback(
+        support_b.clone(),
+        caches_b.clone(),
+        Some(Arc::clone(&legacy_b) as Arc<dyn PersistencePort>),
+        false,
+    );
+
+    // 模拟另一进程刚刚写出 v1 分桶与 v1 迁移标记。
+    let v1_seed = FilePersistence::new(support_b.clone(), caches_b);
+    let repo_b = EngineRepositoryLocation::local("/tmp/v1-peer-repo");
+    v1_seed.set_string(ThemeEngine::DARK_KEY, "v1-dark".to_owned());
+    v1_seed.set_data(
+        BookmarkEngine::KEY,
+        serde_json::to_vec(&vec![Bookmark::repository(repo_b.clone())]).unwrap(),
+    );
+    fs::write(
+        support_b.join(MIGRATION_FILE_NAME),
+        br#"{"schemaVersion": 1, "completedVersion": 1}"#,
+    )
+    .expect("write v1 marker");
+
+    assert!(inst_c.migrate());
+    assert!(inst_c.is_migrated());
+    assert_eq!(
+        inst_c.string("workingCopyDoubleClickAction").as_deref(),
+        Some("openDiff")
+    );
+    assert_eq!(
+        inst_c.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("v1-dark")
+    );
+    let bm_c = BookmarkEngine::new(Arc::clone(&inst_c) as Arc<dyn PersistencePort>, None);
+    assert!(bm_c.bookmark_for_location(&repo_b).is_some());
+}
+
+#[test]
+fn legacy_deep_json_data_bookmarks_decode_and_upgrade_cleanly() {
+    for depth in [61usize, 62, 63, 64, 100] {
+        let temp = TempDir::new(&format!("spooky-storage-legacy-jsondata-{depth}"));
+        let support = temp.path().join("support");
+        let caches = temp.path().join("caches");
+        fs::create_dir_all(&support).expect("create support dir");
+
+        let repo = EngineRepositoryLocation::remote("srv", format!("/srv/legacy-depth-{depth}"));
+        let mut node = serde_json::json!({
+            "id": generate_uuid_v4_upper(),
+            "name": format!("Repo-{depth}"),
+            "location": {
+                "remote": {
+                    "host": "srv",
+                    "path": format!("/srv/legacy-depth-{depth}")
+                }
+            },
+            "children": []
+        });
+
+        for level in (0..depth).rev() {
+            node = serde_json::json!({
+                "id": generate_uuid_v4_upper(),
+                "name": format!("LegacyFolder-{level}"),
+                "children": [node]
+            });
+        }
+
+        // 手工构造历史版本直接以 jsonData 内嵌深层书签数组的 bookmarks.json 与 v1 迁移标记。
+        let legacy_bucket = serde_json::json!({
+            "schemaVersion": STORAGE_SCHEMA_VERSION,
+            "values": {
+                BookmarkEngine::KEY: {
+                    "type": "jsonData",
+                    "value": [node]
+                }
+            }
+        });
+        let bookmarks_path = support.join(StorageBucket::Bookmarks.file_name());
+        fs::write(
+            &bookmarks_path,
+            serde_json::to_vec_pretty(&legacy_bucket).unwrap(),
+        )
+        .expect("write legacy jsonData bookmarks.json");
+        fs::write(
+            support.join(MIGRATION_FILE_NAME),
+            br#"{"schemaVersion": 1, "completedVersion": 1}"#,
+        )
+        .expect("write v1 marker");
+
+        // 历史文件可直接无损读取，不因标准 128 层递归上限被判定损坏。
+        let store = FilePersistence::new(support.clone(), caches.clone());
+        let engine = BookmarkEngine::new(Arc::clone(&store) as Arc<dyn PersistencePort>, None);
+        assert_eq!(
+            engine.items().len(),
+            1,
+            "depth {depth}: legacy jsonData root folder must load"
+        );
+        assert!(
+            engine.bookmark_for_location(&repo).is_some(),
+            "depth {depth}: legacy jsonData leaf repo must load"
+        );
+
+        // 修改保存后重新落盘为标准深度安全格式（base64Data），重启后仍完整可读。
+        engine.add_folder("SiblingAfterUpgrade", None, None);
+
+        let rewritten = fs::read(&bookmarks_path).expect("read rewritten bookmarks.json");
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&rewritten).is_ok(),
+            "depth {depth}: rewritten bookmarks.json must decode within standard JSON depth"
+        );
+
+        let reopened = BookmarkEngine::new(FilePersistence::new(support, caches), None);
+        assert_eq!(reopened.items().len(), 2);
+        assert!(reopened.bookmark_for_location(&repo).is_some());
+    }
+}
+
+#[test]
+fn failed_writes_flush_on_recovery_without_clobbering_other_instances() {
+    let temp = TempDir::new("spooky-storage-pending-write-recovery");
+    let support = temp.path().join("support");
+    let caches = temp.path().join("caches");
+
+    let store_a = FilePersistence::new(support.clone(), caches.clone());
+    let store_b = FilePersistence::new(support.clone(), caches.clone());
+
+    store_a.set_string("sharedKey", "initial".to_owned());
+    store_a.set_string("conflictKey", "initial".to_owned());
+
+    // 用同名目录阻塞 .storage.lock，模拟锁获取短暂失败。
+    let lock_path = support.join(STORAGE_LOCK_FILE_NAME);
+    let _ = fs::remove_file(&lock_path);
+    fs::create_dir_all(&lock_path).expect("create lock blocker dir");
+
+    store_a.set_bool(EngineSettingsKey::FETCH_PRUNE, false);
+    store_a.set_string("conflictKey", "fromA".to_owned());
+    assert_eq!(store_a.bool(EngineSettingsKey::FETCH_PRUNE), Some(false));
+    assert_eq!(store_a.string("conflictKey").as_deref(), Some("fromA"));
+
+    // 解除锁阻塞后，另一实例先成功写入新键与同名冲突键。
+    fs::remove_dir(&lock_path).expect("remove lock blocker dir");
+    store_b.set_string("peerKey", "fromB".to_owned());
+    store_b.set_string("conflictKey", "fromB".to_owned());
+
+    // 实例 A 随后执行新的成功写入：非冲突缓冲键必须补写落盘，且不得覆盖实例 B 已落盘的新冲突值。
+    store_a.set_bool(EngineSettingsKey::COMMIT_SIGN_OFF, true);
+
+    let reopened = FilePersistence::new(support.clone(), caches.clone());
+    for target in [&store_a, &reopened] {
+        assert_eq!(target.bool(EngineSettingsKey::FETCH_PRUNE), Some(false));
+        assert_eq!(target.bool(EngineSettingsKey::COMMIT_SIGN_OFF), Some(true));
+        assert_eq!(target.string("peerKey").as_deref(), Some("fromB"));
+        assert_eq!(target.string("conflictKey").as_deref(), Some("fromB"));
+    }
+
+    // 同步验证失败期间的 remove_object 在后续写入恢复时也会补删落盘。
+    let _ = fs::remove_file(&lock_path);
+    fs::create_dir_all(&lock_path).expect("create lock blocker dir for remove");
+    store_a.remove_object("sharedKey");
+    assert_eq!(store_a.string("sharedKey"), None);
+
+    fs::remove_dir(&lock_path).expect("remove lock blocker dir for remove");
+    store_a.set_bool(EngineSettingsKey::FETCH_ALL_REMOTES, true);
+
+    let reopened_after_remove = FilePersistence::new(support, caches);
+    assert_eq!(reopened_after_remove.string("sharedKey"), None);
+    assert_eq!(
+        reopened_after_remove.bool(EngineSettingsKey::FETCH_ALL_REMOTES),
+        Some(true)
     );
 }
