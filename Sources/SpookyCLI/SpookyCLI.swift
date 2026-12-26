@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import SpookyDomain
-import SpookyMacAdapters
+import SpookyServices
 
 // MARK: - SpookyCLI
 

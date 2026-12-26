@@ -160,19 +160,33 @@ fi
 cargo "${cargo_args[@]}"
 
 lib_path="$target_profile_dir/libspooky_ffi.a"
+lib_stamp="$target_profile_dir/libspooky_ffi.a.stamp"
 callback_src="$target_profile_dir/spooky-callback"
 
 copy_if_changed "$callback_src" "$callback_dst"
 chmod 755 "$callback_dst"
 
-# 若全部 5 份产物齐全、无旧架构残留且静态库字节完全一致，更新配置标记后直接跳过耗时的 uniffi-bindgen。
+# 判定 XCFramework 中的静态库是否已与当前构建输出同步，通过摘要标记跳过重复后处理与绑定生成。
+is_lib_current=false
+raw_lib_hash="$(shasum -a 256 "$lib_path" | awk '{print $1}')"
+
+if [[ -f "$lib_stamp" && -f "$xcframework_lib" ]]; then
+    read -r stamped_raw_hash stamped_slimmed_hash < "$lib_stamp" || true
+    current_xc_hash="$(shasum -a 256 "$xcframework_lib" | awk '{print $1}')"
+
+    if [[ "$stamped_raw_hash" == "$raw_lib_hash" && "$stamped_slimmed_hash" == "$current_xc_hash" ]]; then
+        is_lib_current=true
+    fi
+fi
+
+# 若全部 5 份产物齐全、无旧架构残留且静态库未变化，更新配置标记后直接跳过耗时的 uniffi-bindgen。
 if [[ "$has_stale_slice" == false ]] \
     && [[ -f "$info_plist" ]] \
     && [[ -f "$xcframework_lib" ]] \
     && [[ -f "$header_file" ]] \
     && [[ -f "$modulemap_file" ]] \
     && [[ -f "$swift_binding" ]] \
-    && cmp -s "$lib_path" "$xcframework_lib"; then
+    && [[ "$is_lib_current" == true ]]; then
     printf '%s' "$expected_profile" > "$profile_file"
     exit 0
 fi
@@ -184,6 +198,9 @@ cargo run --quiet -p uniffi-bindgen -- generate \
     --library "$lib_path" \
     --language swift \
     --out-dir "$tmp_dir"
+
+# 将纯 Rust 对象包装类收敛为 final 并取消 open 动态派发，减少死代码剥离阻力。
+swift "$project_root/scripts/bundle/slim-bundle.swift" finalize-bindings "$tmp_dir/spooky_ffi.swift"
 
 # 3. 构造标准 XCFramework 清单文件并按内容变更条件落盘。
 cat > "$tmp_dir/Info.plist" <<EOF
@@ -216,8 +233,20 @@ cat > "$tmp_dir/Info.plist" <<EOF
 </plist>
 EOF
 
+staged_lib="$tmp_dir/libspooky_ffi.a"
+cp "$lib_path" "$staged_lib"
+
+# 先由 uniffi-bindgen 读取原始符号生成绑定，再按配置裁剪静态库：
+# release 清除 FFI 符号的 N_NO_DEAD_STRIP 以配合链接器剔除未调用模块；
+# debug 剥离调试节以减小静态库缓存体积并加速 Swift 链接，同时保留全部符号表。
+if [[ "$profile" == "release" ]]; then
+    swift "$project_root/scripts/bundle/slim-bundle.swift" allow-dead-strip "$staged_lib"
+else
+    xcrun strip -S "$staged_lib"
+fi
+
 copy_if_changed "$tmp_dir/spooky_ffi.swift" "$swift_binding"
-copy_if_changed "$lib_path" "$xcframework_lib"
+copy_if_changed "$staged_lib" "$xcframework_lib"
 copy_if_changed "$tmp_dir/spooky_ffiFFI.h" "$header_file"
 copy_if_changed "$tmp_dir/spooky_ffiFFI.modulemap" "$modulemap_file"
 copy_if_changed "$tmp_dir/Info.plist" "$info_plist"
@@ -231,5 +260,8 @@ for entry in "$xcframework_dir"/*; do
     fi
 done
 
-# 5. 记录当前产物对应的构建配置与架构，供下一次预构建校验。
+# 5. 记录当前产物对应的摘要、构建配置与架构，供下一次跳过与预构建校验。
+slimmed_lib_hash="$(shasum -a 256 "$staged_lib" | awk '{print $1}')"
+printf '%s %s\n' "$raw_lib_hash" "$slimmed_lib_hash" > "$lib_stamp"
+
 printf '%s' "$expected_profile" > "$profile_file"

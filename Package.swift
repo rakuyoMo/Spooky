@@ -149,7 +149,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "SpookyCLI",
-            dependencies: ["SpookyDomain", "SpookyMacAdapters"]
+            dependencies: ["SpookyDomain", "SpookyServices"]
         ),
         .testTarget(
             name: "SpookyCLITests",

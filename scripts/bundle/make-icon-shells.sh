@@ -30,8 +30,12 @@ for icon_name in "${icon_names[@]}"; do
     rm -rf "$shell"
     mkdir -p "$shell/Contents/MacOS" "$shell/Contents/Resources"
 
-    # 每组的图标放在去掉 AppIcon 前缀的文件夹里
-    cp "Sources/Spooky/AppIcon/Icons/${icon_name#AppIcon}/$icon_name.icns" "$shell/Contents/Resources/$icon_name.icns"
+    # 若外层 Resources 已放好对应图标，使用相对软链接共享同一份文件；否则回退为直接拷贝。
+    if [[ -f "$app_directory/Contents/Resources/$icon_name.icns" ]]; then
+        ln -s "../../../$icon_name.icns" "$shell/Contents/Resources/$icon_name.icns"
+    else
+        cp "Sources/Spooky/AppIcon/Icons/${icon_name#AppIcon}/$icon_name.icns" "$shell/Contents/Resources/$icon_name.icns"
+    fi
 
     cat > "$shell/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
