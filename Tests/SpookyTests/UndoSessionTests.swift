@@ -12,12 +12,83 @@ import TestSupport
 /// 按仓库的撤销与重做：写操作的登记、菜单的标题与不可用原因、窗口的撤销对象，以及经写队列的执行。
 @MainActor
 struct UndoSessionTests {
-    /// 提交可以撤销：撤销后提交前暂存的改动回到暂存区，重做后提交回来；菜单标题由撤销管理器生成。
-    @Test("提交的撤销与重做")
-    func commitRoundTrip() async throws {
+    /// 提交、丢弃与删除操作均可撤销与重做，并按操作类型恢复工作区、暂存区、储藏与分支。
+    @Test("提交、丢弃与删除操作的撤销与重做")
+    func sessionRoundTrips() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
 
+        try await verifyDiscardedChangesRoundTrip(in: fixture)
+        try await verifyCommitRoundTrip(in: fixture)
+        try await verifyDeletionsRoundTrip(in: fixture)
+    }
+
+    /// 不可逆操作清空撤销栈；外部变更、写操作进行中、冲突与自动获取均按规则阻塞或让路于撤销。
+    @Test("不可逆、外部变更、忙碌与后台自动获取的撤销阻塞规则")
+    func blockingAndBackgroundRules() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+
+        try await verifyIrreversibleOperations(in: fixture)
+        try await verifyChangedRepository(in: fixture)
+        try await verifyUndoDuringBackgroundWrite(in: fixture)
+        try await verifyBusy(in: fixture)
+    }
+
+    /// 同一仓库在多个窗口间共用撤销栈；窗口将 Edit 菜单的撤销交由仓库撤销管理器并在输入文字时切换。
+    @Test("多窗口共享撤销栈与窗口撤销管理器菜单标题")
+    func sharedHistoryAndWindowUndoManager() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+
+        try await verifySharedHistory(in: fixture)
+        try await verifyWindowUndoManager(in: fixture)
+    }
+}
+
+// MARK: - Steps
+
+extension UndoSessionTests {
+    /// 丢掉本地改动的操作都可以撤销，误丢的改动能找回：丢弃所选的行、把文件恢复到某个版本、Revert to Revision 与硬重置
+    /// 撤销后改动回来，丢弃行的重做再丢弃一次。
+    private func verifyDiscardedChangesRoundTrip(in fixture: Fixture) async throws {
+        let session = fixture.session
+        let root = try await fixture.head()
+        session.onConfirm = { $0.action() }
+
+        // 丢弃所选的行：撤销后文件回到丢弃前，重做再丢弃一次
+        try fixture.write("base\nadded\n")
+        await fixture.refresh()
+        try await Self.discardFirstChangedLine(in: fixture)
+        #expect(try fixture.read() == "base\n")
+
+        try await fixture.perform { session.undoLastOperation() }
+        #expect(try fixture.read() == "base\nadded\n")
+
+        try await fixture.perform { session.redoLastOperation() }
+        #expect(try fixture.read() == "base\n")
+
+        // Restore…、Revert to Revision… 与硬重置各自丢掉改动，撤销后改动回来
+        try fixture.write("changed\n")
+        await fixture.refresh()
+
+        let operations: [() -> Void] = [
+            { session.restoreFile("a b.txt", at: root) },
+            { session.revert(session.status?.entries ?? [], to: root) },
+            { session.reset(to: root, mode: .hard) },
+        ]
+
+        for operation in operations {
+            try await fixture.perform(operation)
+            #expect(try fixture.read() == "base\n")
+
+            try await fixture.perform { session.undoLastOperation() }
+            #expect(try fixture.read() == "changed\n")
+        }
+    }
+
+    /// 提交可以撤销：撤销后提交前暂存的改动回到暂存区，重做后提交回来；菜单标题由撤销管理器生成。
+    private func verifyCommitRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
         let root = try await fixture.head()
         let stage = OperationDescriptor.workingCopy(.stage)
@@ -57,54 +128,8 @@ struct UndoSessionTests {
         #expect(titles.contains(UndoManager().undoMenuTitle(forUndoActionName: AppLocalization.text("working.commit"))))
     }
 
-    /// 丢掉本地改动的操作都可以撤销，误丢的改动能找回：丢弃所选的行、把文件恢复到某个版本、Revert to Revision 与硬重置
-    /// 撤销后改动回来，丢弃行的重做再丢弃一次。
-    @Test("丢弃行、恢复到某个版本与硬重置的撤销")
-    func discardedChangesRoundTrip() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
-        let session = fixture.session
-        let root = try await fixture.head()
-        session.onConfirm = { $0.action() }
-
-        // 丢弃所选的行：撤销后文件回到丢弃前，重做再丢弃一次
-        try fixture.write("base\nadded\n")
-        await fixture.refresh()
-        try await Self.discardFirstChangedLine(in: fixture)
-        #expect(try fixture.read() == "base\n")
-
-        try await fixture.perform { session.undoLastOperation() }
-        #expect(try fixture.read() == "base\nadded\n")
-
-        try await fixture.perform { session.redoLastOperation() }
-        #expect(try fixture.read() == "base\n")
-
-        // Restore…、Revert to Revision… 与硬重置各自丢掉改动，撤销后改动回来
-        try fixture.write("changed\n")
-        await fixture.refresh()
-
-        let operations: [() -> Void] = [
-            { session.restoreFile("a b.txt", at: root) },
-            { session.revert(session.status?.entries ?? [], to: root) },
-            { session.reset(to: root, mode: .hard) },
-        ]
-
-        for operation in operations {
-            try await fixture.perform(operation)
-            #expect(try fixture.read() == "base\n")
-
-            try await fixture.perform { session.undoLastOperation() }
-            #expect(try fixture.read() == "changed\n")
-        }
-    }
-
     /// 删除储藏与强制删除没合并的分支都可以撤销：撤销后储藏与分支都回来，里面的改动与提交还在。
-    @Test("删除储藏与强制删除分支的撤销")
-    func deletionsRoundTrip() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyDeletionsRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
         session.onConfirm = { $0.action() }
 
@@ -139,11 +164,7 @@ struct UndoSessionTests {
 
     /// 不能撤销的写操作清空撤销栈，菜单写明上一个操作不能撤销：没有声明的写操作与准备反向操作失败的写操作都这样处理；
     /// 自动获取这类不登记的操作不改动撤销栈。
-    @Test("不能撤销的操作不入栈")
-    func irreversibleOperations() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyIrreversibleOperations(in fixture: Fixture) async throws {
         let session = fixture.session
 
         // 不登记的操作不改动撤销栈
@@ -182,11 +203,7 @@ struct UndoSessionTests {
     }
 
     /// 操作之后仓库在外部又被改动：菜单写明仓库已变化；看起来没变、内容却变了时，执行前的完整核对拒绝并说明原因。
-    @Test("仓库在操作后又被改动")
-    func changedRepository() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyChangedRepository(in fixture: Fixture) async throws {
         let session = fixture.session
         let stage = OperationDescriptor.workingCopy(.stage)
         var failures: [CoreFailure] = []
@@ -216,7 +233,7 @@ struct UndoSessionTests {
         // 文件带着未暂存的改动时新建分支，之后再改一次这个文件：文件状态不变，只有完整核对能发现
         try fixture.write("changed twice\n")
         await fixture.refresh()
-        try await fixture.createBranch("topic")
+        try await fixture.createBranch("changedTopic")
 
         try fixture.write("changed three times\n")
         await fixture.refresh()
@@ -229,16 +246,57 @@ struct UndoSessionTests {
         #expect(try fixture.read() == "changed three times\n")
     }
 
-    /// 写操作进行中与合并停在冲突上时都不能撤销，原因写明有正在进行的操作。
-    @Test("操作进行中不能撤销")
-    func busy() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
+    /// 自动获取执行期间撤销菜单可用；撤销排进来后菜单不可用，自动获取停下，记录写明让给了撤销、记为取消，撤销随后执行。
+    private func verifyUndoDuringBackgroundWrite(in fixture: Fixture) async throws {
+        let session = fixture.session
+        try await fixture.createBranch("backgroundTopic")
 
+        // 后台写操作一直执行到被取消
+        let (held, continuation) = AsyncStream<Void>.makeStream()
+        defer { continuation.finish() }
+
+        let title = AppLocalization.text("sync.autoFetch")
+
+        let accepted = session.performGit(
+            { _, _ in
+                for await _ in held { }
+                try Task.checkCancellation()
+            },
+            operation: .sync(.autoFetch),
+            background: true,
+            touchesWorkingCopy: false,
+            undo: .unrecorded
+        )
+
+        // 撤销不可用时后面的撤销不会开始，这里就停下
+        #expect(accepted)
+        try #require(session.undoMenuState(redo: false) == .available(.custom("Branch")))
+
+        // 撤销排在执行中的自动获取后面，排着的时候不能再撤销
+        session.undoLastOperation()
+        #expect(session.undoMenuState(redo: false) == .blocked(.custom("Branch"), reason: .busy))
+
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
+        await fixture.refresh()
+
+        // 自动获取记为取消并写明让给了撤销；撤销删掉了分支
+        let record = session.activities.items.first {
+            $0.repository == fixture.location && $0.title == title
+        }
+
+        let undo = UndoManager().undoMenuTitle(forUndoActionName: "Branch")
+
+        #expect(record?.status == .cancelled)
+        #expect(record?.log.contains(AppLocalization.text("sync.autoFetch.yielded", undo)) ?? false)
+        #expect(!Self.hasBranch("backgroundTopic", in: session))
+    }
+
+    /// 写操作进行中与合并停在冲突上时都不能撤销，原因写明有正在进行的操作。
+    private func verifyBusy(in fixture: Fixture) async throws {
         let session = fixture.session
         let runner = fixture.runner
 
-        try await fixture.createBranch("topic")
+        try await fixture.createBranch("busyTopic")
 
         // 写操作期间：写任务在主线程上执行，发起后让出主线程之前它还没有结束
         session.performGit({ _, _ in }, operation: .custom("Wait"), undo: .unrecorded)
@@ -248,13 +306,13 @@ struct UndoSessionTests {
         await session.waitForRefresh()
 
         // 合并停在冲突上
-        _ = try await runner.run(["switch", "-q", "topic"])
+        _ = try await runner.run(["switch", "-q", "busyTopic"])
         try fixture.write("topic\n")
         _ = try await runner.run(["commit", "-q", "-a", "-m", "topic"])
         _ = try await runner.run(["switch", "-q", "main"])
         try fixture.write("main\n")
         _ = try await runner.run(["commit", "-q", "-a", "-m", "main"])
-        _ = try await runner.execute(["merge", "-q", "topic"], acceptedExitCodes: [0, 1])
+        _ = try await runner.execute(["merge", "-q", "busyTopic"], acceptedExitCodes: [0, 1])
 
         // 进行中的操作由会话在刷新后另行读取，读到合并就是读完
         await fixture.refresh()
@@ -264,11 +322,7 @@ struct UndoSessionTests {
     }
 
     /// 同一仓库开在两个窗口里共用撤销栈：在一个窗口里做的操作可以在另一个窗口里撤销。
-    @Test("两个窗口共用撤销栈")
-    func sharedHistory() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifySharedHistory(in fixture: Fixture) async throws {
         let other = RepositorySession(
             makeRunner: { [runner = fixture.runner] _ in runner },
             engine: fixture.session.engine
@@ -300,18 +354,15 @@ struct UndoSessionTests {
     }
 
     /// 窗口把 Edit 菜单的撤销交给仓库的撤销管理器：标题是 “Undo <操作名>”，编辑文字时换成文字的撤销。
-    @Test("窗口的撤销对象与菜单标题")
-    func windowUndoManager() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyWindowUndoManager(in fixture: Fixture) async throws {
         let suite = fixture.directory.appending(path: "defaults").path
         let defaults = try #require(UserDefaults(suiteName: suite))
 
         let controller = RepositoryWindowController(
             coordinator: SpookyApplicationController(
                 bookmarks: RepositoryBookmarks(defaults: defaults),
-                recentDocuments: .ignoring
+                recentDocuments: .ignoring,
+                fileWatcher: NoopFileWatcher()
             ),
             session: fixture.session
         )
@@ -327,7 +378,7 @@ struct UndoSessionTests {
         #expect(!window.validateUserInterfaceItem(item))
 
         // 可以撤销的操作：菜单项可用，标题带操作名
-        try await fixture.createBranch("topic")
+        try await fixture.createBranch("windowTopic")
         _ = try await Self.settledState(of: fixture.session, redo: false)
 
         #expect(window.validateUserInterfaceItem(item))
@@ -428,7 +479,10 @@ extension UndoSessionTests {
             _ = try await runner.run(["commit", "-q", "-m", "root"])
 
             let runner = runner
-            session = RepositorySession(makeRunner: { _ in runner })
+            session = RepositorySession(
+                makeRunner: { _ in runner },
+                engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+            )
 
             session.display(location)
             session.refresh(full: true)

@@ -238,7 +238,10 @@ extension RepositorySessionTests {
         #expect(scheduler.nextCheck == nil)
 
         // 仓库还没读出快照时，进入获取保留待执行状态，不提前放弃
-        let unloaded = RepositorySession(makeRunner: { _ in runner })
+        let unloaded = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         unloaded.display(repository)
         defer { unloaded.close() }
 

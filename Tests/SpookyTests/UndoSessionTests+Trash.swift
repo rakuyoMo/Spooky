@@ -9,16 +9,27 @@ import Testing
 
 /// 丢弃与删除经废纸篓之后的撤销：会话记下移进废纸篓的位置，撤销时移回原处，重做时再移进去。
 extension UndoSessionTests {
+    /// 同一仓库依次验证丢弃与删除经废纸篓的往返撤销，以及无废纸篓时永久删除的反向恢复限制。
+    @Test("废纸篓与永久删除的撤销与重做")
+    func trashAndPermanentDeletionUndo() async throws {
+        let fixture = try await Fixture()
+        defer {
+            Self.emptyTrash(of: fixture.session)
+            fixture.remove()
+        }
+
+        try await verifyTrashRoundTrip(in: fixture)
+        try await verifyPermanentDeletionUndo(in: fixture)
+    }
+}
+
+// MARK: - Steps
+
+extension UndoSessionTests {
     /// 丢弃全部改动先确认：已跟踪的改动恢复到最后一次提交，未跟踪文件进废纸篓；撤销放回，重做再丢弃一次。
     /// 本机删除不确认，直接移进废纸篓并暂存删除；撤销把文件与索引项放回原处。
-    @Test("丢弃全部改动与删除经废纸篓的撤销")
-    func trashRoundTrip() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyTrashRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
-        defer { Self.emptyTrash(of: session) }
-
         let untracked = fixture.directory.appending(path: "未跟踪 ' [x].txt")
         let discard = OperationDescriptor.workingCopy(.discard)
         var confirmations = 0
@@ -80,11 +91,7 @@ extension UndoSessionTests {
 
     /// 服务器没有废纸篓、确认后的永久删除：撤销按删除前的工作区快照写回已跟踪的文件，索引项、已暂存的内容与
     /// assume-unchanged 标记都回到删除前；其中有未跟踪的项时找不回内容，这次删除不能撤销。
-    @Test("永久删除的撤销恢复索引与 assume-unchanged 标记")
-    func permanentDeletionUndo() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyPermanentDeletionUndo(in fixture: Fixture) async throws {
         let runner = fixture.runner
         let assumed = fixture.directory.appending(path: "assumed [x].txt")
         let paths = ["a b.txt", "assumed [x].txt"]

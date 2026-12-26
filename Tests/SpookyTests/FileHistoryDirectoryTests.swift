@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -28,7 +29,10 @@ struct FileHistoryDirectoryTests {
         }
 
         let root = try await commit(runner, message: "root")
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
         session.display(runner.location)
         session.refresh(full: true)
@@ -154,7 +158,10 @@ struct FileHistoryDirectoryTests {
         let root = try await commit(runner, message: "root")
         _ = try await runner.run(["mv", "dir/a.txt", "outside.txt"])
         let moved = try await commit(runner, message: "move")
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
         session.display(runner.location)
         session.refresh(full: true)

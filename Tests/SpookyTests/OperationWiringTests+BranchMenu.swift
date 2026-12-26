@@ -10,13 +10,27 @@ import TestSupport
 // MARK: - Branch Menu
 
 extension OperationWiringTests {
-    /// 分支菜单按 HEAD、其它本地分支与远端分支区分，各项作用于被点击的分支；文件夹右键预填文件夹路径；
-    /// ⌘⌫ 按所选对象打开各自的删除确认，没有可删除的选择时不可用。
-    @Test("分支与文件夹菜单的项与目标，⌘⌫ 的路由")
-    func branchMenus() async throws {
+    /// 同一仓库依次验证分支与文件夹右键菜单、⌘⌫ 删除路由，以及非 HEAD 分支安全强推与租约拒绝。
+    @Test("分支与文件夹菜单、⌘⌫ 路由与非 HEAD 分支安全强推")
+    func branchMenusAndForcePush() async throws {
         let fixture = try await Self.makeFixture()
         defer { fixture.close() }
 
+        try await verifyBranchMenus(in: fixture)
+
+        fixture.session.onRevisionRequest = nil
+        fixture.session.onReferenceRequest = nil
+
+        try await verifyForcePushOtherBranch(in: fixture)
+    }
+}
+
+// MARK: - Steps
+
+extension OperationWiringTests {
+    /// 分支菜单按 HEAD、其它本地分支与远端分支区分，各项作用于被点击的分支；文件夹右键预填文件夹路径；
+    /// ⌘⌫ 按所选对象打开各自的删除确认，没有可删除的选择时不可用。
+    private func verifyBranchMenus(in fixture: Fixture) async throws {
         var requests: [RepositoryActionRequest] = []
         let sidebar = RepositorySidebarView(
             session: fixture.session,
@@ -38,11 +52,7 @@ extension OperationWiringTests {
 
     /// 非 HEAD 分支的安全强推以被点击的分支与它的跟踪分支为默认值，推的是这个分支而不是 HEAD；
     /// 远端分支在核对之后被别处改动时 Git 按租约拒绝，远端保持别处推上去的版本，获取之后以新的期望值才能推上去。
-    @Test("非 HEAD 分支的安全强推绑定被点击的分支，远端变化后按租约拒绝")
-    func forcePushOtherBranch() async throws {
-        let fixture = try await Self.makeFixture()
-        defer { fixture.close() }
-
+    private func verifyForcePushOtherBranch(in fixture: Fixture) async throws {
         let runner = fixture.runner
         let session = fixture.session
         let remote = try FileViewsTests.temporaryDirectory()
@@ -86,7 +96,6 @@ extension OperationWiringTests {
         #expect(try await Self.remoteTip("side", in: remote, runner: runner) == a)
         #expect(try await Self.remoteTip("main", in: remote, runner: runner) == main)
     }
-
 }
 
 // MARK: - Checks

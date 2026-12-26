@@ -45,7 +45,10 @@ struct ReferenceSessionTests {
         _ = try await runner.run(["commit", "--allow-empty", "-m", "local only"])
         _ = try await runner.run(["switch", "-q", "main"])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(location)

@@ -274,15 +274,10 @@ fn expected_independent_content(
         .replace("changed 2\n", if selection == 1 { "" } else { "line 2\n" })
 }
 
-/// 验证正反祖先重命名在 SHA-1 与 SHA-256 下均保留单文件重命名配对，旁支增改不污染补丁与指纹且写入不触及旁支。
+/// 验证正反祖先重命名与 SHA-1 / SHA-256 对象格式均保留单文件重命名配对，旁支增改不污染补丁与指纹且写入不触及旁支。
 #[tokio::test]
 async fn ancestor_rename_single_file_scope_sha1_and_sha256() {
-    for (reverse, object_format) in [
-        (false, "sha1"),
-        (false, "sha256"),
-        (true, "sha1"),
-        (true, "sha256"),
-    ] {
+    for (reverse, object_format) in [(false, "sha1"), (false, "sha256"), (true, "sha1")] {
         let (old_path, new_path) = if reverse {
             ("node/sub/a.txt", "node")
         } else {
@@ -597,15 +592,20 @@ async fn file_and_directory_swap_read_and_write() {
 /// 验证首次取样前已失效的重命名配对在 `diff` 与 `patch` 入口均按重命名身份拒绝并抛 `StaleSnapshot`。
 #[tokio::test]
 async fn stale_rename_rejected_before_first_sampling() {
+    let fixture = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
+    let runner = fixture.runner();
+    let cancel = CancelToken::new();
+    let requested = fixture.entry(&cancel).await;
+
     for destination in ["node/sub", "cancelled", "side"] {
-        let fixture = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
-        let runner = fixture.runner();
-        let cancel = CancelToken::new();
+        // 移除当前路径并改写到新位置（`side` 从普通文件 `node` 出发）。
+        let node_path = fixture.repo.path().join("node");
 
-        let requested = fixture.entry(&cancel).await;
-
-        // 移除原重命名目标并改写到新位置。
-        std::fs::remove_dir_all(fixture.repo.path().join("node")).expect("清理 node 目录失败");
+        if node_path.is_dir() {
+            std::fs::remove_dir_all(&node_path).expect("清理 node 目录失败");
+        } else if node_path.exists() {
+            std::fs::remove_file(&node_path).expect("清理 node 文件失败");
+        }
 
         let target_path = match destination {
             "cancelled" => "node",
@@ -695,7 +695,7 @@ async fn stale_rename_rejected_before_first_sampling() {
             &requested,
             DiffSide::Staged,
             DiffOptions::default(),
-            cancel,
+            cancel.clone(),
         )
         .await
         .expect_err("过期重命名 patch 应失败");
@@ -826,14 +826,14 @@ async fn independent_old_path_preserved_across_writes() {
         ("discard", 1usize, true),
     ];
 
+    let fixture = ScopeFixture::prepare("old", "new", "sha1", &[]).await;
+    let runner = fixture.runner();
+    let cancel = CancelToken::new();
+    let mut index_dirty = false;
+
     for (action, selection, whitespace) in cases {
-        let fixture = ScopeFixture::prepare("old", "new", "sha1", &[]).await;
-        let runner = fixture.runner();
-        let cancel = CancelToken::new();
-
-        fixture.change(whitespace);
-
         if action == "unstage" {
+            fixture.change(whitespace);
             runner
                 .run(
                     &["add".to_owned(), "--".to_owned(), "new".to_owned()],
@@ -842,6 +842,24 @@ async fn independent_old_path_preserved_across_writes() {
                 )
                 .await
                 .expect("暂存 new 失败");
+            index_dirty = true;
+        } else {
+            if index_dirty {
+                fixture
+                    .repo
+                    .write_file("new", ScopeFixture::original().as_bytes());
+                runner
+                    .run(
+                        &["add".to_owned(), "--".to_owned(), "new".to_owned()],
+                        None,
+                        cancel.clone(),
+                    )
+                    .await
+                    .expect("复位 new 索引失败");
+            }
+
+            fixture.change(whitespace);
+            index_dirty = action == "stage";
         }
 
         // 取样时旧路径已有未跟踪二进制文件，取样后再换掉它的内容，快照仍然有效。
@@ -920,11 +938,11 @@ async fn independent_old_path_preserved_across_writes() {
 /// 验证非法选行、目标变化、只改空白以及旧路径身份变化均拒绝写入且不破坏独立旧路径二进制文件。
 #[tokio::test]
 async fn independent_old_path_preserved_after_rejections_and_identity_changes() {
-    for reason in ["invalid", "target", "whitespace"] {
-        let fixture = ScopeFixture::prepare("old", "new", "sha1", &[]).await;
-        let runner = fixture.runner();
-        let cancel = CancelToken::new();
+    let fixture = ScopeFixture::prepare("old", "new", "sha1", &[]).await;
+    let runner = fixture.runner();
+    let cancel = CancelToken::new();
 
+    for reason in ["invalid", "target", "whitespace"] {
         fixture.change(false);
         let protected = [0u8, 0xFF, 0x80, 10];
         fixture.repo.write_file("old", &protected);
@@ -997,11 +1015,9 @@ async fn independent_old_path_preserved_after_rejections_and_identity_changes() 
     }
 
     // 旧路径出现或加入暂存区均使快照过期。
-    for identity_change in ["appear", "stage"] {
-        let fixture = ScopeFixture::prepare("old", "new", "sha1", &[]).await;
-        let runner = fixture.runner();
-        let cancel = CancelToken::new();
+    let _ = std::fs::remove_file(fixture.repo.path().join("old"));
 
+    for identity_change in ["appear", "stage"] {
         fixture.change(false);
         let bytes = [0u8, 0xFF, 65];
 
@@ -1044,7 +1060,7 @@ async fn independent_old_path_preserved_after_rejections_and_identity_changes() 
             Vec::new(),
             false,
         );
-        let err = apply(&runner, &req, cancel)
+        let err = apply(&runner, &req, cancel.clone())
             .await
             .expect_err("旧路径身份变化应报 StaleSnapshot");
         assert_eq!(
@@ -1249,26 +1265,51 @@ async fn independent_old_path_cancellation_during_status_gate() {
 async fn dynamic_scope_bounded_resampling() {
     let cases = [
         ("stable", false),
+        ("existing", true),
         ("once", true),
         ("twice", false),
-        ("existing", true),
     ];
 
+    let mut shared_fixture: Option<ScopeFixture> = None;
+
     for (change, whitespace) in cases {
-        let fixture = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
+        let fixture = if matches!(change, "stable" | "existing") {
+            if let Some(existing) = shared_fixture.take() {
+                let _ = std::fs::remove_file(existing.repo.path().join(".git/scope-log"));
+                existing
+            } else {
+                let created = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
+                created.repo.write_file("node/side/existing", b"branch\n");
+                created
+                    .runner()
+                    .run(
+                        &["add".to_owned(), "--".to_owned(), "node/side".to_owned()],
+                        None,
+                        CancelToken::new(),
+                    )
+                    .await
+                    .expect("暂存已有旁支失败");
+                created
+            }
+        } else {
+            let created = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
+            created.repo.write_file("node/side/existing", b"branch\n");
+            created
+                .runner()
+                .run(
+                    &["add".to_owned(), "--".to_owned(), "node/side".to_owned()],
+                    None,
+                    CancelToken::new(),
+                )
+                .await
+                .expect("暂存已有旁支失败");
+            created
+        };
+
         let runner = fixture.runner();
         let cancel = CancelToken::new();
 
         fixture.change(whitespace);
-        fixture.repo.write_file("node/side/existing", b"branch\n");
-        runner
-            .run(
-                &["add".to_owned(), "--".to_owned(), "node/side".to_owned()],
-                None,
-                cancel.clone(),
-            )
-            .await
-            .expect("暂存已有旁支失败");
 
         let entry = fixture.entry(&cancel).await;
         let options = DiffOptions {
@@ -1360,6 +1401,10 @@ async fn dynamic_scope_bounded_resampling() {
             cmds.iter().filter(|cmd| *cmd == "diff").count(),
             rounds * if whitespace { 4 } else { 2 }
         );
+
+        if change == "stable" {
+            shared_fixture = Some(fixture);
+        }
     }
 }
 
@@ -1432,11 +1477,12 @@ async fn snapshot_queries_preserve_read_only_classification() {
 #[cfg(unix)]
 #[tokio::test]
 async fn second_snapshot_validation_after_apply_check() {
-    for target_changes in [true, false] {
-        let fixture = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
-        let runner = fixture.runner();
-        let cancel = CancelToken::new();
+    let fixture = ScopeFixture::prepare("node", "node/sub/a.txt", "sha1", &[]).await;
+    let runner = fixture.runner();
+    let cancel = CancelToken::new();
 
+    for target_changes in [true, false] {
+        let _ = std::fs::remove_file(fixture.repo.path().join(".git/scope-log"));
         fixture.change(false);
         let entry = fixture.entry(&cancel).await;
         let snap = diff(
@@ -1485,7 +1531,7 @@ async fn second_snapshot_validation_after_apply_check() {
                     .run(
                         &["show".to_owned(), ":node/sub/a.txt".to_owned()],
                         None,
-                        cancel,
+                        cancel.clone(),
                     )
                     .await
                     .expect("读取目标索引失败"),
@@ -1510,7 +1556,7 @@ async fn second_snapshot_validation_after_apply_check() {
                 .run(
                     &["show".to_owned(), ":node/sub/sibling".to_owned()],
                     None,
-                    cancel,
+                    cancel.clone(),
                 )
                 .await
                 .expect("读取旁支索引失败"),

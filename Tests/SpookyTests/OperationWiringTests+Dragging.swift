@@ -8,9 +8,9 @@ import TestSupport
 // MARK: - Dragging
 
 extension OperationWiringTests {
-    /// 提交、分支与标签拖到工作区、HEAD、Tags、远端与 Worktrees 时映射成的动作，以及需要参数的动作打开的预选对话框。
-    @Test("提交、分支与标签的拖放动作")
-    func dropActions() async throws {
+    /// 同一仓库依次验证提交、分支与标签拖放映射，以及摘取单个文件与拖进文件夹改名的实际执行。
+    @Test("提交、分支与标签的拖放动作与执行")
+    func dropActionsAndExecution() async throws {
         let fixture = try await Self.makeFixture()
         defer { fixture.close() }
 
@@ -18,13 +18,9 @@ extension OperationWiringTests {
         checkBranchRebase(in: fixture)
         try checkTagDrops(in: fixture)
         try checkWorktreeDrop(in: fixture)
-    }
 
-    /// 变更集里的单个文件拖到工作区时只摘取这个文件；分支拖进文件夹时直接改名。
-    @Test("摘取单个文件与拖进文件夹改名")
-    func dropExecution() async throws {
-        let fixture = try await Self.makeFixture()
-        defer { fixture.close() }
+        fixture.session.onReferenceRequest = nil
+        fixture.session.worktrees.onRequest = nil
 
         try await checkCommitFileDrop(in: fixture)
         try await checkMoveIntoFolder(in: fixture)

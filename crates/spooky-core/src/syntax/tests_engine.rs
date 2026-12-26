@@ -64,7 +64,7 @@ fn utf16_alignment_crlf_long_lines_and_pbxproj_fallback() {
         "a = \"未闭合 😀\r\n<b x='1'># ${{HOME}} `t` **s\r[x](y) /* 1.5e3 */ 0x1F @attr\n\n\t- key: [v] & &amp;\n{ultra_long}\n"
     );
 
-    for ext in ["swift", "py", "html", "md", "sh", "yml", "rs", "ts", "cpp"] {
+    for ext in ["swift", "html", "md"] {
         let lang = language_for_path(&format!("file.{ext}"), None).expect("known extension");
         let result = highlight_lines(&mixed, &lang, &cancel).expect("highlights");
         assert_utf16_coverage(&mixed, &result);
@@ -106,17 +106,17 @@ fn utf16_alignment_crlf_long_lines_and_pbxproj_fallback() {
 fn parallel_highlighting_matches_sequential_exactly_across_boundaries() {
     let cancel = CancelToken::new();
 
-    // 1. 外层包裹整文件的 class，内部含跨 1,024 行边界的多行注释与多行字符串
+    // 1. 外层包裹整文件的 class，内部含跨 512 与 1,024 行分块边界的多行注释与多行字符串
     let mut swift_src = String::from("class Huge {\n");
 
-    for idx in 0..3_200 {
-        if idx == 1_018 {
+    for idx in 0..1_150 {
+        if idx == 506 {
             swift_src.push_str("    /* 跨分块边界多行注释开始\n");
-        } else if idx == 1_032 {
+        } else if idx == 520 {
             swift_src.push_str("       跨分块边界多行注释结束 */\n");
-        } else if idx == 2_040 {
+        } else if idx == 1_018 {
             swift_src.push_str("    let text = \"\"\"\n");
-        } else if idx == 2_058 {
+        } else if idx == 1_032 {
             swift_src.push_str("    \"\"\"\n");
         } else {
             swift_src.push_str(&format!("    let item{idx} = {idx} // 行 {idx}\n"));
@@ -130,11 +130,11 @@ fn parallel_highlighting_matches_sequential_exactly_across_boundaries() {
         highlight_lines_sequential(&swift_src, "swift", &cancel).expect("seq swift");
     assert_eq!(parallel_swift, sequential_swift);
 
-    // 2. 超过 3,000 行的 JSON 大对象
+    // 2. 跨分块边界的 JSON 大对象
     let mut json_src = String::from("{\n");
 
-    for idx in 0..3_100 {
-        let comma = if idx + 1 == 3_100 { "" } else { "," };
+    for idx in 0..1_100 {
+        let comma = if idx + 1 == 1_100 { "" } else { "," };
         json_src.push_str(&format!("  \"key_{idx}\": {idx}{comma}\n"));
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -68,10 +69,15 @@ final class ChangesetFixture {
         defaultsDirectory = try FileViewsTests.temporaryDirectory()
         defaults = try #require(UserDefaults(suiteName: defaultsDirectory.appending(path: "defaults").path))
         defaults.set(0, forKey: "historyAutoExpand")
-        session = RepositorySession(makeRunner: { _ in runner }, loadStatus: { _ in try await runner.status() })
+        session = RepositorySession(
+            makeRunner: { _ in runner },
+            loadStatus: { _ in try await runner.status() },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         application = SpookyApplicationController(
             bookmarks: RepositoryBookmarks(defaults: defaults),
-            recentDocuments: .ignoring
+            recentDocuments: .ignoring,
+            fileWatcher: NoopFileWatcher()
         )
         let persistence = UserDefaultsPersistence(defaults: defaults)
         session.history.persistence = persistence

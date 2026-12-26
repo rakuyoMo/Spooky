@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -15,7 +16,10 @@ extension WorkingCopyFileListTests {
     func contextMenuTargets() async throws {
         let root = "/temporary/menu-" + UUID().uuidString
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status })
+        let session = RepositorySession(
+            loadStatus: { _ in await source.status },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: root))

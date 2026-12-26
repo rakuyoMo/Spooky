@@ -7,10 +7,9 @@ import TestSupport
 
 /// 提交区的编辑模式共用一份草稿：修补结束后回到普通草稿，合并换上合并说明且成功后为空，失败保留正在编辑的信息。
 extension RepositorySessionTests {
-    /// 取消修补与修补成功都回到进入修补前的普通草稿，修补不弹确认、直接改写最近一次提交；修补失败时信息与修补状态原样保留；
-    /// ⌥ 快速修补在提交开始后就松开时草稿立即回来，提交中与等待重置期间不能再进入修补。
-    @Test("修补取消、失败、成功与快速修补")
-    func amendRestoresDraft() async throws {
+    /// 同一会话依次核对修补取消失败与快速修补、外部中止合并对说明的处理，以及合并替换与清空草稿。
+    @Test("修补、合并与外部中止下的草稿编辑模式流转")
+    func editModeTransitions() async throws {
         let (session, runner, directory) = try await commitSession()
 
         defer {
@@ -18,9 +17,27 @@ extension RepositorySessionTests {
             try? FileManager.default.removeItem(at: directory)
         }
 
-        session.onConfirm = { Issue.record("不应弹出确认：\($0.title)") }
         session.commitResetDelay = .zero
         try await commitFirst(in: session, directory: directory)
+
+        try await verifyAmendRestoresDraft(session: session, runner: runner, directory: directory)
+        try await verifyExternalAbortClearsPreparedMessage(session: session, runner: runner, directory: directory)
+        try await verifyMergeReplacesDraft(session: session, runner: runner, directory: directory)
+    }
+}
+
+// MARK: - Steps
+
+extension RepositorySessionTests {
+    /// 取消修补与修补成功都回到进入修补前的普通草稿，修补不弹确认、直接改写最近一次提交；修补失败时信息与修补状态原样保留；
+    /// ⌥ 快速修补在提交开始后就松开时草稿立即回来，提交中与等待重置期间不能再进入修补。
+    private func verifyAmendRestoresDraft(
+        session: RepositorySession,
+        runner: GitRunner,
+        directory: URL
+    ) async throws {
+        session.onConfirm = { Issue.record("不应弹出确认：\($0.title)") }
+        defer { session.onConfirm = nil }
 
         // 取消修补：信息先换成最近一次提交的信息，再恢复普通草稿
         session.commitSubject = "草稿"
@@ -36,18 +53,51 @@ extension RepositorySessionTests {
         try await quickAmend(session, directory: directory)
     }
 
-    /// 进入合并时合并说明替换非空草稿并退出修补，合并成功后信息为空；切回仓库时恢复的合并信息不被覆盖。
-    @Test("合并替换草稿，成功后为空")
-    func mergeReplacesDraft() async throws {
-        let (session, runner, directory) = try await commitSession()
-
-        defer {
-            session.close()
-            try? FileManager.default.removeItem(at: directory)
-        }
-
+    /// 合并在 App 外中止后，没改过的合并说明随合并一起清空；改过的信息保留。
+    private func verifyExternalAbortClearsPreparedMessage(
+        session: RepositorySession,
+        runner: GitRunner,
+        directory: URL
+    ) async throws {
         session.commitResetDelay = .zero
-        try await commitFirst(in: session, directory: directory)
+        await reload(session) { session.context != nil }
+
+        _ = try await runner.run(["checkout", "-q", "-b", "side-abort"])
+        try Data("side\n".utf8).write(to: directory.appending(path: "side-abort.txt"))
+        _ = try await runner.run(["add", "-A"])
+        _ = try await runner.run(["commit", "-q", "-m", "side"])
+        _ = try await runner.run(["checkout", "-q", "main"])
+
+        // 没改过的合并说明：命令行中止后清空
+        _ = try await runner.run(["merge", "-q", "--no-ff", "--no-commit", "side-abort"])
+        await reload(session) { session.context?.operation == .merge }
+
+        #expect(session.commitSubject == "Merge branch 'side-abort'")
+
+        _ = try await runner.run(["merge", "--abort"])
+        await reload(session) { session.context != nil && session.context?.operation == nil }
+
+        #expect(session.commitSubject.isEmpty && session.commitBody.isEmpty)
+
+        // 改过的信息：命令行中止后保留
+        _ = try await runner.run(["merge", "-q", "--no-ff", "--no-commit", "side-abort"])
+        await reload(session) { session.context?.operation == .merge }
+
+        session.commitBody = "补充的说明"
+
+        _ = try await runner.run(["merge", "--abort"])
+        await reload(session) { session.context != nil && session.context?.operation == nil }
+
+        #expect(session.commitSubject == "Merge branch 'side-abort'" && session.commitBody == "补充的说明")
+    }
+
+    /// 进入合并时合并说明替换非空草稿并退出修补，合并成功后信息为空；切回仓库时恢复的合并信息不被覆盖。
+    private func verifyMergeReplacesDraft(
+        session: RepositorySession,
+        runner: GitRunner,
+        directory: URL
+    ) async throws {
+        session.commitResetDelay = .zero
 
         // 在 side 上提交另一个文件，回到 main 后不提交地合并它
         _ = try await runner.run(["checkout", "-q", "-b", "side"])
@@ -84,48 +134,6 @@ extension RepositorySessionTests {
 
         #expect(try await lastMessage(runner) == "改过的合并说明")
         #expect(session.commitSubject.isEmpty && session.commitBody.isEmpty)
-    }
-
-    /// 合并在 App 外中止后，没改过的合并说明随合并一起清空；改过的信息保留。
-    @Test("合并在 App 外中止后清空没改过的合并说明")
-    func externalAbortClearsPreparedMessage() async throws {
-        let (session, runner, directory) = try await commitSession()
-
-        defer {
-            session.close()
-            try? FileManager.default.removeItem(at: directory)
-        }
-
-        session.commitResetDelay = .zero
-        try await commitFirst(in: session, directory: directory)
-
-        _ = try await runner.run(["checkout", "-q", "-b", "side"])
-        try Data("side\n".utf8).write(to: directory.appending(path: "side.txt"))
-        _ = try await runner.run(["add", "-A"])
-        _ = try await runner.run(["commit", "-q", "-m", "side"])
-        _ = try await runner.run(["checkout", "-q", "main"])
-
-        // 没改过的合并说明：命令行中止后清空
-        _ = try await runner.run(["merge", "-q", "--no-ff", "--no-commit", "side"])
-        await reload(session) { session.context?.operation == .merge }
-
-        #expect(session.commitSubject == "Merge branch 'side'")
-
-        _ = try await runner.run(["merge", "--abort"])
-        await reload(session) { session.context != nil && session.context?.operation == nil }
-
-        #expect(session.commitSubject.isEmpty && session.commitBody.isEmpty)
-
-        // 改过的信息：命令行中止后保留
-        _ = try await runner.run(["merge", "-q", "--no-ff", "--no-commit", "side"])
-        await reload(session) { session.context?.operation == .merge }
-
-        session.commitBody = "补充的说明"
-
-        _ = try await runner.run(["merge", "--abort"])
-        await reload(session) { session.context != nil && session.context?.operation == nil }
-
-        #expect(session.commitSubject == "Merge branch 'side'" && session.commitBody == "补充的说明")
     }
 }
 

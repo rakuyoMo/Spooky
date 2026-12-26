@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -15,7 +16,10 @@ extension WorkingCopyFileListTests {
     @Test("重载后的增量更新与选择")
     func incrementalUpdates() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status })
+        let session = RepositorySession(
+            loadStatus: { _ in await source.status },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/updates-" + UUID().uuidString))

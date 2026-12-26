@@ -16,8 +16,8 @@ fi
 
 # 发布构建与开发构建使用各自的产物目录，互不覆盖；App 只支持 Apple 芯片，只编 arm64。
 # 先编译不依赖 Sparkle 的 CLI，再编译 Spooky，避免 swiftbuild 在切换产物时清理 Sparkle.framework。
-swift build --product SpookyCLI --configuration release --arch arm64
-swift build --product Spooky --configuration release --arch arm64
+swift build --product SpookyCLI --configuration release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip
+swift build --product Spooky --configuration release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip
 binary_directory="$(swift build --configuration release --arch arm64 --show-bin-path)"
 app_directory="$project_root/build/Spooky.app"
 
@@ -32,9 +32,10 @@ cp "$binary_directory/SpookyCLI" "$app_directory/Contents/Helpers/spooky"
 cp "$project_root/Generated/SpookyCallback/spooky-callback" "$app_directory/Contents/Helpers/spooky-callback"
 chmod 755 "$app_directory/Contents/Helpers/spooky-callback"
 
-# 去掉可执行文件的符号表，体积减少一半以上；崩溃报告里 Spooky 的栈帧因此只剩地址。
-strip "$app_directory/Contents/MacOS/Spooky"
-strip "$app_directory/Contents/Helpers/spooky-callback"
+# 去掉三个可执行文件的局部与调试符号表；崩溃报告里 Spooky 的栈帧由旁边保留的 dSYM 还原。
+strip -u -r "$app_directory/Contents/MacOS/Spooky"
+strip -u -r "$app_directory/Contents/Helpers/spooky"
+strip -u -r "$app_directory/Contents/Helpers/spooky-callback"
 
 # 同一次编译产出的调试符号放在 App 旁边，发布时随 Release 上传，崩溃报告里 Spooky 栈帧的地址靠它还原成函数名；
 # 先删掉上一次的，旧文件不会混进来。
@@ -44,6 +45,9 @@ ditto "$binary_directory/Spooky.dSYM" "$dsym_directory"
 
 # 默认图标由 Info.plist 的 `CFBundleIconFile` 指定；其余几版由 App 在运行时按所选的组、“图标与小组件样式” 与连接状态换上。
 cp Sources/Spooky/AppIcon/Icons/*/*.icns "$app_directory/Contents/Resources/"
+
+# 裁去冗余分辨率块并无损重压缩内嵌 PNG，随后由壳 App 通过相对软链接复用。
+swift scripts/bundle/slim-bundle.swift slim-icons "$app_directory/Contents/Resources"
 
 # 每个图标组各有一个只装图标的壳 App，App 取它的系统图标作为该组的底。
 scripts/bundle/make-icon-shells.sh "$app_directory"
@@ -79,11 +83,23 @@ fi
 
 ditto "$sparkle_source" "$sparkle_framework"
 
-# Sparkle 的框架同时含 x86_64 与 arm64，其中的程序都只留与 App 相同的 arm64，其余文件不动；
-# `ditto --arch` 实际不会拆分通用二进制，这里用 lipo。
+# 移除运行时不需要的编译期头文件与模块目录及其顶层符号链接。
+rm -rf \
+    "$sparkle_framework/Headers" \
+    "$sparkle_framework/Versions/B/Headers" \
+    "$sparkle_framework/PrivateHeaders" \
+    "$sparkle_framework/Versions/B/PrivateHeaders" \
+    "$sparkle_framework/Modules" \
+    "$sparkle_framework/Versions/B/Modules"
+
+# Sparkle 的框架同时含 x86_64 与 arm64，其中的程序都只留与 App 相同的 arm64，并剥离局部符号（保留导出符号与 XPC entitlements）。
 find "$sparkle_framework" -type f -print0 | while IFS= read -r -d '' file; do
     if lipo "$file" -verify_arch x86_64 2>/dev/null; then
         lipo "$file" -thin arm64 -output "$file"
+    fi
+
+    if [[ "$(lipo -archs "$file" 2>/dev/null || true)" == "arm64" ]]; then
+        strip -x "$file"
     fi
 done
 

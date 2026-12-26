@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -15,7 +16,10 @@ extension WorkingCopyFileListTests {
     @Test("暂存勾选框的辅助功能")
     func stagingCheckboxAccessibility() {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status })
+        let session = RepositorySession(
+            loadStatus: { _ in await source.status },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         let coordinator = WorkingCopyFileList.Coordinator(session: session)

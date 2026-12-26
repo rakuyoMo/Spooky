@@ -44,7 +44,10 @@ extension SidebarSessionTests {
         let parked = parent.appending(path: "parked").path
         _ = try await runner.run(["worktree", "add", "-q", parked, "parked"])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(location)

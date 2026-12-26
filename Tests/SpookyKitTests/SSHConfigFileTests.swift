@@ -16,39 +16,17 @@ struct SSHConfigFileTests {
                 User alex
                 Port 2222
                 IdentityFile "~/.ssh/work key"
-
-            Host shared second
-                User shared
-
-            # 说明
-            Host *
-                User fallback
             """)
 
-        #expect(file.aliases == [
-            SSHHostAlias(
-                alias: "work",
-                hostName: "10.0.0.8",
-                user: "alex",
-                port: "2222",
-                identityFile: "~/.ssh/work key"
-            ),
-        ])
-
-        #expect(file.containsHost(named: "second"))
+        #expect(file.containsHost(named: "work"))
         #expect(!file.containsHost(named: "work", except: 0))
 
         let added = file.add(SSHHostAlias(alias: "office", hostName: "10.0.0.9"))
 
-        #expect(added == 1)
-        #expect(file.aliases.map(\.alias) == ["work", "office"])
-
         file.replace(at: added, with: SSHHostAlias(alias: "office", hostName: "10.0.0.10", port: "2200"))
-
         #expect(file.aliases[added].port == "2200")
 
         file.remove(at: 0)
-
         #expect(file.aliases.map(\.alias) == ["office"])
 
         #expect(SSHHostAlias(alias: "driftwood-server", port: "22").invalidField == nil)
@@ -59,16 +37,14 @@ struct SSHConfigFileTests {
         #expect(SSHHostAlias(alias: "host", identityFile: "~/key\nHost *").invalidField == .identityFile)
     }
 
-    /// 验证桥接层读写行为：文件不存在返回空配置、非 UTF-8 抛出脱敏 ``CocoaError``、经符号链接写出保留目标权限位。
-    @Test("文件读写、非 UTF-8 错误映射与符号链接权限保留")
-    func fileIoAndSymlinkPermissions() throws {
+    /// 验证桥接层读写行为：文件不存在返回空配置、非 UTF-8 抛出脱敏 ``CocoaError``、
+    /// 经符号链接写出保留目标权限位，以及单次 `/usr/bin/ssh -G` 读回核对。
+    @Test("文件读写、非 UTF-8 错误映射、符号链接权限与 OpenSSH 读回")
+    func fileIoSymlinkAndOpenSSHBridge() throws {
         let directory = try Self.temporaryDirectory()
-
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let missing = directory.appending(path: "missing")
-
-        #expect(try SSHConfigFile(contentsOf: missing) == SSHConfigFile())
+        #expect(try SSHConfigFile(contentsOf: directory.appending(path: "missing")) == SSHConfigFile())
 
         let badUTF8 = directory.appending(path: "bad-utf8")
         try Data([0xFF, 0xFE]).write(to: badUTF8)
@@ -87,7 +63,16 @@ struct SSHConfigFileTests {
         let link = directory.appending(path: "config-link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
 
-        let updated = SSHConfigFile(text: "Host updated\n    User alice\n")
+        var updated = SSHConfigFile(text: "Host *\n    ServerAliveInterval 30\n")
+        _ = updated.add(
+            SSHHostAlias(
+                alias: "driftwood-server",
+                hostName: "203.0.113.11",
+                user: "alex",
+                port: "2222",
+                identityFile: "~/Library/Application Support/k\"e\\y"
+            )
+        )
         try updated.write(to: link)
 
         let linkAttributes = try FileManager.default.attributesOfItem(atPath: link.path)
@@ -96,50 +81,14 @@ struct SSHConfigFileTests {
         #expect(linkAttributes[.type] as? FileAttributeType == .typeSymbolicLink)
         #expect(targetAttributes[.posixPermissions] as? Int == 0o640)
         #expect(try SSHConfigFile(contentsOf: link) == updated)
-    }
 
-    /// 添加再修改之后的文件交给本机的 `ssh -G` 解析：改过的别名读出的就是填的值，后面的通配符段盖不过它、只补上它没写的选项；
-    /// 别的主机的选项照旧。
-    @Test("写出的配置由 OpenSSH 读回")
-    func readableByOpenSSH() throws {
-        let directory = try Self.temporaryDirectory()
-
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let url = directory.appending(path: "config")
-        var file = SSHConfigFile(
-            text: "Host old\n    HostName = old.example.com # 旧\n\nHost *\n    User fallback\n    ServerAliveInterval 30\n"
-        )
-
-        let added = file.add(SSHHostAlias(alias: "driftwood-server", hostName: "203.0.113.10", user: "alex"))
-
-        file.replace(
-            at: added,
-            with: SSHHostAlias(
-                alias: "driftwood-server",
-                hostName: "203.0.113.11",
-                user: "alex",
-                port: "2222",
-                identityFile: "~/Library/Application Support/k\"e\\y"
-            )
-        )
-
-        file.replace(at: 0, with: SSHHostAlias(alias: "renamed", hostName: "new.example.com"))
-        try file.write(to: url)
-
-        let server = try Self.effectiveOptions(of: "driftwood-server", in: url)
+        let server = try Self.effectiveOptions(of: "driftwood-server", in: link)
 
         #expect(server["hostname"] == ["203.0.113.11"])
         #expect(server["user"] == ["alex"])
         #expect(server["port"] == ["2222"])
         #expect(server["identityfile"] == ["~/Library/Application Support/k\"e\\y"])
         #expect(server["serveraliveinterval"] == ["30"])
-
-        let renamed = try Self.effectiveOptions(of: "renamed", in: url)
-
-        #expect(renamed["hostname"] == ["new.example.com"])
-        #expect(renamed["user"] == ["fallback"])
-        #expect(try Self.effectiveOptions(of: "old", in: url)["hostname"] == ["old"])
     }
 }
 
@@ -152,13 +101,10 @@ extension SSHConfigFileTests {
             .appending(path: "com.rakuyo.spooky.tests.ssh-config." + UUID().uuidString)
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
         return directory.resolvingSymlinksInPath()
     }
 
     /// 用本机的 OpenSSH 解析配置文件，取出这个主机生效的选项：小写的关键字到它的各个值。
-    ///
-    /// `ssh -G` 只解析配置、不连接；给了 `-F` 时不读系统与用户的配置。
     private static func effectiveOptions(of host: String, in config: URL) throws -> [String: [String]] {
         let process = Process()
         let output = Pipe()

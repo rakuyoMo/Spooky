@@ -41,7 +41,10 @@ extension RepositorySessionTests {
             claimed: #"printf 'Updating files:  50%% (1/2)\n' >&2"#
         )
 
-        let session = RepositorySession(makeRunner: { _ in gated })
+        let session = RepositorySession(
+            makeRunner: { _ in gated },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         var failures: [CoreFailure] = []
@@ -72,6 +75,42 @@ extension RepositorySessionTests {
         #expect(session.workspaceProgress == nil && !session.isWriting)
         #expect(session.status?.branch.oid == base)
 
+        try await verifyOperationsAndBranchUpdateProgress(
+            in: session,
+            topic: topic,
+            current: current,
+            main: main,
+            runner: runner,
+            fixture: fixture
+        )
+
+        try await expectSyncProgress(in: session, fixture: fixture, gate: gate)
+
+        // 文件级写操作不发布整页进度
+        try fixture.write("changed\n")
+        session.refresh(full: true)
+        await settle(session)
+
+        await expectProgress(nil, in: session) {
+            session.stageAll(staged: true)
+        }
+
+        #expect(failures.isEmpty)
+    }
+}
+
+// MARK: - Helpers
+
+extension RepositorySessionTests {
+    /// 核对检出、重置、合并、变基、拉取与分支更新各写操作的整页进度标题及结果状态。
+    private func verifyOperationsAndBranchUpdateProgress(
+        in session: RepositorySession,
+        topic: RepositoryReference,
+        current: RepositoryReference,
+        main: String,
+        runner: GitRunner,
+        fixture: UndoSessionTests.Fixture
+    ) async throws {
         // 五类调用各带自己的标题，结束后清空
         await expectProgress(AppLocalization.text("workspaceProgress.checkoutRevision", "topic"), in: session) {
             session.checkout(revision: "topic")
@@ -115,25 +154,8 @@ extension RepositorySessionTests {
         await expectProgress(AppLocalization.text("workspaceProgress.rebase"), in: session) {
             session.updateBranch(current, rebase: true)
         }
-
-        try await expectSyncProgress(in: session, fixture: fixture, gate: gate)
-
-        // 文件级写操作不发布整页进度
-        try fixture.write("changed\n")
-        session.refresh(full: true)
-        await settle(session)
-
-        await expectProgress(nil, in: session) {
-            session.stageAll(staged: true)
-        }
-
-        #expect(failures.isEmpty)
     }
-}
 
-// MARK: - Helpers
-
-extension RepositorySessionTests {
     /// 同步到以本仓库为远端的 topic：停在拉取的合并上时工作区显示拉取的进度，停在推送上时已撤下，
     /// 写操作仍在进行；同步完成后当前分支取到 topic 上的新提交。
     private func expectSyncProgress(

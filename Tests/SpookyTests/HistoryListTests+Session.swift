@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -167,7 +168,10 @@ extension HistoryListTests {
         // 列表里的头像不联网，全部显示首字母
         AvatarStore.shared.fetch = { _ in nil }
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         var controller: RepositoryWindowController?
         var defaultsDirectory: URL?
 
@@ -179,7 +183,8 @@ extension HistoryListTests {
             controller = RepositoryWindowController(
                 coordinator: SpookyApplicationController(
                     bookmarks: RepositoryBookmarks(defaults: temporary.defaults),
-                    recentDocuments: .ignoring
+                    recentDocuments: .ignoring,
+                    fileWatcher: NoopFileWatcher()
                 ),
                 session: session
             )

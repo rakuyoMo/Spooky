@@ -22,7 +22,10 @@ struct BranchesReviewTests {
         let runner = try await FileViewsTests.initializeRepository(at: location)
         try await prepareBranches(runner: runner, in: directory)
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(location)
@@ -102,7 +105,10 @@ struct BranchesReviewTests {
         let runner = try await FileViewsTests.initializeRepository(at: location)
         try await prepareRemoteScenario(runner: runner, in: directory)
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(location)

@@ -1,9 +1,10 @@
 //! 跨平台 Git 单元测试基础设施：隔离全局配置与身份的临时 Git 仓库。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::process::platform::{null_device_path, resolve_executable};
 use crate::process::{EnvOverride, ProcessEnvironment};
@@ -15,6 +16,18 @@ pub use crate::files::strip_windows_verbatim_prefix;
 
 /// 生成唯一临时测试目录的全局自增计数器。
 static TEMP_REPO_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// 空仓库 `.git` 模板中的单个目录或文件项。
+struct TemplateEntry {
+    /// 相对 `.git` 根目录的路径。
+    rel_path: PathBuf,
+
+    /// 文件字节内容；为 `None` 时表示子目录。
+    contents: Option<Vec<u8>>,
+}
+
+/// 按对象格式（如 `"sha1"`、`"sha256"`）缓存空仓库 `.git` 模板内容。
+static TEMPLATE_CACHE: OnceLock<Mutex<HashMap<String, Arc<Vec<TemplateEntry>>>>> = OnceLock::new();
 
 /// 查找本机可用的 `git` 可执行文件绝对路径。
 pub fn find_git_executable() -> String {
@@ -225,14 +238,14 @@ impl TempGitRepo {
 
     /// 暂存当前工作区全部改动并创建一条提交。
     pub fn commit_all(&self, message: &str) {
-        self.run_sync(&["add", "-A"]);
-        self.run_sync(&["commit", "-m", message]);
+        self.run_sync_at(&self.repo_path, &["add", "-A"]);
+        self.run_sync_at(&self.repo_path, &["commit", "-q", "-m", message]);
     }
 
-    /// 同步执行隔离环境中的 Git 命令，可在同步与异步测试上下文中安全调用。
-    fn run_sync(&self, arguments: &[&str]) {
+    /// 在指定目录中同步执行隔离环境 Git 命令，可在同步与异步测试上下文中安全调用。
+    fn run_sync_at(&self, workdir: &Path, arguments: &[&str]) {
         let mut command = Command::new(&self.git_executable);
-        command.arg("-C").arg(&self.repo_path);
+        command.arg("-C").arg(workdir);
         command.args(global_git_options());
         command.args(arguments);
         command.env_clear();
@@ -268,30 +281,146 @@ impl TempGitRepo {
         );
     }
 
-    /// 执行 `git init`（可选 `--object-format`）并写入本地测试身份与跨平台换行符、禁用签名配置。
+    /// 按对象格式读取或构建缓存模板，将 `.git` 目录与隔离配置写出到当前仓库。
     fn initialize(&self, object_format: Option<&str>) {
-        if let Some(format) = object_format {
-            let format_arg = format!("--object-format={format}");
-            self.run_sync(&["init", &format_arg, "-b", "main"]);
-        } else {
-            self.run_sync(&["init", "-b", "main"]);
+        let entries = self.template_entries(object_format);
+        let git_dir = self.repo_path.join(".git");
+        std::fs::create_dir_all(&git_dir).expect("failed to create .git directory");
+
+        for entry in entries.iter() {
+            let target = git_dir.join(&entry.rel_path);
+
+            if let Some(contents) = &entry.contents {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).expect("failed to create .git parent dir");
+                }
+
+                std::fs::write(&target, contents).expect("failed to write .git template file");
+            } else {
+                std::fs::create_dir_all(&target).expect("failed to create .git template dir");
+            }
+        }
+    }
+
+    /// 读取或按需构建指定对象格式（默认 `"sha1"`）的空仓库 `.git` 模板。
+    fn template_entries(&self, object_format: Option<&str>) -> Arc<Vec<TemplateEntry>> {
+        let key = object_format.unwrap_or("sha1");
+        let cache = TEMPLATE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = cache.lock().expect("template cache mutex poisoned");
+
+        if let Some(entries) = guard.get(key) {
+            return Arc::clone(entries);
         }
 
-        #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut configs = vec![
-            ("user.name", "Spooky Tester"),
-            ("user.email", "tester@spooky.local"),
-            ("core.autocrlf", "false"),
-            ("core.eol", "lf"),
-            ("commit.gpgsign", "false"),
-            ("tag.gpgsign", "false"),
-        ];
+        let entries = Arc::new(self.build_template(object_format));
+        guard.insert(key.to_owned(), Arc::clone(&entries));
+        entries
+    }
+
+    /// 在临时目录初始化空仓库并直接写入本地测试配置，收集 `.git` 条目后清理临时目录。
+    fn build_template(&self, object_format: Option<&str>) -> Vec<TemplateEntry> {
+        let seq = TEMP_REPO_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let template_root =
+            std::env::temp_dir().join(format!("spooky-git-template-{}-{seq}", std::process::id()));
+
+        // 通过守卫确保模板临时目录在构建结束或提前异常时都被移除。
+        struct TemplateDirGuard(PathBuf);
+
+        impl Drop for TemplateDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        std::fs::create_dir_all(&template_root).expect("failed to create template root dir");
+        let _guard = TemplateDirGuard(template_root.clone());
+
+        if let Some(format) = object_format {
+            let format_arg = format!("--object-format={format}");
+            self.run_sync_at(
+                &template_root,
+                &[
+                    "-c",
+                    "init.templateDir=",
+                    "init",
+                    "-q",
+                    "-b",
+                    "main",
+                    &format_arg,
+                ],
+            );
+        } else {
+            self.run_sync_at(
+                &template_root,
+                &["-c", "init.templateDir=", "init", "-q", "-b", "main"],
+            );
+        }
+
+        let git_dir = template_root.join(".git");
+        let config_path = git_dir.join("config");
+        let mut config_bytes =
+            std::fs::read(&config_path).expect("failed to read template .git/config");
+
+        if !config_bytes.is_empty() && !config_bytes.ends_with(b"\n") {
+            config_bytes.push(b'\n');
+        }
 
         #[cfg(windows)]
-        configs.push(("core.longpaths", "true"));
+        let core_extra = "\tlongpaths = true\n";
 
-        for (key, value) in configs {
-            self.run_sync(&["config", key, value]);
+        #[cfg(not(windows))]
+        let core_extra = "";
+
+        let appended = format!(
+            "[user]\n\tname = Spooky Tester\n\temail = tester@spooky.local\n\
+             [core]\n\tautocrlf = false\n\teol = lf\n{core_extra}\
+             [commit]\n\tgpgsign = false\n\
+             [tag]\n\tgpgsign = false\n"
+        );
+
+        config_bytes.extend_from_slice(appended.as_bytes());
+        std::fs::write(&config_path, config_bytes).expect("failed to write template .git/config");
+
+        // 保持 `.git/info` 目录存在，以便测试直接写入 `info/exclude` 而无需先建目录。
+        std::fs::create_dir_all(git_dir.join("info")).expect("failed to create template .git/info");
+
+        let mut entries = Vec::new();
+        collect_template_entries(&git_dir, &git_dir, &mut entries);
+        entries
+    }
+}
+
+/// 递归收集模板 `.git` 目录下的子目录与文件字节内容（按名称排序以保证目录先于文件）。
+fn collect_template_entries(root: &Path, current: &Path, out: &mut Vec<TemplateEntry>) {
+    let mut children: Vec<_> = std::fs::read_dir(current)
+        .expect("failed to read template .git directory")
+        .map(|entry| entry.expect("failed to read template entry"))
+        .collect();
+
+    children.sort_by_key(|entry| entry.file_name());
+
+    for entry in children {
+        let path = entry.path();
+        let rel_path = path
+            .strip_prefix(root)
+            .expect("template entry must be inside .git root")
+            .to_path_buf();
+        let file_type = entry
+            .file_type()
+            .expect("failed to read template entry file type");
+
+        if file_type.is_dir() {
+            out.push(TemplateEntry {
+                rel_path,
+                contents: None,
+            });
+            collect_template_entries(root, &path, out);
+        } else if file_type.is_file() {
+            let contents = std::fs::read(&path).expect("failed to read template file bytes");
+            out.push(TemplateEntry {
+                rel_path,
+                contents: Some(contents),
+            });
         }
     }
 }

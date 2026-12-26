@@ -37,7 +37,22 @@ unicode-segmentation = "1.14.0"
 url = "2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_System_Pipes"] }
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "s"
+lto = true
 codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.release.package.spooky-core]
+opt-level = 3
+
+[profile.release.package.memchr]
+opt-level = 3

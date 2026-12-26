@@ -53,26 +53,6 @@ enum WriteOperation {
     PinBranch,
 }
 
-impl WriteOperation {
-    /// 全部 9 种测试操作。
-    const ALL: [Self; 9] = [
-        Self::Commit,
-        Self::DeleteBranch,
-        Self::Checkout,
-        Self::RenameCurrentBranch,
-        Self::Rebase,
-        Self::Reset,
-        Self::StashPop,
-        Self::StageUntracked,
-        Self::PinBranch,
-    ];
-
-    /// Git 要求干净工作区的操作。
-    fn requires_clean_worktree(self) -> bool {
-        self == Self::Rebase
-    }
-}
-
 /// 内存 + 临时目录实现的跨平台本机废纸篓桩，用于验证 `putting_back` 与 `trashing`。
 struct MockLocalTrashPort {
     /// 模拟废纸篓存储目录（位于 `TempGitRepo` 根目录内，随仓库自动清理）。
@@ -160,50 +140,105 @@ impl LocalTrashPort for MockLocalTrashPort {
     }
 }
 
+/// 验证单个写操作的快照变更、撤销还原与重做一致性，并返回操作后快照。
+async fn verify_operation_round_trip(
+    operation: WriteOperation,
+    runner: &GitRunner,
+    before: &super::RepositoryState,
+    cancel: &CancelToken,
+) -> super::RepositoryState {
+    perform_operation(operation, runner, cancel).await;
+
+    let after = capture(runner, cancel.clone())
+        .await
+        .expect("捕获操作后快照");
+
+    assert_ne!(before, &after, "操作 {operation:?} 应改变仓库状态");
+
+    // 撤销回到操作前的引用、HEAD、储藏、分支配置、索引与工作区。
+    restore(runner, before, &after, "undo", &[], &[], cancel.clone())
+        .await
+        .expect("撤销应成功");
+
+    let undone = capture(runner, cancel.clone())
+        .await
+        .expect("捕获撤销后快照");
+
+    assert_eq!(&undone, before, "操作 {operation:?} 撤销后状态应一致");
+
+    // 重做回到操作后，验证分支配置段移至文件末尾后仍可通过现状核对。
+    restore(runner, &after, before, "redo", &[], &[], cancel.clone())
+        .await
+        .expect("重做应成功");
+
+    let redone = capture(runner, cancel.clone())
+        .await
+        .expect("捕获重做后快照");
+
+    assert_eq!(redone, after, "操作 {operation:?} 重做后状态应一致");
+
+    after
+}
+
 #[tokio::test]
 async fn nine_write_operations_round_trip_and_config_order() {
     let cancel = CancelToken::new();
+    let dirty_repo = make_undo_repo(true, None, false).await;
+    let dirty_runner = dirty_repo.runner();
+    let base_before = capture(&dirty_runner, cancel.clone())
+        .await
+        .expect("捕获基础快照");
 
-    for operation in WriteOperation::ALL {
-        let repo = make_undo_repo(!operation.requires_clean_worktree(), None, false).await;
-        let runner = repo.runner();
+    // 1. 共享同一脏工作区基准的 6 种操作，每次重做后撤销回基础状态。
+    for operation in [
+        WriteOperation::Commit,
+        WriteOperation::DeleteBranch,
+        WriteOperation::Checkout,
+        WriteOperation::RenameCurrentBranch,
+        WriteOperation::Reset,
+        WriteOperation::StageUntracked,
+    ] {
+        let after =
+            verify_operation_round_trip(operation, &dirty_runner, &base_before, &cancel).await;
 
-        prepare_operation(operation, &runner, &cancel).await;
+        restore(
+            &dirty_runner,
+            &base_before,
+            &after,
+            "undo",
+            &[],
+            &[],
+            cancel.clone(),
+        )
+        .await
+        .expect("复位回基础快照应成功");
+    }
 
-        let before = capture(&runner, cancel.clone())
+    // 2. 弹出储藏（重做后恢复脏工作区）与修改前置分支配置段顺序。
+    for operation in [WriteOperation::StashPop, WriteOperation::PinBranch] {
+        prepare_operation(operation, &dirty_runner, &cancel).await;
+
+        let before = capture(&dirty_runner, cancel.clone())
             .await
             .expect("捕获操作前快照");
 
-        perform_operation(operation, &runner, &cancel).await;
-
-        let after = capture(&runner, cancel.clone())
-            .await
-            .expect("捕获操作后快照");
-
-        assert_ne!(before, after, "操作 {operation:?} 应改变仓库状态");
-
-        // 撤销回到操作前的引用、HEAD、储藏、分支配置、索引与工作区。
-        restore(&runner, &before, &after, "undo", &[], &[], cancel.clone())
-            .await
-            .expect("撤销应成功");
-
-        let undone = capture(&runner, cancel.clone())
-            .await
-            .expect("捕获撤销后快照");
-
-        assert_eq!(undone, before, "操作 {operation:?} 撤销后状态应一致");
-
-        // 重做回到操作后，验证分支配置段移至文件末尾后仍可通过现状核对。
-        restore(&runner, &after, &before, "redo", &[], &[], cancel.clone())
-            .await
-            .expect("重做应成功");
-
-        let redone = capture(&runner, cancel.clone())
-            .await
-            .expect("捕获重做后快照");
-
-        assert_eq!(redone, after, "操作 {operation:?} 重做后状态应一致");
+        verify_operation_round_trip(operation, &dirty_runner, &before, &cancel).await;
     }
+
+    // 3. 变基要求干净工作区。
+    let clean_repo = make_undo_repo(false, None, false).await;
+    let clean_runner = clean_repo.runner();
+    let clean_before = capture(&clean_runner, cancel.clone())
+        .await
+        .expect("捕获干净工作区快照");
+
+    verify_operation_round_trip(
+        WriteOperation::Rebase,
+        &clean_runner,
+        &clean_before,
+        &cancel,
+    )
+    .await;
 }
 
 #[cfg(unix)]
@@ -398,30 +433,25 @@ async fn untracked_safety_and_repository_changed_guards() {
     assert_eq!(read_repo_file(&repo, "dir/文件.txt"), "unstaged again\n");
 
     // 3. 混合重置后变成未跟踪的文件被改写：拒绝覆盖并返回 `UntrackedFiles`，改回原内容后恢复成功。
-    let clean_repo = make_undo_repo(false, None, false).await;
-    let clean_runner = clean_repo.runner();
+    run_git(&runner, &["reset", "-q", "--hard", "HEAD"], &cancel).await;
 
-    clean_repo.write_file("added [x].txt", b"added\n");
+    repo.write_file("added [x].txt", b"added\n");
     run_git(
-        &clean_runner,
+        &runner,
         &["--literal-pathspecs", "add", "--", "added [x].txt"],
         &cancel,
     )
     .await;
-    run_git(&clean_runner, &["commit", "-q", "-m", "add"], &cancel).await;
+    run_git(&runner, &["commit", "-q", "-m", "add"], &cancel).await;
 
-    let before_reset = capture(&clean_runner, cancel.clone())
-        .await
-        .expect("重置前快照");
-    run_git(&clean_runner, &["reset", "-q", "HEAD~1"], &cancel).await;
-    let after_reset = capture(&clean_runner, cancel.clone())
-        .await
-        .expect("重置后快照");
+    let before_reset = capture(&runner, cancel.clone()).await.expect("重置前快照");
+    run_git(&runner, &["reset", "-q", "HEAD~1"], &cancel).await;
+    let after_reset = capture(&runner, cancel.clone()).await.expect("重置后快照");
 
-    clean_repo.write_file("added [x].txt", b"edited while untracked\n");
+    repo.write_file("added [x].txt", b"edited while untracked\n");
 
     let overwrite_err = restore(
-        &clean_runner,
+        &runner,
         &before_reset,
         &after_reset,
         "undo",
@@ -434,14 +464,14 @@ async fn untracked_safety_and_repository_changed_guards() {
 
     assert_eq!(overwrite_err, UndoError::UntrackedFiles);
     assert_eq!(
-        read_repo_file(&clean_repo, "added [x].txt"),
+        read_repo_file(&repo, "added [x].txt"),
         "edited while untracked\n"
     );
 
-    clean_repo.write_file("added [x].txt", b"added\n");
+    repo.write_file("added [x].txt", b"added\n");
 
     restore(
-        &clean_runner,
+        &runner,
         &before_reset,
         &after_reset,
         "undo",
@@ -453,7 +483,7 @@ async fn untracked_safety_and_repository_changed_guards() {
     .expect("改回原内容后应能恢复");
 
     assert_eq!(
-        capture(&clean_runner, cancel).await.expect("恢复后快照"),
+        capture(&runner, cancel).await.expect("恢复后快照"),
         before_reset
     );
 }
@@ -587,27 +617,28 @@ async fn operation_in_progress_conflicts_abort_and_hidden_changes() {
     assert_eq!(read_repo_file(&repo, "other.txt"), "hidden\n");
 
     // 4. `skip-worktree` 同样返回 `HiddenChanges` 且保留改动。
-    let skip_repo = make_undo_repo(false, None, false).await;
-    let skip_runner = skip_repo.runner();
+    run_git(
+        &runner,
+        &["update-index", "--no-assume-unchanged", "--", "other.txt"],
+        &cancel,
+    )
+    .await;
+    run_git(&runner, &["checkout", "-q", "--", "other.txt"], &cancel).await;
 
     run_git(
-        &skip_runner,
+        &runner,
         &["update-index", "--skip-worktree", "--", "other.txt"],
         &cancel,
     )
     .await;
-    skip_repo.write_file("other.txt", b"skipped\n");
+    repo.write_file("other.txt", b"skipped\n");
 
-    let before_skip = capture(&skip_runner, cancel.clone())
-        .await
-        .expect("skip 前快照");
-    run_git(&skip_runner, &["branch", "topic-skip"], &cancel).await;
-    let after_skip = capture(&skip_runner, cancel.clone())
-        .await
-        .expect("skip 后快照");
+    let before_skip = capture(&runner, cancel.clone()).await.expect("skip 前快照");
+    run_git(&runner, &["branch", "topic-skip"], &cancel).await;
+    let after_skip = capture(&runner, cancel.clone()).await.expect("skip 后快照");
 
     let skip_err = restore(
-        &skip_runner,
+        &runner,
         &before_skip,
         &after_skip,
         "undo",
@@ -619,32 +650,24 @@ async fn operation_in_progress_conflicts_abort_and_hidden_changes() {
     .expect_err("skip-worktree 应拒绝恢复");
 
     assert_eq!(skip_err, UndoError::HiddenChanges);
-    assert_eq!(read_repo_file(&skip_repo, "other.txt"), "skipped\n");
+    assert_eq!(read_repo_file(&repo, "other.txt"), "skipped\n");
 
     // 5. 未跟踪文件与隐藏改动同时存在时，`UntrackedFiles` 优先于 `HiddenChanges`。
-    skip_repo.write_file("lost-untracked.txt", b"lost\n");
+    repo.write_file("lost-untracked.txt", b"lost\n");
 
-    let before_both = capture(&skip_runner, cancel.clone())
+    let before_both = capture(&runner, cancel.clone())
         .await
         .expect("双冲突前快照");
 
-    std::fs::remove_file(skip_repo.path().join("lost-untracked.txt")).expect("删除未跟踪文件");
+    std::fs::remove_file(repo.path().join("lost-untracked.txt")).expect("删除未跟踪文件");
 
-    let after_both = capture(&skip_runner, cancel.clone())
+    let after_both = capture(&runner, cancel.clone())
         .await
         .expect("双冲突后快照");
 
-    let both_err = restore(
-        &skip_runner,
-        &before_both,
-        &after_both,
-        "undo",
-        &[],
-        &[],
-        cancel,
-    )
-    .await
-    .expect_err("未跟踪文件冲突应优先于隐藏改动");
+    let both_err = restore(&runner, &before_both, &after_both, "undo", &[], &[], cancel)
+        .await
+        .expect_err("未跟踪文件冲突应优先于隐藏改动");
 
     assert_eq!(both_err, UndoError::UntrackedFiles);
 }
@@ -1777,17 +1800,10 @@ async fn make_undo_repo(
     run_git(&runner, &["checkout", "-q", "main"], &cancel).await;
 
     // 分支段附加信息用于验证删改分支或整段重写后配置恢复一致。
-    run_git(
-        &runner,
-        &[
-            "config",
-            "--local",
-            "branch.feature.spooky-parent",
-            "refs/heads/main",
-        ],
-        &cancel,
-    )
-    .await;
+    let config_path = repo.path().join(".git/config");
+    let mut config_text = std::fs::read_to_string(&config_path).expect("读取 .git/config");
+    config_text.push_str("\n[branch \"feature\"]\n\tspooky-parent = refs/heads/main\n");
+    std::fs::write(&config_path, config_text).expect("写入 .git/config");
 
     if dirty {
         repo.write_file(tracked_name, b"staged\n");
@@ -1885,7 +1901,12 @@ async fn make_repo_with_bare_origin(object_format: &str) -> (TempGitRepo, PathBu
     let runner = repo.runner();
     let cancel = CancelToken::new();
 
-    run_git(&runner, &["commit", "--allow-empty", "-m", "root"], &cancel).await;
+    run_git(
+        &runner,
+        &["commit", "-q", "--allow-empty", "-m", "root"],
+        &cancel,
+    )
+    .await;
 
     let info_dir = repo.path().join(".git").join("info");
     std::fs::create_dir_all(&info_dir).expect("创建 .git/info");

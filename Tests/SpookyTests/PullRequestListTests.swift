@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Synchronization
 import Testing
 import TestSupport
@@ -71,7 +72,10 @@ extension PullRequestListTests {
                 token: "t"
             )
 
-            let session = RepositorySession(makeRunner: { _ in runner })
+            let session = RepositorySession(
+                makeRunner: { _ in runner },
+                engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+            )
             session.pullRequests.accounts = accounts
             session.pullRequests.persistence = UserDefaultsPersistence(defaults: defaults)
             session.pullRequests.load(runner: runner)

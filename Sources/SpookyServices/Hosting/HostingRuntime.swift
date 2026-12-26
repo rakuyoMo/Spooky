@@ -26,7 +26,7 @@ public final class HostingRuntime: Sendable {
     }
 
     /// 使用 Rust 原生跨平台 HTTP 传输层创建托管运行时。
-    public static func rustNative() throws -> HostingRuntime {
+    package static func rustNative() throws -> HostingRuntime {
         do {
             return try HostingRuntime(ffi: FfiHostingRuntime())
         } catch {

@@ -46,7 +46,84 @@ rm -rf "$updates_directory"
 mkdir -p "$updates_directory"
 
 # 不带扩展属性，避免解压后出现破坏 App 签名的 ._* 文件
-ditto -c -k --norsrc --keepParent "$app_directory" "$updates_directory/Spooky-$version.zip"
+archive_path="$updates_directory/Spooky-$version.zip"
+ditto -c -k --norsrc --keepParent "$app_directory" "$archive_path"
+
+# 在保留符号链接、UNIX 权限与时间戳的前提下，对常规文件条目执行无损 Deflate 9 级重压缩。
+recompressed_dir="$(mktemp -d)"
+trap 'rm -rf "$recompressed_dir"' EXIT
+recompressed_path="$recompressed_dir/Spooky-$version.zip"
+
+if command -v mise >/dev/null 2>&1; then
+    python_cmd=(mise exec -- python3)
+else
+    python_cmd=(python3)
+fi
+
+"${python_cmd[@]}" - "$archive_path" "$recompressed_path" <<'PY'
+import copy
+import os
+import stat
+import sys
+import zipfile
+
+src_path, dst_path = sys.argv[1], sys.argv[2]
+
+
+def strip_zip64_extra(extra: bytes) -> bytes:
+    """移除 Zip64 扩展块，避免写入重压缩条目时携带旧尺寸。"""
+    out = bytearray()
+    pos = 0
+
+    while pos + 4 <= len(extra):
+        header_id = int.from_bytes(extra[pos : pos + 2], "little")
+        header_size = int.from_bytes(extra[pos + 2 : pos + 4], "little")
+
+        if pos + 4 + header_size > len(extra):
+            break
+
+        if header_id != 0x0001:
+            out.extend(extra[pos : pos + 4 + header_size])
+
+        pos += 4 + header_size
+
+    return bytes(out)
+
+
+with (
+    zipfile.ZipFile(src_path, "r") as zin,
+    zipfile.ZipFile(
+        dst_path,
+        "w",
+        compression=zipfile.ZIP_DEFLATED,
+        compresslevel=9,
+    ) as zout,
+):
+    for info in zin.infolist():
+        data = zin.read(info.filename)
+        new_info = copy.copy(info)
+        new_info.flag_bits &= ~0x08
+        new_info.extra = strip_zip64_extra(info.extra)
+        mode = (info.external_attr >> 16) & 0o170000
+
+        if info.is_dir() or mode == stat.S_IFLNK:
+            new_info.compress_type = zipfile.ZIP_STORED
+            zout.writestr(new_info, data)
+        else:
+            new_info.compress_type = zipfile.ZIP_DEFLATED
+            zout.writestr(
+                new_info,
+                data,
+                compress_type=zipfile.ZIP_DEFLATED,
+                compresslevel=9,
+            )
+
+if os.path.getsize(dst_path) < os.path.getsize(src_path):
+    os.replace(dst_path, src_path)
+PY
+
+rm -rf "$recompressed_dir"
+trap - EXIT
 
 # CI 经标准输入传入私钥，本机读钥匙串
 signing_option="--account=com.rakuyo.spooky"

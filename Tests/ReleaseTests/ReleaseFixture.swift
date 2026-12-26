@@ -33,6 +33,9 @@ struct ReleaseFixture {
         .deletingLastPathComponent()
         .appending(path: "Fixtures")
 
+    /// 默认基线（`version = "1.1.0"`、`build = "7"`）的裸仓库与工作区 `.git` 缓存任务。
+    private static let defaultTemplateTask = Mutex<Task<TemplateSnapshot, any Error>?>(nil)
+
     /// 本次测试独占的临时目录。
     let root: URL
 
@@ -49,35 +52,26 @@ struct ReleaseFixture {
     init(version: String = "1.1.0", build: String = "7", repository: Bool = true) async throws {
         root = FileManager.default.temporaryDirectory.appending(path: "spooky-release-\(UUID().uuidString)")
 
-        let scripts = workTree.appending(path: "scripts/release")
-        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
-
         // 1. 发布脚本与 Info.plist
-        for script in ["check-release.sh", "release.sh"] {
-            try FileManager.default.copyItem(
-                at: Self.package.appending(path: "scripts/release/\(script)"),
-                to: scripts.appending(path: script)
-            )
-        }
-
+        try Self.copyScripts(to: workTree)
         try writeInfoPlist(version: version, build: build)
 
         guard repository else {
             return
         }
 
-        // 2. 裸仓库与工作区，初始分支都是 main
-        try await expectSuccess("/usr/bin/git", ["init", "-q", "--bare", "-b", "main", origin.path], in: root)
-        try await git("init", "-q", "-b", "main")
-        try await git("config", "user.name", "Spooky Test")
-        try await git("config", "user.email", "spooky@example.invalid")
-        try await git("config", "commit.gpgSign", "false")
-        try await git("remote", "add", "origin", origin.path)
-
-        // 3. 提交并推送，origin/main 与本地 main 一致
-        try await git("add", "--all")
-        try await git("commit", "-q", "-m", "初始提交")
-        try await git("push", "-q", "origin", "main")
+        // 2. 默认基线复用进程级模板并重写 origin 路径；其余版本现场执行完整 Git 初始化。
+        if version == "1.1.0", build == "7" {
+            let template = try await Self.defaultTemplate()
+            try Self.writeEntries(template.originEntries, to: origin)
+            try Self.writeEntries(
+                template.workGitEntries,
+                to: workTree.appending(path: ".git"),
+                configOriginReplacement: (from: template.originPath, to: origin.path)
+            )
+        } else {
+            try await Self.initializeGitRepository(root: root, workTree: workTree, origin: origin)
+        }
     }
 
     /// 在给定目录运行一个程序：Git 不读系统与用户的配置，额外的环境变量覆盖继承的值。
@@ -165,6 +159,22 @@ struct ReleaseFixture {
         )
     }
 
+    /// 运行一条必须成功的命令，返回标准输出。
+    @discardableResult
+    private static func expectSuccess(
+        _ executable: String,
+        _ arguments: [String],
+        in directory: URL
+    ) async throws -> String {
+        let result = try await Self.run(executable, arguments, in: directory)
+
+        guard result.status == 0 else {
+            throw FixtureError(message: "\(arguments.joined(separator: " ")) 失败：\(result.error)")
+        }
+
+        return result.output
+    }
+
     /// 删除本测试创建的临时目录。
     func remove() {
         try? FileManager.default.removeItem(at: root)
@@ -184,17 +194,7 @@ struct ReleaseFixture {
 
     /// 改写工作区里的 Info.plist。
     func writeInfoPlist(version: String, build: String) throws {
-        let plist: [String: Any] = [
-            "CFBundleIdentifier": "com.rakuyo.spooky",
-            "CFBundleShortVersionString": version,
-            "CFBundleVersion": build,
-        ]
-
-        let directory = workTree.appending(path: "Sources/Spooky")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-        try data.write(to: directory.appending(path: "Info.plist"))
+        try Self.writeInfoPlist(in: workTree, version: version, build: build)
     }
 
     /// 读出工作区里 Info.plist 的一个键。
@@ -217,19 +217,162 @@ struct ReleaseFixture {
     /// 在工作区运行 Git，失败时抛出带标准错误的错误。
     @discardableResult
     func git(_ arguments: String...) async throws -> String {
-        try await expectSuccess("/usr/bin/git", arguments, in: workTree)
+        try await Self.expectSuccess("/usr/bin/git", arguments, in: workTree)
+    }
+}
+
+// MARK: - Template
+
+extension ReleaseFixture {
+    /// 模板目录中的单个子目录或文件条目。
+    private struct TemplateEntry: Sendable {
+        /// 相对模板根目录的路径。
+        let path: String
+
+        /// 文件字节内容；为 `nil` 时表示子目录。
+        let contents: Data?
     }
 
-    /// 运行一条必须成功的命令，返回标准输出。
-    @discardableResult
-    func expectSuccess(_ executable: String, _ arguments: [String], in directory: URL) async throws -> String {
-        let result = try await Self.run(executable, arguments, in: directory)
+    /// 默认基线（`1.1.0` / `7`）已初始化并推送完毕的仓库模板快照。
+    private struct TemplateSnapshot: Sendable {
+        /// 模板裸仓库路径，写入新测试目录时用于在 `.git/config` 中替换为目标 `origin` 路径。
+        let originPath: String
 
-        guard result.status == 0 else {
-            throw FixtureError(message: "\(arguments.joined(separator: " ")) 失败：\(result.error)")
+        /// 裸仓库目录内的全部条目。
+        let originEntries: [TemplateEntry]
+
+        /// 工作区 `.git` 目录内的全部条目。
+        let workGitEntries: [TemplateEntry]
+    }
+
+    /// 拷贝发布脚本到工作区的 `scripts/release/`。
+    private static func copyScripts(to workTree: URL) throws {
+        let scripts = workTree.appending(path: "scripts/release")
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+
+        for script in ["check-release.sh", "release.sh"] {
+            try FileManager.default.copyItem(
+                at: Self.package.appending(path: "scripts/release/\(script)"),
+                to: scripts.appending(path: script)
+            )
+        }
+    }
+
+    /// 在指定工作区写入 `Sources/Spooky/Info.plist`。
+    private static func writeInfoPlist(in workTree: URL, version: String, build: String) throws {
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "com.rakuyo.spooky",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": build,
+        ]
+
+        let directory = workTree.appending(path: "Sources/Spooky")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: directory.appending(path: "Info.plist"))
+    }
+
+    /// 初始化裸仓库与工作区，完成初始提交并推送到 `origin/main`。
+    private static func initializeGitRepository(
+        root: URL,
+        workTree: URL,
+        origin: URL
+    ) async throws {
+        try await expectSuccess(
+            "/usr/bin/git",
+            ["-c", "init.templateDir=", "init", "-q", "--bare", "-b", "main", origin.path],
+            in: root
+        )
+        try await expectSuccess(
+            "/usr/bin/git",
+            ["-c", "init.templateDir=", "init", "-q", "-b", "main"],
+            in: workTree
+        )
+        try await expectSuccess("/usr/bin/git", ["config", "user.name", "Spooky Test"], in: workTree)
+        try await expectSuccess("/usr/bin/git", ["config", "user.email", "spooky@example.invalid"], in: workTree)
+        try await expectSuccess("/usr/bin/git", ["config", "commit.gpgSign", "false"], in: workTree)
+        try await expectSuccess("/usr/bin/git", ["remote", "add", "origin", origin.path], in: workTree)
+        try await expectSuccess("/usr/bin/git", ["add", "--all"], in: workTree)
+        try await expectSuccess("/usr/bin/git", ["commit", "-q", "-m", "初始提交"], in: workTree)
+        try await expectSuccess("/usr/bin/git", ["push", "-q", "origin", "main"], in: workTree)
+    }
+
+    /// 获取或构建默认基线（`1.1.0` / `7`）仓库模板快照。
+    private static func defaultTemplate() async throws -> TemplateSnapshot {
+        let task = defaultTemplateTask.withLock { cached in
+            if let existing = cached {
+                return existing
+            }
+
+            let created = Task { try await buildDefaultTemplate() }
+            cached = created
+            return created
         }
 
-        return result.output
+        return try await task.value
+    }
+
+    /// 在临时目录构建默认基线仓库，收集裸仓库与工作区 `.git` 条目后清理临时目录。
+    private static func buildDefaultTemplate() async throws -> TemplateSnapshot {
+        let templateRoot = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-release-template-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: templateRoot, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: templateRoot) }
+
+        let templateWork = templateRoot.appending(path: "work")
+        let templateOrigin = templateRoot.appending(path: "origin.git")
+
+        try copyScripts(to: templateWork)
+        try writeInfoPlist(in: templateWork, version: "1.1.0", build: "7")
+        try await initializeGitRepository(root: templateRoot, workTree: templateWork, origin: templateOrigin)
+
+        let originEntries = try collectEntries(under: templateOrigin)
+        let workGitEntries = try collectEntries(under: templateWork.appending(path: ".git"))
+
+        return TemplateSnapshot(
+            originPath: templateOrigin.path,
+            originEntries: originEntries,
+            workGitEntries: workGitEntries
+        )
+    }
+
+    /// 递归读取目录下的子目录与文件字节内容（路径排序后目录先于文件）。
+    private static func collectEntries(under root: URL) throws -> [TemplateEntry] {
+        let paths = try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted()
+
+        return try paths.map { path in
+            let url = root.appending(path: path)
+            let isDirectory = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory ?? false
+
+            return TemplateEntry(path: path, contents: isDirectory ? nil : try Data(contentsOf: url))
+        }
+    }
+
+    /// 将模板条目写入目标目录；传入 `configOriginReplacement` 时同步替换根 `config` 中的 `origin` 路径。
+    private static func writeEntries(
+        _ entries: [TemplateEntry],
+        to targetRoot: URL,
+        configOriginReplacement: (from: String, to: String)? = nil
+    ) throws {
+        try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+
+        for entry in entries {
+            let targetURL = targetRoot.appending(path: entry.path)
+
+            guard let contents = entry.contents else {
+                try FileManager.default.createDirectory(at: targetURL, withIntermediateDirectories: true)
+                continue
+            }
+
+            if entry.path == "config", let replacement = configOriginReplacement {
+                let text = String(decoding: contents, as: UTF8.self)
+                let updated = text.replacingOccurrences(of: replacement.from, with: replacement.to)
+                try Data(updated.utf8).write(to: targetURL)
+            } else {
+                try contents.write(to: targetURL)
+            }
+        }
     }
 }
 

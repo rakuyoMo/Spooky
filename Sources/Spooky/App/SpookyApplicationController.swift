@@ -2,6 +2,7 @@ import AppKit
 import os
 import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 import SwiftUI
 
 // MARK: - SpookyApplicationController
@@ -69,21 +70,24 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
             ?? (NSApp.mainWindow?.windowController as? RepositoryWindowController)
     }
 
-    /// 注入持久化端口、书签与最近文稿的登记，测试与应用使用同一打开规则。
+    /// 注入持久化端口、书签、最近文稿的登记与文件监听端口，测试与应用使用同一打开规则。
     ///
     /// - Parameters:
     ///   - persistence: 可选外部注入的跨平台持久化端口；为 nil 时由引擎决定。
     ///   - bookmarks: 可选外部注入的仓库书签；为 nil 时共用引擎书签。
     ///   - recentDocuments: 系统最近文稿的登记；为 nil 时锚定在持久化数据目录下的 `Locations/`。
+    ///   - fileWatcher: 本机工作区文件事件监听端口，默认使用 Rust 实现。
     init(
         persistence: (any PersistencePort)? = nil,
         bookmarks: RepositoryBookmarks? = nil,
-        recentDocuments: RecentRepositoryDocuments? = nil
+        recentDocuments: RecentRepositoryDocuments? = nil,
+        fileWatcher: any FileWatcherPort = RustFileWatcher()
     ) {
         OSLogDiagnostics.installRustSink()
         let engine = SpookyEngine(
             persistence: persistence,
             bookmarks: bookmarks,
+            fileWatcher: fileWatcher,
             hostInteraction: HostInteractionAdapter.live()
         )
         let resolvedBookmarks = bookmarks ?? engine.bookmarks

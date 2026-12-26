@@ -11,12 +11,24 @@ import TestSupport
 /// 分支的新建、删除与停在冲突上的操作怎样进撤销记录：新建并检出记成两步，多选删除只删掉一部分时按实际删掉的记，
 /// 连同远端分支删除的撤销先在远端重建，停在冲突上的合并与反转撤销时放弃它。
 extension UndoSessionTests {
-    /// 新建并检出分支记成两步：先撤销检出，分支还在；再撤销新建，分支被删掉。重做按相反的顺序回来。
-    @Test("新建并检出分支的两步撤销")
-    func createAndCheckoutRoundTrip() async throws {
+    /// 同一仓库依次验证新建并检出、部分删除、连同远端删除以及停在冲突上的合并与反转的撤销与重做。
+    @Test("分支新建检出、部分删除、上游删除与冲突停顿的撤销")
+    func branchUndoRoundTrips() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
 
+        try await verifyCreateAndCheckoutRoundTrip(in: fixture)
+        try await verifyPartialDeletionRoundTrip(in: fixture)
+        try await verifyDeletionWithUpstreamRoundTrip(in: fixture)
+        try await verifyStoppedOperationsRoundTrip(in: fixture)
+    }
+}
+
+// MARK: - Steps
+
+extension UndoSessionTests {
+    /// 新建并检出分支记成两步：先撤销检出，分支还在；再撤销新建，分支被删掉。重做按相反的顺序回来。
+    private func verifyCreateAndCheckoutRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
         let create = OperationDescriptor.branch(.create)
         let checkout = OperationDescriptor.rewrite(.checkout)
@@ -40,20 +52,19 @@ extension UndoSessionTests {
         #expect(!Self.hasBranch("功能/新", in: session))
         #expect(try await Self.settledState(of: session, redo: true) == .available(create))
 
-        // 重做两次回到新分支上
+        // 重做两次回到新分支上，再撤销两次切回 main
         try await fixture.perform { session.redoLastOperation() }
         try await fixture.perform { session.redoLastOperation() }
 
         #expect(session.status?.branch.head == "功能/新")
+
+        try await fixture.perform { session.undoLastOperation() }
+        try await fixture.perform { session.undoLastOperation() }
     }
 
     /// 多选普通删除时已合并的先删掉并记撤销，名称按删掉的个数写，再询问强制删除未合并的；
     /// 不强制删除时撤销让删掉的分支连同上游设置一起回来。
-    @Test("多选删除只删掉一部分后的撤销")
-    func partialDeletionRoundTrip() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyPartialDeletionRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
         let runner = fixture.runner
 
@@ -100,11 +111,7 @@ extension UndoSessionTests {
 
     /// 连同跟踪的远端分支一起删除可以撤销：撤销先在远端重建远端分支，再重建本地分支与上游；重做再次删除两者。
     /// 远端在此期间又有了同名分支时撤销失败，本地不动，记录留在撤销栈里。
-    @Test("连同远端分支删除后的撤销")
-    func deletionWithUpstreamRoundTrip() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyDeletionWithUpstreamRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
         let runner = fixture.runner
         let bare = try await Self.makeRemote(for: fixture)
@@ -155,11 +162,7 @@ extension UndoSessionTests {
 
     /// 合并停在冲突上时撤销可用，执行等于放弃合并，重做再次合并并停在冲突上；
     /// 反转停在冲突上时同样，撤销名是 Revert Revisions。
-    @Test("停在冲突上的合并与反转的撤销")
-    func stoppedOperationsRoundTrip() async throws {
-        let fixture = try await Fixture()
-        defer { fixture.remove() }
-
+    private func verifyStoppedOperationsRoundTrip(in fixture: Fixture) async throws {
         let session = fixture.session
         let runner = fixture.runner
         let merge = OperationDescriptor.sync(.quickMerge)
@@ -221,6 +224,29 @@ extension UndoSessionTests {
 // MARK: - Helpers
 
 extension UndoSessionTests {
+    /// 在临时目录里建一个裸仓库作远端。
+    ///
+    /// - Returns: 裸仓库的路径。
+    private static func makeRemote(for fixture: Fixture) async throws -> String {
+        let path = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-undo-remote 远端-" + UUID().uuidString)
+            .path
+
+        _ = try await fixture.runner.run(["init", "-q", "--bare", path])
+        return path
+    }
+
+    /// 裸仓库里全部分支与标签的引用名，按名称排列。
+    private static func references(in bare: String, of fixture: Fixture) async throws -> [String] {
+        let output = try await fixture.runner.run([
+            "-C", bare, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags",
+        ])
+
+        return String(decoding: output, as: UTF8.self)
+            .split(separator: "\n")
+            .map(String.init)
+    }
+
     /// 像新建分支的对话框勾选检出时一样经写队列新建并检出分支：新建单独记一步，检出一步名为 Checkout Revision。
     static func createAndCheckOut(_ name: String, in session: RepositorySession) {
         session.performGit(

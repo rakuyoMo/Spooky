@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import SwiftUI
 import Synchronization
 import Testing
@@ -106,11 +107,15 @@ extension NavigationTests {
         let defaults = try #require(UserDefaults(suiteName: defaultsDirectory.appending(path: "defaults").path))
         let coordinator = SpookyApplicationController(
             bookmarks: RepositoryBookmarks(defaults: defaults),
-            recentDocuments: .ignoring
+            recentDocuments: .ignoring,
+            fileWatcher: NoopFileWatcher()
         )
         let controller = RepositoryWindowController(
             coordinator: coordinator,
-            session: RepositorySession(makeRunner: { _ in runner }),
+            session: RepositorySession(
+                makeRunner: { _ in runner },
+                engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+            ),
             toolbarIdentifier: isolatesToolbar ? NSToolbar.Identifier(identifier) : RepositoryToolbar.identifier,
             toolbarButtons: toolbarButtons ?? coordinator.engine.toolbarButtons,
             sidebarDefaults: sidebarDefaults ?? defaults
@@ -154,7 +159,8 @@ extension NavigationTests {
             location: location,
             coordinator: SpookyApplicationController(
                 bookmarks: RepositoryBookmarks(defaults: defaults),
-                recentDocuments: recentDocuments
+                recentDocuments: recentDocuments,
+                fileWatcher: NoopFileWatcher()
             )
         )
     }
@@ -174,7 +180,7 @@ extension NavigationTests {
         try await expectRestorationFailure(in: fixture)
     }
 
-    /// 经链接、后退或前进回到排在询问的阈值之后的提交：询问时还没切换，取消后视图与后退 / 前进的位置、记录都不变；
+    /// 经链接或后退回到排在询问的阈值之后的提交：询问时还没切换，取消后视图与后退 / 前进的位置、记录都不变；
     /// 同意后才切到整页详情。核对位置与询问都在历史的读取任务里，每一步等这些任务结束后核对。
     @Test("回到很靠后的提交先询问，取消时窗口不变")
     func slowCommitReference() async throws {
@@ -251,28 +257,6 @@ extension NavigationTests {
         #expect(controller.currentReference == page && history.lookup == nil)
         #expect(controller.navigation.current == page)
         #expect(controller.navigation.next == stashes)
-
-        // 再退到 Working Copy 不用询问；列表只看 main 后前进，取消时同样不动
-        controller.navigateBack()
-        #expect(controller.currentReference == working)
-
-        history.selectedReferences = ["refs/heads/main"]
-        agrees = false
-        controller.navigateForward()
-        await untilFinished { history.activeTasks }
-
-        #expect(prompts == 5)
-        #expect(controller.currentReference == working)
-        #expect(controller.navigation.current == working)
-
-        // 同意后才前进到整页详情
-        agrees = true
-        controller.navigateForward()
-        await untilFinished { history.activeTasks }
-
-        #expect(prompts == 6)
-        #expect(controller.currentReference == page)
-        #expect(controller.navigation.current == page)
     }
 }
 

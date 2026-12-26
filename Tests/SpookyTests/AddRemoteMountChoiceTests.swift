@@ -23,7 +23,11 @@ struct AddRemoteMountChoiceTests {
 
         let session = RepositorySession(
             loadStatus: { _ in throw CancellationError() },
-            engine: SpookyEngine(persistence: InMemoryPersistence(), volumeObserver: NoopVolumeObserver())
+            engine: SpookyEngine(
+                persistence: InMemoryPersistence(),
+                fileWatcher: NoopFileWatcher(),
+                volumeObserver: NoopVolumeObserver()
+            )
         )
         defer { session.close() }
 

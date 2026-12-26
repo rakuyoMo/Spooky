@@ -1,6 +1,6 @@
 # 架构
 
-Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rust workspace 通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入包含五个产品 target 的 Swift Package。`Rust 核心` ← `SpookyCoreFFI` / `SpookyCoreBindings` ← `SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的单向依赖链（`SpookyMacAdapters` 通过 `@_exported import SpookyServices` 向 `Spooky` 与 `SpookyCLI` 透传跨平台服务与无头引擎桥接接口）；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`：
+Spooky 采用 “Rust 跨平台核心 + Swift 平台与表现层” 结构：Rust workspace 通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入包含五个产品 target 的 Swift Package。`Rust 核心` ← `SpookyCoreFFI` / `SpookyCoreBindings` ← `SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成 App 的单向依赖链（`SpookyMacAdapters` 通过 `@_exported import SpookyServices` 向 `Spooky` 与 `SpookyCLI` 透传跨平台服务与无头引擎桥接接口）；独立命令行 target `SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyServices`：
 
 - Rust 跨平台核心（`crates/`）：包含跨平台核心库 `crates/spooky-core`、UniFFI 静态库导出层 `crates/spooky-ffi`、轻量原生回调入口 `crates/spooky-callback` 与构建期绑定生成器 `crates/uniffi-bindgen`，对 UI 框架与 Apple 专属框架保持零耦合
 - 领域层 `SpookyDomain`：不依赖 Apple 或 POSIX 专属框架的纯 Git 与协议模型、解析器、路径语义、纯值行排版算法与平台端口协议；通过 `SpookyCoreBindings` 桥接调用 Rust 核心能力

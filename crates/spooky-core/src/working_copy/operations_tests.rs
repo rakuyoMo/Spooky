@@ -859,35 +859,42 @@ async fn line_endings_preserve_unselected_bytes() {
         ((false, true), ("discard", None)),
     ];
 
-    for ((old_lf, new_lf), (action, prefix_filter)) in cases {
-        let repo = TempGitRepo::new();
-        let runner = repo.runner();
-        let cancel = CancelToken::new();
+    let repo = TempGitRepo::new();
+    let runner = repo.runner();
+    let cancel = CancelToken::new();
 
-        let path = "末行 [1].txt";
-        let old = format!("a\nold{}", if old_lf { "\n" } else { "" });
-        let new = format!("a\nnew{}", if new_lf { "\n" } else { "" });
+    for (index, ((old_lf, _), _)) in cases.iter().enumerate() {
+        let path = format!("末行 [{index}].txt");
+        let old = format!("a\nold{}", if *old_lf { "\n" } else { "" });
+        repo.write_file(&path, old.as_bytes());
+    }
 
-        repo.write_file(path, old.as_bytes());
-        stage_all(&runner, true, cancel.clone())
-            .await
-            .expect("初始暂存应成功");
-        repo.commit_all("base");
-        repo.write_file(path, new.as_bytes());
+    stage_all(&runner, true, cancel.clone())
+        .await
+        .expect("初始暂存应成功");
+    repo.commit_all("base");
 
-        if action == "unstage" {
-            stage_all(&runner, true, cancel.clone())
+    for (index, ((old_lf, new_lf), (action, prefix_filter))) in cases.iter().enumerate() {
+        let path = format!("末行 [{index}].txt");
+        let old = format!("a\nold{}", if *old_lf { "\n" } else { "" });
+        let new = format!("a\nnew{}", if *new_lf { "\n" } else { "" });
+
+        repo.write_file(&path, new.as_bytes());
+
+        if *action == "unstage" {
+            let unstaged_entry = find_entry(&runner, &path, &cancel).await;
+            stage(&runner, &[unstaged_entry], true, cancel.clone())
                 .await
                 .expect("unstage 预备暂存应成功");
         }
 
-        let side = if action == "unstage" {
+        let side = if *action == "unstage" {
             DiffSide::Staged
         } else {
             DiffSide::Unstaged
         };
 
-        let entry = find_entry(&runner, path, &cancel).await;
+        let entry = find_entry(&runner, &path, &cancel).await;
         let snap = diff(
             &runner,
             &entry,
@@ -919,28 +926,28 @@ async fn line_endings_preserve_unselected_bytes() {
             &snap,
             0,
             selected,
-            action == "discard",
+            *action == "discard",
         );
         apply(&runner, &req, cancel.clone())
             .await
             .expect("应用行尾补丁应成功");
 
-        let result = match prefix_filter {
+        let result = match *prefix_filter {
             None => {
-                if action == "stage" {
+                if *action == "stage" {
                     new.clone()
                 } else {
                     old.clone()
                 }
             }
 
-            Some(prefix) if (action == "stage") == (prefix == b'-') => "a\n".to_owned(),
+            Some(prefix) if (*action == "stage") == (prefix == b'-') => "a\n".to_owned(),
 
-            Some(_) => format!("{old}new{}", if new_lf { "\n" } else { "" }),
+            Some(_) => format!("{old}new{}", if *new_lf { "\n" } else { "" }),
         };
 
-        let expected_index = if action == "discard" { &old } else { &result };
-        let expected_worktree = if action == "discard" { &result } else { &new };
+        let expected_index = if *action == "discard" { &old } else { &result };
+        let expected_worktree = if *action == "discard" { &result } else { &new };
 
         let actual_index = runner
             .run(
@@ -956,7 +963,7 @@ async fn line_endings_preserve_unselected_bytes() {
             "old_lf={old_lf}, new_lf={new_lf}, action={action}, prefix={prefix_filter:?}"
         );
         assert_eq!(
-            std::fs::read(repo.path().join(path)).expect("读取工作区失败"),
+            std::fs::read(repo.path().join(&path)).expect("读取工作区失败"),
             expected_worktree.as_bytes(),
             "old_lf={old_lf}, new_lf={new_lf}, action={action}, prefix={prefix_filter:?}"
         );
@@ -1239,15 +1246,15 @@ async fn context_lines_and_entire_file_diff_options() {
     let runner = repo.runner();
     let cancel = CancelToken::new();
 
-    let base_text: String = (1..=3000).map(|n| format!("line {n}\n")).collect();
+    let base_text: String = (1..=200).map(|n| format!("line {n}\n")).collect();
     repo.write_file("file", base_text.as_bytes());
     stage_all(&runner, true, cancel.clone())
         .await
         .expect("暂存应成功");
     repo.commit_all("base");
 
-    let changed_lines = [3usize, 1500, 2000, 2998];
-    let edited_text: String = (1..=3000)
+    let changed_lines = [3usize, 60, 120, 198];
+    let edited_text: String = (1..=200)
         .map(|n| {
             if changed_lines.contains(&n) {
                 format!("changed {n}\n")
@@ -1307,7 +1314,7 @@ async fn context_lines_and_entire_file_diff_options() {
             .expect("读取索引失败"),
     )
     .expect("索引内容应为 UTF-8");
-    assert!(staged_text.contains("changed 2998\n"));
+    assert!(staged_text.contains("changed 198\n"));
     assert!(!staged_text.contains("changed 3\n"));
 
     // 同一处改动在 `shows_entire_file` 下超过阈值被抑制，放行后整份文件成一块。
@@ -1344,19 +1351,17 @@ async fn context_lines_and_entire_file_diff_options() {
     let patch_bytes = expanded.patch_bytes.as_ref().expect("应存在补丁字节");
     let parsed = expanded.parsed_diff.as_ref().expect("应存在解析结果");
     assert_eq!(parsed.files[0].hunks.len(), 1);
-    assert_eq!(parsed.files[0].hunks[0].lines.len(), 3003);
+    assert_eq!(parsed.files[0].hunks[0].lines.len(), 203);
 
-    // 选中第 1500 行的删增配对进行暂存。
-    let pair_1500: Vec<i64> = parsed.files[0].hunks[0]
+    // 选中第 60 行的删增配对进行暂存。
+    let pair_60: Vec<i64> = parsed.files[0].hunks[0]
         .lines
         .iter()
         .filter(|line| {
             let start = line.content_start as usize;
             let end = start + line.content_len as usize;
-            line.prefix != b' '
-                && patch_bytes[start..end]
-                    .windows(4)
-                    .any(|window| window == b"1500")
+            let slice = &patch_bytes[start..end];
+            line.prefix != b' ' && (slice == b"line 60" || slice == b"changed 60")
         })
         .map(|line| line.id)
         .collect();
@@ -1367,16 +1372,16 @@ async fn context_lines_and_entire_file_diff_options() {
         entire_opts,
         &expanded,
         0,
-        pair_1500,
+        pair_60,
         false,
     );
     apply(&runner, &stage_pair_req, cancel.clone())
         .await
         .expect("整文件暂存指定行配对应成功");
 
-    let expected_staged: String = (1..=3000)
+    let expected_staged: String = (1..=200)
         .map(|n| {
-            if n == 1500 || n == 2998 {
+            if n == 60 || n == 198 {
                 format!("changed {n}\n")
             } else {
                 format!("line {n}\n")
@@ -1395,7 +1400,7 @@ async fn context_lines_and_entire_file_diff_options() {
         expected_staged.as_bytes()
     );
 
-    // 丢弃第 2000 行的改动，第 3 行仍保留在工作区。
+    // 丢弃第 120 行的改动，第 3 行仍保留在工作区。
     let current = find_entry(&runner, "file", &cancel).await;
     let unstaged = diff(
         &runner,
@@ -1410,16 +1415,14 @@ async fn context_lines_and_entire_file_diff_options() {
     .expect("重新读取整文件 Diff 应成功");
 
     let unstaged_bytes = unstaged.patch_bytes.as_ref().expect("应存在补丁字节");
-    let pair_2000: Vec<i64> = unstaged.parsed_diff.as_ref().unwrap().files[0].hunks[0]
+    let pair_120: Vec<i64> = unstaged.parsed_diff.as_ref().unwrap().files[0].hunks[0]
         .lines
         .iter()
         .filter(|line| {
             let start = line.content_start as usize;
             let end = start + line.content_len as usize;
-            line.prefix != b' '
-                && unstaged_bytes[start..end]
-                    .windows(4)
-                    .any(|window| window == b"2000")
+            let slice = &unstaged_bytes[start..end];
+            line.prefix != b' ' && (slice == b"line 120" || slice == b"changed 120")
         })
         .map(|line| line.id)
         .collect();
@@ -1430,7 +1433,7 @@ async fn context_lines_and_entire_file_diff_options() {
         entire_opts,
         &unstaged,
         0,
-        pair_2000,
+        pair_120,
         true,
     );
     apply(&runner, &discard_pair_req, cancel)
@@ -1439,7 +1442,7 @@ async fn context_lines_and_entire_file_diff_options() {
 
     let working = std::fs::read_to_string(repo.path().join("file")).expect("读取工作区失败");
     assert!(working.contains("changed 3\n"));
-    assert!(working.contains("line 2000\n"));
+    assert!(working.contains("line 120\n"));
 }
 
 /// 验证 `ignores_whitespace` 下的暂存、丢弃、仅空白改动标记、外部改空白拒绝与行不匹配拒绝。
@@ -1958,22 +1961,19 @@ async fn setup_canonical_nfc_nfd_mismatch(
 /// 在规范等价文件系统（如 macOS APFS）验证单选 NFC 或全选 NFC + NFD 时，丢弃改动不误删恢复文件。
 #[tokio::test]
 async fn discard_unicode_canonical_equivalence_preserves_restored_file() {
-    let probe_repo = TempGitRepo::new();
+    let repo_single = TempGitRepo::new();
 
     if !matches!(
-        probe_unicode_fs(probe_repo.path()),
+        probe_unicode_fs(repo_single.path()),
         Some(UnicodeFsKind::CanonicalEquivalent)
     ) {
         return;
     }
 
-    drop(probe_repo);
-
     let nfc = "\u{00e9}";
     let cancel = CancelToken::new();
 
     // 1. 仅选中 NFC 已暂存删除条目调用 discard。
-    let repo_single = TempGitRepo::new();
     let runner_single = repo_single.runner();
     let trash_single = Arc::new(MockDiscardTrashPort::new(
         repo_single

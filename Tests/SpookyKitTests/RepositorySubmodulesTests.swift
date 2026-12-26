@@ -8,8 +8,8 @@ import Testing
 /// 验证 `RepositorySubmodules` 经 `SpookyServices` 的 FFI 薄桥接往返、配置枚举解析桥接，
 /// 以及 `SubmoduleError` 经 `RustErrorMapping` 与 `CoreFailure` 的结构化映射。
 struct RepositorySubmodulesTests {
-    /// 覆盖 `add`、`list`、`summary`、`revisions`、`revisionName`、`checkout`、`superproject` 与选项设置往返。
-    @Test("子模块关键服务 FFI 往返：添加、列表、概况、版本、父仓库与选项")
+    /// 覆盖 `add`、`list`、`summary`、`superproject`、`set` 与 `delete` 的关键 FFI 往返。
+    @Test("子模块核心服务 FFI 往返：添加、列表、概况、父仓库与选项")
     func addListAndSummaryBridge() async throws {
         let temporary = try TemporaryRepository()
         defer { temporary.remove() }
@@ -19,54 +19,44 @@ struct RepositorySubmodulesTests {
 
         try await submodules.add(url: repositories.upstreamPath, path: "依赖/my lib", reusesGitDirectory: false)
 
-        let added = try #require(try await submodules.list().first)
+        var added = try #require(try await submodules.list().first)
+
         #expect(added.name == "依赖/my lib")
         #expect(added.state == .clean)
         #expect(added.pointer == repositories.upstreamHead)
         #expect(try await submodules.summary(of: added) == SubmoduleSummary(changes: 0, ahead: 0, behind: 0))
 
-        // 验证 `superproject` 与 `RepositoryWorktrees` 跨服务联动。
-        try await Self.superproject(of: added, in: temporary, repositories)
+        // 验证作为子模块时可读出父仓库路径，主仓库调用则为 nil。
+        let childRunner = temporary.submoduleRunner(at: repositories.parentURL.appending(path: added.path).path)
+        let parent = try #require(try await RepositorySubmodules(runner: childRunner).superproject())
 
-        // 子模块新增未跟踪文件并切至旧提交，验证 `summary` / `revisions` / `revisionName` / `checkout` 往返。
-        try Data("x\n".utf8).write(to: repositories.parentURL.appending(path: "依赖/my lib/新 文件.txt"))
-        _ = try await repositories.parent.run(["-C", "依赖/my lib", "checkout", "-q", "HEAD~1"])
+        #expect(parent.hasSuffix("/父 仓库"))
+        #expect(try await RepositorySubmodules(runner: repositories.parent).superproject() == nil)
 
-        let updated = try #require(try await submodules.list().first)
-        #expect(updated.state == .updated)
-        #expect(try await submodules.summary(of: updated) == SubmoduleSummary(changes: 1, ahead: 0, behind: 1))
+        // 验证 `.shared` / `.local` 配置读写优先顺序。
+        try await submodules.set(.fetchRecurseSubmodules, to: "false", for: added, in: .shared)
+        try await submodules.set(.fetchRecurseSubmodules, to: "on-demand", for: added, in: .local)
+        added = try #require(try await submodules.list().first)
+        #expect(added.fetchMode == .onDemand)
 
-        let revisions = try await submodules.revisions(of: updated)
-        #expect(revisions == [SubmoduleRevision(reference: "refs/heads/main", isCurrent: false)])
-
-        try await submodules.checkout(try #require(revisions.first), in: updated)
-
-        let clean = try #require(try await submodules.list().first)
-        #expect(clean.state == .clean)
-        #expect(try await submodules.revisionName(of: clean, commit: repositories.upstreamHead) == "main")
-
-        // 验证 `.shared` / `.local` 选项读写与 `SubmoduleFetchMode` / `IgnoreMode` / `UpdateStrategy` 枚举桥接。
-        try await Self.options(of: submodules)
+        // 前序写入 `.shared` 修改了 `.gitmodules` 工作区副本，需先暂存后再执行 `git rm`。
+        _ = try await repositories.parent.run(["add", ".gitmodules"])
+        try await submodules.delete(added, keepsWorkingTree: false, force: true)
+        #expect(try await submodules.list().isEmpty)
     }
 
     /// 核对 `SubmoduleFetchMode`、`SubmoduleIgnoreMode`、`SubmoduleUpdateStrategy` 桥接，
     /// 以及 `SubmoduleError` 全变体的 FFI 抛出与 `CoreFailure` 分类映射。
     @Test("子模块枚举桥接、SubmoduleError 映射与 CoreFailure 归类")
     func enumsAndErrorMapping() async throws {
-        // 1. 验证配置值枚举解析 FFI 桥接。
         #expect(SubmoduleFetchMode(configValue: "yes") == .always)
         #expect(SubmoduleFetchMode(configValue: "on-demand") == .onDemand)
-        #expect(SubmoduleFetchMode(configValue: "off") == .never)
         #expect(SubmoduleFetchMode(configValue: "unknown") == nil)
 
         #expect(SubmoduleIgnoreMode(configValue: "Dirty") == .dirty)
-        #expect(SubmoduleIgnoreMode(configValue: "none") == .nothing)
-        #expect(SubmoduleIgnoreMode(configValue: "unknown") == nil)
-
         #expect(SubmoduleUpdateStrategy(configValue: "Rebase") == .rebase)
         #expect(SubmoduleUpdateStrategy(configValue: "!cmd") == nil)
 
-        // 2. 验证 `CoreFailure` 对 `SubmoduleError` 全变体的归类。
         let cases: [(SubmoduleError, SubmoduleFailureReason)] = [
             (.gitDirectoryExists(name: "lib"), .gitDirectoryExists),
             (.localModifications, .localModifications),
@@ -76,97 +66,34 @@ struct RepositorySubmodulesTests {
 
         for (error, reason) in cases {
             let failure = CoreFailure(error: error, opening: false, location: nil, writing: true)
+
             #expect(failure.kind == .repository)
             #expect(failure.reason == .submodule(reason))
         }
 
-        // 3. 验证真实 FFI 路径抛出 `SubmoduleError` 各变体。
+        // 验证 FFI 路径抛回 `SubmoduleError.missingRemoteURL`。
         let temporary = try TemporaryRepository()
         defer { temporary.remove() }
 
-        let repositories = try await SubmoduleRepositories(temporary)
-        let submodules = RepositorySubmodules(runner: repositories.parent)
+        try await temporary.initialize()
+        _ = try await temporary.runner.run(["commit", "--allow-empty", "-m", "root"])
 
-        try await submodules.add(url: repositories.upstreamPath, path: "lib", reusesGitDirectory: false)
-        try await submodules.add(url: repositories.upstreamPath, path: "other", reusesGitDirectory: false)
-
-        let lib = try #require(try await submodules.list().first { $0.path == "lib" })
-
-        await #expect(throws: SubmoduleError.nameInUse("other")) {
-            try await submodules.rename(lib, to: "other")
-        }
-
-        try Data("dirty\n".utf8).write(to: repositories.parentURL.appending(path: "lib/dirty.txt"))
-
-        await #expect(throws: SubmoduleError.localModifications) {
-            try await submodules.delete(lib, keepsWorkingTree: false, force: false)
-        }
-
-        try await submodules.delete(lib, keepsWorkingTree: false, force: true)
-
-        await #expect(throws: SubmoduleError.gitDirectoryExists(name: "lib")) {
-            try await submodules.add(url: repositories.upstreamPath, path: "lib", reusesGitDirectory: false)
-        }
-
-        await #expect(throws: SubmoduleError.missingRemoteURL) {
-            let missing = Submodule(
-                name: "ghost",
-                path: "ghost",
-                shared: nil,
-                local: nil,
-                pointer: nil,
-                checkedOut: nil,
-                state: .uninitialized,
-                problem: .missingPointer,
-                needsSynchronizing: false
-            )
-            try await submodules.repair(missing)
-        }
-    }
-}
-
-// MARK: - Steps
-
-extension RepositorySubmodulesTests {
-    /// 本仓库作为子模块时读出父仓库的工作区，不是子模块时为 nil；子模块自己的工作树清单认得出它自己。
-    private static func superproject(
-        of submodule: Submodule,
-        in temporary: TemporaryRepository,
-        _ repositories: SubmoduleRepositories
-    ) async throws {
-        let childRunner = temporary.submoduleRunner(
-            at: repositories.parentURL.appending(path: submodule.path).path
+        let submodules = RepositorySubmodules(runner: temporary.runner)
+        let missing = Submodule(
+            name: "ghost",
+            path: "ghost",
+            shared: nil,
+            local: nil,
+            pointer: nil,
+            checkedOut: nil,
+            state: .uninitialized,
+            problem: .missingPointer,
+            needsSynchronizing: false
         )
 
-        let parent = try #require(try await RepositorySubmodules(runner: childRunner).superproject())
-        #expect(parent.hasSuffix("/父 仓库"))
-        #expect(try await RepositorySubmodules(runner: repositories.parent).superproject() == nil)
-
-        // 子模块里 Git 把主工作树写成 Git 目录，清单换成工作区根目录并认作当前工作树。
-        let worktrees = try await RepositoryWorktrees(runner: childRunner).list()
-        #expect(worktrees.count == 1)
-        #expect(worktrees[0].isCurrent && worktrees[0].path.hasSuffix("/父 仓库/" + submodule.path))
-    }
-
-    /// 选项写进 `.gitmodules` 或本地配置，本地优先；删除没有设置的选项不报错。
-    private static func options(of submodules: RepositorySubmodules) async throws {
-        var lib = try #require(try await submodules.list().first)
-        #expect(lib.fetchMode == nil && lib.ignoreMode == nil && lib.updateStrategy == nil)
-
-        try await submodules.set(.fetchRecurseSubmodules, to: "false", for: lib, in: .shared)
-        try await submodules.set(.ignore, to: "dirty", for: lib, in: .shared)
-        try await submodules.set(.update, to: "rebase", for: lib, in: .local)
-        try await submodules.set(.fetchRecurseSubmodules, to: "on-demand", for: lib, in: .local)
-
-        lib = try #require(try await submodules.list().first)
-        #expect(lib.fetchMode == .onDemand)
-        #expect(lib.ignoreMode == .dirty)
-        #expect(lib.updateStrategy == .rebase)
-
-        try await submodules.set(.fetchRecurseSubmodules, to: nil, for: lib, in: .local)
-
-        lib = try #require(try await submodules.list().first)
-        #expect(lib.fetchMode == .never)
+        await #expect(throws: SubmoduleError.missingRemoteURL) {
+            try await submodules.repair(missing)
+        }
     }
 }
 

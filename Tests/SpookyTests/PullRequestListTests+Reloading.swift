@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -111,7 +112,8 @@ extension PullRequestListTests {
 
         let coordinator = SpookyApplicationController(
             bookmarks: RepositoryBookmarks(persistence: state.persistence),
-            recentDocuments: .ignoring
+            recentDocuments: .ignoring,
+            fileWatcher: NoopFileWatcher()
         )
 
         let controller = RepositoryWindowController(coordinator: coordinator, session: session)

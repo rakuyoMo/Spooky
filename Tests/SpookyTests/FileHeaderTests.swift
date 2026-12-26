@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -31,7 +32,10 @@ struct FileHeaderTests {
         _ = try await runner.run(["add", "."])
         _ = try await runner.run(["commit", "-qm", "outside"])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(location)

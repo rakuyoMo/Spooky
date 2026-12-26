@@ -269,7 +269,10 @@ extension StashSessionTests {
         // 把较旧的储藏 A 再次登记到顶部，形成 0:A、1:B、2:A
         _ = try await runner.run(["stash", "store", "-q", "-m", "Stash A", hashA])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         session.display(location)
         session.refresh()
         await session.waitForRefresh()

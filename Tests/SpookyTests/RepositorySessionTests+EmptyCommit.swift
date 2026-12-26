@@ -6,26 +6,43 @@ import Testing
 
 /// 进行中的操作没有任何改动时的空提交确认：什么时候算空、单个操作与序列各自按钮的 Git 结果，以及关掉警告后直接保留空提交。
 extension RepositorySessionTests {
-    /// 单个摘取解决后没有任何改动才算空，有改动时也不能提交；确认框开着时不执行 Git，关掉警告后直接保留空提交；
-    /// 合并解决后没有任何改动时，确认框的备选中止合并。
-    @Test("单个操作的空提交：何时算空、确认、保留与中止")
-    func emptySingleCommit() async throws {
+    /// 同一仓库依次验证单个摘取/合并与摘取序列遇空提交时的确认、保留、中止与跳过行为。
+    @Test("单个操作与序列的空提交确认、保留、中止与跳过")
+    func emptyCommitPrompts() async throws {
         let (session, directory, runner) = try await openOperationRepository { directory, runner in
             try await commitFiles(["x": "base"], message: "base", in: directory, runner: runner)
             _ = try await runner.run(["checkout", "-q", "-b", "side"])
             try await commitFiles(["x": "side"], message: "side", in: directory, runner: runner)
             _ = try await runner.run(["checkout", "-q", "main"])
             try await commitFiles(["x": "main"], message: "main", in: directory, runner: runner)
-            _ = try await runner.execute(["cherry-pick", "side"], acceptedExitCodes: [1])
         }
 
         defer { closeOperationRepository(session, directory) }
+
+        try await verifyEmptySingleCommit(session: session, directory: directory, runner: runner)
+        try await verifyEmptySequenceStep(session: session, directory: directory, runner: runner)
+    }
+}
+
+// MARK: - Steps
+
+extension RepositorySessionTests {
+    /// 单个摘取解决后没有任何改动才算空，有改动时也不能提交；确认框开着时不执行 Git，关掉警告后直接保留空提交；
+    /// 合并解决后没有任何改动时，确认框的备选中止合并。
+    private func verifyEmptySingleCommit(
+        session: RepositorySession,
+        directory: URL,
+        runner: GitRunner
+    ) async throws {
+        _ = try await runner.execute(["cherry-pick", "side"], acceptedExitCodes: [1])
+        await reload(session) { session.context?.operation == .cherryPick }
 
         await resolveAll(session, theirs: false)
         try await checkEmptyConditions(session, directory: directory, runner: runner)
 
         var requests: [EmptyCommitRequest] = []
         session.onEmptyCommitPrompt = { requests.append($0) }
+        defer { session.onEmptyCommitPrompt = nil }
 
         let head = try await revision("HEAD", runner: runner)
 
@@ -54,24 +71,22 @@ extension RepositorySessionTests {
     }
 
     /// 摘取序列的两步解决后都没有任何改动：继续前先确认；保留时这一步成为带编辑后信息的空提交，跳过时没有这一步，两种都接着摘取后面的提交。
-    @Test("序列的空步骤保留与跳过")
-    func emptySequenceStep() async throws {
-        let (session, directory, runner) = try await openOperationRepository { directory, runner in
-            try await commitFiles(["x": "base"], message: "base", in: directory, runner: runner)
-            _ = try await runner.run(["checkout", "-q", "-b", "picked"])
-            try await commitFiles(["x": "one"], message: "one", in: directory, runner: runner)
-            try await commitFiles(["y": "two"], message: "two", in: directory, runner: runner)
-            try await commitFiles(["x": "three"], message: "three", in: directory, runner: runner)
-            _ = try await runner.run(["checkout", "-q", "main"])
-            try await commitFiles(["x": "main"], message: "main", in: directory, runner: runner)
-        }
+    private func verifyEmptySequenceStep(
+        session: RepositorySession,
+        directory: URL,
+        runner: GitRunner
+    ) async throws {
+        let head = try await revision("HEAD", runner: runner)
 
-        defer { closeOperationRepository(session, directory) }
+        _ = try await runner.run(["checkout", "-q", "-b", "picked", "HEAD~2"])
+        try await commitFiles(["x": "one"], message: "one", in: directory, runner: runner)
+        try await commitFiles(["y": "two"], message: "two", in: directory, runner: runner)
+        try await commitFiles(["x": "three"], message: "three", in: directory, runner: runner)
+        _ = try await runner.run(["checkout", "-q", "main"])
 
         var requests: [EmptyCommitRequest] = []
         session.onEmptyCommitPrompt = { requests.append($0) }
-
-        let head = try await revision("HEAD", runner: runner)
+        defer { session.onEmptyCommitPrompt = nil }
 
         // 第一步与第三步都冲突，采用我方后这一步没有改动
         _ = try await runner.execute(["cherry-pick", "picked~2", "picked~1", "picked"], acceptedExitCodes: [1])

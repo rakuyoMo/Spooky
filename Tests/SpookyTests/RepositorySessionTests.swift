@@ -10,12 +10,26 @@ import Testing
 /// 会话的刷新生命周期、写操作与视图状态：以受控响应验证旧数据保留和过期请求隔离。
 @MainActor
 struct RepositorySessionTests {
+    /// 同一受控测试中依次验证刷新保留与失败恢复、切换关闭丢弃过期响应，以及写操作取消与退出清理。
+    @Test("刷新保留、过期响应隔离与写操作取消退出")
+    func lifecycleAndCancellation() async throws {
+        try await verifyRefreshAndRecovery()
+        try await verifyObsoleteResponses()
+        try await verifyCancelAndShutdown()
+    }
+}
+
+// MARK: - Steps
+
+extension RepositorySessionTests {
     /// 刷新中和失败后都保留快照，恢复成功后替换状态并保留仍存在的选区；刷新中再次请求不重复读取，完整刷新留到本次结束后补做。
-    @Test("刷新保留旧数据、失败恢复、选区与刷新中的请求")
-    func refreshAndRecovery() async throws {
+    private func verifyRefreshAndRecovery() async throws {
         let source = ControlledStatusSource()
         var calls = source.calls.makeAsyncIterator()
-        let session = RepositorySession(loadStatus: { _ in try await source.read() })
+        let session = RepositorySession(
+            loadStatus: { _ in try await source.read() },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         session.display(RepositoryLocation.local(path: "/temporary/repository"))
 
         let first = try snapshot("first.txt")
@@ -83,11 +97,13 @@ struct RepositorySessionTests {
     }
 
     /// 切换仓库后，忽略取消的读取即使晚到也不能覆盖新结果；关闭仓库后迟到的结果同样丢弃。
-    @Test("切换与关闭丢弃过期响应")
-    func obsoleteResponses() async throws {
+    private func verifyObsoleteResponses() async throws {
         let source = ControlledStatusSource()
         var calls = source.calls.makeAsyncIterator()
-        let session = RepositorySession(loadStatus: { _ in try await source.read() })
+        let session = RepositorySession(
+            loadStatus: { _ in try await source.read() },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
 
         session.display(RepositoryLocation.local(path: "/temporary/first"))
         session.refresh()
@@ -129,10 +145,12 @@ struct RepositorySessionTests {
     }
 
     /// 用户取消后仓库回到空闲，记录保留取消状态并允许重新刷新；退出时取消并等待写入结束，仓库随之空闲，不遗留后台任务。
-    @Test("取消与退出结束写操作，仓库回到空闲")
-    func cancelAndShutdown() async throws {
+    private func verifyCancelAndShutdown() async throws {
         let status = try snapshot("file")
-        let session = RepositorySession(loadStatus: { _ in status })
+        let session = RepositorySession(
+            loadStatus: { _ in status },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         let location = RepositoryLocation.local(path: "/temporary/cancel-" + UUID().uuidString)
 
         session.display(location)
@@ -171,7 +189,6 @@ struct RepositorySessionTests {
         #expect(session.engine.writeQueue.isIdle(location))
         #expect(session.activities.items.first { $0.title == "Fetch" }?.status == .cancelled)
     }
-
 }
 
 // MARK: - Helpers

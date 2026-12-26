@@ -37,7 +37,10 @@ extension WorkingCopyFileListTests {
         defer { gate.release() }
 
         let runner = try fixture.gatedRunner(intercepting: "add", gate: gate)
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         var failures = 0

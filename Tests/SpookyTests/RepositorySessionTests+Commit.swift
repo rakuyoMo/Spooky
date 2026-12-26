@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -6,10 +7,9 @@ import Testing
 
 /// 提交体验在会话层的行为：注释行询问、提交后的重置、跳过钩子、提交人与身份档案、补全候选。
 extension RepositorySessionTests {
-    /// 注释行先询问再提交：选择删除时去掉注释，删除后为空时只能保留注释；取消询问不提交、不清空草稿；
-    /// `core.commentChar=auto` 时 Git 不会把任何一行当注释，提交不询问，行首的 # 原样保留。
-    @Test("注释行按询问结果提交，auto 注释字符不询问")
-    func commentPrompt() async throws {
+    /// 同一会话依次核对注释行询问、跳过钩子与提交后延迟重置，以及提交人身份配置切换。
+    @Test("注释行询问、跳过钩子延迟重置与提交人身份配置")
+    func commitPromptResetAndIdentity() async throws {
         let (session, runner, directory) = try await commitSession()
 
         defer {
@@ -17,6 +17,22 @@ extension RepositorySessionTests {
             try? FileManager.default.removeItem(at: directory)
         }
 
+        try await verifyCommentPrompt(session: session, runner: runner, directory: directory)
+        try await verifyDelayedMessageReset(session: session, runner: runner, directory: directory)
+        try await verifyCommitterIdentity(session: session, runner: runner, directory: directory)
+    }
+}
+
+// MARK: - Steps
+
+extension RepositorySessionTests {
+    /// 注释行先询问再提交：选择删除时去掉注释，删除后为空时只能保留注释；取消询问不提交、不清空草稿；
+    /// `core.commentChar=auto` 时 Git 不会把任何一行当注释，提交不询问，行首的 # 原样保留。
+    private func verifyCommentPrompt(
+        session: RepositorySession,
+        runner: GitRunner,
+        directory: URL
+    ) async throws {
         var prompts: [Bool] = []
         var decision: CommentHandling? = nil
 
@@ -68,15 +84,11 @@ extension RepositorySessionTests {
 
     /// 仓库启用提交钩子时才提供跳过，勾选后失败的钩子不再拦截；提交成功后信息先保留 `commitResetDelay`、期间不能再提交，
     /// 随后与跳过钩子一起清空；关闭仓库时不等待，已提交的信息不存进视图状态，跳过钩子与提交配置一起清除。
-    @Test("跳过钩子与提交成功后延迟清空信息")
-    func delayedMessageReset() async throws {
-        let (session, runner, directory) = try await commitSession()
-
-        defer {
-            session.close()
-            try? FileManager.default.removeItem(at: directory)
-        }
-
+    private func verifyDelayedMessageReset(
+        session: RepositorySession,
+        runner: GitRunner,
+        directory: URL
+    ) async throws {
         #expect(!(session.commitConfiguration?.hasCommitHooks ?? true))
 
         let hook = directory.appending(path: ".git/hooks/commit-msg")
@@ -108,14 +120,14 @@ extension RepositorySessionTests {
 
     /// 提交区的提交人取仓库所在机器上生效的 user.name 与 user.email，没有配置时留空；
     /// 选用档案前说明改写的配置与仓库，确认后刷新的身份与签名配置来自写入的值。
-    @Test("提交人来自身份配置，选用身份档案改写本仓库的提交人")
-    func committerIdentity() async throws {
-        let (session, runner, directory) = try await commitSession()
-
-        defer {
-            session.close()
-            try? FileManager.default.removeItem(at: directory)
-        }
+    private func verifyCommitterIdentity(
+        session: RepositorySession,
+        runner: GitRunner,
+        directory: URL
+    ) async throws {
+        session.refresh(full: true)
+        await session.waitForRefresh()
+        await reloadConfiguration(session)
 
         #expect(session.committer == ("Spooky Test", "spooky@example.invalid"))
 
@@ -145,11 +157,6 @@ extension RepositorySessionTests {
         #expect(session.committer == ("", ""))
     }
 
-}
-
-// MARK: - Steps
-
-extension RepositorySessionTests {
     /// 保留时长改长，写操作收尾时一定还在等待：提交已经成功，信息仍在，提交区处于锁定；
     /// 等待期间关闭仓库立即清空，切回时不会恢复已提交的信息。
     private func closeWhileWaiting(_ session: RepositorySession, directory: URL) async throws {
@@ -195,7 +202,10 @@ extension RepositorySessionTests {
         let location = RepositoryLocation.local(path: directory.path)
         let runner = try await FileViewsTests.initializeRepository(at: location)
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         session.display(location)
         session.refresh(full: true)
         await session.waitForRefresh()
