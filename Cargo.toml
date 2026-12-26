@@ -46,7 +46,7 @@ debug = false
 
 [profile.release]
 opt-level = "s"
-lto = true
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"

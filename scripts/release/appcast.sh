@@ -49,7 +49,7 @@ mkdir -p "$updates_directory"
 archive_path="$updates_directory/Spooky-$version.zip"
 ditto -c -k --norsrc --keepParent "$app_directory" "$archive_path"
 
-# 在保留符号链接、UNIX 权限与时间戳的前提下，对常规文件条目执行无损 Deflate 9 级重压缩。
+# 在保留符号链接、UNIX 权限与时间戳的前提下，使用多线程并行执行无损 Deflate 9 级重压缩。
 recompressed_dir="$(mktemp -d)"
 trap 'rm -rf "$recompressed_dir"' EXIT
 recompressed_path="$recompressed_dir/Spooky-$version.zip"
@@ -61,13 +61,21 @@ else
 fi
 
 "${python_cmd[@]}" - "$archive_path" "$recompressed_path" <<'PY'
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import os
 import stat
+import struct
 import sys
 import zipfile
+import zlib
 
 src_path, dst_path = sys.argv[1], sys.argv[2]
+
+LOCAL_HEADER_STRUCT = struct.Struct("<4sHHHHHIIIHH")
+CENTRAL_DIR_STRUCT = struct.Struct("<4sBBHHHHHIIIHHHHHII")
+EOCD_STRUCT = struct.Struct("<4sHHHHIIH")
+ZIP32_LIMIT = 0x7FFFFFFF
 
 
 def strip_zip64_extra(extra: bytes) -> bytes:
@@ -90,33 +98,192 @@ def strip_zip64_extra(extra: bytes) -> bytes:
     return bytes(out)
 
 
-with (
-    zipfile.ZipFile(src_path, "r") as zin,
-    zipfile.ZipFile(
+def encode_filename(info: zipfile.ZipInfo) -> tuple[bytes, int]:
+    """按原标志保留 UTF-8（bit 11）或 CP437 文件名编码。"""
+    flag_bits = info.flag_bits & ~0x08
+
+    if flag_bits & 0x0800:
+        return info.filename.encode("utf-8"), flag_bits
+
+    try:
+        return info.filename.encode("cp437"), flag_bits
+    except UnicodeEncodeError:
+        return info.filename.encode("utf-8"), flag_bits | 0x0800
+
+
+def prepare_entry(item: tuple[zipfile.ZipInfo, bytes]) -> dict:
+    """在工作线程中计算单个条目的 CRC32 与无损 Deflate-9 压缩负载。"""
+    info, data = item
+    crc = zlib.crc32(data) & 0xFFFFFFFF
+    mode = (info.external_attr >> 16) & 0o170000
+    is_special = info.is_dir() or mode == stat.S_IFLNK
+
+    if is_special:
+        compress_type = zipfile.ZIP_STORED
+        payload = data
+    else:
+        compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
+        compressed = compressor.compress(data) + compressor.flush()
+
+        if len(compressed) < len(data):
+            compress_type = zipfile.ZIP_DEFLATED
+            payload = compressed
+        else:
+            compress_type = zipfile.ZIP_STORED
+            payload = data
+
+    filename_bytes, flag_bits = encode_filename(info)
+    year, month, day, hour, minute, second = info.date_time
+    dos_time = (hour << 11) | (minute << 5) | (second // 2)
+    dos_date = ((max(year, 1980) - 1980) << 9) | (month << 5) | day
+
+    return {
+        "info": info,
+        "data": data,
+        "payload": payload,
+        "crc": crc,
+        "compress_type": compress_type,
+        "flag_bits": flag_bits,
+        "dos_time": dos_time,
+        "dos_date": dos_date,
+        "filename_bytes": filename_bytes,
+        "extra": strip_zip64_extra(info.extra),
+        "comment": info.comment,
+    }
+
+
+def write_standard_zip(path: str, entries: list[dict]) -> None:
+    """按标准 32 位 ZIP 格式顺序写出 Local File Header、Central Directory 与 EOCD。"""
+    cd_records: list[bytes] = []
+    offset = 0
+
+    with open(path, "wb") as fout:
+        for entry in entries:
+            info = entry["info"]
+            filename_bytes = entry["filename_bytes"]
+            extra = entry["extra"]
+            comment = entry["comment"]
+            payload = entry["payload"]
+            uncompressed_size = len(entry["data"])
+
+            local_header = LOCAL_HEADER_STRUCT.pack(
+                b"PK\x03\x04",
+                info.extract_version,
+                entry["flag_bits"],
+                entry["compress_type"],
+                entry["dos_time"],
+                entry["dos_date"],
+                entry["crc"],
+                len(payload),
+                uncompressed_size,
+                len(filename_bytes),
+                len(extra),
+            )
+
+            fout.write(local_header)
+            fout.write(filename_bytes)
+            fout.write(extra)
+            fout.write(payload)
+
+            cd_record = CENTRAL_DIR_STRUCT.pack(
+                b"PK\x01\x02",
+                info.create_version,
+                info.create_system,
+                info.extract_version,
+                entry["flag_bits"],
+                entry["compress_type"],
+                entry["dos_time"],
+                entry["dos_date"],
+                entry["crc"],
+                len(payload),
+                uncompressed_size,
+                len(filename_bytes),
+                len(extra),
+                len(comment),
+                0,
+                info.internal_attr,
+                info.external_attr,
+                offset,
+            )
+            cd_records.append(cd_record + filename_bytes + extra + comment)
+
+            offset += len(local_header) + len(filename_bytes) + len(extra) + len(payload)
+
+        cd_offset = offset
+        cd_bytes = b"".join(cd_records)
+        fout.write(cd_bytes)
+
+        eocd = EOCD_STRUCT.pack(
+            b"PK\x05\x06",
+            0,
+            0,
+            len(entries),
+            len(entries),
+            len(cd_bytes),
+            cd_offset,
+            0,
+        )
+        fout.write(eocd)
+
+
+with zipfile.ZipFile(src_path, "r") as zin:
+    infolist = zin.infolist()
+    raw_items = [(info, zin.read(info.filename)) for info in infolist]
+
+original_names = [info.filename for info in infolist]
+max_workers = max(1, os.cpu_count() or 1)
+
+with ThreadPoolExecutor(max_workers=max_workers) as pool:
+    prepared = list(pool.map(prepare_entry, raw_items))
+
+estimated_total = sum(
+    LOCAL_HEADER_STRUCT.size
+    + CENTRAL_DIR_STRUCT.size
+    + 2 * len(entry["filename_bytes"])
+    + 2 * len(entry["extra"])
+    + len(entry["comment"])
+    + len(entry["payload"])
+    for entry in prepared
+) + EOCD_STRUCT.size
+
+can_write_zip32 = (
+    len(prepared) < 0xFFFF
+    and estimated_total < ZIP32_LIMIT
+    and all(
+        len(entry["data"]) < ZIP32_LIMIT and len(entry["payload"]) < ZIP32_LIMIT
+        for entry in prepared
+    )
+)
+
+if can_write_zip32:
+    write_standard_zip(dst_path, prepared)
+else:
+    with zipfile.ZipFile(
         dst_path,
         "w",
         compression=zipfile.ZIP_DEFLATED,
         compresslevel=9,
-    ) as zout,
-):
-    for info in zin.infolist():
-        data = zin.read(info.filename)
-        new_info = copy.copy(info)
-        new_info.flag_bits &= ~0x08
-        new_info.extra = strip_zip64_extra(info.extra)
-        mode = (info.external_attr >> 16) & 0o170000
-
-        if info.is_dir() or mode == stat.S_IFLNK:
-            new_info.compress_type = zipfile.ZIP_STORED
-            zout.writestr(new_info, data)
-        else:
-            new_info.compress_type = zipfile.ZIP_DEFLATED
+    ) as zout:
+        for entry in prepared:
+            new_info = copy.copy(entry["info"])
+            new_info.flag_bits = entry["flag_bits"]
+            new_info.extra = entry["extra"]
+            new_info.compress_type = entry["compress_type"]
             zout.writestr(
                 new_info,
-                data,
-                compress_type=zipfile.ZIP_DEFLATED,
-                compresslevel=9,
+                entry["data"],
+                compress_type=entry["compress_type"],
+                compresslevel=9 if entry["compress_type"] == zipfile.ZIP_DEFLATED else None,
             )
+
+with zipfile.ZipFile(dst_path, "r") as zcheck:
+    if zcheck.namelist() != original_names:
+        raise RuntimeError("重压缩 ZIP 条目列表与原包不一致")
+
+    bad_entry = zcheck.testzip()
+
+    if bad_entry is not None:
+        raise RuntimeError(f"重压缩 ZIP CRC 校验失败：{bad_entry}")
 
 if os.path.getsize(dst_path) < os.path.getsize(src_path):
     os.replace(dst_path, src_path)

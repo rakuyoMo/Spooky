@@ -1,5 +1,5 @@
-# 提 PR 与推送到 main 时，先按变更路径分流、校验基线并路由 macOS Runner，
-# 再并行执行 Rust / Swift 规范门禁，通过后并行运行 Windows 检查、macOS 测试与 macOS 打包
+# 提 PR 与推送到 main 时，先按变更路径分流、校验基线并路由 macOS Runner，再并行运行 Rust / Swift 规范门禁；
+# Swift 门禁通过或跳过后并行运行 macOS 测试与打包（与 Rust 门禁并行），Rust 门禁通过或跳过后运行 Windows 检查
 
 name: CI
 
@@ -225,12 +225,11 @@ jobs:
 
   test:
     name: 测试
-    needs: [detect, rust-lint, swift-lint]
+    needs: [detect, swift-lint]
     if: >-
       always()
       && !cancelled()
       && needs.detect.result == 'success'
-      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
       && (needs.swift-lint.result == 'success' || needs.swift-lint.result == 'skipped')
       && needs.detect.outputs.run-test == 'true'
     runs-on: ${{ fromJSON(needs.detect.outputs.macos-build-runner) }}
@@ -290,6 +289,7 @@ jobs:
         if: needs.detect.outputs.run-rust-test == 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
+          CARGO_PROFILE_DEV_DEBUG: 'false'
         run: mise run rust:test
 
       # 未改动 Rust 时仅确保 Generated/ 就绪；精确命中缓存且配置标记匹配时直接跳过构建
@@ -297,6 +297,7 @@ jobs:
         if: needs.detect.outputs.run-rust-test != 'true'
         env:
           SPOOKY_RUST_PREBUILT: ${{ steps.rust-cache.outputs.target-cache-hit == 'true' && '1' || '0' }}
+          CARGO_PROFILE_DEV_DEBUG: 'false'
         run: mise run rust:build
 
       # 测试的输出接到管道上时攒成整块再写，日志里每行的时间不是测试结束的时间；事件流里每个事件都带着发生的时间
@@ -351,6 +352,8 @@ jobs:
             .cargo/git/db
 
           if [[ "$INCREMENTAL_BUILD" == "true" ]]; then
+            ./scripts/ci/prune-rust-target.sh target
+
             ./scripts/ci/local-cache.sh save \
               --bucket "rust-target-$GITHUB_JOB" \
               --key "${{ steps.rust-cache.outputs.target-cache-key }}" \
@@ -369,12 +372,11 @@ jobs:
 
   bundle:
     name: 打包
-    needs: [detect, rust-lint, swift-lint]
+    needs: [detect, swift-lint]
     if: >-
       always()
       && !cancelled()
       && needs.detect.result == 'success'
-      && (needs.rust-lint.result == 'success' || needs.rust-lint.result == 'skipped')
       && (needs.swift-lint.result == 'success' || needs.swift-lint.result == 'skipped')
       && needs.detect.outputs.run-bundle == 'true'
     runs-on: ${{ fromJSON(needs.detect.outputs.macos-build-runner) }}
@@ -453,6 +455,8 @@ jobs:
             .cargo/git/db
 
           if [[ "$INCREMENTAL_BUILD" == "true" ]]; then
+            ./scripts/ci/prune-rust-target.sh target
+
             ./scripts/ci/local-cache.sh save \
               --bucket "rust-target-$GITHUB_JOB" \
               --key "${{ steps.rust-cache.outputs.target-cache-key }}" \
@@ -504,4 +508,4 @@ jobs:
 
       - name: 运行 Rust 测试
         shell: bash
-        run: cargo test -p spooky-core -p spooky-callback
+        run: cargo test -p spooky-core -p spooky-callback --lib --bins --tests

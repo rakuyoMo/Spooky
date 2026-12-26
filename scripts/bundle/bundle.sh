@@ -14,10 +14,8 @@ else
     ./scripts/rust/build-rust.sh --profile release --arch arm64
 fi
 
-# 发布构建与开发构建使用各自的产物目录，互不覆盖；App 只支持 Apple 芯片，只编 arm64。
-# 先编译不依赖 Sparkle 的 CLI，再编译 Spooky，避免 swiftbuild 在切换产物时清理 Sparkle.framework。
-swift build --product SpookyCLI --configuration release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip
-swift build --product Spooky --configuration release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip
+# 发布构建与开发构建使用各自的产物目录，互不覆盖；App 只支持 Apple 芯片，单次并行编译全部 arm64 产物。
+swift build --configuration release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip
 binary_directory="$(swift build --configuration release --arch arm64 --show-bin-path)"
 app_directory="$project_root/build/Spooky.app"
 
@@ -47,7 +45,7 @@ ditto "$binary_directory/Spooky.dSYM" "$dsym_directory"
 cp Sources/Spooky/AppIcon/Icons/*/*.icns "$app_directory/Contents/Resources/"
 
 # 裁去冗余分辨率块并无损重压缩内嵌 PNG，随后由壳 App 通过相对软链接复用。
-swift scripts/bundle/slim-bundle.swift slim-icons "$app_directory/Contents/Resources"
+./scripts/bundle/run-slim-bundle.sh slim-icons "$app_directory/Contents/Resources"
 
 # 每个图标组各有一个只装图标的壳 App，App 取它的系统图标作为该组的底。
 scripts/bundle/make-icon-shells.sh "$app_directory"
@@ -76,6 +74,8 @@ if [[ -d "$binary_directory/Sparkle.framework" ]]; then
     sparkle_source="$binary_directory/Sparkle.framework"
 elif [[ -d "$binary_directory/ExecutableModules/Sparkle.framework" ]]; then
     sparkle_source="$binary_directory/ExecutableModules/Sparkle.framework"
+elif [[ -d ".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" ]]; then
+    sparkle_source=".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 else
     echo "错误：在 “${binary_directory}” 下未找到 Sparkle.framework" >&2
     exit 1

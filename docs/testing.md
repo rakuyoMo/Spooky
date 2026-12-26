@@ -28,14 +28,14 @@ Git LFS 的测试只在 `PATH` 或 Homebrew 的目录里找得到 `git-lfs` 时�
 
 经辅助功能接口读本进程窗口的测试（表单行的名称、确认对话框勾选框与按钮的操作、推送对话框与回调输入控件），只在运行测试的进程有辅助功能权限时运行，没有时跳过；在终端里运行时，权限跟随终端程序。
 
-CI（`.github/workflows/ci.yml`）采用两段式流水线，由 `detect` job（`ubuntu-latest`）先根据变更路径分流、校验基线状态并决定 macOS runner 目标，再并行运行第一阶段的 `rust-lint` 与 `swift-lint` 门禁，通过或跳过后并行运行第二阶段的 `test`、`bundle` 与 `windows`（共 6 个 job）：
+CI（`.github/workflows/ci.yml`）在 `detect` job（`ubuntu-latest`）先根据变更路径分流、校验基线状态并决定 macOS runner 目标，再并行运行第一阶段的 `rust-lint` 与 `swift-lint` 门禁；`swift-lint` 通过或跳过后并行运行 `test` 与 `bundle`（与 `rust-lint` 并行），`rust-lint` 通过或跳过后运行 `windows`（共 6 个 job）：
 
 - `detect`（`ubuntu-latest`）：按变更路径计算需要触发的检查、测试、打包与 Windows 任务、校验基准提交状态，并按仓库变量 `SPOOKY_MACOS_SELF_HOSTED` 路由 macOS 任务——开启 `SPOOKY_MACOS_SELF_HOSTED=true` 且事件来自本仓库（`push` 到 `main` 或非 Fork PR）时路由至本机 Tart 临时 VM（`["self-hosted", "macOS", "ARM64", "tart"]`），外部 Fork PR 或未开启开关时一律回退 GitHub 托管机（`swift-lint` 用 `macos-26`，`test` 与 `bundle` 用 `xcode-27` 并固定 `GITHUB_HOSTED_DEVELOPER_DIR`）
 - `rust-lint`（`ubuntu-latest`）：在 `detect` 后执行，从 `mise.toml` 对齐 Rust 工具链并检查 `cargo fmt` 与 `cargo clippy`
 - `swift-lint`（`检查 Swift 代码规范`，Tart 临时 VM 或 `macos-26`）：与 `rust-lint` 并行，以最小 `Generated/` 占位快速运行 `swift package format --lint`（不安装或编译 Rust），失败时提前拦截后续重型任务
-- `test`（`测试`，Tart 临时 VM 或 `xcode-27`）：在 `rust-lint` 与 `swift-lint` 均通过或跳过后执行（job 上限 35 min），按需运行 `mise run rust:test` 或 `mise run rust:build`，随后执行 `swift test`（步骤单独限时 30 min）并上传测试事件
-- `bundle`（`打包`，Tart 临时 VM 或 `xcode-27`）：与 `test` 并行执行（job 上限 30 min），在修改 Rust 核心、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist`、未知路径或推送到 `main` 且包含 `Sources/*.swift` 源码改动时执行 release 打包；单次 CI 最多并发占用 2 台 macOS VM，贴合 Apple Virtualization.framework 单机 2 台 macOS 虚拟机上限
-- `windows`（`windows-latest`）：仅依赖 `detect` 与 `rust-lint`（不等 `swift-lint`），通过 `.github/actions/setup-rust` 从 `mise.toml` 同步安装同版本 Rust 工具链并缓存 `target/`，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback`
+- `test`（`测试`，Tart 临时 VM 或 `xcode-27`）：在 `swift-lint` 通过或跳过后执行（与 `rust-lint` 并行，job 上限 35 min），按需运行 `mise run rust:test` 或 `mise run rust:build`（开启 `CARGO_PROFILE_DEV_DEBUG=false` 省略冗余 Debug 行号表），随后执行 `swift test`（步骤单独限时 30 min）并上传测试事件
+- `bundle`（`打包`，Tart 临时 VM 或 `xcode-27`）：在 `swift-lint` 通过或跳过后与 `test` 并行执行（与 `rust-lint` 并行，job 上限 30 min），在修改 FFI 桥接与辅助包（`crates/spooky-ffi`、`crates/spooky-callback`、`crates/uniffi-bindgen`、`crates/licenses`、`Cargo.toml`、`Cargo.lock`）、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist`、未知路径，或推送到 `main` 且包含 `crates/spooky-core` / `Sources/*.swift` 源码改动时执行 release 打包；单次 CI 最多并发占用 2 台 macOS VM，贴合 Apple Virtualization.framework 单机 2 台 macOS 虚拟机上限
+- `windows`（`windows-latest`）：仅依赖 `detect` 与 `rust-lint`（不等 `swift-lint`），通过 `.github/actions/setup-rust` 从 `mise.toml` 同步安装同版本 Rust 工具链并缓存 `target/`，对 `spooky-core` 与 `spooky-callback` 运行 `cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback --lib --bins --tests`
 
 纯文档或普通非 App 文件的 PR 直接跳过全部重型 job；仅改 `Info.plist` 版本号 / 构建号与 `docs/release-notes/` 更新说明的 release PR，以及合入 `main` 且无源码 / 构建变动的 `push`，会在确认基准提交的 `main` CI 已通过后跳过，未通过时回退全量运行。
 
