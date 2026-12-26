@@ -408,6 +408,10 @@ extension LegacyUserDefaultsMigrationTests {
         persistence.set(true, forKey: HistoryViewSettings.topoOrderKey)
         persistence.set(false, forKey: HistoryViewSettings.dateOrderKey)
         persistence.set(HistoryGrouping.week.rawValue, forKey: HistoryViewSettings.groupingKey)
+        persistence.set(
+            WorkingCopyPreferences.DoubleClickAction.openDiff.rawValue,
+            forKey: WorkingCopyPreferences.doubleClickAction
+        )
 
         WorkingCopyListMode.store(.tree, for: remoteRepo, persistence: persistence)
     }
@@ -510,6 +514,7 @@ extension LegacyUserDefaultsMigrationTests {
         #expect(historySettings.sortsByTopoOrder)
         #expect(!historySettings.sortsByDate)
         #expect(historySettings.selectedGrouping == .week)
+        #expect(engine.appSettings.workingCopyDoubleClickAction == .openDiff)
         #expect(WorkingCopyListMode.stored(for: seed.remoteRepo, persistence: fileStore) == .tree)
 
         #expect(engine.themes.lightThemeID == seed.customLightTheme.id)

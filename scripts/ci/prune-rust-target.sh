@@ -35,7 +35,9 @@ import sys
 KEEP_HASHES = 2
 
 DEPS_PATTERN = re.compile(r"^(.+)-([0-9a-f]{16})(\..+)?$")
-INCREMENTAL_PATTERN = re.compile(r"^(.+)-([0-9a-f]+)$")
+
+# rustc 增量编译目录使用 base-36 哈希后缀（`[0-9a-z]+`），而非十六进制。
+INCREMENTAL_PATTERN = re.compile(r"^(.+)-([0-9a-z]+)$")
 
 BIN_EXTENSIONS = {None, ".exe", ".dSYM"}
 LIB_EXTENSIONS = {".rlib", ".rmeta", ".d", ".o", ".a", ".dylib", ".so", ".dll"}

@@ -1997,6 +1997,191 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
     });
 }
 
+#[test]
+fn hosting_accounts_blocks_renewal_when_removed_or_replaced_before_slot_registration() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    runtime::runtime().block_on(async {
+        let fixed_now = 1_700_000_000.0;
+        let user = HostingUser {
+            username: "rakuyo".to_owned(),
+            name: None,
+            avatar_url: None,
+        };
+
+        // 1. 读取即将过期令牌后、登记续期槽前删除账号：不得发起续期，也不得写回凭据。
+        let (rm_started_tx, mut rm_started_rx) = mpsc::unbounded_channel();
+        let rm_renewer = Arc::new(ControlledRenewer::new(
+            rm_started_tx,
+            CancelToken::new(),
+            false,
+            Ok(OAuthToken {
+                access_token: "zombie_after_delete".to_owned(),
+                refresh_token: Some("zombie_rt".to_owned()),
+                expires_at_epoch_secs: Some(fixed_now + 28_800.0),
+            }),
+        ));
+        let rm_secrets = Arc::new(InMemorySecretStore::new());
+        let (rm_hit_tx, rm_hit_rx) = std::sync::mpsc::channel::<()>();
+        let (rm_done_tx, rm_done_rx) = std::sync::mpsc::channel::<()>();
+        let rm_triggered = Arc::new(AtomicBool::new(false));
+        let rm_done_rx = Arc::new(Mutex::new(rm_done_rx));
+
+        let rm_clock = {
+            let rm_triggered = Arc::clone(&rm_triggered);
+            let rm_done_rx = Arc::clone(&rm_done_rx);
+
+            Arc::new(move || {
+                if !rm_triggered.swap(true, Ordering::SeqCst) {
+                    let _ = rm_hit_tx.send(());
+                    let _ = rm_done_rx.lock().expect("rm_done_rx lock").recv();
+                }
+
+                fixed_now
+            })
+        };
+
+        let eng_rm = Arc::new(HostingAccountsEngine::with_dependencies(
+            Arc::new(InMemoryPersistence::default()),
+            Arc::clone(&rm_secrets) as Arc<dyn SecretStorePort>,
+            Arc::new(HostingRuntime::new().expect("runtime")),
+            rm_renewer,
+            rm_clock,
+            None,
+        ));
+
+        let acc_rm = eng_rm
+            .save_oauth_token(
+                &user,
+                &HostingInstance::github(),
+                HostingAuthentication::OAuth,
+                &OAuthToken {
+                    access_token: "expiring".to_owned(),
+                    refresh_token: Some("old_rt".to_owned()),
+                    expires_at_epoch_secs: Some(fixed_now + 10.0),
+                },
+            )
+            .expect("save expiring account");
+
+        let remover = std::thread::spawn({
+            let eng = Arc::clone(&eng_rm);
+            let id = acc_rm.id.clone();
+
+            move || {
+                rm_hit_rx.recv().expect("clock hit");
+                eng.remove(&id);
+                let _ = rm_done_tx.send(());
+            }
+        });
+
+        let rm_outcome = eng_rm
+            .token_for_account(&acc_rm.id, CancelToken::new())
+            .await;
+        remover.join().expect("remover thread finished");
+
+        assert_eq!(rm_outcome, Ok(None));
+        assert!(eng_rm.items().is_empty());
+        assert!(
+            rm_secrets
+                .password(&acc_rm.keychain_service(), &acc_rm.id)
+                .is_none()
+        );
+        assert!(rm_started_rx.try_recv().is_err());
+
+        // 2. 读取即将过期令牌后、登记续期槽前重新登录替换凭据：放弃旧续期并返回新令牌。
+        let (reauth_started_tx, mut reauth_started_rx) = mpsc::unbounded_channel();
+        let reauth_renewer = Arc::new(ControlledRenewer::new(
+            reauth_started_tx,
+            CancelToken::new(),
+            false,
+            Ok(OAuthToken {
+                access_token: "stale_renewed".to_owned(),
+                refresh_token: Some("stale_rt".to_owned()),
+                expires_at_epoch_secs: Some(fixed_now + 28_800.0),
+            }),
+        ));
+        let reauth_secrets = Arc::new(InMemorySecretStore::new());
+        let (reauth_hit_tx, reauth_hit_rx) = std::sync::mpsc::channel::<()>();
+        let (reauth_done_tx, reauth_done_rx) = std::sync::mpsc::channel::<()>();
+        let reauth_triggered = Arc::new(AtomicBool::new(false));
+        let reauth_done_rx = Arc::new(Mutex::new(reauth_done_rx));
+
+        let reauth_clock = {
+            let reauth_triggered = Arc::clone(&reauth_triggered);
+            let reauth_done_rx = Arc::clone(&reauth_done_rx);
+
+            Arc::new(move || {
+                if !reauth_triggered.swap(true, Ordering::SeqCst) {
+                    let _ = reauth_hit_tx.send(());
+                    let _ = reauth_done_rx.lock().expect("reauth_done_rx lock").recv();
+                }
+
+                fixed_now
+            })
+        };
+
+        let eng_reauth = Arc::new(HostingAccountsEngine::with_dependencies(
+            Arc::new(InMemoryPersistence::default()),
+            Arc::clone(&reauth_secrets) as Arc<dyn SecretStorePort>,
+            Arc::new(HostingRuntime::new().expect("runtime")),
+            reauth_renewer,
+            reauth_clock,
+            None,
+        ));
+
+        let acc_reauth = eng_reauth
+            .save_oauth_token(
+                &user,
+                &HostingInstance::github(),
+                HostingAuthentication::OAuth,
+                &OAuthToken {
+                    access_token: "expiring".to_owned(),
+                    refresh_token: Some("old_rt".to_owned()),
+                    expires_at_epoch_secs: Some(fixed_now + 10.0),
+                },
+            )
+            .expect("save expiring account for reauth");
+
+        let replacer = std::thread::spawn({
+            let eng = Arc::clone(&eng_reauth);
+            let user = user.clone();
+
+            move || {
+                reauth_hit_rx.recv().expect("reauth clock hit");
+                eng.save_oauth_token(
+                    &user,
+                    &HostingInstance::github(),
+                    HostingAuthentication::OAuth,
+                    &OAuthToken {
+                        access_token: "fresh_after_reauth".to_owned(),
+                        refresh_token: Some("fresh_rt".to_owned()),
+                        expires_at_epoch_secs: Some(fixed_now + 28_800.0),
+                    },
+                )
+                .expect("save fresh account");
+                let _ = reauth_done_tx.send(());
+            }
+        });
+
+        let reauth_outcome = eng_reauth
+            .token_for_account(&acc_reauth.id, CancelToken::new())
+            .await;
+        replacer.join().expect("replacer thread finished");
+
+        assert_eq!(reauth_outcome, Ok(Some("fresh_after_reauth".to_owned())));
+        assert!(reauth_started_rx.try_recv().is_err());
+
+        let stored = decode_oauth_token(
+            &reauth_secrets
+                .password(&acc_reauth.keychain_service(), &acc_reauth.id)
+                .expect("fresh token stored"),
+        )
+        .expect("decode fresh token");
+        assert_eq!(stored.access_token, "fresh_after_reauth");
+        assert_eq!(stored.refresh_token.as_deref(), Some("fresh_rt"));
+    });
+}
+
 /// 立即放行的设备授权等待器桩，消除时间等待依赖。
 struct InstantSleeper;
 

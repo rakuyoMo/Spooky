@@ -2,7 +2,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::engine::bookmarks::{Bookmark, BookmarkEngine};
+use serde::Deserialize;
+
+use crate::engine::bookmarks::{
+    Bookmark, BookmarkEngine, decode_bookmarks_json, json_nesting_depth_within,
+};
 use crate::engine::credentials::{PullRequestAssociations, PullRequestServices};
 use crate::engine::host_aliases::HostAliasRecordsEngine;
 use crate::engine::hosting_accounts::HostingAccountsEngine;
@@ -67,8 +71,11 @@ const LEGACY_BOOL_KEYS: [&str; 40] = [
     "showHostAliasesInRepositoryList",
 ];
 
+/// 工作区双击动作偏好键名（字符串枚举 `"openFile"` / `"openDiff"`）。
+pub(crate) const WORKING_COPY_DOUBLE_CLICK_ACTION_KEY: &str = "workingCopyDoubleClickAction";
+
 /// 需要从旧存储迁移的全部跨平台整数配置键。
-const LEGACY_INTEGER_KEYS: [&str; 10] = [
+const LEGACY_INTEGER_KEYS: [&str; 9] = [
     EngineSettingsKey::HISTORY_PAGE_SIZE,
     EngineSettingsKey::DIFF_WARNING_KILOBYTES,
     EngineSettingsKey::DIFF_CONTEXT_LINES,
@@ -78,16 +85,16 @@ const LEGACY_INTEGER_KEYS: [&str; 10] = [
     "historyAutoExpand",
     "historyGrouping",
     "workingCopyViewMode",
-    "workingCopyDoubleClickAction",
 ];
 
-/// 需要从旧存储迁移的全部跨平台字符串配置键（含浅深色主题选择）。
-const LEGACY_STRING_KEYS: [&str; 5] = [
+/// 需要从旧存储迁移的全部跨平台字符串配置键（含浅深色主题选择与工作区双击动作）。
+const LEGACY_STRING_KEYS: [&str; 6] = [
     EngineSettingsKey::PUSH_SUBMODULE_MODE,
     ThemeEngine::LIGHT_KEY,
     ThemeEngine::DARK_KEY,
     "sshAgent",
     "gitExecutable",
+    WORKING_COPY_DOUBLE_CLICK_ACTION_KEY,
 ];
 
 /// 自定义本机环境变量键名。
@@ -96,22 +103,35 @@ const LEGACY_CUSTOM_ENV_VARS_KEY: &str = "customEnvironmentVariables";
 /// 展开了工作树的仓库书签键名。
 const LEGACY_EXPANDED_WORKTREES_KEY: &str = "repositoryListExpandedWorktrees";
 
+/// 校验 `workingCopyDoubleClickAction` 字符串值是否属于合法枚举项。
+pub(crate) fn is_valid_double_click_action(value: &str) -> bool {
+    matches!(value, "openFile" | "openDiff")
+}
+
+/// 从旧存储只读提取有效的 `workingCopyDoubleClickAction` 值，供已完成 v1 迁移的存储做补偿回填。
+pub(crate) fn extract_v2_double_click_action(legacy: &dyn PersistencePort) -> Option<String> {
+    legacy
+        .string(WORKING_COPY_DOUBLE_CLICK_ACTION_KEY)
+        .filter(|value| is_valid_double_click_action(value))
+}
+
 /// 从存量只读持久化端口提取全量跨平台用户数据与核心配置，按目标分桶归类。
 ///
 /// 该函数严格只调用 `legacy` 的读取方法，绝不调用任何 `set_*` 或 `remove_object`，
 /// 以确保用户回滚到旧版应用时原 `UserDefaults` 中的全部存量数据保持完整可读。
+/// 若旧源中存在书签或旧版最近仓库数据但解码失败，返回脱敏错误原因以阻止静默丢弃数据。
 pub(crate) fn extract_legacy_snapshot(
     legacy: &dyn PersistencePort,
-) -> BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>> {
+) -> Result<BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>>, String> {
     let mut snapshot: BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>> = BTreeMap::new();
 
-    extract_bookmarks(legacy, &mut snapshot);
+    extract_bookmarks(legacy, &mut snapshot)?;
     extract_user_data_blobs(legacy, &mut snapshot);
     extract_server_locations(legacy, &mut snapshot);
     extract_repository_state(legacy, &mut snapshot);
     extract_settings(legacy, &mut snapshot);
 
-    snapshot
+    Ok(snapshot)
 }
 
 /// 向目标分桶插入单条键值。
@@ -131,21 +151,24 @@ fn insert_entry(
 fn extract_bookmarks(
     legacy: &dyn PersistencePort,
     snapshot: &mut BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>>,
-) {
+) -> Result<(), String> {
     if let Some(raw_bytes) = legacy.data(BookmarkEngine::KEY) {
-        if let Some(bookmarks) = decode_legacy_bookmarks(&raw_bytes)
-            && let Ok(canonical) = serde_json::to_vec(&bookmarks)
-        {
-            insert_entry(
-                snapshot,
-                BookmarkEngine::KEY,
-                MemoryValue::from_raw_data(canonical),
-            );
-        }
-    } else if let Some(migrated) = extract_older_recent_bookmarks(legacy)
+        let bookmarks = decode_legacy_bookmarks(&raw_bytes)
+            .ok_or_else(|| "legacy_bookmarks_decode_failed".to_owned())?;
+        let canonical = serde_json::to_vec(&bookmarks)
+            .map_err(|_| "legacy_bookmarks_encode_failed".to_owned())?;
+
+        insert_entry(
+            snapshot,
+            BookmarkEngine::KEY,
+            MemoryValue::from_raw_data(canonical),
+        );
+    } else if let Some(migrated) = extract_older_recent_bookmarks(legacy)?
         && !migrated.is_empty()
-        && let Ok(canonical) = serde_json::to_vec(&migrated)
     {
+        let canonical = serde_json::to_vec(&migrated)
+            .map_err(|_| "legacy_bookmarks_encode_failed".to_owned())?;
+
         insert_entry(
             snapshot,
             BookmarkEngine::KEY,
@@ -162,17 +185,26 @@ fn extract_bookmarks(
             MemoryValue::Date(cleared),
         );
     }
+
+    Ok(())
 }
 
 /// 从更早版本的 `recentRepositories` 或 `recentRepositoryPaths` 构造根级书签列表。
-fn extract_older_recent_bookmarks(legacy: &dyn PersistencePort) -> Option<Vec<Bookmark>> {
-    if let Some(raw_bytes) = legacy.data(LEGACY_RECENT_REPOSITORIES_KEY)
-        && let Some(locations) = decode_legacy_locations(&raw_bytes)
-    {
-        return Some(locations.into_iter().map(Bookmark::repository).collect());
+fn extract_older_recent_bookmarks(
+    legacy: &dyn PersistencePort,
+) -> Result<Option<Vec<Bookmark>>, String> {
+    if let Some(raw_bytes) = legacy.data(LEGACY_RECENT_REPOSITORIES_KEY) {
+        let locations = decode_legacy_locations(&raw_bytes)
+            .ok_or_else(|| "legacy_recent_repositories_decode_failed".to_owned())?;
+
+        return Ok(Some(
+            locations.into_iter().map(Bookmark::repository).collect(),
+        ));
     }
 
-    let paths = legacy.string_array(LEGACY_RECENT_PATHS_KEY)?;
+    let Some(paths) = legacy.string_array(LEGACY_RECENT_PATHS_KEY) else {
+        return Ok(None);
+    };
 
     let bookmarks: Vec<Bookmark> = paths
         .into_iter()
@@ -180,14 +212,25 @@ fn extract_older_recent_bookmarks(legacy: &dyn PersistencePort) -> Option<Vec<Bo
         .map(|path| Bookmark::repository(EngineRepositoryLocation::local(path)))
         .collect();
 
-    Some(bookmarks)
+    Ok(Some(bookmarks))
 }
 
-/// 解码旧版书签树字节，按 `legacy_posix` 规则规范化字符串形式的位置（兼容 `C:\...` 与单字母 SSH 别名 `b:/...`）。
+/// 解码旧版书签树字节，按 `legacy_posix` 规则规范化字符串形式的位置（兼容深层书签树、`C:\...` 与单字母 SSH 别名 `b:/...`）。
 fn decode_legacy_bookmarks(bytes: &[u8]) -> Option<Vec<Bookmark>> {
-    let mut root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if !json_nesting_depth_within(bytes, BookmarkEngine::MAX_BOOKMARK_JSON_DEPTH) {
+        return None;
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    deserializer.disable_recursion_limit();
+
+    let mut root = serde_json::Value::deserialize(&mut deserializer).ok()?;
+    deserializer.end().ok()?;
+
     normalize_bookmark_tree_locations(&mut root);
-    serde_json::from_value::<Vec<Bookmark>>(root).ok()
+
+    let normalized_bytes = serde_json::to_vec(&root).ok()?;
+    decode_bookmarks_json(&normalized_bytes)
 }
 
 /// 解码旧版 `recentRepositories` 位置数组字节，按 `legacy_posix` 规则规范化字符串项。
@@ -203,23 +246,27 @@ fn decode_legacy_locations(bytes: &[u8]) -> Option<Vec<EngineRepositoryLocation>
     serde_json::from_value::<Vec<EngineRepositoryLocation>>(root).ok()
 }
 
-/// 递归遍历书签 JSON 节点，将其中的字符串型 `"location"` 字段规范化为显式结构化对象。
-fn normalize_bookmark_tree_locations(value: &mut serde_json::Value) {
-    let Some(items) = value.as_array_mut() else {
-        return;
-    };
+/// 迭代遍历书签 JSON 节点，将其中的字符串型 `"location"` 字段规范化为显式结构化对象。
+fn normalize_bookmark_tree_locations(root: &mut serde_json::Value) {
+    let mut stack = vec![root];
 
-    for item in items {
-        let Some(obj) = item.as_object_mut() else {
+    while let Some(node) = stack.pop() {
+        let Some(items) = node.as_array_mut() else {
             continue;
         };
 
-        if let Some(location) = obj.get_mut("location") {
-            normalize_location_value(location);
-        }
+        for item in items {
+            let Some(obj) = item.as_object_mut() else {
+                continue;
+            };
 
-        if let Some(children) = obj.get_mut("children") {
-            normalize_bookmark_tree_locations(children);
+            if let Some(location) = obj.get_mut("location") {
+                normalize_location_value(location);
+            }
+
+            if let Some(children) = obj.get_mut("children") {
+                stack.push(children);
+            }
         }
     }
 }

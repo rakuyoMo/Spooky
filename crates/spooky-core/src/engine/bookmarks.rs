@@ -160,6 +160,12 @@ impl BookmarkEngine {
     /// 更早版本最近记录的键：本机路径列表。
     const LEGACY_PATHS_KEY: &'static str = "recentRepositoryPaths";
 
+    /// 书签树允许的最大文件夹嵌套深度，确保序列化与反序列化栈深度安全且一致。
+    pub const MAX_FOLDER_DEPTH: usize = 200;
+
+    /// 书签 JSON 解码允许的最大容器嵌套深度（容纳 `MAX_FOLDER_DEPTH` 层文件夹及叶节点位置对象）。
+    pub(crate) const MAX_BOOKMARK_JSON_DEPTH: usize = 512;
+
     /// 读取保存的书签；还没有书签时一次性迁移旧版本的最近记录并删除旧键。
     pub fn new(
         persistence: Arc<dyn PersistencePort>,
@@ -168,7 +174,7 @@ impl BookmarkEngine {
         let recents_cleared = persistence.date(Self::RECENTS_CLEARED_KEY);
 
         let items = if let Some(data) = persistence.data(Self::KEY) {
-            serde_json::from_slice::<Vec<Bookmark>>(&data).unwrap_or_default()
+            decode_bookmarks_json(&data).unwrap_or_default()
         } else {
             let migrated: Vec<Bookmark> = Self::legacy_locations(persistence.as_ref())
                 .into_iter()
@@ -267,7 +273,7 @@ impl BookmarkEngine {
         let next_items = self
             .persistence
             .data(Self::KEY)
-            .and_then(|data| serde_json::from_slice::<Vec<Bookmark>>(&data).ok())
+            .and_then(|data| decode_bookmarks_json(&data))
             .unwrap_or_default();
 
         let event = {
@@ -721,19 +727,47 @@ impl BookmarkEngine {
             return false;
         }
 
-        !ids.iter()
+        if ids
+            .iter()
             .any(|id| id == folder || is_inside(items, folder, id))
+        {
+            return false;
+        }
+
+        let Some(target_depth) = folder_depth_of(items, folder) else {
+            return false;
+        };
+
+        // 计算待移动节点子树的最大文件夹深度，防止移动后超出最大嵌套深度。
+        let moving_folder_depth = ids
+            .iter()
+            .filter_map(|id| find_bookmark(items, id))
+            .map(subtree_folder_depth)
+            .max()
+            .unwrap_or(0);
+
+        target_depth.saturating_add(moving_folder_depth) <= Self::MAX_FOLDER_DEPTH
     }
 
-    /// 在持锁状态下插入书签到目标文件夹的指定索引；目标不存在时落到最外层末尾。
+    /// 在持锁状态下插入书签到目标文件夹的指定索引；目标不存在或超出最大嵌套深度时落到最外层末尾。
     fn insert_locked(
         guard: &mut BookmarkState,
         bookmarks: Vec<Bookmark>,
         into_folder: Option<&str>,
         at_index: Option<usize>,
     ) {
-        let valid_folder =
-            into_folder.filter(|id| find_bookmark(&guard.items, id).is_some_and(|b| b.is_folder()));
+        let inserted_folder_depth = bookmarks
+            .iter()
+            .map(subtree_folder_depth)
+            .max()
+            .unwrap_or(0);
+
+        let valid_folder = into_folder.filter(|id| {
+            find_bookmark(&guard.items, id).is_some_and(|b| b.is_folder())
+                && folder_depth_of(&guard.items, id).is_some_and(|depth| {
+                    depth.saturating_add(inserted_folder_depth) <= Self::MAX_FOLDER_DEPTH
+                })
+        });
         let position = if valid_folder == into_folder {
             at_index
         } else {
@@ -1190,4 +1224,95 @@ fn current_unix_secs() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+/// 迭代扫描 JSON 字节流的容器（`{` / `[`）最大嵌套深度，超过 `limit` 即返回 `false`。
+pub(crate) fn json_nesting_depth_within(bytes: &[u8], limit: usize) -> bool {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    for &byte in bytes {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+
+            continue;
+        }
+
+        match byte {
+            b'"' => in_string = true,
+
+            b'{' | b'[' => {
+                depth += 1;
+
+                if depth > limit {
+                    return false;
+                }
+            }
+
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+            }
+
+            _ => {}
+        }
+    }
+
+    true
+}
+
+/// 在受控最大嵌套深度内解码书签树 JSON，突破 `serde_json` 默认 128 层限制同时避免栈溢出。
+pub(crate) fn decode_bookmarks_json(bytes: &[u8]) -> Option<Vec<Bookmark>> {
+    if !json_nesting_depth_within(bytes, BookmarkEngine::MAX_BOOKMARK_JSON_DEPTH) {
+        return None;
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    deserializer.disable_recursion_limit();
+
+    let bookmarks = Vec::<Bookmark>::deserialize(&mut deserializer).ok()?;
+    deserializer.end().ok()?;
+    Some(bookmarks)
+}
+
+/// 返回指定文件夹在书签树中的嵌套层数（顶层文件夹为 `1`）。
+fn folder_depth_of(items: &[Bookmark], id: &str) -> Option<usize> {
+    folder_depth_inner(items, id, 1)
+}
+
+/// 递归计算文件夹层数的内部实现。
+fn folder_depth_inner(items: &[Bookmark], id: &str, current_depth: usize) -> Option<usize> {
+    for item in items {
+        if item.id == id {
+            return Some(current_depth);
+        }
+
+        if let Some(found) = folder_depth_inner(&item.children, id, current_depth + 1) {
+            return Some(found);
+        }
+    }
+
+    None
+}
+
+/// 计算单棵书签子树包含的最大文件夹层数（仓库叶节点为 `0`，空文件夹为 `1`）。
+fn subtree_folder_depth(bookmark: &Bookmark) -> usize {
+    if !bookmark.is_folder() {
+        return 0;
+    }
+
+    let child_max = bookmark
+        .children
+        .iter()
+        .map(subtree_folder_depth)
+        .max()
+        .unwrap_or(0);
+
+    child_max.saturating_add(1)
 }

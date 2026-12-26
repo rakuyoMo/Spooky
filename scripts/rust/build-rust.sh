@@ -185,20 +185,38 @@ callback_src="$target_profile_dir/spooky-callback"
 copy_if_changed "$callback_src" "$callback_dst"
 chmod 755 "$callback_dst"
 
-# 判定 XCFramework 中的静态库是否已与当前构建输出同步，通过摘要标记跳过重复后处理与绑定生成。
+# 汇总影响绑定生成、分片与静态库后处理的全部输入摘要，避免本地修改脚本或工具后误跳过重建。
+expected_bindgen_hash="$(shasum -a 256 Cargo.lock crates/uniffi-bindgen/Cargo.toml crates/uniffi-bindgen/src/main.rs | shasum -a 256 | awk '{print $1}')"
+pipeline_hash="$(
+    {
+        printf 'profile=%s\nslice=%s\ndev_debug=%s\nbindgen=%s\n' \
+            "$profile" \
+            "$slice" \
+            "${CARGO_PROFILE_DEV_DEBUG:-}" \
+            "$expected_bindgen_hash"
+        shasum -a 256 \
+            scripts/rust/build-rust.sh \
+            scripts/bundle/run-slim-bundle.sh \
+            scripts/bundle/slim-bundle.swift
+    } | shasum -a 256 | awk '{print $1}'
+)"
+
+# 判定 XCFramework 中的静态库与绑定生成链路是否已与当前构建输出同步，通过摘要标记跳过重复后处理与绑定生成。
 is_lib_current=false
 raw_lib_hash="$(shasum -a 256 "$lib_path" | awk '{print $1}')"
 
 if [[ -f "$lib_stamp" && -f "$xcframework_lib" ]]; then
-    read -r stamped_raw_hash stamped_slimmed_hash < "$lib_stamp" || true
+    read -r stamped_raw_hash stamped_slimmed_hash stamped_pipeline_hash < "$lib_stamp" || true
     current_xc_hash="$(shasum -a 256 "$xcframework_lib" | awk '{print $1}')"
 
-    if [[ "$stamped_raw_hash" == "$raw_lib_hash" && "$stamped_slimmed_hash" == "$current_xc_hash" ]]; then
+    if [[ "$stamped_raw_hash" == "$raw_lib_hash" \
+        && "$stamped_slimmed_hash" == "$current_xc_hash" \
+        && "$stamped_pipeline_hash" == "$pipeline_hash" ]]; then
         is_lib_current=true
     fi
 fi
 
-# 若全部产物齐全、无旧架构残留且静态库未变化，更新配置标记后直接跳过耗时的 uniffi-bindgen。
+# 若全部产物齐全、无旧架构残留、静态库与绑定生成链路输入均未变化，更新配置标记后直接跳过耗时的 uniffi-bindgen。
 if [[ "$has_stale_slice" == false ]] \
     && [[ -f "$info_plist" ]] \
     && [[ -f "$xcframework_lib" ]] \
@@ -216,7 +234,6 @@ tmp_dir="$(mktemp -d)"
 tools_dir="${CARGO_TARGET_DIR:-$project_root/target}/tools"
 bindgen_bin="$tools_dir/uniffi-bindgen"
 bindgen_stamp="$tools_dir/uniffi-bindgen.stamp"
-expected_bindgen_hash="$(shasum -a 256 Cargo.lock crates/uniffi-bindgen/Cargo.toml crates/uniffi-bindgen/src/main.rs | shasum -a 256 | awk '{print $1}')"
 
 if [[ ! -x "$bindgen_bin" || ! -f "$bindgen_stamp" || "$(cat "$bindgen_stamp")" != "$expected_bindgen_hash" ]]; then
     cargo build --quiet -p uniffi-bindgen
@@ -310,8 +327,8 @@ for entry in "$xcframework_dir"/*; do
     fi
 done
 
-# 5. 记录当前产物对应的摘要、构建配置与架构，供下一次跳过与预构建校验。
+# 5. 记录当前产物对应的摘要、生成链路摘要、构建配置与架构，供下一次跳过与预构建校验。
 slimmed_lib_hash="$(shasum -a 256 "$staged_lib" | awk '{print $1}')"
-printf '%s %s\n' "$raw_lib_hash" "$slimmed_lib_hash" > "$lib_stamp"
+printf '%s %s %s\n' "$raw_lib_hash" "$slimmed_lib_hash" "$pipeline_hash" > "$lib_stamp"
 
 printf '%s' "$expected_profile" > "$profile_file"
