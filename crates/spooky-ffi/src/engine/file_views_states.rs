@@ -35,7 +35,7 @@ use super::file_views_state_models::{
     FfiFileRevisionContent, FfiFlatTextLines, FfiPreparedDirectoryFileLoad,
     FfiPreparedFileHistoryDetail, FfiPreparedFileHistoryNextPage, FfiPreparedFileHistoryTarget,
 };
-use super::{FfiPersistenceAdapter, FfiPersistencePort};
+use super::{FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort};
 
 /// 按换行字节切分文件内容并返回紧凑平面行缓冲区。
 #[uniffi::export]
@@ -162,6 +162,11 @@ impl FfiFileHistoryDirectoryEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 设置或清除大 Diff 警告阈值覆盖值（KiB）。
@@ -358,6 +363,11 @@ impl FfiFileHistoryStateEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 按需切片读取已加载提交的原始字节与 80 字节小端序描述符表。

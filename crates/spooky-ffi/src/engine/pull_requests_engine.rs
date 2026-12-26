@@ -56,7 +56,9 @@ use super::pull_requests_models::{
     FfiPullRequestTimelineEventGroup, FfiRepositoryCommandExecutionMeta, FfiRepositoryCommandPlan,
     FfiReviewFileRef,
 };
-use super::{FfiEngineRepositoryLocation, FfiPersistenceAdapter, FfiPersistencePort};
+use super::{
+    FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort,
+};
 
 /// CI/CD 检查状态机的 UniFFI 对象。
 #[derive(uniffi::Object)]
@@ -712,6 +714,11 @@ impl FfiPullRequestStateEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 注册状态变更监听器，返回用于注销的订阅编号。

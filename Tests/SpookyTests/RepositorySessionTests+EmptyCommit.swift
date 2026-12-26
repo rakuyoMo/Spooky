@@ -31,13 +31,13 @@ extension RepositorySessionTests {
 
         // 确认框还开着时什么也不执行，Cancel 就是不选任何动作
         session.setMessage("空的摘取")
-        withEmptyCommitWarning(true) { session.commit() }
+        withEmptyCommitWarning(true, in: session) { session.commit() }
 
         #expect(requests.map(\.isSequence) == [false])
         #expect(session.writeTask == nil)
 
         // 关掉警告后不再确认，直接建出带编辑后信息的空提交并结束摘取
-        withEmptyCommitWarning(false) { session.commit() }
+        withEmptyCommitWarning(false, in: session) { session.commit() }
         #expect(requests.count == 1)
 
         await session.writeTask?.value
@@ -79,7 +79,7 @@ extension RepositorySessionTests {
 
         await resolveAll(session, theirs: false)
         session.setMessage("保留的空步骤")
-        withEmptyCommitWarning(true) { session.continueSequence() }
+        withEmptyCommitWarning(true, in: session) { session.continueSequence() }
 
         #expect(requests.map(\.isSequence) == [true])
 
@@ -91,7 +91,7 @@ extension RepositorySessionTests {
 
         await resolveAll(session, theirs: false)
         session.setMessage("跳过的空步骤")
-        withEmptyCommitWarning(true) { session.continueSequence() }
+        withEmptyCommitWarning(true, in: session) { session.continueSequence() }
 
         #expect(requests.map(\.isSequence) == [true, true])
 
@@ -149,7 +149,7 @@ extension RepositorySessionTests {
         let head = try await revision("HEAD", runner: runner)
 
         session.setMessage("合并")
-        withEmptyCommitWarning(true) { session.commit() }
+        withEmptyCommitWarning(true, in: session) { session.commit() }
 
         #expect(requests.map(\.isSequence) == [false])
 
@@ -162,14 +162,16 @@ extension RepositorySessionTests {
     }
 
     /// 按给定的警告设置同步执行一段操作，再恢复原来的设置。
-    ///
-    /// 会话只从 `UserDefaults.standard` 读取这个设置，并在这段同步代码里读完，不受并行测试改动它的影响。
-    private func withEmptyCommitWarning(_ warns: Bool, _ body: () -> Void) {
+    private func withEmptyCommitWarning(
+        _ warns: Bool,
+        in session: RepositorySession,
+        _ body: () -> Void
+    ) {
         let key = WorkingCopyPreferences.warnsEmptyCommit
-        let saved = UserDefaults.standard.object(forKey: key)
-        defer { UserDefaults.standard.set(saved, forKey: key) }
+        let previous = session.engine.settings.current.warnsEmptyCommit
+        defer { session.engine.settings.setBool(previous, forKey: key) }
 
-        UserDefaults.standard.set(warns, forKey: key)
+        session.engine.settings.setBool(warns, forKey: key)
         body()
     }
 

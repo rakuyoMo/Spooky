@@ -30,7 +30,9 @@ use super::extension_state_models::{
     FfiWorktreeRefreshOutcome, FfiWorktreeRefreshTicket, FfiWorktreeStateSnapshot,
 };
 use super::history_state_engine::FfiHistoryStateEngine;
-use super::{FfiEngineRepositoryLocation, FfiPersistenceAdapter, FfiPersistencePort};
+use super::{
+    FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort,
+};
 
 /// 返回引用日志每页默认条数（30）。
 #[uniffi::export]
@@ -104,6 +106,11 @@ impl FfiStashStateEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 检查给定代次是否仍与当前代次一致。
@@ -441,6 +448,11 @@ impl FfiReflogStateEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 检查给定代次是否仍与当前代次一致。

@@ -1,0 +1,262 @@
+//! 跨平台文件持久化存储、目录解析与存量 `UserDefaults` 迁移器的 UniFFI 导出层。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use spooky_core::engine::file_persistence::{FilePersistence, default_storage_directories};
+use spooky_core::engine::ports::PersistencePort;
+
+use super::{FfiPersistenceAdapter, FfiPersistencePort};
+
+/// 返回当前宿主操作系统默认的应用数据根目录路径。
+#[uniffi::export]
+pub fn ffi_default_application_support_directory() -> String {
+    default_storage_directories()
+        .application_support
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// 返回当前宿主操作系统默认的缓存根目录路径。
+#[uniffi::export]
+pub fn ffi_default_caches_directory() -> String {
+    default_storage_directories()
+        .caches
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// 跨平台结构化文件持久化存储的 UniFFI 对象，供宿主侧与 Rust 核心引擎零回调开销直连。
+#[derive(uniffi::Object)]
+pub struct FfiFilePersistence {
+    /// 底层跨平台文件持久化实现。
+    inner: Arc<FilePersistence>,
+}
+
+impl FfiFilePersistence {
+    /// 取出底层 `FilePersistence` 共享句柄，供 Rust 各引擎直接作为 `PersistencePort` 使用。
+    pub(crate) fn inner(&self) -> Arc<FilePersistence> {
+        Arc::clone(&self.inner)
+    }
+}
+
+#[uniffi::export]
+impl FfiFilePersistence {
+    /// 使用宿主系统的标准应用数据与缓存目录构造文件持久化存储。
+    #[uniffi::constructor]
+    pub fn system(
+        legacy_fallback: Option<Box<dyn FfiPersistencePort>>,
+        migrate_immediately: bool,
+    ) -> Arc<Self> {
+        let legacy = legacy_fallback
+            .map(|port| Arc::new(FfiPersistenceAdapter::new(port)) as Arc<dyn PersistencePort>);
+
+        Arc::new(Self {
+            inner: FilePersistence::system(legacy, migrate_immediately),
+        })
+    }
+
+    /// 使用显式指定的应用数据与缓存目录构造文件持久化存储（便于隔离测试或自定义目录）。
+    #[uniffi::constructor]
+    pub fn with_directories(
+        application_support_dir: String,
+        caches_dir: String,
+        legacy_fallback: Option<Box<dyn FfiPersistencePort>>,
+        migrate_immediately: bool,
+    ) -> Arc<Self> {
+        let legacy = legacy_fallback
+            .map(|port| Arc::new(FfiPersistenceAdapter::new(port)) as Arc<dyn PersistencePort>);
+
+        Arc::new(Self {
+            inner: FilePersistence::with_legacy_fallback(
+                PathBuf::from(application_support_dir),
+                PathBuf::from(caches_dir),
+                legacy,
+                migrate_immediately,
+            ),
+        })
+    }
+
+    /// 应用数据根目录路径。
+    pub fn application_support_directory(&self) -> String {
+        self.inner
+            .application_support_directory()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// 缓存根目录路径。
+    pub fn caches_directory(&self) -> String {
+        self.inner.caches_directory().to_string_lossy().into_owned()
+    }
+
+    /// 读取布尔值。
+    pub fn get_bool(&self, key: String) -> Option<bool> {
+        self.inner.bool(&key)
+    }
+
+    /// 读取整数值。
+    pub fn get_integer(&self, key: String) -> Option<i64> {
+        self.inner.integer(&key)
+    }
+
+    /// 读取浮点数值。
+    pub fn get_double(&self, key: String) -> Option<f64> {
+        self.inner.double(&key)
+    }
+
+    /// 读取字符串值。
+    pub fn get_string(&self, key: String) -> Option<String> {
+        self.inner.string(&key)
+    }
+
+    /// 读取字符串数组。
+    pub fn get_string_array(&self, key: String) -> Option<Vec<String>> {
+        self.inner.string_array(&key)
+    }
+
+    /// 读取原始二进制数据。
+    pub fn get_data(&self, key: String) -> Option<Vec<u8>> {
+        self.inner.data(&key)
+    }
+
+    /// 读取日期值（Unix 秒）。
+    pub fn get_date(&self, key: String) -> Option<f64> {
+        self.inner.date(&key)
+    }
+
+    /// 读取字符串对数组。
+    pub fn get_string_pairs(&self, key: String) -> Option<Vec<Vec<String>>> {
+        self.inner.string_pairs(&key)
+    }
+
+    /// 读取字符串字典。
+    pub fn get_string_dictionary(&self, key: String) -> Option<HashMap<String, String>> {
+        self.inner.string_dictionary(&key)
+    }
+
+    /// 读取字符串到整数的字典。
+    pub fn get_integer_dictionary(&self, key: String) -> Option<HashMap<String, i64>> {
+        self.inner.integer_dictionary(&key)
+    }
+
+    /// 读取字符串到浮点数的字典。
+    pub fn get_double_dictionary(&self, key: String) -> Option<HashMap<String, f64>> {
+        self.inner.double_dictionary(&key)
+    }
+
+    /// 读取嵌套浮点数字典。
+    pub fn get_nested_double_dictionary(
+        &self,
+        key: String,
+    ) -> Option<HashMap<String, HashMap<String, f64>>> {
+        self.inner.nested_double_dictionary(&key)
+    }
+
+    /// 读取嵌套字符串字典。
+    pub fn get_nested_string_dictionary(
+        &self,
+        key: String,
+    ) -> Option<HashMap<String, HashMap<String, String>>> {
+        self.inner.nested_string_dictionary(&key)
+    }
+
+    /// 写入布尔值。
+    pub fn set_bool(&self, key: String, value: bool) {
+        self.inner.set_bool(&key, value);
+    }
+
+    /// 写入整数值。
+    pub fn set_integer(&self, key: String, value: i64) {
+        self.inner.set_integer(&key, value);
+    }
+
+    /// 写入浮点数值。
+    pub fn set_double(&self, key: String, value: f64) {
+        self.inner.set_double(&key, value);
+    }
+
+    /// 写入字符串值。
+    pub fn set_string(&self, key: String, value: String) {
+        self.inner.set_string(&key, value);
+    }
+
+    /// 写入字符串数组。
+    pub fn set_string_array(&self, key: String, value: Vec<String>) {
+        self.inner.set_string_array(&key, value);
+    }
+
+    /// 写入原始二进制数据。
+    pub fn set_data(&self, key: String, value: Vec<u8>) {
+        self.inner.set_data(&key, value);
+    }
+
+    /// 写入日期值（Unix 秒）。
+    pub fn set_date(&self, key: String, value: f64) {
+        self.inner.set_date(&key, value);
+    }
+
+    /// 写入字符串对数组。
+    pub fn set_string_pairs(&self, key: String, value: Vec<Vec<String>>) {
+        self.inner.set_string_pairs(&key, value);
+    }
+
+    /// 写入字符串字典。
+    pub fn set_string_dictionary(&self, key: String, value: HashMap<String, String>) {
+        self.inner.set_string_dictionary(&key, value);
+    }
+
+    /// 写入字符串到整数的字典。
+    pub fn set_integer_dictionary(&self, key: String, value: HashMap<String, i64>) {
+        self.inner.set_integer_dictionary(&key, value);
+    }
+
+    /// 写入字符串到浮点数的字典。
+    pub fn set_double_dictionary(&self, key: String, value: HashMap<String, f64>) {
+        self.inner.set_double_dictionary(&key, value);
+    }
+
+    /// 写入嵌套浮点数字典。
+    pub fn set_nested_double_dictionary(
+        &self,
+        key: String,
+        value: HashMap<String, HashMap<String, f64>>,
+    ) {
+        self.inner.set_nested_double_dictionary(&key, value);
+    }
+
+    /// 写入嵌套字符串字典。
+    pub fn set_nested_string_dictionary(
+        &self,
+        key: String,
+        value: HashMap<String, HashMap<String, String>>,
+    ) {
+        self.inner.set_nested_string_dictionary(&key, value);
+    }
+
+    /// 移除指定键。
+    pub fn remove_object(&self, key: String) {
+        self.inner.remove_object(&key);
+    }
+
+    /// 返回是否已完成存量数据迁移。
+    pub fn is_migrated(&self) -> bool {
+        self.inner.is_migrated()
+    }
+
+    /// 显式执行幂等存量偏好迁移；成功或已迁移返回 `true`，失败保留旧源只读兜底并返回 `false`。
+    pub fn migrate(&self) -> bool {
+        self.inner.migrate()
+    }
+
+    /// 清空全部非用户数据设置分桶，完整保留用户数据分桶与迁移标记。
+    pub fn reset_settings(&self) {
+        self.inner.reset_settings();
+    }
+
+    /// 清空全部 7 个分桶及归档 JSON 文件，保留主题预设目录与迁移标记，并解绑旧源回退。
+    pub fn clear_all(&self) {
+        self.inner.clear_all();
+    }
+}

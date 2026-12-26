@@ -222,6 +222,10 @@ struct FileTextView: NSViewRepresentable {
     /// 双击注释时回到的提交。
     var openCommit: ((String) -> Void)? = nil
 
+    /// 当前窗口或应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
+
     /// 语法着色总开关。
     @AppStorage(TextPreferences.syntaxColoringKey)
     private var colorsSyntax = true
@@ -328,7 +332,7 @@ extension FileTextView {
         let key = coordinator.syntaxKey
         let fingerprint = Data(contentID.utf8)
         let syntaxEnabled = colorsSyntax
-        let maxBytes = RepositorySession.diffWarningBytes(in: UserDefaultsPersistence())
+        let maxBytes = RepositorySession.diffWarningBytes(in: appSettings.persistence)
 
         guard text.utf8.count <= maxBytes else {
             return

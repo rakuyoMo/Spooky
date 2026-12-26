@@ -5,13 +5,9 @@ import SwiftUI
 
 /// General 页里工作区文件列表的设置：双击的动作与双击子模块时打开它、空格的动作、字号与长文件名的截断位置。
 struct WorkingCopySettingsRows: View {
-    /// 双击文件的动作。
-    @AppStorage(WorkingCopyPreferences.doubleClickAction)
-    private var doubleClick = WorkingCopyPreferences.DoubleClickAction.openFile
-
-    /// 双击子模块时在 Spooky 里打开它。
-    @AppStorage(WorkingCopyPreferences.doubleClickOpensSubmodules)
-    private var opensSubmodules = true
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 空格键的动作。
     @AppStorage(WorkingCopyPreferences.spacebarAction)
@@ -28,7 +24,7 @@ struct WorkingCopySettingsRows: View {
     /// 与 General 页其它行相同：右对齐的标签加占满控件列的弹出菜单。
     var body: some View {
         SettingsRow(AppLocalization.text("files.doubleClick")) {
-            picker("files.doubleClick", selection: $doubleClick) { action in
+            picker("files.doubleClick", selection: appSettings.binding(\.workingCopyDoubleClickAction)) { action in
                 switch action {
                 case .openFile: AppLocalization.text("files.doubleClick.openFile")
                 case .openDiff: AppLocalization.text("files.doubleClick.openDiff")
@@ -38,8 +34,11 @@ struct WorkingCopySettingsRows: View {
 
         // 紧跟在双击动作下方，标签列留空
         SettingsRow {
-            Toggle(AppLocalization.text("files.openSubmodules"), isOn: $opensSubmodules)
-                .settingsColumnWidth()
+            Toggle(
+                AppLocalization.text("files.openSubmodules"),
+                isOn: appSettings.binding(\.workingCopyDoubleClickOpensSubmodules)
+            )
+            .settingsColumnWidth()
         }
         .padding(.top, SettingsFormLayout.rowSpacing)
 

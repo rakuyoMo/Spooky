@@ -20,6 +20,9 @@ final class SpookyEngine {
     /// 核心运行配置快照与变更订阅存储。
     var settings: EngineSettingsStore { core.settings }
 
+    /// 跨平台配置的 `@Observable` 桥接存储，供 SwiftUI 视图与 AppKit 控制器订阅。
+    let appSettings: AppSettingsStore
+
     /// 本机工作区递归文件监听端口。
     var fileWatcher: any FileWatcherPort { core.fileWatcher }
 
@@ -87,7 +90,7 @@ final class SpookyEngine {
         volumeObserver: any VolumeObserverPort = WorkspaceVolumeObserver(),
         hostInteraction: any HostInteractionPort = MacHostInteraction()
     ) {
-        let resolvedPersistence = persistence ?? bookmarks?.persistence ?? UserDefaultsPersistence()
+        let resolvedPersistence = persistence ?? bookmarks?.persistence ?? Self.makeIsolatedPersistence()
         let hostingRuntime = accounts?.runtime ?? HostingRuntime()
         let extraPresets = XcodeTextThemes.installed
         let themesDir = resolvedPersistence.applicationSupportDirectory.appending(
@@ -110,6 +113,7 @@ final class SpookyEngine {
         )
 
         core = coreEngine
+        appSettings = AppSettingsStore(settings: coreEngine.settings)
         self.transport = transport
         writeQueue = RepositoryWriteQueue(core: coreEngine.writeQueue)
 
@@ -152,6 +156,31 @@ final class SpookyEngine {
             persistence: resolvedPersistence,
             apply: { transport.localSettings = $0 }
         )
+    }
+
+    /// 构造带独立临时目录路径的内存持久化端口，避免单测直接调用 `SpookyEngine()` 时触碰宿主机数据或偏好域。
+    private static func makeIsolatedPersistence() -> InMemoryPersistence {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-memory-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+        return InMemoryPersistence(
+            applicationSupportDirectory: root.appending(path: "support", directoryHint: .isDirectory),
+            cachesDirectory: root.appending(path: "caches", directoryHint: .isDirectory)
+        )
+    }
+
+    /// 在偏好重置或清空后，统一从底层存储重新加载全部跨平台引擎与状态存储。
+    func reloadAfterPreferencesReset() {
+        settings.reload()
+        appSettings.reload()
+        bookmarks.reload()
+        core.worktrees.reload()
+        userProfiles.reload()
+        toolbarButtons.reload()
+        themes.reload()
+        accounts.reload()
+        credentials.reload()
+        executionPreferences.reload()
     }
 
     /// 取得仓库的撤销栈，第一次使用时创建。

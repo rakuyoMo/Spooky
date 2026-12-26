@@ -20,6 +20,7 @@ pub mod command_plan;
 pub mod credentials;
 pub mod diff_selection;
 pub mod extension_states;
+pub mod file_persistence;
 pub mod file_views_state;
 pub mod history_aux;
 pub mod history_state;

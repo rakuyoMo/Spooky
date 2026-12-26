@@ -55,14 +55,14 @@ extension RepositoryWindowController {
 
             let alert = Self.commentsAlert(empty: empty)
 
-            alert.beginSheetModal(for: window) { response in
+            alert.beginSheetModal(for: window) { [weak self] response in
                 guard let decision = Self.commentDecision(empty: empty, response: response) else {
                     return
                 }
 
                 if alert.suppressionButton?.state == .on {
-                    UserDefaults.standard.set(false, forKey: CommitEditorSettings.warnsCommentsKey)
-                    UserDefaults.standard.set(decision == .remove, forKey: CommitEditorSettings.stripsCommentsKey)
+                    self?.session.engine.appSettings.warnsCommitComments = false
+                    self?.session.engine.appSettings.stripsCommitComments = (decision == .remove)
                 }
 
                 decide(decision)

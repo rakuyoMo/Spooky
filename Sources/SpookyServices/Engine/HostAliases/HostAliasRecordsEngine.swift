@@ -28,13 +28,23 @@ public enum HostAliasRecordsEngine {
         persistence: any PersistencePort,
         secrets: any SecretStorePort
     ) {
-        ffiHostAliasRecordsRename(
-            oldAlias: alias,
-            newAlias: renamed,
-            bookmarks: bookmarks.ffi,
-            persistence: PersistencePortBridge(persistence: persistence),
-            secrets: SecretStorePortBridge(secrets: secrets)
-        )
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiHostAliasRecordsRenameInFile(
+                oldAlias: alias,
+                newAlias: renamed,
+                bookmarks: bookmarks.ffi,
+                persistence: fileStore.ffi,
+                secrets: SecretStorePortBridge(secrets: secrets)
+            )
+        } else {
+            ffiHostAliasRecordsRename(
+                oldAlias: alias,
+                newAlias: renamed,
+                bookmarks: bookmarks.ffi,
+                persistence: PersistencePortBridge(persistence: persistence),
+                secrets: SecretStorePortBridge(secrets: secrets)
+            )
+        }
         bookmarks.refreshIfNoEventBus()
     }
 

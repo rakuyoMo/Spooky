@@ -40,7 +40,15 @@ public enum BranchArchiving {
         persistence: any PersistencePort,
         now: Date = Date()
     ) -> Bool {
-        ffiBranchArchivingIsDue(
+        if let fileStore = persistence as? FilePersistenceStore {
+            return ffiBranchArchivingIsDueInFile(
+                repository: EngineFFI.toFFI(repository),
+                persistence: fileStore.ffi,
+                nowUnixSecs: now.timeIntervalSince1970
+            )
+        }
+
+        return ffiBranchArchivingIsDue(
             repository: EngineFFI.toFFI(repository),
             persistence: PersistencePortBridge(persistence: persistence),
             nowUnixSecs: now.timeIntervalSince1970
@@ -53,10 +61,18 @@ public enum BranchArchiving {
         persistence: any PersistencePort,
         now: Date = Date()
     ) {
-        ffiBranchArchivingRecordCheck(
-            repository: EngineFFI.toFFI(repository),
-            persistence: PersistencePortBridge(persistence: persistence),
-            nowUnixSecs: now.timeIntervalSince1970
-        )
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiBranchArchivingRecordCheckInFile(
+                repository: EngineFFI.toFFI(repository),
+                persistence: fileStore.ffi,
+                nowUnixSecs: now.timeIntervalSince1970
+            )
+        } else {
+            ffiBranchArchivingRecordCheck(
+                repository: EngineFFI.toFFI(repository),
+                persistence: PersistencePortBridge(persistence: persistence),
+                nowUnixSecs: now.timeIntervalSince1970
+            )
+        }
     }
 }

@@ -146,10 +146,18 @@ public enum ServerLocalLocation: Equatable, Sendable {
     ///   - repository: 服务器仓库。
     ///   - persistence: 存放记录的持久化端口。
     public static func stored(for repository: RepositoryLocation, persistence: any PersistencePort) -> Self {
-        let ffiLocation = ffiServerLocalLocationStored(
-            repository: engineLocation(repository),
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
+        let ffiLocation =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffiServerLocalLocationStoredInFile(
+                    repository: engineLocation(repository),
+                    persistence: fileStore.ffi
+                )
+            } else {
+                ffiServerLocalLocationStored(
+                    repository: engineLocation(repository),
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
 
         return Self(ffi: ffiLocation)
     }
@@ -161,11 +169,19 @@ public enum ServerLocalLocation: Equatable, Sendable {
     ///   - repository: 服务器仓库。
     ///   - persistence: 存放记录的持久化端口。
     public static func store(_ location: Self, for repository: RepositoryLocation, persistence: any PersistencePort) {
-        ffiServerLocalLocationStore(
-            location: location.ffiValue,
-            repository: engineLocation(repository),
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiServerLocalLocationStoreInFile(
+                location: location.ffiValue,
+                repository: engineLocation(repository),
+                persistence: fileStore.ffi
+            )
+        } else {
+            ffiServerLocalLocationStore(
+                location: location.ffiValue,
+                repository: engineLocation(repository),
+                persistence: PersistencePortBridge(persistence: persistence)
+            )
+        }
     }
 
     /// 将领域层仓库位置转换为引擎 FFI 仓库位置。

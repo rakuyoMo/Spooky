@@ -1,4 +1,6 @@
 import AppKit
+import SpookyDomain
+import SpookyMacAdapters
 
 /// `swift run Spooky` 的原生应用入口。
 @main
@@ -7,7 +9,9 @@ enum SpookyApplication {
     @MainActor
     static func main() {
         let application = NSApplication.shared
-        let controller = SpookyApplicationController()
+        let legacy = UserDefaultsPersistence(defaults: .standard)
+        let persistence = FilePersistenceStore.system(legacyFallback: legacy, migrateImmediately: true)
+        let controller = SpookyApplicationController(persistence: persistence)
         application.setActivationPolicy(.regular)
         application.delegate = controller
 

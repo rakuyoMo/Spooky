@@ -67,11 +67,12 @@ extension RepositoryWindowController {
 
         let alert = Self.emptyCommitAlert(request)
 
-        alert.beginSheetModal(for: window) { response in
+        alert.beginSheetModal(for: window) { [weak self] response in
             Self.finishEmptyCommit(
                 request,
                 response: response,
-                suppressed: alert.suppressionButton?.state == .on
+                suppressed: alert.suppressionButton?.state == .on,
+                appSettings: self?.session.engine.appSettings
             )
         }
     }
@@ -118,13 +119,19 @@ extension RepositoryWindowController {
     ///   - request: 会话发来的确认请求。
     ///   - response: 提示框的结果，按钮依 `emptyCommitAlert(_:)` 的顺序。
     ///   - suppressed: 是否勾上了不再提示。
+    ///   - appSettings: 跨平台配置桥接；为 nil 时回退写入标准偏好。
     static func finishEmptyCommit(
         _ request: EmptyCommitRequest,
         response: NSApplication.ModalResponse,
-        suppressed: Bool
+        suppressed: Bool,
+        appSettings: AppSettingsStore? = nil
     ) {
         if suppressed {
-            UserDefaults.standard.set(false, forKey: WorkingCopyPreferences.warnsEmptyCommit)
+            if let appSettings {
+                appSettings.warnsEmptyCommit = false
+            } else {
+                UserDefaults.standard.set(false, forKey: WorkingCopyPreferences.warnsEmptyCommit)
+            }
         }
 
         switch response {

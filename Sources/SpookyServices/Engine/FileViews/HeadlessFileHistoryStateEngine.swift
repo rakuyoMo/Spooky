@@ -387,7 +387,11 @@ public final class HeadlessFileHistoryStateEngine {
 
     /// 更新持久化端口。
     public func setPersistence(_ persistence: any PersistencePort) {
-        ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffi.setFilePersistence(persistence: fileStore.ffi)
+        } else {
+            ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        }
     }
 
     /// 按需切片读取已缓存提交。

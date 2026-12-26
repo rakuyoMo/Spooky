@@ -81,14 +81,6 @@ struct RepositoryOperationDialog: View {
     @AppStorage("cleanRefNames")
     private var cleanNames = true
 
-    /// 获取全部远端，跨仓库保存；没有保存值时不勾，入口预选的远端不改变它。
-    @AppStorage("fetchAllRemotes")
-    private var allRemotes = false
-
-    /// 清理远端引用的偏好，跨仓库保存；没有保存值时勾选。
-    @AppStorage("fetchPrune")
-    private var savedPrune = true
-
     /// 本次获取是否清理：打开时取保存的偏好，Prune 入口打开时勾选；只有用户切换勾选框时写回偏好。
     @State
     private var prune = true
@@ -97,41 +89,65 @@ struct RepositoryOperationDialog: View {
     @AppStorage("fetchAllTags")
     private var allTags = false
 
+    /// 当前会话对应的跨平台配置桥接。
+    private var appSettings: AppSettingsStore {
+        session.engine.appSettings
+    }
+
+    /// 获取全部远端，跨仓库保存；没有保存值时不勾，入口预选的远端不改变它。
+    private var allRemotes: Bool {
+        appSettings.fetchAllRemotes
+    }
+
+    /// 清理远端引用的偏好，跨仓库保存；没有保存值时勾选。
+    private var savedPrune: Bool {
+        appSettings.fetchPrune
+    }
+
     /// 获取时同时获取已检出的子模块。
-    @AppStorage("fetchSubmodules")
-    private var fetchSubmodules = false
+    private var fetchSubmodules: Bool {
+        appSettings.fetchSubmodules
+    }
 
     /// 推送时另推全部标签。
-    @AppStorage("pushAllTags")
-    private var pushAllTags = false
+    private var pushAllTags: Bool {
+        appSettings.pushAllTags
+    }
 
     /// 推送时递归处理子模块。
-    @AppStorage("pushRecurseSubmodules")
-    private var pushSubmodules = false
+    private var pushSubmodules: Bool {
+        appSettings.pushRecurseSubmodules
+    }
 
     /// 递归处理子模块的方式。
-    @AppStorage("pushSubmoduleMode")
-    private var pushSubmoduleMode = SubmodulePushMode.onDemand.rawValue
+    private var pushSubmoduleMode: String {
+        appSettings.pushSubmoduleModeRaw
+    }
 
     /// 拉取方式始终明确写入参数。
-    @AppStorage("pullUseRebase")
-    private var rebase = false
+    private var rebase: Bool {
+        appSettings.pullUseRebase
+    }
 
     /// 合并是否总是创建合并提交。
-    @AppStorage("mergeAlwaysCreateCommit")
-    private var alwaysCommit = false
+    private var alwaysCommit: Bool {
+        appSettings.mergeAlwaysCreateCommit
+    }
 
     /// 非快进合并是否立即提交。
-    @AppStorage("mergeAutoCommit")
-    private var autoCommit = true
+    private var autoCommit: Bool {
+        appSettings.mergeAutoCommit
+    }
 
     /// 合并和拉取的签名验证偏好分别记忆。
-    @AppStorage("mergeVerifySignatures")
-    private var mergeVerify = false
+    private var mergeVerify: Bool {
+        appSettings.mergeVerifySignatures
+    }
 
     /// 拉取目标签名验证偏好。
-    @AppStorage("pullVerifySignatures")
-    private var pullVerify = false
+    private var pullVerify: Bool {
+        appSettings.pullVerifySignatures
+    }
 
     /// 对话框骨架：头部、表单、错误区、Options 与底栏；跟踪远端分支没有选项区。
     ///
@@ -372,7 +388,10 @@ extension RepositoryOperationDialog {
     private var fetchRows: some View {
         remotePicker
 
-        DialogFormOption(title: AppLocalization.text("sync.allRemotes"), isOn: $allRemotes)
+        DialogFormOption(
+            title: AppLocalization.text("sync.allRemotes"),
+            isOn: appSettings.binding(\.fetchAllRemotes)
+        )
     }
 
     /// 拉取：远端分支、是否以变基方式拉取，以及合并可行性预览。
@@ -380,7 +399,7 @@ extension RepositoryOperationDialog {
     private var pullRows: some View {
         referencePicker(Self.sourceCandidates(for: .pull, in: session), label: "sync.remoteBranch")
 
-        option("sync.rebase", value: $rebase)
+        option("sync.rebase", value: appSettings.binding(\.pullUseRebase))
 
         MergeabilityPreview(session: session, revision: source)
     }
@@ -393,7 +412,7 @@ extension RepositoryOperationDialog {
         option("merge.squash", value: $squash)
             .disabled(alwaysCommit)
 
-        option("merge.alwaysCommit", value: $alwaysCommit)
+        option("merge.alwaysCommit", value: appSettings.binding(\.mergeAlwaysCreateCommit))
             .disabled(squash)
 
         // 自动提交只在强制创建合并提交且不压缩时可改，其余情况固定显示为勾选
@@ -401,7 +420,7 @@ extension RepositoryOperationDialog {
             "merge.autoCommit",
             value: Binding(
                 get: { alwaysCommit && !squash ? autoCommit : true },
-                set: { autoCommit = $0 }
+                set: { appSettings.mergeAutoCommit = $0 }
             )
         )
         .disabled(!alwaysCommit || squash)
@@ -488,31 +507,34 @@ extension RepositoryOperationDialog {
                     prune
                 } set: {
                     prune = $0
-                    savedPrune = $0
+                    appSettings.fetchPrune = $0
                 }
             )
 
-            option("sync.fetchSubmodules", value: $fetchSubmodules)
+            option("sync.fetchSubmodules", value: appSettings.binding(\.fetchSubmodules))
 
             option("sync.allTags", value: $allTags)
 
         case .pull:
-            option("merge.verify", value: $pullVerify)
+            option("merge.verify", value: appSettings.binding(\.pullVerifySignatures))
 
             option("sync.skipHooks", value: $skipHooks)
 
         case .merge:
-            option("merge.verify", value: $mergeVerify)
+            option("merge.verify", value: appSettings.binding(\.mergeVerifySignatures))
                 .disabled(squash)
 
             option("sync.skipHooks", value: $skipHooks)
 
         case .push:
-            option("sync.pushAllTags", value: $pushAllTags)
+            option("sync.pushAllTags", value: appSettings.binding(\.pushAllTags))
 
             option("sync.forcePush", value: $forcePush)
 
-            SubmodulePushOption(enabled: $pushSubmodules, mode: $pushSubmoduleMode)
+            SubmodulePushOption(
+                enabled: appSettings.binding(\.pushRecurseSubmodules),
+                mode: appSettings.binding(\.pushSubmoduleModeRaw)
+            )
 
             option("sync.skipHooks", value: $skipHooks)
 

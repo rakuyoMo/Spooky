@@ -22,6 +22,7 @@ final class SettingsWindowController: NSWindowController {
                     page.content(engine)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .environment(\.appSettings, engine.appSettings)
             )
 
             // 页面内容的高度会变，如出现读写失败的说明；变化经页签控制器传给窗口。

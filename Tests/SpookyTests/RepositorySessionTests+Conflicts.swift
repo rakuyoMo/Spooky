@@ -113,13 +113,11 @@ extension RepositorySessionTests {
     }
 
     /// 打开只看冲突时会话列出的条目。
-    ///
-    /// 这个开关是全局偏好，会话只从 `UserDefaults.standard` 读取：只在这段同步读取期间打开，读完还原，不影响并行的测试。
     private func conflictListing(_ session: RepositorySession) -> [StatusEntry] {
         let key = WorkingCopyPreferences.showOnlyConflicts
-        let saved = UserDefaults.standard.object(forKey: key)
-        UserDefaults.standard.set(true, forKey: key)
-        defer { UserDefaults.standard.set(saved, forKey: key) }
+        let previous = session.engine.settings.current.showsOnlyConflictFiles
+        session.engine.settings.setBool(true, forKey: key)
+        defer { session.engine.settings.setBool(previous, forKey: key) }
 
         return session.listing.entries(
             status: session.status?.entries ?? [],

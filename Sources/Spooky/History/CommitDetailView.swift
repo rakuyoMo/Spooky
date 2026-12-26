@@ -45,10 +45,6 @@ struct CommitDetailView: View {
     @State
     private var tree = CommitTreeState()
 
-    /// 合并提交的 Diff 方式改变时重读变更集。
-    @AppStorage(MergeDiffMode.preferenceKey)
-    private var mergeMode = MergeDiffMode.firstParent.rawValue
-
     /// 鼠标是否在变更集详情上，决定操作按钮行是否显示。
     @State
     private var hovering = false
@@ -85,7 +81,7 @@ struct CommitDetailView: View {
                 }
             }
             .reloadsOnDiffPreferenceChange { history.reloadDiffs() }
-            .onChange(of: mergeMode) { history.loadChanges() }
+            .onChange(of: session.engine.appSettings.defaultMergeDiffModeRaw) { history.loadChanges() }
             .task(id: commit.id) {
                 // 详情总是校验所选提交的签名，结果与列表共用
                 session.signatures.request(commit.id)

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import SpookyDomain
+import SpookyServices
 import SwiftUI
 import Testing
 import TestSupport
@@ -22,10 +23,9 @@ struct ConfirmationDialogTests {
     @Test("勾选不再提醒后取消或确认", .enabled(if: AXIsProcessTrusted(), "需要辅助功能权限"))
     func suppression() async throws {
         let confirmation = ServerConfirmation.deletePermanently
-        let saved = UserDefaults.standard.object(forKey: confirmation.key)
-        defer { UserDefaults.standard.set(saved, forKey: confirmation.key) }
-
-        UserDefaults.standard.removeObject(forKey: confirmation.key)
+        let appSettings = AppSettingsStore(
+            settings: EngineSettingsStore(persistence: InMemoryPersistence())
+        )
 
         var performed = 0
         var closed = 0
@@ -35,6 +35,7 @@ struct ConfirmationDialogTests {
             request: Self.request(suppression: confirmation) { performed += 1 },
             close: { closed += 1 }
         )
+        .environment(\.appSettings, appSettings)
 
         // 勾上后取消
         _ = await AccessibilityProbe.elements(
@@ -45,7 +46,7 @@ struct ConfirmationDialogTests {
         }
 
         #expect(performed == 0)
-        #expect(confirmation.isEnabled)
+        #expect(appSettings.isConfirmationEnabled(confirmation))
 
         // 勾上后确认
         let elements = await AccessibilityProbe.elements(
@@ -60,7 +61,7 @@ struct ConfirmationDialogTests {
         #expect(abs(box.frame.minX - DialogMetrics.alignment) <= 2)
         #expect(performed == 1)
         #expect(closed == 2)
-        #expect(!confirmation.isEnabled)
+        #expect(!appSettings.isConfirmationEnabled(confirmation))
 
         #expect(ConfirmationDialog(request: Self.request(suppression: nil) { }) { }.checkbox == nil)
     }

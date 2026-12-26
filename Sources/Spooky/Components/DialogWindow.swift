@@ -17,10 +17,12 @@ enum DialogWindow {
     /// - Parameters:
     ///   - parent: 发起的窗口；为 nil 时成为应用级的模态窗口。
     ///   - autosaveName: 记住尺寸用的名字；为 nil 时不能拉大。
+    ///   - appSettings: 注入对话框内容的跨平台配置桥接；为 nil 时自动从发起窗口或应用委托解析。
     ///   - content: 用关闭动作构建对话框内容。
     static func present(
         on parent: NSWindow?,
         autosaveName: String? = nil,
+        appSettings: AppSettingsStore? = nil,
         @ViewBuilder content: (_ close: @escaping () -> Void) -> some View
     ) {
         let window = NSWindow()
@@ -42,8 +44,19 @@ enum DialogWindow {
             }
         }
 
+        let resolvedSettings = appSettings
+            ?? (parent?.windowController as? RepositoryWindowController)?.session.engine.appSettings
+            ?? (NSApp.delegate as? SpookyApplicationController)?.engine.appSettings
+            ?? .fallback
+
         let sizing = DialogSizing(window: window)
-        let controller = NSHostingController(rootView: DialogWindowContent(content: content(close), sizing: sizing))
+        let controller = NSHostingController(
+            rootView: DialogWindowContent(
+                content: content(close),
+                sizing: sizing,
+                appSettings: resolvedSettings
+            )
+        )
         window.contentViewController = controller
 
         if let autosaveName {
@@ -95,7 +108,7 @@ extension DialogWindow {
 
 // MARK: - DialogWindowContent
 
-/// 对话框窗口的根视图：把窗口的尺寸跟随交给里面的骨架。
+/// 对话框窗口的根视图：把窗口的尺寸跟随与跨平台配置桥接交给里面的骨架。
 struct DialogWindowContent<Content: View>: View {
     /// 对话框的内容。
     let content: Content
@@ -103,9 +116,13 @@ struct DialogWindowContent<Content: View>: View {
     /// 对话框所在窗口的尺寸跟随。
     let sizing: DialogSizing
 
-    /// 带上尺寸跟随的内容。
+    /// 跨平台配置桥接存储。
+    var appSettings = AppSettingsStore.fallback
+
+    /// 带上尺寸跟随与跨平台配置环境的内容。
     var body: some View {
         content
             .environment(\.dialogSizing, sizing)
+            .environment(\.appSettings, appSettings)
     }
 }

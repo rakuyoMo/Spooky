@@ -15,37 +15,44 @@ struct HistoryListView: View {
     /// 双击切换整页详情。
     let openCommit: () -> Void
 
-    /// 提交图可见性跨仓库记忆。
-    @AppStorage(HistoryViewSettings.showGraphKey)
-    private var showGraph = true
-
-    /// 0 为中号，1 为小号。
-    @AppStorage(HistoryViewSettings.smallRowsKey)
-    private var smallRows = false
-
-    /// 只显示第一父提交。
-    @AppStorage(HistoryViewSettings.firstParentKey)
-    private var firstParentOnly = false
-
-    /// 按拓扑序排序。
-    @AppStorage(HistoryViewSettings.topoOrderKey)
-    private var sortsByTopoOrder = false
-
-    /// 按日期排序。
-    @AppStorage(HistoryViewSettings.dateOrderKey)
-    private var sortsByDate = true
-
-    /// 日期分组方式。
-    @AppStorage(HistoryViewSettings.groupingKey)
-    private var grouping = HistoryGrouping.month.rawValue
-
     /// 提交日期的显示格式。
     @AppStorage(CommitDateFormat.key)
     private var dateFormat = CommitDateFormat.absolute
 
+    /// 提交图可见性跨仓库记忆。
+    private var showGraph: Bool {
+        session.engine.appSettings.historyShowGraph
+    }
+
+    /// 0 为中号，1 为小号。
+    private var smallRows: Bool {
+        session.engine.appSettings.historySmallRows
+    }
+
+    /// 只显示第一父提交。
+    private var firstParentOnly: Bool {
+        session.engine.appSettings.historyShowFirstParentOnly
+    }
+
+    /// 按拓扑序排序。
+    private var sortsByTopoOrder: Bool {
+        session.engine.appSettings.historySortByTopoOrder
+    }
+
+    /// 按日期排序。
+    private var sortsByDate: Bool {
+        session.engine.appSettings.historySortByDate
+    }
+
+    /// 日期分组方式。
+    private var grouping: Int {
+        session.engine.appSettings.historyGroupingRaw
+    }
+
     /// 与基准分支比较的开关。
-    @AppStorage(RepositoryHistoryState.comparesBranchesKey)
-    private var comparesBranches = false
+    private var comparesBranches: Bool {
+        session.engine.appSettings.historyComparesBranches
+    }
 
     /// 40 pt 表头、搜索过滤面板、24 / 46 pt 列表行和持续可见的取消入口。
     var body: some View {

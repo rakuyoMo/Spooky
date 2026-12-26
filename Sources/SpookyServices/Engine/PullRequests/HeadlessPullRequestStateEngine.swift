@@ -118,7 +118,11 @@ public final class HeadlessPullRequestStateEngine {
 
     /// 替换底层持久化端口（同时同步至内部双版本比较状态机）。
     public func setPersistence(_ persistence: any PersistencePort) {
-        ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffi.setFilePersistence(persistence: fileStore.ffi)
+        } else {
+            ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        }
     }
 
     /// 注册状态变更监听，返回释放时自动注销的订阅句柄。

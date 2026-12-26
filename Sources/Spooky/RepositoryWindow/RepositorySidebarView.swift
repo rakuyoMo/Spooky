@@ -84,10 +84,6 @@ struct RepositorySidebarView: View {
     @AppStorage(SidebarPreferences.showStaleInfoKey)
     var showsStaleInfo = SidebarPreferences.defaultFlag(SidebarPreferences.showStaleInfoKey)
 
-    /// 陈旧阈值的月数，原样读出，使用前校验。
-    @AppStorage(SidebarPreferences.staleIntervalKey)
-    var staleInterval = SidebarPreferences.defaultNumber(SidebarPreferences.staleIntervalKey)
-
     /// 每个远端显示的远端分支个数，0 表示全部。
     @AppStorage(SidebarPreferences.newestRemoteBranchesKey)
     var newestRemoteBranches = SidebarPreferences.defaultNumber(SidebarPreferences.newestRemoteBranchesKey)
@@ -99,6 +95,11 @@ struct RepositorySidebarView: View {
     /// 显示的标签个数，0 表示全部。
     @AppStorage(SidebarPreferences.newestTagsKey)
     var newestTags = SidebarPreferences.defaultNumber(SidebarPreferences.newestTagsKey)
+
+    /// 陈旧阈值的月数，读取自跨平台核心配置。
+    var staleInterval: Int {
+        session.engine.appSettings.staleBranchMonths
+    }
 
     /// 分组、远端与文件夹的展开状态，按仓库记在偏好里。
     @State
@@ -280,7 +281,7 @@ struct RepositorySidebarView: View {
             .fixedSize()
             .accessibilityLabel(AppLocalization.text("reference.addMenu"))
 
-            SidebarViewSettingsButton(defaults: defaults)
+            SidebarViewSettingsButton(defaults: defaults, appSettings: session.engine.appSettings)
                 .frame(width: 22, height: 20)
         }
         .padding(.horizontal, 4)

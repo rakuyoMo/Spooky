@@ -69,10 +69,6 @@ struct WorkingCopyCommitView: View {
     @AppStorage(CommitEditorSettings.showsGuideKey)
     private var showsGuide = true
 
-    /// Sign Off 勾选状态，所有仓库共用。
-    @AppStorage(CommitEditorSettings.signOffKey)
-    private var signOff = false
-
     /// 钉住后正文区保持展开。
     @AppStorage(CommitEditorSettings.pinnedKey)
     private var pinned = false
@@ -375,8 +371,11 @@ extension WorkingCopyCommitView {
             Toggle(amendTitle, isOn: Binding(get: { session.amend }, set: { session.setAmend($0) }))
                 .disabled(!session.canAmend || quickAmend || session.isCommitting)
 
-            Toggle(AppLocalization.text("commit.signOff"), isOn: $signOff)
-                .disabled(!session.canWrite || quickAmend || session.isCommitting)
+            Toggle(
+                AppLocalization.text("commit.signOff"),
+                isOn: session.engine.appSettings.binding(\.addsCommitSignOff)
+            )
+            .disabled(!session.canWrite || quickAmend || session.isCommitting)
 
             if session.commitConfiguration?.hasCommitHooks ?? false {
                 Toggle(AppLocalization.text("commit.skipHooks"), isOn: $session.skipHooks)

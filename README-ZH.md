@@ -100,9 +100,9 @@ mise run bundle
 
 Spooky 由 Rust 跨平台核心 workspace（`crates/`）与包含五个产品 target 的 Swift Package 组成。`SpookyDomain` ← `SpookyServices` ← `SpookyMacAdapters` ← `Spooky` 构成主依赖链（`SpookyCLI` 依赖 `SpookyDomain` 与 `SpookyMacAdapters`）：
 
-- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、版本导出、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步、Git SVN、改写历史（含交互式变基编辑器）、撤销快照与反向操作、子模块、Git LFS（`LFSPointer` 与 LFS 操作）、主机级操作（目录浏览、仓库扫描、新建与克隆）、仓库识别与概况（`LocalRepository`、`RepositorySummary`）、外部工具文件与会话缓存（`ExternalToolFiles`、`MergeToolFiles`、`EditingCopy`、`RepositoryFileCache`）、完整托管服务客户端（HTTP 传输 `ReqwestHttpTransport`、`HostingClient`、`GitHubDeviceFlow`、`GitLabPasswordGrant`、Pull Request / Merge Request、评论、标签、合并、CI/CD 检查、作业步骤、检查日志清洗与 `RepositoryPullRequests`）、SSH 主机配置（`ssh::config_file`）、视图引用与链接编解码（`ViewReference`、`NavigationHistory`、`SpookyUrl`）、诊断脱敏（`redact_diagnostic`）、跨平台本机工作区文件事件监听（`notify`）、跨平台语法识别 / 并行 UTF-16 逐行着色与协调器（`syntect` + `two-face`、`SyntaxHighlightCoordinator`）、无头应用引擎与仓库状态机（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁行选区、会话主干、自动获取、本机挂载、命令执行计划、历史、版本比较、文件视图、储藏、Reflog、子模块、工作树、分支整理、Pull Request / CI / 讨论 / 新建表单、书签树、主题、活动归档、托管账号与运行配置）及原生 `spooky-callback` 二进制
+- `crates/`（`spooky-core`、`spooky-ffi`、`spooky-callback`、`uniffi-bindgen`）：Rust 跨平台核心 workspace，通过本地生成的 `SpookyCoreFFI`（XCFramework）与 `SpookyCoreBindings` 接入 SwiftPM；承载 `WorkingCopy` 的纯解析、Diff、行内比较、补丁重组、`PatchPreimage`、快照校验、基础能力（`flate2`、`sha2`、`getrandom`、`tracing`）、本机进程执行器、跨平台回调中继、跨平台 SSH 单通道复用传输层、Git 执行层（`GitRunner`、排队与写事务、不可变读取缓存、认证注入与脱敏）、仓库文件读写（`RepositoryFiles`）、Git 配置读写、历史与文件视图、版本导出、引用 / 分支 / 标签 / 远端 / 工作树、工作区操作、冲突、文件操作与废纸篓、进行中的操作、提交、签名密钥列表、图片 Diff 数据源、储藏、同步、Git SVN、改写历史（含交互式变基编辑器）、撤销快照与反向操作、子模块、Git LFS（`LFSPointer` 与 LFS 操作）、主机级操作（目录浏览、仓库扫描、新建与克隆）、仓库识别与概况（`LocalRepository`、`RepositorySummary`）、外部工具文件与会话缓存（`ExternalToolFiles`、`MergeToolFiles`、`EditingCopy`、`RepositoryFileCache`）、完整托管服务客户端（HTTP 传输 `ReqwestHttpTransport`、`HostingClient`、`GitHubDeviceFlow`、`GitLabPasswordGrant`、Pull Request / Merge Request、评论、标签、合并、CI/CD 检查、作业步骤、检查日志清洗与 `RepositoryPullRequests`）、SSH 主机配置（`ssh::config_file`）、视图引用与链接编解码（`ViewReference`、`NavigationHistory`、`SpookyUrl`）、诊断脱敏（`redact_diagnostic`）、跨平台本机工作区文件事件监听（`notify`）、跨平台语法识别 / 并行 UTF-16 逐行着色与协调器（`syntect` + `two-face`、`SyntaxHighlightCoordinator`）、无头应用引擎与仓库状态机（`CoreEngine`、`RepositoryEngineHandle`、写队列、乐观暂存、撤销栈、补丁行选区、会话主干、自动获取、本机挂载、命令执行计划、历史、版本比较、文件视图、储藏、Reflog、子模块、工作树、分支整理、Pull Request / CI / 讨论 / 新建表单、书签树、主题、活动归档、托管账号、运行配置及跨平台结构化文件持久化与存量迁移（`FilePersistence` / `FilePersistenceStore`））及原生 `spooky-callback` 二进制
 
-- `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算与 `SyntaxHighlightCoordinator` 经 `SpookyCoreBindings` 桥接调用）
+- `SpookyDomain`（`Sources/SpookyDomain/`）：纯领域层，不导入 Apple 或 POSIX 专属框架，包含 Git 与协议模型、解析器、跨平台路径语义、纯值行排版算法与平台端口协议（`WorkingCopy` 核心运算、`SyntaxHighlightCoordinator` 与 `FilePersistenceStore` 经 `SpookyCoreBindings` 桥接调用）
 
 - `SpookyServices`（`Sources/SpookyServices/`）：跨平台薄桥接层，仅依赖 `SpookyCoreBindings` 与 `SpookyDomain`（零 AppKit、SwiftUI、Security、CryptoKit 或 os 依赖），提供 `GitRunner`、`RemoteConnection`、`RepositoryFiles`、`LocalRepository`、`RepositorySummary`、`RepositoryFileCache`、`RustFileWatcher`、`GlobalGitConfig`、`RepositorySettings`、`SSHConfigFile` / `SSHHostsStore`、回调中继、主机级与外部工具服务、历史 / 文件视图 / 版本导出、引用与工作树服务、工作区操作 / 冲突 / 文件与废纸篓 / 进行中的操作 / 提交 / 签名密钥与图片 Diff 服务、储藏 / 同步 / SVN / 改写历史 / 撤销 / 子模块 / LFS 服务、完整托管服务（`HostingClient`、Pull Request / Merge Request、CI/CD 检查与日志、`RepositoryPullRequests`、`HostingRuntime`、`GitHubDeviceFlow`、`GitLabPasswordGrant`）、结构化错误与 `CoreFailure` 映射，以及 `Engine/` 子目录下的无头核心引擎薄桥接（`CoreEngine`、`RepositoryEngineHandle` 与全部跨平台状态机，经 `AsyncStream` 发布增量事件并通过显式 `close()` 释放资源）
 
@@ -184,7 +184,7 @@ Spooky 的日志写在 `com.rakuyo.spooky` 子系统下，category 是所在的�
 
 在设置的 “通用” 页勾选 “显示 Developer 菜单” 后，菜单栏多出 Developer 菜单：
 
-- **User Defaults**：把全部偏好打印到标准输出；重置设置，保留书签、身份档案、账号、服务器仓库的本机位置、工具栏按钮与常规版式的侧边栏呈现方式；或者不经询问清空整个偏好域
+- **User Defaults**：把全部偏好打印到标准输出；重置核心运行配置与 macOS UI 偏好，同时保留全部跨平台用户数据（书签、身份档案、托管账号与远端关联、服务器仓库的本机位置、自定义工具栏按钮）以及其他终端配置与常规版式侧边栏呈现方式；或者不经询问同时清空整个偏好域与 `~/Library/Application Support/Spooky/` 中的配置及用户数据
 
 - **Test Crash Reporting**：用伪造的异常或非法内存访问让 App 崩溃，检查崩溃报告
 
@@ -200,7 +200,8 @@ Spooky 的日志写在 `com.rakuyo.spooky` 子系统下，category 是所在的�
 
 | 数据 | 位置 |
 |---|---|
-| 设置、书签、身份档案、账号列表、服务器仓库的本机位置与工具栏按钮 | 偏好设置域 `com.rakuyo.spooky` |
+| 核心与跨平台设置、书签、身份档案、账号列表与远端关联、服务器仓库的本机位置、自定义工具栏按钮及仓库运行状态（结构化 JSON 文件：`settings.json`、`bookmarks.json`、`user-profiles.json`、`hosting-accounts.json`、`server-locations.json`、`toolbar-buttons.json`、`repository-state.json`、`migration.json`） | `~/Library/Application Support/Spooky/`（首次启动从偏好设置域 `com.rakuyo.spooky` 平滑迁移，原域保留用户数据键供回滚） |
+| macOS 窗口版式与分栏尺寸、侧边栏展开态与呈现方式、外观深浅、应用图标组、终端选择及 Developer 菜单偏好 | 偏好设置域 `com.rakuyo.spooky` |
 | 主题，一个主题一个 `.spookytheme` 文件 | `~/Library/Application Support/Spooky/Themes/` |
 | 把服务器仓库登记进最近文稿的 `.spookyrepo` 文件夹 | `~/Library/Application Support/Spooky/Locations/` |
 | “活动” 窗口里的远程操作记录，保留 7 天 | `~/Library/Application Support/Spooky/Activity/` |

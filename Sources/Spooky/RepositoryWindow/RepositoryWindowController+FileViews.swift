@@ -35,6 +35,7 @@ extension RepositoryWindowController {
         // 窗口与分栏决定内容尺寸，HostingController 只提供最小内容约束
         let timeline = NSHostingController(
             rootView: FileHistoryTimelineView(session: session, state: session.fileHistory)
+                .environment(\.appSettings, session.engine.appSettings)
         )
         timeline.sizingOptions = [.minSize]
 
@@ -48,6 +49,7 @@ extension RepositoryWindowController {
 
         let detail = NSHostingController(
             rootView: FileHistoryDetailView(session: session, state: session.fileHistory)
+                .environment(\.appSettings, session.engine.appSettings)
         )
         detail.sizingOptions = [.minSize]
 
@@ -64,6 +66,7 @@ extension RepositoryWindowController {
     func makeFileContentView() -> NSViewController {
         let controller = NSHostingController(
             rootView: FileContentView(session: session, state: session.fileContent)
+                .environment(\.appSettings, session.engine.appSettings)
         )
         controller.sizingOptions = [.minSize]
         return controller

@@ -28,14 +28,14 @@ extension MergeDiffMode {
 
 /// General 页的合并提交 Diff 方式：提交详情与整页详情都按它读取合并提交的改动。
 struct MergeDiffModeRow: View {
-    /// 偏好里保存的原始值。
-    @AppStorage(MergeDiffMode.preferenceKey)
-    private var mode = MergeDiffMode.firstParent.rawValue
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 右对齐的标签与占满控件列的弹出菜单。
     var body: some View {
         SettingsRow(AppLocalization.text("history.mergeDiff")) {
-            Picker("", selection: $mode) {
+            Picker("", selection: appSettings.binding(\.defaultMergeDiffModeRaw)) {
                 ForEach(MergeDiffMode.allCases, id: \.self) {
                     Text($0.title).tag($0.rawValue)
                 }

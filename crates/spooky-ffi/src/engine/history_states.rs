@@ -33,7 +33,7 @@ use crate::history::{
 };
 use crate::runtime::FfiCancelToken;
 
-use super::{FfiPersistenceAdapter, FfiPersistencePort};
+use super::{FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort};
 
 /// 历史搜索条件种类的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -1122,6 +1122,11 @@ impl FfiRevisionComparisonEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 返回比较基准侧。

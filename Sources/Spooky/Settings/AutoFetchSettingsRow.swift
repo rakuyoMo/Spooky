@@ -5,17 +5,17 @@ import SwiftUI
 
 /// Settings → General 里自动获取间隔的一行：从只手动获取到每小时一次。
 struct AutoFetchSettingsRow: View {
-    /// 可选的引擎配置存储；设置页改动后显式刷新快照以通知自动获取调度。
+    /// 可选的引擎配置存储；保留供既有构造调用兼容。
     var settings: EngineSettingsStore? = nil
 
-    /// 自动获取的间隔，单位秒；0 表示只手动获取。
-    @AppStorage(RepositoryAutoFetch.intervalKey)
-    private var interval = RepositoryAutoFetch.defaultInterval
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 右对齐的标签与占满控件列的弹出菜单。
     var body: some View {
         SettingsRow(AppLocalization.text("settings.autoFetch")) {
-            Picker("", selection: $interval) {
+            Picker("", selection: appSettings.binding(\.autoFetchInterval)) {
                 ForEach(RepositoryAutoFetch.intervals, id: \.self) { seconds in
                     Text(Self.title(seconds)).tag(seconds)
                 }
@@ -23,7 +23,6 @@ struct AutoFetchSettingsRow: View {
             .labelsHidden()
             .settingsColumnWidth()
             .accessibilityLabel(AppLocalization.text("settings.autoFetch"))
-            .onChange(of: interval) { settings?.reload() }
         }
     }
 

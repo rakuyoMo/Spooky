@@ -6,44 +6,20 @@ import SwiftUI
 
 /// 通用设置，改动立即生效。
 struct GeneralSettingsView: View {
-    /// 可选的引擎配置存储；核心运行配置改动时显式刷新快照以通知订阅者。
+    /// 可选的引擎配置存储；保留供既有构造调用兼容。
     var settings: EngineSettingsStore? = nil
 
-    /// 单次补丁的警告阈值，单位为 1000 字节。
-    @AppStorage("diffWarningKilobytes")
-    private var diffWarning = WorkingCopyOperations.defaultWarningKilobytes
-
-    /// 历史每页条数固定为四个档位。
-    @AppStorage("historyPageSize")
-    private var historyPageSize = 100
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 创建和发布分支时实时规范引用名。
     @AppStorage("cleanRefNames")
     private var cleanRefNames = true
 
-    /// 每次进入仓库视图时自动获取远端。
-    @AppStorage(RepositoryAutoFetch.fetchOnEnterKey)
-    private var fetchesOnEnter = true
-
-    /// 检出、拉取与合并被本地改动挡住时询问是否先储藏。
-    @AppStorage("offerAutoStash")
-    private var offerAutoStash = true
-
     /// 自动归档陈旧或请求已合并的分支，与侧边栏视图设置同一个偏好。
     @AppStorage(SidebarPreferences.autoArchiveKey)
     private var autoArchiveBranches = SidebarPreferences.defaultFlag(SidebarPreferences.autoArchiveKey)
-
-    /// 操作改动了已初始化子模块的指针后直接更新它们，不再询问。
-    @AppStorage(SubmodulePreferences.alwaysUpdate)
-    private var alwaysUpdateSubmodules = false
-
-    /// 在仓库管理列表里列出仓库的工作树。
-    @AppStorage(RepositoryManagerPreferences.showsWorktreesKey)
-    private var showsWorktrees = false
-
-    /// 在仓库管理列表里服务器仓库的名称前写主机别名。
-    @AppStorage(RepositoryManagerPreferences.showsHostAliasesKey)
-    private var showsHostAliases = true
 
     /// 在主菜单显示 Developer 菜单。
     @AppStorage(DeveloperPreferences.showsMenuKey)
@@ -79,10 +55,16 @@ struct GeneralSettingsView: View {
 
             SettingsSeparator(next: .checkbox)
 
-            toggleRow("settings.showWorktreesInRepositoryList", isOn: $showsWorktrees)
+            toggleRow(
+                "settings.showWorktreesInRepositoryList",
+                isOn: appSettings.binding(\.showsWorktreesInRepositoryList)
+            )
 
-            toggleRow("settings.showHostAliasesInRepositoryList", isOn: $showsHostAliases)
-                .padding(.top, SettingsFormLayout.checkboxSpacing)
+            toggleRow(
+                "settings.showHostAliasesInRepositoryList",
+                isOn: appSettings.binding(\.showsHostAliasesInRepositoryList)
+            )
+            .padding(.top, SettingsFormLayout.checkboxSpacing)
 
             SettingsSeparator(next: .checkbox)
 
@@ -103,14 +85,13 @@ extension GeneralSettingsView {
         AutoFetchSettingsRow(settings: settings)
 
         // 勾选框组与上方的弹出菜单相隔 12，组内相隔 6
-        toggleRow("settings.fetchOnEnter", isOn: $fetchesOnEnter)
+        toggleRow("settings.fetchOnEnter", isOn: appSettings.binding(\.fetchesOnEnter))
             .padding(.top, SettingsFormLayout.checkboxGroupSpacing)
-            .onChange(of: fetchesOnEnter) { settings?.reload() }
 
-        toggleRow("stash.offerAutoStash", isOn: $offerAutoStash)
+        toggleRow("stash.offerAutoStash", isOn: appSettings.binding(\.offersAutoStash))
             .padding(.top, SettingsFormLayout.checkboxSpacing)
 
-        toggleRow("settings.autoUpdateSubmodules", isOn: $alwaysUpdateSubmodules)
+        toggleRow("settings.autoUpdateSubmodules", isOn: appSettings.binding(\.alwaysUpdateSubmodules))
             .padding(.top, SettingsFormLayout.checkboxSpacing)
 
         toggleRow("branch.cleanNames", isOn: $cleanRefNames)
@@ -132,7 +113,7 @@ extension GeneralSettingsView {
     @ViewBuilder
     private var historyRows: some View {
         SettingsRow(AppLocalization.text("history.pageSize")) {
-            Picker("", selection: $historyPageSize) {
+            Picker("", selection: appSettings.binding(\.historyPageSize)) {
                 // 条数不带千位分隔
                 ForEach([100, 200, 500, 1000], id: \.self) {
                     Text(String(format: AppLocalization.format("history.commitCount"), $0)).tag($0)
@@ -152,7 +133,7 @@ extension GeneralSettingsView {
         // 组合框是 AppKit 控件，没有文字基线可对，标签与它按竖直居中对齐。
         SettingsRow(AppLocalization.text("working.diffThreshold"), alignment: .center) {
             LimitComboBox(
-                value: $diffWarning,
+                value: appSettings.binding(\.diffWarningKilobytes),
                 choices: Self.diffWarningChoices,
                 range: 0 ... 268_435,
                 label: AppLocalization.text("working.diffThreshold")
@@ -179,22 +160,19 @@ private struct ConfirmationRow: View {
     /// 这一项对应的确认。
     let confirmation: ServerConfirmation
 
-    /// 确认是否打开，没有设置时打开。
-    @AppStorage
-    private var isOn: Bool
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 标签列留空，控件列放勾选框。
     var body: some View {
         SettingsRow {
-            Toggle(AppLocalization.text(confirmation.titleKey), isOn: $isOn)
-                .fixedSize(horizontal: false, vertical: true)
-                .settingsColumnWidth()
+            Toggle(
+                AppLocalization.text(confirmation.titleKey),
+                isOn: appSettings.confirmationBinding(confirmation)
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .settingsColumnWidth()
         }
-    }
-
-    /// 按确认的偏好键读写。
-    init(confirmation: ServerConfirmation) {
-        self.confirmation = confirmation
-        _isOn = AppStorage(wrappedValue: true, confirmation.key)
     }
 }

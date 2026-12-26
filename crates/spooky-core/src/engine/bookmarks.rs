@@ -261,6 +261,54 @@ impl BookmarkEngine {
             .recents_cleared
     }
 
+    /// 从持久化端口重新加载书签树与最近打开清空时刻，内容或失效集合变化时广播更新事件。
+    pub fn reload(&self) {
+        let next_recents_cleared = self.persistence.date(Self::RECENTS_CLEARED_KEY);
+        let next_items = self
+            .persistence
+            .data(Self::KEY)
+            .and_then(|data| serde_json::from_slice::<Vec<Bookmark>>(&data).ok())
+            .unwrap_or_default();
+
+        let event = {
+            let mut guard = self.state.lock().expect("bookmark lock poisoned");
+
+            let mut repos = Vec::new();
+            collect_repositories(&next_items, &mut repos);
+            let locations: HashSet<EngineRepositoryLocation> = repos
+                .into_iter()
+                .filter_map(|bookmark| bookmark.location)
+                .collect();
+
+            let missing_before = guard.missing.len();
+            let gone_before = guard.directory_gone.len();
+
+            guard.missing.retain(|loc| locations.contains(loc));
+            guard.directory_gone.retain(|loc| locations.contains(loc));
+
+            let changed = guard.items != next_items
+                || guard.recents_cleared != next_recents_cleared
+                || guard.missing.len() != missing_before
+                || guard.directory_gone.len() != gone_before;
+
+            guard.items = next_items;
+            guard.recents_cleared = next_recents_cleared;
+
+            if changed {
+                Some(CoreEngineEvent::BookmarksUpdated {
+                    count: guard.items.len(),
+                    missing_count: guard.missing.len(),
+                })
+            } else {
+                None
+            }
+        };
+
+        if let Some(event) = event {
+            self.emit(event);
+        }
+    }
+
     /// 返回指定标识的书签（包含文件夹内部）。
     pub fn bookmark(&self, id: &str) -> Option<Bookmark> {
         let guard = self.state.lock().expect("bookmark lock poisoned");
@@ -752,6 +800,9 @@ struct BookmarkWorktreesState {
 
     /// 进行中的读取任务取消令牌，用于按仓库位置去重。
     in_flight: HashMap<EngineRepositoryLocation, CancelToken>,
+
+    /// 当前已展开工作树列表的仓库书签标识集合。
+    expanded: HashSet<String>,
 }
 
 /// 仓库管理列表的工作树协调引擎：管理展开态持久化、按位置去重的异步非交互读取与取消重置。
@@ -783,6 +834,12 @@ impl BookmarkWorktreesEngine {
         event_bus: Option<Arc<EngineEventBus>>,
         on_finish: Option<WorktreeFinishCallback>,
     ) -> Self {
+        let expanded: HashSet<String> = persistence
+            .string_array(Self::EXPANDED_KEY)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+
         Self {
             persistence,
             reader,
@@ -792,6 +849,7 @@ impl BookmarkWorktreesEngine {
                 generation: 0,
                 lists: HashMap::new(),
                 in_flight: HashMap::new(),
+                expanded,
             })),
         }
     }
@@ -840,36 +898,62 @@ impl BookmarkWorktreesEngine {
 
     /// 书签上次是否展开着工作树。
     pub fn is_expanded(&self, id: &str) -> bool {
-        self.persistence
-            .string_array(Self::EXPANDED_KEY)
-            .is_some_and(|ids| ids.iter().any(|existing| existing == id))
+        self.state
+            .lock()
+            .expect("worktrees lock poisoned")
+            .expanded
+            .contains(id)
     }
 
     /// 记录书签展开或收起状态；未发生变化时不写持久化也不发事件。
     pub fn set_expanded(&self, id: &str, expanded: bool) {
-        let mut ids: HashSet<String> = self
+        let sorted = {
+            let mut guard = self.state.lock().expect("worktrees lock poisoned");
+
+            let changed = if expanded {
+                guard.expanded.insert(id.to_owned())
+            } else {
+                guard.expanded.remove(id)
+            };
+
+            if !changed {
+                return;
+            }
+
+            let mut sorted: Vec<String> = guard.expanded.iter().cloned().collect();
+            sorted.sort();
+            sorted
+        };
+
+        self.persistence
+            .set_string_array(Self::EXPANDED_KEY, sorted);
+
+        if let Some(bus) = &self.event_bus {
+            bus.emit(CoreEngineEvent::WorktreeExpansionChanged);
+        }
+    }
+
+    /// 从持久化端口重新加载工作树展开状态集合，变化时广播展开状态变更事件。
+    pub fn reload(&self) {
+        let next_expanded: HashSet<String> = self
             .persistence
             .string_array(Self::EXPANDED_KEY)
             .unwrap_or_default()
             .into_iter()
             .collect();
 
-        let changed = if expanded {
-            ids.insert(id.to_owned())
-        } else {
-            ids.remove(id)
+        let changed = {
+            let mut guard = self.state.lock().expect("worktrees lock poisoned");
+
+            if guard.expanded == next_expanded {
+                false
+            } else {
+                guard.expanded = next_expanded;
+                true
+            }
         };
 
-        if !changed {
-            return;
-        }
-
-        let mut sorted: Vec<String> = ids.into_iter().collect();
-        sorted.sort();
-        self.persistence
-            .set_string_array(Self::EXPANDED_KEY, sorted);
-
-        if let Some(bus) = &self.event_bus {
+        if changed && let Some(bus) = &self.event_bus {
             bus.emit(CoreEngineEvent::WorktreeExpansionChanged);
         }
     }

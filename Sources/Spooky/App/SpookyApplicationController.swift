@@ -1,5 +1,6 @@
 import AppKit
 import os
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
 
@@ -14,14 +15,14 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// 退出收尾的日志：宽限期先到时说明仍有任务未结束。
     private nonisolated static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "SpookyApplicationController")
 
-    /// 全局变更集自动展开阈值所在的偏好域，测试注入临时域。
-    var changesetPreferences = UserDefaults.standard
-
     /// 由本应用打开的窗口共用的仓库服务。
     let engine: SpookyEngine
 
     /// 跨窗口共享的仓库书签。
     let bookmarks: RepositoryBookmarks
+
+    /// View › Sidebar 主菜单的生成者，与侧边栏底栏共用跨平台陈旧阈值配置。
+    let sidebarSettingsMenu: SidebarViewSettingsMenu
 
     /// 打开的仓库登记进系统的最近文稿，Dock 菜单据此列出最近的仓库。
     let recentDocuments: RecentRepositoryDocuments
@@ -68,21 +69,30 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
             ?? (NSApp.mainWindow?.windowController as? RepositoryWindowController)
     }
 
-    /// 注入持久化的书签与最近文稿的登记，测试与应用使用同一打开规则。
+    /// 注入持久化端口、书签与最近文稿的登记，测试与应用使用同一打开规则。
     ///
     /// - Parameters:
+    ///   - persistence: 可选外部注入的跨平台持久化端口；为 nil 时由引擎决定。
     ///   - bookmarks: 可选外部注入的仓库书签；为 nil 时共用引擎书签。
-    ///   - recentDocuments: 系统最近文稿的登记；测试换成不碰系统的记录器。
+    ///   - recentDocuments: 系统最近文稿的登记；为 nil 时锚定在持久化数据目录下的 `Locations/`。
     init(
+        persistence: (any PersistencePort)? = nil,
         bookmarks: RepositoryBookmarks? = nil,
-        recentDocuments: RecentRepositoryDocuments = .system
+        recentDocuments: RecentRepositoryDocuments? = nil
     ) {
         OSLogDiagnostics.installRustSink()
-        let engine = SpookyEngine(bookmarks: bookmarks, hostInteraction: HostInteractionAdapter.live())
+        let engine = SpookyEngine(
+            persistence: persistence,
+            bookmarks: bookmarks,
+            hostInteraction: HostInteractionAdapter.live()
+        )
         let resolvedBookmarks = bookmarks ?? engine.bookmarks
         self.engine = engine
         self.bookmarks = resolvedBookmarks
-        self.recentDocuments = recentDocuments
+        sidebarSettingsMenu = SidebarViewSettingsMenu(defaults: .standard, appSettings: engine.appSettings)
+        self.recentDocuments = recentDocuments ?? RecentRepositoryDocuments.live(
+            in: engine.persistence.applicationSupportDirectory.appending(path: "Locations", directoryHint: .isDirectory)
+        )
         clones = CloneActivities(bookmarks: resolvedBookmarks, hosts: engine.hosts)
         super.init()
 
@@ -102,11 +112,6 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// 启动总是进入仓库管理，不以 shell 当前目录作为仓库。
     func applicationDidFinishLaunching(_: Notification) {
         UserDefaults.standard.register(defaults: [
-            "workingCopyViewMode": 0,
-            "diffWarningKilobytes": WorkingCopyOperations.defaultWarningKilobytes,
-            "historyShowGraph": true,
-            "historyPageSize": 100,
-            "historyAutoExpand": 0,
             "cleanRefNames": true,
             "checkoutCreatedBranch": false,
         ])

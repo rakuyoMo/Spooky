@@ -14,7 +14,9 @@ use spooky_core::references::worktrees::Worktree;
 
 use crate::references::FfiWorktree;
 
-use super::{FfiEngineRepositoryLocation, FfiPersistenceAdapter, FfiPersistencePort};
+use super::{
+    FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort,
+};
 
 /// Spooky 将服务器仓库目录挂载到本机方式的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -149,6 +151,15 @@ pub fn ffi_server_local_location_stored(
     ServerLocalLocation::stored(&repository.into(), &adapter).into()
 }
 
+/// 从 Rust 原生 `FfiFilePersistence` 读取指定服务器仓库保存的本机位置。
+#[uniffi::export]
+pub fn ffi_server_local_location_stored_in_file(
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+) -> FfiServerLocalLocation {
+    ServerLocalLocation::stored(&repository.into(), persistence.inner().as_ref()).into()
+}
+
 /// 保存指定服务器仓库的本机位置配置。
 #[uniffi::export]
 pub fn ffi_server_local_location_store(
@@ -158,6 +169,20 @@ pub fn ffi_server_local_location_store(
 ) {
     let adapter = FfiPersistenceAdapter::new(persistence);
     ServerLocalLocation::store(&location.into(), &repository.into(), &adapter);
+}
+
+/// 向 Rust 原生 `FfiFilePersistence` 保存指定服务器仓库的本机位置配置。
+#[uniffi::export]
+pub fn ffi_server_local_location_store_in_file(
+    location: FfiServerLocalLocation,
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+) {
+    ServerLocalLocation::store(
+        &location.into(),
+        &repository.into(),
+        persistence.inner().as_ref(),
+    );
 }
 
 /// 远端目录与本机挂载路径映射关系的 FFI 表示。
@@ -795,6 +820,17 @@ impl FfiMountStateEngine {
         self.inner.save(location.into(), &adapter).map(Into::into)
     }
 
+    /// 使用 Rust 原生 `FfiFilePersistence` 持久化并应用新的本机位置配置。
+    pub fn save_with_file_persistence(
+        &self,
+        location: FfiServerLocalLocation,
+        persistence: Arc<FfiFilePersistence>,
+    ) -> Option<FfiFolderProbeCommand> {
+        self.inner
+            .save(location.into(), persistence.inner().as_ref())
+            .map(Into::into)
+    }
+
     /// 回填异步文件夹探测结果。
     pub fn complete_folder_probe(&self, token: u64, available: bool) -> bool {
         self.inner.complete_folder_probe(token, available)
@@ -890,6 +926,23 @@ impl FfiMountStateEngine {
 
         self.inner
             .finish_mount(&ticket.into(), core_result, &adapter)
+            .into()
+    }
+
+    /// 使用 Rust 原生 `FfiFilePersistence` 结束并结算挂载结果。
+    pub fn finish_mount_with_file_persistence(
+        &self,
+        ticket: FfiMountTicket,
+        result: FfiMountResult,
+        persistence: Arc<FfiFilePersistence>,
+    ) -> FfiMountFinishOutcome {
+        let core_result = match result {
+            FfiMountResult::Success { location } => Ok(location.into()),
+            FfiMountResult::Failure { failure } => Err(failure.into()),
+        };
+
+        self.inner
+            .finish_mount(&ticket.into(), core_result, persistence.inner().as_ref())
             .into()
     }
 

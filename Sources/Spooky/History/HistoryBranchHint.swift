@@ -11,8 +11,9 @@ struct HistoryBranchHint: View {
     let session: RepositorySession
 
     /// 陈旧阈值，与侧边栏视图设置共用。
-    @AppStorage(SidebarPreferences.staleIntervalKey)
-    private var staleInterval = SidebarPreferences.defaultNumber(SidebarPreferences.staleIntervalKey)
+    private var staleInterval: Int {
+        session.engine.appSettings.staleBranchMonths
+    }
 
     /// 提示条，或什么都不显示。
     var body: some View {

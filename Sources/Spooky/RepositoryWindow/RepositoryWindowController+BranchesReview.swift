@@ -25,8 +25,7 @@ extension RepositoryWindowController {
     /// Compare Branches 的开关，所有窗口共用；历史列表头的按钮是同一个偏好。
     @objc
     func toggleCompareBranches() {
-        let key = RepositoryHistoryState.comparesBranchesKey
-        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
+        session.engine.appSettings.historyComparesBranches.toggle()
     }
 
     /// 分支整理与 Compare Branches 的可用性，菜单项同时标出开关状态；动作不属于本组时为 nil。
@@ -57,6 +56,7 @@ extension RepositoryWindowController {
             rootView: BranchesReviewListView(session: session) { [weak self] in
                 self?.presentRepositoryAction($0)
             }
+            .environment(\.appSettings, session.engine.appSettings)
         )
 
         // 列表没有最小宽：宿主不把内容的最小尺寸交给分栏，内容列表的分栏项默认的最窄 200 改为 0
@@ -69,7 +69,10 @@ extension RepositoryWindowController {
         // 列表不延伸到工具栏下面，免得列表的底色与分隔线穿过工具栏上的项
         listItem.allowsFullHeightLayout = false
 
-        let detail = NSHostingController(rootView: BranchesReviewDetailView(session: session))
+        let detail = NSHostingController(
+            rootView: BranchesReviewDetailView(session: session)
+                .environment(\.appSettings, session.engine.appSettings)
+        )
         detail.sizingOptions = [.minSize]
 
         let detailItem = NSSplitViewItem(viewController: detail)

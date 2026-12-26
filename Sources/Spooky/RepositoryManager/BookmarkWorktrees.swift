@@ -130,6 +130,11 @@ final class BookmarkWorktrees {
         core.reset()
     }
 
+    /// 从持久化存储重新加载工作树展开状态集合。
+    func reload() {
+        core.reload()
+    }
+
     /// 书签上次是否展开着工作树。
     func isExpanded(_ id: Bookmark.ID) -> Bool {
         core.isExpanded(id)

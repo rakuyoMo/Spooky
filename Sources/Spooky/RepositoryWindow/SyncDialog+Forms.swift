@@ -22,7 +22,7 @@ extension SyncDialog {
                 references: ReferenceOrder.sorted(remoteBranches, in: session.history.snapshot)
             )
 
-            option("sync.rebase", value: $rebase)
+            option("sync.rebase", value: appSettings.binding(\.pullUseRebase))
 
             MergeabilityPreview(session: session, revision: source)
 
@@ -64,11 +64,14 @@ extension SyncDialog {
     @ViewBuilder
     var options: some View {
         if kind == .sync {
-            option("merge.verify", value: $verify)
+            option("merge.verify", value: appSettings.binding(\.pullVerifySignatures))
 
-            option("sync.pushAllTags", value: $pushAllTags)
+            option("sync.pushAllTags", value: appSettings.binding(\.pushAllTags))
 
-            SubmodulePushOption(enabled: $pushSubmodules, mode: $pushSubmoduleMode)
+            SubmodulePushOption(
+                enabled: appSettings.binding(\.pushRecurseSubmodules),
+                mode: appSettings.binding(\.pushSubmoduleModeRaw)
+            )
         }
 
         // 变基的 Skip Hooks 与说明相隔 8，其余三种相隔 4

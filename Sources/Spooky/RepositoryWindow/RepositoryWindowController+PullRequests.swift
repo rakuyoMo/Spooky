@@ -61,7 +61,10 @@ extension RepositoryWindowController {
     func makePullRequestsSplit() -> NSSplitViewController {
         let split = makeInnerSplit(name: "Spooky.PullRequests")
 
-        let list = NSHostingController(rootView: PullRequestListView(session: session))
+        let list = NSHostingController(
+            rootView: PullRequestListView(session: session)
+                .environment(\.appSettings, session.engine.appSettings)
+        )
 
         // 常规版式里列表最窄 50 pt，由分栏项决定；宿主不把内容的最小尺寸交给分栏，否则按 50 pt 宽量出的高度会撑高窗口
         list.sizingOptions = []
@@ -73,7 +76,10 @@ extension RepositoryWindowController {
         // 列表不延伸到工具栏下面，免得列表的底色与分隔线穿过工具栏上的项
         listItem.allowsFullHeightLayout = false
 
-        let detail = NSHostingController(rootView: PullRequestDetailView(session: session))
+        let detail = NSHostingController(
+            rootView: PullRequestDetailView(session: session)
+                .environment(\.appSettings, session.engine.appSettings)
+        )
         detail.sizingOptions = [.minSize]
 
         let detailItem = NSSplitViewItem(viewController: detail)

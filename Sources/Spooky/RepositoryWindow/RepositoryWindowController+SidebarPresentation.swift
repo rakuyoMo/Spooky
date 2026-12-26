@@ -31,6 +31,15 @@ extension RepositoryWindowController {
         return window?.toolbar?.items.first { $0.itemIdentifier == RepositoryToolbar.sidebarToggle }?.view
     }
 
+    /// 构造注入跨平台配置桥接并按最小内容尺寸约束的 SwiftUI 宿主控制器。
+    func makeHostedView(_ content: some View) -> NSViewController {
+        let controller = NSHostingController(
+            rootView: content.environment(\.appSettings, session.engine.appSettings)
+        )
+        controller.sizingOptions = [.minSize]
+        return controller
+    }
+
     /// 按当前版式与偏好装入内容；同一容器中导航时保留侧边栏实例。
     func installRepositoryContent(detail: NSViewController) {
         let sidebar: NSViewController
@@ -38,7 +47,10 @@ extension RepositoryWindowController {
         if let sidebarController {
             sidebar = sidebarController
         } else {
-            let hosting = NSHostingController(rootView: makeSidebarView())
+            let hosting = NSHostingController(
+                rootView: makeSidebarView()
+                    .environment(\.appSettings, session.engine.appSettings)
+            )
             hosting.sizingOptions = [.minSize]
             sidebarController = hosting
             sidebar = hosting

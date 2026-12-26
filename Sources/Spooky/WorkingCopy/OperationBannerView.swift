@@ -26,10 +26,6 @@ struct OperationBannerView: View {
     /// 当前仓库会话。
     let session: RepositorySession
 
-    /// 是否只显示冲突文件，全局偏好。
-    @AppStorage(WorkingCopyPreferences.showOnlyConflicts)
-    private var onlyConflicts = false
-
     /// 只在有进行中的操作时显示；左、右、上留 12 pt，下方接提交区时不留，提交区隐藏时留 12 pt。
     var body: some View {
         if let progress = session.context?.progress {
@@ -108,10 +104,13 @@ extension OperationBannerView {
 
     /// 只看冲突文件的勾选框：全部解决后仍可切换，直到操作结束；标题完整显示，不折行。
     private var onlyConflictsToggle: some View {
-        Toggle(AppLocalization.text("working.onlyConflicts"), isOn: $onlyConflicts)
-            .toggleStyle(.checkbox)
-            .disabled(session.conflictPaths == nil)
-            .fixedSize()
+        Toggle(
+            AppLocalization.text("working.onlyConflicts"),
+            isOn: session.engine.appSettings.binding(\.showsOnlyConflictFiles)
+        )
+        .toggleStyle(.checkbox)
+        .disabled(session.conflictPaths == nil)
+        .fixedSize()
     }
 
     /// 左侧是操作类型的图标，右侧是文字列；底行的勾选框与文字列左对齐，按钮靠右。

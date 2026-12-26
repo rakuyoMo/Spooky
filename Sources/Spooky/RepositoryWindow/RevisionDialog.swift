@@ -43,10 +43,6 @@ struct RevisionDialog: View {
     @State
     private var createsArchive = false
 
-    /// 补丁里的路径不带前缀，跨仓库记忆。
-    @AppStorage(RepositorySession.omitsPatchPrefixesKey)
-    private var omitsPrefixes = false
-
     /// 版本解析失败的说明。
     @State
     private var error = ""
@@ -54,6 +50,11 @@ struct RevisionDialog: View {
     /// 正在解析版本时禁用主按钮。
     @State
     private var isResolving = false
+
+    /// 补丁里的路径不带前缀，跨仓库记忆。
+    private var omitsPrefixes: Bool {
+        session.engine.appSettings.omitsPatchPrefixes
+    }
 
     /// 对话框骨架：导出与比较的内容区是表单，保存补丁没有内容区、只有 Options；导出的输入框从 146 开始。
     ///
@@ -126,7 +127,10 @@ extension RevisionDialog {
     /// 保存补丁的选项区：去掉路径前缀。
     private var patchOptions: some View {
         DialogForm {
-            option("patch.omitPrefixes", value: $omitsPrefixes)
+            option(
+                "patch.omitPrefixes",
+                value: session.engine.appSettings.binding(\.omitsPatchPrefixes)
+            )
         }
     }
 

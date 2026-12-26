@@ -146,16 +146,16 @@ extension RepositoryWindowController {
     /// 提交图开关同时作用于列表头和主菜单。
     @objc
     func toggleHistoryGraph() {
-        UserDefaults.standard.set(!HistoryViewSettings().showsGraph, forKey: HistoryViewSettings.showGraphKey)
+        session.engine.appSettings.historyShowGraph.toggle()
     }
 
     /// 小号行采用 24 pt 高度。
     @objc
-    func smallHistoryRows() { UserDefaults.standard.set(true, forKey: "historySmallRows") }
+    func smallHistoryRows() { session.engine.appSettings.historySmallRows = true }
 
     /// 中号行采用 46 pt 高度。
     @objc
-    func mediumHistoryRows() { UserDefaults.standard.set(false, forKey: "historySmallRows") }
+    func mediumHistoryRows() { session.engine.appSettings.historySmallRows = false }
 
     /// 变更集展开快捷键复用文件懒加载。
     @objc
@@ -342,15 +342,16 @@ extension RepositoryWindowController {
 
     /// 历史显示选项的可用性，菜单项同时标出当前选中的选项；动作不属于本组时为 nil。
     private func historyDisplayAvailability(of item: any NSValidatedUserInterfaceItem) -> Bool? {
+        let settings = HistoryViewSettings(persistence: session.engine.persistence)
+
         switch item.action {
         // 提交图与行高是全局的显示偏好，窗口显示仓库时在任何视图里都能改
         case #selector(toggleHistoryGraph):
-            (item as? NSMenuItem)?.state = HistoryViewSettings().showsGraph ? .on : .off
+            (item as? NSMenuItem)?.state = settings.showsGraph ? .on : .off
             return !showsManager && session.repository != nil
 
         // 隐藏提交图时两项禁用，勾打在实际显示的中号行上
         case #selector(smallHistoryRows), #selector(mediumHistoryRows):
-            let settings = HistoryViewSettings()
             let isSmallItem = item.action == #selector(smallHistoryRows)
 
             (item as? NSMenuItem)?.state = isSmallItem == settings.usesSmallRows ? .on : .off

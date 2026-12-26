@@ -16,15 +16,6 @@ struct ConfirmationTests {
     /// 本机仓库丢弃块与行带 “Do not ask me again”，对应 General 页的警告，这项警告关掉以后直接丢弃，不再询问。
     @Test("会话发出的确认与丢弃块的不再询问")
     func requests() async throws {
-        await StandardPreferences.acquire()
-        defer { StandardPreferences.release() }
-
-        let confirmation = ServerConfirmation.discardChunks
-        let saved = UserDefaults.standard.object(forKey: confirmation.key)
-        defer { UserDefaults.standard.set(saved, forKey: confirmation.key) }
-
-        UserDefaults.standard.removeObject(forKey: confirmation.key)
-
         let fixture = try await UndoSessionTests.Fixture()
         defer { fixture.remove() }
 
@@ -134,7 +125,7 @@ extension ConfirmationTests {
         #expect(requests.last?.message == request.message)
 
         // 在确认对话框里勾选不再提醒之后
-        ServerConfirmation.discardChunks.isEnabled = false
+        session.engine.settings.setConfirmation(.discardChunks, enabled: false)
 
         try await fixture.perform {
             session.apply(file: file.id, hunk: hunk.id, lines: [line.id], discard: true)

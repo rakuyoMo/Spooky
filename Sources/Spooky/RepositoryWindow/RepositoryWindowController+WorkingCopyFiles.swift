@@ -26,13 +26,15 @@ extension RepositoryWindowController {
     /// 显示或隐藏被忽略的文件，全局偏好。
     @objc
     func toggleIgnoredItems() {
-        Self.toggleWorkingCopyPreference(WorkingCopyPreferences.showIgnored)
+        session.engine.appSettings.showsIgnoredFiles.toggle()
+        reloadAllWorkingTreeFiles()
     }
 
     /// 显示或隐藏 assume-unchanged 文件，全局偏好。
     @objc
     func toggleAssumeUnchangedItems() {
-        Self.toggleWorkingCopyPreference(WorkingCopyPreferences.showAssumeUnchanged)
+        session.engine.appSettings.showsAssumeUnchangedFiles.toggle()
+        reloadAllWorkingTreeFiles()
     }
 
     /// 选择本机的补丁文件并应用到工作区。
@@ -82,11 +84,11 @@ extension RepositoryWindowController {
             return repositoryView && session.listMode.isTree
 
         case #selector(toggleIgnoredItems):
-            menuItem?.state = UserDefaults.standard.bool(forKey: WorkingCopyPreferences.showIgnored) ? .on : .off
+            menuItem?.state = session.engine.appSettings.showsIgnoredFiles ? .on : .off
             return repositoryView
 
         case #selector(toggleAssumeUnchangedItems):
-            let shows = UserDefaults.standard.bool(forKey: WorkingCopyPreferences.showAssumeUnchanged)
+            let shows = session.engine.appSettings.showsAssumeUnchangedFiles
             menuItem?.state = shows ? .on : .off
             return repositoryView
 
@@ -167,10 +169,8 @@ extension RepositoryWindowController {
 // MARK: - Private
 
 extension RepositoryWindowController {
-    /// 切换全局显示偏好，所有仓库窗口按新偏好重新读取补充清单。
-    private static func toggleWorkingCopyPreference(_ key: String) {
-        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
-
+    /// 通知所有仓库窗口按最新全局显示偏好重新读取补充清单。
+    private func reloadAllWorkingTreeFiles() {
         for controller in NSApp.windows.compactMap({ $0.windowController as? RepositoryWindowController }) {
             controller.session.loadWorkingTreeFiles()
         }
@@ -180,7 +180,7 @@ extension RepositoryWindowController {
     private func setListMode(_ mode: WorkingCopyListMode) {
         guard let repository = session.repository else { return }
 
-        WorkingCopyListMode.store(mode, for: repository)
+        WorkingCopyListMode.store(mode, for: repository, persistence: session.engine.persistence)
         session.setListMode(mode)
 
         let others = NSApp.windows

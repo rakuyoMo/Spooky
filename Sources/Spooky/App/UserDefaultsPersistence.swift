@@ -51,9 +51,6 @@ extension ThemeStore {
 }
 
 extension CustomToolbarButtonStore {
-    /// App 使用的自定义工具栏按钮存储。
-    static let shared = CustomToolbarButtonStore(persistence: UserDefaultsPersistence())
-
     /// 经 `UserDefaults` 初始化自定义工具栏按钮存储。
     convenience init(defaults: UserDefaults) {
         self.init(persistence: UserDefaultsPersistence(defaults: defaults))

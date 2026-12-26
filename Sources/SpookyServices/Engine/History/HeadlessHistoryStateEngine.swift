@@ -92,7 +92,11 @@ public final class HeadlessHistoryStateEngine {
 
     /// 更新持久化端口。
     public func setPersistence(_ persistence: any PersistencePort) {
-        ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffi.setFilePersistence(persistence: fileStore.ffi)
+        } else {
+            ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        }
     }
 
     /// 写入操作开始前挂起所有在途读取并作废合并队列。

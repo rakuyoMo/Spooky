@@ -16,12 +16,22 @@ public enum RemoteFetchTimes {
         in repository: RepositoryLocation,
         persistence: any PersistencePort
     ) -> Date? {
-        ffiRemoteFetchTimesLastFetch(
-            remote: remote,
-            repository: EngineFFI.toFFI(repository),
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
-        .map(Date.init(timeIntervalSince1970:))
+        let timestamp =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffiRemoteFetchTimesLastFetchInFile(
+                    remote: remote,
+                    repository: EngineFFI.toFFI(repository),
+                    persistence: fileStore.ffi
+                )
+            } else {
+                ffiRemoteFetchTimesLastFetch(
+                    remote: remote,
+                    repository: EngineFFI.toFFI(repository),
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
+
+        return timestamp.map(Date.init(timeIntervalSince1970:))
     }
 
     /// 记下这个远端开始获取的时刻。
@@ -31,12 +41,21 @@ public enum RemoteFetchTimes {
         at date: Date,
         persistence: any PersistencePort
     ) {
-        ffiRemoteFetchTimesRecord(
-            remote: remote,
-            repository: EngineFFI.toFFI(repository),
-            atUnixSecs: date.timeIntervalSince1970,
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiRemoteFetchTimesRecordInFile(
+                remote: remote,
+                repository: EngineFFI.toFFI(repository),
+                atUnixSecs: date.timeIntervalSince1970,
+                persistence: fileStore.ffi
+            )
+        } else {
+            ffiRemoteFetchTimesRecord(
+                remote: remote,
+                repository: EngineFFI.toFFI(repository),
+                atUnixSecs: date.timeIntervalSince1970,
+                persistence: PersistencePortBridge(persistence: persistence)
+            )
+        }
     }
 
     /// 筛出本次检查已到期的远端名单。
@@ -56,7 +75,18 @@ public enum RemoteFetchTimes {
         ignoreInterval: Bool,
         persistence: any PersistencePort
     ) -> [String] {
-        ffiRemoteFetchTimesDueRemotes(
+        if let fileStore = persistence as? FilePersistenceStore {
+            return ffiRemoteFetchTimesDueRemotesInFile(
+                remotes: remotes,
+                repository: EngineFFI.toFFI(repository),
+                nowUnixSecs: now.timeIntervalSince1970,
+                intervalSecs: Int64(interval),
+                ignoreInterval: ignoreInterval,
+                persistence: fileStore.ffi
+            )
+        }
+
+        return ffiRemoteFetchTimesDueRemotes(
             remotes: remotes,
             repository: EngineFFI.toFFI(repository),
             nowUnixSecs: now.timeIntervalSince1970,

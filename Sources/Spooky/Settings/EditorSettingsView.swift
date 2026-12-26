@@ -86,6 +86,10 @@ enum CommitEditorSettings {
 
 /// Editor 设置页：标题字数、正文折行、注释行处理与 Issue 编号补全，修改立即生效。
 struct EditorSettingsView: View {
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
+
     /// 是否显示标题剩余字数。
     @AppStorage(CommitEditorSettings.showsSubjectCounterKey)
     private var showsCounter = true
@@ -105,14 +109,6 @@ struct EditorSettingsView: View {
     /// 硬折行时显示参考线。
     @AppStorage(CommitEditorSettings.showsGuideKey)
     private var showsGuide = true
-
-    /// 信息含注释行时提示。
-    @AppStorage(CommitEditorSettings.warnsCommentsKey)
-    private var warnsComments = true
-
-    /// 总是删除注释行。
-    @AppStorage(CommitEditorSettings.stripsCommentsKey)
-    private var stripsComments = false
 
     /// 补全 `#` 之后的 Issue 编号。
     @AppStorage(CommitEditorSettings.completesIssuesKey)
@@ -172,15 +168,21 @@ extension EditorSettingsView {
 
         // 注释的两个勾选框按标题的完整宽度一行写完，可以伸出控件列的右缘
         SettingsRow {
-            Toggle(AppLocalization.text("editor.warnsComments"), isOn: $warnsComments)
-                .fixedSize()
+            Toggle(
+                AppLocalization.text("editor.warnsComments"),
+                isOn: appSettings.binding(\.warnsCommitComments)
+            )
+            .fixedSize()
         }
         .padding(.top, SettingsFormLayout.checkboxSpacing)
 
         SettingsRow {
-            Toggle(AppLocalization.text("editor.stripsComments"), isOn: $stripsComments)
-                .fixedSize()
-                .disabled(warnsComments)
+            Toggle(
+                AppLocalization.text("editor.stripsComments"),
+                isOn: appSettings.binding(\.stripsCommitComments)
+            )
+            .fixedSize()
+            .disabled(appSettings.warnsCommitComments)
         }
         .padding(.top, SettingsFormLayout.checkboxSpacing)
     }

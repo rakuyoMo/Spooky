@@ -35,16 +35,20 @@ enum DeveloperPreferences {
         defaults.object(forKey: autoReloadKey) as? Bool ?? true
     }
 
-    /// 删掉偏好域里的内容，之后读取的设置回到默认值。
-    ///
-    /// 已经读进内存的设置不随之改变，重启 App 后才全部回到默认。
+    /// 删掉偏好域与跨平台存储里的内容，之后读取的设置回到默认值。
     ///
     /// - Parameters:
     ///   - domain: 偏好域名。
     ///   - defaults: App 读写这个域所用的偏好。
-    ///   - keepingData: Reset User Defaults 传 true，只删设置、保留 `dataKeys`；Clear User Defaults 传 false，整个域都删。
+    ///   - keepingData: Reset User Defaults 传 true，只删设置、保留 `dataKeys` 与跨平台用户数据；Clear User Defaults 传 false，整个域与跨平台存储全部清空。
+    ///   - persistence: 可选的跨平台持久化端口；为 ``FilePersistenceStore`` 时同步执行分桶重置或清空。
     @MainActor
-    static func removeValues(in domain: String, of defaults: UserDefaults, keepingData: Bool) {
+    static func removeValues(
+        in domain: String,
+        of defaults: UserDefaults,
+        keepingData: Bool,
+        persistence: (any PersistencePort)? = nil
+    ) {
         let values = defaults.persistentDomain(forName: domain) ?? [:]
         let kept = keepingData ? values.filter { dataKeys.contains($0.key) } : [:]
 
@@ -53,6 +57,16 @@ enum DeveloperPreferences {
         // 只有 Reset 且域里有数据时才写回
         if !kept.isEmpty {
             defaults.setPersistentDomain(kept, forName: domain)
+        }
+
+        guard let fileStore = persistence as? FilePersistenceStore else {
+            return
+        }
+
+        if keepingData {
+            fileStore.resetSettings()
+        } else {
+            fileStore.clearAll()
         }
     }
 }
