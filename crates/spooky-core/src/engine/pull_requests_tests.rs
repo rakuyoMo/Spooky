@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::git::GitRunner;
 use crate::git::test_support::TempGitRepo;
@@ -74,6 +74,62 @@ impl PrClock for ManualPrClock {
     }
 }
 
+/// 基于 `watch` 的一次性锁存门禁：无论触发发生在等待之前、之中还是之后，
+/// 单等待者或多等待者都能确定性唤醒，彻底消除 `Notify::notify_waiters` 丢唤醒风险。
+struct TestLatch {
+    /// 锁存状态发送端（`false -> true`）。
+    tx: watch::Sender<bool>,
+}
+
+impl TestLatch {
+    /// 创建初始未触发的门禁。
+    fn new() -> Self {
+        let (tx, _rx) = watch::channel(false);
+        Self { tx }
+    }
+
+    /// 触发门禁并唤醒所有当前及未来的等待者。
+    fn trip(&self) {
+        self.tx.send_replace(true);
+    }
+
+    /// 检查门禁是否已触发。
+    fn is_tripped(&self) -> bool {
+        *self.tx.borrow()
+    }
+
+    /// 确定性等待门禁触发；若已触发则立即返回。
+    async fn wait(&self) {
+        let mut rx = self.tx.subscribe();
+        let _ = rx.wait_for(|&tripped| tripped).await;
+    }
+}
+
+/// 基于 `watch` 的单调计数门禁，用于确定性等待并发任务数达到目标阈值。
+struct TestCounter {
+    /// 当前计数发送端。
+    tx: watch::Sender<usize>,
+}
+
+impl TestCounter {
+    /// 创建初始计数为 `0` 的计数门禁。
+    fn new() -> Self {
+        let (tx, _rx) = watch::channel(0usize);
+        Self { tx }
+    }
+
+    /// 将计数加 1 并广播新值。
+    fn increment(&self) {
+        self.tx.send_modify(|count| *count += 1);
+    }
+
+    /// 确定性等待计数达到至少 `target`。
+    async fn wait_at_least(&self, target: usize) {
+        let mut rx = self.tx.subscribe();
+        let _ = rx.wait_for(|&count| count >= target).await;
+    }
+}
+
 /// 可精确放行并校验请求间隔的确定性测试轮询延时器（零真实 sleep）。
 struct ManualPollSleeper {
     /// 每次进入 `sleep` 时记录的请求秒数。
@@ -82,48 +138,43 @@ struct ManualPollSleeper {
     /// 已被消费前的挂起放行许可数。
     permits: Mutex<usize>,
 
-    /// 进入睡眠时通知测试协程。
-    entered: Notify,
+    /// 已进入睡眠的累计次数（通过 `watch` 广播，绝不丢唤醒）。
+    entered_count: watch::Sender<usize>,
 
-    /// 放行睡眠时通知被阻塞的轮询协程。
-    release: Notify,
+    /// 每次补充放行许可时递增的信号版本号（通过 `watch` 广播，绝不丢唤醒）。
+    permits_signal: watch::Sender<usize>,
 }
 
 impl ManualPollSleeper {
     /// 创建手动轮询延时器。
     fn new() -> Self {
+        let (entered_count, _entered_rx) = watch::channel(0usize);
+        let (permits_signal, _permits_rx) = watch::channel(0usize);
+
         Self {
             requested_secs: Mutex::new(Vec::new()),
             permits: Mutex::new(0),
-            entered: Notify::new(),
-            release: Notify::new(),
+            entered_count,
+            permits_signal,
         }
     }
 
-    /// 等待下一次进入睡眠并立即放行一次。
+    /// 确定性等待累计进入睡眠次数达到至少 `expected_count`（不放行）。
+    async fn wait_entered(&self, expected_count: usize) {
+        let mut rx = self.entered_count.subscribe();
+        let _ = rx.wait_for(|&count| count >= expected_count).await;
+    }
+
+    /// 等待累计进入睡眠次数达到 `expected_count` 并立即放行一次。
     async fn wait_and_release(&self, expected_count: usize) {
-        loop {
-            let notified = self.entered.notified();
-
-            if self
-                .requested_secs
-                .lock()
-                .expect("sleeper lock poisoned")
-                .len()
-                >= expected_count
-            {
-                break;
-            }
-
-            notified.await;
-        }
+        self.wait_entered(expected_count).await;
 
         {
             let mut guard = self.permits.lock().expect("permits lock poisoned");
             *guard += 1;
         }
 
-        self.release.notify_one();
+        self.permits_signal.send_modify(|seq| *seq += 1);
     }
 
     /// 读取所有请求过的睡眠秒数。
@@ -153,10 +204,13 @@ impl PrPollSleeper for ManualPollSleeper {
                     .push(secs);
             }
 
-            self.entered.notify_waiters();
+            self.entered_count.send_modify(|count| *count += 1);
+
+            let mut permits_rx = self.permits_signal.subscribe();
 
             loop {
-                let notified = self.release.notified();
+                // 先标记当前 `watch` 版本号为已见再读许可数，确保并发放行必触发 `changed()`。
+                let _ = permits_rx.borrow_and_update();
 
                 {
                     let mut guard = self.permits.lock().expect("permits lock poisoned");
@@ -171,7 +225,12 @@ impl PrPollSleeper for ManualPollSleeper {
                     biased;
 
                     () = cancel.cancelled() => return false,
-                    () = notified => {}
+
+                    res = permits_rx.changed() => {
+                        if res.is_err() {
+                            return false;
+                        }
+                    }
                 }
             }
         })
@@ -941,21 +1000,15 @@ fn conflict_loading_respects_concurrency_cache_ttl_gitlab_and_cancellation() {
             None,
         );
 
-        let started_count = Arc::new(AtomicUsize::new(0));
-        let gate_four = Arc::new(Notify::new());
-        let release_all = Arc::new(Notify::new());
-        let gate_armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let started_count = Arc::new(TestCounter::new());
+        let release_all = Arc::new(TestLatch::new());
 
         let started_c = Arc::clone(&started_count);
-        let gate_four_c = Arc::clone(&gate_four);
         let release_c = Arc::clone(&release_all);
-        let gate_armed_c = Arc::clone(&gate_armed);
 
         let transport = MockHttpTransport::async_handler(move |request, cancel| {
             let started = Arc::clone(&started_c);
-            let gate_four = Arc::clone(&gate_four_c);
             let release = Arc::clone(&release_c);
-            let gate_armed = Arc::clone(&gate_armed_c);
 
             Box::pin(async move {
                 let number = request
@@ -965,27 +1018,14 @@ fn conflict_loading_respects_concurrency_cache_ttl_gitlab_and_cancellation() {
                     .and_then(|s| s.parse::<i64>().ok())
                     .unwrap_or(1);
 
-                if gate_armed.load(Ordering::SeqCst) {
-                    let count = started.fetch_add(1, Ordering::SeqCst) + 1;
+                if !release.is_tripped() {
+                    started.increment();
 
-                    if count == 4 {
-                        gate_four.notify_waiters();
-                    }
+                    tokio::select! {
+                        biased;
 
-                    // 每次 await 前先登记通知器，避免主线程先置位 `gate_armed = false` 后错过 `notify_waiters`。
-                    loop {
-                        let released = release.notified();
-
-                        if !gate_armed.load(Ordering::SeqCst) {
-                            break;
-                        }
-
-                        tokio::select! {
-                            biased;
-
-                            () = cancel.cancelled() => return Err(HostingError::Cancelled),
-                            () = released => {}
-                        }
+                        () = cancel.cancelled() => return Err(HostingError::Cancelled),
+                        () = release.wait() => {}
                     }
                 }
 
@@ -1036,18 +1076,9 @@ fn conflict_loading_respects_concurrency_cache_ttl_gitlab_and_cancellation() {
         });
 
         // 等前 4 个进入后再放行全部，验证并发上限被 Semaphore 锁死在 4。
-        loop {
-            let notified = gate_four.notified();
-
-            if started_count.load(Ordering::SeqCst) >= 4 {
-                break;
-            }
-
-            notified.await;
-        }
+        started_count.wait_at_least(4).await;
         assert_eq!(transport.peak_concurrency(), 4);
-        gate_armed.store(false, Ordering::SeqCst);
-        release_all.notify_waiters();
+        release_all.trip();
         task.await.expect("conflict refresh should complete");
 
         assert!(transport.peak_concurrency() <= 4);
@@ -1108,8 +1139,8 @@ fn conflict_loading_respects_concurrency_cache_ttl_gitlab_and_cancellation() {
         );
 
         // 关闭状态机时取消在途冲突探测并丢弃迟到响应。
-        let late_entered = Arc::new(Notify::new());
-        let late_release = Arc::new(Notify::new());
+        let late_entered = Arc::new(TestLatch::new());
+        let late_release = Arc::new(TestLatch::new());
         let late_entered_c = Arc::clone(&late_entered);
         let late_release_c = Arc::clone(&late_release);
 
@@ -1118,8 +1149,8 @@ fn conflict_loading_respects_concurrency_cache_ttl_gitlab_and_cancellation() {
             let release = Arc::clone(&late_release_c);
 
             Box::pin(async move {
-                entered.notify_waiters();
-                release.notified().await;
+                entered.trip();
+                release.wait().await;
                 let body = github_pr_json(
                     88,
                     "late",
@@ -1149,9 +1180,9 @@ fn conflict_loading_respects_concurrency_cache_ttl_gitlab_and_cancellation() {
                 .await;
         });
 
-        late_entered.notified().await;
+        late_entered.wait().await;
         engine_arc.close();
-        late_release.notify_waiters();
+        late_release.trip();
         late_task.await.expect("late task should finish");
 
         assert!(engine_arc.snapshot().conflict_statuses.is_empty());
@@ -1438,22 +1469,16 @@ fn checks_list_concurrency_ttl_and_single_activity() {
         ));
         let sink = Arc::new(RecordingActivitySink::new());
 
-        let started = Arc::new(AtomicUsize::new(0));
-        let gate_four = Arc::new(Notify::new());
-        let release_all = Arc::new(Notify::new());
-        let gate_armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let started = Arc::new(TestCounter::new());
+        let release_all = Arc::new(TestLatch::new());
 
         let started_c = Arc::clone(&started);
-        let gate_c = Arc::clone(&gate_four);
         let release_c = Arc::clone(&release_all);
-        let armed_c = Arc::clone(&gate_armed);
 
         // GitLab check_state 每个 PR 只打 1 次 MR 详情，便于精准验证 10 条请求与并发度 4。
         let transport = MockHttpTransport::async_handler(move |request, cancel| {
             let started = Arc::clone(&started_c);
-            let gate = Arc::clone(&gate_c);
             let release = Arc::clone(&release_c);
-            let armed = Arc::clone(&armed_c);
 
             Box::pin(async move {
                 let number = request
@@ -1463,26 +1488,14 @@ fn checks_list_concurrency_ttl_and_single_activity() {
                     .and_then(|s| s.parse::<i64>().ok())
                     .unwrap_or(1);
 
-                if armed.load(Ordering::SeqCst) {
-                    let c = started.fetch_add(1, Ordering::SeqCst) + 1;
+                if !release.is_tripped() {
+                    started.increment();
 
-                    if c == 4 {
-                        gate.notify_waiters();
-                    }
+                    tokio::select! {
+                        biased;
 
-                    loop {
-                        let released = release.notified();
-
-                        if !armed.load(Ordering::SeqCst) {
-                            break;
-                        }
-
-                        tokio::select! {
-                            biased;
-
-                            () = cancel.cancelled() => return Err(HostingError::Cancelled),
-                            () = released => {}
-                        }
+                        () = cancel.cancelled() => return Err(HostingError::Cancelled),
+                        () = release.wait() => {}
                     }
                 }
 
@@ -1525,18 +1538,9 @@ fn checks_list_concurrency_ttl_and_single_activity() {
                 .await;
         });
 
-        loop {
-            let notified = gate_four.notified();
-
-            if started.load(Ordering::SeqCst) >= 4 {
-                break;
-            }
-
-            notified.await;
-        }
+        started.wait_at_least(4).await;
         assert_eq!(transport.peak_concurrency(), 4);
-        gate_armed.store(false, Ordering::SeqCst);
-        release_all.notify_waiters();
+        release_all.trip();
         task.await.expect("load states should finish");
 
         assert!(transport.peak_concurrency() <= 4);
@@ -1704,12 +1708,7 @@ fn checks_watch_polling_steps_to_log_transition_skipped_collapse_and_cancel() {
         });
 
         // 等第 1 轮读完并进入第 1 次 15 秒睡眠（此时尚未放行）。
-        loop {
-            if sleeper.requested().len() == 1 {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        sleeper.wait_entered(1).await;
         assert_eq!(sleeper.requested(), vec![15]);
         assert_eq!(sink.records().len(), 1);
         assert_eq!(
@@ -1748,12 +1747,7 @@ fn checks_watch_polling_steps_to_log_transition_skipped_collapse_and_cancel() {
 
         // 放行第 1 次睡眠 → 执行第 2 轮：run-20 变 skipped 自动收起，run-10 静默刷新步骤（不记 Activity）。
         sleeper.wait_and_release(1).await;
-        loop {
-            if sleeper.requested().len() == 2 {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        sleeper.wait_entered(2).await;
         engine.drain_expanded_tasks().await;
 
         assert!(!engine.expanded_checks().contains("run-20"));
@@ -1783,8 +1777,8 @@ fn checks_watch_polling_steps_to_log_transition_skipped_collapse_and_cancel() {
         assert_eq!(sink.records().len(), 3);
 
         // GitLab 作业展开读取日志（用户展开记 1 条 LoadCheckLog），且收起时取消在途加载并丢弃迟到响应。
-        let gl_entered = Arc::new(Notify::new());
-        let gl_release = Arc::new(Notify::new());
+        let gl_entered = Arc::new(TestLatch::new());
+        let gl_release = Arc::new(TestLatch::new());
         let gl_entered_c = Arc::clone(&gl_entered);
         let gl_release_c = Arc::clone(&gl_release);
         let gl_mode = Arc::new(AtomicUsize::new(0));
@@ -1810,8 +1804,8 @@ fn checks_watch_polling_steps_to_log_transition_skipped_collapse_and_cancel() {
 
                 if request.url.ends_with("/jobs/501/trace") {
                     if mode.load(Ordering::SeqCst) == 1 {
-                        entered.notify_waiters();
-                        release.notified().await;
+                        entered.trip();
+                        release.wait().await;
                     }
 
                     return Ok(HttpResponse::new(200, vec![], b"gitlab line 1\ngitlab line 2".to_vec()));
@@ -1873,9 +1867,9 @@ fn checks_watch_polling_steps_to_log_transition_skipped_collapse_and_cancel() {
                 .await;
         });
 
-        gl_entered.notified().await;
+        gl_entered.wait().await;
         gl_engine.clear_selected();
-        gl_release.notify_waiters();
+        gl_release.trip();
         late_expand.await.expect("late expand should end");
 
         assert!(gl_engine.logs_for("job-501").is_none());
@@ -2202,8 +2196,8 @@ fn member_cache_single_flight_ttl_and_failure_not_cached() {
         let sink = Arc::new(RecordingActivitySink::new());
 
         let call_count = Arc::new(AtomicUsize::new(0));
-        let entered = Arc::new(Notify::new());
-        let release = Arc::new(Notify::new());
+        let entered = Arc::new(TestLatch::new());
+        let release = Arc::new(TestLatch::new());
         let should_fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let block_first = Arc::new(std::sync::atomic::AtomicBool::new(true));
 
@@ -2224,8 +2218,8 @@ fn member_cache_single_flight_ttl_and_failure_not_cached() {
                 let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
 
                 if n == 1 && block.load(Ordering::SeqCst) {
-                    entered.notify_waiters();
-                    release.notified().await;
+                    entered.trip();
+                    release.wait().await;
                 }
 
                 if fail.load(Ordering::SeqCst) {
@@ -2255,7 +2249,7 @@ fn member_cache_single_flight_ttl_and_failure_not_cached() {
             .await
         });
 
-        entered.notified().await;
+        entered.wait().await;
 
         let e2 = Arc::clone(&engine);
         let c2 = Arc::clone(&client);
@@ -2270,9 +2264,9 @@ fn member_cache_single_flight_ttl_and_failure_not_cached() {
             .await
         });
 
-        // 让第二个任务先进入 watch 等待，再放行第一个请求。
-        tokio::task::yield_now().await;
-        release.notify_waiters();
+        // 确定性等待第二个任务进入单飞 `watch` 复等分支，再放行第一个请求。
+        engine.wait_for_member_waiters(1).await;
+        release.trip();
 
         let (r1, r2) = tokio::join!(t1, t2);
         assert_eq!(r1.unwrap().len(), 2);

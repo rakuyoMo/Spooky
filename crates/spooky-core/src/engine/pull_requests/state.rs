@@ -111,6 +111,10 @@ struct MemberCacheSlot {
 
     /// 供并发调用方复等的结果接收端。
     rx: watch::Receiver<Option<Option<Vec<HostingUser>>>>,
+
+    /// 测试用于确定性观测单飞等待者加入数量的通道（非测试构建完全剥离）。
+    #[cfg(test)]
+    waiter_count_tx: watch::Sender<usize>,
 }
 
 impl MemberCacheSlot {
@@ -2155,6 +2159,26 @@ impl RepositoryPullRequestStateEngine {
         }
     }
 
+    /// 供单元测试确定性等待至少 `target` 个并发请求进入当前单飞成员缓存的复等路径。
+    #[cfg(test)]
+    pub(crate) async fn wait_for_member_waiters(&self, target: usize) {
+        let mut rx = {
+            let guard = self
+                .inner
+                .lock()
+                .expect("pull request engine lock poisoned");
+
+            guard
+                .member_cache
+                .as_ref()
+                .expect("in-flight member cache slot should exist")
+                .waiter_count_tx
+                .subscribe()
+        };
+
+        let _ = rx.wait_for(|&count| count >= target).await;
+    }
+
     /// 读取 `@` 提及补全用的项目成员：
     /// - 60 秒内命中同一项目直接复用；
     /// - 正在拉取中时经 `watch` 通道单飞复等，绝不重复发请求；
@@ -2193,12 +2217,21 @@ impl RepositoryPullRequestStateEngine {
                 match borrowed {
                     Some(Some(users)) => MemberLookup::Cached(users),
                     Some(None) => MemberLookup::Cached(Vec::new()),
-                    None => MemberLookup::Wait(slot.rx.clone()),
+                    None => {
+                        #[cfg(test)]
+                        slot.waiter_count_tx.send_modify(|count| *count += 1);
+
+                        MemberLookup::Wait(slot.rx.clone())
+                    }
                 }
             } else {
                 guard.member_fetch_seq = guard.member_fetch_seq.saturating_add(1);
                 let fetch_id = guard.member_fetch_seq;
                 let (tx, rx) = watch::channel(None);
+
+                #[cfg(test)]
+                let (waiter_count_tx, _waiter_count_rx) = watch::channel(0usize);
+
                 let slot = Arc::new(MemberCacheSlot {
                     fetch_id,
                     project: project.to_owned(),
@@ -2206,6 +2239,8 @@ impl RepositoryPullRequestStateEngine {
                     cancel: Arc::new(CancelToken::new()),
                     tx,
                     rx,
+                    #[cfg(test)]
+                    waiter_count_tx,
                 });
 
                 let old_slot = guard.member_cache.replace(Arc::clone(&slot));
