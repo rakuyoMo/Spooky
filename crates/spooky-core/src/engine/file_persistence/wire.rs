@@ -1,10 +1,11 @@
 //! 跨平台持久化分桶定义、带 `schemaVersion` 的 JSON 线格式、同目录原子落盘与脱敏错误码。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,10 +16,19 @@ use crate::foundation::random_bytes;
 pub const STORAGE_SCHEMA_VERSION: u32 = 1;
 
 /// 存量 `UserDefaults` 一次性迁移的当前完成版本号。
-pub const MIGRATION_VERSION: u32 = 1;
+pub const MIGRATION_VERSION: u32 = 2;
 
 /// 存量迁移完成标记文件名。
 pub const MIGRATION_FILE_NAME: &str = "migration.json";
+
+/// 迁移完成前用于持久化删除屏蔽状态的隐藏文件名。
+pub(crate) const MIGRATION_PENDING_FILE_NAME: &str = ".migration-pending.json";
+
+/// 跨实例持久化写锁文件名。
+pub(crate) const STORAGE_LOCK_FILE_NAME: &str = ".storage.lock";
+
+/// `JsonData` 内联落盘允许的最大容器嵌套深度（为分桶外层 `BucketDocument` 预留安全余量，避免超出 `serde_json` 默认 128 层上限）。
+pub(crate) const MAX_INLINE_JSON_DEPTH: usize = 120;
 
 /// 同目录创建唯一临时文件的最大重试次数。
 const MAX_TEMP_FILE_ATTEMPTS: usize = 16;
@@ -206,9 +216,11 @@ pub enum MemoryValue {
 }
 
 impl MemoryValue {
-    /// 从原始二进制字节构造内存数据值，并尝试解析结构化 JSON 视图。
+    /// 从原始二进制字节构造内存数据值，并在嵌套深度处于分桶安全范围内时解析结构化 JSON 视图。
     pub fn from_raw_data(raw_bytes: Vec<u8>) -> Self {
-        let parsed_json = serde_json::from_slice::<serde_json::Value>(&raw_bytes).ok();
+        let parsed_json = serde_json::from_slice::<serde_json::Value>(&raw_bytes)
+            .ok()
+            .filter(|json| json_value_depth(json) <= MAX_INLINE_JSON_DEPTH);
 
         Self::Data {
             raw_bytes,
@@ -267,10 +279,12 @@ impl MemoryValue {
             PersistedValue::JsonData(json) => {
                 let raw_bytes =
                     serde_json::to_vec(&json).map_err(|_| DecodeError::CorruptedValue)?;
+                let parsed_json =
+                    (json_value_depth(&json) <= MAX_INLINE_JSON_DEPTH).then_some(json);
 
                 Ok(Self::Data {
                     raw_bytes,
-                    parsed_json: Some(json),
+                    parsed_json,
                 })
             }
 
@@ -341,6 +355,73 @@ struct MigrationMarkerDocument {
 
     /// 已完成的迁移版本号。
     completed_version: u32,
+}
+
+/// 迁移完成前落盘的待处理删除屏蔽状态，防止迁移失败后重启导致已删记录复活。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MigrationPendingState {
+    /// 文件结构版本号，固定为 `STORAGE_SCHEMA_VERSION`。
+    pub(crate) schema_version: u32,
+
+    /// 未完成初始迁移前显式删除的键集合。
+    #[serde(default)]
+    pub(crate) suppressed_legacy_keys: BTreeSet<String>,
+
+    /// 未完成初始迁移前是否执行过 `reset_settings()`。
+    #[serde(default)]
+    pub(crate) legacy_settings_suppressed: bool,
+}
+
+impl MigrationPendingState {
+    /// 构造带当前结构版本号的待处理删除状态。
+    pub(crate) fn new(
+        suppressed_legacy_keys: BTreeSet<String>,
+        legacy_settings_suppressed: bool,
+    ) -> Self {
+        Self {
+            schema_version: STORAGE_SCHEMA_VERSION,
+            suppressed_legacy_keys,
+            legacy_settings_suppressed,
+        }
+    }
+
+    /// 是否不包含任何待持久化的屏蔽状态。
+    pub(crate) fn is_empty(&self) -> bool {
+        self.suppressed_legacy_keys.is_empty() && !self.legacy_settings_suppressed
+    }
+}
+
+/// 迭代计算 `serde_json::Value` 的最大容器嵌套深度，避免深层 JSON 触发递归栈溢出。
+pub(crate) fn json_value_depth(root: &serde_json::Value) -> usize {
+    let mut max_depth = 0usize;
+    let mut stack = vec![(root, 0usize)];
+
+    while let Some((value, depth)) = stack.pop() {
+        match value {
+            serde_json::Value::Array(items) => {
+                let next = depth + 1;
+                max_depth = max_depth.max(next);
+
+                for item in items {
+                    stack.push((item, next));
+                }
+            }
+
+            serde_json::Value::Object(map) => {
+                let next = depth + 1;
+                max_depth = max_depth.max(next);
+
+                for val in map.values() {
+                    stack.push((val, next));
+                }
+            }
+
+            _ => {}
+        }
+    }
+
+    max_depth
 }
 
 /// 持久化文件解码失败的结构化脱敏原因，绝不包含文件内容、键名或路径原文。
@@ -549,6 +630,103 @@ pub fn decode_migration_marker(bytes: &[u8]) -> Result<u32, DecodeError> {
     };
 
     u32::try_from(completed_val).map_err(|_| DecodeError::InvalidMigrationMarker)
+}
+
+/// 编码迁移前待处理删除屏蔽状态文件 JSON 字节。
+pub(crate) fn encode_migration_pending(state: &MigrationPendingState) -> io::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(state).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "failed to serialize migration pending state",
+        )
+    })
+}
+
+/// 解码并校验迁移前待处理删除屏蔽状态文件。
+pub(crate) fn decode_migration_pending(bytes: &[u8]) -> Result<MigrationPendingState, DecodeError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidUtf8)?;
+
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|err| DecodeError::CorruptedJson {
+            line: err.line(),
+            column: err.column(),
+        })?;
+
+    let Some(obj) = root.as_object() else {
+        return Err(DecodeError::InvalidRootType);
+    };
+
+    let Some(version_val) = obj.get("schemaVersion") else {
+        return Err(DecodeError::MissingSchemaVersion);
+    };
+
+    let Some(version) = version_val.as_u64() else {
+        return Err(DecodeError::UnsupportedSchemaVersion);
+    };
+
+    if version != u64::from(STORAGE_SCHEMA_VERSION) {
+        return Err(DecodeError::UnsupportedSchemaVersion);
+    }
+
+    serde_json::from_value::<MigrationPendingState>(root).map_err(|_| DecodeError::CorruptedValue)
+}
+
+/// 进程内按规范目录路径索引的弱引用互斥锁表，配合 OS 文件锁串行化同进程与跨进程写入。
+fn process_dir_locks() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 在单目录进程内互斥锁与 OS 排他文件锁保护下执行存储写入或迁移临界区。
+pub(crate) fn with_storage_dir_lock<T>(
+    support_dir: &Path,
+    action: impl FnOnce() -> T,
+) -> io::Result<T> {
+    create_missing_parent_dirs(support_dir)?;
+
+    let canonical = fs::canonicalize(support_dir).unwrap_or_else(|_| support_dir.to_path_buf());
+
+    let dir_mutex = {
+        let mut table = process_dir_locks()
+            .lock()
+            .expect("storage dir lock table poisoned");
+
+        if let Some(existing) = table.get(&canonical).and_then(Weak::upgrade) {
+            existing
+        } else {
+            table.retain(|_, weak| weak.strong_count() > 0);
+            let created = Arc::new(Mutex::new(()));
+            table.insert(canonical, Arc::downgrade(&created));
+            created
+        }
+    };
+
+    let _process_guard = dir_mutex.lock().expect("storage dir process lock poisoned");
+
+    let lock_path = support_dir.join(STORAGE_LOCK_FILE_NAME);
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    let lock_file = options.open(&lock_path)?;
+    lock_file.lock()?;
+
+    // 析构守卫确保先释放 OS 文件锁，再释放进程内互斥锁，即使临界区 panic 也不遗漏。
+    struct FileUnlockGuard(File);
+
+    impl Drop for FileUnlockGuard {
+        fn drop(&mut self) {
+            let _ = self.0.unlock();
+        }
+    }
+
+    let _file_guard = FileUnlockGuard(lock_file);
+    Ok(action())
 }
 
 /// 临时文件析构清理守卫：落盘或替换中途失败时尽量删除隐藏临时文件。

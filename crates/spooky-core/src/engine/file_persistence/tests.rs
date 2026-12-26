@@ -999,7 +999,7 @@ fn migrates_all_legacy_user_defaults_losslessly_and_preserves_source() {
     legacy.set_integer("historyAutoExpand", 30);
     legacy.set_integer("historyGrouping", 1);
     legacy.set_integer("workingCopyViewMode", 2);
-    legacy.set_integer("workingCopyDoubleClickAction", 1);
+    legacy.set_string("workingCopyDoubleClickAction", "openDiff".to_owned());
 
     legacy.set_bool(EngineSettingsKey::DIFF_IGNORES_WHITESPACE, true);
     legacy.set_bool(EngineSettingsKey::FETCH_ON_ENTER_REPOSITORY, false);
@@ -1224,6 +1224,10 @@ fn migrates_all_legacy_user_defaults_losslessly_and_preserves_source() {
         Some(HashMap::from([("prod-box:/srv/app".to_owned(), 1)]))
     );
     assert_eq!(fresh_disk.integer("historyAutoExpand"), Some(30));
+    assert_eq!(
+        fresh_disk.string("workingCopyDoubleClickAction").as_deref(),
+        Some("openDiff")
+    );
     assert_eq!(
         fresh_disk.bool("showHostAliasesInRepositoryList"),
         Some(false)
@@ -1636,5 +1640,379 @@ fn reset_settings_and_clear_all_coordinate_with_core_engine_reloads() {
     assert_eq!(
         pre_store.date(BookmarkEngine::RECENTS_CLEARED_KEY),
         Some(1_700_999_000.0)
+    );
+}
+
+#[test]
+fn unreadable_or_incompatible_bucket_is_protected_from_overwrite_and_delete() {
+    let temp = TempDir::new("spooky-storage-protect-bucket");
+    let support = temp.path().join("support");
+    let caches = temp.path().join("caches");
+    fs::create_dir_all(&support).expect("create support dir");
+
+    // 1. 模拟更高版本的 hosting-accounts.json（schemaVersion = 2）。
+    let future_payload = br#"{
+  "schemaVersion": 2,
+  "values": {
+    "hostingAccounts": {
+      "type": "jsonData",
+      "value": [{"id": "FUTURE-ACC", "username": "octocat"}]
+    }
+  }
+}"#
+    .to_vec();
+    let hosting_path = support.join(StorageBucket::HostingAccounts.file_name());
+    fs::write(&hosting_path, &future_payload).expect("write future bucket");
+
+    let sink = Arc::new(MemoryDiagnosticsSink::default());
+    let subscriber =
+        SpookyTracingSubscriber::with_sink(Arc::clone(&sink) as Arc<dyn DiagnosticsSink>);
+
+    tracing::subscriber::with_default(subscriber, || {
+        let store = FilePersistence::new(support.clone(), caches.clone());
+
+        // 写入同分桶的另一个键（hostingAssociations）及随后删除它，均不得覆盖或删除原 v2 文件。
+        let associations = HashMap::from([(
+            "https://github.com/org/repo.git".to_owned(),
+            PullRequestAssociation::new("ACC-1".to_owned(), Some("org/repo".to_owned())),
+        )]);
+        store.set_data(
+            PullRequestAssociations::KEY,
+            serde_json::to_vec(&associations).unwrap(),
+        );
+        assert_eq!(fs::read(&hosting_path).unwrap(), future_payload);
+
+        store.remove_object(PullRequestAssociations::KEY);
+        assert_eq!(fs::read(&hosting_path).unwrap(), future_payload);
+
+        // 其他完好分桶照常可写。
+        store.set_bool(EngineSettingsKey::FETCH_PRUNE, false);
+        assert_eq!(store.bool(EngineSettingsKey::FETCH_PRUNE), Some(false));
+
+        // 2. 存量迁移遇到高版本分桶文件时也必须中止，不得覆盖原文件或写出 migration.json。
+        let legacy = Arc::new(LegacyMockPersistence::new(support.clone(), caches.clone()));
+        legacy.set_integer(EngineSettingsKey::HISTORY_PAGE_SIZE, 500);
+        let migrating = FilePersistence::with_legacy_fallback(
+            support.clone(),
+            caches.clone(),
+            Some(legacy),
+            true,
+        );
+        assert!(!migrating.is_migrated());
+        assert!(!support.join(MIGRATION_FILE_NAME).exists());
+        assert_eq!(fs::read(&hosting_path).unwrap(), future_payload);
+
+        // 3. 显式 clear_all() 属于用户主动清空恢复手段，可安全清理并重新开放写入。
+        store.clear_all();
+        assert!(!hosting_path.exists());
+        store.set_data(
+            PullRequestAssociations::KEY,
+            serde_json::to_vec(&associations).unwrap(),
+        );
+        assert!(hosting_path.exists());
+    });
+
+    assert!(sink.snapshot().iter().any(|entry| {
+        entry.category == "FilePersistence"
+            && entry.level == DiagnosticLevel::Error
+            && entry.fields.iter().any(|field| {
+                field.label == "reason"
+                    && matches!(&field.value, DiagnosticField::Public(r) if r == "unsupported_schema_version")
+            })
+    }));
+}
+
+#[test]
+fn multiple_instances_coordinate_writes_without_clobbering_distinct_keys() {
+    let temp = TempDir::new("spooky-storage-multi-instance");
+    let support = temp.path().join("support");
+    let caches = temp.path().join("caches");
+
+    // 1. 同时初始化实例 A 与 B，分别修改同分桶不同键。
+    let instance_a = FilePersistence::new(support.clone(), caches.clone());
+    let instance_b = FilePersistence::new(support.clone(), caches.clone());
+
+    instance_a.set_bool(EngineSettingsKey::FETCH_PRUNE, false);
+    instance_b.set_bool(EngineSettingsKey::COMMIT_SIGN_OFF, true);
+
+    let reopened = FilePersistence::new(support.clone(), caches.clone());
+    assert_eq!(reopened.bool(EngineSettingsKey::FETCH_PRUNE), Some(false));
+    assert_eq!(
+        reopened.bool(EngineSettingsKey::COMMIT_SIGN_OFF),
+        Some(true)
+    );
+
+    // 2. 多线程跨独立实例并发写同分桶不同键，验证无丢失、无损坏且无残余临时文件。
+    let mut handles = Vec::new();
+
+    for worker in 0..4usize {
+        let support = support.clone();
+        let caches = caches.clone();
+
+        handles.push(thread::spawn(move || {
+            let store = FilePersistence::new(support, caches);
+
+            for round in 0..15i64 {
+                store.set_integer(&format!("instanceKey{worker}"), round);
+            }
+        }));
+    }
+
+    for handle in handles {
+        handle.join().expect("instance worker finished");
+    }
+
+    assert_eq!(count_temp_files(&support), 0);
+
+    let final_store = FilePersistence::new(support, caches);
+    assert_eq!(
+        final_store.bool(EngineSettingsKey::FETCH_PRUNE),
+        Some(false)
+    );
+    assert_eq!(
+        final_store.bool(EngineSettingsKey::COMMIT_SIGN_OFF),
+        Some(true)
+    );
+
+    for worker in 0..4usize {
+        assert_eq!(
+            final_store.integer(&format!("instanceKey{worker}")),
+            Some(14)
+        );
+    }
+}
+
+#[test]
+fn deep_bookmark_trees_survive_restart_and_legacy_migration() {
+    // 1. 逐层创建 61、62、63、64 与 100 层嵌套文件夹，重启后全部完整保留。
+    for depth in [61usize, 62, 63, 64, 100] {
+        let temp = TempDir::new(&format!("spooky-storage-deep-bm-{depth}"));
+        let support = temp.path().join("support");
+        let caches = temp.path().join("caches");
+
+        let store = FilePersistence::new(support.clone(), caches.clone());
+        let engine = BookmarkEngine::new(Arc::clone(&store) as Arc<dyn PersistencePort>, None);
+
+        let mut parent: Option<String> = None;
+
+        for level in 0..depth {
+            let id = engine.add_folder(&format!("Folder-{level}"), parent.as_deref(), None);
+            parent = Some(id);
+        }
+
+        let repo = EngineRepositoryLocation::local(format!("/tmp/deep-repo-{depth}"));
+        engine.add(repo.clone(), parent.as_deref(), None);
+        assert_eq!(engine.items().len(), 1);
+
+        let reopened_store = FilePersistence::new(support, caches);
+        let reopened_engine = BookmarkEngine::new(reopened_store, None);
+        assert_eq!(
+            reopened_engine.items().len(),
+            1,
+            "depth {depth}: root bookmark folder must survive restart"
+        );
+        assert!(
+            reopened_engine.bookmark_for_location(&repo).is_some(),
+            "depth {depth}: leaf repository must survive restart"
+        );
+    }
+
+    // 2. 64 层旧书签树存量迁移成功且无损保留，而损坏的旧书签数据必须阻止迁移标记成功。
+    let temp_deep = TempDir::new("spooky-storage-deep-legacy-migrate");
+    let support_deep = temp_deep.path().join("support");
+    let caches_deep = temp_deep.path().join("caches");
+    let legacy_deep = Arc::new(LegacyMockPersistence::new(
+        support_deep.clone(),
+        caches_deep.clone(),
+    ));
+
+    let mut nested = Bookmark::repository(EngineRepositoryLocation::remote("srv", "/srv/deep"));
+
+    for level in (0..64).rev() {
+        let mut folder = Bookmark::folder(format!("Legacy-{level}"));
+        folder.children.push(nested);
+        nested = folder;
+    }
+
+    legacy_deep.set_data(
+        BookmarkEngine::KEY,
+        serde_json::to_vec(&vec![nested]).unwrap(),
+    );
+    legacy_deep.reset_mutation_counter();
+
+    let migrated_deep = FilePersistence::with_legacy_fallback(
+        support_deep.clone(),
+        caches_deep.clone(),
+        Some(Arc::clone(&legacy_deep) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(migrated_deep.is_migrated());
+    assert_eq!(legacy_deep.mutation_count(), 0);
+
+    let reopened_deep = FilePersistence::new(support_deep, caches_deep);
+    let reopened_bm = BookmarkEngine::new(reopened_deep, None);
+    assert_eq!(reopened_bm.items().len(), 1);
+    assert_eq!(reopened_bm.repositories().len(), 1);
+
+    // 3. 旧源存在无法解码的书签数据时，迁移必须失败且不生成 migration.json。
+    let temp_bad = TempDir::new("spooky-storage-corrupt-legacy-bm");
+    let support_bad = temp_bad.path().join("support");
+    let caches_bad = temp_bad.path().join("caches");
+    let legacy_bad = Arc::new(LegacyMockPersistence::new(
+        support_bad.clone(),
+        caches_bad.clone(),
+    ));
+    legacy_bad.set_data(BookmarkEngine::KEY, b"{ not valid bookmark json".to_vec());
+
+    let bad_store = FilePersistence::with_legacy_fallback(
+        support_bad.clone(),
+        caches_bad,
+        Some(legacy_bad),
+        true,
+    );
+    assert!(!bad_store.is_migrated());
+    assert!(!support_bad.join(MIGRATION_FILE_NAME).exists());
+}
+
+#[test]
+fn deletions_during_failed_migration_persist_across_restart() {
+    let temp = TempDir::new("spooky-storage-failed-migrate-delete");
+    let support = temp.path().join("support");
+    let caches = temp.path().join("caches");
+    fs::create_dir_all(&support).expect("create support dir");
+
+    let legacy = Arc::new(LegacyMockPersistence::new(support.clone(), caches.clone()));
+    legacy.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([("/tmp/repo".to_owned(), 1_700_000_000.0)]),
+    );
+    legacy.set_string(ThemeEngine::DARK_KEY, "legacy-dark".to_owned());
+    legacy.set_integer(EngineSettingsKey::HISTORY_PAGE_SIZE, 500);
+    legacy.reset_mutation_counter();
+
+    // 模拟上次迁移已将 repository-state.json 写入磁盘，但在写出 migration.json 前失败或崩溃。
+    let partial_seed = FilePersistence::new(support.clone(), caches.clone());
+    partial_seed.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([("/tmp/repo".to_owned(), 1_700_000_000.0)]),
+    );
+    assert!(
+        support
+            .join(StorageBucket::RepositoryState.file_name())
+            .exists()
+    );
+
+    // 阻塞 migration.json 写入，模拟迁移重试再次失败。
+    let marker_blocker = support.join(MIGRATION_FILE_NAME);
+    fs::create_dir_all(&marker_blocker).expect("create marker dir blocker");
+
+    let first_store = FilePersistence::with_legacy_fallback(
+        support.clone(),
+        caches.clone(),
+        Some(Arc::clone(&legacy) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(!first_store.is_migrated());
+
+    // 迁移失败期间删除自动归档检查记录：应同步从已落盘的部分分桶移除并持久化删除状态。
+    first_store.remove_object(BranchArchivingEngine::LAST_CHECK_KEY);
+    assert_eq!(
+        first_store.double_dictionary(BranchArchivingEngine::LAST_CHECK_KEY),
+        None
+    );
+    assert!(
+        !support
+            .join(StorageBucket::RepositoryState.file_name())
+            .exists()
+    );
+
+    // 解除 migration.json 写入阻塞并重启重试迁移：已删除记录不得复活，其他旧配置完整迁入。
+    fs::remove_dir(&marker_blocker).expect("remove marker blocker");
+
+    let restarted = FilePersistence::with_legacy_fallback(
+        support.clone(),
+        caches.clone(),
+        Some(Arc::clone(&legacy) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(restarted.is_migrated());
+    assert_eq!(legacy.mutation_count(), 0);
+    assert_eq!(
+        restarted.double_dictionary(BranchArchivingEngine::LAST_CHECK_KEY),
+        None
+    );
+    assert_eq!(
+        restarted.string(ThemeEngine::DARK_KEY).as_deref(),
+        Some("legacy-dark")
+    );
+    assert_eq!(
+        restarted.integer(EngineSettingsKey::HISTORY_PAGE_SIZE),
+        Some(500)
+    );
+}
+
+#[test]
+fn v1_to_v2_migration_backfills_double_click_action_without_overwriting_user_choice() {
+    // 1. 已完成 v1 迁移且 settings.json 缺少 workingCopyDoubleClickAction 时，补写有效的旧值 openDiff，且不复活其他已删键。
+    let temp_backfill = TempDir::new("spooky-storage-v1-v2-backfill");
+    let support_a = temp_backfill.path().join("support");
+    let caches_a = temp_backfill.path().join("caches");
+    fs::create_dir_all(&support_a).expect("create support_a");
+
+    fs::write(
+        support_a.join(MIGRATION_FILE_NAME),
+        br#"{"schemaVersion": 1, "completedVersion": 1}"#,
+    )
+    .expect("write v1 marker");
+
+    let legacy_a = Arc::new(LegacyMockPersistence::new(
+        support_a.clone(),
+        caches_a.clone(),
+    ));
+    legacy_a.set_string("workingCopyDoubleClickAction", "openDiff".to_owned());
+    legacy_a.set_string(ThemeEngine::DARK_KEY, "deleted-after-v1".to_owned());
+    legacy_a.reset_mutation_counter();
+
+    let upgraded_a = FilePersistence::with_legacy_fallback(
+        support_a.clone(),
+        caches_a.clone(),
+        Some(Arc::clone(&legacy_a) as Arc<dyn PersistencePort>),
+        true,
+    );
+    assert!(upgraded_a.is_migrated());
+    assert_eq!(legacy_a.mutation_count(), 0);
+    assert_eq!(
+        upgraded_a.string("workingCopyDoubleClickAction").as_deref(),
+        Some("openDiff")
+    );
+
+    // 不得重新迁回 v1 之后已被删除的其他设置键。
+    assert_eq!(upgraded_a.string(ThemeEngine::DARK_KEY), None);
+
+    // 2. 升级后用户已主动设置 openFile 时，v1 -> v2 补偿迁移不得覆盖用户新选择。
+    let temp_keep = TempDir::new("spooky-storage-v1-v2-preserve");
+    let support_b = temp_keep.path().join("support");
+    let caches_b = temp_keep.path().join("caches");
+
+    let seed_b = FilePersistence::new(support_b.clone(), caches_b.clone());
+    seed_b.set_string("workingCopyDoubleClickAction", "openFile".to_owned());
+    fs::write(
+        support_b.join(MIGRATION_FILE_NAME),
+        br#"{"schemaVersion": 1, "completedVersion": 1}"#,
+    )
+    .expect("write v1 marker b");
+
+    let legacy_b = Arc::new(LegacyMockPersistence::new(
+        support_b.clone(),
+        caches_b.clone(),
+    ));
+    legacy_b.set_string("workingCopyDoubleClickAction", "openDiff".to_owned());
+
+    let upgraded_b =
+        FilePersistence::with_legacy_fallback(support_b, caches_b, Some(legacy_b), true);
+    assert!(upgraded_b.is_migrated());
+    assert_eq!(
+        upgraded_b.string("workingCopyDoubleClickAction").as_deref(),
+        Some("openFile")
     );
 }
