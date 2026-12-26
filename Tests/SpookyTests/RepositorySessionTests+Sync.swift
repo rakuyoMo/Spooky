@@ -149,7 +149,10 @@ extension RepositorySessionTests {
         _ runner: GitRunner,
         activities: RepositoryActivities = RepositoryActivities()
     ) async throws -> RepositorySession {
-        let session = RepositorySession(makeRunner: { _ in runner }, engine: SpookyEngine(activities: activities))
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(activities: activities, fileWatcher: NoopFileWatcher())
+        )
         session.display(runner.location)
         session.refresh()
         await session.waitForRefresh()

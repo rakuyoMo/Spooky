@@ -1,4 +1,5 @@
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -33,7 +34,7 @@ extension DiffSelectionSessionTests {
         let activities = RepositoryActivities()
         let session = RepositorySession(
             makeRunner: { $0 == location ? runner : otherRunner },
-            engine: SpookyEngine(activities: activities)
+            engine: SpookyEngine(activities: activities, fileWatcher: NoopFileWatcher())
         )
         defer { session.close() }
 

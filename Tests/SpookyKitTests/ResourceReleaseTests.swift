@@ -49,51 +49,14 @@ struct ResourceReleaseTests {
         #expect(kill(forced, 0) == -1 && errno == ESRCH)
     }
 
-    /// 反复执行成功、非零退出与取消后，进程打开的描述符数量不随次数增长。
+    /// 反复执行命令与常驻通道各条结束路径后，进程打开的描述符数量不随次数增长。
     ///
-    /// 在只运行这一项的子进程里计数：数的是整个进程打开的描述符，与其它测试同在一个进程时，它们的连接与管道也会算进来。
-    @Test("成功、失败与取消都释放文件描述符")
+    /// 在只运行这一项的子进程里依次检查 `GitRunner` 与 ``RemoteConnection``：数的是整个进程打开的描述符，
+    /// 与其它测试同在一个进程时，它们的连接与管道也会算进来。
+    @Test("成功、失败、取消与常驻通道各结束路径都释放文件描述符")
     func descriptors() async {
         await #expect(processExitsWith: .success) {
-            let temporary = try TemporaryRepository()
-            defer { temporary.remove() }
-            try await temporary.initialize()
-
-            let waiting = try script(in: temporary, name: "waiting-git", body: """
-                printf '%s\\n' "$$"
-                exec /bin/sleep 30
-                """)
-
-            let cancelling = temporary.runner(at: "/", executable: waiting.path)
-            let before = try openDescriptors()
-
-            for _ in 0 ..< 20 {
-                _ = try await temporary.runner.execute(["status", "--porcelain=v2", "-z"])
-
-                await #expect(throws: GitError.self) {
-                    try await temporary.runner.execute(
-                        ["rev-parse", "--verify", "missing-revision"],
-                        input: Data("unused input".utf8)
-                    )
-                }
-
-                _ = try await cancelAfterStart(cancelling)
-            }
-
-            let after = try openDescriptors()
-
-            // 任一条路径每次泄漏一个，20 次就多出 20 个
-            #expect(after - before < 16)
-        }
-    }
-
-    /// 常驻通道反复经历正常关闭、强杀中断、启动即退出与打开期间取消四条结束路径后，
-    /// 进程打开的文件描述符数量不随次数增长。
-    ///
-    /// 与 ``descriptors()`` 一样在只运行这一项的子进程里计数，并通过本机模拟 `ssh` 驱动真实 ``RemoteConnection``。
-    @Test("常驻通道的各条结束路径都释放文件描述符")
-    func channelDescriptors() async {
-        await #expect(processExitsWith: .success) {
+            try await runGitRunnerDescriptorLeakCheck()
             try await runChannelDescriptorLeakCheck()
         }
     }
@@ -207,7 +170,47 @@ private func cancelAfterStart(_ runner: GitRunner) async throws -> Int32 {
     return try #require(Int32(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines)))
 }
 
-/// 在隔离的子进程内执行 20 轮常驻通道四条结束路径，并核对文件描述符增量没有随次数增长。
+/// 在隔离的子进程内执行 6 轮成功、失败与取消路径，并核对文件描述符增量没有随次数增长。
+private func runGitRunnerDescriptorLeakCheck() async throws {
+    let temporary = try TemporaryRepository()
+    defer { temporary.remove() }
+
+    try await temporary.initialize()
+
+    let waiting = try script(in: temporary, name: "waiting-git", body: """
+        printf '%s\\n' "$$"
+        exec /bin/sleep 30
+        """)
+
+    let cancelling = temporary.runner(at: "/", executable: waiting.path)
+
+    // 先预热一轮成功、失败与取消路径，避免首次懒加载运行时句柄混入基线计数。
+    _ = try await temporary.runner.execute(["status", "--porcelain=v2", "-z"])
+    _ = try? await temporary.runner.execute(["rev-parse", "--verify", "missing-revision"])
+    _ = try? await cancelAfterStart(cancelling)
+
+    let before = try openDescriptors()
+
+    for _ in 0 ..< 6 {
+        _ = try await temporary.runner.execute(["status", "--porcelain=v2", "-z"])
+
+        await #expect(throws: GitError.self) {
+            try await temporary.runner.execute(
+                ["rev-parse", "--verify", "missing-revision"],
+                input: Data("unused input".utf8)
+            )
+        }
+
+        _ = try await cancelAfterStart(cancelling)
+    }
+
+    let after = try openDescriptors()
+
+    // 任一条路径每次泄漏一个，6 次即多出 6 个。
+    #expect(after - before < 6)
+}
+
+/// 在隔离的子进程内执行 6 轮常驻通道四条结束路径，并核对文件描述符增量没有随次数增长。
 private func runChannelDescriptorLeakCheck() async throws {
     let temporary = try TemporaryRepository()
     defer { temporary.remove() }
@@ -234,7 +237,7 @@ private func runChannelDescriptorLeakCheck() async throws {
 
     let before = try openDescriptors()
 
-    for _ in 0 ..< 20 {
+    for _ in 0 ..< 6 {
         try await runChannelReleaseRound(
             repositoryPath: temporary.directory.path,
             homePath: home.path,
@@ -247,8 +250,8 @@ private func runChannelDescriptorLeakCheck() async throws {
 
     let after = try openDescriptors()
 
-    // 任一条路径每次泄漏一个，20 次就多出 20 个
-    #expect(after - before < 16)
+    // 任一条路径每次泄漏一个，6 次即多出 6 个。
+    #expect(after - before < 6)
 }
 
 /// 运行一轮四条常驻通道结束路径：正常关闭、强杀中断、启动失败与打开期间取消。

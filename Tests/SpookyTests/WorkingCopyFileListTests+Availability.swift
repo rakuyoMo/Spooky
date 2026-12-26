@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -15,7 +16,10 @@ extension WorkingCopyFileListTests {
     @Test("右键菜单各项的可用条件")
     func contextMenuAvailability() async throws {
         let source = StatusSource()
-        let session = RepositorySession(loadStatus: { _ in await source.status })
+        let session = RepositorySession(
+            loadStatus: { _ in await source.status },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(RepositoryLocation.local(path: "/temporary/availability-" + UUID().uuidString))

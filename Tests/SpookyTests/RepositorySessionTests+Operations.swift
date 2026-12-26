@@ -9,10 +9,9 @@ import TestSupport
 
 /// 以真实的进行中操作验证横幅标题与进度、提交区显隐、主按钮与 Skip 的条件。
 extension RepositorySessionTests {
-    /// 单个摘取按合并的方式收尾，没有进度与 Skip；序列标题写剩余提交数，空的一步才提供 Skip，未跟踪文件也算改动；
-    /// 序列用信息框里编辑后的信息继续，停在下一步时预填换成下一个提交的信息。
-    @Test("摘取：单个与序列的标题、进度、提交区、Skip 与编辑后的信息")
-    func cherryPickSequence() async throws {
+    /// 同一仓库依次验证单个与序列摘取、储藏恢复冲突，以及交互式变基的横幅、进度、提交区与 Skip。
+    @Test("摘取、储藏冲突与交互式变基的操作横幅、提交区与 Skip")
+    func operationBannersAndCommitArea() async throws {
         let (session, directory, runner) = try await openOperationRepository { directory, runner in
             try await commitFiles(["x": "base"], message: "base", in: directory, runner: runner)
             _ = try await runner.run(["checkout", "-q", "-b", "side"])
@@ -27,26 +26,62 @@ extension RepositorySessionTests {
 
         try await singleCherryPick(session, runner: runner)
         try await cherryPickSteps(session, directory: directory, runner: runner)
+
+        _ = try await runner.run(["cherry-pick", "--abort"])
+        try? FileManager.default.removeItem(at: directory.appending(path: "note.txt"))
+
+        try await verifyStashConflictCommitArea(session: session, directory: directory, runner: runner)
+
+        _ = try await runner.run(["reset", "-q", "--hard", "HEAD"])
+        _ = try? await runner.run(["stash", "drop", "-q"])
+
+        try await verifyInteractiveRebaseStops(session: session, directory: directory, runner: runner)
+    }
+}
+
+// MARK: - Steps
+
+extension RepositorySessionTests {
+    /// 没有进行中操作的冲突照常显示提交区，但带着未解决冲突不能提交。
+    private func verifyStashConflictCommitArea(
+        session: RepositorySession,
+        directory: URL,
+        runner: GitRunner
+    ) async throws {
+        try Data("stashed".utf8).write(to: directory.appending(path: "x"))
+        _ = try await runner.run(["stash", "-q"])
+        try await commitFiles(["x": "main2"], message: "main2", in: directory, runner: runner)
+        _ = try await runner.execute(["stash", "pop", "-q"], acceptedExitCodes: [1])
+
+        // 另有一个已暂存的改动，提交被拒绝只因为冲突
+        try Data("staged".utf8).write(to: directory.appending(path: "y"))
+        _ = try await runner.run(["add", "y"])
+        await reload(session) { session.conflictCount == 1 }
+
+        session.commitSubject = "message"
+
+        #expect(session.conflictCount == 1)
+        #expect(session.context?.progress == nil)
+        #expect(session.showsCommitArea && !session.canCommit)
     }
 
     /// 交互式变基还没处理任何提交时只显示横幅；停在 edit 上时标题写正在修改的提交与原分支，用 Commit 提交当前修订，
     /// 工作区没有任何改动也不算空提交；无关的未跟踪文件不妨碍结束编辑。
-    @Test("交互式变基：尚未开始与 edit 停顿")
-    func interactiveRebaseStops() async throws {
-        let (session, directory, runner) = try await openOperationRepository { directory, runner in
-            try await commitFiles(["x": "one"], message: "one", in: directory, runner: runner)
-            try await commitFiles(["y": "two"], message: "two", in: directory, runner: runner)
-            try await commitFiles(["z": "three"], message: "three", in: directory, runner: runner)
+    private func verifyInteractiveRebaseStops(
+        session: RepositorySession,
+        directory: URL,
+        runner: GitRunner
+    ) async throws {
+        try await commitFiles(["y": "two"], message: "two", in: directory, runner: runner)
+        try await commitFiles(["z": "three"], message: "three", in: directory, runner: runner)
 
-            // 第一条就是 break，Git 停下时还没处理任何提交
-            let three = String(decoding: try await runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
-            let todo = directory.appending(path: ".git/spooky-todo")
-            try Data("break\npick \(three)".utf8).write(to: todo)
+        // 第一条就是 break，Git 停下时还没处理任何提交
+        let three = String(decoding: try await runner.run(["rev-parse", "HEAD"]), as: UTF8.self)
+        let todo = directory.appending(path: ".git/spooky-todo")
+        try Data("break\npick \(three)".utf8).write(to: todo)
 
-            _ = try await runner.run(["-c", "sequence.editor=cp " + todo.path, "rebase", "-i", "HEAD~1"])
-        }
-
-        defer { closeOperationRepository(session, directory) }
+        _ = try await runner.run(["-c", "sequence.editor=cp " + todo.path, "rebase", "-i", "HEAD~1"])
+        await reload(session) { session.context?.progress?.isPendingInteractive ?? false }
 
         #expect(session.context?.progress?.isPendingInteractive ?? false)
         #expect(session.isWorkingCopyClean)
@@ -56,34 +91,6 @@ extension RepositorySessionTests {
         try await stopAtEdit(session, directory: directory, runner: runner)
     }
 
-    /// 没有进行中操作的冲突照常显示提交区，但带着未解决冲突不能提交。
-    @Test("储藏恢复冲突显示提交区但不能提交")
-    func stashConflictCommitArea() async throws {
-        let (session, directory, _) = try await openOperationRepository { directory, runner in
-            try await commitFiles(["x": "base"], message: "base", in: directory, runner: runner)
-            try Data("stashed".utf8).write(to: directory.appending(path: "x"))
-            _ = try await runner.run(["stash", "-q"])
-            try await commitFiles(["x": "main"], message: "main", in: directory, runner: runner)
-            _ = try await runner.execute(["stash", "pop", "-q"], acceptedExitCodes: [1])
-
-            // 另有一个已暂存的改动，提交被拒绝只因为冲突
-            try Data("staged".utf8).write(to: directory.appending(path: "y"))
-            _ = try await runner.run(["add", "y"])
-        }
-
-        defer { closeOperationRepository(session, directory) }
-
-        session.commitSubject = "message"
-
-        #expect(session.conflictCount == 1)
-        #expect(session.context?.progress == nil)
-        #expect(session.showsCommitArea && !session.canCommit)
-    }
-}
-
-// MARK: - Steps
-
-extension RepositorySessionTests {
     /// 单个摘取：没有进度，冲突时隐藏提交区；采用我方后没有任何改动，仍用 Commit 收尾，不提供 Skip。
     private func singleCherryPick(_ session: RepositorySession, runner: GitRunner) async throws {
         _ = try await runner.execute(["cherry-pick", "side~1"], acceptedExitCodes: [1])
@@ -219,7 +226,10 @@ extension RepositorySessionTests {
 
         try await prepare(directory, runner)
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         session.display(location)
         await reload(session) { session.context != nil }
 

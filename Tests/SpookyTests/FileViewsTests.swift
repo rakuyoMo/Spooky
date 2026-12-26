@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -55,7 +56,10 @@ struct FileViewsTests {
         _ = try await runner.run(["commit", "-q", "-m", "first"])
         let first = try await RepositoryReferences(runner: runner).resolve("HEAD")
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         session.display(location)

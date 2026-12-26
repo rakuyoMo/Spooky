@@ -41,10 +41,18 @@ struct RepositoryHistoryTests {
 
         #expect(diff.diff?.files.count == 1)
         #expect(!(diff.diff?.files.first?.hunks.isEmpty ?? true))
+
+        // 不存在的完整对象哈希触发真实 Git 报错并透传为 `GitError`。
+        let missing = String(repeating: "0", count: 40)
+
+        await #expect(throws: GitError.self) {
+            try await history.page(roots: [missing])
+        }
     }
 
-    /// 验证 `HistoryCommit.parse` 与 `CommitFileChange.parse` 的 `RepositoryReadError` 错误映射。
-    @Test("HistoryCommit 与 CommitFileChange 的 RepositoryReadError 错误映射")
+    /// 验证 `HistoryCommit.parse`、`CommitFileChange.parse`、`RepositoryHistory.position`
+    /// 与 `HistoryQuery.hasInvalidPattern` 的错误映射与正则校验桥接。
+    @Test("历史解析、位置读取与正则校验错误映射")
     func malformed() throws {
         #expect(throws: RepositoryReadError.self) {
             try HistoryCommit.parse(Data("bad\0".utf8))
@@ -53,6 +61,18 @@ struct RepositoryHistoryTests {
         #expect(throws: RepositoryReadError.self) {
             try CommitFileChange.parse(Data("1\t2\tfile\0".utf8))
         }
+
+        let first = String(repeating: "a", count: 40)
+
+        #expect(throws: RepositoryReadError.malformedOutput("rev-list")) {
+            try RepositoryHistory.position(
+                of: first,
+                in: Data("\(first)\nwarning: refname is ambiguous\n".utf8)
+            )
+        }
+
+        #expect(!HistoryQuery(conditions: [.init(kind: .message, text: "a.c")]).hasInvalidPattern)
+        #expect(HistoryQuery(conditions: [.init(kind: .message, text: "x[")]).hasInvalidPattern)
     }
 
     /// 提取提交标题与正文时兼容 LF 与 CRLF，去掉首行后的空行与纯空白正文，保留段落内空行与缩进。

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -148,7 +149,10 @@ extension PullRequestCommentRulesTests {
                 token: "t"
             )
 
-            let session = RepositorySession(makeRunner: { _ in runner })
+            let session = RepositorySession(
+                makeRunner: { _ in runner },
+                engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+            )
             session.pullRequests.accounts = accounts
             session.pullRequests.load(runner: runner)
 

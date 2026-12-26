@@ -158,7 +158,10 @@ private struct WorktreeSessionFixture {
         let runner = try await FileViewsTests.initializeRepository(at: location)
         _ = try await runner.run(["commit", "--allow-empty", "-q", "-m", "root"])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         session.display(location)
         session.refresh(full: true)
         await session.waitForRefresh()

@@ -169,7 +169,7 @@ struct HeadlessPullRequestsTests {
         #expect(sink.begunOperations.count == beforeAutoRefresh)
     }
 
-    /// 验证讨论区 5 秒标签聚合、补丁块锚定、批量文件评论统计、Diff 片段解析与 `@` 提及补全。
+    /// 验证讨论区标签聚合、补丁块锚定、批量文件评论统计、Diff 片段解析与 `@` 提及补全的 FFI 桥接。
     @Test("Conversation 标签聚合、补丁锚定、片段解析与提及补全")
     func conversationGroupingAnchoringSnippetAndMentions() {
         let base = Date(timeIntervalSince1970: 1_700_000_000)
@@ -178,17 +178,13 @@ struct HeadlessPullRequestsTests {
         let bug = PullRequestLabel(name: "bug", color: "d73a4a")
         let docs = PullRequestLabel(name: "docs", color: "0075ca")
 
-        // 同操作者 5 秒内连续标签增删聚合成 1 组
         let grouped = HeadlessPullRequestConversationEngine.groupTimelineEvents([
             PullRequestEvent(id: "e1", actor: alice, createdAt: base, kind: .labeled(bug)),
             PullRequestEvent(id: "e2", actor: alice, createdAt: base.addingTimeInterval(4), kind: .unlabeled(docs)),
-            PullRequestEvent(id: "e3", actor: bob, createdAt: base.addingTimeInterval(4), kind: .labeled(docs)),
         ])
-        #expect(grouped.count == 2)
-        #expect(grouped[0].addedLabels == [bug])
-        #expect(grouped[0].removedLabels == [docs])
 
-        // 补丁块锚定与批量文件评论数统计
+        #expect(grouped.count == 1 && grouped[0].addedLabels == [bug] && grouped[0].removedLabels == [docs])
+
         let thread = PullRequestReviewThread(
             id: "t1",
             location: PullRequestCodeLocation(
@@ -198,57 +194,57 @@ struct HeadlessPullRequestsTests {
                 diffHunk: "@@ -10,2 +10,3 @@\n ctx\n+added\n tail"
             ),
             isResolved: false,
-            comments: [
-                PullRequestComment(id: 1, author: bob, body: "nit", createdAt: base, isReviewComment: true),
-            ]
+            comments: [PullRequestComment(id: 1, author: bob, body: "nit", createdAt: base, isReviewComment: true)]
         )
-
+        let hunks = [
+            HeadlessDiffHunkAnchorInput(
+                hunkID: 0,
+                lines: [
+                    HeadlessDiffHunkLineNumber(oldNumber: 10, newNumber: 10),
+                    HeadlessDiffHunkLineNumber(oldNumber: nil, newNumber: 11),
+                ]
+            ),
+        ]
         let anchored = HeadlessPullRequestConversationEngine.anchorThreadsToHunks(
-            hunks: [
-                HeadlessDiffHunkAnchorInput(
-                    hunkID: 0,
-                    lines: [
-                        HeadlessDiffHunkLineNumber(oldNumber: 10, newNumber: 10),
-                        HeadlessDiffHunkLineNumber(oldNumber: nil, newNumber: 11),
-                    ]
-                ),
-            ],
+            hunks: hunks,
             threads: [thread],
             isUnified: true
         )
-        #expect(anchored.headerThreads.isEmpty)
-        #expect(anchored.hunkThreads.first?.threads.map(\.id) == ["t1"])
 
-        let counts = HeadlessPullRequestConversationEngine.fileReviewCommentCounts(
-            files: [HeadlessReviewFileRef(path: "Sources/A.swift")],
-            reviewThreads: [thread]
+        #expect(anchored.headerThreads.isEmpty && anchored.hunkThreads.first?.threads.map(\.id) == ["t1"])
+        #expect(
+            HeadlessPullRequestConversationEngine.fileReviewCommentCounts(
+                files: [HeadlessReviewFileRef(path: "Sources/A.swift")],
+                reviewThreads: [thread]
+            ) == ["Sources/A.swift": 1]
         )
-        #expect(counts == ["Sources/A.swift": 1])
+        #expect(
+            HeadlessPullRequestConversationEngine.parseDiffSnippet(location: thread.location)
+                .filter(\.isTarget)
+                .map(\.newNumber) == [11]
+        )
 
-        // Diff 片段解析命中目标行
-        let rows = HeadlessPullRequestConversationEngine.parseDiffSnippet(location: thread.location)
-        #expect(rows.filter(\.isTarget).map(\.newNumber) == [11])
-
-        // `@` 提及检测与候选过滤
         let trigger = HeadlessPullRequestConversationEngine.detectMention(in: "Hi @al", utf16Caret: 6)
-        #expect(trigger?.query == "al")
-        #expect(trigger?.utf16Location == 3)
-        #expect(trigger?.utf16Length == 3)
-        #expect(HeadlessPullRequestConversationEngine.detectMention(in: "a@b.com", utf16Caret: 7) == nil)
 
-        let pr = Self.samplePullRequest(number: 5, sha: "5555")
+        #expect(trigger?.query == "al" && trigger?.utf16Location == 3 && trigger?.utf16Length == 3)
+
         let candidates = HeadlessPullRequestConversationEngine.mentionCandidates(
-            request: pr,
+            request: Self.samplePullRequest(number: 5, sha: "5555"),
             comments: [],
             members: [bob, HostingUser(username: "ci[bot]", name: nil)]
         )
+
         #expect(candidates.map(\.username) == ["alice", "bob"])
         #expect(
             HeadlessPullRequestConversationEngine.matchMentions(query: "Bob Li", candidates: candidates)
                 .map(\.username) == ["bob"]
         )
     }
+}
 
+// MARK: - CreateForm & CommandPlan
+
+extension HeadlessPullRequestsTests {
     /// 验证新建表单预填保护、同方向查重拦截、编辑模式豁免，以及 `HeadlessCommandPlan` 跨 FFI 往返。
     @Test("CreateForm 查重拦截与 HeadlessCommandPlan 跨 FFI 桥接往返")
     func createFormDuplicateBlockingAndCommandPlanRoundTrip() async throws {

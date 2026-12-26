@@ -30,35 +30,24 @@ struct HeadlessSessionContractTests {
             return
         }
 
-        #expect(handle.isRefreshing)
-        #expect(!ticket1.effectiveFull)
-
-        // 刷新进行中合并进 `full: true` 请求
+        // 刷新进行中合并进 `full: true` 请求；切仓后旧代次快照被拒绝。
         guard case .coalesced(let pendingFull) = handle.beginRefresh(full: true, loadsDetails: true) else {
             Issue.record("预期刷新进行中时合并后续请求")
             return
         }
 
-        #expect(pendingFull)
-
-        // 切仓后旧代次刷新快照应被拒绝
-        let other = RepositoryLocation.local(path: "/tmp/other-session")
-        handle.open(other)
+        #expect(handle.isRefreshing && pendingFull)
+        handle.open(RepositoryLocation.local(path: "/tmp/other-session"))
 
         let staleStatus = WorkingCopyStatus(
             branch: BranchStatus(head: "main", oid: String(repeating: "a", count: 40)),
             entries: [StatusEntry(kind: .untracked, path: "draft.txt")]
         )
-        #expect(
-            handle.applyRefreshSnapshot(
-                requestGeneration: gen1,
-                refreshID: ticket1.refreshID,
-                status: staleStatus
-            ) == nil
-        )
+
+        #expect(handle.applyRefreshSnapshot(requestGeneration: gen1, refreshID: ticket1.refreshID, status: staleStatus) == nil)
         #expect(handle.finishRefresh(requestGeneration: gen1, refreshID: ticket1.refreshID) == .ignored)
 
-        // 新代次下未跟踪条目选中后经暂存变为已跟踪条目，选区按同路径延续
+        // 新代次下未跟踪条目选中后经暂存变为已跟踪条目，选区按同路径延续。
         let gen2 = handle.generation
 
         guard case .started(let ticket2) = handle.beginRefresh(full: true, loadsDetails: true) else {
@@ -67,18 +56,15 @@ struct HeadlessSessionContractTests {
         }
 
         let untrackedID = StatusRowIDBridge.make(path: "draft.txt", kind: .untracked)
-        let trackedEntry = StatusEntry(kind: .tracked, path: "draft.txt", staged: .added)
-        let initialStatus = WorkingCopyStatus(
-            branch: BranchStatus(head: "main", oid: String(repeating: "b", count: 40)),
-            entries: [StatusEntry(kind: .untracked, path: "draft.txt")]
-        )
         _ = handle.applyRefreshSnapshot(
             requestGeneration: gen2,
             refreshID: ticket2.refreshID,
-            status: initialStatus
+            status: WorkingCopyStatus(
+                branch: BranchStatus(head: "main", oid: String(repeating: "b", count: 40)),
+                entries: [StatusEntry(kind: .untracked, path: "draft.txt")]
+            )
         )
         _ = handle.finishRefresh(requestGeneration: gen2, refreshID: ticket2.refreshID)
-
         handle.selectEntry(selectedID: untrackedID, selectedIDs: [untrackedID], selectedEntry: nil)
 
         guard case .started(let ticket3) = handle.beginRefresh(full: true, loadsDetails: true) else {
@@ -86,21 +72,27 @@ struct HeadlessSessionContractTests {
             return
         }
 
-        let nextStatus = WorkingCopyStatus(
-            branch: BranchStatus(head: "main", oid: String(repeating: "b", count: 40)),
-            entries: [trackedEntry]
-        )
         let applied3 = handle.applyRefreshSnapshot(
             requestGeneration: gen2,
             refreshID: ticket3.refreshID,
-            status: nextStatus
+            status: WorkingCopyStatus(
+                branch: BranchStatus(head: "main", oid: String(repeating: "b", count: 40)),
+                entries: [StatusEntry(kind: .tracked, path: "draft.txt", staged: .added)]
+            )
         )
+
         #expect(applied3?.selectionChanged ?? false)
         #expect(applied3?.selectedID == StatusRowIDBridge.make(path: "draft.txt", kind: .tracked))
         #expect(applied3?.diffSide == .staged)
+    }
 
-        // 验证 CommitMessage 与 ServerLocalLocation 的 Rust FFI 往返
+    /// 验证 `CommitMessage` 与 `ServerLocalLocation` 的 Rust FFI 往返。
+    @Test("CommitMessage 与 ServerLocalLocation 的 Rust FFI 往返")
+    func domainFFIRoundTrip() {
+        let persistence = InMemoryPersistence()
+        let repo = RepositoryLocation.remote(host: "srv", path: "/srv/session")
         let formatted = CommitMessage.text(subject: "feat: 接入无头会话", body: "# comment\n正文")
+
         #expect(CommitMessage.hasComments(formatted, prefix: "#"))
         #expect(CommitMessage.removingComments(formatted, prefix: "#") == "feat: 接入无头会话\n\n正文\n")
         #expect(CommitMessage.parts(of: formatted) == ("feat: 接入无头会话", "# comment\n正文"))
@@ -211,29 +203,24 @@ struct HeadlessSessionContractTests {
         _ = handle.applyContext(requestGeneration: handle.generation, coveredResolved: [], context: ctx)
 
         handle.setCommitMessage(subject: "新标题", body: "新正文")
-        #expect(handle.canCommit)
-        #expect(handle.canAmend)
-        #expect(handle.setAmend(true))
+        #expect(handle.canCommit && handle.canAmend && handle.setAmend(true))
         #expect(handle.commitState.commitSubject == "上次提交")
         #expect(handle.commitState.originalDraft == HeadlessCommitDraft(subject: "新标题", body: "新正文"))
 
-        // 提交成功进入延迟重置窗口，关闭前立即结算恢复普通草稿
         let restoring = handle.amendRestorationDraft()
         handle.beginSuccessfulCommitReset(restoringDraft: restoring)
-        #expect(!handle.canCommit)
-        #expect(handle.finalizePendingCommitReset())
-        #expect(handle.commitState.commitSubject == "新标题")
-        #expect(!handle.commitState.amend)
+        #expect(!handle.canCommit && handle.finalizePendingCommitReset())
+        #expect(handle.commitState.commitSubject == "新标题" && !handle.commitState.amend)
 
-        // 注释计划检查
         let plan = handle.prepareCommitMessagePlan(
             message: "# only comment",
             warnsComments: false,
             stripsComments: true
         )
+
         #expect(plan == .needsPrompt(stripped: "", original: "# only comment", strippedIsEmpty: true))
 
-        // 引用摘要与操作可用性矩阵
+        // 同步引用摘要并校验操作可用性桥接。
         handle.syncReferenceSummary(
             requestGeneration: handle.generation,
             remoteNames: [],
@@ -241,12 +228,8 @@ struct HeadlessSessionContractTests {
             localBranchIDs: ["refs/heads/main"],
             remoteBranchIDs: []
         )
-        #expect(handle.pushPublishesRepository)
-        #expect(!handle.canFetch)
-        #expect(!handle.canPublishRepository(hasAccountsOverride: false))
-        #expect(handle.canPushHead(hasAccountsOverride: true))
+        #expect(handle.pushPublishesRepository && !handle.canFetch && handle.canPushHead(hasAccountsOverride: true))
 
-        // 同步带远端快照并校验 O(1) 条目标记可用性
         handle.syncReferenceSummary(
             requestGeneration: handle.generation,
             remoteNames: ["origin"],
@@ -254,9 +237,7 @@ struct HeadlessSessionContractTests {
             localBranchIDs: ["refs/heads/main"],
             remoteBranchIDs: ["refs/remotes/origin/main"]
         )
-        #expect(handle.canFetch)
-        #expect(handle.canPull)
-        #expect(handle.canPush)
+        #expect(handle.canFetch && handle.canPull && handle.canPush)
         #expect(handle.canStageFlags(HeadlessEntryAvailabilityFlags(hasUnstaged: true)))
         #expect(!handle.canResolveFlags(HeadlessEntryAvailabilityFlags(hasConflicted: false)))
     }

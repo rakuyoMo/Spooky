@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SwiftUI
 import Testing
 import TestSupport
@@ -48,7 +49,10 @@ extension DiffSelectionSessionTests {
         defer { gate.release() }
 
         let runner = try gatedRunner(fixture, gate: gate, tools: tools)
-        let display = RepositorySession(makeRunner: { _ in runner })
+        let display = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         display.display(fixture.location)
         defer { display.close() }
 

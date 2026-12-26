@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SpookyDomain
 import Testing
 import TestSupport
 
@@ -149,7 +150,10 @@ extension OperationWiringTests {
         _ = try await runner.run(["config", "--local", "branch.main.remote", "origin"])
         _ = try await runner.run(["config", "--local", "branch.main.merge", "refs/heads/main"])
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         session.display(location)
         session.refresh(full: true)
 

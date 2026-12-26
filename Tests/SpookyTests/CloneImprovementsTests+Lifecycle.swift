@@ -23,7 +23,11 @@ extension CloneImprovementsTests {
 
         let wrapper = try Self.writeCloneGatedGitWrapper(in: root, gate: gate)
         let bookmarks = RepositoryBookmarks(persistence: InMemoryPersistence())
-        let coordinator = SpookyApplicationController(bookmarks: bookmarks, recentDocuments: .ignoring)
+        let coordinator = SpookyApplicationController(
+            bookmarks: bookmarks,
+            recentDocuments: .ignoring,
+            fileWatcher: NoopFileWatcher()
+        )
         coordinator.engine.transport.localSettings = LocalExecutionSettings(gitExecutable: wrapper.path)
 
         let window = coordinator.makeWindow()
@@ -80,7 +84,8 @@ extension CloneImprovementsTests {
         let persistence = InMemoryPersistence()
         let coordinator = SpookyApplicationController(
             bookmarks: RepositoryBookmarks(persistence: persistence),
-            recentDocuments: .ignoring
+            recentDocuments: .ignoring,
+            fileWatcher: NoopFileWatcher()
         )
         let remoteLocation = RepositoryLocation.remote(host: "staging", path: "/srv/team/app")
         let clone = RepositoryClone(url: "ssh://staging/srv/team/app.git", destination: remoteLocation)

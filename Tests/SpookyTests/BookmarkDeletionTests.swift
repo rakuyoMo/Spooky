@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SpookyDomain
 import Testing
 
 @testable import Spooky
@@ -39,8 +40,15 @@ struct BookmarkDeletionTests {
         let recorder = TrashRecorder()
 
         let bookmarks = RepositoryBookmarks(defaults: defaults)
-        let coordinator = SpookyApplicationController(bookmarks: bookmarks, recentDocuments: .ignoring)
-        let manager = RepositoryManagerController(bookmarks: bookmarks, session: RepositorySession())
+        let coordinator = SpookyApplicationController(
+            bookmarks: bookmarks,
+            recentDocuments: .ignoring,
+            fileWatcher: NoopFileWatcher()
+        )
+        let manager = RepositoryManagerController(
+            bookmarks: bookmarks,
+            session: RepositorySession(engine: coordinator.engine)
+        )
         manager.coordinator = coordinator
 
         // 克隆停在一个只接受连接、从不应答的本机端口上，不会自己结束

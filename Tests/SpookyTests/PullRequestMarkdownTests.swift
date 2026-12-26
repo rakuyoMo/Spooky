@@ -9,10 +9,25 @@ import Testing
 
 /// 评论与描述的正文按完整的 Markdown 显示：各种块与行内格式的字体、颜色、框与间距。
 struct PullRequestMarkdownTests {
+    /// 统一验证块级换行、HTML、分隔线、列表表格、Alerts、折叠块、数学公式、行内扩展、托管上下文链接及代码块着色渲染。
+    @Test("Markdown 块级、行内、上下文引用与代码块渲染")
+    @MainActor
+    func markdownRendering() async throws {
+        try Self.verifyLineBreaks()
+        try Self.verifyListsAndTable()
+        try Self.verifyAlertsDetailsMathBlockAndToc()
+        try Self.verifyRichInlineElementsAndFootnotes()
+        try Self.verifyContextAutolinksAndSanitization()
+        try await Self.verifyMarkdownCodeBlockHighlightingAndDiffBackground()
+    }
+}
+
+// MARK: - Steps
+
+extension PullRequestMarkdownTests {
     /// 不带空行的几行在原文里是同一段，显示时仍按行断开，行与行之间不留段落间距。
     /// `<div>` 容器块与 `---` 分隔线支持渲染，行内 HTML 只去掉标签。
-    @Test("换行、HTML 与分隔线")
-    func lineBreaks() throws {
+    private static func verifyLineBreaks() throws {
         let string = PullRequestMarkdown.convert("one\ntwo  \nthree\n\nnext")
 
         #expect(string.string == "one\ntwo\nthree\nnext")
@@ -30,8 +45,7 @@ struct PullRequestMarkdownTests {
     }
 
     /// 有序列表、嵌套无序列表、GFM 任务列表与 GFM / HTML 表格的样式与单元格边框检查。
-    @Test("列表、任务列表与表格")
-    func listsAndTable() throws {
+    private static func verifyListsAndTable() throws {
         let list = PullRequestMarkdown.convert(
             "3. three\n4. four\n   - nested\n\nafter\n\n- a\n- b"
         )
@@ -109,8 +123,7 @@ struct PullRequestMarkdownTests {
     }
 
     /// 核对 5 种 GFM Alerts、`<details><summary>` 折叠块、数学公式块及 GitLab `[[_TOC_]]`。
-    @Test("GFM Alerts、折叠块、块级数学公式与 TOC")
-    func alertsDetailsMathBlockAndToc() throws {
+    private static func verifyAlertsDetailsMathBlockAndToc() throws {
         let markdown = """
             [[_TOC_]]
 
@@ -198,8 +211,7 @@ struct PullRequestMarkdownTests {
     }
 
     /// 核对行内数学、Emoji 短码、颜色芯片、`<kbd>`、上下标、下划线、高亮及脚注。
-    @Test("行内富文本扩展元素与脚注")
-    func richInlineElementsAndFootnotes() throws {
+    private static func verifyRichInlineElementsAndFootnotes() throws {
         let markdown = """
             Emoji :rocket: color `#112233` key <kbd>⌘K</kbd> math $x^2$ sub ~0~ sup ^2^ <u>under</u> <mark>hi</mark>[^fn1]
 
@@ -241,8 +253,7 @@ struct PullRequestMarkdownTests {
     }
 
     /// 核对 `PullRequestMarkdown.context(for:)` 的 GitHub / GitLab 自动引用链接与危险脚本清洗。
-    @Test("托管上下文自动引用链接与危险内容过滤")
-    func contextAutolinksAndSanitization() throws {
+    private static func verifyContextAutolinksAndSanitization() throws {
         let githubInstance = HostingInstance.github
         let githubPR = Self.pullRequest(instance: githubInstance, project: "owner/repo")
         let githubContext = PullRequestMarkdown.context(for: githubPR)
@@ -280,15 +291,10 @@ struct PullRequestMarkdownTests {
         #expect(glMRURL.absoluteString == "https://gitlab.example.com/group/project/-/merge_requests/456")
         #expect(glUserURL.absoluteString == "https://gitlab.example.com/bob")
     }
-}
 
-// MARK: - Code Block Rendering
-
-extension PullRequestMarkdownTests {
     /// 验证 Swift 与 `diff` 代码块的语法着色片段、富文本渲染、增删行底色以及 `NSHostingView` 排版渲染。
-    @Test("PR Markdown 代码块语法着色与 diff 增删底色")
     @MainActor
-    func markdownCodeBlockHighlightingAndDiffBackground() async throws {
+    private static func verifyMarkdownCodeBlockHighlightingAndDiffBackground() async throws {
         _ = NSApplication.shared
 
         let theme = TextTheme.builtin[0]

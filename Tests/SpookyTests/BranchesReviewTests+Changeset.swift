@@ -132,7 +132,10 @@ extension BranchesReviewTests {
         let featureID = String(decoding: try await runner.run(["rev-parse", "feature"]), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let session = RepositorySession(makeRunner: { _ in runner })
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
         defer { session.close() }
 
         let comparison = RevisionComparisonState()

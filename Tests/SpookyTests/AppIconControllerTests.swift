@@ -15,56 +15,22 @@ import UniformTypeIdentifiers
 /// 其它组用系统已按样式处理过的壳 App 图标、指示灯不亮。
 /// ⌘Tab 与访达只认包里的图标，其它组要写成自定义图标、默认的一组清掉；写入在后台按顺序进行，主线程不等，
 /// 写不进去时偏好保持原来的组。关于窗口显示控制器记下的图标，换组后不用重新打开就跟着换。
-@Suite(.serialized)
 @MainActor
 struct AppIconControllerTests {
     /// 测试里临时 App 包的 Bundle ID，与 Spooky 自身的不同。
     private static let testBundleIdentifier = "com.rakuyo.spooky.tests.appicon"
 
-    /// 组、样式、外观与连接状态决定深浅、运行时图标与自定义图标；
-    /// 自定义图标的数据在写原图时就是该组默认图标的文件，否则是合成的一版。
-    @Test("组、样式、深浅外观与连接状态决定换上的图标")
-    func variantFollowsGroupStyleAndConnection() async {
+    /// 在单一独立子进程中依次核对原生图标变体、偏好回退、自定义图标读写、后台排队与启动重启 Dock 行为。
+    @Test("原生图标变体、偏好回退、自定义图标读写、后台排队与启动 Dock 联动")
+    func appIconControllerChecks() async {
         await #expect(processExitsWith: .success) {
-            try await AppIconControllerTests().checkVariantFollowsGroupStyleAndConnection()
-        }
-    }
+            let tests = AppIconControllerTests()
 
-    /// 偏好里没有记录或记录无法识别时为默认的一组；所选的组不是 Reset User Defaults 保留的数据，
-    /// Reset 与 Clear 之后控制器都回到默认的一组，清掉 App 包的自定义图标，并重启 Dock。
-    @Test("偏好缺省与不认识的值为默认的一组，Reset / Clear 之后回到默认的一组")
-    func preferenceFallsBackToDefaultGroup() async {
-        await #expect(processExitsWith: .success) {
-            try await AppIconControllerTests().checkPreferenceFallsBackToDefaultGroup()
-        }
-    }
-
-    /// 自定义图标写进包的根目录、清除时删掉；只读的包写不进去，换组失败时组、偏好与图标都保持原来的组。
-    /// 换组写完重启 Dock 一次，写入失败或选的就是当前的组时不重启。
-    @Test("写入与清除 App 包的自定义图标，写不进去时换组失败")
-    func writesAndClearsCustomIcon() async {
-        await #expect(processExitsWith: .success) {
-            try await AppIconControllerTests().checkWritesAndClearsCustomIcon()
-        }
-    }
-
-    /// 写入在后台排队，系统询问权限这类写入卡住的情形下主线程照常往下走；
-    /// 写入按排队的顺序完成，Reset 之前发出、之后才写完的换组不把组存回偏好；
-    /// 几次请求先后排队时，等全部写完、包上有没有自定义图标与之前不同时才重启一次 Dock。
-    /// 关于窗口的图标随换组更新，交还包里的默认图标时是系统给出的包图标。
-    @Test("自定义图标在后台按顺序写入，主线程不等；Reset 之前发出的换组不覆盖 Reset 的结果")
-    func writesInBackgroundInOrder() async {
-        await #expect(processExitsWith: .success) {
-            try await AppIconControllerTests().checkWritesInBackgroundInOrder()
-        }
-    }
-
-    /// 启动时包上原本没有自定义图标、这次写了进去（如更新后第一次启动），固定在 Dock 里的格子显示的组不对，重启 Dock；
-    /// 选着默认的一组启动、包上已是所选的组的平常启动与样式变化后的重写都不重启。
-    @Test("启动时写进了自定义图标才重启 Dock，平常启动与样式变化的重写不重启")
-    func startupRestartsDockWhenCustomIconAppears() async {
-        await #expect(processExitsWith: .success) {
-            try await AppIconControllerTests().checkStartupRestartsDockWhenCustomIconAppears()
+            try await tests.checkVariantFollowsGroupStyleAndConnection()
+            try await tests.checkPreferenceFallsBackToDefaultGroup()
+            try await tests.checkWritesAndClearsCustomIcon()
+            try await tests.checkWritesInBackgroundInOrder()
+            try await tests.checkStartupRestartsDockWhenCustomIconAppears()
         }
     }
 }
