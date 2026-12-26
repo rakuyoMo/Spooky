@@ -109,40 +109,52 @@ impl CustomToolbarButtonEngine {
             .cloned()
     }
 
-    /// 保存按钮：已有的原位替换，新的追加到末尾并广播事件。
+    /// 保存按钮：在存储写锁内基于最新按钮列表原位替换或追加到末尾并广播事件。
     pub fn save(&self, button: CustomToolbarButton) {
         {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
 
-            if let Some(existing) = guard
-                .iter_mut()
-                .find(|item| item.id.eq_ignore_ascii_case(&button.id))
-            {
-                *existing = button;
-            } else {
-                guard.push(button);
-            }
+            self.persistence.update_data(Self::KEY, &mut |current| {
+                let mut latest = Self::decode_slice(current);
 
-            Self::encode_into(self.persistence.as_ref(), &guard);
+                if let Some(existing) = latest
+                    .iter_mut()
+                    .find(|item| item.id.eq_ignore_ascii_case(&button.id))
+                {
+                    *existing = button.clone();
+                } else {
+                    latest.push(button.clone());
+                }
+
+                *guard = latest.clone();
+                serde_json::to_vec(&latest).ok()
+            });
         }
 
         self.emit_changed();
     }
 
-    /// 删除指定标识的按钮并广播事件。
+    /// 删除指定标识的按钮：在存储写锁内基于最新列表移除并广播事件。
     pub fn remove(&self, id: &str) {
-        let removed = {
-            let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
-            let before = guard.len();
-            guard.retain(|item| !item.id.eq_ignore_ascii_case(id));
+        let mut removed = false;
 
-            if guard.len() == before {
-                false
-            } else {
-                Self::encode_into(self.persistence.as_ref(), &guard);
-                true
-            }
-        };
+        {
+            let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
+
+            self.persistence.update_data(Self::KEY, &mut |current| {
+                let mut latest = Self::decode_slice(current);
+                let before = latest.len();
+                latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
+                *guard = latest.clone();
+
+                if latest.len() == before {
+                    None
+                } else {
+                    removed = true;
+                    serde_json::to_vec(&latest).ok()
+                }
+            });
+        }
 
         if removed {
             self.emit_changed();
@@ -173,17 +185,14 @@ impl CustomToolbarButtonEngine {
 
     /// 从持久化端口解码按钮数组。
     fn decode_from(persistence: &dyn PersistencePort) -> Vec<CustomToolbarButton> {
-        persistence
-            .data(Self::KEY)
-            .and_then(|bytes| serde_json::from_slice::<Vec<CustomToolbarButton>>(&bytes).ok())
-            .unwrap_or_default()
+        Self::decode_slice(persistence.data(Self::KEY).as_deref())
     }
 
-    /// 将按钮数组序列化并写回持久化端口。
-    fn encode_into(persistence: &dyn PersistencePort, buttons: &[CustomToolbarButton]) {
-        if let Ok(bytes) = serde_json::to_vec(buttons) {
-            persistence.set_data(Self::KEY, bytes);
-        }
+    /// 从原始 JSON 字节切片解码按钮数组。
+    fn decode_slice(bytes: Option<&[u8]>) -> Vec<CustomToolbarButton> {
+        bytes
+            .and_then(|raw| serde_json::from_slice::<Vec<CustomToolbarButton>>(raw).ok())
+            .unwrap_or_default()
     }
 
     /// 向事件总线广播按钮变更通知。

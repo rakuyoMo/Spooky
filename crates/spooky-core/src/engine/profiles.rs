@@ -101,47 +101,66 @@ impl UserProfilesEngine {
         Self::find_duplicate(profile, &guard)
     }
 
-    /// 保存档案：校验无重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件。
+    /// 保存档案：在存储写锁内基于最新持久化列表校验重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件。
     pub fn save(&self, mut profile: UserProfile) -> Result<UserProfile, UserProfileDuplicate> {
+        let mut outcome: Result<UserProfile, UserProfileDuplicate> =
+            Err(UserProfileDuplicate::Title);
+
         {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
 
-            if let Some(duplicate) = Self::find_duplicate(&profile, &guard) {
-                return Err(duplicate);
-            }
+            self.persistence.update_data(Self::KEY, &mut |current| {
+                let mut latest = Self::decode_slice(current);
 
-            profile.title = trim_whitespaces(&profile.title).to_owned();
+                if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
+                    *guard = latest;
+                    outcome = Err(duplicate);
+                    return None;
+                }
 
-            if let Some(existing) = guard
-                .iter_mut()
-                .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
-            {
-                *existing = profile.clone();
-            } else {
-                guard.push(profile.clone());
-            }
+                profile.title = trim_whitespaces(&profile.title).to_owned();
 
-            Self::encode_into(self.persistence.as_ref(), &guard);
+                if let Some(existing) = latest
+                    .iter_mut()
+                    .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
+                {
+                    *existing = profile.clone();
+                } else {
+                    latest.push(profile.clone());
+                }
+
+                *guard = latest.clone();
+                outcome = Ok(profile.clone());
+                serde_json::to_vec(&latest).ok()
+            });
         }
 
+        let saved = outcome?;
         self.emit_changed();
-        Ok(profile)
+        Ok(saved)
     }
 
-    /// 删除指定标识的身份档案；仅影响档案列表，不改仓库配置。
+    /// 删除指定标识的身份档案；在存储写锁内基于最新列表移除，仅影响档案列表，不改仓库配置。
     pub fn delete(&self, id: &str) {
-        let removed = {
-            let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
-            let before = guard.len();
-            guard.retain(|item| !item.id.eq_ignore_ascii_case(id));
+        let mut removed = false;
 
-            if guard.len() == before {
-                false
-            } else {
-                Self::encode_into(self.persistence.as_ref(), &guard);
-                true
-            }
-        };
+        {
+            let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
+
+            self.persistence.update_data(Self::KEY, &mut |current| {
+                let mut latest = Self::decode_slice(current);
+                let before = latest.len();
+                latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
+                *guard = latest.clone();
+
+                if latest.len() == before {
+                    None
+                } else {
+                    removed = true;
+                    serde_json::to_vec(&latest).ok()
+                }
+            });
+        }
 
         if removed {
             self.emit_changed();
@@ -197,17 +216,14 @@ impl UserProfilesEngine {
 
     /// 从持久化端口解码档案数组。
     fn decode_from(persistence: &dyn PersistencePort) -> Vec<UserProfile> {
-        persistence
-            .data(Self::KEY)
-            .and_then(|bytes| serde_json::from_slice::<Vec<UserProfile>>(&bytes).ok())
-            .unwrap_or_default()
+        Self::decode_slice(persistence.data(Self::KEY).as_deref())
     }
 
-    /// 将档案数组序列化并写回持久化端口。
-    fn encode_into(persistence: &dyn PersistencePort, profiles: &[UserProfile]) {
-        if let Ok(bytes) = serde_json::to_vec(profiles) {
-            persistence.set_data(Self::KEY, bytes);
-        }
+    /// 从原始 JSON 字节切片解码档案数组。
+    fn decode_slice(bytes: Option<&[u8]>) -> Vec<UserProfile> {
+        bytes
+            .and_then(|raw| serde_json::from_slice::<Vec<UserProfile>>(raw).ok())
+            .unwrap_or_default()
     }
 
     /// 向事件总线广播档案变更事件。

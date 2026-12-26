@@ -422,23 +422,28 @@ impl BookmarkEngine {
         let (id, event) = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            if let Some(existing) = find_bookmark_by_location(&guard.items, &location) {
-                return existing.id.clone();
-            }
+            let (id, changed) = self.update_items_locked(&mut guard, |items| {
+                if let Some(existing) = find_bookmark_by_location(items, &location) {
+                    return ((existing.id.clone(), false), false);
+                }
 
-            let bookmark = Bookmark::repository(location);
-            let id = bookmark.id.clone();
-            Self::insert_locked(&mut guard, vec![bookmark], into_folder, at_index);
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
+                let bookmark = Bookmark::repository(location);
+                let id = bookmark.id.clone();
+                Self::insert_into(items, vec![bookmark], into_folder, at_index);
+                ((id, true), true)
+            });
 
-            let event = CoreEngineEvent::BookmarksUpdated {
+            let event = changed.then_some(CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
                 missing_count: guard.missing.len(),
-            };
+            });
             (id, event)
         };
 
-        self.emit(event);
+        if let Some(event) = event {
+            self.emit(event);
+        }
+
         id
     }
 
@@ -451,10 +456,13 @@ impl BookmarkEngine {
     ) -> String {
         let (id, event) = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
-            let bookmark = Bookmark::folder(name);
-            let id = bookmark.id.clone();
-            Self::insert_locked(&mut guard, vec![bookmark], into_folder, at_index);
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
+
+            let id = self.update_items_locked(&mut guard, |items| {
+                let bookmark = Bookmark::folder(name);
+                let id = bookmark.id.clone();
+                Self::insert_into(items, vec![bookmark], into_folder, at_index);
+                (id, true)
+            });
 
             let event = CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -474,23 +482,26 @@ impl BookmarkEngine {
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            let target_id =
-                if let Some(existing) = find_bookmark_by_location(&guard.items, &location) {
+            self.update_items_locked(&mut guard, |items| {
+                let target_id = if let Some(existing) = find_bookmark_by_location(items, &location)
+                {
                     existing.id.clone()
                 } else {
                     let bookmark = Bookmark::repository(location.clone());
                     let id = bookmark.id.clone();
-                    Self::insert_locked(&mut guard, vec![bookmark], None, None);
+                    Self::insert_into(items, vec![bookmark], None, None);
                     id
                 };
 
-            update_bookmark(&mut guard.items, &target_id, |bookmark| {
-                bookmark.last_opened = Some(opened_at);
+                update_bookmark(items, &target_id, |bookmark| {
+                    bookmark.last_opened = Some(opened_at);
+                });
+
+                ((), true)
             });
 
             guard.missing.remove(&location);
             guard.directory_gone.remove(&location);
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -514,29 +525,35 @@ impl BookmarkEngine {
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            if find_bookmark_by_location(&guard.items, to_canonical).is_some() {
-                return;
-            }
-
-            let Some(original_id) =
-                find_bookmark_by_location(&guard.items, location).map(|b| b.id.clone())
-            else {
-                return;
-            };
-
-            let default_name = location.leaf_name().to_owned();
-            let canonical_name = to_canonical.leaf_name().to_owned();
-
-            update_bookmark(&mut guard.items, &original_id, |bookmark| {
-                bookmark.location = Some(to_canonical.clone());
-
-                // 用户未改过的默认名称随新位置更新。
-                if bookmark.name == default_name {
-                    bookmark.name = canonical_name.clone();
+            let changed = self.update_items_locked(&mut guard, |items| {
+                if find_bookmark_by_location(items, to_canonical).is_some() {
+                    return (false, false);
                 }
+
+                let Some(original_id) =
+                    find_bookmark_by_location(items, location).map(|b| b.id.clone())
+                else {
+                    return (false, false);
+                };
+
+                let default_name = location.leaf_name().to_owned();
+                let canonical_name = to_canonical.leaf_name().to_owned();
+
+                update_bookmark(items, &original_id, |bookmark| {
+                    bookmark.location = Some(to_canonical.clone());
+
+                    // 用户未改过的默认名称随新位置更新。
+                    if bookmark.name == default_name {
+                        bookmark.name = canonical_name.clone();
+                    }
+                });
+
+                (true, true)
             });
 
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
+            if !changed {
+                return;
+            }
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -558,15 +575,21 @@ impl BookmarkEngine {
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            if find_bookmark(&guard.items, id).is_none() {
-                return;
-            }
+            let changed = self.update_items_locked(&mut guard, |items| {
+                if find_bookmark(items, id).is_none() {
+                    return (false, false);
+                }
 
-            update_bookmark(&mut guard.items, id, |bookmark| {
-                bookmark.name = trimmed.to_owned();
+                update_bookmark(items, id, |bookmark| {
+                    bookmark.name = trimmed.to_owned();
+                });
+
+                (true, true)
             });
 
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
+            if !changed {
+                return;
+            }
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -593,28 +616,34 @@ impl BookmarkEngine {
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            if !Self::can_move_in(&guard.items, ids, into_folder) {
-                return;
-            }
+            let changed = self.update_items_locked(&mut guard, |items| {
+                if !Self::can_move_in(items, ids, into_folder) {
+                    return (false, false);
+                }
 
-            let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
-            let siblings = children_of(&guard.items, into_folder);
-            let target = at_index.unwrap_or(siblings.len()).min(siblings.len());
+                let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let siblings = children_of(items, into_folder);
+                let target = at_index.unwrap_or(siblings.len()).min(siblings.len());
 
-            // 插入位置前面被移走的同级书签要扣掉，否则会往后错位。
-            let shift = siblings[..target]
-                .iter()
-                .filter(|item| moving.contains(item.id.as_str()))
-                .count();
+                // 插入位置前面被移走的同级书签要扣掉，否则会往后错位。
+                let shift = siblings[..target]
+                    .iter()
+                    .filter(|item| moving.contains(item.id.as_str()))
+                    .count();
 
-            let removed = remove_bookmarks(&mut guard.items, &moving);
+                let removed = remove_bookmarks(items, &moving);
 
-            update_children_of(&mut guard.items, into_folder, |children| {
-                let insert_at = target.saturating_sub(shift).min(children.len());
-                children.splice(insert_at..insert_at, removed);
+                update_children_of(items, into_folder, |children| {
+                    let insert_at = target.saturating_sub(shift).min(children.len());
+                    children.splice(insert_at..insert_at, removed);
+                });
+
+                (true, true)
             });
 
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
+            if !changed {
+                return;
+            }
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -629,14 +658,16 @@ impl BookmarkEngine {
     pub fn delete(&self, ids: &[String]) {
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
-            let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
-            let removed = remove_bookmarks(&mut guard.items, &id_set);
 
-            if removed.is_empty() {
+            let changed = self.update_items_locked(&mut guard, |items| {
+                let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let removed = remove_bookmarks(items, &id_set);
+                (!removed.is_empty(), !removed.is_empty())
+            });
+
+            if !changed {
                 return;
             }
-
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -652,13 +683,15 @@ impl BookmarkEngine {
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            update_children_of(&mut guard.items, of_folder, |children| {
-                children.sort_by(|left, right| {
-                    natural_cmp(&left.display_name(), &right.display_name())
+            self.update_items_locked(&mut guard, |items| {
+                update_children_of(items, of_folder, |children| {
+                    children.sort_by(|left, right| {
+                        natural_cmp(&left.display_name(), &right.display_name())
+                    });
                 });
-            });
 
-            Self::save_and_prune_locked(self.persistence.as_ref(), &mut guard);
+                ((), true)
+            });
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -749,9 +782,9 @@ impl BookmarkEngine {
         target_depth.saturating_add(moving_folder_depth) <= Self::MAX_FOLDER_DEPTH
     }
 
-    /// 在持锁状态下插入书签到目标文件夹的指定索引；目标不存在或超出最大嵌套深度时落到最外层末尾。
-    fn insert_locked(
-        guard: &mut BookmarkState,
+    /// 在给定书签树上插入节点到目标文件夹的指定索引；目标不存在或超出最大嵌套深度时落到最外层末尾。
+    fn insert_into(
+        items: &mut Vec<Bookmark>,
         bookmarks: Vec<Bookmark>,
         into_folder: Option<&str>,
         at_index: Option<usize>,
@@ -763,8 +796,8 @@ impl BookmarkEngine {
             .unwrap_or(0);
 
         let valid_folder = into_folder.filter(|id| {
-            find_bookmark(&guard.items, id).is_some_and(|b| b.is_folder())
-                && folder_depth_of(&guard.items, id).is_some_and(|depth| {
+            find_bookmark(items, id).is_some_and(|b| b.is_folder())
+                && folder_depth_of(items, id).is_some_and(|depth| {
                     depth.saturating_add(inserted_folder_depth) <= Self::MAX_FOLDER_DEPTH
                 })
         });
@@ -774,15 +807,42 @@ impl BookmarkEngine {
             None
         };
 
-        update_children_of(&mut guard.items, valid_folder, |children| {
+        update_children_of(items, valid_folder, |children| {
             let index = position.unwrap_or(children.len()).min(children.len());
             children.splice(index..index, bookmarks);
         });
     }
 
-    /// 将书签树写回持久化端口，并清理已删除仓库的失效标记。
-    fn save_and_prune_locked(persistence: &dyn PersistencePort, guard: &mut BookmarkState) {
-        Self::write_items(persistence, &guard.items);
+    /// 在持久化写锁内基于最新书签树执行变更，同步内存状态并清理已删除仓库的失效标记。
+    fn update_items_locked<R>(
+        &self,
+        guard: &mut BookmarkState,
+        mutate: impl FnOnce(&mut Vec<Bookmark>) -> (R, bool),
+    ) -> R {
+        let mut mutate = Some(mutate);
+        let mut outcome: Option<R> = None;
+
+        self.persistence.update_data(Self::KEY, &mut |current| {
+            let mut latest = current.and_then(decode_bookmarks_json).unwrap_or_default();
+
+            let (value, changed) = mutate.take().expect("bookmark mutator runs once")(&mut latest);
+            outcome = Some(value);
+
+            Self::sync_and_prune_locked(guard, latest);
+
+            if changed {
+                serde_json::to_vec(&guard.items).ok()
+            } else {
+                None
+            }
+        });
+
+        outcome.expect("persistence update_data must invoke mutator")
+    }
+
+    /// 将最新书签树同步到内存状态并裁剪已移除仓库的失效标记。
+    fn sync_and_prune_locked(guard: &mut BookmarkState, latest: Vec<Bookmark>) {
+        guard.items = latest;
 
         let mut repos = Vec::new();
         collect_repositories(&guard.items, &mut repos);

@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 use super::settings::EngineSettings;
 use super::wire::EngineRepositoryLocation;
 
+/// 在持久化存储写锁内原子更新二进制键值的回调类型。
+pub type DataUpdateMutator<'a> = &'a mut dyn FnMut(Option<&[u8]>) -> Option<Vec<u8>>;
+
 /// 跨平台键值存储与数据目录端口：供无头引擎读写用户数据与核心运行配置，底层落盘格式由宿主平台适配器实现。
 pub trait PersistencePort: Send + Sync + 'static {
     /// 应用数据根目录（如 macOS 上的 `Application Support/Spooky`）。
@@ -103,6 +106,16 @@ pub trait PersistencePort: Send + Sync + 'static {
 
     /// 移除指定键。
     fn remove_object(&self, key: &str);
+
+    /// 在存储写锁内原子读取指定二进制键的最新已持久化值，经 `mutator` 计算新值并落盘；
+    /// 返回 `None` 表示无需落盘。非文件存储默认直接读写当前端口。
+    fn update_data(&self, key: &str, mutator: DataUpdateMutator<'_>) {
+        let current = self.data(key);
+
+        if let Some(next) = mutator(current.as_deref()) {
+            self.set_data(key, next);
+        }
+    }
 }
 
 /// 凭据存储操作失败原因，对齐 Swift `KeychainError`。
@@ -597,6 +610,19 @@ impl PersistencePort for InMemoryPersistence {
             .lock()
             .expect("persistence lock poisoned")
             .remove(key);
+    }
+
+    fn update_data(&self, key: &str, mutator: DataUpdateMutator<'_>) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let current = match guard.get(key) {
+            Some(StoredValue::Data(value)) => Some(value.as_slice()),
+            _ => None,
+        };
+
+        if let Some(next) = mutator(current) {
+            guard.insert(key.to_owned(), StoredValue::Data(next));
+        }
     }
 }
 

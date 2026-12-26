@@ -141,58 +141,65 @@ for _, archive_path, stored_key in matches:
 PY
 }
 
-# 将已完整解压的暂存目录树以同卷重命名合并安装到目标基准目录，避免大目录拷贝开销。
+# 将已完整解压的暂存目录树以同卷重命名合并安装到目标基准目录；任一步失败或被信号中断时按操作日志逆序回滚，避免残留半成品或丢失原文件。
 install_extracted_tree() {
     local src_dir="$1"
     local dst_dir="$2"
+    local backup_dir="$3"
 
-    python3 - "$src_dir" "$dst_dir" <<'PY'
+    python3 - "$src_dir" "$dst_dir" "$backup_dir" <<'PY'
 import os
-import shutil
+import signal
 import stat
 import sys
 
-src_root, dst_root = sys.argv[1], sys.argv[2]
+src_root, dst_root, backup_root = sys.argv[1], sys.argv[2], sys.argv[3]
+journal = []
+backup_counter = 0
 
 
-def ensure_writable_tree(root):
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+def handle_termination(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, handle_termination)
+signal.signal(signal.SIGINT, handle_termination)
+
+
+def rollback():
+    for entry in reversed(journal):
+        kind = entry[0]
+
         try:
-            st = os.lstat(dirpath)
-            if not stat.S_ISLNK(st.st_mode):
-                os.chmod(dirpath, st.st_mode | stat.S_IWUSR | stat.S_IXUSR)
-        except OSError:
-            pass
-
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            try:
-                st = os.lstat(path)
-                if not stat.S_ISLNK(st.st_mode):
-                    os.chmod(path, st.st_mode | stat.S_IWUSR)
-            except OSError:
-                pass
-
-
-def remove_path(target):
-    if os.path.isdir(target) and not os.path.islink(target):
-        ensure_writable_tree(target)
-        shutil.rmtree(target)
-    else:
-        try:
-            os.unlink(target)
-        except PermissionError:
-            parent = os.path.dirname(target)
-            os.chmod(parent, os.stat(parent).st_mode | stat.S_IWUSR)
-            os.unlink(target)
+            if kind == "rmdir":
+                os.makedirs(entry[1], exist_ok=True)
+            elif kind == "moved_new":
+                _, dst_path, src_path = entry
+                if os.path.lexists(dst_path):
+                    os.rename(dst_path, src_path)
+            elif kind == "backed_up":
+                _, dst_path, backup_path = entry
+                if os.path.lexists(backup_path) and not os.path.lexists(dst_path):
+                    os.rename(backup_path, dst_path)
+            elif kind == "replaced":
+                _, dst_path, src_path, backup_path = entry
+                if os.path.lexists(dst_path):
+                    os.rename(dst_path, src_path)
+                if os.path.lexists(backup_path):
+                    os.rename(backup_path, dst_path)
+        except OSError as err:
+            print(f"警告：回滚本地缓存条目失败（{entry[1]}）：{err}", file=sys.stderr)
 
 
 def install_tree(src, dst):
+    global backup_counter
+
     for entry in os.scandir(src):
         target = os.path.join(dst, entry.name)
 
         if not os.path.lexists(target):
             os.rename(entry.path, target)
+            journal.append(("moved_new", target, entry.path))
             continue
 
         if (
@@ -209,26 +216,44 @@ def install_tree(src, dst):
 
             install_tree(entry.path, target)
             os.rmdir(entry.path)
+            journal.append(("rmdir", entry.path))
         else:
-            remove_path(target)
+            backup_path = os.path.join(backup_root, f"item-{backup_counter}")
+            backup_counter += 1
+
+            os.rename(target, backup_path)
+            journal.append(("backed_up", target, backup_path))
+
             os.rename(entry.path, target)
+            journal[-1] = ("replaced", target, entry.path, backup_path)
 
 
-install_tree(src_root, dst_root)
+try:
+    install_tree(src_root, dst_root)
+except BaseException as err:
+    rollback()
+
+    if isinstance(err, Exception):
+        print(f"警告：本地缓存安装失败并已回滚：{err}", file=sys.stderr)
+        sys.exit(1)
+
+    raise
 PY
 }
 
-# 在目标目录同卷隔离暂存目录完整解压归档，验证成功后再安装到目标目录；失败时清理暂存目录与损坏归档，不污染目标目录。
+# 在目标目录同卷隔离暂存目录完整解压归档，验证成功后再带回滚保护安装到目标目录；失败时清理暂存与备份目录，不污染目标目录。
 extract_archive() {
     local archive_path="$1"
     local base_dir="$2"
     local display_key="$3"
     local staging_dir
+    local backup_dir
     local extracted=false
 
     mkdir -p "$base_dir"
     staging_dir="$(mktemp -d "$base_dir/.spooky-cache-stage.XXXXXX")"
-    active_tmp_dirs+=("$staging_dir")
+    backup_dir="$(mktemp -d "$base_dir/.spooky-cache-backup.XXXXXX")"
+    active_tmp_dirs+=("$staging_dir" "$backup_dir")
 
     if [[ "$use_zstd" == true ]]; then
         if zstd -dc -T0 "$archive_path" | tar -C "$staging_dir" -xpf -; then
@@ -241,21 +266,22 @@ extract_archive() {
     fi
 
     if [[ "$extracted" != true ]]; then
-        chmod -R u+w "$staging_dir" 2>/dev/null || true
-        rm -rf "$staging_dir"
+        chmod -R u+w "$staging_dir" "$backup_dir" 2>/dev/null || true
+        rm -rf "$staging_dir" "$backup_dir"
         echo "警告：本地缓存归档损坏或解压失败，已自动移除 ${display_key}" >&2
         rm -f "$archive_path" "${archive_path%"$archive_ext"}.key"
         return 1
     fi
 
-    if ! install_extracted_tree "$staging_dir" "$base_dir"; then
-        chmod -R u+w "$staging_dir" 2>/dev/null || true
-        rm -rf "$staging_dir"
-        echo "警告：本地缓存安装到目标目录失败，已放弃恢复 ${display_key}" >&2
+    if ! install_extracted_tree "$staging_dir" "$base_dir" "$backup_dir"; then
+        chmod -R u+w "$staging_dir" "$backup_dir" 2>/dev/null || true
+        rm -rf "$staging_dir" "$backup_dir"
+        echo "警告：本地缓存安装到目标目录失败，已回滚并放弃恢复 ${display_key}" >&2
         return 1
     fi
 
-    rm -rf "$staging_dir"
+    chmod -R u+w "$staging_dir" "$backup_dir" 2>/dev/null || true
+    rm -rf "$staging_dir" "$backup_dir"
     return 0
 }
 

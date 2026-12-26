@@ -2179,6 +2179,113 @@ fn hosting_accounts_blocks_renewal_when_removed_or_replaced_before_slot_registra
         .expect("decode fresh token");
         assert_eq!(stored.access_token, "fresh_after_reauth");
         assert_eq!(stored.refresh_token.as_deref(), Some("fresh_rt"));
+
+        // 3. 请求 A 读取旧令牌后、登记续期前暂停；请求 B 自动续期并轮换刷新令牌后，A 必须重读新令牌而非重复续期。
+        struct RotatingRenewer {
+            calls: AtomicUsize,
+            fresh_expires_at: f64,
+        }
+
+        impl OAuthRenewer for RotatingRenewer {
+            fn renew(
+                &self,
+                _instance: HostingInstance,
+                refresh_token: String,
+                _cancel: CancelToken,
+            ) -> Pin<Box<dyn Future<Output = Result<OAuthToken, HostingError>> + Send>>
+            {
+                let attempt = self.calls.fetch_add(1, Ordering::SeqCst);
+                let fresh_expires_at = self.fresh_expires_at;
+
+                Box::pin(async move {
+                    if attempt == 0 && refresh_token == "rotating_old_rt" {
+                        Ok(OAuthToken {
+                            access_token: "fresh_after_auto_renew".to_owned(),
+                            refresh_token: Some("rotating_new_rt".to_owned()),
+                            expires_at_epoch_secs: Some(fresh_expires_at),
+                        })
+                    } else {
+                        Err(HostingError::Unauthorized("invalid_grant".to_owned()))
+                    }
+                })
+            }
+        }
+
+        let rotating_renewer = Arc::new(RotatingRenewer {
+            calls: AtomicUsize::new(0),
+            fresh_expires_at: fixed_now + 28_800.0,
+        });
+        let rotate_secrets = Arc::new(InMemorySecretStore::new());
+        let (pause_hit_tx, pause_hit_rx) = std::sync::mpsc::channel::<()>();
+        let (pause_release_tx, pause_release_rx) = std::sync::mpsc::channel::<()>();
+        let pause_triggered = Arc::new(AtomicBool::new(false));
+        let pause_release_rx = Arc::new(Mutex::new(pause_release_rx));
+
+        let rotate_clock = {
+            let pause_triggered = Arc::clone(&pause_triggered);
+            let pause_release_rx = Arc::clone(&pause_release_rx);
+
+            Arc::new(move || {
+                if !pause_triggered.swap(true, Ordering::SeqCst) {
+                    let _ = pause_hit_tx.send(());
+                    let _ = pause_release_rx
+                        .lock()
+                        .expect("pause_release_rx lock")
+                        .recv();
+                }
+
+                fixed_now
+            })
+        };
+
+        let eng_rotate = Arc::new(HostingAccountsEngine::with_dependencies(
+            Arc::new(InMemoryPersistence::default()),
+            Arc::clone(&rotate_secrets) as Arc<dyn SecretStorePort>,
+            Arc::new(HostingRuntime::new().expect("runtime")),
+            Arc::clone(&rotating_renewer) as Arc<dyn OAuthRenewer>,
+            rotate_clock,
+            None,
+        ));
+
+        let acc_rotate = eng_rotate
+            .save_oauth_token(
+                &user,
+                &HostingInstance::github(),
+                HostingAuthentication::OAuth,
+                &OAuthToken {
+                    access_token: "expiring_rotate".to_owned(),
+                    refresh_token: Some("rotating_old_rt".to_owned()),
+                    expires_at_epoch_secs: Some(fixed_now + 10.0),
+                },
+            )
+            .expect("save rotating expiring account");
+
+        let req_a = tokio::spawn({
+            let eng = Arc::clone(&eng_rotate);
+            let id = acc_rotate.id.clone();
+
+            async move { eng.token_for_account(&id, CancelToken::new()).await }
+        });
+
+        // 等待请求 A 读完旧令牌并停在登记续期槽之前，再让请求 B 完成完整自动续期。
+        pause_hit_rx.recv().expect("request A hit clock pause");
+
+        let req_b_outcome = eng_rotate
+            .token_for_account(&acc_rotate.id, CancelToken::new())
+            .await;
+        assert_eq!(req_b_outcome, Ok(Some("fresh_after_auto_renew".to_owned())));
+
+        let _ = pause_release_tx.send(());
+        let req_a_outcome = req_a.await.expect("join request A");
+
+        assert_eq!(req_a_outcome, Ok(Some("fresh_after_auto_renew".to_owned())));
+        assert_eq!(rotating_renewer.calls.load(Ordering::SeqCst), 1);
+        assert!(
+            !eng_rotate
+                .account(&acc_rotate.id)
+                .expect("account preserved")
+                .needs_reauthentication
+        );
     });
 }
 
