@@ -109,17 +109,32 @@ public final class CoreEngine {
             githubClientId: githubClientID
         )
 
-        let coreFFI = FfiCoreEngine(
-            persistence: PersistencePortBridge(persistence: persistence),
-            secrets: SecretStorePortBridge(secrets: secrets),
-            worktreeReader: WorktreeReaderBridge(reader: worktreeReader ?? { _, _ in [] }),
-            options: options,
-            copyNameFormatter: copyNameFormatter.map(CopyNameFormatterBridge.init),
-            worktreeOnFinish: worktreeOnFinish.map(WorktreeFinishListenerBridge.init),
-            hostingRuntime: hostingRuntime,
-            oauthRenewer: oauthRenewer.map(OAuthRenewerBridge.init),
-            clock: clock.map(EngineClockBridge.init)
-        )
+        let coreFFI =
+            if let fileStore = persistence as? FilePersistenceStore {
+                FfiCoreEngine.newWithFilePersistence(
+                    persistence: fileStore.ffi,
+                    secrets: SecretStorePortBridge(secrets: secrets),
+                    worktreeReader: WorktreeReaderBridge(reader: worktreeReader ?? { _, _ in [] }),
+                    options: options,
+                    copyNameFormatter: copyNameFormatter.map(CopyNameFormatterBridge.init),
+                    worktreeOnFinish: worktreeOnFinish.map(WorktreeFinishListenerBridge.init),
+                    hostingRuntime: hostingRuntime,
+                    oauthRenewer: oauthRenewer.map(OAuthRenewerBridge.init),
+                    clock: clock.map(EngineClockBridge.init)
+                )
+            } else {
+                FfiCoreEngine(
+                    persistence: PersistencePortBridge(persistence: persistence),
+                    secrets: SecretStorePortBridge(secrets: secrets),
+                    worktreeReader: WorktreeReaderBridge(reader: worktreeReader ?? { _, _ in [] }),
+                    options: options,
+                    copyNameFormatter: copyNameFormatter.map(CopyNameFormatterBridge.init),
+                    worktreeOnFinish: worktreeOnFinish.map(WorktreeFinishListenerBridge.init),
+                    hostingRuntime: hostingRuntime,
+                    oauthRenewer: oauthRenewer.map(OAuthRenewerBridge.init),
+                    clock: clock.map(EngineClockBridge.init)
+                )
+            }
 
         ffi = coreFFI
         self.persistence = persistence

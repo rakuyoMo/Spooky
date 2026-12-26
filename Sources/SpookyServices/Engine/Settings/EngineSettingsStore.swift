@@ -27,7 +27,13 @@ public final class EngineSettingsStore {
     /// - Parameter persistence: 持久化端口。
     public init(persistence: any PersistencePort) {
         self.persistence = persistence
-        ffi = FfiEngineSettingsStore(persistence: PersistencePortBridge(persistence: persistence))
+
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffi = FfiEngineSettingsStore.withFilePersistence(persistence: fileStore.ffi)
+        } else {
+            ffi = FfiEngineSettingsStore(persistence: PersistencePortBridge(persistence: persistence))
+        }
+
         current = EngineSettings(ffi: ffi.current())
     }
 

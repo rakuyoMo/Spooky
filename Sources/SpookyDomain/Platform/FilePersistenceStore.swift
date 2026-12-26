@@ -1,0 +1,244 @@
+import Foundation
+import SpookyCoreBindings
+
+// MARK: - FilePersistenceStore
+
+/// 基于 Rust 跨平台结构化文件存储的持久化端口实现，支持存量偏好一次幂等迁移与零回调直连核心引擎。
+public final class FilePersistenceStore: PersistencePort, Sendable {
+    /// 当前宿主操作系统默认的应用数据根目录。
+    public static var defaultApplicationSupportDirectory: URL {
+        URL(filePath: ffiDefaultApplicationSupportDirectory(), directoryHint: .isDirectory)
+    }
+
+    /// 当前宿主操作系统默认的缓存根目录。
+    public static var defaultCachesDirectory: URL {
+        URL(filePath: ffiDefaultCachesDirectory(), directoryHint: .isDirectory)
+    }
+
+    /// 底层 Rust 文件持久化存储句柄，供 `SpookyDomain` 与 `SpookyServices` 零回调直连。
+    package let ffi: FfiFilePersistence
+
+    /// 应用数据根目录。
+    public var applicationSupportDirectory: URL {
+        URL(filePath: ffi.applicationSupportDirectory(), directoryHint: .isDirectory)
+    }
+
+    /// 缓存根目录。
+    public var cachesDirectory: URL {
+        URL(filePath: ffi.cachesDirectory(), directoryHint: .isDirectory)
+    }
+
+    /// 是否已完成存量数据迁移。
+    public var isMigrated: Bool {
+        ffi.isMigrated()
+    }
+
+    /// 使用显式指定的应用数据与缓存目录构造跨平台文件持久化存储。
+    ///
+    /// - Parameters:
+    ///   - applicationSupportDirectory: 应用数据根目录。
+    ///   - cachesDirectory: 缓存根目录；为 `nil` 时默认取应用数据目录下的 `Caches` 子目录。
+    ///   - legacyFallback: 存量偏好回退读取端口（如 macOS `UserDefaultsPersistence`）。
+    ///   - migrateImmediately: 构造时是否立即执行一次幂等存量数据迁移。
+    public init(
+        applicationSupportDirectory: URL,
+        cachesDirectory: URL? = nil,
+        legacyFallback: (any PersistencePort)? = nil,
+        migrateImmediately: Bool = true
+    ) {
+        let resolvedCaches = cachesDirectory
+            ?? applicationSupportDirectory.appending(path: "Caches", directoryHint: .isDirectory)
+
+        let legacyBridge = legacyFallback.map(PersistencePortBridge.init(persistence:))
+
+        ffi = FfiFilePersistence.withDirectories(
+            applicationSupportDir: applicationSupportDirectory.path,
+            cachesDir: resolvedCaches.path,
+            legacyFallback: legacyBridge,
+            migrateImmediately: migrateImmediately
+        )
+    }
+
+    /// 使用底层 Rust 文件持久化句柄构造封装实例。
+    private init(ffi: FfiFilePersistence) {
+        self.ffi = ffi
+    }
+
+    /// 使用宿主系统的标准应用数据与缓存目录构造跨平台文件持久化存储。
+    ///
+    /// - Parameters:
+    ///   - legacyFallback: 存量偏好回退读取端口。
+    ///   - migrateImmediately: 构造时是否立即执行一次幂等存量数据迁移。
+    public static func system(
+        legacyFallback: (any PersistencePort)? = nil,
+        migrateImmediately: Bool = true
+    ) -> FilePersistenceStore {
+        let legacyBridge = legacyFallback.map(PersistencePortBridge.init(persistence:))
+
+        return FilePersistenceStore(
+            ffi: FfiFilePersistence.system(
+                legacyFallback: legacyBridge,
+                migrateImmediately: migrateImmediately
+            )
+        )
+    }
+
+    /// 显式执行幂等存量偏好迁移；成功或已迁移返回 `true`，失败则保留旧源只读兜底并返回 `false`。
+    @discardableResult
+    public func migrate() -> Bool {
+        ffi.migrate()
+    }
+
+    /// 清空全部非用户数据设置分桶，完整保留全部跨平台用户数据与迁移标记。
+    public func resetSettings() {
+        ffi.resetSettings()
+    }
+
+    /// 清空全部跨平台设置与用户数据分桶及归档 JSON 文件，保留主题预设目录与迁移标记，并解绑旧源回退。
+    public func clearAll() {
+        ffi.clearAll()
+    }
+}
+
+// MARK: - PersistencePort Read Operations
+
+extension FilePersistenceStore {
+    /// 读取布尔值。
+    public func bool(forKey key: String) -> Bool? {
+        ffi.getBool(key: key)
+    }
+
+    /// 读取整数值。
+    public func integer(forKey key: String) -> Int? {
+        ffi.getInteger(key: key).map(Int.init)
+    }
+
+    /// 读取浮点数值。
+    public func double(forKey key: String) -> Double? {
+        ffi.getDouble(key: key)
+    }
+
+    /// 读取字符串值。
+    public func string(forKey key: String) -> String? {
+        ffi.getString(key: key)
+    }
+
+    /// 读取字符串数组。
+    public func stringArray(forKey key: String) -> [String]? {
+        ffi.getStringArray(key: key)
+    }
+
+    /// 读取原始二进制数据。
+    public func data(forKey key: String) -> Data? {
+        ffi.getData(key: key)
+    }
+
+    /// 读取日期值。
+    public func date(forKey key: String) -> Date? {
+        ffi.getDate(key: key).map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// 读取字符串对数组。
+    public func stringPairs(forKey key: String) -> [[String]]? {
+        ffi.getStringPairs(key: key)
+    }
+
+    /// 读取字符串键字典。
+    public func stringDictionary(forKey key: String) -> [String: String]? {
+        ffi.getStringDictionary(key: key)
+    }
+
+    /// 读取字符串到整数的字典。
+    public func integerDictionary(forKey key: String) -> [String: Int]? {
+        ffi.getIntegerDictionary(key: key)?.mapValues(Int.init)
+    }
+
+    /// 读取字符串到浮点数的字典。
+    public func doubleDictionary(forKey key: String) -> [String: Double]? {
+        ffi.getDoubleDictionary(key: key)
+    }
+
+    /// 读取按字符串分组的嵌套数值字典。
+    public func nestedDoubleDictionary(forKey key: String) -> [String: [String: Double]]? {
+        ffi.getNestedDoubleDictionary(key: key)
+    }
+
+    /// 读取按字符串分组的嵌套字符串字典。
+    public func nestedStringDictionary(forKey key: String) -> [String: [String: String]]? {
+        ffi.getNestedStringDictionary(key: key)
+    }
+}
+
+// MARK: - PersistencePort Write Operations
+
+extension FilePersistenceStore {
+    /// 写入布尔值。
+    public func set(_ value: Bool, forKey key: String) {
+        ffi.setBool(key: key, value: value)
+    }
+
+    /// 写入整数值。
+    public func set(_ value: Int, forKey key: String) {
+        ffi.setInteger(key: key, value: Int64(value))
+    }
+
+    /// 写入浮点数值。
+    public func set(_ value: Double, forKey key: String) {
+        ffi.setDouble(key: key, value: value)
+    }
+
+    /// 写入字符串值。
+    public func set(_ value: String, forKey key: String) {
+        ffi.setString(key: key, value: value)
+    }
+
+    /// 写入字符串数组。
+    public func set(_ value: [String], forKey key: String) {
+        ffi.setStringArray(key: key, value: value)
+    }
+
+    /// 写入原始二进制数据。
+    public func set(_ value: Data, forKey key: String) {
+        ffi.setData(key: key, value: value)
+    }
+
+    /// 写入日期值。
+    public func set(_ value: Date, forKey key: String) {
+        ffi.setDate(key: key, value: value.timeIntervalSince1970)
+    }
+
+    /// 写入字符串对数组。
+    public func set(_ value: [[String]], forKey key: String) {
+        ffi.setStringPairs(key: key, value: value)
+    }
+
+    /// 写入字符串键字典。
+    public func set(_ value: [String: String], forKey key: String) {
+        ffi.setStringDictionary(key: key, value: value)
+    }
+
+    /// 写入字符串到整数的字典。
+    public func set(_ value: [String: Int], forKey key: String) {
+        ffi.setIntegerDictionary(key: key, value: value.mapValues(Int64.init))
+    }
+
+    /// 写入字符串到浮点数的字典。
+    public func set(_ value: [String: Double], forKey key: String) {
+        ffi.setDoubleDictionary(key: key, value: value)
+    }
+
+    /// 写入嵌套数值字典。
+    public func set(_ value: [String: [String: Double]], forKey key: String) {
+        ffi.setNestedDoubleDictionary(key: key, value: value)
+    }
+
+    /// 写入嵌套字符串字典。
+    public func set(_ value: [String: [String: String]], forKey key: String) {
+        ffi.setNestedStringDictionary(key: key, value: value)
+    }
+
+    /// 移除指定键。
+    public func removeObject(forKey key: String) {
+        ffi.removeObject(key: key)
+    }
+}

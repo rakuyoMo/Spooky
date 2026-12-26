@@ -354,6 +354,10 @@ impl PullRequestChecksStateEngine {
     pub async fn drain_expanded_tasks(&self) {
         loop {
             let notified = self.expanded_drained.notified();
+            tokio::pin!(notified);
+
+            // 先注册唤醒器再检查在途计数，避免后台任务恰好归零时的 `notify_waiters()` 丢失唤醒。
+            notified.as_mut().enable();
 
             if self.in_flight_expanded.load(Ordering::Acquire) == 0 {
                 return;

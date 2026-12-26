@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
 
@@ -25,6 +26,12 @@ struct SSHHostsSettingsView: View {
         /// 点下删除时列表里的配置。
         let listed: SSHConfigFile
     }
+
+    /// 别名改名时同步迁移跨平台存储的持久化端口；为 nil 时回退应用引擎端口。
+    private let persistence: (any PersistencePort)?
+
+    /// 别名改名时同步迁移的仓库书签；为 nil 时回退应用委托书签。
+    private let bookmarks: RepositoryBookmarks?
 
     /// 配置文件的读写状态。
     @State
@@ -74,9 +81,18 @@ struct SSHHostsSettingsView: View {
 
     /// 创建 SSH Hosts 页。
     ///
-    /// - Parameter model: 配置文件的读写状态；测试传入读写临时文件的状态。
-    init(model: SSHHostsModel = SSHHostsModel()) {
+    /// - Parameters:
+    ///   - model: 配置文件的读写状态；测试传入读写临时文件的状态。
+    ///   - persistence: 跨平台持久化端口；由设置窗口注入当前引擎端口。
+    ///   - bookmarks: 仓库书签；由设置窗口注入当前引擎书签。
+    init(
+        model: SSHHostsModel = SSHHostsModel(),
+        persistence: (any PersistencePort)? = nil,
+        bookmarks: RepositoryBookmarks? = nil
+    ) {
         _model = State(initialValue: model)
+        self.persistence = persistence
+        self.bookmarks = bookmarks
     }
 }
 
@@ -214,13 +230,20 @@ extension SSHHostsSettingsView {
             return
         }
 
+        let controller = NSApp.delegate as? SpookyApplicationController
+
         guard
             model.save(from: listed, { $0.replace(at: row.id, with: alias) }),
             alias.alias != row.alias.alias,
-            let bookmarks = (NSApp.delegate as? SpookyApplicationController)?.bookmarks
+            let resolvedBookmarks = bookmarks ?? controller?.bookmarks
         else { return }
 
-        HostAliasRecords.rename(row.alias.alias, to: alias.alias, bookmarks: bookmarks)
+        HostAliasRecords.rename(
+            row.alias.alias,
+            to: alias.alias,
+            bookmarks: resolvedBookmarks,
+            persistence: persistence ?? controller?.engine.persistence
+        )
     }
 
     /// 确认后删除别名，其它主机与注释留在文件里。

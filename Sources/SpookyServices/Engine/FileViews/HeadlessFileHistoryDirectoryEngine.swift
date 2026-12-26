@@ -144,7 +144,11 @@ public final class HeadlessFileHistoryDirectoryEngine {
 
     /// 更新持久化端口。
     public func setPersistence(_ persistence: any PersistencePort) {
-        ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffi.setFilePersistence(persistence: fileStore.ffi)
+        } else {
+            ffi.setPersistence(persistence: PersistencePortBridge(persistence: persistence))
+        }
     }
 
     /// 设置或清除大 Diff 警告阈值覆盖值（KiB）。

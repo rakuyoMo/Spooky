@@ -71,8 +71,14 @@ public enum PullRequestAssociations {
 
     /// 读出全部关联；内容损坏时视为没有关联。
     public static func load(from persistence: any PersistencePort) -> [String: PullRequestAssociation] {
-        ffiPullRequestAssociationsLoad(persistence: PersistencePortBridge(persistence: persistence))
-            .mapValues(EngineFFI.fromFFI)
+        let raw =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffiPullRequestAssociationsLoadInFile(persistence: fileStore.ffi)
+            } else {
+                ffiPullRequestAssociationsLoad(persistence: PersistencePortBridge(persistence: persistence))
+            }
+
+        return raw.mapValues(EngineFFI.fromFFI)
     }
 
     /// 保存或删除一个远端地址的关联。
@@ -81,12 +87,21 @@ public enum PullRequestAssociations {
         for remoteURL: String,
         in persistence: any PersistencePort
     ) {
-        ffiPullRequestAssociationsSet(
-            association: association.map(EngineFFI.toFFI),
-            // swiftformat:disable:next acronyms
-            remoteUrl: remoteURL,
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiPullRequestAssociationsSetInFile(
+                association: association.map(EngineFFI.toFFI),
+                // swiftformat:disable:next acronyms
+                remoteUrl: remoteURL,
+                persistence: fileStore.ffi
+            )
+        } else {
+            ffiPullRequestAssociationsSet(
+                association: association.map(EngineFFI.toFFI),
+                // swiftformat:disable:next acronyms
+                remoteUrl: remoteURL,
+                persistence: PersistencePortBridge(persistence: persistence)
+            )
+        }
     }
 }
 
@@ -99,11 +114,20 @@ public enum PullRequestServices {
 
     /// 上次打开这个仓库时认出的服务；没有记过或记录无法识别时为 nil。
     public static func stored(for repository: RepositoryLocation, persistence: any PersistencePort) -> HostingService? {
-        ffiPullRequestServicesStored(
-            repository: EngineFFI.toFFI(repository),
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
-        .map(EngineFFI.fromFFI)
+        let raw =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffiPullRequestServicesStoredInFile(
+                    repository: EngineFFI.toFFI(repository),
+                    persistence: fileStore.ffi
+                )
+            } else {
+                ffiPullRequestServicesStored(
+                    repository: EngineFFI.toFFI(repository),
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
+
+        return raw.map(EngineFFI.fromFFI)
     }
 
     /// 记下这个仓库的服务；与已记的相同时不写存储。
@@ -112,10 +136,18 @@ public enum PullRequestServices {
         for repository: RepositoryLocation,
         persistence: any PersistencePort
     ) {
-        ffiPullRequestServicesStore(
-            service: service.map(EngineFFI.toFFI),
-            repository: EngineFFI.toFFI(repository),
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiPullRequestServicesStoreInFile(
+                service: service.map(EngineFFI.toFFI),
+                repository: EngineFFI.toFFI(repository),
+                persistence: fileStore.ffi
+            )
+        } else {
+            ffiPullRequestServicesStore(
+                service: service.map(EngineFFI.toFFI),
+                repository: EngineFFI.toFFI(repository),
+                persistence: PersistencePortBridge(persistence: persistence)
+            )
+        }
     }
 }

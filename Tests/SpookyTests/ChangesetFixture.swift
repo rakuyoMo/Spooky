@@ -74,7 +74,6 @@ final class ChangesetFixture {
             recentDocuments: .ignoring
         )
         let persistence = UserDefaultsPersistence(defaults: defaults)
-        application.changesetPreferences = defaults
         session.history.persistence = persistence
         session.reflog.detail.persistence = persistence
         session.stashes.persistence = persistence

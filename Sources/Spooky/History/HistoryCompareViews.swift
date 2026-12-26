@@ -106,17 +106,18 @@ struct CompareBranchesToggle: View {
     /// 历史状态，决定能不能比较。
     let history: RepositoryHistoryState
 
-    /// Compare Branches 开关，与 View › History 的菜单项同一个偏好。
-    @AppStorage(RepositoryHistoryState.comparesBranchesKey)
-    private var comparesBranches = false
+    /// 当前窗口或应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 看全部历史时不显示；只有单选本地分支时可用，看标签、远端分支等其它引用时禁用。
     var body: some View {
         if !history.selectedReferences.isEmpty {
             let title = AppLocalization.text("history.compareBranches.help")
+            let comparesBranches = appSettings.historyComparesBranches
 
             Button {
-                comparesBranches.toggle()
+                appSettings.historyComparesBranches.toggle()
             } label: {
                 Image(systemName: "arrow.left.arrow.right.circle")
                     .font(.system(size: 14))

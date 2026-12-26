@@ -83,9 +83,8 @@ extension OperationWiringTests {
         _ = try await runner.run(["fetch", "-q", "origin"])
         await Self.reloadReferences(session)
 
-        let defaults = try #require(UserDefaults(suiteName: remote.appending(path: "defaults").path))
-        defaults.set(true, forKey: "pushAllTags")
-        defaults.set(true, forKey: "pushRecurseSubmodules")
+        session.engine.settings.setBool(true, forKey: EngineSettingsKey.pushAllTags)
+        session.engine.settings.setBool(true, forKey: EngineSettingsKey.pushRecurseSubmodules)
 
         let request = PushBranchRequest(localBranch: "refs/heads/side", remoteBranch: "refs/remotes/origin/topic")
         let submit = AppLocalization.text("sync.pushBranch")
@@ -93,7 +92,7 @@ extension OperationWiringTests {
 
         let elements = await AccessibilityProbe.elements(width: 450, pressing: [submit], until: { _ in closed }) {
             PushBranchDialog(session: session, request: request, close: { closed = true })
-                .defaultAppStorage(defaults)
+                .environment(\.appSettings, session.engine.appSettings)
         }
 
         await session.writeTask?.value

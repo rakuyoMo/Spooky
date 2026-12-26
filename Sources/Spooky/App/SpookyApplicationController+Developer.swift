@@ -56,7 +56,7 @@ extension SpookyApplicationController {
         FileHandle.standardOutput.write(Data(lines.joined().utf8))
     }
 
-    /// Developer › User Defaults › Reset User Defaults：先询问，确认后删掉偏好域里的设置，保留书签、身份档案与托管账号。
+    /// Developer › User Defaults › Reset User Defaults：先询问，确认后删掉偏好域与跨平台配置里的设置，保留书签、身份档案与托管账号。
     @objc
     func resetUserDefaults() {
         Task {
@@ -64,32 +64,26 @@ extension SpookyApplicationController {
                 return
             }
 
-            DeveloperPreferences.removeValues(in: UserDefaults.appDomain, of: .standard, keepingData: true)
-            engine.settings.reload()
-            engine.userProfiles.reload()
-            engine.toolbarButtons.reload()
-            engine.themes.reload()
-            engine.accounts.reload()
-            engine.credentials.reload()
-
-            // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
-            appIconController.reload()
+            DeveloperPreferences.removeValues(
+                in: UserDefaults.appDomain,
+                of: .standard,
+                keepingData: true,
+                persistence: engine.persistence
+            )
+            reloadAfterPreferencesReset()
         }
     }
 
-    /// Developer › User Defaults › Clear User Defaults：不询问，直接删掉整个偏好域。
+    /// Developer › User Defaults › Clear User Defaults：不询问，直接删掉整个偏好域与跨平台存储。
     @objc
     func clearUserDefaults() {
-        DeveloperPreferences.removeValues(in: UserDefaults.appDomain, of: .standard, keepingData: false)
-        engine.settings.reload()
-        engine.userProfiles.reload()
-        engine.toolbarButtons.reload()
-        engine.themes.reload()
-        engine.accounts.reload()
-        engine.credentials.reload()
-
-        // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
-        appIconController.reload()
+        DeveloperPreferences.removeValues(
+            in: UserDefaults.appDomain,
+            of: .standard,
+            keepingData: false,
+            persistence: engine.persistence
+        )
+        reloadAfterPreferencesReset()
     }
 
     /// Developer › Test Crash Reporting › Crash With Fake Exception：抛出没有人接住的 Objective-C 异常。
@@ -122,7 +116,7 @@ extension SpookyApplicationController {
     /// Developer › Auto-Reload Repository：打开或关掉文件监听与轮询触发的刷新。
     @objc
     func toggleAutoReload() {
-        engine.settings.setBool(!DeveloperPreferences.autoReloads(), forKey: DeveloperPreferences.autoReloadKey)
+        engine.appSettings.autoReloadsRepository.toggle()
     }
 }
 
@@ -161,5 +155,24 @@ extension SpookyApplicationController {
                 answer(false)
             }
         }
+    }
+
+    /// 偏好重置或清空后，统一刷新引擎状态、书签、打开窗口中的工作树列表与 App 图标。
+    private func reloadAfterPreferencesReset() {
+        engine.reloadAfterPreferencesReset()
+
+        if bookmarks !== engine.bookmarks {
+            bookmarks.reload()
+        }
+
+        for controller in windows {
+            if let sidebar = controller.outerSplit?.splitViewItems.first?.viewController as? BookmarkSidebarController {
+                sidebar.worktrees.reload()
+                sidebar.reload()
+            }
+        }
+
+        // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
+        appIconController.reload()
     }
 }

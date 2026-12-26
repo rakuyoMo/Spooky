@@ -200,7 +200,7 @@ extension RepositoryWindowController {
             }
 
             if always {
-                UserDefaults.standard.set(true, forKey: SubmodulePreferences.alwaysUpdate)
+                session.engine.appSettings.alwaysUpdateSubmodules = true
             }
 
             session.updateSubmodules(submodules, recursive: false)

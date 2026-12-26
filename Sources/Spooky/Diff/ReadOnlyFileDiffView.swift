@@ -58,8 +58,13 @@ struct CommitFileDiffSource: Sendable {
     /// - Parameters:
     ///   - diff: 正在显示的补丁；已经包含两侧全文时直接使用。
     ///   - entireFile: 另取的整文件补丁交给它，两栏展开折叠段时不再读取。
+    ///   - persistence: 读取全局 Diff 选项与大 Diff 警告阈值的持久化端口。
     @MainActor
-    func syntax(for diff: RepositoryDiff, entireFile: DiffEntireFile? = nil) async -> DiffSyntax? {
+    func syntax(
+        for diff: RepositoryDiff,
+        entireFile: DiffEntireFile? = nil,
+        persistence: any PersistencePort = UserDefaultsPersistence()
+    ) async -> DiffSyntax? {
         let oldPath = file.originalPath ?? file.path
         let newPath = file.path
 
@@ -71,9 +76,9 @@ struct CommitFileDiffSource: Sendable {
         var full = diff
 
         // 显示的补丁不含两侧全文时，另取显示整个文件的补丁
-        if !DiffSyntax.isEntireFile(diff, options: DiffPreferences.options()) {
+        if !DiffSyntax.isEntireFile(diff, options: DiffPreferences.options(persistence: persistence)) {
             let options = DiffOptions(showsEntireFile: true)
-            let threshold = EngineSettings.load(from: UserDefaultsPersistence()).diffWarningKilobytes
+            let threshold = EngineSettings.load(from: persistence).diffWarningKilobytes
             let result = await fullDiffLoader(options, threshold)
 
             guard let parsed = result?.diff else {
@@ -157,6 +162,10 @@ struct ReadOnlyFileDiffView: View {
     @Environment(\.colorScheme)
     private var colorScheme
 
+    /// 当前窗口或应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
+
     /// 一个制表符占的空格数。
     @AppStorage(TextPreferences.tabWidthKey)
     private var tabWidth = TextPreferences.defaultTabWidth
@@ -176,10 +185,6 @@ struct ReadOnlyFileDiffView: View {
     /// 单栏或两栏，偏好变化后各块立即换成新的视图。
     @AppStorage(DiffViewMode.preferenceKey)
     private var viewMode = DiffViewMode.unified
-
-    /// 大 Diff 警告阈值也用于判断能否读取全文做语法着色。
-    @AppStorage("diffWarningKilobytes")
-    private var warningKilobytes = WorkingCopyOperations.defaultWarningKilobytes
 
     /// 已为当前补丁准备好的语法与行内高亮，按任务身份读取。
     @State
@@ -251,7 +256,13 @@ struct ReadOnlyFileDiffView: View {
             let entireFile = DiffEntireFile { await source.entireFileDiff() }
 
             let content = await DiffRendering(diff: diff, entireFile: entireFile) {
-                key.enabled ? await source.syntax(for: diff, entireFile: entireFile) : nil
+                key.enabled
+                    ? await source.syntax(
+                        for: diff,
+                        entireFile: entireFile,
+                        persistence: appSettings.persistence
+                    )
+                    : nil
             }
 
             guard !Task.isCancelled else { return }
@@ -269,7 +280,7 @@ struct ReadOnlyFileDiffView: View {
             mergeMode: source.mergeMode,
             diff: result.diff,
             enabled: colorsSyntax && colorsDiffSyntax,
-            warningKilobytes: warningKilobytes
+            warningKilobytes: appSettings.diffWarningKilobytes
         )
     }
 

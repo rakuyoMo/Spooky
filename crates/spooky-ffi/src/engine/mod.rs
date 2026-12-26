@@ -32,6 +32,7 @@ pub mod auto_fetch;
 pub mod branches_review;
 pub mod extension_state_models;
 pub mod extension_states;
+pub mod file_persistence;
 pub mod file_views_state_models;
 pub mod file_views_states;
 pub mod history_state_engine;
@@ -56,6 +57,7 @@ pub use auto_fetch::*;
 pub use branches_review::*;
 pub use extension_state_models::*;
 pub use extension_states::*;
+pub use file_persistence::*;
 pub use file_views_state_models::*;
 pub use file_views_states::*;
 pub use history_state_engine::*;
@@ -847,37 +849,47 @@ impl FfiCoreEngine {
     ) -> Arc<Self> {
         let core_persistence: Arc<dyn PersistencePort> =
             Arc::new(FfiPersistenceAdapter::new(persistence));
-        let core_secrets: Arc<dyn SecretStorePort> = Arc::new(FfiSecretStoreAdapter::new(secrets));
-        let core_reader: Arc<dyn WorktreeReader> =
-            Arc::new(FfiWorktreeReaderAdapter::new(worktree_reader));
 
-        let core_options = CoreEngineOptions {
-            additional_theme_presets: options
-                .additional_theme_presets
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            copy_name_format: copy_name_formatter.map(adapt_copy_name_formatter),
-            worktree_on_finish: worktree_on_finish.map(adapt_worktree_finish),
-            themes_directory: options.themes_directory.map(PathBuf::from),
-            activity_directory: options.activity_directory.map(PathBuf::from),
-            baselines_directory: options.baselines_directory.map(PathBuf::from),
-            hosting_runtime: hosting_runtime.map(|rt| rt.inner()),
-            github_client_id: options.github_client_id,
-            oauth_renewer: oauth_renewer.map(|renewer| {
-                Arc::new(FfiOAuthRenewerAdapter::new(renewer)) as Arc<dyn OAuthRenewer>
-            }),
-            clock: clock.map(|clk| Arc::new(move || clk.now_epoch_secs()) as ClockFn),
-        };
+        Self::build_with_persistence(
+            core_persistence,
+            secrets,
+            worktree_reader,
+            options,
+            copy_name_formatter,
+            worktree_on_finish,
+            hosting_runtime,
+            oauth_renewer,
+            clock,
+        )
+    }
 
-        Arc::new(Self {
-            inner: Arc::new(CoreEngine::with_options(
-                core_persistence,
-                core_secrets,
-                core_reader,
-                core_options,
-            )),
-        })
+    /// 使用 Rust 原生 `FfiFilePersistence` 构造核心引擎容器，消除运行期跨 FFI 回调开销。
+    #[allow(clippy::too_many_arguments)]
+    #[uniffi::constructor]
+    pub fn new_with_file_persistence(
+        persistence: Arc<FfiFilePersistence>,
+        secrets: Box<dyn FfiSecretStorePort>,
+        worktree_reader: Box<dyn FfiWorktreeReader>,
+        options: FfiCoreEngineOptions,
+        copy_name_formatter: Option<Box<dyn FfiCopyNameFormatter>>,
+        worktree_on_finish: Option<Box<dyn FfiWorktreeFinishListener>>,
+        hosting_runtime: Option<Arc<FfiHostingRuntime>>,
+        oauth_renewer: Option<Box<dyn FfiOAuthRenewer>>,
+        clock: Option<Box<dyn FfiEngineClock>>,
+    ) -> Arc<Self> {
+        let core_persistence: Arc<dyn PersistencePort> = persistence.inner();
+
+        Self::build_with_persistence(
+            core_persistence,
+            secrets,
+            worktree_reader,
+            options,
+            copy_name_formatter,
+            worktree_on_finish,
+            hosting_runtime,
+            oauth_renewer,
+            clock,
+        )
     }
 
     /// 返回核心运行配置存储句柄。
@@ -985,4 +997,52 @@ pub(crate) fn take_sender<T>(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
+}
+
+impl FfiCoreEngine {
+    /// 共享核心引擎容器装配逻辑，供回调端口与原生文件持久化构造器复用。
+    #[allow(clippy::too_many_arguments)]
+    fn build_with_persistence(
+        core_persistence: Arc<dyn PersistencePort>,
+        secrets: Box<dyn FfiSecretStorePort>,
+        worktree_reader: Box<dyn FfiWorktreeReader>,
+        options: FfiCoreEngineOptions,
+        copy_name_formatter: Option<Box<dyn FfiCopyNameFormatter>>,
+        worktree_on_finish: Option<Box<dyn FfiWorktreeFinishListener>>,
+        hosting_runtime: Option<Arc<FfiHostingRuntime>>,
+        oauth_renewer: Option<Box<dyn FfiOAuthRenewer>>,
+        clock: Option<Box<dyn FfiEngineClock>>,
+    ) -> Arc<Self> {
+        let core_secrets: Arc<dyn SecretStorePort> = Arc::new(FfiSecretStoreAdapter::new(secrets));
+        let core_reader: Arc<dyn WorktreeReader> =
+            Arc::new(FfiWorktreeReaderAdapter::new(worktree_reader));
+
+        let core_options = CoreEngineOptions {
+            additional_theme_presets: options
+                .additional_theme_presets
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            copy_name_format: copy_name_formatter.map(adapt_copy_name_formatter),
+            worktree_on_finish: worktree_on_finish.map(adapt_worktree_finish),
+            themes_directory: options.themes_directory.map(PathBuf::from),
+            activity_directory: options.activity_directory.map(PathBuf::from),
+            baselines_directory: options.baselines_directory.map(PathBuf::from),
+            hosting_runtime: hosting_runtime.map(|rt| rt.inner()),
+            github_client_id: options.github_client_id,
+            oauth_renewer: oauth_renewer.map(|renewer| {
+                Arc::new(FfiOAuthRenewerAdapter::new(renewer)) as Arc<dyn OAuthRenewer>
+            }),
+            clock: clock.map(|clk| Arc::new(move || clk.now_epoch_secs()) as ClockFn),
+        };
+
+        Arc::new(Self {
+            inner: Arc::new(CoreEngine::with_options(
+                core_persistence,
+                core_secrets,
+                core_reader,
+                core_options,
+            )),
+        })
+    }
 }

@@ -25,22 +25,24 @@ enum HostAliasRecords {
     ///   - alias: 原来的别名。
     ///   - renamed: 新别名。
     ///   - bookmarks: 仓库书签。
-    ///   - defaults: 存放偏好的位置，测试使用独立的偏好域。
+    ///   - persistence: 存放跨平台记录的持久化端口；为 nil 时回退 `UserDefaultsPersistence(defaults:)`。
+    ///   - defaults: 存放纯 UI 偏好（`sidebarExpansion`）的位置，测试使用独立的偏好域。
     ///   - keychain: 存放凭据的钥匙串，测试使用临时钥匙串。
     static func rename(
         _ alias: String,
         to renamed: String,
         bookmarks: RepositoryBookmarks,
+        persistence: (any PersistencePort)? = nil,
         defaults: UserDefaults = .standard,
         keychain: SecurityKeychain = .shared
     ) {
-        let persistence = UserDefaultsPersistence(defaults: defaults)
+        let resolvedPersistence = persistence ?? UserDefaultsPersistence(defaults: defaults)
 
         HostAliasRecordsEngine.rename(
             alias,
             to: renamed,
             bookmarks: bookmarks.core,
-            persistence: persistence,
+            persistence: resolvedPersistence,
             secrets: keychain
         )
 

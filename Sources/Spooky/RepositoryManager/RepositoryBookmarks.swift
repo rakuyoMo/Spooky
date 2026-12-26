@@ -61,6 +61,12 @@ final class RepositoryBookmarks {
         }
     }
 
+    /// 从持久化存储重新加载书签树与最近清空时间。
+    func reload() {
+        core.reload()
+        syncFromCore()
+    }
+
     /// 从底层引擎同步最新状态到 `@Observable` 属性。
     private func syncFromCore() {
         items = core.items

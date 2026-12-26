@@ -41,13 +41,9 @@ enum DiffPreferences {
 
 /// 全局 Diff 偏好变化后重新读取所在视图的 Diff，菜单与其它窗口里的修改同样生效。
 private struct DiffPreferenceObserver: ViewModifier {
-    /// 上下文行数。
-    @AppStorage(DiffPreferences.contextLinesKey)
-    private var contextLines = DiffOptions.defaultContextLines
-
-    /// 忽略空白。
-    @AppStorage(DiffPreferences.ignoresWhitespaceKey)
-    private var ignoresWhitespace = false
+    /// 当前窗口或应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
 
     /// 重新读取的动作。
     let reload: () -> Void
@@ -55,8 +51,8 @@ private struct DiffPreferenceObserver: ViewModifier {
     /// 只观察偏好，不改变内容布局。
     func body(content: Content) -> some View {
         content
-            .onChange(of: contextLines) { reload() }
-            .onChange(of: ignoresWhitespace) { reload() }
+            .onChange(of: appSettings.diffContextLines) { reload() }
+            .onChange(of: appSettings.diffIgnoresWhitespace) { reload() }
     }
 }
 

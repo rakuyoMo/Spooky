@@ -325,8 +325,7 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         )
         manager.window = self
 
-        let detail = NSHostingController(rootView: RepositoryManagerDetailView(manager: manager))
-        detail.sizingOptions = [.minSize]
+        let detail = makeHostedView(RepositoryManagerDetailView(manager: manager))
 
         installManager(sidebar: BookmarkSidebarController(manager: manager), detail: detail)
         coordinator.bookmarks.validate(hosts: coordinator.engine.hosts)
@@ -905,8 +904,7 @@ extension RepositoryWindowController {
         let split = makeInnerSplit(name: "Spooky.WorkingCopy")
 
         // 窗口与分栏决定内容尺寸，HostingController 只提供最小内容约束。
-        let list = NSHostingController(rootView: WorkingCopyListView(session: session))
-        list.sizingOptions = [.minSize]
+        let list = makeHostedView(WorkingCopyListView(session: session))
         let listItem = NSSplitViewItem(contentListWithViewController: list)
         listItem.holdingPriority = .init(475)
         listItem.canCollapse = false
@@ -915,8 +913,7 @@ extension RepositoryWindowController {
         listItem.allowsFullHeightLayout = false
 
         // 常规版式里选中的是冲突文件时，右栏一开始就放宽到冲突向导的最小宽度
-        let fileDetail = NSHostingController(rootView: WorkingCopyDetailView(session: session))
-        fileDetail.sizingOptions = [.minSize]
+        let fileDetail = makeHostedView(WorkingCopyDetailView(session: session))
         let detailItem = NSSplitViewItem(viewController: fileDetail)
         detailItem.holdingPriority = .init(470)
 
@@ -937,34 +934,19 @@ extension RepositoryWindowController {
         let content: NSViewController
 
         if session.history.showsCommitPage {
-            let controller = NSHostingController(
-                rootView: CommitFileListView(session: session, history: session.history)
-            )
-            controller.sizingOptions = [.minSize]
-            list = controller
-
-            let diff = NSHostingController(rootView: CommitPageDiffView(history: session.history, themes: session.engine.themes))
-            diff.sizingOptions = [.minSize]
-            content = diff
+            list = makeHostedView(CommitFileListView(session: session, history: session.history))
+            content = makeHostedView(CommitPageDiffView(history: session.history, themes: session.engine.themes))
         } else {
-            let controller = NSHostingController(
-                rootView: HistoryListView(
+            list = makeHostedView(
+                HistoryListView(
                     session: session,
                     createBranch: { [weak self] in
-                        self?
-                            .presentRepositoryAction(
-                                RepositoryActionRequest(kind: .create, reference: $0)
-                            )
+                        self?.presentRepositoryAction(RepositoryActionRequest(kind: .create, reference: $0))
                     },
                     openCommit: { [weak self] in self?.showCommitPage() }
                 )
             )
-            controller.sizingOptions = [.minSize]
-            list = controller
-
-            let detail = NSHostingController(rootView: CommitDetailView(history: session.history, session: session))
-            detail.sizingOptions = [.minSize]
-            content = detail
+            content = makeHostedView(CommitDetailView(history: session.history, session: session))
         }
 
         let listItem = NSSplitViewItem(contentListWithViewController: list)

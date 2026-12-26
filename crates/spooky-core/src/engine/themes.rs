@@ -472,11 +472,21 @@ impl ThemeEngine {
             .any(|preset| Self::name_key(&preset.name) == key)
     }
 
-    /// 重新扫描主题目录，为外部放入的同名或同标识主题独立重写名称和标识。
+    /// 重新扫描主题目录并同步浅深色外观选中项，为外部放入的同名或同标识主题独立重写名称和标识。
     pub fn reload(&self) {
+        let light_theme_id = self.persistence.string(Self::LIGHT_KEY);
+        let dark_theme_id = self.persistence.string(Self::DARK_KEY);
+
         let changed = {
             let mut guard = self.state.lock().expect("theme lock poisoned");
-            self.reload_locked(&mut guard)
+            let files_changed = self.reload_locked(&mut guard);
+            let selection_changed =
+                guard.light_theme_id != light_theme_id || guard.dark_theme_id != dark_theme_id;
+
+            guard.light_theme_id = light_theme_id;
+            guard.dark_theme_id = dark_theme_id;
+
+            files_changed || selection_changed
         };
 
         if changed {

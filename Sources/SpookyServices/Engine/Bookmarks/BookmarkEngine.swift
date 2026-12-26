@@ -295,6 +295,13 @@ public final class BookmarkEngine {
         }
     }
 
+    /// 从持久化端口重新加载书签树与最近清空时间。
+    public func reload() {
+        performMutation(alwaysNotifyWhenStandalone: true) {
+            ffi.reload()
+        }
+    }
+
     /// 显式关闭并结束所有事件流。
     public func close() {
         for continuation in streamContinuations.values {

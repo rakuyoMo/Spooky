@@ -29,7 +29,7 @@ use crate::runtime::FfiCancelToken;
 use super::history_states::{
     FfiHistoryFileSearchKind, FfiHistorySearchConditionKind, FfiRevisionComparisonEngine,
 };
-use super::{FfiPersistenceAdapter, FfiPersistencePort};
+use super::{FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort};
 
 /// 分支整理列表表头筛选项的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -567,6 +567,11 @@ impl FfiBranchesReviewStateEngine {
     pub fn set_persistence(&self, persistence: Box<dyn FfiPersistencePort>) {
         let port: Arc<dyn PersistencePort> = Arc::new(FfiPersistenceAdapter::new(persistence));
         self.inner.set_persistence(port);
+    }
+
+    /// 替换为 Rust 原生 `FfiFilePersistence`，消除跨 FFI 回调开销。
+    pub fn set_file_persistence(&self, persistence: Arc<FfiFilePersistence>) {
+        self.inner.set_persistence(persistence.inner());
     }
 
     /// 返回组合持有的单选详情双版本比较状态机句柄。

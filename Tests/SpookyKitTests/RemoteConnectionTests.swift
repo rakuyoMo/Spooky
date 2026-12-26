@@ -152,19 +152,35 @@ struct RemoteConnectionTests {
             processArguments: RemoteFixture.configuration.options + ["-G", "--", "spooky-test"]
         )
         let values = Dictionary(
-            uniqueKeysWithValues: String(decoding: resolved.standardOutput, as: UTF8.self)
+            String(decoding: resolved.standardOutput, as: UTF8.self)
                 .split(separator: "\n")
                 .compactMap { line -> (String, String)? in
                     let parts = line.split(separator: " ", maxSplits: 1)
-                    guard parts.count == 2, ["hostname", "user", "port"].contains(String(parts[0])) else { return nil }
+                    let keys = ["hostname", "user", "port", "userknownhostsfile"]
+                    guard parts.count == 2, keys.contains(String(parts[0])) else { return nil }
                     return (String(parts[0]), String(parts[1]))
-                }
+                },
+            uniquingKeysWith: { first, _ in first }
         )
+
         let hostname = try #require(values["hostname"])
         let user = try #require(values["user"])
         let port = try #require(values["port"])
         let config = directory.appending(path: "config")
-        try "Host spooky-test\n  HostName \(hostname)\n  User \(user)\n  Port \(port)\n"
+
+        var configLines = [
+            "Host spooky-test",
+            "  HostName \(hostname)",
+            "  User \(user)",
+            "  Port \(port)",
+        ]
+
+        // 保留隔离测试配置里的 UserKnownHostsFile，使后续关闭显式 knownHosts 覆盖后仍能核对主机指纹
+        if let userKnownHostsFile = values["userknownhostsfile"] {
+            configLines.append("  UserKnownHostsFile \(userKnownHostsFile)")
+        }
+
+        try (configLines.joined(separator: "\n") + "\n")
             .write(to: config, atomically: true, encoding: .utf8)
         let knownHosts = directory.appending(path: "known_hosts")
         try Data().write(to: knownHosts)
@@ -184,7 +200,10 @@ struct RemoteConnectionTests {
         await unknown.close()
 
         let publicKey = try String(contentsOf: URL(fileURLWithPath: key.path + ".pub"), encoding: .utf8)
-        try (hostname + " " + publicKey).write(to: knownHosts, atomically: true, encoding: .utf8)
+
+        // OpenSSH 在非 22 端口下按 [host]:port 匹配 known_hosts 记录
+        let hostEntry = port == "22" ? hostname : "[\(hostname)]:\(port)"
+        try (hostEntry + " " + publicKey).write(to: knownHosts, atomically: true, encoding: .utf8)
         let changed = RemoteConnection(
             host: "spooky-test",
             path: "/Users/wgy/spooky-test",

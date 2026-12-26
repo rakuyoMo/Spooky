@@ -14,11 +14,17 @@ final class SidebarViewSettingsMenu: NSObject, NSMenuDelegate {
     /// 保存设置的位置，测试使用独立的偏好域。
     let defaults: UserDefaults
 
+    /// 可选的跨平台配置桥接；存在时陈旧分支阈值写入跨平台配置而非 `UserDefaults`。
+    let appSettings: AppSettingsStore?
+
     /// 创建菜单的生成者。
     ///
-    /// - Parameter defaults: 保存设置的位置。
-    init(defaults: UserDefaults = .standard) {
+    /// - Parameters:
+    ///   - defaults: 保存纯 UI 偏好的位置。
+    ///   - appSettings: 可选的跨平台配置桥接。
+    init(defaults: UserDefaults = .standard, appSettings: AppSettingsStore? = nil) {
         self.defaults = defaults
+        self.appSettings = appSettings
     }
 
     /// 打开前按当前偏好重建；依赖项的可用状态由这里决定，不交给自动校验。
@@ -76,6 +82,11 @@ final class SidebarViewSettingsMenu: NSObject, NSMenuDelegate {
             return
         }
 
+        if key == SidebarPreferences.staleIntervalKey, let appSettings {
+            appSettings.staleBranchMonths = sender.tag
+            return
+        }
+
         defaults.set(sender.tag, forKey: key)
     }
 }
@@ -103,7 +114,15 @@ extension SidebarViewSettingsMenu {
         item.target = self
         item.tag = value
         item.representedObject = key
-        item.state = SidebarPreferences.integer(key, in: defaults) == value ? .on : .off
+
+        let currentValue =
+            if key == SidebarPreferences.staleIntervalKey, let appSettings {
+                appSettings.staleBranchMonths
+            } else {
+                SidebarPreferences.integer(key, in: defaults)
+            }
+
+        item.state = currentValue == value ? .on : .off
         return item
     }
 
@@ -198,12 +217,15 @@ extension SidebarViewSettingsMenu {
 
 /// 侧边栏底栏的视图设置按钮：点按弹出与 View › Sidebar 相同的菜单。
 struct SidebarViewSettingsButton: NSViewRepresentable {
-    /// 保存设置的位置。
+    /// 保存纯 UI 偏好的位置。
     let defaults: UserDefaults
+
+    /// 可选的跨平台配置桥接。
+    var appSettings: AppSettingsStore? = nil
 
     /// 菜单的生成者由按钮持有，按钮存在期间一直有效。
     func makeCoordinator() -> SidebarViewSettingsMenu {
-        SidebarViewSettingsMenu(defaults: defaults)
+        SidebarViewSettingsMenu(defaults: defaults, appSettings: appSettings)
     }
 
     /// 无边框的图标按钮，用次要文字颜色着色。

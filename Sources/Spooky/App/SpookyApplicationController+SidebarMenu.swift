@@ -7,7 +7,7 @@ extension SpookyApplicationController {
     func configureSidebarMenu(in view: NSMenu) {
         let item = NSMenuItem(title: AppLocalization.text("sidebar.menu"), action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: item.title)
-        submenu.delegate = SidebarViewSettingsMenu.shared
+        submenu.delegate = sidebarSettingsMenu
         item.submenu = submenu
         view.addItem(item)
     }

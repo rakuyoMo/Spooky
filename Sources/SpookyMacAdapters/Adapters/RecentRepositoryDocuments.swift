@@ -25,10 +25,8 @@ public struct RecentRepositoryDocuments {
     public static let fileExtension = "spookylocation"
 
     /// App 用的登记：位置文件夹放在 `~/Library/Application Support/Spooky/Locations` 下，登记与清空交给系统的最近文稿。
-    public static let system = Self(
-        directory: URL.applicationSupportDirectory.appending(path: "Spooky/Locations", directoryHint: .isDirectory),
-        note: { NSDocumentController.shared.noteNewRecentDocumentURL($0) },
-        clear: { NSDocumentController.shared.clearRecentDocuments(nil) }
+    public static let system = live(
+        in: URL.applicationSupportDirectory.appending(path: "Spooky/Locations", directoryHint: .isDirectory)
     )
 
     /// 存放位置文件夹的目录：每个服务器仓库一个子目录，以带主机前缀的仓库身份的 SHA-256 命名。
@@ -49,6 +47,17 @@ public struct RecentRepositoryDocuments {
         self.directory = directory
         self.note = note
         self.clear = clear
+    }
+
+    /// 构造使用指定目录存放服务器仓库位置文件夹的最近文稿登记适配器。
+    ///
+    /// - Parameter directory: 存放服务器仓库位置文件夹的目录。
+    public static func live(in directory: URL) -> Self {
+        Self(
+            directory: directory,
+            note: { NSDocumentController.shared.noteNewRecentDocumentURL($0) },
+            clear: { NSDocumentController.shared.clearRecentDocuments(nil) }
+        )
     }
 
     /// 读出位置文件夹或位置文件记的仓库位置。

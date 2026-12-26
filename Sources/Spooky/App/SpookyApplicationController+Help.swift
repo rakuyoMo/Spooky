@@ -66,7 +66,8 @@ extension SpookyApplicationController {
             let report = await DiagnosticReport.make(
                 bookmarks: bookmarks,
                 activities: engine.activities.items,
-                hosts: engine.hosts
+                hosts: engine.hosts,
+                persistence: engine.persistence
             )
 
             do {
@@ -96,11 +97,11 @@ extension SpookyApplicationController: NSMenuItemValidation {
             return WhatsNewState.shared.hasCurrentNotes
 
         case #selector(setAutoExpand(_:)):
-            item.state = item.tag == changesetPreferences.integer(forKey: "historyAutoExpand") ? .on : .off
+            item.state = item.tag == engine.appSettings.historyAutoExpand ? .on : .off
             return true
 
         case #selector(toggleAutoReload):
-            item.state = DeveloperPreferences.autoReloads() ? .on : .off
+            item.state = engine.appSettings.autoReloadsRepository ? .on : .off
             return true
 
         default:

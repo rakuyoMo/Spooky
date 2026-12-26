@@ -7,21 +7,17 @@ import SwiftUI
 ///
 /// 与 General 页的写法相同：放在 `SettingsForm` 里，标签右对齐，弹出菜单占满控件列。
 struct ExternalToolSettingsRows: View {
+    /// 当前应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
+
     /// 比较工具的标识；空字符串表示还没有选。
     @AppStorage(ExternalTool.diffToolKey)
     private var diffTool = ""
 
-    /// 多个文件时比较两个目录。
-    @AppStorage(ExternalTool.compareDirectoryKey)
-    private var compareDirectory = true
-
     /// 合并工具的标识；空字符串表示还没有选。
     @AppStorage(ExternalTool.mergeToolKey)
     private var mergeTool = ""
-
-    /// 合并工具写回结果时保留冲突文件的备份。
-    @AppStorage(ExternalTool.keepBackupsKey)
-    private var keepBackups = false
 
     /// 比较工具一行、目录对比一行、合并工具一行、保留备份一行。
     var body: some View {
@@ -33,9 +29,12 @@ struct ExternalToolSettingsRows: View {
 
         // 附在弹出菜单下面的单个勾选框
         SettingsRow {
-            Toggle(AppLocalization.text("externalTool.directoryDiff"), isOn: $compareDirectory)
-                .fixedSize(horizontal: false, vertical: true)
-                .settingsColumnWidth()
+            Toggle(
+                AppLocalization.text("externalTool.directoryDiff"),
+                isOn: appSettings.binding(\.diffToolCompareDirectory)
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .settingsColumnWidth()
         }
         .padding(.top, SettingsFormLayout.rowSpacing)
 
@@ -47,9 +46,12 @@ struct ExternalToolSettingsRows: View {
         .padding(.top, SettingsFormLayout.popUpAfterRowSpacing)
 
         SettingsRow {
-            Toggle(AppLocalization.text("externalTool.keepBackups"), isOn: $keepBackups)
-                .fixedSize(horizontal: false, vertical: true)
-                .settingsColumnWidth()
+            Toggle(
+                AppLocalization.text("externalTool.keepBackups"),
+                isOn: appSettings.binding(\.keepMergeBackups)
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .settingsColumnWidth()
         }
         .padding(.top, SettingsFormLayout.rowSpacing)
     }

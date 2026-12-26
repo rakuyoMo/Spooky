@@ -143,6 +143,27 @@ final class LocalExecutionPreferences {
         checkSSHAgent()
     }
 
+    /// 偏好重置或清空后从持久化端口重新读取本机执行环境设置并立即同步到核心库。
+    func reload() {
+        usesLoginShell = persistence.bool(forKey: Self.loginShellKey) ?? true
+        sshAgent = persistence.string(forKey: Self.sshAgentKey).flatMap(SSHAgent.init(rawValue:)) ?? .system
+        gitExecutable = persistence.string(forKey: Self.gitExecutableKey) ?? LocalExecutionSettings.defaultGitExecutable
+
+        customVariables = (persistence.stringPairs(forKey: Self.customVariablesKey) ?? [])
+            .filter { $0.count == 2 }
+            .map { CustomEnvironmentVariable(name: $0[0], value: $0[1]) }
+
+        if usesLoginShell {
+            reloadLoginShell()
+        } else {
+            loginShellTask?.cancel()
+            loginShellState = .idle
+        }
+
+        apply(settings)
+        checkSSHAgent()
+    }
+
     /// 开启或关闭读取登录 shell 环境；开启时立即读取，关闭后本机 Git 不再带上这些变量，系统 agent 也不再取其中的 socket。
     func setUsesLoginShell(_ enabled: Bool) {
         usesLoginShell = enabled

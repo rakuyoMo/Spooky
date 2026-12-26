@@ -41,6 +41,13 @@ struct ConfirmationDialog: View {
     /// 选了主按钮后执行，此时对话框已经关闭；参数是勾选框是否勾上。
     let submit: (_ checked: Bool) -> Void
 
+    /// 可选的高风险确认项；当调用方未提供自定义关闭回调时，勾选后经环境中的 `appSettings` 关闭。
+    let suppression: ServerConfirmationKind?
+
+    /// 当前窗口或应用共享的跨平台配置桥接。
+    @Environment(\.appSettings)
+    private var appSettings
+
     /// 是否勾上了内容区的勾选框。
     @State
     private var checked = false
@@ -57,7 +64,13 @@ struct ConfirmationDialog: View {
             },
             helpArticle: helpArticle,
             cancel: { choose(cancel) },
-            submit: { choose(submit) }
+            submit: {
+                if checked, let suppression {
+                    appSettings.setConfirmation(suppression, enabled: false)
+                }
+
+                choose(submit)
+            }
         ) {
             if let checkbox {
                 Toggle(checkbox, isOn: $checked)
@@ -91,6 +104,7 @@ struct ConfirmationDialog: View {
         checkbox: String? = nil,
         isCheckboxEnabled: Bool = true,
         helpArticle: HelpArticle? = nil,
+        suppression: ServerConfirmationKind? = nil,
         close: @escaping () -> Void,
         cancel: @escaping (_ checked: Bool) -> Void = { _ in },
         submit: @escaping (_ checked: Bool) -> Void
@@ -103,6 +117,7 @@ struct ConfirmationDialog: View {
         self.checkbox = checkbox
         self.isCheckboxEnabled = isCheckboxEnabled
         self.helpArticle = helpArticle
+        self.suppression = suppression
         self.close = close
         self.cancel = cancel
         self.submit = submit
@@ -120,14 +135,11 @@ struct ConfirmationDialog: View {
             submitTitle: request.submitTitle,
             checkbox: request.suppression.map { _ in AppLocalization.text("dialog.doNotAskAgain") },
             helpArticle: request.helpArticle,
+            suppression: request.onSuppress == nil ? request.suppression : nil,
             close: close
         ) { checked in
             if checked {
-                if let onSuppress = request.onSuppress {
-                    onSuppress()
-                } else {
-                    request.suppression?.isEnabled = false
-                }
+                request.onSuppress?()
             }
 
             request.action()
@@ -138,7 +150,7 @@ struct ConfirmationDialog: View {
 // MARK: - Private
 
 extension ConfirmationDialog {
-    /// 先关闭对话框，再带着勾选框的状态执行所选按钮的动作。
+    /// 先关闭对话框，再带着勾选框的状态执行所选按钮的动作；勾选不再提醒且未指定自定义回调时同步关闭跨平台确认项。
     private func choose(_ action: (_ checked: Bool) -> Void) {
         close()
         action(checked)

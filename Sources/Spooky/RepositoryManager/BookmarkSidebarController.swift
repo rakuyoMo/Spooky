@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 
 // MARK: - BookmarkSidebarController
@@ -23,8 +24,8 @@ final class BookmarkSidebarController: NSViewController {
     /// 工作树行对应的对象，按所在书签与工作树路径复用。
     private var worktreeRows: [Bookmark.ID: [String: BookmarkWorktreeItem]] = [:]
 
-    /// 读取列表显示设置的偏好。
-    let defaults: UserDefaults
+    /// 读取列表显示设置的持久化端口。
+    let persistence: any PersistencePort
 
     /// 列表里各仓库读到的工作树。
     let worktrees: BookmarkWorktrees
@@ -35,18 +36,16 @@ final class BookmarkSidebarController: NSViewController {
     /// 上次载入时列表的显示设置：是否列出工作树、是否写主机别名；偏好变化后与它比较，变了才重新载入。
     private(set) var displayOptions = (worktrees: false, hostAliases: true)
 
-    /// 偏好变化的通知。
-    private var defaultsObserver: (any NSObjectProtocol)?
-
     /// 创建侧边栏。
     ///
     /// - Parameters:
     ///   - manager: 所在窗口的仓库管理。
-    ///   - defaults: 读取列表显示设置的偏好，测试使用独立的域。
-    init(manager: RepositoryManagerController, defaults: UserDefaults = .standard) {
+    ///   - persistence: 读取列表显示设置的持久化端口；为 nil 时共用书签存储端口。
+    init(manager: RepositoryManagerController, persistence: (any PersistencePort)? = nil) {
+        let resolvedPersistence = persistence ?? manager.bookmarks.persistence
         self.manager = manager
-        self.defaults = defaults
-        worktrees = BookmarkWorktrees(defaults: defaults, hosts: manager.session.engine.hosts)
+        self.persistence = resolvedPersistence
+        worktrees = BookmarkWorktrees(persistence: resolvedPersistence, hosts: manager.session.engine.hosts)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -54,13 +53,6 @@ final class BookmarkSidebarController: NSViewController {
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         nil
-    }
-
-    /// 不再接收偏好变化的通知。
-    isolated deinit {
-        if let defaultsObserver {
-            NotificationCenter.default.removeObserver(defaultsObserver)
-        }
     }
 
     /// 列表占满上方，底部是 28 pt 高的底栏与它上面的分隔线。
@@ -138,11 +130,11 @@ extension BookmarkSidebarController {
         outlineView.selectedRowIndexes.compactMap { (outlineView.item(atRow: $0) as? BookmarkOutlineItem)?.id }
     }
 
-    /// 列表的显示设置：偏好里的两个选项。
+    /// 列表的显示设置：跨平台存储里的两个选项。
     private var currentDisplayOptions: (worktrees: Bool, hostAliases: Bool) {
         (
-            worktrees: RepositoryManagerPreferences.showsWorktrees(in: defaults),
-            hostAliases: RepositoryManagerPreferences.showsHostAliases(in: defaults)
+            worktrees: RepositoryManagerPreferences.showsWorktrees(in: persistence),
+            hostAliases: RepositoryManagerPreferences.showsHostAliases(in: persistence)
         )
     }
 
@@ -347,21 +339,20 @@ extension BookmarkSidebarController {
 
     /// General 页的两个选项改动后立即重新载入；偏好里其它设置的变化不影响列表。
     private func observeDisplayOptions() {
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: defaults,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard
-                    let self,
-                    self.currentDisplayOptions != self.displayOptions,
-                    self.outlineView.currentEditor() == nil
-                else {
+        withObservationTracking {
+            _ = manager.session.engine.appSettings.showsWorktreesInRepositoryList
+            _ = manager.session.engine.appSettings.showsHostAliasesInRepositoryList
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else {
                     return
                 }
 
-                self.reload()
+                if currentDisplayOptions != displayOptions, outlineView.currentEditor() == nil {
+                    reload()
+                }
+
+                observeDisplayOptions()
             }
         }
     }

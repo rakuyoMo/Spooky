@@ -10,18 +10,6 @@ struct WorkingCopyFileList: NSViewRepresentable {
     /// 所有入口共享同一会话状态。
     let session: RepositorySession
 
-    /// 是否显示被忽略的文件，全局偏好。
-    @AppStorage(WorkingCopyPreferences.showIgnored)
-    private var showsIgnored = false
-
-    /// 是否显示 assume-unchanged 文件，全局偏好。
-    @AppStorage(WorkingCopyPreferences.showAssumeUnchanged)
-    private var showsAssumeUnchanged = false
-
-    /// 是否只显示冲突文件，全局偏好。
-    @AppStorage(WorkingCopyPreferences.showOnlyConflicts)
-    private var onlyConflicts = false
-
     /// 文件名的字号档位。
     @AppStorage(WorkingCopyPreferences.fontSize)
     private var fontSize = WorkingCopyPreferences.FontSize.medium
@@ -88,11 +76,13 @@ struct WorkingCopyFileList: NSViewRepresentable {
 
     /// 数据或显示选项变化才重建树，普通选区变化不打断键盘焦点；提交成功后列表接过焦点。
     func updateNSView(_: NSScrollView, context: Context) {
+        let appSettings = session.engine.appSettings
+
         let listing = WorkingCopyListing(
             mode: session.listMode,
-            showsIgnored: showsIgnored,
-            showsAssumeUnchanged: showsAssumeUnchanged,
-            conflictPaths: onlyConflicts ? session.conflictPaths : nil,
+            showsIgnored: appSettings.showsIgnoredFiles,
+            showsAssumeUnchanged: appSettings.showsAssumeUnchangedFiles,
+            conflictPaths: appSettings.showsOnlyConflictFiles ? session.conflictPaths : nil,
             resolvedPaths: session.resolvedConflictPaths,
             filter: session.searchText
         )

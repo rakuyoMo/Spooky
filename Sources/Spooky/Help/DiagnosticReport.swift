@@ -1,5 +1,6 @@
 import AppKit
 import OSLog
+import SpookyDomain
 import SpookyMacAdapters
 
 // MARK: - DiagnosticReport
@@ -9,11 +10,10 @@ import SpookyMacAdapters
 /// 只写数量与状态，不写仓库路径、主机别名、凭据与环境变量的值；报告由用户自己保存与分享。
 @MainActor
 enum DiagnosticReport {
-    /// 写进报告的偏好键：都是界面与执行方式的选择，不含路径以外的个人数据。
-    private static let preferenceKeys = [
+    /// 写进报告的本机 UI 偏好键（读取自 `UserDefaults.standard`）。
+    private static let uiPreferenceKeys = [
         AppAppearance.key, UpdateChannel.key, WindowRestoration.key, SpookyApplicationController.showsLaunchWindowKey,
-        "terminalApplication", ExternalTool.diffToolKey, ExternalTool.mergeToolKey, LocalExecutionPreferences.sshAgentKey,
-        LocalExecutionPreferences.gitExecutableKey, LocalExecutionPreferences.loginShellKey, CrashReporter.alwaysSendKey,
+        "terminalApplication", ExternalTool.diffToolKey, ExternalTool.mergeToolKey, CrashReporter.alwaysSendKey,
     ]
 
     /// 生成报告的全文。
@@ -21,10 +21,13 @@ enum DiagnosticReport {
     /// - Parameters:
     ///   - bookmarks: 仓库书签，只统计数量。
     ///   - activities: 最近的操作，只写标题与状态。
+    ///   - hosts: 主机操作引擎。
+    ///   - persistence: 读取跨平台本机执行偏好的持久化端口。
     static func make(
         bookmarks: RepositoryBookmarks,
         activities: [RepositoryActivity],
-        hosts: HostEngine
+        hosts: HostEngine,
+        persistence: any PersistencePort = UserDefaultsPersistence()
     ) async -> String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = (info["CFBundleShortVersionString"] as? String ?? "?") + " (" +
@@ -33,9 +36,20 @@ enum DiagnosticReport {
         let git = await gitVersion(hosts: hosts)
         let locations = bookmarks.repositories.compactMap(\.location)
 
-        let preferences = preferenceKeys.map { key in
+        let uiPreferences = uiPreferenceKeys.map { key in
             "- " + key + ": " + (UserDefaults.standard.object(forKey: key).map { String(describing: $0) } ?? "–")
         }
+
+        let executionPreferences: [String] = [
+            "- " + LocalExecutionPreferences.sshAgentKey + ": "
+                + (persistence.string(forKey: LocalExecutionPreferences.sshAgentKey) ?? "–"),
+            "- " + LocalExecutionPreferences.gitExecutableKey + ": "
+                + (persistence.string(forKey: LocalExecutionPreferences.gitExecutableKey) ?? "–"),
+            "- " + LocalExecutionPreferences.loginShellKey + ": "
+                + (persistence.bool(forKey: LocalExecutionPreferences.loginShellKey).map(String.init(describing:)) ?? "–"),
+        ]
+
+        let preferences = uiPreferences + executionPreferences
 
         let recent = activities.prefix(20).map { activity in
             "- " + activity.started.formatted(date: .numeric, time: .standard) + "  " + activity.title + "  "

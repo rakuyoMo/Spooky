@@ -3,10 +3,10 @@ import AppKit
 // MARK: - Diff
 
 extension RepositoryWindowController {
-    /// View › Diff Context Lines：写入全局偏好，各窗口的 Diff 随偏好重新读取。
+    /// View › Diff Context Lines：写入跨平台核心配置，各窗口的 Diff 随偏好重新读取。
     @objc
     func setDiffContextLines(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(sender.tag, forKey: DiffPreferences.contextLinesKey)
+        session.engine.appSettings.diffContextLines = sender.tag
     }
 
     /// View › Diff View 的各项：把这一项带着的视图写入全局偏好。
@@ -25,7 +25,7 @@ extension RepositoryWindowController {
         switch item.action {
         case #selector(setDiffContextLines(_:)):
             if let item = item as? NSMenuItem {
-                item.state = item.tag == DiffPreferences.options().contextLines ? .on : .off
+                item.state = item.tag == session.engine.appSettings.diffContextLines ? .on : .off
             }
 
             return !showsManager && session.repository != nil

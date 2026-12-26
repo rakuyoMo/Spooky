@@ -105,25 +105,35 @@ struct SyncDialog: View {
     @State
     var checkingLease = false
 
+    /// 当前会话对应的跨平台配置桥接。
+    var appSettings: AppSettingsStore {
+        session.engine.appSettings
+    }
+
     /// 拉取以变基代替合并，与拉取对话框共用记忆。
-    @AppStorage("pullUseRebase")
-    var rebase = false
+    var rebase: Bool {
+        appSettings.pullUseRebase
+    }
 
     /// 校验取回提交的签名，与拉取对话框共用记忆。
-    @AppStorage("pullVerifySignatures")
-    var verify = false
+    var verify: Bool {
+        appSettings.pullVerifySignatures
+    }
 
     /// 推送时另推全部标签，与推送对话框共用记忆。
-    @AppStorage("pushAllTags")
-    var pushAllTags = false
+    var pushAllTags: Bool {
+        appSettings.pushAllTags
+    }
 
     /// 推送时递归处理子模块，与推送对话框共用记忆。
-    @AppStorage("pushRecurseSubmodules")
-    var pushSubmodules = false
+    var pushSubmodules: Bool {
+        appSettings.pushRecurseSubmodules
+    }
 
     /// 递归处理子模块的方式，与推送对话框共用记忆。
-    @AppStorage("pushSubmoduleMode")
-    var pushSubmoduleMode = SubmodulePushMode.onDemand.rawValue
+    var pushSubmoduleMode: String {
+        appSettings.pushSubmoduleModeRaw
+    }
 
     /// 对话框骨架：头部、表单、错误区、Options 与底栏。
     ///

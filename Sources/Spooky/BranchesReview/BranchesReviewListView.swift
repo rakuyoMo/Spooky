@@ -25,8 +25,9 @@ struct BranchesReviewListView: View {
     private var ascending = true
 
     /// 陈旧阈值，与侧边栏视图设置共用。
-    @AppStorage(SidebarPreferences.staleIntervalKey)
-    private var staleInterval = SidebarPreferences.defaultNumber(SidebarPreferences.staleIntervalKey)
+    private var staleInterval: Int {
+        session.engine.appSettings.staleBranchMonths
+    }
 
     /// 表头、比较失败的说明与列表。
     var body: some View {

@@ -252,7 +252,13 @@ public struct EngineSettings: Equatable, Sendable {
 
     /// 从持久化端口读取当前核心运行配置快照。
     public static func load(from persistence: any PersistencePort) -> Self {
-        let store = FfiEngineSettingsStore(persistence: PersistencePortBridge(persistence: persistence))
+        let store =
+            if let fileStore = persistence as? FilePersistenceStore {
+                FfiEngineSettingsStore.withFilePersistence(persistence: fileStore.ffi)
+            } else {
+                FfiEngineSettingsStore(persistence: PersistencePortBridge(persistence: persistence))
+            }
+
         return Self(ffi: store.current())
     }
 

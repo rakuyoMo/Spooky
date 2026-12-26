@@ -33,8 +33,8 @@ use crate::runtime::FfiCancelToken;
 use crate::ssh::FfiSshRuntime;
 
 use super::{
-    FfiEngineRepositoryLocation, FfiPersistenceAdapter, FfiPersistencePort, FfiSecretStoreAdapter,
-    FfiSecretStoreError, FfiSecretStorePort, take_sender,
+    FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort,
+    FfiSecretStoreAdapter, FfiSecretStoreError, FfiSecretStorePort, take_sender,
 };
 
 /// 宿主时钟回调接口（便于在 Swift 侧注入可控时钟）。
@@ -861,6 +861,17 @@ pub fn ffi_pull_request_associations_load(
         .collect()
 }
 
+/// 从 Rust 原生 `FfiFilePersistence` 读取全部手动关联记录。
+#[uniffi::export]
+pub fn ffi_pull_request_associations_load_in_file(
+    persistence: Arc<FfiFilePersistence>,
+) -> HashMap<String, FfiPullRequestAssociation> {
+    PullRequestAssociations::load(persistence.inner().as_ref())
+        .into_iter()
+        .map(|(k, v)| (k, v.into()))
+        .collect()
+}
+
 /// 保存或删除指定远端地址的手动关联记录。
 #[uniffi::export]
 pub fn ffi_pull_request_associations_set(
@@ -870,6 +881,20 @@ pub fn ffi_pull_request_associations_set(
 ) {
     let adapter = FfiPersistenceAdapter::new(persistence);
     PullRequestAssociations::set(association.map(Into::into), &remote_url, &adapter);
+}
+
+/// 向 Rust 原生 `FfiFilePersistence` 保存或删除指定远端地址的手动关联记录。
+#[uniffi::export]
+pub fn ffi_pull_request_associations_set_in_file(
+    association: Option<FfiPullRequestAssociation>,
+    remote_url: String,
+    persistence: Arc<FfiFilePersistence>,
+) {
+    PullRequestAssociations::set(
+        association.map(Into::into),
+        &remote_url,
+        persistence.inner().as_ref(),
+    );
 }
 
 /// 读取指定仓库上次识别出的托管服务类型。
@@ -882,6 +907,15 @@ pub fn ffi_pull_request_services_stored(
     PullRequestServices::stored(&repository.into(), &adapter).map(Into::into)
 }
 
+/// 从 Rust 原生 `FfiFilePersistence` 读取指定仓库上次识别出的托管服务类型。
+#[uniffi::export]
+pub fn ffi_pull_request_services_stored_in_file(
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+) -> Option<FfiHostingService> {
+    PullRequestServices::stored(&repository.into(), persistence.inner().as_ref()).map(Into::into)
+}
+
 /// 记录指定仓库识别出的托管服务类型（值未变时不写存储）。
 #[uniffi::export]
 pub fn ffi_pull_request_services_store(
@@ -891,4 +925,18 @@ pub fn ffi_pull_request_services_store(
 ) {
     let adapter = FfiPersistenceAdapter::new(persistence);
     PullRequestServices::store(service.map(Into::into), &repository.into(), &adapter);
+}
+
+/// 向 Rust 原生 `FfiFilePersistence` 记录指定仓库识别出的托管服务类型。
+#[uniffi::export]
+pub fn ffi_pull_request_services_store_in_file(
+    service: Option<FfiHostingService>,
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+) {
+    PullRequestServices::store(
+        service.map(Into::into),
+        &repository.into(),
+        persistence.inner().as_ref(),
+    );
 }

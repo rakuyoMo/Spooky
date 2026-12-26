@@ -87,7 +87,7 @@ extension NavigationTests {
     static func makeWindow(
         commits: [String]? = nil,
         isolatesToolbar: Bool = false,
-        toolbarButtons: CustomToolbarButtonStore = .shared,
+        toolbarButtons: CustomToolbarButtonStore? = nil,
         sidebarDefaults: UserDefaults? = nil
     ) async throws -> WindowFixture {
         let directory = try FileViewsTests.temporaryDirectory()
@@ -112,7 +112,7 @@ extension NavigationTests {
             coordinator: coordinator,
             session: RepositorySession(makeRunner: { _ in runner }),
             toolbarIdentifier: isolatesToolbar ? NSToolbar.Identifier(identifier) : RepositoryToolbar.identifier,
-            toolbarButtons: toolbarButtons,
+            toolbarButtons: toolbarButtons ?? coordinator.engine.toolbarButtons,
             sidebarDefaults: sidebarDefaults ?? defaults
         )
 

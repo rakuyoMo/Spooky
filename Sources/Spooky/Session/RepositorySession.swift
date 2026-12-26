@@ -463,6 +463,7 @@ final class RepositorySession {
         history.persistence = engine.persistence
         stashes.persistence = engine.persistence
         comparison.persistence = engine.persistence
+        branchesReview.comparison.persistence = engine.persistence
         fileHistory.persistence = engine.persistence
         reflog.detail.persistence = engine.persistence
 

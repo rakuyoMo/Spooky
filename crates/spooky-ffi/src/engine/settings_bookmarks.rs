@@ -13,6 +13,7 @@ use crate::history::{FfiDiffOptions, FfiMergeDiffMode};
 use crate::references::FfiWorktree;
 use crate::sync::{FfiMergeOptions, FfiPushOptions};
 
+use super::file_persistence::FfiFilePersistence;
 use super::{
     FfiEngineEventSink, FfiEngineEventSinkAdapter, FfiEngineRepositoryLocation,
     FfiPersistenceAdapter, FfiPersistencePort, FfiWorktreeFinishListener, FfiWorktreeReader,
@@ -249,6 +250,16 @@ impl FfiEngineSettingsStore {
         })
     }
 
+    /// 使用 Rust 原生 `FfiFilePersistence` 构造运行配置存储实例，消除跨 FFI 回调开销。
+    #[uniffi::constructor]
+    pub fn with_file_persistence(persistence: Arc<FfiFilePersistence>) -> Arc<Self> {
+        let port: Arc<dyn PersistencePort> = persistence.inner();
+
+        Arc::new(Self {
+            inner: Arc::new(EngineSettingsStore::new(port, None)),
+        })
+    }
+
     /// 返回当前缓存的配置快照。
     pub fn current(&self) -> FfiEngineSettings {
         self.inner.current().into()
@@ -414,6 +425,11 @@ impl FfiBookmarkEngine {
     /// 返回最近一次清空最近打开列表的时间（Unix 秒）。
     pub fn recents_cleared(&self) -> Option<f64> {
         self.inner.recents_cleared()
+    }
+
+    /// 从持久化端口重新加载书签树与最近打开清空时刻。
+    pub fn reload(&self) {
+        self.inner.reload();
     }
 
     /// 按标识查找书签。
@@ -653,6 +669,11 @@ impl FfiBookmarkWorktreesEngine {
     /// 记录书签展开或收起状态。
     pub fn set_expanded(&self, id: String, expanded: bool) {
         self.inner.set_expanded(&id, expanded);
+    }
+
+    /// 从持久化端口重新加载工作树展开状态集合。
+    pub fn reload(&self) {
+        self.inner.reload();
     }
 
     /// 触发指定仓库列表的异步非交互工作树读取。

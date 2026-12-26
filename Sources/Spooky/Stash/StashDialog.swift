@@ -25,10 +25,6 @@ struct StashDialog: View {
     @State
     private var selectedStash: StashEntry.SelectionID? = nil
 
-    /// 保存储藏时是否包含未跟踪文件，跨仓库记忆。
-    @AppStorage("stashIncludeUntracked")
-    private var includeUntracked = false
-
     /// 应用成功后删除储藏，即 Pop。
     @AppStorage("stashDeleteAfterApply")
     private var deleteAfterApply = false
@@ -40,6 +36,11 @@ struct StashDialog: View {
     /// 自动储藏的操作完成后恢复改动，跨仓库记忆；没有保存值时不勾，储藏在操作完成后保留。
     @AppStorage("autoStashReapply")
     private var reapply = false
+
+    /// 保存储藏时是否包含未跟踪文件，跨仓库记忆。
+    private var includeUntracked: Bool {
+        session.engine.appSettings.stashIncludesUntracked
+    }
 
     /// 对话框骨架：内容区是表单；自动储藏换成备选底栏，中止在左，不储藏与储藏在右。
     var body: some View {
@@ -75,7 +76,10 @@ extension StashDialog {
 
             // 部分储藏总是带上所选的未跟踪文件，不显示这个选项
             if entries.isEmpty {
-                DialogFormOption(title: AppLocalization.text("stash.includeUntracked"), isOn: $includeUntracked)
+                DialogFormOption(
+                    title: AppLocalization.text("stash.includeUntracked"),
+                    isOn: session.engine.appSettings.binding(\.stashIncludesUntracked)
+                )
             }
 
         case .apply:

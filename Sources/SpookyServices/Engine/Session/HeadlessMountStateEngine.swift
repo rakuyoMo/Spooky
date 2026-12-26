@@ -123,11 +123,20 @@ public final class HeadlessMountStateEngine {
         _ location: ServerLocalLocation,
         persistence: any PersistencePort
     ) -> HeadlessFolderProbeCommand? {
-        ffi.save(
-            location: location.ffiValue,
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
-        .map(EngineFFI.fromFFI)
+        let command =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffi.saveWithFilePersistence(
+                    location: location.ffiValue,
+                    persistence: fileStore.ffi
+                )
+            } else {
+                ffi.save(
+                    location: location.ffiValue,
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
+
+        return command.map(EngineFFI.fromFFI)
     }
 
     /// 回填异步文件夹探测结果。
@@ -206,11 +215,20 @@ public final class HeadlessMountStateEngine {
         result: HeadlessMountResult,
         persistence: any PersistencePort
     ) -> HeadlessMountFinishOutcome {
-        let outcome = ffi.finishMount(
-            ticket: EngineFFI.toFFI(ticket),
-            result: EngineFFI.toFFI(result),
-            persistence: PersistencePortBridge(persistence: persistence)
-        )
+        let outcome =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffi.finishMountWithFilePersistence(
+                    ticket: EngineFFI.toFFI(ticket),
+                    result: EngineFFI.toFFI(result),
+                    persistence: fileStore.ffi
+                )
+            } else {
+                ffi.finishMount(
+                    ticket: EngineFFI.toFFI(ticket),
+                    result: EngineFFI.toFFI(result),
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
 
         return EngineFFI.fromFFI(outcome)
     }

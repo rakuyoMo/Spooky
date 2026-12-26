@@ -10,8 +10,8 @@ use spooky_core::references::snapshot::{BranchCondition, ReferenceSnapshot};
 use crate::references::{FfiBranchCondition, FfiBranchMetadata, FfiRepositoryReference};
 
 use super::{
-    FfiBookmarkEngine, FfiEngineRepositoryLocation, FfiPersistenceAdapter, FfiPersistencePort,
-    FfiSecretStoreAdapter, FfiSecretStorePort,
+    FfiBookmarkEngine, FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter,
+    FfiPersistencePort, FfiSecretStoreAdapter, FfiSecretStorePort,
 };
 
 /// 判断指定仓库是否已到分支自动归档检查周期。
@@ -25,6 +25,20 @@ pub fn ffi_branch_archiving_is_due(
     BranchArchivingEngine::is_due(&repository.into(), &adapter, now_unix_secs)
 }
 
+/// 使用 Rust 原生 `FfiFilePersistence` 判断指定仓库是否已到分支自动归档检查周期。
+#[uniffi::export]
+pub fn ffi_branch_archiving_is_due_in_file(
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+    now_unix_secs: f64,
+) -> bool {
+    BranchArchivingEngine::is_due(
+        &repository.into(),
+        persistence.inner().as_ref(),
+        now_unix_secs,
+    )
+}
+
 /// 记下指定仓库本次分支自动归档检查的时刻。
 #[uniffi::export]
 pub fn ffi_branch_archiving_record_check(
@@ -34,6 +48,20 @@ pub fn ffi_branch_archiving_record_check(
 ) {
     let adapter = FfiPersistenceAdapter::new(persistence);
     BranchArchivingEngine::record_check(&repository.into(), &adapter, now_unix_secs);
+}
+
+/// 向 Rust 原生 `FfiFilePersistence` 记下指定仓库本次分支自动归档检查的时刻。
+#[uniffi::export]
+pub fn ffi_branch_archiving_record_check_in_file(
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+    now_unix_secs: f64,
+) {
+    BranchArchivingEngine::record_check(
+        &repository.into(),
+        persistence.inner().as_ref(),
+        now_unix_secs,
+    );
 }
 
 /// 判断单个分支整理状态在指定时刻是否早于 `stale_months` 个日历月。
@@ -99,6 +127,16 @@ pub fn ffi_remote_fetch_times_last_fetch(
     RemoteFetchTimesEngine::last_fetch(&remote, &repository.into(), &adapter)
 }
 
+/// 从 Rust 原生 `FfiFilePersistence` 读取指定仓库下某远端的上次获取时间戳（Unix 秒）。
+#[uniffi::export]
+pub fn ffi_remote_fetch_times_last_fetch_in_file(
+    remote: String,
+    repository: FfiEngineRepositoryLocation,
+    persistence: Arc<FfiFilePersistence>,
+) -> Option<f64> {
+    RemoteFetchTimesEngine::last_fetch(&remote, &repository.into(), persistence.inner().as_ref())
+}
+
 /// 记下指定远端开始获取的时间戳（Unix 秒）。
 #[uniffi::export]
 pub fn ffi_remote_fetch_times_record(
@@ -109,6 +147,22 @@ pub fn ffi_remote_fetch_times_record(
 ) {
     let adapter = FfiPersistenceAdapter::new(persistence);
     RemoteFetchTimesEngine::record(&remote, &repository.into(), at_unix_secs, &adapter);
+}
+
+/// 向 Rust 原生 `FfiFilePersistence` 记下指定远端开始获取的时间戳（Unix 秒）。
+#[uniffi::export]
+pub fn ffi_remote_fetch_times_record_in_file(
+    remote: String,
+    repository: FfiEngineRepositoryLocation,
+    at_unix_secs: f64,
+    persistence: Arc<FfiFilePersistence>,
+) {
+    RemoteFetchTimesEngine::record(
+        &remote,
+        &repository.into(),
+        at_unix_secs,
+        persistence.inner().as_ref(),
+    );
 }
 
 /// 筛选本次检查已到期的远端名单。
@@ -129,6 +183,26 @@ pub fn ffi_remote_fetch_times_due_remotes(
         interval_secs,
         ignore_interval,
         &adapter,
+    )
+}
+
+/// 使用 Rust 原生 `FfiFilePersistence` 筛选本次检查已到期的远端名单。
+#[uniffi::export]
+pub fn ffi_remote_fetch_times_due_remotes_in_file(
+    remotes: Vec<String>,
+    repository: FfiEngineRepositoryLocation,
+    now_unix_secs: f64,
+    interval_secs: i64,
+    ignore_interval: bool,
+    persistence: Arc<FfiFilePersistence>,
+) -> Vec<String> {
+    RemoteFetchTimesEngine::due_remotes(
+        &remotes,
+        &repository.into(),
+        now_unix_secs,
+        interval_secs,
+        ignore_interval,
+        persistence.inner().as_ref(),
     )
 }
 
@@ -209,6 +283,26 @@ pub fn ffi_host_alias_records_rename(
         &new_alias,
         bookmarks.inner(),
         &persistence_adapter,
+        &secrets_adapter,
+    );
+}
+
+/// 使用 Rust 原生 `FfiFilePersistence` 执行主机别名跨存储迁移。
+#[uniffi::export]
+pub fn ffi_host_alias_records_rename_in_file(
+    old_alias: String,
+    new_alias: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::rename(
+        &old_alias,
+        &new_alias,
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
         &secrets_adapter,
     );
 }

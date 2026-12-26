@@ -13,16 +13,10 @@ struct DiffBottomBar: View {
     /// 统计来源。
     let diff: RepositoryDiff
 
-    /// 全局的忽略空白偏好。
-    @AppStorage(DiffPreferences.ignoresWhitespaceKey)
-    private var ignoresWhitespace = false
-
-    /// 全局的上下文行数偏好。
-    @AppStorage(DiffPreferences.contextLinesKey)
-    private var contextLines = DiffOptions.defaultContextLines
-
     /// 32 pt 高的材质底栏。
     var body: some View {
+        let appSettings = session.engine.appSettings
+
         DiffBottomBarLayout {
             toggles
 
@@ -35,7 +29,7 @@ struct DiffBottomBar: View {
                 Text(AppLocalization.text("diff.context"))
 
                 // 显示整个文件时同样可选
-                ContextLinesPopUp(value: $contextLines)
+                ContextLinesPopUp(value: appSettings.binding(\.diffContextLines))
             }
             .fixedSize()
         }
@@ -48,7 +42,11 @@ struct DiffBottomBar: View {
     /// 左侧显示开关组成固定宽度的一组。
     private var toggles: some View {
         HStack(spacing: 4) {
-            toggle("diff.ignoreWhitespace", symbol: "nosign", isOn: $ignoresWhitespace)
+            toggle(
+                "diff.ignoreWhitespace",
+                symbol: "nosign",
+                isOn: session.engine.appSettings.binding(\.diffIgnoresWhitespace)
+            )
 
             toggle(
                 "diff.showEntireFile",

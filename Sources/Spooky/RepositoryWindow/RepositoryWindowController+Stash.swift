@@ -24,7 +24,10 @@ extension RepositoryWindowController {
     func makeStashSplit() -> NSSplitViewController {
         let split = makeInnerSplit(name: "Spooky.Stashes")
 
-        let list = NSHostingController(rootView: StashListView(session: session))
+        let list = NSHostingController(
+            rootView: StashListView(session: session)
+                .environment(\.appSettings, session.engine.appSettings)
+        )
         list.sizingOptions = [.minSize]
         let listItem = NSSplitViewItem(contentListWithViewController: list)
         listItem.minimumThickness = listMinimumThickness(200)
@@ -34,7 +37,10 @@ extension RepositoryWindowController {
         // 列表不延伸到工具栏下面，免得列表的底色与分隔线穿过工具栏上的项
         listItem.allowsFullHeightLayout = false
 
-        let detail = NSHostingController(rootView: StashDetailView(session: session))
+        let detail = NSHostingController(
+            rootView: StashDetailView(session: session)
+                .environment(\.appSettings, session.engine.appSettings)
+        )
         detail.sizingOptions = [.minSize]
         let detailItem = NSSplitViewItem(viewController: detail)
         detailItem.holdingPriority = .init(470)

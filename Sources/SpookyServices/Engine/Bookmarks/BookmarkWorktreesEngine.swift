@@ -103,6 +103,11 @@ public final class BookmarkWorktreesEngine {
         ffi.setExpanded(id: id.uuidString, expanded: expanded)
     }
 
+    /// 从持久化端口重新加载工作树展开状态集合。
+    public func reload() {
+        ffi.reload()
+    }
+
     /// 触发指定仓库列表的异步非交互工作树读取。
     public func load(_ locations: [RepositoryLocation]) {
         ffi.load(locations: locations.map(EngineFFI.toFFI))

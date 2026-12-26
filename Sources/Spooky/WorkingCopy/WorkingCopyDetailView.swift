@@ -22,10 +22,6 @@ struct WorkingCopyDetailView: View {
     @AppStorage(TextPreferences.diffSyntaxColoringKey)
     private var colorsDiffSyntax = true
 
-    /// 大 Diff 阈值的变化需要清空选择并立即重读。
-    @AppStorage("diffWarningKilobytes")
-    private var warningKilobytes = WorkingCopyOperations.defaultWarningKilobytes
-
     /// 在工作区入口统一观察设置，避免各块重复清空或重读。
     var body: some View {
         let appearance = DiffSelectionAppearance(
@@ -34,7 +30,7 @@ struct WorkingCopyDetailView: View {
         )
         detail
             .onChange(of: appearance, initial: true) { session.diffAppearanceChanged(appearance) }
-            .onChange(of: warningKilobytes) { session.diffWarningThresholdChanged() }
+            .onChange(of: session.engine.appSettings.diffWarningKilobytes) { session.diffWarningThresholdChanged() }
     }
 
     /// 文件头、比较侧和可访问的内容状态。

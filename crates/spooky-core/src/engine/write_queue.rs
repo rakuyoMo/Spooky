@@ -2514,6 +2514,35 @@ mod tests {
         }
     }
 
+    /// 等待返回 `false` 的 `start` 回调在工作线程中完成 `hold_turn_for_prompt`，
+    /// 避免测试协程在状态切入 `AskingUser` 前抢读 `executing`。
+    async fn wait_for_prompt_hold(
+        queue: &WriteQueueEngine,
+        repo: &EngineRepositoryLocation,
+        event_rx: &mut mpsc::UnboundedReceiver<WriteQueueEvent>,
+    ) {
+        // 若工作线程已先一步完成挂起切换，直接放行。
+        if queue.executing(repo).is_none() {
+            return;
+        }
+
+        // 否则等待对应仓库的 `LaneChanged`（`executing_id: None`）事件并复核当前锁内状态，
+        // 避免更早积压的 `Refreshing` 阶段事件造成虚假唤醒。
+        while let Some(event) = event_rx.recv().await {
+            if matches!(
+                event,
+                WriteQueueEvent::LaneChanged {
+                    ref location,
+                    executing_id: None,
+                    ..
+                } if location == repo
+            ) && queue.executing(repo).is_none()
+            {
+                return;
+            }
+        }
+    }
+
     struct RecordedDiagnostic {
         category: String,
         level: DiagnosticLevel,
@@ -2746,6 +2775,11 @@ mod tests {
 
         runtime::runtime().block_on(async {
             let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+            let (event_tx, mut event_rx) = mpsc::unbounded_channel::<WriteQueueEvent>();
+            let sub_id = queue.subscribe(Arc::new(move |event| {
+                let _ = event_tx.send(event);
+            }));
+
             let gate = Arc::new(Notify::new());
             let gate_entered = Arc::new(Notify::new());
             let bg_yielded = Arc::new(AtomicBool::new(false));
@@ -2849,6 +2883,10 @@ mod tests {
             gate.notify_one();
 
             assert_eq!(rx.recv().await.as_deref(), Some("prompt:p2"));
+
+            // 等待 `hold_turn_for_prompt` 将状态切入 `AskingUser` 并派发 `LaneChanged` 后再断言。
+            wait_for_prompt_hold(&queue, &repo, &mut event_rx).await;
+
             assert!(queue.executing(&repo).is_none());
             assert!(queue.resume(&repo, "p2"));
             assert_eq!(
@@ -2858,6 +2896,7 @@ mod tests {
 
             assert!(!queue.finish_async(&repo, "p2"));
             assert!(queue.is_idle(&repo));
+            queue.unsubscribe(sub_id);
         });
 
         let ended_count = Arc::new(AtomicUsize::new(0));
@@ -3091,6 +3130,10 @@ mod tests {
 
         runtime::runtime().block_on(async {
             let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+            let (event_tx, mut event_rx) = mpsc::unbounded_channel::<WriteQueueEvent>();
+            let sub_id = queue.subscribe(Arc::new(move |event| {
+                let _ = event_tx.send(event);
+            }));
 
             let tx_lead = tx.clone();
             let started_lead = queue.submit_async(
@@ -3162,6 +3205,10 @@ mod tests {
             // 结束领头项后，第 1 项进入 “AskingUser”：占住通道但 “executing” 为空。
             assert!(queue.finish_async(&repo, "lead"));
             assert_eq!(rx.recv().await.as_deref(), Some("prompt:ask-1"));
+
+            // 等待 `hold_turn_for_prompt` 完成后再断言与取消，避免竞态读到 `Executing`。
+            wait_for_prompt_hold(&queue, &repo, &mut event_rx).await;
+
             assert!(queue.executing(&repo).is_none());
             assert!(!queue.is_idle(&repo));
             assert!(queue.has_user_write(&repo));
@@ -3171,6 +3218,10 @@ mod tests {
             assert_eq!(cancel_outcome.ended.len(), 1);
             assert_eq!(rx.recv().await.as_deref(), Some("end:ask-1:user"));
             assert_eq!(rx.recv().await.as_deref(), Some("prompt:ask-2"));
+
+            // 等待第 2 项同样完成 `hold_turn_for_prompt` 后再校验并恢复执行。
+            wait_for_prompt_hold(&queue, &repo, &mut event_rx).await;
+
             assert!(queue.executing(&repo).is_none());
             assert!(!queue.is_idle(&repo));
             assert!(queue.has_user_write(&repo));
@@ -3192,6 +3243,7 @@ mod tests {
 
             assert!(!queue.finish_async(&repo, "ask-2"));
             assert!(queue.is_idle(&repo));
+            queue.unsubscribe(sub_id);
         });
     }
 

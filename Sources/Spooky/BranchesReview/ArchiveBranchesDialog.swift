@@ -250,8 +250,9 @@ struct ArchiveFooterButton: View {
     private var autoArchive = SidebarPreferences.defaultFlag(SidebarPreferences.autoArchiveKey)
 
     /// 陈旧阈值变化时重算数量。
-    @AppStorage(SidebarPreferences.staleIntervalKey)
-    private var staleInterval = SidebarPreferences.defaultNumber(SidebarPreferences.staleIntervalKey)
+    private var staleInterval: Int {
+        session.engine.appSettings.staleBranchMonths
+    }
 
     /// 20 pt 高的徽标按钮：归档图标加数量。
     var body: some View {
