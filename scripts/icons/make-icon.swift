@@ -119,3 +119,17 @@ for icon in icons {
         exit(process.terminationStatus)
     }
 }
+
+// 全部图标生成完成后统一做无损精简与尺寸校验，直接产出精简版 .icns。
+let slimProcess = Process()
+slimProcess.executableURL = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .appending(path: "bundle/run-slim-bundle.sh")
+slimProcess.arguments = ["slim-icons", outputDirectory.path]
+try slimProcess.run()
+slimProcess.waitUntilExit()
+
+guard slimProcess.terminationStatus == 0 else {
+    exit(slimProcess.terminationStatus)
+}

@@ -14,9 +14,8 @@ else
     ./scripts/rust/build-rust.sh --profile debug
 fi
 
-# 先编译不依赖 Sparkle 的 CLI，再编译 Spooky，避免 swiftbuild 在切换产物时清理 Sparkle.framework。
-swift build --product SpookyCLI
-swift build --product Spooky
+# 单次并行编译 Spooky 与 SpookyCLI 等全部目标。
+swift build
 binary_directory="$(swift build --show-bin-path)"
 app_directory="$project_root/.build/Spooky.app"
 
@@ -52,6 +51,8 @@ if [[ -d "$binary_directory/Sparkle.framework" ]]; then
     sparkle_source="$binary_directory/Sparkle.framework"
 elif [[ -d "$binary_directory/ExecutableModules/Sparkle.framework" ]]; then
     sparkle_source="$binary_directory/ExecutableModules/Sparkle.framework"
+elif [[ -d ".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" ]]; then
+    sparkle_source=".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 else
     echo "错误：在 “${binary_directory}” 下未找到 Sparkle.framework" >&2
     exit 1

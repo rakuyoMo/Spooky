@@ -74,7 +74,7 @@ runs:
 
       # 工具链、Cargo 清单与构建脚本变化时从空的 target 前缀开始，避免混入不兼容的编译产物。
       env:
-        CARGO_INPUTS: ${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh', 'scripts/bundle/slim-bundle.swift') }}
+        CARGO_INPUTS: ${{ hashFiles('mise.toml', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh', 'scripts/bundle/slim-bundle.swift', 'scripts/bundle/run-slim-bundle.sh') }}
       run: |
         env_tag=""
 

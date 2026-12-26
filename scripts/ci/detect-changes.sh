@@ -181,6 +181,19 @@ for file in "${changed_files[@]}"; do
         .github/workflows/ci.yml | .github/actions/* | scripts/ci/* | mise.toml)
             enable_all_jobs
             ;;
+        crates/*/tests/* | crates/*/tests.rs | crates/*/*_tests.rs | crates/*/tests_*.rs | crates/spooky-core/src/git/test_support.rs)
+            run_rust_lint=true
+            run_rust_test=true
+            run_test=true
+            run_windows=true
+            ;;
+        crates/spooky-core/*)
+            run_rust_lint=true
+            run_rust_test=true
+            run_test=true
+            run_windows=true
+            has_source_code=true
+            ;;
         crates/* | Cargo.toml | Cargo.lock)
             run_rust_lint=true
             run_rust_test=true
@@ -254,7 +267,7 @@ for file in "${changed_files[@]}"; do
     esac
 done
 
-# 4. 合并进 main 且改动了 Swift 源码时额外触发打包，验证发布链路并预热打包缓存。
+# 4. 合并进 main 且改动了核心或应用源码时额外触发打包，验证发布链路并预热打包缓存。
 if [[ "$EVENT_NAME" == "push" && "$has_source_code" == "true" ]]; then
     run_bundle=true
 fi

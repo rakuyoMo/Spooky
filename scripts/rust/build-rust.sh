@@ -102,6 +102,26 @@ copy_if_changed() {
     cp "$src" "$dst"
 }
 
+# 核对 16 个分片绑定文件是否齐全，且已清理旧版单文件绑定。
+has_all_binding_shards() {
+    if [[ -f "$bindings_dir/SpookyCoreFFI.swift" ]]; then
+        return 1
+    fi
+
+    local shard_index
+    local shard_name
+
+    for ((shard_index = 0; shard_index < 16; shard_index++)); do
+        printf -v shard_name 'SpookyCoreFFI_%02d.swift' "$shard_index"
+
+        if [[ ! -f "$bindings_dir/$shard_name" ]]; then
+            return 1
+        fi
+    done
+
+    return 0
+}
+
 callback_dst="$project_root/Generated/SpookyCallback/spooky-callback"
 bindings_dir="$project_root/Generated/SpookyCoreBindings"
 xcframework_dir="$project_root/Generated/SpookyCoreFFI.xcframework"
@@ -122,7 +142,6 @@ if [[ -d "$xcframework_dir" ]]; then
 fi
 
 xcframework_lib="$slice_dir/libspooky_ffi.a"
-swift_binding="$bindings_dir/SpookyCoreFFI.swift"
 header_file="$slice_dir/Headers/spooky_ffiFFI.h"
 modulemap_file="$slice_dir/Headers/module.modulemap"
 info_plist="$xcframework_dir/Info.plist"
@@ -137,7 +156,7 @@ if [[ "${SPOOKY_RUST_PREBUILT:-0}" == "1" ]] \
     && [[ -f "$xcframework_lib" ]] \
     && [[ -f "$header_file" ]] \
     && [[ -f "$modulemap_file" ]] \
-    && [[ -f "$swift_binding" ]] \
+    && has_all_binding_shards \
     && [[ -f "$profile_file" ]] \
     && [[ "$(cat "$profile_file")" == "$expected_profile" ]]; then
     exit 0
@@ -179,13 +198,13 @@ if [[ -f "$lib_stamp" && -f "$xcframework_lib" ]]; then
     fi
 fi
 
-# 若全部 5 份产物齐全、无旧架构残留且静态库未变化，更新配置标记后直接跳过耗时的 uniffi-bindgen。
+# 若全部产物齐全、无旧架构残留且静态库未变化，更新配置标记后直接跳过耗时的 uniffi-bindgen。
 if [[ "$has_stale_slice" == false ]] \
     && [[ -f "$info_plist" ]] \
     && [[ -f "$xcframework_lib" ]] \
     && [[ -f "$header_file" ]] \
     && [[ -f "$modulemap_file" ]] \
-    && [[ -f "$swift_binding" ]] \
+    && has_all_binding_shards \
     && [[ "$is_lib_current" == true ]]; then
     printf '%s' "$expected_profile" > "$profile_file"
     exit 0
@@ -193,14 +212,28 @@ fi
 
 tmp_dir="$(mktemp -d)"
 
-# 2. 基于静态库符号表生成 Swift 绑定、C 头文件与 modulemap。
-cargo run --quiet -p uniffi-bindgen -- generate \
+# 2. 基于锁文件与工具源码摘要缓存 uniffi-bindgen，命中时直接读取静态库符号表生成 Swift 绑定、C 头文件与 modulemap。
+tools_dir="${CARGO_TARGET_DIR:-$project_root/target}/tools"
+bindgen_bin="$tools_dir/uniffi-bindgen"
+bindgen_stamp="$tools_dir/uniffi-bindgen.stamp"
+expected_bindgen_hash="$(shasum -a 256 Cargo.lock crates/uniffi-bindgen/Cargo.toml crates/uniffi-bindgen/src/main.rs | shasum -a 256 | awk '{print $1}')"
+
+if [[ ! -x "$bindgen_bin" || ! -f "$bindgen_stamp" || "$(cat "$bindgen_stamp")" != "$expected_bindgen_hash" ]]; then
+    cargo build --quiet -p uniffi-bindgen
+    mkdir -p "$tools_dir"
+    cp "${CARGO_TARGET_DIR:-$project_root/target}/debug/uniffi-bindgen" "$bindgen_bin.tmp.$$"
+    chmod 755 "$bindgen_bin.tmp.$$"
+    mv -f "$bindgen_bin.tmp.$$" "$bindgen_bin"
+    printf '%s' "$expected_bindgen_hash" > "$bindgen_stamp"
+fi
+
+"$bindgen_bin" generate \
     --library "$lib_path" \
     --language swift \
     --out-dir "$tmp_dir"
 
-# 将纯 Rust 对象包装类收敛为 final 并取消 open 动态派发，减少死代码剥离阻力。
-swift "$project_root/scripts/bundle/slim-bundle.swift" finalize-bindings "$tmp_dir/spooky_ffi.swift"
+# 将绑定收敛为模块内共享可见性并切分为 16 个分片，支撑 SwiftPM 多核并行编译。
+"$project_root/scripts/bundle/run-slim-bundle.sh" finalize-bindings "$tmp_dir/spooky_ffi.swift" "$tmp_dir/shards"
 
 # 3. 构造标准 XCFramework 清单文件并按内容变更条件落盘。
 cat > "$tmp_dir/Info.plist" <<EOF
@@ -233,19 +266,36 @@ cat > "$tmp_dir/Info.plist" <<EOF
 </plist>
 EOF
 
-staged_lib="$tmp_dir/libspooky_ffi.a"
-cp "$lib_path" "$staged_lib"
-
 # 先由 uniffi-bindgen 读取原始符号生成绑定，再按配置裁剪静态库：
 # release 清除 FFI 符号的 N_NO_DEAD_STRIP 以配合链接器剔除未调用模块；
-# debug 剥离调试节以减小静态库缓存体积并加速 Swift 链接，同时保留全部符号表。
+# debug 在禁用 Rust 调试信息（CI）时直接复用原始归档，本机默认剥离调试节以减小静态库缓存体积。
 if [[ "$profile" == "release" ]]; then
-    swift "$project_root/scripts/bundle/slim-bundle.swift" allow-dead-strip "$staged_lib"
+    staged_lib="$tmp_dir/libspooky_ffi.a"
+    cp "$lib_path" "$staged_lib"
+    "$project_root/scripts/bundle/run-slim-bundle.sh" allow-dead-strip "$staged_lib"
+elif [[ "${CARGO_PROFILE_DEV_DEBUG:-}" == "false" || "${CARGO_PROFILE_DEV_DEBUG:-}" == "0" ]]; then
+    staged_lib="$lib_path"
 else
+    staged_lib="$tmp_dir/libspooky_ffi.a"
+    cp "$lib_path" "$staged_lib"
     xcrun strip -S "$staged_lib"
 fi
 
-copy_if_changed "$tmp_dir/spooky_ffi.swift" "$swift_binding"
+# 同步 16 个分片绑定文件，并清理未出现在本次分片列表中的残留 .swift 文件。
+mkdir -p "$bindings_dir"
+
+for shard_file in "$tmp_dir/shards"/SpookyCoreFFI_*.swift; do
+    copy_if_changed "$shard_file" "$bindings_dir/$(basename "$shard_file")"
+done
+
+for existing_file in "$bindings_dir"/*.swift; do
+    [[ -f "$existing_file" ]] || continue
+
+    if [[ ! -f "$tmp_dir/shards/$(basename "$existing_file")" ]]; then
+        rm -f "$existing_file"
+    fi
+done
+
 copy_if_changed "$staged_lib" "$xcframework_lib"
 copy_if_changed "$tmp_dir/spooky_ffiFFI.h" "$header_file"
 copy_if_changed "$tmp_dir/spooky_ffiFFI.modulemap" "$modulemap_file"

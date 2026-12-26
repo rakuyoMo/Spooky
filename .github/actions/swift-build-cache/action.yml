@@ -22,9 +22,9 @@ runs:
       id: cache
       shell: bash
 
-      # Info.plist 由链接器参数直接读入，内容变化时从空的构建目录开始；Cargo 清单影响经 FFI 链接的静态库。
+      # Info.plist 由链接器参数直接读入，内容变化时从空的构建目录开始；Cargo 清单、Rust 构建与瘦身脚本影响经 FFI 链接的静态库和绑定产物。
       env:
-        PACKAGE_INPUTS: ${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/Spooky/Info.plist', 'Cargo.toml', 'Cargo.lock') }}
+        PACKAGE_INPUTS: ${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/Spooky/Info.plist', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh', 'scripts/bundle/slim-bundle.swift', 'scripts/bundle/run-slim-bundle.sh') }}
       run: |
         xcode_version="$(xcodebuild -version)"
         sdk_version="$(xcrun --sdk macosx --show-sdk-build-version)"

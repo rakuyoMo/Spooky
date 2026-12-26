@@ -108,7 +108,10 @@ jobs:
           key: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-
 
+      # 发布构建覆盖启用跨 crate Fat LTO，以最小化分发二进制体积
       - name: 构建并打包 App
+        env:
+          CARGO_PROFILE_RELEASE_LTO: fat
         run: scripts/ci/measure-build.sh mise run bundle
 
       # App 读标为 latest 的 Release 上的更新清单，pre-release 不能标为 latest，所以这一份总在最新的稳定版上；
