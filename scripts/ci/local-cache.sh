@@ -16,14 +16,23 @@ set -euo pipefail
 readonly default_mount_dir="/Volumes/My Shared Files/cache"
 readonly cache_root="${SPOOKY_LOCAL_CACHE_DIR:-$default_mount_dir/spooky-ci}"
 active_tmp_files=()
+active_tmp_dirs=()
 
-# 异常中断退出时自动清理未完成的临时文件，避免残留半成品。
+# 异常中断退出时自动清理未完成的临时文件与解压暂存目录，避免残留半成品。
 cleanup_tmp_files() {
     local file
+    local dir
 
     for file in "${active_tmp_files[@]+"${active_tmp_files[@]}"}"; do
         if [[ -n "$file" ]]; then
             rm -f "$file"
+        fi
+    done
+
+    for dir in "${active_tmp_dirs[@]+"${active_tmp_dirs[@]}"}"; do
+        if [[ -n "$dir" && -d "$dir" ]]; then
+            chmod -R u+w "$dir" 2>/dev/null || true
+            rm -rf "$dir"
         fi
     done
 }
@@ -132,27 +141,122 @@ for _, archive_path, stored_key in matches:
 PY
 }
 
-# 解压单个归档到目标基准目录；失败时自动清理损坏的归档及其伴随 `.key` 文件。
+# 将已完整解压的暂存目录树以同卷重命名合并安装到目标基准目录，避免大目录拷贝开销。
+install_extracted_tree() {
+    local src_dir="$1"
+    local dst_dir="$2"
+
+    python3 - "$src_dir" "$dst_dir" <<'PY'
+import os
+import shutil
+import stat
+import sys
+
+src_root, dst_root = sys.argv[1], sys.argv[2]
+
+
+def ensure_writable_tree(root):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        try:
+            st = os.lstat(dirpath)
+            if not stat.S_ISLNK(st.st_mode):
+                os.chmod(dirpath, st.st_mode | stat.S_IWUSR | stat.S_IXUSR)
+        except OSError:
+            pass
+
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(path, st.st_mode | stat.S_IWUSR)
+            except OSError:
+                pass
+
+
+def remove_path(target):
+    if os.path.isdir(target) and not os.path.islink(target):
+        ensure_writable_tree(target)
+        shutil.rmtree(target)
+    else:
+        try:
+            os.unlink(target)
+        except PermissionError:
+            parent = os.path.dirname(target)
+            os.chmod(parent, os.stat(parent).st_mode | stat.S_IWUSR)
+            os.unlink(target)
+
+
+def install_tree(src, dst):
+    for entry in os.scandir(src):
+        target = os.path.join(dst, entry.name)
+
+        if not os.path.lexists(target):
+            os.rename(entry.path, target)
+            continue
+
+        if (
+            entry.is_dir(follow_symlinks=False)
+            and os.path.isdir(target)
+            and not os.path.islink(target)
+        ):
+            try:
+                st = os.lstat(entry.path)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(entry.path, st.st_mode | stat.S_IWUSR | stat.S_IXUSR)
+            except OSError:
+                pass
+
+            install_tree(entry.path, target)
+            os.rmdir(entry.path)
+        else:
+            remove_path(target)
+            os.rename(entry.path, target)
+
+
+install_tree(src_root, dst_root)
+PY
+}
+
+# 在目标目录同卷隔离暂存目录完整解压归档，验证成功后再安装到目标目录；失败时清理暂存目录与损坏归档，不污染目标目录。
 extract_archive() {
     local archive_path="$1"
     local base_dir="$2"
     local display_key="$3"
+    local staging_dir
+    local extracted=false
 
     mkdir -p "$base_dir"
+    staging_dir="$(mktemp -d "$base_dir/.spooky-cache-stage.XXXXXX")"
+    active_tmp_dirs+=("$staging_dir")
 
     if [[ "$use_zstd" == true ]]; then
-        if zstd -dc -T0 "$archive_path" | tar -C "$base_dir" -xpf -; then
-            return 0
+        if zstd -dc -T0 "$archive_path" | tar -C "$staging_dir" -xpf -; then
+            extracted=true
         fi
     else
-        if tar -C "$base_dir" -xpf "$archive_path"; then
-            return 0
+        if tar -C "$staging_dir" -xpf "$archive_path"; then
+            extracted=true
         fi
     fi
 
-    echo "警告：本地缓存归档损坏或解压失败，已自动移除 ${display_key}" >&2
-    rm -f "$archive_path" "${archive_path%"$archive_ext"}.key"
-    return 1
+    if [[ "$extracted" != true ]]; then
+        chmod -R u+w "$staging_dir" 2>/dev/null || true
+        rm -rf "$staging_dir"
+        echo "警告：本地缓存归档损坏或解压失败，已自动移除 ${display_key}" >&2
+        rm -f "$archive_path" "${archive_path%"$archive_ext"}.key"
+        return 1
+    fi
+
+    if ! install_extracted_tree "$staging_dir" "$base_dir"; then
+        chmod -R u+w "$staging_dir" 2>/dev/null || true
+        rm -rf "$staging_dir"
+        echo "警告：本地缓存安装到目标目录失败，已放弃恢复 ${display_key}" >&2
+        return 1
+    fi
+
+    rm -rf "$staging_dir"
+    return 0
 }
 
 # 淘汰桶内超出保留数量的最旧缓存（跳过近 60 秒内活跃文件），并清理孤立 `.key` 与超时残留临时文件。
