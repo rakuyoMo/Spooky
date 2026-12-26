@@ -498,8 +498,38 @@ struct AccountsState {
     /// 进行中的账号续期槽，键为大写规范账号 ID。
     renewals: HashMap<String, RenewalSlot>,
 
-    /// 续期代际自增计数器。
+    /// 各账号最近一次凭据变更或删除对应的单调代次，用于隔离读取与登记之间的竞态。
+    credential_versions: HashMap<String, u64>,
+
+    /// 续期槽与凭据变更共用的单调自增代次计数器。
     next_generation: u64,
+}
+
+impl AccountsState {
+    /// 分配下一个单调递增的代次编号。
+    fn allocate_generation(&mut self) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.saturating_add(1);
+        generation
+    }
+
+    /// 返回指定规范账号键当前的凭据代次；尚未发生变更时为 `0`。
+    fn credential_version(&self, key: &str) -> u64 {
+        self.credential_versions.get(key).copied().unwrap_or(0)
+    }
+
+    /// 推进指定规范账号键的凭据代次，使此前读取旧凭据的请求失去登记与写回资格。
+    fn bump_credential_version(&mut self, key: &str) {
+        let next = self.allocate_generation();
+        self.credential_versions.insert(key.to_owned(), next);
+    }
+
+    /// 判断指定账号是否仍存在于当前账号列表中（忽略 UUID 大小写）。
+    fn has_account(&self, account_id: &str) -> bool {
+        self.items
+            .iter()
+            .any(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+    }
 }
 
 /// 跨窗口共享的托管账号引擎：管理账号持久化、钥匙串令牌读写与同账号并发串行续期。
@@ -586,6 +616,7 @@ impl HostingAccountsEngine {
                 items: loaded,
                 git_rejected_accounts: HashSet::new(),
                 renewals: HashMap::new(),
+                credential_versions: HashMap::new(),
                 next_generation: 1,
             })),
         }
@@ -696,7 +727,8 @@ impl HostingAccountsEngine {
             let key = account.id.to_ascii_uppercase();
             let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
 
-            // 新凭据已生效，旧凭据发起的续期失去写回资格。
+            // 新凭据已生效，推进代次并废弃旧凭据发起的在途续期。
+            guard.bump_credential_version(&key);
             guard.renewals.remove(&key);
             guard.git_rejected_accounts.remove(&key);
 
@@ -750,7 +782,8 @@ impl HostingAccountsEngine {
             let account = guard.items.remove(pos);
             let key = account.id.to_ascii_uppercase();
 
-            // 废弃在途续期，确保迟到续期不会重建已删除的凭据条目。
+            // 推进代次并废弃在途续期，确保删除前读取旧凭据的请求无法再登记或写回。
+            guard.bump_credential_version(&key);
             guard.renewals.remove(&key);
             guard.git_rejected_accounts.remove(&key);
             self.secrets
@@ -820,18 +853,41 @@ impl HostingAccountsEngine {
             if guard.items == next {
                 (false, guard.items.clone())
             } else {
-                guard.items = next.clone();
-
-                let active_ids: HashSet<String> = guard
+                let previous_by_id: HashMap<String, HostingAccount> = guard
                     .items
                     .iter()
-                    .map(|item| item.id.to_ascii_uppercase())
+                    .map(|item| (item.id.to_ascii_uppercase(), item.clone()))
                     .collect();
+
+                guard.items = next.clone();
+
+                let active_by_id: HashMap<String, HostingAccount> = guard
+                    .items
+                    .iter()
+                    .map(|item| (item.id.to_ascii_uppercase(), item.clone()))
+                    .collect();
+
+                // 对被删除或认证方式、实例发生变化的账号推进代次并废弃旧续期槽。
+                for (id, prev) in &previous_by_id {
+                    let invalidated = match active_by_id.get(id) {
+                        None => true,
+                        Some(curr) => {
+                            curr.authentication != prev.authentication
+                                || curr.instance != prev.instance
+                                || curr.username != prev.username
+                        }
+                    };
+
+                    if invalidated {
+                        guard.bump_credential_version(id);
+                        guard.renewals.remove(id);
+                    }
+                }
 
                 guard
                     .git_rejected_accounts
-                    .retain(|id| active_ids.contains(id));
-                guard.renewals.retain(|id, _| active_ids.contains(id));
+                    .retain(|id| active_by_id.contains_key(id));
+                guard.renewals.retain(|id, _| active_by_id.contains_key(id));
 
                 (true, next)
             }
@@ -854,128 +910,201 @@ impl HostingAccountsEngine {
         let account_id = account_id.to_owned();
 
         Box::pin(async move {
-            if cancel.is_cancelled() {
-                return Err(HostingError::Cancelled);
-            }
-
             let key = account_id.to_ascii_uppercase();
 
-            // 若同账号已有续期在进行，直接加入现有等待槽，绝不重复发起第二次续期。
-            let existing_slot = {
-                let guard = engine.state.lock().expect("hosting accounts lock poisoned");
-
-                if let Some(slot) = guard.renewals.get(&key) {
-                    slot.active_waiters.fetch_add(1, Ordering::AcqRel);
-                    Some(slot.clone())
-                } else {
-                    None
+            loop {
+                if cancel.is_cancelled() {
+                    return Err(HostingError::Cancelled);
                 }
-            };
 
-            if let Some(slot) = existing_slot {
-                return await_renewal_slot(&engine.state, key, slot, cancel).await;
-            }
+                enum TokenLookup {
+                    Join(RenewalSlot),
+                    Account {
+                        account: HostingAccount,
+                        observed_version: u64,
+                    },
+                    Missing,
+                }
 
-            let Some(account) = engine.account(&account_id) else {
-                return Ok(None);
-            };
+                // 在单次临界区内同步检查在途续期槽、读取账号快照并捕获当前凭据代次。
+                let lookup = {
+                    let guard = engine.state.lock().expect("hosting accounts lock poisoned");
 
-            let Some(stored) = engine
-                .secrets
-                .password(&account.keychain_service(), &account.id)
-            else {
-                return Ok(None);
-            };
+                    if let Some(slot) = guard.renewals.get(&key) {
+                        slot.active_waiters.fetch_add(1, Ordering::AcqRel);
+                        TokenLookup::Join(slot.clone())
+                    } else if let Some(account) = guard
+                        .items
+                        .iter()
+                        .find(|item| uuid_eq_ignore_ascii_case(&item.id, &account_id))
+                        .cloned()
+                    {
+                        TokenLookup::Account {
+                            account,
+                            observed_version: guard.credential_version(&key),
+                        }
+                    } else {
+                        TokenLookup::Missing
+                    }
+                };
 
-            let token = match account.authentication {
-                HostingAuthentication::PersonalAccessToken => return Ok(Some(stored)),
+                let (account, observed_version) = match lookup {
+                    TokenLookup::Join(slot) => {
+                        return await_renewal_slot(&engine.state, key, slot, cancel).await;
+                    }
 
-                HostingAuthentication::OAuth => match decode_oauth_token(&stored) {
-                    Ok(parsed) => parsed,
+                    TokenLookup::Missing => return Ok(None),
 
-                    // GitHub OAuth 兼容旧版直接保存在钥匙串中的纯文本令牌。
-                    Err(_) => return Ok(Some(stored)),
-                },
+                    TokenLookup::Account {
+                        account,
+                        observed_version,
+                    } => (account, observed_version),
+                };
 
-                HostingAuthentication::Password => match decode_oauth_token(&stored) {
-                    Ok(parsed) => parsed,
+                let Some(stored) = engine
+                    .secrets
+                    .password(&account.keychain_service(), &account.id)
+                else {
+                    // 读取钥匙串期间若账号凭据被重新写入，重试一次以读取新凭据。
+                    let should_retry = {
+                        let guard = engine.state.lock().expect("hosting accounts lock poisoned");
 
-                    // GitLab 密码登录令牌无法解码 JSON 时视为损坏，返回 None。
-                    Err(_) => return Ok(None),
-                },
-            };
-
-            let now = (engine.clock)();
-
-            if !token.needs_refresh_at(now) {
-                return Ok(Some(token.access_token));
-            }
-
-            let Some(refresh_token) = token.refresh_token.clone() else {
-                return Ok(Some(token.access_token));
-            };
-
-            enum SlotAcquisition {
-                Join(RenewalSlot),
-                Leader {
-                    slot: RenewalSlot,
-                    tx: watch::Sender<Option<Result<Option<String>, HostingError>>>,
-                },
-            }
-
-            let acquisition = {
-                let mut guard = engine.state.lock().expect("hosting accounts lock poisoned");
-
-                // 二次检查避免读取凭据期间已有并发调用方抢先登记了续期槽。
-                if let Some(slot) = guard.renewals.get(&key) {
-                    slot.active_waiters.fetch_add(1, Ordering::AcqRel);
-                    SlotAcquisition::Join(slot.clone())
-                } else {
-                    let generation = guard.next_generation;
-                    guard.next_generation = guard.next_generation.saturating_add(1);
-
-                    let (tx, rx) = watch::channel(None);
-                    let slot = RenewalSlot {
-                        generation,
-                        rx,
-                        active_waiters: Arc::new(AtomicUsize::new(1)),
-                        renewal_cancel: CancelToken::new(),
+                        guard.has_account(&account_id)
+                            && guard.credential_version(&key) != observed_version
                     };
 
-                    guard.renewals.insert(key.clone(), slot.clone());
-                    SlotAcquisition::Leader { slot, tx }
+                    if should_retry {
+                        continue;
+                    }
+
+                    return Ok(None);
+                };
+
+                // 若读取钥匙串期间账号已被移除或凭据被替换，丢弃旧快照并按最新状态处理。
+                enum PostReadStatus {
+                    Valid,
+                    Removed,
+                    Retry,
                 }
-            };
 
-            let slot = match acquisition {
-                SlotAcquisition::Join(slot) => slot,
+                let post_read = {
+                    let guard = engine.state.lock().expect("hosting accounts lock poisoned");
 
-                SlotAcquisition::Leader { slot, tx } => {
-                    let engine_for_task = Arc::clone(&engine);
-                    let account_for_task = account.clone();
-                    let key_for_task = key.clone();
-                    let generation = slot.generation;
-                    let renewal_cancel = slot.renewal_cancel.clone();
+                    if !guard.has_account(&account_id) {
+                        PostReadStatus::Removed
+                    } else if guard.credential_version(&key) != observed_version {
+                        PostReadStatus::Retry
+                    } else {
+                        PostReadStatus::Valid
+                    }
+                };
 
-                    runtime::spawn(async move {
-                        let outcome = engine_for_task
-                            .run_renewal(
-                                account_for_task,
-                                key_for_task,
-                                refresh_token,
-                                generation,
-                                renewal_cancel,
-                            )
-                            .await;
-
-                        let _ = tx.send(Some(outcome));
-                    });
-
-                    slot
+                match post_read {
+                    PostReadStatus::Valid => {}
+                    PostReadStatus::Removed => return Ok(None),
+                    PostReadStatus::Retry => continue,
                 }
-            };
 
-            await_renewal_slot(&engine.state, key, slot, cancel).await
+                let token = match account.authentication {
+                    HostingAuthentication::PersonalAccessToken => return Ok(Some(stored)),
+
+                    HostingAuthentication::OAuth => match decode_oauth_token(&stored) {
+                        Ok(parsed) => parsed,
+
+                        // GitHub OAuth 兼容旧版直接保存在钥匙串中的纯文本令牌。
+                        Err(_) => return Ok(Some(stored)),
+                    },
+
+                    HostingAuthentication::Password => match decode_oauth_token(&stored) {
+                        Ok(parsed) => parsed,
+
+                        // GitLab 密码登录令牌无法解码 JSON 时视为损坏，返回 None。
+                        Err(_) => return Ok(None),
+                    },
+                };
+
+                let now = (engine.clock)();
+
+                if !token.needs_refresh_at(now) {
+                    return Ok(Some(token.access_token));
+                }
+
+                let Some(refresh_token) = token.refresh_token.clone() else {
+                    return Ok(Some(token.access_token));
+                };
+
+                enum SlotAcquisition {
+                    Removed,
+                    Retry,
+                    Join(RenewalSlot),
+                    Leader {
+                        slot: RenewalSlot,
+                        tx: watch::Sender<Option<Result<Option<String>, HostingError>>>,
+                    },
+                }
+
+                let acquisition = {
+                    let mut guard = engine.state.lock().expect("hosting accounts lock poisoned");
+
+                    // 登记前复核账号存在性与凭据代次，阻断删除或重认证前的旧读取进入续期。
+                    if !guard.has_account(&account_id) {
+                        SlotAcquisition::Removed
+                    } else if guard.credential_version(&key) != observed_version {
+                        SlotAcquisition::Retry
+                    } else if let Some(slot) = guard.renewals.get(&key) {
+                        // 二次检查避免读取凭据期间已有并发调用方抢先登记了续期槽。
+                        slot.active_waiters.fetch_add(1, Ordering::AcqRel);
+                        SlotAcquisition::Join(slot.clone())
+                    } else {
+                        let generation = guard.allocate_generation();
+                        let (tx, rx) = watch::channel(None);
+                        let slot = RenewalSlot {
+                            generation,
+                            rx,
+                            active_waiters: Arc::new(AtomicUsize::new(1)),
+                            renewal_cancel: CancelToken::new(),
+                        };
+
+                        guard.renewals.insert(key.clone(), slot.clone());
+                        SlotAcquisition::Leader { slot, tx }
+                    }
+                };
+
+                let slot = match acquisition {
+                    SlotAcquisition::Removed => return Ok(None),
+
+                    SlotAcquisition::Retry => continue,
+
+                    SlotAcquisition::Join(slot) => slot,
+
+                    SlotAcquisition::Leader { slot, tx } => {
+                        let engine_for_task = Arc::clone(&engine);
+                        let account_for_task = account.clone();
+                        let key_for_task = key.clone();
+                        let generation = slot.generation;
+                        let renewal_cancel = slot.renewal_cancel.clone();
+
+                        runtime::spawn(async move {
+                            let outcome = engine_for_task
+                                .run_renewal(
+                                    account_for_task,
+                                    key_for_task,
+                                    refresh_token,
+                                    generation,
+                                    observed_version,
+                                    renewal_cancel,
+                                )
+                                .await;
+
+                            let _ = tx.send(Some(outcome));
+                        });
+
+                        slot
+                    }
+                };
+
+                return await_renewal_slot(&engine.state, key, slot, cancel).await;
+            }
         })
     }
 
@@ -1009,13 +1138,14 @@ impl HostingAccountsEngine {
         }
     }
 
-    /// 执行单次续期并在返回后严格核对代际与账号状态，确保迟到旧请求不会污染新凭据。
+    /// 执行单次续期并在返回后严格核对代际、账号存在性与凭据代次，确保迟到旧请求不会污染新凭据。
     async fn run_renewal(
         self: Arc<Self>,
         account: HostingAccount,
         key: String,
         refresh_token: String,
         generation: u64,
+        expected_credential_version: u64,
         cancel: CancelToken,
     ) -> Result<Option<String>, HostingError> {
         let renew_result = self
@@ -1040,13 +1170,15 @@ impl HostingAccountsEngine {
                 .renewals
                 .get(&key)
                 .is_some_and(|slot| slot.generation == generation);
+            let account_exists = guard.has_account(&account.id);
+            let version_matches = guard.credential_version(&key) == expected_credential_version;
 
-            if !is_current_generation {
-                if guard
-                    .items
-                    .iter()
-                    .any(|item| uuid_eq_ignore_ascii_case(&item.id, &account.id))
-                {
+            if !is_current_generation || !account_exists || !version_matches {
+                if is_current_generation {
+                    guard.renewals.remove(&key);
+                }
+
+                if account_exists {
                     WritebackDisposition::StaleKeepCurrent
                 } else {
                     WritebackDisposition::StaleRemoved
