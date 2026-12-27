@@ -43,6 +43,18 @@ extension CoreFailure {
         case let keychain as KeychainError:
             return classify(keychain)
 
+        case let accountStore as HostingAccountStoreError:
+            return classify(accountStore)
+
+        case let collection as StorageCollectionError:
+            return classify(collection)
+
+        case let bookmark as BookmarkMutationError:
+            return classify(bookmark)
+
+        case let profile as UserProfileSaveError:
+            return classify(profile)
+
         case let remoteError as RemoteConnectionError:
             return classify(remoteError, writing: writing)
 
@@ -318,16 +330,90 @@ extension CoreFailure {
 
     /// 归类系统凭据库错误。
     private static func classify(_ keychain: KeychainError) -> CoreFailureClassification {
-        switch keychain {
-        case .unsupportedItem:
-            CoreFailureClassification(kind: .environment, reason: .hosting(.keychain))
+        CoreFailureClassification(
+            kind: .environment,
+            reason: .hosting(.keychain),
+            diagnostic: keychainDiagnostic(keychain)
+        )
+    }
 
-        case .exit(let status):
+    /// 归类托管账号持久化与凭据回滚错误：区分钥匙串失败与存储损坏 / 写入失败 / 凭据回滚失败。
+    private static func classify(_ error: HostingAccountStoreError) -> CoreFailureClassification {
+        switch error {
+        case .secretStore(let keychain):
+            classify(keychain)
+
+        case .secretRollbackFailed(let keychain):
             CoreFailureClassification(
                 kind: .environment,
-                reason: .hosting(.keychain),
-                diagnostic: "security: exit status \(status)"
+                reason: .persistence(.secretRollbackFailed),
+                diagnostic: keychainDiagnostic(keychain)
             )
+
+        case .corruptedStorage:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
+
+        case .storageWriteFailed:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))
+        }
+    }
+
+    /// 归类通用集合持久化错误。
+    private static func classify(_ error: StorageCollectionError) -> CoreFailureClassification {
+        switch error {
+        case .corruptedData:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
+
+        case .conflict:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.conflict))
+
+        case .writeFailed:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))
+        }
+    }
+
+    /// 归类书签持久化与目标结构错误。
+    private static func classify(_ error: BookmarkMutationError) -> CoreFailureClassification {
+        switch error {
+        case .corruptedData:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
+
+        case .invalidTarget:
+            CoreFailureClassification(kind: .repository, reason: .persistence(.invalidBookmarkTarget))
+
+        case .conflict:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.conflict))
+
+        case .writeFailed:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))
+        }
+    }
+
+    /// 归类身份档案存储错误。
+    private static func classify(_ error: UserProfileSaveError) -> CoreFailureClassification {
+        switch error {
+        case .corruptedData:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
+
+        case .conflict:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.conflict))
+
+        case .writeFailed:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))
+
+        case .duplicateTitle, .duplicateIdentity:
+            CoreFailureClassification(kind: .repository, reason: .persistence(.conflict))
+        }
+    }
+
+    /// 提取钥匙串错误的可复制诊断文本。
+    private static func keychainDiagnostic(_ keychain: KeychainError) -> String? {
+        switch keychain {
+        case .unsupportedItem:
+            nil
+
+        case .exit(let status):
+            "security: exit status \(status)"
         }
     }
 }

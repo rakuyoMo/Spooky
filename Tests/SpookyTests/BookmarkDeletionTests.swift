@@ -78,7 +78,7 @@ struct BookmarkDeletionTests {
         // 认出目录已不存在的服务器仓库
         let vanished = RepositoryLocation.remote(host: "spooky-test", path: "/srv/vanished")
 
-        let ids = (locals + servers + [vanished]).map { bookmarks.add($0) }
+        let ids = try (locals + servers + [vanished]).map { try bookmarks.add($0) }
         bookmarks.markMissing(vanished, directoryGone: true)
 
         let prompt = manager.deleteBookmarksPrompt(ids.compactMap(bookmarks.bookmark)) { }

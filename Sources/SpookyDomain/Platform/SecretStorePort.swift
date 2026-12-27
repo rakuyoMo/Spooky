@@ -19,11 +19,17 @@ public protocol SecretStorePort: Sendable {
     /// 读出指定服务名与账户名对应的凭据内容；条目不存在或不可读时返回 nil。
     func password(service: String, account: String) -> String?
 
+    /// 读出指定服务名与账户名对应的凭据内容；确认条目不存在时返回 nil，底层钥匙串或系统错误时抛出异常。
+    func readPassword(service: String, account: String) throws -> String?
+
     /// 存入或替换指定服务名与账户名对应的凭据内容。
     func setPassword(_ password: String, service: String, account: String) throws
 
     /// 删除指定服务名与账户名对应的凭据；不存在时不做任何事。
     func removePassword(service: String, account: String)
+
+    /// 删除指定服务名与账户名对应的凭据；条目不存在时直接返回，底层删除失败时抛出异常。
+    func tryRemovePassword(service: String, account: String) throws
 
     /// 将一个服务名下的全部条目迁到另一个服务名下，账户名不变。
     func moveItems(fromService source: String, toService destination: String)
@@ -33,6 +39,16 @@ public protocol SecretStorePort: Sendable {
 }
 
 extension SecretStorePort {
+    /// 未区分条目缺失与读取错误的旧实现默认回退到 ``password(service:account:)``。
+    public func readPassword(service: String, account: String) throws -> String? {
+        password(service: service, account: account)
+    }
+
+    /// 未上报删除错误的旧实现默认回退到 ``removePassword(service:account:)``。
+    public func tryRemovePassword(service: String, account: String) throws {
+        removePassword(service: service, account: account)
+    }
+
     /// 不维护进程内读取缓存的实现默认无需执行缓存失效。
     public func invalidateCachedPassword(service _: String, account _: String) { }
 }
@@ -61,6 +77,11 @@ public final class InMemorySecretStore: SecretStorePort, Sendable {
         storage.withLock { $0[Key(service: service, account: account)] }
     }
 
+    /// 读出指定服务与账户的凭据；内存实现不会发生底层 I/O 失败，不存在时返回 nil。
+    public func readPassword(service: String, account: String) throws -> String? {
+        password(service: service, account: account)
+    }
+
     /// 存入或替换指定服务与账户的凭据。
     public func setPassword(_ password: String, service: String, account: String) throws {
         storage.withLock { $0[Key(service: service, account: account)] = password }
@@ -69,6 +90,11 @@ public final class InMemorySecretStore: SecretStorePort, Sendable {
     /// 删除指定服务与账户的凭据。
     public func removePassword(service: String, account: String) {
         storage.withLock { _ = $0.removeValue(forKey: Key(service: service, account: account)) }
+    }
+
+    /// 删除指定服务与账户的凭据；内存实现不存在时直接返回。
+    public func tryRemovePassword(service: String, account: String) throws {
+        removePassword(service: service, account: account)
     }
 
     /// 将源服务名下的全部条目迁移到目标服务名下。

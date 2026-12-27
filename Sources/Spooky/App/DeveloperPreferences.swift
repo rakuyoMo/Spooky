@@ -35,13 +35,13 @@ enum DeveloperPreferences {
         defaults.object(forKey: autoReloadKey) as? Bool ?? true
     }
 
-    /// 删掉偏好域与跨平台存储里的内容，之后读取的设置回到默认值；底层存储重置或清空成功时返回 `true`。
+    /// 删掉偏好域与跨平台存储里的内容，之后读取的设置回到默认值；仅当底层文件存储清理成功时才修改 `UserDefaults` 并返回 `true`。
     ///
     /// - Parameters:
     ///   - domain: 偏好域名。
     ///   - defaults: App 读写这个域所用的偏好。
     ///   - keepingData: Reset User Defaults 传 true，只删设置、保留 `dataKeys` 与跨平台用户数据；Clear User Defaults 传 false，整个域与跨平台存储全部清空。
-    ///   - persistence: 可选的跨平台持久化端口；为 ``FilePersistenceStore`` 时同步执行分桶重置或清空。
+    ///   - persistence: 可选的跨平台持久化端口；为 ``FilePersistenceStore`` 时先执行分桶重置或清空，失败时不改动 `UserDefaults`。
     @discardableResult
     @MainActor
     static func removeValues(
@@ -50,6 +50,61 @@ enum DeveloperPreferences {
         keepingData: Bool,
         persistence: (any PersistencePort)? = nil
     ) -> Bool {
+        if let fileStore = persistence as? FilePersistenceStore {
+            let cleared = keepingData ? fileStore.resetSettings() : fileStore.clearAll()
+
+            guard cleared else {
+                return false
+            }
+        }
+
+        clearUserDefaults(in: domain, of: defaults, keepingData: keepingData)
+        return true
+    }
+
+    /// 重试上次失败而挂起的重置或清空清理：按目标范围调用底层基于时间线基准的 `retryPendingClears(keepingData:)`；
+    /// 仅当目标范围内的挂起清理彻底完成（`.succeeded`）时才清理或过滤 `UserDefaults`，否则完整保留 `UserDefaults` 并返回对应失败分类。
+    ///
+    /// - Parameters:
+    ///   - domain: 偏好域名。
+    ///   - defaults: App 读写这个域所用的偏好。
+    ///   - keepingData: Reset User Defaults 传 true，Clear User Defaults 传 false。
+    ///   - persistence: 可选的跨平台持久化端口。
+    @discardableResult
+    @MainActor
+    static func retryPendingRemoveValues(
+        in domain: String,
+        of defaults: UserDefaults,
+        keepingData: Bool,
+        persistence: (any PersistencePort)? = nil
+    ) -> ClearRetryOutcome {
+        if let fileStore = persistence as? FilePersistenceStore {
+            let outcome = fileStore.retryPendingClears(keepingData: keepingData)
+
+            guard outcome == .succeeded else {
+                return outcome
+            }
+        }
+
+        clearUserDefaults(in: domain, of: defaults, keepingData: keepingData)
+        return .succeeded
+    }
+
+    /// 放弃挂起的重置或清空清理并恢复受影响分桶的内存快照，避免取消后被后续常规写入意外延迟触发。
+    ///
+    /// - Parameter persistence: 可选的跨平台持久化端口。
+    @MainActor
+    static func cancelPendingRemoveValues(persistence: (any PersistencePort)?) {
+        (persistence as? FilePersistenceStore)?.cancelPendingClears()
+    }
+
+    /// 清理或按保留键过滤指定 `UserDefaults` 持久化域。
+    @MainActor
+    private static func clearUserDefaults(
+        in domain: String,
+        of defaults: UserDefaults,
+        keepingData: Bool
+    ) {
         let values = defaults.persistentDomain(forName: domain) ?? [:]
         let kept = keepingData ? values.filter { dataKeys.contains($0.key) } : [:]
 
@@ -59,15 +114,5 @@ enum DeveloperPreferences {
         if !kept.isEmpty {
             defaults.setPersistentDomain(kept, forName: domain)
         }
-
-        guard let fileStore = persistence as? FilePersistenceStore else {
-            return true
-        }
-
-        if keepingData {
-            return fileStore.resetSettings()
-        }
-
-        return fileStore.clearAll()
     }
 }

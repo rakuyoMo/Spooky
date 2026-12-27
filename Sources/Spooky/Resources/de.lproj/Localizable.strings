@@ -1855,6 +1855,8 @@
 "settings.windowRestoration.system" = "Systemeinstellung";
 "settings.showLaunchWindow" = "Schnellstartfenster beim Öffnen anzeigen";
 "action.ok" = "OK";
+"action.retry" = "Erneut versuchen";
+"action.clear" = "Leeren";
 "gitConfig.userName" = "Globaler Benutzername:";
 "gitConfig.email" = "Globale E-Mail:";
 "gitConfig.scope" = "Gespeichert in %@. Gilt für alle Repositorys auf diesem Mac; Server-Repositorys verwenden die Git-Konfiguration auf dem Server.";
@@ -2357,6 +2359,12 @@
 "developer.resetUserDefaults.message" = "Alle Einstellungen werden auf die Standardwerte zurückgesetzt. Lesezeichen, Benutzerprofile, Accounts und die für Server-Repositorys festgelegten Orte auf diesem Mac bleiben erhalten. Einige Einstellungen ändern sich erst nach einem Neustart von Spooky.";
 "developer.resetUserDefaults.confirm" = "Zurücksetzen";
 "developer.clearUserDefaults" = "Clear User Defaults";
+"developer.resetUserDefaults.failed.title" = "Einstellungen konnten nicht zurückgesetzt werden";
+"developer.resetUserDefaults.failed.message" = "Spooky konnte die Einstellungsdateien nicht löschen, da der Datenordner belegt, gesperrt oder von einer anderen Instanz geändert wurde. Ihre bestehenden Einstellungen wurden nicht verändert. Versuchen Sie es erneut oder brechen Sie ab, um den aktuellen Zustand auf der Festplatte beizubehalten.";
+"developer.clearUserDefaults.failed.title" = "Einstellungen konnten nicht geleert werden";
+"developer.clearUserDefaults.failed.message" = "Spooky konnte nicht alle gespeicherten Dateien löschen, da der Datenordner belegt, gesperrt oder von einer anderen Instanz geändert wurde. Ihre bestehenden Einstellungen wurden nicht verändert. Versuchen Sie es erneut oder brechen Sie ab, um den aktuellen Zustand auf der Festplatte beizubehalten.";
+"developer.resetUserDefaults.conflict.message" = "Während Spooky auf das Zurücksetzen wartete, hat eine andere Instanz neue Einstellungen gespeichert. Um diese Änderungen zu schützen, wurde nichts gelöscht. Setzen Sie erneut auf Basis des aktuellen Stands auf der Festplatte zurück oder brechen Sie ab, um die neuen Einstellungen zu behalten.";
+"developer.clearUserDefaults.conflict.message" = "Während Spooky auf das Leeren wartete, hat eine andere Instanz neue Einstellungen oder Daten gespeichert. Um diese Änderungen zu schützen, wurde nichts gelöscht. Leeren Sie erneut auf Basis des aktuellen Stands auf der Festplatte oder brechen Sie ab, um die neuen Daten zu behalten.";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2721,6 +2729,17 @@
 "hosting.error.passwordGrantUnsupported.help" = "Ab GitLab 19.0 lassen sich Benutzername und Passwort nicht mehr gegen ein Token tauschen. Verwenden Sie stattdessen ein persönliches Zugriffstoken.";
 "hosting.error.keychain" = "Token konnte nicht gesichert werden";
 "hosting.error.keychain.help" = "Der Schlüsselbund hat das Token nicht angenommen. Stellen Sie sicher, dass Ihr Anmeldeschlüsselbund entsperrt ist, und versuchen Sie es erneut.";
+
+"storage.error.corrupted" = "Daten konnten nicht gespeichert werden";
+"storage.error.corrupted.help" = "Die Datendatei auf der Festplatte ist beschädigt oder verwendet ein nicht unterstütztes Format. Ihre Originaldatei blieb unverändert. Reparieren oder entfernen Sie die beschädigte Datei und versuchen Sie es erneut.";
+"storage.error.conflict" = "Daten wurden anderweitig geändert";
+"storage.error.conflict.help" = "Eine andere Spooky-Instanz hat diese Daten gleichzeitig aktualisiert, und die Änderung konnte nicht automatisch zusammengeführt werden. Laden Sie neu oder versuchen Sie es erneut.";
+"storage.error.writeFailed" = "Daten konnten nicht geschrieben werden";
+"storage.error.writeFailed.help" = "Spooky kann derzeit nicht in seinen Datenordner schreiben. Stellen Sie sicher, dass der Ordner beschreibbar und nicht durch einen anderen Prozess gesperrt ist, und versuchen Sie es erneut.";
+"storage.error.invalidTarget" = "Ungültiges Lesezeichen-Ziel";
+"storage.error.invalidTarget.help" = "Der Zielordner existiert nicht mehr, ist kein Ordner oder überschreitet die maximale Verschachtelungstiefe.";
+"storage.error.secretRollbackFailed" = "Account konnte nicht gespeichert werden";
+"storage.error.secretRollbackFailed.help" = "Spooky konnte die Accountliste nicht speichern und das neu gespeicherte Token nicht aus dem Schlüsselbund entfernen. Überprüfen Sie Ihren Schlüsselbund und den Datenordner und versuchen Sie es erneut.";
 
 "pr.title" = "Pull Requests";
 "mr.title" = "Merge Requests";

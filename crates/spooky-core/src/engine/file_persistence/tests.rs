@@ -1348,7 +1348,7 @@ fn migration_is_idempotent_and_preserves_post_migration_changes() {
     // 迁移后修改设置并删除第一条书签。
     store.set_integer(EngineSettingsKey::HISTORY_PAGE_SIZE, 1000);
     let engine = BookmarkEngine::new(Arc::clone(&store) as Arc<dyn PersistencePort>, None);
-    engine.delete(std::slice::from_ref(&first_bookmark.id));
+    let _ = engine.delete(std::slice::from_ref(&first_bookmark.id));
     assert_eq!(engine.items().len(), 1);
 
     // 携带原旧源重新打开并再次调用 migrate()，不得把旧配置或已删书签覆盖回来。
@@ -1476,12 +1476,17 @@ fn reset_settings_and_clear_all_coordinate_with_core_engine_reloads() {
 
     // 填充用户数据与非用户数据，并准备 Activity / Baselines / Themes 磁盘文件。
     let repo_loc = EngineRepositoryLocation::remote("srv", "/repo");
-    let bookmark_id = core.bookmarks.add(repo_loc.clone(), None, None);
+    let bookmark_id = core
+        .bookmarks
+        .add(repo_loc.clone(), None, None)
+        .expect("add bookmark")
+        .id;
     core.worktrees.set_expanded(&bookmark_id, true);
     core.profiles
         .save(UserProfile::new("Work", "Alice", "a@example.com", None))
         .expect("save profile");
-    core.toolbar_buttons
+    let _ = core
+        .toolbar_buttons
         .save(CustomToolbarButton::default_new("Run", "echo hi"));
     ServerLocalLocation::store(
         &ServerLocalLocation::ChosenFolder {
@@ -1490,7 +1495,7 @@ fn reset_settings_and_clear_all_coordinate_with_core_engine_reloads() {
         &repo_loc,
         store.as_ref(),
     );
-    PullRequestAssociations::set(
+    let _ = PullRequestAssociations::set(
         Some(PullRequestAssociation::new(
             "ACC-1",
             Some("org/repo".to_owned()),
@@ -1798,12 +1803,15 @@ fn deep_bookmark_trees_survive_restart_and_legacy_migration() {
         let mut parent: Option<String> = None;
 
         for level in 0..depth {
-            let id = engine.add_folder(&format!("Folder-{level}"), parent.as_deref(), None);
+            let id = engine
+                .add_folder(&format!("Folder-{level}"), parent.as_deref(), None)
+                .expect("add nested folder")
+                .id;
             parent = Some(id);
         }
 
         let repo = EngineRepositoryLocation::local(format!("/tmp/deep-repo-{depth}"));
-        engine.add(repo.clone(), parent.as_deref(), None);
+        let _ = engine.add(repo.clone(), parent.as_deref(), None);
         assert_eq!(engine.items().len(), 1);
 
         let reopened_store = FilePersistence::new(support, caches);
@@ -2043,16 +2051,24 @@ fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() 
     );
 
     // 1. BookmarkEngine：双实例并发新增保留全部书签；实例 A 删除后过期实例 B 改名/新增不得复活已删书签。
-    let folder_a = core_a.bookmarks.add_folder("FolderA", None, None);
-    let folder_b = core_b.bookmarks.add_folder("FolderB", None, None);
+    let folder_a = core_a
+        .bookmarks
+        .add_folder("FolderA", None, None)
+        .expect("add folder A")
+        .id;
+    let folder_b = core_b
+        .bookmarks
+        .add_folder("FolderB", None, None)
+        .expect("add folder B")
+        .id;
 
     let after_add =
         BookmarkEngine::new(FilePersistence::new(support.clone(), caches.clone()), None);
     let names_after_add: Vec<String> = after_add.items().into_iter().map(|b| b.name).collect();
     assert_eq!(names_after_add, vec!["FolderA", "FolderB"]);
 
-    core_a.bookmarks.delete(std::slice::from_ref(&folder_a));
-    core_b.bookmarks.rename(&folder_a, "ShouldNotResurrect");
+    let _ = core_a.bookmarks.delete(std::slice::from_ref(&folder_a));
+    let _ = core_b.bookmarks.rename(&folder_a, "ShouldNotResurrect");
     let _folder_c = core_b.bookmarks.add_folder("FolderC", None, None);
 
     let after_delete =
@@ -2089,7 +2105,7 @@ fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() 
 
     assert!(core_a.profiles.save(profile_a.clone()).is_ok());
     assert!(core_b.profiles.save(profile_b.clone()).is_ok());
-    core_a.profiles.delete(&profile_a.id);
+    let _ = core_a.profiles.delete(&profile_a.id);
     assert!(core_b.profiles.save(profile_c.clone()).is_ok());
 
     let reopened_profiles =
@@ -2106,10 +2122,10 @@ fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() 
     let btn_b = CustomToolbarButton::new("BTN-B", "hammer", "Test", "cargo test");
     let btn_c = CustomToolbarButton::new("BTN-C", "wrench", "Lint", "cargo clippy");
 
-    core_a.toolbar_buttons.save(btn_a.clone());
-    core_b.toolbar_buttons.save(btn_b.clone());
-    core_a.toolbar_buttons.remove(&btn_a.id);
-    core_b.toolbar_buttons.save(btn_c.clone());
+    let _ = core_a.toolbar_buttons.save(btn_a.clone());
+    let _ = core_b.toolbar_buttons.save(btn_b.clone());
+    let _ = core_a.toolbar_buttons.remove(&btn_a.id);
+    let _ = core_b.toolbar_buttons.save(btn_c.clone());
 
     let reopened_buttons =
         CustomToolbarButtonEngine::new(FilePersistence::new(support.clone(), caches.clone()), None);
@@ -2150,7 +2166,7 @@ fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() 
 
     // 让 core_b 内存先缓存包含 acc_a 与 acc_b 的旧视图，随后 core_a 删除 acc_a。
     assert_eq!(core_b.hosting_accounts.items().len(), 2);
-    core_a.hosting_accounts.remove(&acc_a.id);
+    let _ = core_a.hosting_accounts.remove(&acc_a.id);
     core_b
         .hosting_accounts
         .mark_needs_reauthentication(&acc_a.id);
@@ -2184,7 +2200,7 @@ fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() 
     assert_eq!(usernames, vec![acc_b.username, acc_c.username]);
 
     // 5. PullRequestAssociations：双实例写入不同远端 URL 的关联记录全部保留。
-    PullRequestAssociations::set(
+    let _ = PullRequestAssociations::set(
         Some(PullRequestAssociation::new(
             acc_b.id.clone(),
             Some("org/repo-a".to_owned()),
@@ -2192,7 +2208,7 @@ fn multiple_instances_merge_collection_engines_without_resurrecting_deletions() 
         "https://github.com/org/repo-a.git",
         store_a.as_ref(),
     );
-    PullRequestAssociations::set(
+    let _ = PullRequestAssociations::set(
         Some(PullRequestAssociation::new(
             acc_c.id.clone(),
             Some("org/repo-b".to_owned()),
@@ -2515,7 +2531,7 @@ fn legacy_deep_json_data_bookmarks_decode_and_upgrade_cleanly() {
         );
 
         // 修改保存后重新落盘为标准深度安全格式（base64Data），重启后仍完整可读。
-        engine.add_folder("SiblingAfterUpgrade", None, None);
+        let _ = engine.add_folder("SiblingAfterUpgrade", None, None);
 
         let rewritten = fs::read(&bookmarks_path).expect("read rewritten bookmarks.json");
         assert!(

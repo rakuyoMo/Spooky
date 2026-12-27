@@ -5,7 +5,11 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use super::bookmarks::Bookmark;
+use super::credentials::PullRequestAssociation;
+use super::profiles::UserProfile;
 use super::settings::EngineSettings;
+use super::toolbar::CustomToolbarButton;
 use super::wire::EngineRepositoryLocation;
 
 /// 在持久化存储写锁内原子更新二进制键值的回调类型。
@@ -47,7 +51,221 @@ pub enum DataMutationDecision {
     ProtectCorrupted,
 }
 
-/// `try_update_data` 的最终执行状态。
+/// 集合类业务写操作的最终持久化处置结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PersistenceDisposition {
+    /// 变更已成功持久化落盘（或写入内存端口）。
+    Persisted,
+
+    /// 因目录锁或磁盘暂时不可用，变更已按结构化操作入队等待后续重放。
+    QueuedPending,
+
+    /// 目标状态无需改动。
+    Unchanged,
+}
+
+/// 通用集合类持久化写入失败原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StorageCollectionError {
+    /// 磁盘分桶或业务 JSON 载荷损坏 / 类型不兼容，已保护原文件且未修改内存状态。
+    CorruptedData,
+
+    /// 重放或提交时检测到不可自动合并的并发冲突。
+    Conflict,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for StorageCollectionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CorruptedData => formatter.write_str("corrupted storage collection data"),
+            Self::Conflict => formatter.write_str("storage collection replay conflict"),
+            Self::WriteFailed => formatter.write_str("storage collection write failed"),
+        }
+    }
+}
+
+impl std::error::Error for StorageCollectionError {}
+
+/// 书签树的结构化待补偿操作，携带稳定 UUID 与重放冲突检测基线。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingBookmarkOp {
+    /// 按稳定 UUID 新增仓库书签或文件夹。
+    Add {
+        /// 带稳定 UUID 的待插入书签节点。
+        bookmark: Bookmark,
+
+        /// 目标父文件夹标识；`None` 表示顶层根目录。
+        into_folder: Option<String>,
+
+        /// 目标插入索引；`None` 表示追加至末尾。
+        at_index: Option<usize>,
+    },
+
+    /// 记录仓库最近打开时间；若调用时原书签已存在但重放时已被并发删除，则判定冲突不复活。
+    RecordOpened {
+        /// 目标仓库位置。
+        location: EngineRepositoryLocation,
+
+        /// 最近打开时间戳（Unix 秒）。
+        opened_at: f64,
+
+        /// 发起调用时该仓库是否已存在书签记录。
+        existed_at_call: bool,
+
+        /// 发起调用时不存在书签时预生成的稳定新书签节点。
+        fallback_new_bookmark: Bookmark,
+    },
+
+    /// 将指定书签的仓库位置重定向到新规范位置。
+    Relocate {
+        /// 目标书签稳定标识。
+        id: String,
+
+        /// 变更前的原始仓库位置。
+        base_location: EngineRepositoryLocation,
+
+        /// 变更后的规范仓库位置。
+        to_canonical: EngineRepositoryLocation,
+
+        /// 变更前的原始显示名称（用于判断是否跟随默认目录名改名）。
+        base_name: String,
+    },
+
+    /// 重命名指定书签或文件夹。
+    Rename {
+        /// 目标书签稳定标识。
+        id: String,
+
+        /// 变更前的原始名称。
+        base_name: String,
+
+        /// 变更后的目标名称（已裁剪首尾空白）。
+        to_name: String,
+    },
+
+    /// 移动一组书签到目标文件夹及索引位置。
+    Move {
+        /// 待移动的书签标识列表（保持原顺序）。
+        ids: Vec<String>,
+
+        /// 各待移动书签变更前所在的父文件夹标识映射。
+        base_parents: Vec<(String, Option<String>)>,
+
+        /// 目标父文件夹标识；`None` 表示顶层根目录。
+        into_folder: Option<String>,
+
+        /// 目标插入索引；`None` 表示追加至末尾。
+        at_index: Option<usize>,
+    },
+
+    /// 删除一组书签及其子树，携带删除时捕获的完整子树快照以防止抹除并发新增子项或修改。
+    Delete {
+        /// 被删顶层节点在删除时刻的完整子树快照。
+        base_subtrees: Vec<Bookmark>,
+    },
+
+    /// 按显示名自然排序指定文件夹的直接子项。
+    SortChildren {
+        /// 目标文件夹标识；`None` 表示顶层根目录。
+        of_folder: Option<String>,
+    },
+}
+
+/// 用户提交人身份档案的结构化待补偿操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingProfileOp {
+    /// 新增或编辑身份档案；`base` 为 `None` 表示新增，`Some` 表示编辑既有档案的基线快照。
+    Save {
+        /// 编辑前的原档案快照；新增时为 `None`。
+        base: Option<UserProfile>,
+
+        /// 目标档案（标题已裁剪首尾空白）。
+        next: UserProfile,
+    },
+
+    /// 删除指定身份档案，携带删除前的完整基线快照。
+    Delete {
+        /// 目标档案稳定标识。
+        id: String,
+
+        /// 删除前的原档案快照。
+        base: UserProfile,
+    },
+}
+
+/// 自定义工具栏按钮的结构化待补偿操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingToolbarButtonOp {
+    /// 新增或编辑自定义按钮；`base` 为 `None` 表示新增，`Some` 表示编辑既有按钮的基线快照。
+    Save {
+        /// 编辑前的原按钮快照；新增时为 `None`。
+        base: Option<CustomToolbarButton>,
+
+        /// 目标按钮。
+        next: CustomToolbarButton,
+    },
+
+    /// 删除指定自定义按钮，携带删除前的完整基线快照。
+    Delete {
+        /// 目标按钮稳定标识。
+        id: String,
+
+        /// 删除前的原按钮快照。
+        base: CustomToolbarButton,
+    },
+}
+
+/// 远端 PR / MR 手动关联的按 `remote_url` 追踪结构化待补偿操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAssociationOp {
+    /// 目标远端地址键。
+    pub remote_url: String,
+
+    /// 变更前的原关联记录。
+    pub base: Option<PullRequestAssociation>,
+
+    /// 变更后的目标关联记录；`None` 表示移除关联。
+    pub target: Option<PullRequestAssociation>,
+}
+
+/// 结构化业务 JSON 集合的统一待补偿操作变体。
+#[derive(Debug, Clone, PartialEq)]
+pub enum StructuredCollectionOp {
+    /// 书签树变更操作（键 `repositoryBookmarks`）。
+    Bookmark(PendingBookmarkOp),
+
+    /// 用户身份档案变更操作（键 `userProfiles`）。
+    UserProfile(PendingProfileOp),
+
+    /// 自定义工具栏按钮变更操作（键 `customToolbarButtons`）。
+    ToolbarButton(PendingToolbarButtonOp),
+
+    /// PR / MR 手动关联变更操作（键 `hostingAssociations`）。
+    PullRequestAssociation(PendingAssociationOp),
+}
+
+/// `try_update_structured_data` 回调返回的持久化决策。
+pub enum StructuredMutationDecision {
+    /// 写入新编码字节，并附带在目录锁或写盘失败时用于离线合并重放的结构化操作列表。
+    Write {
+        /// 新编码的完整 JSON 字节。
+        bytes: Vec<u8>,
+
+        /// 对应的结构化操作列表。
+        ops: Vec<StructuredCollectionOp>,
+    },
+
+    /// 不需要修改存储。
+    Unchanged,
+
+    /// 检测到业务载荷损坏或结构不兼容，拒绝覆盖原磁盘数据且不入队。
+    ProtectCorrupted,
+}
+
+/// `try_update_data` 与 `try_update_structured_data` 的最终执行状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataUpdateStatus {
     /// 新值已成功持久化落盘（或写入内存端口）。
@@ -58,6 +276,9 @@ pub enum DataUpdateStatus {
 
     /// 分桶异常、值类型冲突或业务载荷损坏，原磁盘数据已受保护未覆盖。
     Protected,
+
+    /// 检测到不可自动合并的并发或挂起队列重放冲突，内存已同步至最新磁盘态，冲突操作保留等待处理。
+    Conflict,
 
     /// 目录锁或磁盘写入失败（`transactional = false` 时已记入内存待补偿缓冲；`transactional = true` 时未做部分提交以便调用方回滚外部凭据）。
     WriteFailed,
@@ -216,6 +437,41 @@ pub trait PersistencePort: Send + Sync + 'static {
             DataMutationDecision::ProtectCorrupted => DataUpdateStatus::Protected,
         }
     }
+
+    /// 在存储写锁内原子执行读取、变更决策与提交后收尾回调；
+    /// 文件持久化会在释放内部状态锁之后、释放跨实例 `.storage.lock` 文件锁之前调用 `on_settled`。
+    fn try_update_data_with_settle(
+        &self,
+        key: &str,
+        transactional: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>) -> DataMutationDecision,
+        on_settled: &mut dyn FnMut(DataUpdateStatus),
+    ) -> DataUpdateStatus {
+        let status = self.try_update_data(key, transactional, mutator);
+        on_settled(status);
+        status
+    }
+
+    /// 在存储写锁内原子执行结构化 JSON 业务集合更新，目录锁或写盘失败时按结构化操作入队等待后续重放。
+    fn try_update_structured_data(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
+    ) -> DataUpdateStatus {
+        self.try_update_data(key, false, &mut |entry| match mutator(entry) {
+            StructuredMutationDecision::Write { bytes, .. } => DataMutationDecision::Write(bytes),
+            StructuredMutationDecision::Unchanged => DataMutationDecision::Unchanged,
+            StructuredMutationDecision::ProtectCorrupted => DataMutationDecision::ProtectCorrupted,
+        })
+    }
+
+    /// 返回指定持久化键当前是否挂起着不可自动合并的冲突操作。
+    fn has_pending_conflict(&self, _key: &str) -> bool {
+        false
+    }
+
+    /// 显式放弃指定持久化键挂起的待补偿操作与冲突记录，以便重新同步最新磁盘状态。
+    fn clear_pending_for_key(&self, _key: &str) {}
 
     /// 在存储写锁内原子读取指定二进制键的最新已持久化值，经 `mutator` 计算新值并落盘；
     /// 返回 `None` 表示无需落盘。非文件存储默认委托 `try_update_data`。
@@ -547,6 +803,15 @@ pub trait SecretStorePort: Send + Sync + 'static {
     /// 读出指定服务名与账户名对应的凭据内容；条目不存在或不可读时返回 `None`。
     fn password(&self, service: &str, account: &str) -> Option<String>;
 
+    /// 读取指定服务名与账户名对应的凭据内容；仅在确认不存在时返回 `Ok(None)`，底层读取失败返回 `Err(SecretStoreError)`，且瞬时失败绝不写入负缓存。
+    fn read_password(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, SecretStoreError> {
+        Ok(self.password(service, account))
+    }
+
     /// 存入或替换指定服务名与账户名对应的凭据内容。
     fn set_password(
         &self,
@@ -557,6 +822,12 @@ pub trait SecretStorePort: Send + Sync + 'static {
 
     /// 删除指定服务名与账户名对应的凭据；不存在时不做任何事。
     fn remove_password(&self, service: &str, account: &str);
+
+    /// 删除指定服务名与账户名对应的凭据；条目不存在或成功移除返回 `Ok(())`，底层删除失败返回 `Err(SecretStoreError)`。
+    fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
+        self.remove_password(service, account);
+        Ok(())
+    }
 
     /// 将一个服务名下的全部条目迁移到另一个服务名下，账户名不变。
     fn move_items(&self, source_service: &str, destination_service: &str);
@@ -1400,6 +1671,14 @@ impl SecretStorePort for InMemorySecretStore {
             .cloned()
     }
 
+    fn read_password(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, SecretStoreError> {
+        Ok(self.password(service, account))
+    }
+
     fn set_password(
         &self,
         password: &str,
@@ -1421,6 +1700,11 @@ impl SecretStorePort for InMemorySecretStore {
             .lock()
             .expect("secret store lock poisoned")
             .remove(&(service.to_owned(), account.to_owned()));
+    }
+
+    fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
+        self.remove_password(service, account);
+        Ok(())
     }
 
     fn move_items(&self, source_service: &str, destination_service: &str) {

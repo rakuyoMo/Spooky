@@ -66,6 +66,9 @@ mod history_states_tests;
 mod hosting_accounts_consistency_tests;
 
 #[cfg(test)]
+mod hosting_accounts_rollback_tests;
+
+#[cfg(test)]
 mod pull_requests_tests;
 
 #[cfg(test)]
@@ -304,11 +307,11 @@ impl CoreEngine {
             Some(Arc::clone(&event_bus)),
         ));
 
-        // 账号列表每次持久化变化时同步刷新 Git / SSH 凭据作用域。
+        // 账号列表每次持久化变化时同步刷新 Git / SSH 凭据作用域，不触碰 `hostingAssociations` 冲突队列。
         let credentials_for_cb = Arc::downgrade(&credentials);
         hosting_accounts.set_on_changed(Arc::new(move || {
             if let Some(creds) = credentials_for_cb.upgrade() {
-                creds.reload();
+                creds.reload_scopes_only();
             }
         }));
 

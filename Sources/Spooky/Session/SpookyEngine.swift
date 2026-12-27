@@ -169,11 +169,25 @@ final class SpookyEngine {
         )
     }
 
-    /// 在偏好重置或清空后，统一从底层存储重新加载全部跨平台引擎与状态存储。
+    /// 在偏好重置或清空后，统一从底层存储重新加载跨平台引擎与状态存储。
+    ///
+    /// 当 `keepingData` 为 `true` 时，仅重载未被未上报冲突阻塞的用户数据分桶，
+    /// 避免 Reset User Defaults 或取消重置静默清除无关用户数据的挂起冲突。
     func reloadAfterPreferencesReset(keepingData: Bool = true) {
         settings.reload()
         appSettings.reload()
-        bookmarks.reload()
+        themes.reload()
+        executionPreferences.reload()
+
+        let fileStore = persistence as? FilePersistenceStore
+        let shouldReloadUserKey: (String) -> Bool = { key in
+            !keepingData || !(fileStore?.hasPendingConflict(forKey: key) ?? false)
+        }
+
+        if shouldReloadUserKey(RepositoryBookmarks.key) {
+            bookmarks.reload()
+        }
+
         core.worktrees.reload()
 
         if bookmarks.items.isEmpty {
@@ -186,12 +200,19 @@ final class SpookyEngine {
             core.activities.clearPersisted()
         }
 
-        userProfiles.reload()
-        toolbarButtons.reload()
-        themes.reload()
+        if shouldReloadUserKey(UserProfiles.key) {
+            userProfiles.reload()
+        }
+
+        if shouldReloadUserKey(CustomToolbarButtonStore.key) {
+            toolbarButtons.reload()
+        }
+
         accounts.reload()
-        credentials.reload()
-        executionPreferences.reload()
+
+        if shouldReloadUserKey(PullRequestAssociations.key) {
+            credentials.reload()
+        }
     }
 
     /// 取得仓库的撤销栈，第一次使用时创建。

@@ -64,16 +64,20 @@ public final class UserProfilesEngine {
         ffi.duplicateOf(profile: EngineFFI.toFFI(profile)).map(EngineFFI.fromFFI)
     }
 
-    /// 保存档案并返回裁剪空白后的结果；与已有档案冲突时抛出 ``UserProfileDuplicate``。
+    /// 保存档案并返回规范化结果与持久化处置状态；重复或持久化异常时抛出 ``UserProfileSaveError``。
     @discardableResult
-    public func save(_ profile: UserProfile) throws -> UserProfile {
+    public func save(_ profile: UserProfile) throws -> ProfileWriteOutcome {
         receivedBusEvent = false
 
-        let saved: FfiUserProfile
+        let outcome: FfiProfileWriteOutcome
 
         do {
-            saved = try ffi.save(profile: EngineFFI.toFFI(profile))
-        } catch let error as FfiUserProfileDuplicate {
+            outcome = try ffi.save(profile: EngineFFI.toFFI(profile))
+        } catch let error as FfiUserProfileError {
+            if !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+
             throw EngineFFI.fromFFI(error)
         }
 
@@ -81,17 +85,31 @@ public final class UserProfilesEngine {
             syncAndNotify()
         }
 
-        return EngineFFI.fromFFI(saved)
+        return EngineFFI.fromFFI(outcome)
     }
 
-    /// 删除指定标识的身份档案。
-    public func delete(_ id: UserProfile.ID) {
+    /// 删除指定标识的身份档案并返回持久化处置状态；持久化异常时抛出 ``UserProfileSaveError``。
+    @discardableResult
+    public func delete(_ id: UserProfile.ID) throws -> PersistenceDisposition {
         receivedBusEvent = false
-        ffi.delete(id: id.uuidString)
+
+        let disposition: FfiPersistenceDisposition
+
+        do {
+            disposition = try ffi.delete(id: id.uuidString)
+        } catch let error as FfiUserProfileError {
+            if !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+
+            throw EngineFFI.fromFFI(error)
+        }
 
         if !hasEventBus || !receivedBusEvent {
             syncAndNotify()
         }
+
+        return EngineFFI.fromFFI(disposition)
     }
 
     /// 从持久化端口重新加载身份档案列表。
@@ -121,6 +139,16 @@ public final class UserProfilesEngine {
     package func handleBusChanged() {
         receivedBusEvent = true
         syncAndNotify()
+    }
+
+    /// 从 FFI 同步最新档案列表，仅在列表确有变化时广播通知。
+    private func syncIfChanged() {
+        let latest = ffi.profiles().map(EngineFFI.fromFFI)
+
+        if latest != profiles {
+            profiles = latest
+            notify()
+        }
     }
 
     /// 从 FFI 同步最新档案列表并通知监听方。

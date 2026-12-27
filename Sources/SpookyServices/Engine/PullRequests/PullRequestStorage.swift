@@ -4,6 +4,8 @@ import SpookyDomain
 
 // MARK: - PullRequestTarget
 
+// swiftformat:disable acronyms
+
 /// 一个远端在托管服务上对应的账号与项目，或对应不上的原因。
 public enum PullRequestTarget: Equatable, Sendable {
     /// 对应到账号与项目。
@@ -35,7 +37,6 @@ public enum PullRequestTarget: Equatable, Sendable {
         associations: [String: PullRequestAssociation]
     ) -> Self {
         let resolved = ffiPullRequestTargetResolve(
-            // swiftformat:disable:next acronyms
             remoteUrl: remoteURL,
             accounts: accounts.map(EngineFFI.toFFI),
             associations: associations.mapValues(EngineFFI.toFFI)
@@ -46,6 +47,8 @@ public enum PullRequestTarget: Equatable, Sendable {
 }
 
 // MARK: - PullRequestAssociation
+
+// swiftformat:enable acronyms
 
 /// 一个远端地址手动关联或选定的账号，以及手动填写的项目路径。
 public struct PullRequestAssociation: Codable, Equatable, Sendable {
@@ -81,28 +84,38 @@ public enum PullRequestAssociations {
         return raw.mapValues(EngineFFI.fromFFI)
     }
 
-    /// 保存或删除一个远端地址的关联。
+    // swiftformat:disable acronyms
+
+    /// 保存或删除一个远端地址的关联；持久化异常时抛出 ``StorageCollectionError``。
+    @discardableResult
     public static func set(
         _ association: PullRequestAssociation?,
         for remoteURL: String,
         in persistence: any PersistencePort
-    ) {
-        if let fileStore = persistence as? FilePersistenceStore {
-            ffiPullRequestAssociationsSetInFile(
-                association: association.map(EngineFFI.toFFI),
-                // swiftformat:disable:next acronyms
-                remoteUrl: remoteURL,
-                persistence: fileStore.ffi
-            )
-        } else {
-            ffiPullRequestAssociationsSet(
-                association: association.map(EngineFFI.toFFI),
-                // swiftformat:disable:next acronyms
-                remoteUrl: remoteURL,
-                persistence: PersistencePortBridge(persistence: persistence)
-            )
+    ) throws -> PersistenceDisposition {
+        do {
+            let disposition: FfiPersistenceDisposition =
+                if let fileStore = persistence as? FilePersistenceStore {
+                    try ffiPullRequestAssociationsSetInFile(
+                        association: association.map(EngineFFI.toFFI),
+                        remoteUrl: remoteURL,
+                        persistence: fileStore.ffi
+                    )
+                } else {
+                    try ffiPullRequestAssociationsSet(
+                        association: association.map(EngineFFI.toFFI),
+                        remoteUrl: remoteURL,
+                        persistence: PersistencePortBridge(persistence: persistence)
+                    )
+                }
+
+            return EngineFFI.fromFFI(disposition)
+        } catch let error as FfiStorageCollectionError {
+            throw EngineFFI.fromFFI(error)
         }
     }
+
+    // swiftformat:enable acronyms
 }
 
 // MARK: - PullRequestServices

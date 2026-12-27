@@ -413,13 +413,25 @@ fn bookmark_engine_migration_moves_cycle_guard_and_open_rules() {
     assert!(persistence.data(BookmarkEngine::KEY).is_some());
 
     // 文件夹、移动错位修正与循环防护。
-    let folder_id = engine.add_folder("Work", None, None);
-    let nested_id = engine.add_folder("Nested", Some(&folder_id), None);
+    let folder_id = engine
+        .add_folder("Work", None, None)
+        .expect("add Work folder")
+        .id;
+    let nested_id = engine
+        .add_folder("Nested", Some(&folder_id), None)
+        .expect("add Nested folder")
+        .id;
     assert!(!engine.can_move(std::slice::from_ref(&folder_id), Some(&folder_id)));
     assert!(!engine.can_move(std::slice::from_ref(&folder_id), Some(&nested_id)));
 
-    let repo_a = engine.add(EngineRepositoryLocation::local("/tmp/alpha"), None, None);
-    let repo_b = engine.add(EngineRepositoryLocation::local("/tmp/beta"), None, None);
+    let repo_a = engine
+        .add(EngineRepositoryLocation::local("/tmp/alpha"), None, None)
+        .expect("add alpha")
+        .id;
+    let repo_b = engine
+        .add(EngineRepositoryLocation::local("/tmp/beta"), None, None)
+        .expect("add beta")
+        .id;
     let root_ids: Vec<String> = engine.items().into_iter().map(|b| b.id).collect();
     let repo_a_index = root_ids
         .iter()
@@ -427,7 +439,7 @@ fn bookmark_engine_migration_moves_cycle_guard_and_open_rules() {
         .expect("repo_a index");
 
     // 把前面的 repo_a 移动到末尾，验证扣减移走偏移后仍在正确位置且不会越界。
-    engine.move_bookmarks(std::slice::from_ref(&repo_a), None, Some(root_ids.len()));
+    let _ = engine.move_bookmarks(std::slice::from_ref(&repo_a), None, Some(root_ids.len()));
     let moved_ids: Vec<String> = engine.items().into_iter().map(|b| b.id).collect();
     assert_eq!(moved_ids.last(), Some(&repo_a));
     assert!(moved_ids.iter().position(|id| id == &repo_b) < Some(moved_ids.len() - 1));
@@ -443,7 +455,7 @@ fn bookmark_engine_migration_moves_cycle_guard_and_open_rules() {
     assert_eq!(snap_missing.missing, vec![loc_local.clone()]);
     assert_eq!(snap_missing.directory_gone, vec![loc_local.clone()]);
 
-    engine.record_opened(
+    let _ = engine.record_opened(
         loc_local.clone(),
         Some(APPLE_REFERENCE_EPOCH_UNIX_SECS + 500.0),
     );
@@ -687,7 +699,8 @@ fn user_profiles_duplicate_validation_and_persistence() {
             "alice@example.com",
             Some("KEY1".to_owned()),
         ))
-        .expect("save p1");
+        .expect("save p1")
+        .profile;
     assert_eq!(p1.title, "Work");
 
     // 标题裁剪后重名。
@@ -696,7 +709,10 @@ fn user_profiles_duplicate_validation_and_persistence() {
         engine.duplicate_of(&dup_title),
         Some(UserProfileDuplicate::Title)
     );
-    assert_eq!(engine.save(dup_title), Err(UserProfileDuplicate::Title));
+    assert_eq!(
+        engine.save(dup_title),
+        Err(super::profiles::UserProfileError::DuplicateTitle)
+    );
 
     // 姓名与邮箱相同但标题不同报 Identity 重复。
     let dup_id = UserProfile::new("Personal", "Alice", "alice@example.com", None);
@@ -704,19 +720,22 @@ fn user_profiles_duplicate_validation_and_persistence() {
         engine.duplicate_of(&dup_id),
         Some(UserProfileDuplicate::Identity)
     );
-    assert_eq!(engine.save(dup_id), Err(UserProfileDuplicate::Identity));
+    assert_eq!(
+        engine.save(dup_id),
+        Err(super::profiles::UserProfileError::DuplicateIdentity)
+    );
 
     // 编辑自身不与自己冲突。
     let mut edited = p1.clone();
     edited.signing_key = None;
-    let saved_edit = engine.save(edited).expect("edit self succeeds");
+    let saved_edit = engine.save(edited).expect("edit self succeeds").profile;
     assert_eq!(saved_edit.signing_key, None);
     assert_eq!(engine.profiles().len(), 1);
 
     // 重新加载与删除。
     let reloaded = UserProfilesEngine::new(persistence as Arc<dyn PersistencePort>, None);
     assert_eq!(reloaded.profiles(), vec![saved_edit.clone()]);
-    reloaded.delete(&saved_edit.id);
+    let _ = reloaded.delete(&saved_edit.id);
     assert!(reloaded.profiles().is_empty());
 }
 
@@ -887,14 +906,14 @@ fn toolbar_buttons_crud_and_events() {
     );
     let mut btn = CustomToolbarButton::default_new("Open Terminal", "open -a Terminal .");
     assert_eq!(btn.symbol, CustomToolbarButton::DEFAULT_SYMBOL);
-    engine.save(btn.clone());
+    let _ = engine.save(btn.clone());
     assert_eq!(engine.button(&btn.id), Some(btn.clone()));
 
     btn.name = "Terminal".to_owned();
-    engine.save(btn.clone());
+    let _ = engine.save(btn.clone());
     assert_eq!(engine.buttons(), vec![btn.clone()]);
 
-    engine.remove(&btn.id);
+    let _ = engine.remove(&btn.id);
     assert!(engine.buttons().is_empty());
     assert_eq!(count.load(AtomicOrdering::SeqCst), 3);
 }
@@ -1612,7 +1631,12 @@ fn hosting_accounts_serialization_secret_failure_and_token_formats() {
                 "gho_fail",
             )
             .expect_err("secret failure must abort save");
-        assert_eq!(err, SecretStoreError::Exit(36));
+        assert_eq!(
+            err,
+            super::hosting_accounts::HostingAccountStoreError::SecretStore(SecretStoreError::Exit(
+                36
+            ))
+        );
         assert!(accounts.items().is_empty());
 
         secrets.set_failure(None);
@@ -1759,7 +1783,7 @@ fn hosting_accounts_serialization_secret_failure_and_token_formats() {
             Ok(Some("at_fresh".to_owned()))
         );
 
-        accounts.remove(&renewed.id);
+        let _ = accounts.remove(&renewed.id);
         assert!(accounts.account(&renewed.id).is_none());
         assert!(
             secrets
@@ -1986,7 +2010,7 @@ fn hosting_accounts_serializes_concurrent_renewal_and_isolates_late_writeback() 
         });
 
         let _ = rm_rx.recv().await.expect("renewal started");
-        eng_rm.remove(&acc_rm.id);
+        let _ = eng_rm.remove(&acc_rm.id);
         rm_release.cancel();
 
         assert_eq!(rm_task.await.expect("join removed"), Ok(None));
@@ -2069,7 +2093,7 @@ fn hosting_accounts_blocks_renewal_when_removed_or_replaced_before_slot_registra
 
             move || {
                 rm_hit_rx.recv().expect("clock hit");
-                eng.remove(&id);
+                let _ = eng.remove(&id);
                 let _ = rm_done_tx.send(());
             }
         });
@@ -2414,7 +2438,7 @@ fn hosting_account_auth_service_validation_and_flows() {
         assert_eq!(reauthed.authentication, HostingAuthentication::Password);
 
         // 3. GitHub Device Flow 申请设备码并完成授权保存（先移除 PAT 账号，再测试全新 OAuth 登录）。
-        accounts.remove(&github_saved.id);
+        let _ = accounts.remove(&github_saved.id);
 
         let device_auth = auth_service
             .start_github_device_flow("client-123", CancelToken::new())
@@ -2532,17 +2556,17 @@ fn credentials_scopes_matching_erase_injection_guard_and_runtime_sync() {
             .expect("save http");
 
         // 外部通过 PullRequestAssociations 写入关联，字节比对缓存能即时识别。
-        PullRequestAssociations::set(
+        let _ = PullRequestAssociations::set(
             Some(PullRequestAssociation::new(github.id.clone(), None)),
             "https://me@mirror.example.com/o/r.git",
             persistence.as_ref(),
         );
-        PullRequestAssociations::set(
+        let _ = PullRequestAssociations::set(
             Some(PullRequestAssociation::new(github.id.clone(), None)),
             "git@mirror.example.com:o/s.git",
             persistence.as_ref(),
         );
-        PullRequestAssociations::set(
+        let _ = PullRequestAssociations::set(
             Some(PullRequestAssociation::new(generate_uuid_v4_upper(), None)),
             "https://gone.example.com/o/r.git",
             persistence.as_ref(),
@@ -2580,7 +2604,7 @@ fn credentials_scopes_matching_erase_injection_guard_and_runtime_sync() {
             None
         );
 
-        credentials.set_association(
+        let _ = credentials.set_association(
             Some(PullRequestAssociation::new(bot.id.clone(), None)),
             "https://deploy@Git.Example.com/gitlab/g/p.git",
         );
@@ -2970,11 +2994,14 @@ fn host_alias_records_rename_migrates_single_letter_alias_and_isolates_local_dri
     let renamed_app = EngineRepositoryLocation::remote("new", "/srv/应用 app");
     let renamed_library = EngineRepositoryLocation::remote("new", "/srv/lib");
 
-    let folder = bookmarks.add_folder("Servers", None, None);
-    bookmarks.add(app.clone(), None, None);
-    bookmarks.add(library.clone(), Some(&folder), None);
-    bookmarks.add(elsewhere.clone(), None, None);
-    bookmarks.add(local.clone(), None, None);
+    let folder = bookmarks
+        .add_folder("Servers", None, None)
+        .expect("add Servers folder")
+        .id;
+    let _ = bookmarks.add(app.clone(), None, None);
+    let _ = bookmarks.add(library.clone(), Some(&folder), None);
+    let _ = bookmarks.add(elsewhere.clone(), None, None);
+    let _ = bookmarks.add(local.clone(), None, None);
     bookmarks.mark_missing(&app, false);
 
     // 为四个仓库写入全部 6 项显示路径字典。

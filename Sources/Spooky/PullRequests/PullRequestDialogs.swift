@@ -1,4 +1,6 @@
+import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 import SwiftUI
 
 // MARK: - MergePullRequestDialog
@@ -260,7 +262,90 @@ extension MergePullRequestDialog {
 // MARK: - AssociateRemoteDialog
 
 /// 把远端手动关联到一个账号与项目：别名、克隆地址与实例不一致时使用。
+///
+/// 持久化保存失败时保留所选账号与输入的项目路径、不关闭对话框且不触发虚假成功刷新，修复磁盘后可直接点击重试。
 struct AssociateRemoteDialog: View {
+    /// 手动关联对话框的可观察表单状态，负责输入保留与失败后直接重试。
+    @MainActor
+    @Observable
+    final class FormState {
+        /// 选中的账号。
+        var account: UUID? = nil
+
+        /// 项目路径。
+        var project = ""
+
+        /// 最近一次保存关联失败的错误说明。
+        var saveError: String? = nil
+
+        /// 构造表单状态。
+        init(account: UUID? = nil, project: String = "") {
+            self.account = account
+            self.project = project
+        }
+
+        /// 按当前账号列表与远端地址预填默认值。
+        func prepare(accounts: [HostingAccount], remoteURL: String) {
+            account = accounts.first?.id
+
+            // 预填地址里的路径，别名写法的地址同样能取到
+            let path = RemoteConfiguration.webURL(for: remoteURL)?.path(percentEncoded: false) ?? ""
+            project = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+
+        /// 组合当前错误区文案：无账号提示、仓库只读提示与最近一次保存失败说明。
+        func errorMessage(hasAccounts: Bool, canWrite: Bool) -> String? {
+            let messages = [
+                hasAccounts ? nil : AppLocalization.text("pullRequests.associate.noAccounts"),
+                canWrite ? nil : AppLocalization.text("dialog.blocked"),
+                saveError,
+            ]
+
+            let text = messages.compactMap(\.self).joined(separator: "\n")
+            return text.isEmpty ? nil : text
+        }
+
+        /// 已选账号、项目路径含分组与仓库两段且当前可写时可提交（上次保存失败后仍可直接重试）。
+        func canSubmit(canWrite: Bool) -> Bool {
+            account != nil && project.split(separator: "/").count >= 2 && canWrite
+        }
+
+        /// 保存关联并刷新凭据作用域与请求列表；失败时保留输入、记录错误且不关闭对话框。
+        @discardableResult
+        func submit(
+            remoteURL: String,
+            persistence: any PersistencePort,
+            onSaved: () -> Void,
+            close: () -> Void
+        ) -> Bool {
+            guard let account else {
+                return false
+            }
+
+            let path = project.split(separator: "/").joined(separator: "/")
+
+            do {
+                try PullRequestAssociations.set(
+                    PullRequestAssociation(account: account, project: path),
+                    for: remoteURL,
+                    in: persistence
+                )
+                saveError = nil
+                close()
+                onSaved()
+                return true
+            } catch {
+                if case StorageCollectionError.conflict = error {
+                    // 冲突说明将交由本次错误区展示，消费旧离线冲突队列以便用户确认后再次提交成功。
+                    (persistence as? FilePersistenceStore)?.clearPending(forKey: PullRequestAssociations.key)
+                }
+
+                saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
+                return false
+            }
+        }
+    }
+
     /// 发起动作的窗口会话。
     let session: RepositorySession
 
@@ -273,32 +358,29 @@ struct AssociateRemoteDialog: View {
     /// 关闭 sheet。
     let close: () -> Void
 
-    /// 选中的账号。
+    /// 表单状态。
     @State
-    private var account: UUID?
-
-    /// 项目路径。
-    @State
-    private var project = ""
+    private var form = FormState()
 
     /// 账号下拉与项目路径，从输入列开始，项目路径占满输入列。
     ///
-    /// 还没有账号或仓库暂不可写时，错误区写出原因。
+    /// 还没有账号、仓库暂不可写或保存失败时，错误区写出原因。
     var body: some View {
         DialogLayout(
             title: AppLocalization.text("pullRequests.associate.title"),
             message: AppLocalization.text("pullRequests.associate.message", remote),
             submitTitle: AppLocalization.text("pullRequests.associate.submit"),
-            error: error,
-            canSubmit: account != nil
-                && project.split(separator: "/").count >= 2
-                && session.canWrite,
+            error: form.errorMessage(
+                hasAccounts: !session.pullRequests.accounts.items.isEmpty,
+                canWrite: session.canWrite
+            ),
+            canSubmit: form.canSubmit(canWrite: session.canWrite),
             cancel: close,
             submit: submit
         ) {
             DialogForm {
                 DialogFormRow(label: AppLocalization.text("pullRequests.account")) {
-                    Picker("", selection: $account) {
+                    Picker("", selection: $form.account) {
                         ForEach(session.pullRequests.accounts.items) { account in
                             Text(account.username + " – " + account.instance.displayName).tag(Optional(account.id))
                         }
@@ -307,44 +389,31 @@ struct AssociateRemoteDialog: View {
                 }
 
                 DialogFormRow(label: AppLocalization.text("pullRequests.project")) {
-                    TextField("", text: $project, prompt: Text(verbatim: "group/project"))
+                    TextField("", text: $form.project, prompt: Text(verbatim: "group/project"))
                 }
             }
         }
         .onAppear {
-            account = session.pullRequests.accounts.items.first?.id
-
-            // 预填地址里的路径，别名写法的地址同样能取到
-            let path = RemoteConfiguration.webURL(for: url)?.path(percentEncoded: false) ?? ""
-            project = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            form.prepare(accounts: session.pullRequests.accounts.items, remoteURL: url)
         }
-    }
-
-    /// 错误区：还没有账号，以及服务器已断开；都没有时为 nil。
-    private var error: String? {
-        let messages = [
-            session.pullRequests.accounts.items.isEmpty
-                ? AppLocalization.text("pullRequests.associate.noAccounts")
-                : nil,
-            session.canWrite ? nil : AppLocalization.text("dialog.blocked"),
-        ]
-
-        let text = messages.compactMap(\.self).joined(separator: "\n")
-        return text.isEmpty ? nil : text
+        .onChange(of: form.account) {
+            form.saveError = nil
+        }
+        .onChange(of: form.project) {
+            form.saveError = nil
+        }
     }
 
     /// 保存关联并重新读取。
     private func submit() {
-        guard let account else { return }
-
-        let path = project.split(separator: "/").joined(separator: "/")
-        PullRequestAssociations.set(
-            PullRequestAssociation(account: account, project: path),
-            for: url,
-            in: session.engine.persistence
+        form.submit(
+            remoteURL: url,
+            persistence: session.engine.persistence,
+            onSaved: {
+                session.engine.credentials.reload()
+                session.reloadPullRequests()
+            },
+            close: close
         )
-        session.engine.credentials.reload()
-        close()
-        session.reloadPullRequests()
     }
 }

@@ -277,12 +277,17 @@ fn populate_nested_bookmark_chain(
     let mut parent: Option<String> = None;
 
     for level in 0..depth {
-        let folder_id = engine.add_folder(&format!("L{level}"), parent.as_deref(), None);
+        let folder_id = engine
+            .add_folder(&format!("L{level}"), parent.as_deref(), None)
+            .expect("add nested folder")
+            .id;
         parent = Some(folder_id.clone());
         folder_ids.push(folder_id);
     }
 
-    engine.add(repo, parent.as_deref(), None);
+    engine
+        .add(repo, parent.as_deref(), None)
+        .expect("add leaf repo");
     folder_ids
 }
 
@@ -376,7 +381,7 @@ fn json_key_reordering_lossless_replay_for_bookmarks_and_deep_trees() {
         let repo_c = EngineRepositoryLocation::local("/tmp/repo-c");
 
         let folder_ids = if depth == 0 {
-            bm.add(repo_a.clone(), None, None);
+            let _ = bm.add(repo_a.clone(), None, None);
             Vec::new()
         } else {
             populate_nested_bookmark_chain(&bm, depth, repo_a.clone())
@@ -402,11 +407,11 @@ fn json_key_reordering_lossless_replay_for_bookmarks_and_deep_trees() {
 
         let lock_path = dir.path().join(STORAGE_LOCK_FILE_NAME);
         block_with_dir(&lock_path);
-        bm.add(repo_b.clone(), None, None);
+        let _ = bm.add(repo_b.clone(), None, None);
         assert!(p.has_pending_writes());
         unblock_dir(&lock_path);
 
-        bm.add(repo_c.clone(), None, None);
+        let _ = bm.add(repo_c.clone(), None, None);
         assert!(!p.has_pending_writes());
 
         let p_reloaded = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
@@ -442,7 +447,7 @@ fn json_key_reordering_lossless_replay_for_profiles_buttons_and_associations() {
     let btn_a = CustomToolbarButton::default_new("Lint", "echo lint");
     let btn_b = CustomToolbarButton::default_new("Test", "echo test");
     let btn_c = CustomToolbarButton::default_new("Build", "echo build");
-    buttons.save(btn_a.clone());
+    buttons.save(btn_a.clone()).expect("save btn A");
 
     let url_a = "https://example.com/org/a.git";
     let url_b = "https://example.com/org/b.git";
@@ -450,18 +455,18 @@ fn json_key_reordering_lossless_replay_for_profiles_buttons_and_associations() {
     let assoc_a = PullRequestAssociation::new(generate_uuid_v4_upper(), None);
     let assoc_b = PullRequestAssociation::new(generate_uuid_v4_upper(), Some("org/b".into()));
     let assoc_c = PullRequestAssociation::new(generate_uuid_v4_upper(), None);
-    PullRequestAssociations::set(Some(assoc_a.clone()), url_a, p.as_ref());
+    PullRequestAssociations::set(Some(assoc_a.clone()), url_a, p.as_ref()).expect("save assoc A");
 
     block_with_dir(&lock_path);
     profiles.save(prof_b.clone()).expect("queue prof B");
-    buttons.save(btn_b.clone());
-    PullRequestAssociations::set(Some(assoc_b.clone()), url_b, p.as_ref());
+    buttons.save(btn_b.clone()).expect("queue btn B");
+    PullRequestAssociations::set(Some(assoc_b.clone()), url_b, p.as_ref()).expect("queue assoc B");
     assert!(p.has_pending_writes());
     unblock_dir(&lock_path);
 
     profiles.save(prof_c.clone()).expect("save prof C");
-    buttons.save(btn_c.clone());
-    PullRequestAssociations::set(Some(assoc_c.clone()), url_c, p.as_ref());
+    buttons.save(btn_c.clone()).expect("save btn C");
+    PullRequestAssociations::set(Some(assoc_c.clone()), url_c, p.as_ref()).expect("save assoc C");
     assert!(!p.has_pending_writes());
 
     let p_reloaded = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
@@ -491,19 +496,27 @@ fn stale_snapshot_and_binary_diff_do_not_overwrite_concurrent_changes() {
     let repo_b_from_a = EngineRepositoryLocation::local("/tmp/from-a");
     let repo_x_from_b = EngineRepositoryLocation::local("/tmp/from-b");
 
-    bm_a.add(repo_a.clone(), None, None);
+    let repo_a_id = bm_a
+        .add(repo_a.clone(), None, None)
+        .expect("seed shared-a")
+        .id;
     p_a.set_data("rawBinaryBlob", b"\x00\x01\x02".to_vec());
+    p_a.set_data("rawJsonSnapshot", br#"{"version":1}"#.to_vec());
 
-    // 锁阻塞期间实例 A 写入过期快照（书签 [A, B] 与二进制 [0, 1, 9]）。
+    // 锁阻塞期间实例 A 发起独立新增书签，同时写入原始整键快照与相差 1 字节的二进制载荷。
     block_with_dir(&lock_path);
-    bm_a.add(repo_b_from_a, None, None);
+    bm_a.add(repo_b_from_a.clone(), None, None)
+        .expect("queue add from A");
     p_a.set_data("rawBinaryBlob", b"\x00\x01\x09".to_vec());
+    p_a.set_data("rawJsonSnapshot", br#"{"version":2}"#.to_vec());
     unblock_dir(&lock_path);
 
-    // 另一实例 B 抢先修改了书签与相差 1 字节的纯二进制载荷。
+    // 另一实例 B 抢先新增独立书签，并更新原始整键快照与相差 1 字节的二进制载荷。
     let bm_b = BookmarkEngine::new(Arc::clone(&p_b) as Arc<dyn PersistencePort>, None);
-    bm_b.add(repo_x_from_b.clone(), None, None);
+    bm_b.add(repo_x_from_b.clone(), None, None)
+        .expect("add from B");
     p_b.set_data("rawBinaryBlob", b"\x00\x01\x03".to_vec());
+    p_b.set_data("rawJsonSnapshot", br#"{"version":3}"#.to_vec());
 
     assert!(p_a.flush_pending_writes());
 
@@ -516,11 +529,40 @@ fn stale_snapshot_and_binary_diff_do_not_overwrite_concurrent_changes() {
         .filter_map(|b| b.location)
         .collect();
 
-    assert_eq!(reloaded_locs, vec![repo_a, repo_x_from_b]);
+    // 独立新增的书签按结构化操作合并保留全部三项，原始整键快照与二进制载荷基线不等时不覆盖 B。
+    assert_eq!(reloaded_locs, vec![repo_a, repo_x_from_b, repo_b_from_a]);
     assert_eq!(
         p_reloaded.data("rawBinaryBlob"),
         Some(b"\x00\x01\x03".to_vec())
     );
+    assert_eq!(
+        p_reloaded.data("rawJsonSnapshot"),
+        Some(br#"{"version":3}"#.to_vec())
+    );
+
+    // 同一书签的并发过期重命名不得覆盖实例 B 的新名称，且必须保留冲突供显式处理。
+    bm_a.reload();
+    bm_b.reload();
+
+    block_with_dir(&lock_path);
+    bm_a.rename(&repo_a_id, "RenamedByA")
+        .expect("queue rename from A");
+    unblock_dir(&lock_path);
+
+    bm_b.rename(&repo_a_id, "RenamedByB")
+        .expect("commit rename from B");
+
+    assert!(!p_a.flush_pending_writes());
+    assert!(p_a.has_pending_conflict(BookmarkEngine::KEY));
+
+    let after_conflict = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let bm_after_conflict = BookmarkEngine::new(after_conflict, None);
+    let shared_after = bm_after_conflict
+        .items()
+        .into_iter()
+        .find(|item| item.id == repo_a_id)
+        .expect("shared-a must remain");
+    assert_eq!(shared_after.name, "RenamedByB");
 }
 
 #[test]
@@ -565,7 +607,7 @@ fn corrupted_mixed_bookmarks_and_profiles_are_protected() {
     fs::write(p.bucket_path(StorageBucket::Bookmarks), &bm_bucket_bytes).expect("write bm");
 
     let bm_engine = BookmarkEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
-    bm_engine.add(EngineRepositoryLocation::local("/tmp/new"), None, None);
+    let _ = bm_engine.add(EngineRepositoryLocation::local("/tmp/new"), None, None);
     assert_eq!(
         fs::read(p.bucket_path(StorageBucket::Bookmarks)).expect("read bm"),
         bm_bucket_bytes
@@ -588,7 +630,7 @@ fn corrupted_mixed_bookmarks_and_profiles_are_protected() {
     fs::write(p.bucket_path(StorageBucket::Bookmarks), &bm_bad_field_bytes).expect("write bad bm");
 
     let bm_engine_2 = BookmarkEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
-    bm_engine_2.add(EngineRepositoryLocation::local("/tmp/new2"), None, None);
+    let _ = bm_engine_2.add(EngineRepositoryLocation::local("/tmp/new2"), None, None);
     assert_eq!(
         fs::read(p.bucket_path(StorageBucket::Bookmarks)).expect("read bad bm"),
         bm_bad_field_bytes
@@ -641,7 +683,7 @@ fn corrupted_mixed_buttons_and_hosting_records_are_protected() {
     fs::write(p.bucket_path(StorageBucket::ToolbarButtons), &btn_bytes).expect("write buttons");
 
     let buttons = CustomToolbarButtonEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
-    buttons.save(CustomToolbarButton::default_new("Check", "echo check"));
+    let _ = buttons.save(CustomToolbarButton::default_new("Check", "echo check"));
     assert_eq!(
         fs::read(p.bucket_path(StorageBucket::ToolbarButtons)).expect("read buttons"),
         btn_bytes
@@ -703,8 +745,8 @@ fn corrupted_mixed_buttons_and_hosting_records_are_protected() {
         HostingAuthentication::PersonalAccessToken,
         "ghp_blocked",
     );
-    accounts.remove(&existing_acc_id);
-    PullRequestAssociations::set(
+    let _ = accounts.remove(&existing_acc_id);
+    let _ = PullRequestAssociations::set(
         Some(PullRequestAssociation::new(generate_uuid_v4_upper(), None)),
         "https://github.com/new/repo.git",
         p.as_ref(),
@@ -794,7 +836,7 @@ fn type_conflicts_across_buckets_are_protected_while_empty_collections_succeed()
     )
     .expect("write empty bookmarks");
     let clean_bm = BookmarkEngine::new(Arc::clone(&p_clean) as Arc<dyn PersistencePort>, None);
-    clean_bm.add(EngineRepositoryLocation::local("/tmp/ok-repo"), None, None);
+    let _ = clean_bm.add(EngineRepositoryLocation::local("/tmp/ok-repo"), None, None);
     assert_eq!(clean_bm.items().len(), 1);
 
     let empty_assoc_bytes = serde_json::to_vec_pretty(&serde_json::json!({
@@ -809,7 +851,7 @@ fn type_conflicts_across_buckets_are_protected_while_empty_collections_succeed()
         &empty_assoc_bytes,
     )
     .expect("write empty assoc");
-    PullRequestAssociations::set(
+    let _ = PullRequestAssociations::set(
         Some(PullRequestAssociation::new(generate_uuid_v4_upper(), None)),
         "https://github.com/ok/repo.git",
         p_clean.as_ref(),
@@ -822,7 +864,7 @@ fn trigger_mutation_for_key(p: &Arc<FilePersistence>, key: &str) {
     match key {
         BookmarkEngine::KEY => {
             let engine = BookmarkEngine::new(Arc::clone(p) as Arc<dyn PersistencePort>, None);
-            engine.add(EngineRepositoryLocation::local("/tmp/conflict"), None, None);
+            let _ = engine.add(EngineRepositoryLocation::local("/tmp/conflict"), None, None);
         }
 
         UserProfilesEngine::KEY => {
@@ -833,7 +875,7 @@ fn trigger_mutation_for_key(p: &Arc<FilePersistence>, key: &str) {
         CustomToolbarButtonEngine::KEY => {
             let engine =
                 CustomToolbarButtonEngine::new(Arc::clone(p) as Arc<dyn PersistencePort>, None);
-            engine.save(CustomToolbarButton::default_new("Btn", "true"));
+            let _ = engine.save(CustomToolbarButton::default_new("Btn", "true"));
         }
 
         HostingAccountsEngine::KEY => {
@@ -857,7 +899,7 @@ fn trigger_mutation_for_key(p: &Arc<FilePersistence>, key: &str) {
         }
 
         PullRequestAssociations::KEY => {
-            PullRequestAssociations::set(
+            let _ = PullRequestAssociations::set(
                 Some(PullRequestAssociation::new(generate_uuid_v4_upper(), None)),
                 "https://github.com/a/b.git",
                 p.as_ref(),
@@ -1066,7 +1108,7 @@ fn reset_settings_failure_recovery_preserves_user_data() {
 
     p.set_bool(EngineSettingsKey::FETCH_PRUNE, true);
     let bm = BookmarkEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
-    bm.add(EngineRepositoryLocation::local("/tmp/keep-bm"), None, None);
+    let _ = bm.add(EngineRepositoryLocation::local("/tmp/keep-bm"), None, None);
 
     let profiles = UserProfilesEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
     profiles
@@ -1074,7 +1116,7 @@ fn reset_settings_failure_recovery_preserves_user_data() {
         .expect("save profile");
 
     let buttons = CustomToolbarButtonEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
-    buttons.save(CustomToolbarButton::default_new("Keep", "echo keep"));
+    let _ = buttons.save(CustomToolbarButton::default_new("Keep", "echo keep"));
 
     let secrets = Arc::new(InMemorySecretStore::new());
     let accounts = HostingAccountsEngine::new(
@@ -1183,7 +1225,7 @@ fn clear_all_failure_recovery_cleans_all_buckets_and_archives() {
 
         // 写齐全部 7 个分桶与 `Activity/`、`Baselines/`、`Themes/`。
         p.set_bool(EngineSettingsKey::COMMIT_SIGN_OFF, true);
-        BookmarkEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None).add(
+        let _ = BookmarkEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None).add(
             EngineRepositoryLocation::local("/tmp/clear-bm"),
             None,
             None,
@@ -1191,7 +1233,7 @@ fn clear_all_failure_recovery_cleans_all_buckets_and_archives() {
         UserProfilesEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None)
             .save(UserProfile::new("T", "N", "n@x.com", None))
             .expect("save prof");
-        CustomToolbarButtonEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None)
+        let _ = CustomToolbarButtonEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None)
             .save(CustomToolbarButton::default_new("B", "true"));
         let _ = HostingAccountsEngine::new(
             Arc::clone(&p) as Arc<dyn PersistencePort>,
@@ -1533,7 +1575,7 @@ fn host_alias_rename_and_concurrent_dictionary_writes_preserve_both_entries() {
     let other_repo = EngineRepositoryLocation::remote("other-srv", "/lib");
 
     let bm_a = BookmarkEngine::new(Arc::clone(&p_a) as Arc<dyn PersistencePort>, None);
-    bm_a.add(old_repo.clone(), None, None);
+    let _ = bm_a.add(old_repo.clone(), None, None);
 
     let secrets = Arc::new(InMemorySecretStore::new());
     secrets
@@ -1761,7 +1803,7 @@ fn pending_collection_op_followed_by_overwrite_remove_and_rename_preserves_disk_
         let old_repo = EngineRepositoryLocation::remote("old-srv", "/app");
         let new_repo = EngineRepositoryLocation::remote("new-srv", "/app");
         let bm_a = BookmarkEngine::new(Arc::clone(&p_a) as Arc<dyn PersistencePort>, None);
-        bm_a.add(old_repo.clone(), None, None);
+        let _ = bm_a.add(old_repo.clone(), None, None);
 
         ServerLocalLocation::store(
             &ServerLocalLocation::ChosenFolder {
@@ -2063,12 +2105,13 @@ fn collection_engines_empty_startup_and_reload_corruption_protection() {
     let profiles = UserProfilesEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
     let buttons = CustomToolbarButtonEngine::new(Arc::clone(&p) as Arc<dyn PersistencePort>, None);
 
-    bm.add(EngineRepositoryLocation::local("/tmp/keep-bm"), None, None);
+    let _ = bm.add(EngineRepositoryLocation::local("/tmp/keep-bm"), None, None);
     let saved_profile = profiles
         .save(UserProfile::new("Work", "Alice", "a@example.com", None))
-        .expect("save profile");
+        .expect("save profile")
+        .profile;
     let saved_button = CustomToolbarButton::default_new("Run", "echo run");
-    buttons.save(saved_button.clone());
+    let _ = buttons.save(saved_button.clone());
 
     fs::write(p.bucket_path(StorageBucket::Bookmarks), b"{broken").expect("corrupt bm");
     fs::write(p.bucket_path(StorageBucket::UserProfiles), b"{broken").expect("corrupt prof");
@@ -2156,7 +2199,7 @@ fn cross_process_storage_lock_worker() {
             }
 
             for idx in 0..4 {
-                bookmarks.add(
+                let _ = bookmarks.add(
                     EngineRepositoryLocation::local(format!("/tmp/child-repo-{idx}")),
                     None,
                     None,
@@ -2302,7 +2345,7 @@ fn cross_process_concurrent_writes_leave_no_tmp_or_corruption() {
     }
 
     for idx in 0..4 {
-        parent_bookmarks.add(
+        let _ = parent_bookmarks.add(
             EngineRepositoryLocation::local(format!("/tmp/parent-repo-{idx}")),
             None,
             None,

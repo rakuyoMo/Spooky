@@ -12,6 +12,24 @@ extension UserProfileDuplicate {
     }
 }
 
+// MARK: - UserProfileSaveError + Localization
+
+extension UserProfileSaveError {
+    /// 显示在对话框错误区的本地化失败说明，准确区分重复冲突与持久化存储异常。
+    var localizedErrorMessage: String {
+        switch self {
+        case .duplicateTitle:
+            UserProfileDuplicate.title.message
+
+        case .duplicateIdentity:
+            UserProfileDuplicate.identity.message
+
+        case .corruptedData, .conflict, .writeFailed:
+            AppFailure(error: self, opening: false, location: nil, writing: true).message
+        }
+    }
+}
+
 // MARK: - UserProfiles
 
 /// 身份档案的键名常量与签名密钥界面文案格式化辅助工具；读写与判重统一交由 ``UserProfilesStore``。
@@ -102,6 +120,10 @@ struct UserProfilesSettingsView: View {
     @State
     private var deleting: UserProfile?
 
+    /// 删除或存储操作失败时的提示错误。
+    @State
+    private var failure: AppFailure?
+
     /// 区标题、250 pt 列表与带边框的详情，底部是说明文字。
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -131,6 +153,15 @@ struct UserProfilesSettingsView: View {
             Button(AppLocalization.text("action.cancel"), role: .cancel) { deleting = nil }
         } message: { profile in
             Text(AppLocalization.text("profiles.delete.message", profile.title))
+        }
+        .alert(
+            failure?.title ?? "",
+            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
+            presenting: failure
+        ) { _ in
+            Button(AppLocalization.text("action.ok")) { failure = nil }
+        } message: { failure in
+            Text(failure.message)
         }
         .task {
             keys = await hosts.localSigningKeys()
@@ -255,13 +286,18 @@ extension UserProfilesSettingsView {
         }
     }
 
-    /// 确认后删除档案；删除只改档案列表，不动任何 Git 配置。
+    /// 确认后删除档案；删除只改档案列表，不动任何 Git 配置；存储失败时弹出提示且保留选中项。
     private func delete(_ profile: UserProfile) {
-        profiles.delete(profile.id)
         deleting = nil
 
-        if selection == profile.id {
-            selection = nil
+        do {
+            try profiles.delete(profile.id)
+
+            if selection == profile.id {
+                selection = nil
+            }
+        } catch {
+            failure = AppFailure(error: error, opening: false, location: nil, writing: true)
         }
     }
 
@@ -277,12 +313,9 @@ extension UserProfilesSettingsView {
         )
     }
 
-    /// 新建或更新档案并选中它。
-    private func save(_ profile: UserProfile) {
-        guard let saved = try? profiles.save(profile) else {
-            return
-        }
-
+    /// 新建或更新档案并选中它；保存失败时向编辑框抛出真实错误。
+    private func save(_ profile: UserProfile) throws {
+        let saved = try profiles.save(profile)
         selection = saved.id
     }
 }
@@ -292,22 +325,79 @@ extension UserProfilesSettingsView {
 /// 新建或更新档案的对话框：标题、姓名、邮箱与签名密钥；签名密钥从本机的密钥里选，或不带密钥。
 ///
 /// 标题、姓名与邮箱都不能为空；标题不能与其它档案重名，姓名与邮箱不能同时与其它档案相同。
+/// 持久化保存失败时保留输入不关闭弹窗，展示真实错误文案并允许修复磁盘后直接重试。
 struct UserProfileEditor: View {
+    /// 档案编辑框的可观察表单状态，隔离输入保留与提交重试逻辑便于界面绑定与无窗测试。
+    @MainActor
+    @Observable
+    final class FormState {
+        /// 编辑中的档案副本。
+        var profile: UserProfile
+
+        /// 最近一次保存失败的错误说明；字段变化或重试成功后清空。
+        var saveError: String? = nil
+
+        /// 用于判重的身份档案存储。
+        @ObservationIgnored
+        let profiles: UserProfilesStore
+
+        /// 编辑中的档案与其它档案的重复项。
+        var duplicate: UserProfileDuplicate? {
+            profiles.duplicate(of: profile)
+        }
+
+        /// 对话框错误区显示的最终文案：优先显示实时判重错误，否则显示最近一次保存失败说明。
+        var errorMessage: String? {
+            duplicate?.message ?? saveError
+        }
+
+        /// 必填项非空且无重复时可提交（上次保存失败产生 `saveError` 后仍可直接点击重试）。
+        var canSubmit: Bool {
+            duplicate == nil
+                && ![profile.title, profile.name, profile.email]
+                .contains { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        }
+
+        /// 构造表单状态。
+        init(profile: UserProfile, profiles: UserProfilesStore) {
+            self.profile = profile
+            self.profiles = profiles
+        }
+
+        /// 提交当前输入；失败时保留全部输入并记录错误文案，绝不触发 `close`。
+        func submit(
+            signingKey: String?,
+            onSave: (UserProfile) throws -> Void,
+            close: () -> Void
+        ) {
+            var saved = profile
+            saved.title = profile.title.trimmingCharacters(in: .whitespaces)
+            saved.signingKey = signingKey
+
+            do {
+                try onSave(saved)
+                saveError = nil
+                close()
+            } catch let error as UserProfileSaveError {
+                saveError = error.localizedErrorMessage
+            } catch {
+                saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
+            }
+        }
+    }
+
     /// 刷新本机签名密钥的主机引擎。
     let hosts: HostEngine
 
-    /// 编辑中的副本。
+    /// 编辑中的表单状态。
     @State
-    private var profile: UserProfile
+    private var form: FormState
 
     /// 新建档案；否则是更新已有的档案。
     let isNew: Bool
 
-    /// 用于判重的身份档案存储。
-    let profiles: UserProfilesStore
-
     /// 保存回调。
-    let onSave: (UserProfile) -> Void
+    let onSave: (UserProfile) throws -> Void
 
     /// 关闭对话框。
     let close: () -> Void
@@ -325,27 +415,28 @@ struct UserProfileEditor: View {
             title: AppLocalization.text(isNew ? "profiles.create.title" : "profiles.update.title"),
             message: AppLocalization.text(isNew ? "profiles.create.message" : "profiles.update.message"),
             submitTitle: AppLocalization.text(isNew ? "profiles.create.submit" : "profiles.update.submit"),
-            error: duplicate?.message,
-            canSubmit: duplicate == nil
-                && ![profile.title, profile.name, profile.email]
-                .contains { $0.trimmingCharacters(in: .whitespaces).isEmpty },
+            error: form.errorMessage,
+            canSubmit: form.canSubmit,
             cancel: close,
             submit: {
-                var saved = profile
-                saved.title = profile.title.trimmingCharacters(in: .whitespaces)
-                saved.signingKey = selectedKey.wrappedValue
-                onSave(saved)
-                close()
+                form.submit(
+                    signingKey: selectedKey.wrappedValue,
+                    onSave: onSave,
+                    close: close
+                )
             }
         ) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 8) {
-                field("profiles.title", text: $profile.title)
-                field("profiles.userName", text: $profile.name)
-                field("profiles.email", text: $profile.email)
+                field("profiles.title", text: $form.profile.title)
+                field("profiles.userName", text: $form.profile.name)
+                field("profiles.email", text: $form.profile.email)
                 signingKeyRow
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 20)
+        }
+        .onChange(of: form.profile) {
+            form.saveError = nil
         }
         .task {
             keys = await hosts.localSigningKeys()
@@ -368,14 +459,13 @@ struct UserProfileEditor: View {
         profiles: UserProfilesStore,
         keys: [SigningKey],
         hosts: HostEngine,
-        onSave: @escaping (UserProfile) -> Void,
+        onSave: @escaping (UserProfile) throws -> Void,
         close: @escaping () -> Void
     ) {
         self.hosts = hosts
-        _profile = State(initialValue: profile)
+        _form = State(initialValue: FormState(profile: profile, profiles: profiles))
         _keys = State(initialValue: keys)
         self.isNew = isNew
-        self.profiles = profiles
         self.onSave = onSave
         self.close = close
         configuredKey = profile.signingKey
@@ -392,7 +482,7 @@ extension UserProfileEditor {
         keys: [SigningKey],
         hosts: HostEngine,
         in window: NSWindow?,
-        callbacks: (save: (UserProfile) -> Void, closed: () -> Void)
+        callbacks: (save: (UserProfile) throws -> Void, closed: () -> Void)
     ) {
         guard let window else {
             return
@@ -417,11 +507,6 @@ extension UserProfileEditor {
 // MARK: - UserProfileEditor Private
 
 extension UserProfileEditor {
-    /// 编辑中的档案与其它档案的重复。
-    private var duplicate: UserProfileDuplicate? {
-        profiles.duplicate(of: profile)
-    }
-
     /// 本机找不到的已配置密钥，菜单里显示为不可选的一项。
     private var unknownKey: String? {
         configuredKey.flatMap { value in keys.contains { $0.matches(value) } ? nil : value }
@@ -430,8 +515,8 @@ extension UserProfileEditor {
     /// 菜单的选中项：档案的密钥能对上本机的某把密钥时选中那一把，保存时写入它的完整写法。
     private var selectedKey: Binding<String?> {
         Binding(
-            get: { profile.signingKey.map { value in keys.first { $0.matches(value) }?.value ?? value } },
-            set: { profile.signingKey = $0 }
+            get: { form.profile.signingKey.map { value in keys.first { $0.matches(value) }?.value ?? value } },
+            set: { form.profile.signingKey = $0 }
         )
     }
 

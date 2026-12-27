@@ -22,6 +22,15 @@ package final class SecretStorePortBridge: FfiSecretStorePort, Sendable {
         secrets.password(service: service, account: account)
     }
 
+    /// 读取指定服务与账户的凭据内容，严格区分凭据确认不存在与底层读取错误。
+    package func readPassword(service: String, account: String) throws -> String? {
+        do {
+            return try secrets.readPassword(service: service, account: account)
+        } catch let error as KeychainError {
+            throw EngineFFI.toFfiSecretStoreError(error)
+        }
+    }
+
     /// 存入或替换凭据内容，并将 ``KeychainError`` 映射为 ``FfiSecretStoreError``。
     package func setPassword(password: String, service: String, account: String) throws {
         do {
@@ -34,6 +43,15 @@ package final class SecretStorePortBridge: FfiSecretStorePort, Sendable {
     /// 删除指定服务与账户的凭据条目。
     package func removePassword(service: String, account: String) {
         secrets.removePassword(service: service, account: account)
+    }
+
+    /// 删除指定服务与账户的凭据条目；条目不存在时直接返回，底层失败时抛出 ``FfiSecretStoreError``。
+    package func tryRemovePassword(service: String, account: String) throws {
+        do {
+            try secrets.tryRemovePassword(service: service, account: account)
+        } catch let error as KeychainError {
+            throw EngineFFI.toFfiSecretStoreError(error)
+        }
     }
 
     /// 将源服务名下的全部条目迁移到目标服务名下。

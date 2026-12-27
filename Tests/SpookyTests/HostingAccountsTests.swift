@@ -42,7 +42,7 @@ struct HostingAccountsTests {
 
         // 写凭据失败时回滚，不改内存与偏好
         credentials.failure.withLock { $0 = .exit(36) }
-        #expect(throws: KeychainError.exit(36)) {
+        #expect(throws: HostingAccountStoreError.secretStore(.exit(36))) {
             try accounts.save(
                 HostingUser(username: "rakuyo", name: nil),
                 on: .github,
@@ -52,7 +52,7 @@ struct HostingAccountsTests {
         }
 
         credentials.failure.withLock { $0 = nil }
-        accounts.remove(account)
+        try accounts.remove(account)
         #expect(accounts.items.isEmpty)
         #expect(credentials.token(for: account) == nil)
     }

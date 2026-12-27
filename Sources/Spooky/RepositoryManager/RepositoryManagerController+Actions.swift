@@ -38,7 +38,7 @@ extension RepositoryManagerController {
 // MARK: - Adding
 
 extension RepositoryManagerController {
-    /// 新建文件夹：有选中时放在第一个选中项之后，否则放在最外层的最前面；建好后选中并进入改名。
+    /// 新建文件夹：有选中时放在第一个选中项之后，否则放在最外层的最前面；仅在真正建好后才选中并进入改名。
     func newGroup() {
         let anchor = selection.first.flatMap(bookmarks.bookmark)
         let parent = anchor.flatMap { bookmarks.parent(of: $0.id) }
@@ -46,14 +46,18 @@ extension RepositoryManagerController {
             bookmarks.items.children(of: parent).firstIndex { $0.id == anchor.id }
         }
 
-        let id = bookmarks.addFolder(
-            named: AppLocalization.text("bookmarks.newGroup"),
-            into: parent,
-            at: index.map { $0 + 1 } ?? 0
-        )
+        do {
+            let id = try bookmarks.addFolder(
+                named: AppLocalization.text("bookmarks.newGroup"),
+                into: parent,
+                at: index.map { $0 + 1 } ?? 0
+            )
 
-        selection = [id]
-        renameRequest = id
+            selection = [id]
+            renameRequest = id
+        } catch {
+            presentBookmarkError(error)
+        }
     }
 
     /// 选择一个或多个本机目录加入书签；选中文件夹时放进那个文件夹。
@@ -126,8 +130,17 @@ extension RepositoryManagerController {
 
         window?.presentDialog { [weak self] close in
             ScanRepositoriesDialog(hosts: hosts, hostEngine: hostEngine, existing: existing, close: close) { locations in
+                guard let self else {
+                    return
+                }
+
                 for location in locations {
-                    self?.bookmarks.add(location, into: folder)
+                    do {
+                        try self.bookmarks.add(location, into: folder)
+                    } catch {
+                        self.presentBookmarkError(error)
+                        break
+                    }
                 }
             }
         }
@@ -154,11 +167,24 @@ extension RepositoryManagerController {
 extension RepositoryManagerController {
     /// 文件夹的子项按名称排序。
     func sortChildren(of id: Bookmark.ID) {
-        bookmarks.sortChildren(of: id)
+        do {
+            try bookmarks.sortChildren(of: id)
+        } catch {
+            presentBookmarkError(error)
+        }
     }
 
     /// 书签所在的文件夹按名称排序；在最外层时排最外层。
     func sortParentFolder(of id: Bookmark.ID) {
-        bookmarks.sortChildren(of: bookmarks.parent(of: id))
+        do {
+            try bookmarks.sortChildren(of: bookmarks.parent(of: id))
+        } catch {
+            presentBookmarkError(error)
+        }
+    }
+
+    /// 将书签持久化或结构错误以本地化错误框呈现给用户。
+    func presentBookmarkError(_ error: any Error) {
+        window?.showFailure(AppFailure(error: error, opening: false, location: nil, writing: true))
     }
 }

@@ -212,7 +212,8 @@ struct LocalizationTests {
             "status", "detail", "error", "remote", "settings", "callback", "terminal", "working", "sync", "merge",
             "activity", "dialog", "failure", "recovery", "files", "fileHistory", "blame", "showFile", "diff", "text",
             "themes", "stash", "conflict", "commit", "profiles", "editor", "signing", "signature", "tree", "export",
-            "patch", "compare", "revision", "sidebar", "tag", "rewrite", "reference", "undo", "reflog",
+            "patch", "compare", "revision", "sidebar", "tag", "rewrite", "reference", "undo", "reflog", "storage",
+            "developer",
         ]
 
         let keyPattern = try NSRegularExpression(

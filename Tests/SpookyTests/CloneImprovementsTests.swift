@@ -18,17 +18,17 @@ struct CloneImprovementsTests {
     /// `HostDirectoryChoice` 切换与无缓存规则：首次切换各目标立即更新，手填主机与已知主机均不残留或读取缓存，
     /// `knownHosts(in:)` 仅返回书签中去重并排序的服务器主机别名。
     @Test("HostDirectoryChoice 切换立即生效、无缓存且 knownHosts 去重排序")
-    func hostDirectoryChoiceSwitchingAndNoCache() {
+    func hostDirectoryChoiceSwitchingAndNoCache() throws {
         let persistence = InMemoryPersistence()
         let bookmarks = RepositoryBookmarks(persistence: persistence)
-        bookmarks.add(.local(path: "/tmp/local-repo"))
-        bookmarks.add(.remote(host: "zeta", path: "/srv/z"))
-        bookmarks.add(.remote(host: "alpha", path: "/srv/a"))
-        bookmarks.add(.remote(host: "alpha", path: "/srv/a2"))
-        bookmarks.add(.remote(host: "Beta", path: "/srv/b"))
+        try bookmarks.add(.local(path: "/tmp/local-repo"))
+        try bookmarks.add(.remote(host: "zeta", path: "/srv/z"))
+        try bookmarks.add(.remote(host: "alpha", path: "/srv/a"))
+        try bookmarks.add(.remote(host: "alpha", path: "/srv/a2"))
+        try bookmarks.add(.remote(host: "Beta", path: "/srv/b"))
 
-        let folder = bookmarks.addFolder(named: "Work")
-        bookmarks.add(.remote(host: "gamma", path: "/srv/g"), into: folder)
+        let folder = try bookmarks.addFolder(named: "Work")
+        try bookmarks.add(.remote(host: "gamma", path: "/srv/g"), into: folder)
 
         #expect(HostDirectoryChoice.knownHosts(in: bookmarks) == ["alpha", "Beta", "gamma", "zeta"])
 

@@ -53,8 +53,13 @@ extension BookmarkSidebarController {
         let folder = destination(of: item) ?? nil
 
         if pasteboard.availableType(from: [.spookyBookmark]) != nil {
-            manager.bookmarks.move(draggedIDs(pasteboard), into: folder, at: position)
-            return true
+            do {
+                try manager.bookmarks.move(draggedIDs(pasteboard), into: folder, at: position)
+                return true
+            } catch {
+                manager.presentBookmarkError(error)
+                return false
+            }
         }
 
         let folders = droppedFolders(pasteboard)

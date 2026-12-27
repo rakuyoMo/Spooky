@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import SpookyDomain
 import SpookyMacAdapters
 
@@ -135,6 +136,9 @@ final class CloneActivity: Identifiable {
 @MainActor
 @Observable
 final class CloneActivities {
+    /// 克隆活动书签操作日志记录器。
+    private nonisolated static let logger = Logger(subsystem: "com.rakuyo.spooky", category: "CloneActivities")
+
     /// 最近的克隆，最新的在前。
     private(set) var items: [CloneActivity] = []
 
@@ -162,6 +166,20 @@ final class CloneActivities {
         self.hosts = hosts
     }
 
+    /// 将书签变更错误归类为不含用户数据的公开日志短标识。
+    private static func bookmarkErrorKind(_ error: any Error) -> String {
+        guard let mutationError = error as? BookmarkMutationError else {
+            return String(describing: type(of: error))
+        }
+
+        switch mutationError {
+        case .corruptedData: return "corrupted_data"
+        case .invalidTarget: return "invalid_target"
+        case .conflict: return "conflict"
+        case .writeFailed: return "write_failed"
+        }
+    }
+
     /// 克隆到这个位置、还没有完成的最近一次活动：进行中、已取消或失败；没有时为 nil。
     func unfinished(at location: RepositoryLocation) -> CloneActivity? {
         items.first { !$0.isFinished && $0.clone.destination == location }
@@ -181,7 +199,18 @@ final class CloneActivities {
     ) -> CloneActivity {
         let activity = CloneActivity(clone: clone, localLocation: localLocation)
         items.insert(activity, at: 0)
-        bookmarks.add(clone.destination, into: folder)
+
+        do {
+            _ = try bookmarks.add(clone.destination, into: folder)
+        } catch {
+            let reason = Self.bookmarkErrorKind(error)
+            let location = clone.destination.displayPath
+
+            Self.logger.error(
+                "开始克隆时加入仓库书签失败：reason=\(reason, privacy: .public) location=\(location, privacy: .private)"
+            )
+        }
+
         run(activity)
         return activity
     }
@@ -192,7 +221,17 @@ final class CloneActivities {
             return
         }
 
-        bookmarks.add(activity.clone.destination)
+        do {
+            _ = try bookmarks.add(activity.clone.destination)
+        } catch {
+            let reason = Self.bookmarkErrorKind(error)
+            let location = activity.clone.destination.displayPath
+
+            Self.logger.error(
+                "重试克隆时加入仓库书签失败：reason=\(reason, privacy: .public) location=\(location, privacy: .private)"
+            )
+        }
+
         run(activity)
     }
 
@@ -206,7 +245,16 @@ final class CloneActivities {
         }
 
         if let bookmark = bookmarks.bookmark(for: activity.clone.destination) {
-            bookmarks.delete([bookmark.id])
+            do {
+                try bookmarks.delete([bookmark.id])
+            } catch {
+                let reason = Self.bookmarkErrorKind(error)
+                let location = activity.clone.destination.displayPath
+
+                Self.logger.error(
+                    "移除未完成克隆时删除仓库书签失败：reason=\(reason, privacy: .public) location=\(location, privacy: .private)"
+                )
+            }
         }
     }
 

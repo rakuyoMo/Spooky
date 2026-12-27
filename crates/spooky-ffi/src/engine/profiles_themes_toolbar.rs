@@ -8,14 +8,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use spooky_core::engine::ports::PersistencePort;
-use spooky_core::engine::profiles::{UserProfile, UserProfileDuplicate, UserProfilesEngine};
+use spooky_core::engine::profiles::{
+    ProfileWriteOutcome, UserProfile, UserProfileDuplicate, UserProfileError, UserProfilesEngine,
+};
 use spooky_core::engine::themes::{
     FontStyle, PaletteColor, TextTheme, ThemeEngine, ThemeStoreError,
 };
 use spooky_core::engine::toolbar::{CustomToolbarButton, CustomToolbarButtonEngine};
 
 use super::{
-    FfiCopyNameFormatter, FfiPersistenceAdapter, FfiPersistencePort, adapt_copy_name_formatter,
+    FfiCopyNameFormatter, FfiPersistenceAdapter, FfiPersistenceDisposition, FfiPersistencePort,
+    FfiStorageCollectionError, adapt_copy_name_formatter,
 };
 
 /// 提交人身份档案的 FFI 表示。
@@ -91,6 +94,76 @@ impl From<UserProfileDuplicate> for FfiUserProfileDuplicate {
     }
 }
 
+/// 用户身份档案保存或删除失败原因的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Error)]
+pub enum FfiUserProfileError {
+    /// 标题与另一个已有档案重复。
+    DuplicateTitle,
+
+    /// 姓名与邮箱同时与另一个已有档案重复。
+    DuplicateIdentity,
+
+    /// 档案分桶或 JSON 载荷损坏，已保护原文件且未修改内存状态。
+    CorruptedData,
+
+    /// 检测到不可自动合并的并发冲突。
+    Conflict,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for FfiUserProfileError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        UserProfileError::from(*self).fmt(formatter)
+    }
+}
+
+impl std::error::Error for FfiUserProfileError {}
+
+impl From<UserProfileError> for FfiUserProfileError {
+    fn from(error: UserProfileError) -> Self {
+        match error {
+            UserProfileError::DuplicateTitle => Self::DuplicateTitle,
+            UserProfileError::DuplicateIdentity => Self::DuplicateIdentity,
+            UserProfileError::CorruptedData => Self::CorruptedData,
+            UserProfileError::Conflict => Self::Conflict,
+            UserProfileError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
+
+impl From<FfiUserProfileError> for UserProfileError {
+    fn from(error: FfiUserProfileError) -> Self {
+        match error {
+            FfiUserProfileError::DuplicateTitle => Self::DuplicateTitle,
+            FfiUserProfileError::DuplicateIdentity => Self::DuplicateIdentity,
+            FfiUserProfileError::CorruptedData => Self::CorruptedData,
+            FfiUserProfileError::Conflict => Self::Conflict,
+            FfiUserProfileError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
+
+/// 用户身份档案保存成功结果的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiProfileWriteOutcome {
+    /// 保存后的档案（标题已裁剪首尾空白）。
+    pub profile: FfiUserProfile,
+
+    /// 本次变更的持久化处置结果。
+    pub disposition: FfiPersistenceDisposition,
+}
+
+impl From<ProfileWriteOutcome> for FfiProfileWriteOutcome {
+    fn from(outcome: ProfileWriteOutcome) -> Self {
+        Self {
+            profile: outcome.profile.into(),
+            disposition: outcome.disposition.into(),
+        }
+    }
+}
+
 /// 用户身份档案存储引擎的 UniFFI 对象。
 #[derive(uniffi::Object)]
 pub struct FfiUserProfilesEngine {
@@ -127,8 +200,11 @@ impl FfiUserProfilesEngine {
         self.inner.duplicate_of(&profile.into()).map(Into::into)
     }
 
-    /// 保存档案并返回裁剪后的结果。
-    pub fn save(&self, profile: FfiUserProfile) -> Result<FfiUserProfile, FfiUserProfileDuplicate> {
+    /// 保存档案并返回裁剪后的结果与持久化处置状态。
+    pub fn save(
+        &self,
+        profile: FfiUserProfile,
+    ) -> Result<FfiProfileWriteOutcome, FfiUserProfileError> {
         self.inner
             .save(profile.into())
             .map(Into::into)
@@ -136,8 +212,8 @@ impl FfiUserProfilesEngine {
     }
 
     /// 删除指定标识的身份档案。
-    pub fn delete(&self, id: String) {
-        self.inner.delete(&id);
+    pub fn delete(&self, id: String) -> Result<FfiPersistenceDisposition, FfiUserProfileError> {
+        self.inner.delete(&id).map(Into::into).map_err(Into::into)
     }
 
     /// 从持久化端口重新加载身份档案列表。
@@ -589,13 +665,22 @@ impl FfiCustomToolbarButtonEngine {
     }
 
     /// 保存按钮（存在则替换，否则追加）。
-    pub fn save(&self, button: FfiCustomToolbarButton) {
-        self.inner.save(button.into());
+    pub fn save(
+        &self,
+        button: FfiCustomToolbarButton,
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+        self.inner
+            .save(button.into())
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 移除指定标识的按钮。
-    pub fn remove(&self, id: String) {
-        self.inner.remove(&id);
+    pub fn remove(
+        &self,
+        id: String,
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+        self.inner.remove(&id).map(Into::into).map_err(Into::into)
     }
 
     /// 从持久化端口重新加载按钮列表。

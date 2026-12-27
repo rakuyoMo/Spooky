@@ -1,6 +1,7 @@
 //! 仓库书签树、最近打开记录、旧版迁移、打开自动加入规则与列表工作树协调引擎。
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -13,7 +14,8 @@ use crate::runtime::{self, CancelToken};
 
 use super::ports::{
     CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, EngineEventBus,
-    PersistencePort, RawDataEntry,
+    PendingBookmarkOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::{
     EngineRepositoryLocation, generate_uuid_v4_upper, natural_cmp, serde_opt_apple_date,
@@ -105,6 +107,45 @@ impl Bookmark {
 
         !file_exists(location.path())
     }
+}
+
+/// 书签树变更操作的失败原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BookmarkMutationError {
+    /// 书签分桶或 JSON 载荷损坏，已保护原文件且未修改内存状态。
+    CorruptedData,
+
+    /// 目标文件夹不存在、不是文件夹、形成环或超出最大嵌套深度。
+    InvalidTarget,
+
+    /// 检测到不可自动合并的并发冲突。
+    Conflict,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for BookmarkMutationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CorruptedData => formatter.write_str("corrupted bookmarks data"),
+            Self::InvalidTarget => formatter.write_str("invalid bookmark target"),
+            Self::Conflict => formatter.write_str("bookmark replay conflict"),
+            Self::WriteFailed => formatter.write_str("failed to persist bookmarks"),
+        }
+    }
+}
+
+impl std::error::Error for BookmarkMutationError {}
+
+/// 书签新增操作（仓库书签或文件夹）的成功结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkWriteOutcome {
+    /// 新建或复用已有书签的稳定标识。
+    pub id: String,
+
+    /// 本次变更的持久化处置结果。
+    pub disposition: PersistenceDisposition,
 }
 
 /// 书签引擎当前状态的原子快照。
@@ -315,24 +356,25 @@ impl BookmarkEngine {
             .recents_cleared
     }
 
-    /// 从持久化端口重新加载书签树与最近打开清空时刻，损坏或不可用时保持现有列表不变，变化时广播更新事件。
+    /// 从持久化端口重新加载书签树与最近打开清空时刻；磁盘载荷完好时同步解除已上报的挂起冲突，损坏或不可用时保持现有列表不变，变化时广播更新事件。
     pub fn reload(&self) {
         let next_recents_cleared = self.persistence.date(Self::RECENTS_CLEARED_KEY);
         let load_state = self.persistence.data_load_state(Self::KEY);
 
+        let decoded_items = match load_state {
+            DataLoadState::Missing => Some(Vec::new()),
+            DataLoadState::Bytes(data) => decode_bookmarks_json(&data),
+            DataLoadState::Unusable => None,
+        };
+
+        if decoded_items.is_some() && self.persistence.has_pending_conflict(Self::KEY) {
+            self.persistence.clear_pending_for_key(Self::KEY);
+        }
+
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            let next_items = match load_state {
-                DataLoadState::Missing => Vec::new(),
-
-                DataLoadState::Bytes(data) => match decode_bookmarks_json(&data) {
-                    Some(decoded) => decoded,
-                    None => guard.items.clone(),
-                },
-
-                DataLoadState::Unusable => guard.items.clone(),
-            };
+            let next_items = decoded_items.unwrap_or_else(|| guard.items.clone());
 
             let mut repos = Vec::new();
             collect_repositories(&next_items, &mut repos);
@@ -467,104 +509,131 @@ impl BookmarkEngine {
         self.emit(event);
     }
 
-    /// 加入一个仓库书签；同一位置已有书签时不重复加入，直接返回已有标识。
+    /// 加入一个仓库书签；同一位置已有书签时不重复加入，直接返回已有标识与 `Unchanged`；
+    /// 磁盘载荷损坏时返回 `Err(BookmarkMutationError::CorruptedData)` 且不改内存、不发事件。
     pub fn add(
         &self,
         location: EngineRepositoryLocation,
         into_folder: Option<&str>,
         at_index: Option<usize>,
-    ) -> String {
-        let (id, event) = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
-
-            let (id, changed) = self.update_items_locked(&mut guard, |items| {
+    ) -> Result<BookmarkWriteOutcome, BookmarkMutationError> {
+        let (id, disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
                 if let Some(existing) = find_bookmark_by_location(items, &location) {
-                    return ((existing.id.clone(), false), false);
+                    return Ok((existing.id.clone(), Vec::new()));
                 }
 
                 let bookmark = Bookmark::repository(location);
+                Self::validate_insert_target(items, &bookmark, into_folder)?;
+
                 let id = bookmark.id.clone();
-                Self::insert_into(items, vec![bookmark], into_folder, at_index);
-                ((id, true), true)
-            });
 
-            let event = changed.then_some(CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            });
-            (id, event)
-        };
+                update_children_of(items, into_folder, |children| {
+                    let index = at_index.unwrap_or(children.len()).min(children.len());
+                    children.insert(index, bookmark.clone());
+                });
 
-        if let Some(event) = event {
-            self.emit(event);
-        }
+                Ok((
+                    id,
+                    vec![StructuredCollectionOp::Bookmark(PendingBookmarkOp::Add {
+                        bookmark,
+                        into_folder: into_folder.map(str::to_owned),
+                        at_index,
+                    })],
+                ))
+            },
+        )?;
 
-        id
+        Ok(BookmarkWriteOutcome { id, disposition })
     }
 
-    /// 新建文件夹并返回其标识。
+    /// 新建文件夹并返回其标识与持久化处置结果；磁盘载荷损坏时返回 `Err(BookmarkMutationError::CorruptedData)` 且不改内存、不发事件。
     pub fn add_folder(
         &self,
         name: &str,
         into_folder: Option<&str>,
         at_index: Option<usize>,
-    ) -> String {
-        let (id, event) = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
-
-            let id = self.update_items_locked(&mut guard, |items| {
+    ) -> Result<BookmarkWriteOutcome, BookmarkMutationError> {
+        let (id, disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
                 let bookmark = Bookmark::folder(name);
+                Self::validate_insert_target(items, &bookmark, into_folder)?;
+
                 let id = bookmark.id.clone();
-                Self::insert_into(items, vec![bookmark], into_folder, at_index);
-                (id, true)
-            });
 
-            let event = CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            };
-            (id, event)
-        };
+                update_children_of(items, into_folder, |children| {
+                    let index = at_index.unwrap_or(children.len()).min(children.len());
+                    children.insert(index, bookmark.clone());
+                });
 
-        self.emit(event);
-        id
+                Ok((
+                    id,
+                    vec![StructuredCollectionOp::Bookmark(PendingBookmarkOp::Add {
+                        bookmark,
+                        into_folder: into_folder.map(str::to_owned),
+                        at_index,
+                    })],
+                ))
+            },
+        )?;
+
+        Ok(BookmarkWriteOutcome { id, disposition })
     }
 
     /// 记下仓库在窗口中打开的时间并移除失效标记；尚无书签的仓库追加到最外层末尾。
-    pub fn record_opened(&self, location: EngineRepositoryLocation, at_unix_secs: Option<f64>) {
+    pub fn record_opened(
+        &self,
+        location: EngineRepositoryLocation,
+        at_unix_secs: Option<f64>,
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
         let opened_at = at_unix_secs.unwrap_or_else(current_unix_secs);
+        let location_for_clear = location.clone();
 
-        let event = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
-
-            self.update_items_locked(&mut guard, |items| {
-                let target_id = if let Some(existing) = find_bookmark_by_location(items, &location)
-                {
-                    existing.id.clone()
-                } else {
-                    let bookmark = Bookmark::repository(location.clone());
-                    let id = bookmark.id.clone();
-                    Self::insert_into(items, vec![bookmark], None, None);
-                    id
-                };
+        let ((), disposition) = self.execute_structured_mutation(
+            true,
+            |guard| {
+                guard.missing.remove(&location_for_clear);
+                guard.directory_gone.remove(&location_for_clear);
+            },
+            |items| {
+                let (target_id, existed_at_call, fallback_new_bookmark) =
+                    if let Some(existing) = find_bookmark_by_location(items, &location) {
+                        (
+                            existing.id.clone(),
+                            true,
+                            Bookmark::repository(location.clone()),
+                        )
+                    } else {
+                        let mut bookmark = Bookmark::repository(location.clone());
+                        bookmark.last_opened = Some(opened_at);
+                        let id = bookmark.id.clone();
+                        items.push(bookmark.clone());
+                        (id, false, bookmark)
+                    };
 
                 update_bookmark(items, &target_id, |bookmark| {
                     bookmark.last_opened = Some(opened_at);
                 });
 
-                ((), true)
-            });
+                Ok((
+                    (),
+                    vec![StructuredCollectionOp::Bookmark(
+                        PendingBookmarkOp::RecordOpened {
+                            location: location.clone(),
+                            opened_at,
+                            existed_at_call,
+                            fallback_new_bookmark,
+                        },
+                    )],
+                ))
+            },
+        )?;
 
-            guard.missing.remove(&location);
-            guard.directory_gone.remove(&location);
-
-            CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            }
-        };
-
-        self.emit(event);
+        Ok(disposition)
     }
 
     /// 书签位置经确认重定向到新位置时更新书签；目标已有书签时不改动。
@@ -572,23 +641,23 @@ impl BookmarkEngine {
         &self,
         location: &EngineRepositoryLocation,
         to_canonical: &EngineRepositoryLocation,
-    ) {
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
         if location == to_canonical {
-            return;
+            return Ok(PersistenceDisposition::Unchanged);
         }
 
-        let event = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
-
-            let changed = self.update_items_locked(&mut guard, |items| {
+        let ((), disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
                 if find_bookmark_by_location(items, to_canonical).is_some() {
-                    return (false, false);
+                    return Ok(((), Vec::new()));
                 }
 
-                let Some(original_id) =
-                    find_bookmark_by_location(items, location).map(|b| b.id.clone())
+                let Some((original_id, base_name)) = find_bookmark_by_location(items, location)
+                    .map(|b| (b.id.clone(), b.name.clone()))
                 else {
-                    return (false, false);
+                    return Ok(((), Vec::new()));
                 };
 
                 let default_name = location.leaf_name().to_owned();
@@ -603,56 +672,130 @@ impl BookmarkEngine {
                     }
                 });
 
-                (true, true)
-            });
+                Ok((
+                    (),
+                    vec![StructuredCollectionOp::Bookmark(
+                        PendingBookmarkOp::Relocate {
+                            id: original_id,
+                            base_location: location.clone(),
+                            to_canonical: to_canonical.clone(),
+                            base_name,
+                        },
+                    )],
+                ))
+            },
+        )?;
 
-            if !changed {
-                return;
-            }
-
-            CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            }
-        };
-
-        self.emit(event);
+        Ok(disposition)
     }
 
-    /// 改名；去掉首尾空白后为空时不接受。
-    pub fn rename(&self, id: &str, to_name: &str) {
+    /// 主机别名改名时，在单次事务内批量将属于 `old_alias` 的全部仓库书签迁移至 `new_alias`，按书签 ID 与原位置记录结构化操作以保留其他实例并发新增的无关书签。
+    pub(crate) fn relocate_host_alias(
+        &self,
+        old_alias: &str,
+        new_alias: &str,
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
+        if old_alias.is_empty() || new_alias.is_empty() || old_alias == new_alias {
+            return Ok(PersistenceDisposition::Unchanged);
+        }
+
+        let ((), disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
+                let mut repos = Vec::new();
+                collect_repositories(items, &mut repos);
+
+                let mut ops = Vec::new();
+
+                for repo in repos {
+                    let Some(location) = repo.location else {
+                        continue;
+                    };
+
+                    if location.host() != Some(old_alias) {
+                        continue;
+                    }
+
+                    let target = EngineRepositoryLocation::remote(new_alias, location.path());
+
+                    if find_bookmark_by_location(items, &target).is_some() {
+                        continue;
+                    }
+
+                    let default_name = location.leaf_name().to_owned();
+                    let canonical_name = target.leaf_name().to_owned();
+                    let base_name = repo.name.clone();
+
+                    update_bookmark(items, &repo.id, |bookmark| {
+                        bookmark.location = Some(target.clone());
+
+                        if bookmark.name == default_name {
+                            bookmark.name = canonical_name.clone();
+                        }
+                    });
+
+                    ops.push(StructuredCollectionOp::Bookmark(
+                        PendingBookmarkOp::Relocate {
+                            id: repo.id,
+                            base_location: location,
+                            to_canonical: target,
+                            base_name,
+                        },
+                    ));
+                }
+
+                Ok(((), ops))
+            },
+        )?;
+
+        Ok(disposition)
+    }
+
+    /// 改名；去掉首尾空白后为空时不做改动并返回 `Ok(Unchanged)`。
+    pub fn rename(
+        &self,
+        id: &str,
+        to_name: &str,
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
         let trimmed = to_name.trim();
 
         if trimmed.is_empty() {
-            return;
+            return Ok(PersistenceDisposition::Unchanged);
         }
 
-        let event = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
+        let ((), disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
+                let Some(existing) = find_bookmark(items, id) else {
+                    return Ok(((), Vec::new()));
+                };
 
-            let changed = self.update_items_locked(&mut guard, |items| {
-                if find_bookmark(items, id).is_none() {
-                    return (false, false);
+                if existing.name == trimmed {
+                    return Ok(((), Vec::new()));
                 }
+
+                let base_name = existing.name.clone();
 
                 update_bookmark(items, id, |bookmark| {
                     bookmark.name = trimmed.to_owned();
                 });
 
-                (true, true)
-            });
+                Ok((
+                    (),
+                    vec![StructuredCollectionOp::Bookmark(
+                        PendingBookmarkOp::Rename {
+                            id: id.to_owned(),
+                            base_name,
+                            to_name: trimmed.to_owned(),
+                        },
+                    )],
+                ))
+            },
+        )?;
 
-            if !changed {
-                return;
-            }
-
-            CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            }
-        };
-
-        self.emit(event);
+        Ok(disposition)
     }
 
     /// 判断能否把指定书签移进目标文件夹：目标须为现有文件夹，且不能移进自身或子文件夹。
@@ -667,13 +810,27 @@ impl BookmarkEngine {
         ids: &[String],
         into_folder: Option<&str>,
         at_index: Option<usize>,
-    ) {
-        let event = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
+        if ids.is_empty() {
+            return Ok(PersistenceDisposition::Unchanged);
+        }
 
-            let changed = self.update_items_locked(&mut guard, |items| {
+        let ((), disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
                 if !Self::can_move_in(items, ids, into_folder) {
-                    return (false, false);
+                    return Err(BookmarkMutationError::InvalidTarget);
+                }
+
+                let mut base_parents = Vec::with_capacity(ids.len());
+
+                for id in ids {
+                    let Some(parent) = find_parent(items, id, None) else {
+                        return Err(BookmarkMutationError::InvalidTarget);
+                    };
+
+                    base_parents.push((id.clone(), parent));
                 }
 
                 let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -693,68 +850,90 @@ impl BookmarkEngine {
                     children.splice(insert_at..insert_at, removed);
                 });
 
-                (true, true)
-            });
+                Ok((
+                    (),
+                    vec![StructuredCollectionOp::Bookmark(PendingBookmarkOp::Move {
+                        ids: ids.to_vec(),
+                        base_parents,
+                        into_folder: into_folder.map(str::to_owned),
+                        at_index,
+                    })],
+                ))
+            },
+        )?;
 
-            if !changed {
-                return;
-            }
-
-            CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            }
-        };
-
-        self.emit(event);
+        Ok(disposition)
     }
 
-    /// 删除书签；文件夹连同子项一并删除。
-    pub fn delete(&self, ids: &[String]) {
-        let event = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
-
-            let changed = self.update_items_locked(&mut guard, |items| {
+    /// 删除书签；文件夹连同子项一并删除，并在离线队列中保留完整被删子树快照以防抹除并发改动。
+    pub fn delete(&self, ids: &[String]) -> Result<PersistenceDisposition, BookmarkMutationError> {
+        let ((), disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
                 let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
                 let removed = remove_bookmarks(items, &id_set);
-                (!removed.is_empty(), !removed.is_empty())
-            });
 
-            if !changed {
-                return;
-            }
+                if removed.is_empty() {
+                    return Ok(((), Vec::new()));
+                }
 
-            CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            }
-        };
+                Ok((
+                    (),
+                    vec![StructuredCollectionOp::Bookmark(
+                        PendingBookmarkOp::Delete {
+                            base_subtrees: removed,
+                        },
+                    )],
+                ))
+            },
+        )?;
 
-        self.emit(event);
+        Ok(disposition)
     }
 
     /// 按显示名自然排序指定文件夹的子项，不进入下一层；`None` 表示最外层。
-    pub fn sort_children(&self, of_folder: Option<&str>) {
-        let event = {
-            let mut guard = self.state.lock().expect("bookmark lock poisoned");
+    pub fn sort_children(
+        &self,
+        of_folder: Option<&str>,
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
+        let ((), disposition) = self.execute_structured_mutation(
+            false,
+            |_| {},
+            |items| {
+                if let Some(folder_id) = of_folder
+                    && !find_bookmark(items, folder_id).is_some_and(Bookmark::is_folder)
+                {
+                    return Err(BookmarkMutationError::InvalidTarget);
+                }
 
-            self.update_items_locked(&mut guard, |items| {
+                let mut changed = false;
+
                 update_children_of(items, of_folder, |children| {
+                    let before: Vec<String> = children.iter().map(|b| b.id.clone()).collect();
                     children.sort_by(|left, right| {
                         natural_cmp(&left.display_name(), &right.display_name())
                     });
+                    let after: Vec<String> = children.iter().map(|b| b.id.clone()).collect();
+                    changed = before != after;
                 });
 
-                ((), true)
-            });
+                if !changed {
+                    return Ok(((), Vec::new()));
+                }
 
-            CoreEngineEvent::BookmarksUpdated {
-                count: guard.items.len(),
-                missing_count: guard.missing.len(),
-            }
-        };
+                Ok((
+                    (),
+                    vec![StructuredCollectionOp::Bookmark(
+                        PendingBookmarkOp::SortChildren {
+                            of_folder: of_folder.map(str::to_owned),
+                        },
+                    )],
+                ))
+            },
+        )?;
 
-        self.emit(event);
+        Ok(disposition)
     }
 
     /// 判定打开仓库时是否应自动加入书签，对齐 `SpookyApplicationController.addsBookmark`。
@@ -786,7 +965,11 @@ impl BookmarkEngine {
     }
 
     /// 在持锁状态下校验移动合法性。
-    fn can_move_in(items: &[Bookmark], ids: &[String], into_folder: Option<&str>) -> bool {
+    pub(crate) fn can_move_in(
+        items: &[Bookmark],
+        ids: &[String],
+        into_folder: Option<&str>,
+    ) -> bool {
         let Some(folder) = into_folder else {
             return true;
         };
@@ -821,106 +1004,181 @@ impl BookmarkEngine {
         target_depth.saturating_add(moving_folder_depth) <= Self::MAX_FOLDER_DEPTH
     }
 
-    /// 在给定书签树上插入节点到目标文件夹的指定索引；目标不存在或超出最大嵌套深度时落到最外层末尾。
-    fn insert_into(
-        items: &mut Vec<Bookmark>,
-        bookmarks: Vec<Bookmark>,
+    /// 校验向目标文件夹插入单个书签节点的合法性与深度上限。
+    fn validate_insert_target(
+        items: &[Bookmark],
+        bookmark: &Bookmark,
         into_folder: Option<&str>,
-        at_index: Option<usize>,
-    ) {
-        let inserted_folder_depth = bookmarks
-            .iter()
-            .map(subtree_folder_depth)
-            .max()
-            .unwrap_or(0);
-
-        let valid_folder = into_folder.filter(|id| {
-            find_bookmark(items, id).is_some_and(|b| b.is_folder())
-                && folder_depth_of(items, id).is_some_and(|depth| {
-                    depth.saturating_add(inserted_folder_depth) <= Self::MAX_FOLDER_DEPTH
-                })
-        });
-        let position = if valid_folder == into_folder {
-            at_index
-        } else {
-            None
+    ) -> Result<(), BookmarkMutationError> {
+        let Some(folder_id) = into_folder else {
+            return Ok(());
         };
 
-        update_children_of(items, valid_folder, |children| {
-            let index = position.unwrap_or(children.len()).min(children.len());
-            children.splice(index..index, bookmarks);
-        });
+        let Some(folder) = find_bookmark(items, folder_id) else {
+            return Err(BookmarkMutationError::InvalidTarget);
+        };
+
+        if !folder.is_folder() {
+            return Err(BookmarkMutationError::InvalidTarget);
+        }
+
+        let Some(depth) = folder_depth_of(items, folder_id) else {
+            return Err(BookmarkMutationError::InvalidTarget);
+        };
+
+        if depth.saturating_add(subtree_folder_depth(bookmark)) > Self::MAX_FOLDER_DEPTH {
+            return Err(BookmarkMutationError::InvalidTarget);
+        }
+
+        Ok(())
     }
 
-    /// 在持久化写锁内基于最新书签树执行变更，同步内存状态并清理已删除仓库的失效标记；遇到损坏或不可用载荷时保护原磁盘数据不覆盖。
-    fn update_items_locked<R>(
+    /// 在锁边界内执行书签树结构化变更，并在释放内部状态锁后按需广播 `BookmarksUpdated`（含冲突重同步后的变更通知）。
+    fn execute_structured_mutation<R>(
+        &self,
+        always_emit_on_ok: bool,
+        after_ok_locked: impl FnOnce(&mut BookmarkState),
+        mutate: impl FnOnce(
+            &mut Vec<Bookmark>,
+        ) -> Result<(R, Vec<StructuredCollectionOp>), BookmarkMutationError>,
+    ) -> Result<(R, PersistenceDisposition), BookmarkMutationError> {
+        let (result, event) = {
+            let mut guard = self.state.lock().expect("bookmark lock poisoned");
+            let (result, snapshot_changed) =
+                self.update_items_structured_locked(&mut guard, mutate);
+
+            let event = match &result {
+                Ok((_, disposition)) => {
+                    after_ok_locked(&mut guard);
+
+                    (always_emit_on_ok
+                        || snapshot_changed
+                        || *disposition != PersistenceDisposition::Unchanged)
+                        .then_some(CoreEngineEvent::BookmarksUpdated {
+                            count: guard.items.len(),
+                            missing_count: guard.missing.len(),
+                        })
+                }
+
+                Err(_) => snapshot_changed.then_some(CoreEngineEvent::BookmarksUpdated {
+                    count: guard.items.len(),
+                    missing_count: guard.missing.len(),
+                }),
+            };
+
+            (result, event)
+        };
+
+        if let Some(event) = event {
+            self.emit(event);
+        }
+
+        result
+    }
+
+    /// 在持久化写锁内基于最新书签树执行结构化变更，严格保护损坏载荷不改内存、不入队也不发事件；
+    /// 遇并发重放冲突时同步最新磁盘书签树到内存并返回 `(Err(Conflict), 内存快照是否发生变化)`。
+    fn update_items_structured_locked<R>(
         &self,
         guard: &mut BookmarkState,
-        mutate: impl FnOnce(&mut Vec<Bookmark>) -> (R, bool),
-    ) -> R {
+        mutate: impl FnOnce(
+            &mut Vec<Bookmark>,
+        ) -> Result<(R, Vec<StructuredCollectionOp>), BookmarkMutationError>,
+    ) -> (
+        Result<(R, PersistenceDisposition), BookmarkMutationError>,
+        bool,
+    ) {
         let mut mutate = Some(mutate);
-        let mut outcome: Option<R> = None;
+        let mut outcome: Option<Result<R, BookmarkMutationError>> = None;
+        let mut next_snapshot: Option<Vec<Bookmark>> = None;
 
-        let _ = self
+        let status = self
             .persistence
-            .try_update_data(Self::KEY, false, &mut |entry| {
+            .try_update_structured_data(Self::KEY, &mut |entry| {
                 let mutator = mutate.take().expect("bookmark mutator runs once");
 
-                match entry {
-                    RawDataEntry::Missing => {
-                        let mut latest = Vec::new();
-                        let (value, changed) = mutator(&mut latest);
-                        outcome = Some(value);
-                        Self::sync_and_prune_locked(guard, latest);
+                let mut latest = match entry {
+                    RawDataEntry::Missing => Vec::new(),
 
-                        if changed {
-                            match serde_json::to_vec(&guard.items) {
-                                Ok(bytes) => DataMutationDecision::Write(bytes),
-                                Err(_) => DataMutationDecision::Unchanged,
+                    RawDataEntry::Bytes(bytes) => match decode_bookmarks_json(bytes) {
+                        Some(decoded) => decoded,
+                        None => return StructuredMutationDecision::ProtectCorrupted,
+                    },
+
+                    RawDataEntry::Unusable => return StructuredMutationDecision::ProtectCorrupted,
+                };
+
+                match mutator(&mut latest) {
+                    Ok((value, ops)) => {
+                        if ops.is_empty() {
+                            next_snapshot = Some(latest);
+                            outcome = Some(Ok(value));
+                            StructuredMutationDecision::Unchanged
+                        } else if let Ok(encoded) = serde_json::to_vec(&latest) {
+                            next_snapshot = Some(latest);
+                            outcome = Some(Ok(value));
+                            StructuredMutationDecision::Write {
+                                bytes: encoded,
+                                ops,
                             }
                         } else {
-                            DataMutationDecision::Unchanged
+                            outcome = Some(Err(BookmarkMutationError::WriteFailed));
+                            StructuredMutationDecision::Unchanged
                         }
                     }
 
-                    RawDataEntry::Bytes(bytes) => {
-                        if let Some(mut latest) = decode_bookmarks_json(bytes) {
-                            let (value, changed) = mutator(&mut latest);
-                            outcome = Some(value);
-                            Self::sync_and_prune_locked(guard, latest);
-
-                            if changed {
-                                match serde_json::to_vec(&guard.items) {
-                                    Ok(encoded) => DataMutationDecision::Write(encoded),
-                                    Err(_) => DataMutationDecision::Unchanged,
-                                }
-                            } else {
-                                DataMutationDecision::Unchanged
-                            }
-                        } else {
-                            let mut memory_items = guard.items.clone();
-                            let (value, _) = mutator(&mut memory_items);
-                            outcome = Some(value);
-                            Self::sync_and_prune_locked(guard, memory_items);
-                            DataMutationDecision::ProtectCorrupted
-                        }
-                    }
-
-                    RawDataEntry::Unusable => {
-                        let mut memory_items = guard.items.clone();
-                        let (value, _) = mutator(&mut memory_items);
-                        outcome = Some(value);
-                        Self::sync_and_prune_locked(guard, memory_items);
-                        DataMutationDecision::ProtectCorrupted
+                    Err(err) => {
+                        next_snapshot = Some(latest);
+                        outcome = Some(Err(err));
+                        StructuredMutationDecision::Unchanged
                     }
                 }
             });
 
-        outcome.expect("persistence try_update_data must invoke mutator")
+        if status == DataUpdateStatus::Protected {
+            return (Err(BookmarkMutationError::CorruptedData), false);
+        }
+
+        if status == DataUpdateStatus::Conflict {
+            let synced = match self.persistence.data_load_state(Self::KEY) {
+                DataLoadState::Missing => Some(Vec::new()),
+                DataLoadState::Bytes(bytes) => decode_bookmarks_json(&bytes),
+                DataLoadState::Unusable => None,
+            };
+            let changed = synced
+                .map(|latest| Self::sync_and_prune_locked(guard, latest))
+                .unwrap_or(false);
+
+            return (Err(BookmarkMutationError::Conflict), changed);
+        }
+
+        let snapshot_changed = next_snapshot
+            .map(|snapshot| Self::sync_and_prune_locked(guard, snapshot))
+            .unwrap_or(false);
+
+        let value = match outcome.unwrap_or(Err(BookmarkMutationError::WriteFailed)) {
+            Ok(value) => value,
+            Err(err) => return (Err(err), snapshot_changed),
+        };
+
+        let disposition = match status {
+            DataUpdateStatus::Persisted => PersistenceDisposition::Persisted,
+            DataUpdateStatus::WriteFailed => PersistenceDisposition::QueuedPending,
+            DataUpdateStatus::Unchanged => PersistenceDisposition::Unchanged,
+            DataUpdateStatus::Protected => {
+                return (Err(BookmarkMutationError::CorruptedData), false);
+            }
+            DataUpdateStatus::Conflict => {
+                return (Err(BookmarkMutationError::Conflict), snapshot_changed);
+            }
+        };
+
+        (Ok((value, disposition)), snapshot_changed)
     }
 
-    /// 将最新书签树同步到内存状态并裁剪已移除仓库的失效标记。
-    fn sync_and_prune_locked(guard: &mut BookmarkState, latest: Vec<Bookmark>) {
+    /// 将最新书签树同步到内存状态并裁剪已移除仓库的失效标记，返回可见状态是否发生变化。
+    fn sync_and_prune_locked(guard: &mut BookmarkState, latest: Vec<Bookmark>) -> bool {
+        let items_changed = guard.items != latest;
         guard.items = latest;
 
         let mut repos = Vec::new();
@@ -930,8 +1188,15 @@ impl BookmarkEngine {
             .filter_map(|bookmark| bookmark.location)
             .collect();
 
+        let missing_before = guard.missing.len();
+        let gone_before = guard.directory_gone.len();
+
         guard.missing.retain(|loc| locations.contains(loc));
         guard.directory_gone.retain(|loc| locations.contains(loc));
+
+        items_changed
+            || guard.missing.len() != missing_before
+            || guard.directory_gone.len() != gone_before
     }
 
     /// 向事件总线发出通知。
@@ -1218,7 +1483,7 @@ fn collect_repositories(items: &[Bookmark], out: &mut Vec<Bookmark>) {
 }
 
 /// 递归查找指定标识的书签。
-fn find_bookmark<'a>(items: &'a [Bookmark], id: &str) -> Option<&'a Bookmark> {
+pub(crate) fn find_bookmark<'a>(items: &'a [Bookmark], id: &str) -> Option<&'a Bookmark> {
     for item in items {
         if item.id == id {
             return Some(item);
@@ -1233,7 +1498,7 @@ fn find_bookmark<'a>(items: &'a [Bookmark], id: &str) -> Option<&'a Bookmark> {
 }
 
 /// 递归按位置查找第一个匹配的仓库书签。
-fn find_bookmark_by_location<'a>(
+pub(crate) fn find_bookmark_by_location<'a>(
     items: &'a [Bookmark],
     location: &EngineRepositoryLocation,
 ) -> Option<&'a Bookmark> {
@@ -1251,7 +1516,7 @@ fn find_bookmark_by_location<'a>(
 }
 
 /// 递归查找指定书签所属文件夹标识；外层 `None` 表示未找到，内层 `None` 表示在根层级。
-fn find_parent(
+pub(crate) fn find_parent(
     items: &[Bookmark],
     id: &str,
     current_folder: Option<&str>,
@@ -1270,7 +1535,7 @@ fn find_parent(
 }
 
 /// 获取指定文件夹的直接子项切片；`None` 返回根列表。
-fn children_of<'a>(items: &'a [Bookmark], folder: Option<&str>) -> &'a [Bookmark] {
+pub(crate) fn children_of<'a>(items: &'a [Bookmark], folder: Option<&str>) -> &'a [Bookmark] {
     match folder {
         None => items,
         Some(id) => find_bookmark(items, id)
@@ -1285,7 +1550,11 @@ fn is_inside(items: &[Bookmark], id: &str, folder: &str) -> bool {
 }
 
 /// 原地修改指定标识的书签；找不到时不做改动。
-fn update_bookmark(items: &mut [Bookmark], id: &str, change: impl FnOnce(&mut Bookmark)) {
+pub(crate) fn update_bookmark(
+    items: &mut [Bookmark],
+    id: &str,
+    change: impl FnOnce(&mut Bookmark),
+) {
     let mut change = Some(change);
     update_bookmark_inner(items, id, &mut change);
 }
@@ -1314,7 +1583,7 @@ fn update_bookmark_inner(
 }
 
 /// 原地修改指定文件夹的子项列表；`None` 表示修改根列表。
-fn update_children_of(
+pub(crate) fn update_children_of(
     items: &mut Vec<Bookmark>,
     folder: Option<&str>,
     change: impl FnOnce(&mut Vec<Bookmark>),
@@ -1326,7 +1595,7 @@ fn update_children_of(
 }
 
 /// 移除指定集合中的书签并按先序返回；文件夹连同子项一并移除，不重复返回内部项。
-fn remove_bookmarks(items: &mut Vec<Bookmark>, ids: &HashSet<&str>) -> Vec<Bookmark> {
+pub(crate) fn remove_bookmarks(items: &mut Vec<Bookmark>, ids: &HashSet<&str>) -> Vec<Bookmark> {
     let mut removed = Vec::new();
     let mut kept = Vec::with_capacity(items.len());
 
@@ -1423,7 +1692,7 @@ pub(crate) fn decode_bookmarks_json(bytes: &[u8]) -> Option<Vec<Bookmark>> {
 }
 
 /// 返回指定文件夹在书签树中的嵌套层数（顶层文件夹为 `1`）。
-fn folder_depth_of(items: &[Bookmark], id: &str) -> Option<usize> {
+pub(crate) fn folder_depth_of(items: &[Bookmark], id: &str) -> Option<usize> {
     folder_depth_inner(items, id, 1)
 }
 
@@ -1443,7 +1712,7 @@ fn folder_depth_inner(items: &[Bookmark], id: &str, current_depth: usize) -> Opt
 }
 
 /// 计算单棵书签子树包含的最大文件夹层数（仓库叶节点为 `0`，空文件夹为 `1`）。
-fn subtree_folder_depth(bookmark: &Bookmark) -> usize {
+pub(crate) fn subtree_folder_depth(bookmark: &Bookmark) -> usize {
     if !bookmark.is_folder() {
         return 0;
     }

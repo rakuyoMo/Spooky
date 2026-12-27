@@ -31,6 +31,9 @@ public indirect enum FailureReason: Equatable, Sendable {
     /// 托管服务 API、钥匙串与拉取请求错误。
     case hosting(HostingFailureReason)
 
+    /// 本地配置与用户数据持久化存储错误。
+    case persistence(PersistenceFailureReason)
+
     /// 主机目录、Git LFS、外部工具与导出错误。
     case machine(MachineFailureReason)
 
@@ -384,4 +387,24 @@ public enum MachineFailureReason: Equatable, Sendable {
 
     /// 导出部分条目失败。
     case partialExport
+}
+
+// MARK: - PersistenceFailureReason
+
+/// 应用本地配置与用户数据存储相关的结构化失败原因。
+public enum PersistenceFailureReason: Equatable, Sendable {
+    /// 磁盘数据文件损坏或结构版本不兼容，已保护原始文件。
+    case corruptedData
+
+    /// 检测到不可自动合并的并发写入冲突。
+    case conflict
+
+    /// 持久化目录锁或文件写入失败。
+    case writeFailed
+
+    /// 书签目标文件夹无效、形成环或超过最大嵌套深度。
+    case invalidBookmarkTarget
+
+    /// 账号存储写入失败后，回滚已写入的钥匙串凭据同样失败。
+    case secretRollbackFailed
 }

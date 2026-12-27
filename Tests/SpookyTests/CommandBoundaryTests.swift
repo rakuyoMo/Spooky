@@ -79,7 +79,7 @@ struct CommandBoundaryTests {
             try await accountEngine.savePersonalAccessToken("ghp_reauth", on: .github, reauthenticating: other)
         }
 
-        accounts.remove(other)
+        try accounts.remove(other)
 
         // 发布服务并发读取所有者并检查同名仓库，均记入 Activity
         let publish = PublishRepositoryService(

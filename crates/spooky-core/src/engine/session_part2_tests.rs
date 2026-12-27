@@ -399,7 +399,7 @@ fn availability_matrix_connection_write_queue_and_snapshots() {
             "glpat_bob",
         )
         .expect("save corp account");
-    PullRequestAssociations::set(
+    let _ = PullRequestAssociations::set(
         Some(PullRequestAssociation {
             account: corp_account.id,
             project: Some("team/app".to_owned()),

@@ -264,8 +264,8 @@ extension DeveloperMenuTests {
             CustomEnvironmentVariable(name: "FOO", value: "bar"),
         ])
 
-        let folderID = engine.bookmarks.addFolder(named: "Dual Folder")
-        let repoBookmarkID = engine.bookmarks.add(repo, into: folderID)
+        let folderID = try engine.bookmarks.addFolder(named: "Dual Folder")
+        let repoBookmarkID = try engine.bookmarks.add(repo, into: folderID)
         engine.bookmarks.clearRecentlyOpened(at: recentsCleared)
         engine.core.worktrees.setExpanded(repoBookmarkID, true)
 
@@ -285,13 +285,13 @@ extension DeveloperMenuTests {
         )
         let associatedRemoteURL = "https://mirror.example.com/org/dual.git"
         let association = PullRequestAssociation(account: account.id, project: "org/dual")
-        PullRequestAssociations.set(association, for: associatedRemoteURL, in: fileStore)
+        try PullRequestAssociations.set(association, for: associatedRemoteURL, in: fileStore)
 
         let serverLocation = ServerLocalLocation.chosenFolder(URL(filePath: "/tmp/mounts/dual"))
         ServerLocalLocation.store(serverLocation, for: repo, persistence: fileStore)
 
         let button = CustomToolbarButton(symbol: "hammer", name: "Test", script: "echo test")
-        engine.toolbarButtons.save(button)
+        try engine.toolbarButtons.save(button)
 
         return DualStoreFixture(
             repo: repo,
@@ -428,7 +428,7 @@ extension DeveloperMenuTests {
             baselinesDir: baselinesDir,
             now: now
         )
-        _ = engine.bookmarks.add(repo)
+        _ = try engine.bookmarks.add(repo)
 
         // 1. Reset User Defaults 保留 Activity 与 Baselines 磁盘及内存记录
         #expect(
@@ -553,7 +553,7 @@ extension DeveloperMenuTests {
         )
         defer { core.close() }
 
-        _ = core.bookmarks.add(repo)
+        _ = try core.bookmarks.add(repo)
         core.worktrees.load([repo])
 
         await until { readerContinuation.withLock { $0 != nil } }
@@ -611,5 +611,88 @@ extension DeveloperMenuTests {
         #expect(core.worktrees.inFlightCount == 0)
         #expect(core.worktrees.lists.isEmpty)
         #expect(core.worktrees.list(for: repo) == nil)
+    }
+}
+
+// MARK: - Persistence Failure Atomicity
+
+extension DeveloperMenuTests {
+    /// 当跨平台文件存储无法获取目录锁导致 `resetSettings()` 或 `clearAll()` 返回失败时，
+    /// `DeveloperPreferences.removeValues` 不得提前抹除 `UserDefaults` 中的既有设置与用户数据，
+    /// 避免退出重启后出现文件存储未清理而偏好域已丢失的半成品不一致状态。
+    @Test("底层文件存储重置或清空失败时不得提前清空 UserDefaults")
+    func removeValuesPreservesUserDefaultsWhenFilePersistenceFails() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "com.rakuyo.spooky.tests.developer.failure.\(UUID().uuidString)", directoryHint: .isDirectory)
+
+        let supportDir = root.appending(path: "Support", directoryHint: .isDirectory)
+        let cachesDir = root.appending(path: "Caches", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+
+        let domain = root.appending(path: "defaults").path
+        let defaults = try #require(UserDefaults(suiteName: domain))
+
+        defer {
+            defaults.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let secrets = InMemorySecretStore()
+        let fileStore = FilePersistenceStore(
+            applicationSupportDirectory: supportDir,
+            cachesDirectory: cachesDir
+        )
+        let engine = SpookyEngine(persistence: fileStore, secrets: secrets)
+        defer { engine.core.close() }
+
+        let fixture = try populateDualStore(
+            defaults: defaults,
+            fileStore: fileStore,
+            engine: engine
+        )
+
+        // 用同名目录阻断 `.storage.lock`，令底层 `resetSettings()` 与 `clearAll()` 确定性返回 `false`。
+        let lockPath = supportDir.appending(path: ".storage.lock")
+        try? FileManager.default.removeItem(at: lockPath)
+        try FileManager.default.createDirectory(at: lockPath, withIntermediateDirectories: true)
+
+        // 1. Reset 底层失败时，`UserDefaults` 中的外观设置与 Developer 菜单开关必须完好保留。
+        let resetSucceeded = DeveloperPreferences.removeValues(
+            in: domain,
+            of: defaults,
+            keepingData: true,
+            persistence: fileStore
+        )
+
+        #expect(!resetSucceeded)
+        #expect(defaults.object(forKey: AppAppearance.key) as? Int == AppAppearance.dark.rawValue)
+        #expect(defaults.bool(forKey: DeveloperPreferences.showsMenuKey))
+        #expect(CustomTerminal.saved(in: defaults) == fixture.terminal)
+
+        // 2. Clear 底层失败时，`UserDefaults` 中的设置与保留数据键同样不得被提前清空。
+        let clearSucceeded = DeveloperPreferences.removeValues(
+            in: domain,
+            of: defaults,
+            keepingData: false,
+            persistence: fileStore
+        )
+
+        #expect(!clearSucceeded)
+        #expect(defaults.object(forKey: AppAppearance.key) as? Int == AppAppearance.dark.rawValue)
+        #expect(defaults.bool(forKey: DeveloperPreferences.showsMenuKey))
+        #expect(CustomTerminal.saved(in: defaults) == fixture.terminal)
+
+        // 3. 解除锁阻断后直接重开文件存储，核对重启后文件设置依然完好（未静默丢失）。
+        try FileManager.default.removeItem(at: lockPath)
+        let reopenedStore = FilePersistenceStore(
+            applicationSupportDirectory: supportDir,
+            cachesDirectory: cachesDir
+        )
+        let reopenedEngine = SpookyEngine(persistence: reopenedStore, secrets: secrets)
+        defer { reopenedEngine.core.close() }
+
+        #expect(reopenedEngine.settings.current.autoFetchInterval == 300)
+        #expect(reopenedEngine.bookmarks.bookmark(fixture.folderID)?.name == "Dual Folder")
     }
 }

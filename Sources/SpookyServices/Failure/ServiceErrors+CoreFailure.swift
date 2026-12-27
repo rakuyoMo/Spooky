@@ -241,3 +241,50 @@ extension PullRequestFetchError: CoreFailureConvertible {
         }
     }
 }
+
+// MARK: - HeadlessHostingAccountSaveError + CoreFailureConvertible
+
+extension HeadlessHostingAccountSaveError: CoreFailureConvertible {
+    /// 归类托管账号保存错误，确保存储损坏、写入失败与凭据回滚失败不被误归类为钥匙串错误。
+    public func coreFailureClassification(remote _: Bool, writing: Bool) -> CoreFailureClassification {
+        switch self {
+        case .existingAccount:
+            CoreFailureClassification(kind: .repository, reason: .persistence(.conflict))
+
+        case .hosting(let error):
+            CoreFailure(error: error, opening: false, location: nil, writing: writing)
+                .asClassification()
+
+        case .secretStore(let keychain):
+            CoreFailure(error: HostingAccountStoreError.secretStore(keychain), opening: false, location: nil, writing: writing)
+                .asClassification()
+
+        case .secretRollbackFailed(let keychain):
+            CoreFailure(
+                error: HostingAccountStoreError.secretRollbackFailed(keychain),
+                opening: false,
+                location: nil,
+                writing: writing
+            )
+            .asClassification()
+
+        case .corruptedStorage:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
+
+        case .storageWriteFailed:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))
+        }
+    }
+}
+
+extension CoreFailure {
+    /// 提取已有核心错误的分类结构，供组合错误转发复用。
+    fileprivate func asClassification() -> CoreFailureClassification {
+        CoreFailureClassification(
+            kind: kind,
+            reason: reason,
+            diagnostic: diagnostic,
+            isRemoteFailure: isRemoteFailure
+        )
+    }
+}

@@ -74,6 +74,19 @@ impl StorageBucket {
         Self::Settings,
     ];
 
+    /// 返回分桶在定长数组中的紧凑下标（与 `Self::ALL` 顺序严格一致）。
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Bookmarks => 0,
+            Self::UserProfiles => 1,
+            Self::HostingAccounts => 2,
+            Self::ServerLocations => 3,
+            Self::ToolbarButtons => 4,
+            Self::RepositoryState => 5,
+            Self::Settings => 6,
+        }
+    }
+
     /// 对应的磁盘 JSON 文件名。
     pub const fn file_name(self) -> &'static str {
         match self {

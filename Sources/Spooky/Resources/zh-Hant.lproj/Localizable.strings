@@ -1855,6 +1855,8 @@
 "settings.windowRestoration.system" = "依照系統設定";
 "settings.showLaunchWindow" = "啟動時顯示快速啟動視窗";
 "action.ok" = "好";
+"action.retry" = "重試";
+"action.clear" = "清除";
 "gitConfig.userName" = "全域使用者名稱：";
 "gitConfig.email" = "全域電子郵件：";
 "gitConfig.scope" = "儲存在 %@，影響這台 Mac 上的所有儲存庫；伺服器儲存庫使用伺服器上的 Git 設定。";
@@ -2357,6 +2359,12 @@
 "developer.resetUserDefaults.message" = "所有設定都會回復為預設值，書籤、身分設定檔、帳號與伺服器儲存庫在這台 Mac 上的位置會保留。部分設定要在重新啟動 Spooky 後才會改變。";
 "developer.resetUserDefaults.confirm" = "重設";
 "developer.clearUserDefaults" = "Clear User Defaults";
+"developer.resetUserDefaults.failed.title" = "無法重設偏好設定";
+"developer.resetUserDefaults.failed.message" = "資料目錄正被佔用、鎖定，或已被另一個實例修改，Spooky 暫時無法清理設定檔案。現有偏好尚未變動，你可以重試，或取消以維持目前磁碟狀態。";
+"developer.clearUserDefaults.failed.title" = "無法清除偏好設定";
+"developer.clearUserDefaults.failed.message" = "資料目錄正被佔用、鎖定，或已被另一個實例修改，Spooky 暫時無法清除全部儲存檔案。現有偏好尚未變動，你可以重試，或取消以維持目前磁碟狀態。";
+"developer.resetUserDefaults.conflict.message" = "等待重設期間，另一個實例寫入了新的設定。為保護新資料，Spooky 未自動清除。你可以按目前磁碟狀態重新重設，或取消以保留新設定。";
+"developer.clearUserDefaults.conflict.message" = "等待清除期間，另一個實例寫入了新的設定或資料。為保護新資料，Spooky 未自動清除。你可以按目前磁碟狀態重新清除，或取消以保留新資料。";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2721,6 +2729,17 @@
 "hosting.error.passwordGrantUnsupported.help" = "GitLab 19.0 及以後的版本不再用使用者名稱與密碼換取權杖。請改用個人存取權杖。";
 "hosting.error.keychain" = "無法儲存權杖";
 "hosting.error.keychain.help" = "鑰匙圈沒有接受這個權杖。請確認登入鑰匙圈已解鎖，然後再試。";
+
+"storage.error.corrupted" = "無法儲存資料";
+"storage.error.corrupted.help" = "磁碟上的資料檔案已損壞或格式不受支援，原始檔案未被改動。請修復或移除損壞的檔案，然後再試。";
+"storage.error.conflict" = "資料已被其他實例修改";
+"storage.error.conflict.help" = "另一個 Spooky 實例同時修改了這份資料，無法自動合併。請重新載入後再試。";
+"storage.error.writeFailed" = "無法寫入資料";
+"storage.error.writeFailed.help" = "Spooky 暫時無法寫入資料目錄。請確認目錄可寫且未被其他程序佔用，然後再試。";
+"storage.error.invalidTarget" = "書籤目標位置無效";
+"storage.error.invalidTarget.help" = "目標資料夾不存在、不是資料夾，或已超過最大巢狀層數。";
+"storage.error.secretRollbackFailed" = "無法儲存帳號";
+"storage.error.secretRollbackFailed.help" = "Spooky 未能儲存帳號列表，且回復剛寫入鑰匙圈的權杖時也發生失敗。請檢查鑰匙圈與資料目錄，然後再試。";
 
 "pr.title" = "Pull Request";
 "mr.title" = "Merge Request";

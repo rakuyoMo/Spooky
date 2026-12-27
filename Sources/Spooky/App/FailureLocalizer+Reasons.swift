@@ -37,6 +37,9 @@ extension FailureLocalizer {
         case .hosting(let hosting):
             hostingKeys(for: hosting)
 
+        case .persistence(let persistence):
+            persistenceKeys(for: persistence)
+
         case .machine(let machine):
             machineKeys(for: machine)
 
@@ -425,6 +428,26 @@ extension FailureLocalizer {
 
         case .pullRequestHeadUnavailable:
             Keys(title: "pullRequests.error.headUnavailable", recovery: "pullRequests.error.headUnavailable.help")
+        }
+    }
+
+    /// 映射本地持久化存储损坏、冲突、写入失败与凭据回滚错误的文案键。
+    private static func persistenceKeys(for reason: PersistenceFailureReason) -> Keys {
+        switch reason {
+        case .corruptedData:
+            Keys(title: "storage.error.corrupted", recovery: "storage.error.corrupted.help")
+
+        case .conflict:
+            Keys(title: "storage.error.conflict", recovery: "storage.error.conflict.help")
+
+        case .writeFailed:
+            Keys(title: "storage.error.writeFailed", recovery: "storage.error.writeFailed.help")
+
+        case .invalidBookmarkTarget:
+            Keys(title: "storage.error.invalidTarget", recovery: "storage.error.invalidTarget.help")
+
+        case .secretRollbackFailed:
+            Keys(title: "storage.error.secretRollbackFailed", recovery: "storage.error.secretRollbackFailed.help")
         }
     }
 

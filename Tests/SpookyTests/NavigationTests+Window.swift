@@ -480,7 +480,7 @@ extension NavigationTests {
 
         // 书签里有这个仓库，打开失败后才有书签可以标为失效
         let missing = RepositoryLocation.local(path: fixture.directory.appending(path: "missing").path)
-        coordinator.bookmarks.add(missing)
+        try coordinator.bookmarks.add(missing)
 
         let gone = NSKeyedArchiver(requiringSecureCoding: true)
 

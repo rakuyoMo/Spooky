@@ -26,8 +26,8 @@ struct HostAliasRecordsTests {
         let local = RepositoryLocation.local(path: "/tmp/b:repo")
         let renamedApp = RepositoryLocation.remote(host: "new", path: "/srv/应用 app")
 
-        bookmarks.add(app)
-        bookmarks.add(local)
+        try bookmarks.add(app)
+        try bookmarks.add(local)
         bookmarks.markMissing(app)
 
         for repository in [app, local] {

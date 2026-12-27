@@ -48,24 +48,52 @@ public final class CustomToolbarButtonEngine {
         ffi.button(id: id.uuidString).map(EngineFFI.fromFFI)
     }
 
-    /// 保存按钮：已有的原位替换，新的追加到末尾。
-    public func save(_ button: CustomToolbarButton) {
+    /// 保存按钮：已有的原位替换，新的追加到末尾；持久化异常时抛出 ``StorageCollectionError``。
+    @discardableResult
+    public func save(_ button: CustomToolbarButton) throws -> PersistenceDisposition {
         receivedBusEvent = false
-        ffi.save(button: EngineFFI.toFFI(button))
+
+        let disposition: FfiPersistenceDisposition
+
+        do {
+            disposition = try ffi.save(button: EngineFFI.toFFI(button))
+        } catch let error as FfiStorageCollectionError {
+            if !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+
+            throw EngineFFI.fromFFI(error)
+        }
 
         if !hasEventBus || !receivedBusEvent {
             syncAndNotify()
         }
+
+        return EngineFFI.fromFFI(disposition)
     }
 
-    /// 删除按钮。
-    public func remove(_ id: UUID) {
+    /// 删除按钮；持久化异常时抛出 ``StorageCollectionError``。
+    @discardableResult
+    public func remove(_ id: UUID) throws -> PersistenceDisposition {
         receivedBusEvent = false
-        ffi.remove(id: id.uuidString)
+
+        let disposition: FfiPersistenceDisposition
+
+        do {
+            disposition = try ffi.remove(id: id.uuidString)
+        } catch let error as FfiStorageCollectionError {
+            if !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+
+            throw EngineFFI.fromFFI(error)
+        }
 
         if !hasEventBus || !receivedBusEvent {
             syncAndNotify()
         }
+
+        return EngineFFI.fromFFI(disposition)
     }
 
     /// 从持久化端口重新加载按钮列表。
@@ -86,6 +114,16 @@ public final class CustomToolbarButtonEngine {
     package func handleBusChanged() {
         receivedBusEvent = true
         syncAndNotify()
+    }
+
+    /// 从 FFI 同步按钮列表，仅在列表确有变化时触发变更回调。
+    private func syncIfChanged() {
+        let latest = ffi.buttons().map(EngineFFI.fromFFI)
+
+        if latest != buttons {
+            buttons = latest
+            onChange?(buttons)
+        }
     }
 
     /// 从 FFI 同步按钮列表并触发变更回调。

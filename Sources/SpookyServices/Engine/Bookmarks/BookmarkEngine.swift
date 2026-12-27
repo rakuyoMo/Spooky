@@ -212,56 +212,77 @@ public final class BookmarkEngine {
         }
     }
 
-    /// 加入一个仓库书签；同一位置已有书签时不重复加入，返回已有的标识。
+    /// 加入一个仓库书签；同一位置已有书签时不重复加入，返回目标标识与持久化处置结果。
     @discardableResult
-    public func add(_ location: RepositoryLocation, into folder: Bookmark.ID? = nil, at index: Int? = nil) -> Bookmark.ID {
-        var addedID = ""
-
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            addedID = ffi.add(
-                location: EngineFFI.toFFI(location),
-                intoFolder: folder?.uuidString,
-                atIndex: index.map(UInt64.init)
-            )
+    public func add(
+        _ location: RepositoryLocation,
+        into folder: Bookmark.ID? = nil,
+        at index: Int? = nil
+    ) throws -> BookmarkWriteOutcome {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.add(
+                        location: EngineFFI.toFFI(location),
+                        intoFolder: folder?.uuidString,
+                        atIndex: index.map(UInt64.init)
+                    )
+                )
+            }
         }
-
-        return UUID(uuidString: addedID) ?? UUID()
     }
 
-    /// 新建文件夹并返回标识。
+    /// 新建文件夹并返回标识与持久化处置结果。
     @discardableResult
-    public func addFolder(named name: String, into folder: Bookmark.ID? = nil, at index: Int? = nil) -> Bookmark.ID {
-        var addedID = ""
-
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            addedID = ffi.addFolder(
-                name: name,
-                intoFolder: folder?.uuidString,
-                atIndex: index.map(UInt64.init)
-            )
+    public func addFolder(
+        named name: String,
+        into folder: Bookmark.ID? = nil,
+        at index: Int? = nil
+    ) throws -> BookmarkWriteOutcome {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.addFolder(
+                        name: name,
+                        intoFolder: folder?.uuidString,
+                        atIndex: index.map(UInt64.init)
+                    )
+                )
+            }
         }
-
-        return UUID(uuidString: addedID) ?? UUID()
     }
 
     /// 记下仓库在窗口中打开的时间并去掉失效标记；尚无书签的仓库追加到最外层末尾。
-    public func recordOpened(_ location: RepositoryLocation, at date: Date = Date()) {
-        performMutation(alwaysNotifyWhenStandalone: true) {
-            ffi.recordOpened(location: EngineFFI.toFFI(location), atUnixSecs: date.timeIntervalSince1970)
+    @discardableResult
+    public func recordOpened(_ location: RepositoryLocation, at date: Date = Date()) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: true) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.recordOpened(location: EngineFFI.toFFI(location), atUnixSecs: date.timeIntervalSince1970)
+                )
+            }
         }
     }
 
     /// 书签位置经确认重定向到新位置时更新书签；目标已有书签时不改动。
-    public func relocate(_ location: RepositoryLocation, to canonical: RepositoryLocation) {
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            ffi.relocate(location: EngineFFI.toFFI(location), toCanonical: EngineFFI.toFFI(canonical))
+    @discardableResult
+    public func relocate(_ location: RepositoryLocation, to canonical: RepositoryLocation) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.relocate(location: EngineFFI.toFFI(location), toCanonical: EngineFFI.toFFI(canonical))
+                )
+            }
         }
     }
 
     /// 改名；去掉首尾空白后为空的名字不接受。
-    public func rename(_ id: Bookmark.ID, to name: String) {
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            ffi.rename(id: id.uuidString, toName: name)
+    @discardableResult
+    public func rename(_ id: Bookmark.ID, to name: String) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(try ffi.rename(id: id.uuidString, toName: name))
+            }
         }
     }
 
@@ -271,27 +292,38 @@ public final class BookmarkEngine {
     }
 
     /// 移动书签并保持原有先后顺序。
-    public func move(_ ids: [Bookmark.ID], into folder: Bookmark.ID?, at index: Int?) {
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            ffi.moveBookmarks(
-                ids: ids.map(\.uuidString),
-                intoFolder: folder?.uuidString,
-                atIndex: index.map(UInt64.init)
-            )
+    @discardableResult
+    public func move(_ ids: [Bookmark.ID], into folder: Bookmark.ID?, at index: Int?) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.moveBookmarks(
+                        ids: ids.map(\.uuidString),
+                        intoFolder: folder?.uuidString,
+                        atIndex: index.map(UInt64.init)
+                    )
+                )
+            }
         }
     }
 
     /// 删除书签；文件夹连同子项一并删除。
-    public func delete(_ ids: [Bookmark.ID]) {
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            ffi.delete(ids: ids.map(\.uuidString))
+    @discardableResult
+    public func delete(_ ids: [Bookmark.ID]) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(try ffi.delete(ids: ids.map(\.uuidString)))
+            }
         }
     }
 
     /// 文件夹的子项按显示名排序，不进入下一层；nil 表示最外层。
-    public func sortChildren(of folder: Bookmark.ID?) {
-        performMutation(alwaysNotifyWhenStandalone: false) {
-            ffi.sortChildren(ofFolder: folder?.uuidString)
+    @discardableResult
+    public func sortChildren(of folder: Bookmark.ID?) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(try ffi.sortChildren(ofFolder: folder?.uuidString))
+            }
         }
     }
 
@@ -342,18 +374,36 @@ public final class BookmarkEngine {
 // MARK: - Private
 
 extension BookmarkEngine {
-    /// 执行会改写底层状态的 FFI 调用；无观察者时仅标记脏状态，有观察者时再同步快照并广播。
-    private func performMutation(alwaysNotifyWhenStandalone: Bool, _ work: () -> Void) {
+    /// 将底层 ``FfiBookmarkMutationError`` 转换为领域层 ``BookmarkMutationError``。
+    private func mapBookmarkError<T>(_ work: () throws -> T) throws -> T {
+        do {
+            return try work()
+        } catch let error as FfiBookmarkMutationError {
+            throw EngineFFI.fromFFI(error)
+        }
+    }
+
+    /// 执行会改写底层状态的 FFI 调用；失败时若底层同步了最新磁盘态（如并发冲突），仅在快照确有变化时刷新通知，成功时按观察者状态同步快照。
+    private func performMutation<T>(alwaysNotifyWhenStandalone: Bool, _ work: () throws -> T) rethrows -> T {
         guard hasObservers else {
             receivedBusEvent = false
-            work()
 
-            if hasEventBus, receivedBusEvent {
-                return
+            do {
+                let result = try work()
+
+                if hasEventBus, receivedBusEvent {
+                    return result
+                }
+
+                markDirty()
+                return result
+            } catch {
+                if !hasEventBus || !receivedBusEvent {
+                    markDirty()
+                }
+
+                throw error
             }
-
-            markDirty()
-            return
         }
 
         // 仅在需要比对变化时提前物化基线快照，避免无谓的 FFI 跨边界拷贝
@@ -367,10 +417,28 @@ extension BookmarkEngine {
         let previousGone = cachedDirectoryGone
 
         receivedBusEvent = false
-        work()
+
+        let result: T
+
+        do {
+            result = try work()
+        } catch {
+            if !hasEventBus || !receivedBusEvent {
+                refreshAndNotify(
+                    alwaysNotify: false,
+                    wasSnapshotDirty: false,
+                    previousItems: previousItems,
+                    previousRecentsCleared: previousRecentsCleared,
+                    previousMissing: previousMissing,
+                    previousGone: previousGone
+                )
+            }
+
+            throw error
+        }
 
         if hasEventBus, receivedBusEvent {
-            return
+            return result
         }
 
         refreshAndNotify(
@@ -381,6 +449,7 @@ extension BookmarkEngine {
             previousMissing: previousMissing,
             previousGone: previousGone
         )
+        return result
     }
 
     /// 同步最新快照，并在状态发生变更或要求强制通知时广播事件。

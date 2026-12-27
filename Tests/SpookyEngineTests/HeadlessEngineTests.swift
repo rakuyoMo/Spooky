@@ -182,12 +182,12 @@ struct HeadlessEngineTests {
         let oldRepo = RepositoryLocation.remote(host: "old-box", path: "/srv/app")
         let newRepo = RepositoryLocation.remote(host: "new-box", path: "/srv/app")
 
-        let folderID = bookmarks.addFolder(named: "Work")
-        let repoID = bookmarks.add(oldRepo, into: folderID)
+        let folderID = try bookmarks.addFolder(named: "Work").id
+        let repoID = try bookmarks.add(oldRepo, into: folderID).id
 
         #expect(bookmarks.parent(of: repoID) == folderID && bookmarks.bookmark(for: oldRepo)?.name == "app")
 
-        bookmarks.recordOpened(oldRepo, at: Date(timeIntervalSince1970: 1_700_000_000))
+        try bookmarks.recordOpened(oldRepo, at: Date(timeIntervalSince1970: 1_700_000_000))
         #expect(bookmarks.recentlyOpened.map(\.id) == [repoID])
 
         bookmarks.markMissing(oldRepo, directoryGone: true)
@@ -342,12 +342,12 @@ extension HeadlessEngineTests {
 
         engine.settings.setAutoFetchInterval(300)
 
-        let bookmarkID = engine.bookmarks.add(repo)
+        let bookmarkID = try engine.bookmarks.add(repo).id
         engine.worktrees.setExpanded(bookmarkID, true)
         _ = try engine.userProfiles.save(UserProfile(title: "Work", name: "Alice", email: "alice@example.com"))
         try engine.themes.installDefaultThemes()
         _ = try engine.themes.create(named: "Headless", dark: true)
-        engine.toolbarButtons.save(CustomToolbarButton(name: "Deploy", script: "echo ok"))
+        try engine.toolbarButtons.save(CustomToolbarButton(name: "Deploy", script: "echo ok"))
 
         let account = try engine.hostingAccounts.saveToken(
             HostingUser(username: "rakuyo", name: nil),

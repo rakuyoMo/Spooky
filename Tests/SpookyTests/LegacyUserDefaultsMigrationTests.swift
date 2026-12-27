@@ -52,7 +52,7 @@ struct LegacyUserDefaultsMigrationTests {
         verifyMigratedSettingsAndThemes(engine: engine, fileStore: fileStore, defaults: env.defaults, seed: seed)
 
         // 3. 在新引擎中改动配置并增删书签与按钮，再直接用旧版 UserDefaultsPersistence 核对回滚可读性
-        mutateMigratedEngine(engine: engine, fileStore: fileStore, seed: seed)
+        try mutateMigratedEngine(engine: engine, fileStore: fileStore, seed: seed)
         verifyRollbackReadability(defaults: env.defaults, secrets: secrets, seed: seed)
 
         // 4. 跨 FilePersistenceStore 与 UserDefaults 执行 SSH 主机别名改名并逐项核对
@@ -213,7 +213,7 @@ extension LegacyUserDefaultsMigrationTests {
 
         let profile = try UserProfilesEngine(persistence: persistence).save(
             UserProfile(title: "Work", name: "Alice", email: "alice@example.com", signingKey: "GPG-KEY-99")
-        )
+        ).profile
 
         let (githubAccount, gitlabAccount, associatedRemoteURL, association) = try seedLegacyHosting(
             persistence: persistence,
@@ -230,7 +230,7 @@ extension LegacyUserDefaultsMigrationTests {
         defaults.set([legacyFolderRepo.displayPath: legacyManualFolder.path], forKey: ServerLocalLocation.legacyKey)
 
         let toolbarButton = CustomToolbarButton(symbol: "hammer", name: "Release", script: "echo release")
-        CustomToolbarButtonStore(persistence: persistence).save(toolbarButton)
+        try CustomToolbarButtonStore(persistence: persistence).save(toolbarButton)
 
         // 自定义 .spookytheme 文件与浅深色选择、核心配置、执行偏好、历史与工作区视图、macOS UI 偏好
         let (customLight, customDark) = try seedLegacyThemes(in: themesDir, persistence: persistence)
@@ -338,7 +338,7 @@ extension LegacyUserDefaultsMigrationTests {
 
         let associatedRemoteURL = "https://git.example.com:8443/gitlab/team/app.git"
         let association = PullRequestAssociation(account: gitlabAccount.id, project: "team/app")
-        PullRequestAssociations.set(association, for: associatedRemoteURL, in: persistence)
+        try PullRequestAssociations.set(association, for: associatedRemoteURL, in: persistence)
         PullRequestServices.store(.gitlab, for: remoteRepo, persistence: persistence)
 
         return (githubAccount, gitlabAccount, associatedRemoteURL, association)
@@ -538,13 +538,13 @@ extension LegacyUserDefaultsMigrationTests {
         engine: SpookyEngine,
         fileStore: FilePersistenceStore,
         seed: LegacySeed
-    ) {
+    ) throws {
         engine.settings.setAutoFetchInterval(3600)
         engine.appSettings.historyShowGraph = true
-        engine.bookmarks.delete([seed.localBookmarkID])
-        engine.bookmarks.add(RepositoryLocation.local(path: "/tmp/newly-added"))
-        engine.toolbarButtons.remove(seed.toolbarButton.id)
-        engine.toolbarButtons.save(CustomToolbarButton(symbol: "play", name: "New", script: "echo new"))
+        try engine.bookmarks.delete([seed.localBookmarkID])
+        try engine.bookmarks.add(RepositoryLocation.local(path: "/tmp/newly-added"))
+        try engine.toolbarButtons.remove(seed.toolbarButton.id)
+        try engine.toolbarButtons.save(CustomToolbarButton(symbol: "play", name: "New", script: "echo new"))
         ServerLocalLocation.store(.automatic, for: seed.legacyFolderRepo, persistence: fileStore)
     }
 

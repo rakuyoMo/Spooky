@@ -315,12 +315,12 @@ extension FilePersistenceConcurrencyTests {
         RemoteFetchTimes.record("upstream", in: target.repoA, at: target.tsB, persistence: storeB)
         RemoteFetchTimes.record("origin", in: target.repoB, at: target.tsB, persistence: storeB)
 
-        let folderAID = engineA.bookmarks.addFolder(named: "Group A")
-        let bookmarkAID = engineA.bookmarks.add(target.repoA, into: folderAID)
+        let folderAID = try engineA.bookmarks.addFolder(named: "Group A").id
+        let bookmarkAID = try engineA.bookmarks.add(target.repoA, into: folderAID).id
         engineA.worktrees.setExpanded(bookmarkAID, true)
 
-        let folderBID = engineB.bookmarks.addFolder(named: "Group B")
-        let bookmarkBID = engineB.bookmarks.add(target.repoB, into: folderBID)
+        let folderBID = try engineB.bookmarks.addFolder(named: "Group B").id
+        let bookmarkBID = try engineB.bookmarks.add(target.repoB, into: folderBID).id
         engineB.worktrees.setExpanded(bookmarkBID, true)
 
         let sharedUser = HostingUser(username: "rakuyo", name: "Rakuyo")
@@ -332,7 +332,7 @@ extension FilePersistenceConcurrencyTests {
         )
 
         let remoteURLA = "https://mirror.example.com/org/repo-a.git"
-        PullRequestAssociations.set(
+        try PullRequestAssociations.set(
             PullRequestAssociation(account: accountA.id, project: "org/repo-a"),
             for: remoteURLA,
             in: storeA
@@ -356,7 +356,7 @@ extension FilePersistenceConcurrencyTests {
         )
 
         let remoteURLB = "https://mirror.example.com/org/repo-b.git"
-        PullRequestAssociations.set(
+        try PullRequestAssociations.set(
             PullRequestAssociation(account: otherAccount.id, project: "org/repo-b"),
             for: remoteURLB,
             in: storeB
@@ -441,10 +441,10 @@ extension FilePersistenceConcurrencyTests {
         engine.settings.setAutoFetchInterval(900)
         engine.settings.setInteger(500, forKey: EngineSettingsKey.historyPageSize)
 
-        let bookmarkID = engine.bookmarks.add(repo)
+        let bookmarkID = try engine.bookmarks.add(repo).id
         let profile = try engine.userProfiles.save(
             UserProfile(title: "Work", name: "Alice", email: "alice@example.com")
-        )
+        ).profile
 
         let activityID = UUID()
         let record = ActivityRecord(

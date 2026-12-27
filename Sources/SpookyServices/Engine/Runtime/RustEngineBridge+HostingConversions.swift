@@ -131,12 +131,38 @@ extension EngineFFI {
             return error
         }
 
-        switch ffiError {
+        return mapSecretStoreError(ffiError)
+    }
+
+    /// 将强类型 ``FfiSecretStoreError`` 转为 ``KeychainError``。
+    static func mapSecretStoreError(_ error: FfiSecretStoreError) -> KeychainError {
+        switch error {
         case .UnsupportedItem:
-            return KeychainError.unsupportedItem
+            .unsupportedItem
 
         case .Exit(let code):
-            return KeychainError.exit(code)
+            .exit(code)
+        }
+    }
+
+    /// 将 ``FfiHostingAccountStoreError`` 转为领域层 ``HostingAccountStoreError``。
+    static func mapHostingAccountStoreError(_ error: any Error) -> any Error {
+        guard let ffiError = error as? FfiHostingAccountStoreError else {
+            return fromFfiSecretStoreError(error)
+        }
+
+        switch ffiError {
+        case .SecretStore(let inner):
+            return HostingAccountStoreError.secretStore(mapSecretStoreError(inner))
+
+        case .SecretRollbackFailed(let inner):
+            return HostingAccountStoreError.secretRollbackFailed(mapSecretStoreError(inner))
+
+        case .CorruptedStorage:
+            return HostingAccountStoreError.corruptedStorage
+
+        case .StorageWriteFailed:
+            return HostingAccountStoreError.storageWriteFailed
         }
     }
 

@@ -20,6 +20,10 @@ struct ToolbarSettingsView: View {
     @State
     private var deleting: CustomToolbarButton?
 
+    /// 删除失败时弹出的错误提示。
+    @State
+    private var failure: AppFailure?
+
     /// 按钮表与说明按设置窗口的边距排列。
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -67,6 +71,18 @@ struct ToolbarSettingsView: View {
             }
         } message: { button in
             Text(AppLocalization.text("toolbarButtons.delete.message", button.name))
+        }
+        .alert(
+            failure?.title ?? "",
+            isPresented: Binding(
+                get: { failure != nil },
+                set: { if !$0 { failure = nil } }
+            ),
+            presenting: failure
+        ) { _ in
+            Button(AppLocalization.text("action.ok")) { failure = nil }
+        } message: { failure in
+            Text(failure.message)
         }
     }
 }
@@ -158,25 +174,30 @@ extension ToolbarSettingsView {
             .first { !$0.isEmpty && !$0.hasPrefix("#!") } ?? ""
     }
 
-    /// 在设置窗口上打开对话框：给了按钮时编辑它，没有时添加新按钮；保存后选中它。
+    /// 在设置窗口上打开对话框：给了按钮时编辑它，没有时添加新按钮；保存后选中它，失败时抛出错误留给对话框展示。
     ///
     /// - Parameter button: 要编辑的按钮；为 nil 时添加新按钮。
     private func edit(_ button: CustomToolbarButton?) {
         CustomToolbarButtonDialog.present(button, on: NSApp.keyWindow) { saved in
-            store.save(saved)
+            try store.save(saved)
             selection = saved.id
         }
     }
 
-    /// 确认后删除按钮，放在工具栏里的一份随之移除。
+    /// 确认后删除按钮，放在工具栏里的一份随之移除；删除失败时展示错误提示且保留选中项。
     ///
     /// - Parameter button: 要删除的按钮。
     private func delete(_ button: CustomToolbarButton) {
         deleting = nil
-        store.remove(button.id)
 
-        if selection == button.id {
-            selection = nil
+        do {
+            try store.remove(button.id)
+
+            if selection == button.id {
+                selection = nil
+            }
+        } catch {
+            failure = AppFailure(error: error, opening: false, location: nil, writing: true)
         }
     }
 }

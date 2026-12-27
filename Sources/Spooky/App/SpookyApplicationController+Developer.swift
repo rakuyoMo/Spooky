@@ -1,6 +1,18 @@
 import AppKit
+import SpookyDomain
 import SpookyServices
 import SwiftUI
+
+// MARK: - PreferencesResetFailureKind
+
+/// 偏好重置或清空失败时的可恢复对话框状态分类。
+enum PreferencesResetFailureKind: Equatable, Sendable {
+    /// 目录锁占用或文件删除 I/O 阻塞等暂时性失败，可沿原时间线基准重试。
+    case transientFailure
+
+    /// 等待清理期间磁盘写入了并发新数据导致基准冲突，须显式重新发起清理或取消保留新数据。
+    case conflicted
+}
 
 // MARK: - Developer
 
@@ -64,26 +76,102 @@ extension SpookyApplicationController {
                 return
             }
 
-            DeveloperPreferences.removeValues(
-                in: UserDefaults.appDomain,
-                of: .standard,
-                keepingData: true,
-                persistence: engine.persistence
-            )
-            reloadAfterPreferencesReset(keepingData: true)
+            await performPreferencesReset(keepingData: true) { failureKind in
+                await Self.confirmRetryPreferencesReset(
+                    keepingData: true,
+                    failureKind: failureKind,
+                    in: NSApp.keyWindow ?? NSApp.mainWindow
+                )
+            }
         }
     }
 
-    /// Developer › User Defaults › Clear User Defaults：不询问，直接删掉整个偏好域与跨平台存储。
+    /// Developer › User Defaults › Clear User Defaults：不询问，直接删掉整个偏好域与跨平台存储；底层失败时弹出可恢复重试或冲突确认提示。
     @objc
     func clearUserDefaults() {
-        DeveloperPreferences.removeValues(
-            in: UserDefaults.appDomain,
-            of: .standard,
-            keepingData: false,
-            persistence: engine.persistence
-        )
-        reloadAfterPreferencesReset(keepingData: false)
+        Task {
+            await performPreferencesReset(keepingData: false) { failureKind in
+                await Self.confirmRetryPreferencesReset(
+                    keepingData: false,
+                    failureKind: failureKind,
+                    in: NSApp.keyWindow ?? NSApp.mainWindow
+                )
+            }
+        }
+    }
+
+    /// 执行偏好重置或清空的控制器工作流：底层清理失败时保持 `UserDefaults` 与持久化归档不动，提供区分暂时失败与并发冲突的可恢复闭环。
+    ///
+    /// - Parameters:
+    ///   - keepingData: `true` 表示 Reset User Defaults，`false` 表示 Clear User Defaults。
+    ///   - domain: 目标偏好域名。
+    ///   - defaults: 目标偏好实例。
+    ///   - shouldRetry: 失败时按失败类型询问用户是否重试或重新发起的异步回调。
+    /// - Returns: 最终是否成功完成了重置或清空。
+    @discardableResult
+    func performPreferencesReset(
+        keepingData: Bool,
+        in domain: String = UserDefaults.appDomain,
+        of defaults: UserDefaults = .standard,
+        shouldRetry: (PreferencesResetFailureKind) async -> Bool
+    ) async -> Bool {
+        if
+            DeveloperPreferences.removeValues(
+                in: domain,
+                of: defaults,
+                keepingData: keepingData,
+                persistence: engine.persistence
+            )
+        {
+            reloadAfterPreferencesReset(keepingData: keepingData)
+            return true
+        }
+
+        var failureKind = resetFailureKind(keepingData: keepingData)
+
+        while await shouldRetry(failureKind) {
+            switch failureKind {
+            case .transientFailure:
+                switch DeveloperPreferences.retryPendingRemoveValues(
+                    in: domain,
+                    of: defaults,
+                    keepingData: keepingData,
+                    persistence: engine.persistence
+                ) {
+                case .succeeded:
+                    reloadAfterPreferencesReset(keepingData: keepingData)
+                    return true
+
+                case .transientFailure:
+                    failureKind = .transientFailure
+
+                case .conflicted:
+                    failureKind = .conflicted
+                }
+
+            case .conflicted:
+                // 冲突态下用户显式确认重新发起：先放弃旧基准，再以当前最新磁盘状态重新执行重置或清空。
+                DeveloperPreferences.cancelPendingRemoveValues(persistence: engine.persistence)
+
+                if
+                    DeveloperPreferences.removeValues(
+                        in: domain,
+                        of: defaults,
+                        keepingData: keepingData,
+                        persistence: engine.persistence
+                    )
+                {
+                    reloadAfterPreferencesReset(keepingData: keepingData)
+                    return true
+                }
+
+                failureKind = resetFailureKind(keepingData: keepingData)
+            }
+        }
+
+        DeveloperPreferences.cancelPendingRemoveValues(persistence: engine.persistence)
+        reloadAfterCancelledPreferencesReset()
+        return false
     }
 
     /// Developer › Test Crash Reporting › Crash With Fake Exception：抛出没有人接住的 Objective-C 异常。
@@ -157,11 +245,101 @@ extension SpookyApplicationController {
         }
     }
 
+    /// 构造偏好重置或清空失败时的可恢复提示框内容：暂时性失败主按钮为 Retry，并发冲突主按钮为重新发起 Reset / Clear。
+    ///
+    /// - Parameters:
+    ///   - keepingData: `true` 表示 Reset User Defaults，`false` 表示 Clear User Defaults。
+    ///   - failureKind: 暂时性失败或并发基准冲突。
+    ///   - close: 关闭对话框的回调。
+    ///   - cancel: 用户选择 Cancel 时的回调。
+    ///   - retry: 用户选择主按钮（重试或重新发起）时的回调。
+    static func preferencesResetFailureDialog(
+        keepingData: Bool,
+        failureKind: PreferencesResetFailureKind = .transientFailure,
+        close: @escaping () -> Void,
+        cancel: @escaping (_ checked: Bool) -> Void,
+        retry: @escaping (_ checked: Bool) -> Void
+    ) -> ConfirmationDialog {
+        let titleKey = keepingData
+            ? "developer.resetUserDefaults.failed.title"
+            : "developer.clearUserDefaults.failed.title"
+
+        let messageKey: String
+        let submitKey: String
+
+        switch failureKind {
+        case .transientFailure:
+            messageKey = keepingData
+                ? "developer.resetUserDefaults.failed.message"
+                : "developer.clearUserDefaults.failed.message"
+            submitKey = "action.retry"
+
+        case .conflicted:
+            messageKey = keepingData
+                ? "developer.resetUserDefaults.conflict.message"
+                : "developer.clearUserDefaults.conflict.message"
+            submitKey = keepingData
+                ? "developer.resetUserDefaults.confirm"
+                : "action.clear"
+        }
+
+        return ConfirmationDialog(
+            title: AppLocalization.text(titleKey),
+            message: AppLocalization.text(messageKey),
+            submitTitle: AppLocalization.text(submitKey),
+            cancelTitle: AppLocalization.text("action.cancel"),
+            close: close,
+            cancel: cancel,
+            submit: retry
+        )
+    }
+
+    /// 呈现偏好重置或清空失败后的可恢复提示框；有窗口时挂成 sheet，否则为应用级模态对话框。
+    ///
+    /// - Parameters:
+    ///   - keepingData: `true` 表示 Reset User Defaults，`false` 表示 Clear User Defaults。
+    ///   - failureKind: 暂时性失败或并发基准冲突。
+    ///   - window: 挂 sheet 的窗口。
+    /// - Returns: 用户选择主按钮时返回 `true`，选择 Cancel 或关闭对话框时返回 `false`。
+    static func confirmRetryPreferencesReset(
+        keepingData: Bool,
+        failureKind: PreferencesResetFailureKind = .transientFailure,
+        in window: NSWindow?
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            var answered = false
+
+            let answer = { (shouldRetry: Bool) in
+                guard !answered else { return }
+
+                answered = true
+                continuation.resume(returning: shouldRetry)
+            }
+
+            DialogWindow.present(on: window) { close in
+                preferencesResetFailureDialog(
+                    keepingData: keepingData,
+                    failureKind: failureKind,
+                    close: close,
+                    cancel: { _ in answer(false) },
+                    retry: { _ in answer(true) }
+                )
+            }
+
+            if window == nil {
+                answer(false)
+            }
+        }
+    }
+
     /// 偏好重置或清空后，统一刷新引擎状态、书签、打开窗口中的工作树列表与 App 图标。
     private func reloadAfterPreferencesReset(keepingData: Bool) {
         engine.reloadAfterPreferencesReset(keepingData: keepingData)
 
-        if bookmarks !== engine.bookmarks {
+        let fileStore = engine.persistence as? FilePersistenceStore
+        let bookmarkHasConflict = fileStore?.hasPendingConflict(forKey: RepositoryBookmarks.key) ?? false
+
+        if bookmarks !== engine.bookmarks, !keepingData || !bookmarkHasConflict {
             bookmarks.reload()
         }
 
@@ -173,6 +351,24 @@ extension SpookyApplicationController {
         }
 
         // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
-        appIconController.reload()
+        if NSApp != nil {
+            appIconController.reload()
+        }
+    }
+
+    /// 判定当前目标清理范围内是否存在并发新数据导致的挂起清理冲突。
+    private func resetFailureKind(keepingData: Bool) -> PreferencesResetFailureKind {
+        guard let fileStore = engine.persistence as? FilePersistenceStore else {
+            return .transientFailure
+        }
+
+        return fileStore.hasConflictedPendingClear(keepingData: keepingData)
+            ? .conflicted
+            : .transientFailure
+    }
+
+    /// 放弃失败的重置或清空后，按磁盘实际现状重加载各模块，绝不触发 `activities.clearPersisted()`。
+    private func reloadAfterCancelledPreferencesReset() {
+        reloadAfterPreferencesReset(keepingData: true)
     }
 }
