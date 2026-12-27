@@ -8,6 +8,9 @@ import SpookyServices
 /// 同一应用实例的仓库服务：在无头 `CoreEngine` 之上挂载 macOS 传输与桌面适配层，窗口共享写入顺序与撤销记录。
 @MainActor
 final class SpookyEngine {
+    /// 跨窗口共享的持久化待保存状态。
+    let pendingPersistence = PendingPersistenceState()
+
     /// 底层无头核心引擎根容器，统一管理平台端口、核心运行配置与仓库句柄生命周期。
     let core: CoreEngine
 
@@ -156,6 +159,8 @@ final class SpookyEngine {
             persistence: resolvedPersistence,
             apply: { transport.localSettings = $0 }
         )
+
+        bindPendingPersistenceObservers(for: resolvedPersistence)
     }
 
     /// 构造带独立临时目录路径的内存持久化端口，避免单测直接调用 `SpookyEngine()` 时触碰宿主机数据或偏好域。
@@ -194,7 +199,8 @@ final class SpookyEngine {
             core.worktrees.reset()
         }
 
-        if keepingData {
+        // 文件持久化层的清理已在存储锁内按时间线基准安全处理归档目录，仅需对齐磁盘现状，绝不绕过锁误清并发新增归档。
+        if keepingData || persistence is FilePersistenceStore {
             core.activities.reloadPersisted()
         } else {
             core.activities.clearPersisted()
@@ -213,6 +219,8 @@ final class SpookyEngine {
         if shouldReloadUserKey(PullRequestAssociations.key) {
             credentials.reload()
         }
+
+        refreshPendingPersistenceState()
     }
 
     /// 取得仓库的撤销栈，第一次使用时创建。
@@ -224,5 +232,36 @@ final class SpookyEngine {
         let history = RepositoryUndoHistory(core: core.undoHistory(for: location))
         histories[location] = history
         return history
+    }
+
+    /// 绑定全部业务存储、核心事件总线与跨平台文件存储的写入观察者，实时同步待保存状态。
+    private func bindPendingPersistenceObservers(for resolvedPersistence: any PersistencePort) {
+        let notifyPending: @MainActor (PersistenceDisposition) -> Void = { [weak self] _ in
+            self?.refreshPendingPersistenceState()
+        }
+
+        bookmarks.onPersistenceDisposition = notifyPending
+        userProfiles.onPersistenceDisposition = notifyPending
+        toolbarButtons.onPersistenceDisposition = notifyPending
+
+        core.onDidDispatchEvent = { [weak self] _ in
+            self?.refreshPendingPersistenceState()
+        }
+
+        if let fileStore = resolvedPersistence as? FilePersistenceStore {
+            fileStore.onDidWrite = { [weak self] in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        self?.refreshPendingPersistenceState()
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        self?.refreshPendingPersistenceState()
+                    }
+                }
+            }
+        }
+
+        refreshPendingPersistenceState()
     }
 }

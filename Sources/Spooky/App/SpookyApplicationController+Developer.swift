@@ -7,11 +7,17 @@ import SwiftUI
 
 /// 偏好重置或清空失败时的可恢复对话框状态分类。
 enum PreferencesResetFailureKind: Equatable, Sendable {
-    /// 目录锁占用或文件删除 I/O 阻塞等暂时性失败，可沿原时间线基准重试。
+    /// 尚未改动任何磁盘文件，因目录锁占用或文件删除 I/O 阻塞暂时失败，可沿原时间线基准重试。
     case transientFailure
 
-    /// 等待清理期间磁盘写入了并发新数据导致基准冲突，须显式重新发起清理或取消保留新数据。
+    /// 已有部分磁盘文件被删除，但受阻文件与偏好域尚未清理，可重试继续清理剩余项或取消保留现状。
+    case partiallyCompleted
+
+    /// 尚未改动任何磁盘文件，等待清理期间其他实例写入了并发新数据导致基准冲突，须显式重新发起或取消保留新数据。
     case conflicted
+
+    /// 已有部分磁盘文件被删除，且等待清理期间其他实例写入了并发新数据导致剩余项基准冲突。
+    case partiallyCompletedConflicted
 }
 
 // MARK: - Developer
@@ -115,57 +121,60 @@ extension SpookyApplicationController {
         of defaults: UserDefaults = .standard,
         shouldRetry: (PreferencesResetFailureKind) async -> Bool
     ) async -> Bool {
-        if
-            DeveloperPreferences.removeValues(
-                in: domain,
-                of: defaults,
-                keepingData: keepingData,
-                persistence: engine.persistence
-            )
-        {
+        let initial = DeveloperPreferences.removeValuesOutcome(
+            in: domain,
+            of: defaults,
+            keepingData: keepingData,
+            persistence: engine.persistence
+        )
+
+        if initial == .succeeded {
             reloadAfterPreferencesReset(keepingData: keepingData)
             return true
         }
 
-        var failureKind = resetFailureKind(keepingData: keepingData)
+        // 等待用户决策期间阻断切回前台、关窗与横幅触发后台自动冲刷，确保清理重试或取消完全由确认框控制。
+        engine.pendingPersistence.isPreferencesResetPromptActive = true
+        defer {
+            engine.pendingPersistence.isPreferencesResetPromptActive = false
+        }
+
+        var failureKind = resetFailureKind(keepingData: keepingData, executionOutcome: initial)
 
         while await shouldRetry(failureKind) {
             switch failureKind {
-            case .transientFailure:
-                switch DeveloperPreferences.retryPendingRemoveValues(
+            case .transientFailure, .partiallyCompleted:
+                let retryOutcome = DeveloperPreferences.retryPendingRemoveValues(
                     in: domain,
                     of: defaults,
                     keepingData: keepingData,
                     persistence: engine.persistence
-                ) {
-                case .succeeded:
+                )
+
+                guard let nextKind = failureKindAfterRetry(retryOutcome) else {
                     reloadAfterPreferencesReset(keepingData: keepingData)
                     return true
-
-                case .transientFailure:
-                    failureKind = .transientFailure
-
-                case .conflicted:
-                    failureKind = .conflicted
                 }
 
-            case .conflicted:
+                failureKind = nextKind
+
+            case .conflicted, .partiallyCompletedConflicted:
                 // 冲突态下用户显式确认重新发起：先放弃旧基准，再以当前最新磁盘状态重新执行重置或清空。
                 DeveloperPreferences.cancelPendingRemoveValues(persistence: engine.persistence)
 
-                if
-                    DeveloperPreferences.removeValues(
-                        in: domain,
-                        of: defaults,
-                        keepingData: keepingData,
-                        persistence: engine.persistence
-                    )
-                {
+                let restarted = DeveloperPreferences.removeValuesOutcome(
+                    in: domain,
+                    of: defaults,
+                    keepingData: keepingData,
+                    persistence: engine.persistence
+                )
+
+                if restarted == .succeeded {
                     reloadAfterPreferencesReset(keepingData: keepingData)
                     return true
                 }
 
-                failureKind = resetFailureKind(keepingData: keepingData)
+                failureKind = resetFailureKind(keepingData: keepingData, executionOutcome: restarted)
             }
         }
 
@@ -274,10 +283,24 @@ extension SpookyApplicationController {
                 : "developer.clearUserDefaults.failed.message"
             submitKey = "action.retry"
 
+        case .partiallyCompleted:
+            messageKey = keepingData
+                ? "developer.resetUserDefaults.partialFailed.message"
+                : "developer.clearUserDefaults.partialFailed.message"
+            submitKey = "action.retry"
+
         case .conflicted:
             messageKey = keepingData
                 ? "developer.resetUserDefaults.conflict.message"
                 : "developer.clearUserDefaults.conflict.message"
+            submitKey = keepingData
+                ? "developer.resetUserDefaults.confirm"
+                : "action.clear"
+
+        case .partiallyCompletedConflicted:
+            messageKey = keepingData
+                ? "developer.resetUserDefaults.partialConflict.message"
+                : "developer.clearUserDefaults.partialConflict.message"
             submitKey = keepingData
                 ? "developer.resetUserDefaults.confirm"
                 : "action.clear"
@@ -356,19 +379,51 @@ extension SpookyApplicationController {
         }
     }
 
-    /// 判定当前目标清理范围内是否存在并发新数据导致的挂起清理冲突。
-    private func resetFailureKind(keepingData: Bool) -> PreferencesResetFailureKind {
-        guard let fileStore = engine.persistence as? FilePersistenceStore else {
-            return .transientFailure
+    /// 结合首次执行结果与底层冲突 / 部分完成状态，判定应展示的可恢复对话框失败类型。
+    private func resetFailureKind(
+        keepingData: Bool,
+        executionOutcome: ClearExecutionOutcome
+    ) -> PreferencesResetFailureKind {
+        let fileStore = engine.persistence as? FilePersistenceStore
+        let conflicted = fileStore?.hasConflictedPendingClear(keepingData: keepingData) ?? false
+        let partial = executionOutcome == .failedPartiallyCompleted
+            || (fileStore?.hasPartiallyCompletedPendingClear(keepingData: keepingData) ?? false)
+
+        if conflicted {
+            return partial ? .partiallyCompletedConflicted : .conflicted
         }
 
-        return fileStore.hasConflictedPendingClear(keepingData: keepingData)
-            ? .conflicted
-            : .transientFailure
+        return partial ? .partiallyCompleted : .transientFailure
     }
 
-    /// 放弃失败的重置或清空后，按磁盘实际现状重加载各模块，绝不触发 `activities.clearPersisted()`。
+    /// 将范围化重试结果映射为下一次提示框失败分类；成功时返回 `nil`。
+    private func failureKindAfterRetry(_ outcome: ClearRetryOutcome) -> PreferencesResetFailureKind? {
+        switch outcome {
+        case .succeeded:
+            nil
+
+        case .transientFailure:
+            .transientFailure
+
+        case .partiallyCompletedFailure:
+            .partiallyCompleted
+
+        case .conflicted:
+            .conflicted
+
+        case .partiallyCompletedConflicted:
+            .partiallyCompletedConflicted
+        }
+    }
+
+    /// 放弃失败的重置或清空后，按磁盘实际现状重加载各模块，绝不触发 `activities.clearPersisted()`；
+    /// 若取消恢复出的挂起队列检出并发冲突，主动同步受影响存储并点亮冲突提示。
     private func reloadAfterCancelledPreferencesReset() {
         reloadAfterPreferencesReset(keepingData: true)
+        engine.reconcilePendingPersistenceConflictsAfterCancel()
+
+        if bookmarks !== engine.bookmarks {
+            bookmarks.reload()
+        }
     }
 }

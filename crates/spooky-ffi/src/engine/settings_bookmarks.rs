@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use spooky_core::engine::bookmarks::{
-    Bookmark, BookmarkEngine, BookmarkMutationError, BookmarkWorktreesEngine, BookmarkWriteOutcome,
-    WorktreeReader,
+    Bookmark, BookmarkDeleteTarget, BookmarkEngine, BookmarkMutationError, BookmarkWorktreesEngine,
+    BookmarkWriteOutcome, WorktreeReader,
 };
 use spooky_core::engine::ports::{EngineEventBus, EngineEventSink, PersistencePort};
 use spooky_core::engine::settings::{EngineSettings, EngineSettingsStore, ServerConfirmationKind};
@@ -338,6 +338,37 @@ impl From<Bookmark> for FfiBookmark {
     }
 }
 
+impl From<FfiBookmark> for Bookmark {
+    fn from(bookmark: FfiBookmark) -> Self {
+        Self {
+            id: bookmark.id,
+            name: bookmark.name,
+            location: bookmark.location.map(Into::into),
+            children: bookmark.children.into_iter().map(Into::into).collect(),
+            last_opened: bookmark.last_opened_unix_secs,
+        }
+    }
+}
+
+/// 书签删除目标快照及其所在父文件夹标识的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiBookmarkDeleteTarget {
+    /// 用户确认删除时的书签子树快照。
+    pub bookmark: FfiBookmark,
+
+    /// 用户确认删除时该书签所在的父文件夹标识（顶层为 `None`）。
+    pub parent_id: Option<String>,
+}
+
+impl From<FfiBookmarkDeleteTarget> for BookmarkDeleteTarget {
+    fn from(target: FfiBookmarkDeleteTarget) -> Self {
+        Self {
+            bookmark: target.bookmark.into(),
+            parent_id: target.parent_id,
+        }
+    }
+}
+
 /// 书签变更操作失败原因的 FFI 表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Error)]
 pub enum FfiBookmarkMutationError {
@@ -529,9 +560,9 @@ impl FfiBookmarkEngine {
         self.inner.is_directory_gone(&location.into())
     }
 
-    /// 清空最近打开列表。
-    pub fn clear_recently_opened(&self, at_unix_secs: Option<f64>) {
-        self.inner.clear_recently_opened(at_unix_secs);
+    /// 清空最近打开列表并返回本次持久化处置结果。
+    pub fn clear_recently_opened(&self, at_unix_secs: Option<f64>) -> FfiPersistenceDisposition {
+        self.inner.clear_recently_opened(at_unix_secs).into()
     }
 
     /// 标记仓库失效状态。
@@ -642,6 +673,20 @@ impl FfiBookmarkEngine {
         ids: Vec<String>,
     ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
         self.inner.delete(&ids).map(Into::into).map_err(Into::into)
+    }
+
+    /// 按确认删除时捕获的书签子树与父文件夹快照原子删除目标书签。
+    pub fn delete_targets(
+        &self,
+        targets: Vec<FfiBookmarkDeleteTarget>,
+        require_persisted: bool,
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        let converted: Vec<BookmarkDeleteTarget> = targets.into_iter().map(Into::into).collect();
+
+        self.inner
+            .delete_targets(&converted, require_persisted)
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 按显示名自然排序指定文件夹的直接子项。

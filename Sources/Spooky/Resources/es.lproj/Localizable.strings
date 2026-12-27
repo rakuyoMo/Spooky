@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "Spooky no pudo borrar todos los archivos guardados porque la carpeta de datos está ocupada, bloqueada o fue modificada por otra instancia. Tus preferencias actuales no se han modificado. Inténtalo de nuevo o cancela para conservar el estado actual en disco.";
 "developer.resetUserDefaults.conflict.message" = "Otra instancia guardó nuevos ajustes mientras Spooky esperaba para restablecer. Para proteger esos cambios, no se borró nada. Vuelve a restablecer con el estado actual en disco o cancela para conservar los nuevos ajustes.";
 "developer.clearUserDefaults.conflict.message" = "Otra instancia guardó nuevos ajustes o datos mientras Spooky esperaba para borrar. Para proteger esos cambios, no se borró nada. Vuelve a borrar con el estado actual en disco o cancela para conservar los nuevos datos.";
+"developer.resetUserDefaults.partialFailed.message" = "Algunos archivos de ajustes ya se eliminaron, pero los archivos bloqueados y User Defaults todavía no se han borrado. Vuelve a intentarlo para terminar de limpiar los elementos restantes sin tocar los datos guardados más tarde por otra instancia, o cancela para conservar los archivos restantes y las preferencias actuales tal como están (los archivos eliminados no se restaurarán).";
+"developer.clearUserDefaults.partialFailed.message" = "Algunos archivos almacenados ya se eliminaron, pero los archivos bloqueados y User Defaults todavía no se han borrado. Vuelve a intentarlo para terminar de limpiar los elementos restantes sin tocar los datos guardados más tarde por otra instancia, o cancela para conservar los archivos restantes y las preferencias actuales tal como están (los archivos eliminados no se restaurarán).";
+"developer.resetUserDefaults.partialConflict.message" = "Algunos archivos de ajustes ya se eliminaron y otra instancia guardó nuevos ajustes mientras Spooky esperaba para terminar. Los elementos restantes y User Defaults no se modificaron para proteger esos cambios. Vuelve a restablecer con el estado actual en disco o cancela para conservar los archivos restantes y los nuevos ajustes (los archivos eliminados no se restaurarán).";
+"developer.clearUserDefaults.partialConflict.message" = "Algunos archivos almacenados ya se eliminaron y otra instancia guardó nuevos ajustes o datos mientras Spooky esperaba para terminar. Los elementos restantes y User Defaults no se modificaron para proteger esos cambios. Vuelve a borrar con el estado actual en disco o cancela para conservar los archivos restantes y los nuevos datos (los archivos eliminados no se restaurarán).";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "Cuentas e identidades";
 "accounts.hosting" = "Cuentas de alojamiento";
 "accounts.help" = "Spooky usa estas cuentas para las pull requests y las merge requests. Git también las usa para autenticarse en los remotos HTTPS que pertenecen a estas cuentas. Los tokens solo se guardan en tu llavero.";
+"accounts.pendingCleanup.message" = "Eliminada de Spooky, pero siguen pendientes de borrarse del llavero los tokens antiguos de: %@.";
 "accounts.service" = "Servicio";
 "accounts.instance" = "Instancia";
 "accounts.username" = "Nombre de usuario";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "La carpeta de destino ya no existe, no es una carpeta o supera la profundidad máxima de anidamiento.";
 "storage.error.secretRollbackFailed" = "No se pudo guardar la cuenta";
 "storage.error.secretRollbackFailed.help" = "Spooky no pudo guardar la lista de cuentas ni eliminar del llavero el token recién guardado. Revisa tu llavero y la carpeta de datos, y vuelve a intentarlo.";
+"storage.error.credentialCleanupFailed" = "No se pudo eliminar el token antiguo";
+"storage.error.credentialCleanupFailed.help" = "La cuenta se eliminó de Spooky, pero no se pudo borrar su token antiguo del llavero. Revisa tu llavero y vuelve a intentar la limpieza desde los ajustes de Cuentas.";
+"bookmarks.delete.conflict.title" = "Marcadores modificados antes de eliminar";
+"bookmarks.delete.conflict.message" = "Uno o más marcadores seleccionados cambiaron en otra instancia de Spooky antes de eliminarse. La lista de marcadores se ha actualizado; revisa los elementos actuales y vuelve a confirmar la eliminación.";
+"storage.pending.message" = "Los cambios aún no se han guardado en el disco.";
+"storage.pending.conflictReloaded" = "Algunos cambios sin guardar entraron en conflicto con otra instancia de Spooky. Se han cargado los datos más recientes desde el disco.";
+"storage.quit.title" = "Cambios sin guardar";
+"storage.quit.message" = "Algunos cambios aún no se pudieron guardar en el disco. Si sales ahora, se descartarán esos cambios sin guardar.";
+"storage.quit.conflictMessage" = "Algunos cambios sin guardar entraron en conflicto con otra instancia de Spooky y no se pudieron guardar automáticamente. Revisa los datos más recientes antes de salir o sal de todos modos para descartar los cambios.";
+"storage.quit.quitAnyway" = "Salir de todos modos";
 
 "pr.title" = "Pull requests";
 "mr.title" = "Merge requests";

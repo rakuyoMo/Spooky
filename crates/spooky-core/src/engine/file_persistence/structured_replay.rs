@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::engine::bookmarks::{
-    Bookmark, BookmarkEngine, children_of, decode_bookmarks_json, find_bookmark,
-    find_bookmark_by_location, find_parent, folder_depth_of, remove_bookmarks,
-    subtree_folder_depth, update_bookmark, update_children_of,
+    Bookmark, BookmarkEngine, bookmark_subtree_matches, children_of, collect_bookmark_ids,
+    decode_bookmarks_json, find_bookmark, find_bookmark_by_location, find_parent, folder_depth_of,
+    remove_bookmarks, subtree_folder_depth, update_bookmark, update_children_of,
 };
 use crate::engine::credentials::{PullRequestAssociation, PullRequestAssociations};
 use crate::engine::ports::{
@@ -214,31 +214,49 @@ fn apply_pending_bookmark_op(items: &mut Vec<Bookmark>, op: &PendingBookmarkOp) 
         PendingBookmarkOp::RecordOpened {
             location,
             opened_at,
-            existed_at_call,
+            target_id,
             fallback_new_bookmark,
         } => {
-            if let Some(existing_id) =
-                find_bookmark_by_location(items, location).map(|b| b.id.clone())
-            {
-                let mut changed = false;
-
-                update_bookmark(items, &existing_id, |bookmark| {
-                    if bookmark.last_opened != Some(*opened_at) {
-                        bookmark.last_opened = Some(*opened_at);
-                        changed = true;
-                    }
-                });
-
-                return if changed {
-                    OpReplayOutcome::Applied
-                } else {
-                    OpReplayOutcome::Idempotent
-                };
+            if !opened_at.is_finite() {
+                return OpReplayOutcome::Idempotent;
             }
 
-            // 原先已存在的书签在重放前被并发删除：严禁复活。
-            if *existed_at_call {
-                return OpReplayOutcome::Conflict;
+            if let Some(expected_id) = target_id.as_deref() {
+                // 调用时针对特定既有书签：仅按稳定标识匹配，绝不复活已删书签，也不把旧打开时间污染到同路径新建书签上。
+                let Some(existing) = find_bookmark(items, expected_id) else {
+                    return OpReplayOutcome::Conflict;
+                };
+
+                if existing
+                    .last_opened
+                    .is_some_and(|current| current >= *opened_at)
+                {
+                    return OpReplayOutcome::Idempotent;
+                }
+
+                update_bookmark(items, expected_id, |bookmark| {
+                    bookmark.last_opened = Some(*opened_at);
+                });
+
+                return OpReplayOutcome::Applied;
+            }
+
+            // 调用时该路径原本无书签：若磁盘现已存在同路径书签则不重复插入，仅按单调语义推进较新打开时间。
+            if let Some(existing) = find_bookmark_by_location(items, location) {
+                if existing
+                    .last_opened
+                    .is_some_and(|current| current >= *opened_at)
+                {
+                    return OpReplayOutcome::Idempotent;
+                }
+
+                let existing_id = existing.id.clone();
+
+                update_bookmark(items, &existing_id, |bookmark| {
+                    bookmark.last_opened = Some(*opened_at);
+                });
+
+                return OpReplayOutcome::Applied;
             }
 
             if find_bookmark(items, &fallback_new_bookmark.id).is_some() {
@@ -359,20 +377,33 @@ fn apply_pending_bookmark_op(items: &mut Vec<Bookmark>, op: &PendingBookmarkOp) 
             OpReplayOutcome::Applied
         }
 
-        PendingBookmarkOp::Delete { base_subtrees } => {
+        PendingBookmarkOp::Delete { targets } => {
             let mut ids_to_remove = HashSet::new();
 
-            for base_tree in base_subtrees {
-                let Some(current) = find_bookmark(items, &base_tree.id) else {
-                    continue;
-                };
+            // 先全量核对全部删除目标，确保任一目标已发生并发变动或子项被移出时整批拒绝。
+            for target in targets {
+                if let Some(current) = find_bookmark(items, &target.bookmark.id) {
+                    let current_parent = find_parent(items, &target.bookmark.id, None).flatten();
 
-                // 若目标子树已被其他实例修改（例如重命名或新增了子书签），严禁静默抹除并发改动。
-                if current != base_tree {
-                    return OpReplayOutcome::Conflict;
+                    if current_parent != target.parent_id
+                        || !bookmark_subtree_matches(current, &target.bookmark)
+                    {
+                        return OpReplayOutcome::Conflict;
+                    }
+
+                    ids_to_remove.insert(target.bookmark.id.as_str());
+                } else {
+                    // 根目标已不存在时，核对快照内全部后代节点是否仍存在于树的其它位置，避免漏检移出子项。
+                    let mut subtree_ids = HashSet::new();
+                    collect_bookmark_ids(&target.bookmark, &mut subtree_ids);
+
+                    if subtree_ids
+                        .iter()
+                        .any(|descendant_id| find_bookmark(items, descendant_id).is_some())
+                    {
+                        return OpReplayOutcome::Conflict;
+                    }
                 }
-
-                ids_to_remove.insert(base_tree.id.as_str());
             }
 
             if ids_to_remove.is_empty() {

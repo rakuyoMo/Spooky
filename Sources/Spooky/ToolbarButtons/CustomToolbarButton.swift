@@ -15,6 +15,10 @@ final class CustomToolbarButtonStore {
     /// 全部按钮，按添加的先后；自定义工具栏的面板按这个顺序列出。
     private(set) var buttons: [CustomToolbarButton]
 
+    /// 按钮写操作返回持久化处置结果后的同步回调，供应用引擎刷新待保存状态。
+    @ObservationIgnored
+    var onPersistenceDisposition: (@MainActor (PersistenceDisposition) -> Void)? = nil
+
     /// 底层无头引擎。
     @ObservationIgnored
     private let core: CustomToolbarButtonEngine
@@ -46,16 +50,50 @@ final class CustomToolbarButtonStore {
         core.button(id)
     }
 
-    /// 保存按钮：已有的原位替换，新的追加到末尾；持久化异常时抛出 ``StorageCollectionError``。
+    /// 显式新增自定义工具栏按钮；持久化异常时抛出 ``StorageCollectionError``。
+    ///
+    /// - Parameter button: 要新增的按钮。
+    /// - Returns: 本次新增的持久化处置结果。
+    @discardableResult
+    func create(_ button: CustomToolbarButton) throws -> PersistenceDisposition {
+        try performWrite { try core.create(button) }
+    }
+
+    /// 显式编辑既有自定义工具栏按钮（携带打开编辑框时的基准快照），防止过期编辑复活已删记录或覆盖他人更新。
+    ///
+    /// - Parameters:
+    ///   - expectedBase: 打开编辑框时冻结的原始按钮快照。
+    ///   - button: 编辑后的目标按钮。
+    /// - Returns: 本次更新的持久化处置结果。
+    @discardableResult
+    func update(
+        basedOn expectedBase: CustomToolbarButton,
+        _ button: CustomToolbarButton
+    ) throws -> PersistenceDisposition {
+        try performWrite { try core.update(basedOn: expectedBase, button) }
+    }
+
+    /// 保存按钮：按当前内存快照推断新增或编辑基准；持久化异常时抛出 ``StorageCollectionError``。
     ///
     /// - Parameter button: 要保存的按钮。
-    func save(_ button: CustomToolbarButton) throws {
+    /// - Returns: 本次保存的持久化处置结果。
+    @discardableResult
+    func save(_ button: CustomToolbarButton) throws -> PersistenceDisposition {
+        try performWrite { try core.save(button) }
+    }
+
+    /// 执行工具栏按钮写操作并在冲突时重载磁盘最新列表。
+    private func performWrite(
+        _ action: () throws -> PersistenceDisposition
+    ) throws -> PersistenceDisposition {
         defer { buttons = core.buttons }
 
         do {
-            try core.save(button)
+            let disposition = try action()
+            onPersistenceDisposition?(disposition)
+            return disposition
         } catch StorageCollectionError.conflict {
-            // 已同步最新磁盘按钮列表并将冲突交由本次界面提示，消费旧离线冲突队列以便用户确认后再次保存成功。
+            // 已同步最新磁盘按钮列表并将冲突交由本次界面提示，消费旧离线冲突队列以便用户确认后再次操作。
             _ = core.reload()
             throw StorageCollectionError.conflict
         }
@@ -64,11 +102,15 @@ final class CustomToolbarButtonStore {
     /// 删除按钮；放在工具栏里的一份由各窗口随之移除；持久化异常时抛出 ``StorageCollectionError``。
     ///
     /// - Parameter id: 要删除的按钮的标识。
-    func remove(_ id: UUID) throws {
+    /// - Returns: 本次删除的持久化处置结果。
+    @discardableResult
+    func remove(_ id: UUID) throws -> PersistenceDisposition {
         defer { buttons = core.buttons }
 
         do {
-            try core.remove(id)
+            let disposition = try core.remove(id)
+            onPersistenceDisposition?(disposition)
+            return disposition
         } catch StorageCollectionError.conflict {
             _ = core.reload()
             throw StorageCollectionError.conflict

@@ -12,9 +12,9 @@ use crate::engine::bookmarks::json_nesting_depth_within;
 use crate::foundation::{DiagnosticEntry, DiagnosticField, DiagnosticLevel, emit_diagnostic};
 
 use super::ports::{
-    DataLoadState, DataMutationDecision, DataUpdateStatus, NestedDoubleMapMutator,
-    NestedStringMapMutator, PersistencePort, RawDataEntry, StructuredCollectionOp,
-    StructuredMutationDecision,
+    DataLoadState, DataMutationDecision, DataPairMutationDecision, DataUpdateStatus,
+    NestedDoubleMapMutator, NestedStringMapMutator, PersistenceDisposition, PersistencePort,
+    RawDataEntry, StructuredCollectionOp, StructuredMutationDecision,
 };
 
 pub mod migrator;
@@ -24,6 +24,9 @@ pub mod wire;
 
 #[cfg(test)]
 mod consistency_tests;
+
+#[cfg(test)]
+mod mutation_semantics_tests;
 
 #[cfg(test)]
 mod recovery_conflict_tests;
@@ -66,16 +69,61 @@ const MAX_WRITTEN_BUCKET_JSON_DEPTH: usize = 128;
 /// 单文件一致性快照读取在并发替换窗口下的最大重试次数。
 const MAX_CONSISTENT_READ_ATTEMPTS: usize = 4;
 
+/// 首次执行设置重置或全量清空时的结构化结果分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClearExecutionOutcome {
+    /// 目标范围内的全部磁盘分桶、归档与迁移状态均已彻底清理完成。
+    Succeeded,
+
+    /// 未改动任何磁盘文件即因目录锁占用或首个受阻项失败，现有存储保持原样。
+    FailedNotStarted,
+
+    /// 至少已实际删除或改动过部分磁盘文件，但后续受阻项失败，剩余文件与偏好域尚未清理。
+    FailedPartiallyCompleted,
+}
+
 /// 范围化重试挂起重置或清空操作后的结果分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClearRetryOutcome {
     /// 目标范围内的全部待清理分桶、归档与迁移状态均已彻底清理完成。
     Succeeded,
 
-    /// 因目录锁占用、文件删除 I/O 阻塞等暂时性故障尚未完成，可继续重试。
+    /// 尚未改动任何磁盘文件，因目录锁占用或文件删除 I/O 阻塞暂时失败，可继续重试。
     TransientFailure,
 
-    /// 目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    /// 部分磁盘文件已被删除，但剩余受阻项因暂时性故障尚未完成，可继续重试剩余项。
+    PartiallyCompletedFailure,
+
+    /// 尚未改动任何磁盘文件，目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    Conflicted,
+
+    /// 部分磁盘文件已被删除，且剩余目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证。
+    PartiallyCompletedConflicted,
+}
+
+/// 单文件删除结果：严格区分实际删除、原本不存在与删除失败。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoveFileOutcome {
+    /// 文件原本存在且本次成功从磁盘删除。
+    Removed,
+
+    /// 文件原本不存在（未产生实际磁盘变更）。
+    NotFound,
+
+    /// 文件删除失败（I/O 错误、权限不足或被非空目录阻塞）。
+    Failed,
+}
+
+/// 冲刷本地挂起持久化写入队列后的结构化结果分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PersistenceFlushOutcome {
+    /// 全部挂起写入均已成功落盘或队列本就为空。
+    Succeeded,
+
+    /// 因目录锁占用或磁盘 I/O 等暂时性故障未能完成落盘，可稍后重试。
+    TransientFailure,
+
+    /// 检测到不可自动合并的并发冲突，需核对最新数据后再试。
     Conflicted,
 }
 
@@ -183,9 +231,9 @@ enum ConsistentFileSnapshot {
     IoError(String),
 }
 
-/// 单个分桶延迟清理操作在发起时刻捕获的磁盘时间线基准状态机。
+/// 单个分桶延迟清理操作在发起时刻捕获的磁盘时间线基准分类。
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum PendingBucketClear {
+enum PendingClearBaseline {
     /// 请求清理时刻磁盘确认不存在该分桶文件。
     ConfirmedAbsent,
 
@@ -205,10 +253,52 @@ enum PendingBucketClear {
     Conflicted,
 }
 
-/// `clear_all()` 延迟清理归档与 `.migration-pending.json` 在发起时刻捕获的磁盘时间线基准状态机。
+/// 清理发起前保存的单分桶待写状态快照，用于在清理取消时按原基线精确恢复。
+#[derive(Debug, Clone, Default)]
+struct SavedBucketPendingState {
+    /// 清理前已排队的整键待写操作（严格保留原始磁盘基线）。
+    pending_writes: BTreeMap<String, PendingWrite>,
+
+    /// 清理前已排队的细粒度集合 / 字典增量操作（严格保留原始磁盘基线）。
+    pending_collection_ops: BTreeMap<String, PendingCollectionOps>,
+
+    /// 清理前已排队的结构化业务集合待重放队列。
+    pending_structured_ops: BTreeMap<String, PendingStructuredQueue>,
+
+    /// 清理前记录的各键首次失败前原始磁盘基线。
+    pending_disk_bases: BTreeMap<String, Option<MemoryValue>>,
+}
+
+/// 单个分桶的挂起清理意图：保存清理时间线基准、发起时刻可读磁盘快照与清理前已排队的待写状态。
+#[derive(Debug, Clone)]
+struct PendingBucketClear {
+    /// 用于核对磁盘是否被并发修改的时间线基准状态机。
+    baseline: PendingClearBaseline,
+
+    /// 清理发起时刻磁盘分桶的可读键值对快照，用于在取消时仅为 “清理挂起期间的新写操作” 修正基线。
+    clear_time_disk_entries: Option<BTreeMap<String, MemoryValue>>,
+
+    /// 清理发起前已排队的待写操作（严格保留原本的 `base`，取消时按原基准校验恢复）。
+    pre_clear_pending: SavedBucketPendingState,
+}
+
+/// 清理发起前保存的未迁移阶段旧源屏蔽与待写队列状态。
+#[derive(Debug, Clone)]
+struct SavedMigrationPendingState {
+    /// 清理前已排队的 `.migration-pending.json` 增量操作。
+    pending_migration_ops: Vec<PendingMigrationOp>,
+
+    /// 清理前的非用户数据旧源屏蔽标志。
+    legacy_settings_suppressed: bool,
+
+    /// 清理前的全量旧源屏蔽标志。
+    legacy_all_suppressed: bool,
+}
+
+/// `clear_all()` 延迟清理 `Activity/` / `Baselines/` 归档在发起时刻捕获的磁盘时间线基准状态机。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingArchiveClear {
-    /// 请求清空时刻 `Activity/*.json`、`Baselines/*.json` 与 `.migration-pending.json` 的精确清单。
+    /// 请求清空时刻 `Activity/*.json` 与 `Baselines/*.json` 的精确清单。
     MatchingFiles {
         /// 路径到 `(文件指纹, 原始字节)` 的映射；空映射代表当时确认无任何待删归档文件。
         files: BTreeMap<PathBuf, (BucketFileStamp, Vec<u8>)>,
@@ -240,6 +330,9 @@ enum PendingWriteOp {
     /// 写入指定键值。
     Set(MemoryValue),
 
+    /// 按单调递增语义推进日期时间戳，重放时保留较大时间戳绝不倒退。
+    MaxDate(f64),
+
     /// 删除指定键。
     Remove,
 }
@@ -265,6 +358,13 @@ type NestedStringPendingEntries = BTreeMap<
 
 /// 嵌套浮点数字典的双层单项待补偿基准与新值映射类型。
 type NestedDoublePendingEntries = BTreeMap<(String, String), (Option<f64>, Option<f64>)>;
+
+/// 延迟清理发起时刻为单个分桶采集的时间线基准与可读磁盘快照组合类型。
+type CapturedBucketClearBaseline = (
+    StorageBucket,
+    PendingClearBaseline,
+    Option<BTreeMap<String, MemoryValue>>,
+);
 
 /// 启动或刷新全部分桶时返回的加载快照。
 struct LoadedBuckets {
@@ -323,6 +423,9 @@ enum PendingMigrationOp {
 
     /// 登记 `reset_settings()` 屏蔽非用户数据旧源。
     SuppressLegacySettings,
+
+    /// 登记未迁移阶段已在磁盘实际删除的分桶，禁止在取消清理、重启或后续迁移时从旧源复活。
+    SuppressLegacyBucket(StorageBucket),
 }
 
 /// 初始迁移阶段从磁盘加载出的合并分桶映射与曾存在于磁盘的分桶集合。
@@ -363,17 +466,26 @@ struct FilePersistenceState {
     /// 重置或全量清空失败后待补偿清理的分桶及操作时刻时间线基准。
     pending_bucket_clears: HashMap<StorageBucket, PendingBucketClear>,
 
-    /// 全量清空失败后待补偿清理的 `.migration-pending.json` 与 `Activity` / `Baselines` 归档时间线基准。
+    /// 全量清空失败后待补偿清理的 `Activity` / `Baselines` 归档时间线基准。
     pending_archive_clear: Option<PendingArchiveClear>,
 
     /// 全量清空时若未成功写出 `migration.json`，置为 `true` 以便恢复后补偿写出标记。
     pending_migration_marker_write: bool,
+
+    /// 重置设置失败挂起期间是否已实际改动过磁盘文件（跨连续重试保持单调粘性，成功或取消后清零）。
+    pending_reset_partially_completed: bool,
+
+    /// 全量清空失败挂起期间是否已实际改动过磁盘文件（跨连续重试保持单调粘性，成功或取消后清零）。
+    pending_clear_all_partially_completed: bool,
 
     /// 初始迁移完成前显式删除的键集合，防止读路径或重启重试时回退到旧源复活。
     suppressed_legacy_keys: BTreeSet<String>,
 
     /// 已登记删除屏蔽的键对应的磁盘基准值，用于检测并发实例写入的新值。
     suppressed_disk_bases: BTreeMap<String, Option<PersistedValue>>,
+
+    /// 初始迁移完成前已在磁盘实际删除、不可再从旧源回退复活的分桶集合。
+    suppressed_legacy_buckets: BTreeSet<StorageBucket>,
 
     /// 初始迁移完成前调用 `reset_settings()` 后屏蔽非用户数据键的旧源回退。
     legacy_settings_suppressed: bool,
@@ -383,6 +495,9 @@ struct FilePersistenceState {
 
     /// 因目录锁或写盘失败而尚未合并落盘到 `.migration-pending.json` 的增量操作队列。
     pending_migration_ops: Vec<PendingMigrationOp>,
+
+    /// 清理失败挂起前保存的未迁移旧源屏蔽与待写队列状态，取消清理时恢复。
+    saved_migration_pending_for_clear: Option<SavedMigrationPendingState>,
 
     /// 已校验通过的磁盘迁移版本号（`0` 表示尚未完成初始迁移，`1` 表示待 v2 补偿迁移，`>= 2` 表示最新）。
     completed_migration_version: u32,
@@ -417,6 +532,13 @@ impl FilePersistenceState {
     /// 返回指定分桶当前的代次计数。
     fn bucket_epoch(&self, bucket: StorageBucket) -> u64 {
         self.bucket_epochs[bucket.index()]
+    }
+
+    /// 判断当前是否仍有任意挂起的重置或清空操作尚未彻底完成。
+    fn has_any_pending_clear(&self) -> bool {
+        !self.pending_bucket_clears.is_empty()
+            || self.pending_archive_clear.is_some()
+            || self.pending_migration_marker_write
     }
 }
 
@@ -500,12 +622,11 @@ impl FilePersistence {
         } = load_all_buckets_by_paths(&bucket_paths);
 
         // 只要尚未确认完成初始迁移（即便 `migration.json` 当前不可读），仍必须加载已落盘的待处理删除状态。
-        let (suppressed_legacy_keys, suppressed_disk_bases, legacy_settings_suppressed) =
-            if completed_migration_version == 0 {
-                load_migration_pending_from_disk(&migration_pending_path)
-            } else {
-                (BTreeSet::new(), BTreeMap::new(), false)
-            };
+        let pending_state = if completed_migration_version == 0 {
+            load_migration_pending_from_disk(&migration_pending_path)
+        } else {
+            MigrationPendingState::default()
+        };
 
         let effective_legacy = if completed_migration_version >= MIGRATION_VERSION {
             None
@@ -542,11 +663,15 @@ impl FilePersistence {
                 pending_bucket_clears: HashMap::new(),
                 pending_archive_clear: None,
                 pending_migration_marker_write: false,
-                suppressed_legacy_keys,
-                suppressed_disk_bases,
-                legacy_settings_suppressed,
+                pending_reset_partially_completed: false,
+                pending_clear_all_partially_completed: false,
+                suppressed_legacy_keys: pending_state.suppressed_legacy_keys,
+                suppressed_disk_bases: pending_state.suppressed_disk_bases,
+                suppressed_legacy_buckets: pending_state.suppressed_legacy_buckets,
+                legacy_settings_suppressed: pending_state.legacy_settings_suppressed,
                 legacy_all_suppressed: false,
                 pending_migration_ops: Vec::new(),
+                saved_migration_pending_for_clear: None,
                 completed_migration_version,
                 migration_marker_stamp,
                 migration_marker_unreadable,
@@ -670,14 +795,27 @@ impl FilePersistence {
                 ))
     }
 
+    /// 返回目标清理范围在挂起期间是否已实际删除或改动过磁盘文件（跨连续重试保持单调粘性）。
+    pub fn has_partially_completed_pending_clear(&self, keeping_data: bool) -> bool {
+        let guard = self.state.lock().expect("file persistence lock poisoned");
+
+        if keeping_data {
+            guard.pending_reset_partially_completed
+        } else {
+            guard.pending_clear_all_partially_completed || guard.pending_reset_partially_completed
+        }
+    }
+
     /// 按重置（`keeping_data = true`）或清空（`keeping_data = false`）范围重试挂起清理，
-    /// 隔离无关分桶的挂起冲突并精确区分暂时性失败与基准偏离冲突。
+    /// 先预检范围内全部待清理分桶与归档时间线基准（发现任意冲突时绝不部分删除其他分桶），
+    /// 并精确区分完全未执行、部分完成与并发基准偏离冲突。
     pub fn retry_pending_clears(&self, keeping_data: bool) -> ClearRetryOutcome {
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
             let mut any_conflicted = false;
-            let mut any_transient_failure = false;
+            let mut matched_buckets = Vec::new();
 
+            // 阶段 1：先只读核对目标范围内全部待清理分桶与归档的磁盘时间线基准，发现任意冲突时不删除任何分桶。
             for bucket in StorageBucket::ALL {
                 if keeping_data && bucket.is_user_data() {
                     continue;
@@ -696,19 +834,53 @@ impl FilePersistence {
                     }
 
                     PendingClearEvaluation::BaselineMatched => {
-                        if !self.flush_single_bucket_pending_locked(&mut guard, bucket) {
-                            if has_conflicted_pending_clear(&guard, bucket) {
-                                any_conflicted = true;
-                            } else {
-                                any_transient_failure = true;
-                            }
-                        }
+                        matched_buckets.push(bucket);
                     }
                 }
             }
 
+            if !keeping_data && self.is_pending_archive_clear_conflicted_locked(&mut guard) {
+                any_conflicted = true;
+            }
+
+            let partially_completed_before = if keeping_data {
+                guard.pending_reset_partially_completed
+            } else {
+                guard.pending_clear_all_partially_completed
+                    || guard.pending_reset_partially_completed
+            };
+
+            if any_conflicted {
+                return if partially_completed_before {
+                    ClearRetryOutcome::PartiallyCompletedConflicted
+                } else {
+                    ClearRetryOutcome::Conflicted
+                };
+            }
+
+            // 阶段 2：范围内全部基准严格匹配后再逐项执行清理。
+            let mut any_transient_failure = false;
+            let mut removed_buckets = BTreeSet::new();
+
+            for bucket in matched_buckets {
+                let existed_before = self.bucket_path_ref(bucket).exists();
+
+                if !self.flush_single_bucket_pending_locked(&mut guard, bucket) {
+                    if has_conflicted_pending_clear(&guard, bucket) {
+                        any_conflicted = true;
+                    } else {
+                        any_transient_failure = true;
+                    }
+                } else if existed_before {
+                    mark_clear_partially_completed_locked(&mut guard, keeping_data, bucket);
+                    removed_buckets.insert(bucket);
+                }
+            }
+
             if keeping_data {
-                if guard.completed_migration_version == 0
+                if !any_conflicted
+                    && !any_transient_failure
+                    && guard.completed_migration_version == 0
                     && guard
                         .pending_migration_ops
                         .iter()
@@ -725,13 +897,7 @@ impl FilePersistence {
                     }
                 }
             } else {
-                if matches!(
-                    guard.pending_archive_clear,
-                    Some(PendingArchiveClear::Conflicted | PendingArchiveClear::Unverifiable)
-                ) {
-                    guard.pending_archive_clear = Some(PendingArchiveClear::Conflicted);
-                    any_conflicted = true;
-                } else if !any_conflicted && guard.pending_bucket_clears.is_empty() {
+                if !any_conflicted && guard.pending_bucket_clears.is_empty() {
                     self.flush_pending_archive_clear_locked(&mut guard);
 
                     match guard.pending_archive_clear {
@@ -760,16 +926,49 @@ impl FilePersistence {
                     if guard.pending_migration_marker_write {
                         any_transient_failure = true;
                     } else {
-                        finalize_completed_clear_all_locked(&mut guard);
+                        self.finalize_completed_clear_all_locked(&mut guard);
                     }
                 }
             }
 
-            if any_conflicted {
-                ClearRetryOutcome::Conflicted
-            } else if any_transient_failure {
-                ClearRetryOutcome::TransientFailure
+            if (any_conflicted || any_transient_failure)
+                && guard.completed_migration_version == 0
+                && !removed_buckets.is_empty()
+            {
+                self.persist_suppressed_legacy_buckets_locked(&mut guard, &removed_buckets);
+            }
+
+            let partially_completed = if keeping_data {
+                guard.pending_reset_partially_completed
             } else {
+                guard.pending_clear_all_partially_completed
+                    || guard.pending_reset_partially_completed
+            };
+
+            if any_conflicted {
+                if partially_completed {
+                    ClearRetryOutcome::PartiallyCompletedConflicted
+                } else {
+                    ClearRetryOutcome::Conflicted
+                }
+            } else if any_transient_failure {
+                if partially_completed {
+                    ClearRetryOutcome::PartiallyCompletedFailure
+                } else {
+                    ClearRetryOutcome::TransientFailure
+                }
+            } else {
+                if keeping_data {
+                    guard.pending_reset_partially_completed = false;
+                } else {
+                    guard.pending_reset_partially_completed = false;
+                    guard.pending_clear_all_partially_completed = false;
+                }
+
+                if !guard.has_any_pending_clear() {
+                    guard.saved_migration_pending_for_clear = None;
+                }
+
                 ClearRetryOutcome::Succeeded
             }
         });
@@ -779,33 +978,120 @@ impl FilePersistence {
 
             Err(err) => {
                 emit_write_failure(&sanitize_io_reason(&err), &self.application_support_dir);
-                ClearRetryOutcome::TransientFailure
+
+                if self.has_partially_completed_pending_clear(keeping_data) {
+                    ClearRetryOutcome::PartiallyCompletedFailure
+                } else {
+                    ClearRetryOutcome::TransientFailure
+                }
             }
         }
     }
 
-    /// 放弃因锁占用、文件阻塞或并发冲突而挂起的重置 / 清空操作，并从当前实际磁盘重新加载受影响分桶到内存，
-    /// 若清理挂起期间已有本地离线写入，将其叠加在真实磁盘底板之上并修正基线，同时恢复未迁移旧源回退。
-    pub fn cancel_pending_clears(&self) {
-        let (affected_buckets, needs_pending_reload) = {
-            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+    /// 只读预检挂起的归档清理基准是否已偏离磁盘现况（出现并发新增归档或内容变更时标记为 `Conflicted` 并返回 `true`）。
+    fn is_pending_archive_clear_conflicted_locked(&self, guard: &mut FilePersistenceState) -> bool {
+        let Some(pending) = guard.pending_archive_clear.clone() else {
+            return false;
+        };
 
-            let buckets: Vec<StorageBucket> = guard.pending_bucket_clears.keys().copied().collect();
-            guard.pending_bucket_clears.clear();
-            guard.pending_archive_clear = None;
-            guard.pending_migration_marker_write = false;
-            guard.legacy_all_suppressed = false;
-            guard
-                .pending_migration_ops
-                .retain(|op| !matches!(op, PendingMigrationOp::SuppressLegacySettings));
+        let expected_files = match pending {
+            PendingArchiveClear::Conflicted => return true,
 
-            let needs_disk_check = guard.completed_migration_version == 0;
-
-            if !needs_disk_check {
-                guard.legacy_settings_suppressed = false;
+            PendingArchiveClear::Unverifiable => {
+                guard.pending_archive_clear = Some(PendingArchiveClear::Conflicted);
+                return true;
             }
 
-            (buckets, needs_disk_check)
+            PendingArchiveClear::MatchingFiles { files } => files,
+        };
+
+        let current_snapshot = capture_archive_clear_baseline(&self.application_support_dir);
+
+        let current_files = match current_snapshot {
+            PendingArchiveClear::MatchingFiles { files } => files,
+
+            PendingArchiveClear::Unverifiable | PendingArchiveClear::Conflicted => {
+                guard.pending_archive_clear = Some(PendingArchiveClear::Conflicted);
+                return true;
+            }
+        };
+
+        for (path, (cur_stamp, cur_bytes)) in &current_files {
+            match expected_files.get(path) {
+                Some((exp_stamp, exp_bytes))
+                    if exp_stamp == cur_stamp && exp_bytes == cur_bytes => {}
+
+                _ => {
+                    guard.pending_archive_clear = Some(PendingArchiveClear::Conflicted);
+                    return true;
+                }
+            }
+        }
+
+        false
+    }
+
+    /// 放弃因锁占用、文件阻塞或并发冲突而挂起的重置 / 清空操作，并从当前实际磁盘重新加载受影响分桶到内存，
+    /// 按三阶段时间线隔离合并恢复清理前已排队的操作（严格保留原基准）与清理挂起期间的新写入（基于清理发起时刻磁盘快照修正基准），
+    /// 并对照当前真实磁盘状态精确检验冲突，同时恢复未迁移旧源回退与屏蔽队列。
+    pub fn cancel_pending_clears(&self) {
+        let (affected_buckets, needs_pending_reload, preserved_suppressed_buckets) = {
+            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            let cancelled_clears: Vec<(StorageBucket, PendingBucketClear)> =
+                guard.pending_bucket_clears.drain().collect();
+            let mut buckets = Vec::with_capacity(cancelled_clears.len());
+
+            for (bucket, cancelled) in cancelled_clears {
+                buckets.push(bucket);
+
+                // 取出清理挂起期间新产生的待写操作，仅使用清理发起时刻的磁盘快照修正其空白基线。
+                let mut during_clear = take_bucket_pending_state(&mut guard, bucket);
+
+                if let Some(clear_disk) = cancelled.clear_time_disk_entries.as_ref() {
+                    rebase_pending_state_against_snapshot(&mut during_clear, clear_disk);
+                }
+
+                // 将清理前已排队操作与清理挂起期间的新操作按时间顺序合并后写回待补偿队列。
+                let mut combined = cancelled.pre_clear_pending;
+                combined.merge_later(during_clear);
+                restore_bucket_pending_state(&mut guard, bucket, combined);
+            }
+
+            guard.pending_archive_clear = None;
+            guard.pending_migration_marker_write = false;
+            guard.pending_reset_partially_completed = false;
+            guard.pending_clear_all_partially_completed = false;
+
+            let during_clear_migration_ops: Vec<PendingMigrationOp> =
+                std::mem::take(&mut guard.pending_migration_ops)
+                    .into_iter()
+                    .filter(|op| !matches!(op, PendingMigrationOp::SuppressLegacySettings))
+                    .collect();
+
+            if let Some(saved_migration) = guard.saved_migration_pending_for_clear.take() {
+                guard.pending_migration_ops = saved_migration.pending_migration_ops;
+                guard
+                    .pending_migration_ops
+                    .extend(during_clear_migration_ops);
+                guard.legacy_settings_suppressed = saved_migration.legacy_settings_suppressed;
+                guard.legacy_all_suppressed = saved_migration.legacy_all_suppressed;
+            } else {
+                guard.pending_migration_ops = during_clear_migration_ops;
+                guard.legacy_all_suppressed = false;
+            }
+
+            let needs_disk_check = guard.completed_migration_version == 0;
+            let preserved_buckets = if needs_disk_check {
+                guard.suppressed_legacy_buckets.clone()
+            } else {
+                guard.legacy_settings_suppressed = false;
+                guard.legacy_all_suppressed = false;
+                guard.suppressed_legacy_buckets.clear();
+                BTreeSet::new()
+            };
+
+            (buckets, needs_disk_check, preserved_buckets)
         };
 
         // 若尚未完成初始迁移，从磁盘完整重读 `.migration-pending.json` 恢复已落盘的旧源屏蔽基线。
@@ -817,7 +1103,7 @@ impl FilePersistence {
             None
         };
 
-        // 逐个受影响分桶从磁盘一致性重读，再把取消前挂起的本地待写操作叠加回磁盘底板之上。
+        // 逐个受影响分桶从磁盘一致性重读，再对照真实磁盘校验并叠加已恢复的待写操作，严禁篡改原基线覆盖并发新写入。
         for bucket in affected_buckets {
             let path = self.bucket_path_ref(bucket);
 
@@ -851,7 +1137,11 @@ impl FilePersistence {
                             _ => BTreeMap::new(),
                         };
 
-                        rebase_and_overlay_bucket_pending(&mut guard, bucket, &mut merged);
+                        validate_and_overlay_bucket_pending_on_cancel(
+                            &mut guard,
+                            bucket,
+                            &mut merged,
+                        );
 
                         if merged.is_empty() {
                             guard.buckets.remove(&bucket);
@@ -865,11 +1155,15 @@ impl FilePersistence {
             }
         }
 
-        if let Some((disk_keys, disk_bases, disk_settings_suppressed)) = disk_pending_state {
+        if let Some(disk_state) = disk_pending_state {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
-            guard.suppressed_legacy_keys = disk_keys;
-            guard.suppressed_disk_bases = disk_bases;
-            guard.legacy_settings_suppressed = disk_settings_suppressed;
+            guard.suppressed_legacy_keys = disk_state.suppressed_legacy_keys;
+            guard.suppressed_disk_bases = disk_state.suppressed_disk_bases;
+            guard.legacy_settings_suppressed = disk_state.legacy_settings_suppressed;
+            guard.suppressed_legacy_buckets = disk_state.suppressed_legacy_buckets;
+            guard
+                .suppressed_legacy_buckets
+                .extend(preserved_suppressed_buckets);
 
             for op in guard.pending_migration_ops.clone() {
                 match op {
@@ -886,13 +1180,18 @@ impl FilePersistence {
                     PendingMigrationOp::SuppressLegacySettings => {
                         guard.legacy_settings_suppressed = true;
                     }
+
+                    PendingMigrationOp::SuppressLegacyBucket(bucket) => {
+                        guard.suppressed_legacy_buckets.insert(bucket);
+                    }
                 }
             }
         }
     }
 
-    /// 主动在目录锁内补偿冲刷全部挂起分桶清空、归档清空、键值、集合与结构化队列写入以及迁移屏蔽状态；全部清净返回 `true`。
-    pub fn flush_pending_writes(&self) -> bool {
+    /// 主动在目录锁内补偿冲刷全部挂起分桶清空、归档清空、键值、集合与结构化队列写入以及迁移屏蔽状态，
+    /// 并返回区分成功、暂时失败与并发冲突的结构化冲刷结果。
+    pub fn flush_pending_writes_outcome(&self) -> PersistenceFlushOutcome {
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
@@ -930,26 +1229,74 @@ impl FilePersistence {
             }
 
             self.flush_pending_migration_marker_locked(&mut guard);
-            finalize_completed_clear_all_locked(&mut guard);
+            self.finalize_completed_clear_all_locked(&mut guard);
 
-            all_ok
+            if guard.completed_migration_version == 0
+                && !guard.suppressed_legacy_buckets.is_empty()
+                && guard.has_any_pending_clear()
+            {
+                let suppressed = guard.suppressed_legacy_buckets.clone();
+                self.persist_suppressed_legacy_buckets_locked(&mut guard, &suppressed);
+            }
+
+            if !guard.has_any_pending_clear() {
+                guard.saved_migration_pending_for_clear = None;
+            }
+
+            let any_conflicted = guard
+                .pending_bucket_clears
+                .values()
+                .any(|clear| matches!(clear.baseline, PendingClearBaseline::Conflicted))
+                || matches!(
+                    guard.pending_archive_clear,
+                    Some(PendingArchiveClear::Conflicted)
+                )
+                || guard
+                    .pending_structured_ops
+                    .values()
+                    .any(|map| map.values().any(|queue| queue.has_conflict));
+
+            if any_conflicted {
+                return PersistenceFlushOutcome::Conflicted;
+            }
+
+            let fully_clean = all_ok
                 && guard.pending_bucket_clears.is_empty()
                 && guard.pending_archive_clear.is_none()
+                && guard.pending_writes.values().all(BTreeMap::is_empty)
+                && guard
+                    .pending_collection_ops
+                    .values()
+                    .all(BTreeMap::is_empty)
                 && guard
                     .pending_structured_ops
                     .values()
                     .all(|map| map.values().all(PendingStructuredQueue::is_empty))
-                && !guard.pending_migration_marker_write
+                && guard.pending_migration_ops.is_empty()
+                && !guard.pending_migration_marker_write;
+
+            if fully_clean {
+                guard.pending_reset_partially_completed = false;
+                guard.pending_clear_all_partially_completed = false;
+                PersistenceFlushOutcome::Succeeded
+            } else {
+                PersistenceFlushOutcome::TransientFailure
+            }
         });
 
         match locked {
-            Ok(succeeded) => succeeded,
+            Ok(outcome) => outcome,
 
             Err(err) => {
                 emit_write_failure(&sanitize_io_reason(&err), &self.application_support_dir);
-                false
+                PersistenceFlushOutcome::TransientFailure
             }
         }
+    }
+
+    /// 主动在目录锁内补偿冲刷全部挂起分桶清空、归档清空、键值、集合与结构化队列写入以及迁移屏蔽状态；全部清净返回 `true`。
+    pub fn flush_pending_writes(&self) -> bool {
+        self.flush_pending_writes_outcome() == PersistenceFlushOutcome::Succeeded
     }
 
     /// 返回当前是否已完成存量数据迁移。
@@ -1124,7 +1471,9 @@ impl FilePersistence {
         guard.legacy_all_suppressed = false;
         guard.suppressed_legacy_keys.clear();
         guard.suppressed_disk_bases.clear();
+        guard.suppressed_legacy_buckets.clear();
         guard.pending_migration_ops.clear();
+        guard.saved_migration_pending_for_clear = None;
         guard.legacy_settings_suppressed = false;
         self.mark_migration_completed_fast(version);
         let _ = remove_file_with_status(self.migration_pending_path_ref());
@@ -1334,7 +1683,9 @@ impl FilePersistence {
         guard.legacy_all_suppressed = false;
         guard.suppressed_legacy_keys.clear();
         guard.suppressed_disk_bases.clear();
+        guard.suppressed_legacy_buckets.clear();
         guard.pending_migration_ops.clear();
+        guard.saved_migration_pending_for_clear = None;
         guard.legacy_settings_suppressed = false;
         self.mark_migration_completed_fast(MIGRATION_VERSION);
         let _ = remove_file_with_status(self.migration_pending_path_ref());
@@ -1353,8 +1704,12 @@ impl FilePersistence {
         }
 
         let pending_path = self.migration_pending_path_ref();
-        let (mut effective_suppressed, mut effective_disk_bases, mut effective_settings_suppressed) =
-            load_migration_pending_from_disk(pending_path);
+        let disk_pending = load_migration_pending_from_disk(pending_path);
+        let mut effective_suppressed = disk_pending.suppressed_legacy_keys;
+        let mut effective_disk_bases = disk_pending.suppressed_disk_bases;
+        let mut effective_settings_suppressed = disk_pending.legacy_settings_suppressed;
+        let mut effective_suppressed_buckets = disk_pending.suppressed_legacy_buckets;
+        effective_suppressed_buckets.extend(guard.suppressed_legacy_buckets.iter().copied());
 
         let Some(MigrationDiskLoad {
             mut merged_buckets,
@@ -1370,6 +1725,7 @@ impl FilePersistence {
             &mut effective_suppressed,
             &mut effective_disk_bases,
             &mut effective_settings_suppressed,
+            &mut effective_suppressed_buckets,
         );
 
         merge_legacy_snapshot_into_buckets(
@@ -1377,6 +1733,7 @@ impl FilePersistence {
             extracted,
             &effective_suppressed,
             effective_settings_suppressed,
+            &effective_suppressed_buckets,
         );
 
         if !self.persist_and_verify_migration_buckets(&merged_buckets, &existed_on_disk) {
@@ -1528,7 +1885,7 @@ impl FilePersistence {
         guard.pending_disk_bases.clear();
         guard
             .pending_bucket_clears
-            .retain(|_, clear| matches!(clear, PendingBucketClear::Conflicted));
+            .retain(|_, clear| matches!(clear.baseline, PendingClearBaseline::Conflicted));
 
         for (bucket, plan) in structured_plans {
             commit_structured_replay_plan(guard, bucket, plan);
@@ -1543,87 +1900,181 @@ impl FilePersistence {
         guard.legacy_all_suppressed = false;
         guard.suppressed_legacy_keys.clear();
         guard.suppressed_disk_bases.clear();
+        guard.suppressed_legacy_buckets.clear();
         guard.pending_migration_ops.clear();
+        guard.saved_migration_pending_for_clear = None;
         guard.legacy_settings_suppressed = false;
         self.mark_migration_completed_fast(MIGRATION_VERSION);
         let _ = remove_file_with_status(pending_path);
     }
 
-    /// 清空全部非用户数据分桶（`settings.json` 与 `repository-state.json`），完整保留 5 个用户数据分桶与 `migration.json`；全部清理成功返回 `true`。
-    pub fn reset_settings(&self) -> bool {
+    /// 清空全部非用户数据分桶（`settings.json` 与 `repository-state.json`），完整保留 5 个用户数据分桶与 `migration.json`，
+    /// 并返回精确区分全部成功、完全未执行与部分完成的结构化结果。
+    pub fn reset_settings_outcome(&self) -> ClearExecutionOutcome {
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            if guard.completed_migration_version < MIGRATION_VERSION
+                && guard.saved_migration_pending_for_clear.is_none()
+            {
+                guard.saved_migration_pending_for_clear = Some(SavedMigrationPendingState {
+                    pending_migration_ops: guard.pending_migration_ops.clone(),
+                    legacy_settings_suppressed: guard.legacy_settings_suppressed,
+                    legacy_all_suppressed: guard.legacy_all_suppressed,
+                });
+            }
+
             let mut all_ok = true;
+            let mut did_modify_disk = guard.pending_reset_partially_completed;
+            let mut removed_buckets = BTreeSet::new();
+            let mut deferred_not_found_clears = Vec::new();
 
             for bucket in StorageBucket::ALL {
                 if bucket.is_user_data() {
                     continue;
                 }
 
+                let current_pending = take_bucket_pending_state(&mut guard, bucket);
+                let previous_clear = guard.pending_bucket_clears.remove(&bucket);
+
                 guard.buckets.remove(&bucket);
                 guard.unreadable_buckets.remove(&bucket);
-                guard.pending_writes.remove(&bucket);
-                guard.pending_collection_ops.remove(&bucket);
-                guard.pending_structured_ops.remove(&bucket);
-                guard.pending_disk_bases.remove(&bucket);
                 guard.bump_bucket_epoch(bucket);
 
                 let path = self.bucket_path_ref(bucket);
 
-                if remove_file_with_status(path) {
-                    guard.pending_bucket_clears.remove(&bucket);
-                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
-                } else {
-                    guard
-                        .pending_bucket_clears
-                        .insert(bucket, capture_bucket_clear_baseline(path));
-                    all_ok = false;
+                match remove_file_with_outcome(path) {
+                    RemoveFileOutcome::Removed => {
+                        did_modify_disk = true;
+                        removed_buckets.insert(bucket);
+                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
+                    }
+
+                    RemoveFileOutcome::NotFound => {
+                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
+
+                        // 磁盘尚无该分桶但内存已有清理前排队操作时暂存，若后续步骤失败并取消可完整恢复。
+                        if !current_pending.is_empty() || previous_clear.is_some() {
+                            let pending_clear = build_pending_bucket_clear(
+                                PendingClearBaseline::ConfirmedAbsent,
+                                None,
+                                previous_clear,
+                                current_pending,
+                            );
+                            deferred_not_found_clears.push((bucket, pending_clear));
+                        }
+                    }
+
+                    RemoveFileOutcome::Failed => {
+                        let (baseline, clear_time_disk_entries) =
+                            capture_bucket_clear_baseline(path);
+                        let pending_clear = build_pending_bucket_clear(
+                            baseline,
+                            clear_time_disk_entries,
+                            previous_clear,
+                            current_pending,
+                        );
+                        guard.pending_bucket_clears.insert(bucket, pending_clear);
+                        all_ok = false;
+                    }
                 }
             }
 
             guard.legacy_settings_suppressed = true;
 
-            if guard.completed_migration_version == 0
-                && !self.mutate_migration_pending_locked(
-                    &mut guard,
-                    Some(PendingMigrationOp::SuppressLegacySettings),
-                    None,
-                )
-            {
-                all_ok = false;
+            if guard.completed_migration_version == 0 {
+                if all_ok {
+                    if self.mutate_migration_pending_locked(
+                        &mut guard,
+                        Some(PendingMigrationOp::SuppressLegacySettings),
+                        None,
+                    ) {
+                        did_modify_disk = true;
+                    } else {
+                        all_ok = false;
+                    }
+                } else {
+                    // 目标分桶尚未全部删净时，绝不提前把 `legacy_settings_suppressed = true` 写入磁盘 `.migration-pending.json`；
+                    // 仅对已在磁盘实际删除的分桶持久化分桶级屏蔽，并在内存排队 `SuppressLegacySettings` 供重试提交或取消恢复。
+                    if !removed_buckets.is_empty() {
+                        self.persist_suppressed_legacy_buckets_locked(&mut guard, &removed_buckets);
+                    }
+
+                    if !guard
+                        .pending_migration_ops
+                        .iter()
+                        .any(|op| matches!(op, PendingMigrationOp::SuppressLegacySettings))
+                    {
+                        guard
+                            .pending_migration_ops
+                            .push(PendingMigrationOp::SuppressLegacySettings);
+                    }
+                }
             }
 
-            all_ok
+            if all_ok {
+                if !guard.has_any_pending_clear() {
+                    guard.saved_migration_pending_for_clear = None;
+                }
+
+                guard.pending_reset_partially_completed = false;
+                ClearExecutionOutcome::Succeeded
+            } else {
+                for (bucket, pending_clear) in deferred_not_found_clears {
+                    guard.pending_bucket_clears.insert(bucket, pending_clear);
+                }
+
+                if did_modify_disk {
+                    guard.pending_reset_partially_completed = true;
+                    ClearExecutionOutcome::FailedPartiallyCompleted
+                } else {
+                    ClearExecutionOutcome::FailedNotStarted
+                }
+            }
         });
 
         match locked {
-            Ok(succeeded) => succeeded,
+            Ok(outcome) => outcome,
 
             Err(err) => {
                 emit_write_failure(&sanitize_io_reason(&err), &self.application_support_dir);
 
-                // 在获取主状态锁前为全部目标非用户数据分桶捕获此刻的磁盘时间线基准。
-                let baselines: Vec<(StorageBucket, PendingBucketClear)> = StorageBucket::ALL
+                // 在获取主状态锁前为全部目标非用户数据分桶捕获此刻的磁盘时间线基准与可读磁盘快照。
+                let baselines: Vec<CapturedBucketClearBaseline> = StorageBucket::ALL
                     .into_iter()
                     .filter(|bucket| !bucket.is_user_data())
                     .map(|bucket| {
-                        (
-                            bucket,
-                            capture_bucket_clear_baseline(self.bucket_path_ref(bucket)),
-                        )
+                        let (baseline, snapshot) =
+                            capture_bucket_clear_baseline(self.bucket_path_ref(bucket));
+                        (bucket, baseline, snapshot)
                     })
                     .collect();
 
                 let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
-                for (bucket, baseline) in baselines {
+                if guard.completed_migration_version < MIGRATION_VERSION
+                    && guard.saved_migration_pending_for_clear.is_none()
+                {
+                    guard.saved_migration_pending_for_clear = Some(SavedMigrationPendingState {
+                        pending_migration_ops: guard.pending_migration_ops.clone(),
+                        legacy_settings_suppressed: guard.legacy_settings_suppressed,
+                        legacy_all_suppressed: guard.legacy_all_suppressed,
+                    });
+                }
+
+                for (bucket, baseline, clear_time_disk_entries) in baselines {
+                    let current_pending = take_bucket_pending_state(&mut guard, bucket);
+                    let previous_clear = guard.pending_bucket_clears.remove(&bucket);
+                    let pending_clear = build_pending_bucket_clear(
+                        baseline,
+                        clear_time_disk_entries,
+                        previous_clear,
+                        current_pending,
+                    );
+
                     guard.buckets.remove(&bucket);
                     guard.unreadable_buckets.remove(&bucket);
-                    guard.pending_writes.remove(&bucket);
-                    guard.pending_collection_ops.remove(&bucket);
-                    guard.pending_structured_ops.remove(&bucket);
-                    guard.pending_disk_bases.remove(&bucket);
-                    guard.pending_bucket_clears.insert(bucket, baseline);
+                    guard.pending_bucket_clears.insert(bucket, pending_clear);
                     guard.bump_bucket_epoch(bucket);
                 }
 
@@ -1635,47 +2086,106 @@ impl FilePersistence {
                         .push(PendingMigrationOp::SuppressLegacySettings);
                 }
 
-                false
+                if guard.pending_reset_partially_completed {
+                    ClearExecutionOutcome::FailedPartiallyCompleted
+                } else {
+                    ClearExecutionOutcome::FailedNotStarted
+                }
             }
         }
     }
 
-    /// 清空全部 7 个分桶、移除对应磁盘文件与 `Activity/` / `Baselines/` 下的 `.json` 归档，保留 `Themes/` 与 `migration.json`，并解绑旧源回退；全部清理成功返回 `true`。
-    pub fn clear_all(&self) -> bool {
+    /// 清空全部非用户数据分桶（`settings.json` 与 `repository-state.json`），完整保留 5 个用户数据分桶与 `migration.json`；全部清理成功返回 `true`。
+    pub fn reset_settings(&self) -> bool {
+        self.reset_settings_outcome() == ClearExecutionOutcome::Succeeded
+    }
+
+    /// 清空全部 7 个分桶、移除对应磁盘文件与 `Activity/` / `Baselines/` 下的 `.json` 归档，保留 `Themes/` 与 `migration.json`，
+    /// 解绑旧源回退，并返回精确区分全部成功、完全未执行与部分完成的结构化结果。
+    pub fn clear_all_outcome(&self) -> ClearExecutionOutcome {
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            if guard.completed_migration_version < MIGRATION_VERSION
+                && guard.saved_migration_pending_for_clear.is_none()
+            {
+                guard.saved_migration_pending_for_clear = Some(SavedMigrationPendingState {
+                    pending_migration_ops: guard.pending_migration_ops.clone(),
+                    legacy_settings_suppressed: guard.legacy_settings_suppressed,
+                    legacy_all_suppressed: guard.legacy_all_suppressed,
+                });
+            }
+
             let mut all_ok = true;
+            let mut did_modify_disk = guard.pending_clear_all_partially_completed
+                || guard.pending_reset_partially_completed;
+            let mut did_modify_settings = guard.pending_reset_partially_completed;
+            let mut removed_buckets = BTreeSet::new();
+            let mut deferred_not_found_clears = Vec::new();
 
             for bucket in StorageBucket::ALL {
+                let current_pending = take_bucket_pending_state(&mut guard, bucket);
+                let previous_clear = guard.pending_bucket_clears.remove(&bucket);
+
                 guard.buckets.remove(&bucket);
                 guard.unreadable_buckets.remove(&bucket);
-                guard.pending_writes.remove(&bucket);
-                guard.pending_collection_ops.remove(&bucket);
-                guard.pending_structured_ops.remove(&bucket);
-                guard.pending_disk_bases.remove(&bucket);
                 guard.bump_bucket_epoch(bucket);
 
                 let path = self.bucket_path_ref(bucket);
 
-                if remove_file_with_status(path) {
-                    guard.pending_bucket_clears.remove(&bucket);
-                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
-                } else {
-                    guard
-                        .pending_bucket_clears
-                        .insert(bucket, capture_bucket_clear_baseline(path));
-                    all_ok = false;
+                match remove_file_with_outcome(path) {
+                    RemoveFileOutcome::Removed => {
+                        did_modify_disk = true;
+                        removed_buckets.insert(bucket);
+
+                        if !bucket.is_user_data() {
+                            did_modify_settings = true;
+                        }
+
+                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
+                    }
+
+                    RemoveFileOutcome::NotFound => {
+                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
+
+                        // 磁盘尚无该分桶但内存已有清理前排队操作时暂存，若后续步骤失败并取消可完整恢复。
+                        if !current_pending.is_empty() || previous_clear.is_some() {
+                            let pending_clear = build_pending_bucket_clear(
+                                PendingClearBaseline::ConfirmedAbsent,
+                                None,
+                                previous_clear,
+                                current_pending,
+                            );
+                            deferred_not_found_clears.push((bucket, pending_clear));
+                        }
+                    }
+
+                    RemoveFileOutcome::Failed => {
+                        let (baseline, clear_time_disk_entries) =
+                            capture_bucket_clear_baseline(path);
+                        let pending_clear = build_pending_bucket_clear(
+                            baseline,
+                            clear_time_disk_entries,
+                            previous_clear,
+                            current_pending,
+                        );
+                        guard.pending_bucket_clears.insert(bucket, pending_clear);
+                        all_ok = false;
+                    }
                 }
             }
 
-            let archive_ok = self.clear_pending_and_archives_on_disk();
+            let (archive_ok, archive_modified) = self.clear_archives_on_disk_outcome();
+
+            if archive_modified {
+                did_modify_disk = true;
+            }
 
             if archive_ok {
                 guard.pending_archive_clear = None;
             } else {
                 guard.pending_archive_clear = Some(capture_archive_clear_baseline(
                     &self.application_support_dir,
-                    self.migration_pending_path_ref(),
                 ));
                 all_ok = false;
             }
@@ -1711,48 +2221,88 @@ impl FilePersistence {
                 guard.legacy_all_suppressed = false;
                 guard.suppressed_legacy_keys.clear();
                 guard.suppressed_disk_bases.clear();
+                guard.suppressed_legacy_buckets.clear();
                 guard.pending_migration_ops.clear();
+
+                if !guard.has_any_pending_clear() {
+                    guard.saved_migration_pending_for_clear = None;
+                }
+
                 guard.legacy_settings_suppressed = true;
+                guard.pending_reset_partially_completed = false;
+                guard.pending_clear_all_partially_completed = false;
+                let _ = remove_file_with_status(self.migration_pending_path_ref());
+                ClearExecutionOutcome::Succeeded
             } else {
-                // 清理尚未彻底落盘：保留 `legacy_fallback` 与既有屏蔽基线，仅置位临时屏蔽标志以便取消时完整恢复。
+                for (bucket, pending_clear) in deferred_not_found_clears {
+                    guard.pending_bucket_clears.insert(bucket, pending_clear);
+                }
+
+                // 清理尚未彻底落盘：保留 `.migration-pending.json` 原有屏蔽记录与 `legacy_fallback`，
+                // 并把本次已在磁盘实际删除的分桶写入分桶级屏蔽，防止取消或重启后已删分桶从旧源复活。
+                if guard.completed_migration_version == 0 && !removed_buckets.is_empty() {
+                    self.persist_suppressed_legacy_buckets_locked(&mut guard, &removed_buckets);
+                }
+
                 guard.legacy_all_suppressed = true;
                 guard.legacy_settings_suppressed = true;
-            }
 
-            all_ok
+                if did_modify_settings {
+                    guard.pending_reset_partially_completed = true;
+                }
+
+                if did_modify_disk {
+                    guard.pending_clear_all_partially_completed = true;
+                    ClearExecutionOutcome::FailedPartiallyCompleted
+                } else {
+                    ClearExecutionOutcome::FailedNotStarted
+                }
+            }
         });
 
         match locked {
-            Ok(succeeded) => succeeded,
+            Ok(outcome) => outcome,
 
             Err(err) => {
                 emit_write_failure(&sanitize_io_reason(&err), &self.application_support_dir);
 
-                // 在获取主状态锁前为全部 7 个分桶与归档目录捕获此刻的磁盘时间线基准。
-                let baselines: Vec<(StorageBucket, PendingBucketClear)> = StorageBucket::ALL
+                // 在获取主状态锁前为全部 7 个分桶与归档目录捕获此刻的磁盘时间线基准与可读磁盘快照。
+                let baselines: Vec<CapturedBucketClearBaseline> = StorageBucket::ALL
                     .into_iter()
                     .map(|bucket| {
-                        (
-                            bucket,
-                            capture_bucket_clear_baseline(self.bucket_path_ref(bucket)),
-                        )
+                        let (baseline, snapshot) =
+                            capture_bucket_clear_baseline(self.bucket_path_ref(bucket));
+                        (bucket, baseline, snapshot)
                     })
                     .collect();
-                let archive_baseline = capture_archive_clear_baseline(
-                    &self.application_support_dir,
-                    self.migration_pending_path_ref(),
-                );
+                let archive_baseline =
+                    capture_archive_clear_baseline(&self.application_support_dir);
 
                 let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
-                for (bucket, baseline) in baselines {
+                if guard.completed_migration_version < MIGRATION_VERSION
+                    && guard.saved_migration_pending_for_clear.is_none()
+                {
+                    guard.saved_migration_pending_for_clear = Some(SavedMigrationPendingState {
+                        pending_migration_ops: guard.pending_migration_ops.clone(),
+                        legacy_settings_suppressed: guard.legacy_settings_suppressed,
+                        legacy_all_suppressed: guard.legacy_all_suppressed,
+                    });
+                }
+
+                for (bucket, baseline, clear_time_disk_entries) in baselines {
+                    let current_pending = take_bucket_pending_state(&mut guard, bucket);
+                    let previous_clear = guard.pending_bucket_clears.remove(&bucket);
+                    let pending_clear = build_pending_bucket_clear(
+                        baseline,
+                        clear_time_disk_entries,
+                        previous_clear,
+                        current_pending,
+                    );
+
                     guard.buckets.remove(&bucket);
                     guard.unreadable_buckets.remove(&bucket);
-                    guard.pending_writes.remove(&bucket);
-                    guard.pending_collection_ops.remove(&bucket);
-                    guard.pending_structured_ops.remove(&bucket);
-                    guard.pending_disk_bases.remove(&bucket);
-                    guard.pending_bucket_clears.insert(bucket, baseline);
+                    guard.pending_bucket_clears.insert(bucket, pending_clear);
                     guard.bump_bucket_epoch(bucket);
                 }
 
@@ -1767,9 +2317,21 @@ impl FilePersistence {
                 // 锁阻塞导致清空失败：保留 `legacy_fallback` 与既有屏蔽基线，通过 `legacy_all_suppressed` 临时阻断回退。
                 guard.legacy_all_suppressed = true;
                 guard.legacy_settings_suppressed = true;
-                false
+
+                if guard.pending_clear_all_partially_completed
+                    || guard.pending_reset_partially_completed
+                {
+                    ClearExecutionOutcome::FailedPartiallyCompleted
+                } else {
+                    ClearExecutionOutcome::FailedNotStarted
+                }
             }
         }
+    }
+
+    /// 清空全部 7 个分桶、移除对应磁盘文件与 `Activity/` / `Baselines/` 下的 `.json` 归档，保留 `Themes/` 与 `migration.json`，并解绑旧源回退；全部清理成功返回 `true`。
+    pub fn clear_all(&self) -> bool {
+        self.clear_all_outcome() == ClearExecutionOutcome::Succeeded
     }
 
     /// 核对并尝试清理挂起的 `.migration-pending.json` 与 `Activity/` / `Baselines/` 归档；若发现未知新增或变化则转 `Conflicted` 绝不误删。
@@ -1789,10 +2351,7 @@ impl FilePersistence {
             PendingArchiveClear::MatchingFiles { files } => files,
         };
 
-        let current_snapshot = capture_archive_clear_baseline(
-            &self.application_support_dir,
-            self.migration_pending_path_ref(),
-        );
+        let current_snapshot = capture_archive_clear_baseline(&self.application_support_dir);
 
         let current_files = match current_snapshot {
             PendingArchiveClear::MatchingFiles { files } => files,
@@ -1817,11 +2376,24 @@ impl FilePersistence {
         }
 
         let mut remaining_files = BTreeMap::new();
+        let mut did_remove_any = false;
 
         for (path, entry) in current_files {
-            if !remove_file_with_status(&path) {
-                remaining_files.insert(path, entry);
+            match remove_file_with_outcome(&path) {
+                RemoveFileOutcome::Removed => {
+                    did_remove_any = true;
+                }
+
+                RemoveFileOutcome::NotFound => {}
+
+                RemoveFileOutcome::Failed => {
+                    remaining_files.insert(path, entry);
+                }
             }
+        }
+
+        if did_remove_any {
+            guard.pending_clear_all_partially_completed = true;
         }
 
         if remaining_files.is_empty() {
@@ -1862,15 +2434,18 @@ impl FilePersistence {
         }
     }
 
-    /// 删除 `.migration-pending.json` 与 `Activity/` / `Baselines/` 下所有 `.json` 归档文件；全部删净返回 `true`。
-    fn clear_pending_and_archives_on_disk(&self) -> bool {
-        let pending_ok = remove_file_with_status(self.migration_pending_path_ref());
-        let activity_ok =
-            remove_json_files_in_dir_with_status(&self.application_support_dir.join("Activity"));
-        let baselines_ok =
-            remove_json_files_in_dir_with_status(&self.application_support_dir.join("Baselines"));
+    /// 删除 `Activity/` 与 `Baselines/` 下所有 `.json` 归档文件（不提前删除 `.migration-pending.json`）；
+    /// 返回 `(是否全部删净, 是否至少实际删除了 1 个已存在文件)`。
+    fn clear_archives_on_disk_outcome(&self) -> (bool, bool) {
+        let (activity_ok, activity_removed) =
+            remove_json_files_in_dir_with_outcome(&self.application_support_dir.join("Activity"));
+        let (baselines_ok, baselines_removed) =
+            remove_json_files_in_dir_with_outcome(&self.application_support_dir.join("Baselines"));
 
-        pending_ok && activity_ok && baselines_ok
+        (
+            activity_ok && baselines_ok,
+            activity_removed || baselines_removed,
+        )
     }
 
     /// 在进入目录锁的写路径前，同步他例迁移完成态、清理归档与其余待清空分桶，并冲刷挂起迁移屏蔽操作。
@@ -1922,7 +2497,28 @@ impl FilePersistence {
         }
 
         self.flush_pending_migration_marker_locked(guard);
-        finalize_completed_clear_all_locked(guard);
+        self.finalize_completed_clear_all_locked(guard);
+    }
+
+    /// 当挂起的 `clear_all()` 全部目标分桶、归档与迁移标记彻底清理完毕时，永久解绑 `legacy_fallback` 并移除 `.migration-pending.json`。
+    fn finalize_completed_clear_all_locked(&self, guard: &mut FilePersistenceState) {
+        if guard.legacy_all_suppressed
+            && guard.pending_bucket_clears.is_empty()
+            && guard.pending_archive_clear.is_none()
+            && !guard.pending_migration_marker_write
+        {
+            guard.legacy_fallback = None;
+            guard.legacy_all_suppressed = false;
+            guard.suppressed_legacy_keys.clear();
+            guard.suppressed_disk_bases.clear();
+            guard.suppressed_legacy_buckets.clear();
+            guard.pending_migration_ops.clear();
+            guard.saved_migration_pending_for_clear = None;
+            guard.legacy_settings_suppressed = true;
+            guard.pending_reset_partially_completed = false;
+            guard.pending_clear_all_partially_completed = false;
+            let _ = remove_file_with_status(self.migration_pending_path_ref());
+        }
     }
 
     /// 在目录锁内核对指定分桶的延迟清理基准是否与磁盘当前状态完全一致。
@@ -1931,36 +2527,42 @@ impl FilePersistence {
         guard: &mut FilePersistenceState,
         bucket: StorageBucket,
     ) -> PendingClearEvaluation {
-        let Some(pending) = guard.pending_bucket_clears.get(&bucket).cloned() else {
+        let Some(baseline) = guard
+            .pending_bucket_clears
+            .get(&bucket)
+            .map(|pending| pending.baseline.clone())
+        else {
             return PendingClearEvaluation::NoPendingClear;
         };
 
         let path = self.bucket_path_ref(bucket);
 
-        match pending {
-            PendingBucketClear::Conflicted => PendingClearEvaluation::Conflicted,
+        match baseline {
+            PendingClearBaseline::Conflicted => PendingClearEvaluation::Conflicted,
 
-            PendingBucketClear::Unverifiable => {
-                guard
-                    .pending_bucket_clears
-                    .insert(bucket, PendingBucketClear::Conflicted);
+            PendingClearBaseline::Unverifiable => {
+                if let Some(entry) = guard.pending_bucket_clears.get_mut(&bucket) {
+                    entry.baseline = PendingClearBaseline::Conflicted;
+                }
+
                 PendingClearEvaluation::Conflicted
             }
 
-            PendingBucketClear::ConfirmedAbsent => match read_consistent_file_snapshot(path) {
+            PendingClearBaseline::ConfirmedAbsent => match read_consistent_file_snapshot(path) {
                 ConsistentFileSnapshot::Missing => PendingClearEvaluation::BaselineMatched,
 
                 ConsistentFileSnapshot::Verified { .. }
                 | ConsistentFileSnapshot::Unstable { .. }
                 | ConsistentFileSnapshot::IoError(_) => {
-                    guard
-                        .pending_bucket_clears
-                        .insert(bucket, PendingBucketClear::Conflicted);
+                    if let Some(entry) = guard.pending_bucket_clears.get_mut(&bucket) {
+                        entry.baseline = PendingClearBaseline::Conflicted;
+                    }
+
                     PendingClearEvaluation::Conflicted
                 }
             },
 
-            PendingBucketClear::MatchingBaseline { stamp, raw_bytes } => {
+            PendingClearBaseline::MatchingBaseline { stamp, raw_bytes } => {
                 match read_consistent_file_snapshot(path) {
                     ConsistentFileSnapshot::Missing => PendingClearEvaluation::BaselineMatched,
 
@@ -1974,9 +2576,10 @@ impl FilePersistence {
                     ConsistentFileSnapshot::Verified { .. }
                     | ConsistentFileSnapshot::Unstable { .. }
                     | ConsistentFileSnapshot::IoError(_) => {
-                        guard
-                            .pending_bucket_clears
-                            .insert(bucket, PendingBucketClear::Conflicted);
+                        if let Some(entry) = guard.pending_bucket_clears.get_mut(&bucket) {
+                            entry.baseline = PendingClearBaseline::Conflicted;
+                        }
+
                         PendingClearEvaluation::Conflicted
                     }
                 }
@@ -2009,8 +2612,18 @@ impl FilePersistence {
 
         if !has_pending_writes && !has_pending_collections && !has_pending_structured {
             return match clear_eval {
-                PendingClearEvaluation::BaselineMatched => {
-                    if remove_file_with_status(path) {
+                PendingClearEvaluation::BaselineMatched => match remove_file_with_outcome(path) {
+                    RemoveFileOutcome::Removed => {
+                        mark_clear_partially_completed_locked(
+                            guard,
+                            !bucket.is_user_data() && !guard.legacy_all_suppressed,
+                            bucket,
+                        );
+
+                        if guard.completed_migration_version == 0 {
+                            guard.suppressed_legacy_buckets.insert(bucket);
+                        }
+
                         guard.pending_bucket_clears.remove(&bucket);
                         guard.pending_disk_bases.remove(&bucket);
                         guard.unreadable_buckets.remove(&bucket);
@@ -2018,10 +2631,20 @@ impl FilePersistence {
                         guard.buckets.remove(&bucket);
                         guard.bump_bucket_epoch(bucket);
                         true
-                    } else {
-                        false
                     }
-                }
+
+                    RemoveFileOutcome::NotFound => {
+                        guard.pending_bucket_clears.remove(&bucket);
+                        guard.pending_disk_bases.remove(&bucket);
+                        guard.unreadable_buckets.remove(&bucket);
+                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
+                        guard.buckets.remove(&bucket);
+                        guard.bump_bucket_epoch(bucket);
+                        true
+                    }
+
+                    RemoveFileOutcome::Failed => false,
+                },
 
                 PendingClearEvaluation::Conflicted => {
                     self.sync_bucket_after_clear_conflict_locked(guard, bucket);
@@ -2031,6 +2654,8 @@ impl FilePersistence {
                 PendingClearEvaluation::NoPendingClear => true,
             };
         }
+
+        let existed_before = clear_matched && path.exists();
 
         let mut entries = if clear_matched {
             guard.unreadable_buckets.remove(&bucket);
@@ -2108,6 +2733,18 @@ impl FilePersistence {
         };
 
         if write_ok {
+            if clear_matched && existed_before {
+                mark_clear_partially_completed_locked(
+                    guard,
+                    !bucket.is_user_data() && !guard.legacy_all_suppressed,
+                    bucket,
+                );
+
+                if guard.completed_migration_version == 0 {
+                    guard.suppressed_legacy_buckets.insert(bucket);
+                }
+            }
+
             let any_structured_conflict = structured_plan.any_conflict;
             commit_bucket_replay_success(guard, bucket, clear_matched, structured_plan);
             guard.bump_bucket_epoch(bucket);
@@ -2170,23 +2807,53 @@ impl FilePersistence {
     /// 将当前已验证的 `suppressed_disk_bases` 空值更新同步写回 `.migration-pending.json`。
     fn rewrite_migration_pending_from_disk_sync_locked(&self, guard: &mut FilePersistenceState) {
         let pending_path = self.migration_pending_path_ref();
-        let (mut disk_keys, mut disk_bases, mut disk_settings_suppressed) =
-            load_migration_pending_from_disk(pending_path);
+        let mut disk_state = load_migration_pending_from_disk(pending_path);
 
         for (key, base) in &guard.suppressed_disk_bases {
-            if disk_keys.contains(key) && base.is_none() {
-                disk_bases.insert(key.clone(), None);
+            if disk_state.suppressed_legacy_keys.contains(key) && base.is_none() {
+                disk_state.suppressed_disk_bases.insert(key.clone(), None);
             }
         }
 
-        let _ = self.write_migration_pending_state_locked(
-            guard,
-            pending_path,
-            &mut disk_keys,
-            &mut disk_bases,
-            &mut disk_settings_suppressed,
-            None,
-        );
+        let _ =
+            self.write_migration_pending_state_locked(guard, pending_path, &mut disk_state, None);
+    }
+
+    /// 仅将本次已在磁盘实际删除的分桶集合持久化写入 `.migration-pending.json`，
+    /// 绝不顺带提交尚未完成的 `SuppressLegacySettings` 等挂起操作。
+    fn persist_suppressed_legacy_buckets_locked(
+        &self,
+        guard: &mut FilePersistenceState,
+        removed_buckets: &BTreeSet<StorageBucket>,
+    ) {
+        if removed_buckets.is_empty() {
+            return;
+        }
+
+        guard
+            .suppressed_legacy_buckets
+            .extend(removed_buckets.iter().copied());
+
+        let pending_path = self.migration_pending_path_ref();
+        let mut disk_state = load_migration_pending_from_disk(pending_path);
+        disk_state
+            .suppressed_legacy_buckets
+            .extend(removed_buckets.iter().copied());
+        disk_state.schema_version = STORAGE_SCHEMA_VERSION;
+
+        let write_result = encode_migration_pending(&disk_state)
+            .and_then(|bytes| atomic_write_storage_file(pending_path, &bytes))
+            .map_err(|err| sanitize_io_reason(&err));
+
+        if let Err(reason) = write_result {
+            for &bucket in removed_buckets {
+                guard
+                    .pending_migration_ops
+                    .push(PendingMigrationOp::SuppressLegacyBucket(bucket));
+            }
+
+            emit_write_failure(&reason, pending_path);
+        }
     }
 
     /// 为写操作加载目标分桶的当前磁盘态：仅当延迟清理基准严格匹配时视为空表 `Missing`，基准冲突时必须加载真实磁盘分桶。
@@ -2207,7 +2874,8 @@ impl FilePersistence {
         load
     }
 
-    /// 在目录锁与状态锁内重读磁盘 `.migration-pending.json`，校验并合并挂起增量与本次操作后原子写回。
+    /// 在目录锁与状态锁内重读磁盘 `.migration-pending.json`，校验并合并挂起增量与本次操作后原子写回；
+    /// 非用户数据分桶仍有挂起清理未完成时，延迟落盘 `SuppressLegacySettings` 防止无关写入提前污染磁盘。
     fn mutate_migration_pending_locked(
         &self,
         guard: &mut FilePersistenceState,
@@ -2215,15 +2883,28 @@ impl FilePersistence {
         preloaded_disk: Option<&HashMap<StorageBucket, BTreeMap<String, MemoryValue>>>,
     ) -> bool {
         let pending_path = self.migration_pending_path_ref();
-        let (mut disk_keys, mut disk_bases, mut disk_settings_suppressed) =
-            load_migration_pending_from_disk(pending_path);
+        let mut disk_state = load_migration_pending_from_disk(pending_path);
+
+        let has_pending_non_user_clear = guard
+            .pending_bucket_clears
+            .keys()
+            .any(|bucket| !bucket.is_user_data());
 
         let pending_ops = std::mem::take(&mut guard.pending_migration_ops);
+        let mut applied_ops = Vec::new();
+        let mut deferred_ops = Vec::new();
         let mut disk_cache: HashMap<StorageBucket, Option<BTreeMap<String, MemoryValue>>> =
             HashMap::new();
 
-        for op in pending_ops.iter().chain(new_op.iter()) {
-            match op {
+        for op in pending_ops.into_iter().chain(new_op) {
+            if has_pending_non_user_clear
+                && matches!(op, PendingMigrationOp::SuppressLegacySettings)
+            {
+                deferred_ops.push(op);
+                continue;
+            }
+
+            match &op {
                 PendingMigrationOp::SuppressKey { key, disk_base } => {
                     let target_bucket = StorageBucket::for_key(key);
 
@@ -2261,34 +2942,57 @@ impl FilePersistence {
                     if let Some(actual) = current_disk
                         && persisted_values_semantically_equal(actual.as_ref(), disk_base.as_ref())
                     {
-                        disk_keys.insert(key.clone());
-                        disk_bases.insert(key.clone(), actual);
+                        disk_state.suppressed_legacy_keys.insert(key.clone());
+                        disk_state.suppressed_disk_bases.insert(key.clone(), actual);
                     }
                 }
 
                 PendingMigrationOp::UnsuppressKey(key) => {
-                    disk_keys.remove(key);
-                    disk_bases.remove(key);
+                    disk_state.suppressed_legacy_keys.remove(key);
+                    disk_state.suppressed_disk_bases.remove(key);
                 }
 
                 PendingMigrationOp::SuppressLegacySettings => {
-                    disk_settings_suppressed = true;
+                    disk_state.legacy_settings_suppressed = true;
+                }
+
+                PendingMigrationOp::SuppressLegacyBucket(bucket) => {
+                    disk_state.suppressed_legacy_buckets.insert(*bucket);
                 }
             }
+
+            applied_ops.push(op);
         }
 
-        self.write_migration_pending_state_locked(
+        // 若本次仅有因非用户数据分桶仍在挂起清理而延迟落盘的 `SuppressLegacySettings`，直接跳过写盘。
+        if applied_ops.is_empty() && !deferred_ops.is_empty() {
+            guard.pending_migration_ops.extend(deferred_ops);
+            return true;
+        }
+
+        let wrote_ok = self.write_migration_pending_state_locked(
             guard,
             pending_path,
-            &mut disk_keys,
-            &mut disk_bases,
-            &mut disk_settings_suppressed,
-            if pending_ops.is_empty() && new_op.is_none() {
+            &mut disk_state,
+            if applied_ops.is_empty() {
                 None
             } else {
-                Some((pending_ops, new_op))
+                Some((applied_ops, None))
             },
-        )
+        );
+
+        if !deferred_ops.is_empty() {
+            if deferred_ops
+                .iter()
+                .any(|op| matches!(op, PendingMigrationOp::SuppressLegacySettings))
+            {
+                guard.legacy_settings_suppressed = true;
+            }
+
+            guard.pending_migration_ops.extend(deferred_ops);
+        }
+
+        wrote_ok
     }
 
     /// 原子落盘或移除 `.migration-pending.json`，并在失败时保留待补偿增量队列。
@@ -2296,15 +3000,14 @@ impl FilePersistence {
         &self,
         guard: &mut FilePersistenceState,
         pending_path: &Path,
-        disk_keys: &mut BTreeSet<String>,
-        disk_bases: &mut BTreeMap<String, Option<PersistedValue>>,
-        disk_settings_suppressed: &mut bool,
+        disk_state: &mut MigrationPendingState,
         restore_on_error: Option<(Vec<PendingMigrationOp>, Option<PendingMigrationOp>)>,
     ) -> bool {
         let pending = MigrationPendingState::new(
-            disk_keys.clone(),
-            disk_bases.clone(),
-            *disk_settings_suppressed,
+            disk_state.suppressed_legacy_keys.clone(),
+            disk_state.suppressed_disk_bases.clone(),
+            disk_state.legacy_settings_suppressed,
+            disk_state.suppressed_legacy_buckets.clone(),
         );
 
         let write_result = if pending.is_empty() {
@@ -2321,9 +3024,12 @@ impl FilePersistence {
 
         match write_result {
             Ok(()) => {
-                guard.suppressed_legacy_keys = std::mem::take(disk_keys);
-                guard.suppressed_disk_bases = std::mem::take(disk_bases);
-                guard.legacy_settings_suppressed = *disk_settings_suppressed;
+                guard.suppressed_legacy_keys =
+                    std::mem::take(&mut disk_state.suppressed_legacy_keys);
+                guard.suppressed_disk_bases = std::mem::take(&mut disk_state.suppressed_disk_bases);
+                guard.suppressed_legacy_buckets =
+                    std::mem::take(&mut disk_state.suppressed_legacy_buckets);
+                guard.legacy_settings_suppressed = disk_state.legacy_settings_suppressed;
                 true
             }
 
@@ -2336,9 +3042,12 @@ impl FilePersistence {
                     }
                 }
 
-                guard.suppressed_legacy_keys = std::mem::take(disk_keys);
-                guard.suppressed_disk_bases = std::mem::take(disk_bases);
-                guard.legacy_settings_suppressed = *disk_settings_suppressed;
+                guard.suppressed_legacy_keys =
+                    std::mem::take(&mut disk_state.suppressed_legacy_keys);
+                guard.suppressed_disk_bases = std::mem::take(&mut disk_state.suppressed_disk_bases);
+                guard.suppressed_legacy_buckets =
+                    std::mem::take(&mut disk_state.suppressed_legacy_buckets);
+                guard.legacy_settings_suppressed = disk_state.legacy_settings_suppressed;
                 emit_write_failure(&reason, pending_path);
                 false
             }
@@ -2457,6 +3166,7 @@ impl FilePersistence {
                         guard.legacy_all_suppressed = false;
                         guard.suppressed_legacy_keys.clear();
                         guard.suppressed_disk_bases.clear();
+                        guard.suppressed_legacy_buckets.clear();
                         guard.pending_migration_ops.clear();
                         guard.legacy_settings_suppressed = false;
                         self.mark_migration_completed_fast(version);
@@ -2607,14 +3317,7 @@ impl FilePersistence {
                 return from_memory(value);
             }
 
-            if guard.completed_migration_version >= 1
-                || guard.migration_marker_unreadable
-                || guard.unreadable_buckets.contains(&bucket)
-                || guard.suppressed_legacy_keys.contains(key)
-                || guard.legacy_all_suppressed
-                || (guard.legacy_settings_suppressed && !bucket.is_user_data())
-                || guard.pending_bucket_clears.contains_key(&bucket)
-            {
+            if !is_legacy_fallback_allowed_for(&guard, bucket, key) {
                 return None;
             }
 
@@ -2625,7 +3328,7 @@ impl FilePersistence {
     }
 
     /// 写入单条键值：在跨实例目录锁内冲刷挂起清理与缓冲、重读磁盘分桶并合并后原子落盘；异常分桶受保护不覆盖。
-    fn write_value(&self, key: &str, value: MemoryValue) {
+    fn write_value(&self, key: &str, value: MemoryValue) -> PersistenceDisposition {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path_ref(bucket);
         let mut pending_value = Some(value);
@@ -2646,50 +3349,62 @@ impl FilePersistence {
                         .insert(key.to_owned(), value);
                     guard.bump_bucket_epoch(bucket);
                     emit_protected_write_skipped(&reason, path);
+                    PersistenceDisposition::Unchanged
                 }
 
                 BucketDiskLoad::Missing => {
-                    self.write_value_loaded_locked(&mut guard, bucket, path, key, value, None);
+                    self.write_value_loaded_locked(&mut guard, bucket, path, key, value, None)
                 }
 
-                BucketDiskLoad::Loaded(disk_entries) => {
-                    self.write_value_loaded_locked(
-                        &mut guard,
-                        bucket,
-                        path,
-                        key,
-                        value,
-                        Some(disk_entries),
-                    );
-                }
+                BucketDiskLoad::Loaded(disk_entries) => self.write_value_loaded_locked(
+                    &mut guard,
+                    bucket,
+                    path,
+                    key,
+                    value,
+                    Some(disk_entries),
+                ),
             }
         });
 
-        if let Err(err) = locked {
-            let value = pending_value
-                .take()
-                .expect("pending value unused when dir lock fails");
-            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+        match locked {
+            Ok(disposition) => disposition,
 
-            let base_for_pending = resolve_pending_base(&mut guard, bucket, key);
-            remove_pending_collection_ops_for_key(&mut guard.pending_collection_ops, bucket, key);
-            remove_pending_structured_ops_for_key(&mut guard.pending_structured_ops, bucket, key);
-            record_pending_write_with_disk_base(
-                &mut guard.pending_writes,
-                bucket,
-                key,
-                base_for_pending,
-                PendingWriteOp::Set(value.clone()),
-            );
+            Err(err) => {
+                let value = pending_value
+                    .take()
+                    .expect("pending value unused when dir lock fails");
+                let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
-            guard
-                .buckets
-                .entry(bucket)
-                .or_default()
-                .insert(key.to_owned(), value);
-            guard.bump_bucket_epoch(bucket);
-            record_pending_unsuppress_key(&mut guard, key);
-            emit_write_failure(&sanitize_io_reason(&err), path);
+                let base_for_pending = resolve_pending_base(&mut guard, bucket, key);
+                remove_pending_collection_ops_for_key(
+                    &mut guard.pending_collection_ops,
+                    bucket,
+                    key,
+                );
+                remove_pending_structured_ops_for_key(
+                    &mut guard.pending_structured_ops,
+                    bucket,
+                    key,
+                );
+                record_pending_write_with_disk_base(
+                    &mut guard.pending_writes,
+                    bucket,
+                    key,
+                    base_for_pending,
+                    PendingWriteOp::Set(value.clone()),
+                );
+
+                guard
+                    .buckets
+                    .entry(bucket)
+                    .or_default()
+                    .insert(key.to_owned(), value);
+                guard.bump_bucket_epoch(bucket);
+                record_pending_unsuppress_key(&mut guard, key);
+                emit_write_failure(&sanitize_io_reason(&err), path);
+                PersistenceDisposition::QueuedPending
+            }
         }
     }
 
@@ -2702,7 +3417,7 @@ impl FilePersistence {
         key: &str,
         value: MemoryValue,
         disk_entries: Option<BTreeMap<String, MemoryValue>>,
-    ) {
+    ) -> PersistenceDisposition {
         guard.unreadable_buckets.remove(&bucket);
 
         let disk_base = disk_entries
@@ -2723,7 +3438,7 @@ impl FilePersistence {
         );
         merged.insert(key.to_owned(), value.clone());
 
-        if let Err(reason) = write_bucket_entries(path, &merged) {
+        let disposition = if let Err(reason) = write_bucket_entries(path, &merged) {
             emit_write_failure(&reason, path);
             mark_structured_conflicts_on_write_failure(guard, bucket, &structured_plan);
             set_pending_disk_base(
@@ -2743,6 +3458,7 @@ impl FilePersistence {
             );
             prune_pending_disk_bases(guard, bucket);
             guard.buckets.insert(bucket, merged);
+            PersistenceDisposition::QueuedPending
         } else {
             commit_bucket_replay_success(guard, bucket, true, structured_plan);
             remove_pending_structured_ops_for_key(&mut guard.pending_structured_ops, bucket, key);
@@ -2751,10 +3467,12 @@ impl FilePersistence {
                 CachedBucketStamp::from_disk_stamp(read_file_stamp(path)),
             );
             guard.buckets.insert(bucket, merged);
-        }
+            PersistenceDisposition::Persisted
+        };
 
         guard.bump_bucket_epoch(bucket);
         self.maybe_unsuppress_key_locked(guard, key);
+        disposition
     }
 
     /// 锁外按需从旧存储读取集合键的初始兜底值（仅当尚未完成初始迁移且内存不含该键时读取）。
@@ -3267,6 +3985,7 @@ impl FilePersistence {
             return;
         };
 
+        let before_val = val_ref.clone();
         entries.insert(key.to_owned(), next_val.clone());
 
         if let Err(reason) = write_bucket_entries(path, &entries) {
@@ -3278,14 +3997,38 @@ impl FilePersistence {
                 key,
                 raw_disk_entry.clone(),
             );
-            remove_pending_collection_ops_for_key(&mut guard.pending_collection_ops, bucket, key);
-            record_pending_write_with_disk_base(
-                &mut guard.pending_writes,
-                bucket,
-                key,
-                raw_disk_entry,
-                PendingWriteOp::Set(next_val),
-            );
+
+            let has_whole_key_pending = guard
+                .pending_writes
+                .get(&bucket)
+                .is_some_and(|map| map.contains_key(key));
+
+            if has_whole_key_pending {
+                remove_pending_collection_ops_for_key(
+                    &mut guard.pending_collection_ops,
+                    bucket,
+                    key,
+                );
+                record_pending_write_with_disk_base(
+                    &mut guard.pending_writes,
+                    bucket,
+                    key,
+                    raw_disk_entry,
+                    PendingWriteOp::Set(next_val),
+                );
+            } else {
+                // 按条目差分记录挂起集合增量，避免后续重放用整张旧字典覆盖并发新增的无关仓库记录。
+                let base_for_diff = raw_disk_entry.as_ref().unwrap_or(&before_val);
+                record_dictionary_diff_pending_ops(
+                    &mut guard.pending_collection_ops,
+                    bucket,
+                    key,
+                    base_for_diff,
+                    &next_val,
+                    true,
+                );
+            }
+
             prune_pending_disk_bases(&mut guard, bucket);
             guard.buckets.insert(bucket, entries);
         } else {
@@ -3331,20 +4074,40 @@ impl FilePersistence {
             return;
         }
 
-        let Some(next_val) = updater.apply(val_ref) else {
+        let before_val = val_ref.clone();
+        let Some(next_val) = updater.apply(&before_val) else {
             return;
         };
 
-        // 若此前该键已因集合子项操作进入未落盘状态，此处必须复用首次未落盘前的原始磁盘基线。
-        let base_for_pending = resolve_pending_base(&mut guard, bucket, key);
-        remove_pending_collection_ops_for_key(&mut guard.pending_collection_ops, bucket, key);
-        record_pending_write_with_disk_base(
-            &mut guard.pending_writes,
-            bucket,
-            key,
-            base_for_pending,
-            PendingWriteOp::Set(next_val.clone()),
-        );
+        let has_whole_key_pending = guard
+            .pending_writes
+            .get(&bucket)
+            .is_some_and(|map| map.contains_key(key));
+
+        if has_whole_key_pending {
+            // 已有整键挂起写操作时复用原始磁盘基线更新目标字典。
+            let base_for_pending = resolve_pending_base(&mut guard, bucket, key);
+            remove_pending_collection_ops_for_key(&mut guard.pending_collection_ops, bucket, key);
+            record_pending_write_with_disk_base(
+                &mut guard.pending_writes,
+                bucket,
+                key,
+                base_for_pending,
+                PendingWriteOp::Set(next_val.clone()),
+            );
+        } else {
+            // 按条目差分记录挂起集合增量，使离线重放仅迁移目标别名条目而不覆盖并发新增的无关仓库记录。
+            let _ = resolve_pending_base(&mut guard, bucket, key);
+            record_dictionary_diff_pending_ops(
+                &mut guard.pending_collection_ops,
+                bucket,
+                key,
+                &before_val,
+                &next_val,
+                false,
+            );
+        }
+
         guard
             .buckets
             .entry(bucket)
@@ -3620,6 +4383,377 @@ impl FilePersistence {
         guard.bump_bucket_epoch(bucket);
     }
 
+    /// 持有目录锁后读取并重放分桶，调用双键 `mutator` 并在单次原子落盘内同时提交两项同分桶键变更。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "同分桶双键原子更新需同时传递主键、辅助键、分桶上下文、旧源回退与事务标志"
+    )]
+    fn try_update_data_pair_locked(
+        &self,
+        primary_key: &str,
+        secondary_key: &str,
+        bucket: StorageBucket,
+        path: &Path,
+        transactional: bool,
+        primary_legacy: Option<&[u8]>,
+        secondary_legacy: Option<&[u8]>,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> DataPairMutationDecision,
+    ) -> DataUpdateStatus {
+        let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+        self.flush_pending_clears_and_migration_ops_locked(&mut guard, Some(bucket));
+
+        let primary_fallback_allowed = is_legacy_fallback_allowed_for(&guard, bucket, primary_key);
+        let secondary_fallback_allowed =
+            is_legacy_fallback_allowed_for(&guard, bucket, secondary_key);
+
+        let Some(BucketReplayStaging {
+            mut entries,
+            raw_disk_entry: _,
+            replayed,
+            structured_plan,
+        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, primary_key, path)
+        else {
+            let _ = mutator(RawDataEntry::Unusable, RawDataEntry::Unusable);
+            return DataUpdateStatus::Protected;
+        };
+
+        let decision = evaluate_data_pair_mutator_for_map(
+            &entries,
+            primary_key,
+            secondary_key,
+            primary_fallback_allowed,
+            secondary_fallback_allowed,
+            primary_legacy,
+            secondary_legacy,
+            mutator,
+        );
+
+        match decision {
+            DataPairMutationDecision::ProtectCorrupted => {
+                if replayed {
+                    self.persist_replayed_only_locked(
+                        &mut guard,
+                        bucket,
+                        path,
+                        entries,
+                        structured_plan,
+                    );
+                } else {
+                    mark_structured_conflicts_on_write_failure(
+                        &mut guard,
+                        bucket,
+                        &structured_plan,
+                    );
+                }
+
+                DataUpdateStatus::Protected
+            }
+
+            DataPairMutationDecision::Unchanged => {
+                if replayed {
+                    self.persist_replayed_only_locked(
+                        &mut guard,
+                        bucket,
+                        path,
+                        entries,
+                        structured_plan,
+                    );
+                } else {
+                    commit_bucket_replay_success(&mut guard, bucket, false, structured_plan);
+
+                    if entries.is_empty() {
+                        guard.buckets.remove(&bucket);
+                    } else {
+                        guard.buckets.insert(bucket, entries);
+                    }
+
+                    guard.bump_bucket_epoch(bucket);
+                }
+
+                DataUpdateStatus::Unchanged
+            }
+
+            DataPairMutationDecision::Write { primary, secondary } => {
+                match primary {
+                    Some(bytes) => {
+                        entries.insert(primary_key.to_owned(), MemoryValue::from_raw_data(bytes));
+                    }
+
+                    None => {
+                        entries.remove(primary_key);
+                    }
+                }
+
+                match secondary {
+                    Some(bytes) => {
+                        entries.insert(secondary_key.to_owned(), MemoryValue::from_raw_data(bytes));
+                    }
+
+                    None => {
+                        entries.remove(secondary_key);
+                    }
+                }
+
+                let write_ok = if entries.is_empty() {
+                    remove_file_with_status(path)
+                } else if let Err(reason) = write_bucket_entries(path, &entries) {
+                    emit_write_failure(&reason, path);
+                    false
+                } else {
+                    true
+                };
+
+                if !write_ok {
+                    mark_structured_conflicts_on_write_failure(
+                        &mut guard,
+                        bucket,
+                        &structured_plan,
+                    );
+
+                    if !transactional {
+                        guard.buckets.insert(bucket, entries);
+                        guard.bump_bucket_epoch(bucket);
+                    }
+
+                    return DataUpdateStatus::WriteFailed;
+                }
+
+                commit_bucket_replay_success(&mut guard, bucket, true, structured_plan);
+                remove_pending_structured_ops_for_key(
+                    &mut guard.pending_structured_ops,
+                    bucket,
+                    primary_key,
+                );
+                remove_pending_structured_ops_for_key(
+                    &mut guard.pending_structured_ops,
+                    bucket,
+                    secondary_key,
+                );
+
+                if entries.is_empty() {
+                    guard.buckets.remove(&bucket);
+                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Missing);
+                } else {
+                    guard.set_bucket_stamp(
+                        bucket,
+                        CachedBucketStamp::from_disk_stamp(read_file_stamp(path)),
+                    );
+                    guard.buckets.insert(bucket, entries);
+                }
+
+                guard.bump_bucket_epoch(bucket);
+                self.maybe_unsuppress_key_locked(&mut guard, primary_key);
+                self.maybe_unsuppress_key_locked(&mut guard, secondary_key);
+                DataUpdateStatus::Persisted
+            }
+        }
+    }
+
+    /// 目录锁失败时处理 `try_update_data_pair_with_settle`：事务型直接失败，防止部分提交。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "目录锁失败回退路径需与持锁路径保持对称参数"
+    )]
+    fn try_update_data_pair_unlocked_fallback(
+        &self,
+        primary_key: &str,
+        secondary_key: &str,
+        bucket: StorageBucket,
+        path: &Path,
+        transactional: bool,
+        primary_legacy: Option<&[u8]>,
+        secondary_legacy: Option<&[u8]>,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> DataPairMutationDecision,
+    ) -> DataUpdateStatus {
+        if transactional {
+            return DataUpdateStatus::WriteFailed;
+        }
+
+        let guard = self.state.lock().expect("file persistence lock poisoned");
+
+        if guard.unreadable_buckets.contains(&bucket) {
+            let _ = mutator(RawDataEntry::Unusable, RawDataEntry::Unusable);
+            emit_protected_write_skipped("unreadable_bucket", path);
+            return DataUpdateStatus::Protected;
+        }
+
+        let primary_fallback_allowed = is_legacy_fallback_allowed_for(&guard, bucket, primary_key);
+        let secondary_fallback_allowed =
+            is_legacy_fallback_allowed_for(&guard, bucket, secondary_key);
+        let empty_entries = BTreeMap::new();
+        let entries = guard.buckets.get(&bucket).unwrap_or(&empty_entries);
+
+        let decision = evaluate_data_pair_mutator_for_map(
+            entries,
+            primary_key,
+            secondary_key,
+            primary_fallback_allowed,
+            secondary_fallback_allowed,
+            primary_legacy,
+            secondary_legacy,
+            mutator,
+        );
+
+        match decision {
+            DataPairMutationDecision::ProtectCorrupted => DataUpdateStatus::Protected,
+            DataPairMutationDecision::Unchanged => DataUpdateStatus::Unchanged,
+            DataPairMutationDecision::Write { .. } => DataUpdateStatus::WriteFailed,
+        }
+    }
+
+    /// 在目录锁内按单调不倒退语义写入日期值；磁盘已有更新时间戳时保持原值并返回 `Unchanged`，
+    /// 目录锁或磁盘不可用时按 `PendingWriteOp::MaxDate` 入队以保证恢复重放绝不倒退。
+    fn write_monotonic_max_date(&self, key: &str, value: f64) -> PersistenceDisposition {
+        let bucket = StorageBucket::for_key(key);
+        let path = self.bucket_path_ref(bucket);
+
+        let locked = with_storage_dir_lock(&self.application_support_dir, || {
+            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            self.flush_pending_clears_and_migration_ops_locked(&mut guard, Some(bucket));
+
+            let clear_matched = self.evaluate_pending_bucket_clear_locked(&mut guard, bucket)
+                == PendingClearEvaluation::BaselineMatched;
+
+            let mut entries = match self.load_bucket_for_write_locked(&mut guard, bucket) {
+                BucketDiskLoad::Unreadable(reason) => {
+                    guard.unreadable_buckets.insert(bucket);
+                    emit_protected_write_skipped(&reason, path);
+                    return PersistenceDisposition::Unchanged;
+                }
+
+                BucketDiskLoad::Missing => {
+                    guard.unreadable_buckets.remove(&bucket);
+                    BTreeMap::new()
+                }
+
+                BucketDiskLoad::Loaded(loaded) => {
+                    guard.unreadable_buckets.remove(&bucket);
+                    loaded
+                }
+            };
+
+            let raw_disk_entry = entries.get(key).cloned();
+            let (rw, _) = replay_pending_writes_for_bucket(
+                &mut entries,
+                guard.pending_writes.get_mut(&bucket),
+            );
+            let (rc, _) = replay_pending_collection_ops_for_bucket(
+                &mut entries,
+                guard.pending_collection_ops.get_mut(&bucket),
+            );
+            let structured_plan = plan_structured_ops_replay_for_bucket(
+                &mut entries,
+                guard.pending_structured_ops.get(&bucket),
+            );
+            let replayed = rw || rc || structured_plan.applied || clear_matched;
+
+            if matches!(entries.get(key), Some(MemoryValue::Date(existing)) if *existing >= value) {
+                if replayed {
+                    self.persist_replayed_only_locked(
+                        &mut guard,
+                        bucket,
+                        path,
+                        entries,
+                        structured_plan,
+                    );
+                } else {
+                    commit_bucket_replay_success(&mut guard, bucket, false, structured_plan);
+
+                    if entries.is_empty() {
+                        guard.buckets.remove(&bucket);
+                    } else {
+                        guard.buckets.insert(bucket, entries);
+                    }
+
+                    guard.bump_bucket_epoch(bucket);
+                }
+
+                return PersistenceDisposition::Unchanged;
+            }
+
+            entries.insert(key.to_owned(), MemoryValue::Date(value));
+
+            if let Err(reason) = write_bucket_entries(path, &entries) {
+                emit_write_failure(&reason, path);
+                mark_structured_conflicts_on_write_failure(&mut guard, bucket, &structured_plan);
+                set_pending_disk_base(
+                    &mut guard.pending_disk_bases,
+                    bucket,
+                    key,
+                    raw_disk_entry.clone(),
+                );
+                record_pending_write_with_disk_base(
+                    &mut guard.pending_writes,
+                    bucket,
+                    key,
+                    raw_disk_entry,
+                    PendingWriteOp::MaxDate(value),
+                );
+                guard.buckets.insert(bucket, entries);
+                guard.bump_bucket_epoch(bucket);
+                self.maybe_unsuppress_key_locked(&mut guard, key);
+                PersistenceDisposition::QueuedPending
+            } else {
+                commit_bucket_replay_success(&mut guard, bucket, true, structured_plan);
+                guard.set_bucket_stamp(
+                    bucket,
+                    CachedBucketStamp::from_disk_stamp(read_file_stamp(path)),
+                );
+                guard.buckets.insert(bucket, entries);
+                guard.bump_bucket_epoch(bucket);
+                self.maybe_unsuppress_key_locked(&mut guard, key);
+                PersistenceDisposition::Persisted
+            }
+        });
+
+        match locked {
+            Ok(disposition) => disposition,
+
+            Err(err) => {
+                emit_write_failure(&sanitize_io_reason(&err), path);
+
+                let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+                if guard.unreadable_buckets.contains(&bucket) {
+                    emit_protected_write_skipped("unreadable_bucket", path);
+                    return PersistenceDisposition::Unchanged;
+                }
+
+                let existing_mem = guard
+                    .buckets
+                    .get(&bucket)
+                    .and_then(|map| map.get(key))
+                    .and_then(|val| match val {
+                        MemoryValue::Date(ts) => Some(*ts),
+                        _ => None,
+                    });
+
+                if existing_mem.is_some_and(|cur| cur >= value) {
+                    return PersistenceDisposition::Unchanged;
+                }
+
+                let base_for_pending = resolve_pending_base(&mut guard, bucket, key);
+                record_pending_write_with_disk_base(
+                    &mut guard.pending_writes,
+                    bucket,
+                    key,
+                    base_for_pending,
+                    PendingWriteOp::MaxDate(value),
+                );
+                guard
+                    .buckets
+                    .entry(bucket)
+                    .or_default()
+                    .insert(key.to_owned(), MemoryValue::Date(value));
+                guard.bump_bucket_epoch(bucket);
+                record_pending_unsuppress_key(&mut guard, key);
+                PersistenceDisposition::QueuedPending
+            }
+        }
+    }
+
     /// 持有目录锁后读取并重放分桶，调用 `mutator` 并把决策结果写回磁盘或非事务挂起队列。
     fn try_update_data_locked(
         &self,
@@ -3715,12 +4849,13 @@ impl FilePersistence {
         }
     }
 
-    /// 持有目录锁后读取并重放分桶，执行结构化业务集合更新并在写盘失败时按结构化操作入队。
+    /// 持有目录锁后读取并重放分桶，执行结构化业务集合更新并在写盘失败时按 `allow_pending_queue` 决定是否入队。
     fn try_update_structured_data_locked(
         &self,
         key: &str,
         bucket: StorageBucket,
         path: &Path,
+        allow_pending_queue: bool,
         legacy_bytes: Option<&[u8]>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> DataUpdateStatus {
@@ -3836,30 +4971,34 @@ impl FilePersistence {
                         bucket,
                         &structured_plan,
                     );
-                    remove_pending_collection_ops_for_key(
-                        &mut guard.pending_collection_ops,
-                        bucket,
-                        key,
-                    );
 
-                    if let Some(pending_writes) = guard.pending_writes.get_mut(&bucket) {
-                        pending_writes.remove(key);
+                    if allow_pending_queue {
+                        remove_pending_collection_ops_for_key(
+                            &mut guard.pending_collection_ops,
+                            bucket,
+                            key,
+                        );
 
-                        if pending_writes.is_empty() {
-                            guard.pending_writes.remove(&bucket);
+                        if let Some(pending_writes) = guard.pending_writes.get_mut(&bucket) {
+                            pending_writes.remove(key);
+
+                            if pending_writes.is_empty() {
+                                guard.pending_writes.remove(&bucket);
+                            }
                         }
+
+                        append_pending_structured_ops(
+                            &mut guard.pending_structured_ops,
+                            bucket,
+                            key,
+                            ops,
+                        );
+                        prune_pending_disk_bases(&mut guard, bucket);
+                        guard.buckets.insert(bucket, entries);
+                        guard.bump_bucket_epoch(bucket);
+                        self.maybe_unsuppress_key_locked(&mut guard, key);
                     }
 
-                    append_pending_structured_ops(
-                        &mut guard.pending_structured_ops,
-                        bucket,
-                        key,
-                        ops,
-                    );
-                    prune_pending_disk_bases(&mut guard, bucket);
-                    guard.buckets.insert(bucket, entries);
-                    guard.bump_bucket_epoch(bucket);
-                    self.maybe_unsuppress_key_locked(&mut guard, key);
                     DataUpdateStatus::WriteFailed
                 } else {
                     commit_bucket_replay_success(&mut guard, bucket, true, structured_plan);
@@ -4093,15 +5232,21 @@ impl FilePersistence {
         }
     }
 
-    /// 目录锁失败时处理 `try_update_structured_data`：损坏数据严格保护且不入队，有效变更按结构化操作入队等待重放。
+    /// 目录锁失败时处理 `try_update_structured_data`：`allow_pending_queue = false` 时直接失败不改内存不入队，
+    /// 否则保护损坏数据并将有效变更按结构化操作入队等待重放。
     fn try_update_structured_data_unlocked_fallback(
         &self,
         key: &str,
         bucket: StorageBucket,
         path: &Path,
+        allow_pending_queue: bool,
         legacy_bytes: Option<&[u8]>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> DataUpdateStatus {
+        if !allow_pending_queue {
+            return DataUpdateStatus::WriteFailed;
+        }
+
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
         if guard.unreadable_buckets.contains(&bucket) {
@@ -4470,11 +5615,11 @@ impl PersistencePort for FilePersistence {
     }
 
     fn set_bool(&self, key: &str, value: bool) {
-        self.write_value(key, MemoryValue::Bool(value));
+        let _ = self.write_value(key, MemoryValue::Bool(value));
     }
 
     fn set_integer(&self, key: &str, value: i64) {
-        self.write_value(key, MemoryValue::Integer(value));
+        let _ = self.write_value(key, MemoryValue::Integer(value));
     }
 
     fn set_double(&self, key: &str, value: f64) {
@@ -4482,49 +5627,65 @@ impl PersistencePort for FilePersistence {
             return;
         }
 
-        self.write_value(key, MemoryValue::Double(value));
+        let _ = self.write_value(key, MemoryValue::Double(value));
     }
 
     fn set_string(&self, key: &str, value: String) {
-        self.write_value(key, MemoryValue::String(value));
+        let _ = self.write_value(key, MemoryValue::String(value));
     }
 
     fn set_string_array(&self, key: &str, value: Vec<String>) {
-        self.write_value(key, MemoryValue::StringArray(value));
+        let _ = self.write_value(key, MemoryValue::StringArray(value));
     }
 
     fn set_data(&self, key: &str, value: Vec<u8>) {
-        self.write_value(key, MemoryValue::from_raw_data(value));
+        let _ = self.write_value(key, MemoryValue::from_raw_data(value));
     }
 
     fn set_date(&self, key: &str, value: f64) {
+        let _ = self.set_date_with_disposition(key, value);
+    }
+
+    fn set_date_with_disposition(&self, key: &str, value: f64) -> PersistenceDisposition {
         if !value.is_finite() {
-            return;
+            return PersistenceDisposition::Unchanged;
         }
 
-        self.write_value(key, MemoryValue::Date(value));
+        self.write_value(key, MemoryValue::Date(value))
+    }
+
+    fn set_monotonic_max_date_with_disposition(
+        &self,
+        key: &str,
+        value: f64,
+    ) -> PersistenceDisposition {
+        if !value.is_finite() {
+            return PersistenceDisposition::Unchanged;
+        }
+
+        self.write_monotonic_max_date(key, value)
     }
 
     fn set_string_pairs(&self, key: &str, value: Vec<Vec<String>>) {
-        self.write_value(key, MemoryValue::StringPairs(value));
+        let _ = self.write_value(key, MemoryValue::StringPairs(value));
     }
 
     fn set_string_dictionary(&self, key: &str, value: HashMap<String, String>) {
-        self.write_value(
+        let _ = self.write_value(
             key,
             MemoryValue::StringDictionary(value.into_iter().collect()),
         );
     }
 
     fn set_integer_dictionary(&self, key: &str, value: HashMap<String, i64>) {
-        self.write_value(
+        let _ = self.write_value(
             key,
             MemoryValue::IntegerDictionary(value.into_iter().collect()),
         );
     }
 
     fn set_double_dictionary(&self, key: &str, value: HashMap<String, f64>) {
-        self.write_value(
+        let _ = self.write_value(
             key,
             MemoryValue::DoubleDictionary(filter_finite_double_map(value)),
         );
@@ -4535,7 +5696,7 @@ impl PersistencePort for FilePersistence {
         key: &str,
         value: HashMap<String, HashMap<String, f64>>,
     ) {
-        self.write_value(
+        let _ = self.write_value(
             key,
             MemoryValue::NestedDoubleDictionary(filter_finite_nested_double_map(value)),
         );
@@ -4551,7 +5712,7 @@ impl PersistencePort for FilePersistence {
             .map(|(outer_k, inner)| (outer_k, inner.into_iter().collect()))
             .collect();
 
-        self.write_value(key, MemoryValue::NestedStringDictionary(sorted));
+        let _ = self.write_value(key, MemoryValue::NestedStringDictionary(sorted));
     }
 
     fn remove_object(&self, key: &str) {
@@ -4608,8 +5769,6 @@ impl PersistencePort for FilePersistence {
         let legacy_bytes = self.preload_legacy_data_bytes_unlocked(bucket, key);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
-            // `try_update_data_locked` 在返回前已释放 `self.state` 锁；
-            // 在释放跨实例 `.storage.lock` 之前执行 `on_settled`，确保凭据回滚或清理处于同一写锁边界内。
             let status = self.try_update_data_locked(
                 key,
                 bucket,
@@ -4641,9 +5800,65 @@ impl PersistencePort for FilePersistence {
         }
     }
 
-    fn try_update_structured_data(
+    fn try_update_data_pair_with_settle(
+        &self,
+        primary_key: &str,
+        secondary_key: &str,
+        transactional: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> DataPairMutationDecision,
+        on_settled: &mut dyn FnMut(DataUpdateStatus),
+    ) -> DataUpdateStatus {
+        let bucket = StorageBucket::for_key(primary_key);
+        debug_assert_eq!(
+            bucket,
+            StorageBucket::for_key(secondary_key),
+            "try_update_data_pair_with_settle requires keys in the same storage bucket"
+        );
+
+        let path = self.bucket_path_ref(bucket);
+        let primary_legacy = self.preload_legacy_data_bytes_unlocked(bucket, primary_key);
+        let secondary_legacy = self.preload_legacy_data_bytes_unlocked(bucket, secondary_key);
+
+        let locked = with_storage_dir_lock(&self.application_support_dir, || {
+            let status = self.try_update_data_pair_locked(
+                primary_key,
+                secondary_key,
+                bucket,
+                path,
+                transactional,
+                primary_legacy.as_deref(),
+                secondary_legacy.as_deref(),
+                mutator,
+            );
+            on_settled(status);
+            status
+        });
+
+        match locked {
+            Ok(status) => status,
+
+            Err(err) => {
+                emit_write_failure(&sanitize_io_reason(&err), path);
+                let status = self.try_update_data_pair_unlocked_fallback(
+                    primary_key,
+                    secondary_key,
+                    bucket,
+                    path,
+                    transactional,
+                    primary_legacy.as_deref(),
+                    secondary_legacy.as_deref(),
+                    mutator,
+                );
+                on_settled(status);
+                status
+            }
+        }
+    }
+
+    fn try_update_structured_data_with_options(
         &self,
         key: &str,
+        allow_pending_queue: bool,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> DataUpdateStatus {
         let bucket = StorageBucket::for_key(key);
@@ -4655,6 +5870,7 @@ impl PersistencePort for FilePersistence {
                 key,
                 bucket,
                 path,
+                allow_pending_queue,
                 legacy_bytes.as_deref(),
                 mutator,
             )
@@ -4669,6 +5885,7 @@ impl PersistencePort for FilePersistence {
                     key,
                     bucket,
                     path,
+                    allow_pending_queue,
                     legacy_bytes.as_deref(),
                     mutator,
                 )
@@ -5067,24 +6284,26 @@ fn is_legacy_fallback_allowed_for(
         && !guard.migration_marker_unreadable
         && !guard.unreadable_buckets.contains(&bucket)
         && !guard.suppressed_legacy_keys.contains(key)
+        && !guard.suppressed_legacy_buckets.contains(&bucket)
         && !guard.legacy_all_suppressed
         && !(guard.legacy_settings_suppressed && !bucket.is_user_data())
         && !guard.pending_bucket_clears.contains_key(&bucket)
 }
 
-/// 当挂起的 `clear_all()` 全部目标分桶、归档与迁移标记彻底清理完毕时，永久解绑 `legacy_fallback`。
-fn finalize_completed_clear_all_locked(guard: &mut FilePersistenceState) {
-    if guard.legacy_all_suppressed
-        && guard.pending_bucket_clears.is_empty()
-        && guard.pending_archive_clear.is_none()
-        && !guard.pending_migration_marker_write
-    {
-        guard.legacy_fallback = None;
-        guard.legacy_all_suppressed = false;
-        guard.suppressed_legacy_keys.clear();
-        guard.suppressed_disk_bases.clear();
-        guard.pending_migration_ops.clear();
-        guard.legacy_settings_suppressed = true;
+/// 当目标分桶在重试中被实际从磁盘删除时，按范围更新单调粘性部分完成标记。
+fn mark_clear_partially_completed_locked(
+    guard: &mut FilePersistenceState,
+    keeping_data: bool,
+    bucket: StorageBucket,
+) {
+    if keeping_data {
+        guard.pending_reset_partially_completed = true;
+    } else {
+        guard.pending_clear_all_partially_completed = true;
+
+        if !bucket.is_user_data() {
+            guard.pending_reset_partially_completed = true;
+        }
     }
 }
 
@@ -5166,82 +6385,184 @@ fn apply_disk_bucket_with_local_overlay(
     }
 }
 
-/// 取消挂起清理时，以真实磁盘条目为底板修正清理挂起期间捕获为空的基线，并将本地待写操作叠加到内存视图。
-fn rebase_and_overlay_bucket_pending(
-    guard: &mut FilePersistenceState,
-    bucket: StorageBucket,
-    merged: &mut BTreeMap<String, MemoryValue>,
-) {
-    if let Some(pending_writes) = guard.pending_writes.get_mut(&bucket) {
-        for (key, pending) in pending_writes.iter_mut() {
-            let disk_val = merged.get(key).cloned();
+impl SavedBucketPendingState {
+    /// 判断该待写状态快照是否完全为空。
+    fn is_empty(&self) -> bool {
+        self.pending_writes.is_empty()
+            && self.pending_collection_ops.is_empty()
+            && self.pending_structured_ops.is_empty()
+            && self.pending_disk_bases.is_empty()
+    }
 
-            if pending.base.is_none() && disk_val.is_some() {
-                pending.base = disk_val.clone();
-                set_pending_disk_base(&mut guard.pending_disk_bases, bucket, key, disk_val);
+    /// 按时间顺序把后续阶段累积的待写状态 `later` 合并到本状态之上，严禁覆盖既有键更早记录的原始磁盘基线。
+    fn merge_later(&mut self, later: Self) {
+        for (key, base) in later.pending_disk_bases {
+            self.pending_disk_bases.entry(key).or_insert(base);
+        }
+
+        for (key, later_write) in later.pending_writes {
+            if let Some(existing) = self.pending_writes.get_mut(&key) {
+                existing.op = match (&existing.op, later_write.op) {
+                    (PendingWriteOp::MaxDate(a), PendingWriteOp::MaxDate(b)) => {
+                        PendingWriteOp::MaxDate(a.max(b))
+                    }
+
+                    (_, next_op) => next_op,
+                };
+                continue;
             }
 
-            match &pending.op {
-                PendingWriteOp::Set(val) => {
-                    merged.insert(key.clone(), val.clone());
+            let had_earlier_col_or_struct = self.pending_collection_ops.remove(&key).is_some()
+                || self.pending_structured_ops.remove(&key).is_some();
+
+            let base = if had_earlier_col_or_struct {
+                self.pending_disk_bases
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or(later_write.base)
+            } else {
+                later_write.base
+            };
+
+            self.pending_writes.insert(
+                key,
+                PendingWrite {
+                    base,
+                    op: later_write.op,
+                },
+            );
+        }
+
+        for (key, later_col) in later.pending_collection_ops {
+            if self.pending_writes.contains_key(&key) {
+                // 该键此前已有整键待写；将集合增量合入整键目标值并保留最早的整键基线。
+                if let Some(existing_write) = self.pending_writes.get_mut(&key) {
+                    let mut temp_map = BTreeMap::new();
+
+                    if let PendingWriteOp::Set(val) = &existing_write.op {
+                        temp_map.insert(key.clone(), val.clone());
+                    }
+
+                    let mut later_col_clone = later_col;
+                    let mut dummy_applied = false;
+                    let mut dummy_removed = Vec::new();
+                    let _ = apply_collection_ops_force_for_merge(
+                        &mut temp_map,
+                        &key,
+                        &mut later_col_clone,
+                        &mut dummy_applied,
+                        &mut dummy_removed,
+                    );
+
+                    existing_write.op = match temp_map.remove(&key) {
+                        Some(updated) => PendingWriteOp::Set(updated),
+                        None => PendingWriteOp::Remove,
+                    };
                 }
 
-                PendingWriteOp::Remove => {
-                    merged.remove(key);
+                continue;
+            }
+
+            match (self.pending_collection_ops.get_mut(&key), later_col) {
+                (
+                    Some(PendingCollectionOps::StringSet(existing)),
+                    PendingCollectionOps::StringSet(later_map),
+                ) => {
+                    for (sub_k, (base, target)) in later_map {
+                        record_sub_entry(existing, sub_k, base, target, false);
+                    }
+                }
+
+                (
+                    Some(PendingCollectionOps::StringDict {
+                        entries: existing,
+                        remove_if_empty,
+                    }),
+                    PendingCollectionOps::StringDict {
+                        entries: later_map,
+                        remove_if_empty: later_remove,
+                    },
+                ) => {
+                    *remove_if_empty |= later_remove;
+
+                    for (sub_k, (base, target)) in later_map {
+                        record_sub_entry(existing, sub_k, base, target, false);
+                    }
+                }
+
+                (
+                    Some(PendingCollectionOps::IntegerDict(existing)),
+                    PendingCollectionOps::IntegerDict(later_map),
+                ) => {
+                    for (sub_k, (base, target)) in later_map {
+                        record_sub_entry(existing, sub_k, base, target, false);
+                    }
+                }
+
+                (
+                    Some(PendingCollectionOps::DoubleDict(existing)),
+                    PendingCollectionOps::DoubleDict(later_map),
+                ) => {
+                    for (sub_k, (base, target)) in later_map {
+                        record_sub_entry(existing, sub_k, base, target, false);
+                    }
+                }
+
+                (
+                    Some(PendingCollectionOps::NestedDoubleDict(existing)),
+                    PendingCollectionOps::NestedDoubleDict(later_map),
+                ) => {
+                    for (sub_k, (base, target)) in later_map {
+                        record_sub_entry(existing, sub_k, base, target, false);
+                    }
+                }
+
+                (
+                    Some(PendingCollectionOps::NestedStringDict(existing)),
+                    PendingCollectionOps::NestedStringDict(later_map),
+                ) => {
+                    for (sub_k, (base, target)) in later_map {
+                        record_sub_entry(existing, sub_k, base, target, false);
+                    }
+                }
+
+                (_, other) => {
+                    self.pending_collection_ops.insert(key, other);
                 }
             }
         }
-    }
 
-    if let Some(pending_collections) = guard.pending_collection_ops.get_mut(&bucket) {
-        for (key, col_ops) in pending_collections.iter_mut() {
-            let disk_val = merged.get(key).cloned();
-
-            if guard
-                .pending_disk_bases
-                .get(&bucket)
-                .and_then(|map| map.get(key))
-                .is_some_and(Option::is_none)
-                && disk_val.is_some()
-            {
-                set_pending_disk_base(&mut guard.pending_disk_bases, bucket, key, disk_val);
+        for (key, mut later_queue) in later.pending_structured_ops {
+            if later_queue.is_empty() {
+                continue;
             }
 
-            overlay_and_rebase_pending_collection_ops(merged, key, col_ops);
+            let entry = self.pending_structured_ops.entry(key).or_default();
+            entry.ops.append(&mut later_queue.ops);
+            entry.has_conflict |= later_queue.has_conflict;
         }
-    }
-
-    if guard.pending_structured_ops.contains_key(&bucket) {
-        let _ = plan_structured_ops_replay_for_bucket(
-            merged,
-            guard.pending_structured_ops.get(&bucket),
-        );
     }
 }
 
-/// 将清理失败后累积的细粒度集合待写操作重新对齐真实磁盘基线，并叠加到取消清理后的内存视图。
-fn overlay_and_rebase_pending_collection_ops(
-    merged: &mut BTreeMap<String, MemoryValue>,
+/// 在合并两段挂起集合操作时直接按目标值叠加到临时分桶表。
+fn apply_collection_ops_force_for_merge(
+    entries: &mut BTreeMap<String, MemoryValue>,
     key: &str,
     ops: &mut PendingCollectionOps,
-) {
+    applied: &mut bool,
+    removed_keys: &mut Vec<String>,
+) -> bool {
     match ops {
         PendingCollectionOps::StringSet(member_ops) => {
-            let mut items = match merged.get(key) {
+            let mut items = match entries.get(key) {
                 Some(MemoryValue::StringArray(arr)) => arr.clone(),
                 None => Vec::new(),
-                Some(_) => return,
+                Some(_) => return false,
             };
 
-            for (member, (base_present, target_present)) in member_ops.iter_mut() {
-                let disk_present = items.iter().any(|existing| existing == member);
-
-                if !*base_present && disk_present {
-                    *base_present = true;
-                }
-
+            for (member, (_, target_present)) in member_ops.iter() {
                 if *target_present {
-                    if !disk_present {
+                    if !items.iter().any(|existing| existing == member) {
                         items.push(member.clone());
                     }
                 } else {
@@ -5251,170 +6572,556 @@ fn overlay_and_rebase_pending_collection_ops(
 
             items.sort();
             items.dedup();
-            merged.insert(key.to_owned(), MemoryValue::StringArray(items));
+            entries.insert(key.to_owned(), MemoryValue::StringArray(items));
+            *applied = true;
+            true
         }
 
         PendingCollectionOps::StringDict {
             entries: entry_ops,
             remove_if_empty,
         } => {
-            let mut map = match merged.get(key) {
+            let mut map = match entries.get(key) {
                 Some(MemoryValue::StringDictionary(existing)) => existing.clone(),
                 None => BTreeMap::new(),
-                Some(_) => return,
+                Some(_) => return false,
             };
 
-            for (sub_key, (base_val, target_val)) in entry_ops.iter_mut() {
-                if base_val.is_none()
-                    && let Some(disk_sub) = map.get(sub_key).cloned()
-                {
-                    *base_val = Some(disk_sub);
-                }
-
-                match target_val {
+            for (sub_k, (_, target)) in entry_ops.iter() {
+                match target {
                     Some(val) => {
-                        map.insert(sub_key.clone(), val.clone());
+                        map.insert(sub_k.clone(), val.clone());
                     }
-
                     None => {
-                        map.remove(sub_key);
+                        map.remove(sub_k);
                     }
                 }
             }
 
             if *remove_if_empty && map.is_empty() {
-                merged.remove(key);
+                entries.remove(key);
+                removed_keys.push(key.to_owned());
             } else {
-                merged.insert(key.to_owned(), MemoryValue::StringDictionary(map));
+                entries.insert(key.to_owned(), MemoryValue::StringDictionary(map));
             }
+
+            *applied = true;
+            true
         }
 
         PendingCollectionOps::IntegerDict(entry_ops) => {
-            let mut map = match merged.get(key) {
+            let mut map = match entries.get(key) {
                 Some(MemoryValue::IntegerDictionary(existing)) => existing.clone(),
                 None => BTreeMap::new(),
-                Some(_) => return,
+                Some(_) => return false,
             };
 
-            for (sub_key, (base_val, target_val)) in entry_ops.iter_mut() {
-                if base_val.is_none()
-                    && let Some(disk_sub) = map.get(sub_key).copied()
-                {
-                    *base_val = Some(disk_sub);
-                }
-
-                match target_val {
+            for (sub_k, (_, target)) in entry_ops.iter() {
+                match target {
                     Some(val) => {
-                        map.insert(sub_key.clone(), *val);
+                        map.insert(sub_k.clone(), *val);
                     }
-
                     None => {
-                        map.remove(sub_key);
+                        map.remove(sub_k);
                     }
                 }
             }
 
-            merged.insert(key.to_owned(), MemoryValue::IntegerDictionary(map));
+            entries.insert(key.to_owned(), MemoryValue::IntegerDictionary(map));
+            *applied = true;
+            true
         }
 
         PendingCollectionOps::DoubleDict(entry_ops) => {
-            let mut map = match merged.get(key) {
+            let mut map = match entries.get(key) {
                 Some(MemoryValue::DoubleDictionary(existing)) => existing.clone(),
                 None => BTreeMap::new(),
-                Some(_) => return,
+                Some(_) => return false,
             };
 
-            for (sub_key, (base_val, target_val)) in entry_ops.iter_mut() {
-                if base_val.is_none()
-                    && let Some(disk_sub) = map.get(sub_key).copied()
-                {
-                    *base_val = Some(disk_sub);
-                }
-
-                match target_val {
+            for (sub_k, (_, target)) in entry_ops.iter() {
+                match target {
                     Some(val) if val.is_finite() => {
-                        map.insert(sub_key.clone(), *val);
+                        map.insert(sub_k.clone(), *val);
                     }
-
                     Some(_) => {}
-
                     None => {
-                        map.remove(sub_key);
+                        map.remove(sub_k);
                     }
                 }
             }
 
-            merged.insert(key.to_owned(), MemoryValue::DoubleDictionary(map));
+            entries.insert(key.to_owned(), MemoryValue::DoubleDictionary(map));
+            *applied = true;
+            true
         }
 
         PendingCollectionOps::NestedDoubleDict(entry_ops) => {
-            let mut map = match merged.get(key) {
+            let mut map = match entries.get(key) {
                 Some(MemoryValue::NestedDoubleDictionary(existing)) => existing.clone(),
                 None => BTreeMap::new(),
-                Some(_) => return,
+                Some(_) => return false,
             };
 
-            for ((outer_key, inner_key), (base_val, target_val)) in entry_ops.iter_mut() {
-                if base_val.is_none()
-                    && let Some(disk_sub) = map
-                        .get(outer_key)
-                        .and_then(|inner| inner.get(inner_key))
-                        .copied()
-                {
-                    *base_val = Some(disk_sub);
-                }
-
-                match target_val {
+            for ((outer_k, inner_k), (_, target)) in entry_ops.iter() {
+                match target {
                     Some(val) if val.is_finite() => {
-                        map.entry(outer_key.clone())
+                        map.entry(outer_k.clone())
                             .or_default()
-                            .insert(inner_key.clone(), *val);
+                            .insert(inner_k.clone(), *val);
                     }
-
                     Some(_) => {}
-
                     None => {
-                        if let Some(inner) = map.get_mut(outer_key) {
-                            inner.remove(inner_key);
+                        if let Some(inner) = map.get_mut(outer_k) {
+                            inner.remove(inner_k);
 
                             if inner.is_empty() {
-                                map.remove(outer_key);
+                                map.remove(outer_k);
                             }
                         }
                     }
                 }
             }
 
-            merged.insert(key.to_owned(), MemoryValue::NestedDoubleDictionary(map));
+            entries.insert(key.to_owned(), MemoryValue::NestedDoubleDictionary(map));
+            *applied = true;
+            true
         }
 
         PendingCollectionOps::NestedStringDict(entry_ops) => {
-            let mut map = match merged.get(key) {
+            let mut map = match entries.get(key) {
                 Some(MemoryValue::NestedStringDictionary(existing)) => existing.clone(),
                 None => BTreeMap::new(),
-                Some(_) => return,
+                Some(_) => return false,
             };
 
-            for (sub_key, (base_val, target_val)) in entry_ops.iter_mut() {
-                if base_val.is_none()
-                    && let Some(disk_sub) = map.get(sub_key).cloned()
-                {
-                    *base_val = Some(disk_sub);
-                }
-
-                match target_val {
+            for (sub_k, (_, target)) in entry_ops.iter() {
+                match target {
                     Some(val) => {
-                        map.insert(sub_key.clone(), val.clone());
+                        map.insert(sub_k.clone(), val.clone());
                     }
-
                     None => {
-                        map.remove(sub_key);
+                        map.remove(sub_k);
                     }
                 }
             }
 
-            merged.insert(key.to_owned(), MemoryValue::NestedStringDictionary(map));
+            entries.insert(key.to_owned(), MemoryValue::NestedStringDictionary(map));
+            *applied = true;
+            true
         }
+    }
+}
+
+/// 从 `FilePersistenceState` 取出指定分桶当前的全部待写队列与磁盘基线映射。
+fn take_bucket_pending_state(
+    guard: &mut FilePersistenceState,
+    bucket: StorageBucket,
+) -> SavedBucketPendingState {
+    SavedBucketPendingState {
+        pending_writes: guard.pending_writes.remove(&bucket).unwrap_or_default(),
+        pending_collection_ops: guard
+            .pending_collection_ops
+            .remove(&bucket)
+            .unwrap_or_default(),
+        pending_structured_ops: guard
+            .pending_structured_ops
+            .remove(&bucket)
+            .unwrap_or_default(),
+        pending_disk_bases: guard.pending_disk_bases.remove(&bucket).unwrap_or_default(),
+    }
+}
+
+/// 将合并恢复后的单分桶待写状态写回 `FilePersistenceState`。
+fn restore_bucket_pending_state(
+    guard: &mut FilePersistenceState,
+    bucket: StorageBucket,
+    state: SavedBucketPendingState,
+) {
+    if state.is_empty() {
+        return;
+    }
+
+    if !state.pending_writes.is_empty() {
+        guard.pending_writes.insert(bucket, state.pending_writes);
+    }
+
+    if !state.pending_collection_ops.is_empty() {
+        guard
+            .pending_collection_ops
+            .insert(bucket, state.pending_collection_ops);
+    }
+
+    if !state.pending_structured_ops.is_empty() {
+        guard
+            .pending_structured_ops
+            .insert(bucket, state.pending_structured_ops);
+    }
+
+    if !state.pending_disk_bases.is_empty() {
+        guard
+            .pending_disk_bases
+            .insert(bucket, state.pending_disk_bases);
+    }
+}
+
+/// 构造单个分桶的 `PendingBucketClear`；若该分桶此前已处于挂起清理状态（连续清理失败），
+/// 按时间顺序保留原先保存的 `pre_clear_pending` 并合并挂起期间产生的新待写操作，绝不以空队列覆盖。
+fn build_pending_bucket_clear(
+    baseline: PendingClearBaseline,
+    clear_time_disk_entries: Option<BTreeMap<String, MemoryValue>>,
+    previous_clear: Option<PendingBucketClear>,
+    mut current_pending: SavedBucketPendingState,
+) -> PendingBucketClear {
+    if let Some(prev) = previous_clear {
+        if let Some(prev_disk) = prev.clear_time_disk_entries.as_ref() {
+            rebase_pending_state_against_snapshot(&mut current_pending, prev_disk);
+        }
+
+        let mut combined = prev.pre_clear_pending;
+        combined.merge_later(current_pending);
+
+        PendingBucketClear {
+            baseline,
+            clear_time_disk_entries: clear_time_disk_entries.or(prev.clear_time_disk_entries),
+            pre_clear_pending: combined,
+        }
+    } else {
+        PendingBucketClear {
+            baseline,
+            clear_time_disk_entries,
+            pre_clear_pending: current_pending,
+        }
+    }
+}
+
+/// 仅对 “清理挂起期间写入的新待写操作” 使用清理发起时刻的磁盘快照修正其因清空内存而被记录为 `None` 的基线，
+/// 严禁使用并发实例随后写入的最新磁盘值篡改基线。
+fn rebase_pending_state_against_snapshot(
+    pending: &mut SavedBucketPendingState,
+    clear_time_disk: &BTreeMap<String, MemoryValue>,
+) {
+    for (key, write) in pending.pending_writes.iter_mut() {
+        if write.base.is_none()
+            && let Some(disk_val) = clear_time_disk.get(key).cloned()
+        {
+            write.base = Some(disk_val.clone());
+            pending
+                .pending_disk_bases
+                .insert(key.clone(), Some(disk_val));
+        }
+    }
+
+    for (key, col_ops) in pending.pending_collection_ops.iter_mut() {
+        let Some(disk_val) = clear_time_disk.get(key) else {
+            continue;
+        };
+
+        if pending
+            .pending_disk_bases
+            .get(key)
+            .is_some_and(Option::is_none)
+        {
+            pending
+                .pending_disk_bases
+                .insert(key.clone(), Some(disk_val.clone()));
+        }
+
+        rebase_collection_ops_against_snapshot(col_ops, disk_val);
+    }
+}
+
+/// 使用清理发起时刻的磁盘集合值修正清理挂起期间记录为空的子项基线。
+fn rebase_collection_ops_against_snapshot(ops: &mut PendingCollectionOps, disk_val: &MemoryValue) {
+    match (ops, disk_val) {
+        (PendingCollectionOps::StringSet(member_ops), MemoryValue::StringArray(arr)) => {
+            for (member, (base_present, _)) in member_ops.iter_mut() {
+                if !*base_present && arr.iter().any(|existing| existing == member) {
+                    *base_present = true;
+                }
+            }
+        }
+
+        (
+            PendingCollectionOps::StringDict { entries, .. },
+            MemoryValue::StringDictionary(disk_map),
+        ) => {
+            for (sub_k, (base_val, _)) in entries.iter_mut() {
+                if base_val.is_none()
+                    && let Some(disk_sub) = disk_map.get(sub_k).cloned()
+                {
+                    *base_val = Some(disk_sub);
+                }
+            }
+        }
+
+        (PendingCollectionOps::IntegerDict(entries), MemoryValue::IntegerDictionary(disk_map)) => {
+            for (sub_k, (base_val, _)) in entries.iter_mut() {
+                if base_val.is_none()
+                    && let Some(disk_sub) = disk_map.get(sub_k).copied()
+                {
+                    *base_val = Some(disk_sub);
+                }
+            }
+        }
+
+        (PendingCollectionOps::DoubleDict(entries), MemoryValue::DoubleDictionary(disk_map)) => {
+            for (sub_k, (base_val, _)) in entries.iter_mut() {
+                if base_val.is_none()
+                    && let Some(disk_sub) = disk_map.get(sub_k).copied()
+                {
+                    *base_val = Some(disk_sub);
+                }
+            }
+        }
+
+        (
+            PendingCollectionOps::NestedDoubleDict(entries),
+            MemoryValue::NestedDoubleDictionary(disk_map),
+        ) => {
+            for ((outer_k, inner_k), (base_val, _)) in entries.iter_mut() {
+                if base_val.is_none()
+                    && let Some(disk_sub) = disk_map
+                        .get(outer_k)
+                        .and_then(|inner| inner.get(inner_k))
+                        .copied()
+                {
+                    *base_val = Some(disk_sub);
+                }
+            }
+        }
+
+        (
+            PendingCollectionOps::NestedStringDict(entries),
+            MemoryValue::NestedStringDictionary(disk_map),
+        ) => {
+            for (sub_k, (base_val, _)) in entries.iter_mut() {
+                if base_val.is_none()
+                    && let Some(disk_sub) = disk_map.get(sub_k).cloned()
+                {
+                    *base_val = Some(disk_sub);
+                }
+            }
+        }
+
+        _ => {}
+    }
+}
+
+/// 取消挂起清理时，严格按原基线对照当前真实磁盘状态校验已恢复的待写操作：
+/// - 标量 / 集合项若磁盘未偏离原基线，保留待写并叠加到内存视图；若已被并发实例修改，丢弃过期旧覆盖以保护新数据；
+/// - 结构化业务队列在真实磁盘上试重放，非冲突项叠加到内存视图，检测到冲突时立即标记冲突态且绝不复活已删除父项。
+fn validate_and_overlay_bucket_pending_on_cancel(
+    guard: &mut FilePersistenceState,
+    bucket: StorageBucket,
+    merged: &mut BTreeMap<String, MemoryValue>,
+) {
+    if let Some(pending_writes) = guard.pending_writes.get_mut(&bucket) {
+        let _ = replay_pending_writes_for_bucket(merged, Some(pending_writes));
+
+        if pending_writes.is_empty() {
+            guard.pending_writes.remove(&bucket);
+        }
+    }
+
+    if let Some(pending_collections) = guard.pending_collection_ops.get_mut(&bucket) {
+        let _ = replay_pending_collection_ops_for_bucket(merged, Some(pending_collections));
+
+        if pending_collections.is_empty() {
+            guard.pending_collection_ops.remove(&bucket);
+        }
+    }
+
+    prune_pending_disk_bases(guard, bucket);
+
+    if guard.pending_structured_ops.contains_key(&bucket) {
+        let plan = plan_structured_ops_replay_for_bucket(
+            merged,
+            guard.pending_structured_ops.get(&bucket),
+        );
+
+        if !plan.conflicted_keys.is_empty() {
+            mark_structured_conflicts_on_write_failure(guard, bucket, &plan);
+        }
+    }
+}
+
+/// 将整张字典重映射（如主机别名改名）前后差异转换为子项级 `PendingCollectionOps`，
+/// 使离线重放按条目独立合并而不覆盖并发实例新增的无关仓库条目。
+fn record_dictionary_diff_pending_ops(
+    pending_ops: &mut HashMap<StorageBucket, BTreeMap<String, PendingCollectionOps>>,
+    bucket: StorageBucket,
+    key: &str,
+    base_value: &MemoryValue,
+    next_value: &MemoryValue,
+    from_disk: bool,
+) {
+    let bucket_map = pending_ops.entry(bucket).or_default();
+
+    match (base_value, next_value) {
+        (MemoryValue::StringDictionary(old_map), MemoryValue::StringDictionary(new_map)) => {
+            let target = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::StringDict { entries, .. }) => entries,
+                _ => {
+                    bucket_map.insert(
+                        key.to_owned(),
+                        PendingCollectionOps::StringDict {
+                            entries: BTreeMap::new(),
+                            remove_if_empty: false,
+                        },
+                    );
+                    match bucket_map.get_mut(key) {
+                        Some(PendingCollectionOps::StringDict { entries, .. }) => entries,
+                        _ => unreachable!(),
+                    }
+                }
+            };
+
+            let all_keys: BTreeSet<&String> = old_map.keys().chain(new_map.keys()).collect();
+
+            for sub_key in all_keys {
+                let old_val = old_map.get(sub_key).cloned();
+                let new_val = new_map.get(sub_key).cloned();
+
+                if old_val != new_val {
+                    record_sub_entry(target, sub_key.clone(), old_val, new_val, from_disk);
+                }
+            }
+        }
+
+        (MemoryValue::IntegerDictionary(old_map), MemoryValue::IntegerDictionary(new_map)) => {
+            let target = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::IntegerDict(map)) => map,
+                _ => {
+                    bucket_map.insert(
+                        key.to_owned(),
+                        PendingCollectionOps::IntegerDict(BTreeMap::new()),
+                    );
+                    match bucket_map.get_mut(key) {
+                        Some(PendingCollectionOps::IntegerDict(map)) => map,
+                        _ => unreachable!(),
+                    }
+                }
+            };
+
+            let all_keys: BTreeSet<&String> = old_map.keys().chain(new_map.keys()).collect();
+
+            for sub_key in all_keys {
+                let old_val = old_map.get(sub_key).copied();
+                let new_val = new_map.get(sub_key).copied();
+
+                if old_val != new_val {
+                    record_sub_entry(target, sub_key.clone(), old_val, new_val, from_disk);
+                }
+            }
+        }
+
+        (MemoryValue::DoubleDictionary(old_map), MemoryValue::DoubleDictionary(new_map)) => {
+            let target = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::DoubleDict(map)) => map,
+                _ => {
+                    bucket_map.insert(
+                        key.to_owned(),
+                        PendingCollectionOps::DoubleDict(BTreeMap::new()),
+                    );
+                    match bucket_map.get_mut(key) {
+                        Some(PendingCollectionOps::DoubleDict(map)) => map,
+                        _ => unreachable!(),
+                    }
+                }
+            };
+
+            let all_keys: BTreeSet<&String> = old_map.keys().chain(new_map.keys()).collect();
+
+            for sub_key in all_keys {
+                let old_val = old_map.get(sub_key).copied();
+                let new_val = new_map.get(sub_key).copied();
+
+                if old_val != new_val {
+                    record_sub_entry(target, sub_key.clone(), old_val, new_val, from_disk);
+                }
+            }
+        }
+
+        (
+            MemoryValue::NestedDoubleDictionary(old_map),
+            MemoryValue::NestedDoubleDictionary(new_map),
+        ) => {
+            let target = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::NestedDoubleDict(map)) => map,
+                _ => {
+                    bucket_map.insert(
+                        key.to_owned(),
+                        PendingCollectionOps::NestedDoubleDict(BTreeMap::new()),
+                    );
+                    match bucket_map.get_mut(key) {
+                        Some(PendingCollectionOps::NestedDoubleDict(map)) => map,
+                        _ => unreachable!(),
+                    }
+                }
+            };
+
+            let mut all_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+
+            for (outer, inner) in old_map {
+                for inner_k in inner.keys() {
+                    all_pairs.insert((outer.clone(), inner_k.clone()));
+                }
+            }
+
+            for (outer, inner) in new_map {
+                for inner_k in inner.keys() {
+                    all_pairs.insert((outer.clone(), inner_k.clone()));
+                }
+            }
+
+            for (outer_k, inner_k) in all_pairs {
+                let old_val = old_map
+                    .get(&outer_k)
+                    .and_then(|inner| inner.get(&inner_k))
+                    .copied();
+                let new_val = new_map
+                    .get(&outer_k)
+                    .and_then(|inner| inner.get(&inner_k))
+                    .copied();
+
+                if old_val != new_val {
+                    record_sub_entry(target, (outer_k, inner_k), old_val, new_val, from_disk);
+                }
+            }
+        }
+
+        (
+            MemoryValue::NestedStringDictionary(old_map),
+            MemoryValue::NestedStringDictionary(new_map),
+        ) => {
+            let target = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::NestedStringDict(map)) => map,
+                _ => {
+                    bucket_map.insert(
+                        key.to_owned(),
+                        PendingCollectionOps::NestedStringDict(BTreeMap::new()),
+                    );
+                    match bucket_map.get_mut(key) {
+                        Some(PendingCollectionOps::NestedStringDict(map)) => map,
+                        _ => unreachable!(),
+                    }
+                }
+            };
+
+            let all_keys: BTreeSet<&String> = old_map.keys().chain(new_map.keys()).collect();
+
+            for sub_key in all_keys {
+                let old_val = old_map.get(sub_key).cloned();
+                let new_val = new_map.get(sub_key).cloned();
+
+                if old_val != new_val {
+                    record_sub_entry(target, sub_key.clone(), old_val, new_val, from_disk);
+                }
+            }
+        }
+
+        _ => {}
     }
 }
 
@@ -5423,14 +7130,17 @@ fn has_active_pending_clear(guard: &FilePersistenceState, bucket: StorageBucket)
     guard
         .pending_bucket_clears
         .get(&bucket)
-        .is_some_and(|clear| !matches!(clear, PendingBucketClear::Conflicted))
+        .is_some_and(|clear| !matches!(clear.baseline, PendingClearBaseline::Conflicted))
 }
 
 /// 判断分桶的延迟清理意图是否已因并发磁盘偏离而进入冲突态。
 fn has_conflicted_pending_clear(guard: &FilePersistenceState, bucket: StorageBucket) -> bool {
     matches!(
         guard.pending_bucket_clears.get(&bucket),
-        Some(PendingBucketClear::Conflicted)
+        Some(PendingBucketClear {
+            baseline: PendingClearBaseline::Conflicted,
+            ..
+        })
     )
 }
 
@@ -5550,6 +7260,7 @@ fn apply_pending_onto_migration_buckets(
     effective_suppressed: &mut BTreeSet<String>,
     effective_disk_bases: &mut BTreeMap<String, Option<PersistedValue>>,
     effective_settings_suppressed: &mut bool,
+    effective_suppressed_buckets: &mut BTreeSet<StorageBucket>,
 ) -> HashMap<StorageBucket, StructuredBucketReplayPlan> {
     // 在重放未落盘写操作前，先用真实磁盘快照校验 `pending_migration_ops` 中的删除屏蔽基准。
     let disk_before_replay = merged_buckets.clone();
@@ -5559,6 +7270,7 @@ fn apply_pending_onto_migration_buckets(
         effective_suppressed,
         effective_disk_bases,
         effective_settings_suppressed,
+        effective_suppressed_buckets,
         &guard.pending_migration_ops,
         &disk_before_replay,
     );
@@ -5628,15 +7340,18 @@ fn apply_pending_onto_migration_buckets(
     structured_plans
 }
 
-/// 将旧存储快照并入初始迁移结果，保留磁盘与待补偿写入中的新值并跳过已屏蔽或已重置的设置键。
+/// 将旧存储快照并入初始迁移结果，保留磁盘与待补偿写入中的新值并跳过已屏蔽或已重置的设置键与已删分桶。
 fn merge_legacy_snapshot_into_buckets(
     merged_buckets: &mut HashMap<StorageBucket, BTreeMap<String, MemoryValue>>,
     extracted: BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>>,
     effective_suppressed: &BTreeSet<String>,
     effective_settings_suppressed: bool,
+    effective_suppressed_buckets: &BTreeSet<StorageBucket>,
 ) {
     for (bucket, entries) in extracted {
-        if effective_settings_suppressed && !bucket.is_user_data() {
+        if (effective_settings_suppressed && !bucket.is_user_data())
+            || effective_suppressed_buckets.contains(&bucket)
+        {
             continue;
         }
 
@@ -5679,6 +7394,48 @@ fn record_locked_remove_failure(
         PendingWriteOp::Remove,
     );
     prune_pending_disk_bases(guard, bucket);
+}
+
+/// 根据分桶当前键值或旧源字节调用同分桶双键 `mutator` 回调。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "同分桶双键求值需同时传入两项键名、旧源回退许可与预读旧源字节"
+)]
+fn evaluate_data_pair_mutator_for_map(
+    entries: &BTreeMap<String, MemoryValue>,
+    primary_key: &str,
+    secondary_key: &str,
+    primary_fallback_allowed: bool,
+    secondary_fallback_allowed: bool,
+    primary_legacy: Option<&[u8]>,
+    secondary_legacy: Option<&[u8]>,
+    mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> DataPairMutationDecision,
+) -> DataPairMutationDecision {
+    let primary_entry = match entries.get(primary_key) {
+        Some(MemoryValue::Data { raw_bytes, .. }) => RawDataEntry::Bytes(raw_bytes.as_slice()),
+        Some(_) => RawDataEntry::Unusable,
+        None => {
+            if primary_fallback_allowed && let Some(bytes) = primary_legacy {
+                RawDataEntry::Bytes(bytes)
+            } else {
+                RawDataEntry::Missing
+            }
+        }
+    };
+
+    let secondary_entry = match entries.get(secondary_key) {
+        Some(MemoryValue::Data { raw_bytes, .. }) => RawDataEntry::Bytes(raw_bytes.as_slice()),
+        Some(_) => RawDataEntry::Unusable,
+        None => {
+            if secondary_fallback_allowed && let Some(bytes) = secondary_legacy {
+                RawDataEntry::Bytes(bytes)
+            } else {
+                RawDataEntry::Missing
+            }
+        }
+    };
+
+    mutator(primary_entry, secondary_entry)
 }
 
 /// 根据分桶当前键值或旧源字节调用 `try_update_data` 回调。
@@ -6566,6 +8323,28 @@ fn replay_pending_writes_for_bucket(
     let mut removed_keys = Vec::new();
 
     pending_map.retain(|key, pending| {
+        if let PendingWriteOp::MaxDate(target_ts) = pending.op {
+            if !target_ts.is_finite() {
+                return false;
+            }
+
+            match disk_entries.get(key) {
+                Some(MemoryValue::Date(existing)) if *existing >= target_ts => {
+                    return false;
+                }
+
+                Some(MemoryValue::Date(_)) | None => {
+                    disk_entries.insert(key.clone(), MemoryValue::Date(target_ts));
+                    applied = true;
+                    return true;
+                }
+
+                Some(_) => {
+                    return false;
+                }
+            }
+        }
+
         // 仅当磁盘该键仍与失败前基准语义相等时才补偿提交；已被其他实例修改的键直接作废。
         if disk_entries.get(key) != pending.base.as_ref() {
             return false;
@@ -6576,6 +8355,8 @@ fn replay_pending_writes_for_bucket(
                 disk_entries.insert(key.clone(), value.clone());
                 applied = true;
             }
+
+            PendingWriteOp::MaxDate(_) => unreachable!("MaxDate handled above"),
 
             PendingWriteOp::Remove => {
                 if disk_entries.remove(key).is_some() {
@@ -6955,6 +8736,7 @@ fn apply_pending_migration_ops_with_disk(
     suppressed_keys: &mut BTreeSet<String>,
     suppressed_disk_bases: &mut BTreeMap<String, Option<PersistedValue>>,
     settings_suppressed: &mut bool,
+    suppressed_buckets: &mut BTreeSet<StorageBucket>,
     ops: &[PendingMigrationOp],
     disk_buckets: &HashMap<StorageBucket, BTreeMap<String, MemoryValue>>,
 ) {
@@ -6980,6 +8762,10 @@ fn apply_pending_migration_ops_with_disk(
 
             PendingMigrationOp::SuppressLegacySettings => {
                 *settings_suppressed = true;
+            }
+
+            PendingMigrationOp::SuppressLegacyBucket(bucket) => {
+                suppressed_buckets.insert(*bucket);
             }
         }
     }
@@ -7112,40 +8898,34 @@ fn read_consistent_file_snapshot(path: &Path) -> ConsistentFileSnapshot {
     }
 }
 
-/// 为单个分桶的延迟清理操作捕获此刻的磁盘时间线基准。
-fn capture_bucket_clear_baseline(path: &Path) -> PendingBucketClear {
+/// 为单个分桶的延迟清理操作捕获此刻的磁盘时间线基准与可读键值快照。
+fn capture_bucket_clear_baseline(
+    path: &Path,
+) -> (PendingClearBaseline, Option<BTreeMap<String, MemoryValue>>) {
     match read_consistent_file_snapshot(path) {
-        ConsistentFileSnapshot::Missing => PendingBucketClear::ConfirmedAbsent,
+        ConsistentFileSnapshot::Missing => (PendingClearBaseline::ConfirmedAbsent, None),
 
-        ConsistentFileSnapshot::Verified { stamp, bytes } => PendingBucketClear::MatchingBaseline {
-            stamp,
-            raw_bytes: bytes,
-        },
+        ConsistentFileSnapshot::Verified { stamp, bytes } => {
+            let snapshot = decode_bucket_memory(&bytes).ok();
+
+            (
+                PendingClearBaseline::MatchingBaseline {
+                    stamp,
+                    raw_bytes: bytes,
+                },
+                snapshot,
+            )
+        }
 
         ConsistentFileSnapshot::Unstable { .. } | ConsistentFileSnapshot::IoError(_) => {
-            PendingBucketClear::Unverifiable
+            (PendingClearBaseline::Unverifiable, None)
         }
     }
 }
 
-/// 为 `clear_all()` 延迟清理捕获 `.migration-pending.json` 与 `Activity/` / `Baselines/` 下所有 `.json` 归档的时间线基准。
-fn capture_archive_clear_baseline(
-    support_dir: &Path,
-    migration_pending_path: &Path,
-) -> PendingArchiveClear {
+/// 为 `clear_all()` 延迟清理捕获 `Activity/` 与 `Baselines/` 下所有 `.json` 归档的时间线基准。
+fn capture_archive_clear_baseline(support_dir: &Path) -> PendingArchiveClear {
     let mut files = BTreeMap::new();
-
-    match read_consistent_file_snapshot(migration_pending_path) {
-        ConsistentFileSnapshot::Missing => {}
-
-        ConsistentFileSnapshot::Verified { stamp, bytes } => {
-            files.insert(migration_pending_path.to_path_buf(), (stamp, bytes));
-        }
-
-        ConsistentFileSnapshot::Unstable { .. } | ConsistentFileSnapshot::IoError(_) => {
-            return PendingArchiveClear::Unverifiable;
-        }
-    }
 
     for dir_name in ["Activity", "Baselines"] {
         let dir = support_dir.join(dir_name);
@@ -7304,13 +9084,7 @@ fn load_migration_marker_from_disk(path: &Path) -> MigrationMarkerLoad {
 }
 
 /// 读取迁移前持久化的待处理删除屏蔽状态文件；缺失时返回空状态，损坏时上报诊断并回退空状态。
-fn load_migration_pending_from_disk(
-    path: &Path,
-) -> (
-    BTreeSet<String>,
-    BTreeMap<String, Option<PersistedValue>>,
-    bool,
-) {
+fn load_migration_pending_from_disk(path: &Path) -> MigrationPendingState {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
 
@@ -7320,25 +9094,21 @@ fn load_migration_pending_from_disk(
                 io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
             ) =>
         {
-            return (BTreeSet::new(), BTreeMap::new(), false);
+            return MigrationPendingState::default();
         }
 
         Err(err) => {
             emit_read_failure(&sanitize_io_reason(&err), path);
-            return (BTreeSet::new(), BTreeMap::new(), false);
+            return MigrationPendingState::default();
         }
     };
 
     match decode_migration_pending(&bytes) {
-        Ok(state) => (
-            state.suppressed_legacy_keys,
-            state.suppressed_disk_bases,
-            state.legacy_settings_suppressed,
-        ),
+        Ok(state) => state,
 
         Err(err) => {
             emit_read_failure(&err.safe_reason(), path);
-            (BTreeSet::new(), BTreeMap::new(), false)
+            MigrationPendingState::default()
         }
     }
 }
@@ -7391,32 +9161,38 @@ fn write_and_verify_migration_marker(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 若目标文件存在则删除，不存在视作成功；其他 I/O 失败发射诊断并返回 `false`。
-fn remove_file_with_status(path: &Path) -> bool {
+/// 删除目标文件并精确区分实际删除、原本不存在与删除失败。
+fn remove_file_with_outcome(path: &Path) -> RemoveFileOutcome {
     match fs::remove_file(path) {
-        Ok(()) => true,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => true,
+        Ok(()) => RemoveFileOutcome::Removed,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => RemoveFileOutcome::NotFound,
 
         Err(err) => {
             emit_write_failure(&sanitize_io_reason(&err), path);
-            false
+            RemoveFileOutcome::Failed
         }
     }
 }
 
-/// 安全清理指定目录内的 `.json` 归档文件；目录不存在视作已清净，失败发射诊断并返回 `false`。
-fn remove_json_files_in_dir_with_status(dir: &Path) -> bool {
+/// 若目标文件存在则删除，不存在视作成功；其他 I/O 失败发射诊断并返回 `false`。
+fn remove_file_with_status(path: &Path) -> bool {
+    remove_file_with_outcome(path) != RemoveFileOutcome::Failed
+}
+
+/// 安全清理指定目录内的 `.json` 归档文件；返回 `(是否全部删净, 是否至少实际删除了 1 个已存在文件)`。
+fn remove_json_files_in_dir_with_outcome(dir: &Path) -> (bool, bool) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return true,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return (true, false),
 
         Err(err) => {
             emit_write_failure(&sanitize_io_reason(&err), dir);
-            return false;
+            return (false, false);
         }
     };
 
     let mut all_ok = true;
+    let mut did_remove_any = false;
 
     for entry in entries {
         let Ok(entry) = entry else {
@@ -7430,13 +9206,22 @@ fn remove_json_files_in_dir_with_status(dir: &Path) -> bool {
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            && !remove_file_with_status(&path)
         {
-            all_ok = false;
+            match remove_file_with_outcome(&path) {
+                RemoveFileOutcome::Removed => {
+                    did_remove_any = true;
+                }
+
+                RemoveFileOutcome::NotFound => {}
+
+                RemoveFileOutcome::Failed => {
+                    all_ok = false;
+                }
+            }
         }
     }
 
-    all_ok
+    (all_ok, did_remove_any)
 }
 
 /// 上报单文件读取损坏或解码失败的结构化诊断日志。

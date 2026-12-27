@@ -67,6 +67,7 @@ public enum BranchArchiving {
                 persistence: fileStore.ffi,
                 nowUnixSecs: now.timeIntervalSince1970
             )
+            fileStore.notifyDidWrite()
         } else {
             ffiBranchArchivingRecordCheck(
                 repository: EngineFFI.toFFI(repository),

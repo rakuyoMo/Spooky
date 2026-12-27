@@ -139,6 +139,9 @@ final class HostingAccounts {
     /// 已登录的账号，按添加的先后排列。
     private(set) var items: [HostingAccount] = []
 
+    /// 元数据已移除但钥匙串旧令牌待重试清理的记录列表。
+    private(set) var pendingCredentialRemovals: [PendingCredentialRemoval] = []
+
     /// Git 拒绝过令牌的账号：只记在内存里，重新认证或移除后清掉。
     var gitRejectedAccounts: Set<UUID> {
         core.gitRejectedAccounts
@@ -161,6 +164,7 @@ final class HostingAccounts {
         self.core = core
         self.runtime = runtime
         items = core.items
+        pendingCredentialRemovals = core.pendingCredentialRemovals
 
         core.onChange = { [weak self] in
             self?.syncAndNotify()
@@ -255,6 +259,22 @@ final class HostingAccounts {
         try core.remove(account.id)
     }
 
+    /// 批量重试清理全部待清理钥匙串旧凭据，返回成功清理的条数；仍有残留失败时抛出 ``HostingAccountStoreError``。
+    @discardableResult
+    func retryPendingCredentialRemovals() throws -> Int {
+        defer { syncFromCore() }
+
+        return try core.retryPendingCredentialRemovals()
+    }
+
+    /// 按原账号标识重试清理单条待清理钥匙串旧凭据。
+    @discardableResult
+    func retryPendingCredentialRemoval(_ accountID: UUID) throws -> Bool {
+        defer { syncFromCore() }
+
+        return try core.remove(accountID)
+    }
+
     /// 托管服务拒绝了令牌时标记账号需要重新认证。
     func markNeedsReauthentication(_ account: HostingAccount) {
         core.markNeedsReauthentication(account.id)
@@ -281,10 +301,14 @@ final class HostingAccounts {
         return value
     }
 
-    /// 仅从核心引擎同步最新账号列表到 `@Observable` 属性。
+    /// 仅从核心引擎同步最新账号列表与待清理墓碑列表到 `@Observable` 属性。
     func syncFromCore() {
         if items != core.items {
             items = core.items
+        }
+
+        if pendingCredentialRemovals != core.pendingCredentialRemovals {
+            pendingCredentialRemovals = core.pendingCredentialRemovals
         }
     }
 

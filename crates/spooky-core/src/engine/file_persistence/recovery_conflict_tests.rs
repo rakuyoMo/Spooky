@@ -1800,6 +1800,7 @@ fn structured_replay_conflict_returns_explicit_conflict_error_and_syncs_engines(
     .expect("queue child");
     unblock_dir(&lock_path);
 
+    bm2.reload();
     bm2.delete(&[folder_a]).expect("instance 2 deletes A");
     received_events
         .lock()
@@ -1846,6 +1847,7 @@ fn structured_replay_conflict_returns_explicit_conflict_error_and_syncs_engines(
     profiles1.save(prof_1).expect("queue offline profile edit");
     unblock_dir(&lock_path);
 
+    profiles2.reload();
     prof.name = "Alice Online B".to_owned();
     profiles2
         .save(prof.clone())
@@ -1888,6 +1890,7 @@ fn structured_replay_conflict_returns_explicit_conflict_error_and_syncs_engines(
     tb1.save(btn_1).expect("queue offline button edit");
     unblock_dir(&lock_path);
 
+    tb2.reload();
     btn.script = "echo online-b".to_owned();
     tb2.save(btn.clone()).expect("instance 2 edits button");
     received_events
@@ -1980,6 +1983,7 @@ fn retry_pending_clears_reset_settings_isolates_unrelated_user_data_conflict() {
     )
     .expect("queue child");
     unblock_dir(&lock_path);
+    bm2.reload();
     bm2.delete(&[folder_a]).expect("delete A on instance 2");
     assert!(!p1.flush_pending_writes());
     assert!(p1.has_pending_conflict(BookmarkEngine::KEY));
@@ -2102,6 +2106,7 @@ fn conflicted_structured_key_blocks_unlocked_fallback_writes_symmetrically() {
     .expect("queue child");
     unblock_dir(&lock_path);
 
+    bm2.reload();
     bm2.delete(&[folder_a]).expect("instance 2 deletes A");
     assert!(!p1.flush_pending_writes());
     assert!(p1.has_pending_conflict(BookmarkEngine::KEY));
@@ -2155,6 +2160,7 @@ fn conflicted_structured_key_blocks_unlocked_fallback_writes_symmetrically() {
     prof1.save(offline_prof).expect("queue offline profile");
     unblock_dir(&lock_path);
 
+    prof2.reload();
     base_prof.name = "OnlineB".to_owned();
     prof2.save(base_prof).expect("online edit profile");
     assert!(!p1.flush_pending_writes());
@@ -2204,6 +2210,7 @@ fn structured_engine_reload_clears_reported_conflict_and_restores_writes() {
     .expect("queue child");
     unblock_dir(&lock_path);
 
+    bm2.reload();
     bm2.delete(&[folder_a]).expect("instance 2 deletes A");
     assert_eq!(
         bm1.add_folder("RetryFolder", None, None),
@@ -2233,6 +2240,7 @@ fn structured_engine_reload_clears_reported_conflict_and_restores_writes() {
     prof1.save(p_off).expect("queue offline profile");
     unblock_dir(&lock_path);
 
+    prof2.reload();
     prof.name = "Alice B".to_owned();
     prof2.save(prof).expect("instance 2 edits profile");
     assert_eq!(
@@ -2261,6 +2269,7 @@ fn structured_engine_reload_clears_reported_conflict_and_restores_writes() {
     tb1.save(btn_off).expect("queue offline button");
     unblock_dir(&lock_path);
 
+    tb2.reload();
     btn.script = "echo b".to_owned();
     tb2.save(btn).expect("instance 2 edits button");
     assert_eq!(

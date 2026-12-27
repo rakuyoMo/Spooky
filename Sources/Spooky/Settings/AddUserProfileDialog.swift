@@ -74,7 +74,7 @@ struct AddUserProfileDialog: View {
         /// 追加新档案；失败时保留标题不关闭弹窗并显示真实错误。
         func submit(close: () -> Void) {
             do {
-                _ = try profiles.save(profile)
+                _ = try profiles.create(profile)
                 saveError = nil
                 close()
             } catch let error as UserProfileSaveError {

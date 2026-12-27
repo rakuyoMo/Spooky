@@ -56,11 +56,15 @@ extension SpookyApplicationController {
         menu.addItem(clear)
     }
 
-    /// Clear Menu：清空最近打开列表，书签都保留；系统里 Spooky 的最近文稿一并清空，Dock 菜单随之不再列出。
+    /// Clear Menu：清空最近打开列表，书签都保留；仅当清空时间成功落盘时同步清空系统最近文稿，避免未落盘时触发不可逆副作用。
     @objc
     func clearRecentRepositories() {
-        bookmarks.clearRecentlyOpened()
-        recentDocuments.clear()
+        let disposition = bookmarks.clearRecentlyOpened()
+        engine.refreshPendingPersistenceState()
+
+        if disposition == .persisted {
+            recentDocuments.clear()
+        }
     }
 
     /// 最近菜单直接走窗口复用与版本检查流程。

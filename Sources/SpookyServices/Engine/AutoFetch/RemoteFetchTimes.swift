@@ -48,6 +48,7 @@ public enum RemoteFetchTimes {
                 atUnixSecs: date.timeIntervalSince1970,
                 persistence: fileStore.ffi
             )
+            fileStore.notifyDidWrite()
         } else {
             ffiRemoteFetchTimesRecord(
                 remote: remote,

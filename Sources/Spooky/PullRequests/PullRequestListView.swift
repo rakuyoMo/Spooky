@@ -406,12 +406,13 @@ private struct PullRequestAccountChoice: View {
         }
 
         do {
-            try PullRequestAssociations.set(
+            _ = try PullRequestAssociations.set(
                 PullRequestAssociation(account: selection),
                 for: url,
                 in: session.engine.persistence
             )
             saveError = nil
+            session.engine.refreshPendingPersistenceState()
             session.engine.credentials.reload()
             session.reloadPullRequests()
         } catch {

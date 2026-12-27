@@ -16,7 +16,7 @@ use spooky_core::engine::credentials::{
 use spooky_core::engine::hosting_accounts::{
     ClockFn, DefaultOAuthRenewer, HostingAccount, HostingAccountAuthService,
     HostingAccountSaveError, HostingAccountStoreError, HostingAccountsEngine, OAuthRenewer,
-    parse_gitlab_instance, project_path_for_remote, remote_web_url,
+    PendingCredentialRemoval, parse_gitlab_instance, project_path_for_remote, remote_web_url,
 };
 use spooky_core::engine::ports::{PersistencePort, SecretStorePort};
 use spooky_core::hosting::{DeviceFlowSleeper, HostingError, OAuthToken};
@@ -93,6 +93,29 @@ impl From<FfiHostingAccount> for HostingAccount {
     }
 }
 
+/// 待清理钥匙串旧凭据墓碑记录的 FFI 表示（绝不携带令牌内容）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiPendingCredentialRemoval {
+    /// 待清理钥匙串凭据的旧账号标识。
+    pub id: String,
+
+    /// 所属托管服务实例。
+    pub instance: FfiHostingInstance,
+
+    /// 原账号用户名。
+    pub username: String,
+}
+
+impl From<PendingCredentialRemoval> for FfiPendingCredentialRemoval {
+    fn from(removal: PendingCredentialRemoval) -> Self {
+        Self {
+            id: removal.id,
+            instance: removal.instance.into(),
+            username: removal.username,
+        }
+    }
+}
+
 /// 托管账号持久化与凭据存储操作错误的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum FfiHostingAccountStoreError {
@@ -105,6 +128,12 @@ pub enum FfiHostingAccountStoreError {
     /// 元数据落盘失败后，回滚已写入的安全凭据本身也失败。
     SecretRollbackFailed {
         /// 回滚凭据时遇到的底层错误。
+        error: FfiSecretStoreError,
+    },
+
+    /// 账号元数据已从应用移除，但清理钥匙串旧令牌失败。
+    CredentialCleanupFailed {
+        /// 清理钥匙串凭据时遇到的底层错误。
         error: FfiSecretStoreError,
     },
 
@@ -122,6 +151,13 @@ impl fmt::Display for FfiHostingAccountStoreError {
 
             Self::SecretRollbackFailed { error } => {
                 write!(formatter, "failed to roll back credential: {error}")
+            }
+
+            Self::CredentialCleanupFailed { error } => {
+                write!(
+                    formatter,
+                    "failed to remove old credential from keychain: {error}"
+                )
             }
 
             Self::CorruptedStorage => HostingAccountStoreError::CorruptedStorage.fmt(formatter),
@@ -142,6 +178,10 @@ impl From<HostingAccountStoreError> for FfiHostingAccountStoreError {
                 Self::SecretRollbackFailed { error: err.into() }
             }
 
+            HostingAccountStoreError::CredentialCleanupFailed(err) => {
+                Self::CredentialCleanupFailed { error: err.into() }
+            }
+
             HostingAccountStoreError::CorruptedStorage => Self::CorruptedStorage,
 
             HostingAccountStoreError::StorageWriteFailed => Self::StorageWriteFailed,
@@ -160,6 +200,9 @@ pub enum FfiHostingAccountSaveError {
 
     /// 同一实例上已存在同名账号。
     ExistingAccount,
+
+    /// 显式重新认证的目标账号在认证期间已被删除。
+    AccountRemoved,
 
     /// 读取或写入安全凭据存储失败。
     SecretStore {
@@ -185,6 +228,7 @@ impl fmt::Display for FfiHostingAccountSaveError {
         match self {
             Self::Hosting { error } => error.fmt(formatter),
             Self::ExistingAccount => HostingAccountSaveError::ExistingAccount.fmt(formatter),
+            Self::AccountRemoved => HostingAccountSaveError::AccountRemoved.fmt(formatter),
             Self::SecretStore { error } => error.fmt(formatter),
 
             Self::SecretRollbackFailed { error } => {
@@ -205,6 +249,7 @@ impl From<HostingAccountSaveError> for FfiHostingAccountSaveError {
         match error {
             HostingAccountSaveError::Hosting(err) => Self::Hosting { error: err.into() },
             HostingAccountSaveError::ExistingAccount => Self::ExistingAccount,
+            HostingAccountSaveError::AccountRemoved => Self::AccountRemoved,
             HostingAccountSaveError::SecretStore(err) => Self::SecretStore { error: err.into() },
 
             HostingAccountSaveError::SecretRollbackFailed(err) => {
@@ -419,6 +464,23 @@ impl FfiHostingAccountsEngine {
     /// 返回全部已登录账号拷贝。
     pub fn items(&self) -> Vec<FfiHostingAccount> {
         self.inner.items().into_iter().map(Into::into).collect()
+    }
+
+    /// 返回元数据已移除但钥匙串旧令牌待重试清理的墓碑列表。
+    pub fn pending_credential_removals(&self) -> Vec<FfiPendingCredentialRemoval> {
+        self.inner
+            .pending_credential_removals()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    /// 批量重试清理全部待清理钥匙串旧凭据墓碑，返回成功清理的条数。
+    pub fn retry_pending_credential_removals(&self) -> Result<u64, FfiHostingAccountStoreError> {
+        self.inner
+            .retry_pending_credential_removals()
+            .map(|count| count as u64)
+            .map_err(Into::into)
     }
 
     /// 按账号标识查找账号。

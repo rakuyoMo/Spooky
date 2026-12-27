@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "Spooky n’a pas pu effacer tous les fichiers enregistrés car le dossier de données est occupé, verrouillé ou modifié par une autre instance. Vos préférences existantes n’ont pas été modifiées. Réessayez, ou annulez pour conserver l’état actuel sur le disque.";
 "developer.resetUserDefaults.conflict.message" = "Une autre instance a enregistré de nouveaux réglages pendant que Spooky attendait la réinitialisation. Pour protéger ces modifications, rien n’a été effacé. Réinitialisez de nouveau à partir de l’état actuel sur le disque, ou annulez pour conserver les nouveaux réglages.";
 "developer.clearUserDefaults.conflict.message" = "Une autre instance a enregistré de nouveaux réglages ou données pendant que Spooky attendait l’effacement. Pour protéger ces modifications, rien n’a été effacé. Effacez de nouveau à partir de l’état actuel sur le disque, ou annulez pour conserver les nouvelles données.";
+"developer.resetUserDefaults.partialFailed.message" = "Certains fichiers de réglages ont déjà été supprimés, mais les fichiers bloqués et User Defaults n’ont pas encore été effacés. Réessayez pour terminer le nettoyage des éléments restants sans toucher aux données enregistrées plus tard par une autre instance, ou annulez pour conserver les fichiers restants et les préférences actuelles en l’état (les fichiers supprimés ne seront pas restaurés).";
+"developer.clearUserDefaults.partialFailed.message" = "Certains fichiers stockés ont déjà été supprimés, mais les fichiers bloqués et User Defaults n’ont pas encore été effacés. Réessayez pour terminer le nettoyage des éléments restants sans toucher aux données enregistrées plus tard par une autre instance, ou annulez pour conserver les fichiers restants et les préférences actuelles en l’état (les fichiers supprimés ne seront pas restaurés).";
+"developer.resetUserDefaults.partialConflict.message" = "Certains fichiers de réglages ont déjà été supprimés et une autre instance a enregistré de nouveaux réglages pendant que Spooky attendait la fin de l’opération. Les éléments restants et User Defaults n’ont pas été modifiés afin de protéger ces changements. Réinitialisez de nouveau à partir de l’état actuel sur le disque, ou annulez pour conserver les fichiers restants et les nouveaux réglages (les fichiers supprimés ne seront pas restaurés).";
+"developer.clearUserDefaults.partialConflict.message" = "Certains fichiers stockés ont déjà été supprimés et une autre instance a enregistré de nouveaux réglages ou données pendant que Spooky attendait la fin de l’opération. Les éléments restants et User Defaults n’ont pas été modifiés afin de protéger ces changements. Effacez de nouveau à partir de l’état actuel sur le disque, ou annulez pour conserver les fichiers restants et les nouvelles données (les fichiers supprimés ne seront pas restaurés).";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "Comptes et identités";
 "accounts.hosting" = "Comptes d’hébergement";
 "accounts.help" = "Spooky utilise ces comptes pour les pull requests et les merge requests. Git les utilise aussi pour s’authentifier auprès des dépôts distants HTTPS qui appartiennent à ces comptes. Les jetons sont stockés uniquement dans votre trousseau.";
+"accounts.pendingCleanup.message" = "Supprimé de Spooky, mais d’anciens jetons du trousseau attendent encore d’être effacés pour : %@.";
 "accounts.service" = "Service";
 "accounts.instance" = "Instance";
 "accounts.username" = "Nom d’utilisateur";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "Le dossier cible n’existe plus, n’est pas un dossier ou dépasse la profondeur d’imbrication maximale.";
 "storage.error.secretRollbackFailed" = "Impossible d’enregistrer le compte";
 "storage.error.secretRollbackFailed.help" = "Spooky n’a pas pu enregistrer la liste des comptes ni retirer le jeton nouvellement stocké dans votre trousseau. Vérifiez votre trousseau et votre dossier de données, puis réessayez.";
+"storage.error.credentialCleanupFailed" = "Impossible de supprimer l’ancien jeton";
+"storage.error.credentialCleanupFailed.help" = "Le compte a été supprimé de Spooky, mais son ancien jeton n’a pas pu être effacé de votre trousseau. Vérifiez votre trousseau puis réessayez le nettoyage depuis les réglages Comptes.";
+"bookmarks.delete.conflict.title" = "Signets modifiés avant suppression";
+"bookmarks.delete.conflict.message" = "Un ou plusieurs signets sélectionnés ont été modifiés dans une autre instance de Spooky avant leur suppression. La liste des signets a été actualisée ; vérifiez les éléments à jour puis confirmez à nouveau la suppression.";
+"storage.pending.message" = "Les modifications n’ont pas encore été enregistrées sur le disque.";
+"storage.pending.conflictReloaded" = "Certaines modifications non enregistrées étaient en conflit avec une autre instance de Spooky. Les données les plus récentes ont été rechargées depuis le disque.";
+"storage.quit.title" = "Modifications non enregistrées";
+"storage.quit.message" = "Certaines modifications n’ont pas encore pu être enregistrées sur le disque. Quitter maintenant annulera ces modifications.";
+"storage.quit.conflictMessage" = "Certaines modifications non enregistrées étaient en conflit avec une autre instance de Spooky et n’ont pas pu être enregistrées automatiquement. Vérifiez les données les plus récentes avant de quitter, ou quittez tout de même pour abandonner ces modifications.";
+"storage.quit.quitAnyway" = "Quitter quand même";
 
 "pr.title" = "Pull requests";
 "mr.title" = "Merge requests";

@@ -9,6 +9,9 @@ public enum HeadlessHostingAccountSaveError: Error, Sendable, Equatable {
     /// 同一托管实例下已存在同名账号。
     case existingAccount
 
+    /// 显式重新认证的目标账号在认证期间已被移除。
+    case accountRemoved
+
     /// 托管服务 API 或认证协议失败。
     case hosting(HostingError)
 
@@ -100,6 +103,9 @@ public final class HeadlessHostingAccountsEngine {
     /// 已登录的托管账号列表。
     public private(set) var items: [HostingAccount]
 
+    /// 账号元数据已移除但钥匙串旧令牌待重试清理的墓碑列表。
+    public private(set) var pendingCredentialRemovals: [PendingCredentialRemoval]
+
     /// 本会话中被 Git 拒绝过令牌的账号 ID 集合。
     public var gitRejectedAccounts: Set<UUID> {
         Set(ffi.gitRejectedAccounts().compactMap(UUID.init(uuidString:)))
@@ -141,6 +147,7 @@ public final class HeadlessHostingAccountsEngine {
             clock: clock.map(EngineClockBridge.init)
         )
         items = ffi.items().map(EngineFFI.fromFFI)
+        pendingCredentialRemovals = ffi.pendingCredentialRemovals().map(EngineFFI.fromFFI)
     }
 
     /// 包装核心引擎持有的 ``FfiHostingAccountsEngine`` 句柄。
@@ -150,6 +157,7 @@ public final class HeadlessHostingAccountsEngine {
         hasEventBus = true
         self.ffi = ffi
         items = ffi.items().map(EngineFFI.fromFFI)
+        pendingCredentialRemovals = ffi.pendingCredentialRemovals().map(EngineFFI.fromFFI)
     }
 
     /// 返回属于指定托管实例的账号列表。
@@ -256,6 +264,35 @@ public final class HeadlessHostingAccountsEngine {
         return removed
     }
 
+    /// 批量重试清理全部待清理钥匙串旧凭据墓碑，返回成功清理的条数。
+    @discardableResult
+    public func retryPendingCredentialRemovals() throws -> Int {
+        receivedBusEvent = false
+
+        var succeeded = false
+
+        defer {
+            if !succeeded, !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+        }
+
+        let cleaned: UInt64
+
+        do {
+            cleaned = try ffi.retryPendingCredentialRemovals()
+            succeeded = true
+        } catch {
+            throw EngineFFI.mapHostingAccountStoreError(error)
+        }
+
+        if !hasEventBus || !receivedBusEvent {
+            syncAndNotify()
+        }
+
+        return Int(cleaned)
+    }
+
     /// 标记指定账号需要重新认证。
     public func markNeedsReauthentication(_ accountID: UUID) {
         receivedBusEvent = false
@@ -276,9 +313,11 @@ public final class HeadlessHostingAccountsEngine {
     public func reload() -> [HostingAccount] {
         receivedBusEvent = false
         let reloaded = ffi.reload().map(EngineFFI.fromFFI)
+        let reloadedPending = ffi.pendingCredentialRemovals().map(EngineFFI.fromFFI)
 
         if !hasEventBus || !receivedBusEvent {
             items = reloaded
+            pendingCredentialRemovals = reloadedPending
             onChange?()
         }
 
@@ -315,9 +354,10 @@ public final class HeadlessHostingAccountsEngine {
         syncAndNotify()
     }
 
-    /// 仅从 FFI 同步当前账号列表（不重复发送事件）。
+    /// 仅从 FFI 同步当前账号列表与待清理墓碑列表（不重复发送事件）。
     package func syncItemsOnly() {
         items = ffi.items().map(EngineFFI.fromFFI)
+        pendingCredentialRemovals = ffi.pendingCredentialRemovals().map(EngineFFI.fromFFI)
     }
 
     /// 供认证编排服务在保存成功后同步账号列表；无事件总线时主动触发变更回调。
@@ -329,12 +369,14 @@ public final class HeadlessHostingAccountsEngine {
         }
     }
 
-    /// 从 FFI 同步最新账号列表，仅在列表确有变化时触发监听回调。
+    /// 从 FFI 同步最新账号列表与待清理墓碑列表，仅在确有变化时触发监听回调。
     private func syncIfChanged() {
         let latest = ffi.items().map(EngineFFI.fromFFI)
+        let latestPending = ffi.pendingCredentialRemovals().map(EngineFFI.fromFFI)
 
-        if latest != items {
+        if latest != items || latestPending != pendingCredentialRemovals {
             items = latest
+            pendingCredentialRemovals = latestPending
             onChange?()
         }
     }
@@ -389,6 +431,9 @@ public final class HeadlessHostingAccountAuthService {
         switch saveError {
         case .ExistingAccount:
             return HeadlessHostingAccountSaveError.existingAccount
+
+        case .AccountRemoved:
+            return HeadlessHostingAccountSaveError.accountRemoved
 
         case .Hosting(let inner):
             let mapped = EngineFFI.mapHostingError(inner)

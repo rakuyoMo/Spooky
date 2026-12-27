@@ -413,13 +413,14 @@ final class RepositoryWindowController: NSWindowController, NSWindowDelegate,
         updateQuickToolbarItems(option: false)
     }
 
-    /// 关窗时取消该窗口的工作、释放引擎句柄，并从应用窗口集合中移除。
+    /// 关窗时取消该窗口的工作、尝试冲刷挂起未落盘写入、释放引擎句柄，并从应用窗口集合中移除。
     func windowWillClose(_: Notification) {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         autoFetch.stop()
         coordinator?.cancelOpening(in: self)
         let location = session.repository
+        session.engine.flushPendingPersistenceIfNeeded()
         session.close(releasingHandle: true)
         coordinator?.removeWindow(self)
         if let location { coordinator?.releaseConnection(location) }

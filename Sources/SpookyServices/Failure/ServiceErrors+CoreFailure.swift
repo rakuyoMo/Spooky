@@ -248,7 +248,7 @@ extension HeadlessHostingAccountSaveError: CoreFailureConvertible {
     /// 归类托管账号保存错误，确保存储损坏、写入失败与凭据回滚失败不被误归类为钥匙串错误。
     public func coreFailureClassification(remote _: Bool, writing: Bool) -> CoreFailureClassification {
         switch self {
-        case .existingAccount:
+        case .existingAccount, .accountRemoved:
             CoreFailureClassification(kind: .repository, reason: .persistence(.conflict))
 
         case .hosting(let error):

@@ -48,15 +48,46 @@ public final class CustomToolbarButtonEngine {
         ffi.button(id: id.uuidString).map(EngineFFI.fromFFI)
     }
 
-    /// 保存按钮：已有的原位替换，新的追加到末尾；持久化异常时抛出 ``StorageCollectionError``。
+    /// 显式新增自定义工具栏按钮；持久化异常时抛出 ``StorageCollectionError``。
+    @discardableResult
+    public func create(_ button: CustomToolbarButton) throws -> PersistenceDisposition {
+        try performWrite {
+            try ffi.create(button: EngineFFI.toFFI(button))
+        }
+    }
+
+    /// 显式编辑既有自定义工具栏按钮（携带打开编辑器时的基准快照），防止过期编辑复活已删记录或覆盖他人更新。
+    @discardableResult
+    public func update(
+        basedOn expectedBase: CustomToolbarButton,
+        _ button: CustomToolbarButton
+    ) throws -> PersistenceDisposition {
+        try performWrite {
+            try ffi.update(
+                expectedBase: EngineFFI.toFFI(expectedBase),
+                button: EngineFFI.toFFI(button)
+            )
+        }
+    }
+
+    /// 保存按钮：按当前内存快照推断新增或编辑基准；持久化异常时抛出 ``StorageCollectionError``。
     @discardableResult
     public func save(_ button: CustomToolbarButton) throws -> PersistenceDisposition {
+        try performWrite {
+            try ffi.save(button: EngineFFI.toFFI(button))
+        }
+    }
+
+    /// 执行底层写操作并在无事件总线或未收到总线事件时同步按钮列表。
+    private func performWrite(
+        _ action: () throws -> FfiPersistenceDisposition
+    ) throws -> PersistenceDisposition {
         receivedBusEvent = false
 
         let disposition: FfiPersistenceDisposition
 
         do {
-            disposition = try ffi.save(button: EngineFFI.toFFI(button))
+            disposition = try action()
         } catch let error as FfiStorageCollectionError {
             if !hasEventBus || !receivedBusEvent {
                 syncIfChanged()

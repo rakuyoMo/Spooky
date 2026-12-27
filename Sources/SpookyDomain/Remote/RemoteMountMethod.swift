@@ -175,6 +175,7 @@ public enum ServerLocalLocation: Equatable, Sendable {
                 repository: engineLocation(repository),
                 persistence: fileStore.ffi
             )
+            fileStore.notifyDidWrite()
         } else {
             ffiServerLocalLocationStore(
                 location: location.ffiValue,

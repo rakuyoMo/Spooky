@@ -116,14 +116,49 @@ impl CustomToolbarButtonEngine {
             .cloned()
     }
 
-    /// 保存按钮：在存储写锁内基于最新按钮列表原位替换或追加到末尾并广播事件；
+    /// 显式新增自定义工具栏按钮（基准为 `None`）：若同 `id` 已被并发写入不同内容则返回冲突，绝不静默覆盖。
+    pub fn create(
+        &self,
+        button: CustomToolbarButton,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        self.save_with_base(None, button)
+    }
+
+    /// 显式编辑既有自定义工具栏按钮（携带打开编辑框时的基准快照）：若编辑期间已被删除或并发修改则返回冲突，绝不复活已删记录或覆盖他人更新。
+    pub fn update(
+        &self,
+        expected_base: &CustomToolbarButton,
+        button: CustomToolbarButton,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        self.save_with_base(Some(expected_base.clone()), button)
+    }
+
+    /// 保存按钮：按当前内存快照推断新增或编辑基准，并在存储写锁内基于最新持久化列表执行一致的基准校验；
     /// 损坏载荷严格返回 `Err(StorageCollectionError::CorruptedData)`，不修改内存也不广播事件。
     pub fn save(
         &self,
         button: CustomToolbarButton,
     ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        let expected_base = {
+            let guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
+            guard
+                .iter()
+                .find(|item| item.id.eq_ignore_ascii_case(&button.id))
+                .cloned()
+        };
+
+        self.save_with_base(expected_base, button)
+    }
+
+    /// 在写锁内按与离线重放完全一致的基准判定矩阵执行新增或编辑提交。
+    fn save_with_base(
+        &self,
+        expected_base: Option<CustomToolbarButton>,
+        button: CustomToolbarButton,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
         let mut next_snapshot: Option<Vec<CustomToolbarButton>> = None;
         let mut serialization_failed = false;
+        let mut base_conflict = false;
 
         let (status, snapshot_changed) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
@@ -146,16 +181,49 @@ impl CustomToolbarButtonEngine {
                         }
                     };
 
-                    let base = if let Some(existing) = latest
-                        .iter_mut()
-                        .find(|item| item.id.eq_ignore_ascii_case(&button.id))
-                    {
-                        let prev = existing.clone();
-                        *existing = button.clone();
-                        Some(prev)
-                    } else {
-                        latest.push(button.clone());
-                        None
+                    let existing_pos = latest
+                        .iter()
+                        .position(|item| item.id.eq_ignore_ascii_case(&button.id));
+
+                    let op_base = match (&expected_base, existing_pos) {
+                        (None, None) => {
+                            latest.push(button.clone());
+                            None
+                        }
+
+                        (None, Some(pos)) => {
+                            if latest[pos] == button {
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            base_conflict = true;
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+
+                        (Some(_), None) => {
+                            // 编辑期间目标按钮已被其他实例删除：同步最新磁盘快照并返回冲突，绝不复活已删按钮。
+                            base_conflict = true;
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+
+                        (Some(base), Some(pos)) => {
+                            if latest[pos] == button {
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            if latest[pos] != *base {
+                                base_conflict = true;
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            latest[pos] = button.clone();
+                            Some(base.clone())
+                        }
                     };
 
                     let Ok(encoded) = serde_json::to_vec(&latest) else {
@@ -169,7 +237,7 @@ impl CustomToolbarButtonEngine {
                         bytes: encoded,
                         ops: vec![StructuredCollectionOp::ToolbarButton(
                             PendingToolbarButtonOp::Save {
-                                base,
+                                base: op_base,
                                 next: button.clone(),
                             },
                         )],
@@ -202,7 +270,7 @@ impl CustomToolbarButtonEngine {
             return Err(StorageCollectionError::CorruptedData);
         }
 
-        if status == DataUpdateStatus::Conflict {
+        if status == DataUpdateStatus::Conflict || base_conflict {
             if snapshot_changed {
                 self.emit_changed();
             }

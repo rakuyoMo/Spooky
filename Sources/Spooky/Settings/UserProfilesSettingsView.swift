@@ -200,7 +200,7 @@ extension UserProfilesSettingsView {
     private var listActions: some View {
         HStack(spacing: 0) {
             Button {
-                edit(UserProfile(title: AppLocalization.text("profiles.newProfile"), name: "", email: ""))
+                addNewProfile()
             } label: {
                 Image(systemName: "plus").frame(width: 24, height: 20)
             }
@@ -301,22 +301,46 @@ extension UserProfilesSettingsView {
         }
     }
 
-    /// 在设置窗口上打开编辑框；关闭后重新列出密钥，agent 里的密钥可能在编辑期间增减。
-    private func edit(_ profile: UserProfile) {
+    /// 在设置窗口上打开新增档案编辑框，显式走 `create` 路径。
+    private func addNewProfile() {
+        let draft = UserProfile(title: AppLocalization.text("profiles.newProfile"), name: "", email: "")
+
         UserProfileEditor.present(
-            profile,
+            draft,
+            originalProfile: nil,
             profiles: profiles,
             keys: keys,
             hosts: hosts,
             in: NSApp.keyWindow,
-            callbacks: (save, { Task { keys = await hosts.localSigningKeys() } })
+            callbacks: (
+                { saved in
+                    let created = try profiles.create(saved)
+                    selection = created.id
+                },
+                { Task { keys = await hosts.localSigningKeys() } }
+            )
         )
     }
 
-    /// 新建或更新档案并选中它；保存失败时向编辑框抛出真实错误。
-    private func save(_ profile: UserProfile) throws {
-        let saved = try profiles.save(profile)
-        selection = saved.id
+    /// 在设置窗口上打开既有档案编辑框，冻结打开时的基准快照以防止过期编辑复活已删记录。
+    private func edit(_ profile: UserProfile) {
+        let original = profile
+
+        UserProfileEditor.present(
+            profile,
+            originalProfile: original,
+            profiles: profiles,
+            keys: keys,
+            hosts: hosts,
+            in: NSApp.keyWindow,
+            callbacks: (
+                { saved in
+                    let updated = try profiles.update(basedOn: original, saved)
+                    selection = updated.id
+                },
+                { Task { keys = await hosts.localSigningKeys() } }
+            )
+        )
     }
 }
 
@@ -336,6 +360,10 @@ struct UserProfileEditor: View {
 
         /// 最近一次保存失败的错误说明；字段变化或重试成功后清空。
         var saveError: String? = nil
+
+        /// 打开编辑框时冻结捕获的原始档案基准；新建档案时为 `nil`。
+        @ObservationIgnored
+        let originalProfile: UserProfile?
 
         /// 用于判重的身份档案存储。
         @ObservationIgnored
@@ -358,13 +386,19 @@ struct UserProfileEditor: View {
                 .contains { $0.trimmingCharacters(in: .whitespaces).isEmpty }
         }
 
-        /// 构造表单状态。
-        init(profile: UserProfile, profiles: UserProfilesStore) {
+        /// 构造表单状态；编辑既有档案时自动冻结打开瞬间的原始基准快照。
+        init(
+            profile: UserProfile,
+            profiles: UserProfilesStore,
+            originalProfile: UserProfile? = nil
+        ) {
             self.profile = profile
             self.profiles = profiles
+            self.originalProfile = originalProfile
+                ?? profiles.items.first { $0.id == profile.id }
         }
 
-        /// 提交当前输入；失败时保留全部输入并记录错误文案，绝不触发 `close`。
+        /// 提交当前输入；失败或编辑基准已失效时保留全部输入并记录错误文案，绝不触发 `close` 或复活已删记录。
         func submit(
             signingKey: String?,
             onSave: (UserProfile) throws -> Void,
@@ -373,6 +407,12 @@ struct UserProfileEditor: View {
             var saved = profile
             saved.title = profile.title.trimmingCharacters(in: .whitespaces)
             saved.signingKey = signingKey
+
+            // 编辑既有档案时若内存快照已同步发现目标被删，直接报冲突，防止连续提交时经无基准回调复活记录。
+            if let base = originalProfile, !profiles.items.contains(where: { $0.id == base.id }) {
+                saveError = UserProfileSaveError.conflict.localizedErrorMessage
+                return
+            }
 
             do {
                 try onSave(saved)
@@ -455,6 +495,7 @@ struct UserProfileEditor: View {
     ///   - close: 关闭对话框。
     init(
         profile: UserProfile,
+        originalProfile: UserProfile? = nil,
         isNew: Bool,
         profiles: UserProfilesStore,
         keys: [SigningKey],
@@ -463,7 +504,13 @@ struct UserProfileEditor: View {
         close: @escaping () -> Void
     ) {
         self.hosts = hosts
-        _form = State(initialValue: FormState(profile: profile, profiles: profiles))
+        _form = State(
+            initialValue: FormState(
+                profile: profile,
+                profiles: profiles,
+                originalProfile: isNew ? nil : (originalProfile ?? profile)
+            )
+        )
         _keys = State(initialValue: keys)
         self.isNew = isNew
         self.onSave = onSave
@@ -478,6 +525,7 @@ extension UserProfileEditor {
     /// 以 sheet 编辑档案；保存交回设置页，关窗时由设置页重新读取签名密钥。
     static func present(
         _ profile: UserProfile,
+        originalProfile: UserProfile? = nil,
         profiles: UserProfilesStore,
         keys: [SigningKey],
         hosts: HostEngine,
@@ -488,10 +536,13 @@ extension UserProfileEditor {
             return
         }
 
+        let isNew = originalProfile == nil && !profiles.items.contains { $0.id == profile.id }
+
         DialogWindow.present(on: window) { close in
             UserProfileEditor(
                 profile: profile,
-                isNew: !profiles.items.contains { $0.id == profile.id },
+                originalProfile: originalProfile,
+                isNew: isNew,
                 profiles: profiles,
                 keys: keys,
                 hosts: hosts,

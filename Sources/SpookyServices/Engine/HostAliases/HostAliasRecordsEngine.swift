@@ -36,6 +36,7 @@ public enum HostAliasRecordsEngine {
                 persistence: fileStore.ffi,
                 secrets: SecretStorePortBridge(secrets: secrets)
             )
+            fileStore.notifyDidWrite()
         } else {
             ffiHostAliasRecordsRename(
                 oldAlias: alias,

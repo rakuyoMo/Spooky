@@ -407,4 +407,7 @@ public enum PersistenceFailureReason: Equatable, Sendable {
 
     /// 账号存储写入失败后，回滚已写入的钥匙串凭据同样失败。
     case secretRollbackFailed
+
+    /// 账号已从应用移除，但清理钥匙串旧凭据失败（可在设置页重试清理）。
+    case credentialCleanupFailed
 }

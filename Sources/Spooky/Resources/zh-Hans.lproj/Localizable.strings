@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "数据目录正被占用、锁定，或已被另一个实例修改，Spooky 暂时无法清空全部存储文件。现有偏好尚未改动，你可以重试，或取消以保持当前磁盘状态。";
 "developer.resetUserDefaults.conflict.message" = "等待重置期间，另一个实例写入了新的设置。为保护新数据，Spooky 未自动清除。你可以按当前磁盘状态重新重置，或取消以保留新设置。";
 "developer.clearUserDefaults.conflict.message" = "等待清空期间，另一个实例写入了新的设置或数据。为保护新数据，Spooky 未自动清除。你可以按当前磁盘状态重新清空，或取消以保留新数据。";
+"developer.resetUserDefaults.partialFailed.message" = "部分设置文件已删除，但受阻文件与偏好域尚未清理。点击重试将继续清理剩余未完成项（不会删除其他实例后写入的数据）；点击取消将保留剩余文件与偏好现状，且不会恢复已删除的文件。";
+"developer.clearUserDefaults.partialFailed.message" = "部分存储文件已删除，但受阻文件与偏好域尚未清理。点击重试将继续清理剩余未完成项（不会删除其他实例后写入的数据）；点击取消将保留剩余文件与偏好现状，且不会恢复已删除的文件。";
+"developer.resetUserDefaults.partialConflict.message" = "部分设置文件已删除，但等待完成期间另一个实例写入了新的设置。为保护新改动，剩余项目与偏好域已保持原样。你可以按当前磁盘状态重新重置，或取消以保留剩余文件与新设置（不会恢复已删除的文件）。";
+"developer.clearUserDefaults.partialConflict.message" = "部分存储文件已删除，但等待完成期间另一个实例写入了新的设置或数据。为保护新改动，剩余项目与偏好域已保持原样。你可以按当前磁盘状态重新清空，或取消以保留剩余文件与新数据（不会恢复已删除的文件）。";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "账号与身份";
 "accounts.hosting" = "托管账号";
 "accounts.help" = "Spooky 用这些账号处理 Pull Request 与 Merge Request。HTTPS 远端属于这些账号时，Git 也用它们认证。令牌只保存在你的钥匙串里。";
+"accounts.pendingCleanup.message" = "账号已从 Spooky 移除，但以下账号在钥匙串中的旧令牌尚待清理：%@。";
 "accounts.service" = "服务";
 "accounts.instance" = "实例";
 "accounts.username" = "用户名";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "目标文件夹不存在、不是文件夹，或已超过最大嵌套层数。";
 "storage.error.secretRollbackFailed" = "无法保存账号";
 "storage.error.secretRollbackFailed.help" = "Spooky 未能保存账号列表，且回滚刚写入钥匙串的令牌时也发生失败。请检查钥匙串与数据目录，然后再试。";
+"storage.error.credentialCleanupFailed" = "未能清理旧令牌";
+"storage.error.credentialCleanupFailed.help" = "该账号已从 Spooky 移除，但未能从钥匙串中删除它的旧令牌。请检查钥匙串后，在账号设置中点击重试清理。";
+"bookmarks.delete.conflict.title" = "删除前书签内容已变更";
+"bookmarks.delete.conflict.message" = "所选书签在删除前已被另一个 Spooky 实例修改。已刷新书签列表，请核对最新内容后再重新确认删除。";
+"storage.pending.message" = "更改尚未保存到磁盘。";
+"storage.pending.conflictReloaded" = "部分未保存的更改与另一个 Spooky 实例冲突，已重新加载磁盘上的最新数据。";
+"storage.quit.title" = "存在未保存的更改";
+"storage.quit.message" = "部分更改尚未保存到磁盘。现在退出将丢失这些未保存的更改。";
+"storage.quit.conflictMessage" = "部分未保存的更改与另一个 Spooky 实例冲突，未能自动保存。请先核对最新数据，或仍要退出以放弃这些更改。";
+"storage.quit.quitAnyway" = "仍要退出";
 
 "pr.title" = "Pull Request";
 "mr.title" = "Merge Request";

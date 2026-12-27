@@ -97,6 +97,32 @@ public struct HostingAccount: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+// MARK: - PendingCredentialRemoval
+
+/// 账号元数据已从应用移除、但钥匙串中的旧令牌待重试清理的轻量记录（绝不包含凭据内容）。
+public struct PendingCredentialRemoval: Sendable, Hashable, Identifiable {
+    /// 待清理钥匙串凭据的旧账号标识。
+    public let id: UUID
+
+    /// 原账号所属的托管服务实例。
+    public let instance: HostingInstance
+
+    /// 原账号用户名。
+    public let username: String
+
+    /// 构造待清理旧凭据记录。
+    ///
+    /// - Parameters:
+    ///   - id: 原账号稳定标识。
+    ///   - instance: 托管服务实例。
+    ///   - username: 用户名。
+    public init(id: UUID, instance: HostingInstance, username: String) {
+        self.id = id
+        self.instance = instance
+        self.username = username
+    }
+}
+
 // MARK: - HostingUser
 
 /// 托管服务上的用户：令牌对应的用户，以及请求、评论的作者与指派人。

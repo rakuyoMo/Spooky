@@ -1,4 +1,5 @@
 import AppKit
+import SpookyDomain
 import SpookyMacAdapters
 import SwiftUI
 
@@ -45,35 +46,63 @@ extension RepositoryManagerController {
         )
     }
 
-    /// 删除书签：要删的书签里（文件夹按里面各层的书签算）有服务器仓库或目录还在的本机仓库时询问；
-    /// 只剩空文件夹与目录已不存在的本机仓库时不询问，直接删除。
+    /// 删除目标发生并发变动导致快照过期时的提示框：告知用户列表已刷新，请核对最新书签后再重新确认删除。
+    ///
+    /// - Parameter close: 关闭提示框。
+    static func deletionConflictNotice(close: @escaping () -> Void) -> DialogLayout<EmptyView, EmptyView> {
+        DialogLayout(
+            title: AppLocalization.text("bookmarks.delete.conflict.title"),
+            message: AppLocalization.text("bookmarks.delete.conflict.message"),
+            submitTitle: AppLocalization.text("action.ok"),
+            cancel: nil,
+            submit: close
+        )
+    }
+
+    /// 删除书签：入口处立即捕获各目标的书签子树与父文件夹快照；
+    /// 若包含服务器仓库或目录还在的本机仓库则弹出确认框，只剩空文件夹与目录已不存在的本机仓库时直接按快照删除。
     func confirmDelete(_ ids: [Bookmark.ID]) {
-        let targets = ids.compactMap(bookmarks.bookmark)
+        let targets = captureDeleteTargets(for: ids)
 
         guard !targets.isEmpty else {
             return
         }
 
-        guard !Self.repositoryFolders(in: targets).isEmpty else {
-            delete(targets)
+        guard !Self.repositoryFolders(in: targets.map(\.bookmark)).isEmpty else {
+            _ = delete(targets, requirePersisted: false)
             return
         }
 
         window?.presentDialog { close in
-            deleteBookmarksPrompt(targets, close: close)
+            deleteBookmarksPrompt(targets: targets, close: close)
         }
     }
 
-    /// 删除书签的询问：标题按个数取写法，说明按有没有服务器仓库取写法，下面是每次都不勾的移到废纸篓勾选框，主按钮是 Delete。
-    /// 确认后删除书签并从选中里去掉；勾上时再在后台把仓库文件夹移进废纸篓。
-    ///
-    /// 目录已不存在的服务器仓库没有文件夹可移，不算进勾选框的个数；要问的都是这样的仓库时勾选框置灰。
+    /// 删除书签的询问：在构建询问框的瞬间冻结各书签子树与父文件夹快照，随后委托结构化目标入口。
     ///
     /// - Parameters:
     ///   - targets: 要删除的书签。
     ///   - close: 关闭询问。
     func deleteBookmarksPrompt(_ targets: [Bookmark], close: @escaping () -> Void) -> ConfirmationDialog {
-        let folders = Self.repositoryFolders(in: targets)
+        let deleteTargets = targets.map { bookmark in
+            BookmarkDeleteTarget(bookmark: bookmark, parentID: bookmarks.parent(of: bookmark.id))
+        }
+
+        return deleteBookmarksPrompt(targets: deleteTargets, close: close)
+    }
+
+    /// 删除书签的询问：冻结确认时刻的目标快照与可移入废纸篓列表；
+    /// 勾选同时移入废纸篓时要求删除必须成功落盘（`.persisted`）才允许移动目录，防止未提交或过期快照触发副作用。
+    ///
+    /// - Parameters:
+    ///   - targets: 确认删除时刻捕获的书签子树与父文件夹快照列表。
+    ///   - close: 关闭询问。
+    func deleteBookmarksPrompt(
+        targets: [BookmarkDeleteTarget],
+        close: @escaping () -> Void
+    ) -> ConfirmationDialog {
+        let snapshots = targets.map(\.bookmark)
+        let folders = Self.repositoryFolders(in: snapshots)
         let movable = folders.filter { !bookmarks.isDirectoryGone($0) }
 
         let message = folders.contains { $0.host != nil }
@@ -88,20 +117,20 @@ extension RepositoryManagerController {
             : AppLocalization.text("bookmarks.delete.trashMultiple", count)
 
         return ConfirmationDialog(
-            title: targets.count == 1
-                ? AppLocalization.text("bookmarks.delete.title", targets[0].displayName)
-                : AppLocalization.text("bookmarks.delete.titleMultiple", targets.count),
+            title: snapshots.count == 1
+                ? AppLocalization.text("bookmarks.delete.title", snapshots[0].displayName)
+                : AppLocalization.text("bookmarks.delete.titleMultiple", snapshots.count),
             message: message,
             submitTitle: AppLocalization.text("bookmarks.delete.submit"),
             checkbox: checkbox,
             isCheckboxEnabled: !movable.isEmpty,
             close: close
         ) { [weak self] checked in
-            guard let self, delete(targets) else {
+            guard let self, let disposition = delete(targets, requirePersisted: checked) else {
                 return
             }
 
-            if checked {
+            if checked, disposition == .persisted, !movable.isEmpty {
                 moveToTrash(movable)
             }
         }
@@ -125,16 +154,33 @@ extension RepositoryManagerController {
         }
     }
 
-    /// 删除书签，并从选中里去掉；持久化失败时弹出错误提示并返回 `false`。
+    /// 从当前书签树捕获指定标识列表的完整子树与父文件夹快照。
+    private func captureDeleteTargets(for ids: [Bookmark.ID]) -> [BookmarkDeleteTarget] {
+        ids.compactMap { id in
+            guard let bookmark = bookmarks.bookmark(id) else {
+                return nil
+            }
+
+            return BookmarkDeleteTarget(bookmark: bookmark, parentID: bookmarks.parent(of: id))
+        }
+    }
+
+    /// 按快照原子删除书签并清理已不存在的选中项；遇并发冲突时已刷新最新列表并展示专用冲突提示，返回 `nil`。
     @discardableResult
-    private func delete(_ targets: [Bookmark]) -> Bool {
+    private func delete(_ targets: [BookmarkDeleteTarget], requirePersisted: Bool) -> PersistenceDisposition? {
         do {
-            try bookmarks.delete(targets.map(\.id))
+            let disposition = try bookmarks.deleteTargets(targets, requirePersisted: requirePersisted)
             selection.removeAll { bookmarks.bookmark($0) == nil }
-            return true
+            return disposition
+        } catch BookmarkMutationError.conflict {
+            selection.removeAll { bookmarks.bookmark($0) == nil }
+            window?.presentDialog { close in
+                Self.deletionConflictNotice(close: close)
+            }
+            return nil
         } catch {
             presentBookmarkError(error)
-            return false
+            return nil
         }
     }
 

@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "Spooky konnte nicht alle gespeicherten Dateien löschen, da der Datenordner belegt, gesperrt oder von einer anderen Instanz geändert wurde. Ihre bestehenden Einstellungen wurden nicht verändert. Versuchen Sie es erneut oder brechen Sie ab, um den aktuellen Zustand auf der Festplatte beizubehalten.";
 "developer.resetUserDefaults.conflict.message" = "Während Spooky auf das Zurücksetzen wartete, hat eine andere Instanz neue Einstellungen gespeichert. Um diese Änderungen zu schützen, wurde nichts gelöscht. Setzen Sie erneut auf Basis des aktuellen Stands auf der Festplatte zurück oder brechen Sie ab, um die neuen Einstellungen zu behalten.";
 "developer.clearUserDefaults.conflict.message" = "Während Spooky auf das Leeren wartete, hat eine andere Instanz neue Einstellungen oder Daten gespeichert. Um diese Änderungen zu schützen, wurde nichts gelöscht. Leeren Sie erneut auf Basis des aktuellen Stands auf der Festplatte oder brechen Sie ab, um die neuen Daten zu behalten.";
+"developer.resetUserDefaults.partialFailed.message" = "Einige Einstellungsdateien wurden bereits entfernt, blockierte Dateien und User Defaults wurden jedoch noch nicht geleert. Versuchen Sie es erneut, um nur die verbleibenden Einträge zu löschen, ohne später von einer anderen Instanz gespeicherte Daten zu berühren, oder brechen Sie ab, um die verbleibenden Dateien und aktuellen Einstellungen beizubehalten (entfernte Dateien werden nicht wiederhergestellt).";
+"developer.clearUserDefaults.partialFailed.message" = "Einige gespeicherte Dateien wurden bereits entfernt, blockierte Dateien und User Defaults wurden jedoch noch nicht geleert. Versuchen Sie es erneut, um nur die verbleibenden Einträge zu löschen, ohne später von einer anderen Instanz gespeicherte Daten zu berühren, oder brechen Sie ab, um die verbleibenden Dateien und aktuellen Einstellungen beizubehalten (entfernte Dateien werden nicht wiederhergestellt).";
+"developer.resetUserDefaults.partialConflict.message" = "Einige Einstellungsdateien wurden bereits entfernt, und während Spooky auf den Abschluss wartete, hat eine andere Instanz neue Einstellungen gespeichert. Verbleibende Einträge und User Defaults blieben unberührt, um diese Änderungen zu schützen. Setzen Sie auf Basis des aktuellen Stands auf der Festplatte erneut zurück oder brechen Sie ab, um die verbleibenden Dateien und neuen Einstellungen zu behalten (entfernte Dateien werden nicht wiederhergestellt).";
+"developer.clearUserDefaults.partialConflict.message" = "Einige gespeicherte Dateien wurden bereits entfernt, und während Spooky auf den Abschluss wartete, hat eine andere Instanz neue Einstellungen oder Daten gespeichert. Verbleibende Einträge und User Defaults blieben unberührt, um diese Änderungen zu schützen. Leeren Sie auf Basis des aktuellen Stands auf der Festplatte erneut oder brechen Sie ab, um die verbleibenden Dateien und neuen Daten zu behalten (entfernte Dateien werden nicht wiederhergestellt).";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "Accounts & Identitäten";
 "accounts.hosting" = "Hosting-Accounts";
 "accounts.help" = "Spooky verwendet diese Accounts für Pull Requests und Merge Requests. Git verwendet sie auch zur Authentifizierung bei HTTPS-Remotes, die zu diesen Accounts gehören. Tokens werden nur in Ihrem Schlüsselbund gespeichert.";
+"accounts.pendingCleanup.message" = "Aus Spooky entfernt, aber alte Schlüsselbund-Tokens stehen noch zur Löschung aus für: %@.";
 "accounts.service" = "Dienst";
 "accounts.instance" = "Instanz";
 "accounts.username" = "Benutzername";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "Der Zielordner existiert nicht mehr, ist kein Ordner oder überschreitet die maximale Verschachtelungstiefe.";
 "storage.error.secretRollbackFailed" = "Account konnte nicht gespeichert werden";
 "storage.error.secretRollbackFailed.help" = "Spooky konnte die Accountliste nicht speichern und das neu gespeicherte Token nicht aus dem Schlüsselbund entfernen. Überprüfen Sie Ihren Schlüsselbund und den Datenordner und versuchen Sie es erneut.";
+"storage.error.credentialCleanupFailed" = "Altes Token konnte nicht entfernt werden";
+"storage.error.credentialCleanupFailed.help" = "Der Account wurde aus Spooky entfernt, das zugehörige alte Token konnte jedoch nicht aus Ihrem Schlüsselbund gelöscht werden. Überprüfen Sie Ihren Schlüsselbund und versuchen Sie die Bereinigung in den Account-Einstellungen erneut.";
+"bookmarks.delete.conflict.title" = "Lesezeichen vor dem Löschen geändert";
+"bookmarks.delete.conflict.message" = "Mindestens ein ausgewähltes Lesezeichen wurde vor dem Löschen in einer anderen Spooky-Instanz geändert. Die Lesezeichenliste wurde aktualisiert; prüfen Sie die aktuellen Einträge und bestätigen Sie das Löschen erneut.";
+"storage.pending.message" = "Änderungen wurden noch nicht auf der Festplatte gespeichert.";
+"storage.pending.conflictReloaded" = "Einige ungesicherte Änderungen standen im Konflikt mit einer anderen Spooky-Instanz. Die aktuellen Daten wurden von der Festplatte neu geladen.";
+"storage.quit.title" = "Ungesicherte Änderungen";
+"storage.quit.message" = "Einige Änderungen konnten noch nicht auf der Festplatte gespeichert werden. Wenn Sie jetzt beenden, gehen diese Änderungen verloren.";
+"storage.quit.conflictMessage" = "Einige ungesicherte Änderungen standen im Konflikt mit einer anderen Spooky-Instanz und konnten nicht automatisch gespeichert werden. Prüfen Sie die aktuellen Daten vor dem Beenden oder beenden Sie trotzdem, um die Änderungen zu verwerfen.";
+"storage.quit.quitAnyway" = "Trotzdem beenden";
 
 "pr.title" = "Pull Requests";
 "mr.title" = "Merge Requests";

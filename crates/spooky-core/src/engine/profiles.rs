@@ -152,10 +152,44 @@ impl UserProfilesEngine {
         Self::find_duplicate(profile, &guard)
     }
 
-    /// 保存档案：在存储写锁内基于最新持久化列表校验重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件；
+    /// 显式新增身份档案（基准为 `None`）：若同 `id` 已被并发写入不同内容则返回冲突，绝不静默覆盖。
+    pub fn create(&self, profile: UserProfile) -> Result<ProfileWriteOutcome, UserProfileError> {
+        self.save_with_base(None, profile)
+    }
+
+    /// 显式编辑既有身份档案（携带打开编辑框时的基准快照）：若编辑期间已被删除或并发修改则返回冲突，绝不复活已删记录或覆盖他人更新。
+    pub fn update(
+        &self,
+        expected_base: &UserProfile,
+        profile: UserProfile,
+    ) -> Result<ProfileWriteOutcome, UserProfileError> {
+        self.save_with_base(Some(expected_base.clone()), profile)
+    }
+
+    /// 保存档案：按当前内存快照推断新增或编辑基准，并在存储写锁内基于最新持久化列表执行一致的基准校验与判重；
     /// 损坏载荷严格返回 `Err(UserProfileError::CorruptedData)`，不修改内存也不广播事件。
-    pub fn save(&self, mut profile: UserProfile) -> Result<ProfileWriteOutcome, UserProfileError> {
+    pub fn save(&self, profile: UserProfile) -> Result<ProfileWriteOutcome, UserProfileError> {
+        let expected_base = {
+            let guard = self.profiles.lock().expect("user profiles lock poisoned");
+            guard
+                .iter()
+                .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
+                .cloned()
+        };
+
+        self.save_with_base(expected_base, profile)
+    }
+
+    /// 在写锁内按与离线重放完全一致的基准判定矩阵执行新增或编辑提交。
+    fn save_with_base(
+        &self,
+        expected_base: Option<UserProfile>,
+        mut profile: UserProfile,
+    ) -> Result<ProfileWriteOutcome, UserProfileError> {
+        profile.title = trim_whitespaces(&profile.title).to_owned();
+
         let mut validation_error: Option<UserProfileError> = None;
+        let mut base_conflict = false;
         let mut next_snapshot: Option<Vec<UserProfile>> = None;
         let mut saved_profile: Option<UserProfile> = None;
 
@@ -180,27 +214,73 @@ impl UserProfilesEngine {
                         }
                     };
 
-                    if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
-                        validation_error = Some(match duplicate {
-                            UserProfileDuplicate::Title => UserProfileError::DuplicateTitle,
-                            UserProfileDuplicate::Identity => UserProfileError::DuplicateIdentity,
-                        });
-                        next_snapshot = Some(latest);
-                        return StructuredMutationDecision::Unchanged;
-                    }
+                    let existing_pos = latest
+                        .iter()
+                        .position(|item| item.id.eq_ignore_ascii_case(&profile.id));
 
-                    profile.title = trim_whitespaces(&profile.title).to_owned();
+                    let op_base = match (&expected_base, existing_pos) {
+                        (None, None) => {
+                            if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
+                                validation_error = Some(match duplicate {
+                                    UserProfileDuplicate::Title => UserProfileError::DuplicateTitle,
+                                    UserProfileDuplicate::Identity => {
+                                        UserProfileError::DuplicateIdentity
+                                    }
+                                });
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
 
-                    let base = if let Some(existing) = latest
-                        .iter_mut()
-                        .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
-                    {
-                        let prev = existing.clone();
-                        *existing = profile.clone();
-                        Some(prev)
-                    } else {
-                        latest.push(profile.clone());
-                        None
+                            latest.push(profile.clone());
+                            None
+                        }
+
+                        (None, Some(pos)) => {
+                            if latest[pos] == profile {
+                                saved_profile = Some(profile.clone());
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            base_conflict = true;
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+
+                        (Some(_), None) => {
+                            // 编辑期间目标记录已被其他实例删除：同步最新磁盘快照并返回冲突，绝不复活已删记录。
+                            base_conflict = true;
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+
+                        (Some(base), Some(pos)) => {
+                            if latest[pos] == profile {
+                                saved_profile = Some(profile.clone());
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            if latest[pos] != *base {
+                                base_conflict = true;
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
+                                validation_error = Some(match duplicate {
+                                    UserProfileDuplicate::Title => UserProfileError::DuplicateTitle,
+                                    UserProfileDuplicate::Identity => {
+                                        UserProfileError::DuplicateIdentity
+                                    }
+                                });
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            latest[pos] = profile.clone();
+                            Some(base.clone())
+                        }
                     };
 
                     let Ok(encoded) = serde_json::to_vec(&latest) else {
@@ -215,7 +295,7 @@ impl UserProfilesEngine {
                         bytes: encoded,
                         ops: vec![StructuredCollectionOp::UserProfile(
                             PendingProfileOp::Save {
-                                base,
+                                base: op_base,
                                 next: profile.clone(),
                             },
                         )],
@@ -247,7 +327,7 @@ impl UserProfilesEngine {
             return Err(UserProfileError::CorruptedData);
         }
 
-        if status == DataUpdateStatus::Conflict {
+        if status == DataUpdateStatus::Conflict || base_conflict {
             if snapshot_changed {
                 self.emit_changed();
             }

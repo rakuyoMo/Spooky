@@ -38,7 +38,8 @@ pub(crate) const MAX_BUCKET_JSON_DECODE_DEPTH: usize = BookmarkEngine::MAX_BOOKM
 const MAX_TEMP_FILE_ATTEMPTS: usize = 16;
 
 /// 按数据生命周期与领域职责划分的 7 个持久化存储分桶。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StorageBucket {
     /// 书签树与最近打开列表清空时刻（用户数据）。
     Bookmarks,
@@ -119,7 +120,9 @@ impl StorageBucket {
 
             "userProfiles" => Self::UserProfiles,
 
-            "hostingAccounts" | "hostingAssociations" => Self::HostingAccounts,
+            "hostingAccounts" | "hostingAssociations" | "hostingPendingCredentialRemovals" => {
+                Self::HostingAccounts
+            }
 
             "serverLocalLocations" | "serverLocalFolders" => Self::ServerLocations,
 
@@ -487,6 +490,10 @@ pub(crate) struct MigrationPendingState {
     /// 未完成初始迁移前是否执行过 `reset_settings()`。
     #[serde(default)]
     pub(crate) legacy_settings_suppressed: bool,
+
+    /// 未完成初始迁移前已在磁盘实际删除、不可再从旧源回退复活的分桶集合。
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) suppressed_legacy_buckets: BTreeSet<StorageBucket>,
 }
 
 impl MigrationPendingState {
@@ -495,18 +502,22 @@ impl MigrationPendingState {
         suppressed_legacy_keys: BTreeSet<String>,
         suppressed_disk_bases: BTreeMap<String, Option<PersistedValue>>,
         legacy_settings_suppressed: bool,
+        suppressed_legacy_buckets: BTreeSet<StorageBucket>,
     ) -> Self {
         Self {
             schema_version: STORAGE_SCHEMA_VERSION,
             suppressed_legacy_keys,
             suppressed_disk_bases,
             legacy_settings_suppressed,
+            suppressed_legacy_buckets,
         }
     }
 
     /// 是否不包含任何待持久化的屏蔽状态。
     pub(crate) fn is_empty(&self) -> bool {
-        self.suppressed_legacy_keys.is_empty() && !self.legacy_settings_suppressed
+        self.suppressed_legacy_keys.is_empty()
+            && self.suppressed_legacy_buckets.is_empty()
+            && !self.legacy_settings_suppressed
     }
 }
 
