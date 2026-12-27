@@ -1552,11 +1552,11 @@ impl ThemeEngine {
 
     /// 读取单个主题路径的元数据指纹，结合 `symlink_metadata` 与 `metadata` 同时覆盖常规文件、符号链接与悬空链接。
     fn file_fingerprint(path: &Path) -> Option<ThemeFileFingerprint> {
-        let symlink_meta = fs::symlink_metadata(path).ok()?;
-
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
+
+            let symlink_meta = fs::symlink_metadata(path).ok()?;
 
             let symlink_identity = if symlink_meta.file_type().is_symlink() {
                 Some((
@@ -1591,6 +1591,8 @@ impl ThemeEngine {
 
         #[cfg(not(unix))]
         {
+            fs::symlink_metadata(path).ok()?;
+
             if let Ok(metadata) = fs::metadata(path) {
                 Some(ThemeFileFingerprint::Accessible {
                     len: metadata.len(),
