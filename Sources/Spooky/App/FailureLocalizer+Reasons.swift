@@ -448,6 +448,12 @@ extension FailureLocalizer {
 
         case .secretRollbackFailed:
             Keys(title: "storage.error.secretRollbackFailed", recovery: "storage.error.secretRollbackFailed.help")
+
+        case .credentialCleanupFailed:
+            Keys(
+                title: "storage.error.credentialCleanupFailed",
+                recovery: "storage.error.credentialCleanupFailed.help"
+            )
         }
     }
 

@@ -1,5 +1,20 @@
 import Foundation
 import SpookyCoreBindings
+import Synchronization
+
+// MARK: - ClearExecutionOutcome
+
+/// 首次执行设置重置或全量清空时的结构化结果分类。
+public enum ClearExecutionOutcome: Equatable, Sendable {
+    /// 目标范围内的全部磁盘分桶、归档与迁移状态均已彻底清理完成。
+    case succeeded
+
+    /// 未改动任何磁盘文件即因目录锁占用或首个受阻项失败，现有存储保持原样。
+    case failedNotStarted
+
+    /// 至少已实际删除或改动过部分磁盘文件，但后续受阻项失败，剩余文件与偏好域尚未清理。
+    case failedPartiallyCompleted
+}
 
 // MARK: - ClearRetryOutcome
 
@@ -8,10 +23,30 @@ public enum ClearRetryOutcome: Equatable, Sendable {
     /// 目标范围内的全部待清理分桶、归档与迁移状态均已彻底清理完成。
     case succeeded
 
-    /// 因目录锁占用、文件删除 I/O 阻塞等暂时性故障尚未完成，可继续重试。
+    /// 尚未改动任何磁盘文件，因目录锁占用或文件删除 I/O 阻塞暂时失败，可继续重试。
     case transientFailure
 
-    /// 目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    /// 部分磁盘文件已被删除，但剩余受阻项因暂时性故障尚未完成，可继续重试剩余项。
+    case partiallyCompletedFailure
+
+    /// 尚未改动任何磁盘文件，目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    case conflicted
+
+    /// 部分磁盘文件已被删除，且剩余目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证。
+    case partiallyCompletedConflicted
+}
+
+// MARK: - PersistenceFlushOutcome
+
+/// 冲刷本地挂起持久化写入队列后的结构化结果分类。
+public enum PersistenceFlushOutcome: Equatable, Sendable {
+    /// 全部挂起写入均已成功落盘或队列本就为空。
+    case succeeded
+
+    /// 因目录锁占用或磁盘 I/O 等暂时性故障未能完成落盘，可稍后重试。
+    case transientFailure
+
+    /// 检测到不可自动合并的并发冲突，需核对最新数据后再试。
     case conflicted
 }
 
@@ -31,6 +66,19 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
 
     /// 底层 Rust 文件持久化存储句柄，供 `SpookyDomain` 与 `SpookyServices` 零回调直连。
     package let ffi: FfiFilePersistence
+
+    /// 保护持久化写操作后通知回调的互斥锁。
+    private let writeObserver = Mutex<(@Sendable () -> Void)?>(nil)
+
+    /// 持久化写方法返回后触发的通知回调，供上层应用引擎实时同步待保存状态。
+    public var onDidWrite: (@Sendable () -> Void)? {
+        get {
+            writeObserver.withLock { $0 }
+        }
+        set {
+            writeObserver.withLock { $0 = newValue }
+        }
+    }
 
     /// 应用数据根目录。
     public var applicationSupportDirectory: URL {
@@ -108,6 +156,16 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.migrate()
     }
 
+    /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作，并返回区分成功、暂时失败与并发冲突的结构化结果。
+    @discardableResult
+    public func flushPendingWritesOutcome() -> PersistenceFlushOutcome {
+        switch ffi.flushPendingWritesOutcome() {
+        case .succeeded: .succeeded
+        case .transientFailure: .transientFailure
+        case .conflicted: .conflicted
+        }
+    }
+
     /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作；全部清净返回 `true`。
     @discardableResult
     public func flushPendingWrites() -> Bool {
@@ -135,7 +193,9 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         switch ffi.retryPendingClears(keepingData: keepingData) {
         case .succeeded: .succeeded
         case .transientFailure: .transientFailure
+        case .partiallyCompletedFailure: .partiallyCompletedFailure
         case .conflicted: .conflicted
+        case .partiallyCompletedConflicted: .partiallyCompletedConflicted
         }
     }
 
@@ -144,16 +204,47 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.hasConflictedPendingClear(keepingData: keepingData)
     }
 
+    /// 返回目标清理范围在挂起期间是否已实际删除或改动过磁盘文件。
+    public func hasPartiallyCompletedPendingClear(keepingData: Bool) -> Bool {
+        ffi.hasPartiallyCompletedPendingClear(keepingData: keepingData)
+    }
+
+    /// 清空全部非用户数据设置分桶，返回精确区分全部成功、完全未执行与部分完成的结构化结果。
+    @discardableResult
+    public func resetSettingsOutcome() -> ClearExecutionOutcome {
+        switch ffi.resetSettingsOutcome() {
+        case .succeeded: .succeeded
+        case .failedNotStarted: .failedNotStarted
+        case .failedPartiallyCompleted: .failedPartiallyCompleted
+        }
+    }
+
     /// 清空全部非用户数据设置分桶，完整保留全部跨平台用户数据与迁移标记。
     @discardableResult
     public func resetSettings() -> Bool {
         ffi.resetSettings()
     }
 
+    /// 清空全部跨平台设置与用户数据分桶及归档 JSON 文件，返回精确区分全部成功、完全未执行与部分完成的结构化结果。
+    @discardableResult
+    public func clearAllOutcome() -> ClearExecutionOutcome {
+        switch ffi.clearAllOutcome() {
+        case .succeeded: .succeeded
+        case .failedNotStarted: .failedNotStarted
+        case .failedPartiallyCompleted: .failedPartiallyCompleted
+        }
+    }
+
     /// 清空全部跨平台设置与用户数据分桶及归档 JSON 文件，保留主题预设目录与迁移标记，并解绑旧源回退。
     @discardableResult
     public func clearAll() -> Bool {
         ffi.clearAll()
+    }
+
+    /// 通知观察者底层文件持久化存储已完成一次写操作（供 `SpookyDomain` 与 `SpookyServices` 直连 FFI 写路径调用）。
+    package func notifyDidWrite() {
+        let handler = writeObserver.withLock { $0 }
+        handler?()
     }
 }
 
@@ -232,75 +323,90 @@ extension FilePersistenceStore {
     /// 写入布尔值。
     public func set(_ value: Bool, forKey key: String) {
         ffi.setBool(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入整数值。
     public func set(_ value: Int, forKey key: String) {
         ffi.setInteger(key: key, value: Int64(value))
+        notifyDidWrite()
     }
 
     /// 写入浮点数值。
     public func set(_ value: Double, forKey key: String) {
         ffi.setDouble(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入字符串值。
     public func set(_ value: String, forKey key: String) {
         ffi.setString(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入字符串数组。
     public func set(_ value: [String], forKey key: String) {
         ffi.setStringArray(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入原始二进制数据。
     public func set(_ value: Data, forKey key: String) {
         ffi.setData(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入日期值。
     public func set(_ value: Date, forKey key: String) {
         ffi.setDate(key: key, value: value.timeIntervalSince1970)
+        notifyDidWrite()
     }
 
     /// 写入字符串对数组。
     public func set(_ value: [[String]], forKey key: String) {
         ffi.setStringPairs(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入字符串键字典。
     public func set(_ value: [String: String], forKey key: String) {
         ffi.setStringDictionary(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入字符串到整数的字典。
     public func set(_ value: [String: Int], forKey key: String) {
         ffi.setIntegerDictionary(key: key, value: value.mapValues(Int64.init))
+        notifyDidWrite()
     }
 
     /// 写入字符串到浮点数的字典。
     public func set(_ value: [String: Double], forKey key: String) {
         ffi.setDoubleDictionary(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入嵌套数值字典。
     public func set(_ value: [String: [String: Double]], forKey key: String) {
         ffi.setNestedDoubleDictionary(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 写入嵌套字符串字典。
     public func set(_ value: [String: [String: String]], forKey key: String) {
         ffi.setNestedStringDictionary(key: key, value: value)
+        notifyDidWrite()
     }
 
     /// 移除指定键。
     public func removeObject(forKey key: String) {
         ffi.removeObject(key: key)
+        notifyDidWrite()
     }
 
     /// 在存储目录锁内原子更新字符串到整数字典中的单个条目。
     public func setIntegerDictionaryEntry(_ value: Int?, forEntry entryKey: String, inKey key: String) {
         ffi.setIntegerDictionaryEntry(key: key, entryKey: entryKey, value: value.map(Int64.init))
+        notifyDidWrite()
     }
 }

@@ -50,6 +50,27 @@ enum EngineFFI {
         )
     }
 
+    /// 将领域层 ``Bookmark`` 转为 ``FfiBookmark``。
+    static func toFFI(_ bookmark: Bookmark) -> FfiBookmark {
+        FfiBookmark(
+            id: bookmark.id.uuidString,
+            name: bookmark.name,
+            location: bookmark.location.map(toFFI),
+            children: bookmark.children.map(toFFI),
+            lastOpenedUnixSecs: bookmark.lastOpened?.timeIntervalSince1970
+        )
+    }
+
+    /// 将领域层 ``BookmarkDeleteTarget`` 转为 ``FfiBookmarkDeleteTarget``。
+    static func toFFI(_ target: BookmarkDeleteTarget) -> FfiBookmarkDeleteTarget {
+        FfiBookmarkDeleteTarget(
+            bookmark: toFFI(target.bookmark),
+
+            // swiftformat:disable:next acronyms
+            parentId: target.parentID?.uuidString
+        )
+    }
+
     /// 将 ``FfiBookmark`` 转为领域层 ``Bookmark``。
     static func fromFFI(_ bookmark: FfiBookmark) -> Bookmark {
         Bookmark(

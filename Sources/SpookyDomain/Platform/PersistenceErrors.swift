@@ -45,6 +45,27 @@ public enum BookmarkMutationError: Error, Equatable, Hashable, Sendable {
     case writeFailed
 }
 
+// MARK: - BookmarkDeleteTarget
+
+/// 用户确认删除时捕获的书签删除目标快照及其所在父文件夹标识。
+public struct BookmarkDeleteTarget: Equatable, Sendable {
+    /// 用户确认删除时的书签子树快照。
+    public let bookmark: Bookmark
+
+    /// 用户确认删除时该书签所在的父文件夹标识；位于最外层时为 `nil`。
+    public let parentID: Bookmark.ID?
+
+    /// 构造书签删除目标快照。
+    ///
+    /// - Parameters:
+    ///   - bookmark: 书签子树快照。
+    ///   - parentID: 所在父文件夹标识；位于最外层时为 `nil`。
+    public init(bookmark: Bookmark, parentID: Bookmark.ID?) {
+        self.bookmark = bookmark
+        self.parentID = parentID
+    }
+}
+
 // MARK: - BookmarkWriteOutcome
 
 /// 书签新增操作成功返回的结果，包含目标书签标识与持久化处置状态。
@@ -116,6 +137,9 @@ public enum HostingAccountStoreError: Error, Equatable, Hashable, Sendable {
 
     /// 元数据落盘失败后，回滚已写入的安全凭据本身也失败。
     case secretRollbackFailed(KeychainError)
+
+    /// 账号元数据已从应用移除，但清理钥匙串中的旧令牌失败（已持久化待重试记录）。
+    case credentialCleanupFailed(KeychainError)
 
     /// 账号分桶或 JSON 载荷损坏，已保护磁盘原文件且未触碰钥匙串。
     case corruptedStorage

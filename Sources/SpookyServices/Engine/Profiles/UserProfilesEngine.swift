@@ -64,15 +64,43 @@ public final class UserProfilesEngine {
         ffi.duplicateOf(profile: EngineFFI.toFFI(profile)).map(EngineFFI.fromFFI)
     }
 
+    /// 显式新增身份档案并返回规范化结果与持久化处置状态；重复或持久化异常时抛出 ``UserProfileSaveError``。
+    @discardableResult
+    public func create(_ profile: UserProfile) throws -> ProfileWriteOutcome {
+        try performWrite {
+            try ffi.create(profile: EngineFFI.toFFI(profile))
+        }
+    }
+
+    /// 显式编辑既有身份档案（携带打开编辑器时的基准快照），防止过期编辑复活已删记录或覆盖他人更新。
+    @discardableResult
+    public func update(basedOn expectedBase: UserProfile, _ profile: UserProfile) throws -> ProfileWriteOutcome {
+        try performWrite {
+            try ffi.update(
+                expectedBase: EngineFFI.toFFI(expectedBase),
+                profile: EngineFFI.toFFI(profile)
+            )
+        }
+    }
+
     /// 保存档案并返回规范化结果与持久化处置状态；重复或持久化异常时抛出 ``UserProfileSaveError``。
     @discardableResult
     public func save(_ profile: UserProfile) throws -> ProfileWriteOutcome {
+        try performWrite {
+            try ffi.save(profile: EngineFFI.toFFI(profile))
+        }
+    }
+
+    /// 执行底层写操作并在无事件总线或未收到总线事件时同步本地列表。
+    private func performWrite(
+        _ action: () throws -> FfiProfileWriteOutcome
+    ) throws -> ProfileWriteOutcome {
         receivedBusEvent = false
 
         let outcome: FfiProfileWriteOutcome
 
         do {
-            outcome = try ffi.save(profile: EngineFFI.toFFI(profile))
+            outcome = try action()
         } catch let error as FfiUserProfileError {
             if !hasEventBus || !receivedBusEvent {
                 syncIfChanged()

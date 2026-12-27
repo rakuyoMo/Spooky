@@ -83,11 +83,13 @@ public final class EngineSettingsStore {
     /// 更新自动获取间隔并通知订阅者。
     public func setAutoFetchInterval(_ interval: Int) {
         _ = applySnapshot(EngineSettings(ffi: ffi.setAutoFetchInterval(interval: Int64(interval))))
+        (persistence as? FilePersistenceStore)?.notifyDidWrite()
     }
 
     /// 更新 “进入仓库视图时获取” 开关并通知订阅者。
     public func setFetchesOnEnter(_ enabled: Bool) {
         _ = applySnapshot(EngineSettings(ffi: ffi.setFetchesOnEnter(enabled: enabled)))
+        (persistence as? FilePersistenceStore)?.notifyDidWrite()
     }
 
     /// 更新指定服务器确认开关并通知订阅者。
@@ -95,21 +97,25 @@ public final class EngineSettingsStore {
         _ = applySnapshot(
             EngineSettings(ffi: ffi.setConfirmation(kind: kind.ffiValue, enabled: enabled))
         )
+        (persistence as? FilePersistenceStore)?.notifyDidWrite()
     }
 
     /// 写入任意布尔型核心设置并刷新快照。
     public func setBool(_ value: Bool, forKey key: String) {
         _ = applySnapshot(EngineSettings(ffi: ffi.setBool(key: key, value: value)))
+        (persistence as? FilePersistenceStore)?.notifyDidWrite()
     }
 
     /// 写入任意整型核心设置并刷新快照。
     public func setInteger(_ value: Int, forKey key: String) {
         _ = applySnapshot(EngineSettings(ffi: ffi.setInteger(key: key, value: Int64(value))))
+        (persistence as? FilePersistenceStore)?.notifyDidWrite()
     }
 
     /// 写入任意字符串型核心设置并刷新快照。
     public func setString(_ value: String, forKey key: String) {
         _ = applySnapshot(EngineSettings(ffi: ffi.setString(key: key, value: value)))
+        (persistence as? FilePersistenceStore)?.notifyDidWrite()
     }
 
     /// 显式关闭配置存储并结束所有事件流。

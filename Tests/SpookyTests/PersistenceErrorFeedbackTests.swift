@@ -477,6 +477,7 @@ extension PersistenceErrorFeedbackTests {
         _ = try profilesA.save(offline)
         try FileManager.default.removeItem(at: lockPath)
 
+        profilesB.reload()
         seeded.name = "Alice B"
         _ = try profilesB.save(seeded)
 
@@ -513,6 +514,7 @@ extension PersistenceErrorFeedbackTests {
         try buttonsA.save(offline)
         try FileManager.default.removeItem(at: lockPath)
 
+        buttonsB.reload()
         seeded.script = "echo b"
         try buttonsB.save(seeded)
 
@@ -610,6 +612,7 @@ extension PersistenceErrorFeedbackTests {
         _ = try bookmarksA.add(.local(path: "/tmp/conflict-ui-child"), into: folderA)
         try FileManager.default.removeItem(at: lockPath)
 
+        bookmarksB.reload()
         try bookmarksB.delete([folderA])
 
         #expect(throws: BookmarkMutationError.conflict) {

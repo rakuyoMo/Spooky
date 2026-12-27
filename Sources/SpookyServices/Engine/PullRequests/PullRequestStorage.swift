@@ -94,20 +94,22 @@ public enum PullRequestAssociations {
         in persistence: any PersistencePort
     ) throws -> PersistenceDisposition {
         do {
-            let disposition: FfiPersistenceDisposition =
-                if let fileStore = persistence as? FilePersistenceStore {
-                    try ffiPullRequestAssociationsSetInFile(
-                        association: association.map(EngineFFI.toFFI),
-                        remoteUrl: remoteURL,
-                        persistence: fileStore.ffi
-                    )
-                } else {
-                    try ffiPullRequestAssociationsSet(
-                        association: association.map(EngineFFI.toFFI),
-                        remoteUrl: remoteURL,
-                        persistence: PersistencePortBridge(persistence: persistence)
-                    )
-                }
+            let disposition: FfiPersistenceDisposition
+
+            if let fileStore = persistence as? FilePersistenceStore {
+                disposition = try ffiPullRequestAssociationsSetInFile(
+                    association: association.map(EngineFFI.toFFI),
+                    remoteUrl: remoteURL,
+                    persistence: fileStore.ffi
+                )
+                fileStore.notifyDidWrite()
+            } else {
+                disposition = try ffiPullRequestAssociationsSet(
+                    association: association.map(EngineFFI.toFFI),
+                    remoteUrl: remoteURL,
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
 
             return EngineFFI.fromFFI(disposition)
         } catch let error as FfiStorageCollectionError {
@@ -155,6 +157,7 @@ public enum PullRequestServices {
                 repository: EngineFFI.toFFI(repository),
                 persistence: fileStore.ffi
             )
+            fileStore.notifyDidWrite()
         } else {
             ffiPullRequestServicesStore(
                 service: service.map(EngineFFI.toFFI),

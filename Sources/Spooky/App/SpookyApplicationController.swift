@@ -295,9 +295,21 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         activityWindow?.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 退出等待自己创建的进程和中继清理完成，不影响用户 SSH 会话。
+    /// 退出前先保护尚未落盘的持久化更改，再等待自己创建的进程和中继清理完成，不影响用户 SSH 会话。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !isTerminating else { return .terminateNow }
+
+        let canProceed = shouldProceedWithTerminationForPendingPersistence { outcome, hasRemainingPendingWrites in
+            Self.presentPendingPersistenceTerminationAlert(
+                outcome: outcome,
+                hasRemainingPendingWrites: hasRemainingPendingWrites
+            )
+        }
+
+        guard canProceed else {
+            return .terminateCancel
+        }
+
         isTerminating = true
         let pending = Array(openingTasks.values) + Array(addingTasks.values)
             + Array(cloneMountTasks.values)
@@ -351,8 +363,9 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         return .terminateLater
     }
 
-    /// 回到应用时读回外部的主题文件变化，并刷新显示仓库的主窗口。
+    /// 回到应用时尝试冲刷尚未落盘的持久化变更、读回外部的主题文件变化，并刷新显示仓库的主窗口。
     func applicationDidBecomeActive(_: Notification) {
+        engine.flushPendingPersistenceIfNeeded()
         engine.themes.reload()
 
         for controller in windows {
@@ -364,7 +377,11 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     func applicationDidResignActive(_: Notification) {
         for controller in windows { controller.session.setActive(false) }
     }
+}
 
+// MARK: - Window Coordination
+
+extension SpookyApplicationController {
     /// 删除关闭窗口的强引用，不影响其它窗口。
     func removeWindow(_ controller: RepositoryWindowController) {
         windows.removeAll { $0 === controller }
@@ -512,7 +529,7 @@ extension SpookyApplicationController {
             try Task.checkCancellation()
 
             // 书签指向子目录或符号链接时改指向工作区根目录，不另建一个书签；书签存储异常不阻塞打开仓库
-            try? bookmarks.relocate(location, to: repository)
+            _ = try? bookmarks.relocate(location, to: repository)
 
             let destinationWindow = displayRepository(
                 repository,
@@ -572,7 +589,7 @@ extension SpookyApplicationController {
             }
 
         if bookmarking {
-            try? bookmarks.recordOpened(repository)
+            _ = try? bookmarks.recordOpened(repository)
         }
 
         recentDocuments.record(repository)
@@ -814,7 +831,7 @@ extension SpookyApplicationController {
             return
         }
 
-        try? bookmarks.relocate(location, to: repository)
+        _ = try? bookmarks.relocate(location, to: repository)
 
         displayRepository(
             repository,

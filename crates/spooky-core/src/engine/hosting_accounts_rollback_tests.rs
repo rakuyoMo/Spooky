@@ -1433,3 +1433,463 @@ fn remove_deletes_credential_inside_storage_lock_and_protects_corrupted_storage(
     assert!(backend.live_keys().is_empty());
     assert!(engine.items().is_empty());
 }
+
+#[test]
+fn remove_secret_failure_retries_credential_cleanup_across_restart() {
+    let dir = TempDir::new("spooky-acc-remove-retry-restart");
+    let cache = TempDir::new("spooky-acc-remove-retry-restart-cache");
+    let backend = Arc::new(SharedKeychainBackend::new());
+    let secrets_1 = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+
+    let (_, engine_1) = open_account_engine(
+        dir.path(),
+        cache.path(),
+        Arc::clone(&secrets_1) as Arc<dyn SecretStorePort>,
+        noop_renewer(),
+        1_700_000_000.0,
+    );
+
+    let saved = engine_1
+        .save_token(
+            &test_user("octocat"),
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "tok-first",
+        )
+        .expect("seed account");
+    let id_1 = saved.id.clone();
+    let service = saved.keychain_service();
+
+    // 首次删除凭据返回失败，元数据已移除但模拟钥匙串中旧凭据仍残留。
+    secrets_1.arm_next_remove_failure(SecretStoreError::Exit(55));
+
+    let first_err = engine_1
+        .remove(&id_1)
+        .expect_err("first remove must surface keychain deletion error");
+    assert_eq!(
+        first_err,
+        HostingAccountStoreError::CredentialCleanupFailed(SecretStoreError::Exit(55))
+    );
+    assert_eq!(engine_1.pending_credential_removals().len(), 1);
+    assert_eq!(engine_1.pending_credential_removals()[0].id, id_1);
+    assert_eq!(
+        backend.password(&service, &id_1).as_deref(),
+        Some("tok-first")
+    );
+
+    // 重启打开全新实例，重试删除原 ID，必须能够清除残留钥匙串凭据。
+    let secrets_2 = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+    let (_, engine_2) = open_account_engine(
+        dir.path(),
+        cache.path(),
+        Arc::clone(&secrets_2) as Arc<dyn SecretStorePort>,
+        noop_renewer(),
+        1_700_000_000.0,
+    );
+
+    let retried = engine_2.remove(&id_1);
+    assert_eq!(
+        retried,
+        Ok(true),
+        "retrying remove after restart must clean up pending orphan credential and report true"
+    );
+    assert_eq!(
+        backend.password(&service, &id_1),
+        None,
+        "orphan credential must be removed from keychain backend after retry"
+    );
+    assert!(backend.live_keys().is_empty());
+}
+
+#[test]
+fn remove_secret_failure_cleans_orphan_credential_on_same_username_relogin_across_restart() {
+    let dir = TempDir::new("spooky-acc-remove-relogin-restart");
+    let cache = TempDir::new("spooky-acc-remove-relogin-restart-cache");
+    let backend = Arc::new(SharedKeychainBackend::new());
+    let secrets_1 = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+
+    let (_, engine_1) = open_account_engine(
+        dir.path(),
+        cache.path(),
+        Arc::clone(&secrets_1) as Arc<dyn SecretStorePort>,
+        noop_renewer(),
+        1_700_000_000.0,
+    );
+
+    let user = test_user("octocat");
+    let instance = HostingInstance::github();
+    let saved_1 = engine_1
+        .save_token(
+            &user,
+            &instance,
+            HostingAuthentication::PersonalAccessToken,
+            "tok-old",
+        )
+        .expect("seed initial account");
+    let id_1 = saved_1.id.clone();
+    let service = saved_1.keychain_service();
+
+    // 首次删除时钥匙串删除失败，留下元数据已删但凭据未清的孤立条目。
+    secrets_1.arm_next_remove_failure(SecretStoreError::Exit(55));
+    assert!(engine_1.remove(&id_1).is_err());
+
+    // 重启打开全新实例，用同一实例同名账号重新登录，旧孤立凭据必须被清理且新账号凭据完好。
+    let secrets_2 = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+    let (_, engine_2) = open_account_engine(
+        dir.path(),
+        cache.path(),
+        Arc::clone(&secrets_2) as Arc<dyn SecretStorePort>,
+        noop_renewer(),
+        1_700_000_000.0,
+    );
+
+    let saved_2 = engine_2
+        .save_token(
+            &user,
+            &instance,
+            HostingAuthentication::PersonalAccessToken,
+            "tok-new",
+        )
+        .expect("relogin same username must succeed");
+
+    assert_eq!(
+        backend.password(&service, &saved_2.id).as_deref(),
+        Some("tok-new"),
+        "new account credential must remain intact"
+    );
+    assert_eq!(
+        backend.live_keys(),
+        BTreeSet::from([(service, saved_2.id)]),
+        "orphan credential from previous failed removal must be cleaned on relogin"
+    );
+}
+
+#[test]
+fn pending_credential_removal_blocks_auth_and_renewal_survives_repeated_failures_and_isolates_relogin()
+ {
+    use tokio::sync::Notify;
+
+    /// 通过 `Notify` 暂停 OAuth 续期直至测试端主动放行，用于无时序验证 “删除中账号阻断在途续期写回”。
+    struct GatedOAuthRenewer {
+        /// 通知测试端续期已进入网络调用阶段。
+        entered: Arc<Notify>,
+
+        /// 等待测试端放行返回新令牌。
+        release: Arc<Notify>,
+
+        /// 放行后返回的新 OAuth 令牌。
+        next_token: OAuthToken,
+    }
+
+    impl OAuthRenewer for GatedOAuthRenewer {
+        fn renew(
+            &self,
+            _instance: HostingInstance,
+            _refresh_token: String,
+            _cancel: CancelToken,
+        ) -> Pin<Box<dyn Future<Output = Result<OAuthToken, HostingError>> + Send>> {
+            let entered = Arc::clone(&self.entered);
+            let release = Arc::clone(&self.release);
+            let next_token = self.next_token.clone();
+
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(next_token)
+            })
+        }
+    }
+
+    // 1. 删除账号时钥匙串清理失败：磁盘墓碑不含令牌明文、账号立即失去认证与在途续期写回资格、连续失败保留墓碑。
+    runtime::runtime().block_on(async {
+        let dir = TempDir::new("spooky-acc-tombstone-auth-block");
+        let cache = TempDir::new("spooky-acc-tombstone-auth-block-cache");
+        let backend = Arc::new(SharedKeychainBackend::new());
+        let secrets = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let renewer = Arc::new(GatedOAuthRenewer {
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+            next_token: OAuthToken {
+                access_token: "late-renewed-secret-never-write".to_owned(),
+                refresh_token: Some("late-refresh".to_owned()),
+                expires_at_epoch_secs: Some(9_000.0),
+            },
+        });
+
+        let (_, engine) = open_account_engine(
+            dir.path(),
+            cache.path(),
+            Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+            renewer,
+            2_000.0,
+        );
+
+        let user = test_user("octocat");
+        let instance = HostingInstance::github();
+        let expiring = OAuthToken {
+            access_token: "expiring-secret-token-xyz".to_owned(),
+            refresh_token: Some("expiring-refresh-xyz".to_owned()),
+            expires_at_epoch_secs: Some(1_000.0),
+        };
+        let saved = engine
+            .save_oauth_token(&user, &instance, HostingAuthentication::OAuth, &expiring)
+            .expect("seed expiring oauth account");
+        let service = saved.keychain_service();
+
+        // 启动在途 OAuth 续期并等待其抵达网络屏障。
+        let engine_for_renew = Arc::clone(&engine);
+        let account_id = saved.id.clone();
+        let renew_task = runtime::spawn(async move {
+            engine_for_renew
+                .token_for_account(&account_id, CancelToken::new())
+                .await
+        });
+        entered.notified().await;
+
+        // 注入钥匙串删除失败并执行 remove。
+        secrets.arm_next_remove_failure(SecretStoreError::Exit(61));
+        let err = engine
+            .remove(&saved.id)
+            .expect_err("remove must report CredentialCleanupFailed");
+        assert_eq!(
+            err,
+            HostingAccountStoreError::CredentialCleanupFailed(SecretStoreError::Exit(61))
+        );
+
+        // 放行在途续期，核对既不复活账号元数据、也不把新令牌写回钥匙串。
+        release.notify_one();
+        let _ = renew_task.await.expect("join renewal task");
+
+        assert!(engine.items().is_empty());
+        assert_eq!(engine.pending_credential_removals().len(), 1);
+        assert!(engine.client_for_account(&saved.id).is_none());
+        assert_eq!(
+            engine
+                .token_for_account(&saved.id, CancelToken::new())
+                .await
+                .expect("token lookup on removed account"),
+            None
+        );
+
+        // 核对磁盘 `hosting-accounts.json` 仅存轻量墓碑元数据，绝不含令牌原文。
+        let raw_json =
+            fs::read_to_string(dir.path().join(StorageBucket::HostingAccounts.file_name()))
+                .expect("read hosting-accounts.json");
+        assert!(!raw_json.contains("expiring-secret-token-xyz"));
+        assert!(!raw_json.contains("expiring-refresh-xyz"));
+        assert!(!raw_json.contains("late-renewed-secret-never-write"));
+
+        let stored_raw = backend
+            .password(&service, &saved.id)
+            .expect("old credential still waiting cleanup");
+        assert!(
+            !stored_raw.contains("late-renewed-secret-never-write"),
+            "late OAuth renewal must never write back to removed account credential"
+        );
+
+        // 连续二次失败仍保留墓碑不丢失。
+        secrets.arm_next_remove_failure(SecretStoreError::Exit(62));
+        assert_eq!(
+            engine.retry_pending_credential_removals(),
+            Err(HostingAccountStoreError::CredentialCleanupFailed(
+                SecretStoreError::Exit(62)
+            ))
+        );
+        assert_eq!(engine.pending_credential_removals().len(), 1);
+
+        // 即使重登同名账号时旧凭据仍清理失败：新账号获得全新隔离 UUID 且登录成功，旧墓碑仍保留供后续重试。
+        secrets.arm_next_remove_failure(SecretStoreError::Exit(63));
+        let relogged = engine
+            .save_token(
+                &user,
+                &instance,
+                HostingAuthentication::PersonalAccessToken,
+                "tok-fresh-isolated",
+            )
+            .expect("same-username relogin must succeed even if old orphan cleanup still fails");
+        assert_ne!(relogged.id, saved.id);
+        assert_eq!(
+            backend.password(&service, &relogged.id).as_deref(),
+            Some("tok-fresh-isolated")
+        );
+        assert_eq!(engine.pending_credential_removals().len(), 1);
+        assert_eq!(engine.pending_credential_removals()[0].id, saved.id);
+
+        // 故障恢复后批量重试清理：只删旧孤立凭据，新账号凭据完好无损。
+        assert_eq!(engine.retry_pending_credential_removals(), Ok(1));
+        assert!(engine.pending_credential_removals().is_empty());
+        assert_eq!(backend.password(&service, &saved.id), None);
+        assert_eq!(
+            backend.password(&service, &relogged.id).as_deref(),
+            Some("tok-fresh-isolated")
+        );
+    });
+}
+
+#[test]
+fn explicit_reauthentication_does_not_resurrect_concurrently_deleted_account() {
+    use crate::engine::hosting_accounts::{HostingAccountAuthService, HostingAccountSaveError};
+    use crate::hosting::{HttpRequest, HttpResponse, HttpTransport};
+
+    /// 固定返回 `octocat` 用户信息的模拟 HTTP 传输层。
+    struct StaticUserTransport;
+
+    impl HttpTransport for StaticUserTransport {
+        fn send(
+            &self,
+            _request: HttpRequest,
+            _cancel: CancelToken,
+        ) -> Pin<Box<dyn Future<Output = Result<HttpResponse, HostingError>> + Send + '_>> {
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status_code: 200,
+                    headers: Vec::new(),
+                    body: br#"{"login":"octocat","name":"Octo Cat"}"#.to_vec(),
+                })
+            })
+        }
+    }
+
+    runtime::runtime().block_on(async {
+        let dir = TempDir::new("spooky-acc-reauth-deleted");
+        let cache = TempDir::new("spooky-acc-reauth-deleted-cache");
+        let backend = Arc::new(SharedKeychainBackend::new());
+        let secrets_a = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+        let secrets_b = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+
+        let persistence_a =
+            FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+        let persistence_b =
+            FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+
+        let http_runtime = Arc::new(HostingRuntime::with_transport(Arc::new(
+            StaticUserTransport,
+        )));
+        let engine_a = Arc::new(HostingAccountsEngine::new(
+            Arc::clone(&persistence_a) as Arc<dyn PersistencePort>,
+            Arc::clone(&secrets_a) as Arc<dyn SecretStorePort>,
+            Arc::clone(&http_runtime),
+            None,
+            None,
+        ));
+        let engine_b = Arc::new(HostingAccountsEngine::new(
+            Arc::clone(&persistence_b) as Arc<dyn PersistencePort>,
+            Arc::clone(&secrets_b) as Arc<dyn SecretStorePort>,
+            http_runtime,
+            None,
+            None,
+        ));
+
+        let saved = engine_a
+            .save_token(
+                &test_user("octocat"),
+                &HostingInstance::github(),
+                HostingAuthentication::PersonalAccessToken,
+                "tok-initial",
+            )
+            .expect("seed account");
+
+        // 实例 B 并发删除原账号。
+        assert_eq!(engine_b.remove(&saved.id), Ok(true));
+
+        // 实例 A 以原 ID 执行显式重新认证，必须返回 `AccountRemoved` 且绝不复活账号或写入钥匙串。
+        let auth_a = HostingAccountAuthService::new(Arc::clone(&engine_a));
+        let result = auth_a
+            .verify_and_save_pat(
+                "tok-reauth-should-reject",
+                HostingInstance::github(),
+                Some(&saved.id),
+                CancelToken::new(),
+            )
+            .await;
+
+        assert_eq!(result, Err(HostingAccountSaveError::AccountRemoved));
+        assert!(engine_a.items().is_empty());
+        assert!(backend.live_keys().is_empty());
+    });
+}
+
+#[test]
+fn save_token_and_retry_skip_tombstone_matching_active_account_id() {
+    let dir = TempDir::new("spooky-l3-active-tombstone-guard");
+    let cache = TempDir::new("spooky-l3-active-tombstone-guard-cache");
+    let backend = Arc::new(SharedKeychainBackend::new());
+    let secrets = Arc::new(GatedCachedSecretStore::new(Arc::clone(&backend)));
+    let persistence = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let engine = HostingAccountsEngine::new(
+        Arc::clone(&persistence) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+        Arc::new(HostingRuntime::new().expect("create hosting runtime")),
+        None,
+        None,
+    );
+
+    let active = engine
+        .save_token(
+            &test_user("active-user"),
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "tok-active",
+        )
+        .expect("seed active account");
+
+    let service = active.keychain_service();
+    let orphan_id = "ORPHAN-ACCOUNT-001".to_owned();
+    backend
+        .set_password("tok-orphan", &service, &orphan_id)
+        .expect("seed orphan credential");
+
+    // 模拟手工篡改 JSON，把活跃账号 ID 与真实孤立 ID 同时写入 `hostingPendingCredentialRemovals`。
+    let tampered_tombstones = vec![
+        super::hosting_accounts::PendingCredentialRemoval {
+            id: active.id.clone(),
+            instance: HostingInstance::github(),
+            username: "active-user".to_owned(),
+        },
+        super::hosting_accounts::PendingCredentialRemoval {
+            id: orphan_id.clone(),
+            instance: HostingInstance::github(),
+            username: "orphan-user".to_owned(),
+        },
+    ];
+    persistence.set_data(
+        HostingAccountsEngine::PENDING_REMOVALS_KEY,
+        serde_json::to_vec(&tampered_tombstones).expect("encode tombstones"),
+    );
+
+    // 1. 新登录另一账号时，只清理真实孤立凭据，绝不误删活跃账号令牌。
+    let another = engine
+        .save_token(
+            &test_user("second-user"),
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "tok-second",
+        )
+        .expect("save second account");
+
+    assert_eq!(
+        backend.password(&service, &active.id).as_deref(),
+        Some("tok-active"),
+        "active account token must never be removed by tampered tombstone during login"
+    );
+    assert_eq!(
+        backend.password(&service, &orphan_id),
+        None,
+        "genuine orphan credential must still be cleaned"
+    );
+    assert_eq!(
+        backend.password(&service, &another.id).as_deref(),
+        Some("tok-second")
+    );
+
+    // 2. 显式执行墓碑重试同样必须保护活跃账号令牌。
+    assert_eq!(engine.retry_pending_credential_removals(), Ok(0));
+    assert_eq!(
+        backend.password(&service, &active.id).as_deref(),
+        Some("tok-active"),
+        "active account token must remain intact after retry_pending_credential_removals"
+    );
+}

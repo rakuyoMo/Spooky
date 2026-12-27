@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "Spooky couldn’t clear all stored files because the data folder is busy, locked, or changed by another instance. Your existing preferences haven’t been changed. Try again, or cancel to keep the current disk state.";
 "developer.resetUserDefaults.conflict.message" = "Another instance saved new settings while Spooky was waiting to reset. To protect those changes, nothing was cleared. Reset again using the current disk state, or cancel to keep the new settings.";
 "developer.clearUserDefaults.conflict.message" = "Another instance saved new settings or data while Spooky was waiting to clear. To protect those changes, nothing was cleared. Clear again using the current disk state, or cancel to keep the new data.";
+"developer.resetUserDefaults.partialFailed.message" = "Some settings files were already removed, but blocked files and User Defaults haven’t been cleared yet. Try again to finish clearing the remaining items without touching data saved later by another instance, or cancel to keep the remaining files and current preferences as they are (removed files won’t be restored).";
+"developer.clearUserDefaults.partialFailed.message" = "Some stored files were already removed, but blocked files and User Defaults haven’t been cleared yet. Try again to finish clearing the remaining items without touching data saved later by another instance, or cancel to keep the remaining files and current preferences as they are (removed files won’t be restored).";
+"developer.resetUserDefaults.partialConflict.message" = "Some settings files were already removed, and another instance saved new settings while Spooky was waiting to finish. Remaining items and User Defaults were left untouched to protect those changes. Reset again using the current disk state, or cancel to keep the remaining files and new settings (removed files won’t be restored).";
+"developer.clearUserDefaults.partialConflict.message" = "Some stored files were already removed, and another instance saved new settings or data while Spooky was waiting to finish. Remaining items and User Defaults were left untouched to protect those changes. Clear again using the current disk state, or cancel to keep the remaining files and new data (removed files won’t be restored).";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "Accounts & Identities";
 "accounts.hosting" = "Hosting Accounts";
 "accounts.help" = "Spooky uses these accounts for pull requests and merge requests. Git also uses them to authenticate with HTTPS remotes that belong to these accounts. Tokens are stored only in your keychain.";
+"accounts.pendingCleanup.message" = "Removed from Spooky, but old keychain tokens are still waiting to be deleted for: %@.";
 "accounts.service" = "Service";
 "accounts.instance" = "Instance";
 "accounts.username" = "Username";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "The target folder no longer exists, isn’t a folder, or exceeds the maximum nesting depth.";
 "storage.error.secretRollbackFailed" = "Couldn’t Save Account";
 "storage.error.secretRollbackFailed.help" = "Spooky couldn’t save the account list, and couldn’t remove the newly stored token from your keychain. Check your keychain and data folder, then try again.";
+"storage.error.credentialCleanupFailed" = "Couldn’t Remove Old Token";
+"storage.error.credentialCleanupFailed.help" = "The account was removed from Spooky, but its old token couldn’t be deleted from your keychain. Check your keychain and retry cleanup from Accounts settings.";
+"bookmarks.delete.conflict.title" = "Bookmarks Changed Before Deletion";
+"bookmarks.delete.conflict.message" = "One or more selected bookmarks changed in another Spooky instance before deletion. The bookmark list has been refreshed; review the latest items and confirm deletion again.";
+"storage.pending.message" = "Changes haven’t been saved to disk yet.";
+"storage.pending.conflictReloaded" = "Some unsaved changes conflicted with another Spooky instance. The latest data from disk has been loaded.";
+"storage.quit.title" = "Unsaved Changes";
+"storage.quit.message" = "Some changes couldn’t be saved to disk yet. Quitting now will discard those unsaved changes.";
+"storage.quit.conflictMessage" = "Some unsaved changes conflicted with another Spooky instance and couldn’t be saved automatically. Review the latest data before quitting, or quit anyway to discard the unsaved changes.";
+"storage.quit.quitAnyway" = "Quit Anyway";
 
 "pr.title" = "Pull Requests";
 "mr.title" = "Merge Requests";

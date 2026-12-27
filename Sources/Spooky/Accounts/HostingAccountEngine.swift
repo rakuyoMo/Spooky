@@ -72,6 +72,9 @@ final class HostingAccountEngine {
         case .existingAccount:
             return ExistingAccountError()
 
+        case .accountRemoved:
+            return StorageCollectionError.conflict
+
         case .hosting(let hostingError):
             return hostingError
 

@@ -5,11 +5,25 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use spooky_core::engine::file_persistence::{
-    ClearRetryOutcome, FilePersistence, default_storage_directories,
+    ClearExecutionOutcome, ClearRetryOutcome, FilePersistence, PersistenceFlushOutcome,
+    default_storage_directories,
 };
 use spooky_core::engine::ports::PersistencePort;
 
 use super::{FfiPersistenceAdapter, FfiPersistencePort};
+
+/// 首次执行设置重置或全量清空时的结构化结果分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiClearExecutionOutcome {
+    /// 目标范围内的全部磁盘分桶、归档与迁移状态均已彻底清理完成。
+    Succeeded,
+
+    /// 未改动任何磁盘文件即因目录锁占用或首个受阻项失败，现有存储保持原样。
+    FailedNotStarted,
+
+    /// 至少已实际删除或改动过部分磁盘文件，但后续受阻项失败，剩余文件与偏好域尚未清理。
+    FailedPartiallyCompleted,
+}
 
 /// 范围化重试挂起重置或清空操作后的结果分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -17,10 +31,29 @@ pub enum FfiClearRetryOutcome {
     /// 目标范围内的全部待清理分桶、归档与迁移状态均已彻底清理完成。
     Succeeded,
 
-    /// 因目录锁占用、文件删除 I/O 阻塞等暂时性故障尚未完成，可继续重试。
+    /// 尚未改动任何磁盘文件，因目录锁占用或文件删除 I/O 阻塞暂时失败，可继续重试。
     TransientFailure,
 
-    /// 目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    /// 部分磁盘文件已被删除，但剩余受阻项因暂时性故障尚未完成，可继续重试剩余项。
+    PartiallyCompletedFailure,
+
+    /// 尚未改动任何磁盘文件，目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    Conflicted,
+
+    /// 部分磁盘文件已被删除，且剩余目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证。
+    PartiallyCompletedConflicted,
+}
+
+/// 冲刷本地挂起持久化写入队列后的结构化结果分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPersistenceFlushOutcome {
+    /// 全部挂起写入均已成功落盘或队列本就为空。
+    Succeeded,
+
+    /// 因目录锁占用或磁盘 I/O 等暂时性故障未能完成落盘，可稍后重试。
+    TransientFailure,
+
+    /// 检测到不可自动合并的并发冲突，需核对最新数据后再试。
     Conflicted,
 }
 
@@ -290,13 +323,36 @@ impl FfiFilePersistence {
         match self.inner.retry_pending_clears(keeping_data) {
             ClearRetryOutcome::Succeeded => FfiClearRetryOutcome::Succeeded,
             ClearRetryOutcome::TransientFailure => FfiClearRetryOutcome::TransientFailure,
+            ClearRetryOutcome::PartiallyCompletedFailure => {
+                FfiClearRetryOutcome::PartiallyCompletedFailure
+            }
             ClearRetryOutcome::Conflicted => FfiClearRetryOutcome::Conflicted,
+            ClearRetryOutcome::PartiallyCompletedConflicted => {
+                FfiClearRetryOutcome::PartiallyCompletedConflicted
+            }
         }
     }
 
     /// 返回目标清理范围内是否已存在因并发新数据而转为冲突态的挂起清理。
     pub fn has_conflicted_pending_clear(&self, keeping_data: bool) -> bool {
         self.inner.has_conflicted_pending_clear(keeping_data)
+    }
+
+    /// 返回目标清理范围在挂起期间是否已实际删除或改动过磁盘文件。
+    pub fn has_partially_completed_pending_clear(&self, keeping_data: bool) -> bool {
+        self.inner
+            .has_partially_completed_pending_clear(keeping_data)
+    }
+
+    /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作，并返回区分成功、暂时失败与并发冲突的结构化结果。
+    pub fn flush_pending_writes_outcome(&self) -> FfiPersistenceFlushOutcome {
+        match self.inner.flush_pending_writes_outcome() {
+            PersistenceFlushOutcome::Succeeded => FfiPersistenceFlushOutcome::Succeeded,
+            PersistenceFlushOutcome::TransientFailure => {
+                FfiPersistenceFlushOutcome::TransientFailure
+            }
+            PersistenceFlushOutcome::Conflicted => FfiPersistenceFlushOutcome::Conflicted,
+        }
     }
 
     /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作；全部清净返回 `true`。
@@ -310,9 +366,31 @@ impl FfiFilePersistence {
             .set_integer_dictionary_entry(&key, &entry_key, value);
     }
 
+    /// 清空全部非用户数据设置分桶，返回精确区分全部成功、完全未执行与部分完成的结构化结果。
+    pub fn reset_settings_outcome(&self) -> FfiClearExecutionOutcome {
+        match self.inner.reset_settings_outcome() {
+            ClearExecutionOutcome::Succeeded => FfiClearExecutionOutcome::Succeeded,
+            ClearExecutionOutcome::FailedNotStarted => FfiClearExecutionOutcome::FailedNotStarted,
+            ClearExecutionOutcome::FailedPartiallyCompleted => {
+                FfiClearExecutionOutcome::FailedPartiallyCompleted
+            }
+        }
+    }
+
     /// 清空全部非用户数据设置分桶，完整保留用户数据分桶与迁移标记。
     pub fn reset_settings(&self) -> bool {
         self.inner.reset_settings()
+    }
+
+    /// 清空全部 7 个分桶及归档 JSON 文件，返回精确区分全部成功、完全未执行与部分完成的结构化结果。
+    pub fn clear_all_outcome(&self) -> FfiClearExecutionOutcome {
+        match self.inner.clear_all_outcome() {
+            ClearExecutionOutcome::Succeeded => FfiClearExecutionOutcome::Succeeded,
+            ClearExecutionOutcome::FailedNotStarted => FfiClearExecutionOutcome::FailedNotStarted,
+            ClearExecutionOutcome::FailedPartiallyCompleted => {
+                FfiClearExecutionOutcome::FailedPartiallyCompleted
+            }
+        }
     }
 
     /// 清空全部 7 个分桶及归档 JSON 文件，保留主题预设目录与迁移标记，并解绑旧源回退。

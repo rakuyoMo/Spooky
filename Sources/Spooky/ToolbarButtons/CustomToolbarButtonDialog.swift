@@ -16,6 +16,10 @@ struct CustomToolbarButtonDialog: View {
         /// 编辑中的按钮副本。
         var button: CustomToolbarButton
 
+        /// 打开编辑框时冻结的原始按钮基准；新建按钮时为 `nil`。
+        @ObservationIgnored
+        let originalButton: CustomToolbarButton?
+
         /// 最近一次保存失败的错误说明。
         var saveError: String? = nil
 
@@ -25,8 +29,9 @@ struct CustomToolbarButtonDialog: View {
         }
 
         /// 构造表单状态。
-        init(button: CustomToolbarButton) {
+        init(button: CustomToolbarButton, originalButton: CustomToolbarButton? = nil) {
             self.button = button
+            self.originalButton = originalButton
         }
 
         /// 提交当前输入；失败时保留按钮配置与输入并记录错误，绝不调用 `close`。
@@ -97,11 +102,17 @@ struct CustomToolbarButtonDialog: View {
     ///   - close: 关闭对话框。
     init(
         button: CustomToolbarButton,
+        originalButton: CustomToolbarButton? = nil,
         isNew: Bool,
         onSave: @escaping (CustomToolbarButton) throws -> Void,
         close: @escaping () -> Void
     ) {
-        _form = State(initialValue: FormState(button: button))
+        _form = State(
+            initialValue: FormState(
+                button: button,
+                originalButton: isNew ? nil : (originalButton ?? button)
+            )
+        )
         self.isNew = isNew
         self.onSave = onSave
         self.close = close
@@ -152,6 +163,7 @@ extension CustomToolbarButtonDialog {
         DialogWindow.present(on: window) { close in
             CustomToolbarButtonDialog(
                 button: button ?? CustomToolbarButton(),
+                originalButton: button,
                 isNew: button == nil,
                 onSave: save,
                 close: close

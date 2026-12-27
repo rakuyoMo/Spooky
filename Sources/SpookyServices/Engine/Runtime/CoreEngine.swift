@@ -78,6 +78,9 @@ public final class CoreEngine {
     /// 面向外部监听方的核心增量事件流续体表。
     private var coreEventContinuations: [UUID: AsyncStream<CoreEngineDeltaEvent>.Continuation] = [:]
 
+    /// 每次核心增量事件完成分发后的主线程观察回调（供应用引擎同步待保存状态）。
+    package var onDidDispatchEvent: (@MainActor (CoreEngineDeltaEvent) -> Void)? = nil
+
     /// 创建独立的无头核心引擎实例。
     package init(
         persistence: any PersistencePort = InMemoryPersistence(),
@@ -285,6 +288,8 @@ extension CoreEngine {
         for continuation in coreEventContinuations.values {
             continuation.yield(event)
         }
+
+        onDidDispatchEvent?(event)
     }
 
     /// 从活动句柄表中移除已关闭的句柄。

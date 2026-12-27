@@ -350,6 +350,13 @@ extension CoreFailure {
                 diagnostic: keychainDiagnostic(keychain)
             )
 
+        case .credentialCleanupFailed(let keychain):
+            CoreFailureClassification(
+                kind: .environment,
+                reason: .persistence(.credentialCleanupFailed),
+                diagnostic: keychainDiagnostic(keychain)
+            )
+
         case .corruptedStorage:
             CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
 

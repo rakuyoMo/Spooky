@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "データフォルダが使用中、ロック中、または別のインスタンスによって変更されたため、すべての保存ファイルを消去できませんでした。現在の設定は変更されていません。もう一度試すか、キャンセルしてディスクの状態を維持してください。";
 "developer.resetUserDefaults.conflict.message" = "リセットの待機中に別のインスタンスが新しい設定を保存しました。変更を保護するため、設定は消去されていません。現在のディスク状態をもとに再度リセットするか、キャンセルして新しい設定を保持してください。";
 "developer.clearUserDefaults.conflict.message" = "消去の待機中に別のインスタンスが新しい設定またはデータを保存しました。変更を保護するため、データは消去されていません。現在のディスク状態をもとに再度消去するか、キャンセルして新しいデータを保持してください。";
+"developer.resetUserDefaults.partialFailed.message" = "一部の設定ファイルはすでに削除されましたが、ブロックされたファイルと User Defaults はまだ消去されていません。再試行すると、別のインスタンスが後から保存したデータに触れずに残りの項目を消去します。キャンセルすると残りのファイルと現在の設定をそのまま保持します（削除済みファイルは復元されません）。";
+"developer.clearUserDefaults.partialFailed.message" = "一部の保存ファイルはすでに削除されましたが、ブロックされたファイルと User Defaults はまだ消去されていません。再試行すると、別のインスタンスが後から保存したデータに触れずに残りの項目を消去します。キャンセルすると残りのファイルと現在の設定をそのまま保持します（削除済みファイルは復元されません）。";
+"developer.resetUserDefaults.partialConflict.message" = "一部の設定ファイルはすでに削除されましたが、完了を待つ間に別のインスタンスが新しい設定を保存しました。変更を保護するため、残りの項目と User Defaults はそのまま残されています。現在のディスク状態をもとに再度リセットするか、キャンセルして残りのファイルと新しい設定を保持してください（削除済みファイルは復元されません）。";
+"developer.clearUserDefaults.partialConflict.message" = "一部の保存ファイルはすでに削除されましたが、完了を待つ間に別のインスタンスが新しい設定またはデータを保存しました。変更を保護するため、残りの項目と User Defaults はそのまま残されています。現在のディスク状態をもとに再度消去するか、キャンセルして残りのファイルと新しいデータを保持してください（削除済みファイルは復元されません）。";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "アカウントとユーザ情報";
 "accounts.hosting" = "ホスティングアカウント";
 "accounts.help" = "Spooky はこれらのアカウントでプルリクエストとマージリクエストを扱います。これらのアカウントに属する HTTPS のリモートでは、Git もこれらのアカウントで認証します。トークンはキーチェーンにのみ保存されます。";
+"accounts.pendingCleanup.message" = "Spooky からは削除済みですが、次のアカウントの古いトークンがキーチェーンに未削除のまま残っています：%@。";
 "accounts.service" = "サービス";
 "accounts.instance" = "インスタンス";
 "accounts.username" = "ユーザ名";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "対象のフォルダが存在しないか、フォルダではないか、ネストの上限を超えています。";
 "storage.error.secretRollbackFailed" = "アカウントを保存できませんでした";
 "storage.error.secretRollbackFailed.help" = "アカウント一覧を保存できず、キーチェーンに新規保存したトークンの取り消しにも失敗しました。キーチェーンとデータフォルダを確認してから、もう一度お試しください。";
+"storage.error.credentialCleanupFailed" = "古いトークンを削除できませんでした";
+"storage.error.credentialCleanupFailed.help" = "アカウントは Spooky から削除されましたが、キーチェーンから古いトークンを削除できませんでした。キーチェーンを確認してから、アカウント設定で削除を再試行してください。";
+"bookmarks.delete.conflict.title" = "削除前にブックマークが変更されました";
+"bookmarks.delete.conflict.message" = "選択したブックマークが別の Spooky インスタンスによって変更されたため、削除を中止しました。最新のブックマーク一覧を確認してから、もう一度削除してください。";
+"storage.pending.message" = "変更はまだディスクに保存されていません。";
+"storage.pending.conflictReloaded" = "未保存の変更の一部が別の Spooky インスタンスと競合しました。ディスク上の最新データを再読み込みしました。";
+"storage.quit.title" = "未保存の変更";
+"storage.quit.message" = "一部の変更がまだディスクに保存されていません。今すぐ終了すると、未保存の変更は失われます。";
+"storage.quit.conflictMessage" = "未保存の変更の一部が別の Spooky インスタンスと競合し、自動的に保存できませんでした。終了する前に最新データを確認するか、そのまま終了して未保存の変更を破棄してください。";
+"storage.quit.quitAnyway" = "このまま終了";
 
 "pr.title" = "プルリクエスト";
 "mr.title" = "マージリクエスト";

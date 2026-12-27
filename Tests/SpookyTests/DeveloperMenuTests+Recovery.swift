@@ -38,7 +38,14 @@ extension DeveloperMenuTests {
         #expect(clearItem.action == #selector(SpookyApplicationController.clearUserDefaults))
 
         for keepingData in [true, false] {
-            for failureKind in [PreferencesResetFailureKind.transientFailure, .conflicted] {
+            let allKinds: [PreferencesResetFailureKind] = [
+                .transientFailure,
+                .partiallyCompleted,
+                .conflicted,
+                .partiallyCompletedConflicted,
+            ]
+
+            for failureKind in allKinds {
                 var cancelled = 0
                 var retried = 0
 
@@ -63,10 +70,24 @@ extension DeveloperMenuTests {
                         : "developer.clearUserDefaults.failed.message"
                     submitKey = "action.retry"
 
+                case .partiallyCompleted:
+                    messageKey = keepingData
+                        ? "developer.resetUserDefaults.partialFailed.message"
+                        : "developer.clearUserDefaults.partialFailed.message"
+                    submitKey = "action.retry"
+
                 case .conflicted:
                     messageKey = keepingData
                         ? "developer.resetUserDefaults.conflict.message"
                         : "developer.clearUserDefaults.conflict.message"
+                    submitKey = keepingData
+                        ? "developer.resetUserDefaults.confirm"
+                        : "action.clear"
+
+                case .partiallyCompletedConflicted:
+                    messageKey = keepingData
+                        ? "developer.resetUserDefaults.partialConflict.message"
+                        : "developer.clearUserDefaults.partialConflict.message"
                     submitKey = keepingData
                         ? "developer.resetUserDefaults.confirm"
                         : "action.clear"
@@ -235,7 +256,7 @@ extension DeveloperMenuTests {
                 in: env.domain,
                 of: env.defaults
             ) { failureKind in
-                #expect(failureKind == .transientFailure)
+                #expect(failureKind == .partiallyCompleted)
                 retryPrompts += 1
                 #expect(env.defaults.bool(forKey: DeveloperPreferences.showsMenuKey))
                 try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: bookmarksPath.path)

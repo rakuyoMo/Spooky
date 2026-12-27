@@ -191,10 +191,11 @@ public final class BookmarkEngine {
         )
     }
 
-    /// 清空最近打开列表：记下清空时间并写入存储，书签与打开时间保留。
-    public func clearRecentlyOpened(at date: Date = Date()) {
+    /// 清空最近打开列表：记下清空时间并写入存储，书签与打开时间保留，返回本次持久化处置结果。
+    @discardableResult
+    public func clearRecentlyOpened(at date: Date = Date()) -> PersistenceDisposition {
         performMutation(alwaysNotifyWhenStandalone: true) {
-            ffi.clearRecentlyOpened(atUnixSecs: date.timeIntervalSince1970)
+            EngineFFI.fromFFI(ffi.clearRecentlyOpened(atUnixSecs: date.timeIntervalSince1970))
         }
     }
 
@@ -211,7 +212,11 @@ public final class BookmarkEngine {
             ffi.markAvailable(location: EngineFFI.toFFI(location))
         }
     }
+}
 
+// MARK: - Editing
+
+extension BookmarkEngine {
     /// 加入一个仓库书签；同一位置已有书签时不重复加入，返回目标标识与持久化处置结果。
     @discardableResult
     public func add(
@@ -313,6 +318,29 @@ public final class BookmarkEngine {
         try performMutation(alwaysNotifyWhenStandalone: false) {
             try mapBookmarkError {
                 EngineFFI.fromFFI(try ffi.delete(ids: ids.map(\.uuidString)))
+            }
+        }
+    }
+
+    /// 按确认删除时捕获的书签子树与父文件夹快照原子删除目标书签。
+    ///
+    /// - Parameters:
+    ///   - targets: 确认删除时刻捕获的书签子树与父文件夹快照列表。
+    ///   - requirePersisted: 为 `true` 时若目录锁或落盘失败，不改内存也不入队，直接抛出 ``BookmarkMutationError/writeFailed``。
+    /// - Returns: 本次删除的持久化处置结果。
+    @discardableResult
+    public func deleteTargets(
+        _ targets: [BookmarkDeleteTarget],
+        requirePersisted: Bool = false
+    ) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.deleteTargets(
+                        targets: targets.map(EngineFFI.toFFI),
+                        requirePersisted: requirePersisted
+                    )
+                )
             }
         }
     }

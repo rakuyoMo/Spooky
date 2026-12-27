@@ -14,7 +14,9 @@ extension RepositoryBookmarks {
     @discardableResult
     func add(_ location: RepositoryLocation, into folder: Bookmark.ID? = nil, at index: Int? = nil) throws -> Bookmark.ID {
         try performEditing {
-            try core.add(location, into: folder, at: index).id
+            let outcome = try core.add(location, into: folder, at: index)
+            onPersistenceDisposition?(outcome.disposition)
+            return outcome.id
         }
     }
 
@@ -27,7 +29,9 @@ extension RepositoryBookmarks {
     @discardableResult
     func addFolder(named name: String, into folder: Bookmark.ID? = nil, at index: Int? = nil) throws -> Bookmark.ID {
         try performEditing {
-            try core.addFolder(named: name, into: folder, at: index).id
+            let outcome = try core.addFolder(named: name, into: folder, at: index)
+            onPersistenceDisposition?(outcome.disposition)
+            return outcome.id
         }
     }
 
@@ -36,9 +40,13 @@ extension RepositoryBookmarks {
     /// - Parameters:
     ///   - location: Git 确认后的仓库位置。
     ///   - date: 打开的时间。
-    func recordOpened(_ location: RepositoryLocation, at date: Date = Date()) throws {
+    /// - Returns: 本次更新的持久化处置结果。
+    @discardableResult
+    func recordOpened(_ location: RepositoryLocation, at date: Date = Date()) throws -> PersistenceDisposition {
         try performEditing {
-            try core.recordOpened(location, at: date)
+            let disposition = try core.recordOpened(location, at: date)
+            onPersistenceDisposition?(disposition)
+            return disposition
         }
     }
 
@@ -49,9 +57,13 @@ extension RepositoryBookmarks {
     /// - Parameters:
     ///   - location: 书签原来的位置。
     ///   - canonical: Git 确认后的工作区位置。
-    func relocate(_ location: RepositoryLocation, to canonical: RepositoryLocation) throws {
+    /// - Returns: 本次更新的持久化处置结果。
+    @discardableResult
+    func relocate(_ location: RepositoryLocation, to canonical: RepositoryLocation) throws -> PersistenceDisposition {
         try performEditing {
-            try core.relocate(location, to: canonical)
+            let disposition = try core.relocate(location, to: canonical)
+            onPersistenceDisposition?(disposition)
+            return disposition
         }
     }
 }
@@ -60,9 +72,12 @@ extension RepositoryBookmarks {
 
 extension RepositoryBookmarks {
     /// 改名；去掉首尾空白后为空的名字不接受。
-    func rename(_ id: Bookmark.ID, to name: String) throws {
+    @discardableResult
+    func rename(_ id: Bookmark.ID, to name: String) throws -> PersistenceDisposition {
         try performEditing {
-            try core.rename(id, to: name)
+            let disposition = try core.rename(id, to: name)
+            onPersistenceDisposition?(disposition)
+            return disposition
         }
     }
 
@@ -77,23 +92,51 @@ extension RepositoryBookmarks {
     ///   - ids: 要移动的书签；文件夹里同时被选中的书签随文件夹一起移动。
     ///   - folder: 目标文件夹；nil 表示最外层。
     ///   - index: 移动前目标文件夹里的插入位置；nil 表示放到最后。
-    func move(_ ids: [Bookmark.ID], into folder: Bookmark.ID?, at index: Int?) throws {
+    /// - Returns: 本次移动的持久化处置结果。
+    @discardableResult
+    func move(_ ids: [Bookmark.ID], into folder: Bookmark.ID?, at index: Int?) throws -> PersistenceDisposition {
         try performEditing {
-            try core.move(ids, into: folder, at: index)
+            let disposition = try core.move(ids, into: folder, at: index)
+            onPersistenceDisposition?(disposition)
+            return disposition
         }
     }
 
     /// 删除书签；文件夹连同里面的书签一起删除。只移除记录，不动磁盘或服务器上的仓库。
-    func delete(_ ids: [Bookmark.ID]) throws {
+    @discardableResult
+    func delete(_ ids: [Bookmark.ID]) throws -> PersistenceDisposition {
         try performEditing {
-            try core.delete(ids)
+            let disposition = try core.delete(ids)
+            onPersistenceDisposition?(disposition)
+            return disposition
+        }
+    }
+
+    /// 按用户确认删除时捕获的书签子树与父文件夹快照原子删除目标书签。
+    ///
+    /// - Parameters:
+    ///   - targets: 确认删除时刻捕获的书签子树与父文件夹快照列表。
+    ///   - requirePersisted: 为 `true` 时要求必须落盘，目录锁或写盘失败直接抛出 ``BookmarkMutationError/writeFailed``。
+    /// - Returns: 本次删除的持久化处置结果。
+    @discardableResult
+    func deleteTargets(
+        _ targets: [BookmarkDeleteTarget],
+        requirePersisted: Bool = false
+    ) throws -> PersistenceDisposition {
+        try performEditing {
+            let disposition = try core.deleteTargets(targets, requirePersisted: requirePersisted)
+            onPersistenceDisposition?(disposition)
+            return disposition
         }
     }
 
     /// 文件夹的子项按显示名排序，不进入下一层；nil 表示最外层。
-    func sortChildren(of folder: Bookmark.ID?) throws {
+    @discardableResult
+    func sortChildren(of folder: Bookmark.ID?) throws -> PersistenceDisposition {
         try performEditing {
-            try core.sortChildren(of: folder)
+            let disposition = try core.sortChildren(of: folder)
+            onPersistenceDisposition?(disposition)
+            return disposition
         }
     }
 

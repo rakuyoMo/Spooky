@@ -35,6 +35,10 @@ final class RepositoryBookmarks {
     /// 存储只有名称、位置、顺序与打开时间，不含仓库内容或凭据。
     var persistence: any PersistencePort { core.persistence }
 
+    /// 书签写操作返回持久化处置结果后的同步回调，供应用引擎刷新待保存状态。
+    @ObservationIgnored
+    var onPersistenceDisposition: (@MainActor (PersistenceDisposition) -> Void)? = nil
+
     /// 本机仓库的后台检查。
     @ObservationIgnored
     private var validationTask: Task<Void, Never>? = nil
@@ -117,8 +121,12 @@ extension RepositoryBookmarks {
     /// 清空最近打开列表：记下清空的时间并写入存储，书签与各自的打开时间都不变，之后打开的仓库照常进入列表。
     ///
     /// - Parameter date: 清空的时间。
-    func clearRecentlyOpened(at date: Date = Date()) {
-        core.clearRecentlyOpened(at: date)
+    /// - Returns: 本次写入的持久化处置结果。
+    @discardableResult
+    func clearRecentlyOpened(at date: Date = Date()) -> PersistenceDisposition {
+        let disposition = core.clearRecentlyOpened(at: date)
+        onPersistenceDisposition?(disposition)
+        return disposition
     }
 }
 

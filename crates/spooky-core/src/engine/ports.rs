@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use super::bookmarks::Bookmark;
+use super::bookmarks::{Bookmark, BookmarkDeleteTarget};
 use super::credentials::PullRequestAssociation;
 use super::profiles::UserProfile;
 use super::settings::EngineSettings;
@@ -48,6 +48,24 @@ pub enum DataMutationDecision {
     Unchanged,
 
     /// 检测到业务载荷损坏或结构不兼容，拒绝覆盖原磁盘数据。
+    ProtectCorrupted,
+}
+
+/// 同分桶内两项原始字节键的原子更新决策。
+pub enum DataPairMutationDecision {
+    /// 在同一次分桶写盘内同时提交两项键的目标状态（`Some` 写入字节，`None` 删除该键）。
+    Write {
+        /// 主键目标字节；`None` 表示从分桶中删除该键。
+        primary: Option<Vec<u8>>,
+
+        /// 辅助键目标字节；`None` 表示从分桶中删除该键。
+        secondary: Option<Vec<u8>>,
+    },
+
+    /// 不需要修改存储。
+    Unchanged,
+
+    /// 检测到任一键载荷损坏或结构不兼容，拒绝覆盖原磁盘数据。
     ProtectCorrupted,
 }
 
@@ -104,7 +122,7 @@ pub enum PendingBookmarkOp {
         at_index: Option<usize>,
     },
 
-    /// 记录仓库最近打开时间；若调用时原书签已存在但重放时已被并发删除，则判定冲突不复活。
+    /// 记录仓库最近打开时间；针对既有书签时按稳定标识核对存在性并单调保留较新时间戳，绝不复活已删书签或污染同路径新书签。
     RecordOpened {
         /// 目标仓库位置。
         location: EngineRepositoryLocation,
@@ -112,8 +130,8 @@ pub enum PendingBookmarkOp {
         /// 最近打开时间戳（Unix 秒）。
         opened_at: f64,
 
-        /// 发起调用时该仓库是否已存在书签记录。
-        existed_at_call: bool,
+        /// 发起调用时匹配到的既有书签稳定标识；调用时无书签自动新建则为 `None`。
+        target_id: Option<String>,
 
         /// 发起调用时不存在书签时预生成的稳定新书签节点。
         fallback_new_bookmark: Bookmark,
@@ -161,10 +179,10 @@ pub enum PendingBookmarkOp {
         at_index: Option<usize>,
     },
 
-    /// 删除一组书签及其子树，携带删除时捕获的完整子树快照以防止抹除并发新增子项或修改。
+    /// 删除一组书签及其子树，携带删除时捕获并归并后的目标子树与父节点快照以防止抹除并发新增子项或修改。
     Delete {
-        /// 被删顶层节点在删除时刻的完整子树快照。
-        base_subtrees: Vec<Bookmark>,
+        /// 删除时刻捕获并归并后的目标书签子树与父节点快照列表。
+        targets: Vec<BookmarkDeleteTarget>,
     },
 
     /// 按显示名自然排序指定文件夹的直接子项。
@@ -452,10 +470,82 @@ pub trait PersistencePort: Send + Sync + 'static {
         status
     }
 
-    /// 在存储写锁内原子执行结构化 JSON 业务集合更新，目录锁或写盘失败时按结构化操作入队等待后续重放。
-    fn try_update_structured_data(
+    /// 在单次存储写锁与单次分桶原子落盘内同时读取、校验并更新同一分桶下的两个原始字节键，
+    /// 并在释放跨实例 `.storage.lock` 文件锁之前执行 `on_settled`。
+    fn try_update_data_pair_with_settle(
+        &self,
+        primary_key: &str,
+        secondary_key: &str,
+        _transactional: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> DataPairMutationDecision,
+        on_settled: &mut dyn FnMut(DataUpdateStatus),
+    ) -> DataUpdateStatus {
+        let primary_current = self.data(primary_key);
+        let secondary_current = self.data(secondary_key);
+        let primary_entry = match primary_current.as_deref() {
+            Some(bytes) => RawDataEntry::Bytes(bytes),
+            None => RawDataEntry::Missing,
+        };
+        let secondary_entry = match secondary_current.as_deref() {
+            Some(bytes) => RawDataEntry::Bytes(bytes),
+            None => RawDataEntry::Missing,
+        };
+
+        let status = match mutator(primary_entry, secondary_entry) {
+            DataPairMutationDecision::Write { primary, secondary } => {
+                match primary {
+                    Some(bytes) => self.set_data(primary_key, bytes),
+                    None => self.remove_object(primary_key),
+                }
+
+                match secondary {
+                    Some(bytes) => self.set_data(secondary_key, bytes),
+                    None => self.remove_object(secondary_key),
+                }
+
+                DataUpdateStatus::Persisted
+            }
+
+            DataPairMutationDecision::Unchanged => DataUpdateStatus::Unchanged,
+            DataPairMutationDecision::ProtectCorrupted => DataUpdateStatus::Protected,
+        };
+
+        on_settled(status);
+        status
+    }
+
+    /// 写入日期值（Unix 秒）并返回本次持久化处置结果。
+    fn set_date_with_disposition(&self, key: &str, value: f64) -> PersistenceDisposition {
+        if !value.is_finite() {
+            return PersistenceDisposition::Unchanged;
+        }
+
+        self.set_date(key, value);
+        PersistenceDisposition::Persisted
+    }
+
+    /// 按单调递增语义写入日期值（Unix 秒）：若存储中已存在更新或相等的时间戳则保留现值并返回 `Unchanged`。
+    fn set_monotonic_max_date_with_disposition(
         &self,
         key: &str,
+        value: f64,
+    ) -> PersistenceDisposition {
+        if !value.is_finite() {
+            return PersistenceDisposition::Unchanged;
+        }
+
+        if self.date(key).is_some_and(|existing| existing >= value) {
+            return PersistenceDisposition::Unchanged;
+        }
+
+        self.set_date_with_disposition(key, value)
+    }
+
+    /// 在存储写锁内原子执行结构化 JSON 业务集合更新，按 `allow_pending_queue` 决定目录锁或写盘失败时是否允许入队等待后续重放。
+    fn try_update_structured_data_with_options(
+        &self,
+        key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> DataUpdateStatus {
         self.try_update_data(key, false, &mut |entry| match mutator(entry) {
@@ -463,6 +553,15 @@ pub trait PersistencePort: Send + Sync + 'static {
             StructuredMutationDecision::Unchanged => DataMutationDecision::Unchanged,
             StructuredMutationDecision::ProtectCorrupted => DataMutationDecision::ProtectCorrupted,
         })
+    }
+
+    /// 在存储写锁内原子执行结构化 JSON 业务集合更新，目录锁或写盘失败时按结构化操作入队等待后续重放。
+    fn try_update_structured_data(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
+    ) -> DataUpdateStatus {
+        self.try_update_structured_data_with_options(key, true, mutator)
     }
 
     /// 返回指定持久化键当前是否挂起着不可自动合并的冲突操作。

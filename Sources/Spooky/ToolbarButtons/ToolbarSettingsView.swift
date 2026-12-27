@@ -174,12 +174,19 @@ extension ToolbarSettingsView {
             .first { !$0.isEmpty && !$0.hasPrefix("#!") } ?? ""
     }
 
-    /// 在设置窗口上打开对话框：给了按钮时编辑它，没有时添加新按钮；保存后选中它，失败时抛出错误留给对话框展示。
+    /// 在设置窗口上打开对话框：给了按钮时冻结基准走 `update`，没有时走 `create`；保存后选中它，失败时抛出错误留给对话框展示。
     ///
     /// - Parameter button: 要编辑的按钮；为 nil 时添加新按钮。
     private func edit(_ button: CustomToolbarButton?) {
+        let original = button
+
         CustomToolbarButtonDialog.present(button, on: NSApp.keyWindow) { saved in
-            try store.save(saved)
+            if let original {
+                try store.update(basedOn: original, saved)
+            } else {
+                try store.create(saved)
+            }
+
             selection = saved.id
         }
     }

@@ -9,23 +9,28 @@ struct RepositoryManagerDetailView: View {
     /// 所在窗口的仓库管理。
     let manager: RepositoryManagerController
 
-    /// 内容占满详情区，进度叠在底部。
+    /// 顶部按需展示未落盘提示条，主体内容占满详情区，打开进度叠在底部。
     var body: some View {
-        content
-            .frame(minWidth: 400, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
-            .onChange(of: unfinishedCloneID) { oldValue, newValue in
-                // 正常路径会由 cloneDidFinish(at:) 提前把 detailState 置为 .loading，此处仅作防御性兜底
-                if oldValue != nil, newValue == nil, manager.detailState == nil {
-                    manager.reloadDetail()
-                }
+        VStack(spacing: 0) {
+            PendingPersistenceBanner(engine: manager.session.engine)
+
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 400, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
+        .onChange(of: unfinishedCloneID) { oldValue, newValue in
+            // 正常路径会由 cloneDidFinish(at:) 提前把 detailState 置为 .loading，此处仅作防御性兜底
+            if oldValue != nil, newValue == nil, manager.detailState == nil {
+                manager.reloadDetail()
             }
-            .overlay(alignment: .bottom) {
-                if manager.session.isOpening {
-                    ProgressView(AppLocalization.text("loading.open"))
-                        .controlSize(.small)
-                        .padding(12)
-                }
+        }
+        .overlay(alignment: .bottom) {
+            if manager.session.isOpening {
+                ProgressView(AppLocalization.text("loading.open"))
+                    .controlSize(.small)
+                    .padding(12)
             }
+        }
     }
 
     /// 当前选中书签对应未完成克隆的标识；用于在视图未卸载的外层捕捉克隆完成切回详情的时机。

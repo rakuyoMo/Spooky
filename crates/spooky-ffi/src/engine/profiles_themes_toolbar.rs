@@ -200,6 +200,29 @@ impl FfiUserProfilesEngine {
         self.inner.duplicate_of(&profile.into()).map(Into::into)
     }
 
+    /// 显式新增身份档案并返回规范化结果与持久化处置状态。
+    pub fn create(
+        &self,
+        profile: FfiUserProfile,
+    ) -> Result<FfiProfileWriteOutcome, FfiUserProfileError> {
+        self.inner
+            .create(profile.into())
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// 显式编辑既有身份档案（携带打开编辑框时的基准快照），防止过期编辑复活已删记录或覆盖他人更新。
+    pub fn update(
+        &self,
+        expected_base: FfiUserProfile,
+        profile: FfiUserProfile,
+    ) -> Result<FfiProfileWriteOutcome, FfiUserProfileError> {
+        self.inner
+            .update(&expected_base.into(), profile.into())
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
     /// 保存档案并返回裁剪后的结果与持久化处置状态。
     pub fn save(
         &self,
@@ -664,7 +687,30 @@ impl FfiCustomToolbarButtonEngine {
         self.inner.button(&id).map(Into::into)
     }
 
-    /// 保存按钮（存在则替换，否则追加）。
+    /// 显式新增自定义工具栏按钮。
+    pub fn create(
+        &self,
+        button: FfiCustomToolbarButton,
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+        self.inner
+            .create(button.into())
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// 显式编辑既有自定义工具栏按钮（携带打开编辑框时的基准快照），防止过期编辑复活已删记录或覆盖他人更新。
+    pub fn update(
+        &self,
+        expected_base: FfiCustomToolbarButton,
+        button: FfiCustomToolbarButton,
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+        self.inner
+            .update(&expected_base.into(), button.into())
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// 保存按钮（按当前内存快照推断新增或编辑基准）。
     pub fn save(
         &self,
         button: FfiCustomToolbarButton,

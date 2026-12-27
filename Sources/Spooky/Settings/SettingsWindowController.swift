@@ -5,23 +5,32 @@ import SwiftUI
 
 /// 设置窗口采用原生工具栏式页签，单例入口为 ⌘,；窗口标题随所选页签变化。
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    /// 应用级共享引擎，用于在关窗时主动冲刷尚未落盘的持久化写操作。
+    private let engine: SpookyEngine
+
     /// 页签选择变化时同步窗口标题。
     private var selectionObservation: NSKeyValueObservation?
 
     /// 按 ``SettingsPage/all`` 的顺序建立页签，窗口先按第一页的大小显示，屏幕放不下时缩到可用区域的高度。
     init(engine: SpookyEngine = SpookyEngine()) {
+        self.engine = engine
         let tabs = SettingsTabViewController()
         tabs.tabStyle = .toolbar
         tabs.transitionOptions = []
 
         for page in SettingsPage.all {
-            // 窗口比页面矮时页面在窗口里上下滚动；放得下时不随触控板回弹
+            // 窗口比页面矮时页面在窗口里上下滚动；放得下时不随触控板回弹；顶部统一挂载待保存状态横幅。
             let content = NSHostingController(
-                rootView: ScrollView(.vertical) {
-                    page.content(engine)
+                rootView: VStack(spacing: 0) {
+                    PendingPersistenceBanner(engine: engine)
+
+                    ScrollView(.vertical) {
+                        page.content(engine)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: SettingsFormLayout.windowWidth)
                 .environment(\.appSettings, engine.appSettings)
             )
 
@@ -48,6 +57,8 @@ final class SettingsWindowController: NSWindowController {
 
         window.center()
         super.init(window: window)
+
+        window.delegate = self
 
         selectionObservation = tabs.observe(\.selectedTabViewItemIndex, options: [.initial, .new]) { [weak window] tabs, _ in
             MainActor.assumeIsolated {
@@ -117,6 +128,11 @@ final class SettingsWindowController: NSWindowController {
         }
 
         tabs.selectedTabViewItemIndex = index
+    }
+
+    /// 关闭设置窗口时主动尝试将挂起未落盘的持久化变更冲刷到磁盘。
+    func windowWillClose(_: Notification) {
+        engine.flushPendingPersistenceIfNeeded()
     }
 }
 

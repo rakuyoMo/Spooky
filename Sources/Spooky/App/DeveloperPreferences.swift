@@ -35,6 +35,34 @@ enum DeveloperPreferences {
         defaults.object(forKey: autoReloadKey) as? Bool ?? true
     }
 
+    /// 删掉偏好域与跨平台存储里的内容，并返回精确区分全部成功、完全未执行与部分完成的结构化结果；
+    /// 仅当底层文件存储彻底清理成功时才修改 `UserDefaults`。
+    ///
+    /// - Parameters:
+    ///   - domain: 偏好域名。
+    ///   - defaults: App 读写这个域所用的偏好。
+    ///   - keepingData: Reset User Defaults 传 true，只删设置、保留 `dataKeys` 与跨平台用户数据；Clear User Defaults 传 false，整个域与跨平台存储全部清空。
+    ///   - persistence: 可选的跨平台持久化端口；为 ``FilePersistenceStore`` 时先执行分桶重置或清空，未彻底完成时不改动 `UserDefaults`。
+    @discardableResult
+    @MainActor
+    static func removeValuesOutcome(
+        in domain: String,
+        of defaults: UserDefaults,
+        keepingData: Bool,
+        persistence: (any PersistencePort)? = nil
+    ) -> ClearExecutionOutcome {
+        if let fileStore = persistence as? FilePersistenceStore {
+            let outcome = keepingData ? fileStore.resetSettingsOutcome() : fileStore.clearAllOutcome()
+
+            guard outcome == .succeeded else {
+                return outcome
+            }
+        }
+
+        clearUserDefaults(in: domain, of: defaults, keepingData: keepingData)
+        return .succeeded
+    }
+
     /// 删掉偏好域与跨平台存储里的内容，之后读取的设置回到默认值；仅当底层文件存储清理成功时才修改 `UserDefaults` 并返回 `true`。
     ///
     /// - Parameters:
@@ -50,16 +78,12 @@ enum DeveloperPreferences {
         keepingData: Bool,
         persistence: (any PersistencePort)? = nil
     ) -> Bool {
-        if let fileStore = persistence as? FilePersistenceStore {
-            let cleared = keepingData ? fileStore.resetSettings() : fileStore.clearAll()
-
-            guard cleared else {
-                return false
-            }
-        }
-
-        clearUserDefaults(in: domain, of: defaults, keepingData: keepingData)
-        return true
+        removeValuesOutcome(
+            in: domain,
+            of: defaults,
+            keepingData: keepingData,
+            persistence: persistence
+        ) == .succeeded
     }
 
     /// 重试上次失败而挂起的重置或清空清理：按目标范围调用底层基于时间线基准的 `retryPendingClears(keepingData:)`；

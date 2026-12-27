@@ -93,6 +93,15 @@ extension EngineFFI {
         )
     }
 
+    /// 将 ``FfiPendingCredentialRemoval`` 转为领域层 ``PendingCredentialRemoval``。
+    static func fromFFI(_ removal: FfiPendingCredentialRemoval) -> PendingCredentialRemoval {
+        PendingCredentialRemoval(
+            id: UUID(uuidString: removal.id) ?? UUID(),
+            instance: fromFFI(removal.instance),
+            username: removal.username
+        )
+    }
+
     /// 将 ``FfiHostingAccount`` 转为领域层 ``HostingAccount``。
     static func fromFFI(_ account: FfiHostingAccount) -> HostingAccount {
         HostingAccount(
@@ -157,6 +166,9 @@ extension EngineFFI {
 
         case .SecretRollbackFailed(let inner):
             return HostingAccountStoreError.secretRollbackFailed(mapSecretStoreError(inner))
+
+        case .CredentialCleanupFailed(let inner):
+            return HostingAccountStoreError.credentialCleanupFailed(mapSecretStoreError(inner))
 
         case .CorruptedStorage:
             return HostingAccountStoreError.corruptedStorage

@@ -2365,6 +2365,10 @@
 "developer.clearUserDefaults.failed.message" = "資料目錄正被佔用、鎖定，或已被另一個實例修改，Spooky 暫時無法清除全部儲存檔案。現有偏好尚未變動，你可以重試，或取消以維持目前磁碟狀態。";
 "developer.resetUserDefaults.conflict.message" = "等待重設期間，另一個實例寫入了新的設定。為保護新資料，Spooky 未自動清除。你可以按目前磁碟狀態重新重設，或取消以保留新設定。";
 "developer.clearUserDefaults.conflict.message" = "等待清除期間，另一個實例寫入了新的設定或資料。為保護新資料，Spooky 未自動清除。你可以按目前磁碟狀態重新清除，或取消以保留新資料。";
+"developer.resetUserDefaults.partialFailed.message" = "部分設定檔案已刪除，但受阻檔案與偏好域尚未清理。按一下重試將繼續清理剩餘未完成項目（不會刪除其他實例之後寫入的資料）；按一下取消將保留剩餘檔案與偏好現狀，且不會還原已刪除的檔案。";
+"developer.clearUserDefaults.partialFailed.message" = "部分儲存檔案已刪除，但受阻檔案與偏好域尚未清理。按一下重試將繼續清理剩餘未完成項目（不會刪除其他實例之後寫入的資料）；按一下取消將保留剩餘檔案與偏好現狀，且不會還原已刪除的檔案。";
+"developer.resetUserDefaults.partialConflict.message" = "部分設定檔案已刪除，但等待完成期間另一個實例寫入了新的設定。為保護新變更，剩餘項目與偏好域已保持原樣。你可以按目前磁碟狀態重新重設，或取消以保留剩餘檔案與新設定（不會還原已刪除的檔案）。";
+"developer.clearUserDefaults.partialConflict.message" = "部分儲存檔案已刪除，但等待完成期間另一個實例寫入了新的設定或資料。為保護新變更，剩餘項目與偏好域已保持原樣。你可以按目前磁碟狀態重新清除，或取消以保留剩餘檔案與新資料（不會還原已刪除的檔案）。";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2647,6 +2651,7 @@
 "settings.accounts" = "帳號與身分";
 "accounts.hosting" = "託管帳號";
 "accounts.help" = "Spooky 用這些帳號處理 Pull Request 與 Merge Request。HTTPS 遠端屬於這些帳號時，Git 也用它們認證。權杖只儲存在你的鑰匙圈裡。";
+"accounts.pendingCleanup.message" = "帳號已從 Spooky 移除，但以下帳號在鑰匙圈中的舊權杖尚待清理：%@。";
 "accounts.service" = "服務";
 "accounts.instance" = "實例";
 "accounts.username" = "使用者名稱";
@@ -2740,6 +2745,16 @@
 "storage.error.invalidTarget.help" = "目標資料夾不存在、不是資料夾，或已超過最大巢狀層數。";
 "storage.error.secretRollbackFailed" = "無法儲存帳號";
 "storage.error.secretRollbackFailed.help" = "Spooky 未能儲存帳號列表，且回復剛寫入鑰匙圈的權杖時也發生失敗。請檢查鑰匙圈與資料目錄，然後再試。";
+"storage.error.credentialCleanupFailed" = "未能清理舊權杖";
+"storage.error.credentialCleanupFailed.help" = "該帳號已從 Spooky 移除，但未能從鑰匙圈中刪除其舊權杖。請檢查鑰匙圈後，在帳號設定中按一下重試清理。";
+"bookmarks.delete.conflict.title" = "刪除前書籤內容已變更";
+"bookmarks.delete.conflict.message" = "所選書籤在刪除前已被另一個 Spooky 實例修改。已重新整理書籤列表，請核對最新內容後再重新確認刪除。";
+"storage.pending.message" = "變更尚未儲存到磁碟。";
+"storage.pending.conflictReloaded" = "部分未儲存的變更與另一個 Spooky 實例衝突，已重新載入磁碟上的最新資料。";
+"storage.quit.title" = "有未儲存的變更";
+"storage.quit.message" = "部分變更尚未儲存到磁碟。現在結束將會遺失這些未儲存的變更。";
+"storage.quit.conflictMessage" = "部分未儲存的變更與另一個 Spooky 實例衝突，無法自動儲存。請先核對最新資料，或仍要結束以放棄這些變更。";
+"storage.quit.quitAnyway" = "仍要結束";
 
 "pr.title" = "Pull Request";
 "mr.title" = "Merge Request";

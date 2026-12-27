@@ -278,6 +278,9 @@ struct AssociateRemoteDialog: View {
         /// 最近一次保存关联失败的错误说明。
         var saveError: String? = nil
 
+        /// 最近一次成功保存关联的持久化处置结果。
+        private(set) var lastDisposition: PersistenceDisposition? = nil
+
         /// 构造表单状态。
         init(account: UUID? = nil, project: String = "") {
             self.account = account
@@ -325,7 +328,7 @@ struct AssociateRemoteDialog: View {
             let path = project.split(separator: "/").joined(separator: "/")
 
             do {
-                try PullRequestAssociations.set(
+                lastDisposition = try PullRequestAssociations.set(
                     PullRequestAssociation(account: account, project: path),
                     for: remoteURL,
                     in: persistence
@@ -410,6 +413,7 @@ struct AssociateRemoteDialog: View {
             remoteURL: url,
             persistence: session.engine.persistence,
             onSaved: {
+                session.engine.refreshPendingPersistenceState()
                 session.engine.credentials.reload()
                 session.reloadPullRequests()
             },

@@ -614,13 +614,13 @@ impl ThemeEngine {
             .cloned()
     }
 
-    /// 修改指定主题的字体或配色并写回磁盘；主题不存在时不做任何事。
+    /// 修改指定主题的字体或配色并写回磁盘；非内置自定义主题文件若已被外部删除则同步刷新内存并返回错误，绝不复活已删主题。
     pub fn update(
         &self,
         identifier: &str,
         change: impl FnOnce(&mut TextTheme),
     ) -> Result<(), ThemeStoreError> {
-        let updated = {
+        let (result, should_emit) = {
             let mut guard = self.state.lock().expect("theme lock poisoned");
 
             let Some(index) = guard.themes.iter().position(|item| item.id == identifier) else {
@@ -631,20 +631,34 @@ impl ThemeEngine {
                 return Ok(());
             };
 
-            let mut theme = guard.themes[index].clone();
-            change(&mut theme);
-            self.write_locked(&mut guard, theme, &path, false)?;
-            true
+            if !self.is_preset(&guard.themes[index]) && !path.is_file() {
+                let reloaded = self.reload_locked(&mut guard);
+                (
+                    Err(ThemeStoreError::Io(
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "theme file no longer exists",
+                        )
+                        .to_string(),
+                    )),
+                    reloaded,
+                )
+            } else {
+                let mut theme = guard.themes[index].clone();
+                change(&mut theme);
+                let write_result = self.write_locked(&mut guard, theme, &path, false);
+                (write_result, true)
+            }
         };
 
-        if updated {
+        if should_emit {
             self.emit_changed();
         }
 
-        Ok(())
+        result
     }
 
-    /// 将指定主题改名并移到对应新文件名；预设、空名或未改名时不做改动。
+    /// 将指定主题改名并移到对应新文件名；预设、空名或未改名时不做改动；自定义主题文件若已被外部删除则同步刷新内存并返回错误。
     pub fn rename(&self, identifier: &str, new_name: &str) -> Result<(), ThemeStoreError> {
         let trimmed = new_name.trim().to_owned();
 
@@ -652,7 +666,7 @@ impl ThemeEngine {
             return Ok(());
         }
 
-        {
+        let (result, should_emit) = {
             let mut guard = self.state.lock().expect("theme lock poisoned");
 
             let Some(index) = guard.themes.iter().position(|item| item.id == identifier) else {
@@ -667,26 +681,48 @@ impl ThemeEngine {
                 return Ok(());
             }
 
-            if Self::is_name_in_use(&guard, &trimmed, Some(identifier)) {
-                return Err(ThemeStoreError::NameInUse(trimmed));
+            if !path.is_file() {
+                let reloaded = self.reload_locked(&mut guard);
+                (
+                    Err(ThemeStoreError::Io(
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "theme file no longer exists",
+                        )
+                        .to_string(),
+                    )),
+                    reloaded,
+                )
+            } else if Self::is_name_in_use(&guard, &trimmed, Some(identifier)) {
+                (Err(ThemeStoreError::NameInUse(trimmed)), false)
+            } else {
+                let mut theme = guard.themes[index].clone();
+                theme.name = trimmed.clone();
+
+                // 先在原路径写回新名称，再重命名文件，保证仅大小写变更时不会误删自身。
+                let outcome = self
+                    .write_locked(&mut guard, theme, &path, false)
+                    .and_then(|()| {
+                        let destination = self.directory.join(TextTheme::file_name(&trimmed));
+
+                        if destination.file_name() != path.file_name() {
+                            fs::rename(&path, &destination)?;
+                            guard.files.insert(identifier.to_owned(), destination);
+                        }
+
+                        Ok(())
+                    });
+
+                let emitted = outcome.is_ok();
+                (outcome, emitted)
             }
+        };
 
-            let mut theme = guard.themes[index].clone();
-            theme.name = trimmed.clone();
-
-            // 先在原路径写回新名称，再重命名文件，保证仅大小写变更时不会误删自身。
-            self.write_locked(&mut guard, theme, &path, false)?;
-
-            let destination = self.directory.join(TextTheme::file_name(&trimmed));
-
-            if destination.file_name() != path.file_name() {
-                fs::rename(&path, &destination)?;
-                guard.files.insert(identifier.to_owned(), destination);
-            }
+        if should_emit {
+            self.emit_changed();
         }
 
-        self.emit_changed();
-        Ok(())
+        result
     }
 
     /// 删除指定主题文件；若被某个外观选中，则清理对应外观选择以便回到默认预设。
