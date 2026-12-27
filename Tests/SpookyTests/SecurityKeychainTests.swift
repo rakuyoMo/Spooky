@@ -93,48 +93,72 @@ struct SecurityKeychainTests {
         #expect(stored(renamed, account) == nil)
     }
 
-    /// `readPassword` 与 `tryRemovePassword` 严格区分条目不存在（返回 `nil` / 成功）与钥匙串锁定 / 写入受阻（抛 `KeychainError.exit` 且不写负缓存）。
+    /// `readPassword` 与 `tryRemovePassword` 严格区分条目不存在（返回 `nil` / 成功）与钥匙串非 44 错误（抛 `KeychainError.exit` 且不写负缓存）。
     @Test("readPassword 与 tryRemovePassword 精确区分缺失与钥匙串错误且不污染负缓存")
     func readAndRemoveDistinguishNotFoundFromKeychainErrors() throws {
-        let temporary = try TemporaryKeychain(password: "lock-pass")
+        let temporary = try TemporaryKeychain()
         defer { temporary.remove() }
 
         let service = "com.rakuyo.spooky.tests.errors"
         let account = "acct-1"
 
-        // 1. 钥匙串已解锁时，查不存在条目返回 `nil`，删除不存在条目成功不抛错
+        // 在测试临时目录中准备非交互 `security` 包装脚本，避免在桌面会话下因锁定钥匙串触发 `SecurityAgent` 弹窗。
+        let helperDir = FileManager.default.temporaryDirectory
+            .appending(path: "com.rakuyo.spooky.tests.security-wrapper." + UUID().uuidString)
+        try FileManager.default.createDirectory(at: helperDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: helperDir) }
+
+        let failReadMarker = helperDir.appending(path: "fail-read")
+        let wrapperURL = helperDir.appending(path: "security-wrapper.sh")
+        let script = """
+            #!/bin/sh
+            if [ -f "\(failReadMarker.path)" ]; then
+              for arg in "$@"; do
+                if [ "$arg" = "-w" ]; then
+                  exit 36
+                fi
+              done
+            fi
+            exec /usr/bin/security "$@"
+            """
+        try Data(script.utf8).write(to: wrapperURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapperURL.path)
+
+        // 1. 钥匙串正常解锁时，查不存在条目返回 `nil`，删除不存在条目成功不抛错
         let writer = SecurityKeychain(keychain: temporary.path)
         #expect(try writer.readPassword(service: service, account: "absent") == nil)
         try writer.tryRemovePassword(service: service, account: "absent")
 
         try writer.setPassword("secret-value", service: service, account: account)
 
-        // 2. 锁定钥匙串后，用新实例读取已存在条目触发 `errSecInteractionNotAllowed`（非 44），抛出 `KeychainError.exit` 且绝不写负缓存
-        try temporary.run(["lock-keychain", temporary.path])
+        // 2. 读取密文阶段返回非 44 退出码（36）时，必须抛出 `KeychainError.exit(36)` 且绝不写负缓存
+        try Data().write(to: failReadMarker)
 
-        let reader = SecurityKeychain(keychain: temporary.path)
+        let reader = SecurityKeychain(keychain: temporary.path, program: wrapperURL)
         let readError = #expect(throws: KeychainError.self) {
             _ = try reader.readPassword(service: service, account: account)
         }
-        #expect(readError != nil)
+        #expect(readError == .exit(36))
 
-        // 3. 重新解锁钥匙串后，同一 `reader` 实例立刻读回原密码（证明先前错误未写入负缓存）
-        try temporary.run(["unlock-keychain", "-p", "lock-pass", temporary.path])
+        // 3. 解除读取故障后，同一 `reader` 实例立刻读回原密码（证明先前错误未写入负缓存）
+        try FileManager.default.removeItem(at: failReadMarker)
         #expect(try reader.readPassword(service: service, account: account) == "secret-value")
 
-        // 4. 再次锁定钥匙串并设为不可变后尝试删除条目，必须抛出 `KeychainError.exit` 且原条目完好、缓存不被置为不存在
-        try temporary.run(["lock-keychain", temporary.path])
+        // 4. 将钥匙串文件设为不可变后调用真实 `delete-generic-password`，返回非 44 退出码且原条目完好、缓存不被置为不存在
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: temporary.path)
         defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: temporary.path) }
 
         let removeError = #expect(throws: KeychainError.self) {
             try reader.tryRemovePassword(service: service, account: account)
         }
-        #expect(removeError != nil)
+        guard case .exit(let removeCode)? = removeError else {
+            Issue.record("Expected KeychainError.exit on immutable keychain removal, got \(String(describing: removeError))")
+            return
+        }
+        #expect(removeCode != 0 && removeCode != 44)
 
-        // 5. 解除不可变并重新解锁后，同一实例再次读取仍可拿到原值，随后删除成功并确认返回 `nil`
+        // 5. 解除不可变后，同一实例再次读取仍可拿到原值，随后删除成功并确认返回 `nil`
         try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: temporary.path)
-        try temporary.run(["unlock-keychain", "-p", "lock-pass", temporary.path])
         #expect(try reader.readPassword(service: service, account: account) == "secret-value")
 
         try reader.tryRemovePassword(service: service, account: account)

@@ -20,14 +20,27 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
     /// 条目所在钥匙串文件的路径；nil 表示默认钥匙串。
     private let keychain: String?
 
+    /// 用于读写钥匙串的命令行程序路径，默认指向系统 `/usr/bin/security`。
+    private let program: URL
+
     /// 读过与存过的条目，值为 nil 的是确认过不存在的条目。
     private let cache = Mutex<[Entry: String?]>([:])
 
     /// 创建钥匙串。
     ///
     /// - Parameter keychain: 条目所在钥匙串文件的路径，测试传入临时钥匙串；nil 表示默认钥匙串。
-    public init(keychain: String? = nil) {
+    public convenience init(keychain: String? = nil) {
+        self.init(keychain: keychain, program: URL(filePath: "/usr/bin/security"))
+    }
+
+    /// 创建绑定指定 `security` 可执行文件的钥匙串实例，供包内测试注入确定性故障。
+    ///
+    /// - Parameters:
+    ///   - keychain: 条目所在钥匙串文件的路径；nil 表示默认钥匙串。
+    ///   - program: 替代 `/usr/bin/security` 的可执行文件路径。
+    package init(keychain: String? = nil, program: URL) {
         self.keychain = keychain
+        self.program = program
     }
 
     /// 读出条目的内容；没有这个条目或读不出时为 nil。
@@ -246,7 +259,7 @@ extension SecurityKeychain {
     /// 执行一次 `security`，等它退出。
     private func run(_ arguments: [String], input: String? = nil) -> (status: Int32, output: Data) {
         let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/security")
+        process.executableURL = program
         process.arguments = arguments
         process.standardError = FileHandle.nullDevice
 
