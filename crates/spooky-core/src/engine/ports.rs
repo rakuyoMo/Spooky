@@ -11,6 +11,84 @@ use super::wire::EngineRepositoryLocation;
 /// 在持久化存储写锁内原子更新二进制键值的回调类型。
 pub type DataUpdateMutator<'a> = &'a mut dyn FnMut(Option<&[u8]>) -> Option<Vec<u8>>;
 
+/// 嵌套浮点数字典（如各仓库远端获取时间戳表）的类型别名。
+pub type NestedDoubleMap = HashMap<String, HashMap<String, f64>>;
+
+/// 嵌套字符串字典（如各仓库服务器本机位置表）的类型别名。
+pub type NestedStringMap = HashMap<String, HashMap<String, String>>;
+
+/// 原子重映射嵌套浮点数字典的回调类型。
+pub type NestedDoubleMapMutator<'a> = &'a mut dyn FnMut(NestedDoubleMap) -> Option<NestedDoubleMap>;
+
+/// 原子重映射嵌套字符串字典的回调类型。
+pub type NestedStringMapMutator<'a> = &'a mut dyn FnMut(NestedStringMap) -> Option<NestedStringMap>;
+
+/// 存储写锁内原始字节键的当前状态分类，严格区分缺失、有效字节与不可用状态。
+pub enum RawDataEntry<'a> {
+    /// 磁盘分桶与允许回退的旧源中均不存在该键。
+    Missing,
+
+    /// 该键存在且为二进制 / JSON 载荷。
+    Bytes(&'a [u8]),
+
+    /// 所在分桶不可读 / 版本不兼容，或该键已存在但值类型不是二进制载荷。
+    Unusable,
+}
+
+/// `try_update_data` 回调返回的持久化决策。
+pub enum DataMutationDecision {
+    /// 将新字节写入该键。
+    Write(Vec<u8>),
+
+    /// 不需要修改存储。
+    Unchanged,
+
+    /// 检测到业务载荷损坏或结构不兼容，拒绝覆盖原磁盘数据。
+    ProtectCorrupted,
+}
+
+/// `try_update_data` 的最终执行状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataUpdateStatus {
+    /// 新值已成功持久化落盘（或写入内存端口）。
+    Persisted,
+
+    /// 回调未请求写入。
+    Unchanged,
+
+    /// 分桶异常、值类型冲突或业务载荷损坏，原磁盘数据已受保护未覆盖。
+    Protected,
+
+    /// 目录锁或磁盘写入失败（`transactional = false` 时已记入内存待补偿缓冲；`transactional = true` 时未做部分提交以便调用方回滚外部凭据）。
+    WriteFailed,
+}
+
+/// 三态业务集合解码结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodedLoad<T> {
+    /// 键不存在。
+    Missing,
+
+    /// 键存在且完整解码成功。
+    Valid(T),
+
+    /// 分桶不可用、类型不符或业务模型解码失败。
+    Corrupted,
+}
+
+/// 只读查询原始字节键的存储状态，严格区分缺失、有效字节与不可用状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DataLoadState {
+    /// 磁盘分桶与允许回退的旧源中均不存在该键。
+    Missing,
+
+    /// 该键存在且为二进制 / JSON 载荷。
+    Bytes(Vec<u8>),
+
+    /// 所在分桶不可读 / 版本不兼容，或该键已存在但值类型不是二进制载荷。
+    Unusable,
+}
+
 /// 跨平台键值存储与数据目录端口：供无头引擎读写用户数据与核心运行配置，底层落盘格式由宿主平台适配器实现。
 pub trait PersistencePort: Send + Sync + 'static {
     /// 应用数据根目录（如 macOS 上的 `Application Support/Spooky`）。
@@ -107,13 +185,338 @@ pub trait PersistencePort: Send + Sync + 'static {
     /// 移除指定键。
     fn remove_object(&self, key: &str);
 
-    /// 在存储写锁内原子读取指定二进制键的最新已持久化值，经 `mutator` 计算新值并落盘；
-    /// 返回 `None` 表示无需落盘。非文件存储默认直接读写当前端口。
-    fn update_data(&self, key: &str, mutator: DataUpdateMutator<'_>) {
-        let current = self.data(key);
+    /// 只读查询原始字节键的存储状态，不获取目录排他写锁、不预建目录。
+    fn data_load_state(&self, key: &str) -> DataLoadState {
+        match self.data(key) {
+            Some(bytes) => DataLoadState::Bytes(bytes),
+            None => DataLoadState::Missing,
+        }
+    }
 
-        if let Some(next) = mutator(current.as_deref()) {
-            self.set_data(key, next);
+    /// 在存储写锁内原子读取指定二进制键的状态分类，经 `mutator` 决策并按 `transactional` 语义持久化。
+    fn try_update_data(
+        &self,
+        key: &str,
+        _transactional: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>) -> DataMutationDecision,
+    ) -> DataUpdateStatus {
+        let current = self.data(key);
+        let entry = match current.as_deref() {
+            Some(bytes) => RawDataEntry::Bytes(bytes),
+            None => RawDataEntry::Missing,
+        };
+
+        match mutator(entry) {
+            DataMutationDecision::Write(next) => {
+                self.set_data(key, next);
+                DataUpdateStatus::Persisted
+            }
+
+            DataMutationDecision::Unchanged => DataUpdateStatus::Unchanged,
+            DataMutationDecision::ProtectCorrupted => DataUpdateStatus::Protected,
+        }
+    }
+
+    /// 在存储写锁内原子读取指定二进制键的最新已持久化值，经 `mutator` 计算新值并落盘；
+    /// 返回 `None` 表示无需落盘。非文件存储默认委托 `try_update_data`。
+    fn update_data(&self, key: &str, mutator: DataUpdateMutator<'_>) {
+        let _ = self.try_update_data(key, false, &mut |entry| match entry {
+            RawDataEntry::Missing => match mutator(None) {
+                Some(next) => DataMutationDecision::Write(next),
+                None => DataMutationDecision::Unchanged,
+            },
+
+            RawDataEntry::Bytes(bytes) => match mutator(Some(bytes)) {
+                Some(next) => DataMutationDecision::Write(next),
+                None => DataMutationDecision::Unchanged,
+            },
+
+            RawDataEntry::Unusable => DataMutationDecision::ProtectCorrupted,
+        });
+    }
+
+    /// 原子插入或移除字符串集合（底层为去重且字典序排列的 `StringArray`）中的指定成员。
+    fn set_string_set_member(&self, key: &str, member: &str, present: bool) {
+        let mut items = self.string_array(key).unwrap_or_default();
+
+        if present {
+            if !items.iter().any(|existing| existing == member) {
+                items.push(member.to_owned());
+            }
+        } else {
+            let before = items.len();
+            items.retain(|existing| existing != member);
+
+            if items.len() == before && self.string_array(key).is_none() {
+                return;
+            }
+        }
+
+        items.sort();
+        items.dedup();
+        self.set_string_array(key, items);
+    }
+
+    /// 原子写入或移除字符串字典中的单个条目。
+    fn set_string_dictionary_entry(&self, key: &str, entry_key: &str, value: Option<String>) {
+        let existing = self.string_dictionary(key);
+
+        if existing.is_none() && value.is_none() {
+            return;
+        }
+
+        let mut map = existing.unwrap_or_default();
+
+        match value {
+            Some(val) => {
+                map.insert(entry_key.to_owned(), val);
+            }
+
+            None => {
+                if map.remove(entry_key).is_none() {
+                    return;
+                }
+            }
+        }
+
+        self.set_string_dictionary(key, map);
+    }
+
+    /// 原子移除并返回字符串字典中的指定条目；若移除后字典为空则删除整个 `key`。
+    fn take_string_dictionary_entry(&self, key: &str, entry_key: &str) -> Option<String> {
+        let mut map = self.string_dictionary(key)?;
+        let removed = map.remove(entry_key)?;
+
+        if map.is_empty() {
+            self.remove_object(key);
+        } else {
+            self.set_string_dictionary(key, map);
+        }
+
+        Some(removed)
+    }
+
+    /// 原子写入或移除整数字典中的单个条目。
+    fn set_integer_dictionary_entry(&self, key: &str, entry_key: &str, value: Option<i64>) {
+        let existing = self.integer_dictionary(key);
+
+        if existing.is_none() && value.is_none() {
+            return;
+        }
+
+        let mut map = existing.unwrap_or_default();
+
+        match value {
+            Some(val) => {
+                map.insert(entry_key.to_owned(), val);
+            }
+
+            None => {
+                if map.remove(entry_key).is_none() {
+                    return;
+                }
+            }
+        }
+
+        self.set_integer_dictionary(key, map);
+    }
+
+    /// 原子写入或移除浮点数字典中的单个条目；忽略非有限浮点数。
+    fn set_double_dictionary_entry(&self, key: &str, entry_key: &str, value: Option<f64>) {
+        if matches!(value, Some(v) if !v.is_finite()) {
+            return;
+        }
+
+        let existing = self.double_dictionary(key);
+
+        if existing.is_none() && value.is_none() {
+            return;
+        }
+
+        let mut map = existing.unwrap_or_default();
+
+        match value {
+            Some(val) => {
+                map.insert(entry_key.to_owned(), val);
+            }
+
+            None => {
+                if map.remove(entry_key).is_none() {
+                    return;
+                }
+            }
+        }
+
+        self.set_double_dictionary(key, map);
+    }
+
+    /// 原子写入或移除嵌套浮点数字典中的单个内层条目；忽略非有限浮点数，内层变空时清理空 `outer_key`。
+    fn set_nested_double_dictionary_entry(
+        &self,
+        key: &str,
+        outer_key: &str,
+        inner_key: &str,
+        value: Option<f64>,
+    ) {
+        if matches!(value, Some(v) if !v.is_finite()) {
+            return;
+        }
+
+        let existing = self.nested_double_dictionary(key);
+
+        if existing.is_none() && value.is_none() {
+            return;
+        }
+
+        let mut map = existing.unwrap_or_default();
+
+        match value {
+            Some(val) => {
+                map.entry(outer_key.to_owned())
+                    .or_default()
+                    .insert(inner_key.to_owned(), val);
+            }
+
+            None => {
+                let Some(inner) = map.get_mut(outer_key) else {
+                    return;
+                };
+
+                if inner.remove(inner_key).is_none() {
+                    return;
+                }
+
+                if inner.is_empty() {
+                    map.remove(outer_key);
+                }
+            }
+        }
+
+        self.set_nested_double_dictionary(key, map);
+    }
+
+    /// 原子写入或移除嵌套字符串字典中的单个条目。
+    fn set_nested_string_dictionary_entry(
+        &self,
+        key: &str,
+        entry_key: &str,
+        value: Option<HashMap<String, String>>,
+    ) {
+        let existing = self.nested_string_dictionary(key);
+
+        if existing.is_none() && value.is_none() {
+            return;
+        }
+
+        let mut map = existing.unwrap_or_default();
+
+        match value {
+            Some(val) => {
+                map.insert(entry_key.to_owned(), val);
+            }
+
+            None => {
+                if map.remove(entry_key).is_none() {
+                    return;
+                }
+            }
+        }
+
+        self.set_nested_string_dictionary(key, map);
+    }
+
+    /// 仅在 `entry_key` 尚未存在时原子插入嵌套字符串字典条目，返回是否实际插入。
+    fn insert_nested_string_dictionary_entry_if_absent(
+        &self,
+        key: &str,
+        entry_key: &str,
+        value: HashMap<String, String>,
+    ) -> bool {
+        let mut map = self.nested_string_dictionary(key).unwrap_or_default();
+
+        if map.contains_key(entry_key) {
+            return false;
+        }
+
+        map.insert(entry_key.to_owned(), value);
+        self.set_nested_string_dictionary(key, map);
+        true
+    }
+
+    /// 在存储锁内原子重映射整张字符串字典；回调返回 `None` 时不做修改。
+    fn update_string_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
+    ) {
+        let Some(current) = self.string_dictionary(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current) {
+            self.set_string_dictionary(key, next);
+        }
+    }
+
+    /// 在存储锁内原子重映射整张整数字典；回调返回 `None` 时不做修改。
+    fn update_integer_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, i64>) -> Option<HashMap<String, i64>>,
+    ) {
+        let Some(current) = self.integer_dictionary(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current) {
+            self.set_integer_dictionary(key, next);
+        }
+    }
+
+    /// 在存储锁内原子重映射整张浮点数字典；回调返回 `None` 时不做修改。
+    fn update_double_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
+    ) {
+        let Some(current) = self.double_dictionary(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current) {
+            let filtered = next.into_iter().filter(|(_, v)| v.is_finite()).collect();
+            self.set_double_dictionary(key, filtered);
+        }
+    }
+
+    /// 在存储锁内原子重映射整张嵌套浮点数字典；回调返回 `None` 时不做修改。
+    fn update_nested_double_dictionary(&self, key: &str, mutator: NestedDoubleMapMutator<'_>) {
+        let Some(current) = self.nested_double_dictionary(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current) {
+            let filtered = next
+                .into_iter()
+                .map(|(outer, inner)| {
+                    (
+                        outer,
+                        inner.into_iter().filter(|(_, v)| v.is_finite()).collect(),
+                    )
+                })
+                .collect();
+            self.set_nested_double_dictionary(key, filtered);
+        }
+    }
+
+    /// 在存储锁内原子重映射整张嵌套字符串字典；回调返回 `None` 时不做修改。
+    fn update_nested_string_dictionary(&self, key: &str, mutator: NestedStringMapMutator<'_>) {
+        let Some(current) = self.nested_string_dictionary(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current) {
+            self.set_nested_string_dictionary(key, next);
         }
     }
 }
@@ -157,6 +560,9 @@ pub trait SecretStorePort: Send + Sync + 'static {
 
     /// 将一个服务名下的全部条目迁移到另一个服务名下，账户名不变。
     fn move_items(&self, source_service: &str, destination_service: &str);
+
+    /// 使指定 `(service, account)` 在进程内的本地缓存失效，确保下次读取穿透到底层真实凭据存储。
+    fn invalidate_cached_password(&self, _service: &str, _account: &str) {}
 }
 
 /// 无头核心引擎广播的增量领域事件。
@@ -612,16 +1018,361 @@ impl PersistencePort for InMemoryPersistence {
             .remove(key);
     }
 
-    fn update_data(&self, key: &str, mutator: DataUpdateMutator<'_>) {
+    fn data_load_state(&self, key: &str) -> DataLoadState {
+        let guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get(key) {
+            None => DataLoadState::Missing,
+            Some(StoredValue::Data(bytes)) => DataLoadState::Bytes(bytes.clone()),
+            Some(_) => DataLoadState::Unusable,
+        }
+    }
+
+    fn try_update_data(
+        &self,
+        key: &str,
+        _transactional: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>) -> DataMutationDecision,
+    ) -> DataUpdateStatus {
         let mut guard = self.storage.lock().expect("persistence lock poisoned");
 
-        let current = match guard.get(key) {
-            Some(StoredValue::Data(value)) => Some(value.as_slice()),
-            _ => None,
+        let decision = match guard.get(key) {
+            None => mutator(RawDataEntry::Missing),
+            Some(StoredValue::Data(value)) => mutator(RawDataEntry::Bytes(value.as_slice())),
+
+            Some(_) => {
+                let _ = mutator(RawDataEntry::Unusable);
+                return DataUpdateStatus::Protected;
+            }
         };
 
-        if let Some(next) = mutator(current) {
-            guard.insert(key.to_owned(), StoredValue::Data(next));
+        match decision {
+            DataMutationDecision::Write(next) => {
+                guard.insert(key.to_owned(), StoredValue::Data(next));
+                DataUpdateStatus::Persisted
+            }
+
+            DataMutationDecision::Unchanged => DataUpdateStatus::Unchanged,
+            DataMutationDecision::ProtectCorrupted => DataUpdateStatus::Protected,
+        }
+    }
+
+    fn set_string_set_member(&self, key: &str, member: &str, present: bool) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::StringArray(items)) => {
+                if present {
+                    if !items.iter().any(|existing| existing == member) {
+                        items.push(member.to_owned());
+                    }
+                } else {
+                    items.retain(|existing| existing != member);
+                }
+
+                items.sort();
+                items.dedup();
+            }
+
+            Some(_) => {}
+
+            None => {
+                if present {
+                    guard.insert(
+                        key.to_owned(),
+                        StoredValue::StringArray(vec![member.to_owned()]),
+                    );
+                }
+            }
+        }
+    }
+
+    fn set_string_dictionary_entry(&self, key: &str, entry_key: &str, value: Option<String>) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::StringDictionary(map)) => match value {
+                Some(val) => {
+                    map.insert(entry_key.to_owned(), val);
+                }
+
+                None => {
+                    map.remove(entry_key);
+                }
+            },
+
+            Some(_) => {}
+
+            None => {
+                if let Some(val) = value {
+                    let mut map = HashMap::new();
+                    map.insert(entry_key.to_owned(), val);
+                    guard.insert(key.to_owned(), StoredValue::StringDictionary(map));
+                }
+            }
+        }
+    }
+
+    fn take_string_dictionary_entry(&self, key: &str, entry_key: &str) -> Option<String> {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let StoredValue::StringDictionary(map) = guard.get_mut(key)? else {
+            return None;
+        };
+
+        let removed = map.remove(entry_key)?;
+
+        if map.is_empty() {
+            guard.remove(key);
+        }
+
+        Some(removed)
+    }
+
+    fn set_integer_dictionary_entry(&self, key: &str, entry_key: &str, value: Option<i64>) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::IntegerDictionary(map)) => match value {
+                Some(val) => {
+                    map.insert(entry_key.to_owned(), val);
+                }
+
+                None => {
+                    map.remove(entry_key);
+                }
+            },
+
+            Some(_) => {}
+
+            None => {
+                if let Some(val) = value {
+                    let mut map = HashMap::new();
+                    map.insert(entry_key.to_owned(), val);
+                    guard.insert(key.to_owned(), StoredValue::IntegerDictionary(map));
+                }
+            }
+        }
+    }
+
+    fn set_double_dictionary_entry(&self, key: &str, entry_key: &str, value: Option<f64>) {
+        if matches!(value, Some(v) if !v.is_finite()) {
+            return;
+        }
+
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::DoubleDictionary(map)) => match value {
+                Some(val) => {
+                    map.insert(entry_key.to_owned(), val);
+                }
+
+                None => {
+                    map.remove(entry_key);
+                }
+            },
+
+            Some(_) => {}
+
+            None => {
+                if let Some(val) = value {
+                    let mut map = HashMap::new();
+                    map.insert(entry_key.to_owned(), val);
+                    guard.insert(key.to_owned(), StoredValue::DoubleDictionary(map));
+                }
+            }
+        }
+    }
+
+    fn set_nested_double_dictionary_entry(
+        &self,
+        key: &str,
+        outer_key: &str,
+        inner_key: &str,
+        value: Option<f64>,
+    ) {
+        if matches!(value, Some(v) if !v.is_finite()) {
+            return;
+        }
+
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::NestedDoubleDictionary(map)) => match value {
+                Some(val) => {
+                    map.entry(outer_key.to_owned())
+                        .or_default()
+                        .insert(inner_key.to_owned(), val);
+                }
+
+                None => {
+                    if let Some(inner) = map.get_mut(outer_key) {
+                        inner.remove(inner_key);
+
+                        if inner.is_empty() {
+                            map.remove(outer_key);
+                        }
+                    }
+                }
+            },
+
+            Some(_) => {}
+
+            None => {
+                if let Some(val) = value {
+                    let mut inner = HashMap::new();
+                    inner.insert(inner_key.to_owned(), val);
+                    let mut map = HashMap::new();
+                    map.insert(outer_key.to_owned(), inner);
+                    guard.insert(key.to_owned(), StoredValue::NestedDoubleDictionary(map));
+                }
+            }
+        }
+    }
+
+    fn set_nested_string_dictionary_entry(
+        &self,
+        key: &str,
+        entry_key: &str,
+        value: Option<HashMap<String, String>>,
+    ) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::NestedStringDictionary(map)) => match value {
+                Some(val) => {
+                    map.insert(entry_key.to_owned(), val);
+                }
+
+                None => {
+                    map.remove(entry_key);
+                }
+            },
+
+            Some(_) => {}
+
+            None => {
+                if let Some(val) = value {
+                    let mut map = HashMap::new();
+                    map.insert(entry_key.to_owned(), val);
+                    guard.insert(key.to_owned(), StoredValue::NestedStringDictionary(map));
+                }
+            }
+        }
+    }
+
+    fn insert_nested_string_dictionary_entry_if_absent(
+        &self,
+        key: &str,
+        entry_key: &str,
+        value: HashMap<String, String>,
+    ) -> bool {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        match guard.get_mut(key) {
+            Some(StoredValue::NestedStringDictionary(map)) => {
+                if map.contains_key(entry_key) {
+                    return false;
+                }
+
+                map.insert(entry_key.to_owned(), value);
+                true
+            }
+
+            Some(_) => false,
+
+            None => {
+                let mut map = HashMap::new();
+                map.insert(entry_key.to_owned(), value);
+                guard.insert(key.to_owned(), StoredValue::NestedStringDictionary(map));
+                true
+            }
+        }
+    }
+
+    fn update_string_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
+    ) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let Some(StoredValue::StringDictionary(current)) = guard.get(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current.clone()) {
+            guard.insert(key.to_owned(), StoredValue::StringDictionary(next));
+        }
+    }
+
+    fn update_integer_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, i64>) -> Option<HashMap<String, i64>>,
+    ) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let Some(StoredValue::IntegerDictionary(current)) = guard.get(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current.clone()) {
+            guard.insert(key.to_owned(), StoredValue::IntegerDictionary(next));
+        }
+    }
+
+    fn update_double_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
+    ) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let Some(StoredValue::DoubleDictionary(current)) = guard.get(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current.clone()) {
+            let filtered = next.into_iter().filter(|(_, v)| v.is_finite()).collect();
+            guard.insert(key.to_owned(), StoredValue::DoubleDictionary(filtered));
+        }
+    }
+
+    fn update_nested_double_dictionary(&self, key: &str, mutator: NestedDoubleMapMutator<'_>) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let Some(StoredValue::NestedDoubleDictionary(current)) = guard.get(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current.clone()) {
+            let filtered = next
+                .into_iter()
+                .map(|(outer, inner)| {
+                    (
+                        outer,
+                        inner.into_iter().filter(|(_, v)| v.is_finite()).collect(),
+                    )
+                })
+                .collect();
+            guard.insert(
+                key.to_owned(),
+                StoredValue::NestedDoubleDictionary(filtered),
+            );
+        }
+    }
+
+    fn update_nested_string_dictionary(&self, key: &str, mutator: NestedStringMapMutator<'_>) {
+        let mut guard = self.storage.lock().expect("persistence lock poisoned");
+
+        let Some(StoredValue::NestedStringDictionary(current)) = guard.get(key) else {
+            return;
+        };
+
+        if let Some(next) = mutator(current.clone()) {
+            guard.insert(key.to_owned(), StoredValue::NestedStringDictionary(next));
         }
     }
 }

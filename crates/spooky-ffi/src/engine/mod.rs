@@ -483,6 +483,9 @@ pub trait FfiSecretStorePort: Send + Sync {
 
     /// 将一个服务名下的全部条目迁移到新服务名下。
     fn move_items(&self, source_service: String, destination_service: String);
+
+    /// 使指定服务与账户在进程内的缓存失效。
+    fn invalidate_cached_password(&self, service: String, account: String);
 }
 
 /// 将 `FfiSecretStorePort` 回调适配为 `SecretStorePort`。
@@ -522,6 +525,11 @@ impl SecretStorePort for FfiSecretStoreAdapter {
     fn move_items(&self, source_service: &str, destination_service: &str) {
         self.inner
             .move_items(source_service.to_owned(), destination_service.to_owned());
+    }
+
+    fn invalidate_cached_password(&self, service: &str, account: &str) {
+        self.inner
+            .invalidate_cached_password(service.to_owned(), account.to_owned());
     }
 }
 

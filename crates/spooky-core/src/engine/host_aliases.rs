@@ -146,13 +146,9 @@ fn rename_string_dictionary(
     new_alias: &str,
     persistence: &dyn PersistencePort,
 ) {
-    let Some(records) = persistence.string_dictionary(key) else {
-        return;
-    };
-
-    if let Some(updated) = HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias) {
-        persistence.set_string_dictionary(key, updated);
-    }
+    persistence.update_string_dictionary(key, &mut |records| {
+        HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias)
+    });
 }
 
 /// 迁移整数字典中的主机别名键。
@@ -162,13 +158,9 @@ fn rename_integer_dictionary(
     new_alias: &str,
     persistence: &dyn PersistencePort,
 ) {
-    let Some(records) = persistence.integer_dictionary(key) else {
-        return;
-    };
-
-    if let Some(updated) = HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias) {
-        persistence.set_integer_dictionary(key, updated);
-    }
+    persistence.update_integer_dictionary(key, &mut |records| {
+        HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias)
+    });
 }
 
 /// 迁移浮点数字典中的主机别名键。
@@ -178,13 +170,9 @@ fn rename_double_dictionary(
     new_alias: &str,
     persistence: &dyn PersistencePort,
 ) {
-    let Some(records) = persistence.double_dictionary(key) else {
-        return;
-    };
-
-    if let Some(updated) = HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias) {
-        persistence.set_double_dictionary(key, updated);
-    }
+    persistence.update_double_dictionary(key, &mut |records| {
+        HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias)
+    });
 }
 
 /// 迁移嵌套字符串字典中的主机别名键。
@@ -194,13 +182,9 @@ fn rename_nested_string_dictionary(
     new_alias: &str,
     persistence: &dyn PersistencePort,
 ) {
-    let Some(records) = persistence.nested_string_dictionary(key) else {
-        return;
-    };
-
-    if let Some(updated) = HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias) {
-        persistence.set_nested_string_dictionary(key, updated);
-    }
+    persistence.update_nested_string_dictionary(key, &mut |records| {
+        HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias)
+    });
 }
 
 /// 迁移嵌套浮点数字典中的主机别名键。
@@ -210,11 +194,7 @@ fn rename_nested_double_dictionary(
     new_alias: &str,
     persistence: &dyn PersistencePort,
 ) {
-    let Some(records) = persistence.nested_double_dictionary(key) else {
-        return;
-    };
-
-    if let Some(updated) = HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias) {
-        persistence.set_nested_double_dictionary(key, updated);
-    }
+    persistence.update_nested_double_dictionary(key, &mut |records| {
+        HostAliasRecordsEngine::remap_keys(records, old_alias, new_alias)
+    });
 }

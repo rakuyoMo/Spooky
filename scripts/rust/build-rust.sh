@@ -88,23 +88,43 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 仅在目标文件不存在或内容有变化时覆盖写入，避免无谓刷新 mtime 触发 SwiftPM 重编。
+# 仅在目标文件不存在、内容变化或权限不符时通过同目录临时文件原子替换，避免无谓刷新 mtime 触发 SwiftPM 重编。
 copy_if_changed() {
     local src="$1"
     local dst="$2"
+    local mode="${3:-}"
+    local dst_dir
+    local tmp_dst=""
 
-    mkdir -p "$(dirname "$dst")"
+    dst_dir="$(dirname "$dst")"
+    mkdir -p "$dst_dir"
 
     if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
-        return 0
+        if [[ -z "$mode" ]]; then
+            return 0
+        fi
+
+        local current_mode
+        current_mode="$(stat -f '%Lp' "$dst" 2>/dev/null || stat -c '%a' "$dst" 2>/dev/null || true)"
+
+        if [[ "$current_mode" == "$mode" ]]; then
+            return 0
+        fi
     fi
 
-    cp "$src" "$dst"
+    tmp_dst="$(mktemp "$dst_dir/.tmp.$(basename "$dst").XXXXXX")" || return 1
+
+    if ! cp "$src" "$tmp_dst" \
+        || { [[ -n "$mode" ]] && ! chmod "$mode" "$tmp_dst"; } \
+        || ! mv -f "$tmp_dst" "$dst"; then
+        rm -f "$tmp_dst"
+        return 1
+    fi
 }
 
-# 核对 16 个分片绑定文件是否齐全，且已清理旧版单文件绑定。
+# 核对 16 个分片绑定文件是否齐全，且目录内 `.swift` 文件总数严格为 16（无旧版或多余 `.swift` 文件）。
 has_all_binding_shards() {
-    if [[ -f "$bindings_dir/SpookyCoreFFI.swift" ]]; then
+    if [[ ! -d "$bindings_dir" || -f "$bindings_dir/SpookyCoreFFI.swift" ]]; then
         return 1
     fi
 
@@ -119,7 +139,46 @@ has_all_binding_shards() {
         fi
     done
 
+    local swift_count=0
+    local swift_file
+
+    for swift_file in "$bindings_dir"/*.swift; do
+        [[ -e "$swift_file" || -L "$swift_file" ]] || continue
+        swift_count=$((swift_count + 1))
+    done
+
+    if [[ "$swift_count" -ne 16 ]]; then
+        return 1
+    fi
+
     return 0
+}
+
+# 按固定顺序计算全部生成产物的联合 SHA-256，任一产物缺失或被篡改均可检出。
+compute_generated_outputs_hash() {
+    local output_files=(
+        "Generated/SpookyCallback/spooky-callback"
+        "Generated/SpookyCoreFFI.xcframework/Info.plist"
+        "Generated/SpookyCoreFFI.xcframework/$slice/Headers/spooky_ffiFFI.h"
+        "Generated/SpookyCoreFFI.xcframework/$slice/Headers/module.modulemap"
+    )
+    local shard_index
+    local shard_name
+
+    for ((shard_index = 0; shard_index < 16; shard_index++)); do
+        printf -v shard_name 'Generated/SpookyCoreBindings/SpookyCoreFFI_%02d.swift' "$shard_index"
+        output_files+=("$shard_name")
+    done
+
+    local file
+
+    for file in "${output_files[@]}"; do
+        if [[ ! -f "$file" ]]; then
+            return 1
+        fi
+    done
+
+    shasum -a 256 "${output_files[@]}" | shasum -a 256 | awk '{print $1}'
 }
 
 callback_dst="$project_root/Generated/SpookyCallback/spooky-callback"
@@ -148,7 +207,43 @@ info_plist="$xcframework_dir/Info.plist"
 profile_file="$project_root/Generated/.profile"
 expected_profile="$profile-$slice"
 
-# CI 精确命中缓存时核对构建配置标记后直接复用预编译产物，跳过 Cargo 构建与 uniffi-bindgen。
+# 汇总影响 uniffi-bindgen 工具与生成链路、分片及静态库后处理的全部输入摘要。
+rustc_version_info="$(rustc -vV)"
+swiftc_version_info="$(xcrun swiftc --version)"
+bindgen_files=(Cargo.toml Cargo.lock)
+
+while IFS= read -r file_path; do
+    [[ -n "$file_path" ]] && bindgen_files+=("$file_path")
+done < <(
+    find crates/uniffi-bindgen -type f \
+        \( -name 'Cargo.toml' -o -path 'crates/uniffi-bindgen/src/*.rs' \) \
+        | LC_ALL=C sort
+)
+
+expected_bindgen_hash="$(
+    {
+        printf '%s\n' "$rustc_version_info"
+        shasum -a 256 "${bindgen_files[@]}"
+    } | shasum -a 256 | awk '{print $1}'
+)"
+
+pipeline_hash="$(
+    {
+        printf 'profile=%s\nslice=%s\ndev_debug=%s\nbindgen=%s\nrustc=%s\nswiftc=%s\n' \
+            "$profile" \
+            "$slice" \
+            "${CARGO_PROFILE_DEV_DEBUG:-}" \
+            "$expected_bindgen_hash" \
+            "$rustc_version_info" \
+            "$swiftc_version_info"
+        shasum -a 256 \
+            scripts/rust/build-rust.sh \
+            scripts/bundle/run-slim-bundle.sh \
+            scripts/bundle/slim-bundle.swift
+    } | shasum -a 256 | awk '{print $1}'
+)"
+
+# CI 精确命中缓存时核对配置、生成链路、静态库与全部生成产物的完整摘要，一致才跳过重建。
 if [[ "${SPOOKY_RUST_PREBUILT:-0}" == "1" ]] \
     && [[ "$has_stale_slice" == false ]] \
     && [[ -x "$callback_dst" ]] \
@@ -157,9 +252,35 @@ if [[ "${SPOOKY_RUST_PREBUILT:-0}" == "1" ]] \
     && [[ -f "$header_file" ]] \
     && [[ -f "$modulemap_file" ]] \
     && has_all_binding_shards \
-    && [[ -f "$profile_file" ]] \
-    && [[ "$(cat "$profile_file")" == "$expected_profile" ]]; then
-    exit 0
+    && [[ -f "$profile_file" ]]; then
+    profile_stamp_line=""
+    IFS= read -r profile_stamp_line < "$profile_file" || true
+
+    stamped_profile=""
+    stamped_profile_pipeline=""
+    stamped_profile_lib=""
+    stamped_profile_outputs=""
+    extra_profile_field=""
+    read -r \
+        stamped_profile \
+        stamped_profile_pipeline \
+        stamped_profile_lib \
+        stamped_profile_outputs \
+        extra_profile_field \
+        <<< "$profile_stamp_line" || true
+
+    if [[ "$stamped_profile" == "$expected_profile" \
+        && "$stamped_profile_pipeline" == "$pipeline_hash" \
+        && -z "$extra_profile_field" ]]; then
+        current_xc_hash="$(shasum -a 256 "$xcframework_lib" | awk '{print $1}')"
+        current_outputs_hash="$(compute_generated_outputs_hash || true)"
+
+        if [[ -n "$current_outputs_hash" \
+            && "$stamped_profile_lib" == "$current_xc_hash" \
+            && "$stamped_profile_outputs" == "$current_outputs_hash" ]]; then
+            exit 0
+        fi
+    fi
 fi
 
 # 本机默认架构不传 --target，与 cargo test / clippy / uniffi-bindgen 共用 target/<profile> 目录。
@@ -182,49 +303,59 @@ lib_path="$target_profile_dir/libspooky_ffi.a"
 lib_stamp="$target_profile_dir/libspooky_ffi.a.stamp"
 callback_src="$target_profile_dir/spooky-callback"
 
-copy_if_changed "$callback_src" "$callback_dst"
-chmod 755 "$callback_dst"
-
-# 汇总影响绑定生成、分片与静态库后处理的全部输入摘要，避免本地修改脚本或工具后误跳过重建。
-expected_bindgen_hash="$(shasum -a 256 Cargo.lock crates/uniffi-bindgen/Cargo.toml crates/uniffi-bindgen/src/main.rs | shasum -a 256 | awk '{print $1}')"
-pipeline_hash="$(
-    {
-        printf 'profile=%s\nslice=%s\ndev_debug=%s\nbindgen=%s\n' \
-            "$profile" \
-            "$slice" \
-            "${CARGO_PROFILE_DEV_DEBUG:-}" \
-            "$expected_bindgen_hash"
-        shasum -a 256 \
-            scripts/rust/build-rust.sh \
-            scripts/bundle/run-slim-bundle.sh \
-            scripts/bundle/slim-bundle.swift
-    } | shasum -a 256 | awk '{print $1}'
-)"
-
-# 判定 XCFramework 中的静态库与绑定生成链路是否已与当前构建输出同步，通过摘要标记跳过重复后处理与绑定生成。
+# 判定回调二进制、XCFramework 静态库与全部生成产物是否已与当前构建输出同步，全部一致时跳过重复后处理与绑定生成。
 is_lib_current=false
 raw_lib_hash="$(shasum -a 256 "$lib_path" | awk '{print $1}')"
+current_xc_hash=""
+current_outputs_hash=""
 
 if [[ -f "$lib_stamp" && -f "$xcframework_lib" ]]; then
-    read -r stamped_raw_hash stamped_slimmed_hash stamped_pipeline_hash < "$lib_stamp" || true
-    current_xc_hash="$(shasum -a 256 "$xcframework_lib" | awk '{print $1}')"
+    lib_stamp_line=""
+    IFS= read -r lib_stamp_line < "$lib_stamp" || true
 
-    if [[ "$stamped_raw_hash" == "$raw_lib_hash" \
+    stamped_raw_hash=""
+    stamped_slimmed_hash=""
+    stamped_pipeline_hash=""
+    stamped_outputs_hash=""
+    extra_stamp_field=""
+    read -r \
+        stamped_raw_hash \
+        stamped_slimmed_hash \
+        stamped_pipeline_hash \
+        stamped_outputs_hash \
+        extra_stamp_field \
+        <<< "$lib_stamp_line" || true
+
+    current_xc_hash="$(shasum -a 256 "$xcframework_lib" | awk '{print $1}')"
+    current_outputs_hash="$(compute_generated_outputs_hash || true)"
+
+    if [[ -z "$extra_stamp_field" ]] \
+        && [[ -x "$callback_dst" ]] \
+        && cmp -s "$callback_src" "$callback_dst" \
+        && [[ "$stamped_raw_hash" == "$raw_lib_hash" \
         && "$stamped_slimmed_hash" == "$current_xc_hash" \
-        && "$stamped_pipeline_hash" == "$pipeline_hash" ]]; then
+        && "$stamped_pipeline_hash" == "$pipeline_hash" \
+        && -n "$current_outputs_hash" \
+        && "$stamped_outputs_hash" == "$current_outputs_hash" ]]; then
         is_lib_current=true
     fi
 fi
 
-# 若全部产物齐全、无旧架构残留、静态库与绑定生成链路输入均未变化，更新配置标记后直接跳过耗时的 uniffi-bindgen。
+# 若全部产物齐全、无旧架构残留、静态库与全部输出摘要均未变化，同步刷新配置标记后跳过 uniffi-bindgen。
 if [[ "$has_stale_slice" == false ]] \
+    && [[ -x "$callback_dst" ]] \
     && [[ -f "$info_plist" ]] \
     && [[ -f "$xcframework_lib" ]] \
     && [[ -f "$header_file" ]] \
     && [[ -f "$modulemap_file" ]] \
     && has_all_binding_shards \
     && [[ "$is_lib_current" == true ]]; then
-    printf '%s' "$expected_profile" > "$profile_file"
+    printf '%s %s %s %s\n' \
+        "$expected_profile" \
+        "$pipeline_hash" \
+        "$current_xc_hash" \
+        "$current_outputs_hash" \
+        > "$profile_file"
     exit 0
 fi
 
@@ -313,6 +444,7 @@ for existing_file in "$bindings_dir"/*.swift; do
     fi
 done
 
+copy_if_changed "$callback_src" "$callback_dst" "755"
 copy_if_changed "$staged_lib" "$xcframework_lib"
 copy_if_changed "$tmp_dir/spooky_ffiFFI.h" "$header_file"
 copy_if_changed "$tmp_dir/spooky_ffiFFI.modulemap" "$modulemap_file"
@@ -327,8 +459,19 @@ for entry in "$xcframework_dir"/*; do
     fi
 done
 
-# 5. 记录当前产物对应的摘要、生成链路摘要、构建配置与架构，供下一次跳过与预构建校验。
+# 5. 记录当前产物对应的全部输入与输出摘要、构建配置与架构，供下一次跳过与预构建校验。
+outputs_hash="$(compute_generated_outputs_hash)"
 slimmed_lib_hash="$(shasum -a 256 "$staged_lib" | awk '{print $1}')"
-printf '%s %s %s\n' "$raw_lib_hash" "$slimmed_lib_hash" "$pipeline_hash" > "$lib_stamp"
+printf '%s %s %s %s\n' \
+    "$raw_lib_hash" \
+    "$slimmed_lib_hash" \
+    "$pipeline_hash" \
+    "$outputs_hash" \
+    > "$lib_stamp"
 
-printf '%s' "$expected_profile" > "$profile_file"
+printf '%s %s %s %s\n' \
+    "$expected_profile" \
+    "$pipeline_hash" \
+    "$slimmed_lib_hash" \
+    "$outputs_hash" \
+    > "$profile_file"

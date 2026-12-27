@@ -41,9 +41,11 @@ public enum WorkingCopyListMode: Int, Sendable, Equatable, Hashable {
     ///   - repository: 显示的仓库。
     ///   - persistence: 保存偏好的持久化端口。
     public static func store(_ mode: Self, for repository: RepositoryLocation, persistence: any PersistencePort) {
-        var modes = persistence.integerDictionary(forKey: repositoryStorageKey) ?? [:]
-        modes[repository.displayPath] = mode.rawValue
-        persistence.set(modes, forKey: repositoryStorageKey)
+        persistence.setIntegerDictionaryEntry(
+            mode.rawValue,
+            forEntry: repository.displayPath,
+            inKey: repositoryStorageKey
+        )
     }
 }
 

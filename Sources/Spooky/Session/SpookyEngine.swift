@@ -170,11 +170,22 @@ final class SpookyEngine {
     }
 
     /// 在偏好重置或清空后，统一从底层存储重新加载全部跨平台引擎与状态存储。
-    func reloadAfterPreferencesReset() {
+    func reloadAfterPreferencesReset(keepingData: Bool = true) {
         settings.reload()
         appSettings.reload()
         bookmarks.reload()
         core.worktrees.reload()
+
+        if bookmarks.items.isEmpty {
+            core.worktrees.reset()
+        }
+
+        if keepingData {
+            core.activities.reloadPersisted()
+        } else {
+            core.activities.clearPersisted()
+        }
+
         userProfiles.reload()
         toolbarButtons.reload()
         themes.reload()

@@ -21,7 +21,8 @@ use crate::hosting::{
 use crate::runtime::{self, CancelToken};
 
 use super::ports::{
-    CoreEngineEvent, EngineEventBus, PersistencePort, SecretStoreError, SecretStorePort,
+    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, DecodedLoad,
+    EngineEventBus, PersistencePort, RawDataEntry, SecretStoreError, SecretStorePort,
 };
 use super::wire::{generate_uuid_v4_upper, serde_opt_apple_date, uuid_eq_ignore_ascii_case};
 
@@ -429,6 +430,91 @@ impl HostingAccount {
     }
 }
 
+/// 判定持久化凭据修订号是否为初始默认值 `0`，未发生轮换时省略该 JSON 字段以保持旧版字节兼容。
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+/// 托管账号磁盘持久化线格式：与 `HostingAccount` 序列化字段完全一致，额外携带跨实例 `credentialRevision`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedHostingAccount {
+    /// 账号稳定大写 UUID。
+    id: String,
+
+    /// 账号所属的托管实例。
+    #[serde(
+        serialize_with = "serialize_instance",
+        deserialize_with = "deserialize_instance"
+    )]
+    instance: HostingInstance,
+
+    /// 托管服务用户名。
+    username: String,
+
+    /// 用户显示名；未设置时为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+
+    /// 账号认证方式。
+    #[serde(
+        serialize_with = "serialize_authentication",
+        deserialize_with = "deserialize_authentication"
+    )]
+    authentication: HostingAuthentication,
+
+    /// 令牌已被拒绝、过期或撤销，需要重新认证。
+    #[serde(default)]
+    needs_reauthentication: bool,
+
+    /// 跨实例凭据轮换单调修订号；旧版 JSON 缺省解码为 `0`。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    credential_revision: u64,
+}
+
+impl PersistedHostingAccount {
+    /// 从公开账号模型与凭据修订号构造持久化记录。
+    fn from_account(account: HostingAccount, credential_revision: u64) -> Self {
+        Self {
+            id: account.id,
+            instance: account.instance,
+            username: account.username,
+            name: account.name,
+            authentication: account.authentication,
+            needs_reauthentication: account.needs_reauthentication,
+            credential_revision,
+        }
+    }
+
+    /// 转换为公开领域模型 `HostingAccount`。
+    fn to_account(&self) -> HostingAccount {
+        HostingAccount {
+            id: self.id.clone(),
+            instance: self.instance.clone(),
+            username: self.username.clone(),
+            name: self.name.clone(),
+            authentication: self.authentication,
+            needs_reauthentication: self.needs_reauthentication,
+        }
+    }
+}
+
+/// 三态解码持久化账号列表：严格区分键缺失、合法记录与损坏或未来不兼容格式。
+fn decode_persisted_records(entry: RawDataEntry<'_>) -> DecodedLoad<Vec<PersistedHostingAccount>> {
+    match entry {
+        RawDataEntry::Missing => DecodedLoad::Missing,
+
+        RawDataEntry::Unusable => DecodedLoad::Corrupted,
+
+        RawDataEntry::Bytes(bytes) => {
+            match serde_json::from_slice::<Vec<PersistedHostingAccount>>(bytes) {
+                Ok(records) => DecodedLoad::Valid(records),
+                Err(_) => DecodedLoad::Corrupted,
+            }
+        }
+    }
+}
+
 /// Keychain 中保存的 `OAuthToken` JSON 线格式，时间戳对齐 Swift `JSONEncoder` 默认 `Date` 格式。
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -492,6 +578,9 @@ struct AccountsState {
     /// 按添加先后排列的已登录账号列表。
     items: Vec<HostingAccount>,
 
+    /// 各账号最近一次观察到的持久化凭据修订号，键为大写规范账号 ID。
+    persisted_revisions: HashMap<String, u64>,
+
     /// 本次会话中被 Git 拒绝过令牌的账号 ID（大写规范形式）。
     git_rejected_accounts: HashSet<String>,
 
@@ -518,6 +607,11 @@ impl AccountsState {
         self.credential_versions.get(key).copied().unwrap_or(0)
     }
 
+    /// 返回指定规范账号键最近同步到的持久化凭据修订号；未知账号默认为 `0`。
+    fn persisted_revision(&self, key: &str) -> u64 {
+        self.persisted_revisions.get(key).copied().unwrap_or(0)
+    }
+
     /// 推进指定规范账号键的凭据代次，使此前读取旧凭据的请求失去登记与写回资格。
     fn bump_credential_version(&mut self, key: &str) {
         let next = self.allocate_generation();
@@ -531,47 +625,98 @@ impl AccountsState {
             .any(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
     }
 
-    /// 用持久化中的最新账号列表同步内存镜像，并为已删除或身份变更的账号推进凭据代次、清理失效续期槽与拒绝集合。
-    fn sync_items(&mut self, next: Vec<HostingAccount>) -> bool {
-        if self.items == next {
-            return false;
+    /// 用持久化中的最新记录同步内存镜像与跨实例凭据修订号；
+    /// 若账号元数据、存在性或 `credential_revision` 发生变化则推进本地代次、清理失效续期槽与拒签标记，
+    /// 并返回 `(列表是否发生变化, 需失效本地钥匙串缓存的 (service, account) 列表)`。
+    fn sync_records(
+        &mut self,
+        records: Vec<PersistedHostingAccount>,
+    ) -> (bool, Vec<(String, String)>) {
+        let next_items: Vec<HostingAccount> = records
+            .iter()
+            .map(PersistedHostingAccount::to_account)
+            .collect();
+        let next_revisions: HashMap<String, u64> = records
+            .iter()
+            .map(|record| (record.id.to_ascii_uppercase(), record.credential_revision))
+            .collect();
+
+        let items_changed = self.items != next_items;
+        let revisions_changed = self.persisted_revisions != next_revisions;
+
+        if !items_changed && !revisions_changed {
+            return (false, Vec::new());
         }
 
-        let previous_by_id: HashMap<String, HostingAccount> = self
+        let previous_by_id: HashMap<String, (HostingAccount, u64)> = self
             .items
             .iter()
-            .map(|item| (item.id.to_ascii_uppercase(), item.clone()))
+            .map(|item| {
+                let id = item.id.to_ascii_uppercase();
+                let rev = self.persisted_revisions.get(&id).copied().unwrap_or(0);
+                (id, (item.clone(), rev))
+            })
             .collect();
 
-        self.items = next;
-
-        let active_by_id: HashMap<String, HostingAccount> = self
-            .items
+        let active_by_id: HashMap<String, (HostingAccount, u64)> = records
             .iter()
-            .map(|item| (item.id.to_ascii_uppercase(), item.clone()))
+            .map(|record| {
+                (
+                    record.id.to_ascii_uppercase(),
+                    (record.to_account(), record.credential_revision),
+                )
+            })
             .collect();
 
-        // 对被删除或认证方式、实例发生变化的账号推进代次并废弃旧续期槽。
-        for (id, prev) in &previous_by_id {
-            let invalidated = match active_by_id.get(id) {
-                None => true,
-                Some(curr) => {
-                    curr.authentication != prev.authentication
+        let mut stale_cache_keys = Vec::new();
+        let prev_rejected_len = self.git_rejected_accounts.len();
+
+        // 对被删除、身份或认证方式变化以及跨实例修订号前进的账号推进代次、废弃旧续期槽并清理缓存与拒签标记。
+        for (id, (prev, prev_rev)) in &previous_by_id {
+            let (invalidated, reauthenticated) = match active_by_id.get(id) {
+                None => (true, false),
+
+                Some((curr, curr_rev)) => {
+                    let changed = curr.authentication != prev.authentication
                         || curr.instance != prev.instance
                         || curr.username != prev.username
+                        || curr_rev != prev_rev;
+                    let cleared_reauth =
+                        prev.needs_reauthentication && !curr.needs_reauthentication;
+
+                    if changed && curr.instance != prev.instance {
+                        stale_cache_keys.push((curr.keychain_service(), curr.id.clone()));
+                    }
+
+                    (changed, cleared_reauth)
                 }
             };
 
             if invalidated {
                 self.bump_credential_version(id);
                 self.renewals.remove(id);
+                self.git_rejected_accounts.remove(id);
+                stale_cache_keys.push((prev.keychain_service(), prev.id.clone()));
+            } else if reauthenticated {
+                self.git_rejected_accounts.remove(id);
             }
         }
 
+        // 新增账号同样使可能存在的负缓存条目失效，确保立即穿透读取真实钥匙串。
+        for (id, (curr, _)) in &active_by_id {
+            if !previous_by_id.contains_key(id) {
+                stale_cache_keys.push((curr.keychain_service(), curr.id.clone()));
+            }
+        }
+
+        self.items = next_items;
+        self.persisted_revisions = next_revisions;
         self.git_rejected_accounts
             .retain(|id| active_by_id.contains_key(id));
         self.renewals.retain(|id, _| active_by_id.contains_key(id));
-        true
+
+        let rejected_changed = self.git_rejected_accounts.len() != prev_rejected_len;
+        (items_changed || rejected_changed, stale_cache_keys)
     }
 }
 
@@ -644,7 +789,22 @@ impl HostingAccountsEngine {
         clock: ClockFn,
         event_bus: Option<Arc<EngineEventBus>>,
     ) -> Self {
-        let loaded = Self::decode_from(persistence.as_ref());
+        let (items, persisted_revisions) = match Self::load_persisted_records(persistence.as_ref())
+        {
+            DecodedLoad::Valid(records) => {
+                let items = records
+                    .iter()
+                    .map(PersistedHostingAccount::to_account)
+                    .collect();
+                let revisions = records
+                    .iter()
+                    .map(|record| (record.id.to_ascii_uppercase(), record.credential_revision))
+                    .collect();
+                (items, revisions)
+            }
+
+            DecodedLoad::Missing | DecodedLoad::Corrupted => (Vec::new(), HashMap::new()),
+        };
 
         Self {
             persistence,
@@ -656,7 +816,8 @@ impl HostingAccountsEngine {
             on_changed: Mutex::new(None),
             credential_write_lock: Mutex::new(()),
             state: Arc::new(Mutex::new(AccountsState {
-                items: loaded,
+                items,
+                persisted_revisions,
                 git_rejected_accounts: HashSet::new(),
                 renewals: HashMap::new(),
                 credential_versions: HashMap::new(),
@@ -678,40 +839,30 @@ impl HostingAccountsEngine {
         &self.runtime
     }
 
-    /// 返回当前全部已登录账号列表拷贝。
+    /// 返回当前全部已登录账号列表拷贝（读取前同步跨实例磁盘变更）。
     pub fn items(&self) -> Vec<HostingAccount> {
-        self.state
-            .lock()
-            .expect("hosting accounts lock poisoned")
-            .items
-            .clone()
+        self.sync_and_notify_if_changed()
     }
 
-    /// 按标识查找账号（不区分 UUID 大小写）。
+    /// 按标识查找账号（不区分 UUID 大小写，读取前同步跨实例磁盘变更）。
     pub fn account(&self, account_id: &str) -> Option<HostingAccount> {
-        self.state
-            .lock()
-            .expect("hosting accounts lock poisoned")
-            .items
-            .iter()
+        self.sync_and_notify_if_changed()
+            .into_iter()
             .find(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
-            .cloned()
     }
 
-    /// 返回属于指定托管实例的全部账号。
+    /// 返回属于指定托管实例的全部账号（读取前同步跨实例磁盘变更）。
     pub fn accounts_on(&self, instance: &HostingInstance) -> Vec<HostingAccount> {
-        self.state
-            .lock()
-            .expect("hosting accounts lock poisoned")
-            .items
-            .iter()
+        self.sync_and_notify_if_changed()
+            .into_iter()
             .filter(|item| &item.instance == instance)
-            .cloned()
             .collect()
     }
 
     /// 返回当前被 Git 拒绝过令牌的账号 ID 集合。
     pub fn git_rejected_accounts(&self) -> HashSet<String> {
+        let _ = self.sync_and_notify_if_changed();
+
         self.state
             .lock()
             .expect("hosting accounts lock poisoned")
@@ -721,6 +872,7 @@ impl HostingAccountsEngine {
 
     /// 判断指定账号在本会话中是否曾被 Git 拒绝令牌。
     pub fn is_git_token_rejected(&self, account_id: &str) -> bool {
+        let _ = self.sync_and_notify_if_changed();
         let key = account_id.to_ascii_uppercase();
 
         self.state
@@ -730,7 +882,7 @@ impl HostingAccountsEngine {
             .contains(&key)
     }
 
-    /// 保存校验过的令牌原文：先写 `SecretStorePort`，失败直接返回错误且账号列表与续期表保持不变。
+    /// 保存校验过的令牌原文：在存储锁内原子写入钥匙串与账号记录，磁盘失败时立即回滚钥匙串。
     pub fn save_token(
         &self,
         user: &HostingUser,
@@ -738,79 +890,13 @@ impl HostingAccountsEngine {
         authentication: HostingAuthentication,
         token: &str,
     ) -> Result<HostingAccount, SecretStoreError> {
-        let account = {
-            let _write_guard = self
-                .credential_write_lock
-                .lock()
-                .expect("credential write lock poisoned");
-
-            let existing_id = {
-                let guard = self.state.lock().expect("hosting accounts lock poisoned");
-
-                guard
-                    .items
-                    .iter()
-                    .find(|item| &item.instance == instance && item.username == user.username)
-                    .map(|item| item.id.clone())
-            };
-
-            let account = HostingAccount {
-                id: existing_id.unwrap_or_else(generate_uuid_v4_upper),
-                instance: instance.clone(),
-                username: user.username.clone(),
-                name: user.name.clone(),
-                authentication,
-                needs_reauthentication: false,
-            };
-
-            // 必须先成功写入安全凭据存储，写入失败时不得改动账号列表或正在进行的续期状态。
-            self.secrets
-                .set_password(token, &account.keychain_service(), &account.id)?;
-
-            let key = account.id.to_ascii_uppercase();
-            let mut superseded_secret: Option<(String, String)> = None;
-
-            {
-                let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
-
-                self.persistence.update_data(Self::KEY, &mut |current| {
-                    let mut latest = Self::decode_slice(current);
-
-                    if let Some(existing) = latest.iter_mut().find(|item| {
-                        uuid_eq_ignore_ascii_case(&item.id, &account.id)
-                            || (item.instance == account.instance
-                                && item.username == account.username)
-                    }) {
-                        if !uuid_eq_ignore_ascii_case(&existing.id, &account.id) {
-                            superseded_secret =
-                                Some((existing.keychain_service(), existing.id.clone()));
-                        }
-
-                        *existing = account.clone();
-                    } else {
-                        latest.push(account.clone());
-                    }
-
-                    guard.sync_items(latest.clone());
-
-                    // 新凭据已生效，推进代次并废弃旧凭据发起的在途续期。
-                    guard.bump_credential_version(&key);
-                    guard.renewals.remove(&key);
-                    guard.git_rejected_accounts.remove(&key);
-
-                    serde_json::to_vec(&latest).ok()
-                });
-            }
-
-            if let Some((old_service, old_id)) = superseded_secret {
-                self.secrets.remove_password(&old_service, &old_id);
-            }
-
-            account
-        };
-
-        self.notify_changed();
-        Ok(account)
+        self.save_token_internal(user, instance, authentication, token, None)
+            .map_err(|err| match err {
+                HostingAccountSaveError::SecretStore(secret_err) => secret_err,
+                HostingAccountSaveError::Hosting(_) | HostingAccountSaveError::ExistingAccount => {
+                    SecretStoreError::Exit(-1)
+                }
+            })
     }
 
     /// 保存 OAuth 令牌结构：编码为 Swift 兼容 `OAuthToken` JSON 后存入安全凭据存储。
@@ -825,90 +911,376 @@ impl HostingAccountsEngine {
         self.save_token(user, instance, authentication, &encoded)
     }
 
-    /// 移除指定账号、删除其安全凭据，并废弃该账号正在进行的续期任务。
-    pub fn remove(&self, account_id: &str) {
-        let changed = {
+    /// 在跨实例存储写锁内原子完成认证校验、稳定 ID 决策、钥匙串写入与事务回滚。
+    fn save_token_internal(
+        &self,
+        user: &HostingUser,
+        instance: &HostingInstance,
+        authentication: HostingAuthentication,
+        token: &str,
+        auth_check: Option<Option<&str>>,
+    ) -> Result<HostingAccount, HostingAccountSaveError> {
+        let (account, stale_cache_keys) = {
             let _write_guard = self
                 .credential_write_lock
                 .lock()
                 .expect("credential write lock poisoned");
 
-            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
-            let mut removed_account: Option<HostingAccount> = None;
-            let mut synced_changes = false;
+            let mut save_error: Option<HostingAccountSaveError> = None;
+            let mut written_secret: Option<(String, String, Option<String>)> = None;
+            let mut saved_account: Option<HostingAccount> = None;
+            let mut final_records: Option<Vec<PersistedHostingAccount>> = None;
 
-            self.persistence.update_data(Self::KEY, &mut |current| {
-                let mut latest = Self::decode_slice(current);
+            let status = self
+                .persistence
+                .try_update_data(Self::KEY, true, &mut |entry| {
+                    let mut records = match decode_persisted_records(entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => return DataMutationDecision::ProtectCorrupted,
+                    };
 
-                if let Some(pos) = latest
-                    .iter()
-                    .position(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
-                {
-                    let account = latest.remove(pos);
-                    let key = account.id.to_ascii_uppercase();
-                    removed_account = Some(account);
+                    let (target_pos, resolved_id, existing_rev) =
+                        match Self::resolve_save_target(&records, user, instance, auth_check) {
+                            Ok(target) => target,
+                            Err(err) => {
+                                save_error = Some(err);
+                                return DataMutationDecision::Unchanged;
+                            }
+                        };
 
-                    guard.sync_items(latest.clone());
+                    let account = HostingAccount {
+                        id: resolved_id,
+                        instance: instance.clone(),
+                        username: user.username.clone(),
+                        name: user.name.clone(),
+                        authentication,
+                        needs_reauthentication: false,
+                    };
 
-                    // 推进代次并废弃在途续期，确保删除前读取旧凭据的请求无法再登记或写回。
-                    guard.bump_credential_version(&key);
-                    guard.renewals.remove(&key);
-                    guard.git_rejected_accounts.remove(&key);
-                    synced_changes = true;
-                    serde_json::to_vec(&latest).ok()
-                } else {
-                    synced_changes = guard.sync_items(latest);
-                    None
+                    let next_revision = existing_rev.saturating_add(1);
+                    let service = account.keychain_service();
+
+                    // 写入新令牌前显式失效进程内缓存，确保回滚基准读自真实钥匙串而非陈旧缓存。
+                    self.secrets
+                        .invalidate_cached_password(&service, &account.id);
+                    let previous_secret = self.secrets.password(&service, &account.id);
+
+                    if let Err(secret_err) = self.secrets.set_password(token, &service, &account.id)
+                    {
+                        save_error = Some(HostingAccountSaveError::SecretStore(secret_err));
+                        return DataMutationDecision::Unchanged;
+                    }
+
+                    written_secret = Some((service, account.id.clone(), previous_secret));
+
+                    let persisted =
+                        PersistedHostingAccount::from_account(account.clone(), next_revision);
+
+                    if let Some(pos) = target_pos {
+                        records[pos] = persisted;
+                    } else {
+                        records.push(persisted);
+                    }
+
+                    let Ok(encoded) = serde_json::to_vec(&records) else {
+                        save_error = Some(HostingAccountSaveError::SecretStore(
+                            SecretStoreError::UnsupportedItem,
+                        ));
+                        return DataMutationDecision::Unchanged;
+                    };
+
+                    saved_account = Some(account);
+                    final_records = Some(records);
+                    DataMutationDecision::Write(encoded)
+                });
+
+            if status != DataUpdateStatus::Persisted {
+                self.rollback_written_secret(written_secret.take());
+
+                if let Some(err) = save_error {
+                    return Err(err);
                 }
-            });
 
-            if let Some(account) = removed_account {
-                self.secrets
-                    .remove_password(&account.keychain_service(), &account.id);
+                return Err(HostingAccountSaveError::SecretStore(
+                    SecretStoreError::Exit(-1),
+                ));
             }
 
-            synced_changes
+            let account = saved_account.expect("persisted save must produce account");
+
+            let stale = {
+                let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+                let stale = if let Some(records) = final_records {
+                    guard.sync_records(records).1
+                } else {
+                    Vec::new()
+                };
+
+                // 新凭据已生效，推进代次并废弃旧凭据发起的在途续期。
+                let key = account.id.to_ascii_uppercase();
+                guard.bump_credential_version(&key);
+                guard.renewals.remove(&key);
+                guard.git_rejected_accounts.remove(&key);
+                stale
+            };
+
+            (account, stale)
         };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
+        self.notify_changed();
+        Ok(account)
+    }
+
+    /// 持久化写盘未提交成功时恢复或清理先前写入钥匙串的凭据。
+    fn rollback_written_secret(&self, written_secret: Option<(String, String, Option<String>)>) {
+        let Some((service, id, previous_secret)) = written_secret else {
+            return;
+        };
+
+        match previous_secret {
+            Some(prev) => {
+                let _ = self.secrets.set_password(&prev, &service, &id);
+            }
+
+            None => {
+                self.secrets.remove_password(&service, &id);
+            }
+        }
+    }
+
+    /// 供认证服务在保持原子校验语义的前提下保存已编码的 OAuth 令牌。
+    fn save_oauth_token_checked(
+        &self,
+        user: &HostingUser,
+        instance: &HostingInstance,
+        authentication: HostingAuthentication,
+        token: &OAuthToken,
+        reauthenticating_id: Option<&str>,
+    ) -> Result<HostingAccount, HostingAccountSaveError> {
+        let encoded = encode_oauth_token(token)
+            .map_err(|_| HostingAccountSaveError::SecretStore(SecretStoreError::UnsupportedItem))?;
+
+        self.save_token_internal(
+            user,
+            instance,
+            authentication,
+            &encoded,
+            Some(reauthenticating_id),
+        )
+    }
+
+    /// 在磁盘最新记录上完成账号保存前的重认证 / 重名校验，并决定复用既有稳定 ID 还是生成新 ID。
+    fn resolve_save_target(
+        records: &[PersistedHostingAccount],
+        user: &HostingUser,
+        instance: &HostingInstance,
+        auth_check: Option<Option<&str>>,
+    ) -> Result<(Option<usize>, String, u64), HostingAccountSaveError> {
+        match auth_check {
+            None => {
+                if let Some((pos, existing)) = records
+                    .iter()
+                    .enumerate()
+                    .find(|(_, item)| &item.instance == instance && item.username == user.username)
+                {
+                    Ok((Some(pos), existing.id.clone(), existing.credential_revision))
+                } else {
+                    Ok((None, generate_uuid_v4_upper(), 0))
+                }
+            }
+
+            Some(Some(reauth_id)) => {
+                if let Some((pos, target)) = records
+                    .iter()
+                    .enumerate()
+                    .find(|(_, item)| uuid_eq_ignore_ascii_case(&item.id, reauth_id))
+                {
+                    if target.username != user.username || target.instance != *instance {
+                        return Err(HostingAccountSaveError::Hosting(
+                            HostingError::DifferentUser(user.username.clone()),
+                        ));
+                    }
+
+                    return Ok((Some(pos), target.id.clone(), target.credential_revision));
+                }
+
+                // 若原重认证目标已被其他实例删除，但磁盘仍存在同实例同名账号，则按新增判重拒绝覆盖。
+                if records
+                    .iter()
+                    .any(|item| &item.instance == instance && item.username == user.username)
+                {
+                    return Err(HostingAccountSaveError::ExistingAccount);
+                }
+
+                Ok((None, generate_uuid_v4_upper(), 0))
+            }
+
+            Some(None) => {
+                if records
+                    .iter()
+                    .any(|item| &item.instance == instance && item.username == user.username)
+                {
+                    return Err(HostingAccountSaveError::ExistingAccount);
+                }
+
+                Ok((None, generate_uuid_v4_upper(), 0))
+            }
+        }
+    }
+
+    /// 移除指定账号、删除其安全凭据，并废弃该账号正在进行的续期任务。
+    pub fn remove(&self, account_id: &str) {
+        let (changed, slot_to_cancel, stale_cache_keys) = {
+            let _write_guard = self
+                .credential_write_lock
+                .lock()
+                .expect("credential write lock poisoned");
+
+            let mut latest_records: Option<Vec<PersistedHostingAccount>> = None;
+            let mut removed_account: Option<HostingAccount> = None;
+
+            let status = self
+                .persistence
+                .try_update_data(Self::KEY, true, &mut |entry| {
+                    let mut records = match decode_persisted_records(entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => return DataMutationDecision::ProtectCorrupted,
+                    };
+
+                    if let Some(pos) = records
+                        .iter()
+                        .position(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+                    {
+                        let removed = records.remove(pos).to_account();
+
+                        let Ok(encoded) = serde_json::to_vec(&records) else {
+                            return DataMutationDecision::Unchanged;
+                        };
+
+                        removed_account = Some(removed);
+                        latest_records = Some(records);
+                        DataMutationDecision::Write(encoded)
+                    } else {
+                        latest_records = Some(records);
+                        DataMutationDecision::Unchanged
+                    }
+                });
+
+            match status {
+                DataUpdateStatus::Persisted => {
+                    if let Some(account) = removed_account.as_ref() {
+                        self.secrets
+                            .remove_password(&account.keychain_service(), &account.id);
+                    }
+
+                    let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+                    let cancelled_slot = removed_account.as_ref().and_then(|account| {
+                        guard.renewals.remove(&account.id.to_ascii_uppercase())
+                    });
+
+                    let stale = if let Some(records) = latest_records {
+                        guard.sync_records(records).1
+                    } else {
+                        Vec::new()
+                    };
+
+                    if let Some(account) = removed_account.as_ref() {
+                        let key = account.id.to_ascii_uppercase();
+
+                        // 推进代次并废弃在途续期，确保删除前读取旧凭据的请求无法再登记或写回。
+                        guard.bump_credential_version(&key);
+                        guard.renewals.remove(&key);
+                        guard.git_rejected_accounts.remove(&key);
+                    }
+
+                    (true, cancelled_slot, stale)
+                }
+
+                DataUpdateStatus::Unchanged => {
+                    let (changed, stale) = if let Some(records) = latest_records {
+                        let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+                        guard.sync_records(records)
+                    } else {
+                        (false, Vec::new())
+                    };
+
+                    (changed, None, stale)
+                }
+
+                DataUpdateStatus::Protected | DataUpdateStatus::WriteFailed => {
+                    (false, None, Vec::new())
+                }
+            }
+        };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
+
+        if let Some(slot) = slot_to_cancel {
+            slot.renewal_cancel.cancel();
+        }
 
         if changed {
             self.notify_changed();
         }
     }
 
-    /// 标记指定账号需要重新认证并持久化；已标记或账号不存在时不做改动。
+    /// 标记指定账号需要重新认证并持久化；已标记、账号不存在或存储损坏时不做改动。
     pub fn mark_needs_reauthentication(&self, account_id: &str) {
-        let changed = {
+        let (changed, stale_cache_keys) = {
             let _write_guard = self
                 .credential_write_lock
                 .lock()
                 .expect("credential write lock poisoned");
 
-            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
-            let mut updated = false;
+            let mut latest_records: Option<Vec<PersistedHostingAccount>> = None;
 
-            self.persistence.update_data(Self::KEY, &mut |current| {
-                let mut latest = Self::decode_slice(current);
+            let status = self
+                .persistence
+                .try_update_data(Self::KEY, true, &mut |entry| {
+                    let mut records = match decode_persisted_records(entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => return DataMutationDecision::ProtectCorrupted,
+                    };
 
-                if let Some(account) = latest
-                    .iter_mut()
-                    .find(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
-                    && !account.needs_reauthentication
-                {
-                    account.needs_reauthentication = true;
-                    guard.sync_items(latest.clone());
-                    updated = true;
-                    serde_json::to_vec(&latest).ok()
-                } else {
-                    if guard.sync_items(latest) {
-                        updated = true;
+                    if let Some(record) = records
+                        .iter_mut()
+                        .find(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+                        && !record.needs_reauthentication
+                    {
+                        record.needs_reauthentication = true;
+
+                        let Ok(encoded) = serde_json::to_vec(&records) else {
+                            return DataMutationDecision::Unchanged;
+                        };
+
+                        latest_records = Some(records);
+                        DataMutationDecision::Write(encoded)
+                    } else {
+                        latest_records = Some(records);
+                        DataMutationDecision::Unchanged
                     }
+                });
 
-                    None
+            match status {
+                DataUpdateStatus::Persisted | DataUpdateStatus::Unchanged => {
+                    if let Some(records) = latest_records {
+                        let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+                        guard.sync_records(records)
+                    } else {
+                        (false, Vec::new())
+                    }
                 }
-            });
 
-            updated
+                DataUpdateStatus::Protected | DataUpdateStatus::WriteFailed => (false, Vec::new()),
+            }
         };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
 
         if changed {
             self.notify_changed();
@@ -930,21 +1302,47 @@ impl HostingAccountsEngine {
         }
     }
 
-    /// 从持久化端口重新加载账号列表；内容发生变化时广播变更事件并刷新作用域。
+    /// 从持久化端口重新加载账号列表；存储损坏时保护内存镜像不被清空，变化时广播变更事件并刷新作用域。
     pub fn reload(&self) -> Vec<HostingAccount> {
-        let next = Self::decode_from(self.persistence.as_ref());
+        self.sync_and_notify_if_changed()
+    }
 
-        let (changed, snapshot) = {
-            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
-            let changed = guard.sync_items(next);
-            (changed, guard.items.clone())
-        };
+    /// 同步磁盘持久化变更，并在可见列表变化时触发变更通知。
+    fn sync_and_notify_if_changed(&self) -> Vec<HostingAccount> {
+        let (changed, snapshot) = self.sync_from_persistence();
 
         if changed {
             self.notify_changed();
         }
 
         snapshot
+    }
+
+    /// 在释放 `state` 锁之后批量使进程内钥匙串缓存失效。
+    fn invalidate_secret_caches(&self, keys: &[(String, String)]) {
+        for (service, account_id) in keys {
+            self.secrets.invalidate_cached_password(service, account_id);
+        }
+    }
+
+    /// 从持久化端口读取最新持久化记录并按三态规则同步内存态；损坏时保持现有内存镜像不变。
+    fn sync_from_persistence(&self) -> (bool, Vec<HostingAccount>) {
+        let loaded = Self::load_persisted_records(self.persistence.as_ref());
+
+        let (changed, snapshot, stale_cache_keys) = {
+            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+            let (changed, stale) = match loaded {
+                DecodedLoad::Valid(records) => guard.sync_records(records),
+                DecodedLoad::Missing => guard.sync_records(Vec::new()),
+                DecodedLoad::Corrupted => (false, Vec::new()),
+            };
+
+            (changed, guard.items.clone(), stale)
+        };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
+        (changed, snapshot)
     }
 
     /// 异步读取账号当前可用访问令牌；即将过期且含刷新令牌时同账号串行续期并轮换写回。
@@ -964,190 +1362,74 @@ impl HostingAccountsEngine {
                     return Err(HostingError::Cancelled);
                 }
 
-                enum TokenLookup {
-                    Join(RenewalSlot),
-                    Account {
-                        account: HostingAccount,
-                        observed_version: u64,
-                    },
-                    Missing,
-                }
+                // 读取账号前先按文件指纹同步磁盘最新变更（未改盘时命中持久化内存缓存零开销）。
+                let _ = engine.sync_and_notify_if_changed();
 
-                // 在单次临界区内同步检查在途续期槽、读取账号快照并捕获当前凭据代次。
-                let lookup = {
-                    let guard = engine.state.lock().expect("hosting accounts lock poisoned");
+                let (account, observed_version, observed_persisted_revision) =
+                    match engine.lookup_account_or_slot(&account_id, &key) {
+                        TokenLookup::Join(slot) => {
+                            return await_renewal_slot(&engine.state, key, slot, cancel).await;
+                        }
 
-                    if let Some(slot) = guard.renewals.get(&key) {
-                        slot.active_waiters.fetch_add(1, Ordering::AcqRel);
-                        TokenLookup::Join(slot.clone())
-                    } else if let Some(account) = guard
-                        .items
-                        .iter()
-                        .find(|item| uuid_eq_ignore_ascii_case(&item.id, &account_id))
-                        .cloned()
-                    {
+                        TokenLookup::Missing => return Ok(None),
+
                         TokenLookup::Account {
                             account,
-                            observed_version: guard.credential_version(&key),
-                        }
-                    } else {
-                        TokenLookup::Missing
-                    }
-                };
-
-                let (account, observed_version) = match lookup {
-                    TokenLookup::Join(slot) => {
-                        return await_renewal_slot(&engine.state, key, slot, cancel).await;
-                    }
-
-                    TokenLookup::Missing => return Ok(None),
-
-                    TokenLookup::Account {
-                        account,
-                        observed_version,
-                    } => (account, observed_version),
-                };
-
-                let Some(stored) = engine
-                    .secrets
-                    .password(&account.keychain_service(), &account.id)
-                else {
-                    // 读取钥匙串期间若账号凭据被重新写入，重试一次以读取新凭据。
-                    let should_retry = {
-                        let guard = engine.state.lock().expect("hosting accounts lock poisoned");
-
-                        guard.has_account(&account_id)
-                            && guard.credential_version(&key) != observed_version
+                            observed_version,
+                            observed_persisted_revision,
+                        } => (account, observed_version, observed_persisted_revision),
                     };
 
-                    if should_retry {
-                        continue;
-                    }
-
-                    return Ok(None);
-                };
-
-                // 若读取钥匙串期间账号已被移除或凭据被替换，丢弃旧快照并按最新状态处理。
-                enum PostReadStatus {
-                    Valid,
-                    Removed,
-                    Retry,
-                }
-
-                let post_read = {
-                    let guard = engine.state.lock().expect("hosting accounts lock poisoned");
-
-                    if !guard.has_account(&account_id) {
-                        PostReadStatus::Removed
-                    } else if guard.credential_version(&key) != observed_version {
-                        PostReadStatus::Retry
-                    } else {
-                        PostReadStatus::Valid
-                    }
-                };
-
-                match post_read {
-                    PostReadStatus::Valid => {}
-                    PostReadStatus::Removed => return Ok(None),
-                    PostReadStatus::Retry => continue,
-                }
-
-                let token = match account.authentication {
-                    HostingAuthentication::PersonalAccessToken => return Ok(Some(stored)),
-
-                    HostingAuthentication::OAuth => match decode_oauth_token(&stored) {
-                        Ok(parsed) => parsed,
-
-                        // GitHub OAuth 兼容旧版直接保存在钥匙串中的纯文本令牌。
-                        Err(_) => return Ok(Some(stored)),
-                    },
-
-                    HostingAuthentication::Password => match decode_oauth_token(&stored) {
-                        Ok(parsed) => parsed,
-
-                        // GitLab 密码登录令牌无法解码 JSON 时视为损坏，返回 None。
-                        Err(_) => return Ok(None),
-                    },
-                };
+                let observed_secret =
+                    match engine.read_and_validate_secret(&account, &key, observed_version) {
+                        SecretReadStatus::Valid(secret) => secret,
+                        SecretReadStatus::Missing => return Ok(None),
+                        SecretReadStatus::Retry => continue,
+                    };
 
                 let now = (engine.clock)();
 
-                if !token.needs_refresh_at(now) {
-                    return Ok(Some(token.access_token));
+                match evaluate_stored_token(account.authentication, observed_secret, now) {
+                    TokenEval::Usable(access_token) => return Ok(Some(access_token)),
+                    TokenEval::Invalid => return Ok(None),
+                    TokenEval::NeedsRefresh(_) => {}
                 }
 
-                let Some(refresh_token) = token.refresh_token.clone() else {
-                    return Ok(Some(token.access_token));
+                // 准备发起网络续期前显式失效进程内钥匙串缓存并重读，避免他例刚轮换后仍误用过期缓存发起续期。
+                engine
+                    .secrets
+                    .invalidate_cached_password(&account.keychain_service(), &account.id);
+
+                let fresh_secret =
+                    match engine.read_and_validate_secret(&account, &key, observed_version) {
+                        SecretReadStatus::Valid(secret) => secret,
+                        SecretReadStatus::Missing => return Ok(None),
+                        SecretReadStatus::Retry => continue,
+                    };
+
+                let recheck_now = (engine.clock)();
+
+                let refresh_token = match evaluate_stored_token(
+                    account.authentication,
+                    fresh_secret.clone(),
+                    recheck_now,
+                ) {
+                    TokenEval::Usable(access_token) => return Ok(Some(access_token)),
+                    TokenEval::Invalid => return Ok(None),
+                    TokenEval::NeedsRefresh(refresh) => refresh,
                 };
 
-                enum SlotAcquisition {
-                    Removed,
-                    Retry,
-                    Join(RenewalSlot),
-                    Leader {
-                        slot: RenewalSlot,
-                        tx: watch::Sender<Option<Result<Option<String>, HostingError>>>,
-                    },
-                }
-
-                let acquisition = {
-                    let mut guard = engine.state.lock().expect("hosting accounts lock poisoned");
-
-                    // 登记前复核账号存在性与凭据代次，阻断删除或重认证前的旧读取进入续期。
-                    if !guard.has_account(&account_id) {
-                        SlotAcquisition::Removed
-                    } else if guard.credential_version(&key) != observed_version {
-                        SlotAcquisition::Retry
-                    } else if let Some(slot) = guard.renewals.get(&key) {
-                        // 二次检查避免读取凭据期间已有并发调用方抢先登记了续期槽。
-                        slot.active_waiters.fetch_add(1, Ordering::AcqRel);
-                        SlotAcquisition::Join(slot.clone())
-                    } else {
-                        let generation = guard.allocate_generation();
-                        let (tx, rx) = watch::channel(None);
-                        let slot = RenewalSlot {
-                            generation,
-                            rx,
-                            active_waiters: Arc::new(AtomicUsize::new(1)),
-                            renewal_cancel: CancelToken::new(),
-                        };
-
-                        guard.renewals.insert(key.clone(), slot.clone());
-                        SlotAcquisition::Leader { slot, tx }
-                    }
-                };
-
-                let slot = match acquisition {
+                let slot = match engine.acquire_or_spawn_renewal(
+                    &account,
+                    &key,
+                    observed_version,
+                    observed_persisted_revision,
+                    fresh_secret,
+                    refresh_token,
+                ) {
                     SlotAcquisition::Removed => return Ok(None),
-
                     SlotAcquisition::Retry => continue,
-
-                    SlotAcquisition::Join(slot) => slot,
-
-                    SlotAcquisition::Leader { slot, tx } => {
-                        let engine_for_task = Arc::clone(&engine);
-                        let account_for_task = account.clone();
-                        let key_for_task = key.clone();
-                        let generation = slot.generation;
-                        let renewal_cancel = slot.renewal_cancel.clone();
-
-                        runtime::spawn(async move {
-                            let outcome = engine_for_task
-                                .run_renewal(
-                                    account_for_task,
-                                    key_for_task,
-                                    refresh_token,
-                                    generation,
-                                    observed_version,
-                                    renewal_cancel,
-                                )
-                                .await;
-
-                            let _ = tx.send(Some(outcome));
-                        });
-
-                        slot
-                    }
+                    SlotAcquisition::Slot(slot) => slot,
                 };
 
                 return await_renewal_slot(&engine.state, key, slot, cancel).await;
@@ -1155,37 +1437,209 @@ impl HostingAccountsEngine {
         })
     }
 
-    /// 为指定账号创建 `HostingClient`；账号不存在或钥匙串中缺少令牌时返回 `None`。
-    pub fn client_for_account(self: &Arc<Self>, account_id: &str) -> Option<HostingClient> {
-        let account = self.account(account_id)?;
-        let stored = self
+    /// 在单次临界区内同步检查在途续期槽、读取账号快照并捕获当前凭据代次与持久化修订号。
+    fn lookup_account_or_slot(&self, account_id: &str, key: &str) -> TokenLookup {
+        let guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+        if let Some(slot) = guard.renewals.get(key) {
+            slot.active_waiters.fetch_add(1, Ordering::AcqRel);
+            return TokenLookup::Join(slot.clone());
+        }
+
+        if let Some(account) = guard
+            .items
+            .iter()
+            .find(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+            .cloned()
+        {
+            return TokenLookup::Account {
+                account,
+                observed_version: guard.credential_version(key),
+                observed_persisted_revision: guard.persisted_revision(key),
+            };
+        }
+
+        TokenLookup::Missing
+    }
+
+    /// 从钥匙串读取凭据后立即核对持久化最新账号记录与代次，防止跨实例切换认证方式时误把 OAuth JSON 当令牌返回。
+    fn read_and_validate_secret(
+        &self,
+        account: &HostingAccount,
+        key: &str,
+        observed_version: u64,
+    ) -> SecretReadStatus {
+        let secret = self
             .secrets
-            .password(&account.keychain_service(), &account.id)?;
+            .password(&account.keychain_service(), &account.id);
 
-        match account.authentication {
-            HostingAuthentication::PersonalAccessToken => Some(HostingClient::with_static_token(
-                account.instance,
-                stored,
-                Arc::clone(&self.runtime),
-            )),
+        // 若本地记录仍为 PAT 但钥匙串已出现 OAuth JSON，先失效缓存再同步持久化，关闭原子重命名窗口的泄露风险。
+        let suspicious_pat_oauth_json = account.authentication
+            == HostingAuthentication::PersonalAccessToken
+            && secret.as_deref().is_some_and(is_encoded_oauth_token_json);
 
-            HostingAuthentication::OAuth | HostingAuthentication::Password => {
-                let provider = Arc::new(AccountTokenProvider {
-                    engine: Arc::clone(self),
-                    account_id: account.id,
+        if suspicious_pat_oauth_json {
+            self.secrets
+                .invalidate_cached_password(&account.keychain_service(), &account.id);
+        }
+
+        // 读钥匙串之后立即同步持久化，确保认证方式切换或修订号推进反映到当前代次。
+        let _ = self.sync_and_notify_if_changed();
+
+        let guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+        let Some(latest_account) = guard.items.iter().find(|item| item.id == account.id) else {
+            return SecretReadStatus::Missing;
+        };
+
+        if suspicious_pat_oauth_json
+            && latest_account.authentication != HostingAuthentication::PersonalAccessToken
+        {
+            return SecretReadStatus::Retry;
+        }
+
+        if guard.credential_version(key) != observed_version {
+            return SecretReadStatus::Retry;
+        }
+
+        match secret {
+            Some(value) => SecretReadStatus::Valid(value),
+            None => SecretReadStatus::Missing,
+        }
+    }
+
+    /// 核对持久化与代次一致后加入已有续期槽，或登记新槽并派发后台续期任务。
+    fn acquire_or_spawn_renewal(
+        self: &Arc<Self>,
+        account: &HostingAccount,
+        key: &str,
+        observed_version: u64,
+        observed_persisted_revision: u64,
+        observed_secret: String,
+        refresh_token: String,
+    ) -> SlotAcquisition {
+        let _ = self.sync_and_notify_if_changed();
+
+        enum PendingSpawn {
+            Removed,
+            Retry,
+            Join(RenewalSlot),
+            Leader {
+                slot: RenewalSlot,
+                tx: watch::Sender<Option<Result<Option<String>, HostingError>>>,
+            },
+        }
+
+        let decision = {
+            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+            if !guard.has_account(&account.id) {
+                PendingSpawn::Removed
+            } else if guard.credential_version(key) != observed_version {
+                PendingSpawn::Retry
+            } else if let Some(slot) = guard.renewals.get(key) {
+                slot.active_waiters.fetch_add(1, Ordering::AcqRel);
+                PendingSpawn::Join(slot.clone())
+            } else {
+                let generation = guard.allocate_generation();
+                let (tx, rx) = watch::channel(None);
+                let slot = RenewalSlot {
+                    generation,
+                    rx,
+                    active_waiters: Arc::new(AtomicUsize::new(1)),
+                    renewal_cancel: CancelToken::new(),
+                };
+
+                guard.renewals.insert(key.to_owned(), slot.clone());
+                PendingSpawn::Leader { slot, tx }
+            }
+        };
+
+        match decision {
+            PendingSpawn::Removed => SlotAcquisition::Removed,
+            PendingSpawn::Retry => SlotAcquisition::Retry,
+            PendingSpawn::Join(slot) => SlotAcquisition::Slot(slot),
+
+            PendingSpawn::Leader { slot, tx } => {
+                let engine_for_task = Arc::clone(self);
+                let account_for_task = account.clone();
+                let key_for_task = key.to_owned();
+                let generation = slot.generation;
+                let renewal_cancel = slot.renewal_cancel.clone();
+
+                runtime::spawn(async move {
+                    let outcome = engine_for_task
+                        .run_renewal(
+                            account_for_task,
+                            key_for_task,
+                            refresh_token,
+                            generation,
+                            observed_version,
+                            observed_persisted_revision,
+                            observed_secret,
+                            renewal_cancel,
+                        )
+                        .await;
+
+                    let _ = tx.send(Some(outcome));
                 });
 
-                Some(HostingClient::new(
-                    account.instance,
-                    account.authentication,
-                    Arc::clone(&self.runtime),
-                    provider,
-                ))
+                SlotAcquisition::Slot(slot)
             }
         }
     }
 
-    /// 执行单次续期并在返回后严格核对代际、账号存在性与凭据代次，确保迟到旧请求不会污染新凭据。
+    /// 为指定账号创建 `HostingClient`；账号不存在、缺少凭据或凭据不可用时返回 `None`。
+    pub fn client_for_account(self: &Arc<Self>, account_id: &str) -> Option<HostingClient> {
+        let key = account_id.to_ascii_uppercase();
+
+        let account = loop {
+            let _ = self.sync_and_notify_if_changed();
+
+            // 仅读取账号快照与凭据代次，避免触碰在途续期槽的 `active_waiters` 引用计数。
+            let (account, observed_version) = {
+                let guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+                let account = guard
+                    .items
+                    .iter()
+                    .find(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+                    .cloned()?;
+
+                (account, guard.credential_version(&key))
+            };
+
+            match self.read_and_validate_secret(&account, &key, observed_version) {
+                SecretReadStatus::Retry => continue,
+                SecretReadStatus::Missing => return None,
+                SecretReadStatus::Valid(secret) => {
+                    if matches!(
+                        evaluate_stored_token(account.authentication, secret, (self.clock)()),
+                        TokenEval::Invalid
+                    ) {
+                        return None;
+                    }
+
+                    break account;
+                }
+            }
+        };
+
+        let provider = Arc::new(AccountTokenProvider {
+            engine: Arc::clone(self),
+            account_id: account.id,
+        });
+
+        Some(HostingClient::new(
+            account.instance,
+            account.authentication,
+            Arc::clone(&self.runtime),
+            provider,
+        ))
+    }
+
+    /// 执行单次续期并在跨实例目录锁内核对一致性条件，保护已轮换新令牌不因等待方取消而丢失，且落盘失败时不污染内存态。
+    #[allow(clippy::too_many_arguments)]
     async fn run_renewal(
         self: Arc<Self>,
         account: HostingAccount,
@@ -1193,125 +1647,266 @@ impl HostingAccountsEngine {
         refresh_token: String,
         generation: u64,
         expected_credential_version: u64,
+        observed_persisted_revision: u64,
+        observed_secret: String,
         cancel: CancelToken,
     ) -> Result<Option<String>, HostingError> {
         let renew_result = self
             .renewer
-            .renew(account.instance.clone(), refresh_token, cancel)
+            .renew(account.instance.clone(), refresh_token, cancel.clone())
             .await;
 
-        enum WritebackDisposition {
-            StaleKeepCurrent,
-            StaleRemoved,
-            Applied(Result<Option<String>, HostingError>, bool),
-        }
-
-        let disposition = {
+        let (disposition, should_notify, stale_cache_keys) = {
             let _write_guard = self
                 .credential_write_lock
                 .lock()
                 .expect("credential write lock poisoned");
 
-            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
-            let is_current_generation = guard
-                .renewals
-                .get(&key)
-                .is_some_and(|slot| slot.generation == generation);
-            let account_exists = guard.has_account(&account.id);
-            let version_matches = guard.credential_version(&key) == expected_credential_version;
+            let (pre_is_current_gen, pre_version_matches) = {
+                let guard = self.state.lock().expect("hosting accounts lock poisoned");
 
-            if !is_current_generation || !account_exists || !version_matches {
-                if is_current_generation {
+                (
+                    guard
+                        .renewals
+                        .get(&key)
+                        .is_some_and(|slot| slot.generation == generation),
+                    guard.credential_version(&key) == expected_credential_version,
+                )
+            };
+
+            let mut tx_ctx = RenewalTransactionContext {
+                latest_records: None,
+                disposition: None,
+                rotated_secret: false,
+                marked_reauth: false,
+            };
+
+            let status = self
+                .persistence
+                .try_update_data(Self::KEY, true, &mut |entry| {
+                    self.evaluate_renewal_in_transaction(
+                        entry,
+                        &account,
+                        pre_is_current_gen,
+                        pre_version_matches,
+                        observed_persisted_revision,
+                        &observed_secret,
+                        &renew_result,
+                        &cancel,
+                        &mut tx_ctx,
+                    )
+                });
+
+            let (metadata_changed, stale_cache_keys) = {
+                let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+                if guard
+                    .renewals
+                    .get(&key)
+                    .is_some_and(|slot| slot.generation == generation)
+                {
                     guard.renewals.remove(&key);
                 }
 
-                if account_exists {
-                    WritebackDisposition::StaleKeepCurrent
+                // 仅在持久化成功或无变更时同步内存表；写盘失败时禁止把未落盘的 `latest_records` 写进内存。
+                let (metadata_changed, stale) = if matches!(
+                    status,
+                    DataUpdateStatus::Persisted | DataUpdateStatus::Unchanged
+                ) && let Some(records) = tx_ctx.latest_records
+                {
+                    guard.sync_records(records)
                 } else {
-                    WritebackDisposition::StaleRemoved
+                    (false, Vec::new())
+                };
+
+                if tx_ctx.rotated_secret {
+                    // 新凭据已落盘钥匙串，推进代次使续期前读取旧令牌的迟到请求重读新凭据而非重复续期。
+                    guard.bump_credential_version(&key);
                 }
-            } else {
-                guard.renewals.remove(&key);
 
-                match renew_result {
-                    Ok(new_token) => match encode_oauth_token(&new_token) {
-                        Ok(encoded) => {
-                            if let Err(err) = self.secrets.set_password(
-                                &encoded,
-                                &account.keychain_service(),
-                                &account.id,
-                            ) {
-                                WritebackDisposition::Applied(
-                                    Err(HostingError::Incompatible(err.to_string())),
-                                    false,
-                                )
-                            } else {
-                                // 新凭据已落盘钥匙串，推进代次使续期前读取旧令牌的迟到请求重读新凭据而非重复续期。
-                                guard.bump_credential_version(&key);
-                                WritebackDisposition::Applied(
-                                    Ok(Some(new_token.access_token)),
-                                    false,
-                                )
-                            }
-                        }
+                (metadata_changed, stale)
+            };
 
-                        Err(err) => WritebackDisposition::Applied(
-                            Err(HostingError::Incompatible(err.to_string())),
-                            false,
-                        ),
-                    },
+            let final_disposition = match status {
+                DataUpdateStatus::Protected => WritebackDisposition::Applied(Err(
+                    HostingError::Incompatible("corrupted hosting accounts".to_owned()),
+                )),
 
-                    Err(HostingError::Unauthorized(message)) => {
-                        let mut marked = false;
+                DataUpdateStatus::WriteFailed if !tx_ctx.rotated_secret => match renew_result {
+                    Err(err) => WritebackDisposition::Applied(Err(err)),
+                    Ok(_) => WritebackDisposition::Applied(Err(HostingError::Incompatible(
+                        "failed to persist hosting accounts".to_owned(),
+                    ))),
+                },
 
-                        self.persistence.update_data(Self::KEY, &mut |current| {
-                            let mut latest = Self::decode_slice(current);
+                DataUpdateStatus::WriteFailed
+                | DataUpdateStatus::Persisted
+                | DataUpdateStatus::Unchanged => tx_ctx
+                    .disposition
+                    .unwrap_or(WritebackDisposition::StaleKeepCurrent),
+            };
 
-                            if let Some(target) = latest
-                                .iter_mut()
-                                .find(|item| uuid_eq_ignore_ascii_case(&item.id, &account.id))
-                                && !target.needs_reauthentication
-                            {
-                                target.needs_reauthentication = true;
-                                guard.sync_items(latest.clone());
-                                marked = true;
-                                serde_json::to_vec(&latest).ok()
-                            } else {
-                                if guard.sync_items(latest) {
-                                    marked = true;
-                                }
-
-                                None
-                            }
-                        });
-
-                        WritebackDisposition::Applied(
-                            Err(HostingError::Unauthorized(message)),
-                            marked,
-                        )
-                    }
-
-                    // 网络不可达或服务端临时异常等错误原样上抛，不标记需要重新认证。
-                    Err(err) => WritebackDisposition::Applied(Err(err), false),
-                }
-            }
+            let notify =
+                metadata_changed || (status == DataUpdateStatus::Persisted && tx_ctx.marked_reauth);
+            (final_disposition, notify, stale_cache_keys)
         };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
+
+        if should_notify {
+            self.notify_changed();
+        }
 
         match disposition {
             WritebackDisposition::StaleRemoved => Ok(None),
 
             WritebackDisposition::StaleKeepCurrent => {
-                self.token_for_account(&account.id, CancelToken::new())
-                    .await
+                self.token_for_account(&account.id, cancel).await
             }
 
-            WritebackDisposition::Applied(result, marked_reauth) => {
-                if marked_reauth {
-                    self.notify_changed();
+            WritebackDisposition::Applied(result) => result,
+        }
+    }
+
+    /// 在 `try_update_data` 持久化写锁事务内校验凭据不变量并决策钥匙串与磁盘账号记录更新。
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_renewal_in_transaction(
+        &self,
+        entry: RawDataEntry<'_>,
+        account: &HostingAccount,
+        pre_is_current_gen: bool,
+        pre_version_matches: bool,
+        observed_persisted_revision: u64,
+        observed_secret: &str,
+        renew_result: &Result<OAuthToken, HostingError>,
+        cancel: &CancelToken,
+        tx_ctx: &mut RenewalTransactionContext,
+    ) -> DataMutationDecision {
+        let mut records = match decode_persisted_records(entry) {
+            DecodedLoad::Missing => Vec::new(),
+            DecodedLoad::Valid(records) => records,
+            DecodedLoad::Corrupted => return DataMutationDecision::ProtectCorrupted,
+        };
+
+        let Some(pos) = records
+            .iter()
+            .position(|item| uuid_eq_ignore_ascii_case(&item.id, &account.id))
+        else {
+            tx_ctx.latest_records = Some(records);
+            tx_ctx.disposition = Some(WritebackDisposition::StaleRemoved);
+            return DataMutationDecision::Unchanged;
+        };
+
+        let target = &records[pos];
+        let metadata_matches = target.authentication == account.authentication
+            && target.instance == account.instance
+            && target.username == account.username;
+        let revision_matches = target.credential_revision == observed_persisted_revision;
+
+        // 核对真实钥匙串值前先显式使进程内缓存失效，防止命中陈旧缓存覆盖他例新轮换的令牌。
+        let service = account.keychain_service();
+        self.secrets
+            .invalidate_cached_password(&service, &account.id);
+        let secret_matches =
+            self.secrets.password(&service, &account.id).as_deref() == Some(observed_secret);
+
+        let credential_invariant_holds =
+            pre_version_matches && metadata_matches && revision_matches && secret_matches;
+
+        if !credential_invariant_holds {
+            tx_ctx.latest_records = Some(records);
+            tx_ctx.disposition = Some(WritebackDisposition::StaleKeepCurrent);
+            return DataMutationDecision::Unchanged;
+        }
+
+        match renew_result {
+            // 服务端已轮换出新刷新令牌时，即使最后等待方在写回前取消退出，也必须落盘保活新令牌。
+            Ok(new_token) => {
+                self.apply_rotated_token_in_tx(account, pos, new_token, records, tx_ctx)
+            }
+
+            Err(HostingError::Unauthorized(message)) => {
+                if !pre_is_current_gen || cancel.is_cancelled() {
+                    tx_ctx.latest_records = Some(records);
+                    tx_ctx.disposition =
+                        Some(WritebackDisposition::Applied(Err(HostingError::Cancelled)));
+                    return DataMutationDecision::Unchanged;
                 }
 
-                result
+                if !records[pos].needs_reauthentication {
+                    records[pos].needs_reauthentication = true;
+
+                    if let Ok(bytes) = serde_json::to_vec(&records) {
+                        tx_ctx.marked_reauth = true;
+                        tx_ctx.latest_records = Some(records);
+                        tx_ctx.disposition = Some(WritebackDisposition::Applied(Err(
+                            HostingError::Unauthorized(message.clone()),
+                        )));
+                        return DataMutationDecision::Write(bytes);
+                    }
+                }
+
+                tx_ctx.latest_records = Some(records);
+                tx_ctx.disposition = Some(WritebackDisposition::Applied(Err(
+                    HostingError::Unauthorized(message.clone()),
+                )));
+                DataMutationDecision::Unchanged
             }
+
+            // 网络不可达或服务端临时异常等错误原样上抛，不标记需要重新认证。
+            Err(err) => {
+                tx_ctx.latest_records = Some(records);
+                tx_ctx.disposition = Some(WritebackDisposition::Applied(Err(err.clone())));
+                DataMutationDecision::Unchanged
+            }
+        }
+    }
+
+    /// 在事务内编码并写入轮换后的新 OAuth 令牌，重置重认证标志并推进持久化修订号。
+    fn apply_rotated_token_in_tx(
+        &self,
+        account: &HostingAccount,
+        pos: usize,
+        new_token: &OAuthToken,
+        mut records: Vec<PersistedHostingAccount>,
+        tx_ctx: &mut RenewalTransactionContext,
+    ) -> DataMutationDecision {
+        let encoded = match encode_oauth_token(new_token) {
+            Ok(encoded) => encoded,
+
+            Err(err) => {
+                tx_ctx.latest_records = Some(records);
+                tx_ctx.disposition = Some(WritebackDisposition::Applied(Err(
+                    HostingError::Incompatible(err.to_string()),
+                )));
+                return DataMutationDecision::Unchanged;
+            }
+        };
+
+        if let Err(err) =
+            self.secrets
+                .set_password(&encoded, &account.keychain_service(), &account.id)
+        {
+            tx_ctx.latest_records = Some(records);
+            tx_ctx.disposition = Some(WritebackDisposition::Applied(Err(
+                HostingError::Incompatible(err.to_string()),
+            )));
+            return DataMutationDecision::Unchanged;
+        }
+
+        tx_ctx.rotated_secret = true;
+        records[pos].needs_reauthentication = false;
+        records[pos].credential_revision = records[pos].credential_revision.saturating_add(1);
+        tx_ctx.disposition = Some(WritebackDisposition::Applied(Ok(Some(
+            new_token.access_token.clone(),
+        ))));
+
+        if let Ok(bytes) = serde_json::to_vec(&records) {
+            tx_ctx.latest_records = Some(records);
+            DataMutationDecision::Write(bytes)
+        } else {
+            tx_ctx.latest_records = Some(records);
+            DataMutationDecision::Unchanged
         }
     }
 
@@ -1331,16 +1926,22 @@ impl HostingAccountsEngine {
         }
     }
 
-    /// 从持久化端口解码账号数组。
-    fn decode_from(persistence: &dyn PersistencePort) -> Vec<HostingAccount> {
-        Self::decode_slice(persistence.data(Self::KEY).as_deref())
-    }
+    /// 从持久化端口按纯只读三态规则加载账号记录列表，绝不触发写锁或目录预建。
+    fn load_persisted_records(
+        persistence: &dyn PersistencePort,
+    ) -> DecodedLoad<Vec<PersistedHostingAccount>> {
+        match persistence.data_load_state(Self::KEY) {
+            DataLoadState::Missing => DecodedLoad::Missing,
 
-    /// 从原始 JSON 字节切片解码账号数组。
-    fn decode_slice(bytes: Option<&[u8]>) -> Vec<HostingAccount> {
-        bytes
-            .and_then(|raw| serde_json::from_slice::<Vec<HostingAccount>>(raw).ok())
-            .unwrap_or_default()
+            DataLoadState::Bytes(bytes) => {
+                match serde_json::from_slice::<Vec<PersistedHostingAccount>>(&bytes) {
+                    Ok(records) => DecodedLoad::Valid(records),
+                    Err(_) => DecodedLoad::Corrupted,
+                }
+            }
+
+            DataLoadState::Unusable => DecodedLoad::Corrupted,
+        }
     }
 }
 
@@ -1567,7 +2168,6 @@ impl HostingAccountAuthService {
             return Err(HostingAccountSaveError::Hosting(HostingError::Cancelled));
         }
 
-        let reauthenticating = reauthenticating_id.and_then(|id| self.accounts.account(id));
         let client = HostingClient::with_static_token(
             instance.clone(),
             token.to_owned(),
@@ -1580,17 +2180,13 @@ impl HostingAccountAuthService {
             return Err(HostingAccountSaveError::Hosting(HostingError::Cancelled));
         }
 
-        let current_items = self.accounts.items();
-        Self::require_savable(&user, &instance, reauthenticating.as_ref(), &current_items)?;
-
-        let saved = self.accounts.save_token(
+        self.accounts.save_token_internal(
             &user,
             &instance,
             HostingAuthentication::PersonalAccessToken,
             token,
-        )?;
-
-        Ok(saved)
+            Some(reauthenticating_id),
+        )
     }
 
     /// 使用私有部署 GitLab 用户名与密码换取 OAuth 令牌，校验用户后保存；密码绝不落盘或入日志。
@@ -1606,7 +2202,6 @@ impl HostingAccountAuthService {
             return Err(HostingAccountSaveError::Hosting(HostingError::Cancelled));
         }
 
-        let reauthenticating = reauthenticating_id.and_then(|id| self.accounts.account(id));
         let runtime = Arc::clone(self.accounts.runtime());
 
         let token = GitLabPasswordGrant::new(instance.clone(), Arc::clone(runtime.transport()))
@@ -1625,17 +2220,13 @@ impl HostingAccountAuthService {
             return Err(HostingAccountSaveError::Hosting(HostingError::Cancelled));
         }
 
-        let current_items = self.accounts.items();
-        Self::require_savable(&user, &instance, reauthenticating.as_ref(), &current_items)?;
-
-        let saved = self.accounts.save_oauth_token(
+        self.accounts.save_oauth_token_checked(
             &user,
             &instance,
             HostingAuthentication::Password,
             &token,
-        )?;
-
-        Ok(saved)
+            reauthenticating_id,
+        )
     }
 
     /// 启动 GitHub Device Flow 申请一次性设备验证码。
@@ -1663,7 +2254,6 @@ impl HostingAccountAuthService {
             return Err(HostingAccountSaveError::Hosting(HostingError::Cancelled));
         }
 
-        let reauthenticating = reauthenticating_id.and_then(|id| self.accounts.account(id));
         let runtime = Arc::clone(self.accounts.runtime());
         let resolved_sleeper = sleeper.unwrap_or_else(|| Arc::new(TokioDeviceFlowSleeper));
 
@@ -1687,17 +2277,143 @@ impl HostingAccountAuthService {
             return Err(HostingAccountSaveError::Hosting(HostingError::Cancelled));
         }
 
-        let current_items = self.accounts.items();
-        Self::require_savable(&user, &instance, reauthenticating.as_ref(), &current_items)?;
-
-        let saved = self.accounts.save_oauth_token(
+        self.accounts.save_oauth_token_checked(
             &user,
             &instance,
             HostingAuthentication::OAuth,
             &token,
-        )?;
+            reauthenticating_id,
+        )
+    }
+}
 
-        Ok(saved)
+/// 账号或续期槽查找结果。
+enum TokenLookup {
+    /// 复用已经在途的共享续期槽。
+    Join(RenewalSlot),
+
+    /// 命中账号记录及捕获的代次与修订号快照。
+    Account {
+        /// 当前账号快照。
+        account: HostingAccount,
+
+        /// 捕获的凭据代次。
+        observed_version: u64,
+
+        /// 捕获的持久化修订号。
+        observed_persisted_revision: u64,
+    },
+
+    /// 账号不存在。
+    Missing,
+}
+
+/// 钥匙串凭据读取与持久化同步后的有效性状态。
+enum SecretReadStatus {
+    /// 账号有效且代次一致，成功读到原始凭据文本。
+    Valid(String),
+
+    /// 账号已删除或钥匙串条目缺失。
+    Missing,
+
+    /// 读取期间凭据代次已变更，需要重新按最新账号状态重试。
+    Retry,
+}
+
+/// 读取到钥匙串文本后的令牌评估结果。
+enum TokenEval {
+    /// 令牌可直接用作访问令牌。
+    Usable(String),
+
+    /// 令牌损坏或无效，无法使用。
+    Invalid,
+
+    /// 令牌已接近或超过有效期且含刷新令牌，需要走续期流程。
+    NeedsRefresh(String),
+}
+
+/// 续期槽登记决策。
+enum SlotAcquisition {
+    /// 账号已被删除。
+    Removed,
+
+    /// 登记前代次变化，需重头重试。
+    Retry,
+
+    /// 成功加入或建立续期槽。
+    Slot(RenewalSlot),
+}
+
+/// 续期写回后的最终处置结果。
+enum WritebackDisposition {
+    /// 与并发修改冲突或非当前有效状态，需重读最新令牌。
+    StaleKeepCurrent,
+
+    /// 账号已被删除。
+    StaleRemoved,
+
+    /// 已生成本次调用的最终返回结果。
+    Applied(Result<Option<String>, HostingError>),
+}
+
+/// 持久化写锁事务内收集的续期写回上下文。
+struct RenewalTransactionContext {
+    /// 最新账号记录列表（仅当持久化成功或无变更时同步进内存）。
+    latest_records: Option<Vec<PersistedHostingAccount>>,
+
+    /// 事务内决定的写回处置。
+    disposition: Option<WritebackDisposition>,
+
+    /// 是否已向钥匙串写入轮换后的新令牌。
+    rotated_secret: bool,
+
+    /// 是否在本轮标记了 `needs_reauthentication = true`。
+    marked_reauth: bool,
+}
+
+/// 判断从钥匙串读出的字符串是否符合编码后的 `OAuthToken` JSON 格式。
+fn is_encoded_oauth_token_json(secret: &str) -> bool {
+    secret.trim_start().starts_with('{') && decode_oauth_token(secret).is_ok()
+}
+
+/// 根据账号认证方式与当前时间评估从钥匙串读出的令牌内容。
+fn evaluate_stored_token(
+    authentication: HostingAuthentication,
+    observed_secret: String,
+    now_secs: f64,
+) -> TokenEval {
+    let token = match authentication {
+        HostingAuthentication::PersonalAccessToken => {
+            // 严禁把尚未切换完成的 OAuth JSON（内含 `refresh_token`）当作明文 PAT 返回。
+            if is_encoded_oauth_token_json(&observed_secret) {
+                return TokenEval::Invalid;
+            }
+
+            return TokenEval::Usable(observed_secret);
+        }
+
+        HostingAuthentication::OAuth => match decode_oauth_token(&observed_secret) {
+            Ok(parsed) => parsed,
+
+            // GitHub OAuth 兼容旧版直接保存在钥匙串中的纯文本令牌。
+            Err(_) => return TokenEval::Usable(observed_secret),
+        },
+
+        HostingAuthentication::Password => match decode_oauth_token(&observed_secret) {
+            Ok(parsed) => parsed,
+
+            // GitLab 密码登录令牌无法解码 JSON 时视为损坏，返回无效。
+            Err(_) => return TokenEval::Invalid,
+        },
+    };
+
+    if !token.needs_refresh_at(now_secs) {
+        return TokenEval::Usable(token.access_token);
+    }
+
+    match token.refresh_token {
+        Some(refresh_token) => TokenEval::NeedsRefresh(refresh_token),
+        None => TokenEval::Usable(token.access_token),
     }
 }
 

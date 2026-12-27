@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::references::worktrees::Worktree;
 use crate::runtime::{self, CancelToken};
 
-use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::ports::{
+    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, EngineEventBus,
+    PersistencePort, RawDataEntry,
+};
 use super::wire::{
     EngineRepositoryLocation, generate_uuid_v4_upper, natural_cmp, serde_opt_apple_date,
 };
@@ -166,31 +169,19 @@ impl BookmarkEngine {
     /// 书签 JSON 解码允许的最大容器嵌套深度（容纳 `MAX_FOLDER_DEPTH` 层文件夹及叶节点位置对象）。
     pub(crate) const MAX_BOOKMARK_JSON_DEPTH: usize = 512;
 
-    /// 读取保存的书签；还没有书签时一次性迁移旧版本的最近记录并删除旧键。
+    /// 读取保存的书签；仅当 `Self::KEY` 真正缺失时才尝试迁移旧版最近记录，旧数据损坏时保护原记录不覆盖不删旧键。
     pub fn new(
         persistence: Arc<dyn PersistencePort>,
         event_bus: Option<Arc<EngineEventBus>>,
     ) -> Self {
         let recents_cleared = persistence.date(Self::RECENTS_CLEARED_KEY);
 
-        let items = if let Some(data) = persistence.data(Self::KEY) {
-            decode_bookmarks_json(&data).unwrap_or_default()
-        } else {
-            let migrated: Vec<Bookmark> = Self::legacy_locations(persistence.as_ref())
-                .into_iter()
-                .map(Bookmark::repository)
-                .collect();
+        let items = match persistence.data_load_state(Self::KEY) {
+            DataLoadState::Bytes(data) => decode_bookmarks_json(&data).unwrap_or_default(),
 
-            let has_legacy_data = persistence.data(Self::LEGACY_KEY).is_some();
-            let has_legacy_paths = persistence.string_array(Self::LEGACY_PATHS_KEY).is_some();
+            DataLoadState::Unusable => Vec::new(),
 
-            if has_legacy_data || has_legacy_paths {
-                Self::write_items(persistence.as_ref(), &migrated);
-                persistence.remove_object(Self::LEGACY_KEY);
-                persistence.remove_object(Self::LEGACY_PATHS_KEY);
-            }
-
-            migrated
+            DataLoadState::Missing => Self::migrate_legacy_bookmarks(persistence.as_ref()),
         };
 
         Self {
@@ -203,6 +194,63 @@ impl BookmarkEngine {
                 directory_gone: HashSet::new(),
             }),
         }
+    }
+
+    /// 仅在 `Self::KEY` 缺失时检查并迁移旧版本最近仓库记录；任一解码失败或写入受阻时均不删旧键。
+    fn migrate_legacy_bookmarks(persistence: &dyn PersistencePort) -> Vec<Bookmark> {
+        let (migrated, has_legacy) = if let Some(data) = persistence.data(Self::LEGACY_KEY) {
+            let Ok(saved) = serde_json::from_slice::<Vec<EngineRepositoryLocation>>(&data) else {
+                // `LEGACY_KEY` 存在原始字节但解码失败时，绝不删除 `LEGACY_KEY` 也不覆盖 `Self::KEY`。
+                return Vec::new();
+            };
+
+            (saved.into_iter().map(Bookmark::repository).collect(), true)
+        } else if let Some(paths) = persistence.string_array(Self::LEGACY_PATHS_KEY) {
+            (
+                paths
+                    .into_iter()
+                    .map(|path| Bookmark::repository(EngineRepositoryLocation::local(path)))
+                    .collect(),
+                true,
+            )
+        } else {
+            (Vec::new(), false)
+        };
+
+        if !has_legacy {
+            return Vec::new();
+        }
+
+        let Ok(encoded) = serde_json::to_vec(&migrated) else {
+            return migrated;
+        };
+
+        let mut final_items = migrated;
+
+        let status = persistence.try_update_data(Self::KEY, false, &mut |entry| match entry {
+            RawDataEntry::Missing => DataMutationDecision::Write(encoded.clone()),
+
+            RawDataEntry::Bytes(concurrent_bytes) => {
+                if let Some(decoded) = decode_bookmarks_json(concurrent_bytes) {
+                    final_items = decoded;
+                    DataMutationDecision::Unchanged
+                } else {
+                    DataMutationDecision::ProtectCorrupted
+                }
+            }
+
+            RawDataEntry::Unusable => DataMutationDecision::ProtectCorrupted,
+        });
+
+        if matches!(
+            status,
+            DataUpdateStatus::Persisted | DataUpdateStatus::Unchanged
+        ) {
+            persistence.remove_object(Self::LEGACY_KEY);
+            persistence.remove_object(Self::LEGACY_PATHS_KEY);
+        }
+
+        final_items
     }
 
     /// 返回当前顶层书签列表拷贝。
@@ -267,17 +315,24 @@ impl BookmarkEngine {
             .recents_cleared
     }
 
-    /// 从持久化端口重新加载书签树与最近打开清空时刻，内容或失效集合变化时广播更新事件。
+    /// 从持久化端口重新加载书签树与最近打开清空时刻，损坏或不可用时保持现有列表不变，变化时广播更新事件。
     pub fn reload(&self) {
         let next_recents_cleared = self.persistence.date(Self::RECENTS_CLEARED_KEY);
-        let next_items = self
-            .persistence
-            .data(Self::KEY)
-            .and_then(|data| decode_bookmarks_json(&data))
-            .unwrap_or_default();
+        let load_state = self.persistence.data_load_state(Self::KEY);
 
         let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
+
+            let next_items = match load_state {
+                DataLoadState::Missing => Vec::new(),
+
+                DataLoadState::Bytes(data) => match decode_bookmarks_json(&data) {
+                    Some(decoded) => decoded,
+                    None => guard.items.clone(),
+                },
+
+                DataLoadState::Unusable => guard.items.clone(),
+            };
 
             let mut repos = Vec::new();
             collect_repositories(&next_items, &mut repos);
@@ -730,22 +785,6 @@ impl BookmarkEngine {
             .unwrap_or(true)
     }
 
-    /// 读取旧版本的最近仓库记录。
-    fn legacy_locations(persistence: &dyn PersistencePort) -> Vec<EngineRepositoryLocation> {
-        if let Some(data) = persistence.data(Self::LEGACY_KEY)
-            && let Ok(saved) = serde_json::from_slice::<Vec<EngineRepositoryLocation>>(&data)
-        {
-            return saved;
-        }
-
-        persistence
-            .string_array(Self::LEGACY_PATHS_KEY)
-            .unwrap_or_default()
-            .into_iter()
-            .map(EngineRepositoryLocation::local)
-            .collect()
-    }
-
     /// 在持锁状态下校验移动合法性。
     fn can_move_in(items: &[Bookmark], ids: &[String], into_folder: Option<&str>) -> bool {
         let Some(folder) = into_folder else {
@@ -813,7 +852,7 @@ impl BookmarkEngine {
         });
     }
 
-    /// 在持久化写锁内基于最新书签树执行变更，同步内存状态并清理已删除仓库的失效标记。
+    /// 在持久化写锁内基于最新书签树执行变更，同步内存状态并清理已删除仓库的失效标记；遇到损坏或不可用载荷时保护原磁盘数据不覆盖。
     fn update_items_locked<R>(
         &self,
         guard: &mut BookmarkState,
@@ -822,22 +861,62 @@ impl BookmarkEngine {
         let mut mutate = Some(mutate);
         let mut outcome: Option<R> = None;
 
-        self.persistence.update_data(Self::KEY, &mut |current| {
-            let mut latest = current.and_then(decode_bookmarks_json).unwrap_or_default();
+        let _ = self
+            .persistence
+            .try_update_data(Self::KEY, false, &mut |entry| {
+                let mutator = mutate.take().expect("bookmark mutator runs once");
 
-            let (value, changed) = mutate.take().expect("bookmark mutator runs once")(&mut latest);
-            outcome = Some(value);
+                match entry {
+                    RawDataEntry::Missing => {
+                        let mut latest = Vec::new();
+                        let (value, changed) = mutator(&mut latest);
+                        outcome = Some(value);
+                        Self::sync_and_prune_locked(guard, latest);
 
-            Self::sync_and_prune_locked(guard, latest);
+                        if changed {
+                            match serde_json::to_vec(&guard.items) {
+                                Ok(bytes) => DataMutationDecision::Write(bytes),
+                                Err(_) => DataMutationDecision::Unchanged,
+                            }
+                        } else {
+                            DataMutationDecision::Unchanged
+                        }
+                    }
 
-            if changed {
-                serde_json::to_vec(&guard.items).ok()
-            } else {
-                None
-            }
-        });
+                    RawDataEntry::Bytes(bytes) => {
+                        if let Some(mut latest) = decode_bookmarks_json(bytes) {
+                            let (value, changed) = mutator(&mut latest);
+                            outcome = Some(value);
+                            Self::sync_and_prune_locked(guard, latest);
 
-        outcome.expect("persistence update_data must invoke mutator")
+                            if changed {
+                                match serde_json::to_vec(&guard.items) {
+                                    Ok(encoded) => DataMutationDecision::Write(encoded),
+                                    Err(_) => DataMutationDecision::Unchanged,
+                                }
+                            } else {
+                                DataMutationDecision::Unchanged
+                            }
+                        } else {
+                            let mut memory_items = guard.items.clone();
+                            let (value, _) = mutator(&mut memory_items);
+                            outcome = Some(value);
+                            Self::sync_and_prune_locked(guard, memory_items);
+                            DataMutationDecision::ProtectCorrupted
+                        }
+                    }
+
+                    RawDataEntry::Unusable => {
+                        let mut memory_items = guard.items.clone();
+                        let (value, _) = mutator(&mut memory_items);
+                        outcome = Some(value);
+                        Self::sync_and_prune_locked(guard, memory_items);
+                        DataMutationDecision::ProtectCorrupted
+                    }
+                }
+            });
+
+        outcome.expect("persistence try_update_data must invoke mutator")
     }
 
     /// 将最新书签树同步到内存状态并裁剪已移除仓库的失效标记。
@@ -853,13 +932,6 @@ impl BookmarkEngine {
 
         guard.missing.retain(|loc| locations.contains(loc));
         guard.directory_gone.retain(|loc| locations.contains(loc));
-    }
-
-    /// 序列化整棵书签树并写入持久化端口。
-    fn write_items(persistence: &dyn PersistencePort, items: &[Bookmark]) {
-        if let Ok(bytes) = serde_json::to_vec(items) {
-            persistence.set_data(Self::KEY, bytes);
-        }
     }
 
     /// 向事件总线发出通知。
@@ -1001,7 +1073,7 @@ impl BookmarkWorktreesEngine {
 
     /// 记录书签展开或收起状态；未发生变化时不写持久化也不发事件。
     pub fn set_expanded(&self, id: &str, expanded: bool) {
-        let sorted = {
+        {
             let mut guard = self.state.lock().expect("worktrees lock poisoned");
 
             let changed = if expanded {
@@ -1013,14 +1085,15 @@ impl BookmarkWorktreesEngine {
             if !changed {
                 return;
             }
-
-            let mut sorted: Vec<String> = guard.expanded.iter().cloned().collect();
-            sorted.sort();
-            sorted
-        };
+        }
 
         self.persistence
-            .set_string_array(Self::EXPANDED_KEY, sorted);
+            .set_string_set_member(Self::EXPANDED_KEY, id, expanded);
+
+        if let Some(latest) = self.persistence.string_array(Self::EXPANDED_KEY) {
+            let mut guard = self.state.lock().expect("worktrees lock poisoned");
+            guard.expanded = latest.into_iter().collect();
+        }
 
         if let Some(bus) = &self.event_bus {
             bus.emit(CoreEngineEvent::WorktreeExpansionChanged);
@@ -1327,7 +1400,7 @@ pub(crate) fn json_nesting_depth_within(bytes: &[u8], limit: usize) -> bool {
     true
 }
 
-/// 在受控最大嵌套深度内解码书签树 JSON，突破 `serde_json` 默认 128 层限制同时避免栈溢出。
+/// 在受控最大嵌套深度内解码书签树 JSON 并校验文件夹嵌套深度上限，突破 `serde_json` 默认 128 层限制同时避免栈溢出。
 pub(crate) fn decode_bookmarks_json(bytes: &[u8]) -> Option<Vec<Bookmark>> {
     if !json_nesting_depth_within(bytes, BookmarkEngine::MAX_BOOKMARK_JSON_DEPTH) {
         return None;
@@ -1338,6 +1411,14 @@ pub(crate) fn decode_bookmarks_json(bytes: &[u8]) -> Option<Vec<Bookmark>> {
 
     let bookmarks = Vec::<Bookmark>::deserialize(&mut deserializer).ok()?;
     deserializer.end().ok()?;
+
+    if bookmarks
+        .iter()
+        .any(|item| subtree_folder_depth(item) > BookmarkEngine::MAX_FOLDER_DEPTH)
+    {
+        return None;
+    }
+
     Some(bookmarks)
 }
 

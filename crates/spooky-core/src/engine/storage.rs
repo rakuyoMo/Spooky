@@ -42,12 +42,11 @@ impl BranchArchivingEngine {
         persistence: &dyn PersistencePort,
         now_unix_secs: f64,
     ) {
-        let mut checks = persistence
-            .double_dictionary(Self::LAST_CHECK_KEY)
-            .unwrap_or_default();
-
-        checks.insert(repository.display_path(), now_unix_secs);
-        persistence.set_double_dictionary(Self::LAST_CHECK_KEY, checks);
+        persistence.set_double_dictionary_entry(
+            Self::LAST_CHECK_KEY,
+            &repository.display_path(),
+            Some(now_unix_secs),
+        );
     }
 
     /// 判断本地分支在 `now_unix_secs` 时是否早于 `stale_months` 个日历月之前；
@@ -147,14 +146,12 @@ impl RemoteFetchTimesEngine {
         at_unix_secs: f64,
         persistence: &dyn PersistencePort,
     ) {
-        let mut all = persistence
-            .nested_double_dictionary(Self::KEY)
-            .unwrap_or_default();
-        let display_path = repository.display_path();
-        let times = all.entry(display_path).or_default();
-
-        times.insert(remote.to_owned(), at_unix_secs);
-        persistence.set_nested_double_dictionary(Self::KEY, all);
+        persistence.set_nested_double_dictionary_entry(
+            Self::KEY,
+            &repository.display_path(),
+            remote,
+            Some(at_unix_secs),
+        );
     }
 
     /// 筛选本次检查已到期的远端名单；`ignore_interval` 为真时原样返回全部远端。

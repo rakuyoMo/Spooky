@@ -3,7 +3,9 @@ import Foundation
 import SpookyDomain
 import SpookyServices
 import SwiftUI
+import Synchronization
 import Testing
+import TestSupport
 
 @testable import Spooky
 @testable import SpookyMacAdapters
@@ -167,13 +169,15 @@ extension DeveloperMenuTests {
         )
 
         // 1. Reset User Defaults（keepingData: true）+ 引擎重载
-        DeveloperPreferences.removeValues(
-            in: domain,
-            of: defaults,
-            keepingData: true,
-            persistence: fileStore
+        #expect(
+            DeveloperPreferences.removeValues(
+                in: domain,
+                of: defaults,
+                keepingData: true,
+                persistence: fileStore
+            )
         )
-        engine.reloadAfterPreferencesReset()
+        engine.reloadAfterPreferencesReset(keepingData: true)
 
         verifyUserDefaultsAfterReset(domain: domain, defaults: defaults, fixture: fixture)
         verifyEngineAfterReset(engine: engine, fileStore: fileStore, fixture: fixture)
@@ -189,13 +193,15 @@ extension DeveloperMenuTests {
         verifyEngineAfterReset(engine: resetReopenedEngine, fileStore: resetReopenedStore, fixture: fixture)
 
         // 2. Clear User Defaults（keepingData: false）+ 引擎重载
-        DeveloperPreferences.removeValues(
-            in: domain,
-            of: defaults,
-            keepingData: false,
-            persistence: fileStore
+        #expect(
+            DeveloperPreferences.removeValues(
+                in: domain,
+                of: defaults,
+                keepingData: false,
+                persistence: fileStore
+            )
         )
-        engine.reloadAfterPreferencesReset()
+        engine.reloadAfterPreferencesReset(keepingData: false)
 
         #expect(defaults.persistentDomain(forName: domain)?.isEmpty ?? true)
         verifyEngineAfterClear(engine: engine, fileStore: fileStore, fixture: fixture)
@@ -376,5 +382,234 @@ extension DeveloperMenuTests {
         #expect(PullRequestAssociations.load(from: fileStore).isEmpty)
         #expect(ServerLocalLocation.stored(for: fixture.repo, persistence: fileStore) == .automatic)
         #expect(engine.toolbarButtons.buttons.isEmpty)
+    }
+}
+
+// MARK: - Activity Archives & In-Flight Worktrees
+
+extension DeveloperMenuTests {
+    /// Reset 保留活动与基准归档；Clear 后 `reloadAfterPreferencesReset()` 与空书签工作树重置
+    /// 清空全部归档、基准及进行中的读取，迟到完成的后台工作树读取不再写回列表。
+    @Test("Reset 保留归档，Clear 清空归档并阻断迟到工作树回写")
+    func resetPreservesArchivesAndClearDropsInFlightWorktrees() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "com.rakuyo.spooky.tests.developer.archive.\(UUID().uuidString)", directoryHint: .isDirectory)
+
+        let supportDir = root.appending(path: "Support", directoryHint: .isDirectory)
+        let cachesDir = root.appending(path: "Caches", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+
+        let domain = root.appending(path: "defaults").path
+        let defaults = try #require(UserDefaults(suiteName: domain))
+
+        defer {
+            defaults.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let repo = RepositoryLocation.remote(host: "srv-archive", path: "/srv/archive-app")
+        let activityDir = supportDir.appending(path: "Activity", directoryHint: .isDirectory)
+        let baselinesDir = supportDir.appending(path: "Baselines", directoryHint: .isDirectory)
+        let now = Date(timeIntervalSince1970: 1_700_300_000)
+
+        let secrets = InMemorySecretStore()
+        let fileStore = FilePersistenceStore(
+            applicationSupportDirectory: supportDir,
+            cachesDirectory: cachesDir
+        )
+        let engine = SpookyEngine(persistence: fileStore, secrets: secrets)
+        defer { engine.core.close() }
+
+        let activityID = try seedActivityAndBaselines(
+            engine: engine,
+            repo: repo,
+            activityDir: activityDir,
+            baselinesDir: baselinesDir,
+            now: now
+        )
+        _ = engine.bookmarks.add(repo)
+
+        // 1. Reset User Defaults 保留 Activity 与 Baselines 磁盘及内存记录
+        #expect(
+            DeveloperPreferences.removeValues(
+                in: domain,
+                of: defaults,
+                keepingData: true,
+                persistence: fileStore
+            )
+        )
+        engine.reloadAfterPreferencesReset(keepingData: true)
+
+        #expect(FileManager.default.fileExists(atPath: activityDir.appending(path: "\(activityID).json").path))
+        #expect(!ActivityBaselineArchive(directory: baselinesDir).load(repo).isEmpty)
+        #expect(engine.core.activities.items().map(\.id) == [activityID])
+        #expect(engine.core.activities.baselines(for: repo)[.branches] == ["refs/heads/main": "b1"])
+
+        // 2. Clear User Defaults + reloadAfterPreferencesReset(keepingData: false) 清空归档与基准
+        #expect(
+            DeveloperPreferences.removeValues(
+                in: domain,
+                of: defaults,
+                keepingData: false,
+                persistence: fileStore
+            )
+        )
+        engine.reloadAfterPreferencesReset(keepingData: false)
+
+        #expect(!FileManager.default.fileExists(atPath: activityDir.appending(path: "\(activityID).json").path))
+        #expect(ActivityBaselineArchive(directory: baselinesDir).load(repo).isEmpty)
+        #expect(engine.core.activities.items().isEmpty)
+        #expect(engine.core.activities.baselines(for: repo).isEmpty)
+        #expect(engine.bookmarks.items.isEmpty)
+        #expect(engine.core.worktrees.lists.isEmpty)
+
+        // 3. 验证受控挂起的在途工作树读取在 Clear 与 reset() 后迟到完成不会重新写入列表
+        try await verifyLateInFlightWorktreeIgnoredAfterClear(
+            supportDir: supportDir,
+            cachesDir: cachesDir,
+            domain: domain,
+            defaults: defaults,
+            secrets: secrets,
+            repo: repo
+        )
+    }
+
+    /// 向 `SpookyEngine` 写入预置活动归档与仓库基准，并同步预热内存状态。
+    private func seedActivityAndBaselines(
+        engine: SpookyEngine,
+        repo: RepositoryLocation,
+        activityDir: URL,
+        baselinesDir: URL,
+        now: Date
+    ) throws -> UUID {
+        let activityID = UUID()
+        let record = ActivityRecord(
+            id: activityID,
+            kind: .remote,
+            target: .fetch("origin"),
+            repository: repo,
+            operation: .sync(.quickFetch),
+            legacyTitle: nil,
+            started: now,
+            status: .finished,
+            stdout: Data(),
+            stderr: Data()
+        )
+        ActivityArchive(directory: activityDir).save(record)
+        ActivityBaselineArchive(directory: baselinesDir).save(
+            [.branches: ["refs/heads/main": "b1"]],
+            of: repo
+        )
+
+        engine.core.activities.setArchiveDirectory(activityDir)
+        engine.core.activities.setBaselineDirectory(baselinesDir)
+
+        let restored = engine.core.activities.restoreFromArchive(now: now)
+        #expect(restored.map(\.id) == [activityID])
+
+        let counts = engine.core.activities.changes(
+            of: .branches,
+            items: ["refs/heads/main": "b1"],
+            in: repo
+        )
+        #expect(counts == ActivityChangeCounts(updated: 0, added: 0, deleted: 0))
+
+        return activityID
+    }
+
+    /// 使用 `CheckedContinuation` 挂起在途工作树读取，在 Clear 与重置之后放行并断言无迟到回写。
+    private func verifyLateInFlightWorktreeIgnoredAfterClear(
+        supportDir: URL,
+        cachesDir: URL,
+        domain: String,
+        defaults: UserDefaults,
+        secrets: InMemorySecretStore,
+        repo: RepositoryLocation
+    ) async throws {
+        let store = FilePersistenceStore(
+            applicationSupportDirectory: supportDir,
+            cachesDirectory: cachesDir
+        )
+        let readerContinuation = Mutex<CheckedContinuation<[Worktree], any Error>?>(nil)
+        let finishContinuation = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let finished = Mutex(false)
+
+        let core = CoreEngine(
+            persistence: store,
+            secrets: secrets,
+            worktreeReader: { _, _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    readerContinuation.withLock { $0 = continuation }
+                }
+            },
+            worktreeOnFinish: { _ in
+                finished.withLock { $0 = true }
+                finishContinuation.withLock { continuation in
+                    continuation?.resume()
+                    continuation = nil
+                }
+            }
+        )
+        defer { core.close() }
+
+        _ = core.bookmarks.add(repo)
+        core.worktrees.load([repo])
+
+        await until { readerContinuation.withLock { $0 != nil } }
+        #expect(core.worktrees.inFlightCount == 1)
+
+        #expect(
+            DeveloperPreferences.removeValues(
+                in: domain,
+                of: defaults,
+                keepingData: false,
+                persistence: store
+            )
+        )
+        core.bookmarks.reload()
+
+        if core.bookmarks.items.isEmpty {
+            core.worktrees.reset()
+        }
+
+        core.activities.clearPersisted()
+
+        #expect(core.worktrees.inFlightCount == 0)
+        #expect(core.worktrees.lists.isEmpty)
+
+        // 放行被重置时仍在途的后台工作树读取并等待其收尾，确认结果已被代次隔离丢弃
+        let lateWorktree = Worktree(
+            path: "/srv/late-wt",
+            head: "abc123",
+            branch: "refs/heads/late",
+            isMain: false,
+            isCurrent: false
+        )
+
+        readerContinuation.withLock { continuation in
+            continuation?.resume(returning: [lateWorktree])
+            continuation = nil
+        }
+
+        await withCheckedContinuation { continuation in
+            let alreadyFinished = finished.withLock { done -> Bool in
+                if done {
+                    return true
+                }
+
+                finishContinuation.withLock { $0 = continuation }
+                return false
+            }
+
+            if alreadyFinished {
+                continuation.resume()
+            }
+        }
+
+        await runLoopTurns(1)
+        #expect(core.worktrees.inFlightCount == 0)
+        #expect(core.worktrees.lists.isEmpty)
+        #expect(core.worktrees.list(for: repo) == nil)
     }
 }

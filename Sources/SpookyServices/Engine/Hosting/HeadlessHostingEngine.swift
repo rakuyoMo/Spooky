@@ -292,6 +292,15 @@ public final class HeadlessHostingAccountsEngine {
         items = ffi.items().map(EngineFFI.fromFFI)
     }
 
+    /// 供认证编排服务在保存成功后同步账号列表；无事件总线时主动触发变更回调。
+    package func syncAfterAuthServiceSave() {
+        if hasEventBus {
+            syncItemsOnly()
+        } else {
+            syncAndNotify()
+        }
+    }
+
     /// 从 FFI 同步最新账号列表并触发监听回调。
     private func syncAndNotify() {
         syncItemsOnly()
@@ -386,7 +395,7 @@ public final class HeadlessHostingAccountAuthService {
                 cancel.cancel()
             }
 
-            accounts.syncItemsOnly()
+            accounts.syncAfterAuthServiceSave()
             return EngineFFI.fromFFI(saved)
         } catch {
             throw Self.mapSaveError(error)
@@ -416,7 +425,7 @@ public final class HeadlessHostingAccountAuthService {
                 cancel.cancel()
             }
 
-            accounts.syncItemsOnly()
+            accounts.syncAfterAuthServiceSave()
             return EngineFFI.fromFFI(saved)
         } catch {
             throw Self.mapSaveError(error)
@@ -462,7 +471,7 @@ public final class HeadlessHostingAccountAuthService {
                 cancel.cancel()
             }
 
-            accounts.syncItemsOnly()
+            accounts.syncAfterAuthServiceSave()
             return EngineFFI.fromFFI(saved)
         } catch {
             throw Self.mapSaveError(error)

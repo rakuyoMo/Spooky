@@ -137,6 +137,12 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
             removePassword(service: source, account: account)
         }
     }
+
+    /// 使指定条目的进程内读取缓存失效，下次读取重新穿透查询系统钥匙串。
+    public func invalidateCachedPassword(service: String, account: String) {
+        let entry = Entry(service: service, account: account)
+        cache.withLock { _ = $0.removeValue(forKey: entry) }
+    }
 }
 
 // MARK: - Private

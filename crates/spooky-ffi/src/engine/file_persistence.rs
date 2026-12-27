@@ -250,13 +250,29 @@ impl FfiFilePersistence {
         self.inner.migrate()
     }
 
+    /// 返回当前是否仍有尚未成功落盘或尚未清理的待补偿操作。
+    pub fn has_pending_writes(&self) -> bool {
+        self.inner.has_pending_writes()
+    }
+
+    /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作；全部清净返回 `true`。
+    pub fn flush_pending_writes(&self) -> bool {
+        self.inner.flush_pending_writes()
+    }
+
+    /// 在存储目录锁内原子更新或移除字符串到整数字典中的单个条目（`value` 为 `None` 时移除）。
+    pub fn set_integer_dictionary_entry(&self, key: String, entry_key: String, value: Option<i64>) {
+        self.inner
+            .set_integer_dictionary_entry(&key, &entry_key, value);
+    }
+
     /// 清空全部非用户数据设置分桶，完整保留用户数据分桶与迁移标记。
-    pub fn reset_settings(&self) {
-        self.inner.reset_settings();
+    pub fn reset_settings(&self) -> bool {
+        self.inner.reset_settings()
     }
 
     /// 清空全部 7 个分桶及归档 JSON 文件，保留主题预设目录与迁移标记，并解绑旧源回退。
-    pub fn clear_all(&self) {
-        self.inner.clear_all();
+    pub fn clear_all(&self) -> bool {
+        self.inner.clear_all()
     }
 }

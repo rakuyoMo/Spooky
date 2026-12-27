@@ -594,6 +594,16 @@ impl FfiActivityEngine {
         self.inner.clear_ended(kind.into());
     }
 
+    /// 在外部清空或重置归档后重新对齐内存中的持久化恢复条目与读取基准。
+    pub fn reload_persisted(&self) {
+        self.inner.reload_persisted();
+    }
+
+    /// 无条件清空内存中的持久化活动恢复条目与读取基准。
+    pub fn clear_persisted(&self) {
+        self.inner.clear_persisted();
+    }
+
     /// 从归档恢复未过期的 Remote 记录。
     pub fn restore_from_archive(&self, now_unix_secs: Option<f64>) -> Vec<FfiActivityEntry> {
         self.inner
