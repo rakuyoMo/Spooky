@@ -20,6 +20,10 @@ struct AccountsSettingsView: View {
     @State
     private var removing: HostingAccount?
 
+    /// 移除账号时持久化或凭据操作失败的提示错误。
+    @State
+    private var failure: AppFailure?
+
     /// App 共用的账号存储。
     private var accounts: HostingAccounts {
         accountEngine.accounts
@@ -50,10 +54,19 @@ struct AccountsSettingsView: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { account in
-            Button(AppLocalization.text("accounts.remove.submit"), role: .destructive) { accounts.remove(account) }
+            Button(AppLocalization.text("accounts.remove.submit"), role: .destructive) { remove(account) }
             Button(AppLocalization.text("action.cancel"), role: .cancel) { removing = nil }
         } message: { account in
             Text(AppLocalization.text("accounts.remove.message", account.username, account.instance.displayName))
+        }
+        .alert(
+            failure?.title ?? "",
+            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
+            presenting: failure
+        ) { _ in
+            Button(AppLocalization.text("action.ok")) { failure = nil }
+        } message: { failure in
+            Text(failure.message)
         }
     }
 }
@@ -156,6 +169,21 @@ extension AccountsSettingsView {
         switch instance.service {
         case .github: AppLocalization.text("accounts.kind.github")
         case .gitlab: AppLocalization.text(instance.isSelfManaged ? "accounts.kind.gitlabSelfManaged" : "accounts.kind.gitlab")
+        }
+    }
+
+    /// 确认后移除账号；存储或凭据失败时弹出错误提示且保留选中项。
+    private func remove(_ account: HostingAccount) {
+        removing = nil
+
+        do {
+            try accounts.remove(account)
+
+            if selection == account.id {
+                selection = nil
+            }
+        } catch {
+            failure = AppFailure(error: error, opening: false, location: nil, writing: true)
         }
     }
 }

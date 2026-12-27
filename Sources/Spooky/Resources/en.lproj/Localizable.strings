@@ -1855,6 +1855,8 @@
 "settings.windowRestoration.system" = "System Setting";
 "settings.showLaunchWindow" = "Show Quick Start Window on Launch";
 "action.ok" = "OK";
+"action.retry" = "Retry";
+"action.clear" = "Clear";
 "gitConfig.userName" = "Global user name:";
 "gitConfig.email" = "Global email:";
 "gitConfig.scope" = "Saved in %@. Applies to all repositories on this Mac; server repositories use the Git configuration on the server.";
@@ -2357,6 +2359,12 @@
 "developer.resetUserDefaults.message" = "All settings return to their defaults. Bookmarks, user profiles, accounts and the locations on this Mac set for server repositories are kept. Some settings change only after Spooky restarts.";
 "developer.resetUserDefaults.confirm" = "Reset";
 "developer.clearUserDefaults" = "Clear User Defaults";
+"developer.resetUserDefaults.failed.title" = "Couldn’t Reset User Defaults";
+"developer.resetUserDefaults.failed.message" = "Spooky couldn’t clear its settings files because the data folder is busy, locked, or changed by another instance. Your existing preferences haven’t been changed. Try again, or cancel to keep the current disk state.";
+"developer.clearUserDefaults.failed.title" = "Couldn’t Clear User Defaults";
+"developer.clearUserDefaults.failed.message" = "Spooky couldn’t clear all stored files because the data folder is busy, locked, or changed by another instance. Your existing preferences haven’t been changed. Try again, or cancel to keep the current disk state.";
+"developer.resetUserDefaults.conflict.message" = "Another instance saved new settings while Spooky was waiting to reset. To protect those changes, nothing was cleared. Reset again using the current disk state, or cancel to keep the new settings.";
+"developer.clearUserDefaults.conflict.message" = "Another instance saved new settings or data while Spooky was waiting to clear. To protect those changes, nothing was cleared. Clear again using the current disk state, or cancel to keep the new data.";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2721,6 +2729,17 @@
 "hosting.error.passwordGrantUnsupported.help" = "GitLab 19.0 and later no longer exchange a username and password for a token. Use a personal access token instead.";
 "hosting.error.keychain" = "Couldn’t Save the Token";
 "hosting.error.keychain.help" = "The keychain didn’t accept the token. Make sure your login keychain is unlocked, then try again.";
+
+"storage.error.corrupted" = "Couldn’t Save Data";
+"storage.error.corrupted.help" = "The data file on disk is damaged or uses an unsupported format. Your original file was left untouched. Repair or remove the damaged file, then try again.";
+"storage.error.conflict" = "Data Changed Elsewhere";
+"storage.error.conflict.help" = "Another Spooky instance updated this data at the same time, and the change couldn’t be merged automatically. Reload or try again.";
+"storage.error.writeFailed" = "Couldn’t Write Data";
+"storage.error.writeFailed.help" = "Spooky couldn’t write to its data folder right now. Make sure the folder is writable and not locked by another process, then try again.";
+"storage.error.invalidTarget" = "Invalid Bookmark Destination";
+"storage.error.invalidTarget.help" = "The target folder no longer exists, isn’t a folder, or exceeds the maximum nesting depth.";
+"storage.error.secretRollbackFailed" = "Couldn’t Save Account";
+"storage.error.secretRollbackFailed.help" = "Spooky couldn’t save the account list, and couldn’t remove the newly stored token from your keychain. Check your keychain and data folder, then try again.";
 
 "pr.title" = "Pull Requests";
 "mr.title" = "Merge Requests";

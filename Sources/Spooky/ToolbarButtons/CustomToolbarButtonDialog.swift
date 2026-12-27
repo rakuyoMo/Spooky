@@ -7,16 +7,49 @@ import SwiftUI
 /// 添加或编辑自定义按钮的对话框：图标、名称与脚本三行。
 ///
 /// 名称去掉首尾的空白后不能为空，脚本不能只有空白，图标要是这台 Mac 上有的符号；不满足时不能保存。
+/// 持久化保存失败时保留所选图标、名称与脚本且不关闭对话框，修复磁盘后可直接点击重试。
 struct CustomToolbarButtonDialog: View {
-    /// 编辑中的副本。
+    /// 自定义工具栏按钮对话框的可观察表单状态，负责输入保留与失败重试。
+    @MainActor
+    @Observable
+    final class FormState {
+        /// 编辑中的按钮副本。
+        var button: CustomToolbarButton
+
+        /// 最近一次保存失败的错误说明。
+        var saveError: String? = nil
+
+        /// 当前输入是否合法可提交（上次保存失败后仍可点击重试）。
+        var canSubmit: Bool {
+            CustomToolbarButtonDialog.canSave(button)
+        }
+
+        /// 构造表单状态。
+        init(button: CustomToolbarButton) {
+            self.button = button
+        }
+
+        /// 提交当前输入；失败时保留按钮配置与输入并记录错误，绝不调用 `close`。
+        func submit(onSave: (CustomToolbarButton) throws -> Void, close: () -> Void) {
+            do {
+                try onSave(CustomToolbarButtonDialog.trimmed(button))
+                saveError = nil
+                close()
+            } catch {
+                saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
+            }
+        }
+    }
+
+    /// 编辑中的表单状态。
     @State
-    private var button: CustomToolbarButton
+    private var form: FormState
 
     /// 是否在添加新按钮。
     let isNew: Bool
 
     /// 保存回调。
-    let onSave: (CustomToolbarButton) -> Void
+    let onSave: (CustomToolbarButton) throws -> Void
 
     /// 关闭对话框。
     let close: () -> Void
@@ -28,27 +61,30 @@ struct CustomToolbarButtonDialog: View {
             message: AppLocalization.text("toolbarButtons.message"),
             width: 560,
             submitTitle: AppLocalization.text(isNew ? "toolbarButtons.add.submit" : "toolbarButtons.edit.submit"),
+            error: form.saveError,
             helpArticle: .toolbarButtons,
-            canSubmit: Self.canSave(button),
+            canSubmit: form.canSubmit,
             cancel: close,
             submit: {
-                onSave(Self.trimmed(button))
-                close()
+                form.submit(onSave: onSave, close: close)
             }
         ) {
             DialogForm {
                 DialogFormRow(label: AppLocalization.text("toolbarButtons.icon"), alignment: .center) {
-                    SymbolPickerButton(symbol: $button.symbol)
+                    SymbolPickerButton(symbol: $form.button.symbol)
                 }
 
                 DialogFormRow(label: AppLocalization.text("toolbarButtons.nameField")) {
-                    TextField("", text: $button.name)
+                    TextField("", text: $form.button.name)
                 }
 
                 DialogFormRow(label: AppLocalization.text("toolbarButtons.scriptField"), alignment: .top) {
                     scriptEditor
                 }
             }
+        }
+        .onChange(of: form.button) {
+            form.saveError = nil
         }
     }
 
@@ -62,10 +98,10 @@ struct CustomToolbarButtonDialog: View {
     init(
         button: CustomToolbarButton,
         isNew: Bool,
-        onSave: @escaping (CustomToolbarButton) -> Void,
+        onSave: @escaping (CustomToolbarButton) throws -> Void,
         close: @escaping () -> Void
     ) {
-        _button = State(initialValue: button)
+        _form = State(initialValue: FormState(button: button))
         self.isNew = isNew
         self.onSave = onSave
         self.close = close
@@ -107,7 +143,7 @@ extension CustomToolbarButtonDialog {
     static func present(
         _ button: CustomToolbarButton?,
         on window: NSWindow?,
-        save: @escaping (CustomToolbarButton) -> Void
+        save: @escaping (CustomToolbarButton) throws -> Void
     ) {
         guard let window else {
             return
@@ -130,7 +166,7 @@ extension CustomToolbarButtonDialog {
     /// 占满输入列、高 160 的脚本框，带边框。
     private var scriptEditor: some View {
         ScriptTextEditor(
-            text: $button.script,
+            text: $form.button.script,
             label: AppLocalization.text("toolbarButtons.scriptField")
         )
         .frame(maxWidth: .infinity, minHeight: 160, maxHeight: 160)

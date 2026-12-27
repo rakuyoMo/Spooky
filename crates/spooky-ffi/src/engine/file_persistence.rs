@@ -4,10 +4,25 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use spooky_core::engine::file_persistence::{FilePersistence, default_storage_directories};
+use spooky_core::engine::file_persistence::{
+    ClearRetryOutcome, FilePersistence, default_storage_directories,
+};
 use spooky_core::engine::ports::PersistencePort;
 
 use super::{FfiPersistenceAdapter, FfiPersistencePort};
+
+/// 范围化重试挂起重置或清空操作后的结果分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiClearRetryOutcome {
+    /// 目标范围内的全部待清理分桶、归档与迁移状态均已彻底清理完成。
+    Succeeded,
+
+    /// 因目录锁占用、文件删除 I/O 阻塞等暂时性故障尚未完成，可继续重试。
+    TransientFailure,
+
+    /// 目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    Conflicted,
+}
 
 /// 返回当前宿主操作系统默认的应用数据根目录路径。
 #[uniffi::export]
@@ -253,6 +268,35 @@ impl FfiFilePersistence {
     /// 返回当前是否仍有尚未成功落盘或尚未清理的待补偿操作。
     pub fn has_pending_writes(&self) -> bool {
         self.inner.has_pending_writes()
+    }
+
+    /// 返回指定持久化键当前是否挂起着不可自动合并的冲突操作。
+    pub fn has_pending_conflict(&self, key: String) -> bool {
+        self.inner.has_pending_conflict(&key)
+    }
+
+    /// 显式放弃指定持久化键挂起的待补偿操作与冲突记录，以便重新同步最新磁盘状态。
+    pub fn clear_pending_for_key(&self, key: String) {
+        self.inner.clear_pending_for_key(&key);
+    }
+
+    /// 放弃挂起的重置 / 清空操作，并从当前实际磁盘重新加载受影响分桶，避免取消后被后续常规写入意外延迟触发。
+    pub fn cancel_pending_clears(&self) {
+        self.inner.cancel_pending_clears();
+    }
+
+    /// 按重置（`keeping_data = true`）或清空（`keeping_data = false`）范围重试挂起清理。
+    pub fn retry_pending_clears(&self, keeping_data: bool) -> FfiClearRetryOutcome {
+        match self.inner.retry_pending_clears(keeping_data) {
+            ClearRetryOutcome::Succeeded => FfiClearRetryOutcome::Succeeded,
+            ClearRetryOutcome::TransientFailure => FfiClearRetryOutcome::TransientFailure,
+            ClearRetryOutcome::Conflicted => FfiClearRetryOutcome::Conflicted,
+        }
+    }
+
+    /// 返回目标清理范围内是否已存在因并发新数据而转为冲突态的挂起清理。
+    pub fn has_conflicted_pending_clear(&self, keeping_data: bool) -> bool {
+        self.inner.has_conflicted_pending_clear(keeping_data)
     }
 
     /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作；全部清净返回 `true`。

@@ -232,7 +232,12 @@ extension BookmarkSidebarController: NSTextFieldDelegate {
         }
 
         if field.stringValue != bookmark.name {
-            manager.bookmarks.rename(bookmark.id, to: field.stringValue)
+            do {
+                try manager.bookmarks.rename(bookmark.id, to: field.stringValue)
+            } catch {
+                reload()
+                manager.presentBookmarkError(error)
+            }
         } else {
             reload()
         }

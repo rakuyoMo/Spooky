@@ -62,7 +62,7 @@ final class HostingAccountEngine {
         )
     }
 
-    /// 将无头保存错误转换为界面识别的 ``ExistingAccountError``、``HostingError`` 或 ``KeychainError``。
+    /// 将无头保存错误转换为界面识别的错误类型，确保存储损坏、写入失败与凭据回滚失败不被误归类为钥匙串错误。
     private static func translateSaveError(_ error: any Error) -> any Error {
         guard let saveError = error as? HeadlessHostingAccountSaveError else {
             return error
@@ -77,6 +77,15 @@ final class HostingAccountEngine {
 
         case .secretStore(let keychainError):
             return keychainError
+
+        case .secretRollbackFailed(let keychainError):
+            return HostingAccountStoreError.secretRollbackFailed(keychainError)
+
+        case .corruptedStorage:
+            return HostingAccountStoreError.corruptedStorage
+
+        case .storageWriteFailed:
+            return HostingAccountStoreError.storageWriteFailed
         }
     }
 

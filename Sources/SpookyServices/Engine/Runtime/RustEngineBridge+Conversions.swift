@@ -91,6 +91,61 @@ enum EngineFFI {
         }
     }
 
+    /// 将 ``FfiPersistenceDisposition`` 转为领域层 ``PersistenceDisposition``。
+    static func fromFFI(_ disposition: FfiPersistenceDisposition) -> PersistenceDisposition {
+        switch disposition {
+        case .persisted: .persisted
+        case .queuedPending: .queuedPending
+        case .unchanged: .unchanged
+        }
+    }
+
+    /// 将 ``FfiStorageCollectionError`` 转为领域层 ``StorageCollectionError``。
+    static func fromFFI(_ error: FfiStorageCollectionError) -> StorageCollectionError {
+        switch error {
+        case .CorruptedData: .corruptedData
+        case .Conflict: .conflict
+        case .WriteFailed: .writeFailed
+        }
+    }
+
+    /// 将 ``FfiBookmarkMutationError`` 转为领域层 ``BookmarkMutationError``。
+    static func fromFFI(_ error: FfiBookmarkMutationError) -> BookmarkMutationError {
+        switch error {
+        case .CorruptedData: .corruptedData
+        case .InvalidTarget: .invalidTarget
+        case .Conflict: .conflict
+        case .WriteFailed: .writeFailed
+        }
+    }
+
+    /// 将 ``FfiBookmarkWriteOutcome`` 转为领域层 ``BookmarkWriteOutcome``。
+    static func fromFFI(_ outcome: FfiBookmarkWriteOutcome) -> BookmarkWriteOutcome {
+        BookmarkWriteOutcome(
+            id: UUID(uuidString: outcome.id) ?? UUID(),
+            disposition: fromFFI(outcome.disposition)
+        )
+    }
+
+    /// 将 ``FfiUserProfileError`` 转为领域层 ``UserProfileSaveError``。
+    static func fromFFI(_ error: FfiUserProfileError) -> UserProfileSaveError {
+        switch error {
+        case .DuplicateTitle: .duplicateTitle
+        case .DuplicateIdentity: .duplicateIdentity
+        case .CorruptedData: .corruptedData
+        case .Conflict: .conflict
+        case .WriteFailed: .writeFailed
+        }
+    }
+
+    /// 将 ``FfiProfileWriteOutcome`` 转为领域层 ``ProfileWriteOutcome``。
+    static func fromFFI(_ outcome: FfiProfileWriteOutcome) -> ProfileWriteOutcome {
+        ProfileWriteOutcome(
+            profile: fromFFI(outcome.profile),
+            disposition: fromFFI(outcome.disposition)
+        )
+    }
+
     /// 将领域层 ``TextTheme`` 转为 ``FfiTextTheme``。
     static func toFFI(_ theme: TextTheme) -> FfiTextTheme {
         FfiTextTheme(

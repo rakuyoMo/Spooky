@@ -1,6 +1,7 @@
 import AppKit
 import SpookyDomain
 import SpookyMacAdapters
+import SpookyServices
 import SwiftUI
 
 // MARK: - PullRequestListView
@@ -350,7 +351,7 @@ private struct PullRequestRow: View {
 
 // MARK: - PullRequestAccountChoice
 
-/// 同一实例上有多个账号时选一个，选定后记在这个远端地址上。
+/// 同一实例上有多个账号时选一个，选定后记在这个远端地址上；保存失败时呈现错误说明且保留当前选择。
 private struct PullRequestAccountChoice: View {
     /// 所在窗口的会话。
     let session: RepositorySession
@@ -361,6 +362,10 @@ private struct PullRequestAccountChoice: View {
     /// 选中的账号。
     @State
     private var selection: UUID?
+
+    /// 保存关联失败时的错误说明。
+    @State
+    private var saveError: String?
 
     /// 说明的空状态，按钮行的位置上是账号下拉与下方的确认按钮；列表栏窄，两者上下排。
     var body: some View {
@@ -377,20 +382,47 @@ private struct PullRequestAccountChoice: View {
                 }
 
                 EmptyStateButton(AppLocalization.text("pullRequests.chooseAccount.submit")) {
-                    guard let selection, let url = session.pullRequests.remoteURL else { return }
-
-                    PullRequestAssociations.set(
-                        PullRequestAssociation(account: selection),
-                        for: url,
-                        in: session.engine.persistence
-                    )
-                    session.engine.credentials.reload()
-                    session.reloadPullRequests()
+                    saveSelection()
                 }
                 .disabled(selection == nil)
+
+                if let saveError {
+                    Text(saveError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .onAppear { selection = accounts.first?.id }
+        .onChange(of: selection) { saveError = nil }
+    }
+
+    /// 保存选中的账号关联并刷新请求列表；持久化异常时展示错误并保留选择供重试。
+    private func saveSelection() {
+        guard let selection, let url = session.pullRequests.remoteURL else {
+            return
+        }
+
+        do {
+            try PullRequestAssociations.set(
+                PullRequestAssociation(account: selection),
+                for: url,
+                in: session.engine.persistence
+            )
+            saveError = nil
+            session.engine.credentials.reload()
+            session.reloadPullRequests()
+        } catch {
+            if case StorageCollectionError.conflict = error {
+                // 冲突说明将交由本次界面展示，消费旧离线冲突队列并刷新凭据作用域以便用户确认后再次提交成功。
+                (session.engine.persistence as? FilePersistenceStore)?.clearPending(forKey: PullRequestAssociations.key)
+                session.engine.credentials.reload()
+            }
+
+            saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
+        }
     }
 }
 

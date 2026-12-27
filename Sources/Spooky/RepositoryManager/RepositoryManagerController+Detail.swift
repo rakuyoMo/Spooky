@@ -60,7 +60,12 @@ extension RepositoryManagerController {
             return nil
         }
 
-        bookmarks.relocate(original, to: repository)
+        do {
+            try bookmarks.relocate(original, to: repository)
+        } catch {
+            coordinator?.releaseConnection(repository)
+            return AppFailure(error: error, opening: false, location: repository, writing: true).message
+        }
 
         // 选中的书签没变，选中的位置与详情区要自己跟到新位置；验证建立的连接由详情区接着用
         session.selectedRecentLocation = selectedRepository?.location

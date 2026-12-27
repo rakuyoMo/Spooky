@@ -1855,6 +1855,8 @@
 "settings.windowRestoration.system" = "システム設定に従う";
 "settings.showLaunchWindow" = "起動時にクイックスタートウインドウを表示";
 "action.ok" = "OK";
+"action.retry" = "再試行";
+"action.clear" = "消去";
 "gitConfig.userName" = "グローバルのユーザ名：";
 "gitConfig.email" = "グローバルのメール：";
 "gitConfig.scope" = "%@ に保存され、この Mac のすべてのリポジトリに適用されます。サーバのリポジトリはサーバ上の Git 設定を使います。";
@@ -2357,6 +2359,12 @@
 "developer.resetUserDefaults.message" = "すべての設定がデフォルトに戻ります。ブックマーク、ユーザプロファイル、アカウント、サーバリポジトリに設定したこの Mac 上の場所は残ります。一部の設定は Spooky を再起動したあとに変わります。";
 "developer.resetUserDefaults.confirm" = "リセット";
 "developer.clearUserDefaults" = "Clear User Defaults";
+"developer.resetUserDefaults.failed.title" = "環境設定をリセットできませんでした";
+"developer.resetUserDefaults.failed.message" = "データフォルダが使用中、ロック中、または別のインスタンスによって変更されたため、設定ファイルを消去できませんでした。現在の設定は変更されていません。もう一度試すか、キャンセルしてディスクの状態を維持してください。";
+"developer.clearUserDefaults.failed.title" = "環境設定を消去できませんでした";
+"developer.clearUserDefaults.failed.message" = "データフォルダが使用中、ロック中、または別のインスタンスによって変更されたため、すべての保存ファイルを消去できませんでした。現在の設定は変更されていません。もう一度試すか、キャンセルしてディスクの状態を維持してください。";
+"developer.resetUserDefaults.conflict.message" = "リセットの待機中に別のインスタンスが新しい設定を保存しました。変更を保護するため、設定は消去されていません。現在のディスク状態をもとに再度リセットするか、キャンセルして新しい設定を保持してください。";
+"developer.clearUserDefaults.conflict.message" = "消去の待機中に別のインスタンスが新しい設定またはデータを保存しました。変更を保護するため、データは消去されていません。現在のディスク状態をもとに再度消去するか、キャンセルして新しいデータを保持してください。";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2721,6 +2729,17 @@
 "hosting.error.passwordGrantUnsupported.help" = "GitLab 19.0 以降では、ユーザ名とパスワードでトークンを取得できなくなりました。代わりに個人アクセストークンを使ってください。";
 "hosting.error.keychain" = "トークンを保存できませんでした";
 "hosting.error.keychain.help" = "キーチェーンがトークンを受け付けませんでした。ログインキーチェーンのロックが解除されていることを確認して、もう一度お試しください。";
+
+"storage.error.corrupted" = "データを保存できませんでした";
+"storage.error.corrupted.help" = "ディスク上のデータファイルが破損しているか、未対応の形式です。元のファイルは変更されていません。破損したファイルを修復または削除してから、もう一度お試しください。";
+"storage.error.conflict" = "別の場所でデータが変更されました";
+"storage.error.conflict.help" = "別の Spooky インスタンスが同時にこのデータを更新したため、自動で統合できませんでした。再読み込みしてから、もう一度お試しください。";
+"storage.error.writeFailed" = "データを書き込めませんでした";
+"storage.error.writeFailed.help" = "現在 Spooky のデータフォルダに書き込めません。フォルダが書き込み可能で他のプロセスにロックされていないことを確認して、もう一度お試しください。";
+"storage.error.invalidTarget" = "ブックマークの移動先が無効です";
+"storage.error.invalidTarget.help" = "対象のフォルダが存在しないか、フォルダではないか、ネストの上限を超えています。";
+"storage.error.secretRollbackFailed" = "アカウントを保存できませんでした";
+"storage.error.secretRollbackFailed.help" = "アカウント一覧を保存できず、キーチェーンに新規保存したトークンの取り消しにも失敗しました。キーチェーンとデータフォルダを確認してから、もう一度お試しください。";
 
 "pr.title" = "プルリクエスト";
 "mr.title" = "マージリクエスト";

@@ -70,10 +70,10 @@ struct PullRequestTargetTests {
         let defaults = try #require(UserDefaults(suiteName: directory.appending(path: "defaults").path))
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        PullRequestAssociations.set(association, for: alias, in: defaults)
+        try PullRequestAssociations.set(association, for: alias, in: defaults)
         #expect(PullRequestAssociations.load(from: defaults) == [alias: association])
 
-        PullRequestAssociations.set(nil, for: alias, in: defaults)
+        try PullRequestAssociations.set(nil, for: alias, in: defaults)
         #expect(PullRequestAssociations.load(from: defaults).isEmpty)
     }
 

@@ -20,18 +20,36 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
     /// 条目所在钥匙串文件的路径；nil 表示默认钥匙串。
     private let keychain: String?
 
+    /// 用于读写钥匙串的命令行程序路径，默认指向系统 `/usr/bin/security`。
+    private let program: URL
+
     /// 读过与存过的条目，值为 nil 的是确认过不存在的条目。
     private let cache = Mutex<[Entry: String?]>([:])
 
     /// 创建钥匙串。
     ///
     /// - Parameter keychain: 条目所在钥匙串文件的路径，测试传入临时钥匙串；nil 表示默认钥匙串。
-    public init(keychain: String? = nil) {
+    public convenience init(keychain: String? = nil) {
+        self.init(keychain: keychain, program: URL(filePath: "/usr/bin/security"))
+    }
+
+    /// 创建绑定指定 `security` 可执行文件的钥匙串实例，供包内测试注入确定性故障。
+    ///
+    /// - Parameters:
+    ///   - keychain: 条目所在钥匙串文件的路径；nil 表示默认钥匙串。
+    ///   - program: 替代 `/usr/bin/security` 的可执行文件路径。
+    package init(keychain: String? = nil, program: URL) {
         self.keychain = keychain
+        self.program = program
     }
 
     /// 读出条目的内容；没有这个条目或读不出时为 nil。
     public func password(service: String, account: String) -> String? {
+        try? readPassword(service: service, account: account)
+    }
+
+    /// 读出条目的内容；仅当系统确认条目不存在时写入负缓存并返回 nil，其它退出码或解码失败抛出 ``KeychainError`` 且绝不写入负缓存。
+    public func readPassword(service: String, account: String) throws -> String? {
         let entry = Entry(service: service, account: account)
 
         if let cached = cache.withLock({ $0[entry] }) {
@@ -44,24 +62,34 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         guard found.status == 0 else {
             if found.status == Self.notFoundStatus {
                 cache.withLock { $0[entry] = .some(nil) }
+                return nil
             }
 
-            return nil
+            throw KeychainError.exit(found.status)
         }
 
         guard Self.items(in: found.output).first?.isManaged ?? false else {
-            return migratedPassword(of: entry)
+            return try migratedPassword(of: entry)
         }
 
         let read = run(["find-generic-password", "-s", service, "-a", account, "-w"] + location)
+
+        guard read.status == 0 else {
+            if read.status == Self.notFoundStatus {
+                cache.withLock { $0[entry] = .some(nil) }
+                return nil
+            }
+
+            throw KeychainError.exit(read.status)
+        }
+
         let encoded = String(decoding: read.output, as: UTF8.self).trimmingCharacters(in: .newlines)
 
         guard
-            read.status == 0,
             let data = Data(base64Encoded: encoded),
             let password = String(data: data, encoding: .utf8)
         else {
-            return nil
+            throw KeychainError.unsupportedItem
         }
 
         cache.withLock { $0[entry] = password }
@@ -103,16 +131,21 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
 
     /// 删除条目；没有这个条目时什么都不做。
     public func removePassword(service: String, account: String) {
+        try? tryRemovePassword(service: service, account: account)
+    }
+
+    /// 删除条目；删除成功或确认条目不存在时更新负缓存，其它非零退出码清除该键缓存并抛出 ``KeychainError``。
+    public func tryRemovePassword(service: String, account: String) throws {
         let entry = Entry(service: service, account: account)
         let deleted = run(["delete-generic-password", "-s", service, "-a", account] + location)
 
-        cache.withLock {
-            if deleted.status == 0 || deleted.status == Self.notFoundStatus {
-                $0[entry] = .some(nil)
-            } else {
-                $0[entry] = nil
-            }
+        if deleted.status == 0 || deleted.status == Self.notFoundStatus {
+            cache.withLock { $0[entry] = .some(nil) }
+            return
         }
+
+        cache.withLock { $0[entry] = nil }
+        throw KeychainError.exit(deleted.status)
     }
 
     /// 把一个服务名下的全部条目换到另一个服务名下，账户名不变。
@@ -183,8 +216,8 @@ extension SecurityKeychain {
         keychain.map { [$0] } ?? []
     }
 
-    /// 旧版本在本进程里存的条目：读出内容，再由 `security` 重新存一遍。
-    private func migratedPassword(of entry: Entry) -> String? {
+    /// 旧版本在本进程里存的条目：读出内容，再由 `security` 重新存一遍；严格区分条目缺失与其它 `OSStatus` 错误。
+    private func migratedPassword(of entry: Entry) throws -> String? {
         guard keychain == nil else {
             return nil
         }
@@ -198,13 +231,22 @@ extension SecurityKeychain {
         ]
 
         var value: CFTypeRef? = nil
+        let status = SecItemCopyMatching(query as CFDictionary, &value)
+
+        if status == errSecItemNotFound {
+            cache.withLock { $0[entry] = .some(nil) }
+            return nil
+        }
+
+        guard status == errSecSuccess else {
+            throw KeychainError.exit(status)
+        }
 
         guard
-            SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
             let data = value as? Data,
             let password = String(data: data, encoding: .utf8)
         else {
-            return nil
+            throw KeychainError.unsupportedItem
         }
 
         // 重新存不成时条目保持原样，下次读取再试；这一次照常交回内容
@@ -217,7 +259,7 @@ extension SecurityKeychain {
     /// 执行一次 `security`，等它退出。
     private func run(_ arguments: [String], input: String? = nil) -> (status: Int32, output: Data) {
         let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/security")
+        process.executableURL = program
         process.arguments = arguments
         process.standardError = FileHandle.nullDevice
 

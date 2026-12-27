@@ -511,8 +511,8 @@ extension SpookyApplicationController {
             let addsBookmark = await addsBookmark(opening: location, verifiedAs: repository)
             try Task.checkCancellation()
 
-            // 书签指向子目录或符号链接时改指向工作区根目录，不另建一个书签
-            bookmarks.relocate(location, to: repository)
+            // 书签指向子目录或符号链接时改指向工作区根目录，不另建一个书签；书签存储异常不阻塞打开仓库
+            try? bookmarks.relocate(location, to: repository)
 
             let destinationWindow = displayRepository(
                 repository,
@@ -572,7 +572,7 @@ extension SpookyApplicationController {
             }
 
         if bookmarking {
-            bookmarks.recordOpened(repository)
+            try? bookmarks.recordOpened(repository)
         }
 
         recentDocuments.record(repository)
@@ -620,7 +620,7 @@ extension SpookyApplicationController {
                     try Task.checkCancellation()
 
                     // 多个目录按拖入的顺序依次排在落点之后
-                    bookmarks.add(repository, into: folder, at: index.map { $0 + offset })
+                    try bookmarks.add(repository, into: folder, at: index.map { $0 + offset })
                     bookmarks.markAvailable(repository)
                 } catch {
                     guard !Task.isCancelled, let source else {
@@ -673,7 +673,7 @@ extension SpookyApplicationController {
                 let created = try await engine.hosts.initialize(.local(path: path))
                 let repository = try await engine.hosts.verify(created)
                 try Task.checkCancellation()
-                bookmarks.add(repository, into: folder, at: index)
+                try bookmarks.add(repository, into: folder, at: index)
 
                 if opening {
                     displayRepository(repository, from: source, inNewWindow: false)
@@ -814,7 +814,7 @@ extension SpookyApplicationController {
             return
         }
 
-        bookmarks.relocate(location, to: repository)
+        try? bookmarks.relocate(location, to: repository)
 
         displayRepository(
             repository,

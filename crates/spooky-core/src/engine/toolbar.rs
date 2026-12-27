@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, DecodedLoad,
-    EngineEventBus, PersistencePort, RawDataEntry,
+    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
+    PendingToolbarButtonOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    StorageCollectionError, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::generate_uuid_v4_upper;
 
@@ -115,101 +116,239 @@ impl CustomToolbarButtonEngine {
             .cloned()
     }
 
-    /// 保存按钮：在存储写锁内基于最新按钮列表原位替换或追加到末尾并广播事件；损坏载荷受保护不覆盖。
-    pub fn save(&self, button: CustomToolbarButton) {
-        let status = {
+    /// 保存按钮：在存储写锁内基于最新按钮列表原位替换或追加到末尾并广播事件；
+    /// 损坏载荷严格返回 `Err(StorageCollectionError::CorruptedData)`，不修改内存也不广播事件。
+    pub fn save(
+        &self,
+        button: CustomToolbarButton,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        let mut next_snapshot: Option<Vec<CustomToolbarButton>> = None;
+        let mut serialization_failed = false;
+
+        let (status, snapshot_changed) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
 
-            self.persistence
-                .try_update_data(Self::KEY, false, &mut |entry| {
+            let status = self
+                .persistence
+                .try_update_structured_data(Self::KEY, &mut |entry| {
                     let mut latest = match entry {
                         RawDataEntry::Missing => Vec::new(),
 
                         RawDataEntry::Bytes(raw) => {
                             match serde_json::from_slice::<Vec<CustomToolbarButton>>(raw) {
                                 Ok(decoded) => decoded,
-                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                                Err(_) => return StructuredMutationDecision::ProtectCorrupted,
                             }
                         }
 
-                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                        RawDataEntry::Unusable => {
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
                     };
 
-                    if let Some(existing) = latest
+                    let base = if let Some(existing) = latest
                         .iter_mut()
                         .find(|item| item.id.eq_ignore_ascii_case(&button.id))
                     {
+                        let prev = existing.clone();
                         *existing = button.clone();
+                        Some(prev)
                     } else {
                         latest.push(button.clone());
-                    }
-
-                    let Ok(encoded) = serde_json::to_vec(&latest) else {
-                        return DataMutationDecision::Unchanged;
+                        None
                     };
 
-                    *guard = latest;
-                    DataMutationDecision::Write(encoded)
-                })
+                    let Ok(encoded) = serde_json::to_vec(&latest) else {
+                        serialization_failed = true;
+                        return StructuredMutationDecision::Unchanged;
+                    };
+
+                    next_snapshot = Some(latest);
+
+                    StructuredMutationDecision::Write {
+                        bytes: encoded,
+                        ops: vec![StructuredCollectionOp::ToolbarButton(
+                            PendingToolbarButtonOp::Save {
+                                base,
+                                next: button.clone(),
+                            },
+                        )],
+                    }
+                });
+
+            if status == DataUpdateStatus::Conflict {
+                next_snapshot = match Self::load_from(self.persistence.as_ref()) {
+                    DecodedLoad::Valid(records) => Some(records),
+                    DecodedLoad::Missing => Some(Vec::new()),
+                    DecodedLoad::Corrupted => None,
+                };
+            }
+
+            let changed = if status != DataUpdateStatus::Protected
+                && !serialization_failed
+                && let Some(snapshot) = next_snapshot
+                && *guard != snapshot
+            {
+                *guard = snapshot;
+                true
+            } else {
+                false
+            };
+
+            (status, changed)
         };
 
-        if matches!(
-            status,
-            DataUpdateStatus::Persisted | DataUpdateStatus::WriteFailed
-        ) {
+        if status == DataUpdateStatus::Protected {
+            return Err(StorageCollectionError::CorruptedData);
+        }
+
+        if status == DataUpdateStatus::Conflict {
+            if snapshot_changed {
+                self.emit_changed();
+            }
+
+            return Err(StorageCollectionError::Conflict);
+        }
+
+        if serialization_failed {
+            return Err(StorageCollectionError::WriteFailed);
+        }
+
+        let disposition = match status {
+            DataUpdateStatus::Persisted => PersistenceDisposition::Persisted,
+            DataUpdateStatus::WriteFailed => PersistenceDisposition::QueuedPending,
+            DataUpdateStatus::Unchanged => PersistenceDisposition::Unchanged,
+            DataUpdateStatus::Protected => return Err(StorageCollectionError::CorruptedData),
+            DataUpdateStatus::Conflict => return Err(StorageCollectionError::Conflict),
+        };
+
+        if snapshot_changed || disposition != PersistenceDisposition::Unchanged {
             self.emit_changed();
         }
+
+        Ok(disposition)
     }
 
-    /// 删除指定标识的按钮：在存储写锁内基于最新列表移除并广播事件；损坏载荷受保护不覆盖。
-    pub fn remove(&self, id: &str) {
-        let mut removed = false;
+    /// 删除指定标识的按钮：在存储写锁内基于最新列表移除并广播事件；
+    /// 损坏载荷严格返回 `Err(StorageCollectionError::CorruptedData)`，不修改内存也不广播事件。
+    pub fn remove(&self, id: &str) -> Result<PersistenceDisposition, StorageCollectionError> {
+        let mut next_snapshot: Option<Vec<CustomToolbarButton>> = None;
+        let mut serialization_failed = false;
 
-        {
+        let (status, snapshot_changed) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
 
-            let _ = self
+            let status = self
                 .persistence
-                .try_update_data(Self::KEY, false, &mut |entry| {
+                .try_update_structured_data(Self::KEY, &mut |entry| {
                     let mut latest = match entry {
                         RawDataEntry::Missing => {
-                            *guard = Vec::new();
-                            return DataMutationDecision::Unchanged;
+                            next_snapshot = Some(Vec::new());
+                            return StructuredMutationDecision::Unchanged;
                         }
 
                         RawDataEntry::Bytes(raw) => {
                             match serde_json::from_slice::<Vec<CustomToolbarButton>>(raw) {
                                 Ok(decoded) => decoded,
-                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                                Err(_) => return StructuredMutationDecision::ProtectCorrupted,
                             }
                         }
 
-                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                        RawDataEntry::Unusable => {
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
                     };
 
-                    let before = latest.len();
-                    latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
-                    *guard = latest.clone();
+                    let Some(pos) = latest
+                        .iter()
+                        .position(|item| item.id.eq_ignore_ascii_case(id))
+                    else {
+                        next_snapshot = Some(latest);
+                        return StructuredMutationDecision::Unchanged;
+                    };
 
-                    if latest.len() == before {
-                        DataMutationDecision::Unchanged
-                    } else if let Ok(encoded) = serde_json::to_vec(&latest) {
-                        removed = true;
-                        DataMutationDecision::Write(encoded)
-                    } else {
-                        DataMutationDecision::Unchanged
+                    let removed = latest.remove(pos);
+
+                    let Ok(encoded) = serde_json::to_vec(&latest) else {
+                        serialization_failed = true;
+                        return StructuredMutationDecision::Unchanged;
+                    };
+
+                    next_snapshot = Some(latest);
+
+                    StructuredMutationDecision::Write {
+                        bytes: encoded,
+                        ops: vec![StructuredCollectionOp::ToolbarButton(
+                            PendingToolbarButtonOp::Delete {
+                                id: removed.id.clone(),
+                                base: removed,
+                            },
+                        )],
                     }
                 });
+
+            if status == DataUpdateStatus::Conflict {
+                next_snapshot = match Self::load_from(self.persistence.as_ref()) {
+                    DecodedLoad::Valid(records) => Some(records),
+                    DecodedLoad::Missing => Some(Vec::new()),
+                    DecodedLoad::Corrupted => None,
+                };
+            }
+
+            let changed = if status != DataUpdateStatus::Protected
+                && !serialization_failed
+                && let Some(snapshot) = next_snapshot
+                && *guard != snapshot
+            {
+                *guard = snapshot;
+                true
+            } else {
+                false
+            };
+
+            (status, changed)
+        };
+
+        if status == DataUpdateStatus::Protected {
+            return Err(StorageCollectionError::CorruptedData);
         }
 
-        if removed {
+        if status == DataUpdateStatus::Conflict {
+            if snapshot_changed {
+                self.emit_changed();
+            }
+
+            return Err(StorageCollectionError::Conflict);
+        }
+
+        if serialization_failed {
+            return Err(StorageCollectionError::WriteFailed);
+        }
+
+        let disposition = match status {
+            DataUpdateStatus::Persisted => PersistenceDisposition::Persisted,
+            DataUpdateStatus::WriteFailed => PersistenceDisposition::QueuedPending,
+            DataUpdateStatus::Unchanged => PersistenceDisposition::Unchanged,
+            DataUpdateStatus::Protected => return Err(StorageCollectionError::CorruptedData),
+            DataUpdateStatus::Conflict => return Err(StorageCollectionError::Conflict),
+        };
+
+        if snapshot_changed || disposition != PersistenceDisposition::Unchanged {
             self.emit_changed();
         }
+
+        Ok(disposition)
     }
 
-    /// 从持久化端口重新加载按钮列表；损坏或不可用时保持现有列表不变，内容变化时广播变更事件。
+    /// 从持久化端口重新加载按钮列表；磁盘载荷完好时同步解除已上报的挂起冲突，损坏或不可用时保持现有列表不变，内容变化时广播变更事件。
     pub fn reload(&self) -> Vec<CustomToolbarButton> {
         let loaded = Self::load_from(self.persistence.as_ref());
+
+        if !matches!(loaded, DecodedLoad::Corrupted)
+            && self.persistence.has_pending_conflict(Self::KEY)
+        {
+            self.persistence.clear_pending_for_key(Self::KEY);
+        }
 
         let (changed, snapshot) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");

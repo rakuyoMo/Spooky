@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use spooky_core::engine::bookmarks::{WorktreeFinishCallback, WorktreeReader};
 use spooky_core::engine::hosting_accounts::{ClockFn, OAuthRenewer};
 use spooky_core::engine::ports::{
-    CoreEngineEvent, EngineEventSink, PersistencePort, SecretStoreError, SecretStorePort,
+    CoreEngineEvent, EngineEventSink, PersistenceDisposition, PersistencePort, SecretStoreError,
+    SecretStorePort, StorageCollectionError,
 };
 use spooky_core::engine::themes::CopyNameFormatter;
 use spooky_core::engine::wire::{EngineRepositoryLocation, LocalPathEquivalence};
@@ -168,6 +169,70 @@ pub fn ffi_engine_location_parse_display_path(
 ) -> Option<FfiEngineRepositoryLocation> {
     EngineRepositoryLocation::parse_display_path(&display_path, kind.map(Into::into), legacy_posix)
         .map(Into::into)
+}
+
+/// 集合类业务写操作最终持久化处置结果的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiPersistenceDisposition {
+    /// 变更已成功持久化落盘（或写入内存端口）。
+    Persisted,
+
+    /// 因目录锁或磁盘暂时不可用，变更已按结构化操作入队等待后续重放。
+    QueuedPending,
+
+    /// 目标状态无需改动。
+    Unchanged,
+}
+
+impl From<PersistenceDisposition> for FfiPersistenceDisposition {
+    fn from(value: PersistenceDisposition) -> Self {
+        match value {
+            PersistenceDisposition::Persisted => Self::Persisted,
+            PersistenceDisposition::QueuedPending => Self::QueuedPending,
+            PersistenceDisposition::Unchanged => Self::Unchanged,
+        }
+    }
+}
+
+/// 通用集合类持久化写入失败原因的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Error)]
+pub enum FfiStorageCollectionError {
+    /// 磁盘分桶或业务 JSON 载荷损坏 / 类型不兼容，已保护原文件且未修改内存状态。
+    CorruptedData,
+
+    /// 重放或提交时检测到不可自动合并的并发冲突。
+    Conflict,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for FfiStorageCollectionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        StorageCollectionError::from(*self).fmt(formatter)
+    }
+}
+
+impl std::error::Error for FfiStorageCollectionError {}
+
+impl From<StorageCollectionError> for FfiStorageCollectionError {
+    fn from(error: StorageCollectionError) -> Self {
+        match error {
+            StorageCollectionError::CorruptedData => Self::CorruptedData,
+            StorageCollectionError::Conflict => Self::Conflict,
+            StorageCollectionError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
+
+impl From<FfiStorageCollectionError> for StorageCollectionError {
+    fn from(error: FfiStorageCollectionError) -> Self {
+        match error {
+            FfiStorageCollectionError::CorruptedData => Self::CorruptedData,
+            FfiStorageCollectionError::Conflict => Self::Conflict,
+            FfiStorageCollectionError::WriteFailed => Self::WriteFailed,
+        }
+    }
 }
 
 /// 凭据存储操作失败原因的 FFI 表示。
@@ -470,6 +535,13 @@ pub trait FfiSecretStorePort: Send + Sync {
     /// 读取指定服务与账户的凭据内容。
     fn password(&self, service: String, account: String) -> Option<String>;
 
+    /// 读取指定服务与账户的凭据内容，严格区分凭据确认不存在 `Ok(None)` 与底层读取失败 `Err(FfiSecretStoreError)`。
+    fn read_password(
+        &self,
+        service: String,
+        account: String,
+    ) -> Result<Option<String>, FfiSecretStoreError>;
+
     /// 存入或替换凭据内容。
     fn set_password(
         &self,
@@ -480,6 +552,13 @@ pub trait FfiSecretStorePort: Send + Sync {
 
     /// 删除凭据条目。
     fn remove_password(&self, service: String, account: String);
+
+    /// 删除凭据条目；条目不存在或删除成功返回 `Ok(())`，底层删除失败返回错误。
+    fn try_remove_password(
+        &self,
+        service: String,
+        account: String,
+    ) -> Result<(), FfiSecretStoreError>;
 
     /// 将一个服务名下的全部条目迁移到新服务名下。
     fn move_items(&self, source_service: String, destination_service: String);
@@ -506,6 +585,16 @@ impl SecretStorePort for FfiSecretStoreAdapter {
         self.inner.password(service.to_owned(), account.to_owned())
     }
 
+    fn read_password(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, SecretStoreError> {
+        self.inner
+            .read_password(service.to_owned(), account.to_owned())
+            .map_err(Into::into)
+    }
+
     fn set_password(
         &self,
         password: &str,
@@ -520,6 +609,12 @@ impl SecretStorePort for FfiSecretStoreAdapter {
     fn remove_password(&self, service: &str, account: &str) {
         self.inner
             .remove_password(service.to_owned(), account.to_owned());
+    }
+
+    fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
+        self.inner
+            .try_remove_password(service.to_owned(), account.to_owned())
+            .map_err(Into::into)
     }
 
     fn move_items(&self, source_service: &str, destination_service: &str) {

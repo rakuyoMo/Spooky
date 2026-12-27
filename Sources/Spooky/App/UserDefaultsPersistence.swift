@@ -83,8 +83,8 @@ extension PullRequestAssociations {
         _ association: PullRequestAssociation?,
         for remoteURL: String,
         in defaults: UserDefaults = .standard
-    ) {
-        set(association, for: remoteURL, in: UserDefaultsPersistence(defaults: defaults))
+    ) throws {
+        try set(association, for: remoteURL, in: UserDefaultsPersistence(defaults: defaults))
     }
 }
 

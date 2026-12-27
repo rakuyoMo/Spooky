@@ -52,17 +52,30 @@ final class UserProfilesStore {
     /// - Returns: 保存后的档案。
     @discardableResult
     func save(_ profile: UserProfile) throws -> UserProfile {
-        let saved = try core.save(profile)
-        items = core.profiles
-        return saved
+        defer { items = core.profiles }
+
+        do {
+            let outcome = try core.save(profile)
+            return outcome.profile
+        } catch UserProfileSaveError.conflict {
+            // 已同步最新磁盘列表并将冲突交由本次界面提示，消费旧离线冲突队列以便用户确认后再次保存成功。
+            _ = core.reload()
+            throw UserProfileSaveError.conflict
+        }
     }
 
-    /// 删除指定标识的身份档案。
+    /// 删除指定标识的身份档案；持久化异常时抛出 ``UserProfileSaveError``。
     ///
     /// - Parameter id: 要删除的档案标识。
-    func delete(_ id: UserProfile.ID) {
-        core.delete(id)
-        items = core.profiles
+    func delete(_ id: UserProfile.ID) throws {
+        defer { items = core.profiles }
+
+        do {
+            try core.delete(id)
+        } catch UserProfileSaveError.conflict {
+            _ = core.reload()
+            throw UserProfileSaveError.conflict
+        }
     }
 
     /// 从持久化端口重新加载身份档案列表。

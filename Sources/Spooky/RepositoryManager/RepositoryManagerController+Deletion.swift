@@ -97,10 +97,12 @@ extension RepositoryManagerController {
             isCheckboxEnabled: !movable.isEmpty,
             close: close
         ) { [weak self] checked in
-            self?.delete(targets)
+            guard let self, delete(targets) else {
+                return
+            }
 
             if checked {
-                self?.moveToTrash(movable)
+                moveToTrash(movable)
             }
         }
     }
@@ -123,10 +125,17 @@ extension RepositoryManagerController {
         }
     }
 
-    /// 删除书签，并从选中里去掉。
-    private func delete(_ targets: [Bookmark]) {
-        bookmarks.delete(targets.map(\.id))
-        selection.removeAll { bookmarks.bookmark($0) == nil }
+    /// 删除书签，并从选中里去掉；持久化失败时弹出错误提示并返回 `false`。
+    @discardableResult
+    private func delete(_ targets: [Bookmark]) -> Bool {
+        do {
+            try bookmarks.delete(targets.map(\.id))
+            selection.removeAll { bookmarks.bookmark($0) == nil }
+            return true
+        } catch {
+            presentBookmarkError(error)
+            return false
+        }
     }
 
     /// 在后台把仓库文件夹逐个移进废纸篓；全部处理完后，有没移走的弹出错误框逐行列出。

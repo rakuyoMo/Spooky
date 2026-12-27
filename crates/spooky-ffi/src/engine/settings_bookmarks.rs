@@ -1,10 +1,12 @@
 //! 核心运行配置存储、仓库书签树与工作树协调引擎的 UniFFI 导出层。
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
 use spooky_core::engine::bookmarks::{
-    Bookmark, BookmarkEngine, BookmarkWorktreesEngine, WorktreeReader,
+    Bookmark, BookmarkEngine, BookmarkMutationError, BookmarkWorktreesEngine, BookmarkWriteOutcome,
+    WorktreeReader,
 };
 use spooky_core::engine::ports::{EngineEventBus, EngineEventSink, PersistencePort};
 use spooky_core::engine::settings::{EngineSettings, EngineSettingsStore, ServerConfirmationKind};
@@ -16,8 +18,8 @@ use crate::sync::{FfiMergeOptions, FfiPushOptions};
 use super::file_persistence::FfiFilePersistence;
 use super::{
     FfiEngineEventSink, FfiEngineEventSinkAdapter, FfiEngineRepositoryLocation,
-    FfiPersistenceAdapter, FfiPersistencePort, FfiWorktreeFinishListener, FfiWorktreeReader,
-    FfiWorktreeReaderAdapter, adapt_worktree_finish,
+    FfiPersistenceAdapter, FfiPersistenceDisposition, FfiPersistencePort,
+    FfiWorktreeFinishListener, FfiWorktreeReader, FfiWorktreeReaderAdapter, adapt_worktree_finish,
 };
 
 /// 服务器仓库高风险操作确认弹窗种类的 FFI 表示。
@@ -336,6 +338,71 @@ impl From<Bookmark> for FfiBookmark {
     }
 }
 
+/// 书签变更操作失败原因的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Error)]
+pub enum FfiBookmarkMutationError {
+    /// 书签分桶或 JSON 载荷损坏，已保护原文件且未修改内存状态。
+    CorruptedData,
+
+    /// 目标文件夹不存在、不是文件夹、形成环或超出最大嵌套深度。
+    InvalidTarget,
+
+    /// 检测到不可自动合并的并发冲突。
+    Conflict,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for FfiBookmarkMutationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        BookmarkMutationError::from(*self).fmt(formatter)
+    }
+}
+
+impl std::error::Error for FfiBookmarkMutationError {}
+
+impl From<BookmarkMutationError> for FfiBookmarkMutationError {
+    fn from(error: BookmarkMutationError) -> Self {
+        match error {
+            BookmarkMutationError::CorruptedData => Self::CorruptedData,
+            BookmarkMutationError::InvalidTarget => Self::InvalidTarget,
+            BookmarkMutationError::Conflict => Self::Conflict,
+            BookmarkMutationError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
+
+impl From<FfiBookmarkMutationError> for BookmarkMutationError {
+    fn from(error: FfiBookmarkMutationError) -> Self {
+        match error {
+            FfiBookmarkMutationError::CorruptedData => Self::CorruptedData,
+            FfiBookmarkMutationError::InvalidTarget => Self::InvalidTarget,
+            FfiBookmarkMutationError::Conflict => Self::Conflict,
+            FfiBookmarkMutationError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
+
+/// 书签新增操作成功结果的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiBookmarkWriteOutcome {
+    /// 新建或复用已有书签的稳定标识。
+    pub id: String,
+
+    /// 本次变更的持久化处置结果。
+    pub disposition: FfiPersistenceDisposition,
+}
+
+impl From<BookmarkWriteOutcome> for FfiBookmarkWriteOutcome {
+    fn from(outcome: BookmarkWriteOutcome) -> Self {
+        Self {
+            id: outcome.id,
+            disposition: outcome.disposition.into(),
+        }
+    }
+}
+
 /// 书签引擎全量状态的单次 FFI 快照。
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiBookmarkSnapshot {
@@ -477,37 +544,50 @@ impl FfiBookmarkEngine {
         self.inner.mark_available(&location.into());
     }
 
-    /// 加入仓库书签，返回书签标识。
+    /// 加入仓库书签，返回书签标识与持久化处置结果。
     pub fn add(
         &self,
         location: FfiEngineRepositoryLocation,
         into_folder: Option<String>,
         at_index: Option<u64>,
-    ) -> String {
-        self.inner.add(
-            location.into(),
-            into_folder.as_deref(),
-            at_index.and_then(|idx| usize::try_from(idx).ok()),
-        )
+    ) -> Result<FfiBookmarkWriteOutcome, FfiBookmarkMutationError> {
+        self.inner
+            .add(
+                location.into(),
+                into_folder.as_deref(),
+                at_index.and_then(|idx| usize::try_from(idx).ok()),
+            )
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
-    /// 新建文件夹，返回文件夹标识。
+    /// 新建文件夹，返回文件夹标识与持久化处置结果。
     pub fn add_folder(
         &self,
         name: String,
         into_folder: Option<String>,
         at_index: Option<u64>,
-    ) -> String {
-        self.inner.add_folder(
-            &name,
-            into_folder.as_deref(),
-            at_index.and_then(|idx| usize::try_from(idx).ok()),
-        )
+    ) -> Result<FfiBookmarkWriteOutcome, FfiBookmarkMutationError> {
+        self.inner
+            .add_folder(
+                &name,
+                into_folder.as_deref(),
+                at_index.and_then(|idx| usize::try_from(idx).ok()),
+            )
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 记下仓库在窗口中打开的时间并移除失效标记。
-    pub fn record_opened(&self, location: FfiEngineRepositoryLocation, at_unix_secs: Option<f64>) {
-        self.inner.record_opened(location.into(), at_unix_secs);
+    pub fn record_opened(
+        &self,
+        location: FfiEngineRepositoryLocation,
+        at_unix_secs: Option<f64>,
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner
+            .record_opened(location.into(), at_unix_secs)
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 将已有书签位置重定向到新规范位置。
@@ -515,13 +595,23 @@ impl FfiBookmarkEngine {
         &self,
         location: FfiEngineRepositoryLocation,
         to_canonical: FfiEngineRepositoryLocation,
-    ) {
-        self.inner.relocate(&location.into(), &to_canonical.into());
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner
+            .relocate(&location.into(), &to_canonical.into())
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 重命名指定标识的书签或文件夹。
-    pub fn rename(&self, id: String, to_name: String) {
-        self.inner.rename(&id, &to_name);
+    pub fn rename(
+        &self,
+        id: String,
+        to_name: String,
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner
+            .rename(&id, &to_name)
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 判断能否把指定书签移入目标文件夹。
@@ -535,22 +625,34 @@ impl FfiBookmarkEngine {
         ids: Vec<String>,
         into_folder: Option<String>,
         at_index: Option<u64>,
-    ) {
-        self.inner.move_bookmarks(
-            &ids,
-            into_folder.as_deref(),
-            at_index.and_then(|idx| usize::try_from(idx).ok()),
-        );
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner
+            .move_bookmarks(
+                &ids,
+                into_folder.as_deref(),
+                at_index.and_then(|idx| usize::try_from(idx).ok()),
+            )
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 删除指定标识集合的书签。
-    pub fn delete(&self, ids: Vec<String>) {
-        self.inner.delete(&ids);
+    pub fn delete(
+        &self,
+        ids: Vec<String>,
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner.delete(&ids).map(Into::into).map_err(Into::into)
     }
 
     /// 按显示名自然排序指定文件夹的直接子项。
-    pub fn sort_children(&self, of_folder: Option<String>) {
-        self.inner.sort_children(of_folder.as_deref());
+    pub fn sort_children(
+        &self,
+        of_folder: Option<String>,
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner
+            .sort_children(of_folder.as_deref())
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 判定打开仓库时是否应自动加入书签。

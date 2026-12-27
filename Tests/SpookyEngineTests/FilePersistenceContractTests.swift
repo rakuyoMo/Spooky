@@ -50,7 +50,7 @@ struct FilePersistenceContractTests {
         engine.themes.reload()
 
         let extraButton = CustomToolbarButton(symbol: "bolt", name: "Extra", script: "echo extra")
-        engine.toolbarButtons.save(extraButton)
+        try engine.toolbarButtons.save(extraButton)
 
         #expect(engine.settings.current.autoFetchInterval == 600)
         #expect(store.string(forKey: "darkTheme") == nil)
@@ -110,9 +110,9 @@ struct FilePersistenceContractTests {
 
         // 在已迁移的新存储上修改配置并删除多项用户数据
         reopenedEngine.settings.setAutoFetchInterval(3600)
-        reopenedEngine.bookmarks.delete([seed.repoBookmarkID])
-        reopenedEngine.toolbarButtons.remove(seed.button.id)
-        reopenedEngine.userProfiles.delete(seed.profile.id)
+        try reopenedEngine.bookmarks.delete([seed.repoBookmarkID])
+        try reopenedEngine.toolbarButtons.remove(seed.button.id)
+        try reopenedEngine.userProfiles.delete(seed.profile.id)
         reopenedEngine.close()
 
         // 再次携带原始旧源重启，迁移保持幂等，已改与已删项不会复活回退
@@ -367,17 +367,17 @@ extension FilePersistenceContractTests {
         engine.settings.setFetchesOnEnter(false)
         engine.settings.setBool(false, forKey: EngineSettingsKey.autoReloadRepository)
 
-        let folderID = engine.bookmarks.addFolder(named: "Work")
-        let repoBookmarkID = engine.bookmarks.add(remoteRepo, into: folderID)
+        let folderID = try engine.bookmarks.addFolder(named: "Work").id
+        let repoBookmarkID = try engine.bookmarks.add(remoteRepo, into: folderID).id
         engine.bookmarks.clearRecentlyOpened(at: recentsCleared)
         engine.worktrees.setExpanded(repoBookmarkID, true)
 
         let profile = try engine.userProfiles.save(
             UserProfile(title: "Work", name: "Alice", email: "alice@example.com", signingKey: "KEY01")
-        )
+        ).profile
 
         let button = CustomToolbarButton(symbol: "hammer", name: "Build", script: "echo build")
-        engine.toolbarButtons.save(button)
+        try engine.toolbarButtons.save(button)
 
         let account = try engine.hostingAccounts.saveToken(
             HostingUser(username: "rakuyo", name: "Rakuyo"),
@@ -388,7 +388,7 @@ extension FilePersistenceContractTests {
 
         let associatedRemoteURL = "https://mirror.example.com/org/app.git"
         let association = PullRequestAssociation(account: account.id, project: "org/app")
-        PullRequestAssociations.set(association, for: associatedRemoteURL, in: store)
+        try PullRequestAssociations.set(association, for: associatedRemoteURL, in: store)
         PullRequestServices.store(.github, for: remoteRepo, persistence: store)
 
         let serverLocation = ServerLocalLocation.chosenFolder(URL(filePath: "/tmp/mounts/srv-box"))

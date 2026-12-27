@@ -2,13 +2,17 @@
 
 use std::collections::HashMap;
 
+use crate::foundation::{DiagnosticEntry, DiagnosticField, DiagnosticLevel, emit_diagnostic};
 use crate::navigation::LocationKind;
 
-use super::bookmarks::BookmarkEngine;
+use super::bookmarks::{BookmarkEngine, BookmarkMutationError};
 use super::credentials::PullRequestServices;
 use super::ports::{PersistencePort, SecretStorePort};
 use super::storage::{BranchArchivingEngine, RemoteFetchTimesEngine};
 use super::wire::EngineRepositoryLocation;
+
+/// 主机别名跨存储迁移引擎的结构化诊断类别名。
+const HOST_ALIASES_DIAGNOSTIC_CATEGORY: &str = "HostAliasRecordsEngine";
 
 /// 主机别名改名时的跨存储迁移引擎。
 pub struct HostAliasRecordsEngine;
@@ -86,16 +90,34 @@ impl HostAliasRecordsEngine {
             return;
         }
 
-        // 1. 书签里这台主机上的全部仓库迁移到新别名。
-        for bookmark in bookmarks.repositories() {
-            let Some(location) = bookmark.location else {
-                continue;
+        // 1. 书签里这台主机上的全部仓库按书签 ID + 原位置基线原子迁移到新别名，保留其他实例并发新增的无关书签。
+        if let Err(err) = bookmarks.relocate_host_alias(old_alias, new_alias) {
+            let reason = match err {
+                BookmarkMutationError::CorruptedData => "corrupted_data",
+                BookmarkMutationError::InvalidTarget => "invalid_target",
+                BookmarkMutationError::Conflict => "conflict",
+                BookmarkMutationError::WriteFailed => "write_failed",
             };
 
-            if location.host() == Some(old_alias) {
-                let target = EngineRepositoryLocation::remote(new_alias, location.path());
-                bookmarks.relocate(&location, &target);
-            }
+            emit_diagnostic(
+                HOST_ALIASES_DIAGNOSTIC_CATEGORY,
+                DiagnosticLevel::Error,
+                "迁移主机别名对应的仓库书签失败",
+                &[
+                    DiagnosticEntry {
+                        label: "reason".to_owned(),
+                        value: DiagnosticField::Public(reason.to_owned()),
+                    },
+                    DiagnosticEntry {
+                        label: "oldAlias".to_owned(),
+                        value: DiagnosticField::Private(old_alias.to_owned()),
+                    },
+                    DiagnosticEntry {
+                        label: "newAlias".to_owned(),
+                        value: DiagnosticField::Private(new_alias.to_owned()),
+                    },
+                ],
+            );
         }
 
         // 2. 六类强类型仓库显示路径字典。

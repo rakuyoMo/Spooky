@@ -230,9 +230,9 @@ final class HostingAccounts {
         authentication: HostingAuthentication,
         token: String
     ) throws -> HostingAccount {
-        let saved = try core.saveToken(user, on: instance, authentication: authentication, token: token)
-        syncFromCore()
-        return saved
+        defer { syncFromCore() }
+
+        return try core.saveToken(user, on: instance, authentication: authentication, token: token)
     }
 
     /// 保存 OAuth 授权换来、校验过的令牌：钥匙串里存访问令牌、刷新令牌与到期时间的 JSON。
@@ -243,15 +243,16 @@ final class HostingAccounts {
         authentication: HostingAuthentication,
         token: OAuthToken
     ) throws -> HostingAccount {
-        let saved = try core.saveOAuthToken(user, on: instance, authentication: authentication, token: token)
-        syncFromCore()
-        return saved
+        defer { syncFromCore() }
+
+        return try core.saveOAuthToken(user, on: instance, authentication: authentication, token: token)
     }
 
-    /// 移除账号、删除它的令牌，并废弃该账号正在进行的续期。
-    func remove(_ account: HostingAccount) {
-        core.remove(account.id)
-        syncFromCore()
+    /// 移除账号、删除它的令牌，并废弃该账号正在进行的续期；持久化或凭据删除失败时抛出 ``HostingAccountStoreError``。
+    func remove(_ account: HostingAccount) throws {
+        defer { syncFromCore() }
+
+        try core.remove(account.id)
     }
 
     /// 托管服务拒绝了令牌时标记账号需要重新认证。

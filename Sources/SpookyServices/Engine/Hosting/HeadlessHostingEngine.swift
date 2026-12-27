@@ -12,8 +12,17 @@ public enum HeadlessHostingAccountSaveError: Error, Sendable, Equatable {
     /// 托管服务 API 或认证协议失败。
     case hosting(HostingError)
 
-    /// 写入安全凭据存储失败。
+    /// 读取或写入安全凭据存储失败。
     case secretStore(KeychainError)
+
+    /// 元数据落盘失败后，回滚已写入的安全凭据同样失败。
+    case secretRollbackFailed(KeychainError)
+
+    /// 账号分桶或 JSON 载荷损坏，已保护磁盘原文件。
+    case corruptedStorage
+
+    /// 目录锁或账号持久化文件写入失败（已写入的凭据已完成回滚）。
+    case storageWriteFailed
 }
 
 // MARK: - HeadlessDeviceAuthorization
@@ -178,7 +187,7 @@ public final class HeadlessHostingAccountsEngine {
                 token: token
             )
         } catch {
-            throw EngineFFI.fromFfiSecretStoreError(error)
+            throw EngineFFI.mapHostingAccountStoreError(error)
         }
 
         if !hasEventBus || !receivedBusEvent {
@@ -208,7 +217,7 @@ public final class HeadlessHostingAccountsEngine {
                 token: EngineFFI.toFFI(token)
             )
         } catch {
-            throw EngineFFI.fromFfiSecretStoreError(error)
+            throw EngineFFI.mapHostingAccountStoreError(error)
         }
 
         if !hasEventBus || !receivedBusEvent {
@@ -218,14 +227,33 @@ public final class HeadlessHostingAccountsEngine {
         return EngineFFI.fromFFI(saved)
     }
 
-    /// 移除指定账号并删除安全凭据。
-    public func remove(_ accountID: UUID) {
+    /// 移除指定账号并删除安全凭据；成功移除返回 `true`，账号不存在返回 `false`，存储或凭据失败抛出 ``HostingAccountStoreError``。
+    @discardableResult
+    public func remove(_ accountID: UUID) throws -> Bool {
         receivedBusEvent = false
-        ffi.remove(accountId: accountID.uuidString)
+
+        var succeeded = false
+
+        defer {
+            if !succeeded, !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+        }
+
+        let removed: Bool
+
+        do {
+            removed = try ffi.remove(accountId: accountID.uuidString)
+            succeeded = true
+        } catch {
+            throw EngineFFI.mapHostingAccountStoreError(error)
+        }
 
         if !hasEventBus || !receivedBusEvent {
             syncAndNotify()
         }
+
+        return removed
     }
 
     /// 标记指定账号需要重新认证。
@@ -301,6 +329,16 @@ public final class HeadlessHostingAccountsEngine {
         }
     }
 
+    /// 从 FFI 同步最新账号列表，仅在列表确有变化时触发监听回调。
+    private func syncIfChanged() {
+        let latest = ffi.items().map(EngineFFI.fromFFI)
+
+        if latest != items {
+            items = latest
+            onChange?()
+        }
+    }
+
     /// 从 FFI 同步最新账号列表并触发监听回调。
     private func syncAndNotify() {
         syncItemsOnly()
@@ -366,11 +404,16 @@ public final class HeadlessHostingAccountAuthService {
             return mapped
 
         case .SecretStore(let inner):
-            if let keychain = EngineFFI.fromFfiSecretStoreError(inner) as? KeychainError {
-                return HeadlessHostingAccountSaveError.secretStore(keychain)
-            }
+            return HeadlessHostingAccountSaveError.secretStore(EngineFFI.mapSecretStoreError(inner))
 
-            return inner
+        case .SecretRollbackFailed(let inner):
+            return HeadlessHostingAccountSaveError.secretRollbackFailed(EngineFFI.mapSecretStoreError(inner))
+
+        case .CorruptedStorage:
+            return HeadlessHostingAccountSaveError.corruptedStorage
+
+        case .StorageWriteFailed:
+            return HeadlessHostingAccountSaveError.storageWriteFailed
         }
     }
 
@@ -525,9 +568,19 @@ public final class HeadlessAccountGitCredentialsEngine {
         ffi.scopes()
     }
 
-    /// 设置或删除指定远端地址的手动关联并同步作用域。
-    public func setAssociation(_ association: PullRequestAssociation?, for remoteURL: String) {
-        ffi.setAssociation(association: association.map(EngineFFI.toFFI), remoteUrl: remoteURL)
+    /// 设置或删除指定远端地址的手动关联并同步作用域；持久化异常时抛出 ``StorageCollectionError``。
+    @discardableResult
+    public func setAssociation(
+        _ association: PullRequestAssociation?,
+        for remoteURL: String
+    ) throws -> PersistenceDisposition {
+        do {
+            return EngineFFI.fromFFI(
+                try ffi.setAssociation(association: association.map(EngineFFI.toFFI), remoteUrl: remoteURL)
+            )
+        } catch let error as FfiStorageCollectionError {
+            throw EngineFFI.fromFFI(error)
+        }
     }
 
     /// 查找 HTTPS 地址对应的托管账号。

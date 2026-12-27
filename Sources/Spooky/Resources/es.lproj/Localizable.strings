@@ -1855,6 +1855,8 @@
 "settings.windowRestoration.system" = "Ajuste del sistema";
 "settings.showLaunchWindow" = "Mostrar la ventana de inicio rápido al abrir";
 "action.ok" = "Aceptar";
+"action.retry" = "Reintentar";
+"action.clear" = "Borrar";
 "gitConfig.userName" = "Nombre de usuario global:";
 "gitConfig.email" = "Correo global:";
 "gitConfig.scope" = "Se guarda en %@. Se aplica a todos los repositorios de este Mac; los repositorios del servidor usan la configuración de Git del servidor.";
@@ -2357,6 +2359,12 @@
 "developer.resetUserDefaults.message" = "Todos los ajustes vuelven a sus valores predeterminados. Se conservan los marcadores, los perfiles de usuario, las cuentas y las ubicaciones en este Mac definidas para los repositorios de servidor. Algunos ajustes solo cambian después de reiniciar Spooky.";
 "developer.resetUserDefaults.confirm" = "Restablecer";
 "developer.clearUserDefaults" = "Clear User Defaults";
+"developer.resetUserDefaults.failed.title" = "No se pudieron restablecer las preferencias";
+"developer.resetUserDefaults.failed.message" = "Spooky no pudo borrar sus archivos de configuración porque la carpeta de datos está ocupada, bloqueada o fue modificada por otra instancia. Tus preferencias actuales no se han modificado. Inténtalo de nuevo o cancela para conservar el estado actual en disco.";
+"developer.clearUserDefaults.failed.title" = "No se pudieron borrar las preferencias";
+"developer.clearUserDefaults.failed.message" = "Spooky no pudo borrar todos los archivos guardados porque la carpeta de datos está ocupada, bloqueada o fue modificada por otra instancia. Tus preferencias actuales no se han modificado. Inténtalo de nuevo o cancela para conservar el estado actual en disco.";
+"developer.resetUserDefaults.conflict.message" = "Otra instancia guardó nuevos ajustes mientras Spooky esperaba para restablecer. Para proteger esos cambios, no se borró nada. Vuelve a restablecer con el estado actual en disco o cancela para conservar los nuevos ajustes.";
+"developer.clearUserDefaults.conflict.message" = "Otra instancia guardó nuevos ajustes o datos mientras Spooky esperaba para borrar. Para proteger esos cambios, no se borró nada. Vuelve a borrar con el estado actual en disco o cancela para conservar los nuevos datos.";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2721,6 +2729,17 @@
 "hosting.error.passwordGrantUnsupported.help" = "A partir de GitLab 19.0 ya no se puede cambiar un nombre de usuario y una contraseña por un token. Usa un token de acceso personal en su lugar.";
 "hosting.error.keychain" = "No se pudo guardar el token";
 "hosting.error.keychain.help" = "El llavero no aceptó el token. Asegúrate de que tu llavero de inicio de sesión esté desbloqueado y vuelve a intentarlo.";
+
+"storage.error.corrupted" = "No se pudieron guardar los datos";
+"storage.error.corrupted.help" = "El archivo de datos en disco está dañado o usa un formato no compatible. El archivo original no se ha modificado. Repara o elimina el archivo dañado y vuelve a intentarlo.";
+"storage.error.conflict" = "Los datos cambiaron en otro lugar";
+"storage.error.conflict.help" = "Otra instancia de Spooky actualizó estos datos al mismo tiempo y el cambio no se pudo combinar automáticamente. Vuelve a cargar o inténtalo de nuevo.";
+"storage.error.writeFailed" = "No se pudieron escribir los datos";
+"storage.error.writeFailed.help" = "Spooky no puede escribir en su carpeta de datos en este momento. Asegúrate de que la carpeta tenga permisos de escritura y no esté bloqueada por otro proceso, y vuelve a intentarlo.";
+"storage.error.invalidTarget" = "Destino de marcador no válido";
+"storage.error.invalidTarget.help" = "La carpeta de destino ya no existe, no es una carpeta o supera la profundidad máxima de anidamiento.";
+"storage.error.secretRollbackFailed" = "No se pudo guardar la cuenta";
+"storage.error.secretRollbackFailed.help" = "Spooky no pudo guardar la lista de cuentas ni eliminar del llavero el token recién guardado. Revisa tu llavero y la carpeta de datos, y vuelve a intentarlo.";
 
 "pr.title" = "Pull requests";
 "mr.title" = "Merge requests";

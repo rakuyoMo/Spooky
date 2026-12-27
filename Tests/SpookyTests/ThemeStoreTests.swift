@@ -49,14 +49,14 @@ struct ThemeStoreTests {
 
         let dupTitle = UserProfile(title: "Work ", name: "Bob", email: "bob@example.com")
         #expect(store.duplicate(of: dupTitle) == .title)
-        #expect(throws: UserProfileDuplicate.title) {
+        #expect(throws: UserProfileSaveError.duplicateTitle) {
             try store.save(dupTitle)
         }
 
         let reloaded = UserProfilesStore(persistence: persistence)
         #expect(reloaded.items == [first])
 
-        reloaded.delete(first.id)
+        try reloaded.delete(first.id)
         #expect(reloaded.items.isEmpty)
     }
 }

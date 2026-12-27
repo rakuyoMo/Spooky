@@ -24,8 +24,9 @@ use super::file_persistence::wire::{
     STORAGE_LOCK_FILE_NAME, STORAGE_SCHEMA_VERSION, StorageBucket,
 };
 use super::hosting_accounts::{
-    HostingAccountAuthService, HostingAccountSaveError, HostingAccountsEngine, OAuthRenewer,
-    decode_oauth_token, encode_oauth_token, parse_gitlab_instance,
+    HostingAccountAuthService, HostingAccountSaveError, HostingAccountStoreError,
+    HostingAccountsEngine, OAuthRenewer, decode_oauth_token, encode_oauth_token,
+    parse_gitlab_instance,
 };
 use super::ports::{
     CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, EngineEventBus,
@@ -177,6 +178,14 @@ impl SecretStorePort for TrackedSecretStore {
         self.inner.password(service, account)
     }
 
+    fn read_password(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, SecretStoreError> {
+        self.inner.read_password(service, account)
+    }
+
     fn set_password(
         &self,
         password: &str,
@@ -200,11 +209,16 @@ impl SecretStorePort for TrackedSecretStore {
     }
 
     fn remove_password(&self, service: &str, account: &str) {
-        self.inner.remove_password(service, account);
+        let _ = self.try_remove_password(service, account);
+    }
+
+    fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
+        self.inner.try_remove_password(service, account)?;
         self.live_keys
             .lock()
             .expect("live keys lock")
             .remove(&(service.to_owned(), account.to_owned()));
+        Ok(())
     }
 
     fn move_items(&self, source_service: &str, destination_service: &str) {
@@ -256,6 +270,14 @@ impl CachedSecretStoreProxy {
 
 impl SecretStorePort for CachedSecretStoreProxy {
     fn password(&self, service: &str, account: &str) -> Option<String> {
+        self.read_password(service, account).ok().flatten()
+    }
+
+    fn read_password(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, SecretStoreError> {
         let gate = self.read_gate.lock().expect("read gate lock").take();
 
         if let Some(gate) = gate {
@@ -265,15 +287,15 @@ impl SecretStorePort for CachedSecretStoreProxy {
         let key = (service.to_owned(), account.to_owned());
 
         if let Some(cached) = self.cache.lock().expect("cache lock").get(&key).cloned() {
-            return cached;
+            return Ok(cached);
         }
 
-        let real = self.backend.password(service, account);
+        let real = self.backend.read_password(service, account)?;
         self.cache
             .lock()
             .expect("cache lock")
             .insert(key, real.clone());
-        real
+        Ok(real)
     }
 
     fn set_password(
@@ -301,11 +323,16 @@ impl SecretStorePort for CachedSecretStoreProxy {
     }
 
     fn remove_password(&self, service: &str, account: &str) {
-        self.backend.remove_password(service, account);
+        let _ = self.try_remove_password(service, account);
+    }
+
+    fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
+        self.backend.try_remove_password(service, account)?;
         self.cache
             .lock()
             .expect("cache lock")
             .insert((service.to_owned(), account.to_owned()), None);
+        Ok(())
     }
 
     fn move_items(&self, source_service: &str, destination_service: &str) {
@@ -495,6 +522,16 @@ impl PersistencePort for InterceptingPersistence {
         transactional: bool,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> DataMutationDecision,
     ) -> DataUpdateStatus {
+        self.try_update_data_with_settle(key, transactional, mutator, &mut |_| {})
+    }
+
+    fn try_update_data_with_settle(
+        &self,
+        key: &str,
+        transactional: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>) -> DataMutationDecision,
+        on_settled: &mut dyn FnMut(DataUpdateStatus),
+    ) -> DataUpdateStatus {
         let gate = self.write_gate.lock().expect("write gate lock").take();
         let done = self
             .write_done_notify
@@ -510,9 +547,12 @@ impl PersistencePort for InterceptingPersistence {
             let _ = mutator(RawDataEntry::Bytes(
                 &self.inner.data(key).unwrap_or_default(),
             ));
-            DataUpdateStatus::WriteFailed
+            let forced = DataUpdateStatus::WriteFailed;
+            on_settled(forced);
+            forced
         } else {
-            self.inner.try_update_data(key, transactional, mutator)
+            self.inner
+                .try_update_data_with_settle(key, transactional, mutator, on_settled)
         };
 
         if let Some(done) = done {
@@ -887,7 +927,7 @@ fn cross_instance_account_removal_isolates_inflight_oauth_renewal() {
 
             // 等实例 A 进入 `OAuthRenewer` 并暂停在屏障处，再由实例 B 删除该账号。
             let invocation = entered_a.recv().await.expect("renewal entered");
-            engine_b.remove(&account.id);
+            let _ = engine_b.remove(&account.id);
             invocation.finish_with(outcome);
 
             let result = task.await.expect("join renewal task");
@@ -968,7 +1008,7 @@ fn cross_instance_removal_and_recreation_isolates_stale_renewal() {
             let invocation = entered_a.recv().await.expect("renewal on X entered");
 
             // 实例 B 删除旧账号 X 并重登同名同实例账号生成新 ID Y。
-            engine_b.remove(&account_x.id);
+            let _ = engine_b.remove(&account_x.id);
             let token_y = make_oauth_token("acc_y_fresh", Some("ref_y_fresh"), None);
             let account_y = engine_b
                 .save_oauth_token(
@@ -1564,7 +1604,7 @@ fn multi_instance_login_preserves_stable_id_associations_and_credentials() {
             .expect("A saves initial token");
 
         let remote_url = "https://mirror.example.com/team/spooky.git";
-        PullRequestAssociations::set(
+        let _ = PullRequestAssociations::set(
             Some(PullRequestAssociation::new(
                 account_x.id.clone(),
                 Some("team/spooky".to_owned()),
@@ -1751,7 +1791,10 @@ fn secret_store_failure_aborts_save_without_side_effects() {
         )
         .expect_err("secret store failure must abort save");
 
-    assert_eq!(secret_err, SecretStoreError::Exit(25));
+    assert_eq!(
+        secret_err,
+        HostingAccountStoreError::SecretStore(SecretStoreError::Exit(25))
+    );
     assert!(engine.items().is_empty());
     assert!(secrets.live_keys().is_empty());
     assert_eq!(read_disk_account_records(dir.path()), None);
@@ -1794,7 +1837,7 @@ fn persistence_failure_or_corruption_rolls_back_keychain_changes() {
             "ghp_bob_should_rollback",
         )
         .expect_err("blocked lock must fail new save");
-    assert_eq!(bob_err, SecretStoreError::Exit(-1));
+    assert_eq!(bob_err, HostingAccountStoreError::StorageWriteFailed);
     assert_eq!(engine.items(), vec![alice.clone()]);
     assert_eq!(
         secrets.live_keys(),
@@ -1809,14 +1852,17 @@ fn persistence_failure_or_corruption_rolls_back_keychain_changes() {
             "ghp_alice_v2_should_rollback",
         )
         .expect_err("blocked lock must fail update");
-    assert_eq!(update_err, SecretStoreError::Exit(-1));
+    assert_eq!(update_err, HostingAccountStoreError::StorageWriteFailed);
     assert_eq!(
         secrets.password(&alice_service, &alice.id).as_deref(),
         Some("ghp_alice_v1")
     );
     assert_eq!(engine.items(), vec![alice.clone()]);
 
-    engine.remove(&alice.id);
+    assert_eq!(
+        engine.remove(&alice.id),
+        Err(HostingAccountStoreError::StorageWriteFailed)
+    );
     assert_eq!(
         secrets.password(&alice_service, &alice.id).as_deref(),
         Some("ghp_alice_v1")
@@ -1866,7 +1912,7 @@ fn persistence_failure_or_corruption_rolls_back_keychain_changes() {
             "ghp_carol_should_rollback",
         )
         .expect_err("protected corrupted bucket must abort new save");
-    assert_eq!(new_on_corrupted, SecretStoreError::Exit(-1));
+    assert_eq!(new_on_corrupted, HostingAccountStoreError::CorruptedStorage);
     assert_eq!(
         secrets.live_keys(),
         BTreeSet::from([(alice_service.clone(), alice.id.clone())])
@@ -1880,13 +1926,19 @@ fn persistence_failure_or_corruption_rolls_back_keychain_changes() {
             "ghp_alice_corrupted_rollback",
         )
         .expect_err("protected corrupted bucket must abort update");
-    assert_eq!(update_on_corrupted, SecretStoreError::Exit(-1));
+    assert_eq!(
+        update_on_corrupted,
+        HostingAccountStoreError::CorruptedStorage
+    );
     assert_eq!(
         secrets.password(&alice_service, &alice.id).as_deref(),
         Some("ghp_alice_v1")
     );
 
-    engine.remove(&alice.id);
+    assert_eq!(
+        engine.remove(&alice.id),
+        Err(HostingAccountStoreError::CorruptedStorage)
+    );
     assert_eq!(
         secrets.password(&alice_service, &alice.id).as_deref(),
         Some("ghp_alice_v1")
@@ -2000,7 +2052,7 @@ fn cached_keychain_proxy_invalidates_stale_cache_on_cross_instance_rotation_and_
                 "ghp_a_failed_write",
             )
             .expect_err("blocked lock must fail and rollback");
-        assert_eq!(rollback_err, SecretStoreError::Exit(-1));
+        assert_eq!(rollback_err, HostingAccountStoreError::StorageWriteFailed);
         unblock_storage_lock(dir.path());
 
         assert_eq!(
@@ -2540,6 +2592,71 @@ fn stale_pat_disk_metadata_with_oauth_json_in_keychain_never_leaks_raw_json() {
                 )
                 .await,
             None
+        );
+    });
+}
+
+#[test]
+fn save_token_replacing_account_immediately_cancels_inflight_renewal_token() {
+    runtime::runtime().block_on(async {
+        let now = 1_700_000_000.0;
+        let dir = TempDir::new("spooky-save-cancels-renewal");
+        let cache = TempDir::new("spooky-save-cancels-renewal-cache");
+        let secrets = Arc::new(TrackedSecretStore::new());
+        let (renewer, mut entered_rx) = ScriptedNotifyRenewer::paused();
+        let renewer = Arc::new(renewer);
+
+        let (_p, engine) = open_shared_account_engine(
+            dir.path(),
+            cache.path(),
+            Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+            Arc::clone(&renewer) as Arc<dyn OAuthRenewer>,
+            now,
+        );
+
+        let account = engine
+            .save_oauth_token(
+                &test_user("octocat"),
+                &HostingInstance::github(),
+                HostingAuthentication::OAuth,
+                &make_oauth_token("acc_expiring_v1", Some("ref_v1"), Some(now + 10.0)),
+            )
+            .expect("save expiring v1");
+
+        let engine_task = Arc::clone(&engine);
+        let acc_id = account.id.clone();
+        let waiter_task = runtime::spawn(async move {
+            engine_task
+                .token_for_account(&acc_id, CancelToken::new())
+                .await
+        });
+
+        let invocation = entered_rx.recv().await.expect("renewal entered");
+        assert!(
+            !invocation.cancel.is_cancelled(),
+            "in-flight renewal must start uncancelled"
+        );
+
+        // 保存新令牌替换同一账号时，在途续期槽的 `CancelToken` 必须被立即取消。
+        engine
+            .save_oauth_token(
+                &test_user("octocat"),
+                &HostingInstance::github(),
+                HostingAuthentication::OAuth,
+                &make_oauth_token("acc_fresh_v2", Some("ref_v2"), None),
+            )
+            .expect("save fresh v2");
+
+        assert!(
+            invocation.cancel.is_cancelled(),
+            "saving a replacement token must immediately cancel the in-flight renewal token"
+        );
+
+        // 放行被取消的旧续期：未取消的调用方仍应平滑拿到新保存的 `acc_fresh_v2`。
+        invocation.finish_with(Err(HostingError::Cancelled));
+        assert_eq!(
+            waiter_task.await.expect("join waiter"),
+            Ok(Some("acc_fresh_v2".to_owned()))
         );
     });
 }

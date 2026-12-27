@@ -1855,6 +1855,8 @@
 "settings.windowRestoration.system" = "Réglage du système";
 "settings.showLaunchWindow" = "Afficher la fenêtre de démarrage rapide à l’ouverture";
 "action.ok" = "OK";
+"action.retry" = "Réessayer";
+"action.clear" = "Effacer";
 "gitConfig.userName" = "Nom d’utilisateur global :";
 "gitConfig.email" = "E-mail global :";
 "gitConfig.scope" = "Enregistré dans %@. S’applique à tous les dépôts de ce Mac ; les dépôts du serveur utilisent la configuration Git du serveur.";
@@ -2357,6 +2359,12 @@
 "developer.resetUserDefaults.message" = "Tous les réglages reprennent leur valeur par défaut. Les signets, les profils utilisateur, les comptes et les emplacements sur ce Mac définis pour les dépôts sur un serveur sont conservés. Certains réglages ne changent qu’après le redémarrage de Spooky.";
 "developer.resetUserDefaults.confirm" = "Réinitialiser";
 "developer.clearUserDefaults" = "Clear User Defaults";
+"developer.resetUserDefaults.failed.title" = "Impossible de réinitialiser les réglages";
+"developer.resetUserDefaults.failed.message" = "Spooky n’a pas pu effacer ses fichiers de réglages car le dossier de données est occupé, verrouillé ou modifié par une autre instance. Vos préférences existantes n’ont pas été modifiées. Réessayez, ou annulez pour conserver l’état actuel sur le disque.";
+"developer.clearUserDefaults.failed.title" = "Impossible d’effacer les réglages";
+"developer.clearUserDefaults.failed.message" = "Spooky n’a pas pu effacer tous les fichiers enregistrés car le dossier de données est occupé, verrouillé ou modifié par une autre instance. Vos préférences existantes n’ont pas été modifiées. Réessayez, ou annulez pour conserver l’état actuel sur le disque.";
+"developer.resetUserDefaults.conflict.message" = "Une autre instance a enregistré de nouveaux réglages pendant que Spooky attendait la réinitialisation. Pour protéger ces modifications, rien n’a été effacé. Réinitialisez de nouveau à partir de l’état actuel sur le disque, ou annulez pour conserver les nouveaux réglages.";
+"developer.clearUserDefaults.conflict.message" = "Une autre instance a enregistré de nouveaux réglages ou données pendant que Spooky attendait l’effacement. Pour protéger ces modifications, rien n’a été effacé. Effacez de nouveau à partir de l’état actuel sur le disque, ou annulez pour conserver les nouvelles données.";
 "developer.testCrashReporting" = "Test Crash Reporting";
 "developer.crashWithException" = "Crash With Fake Exception";
 "developer.crashWithBadAccess" = "Crash With Bad Access";
@@ -2721,6 +2729,17 @@
 "hosting.error.passwordGrantUnsupported.help" = "À partir de GitLab 19.0, un nom d’utilisateur et un mot de passe ne peuvent plus être échangés contre un jeton. Utilisez plutôt un jeton d’accès personnel.";
 "hosting.error.keychain" = "Impossible d’enregistrer le jeton";
 "hosting.error.keychain.help" = "Le trousseau n’a pas accepté le jeton. Vérifiez que votre trousseau de session est déverrouillé, puis réessayez.";
+
+"storage.error.corrupted" = "Impossible d’enregistrer les données";
+"storage.error.corrupted.help" = "Le fichier de données sur le disque est endommagé ou utilise un format non pris en charge. Votre fichier d’origine n’a pas été modifié. Réparez ou supprimez le fichier endommagé, puis réessayez.";
+"storage.error.conflict" = "Données modifiées ailleurs";
+"storage.error.conflict.help" = "Une autre instance de Spooky a mis à jour ces données en même temps et la modification n’a pas pu être fusionnée automatiquement. Rechargez ou réessayez.";
+"storage.error.writeFailed" = "Impossible d’écrire les données";
+"storage.error.writeFailed.help" = "Spooky ne peut pas écrire dans son dossier de données pour le moment. Vérifiez que le dossier est accessible en écriture et n’est pas verrouillé par un autre processus, puis réessayez.";
+"storage.error.invalidTarget" = "Destination de signet invalide";
+"storage.error.invalidTarget.help" = "Le dossier cible n’existe plus, n’est pas un dossier ou dépasse la profondeur d’imbrication maximale.";
+"storage.error.secretRollbackFailed" = "Impossible d’enregistrer le compte";
+"storage.error.secretRollbackFailed.help" = "Spooky n’a pas pu enregistrer la liste des comptes ni retirer le jeton nouvellement stocké dans votre trousseau. Vérifiez votre trousseau et votre dossier de données, puis réessayez.";
 
 "pr.title" = "Pull requests";
 "mr.title" = "Merge requests";

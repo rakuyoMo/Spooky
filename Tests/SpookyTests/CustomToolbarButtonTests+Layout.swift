@@ -35,7 +35,7 @@ extension CustomToolbarButtonTests {
         let store = CustomToolbarButtonStore(persistence: InMemoryPersistence())
 
         for button in [buttons.smart, buttons.stateless, buttons.show, buttons.hide] {
-            store.save(button)
+            try store.save(button)
         }
 
         let sidebarDefaults = MemoryDefaults()

@@ -15,8 +15,8 @@ use spooky_core::engine::credentials::{
 };
 use spooky_core::engine::hosting_accounts::{
     ClockFn, DefaultOAuthRenewer, HostingAccount, HostingAccountAuthService,
-    HostingAccountSaveError, HostingAccountsEngine, OAuthRenewer, parse_gitlab_instance,
-    project_path_for_remote, remote_web_url,
+    HostingAccountSaveError, HostingAccountStoreError, HostingAccountsEngine, OAuthRenewer,
+    parse_gitlab_instance, project_path_for_remote, remote_web_url,
 };
 use spooky_core::engine::ports::{PersistencePort, SecretStorePort};
 use spooky_core::hosting::{DeviceFlowSleeper, HostingError, OAuthToken};
@@ -33,8 +33,9 @@ use crate::runtime::FfiCancelToken;
 use crate::ssh::FfiSshRuntime;
 
 use super::{
-    FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter, FfiPersistencePort,
-    FfiSecretStoreAdapter, FfiSecretStoreError, FfiSecretStorePort, take_sender,
+    FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter,
+    FfiPersistenceDisposition, FfiPersistencePort, FfiSecretStoreAdapter, FfiSecretStoreError,
+    FfiSecretStorePort, FfiStorageCollectionError, take_sender,
 };
 
 /// 宿主时钟回调接口（便于在 Swift 侧注入可控时钟）。
@@ -92,6 +93,62 @@ impl From<FfiHostingAccount> for HostingAccount {
     }
 }
 
+/// 托管账号持久化与凭据存储操作错误的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum FfiHostingAccountStoreError {
+    /// 读取或写入安全凭据存储失败。
+    SecretStore {
+        /// 底层凭据存储错误。
+        error: FfiSecretStoreError,
+    },
+
+    /// 元数据落盘失败后，回滚已写入的安全凭据本身也失败。
+    SecretRollbackFailed {
+        /// 回滚凭据时遇到的底层错误。
+        error: FfiSecretStoreError,
+    },
+
+    /// `hosting-accounts.json` 载荷损坏或分桶不可用，已保护原文件且未触碰钥匙串。
+    CorruptedStorage,
+
+    /// 目录锁或持久化文件写入失败（已写入的凭据已完成回滚）。
+    StorageWriteFailed,
+}
+
+impl fmt::Display for FfiHostingAccountStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SecretStore { error } => error.fmt(formatter),
+
+            Self::SecretRollbackFailed { error } => {
+                write!(formatter, "failed to roll back credential: {error}")
+            }
+
+            Self::CorruptedStorage => HostingAccountStoreError::CorruptedStorage.fmt(formatter),
+
+            Self::StorageWriteFailed => HostingAccountStoreError::StorageWriteFailed.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for FfiHostingAccountStoreError {}
+
+impl From<HostingAccountStoreError> for FfiHostingAccountStoreError {
+    fn from(error: HostingAccountStoreError) -> Self {
+        match error {
+            HostingAccountStoreError::SecretStore(err) => Self::SecretStore { error: err.into() },
+
+            HostingAccountStoreError::SecretRollbackFailed(err) => {
+                Self::SecretRollbackFailed { error: err.into() }
+            }
+
+            HostingAccountStoreError::CorruptedStorage => Self::CorruptedStorage,
+
+            HostingAccountStoreError::StorageWriteFailed => Self::StorageWriteFailed,
+        }
+    }
+}
+
 /// 保存托管账号校验或持久化错误的 FFI 表示。
 #[derive(Debug, Clone, PartialEq, uniffi::Error)]
 pub enum FfiHostingAccountSaveError {
@@ -104,11 +161,23 @@ pub enum FfiHostingAccountSaveError {
     /// 同一实例上已存在同名账号。
     ExistingAccount,
 
-    /// 写入安全凭据存储失败。
+    /// 读取或写入安全凭据存储失败。
     SecretStore {
         /// 底层凭据存储错误。
         error: FfiSecretStoreError,
     },
+
+    /// 元数据落盘失败后，回滚已写入的安全凭据本身也失败。
+    SecretRollbackFailed {
+        /// 回滚凭据时遇到的底层错误。
+        error: FfiSecretStoreError,
+    },
+
+    /// `hosting-accounts.json` 载荷损坏或分桶不可用，已保护原文件且未触碰钥匙串。
+    CorruptedStorage,
+
+    /// 目录锁或持久化文件写入失败（已写入的凭据已完成回滚）。
+    StorageWriteFailed,
 }
 
 impl fmt::Display for FfiHostingAccountSaveError {
@@ -117,6 +186,14 @@ impl fmt::Display for FfiHostingAccountSaveError {
             Self::Hosting { error } => error.fmt(formatter),
             Self::ExistingAccount => HostingAccountSaveError::ExistingAccount.fmt(formatter),
             Self::SecretStore { error } => error.fmt(formatter),
+
+            Self::SecretRollbackFailed { error } => {
+                write!(formatter, "failed to roll back credential: {error}")
+            }
+
+            Self::CorruptedStorage => HostingAccountSaveError::CorruptedStorage.fmt(formatter),
+
+            Self::StorageWriteFailed => HostingAccountSaveError::StorageWriteFailed.fmt(formatter),
         }
     }
 }
@@ -129,6 +206,14 @@ impl From<HostingAccountSaveError> for FfiHostingAccountSaveError {
             HostingAccountSaveError::Hosting(err) => Self::Hosting { error: err.into() },
             HostingAccountSaveError::ExistingAccount => Self::ExistingAccount,
             HostingAccountSaveError::SecretStore(err) => Self::SecretStore { error: err.into() },
+
+            HostingAccountSaveError::SecretRollbackFailed(err) => {
+                Self::SecretRollbackFailed { error: err.into() }
+            }
+
+            HostingAccountSaveError::CorruptedStorage => Self::CorruptedStorage,
+
+            HostingAccountSaveError::StorageWriteFailed => Self::StorageWriteFailed,
         }
     }
 }
@@ -367,7 +452,7 @@ impl FfiHostingAccountsEngine {
         instance: FfiHostingInstance,
         authentication: FfiHostingAuthentication,
         token: String,
-    ) -> Result<FfiHostingAccount, FfiSecretStoreError> {
+    ) -> Result<FfiHostingAccount, FfiHostingAccountStoreError> {
         self.inner
             .save_token(
                 &user.into(),
@@ -386,7 +471,7 @@ impl FfiHostingAccountsEngine {
         instance: FfiHostingInstance,
         authentication: FfiHostingAuthentication,
         token: FfiOAuthToken,
-    ) -> Result<FfiHostingAccount, FfiSecretStoreError> {
+    ) -> Result<FfiHostingAccount, FfiHostingAccountStoreError> {
         self.inner
             .save_oauth_token(
                 &user.into(),
@@ -398,9 +483,9 @@ impl FfiHostingAccountsEngine {
             .map_err(Into::into)
     }
 
-    /// 移除指定账号并删除安全凭据。
-    pub fn remove(&self, account_id: String) {
-        self.inner.remove(&account_id);
+    /// 移除指定账号并在同一写锁边界内删除其安全凭据；成功移除返回 `Ok(true)`，不存在返回 `Ok(false)`。
+    pub fn remove(&self, account_id: String) -> Result<bool, FfiHostingAccountStoreError> {
+        self.inner.remove(&account_id).map_err(Into::into)
     }
 
     /// 标记指定账号需要重新认证。
@@ -734,9 +819,11 @@ impl FfiAccountGitCredentialsEngine {
         &self,
         association: Option<FfiPullRequestAssociation>,
         remote_url: String,
-    ) {
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
         self.inner
-            .set_association(association.map(Into::into), &remote_url);
+            .set_association(association.map(Into::into), &remote_url)
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 查找 HTTPS 地址对应的托管账号。
@@ -878,9 +965,11 @@ pub fn ffi_pull_request_associations_set(
     association: Option<FfiPullRequestAssociation>,
     remote_url: String,
     persistence: Box<dyn FfiPersistencePort>,
-) {
+) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
     let adapter = FfiPersistenceAdapter::new(persistence);
-    PullRequestAssociations::set(association.map(Into::into), &remote_url, &adapter);
+    PullRequestAssociations::set(association.map(Into::into), &remote_url, &adapter)
+        .map(Into::into)
+        .map_err(Into::into)
 }
 
 /// 向 Rust 原生 `FfiFilePersistence` 保存或删除指定远端地址的手动关联记录。
@@ -889,12 +978,14 @@ pub fn ffi_pull_request_associations_set_in_file(
     association: Option<FfiPullRequestAssociation>,
     remote_url: String,
     persistence: Arc<FfiFilePersistence>,
-) {
+) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
     PullRequestAssociations::set(
         association.map(Into::into),
         &remote_url,
         persistence.inner().as_ref(),
-    );
+    )
+    .map(Into::into)
+    .map_err(Into::into)
 }
 
 /// 读取指定仓库上次识别出的托管服务类型。

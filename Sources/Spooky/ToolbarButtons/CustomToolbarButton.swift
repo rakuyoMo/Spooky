@@ -46,20 +46,33 @@ final class CustomToolbarButtonStore {
         core.button(id)
     }
 
-    /// 保存按钮：已有的原位替换，新的追加到末尾。
+    /// 保存按钮：已有的原位替换，新的追加到末尾；持久化异常时抛出 ``StorageCollectionError``。
     ///
     /// - Parameter button: 要保存的按钮。
-    func save(_ button: CustomToolbarButton) {
-        core.save(button)
-        buttons = core.buttons
+    func save(_ button: CustomToolbarButton) throws {
+        defer { buttons = core.buttons }
+
+        do {
+            try core.save(button)
+        } catch StorageCollectionError.conflict {
+            // 已同步最新磁盘按钮列表并将冲突交由本次界面提示，消费旧离线冲突队列以便用户确认后再次保存成功。
+            _ = core.reload()
+            throw StorageCollectionError.conflict
+        }
     }
 
-    /// 删除按钮；放在工具栏里的一份由各窗口随之移除。
+    /// 删除按钮；放在工具栏里的一份由各窗口随之移除；持久化异常时抛出 ``StorageCollectionError``。
     ///
     /// - Parameter id: 要删除的按钮的标识。
-    func remove(_ id: UUID) {
-        core.remove(id)
-        buttons = core.buttons
+    func remove(_ id: UUID) throws {
+        defer { buttons = core.buttons }
+
+        do {
+            try core.remove(id)
+        } catch StorageCollectionError.conflict {
+            _ = core.reload()
+            throw StorageCollectionError.conflict
+        }
     }
 
     /// 从持久化端口重新加载按钮列表。

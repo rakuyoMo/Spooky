@@ -95,7 +95,7 @@ struct PersistenceBoundaryTests {
         #expect(engine.transport.credentialScopes == ["https://github.com"])
 
         // 写入手动远端关联并显式刷新凭据前缀
-        PullRequestAssociations.set(
+        try PullRequestAssociations.set(
             PullRequestAssociation(account: account.id),
             for: "https://user@mirror.example.com/org/repo.git",
             in: persistence
@@ -110,7 +110,7 @@ struct PersistenceBoundaryTests {
         )
 
         // 移除账号后清除内存密钥库条目并同步移除凭据前缀
-        engine.accounts.remove(account)
+        try engine.accounts.remove(account)
 
         #expect(secrets.password(service: service, account: account.id.uuidString) == nil)
         #expect(engine.transport.credentialScopes.isEmpty)

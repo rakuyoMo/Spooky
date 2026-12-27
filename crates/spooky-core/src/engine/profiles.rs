@@ -1,13 +1,15 @@
 //! 用户提交人身份档案的读取、重复校验与跨窗口持久化引擎。
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, DecodedLoad,
-    EngineEventBus, PersistencePort, RawDataEntry,
+    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
+    PendingProfileOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::generate_uuid_v4_upper;
 
@@ -60,6 +62,49 @@ pub enum UserProfileDuplicate {
     Identity,
 }
 
+/// 用户身份档案保存或删除操作的失败原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UserProfileError {
+    /// 标题与另一个已有档案重复。
+    DuplicateTitle,
+
+    /// 姓名与邮箱同时与另一个已有档案重复。
+    DuplicateIdentity,
+
+    /// 档案分桶或 JSON 载荷损坏，已保护原文件且未修改内存状态。
+    CorruptedData,
+
+    /// 检测到不可自动合并的并发冲突。
+    Conflict,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for UserProfileError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateTitle => formatter.write_str("duplicate profile title"),
+            Self::DuplicateIdentity => formatter.write_str("duplicate profile identity"),
+            Self::CorruptedData => formatter.write_str("corrupted user profiles data"),
+            Self::Conflict => formatter.write_str("user profiles conflict"),
+            Self::WriteFailed => formatter.write_str("failed to persist user profiles"),
+        }
+    }
+}
+
+impl std::error::Error for UserProfileError {}
+
+/// 用户身份档案保存成功的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileWriteOutcome {
+    /// 保存后的档案（标题已裁剪首尾空白）。
+    pub profile: UserProfile,
+
+    /// 本次变更的持久化处置结果。
+    pub disposition: PersistenceDisposition,
+}
+
 /// 跨窗口共享的用户身份档案存储引擎。
 pub struct UserProfilesEngine {
     /// 读写持久化端口。
@@ -107,114 +152,257 @@ impl UserProfilesEngine {
         Self::find_duplicate(profile, &guard)
     }
 
-    /// 保存档案：在存储写锁内基于最新持久化列表校验重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件；损坏载荷受保护不覆盖。
-    pub fn save(&self, mut profile: UserProfile) -> Result<UserProfile, UserProfileDuplicate> {
-        let mut outcome: Result<UserProfile, UserProfileDuplicate> =
-            Err(UserProfileDuplicate::Title);
+    /// 保存档案：在存储写锁内基于最新持久化列表校验重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件；
+    /// 损坏载荷严格返回 `Err(UserProfileError::CorruptedData)`，不修改内存也不广播事件。
+    pub fn save(&self, mut profile: UserProfile) -> Result<ProfileWriteOutcome, UserProfileError> {
+        let mut validation_error: Option<UserProfileError> = None;
+        let mut next_snapshot: Option<Vec<UserProfile>> = None;
+        let mut saved_profile: Option<UserProfile> = None;
 
-        let status = {
+        let (status, snapshot_changed) = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
 
-            self.persistence
-                .try_update_data(Self::KEY, false, &mut |entry| {
+            let status = self
+                .persistence
+                .try_update_structured_data(Self::KEY, &mut |entry| {
                     let mut latest = match entry {
                         RawDataEntry::Missing => Vec::new(),
 
                         RawDataEntry::Bytes(raw) => {
                             match serde_json::from_slice::<Vec<UserProfile>>(raw) {
                                 Ok(decoded) => decoded,
-                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                                Err(_) => return StructuredMutationDecision::ProtectCorrupted,
                             }
                         }
 
-                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                        RawDataEntry::Unusable => {
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
                     };
 
                     if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
-                        *guard = latest;
-                        outcome = Err(duplicate);
-                        return DataMutationDecision::Unchanged;
+                        validation_error = Some(match duplicate {
+                            UserProfileDuplicate::Title => UserProfileError::DuplicateTitle,
+                            UserProfileDuplicate::Identity => UserProfileError::DuplicateIdentity,
+                        });
+                        next_snapshot = Some(latest);
+                        return StructuredMutationDecision::Unchanged;
                     }
 
                     profile.title = trim_whitespaces(&profile.title).to_owned();
 
-                    if let Some(existing) = latest
+                    let base = if let Some(existing) = latest
                         .iter_mut()
                         .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
                     {
+                        let prev = existing.clone();
                         *existing = profile.clone();
+                        Some(prev)
                     } else {
                         latest.push(profile.clone());
-                    }
-
-                    let Ok(encoded) = serde_json::to_vec(&latest) else {
-                        return DataMutationDecision::Unchanged;
+                        None
                     };
 
-                    *guard = latest;
-                    outcome = Ok(profile.clone());
-                    DataMutationDecision::Write(encoded)
-                })
+                    let Ok(encoded) = serde_json::to_vec(&latest) else {
+                        validation_error = Some(UserProfileError::WriteFailed);
+                        return StructuredMutationDecision::Unchanged;
+                    };
+
+                    saved_profile = Some(profile.clone());
+                    next_snapshot = Some(latest);
+
+                    StructuredMutationDecision::Write {
+                        bytes: encoded,
+                        ops: vec![StructuredCollectionOp::UserProfile(
+                            PendingProfileOp::Save {
+                                base,
+                                next: profile.clone(),
+                            },
+                        )],
+                    }
+                });
+
+            if status == DataUpdateStatus::Conflict {
+                next_snapshot = match Self::load_from(self.persistence.as_ref()) {
+                    DecodedLoad::Valid(records) => Some(records),
+                    DecodedLoad::Missing => Some(Vec::new()),
+                    DecodedLoad::Corrupted => None,
+                };
+            }
+
+            let changed = if status != DataUpdateStatus::Protected
+                && let Some(snapshot) = next_snapshot
+                && *guard != snapshot
+            {
+                *guard = snapshot;
+                true
+            } else {
+                false
+            };
+
+            (status, changed)
         };
 
         if status == DataUpdateStatus::Protected {
-            return Err(UserProfileDuplicate::Title);
+            return Err(UserProfileError::CorruptedData);
         }
 
-        let saved = outcome?;
-        self.emit_changed();
-        Ok(saved)
+        if status == DataUpdateStatus::Conflict {
+            if snapshot_changed {
+                self.emit_changed();
+            }
+
+            return Err(UserProfileError::Conflict);
+        }
+
+        if let Some(err) = validation_error {
+            if snapshot_changed {
+                self.emit_changed();
+            }
+
+            return Err(err);
+        }
+
+        let disposition = match status {
+            DataUpdateStatus::Persisted => PersistenceDisposition::Persisted,
+            DataUpdateStatus::WriteFailed => PersistenceDisposition::QueuedPending,
+            DataUpdateStatus::Unchanged => PersistenceDisposition::Unchanged,
+            DataUpdateStatus::Protected => return Err(UserProfileError::CorruptedData),
+            DataUpdateStatus::Conflict => return Err(UserProfileError::Conflict),
+        };
+
+        let saved = saved_profile.unwrap_or(profile);
+
+        if snapshot_changed || disposition != PersistenceDisposition::Unchanged {
+            self.emit_changed();
+        }
+
+        Ok(ProfileWriteOutcome {
+            profile: saved,
+            disposition,
+        })
     }
 
-    /// 删除指定标识的身份档案；在存储写锁内基于最新列表移除，仅影响档案列表，不改仓库配置；损坏载荷受保护不覆盖。
-    pub fn delete(&self, id: &str) {
-        let mut removed = false;
+    /// 删除指定标识的身份档案；在存储写锁内基于最新列表移除，仅影响档案列表，不改仓库配置；
+    /// 损坏载荷严格返回 `Err(UserProfileError::CorruptedData)`，不修改内存也不广播事件。
+    pub fn delete(&self, id: &str) -> Result<PersistenceDisposition, UserProfileError> {
+        let mut next_snapshot: Option<Vec<UserProfile>> = None;
+        let mut serialization_failed = false;
 
-        {
+        let (status, snapshot_changed) = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
 
-            let _ = self
+            let status = self
                 .persistence
-                .try_update_data(Self::KEY, false, &mut |entry| {
+                .try_update_structured_data(Self::KEY, &mut |entry| {
                     let mut latest = match entry {
                         RawDataEntry::Missing => {
-                            *guard = Vec::new();
-                            return DataMutationDecision::Unchanged;
+                            next_snapshot = Some(Vec::new());
+                            return StructuredMutationDecision::Unchanged;
                         }
 
                         RawDataEntry::Bytes(raw) => {
                             match serde_json::from_slice::<Vec<UserProfile>>(raw) {
                                 Ok(decoded) => decoded,
-                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                                Err(_) => return StructuredMutationDecision::ProtectCorrupted,
                             }
                         }
 
-                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                        RawDataEntry::Unusable => {
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
                     };
 
-                    let before = latest.len();
-                    latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
-                    *guard = latest.clone();
+                    let Some(pos) = latest
+                        .iter()
+                        .position(|item| item.id.eq_ignore_ascii_case(id))
+                    else {
+                        next_snapshot = Some(latest);
+                        return StructuredMutationDecision::Unchanged;
+                    };
 
-                    if latest.len() == before {
-                        DataMutationDecision::Unchanged
-                    } else if let Ok(encoded) = serde_json::to_vec(&latest) {
-                        removed = true;
-                        DataMutationDecision::Write(encoded)
-                    } else {
-                        DataMutationDecision::Unchanged
+                    let removed = latest.remove(pos);
+
+                    let Ok(encoded) = serde_json::to_vec(&latest) else {
+                        serialization_failed = true;
+                        return StructuredMutationDecision::Unchanged;
+                    };
+
+                    next_snapshot = Some(latest);
+
+                    StructuredMutationDecision::Write {
+                        bytes: encoded,
+                        ops: vec![StructuredCollectionOp::UserProfile(
+                            PendingProfileOp::Delete {
+                                id: removed.id.clone(),
+                                base: removed,
+                            },
+                        )],
                     }
                 });
+
+            if status == DataUpdateStatus::Conflict {
+                next_snapshot = match Self::load_from(self.persistence.as_ref()) {
+                    DecodedLoad::Valid(records) => Some(records),
+                    DecodedLoad::Missing => Some(Vec::new()),
+                    DecodedLoad::Corrupted => None,
+                };
+            }
+
+            let changed = if status != DataUpdateStatus::Protected
+                && !serialization_failed
+                && let Some(snapshot) = next_snapshot
+                && *guard != snapshot
+            {
+                *guard = snapshot;
+                true
+            } else {
+                false
+            };
+
+            (status, changed)
+        };
+
+        if status == DataUpdateStatus::Protected {
+            return Err(UserProfileError::CorruptedData);
         }
 
-        if removed {
+        if status == DataUpdateStatus::Conflict {
+            if snapshot_changed {
+                self.emit_changed();
+            }
+
+            return Err(UserProfileError::Conflict);
+        }
+
+        if serialization_failed {
+            return Err(UserProfileError::WriteFailed);
+        }
+
+        let disposition = match status {
+            DataUpdateStatus::Persisted => PersistenceDisposition::Persisted,
+            DataUpdateStatus::WriteFailed => PersistenceDisposition::QueuedPending,
+            DataUpdateStatus::Unchanged => PersistenceDisposition::Unchanged,
+            DataUpdateStatus::Protected => return Err(UserProfileError::CorruptedData),
+            DataUpdateStatus::Conflict => return Err(UserProfileError::Conflict),
+        };
+
+        if snapshot_changed || disposition != PersistenceDisposition::Unchanged {
             self.emit_changed();
         }
+
+        Ok(disposition)
     }
 
-    /// 从持久化端口重新加载身份档案列表；损坏或不可用时保持现有列表不变，内容变化时广播变更事件。
+    /// 从持久化端口重新加载身份档案列表；磁盘载荷完好时同步解除已上报的挂起冲突，损坏或不可用时保持现有列表不变，内容变化时广播变更事件。
     pub fn reload(&self) -> Vec<UserProfile> {
         let loaded = Self::load_from(self.persistence.as_ref());
+
+        if !matches!(loaded, DecodedLoad::Corrupted)
+            && self.persistence.has_pending_conflict(Self::KEY)
+        {
+            self.persistence.clear_pending_for_key(Self::KEY);
+        }
 
         let (changed, snapshot) = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
@@ -241,7 +429,7 @@ impl UserProfilesEngine {
     }
 
     /// 在给定列表内查找重复项，对齐 Swift `UserProfiles.duplicate(of:in:)`。
-    fn find_duplicate(
+    pub(crate) fn find_duplicate(
         profile: &UserProfile,
         existing: &[UserProfile],
     ) -> Option<UserProfileDuplicate> {

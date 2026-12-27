@@ -1,6 +1,20 @@
 import Foundation
 import SpookyCoreBindings
 
+// MARK: - ClearRetryOutcome
+
+/// 范围化重试挂起重置或清空操作后的结果分类。
+public enum ClearRetryOutcome: Equatable, Sendable {
+    /// 目标范围内的全部待清理分桶、归档与迁移状态均已彻底清理完成。
+    case succeeded
+
+    /// 因目录锁占用、文件删除 I/O 阻塞等暂时性故障尚未完成，可继续重试。
+    case transientFailure
+
+    /// 目标范围内检测到并发新写入导致时间线基准偏离或基准不可验证，已拒绝自动清除未知新数据。
+    case conflicted
+}
+
 // MARK: - FilePersistenceStore
 
 /// 基于 Rust 跨平台结构化文件存储的持久化端口实现，支持存量偏好一次幂等迁移与零回调直连核心引擎。
@@ -98,6 +112,36 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
     @discardableResult
     public func flushPendingWrites() -> Bool {
         ffi.flushPendingWrites()
+    }
+
+    /// 返回指定持久化键当前是否挂起着不可自动合并的冲突操作。
+    public func hasPendingConflict(forKey key: String) -> Bool {
+        ffi.hasPendingConflict(key: key)
+    }
+
+    /// 显式放弃指定持久化键挂起的待补偿操作与冲突记录，以便重新同步最新磁盘状态。
+    public func clearPending(forKey key: String) {
+        ffi.clearPendingForKey(key: key)
+    }
+
+    /// 放弃挂起的重置或清空操作，并从当前实际磁盘重新加载受影响分桶，避免取消后被后续常规写入延迟触发。
+    public func cancelPendingClears() {
+        ffi.cancelPendingClears()
+    }
+
+    /// 按重置（`keepingData = true`）或清空（`keepingData = false`）范围重试挂起清理，隔离无关分桶的挂起状态。
+    @discardableResult
+    public func retryPendingClears(keepingData: Bool) -> ClearRetryOutcome {
+        switch ffi.retryPendingClears(keepingData: keepingData) {
+        case .succeeded: .succeeded
+        case .transientFailure: .transientFailure
+        case .conflicted: .conflicted
+        }
+    }
+
+    /// 返回目标清理范围内是否已存在因并发新数据而转为冲突态的挂起清理。
+    public func hasConflictedPendingClear(keepingData: Bool) -> Bool {
+        ffi.hasConflictedPendingClear(keepingData: keepingData)
     }
 
     /// 清空全部非用户数据设置分桶，完整保留全部跨平台用户数据与迁移标记。
