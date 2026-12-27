@@ -86,7 +86,11 @@ impl SshConnection {
             return Err(trash_cancelled_error());
         }
 
-        if self.repository().is_none() {
+        if self.is_host_scoped() {
+            self.connect_host()
+                .await
+                .map_err(|err| RepositoryFileError::Execution(GitExecutionError::Ssh(err)))?;
+        } else if self.repository().is_none() {
             self.open()
                 .await
                 .map_err(|err| RepositoryFileError::Execution(GitExecutionError::Ssh(err)))?;
@@ -169,7 +173,11 @@ impl SshConnection {
             return Err(trash_cancelled_error());
         }
 
-        if self.repository().is_none() {
+        if self.is_host_scoped() {
+            self.connect_host()
+                .await
+                .map_err(|err| RepositoryFileError::Execution(GitExecutionError::Ssh(err)))?;
+        } else if self.repository().is_none() {
             self.open()
                 .await
                 .map_err(|err| RepositoryFileError::Execution(GitExecutionError::Ssh(err)))?;
@@ -224,7 +232,11 @@ impl SshConnection {
             return Err(trash_cancelled_error());
         }
 
-        if self.repository().is_none() {
+        if self.is_host_scoped() {
+            self.connect_host()
+                .await
+                .map_err(|err| RepositoryFileError::Execution(GitExecutionError::Ssh(err)))?;
+        } else if self.repository().is_none() {
             self.open()
                 .await
                 .map_err(|err| RepositoryFileError::Execution(GitExecutionError::Ssh(err)))?;

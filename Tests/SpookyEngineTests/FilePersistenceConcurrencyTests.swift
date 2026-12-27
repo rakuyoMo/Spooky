@@ -122,6 +122,8 @@ struct FilePersistenceConcurrencyTests {
 
         try FileManager.default.removeItem(at: lockDir)
 
+        #expect(store.retryPendingClears(keepingData: true) == .succeeded)
+
         engine.settings.setInteger(200, forKey: EngineSettingsKey.historyPageSize)
         engine.settings.reload()
 
@@ -131,7 +133,7 @@ struct FilePersistenceConcurrencyTests {
         #expect(engine.bookmarks.bookmark(fixture.bookmarkID) != nil)
         #expect(engine.userProfiles.profiles == [fixture.profile])
 
-        // 再次阻塞 `.storage.lock`，验证 clearAll() 失败识别、解锁冲刷与活动内存重载防回写
+        // 再次阻塞 `.storage.lock`，验证 clearAll() 失败识别、普通冲刷不越权清盘与显式重试清理及活动内存重载防回写
         try? FileManager.default.removeItem(at: lockDir)
         try FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: false)
 
@@ -140,7 +142,8 @@ struct FilePersistenceConcurrencyTests {
 
         try FileManager.default.removeItem(at: lockDir)
 
-        #expect(store.flushPendingWrites())
+        #expect(!store.flushPendingWrites())
+        #expect(store.retryPendingClears(keepingData: false) == .succeeded)
         #expect(!store.hasPendingWrites)
 
         engine.activities.reloadPersisted()

@@ -100,10 +100,26 @@ final class UserProfilesStore {
     /// - Returns: 本次删除的持久化处置结果。
     @discardableResult
     func delete(_ id: UserProfile.ID) throws -> PersistenceDisposition {
+        try performDelete { try core.delete(id) }
+    }
+
+    /// 基于确认弹窗弹出时冻结的档案快照执行删除；并发修改或已删时抛出 ``UserProfileSaveError/conflict``。
+    ///
+    /// - Parameter profile: 确认删除时冻结的身份档案快照。
+    /// - Returns: 本次删除的持久化处置结果。
+    @discardableResult
+    func delete(_ profile: UserProfile) throws -> PersistenceDisposition {
+        try performDelete { try core.delete(profile) }
+    }
+
+    /// 执行身份档案删除并在冲突时重载磁盘最新列表。
+    private func performDelete(
+        _ action: () throws -> PersistenceDisposition
+    ) throws -> PersistenceDisposition {
         defer { items = core.profiles }
 
         do {
-            let disposition = try core.delete(id)
+            let disposition = try action()
             onPersistenceDisposition?(disposition)
             return disposition
         } catch UserProfileSaveError.conflict {

@@ -41,7 +41,7 @@ use super::wire::{
     STORAGE_LOCK_FILE_NAME, STORAGE_SCHEMA_VERSION, StorageBucket, atomic_write_storage_file,
     decode_bucket_persisted, encode_persisted_bucket,
 };
-use super::{FilePersistence, MIGRATION_FILE_NAME, PersistedValue};
+use super::{ClearRetryOutcome, FilePersistence, MIGRATION_FILE_NAME, PersistedValue};
 
 /// 子进程实测入口的环境变量名（未设置时常规单测直接跳过）。
 const SUBPROCESS_MODE_ENV: &str = "SPOOKY_PERSISTENCE_SUBPROCESS_MODE";
@@ -1154,16 +1154,15 @@ fn reset_settings_failure_recovery_preserves_user_data() {
     unblock_dir(&lock_path);
 
     p.set_bool(EngineSettingsKey::COMMIT_SIGN_OFF, true);
+    assert!(p.has_pending_clear_decision());
+    assert_eq!(p.retry_pending_clears(true), ClearRetryOutcome::Succeeded);
     assert!(!p.has_pending_writes());
     assert_eq!(p.bool(EngineSettingsKey::FETCH_PRUNE), None);
-    assert_eq!(p.bool(EngineSettingsKey::COMMIT_SIGN_OFF), Some(true));
+    assert_eq!(p.bool(EngineSettingsKey::COMMIT_SIGN_OFF), None);
 
     let p_restarted = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
     assert_eq!(p_restarted.bool(EngineSettingsKey::FETCH_PRUNE), None);
-    assert_eq!(
-        p_restarted.bool(EngineSettingsKey::COMMIT_SIGN_OFF),
-        Some(true)
-    );
+    assert_eq!(p_restarted.bool(EngineSettingsKey::COMMIT_SIGN_OFF), None);
     assert_eq!(
         BookmarkEngine::new(Arc::clone(&p_restarted) as Arc<dyn PersistencePort>, None)
             .items()
@@ -1281,9 +1280,13 @@ fn clear_all_failure_recovery_cleans_all_buckets_and_archives() {
         unblock_dir(&lock_path);
 
         if use_explicit_flush {
-            assert!(p.flush_pending_writes());
+            assert!(!p.flush_pending_writes());
+            assert!(p.has_pending_clear_decision());
+            assert_eq!(p.retry_pending_clears(false), ClearRetryOutcome::Succeeded);
         } else {
             p.set_bool(EngineSettingsKey::FETCH_PRUNE, false);
+            assert!(p.has_pending_clear_decision());
+            assert_eq!(p.retry_pending_clears(false), ClearRetryOutcome::Succeeded);
         }
 
         assert!(!p.has_pending_writes());
@@ -1301,13 +1304,11 @@ fn clear_all_failure_recovery_cleans_all_buckets_and_archives() {
         assert!(p.migration_marker_path().exists());
 
         for bucket in StorageBucket::ALL {
-            if !use_explicit_flush && bucket == StorageBucket::Settings {
-                assert_eq!(p.bool(EngineSettingsKey::FETCH_PRUNE), Some(false));
-                assert_eq!(p.bool(EngineSettingsKey::COMMIT_SIGN_OFF), None);
-            } else {
-                assert!(!p.bucket_path(bucket).exists());
-            }
+            assert!(!p.bucket_path(bucket).exists());
         }
+
+        assert_eq!(p.bool(EngineSettingsKey::FETCH_PRUNE), None);
+        assert_eq!(p.bool(EngineSettingsKey::COMMIT_SIGN_OFF), None);
     }
 }
 
@@ -1390,7 +1391,8 @@ fn clear_all_with_clear_persisted_and_worktrees_reset_isolates_late_tasks() {
         assert!(activities.baselines_for(&repo).is_empty());
 
         unblock_dir(&lock_path);
-        assert!(p.flush_pending_writes());
+        assert!(!p.flush_pending_writes());
+        assert_eq!(p.retry_pending_clears(false), ClearRetryOutcome::Succeeded);
 
         reader_release.notify_one();
         finished_notify.notified().await;
@@ -2470,7 +2472,11 @@ fn unmigrated_clear_all_under_lock_and_marker_fault_blocks_legacy_resurrection_a
         assert!(p_a.has_pending_writes());
         unblock_dir(&lock_path);
 
-        assert!(p_a.flush_pending_writes());
+        assert!(!p_a.flush_pending_writes());
+        assert_eq!(
+            p_a.retry_pending_clears(false),
+            ClearRetryOutcome::Succeeded
+        );
         assert!(!p_a.has_pending_writes());
         assert!(p_a.is_migrated());
         assert!(dir.path().join(MIGRATION_FILE_NAME).is_file());
@@ -2511,7 +2517,11 @@ fn unmigrated_clear_all_under_lock_and_marker_fault_blocks_legacy_resurrection_a
         assert!(p_b.has_pending_writes());
         unblock_dir(&marker_path);
 
-        assert!(p_b.flush_pending_writes());
+        assert!(!p_b.flush_pending_writes());
+        assert_eq!(
+            p_b.retry_pending_clears(false),
+            ClearRetryOutcome::Succeeded
+        );
         assert!(!p_b.has_pending_writes());
 
         let restarted = FilePersistence::with_legacy_fallback(

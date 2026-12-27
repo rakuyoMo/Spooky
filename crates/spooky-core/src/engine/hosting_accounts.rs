@@ -22,10 +22,11 @@ use crate::hosting::{
 };
 use crate::runtime::{self, CancelToken};
 
+use super::file_persistence::StorageBucket;
 use super::ports::{
     CoreEngineEvent, DataLoadState, DataMutationDecision, DataPairMutationDecision,
     DataUpdateStatus, DecodedLoad, EngineEventBus, PersistencePort, RawDataEntry, SecretStoreError,
-    SecretStorePort,
+    SecretStorePort, SettlementObserver,
 };
 use super::wire::{generate_uuid_v4_upper, serde_opt_apple_date, uuid_eq_ignore_ascii_case};
 
@@ -933,13 +934,16 @@ pub struct HostingAccountsEngine {
     event_bus: Option<Arc<EngineEventBus>>,
 
     /// 账号持久化变更后通知关联凭据引擎的回调槽位。
-    on_changed: Mutex<Option<AccountsChangedCallback>>,
+    on_changed: Arc<Mutex<Option<AccountsChangedCallback>>>,
 
     /// 串行化钥匙串写入、删除与迟到续期写回核对，避免跨异步边界的写入竞态。
     credential_write_lock: Mutex<()>,
 
     /// 受互斥锁保护的账号列表与续期槽表。
     state: Arc<Mutex<AccountsState>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl HostingAccountsEngine {
@@ -1006,6 +1010,50 @@ impl HostingAccountsEngine {
             DecodedLoad::Missing | DecodedLoad::Corrupted => Vec::new(),
         };
 
+        let on_changed: Arc<Mutex<Option<AccountsChangedCallback>>> = Arc::new(Mutex::new(None));
+        let state = Arc::new(Mutex::new(AccountsState {
+            items,
+            pending_removals,
+            persisted_revisions,
+            git_rejected_accounts: HashSet::new(),
+            renewals: HashMap::new(),
+            credential_versions: HashMap::new(),
+            next_generation: 1,
+        }));
+
+        let observer_state = Arc::clone(&state);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_secrets = Arc::clone(&secrets);
+        let observer_on_changed = Arc::clone(&on_changed);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::HostingAccounts) {
+                return;
+            }
+
+            let (changed, _) = Self::sync_state_from_persistence(
+                &observer_state,
+                observer_persistence.as_ref(),
+                observer_secrets.as_ref(),
+            );
+
+            if changed {
+                if let Some(callback) = observer_on_changed
+                    .lock()
+                    .expect("accounts on_changed lock poisoned")
+                    .clone()
+                {
+                    callback();
+                }
+
+                if let Some(bus) = &observer_bus {
+                    bus.emit(CoreEngineEvent::HostingAccountsChanged);
+                }
+            }
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
+
         Self {
             persistence,
             secrets,
@@ -1013,17 +1061,10 @@ impl HostingAccountsEngine {
             renewer,
             clock,
             event_bus,
-            on_changed: Mutex::new(None),
+            on_changed,
             credential_write_lock: Mutex::new(()),
-            state: Arc::new(Mutex::new(AccountsState {
-                items,
-                pending_removals,
-                persisted_revisions,
-                git_rejected_accounts: HashSet::new(),
-                renewals: HashMap::new(),
-                credential_versions: HashMap::new(),
-                next_generation: 1,
-            })),
+            state,
+            _settlement_observer: observer,
         }
     }
 
@@ -1520,6 +1561,7 @@ impl HostingAccountsEngine {
                 Self::PENDING_REMOVALS_KEY,
                 true,
                 &mut |accounts_entry, pending_entry| {
+                    let accounts_missing = matches!(accounts_entry, RawDataEntry::Missing);
                     let mut records = match decode_persisted_records(accounts_entry) {
                         DecodedLoad::Missing => Vec::new(),
                         DecodedLoad::Valid(records) => records,
@@ -1585,8 +1627,13 @@ impl HostingAccountsEngine {
                                 pending_removals.remove(pos);
                                 retried_tombstone_cleaned = true;
 
-                                let Ok(encoded_records) = serde_json::to_vec(&records) else {
-                                    return DataPairMutationDecision::Unchanged;
+                                let primary = if accounts_missing {
+                                    None
+                                } else {
+                                    let Ok(encoded_records) = serde_json::to_vec(&records) else {
+                                        return DataPairMutationDecision::Unchanged;
+                                    };
+                                    Some(encoded_records)
                                 };
                                 let Ok(encoded_pending) =
                                     encode_pending_removals_opt(&pending_removals)
@@ -1598,7 +1645,7 @@ impl HostingAccountsEngine {
                                 *latest_pending.borrow_mut() = Some(pending_removals);
 
                                 return DataPairMutationDecision::Write {
-                                    primary: Some(encoded_records),
+                                    primary,
                                     secondary: encoded_pending,
                                 };
                             }
@@ -1759,6 +1806,7 @@ impl HostingAccountsEngine {
                 Self::PENDING_REMOVALS_KEY,
                 true,
                 &mut |accounts_entry, pending_entry| {
+                    let accounts_missing = matches!(accounts_entry, RawDataEntry::Missing);
                     let records = match decode_persisted_records(accounts_entry) {
                         DecodedLoad::Missing => Vec::new(),
                         DecodedLoad::Valid(records) => records,
@@ -1822,8 +1870,13 @@ impl HostingAccountsEngine {
                         return DataPairMutationDecision::Unchanged;
                     }
 
-                    let Ok(encoded_records) = serde_json::to_vec(&records) else {
-                        return DataPairMutationDecision::Unchanged;
+                    let primary = if accounts_missing {
+                        None
+                    } else {
+                        let Ok(encoded_records) = serde_json::to_vec(&records) else {
+                            return DataPairMutationDecision::Unchanged;
+                        };
+                        Some(encoded_records)
                     };
                     let Ok(encoded_pending) = encode_pending_removals_opt(&remaining) else {
                         return DataPairMutationDecision::Unchanged;
@@ -1832,7 +1885,7 @@ impl HostingAccountsEngine {
                     *latest_pending.borrow_mut() = Some(remaining);
 
                     DataPairMutationDecision::Write {
-                        primary: Some(encoded_records),
+                        primary,
                         secondary: encoded_pending,
                     }
                 },
@@ -1884,6 +1937,7 @@ impl HostingAccountsEngine {
             Self::PENDING_REMOVALS_KEY,
             true,
             &mut |accounts_entry, pending_entry| {
+                let accounts_missing = matches!(accounts_entry, RawDataEntry::Missing);
                 let records = match decode_persisted_records(accounts_entry) {
                     DecodedLoad::Missing => Vec::new(),
                     DecodedLoad::Valid(records) => records,
@@ -1908,8 +1962,13 @@ impl HostingAccountsEngine {
                     return DataPairMutationDecision::Unchanged;
                 }
 
-                let Ok(encoded_records) = serde_json::to_vec(&records) else {
-                    return DataPairMutationDecision::Unchanged;
+                let primary = if accounts_missing {
+                    None
+                } else {
+                    let Ok(encoded_records) = serde_json::to_vec(&records) else {
+                        return DataPairMutationDecision::Unchanged;
+                    };
+                    Some(encoded_records)
                 };
                 let Ok(encoded_pending) = encode_pending_removals_opt(&pending_removals) else {
                     return DataPairMutationDecision::Unchanged;
@@ -1918,7 +1977,7 @@ impl HostingAccountsEngine {
                 *latest_pending.borrow_mut() = Some(pending_removals);
 
                 DataPairMutationDecision::Write {
-                    primary: Some(encoded_records),
+                    primary,
                     secondary: encoded_pending,
                 }
             },
@@ -2048,11 +2107,24 @@ impl HostingAccountsEngine {
 
     /// 从持久化端口读取最新持久化记录与待清理墓碑并按三态规则同步内存态；损坏时保持现有内存镜像不变。
     fn sync_from_persistence(&self) -> (bool, Vec<HostingAccount>) {
-        let loaded = Self::load_persisted_records(self.persistence.as_ref());
-        let loaded_pending = Self::load_pending_removals(self.persistence.as_ref());
+        Self::sync_state_from_persistence(
+            &self.state,
+            self.persistence.as_ref(),
+            self.secrets.as_ref(),
+        )
+    }
+
+    /// 供引擎实例与分桶结算观察者共用的持久化同步逻辑。
+    fn sync_state_from_persistence(
+        state: &Mutex<AccountsState>,
+        persistence: &dyn PersistencePort,
+        secrets: &dyn SecretStorePort,
+    ) -> (bool, Vec<HostingAccount>) {
+        let loaded = Self::load_persisted_records(persistence);
+        let loaded_pending = Self::load_pending_removals(persistence);
 
         let (synced, pending_changed, snapshot) = {
-            let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+            let mut guard = state.lock().expect("hosting accounts lock poisoned");
 
             let synced = match loaded {
                 DecodedLoad::Valid(records) => guard.sync_records(records),
@@ -2077,7 +2149,10 @@ impl HostingAccountsEngine {
             slot.cancel_as_superseded();
         }
 
-        self.invalidate_secret_caches(&synced.stale_cache_keys);
+        for (service, account_id) in &synced.stale_cache_keys {
+            secrets.invalidate_cached_password(service, account_id);
+        }
+
         (synced.changed || pending_changed, snapshot)
     }
 

@@ -157,10 +157,16 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         }
 
         for item in Self.items(in: listed.output) where item.service == source {
-            guard
-                let account = item.account,
-                let password = password(service: source, account: account)
-            else { continue }
+            guard let account = item.account else {
+                continue
+            }
+
+            // 迁移前使源服务条目的进程内缓存失效，避免先前负缓存掩盖其他实例后续写入的新条目。
+            invalidateCachedPassword(service: source, account: account)
+
+            guard let password = password(service: source, account: account) else {
+                continue
+            }
 
             // 新服务名下存好了才删原来的条目
             guard (try? setPassword(password, service: destination, account: account)) != nil else {

@@ -217,13 +217,8 @@ extension BookmarkSidebarController: NSOutlineViewDelegate {
 // MARK: - BookmarkSidebarController + NSTextFieldDelegate
 
 extension BookmarkSidebarController: NSTextFieldDelegate {
-    /// 去掉首尾空白后为空的名字不能结束编辑。
-    func control(_: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
-        !fieldEditor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// 结束编辑后改名；名字没变时模型不变，列表照常重新载入。
-    func controlTextDidEndEditing(_ notification: Notification) {
+    /// 进入行内改名时冻结原始名称基准，防止编辑期间被并发改名或删除后盲写覆盖。
+    func controlTextDidBeginEditing(_ notification: Notification) {
         guard
             let field = notification.object as? NSTextField,
             let bookmark = bookmark(for: outlineView.item(atRow: outlineView.row(for: field)))
@@ -231,9 +226,40 @@ extension BookmarkSidebarController: NSTextFieldDelegate {
             return
         }
 
-        if field.stringValue != bookmark.name {
+        if renamingOriginalName?.id != bookmark.id {
+            renamingOriginalName = (bookmark.id, bookmark.name)
+        }
+    }
+
+    /// 去掉首尾空白后为空的名字不能结束编辑。
+    func control(_: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
+        !fieldEditor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 结束编辑后按冻结的原名称基准提交改名；名字没变时模型不变，列表照常重新载入。
+    func controlTextDidEndEditing(_ notification: Notification) {
+        let captured = renamingOriginalName
+        renamingOriginalName = nil
+
+        guard
+            let field = notification.object as? NSTextField,
+            let outlineItem = outlineView.item(atRow: outlineView.row(for: field)) as? BookmarkOutlineItem,
+            let id = outlineItem.id
+        else {
+            return
+        }
+
+        let currentBookmark = manager.bookmarks.bookmark(id)
+        let expectedName = (captured?.id == id ? captured?.name : nil) ?? currentBookmark?.name
+
+        guard let expectedName else {
+            reload()
+            return
+        }
+
+        if field.stringValue != expectedName {
             do {
-                try manager.bookmarks.rename(bookmark.id, to: field.stringValue)
+                try manager.bookmarks.rename(id, from: expectedName, to: field.stringValue)
             } catch {
                 reload()
                 manager.presentBookmarkError(error)

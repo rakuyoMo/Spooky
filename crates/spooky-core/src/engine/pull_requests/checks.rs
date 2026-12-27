@@ -579,6 +579,11 @@ impl PullRequestChecksStateEngine {
     ) {
         let (selection_generation, watch_id, watch_cancel, old_watch_cancel) = {
             let mut guard = self.inner.lock().expect("checks engine lock poisoned");
+
+            if outer_cancel.is_cancelled() {
+                return;
+            }
+
             guard.watch_id = guard.watch_id.saturating_add(1);
             let watch_id = guard.watch_id;
             let next_cancel = Arc::new(CancelToken::new());

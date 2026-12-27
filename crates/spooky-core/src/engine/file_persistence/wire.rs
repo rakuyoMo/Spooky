@@ -438,27 +438,164 @@ pub(crate) fn persisted_values_semantically_equal(
     match (left, right) {
         (None, None) => true,
 
-        (Some(l), Some(r)) => match (
-            MemoryValue::from_persisted(l.clone()),
-            MemoryValue::from_persisted(r.clone()),
-        ) {
-            (Ok(lm), Ok(rm)) => lm == rm,
-            _ => l == r,
+        (Some(l), Some(r)) => match (l, r) {
+            (PersistedValue::Bool(a), PersistedValue::Bool(b)) => a == b,
+            (PersistedValue::Integer(a), PersistedValue::Integer(b)) => a == b,
+            (PersistedValue::Double(a), PersistedValue::Double(b)) => a == b,
+            (PersistedValue::String(a), PersistedValue::String(b)) => a == b,
+            (PersistedValue::StringArray(a), PersistedValue::StringArray(b)) => a == b,
+            (PersistedValue::JsonData(a), PersistedValue::JsonData(b)) => a == b,
+            (PersistedValue::Date(a), PersistedValue::Date(b)) => a == b,
+            (PersistedValue::StringPairs(a), PersistedValue::StringPairs(b)) => a == b,
+            (PersistedValue::StringDictionary(a), PersistedValue::StringDictionary(b)) => a == b,
+            (PersistedValue::IntegerDictionary(a), PersistedValue::IntegerDictionary(b)) => a == b,
+            (PersistedValue::DoubleDictionary(a), PersistedValue::DoubleDictionary(b)) => a == b,
+            (
+                PersistedValue::NestedDoubleDictionary(a),
+                PersistedValue::NestedDoubleDictionary(b),
+            ) => a == b,
+            (
+                PersistedValue::NestedStringDictionary(a),
+                PersistedValue::NestedStringDictionary(b),
+            ) => a == b,
+
+            (PersistedValue::Base64Data(a), PersistedValue::Base64Data(b)) => {
+                if a == b {
+                    return true;
+                }
+
+                match (base64_decode(a), base64_decode(b)) {
+                    (Ok(la), Ok(lb)) => {
+                        la == lb
+                            || matches!(
+                                (
+                                    parse_json_within_depth(&la, MAX_BUCKET_JSON_DECODE_DEPTH),
+                                    parse_json_within_depth(&lb, MAX_BUCKET_JSON_DECODE_DEPTH),
+                                ),
+                                (Some(ja), Some(jb)) if ja == jb
+                            )
+                    }
+
+                    _ => false,
+                }
+            }
+
+            (PersistedValue::JsonData(json), PersistedValue::Base64Data(encoded))
+            | (PersistedValue::Base64Data(encoded), PersistedValue::JsonData(json)) => {
+                base64_decode(encoded)
+                    .ok()
+                    .and_then(|bytes| parse_json_within_depth(&bytes, MAX_BUCKET_JSON_DECODE_DEPTH))
+                    .is_some_and(|parsed| &parsed == json)
+            }
+
+            _ => false,
         },
 
         _ => false,
     }
 }
 
-/// 分桶磁盘 JSON 顶层外包结构。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 分桶磁盘 JSON 顶层借用序列化包装，避免整桶写盘时深拷贝键与值。
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BucketDocument {
+struct BucketDocumentRef<V: Serialize> {
     /// 文件格式版本号，固定为 `STORAGE_SCHEMA_VERSION`。
     schema_version: u32,
 
-    /// 按键字典序排列的分桶键值集合。
-    values: BTreeMap<String, PersistedValue>,
+    /// 按键字典序排列的分桶键值序列化视图。
+    values: V,
+}
+
+/// 单条内存持久化值的借用线格式序列化视图，与 `PersistedValue` 产出完全一致的带标签 JSON。
+#[derive(Serialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+enum PersistedValueRef<'a> {
+    /// 布尔值。
+    Bool(bool),
+
+    /// 64 位有符号整数。
+    Integer(i64),
+
+    /// 有限浮点数。
+    Double(f64),
+
+    /// 字符串借用。
+    String(&'a str),
+
+    /// 字符串数组切片。
+    StringArray(&'a [String]),
+
+    /// 原生可读 JSON 结构借用。
+    JsonData(&'a serde_json::Value),
+
+    /// 非 JSON 二进制载荷的 RFC 4648 Base64 编码。
+    Base64Data(String),
+
+    /// Unix 秒时间戳。
+    Date(f64),
+
+    /// 字符串对数组切片。
+    StringPairs(&'a [Vec<String>]),
+
+    /// 字符串字典借用。
+    StringDictionary(&'a BTreeMap<String, String>),
+
+    /// 整数字典借用。
+    IntegerDictionary(&'a BTreeMap<String, i64>),
+
+    /// 浮点数字典借用。
+    DoubleDictionary(&'a BTreeMap<String, f64>),
+
+    /// 嵌套浮点数字典借用。
+    NestedDoubleDictionary(&'a BTreeMap<String, BTreeMap<String, f64>>),
+
+    /// 嵌套字符串字典借用。
+    NestedStringDictionary(&'a BTreeMap<String, BTreeMap<String, String>>),
+}
+
+impl<'a> PersistedValueRef<'a> {
+    /// 从内存持久化值构造零拷贝借用序列化视图。
+    fn from_memory(value: &'a MemoryValue) -> Self {
+        match value {
+            MemoryValue::Bool(v) => Self::Bool(*v),
+            MemoryValue::Integer(v) => Self::Integer(*v),
+            MemoryValue::Double(v) => Self::Double(*v),
+            MemoryValue::String(v) => Self::String(v.as_str()),
+            MemoryValue::StringArray(v) => Self::StringArray(v.as_slice()),
+
+            MemoryValue::Data {
+                raw_bytes,
+                parsed_json,
+            } => match parsed_json {
+                Some(json) => Self::JsonData(json),
+                None => Self::Base64Data(base64_encode(raw_bytes)),
+            },
+
+            MemoryValue::Date(v) => Self::Date(*v),
+            MemoryValue::StringPairs(v) => Self::StringPairs(v.as_slice()),
+            MemoryValue::StringDictionary(v) => Self::StringDictionary(v),
+            MemoryValue::IntegerDictionary(v) => Self::IntegerDictionary(v),
+            MemoryValue::DoubleDictionary(v) => Self::DoubleDictionary(v),
+            MemoryValue::NestedDoubleDictionary(v) => Self::NestedDoubleDictionary(v),
+            MemoryValue::NestedStringDictionary(v) => Self::NestedStringDictionary(v),
+        }
+    }
+}
+
+/// 分桶内存映射的零拷贝有序序列化包装。
+struct BucketMemoryMapRef<'a>(&'a BTreeMap<String, MemoryValue>);
+
+impl Serialize for BucketMemoryMapRef<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.collect_map(
+            self.0
+                .iter()
+                .map(|(key, value)| (key, PersistedValueRef::from_memory(value))),
+        )
+    }
 }
 
 /// 迁移完成标记文件的磁盘 JSON 结构。
@@ -620,27 +757,97 @@ pub fn sanitize_io_reason(error: &io::Error) -> String {
     }
 }
 
-/// 将分桶内存映射编码为带 `schemaVersion` 的漂亮格式化 JSON 字节。
-pub fn encode_bucket_map(values: &BTreeMap<String, MemoryValue>) -> io::Result<Vec<u8>> {
-    let persisted = memory_map_to_persisted(values);
-    encode_persisted_bucket(&persisted)
+/// 就地校验单条磁盘线格式值的有限浮点数与 Base64 合法性，不构造中间 `MemoryValue`。
+fn validate_persisted_value(value: &PersistedValue) -> Result<(), DecodeError> {
+    match value {
+        PersistedValue::Double(v) | PersistedValue::Date(v) => {
+            if !v.is_finite() {
+                return Err(DecodeError::CorruptedValue);
+            }
+        }
+
+        PersistedValue::Base64Data(encoded) => {
+            base64_decode(encoded).map_err(|_| DecodeError::CorruptedBase64)?;
+        }
+
+        PersistedValue::DoubleDictionary(map) => {
+            if map.values().any(|v| !v.is_finite()) {
+                return Err(DecodeError::CorruptedValue);
+            }
+        }
+
+        PersistedValue::NestedDoubleDictionary(map) => {
+            if map
+                .values()
+                .flat_map(|inner| inner.values())
+                .any(|v| !v.is_finite())
+            {
+                return Err(DecodeError::CorruptedValue);
+            }
+        }
+
+        PersistedValue::Bool(_)
+        | PersistedValue::Integer(_)
+        | PersistedValue::String(_)
+        | PersistedValue::StringArray(_)
+        | PersistedValue::JsonData(_)
+        | PersistedValue::StringPairs(_)
+        | PersistedValue::StringDictionary(_)
+        | PersistedValue::IntegerDictionary(_)
+        | PersistedValue::NestedStringDictionary(_) => {}
+    }
+
+    Ok(())
 }
 
-/// 将内存分桶表转换为磁盘线格式表，供落盘与回读校验对比。
-pub fn memory_map_to_persisted(
+/// 就地校验待落盘内存分桶表中的所有浮点数值均为有限浮点数。
+pub(crate) fn validate_memory_bucket_values(
     values: &BTreeMap<String, MemoryValue>,
-) -> BTreeMap<String, PersistedValue> {
-    values
-        .iter()
-        .map(|(key, value)| (key.clone(), value.to_persisted()))
-        .collect()
+) -> Result<(), DecodeError> {
+    for value in values.values() {
+        match value {
+            MemoryValue::Double(v) | MemoryValue::Date(v) => {
+                if !v.is_finite() {
+                    return Err(DecodeError::CorruptedValue);
+                }
+            }
+
+            MemoryValue::DoubleDictionary(map) => {
+                if map.values().any(|v| !v.is_finite()) {
+                    return Err(DecodeError::CorruptedValue);
+                }
+            }
+
+            MemoryValue::NestedDoubleDictionary(map) => {
+                if map
+                    .values()
+                    .flat_map(|inner| inner.values())
+                    .any(|v| !v.is_finite())
+                {
+                    return Err(DecodeError::CorruptedValue);
+                }
+            }
+
+            MemoryValue::Bool(_)
+            | MemoryValue::Integer(_)
+            | MemoryValue::String(_)
+            | MemoryValue::StringArray(_)
+            | MemoryValue::Data { .. }
+            | MemoryValue::StringPairs(_)
+            | MemoryValue::StringDictionary(_)
+            | MemoryValue::IntegerDictionary(_)
+            | MemoryValue::NestedStringDictionary(_) => {}
+        }
+    }
+
+    Ok(())
 }
 
-/// 将线格式分桶表编码为漂亮格式化 JSON 字节。
-pub fn encode_persisted_bucket(values: &BTreeMap<String, PersistedValue>) -> io::Result<Vec<u8>> {
-    let doc = BucketDocument {
+/// 将分桶内存映射零拷贝编码为带 `schemaVersion` 的漂亮格式化 JSON 字节。
+pub fn encode_bucket_map(values: &BTreeMap<String, MemoryValue>) -> io::Result<Vec<u8>> {
+    let doc = BucketDocumentRef {
         schema_version: STORAGE_SCHEMA_VERSION,
-        values: values.clone(),
+        values: BucketMemoryMapRef(values),
     };
 
     serde_json::to_vec_pretty(&doc).map_err(|_| {
@@ -651,10 +858,35 @@ pub fn encode_persisted_bucket(values: &BTreeMap<String, PersistedValue>) -> io:
     })
 }
 
-/// 解码并严格校验单个分桶文件字节，返回线格式键值表（受控深度内兼容历史深层 `jsonData` 分桶）。
-pub fn decode_bucket_persisted(
+/// 将内存分桶表转换为磁盘线格式表，供迁移回读校验对比。
+pub fn memory_map_to_persisted(
+    values: &BTreeMap<String, MemoryValue>,
+) -> BTreeMap<String, PersistedValue> {
+    values
+        .iter()
+        .map(|(key, value)| (key.clone(), value.to_persisted()))
+        .collect()
+}
+
+/// 将线格式分桶表零拷贝编码为漂亮格式化 JSON 字节。
+pub fn encode_persisted_bucket(values: &BTreeMap<String, PersistedValue>) -> io::Result<Vec<u8>> {
+    let doc = BucketDocumentRef {
+        schema_version: STORAGE_SCHEMA_VERSION,
+        values,
+    };
+
+    serde_json::to_vec_pretty(&doc).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "failed to serialize bucket document",
+        )
+    })
+}
+
+/// 解析分桶文件顶层 JSON 对象、校验 `schemaVersion` 并按所有权取出 `values` 映射。
+fn parse_bucket_root_values(
     bytes: &[u8],
-) -> Result<BTreeMap<String, PersistedValue>, DecodeError> {
+) -> Result<serde_json::Map<String, serde_json::Value>, DecodeError> {
     let text = std::str::from_utf8(bytes).map_err(|_| DecodeError::InvalidUtf8)?;
 
     if !json_nesting_depth_within(bytes, MAX_BUCKET_JSON_DECODE_DEPTH) {
@@ -678,7 +910,7 @@ pub fn decode_bucket_persisted(
             column: err.column(),
         })?;
 
-    let Some(obj) = root.as_object() else {
+    let serde_json::Value::Object(mut obj) = root else {
         return Err(DecodeError::InvalidRootType);
     };
 
@@ -694,35 +926,45 @@ pub fn decode_bucket_persisted(
         return Err(DecodeError::UnsupportedSchemaVersion);
     }
 
-    let Some(values_val) = obj.get("values") else {
+    let Some(values_val) = obj.remove("values") else {
         return Err(DecodeError::MissingValues);
     };
 
-    let Some(values_obj) = values_val.as_object() else {
+    let serde_json::Value::Object(values_obj) = values_val else {
         return Err(DecodeError::InvalidValuesType);
     };
 
+    Ok(values_obj)
+}
+
+/// 解码并严格校验单个分桶文件字节，返回线格式键值表（受控深度内兼容历史深层 `jsonData` 分桶）。
+pub fn decode_bucket_persisted(
+    bytes: &[u8],
+) -> Result<BTreeMap<String, PersistedValue>, DecodeError> {
+    let values_obj = parse_bucket_root_values(bytes)?;
     let mut parsed = BTreeMap::new();
 
     for (key, raw_value) in values_obj {
         let value: PersistedValue =
-            serde_json::from_value(raw_value.clone()).map_err(|_| DecodeError::CorruptedValue)?;
+            serde_json::from_value(raw_value).map_err(|_| DecodeError::CorruptedValue)?;
 
-        // 提前校验 Base64 与浮点数合法性，确保损坏字段在此阶段被统一捕获。
-        let _ = MemoryValue::from_persisted(value.clone())?;
-        parsed.insert(key.clone(), value);
+        // 就地校验 Base64 与浮点数合法性，确保损坏字段在解码阶段被统一捕获。
+        validate_persisted_value(&value)?;
+        parsed.insert(key, value);
     }
 
     Ok(parsed)
 }
 
-/// 解码并校验单个分桶文件字节为内存键值表。
+/// 单遍按所有权解码并校验单个分桶文件字节为内存键值表。
 pub fn decode_bucket_memory(bytes: &[u8]) -> Result<BTreeMap<String, MemoryValue>, DecodeError> {
-    let persisted = decode_bucket_persisted(bytes)?;
+    let values_obj = parse_bucket_root_values(bytes)?;
     let mut memory = BTreeMap::new();
 
-    for (key, value) in persisted {
-        memory.insert(key, MemoryValue::from_persisted(value)?);
+    for (key, raw_value) in values_obj {
+        let persisted: PersistedValue =
+            serde_json::from_value(raw_value).map_err(|_| DecodeError::CorruptedValue)?;
+        memory.insert(key, MemoryValue::from_persisted(persisted)?);
     }
 
     Ok(memory)

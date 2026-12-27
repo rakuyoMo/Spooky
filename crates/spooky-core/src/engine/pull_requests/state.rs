@@ -334,6 +334,9 @@ struct PullRequestStateInner {
     /// 分支整理请求在途令牌。
     branch_requests_cancel: Option<Arc<CancelToken>>,
 
+    /// 切换远端或关闭时递增的缓存代次，拦截切换前发起的 Issue / 分支请求回写。
+    cache_generation: u64,
+
     /// 对外发布的状态单调递增修订号。
     revision: u64,
 }
@@ -488,7 +491,7 @@ pub struct RepositoryPullRequestStateEngine {
     clock: Arc<dyn PrClock>,
 
     /// 受互斥锁保护的内部状态。
-    inner: Mutex<PullRequestStateInner>,
+    inner: Arc<Mutex<PullRequestStateInner>>,
 
     /// 可选主状态变更事件回调（绝不在持锁期间调用）。
     event_sink: Option<PullRequestStateEventSink>,
@@ -565,7 +568,7 @@ impl RepositoryPullRequestStateEngine {
             comparison,
             persistence: RwLock::new(persistence),
             clock,
-            inner: Mutex::new(PullRequestStateInner::default()),
+            inner: Arc::new(Mutex::new(PullRequestStateInner::default())),
             event_sink: state_sink,
             listeners: Mutex::new((0, HashMap::new())),
         }
@@ -778,9 +781,9 @@ impl RepositoryPullRequestStateEngine {
         self.emit(payload);
     }
 
-    /// 切换选中的远端：清空旧远端列表、冲突缓存、CI 状态与详情，返回是否实际切换。
+    /// 切换选中的远端：清空旧远端列表、冲突缓存、CI 状态、分支请求、Issue 与成员缓存及详情，返回是否实际切换。
     pub fn select_remote(&self, name: &str) -> bool {
-        let (cancels, payload) = {
+        let (cancels, member_slot, payload) = {
             let mut guard = self
                 .inner
                 .lock()
@@ -794,15 +797,31 @@ impl RepositoryPullRequestStateEngine {
             guard.items.clear();
             guard.next_page = None;
             guard.selected_id = None;
+            guard.cache_generation = guard.cache_generation.saturating_add(1);
 
             let mut cancels = clear_conflicts_locked(&mut guard);
             clear_detail_locked(&mut guard, &mut cancels);
+
+            if let Some(cancel) = guard.branch_requests_cancel.take() {
+                cancels.push(cancel);
+            }
+
+            guard.branch_requests = None;
+            guard.branch_requests_failure = None;
+            guard.branch_requests_ts = None;
+            guard.issue_cache = None;
+            let member_slot = guard.member_cache.take();
+
             let payload = bump_revision_locked(&mut guard);
-            (cancels, payload)
+            (cancels, member_slot, payload)
         };
 
         for cancel in cancels {
             cancel.cancel();
+        }
+
+        if let Some(slot) = member_slot {
+            slot.abort();
         }
 
         self.checks.close();
@@ -1233,6 +1252,11 @@ impl RepositoryPullRequestStateEngine {
                 .inner
                 .lock()
                 .expect("pull request engine lock poisoned");
+
+            if outer_cancel.is_cancelled() {
+                return Err(HostingError::Cancelled);
+            }
+
             guard.list_generation = guard.list_generation.saturating_add(1);
             let next_cancel = Arc::new(CancelToken::new());
             let old_cancel = guard.list_cancel.replace(Arc::clone(&next_cancel));
@@ -1551,6 +1575,11 @@ impl RepositoryPullRequestStateEngine {
                 .inner
                 .lock()
                 .expect("pull request engine lock poisoned");
+
+            if outer_cancel.is_cancelled() {
+                return Err(HostingError::Cancelled);
+            }
+
             guard.selected_id = Some(id.clone());
             guard.detail_generation = guard.detail_generation.saturating_add(1);
             let next_cancel = Arc::new(CancelToken::new());
@@ -1598,7 +1627,7 @@ impl RepositoryPullRequestStateEngine {
             Ok((loaded_detail, discussion)) => {
                 sink.finish(token, false, None);
 
-                let applied_payload = {
+                let (applied, applied_payload) = {
                     let mut guard = self
                         .inner
                         .lock()
@@ -1608,7 +1637,15 @@ impl RepositoryPullRequestStateEngine {
                         || guard.detail_generation != generation
                         || guard.selected_id.as_ref() != Some(&id)
                     {
-                        None
+                        let reset_payload =
+                            if guard.detail_generation == generation && guard.is_loading_detail {
+                                guard.is_loading_detail = false;
+                                Some(bump_revision_locked(&mut guard))
+                            } else {
+                                None
+                            };
+
+                        (false, reset_payload)
                     } else {
                         guard.detail = Some(loaded_detail.clone());
                         guard.comments = discussion.comments;
@@ -1629,19 +1666,21 @@ impl RepositoryPullRequestStateEngine {
                             guard.is_loading_detail = false;
                         }
 
-                        Some(bump_revision_locked(&mut guard))
+                        (true, Some(bump_revision_locked(&mut guard)))
                     }
                 };
 
-                let Some(payload) = applied_payload else {
+                if let Some(payload) = applied_payload {
+                    self.emit(payload);
+                }
+
+                if !applied {
                     if let Some(handle) = bridge_handle {
                         handle.abort();
                     }
 
                     return Ok(());
-                };
-
-                self.emit(payload);
+                }
 
                 if let Some(git_runner) = runner {
                     let compare_res = self
@@ -1667,6 +1706,11 @@ impl RepositoryPullRequestStateEngine {
                                 && guard.selected_id.as_ref() == Some(&id)
                             {
                                 guard.detail_failure = Some(*failure);
+                                guard.is_loading_detail = false;
+                                Some(bump_revision_locked(&mut guard))
+                            } else if guard.detail_generation == generation
+                                && guard.is_loading_detail
+                            {
                                 guard.is_loading_detail = false;
                                 Some(bump_revision_locked(&mut guard))
                             } else {
@@ -1733,7 +1777,12 @@ impl RepositoryPullRequestStateEngine {
                         || guard.detail_generation != generation
                         || guard.selected_id.as_ref() != Some(&id)
                     {
-                        None
+                        if guard.detail_generation == generation && guard.is_loading_detail {
+                            guard.is_loading_detail = false;
+                            Some(bump_revision_locked(&mut guard))
+                        } else {
+                            None
+                        }
                     } else {
                         guard.detail_failure = Some(core_failure);
                         guard.is_loading_detail = false;
@@ -1964,11 +2013,15 @@ impl RepositoryPullRequestStateEngine {
     ) {
         let now = self.clock.now_unix_secs();
 
-        let (task_cancel, old_cancel) = {
+        let (cache_generation, task_cancel, old_cancel) = {
             let mut guard = self
                 .inner
                 .lock()
                 .expect("pull request engine lock poisoned");
+
+            if outer_cancel.is_cancelled() {
+                return;
+            }
 
             if let Some(ts) = guard.branch_requests_ts
                 && (now - ts) < Self::CACHE_TTL_SECS
@@ -1976,12 +2029,11 @@ impl RepositoryPullRequestStateEngine {
                 return;
             }
 
-            guard.branch_requests_ts = Some(now);
             let next_cancel = Arc::new(CancelToken::new());
             let old = guard
                 .branch_requests_cancel
                 .replace(Arc::clone(&next_cancel));
-            (next_cancel, old)
+            (guard.cache_generation, next_cancel, old)
         };
 
         if let Some(cancel) = old_cancel {
@@ -2040,17 +2092,21 @@ impl RepositoryPullRequestStateEngine {
             Ok(requests) => {
                 sink.finish(token, false, None);
 
+                let finished_at = self.clock.now_unix_secs();
+
                 let payload = {
                     let mut guard = self
                         .inner
                         .lock()
                         .expect("pull request engine lock poisoned");
 
-                    if combined_cancel.is_cancelled() {
+                    if combined_cancel.is_cancelled() || guard.cache_generation != cache_generation
+                    {
                         None
                     } else {
                         guard.branch_requests = Some(requests);
                         guard.branch_requests_failure = None;
+                        guard.branch_requests_ts = Some(finished_at);
                         Some(bump_revision_locked(&mut guard))
                     }
                 };
@@ -2074,7 +2130,8 @@ impl RepositoryPullRequestStateEngine {
                         .lock()
                         .expect("pull request engine lock poisoned");
 
-                    if combined_cancel.is_cancelled() {
+                    if combined_cancel.is_cancelled() || guard.cache_generation != cache_generation
+                    {
                         None
                     } else {
                         guard.branch_requests = None;
@@ -2101,11 +2158,15 @@ impl RepositoryPullRequestStateEngine {
     ) -> Vec<HostingIssue> {
         let now = self.clock.now_unix_secs();
 
-        {
+        let cache_generation = {
             let guard = self
                 .inner
                 .lock()
                 .expect("pull request engine lock poisoned");
+
+            if outer_cancel.is_cancelled() {
+                return Vec::new();
+            }
 
             if let Some(cache) = guard.issue_cache.as_ref()
                 && cache.project == project
@@ -2113,7 +2174,9 @@ impl RepositoryPullRequestStateEngine {
             {
                 return cache.issues.clone();
             }
-        }
+
+            guard.cache_generation
+        };
 
         let sink: Arc<dyn PrActivitySink> =
             activity_sink.unwrap_or_else(|| Arc::new(NoopPrActivitySink));
@@ -2134,11 +2197,14 @@ impl RepositoryPullRequestStateEngine {
                     .inner
                     .lock()
                     .expect("pull request engine lock poisoned");
-                guard.issue_cache = Some(IssueCacheEntry {
-                    project: project.to_owned(),
-                    issues: issues.clone(),
-                    timestamp: finished_at,
-                });
+
+                if !outer_cancel.is_cancelled() && guard.cache_generation == cache_generation {
+                    guard.issue_cache = Some(IssueCacheEntry {
+                        project: project.to_owned(),
+                        issues: issues.clone(),
+                        timestamp: finished_at,
+                    });
+                }
 
                 issues
             }
@@ -2280,47 +2346,59 @@ impl RepositoryPullRequestStateEngine {
                     old.abort();
                 }
 
-                let (combined_cancel, bridge_handle) =
-                    combine_cancel_tokens(outer_cancel, &slot.cancel);
+                let mut rx = slot.rx.clone();
+                let inner_for_task = Arc::clone(&self.inner);
+                let project_owned = project.to_owned();
+                let slot_for_task = Arc::clone(&slot);
                 let sink: Arc<dyn PrActivitySink> =
                     activity_sink.unwrap_or_else(|| Arc::new(NoopPrActivitySink));
 
-                let token = sink.begin(
-                    OperationDescriptor::Hosting(HostingOperationKind::LoadMembers),
-                    location.clone(),
-                );
+                // 共享单飞请求仅绑定槽位内部令牌，单个调用方的 `outer_cancel` 绝不中止其它等待者。
+                tokio::spawn(async move {
+                    let token = sink.begin(
+                        OperationDescriptor::Hosting(HostingOperationKind::LoadMembers),
+                        location.clone(),
+                    );
 
-                let result = client.members(project, combined_cancel).await;
+                    let result = client
+                        .members(&project_owned, (*slot_for_task.cancel).clone())
+                        .await;
 
-                if let Some(handle) = bridge_handle {
-                    handle.abort();
-                }
+                    match result {
+                        Ok(users) => {
+                            sink.finish(token, false, None);
+                            let _ = slot_for_task.tx.send(Some(Some(users)));
+                        }
 
-                match result {
-                    Ok(users) => {
-                        sink.finish(token, false, None);
-                        let _ = slot.tx.send(Some(Some(users.clone())));
-                        users
+                        Err(HostingError::Cancelled) => {
+                            sink.finish(token, true, None);
+                            let _ = slot_for_task.tx.send(Some(None));
+                            evict_member_slot_in_inner(&inner_for_task, slot_for_task.fetch_id);
+                        }
+
+                        Err(error) => {
+                            sink.finish(
+                                token,
+                                false,
+                                Some(hosting_error_to_core_failure(&error, location)),
+                            );
+                            let _ = slot_for_task.tx.send(Some(None));
+                            evict_member_slot_in_inner(&inner_for_task, slot_for_task.fetch_id);
+                        }
                     }
+                });
 
-                    Err(HostingError::Cancelled) => {
-                        sink.finish(token, true, None);
-                        let _ = slot.tx.send(Some(None));
-                        self.evict_member_slot_if_current(slot.fetch_id);
-                        Vec::new()
-                    }
+                let waited = tokio::select! {
+                    biased;
 
-                    Err(error) => {
-                        sink.finish(
-                            token,
-                            false,
-                            Some(hosting_error_to_core_failure(&error, location)),
-                        );
-                        let _ = slot.tx.send(Some(None));
-                        self.evict_member_slot_if_current(slot.fetch_id);
-                        Vec::new()
+                    () = outer_cancel.cancelled() => None,
+
+                    res = rx.wait_for(|value| value.is_some()) => {
+                        res.ok().and_then(|guard| guard.clone().flatten())
                     }
-                }
+                };
+
+                waited.unwrap_or_default()
             }
         }
     }
@@ -2358,6 +2436,7 @@ impl RepositoryPullRequestStateEngine {
             let mut cancels = Vec::new();
 
             guard.list_generation = guard.list_generation.saturating_add(1);
+            guard.cache_generation = guard.cache_generation.saturating_add(1);
 
             if let Some(cancel) = guard.list_cancel.take() {
                 cancels.push(cancel);
@@ -2475,27 +2554,37 @@ impl RepositoryPullRequestStateEngine {
             },
         );
 
+        // 锁外打开 comparison 后二次核对 `(detail_generation, selected_id)`，防止并发切换或关闭被旧 PR 污染。
+        let still_active_after_open = {
+            let guard = self
+                .inner
+                .lock()
+                .expect("pull request engine lock poisoned");
+
+            !cancel.is_cancelled()
+                && guard.detail_generation == generation
+                && guard.selected_id.as_ref() == Some(id)
+        };
+
+        if !still_active_after_open {
+            let current_base = self.comparison.base().map(|side| side.id);
+            let current_target = self.comparison.target().map(|side| side.id);
+
+            if current_base.as_deref() == Some(base_sha.as_str())
+                && current_target.as_deref() == Some(request.source.sha.as_str())
+            {
+                self.comparison.close();
+                self.conversation.close();
+            }
+
+            return Ok(());
+        }
+
         self.conversation
             .execute_load(base_sha, request.source.sha.clone(), runner, cancel)
             .await;
 
         Ok(())
-    }
-
-    /// 仅当 `member_cache` 仍指向 `fetch_id` 时移除槽位，确保失败绝不缓存且不误删更新槽位。
-    fn evict_member_slot_if_current(&self, fetch_id: u64) {
-        let mut guard = self
-            .inner
-            .lock()
-            .expect("pull request engine lock poisoned");
-
-        if guard
-            .member_cache
-            .as_ref()
-            .is_some_and(|slot| slot.fetch_id == fetch_id)
-        {
-            guard.member_cache = None;
-        }
     }
 
     /// 列表读取被取消时复位 `is_loading`（仅匹配当前代次）。
@@ -2651,4 +2740,17 @@ fn clear_conflicts_locked(guard: &mut PullRequestStateInner) -> Vec<Arc<CancelTo
     guard.conflict_statuses.clear();
     guard.conflict_readings.clear();
     cancels
+}
+
+/// 仅当 `member_cache` 仍指向 `fetch_id` 时移除槽位，确保失败绝不缓存且不误删更新槽位。
+fn evict_member_slot_in_inner(inner: &Mutex<PullRequestStateInner>, fetch_id: u64) {
+    let mut guard = inner.lock().expect("pull request engine lock poisoned");
+
+    if guard
+        .member_cache
+        .as_ref()
+        .is_some_and(|slot| slot.fetch_id == fetch_id)
+    {
+        guard.member_cache = None;
+    }
 }

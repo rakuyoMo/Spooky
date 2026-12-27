@@ -34,6 +34,9 @@ public final class HeadlessThemeEngine {
     /// 标记当前 FFI 调用过程中是否已收到总线推送的事件。
     private var receivedBusEvent = false
 
+    /// 本地已同步的 Rust 状态修订号，用于识别结算观察者已更新但总线尚未投递的增量变化。
+    private var syncedRevision: UInt64 = 0
+
     /// 独立构造文本区主题引擎。
     ///
     /// - Parameters:
@@ -61,6 +64,7 @@ public final class HeadlessThemeEngine {
         lightThemeID = ffi.lightThemeId()
         darkThemeID = ffi.darkThemeId()
         // swiftformat:enable acronyms
+        syncedRevision = ffi.revision()
     }
 
     /// 包装核心引擎持有的 ``FfiThemeEngine`` 句柄。
@@ -76,6 +80,7 @@ public final class HeadlessThemeEngine {
         lightThemeID = ffi.lightThemeId()
         darkThemeID = ffi.darkThemeId()
         // swiftformat:enable acronyms
+        syncedRevision = ffi.revision()
     }
 
     /// 返回 Rust 内置标准主题列表。
@@ -88,10 +93,15 @@ public final class HeadlessThemeEngine {
         ffi.isPreset(theme: EngineFFI.toFFI(theme))
     }
 
-    /// 重新扫描主题目录。
+    /// 重新扫描主题目录；底层修订号未变化时跳过跨 FFI 快照深拷贝。
     public func reload() {
-        performMutation {
-            ffi.reload()
+        receivedBusEvent = false
+        let changed = ffi.reload()
+        let latestRevision = ffi.revision()
+
+        if changed || latestRevision != syncedRevision, !hasEventBus || !receivedBusEvent {
+            syncFromFFI()
+            onChange?()
         }
     }
 
@@ -141,14 +151,25 @@ public final class HeadlessThemeEngine {
         }
     }
 
+    /// 基于显式观察基准更新主题并写回磁盘。
+    public func update(basedOn expectedBase: TextTheme, _ theme: TextTheme) throws {
+        try performThrowingMutation {
+            try ffi.updateThemeBasedOn(
+                expectedBase: EngineFFI.toFFI(expectedBase),
+                theme: EngineFFI.toFFI(theme)
+            )
+        }
+    }
+
     /// 修改指定标识的主题字体或配色并写回磁盘。
     public func update(_ identifier: String, _ change: (inout TextTheme) -> Void) throws {
-        guard var theme = themes.first(where: { $0.id == identifier }) else {
+        guard let base = themes.first(where: { $0.id == identifier }) else {
             return
         }
 
-        change(&theme)
-        try update(theme)
+        var updated = base
+        change(&updated)
+        try update(basedOn: base, updated)
     }
 
     /// 重命名主题并移动磁盘文件。
@@ -158,10 +179,24 @@ public final class HeadlessThemeEngine {
         }
     }
 
+    /// 基于显式观察基准重命名主题并移动磁盘文件。
+    public func rename(from expectedBase: TextTheme, to newName: String) throws {
+        try performThrowingMutation {
+            try ffi.renameFrom(expectedBase: EngineFFI.toFFI(expectedBase), newName: newName)
+        }
+    }
+
     /// 删除指定主题文件。
     public func delete(_ identifier: String) throws {
         try performThrowingMutation {
             try ffi.delete(identifier: identifier)
+        }
+    }
+
+    /// 基于确认删除时冻结的主题快照删除主题文件。
+    public func delete(_ expectedBase: TextTheme) throws {
+        try performThrowingMutation {
+            try ffi.deleteTheme(expectedBase: EngineFFI.toFFI(expectedBase))
         }
     }
 
@@ -219,6 +254,7 @@ public final class HeadlessThemeEngine {
         } catch {
             if !hasEventBus || !receivedBusEvent {
                 syncFromFFI()
+                onChange?()
             }
 
             throw EngineFFI.mapThemeError(error)
@@ -227,6 +263,7 @@ public final class HeadlessThemeEngine {
 
     /// 从 FFI 同步最新主题列表、无效文件与外观选择。
     private func syncFromFFI() {
+        syncedRevision = ffi.revision()
         themes = ffi.themes().map(EngineFFI.fromFFI)
         invalidFiles = ffi.invalidFiles().map { URL(fileURLWithPath: $0) }
         // swiftformat:disable acronyms

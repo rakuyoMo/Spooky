@@ -105,15 +105,12 @@ impl RepositoryFileCache {
         cancel: CancelToken,
     ) -> Result<PathBuf, ExternalToolServiceError> {
         if !self.runner.is_remote() {
-            return Ok(PathBuf::from(join_repo_path(
-                self.runner.location().path(),
-                path,
-                false,
-            )));
+            let joined = join_repo_path(self.runner.location().path(), path, false)?;
+            return Ok(PathBuf::from(joined));
         }
 
+        let remote_path = join_repo_path(self.runner.location().path(), path, true)?;
         let destination = self.slot(path)?;
-        let remote_path = join_repo_path(self.runner.location().path(), path, true);
 
         let result = RepositoryFiles::new(self.runner.clone())
             .download(&remote_path, &destination, cancel)
@@ -135,6 +132,12 @@ impl RepositoryFileCache {
         if let Some(dir) = directory {
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+}
+
+impl Drop for RepositoryFileCache {
+    fn drop(&mut self) {
+        self.remove_all();
     }
 }
 
@@ -213,6 +216,33 @@ mod tests {
         let stored_again = cache.store(b"rebuilt", "a.txt").expect("rebuild cache");
         assert!(stored_again.exists());
         cache.remove_all();
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dropping_repository_file_cache_cleans_up_private_root_directory() {
+        let base = std::env::temp_dir().join(format!(
+            "spooky-cache-drop-{}-{}",
+            std::process::id(),
+            random_hex_32().expect("random suffix")
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+
+        let runtime = Arc::new(GitRuntime::new());
+        let runner = GitRunner::new_local("/tmp/nonexistent-repo", runtime);
+
+        let created_root = {
+            let cache = RepositoryFileCache::new(runner, base.clone());
+            let stored = cache.store(b"secret content", "draft.txt").expect("store");
+            assert!(stored.is_file());
+            cache.root_directory().expect("root exists")
+        };
+
+        assert!(
+            !created_root.exists(),
+            "dropping RepositoryFileCache without explicit remove_all must clean up its 0700 cache root"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -1080,8 +1080,14 @@ impl RepositoryEngineHandle {
         );
 
         if outcome.applied.is_some() {
-            self.suggestions
-                .update_head(Some(runner), prepared.status.branch.oid.as_deref());
+            let still_current = self.with_state(|guard| {
+                !guard.closed && guard.location.is_some() && guard.generation == request_generation
+            });
+
+            if still_current {
+                self.suggestions
+                    .update_head(Some(runner), prepared.status.branch.oid.as_deref());
+            }
         }
 
         Ok(outcome)

@@ -48,6 +48,9 @@ pub mod wire;
 pub mod write_queue;
 
 #[cfg(test)]
+mod baseline_and_state_tests;
+
+#[cfg(test)]
 mod branches_review_tests;
 
 #[cfg(test)]

@@ -527,22 +527,61 @@ async fn restore_deleted_locked(
     contents: Option<&str>,
     cancel: CancelToken,
 ) -> Result<(), WorkingCopyServiceError> {
+    // 按 256 条路径与 24 KiB 参数字节上限分批查询，防止大目录恢复时命令行参数触发 `ARG_MAX`。
+    const LS_FILES_BATCH_MAX_PATHS: usize = 256;
+    const LS_FILES_BATCH_MAX_BYTES: usize = 24 * 1024;
+
     if !entries.paths.is_empty() {
-        let mut check_args = vec![
-            "--literal-pathspecs".to_owned(),
-            "ls-files".to_owned(),
-            "-z".to_owned(),
-            "--cached".to_owned(),
-            "--others".to_owned(),
-            "--".to_owned(),
-        ];
+        let mut batch: Vec<String> = Vec::new();
+        let mut batch_bytes = 0usize;
 
-        check_args.extend(entries.paths.iter().cloned());
+        for path in &entries.paths {
+            let entry_bytes = path.len() + 1;
 
-        let present = scoped.run(&check_args, None, cancel.clone()).await?;
+            if !batch.is_empty()
+                && (batch.len() >= LS_FILES_BATCH_MAX_PATHS
+                    || batch_bytes + entry_bytes > LS_FILES_BATCH_MAX_BYTES)
+            {
+                let mut check_args = vec![
+                    "--literal-pathspecs".to_owned(),
+                    "ls-files".to_owned(),
+                    "-z".to_owned(),
+                    "--cached".to_owned(),
+                    "--others".to_owned(),
+                    "--".to_owned(),
+                ];
 
-        if !present.is_empty() {
-            return Err(WorkingCopyServiceError::UndoRepositoryChanged);
+                check_args.append(&mut batch);
+                batch_bytes = 0;
+
+                let present = scoped.run(&check_args, None, cancel.clone()).await?;
+
+                if !present.is_empty() {
+                    return Err(WorkingCopyServiceError::UndoRepositoryChanged);
+                }
+            }
+
+            batch.push(path.clone());
+            batch_bytes += entry_bytes;
+        }
+
+        if !batch.is_empty() {
+            let mut check_args = vec![
+                "--literal-pathspecs".to_owned(),
+                "ls-files".to_owned(),
+                "-z".to_owned(),
+                "--cached".to_owned(),
+                "--others".to_owned(),
+                "--".to_owned(),
+            ];
+
+            check_args.append(&mut batch);
+
+            let present = scoped.run(&check_args, None, cancel.clone()).await?;
+
+            if !present.is_empty() {
+                return Err(WorkingCopyServiceError::UndoRepositoryChanged);
+            }
         }
     }
 

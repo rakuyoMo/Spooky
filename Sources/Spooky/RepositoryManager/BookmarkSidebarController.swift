@@ -33,6 +33,9 @@ final class BookmarkSidebarController: NSViewController {
     /// 正在按模型设置选中行，期间不把选择写回模型。
     private(set) var isRestoringSelection = false
 
+    /// 开始行内改名时冻结的书签标识与原始名称，供提交改名时核对并发变更。
+    var renamingOriginalName: (id: Bookmark.ID, name: String)? = nil
+
     /// 上次载入时列表的显示设置：是否列出工作树、是否写主机别名；偏好变化后与它比较，变了才重新载入。
     private(set) var displayOptions = (worktrees: false, hostAliases: true)
 
@@ -265,11 +268,16 @@ extension BookmarkSidebarController {
         let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
         let name = cell?.textField as? BookmarkNameField
 
+        if let bookmark = manager.bookmarks.bookmark(id) {
+            renamingOriginalName = (id, bookmark.name)
+        }
+
         name?.beginRenaming()
         outlineView.editColumn(0, row: row, with: nil, select: true)
 
         // 没能开始编辑时（如另一处编辑不能结束）复原
         if name?.currentEditor() == nil {
+            renamingOriginalName = nil
             name?.endRenaming()
         }
     }

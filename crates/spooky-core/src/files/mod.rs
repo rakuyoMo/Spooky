@@ -444,7 +444,7 @@ impl RepositoryFiles {
 
         if let Some(remote) = self.runner.remote() {
             return remote
-                .inspect_paths(paths, cancel)
+                .inspect_paths_with_mode(paths, checking, cancel)
                 .await
                 .map_err(map_ssh_error);
         }
@@ -677,7 +677,7 @@ impl RepositoryFiles {
         Ok(())
     }
 
-    /// 通过远端读取或流式通道将文件下载到本机目标路径。
+    /// 通过远端读取或流式通道将文件下载到本机新目标路径，目标已存在时拒绝覆盖且出错不误删原文件。
     async fn download_remote(
         &self,
         remote: &crate::ssh::SshConnection,
@@ -685,6 +685,15 @@ impl RepositoryFiles {
         destination: &Path,
         cancel: CancelToken,
     ) -> Result<(), RepositoryFileError> {
+        let dest_str = destination.to_string_lossy().into_owned();
+
+        if std::fs::symlink_metadata(destination).is_ok() {
+            return Err(RepositoryFileError::Io {
+                message: "destination already exists".to_owned(),
+                path: Some(dest_str),
+            });
+        }
+
         let records = remote
             .read_files(&[path.to_owned()], INLINE_READ_BUDGET, cancel.clone())
             .await
@@ -701,11 +710,27 @@ impl RepositoryFiles {
             }),
 
             RemoteFileRecord::Content { data, .. } => {
-                std::fs::write(destination, &data).map_err(|err| {
-                    let dest_str = destination.to_string_lossy().into_owned();
+                use std::io::Write;
+
+                let mut dest_file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(destination)
+                    .map_err(|err| {
+                        emit_file_io_error(&self.runner, "download", &dest_str, &err);
+                        io_error_with_path(err, &dest_str)
+                    })?;
+
+                let write_res = dest_file.write_all(&data);
+                drop(dest_file);
+
+                if let Err(err) = write_res {
+                    let _ = std::fs::remove_file(destination);
                     emit_file_io_error(&self.runner, "download", &dest_str, &err);
-                    io_error_with_path(err, &dest_str)
-                })
+                    return Err(io_error_with_path(err, &dest_str));
+                }
+
+                Ok(())
             }
 
             RemoteFileRecord::Oversized { .. } => {

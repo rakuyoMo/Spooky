@@ -68,6 +68,18 @@ pub enum RepositoryCommandPlan {
         remote: String,
     },
 
+    /// Git SVN 远端同步操作（获取、更新、核对或发布）。
+    Svn {
+        /// 目标 SVN 远端名。
+        remote: String,
+
+        /// 对应的活动传输类别（获取 / 拉取 / 推送）。
+        transfer: ActivityTransfer,
+
+        /// 是否会修改工作区或索引（更新与发布为 `true`）。
+        touches_working_copy: bool,
+    },
+
     /// 仅在本地执行、不产生远端传输记录的其余仓库命令。
     LocalOnly {
         /// 该命令是否修改工作区文件或暂存区索引。
@@ -126,6 +138,14 @@ impl RepositoryCommandPlan {
                 .as_ref()
                 .map(|name| ActivityTarget::push(Some(name.clone()), None)),
 
+            Self::Svn {
+                remote, transfer, ..
+            } => Some(ActivityTarget::new(
+                *transfer,
+                Some(format!("SVN · {remote}")),
+                None,
+            )),
+
             Self::LocalOnly { .. } => None,
         }
     }
@@ -143,7 +163,11 @@ impl RepositoryCommandPlan {
             | Self::DeleteTags { .. }
             | Self::RenameRemoteBranch { .. } => false,
 
-            Self::LocalOnly {
+            Self::Svn {
+                touches_working_copy,
+                ..
+            }
+            | Self::LocalOnly {
                 touches_working_copy,
             } => *touches_working_copy,
         }

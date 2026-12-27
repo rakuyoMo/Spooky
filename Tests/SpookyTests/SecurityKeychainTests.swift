@@ -164,6 +164,40 @@ struct SecurityKeychainTests {
         try reader.tryRemovePassword(service: service, account: account)
         #expect(try reader.readPassword(service: service, account: account) == nil)
     }
+
+    /// Audit 3A：查询不存在的条目触发内存负缓存后，另一实例写入该条目并由原实例执行 `moveItems` 时，
+    /// 必须绕过过期的负缓存并成功将条目迁移到目标服务名。
+    @Test("moveItems 不得因先前负缓存跳过后续新写入条目的迁移")
+    func moveItemsMigratesEntryWrittenAfterNegativeCache() throws {
+        let temporary = try TemporaryKeychain()
+        defer { temporary.remove() }
+
+        let sourceService = "com.rakuyo.spooky.tests.move-neg.source"
+        let destService = "com.rakuyo.spooky.tests.move-neg.dest"
+        let account = "acct-neg"
+
+        let keychain = SecurityKeychain(keychain: temporary.path)
+
+        // 先读取不存在的条目，填充内存负缓存。
+        #expect(keychain.password(service: sourceService, account: account) == nil)
+
+        // 另一实例向隔离临时钥匙串写入该条目。
+        let peer = SecurityKeychain(keychain: temporary.path)
+        try peer.setPassword("secret-after-neg-cache", service: sourceService, account: account)
+
+        // 原实例执行服务名迁移：必须真实穿透读取并迁移到目标服务名。
+        keychain.moveItems(fromService: sourceService, toService: destService)
+
+        let verifier = SecurityKeychain(keychain: temporary.path)
+        #expect(
+            verifier.password(service: destService, account: account) == "secret-after-neg-cache",
+            "moveItems must bypass stale negative cache and migrate item to destination service"
+        )
+        #expect(
+            verifier.password(service: sourceService, account: account) == nil,
+            "source service entry must be removed after migration"
+        )
+    }
 }
 
 // MARK: - TemporaryKeychain

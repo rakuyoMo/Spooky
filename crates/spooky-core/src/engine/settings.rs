@@ -9,7 +9,8 @@ use crate::history::MergeDiffMode;
 use crate::sync::{MergeOptions, PushOptions, SubmodulePushMode};
 use crate::working_copy::DiffOptions;
 
-use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::file_persistence::StorageBucket;
+use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort, SettlementObserver};
 
 /// 服务器仓库里删除或覆盖文件前的确认种类，偏好键为 `false` 时不再确认。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -491,10 +492,13 @@ pub struct EngineSettingsStore {
     event_bus: Option<Arc<EngineEventBus>>,
 
     /// 当前已规范化的配置快照缓存。
-    current: Mutex<EngineSettings>,
+    current: Arc<Mutex<EngineSettings>>,
 
     /// 脱离 `CoreEngine` 独立使用时仍可接收变更通知的本地订阅表。
-    subscribers: Mutex<SettingsSubscribers>,
+    subscribers: Arc<Mutex<SettingsSubscribers>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl EngineSettingsStore {
@@ -504,12 +508,58 @@ impl EngineSettingsStore {
         event_bus: Option<Arc<EngineEventBus>>,
     ) -> Self {
         let initial = EngineSettings::load(persistence.as_ref());
+        let current = Arc::new(Mutex::new(initial));
+        let subscribers = Arc::new(Mutex::new(SettingsSubscribers::default()));
+
+        let observer_current = Arc::clone(&current);
+        let observer_subscribers = Arc::clone(&subscribers);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::Settings) {
+                return;
+            }
+
+            let next = EngineSettings::load(observer_persistence.as_ref());
+
+            let changed = {
+                let mut guard = observer_current.lock().expect("settings lock poisoned");
+
+                if *guard == next {
+                    false
+                } else {
+                    *guard = next.clone();
+                    true
+                }
+            };
+
+            if changed {
+                if let Some(bus) = &observer_bus {
+                    bus.emit(CoreEngineEvent::SettingsChanged(next.clone()));
+                }
+
+                let sinks: Vec<SettingsChangeSink> = observer_subscribers
+                    .lock()
+                    .expect("settings subscribers lock poisoned")
+                    .sinks
+                    .values()
+                    .cloned()
+                    .collect();
+
+                for sink in sinks {
+                    sink(next.clone());
+                }
+            }
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
 
         Self {
             persistence,
             event_bus,
-            current: Mutex::new(initial),
-            subscribers: Mutex::new(SettingsSubscribers::default()),
+            current,
+            subscribers,
+            _settlement_observer: observer,
         }
     }
 

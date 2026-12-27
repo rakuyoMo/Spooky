@@ -229,6 +229,10 @@ final class RepositoryUndoHistory {
     @ObservationIgnored
     private var inverseBundles: [UInt64: InverseBundle] = [:]
 
+    /// 正在等待绑定冲突撤销闭包的回调标识集合，用于在闭包登记完成前抑制中间态同步通知。
+    @ObservationIgnored
+    private var pendingConflictCallbackIDs: Set<UInt64> = []
+
     /// 创建撤销历史桥接实例，默认使用独立的无头仓库撤销栈引擎。
     ///
     /// - Parameter core: 无头仓库撤销栈引擎实例。
@@ -240,7 +244,11 @@ final class RepositoryUndoHistory {
         }
 
         core.onChange = { [weak self] _ in
-            self?.syncFromCore()
+            guard let self, !hasUnboundPendingConflictEntry() else {
+                return
+            }
+
+            syncFromCore()
         }
 
         syncFromCore()
@@ -277,8 +285,15 @@ final class RepositoryUndoHistory {
 
     /// 重做完成：这一项带着重做后的撤销办法回到撤销栈，如重新移进废纸篓后的位置、新读出的反向操作。
     ///
+    /// 若 `.snapshot` 重做后有条目未能取回废纸篓位置（`location == nil`），则降级为不可撤销。
+    ///
     /// - Parameter change: 重做后的撤销办法；为 nil 时这次重做没有改动要撤销的内容，这一项不再回到撤销栈。
     func finishRedo(_ entry: RepositoryUndoEntry, change: RepositoryUndoEntry.Change?) {
+        if case .snapshot(_, _, let trashed) = change, !trashed.allSatisfy({ $0.location != nil }) {
+            recordIrreversible(entry.operation)
+            return
+        }
+
         let newKind = change.map(makeHeadlessKind(from:))
         let dropped = core.finishRedo(id: entry.id.uuidString, newKind: newKind)
         cleanupDropped(dropped)
@@ -336,7 +351,7 @@ extension RepositoryUndoHistory {
         }
     }
 
-    /// 结算一次按快照记录撤销的成功写操作：停在冲突上时绑定放弃冲突的反向操作并立即同步撤销栈。
+    /// 结算一次按快照记录撤销的成功写操作：停在冲突上时先登记放弃冲突的反向操作闭包再对外同步撤销栈。
     func finalizeSnapshotSuccess(
         runner: GitRunner,
         context: UndoSnapshotContext,
@@ -345,6 +360,7 @@ extension RepositoryUndoHistory {
         trashed: [TrashedItem]
     ) async {
         let conflictCallbackID = allocateCallbackID()
+        pendingConflictCallbackIDs.insert(conflictCallbackID)
 
         let input = HeadlessSnapshotFinalizeInput(
             defaultOperation: context.defaultOperation,
@@ -357,6 +373,7 @@ extension RepositoryUndoHistory {
         )
 
         let outcome = await core.finalizeSnapshotSuccess(runner: runner, input: input)
+        pendingConflictCallbackIDs.remove(conflictCallbackID)
 
         switch outcome {
         case .stoppedOnConflict(_, let aborted, let dropped):
@@ -377,10 +394,11 @@ extension RepositoryUndoHistory {
         case .recordedSnapshots(_, let dropped), .irreversible(_, let dropped):
             inverseBundles.removeValue(forKey: conflictCallbackID)
             cleanupDropped(dropped)
+            syncFromCore()
         }
     }
 
-    /// 结算一次失败的快照写操作：若停在合并或反转冲突上，则绑定放弃冲突的反向操作并立即同步撤销栈。
+    /// 结算一次失败的快照写操作：若停在合并或反转冲突上，则先登记放弃冲突的反向操作闭包再对外同步撤销栈。
     func finalizeSnapshotFailure(
         runner: GitRunner,
         context: UndoSnapshotContext,
@@ -388,6 +406,7 @@ extension RepositoryUndoHistory {
         steps: UndoSteps
     ) async {
         let conflictCallbackID = allocateCallbackID()
+        pendingConflictCallbackIDs.insert(conflictCallbackID)
 
         let outcome = await core.finalizeSnapshotFailure(
             runner: runner,
@@ -397,6 +416,8 @@ extension RepositoryUndoHistory {
             steps: steps.core,
             conflictCallbackID: conflictCallbackID
         )
+
+        pendingConflictCallbackIDs.remove(conflictCallbackID)
 
         guard let outcome else {
             inverseBundles.removeValue(forKey: conflictCallbackID)
@@ -546,6 +567,21 @@ extension RepositoryUndoHistory {
     private func cleanupDropped(_ dropped: [UInt64]) {
         for id in dropped {
             inverseBundles.removeValue(forKey: id)
+        }
+    }
+
+    /// 检查无头撤销栈是否包含尚未完成闭包登记的冲突条目，用于抑制中间态同步丢失。
+    private func hasUnboundPendingConflictEntry() -> Bool {
+        guard !pendingConflictCallbackIDs.isEmpty else {
+            return false
+        }
+
+        return core.undoEntries.contains { entry in
+            if case .inverse(let callbackID, _, _, _, _, _) = entry.kind {
+                return pendingConflictCallbackIDs.contains(callbackID) && inverseBundles[callbackID] == nil
+            }
+
+            return false
         }
     }
 

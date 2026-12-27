@@ -9,6 +9,9 @@ use super::FoundationError;
 /// 单次解压循环使用的 64 KiB 临时输出缓冲区大小。
 const OUTPUT_BUFFER_SIZE: usize = 64 * 1024;
 
+/// 单次 `inflate` 默认允许解出的最大明文字节数（1 MiB），防止高压缩比炸弹耗尽内存。
+pub const DEFAULT_MAX_INFLATE_BYTES: usize = 1024 * 1024;
+
 /// 跨分片维护压缩上下文的 raw deflate 解压器（无 zlib 头，对应 `-WindowBits => -15`）。
 pub struct RawDeflateInflater {
     /// 底层 `flate2` 状态机，跨调用保留滑动窗口与比特缓冲。
@@ -23,8 +26,17 @@ impl RawDeflateInflater {
         }
     }
 
-    /// 喂入一段同步刷新的压缩分片并解出当前已完整到达的明文字节。
+    /// 喂入一段同步刷新的压缩分片并解出当前已完整到达的明文字节（采用默认输出上限）。
     pub fn inflate(&mut self, input: &[u8]) -> Result<Vec<u8>, FoundationError> {
+        self.inflate_with_limit(input, DEFAULT_MAX_INFLATE_BYTES)
+    }
+
+    /// 喂入一段同步刷新的压缩分片并解出明文字节；若单次输出超过 `max_output_bytes` 立即中止返回解压失败。
+    pub fn inflate_with_limit(
+        &mut self,
+        input: &[u8],
+        max_output_bytes: usize,
+    ) -> Result<Vec<u8>, FoundationError> {
         if input.is_empty() {
             return Ok(Vec::new());
         }
@@ -50,6 +62,10 @@ impl RawDeflateInflater {
             offset += consumed;
 
             if produced > 0 {
+                if output.len().saturating_add(produced) > max_output_bytes {
+                    return Err(FoundationError::DecompressionFailed);
+                }
+
                 output.extend_from_slice(&buffer[..produced]);
             }
 
@@ -255,5 +271,31 @@ mod tests {
             end_inflater.inflate(&finished_stream),
             Err(FoundationError::DecompressionFailed)
         );
+    }
+
+    #[test]
+    fn rejects_high_ratio_deflate_bomb_exceeding_output_limit() {
+        // 构造极高压缩比的 32 MiB 零字节流，压缩后仅约数万字节，解压时必须触发输出上限保护。
+        let payload = vec![0u8; 32 * 1024 * 1024];
+        let compressed = compress_sync_frames(&[&payload]);
+
+        assert!(compressed.len() < 64 * 1024);
+
+        let mut inflater = RawDeflateInflater::new();
+
+        match inflater.inflate(&compressed) {
+            Err(FoundationError::DecompressionFailed) => {}
+
+            Ok(bytes) => {
+                panic!(
+                    "deflate bomb exceeding safe output limit must be rejected, got Ok({} bytes)",
+                    bytes.len()
+                );
+            }
+
+            Err(other) => {
+                panic!("expected DecompressionFailed for deflate bomb, got {other:?}");
+            }
+        }
     }
 }

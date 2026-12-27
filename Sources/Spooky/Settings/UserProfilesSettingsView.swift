@@ -286,12 +286,12 @@ extension UserProfilesSettingsView {
         }
     }
 
-    /// 确认后删除档案；删除只改档案列表，不动任何 Git 配置；存储失败时弹出提示且保留选中项。
+    /// 确认后按确认弹窗冻结的档案快照删除档案；删除只改档案列表，不动任何 Git 配置；存储失败时弹出提示且保留选中项。
     private func delete(_ profile: UserProfile) {
         deleting = nil
 
         do {
-            try profiles.delete(profile.id)
+            try profiles.delete(profile)
 
             if selection == profile.id {
                 selection = nil

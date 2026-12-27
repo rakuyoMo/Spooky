@@ -91,6 +91,9 @@ pub struct StashChangesTicket {
     /// 发起请求时的引擎代次。
     pub generation: u64,
 
+    /// 发起请求时的变更集子代次。
+    pub change_generation: u64,
+
     /// 目标储藏的选择标识。
     pub selection_id: StashSelectionId,
 
@@ -138,6 +141,12 @@ impl StashChangesOutcome {
 pub struct StashDiffTicket {
     /// 发起请求时的引擎代次。
     pub generation: u64,
+
+    /// 发起请求时的变更集子代次。
+    pub change_generation: u64,
+
+    /// 发起请求时的补丁子代次。
+    pub diff_generation: u64,
 
     /// 目标储藏的选择标识。
     pub selection_id: StashSelectionId,
@@ -284,6 +293,12 @@ struct StashStateInner {
     /// 总代次，写入或关闭后递增。
     generation: u64,
 
+    /// 变更集子代次，切换选中或清空详情时递增。
+    change_generation: u64,
+
+    /// 补丁子代次，切换选中、清空详情或 `reload_diffs` 时递增。
+    diff_generation: u64,
+
     /// 正在进行中的列表读取取消令牌。
     list_cancel: Option<Arc<CancelToken>>,
 
@@ -313,6 +328,8 @@ impl StashStateInner {
             diffs: HashMap::new(),
             loading_paths: HashSet::new(),
             generation: 0,
+            change_generation: 0,
+            diff_generation: 0,
             list_cancel: None,
             change_cancel: None,
             diff_cancels: HashMap::new(),
@@ -706,6 +723,7 @@ impl StashStateEngine {
 
                 Some(StashChangesTicket {
                     generation: guard.generation,
+                    change_generation: guard.change_generation,
                     selection_id,
                     stash,
                     cancel,
@@ -756,19 +774,21 @@ impl StashStateEngine {
         let (event_payload, outcome) = {
             let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-            if guard
+            let was_active = guard
                 .change_cancel
                 .as_ref()
-                .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-            {
+                .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+
+            if was_active {
                 guard.change_cancel = None;
             }
 
             let current_selection = selected_stash_locked(&guard).map(StashSelectionId::from_entry);
             let same_selection = guard.generation == ticket.generation
+                && guard.change_generation == ticket.change_generation
                 && current_selection.as_ref() == Some(&ticket.selection_id);
 
-            if !same_selection {
+            if !same_selection || !was_active {
                 return StashChangesOutcome::stale();
             }
 
@@ -820,19 +840,21 @@ impl StashStateEngine {
         let event_payload = {
             let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-            if guard
+            let was_active = guard
                 .change_cancel
                 .as_ref()
-                .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-            {
+                .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+
+            if was_active {
                 guard.change_cancel = None;
             }
 
             let current_selection = selected_stash_locked(&guard).map(StashSelectionId::from_entry);
             let same_selection = guard.generation == ticket.generation
+                && guard.change_generation == ticket.change_generation
                 && current_selection.as_ref() == Some(&ticket.selection_id);
 
-            if !same_selection {
+            if !same_selection || !was_active {
                 return false;
             }
 
@@ -917,6 +939,8 @@ impl StashStateEngine {
 
             let ticket = StashDiffTicket {
                 generation: guard.generation,
+                change_generation: guard.change_generation,
+                diff_generation: guard.diff_generation,
                 selection_id,
                 change,
                 options,
@@ -972,19 +996,22 @@ impl StashStateEngine {
         let path = ticket.change.file.path.clone();
         let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-        if guard
+        let was_active = guard
             .diff_cancels
             .get(&path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-        {
+            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+
+        if was_active {
             guard.diff_cancels.remove(&path);
         }
 
         let current_selection = selected_stash_locked(&guard).map(StashSelectionId::from_entry);
         let same_selection = guard.generation == ticket.generation
+            && guard.change_generation == ticket.change_generation
+            && guard.diff_generation == ticket.diff_generation
             && current_selection.as_ref() == Some(&ticket.selection_id);
 
-        if !same_selection {
+        if !same_selection || !was_active {
             return StashDiffOutcome::stale(path);
         }
 
@@ -1009,24 +1036,27 @@ impl StashStateEngine {
         let path = &ticket.change.file.path;
         let mut guard = self.inner.lock().expect("stash engine lock poisoned");
 
-        if guard
+        let was_active = guard
             .diff_cancels
             .get(path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-        {
+            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+
+        if was_active {
             guard.diff_cancels.remove(path);
         }
 
         let current_selection = selected_stash_locked(&guard).map(StashSelectionId::from_entry);
         let same_selection = guard.generation == ticket.generation
+            && guard.change_generation == ticket.change_generation
+            && guard.diff_generation == ticket.diff_generation
             && current_selection.as_ref() == Some(&ticket.selection_id);
 
-        if !same_selection {
+        if !same_selection || !was_active {
             return false;
         }
 
         guard.loading_paths.remove(path);
-        true
+        !ticket.cancel.is_cancelled()
     }
 
     /// 异步执行单文件补丁读取（区分已跟踪提交与第三个父提交未跟踪文件），校验代次与选中储藏后写入缓存。
@@ -1053,10 +1083,11 @@ impl StashStateEngine {
         }
     }
 
-    /// Diff 显示选项变更后取消全部在途补丁读取、清空已读补丁并返回需重读的展开路径列表。
+    /// Diff 显示选项变更后递增 `diff_generation`、取消全部在途补丁读取、清空已读补丁并返回需重读的展开路径列表。
     pub fn reload_diffs(&self) -> Vec<String> {
         let (cancels, reload_paths) = {
             let mut guard = self.inner.lock().expect("stash engine lock poisoned");
+            guard.diff_generation = guard.diff_generation.saturating_add(1);
             let cancels: Vec<Arc<CancelToken>> = guard
                 .diff_cancels
                 .drain()
@@ -1079,6 +1110,8 @@ impl StashStateEngine {
         let cancels = {
             let mut guard = self.inner.lock().expect("stash engine lock poisoned");
             guard.generation = guard.generation.saturating_add(1);
+            guard.change_generation = guard.change_generation.saturating_add(1);
+            guard.diff_generation = guard.diff_generation.saturating_add(1);
             guard.is_loading = false;
             guard.is_loading_changes = false;
             guard.loading_paths.clear();
@@ -1093,6 +1126,8 @@ impl StashStateEngine {
         let (cancels, revision) = {
             let mut guard = self.inner.lock().expect("stash engine lock poisoned");
             guard.generation = guard.generation.saturating_add(1);
+            guard.change_generation = guard.change_generation.saturating_add(1);
+            guard.diff_generation = guard.diff_generation.saturating_add(1);
             let cancels = collect_all_cancels(&mut guard);
 
             guard.entries.clear();
@@ -1228,8 +1263,11 @@ fn selected_stash_locked(guard: &StashStateInner) -> Option<&StashEntry> {
         .find(|entry| entry.index == target.index && entry.id == target.id)
 }
 
-/// 清理单选储藏详情与补丁缓存，返回需取消的在途详情 / 补丁令牌。
+/// 清理单选储藏详情与补丁缓存并递增变更 / 补丁子代次，返回需取消的在途详情 / 补丁令牌。
 fn clear_stash_details_locked(guard: &mut StashStateInner) -> Vec<Arc<CancelToken>> {
+    guard.change_generation = guard.change_generation.saturating_add(1);
+    guard.diff_generation = guard.diff_generation.saturating_add(1);
+
     let mut cancels: Vec<Arc<CancelToken>> = guard
         .diff_cancels
         .drain()

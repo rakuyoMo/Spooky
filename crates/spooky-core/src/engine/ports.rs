@@ -1,16 +1,61 @@
 //! 跨平台持久化端口、凭据存储端口、无锁重入安全事件总线及纯内存测试实现。
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::bookmarks::{Bookmark, BookmarkDeleteTarget};
 use super::credentials::PullRequestAssociation;
+use super::file_persistence::StorageBucket;
 use super::profiles::UserProfile;
 use super::settings::EngineSettings;
 use super::toolbar::CustomToolbarButton;
 use super::wire::EngineRepositoryLocation;
+
+/// 分桶待写队列完成结算后的轻量级观察回调类型（传入已完成磁盘合并或幂等同步的分桶集合）。
+pub type SettlementObserver = dyn Fn(&BTreeSet<StorageBucket>) + Send + Sync;
+
+thread_local! {
+    /// 当前线程正在持有引擎内部状态锁调用持久化写方法的引擎状态指针栈（以 `Arc::as_ptr` 为稳定键）。
+    static ACTIVE_ENGINE_STATE_WRITES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 同线程引擎状态写守卫：仅在持有引擎内部 `Mutex` 并调用 `PersistencePort` 写方法期间生效，
+/// 供对应引擎的 `SettlementObserver` 精准识别同线程重入并跳过同步回调（由外层持锁写路径自行同步），
+/// 同时绝不以 `try_lock()` 吞掉跨线程并发结算通知。
+pub(crate) struct ActiveEngineWriteGuard {
+    /// 登记的引擎 `Arc<Mutex<_>>` 稳定指针地址。
+    token: usize,
+}
+
+impl ActiveEngineWriteGuard {
+    /// 在当前线程登记正在持锁写入的引擎状态指针，离开作用域时自动注销。
+    pub(crate) fn enter<T>(state: &Arc<Mutex<T>>) -> Self {
+        let token = Arc::as_ptr(state) as usize;
+        ACTIVE_ENGINE_STATE_WRITES.with(|active| active.borrow_mut().push(token));
+        Self { token }
+    }
+
+    /// 判断当前线程是否正在持锁写入指定引擎状态指针。
+    pub(crate) fn is_active<T>(state: &Arc<Mutex<T>>) -> bool {
+        let token = Arc::as_ptr(state) as usize;
+        ACTIVE_ENGINE_STATE_WRITES.with(|active| active.borrow().contains(&token))
+    }
+}
+
+impl Drop for ActiveEngineWriteGuard {
+    fn drop(&mut self) {
+        ACTIVE_ENGINE_STATE_WRITES.with(|active| {
+            let mut stack = active.borrow_mut();
+
+            if let Some(pos) = stack.iter().rposition(|&entry| entry == self.token) {
+                stack.remove(pos);
+            }
+        });
+    }
+}
 
 /// 在持久化存储写锁内原子更新二进制键值的回调类型。
 pub type DataUpdateMutator<'a> = &'a mut dyn FnMut(Option<&[u8]>) -> Option<Vec<u8>>;
@@ -705,6 +750,25 @@ pub trait PersistencePort: Send + Sync + 'static {
         self.set_double_dictionary(key, map);
     }
 
+    /// 在写锁内按单调不倒退语义更新浮点数字典中的单个条目（仅当新值大于已有值时写入）；忽略非有限浮点数。
+    fn set_monotonic_max_double_dictionary_entry(&self, key: &str, entry_key: &str, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
+
+        let mut map = self.double_dictionary(key).unwrap_or_default();
+
+        if map
+            .get(entry_key)
+            .is_some_and(|existing| *existing >= value)
+        {
+            return;
+        }
+
+        map.insert(entry_key.to_owned(), value);
+        self.set_double_dictionary(key, map);
+    }
+
     /// 原子写入或移除嵌套浮点数字典中的单个内层条目；忽略非有限浮点数，内层变空时清理空 `outer_key`。
     fn set_nested_double_dictionary_entry(
         &self,
@@ -747,6 +811,34 @@ pub trait PersistencePort: Send + Sync + 'static {
             }
         }
 
+        self.set_nested_double_dictionary(key, map);
+    }
+
+    /// 在写锁内按单调不倒退语义更新嵌套浮点数字典中的单个内层条目（仅当新值大于已有值时写入）；忽略非有限浮点数。
+    fn set_monotonic_max_nested_double_dictionary_entry(
+        &self,
+        key: &str,
+        outer_key: &str,
+        inner_key: &str,
+        value: f64,
+    ) {
+        if !value.is_finite() {
+            return;
+        }
+
+        let mut map = self.nested_double_dictionary(key).unwrap_or_default();
+
+        if map
+            .get(outer_key)
+            .and_then(|inner| inner.get(inner_key))
+            .is_some_and(|existing| *existing >= value)
+        {
+            return;
+        }
+
+        map.entry(outer_key.to_owned())
+            .or_default()
+            .insert(inner_key.to_owned(), value);
         self.set_nested_double_dictionary(key, map);
     }
 
@@ -874,6 +966,9 @@ pub trait PersistencePort: Send + Sync + 'static {
             self.set_nested_string_dictionary(key, next);
         }
     }
+
+    /// 注册分桶待写结算后的弱引用观察回调（释放持久化锁后触发），供内存缓存型业务引擎同步最新快照。
+    fn register_settlement_observer(&self, _observer: Weak<SettlementObserver>) {}
 }
 
 /// 凭据存储操作失败原因，对齐 Swift `KeychainError`。

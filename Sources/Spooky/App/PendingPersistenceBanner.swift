@@ -111,19 +111,47 @@ extension SpookyEngine {
 
         switch outcome {
         case .succeeded:
+            syncNonConflictedStoresAfterFlush(using: fileStore)
             pendingPersistence.lastConflictNotice = false
             refreshPendingPersistenceState()
 
         case .transientFailure:
+            syncNonConflictedStoresAfterFlush(using: fileStore)
             refreshPendingPersistenceState()
 
         case .conflicted:
             reloadConflictedStores(using: fileStore)
+            syncNonConflictedStoresAfterFlush(using: fileStore)
             pendingPersistence.hasPendingWrites = fileStore.hasPendingWrites
             pendingPersistence.lastConflictNotice = true
         }
 
         return outcome
+    }
+
+    /// 冲刷完成后同步所有未处于挂起冲突状态的业务存储快照，确保跨实例合并结果立即反映在界面上且不误清未解冲突。
+    private func syncNonConflictedStoresAfterFlush(using fileStore: FilePersistenceStore) {
+        if !fileStore.hasPendingConflict(forKey: RepositoryBookmarks.key) {
+            bookmarks.reload()
+        }
+
+        if !fileStore.hasPendingConflict(forKey: UserProfiles.key) {
+            userProfiles.reload()
+        }
+
+        if !fileStore.hasPendingConflict(forKey: CustomToolbarButtonStore.key) {
+            toolbarButtons.reload()
+        }
+
+        if !fileStore.hasPendingConflict(forKey: PullRequestAssociations.key) {
+            credentials.reload()
+        }
+
+        appSettings.reload()
+        themes.reload()
+        accounts.reload()
+        core.worktrees.reload()
+        onDidSyncAfterPersistenceFlush?()
     }
 
     /// 将处于结构化重放冲突状态的业务存储同步刷新为最新磁盘数据，消费已上报冲突以便用户核对后继续操作。

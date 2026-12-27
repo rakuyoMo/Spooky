@@ -240,6 +240,10 @@ final class RepositoryPullRequestState {
     @ObservationIgnored
     private var listTask: Task<Void, Never>? = nil
 
+    /// 当前活跃的列表读取代次，用于拦截已取消或被新加载取代的旧任务触发 CI 与冲突探测。
+    @ObservationIgnored
+    private var activeListLoadGeneration: UInt64? = nil
+
     /// 详情读取任务。
     @ObservationIgnored
     private var detailTask: Task<Void, Never>? = nil
@@ -330,6 +334,7 @@ extension RepositoryPullRequestState {
         activeLoadMoreToken = nil
 
         let generation = core.beginLoading(location: runner.location)
+        activeListLoadGeneration = generation
         syncFromEngine()
 
         listTask = Task { [weak self] in
@@ -343,6 +348,7 @@ extension RepositoryPullRequestState {
             return
         }
 
+        activeListLoadGeneration = nil
         cancelConflictTasks()
         comparison.close()
         checks.syncFromEngine()
@@ -455,6 +461,7 @@ extension RepositoryPullRequestState {
 
     /// 关闭仓库时清空并取消全部读取。
     func close() {
+        activeListLoadGeneration = nil
         listTask?.cancel()
         listTask = nil
         activeLoadMoreToken = nil
@@ -640,6 +647,11 @@ extension RepositoryPullRequestState {
                 client: client,
                 activitySink: activitySink
             )
+
+            guard !Task.isCancelled, activeListLoadGeneration == generation else {
+                syncFromEngine()
+                return
+            }
 
             syncFromEngine()
 

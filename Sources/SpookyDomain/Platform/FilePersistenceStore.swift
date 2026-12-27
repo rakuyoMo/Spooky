@@ -100,6 +100,11 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.hasPendingWrites()
     }
 
+    /// 当前是否存在尚未经用户决定重试或取消的挂起重置或清空操作。
+    public var hasPendingClearDecision: Bool {
+        ffi.hasPendingClearDecision()
+    }
+
     /// 使用显式指定的应用数据与缓存目录构造跨平台文件持久化存储。
     ///
     /// - Parameters:

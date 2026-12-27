@@ -96,8 +96,21 @@ extension WorkingCopyFileList.Coordinator {
             return
         }
 
-        // 存在可暂存的改动就全部暂存，否则全部取消暂存
-        let stageable = entries.filter(\.isStageable)
+        guard session.canToggleStaging else {
+            NSSound.beep()
+            return
+        }
+
+        // 存在可暂存且未处于忙碌锁定的改动就全部暂存，否则全部取消暂存
+        let stageable = entries.filter {
+            $0.isStageable && session.stagingOverrides[StatusRowID(path: $0.path, kind: $0.kind)] == nil
+        }
+
+        guard !stageable.isEmpty else {
+            NSSound.beep()
+            return
+        }
+
         session.stage(stageable, staged: stageable.contains(where: \.hasUnstagedChanges))
     }
 

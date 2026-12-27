@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::references::worktrees::Worktree;
 use crate::runtime::{self, CancelToken};
 
+use super::file_persistence::StorageBucket;
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, EngineEventBus,
-    PendingBookmarkOp, PersistenceDisposition, PersistencePort, RawDataEntry,
-    StructuredCollectionOp, StructuredMutationDecision,
+    ActiveEngineWriteGuard, CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus,
+    EngineEventBus, PendingBookmarkOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    SettlementObserver, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::{
     EngineRepositoryLocation, generate_uuid_v4_upper, natural_cmp, serde_opt_apple_date,
@@ -187,6 +188,9 @@ struct BookmarkState {
 
     /// 确认目录已不存在的仓库位置集合（`missing` 的子集）。
     directory_gone: HashSet<EngineRepositoryLocation>,
+
+    /// 单调递增的状态修订号，供跨 FFI 宿主判断是否需要拉取新快照。
+    revision: u64,
 }
 
 /// 跨窗口共享的无头仓库书签引擎：管理本机与服务器书签树、文件夹、最近打开时间与失效标记。
@@ -198,7 +202,10 @@ pub struct BookmarkEngine {
     event_bus: Option<Arc<EngineEventBus>>,
 
     /// 受互斥锁保护的书签树状态。
-    state: Mutex<BookmarkState>,
+    state: Arc<Mutex<BookmarkState>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl BookmarkEngine {
@@ -235,15 +242,80 @@ impl BookmarkEngine {
             DataLoadState::Missing => Self::migrate_legacy_bookmarks(persistence.as_ref()),
         };
 
+        let state = Arc::new(Mutex::new(BookmarkState {
+            items,
+            recents_cleared,
+            missing: HashSet::new(),
+            directory_gone: HashSet::new(),
+            revision: 0,
+        }));
+
+        let observer_state = Arc::clone(&state);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::Bookmarks)
+                || ActiveEngineWriteGuard::is_active(&observer_state)
+                || observer_persistence.has_pending_conflict(Self::KEY)
+            {
+                return;
+            }
+
+            let next_recents_cleared = observer_persistence.date(Self::RECENTS_CLEARED_KEY);
+            let decoded_items = match observer_persistence.data_load_state(Self::KEY) {
+                DataLoadState::Missing => Some(Vec::new()),
+                DataLoadState::Bytes(data) => decode_bookmarks_json(&data),
+                DataLoadState::Unusable => None,
+            };
+
+            let event = {
+                let mut guard = observer_state.lock().expect("bookmark lock poisoned");
+                let next_items = decoded_items.unwrap_or_else(|| guard.items.clone());
+
+                let mut repos = Vec::new();
+                collect_repositories(&next_items, &mut repos);
+                let locations: HashSet<EngineRepositoryLocation> = repos
+                    .into_iter()
+                    .filter_map(|bookmark| bookmark.location)
+                    .collect();
+
+                let missing_before = guard.missing.len();
+                let gone_before = guard.directory_gone.len();
+
+                guard.missing.retain(|loc| locations.contains(loc));
+                guard.directory_gone.retain(|loc| locations.contains(loc));
+
+                let changed = guard.items != next_items
+                    || guard.recents_cleared != next_recents_cleared
+                    || guard.missing.len() != missing_before
+                    || guard.directory_gone.len() != gone_before;
+
+                guard.items = next_items;
+                guard.recents_cleared = next_recents_cleared;
+
+                if changed {
+                    guard.revision = guard.revision.wrapping_add(1);
+                    Some(CoreEngineEvent::BookmarksUpdated {
+                        count: guard.items.len(),
+                        missing_count: guard.missing.len(),
+                    })
+                } else {
+                    None
+                }
+            };
+
+            if let (Some(bus), Some(evt)) = (&observer_bus, event) {
+                bus.emit(evt);
+            }
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
+
         Self {
             persistence,
             event_bus,
-            state: Mutex::new(BookmarkState {
-                items,
-                recents_cleared,
-                missing: HashSet::new(),
-                directory_gone: HashSet::new(),
-            }),
+            state,
+            _settlement_observer: observer,
         }
     }
 
@@ -302,6 +374,11 @@ impl BookmarkEngine {
         }
 
         final_items
+    }
+
+    /// 返回当前状态的单调修订号，每次书签树、最近清空时间或失效标记变化时递增。
+    pub fn revision(&self) -> u64 {
+        self.state.lock().expect("bookmark lock poisoned").revision
     }
 
     /// 返回当前顶层书签列表拷贝。
@@ -366,8 +443,8 @@ impl BookmarkEngine {
             .recents_cleared
     }
 
-    /// 从持久化端口重新加载书签树与最近打开清空时刻；磁盘载荷完好时同步解除已上报的挂起冲突，损坏或不可用时保持现有列表不变，变化时广播更新事件。
-    pub fn reload(&self) {
+    /// 从持久化端口重新加载书签树与最近打开清空时刻；磁盘载荷完好时同步解除已上报的挂起冲突，损坏或不可用时保持现有列表不变，变化时广播更新事件并返回是否发生变化。
+    pub fn reload(&self) -> bool {
         let next_recents_cleared = self.persistence.date(Self::RECENTS_CLEARED_KEY);
         let load_state = self.persistence.data_load_state(Self::KEY);
 
@@ -408,6 +485,7 @@ impl BookmarkEngine {
             guard.recents_cleared = next_recents_cleared;
 
             if changed {
+                guard.revision = guard.revision.wrapping_add(1);
                 Some(CoreEngineEvent::BookmarksUpdated {
                     count: guard.items.len(),
                     missing_count: guard.missing.len(),
@@ -419,6 +497,9 @@ impl BookmarkEngine {
 
         if let Some(event) = event {
             self.emit(event);
+            true
+        } else {
+            false
         }
     }
 
@@ -466,23 +547,23 @@ impl BookmarkEngine {
             return PersistenceDisposition::Unchanged;
         }
 
-        let (disposition, event) = {
+        // 先在状态锁之外写入持久化，确保同分桶顺带冲刷触发 `SettlementObserver` 时可无锁同步书签树。
+        let disposition = self
+            .persistence
+            .set_monotonic_max_date_with_disposition(Self::RECENTS_CLEARED_KEY, timestamp);
+        let persisted_date = self.persistence.date(Self::RECENTS_CLEARED_KEY);
+
+        let event = {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
 
-            let disposition = self
-                .persistence
-                .set_monotonic_max_date_with_disposition(Self::RECENTS_CLEARED_KEY, timestamp);
-
             let effective = if disposition == PersistenceDisposition::Unchanged {
-                self.persistence
-                    .date(Self::RECENTS_CLEARED_KEY)
+                persisted_date
                     .into_iter()
                     .chain(guard.recents_cleared)
                     .filter(|value| value.is_finite())
                     .reduce(f64::max)
             } else {
-                self.persistence
-                    .date(Self::RECENTS_CLEARED_KEY)
+                persisted_date
                     .into_iter()
                     .chain(guard.recents_cleared)
                     .chain(std::iter::once(timestamp))
@@ -493,16 +574,18 @@ impl BookmarkEngine {
             let changed = guard.recents_cleared != effective;
             guard.recents_cleared = effective;
 
-            let event = if changed || disposition != PersistenceDisposition::Unchanged {
+            if changed {
+                guard.revision = guard.revision.wrapping_add(1);
+            }
+
+            if changed || disposition != PersistenceDisposition::Unchanged {
                 Some(CoreEngineEvent::BookmarksUpdated {
                     count: guard.items.len(),
                     missing_count: guard.missing.len(),
                 })
             } else {
                 None
-            };
-
-            (disposition, event)
+            }
         };
 
         if let Some(event) = event {
@@ -529,6 +612,8 @@ impl BookmarkEngine {
                 guard.directory_gone.remove(location);
             }
 
+            guard.revision = guard.revision.wrapping_add(1);
+
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
                 missing_count: guard.missing.len(),
@@ -544,6 +629,7 @@ impl BookmarkEngine {
             let mut guard = self.state.lock().expect("bookmark lock poisoned");
             guard.missing.remove(location);
             guard.directory_gone.remove(location);
+            guard.revision = guard.revision.wrapping_add(1);
 
             CoreEngineEvent::BookmarksUpdated {
                 count: guard.items.len(),
@@ -699,7 +785,7 @@ impl BookmarkEngine {
         Ok(disposition)
     }
 
-    /// 书签位置经确认重定向到新位置时更新书签；目标已有书签时不改动。
+    /// 书签位置经确认重定向到新位置时更新书签；入锁前捕获本实例观察到的书签标识与名称基准，若磁盘已被并发改名、移位或替换则返回 `Conflict`。
     pub fn relocate(
         &self,
         location: &EngineRepositoryLocation,
@@ -709,24 +795,44 @@ impl BookmarkEngine {
             return Ok(PersistenceDisposition::Unchanged);
         }
 
+        let observed = {
+            let guard = self.state.lock().expect("bookmark lock poisoned");
+            find_bookmark_by_location(&guard.items, location)
+                .map(|bookmark| (bookmark.id.clone(), bookmark.name.clone()))
+        };
+
         let ((), disposition) = self.execute_structured_mutation(
             false,
             |_| {},
             |items| {
+                let Some((expected_id, expected_name)) = observed else {
+                    if find_bookmark_by_location(items, location).is_some() {
+                        return Err(BookmarkMutationError::Conflict);
+                    }
+
+                    return Ok(((), Vec::new()));
+                };
+
+                let Some(actual) = find_bookmark(items, &expected_id) else {
+                    return Err(BookmarkMutationError::Conflict);
+                };
+
+                if actual.location.as_ref() == Some(to_canonical) {
+                    return Ok(((), Vec::new()));
+                }
+
+                if actual.location.as_ref() != Some(location) || actual.name != expected_name {
+                    return Err(BookmarkMutationError::Conflict);
+                }
+
                 if find_bookmark_by_location(items, to_canonical).is_some() {
                     return Ok(((), Vec::new()));
                 }
 
-                let Some((original_id, base_name)) = find_bookmark_by_location(items, location)
-                    .map(|b| (b.id.clone(), b.name.clone()))
-                else {
-                    return Ok(((), Vec::new()));
-                };
-
                 let default_name = location.leaf_name().to_owned();
                 let canonical_name = to_canonical.leaf_name().to_owned();
 
-                update_bookmark(items, &original_id, |bookmark| {
+                update_bookmark(items, &expected_id, |bookmark| {
                     bookmark.location = Some(to_canonical.clone());
 
                     // 用户未改过的默认名称随新位置更新。
@@ -739,10 +845,10 @@ impl BookmarkEngine {
                     (),
                     vec![StructuredCollectionOp::Bookmark(
                         PendingBookmarkOp::Relocate {
-                            id: original_id,
+                            id: expected_id,
                             base_location: location.clone(),
                             to_canonical: to_canonical.clone(),
-                            base_name,
+                            base_name: expected_name,
                         },
                     )],
                 ))
@@ -815,7 +921,23 @@ impl BookmarkEngine {
         Ok(disposition)
     }
 
-    /// 改名；去掉首尾空白后为空时不做改动并返回 `Ok(Unchanged)`。
+    /// 基于显式冻结的原名称基准重命名书签或文件夹；磁盘名称已被并发修改或书签已删时同步最新树并返回 `Conflict`。
+    pub fn rename_from(
+        &self,
+        id: &str,
+        expected_name: &str,
+        to_name: &str,
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
+        let trimmed = to_name.trim();
+
+        if trimmed.is_empty() {
+            return Ok(PersistenceDisposition::Unchanged);
+        }
+
+        self.rename_with_base(id, Some(expected_name.to_owned()), trimmed)
+    }
+
+    /// 改名；去掉首尾空白后为空时不做改动并返回 `Ok(Unchanged)`；入锁前捕获本实例观察到的原名称基准，阻断未见并发改名覆盖。
     pub fn rename(
         &self,
         id: &str,
@@ -827,34 +949,63 @@ impl BookmarkEngine {
             return Ok(PersistenceDisposition::Unchanged);
         }
 
+        let expected_name = {
+            let guard = self.state.lock().expect("bookmark lock poisoned");
+            find_bookmark(&guard.items, id).map(|bookmark| bookmark.name.clone())
+        };
+
+        self.rename_with_base(id, expected_name, trimmed)
+    }
+
+    /// 在写锁内按原名称基准核对并执行书签改名，与离线重放 `PendingBookmarkOp::Rename` 保持同构冲突语义。
+    fn rename_with_base(
+        &self,
+        id: &str,
+        expected_name: Option<String>,
+        trimmed: &str,
+    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
         let ((), disposition) = self.execute_structured_mutation(
             false,
             |_| {},
-            |items| {
-                let Some(existing) = find_bookmark(items, id) else {
-                    return Ok(((), Vec::new()));
-                };
+            |items| match (&expected_name, find_bookmark(items, id)) {
+                (Some(_), None) | (None, Some(_)) => Err(BookmarkMutationError::Conflict),
 
-                if existing.name == trimmed {
-                    return Ok(((), Vec::new()));
+                (None, None) => Ok(((), Vec::new())),
+
+                (Some(base_name), Some(existing)) => {
+                    if trimmed == base_name {
+                        if existing.name == *base_name {
+                            return Ok(((), Vec::new()));
+                        }
+
+                        return Err(BookmarkMutationError::Conflict);
+                    }
+
+                    if existing.name == trimmed {
+                        return Ok(((), Vec::new()));
+                    }
+
+                    if existing.name != *base_name {
+                        return Err(BookmarkMutationError::Conflict);
+                    }
+
+                    let recorded_base = base_name.clone();
+
+                    update_bookmark(items, id, |bookmark| {
+                        bookmark.name = trimmed.to_owned();
+                    });
+
+                    Ok((
+                        (),
+                        vec![StructuredCollectionOp::Bookmark(
+                            PendingBookmarkOp::Rename {
+                                id: id.to_owned(),
+                                base_name: recorded_base,
+                                to_name: trimmed.to_owned(),
+                            },
+                        )],
+                    ))
                 }
-
-                let base_name = existing.name.clone();
-
-                update_bookmark(items, id, |bookmark| {
-                    bookmark.name = trimmed.to_owned();
-                });
-
-                Ok((
-                    (),
-                    vec![StructuredCollectionOp::Bookmark(
-                        PendingBookmarkOp::Rename {
-                            id: id.to_owned(),
-                            base_name,
-                            to_name: trimmed.to_owned(),
-                        },
-                    )],
-                ))
             },
         )?;
 
@@ -867,7 +1018,7 @@ impl BookmarkEngine {
         Self::can_move_in(&guard.items, ids, into_folder)
     }
 
-    /// 移动书签并保持原有先后顺序，自动扣减插槽前方被移走的同级项计数。
+    /// 移动书签并保持原有先后顺序，入锁前捕获各目标观察父节点并在写锁内全量核对，任一目标被并发移位或删除时整批返回 `Conflict`。
     pub fn move_bookmarks(
         &self,
         ids: &[String],
@@ -878,22 +1029,59 @@ impl BookmarkEngine {
             return Ok(PersistenceDisposition::Unchanged);
         }
 
+        let (expected_parents, absent_in_memory, folder_existed_in_memory) = {
+            let guard = self.state.lock().expect("bookmark lock poisoned");
+            let mut parents = Vec::with_capacity(ids.len());
+            let mut absent = Vec::new();
+
+            for id in ids {
+                if let Some(parent) = find_parent(&guard.items, id, None) {
+                    parents.push((id.clone(), parent));
+                } else {
+                    absent.push(id.clone());
+                }
+            }
+
+            let folder_existed = into_folder
+                .is_some_and(|folder_id| find_bookmark(&guard.items, folder_id).is_some());
+
+            (parents, absent, folder_existed)
+        };
+
         let ((), disposition) = self.execute_structured_mutation(
             false,
             |_| {},
             |items| {
-                if !Self::can_move_in(items, ids, into_folder) {
+                if absent_in_memory
+                    .iter()
+                    .any(|missing_id| find_bookmark(items, missing_id).is_some())
+                {
+                    return Err(BookmarkMutationError::Conflict);
+                }
+
+                if !absent_in_memory.is_empty() {
                     return Err(BookmarkMutationError::InvalidTarget);
                 }
 
-                let mut base_parents = Vec::with_capacity(ids.len());
-
-                for id in ids {
-                    let Some(parent) = find_parent(items, id, None) else {
-                        return Err(BookmarkMutationError::InvalidTarget);
+                for (id, expected_parent) in &expected_parents {
+                    let Some(actual_parent) = find_parent(items, id, None) else {
+                        return Err(BookmarkMutationError::Conflict);
                     };
 
-                    base_parents.push((id.clone(), parent));
+                    if actual_parent != *expected_parent {
+                        return Err(BookmarkMutationError::Conflict);
+                    }
+                }
+
+                if folder_existed_in_memory
+                    && into_folder
+                        .is_some_and(|folder_id| find_bookmark(items, folder_id).is_none())
+                {
+                    return Err(BookmarkMutationError::Conflict);
+                }
+
+                if !Self::can_move_in(items, ids, into_folder) {
+                    return Err(BookmarkMutationError::InvalidTarget);
                 }
 
                 let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -917,7 +1105,7 @@ impl BookmarkEngine {
                     (),
                     vec![StructuredCollectionOp::Bookmark(PendingBookmarkOp::Move {
                         ids: ids.to_vec(),
-                        base_parents,
+                        base_parents: expected_parents,
                         into_folder: into_folder.map(str::to_owned),
                         at_index,
                     })],
@@ -1304,53 +1492,67 @@ impl BookmarkEngine {
         let mut outcome: Option<Result<R, BookmarkMutationError>> = None;
         let mut next_snapshot: Option<Vec<Bookmark>> = None;
 
-        let status = self.persistence.try_update_structured_data_with_options(
-            Self::KEY,
-            !require_persisted,
-            &mut |entry| {
-                let mutator = mutate.take().expect("bookmark mutator runs once");
+        let status = {
+            let _write_guard = ActiveEngineWriteGuard::enter(&self.state);
+            self.persistence.try_update_structured_data_with_options(
+                Self::KEY,
+                !require_persisted,
+                &mut |entry| {
+                    let mutator = mutate.take().expect("bookmark mutator runs once");
 
-                let mut latest = match entry {
-                    RawDataEntry::Missing => Vec::new(),
+                    let mut latest = match entry {
+                        RawDataEntry::Missing => Vec::new(),
 
-                    RawDataEntry::Bytes(bytes) => match decode_bookmarks_json(bytes) {
-                        Some(decoded) => decoded,
-                        None => return StructuredMutationDecision::ProtectCorrupted,
-                    },
+                        RawDataEntry::Bytes(bytes) => match decode_bookmarks_json(bytes) {
+                            Some(decoded) => decoded,
+                            None => return StructuredMutationDecision::ProtectCorrupted,
+                        },
 
-                    RawDataEntry::Unusable => return StructuredMutationDecision::ProtectCorrupted,
-                };
+                        RawDataEntry::Unusable => {
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
+                    };
 
-                match mutator(&mut latest) {
-                    Ok((value, ops)) => {
-                        if ops.is_empty() {
-                            next_snapshot = Some(latest);
-                            outcome = Some(Ok(value));
-                            StructuredMutationDecision::Unchanged
-                        } else if let Ok(encoded) = serde_json::to_vec(&latest) {
-                            next_snapshot = Some(latest);
-                            outcome = Some(Ok(value));
-                            StructuredMutationDecision::Write {
-                                bytes: encoded,
-                                ops,
+                    match mutator(&mut latest) {
+                        Ok((value, ops)) => {
+                            if ops.is_empty() {
+                                next_snapshot = Some(latest);
+                                outcome = Some(Ok(value));
+                                StructuredMutationDecision::Unchanged
+                            } else if let Ok(encoded) = serde_json::to_vec(&latest) {
+                                next_snapshot = Some(latest);
+                                outcome = Some(Ok(value));
+                                StructuredMutationDecision::Write {
+                                    bytes: encoded,
+                                    ops,
+                                }
+                            } else {
+                                outcome = Some(Err(BookmarkMutationError::WriteFailed));
+                                StructuredMutationDecision::Unchanged
                             }
-                        } else {
-                            outcome = Some(Err(BookmarkMutationError::WriteFailed));
+                        }
+
+                        Err(err) => {
+                            next_snapshot = Some(latest);
+                            outcome = Some(Err(err));
                             StructuredMutationDecision::Unchanged
                         }
                     }
-
-                    Err(err) => {
-                        next_snapshot = Some(latest);
-                        outcome = Some(Err(err));
-                        StructuredMutationDecision::Unchanged
-                    }
-                }
-            },
-        );
+                },
+            )
+        };
 
         if status == DataUpdateStatus::Protected {
             return (Err(BookmarkMutationError::CorruptedData), false);
+        }
+
+        // 同分桶写入可能顺带冲刷了兄弟键 `recentlyOpenedClearedDate`，直接以内存缓存 O(1) 同步。
+        let latest_recents_cleared = self.persistence.date(Self::RECENTS_CLEARED_KEY);
+        let recents_changed = guard.recents_cleared != latest_recents_cleared;
+
+        if recents_changed {
+            guard.recents_cleared = latest_recents_cleared;
+            guard.revision = guard.revision.wrapping_add(1);
         }
 
         if status == DataUpdateStatus::Conflict {
@@ -1361,19 +1563,21 @@ impl BookmarkEngine {
             };
             let changed = synced
                 .map(|latest| Self::sync_and_prune_locked(guard, latest))
-                .unwrap_or(false);
+                .unwrap_or(false)
+                || recents_changed;
 
             return (Err(BookmarkMutationError::Conflict), changed);
         }
 
         // 要求必须落盘时若目录锁或写盘失败，严禁把未落盘结果写入内存状态。
         if status == DataUpdateStatus::WriteFailed && require_persisted {
-            return (Err(BookmarkMutationError::WriteFailed), false);
+            return (Err(BookmarkMutationError::WriteFailed), recents_changed);
         }
 
         let snapshot_changed = next_snapshot
             .map(|snapshot| Self::sync_and_prune_locked(guard, snapshot))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || recents_changed;
 
         let value = match outcome.unwrap_or(Err(BookmarkMutationError::WriteFailed)) {
             Ok(value) => value,
@@ -1413,9 +1617,15 @@ impl BookmarkEngine {
         guard.missing.retain(|loc| locations.contains(loc));
         guard.directory_gone.retain(|loc| locations.contains(loc));
 
-        items_changed
+        let changed = items_changed
             || guard.missing.len() != missing_before
-            || guard.directory_gone.len() != gone_before
+            || guard.directory_gone.len() != gone_before;
+
+        if changed {
+            guard.revision = guard.revision.wrapping_add(1);
+        }
+
+        changed
     }
 
     /// 向事件总线发出通知。
@@ -1471,6 +1681,9 @@ pub struct BookmarkWorktreesEngine {
 
     /// 受互斥锁保护的协调状态。
     state: Arc<Mutex<BookmarkWorktreesState>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl BookmarkWorktreesEngine {
@@ -1490,17 +1703,52 @@ impl BookmarkWorktreesEngine {
             .into_iter()
             .collect();
 
+        let state = Arc::new(Mutex::new(BookmarkWorktreesState {
+            generation: 0,
+            lists: HashMap::new(),
+            in_flight: HashMap::new(),
+            expanded,
+        }));
+
+        let observer_state = Arc::clone(&state);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::RepositoryState) {
+                return;
+            }
+
+            let next_expanded: HashSet<String> = observer_persistence
+                .string_array(Self::EXPANDED_KEY)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+
+            let changed = {
+                let mut guard = observer_state.lock().expect("worktrees lock poisoned");
+
+                if guard.expanded == next_expanded {
+                    false
+                } else {
+                    guard.expanded = next_expanded;
+                    true
+                }
+            };
+
+            if changed && let Some(bus) = &observer_bus {
+                bus.emit(CoreEngineEvent::WorktreeExpansionChanged);
+            }
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
+
         Self {
             persistence,
             reader,
             event_bus,
             on_finish,
-            state: Arc::new(Mutex::new(BookmarkWorktreesState {
-                generation: 0,
-                lists: HashMap::new(),
-                in_flight: HashMap::new(),
-                expanded,
-            })),
+            state,
+            _settlement_observer: observer,
         }
     }
 

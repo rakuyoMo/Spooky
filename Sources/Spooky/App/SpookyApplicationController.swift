@@ -64,6 +64,9 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
     /// 克隆完成后首次挂载的测试注入与任务代次状态。
     var cloneMountState = CloneMountState()
 
+    /// 偏好重置或清空流程是否正在执行中（含等待用户确认期间），防止菜单重入并发执行。
+    var isPreferencesResetInProgress = false
+
     /// 当前响应菜单动作的仓库窗口。
     var activeWindow: RepositoryWindowController? {
         (NSApp.keyWindow?.windowController as? RepositoryWindowController)
@@ -102,6 +105,10 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
 
         clones.onFinished = { [weak self] activity in
             self?.handleFinishedClone(activity)
+        }
+
+        engine.onDidSyncAfterPersistenceFlush = { [weak self] in
+            self?.syncWindowStoresAfterPersistenceFlush()
         }
     }
 
@@ -302,7 +309,8 @@ final class SpookyApplicationController: NSObject, NSApplicationDelegate, NSMenu
         let canProceed = shouldProceedWithTerminationForPendingPersistence { outcome, hasRemainingPendingWrites in
             Self.presentPendingPersistenceTerminationAlert(
                 outcome: outcome,
-                hasRemainingPendingWrites: hasRemainingPendingWrites
+                hasRemainingPendingWrites: hasRemainingPendingWrites,
+                allowsRetry: !isAwaitingPreferencesResetDecision
             )
         }
 

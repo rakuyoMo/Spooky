@@ -808,7 +808,8 @@ impl OutputFilter {
 
         let Some(pos) = marker_pos else {
             if raw.exit_code() == Some(255) {
-                return Err(SshOperationError::Connection(SshError::from_ssh_result(
+                return Err(SshOperationError::Connection(SshError::with_result(
+                    SshErrorKind::Unavailable,
                     raw,
                 )));
             }
@@ -1640,7 +1641,7 @@ mod tests {
         assert_eq!(cleaned.stderr, b"remote: Counting objects: 100%\n");
         assert_eq!(cleaned.exit_code(), Some(0));
 
-        // 缺帧且退出码为 255 时按 SSH 连接诊断分类。
+        // 已建连通道中途断线（缺帧且退出码为 255）一律归为 Unavailable，避免被命令 stderr 误判为认证失败。
         let mut missing_255 = OutputFilter::new(op);
         let raw_255 = RemoteCommandResult::new(
             vec!["fetch".to_owned()],
@@ -1654,7 +1655,7 @@ mod tests {
         assert!(matches!(
             err_255,
             SshOperationError::Connection(SshError {
-                kind: SshErrorKind::Authentication,
+                kind: SshErrorKind::Unavailable,
                 ..
             })
         ));

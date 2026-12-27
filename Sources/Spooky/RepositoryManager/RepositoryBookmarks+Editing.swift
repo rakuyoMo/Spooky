@@ -81,6 +81,20 @@ extension RepositoryBookmarks {
         }
     }
 
+    /// 基于开始编辑时冻结的原名称基准改名；磁盘已被并发改名或删除时抛出 ``BookmarkMutationError/conflict``。
+    @discardableResult
+    func rename(
+        _ id: Bookmark.ID,
+        from expectedName: String,
+        to name: String
+    ) throws -> PersistenceDisposition {
+        try performEditing {
+            let disposition = try core.rename(id, from: expectedName, to: name)
+            onPersistenceDisposition?(disposition)
+            return disposition
+        }
+    }
+
     /// 能否把这些书签移进指定的文件夹：目标必须是现有的文件夹，文件夹不能移进它自己或它里面的文件夹。
     func canMove(_ ids: [Bookmark.ID], into folder: Bookmark.ID?) -> Bool {
         core.canMove(ids, into: folder)

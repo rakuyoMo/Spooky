@@ -115,10 +115,13 @@ def measure_tree(root_path):
     return latest_mtime, total_bytes
 
 
-# 删除单个文件或目录树，并累加删除项数与释放字节数。
-def remove_artifact(path, is_dir):
+# 删除单个文件或目录树，并累加删除项数与释放字节数；已测得体积时直接复用，避免重复遍历目录树。
+def remove_artifact(path, is_dir, known_size=None):
     if is_dir:
-        _, size = measure_tree(path)
+        if known_size is None:
+            _, size = measure_tree(path)
+        else:
+            size = known_size
 
         try:
             shutil.rmtree(path)
@@ -126,10 +129,13 @@ def remove_artifact(path, is_dir):
         except OSError:
             return 0, 0
 
-    try:
-        size = os.lstat(path).st_size
-    except OSError:
-        size = 0
+    if known_size is None:
+        try:
+            size = os.lstat(path).st_size
+        except OSError:
+            size = 0
+    else:
+        size = known_size
 
     try:
         os.unlink(path)
@@ -138,7 +144,7 @@ def remove_artifact(path, is_dir):
         return 0, 0
 
 
-# 按 (crate_stem, kind) 与 16 位哈希分组，清理 deps 中超过保留上限的旧产物。
+# 按 (crate_stem, kind) 与 16 位哈希分组，仅在分组超过保留上限时测算时间与体积并淘汰旧产物。
 def prune_deps_dir(deps_dir):
     if not os.path.isdir(deps_dir):
         return 0, 0
@@ -168,25 +174,14 @@ def prune_deps_dir(deps_dir):
                 continue
 
             kind = "bin"
-            mtime, _ = measure_tree(entry.path)
         elif ext in BIN_EXTENSIONS:
             kind = "bin"
-
-            try:
-                mtime = os.lstat(entry.path).st_mtime
-            except OSError:
-                continue
         elif ext in LIB_EXTENSIONS:
             kind = "lib"
-
-            try:
-                mtime = os.lstat(entry.path).st_mtime
-            except OSError:
-                continue
         else:
             continue
 
-        groups[(crate_stem, kind)][hash_hex].append((entry.path, is_dir, mtime))
+        groups[(crate_stem, kind)][hash_hex].append((entry.path, is_dir))
 
     removed_count = 0
     freed_bytes = 0
@@ -195,22 +190,42 @@ def prune_deps_dir(deps_dir):
         if len(hash_map) <= KEEP_HASHES:
             continue
 
-        ranked_hashes = sorted(
-            hash_map.items(),
-            key=lambda item: max(entry_mtime for _, _, entry_mtime in item[1]),
-            reverse=True,
-        )
+        measured_hashes = []
 
-        for _, items in ranked_hashes[KEEP_HASHES:]:
-            for path, is_dir, _ in items:
-                count, size = remove_artifact(path, is_dir)
+        for hash_hex, items in hash_map.items():
+            measured_items = []
+            max_mtime = 0.0
+
+            for path, is_dir in items:
+                if is_dir:
+                    mtime, size = measure_tree(path)
+                else:
+                    try:
+                        st = os.lstat(path)
+                        mtime, size = st.st_mtime, st.st_size
+                    except OSError:
+                        continue
+
+                if mtime > max_mtime:
+                    max_mtime = mtime
+
+                measured_items.append((path, is_dir, size))
+
+            if measured_items:
+                measured_hashes.append((max_mtime, hash_hex, measured_items))
+
+        measured_hashes.sort(key=lambda item: item[0], reverse=True)
+
+        for _, _, items in measured_hashes[KEEP_HASHES:]:
+            for path, is_dir, size in items:
+                count, freed = remove_artifact(path, is_dir, known_size=size)
                 removed_count += count
-                freed_bytes += size
+                freed_bytes += freed
 
     return removed_count, freed_bytes
 
 
-# 按 crate_stem 分组，清理 incremental 中超过保留上限的旧增量目录。
+# 按 crate_stem 分组，仅在分组超过保留上限时测算目录树时间与体积并淘汰旧增量目录。
 def prune_incremental_dir(incremental_dir):
     if not os.path.isdir(incremental_dir):
         return 0, 0
@@ -235,8 +250,7 @@ def prune_incremental_dir(incremental_dir):
             continue
 
         crate_stem = match.group(1)
-        mtime, _ = measure_tree(entry.path)
-        groups[crate_stem].append((mtime, entry.path))
+        groups[crate_stem].append(entry.path)
 
     removed_count = 0
     freed_bytes = 0
@@ -245,12 +259,13 @@ def prune_incremental_dir(incremental_dir):
         if len(dir_list) <= KEEP_HASHES:
             continue
 
-        dir_list.sort(key=lambda item: item[0], reverse=True)
+        measured = [(measure_tree(path), path) for path in dir_list]
+        measured.sort(key=lambda item: item[0][0], reverse=True)
 
-        for _, path in dir_list[KEEP_HASHES:]:
-            count, size = remove_artifact(path, True)
+        for (_, size), path in measured[KEEP_HASHES:]:
+            count, freed = remove_artifact(path, True, known_size=size)
             removed_count += count
-            freed_bytes += size
+            freed_bytes += freed
 
     return removed_count, freed_bytes
 
@@ -398,8 +413,7 @@ def prune_build_dir(build_dir):
 
             for unit_path in unit_candidates:
                 category = classify_build_unit(unit_path)
-                mtime, _ = measure_tree(unit_path)
-                unit_groups[(entry.name, category)].append((mtime, unit_path))
+                unit_groups[(entry.name, category)].append(unit_path)
 
             continue
 
@@ -420,8 +434,7 @@ def prune_build_dir(build_dir):
 
         crate_stem = legacy_match.group(1)
         legacy_kind = "legacy-run" if has_out else "legacy-bin"
-        mtime, _ = measure_tree(entry.path)
-        legacy_groups[(crate_stem, legacy_kind)].append((mtime, entry.path))
+        legacy_groups[(crate_stem, legacy_kind)].append(entry.path)
 
     removed_count = 0
     freed_bytes = 0
@@ -431,12 +444,13 @@ def prune_build_dir(build_dir):
             if len(dir_list) <= KEEP_HASHES:
                 continue
 
-            dir_list.sort(key=lambda item: item[0], reverse=True)
+            measured = [(measure_tree(path), path) for path in dir_list]
+            measured.sort(key=lambda item: item[0][0], reverse=True)
 
-            for _, path in dir_list[KEEP_HASHES:]:
-                count, size = remove_artifact(path, True)
+            for (_, size), path in measured[KEEP_HASHES:]:
+                count, freed = remove_artifact(path, True, known_size=size)
                 removed_count += count
-                freed_bytes += size
+                freed_bytes += freed
 
     # 顺带清理已完全清空的 crate 一级目录。
     for crate_dir in crate_dirs:

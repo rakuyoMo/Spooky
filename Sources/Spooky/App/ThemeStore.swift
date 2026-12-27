@@ -109,8 +109,8 @@ final class ThemeStore {
 
     /// 把可用预设写进 Themes 目录，App 启动时调用。
     func installDefaultThemes() throws {
+        defer { syncFromCore() }
         try core.installDefaultThemes()
-        syncFromCore()
     }
 
     /// 把主题设为一种外观的所选主题。
@@ -126,15 +126,14 @@ final class ThemeStore {
     ///   - dark: 新建时所在的外观。
     @discardableResult
     func create(named baseName: String, dark: Bool) throws -> TextTheme {
-        let created = try core.create(named: baseName, dark: dark)
-        syncFromCore()
-        return created
+        defer { syncFromCore() }
+        return try core.create(named: baseName, dark: dark)
     }
 
     /// 复制源主题的字体、颜色与字形，为当前外观选用可独立编辑的副本。
     func duplicate(_ identifier: String, dark: Bool) throws {
+        defer { syncFromCore() }
         _ = try core.duplicate(identifier, dark: dark)
-        syncFromCore()
     }
 
     /// 用实际存放的位置定位主题，包括文件名与主题名称不同的文件。
@@ -144,22 +143,36 @@ final class ThemeStore {
 
     /// 修改主题的字体或颜色并写回文件；目录里没有这个主题时不做改动。
     func update(_ identifier: String, _ change: (inout TextTheme) -> Void) throws {
+        defer { syncFromCore() }
         try core.update(identifier, change)
-        syncFromCore()
     }
 
     /// 改名并把文件移到新名称；内置主题、名称为空或未变时不做改动。
     func rename(_ identifier: String, to newName: String) throws {
+        defer { syncFromCore() }
         try core.rename(identifier, to: newName)
-        syncFromCore()
+    }
+
+    /// 基于开始编辑时冻结的主题快照改名并移动磁盘文件。
+    func rename(from expectedBase: TextTheme, to newName: String) throws {
+        defer { syncFromCore() }
+        try core.rename(from: expectedBase, to: newName)
     }
 
     /// 删除主题的文件；内置主题不做改动。
     ///
     /// - Parameter identifier: 要删除的主题。
     func delete(_ identifier: String) throws {
+        defer { syncFromCore() }
         try core.delete(identifier)
-        syncFromCore()
+    }
+
+    /// 基于确认删除时冻结的主题快照删除主题文件；并发替换或修改时抛出 ``ThemeStoreError/conflict``。
+    ///
+    /// - Parameter theme: 确认弹窗弹出时冻结的主题快照。
+    func delete(_ theme: TextTheme) throws {
+        defer { syncFromCore() }
+        try core.delete(theme)
     }
 
     /// 导入一份主题文件，复制到 Themes 目录。
@@ -169,9 +182,8 @@ final class ThemeStore {
     ///   - replacing: 用户已确认覆盖同名主题。
     @discardableResult
     func importTheme(at url: URL, replacing: Bool) throws -> TextTheme {
-        let imported = try core.importTheme(at: url, replacing: replacing)
-        syncFromCore()
-        return imported
+        defer { syncFromCore() }
+        return try core.importTheme(at: url, replacing: replacing)
     }
 
     /// 文本区与 Themes 页显示的主题：预设缺少修改色时取这个预设现在的值，主题文件保持原样。

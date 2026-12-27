@@ -207,6 +207,9 @@ enum EngineFFI {
         case .FileExists(let path):
             return ThemeStoreError.fileExists(URL(fileURLWithPath: path))
 
+        case .Conflict:
+            return ThemeStoreError.conflict
+
         case .Io(let message):
             return CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: message])
         }

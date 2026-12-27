@@ -75,6 +75,18 @@ public final class WriteQueueEngine {
     /// 异步事件流续体表。
     private var streamContinuations: [UUID: AsyncStream<WriteQueueEvent>.Continuation] = [:]
 
+    /// 正在同步执行 `performStart` 回调的条目槽位集合，允许同步栈内调用 `resume` / `cancel` 而不误入 `AskingUser`。
+    private var startingSlotIDs: Set<UInt32> = []
+
+    /// 在 `performStart` 同步栈内已调用过 `resume` 的条目槽位集合。
+    private var syncResumedSlotIDs: Set<UInt32> = []
+
+    /// 在 `performStart` 同步栈内已调用过 `cancel` 的条目槽位集合。
+    private var syncCancelledSlotIDs: Set<UInt32> = []
+
+    /// 按仓库泳道追踪尚未完成刷新的前一项等待任务，即使队首被取消顺延下一项也须等待前一项刷新完成。
+    private var pendingRefreshByLane: [UInt32: (item: WriteQueueItem, task: Task<Void, Never>)] = [:]
+
     /// 引擎是否已关闭。
     private var isClosed = false
 
@@ -287,6 +299,11 @@ extension WriteQueueEngine {
 
     /// 轮到时在询问用户的写操作获得确认后转为执行中；已被取消时返回 `false`。
     public func resume(_ item: WriteQueueItem) -> Bool {
+        if startingSlotIDs.contains(item.slotID) {
+            syncResumedSlotIDs.insert(item.slotID)
+            return true
+        }
+
         let locCode = locationCode(for: item.location)
         let resumed = ffi.resumeSlot(
             locationId: locCode,
@@ -369,15 +386,24 @@ extension WriteQueueEngine {
         onRevisionChanged?()
 
         if nextSlotID != 0 {
+            if let previousItem {
+                let refreshTask = Task { @MainActor in
+                    await previousItem.performWaitForRefresh()
+                    previousItem.retainedOwner = nil
+                }
+
+                pendingRefreshByLane[locCode] = (item: previousItem, task: refreshTask)
+            }
+
             Task { @MainActor in
                 await self.driveAdvance(
                     locationCode: locCode,
                     nextSlotID: nextSlotID,
-                    advanceToken: advanceToken,
-                    previousItem: previousItem
+                    advanceToken: advanceToken
                 )
             }
         } else {
+            clearPendingRefresh(for: locCode)
             previousItem?.retainedOwner = nil
         }
     }
@@ -393,6 +419,11 @@ extension WriteQueueEngine {
 
     /// 取消指定的等待条目。
     public func cancel(_ item: WriteQueueItem) {
+        if startingSlotIDs.contains(item.slotID) {
+            syncCancelledSlotIDs.insert(item.slotID)
+            _ = holdTurnForPrompt(item)
+        }
+
         let locCode = locationCode(for: item.location)
         let packed = ffi.cancelSlot(locationId: locCode, slotId: item.slotID)
 
@@ -429,10 +460,11 @@ extension WriteQueueEngine {
                 await self.driveAdvance(
                     locationCode: locCode,
                     nextSlotID: nextSlotID,
-                    advanceToken: advanceToken,
-                    previousItem: nil
+                    advanceToken: advanceToken
                 )
             }
+        } else if isIdle {
+            clearPendingRefresh(for: locCode)
         }
     }
 
@@ -488,6 +520,14 @@ extension WriteQueueEngine {
             lane.executingItem?.retainedOwner = nil
         }
 
+        for pending in pendingRefreshByLane.values {
+            pending.item.retainedOwner = nil
+        }
+
+        pendingRefreshByLane.removeAll()
+        startingSlotIDs.removeAll()
+        syncResumedSlotIDs.removeAll()
+        syncCancelledSlotIDs.removeAll()
         items.removeAll()
         explicitItemIDs.removeAll()
         activeLanes.removeAll()
@@ -673,8 +713,7 @@ extension WriteQueueEngine {
                     await self.driveAdvance(
                         locationCode: locCode,
                         nextSlotID: nextSlotID,
-                        advanceToken: advanceToken,
-                        previousItem: nil
+                        advanceToken: advanceToken
                     )
                 }
             }
@@ -685,18 +724,18 @@ extension WriteQueueEngine {
     private func driveAdvance(
         locationCode locCode: UInt32,
         nextSlotID initialNextSlotID: UInt32,
-        advanceToken initialAdvanceToken: UInt32,
-        previousItem initialPreviousItem: WriteQueueItem?
+        advanceToken initialAdvanceToken: UInt32
     ) async {
         var nextSlotID = initialNextSlotID
         var advanceToken = initialAdvanceToken
-        var previousItem = initialPreviousItem
 
         while true {
-            if let prev = previousItem {
-                previousItem = nil
-                await prev.performWaitForRefresh()
-                prev.retainedOwner = nil
+            if let pending = pendingRefreshByLane[locCode] {
+                await pending.task.value
+
+                if pendingRefreshByLane[locCode]?.item === pending.item {
+                    pendingRefreshByLane.removeValue(forKey: locCode)
+                }
             }
 
             if let nextItem = items[nextSlotID] {
@@ -735,7 +774,16 @@ extension WriteQueueEngine {
                 )
                 onRevisionChanged?()
 
-                if !latestItem.performStart() {
+                startingSlotIDs.insert(latestItem.slotID)
+                syncResumedSlotIDs.remove(latestItem.slotID)
+                syncCancelledSlotIDs.remove(latestItem.slotID)
+                let started = latestItem.performStart()
+                startingSlotIDs.remove(latestItem.slotID)
+
+                let wasSyncResumed = syncResumedSlotIDs.remove(latestItem.slotID) != nil
+                let wasSyncCancelled = syncCancelledSlotIDs.remove(latestItem.slotID) != nil
+
+                if !started, !wasSyncResumed, !wasSyncCancelled {
                     _ = holdTurnForPrompt(latestItem)
                 }
 
@@ -764,11 +812,22 @@ extension WriteQueueEngine {
             let upcomingSlotID = UInt32(truncatingIfNeeded: packed)
 
             guard upcomingSlotID != 0 else {
+                if isIdle {
+                    clearPendingRefresh(for: locCode)
+                }
+
                 return
             }
 
             nextSlotID = upcomingSlotID
             advanceToken = UInt32((packed >> 32) & 0x0FFF_FFFF)
+        }
+    }
+
+    /// 清理指定仓库泳道上尚未消费的前一项刷新等待记录。
+    private func clearPendingRefresh(for locCode: UInt32) {
+        if let pending = pendingRefreshByLane.removeValue(forKey: locCode) {
+            pending.item.retainedOwner = nil
         }
     }
 

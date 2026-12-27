@@ -888,6 +888,23 @@ impl FfiAccountGitCredentialsEngine {
             .map_err(Into::into)
     }
 
+    /// 携带观察基准设置或删除指定远端地址的手动关联并同步作用域。
+    pub fn set_association_based_on(
+        &self,
+        expected_base: Option<FfiPullRequestAssociation>,
+        association: Option<FfiPullRequestAssociation>,
+        remote_url: String,
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+        self.inner
+            .set_association_based_on(
+                expected_base.map(Into::into),
+                association.map(Into::into),
+                &remote_url,
+            )
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
     /// 查找 HTTPS 地址对应的托管账号。
     pub fn account_for_address(&self, address: String) -> Option<FfiHostingAccount> {
         self.inner.account_for_address(&address).map(Into::into)
@@ -1042,6 +1059,43 @@ pub fn ffi_pull_request_associations_set_in_file(
     persistence: Arc<FfiFilePersistence>,
 ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
     PullRequestAssociations::set(
+        association.map(Into::into),
+        &remote_url,
+        persistence.inner().as_ref(),
+    )
+    .map(Into::into)
+    .map_err(Into::into)
+}
+
+/// 携带观察基准保存或删除指定远端地址的手动关联记录。
+#[uniffi::export]
+pub fn ffi_pull_request_associations_set_based_on(
+    expected_base: Option<FfiPullRequestAssociation>,
+    association: Option<FfiPullRequestAssociation>,
+    remote_url: String,
+    persistence: Box<dyn FfiPersistencePort>,
+) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+    let adapter = FfiPersistenceAdapter::new(persistence);
+    PullRequestAssociations::set_based_on(
+        expected_base.map(Into::into),
+        association.map(Into::into),
+        &remote_url,
+        &adapter,
+    )
+    .map(Into::into)
+    .map_err(Into::into)
+}
+
+/// 携带观察基准向 Rust 原生 `FfiFilePersistence` 保存或删除指定远端地址的手动关联记录。
+#[uniffi::export]
+pub fn ffi_pull_request_associations_set_based_on_in_file(
+    expected_base: Option<FfiPullRequestAssociation>,
+    association: Option<FfiPullRequestAssociation>,
+    remote_url: String,
+    persistence: Arc<FfiFilePersistence>,
+) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+    PullRequestAssociations::set_based_on(
+        expected_base.map(Into::into),
         association.map(Into::into),
         &remote_url,
         persistence.inner().as_ref(),

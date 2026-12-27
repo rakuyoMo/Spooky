@@ -60,7 +60,7 @@ impl RepositoryFileCache {
         let absolute = if is_abs {
             path.to_owned()
         } else {
-            join_repo_path(self.runner().location().path(), path, is_remote)
+            join_repo_path(self.runner().location().path(), path, is_remote)?
         };
 
         let entries = RepositoryFiles::new(self.runner().clone())

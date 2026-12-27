@@ -11,6 +11,9 @@ final class SpookyEngine {
     /// 跨窗口共享的持久化待保存状态。
     let pendingPersistence = PendingPersistenceState()
 
+    /// 持久化待写队列冲刷后通知应用控制器同步各窗口侧边栏与独立书签视图的回调。
+    var onDidSyncAfterPersistenceFlush: (@MainActor () -> Void)? = nil
+
     /// 底层无头核心引擎根容器，统一管理平台端口、核心运行配置与仓库句柄生命周期。
     let core: CoreEngine
 
@@ -179,7 +182,6 @@ final class SpookyEngine {
     /// 当 `keepingData` 为 `true` 时，仅重载未被未上报冲突阻塞的用户数据分桶，
     /// 避免 Reset User Defaults 或取消重置静默清除无关用户数据的挂起冲突。
     func reloadAfterPreferencesReset(keepingData: Bool = true) {
-        settings.reload()
         appSettings.reload()
         themes.reload()
         executionPreferences.reload()
@@ -244,8 +246,15 @@ final class SpookyEngine {
         userProfiles.onPersistenceDisposition = notifyPending
         toolbarButtons.onPersistenceDisposition = notifyPending
 
-        core.onDidDispatchEvent = { [weak self] _ in
-            self?.refreshPendingPersistenceState()
+        core.onDidDispatchEvent = { [weak self] event in
+            // 活动记录与工作树异步读取结果不写入 `FilePersistence`，跳过冗余待保存状态轮询。
+            switch event {
+            case .activitiesChanged, .worktreesUpdated:
+                return
+
+            default:
+                self?.refreshPendingPersistenceState()
+            }
         }
 
         if let fileStore = resolvedPersistence as? FilePersistenceStore {

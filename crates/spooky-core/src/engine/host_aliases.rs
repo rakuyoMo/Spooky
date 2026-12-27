@@ -68,14 +68,21 @@ impl HostAliasRecordsEngine {
         }
 
         let mut updated = records;
+        let mut changed = false;
 
         for (old_id, new_id) in remapped {
+            // 目标别名键已存在记录时保留目标数据，避免迁移覆盖已有配置。
+            if updated.contains_key(&new_id) {
+                continue;
+            }
+
             if let Some(value) = updated.remove(&old_id) {
                 updated.insert(new_id, value);
+                changed = true;
             }
         }
 
-        Some(updated)
+        changed.then_some(updated)
     }
 
     /// 主机别名改名后，将书签树、六项按仓库显示路径键控的持久化字典与安全凭据一并迁移到新别名。
@@ -118,6 +125,9 @@ impl HostAliasRecordsEngine {
                     },
                 ],
             );
+
+            // 书签迁移失败时立即中止后续字典与钥匙串搬迁，避免跨存储介质分裂。
+            return;
         }
 
         // 2. 六类强类型仓库显示路径字典。

@@ -567,3 +567,15 @@ fn spooky_url_rejects_untrusted_and_malformed_inputs_with_exact_errors() {
         );
     }
 }
+
+#[test]
+fn spooky_url_rejects_relative_remote_path_and_nul_byte_in_repository() {
+    assert!(
+        SpookyUrl::parse("spooky://open?repository=prod:relative/repo").is_err(),
+        "remote repository path without leading '/' must be rejected"
+    );
+    assert!(
+        SpookyUrl::parse("spooky://open?repository=/tmp/repo%00evil").is_err(),
+        "repository path containing percent-encoded NUL byte must be rejected"
+    );
+}

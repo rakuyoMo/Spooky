@@ -128,12 +128,16 @@ extension RemoteConnection {
             uniquingKeysWith: { _, latest in latest }
         )
 
+        let checkedAtSeconds = snapshot.checkedAtUnixSecsF64 > 0
+            ? snapshot.checkedAtUnixSecsF64
+            : TimeInterval(snapshot.checkedAtUnixSecs)
+
         return RemoteRecoverySnapshot(
             status: status,
             indexLocked: snapshot.indexLocked,
             merging: snapshot.merging,
             rebasing: snapshot.rebasing,
-            checkedAt: Date(timeIntervalSince1970: TimeInterval(snapshot.checkedAtUnixSecs)),
+            checkedAt: Date(timeIntervalSince1970: checkedAtSeconds),
             remoteReferences: references
         )
     }

@@ -389,9 +389,7 @@ impl CallbackCore {
         if wire.kind == "heartbeat" {
             let guard = self.lock_state();
 
-            let valid = !guard.closed
-                && !guard.used_request_ids.contains(&wire.id)
-                && guard.used_request_ids.len() < MAX_TRACKED_REQUEST_IDS;
+            let valid = !guard.closed && !guard.used_request_ids.contains(&wire.id);
 
             drop(guard);
 

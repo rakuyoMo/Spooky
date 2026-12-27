@@ -159,11 +159,11 @@ async fn repository_file_cache_manages_isolation_permissions_cleanup_and_working
     assert_eq!(safe_filename("a/."), "file");
     assert_eq!(safe_filename("a/.."), "file");
     assert_eq!(
-        join_repo_path("/srv/repo", "src/main.rs", true),
+        join_repo_path("/srv/repo", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
     assert_eq!(
-        join_repo_path("/srv/repo/", "src/main.rs", true),
+        join_repo_path("/srv/repo/", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
 
@@ -235,11 +235,11 @@ async fn external_tool_files_covers_unborn_head_all_versions_missing_and_directo
     assert_eq!(safe_filename("a/."), "file");
     assert_eq!(safe_filename("a/.."), "file");
     assert_eq!(
-        join_repo_path("/srv/repo", "src/main.rs", true),
+        join_repo_path("/srv/repo", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
     assert_eq!(
-        join_repo_path("/srv/repo/", "src/main.rs", true),
+        join_repo_path("/srv/repo/", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
 
@@ -458,11 +458,11 @@ async fn merge_tool_files_and_apply_merge_result_handle_conflicts_backups_and_ov
     assert_eq!(safe_filename("a/."), "file");
     assert_eq!(safe_filename("a/.."), "file");
     assert_eq!(
-        join_repo_path("/srv/repo", "src/main.rs", true),
+        join_repo_path("/srv/repo", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
     assert_eq!(
-        join_repo_path("/srv/repo/", "src/main.rs", true),
+        join_repo_path("/srv/repo/", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
 
@@ -656,11 +656,11 @@ async fn editing_copy_handles_write_back_external_changes_overwrite_missing_and_
     assert_eq!(safe_filename("a/."), "file");
     assert_eq!(safe_filename("a/.."), "file");
     assert_eq!(
-        join_repo_path("/srv/repo", "src/main.rs", true),
+        join_repo_path("/srv/repo", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
     assert_eq!(
-        join_repo_path("/srv/repo/", "src/main.rs", true),
+        join_repo_path("/srv/repo/", "src/main.rs", true).expect("join_repo_path"),
         "/srv/repo/src/main.rs"
     );
 
@@ -744,4 +744,57 @@ async fn editing_copy_handles_write_back_external_changes_overwrite_missing_and_
     // `remove_all` 删掉副本。
     cache.remove_all();
     assert!(!copy.file.exists());
+}
+
+#[tokio::test]
+async fn external_tools_rejects_parent_traversal_escaping_repository_root() {
+    let repo = TempGitRepo::new();
+    let outside_secret = repo
+        .path()
+        .parent()
+        .expect("repo temp dir has parent")
+        .join(format!("spooky-outside-secret-{}.txt", std::process::id()));
+    std::fs::write(&outside_secret, b"TOP_SECRET").expect("write outside sentinel");
+
+    let relative_escape = format!(
+        "../{}",
+        outside_secret
+            .file_name()
+            .expect("outside file name")
+            .to_string_lossy()
+    );
+
+    let cache_base = TempCacheBase::new("ext-traversal-cache");
+    let cache = RepositoryFileCache::new(repo.runner(), cache_base.path_buf());
+    let tools = ExternalToolFiles::new(&cache);
+
+    let wt_res = cache
+        .working_tree_file(&relative_escape, CancelToken::new())
+        .await;
+    let edit_res = cache
+        .editing_copy(&relative_escape, CancelToken::new())
+        .await;
+    let file_res = tools
+        .file(
+            &relative_escape,
+            &FileVersion::WorkingTree,
+            CancelToken::new(),
+        )
+        .await;
+
+    let _ = std::fs::remove_file(&outside_secret);
+    cache.remove_all();
+
+    assert!(
+        wt_res.is_err(),
+        "working_tree_file must reject '../' path escaping repository root, got: {wt_res:?}"
+    );
+    assert!(
+        edit_res.is_err(),
+        "editing_copy must reject '../' path escaping repository root, got: {edit_res:?}"
+    );
+    assert!(
+        file_res.is_err(),
+        "ExternalToolFiles::file must reject '../' path escaping repository root, got: {file_res:?}"
+    );
 }

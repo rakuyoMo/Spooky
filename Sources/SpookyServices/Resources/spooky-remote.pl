@@ -574,7 +574,7 @@ sub sign_with_relay {
 # 一个请求的压缩块连起来是一条 raw deflate 流，每块以同步刷新结尾，A 收到一块就能解出一块。
 use constant {
     SERVE_VERSION => 3,
-    SERVE_REQUEST_LIMIT => 8 * 1024 * 1024,
+    SERVE_REQUEST_LIMIT => 8 * 1024 * 1024 + 5,
     SERVE_CHUNK => 64 * 1024,
     SERVE_STDIN_WINDOW => 1024 * 1024,
     SERVE_STDIN_ACK_THRESHOLD => 256 * 1024,
@@ -1672,9 +1672,18 @@ sub dispatch {
     } elsif ($mode eq 'mkdir') {
         make_directory(@ARGV);
     } elsif ($mode eq 'inspect') {
-        # 路径由 git rev-parse --git-path 提供，只检查存在性，不读取元数据内容。
+        # 支持按模式检查存在性（exists）、目录项（entry，含悬空符号链接）与可执行钩子（hook）。
+        my $check = 'exists';
+        if (@ARGV && $ARGV[0] =~ /\A--mode=(exists|entry|hook)\z/) {
+            $check = $1;
+            shift @ARGV;
+        }
+
         for my $path (@ARGV) {
-            print((-e $path ? '1' : '0'), "\n");
+            my $matched = $check eq 'entry' ? (-e $path || -l $path)
+                : $check eq 'hook' ? (-f $path && -x $path)
+                : (-e $path);
+            print(($matched ? '1' : '0'), "\n");
         }
     } elsif ($mode eq 'replace') {
         # 标准输入的内容先写进目标所在目录里独占的临时文件，读满声明的字节数后再改名替换；

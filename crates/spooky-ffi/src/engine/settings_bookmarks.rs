@@ -525,9 +525,14 @@ impl FfiBookmarkEngine {
         self.inner.recents_cleared()
     }
 
-    /// 从持久化端口重新加载书签树与最近打开清空时刻。
-    pub fn reload(&self) {
-        self.inner.reload();
+    /// 返回当前状态的单调修订号。
+    pub fn revision(&self) -> u64 {
+        self.inner.revision()
+    }
+
+    /// 从持久化端口重新加载书签树与最近打开清空时刻，返回可见状态是否发生变化。
+    pub fn reload(&self) -> bool {
+        self.inner.reload()
     }
 
     /// 按标识查找书签。
@@ -641,6 +646,19 @@ impl FfiBookmarkEngine {
     ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
         self.inner
             .rename(&id, &to_name)
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// 基于显式冻结的原名称基准重命名指定书签或文件夹。
+    pub fn rename_from(
+        &self,
+        id: String,
+        expected_name: String,
+        to_name: String,
+    ) -> Result<FfiPersistenceDisposition, FfiBookmarkMutationError> {
+        self.inner
+            .rename_from(&id, &expected_name, &to_name)
             .map(Into::into)
             .map_err(Into::into)
     }

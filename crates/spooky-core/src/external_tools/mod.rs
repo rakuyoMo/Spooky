@@ -243,25 +243,61 @@ pub fn safe_filename(name: &str) -> String {
     }
 }
 
-/// 拼接仓库根路径与仓库内相对路径：远端固定用 `'/'`，本机按平台分隔符拼接。
-pub fn join_repo_path(repo_root: &str, relative: &str, is_remote: bool) -> String {
-    if is_remote {
-        let trimmed = relative.trim_start_matches('/');
+/// 拼接仓库根路径与仓库内相对路径：严格校验相对路径不含 `..`、根/盘符前缀或 NUL 字节，防止路径穿越。
+pub fn join_repo_path(
+    repo_root: &str,
+    relative: &str,
+    is_remote: bool,
+) -> Result<String, ExternalToolServiceError> {
+    if relative.is_empty()
+        || relative.as_bytes().contains(&0)
+        || relative.starts_with('/')
+        || relative.starts_with('\\')
+    {
+        return Err(ExternalToolServiceError::InvalidQuery);
+    }
 
-        if repo_root.is_empty() || repo_root.ends_with('/') {
-            return format!("{repo_root}{trimmed}");
+    let bytes = relative.as_bytes();
+
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(ExternalToolServiceError::InvalidQuery);
+    }
+
+    let mut clean_segments: Vec<&str> = Vec::new();
+
+    for segment in relative.split(['/', '\\']) {
+        if segment.is_empty() || segment == "." {
+            continue;
         }
 
-        return format!("{repo_root}/{trimmed}");
+        if segment == ".." {
+            return Err(ExternalToolServiceError::InvalidQuery);
+        }
+
+        clean_segments.push(segment);
+    }
+
+    if clean_segments.is_empty() {
+        return Err(ExternalToolServiceError::InvalidQuery);
+    }
+
+    if is_remote {
+        let joined = clean_segments.join("/");
+
+        if repo_root.is_empty() || repo_root.ends_with('/') {
+            return Ok(format!("{repo_root}{joined}"));
+        }
+
+        return Ok(format!("{repo_root}/{joined}"));
     }
 
     let mut path = PathBuf::from(repo_root);
 
-    for segment in relative.split('/').filter(|segment| !segment.is_empty()) {
+    for segment in clean_segments {
         path.push(segment);
     }
 
-    path.to_string_lossy().into_owned()
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// 将本机文件系统的 `std::io::Error` 封装为携带路径上下文的 `ExternalToolServiceError::Io`。

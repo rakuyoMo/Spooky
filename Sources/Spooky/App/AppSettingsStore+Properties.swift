@@ -289,8 +289,16 @@ extension AppSettingsStore {
                 ?? SubmodulePushMode.onDemand.rawValue
         }
         set {
+            let previous = persistence.string(forKey: EngineSettingsKey.pushSubmoduleMode)
+                ?? SubmodulePushMode.onDemand.rawValue
+            let before = revision
+
             settings.setString(newValue, forKey: EngineSettingsKey.pushSubmoduleMode)
             syncSnapshot()
+
+            if newValue != previous, revision == before {
+                bumpRevision()
+            }
         }
     }
 

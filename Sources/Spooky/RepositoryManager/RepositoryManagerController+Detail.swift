@@ -189,24 +189,30 @@ extension RepositoryManagerController {
             return
         }
 
-        Task { [weak self] in
+        Task { [weak self, engine = session.engine] in
             do {
                 try await action(hosts)
+
+                // 成功写入后先使撤销栈降级并通知同仓窗口刷新，再释放写队列以保证后续排队项看到最新状态。
+                engine.undoHistory(for: location).recordIrreversible(operation)
+
+                if let self, let window {
+                    coordinator?.repositoryChanged(location, by: window)
+                }
+
+                queue.finish(write)
+                self?.reloadDetail()
             } catch {
+                if error is RemoteConnectionError {
+                    queue.disconnected(location)
+                } else {
+                    queue.failed(write)
+                }
+
+                queue.finish(write)
                 self?.window?.showFailure(AppFailure(error: error, opening: false, location: location, writing: true))
+                self?.reloadDetail()
             }
-
-            queue.finish(write)
-
-            guard let self else {
-                return
-            }
-
-            if let window {
-                coordinator?.repositoryChanged(location, by: window)
-            }
-
-            reloadDetail()
         }
     }
 }

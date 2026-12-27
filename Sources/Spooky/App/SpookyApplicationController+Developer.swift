@@ -77,32 +77,91 @@ extension SpookyApplicationController {
     /// Developer › User Defaults › Reset User Defaults：先询问，确认后删掉偏好域与跨平台配置里的设置，保留书签、身份档案与托管账号。
     @objc
     func resetUserDefaults() {
-        Task {
-            guard await Self.confirmResetUserDefaults(in: NSApp.keyWindow ?? NSApp.mainWindow) else {
-                return
-            }
-
-            await performPreferencesReset(keepingData: true) { failureKind in
+        beginResetUserDefaults(
+            confirm: {
+                await Self.confirmResetUserDefaults(in: NSApp.keyWindow ?? NSApp.mainWindow)
+            },
+            shouldRetry: { failureKind in
                 await Self.confirmRetryPreferencesReset(
                     keepingData: true,
                     failureKind: failureKind,
                     in: NSApp.keyWindow ?? NSApp.mainWindow
                 )
             }
-        }
+        )
     }
 
     /// Developer › User Defaults › Clear User Defaults：不询问，直接删掉整个偏好域与跨平台存储；底层失败时弹出可恢复重试或冲突确认提示。
     @objc
     func clearUserDefaults() {
-        Task {
-            await performPreferencesReset(keepingData: false) { failureKind in
-                await Self.confirmRetryPreferencesReset(
-                    keepingData: false,
-                    failureKind: failureKind,
-                    in: NSApp.keyWindow ?? NSApp.mainWindow
-                )
+        beginClearUserDefaults { failureKind in
+            await Self.confirmRetryPreferencesReset(
+                keepingData: false,
+                failureKind: failureKind,
+                in: NSApp.keyWindow ?? NSApp.mainWindow
+            )
+        }
+    }
+
+    /// 启动带首轮确认框的 Reset User Defaults 流程：在弹出首个确认框之前即同步置位重入守卫，
+    /// 取消或完成后统一释放守卫。
+    @discardableResult
+    func beginResetUserDefaults(
+        in domain: String = UserDefaults.appDomain,
+        of defaults: UserDefaults = .standard,
+        confirm: @escaping @MainActor () async -> Bool,
+        shouldRetry: @escaping @MainActor (PreferencesResetFailureKind) async -> Bool
+    ) -> Task<Bool, Never>? {
+        guard !isPreferencesResetInProgress, !engine.isPreferencesResetPromptActive else {
+            (NSApp?.keyWindow ?? NSApp?.mainWindow)?.makeKeyAndOrderFront(nil)
+            return nil
+        }
+
+        isPreferencesResetInProgress = true
+
+        return Task { @MainActor in
+            defer {
+                isPreferencesResetInProgress = false
             }
+
+            guard await confirm() else {
+                return false
+            }
+
+            return await executePreferencesReset(
+                keepingData: true,
+                in: domain,
+                of: defaults,
+                shouldRetry: shouldRetry
+            )
+        }
+    }
+
+    /// 启动 Clear User Defaults 流程：在调度异步任务前即同步置位重入守卫，避免快速连点穿透。
+    @discardableResult
+    func beginClearUserDefaults(
+        in domain: String = UserDefaults.appDomain,
+        of defaults: UserDefaults = .standard,
+        shouldRetry: @escaping @MainActor (PreferencesResetFailureKind) async -> Bool
+    ) -> Task<Bool, Never>? {
+        guard !isPreferencesResetInProgress, !engine.isPreferencesResetPromptActive else {
+            (NSApp?.keyWindow ?? NSApp?.mainWindow)?.makeKeyAndOrderFront(nil)
+            return nil
+        }
+
+        isPreferencesResetInProgress = true
+
+        return Task { @MainActor in
+            defer {
+                isPreferencesResetInProgress = false
+            }
+
+            return await executePreferencesReset(
+                keepingData: false,
+                in: domain,
+                of: defaults,
+                shouldRetry: shouldRetry
+            )
         }
     }
 
@@ -119,6 +178,30 @@ extension SpookyApplicationController {
         keepingData: Bool,
         in domain: String = UserDefaults.appDomain,
         of defaults: UserDefaults = .standard,
+        shouldRetry: (PreferencesResetFailureKind) async -> Bool
+    ) async -> Bool {
+        guard !isPreferencesResetInProgress, !engine.isPreferencesResetPromptActive else {
+            return false
+        }
+
+        isPreferencesResetInProgress = true
+        defer {
+            isPreferencesResetInProgress = false
+        }
+
+        return await executePreferencesReset(
+            keepingData: keepingData,
+            in: domain,
+            of: defaults,
+            shouldRetry: shouldRetry
+        )
+    }
+
+    /// 在调用方已持有 `isPreferencesResetInProgress` 守卫的前提下执行偏好重置或清空与可恢复重试闭环。
+    private func executePreferencesReset(
+        keepingData: Bool,
+        in domain: String,
+        of defaults: UserDefaults,
         shouldRetry: (PreferencesResetFailureKind) async -> Bool
     ) async -> Bool {
         let initial = DeveloperPreferences.removeValuesOutcome(
@@ -355,9 +438,14 @@ extension SpookyApplicationController {
         }
     }
 
-    /// 偏好重置或清空后，统一刷新引擎状态、书签、打开窗口中的工作树列表与 App 图标。
+    /// 偏好重置或清空后，统一刷新引擎状态、书签、打开窗口中的工作树列表与 App 图标；
+    /// 全量清空完成后尽力重试清理仍保留在磁盘的待清理钥匙串旧凭据墓碑。
     private func reloadAfterPreferencesReset(keepingData: Bool) {
         engine.reloadAfterPreferencesReset(keepingData: keepingData)
+
+        if !keepingData {
+            _ = try? engine.accounts.retryPendingCredentialRemovals()
+        }
 
         let fileStore = engine.persistence as? FilePersistenceStore
         let bookmarkHasConflict = fileStore?.hasPendingConflict(forKey: RepositoryBookmarks.key) ?? false
@@ -376,6 +464,23 @@ extension SpookyApplicationController {
         // 所选的图标组随之回到默认的一组，Dock、⌘Tab 与访达跟着恢复
         if NSApp != nil {
             appIconController.reload()
+        }
+    }
+
+    /// 持久化待写队列完成冲刷后，同步独立书签实例与所有打开窗口侧边栏的工作树和书签视图，跳过仍处于冲突态的书签分桶。
+    func syncWindowStoresAfterPersistenceFlush() {
+        let fileStore = engine.persistence as? FilePersistenceStore
+        let bookmarkHasConflict = fileStore?.hasPendingConflict(forKey: RepositoryBookmarks.key) ?? false
+
+        if bookmarks !== engine.bookmarks, !bookmarkHasConflict {
+            bookmarks.reload()
+        }
+
+        for controller in windows {
+            if let sidebar = controller.outerSplit?.splitViewItems.first?.viewController as? BookmarkSidebarController {
+                sidebar.worktrees.reload()
+                sidebar.reload()
+            }
         }
     }
 
@@ -417,12 +522,15 @@ extension SpookyApplicationController {
     }
 
     /// 放弃失败的重置或清空后，按磁盘实际现状重加载各模块，绝不触发 `activities.clearPersisted()`；
-    /// 若取消恢复出的挂起队列检出并发冲突，主动同步受影响存储并点亮冲突提示。
+    /// 若取消恢复出的挂起队列检出并发冲突，主动同步受影响存储并点亮冲突提示，避免无冲突独立书签重复重载。
     private func reloadAfterCancelledPreferencesReset() {
+        let fileStore = engine.persistence as? FilePersistenceStore
+        let hadBookmarkConflict = fileStore?.hasPendingConflict(forKey: RepositoryBookmarks.key) ?? false
+
         reloadAfterPreferencesReset(keepingData: true)
         engine.reconcilePendingPersistenceConflictsAfterCancel()
 
-        if bookmarks !== engine.bookmarks {
+        if bookmarks !== engine.bookmarks, hadBookmarkConflict {
             bookmarks.reload()
         }
     }

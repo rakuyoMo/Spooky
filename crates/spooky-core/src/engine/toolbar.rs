@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use super::file_persistence::StorageBucket;
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
-    PendingToolbarButtonOp, PersistenceDisposition, PersistencePort, RawDataEntry,
-    StorageCollectionError, StructuredCollectionOp, StructuredMutationDecision,
+    ActiveEngineWriteGuard, CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad,
+    EngineEventBus, PendingToolbarButtonOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    SettlementObserver, StorageCollectionError, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::generate_uuid_v4_upper;
 
@@ -74,7 +75,10 @@ pub struct CustomToolbarButtonEngine {
     event_bus: Option<Arc<EngineEventBus>>,
 
     /// 受互斥锁保护的按钮列表（按添加顺序排列）。
-    buttons: Mutex<Vec<CustomToolbarButton>>,
+    buttons: Arc<Mutex<Vec<CustomToolbarButton>>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl CustomToolbarButtonEngine {
@@ -91,10 +95,49 @@ impl CustomToolbarButtonEngine {
             DecodedLoad::Missing | DecodedLoad::Corrupted => Vec::new(),
         };
 
+        let buttons = Arc::new(Mutex::new(loaded));
+        let observer_buttons = Arc::clone(&buttons);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::ToolbarButtons)
+                || ActiveEngineWriteGuard::is_active(&observer_buttons)
+                || observer_persistence.has_pending_conflict(Self::KEY)
+            {
+                return;
+            }
+
+            let next = match Self::load_from(observer_persistence.as_ref()) {
+                DecodedLoad::Valid(records) => records,
+                DecodedLoad::Missing => Vec::new(),
+                DecodedLoad::Corrupted => return,
+            };
+
+            let changed = {
+                let mut guard = observer_buttons
+                    .lock()
+                    .expect("toolbar buttons lock poisoned");
+
+                if *guard == next {
+                    false
+                } else {
+                    *guard = next;
+                    true
+                }
+            };
+
+            if changed && let Some(bus) = &observer_bus {
+                bus.emit(CoreEngineEvent::ToolbarButtonsChanged);
+            }
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
+
         Self {
             persistence,
             event_bus,
-            buttons: Mutex::new(loaded),
+            buttons,
+            _settlement_observer: observer,
         }
     }
 
@@ -162,6 +205,7 @@ impl CustomToolbarButtonEngine {
 
         let (status, snapshot_changed) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
+            let _write_guard = ActiveEngineWriteGuard::enter(&self.buttons);
 
             let status = self
                 .persistence
@@ -297,23 +341,47 @@ impl CustomToolbarButtonEngine {
         Ok(disposition)
     }
 
-    /// 删除指定标识的按钮：在存储写锁内基于最新列表移除并广播事件；
-    /// 损坏载荷严格返回 `Err(StorageCollectionError::CorruptedData)`，不修改内存也不广播事件。
+    /// 基于确认删除时冻结的按钮快照执行删除；磁盘记录已被修改或移除时同步最新列表并返回 `Err(StorageCollectionError::Conflict)`。
+    pub fn remove_button(
+        &self,
+        expected_base: &CustomToolbarButton,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        self.remove_with_base(&expected_base.id, Some(expected_base.clone()))
+    }
+
+    /// 删除指定标识的按钮：入锁前捕获本实例内存观察基准，在存储写锁内核对最新列表后移除；
+    /// 若磁盘已被并发修改、删除或存在未见同 ID 记录则同步内存并返回 `Err(StorageCollectionError::Conflict)`。
     pub fn remove(&self, id: &str) -> Result<PersistenceDisposition, StorageCollectionError> {
+        let expected_base = {
+            let guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
+            guard
+                .iter()
+                .find(|item| item.id.eq_ignore_ascii_case(id))
+                .cloned()
+        };
+
+        self.remove_with_base(id, expected_base)
+    }
+
+    /// 在写锁内按观察基准核对并移除自定义工具栏按钮，保证直接删除与离线重放语义完全一致。
+    fn remove_with_base(
+        &self,
+        id: &str,
+        expected_base: Option<CustomToolbarButton>,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
         let mut next_snapshot: Option<Vec<CustomToolbarButton>> = None;
         let mut serialization_failed = false;
+        let mut base_conflict = false;
 
         let (status, snapshot_changed) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
+            let _write_guard = ActiveEngineWriteGuard::enter(&self.buttons);
 
             let status = self
                 .persistence
                 .try_update_structured_data(Self::KEY, &mut |entry| {
                     let mut latest = match entry {
-                        RawDataEntry::Missing => {
-                            next_snapshot = Some(Vec::new());
-                            return StructuredMutationDecision::Unchanged;
-                        }
+                        RawDataEntry::Missing => Vec::new(),
 
                         RawDataEntry::Bytes(raw) => {
                             match serde_json::from_slice::<Vec<CustomToolbarButton>>(raw) {
@@ -327,15 +395,32 @@ impl CustomToolbarButtonEngine {
                         }
                     };
 
-                    let Some(pos) = latest
+                    let existing_pos = latest
                         .iter()
-                        .position(|item| item.id.eq_ignore_ascii_case(id))
-                    else {
-                        next_snapshot = Some(latest);
-                        return StructuredMutationDecision::Unchanged;
-                    };
+                        .position(|item| item.id.eq_ignore_ascii_case(id));
 
-                    let removed = latest.remove(pos);
+                    let removed = match (&expected_base, existing_pos) {
+                        (Some(base), Some(pos)) => {
+                            if latest[pos] != *base {
+                                base_conflict = true;
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            latest.remove(pos)
+                        }
+
+                        (Some(_), None) | (None, Some(_)) => {
+                            base_conflict = true;
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+
+                        (None, None) => {
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+                    };
 
                     let Ok(encoded) = serde_json::to_vec(&latest) else {
                         serialization_failed = true;
@@ -381,7 +466,7 @@ impl CustomToolbarButtonEngine {
             return Err(StorageCollectionError::CorruptedData);
         }
 
-        if status == DataUpdateStatus::Conflict {
+        if status == DataUpdateStatus::Conflict || base_conflict {
             if snapshot_changed {
                 self.emit_changed();
             }

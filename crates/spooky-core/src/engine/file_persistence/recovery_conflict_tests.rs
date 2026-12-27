@@ -805,7 +805,8 @@ impl SyncGate {
 
 #[test]
 fn pending_clear_without_concurrency_flushes_cleanly_and_explicit_retry_clears_conflict() {
-    // 1. 无并发竞争时，`reset_settings` 锁恢复后经 `flush_pending_writes()` 成功完成清理并保留 5 个用户数据分桶。
+    // 1. 无并发竞争时，`reset_settings` 锁恢复后未授权的 `flush_pending_writes()` 绝不提前删除设置，
+    //    经显式 `retry_pending_clears(true)` 授权重试才完成清理并保留 5 个用户数据分桶。
     {
         let dir = TempDir::new("spooky-pending-reset-clean");
         let cache = TempDir::new("spooky-pending-reset-clean-cache");
@@ -858,10 +859,17 @@ fn pending_clear_without_concurrency_flushes_cleanly_and_explicit_retry_clears_c
         block_with_dir(&lock_path);
         assert!(!p.reset_settings());
         assert!(p.has_pending_writes());
+        assert!(p.has_pending_clear_decision());
         unblock_dir(&lock_path);
 
-        assert!(p.flush_pending_writes());
+        // 用户未显式授权重试前，后台冲刷不得越权执行挂起重置。
+        assert!(!p.flush_pending_writes());
+        assert!(p.bucket_path(StorageBucket::Settings).exists());
+        assert!(p.has_pending_clear_decision());
+
+        assert_eq!(p.retry_pending_clears(true), ClearRetryOutcome::Succeeded);
         assert!(!p.has_pending_writes());
+        assert!(!p.has_pending_clear_decision());
 
         let reopened = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
         assert_eq!(reopened.bool(EngineSettingsKey::FETCH_PRUNE), None);

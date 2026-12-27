@@ -165,6 +165,7 @@ struct PersistenceMutationSemanticsBatchTwoTests {
         )
         profileForm.profile.title = "Work Edited"
 
+        profilesB.reload()
         try profilesB.delete(seededProfile.id)
 
         var profileClosed = 0

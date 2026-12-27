@@ -52,20 +52,28 @@ struct PendingPersistenceTerminationDialog: Equatable, Sendable {
 // MARK: - SpookyApplicationController + PersistenceTermination
 
 extension SpookyApplicationController {
+    /// 当前是否存在尚未由用户决策重试或取消的挂起偏好重置或全量清空操作。
+    var isAwaitingPreferencesResetDecision: Bool {
+        engine.isPreferencesResetPromptActive
+            || ((engine.persistence as? FilePersistenceStore)?.hasPendingClearDecision ?? false)
+    }
+
     /// 构造退出前未落盘变更确认框的本地化标题、正文与按钮文案。
     ///
     /// - Parameters:
     ///   - outcome: 最近一次尝试冲刷待写队列的结果。
     ///   - hasRemainingPendingWrites: 冲刷与冲突重载后是否仍残留未落盘挂起项。
+    ///   - allowsRetry: 是否允许提供重试保存按钮；挂起清理等待决策期间为 `false`。
     /// - Returns: 可直接用于界面展示与单测断言的对话框内容模型。
     static func pendingPersistenceTerminationDialog(
         outcome: PersistenceFlushOutcome,
-        hasRemainingPendingWrites: Bool = true
+        hasRemainingPendingWrites: Bool = true,
+        allowsRetry: Bool = true
     ) -> PendingPersistenceTerminationDialog {
         let messageKey = outcome == .conflicted
             ? "storage.quit.conflictMessage"
             : "storage.quit.message"
-        let offersRetry = outcome != .conflicted || hasRemainingPendingWrites
+        let offersRetry = allowsRetry && (outcome != .conflicted || hasRemainingPendingWrites)
 
         return PendingPersistenceTerminationDialog(
             title: AppLocalization.text("storage.quit.title"),
@@ -78,14 +86,16 @@ extension SpookyApplicationController {
     }
 
     /// 展示退出前未落盘变更的模态警告框并返回用户选择：
-    /// 仍有挂起项时提供三按钮（重试 / 取消 / 仍要退出），冲突重载已清空时以取消退出为默认安全操作。
+    /// 仍有挂起项且允许重试时提供三按钮（重试 / 取消 / 仍要退出），其余情况以取消退出为默认安全操作。
     static func presentPendingPersistenceTerminationAlert(
         outcome: PersistenceFlushOutcome,
-        hasRemainingPendingWrites: Bool
+        hasRemainingPendingWrites: Bool,
+        allowsRetry: Bool = true
     ) -> PendingPersistenceTerminationChoice {
         let dialog = pendingPersistenceTerminationDialog(
             outcome: outcome,
-            hasRemainingPendingWrites: hasRemainingPendingWrites
+            hasRemainingPendingWrites: hasRemainingPendingWrites,
+            allowsRetry: allowsRetry
         )
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -121,9 +131,14 @@ extension SpookyApplicationController {
         }
     }
 
-    /// 退出前检查挂起未落盘写操作：若有挂起操作先自动尝试冲刷一次，冲刷成功直接放行，否则返回提示结果。
+    /// 退出前检查挂起未落盘写操作：若存在待用户确认的挂起重置或清空，严禁自动冲刷或直接放行；
+    /// 否则在存在普通挂起写入时先自动尝试冲刷一次，成功则放行，未完成则返回提示结果。
     func pendingPersistenceTerminationDecision() -> PendingPersistenceTerminationDecision {
         engine.refreshPendingPersistenceState()
+
+        if isAwaitingPreferencesResetDecision {
+            return .prompt(outcome: .transientFailure, hasRemainingPendingWrites: true)
+        }
 
         guard engine.hasPendingPersistenceWrites else {
             return .proceed
@@ -156,7 +171,10 @@ extension SpookyApplicationController {
             case .prompt(let outcome, let hasRemainingPendingWrites):
                 switch prompt(outcome, hasRemainingPendingWrites) {
                 case .retry:
-                    if outcome == .conflicted, !hasRemainingPendingWrites {
+                    if
+                        isAwaitingPreferencesResetDecision
+                        || (outcome == .conflicted && !hasRemainingPendingWrites)
+                    {
                         return false
                     }
 

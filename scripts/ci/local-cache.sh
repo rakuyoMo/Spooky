@@ -918,6 +918,9 @@ extract_archive() {
         return 1
     fi
 
+    # 解压前刷新共享归档时间戳，避免并发淘汰任务在读取期间将其当作过期缓存删除。
+    touch "$archive_path" 2>/dev/null || true
+
     if [[ "$use_zstd" == true ]]; then
         if run_interruptible zstd -dc -T0 "$archive_path" -- tar -C "$stage_dir" -xpf -; then
             extract_ok=true

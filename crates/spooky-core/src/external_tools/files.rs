@@ -84,7 +84,7 @@ impl<'a> ExternalToolFiles<'a> {
         let runner = self.runner();
 
         if *version == FileVersion::WorkingTree && !runner.is_remote() {
-            let local_path = PathBuf::from(join_repo_path(runner.location().path(), path, false));
+            let local_path = PathBuf::from(join_repo_path(runner.location().path(), path, false)?);
 
             if local_path.exists() {
                 return Ok(local_path);
@@ -227,7 +227,7 @@ pub(crate) async fn read_version_contents(
         FileVersion::Index => index_contents(runner, path, cancel).await,
 
         FileVersion::WorkingTree => {
-            let absolute = join_repo_path(runner.location().path(), path, runner.is_remote());
+            let absolute = join_repo_path(runner.location().path(), path, runner.is_remote())?;
 
             let entries = RepositoryFiles::new(runner.clone())
                 .read(std::slice::from_ref(&absolute), cancel)

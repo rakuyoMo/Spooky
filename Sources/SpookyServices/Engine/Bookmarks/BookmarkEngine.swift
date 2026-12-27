@@ -75,6 +75,9 @@ public final class BookmarkEngine {
     /// 标记本地缓存的 4 个基础快照字段是否需要从 Rust FFI 重新拉取。
     private var snapshotDirty = true
 
+    /// 本地已同步的 Rust 状态修订号，用于在修订号未变时跳过冗余 FFI 快照拷贝，同时捕获结算观察者已提前更新的修订。
+    private var syncedRevision: UInt64 = 0
+
     /// 标记内存 O(1) 读索引与派生列表是否需要按最新快照重建。
     private var indicesDirty = true
 
@@ -291,6 +294,26 @@ extension BookmarkEngine {
         }
     }
 
+    /// 基于显式冻结的原名称基准改名；磁盘已被并发改名或删除时抛出 ``BookmarkMutationError/conflict``。
+    @discardableResult
+    public func rename(
+        _ id: Bookmark.ID,
+        from expectedName: String,
+        to name: String
+    ) throws -> PersistenceDisposition {
+        try performMutation(alwaysNotifyWhenStandalone: false) {
+            try mapBookmarkError {
+                EngineFFI.fromFFI(
+                    try ffi.renameFrom(
+                        id: id.uuidString,
+                        expectedName: expectedName,
+                        toName: name
+                    )
+                )
+            }
+        }
+    }
+
     /// 能否把这些书签移进目标文件夹：目标须为现有文件夹，且文件夹不能移进自身或子文件夹。
     public func canMove(_ ids: [Bookmark.ID], into folder: Bookmark.ID?) -> Bool {
         ffi.canMove(ids: ids.map(\.uuidString), intoFolder: folder?.uuidString)
@@ -355,11 +378,27 @@ extension BookmarkEngine {
         }
     }
 
-    /// 从持久化端口重新加载书签树与最近清空时间。
+    /// 从持久化端口重新加载书签树与最近清空时间；底层修订号未变化且本地快照有效时跳过跨 FFI 快照拷贝。
     public func reload() {
-        performMutation(alwaysNotifyWhenStandalone: true) {
-            ffi.reload()
+        receivedBusEvent = false
+        let changed = ffi.reload()
+        let latestRevision = ffi.revision()
+
+        if hasEventBus, receivedBusEvent {
+            return
         }
+
+        if !changed, !snapshotDirty, latestRevision == syncedRevision {
+            return
+        }
+
+        if !hasObservers {
+            markDirty()
+            return
+        }
+
+        syncSnapshotFromFFI()
+        notify()
     }
 
     /// 显式关闭并结束所有事件流。
@@ -541,6 +580,7 @@ extension BookmarkEngine {
 
     /// 从 Rust 引擎单次拉取快照并标记派生索引待按需重建。
     private func syncSnapshotFromFFI() {
+        syncedRevision = ffi.revision()
         let snapshot = ffi.snapshot()
         cachedItems = snapshot.items.map(EngineFFI.fromFFI)
         cachedRecentsCleared = snapshot.recentsCleared.map(Date.init(timeIntervalSince1970:))

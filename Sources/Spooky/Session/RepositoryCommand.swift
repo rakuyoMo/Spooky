@@ -111,8 +111,12 @@ enum RepositoryCommand: Sendable {
         case .merge, .rebase:
             .localOnly(touchesWorkingCopy: true)
 
-        case .svn(let operation, _, _):
-            .localOnly(touchesWorkingCopy: operation == .update)
+        case .svn(let operation, let remote, _):
+            .svn(
+                remote: remote,
+                transfer: operation == .publish ? .push : (operation == .update ? .pull : .fetch),
+                touchesWorkingCopy: operation == .update || operation == .publish
+            )
 
         case .createTag,
              .renameLocalBranch,
