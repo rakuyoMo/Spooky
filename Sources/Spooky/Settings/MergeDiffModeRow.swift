@@ -1,19 +1,9 @@
-import Foundation
 import SpookyMacAdapters
 import SwiftUI
 
 // MARK: - MergeDiffMode
 
 extension MergeDiffMode {
-    /// Settings → General 的 “Show diffs for merge commits” 偏好键。
-    static let preferenceKey = "historyMergeDiffMode"
-
-    /// 当前偏好；没有设置过时与第一父提交比较。
-    static var preferred: MergeDiffMode {
-        let value = UserDefaults.standard.object(forKey: preferenceKey) as? Int
-        return value.flatMap(MergeDiffMode.init(rawValue:)) ?? .firstParent
-    }
-
     /// 设置里显示的选项文字。
     var title: String {
         switch self {

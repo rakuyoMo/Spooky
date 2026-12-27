@@ -28,15 +28,6 @@ enum CommitEditorSettings {
     /// 硬折行时是否显示参考线的偏好键。
     static let showsGuideKey = "commitShowsBodyGuide"
 
-    /// 信息含注释行时是否提示的偏好键。
-    static let warnsCommentsKey = "commitWarnsComments"
-
-    /// 是否总是删除注释行的偏好键；提示打开时不生效。
-    static let stripsCommentsKey = "commitStripsComments"
-
-    /// Sign Off 勾选状态的偏好键，所有仓库共用。
-    static let signOffKey = "commitSignOff"
-
     /// 是否在提交信息里补全托管服务上的 Issue 编号的偏好键。
     static let completesIssuesKey = "commitCompletesIssues"
 
@@ -60,21 +51,6 @@ enum CommitEditorSettings {
 
     /// 正文每行字数上限组合框里的候选值。
     static let bodyLineLimitChoices = [70, 72, 80, 90, 100]
-
-    /// 提交时是否提示注释行。
-    static var warnsComments: Bool {
-        UserDefaults.standard.object(forKey: warnsCommentsKey) as? Bool ?? true
-    }
-
-    /// 提交时是否直接删除注释行。
-    static var stripsComments: Bool {
-        UserDefaults.standard.bool(forKey: stripsCommentsKey)
-    }
-
-    /// 提交时是否追加 Signed-off-by。
-    static var signOff: Bool {
-        UserDefaults.standard.bool(forKey: signOffKey)
-    }
 
     /// 是否补全 `#` 之后的 Issue 编号。
     static var completesIssues: Bool {
