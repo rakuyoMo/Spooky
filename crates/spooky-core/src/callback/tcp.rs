@@ -19,6 +19,9 @@ const READ_CHUNK_BYTES: usize = 4096;
 /// 向客户端回写应答时的最大宽限时长。
 const WRITE_GRACE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// 发出写半边 FIN 后等待对端读完关闭并排空残余输入字节的最大宽限时长。
+const DRAIN_GRACE_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// 从单条 TCP 连接读取请求行后的状态分类。
 enum ReadLineOutcome {
     /// 成功读到不含尾部换行符的单行报文。
@@ -230,7 +233,7 @@ async fn read_request_line(
     }
 }
 
-/// 以不超过 5 秒写宽限写出 JSON 应答与换行符，并与全局关闭信号竞态。
+/// 以不超过 5 秒写宽限写出 JSON 应答与换行符，发出写半边 FIN 后执行有界排空再关闭连接。
 async fn write_response_with_grace(
     stream: &mut TcpStream,
     core: &CallbackCore,
@@ -247,20 +250,49 @@ async fn write_response_with_grace(
 
     let write_future = async {
         if stream.write_all(&encoded).await.is_err() {
-            return;
+            return false;
         }
 
         let _ = stream.flush().await;
         let _ = stream.shutdown().await;
+        true
     };
 
-    tokio::select! {
+    let wrote_response = tokio::select! {
         biased;
 
-        () = shutdown.cancelled() => {}
+        () = shutdown.cancelled() => false,
 
-        () = tokio::time::sleep_until(grace_deadline) => {}
+        () = tokio::time::sleep_until(grace_deadline) => false,
 
-        () = write_future => {}
+        completed = write_future => completed,
+    };
+
+    if !wrote_response {
+        return;
+    }
+
+    // 在 BSD / macOS 上，若接收缓冲区仍有未读残余字节即 close(fd) 会发送 TCP RST 冲毁对端尚未读出的应答；
+    // 因此在已发写半边 FIN 后做短时有界排空，等待对端读完关闭或达到上限。
+    let drain_deadline = Instant::now() + DRAIN_GRACE_TIMEOUT;
+    let mut discard = [0u8; READ_CHUNK_BYTES];
+    let mut drained = 0usize;
+
+    while drained < MAX_MESSAGE_BYTES {
+        tokio::select! {
+            biased;
+
+            () = shutdown.cancelled() => break,
+
+            () = tokio::time::sleep_until(drain_deadline) => break,
+
+            read_result = stream.read(&mut discard) => match read_result {
+                Ok(0) | Err(_) => break,
+
+                Ok(count) => {
+                    drained = drained.saturating_add(count);
+                }
+            },
+        }
     }
 }
