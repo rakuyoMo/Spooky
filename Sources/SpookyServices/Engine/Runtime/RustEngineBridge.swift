@@ -40,6 +40,11 @@ package final class SecretStorePortBridge: FfiSecretStorePort, Sendable {
     package func moveItems(sourceService: String, destinationService: String) {
         secrets.moveItems(fromService: sourceService, toService: destinationService)
     }
+
+    /// 使指定服务与账户在进程内的缓存失效。
+    package func invalidateCachedPassword(service: String, account: String) {
+        secrets.invalidateCachedPassword(service: service, account: account)
+    }
 }
 
 // MARK: - EngineEventSinkBridge

@@ -63,6 +63,9 @@ mod history_state_tests;
 mod history_states_tests;
 
 #[cfg(test)]
+mod hosting_accounts_consistency_tests;
+
+#[cfg(test)]
 mod pull_requests_tests;
 
 #[cfg(test)]

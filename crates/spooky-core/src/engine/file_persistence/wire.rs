@@ -171,7 +171,7 @@ pub enum PersistedValue {
 }
 
 /// 内存中维护的持久化值：对 `Data` 同步缓存原始字节，消除重复序列化引起的字节缓存抖动。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum MemoryValue {
     /// 布尔值。
     Bool(bool),
@@ -339,6 +339,101 @@ impl MemoryValue {
     }
 }
 
+impl PartialEq for MemoryValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Bool(l), Self::Bool(r)) => l == r,
+            (Self::Integer(l), Self::Integer(r)) => l == r,
+            (Self::Double(l), Self::Double(r)) => l == r,
+            (Self::String(l), Self::String(r)) => l == r,
+            (Self::StringArray(l), Self::StringArray(r)) => l == r,
+
+            (
+                Self::Data {
+                    raw_bytes: l_raw,
+                    parsed_json: l_json,
+                },
+                Self::Data {
+                    raw_bytes: r_raw,
+                    parsed_json: r_json,
+                },
+            ) => {
+                if l_raw == r_raw {
+                    return true;
+                }
+
+                if let (Some(l), Some(r)) = (l_json, r_json) {
+                    return l == r;
+                }
+
+                // 兼容单侧或双侧因嵌套超内联上限而未预解析的场景，仅当两侧均为合法 JSON 时按值语义比较。
+                match (l_json.as_ref(), r_json.as_ref()) {
+                    (Some(l), None) => parse_json_within_depth(r_raw, MAX_BUCKET_JSON_DECODE_DEPTH)
+                        .is_some_and(|r| l == &r),
+
+                    (None, Some(r)) => parse_json_within_depth(l_raw, MAX_BUCKET_JSON_DECODE_DEPTH)
+                        .is_some_and(|l| &l == r),
+
+                    (None, None) => matches!(
+                        (
+                            parse_json_within_depth(l_raw, MAX_BUCKET_JSON_DECODE_DEPTH),
+                            parse_json_within_depth(r_raw, MAX_BUCKET_JSON_DECODE_DEPTH),
+                        ),
+                        (Some(l), Some(r)) if l == r
+                    ),
+
+                    (Some(_), Some(_)) => unreachable!(),
+                }
+            }
+
+            (Self::Date(l), Self::Date(r)) => l == r,
+            (Self::StringPairs(l), Self::StringPairs(r)) => l == r,
+            (Self::StringDictionary(l), Self::StringDictionary(r)) => l == r,
+            (Self::IntegerDictionary(l), Self::IntegerDictionary(r)) => l == r,
+            (Self::DoubleDictionary(l), Self::DoubleDictionary(r)) => l == r,
+            (Self::NestedDoubleDictionary(l), Self::NestedDoubleDictionary(r)) => l == r,
+            (Self::NestedStringDictionary(l), Self::NestedStringDictionary(r)) => l == r,
+            _ => false,
+        }
+    }
+}
+
+/// 在受控最大容器嵌套深度内解析 JSON 字节流，解析失败或存在尾随数据时返回 `None`。
+fn parse_json_within_depth(bytes: &[u8], max_depth: usize) -> Option<serde_json::Value> {
+    let text = std::str::from_utf8(bytes).ok()?;
+
+    if !json_nesting_depth_within(bytes, max_depth) {
+        return None;
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    deserializer.disable_recursion_limit();
+
+    let value = serde_json::Value::deserialize(&mut deserializer).ok()?;
+    deserializer.end().ok()?;
+    Some(value)
+}
+
+/// 按语义比较两条可选持久化线格式值，消除 JSON 对象键顺序与空白格式化差异导致的冲突误判。
+pub(crate) fn persisted_values_semantically_equal(
+    left: Option<&PersistedValue>,
+    right: Option<&PersistedValue>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+
+        (Some(l), Some(r)) => match (
+            MemoryValue::from_persisted(l.clone()),
+            MemoryValue::from_persisted(r.clone()),
+        ) {
+            (Ok(lm), Ok(rm)) => lm == rm,
+            _ => l == r,
+        },
+
+        _ => false,
+    }
+}
+
 /// 分桶磁盘 JSON 顶层外包结构。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -362,7 +457,7 @@ struct MigrationMarkerDocument {
 }
 
 /// 迁移完成前落盘的待处理删除屏蔽状态，防止迁移失败后重启导致已删记录复活。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MigrationPendingState {
     /// 文件结构版本号，固定为 `STORAGE_SCHEMA_VERSION`。
@@ -371,6 +466,10 @@ pub(crate) struct MigrationPendingState {
     /// 未完成初始迁移前显式删除的键集合。
     #[serde(default)]
     pub(crate) suppressed_legacy_keys: BTreeSet<String>,
+
+    /// 已登记删除屏蔽的键对应的磁盘基准值，用于迁移合并与重放时识别并发新写入。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) suppressed_disk_bases: BTreeMap<String, Option<PersistedValue>>,
 
     /// 未完成初始迁移前是否执行过 `reset_settings()`。
     #[serde(default)]
@@ -381,11 +480,13 @@ impl MigrationPendingState {
     /// 构造带当前结构版本号的待处理删除状态。
     pub(crate) fn new(
         suppressed_legacy_keys: BTreeSet<String>,
+        suppressed_disk_bases: BTreeMap<String, Option<PersistedValue>>,
         legacy_settings_suppressed: bool,
     ) -> Self {
         Self {
             schema_version: STORAGE_SCHEMA_VERSION,
             suppressed_legacy_keys,
+            suppressed_disk_bases,
             legacy_settings_suppressed,
         }
     }

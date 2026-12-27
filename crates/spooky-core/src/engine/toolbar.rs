@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::ports::{
+    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, DecodedLoad,
+    EngineEventBus, PersistencePort, RawDataEntry,
+};
 use super::wire::generate_uuid_v4_upper;
 
 /// 工具栏上的自定义按钮：图标、名称与点按时在本机运行的脚本。
@@ -82,7 +85,10 @@ impl CustomToolbarButtonEngine {
         persistence: Arc<dyn PersistencePort>,
         event_bus: Option<Arc<EngineEventBus>>,
     ) -> Self {
-        let loaded = Self::decode_from(persistence.as_ref());
+        let loaded = match Self::load_from(persistence.as_ref()) {
+            DecodedLoad::Valid(records) => records,
+            DecodedLoad::Missing | DecodedLoad::Corrupted => Vec::new(),
+        };
 
         Self {
             persistence,
@@ -109,51 +115,91 @@ impl CustomToolbarButtonEngine {
             .cloned()
     }
 
-    /// 保存按钮：在存储写锁内基于最新按钮列表原位替换或追加到末尾并广播事件。
+    /// 保存按钮：在存储写锁内基于最新按钮列表原位替换或追加到末尾并广播事件；损坏载荷受保护不覆盖。
     pub fn save(&self, button: CustomToolbarButton) {
-        {
+        let status = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
 
-            self.persistence.update_data(Self::KEY, &mut |current| {
-                let mut latest = Self::decode_slice(current);
+            self.persistence
+                .try_update_data(Self::KEY, false, &mut |entry| {
+                    let mut latest = match entry {
+                        RawDataEntry::Missing => Vec::new(),
 
-                if let Some(existing) = latest
-                    .iter_mut()
-                    .find(|item| item.id.eq_ignore_ascii_case(&button.id))
-                {
-                    *existing = button.clone();
-                } else {
-                    latest.push(button.clone());
-                }
+                        RawDataEntry::Bytes(raw) => {
+                            match serde_json::from_slice::<Vec<CustomToolbarButton>>(raw) {
+                                Ok(decoded) => decoded,
+                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                            }
+                        }
 
-                *guard = latest.clone();
-                serde_json::to_vec(&latest).ok()
-            });
+                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                    };
+
+                    if let Some(existing) = latest
+                        .iter_mut()
+                        .find(|item| item.id.eq_ignore_ascii_case(&button.id))
+                    {
+                        *existing = button.clone();
+                    } else {
+                        latest.push(button.clone());
+                    }
+
+                    let Ok(encoded) = serde_json::to_vec(&latest) else {
+                        return DataMutationDecision::Unchanged;
+                    };
+
+                    *guard = latest;
+                    DataMutationDecision::Write(encoded)
+                })
+        };
+
+        if matches!(
+            status,
+            DataUpdateStatus::Persisted | DataUpdateStatus::WriteFailed
+        ) {
+            self.emit_changed();
         }
-
-        self.emit_changed();
     }
 
-    /// 删除指定标识的按钮：在存储写锁内基于最新列表移除并广播事件。
+    /// 删除指定标识的按钮：在存储写锁内基于最新列表移除并广播事件；损坏载荷受保护不覆盖。
     pub fn remove(&self, id: &str) {
         let mut removed = false;
 
         {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
 
-            self.persistence.update_data(Self::KEY, &mut |current| {
-                let mut latest = Self::decode_slice(current);
-                let before = latest.len();
-                latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
-                *guard = latest.clone();
+            let _ = self
+                .persistence
+                .try_update_data(Self::KEY, false, &mut |entry| {
+                    let mut latest = match entry {
+                        RawDataEntry::Missing => {
+                            *guard = Vec::new();
+                            return DataMutationDecision::Unchanged;
+                        }
 
-                if latest.len() == before {
-                    None
-                } else {
-                    removed = true;
-                    serde_json::to_vec(&latest).ok()
-                }
-            });
+                        RawDataEntry::Bytes(raw) => {
+                            match serde_json::from_slice::<Vec<CustomToolbarButton>>(raw) {
+                                Ok(decoded) => decoded,
+                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                            }
+                        }
+
+                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                    };
+
+                    let before = latest.len();
+                    latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
+                    *guard = latest.clone();
+
+                    if latest.len() == before {
+                        DataMutationDecision::Unchanged
+                    } else if let Ok(encoded) = serde_json::to_vec(&latest) {
+                        removed = true;
+                        DataMutationDecision::Write(encoded)
+                    } else {
+                        DataMutationDecision::Unchanged
+                    }
+                });
         }
 
         if removed {
@@ -161,18 +207,24 @@ impl CustomToolbarButtonEngine {
         }
     }
 
-    /// 从持久化端口重新加载按钮列表；内容变化时广播变更事件。
+    /// 从持久化端口重新加载按钮列表；损坏或不可用时保持现有列表不变，内容变化时广播变更事件。
     pub fn reload(&self) -> Vec<CustomToolbarButton> {
-        let next = Self::decode_from(self.persistence.as_ref());
+        let loaded = Self::load_from(self.persistence.as_ref());
 
-        let changed = {
+        let (changed, snapshot) = {
             let mut guard = self.buttons.lock().expect("toolbar buttons lock poisoned");
 
+            let next = match loaded {
+                DecodedLoad::Valid(records) => records,
+                DecodedLoad::Missing => Vec::new(),
+                DecodedLoad::Corrupted => return guard.clone(),
+            };
+
             if *guard == next {
-                false
+                (false, guard.clone())
             } else {
                 *guard = next.clone();
-                true
+                (true, next)
             }
         };
 
@@ -180,19 +232,23 @@ impl CustomToolbarButtonEngine {
             self.emit_changed();
         }
 
-        next
+        snapshot
     }
 
-    /// 从持久化端口解码按钮数组。
-    fn decode_from(persistence: &dyn PersistencePort) -> Vec<CustomToolbarButton> {
-        Self::decode_slice(persistence.data(Self::KEY).as_deref())
-    }
+    /// 从持久化端口按三态规则加载按钮数组。
+    fn load_from(persistence: &dyn PersistencePort) -> DecodedLoad<Vec<CustomToolbarButton>> {
+        match persistence.data_load_state(Self::KEY) {
+            DataLoadState::Missing => DecodedLoad::Missing,
 
-    /// 从原始 JSON 字节切片解码按钮数组。
-    fn decode_slice(bytes: Option<&[u8]>) -> Vec<CustomToolbarButton> {
-        bytes
-            .and_then(|raw| serde_json::from_slice::<Vec<CustomToolbarButton>>(raw).ok())
-            .unwrap_or_default()
+            DataLoadState::Bytes(raw) => {
+                match serde_json::from_slice::<Vec<CustomToolbarButton>>(&raw) {
+                    Ok(decoded) => DecodedLoad::Valid(decoded),
+                    Err(_) => DecodedLoad::Corrupted,
+                }
+            }
+
+            DataLoadState::Unusable => DecodedLoad::Corrupted,
+        }
     }
 
     /// 向事件总线广播按钮变更通知。

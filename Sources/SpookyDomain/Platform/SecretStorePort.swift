@@ -27,6 +27,14 @@ public protocol SecretStorePort: Sendable {
 
     /// 将一个服务名下的全部条目迁到另一个服务名下，账户名不变。
     func moveItems(fromService source: String, toService destination: String)
+
+    /// 使指定服务名与账户名在进程内的读取缓存失效，强制下次读取穿透到底层凭据存储。
+    func invalidateCachedPassword(service: String, account: String)
+}
+
+extension SecretStorePort {
+    /// 不维护进程内读取缓存的实现默认无需执行缓存失效。
+    public func invalidateCachedPassword(service _: String, account _: String) { }
 }
 
 // MARK: - InMemorySecretStore

@@ -70,7 +70,7 @@ extension SpookyApplicationController {
                 keepingData: true,
                 persistence: engine.persistence
             )
-            reloadAfterPreferencesReset()
+            reloadAfterPreferencesReset(keepingData: true)
         }
     }
 
@@ -83,7 +83,7 @@ extension SpookyApplicationController {
             keepingData: false,
             persistence: engine.persistence
         )
-        reloadAfterPreferencesReset()
+        reloadAfterPreferencesReset(keepingData: false)
     }
 
     /// Developer › Test Crash Reporting › Crash With Fake Exception：抛出没有人接住的 Objective-C 异常。
@@ -158,8 +158,8 @@ extension SpookyApplicationController {
     }
 
     /// 偏好重置或清空后，统一刷新引擎状态、书签、打开窗口中的工作树列表与 App 图标。
-    private func reloadAfterPreferencesReset() {
-        engine.reloadAfterPreferencesReset()
+    private func reloadAfterPreferencesReset(keepingData: Bool) {
+        engine.reloadAfterPreferencesReset(keepingData: keepingData)
 
         if bookmarks !== engine.bookmarks {
             bookmarks.reload()

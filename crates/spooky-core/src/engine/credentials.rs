@@ -14,7 +14,9 @@ use crate::ssh::SshRuntime;
 use super::hosting_accounts::{
     HostingAccount, HostingAccountsEngine, project_path_for_remote, remote_web_url,
 };
-use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::ports::{
+    CoreEngineEvent, DataMutationDecision, EngineEventBus, PersistencePort, RawDataEntry,
+};
 use super::wire::{EngineRepositoryLocation, uuid_eq_ignore_ascii_case};
 
 /// 一个远端地址手动关联或选定的账号，以及可选的手动项目路径。
@@ -55,18 +57,31 @@ impl PullRequestAssociations {
             .unwrap_or_default()
     }
 
-    /// 保存或移除指定远端地址的关联记录；在存储写锁内基于最新磁盘字典合并，防止多实例互相覆盖。
+    /// 保存或移除指定远端地址的关联记录；在存储写锁内基于最新磁盘字典合并，损坏载荷受保护不覆盖。
     pub fn set(
         association: Option<PullRequestAssociation>,
         remote_url: &str,
         persistence: &dyn PersistencePort,
     ) {
-        persistence.update_data(Self::KEY, &mut |current| {
-            let mut all = current
-                .and_then(|bytes| {
-                    serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(bytes).ok()
-                })
-                .unwrap_or_default();
+        let _ = persistence.try_update_data(Self::KEY, false, &mut |entry| {
+            let mut all = match entry {
+                RawDataEntry::Missing => {
+                    if association.is_none() {
+                        return DataMutationDecision::Unchanged;
+                    }
+
+                    HashMap::new()
+                }
+
+                RawDataEntry::Bytes(bytes) => {
+                    match serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(bytes) {
+                        Ok(decoded) => decoded,
+                        Err(_) => return DataMutationDecision::ProtectCorrupted,
+                    }
+                }
+
+                RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+            };
 
             match &association {
                 Some(value) => {
@@ -74,11 +89,16 @@ impl PullRequestAssociations {
                 }
 
                 None => {
-                    all.remove(remote_url);
+                    if all.remove(remote_url).is_none() {
+                        return DataMutationDecision::Unchanged;
+                    }
                 }
             }
 
-            serde_json::to_vec(&all).ok()
+            match serde_json::to_vec(&all) {
+                Ok(encoded) => DataMutationDecision::Write(encoded),
+                Err(_) => DataMutationDecision::Unchanged,
+            }
         });
     }
 }
@@ -105,7 +125,7 @@ impl PullRequestServices {
         }
     }
 
-    /// 记下指定仓库的托管服务类型；值未变化时不写存储。
+    /// 记下指定仓库的托管服务类型；值未变化时不写存储，仅在存储锁内更新当前仓库条目。
     pub fn store(
         service: Option<HostingService>,
         repository: &EngineRepositoryLocation,
@@ -115,24 +135,12 @@ impl PullRequestServices {
             return;
         }
 
-        let mut services = persistence.string_dictionary(Self::KEY).unwrap_or_default();
-        let key = repository.display_path();
+        let raw = service.map(|svc| match svc {
+            HostingService::GitHub => "github".to_owned(),
+            HostingService::GitLab => "gitlab".to_owned(),
+        });
 
-        match service {
-            Some(svc) => {
-                let raw = match svc {
-                    HostingService::GitHub => "github",
-                    HostingService::GitLab => "gitlab",
-                };
-                services.insert(key, raw.to_owned());
-            }
-
-            None => {
-                services.remove(&key);
-            }
-        }
-
-        persistence.set_string_dictionary(Self::KEY, services);
+        persistence.set_string_dictionary_entry(Self::KEY, &repository.display_path(), raw);
     }
 }
 
@@ -499,11 +507,20 @@ impl AccountGitCredentialsEngine {
             .ok()
             .flatten()?;
 
+        // 读取或续期期间账号可能被删除、被他例标为失效、被拒签或切换认证方式，必须复核最新状态。
+        let latest_account = self.accounts.account(&account.id)?;
+
+        if latest_account.needs_reauthentication
+            || self.accounts.is_git_token_rejected(&latest_account.id)
+        {
+            return None;
+        }
+
         // GitLab 密码登录换来的 OAuth 令牌需搭配固定用户名 `oauth2`。
-        let username = if account.authentication == HostingAuthentication::Password {
+        let username = if latest_account.authentication == HostingAuthentication::Password {
             "oauth2"
         } else {
-            account.username.as_str()
+            latest_account.username.as_str()
         };
 
         // 凭据助手协议以换行为字段分隔符，包含换行符的凭据可注入伪造字段，必须直接拒绝。
@@ -519,7 +536,7 @@ impl AccountGitCredentialsEngine {
             guard.push_back(Answer {
                 operation: operation.to_owned(),
                 address: address.to_owned(),
-                account: account.id,
+                account: latest_account.id,
             });
 
             while guard.len() > self.answer_limit {

@@ -91,6 +91,32 @@ public protocol PersistencePort: Sendable {
 
     /// 移除指定键。
     func removeObject(forKey key: String)
+
+    /// 原子更新或移除字符串到整数字典中的单个条目（`value` 为 `nil` 时移除该条目）。
+    func setIntegerDictionaryEntry(_ value: Int?, forEntry entryKey: String, inKey key: String)
+}
+
+// MARK: - PersistencePort Default Atomic Helpers
+
+extension PersistencePort {
+    /// 默认通过读改写更新字符串到整数字典中的单个条目，兼容测试中的自定义模拟端口。
+    public func setIntegerDictionaryEntry(_ value: Int?, forEntry entryKey: String, inKey key: String) {
+        let existing = integerDictionary(forKey: key)
+
+        if existing == nil, value == nil {
+            return
+        }
+
+        var map = existing ?? [:]
+
+        if let value {
+            map[entryKey] = value
+        } else if map.removeValue(forKey: entryKey) == nil {
+            return
+        }
+
+        set(map, forKey: key)
+    }
 }
 
 // MARK: - InMemoryPersistence
@@ -336,5 +362,29 @@ public final class InMemoryPersistence: PersistencePort, Sendable {
     /// 移除指定键。
     public func removeObject(forKey key: String) {
         storage.withLock { _ = $0.removeValue(forKey: key) }
+    }
+
+    /// 原子更新或移除字符串到整数字典中的单个条目（若该键已存在但非整数字典，则保护原值不覆盖）。
+    public func setIntegerDictionaryEntry(_ value: Int?, forEntry entryKey: String, inKey key: String) {
+        storage.withLock { store in
+            switch store[key] {
+            case .integerDictionary(var map):
+                if let value {
+                    map[entryKey] = value
+                } else {
+                    map.removeValue(forKey: entryKey)
+                }
+
+                store[key] = .integerDictionary(map)
+
+            case .some:
+                break
+
+            case nil:
+                if let value {
+                    store[key] = .integerDictionary([entryKey: value])
+                }
+            }
+        }
     }
 }

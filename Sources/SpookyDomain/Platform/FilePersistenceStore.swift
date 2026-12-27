@@ -33,6 +33,11 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.isMigrated()
     }
 
+    /// 当前是否仍有尚未成功落盘或尚未清理的待补偿操作。
+    public var hasPendingWrites: Bool {
+        ffi.hasPendingWrites()
+    }
+
     /// 使用显式指定的应用数据与缓存目录构造跨平台文件持久化存储。
     ///
     /// - Parameters:
@@ -89,13 +94,21 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.migrate()
     }
 
+    /// 主动在目录锁内补偿冲刷全部挂起写入与清理操作；全部清净返回 `true`。
+    @discardableResult
+    public func flushPendingWrites() -> Bool {
+        ffi.flushPendingWrites()
+    }
+
     /// 清空全部非用户数据设置分桶，完整保留全部跨平台用户数据与迁移标记。
-    public func resetSettings() {
+    @discardableResult
+    public func resetSettings() -> Bool {
         ffi.resetSettings()
     }
 
     /// 清空全部跨平台设置与用户数据分桶及归档 JSON 文件，保留主题预设目录与迁移标记，并解绑旧源回退。
-    public func clearAll() {
+    @discardableResult
+    public func clearAll() -> Bool {
         ffi.clearAll()
     }
 }
@@ -240,5 +253,10 @@ extension FilePersistenceStore {
     /// 移除指定键。
     public func removeObject(forKey key: String) {
         ffi.removeObject(key: key)
+    }
+
+    /// 在存储目录锁内原子更新字符串到整数字典中的单个条目。
+    public func setIntegerDictionaryEntry(_ value: Int?, forEntry entryKey: String, inKey key: String) {
+        ffi.setIntegerDictionaryEntry(key: key, entryKey: entryKey, value: value.map(Int64.init))
     }
 }

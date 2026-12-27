@@ -32,9 +32,11 @@ import re
 import shutil
 import sys
 
-KEEP_HASHES = 2
+KEEP_HASHES = 3
 
 DEPS_PATTERN = re.compile(r"^(.+)-([0-9a-f]{16})(\..+)?$")
+UNIT_HASH_PATTERN = re.compile(r"^[0-9a-f]{16}$")
+LEGACY_BUILD_PATTERN = re.compile(r"^(.+)-([0-9a-f]{16})$")
 
 # rustc 增量编译目录使用 base-36 哈希后缀（`[0-9a-z]+`），而非十六进制。
 INCREMENTAL_PATTERN = re.compile(r"^(.+)-([0-9a-z]+)$")
@@ -253,6 +255,200 @@ def prune_incremental_dir(incremental_dir):
     return removed_count, freed_bytes
 
 
+# 判断路径是否为非软链接目录。
+def is_real_dir(path):
+    return os.path.isdir(path) and not os.path.islink(path)
+
+
+# 从 fingerprint 目录文件名列表提取目标角色与具体 target 名称，优先取主标记文件，其次回退 dep-/output- 前缀。
+def extract_unit_identity(fp_names):
+    prefixes = (
+        ("build-script-", "build-script"),
+        ("test-", "test"),
+        ("bin-", "bin"),
+        ("lib-", "lib"),
+        ("example-", "example"),
+        ("bench-", "bench"),
+    )
+    sorted_names = sorted(fp_names)
+    primary_names = [
+        name
+        for name in sorted_names
+        if not name.endswith(".json")
+        and name != "invoked.timestamp"
+        and not name.startswith("dep-")
+        and not name.startswith("output-")
+    ]
+
+    for prefix, candidate_role in prefixes:
+        for name in primary_names:
+            if name.startswith(prefix):
+                return candidate_role, name[len(prefix):]
+
+    fallback_names = [
+        name[4:]
+        for name in sorted_names
+        if name.startswith("dep-") and not name.endswith(".json")
+    ] + [
+        name[7:]
+        for name in sorted_names
+        if name.startswith("output-") and not name.endswith(".json")
+    ]
+
+    for prefix, candidate_role in prefixes:
+        for stripped in fallback_names:
+            if stripped.startswith(prefix):
+                return candidate_role, stripped[len(prefix):]
+
+    return "other", ""
+
+
+# 识别 Cargo 1.100.1 编译单元目录的细分类别（含具体 target 名称），确保构建、测试、检查与构建脚本互不挤占保留名额。
+def classify_build_unit(unit_dir):
+    run_dir = os.path.join(unit_dir, "run")
+
+    if is_real_dir(run_dir):
+        return "run-build-script"
+
+    fp_dir = os.path.join(unit_dir, "fingerprint")
+    fp_names = []
+
+    if is_real_dir(fp_dir):
+        try:
+            fp_names = [entry.name for entry in os.scandir(fp_dir)]
+        except OSError:
+            fp_names = []
+
+    if any(name.startswith("run-build-script-") for name in fp_names):
+        return "run-build-script"
+
+    role, target_name = extract_unit_identity(fp_names)
+
+    if role == "other":
+        return "other"
+
+    if role == "build-script":
+        return f"build-script:{target_name}" if target_name else "build-script"
+
+    out_dir = os.path.join(unit_dir, "out")
+    has_codegen = False
+
+    if is_real_dir(out_dir):
+        try:
+            for entry in os.scandir(out_dir):
+                if not entry.name.endswith(".rmeta") and not entry.name.endswith(".d"):
+                    has_codegen = True
+                    break
+        except OSError:
+            pass
+
+    suffix = "codegen" if has_codegen else "meta"
+    unit_key = f"{role}:{target_name}" if target_name else role
+    return f"{unit_key}-{suffix}"
+
+
+# 按 (crate_name, unit_category) 清理 Cargo 1.100.1 二级单元目录，并兼容旧版 Cargo 一级 build 目录。
+def prune_build_dir(build_dir):
+    if not is_real_dir(build_dir):
+        return 0, 0
+
+    try:
+        entries = list(os.scandir(build_dir))
+    except OSError:
+        return 0, 0
+
+    unit_groups = defaultdict(list)
+    legacy_groups = defaultdict(list)
+    crate_dirs = []
+
+    for entry in entries:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+
+        unit_candidates = []
+
+        try:
+            sub_entries = list(os.scandir(entry.path))
+        except OSError:
+            sub_entries = []
+
+        for sub in sub_entries:
+            if not UNIT_HASH_PATTERN.match(sub.name):
+                continue
+
+            try:
+                if not sub.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+
+            has_unit_marker = any(
+                is_real_dir(os.path.join(sub.path, marker))
+                for marker in ("fingerprint", "out", "run")
+            )
+
+            if has_unit_marker:
+                unit_candidates.append(sub.path)
+
+        if unit_candidates:
+            crate_dirs.append(entry.path)
+
+            for unit_path in unit_candidates:
+                category = classify_build_unit(unit_path)
+                mtime, _ = measure_tree(unit_path)
+                unit_groups[(entry.name, category)].append((mtime, unit_path))
+
+            continue
+
+        legacy_match = LEGACY_BUILD_PATTERN.match(entry.name)
+
+        if not legacy_match:
+            continue
+
+        has_out = is_real_dir(os.path.join(entry.path, "out"))
+        has_legacy_marker = (
+            has_out
+            or os.path.lexists(os.path.join(entry.path, "invoked.timestamp"))
+            or os.path.lexists(os.path.join(entry.path, "root-output"))
+        )
+
+        if not has_legacy_marker:
+            continue
+
+        crate_stem = legacy_match.group(1)
+        legacy_kind = "legacy-run" if has_out else "legacy-bin"
+        mtime, _ = measure_tree(entry.path)
+        legacy_groups[(crate_stem, legacy_kind)].append((mtime, entry.path))
+
+    removed_count = 0
+    freed_bytes = 0
+
+    for groups in (unit_groups, legacy_groups):
+        for dir_list in groups.values():
+            if len(dir_list) <= KEEP_HASHES:
+                continue
+
+            dir_list.sort(key=lambda item: item[0], reverse=True)
+
+            for _, path in dir_list[KEEP_HASHES:]:
+                count, size = remove_artifact(path, True)
+                removed_count += count
+                freed_bytes += size
+
+    # 顺带清理已完全清空的 crate 一级目录。
+    for crate_dir in crate_dirs:
+        try:
+            if os.path.isdir(crate_dir) and not os.listdir(crate_dir):
+                os.rmdir(crate_dir)
+        except OSError:
+            pass
+
+    return removed_count, freed_bytes
+
+
 # 清理 target 目录下的所有陈旧产物与 tmp 临时目录。
 def main():
     target_root = sys.argv[1]
@@ -260,6 +456,10 @@ def main():
     total_freed = 0
 
     for profile_dir in collect_profile_dirs(target_root):
+        count, size = prune_build_dir(os.path.join(profile_dir, "build"))
+        total_removed += count
+        total_freed += size
+
         count, size = prune_deps_dir(os.path.join(profile_dir, "deps"))
         total_removed += count
         total_freed += size

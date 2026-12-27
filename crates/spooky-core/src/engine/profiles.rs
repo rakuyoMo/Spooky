@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
-use super::ports::{CoreEngineEvent, EngineEventBus, PersistencePort};
+use super::ports::{
+    CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus, DecodedLoad,
+    EngineEventBus, PersistencePort, RawDataEntry,
+};
 use super::wire::generate_uuid_v4_upper;
 
 /// 一组可套用到仓库的提交人身份，本机与服务器仓库共用。
@@ -78,7 +81,10 @@ impl UserProfilesEngine {
         persistence: Arc<dyn PersistencePort>,
         event_bus: Option<Arc<EngineEventBus>>,
     ) -> Self {
-        let loaded = Self::decode_from(persistence.as_ref());
+        let loaded = match Self::load_from(persistence.as_ref()) {
+            DecodedLoad::Valid(records) => records,
+            DecodedLoad::Missing | DecodedLoad::Corrupted => Vec::new(),
+        };
 
         Self {
             persistence,
@@ -101,38 +107,58 @@ impl UserProfilesEngine {
         Self::find_duplicate(profile, &guard)
     }
 
-    /// 保存档案：在存储写锁内基于最新持久化列表校验重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件。
+    /// 保存档案：在存储写锁内基于最新持久化列表校验重复后裁剪标题首尾空白，同 `id` 原位替换，否则追加末尾并广播事件；损坏载荷受保护不覆盖。
     pub fn save(&self, mut profile: UserProfile) -> Result<UserProfile, UserProfileDuplicate> {
         let mut outcome: Result<UserProfile, UserProfileDuplicate> =
             Err(UserProfileDuplicate::Title);
 
-        {
+        let status = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
 
-            self.persistence.update_data(Self::KEY, &mut |current| {
-                let mut latest = Self::decode_slice(current);
+            self.persistence
+                .try_update_data(Self::KEY, false, &mut |entry| {
+                    let mut latest = match entry {
+                        RawDataEntry::Missing => Vec::new(),
 
-                if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
+                        RawDataEntry::Bytes(raw) => {
+                            match serde_json::from_slice::<Vec<UserProfile>>(raw) {
+                                Ok(decoded) => decoded,
+                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                            }
+                        }
+
+                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                    };
+
+                    if let Some(duplicate) = Self::find_duplicate(&profile, &latest) {
+                        *guard = latest;
+                        outcome = Err(duplicate);
+                        return DataMutationDecision::Unchanged;
+                    }
+
+                    profile.title = trim_whitespaces(&profile.title).to_owned();
+
+                    if let Some(existing) = latest
+                        .iter_mut()
+                        .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
+                    {
+                        *existing = profile.clone();
+                    } else {
+                        latest.push(profile.clone());
+                    }
+
+                    let Ok(encoded) = serde_json::to_vec(&latest) else {
+                        return DataMutationDecision::Unchanged;
+                    };
+
                     *guard = latest;
-                    outcome = Err(duplicate);
-                    return None;
-                }
+                    outcome = Ok(profile.clone());
+                    DataMutationDecision::Write(encoded)
+                })
+        };
 
-                profile.title = trim_whitespaces(&profile.title).to_owned();
-
-                if let Some(existing) = latest
-                    .iter_mut()
-                    .find(|item| item.id.eq_ignore_ascii_case(&profile.id))
-                {
-                    *existing = profile.clone();
-                } else {
-                    latest.push(profile.clone());
-                }
-
-                *guard = latest.clone();
-                outcome = Ok(profile.clone());
-                serde_json::to_vec(&latest).ok()
-            });
+        if status == DataUpdateStatus::Protected {
+            return Err(UserProfileDuplicate::Title);
         }
 
         let saved = outcome?;
@@ -140,26 +166,45 @@ impl UserProfilesEngine {
         Ok(saved)
     }
 
-    /// 删除指定标识的身份档案；在存储写锁内基于最新列表移除，仅影响档案列表，不改仓库配置。
+    /// 删除指定标识的身份档案；在存储写锁内基于最新列表移除，仅影响档案列表，不改仓库配置；损坏载荷受保护不覆盖。
     pub fn delete(&self, id: &str) {
         let mut removed = false;
 
         {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
 
-            self.persistence.update_data(Self::KEY, &mut |current| {
-                let mut latest = Self::decode_slice(current);
-                let before = latest.len();
-                latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
-                *guard = latest.clone();
+            let _ = self
+                .persistence
+                .try_update_data(Self::KEY, false, &mut |entry| {
+                    let mut latest = match entry {
+                        RawDataEntry::Missing => {
+                            *guard = Vec::new();
+                            return DataMutationDecision::Unchanged;
+                        }
 
-                if latest.len() == before {
-                    None
-                } else {
-                    removed = true;
-                    serde_json::to_vec(&latest).ok()
-                }
-            });
+                        RawDataEntry::Bytes(raw) => {
+                            match serde_json::from_slice::<Vec<UserProfile>>(raw) {
+                                Ok(decoded) => decoded,
+                                Err(_) => return DataMutationDecision::ProtectCorrupted,
+                            }
+                        }
+
+                        RawDataEntry::Unusable => return DataMutationDecision::ProtectCorrupted,
+                    };
+
+                    let before = latest.len();
+                    latest.retain(|item| !item.id.eq_ignore_ascii_case(id));
+                    *guard = latest.clone();
+
+                    if latest.len() == before {
+                        DataMutationDecision::Unchanged
+                    } else if let Ok(encoded) = serde_json::to_vec(&latest) {
+                        removed = true;
+                        DataMutationDecision::Write(encoded)
+                    } else {
+                        DataMutationDecision::Unchanged
+                    }
+                });
         }
 
         if removed {
@@ -167,18 +212,24 @@ impl UserProfilesEngine {
         }
     }
 
-    /// 从持久化端口重新加载身份档案列表；内容变化时广播变更事件。
+    /// 从持久化端口重新加载身份档案列表；损坏或不可用时保持现有列表不变，内容变化时广播变更事件。
     pub fn reload(&self) -> Vec<UserProfile> {
-        let next = Self::decode_from(self.persistence.as_ref());
+        let loaded = Self::load_from(self.persistence.as_ref());
 
-        let changed = {
+        let (changed, snapshot) = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
 
+            let next = match loaded {
+                DecodedLoad::Valid(records) => records,
+                DecodedLoad::Missing => Vec::new(),
+                DecodedLoad::Corrupted => return guard.clone(),
+            };
+
             if *guard == next {
-                false
+                (false, guard.clone())
             } else {
                 *guard = next.clone();
-                true
+                (true, next)
             }
         };
 
@@ -186,7 +237,7 @@ impl UserProfilesEngine {
             self.emit_changed();
         }
 
-        next
+        snapshot
     }
 
     /// 在给定列表内查找重复项，对齐 Swift `UserProfiles.duplicate(of:in:)`。
@@ -214,16 +265,18 @@ impl UserProfilesEngine {
         None
     }
 
-    /// 从持久化端口解码档案数组。
-    fn decode_from(persistence: &dyn PersistencePort) -> Vec<UserProfile> {
-        Self::decode_slice(persistence.data(Self::KEY).as_deref())
-    }
+    /// 从持久化端口按三态规则加载身份档案数组。
+    fn load_from(persistence: &dyn PersistencePort) -> DecodedLoad<Vec<UserProfile>> {
+        match persistence.data_load_state(Self::KEY) {
+            DataLoadState::Missing => DecodedLoad::Missing,
 
-    /// 从原始 JSON 字节切片解码档案数组。
-    fn decode_slice(bytes: Option<&[u8]>) -> Vec<UserProfile> {
-        bytes
-            .and_then(|raw| serde_json::from_slice::<Vec<UserProfile>>(raw).ok())
-            .unwrap_or_default()
+            DataLoadState::Bytes(raw) => match serde_json::from_slice::<Vec<UserProfile>>(&raw) {
+                Ok(decoded) => DecodedLoad::Valid(decoded),
+                Err(_) => DecodedLoad::Corrupted,
+            },
+
+            DataLoadState::Unusable => DecodedLoad::Corrupted,
+        }
     }
 
     /// 向事件总线广播档案变更事件。

@@ -117,7 +117,7 @@ impl ServerLocalLocation {
         }
     }
 
-    /// 读取指定服务器仓库记录的本机位置；若仅存在于旧键 `serverLocalFolders` 则迁入新键并逐项移除旧条目。
+    /// 读取指定服务器仓库记录的本机位置；若仅存在于旧键 `serverLocalFolders` 则原子取出并仅在目标缺失时迁入新键。
     pub fn stored(
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
@@ -131,24 +131,22 @@ impl ServerLocalLocation {
             return Self::from_record(&record).unwrap_or(Self::Automatic);
         }
 
-        let Some(mut legacy) = persistence.string_dictionary(Self::LEGACY_KEY) else {
-            return Self::Automatic;
-        };
-
-        let Some(path) = legacy.remove(&id) else {
+        let Some(path) = persistence.take_string_dictionary_entry(Self::LEGACY_KEY, &id) else {
             return Self::Automatic;
         };
 
         let location = Self::ChosenFolder { folder: path };
-        Self::store(&location, repository, persistence);
+        let _ = persistence.insert_nested_string_dictionary_entry_if_absent(
+            Self::KEY,
+            &id,
+            location.to_record(),
+        );
 
-        if legacy.is_empty() {
-            persistence.remove_object(Self::LEGACY_KEY);
-        } else {
-            persistence.set_string_dictionary(Self::LEGACY_KEY, legacy);
-        }
-
-        location
+        persistence
+            .nested_string_dictionary(Self::KEY)
+            .and_then(|mut all| all.remove(&id))
+            .and_then(|record| Self::from_record(&record))
+            .unwrap_or(location)
     }
 
     /// 保存指定服务器仓库的本机位置配置；`Automatic` 为默认行为，从字典中移除该仓库条目。
@@ -157,18 +155,9 @@ impl ServerLocalLocation {
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
     ) {
-        let mut records = persistence
-            .nested_string_dictionary(Self::KEY)
-            .unwrap_or_default();
         let id = repository.display_path();
-
-        if matches!(location, Self::Automatic) {
-            records.remove(&id);
-        } else {
-            records.insert(id, location.to_record());
-        }
-
-        persistence.set_nested_string_dictionary(Self::KEY, records);
+        let record = (!matches!(location, Self::Automatic)).then(|| location.to_record());
+        persistence.set_nested_string_dictionary_entry(Self::KEY, &id, record);
     }
 
     /// 序列化为持久化字典记录。

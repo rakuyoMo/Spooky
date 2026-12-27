@@ -880,6 +880,9 @@ impl ActivityEntry {
 
 /// 活动引擎内部受互斥锁保护的内存状态。
 struct ActivityState {
+    /// 重载代次，每次 `reload_persisted()` 递增以阻断在途旧快照回写。
+    generation: u64,
+
     /// 最新活动在前的有序列表。
     items: Vec<ActivityEntry>,
 
@@ -925,6 +928,7 @@ impl ActivityEngine {
         Self {
             event_bus,
             state: Mutex::new(ActivityState {
+                generation: 0,
                 items: Vec::new(),
                 archive: archive_dir.map(ActivityArchive::new),
                 baseline_archive: baseline_dir.map(ActivityBaselineArchive::new),
@@ -1176,17 +1180,84 @@ impl ActivityEngine {
         self.emit_changed();
     }
 
+    /// 按磁盘现状重新对齐已归档活动条目与增减基准，清除外部已删除的磁盘记录并阻断在途旧快照回写。
+    pub fn reload_persisted(&self) {
+        let changed = {
+            let _write_guard = self
+                .baseline_write_lock
+                .lock()
+                .expect("baseline write lock poisoned");
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            guard.generation = guard.generation.saturating_add(1);
+
+            if let Some(baseline_archive) = guard.baseline_archive.clone() {
+                guard
+                    .baselines
+                    .retain(|repo, _| baseline_archive.file_path(repo).exists());
+            } else {
+                guard.baselines.clear();
+            }
+
+            let before_len = guard.items.len();
+
+            if let Some(archive) = guard.archive.clone() {
+                guard.items.retain(|item| {
+                    let is_archived = item.is_restored
+                        || (item.kind == ActivityKind::Remote && item.status.is_ended());
+
+                    !is_archived || archive.file_path(&item.id).exists()
+                });
+            } else {
+                guard.items.retain(|item| !item.is_restored);
+            }
+
+            guard.items.len() != before_len
+        };
+
+        if changed {
+            self.emit_changed();
+        }
+    }
+
+    /// 无条件清空内存中的全部已恢复与已结束 `Remote` 归档条目及读取基准，并递增代次拦截在途快照回写。
+    pub fn clear_persisted(&self) {
+        let changed = {
+            let _write_guard = self
+                .baseline_write_lock
+                .lock()
+                .expect("baseline write lock poisoned");
+            let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            guard.generation = guard.generation.saturating_add(1);
+            let had_baselines = !guard.baselines.is_empty();
+            guard.baselines.clear();
+
+            let before_len = guard.items.len();
+
+            guard.items.retain(|item| {
+                let is_archived = item.is_restored
+                    || (item.kind == ActivityKind::Remote && item.status.is_ended());
+
+                !is_archived
+            });
+
+            had_baselines || guard.items.len() != before_len
+        };
+
+        if changed {
+            self.emit_changed();
+        }
+    }
+
     /// 从持久化归档恢复未过期 Remote 记录（并删除 7 天前文件），按时间降序追加到现有列表末尾。
     pub fn restore_from_archive(&self, now_unix_secs: Option<f64>) -> Vec<ActivityEntry> {
         let now = now_unix_secs.unwrap_or_else(current_unix_secs);
         let cutoff = now - Self::RETENTION_SECS;
 
-        let archive = {
-            self.state
-                .lock()
-                .expect("activity lock poisoned")
-                .archive
-                .clone()
+        let (archive, observed_generation) = {
+            let guard = self.state.lock().expect("activity lock poisoned");
+            (guard.archive.clone(), guard.generation)
         };
 
         let Some(archive) = archive else {
@@ -1197,6 +1268,11 @@ impl ActivityEngine {
 
         let appended = {
             let mut guard = self.state.lock().expect("activity lock poisoned");
+
+            if guard.generation != observed_generation {
+                return Vec::new();
+            }
+
             let known: HashSet<String> = guard.items.iter().map(|item| item.id.clone()).collect();
             let mut added = Vec::new();
 
@@ -1271,22 +1347,25 @@ impl ActivityEngine {
         inventory: ActivityInventory,
         items: HashMap<String, String>,
     ) -> ActivityChangeCounts {
-        let maybe_archive = {
+        let (maybe_archive, observed_generation) = {
             let guard = self.state.lock().expect("activity lock poisoned");
 
-            if guard.baselines.contains_key(repository) {
+            let archive = if guard.baselines.contains_key(repository) {
                 None
             } else {
                 guard.baseline_archive.clone()
-            }
+            };
+
+            (archive, guard.generation)
         };
 
         let loaded_from_disk = maybe_archive.map(|archive| archive.load(repository));
 
         let (counts, to_save) = {
             let mut guard = self.state.lock().expect("activity lock poisoned");
+            let generation_matches = guard.generation == observed_generation;
 
-            if let Some(loaded) = loaded_from_disk {
+            if generation_matches && let Some(loaded) = loaded_from_disk {
                 let entry = guard.baselines.entry(repository.clone()).or_default();
 
                 for (kind, map) in loaded {
@@ -1321,11 +1400,15 @@ impl ActivityEngine {
 
             repo_baselines.insert(inventory, items);
 
-            let snapshot = repo_baselines.clone();
-            let save_target = guard
-                .baseline_archive
-                .clone()
-                .map(|archive| (archive, snapshot));
+            let save_target = if generation_matches {
+                let snapshot = repo_baselines.clone();
+                guard
+                    .baseline_archive
+                    .clone()
+                    .map(|archive| (archive, snapshot))
+            } else {
+                None
+            };
 
             (
                 ActivityChangeCounts {
@@ -1342,7 +1425,15 @@ impl ActivityEngine {
                 .baseline_write_lock
                 .lock()
                 .expect("baseline write lock poisoned");
-            archive.save(&snapshot, repository);
+
+            let should_save = {
+                let guard = self.state.lock().expect("activity lock poisoned");
+                guard.generation == observed_generation && guard.baseline_archive.is_some()
+            };
+
+            if should_save {
+                archive.save(&snapshot, repository);
+            }
         }
 
         counts

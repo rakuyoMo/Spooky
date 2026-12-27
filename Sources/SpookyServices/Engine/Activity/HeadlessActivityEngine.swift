@@ -290,6 +290,26 @@ public final class HeadlessActivityEngine {
         }
     }
 
+    /// 在外部清空或重置归档后重新对齐内存中的持久化恢复条目与读取基准。
+    public func reloadPersisted() {
+        receivedBusEvent = false
+        ffi.reloadPersisted()
+
+        if !hasEventBus || !receivedBusEvent {
+            onChange?()
+        }
+    }
+
+    /// 无条件清空内存中的持久化活动恢复条目与读取基准。
+    public func clearPersisted() {
+        receivedBusEvent = false
+        ffi.clearPersisted()
+
+        if !hasEventBus || !receivedBusEvent {
+            onChange?()
+        }
+    }
+
     /// 从归档恢复未过期的 Remote 记录。
     @discardableResult
     public func restoreFromArchive(now: Date = Date()) -> [HeadlessActivityEntry] {
