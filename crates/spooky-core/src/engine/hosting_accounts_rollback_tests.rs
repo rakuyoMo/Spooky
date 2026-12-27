@@ -187,7 +187,16 @@ impl SharedKeychainBackend {
     }
 }
 
-/// 模拟每实例独立缓存的可控钥匙串代理：支持按调用次序触发目录只读故障、拦截回滚与注入瞬时读取故障。
+/// 跨平台落盘失败故障注入时保存的原分桶文件备份，供协调方在恢复阶段无损还原。
+struct BlockedBucketBackup {
+    /// 被占位目录替换的目标分桶文件路径。
+    path: PathBuf,
+
+    /// 替换前目标分桶文件的原始字节；原本不存在时为 `None`。
+    original_bytes: Option<Vec<u8>>,
+}
+
+/// 模拟每实例独立缓存的可控钥匙串代理：支持按调用次序触发跨平台文件级阻断、拦截回滚与注入瞬时读取故障。
 struct GatedCachedSecretStore {
     /// 共享的底层真实钥匙串后端。
     backend: Arc<SharedKeychainBackend>,
@@ -195,8 +204,11 @@ struct GatedCachedSecretStore {
     /// 实例私有读取缓存。
     cache: Mutex<HashMap<(String, String), Option<String>>>,
 
-    /// 在第 1 次 `set_password` 成功后将其设为只读以制造落盘失败的目录路径。
-    readonly_dir_after_first_set: Mutex<Option<PathBuf>>,
+    /// 在第 1 次 `set_password` 成功后用非空占位目录替换以制造落盘失败的分桶文件路径。
+    block_bucket_after_first_set: Mutex<Option<PathBuf>>,
+
+    /// 占位目录注入前保存的原分桶文件备份，用于测试恢复阶段无损写回。
+    blocked_bucket_backup: Mutex<Option<BlockedBucketBackup>>,
 
     /// 第 1 次之后触发回滚 `set_password` 时暂停等待的同步门闩。
     rollback_set_gate: Mutex<Option<Arc<SyncGate>>>,
@@ -226,7 +238,8 @@ impl GatedCachedSecretStore {
         Self {
             backend,
             cache: Mutex::new(HashMap::new()),
-            readonly_dir_after_first_set: Mutex::new(None),
+            block_bucket_after_first_set: Mutex::new(None),
+            blocked_bucket_backup: Mutex::new(None),
             rollback_set_gate: Mutex::new(None),
             armed_set_calls: AtomicUsize::new(0),
             armed_rollback_trap: AtomicBool::new(false),
@@ -237,13 +250,19 @@ impl GatedCachedSecretStore {
         }
     }
 
-    /// 武装故障陷阱：下一次 `set_password` 写入成功后将 `support_dir` 设为只读，随后回滚 `set_password` 在返回前暂停于返回的门闩。
+    /// 武装故障陷阱：下一次 `set_password` 写入成功后将 `hosting-accounts.json` 替换为非空占位目录以制造跨平台落盘失败，
+    /// 随后回滚 `set_password` 在返回前暂停于返回的门闩。
     fn arm_disk_failure_and_rollback_gate(&self, support_dir: &Path) -> Arc<SyncGate> {
         let gate = Arc::new(SyncGate::new());
         *self
-            .readonly_dir_after_first_set
+            .block_bucket_after_first_set
             .lock()
-            .expect("readonly dir lock poisoned") = Some(support_dir.to_path_buf());
+            .expect("block bucket path lock poisoned") =
+            Some(support_dir.join(StorageBucket::HostingAccounts.file_name()));
+        *self
+            .blocked_bucket_backup
+            .lock()
+            .expect("blocked bucket backup lock poisoned") = None;
         *self
             .rollback_set_gate
             .lock()
@@ -257,12 +276,17 @@ impl GatedCachedSecretStore {
         gate
     }
 
-    /// 武装下一次 `set_password` 写入成功后将 `support_dir` 设为只读（不暂停回滚）。
+    /// 武装下一次 `set_password` 写入成功后用非空占位目录替换 `hosting-accounts.json`（不暂停回滚）。
     fn arm_disk_failure_only(&self, support_dir: &Path) {
         *self
-            .readonly_dir_after_first_set
+            .block_bucket_after_first_set
             .lock()
-            .expect("readonly dir lock poisoned") = Some(support_dir.to_path_buf());
+            .expect("block bucket path lock poisoned") =
+            Some(support_dir.join(StorageBucket::HostingAccounts.file_name()));
+        *self
+            .blocked_bucket_backup
+            .lock()
+            .expect("blocked bucket backup lock poisoned") = None;
         *self
             .rollback_set_gate
             .lock()
@@ -273,6 +297,27 @@ impl GatedCachedSecretStore {
             .expect("fail rollback set lock poisoned") = None;
         self.armed_set_calls.store(0, Ordering::SeqCst);
         self.armed_rollback_trap.store(true, Ordering::SeqCst);
+    }
+
+    /// 移除故障注入创建的非空占位目录，并将原分桶文件字节无损写回磁盘（未触发注入时为空操作）。
+    fn restore_blocked_bucket_file(&self) {
+        let Some(backup) = self
+            .blocked_bucket_backup
+            .lock()
+            .expect("blocked bucket backup lock poisoned")
+            .take()
+        else {
+            return;
+        };
+
+        if backup.path.is_dir() {
+            fs::remove_dir_all(&backup.path)
+                .expect("remove blocker directory at accounts bucket path");
+        }
+
+        if let Some(bytes) = backup.original_bytes {
+            fs::write(&backup.path, bytes).expect("restore original accounts bucket bytes");
+        }
     }
 
     /// 武装下一次回滚 `set_password` 失败并返回指定错误。
@@ -391,19 +436,37 @@ impl SecretStorePort for GatedCachedSecretStore {
             );
 
         if trap_call_index == Some(0)
-            && let Some(dir) = self
-                .readonly_dir_after_first_set
+            && let Some(bucket_path) = self
+                .block_bucket_after_first_set
                 .lock()
-                .expect("readonly dir lock poisoned")
+                .expect("block bucket path lock poisoned")
                 .take()
         {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
+            let original_bytes = match fs::read(&bucket_path) {
+                Ok(bytes) => Some(bytes),
 
-                fs::set_permissions(&dir, fs::Permissions::from_mode(0o555))
-                    .expect("mark support dir readonly to trigger metadata write failure");
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+
+                Err(err) => panic!("read original accounts bucket before blocking: {err:?}"),
+            };
+
+            if original_bytes.is_some() {
+                fs::remove_file(&bucket_path)
+                    .expect("remove accounts bucket file before creating blocker dir");
             }
+
+            // 用非空目录占住目标路径，使随后的原子重命名在 Unix 与 Windows 上都确定性失败。
+            fs::create_dir_all(&bucket_path).expect("create blocker dir at accounts bucket path");
+            fs::write(bucket_path.join("blocker"), b"blocked")
+                .expect("write marker file inside accounts blocker dir");
+
+            *self
+                .blocked_bucket_backup
+                .lock()
+                .expect("blocked bucket backup lock poisoned") = Some(BlockedBucketBackup {
+                path: bucket_path,
+                original_bytes,
+            });
         }
 
         Ok(())
@@ -536,17 +599,7 @@ fn is_storage_lock_held(support_dir: &Path) -> bool {
     }
 }
 
-/// 在 Unix 上恢复目录可写权限。
-#[cfg(unix)]
-fn restore_dir_writable(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
-        .expect("restore support dir writable");
-}
-
 /// 执行 “A 落盘失败暂停于回滚入口 → B 并发重登写入 `b_token` → A 放行回滚” 的交错场景。
-#[cfg(unix)]
 fn run_concurrent_relogin_rollback_case(b_token: &str) {
     let dir = TempDir::new("spooky-acc-rollback-relogin");
     let cache = TempDir::new("spooky-acc-rollback-relogin-cache");
@@ -583,7 +636,7 @@ fn run_concurrent_relogin_rollback_case(b_token: &str) {
         .expect("seed initial account");
     let service = initial.keychain_service();
 
-    // 武装实例 A：写入 `tok-a-failed` 后令目录只读导致落盘失败，并在回滚写入旧值前暂停。
+    // 武装实例 A：写入 `tok-a-failed` 后用非空占位目录阻塞落盘，并在回滚写入旧值前暂停。
     let rollback_gate = secrets_a.arm_disk_failure_and_rollback_gate(dir.path());
 
     let engine_a_thread = Arc::clone(&engine_a);
@@ -599,7 +652,7 @@ fn run_concurrent_relogin_rollback_case(b_token: &str) {
     });
 
     rollback_gate.wait_entered();
-    restore_dir_writable(dir.path());
+    secrets_a.restore_blocked_bucket_file();
 
     // 若 A 在回滚前已释放目录锁，则 B 在 A 放行前完成重登；若 A 仍持有目录锁，则并发启动 B 并放行 A 避免死锁。
     let b_result = if is_storage_lock_held(dir.path()) {
@@ -672,7 +725,6 @@ fn run_concurrent_relogin_rollback_case(b_token: &str) {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn rollback_after_metadata_write_failure_does_not_overwrite_concurrent_relogin() {
     // 1. 常规重登覆盖场景：B 写入与 A 不同的新令牌。
@@ -682,7 +734,6 @@ fn rollback_after_metadata_write_failure_does_not_overwrite_concurrent_relogin()
     run_concurrent_relogin_rollback_case("tok-a-failed");
 }
 
-#[cfg(unix)]
 #[test]
 fn rollback_after_metadata_write_failure_does_not_resurrect_concurrently_removed_account() {
     let dir = TempDir::new("spooky-acc-rollback-remove");
@@ -733,7 +784,7 @@ fn rollback_after_metadata_write_failure_does_not_resurrect_concurrently_removed
     });
 
     rollback_gate.wait_entered();
-    restore_dir_writable(dir.path());
+    secrets_a.restore_blocked_bucket_file();
 
     if is_storage_lock_held(dir.path()) {
         let engine_b_thread = Arc::clone(&engine_b);
@@ -771,7 +822,6 @@ fn rollback_after_metadata_write_failure_does_not_resurrect_concurrently_removed
     assert!(engine_c.items().is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn rollback_after_metadata_write_failure_does_not_overwrite_concurrent_oauth_renewal() {
     let dir = TempDir::new("spooky-acc-rollback-oauth");
@@ -843,7 +893,7 @@ fn rollback_after_metadata_write_failure_does_not_overwrite_concurrent_oauth_ren
     });
 
     rollback_gate.wait_entered();
-    restore_dir_writable(dir.path());
+    secrets_a.restore_blocked_bucket_file();
 
     let renewed = if is_storage_lock_held(dir.path()) {
         let engine_b_thread = Arc::clone(&engine_b);
@@ -957,7 +1007,6 @@ fn read_worker_signal(reader: &mut BufReader<std::process::ChildStdout>, prefix:
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn cross_process_storage_lock_covers_credential_rollback_boundary() {
     let exe = std::env::current_exe().expect("locate current test executable");
@@ -1000,7 +1049,7 @@ fn cross_process_storage_lock_covers_credential_rollback_boundary() {
     });
 
     rollback_gate.wait_entered();
-    restore_dir_writable(dir.path());
+    secrets_a.restore_blocked_bucket_file();
 
     // 启动独立 OS 子进程探测 `.storage.lock`：回滚期间必须仍受跨进程文件锁保护。
     let mut child = Command::new(&exe)
@@ -1036,7 +1085,6 @@ fn cross_process_storage_lock_covers_credential_rollback_boundary() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn transient_secret_read_failure_during_rollback_must_not_delete_existing_credential() {
     let dir = TempDir::new("spooky-acc-read-fault");
@@ -1074,7 +1122,7 @@ fn transient_secret_read_failure_during_rollback_must_not_delete_existing_creden
         HostingAuthentication::PersonalAccessToken,
         "tok-new-failed",
     );
-    restore_dir_writable(dir.path());
+    secrets.restore_blocked_bucket_file();
 
     assert!(result.is_err());
     assert_eq!(
@@ -1169,7 +1217,6 @@ fn corrupted_accounts_storage_does_not_report_keychain_error_or_leave_orphan_sec
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn rollback_secret_write_and_remove_failures_report_error_invalidate_cache_and_cancel_renewal() {
     use tokio::sync::Notify;
@@ -1263,7 +1310,7 @@ fn rollback_secret_write_and_remove_failures_report_error_invalidate_cache_and_c
                 "tok-new-fail-rollback",
             )
             .expect_err("rollback write failure must return error");
-        restore_dir_writable(dir.path());
+        secrets.restore_blocked_bucket_file();
 
         assert_eq!(
             err,
@@ -1308,7 +1355,7 @@ fn rollback_secret_write_and_remove_failures_report_error_invalidate_cache_and_c
                 "tok-newcomer",
             )
             .expect_err("rollback remove failure must return error");
-        restore_dir_writable(dir.path());
+        secrets.restore_blocked_bucket_file();
 
         assert_eq!(
             err,
@@ -1328,7 +1375,6 @@ fn rollback_secret_write_and_remove_failures_report_error_invalidate_cache_and_c
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn remove_deletes_credential_inside_storage_lock_and_protects_corrupted_storage() {
     let dir = TempDir::new("spooky-acc-remove-lock");

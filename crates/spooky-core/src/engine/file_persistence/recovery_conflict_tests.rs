@@ -1,8 +1,7 @@
 //! 延迟清理时间线基准、整集合离线变更合并冲突、读取期原子替换指纹错配与损坏载荷反馈测试。
 
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -537,6 +536,9 @@ enum MidReadMutation {
 /// 使用真实 FIFO 控制读取先后顺序，验证读取期间文件替换 / 删除 / 重建后下一次读取与新实例一致。
 #[cfg(unix)]
 fn run_mid_read_stamp_race_case(mutation: MidReadMutation, expected_after: Option<bool>) {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+
     let dir = TempDir::new("spooky-fifo-stamp-race");
     let cache = TempDir::new("spooky-fifo-stamp-race-cache");
     let settings_path = dir.path().join(StorageBucket::Settings.file_name());
