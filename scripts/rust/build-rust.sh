@@ -216,7 +216,7 @@ while IFS= read -r file_path; do
     [[ -n "$file_path" ]] && bindgen_files+=("$file_path")
 done < <(
     find crates/uniffi-bindgen -type f \
-        \( -name 'Cargo.toml' -o -path 'crates/uniffi-bindgen/src/*.rs' \) \
+        \( -name 'Cargo.toml' -o -name 'build.rs' -o -path 'crates/uniffi-bindgen/src/*.rs' \) \
         | LC_ALL=C sort
 )
 
@@ -229,10 +229,12 @@ expected_bindgen_hash="$(
 
 pipeline_hash="$(
     {
-        printf 'profile=%s\nslice=%s\ndev_debug=%s\nbindgen=%s\nrustc=%s\nswiftc=%s\n' \
+        printf 'profile=%s\nslice=%s\ndev_debug=%s\nrelease_lto=%s\nrustflags=%s\nbindgen=%s\nrustc=%s\nswiftc=%s\n' \
             "$profile" \
             "$slice" \
             "${CARGO_PROFILE_DEV_DEBUG:-}" \
+            "${CARGO_PROFILE_RELEASE_LTO:-}" \
+            "${RUSTFLAGS:-}" \
             "$expected_bindgen_hash" \
             "$rustc_version_info" \
             "$swiftc_version_info"

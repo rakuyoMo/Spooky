@@ -66,13 +66,14 @@ extension RepositorySession {
                 case .inverse(_, _, _, let inverse):
                     try await inverse.undo(runner, output)
                 }
+
+                // 恢复成功后立即在 action 内推进撤销栈，避免关窗或切仓跳过 success 回调导致栈状态丢失。
+                await history.finishUndo(entry)
             },
             operation: .undo(entry.operation),
             target: target,
             undo: .unrecorded
         ) { [weak self] in
-            history.finishUndo(entry)
-
             // 反向操作按结构化副作用调整窗口选中
             if let self, case .inverse(_, _, _, let inverse) = entry.change, let effect = inverse.afterUndo {
                 apply(effect)
@@ -100,12 +101,16 @@ extension RepositorySession {
                 { runner, _ in
                     try await RepositoryUndo(runner: runner.recording(trash: log))
                         .restore(after, expecting: before, message: "redo", trashing: trashed)
+
+                    // 重做成功后立即在 action 内结算快照重做栈，避免关窗或切仓丢失推进与废纸篓降级检查。
+                    await history.finishRedo(
+                        entry,
+                        change: .snapshot(before: before, after: after, trashed: log.items)
+                    )
                 },
                 operation: operation,
                 undo: .unrecorded
-            ) {
-                history.finishRedo(entry, change: .snapshot(before: before, after: after, trashed: log.items))
-            }
+            )
 
         case .inverse(let prepare, let action, let target, let inverse):
             // 反向操作带着专门的重做时用它代替原操作

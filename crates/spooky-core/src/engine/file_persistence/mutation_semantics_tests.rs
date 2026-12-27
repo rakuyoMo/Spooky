@@ -1342,12 +1342,12 @@ fn flush_pending_writes_marks_partially_completed_when_removing_existing_bucket_
     let dir = TempDir::new("spooky-h2-flush-partial");
     let cache = TempDir::new("spooky-h2-flush-partial-cache");
     let lock_path = dir.path().join(STORAGE_LOCK_FILE_NAME);
-    let toolbar_path = dir.path().join(StorageBucket::ToolbarButtons.file_name());
+    let marker_path = dir.path().join(super::MIGRATION_FILE_NAME);
 
     let persistence = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
     let bookmarks = BookmarkEngine::new(Arc::clone(&persistence) as Arc<dyn PersistencePort>, None);
     let _ = bookmarks
-        .add_folder("WillBeRemovedOnFlush", None, None)
+        .add_folder("WillBeRemovedOnRetry", None, None)
         .expect("seed bookmark");
     persistence.set_integer(EngineSettingsKey::HISTORY_PAGE_SIZE, 500);
 
@@ -1360,17 +1360,23 @@ fn flush_pending_writes_marks_partially_completed_when_removing_existing_bucket_
     assert!(!persistence.has_partially_completed_pending_clear(false));
     unblock_dir(&lock_path);
 
-    // 用非空目录阻塞 `toolbar-buttons.json`（此时 `bookmarks.json` 与 `settings.json` 可删）。
-    block_with_non_empty_dir(&toolbar_path);
-
-    // `flush_pending_writes_outcome` 删除了真实的磁盘分桶，但 `toolbar-buttons.json` 失败 -> 必须置位部分完成粘性标记。
+    // 未经用户授权重试前，`flush_pending_writes_outcome` 绝不得删除磁盘分桶或置位部分完成标记。
     let flush_outcome = persistence.flush_pending_writes_outcome();
-    assert_ne!(flush_outcome, PersistenceFlushOutcome::Succeeded);
+    assert_eq!(flush_outcome, PersistenceFlushOutcome::TransientFailure);
+    assert!(persistence.bucket_path(StorageBucket::Bookmarks).exists());
+    assert!(!persistence.has_partially_completed_pending_clear(false));
+
+    // 用非空目录阻塞 `migration.json`（此时 `bookmarks.json` 与 `settings.json` 基准完好可删）。
+    block_with_non_empty_dir(&marker_path);
+
+    // 经 `retry_pending_clears(false)` 删除真实磁盘分桶后在 `migration.json` 写出受阻 -> 必须置位部分完成粘性标记。
+    let retry_outcome = persistence.retry_pending_clears(false);
+    assert_eq!(retry_outcome, ClearRetryOutcome::PartiallyCompletedFailure);
     assert!(!persistence.bucket_path(StorageBucket::Bookmarks).exists());
     assert!(persistence.has_partially_completed_pending_clear(false));
     assert!(persistence.has_partially_completed_pending_clear(true));
 
-    unblock_dir(&toolbar_path);
+    unblock_dir(&marker_path);
 }
 
 #[test]

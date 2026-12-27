@@ -138,9 +138,9 @@ extension ThemesSettingsView {
         }
     }
 
-    /// 先在设置窗口上询问，确认后删除所选主题；选着它的外观回到同外观的内置主题。
+    /// 先在设置窗口上询问，确认后按确认时刻冻结的主题快照删除所选主题；选着它的外观回到同外观的内置主题。
     private func delete(_ theme: TextTheme) {
-        let identifier = theme.id
+        let snapshot = theme
         let window = NSApp.keyWindow
 
         Task {
@@ -149,7 +149,7 @@ extension ThemesSettingsView {
             }
 
             do {
-                try store.delete(identifier)
+                try store.delete(snapshot)
             } catch {
                 await ThemeTransfer.report(
                     error,

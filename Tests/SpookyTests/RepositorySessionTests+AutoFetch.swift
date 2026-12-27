@@ -109,7 +109,7 @@ extension RepositorySessionTests {
         await expectCheck(scheduler, now: later, fetches: [], session: session, persistence: persistence)
 
         // 只让 origin 到期；后面要等它的新时刻，这次获取没开始时立即结束
-        RemoteFetchTimes.record("origin", in: repository, at: old, persistence: persistence)
+        seedFetchTime("origin", in: repository, at: old, persistence: persistence)
         try #require(await expectCheck(scheduler, now: later, fetches: ["origin"], session: session, persistence: persistence))
 
         // 手动获取失败同样更新时刻
@@ -139,7 +139,7 @@ extension RepositorySessionTests {
         let later = conditions.now.addingTimeInterval(100)
         let scheduler = conditions.scheduler(for: session, settings: settings)
 
-        RemoteFetchTimes.record("origin", in: repository, at: old, persistence: persistence)
+        seedFetchTime("origin", in: repository, at: old, persistence: persistence)
 
         _ = try await runner.run(["config", "--local", "remote.origin.skipFetchAll", "true"])
         await expectCheck(scheduler, now: later, fetches: [], session: session, persistence: persistence)
@@ -172,8 +172,8 @@ extension RepositorySessionTests {
         let old = conditions.now.addingTimeInterval(-1000)
         let later = conditions.now.addingTimeInterval(100)
 
-        RemoteFetchTimes.record("origin", in: repository, at: old, persistence: persistence)
-        RemoteFetchTimes.record("second", in: repository, at: old, persistence: persistence)
+        seedFetchTime("origin", in: repository, at: old, persistence: persistence)
+        seedFetchTime("second", in: repository, at: old, persistence: persistence)
 
         // origin 的获取停在测试用的 ssh 里，开始时记下的时刻在主线程上补记
         try gate.arm()
@@ -215,8 +215,8 @@ extension RepositorySessionTests {
         let now = conditions.now
 
         // 两个远端刚获取过，正常周期检查不触发
-        RemoteFetchTimes.record("origin", in: repository, at: now, persistence: persistence)
-        RemoteFetchTimes.record("second", in: repository, at: now, persistence: persistence)
+        seedFetchTime("origin", in: repository, at: now, persistence: persistence)
+        seedFetchTime("second", in: repository, at: now, persistence: persistence)
 
         #expect(scheduler.fetchesOnEnter)
 
@@ -384,6 +384,20 @@ extension RepositorySessionTests {
         ])
         _ = try await runner.run(["remote", "add", "nearby", bare])
         _ = try await runner.run(["remote", "add", "file", "file://" + bare])
+    }
+
+    /// 在测试持久化存储中直接写入指定远端的上次获取时刻，用于构造回拨过期夹具而不受生产单调递增约束限制。
+    private func seedFetchTime(
+        _ remote: String,
+        in repository: RepositoryLocation,
+        at date: Date,
+        persistence: any PersistencePort
+    ) {
+        var table = persistence.nestedDoubleDictionary(forKey: RemoteFetchTimes.key) ?? [:]
+        var repoTimes = table[repository.displayPath] ?? [:]
+        repoTimes[remote] = date.timeIntervalSince1970
+        table[repository.displayPath] = repoTimes
+        persistence.set(table, forKey: RemoteFetchTimes.key)
     }
 }
 

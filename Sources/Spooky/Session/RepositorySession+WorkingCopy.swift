@@ -13,19 +13,25 @@ extension RepositorySession {
     /// 本会话的暂存排着或正在执行时，新的请求并进它，在同一个写操作里接着执行。
     /// 任何失败都会撤回临时状态，排在后面的请求一并丢弃；在队列里取消或轮到时没有执行同样撤回。
     func stage(_ entries: [StatusEntry], staged: Bool) {
-        guard !entries.isEmpty else { return }
+        guard canToggleStaging else { return }
+
+        let eligible = entries.filter {
+            stagingOverrides[StatusRowID(path: $0.path, kind: $0.kind)] == nil
+        }
+
+        guard !eligible.isEmpty else { return }
 
         let request = generation
 
         // 暂存排着或正在执行时由无头状态机合并入队；不可写时拒绝并返回
-        guard engineHandle.staging.submit(entries, staged: staged, canWrite: canWrite) else {
+        guard engineHandle.staging.submit(eligible, staged: staged, canWrite: canWrite) else {
             return
         }
 
         let submitted = performGit(
             { [weak self] runner, _ in
                 var next: WorkingCopyStagingEngine.Request? = WorkingCopyStagingEngine.Request(
-                    entries: entries,
+                    entries: eligible,
                     staged: staged
                 )
 
@@ -252,6 +258,7 @@ extension RepositorySession {
                 recordsActivity: false,
                 undo: .reversible,
                 success: { [weak self] in self?.finishSuccessfulCommit(restoring: draft) },
+                available: { $0.canCommit },
                 withdrawn: { [weak self] in self?.endCommitProgress() },
                 started: { [weak self] in self?.endCommitProgressAfterWriting() }
             )

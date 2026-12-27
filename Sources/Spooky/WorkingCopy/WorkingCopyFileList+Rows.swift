@@ -247,10 +247,15 @@ extension WorkingCopyFileList.Coordinator {
         // 正在收起的已删除行不再响应，动作不会落到过期的路径上
         let row = outline.row(forItem: node)
 
-        guard row >= 0 else { return }
+        guard row >= 0, session.canToggleStaging else { return }
 
         let entries = outline.isRowSelected(row) ? session.selectedEntries : node.entries
-        let stageable = entries.filter(\.isStageable)
+        let stageable = entries.filter {
+            $0.isStageable && session.stagingOverrides[StatusRowID(path: $0.path, kind: $0.kind)] == nil
+        }
+
+        guard !stageable.isEmpty else { return }
+
         session.stage(stageable, staged: stageable.contains(where: \.hasUnstagedChanges))
         outline.window?.makeFirstResponder(outline)
     }

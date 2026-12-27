@@ -303,6 +303,11 @@ impl FfiFilePersistence {
         self.inner.has_pending_writes()
     }
 
+    /// 返回当前是否存在尚未经用户决定重试或取消的挂起重置 / 清空操作。
+    pub fn has_pending_clear_decision(&self) -> bool {
+        self.inner.has_pending_clear_decision()
+    }
+
     /// 返回指定持久化键当前是否挂起着不可自动合并的冲突操作。
     pub fn has_pending_conflict(&self, key: String) -> bool {
         self.inner.has_pending_conflict(&key)

@@ -539,7 +539,7 @@ impl From<RemoteHostEnvironment> for FfiRemoteHostEnvironment {
 }
 
 /// 写操作期间断线重连后采集到的远端仓库恢复快照的 FFI 表示。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FfiRemoteRecoverySnapshot {
     /// `git status --porcelain=v2 -z --branch` 原始输出字节。
     pub raw_status_porcelain_v2: Vec<u8>,
@@ -553,8 +553,11 @@ pub struct FfiRemoteRecoverySnapshot {
     /// 仓库是否正处于变基状态。
     pub rebasing: bool,
 
-    /// 核对完成时的 Unix 时间戳（秒）。
+    /// 核对完成时的 Unix 时间戳（整数秒）。
     pub checked_at_unix_secs: i64,
+
+    /// 核对完成时的 Unix 时间戳（含亚秒小数精度）。
+    pub checked_at_unix_secs_f64: f64,
 
     /// 远端跟踪引用列表，每项以 `FfiKeyValue { key: refname, value: object_id }` 表示。
     pub remote_references: Vec<FfiKeyValue>,
@@ -568,6 +571,7 @@ impl From<RemoteRecoverySnapshot> for FfiRemoteRecoverySnapshot {
             merging: snapshot.merging,
             rebasing: snapshot.rebasing,
             checked_at_unix_secs: snapshot.checked_at_unix_secs,
+            checked_at_unix_secs_f64: snapshot.checked_at_unix_secs_f64,
             remote_references: snapshot
                 .remote_references
                 .into_iter()
@@ -585,6 +589,7 @@ impl From<FfiRemoteRecoverySnapshot> for RemoteRecoverySnapshot {
             merging: snapshot.merging,
             rebasing: snapshot.rebasing,
             checked_at_unix_secs: snapshot.checked_at_unix_secs,
+            checked_at_unix_secs_f64: snapshot.checked_at_unix_secs_f64,
             remote_references: snapshot
                 .remote_references
                 .into_iter()
@@ -1699,6 +1704,7 @@ mod tests {
             merging: false,
             rebasing: true,
             checked_at_unix_secs: 1_700_000_000,
+            checked_at_unix_secs_f64: 1_700_000_000.5,
             remote_references: vec![("refs/remotes/origin/main".to_owned(), "abc123".to_owned())],
         };
         let ffi_snapshot = FfiRemoteRecoverySnapshot::from(snapshot);

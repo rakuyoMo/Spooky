@@ -1054,6 +1054,7 @@ fn connection_recovery_gate_locks_can_write_and_verifies_checked_timestamp() {
         merging: false,
         rebasing: false,
         checked_at_unix_secs: 1_700_000_100,
+        checked_at_unix_secs_f64: 1_700_000_100.0,
         remote_references: vec![("refs/remotes/origin/main".to_owned(), "bbbb2222".to_owned())],
     };
     let fresh_recovery =

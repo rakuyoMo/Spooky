@@ -1,6 +1,6 @@
 //! 无头工作区乐观暂存状态机：管理勾选覆盖映射、排队合并与取消 / 失败回滚。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use crate::working_copy::{StatusEntry, StatusEntryKind, has_staged_changes, has_unstaged_changes};
@@ -94,6 +94,9 @@ struct StagingState {
 
     /// 点击勾选框后的临时目标状态，刷新或取消后撤回。
     overrides: HashMap<StatusRowId, bool>,
+
+    /// 上一批失败或取消后暂留待刷新撤回的行标识集合；在刷新前若发起新一批暂存立即清除这些陈旧失败覆盖。
+    pending_failed_overrides: HashSet<StatusRowId>,
 
     /// 暂存排队或执行期间合并进来的后续请求。
     queued: VecDeque<StagingRequest>,
@@ -242,7 +245,14 @@ impl WorkingCopyStagingEngine {
             } else if !can_write {
                 return false;
             } else {
-                // 前一批回到 Idle 后，等待撤销快照与刷新结算前仍需保留尚未刷新的行级覆盖，不得被下一批提前抹掉。
+                // 若前一批以失败或取消结束且刷新尚未结算，在新一批提交前立即清理已失败批次的陈旧覆盖。
+                let stale_failed = std::mem::take(&mut guard.pending_failed_overrides);
+
+                for failed_id in stale_failed {
+                    guard.overrides.remove(&failed_id);
+                }
+
+                // 前一批成功回到 Idle 后，等待撤销快照与刷新结算前仍需保留尚未刷新的行级覆盖，不得被下一批提前抹掉。
                 for entry in &entries {
                     guard
                         .overrides
@@ -294,18 +304,21 @@ impl WorkingCopyStagingEngine {
             guard.phase = StagingPhase::Idle;
             guard.queued.clear();
             guard.overrides.clear();
+            guard.pending_failed_overrides.clear();
             guard.prepare_notify()
         };
 
         dispatch_notify(pending_notify);
     }
 
-    /// 暂存执行失败或取消：结束执行态并丢弃未执行的合并请求，保留 `overrides` 供随后的刷新按真实索引撤回。
+    /// 暂存执行失败或取消：结束执行态并丢弃未执行的合并请求，标记当前覆盖为失败待清理态供随后的刷新撤回。
     pub fn fail_or_cancel(&self) {
         let pending_notify = {
             let mut guard = self.state.lock().expect("staging lock poisoned");
             guard.phase = StagingPhase::Idle;
             guard.queued.clear();
+            let failed_keys: Vec<StatusRowId> = guard.overrides.keys().cloned().collect();
+            guard.pending_failed_overrides.extend(failed_keys);
             guard.prepare_notify()
         };
 
@@ -322,6 +335,7 @@ impl WorkingCopyStagingEngine {
             }
 
             guard.overrides.clear();
+            guard.pending_failed_overrides.clear();
             guard.prepare_notify()
         };
 
@@ -396,6 +410,7 @@ impl WorkingCopyStagingEngine {
         guard.phase = StagingPhase::Idle;
         guard.queued.clear();
         guard.overrides.clear();
+        guard.pending_failed_overrides.clear();
         guard.closed = true;
         guard.subscribers.clear();
     }

@@ -54,12 +54,18 @@ impl RemoteRecoveryRecord {
         let status = Arc::new(parse_status(&snapshot.raw_status_porcelain_v2)?);
         let remote_references = snapshot.remote_references.iter().cloned().collect();
 
+        let checked_at_unix_secs = if snapshot.checked_at_unix_secs_f64 > 0.0 {
+            snapshot.checked_at_unix_secs_f64
+        } else {
+            snapshot.checked_at_unix_secs as f64
+        };
+
         Ok(Self {
             status,
             index_locked: snapshot.index_locked,
             merging: snapshot.merging,
             rebasing: snapshot.rebasing,
-            checked_at_unix_secs: snapshot.checked_at_unix_secs as f64,
+            checked_at_unix_secs,
             remote_references,
         })
     }

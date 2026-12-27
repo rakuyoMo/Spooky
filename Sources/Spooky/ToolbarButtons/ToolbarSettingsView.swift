@@ -191,14 +191,14 @@ extension ToolbarSettingsView {
         }
     }
 
-    /// 确认后删除按钮，放在工具栏里的一份随之移除；删除失败时展示错误提示且保留选中项。
+    /// 确认后按确认弹窗冻结的按钮快照删除按钮，放在工具栏里的一份随之移除；删除失败时展示错误提示且保留选中项。
     ///
     /// - Parameter button: 要删除的按钮。
     private func delete(_ button: CustomToolbarButton) {
         deleting = nil
 
         do {
-            try store.remove(button.id)
+            try store.remove(button)
 
             if selection == button.id {
                 selection = nil

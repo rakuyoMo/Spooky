@@ -36,16 +36,16 @@ impl BranchArchivingEngine {
         now_unix_secs - *last >= Self::INTERVAL_SECS
     }
 
-    /// 记录指定仓库本次检查自动归档的时刻。
+    /// 记录指定仓库本次检查自动归档的时刻；在写锁内按单调不倒退语义仅在时间戳更新时写入。
     pub fn record_check(
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
         now_unix_secs: f64,
     ) {
-        persistence.set_double_dictionary_entry(
+        persistence.set_monotonic_max_double_dictionary_entry(
             Self::LAST_CHECK_KEY,
             &repository.display_path(),
-            Some(now_unix_secs),
+            now_unix_secs,
         );
     }
 
@@ -139,18 +139,18 @@ impl RemoteFetchTimesEngine {
         times.get(remote).copied()
     }
 
-    /// 记下指定远端开始获取的时间戳（Unix 秒）。
+    /// 记下指定远端开始获取的时间戳（Unix 秒）；在写锁内按单调不倒退语义仅在时间戳更新时写入。
     pub fn record(
         remote: &str,
         repository: &EngineRepositoryLocation,
         at_unix_secs: f64,
         persistence: &dyn PersistencePort,
     ) {
-        persistence.set_nested_double_dictionary_entry(
+        persistence.set_monotonic_max_nested_double_dictionary_entry(
             Self::KEY,
             &repository.display_path(),
             remote,
-            Some(at_unix_secs),
+            at_unix_secs,
         );
     }
 

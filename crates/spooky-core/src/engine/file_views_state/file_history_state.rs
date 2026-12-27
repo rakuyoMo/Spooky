@@ -36,6 +36,9 @@ struct FileHistoryInner {
     /// 时间线固定的 `HEAD` 提交哈希；`None` 表示空仓库或未打开。
     head: Option<String>,
 
+    /// 已成功加载并反映到 `commits` 的 `HEAD` 提交哈希，用于重载失败后回退 `head` 以允许重试。
+    loaded_head: Option<String>,
+
     /// 打开路径后是否已按 `HEAD` 确定树中存储路径。
     resolved_path: bool,
 
@@ -113,6 +116,7 @@ impl FileHistoryInner {
             persistence,
             path: None,
             head: None,
+            loaded_head: None,
             resolved_path: false,
             is_submodule: false,
             commits: CompactHistoryStore::new(),
@@ -336,6 +340,11 @@ impl FileHistoryStateEngine {
         };
 
         cancel_tokens(cancels);
+
+        if outcome.head_missing {
+            self.directory.close();
+        }
+
         self.emit(event_payload);
         Some(outcome)
     }
@@ -419,6 +428,11 @@ impl FileHistoryStateEngine {
         };
 
         cancel_tokens(cancels);
+
+        if outcome.head_missing {
+            self.directory.close();
+        }
+
         self.emit(event_payload);
         outcome
     }
@@ -603,6 +617,7 @@ impl FileHistoryStateEngine {
             };
 
             guard.path = Some(resolved_path.clone());
+            guard.loaded_head = Some(ticket.head.clone());
             guard.resolved_path = true;
 
             if let Some(is_sub) = submodule {
@@ -729,6 +744,14 @@ impl FileHistoryStateEngine {
 
             guard.is_loading = false;
             guard.is_refreshing_commits = false;
+
+            // 首屏重载失败时若当前 `head` 尚未加载成功，则回退到已加载的 `loaded_head` 以允许相同 `HEAD` 再次重试。
+            if guard.head.as_deref() == Some(ticket.head.as_str())
+                && guard.loaded_head.as_deref() != Some(ticket.head.as_str())
+            {
+                guard.head = guard.loaded_head.clone();
+            }
+
             guard.revision = guard.revision.saturating_add(1);
             (guard.revision, guard.commits.len())
         };
@@ -1510,6 +1533,7 @@ impl FileHistoryStateEngine {
             guard.targets.clear();
             guard.path = None;
             guard.head = None;
+            guard.loaded_head = None;
             guard.resolved_path = false;
             guard.is_submodule = false;
             guard.commits.clear();
@@ -1596,14 +1620,29 @@ fn prepare_reload_locked(
     };
 
     let Some(head) = guard.head.clone() else {
+        guard.generation = guard.generation.saturating_add(1);
+        guard.detail_request = generate_uuid_v4_upper();
+
+        if let Some(cancel) = guard.detail_cancel.take() {
+            cancels.push(cancel);
+        }
+
+        cancels.extend(guard.target_cancels.drain().map(|(_, cancel)| cancel));
+        guard.targets.clear();
+        guard.loaded_head = None;
         guard.commits.clear();
         guard.total_count = Some(0);
+        guard.has_more = false;
+        guard.diff = None;
+        guard.content = None;
+        guard.is_loading_detail = false;
+        guard.has_detail_failure = false;
         let selected_id_changed = guard.selected_id.take().is_some();
         guard.revision = guard.revision.saturating_add(1);
 
         let outcome = FileHistoryReloadPrepareOutcome {
             refreshing,
-            cleared: !refreshing,
+            cleared: true,
             no_target: false,
             head_missing: true,
             selected_id_changed,

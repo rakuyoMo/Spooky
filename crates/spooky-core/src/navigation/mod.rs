@@ -95,12 +95,24 @@ impl NavRepositoryLocation {
         }
     }
 
+    /// 判断路径是否为跨平台绝对本机路径（POSIX `/`、Windows 盘符或 UNC 共享路径）。
+    fn is_absolute_local_path(path: &str) -> bool {
+        path.starts_with('/')
+            || Self::has_drive_root(path)
+            || Self::has_backslash_drive_root(path)
+            || Self::is_unc_path(path)
+    }
+
     /// 解析显示路径；在 `legacy_posix` 模式下将单字母盘符加正斜杠（如 `b:/srv/app`）优先视作远端位置。
     pub fn parse_display_path(
         display_path: &str,
         kind: Option<LocationKind>,
         legacy_posix: bool,
     ) -> Option<Self> {
+        if display_path.bytes().any(|byte| byte < 0x20 || byte == 0x7F) {
+            return None;
+        }
+
         let looks_local = kind == Some(LocationKind::Local)
             || display_path.starts_with('/')
             || (kind.is_none()
@@ -109,7 +121,7 @@ impl NavRepositoryLocation {
                     || Self::is_unc_path(display_path)));
 
         if looks_local {
-            if kind == Some(LocationKind::Remote) || display_path.is_empty() {
+            if kind == Some(LocationKind::Remote) || !Self::is_absolute_local_path(display_path) {
                 return None;
             }
 
@@ -120,7 +132,7 @@ impl NavRepositoryLocation {
 
         let (host, path) = display_path.split_once(':')?;
 
-        if path.is_empty() || !is_connectable_host_alias(host) {
+        if !path.starts_with('/') || !is_connectable_host_alias(host) {
             return None;
         }
 
@@ -1313,21 +1325,25 @@ fn percent_decode_strict_cow(input: &str) -> Result<Cow<'_, str>, ()> {
     String::from_utf8(out).map(Cow::Owned).map_err(|_| ())
 }
 
-/// 仅校验查询串中的百分号序列合法性，不分配存储容器。
+/// 仅校验查询串中的百分号序列合法性并拒绝解码后的 NUL 及控制字符，不分配存储容器。
 fn validate_query_parameters(query: &str) -> Result<(), ()> {
     for part in query.split('&') {
         let Some((raw_key, raw_value)) = part.split_once('=') else {
             continue;
         };
 
-        let _ = percent_decode_strict_cow(raw_key)?;
-        let _ = percent_decode_strict_cow(raw_value)?;
+        let key = percent_decode_strict_cow(raw_key)?;
+        let value = percent_decode_strict_cow(raw_value)?;
+
+        if contains_control_character(&key) || contains_control_character(&value) {
+            return Err(());
+        }
     }
 
     Ok(())
 }
 
-/// 解析查询串中的全部 `key=value` 项为扁平 `Cow<str>` 对，忽略无 `=` 的空项并保留出现顺序。
+/// 解析查询串中的全部 `key=value` 项为扁平 `Cow<str>` 对，拒绝解码后的 NUL 及 ASCII 控制字符。
 fn parse_query_pairs(query: &str) -> Result<Vec<QueryPair<'_>>, ()> {
     let mut pairs = Vec::with_capacity(4);
 
@@ -1338,10 +1354,20 @@ fn parse_query_pairs(query: &str) -> Result<Vec<QueryPair<'_>>, ()> {
 
         let key = percent_decode_strict_cow(raw_key)?;
         let value = percent_decode_strict_cow(raw_value)?;
+
+        if contains_control_character(&key) || contains_control_character(&value) {
+            return Err(());
+        }
+
         pairs.push((key, value));
     }
 
     Ok(pairs)
+}
+
+/// 判断解码后的查询键值是否包含 NUL 或 ASCII 控制字符（`0x00–0x1F` 与 `0x7F`）。
+fn contains_control_character(value: &str) -> bool {
+    value.bytes().any(|byte| byte < 0x20 || byte == 0x7F)
 }
 
 /// 读取扁平查询对中指定键的第一个参数值切片（允许为空串）。

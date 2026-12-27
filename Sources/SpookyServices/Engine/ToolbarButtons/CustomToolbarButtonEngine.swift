@@ -106,25 +106,17 @@ public final class CustomToolbarButtonEngine {
     /// 删除按钮；持久化异常时抛出 ``StorageCollectionError``。
     @discardableResult
     public func remove(_ id: UUID) throws -> PersistenceDisposition {
-        receivedBusEvent = false
-
-        let disposition: FfiPersistenceDisposition
-
-        do {
-            disposition = try ffi.remove(id: id.uuidString)
-        } catch let error as FfiStorageCollectionError {
-            if !hasEventBus || !receivedBusEvent {
-                syncIfChanged()
-            }
-
-            throw EngineFFI.fromFFI(error)
+        try performWrite {
+            try ffi.remove(id: id.uuidString)
         }
+    }
 
-        if !hasEventBus || !receivedBusEvent {
-            syncAndNotify()
+    /// 基于确认删除时冻结的按钮快照执行删除；并发修改或已删时抛出 ``StorageCollectionError/conflict``。
+    @discardableResult
+    public func remove(_ expectedBase: CustomToolbarButton) throws -> PersistenceDisposition {
+        try performWrite {
+            try ffi.removeButton(expectedBase: EngineFFI.toFFI(expectedBase))
         }
-
-        return EngineFFI.fromFFI(disposition)
     }
 
     /// 从持久化端口重新加载按钮列表。

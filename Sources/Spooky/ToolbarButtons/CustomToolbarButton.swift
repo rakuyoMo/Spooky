@@ -105,16 +105,16 @@ final class CustomToolbarButtonStore {
     /// - Returns: 本次删除的持久化处置结果。
     @discardableResult
     func remove(_ id: UUID) throws -> PersistenceDisposition {
-        defer { buttons = core.buttons }
+        try performWrite { try core.remove(id) }
+    }
 
-        do {
-            let disposition = try core.remove(id)
-            onPersistenceDisposition?(disposition)
-            return disposition
-        } catch StorageCollectionError.conflict {
-            _ = core.reload()
-            throw StorageCollectionError.conflict
-        }
+    /// 基于确认弹窗冻结的按钮快照执行删除；并发修改或已删时抛出 ``StorageCollectionError/conflict``。
+    ///
+    /// - Parameter button: 确认删除时冻结的按钮快照。
+    /// - Returns: 本次删除的持久化处置结果。
+    @discardableResult
+    func remove(_ button: CustomToolbarButton) throws -> PersistenceDisposition {
+        try performWrite { try core.remove(button) }
     }
 
     /// 从持久化端口重新加载按钮列表。

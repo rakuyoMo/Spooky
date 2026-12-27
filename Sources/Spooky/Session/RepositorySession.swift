@@ -505,6 +505,10 @@ final class RepositorySession {
         }
     }
 
+    isolated deinit {
+        engineHandle.close()
+    }
+
 }
 
 // MARK: - Repository Display
@@ -631,15 +635,30 @@ extension RepositorySession {
 
     /// 退出前取消本窗口的全部任务并等待结束，本机子进程与远端操作随之回收。
     func shutdown() async {
-        let tasks = [writeTask, refreshTask, diffTask, contextTask, pollingTask, connectionTask, reconnectTask]
-            .compactMap { $0 }
-            + history.activeTasks
-            + stashes.activeTasks
-            + reflog.activeTasks
-            + submodules.activeTasks
-            + worktrees.activeTasks
-            + branchesReview.activeTasks
-            + pullRequests.activeTasks
+        let tasks = [
+            writeTask,
+            refreshTask,
+            diffTask,
+            contextTask,
+            configurationTask,
+            workingTreeFilesTask,
+            svnReadTask,
+            svnPlanTask,
+            commitResetTask,
+            commitProgressTask,
+            pollingTask,
+            connectionTask,
+            reconnectTask,
+            reconnectDelay,
+        ]
+        .compactMap { $0 }
+        + history.activeTasks
+        + stashes.activeTasks
+        + reflog.activeTasks
+        + submodules.activeTasks
+        + worktrees.activeTasks
+        + branchesReview.activeTasks
+        + pullRequests.activeTasks
         close()
 
         for task in tasks {
@@ -741,13 +760,11 @@ extension RepositorySession {
                 // 失败的类别在 reportWriteFailure 归类后记录，这里只记取消
                 if cancelled { Self.logger.info("写操作已取消：\(descriptor.logName, privacy: .public)") }
 
-                // 失败后排着的写操作不在失败后的状态上继续，断线中断的按断线取消；停掉的只停这一个
-                if !cancelled {
-                    if error is RemoteConnectionError {
-                        engine.writeQueue.disconnected(repository)
-                    } else {
-                        engine.writeQueue.failed(write)
-                    }
+                // 遇到远端连接中断或未确认取消时，无论任务是否已取消或代次是否变化，均须立即清空该仓排队写入。
+                if error is RemoteConnectionError {
+                    engine.writeQueue.disconnected(repository)
+                } else if !cancelled {
+                    engine.writeQueue.failed(write)
                 }
 
                 if let self, generation == request { reportFailure(error, cancelled) }

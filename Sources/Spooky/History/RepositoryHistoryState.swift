@@ -387,6 +387,7 @@ final class RepositoryHistoryState {
             changeTask,
             countTask,
             searchTask,
+            comparisonTask,
         ]
         .compactMap { $0 } + Array(diffTasks.values)
     }

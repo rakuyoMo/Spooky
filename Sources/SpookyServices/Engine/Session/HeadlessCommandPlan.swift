@@ -30,6 +30,9 @@ public enum HeadlessRepositoryCommandPlan: Sendable, Equatable, Hashable {
     /// 重命名远端分支。
     case renameRemoteBranch(remote: String)
 
+    /// Git SVN 远端同步操作（获取、更新、核对或发布）。
+    case svn(remote: String, transfer: ActivityTransfer, touchesWorkingCopy: Bool)
+
     /// 仅在本地执行。
     case localOnly(touchesWorkingCopy: Bool)
 
@@ -59,6 +62,13 @@ public enum HeadlessRepositoryCommandPlan: Sendable, Equatable, Hashable {
 
         case .renameRemoteBranch(let remote):
             .renameRemoteBranch(remote: remote)
+
+        case .svn(let remote, let transfer, let touchesWorkingCopy):
+            .svn(
+                remote: remote,
+                transfer: EngineFFI.toFFI(transfer),
+                touchesWorkingCopy: touchesWorkingCopy
+            )
 
         case .localOnly(let touchesWorkingCopy):
             .localOnly(touchesWorkingCopy: touchesWorkingCopy)

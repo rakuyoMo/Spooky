@@ -119,12 +119,29 @@ public final class UserProfilesEngine {
     /// 删除指定标识的身份档案并返回持久化处置状态；持久化异常时抛出 ``UserProfileSaveError``。
     @discardableResult
     public func delete(_ id: UserProfile.ID) throws -> PersistenceDisposition {
+        try performDelete {
+            try ffi.delete(id: id.uuidString)
+        }
+    }
+
+    /// 基于确认删除时冻结的身份档案快照执行删除；并发修改或已删时抛出 ``UserProfileSaveError/conflict``。
+    @discardableResult
+    public func delete(_ expectedBase: UserProfile) throws -> PersistenceDisposition {
+        try performDelete {
+            try ffi.deleteProfile(expectedBase: EngineFFI.toFFI(expectedBase))
+        }
+    }
+
+    /// 执行底层删除操作并在无事件总线或未收到总线事件时同步本地列表。
+    private func performDelete(
+        _ action: () throws -> FfiPersistenceDisposition
+    ) throws -> PersistenceDisposition {
         receivedBusEvent = false
 
         let disposition: FfiPersistenceDisposition
 
         do {
-            disposition = try ffi.delete(id: id.uuidString)
+            disposition = try action()
         } catch let error as FfiUserProfileError {
             if !hasEventBus || !receivedBusEvent {
                 syncIfChanged()

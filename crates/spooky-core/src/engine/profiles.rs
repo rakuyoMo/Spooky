@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
+use super::file_persistence::StorageBucket;
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
-    PendingProfileOp, PersistenceDisposition, PersistencePort, RawDataEntry,
-    StructuredCollectionOp, StructuredMutationDecision,
+    ActiveEngineWriteGuard, CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad,
+    EngineEventBus, PendingProfileOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    SettlementObserver, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::generate_uuid_v4_upper;
 
@@ -114,7 +115,10 @@ pub struct UserProfilesEngine {
     event_bus: Option<Arc<EngineEventBus>>,
 
     /// 受互斥锁保护的档案列表。
-    profiles: Mutex<Vec<UserProfile>>,
+    profiles: Arc<Mutex<Vec<UserProfile>>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl UserProfilesEngine {
@@ -131,10 +135,49 @@ impl UserProfilesEngine {
             DecodedLoad::Missing | DecodedLoad::Corrupted => Vec::new(),
         };
 
+        let profiles = Arc::new(Mutex::new(loaded));
+        let observer_profiles = Arc::clone(&profiles);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::UserProfiles)
+                || ActiveEngineWriteGuard::is_active(&observer_profiles)
+                || observer_persistence.has_pending_conflict(Self::KEY)
+            {
+                return;
+            }
+
+            let next = match Self::load_from(observer_persistence.as_ref()) {
+                DecodedLoad::Valid(records) => records,
+                DecodedLoad::Missing => Vec::new(),
+                DecodedLoad::Corrupted => return,
+            };
+
+            let changed = {
+                let mut guard = observer_profiles
+                    .lock()
+                    .expect("user profiles lock poisoned");
+
+                if *guard == next {
+                    false
+                } else {
+                    *guard = next;
+                    true
+                }
+            };
+
+            if changed && let Some(bus) = &observer_bus {
+                bus.emit(CoreEngineEvent::UserProfilesChanged);
+            }
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
+
         Self {
             persistence,
             event_bus,
-            profiles: Mutex::new(loaded),
+            profiles,
+            _settlement_observer: observer,
         }
     }
 
@@ -195,6 +238,7 @@ impl UserProfilesEngine {
 
         let (status, snapshot_changed) = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
+            let _write_guard = ActiveEngineWriteGuard::enter(&self.profiles);
 
             let status = self
                 .persistence
@@ -363,23 +407,47 @@ impl UserProfilesEngine {
         })
     }
 
-    /// 删除指定标识的身份档案；在存储写锁内基于最新列表移除，仅影响档案列表，不改仓库配置；
-    /// 损坏载荷严格返回 `Err(UserProfileError::CorruptedData)`，不修改内存也不广播事件。
+    /// 基于确认删除时冻结的身份档案快照执行删除；磁盘记录已被修改或移除时同步最新列表并返回 `Err(UserProfileError::Conflict)`。
+    pub fn delete_profile(
+        &self,
+        expected_base: &UserProfile,
+    ) -> Result<PersistenceDisposition, UserProfileError> {
+        self.delete_with_base(&expected_base.id, Some(expected_base.clone()))
+    }
+
+    /// 删除指定标识的身份档案；入锁前捕获本实例内存观察基准，在存储写锁内核对最新持久化列表后移除，
+    /// 若磁盘已被并发修改、删除或存在未见同 ID 记录则同步内存并返回 `Err(UserProfileError::Conflict)`。
     pub fn delete(&self, id: &str) -> Result<PersistenceDisposition, UserProfileError> {
+        let expected_base = {
+            let guard = self.profiles.lock().expect("user profiles lock poisoned");
+            guard
+                .iter()
+                .find(|item| item.id.eq_ignore_ascii_case(id))
+                .cloned()
+        };
+
+        self.delete_with_base(id, expected_base)
+    }
+
+    /// 在写锁内按观察基准核对并删除身份档案，保证直接删除与离线重放语义完全一致。
+    fn delete_with_base(
+        &self,
+        id: &str,
+        expected_base: Option<UserProfile>,
+    ) -> Result<PersistenceDisposition, UserProfileError> {
         let mut next_snapshot: Option<Vec<UserProfile>> = None;
         let mut serialization_failed = false;
+        let mut base_conflict = false;
 
         let (status, snapshot_changed) = {
             let mut guard = self.profiles.lock().expect("user profiles lock poisoned");
+            let _write_guard = ActiveEngineWriteGuard::enter(&self.profiles);
 
             let status = self
                 .persistence
                 .try_update_structured_data(Self::KEY, &mut |entry| {
                     let mut latest = match entry {
-                        RawDataEntry::Missing => {
-                            next_snapshot = Some(Vec::new());
-                            return StructuredMutationDecision::Unchanged;
-                        }
+                        RawDataEntry::Missing => Vec::new(),
 
                         RawDataEntry::Bytes(raw) => {
                             match serde_json::from_slice::<Vec<UserProfile>>(raw) {
@@ -393,15 +461,32 @@ impl UserProfilesEngine {
                         }
                     };
 
-                    let Some(pos) = latest
+                    let existing_pos = latest
                         .iter()
-                        .position(|item| item.id.eq_ignore_ascii_case(id))
-                    else {
-                        next_snapshot = Some(latest);
-                        return StructuredMutationDecision::Unchanged;
-                    };
+                        .position(|item| item.id.eq_ignore_ascii_case(id));
 
-                    let removed = latest.remove(pos);
+                    let removed = match (&expected_base, existing_pos) {
+                        (Some(base), Some(pos)) => {
+                            if latest[pos] != *base {
+                                base_conflict = true;
+                                next_snapshot = Some(latest);
+                                return StructuredMutationDecision::Unchanged;
+                            }
+
+                            latest.remove(pos)
+                        }
+
+                        (Some(_), None) | (None, Some(_)) => {
+                            base_conflict = true;
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+
+                        (None, None) => {
+                            next_snapshot = Some(latest);
+                            return StructuredMutationDecision::Unchanged;
+                        }
+                    };
 
                     let Ok(encoded) = serde_json::to_vec(&latest) else {
                         serialization_failed = true;
@@ -447,7 +532,7 @@ impl UserProfilesEngine {
             return Err(UserProfileError::CorruptedData);
         }
 
-        if status == DataUpdateStatus::Conflict {
+        if status == DataUpdateStatus::Conflict || base_conflict {
             if snapshot_changed {
                 self.emit_changed();
             }

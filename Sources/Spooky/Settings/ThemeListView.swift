@@ -141,6 +141,9 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
     /// 已经开始改名的新建请求，清空请求之前再次同步时不重复进入改名。
     private var handledRename: String?
 
+    /// 开始行内改名时冻结捕获的原主题快照，供提交改名时校验并发冲突。
+    private var renamingTheme: TextTheme?
+
     /// 建立与 SwiftUI 输入的绑定。
     init(_ parent: ThemeListView) {
         self.parent = parent
@@ -200,6 +203,7 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
             !parent.store.isPreset(parent.themes[table.selectedRow])
         else { return }
 
+        renamingTheme = parent.themes[table.selectedRow]
         table.editColumn(0, row: table.selectedRow, with: nil, select: true)
     }
 
@@ -268,6 +272,21 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         parent.store.select(parent.themes[table.selectedRow].id, dark: parent.dark)
     }
 
+    /// 用户点选文本框进入行内改名时冻结当前行的主题快照。
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        guard
+            let field = notification.object as? NSTextField,
+            let table,
+            parent.themes.indices.contains(table.row(for: field))
+        else { return }
+
+        let theme = parent.themes[table.row(for: field)]
+
+        if renamingTheme?.id != theme.id {
+            renamingTheme = theme
+        }
+    }
+
     /// 结束行内编辑时改名；名称为空、未变或被占用时恢复原名，被占用另行提示。
     ///
     /// 改名的是当前外观选中的主题，改名后明确记下这一选择：按名称回退的规则不会因为它改了名而换成别的主题。
@@ -276,12 +295,18 @@ final class ThemeListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
             let field = notification.object as? NSTextField,
             let table,
             parent.themes.indices.contains(table.row(for: field))
-        else { return }
+        else {
+            renamingTheme = nil
+            return
+        }
 
-        let identifier = parent.themes[table.row(for: field)].id
+        let current = parent.themes[table.row(for: field)]
+        let baseTheme = (renamingTheme?.id == current.id ? renamingTheme : nil) ?? current
+        renamingTheme = nil
+        let identifier = baseTheme.id
 
         do {
-            try parent.store.rename(identifier, to: field.stringValue)
+            try parent.store.rename(from: baseTheme, to: field.stringValue)
             parent.store.select(identifier, dark: parent.dark)
         } catch {
             let window = table.window

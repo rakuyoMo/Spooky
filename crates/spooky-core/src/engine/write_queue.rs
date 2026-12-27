@@ -1,6 +1,6 @@
 //! 跨窗口共享的无头仓库写队列状态机与纯 Rust 异步推进驱动。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -688,6 +688,12 @@ struct WriteQueueState {
 
     /// 供纯 Rust 异步驱动层使用的按条目 ID 索引的回调表。
     async_callbacks: HashMap<String, RustWriteTaskCallbacks>,
+
+    /// 正在同步执行 `start` 回调的条目 ID 集合，用于允许回调栈内同步调用 `resume` 而不误入 `AskingUser`。
+    starting_items: HashSet<String>,
+
+    /// 在 `start` 回调同步栈内已调用过 `resume` 的条目 ID 集合。
+    sync_resumed_items: HashSet<String>,
 }
 
 impl Default for WriteQueueState {
@@ -700,6 +706,8 @@ impl Default for WriteQueueState {
             closed: false,
             subscribers: HashMap::new(),
             async_callbacks: HashMap::new(),
+            starting_items: HashSet::new(),
+            sync_resumed_items: HashSet::new(),
         }
     }
 }
@@ -1325,6 +1333,15 @@ impl WriteQueueEngine {
 
     /// 轮到时在询问用户的写操作获得确认后转为执行中；已被取消、取代或已在执行时返回 `false`。
     pub fn resume(&self, location: &EngineRepositoryLocation, item_id: &str) -> bool {
+        {
+            let mut guard = self.state.lock().expect("write queue lock poisoned");
+
+            if guard.starting_items.contains(item_id) {
+                guard.sync_resumed_items.insert(item_id.to_owned());
+                return true;
+            }
+        }
+
         self.transition_current_phase(
             location,
             0,
@@ -2191,9 +2208,21 @@ impl WriteQueueEngine {
         }
 
         if self.begin(spec.clone()) {
+            {
+                let mut guard = self.state.lock().expect("write queue lock poisoned");
+                guard.starting_items.insert(item_id.clone());
+                guard.sync_resumed_items.remove(&item_id);
+            }
+
             let started = start_fn.as_ref().is_none_or(|func| func(&item_id));
 
-            if !started {
+            let was_sync_resumed = {
+                let mut guard = self.state.lock().expect("write queue lock poisoned");
+                guard.starting_items.remove(&item_id);
+                guard.sync_resumed_items.remove(&item_id)
+            };
+
+            if !started && !was_sync_resumed {
                 self.hold_turn_for_prompt(&location, &item_id);
             }
 
@@ -2398,12 +2427,24 @@ async fn drive_advance_loop(
             available,
         ) {
             TurnResolution::StartExecuting => {
+                {
+                    let mut guard = engine.state.lock().expect("write queue lock poisoned");
+                    guard.starting_items.insert(ticket.next_id.clone());
+                    guard.sync_resumed_items.remove(&ticket.next_id);
+                }
+
                 let started = latest_callbacks
                     .as_ref()
                     .and_then(|cb| cb.start.as_ref())
                     .is_none_or(|func| func(&ticket.next_id));
 
-                if !started {
+                let was_sync_resumed = {
+                    let mut guard = engine.state.lock().expect("write queue lock poisoned");
+                    guard.starting_items.remove(&ticket.next_id);
+                    guard.sync_resumed_items.remove(&ticket.next_id)
+                };
+
+                if !started && !was_sync_resumed {
                     engine.hold_turn_for_prompt(&ticket.location, &ticket.next_id);
                 }
 

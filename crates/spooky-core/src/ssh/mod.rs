@@ -467,7 +467,7 @@ pub struct RemoteHostEnvironment {
 }
 
 /// 写操作期间断线重连后采集到的远端仓库恢复快照。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RemoteRecoverySnapshot {
     /// `git status --porcelain=v2 -z --branch` 原始输出字节。
     pub raw_status_porcelain_v2: Vec<u8>,
@@ -481,8 +481,11 @@ pub struct RemoteRecoverySnapshot {
     /// 仓库是否正处于变基状态。
     pub rebasing: bool,
 
-    /// 核对完成时的 Unix 时间戳（秒）。
+    /// 核对完成时的 Unix 时间戳（整数秒）。
     pub checked_at_unix_secs: i64,
+
+    /// 核对完成时的 Unix 时间戳（含亚秒小数精度）。
+    pub checked_at_unix_secs_f64: f64,
 
     /// 远端跟踪引用列表，每项为 `(refname, object_id)`。
     pub remote_references: Vec<(String, String)>,

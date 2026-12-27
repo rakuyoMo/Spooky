@@ -633,13 +633,60 @@ impl GitRunner {
         Ok(output)
     }
 
-    /// 以流式模式执行命令并实时将标准输出写入目标文件；任何失败、写盘错误或取消均先关闭句柄再清理半截文件。
+    /// 以流式模式执行命令并实时将标准输出写入目标文件；任何失败、写盘错误、取消或提前 drop 均立即中止命令并清理半截文件。
     pub async fn stream_to_file(
         &self,
         arguments: &[String],
         destination: &Path,
         cancel: CancelToken,
     ) -> Result<(), GitExecutionError> {
+        /// 流式落盘 RAII 清理守卫：提前 drop 或出错时中止桥接任务、关闭句柄并清理半截目标文件。
+        struct StreamToFileGuard {
+            /// 监听外部取消并转发至内部合并令牌的桥接任务。
+            cancel_bridge: Option<tokio::task::JoinHandle<()>>,
+
+            /// 内部合并取消令牌，提前 drop 时主动取消在途命令。
+            combined_cancel: CancelToken,
+
+            /// 目标文件写入接收器。
+            sink: Arc<FileStreamSink>,
+
+            /// 目标本地文件路径。
+            destination: std::path::PathBuf,
+
+            /// 析构时是否删除尚未确认成功落盘的目标文件。
+            remove_file_on_drop: bool,
+        }
+
+        impl StreamToFileGuard {
+            /// 正常收尾前停止取消桥接任务。
+            async fn stop_bridge(&mut self) {
+                if let Some(handle) = self.cancel_bridge.take() {
+                    handle.abort();
+                    let _ = handle.await;
+                }
+            }
+
+            /// 落盘成功后解除析构删档武装。
+            fn disarm(&mut self) {
+                self.remove_file_on_drop = false;
+            }
+        }
+
+        impl Drop for StreamToFileGuard {
+            fn drop(&mut self) {
+                if let Some(handle) = self.cancel_bridge.take() {
+                    handle.abort();
+                }
+
+                if self.remove_file_on_drop {
+                    self.combined_cancel.cancel();
+                    let _ = self.sink.close_and_take_error();
+                    let _ = std::fs::remove_file(&self.destination);
+                }
+            }
+        }
+
         if cancel.is_cancelled() {
             self.log_queue_cancellation(arguments);
             return Err(GitExecutionError::Git(GitError::cancelled(arguments)));
@@ -659,7 +706,22 @@ impl GitRunner {
             })
         })?;
 
-        let sink = Arc::new(FileStreamSink::new(file));
+        let combined_cancel = CancelToken::new();
+        let bridge_cancel = combined_cancel.clone();
+        let caller_cancel = cancel.clone();
+        let cancel_bridge = tokio::spawn(async move {
+            caller_cancel.cancelled().await;
+            bridge_cancel.cancel();
+        });
+
+        let sink = Arc::new(FileStreamSink::new(file, combined_cancel.clone()));
+        let mut guard = StreamToFileGuard {
+            cancel_bridge: Some(cancel_bridge),
+            combined_cancel: combined_cancel.clone(),
+            sink: Arc::clone(&sink),
+            destination: destination.to_path_buf(),
+            remove_file_on_drop: true,
+        };
 
         let options = GitExecutionOptions {
             output_mode: OutputMode::Streamed,
@@ -672,29 +734,47 @@ impl GitRunner {
                 None,
                 &options,
                 Some(Arc::clone(&sink) as Arc<dyn GitOperationSink>),
-                cancel,
+                combined_cancel,
             )
             .await;
 
+        guard.stop_bridge().await;
         let write_failure = sink.close_and_take_error();
+
+        if let Some(diagnostic) = write_failure {
+            let _ = std::fs::remove_file(destination);
+            guard.disarm();
+
+            if cancel.is_cancelled() {
+                return Err(GitExecutionError::Git(GitError::cancelled(arguments)));
+            }
+
+            let partial = match exec_result {
+                Ok(cmd_result) => cmd_result,
+
+                Err(GitExecutionError::Git(err)) => err.result,
+
+                Err(GitExecutionError::Ssh(_)) => {
+                    GitCommandResult::new(arguments.to_vec(), Vec::new(), Vec::new(), None, false)
+                }
+            };
+
+            return Err(GitExecutionError::Git(GitError {
+                result: partial,
+                kind: GitErrorKind::ProcessIoFailed,
+                diagnostic: Some(diagnostic),
+            }));
+        }
 
         match exec_result {
             Err(err) => {
                 let _ = std::fs::remove_file(destination);
+                guard.disarm();
                 Err(err)
             }
 
-            Ok(cmd_result) => {
-                if let Some(diagnostic) = write_failure {
-                    let _ = std::fs::remove_file(destination);
-
-                    return Err(GitExecutionError::Git(GitError {
-                        result: cmd_result,
-                        kind: GitErrorKind::ProcessIoFailed,
-                        diagnostic: Some(diagnostic),
-                    }));
-                }
-
+            Ok(_) => {
+                guard.disarm();
                 Ok(())
             }
         }
@@ -1129,17 +1209,21 @@ impl ProcessOutputSink for RedactingLocalSink {
     }
 }
 
-/// 流式落盘写入器：只接收标准输出写入目标文件，记录首个 I/O 错误并在结束时显式关闭文件句柄。
+/// 流式落盘写入器：只接收标准输出写入目标文件，遇 I/O 错误立即取消在途命令并在结束时显式关闭句柄。
 struct FileStreamSink {
     /// 打开中的文件句柄与首个写盘错误信息。
     state: Mutex<(Option<File>, Option<String>)>,
+
+    /// 写盘出错时用于立即中止在途命令的内部取消令牌。
+    abort_token: CancelToken,
 }
 
 impl FileStreamSink {
-    /// 使用已创建的可写文件初始化流式写入器。
-    fn new(file: File) -> Self {
+    /// 使用已创建的可写文件与取消令牌初始化流式写入器。
+    fn new(file: File, abort_token: CancelToken) -> Self {
         Self {
             state: Mutex::new((Some(file), None)),
+            abort_token,
         }
     }
 
@@ -1166,16 +1250,25 @@ impl GitOperationSink for FileStreamSink {
             return;
         };
 
-        let mut guard = lock_mutex(&self.state);
+        let failed = {
+            let mut guard = lock_mutex(&self.state);
 
-        if guard.1.is_some() {
-            return;
-        }
+            if guard.1.is_some() {
+                return;
+            }
 
-        if let Some(file) = guard.0.as_mut()
-            && let Err(err) = file.write_all(&bytes)
-        {
-            guard.1 = Some(err.to_string());
+            if let Some(file) = guard.0.as_mut()
+                && let Err(err) = file.write_all(&bytes)
+            {
+                guard.1 = Some(err.to_string());
+                true
+            } else {
+                false
+            }
+        };
+
+        if failed {
+            self.abort_token.cancel();
         }
     }
 }

@@ -1,11 +1,13 @@
 //! SSH 配置文件（`~/.ssh/config`）的逐行解析、主机别名增删改、原子读写与状态管理。
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use unicode_general_category::{GeneralCategory, get_general_category};
 
@@ -22,6 +24,19 @@ const MAX_SYMLINK_HOPS: usize = 40;
 
 /// 生成原子写入临时文件时的最大重试次数。
 const MAX_TEMP_FILE_ATTEMPTS: usize = 16;
+
+/// SSH 配置文件所在目录的跨实例写锁文件名。
+const SSH_CONFIG_LOCK_FILE_NAME: &str = ".spooky-ssh-config.lock";
+
+/// 带原文基准校验的 SSH 配置文件原子写出结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SshConfigWriteOutcome {
+    /// 目标文件在锁内校验与预期原文一致，并已原子写出新内容。
+    Written,
+
+    /// 目标文件在锁内已被外部修改，返回最新读回的配置文件内容。
+    Changed(SshConfigFile),
+}
 
 /// SSH 配置文件中一条配置行的单个参数：去掉引号与转义后的值，以及它在原行中的 UTF-8 字节范围。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -428,7 +443,37 @@ impl SshConfigFile {
     /// 原子写出配置到指定路径：解析符号链接至最终目标，按需创建 `0o700` 父目录并写入同卷临时文件后替换。
     pub fn write_to_path(&self, path: &Path) -> Result<(), SshConfigIoError> {
         let target = resolve_target_path(path)?;
-        let existing_mode = read_existing_mode(&target)?;
+        self.write_resolved_target(&target)
+    }
+
+    /// 在目标父目录排他锁保护下复核当前磁盘全文与 `expected_text` 一致后再原子替换，消除检查与写盘之间的并发覆盖窗口。
+    pub fn write_to_path_if_unchanged(
+        &self,
+        path: &Path,
+        expected_text: &str,
+    ) -> Result<SshConfigWriteOutcome, SshConfigIoError> {
+        let target = resolve_target_path(path)?;
+
+        let parent = target
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+
+        with_ssh_config_dir_lock(parent, || {
+            let current = Self::read_from_path(&target)?;
+
+            if current.text() != expected_text {
+                return Ok(SshConfigWriteOutcome::Changed(current));
+            }
+
+            self.write_resolved_target(&target)?;
+            Ok(SshConfigWriteOutcome::Written)
+        })?
+    }
+
+    /// 将配置原子写出到已解析符号链接的最终目标路径。
+    fn write_resolved_target(&self, target: &Path) -> Result<(), SshConfigIoError> {
+        let existing_mode = read_existing_mode(target)?;
 
         if let Some(parent) = target.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             create_missing_parent_dirs(parent)?;
@@ -451,7 +496,7 @@ impl SshConfigFile {
         drop(temp_file);
 
         apply_target_permissions(guard.path(), existing_mode)?;
-        fs::rename(guard.path(), &target).map_err(sanitize_io_error)?;
+        fs::rename(guard.path(), target).map_err(sanitize_io_error)?;
 
         guard.disarm();
         Ok(())
@@ -557,13 +602,21 @@ impl SshHostsState {
         true
     }
 
-    /// 将编辑后的配置原子写入磁盘；成功时更新内存快照并清空失败状态，失败时保留原快照。
+    /// 在目标父目录排他锁内复核原文基准后将编辑后的配置原子写入磁盘；
+    /// 磁盘已被并发修改时同步最新快照、取消选中并记录 `Changed`，写入失败时保留原快照。
     pub fn commit_write(&mut self, edited: SshConfigFile) -> bool {
-        match edited.write_to_path(&self.path) {
-            Ok(()) => {
+        match edited.write_to_path_if_unchanged(&self.path, self.file.text()) {
+            Ok(SshConfigWriteOutcome::Written) => {
                 self.file = edited;
                 self.failure = None;
                 true
+            }
+
+            Ok(SshConfigWriteOutcome::Changed(current)) => {
+                self.file = current;
+                self.selection = None;
+                self.failure = Some(SshHostsFailure::Changed);
+                false
             }
 
             Err(err) => {
@@ -1218,6 +1271,68 @@ fn apply_target_permissions(
     _existing_mode: Option<u32>,
 ) -> Result<(), SshConfigIoError> {
     Ok(())
+}
+
+/// 进程内按规范目录路径索引的 SSH 配置目录互斥锁表。
+fn ssh_config_dir_locks() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 在目标父目录的进程内互斥锁与 OS 排他文件锁保护下执行 SSH 配置复核与原子替换。
+fn with_ssh_config_dir_lock<T>(
+    parent: &Path,
+    action: impl FnOnce() -> T,
+) -> Result<T, SshConfigIoError> {
+    if !parent.as_os_str().is_empty() {
+        create_missing_parent_dirs(parent)?;
+    }
+
+    let canonical = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+
+    let dir_mutex = {
+        let mut table = ssh_config_dir_locks()
+            .lock()
+            .expect("ssh config dir lock table poisoned");
+
+        if let Some(existing) = table.get(&canonical).and_then(Weak::upgrade) {
+            existing
+        } else {
+            table.retain(|_, weak| weak.strong_count() > 0);
+            let created = Arc::new(Mutex::new(()));
+            table.insert(canonical, Arc::downgrade(&created));
+            created
+        }
+    };
+
+    let _process_guard = dir_mutex
+        .lock()
+        .expect("ssh config dir process lock poisoned");
+
+    let lock_path = parent.join(SSH_CONFIG_LOCK_FILE_NAME);
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    let lock_file = options.open(&lock_path).map_err(sanitize_io_error)?;
+    lock_file.lock().map_err(sanitize_io_error)?;
+
+    // 析构守卫确保先释放 OS 文件锁，再释放进程内互斥锁。
+    struct FileUnlockGuard(File);
+
+    impl Drop for FileUnlockGuard {
+        fn drop(&mut self) {
+            let _ = self.0.unlock();
+        }
+    }
+
+    let _file_guard = FileUnlockGuard(lock_file);
+    Ok(action())
 }
 
 #[cfg(test)]

@@ -603,7 +603,7 @@ impl HistoryStateEngine {
         }
     }
 
-    /// 在主线程同步处理单文件补丁失败或取消；刷新已有缓存时静默保留旧补丁。
+    /// 在主线程同步处理单文件补丁失败或取消；刷新已有缓存时静默保留旧补丁，且已失效或已被取代的票据不得误删新请求的 `loading_paths`。
     pub fn fail_diff_read(
         &self,
         ticket: &HistoryDiffTicket,
@@ -611,11 +611,12 @@ impl HistoryStateEngine {
     ) -> HistoryDiffFailOutcome {
         let mut guard = self.inner.lock().expect("history engine lock poisoned");
 
-        if guard
+        let was_active = guard
             .diff_cancels
             .get(&ticket.file.path)
-            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel))
-        {
+            .is_some_and(|active| Arc::ptr_eq(active, &ticket.cancel));
+
+        if was_active {
             guard.diff_cancels.remove(&ticket.file.path);
         }
 
@@ -624,7 +625,7 @@ impl HistoryStateEngine {
             && guard.diff_generation == ticket.diff_generation
             && selected_commit_id_locked(&guard).as_deref() == Some(ticket.commit_id.as_str());
 
-        if !same_target {
+        if !same_target || !was_active {
             return HistoryDiffFailOutcome {
                 applied: false,
                 should_report: false,
@@ -632,7 +633,11 @@ impl HistoryStateEngine {
             };
         }
 
-        let loading_removed = guard.loading_paths.remove(&ticket.file.path);
+        let loading_removed = if ticket.refreshing {
+            false
+        } else {
+            guard.loading_paths.remove(&ticket.file.path)
+        };
 
         if cancelled || ticket.cancel.is_cancelled() {
             return HistoryDiffFailOutcome {

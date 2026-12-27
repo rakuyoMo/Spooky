@@ -19,6 +19,7 @@ use crate::stash::StashEntry;
 use crate::submodules::{Submodule, SubmoduleProblem, SubmoduleState, SubmoduleSummary};
 use crate::sync::SyncStep;
 
+use super::file_persistence::wire::with_storage_dir_lock;
 use super::ports::{CoreEngineEvent, EngineEventBus};
 use super::wire::{
     EngineRepositoryLocation, atomic_write_file, generate_uuid_v4_upper, serde_apple_date,
@@ -639,22 +640,47 @@ impl ActivityBaselineArchive {
         self.directory.join(format!("{name}.json"))
     }
 
-    /// 原子写入仓库的全部基准映射（失败静默忽略）。
+    /// 在归档目录排他锁内重读并合并磁盘已有其他清单分组后原子写入仓库基准（失败静默忽略）。
     pub fn save(
         &self,
         inventories: &HashMap<ActivityInventory, HashMap<String, String>>,
         repository: &EngineRepositoryLocation,
     ) {
-        let baseline = SavedBaseline {
-            repository: repository.clone(),
-            inventories: inventories.clone(),
-        };
+        let path = self.file_path(repository);
 
-        let Ok(bytes) = serde_json::to_vec(&baseline) else {
-            return;
-        };
+        // 当目录为应用支持目录下的 `Baselines` 子目录时复用上级目录锁，既与同目录并发写互斥，
+        // 又与 `FilePersistence::clear_all` 的归档清理串行化，且不在 `Baselines/` 内遗留锁文件。
+        let lock_dir = self
+            .directory
+            .file_name()
+            .filter(|name| *name == "Baselines")
+            .and_then(|_| self.directory.parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(&self.directory);
 
-        let _ = atomic_write_file(&self.file_path(repository), &bytes, false);
+        let _ = with_storage_dir_lock(lock_dir, || {
+            let mut merged = fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<SavedBaseline>(&bytes).ok())
+                .filter(|existing| &existing.repository == repository)
+                .map(|existing| existing.inventories)
+                .unwrap_or_default();
+
+            for (kind, entries) in inventories {
+                merged.insert(*kind, entries.clone());
+            }
+
+            let baseline = SavedBaseline {
+                repository: repository.clone(),
+                inventories: merged,
+            };
+
+            let Ok(bytes) = serde_json::to_vec(&baseline) else {
+                return;
+            };
+
+            let _ = atomic_write_file(&path, &bytes, false);
+        });
     }
 
     /// 读回仓库的全部基准；文件缺失、损坏或仓库身份不匹配时返回空映射。

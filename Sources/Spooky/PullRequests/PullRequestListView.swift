@@ -367,6 +367,10 @@ private struct PullRequestAccountChoice: View {
     @State
     private var saveError: String?
 
+    /// 视图出现时冻结的该远端原关联观察基准，防止并发改写被静默覆盖。
+    @State
+    private var expectedBase: PullRequestAssociation?
+
     /// 说明的空状态，按钮行的位置上是账号下拉与下方的确认按钮；列表栏窄，两者上下排。
     var body: some View {
         EmptyStateView(
@@ -395,7 +399,13 @@ private struct PullRequestAccountChoice: View {
                 }
             }
         }
-        .onAppear { selection = accounts.first?.id }
+        .onAppear {
+            selection = accounts.first?.id
+
+            if let url = session.pullRequests.remoteURL {
+                expectedBase = PullRequestAssociations.load(from: session.engine.persistence)[url]
+            }
+        }
         .onChange(of: selection) { saveError = nil }
     }
 
@@ -408,6 +418,7 @@ private struct PullRequestAccountChoice: View {
         do {
             _ = try PullRequestAssociations.set(
                 PullRequestAssociation(account: selection),
+                basedOn: expectedBase,
                 for: url,
                 in: session.engine.persistence
             )
@@ -417,8 +428,9 @@ private struct PullRequestAccountChoice: View {
             session.reloadPullRequests()
         } catch {
             if case StorageCollectionError.conflict = error {
-                // 冲突说明将交由本次界面展示，消费旧离线冲突队列并刷新凭据作用域以便用户确认后再次提交成功。
+                // 冲突说明将交由本次界面展示，消费旧离线冲突队列并刷新观察基准与凭据作用域以便用户确认后再次提交成功。
                 (session.engine.persistence as? FilePersistenceStore)?.clearPending(forKey: PullRequestAssociations.key)
+                expectedBase = PullRequestAssociations.load(from: session.engine.persistence)[url]
                 session.engine.credentials.reload()
             }
 

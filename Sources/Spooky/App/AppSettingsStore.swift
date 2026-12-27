@@ -59,10 +59,14 @@ final class AppSettingsStore {
         }
     }
 
-    /// 从底层存储重新加载配置快照并递增修订号以驱动全部观察者刷新。
+    /// 从底层存储重新加载配置快照并递增修订号以驱动全部观察者刷新（若订阅回调已递增则不重复递增）。
     func reload() {
+        let before = revision
         current = settings.reload()
-        revision &+= 1
+
+        if revision == before {
+            revision &+= 1
+        }
     }
 
     /// 生成指定可写属性的 SwiftUI `Binding`。
@@ -95,9 +99,15 @@ final class AppSettingsStore {
 
     // MARK: 内部辅助
 
-    /// 写入核心配置后同步最新快照与修订号。
+    /// 写入核心配置后同步最新快照与修订号；若 `settings` 订阅回调已同步过最新快照则不二次递增修订号。
     package func syncSnapshot() {
-        current = settings.current
+        let latest = settings.current
+
+        guard latest != current else {
+            return
+        }
+
+        current = latest
         revision &+= 1
     }
 

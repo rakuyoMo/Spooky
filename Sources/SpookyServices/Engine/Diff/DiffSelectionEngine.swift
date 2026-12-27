@@ -180,12 +180,46 @@ public final class DiffLineSelectionCore {
         onPublish?([])
     }
 
-    /// 由存储引擎同步对齐复用后 `end()` 产生的发布计数更新。
-    package func applyReconciledEndFromStore() {
-        guard publishedCount != selected.count else { return }
+    /// 由存储引擎同步对齐复用后的状态；当块内容为空时清空本地行映射与选区缓存，避免残留旧状态。
+    package func applyReconciledFromStore(isEmpty: Bool) {
+        if isEmpty {
+            let hadState = !rows.isEmpty || !selected.isEmpty || publishedCount != 0 || anchor != nil
 
-        publishedCount = selected.count
+            guard hadState else { return }
+
+            rows = []
+            selected = []
+            publishedCount = 0
+            anchor = nil
+            onChange?()
+            onPublish?([])
+            return
+        }
+
+        let snap = ffi.snapshot()
+        let nextSelected = Set(snap.selected.map(Int.init))
+        let nextPublishedCount = Int(snap.publishedCount)
+        let nextAnchor = snap.anchor.map(Int.init)
+        let nextActive = snap.isActive
+
+        let selectionChanged = selected != nextSelected
+        let stateChanged =
+            selectionChanged
+                || publishedCount != nextPublishedCount
+                || anchor != nextAnchor
+                || isActive != nextActive
+
+        guard stateChanged else { return }
+
+        selected = nextSelected
+        publishedCount = nextPublishedCount
+        anchor = nextAnchor
+        isActive = nextActive
         onChange?()
+
+        if selectionChanged {
+            onPublish?(selected)
+        }
     }
 
     /// 同步 Rust 返回的选区快照到本地缓存字段。
@@ -327,8 +361,20 @@ public final class DiffSelectionStoreCore {
         let active = Self.unpackActiveIndex(result.activePacked)
         addressToModelID = active
 
-        for modelID in Set(active.values) where knownIDSet.contains(modelID) {
-            modelsByID[modelID]?.applyReconciledEndFromStore()
+        var emptyHunkAddresses: Set<DiffHunkAddress> = []
+
+        if let files = diff?.files {
+            for file in files {
+                for hunk in file.hunks where hunk.combinedRanges == nil && hunk.lines.isEmpty {
+                    emptyHunkAddresses.insert(DiffHunkAddress(fileID: file.id, hunkID: hunk.id))
+                }
+            }
+        }
+
+        var syncedModelIDs: Set<UInt64> = []
+
+        for (address, modelID) in active where knownIDSet.contains(modelID) && syncedModelIDs.insert(modelID).inserted {
+            modelsByID[modelID]?.applyReconciledFromStore(isEmpty: emptyHunkAddresses.contains(address))
         }
     }
 

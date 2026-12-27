@@ -889,6 +889,11 @@ impl PullRequestConversationStateEngine {
                 .inner
                 .lock()
                 .expect("conversation engine lock poisoned");
+
+            if outer_cancel.is_cancelled() {
+                return;
+            }
+
             guard.generation = guard.generation.saturating_add(1);
             let next_cancel = Arc::new(CancelToken::new());
             let old = guard.cancel.replace(Arc::clone(&next_cancel));

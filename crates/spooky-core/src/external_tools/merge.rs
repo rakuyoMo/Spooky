@@ -107,7 +107,7 @@ pub async fn prepare_merge(
     };
 
     let runner = cache.runner();
-    let absolute = join_repo_path(runner.location().path(), path, runner.is_remote());
+    let absolute = join_repo_path(runner.location().path(), path, runner.is_remote())?;
     let base_version = super::FileVersion::Blob(stages.base.clone());
     let child_cancel = CancelToken::new();
     let mut parent_cancelled = cancel.is_cancelled();
@@ -253,7 +253,7 @@ pub async fn apply_merge_result(
     let tx = runner.begin_write_transaction(cancel.clone()).await?;
     let scoped = tx.runner();
     let files_service = RepositoryFiles::new(scoped.clone());
-    let absolute = join_repo_path(scoped.location().path(), &files.path, scoped.is_remote());
+    let absolute = join_repo_path(scoped.location().path(), &files.path, scoped.is_remote())?;
 
     let entries = files_service
         .read(std::slice::from_ref(&absolute), cancel.clone())

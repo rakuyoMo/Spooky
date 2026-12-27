@@ -222,6 +222,12 @@ final class RepositoryWriteQueue {
         return refreshFastCache(for: location).isIdle
     }
 
+    /// 指定写操作是否仍处于队列活跃表中（含执行中、等待中与询问中）。
+    func contains(_ write: RepositoryWrite) -> Bool {
+        _ = revision
+        return core.contains(write.item)
+    }
+
     /// 仓库有用户发起的写操作在执行或排队；只有后台写操作在执行时为假。
     func hasUserWrite(in location: RepositoryLocation) -> Bool {
         _ = revision

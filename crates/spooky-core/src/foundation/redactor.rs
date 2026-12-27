@@ -80,41 +80,29 @@ fn redact_url_credentials(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// 从 `://` 之后扫描 `[^/\s:@]+:[^/\s@]+@`，返回 `@` 的相对偏移及是否包含合法冒号分隔。
+/// 从 `://` 之后定位 authority 段内最后一个 `@`，完整覆盖含 `@` 的密码并校验非空 `user:pass` 结构。
 fn scan_url_credentials(slice: &str) -> Option<(usize, bool)> {
-    let mut colon_seen = false;
-    let mut user_len = 0;
-    let mut pass_len = 0;
-
-    for (idx, ch) in slice.char_indices() {
-        if ch == '/' || ch.is_whitespace() {
-            return None;
-        }
-
-        if ch == '@' {
-            return Some((idx, colon_seen && user_len > 0 && pass_len > 0));
-        }
-
-        if ch == ':' && !colon_seen {
-            if user_len == 0 {
-                return None;
+    let authority_end = slice
+        .char_indices()
+        .find_map(|(idx, ch)| {
+            if matches!(ch, '/' | '?' | '#') || ch.is_whitespace() {
+                Some(idx)
+            } else {
+                None
             }
+        })
+        .unwrap_or(slice.len());
 
-            colon_seen = true;
-            continue;
-        }
+    let authority = &slice[..authority_end];
+    let at_pos = authority.rfind('@')?;
+    let userinfo = &authority[..at_pos];
+    let colon_pos = userinfo.find(':')?;
 
-        if colon_seen {
-            pass_len += 1;
-        } else {
-            user_len += 1;
-        }
-    }
-
-    None
+    let valid = colon_pos > 0 && colon_pos + 1 < userinfo.len();
+    Some((at_pos, valid))
 }
 
-/// 将 `\bgh[pousr]_[A-Za-z0-9]{20,}\b` 形式的 GitHub 令牌替换为 `<token>`。
+/// 将 `\bgh[pousr]_[A-Za-z0-9]{20,}\b` 与 `\bgithub_pat_[A-Za-z0-9_]{20,}\b` 形式的 GitHub 令牌替换为 `<token>`。
 fn redact_github_tokens(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let mut out: Option<String> = None;
@@ -122,28 +110,55 @@ fn redact_github_tokens(text: &str) -> Cow<'_, str> {
     let mut idx = 0;
 
     while idx + 24 <= bytes.len() {
-        if bytes[idx] == b'g'
-            && bytes[idx + 1] == b'h'
-            && matches!(bytes[idx + 2], b'p' | b'o' | b'u' | b's' | b'r')
-            && bytes[idx + 3] == b'_'
-            && (idx == 0 || !is_word_char_before(text, idx))
-        {
-            let mut end = idx + 4;
+        let matched_end = if bytes[idx] == b'g' && (idx == 0 || !is_word_char_before(text, idx)) {
+            if text[idx..].starts_with("github_pat_") {
+                let body_start = idx + "github_pat_".len();
+                let mut end = body_start;
 
-            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
-                end += 1;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+
+                let at_word_end = end == bytes.len() || !is_word_char_at(text, end);
+
+                if end >= body_start + 20 && at_word_end {
+                    Some(end)
+                } else {
+                    None
+                }
+            } else if bytes[idx + 1] == b'h'
+                && matches!(bytes[idx + 2], b'p' | b'o' | b'u' | b's' | b'r')
+                && bytes[idx + 3] == b'_'
+            {
+                let mut end = idx + 4;
+
+                while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                    end += 1;
+                }
+
+                let at_word_end = end == bytes.len() || !is_word_char_at(text, end);
+
+                if end - (idx + 4) >= 20 && at_word_end {
+                    Some(end)
+                } else {
+                    None
+                }
+            } else {
+                None
             }
+        } else {
+            None
+        };
 
-            let at_word_end = end == bytes.len() || !is_word_char_at(text, end);
-
-            if end - (idx + 4) >= 20 && at_word_end {
-                let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
-                buf.push_str(&text[cursor..idx]);
-                buf.push_str("<token>");
-                cursor = end;
-                idx = end;
-                continue;
-            }
+        if let Some(end) = matched_end {
+            let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
+            buf.push_str(&text[cursor..idx]);
+            buf.push_str("<token>");
+            cursor = end;
+            idx = end;
+            continue;
         }
 
         idx += next_char_len(text, idx);
@@ -159,7 +174,7 @@ fn redact_github_tokens(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// 将 `\bglpat-[A-Za-z0-9_\-]{20,}\b` 形式的 GitLab 令牌替换为 `<token>`，按词边界回溯贪婪 `-`。
+/// 将 `\b(glpat|gloas)-[A-Za-z0-9_\-]{20,}\b` 形式的 GitLab 令牌替换为 `<token>`，按词边界回溯贪婪 `-`。
 fn redact_gitlab_tokens(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let mut out: Option<String> = None;
@@ -168,7 +183,7 @@ fn redact_gitlab_tokens(text: &str) -> Cow<'_, str> {
 
     while idx + 26 <= bytes.len() {
         if bytes[idx] == b'g'
-            && text[idx..].starts_with("glpat-")
+            && (text[idx..].starts_with("glpat-") || text[idx..].starts_with("gloas-"))
             && (idx == 0 || !is_word_char_before(text, idx))
         {
             let body_start = idx + 6;
@@ -669,6 +684,29 @@ mod tests {
         assert_eq!(
             user_named_user,
             "/Users/<user>/repo <user> logged in at <ip> <email>"
+        );
+    }
+
+    #[test]
+    fn redacts_at_sign_passwords_fine_grained_github_and_gitlab_oauth_tokens() {
+        let input = "https://alice:p@ss!word@git.internal/repo.git token github_pat_11ABCDEF0123456789_secretXYZ gloas-abcdef0123456789012345";
+        let redacted = redact_diagnostic(input, "", "");
+
+        assert!(
+            !redacted.contains("p@ss!word"),
+            "URL password containing '@' must be completely redacted, got: {redacted}"
+        );
+        assert!(
+            redacted.contains("https://<credentials>@git.internal/repo.git"),
+            "host and path after '@' password must remain intact, got: {redacted}"
+        );
+        assert!(
+            !redacted.contains("github_pat_"),
+            "GitHub fine-grained PAT must be redacted, got: {redacted}"
+        );
+        assert!(
+            !redacted.contains("gloas-"),
+            "GitLab OAuth application secret / token must be redacted, got: {redacted}"
         );
     }
 }

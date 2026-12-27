@@ -149,6 +149,7 @@ struct PersistenceMutationSemanticsTests {
         let seededProfile = try profilesA.save(
             UserProfile(title: "Work", name: "Alice", email: "alice@example.com")
         )
+        profilesB.reload()
         try profilesB.delete(seededProfile.id)
 
         var editedProfile = seededProfile
@@ -172,6 +173,7 @@ struct PersistenceMutationSemanticsTests {
         let buttonsB = CustomToolbarButtonStore(persistence: storeB)
         let seededButton = CustomToolbarButton(symbol: "play", name: "Deploy", script: "echo deploy")
         try buttonsA.save(seededButton)
+        buttonsB.reload()
         try buttonsB.remove(seededButton.id)
 
         var editedButton = seededButton

@@ -568,6 +568,10 @@ impl SshConnection {
 
     /// 返回最近一次体检采集到的远端非交互环境信息。
     pub fn environment(&self) -> Option<RemoteHostEnvironment> {
+        if let Some(canonical) = self.canonical_target() {
+            return canonical.environment();
+        }
+
         lock_mutex(&self.state).environment.clone()
     }
 
@@ -1369,7 +1373,7 @@ impl SshConnection {
             .await?;
 
         if result.exit_code() == Some(255) {
-            let err = SshError::from_ssh_result(result);
+            let err = SshError::with_result(SshErrorKind::Unavailable, result);
             self.set_failure_and_unavailable(err.clone());
             return Err(SshOperationError::Connection(err));
         }
@@ -1409,7 +1413,7 @@ impl SshConnection {
             Some(FILE_MISSING_EXIT_CODE) => Ok(None),
 
             Some(255) => {
-                let err = SshError::from_ssh_result(result);
+                let err = SshError::with_result(SshErrorKind::Unavailable, result);
                 self.set_failure_and_unavailable(err.clone());
                 Err(SshOperationError::Connection(err))
             }
@@ -1442,11 +1446,7 @@ impl SshConnection {
         let _permit = self.acquire_query_permit(&cancel, "read-file").await?;
         self.ensure_query_ready()?;
 
-        let channel = {
-            let mut guard = lock_mutex(&self.state);
-            guard.active_operations += 1;
-            guard.channel.clone()
-        };
+        let channel = lock_mutex(&self.state).channel.clone();
 
         let _active_guard = ActiveOperationGuard::new(self);
 
@@ -1472,7 +1472,7 @@ impl SshConnection {
                 Some(0) => Ok(true),
 
                 Some(255) => {
-                    let err = SshError::from_ssh_result(result);
+                    let err = SshError::with_result(SshErrorKind::Unavailable, result);
                     self.set_failure_and_unavailable(err.clone());
                     Err(SshOperationError::Connection(err))
                 }
@@ -1644,8 +1644,26 @@ impl SshConnection {
         paths: &[String],
         cancel: CancelToken,
     ) -> Result<Vec<bool>, SshOperationError> {
-        let mut args = Vec::with_capacity(1 + paths.len());
+        self.inspect_paths_with_mode(paths, crate::files::PathInspection::Exists, cancel)
+            .await
+    }
+
+    /// 一次往返按指定检查模式批量探测多个远端路径（存在性、目录项含悬空链接或可执行钩子）。
+    pub async fn inspect_paths_with_mode(
+        &self,
+        paths: &[String],
+        checking: crate::files::PathInspection,
+        cancel: CancelToken,
+    ) -> Result<Vec<bool>, SshOperationError> {
+        let mode_arg = match checking {
+            crate::files::PathInspection::Exists => "--mode=exists",
+            crate::files::PathInspection::DirectoryEntry => "--mode=entry",
+            crate::files::PathInspection::Hook => "--mode=hook",
+        };
+
+        let mut args = Vec::with_capacity(2 + paths.len());
         args.push("inspect".to_owned());
+        args.push(mode_arg.to_owned());
         args.extend(paths.iter().cloned());
 
         let result_args = vec!["inspect".to_owned()];
@@ -1655,7 +1673,7 @@ impl SshConnection {
             .await?;
 
         if result.exit_code() == Some(255) {
-            let err = SshError::from_ssh_result(result);
+            let err = SshError::with_result(SshErrorKind::Unavailable, result);
             self.set_failure_and_unavailable(err.clone());
             return Err(SshOperationError::Connection(err));
         }
@@ -1693,6 +1711,14 @@ impl SshConnection {
             self.bootstrap_channel(&core, &cancel).await?;
 
         if cancel.is_cancelled() {
+            {
+                let mut guard = lock_mutex(&self.state);
+
+                if !guard.unclosed_sessions.contains(&remote_dir) {
+                    guard.unclosed_sessions.push(remote_dir);
+                }
+            }
+
             let _ = channel.close_and_wait().await;
             return Err(SshError::new(SshErrorKind::Unavailable));
         }
@@ -1766,6 +1792,7 @@ impl SshConnection {
                 let mut guard = lock_mutex(&self.state);
                 guard.failure = existing.failure();
                 guard.recovery = existing.recovery();
+                guard.environment = existing.environment();
 
                 if let Some(existing_repo) = existing.repository() {
                     guard.repository = Some(existing_repo);
@@ -2501,7 +2528,8 @@ impl SshConnection {
         };
 
         if inspect_res.exit_code() == Some(255) {
-            return Err(SshOperationError::Connection(SshError::from_ssh_result(
+            return Err(SshOperationError::Connection(SshError::with_result(
+                SshErrorKind::Unavailable,
                 inspect_res,
             )));
         }
@@ -2531,10 +2559,14 @@ impl SshConnection {
         let remote_references = parse_remote_references(&references_res.stdout)
             .map_err(SshOperationError::Connection)?;
 
-        let checked_at_unix_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+
+        let checked_at_unix_secs = now
+            .as_ref()
             .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
             .unwrap_or(0);
+
+        let checked_at_unix_secs_f64 = now.as_ref().map(|d| d.as_secs_f64()).unwrap_or(0.0);
 
         Ok(RemoteRecoverySnapshot {
             raw_status_porcelain_v2: raw_status.stdout,
@@ -2542,6 +2574,7 @@ impl SshConnection {
             merging: flags[1],
             rebasing: flags[2] || flags[3],
             checked_at_unix_secs,
+            checked_at_unix_secs_f64,
             remote_references,
         })
     }
@@ -2950,11 +2983,7 @@ impl SshConnection {
         let _permit = self.acquire_query_permit(&cancel, label).await?;
         self.ensure_query_ready()?;
 
-        let channel = {
-            let mut guard = lock_mutex(&self.state);
-            guard.active_operations += 1;
-            guard.channel.clone()
-        };
+        let channel = lock_mutex(&self.state).channel.clone();
 
         let _active_guard = ActiveOperationGuard::new(self);
 
@@ -3427,6 +3456,12 @@ impl SshConnection {
         }
     }
 
+    /// 供单元测试核对当前活跃操作计数是否归零，确保查询与下载路径无计数泄漏。
+    #[cfg(all(test, unix))]
+    pub(crate) fn active_operations_count(&self) -> usize {
+        lock_mutex(&self.state).active_operations
+    }
+
     /// 返回当前连接的规范连接目标（若有）。
     fn canonical_target(&self) -> Option<Arc<SshConnection>> {
         lock_mutex(&self.state).canonical.clone()
@@ -3482,11 +3517,13 @@ impl SshStateObserver for CanonicalMirrorObserver {
         let failure = canonical.failure();
         let recovery = canonical.recovery();
         let repository = canonical.repository();
+        let environment = canonical.environment();
 
         {
             let mut guard = lock_mutex(&target.state);
             guard.failure = failure;
             guard.recovery = recovery;
+            guard.environment = environment;
 
             if let Some(repo) = repository {
                 guard.repository = Some(repo);

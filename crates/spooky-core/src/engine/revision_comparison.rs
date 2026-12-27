@@ -85,6 +85,9 @@ pub struct ComparisonDiffTicket {
     /// 补丁子代次。
     pub diff_generation: u64,
 
+    /// 同路径单调递增补丁请求号，隔离同路径并发重载（如 `show_large` 覆盖普通截断请求）。
+    pub request_id: u64,
+
     /// 基准提交完整哈希。
     pub base_id: String,
 
@@ -345,8 +348,11 @@ struct RevisionComparisonInner {
     /// 提交分页任务取消令牌列表。
     commit_cancels: Vec<Arc<CancelToken>>,
 
-    /// 单文件补丁任务取消令牌列表。
-    diff_cancels: Vec<Arc<CancelToken>>,
+    /// 单文件补丁按路径追踪的活跃请求号与取消令牌表。
+    diff_cancels: HashMap<String, (u64, Arc<CancelToken>)>,
+
+    /// 单文件补丁单调递增请求序号。
+    diff_request_seq: u64,
 
     /// 范围贡献者补全共享异步缓存槽。
     contributors_slot: Option<ComparisonContributorsSlot>,
@@ -381,7 +387,8 @@ impl RevisionComparisonInner {
             revision: 0,
             general_cancels: Vec::new(),
             commit_cancels: Vec::new(),
-            diff_cancels: Vec::new(),
+            diff_cancels: HashMap::new(),
+            diff_request_seq: 0,
             contributors_slot: None,
         }
     }
@@ -1082,7 +1089,11 @@ impl RevisionComparisonEngine {
         let (cancels, expanded) = {
             let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
             guard.diff_generation = guard.diff_generation.saturating_add(1);
-            let cancels = std::mem::take(&mut guard.diff_cancels);
+            let cancels: Vec<Arc<CancelToken>> = guard
+                .diff_cancels
+                .drain()
+                .map(|(_, (_, cancel))| cancel)
+                .collect();
             guard.diffs.clear();
             let expanded: Vec<String> = guard.expanded_paths.iter().cloned().collect();
             (cancels, expanded)
@@ -1097,46 +1108,63 @@ impl RevisionComparisonEngine {
 
     /// 同步申请单文件比较补丁加载票据；未激活、路径不存在或已有缓存时返回 `None`。
     pub fn prepare_load_diff(&self, path: &str, show_large: bool) -> Option<ComparisonDiffTicket> {
-        let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
+        let (old_cancel, ticket) = {
+            let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
 
-        if !show_large && guard.diffs.contains_key(path) {
-            return None;
+            if !show_large && guard.diffs.contains_key(path) {
+                return None;
+            }
+
+            let (Some(base), Some(target)) = (guard.base.as_ref(), guard.target.as_ref()) else {
+                return None;
+            };
+
+            let file = guard.changes.iter().find(|item| item.path == path)?.clone();
+            let base_id = base.id.clone();
+            let target_id = target.id.clone();
+            let generation = guard.generation;
+            let diff_generation = guard.diff_generation;
+
+            let settings = EngineSettings::load(guard.persistence.as_ref());
+            let warning_kilobytes =
+                usize::try_from(settings.diff_warning_kilobytes.max(0)).unwrap_or(0);
+
+            let diff_options = DiffOptions {
+                context_lines: i32::try_from(settings.diff_options.context_lines)
+                    .unwrap_or(i32::MAX),
+                shows_entire_file: settings.diff_options.shows_entire_file,
+                ignores_whitespace: settings.diff_options.ignores_whitespace,
+            };
+
+            guard.diff_request_seq = guard.diff_request_seq.saturating_add(1);
+            let request_id = guard.diff_request_seq;
+            let cancel = Arc::new(CancelToken::new());
+            let old_cancel = guard
+                .diff_cancels
+                .insert(path.to_owned(), (request_id, Arc::clone(&cancel)))
+                .map(|(_, prev)| prev);
+
+            let ticket = ComparisonDiffTicket {
+                generation,
+                diff_generation,
+                request_id,
+                base_id,
+                target_id,
+                file,
+                diff_options,
+                warning_kilobytes,
+                show_large,
+                cancel,
+            };
+
+            (old_cancel, Some(ticket))
+        };
+
+        if let Some(cancel) = old_cancel {
+            cancel.cancel();
         }
 
-        let (Some(base), Some(target)) = (guard.base.as_ref(), guard.target.as_ref()) else {
-            return None;
-        };
-
-        let file = guard.changes.iter().find(|item| item.path == path)?.clone();
-        let base_id = base.id.clone();
-        let target_id = target.id.clone();
-        let generation = guard.generation;
-        let diff_generation = guard.diff_generation;
-
-        let settings = EngineSettings::load(guard.persistence.as_ref());
-        let warning_kilobytes =
-            usize::try_from(settings.diff_warning_kilobytes.max(0)).unwrap_or(0);
-
-        let diff_options = DiffOptions {
-            context_lines: i32::try_from(settings.diff_options.context_lines).unwrap_or(i32::MAX),
-            shows_entire_file: settings.diff_options.shows_entire_file,
-            ignores_whitespace: settings.diff_options.ignores_whitespace,
-        };
-
-        let cancel = Arc::new(CancelToken::new());
-        guard.diff_cancels.push(Arc::clone(&cancel));
-
-        Some(ComparisonDiffTicket {
-            generation,
-            diff_generation,
-            base_id,
-            target_id,
-            file,
-            diff_options,
-            warning_kilobytes,
-            show_large,
-            cancel,
-        })
+        ticket
     }
 
     /// 在 Tokio 后台读取单文件比较补丁，不持锁修改状态机。
@@ -1167,7 +1195,7 @@ impl RevisionComparisonEngine {
         Ok(PreparedComparisonDiff { diff })
     }
 
-    /// 在主线程同步提交单文件比较补丁，受 `(generation, diff_generation)` 双代次隔离保护。
+    /// 在主线程同步提交单文件比较补丁，受 `(generation, diff_generation, request_id)` 三重代次隔离保护。
     pub fn commit_diff_read(
         &self,
         ticket: &ComparisonDiffTicket,
@@ -1175,7 +1203,20 @@ impl RevisionComparisonEngine {
         cancelled: bool,
     ) -> Option<CommitDiffRaw> {
         let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
-        remove_cancel(&mut guard.diff_cancels, &ticket.cancel);
+
+        let is_current_request =
+            guard
+                .diff_cancels
+                .get(&ticket.file.path)
+                .is_some_and(|(id, active)| {
+                    *id == ticket.request_id && Arc::ptr_eq(active, &ticket.cancel)
+                });
+
+        if !is_current_request {
+            return None;
+        }
+
+        guard.diff_cancels.remove(&ticket.file.path);
 
         if guard.generation != ticket.generation
             || guard.diff_generation != ticket.diff_generation
@@ -1190,12 +1231,25 @@ impl RevisionComparisonEngine {
         Some(diff)
     }
 
-    /// 在主线程同步处理单文件比较补丁失败或取消；返回是否仍归属当前代次。
+    /// 在主线程同步处理单文件比较补丁失败或取消；返回是否仍归属当前代次与活跃请求号。
     pub fn fail_diff_read(&self, ticket: &ComparisonDiffTicket) -> bool {
         let mut guard = self.inner.lock().expect("comparison engine lock poisoned");
-        remove_cancel(&mut guard.diff_cancels, &ticket.cancel);
 
-        guard.generation == ticket.generation && guard.diff_generation == ticket.diff_generation
+        let is_current_request =
+            guard
+                .diff_cancels
+                .get(&ticket.file.path)
+                .is_some_and(|(id, active)| {
+                    *id == ticket.request_id && Arc::ptr_eq(active, &ticket.cancel)
+                });
+
+        if is_current_request {
+            guard.diff_cancels.remove(&ticket.file.path);
+        }
+
+        is_current_request
+            && guard.generation == ticket.generation
+            && guard.diff_generation == ticket.diff_generation
     }
 
     /// 按需读取单个文件的比较补丁，受 `(generation, diff_generation)` 双代次隔离保护。
@@ -1444,7 +1498,7 @@ fn reset_all_locked(
 
     let mut cancels = std::mem::take(&mut guard.general_cancels);
     cancels.extend(std::mem::take(&mut guard.commit_cancels));
-    cancels.extend(std::mem::take(&mut guard.diff_cancels));
+    cancels.extend(guard.diff_cancels.drain().map(|(_, (_, cancel))| cancel));
     let slot = guard.contributors_slot.take();
 
     guard.base = None;

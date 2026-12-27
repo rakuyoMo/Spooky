@@ -41,6 +41,15 @@ dsym_directory="$project_root/build/Spooky.dSYM"
 rm -rf "$dsym_directory"
 ditto "$binary_directory/Spooky.dSYM" "$dsym_directory"
 
+# 核对 App 主二进制与旁路 Spooky.dSYM 的 Mach-O UUID 完全一致，防止符号表错配导致崩溃堆栈无法还原。
+app_uuids="$(dwarfdump --uuid "$app_directory/Contents/MacOS/Spooky" | awk '{print $2}' | LC_ALL=C sort)"
+dsym_uuids="$(dwarfdump --uuid "$dsym_directory" | awk '{print $2}' | LC_ALL=C sort)"
+
+if [[ -z "$app_uuids" || "$app_uuids" != "$dsym_uuids" ]]; then
+    echo "错误：Spooky 可执行文件与 Spooky.dSYM 的 UUID 不一致（app=${app_uuids:-<空>}，dsym=${dsym_uuids:-<空>}）" >&2
+    exit 1
+fi
+
 # 默认图标由 Info.plist 的 `CFBundleIconFile` 指定；其余几版由 App 在运行时按所选的组、“图标与小组件样式” 与连接状态换上。
 cp Sources/Spooky/AppIcon/Icons/*/*.icns "$app_directory/Contents/Resources/"
 

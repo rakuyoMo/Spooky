@@ -1334,6 +1334,18 @@ pub enum FfiRepositoryCommandPlan {
         remote: String,
     },
 
+    /// Git SVN 远端同步操作。
+    Svn {
+        /// 目标 SVN 远端名。
+        remote: String,
+
+        /// 对应的活动传输类别。
+        transfer: crate::engine::activity::FfiActivityTransfer,
+
+        /// 是否会修改工作区或索引。
+        touches_working_copy: bool,
+    },
+
     /// 仅在本地执行。
     LocalOnly {
         /// 是否修改工作区文件或暂存区索引。
@@ -1370,6 +1382,15 @@ impl From<FfiRepositoryCommandPlan> for RepositoryCommandPlan {
             FfiRepositoryCommandPlan::RenameRemoteBranch { remote } => {
                 Self::RenameRemoteBranch { remote }
             }
+            FfiRepositoryCommandPlan::Svn {
+                remote,
+                transfer,
+                touches_working_copy,
+            } => Self::Svn {
+                remote,
+                transfer: transfer.into(),
+                touches_working_copy,
+            },
             FfiRepositoryCommandPlan::LocalOnly {
                 touches_working_copy,
             } => Self::LocalOnly {

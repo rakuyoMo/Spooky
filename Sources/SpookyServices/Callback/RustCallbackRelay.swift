@@ -116,7 +116,13 @@ package final class CallbackHandlerBridge: FfiCallbackHandler, Sendable {
 
         /// 在 `handle` 入表之前就已收到取消通知的请求标识集合。
         var cancelled: Set<String> = []
+
+        /// 与 `cancelled` 对应的插入顺序队列，用于超出容量上限时按先进先出淘汰陈旧记录。
+        var cancelledOrder: [String] = []
     }
+
+    /// 预取消请求集合容量上限，防止已完成请求的滞后取消通知在长会话中无界累积。
+    private static let maxPendingCancelledIDs = 1024
 
     /// 宿主提供的异步回调处理闭包。
     private let handler: RemoteCallbackHandler
@@ -135,6 +141,7 @@ package final class CallbackHandlerBridge: FfiCallbackHandler, Sendable {
 
         let shouldRejectImmediately = state.withLock { state -> Bool in
             if state.cancelled.remove(request.id) != nil {
+                state.cancelledOrder.removeAll { $0 == request.id }
                 return true
             }
 
@@ -170,7 +177,15 @@ package final class CallbackHandlerBridge: FfiCallbackHandler, Sendable {
                 return existing
             }
 
-            state.cancelled.insert(requestID)
+            if state.cancelled.insert(requestID).inserted {
+                state.cancelledOrder.append(requestID)
+
+                while state.cancelledOrder.count > Self.maxPendingCancelledIDs {
+                    let evicted = state.cancelledOrder.removeFirst()
+                    state.cancelled.remove(evicted)
+                }
+            }
+
             return nil
         }
 

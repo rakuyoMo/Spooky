@@ -239,6 +239,17 @@ impl FfiUserProfilesEngine {
         self.inner.delete(&id).map(Into::into).map_err(Into::into)
     }
 
+    /// 基于确认删除时冻结的身份档案快照执行删除，防止并发更新被静默抹除。
+    pub fn delete_profile(
+        &self,
+        expected_base: FfiUserProfile,
+    ) -> Result<FfiPersistenceDisposition, FfiUserProfileError> {
+        self.inner
+            .delete_profile(&expected_base.into())
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
     /// 从持久化端口重新加载身份档案列表。
     pub fn reload(&self) -> Vec<FfiUserProfile> {
         self.inner.reload().into_iter().map(Into::into).collect()
@@ -263,6 +274,9 @@ pub enum FfiThemeStoreError {
         path: String,
     },
 
+    /// 检测到主题文件已被其它实例并发修改、改名或删除。
+    Conflict,
+
     /// 底层文件系统读写失败。
     Io {
         /// 错误说明。
@@ -278,6 +292,7 @@ impl fmt::Display for FfiThemeStoreError {
             Self::FileExists { path } => {
                 ThemeStoreError::FileExists(PathBuf::from(path)).fmt(formatter)
             }
+            Self::Conflict => ThemeStoreError::Conflict.fmt(formatter),
             Self::Io { message } => ThemeStoreError::Io(message.clone()).fmt(formatter),
         }
     }
@@ -293,6 +308,7 @@ impl From<ThemeStoreError> for FfiThemeStoreError {
             ThemeStoreError::FileExists(path) => Self::FileExists {
                 path: path.to_string_lossy().into_owned(),
             },
+            ThemeStoreError::Conflict => Self::Conflict,
             ThemeStoreError::Io(message) => Self::Io { message },
         }
     }
@@ -489,9 +505,14 @@ impl FfiThemeEngine {
         self.inner.is_preset(&theme.into())
     }
 
-    /// 重新扫描主题目录。
-    pub fn reload(&self) {
-        self.inner.reload();
+    /// 返回当前状态的单调修订号。
+    pub fn revision(&self) -> u64 {
+        self.inner.revision()
+    }
+
+    /// 重新扫描主题目录，返回可见状态是否发生变化。
+    pub fn reload(&self) -> bool {
+        self.inner.reload()
     }
 
     /// 退役旧版默认主题并安装缺失或损坏的预设主题。
@@ -550,6 +571,25 @@ impl FfiThemeEngine {
             .map_err(Into::into)
     }
 
+    /// 基于显式观察基准更新主题的字体与配色属性并写回磁盘。
+    pub fn update_theme_based_on(
+        &self,
+        expected_base: FfiTextTheme,
+        theme: FfiTextTheme,
+    ) -> Result<(), FfiThemeStoreError> {
+        let base: TextTheme = expected_base.into();
+        let converted: TextTheme = theme.into();
+
+        self.inner
+            .update_based_on(&base, move |target| {
+                target.font_name = converted.font_name;
+                target.font_size = converted.font_size;
+                target.colors = converted.colors;
+                target.font_styles = converted.font_styles;
+            })
+            .map_err(Into::into)
+    }
+
     /// 重命名主题并移动磁盘文件。
     pub fn rename(&self, identifier: String, new_name: String) -> Result<(), FfiThemeStoreError> {
         self.inner
@@ -557,9 +597,27 @@ impl FfiThemeEngine {
             .map_err(Into::into)
     }
 
+    /// 基于显式观察基准重命名主题并移动磁盘文件。
+    pub fn rename_from(
+        &self,
+        expected_base: FfiTextTheme,
+        new_name: String,
+    ) -> Result<(), FfiThemeStoreError> {
+        self.inner
+            .rename_from(&expected_base.into(), &new_name)
+            .map_err(Into::into)
+    }
+
     /// 删除指定主题文件。
     pub fn delete(&self, identifier: String) -> Result<(), FfiThemeStoreError> {
         self.inner.delete(&identifier).map_err(Into::into)
+    }
+
+    /// 基于确认删除时冻结的主题快照删除主题文件。
+    pub fn delete_theme(&self, expected_base: FfiTextTheme) -> Result<(), FfiThemeStoreError> {
+        self.inner
+            .delete_theme(&expected_base.into())
+            .map_err(Into::into)
     }
 
     /// 导入外部主题文件到主题目录。
@@ -727,6 +785,17 @@ impl FfiCustomToolbarButtonEngine {
         id: String,
     ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
         self.inner.remove(&id).map(Into::into).map_err(Into::into)
+    }
+
+    /// 基于确认删除时冻结的按钮快照执行删除，防止并发更新被静默抹除。
+    pub fn remove_button(
+        &self,
+        expected_base: FfiCustomToolbarButton,
+    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+        self.inner
+            .remove_button(&expected_base.into())
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// 从持久化端口重新加载按钮列表。

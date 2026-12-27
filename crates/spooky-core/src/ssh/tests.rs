@@ -594,6 +594,31 @@ exit(($st & 127) ? 128 + ($st & 127) : ($st >> 8));
                 }
             }
         }
+
+        /// 等待标准错误包含目标子串，若后台任务提前退出则立即失败以防止挂起。
+        async fn wait_for_stderr<T: std::fmt::Debug>(
+            &self,
+            needle: &[u8],
+            handle: &mut tokio::task::JoinHandle<T>,
+        ) {
+            let mut rx = self.version.subscribe();
+
+            loop {
+                if self.snapshot().1.windows(needle.len()).any(|w| w == needle) {
+                    return;
+                }
+
+                tokio::select! {
+                    changed = rx.changed() => {
+                        assert!(changed.is_ok(), "event collector closed while waiting");
+                    }
+
+                    early = &mut *handle => {
+                        panic!("operation exited before emitting expected stderr: {early:?}");
+                    }
+                }
+            }
+        }
     }
 
     impl SshOperationSink for EventCollector {
@@ -2725,6 +2750,274 @@ close $fifo;
             assert!(String::from_utf8_lossy(&exec_res.stdout).contains("git version"));
             assert_eq!(host_conn.state(), SshConnectionState::Connected);
             assert!(host_conn.is_channel_ready());
+
+            rt.close_all().await;
+        });
+    }
+
+    #[test]
+    fn download_file_and_query_command_do_not_leak_active_operations() {
+        let fixture = FakeSshFixture::new("spooky-active-ops");
+        let rt = fixture.runtime();
+        let repo_str = canonical_repo_str(&fixture.repo_path);
+
+        let src_file = fixture.repo_path.join("sample.txt");
+        std::fs::write(&src_file, b"hello remote").expect("write source file");
+        let dst_file = fixture.root.path.join("downloaded.txt");
+
+        runtime().block_on(async {
+            let conn = rt.connection("fake-host", &repo_str, fixture.ssh_config());
+            conn.open().await.expect("open should succeed");
+            assert_eq!(conn.active_operations_count(), 0);
+
+            let exists = conn
+                .download_file(&src_file.to_string_lossy(), &dst_file, CancelToken::new())
+                .await
+                .expect("download_file should succeed");
+            assert!(exists);
+
+            let _ = conn
+                .inspect_paths(std::slice::from_ref(&repo_str), CancelToken::new())
+                .await
+                .expect("inspect_paths should succeed");
+
+            assert_eq!(
+                conn.active_operations_count(),
+                0,
+                "active_operations must return to 0 after download_file and perform_query_command"
+            );
+
+            rt.close_all().await;
+        });
+    }
+
+    #[test]
+    fn remote_download_rejects_existing_destination_and_preserves_it_on_error() {
+        use crate::files::RepositoryFiles;
+        use crate::git::{GitLocation, GitRunner, GitRuntime};
+
+        let fixture = FakeSshFixture::new("spooky-download-existing");
+        let rt = fixture.runtime();
+        let repo_str = canonical_repo_str(&fixture.repo_path);
+
+        let src_exists = fixture.repo_path.join("remote-payload.txt");
+        std::fs::write(&src_exists, b"NEW_REMOTE_BYTES").expect("write remote file");
+        let src_missing = fixture.repo_path.join("does-not-exist-remote.txt");
+
+        let existing_for_ok = fixture.root.path.join("existing-target-ok.txt");
+        std::fs::write(&existing_for_ok, b"ORIGINAL_LOCAL_OK").expect("write local sentinel ok");
+
+        let existing_for_err = fixture.root.path.join("existing-target-err.txt");
+        std::fs::write(&existing_for_err, b"ORIGINAL_LOCAL_ERR").expect("write local sentinel err");
+
+        runtime().block_on(async {
+            let conn = rt.connection("fake-host", &repo_str, fixture.ssh_config());
+            conn.open().await.expect("open should succeed");
+
+            let git_rt = Arc::new(GitRuntime::new());
+            let runner = GitRunner::new_remote(
+                GitLocation::Remote {
+                    host: "fake-host".to_owned(),
+                    path: repo_str.clone(),
+                },
+                Arc::clone(&conn),
+                git_rt,
+            );
+            let files = RepositoryFiles::new(runner);
+
+            // 1. 远端源文件存在但本机目标文件已存在时，必须拒绝覆盖并保留原内容。
+            let ok_res = files
+                .download(
+                    &src_exists.to_string_lossy(),
+                    &existing_for_ok,
+                    CancelToken::new(),
+                )
+                .await;
+            assert!(
+                ok_res.is_err(),
+                "remote download must refuse to overwrite an existing local destination file"
+            );
+            assert_eq!(
+                std::fs::read(&existing_for_ok).expect("existing local file must survive"),
+                b"ORIGINAL_LOCAL_OK"
+            );
+
+            // 2. 远端下载中途失败（如远端文件缺失）时，已存在的本机目标文件绝不得被误删或清空。
+            let err_res = files
+                .download(
+                    &src_missing.to_string_lossy(),
+                    &existing_for_err,
+                    CancelToken::new(),
+                )
+                .await;
+            assert!(err_res.is_err());
+            assert!(
+                existing_for_err.exists(),
+                "pre-existing local destination must not be deleted on remote download failure"
+            );
+            assert_eq!(
+                std::fs::read(&existing_for_err).expect("read preserved local file"),
+                b"ORIGINAL_LOCAL_ERR"
+            );
+
+            rt.close_all().await;
+        });
+    }
+
+    #[test]
+    fn write_disconnect_with_permission_denied_stderr_sets_requires_reconciliation() {
+        let fixture = FakeSshFixture::new("spooky-write-disconnect");
+        let rt = fixture.runtime();
+        let repo_str = canonical_repo_str(&fixture.repo_path);
+
+        runtime().block_on(async {
+            let conn = rt.connection("fake-host", &repo_str, fixture.ssh_config());
+            conn.open().await.expect("open should succeed");
+
+            let sink = Arc::new(EventCollector::default());
+            let write_conn = Arc::clone(&conn);
+            let write_sink = Arc::clone(&sink);
+
+            let hold_fifo = fixture.root.path.join("write-hold.fifo");
+            let fifo_cstr = std::ffi::CString::new(hold_fifo.to_string_lossy().as_bytes())
+                .expect("fifo cstring");
+            assert_eq!(unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) }, 0);
+
+            // 命令先向 stderr 写入超过尾部缓冲上限的 “Permission denied (publickey).” 文本再阻塞在 FIFO 上。
+            let script = format!(
+                concat!(
+                    "printf 'Permission denied (publickey).\\n",
+                    "01234567890123456789012345678901234567890123456789012345678901234567890123456789",
+                    "01234567890123456789012345678901234567890123456789012345678901234567890123456789\\n' >&2; ",
+                    "printf 'RUNNING\\n'; ",
+                    "read _ < '{}'"
+                ),
+                hold_fifo.display()
+            );
+
+            let mut write_handle = tokio::spawn(async move {
+                write_conn
+                    .execute_raw_operation(
+                        &["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+                        &["write-with-auth-stderr".to_owned()],
+                        SshStdin::None,
+                        &[0],
+                        OutputMode::Buffered,
+                        false,
+                        true,
+                        None,
+                        true,
+                        Some(write_sink as Arc<dyn SshOperationSink>),
+                        CancelToken::new(),
+                    )
+                    .await
+            });
+
+            sink.wait_for_stderr(b"Permission denied (publickey).", &mut write_handle)
+                .await;
+            sink.wait_for_stdout(b"RUNNING", &mut write_handle).await;
+
+            // 常驻通道已就绪后中途断线（退出码 255、无完成帧），即使命令 stderr 含权限拒绝文本，
+            // 仍必须识别为通道不可用并置位 requires_reconciliation = true。
+            conn.interrupt_transport().await;
+
+            let err = write_handle
+                .await
+                .expect("write handle join")
+                .expect_err("interrupted write must fail");
+            assert!(
+                matches!(
+                    err,
+                    SshOperationError::Connection(ref conn_err)
+                        if conn_err.kind == SshErrorKind::Unavailable
+                ),
+                "mid-channel disconnect must be classified as Unavailable, got: {err:?}"
+            );
+            assert!(
+                conn.requires_reconciliation(),
+                "mid-channel write disconnect must set requires_reconciliation = true"
+            );
+            assert_eq!(conn.state(), SshConnectionState::Unavailable);
+
+            rt.close_all().await;
+        });
+    }
+
+    #[test]
+    fn remote_inspect_distinguishes_exists_directory_entry_and_executable_hook() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::files::{PathInspection, RepositoryFiles};
+        use crate::git::{GitLocation, GitRunner, GitRuntime};
+
+        let fixture = FakeSshFixture::new("spooky-remote-inspect");
+        let rt = fixture.runtime();
+        let repo_str = canonical_repo_str(&fixture.repo_path);
+
+        let non_exec_hook = fixture.repo_path.join("hook-non-exec");
+        std::fs::write(&non_exec_hook, b"#!/bin/sh\nexit 0\n").expect("write non-exec hook");
+        std::fs::set_permissions(&non_exec_hook, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644");
+
+        let exec_hook = fixture.repo_path.join("hook-exec");
+        std::fs::write(&exec_hook, b"#!/bin/sh\nexit 0\n").expect("write exec hook");
+        std::fs::set_permissions(&exec_hook, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod 0755");
+
+        let dangling_link = fixture.repo_path.join("dangling-link");
+        std::os::unix::fs::symlink(fixture.repo_path.join("missing-target"), &dangling_link)
+            .expect("create dangling symlink");
+
+        let paths = vec![
+            non_exec_hook.to_string_lossy().into_owned(),
+            exec_hook.to_string_lossy().into_owned(),
+            dangling_link.to_string_lossy().into_owned(),
+        ];
+
+        runtime().block_on(async {
+            let conn = rt.connection("fake-host", &repo_str, fixture.ssh_config());
+            conn.open().await.expect("open should succeed");
+
+            let git_rt = Arc::new(GitRuntime::new());
+            let runner = GitRunner::new_remote(
+                GitLocation::Remote {
+                    host: "fake-host".to_owned(),
+                    path: repo_str.clone(),
+                },
+                Arc::clone(&conn),
+                git_rt,
+            );
+            let files = RepositoryFiles::new(runner);
+
+            let hook_flags = files
+                .inspect(&paths, PathInspection::Hook, CancelToken::new())
+                .await
+                .expect("remote hook inspect");
+            assert_eq!(
+                hook_flags,
+                vec![false, true, false],
+                "Hook mode must require executable regular file (0644=false, 0755=true)"
+            );
+
+            let entry_flags = files
+                .inspect(&paths, PathInspection::DirectoryEntry, CancelToken::new())
+                .await
+                .expect("remote directory entry inspect");
+            assert_eq!(
+                entry_flags,
+                vec![true, true, true],
+                "DirectoryEntry mode must detect dangling symlinks"
+            );
+
+            let exists_flags = files
+                .inspect(&paths, PathInspection::Exists, CancelToken::new())
+                .await
+                .expect("remote exists inspect");
+            assert_eq!(
+                exists_flags,
+                vec![true, true, false],
+                "Exists mode must return false for dangling symlinks"
+            );
 
             rt.close_all().await;
         });

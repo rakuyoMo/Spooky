@@ -628,6 +628,26 @@ public final class HeadlessAccountGitCredentialsEngine {
         }
     }
 
+    /// 携带观察基准设置或删除指定远端地址的手动关联并同步作用域；磁盘已被他例修改时抛出 ``StorageCollectionError/conflict``。
+    @discardableResult
+    public func setAssociation(
+        _ association: PullRequestAssociation?,
+        basedOn expectedBase: PullRequestAssociation?,
+        for remoteURL: String
+    ) throws -> PersistenceDisposition {
+        do {
+            return EngineFFI.fromFFI(
+                try ffi.setAssociationBasedOn(
+                    expectedBase: expectedBase.map(EngineFFI.toFFI),
+                    association: association.map(EngineFFI.toFFI),
+                    remoteUrl: remoteURL
+                )
+            )
+        } catch let error as FfiStorageCollectionError {
+            throw EngineFFI.fromFFI(error)
+        }
+    }
+
     /// 查找 HTTPS 地址对应的托管账号。
     public func account(for address: String) -> HostingAccount? {
         ffi.accountForAddress(address: address).map(EngineFFI.fromFFI)

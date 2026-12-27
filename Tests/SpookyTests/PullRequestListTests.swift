@@ -183,8 +183,7 @@ final class RefreshGate {
 /// 只拦截本测试的独立域名，不访问真实托管服务。
 /// 父类要求重申 Sendable；共享的内容由 Mutex 保护，实例没有可变字段。
 
-// swiftlint:disable:next no_unchecked_sendable
-final class RequestServer: URLProtocol, @unchecked Sendable {
+final class RequestServer: URLProtocol {
     /// 一个 Merge Request。
     struct Entry {
         /// 项目里的编号。

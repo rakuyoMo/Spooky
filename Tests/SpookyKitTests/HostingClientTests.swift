@@ -10,20 +10,20 @@ import Testing
 
 /// 托管服务薄桥接、macOS `URLSessionHTTPTransport` 适配、错误映射与取消透传契约测试。
 ///
-/// 请求经 ``HostingStub`` 返回固定响应，不离开本机；处理函数是全局的，所以这组测试依次执行。
-@Suite(.serialized)
+/// 请求经按会话隔离的 ``HostingStub`` 返回固定响应，不离开本机，各测试可安全并发执行。
 struct HostingClientTests {
     /// 验证基础客户端、单次 PR 详情、单次 Checks 与日志经 Rust FFI 与 ``URLSessionHTTPTransport`` 的往返。
     @Test("HostingClient 基础、PR 与 Checks 经 Rust FFI 薄桥接往返")
     func hostingClientBridgeRoundTrip() async throws {
+        let stub = HostingStub.makeSession { Self.bridgeStubResponse(for: $0) }
+        defer { stub.invalidate() }
+
         let client = HostingClient(
             instance: .github,
             token: "secret-token",
-            runtime: HostingRuntime(session: HostingStub.session())
+            runtime: HostingRuntime(session: stub.urlSession)
         )
         let prID = PullRequestID(instance: .github, project: "o/r", number: 7)
-
-        HostingStub.respond { Self.bridgeStubResponse(for: $0) }
 
         #expect(try await client.currentUser() == HostingUser(username: "rakuyo", name: "鸡翅"))
 
@@ -43,8 +43,11 @@ struct HostingClientTests {
     /// 验证 macOS ``URLSessionHTTPTransport`` 的缓存策略、重定向拒绝代理与 ``URLError`` 分类映射。
     @Test("macOS URLSessionHTTPTransport：缓存策略、禁止重定向与 URLError 映射")
     func urlSessionHTTPTransportAdapter() async throws {
-        let transport = URLSessionHTTPTransport(session: HostingStub.session())
-        let captured = HostingStub.respond { _ in (200, ["X-Test": "ok"], Data("pong".utf8)) }
+        let stub = HostingStub.makeSession { _ in (200, ["X-Test": "ok"], Data("pong".utf8)) }
+        defer { stub.invalidate() }
+
+        let transport = URLSessionHTTPTransport(session: stub.urlSession)
+        let captured = stub.requests
         let targetURL = try #require(URL(string: "https://api.github.com/user"))
 
         var reloadRequest = HTTPRequest(url: targetURL, reloadsCache: true)
@@ -56,6 +59,7 @@ struct HostingClientTests {
         #expect(reloadResponse.value(forHTTPHeaderField: "X-Test") == "ok")
         _ = try await transport.send(HTTPRequest(url: targetURL, reloadsCache: false))
         #expect(captured.withLock { $0.map(\.cachePolicy) } == [.reloadIgnoringLocalCacheData, .useProtocolCachePolicy])
+        #expect(captured.withLock { $0.allSatisfy { $0.value(forHTTPHeaderField: "X-Spooky-Hosting-Stub-ID") == nil } })
 
         let cases: [(URLError.Code, (any Error) -> Bool)] = [
             (.serverCertificateUntrusted, { if case HostingError.untrustedCertificate = $0 { true } else { false } }),
@@ -64,7 +68,7 @@ struct HostingClientTests {
         ]
 
         for (code, matches) in cases {
-            HostingStub.respond { _ in throw URLError(code) }
+            stub.respond { _ in throw URLError(code) }
 
             do {
                 _ = try await transport.send(reloadRequest)
@@ -100,15 +104,16 @@ struct HostingClientTests {
     /// 验证 Rust FFI 错误到 ``CoreFailure`` 的分类、动态令牌非 ``HostingError`` 透传与原生运行时初始化。
     @Test("FFI 错误分类、不透明宿主错误透传与 HostingRuntime.rustNative 构造")
     func ffiErrorMappingAndRustNative() async throws {
+        let rateStub = HostingStub.makeSession { _ in
+            (429, ["RateLimit-Reset": "1700000100"], Data("Retry later".utf8))
+        }
+        defer { rateStub.invalidate() }
+
         let client = HostingClient(
             instance: .github,
             token: "secret-token",
-            runtime: HostingRuntime(session: HostingStub.session())
+            runtime: HostingRuntime(session: rateStub.urlSession)
         )
-
-        HostingStub.respond { _ in
-            (429, ["RateLimit-Reset": "1700000100"], Data("Retry later".utf8))
-        }
 
         let rateError = await #expect(throws: HostingError.self) { try await client.currentUser() }
         let rateFailure = CoreFailure(error: try #require(rateError), opening: false, location: nil)
@@ -116,10 +121,13 @@ struct HostingClientTests {
         #expect(rateFailure.kind == .environment)
         #expect(rateFailure.reason == .hosting(.rateLimited(resetAt: Date(timeIntervalSince1970: 1_700_000_100))))
 
+        let keychainStub = HostingStub.makeSession()
+        defer { keychainStub.invalidate() }
+
         let keychainClient = HostingClient(
             instance: .github,
             authentication: .oauth,
-            runtime: HostingRuntime(session: HostingStub.session())
+            runtime: HostingRuntime(session: keychainStub.urlSession)
         ) {
             throw KeychainError.exit(36)
         }
@@ -187,11 +195,13 @@ struct HostingClientTests {
         // 验证外层 Swift `Task` 取消时动态令牌不泄漏内部错误。
         let (entered, enteredSignal) = AsyncStream<Void>.makeStream()
         let (release, releaseSignal) = AsyncStream<Void>.makeStream()
+        let cancellingStub = HostingStub.makeSession()
+        defer { cancellingStub.invalidate() }
 
         let cancellingClient = HostingClient(
             instance: .github,
             authentication: .oauth,
-            runtime: HostingRuntime(session: HostingStub.session())
+            runtime: HostingRuntime(session: cancellingStub.urlSession)
         ) {
             enteredSignal.yield()
 
@@ -424,56 +434,128 @@ private final class LoopbackRedirectServer: Sendable {
 
 // MARK: - HostingStub
 
-/// 返回固定响应的 URL 协议：请求交给测试给出的处理函数，不离开本机。
+/// 返回固定响应的 URL 协议：按会话唯一标识把请求路由到对应测试的处理函数，不离开本机。
 final class HostingStub: URLProtocol {
     /// 处理函数：收到请求，返回状态码、响应头与响应体，或抛出网络错误。
     typealias Handler = @Sendable (URLRequest) throws -> (Int, [String: String], Data)
 
-    /// 读取 ``HostingStub`` 收到的请求。
-    struct RequestLog: Sendable {
-        /// 在锁里读取收到的请求。
-        func withLock<Result>(_ body: ([URLRequest]) -> Result) -> Result {
-            HostingStub.requests.withLock { body($0) }
+    /// 单个桩会话的隔离状态。
+    fileprivate final class SessionEntry: Sendable {
+        /// 当前会话的处理函数。
+        let handler: Mutex<Handler?>
+
+        /// 当前会话按顺序收到的请求。
+        let requests = Mutex<[URLRequest]>([])
+
+        /// 使用初始处理函数初始化会话状态。
+        init(handler: Handler?) {
+            self.handler = Mutex(handler)
         }
     }
 
-    /// 当前测试的处理函数。
-    private static let handler = Mutex<Handler?>(nil)
+    /// 读取指定桩会话收到的请求。
+    struct RequestLog: Sendable {
+        /// 对应会话的状态条目。
+        private let entry: SessionEntry
 
-    /// 收到的请求，按顺序记录。
-    private static let requests = Mutex<[URLRequest]>([])
+        /// 使用会话条目初始化请求记录视图。
+        fileprivate init(entry: SessionEntry) {
+            self.entry = entry
+        }
 
-    /// 换上处理函数并清空记录，返回之后收到的请求。
-    @discardableResult
-    static func respond(_ handler: @escaping Handler) -> RequestLog {
-        self.handler.withLock { $0 = handler }
-        requests.withLock { $0 = [] }
-        return RequestLog()
+        /// 在锁里读取该会话收到的请求。
+        func withLock<Result>(_ body: ([URLRequest]) -> Result) -> Result {
+            entry.requests.withLock { body($0) }
+        }
     }
 
-    /// 只经这个协议发请求的会话。
-    static func session() -> URLSession {
+    /// 按唯一标识隔离的桩会话句柄，持有专属 `URLSession`、处理函数与请求记录。
+    struct Session: Sendable {
+        /// 会话唯一标识。
+        let id: String
+
+        /// 仅经当前桩会话处理请求的 `URLSession`。
+        let urlSession: URLSession
+
+        /// 当前会话的请求记录视图。
+        let requests: RequestLog
+
+        /// 对应会话的状态条目。
+        private let entry: SessionEntry
+
+        /// 构造桩会话句柄。
+        fileprivate init(id: String, urlSession: URLSession, entry: SessionEntry) {
+            self.id = id
+            self.urlSession = urlSession
+            self.entry = entry
+            requests = RequestLog(entry: entry)
+        }
+
+        /// 替换当前会话的处理函数并清空已记录请求，返回请求记录视图。
+        @discardableResult
+        func respond(_ handler: @escaping Handler) -> RequestLog {
+            entry.handler.withLock { $0 = handler }
+            entry.requests.withLock { $0 = [] }
+            return requests
+        }
+
+        /// 终止底层 `URLSession` 并从路由表中注销当前会话。
+        func invalidate() {
+            urlSession.invalidateAndCancel()
+            HostingStub.sessions.withLock { _ = $0.removeValue(forKey: id) }
+        }
+    }
+
+    /// 桩会话路由请求头名，在交给处理函数与记录请求前会被剥离。
+    private static let sessionIDHeader = "X-Spooky-Hosting-Stub-ID"
+
+    /// 按会话标识隔离的桩会话路由表。
+    private static let sessions = Mutex<[String: SessionEntry]>([:])
+
+    /// 创建一个按唯一标识物理隔离的桩会话。
+    static func makeSession(handler: Handler? = nil) -> Session {
+        let id = UUID().uuidString
+        let entry = SessionEntry(handler: handler)
+
+        sessions.withLock { $0[id] = entry }
+
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HostingStub.self]
-        return URLSession(configuration: configuration)
+        configuration.httpAdditionalHeaders = [sessionIDHeader: id]
+
+        return Session(
+            id: id,
+            urlSession: URLSession(configuration: configuration),
+            entry: entry
+        )
     }
 
-    /// 接管所有请求。
+    /// 接管配置了本协议的会话发出的全部请求。
     override class func canInit(with _: URLRequest) -> Bool { true }
 
     /// 请求原样使用。
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-    /// 交给处理函数并把结果返回给会话。
+    /// 按会话路由头定位独立条目，剥离内部路由头后交给对应处理函数。
     override func startLoading() {
-        Self.requests.withLock { $0.append(request) }
-
         do {
-            guard let handler = Self.handler.withLock({ $0 }), let url = request.url else {
+            guard
+                let id = request.value(forHTTPHeaderField: Self.sessionIDHeader),
+                let entry = Self.sessions.withLock({ $0[id] })
+            else {
                 throw URLError(.unknown)
             }
 
-            let (status, headers, data) = try handler(request)
+            var cleanRequest = request
+            cleanRequest.setValue(nil, forHTTPHeaderField: Self.sessionIDHeader)
+
+            entry.requests.withLock { $0.append(cleanRequest) }
+
+            guard let handler = entry.handler.withLock({ $0 }), let url = cleanRequest.url else {
+                throw URLError(.unknown)
+            }
+
+            let (status, headers, data) = try handler(cleanRequest)
 
             guard
                 let response = HTTPURLResponse(

@@ -11,13 +11,14 @@ use crate::hosting::{HostingAuthentication, HostingInstance, HostingService};
 use crate::runtime::CancelToken;
 use crate::ssh::SshRuntime;
 
+use super::file_persistence::StorageBucket;
 use super::hosting_accounts::{
     HostingAccount, HostingAccountsEngine, project_path_for_remote, remote_web_url,
 };
 use super::ports::{
     CoreEngineEvent, DataLoadState, DataUpdateStatus, EngineEventBus, PendingAssociationOp,
-    PersistenceDisposition, PersistencePort, RawDataEntry, StorageCollectionError,
-    StructuredCollectionOp, StructuredMutationDecision,
+    PersistenceDisposition, PersistencePort, RawDataEntry, SettlementObserver,
+    StorageCollectionError, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::{EngineRepositoryLocation, uuid_eq_ignore_ascii_case};
 
@@ -76,23 +77,40 @@ impl PullRequestAssociations {
         }
     }
 
-    /// 保存或移除指定远端地址的关联记录；在存储写锁内按 `remote_url` 合并，损坏载荷返回 `Err(StorageCollectionError::CorruptedData)`。
+    /// 保存或移除指定远端地址的关联记录（无旧观察基准，适用于种子初始化或直接覆盖场景）；
+    /// 在存储写锁内按 `remote_url` 合并，损坏载荷返回 `Err(StorageCollectionError::CorruptedData)`。
     pub fn set(
         association: Option<PullRequestAssociation>,
         remote_url: &str,
         persistence: &dyn PersistencePort,
     ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        Self::set_internal(None, association, remote_url, persistence)
+    }
+
+    /// 携带打开对话框时冻结的原关联基准提交更新或移除；若磁盘上该 `remote_url` 已被他例并发改写为非目标值，
+    /// 拒绝盲写覆盖并返回 `Err(StorageCollectionError::Conflict)`。
+    pub fn set_based_on(
+        expected_base: Option<PullRequestAssociation>,
+        association: Option<PullRequestAssociation>,
+        remote_url: &str,
+        persistence: &dyn PersistencePort,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        Self::set_internal(Some(expected_base), association, remote_url, persistence)
+    }
+
+    /// 在写锁内执行关联写入与可选观察基准校验。
+    fn set_internal(
+        expected_base: Option<Option<PullRequestAssociation>>,
+        association: Option<PullRequestAssociation>,
+        remote_url: &str,
+        persistence: &dyn PersistencePort,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
         let mut serialization_failed = false;
+        let mut base_conflict = false;
 
         let status = persistence.try_update_structured_data(Self::KEY, &mut |entry| {
             let mut all = match entry {
-                RawDataEntry::Missing => {
-                    if association.is_none() {
-                        return StructuredMutationDecision::Unchanged;
-                    }
-
-                    HashMap::new()
-                }
+                RawDataEntry::Missing => HashMap::new(),
 
                 RawDataEntry::Bytes(bytes) => {
                     match serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(bytes) {
@@ -104,9 +122,16 @@ impl PullRequestAssociations {
                 RawDataEntry::Unusable => return StructuredMutationDecision::ProtectCorrupted,
             };
 
-            let base = all.get(remote_url).cloned();
+            let current = all.get(remote_url).cloned();
 
-            if base == association {
+            if current == association {
+                return StructuredMutationDecision::Unchanged;
+            }
+
+            if let Some(ref expected) = expected_base
+                && current != *expected
+            {
+                base_conflict = true;
                 return StructuredMutationDecision::Unchanged;
             }
 
@@ -126,7 +151,7 @@ impl PullRequestAssociations {
                     ops: vec![StructuredCollectionOp::PullRequestAssociation(
                         PendingAssociationOp {
                             remote_url: remote_url.to_owned(),
-                            base,
+                            base: current,
                             target: association.clone(),
                         },
                     )],
@@ -143,7 +168,7 @@ impl PullRequestAssociations {
             return Err(StorageCollectionError::CorruptedData);
         }
 
-        if status == DataUpdateStatus::Conflict {
+        if status == DataUpdateStatus::Conflict || base_conflict {
             return Err(StorageCollectionError::Conflict);
         }
 
@@ -366,13 +391,16 @@ pub struct AccountGitCredentialsEngine {
     event_bus: Option<Arc<EngineEventBus>>,
 
     /// 手动关联表的轻量字节比对缓存。
-    cache: Mutex<AssociationsCache>,
+    cache: Arc<Mutex<AssociationsCache>>,
 
     /// 最近回答过的环形缓冲区（上限 64 条）。
     answers: Mutex<VecDeque<Answer>>,
 
     /// 绑定的 Git / SSH 运行时集合。
-    runtimes: Mutex<BoundRuntimes>,
+    runtimes: Arc<Mutex<BoundRuntimes>>,
+
+    /// 持久化分桶结算观察者强引用句柄，引擎销毁时自动失效。
+    _settlement_observer: Arc<SettlementObserver>,
 }
 
 impl AccountGitCredentialsEngine {
@@ -385,14 +413,41 @@ impl AccountGitCredentialsEngine {
         persistence: Arc<dyn PersistencePort>,
         event_bus: Option<Arc<EngineEventBus>>,
     ) -> Self {
+        let cache = Arc::new(Mutex::new(AssociationsCache::default()));
+        let runtimes = Arc::new(Mutex::new(BoundRuntimes::default()));
+
+        let observer_accounts = Arc::clone(&accounts);
+        let observer_persistence = Arc::clone(&persistence);
+        let observer_cache = Arc::clone(&cache);
+        let observer_runtimes = Arc::clone(&runtimes);
+        let observer_bus = event_bus.clone();
+        let observer: Arc<SettlementObserver> = Arc::new(move |settled_buckets| {
+            if !settled_buckets.contains(&StorageBucket::HostingAccounts)
+                || observer_persistence.has_pending_conflict(PullRequestAssociations::KEY)
+            {
+                return;
+            }
+
+            let _ = Self::reload_scopes_from_parts(
+                observer_accounts.as_ref(),
+                observer_persistence.as_ref(),
+                &observer_cache,
+                &observer_runtimes,
+                observer_bus.as_deref(),
+            );
+        });
+
+        persistence.register_settlement_observer(Arc::downgrade(&observer));
+
         Self {
             answer_limit: Self::ANSWER_LIMIT,
             accounts,
             persistence,
             event_bus,
-            cache: Mutex::new(AssociationsCache::default()),
+            cache,
             answers: Mutex::new(VecDeque::with_capacity(Self::ANSWER_LIMIT)),
-            runtimes: Mutex::new(BoundRuntimes::default()),
+            runtimes,
+            _settlement_observer: observer,
         }
     }
 
@@ -420,10 +475,27 @@ impl AccountGitCredentialsEngine {
 
     /// 仅重新计算凭据作用域、同步运行时并广播事件，不改动挂起冲突状态。
     pub(crate) fn reload_scopes_only(&self) -> Vec<String> {
-        let next = self.scopes();
+        Self::reload_scopes_from_parts(
+            self.accounts.as_ref(),
+            self.persistence.as_ref(),
+            &self.cache,
+            &self.runtimes,
+            self.event_bus.as_deref(),
+        )
+    }
+
+    /// 供引擎实例与分桶结算观察者共用的凭据作用域重算、运行时同步与事件广播逻辑。
+    fn reload_scopes_from_parts(
+        accounts: &HostingAccountsEngine,
+        persistence: &dyn PersistencePort,
+        cache: &Mutex<AssociationsCache>,
+        runtimes: &Mutex<BoundRuntimes>,
+        event_bus: Option<&EngineEventBus>,
+    ) -> Vec<String> {
+        let next = Self::compute_scopes_from_parts(accounts, persistence, cache);
 
         let (git, ssh) = {
-            let guard = self.runtimes.lock().expect("runtimes lock poisoned");
+            let guard = runtimes.lock().expect("runtimes lock poisoned");
             (guard.git.clone(), guard.ssh.clone())
         };
 
@@ -435,7 +507,7 @@ impl AccountGitCredentialsEngine {
             ssh_runtime.set_credential_scopes(next.clone());
         }
 
-        if let Some(bus) = &self.event_bus {
+        if let Some(bus) = event_bus {
             bus.emit(CoreEngineEvent::CredentialScopesChanged(next.clone()));
         }
 
@@ -444,8 +516,21 @@ impl AccountGitCredentialsEngine {
 
     /// 返回托管账号及有效手动关联对应的 HTTPS 凭据作用域前缀列表（保序去重）。
     pub fn scopes(&self) -> Vec<String> {
-        let items = self.accounts.items();
-        let associations = self.cached_associations();
+        Self::compute_scopes_from_parts(
+            self.accounts.as_ref(),
+            self.persistence.as_ref(),
+            &self.cache,
+        )
+    }
+
+    /// 从账号列表与关联缓存计算 HTTPS 凭据作用域前缀列表（保序去重）。
+    fn compute_scopes_from_parts(
+        accounts: &HostingAccountsEngine,
+        persistence: &dyn PersistencePort,
+        cache: &Mutex<AssociationsCache>,
+    ) -> Vec<String> {
+        let items = accounts.items();
+        let associations = Self::cached_associations_from_parts(persistence, cache);
 
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -477,7 +562,7 @@ impl AccountGitCredentialsEngine {
         out
     }
 
-    /// 更新指定远端地址的手动关联并在有效写入或冲突同步后刷新凭据作用域；损坏或冲突返回明确 ``StorageCollectionError``。
+    /// 更新指定远端地址的手动关联并在有效写入或冲突同步后刷新凭据作用域；损坏或冲突返回明确 `StorageCollectionError`。
     pub fn set_association(
         &self,
         association: Option<PullRequestAssociation>,
@@ -485,6 +570,27 @@ impl AccountGitCredentialsEngine {
     ) -> Result<PersistenceDisposition, StorageCollectionError> {
         let result =
             PullRequestAssociations::set(association, remote_url, self.persistence.as_ref());
+
+        if matches!(result, Ok(_) | Err(StorageCollectionError::Conflict)) {
+            self.reload_scopes_only();
+        }
+
+        result
+    }
+
+    /// 携带观察基准更新指定远端地址的手动关联并刷新凭据作用域；磁盘已被他例修改时返回 `Conflict`。
+    pub fn set_association_based_on(
+        &self,
+        expected_base: Option<PullRequestAssociation>,
+        association: Option<PullRequestAssociation>,
+        remote_url: &str,
+    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        let result = PullRequestAssociations::set_based_on(
+            expected_base,
+            association,
+            remote_url,
+            self.persistence.as_ref(),
+        );
 
         if matches!(result, Ok(_) | Err(StorageCollectionError::Conflict)) {
             self.reload_scopes_only();
@@ -647,8 +753,16 @@ impl AccountGitCredentialsEngine {
 
     /// 读取关联表缓存：当 `PersistencePort` 原始字节未发生变化时直接返回已规范化缓存。
     fn cached_associations(&self) -> Vec<CachedAssociationEntry> {
-        let current_bytes = self.persistence.data(PullRequestAssociations::KEY);
-        let mut guard = self.cache.lock().expect("associations cache lock poisoned");
+        Self::cached_associations_from_parts(self.persistence.as_ref(), &self.cache)
+    }
+
+    /// 供引擎实例与分桶结算观察者共用的关联表字节比对缓存读取逻辑。
+    fn cached_associations_from_parts(
+        persistence: &dyn PersistencePort,
+        cache: &Mutex<AssociationsCache>,
+    ) -> Vec<CachedAssociationEntry> {
+        let current_bytes = persistence.data(PullRequestAssociations::KEY);
+        let mut guard = cache.lock().expect("associations cache lock poisoned");
 
         if guard.initialized && guard.raw_bytes == current_bytes {
             return guard.entries.clone();

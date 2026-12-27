@@ -117,6 +117,40 @@ public enum PullRequestAssociations {
         }
     }
 
+    /// 携带打开对话框时冻结的原关联基准保存或删除远端关联；磁盘已被并发修改时抛出 ``StorageCollectionError/conflict``。
+    @discardableResult
+    public static func set(
+        _ association: PullRequestAssociation?,
+        basedOn expectedBase: PullRequestAssociation?,
+        for remoteURL: String,
+        in persistence: any PersistencePort
+    ) throws -> PersistenceDisposition {
+        do {
+            let disposition: FfiPersistenceDisposition
+
+            if let fileStore = persistence as? FilePersistenceStore {
+                disposition = try ffiPullRequestAssociationsSetBasedOnInFile(
+                    expectedBase: expectedBase.map(EngineFFI.toFFI),
+                    association: association.map(EngineFFI.toFFI),
+                    remoteUrl: remoteURL,
+                    persistence: fileStore.ffi
+                )
+                fileStore.notifyDidWrite()
+            } else {
+                disposition = try ffiPullRequestAssociationsSetBasedOn(
+                    expectedBase: expectedBase.map(EngineFFI.toFFI),
+                    association: association.map(EngineFFI.toFFI),
+                    remoteUrl: remoteURL,
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
+
+            return EngineFFI.fromFFI(disposition)
+        } catch let error as FfiStorageCollectionError {
+            throw EngineFFI.fromFFI(error)
+        }
+    }
+
     // swiftformat:enable acronyms
 }
 

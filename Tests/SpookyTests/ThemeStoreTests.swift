@@ -59,6 +59,85 @@ struct ThemeStoreTests {
         try reloaded.delete(first.id)
         #expect(reloaded.items.isEmpty)
     }
+
+    /// 无事件总线的两个 `ThemeStore` 共享同一目录时，跨实例删除并同名重建后触发冲突，
+    /// `update`、`rename(from:to:)` 与 `delete(_:)` 抛出 `.conflict` 时须立即刷新 `@Observable` 快照。
+    @Test("无事件总线的 ThemeStore 冲突抛错时立即刷新 @Observable 快照")
+    func conflictRefreshesObservableSnapshotImmediatelyWithoutEventBus() throws {
+        let root = try Self.makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let themesDir = Self.themes(root)
+        let persistenceA = InMemoryPersistence()
+        let persistenceB = InMemoryPersistence()
+
+        // 1. update 冲突时立即同步最新主题列表（含 id2，不再含 id1）。
+        do {
+            let storeA = ThemeStore(directory: themesDir, persistence: persistenceA)
+            let storeB = ThemeStore(directory: themesDir, persistence: persistenceB)
+
+            let created1 = try storeA.create(named: "Nord", dark: true)
+            storeB.reload()
+            try storeB.delete(created1.id)
+            let created2 = try storeB.create(named: "Nord", dark: true)
+            #expect(created1.id != created2.id)
+
+            #expect(throws: ThemeStoreError.conflict) {
+                try storeA.update(created1.id) {
+                    $0.fontSize = 16
+                }
+            }
+
+            #expect(
+                storeA.themes.contains { $0.id == created2.id },
+                "storeA.themes must immediately contain replacement id2 after update conflict without manual reload"
+            )
+            #expect(
+                !storeA.themes.contains { $0.id == created1.id },
+                "storeA.themes must no longer contain stale id1 after update conflict"
+            )
+        }
+
+        // 2. rename(from:to:) 冲突时立即同步最新主题列表。
+        do {
+            let storeA = ThemeStore(directory: themesDir, persistence: persistenceA)
+            let storeB = ThemeStore(directory: themesDir, persistence: persistenceB)
+
+            let currentNord = try #require(storeA.themes.first { $0.name == "Nord" })
+            try storeB.delete(currentNord.id)
+            let replacedNord = try storeB.create(named: "Nord", dark: true)
+
+            #expect(throws: ThemeStoreError.conflict) {
+                try storeA.rename(from: currentNord, to: "Nord Renamed")
+            }
+
+            #expect(
+                storeA.themes.contains { $0.id == replacedNord.id },
+                "storeA.themes must immediately contain replacement theme after rename conflict"
+            )
+            #expect(!storeA.themes.contains { $0.id == currentNord.id })
+        }
+
+        // 3. delete(_:) 冲突时立即同步最新主题列表。
+        do {
+            let storeA = ThemeStore(directory: themesDir, persistence: persistenceA)
+            let storeB = ThemeStore(directory: themesDir, persistence: persistenceB)
+
+            let currentNord = try #require(storeA.themes.first { $0.name == "Nord" })
+            try storeB.delete(currentNord.id)
+            let replacedNord = try storeB.create(named: "Nord", dark: true)
+
+            #expect(throws: ThemeStoreError.conflict) {
+                try storeA.delete(currentNord)
+            }
+
+            #expect(
+                storeA.themes.contains { $0.id == replacedNord.id },
+                "storeA.themes must immediately contain replacement theme after delete conflict"
+            )
+            #expect(!storeA.themes.contains { $0.id == currentNord.id })
+        }
+    }
 }
 
 // MARK: - Helpers

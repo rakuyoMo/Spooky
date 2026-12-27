@@ -105,6 +105,10 @@ extension ThemeTransfer {
 
         case .fileExists(let url):
             return AppLocalization.text("themes.exists.message", url.path)
+
+        case .conflict:
+            return AppFailure(error: StorageCollectionError.conflict, opening: false, location: nil, writing: true)
+                .message
         }
     }
 

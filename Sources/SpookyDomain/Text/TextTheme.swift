@@ -13,6 +13,9 @@ public enum ThemeStoreError: Error, Equatable, Sendable {
 
     /// 导入的目标位置已有同名主题文件，需要用户确认是否覆盖。
     case fileExists(URL)
+
+    /// 检测到主题文件已被其它实例并发修改、改名或删除。
+    case conflict
 }
 
 // MARK: - TextTheme

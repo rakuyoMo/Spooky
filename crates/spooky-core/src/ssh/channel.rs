@@ -1101,8 +1101,12 @@ impl ChannelInner {
                         return;
                     }
 
-                    let bytes = serde_json::to_vec(&response)
+                    let mut bytes = serde_json::to_vec(&response)
                         .unwrap_or_else(|_| b"{\"accepted\":false,\"value\":null}".to_vec());
+
+                    if bytes.len() > crate::callback::MAX_MESSAGE_BYTES {
+                        bytes = b"{\"accepted\":false,\"value\":null}".to_vec();
+                    }
 
                     let _ = high_tx.send(HighPriorityWrite::Control(encode_callback_response(
                         id, &bytes,
@@ -1532,6 +1536,19 @@ impl SshChannel {
 
         if cancel.is_cancelled() {
             return Err(ChannelError::NotExecuted);
+        }
+
+        if std::fs::symlink_metadata(destination).is_ok() {
+            return Err(ChannelError::IoFailed {
+                result: RemoteCommandResult::new(
+                    result_arguments.to_vec(),
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                    false,
+                ),
+                diagnostic: Some("destination already exists".to_owned()),
+            });
         }
 
         let sink = Arc::new(FileStreamSink::new(destination.to_path_buf()));
@@ -2209,7 +2226,8 @@ async fn receive_request_events_loop(
 
                 let current_inflater = inflater.get_or_insert_with(RawDeflateInflater::new);
 
-                let Ok(plain) = current_inflater.inflate(&data) else {
+                // 远端单块原始输出上限为 64 KiB，按 256 KiB 上限拦截恶意高压缩比数据帧。
+                let Ok(plain) = current_inflater.inflate_with_limit(&data, 256 * 1024) else {
                     request_guard.abort_stdin().await;
                     let diag = inner.break_channel(request_id);
                     request_guard.disarm();
@@ -3034,6 +3052,9 @@ struct FileStreamState {
     /// 懒惰打开的目标文件句柄。
     file: Option<std::fs::File>,
 
+    /// 目标文件是否由本次流式下载独占新建，防止出错或取消时误删已有文件。
+    created_file: bool,
+
     /// 首次发生的本地磁盘写入错误描述。
     write_error: Option<String>,
 }
@@ -3045,6 +3066,7 @@ impl FileStreamSink {
             destination,
             state: Mutex::new(FileStreamState {
                 file: None,
+                created_file: false,
                 write_error: None,
             }),
             abort_token: Mutex::new(None),
@@ -3061,7 +3083,7 @@ impl FileStreamSink {
         lock_mutex(&self.state).write_error.take()
     }
 
-    /// 确保零字节文件也能创建并把缓冲刷新到磁盘。
+    /// 确保零字节文件也能以独占新建方式创建并把缓冲刷新到磁盘。
     fn finalize_empty_or_flush(&self) -> Result<(), String> {
         use std::io::Write;
 
@@ -3074,11 +3096,11 @@ impl FileStreamSink {
         if guard.file.is_none() {
             let file = std::fs::OpenOptions::new()
                 .write(true)
-                .create(true)
-                .truncate(true)
+                .create_new(true)
                 .open(&self.destination)
                 .map_err(|err| format!("failed to create destination file: {err}"))?;
             guard.file = Some(file);
+            guard.created_file = true;
         }
 
         if let Some(file) = guard.file.as_mut() {
@@ -3089,14 +3111,19 @@ impl FileStreamSink {
         Ok(())
     }
 
-    /// 关闭文件句柄并删除残留的目标文件。
+    /// 关闭文件句柄，并仅在本次调用新建了目标文件时删除半截残留文件。
     fn remove_file(&self) {
-        {
+        let should_remove = {
             let mut guard = lock_mutex(&self.state);
             guard.file.take();
-        }
+            let created = guard.created_file;
+            guard.created_file = false;
+            created
+        };
 
-        let _ = std::fs::remove_file(&self.destination);
+        if should_remove {
+            let _ = std::fs::remove_file(&self.destination);
+        }
     }
 }
 
@@ -3118,11 +3145,13 @@ impl ChannelOutputSink for FileStreamSink {
             if guard.file.is_none() {
                 match std::fs::OpenOptions::new()
                     .write(true)
-                    .create(true)
-                    .truncate(true)
+                    .create_new(true)
                     .open(&self.destination)
                 {
-                    Ok(file) => guard.file = Some(file),
+                    Ok(file) => {
+                        guard.file = Some(file);
+                        guard.created_file = true;
+                    }
 
                     Err(err) => {
                         guard.write_error =

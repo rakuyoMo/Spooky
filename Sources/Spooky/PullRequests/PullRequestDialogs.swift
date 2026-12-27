@@ -281,19 +281,36 @@ struct AssociateRemoteDialog: View {
         /// 最近一次成功保存关联的持久化处置结果。
         private(set) var lastDisposition: PersistenceDisposition? = nil
 
+        /// 打开对话框时冻结的原手动关联观察基准，用于提交时校验并发修改。
+        var expectedBase: PullRequestAssociation? = nil
+
         /// 构造表单状态。
-        init(account: UUID? = nil, project: String = "") {
+        init(
+            account: UUID? = nil,
+            project: String = "",
+            expectedBase: PullRequestAssociation? = nil
+        ) {
             self.account = account
             self.project = project
+            self.expectedBase = expectedBase
         }
 
-        /// 按当前账号列表与远端地址预填默认值。
-        func prepare(accounts: [HostingAccount], remoteURL: String) {
-            account = accounts.first?.id
+        /// 按当前账号列表、远端地址与已有关联预填默认值并冻结观察基准。
+        func prepare(
+            accounts: [HostingAccount],
+            remoteURL: String,
+            currentAssociation: PullRequestAssociation? = nil
+        ) {
+            expectedBase = currentAssociation
+            account = currentAssociation?.account ?? accounts.first?.id
 
-            // 预填地址里的路径，别名写法的地址同样能取到
-            let path = RemoteConfiguration.webURL(for: remoteURL)?.path(percentEncoded: false) ?? ""
-            project = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if let existingProject = currentAssociation?.project, !existingProject.isEmpty {
+                project = existingProject
+            } else {
+                // 预填地址里的路径，别名写法的地址同样能取到
+                let path = RemoteConfiguration.webURL(for: remoteURL)?.path(percentEncoded: false) ?? ""
+                project = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            }
         }
 
         /// 组合当前错误区文案：无账号提示、仓库只读提示与最近一次保存失败说明。
@@ -330,6 +347,7 @@ struct AssociateRemoteDialog: View {
             do {
                 lastDisposition = try PullRequestAssociations.set(
                     PullRequestAssociation(account: account, project: path),
+                    basedOn: expectedBase,
                     for: remoteURL,
                     in: persistence
                 )
@@ -339,8 +357,9 @@ struct AssociateRemoteDialog: View {
                 return true
             } catch {
                 if case StorageCollectionError.conflict = error {
-                    // 冲突说明将交由本次错误区展示，消费旧离线冲突队列以便用户确认后再次提交成功。
+                    // 冲突说明将交由本次错误区展示，消费旧离线冲突队列并刷新基准以便用户确认后再次提交成功。
                     (persistence as? FilePersistenceStore)?.clearPending(forKey: PullRequestAssociations.key)
+                    expectedBase = PullRequestAssociations.load(from: persistence)[remoteURL]
                 }
 
                 saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
@@ -397,7 +416,12 @@ struct AssociateRemoteDialog: View {
             }
         }
         .onAppear {
-            form.prepare(accounts: session.pullRequests.accounts.items, remoteURL: url)
+            let current = PullRequestAssociations.load(from: session.engine.persistence)[url]
+            form.prepare(
+                accounts: session.pullRequests.accounts.items,
+                remoteURL: url,
+                currentAssociation: current
+            )
         }
         .onChange(of: form.account) {
             form.saveError = nil

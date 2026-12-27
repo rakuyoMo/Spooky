@@ -61,6 +61,11 @@ struct StashDialog: View {
             form
         }
         .onAppear(perform: prepare)
+        .onChange(of: isAutoStashTurnExpired) { _, expired in
+            if expired {
+                close()
+            }
+        }
     }
 }
 
@@ -234,8 +239,22 @@ extension StashDialog {
         }
     }
 
-    /// 应用储藏预选入口指定的储藏，否则选最新的一个。
+    /// 自动储藏所占用的写队列轮次是否已被外部取消或断线移除。
+    private var isAutoStashTurnExpired: Bool {
+        guard case .autoStash(let pending) = request, let turn = pending.turn else {
+            return false
+        }
+
+        return !session.engine.writeQueue.contains(turn)
+    }
+
+    /// 应用储藏预选入口指定的储藏，否则选最新的一个；自动储藏轮次若已失效则立即关闭弹窗。
     private func prepare() {
+        if isAutoStashTurnExpired {
+            close()
+            return
+        }
+
         guard case .apply(let preselected) = request else { return }
 
         selectedStash = preselected?.selectionID ?? session.stashes.entries.first?.selectionID
@@ -277,11 +296,21 @@ extension StashDialog {
             started = session.applyStash(stash, restoreIndex: restoreIndex, drop: deleteAfterApply)
 
         case .autoStash(let pending):
+            if isAutoStashTurnExpired {
+                close()
+                return
+            }
+
             // 完成后恢复时储藏只是临时的，说明固定为自动储藏的标记
             let reapply = reapplies(pending)
             let typed = message.trimmingCharacters(in: .whitespacesAndNewlines)
             let text = reapply || typed.isEmpty ? RepositoryStashState.autoStashMessage(at: Date()) : typed
             started = session.performAutoStash(pending, message: text, reapply: reapply)
+
+            if !started, isAutoStashTurnExpired {
+                close()
+                return
+            }
         }
 
         if started { close() }
