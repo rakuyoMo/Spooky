@@ -189,6 +189,97 @@ public enum HostAliasMigrationOutcome: Equatable, Hashable, Sendable {
 
     /// 已有部分介质落盘，剩余步骤失败并保留持久化进度锚点待显式重试或取消。
     case partiallyCompleted
+
+    /// 指定的持久化迁移记录已不存在（已完成或已被取消）。
+    case notFound
+}
+
+// MARK: - HostAliasCancelOutcome
+
+/// 取消持久化主机别名迁移的结构化结果分类。
+public enum HostAliasCancelOutcome: Equatable, Hashable, Sendable {
+    /// 需要回滚的目标凭据副本已确认移除（或安全保留），持久化迁移记录已删除。
+    case cancelled
+
+    /// 指定的迁移记录已不存在（已完成或已取消）。
+    case notFound
+
+    /// 目标凭据副本读取 / 删除失败或进度更新失败；记录已保留在取消中状态等待再次取消。
+    case cleanupIncomplete
+}
+
+// MARK: - HostAliasRenameResult
+
+/// 发起带侧边栏冻结键的主机别名迁移返回结果。
+public struct HostAliasRenameResult: Equatable, Hashable, Sendable {
+    /// 已创建的持久化迁移锚点标识；无需迁移或入队前失败时为 `nil`。
+    public let migrationID: String?
+
+    /// 本次执行的结构化迁移结果。
+    public let outcome: HostAliasMigrationOutcome
+
+    /// 构造主机别名迁移返回结果。
+    ///
+    /// - Parameters:
+    ///   - migrationID: 迁移锚点稳定标识。
+    ///   - outcome: 结构化迁移结果。
+    public init(migrationID: String?, outcome: HostAliasMigrationOutcome) {
+        self.migrationID = migrationID
+        self.outcome = outcome
+    }
+}
+
+// MARK: - PendingSidebarMigrationPlan
+
+/// 待由宿主 UI 层执行的侧边栏展开态迁移计划（仅在关联记录仍有效且前置步骤全完成时返回）。
+public struct PendingSidebarMigrationPlan: Equatable, Hashable, Sendable {
+    /// 关联的迁移锚点稳定标识。
+    public let migrationID: String
+
+    /// 原主机别名。
+    public let oldAlias: String
+
+    /// 目标主机别名。
+    public let newAlias: String
+
+    /// 发起迁移时冻结的侧边栏源键列表。
+    public let sourceKeys: [String]
+
+    /// 构造待执行的侧边栏展开态迁移计划。
+    ///
+    /// - Parameters:
+    ///   - migrationID: 迁移锚点稳定标识。
+    ///   - oldAlias: 原主机别名。
+    ///   - newAlias: 目标主机别名。
+    ///   - sourceKeys: 发起迁移时冻结的侧边栏源键列表。
+    public init(
+        migrationID: String,
+        oldAlias: String,
+        newAlias: String,
+        sourceKeys: [String]
+    ) {
+        self.migrationID = migrationID
+        self.oldAlias = oldAlias
+        self.newAlias = newAlias
+        self.sourceKeys = sourceKeys
+    }
+}
+
+// MARK: - SidebarMigrationClaim
+
+/// 领取待由宿主 UI 层执行的侧边栏展开态迁移计划时的结构化结果分类。
+public enum SidebarMigrationClaim: Equatable, Hashable, Sendable {
+    /// 锚点仍有效、前置步骤已完成且已登记开始侧边栏收尾，返回冻结迁移计划。
+    case ready(PendingSidebarMigrationPlan)
+
+    /// 当前迁移已完成或不存在待迁移的侧边栏源键。
+    case notNeeded
+
+    /// 锚点已被并发取消或进入冲突 / 授权撤销态。
+    case conflict
+
+    /// 进度锁阻塞或读写锚点失败；`partiallyCompleted` 标明是否已有任意介质发生物理变更。
+    case transientFailure(partiallyCompleted: Bool)
 }
 
 // MARK: - HostAliasMigrationBeginResult
@@ -221,6 +312,21 @@ public struct PendingHostAliasMigrationSummary: Equatable, Hashable, Identifiabl
     /// 上次核对或重试是否检测到基准冲突。
     public let hasConflict: Bool
 
+    /// 仓库书签迁移步骤是否已实际落盘。
+    public let bookmarksCompleted: Bool
+
+    /// 六类持久化字典迁移步骤中是否已有字典实际落盘。
+    public let dictionariesCompleted: Bool
+
+    /// 安全凭据迁移步骤是否已产生写入或完成收敛。
+    public let credentialsCompleted: Bool
+
+    /// 记录是否处于取消清理中状态（上次取消未能清完目标凭据副本，待再次取消收敛）。
+    public let isCancelling: Bool
+
+    /// 记录是否尚有待宿主 UI 层收尾的侧边栏展开态迁移步骤。
+    public let sidebarPending: Bool
+
     /// 构造待恢复主机别名迁移摘要。
     ///
     /// - Parameters:
@@ -229,18 +335,33 @@ public struct PendingHostAliasMigrationSummary: Equatable, Hashable, Identifiabl
     ///   - newAlias: 目标主机别名。
     ///   - partiallyCompleted: 是否已有部分介质落盘。
     ///   - hasConflict: 是否检测到基准冲突。
+    ///   - bookmarksCompleted: 仓库书签是否已落盘迁移。
+    ///   - dictionariesCompleted: 持久化字典是否已有落盘迁移。
+    ///   - credentialsCompleted: 安全凭据是否已产生写入或收敛。
+    ///   - isCancelling: 是否处于取消清理中状态。
+    ///   - sidebarPending: 是否尚有待收尾的侧边栏展开态迁移步骤。
     public init(
         id: String,
         oldAlias: String,
         newAlias: String,
         partiallyCompleted: Bool,
-        hasConflict: Bool
+        hasConflict: Bool,
+        bookmarksCompleted: Bool = false,
+        dictionariesCompleted: Bool = false,
+        credentialsCompleted: Bool = false,
+        isCancelling: Bool = false,
+        sidebarPending: Bool = false
     ) {
         self.id = id
         self.oldAlias = oldAlias
         self.newAlias = newAlias
         self.partiallyCompleted = partiallyCompleted
         self.hasConflict = hasConflict
+        self.bookmarksCompleted = bookmarksCompleted
+        self.dictionariesCompleted = dictionariesCompleted
+        self.credentialsCompleted = credentialsCompleted
+        self.isCancelling = isCancelling
+        self.sidebarPending = sidebarPending
     }
 }
 

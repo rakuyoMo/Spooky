@@ -3093,6 +3093,8 @@
 "sshHosts.migration.queued" = "從「%@」遷移至「%@」尚未儲存。可在儲存空間可用後重試，或取消以保留原有記錄。";
 "sshHosts.migration.partial" = "從「%@」遷移至「%@」僅部分完成。請重試以繼續遷移剩餘記錄與憑證，或取消以保留現狀。";
 "sshHosts.migration.conflict" = "從「%@」遷移至「%@」已停止，因為 SSH 設定或相關書籤已變更。請檢查目前項目，或取消本次遷移。";
+"sshHosts.migration.conflictAfterPartial" = "從「%@」遷移至「%@」已有部分本機記錄切換至新別名，但後續偵測到設定、記錄或憑證不一致，剩餘步驟已停止以避免誤刪舊憑證。請核對目前項目後再處理或取消。";
+"sshHosts.migration.cancelIncomplete" = "取消從「%@」至「%@」的遷移時未能清理完新別名下的憑證副本。請確認鑰匙圈可用後再次點擊取消以完成清理。";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "名稱";

@@ -433,13 +433,13 @@ struct PullRequestAccountChoice: View {
         let handlers = SelectionSaveHandlers(
             reloadAccounts: {
                 session.pullRequests.accounts.reload()
-                session.engine.credentials.reload()
+                session.engine.credentials.reloadScopes()
             },
             refreshPendingState: {
                 session.engine.refreshPendingPersistenceState()
             },
             reloadCredentials: {
-                session.engine.credentials.reload()
+                session.engine.credentials.reloadScopes()
             },
             reloadPullRequests: {
                 session.reloadPullRequests()

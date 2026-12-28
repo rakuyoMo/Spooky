@@ -121,41 +121,6 @@ enum EngineFFI {
         }
     }
 
-    /// 将 ``FfiHostAliasMigrationOutcome`` 转为领域层 ``HostAliasMigrationOutcome``。
-    static func fromFFI(_ outcome: FfiHostAliasMigrationOutcome) -> HostAliasMigrationOutcome {
-        switch outcome {
-        case .persisted: .persisted
-        case .queuedPending: .queuedPending
-        case .unchanged: .unchanged
-        case .conflict: .conflict
-        case .partiallyCompleted: .partiallyCompleted
-        }
-    }
-
-    /// 将 ``FfiPendingHostAliasMigrationSummary`` 转为领域层 ``PendingHostAliasMigrationSummary``。
-    static func fromFFI(
-        _ summary: FfiPendingHostAliasMigrationSummary
-    ) -> PendingHostAliasMigrationSummary {
-        PendingHostAliasMigrationSummary(
-            id: summary.id,
-            oldAlias: summary.oldAlias,
-            newAlias: summary.newAlias,
-            partiallyCompleted: summary.partiallyCompleted,
-            hasConflict: summary.hasConflict
-        )
-    }
-
-    /// 将领域层 ``HostAliasSSHConfigBaseline`` 转为 ``FfiHostAliasSshConfigBaseline``。
-    static func toFFI(_ baseline: HostAliasSSHConfigBaseline) -> FfiHostAliasSshConfigBaseline {
-        FfiHostAliasSshConfigBaseline(
-            configPath: baseline.configPath,
-            hostName: baseline.hostName,
-            user: baseline.user,
-            port: baseline.port,
-            identityFile: baseline.identityFile
-        )
-    }
-
     /// 将 ``FfiStorageCollectionError`` 转为领域层 ``StorageCollectionError``。
     static func fromFFI(_ error: FfiStorageCollectionError) -> StorageCollectionError {
         switch error {
@@ -314,6 +279,99 @@ enum EngineFFI {
         case .activitiesChanged:
             .activitiesChanged
         }
+    }
+}
+
+// MARK: - Host Alias Migration Conversions
+
+extension EngineFFI {
+    /// 将 ``FfiHostAliasMigrationOutcome`` 转为领域层 ``HostAliasMigrationOutcome``。
+    static func fromFFI(_ outcome: FfiHostAliasMigrationOutcome) -> HostAliasMigrationOutcome {
+        switch outcome {
+        case .persisted: .persisted
+        case .queuedPending: .queuedPending
+        case .unchanged: .unchanged
+        case .conflict: .conflict
+        case .partiallyCompleted: .partiallyCompleted
+        case .notFound: .notFound
+        }
+    }
+
+    /// 将 ``FfiHostAliasCancelOutcome`` 转为领域层 ``HostAliasCancelOutcome``。
+    static func fromFFI(_ outcome: FfiHostAliasCancelOutcome) -> HostAliasCancelOutcome {
+        switch outcome {
+        case .cancelled: .cancelled
+        case .notFound: .notFound
+        case .cleanupIncomplete: .cleanupIncomplete
+        }
+    }
+
+    /// 将 ``FfiHostAliasRenameResult`` 转为领域层 ``HostAliasRenameResult``。
+    static func fromFFI(_ result: FfiHostAliasRenameResult) -> HostAliasRenameResult {
+        HostAliasRenameResult(
+            // swiftformat:disable:next acronyms
+            migrationID: result.migrationId,
+            outcome: fromFFI(result.outcome)
+        )
+    }
+
+    /// 将 ``FfiPendingSidebarMigrationPlan`` 转为领域层 ``PendingSidebarMigrationPlan``。
+    static func fromFFI(
+        _ plan: FfiPendingSidebarMigrationPlan
+    ) -> PendingSidebarMigrationPlan {
+        PendingSidebarMigrationPlan(
+            // swiftformat:disable:next acronyms
+            migrationID: plan.migrationId,
+            oldAlias: plan.oldAlias,
+            newAlias: plan.newAlias,
+            sourceKeys: plan.sourceKeys
+        )
+    }
+
+    /// 将 ``FfiSidebarMigrationClaim`` 转为领域层 ``SidebarMigrationClaim``。
+    static func fromFFI(_ claim: FfiSidebarMigrationClaim) -> SidebarMigrationClaim {
+        switch claim {
+        case .ready(let plan):
+            .ready(fromFFI(plan))
+
+        case .notNeeded:
+            .notNeeded
+
+        case .conflict:
+            .conflict
+
+        case .transientFailure(let partiallyCompleted):
+            .transientFailure(partiallyCompleted: partiallyCompleted)
+        }
+    }
+
+    /// 将 ``FfiPendingHostAliasMigrationSummary`` 转为领域层 ``PendingHostAliasMigrationSummary``。
+    static func fromFFI(
+        _ summary: FfiPendingHostAliasMigrationSummary
+    ) -> PendingHostAliasMigrationSummary {
+        PendingHostAliasMigrationSummary(
+            id: summary.id,
+            oldAlias: summary.oldAlias,
+            newAlias: summary.newAlias,
+            partiallyCompleted: summary.partiallyCompleted,
+            hasConflict: summary.hasConflict,
+            bookmarksCompleted: summary.bookmarksCompleted,
+            dictionariesCompleted: summary.dictionariesCompleted,
+            credentialsCompleted: summary.credentialsCompleted,
+            isCancelling: summary.isCancelling,
+            sidebarPending: summary.sidebarPending
+        )
+    }
+
+    /// 将领域层 ``HostAliasSSHConfigBaseline`` 转为 ``FfiHostAliasSshConfigBaseline``。
+    static func toFFI(_ baseline: HostAliasSSHConfigBaseline) -> FfiHostAliasSshConfigBaseline {
+        FfiHostAliasSshConfigBaseline(
+            configPath: baseline.configPath,
+            hostName: baseline.hostName,
+            user: baseline.user,
+            port: baseline.port,
+            identityFile: baseline.identityFile
+        )
     }
 }
 

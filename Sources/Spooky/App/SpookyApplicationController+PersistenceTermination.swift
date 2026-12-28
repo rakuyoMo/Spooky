@@ -144,7 +144,7 @@ extension SpookyApplicationController {
             return .proceed
         }
 
-        let outcome = engine.retryPendingPersistenceWrites()
+        let (outcome, hasRemainingPendingWrites) = engine.flushPendingPersistenceForTermination()
 
         if outcome == .succeeded, !engine.hasPendingPersistenceWrites {
             return .proceed
@@ -152,7 +152,7 @@ extension SpookyApplicationController {
 
         return .prompt(
             outcome: outcome,
-            hasRemainingPendingWrites: engine.hasPendingPersistenceWrites
+            hasRemainingPendingWrites: hasRemainingPendingWrites
         )
     }
 

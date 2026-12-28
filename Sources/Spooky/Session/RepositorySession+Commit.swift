@@ -54,13 +54,17 @@ extension RepositorySession {
         return engineHandle.committer
     }
 
-    /// 排队的提交轮到执行时核对本次尝试仍有效且工作区前置条件（含修补目标 HEAD）未失效。
+    /// 排队的提交轮到执行时核对本次尝试仍有效、暂存索引基准未漂移、可选进行中操作上下文匹配且工作区前置条件（含修补目标 HEAD）未失效。
     func canExecuteQueuedCommit(
         attemptID: UInt64,
         subject: String,
         amend: Bool,
         allowEmpty: Bool,
-        expectedAmendHead: String?
+        expectedAmendHead: String?,
+        expectedIndexBaseline: String? = nil,
+        verifyOperation: Bool = false,
+        expectedOperation: RepositoryOperationState? = nil,
+        expectedTheirs: String? = nil
     ) -> Bool {
         _ = engineStateRevision
         _ = repository
@@ -70,7 +74,11 @@ extension RepositorySession {
             subject: subject,
             amend: amend,
             allowEmpty: allowEmpty,
-            expectedAmendHead: expectedAmendHead
+            expectedAmendHead: expectedAmendHead,
+            expectedIndexBaseline: expectedIndexBaseline,
+            verifyOperation: verifyOperation,
+            expectedOperation: expectedOperation,
+            expectedTheirs: expectedTheirs
         )
     }
 

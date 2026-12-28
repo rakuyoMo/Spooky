@@ -121,6 +121,14 @@ struct HostAliasRecordsTests {
             partiallyCompleted: true,
             hasConflict: true
         )
+        let cancelling = PendingHostAliasMigrationSummary(
+            id: "4",
+            oldAlias: "old-host",
+            newAlias: "new-host",
+            partiallyCompleted: true,
+            hasConflict: false,
+            isCancelling: true
+        )
 
         #expect(
             SSHHostsSettingsView.migrationStatusText(for: queued)
@@ -134,6 +142,14 @@ struct HostAliasRecordsTests {
             SSHHostsSettingsView.migrationStatusText(for: conflict)
                 == AppLocalization.text("sshHosts.migration.conflict", "old-host", "new-host")
         )
+        #expect(
+            SSHHostsSettingsView.migrationStatusText(for: cancelling)
+                == AppLocalization.text("sshHosts.migration.cancelIncomplete", "old-host", "new-host")
+        )
+        #expect(SSHHostsSettingsView.showsRetryAction(for: queued))
+        #expect(SSHHostsSettingsView.showsRetryAction(for: partial))
+        #expect(SSHHostsSettingsView.showsRetryAction(for: conflict))
+        #expect(!SSHHostsSettingsView.showsRetryAction(for: cancelling))
     }
 
     /// 验证 `HostAliasRecords` 在目录锁阻塞时返回 `.queuedPending`、列出待恢复摘要并在解锁后经 `retry` 收敛。

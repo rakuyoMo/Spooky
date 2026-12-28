@@ -310,7 +310,7 @@ extension PersistenceErrorFeedbackTests {
             onInvalidAccount: {
                 invalidAccountCallbackCount += 1
                 engineA.accounts.reload()
-                engineA.credentials.reload()
+                engineA.credentials.reloadScopes()
                 credentialsReloadCount += 1
             },
             close: { }
@@ -342,7 +342,7 @@ extension PersistenceErrorFeedbackTests {
                 reloadAccounts: {
                     pickerReloadedAccounts += 1
                     engineA.accounts.reload()
-                    engineA.credentials.reload()
+                    engineA.credentials.reloadScopes()
                 },
                 refreshPendingState: { },
                 reloadCredentials: { },
@@ -411,7 +411,7 @@ extension PersistenceErrorFeedbackTests {
             onSaved: { },
             onReplayConflictCleared: {
                 dialogReplayCleared += 1
-                engineA.credentials.reload()
+                engineA.credentials.reloadScopes()
                 engineA.refreshPendingPersistenceState()
             },
             close: { }
@@ -442,7 +442,7 @@ extension PersistenceErrorFeedbackTests {
                 },
                 reloadCredentials: {
                     choiceReloadedCredentials += 1
-                    engineA.credentials.reload()
+                    engineA.credentials.reloadScopes()
                 },
                 reloadPullRequests: { }
             )
@@ -453,5 +453,102 @@ extension PersistenceErrorFeedbackTests {
         #expect(choiceReloadedCredentials == 1)
         #expect(choiceState.expectedBase == peerX)
         #expect(!engineA.hasPendingPersistenceWrites)
+    }
+
+    /// 当远端 X 与远端 Y 同时处于离线重放冲突时，仅通过对话框处理远端 X 的 `.replayConflict` 并执行凭据重载与待写刷新回调，
+    /// 绝不得误清远端 Y 的冲突标志或将全局 `hasPendingPersistenceWrites` 提前清零。
+    @Test("仅消解远端 X 的重放冲突并刷新凭据时，必须保留远端 Y 的冲突标志与全局待写状态")
+    func resolvingOneRemoteReplayConflictPreservesOtherRemoteConflictAndPendingState() throws {
+        let env = try makeEnvironment()
+        defer { env.cleanup() }
+
+        let lockPath = env.supportDir.appending(path: ".storage.lock")
+        let sharedSecrets = InMemorySecretStore()
+        let storeA = FilePersistenceStore(applicationSupportDirectory: env.supportDir, cachesDirectory: env.cachesDir)
+        let storeB = FilePersistenceStore(applicationSupportDirectory: env.supportDir, cachesDirectory: env.cachesDir)
+        let engineA = SpookyEngine(persistence: storeA, secrets: sharedSecrets)
+        let engineB = SpookyEngine(persistence: storeB, secrets: sharedSecrets)
+        defer {
+            engineA.core.close()
+            engineB.core.close()
+        }
+
+        let alice = try engineA.accounts.save(
+            HostingUser(username: "alice", name: "Alice"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_dual_remote_conflict_token"
+        )
+        engineB.accounts.reload()
+
+        let remoteX = "git@corp:team/dual-x.git"
+        let remoteY = "git@corp:team/dual-y.git"
+        let baseX = PullRequestAssociation(account: alice.id, project: "team/base-x")
+        let baseY = PullRequestAssociation(account: alice.id, project: "team/base-y")
+        let offlineX = PullRequestAssociation(account: alice.id, project: "team/offline-x")
+        let offlineY = PullRequestAssociation(account: alice.id, project: "team/offline-y")
+        let peerX = PullRequestAssociation(account: alice.id, project: "team/peer-x")
+        let peerY = PullRequestAssociation(account: alice.id, project: "team/peer-y")
+
+        try PullRequestAssociations.set(baseX, basedOn: nil, for: remoteX, in: storeA)
+        try PullRequestAssociations.set(baseY, basedOn: nil, for: remoteY, in: storeA)
+
+        // 阻塞锁后，实例 A 离线修改远端 X、Y 的关联，均进入 `QueuedPending`。
+        try blockLockPath(lockPath)
+        defer { try? FileManager.default.removeItem(at: lockPath) }
+
+        #expect(try PullRequestAssociations.set(offlineX, basedOn: baseX, for: remoteX, in: storeA) == .queuedPending)
+        #expect(try PullRequestAssociations.set(offlineY, basedOn: baseY, for: remoteY, in: storeA) == .queuedPending)
+        try FileManager.default.removeItem(at: lockPath)
+
+        // 实例 B 同时改写远端 X、Y 并落盘，实例 A 冲刷触发双远端冲突。
+        try PullRequestAssociations.set(peerX, basedOn: baseX, for: remoteX, in: storeB)
+        try PullRequestAssociations.set(peerY, basedOn: baseY, for: remoteY, in: storeB)
+
+        #expect(storeA.flushPendingWritesOutcome() == .conflicted)
+        engineA.refreshPendingPersistenceState()
+
+        #expect(storeA.hasPendingAssociationConflict(forRemote: remoteX))
+        #expect(storeA.hasPendingAssociationConflict(forRemote: remoteY))
+        #expect(storeA.hasPendingConflict(forKey: PullRequestAssociations.key))
+        #expect(engineA.hasPendingPersistenceWrites)
+
+        // 仅提交远端 X 触发 `.replayConflict`，并按界面回调执行 `credentials.reloadScopes()` 与 `refreshPendingPersistenceState()`。
+        let formX = AssociateRemoteDialog.FormState(
+            account: alice.id,
+            project: "team/retry-x",
+            expectedBase: baseX
+        )
+
+        var clearedCount = 0
+        let submitted = formX.submit(
+            remoteURL: remoteX,
+            accounts: engineA.accounts.items,
+            persistence: storeA,
+            onSaved: { },
+            onReplayConflictCleared: {
+                clearedCount += 1
+                engineA.credentials.reloadScopes()
+                engineA.refreshPendingPersistenceState()
+            },
+            close: { }
+        )
+
+        #expect(!submitted)
+        #expect(clearedCount == 1)
+        #expect(!storeA.hasPendingAssociationConflict(forRemote: remoteX))
+
+        #expect(
+            storeA.hasPendingAssociationConflict(forRemote: remoteY),
+            "clearing conflict for remote X and reloading credentials must not wipe conflict for remote Y"
+        )
+        #expect(
+            storeA.hasPendingConflict(forKey: PullRequestAssociations.key),
+            "key-level conflict flag for hostingAssociations must remain true while remote Y is still conflicted"
+        )
+        #expect(
+            engineA.hasPendingPersistenceWrites,
+            "engineA.hasPendingPersistenceWrites must remain true while remote Y conflict is unresolved"
+        )
     }
 }

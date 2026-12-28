@@ -664,10 +664,16 @@ public final class HeadlessAccountGitCredentialsEngine {
         ffi.bindRuntimes(gitRuntime: gitRuntime, sshRuntime: sshRuntime)
     }
 
-    /// 重新计算并同步凭据作用域。
+    /// 重新计算并同步凭据作用域，同时在磁盘载荷完好时清理挂起的远端关联冲突。
     @discardableResult
     public func reload() -> [String] {
         ffi.reload()
+    }
+
+    /// 仅重新计算并同步凭据作用域，不清理任何挂起的远端关联冲突。
+    @discardableResult
+    public func reloadScopesOnly() -> [String] {
+        ffi.reloadScopesOnly()
     }
 
     /// 返回当前生效的 HTTPS 凭据作用域列表。

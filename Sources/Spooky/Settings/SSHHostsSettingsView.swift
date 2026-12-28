@@ -45,6 +45,10 @@ struct SSHHostsSettingsView: View {
     @State
     private var pendingMigrations: [PendingHostAliasMigrationSummary] = []
 
+    /// 最近一次重试或取消主机别名迁移未能彻底收敛时的本地化错误说明。
+    @State
+    private var migrationError: String? = nil
+
     /// 表格、操作条、说明、待恢复迁移提示与读写失败的原因。
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -67,6 +71,11 @@ struct SSHHostsSettingsView: View {
 
             if let failure = model.failure {
                 SettingsFailureView(title: Self.title(of: failure), details: Self.details(of: failure))
+            } else if let migrationError {
+                SettingsFailureView(
+                    title: AppLocalization.text("sshHosts.error.write"),
+                    details: migrationError
+                )
             }
         }
         .padding(20)
@@ -214,10 +223,12 @@ extension SSHHostsSettingsView {
 
                     Spacer(minLength: 0)
 
-                    Button(AppLocalization.text("action.retry")) {
-                        retryMigration(migration)
+                    if Self.showsRetryAction(for: migration) {
+                        Button(AppLocalization.text("action.retry")) {
+                            retryMigration(migration)
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
 
                     Button(AppLocalization.text("action.cancel")) {
                         cancelMigration(migration)
@@ -233,11 +244,24 @@ extension SSHHostsSettingsView {
         }
     }
 
+    /// 处于取消清理中的记录不再展示无效的重试迁移按钮，仅保留取消按钮用于重试清理目标副本。
+    static func showsRetryAction(for summary: PendingHostAliasMigrationSummary) -> Bool {
+        !summary.isCancelling
+    }
+
     /// 按待恢复迁移记录的状态生成本地化说明文本。
     static func migrationStatusText(for summary: PendingHostAliasMigrationSummary) -> String {
+        let hasPartialProgress = summary.bookmarksCompleted
+            || summary.dictionariesCompleted
+            || summary.credentialsCompleted
+
         let key =
-            if summary.hasConflict {
-                "sshHosts.migration.conflict"
+            if summary.isCancelling {
+                "sshHosts.migration.cancelIncomplete"
+            } else if summary.hasConflict {
+                hasPartialProgress
+                    ? "sshHosts.migration.conflictAfterPartial"
+                    : "sshHosts.migration.conflict"
             } else if summary.partiallyCompleted {
                 "sshHosts.migration.partial"
             } else {
@@ -323,18 +347,22 @@ extension SSHHostsSettingsView {
             return
         }
 
-        _ = HostAliasRecords.retry(
+        let outcome = HostAliasRecords.retry(
             summary,
             bookmarks: resolvedBookmarks,
             persistence: resolvedPersistence
         )
+
+        if outcome == .persisted || outcome == .unchanged || outcome == .notFound {
+            migrationError = nil
+        }
 
         controller?.engine.refreshPendingPersistenceState()
         model.reload()
         refreshPendingMigrations()
     }
 
-    /// 取消指定的持久化主机别名迁移记录并同步待写状态与视图列表。
+    /// 取消指定的持久化主机别名迁移记录并同步待写状态、错误反馈与视图列表。
     private func cancelMigration(_ summary: PendingHostAliasMigrationSummary) {
         let controller = NSApp.delegate as? SpookyApplicationController
         let resolvedPersistence = persistence ?? controller?.engine.persistence
@@ -343,11 +371,22 @@ extension SSHHostsSettingsView {
             return
         }
 
-        _ = HostAliasRecords.cancel(
+        let outcome = HostAliasRecords.cancel(
             summary.id,
             bookmarks: resolvedBookmarks,
             persistence: resolvedPersistence
         )
+
+        migrationError =
+            if outcome == .cleanupIncomplete {
+                AppLocalization.text(
+                    "sshHosts.migration.cancelIncomplete",
+                    summary.oldAlias,
+                    summary.newAlias
+                )
+            } else {
+                nil
+            }
 
         controller?.engine.refreshPendingPersistenceState()
         model.reload()
@@ -460,7 +499,7 @@ extension SSHHostsSettingsView {
         case .conflict:
             AppLocalization.text("storage.error.conflict.help")
 
-        case .queuedPending, .partiallyCompleted, .persisted, .unchanged:
+        case .queuedPending, .partiallyCompleted, .persisted, .unchanged, .notFound:
             AppLocalization.text("storage.error.writeFailed.help")
         }
     }

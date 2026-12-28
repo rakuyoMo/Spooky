@@ -20,9 +20,14 @@ use crate::process::{
 };
 use crate::runtime::CancelToken;
 
+use super::WorkingCopyError;
 use super::WorkingCopyServiceError;
 use super::file_ops::join_repository_path;
 use super::is_valid_object_id;
+use super::progress::{
+    OPERATION_STATE_FILES, OperationProgress, RepositoryOperationState, state_files,
+};
+use super::status::compute_staged_index_baseline;
 use super::types::split_spaces_max;
 
 pub use crate::configuration::SigningFormat;
@@ -213,10 +218,79 @@ pub fn commit_message_text(subject: &str, body: &str) -> String {
     raw.nfc().collect()
 }
 
-/// 执行提交：NFC 与 UTF-8 只作用于提交信息，签名行为完全由仓库配置决定。
+/// 在写事务锁内实时核对当前仓库 `HEAD`、规范暂存索引基准与可选进行中操作上下文，任一不匹配或输出无法解析时返回 `StaleSnapshot`。
+pub(crate) async fn verify_commit_baseline_locked(
+    scoped: &GitRunner,
+    expected_head: Option<&str>,
+    expected_index_baseline: Option<&str>,
+    verify_operation: bool,
+    expected_operation: Option<RepositoryOperationState>,
+    expected_theirs: Option<&str>,
+    cancel: CancelToken,
+) -> Result<(), WorkingCopyServiceError> {
+    if expected_head.is_none() && expected_index_baseline.is_none() && !verify_operation {
+        return Ok(());
+    }
+
+    let mut live_head: Option<String> = None;
+
+    if expected_head.is_some() || expected_index_baseline.is_some() {
+        let status_args = vec![
+            "status".to_owned(),
+            "--porcelain=v2".to_owned(),
+            "-z".to_owned(),
+            "--branch".to_owned(),
+            "--untracked-files=no".to_owned(),
+        ];
+
+        let porcelain = scoped.run(&status_args, None, cancel.clone()).await?;
+
+        let Ok((parsed_head, live_baseline)) = compute_staged_index_baseline(&porcelain) else {
+            return Err(WorkingCopyError::StaleSnapshot.into());
+        };
+
+        if let Some(expected) = expected_head
+            && parsed_head.as_deref() != Some(expected)
+        {
+            return Err(WorkingCopyError::StaleSnapshot.into());
+        }
+
+        if let Some(expected) = expected_index_baseline
+            && live_baseline != expected
+        {
+            return Err(WorkingCopyError::StaleSnapshot.into());
+        }
+
+        live_head = parsed_head;
+    }
+
+    if verify_operation {
+        let files = state_files(scoped, &OPERATION_STATE_FILES, cancel).await?;
+        let live_progress = OperationProgress::from_files(&files, live_head.as_deref());
+        let live_operation = live_progress.as_ref().map(|progress| progress.state);
+        let live_theirs = live_progress
+            .as_ref()
+            .and_then(|progress| progress.theirs.as_deref());
+
+        if live_operation != expected_operation {
+            return Err(WorkingCopyError::StaleSnapshot.into());
+        }
+
+        if let Some(expected) = expected_theirs
+            && live_theirs != Some(expected)
+        {
+            return Err(WorkingCopyError::StaleSnapshot.into());
+        }
+    }
+
+    Ok(())
+}
+
+/// 执行提交：NFC 与 UTF-8 只作用于提交信息，签名行为完全由仓库配置决定；
+/// 当传入期望的修补目标 `HEAD`、暂存索引基准或进行中操作上下文时，在同一写事务内先实时核对再执行 `git commit`。
 #[expect(
     clippy::too_many_arguments,
-    reason = "显式透传提交文本、各控制开关与取消令牌以对齐业务契约"
+    reason = "显式透传提交文本、各控制开关、写前基准与取消令牌以对齐业务契约"
 )]
 pub async fn commit(
     runner: &GitRunner,
@@ -226,9 +300,17 @@ pub async fn commit(
     sign_off: bool,
     skip_hooks: bool,
     allow_empty: bool,
+    expected_amend_head: Option<&str>,
+    expected_index_baseline: Option<&str>,
+    verify_operation: bool,
+    expected_operation: Option<RepositoryOperationState>,
+    expected_theirs: Option<&str>,
     cancel: CancelToken,
 ) -> Result<(), WorkingCopyServiceError> {
     let message = commit_message_text(subject, body);
+    let expected_head = expected_amend_head.map(str::to_owned);
+    let expected_baseline = expected_index_baseline.map(str::to_owned);
+    let expected_theirs_owned = expected_theirs.map(str::to_owned);
 
     // 注释行已由上层按设置清理过，不再让仓库的 `commit.cleanup` 剥掉。
     let mut args = vec![
@@ -258,7 +340,52 @@ pub async fn commit(
         args.push("--allow-empty".to_owned());
     }
 
-    runner.run(&args, Some(message.as_bytes()), cancel).await?;
+    runner
+        .write_transaction(cancel.clone(), |scoped| async move {
+            Ok(commit_locked(
+                &scoped,
+                &args,
+                message.as_bytes(),
+                expected_head.as_deref(),
+                expected_baseline.as_deref(),
+                verify_operation,
+                expected_operation,
+                expected_theirs_owned.as_deref(),
+                cancel,
+            )
+            .await)
+        })
+        .await?
+}
+
+/// 在写事务锁内先核对提交基准与进行中操作上下文，再执行 `git commit`。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "写事务内集中核对提交文本与全部写前基准"
+)]
+async fn commit_locked(
+    scoped: &GitRunner,
+    args: &[String],
+    message: &[u8],
+    expected_amend_head: Option<&str>,
+    expected_index_baseline: Option<&str>,
+    verify_operation: bool,
+    expected_operation: Option<RepositoryOperationState>,
+    expected_theirs: Option<&str>,
+    cancel: CancelToken,
+) -> Result<(), WorkingCopyServiceError> {
+    verify_commit_baseline_locked(
+        scoped,
+        expected_amend_head,
+        expected_index_baseline,
+        verify_operation,
+        expected_operation,
+        expected_theirs,
+        cancel.clone(),
+    )
+    .await?;
+
+    scoped.run(args, Some(message), cancel).await?;
     Ok(())
 }
 

@@ -25,11 +25,22 @@ public protocol SecretStorePort: Sendable {
     /// 存入或替换指定服务名与账户名对应的凭据内容。
     func setPassword(_ password: String, service: String, account: String) throws
 
+    /// 仅当指定服务名与账户名尚不存在凭据时写入并返回 `true`；目标已存在时绝不覆盖并返回 `false`。
+    func setPasswordIfAbsent(_ password: String, service: String, account: String) throws -> Bool
+
     /// 删除指定服务名与账户名对应的凭据；不存在时不做任何事。
     func removePassword(service: String, account: String)
 
     /// 删除指定服务名与账户名对应的凭据；条目不存在时直接返回，底层删除失败时抛出异常。
     func tryRemovePassword(service: String, account: String) throws
+
+    /// 仅当指定服务名与账户名当前存储的值存在且与 `expectedPassword` 完全一致时删除并返回 `true`；
+    /// 条目已不存在或值不相等时不删除并返回 `false`。
+    func removePasswordIfMatching(
+        _ expectedPassword: String,
+        service: String,
+        account: String
+    ) throws -> Bool
 
     /// 列举指定服务名下的全部账户名列表（去重排序）；底层查询失败时抛出异常。
     func listAccounts(service: String) throws -> [String]
@@ -47,9 +58,37 @@ extension SecretStorePort {
         password(service: service, account: account)
     }
 
+    /// 未实现原子非覆盖写入的旧实现默认先检查是否存在再写入。
+    public func setPasswordIfAbsent(
+        _ password: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        if try readPassword(service: service, account: account) != nil {
+            return false
+        }
+
+        try setPassword(password, service: service, account: account)
+        return true
+    }
+
     /// 未上报删除错误的旧实现默认回退到 ``removePassword(service:account:)``。
     public func tryRemovePassword(service: String, account: String) throws {
         removePassword(service: service, account: account)
+    }
+
+    /// 未实现原子条件删除的旧实现默认先核对值相等再执行删除。
+    public func removePasswordIfMatching(
+        _ expectedPassword: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        guard try readPassword(service: service, account: account) == expectedPassword else {
+            return false
+        }
+
+        try tryRemovePassword(service: service, account: account)
+        return true
     }
 
     /// 未实现账户列举的旧实现默认返回空数组。
@@ -95,6 +134,24 @@ public final class InMemorySecretStore: SecretStorePort, Sendable {
         storage.withLock { $0[Key(service: service, account: account)] = password }
     }
 
+    /// 在同一互斥锁内原子检查并仅在条目不存在时写入凭据。
+    public func setPasswordIfAbsent(
+        _ password: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        storage.withLock { table in
+            let key = Key(service: service, account: account)
+
+            if table[key] != nil {
+                return false
+            }
+
+            table[key] = password
+            return true
+        }
+    }
+
     /// 删除指定服务与账户的凭据。
     public func removePassword(service: String, account: String) {
         storage.withLock { _ = $0.removeValue(forKey: Key(service: service, account: account)) }
@@ -103,6 +160,24 @@ public final class InMemorySecretStore: SecretStorePort, Sendable {
     /// 删除指定服务与账户的凭据；内存实现不存在时直接返回。
     public func tryRemovePassword(service: String, account: String) throws {
         removePassword(service: service, account: account)
+    }
+
+    /// 在同一互斥锁内原子核对当前值匹配后删除凭据。
+    public func removePasswordIfMatching(
+        _ expectedPassword: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        storage.withLock { table in
+            let key = Key(service: service, account: account)
+
+            guard table[key] == expectedPassword else {
+                return false
+            }
+
+            table.removeValue(forKey: key)
+            return true
+        }
     }
 
     /// 列举指定服务名下的全部账户名（去重排序）。

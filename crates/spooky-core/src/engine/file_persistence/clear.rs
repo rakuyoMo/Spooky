@@ -26,9 +26,9 @@ use super::pending_replay::{
     replay_pending_writes_for_bucket,
 };
 use super::snapshot::{
-    emit_read_failure, emit_write_failure, load_bucket_from_disk_with_stamp,
-    load_migration_pending_from_disk, read_consistent_file_snapshot, read_file_stamp,
-    write_bucket_entries,
+    LegacyAccountPreload, MigrationPendingDiskLoad, emit_read_failure, emit_write_failure,
+    load_bucket_from_disk_with_stamp, load_migration_pending_state_from_disk,
+    read_consistent_file_snapshot, read_file_stamp, write_bucket_entries,
 };
 use super::structured_replay::plan_structured_ops_replay_for_bucket;
 use super::wire::{
@@ -49,6 +49,9 @@ impl FilePersistence {
     /// 先预检范围内全部待清理分桶与归档时间线基准（发现任意冲突时绝不部分删除其他分桶），
     /// 并精确区分完全未执行、部分完成与并发基准偏离冲突。
     pub fn retry_pending_clears(&self, keeping_data: bool) -> ClearRetryOutcome {
+        let legacy_accounts =
+            self.preload_legacy_hosting_accounts_unlocked(StorageBucket::HostingAccounts);
+
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
             let mut any_conflicted = false;
@@ -124,7 +127,12 @@ impl FilePersistence {
             let mut deferred_unchanged_buckets = BTreeMap::new();
 
             for bucket in matched_buckets {
-                let flush_res = self.flush_single_bucket_pending_locked(&mut guard, bucket, true);
+                let flush_res = self.flush_single_bucket_pending_locked(
+                    &mut guard,
+                    bucket,
+                    true,
+                    legacy_accounts.as_ref(),
+                );
 
                 if flush_res.modified_disk {
                     mark_clear_partially_completed_locked(&mut guard, keeping_data, bucket);
@@ -208,8 +216,12 @@ impl FilePersistence {
                             continue;
                         }
 
-                        let flush_res =
-                            self.flush_single_bucket_pending_locked(&mut guard, bucket, false);
+                        let flush_res = self.flush_single_bucket_pending_locked(
+                            &mut guard,
+                            bucket,
+                            false,
+                            legacy_accounts.as_ref(),
+                        );
 
                         if flush_res.settled {
                             settled_buckets.insert(bucket);
@@ -458,6 +470,9 @@ impl FilePersistence {
     /// 按三阶段时间线隔离合并恢复清理前已排队的操作（严格保留原基准）与清理挂起期间的新写入（基于清理发起时刻磁盘快照修正基准），
     /// 对照当前真实磁盘状态精确检验冲突，尝试非强制落盘等待期产生的新写入，并同步通知存活的分桶结算观察者。
     pub fn cancel_pending_clears(&self) {
+        let legacy_accounts =
+            self.preload_legacy_hosting_accounts_unlocked(StorageBucket::HostingAccounts);
+
         let (
             affected_buckets,
             buckets_with_during_clear_writes,
@@ -598,9 +613,11 @@ impl FilePersistence {
                         };
 
                         validate_and_overlay_bucket_pending_on_cancel(
+                            self,
                             &mut guard,
                             bucket,
                             &mut merged,
+                            legacy_accounts.as_ref(),
                         );
 
                         if merged.is_empty() {
@@ -635,7 +652,7 @@ impl FilePersistence {
                     guard.migration_epoch
                 };
 
-                let disk_state = load_migration_pending_from_disk(pending_path);
+                let disk_load = load_migration_pending_state_from_disk(pending_path);
                 let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
                 if guard.completed_migration_version != 0 {
@@ -647,9 +664,9 @@ impl FilePersistence {
                     continue;
                 }
 
-                apply_migration_pending_calibration_on_cancel_locked(
+                apply_migration_pending_load_on_cancel_locked(
                     &mut guard,
-                    disk_state,
+                    disk_load,
                     &preserved_suppressed_buckets,
                 );
                 calibrated = true;
@@ -660,10 +677,10 @@ impl FilePersistence {
                 let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
                 if guard.completed_migration_version == 0 {
-                    let disk_state = load_migration_pending_from_disk(pending_path);
-                    apply_migration_pending_calibration_on_cancel_locked(
+                    let disk_load = load_migration_pending_state_from_disk(pending_path);
+                    apply_migration_pending_load_on_cancel_locked(
                         &mut guard,
-                        disk_state,
+                        disk_load,
                         &preserved_suppressed_buckets,
                     );
                 }
@@ -690,6 +707,12 @@ impl FilePersistence {
         &self,
         target_buckets: &BTreeSet<StorageBucket>,
     ) -> BTreeSet<StorageBucket> {
+        let legacy_accounts = if target_buckets.contains(&StorageBucket::HostingAccounts) {
+            self.preload_legacy_hosting_accounts_unlocked(StorageBucket::HostingAccounts)
+        } else {
+            None
+        };
+
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
             let mut settled = BTreeSet::new();
@@ -713,7 +736,12 @@ impl FilePersistence {
                         .is_some_and(|map| map.values().any(|queue| !queue.is_empty()));
 
                 if has_pending {
-                    let result = self.flush_single_bucket_pending_locked(&mut guard, bucket, false);
+                    let result = self.flush_single_bucket_pending_locked(
+                        &mut guard,
+                        bucket,
+                        false,
+                        legacy_accounts.as_ref(),
+                    );
 
                     if result.settled {
                         settled.insert(bucket);
@@ -1096,6 +1124,7 @@ impl FilePersistence {
 
                 guard.legacy_fallback = None;
                 guard.legacy_all_suppressed = false;
+                guard.migration_pending_unreadable = false;
                 guard.suppressed_legacy_keys.clear();
                 guard.suppressed_disk_bases.clear();
                 guard.suppressed_legacy_buckets.clear();
@@ -1793,8 +1822,13 @@ pub(super) fn effective_entries_during_pending_clear(
         &mut entries,
         Some(&mut combined.pending_collection_ops),
     );
-    let _ =
-        plan_structured_ops_replay_for_bucket(&mut entries, Some(&combined.pending_structured_ops));
+
+    // 挂起清理待决策期间严禁回退清空前的旧源账号，仅以新存储视图重放结构化队列。
+    let _ = plan_structured_ops_replay_for_bucket(
+        &mut entries,
+        Some(&combined.pending_structured_ops),
+        None,
+    );
 
     entries
 }
@@ -2411,9 +2445,11 @@ pub(super) fn rebase_collection_ops_against_snapshot(
 /// - 标量 / 集合项若磁盘未偏离原基线，保留待写并叠加到内存视图；若已被并发实例修改，丢弃过期旧覆盖以保护新数据；
 /// - 结构化业务队列在真实磁盘上试重放，非冲突项叠加到内存视图，检测到冲突时立即标记冲突态且绝不复活已删除父项。
 pub(super) fn validate_and_overlay_bucket_pending_on_cancel(
+    persistence: &FilePersistence,
     guard: &mut FilePersistenceState,
     bucket: StorageBucket,
     merged: &mut BTreeMap<String, MemoryValue>,
+    legacy_accounts: Option<&LegacyAccountPreload>,
 ) {
     let mut candidate_keys = BTreeSet::new();
 
@@ -2449,9 +2485,11 @@ pub(super) fn validate_and_overlay_bucket_pending_on_cancel(
     prune_pending_disk_bases(guard, bucket);
 
     if guard.pending_structured_ops.contains_key(&bucket) {
-        let plan = plan_structured_ops_replay_for_bucket(
+        let plan = persistence.plan_structured_ops_replay_for_bucket_locked(
+            guard,
+            bucket,
             merged,
-            guard.pending_structured_ops.get(&bucket),
+            legacy_accounts,
         );
 
         if !plan.conflicted_keys.is_empty() {
@@ -2693,7 +2731,44 @@ pub(super) fn remove_json_files_in_dir_with_outcome(dir: &Path) -> (bool, bool) 
     (all_ok, did_remove_any)
 }
 
-/// 在持锁且确认 `migration_epoch` 一致后，将磁盘 `.migration-pending.json` 状态与未落盘迁移队列重新合并到内存屏蔽视图。
+/// 在取消挂起清理时按 `.migration-pending.json` 的三态读取结果校准内存旧源屏蔽状态：
+/// 读到 `Missing` / `Loaded` 时清零 `migration_pending_unreadable` 并按磁盘覆盖校准；
+/// 读到 `Unreadable` 时置位 `migration_pending_unreadable = true`，完整保留内存既有屏蔽集合与挂起增量。
+fn apply_migration_pending_load_on_cancel_locked(
+    guard: &mut FilePersistenceState,
+    disk_load: MigrationPendingDiskLoad,
+    preserved_suppressed_buckets: &BTreeSet<StorageBucket>,
+) {
+    match disk_load {
+        MigrationPendingDiskLoad::Missing => {
+            guard.migration_pending_unreadable = false;
+            apply_migration_pending_calibration_on_cancel_locked(
+                guard,
+                MigrationPendingState::default(),
+                preserved_suppressed_buckets,
+            );
+        }
+
+        MigrationPendingDiskLoad::Loaded(disk_state) => {
+            guard.migration_pending_unreadable = false;
+            apply_migration_pending_calibration_on_cancel_locked(
+                guard,
+                disk_state,
+                preserved_suppressed_buckets,
+            );
+        }
+
+        MigrationPendingDiskLoad::Unreadable(_) => {
+            guard.migration_pending_unreadable = true;
+            guard
+                .suppressed_legacy_buckets
+                .extend(preserved_suppressed_buckets.iter().copied());
+            apply_pending_migration_ops_on_cancel_locked(guard);
+        }
+    }
+}
+
+/// 在已持有状态锁的前提下，将从磁盘重读的 `.migration-pending.json` 与保留的已删分桶及挂起增量合并回内存。
 fn apply_migration_pending_calibration_on_cancel_locked(
     guard: &mut FilePersistenceState,
     disk_state: MigrationPendingState,
@@ -2707,6 +2782,11 @@ fn apply_migration_pending_calibration_on_cancel_locked(
         .suppressed_legacy_buckets
         .extend(preserved_suppressed_buckets.iter().copied());
 
+    apply_pending_migration_ops_on_cancel_locked(guard);
+}
+
+/// 在取消挂起清理后，将内存挂起的 `.migration-pending.json` 增量叠加到既有内存屏蔽视图上。
+fn apply_pending_migration_ops_on_cancel_locked(guard: &mut FilePersistenceState) {
     for op in guard.pending_migration_ops.clone() {
         match op {
             PendingMigrationOp::SuppressKey { key, disk_base } => {

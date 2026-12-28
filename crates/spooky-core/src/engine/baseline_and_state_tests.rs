@@ -27,7 +27,9 @@ use crate::engine::file_views_state::{
     FileHistoryStateEngine, FileHistoryTarget, PreparedFileHistoryDetail,
 };
 use crate::engine::history_state::HistoryStateEngine;
-use crate::engine::host_aliases::{HostAliasMigrationOutcome, HostAliasRecordsEngine};
+use crate::engine::host_aliases::{
+    HostAliasCancelOutcome, HostAliasMigrationOutcome, HostAliasRecordsEngine,
+};
 use crate::engine::hosting_accounts::{HostingAccountStoreError, HostingAccountsEngine};
 use crate::engine::operation::{OperationDescriptor, WorkingCopyOperationKind};
 use crate::engine::ports::{
@@ -1979,12 +1981,10 @@ fn host_alias_rename_does_not_move_credentials_when_bookmark_write_only_queued()
     assert_eq!(secrets.password(&new_service, "git"), None);
 
     // 显式取消挂起迁移后，原记录与凭据均保持原样，且持久化锚点清零。
-    assert!(HostAliasRecordsEngine::cancel(
-        &pending[0].id,
-        &bookmarks,
-        persistence.as_ref(),
-        &secrets,
-    ));
+    assert_eq!(
+        HostAliasRecordsEngine::cancel(&pending[0].id, &bookmarks, persistence.as_ref(), &secrets),
+        HostAliasCancelOutcome::Cancelled
+    );
     assert!(HostAliasRecordsEngine::pending_migrations(persistence.as_ref()).is_empty());
 }
 

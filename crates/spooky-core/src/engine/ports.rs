@@ -1152,6 +1152,22 @@ pub trait SecretStorePort: Send + Sync + 'static {
         account: &str,
     ) -> Result<(), SecretStoreError>;
 
+    /// 仅当指定服务名与账户名尚不存在凭据时写入并返回 `Ok(true)`；
+    /// 目标已存在任意条目时绝不覆盖并返回 `Ok(false)`；底层读写失败时返回 `Err(SecretStoreError)`。
+    fn set_password_if_absent(
+        &self,
+        password: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<bool, SecretStoreError> {
+        if self.read_password(service, account)?.is_some() {
+            return Ok(false);
+        }
+
+        self.set_password(password, service, account)?;
+        Ok(true)
+    }
+
     /// 删除指定服务名与账户名对应的凭据；不存在时不做任何事。
     fn remove_password(&self, service: &str, account: &str);
 
@@ -1159,6 +1175,22 @@ pub trait SecretStorePort: Send + Sync + 'static {
     fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
         self.remove_password(service, account);
         Ok(())
+    }
+
+    /// 仅当指定服务名与账户名当前存储的值存在且与 `expected_password` 完全一致时删除并返回 `Ok(true)`；
+    /// 条目已不存在或值不相等时不删除并返回 `Ok(false)`；底层读取或删除失败返回 `Err(SecretStoreError)`。
+    fn remove_password_if_matching(
+        &self,
+        expected_password: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<bool, SecretStoreError> {
+        if self.read_password(service, account)?.as_deref() != Some(expected_password) {
+            return Ok(false);
+        }
+
+        self.try_remove_password(service, account)?;
+        Ok(true)
     }
 
     /// 列举指定服务名下的全部账户名列表（去重排序）；底层查询失败时返回 `Err(SecretStoreError)`。
@@ -2070,6 +2102,23 @@ impl SecretStorePort for InMemorySecretStore {
         Ok(())
     }
 
+    fn set_password_if_absent(
+        &self,
+        password: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<bool, SecretStoreError> {
+        let mut guard = self.storage.lock().expect("secret store lock poisoned");
+        let key = (service.to_owned(), account.to_owned());
+
+        if guard.contains_key(&key) {
+            return Ok(false);
+        }
+
+        guard.insert(key, password.to_owned());
+        Ok(true)
+    }
+
     fn remove_password(&self, service: &str, account: &str) {
         self.storage
             .lock()
@@ -2080,6 +2129,23 @@ impl SecretStorePort for InMemorySecretStore {
     fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
         self.remove_password(service, account);
         Ok(())
+    }
+
+    fn remove_password_if_matching(
+        &self,
+        expected_password: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<bool, SecretStoreError> {
+        let mut guard = self.storage.lock().expect("secret store lock poisoned");
+        let key = (service.to_owned(), account.to_owned());
+
+        if guard.get(&key).map(String::as_str) != Some(expected_password) {
+            return Ok(false);
+        }
+
+        guard.remove(&key);
+        Ok(true)
     }
 
     fn list_accounts(&self, service: &str) -> Result<Vec<String>, SecretStoreError> {

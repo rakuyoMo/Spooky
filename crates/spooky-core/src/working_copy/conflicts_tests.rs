@@ -1082,6 +1082,9 @@ async fn real_repo_rebase_continue_preserves_comments_author_and_date() {
             subject,
             body,
             false,
+            None,
+            None,
+            None,
             cancel.clone(),
         )
         .await
@@ -1267,9 +1270,19 @@ async fn real_repo_sequences_next_conflict_empty_step_and_last_cherry_pick() {
             .await
             .expect("解决第 1 步冲突失败");
 
-        continue_sequence(&runner, operation, "one", "", false, cancel.clone())
-            .await
-            .expect("继续后停在第 2 步冲突应正常返回");
+        continue_sequence(
+            &runner,
+            operation,
+            "one",
+            "",
+            false,
+            None,
+            None,
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("继续后停在第 2 步冲突应正常返回");
 
         assert_eq!(
             current_progress(&runner, &cancel)
@@ -1405,6 +1418,9 @@ async fn real_repo_sequences_next_conflict_empty_step_and_last_cherry_pick() {
         "one",
         "",
         false,
+        None,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -1520,6 +1536,9 @@ async fn real_repo_sequences_next_conflict_empty_step_and_last_cherry_pick() {
         "edited empty",
         "",
         true,
+        None,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -1944,12 +1963,63 @@ async fn real_repo_revert_sequence_single_aborts_and_interactive_rebase_stops() 
     resolve(&it_runner, &squash_conflicts, true, cancel.clone())
         .await
         .expect("解决 squash 冲突失败");
+
+    // 写入与当前索引不匹配的基准时，`continue_sequence` 必须在写事务内返回 `StaleSnapshot` 且不推进序列。
+    let stale_err = continue_sequence(
+        &it_runner,
+        RepositoryOperationState::Rebase,
+        "过期基准不应提交",
+        "",
+        false,
+        None,
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+        None,
+        cancel.clone(),
+    )
+    .await
+    .expect_err("过期索引基准应阻止继续序列");
+
+    assert!(matches!(
+        stale_err,
+        WorkingCopyServiceError::WorkingCopy(WorkingCopyError::StaleSnapshot)
+    ));
+
+    // 写入与当前进行中操作 `theirs` 不匹配的基准时，`continue_sequence` 同样必须在写事务内返回 `StaleSnapshot`。
+    let stale_theirs_err = continue_sequence(
+        &it_runner,
+        RepositoryOperationState::Rebase,
+        "过期对方提交不应提交",
+        "",
+        false,
+        None,
+        None,
+        Some("1111111111111111111111111111111111111111"),
+        cancel.clone(),
+    )
+    .await
+    .expect_err("过期 theirs 基准应阻止继续序列");
+
+    assert!(matches!(
+        stale_theirs_err,
+        WorkingCopyServiceError::WorkingCopy(WorkingCopyError::StaleSnapshot)
+    ));
+    assert_eq!(
+        context(&it_runner, None, cancel.clone())
+            .await
+            .expect("读取上下文失败")
+            .operation,
+        Some(RepositoryOperationState::Rebase)
+    );
+
     continue_sequence(
         &it_runner,
         RepositoryOperationState::Rebase,
         "合成的提交",
         "",
         false,
+        None,
+        None,
+        None,
         cancel.clone(),
     )
     .await

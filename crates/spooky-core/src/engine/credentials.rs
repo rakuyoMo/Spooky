@@ -574,7 +574,7 @@ impl AccountGitCredentialsEngine {
     }
 
     /// 仅重新计算凭据作用域、同步运行时并广播事件，不改动挂起冲突状态。
-    pub(crate) fn reload_scopes_only(&self) -> Vec<String> {
+    pub fn reload_scopes_only(&self) -> Vec<String> {
         Self::reload_scopes_from_parts(
             self.accounts.as_ref(),
             self.persistence.as_ref(),

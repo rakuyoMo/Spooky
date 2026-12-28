@@ -93,10 +93,12 @@ enum OpReplayOutcome {
     Conflict,
 }
 
-/// 在克隆后的分桶工作副本上推演全部结构化待补偿队列，不修改原队列本身以便写盘失败时原样回退。
+/// 在克隆后的分桶工作副本上推演全部结构化待补偿队列，不修改原队列本身以便写盘失败时原样回退；
+/// 当调用方已解析当前分桶的有效托管账号集合（含未迁移态允许回退的旧源）时，透传给 `hostingAssociations` 重放。
 pub(crate) fn plan_structured_ops_replay_for_bucket(
     working_entries: &mut BTreeMap<String, MemoryValue>,
     queues: Option<&BTreeMap<String, PendingStructuredQueue>>,
+    effective_active_accounts: Option<&DecodedLoad<Vec<String>>>,
 ) -> StructuredBucketReplayPlan {
     let mut plan = StructuredBucketReplayPlan {
         applied: false,
@@ -120,9 +122,12 @@ pub(crate) fn plan_structured_ops_replay_for_bucket(
             CustomToolbarButtonEngine::KEY => {
                 replay_toolbar_button_queue(working_entries, key, &queue.ops)
             }
-            PullRequestAssociations::KEY => {
-                replay_association_queue(working_entries, key, &queue.ops)
-            }
+            PullRequestAssociations::KEY => replay_association_queue(
+                working_entries,
+                key,
+                &queue.ops,
+                effective_active_accounts,
+            ),
             _ => (false, queue.ops.clone()),
         };
 
@@ -704,8 +709,8 @@ fn apply_pending_toolbar_button_op(
     }
 }
 
-/// 从同分桶 `working_entries` 解码活跃托管账号 ID 列表，供关联重放校验账号有效性。
-fn active_account_ids_in_entries(
+/// 从同分桶 `working_entries` 解码活跃托管账号 ID 列表，供纯分桶上下文校验账号有效性。
+pub(crate) fn active_account_ids_in_entries(
     working_entries: &BTreeMap<String, MemoryValue>,
 ) -> DecodedLoad<Vec<String>> {
     match working_entries.get(HostingAccountsEngine::KEY) {
@@ -717,7 +722,7 @@ fn active_account_ids_in_entries(
     }
 }
 
-/// 核对单条待重放关联的目标账号在同分桶 `hostingAccounts` 中是否仍然有效；解除关联（`target == None`）始终允许。
+/// 核对单条待重放关联的目标账号在有效托管账号视图中是否仍然有效；解除关联（`target == None`）始终允许。
 fn association_target_account_is_valid(
     op: &PendingAssociationOp,
     active_accounts: &DecodedLoad<Vec<String>>,
@@ -742,6 +747,7 @@ fn replay_association_queue(
     working_entries: &mut BTreeMap<String, MemoryValue>,
     key: &str,
     ops: &[StructuredCollectionOp],
+    effective_active_accounts: Option<&DecodedLoad<Vec<String>>>,
 ) -> (bool, Vec<StructuredCollectionOp>) {
     let mut map = match working_entries.get(key) {
         None => HashMap::new(),
@@ -756,7 +762,14 @@ fn replay_association_queue(
         Some(_) => return (false, ops.to_vec()),
     };
 
-    let active_accounts = active_account_ids_in_entries(working_entries);
+    let fallback_active_accounts;
+    let active_accounts = match effective_active_accounts {
+        Some(resolved) => resolved,
+        None => {
+            fallback_active_accounts = active_account_ids_in_entries(working_entries);
+            &fallback_active_accounts
+        }
+    };
     let mut applied = false;
     let mut remaining = Vec::new();
 
@@ -766,7 +779,7 @@ fn replay_association_queue(
             continue;
         };
 
-        match apply_pending_association_op(&mut map, assoc_op, &active_accounts) {
+        match apply_pending_association_op(&mut map, assoc_op, active_accounts) {
             OpReplayOutcome::Applied => applied = true,
             OpReplayOutcome::Idempotent => {}
             OpReplayOutcome::Conflict => remaining.push(op.clone()),
@@ -784,11 +797,12 @@ fn replay_association_queue(
     (applied, remaining)
 }
 
-/// 按磁盘最新分桶状态筛选 `hostingAssociations` 待写队列中仍有效且尚未落盘的无冲突操作，
+/// 按磁盘最新分桶状态及有效托管账号视图筛选 `hostingAssociations` 待写队列中仍有效且尚未落盘的无冲突操作，
 /// 剔除已冲突（含基线过期与目标账号已删）及已幂等落盘的操作。
 pub(crate) fn keep_unconflicted_pending_association_ops(
     disk_entries: &BTreeMap<String, MemoryValue>,
     ops: &[StructuredCollectionOp],
+    effective_active_accounts: Option<&DecodedLoad<Vec<String>>>,
 ) -> Option<Vec<StructuredCollectionOp>> {
     let mut map = match disk_entries.get(PullRequestAssociations::KEY) {
         None => HashMap::new(),
@@ -800,7 +814,14 @@ pub(crate) fn keep_unconflicted_pending_association_ops(
         Some(_) => return None,
     };
 
-    let active_accounts = active_account_ids_in_entries(disk_entries);
+    let fallback_active_accounts;
+    let active_accounts = match effective_active_accounts {
+        Some(resolved) => resolved,
+        None => {
+            fallback_active_accounts = active_account_ids_in_entries(disk_entries);
+            &fallback_active_accounts
+        }
+    };
     let mut kept = Vec::new();
 
     for op in ops {
@@ -809,7 +830,7 @@ pub(crate) fn keep_unconflicted_pending_association_ops(
         };
 
         if matches!(
-            apply_pending_association_op(&mut map, assoc_op, &active_accounts),
+            apply_pending_association_op(&mut map, assoc_op, active_accounts),
             OpReplayOutcome::Applied
         ) {
             kept.push(op.clone());
@@ -824,6 +845,7 @@ pub(crate) fn keep_unconflicted_pending_association_ops(
 pub(crate) fn overlay_unconflicted_associations_on_disk(
     disk_entries: &mut BTreeMap<String, MemoryValue>,
     queue: &PendingStructuredQueue,
+    effective_active_accounts: Option<&DecodedLoad<Vec<String>>>,
 ) {
     let unconflicted_ops: Vec<StructuredCollectionOp> = queue
         .ops
@@ -845,6 +867,7 @@ pub(crate) fn overlay_unconflicted_associations_on_disk(
         disk_entries,
         PullRequestAssociations::KEY,
         &unconflicted_ops,
+        effective_active_accounts,
     );
 }
 

@@ -145,6 +145,10 @@ pub async fn working_copy_finish_operation(
 }
 
 /// 用编辑后的信息提交序列当前一步，再继续处理后续步骤；后续步骤停在冲突上时正常返回。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "显式透传序列操作、提交文本、空提交开关、写前基准与取消令牌以对齐核心契约"
+)]
 #[uniffi::export]
 pub async fn working_copy_continue_sequence(
     runner: Arc<FfiGitRunner>,
@@ -152,15 +156,28 @@ pub async fn working_copy_continue_sequence(
     subject: String,
     body: String,
     allow_empty: bool,
+    expected_head: Option<String>,
+    expected_index_baseline: Option<String>,
+    expected_theirs: Option<String>,
     cancel_token: Arc<FfiCancelToken>,
 ) -> Result<(), FfiWorkingCopyServiceError> {
     let core_op = operation.into();
     let token = cancel_token.inner();
 
     run_working_copy_task(runner.inner().clone(), move |core| async move {
-        working_copy::continue_sequence(&core, core_op, &subject, &body, allow_empty, token)
-            .await
-            .map_err(Into::into)
+        working_copy::continue_sequence(
+            &core,
+            core_op,
+            &subject,
+            &body,
+            allow_empty,
+            expected_head.as_deref(),
+            expected_index_baseline.as_deref(),
+            expected_theirs.as_deref(),
+            token,
+        )
+        .await
+        .map_err(Into::into)
     })
     .await
 }
@@ -185,7 +202,7 @@ pub async fn working_copy_stopped_on_conflicts(
 /// 执行提交：NFC 与 UTF-8 只作用于提交信息，签名行为完全由仓库配置决定。
 #[expect(
     clippy::too_many_arguments,
-    reason = "显式透传提交文本、各控制开关与取消令牌以对齐核心契约"
+    reason = "显式透传提交文本、各控制开关、写前基准与取消令牌以对齐核心契约"
 )]
 #[uniffi::export]
 pub async fn working_copy_commit(
@@ -196,6 +213,11 @@ pub async fn working_copy_commit(
     sign_off: bool,
     skip_hooks: bool,
     allow_empty: bool,
+    expected_amend_head: Option<String>,
+    expected_index_baseline: Option<String>,
+    verify_operation: bool,
+    expected_operation: Option<FfiRepositoryOperationState>,
+    expected_theirs: Option<String>,
     cancel_token: Arc<FfiCancelToken>,
 ) -> Result<(), FfiWorkingCopyServiceError> {
     let token = cancel_token.inner();
@@ -209,6 +231,11 @@ pub async fn working_copy_commit(
             sign_off,
             skip_hooks,
             allow_empty,
+            expected_amend_head.as_deref(),
+            expected_index_baseline.as_deref(),
+            verify_operation,
+            expected_operation.map(Into::into),
+            expected_theirs.as_deref(),
             token,
         )
         .await

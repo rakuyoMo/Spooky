@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
 use std::fmt;
+
+use crate::foundation::crypto::sha256_hex;
 
 /// 工作区状态：当前分支信息以及所有有变化的文件条目。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +230,283 @@ pub fn is_valid_object_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// 校验 Git 索引文件模式：必须是 6 位八进制数字。
+fn is_valid_octal_mode(mode: &str) -> bool {
+    mode.len() == 6 && mode.bytes().all(|byte| matches!(byte, b'0'..=b'7'))
+}
+
+/// 暂存区相对 `HEAD` 的规范条目变化，用于构建确定性的提交前基准指纹。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StagedEntryDelta {
+    /// 该路径在暂存区已被删除（包含暂存删除与重命名后的原路径）。
+    Deleted,
+
+    /// 该路径在暂存区存在变更后的内容或模式（包含新增、修改、类型变化、重命名新路径与复制目标）。
+    Present {
+        /// 暂存区中的 6 位八进制文件模式（含 `160000` 子模块 gitlink）。
+        mode: String,
+
+        /// 暂存区中的对象哈希（SHA-1 或 SHA-256）。
+        oid: String,
+    },
+
+    /// 该路径处于未合并冲突态，完整记录三方阶段模式与对象哈希。
+    Conflicted {
+        /// stage 1（共同祖先）模式。
+        m1: String,
+
+        /// stage 2（我方）模式。
+        m2: String,
+
+        /// stage 3（对方）模式。
+        m3: String,
+
+        /// stage 1（共同祖先）对象哈希。
+        h1: String,
+
+        /// stage 2（我方）对象哈希。
+        h2: String,
+
+        /// stage 3（对方）对象哈希。
+        h3: String,
+    },
+}
+
+/// 从 `git status --porcelain=v2 -z --branch` 原始输出计算规范暂存索引基准指纹。
+///
+/// 返回 `(branch_oid, baseline_hex)`：
+/// - 必须实际包含 `# branch.oid` 头，否则返回 `Err(StatusParseError)`。
+/// - 忽略分支名、上游与领先 / 落后计数，以及未跟踪、被忽略和仅工作区未暂存的条目。
+/// - 完整覆盖已暂存路径、文件模式、对象哈希、重命名 / 复制与冲突阶段，使
+///   `--untracked-files=normal` 与 `--untracked-files=no` 产出完全一致的指纹。
+pub fn compute_staged_index_baseline(
+    porcelain: &[u8],
+) -> Result<(Option<String>, String), StatusParseError> {
+    if porcelain.is_empty() || porcelain.last() != Some(&0) {
+        return Err(StatusParseError::new(
+            String::from_utf8_lossy(porcelain).into_owned(),
+        ));
+    }
+
+    let body = &porcelain[..porcelain.len() - 1];
+    let mut segments = body.split(|&byte| byte == 0);
+    let mut branch = BranchStatus::default();
+    let mut saw_branch_oid = false;
+    let mut deltas: BTreeMap<String, StagedEntryDelta> = BTreeMap::new();
+
+    while let Some(bytes) = segments.next() {
+        let record = String::from_utf8_lossy(bytes);
+
+        match bytes.first() {
+            Some(b'#') => {
+                let parts = split_spaces_omitting_empty_max(&record, 2);
+                apply_branch_header(&mut branch, &record)?;
+
+                if parts.len() == 3 && parts[1] == "branch.oid" {
+                    saw_branch_oid = true;
+                }
+            }
+
+            Some(b'1') => {
+                record_ordinary_staged_delta(&record, &mut deltas)?;
+            }
+
+            Some(b'2') => {
+                let Some(original_bytes) = segments.next() else {
+                    return Err(StatusParseError::new(record.into_owned()));
+                };
+
+                if original_bytes.is_empty() {
+                    return Err(StatusParseError::new(record.into_owned()));
+                }
+
+                let original_path = String::from_utf8_lossy(original_bytes).into_owned();
+                record_renamed_or_copied_staged_delta(&record, original_path, &mut deltas)?;
+            }
+
+            Some(b'u') => {
+                record_unmerged_staged_delta(&record, &mut deltas)?;
+            }
+
+            Some(b'?') => {
+                let _ = parse_simple_entry(StatusEntryKind::Untracked, &record)?;
+            }
+
+            Some(b'!') => {
+                let _ = parse_simple_entry(StatusEntryKind::Ignored, &record)?;
+            }
+
+            _ => return Err(StatusParseError::new(record.into_owned())),
+        }
+    }
+
+    if !saw_branch_oid {
+        return Err(StatusParseError::new("missing # branch.oid header"));
+    }
+
+    let baseline = encode_staged_index_baseline(branch.oid.as_deref(), &deltas);
+    Ok((branch.oid, baseline))
+}
+
+/// 写入普通条目（`1` 记录）的暂存变化；仅工作区未暂存改动（`X == '.'`）直接忽略。
+fn record_ordinary_staged_delta(
+    record: &str,
+    deltas: &mut BTreeMap<String, StagedEntryDelta>,
+) -> Result<(), StatusParseError> {
+    let fields = split_fixed_fields(record, 9)?;
+    let _ = parse_changes(fields[1], record)?;
+    let x = fields[1].as_bytes()[0];
+
+    if x == b'.' {
+        return Ok(());
+    }
+
+    let mode = fields[4];
+    let oid = fields[7];
+
+    if !is_valid_octal_mode(mode) || !is_valid_object_id(oid) {
+        return Err(StatusParseError::new(record));
+    }
+
+    let path = fields[8].to_owned();
+
+    if x == b'D' {
+        insert_deleted_delta(deltas, path);
+    } else {
+        deltas.insert(
+            path,
+            StagedEntryDelta::Present {
+                mode: mode.to_owned(),
+                oid: oid.to_owned(),
+            },
+        );
+    }
+
+    Ok(())
+}
+
+/// 写入重命名 / 复制条目（`2` 记录）的暂存变化；重命名同时标记原路径删除与新路径存在。
+fn record_renamed_or_copied_staged_delta(
+    record: &str,
+    original_path: String,
+    deltas: &mut BTreeMap<String, StagedEntryDelta>,
+) -> Result<(), StatusParseError> {
+    let fields = split_fixed_fields(record, 10)?;
+    let _ = parse_changes(fields[1], record)?;
+    let x = fields[1].as_bytes()[0];
+
+    if x == b'.' {
+        return Ok(());
+    }
+
+    let mode = fields[4];
+    let oid = fields[7];
+
+    if !is_valid_octal_mode(mode) || !is_valid_object_id(oid) {
+        return Err(StatusParseError::new(record));
+    }
+
+    let path = fields[9].to_owned();
+
+    if x == b'R' {
+        insert_deleted_delta(deltas, original_path);
+    }
+
+    deltas.insert(
+        path,
+        StagedEntryDelta::Present {
+            mode: mode.to_owned(),
+            oid: oid.to_owned(),
+        },
+    );
+
+    Ok(())
+}
+
+/// 写入冲突条目（`u` 记录）的完整三方模式与对象哈希。
+fn record_unmerged_staged_delta(
+    record: &str,
+    deltas: &mut BTreeMap<String, StagedEntryDelta>,
+) -> Result<(), StatusParseError> {
+    let fields = split_fixed_fields(record, 11)?;
+    let _ = parse_changes(fields[1], record)?;
+    let _ = parse_conflict_stages(&fields, record)?;
+
+    deltas.insert(
+        fields[10].to_owned(),
+        StagedEntryDelta::Conflicted {
+            m1: fields[3].to_owned(),
+            m2: fields[4].to_owned(),
+            m3: fields[5].to_owned(),
+            h1: fields[7].to_owned(),
+            h2: fields[8].to_owned(),
+            h3: fields[9].to_owned(),
+        },
+    );
+
+    Ok(())
+}
+
+/// 仅当该路径尚未被 `Present` 或 `Conflicted` 占据时登记 `Deleted`，确保同路径重建时新内容优先。
+fn insert_deleted_delta(deltas: &mut BTreeMap<String, StagedEntryDelta>, path: String) {
+    deltas.entry(path).or_insert(StagedEntryDelta::Deleted);
+}
+
+/// 按长度前缀与类型标签规范编码 `HEAD` 与有序暂存条目并计算 64 位小写 SHA-256 指纹。
+fn encode_staged_index_baseline(
+    branch_oid: Option<&str>,
+    deltas: &BTreeMap<String, StagedEntryDelta>,
+) -> String {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(b"HEAD\0");
+    payload.extend_from_slice(branch_oid.unwrap_or("(initial)").as_bytes());
+    payload.push(0);
+
+    for (path, delta) in deltas {
+        match delta {
+            StagedEntryDelta::Deleted => {
+                payload.extend_from_slice(b"D\0");
+                push_length_prefixed(&mut payload, path.as_bytes());
+            }
+
+            StagedEntryDelta::Present { mode, oid } => {
+                payload.extend_from_slice(b"P\0");
+                push_length_prefixed(&mut payload, path.as_bytes());
+                push_length_prefixed(&mut payload, mode.as_bytes());
+                push_length_prefixed(&mut payload, oid.as_bytes());
+            }
+
+            StagedEntryDelta::Conflicted {
+                m1,
+                m2,
+                m3,
+                h1,
+                h2,
+                h3,
+            } => {
+                payload.extend_from_slice(b"U\0");
+                push_length_prefixed(&mut payload, path.as_bytes());
+                push_length_prefixed(&mut payload, m1.as_bytes());
+                push_length_prefixed(&mut payload, m2.as_bytes());
+                push_length_prefixed(&mut payload, m3.as_bytes());
+                push_length_prefixed(&mut payload, h1.as_bytes());
+                push_length_prefixed(&mut payload, h2.as_bytes());
+                push_length_prefixed(&mut payload, h3.as_bytes());
+            }
+        }
+    }
+
+    sha256_hex(&[payload.as_slice()])
+}
+
+/// 向指纹缓冲区追加带字节长度前缀与终止 NUL 的无歧义字段。
+fn push_length_prefixed(buffer: &mut Vec<u8>, field: &[u8]) {
+    let prefix = format!("{}:", field.len());
+    buffer.extend_from_slice(prefix.as_bytes());
+    buffer.extend_from_slice(field);
+    buffer.push(0);
 }
 
 /// 解析 `git status --porcelain=v2 -z --branch` 的输出，只产出分支信息与文件条目。
@@ -801,5 +1081,151 @@ mod tests {
         let lossy_input = b"? bad\xffname.txt\0";
         let status = parse_status(lossy_input).expect("lossy UTF-8 path should parse");
         assert_eq!(status.entries[0].path, "bad\u{FFFD}name.txt");
+    }
+
+    #[test]
+    fn staged_index_baseline_tracks_content_mode_rename_copy_submodule_and_ignores_noise() {
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let blob_v1 = "1111111111111111111111111111111111111111";
+        let blob_v2 = "2222222222222222222222222222222222222222";
+        let blob_h = "3333333333333333333333333333333333333333";
+
+        let base_normal = join_nul(&[
+            &format!("# branch.oid {head}"),
+            "# branch.head main",
+            "# branch.upstream origin/main",
+            "# branch.ab +0 -0",
+            &format!("1 M. N... 100644 100644 100644 {blob_h} {blob_v1} file.txt"),
+            "? untracked.tmp",
+            "! ignored.log",
+        ]);
+
+        // 仅远端领先 / 落后计数变化、新增未跟踪文件、修改未暂存工作区内容或省略未跟踪项，指纹必须完全一致。
+        let base_no_untracked_with_noise = join_nul(&[
+            &format!("# branch.oid {head}"),
+            "# branch.head main",
+            "# branch.upstream origin/main",
+            "# branch.ab +2 -5",
+            "# stash 3",
+            &format!("1 MM N... 100644 100644 100644 {blob_h} {blob_v1} file.txt"),
+            &format!("1 .M N... 100644 100644 100644 {blob_h} {blob_h} unstaged.txt"),
+            &format!("1 .M SC.. 160000 160000 160000 {blob_h} {blob_h} dirty-submod"),
+        ]);
+
+        let (head_a, fp_a) =
+            compute_staged_index_baseline(&base_normal).expect("base normal should parse");
+        let (head_b, fp_b) = compute_staged_index_baseline(&base_no_untracked_with_noise)
+            .expect("noisy baseline should parse");
+
+        assert_eq!(head_a.as_deref(), Some(head));
+        assert_eq!(head_b.as_deref(), Some(head));
+        assert_eq!(fp_a.len(), 64);
+        assert_eq!(fp_a, fp_b);
+
+        // 同路径对象哈希从 v1 变为 v2 时，指纹必须变化。
+        let changed_oid = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("1 M. N... 100644 100644 100644 {blob_h} {blob_v2} file.txt"),
+        ]);
+        let (_, fp_v2) =
+            compute_staged_index_baseline(&changed_oid).expect("changed oid should parse");
+        assert_ne!(fp_a, fp_v2);
+
+        // 同路径同内容但文件模式由 100644 变为 100755 时，指纹必须变化。
+        let changed_mode = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("1 M. N... 100644 100755 100755 {blob_h} {blob_v1} file.txt"),
+        ]);
+        let (_, fp_exec) =
+            compute_staged_index_baseline(&changed_mode).expect("changed mode should parse");
+        assert_ne!(fp_a, fp_exec);
+
+        // 子模块 gitlink（160000）暂存指针变化必须反映到指纹中。
+        let submod_a = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("1 M. S... 160000 160000 160000 {blob_h} {blob_v1} submod"),
+        ]);
+        let submod_b = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("1 M. S... 160000 160000 160000 {blob_h} {blob_v2} submod"),
+        ]);
+        let (_, fp_sub_a) = compute_staged_index_baseline(&submod_a).expect("submod a");
+        let (_, fp_sub_b) = compute_staged_index_baseline(&submod_b).expect("submod b");
+        assert_ne!(fp_sub_a, fp_sub_b);
+    }
+
+    #[test]
+    fn staged_index_baseline_handles_rename_overlap_copy_initial_and_missing_header() {
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let blob_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let blob_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let zero = "0000000000000000000000000000000000000000";
+
+        // 重命名 `a -> b` 同时在原路径 `a` 新增文件，无论输出顺序如何，`Present` 都必须覆盖 `Deleted`。
+        let rename_then_add = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("2 R. N... 100644 100644 100644 {blob_a} {blob_a} R100 b.txt"),
+            "a.txt",
+            &format!("1 A. N... 000000 100644 100644 {zero} {blob_b} a.txt"),
+        ]);
+
+        let add_then_rename = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("1 A. N... 000000 100644 100644 {zero} {blob_b} a.txt"),
+            &format!("2 R. N... 100644 100644 100644 {blob_a} {blob_a} R100 b.txt"),
+            "a.txt",
+        ]);
+
+        let pure_rename = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("2 R. N... 100644 100644 100644 {blob_a} {blob_a} R100 b.txt"),
+            "a.txt",
+        ]);
+
+        let (_, fp_r_then_a) = compute_staged_index_baseline(&rename_then_add).expect("r then a");
+        let (_, fp_a_then_r) = compute_staged_index_baseline(&add_then_rename).expect("a then r");
+        let (_, fp_pure_r) = compute_staged_index_baseline(&pure_rename).expect("pure rename");
+
+        assert_eq!(fp_r_then_a, fp_a_then_r);
+        assert_ne!(fp_r_then_a, fp_pure_r);
+
+        // 复制 `2 C.` 不删除原路径，应与同路径新增结果等价，而不同于重命名 `2 R.`。
+        let copy_entry = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("2 C. N... 100644 100644 100644 {blob_a} {blob_a} C100 b.txt"),
+            "a.txt",
+        ]);
+        let add_copy_target = join_nul(&[
+            &format!("# branch.oid {head}"),
+            &format!("1 A. N... 000000 100644 100644 {zero} {blob_a} b.txt"),
+        ]);
+        let (_, fp_copy) = compute_staged_index_baseline(&copy_entry).expect("copy");
+        let (_, fp_add_target) =
+            compute_staged_index_baseline(&add_copy_target).expect("add target");
+
+        assert_eq!(fp_copy, fp_add_target);
+        assert_ne!(fp_copy, fp_pure_r);
+
+        // 初始无提交分支 `(initial)` 必须正常产出 `branch_oid == None` 与非空基准。
+        let initial = join_nul(&[
+            "# branch.oid (initial)",
+            "# branch.head main",
+            &format!("1 A. N... 000000 100644 100644 {zero} {blob_a} init.txt"),
+        ]);
+        let (initial_oid, fp_initial) =
+            compute_staged_index_baseline(&initial).expect("initial should parse");
+        assert_eq!(initial_oid, None);
+        assert_eq!(fp_initial.len(), 64);
+
+        // 空字节、无终止 NUL 与缺少 `# branch.oid` 头的残缺输出必须报错。
+        assert!(compute_staged_index_baseline(&[]).is_err());
+        assert!(compute_staged_index_baseline(b"# branch.oid (initial)").is_err());
+        assert!(
+            compute_staged_index_baseline(&join_nul(&[
+                "# branch.head main",
+                &format!("1 M. N... 100644 100644 100644 {blob_a} {blob_b} a.txt"),
+            ]))
+            .is_err()
+        );
     }
 }

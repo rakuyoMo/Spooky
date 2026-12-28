@@ -5,12 +5,15 @@ import SpookyDomain
 // MARK: - Sequence
 
 extension WorkingCopyOperations {
-    /// 用信息框里编辑后的信息提交序列的这一步，再交给 Git 处理后面的步骤。
+    /// 用信息框里编辑后的信息提交序列的这一步，再交给 Git 处理后面的步骤；传入期望基准时在写事务内先核对再提交。
     public func continueSequence(
         _ operation: RepositoryOperationState,
         subject: String,
         body: String,
-        allowEmpty: Bool = false
+        allowEmpty: Bool = false,
+        expectedHead: String? = nil,
+        expectedIndexBaseline: String? = nil,
+        expectedTheirs: String? = nil
     ) async throws {
         let ffiOperation = operation.ffiValue
 
@@ -21,6 +24,9 @@ extension WorkingCopyOperations {
                 subject: subject,
                 body: body,
                 allowEmpty: allowEmpty,
+                expectedHead: expectedHead,
+                expectedIndexBaseline: expectedIndexBaseline,
+                expectedTheirs: expectedTheirs,
                 cancelToken: token
             )
         }

@@ -3093,6 +3093,8 @@
 "sshHosts.migration.queued" = "Die Migration von „%@“ nach „%@“ wartet auf das Sichern. Wiederholen Sie den Vorgang, sobald der Speicher verfügbar ist, oder brechen Sie ab, um die ursprünglichen Einträge zu behalten.";
 "sshHosts.migration.partial" = "Die Migration von „%@“ nach „%@“ wurde nur teilweise abgeschlossen. Wiederholen Sie den Vorgang für die übrigen Einträge und Zugangsdaten, oder brechen Sie ab, um den aktuellen Stand zu behalten.";
 "sshHosts.migration.conflict" = "Die Migration von „%@“ nach „%@“ wurde angehalten, weil sich die SSH-Konfiguration oder zugehörige Lesezeichen geändert haben. Prüfen Sie die aktuellen Einträge oder brechen Sie diese Migration ab.";
+"sshHosts.migration.conflictAfterPartial" = "Einige lokale Einträge wurden bereits von „%@“ nach „%@“ übertragen, danach wurde die Migration wegen Abweichungen bei Konfiguration, Einträgen oder Zugangsdaten angehalten, um bestehende Zugangsdaten zu schützen. Prüfen Sie die aktuellen Einträge oder brechen Sie ab.";
+"sshHosts.migration.cancelIncomplete" = "Beim Abbrechen der Migration von „%@“ nach „%@“ konnten kopierte Zugangsdaten unter dem neuen Alias nicht vollständig bereinigt werden. Klicken Sie nach dem Entsperren des Schlüsselbunds erneut auf Abbrechen.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "Name";

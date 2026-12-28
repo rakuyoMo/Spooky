@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use spooky_core::engine::host_aliases::{
-    HostAliasMigrationOutcome, HostAliasRecordsEngine, HostAliasSshConfigBaseline,
-    PendingHostAliasMigrationSummary,
+    HostAliasCancelOutcome, HostAliasMigrationOutcome, HostAliasRecordsEngine,
+    HostAliasRenameResult, HostAliasSshConfigBaseline, PendingHostAliasMigrationSummary,
+    PendingSidebarMigrationPlan, SidebarMigrationClaim,
 };
 use spooky_core::engine::storage::{BranchArchivingEngine, RemoteFetchTimesEngine};
 use spooky_core::references::snapshot::{BranchCondition, ReferenceSnapshot};
@@ -286,6 +287,9 @@ pub enum FfiHostAliasMigrationOutcome {
 
     /// 已有部分介质落盘，剩余步骤失败并保留持久化进度锚点待重试或取消。
     PartiallyCompleted,
+
+    /// 指定的持久化迁移记录已不存在（已完成或已被取消）。
+    NotFound,
 }
 
 impl From<HostAliasMigrationOutcome> for FfiHostAliasMigrationOutcome {
@@ -296,6 +300,113 @@ impl From<HostAliasMigrationOutcome> for FfiHostAliasMigrationOutcome {
             HostAliasMigrationOutcome::Unchanged => Self::Unchanged,
             HostAliasMigrationOutcome::Conflict => Self::Conflict,
             HostAliasMigrationOutcome::PartiallyCompleted => Self::PartiallyCompleted,
+            HostAliasMigrationOutcome::NotFound => Self::NotFound,
+        }
+    }
+}
+
+/// 取消持久化主机别名迁移结果分类的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiHostAliasCancelOutcome {
+    /// 需要清理的目标凭据副本已确认移除（或安全保留），持久化记录已删除。
+    Cancelled,
+
+    /// 指定标识的迁移记录已不存在。
+    NotFound,
+
+    /// 目标凭据副本读取 / 删除失败或进度更新失败；记录以取消中状态保留待重试取消。
+    CleanupIncomplete,
+}
+
+impl From<HostAliasCancelOutcome> for FfiHostAliasCancelOutcome {
+    fn from(value: HostAliasCancelOutcome) -> Self {
+        match value {
+            HostAliasCancelOutcome::Cancelled => Self::Cancelled,
+            HostAliasCancelOutcome::NotFound => Self::NotFound,
+            HostAliasCancelOutcome::CleanupIncomplete => Self::CleanupIncomplete,
+        }
+    }
+}
+
+/// 发起带侧边栏冻结键的主机别名迁移返回结果的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiHostAliasRenameResult {
+    /// 已创建的持久化迁移锚点标识；无需迁移或入队前失败时为 `None`。
+    pub migration_id: Option<String>,
+
+    /// 本次执行的结构化迁移结果。
+    pub outcome: FfiHostAliasMigrationOutcome,
+}
+
+impl From<HostAliasRenameResult> for FfiHostAliasRenameResult {
+    fn from(value: HostAliasRenameResult) -> Self {
+        Self {
+            migration_id: value.migration_id,
+            outcome: value.outcome.into(),
+        }
+    }
+}
+
+/// 待由宿主 UI 层执行的侧边栏展开态迁移计划的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiPendingSidebarMigrationPlan {
+    /// 关联的迁移锚点标识。
+    pub migration_id: String,
+
+    /// 原主机别名。
+    pub old_alias: String,
+
+    /// 目标主机别名。
+    pub new_alias: String,
+
+    /// 发起迁移时冻结的侧边栏源键列表。
+    pub source_keys: Vec<String>,
+}
+
+impl From<PendingSidebarMigrationPlan> for FfiPendingSidebarMigrationPlan {
+    fn from(value: PendingSidebarMigrationPlan) -> Self {
+        Self {
+            migration_id: value.migration_id,
+            old_alias: value.old_alias,
+            new_alias: value.new_alias,
+            source_keys: value.source_keys,
+        }
+    }
+}
+
+/// 领取待由宿主 UI 层执行的侧边栏展开态迁移计划时的结构化 FFI 结果分类。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiSidebarMigrationClaim {
+    /// 锚点有效且前置步骤完成，返回待执行的侧边栏迁移计划。
+    Ready {
+        /// 冻结的侧边栏展开态迁移计划。
+        plan: FfiPendingSidebarMigrationPlan,
+    },
+
+    /// 迁移已完成或无待迁移侧边栏源键。
+    NotNeeded,
+
+    /// 记录已被并发取消或进入冲突 / 授权已撤销状态。
+    Conflict,
+
+    /// 锁阻塞或读写锚点失败。
+    TransientFailure {
+        /// 是否已有任意存储介质发生物理变更。
+        partially_completed: bool,
+    },
+}
+
+impl From<SidebarMigrationClaim> for FfiSidebarMigrationClaim {
+    fn from(value: SidebarMigrationClaim) -> Self {
+        match value {
+            SidebarMigrationClaim::Ready(plan) => Self::Ready { plan: plan.into() },
+            SidebarMigrationClaim::NotNeeded => Self::NotNeeded,
+            SidebarMigrationClaim::Conflict => Self::Conflict,
+            SidebarMigrationClaim::TransientFailure {
+                partially_completed,
+            } => Self::TransientFailure {
+                partially_completed,
+            },
         }
     }
 }
@@ -317,6 +428,21 @@ pub struct FfiPendingHostAliasMigrationSummary {
 
     /// 上次核对或重试是否检测到基准冲突。
     pub has_conflict: bool,
+
+    /// 书签迁移步骤是否已实际落盘。
+    pub bookmarks_completed: bool,
+
+    /// 六类字典迁移步骤是否已有字典实际落盘。
+    pub dictionaries_completed: bool,
+
+    /// 安全凭据迁移步骤是否已产生写入或完成收敛。
+    pub credentials_completed: bool,
+
+    /// 是否处于取消清理中状态。
+    pub is_cancelling: bool,
+
+    /// 是否尚有待宿主 UI 层收尾的侧边栏展开态迁移步骤。
+    pub sidebar_pending: bool,
 }
 
 impl From<PendingHostAliasMigrationSummary> for FfiPendingHostAliasMigrationSummary {
@@ -327,6 +453,11 @@ impl From<PendingHostAliasMigrationSummary> for FfiPendingHostAliasMigrationSumm
             new_alias: value.new_alias,
             partially_completed: value.partially_completed,
             has_conflict: value.has_conflict,
+            bookmarks_completed: value.bookmarks_completed,
+            dictionaries_completed: value.dictionaries_completed,
+            credentials_completed: value.credentials_completed,
+            is_cancelling: value.is_cancelling,
+            sidebar_pending: value.sidebar_pending,
         }
     }
 }
@@ -413,6 +544,122 @@ pub fn ffi_host_alias_records_rename_in_file(
         &secrets_adapter,
     )
     .into()
+}
+
+/// 主机别名改名时连同冻结侧边栏源键一并纳入进度生命周期（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_records_rename_with_sidebar_keys(
+    old_alias: String,
+    new_alias: String,
+    sidebar_source_keys: Vec<String>,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Box<dyn FfiPersistencePort>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasRenameResult {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::rename_with_sidebar_keys(
+        &old_alias,
+        &new_alias,
+        &sidebar_source_keys,
+        bookmarks.inner(),
+        &persistence_adapter,
+        &secrets_adapter,
+    )
+    .into()
+}
+
+/// 主机别名改名时连同冻结侧边栏源键一并纳入进度生命周期（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_records_rename_with_sidebar_keys_in_file(
+    old_alias: String,
+    new_alias: String,
+    sidebar_source_keys: Vec<String>,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasRenameResult {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::rename_with_sidebar_keys(
+        &old_alias,
+        &new_alias,
+        &sidebar_source_keys,
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
+        &secrets_adapter,
+    )
+    .into()
+}
+
+/// 在改写 `~/.ssh/config` 之前先持久化主机别名迁移进度锚点（含冻结侧边栏源键，普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_begin_with_ssh_config_and_sidebar_keys(
+    old_alias: String,
+    new_alias: String,
+    ssh_config: FfiHostAliasSshConfigBaseline,
+    sidebar_source_keys: Vec<String>,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Box<dyn FfiPersistencePort>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasBeginResult {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    match HostAliasRecordsEngine::begin_with_ssh_config_and_sidebar_keys(
+        &old_alias,
+        &new_alias,
+        ssh_config.into(),
+        &sidebar_source_keys,
+        bookmarks.inner(),
+        &persistence_adapter,
+        &secrets_adapter,
+    ) {
+        Ok(id) => FfiHostAliasBeginResult {
+            migration_id: Some(id),
+            early_outcome: None,
+        },
+
+        Err(outcome) => FfiHostAliasBeginResult {
+            migration_id: None,
+            early_outcome: Some(outcome.into()),
+        },
+    }
+}
+
+/// 在改写 `~/.ssh/config` 之前先持久化主机别名迁移进度锚点（含冻结侧边栏源键，原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_begin_with_ssh_config_and_sidebar_keys_in_file(
+    old_alias: String,
+    new_alias: String,
+    ssh_config: FfiHostAliasSshConfigBaseline,
+    sidebar_source_keys: Vec<String>,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasBeginResult {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    match HostAliasRecordsEngine::begin_with_ssh_config_and_sidebar_keys(
+        &old_alias,
+        &new_alias,
+        ssh_config.into(),
+        &sidebar_source_keys,
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
+        &secrets_adapter,
+    ) {
+        Ok(id) => FfiHostAliasBeginResult {
+            migration_id: Some(id),
+            early_outcome: None,
+        },
+
+        Err(outcome) => FfiHostAliasBeginResult {
+            migration_id: None,
+            early_outcome: Some(outcome.into()),
+        },
+    }
 }
 
 /// 在改写 `~/.ssh/config` 之前先持久化主机别名迁移进度锚点（普通端口版本）。
@@ -584,7 +831,7 @@ pub fn ffi_host_alias_cancel(
     bookmarks: Arc<FfiBookmarkEngine>,
     persistence: Box<dyn FfiPersistencePort>,
     secrets: Box<dyn FfiSecretStorePort>,
-) -> bool {
+) -> FfiHostAliasCancelOutcome {
     let persistence_adapter = FfiPersistenceAdapter::new(persistence);
     let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
 
@@ -594,6 +841,7 @@ pub fn ffi_host_alias_cancel(
         &persistence_adapter,
         &secrets_adapter,
     )
+    .into()
 }
 
 /// 显式取消持久化进度锚点对应的主机别名迁移（原生文件持久化版本）。
@@ -603,7 +851,7 @@ pub fn ffi_host_alias_cancel_in_file(
     bookmarks: Arc<FfiBookmarkEngine>,
     persistence: Arc<FfiFilePersistence>,
     secrets: Box<dyn FfiSecretStorePort>,
-) -> bool {
+) -> FfiHostAliasCancelOutcome {
     let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
 
     HostAliasRecordsEngine::cancel(
@@ -612,6 +860,59 @@ pub fn ffi_host_alias_cancel_in_file(
         persistence.inner().as_ref(),
         &secrets_adapter,
     )
+    .into()
+}
+
+/// 查询并领取指定迁移记录待由宿主 UI 层执行的侧边栏展开态迁移计划（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_pending_sidebar_migration(
+    migration_id: String,
+    expects_sidebar: bool,
+    persistence: Box<dyn FfiPersistencePort>,
+) -> FfiSidebarMigrationClaim {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+
+    HostAliasRecordsEngine::pending_sidebar_migration(
+        &migration_id,
+        expects_sidebar,
+        &persistence_adapter,
+    )
+    .into()
+}
+
+/// 查询并领取指定迁移记录待由宿主 UI 层执行的侧边栏展开态迁移计划（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_pending_sidebar_migration_in_file(
+    migration_id: String,
+    expects_sidebar: bool,
+    persistence: Arc<FfiFilePersistence>,
+) -> FfiSidebarMigrationClaim {
+    HostAliasRecordsEngine::pending_sidebar_migration(
+        &migration_id,
+        expects_sidebar,
+        persistence.inner().as_ref(),
+    )
+    .into()
+}
+
+/// 在宿主 UI 层完成侧边栏展开态迁移后移除对应的持久化锚点（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_complete_sidebar_migration(
+    migration_id: String,
+    persistence: Box<dyn FfiPersistencePort>,
+) -> FfiHostAliasMigrationOutcome {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    HostAliasRecordsEngine::complete_sidebar_migration(&migration_id, &persistence_adapter).into()
+}
+
+/// 在宿主 UI 层完成侧边栏展开态迁移后移除对应的持久化锚点（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_complete_sidebar_migration_in_file(
+    migration_id: String,
+    persistence: Arc<FfiFilePersistence>,
+) -> FfiHostAliasMigrationOutcome {
+    HostAliasRecordsEngine::complete_sidebar_migration(&migration_id, persistence.inner().as_ref())
+        .into()
 }
 
 /// 查询当前全部待恢复的主机别名迁移摘要（普通端口版本）。

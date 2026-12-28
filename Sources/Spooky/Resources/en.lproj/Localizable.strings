@@ -3093,6 +3093,8 @@
 "sshHosts.migration.queued" = "Migration from “%@” to “%@” is waiting to be saved. Retry when storage is available, or cancel to keep the original records.";
 "sshHosts.migration.partial" = "Migration from “%@” to “%@” only partially completed. Retry to finish migrating remaining records and credentials, or cancel to keep the current state.";
 "sshHosts.migration.conflict" = "Migration from “%@” to “%@” stopped because the SSH configuration or related bookmarks changed. Review the current items, or cancel this migration.";
+"sshHosts.migration.conflictAfterPartial" = "Migration from “%@” to “%@” already moved some local records, then stopped because the SSH configuration, records, or credentials no longer matched. Review the current items or cancel to preserve existing credentials.";
+"sshHosts.migration.cancelIncomplete" = "Cancelling the migration from “%@” to “%@” could not finish cleaning up copied credentials under the new alias. Click Cancel again after unlocking the keychain to finish cleanup.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "Name";

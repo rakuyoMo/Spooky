@@ -3093,6 +3093,8 @@
 "sshHosts.migration.queued" = "La migration de « %@ » vers « %@ » est en attente d’enregistrement. Réessayez lorsque le stockage est disponible, ou annulez pour conserver les enregistrements d’origine.";
 "sshHosts.migration.partial" = "La migration de « %@ » vers « %@ » n’est que partiellement terminée. Réessayez pour migrer les enregistrements et identifiants restants, ou annulez pour conserver l’état actuel.";
 "sshHosts.migration.conflict" = "La migration de « %@ » vers « %@ » s’est arrêtée car la configuration SSH ou des signets associés ont changé. Vérifiez les éléments actuels ou annulez cette migration.";
+"sshHosts.migration.conflictAfterPartial" = "Certains enregistrements locaux ont déjà été migrés de « %@ » vers « %@ », puis la migration s’est arrêtée car la configuration, les enregistrements ou les identifiants ne correspondent plus. Vérifiez les éléments actuels ou annulez pour préserver les identifiants existants.";
+"sshHosts.migration.cancelIncomplete" = "L’annulation de la migration de « %@ » vers « %@ » n’a pas pu supprimer toutes les copies d’identifiants sous le nouvel alias. Cliquez de nouveau sur Annuler une fois le trousseau disponible pour terminer le nettoyage.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "Nom";
