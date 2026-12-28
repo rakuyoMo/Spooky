@@ -32,6 +32,7 @@ struct PullRequestMarkdownTableView: View {
 
         ScrollView(.horizontal) {
             tableGrid(columns: columns, totalRows: totalRows)
+                .fixedSize()
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6)
@@ -139,6 +140,7 @@ extension PullRequestMarkdownTableView {
                     baseColor: color,
                     alignment: Self.nsAlignment(align),
                     imageClient: imageClient,
+                    idealMaxWidth: 360,
                     onHeightChange: onHeightChange
                 )
             }

@@ -21,10 +21,6 @@ struct PullRequestConversationTextRow: View {
     /// 异步图片等导致正文高度变化时的回调。
     var onHeightChange: (() -> Void)? = nil
 
-    /// Settings → General 选的日期格式。
-    @AppStorage(CommitDateFormat.key)
-    private var dateFormat = CommitDateFormat.absolute
-
     /// 头像在左，标题一行与正文在右。
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
@@ -84,13 +80,13 @@ extension PullRequestConversationTextRow {
         return comment.author
     }
 
-    /// 描述写创建请求的日期；评论在更新时间晚于发表时间时写编辑的日期，否则写发表的日期。
-    private var title: String {
+    /// 描述写创建请求的绝对时间；评论在更新时间晚于发表时间时写编辑的绝对时间，否则写发表的绝对时间。
+    var title: String {
         guard case .comment(let comment) = item else {
             return session.pullRequestText(
                 "description.title",
                 request.author.username,
-                dateFormat.string(from: request.createdAt)
+                CommitDateFormat.absoluteTimestamp(from: request.createdAt)
             )
         }
 
@@ -98,14 +94,14 @@ extension PullRequestConversationTextRow {
             return AppLocalization.text(
                 "pullRequests.comment.commented",
                 comment.author.username,
-                dateFormat.string(from: comment.createdAt)
+                CommitDateFormat.absoluteTimestamp(from: comment.createdAt)
             )
         }
 
         return AppLocalization.text(
             "pullRequests.comment.edited",
             comment.author.username,
-            dateFormat.string(from: updatedAt)
+            CommitDateFormat.absoluteTimestamp(from: updatedAt)
         )
     }
 
@@ -174,10 +170,6 @@ struct PullRequestCommitGroupRow: View {
     /// 这一组提交。
     let group: PullRequestCommitGroup
 
-    /// 日期跟随 Settings → General 的日期格式。
-    @AppStorage(CommitDateFormat.key)
-    private var dateFormat = CommitDateFormat.absolute
-
     /// 图标与 13 pt 的三级色标题，标题放不下时在末尾截断。
     var body: some View {
         HStack(spacing: 8) {
@@ -187,7 +179,7 @@ struct PullRequestCommitGroupRow: View {
                 .frame(width: 20, height: 20)
                 .accessibilityHidden(true)
 
-            Text(group.title(format: dateFormat))
+            Text(group.title())
                 .font(.system(size: 13))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -202,7 +194,7 @@ struct PullRequestCommitGroupRow: View {
 
 // MARK: - PullRequestConversationCommitRow
 
-/// 24 pt 的提交行：单元格左缘起 44 是 17 × 17 的作者头像，其后是短哈希与标题，行尾是签名按钮。
+/// 24 pt 的提交行：单元格左缘起 44 是 17 × 17 的作者头像，其后是短哈希与标题，行尾是提交绝对时间与签名按钮。
 struct PullRequestConversationCommitRow: View {
     /// 这一行的提交。
     let commit: HistoryCommit
@@ -210,7 +202,7 @@ struct PullRequestConversationCommitRow: View {
     /// 窗口的签名结果。
     let signatures: CommitSignatureStore
 
-    /// 头像后 8 是等宽的短哈希，再后 4 是标题；签名按钮距右 16，没有有效签名时留空。
+    /// 头像后 8 是等宽的短哈希，再后 4 是标题；右侧是带时分秒的绝对提交时间与签名按钮，没有有效签名时留空。
     var body: some View {
         HStack(spacing: 0) {
             InitialsAvatar(name: commit.author, email: commit.authorEmail, size: 17)
@@ -231,12 +223,24 @@ struct PullRequestConversationCommitRow: View {
 
             Spacer(minLength: 8)
 
+            Text(timestampText)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .monospacedDigit()
+                .fixedSize()
+                .padding(.trailing, 8)
+
             CommitSignatureButton(store: signatures, commit: commit.id, small: false)
                 .frame(width: 16, height: 16)
         }
         .padding(.leading, 44)
         .padding(.trailing, 16)
         .frame(height: 24)
+    }
+
+    /// 行尾展示的带时分秒绝对提交时间文案。
+    var timestampText: String {
+        CommitDateFormat.absoluteTimestamp(from: commit.commitDate)
     }
 }
 
@@ -290,7 +294,7 @@ final class PullRequestAddCommentCell: NSView {
 final class PullRequestConversationRowView: NSTableRowView {
     /// 行底的样式。
     enum Style {
-        /// 头部：没有分隔线。
+        /// 头部、标签与评审线程：没有分隔线。
         case plain
 
         /// 描述、评论与发表评论：顶边一条分隔线。
@@ -299,7 +303,7 @@ final class PullRequestConversationRowView: NSTableRowView {
         /// 提交与组末的空白：交替行的底色。
         case event
 
-        /// 提交组：交替行的底色，顶边一条 1 pt 的分隔线。
+        /// 提交组与时间线事件：交替行的底色，顶边一条 1 pt 的分隔线。
         case eventGroup
     }
 
@@ -321,7 +325,7 @@ final class PullRequestConversationRowView: NSTableRowView {
         fatalError("PullRequestConversationRowView 不从归档恢复")
     }
 
-    /// 提交组、提交与空白用交替行的底色，其余用列表的底色。
+    /// 提交组、时间线事件、提交与空白用交替行的底色，其余用列表的底色。
     override func drawBackground(in dirtyRect: NSRect) {
         guard style == .event || style == .eventGroup else {
             super.drawBackground(in: dirtyRect)

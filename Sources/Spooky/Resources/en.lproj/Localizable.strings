@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "Merging causes conflicts in 1 file.";
 "pullRequests.form.conflicts.more" = "%1$@, and %2$d more";
 "pullRequests.event.someone" = "Someone";
-"pullRequests.event.labeled" = "%1$@ added labels";
-"pullRequests.event.unlabeled" = "%1$@ removed labels";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@ updated labels";
+"pullRequests.event.label.added.one" = "added %@ label";
+"pullRequests.event.label.added" = "added %@ labels";
+"pullRequests.event.label.removed.one" = "removed %@ label";
+"pullRequests.event.label.removed" = "removed %@ labels";
+"pullRequests.event.label.single" = "%1$@ %2$@";
+"pullRequests.event.label.both" = "%1$@ %2$@ and %3$@";
 "pullRequests.event.milestoned" = "%1$@ added this to milestone “%2$@”";
 "pullRequests.event.demilestoned" = "%1$@ removed this from milestone “%2$@”";
 "pullRequests.event.assigned" = "%1$@ assigned %2$@";

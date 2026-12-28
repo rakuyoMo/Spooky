@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "La fusión provoca conflictos en 1 archivo.";
 "pullRequests.form.conflicts.more" = "%1$@ y %2$d más";
 "pullRequests.event.someone" = "Alguien";
-"pullRequests.event.labeled" = "%1$@ añadió etiquetas";
-"pullRequests.event.unlabeled" = "%1$@ quitó etiquetas";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@ actualizó las etiquetas";
+"pullRequests.event.label.added.one" = "añadió la etiqueta %@";
+"pullRequests.event.label.added" = "añadió las etiquetas %@";
+"pullRequests.event.label.removed.one" = "quitó la etiqueta %@";
+"pullRequests.event.label.removed" = "quitó las etiquetas %@";
+"pullRequests.event.label.single" = "%1$@ %2$@";
+"pullRequests.event.label.both" = "%1$@ %2$@ y %3$@";
 "pullRequests.event.milestoned" = "%1$@ añadió esto al hito “%2$@”";
 "pullRequests.event.demilestoned" = "%1$@ quitó esto del hito “%2$@”";
 "pullRequests.event.assigned" = "%1$@ asignó a %2$@";

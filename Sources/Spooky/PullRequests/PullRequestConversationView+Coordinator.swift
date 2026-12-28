@@ -182,14 +182,14 @@ extension PullRequestConversationView {
             proposed.filteredIndexSet { (outlineView.item(atRow: $0) as? Node)?.item.isSelectable ?? false }
         }
 
-        /// 头部与标签没有分隔线；描述、评论与发表评论顶边一条分隔线；提交组与组里的行用交替行的底色。
+        /// 头部、标签与评审线程没有分隔线；描述、评论与发表评论顶边一条分隔线；事件行与提交组共用交替底色并带顶边分隔线；提交与空白只铺交替底色。
         func outlineView(_: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
             guard let node = item as? Node else { return nil }
 
             switch node.item {
-            case .header, .labels, .event, .reviewThread: return PullRequestConversationRowView(style: .plain)
+            case .header, .labels, .reviewThread: return PullRequestConversationRowView(style: .plain)
             case .description, .comment, .addComment: return PullRequestConversationRowView(style: .separated)
-            case .group: return PullRequestConversationRowView(style: .eventGroup)
+            case .group, .event: return PullRequestConversationRowView(style: .eventGroup)
             case .commit, .spacer: return PullRequestConversationRowView(style: .event)
             }
         }

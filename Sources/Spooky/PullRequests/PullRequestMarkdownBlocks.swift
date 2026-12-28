@@ -42,6 +42,7 @@ struct PullRequestMarkdownBlockList: View {
                 )
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -261,6 +262,7 @@ extension PullRequestMarkdownBlockView {
                         HStack(alignment: .top, spacing: 6) {
                             Text("•")
                                 .foregroundStyle(.secondary)
+                                .fixedSize()
 
                             Text(entry.text)
                                 .foregroundStyle(.secondary)
@@ -395,6 +397,7 @@ private struct PullRequestMarkdownListView: View {
 
                 HStack(alignment: .top, spacing: 6) {
                     markerView(for: item, index: index)
+                        .fixedSize()
 
                     PullRequestMarkdownBlockList(
                         blocks: item.blocks,
@@ -515,6 +518,7 @@ private struct PullRequestMarkdownDetailsView: View {
                         .multilineTextAlignment(.leading)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -586,6 +590,7 @@ struct PullRequestMarkdownFootnotesView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .fixedSize()
 
                     PullRequestMarkdownBlockList(
                         blocks: footnote.blocks,

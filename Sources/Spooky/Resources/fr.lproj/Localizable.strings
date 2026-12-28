@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "La fusion provoque des conflits dans 1 fichier.";
 "pullRequests.form.conflicts.more" = "%1$@ et %2$d autres";
 "pullRequests.event.someone" = "Quelqu’un";
-"pullRequests.event.labeled" = "%1$@ a ajouté des étiquettes";
-"pullRequests.event.unlabeled" = "%1$@ a retiré des étiquettes";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@ a mis à jour les étiquettes";
+"pullRequests.event.label.added.one" = "ajouté l’étiquette %@";
+"pullRequests.event.label.added" = "ajouté les étiquettes %@";
+"pullRequests.event.label.removed.one" = "retiré l’étiquette %@";
+"pullRequests.event.label.removed" = "retiré les étiquettes %@";
+"pullRequests.event.label.single" = "%1$@ a %2$@";
+"pullRequests.event.label.both" = "%1$@ a %2$@ et %3$@";
 "pullRequests.event.milestoned" = "%1$@ a ajouté ceci au jalon « %2$@ »";
 "pullRequests.event.demilestoned" = "%1$@ a retiré ceci du jalon « %2$@ »";
 "pullRequests.event.assigned" = "%1$@ a assigné %2$@";

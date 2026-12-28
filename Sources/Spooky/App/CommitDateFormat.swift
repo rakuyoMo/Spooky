@@ -30,6 +30,9 @@ enum CommitDateFormat: String, CaseIterable {
         /// 带时间的格式化器。
         private var datesWithTime: [CommitDateFormat: DateFormatter] = [:]
 
+        /// 讨论区专用的绝对日期时间格式化器，固定包含时分秒且不使用相对日期。
+        private var absoluteTimestampFormatter: DateFormatter? = nil
+
         /// 今天与昨天的本地化文案。
         private var relativeDays: [Int: String] = [:]
 
@@ -75,6 +78,24 @@ enum CommitDateFormat: String, CaseIterable {
             return formatter.string(from: date)
         }
 
+        /// 取出或创建带时分秒的绝对时间格式化器。
+        mutating func absoluteTimestamp(_ date: Date) -> String {
+            if let formatter = absoluteTimestampFormatter {
+                return formatter.string(from: date)
+            }
+
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.dateStyle = .short
+            formatter.timeStyle = .medium
+            formatter.doesRelativeDateFormatting = false
+
+            absoluteTimestampFormatter = formatter
+            return formatter.string(from: date)
+        }
+
         /// 取出或创建今天、昨天的本地化文案。
         mutating func relativeDay(_ daysAgo: Int) -> String {
             if let relativeDay = relativeDays[daysAgo] {
@@ -99,6 +120,25 @@ enum CommitDateFormat: String, CaseIterable {
 
     /// 偏好键。
     static let key = "commitDateFormat"
+
+    /// 讨论区专用的绝对时间字符串：始终为短日期加带秒的时间，不受相对日期偏好影响。
+    ///
+    /// - Parameters:
+    ///   - date: 要写出的时刻。
+    ///   - calendar: 划分日子的日历；它的时区与语言区域决定写出的样子。
+    static func absoluteTimestamp(from date: Date, calendar: Calendar = .current) -> String {
+        let locale = calendar.locale ?? .current
+
+        return cache.withLock { stored in
+            var cache = stored.flatMap {
+                $0.matches(locale: locale, calendar: calendar) ? $0 : nil
+            } ?? FormatterCache(locale: locale, calendar: calendar)
+
+            let result = cache.absoluteTimestamp(date)
+            stored = cache
+            return result
+        }
+    }
 
     /// 一个提交或储藏的日期，不带时间。
     ///

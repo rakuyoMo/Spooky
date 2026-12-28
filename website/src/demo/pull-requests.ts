@@ -4,6 +4,11 @@ import { reachableFrom } from './model.ts';
 /** 演示里可打开的请求详情分段。 */
 export const requestPages = ['conversation', 'commits', 'changeset', 'checks'] as const;
 
+/** 讨论区里的具体操作展示含时分秒的绝对时间，与 App 保持一致。 */
+export function conversationTimestamp(date: number, lang: string): string {
+    return new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(date * 1000));
+}
+
 /** 示例项目里的标签与颜色。 */
 export const requestLabels = { enhancement: '#2871b2', ui: '#793ab2', 'needs review': '#875b15' };
 
