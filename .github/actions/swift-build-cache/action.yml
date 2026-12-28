@@ -22,9 +22,10 @@ runs:
       id: cache
       shell: bash
 
-      # Info.plist 由链接器参数直接读入，内容变化时从空的构建目录开始；Cargo 清单、Rust 构建与瘦身脚本影响经 FFI 链接的静态库和绑定产物。
+      # Info.plist 由链接器参数直接读入，内容变化时从空的构建目录开始；
+      # mise.toml、Cargo 清单、Rust 构建与瘦身脚本影响经 FFI 链接的静态库与绑定产物。
       env:
-        PACKAGE_INPUTS: ${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/Spooky/Info.plist', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh', 'scripts/bundle/slim-bundle.swift', 'scripts/bundle/run-slim-bundle.sh') }}
+        PACKAGE_INPUTS: ${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/Spooky/Info.plist', 'mise.toml', 'Cargo.toml', 'Cargo.lock', 'scripts/rust/build-rust.sh', 'scripts/bundle/slim-bundle.swift', 'scripts/bundle/run-slim-bundle.sh') }}
       run: |
         xcode_version="$(xcodebuild -version)"
         sdk_version="$(xcrun --sdk macosx --show-sdk-build-version)"
@@ -32,7 +33,14 @@ runs:
         # 构建产物记录检出目录的绝对路径，只在同一路径下复用。
         workspace="$(pwd -P)"
         fingerprint="$(printf '%s\n' "$xcode_version" "$sdk_version" "$workspace" | shasum -a 256 | cut -d ' ' -f 1)"
-        prefix="swift-build-v1-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$fingerprint-$PACKAGE_INPUTS"
+
+        # 将 crates/spooky-ffi 与 crates/uniffi-bindgen 纳入 prefix：
+        # 隔离预编译 Clang 模块 spooky_ffiFFI.pcm 与 UniFFI 生成的 Swift 绑定签名，
+        # 避免跨分支或回退提交误恢复不兼容的 .build/out，同时允许仅修改 crates/spooky-core 时继续复用 Swift 编译缓存。
+        ffi_trees="$(git rev-parse HEAD:crates/spooky-ffi HEAD:crates/uniffi-bindgen | paste -sd '-' -)"
+        ffi_hash="$(printf '%s\n' "$ffi_trees" | shasum -a 256 | cut -d ' ' -f 1)"
+
+        prefix="swift-build-v2-$RUNNER_OS-$RUNNER_ARCH-$GITHUB_JOB-$fingerprint-$PACKAGE_INPUTS-$ffi_hash"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
 
         # 只改文档或官网时，继续使用同一份编译缓存；crates 变动会影响经 FFI 链接的静态库。
