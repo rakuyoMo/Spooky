@@ -57,30 +57,70 @@ public enum HostAliasRecordsEngine {
         return EngineFFI.fromFFI(ffiOutcome)
     }
 
+    /// 主机别名改名时连同冻结侧边栏源键一并纳入进度生命周期，返回锚点标识与结构化结果。
+    @discardableResult
+    public static func renameWithSidebarKeys(
+        _ alias: String,
+        to renamed: String,
+        sidebarSourceKeys: [String],
+        bookmarks: BookmarkEngine,
+        persistence: any PersistencePort,
+        secrets: any SecretStorePort
+    ) -> HostAliasRenameResult {
+        let ffiResult: FfiHostAliasRenameResult
+
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiResult = ffiHostAliasRecordsRenameWithSidebarKeysInFile(
+                oldAlias: alias,
+                newAlias: renamed,
+                sidebarSourceKeys: sidebarSourceKeys,
+                bookmarks: bookmarks.ffi,
+                persistence: fileStore.ffi,
+                secrets: SecretStorePortBridge(secrets: secrets)
+            )
+            fileStore.notifyDidWrite()
+        } else {
+            ffiResult = ffiHostAliasRecordsRenameWithSidebarKeys(
+                oldAlias: alias,
+                newAlias: renamed,
+                sidebarSourceKeys: sidebarSourceKeys,
+                bookmarks: bookmarks.ffi,
+                persistence: PersistencePortBridge(persistence: persistence),
+                secrets: SecretStorePortBridge(secrets: secrets)
+            )
+        }
+
+        bookmarks.refreshIfNoEventBus()
+        return EngineFFI.fromFFI(ffiResult)
+    }
+
     /// 在改写 `~/.ssh/config` 之前先持久化主机别名迁移进度锚点，成功返回锚点标识，失败返回早期结果。
     public static func beginWithSSHConfig(
         _ alias: String,
         to renamed: String,
         sshBaseline: HostAliasSSHConfigBaseline,
+        sidebarSourceKeys: [String] = [],
         bookmarks: BookmarkEngine,
         persistence: any PersistencePort,
         secrets: any SecretStorePort
     ) -> HostAliasMigrationBeginResult {
         let result: FfiHostAliasBeginResult =
             if let fileStore = persistence as? FilePersistenceStore {
-                ffiHostAliasBeginWithSshConfigInFile(
+                ffiHostAliasBeginWithSshConfigAndSidebarKeysInFile(
                     oldAlias: alias,
                     newAlias: renamed,
                     sshConfig: EngineFFI.toFFI(sshBaseline),
+                    sidebarSourceKeys: sidebarSourceKeys,
                     bookmarks: bookmarks.ffi,
                     persistence: fileStore.ffi,
                     secrets: SecretStorePortBridge(secrets: secrets)
                 )
             } else {
-                ffiHostAliasBeginWithSshConfig(
+                ffiHostAliasBeginWithSshConfigAndSidebarKeys(
                     oldAlias: alias,
                     newAlias: renamed,
                     sshConfig: EngineFFI.toFFI(sshBaseline),
+                    sidebarSourceKeys: sidebarSourceKeys,
                     bookmarks: bookmarks.ffi,
                     persistence: PersistencePortBridge(persistence: persistence),
                     secrets: SecretStorePortBridge(secrets: secrets)
@@ -174,18 +214,18 @@ public enum HostAliasRecordsEngine {
         return EngineFFI.fromFFI(ffiOutcome)
     }
 
-    /// 显式取消指定标识的持久化主机别名迁移记录，撤销未落盘队列项并安全清理半途目标凭据副本。
+    /// 显式取消指定标识的持久化主机别名迁移记录，并返回结构化清理结果。
     @discardableResult
     public static func cancel(
         _ migrationID: String,
         bookmarks: BookmarkEngine,
         persistence: any PersistencePort,
         secrets: any SecretStorePort
-    ) -> Bool {
-        let cancelled: Bool
+    ) -> HostAliasCancelOutcome {
+        let ffiOutcome: FfiHostAliasCancelOutcome
 
         if let fileStore = persistence as? FilePersistenceStore {
-            cancelled = ffiHostAliasCancelInFile(
+            ffiOutcome = ffiHostAliasCancelInFile(
                 migrationId: migrationID,
                 bookmarks: bookmarks.ffi,
                 persistence: fileStore.ffi,
@@ -193,7 +233,7 @@ public enum HostAliasRecordsEngine {
             )
             fileStore.notifyDidWrite()
         } else {
-            cancelled = ffiHostAliasCancel(
+            ffiOutcome = ffiHostAliasCancel(
                 migrationId: migrationID,
                 bookmarks: bookmarks.ffi,
                 persistence: PersistencePortBridge(persistence: persistence),
@@ -202,7 +242,68 @@ public enum HostAliasRecordsEngine {
         }
 
         bookmarks.refreshIfNoEventBus()
-        return cancelled
+        return EngineFFI.fromFFI(ffiOutcome)
+    }
+}
+
+// MARK: - Sidebar & Key Remapping
+
+extension HostAliasRecordsEngine {
+    /// 查询并领取指定迁移记录待由宿主 UI 层执行的侧边栏展开态迁移计划，精确穿透就绪、无需处理、并发取消冲突与锁 / 写盘瞬态失败。
+    public static func pendingSidebarMigration(
+        _ migrationID: String,
+        expectsSidebar: Bool = false,
+        persistence: any PersistencePort
+    ) -> SidebarMigrationClaim {
+        let claim: FfiSidebarMigrationClaim =
+            if let fileStore = persistence as? FilePersistenceStore {
+                ffiHostAliasPendingSidebarMigrationInFile(
+                    migrationId: migrationID,
+                    expectsSidebar: expectsSidebar,
+                    persistence: fileStore.ffi
+                )
+            } else {
+                ffiHostAliasPendingSidebarMigration(
+                    migrationId: migrationID,
+                    expectsSidebar: expectsSidebar,
+                    persistence: PersistencePortBridge(persistence: persistence)
+                )
+            }
+
+        return EngineFFI.fromFFI(claim)
+    }
+
+    /// 在宿主 UI 层完成侧边栏展开态迁移后移除对应持久化锚点；写盘受阻时返回 `.partiallyCompleted`。
+    @discardableResult
+    public static func completeSidebarMigration(
+        _ migrationID: String,
+        persistence: any PersistencePort
+    ) -> HostAliasMigrationOutcome {
+        let ffiOutcome: FfiHostAliasMigrationOutcome
+
+        if let fileStore = persistence as? FilePersistenceStore {
+            ffiOutcome = ffiHostAliasCompleteSidebarMigrationInFile(
+                migrationId: migrationID,
+                persistence: fileStore.ffi
+            )
+            fileStore.notifyDidWrite()
+        } else {
+            ffiOutcome = ffiHostAliasCompleteSidebarMigration(
+                migrationId: migrationID,
+                persistence: PersistencePortBridge(persistence: persistence)
+            )
+        }
+
+        return EngineFFI.fromFFI(ffiOutcome)
+    }
+
+    /// 将属于指定原别名的单个仓库显示路径重映射为目标别名路径。
+    package static func remapDisplayPathKey(
+        _ id: String,
+        from alias: String,
+        to renamed: String
+    ) -> String? {
+        ffiHostAliasRemapDisplayPathKey(id: id, oldAlias: alias, newAlias: renamed)
     }
 
     /// 查询持久化锚点中全部待恢复的主机别名迁移摘要。

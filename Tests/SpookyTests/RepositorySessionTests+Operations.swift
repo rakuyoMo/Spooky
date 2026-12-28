@@ -144,9 +144,12 @@ extension RepositorySessionTests {
 
         #expect(!session.offersSkip)
 
-        // 手工解决成两侧都没有的内容，下一步接在它上面同样冲突
+        // 手工解决成两侧都没有的内容，下一步接在它上面同样冲突。
         try Data("resolved\n".utf8).write(to: directory.appending(path: "x"))
         _ = try await runner.run(["add", "x"])
+        await reload(session) {
+            session.status?.entries.contains { $0.path == "x" && $0.hasStagedChanges } ?? false
+        }
 
         let three = String(decoding: try await runner.run(["rev-parse", "side"]), as: UTF8.self)
             .trimmingCharacters(in: .newlines)

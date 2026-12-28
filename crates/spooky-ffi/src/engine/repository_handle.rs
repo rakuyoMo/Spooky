@@ -19,8 +19,8 @@ use crate::runtime::FfiCancelToken;
 use crate::ssh::FfiSshConnectionState;
 use crate::svn::FfiSvnRemote;
 use crate::working_copy::{
-    FfiCommitConfiguration, FfiConflictVersion, FfiDiffSide, FfiStatusEntry, FfiWorkingCopyContext,
-    FfiWorkingCopyServiceError, FfiWorkingCopyStatus,
+    FfiCommitConfiguration, FfiConflictVersion, FfiDiffSide, FfiRepositoryOperationState,
+    FfiStatusEntry, FfiWorkingCopyContext, FfiWorkingCopyServiceError, FfiWorkingCopyStatus,
 };
 
 use super::FfiEngineRepositoryLocation;
@@ -662,6 +662,11 @@ impl FfiRepositoryEngineHandle {
             .map(|bytes| (*bytes).clone())
     }
 
+    /// 返回当前工作区快照对应的规范暂存索引基准指纹（若有）。
+    pub fn staged_index_baseline(&self) -> Option<String> {
+        self.inner.staged_index_baseline()
+    }
+
     /// 按索引按需读取单条工作区状态条目。
     pub fn working_copy_entry(&self, index: u64) -> Option<FfiStatusEntry> {
         let idx = usize::try_from(index).ok()?;
@@ -1135,7 +1140,11 @@ impl FfiRepositoryEngineHandle {
         self.inner.can_commit()
     }
 
-    /// 排队的提交轮到执行时核对本次尝试标识及当前工作区前置条件是否依然满足。
+    /// 排队的提交轮到执行时核对本次尝试标识、暂存索引基准、可选进行中操作上下文及当前工作区前置条件是否依然满足。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "显式透传尝试标识、提交选项、暂存基准与进行中操作上下文"
+    )]
     pub fn can_execute_queued_commit(
         &self,
         attempt_id: u64,
@@ -1143,6 +1152,10 @@ impl FfiRepositoryEngineHandle {
         amend: bool,
         allow_empty: bool,
         expected_amend_head: Option<String>,
+        expected_index_baseline: Option<String>,
+        verify_operation: bool,
+        expected_operation: Option<FfiRepositoryOperationState>,
+        expected_theirs: Option<String>,
     ) -> bool {
         self.inner.can_execute_queued_commit(
             attempt_id,
@@ -1150,6 +1163,10 @@ impl FfiRepositoryEngineHandle {
             amend,
             allow_empty,
             expected_amend_head.as_deref(),
+            expected_index_baseline.as_deref(),
+            verify_operation,
+            expected_operation.map(Into::into),
+            expected_theirs.as_deref(),
         )
     }
 

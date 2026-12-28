@@ -130,6 +130,11 @@ async fn commit_nfc_cleanup_amend_signoff_allow_empty_and_unborn_context() {
         false,
         false,
         false,
+        None,
+        None,
+        false,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -150,6 +155,11 @@ async fn commit_nfc_cleanup_amend_signoff_allow_empty_and_unborn_context() {
         true,
         false,
         false,
+        Some(&oid1),
+        None,
+        false,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -191,6 +201,11 @@ async fn commit_nfc_cleanup_amend_signoff_allow_empty_and_unborn_context() {
         false,
         false,
         true,
+        None,
+        None,
+        false,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -258,6 +273,11 @@ async fn unix_commit_pre_commit_hook_failure_and_skip_hooks() {
         false,
         false,
         false,
+        Some(&head_before),
+        None,
+        false,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -289,6 +309,11 @@ async fn unix_commit_pre_commit_hook_failure_and_skip_hooks() {
         false,
         true,
         false,
+        None,
+        None,
+        false,
+        None,
+        None,
         cancel.clone(),
     )
     .await
@@ -300,6 +325,207 @@ async fn unix_commit_pre_commit_hook_failure_and_skip_hooks() {
             .entries
             .is_empty()
     );
+}
+
+/// 验证写事务内提交前基准校验：修补目标 HEAD 或暂存索引变化时返回 `StaleSnapshot` 且不改写仓库，
+/// 仅新增未跟踪文件或修改工作区未暂存内容时正常通过。
+#[tokio::test]
+async fn commit_verifies_head_and_staged_index_baseline_in_write_transaction() {
+    use super::WorkingCopyError;
+    use super::status::compute_staged_index_baseline;
+
+    let repo = TempGitRepo::new();
+    let runner = repo.runner();
+    let cancel = CancelToken::new();
+
+    repo.write_file("a.txt", b"base\n");
+    repo.commit_all("base");
+
+    let head_a = head_oid(&runner, &cancel).await;
+
+    repo.write_file("a.txt", b"v1\n");
+    stage_all(&runner, true, cancel.clone())
+        .await
+        .expect("暂存 v1 失败");
+
+    let porcelain_v1 = runner
+        .run(
+            &[
+                "status".to_owned(),
+                "--porcelain=v2".to_owned(),
+                "-z".to_owned(),
+                "--branch".to_owned(),
+                "--untracked-files=normal".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("读取 v1 状态失败");
+
+    let (parsed_head, baseline_v1) =
+        compute_staged_index_baseline(&porcelain_v1).expect("计算 v1 基准失败");
+    assert_eq!(parsed_head.as_deref(), Some(head_a.as_str()));
+
+    // 暂存区改为 v2 后，携带 v1 基准的普通提交必须在写事务内报 `StaleSnapshot`，保留 HEAD 与索引 v2。
+    repo.write_file("a.txt", b"v2\n");
+    stage_all(&runner, true, cancel.clone())
+        .await
+        .expect("暂存 v2 失败");
+
+    let stale_index_err = commit(
+        &runner,
+        "stale v1",
+        "",
+        false,
+        false,
+        false,
+        false,
+        None,
+        Some(&baseline_v1),
+        false,
+        None,
+        None,
+        cancel.clone(),
+    )
+    .await
+    .expect_err("暂存基准失配应拒绝提交");
+
+    assert!(matches!(
+        stale_index_err,
+        WorkingCopyServiceError::WorkingCopy(WorkingCopyError::StaleSnapshot)
+    ));
+    assert_eq!(head_oid(&runner, &cancel).await, head_a);
+
+    let indexed_v2 = runner
+        .run(
+            &["show".to_owned(), ":a.txt".to_owned()],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("读取索引 v2 失败");
+    assert_eq!(indexed_v2, b"v2\n");
+
+    // 仅新增未跟踪文件并修改未暂存工作区内容，不会使 v2 暂存基准失效，提交应正常落盘。
+    let porcelain_v2 = runner
+        .run(
+            &[
+                "status".to_owned(),
+                "--porcelain=v2".to_owned(),
+                "-z".to_owned(),
+                "--branch".to_owned(),
+                "--untracked-files=normal".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("读取 v2 状态失败");
+
+    let (_, baseline_v2) = compute_staged_index_baseline(&porcelain_v2).expect("计算 v2 基准失败");
+
+    repo.write_file("untracked.txt", b"noise\n");
+    repo.write_file("a.txt", b"worktree-only\n");
+
+    commit(
+        &runner,
+        "commit v2",
+        "",
+        false,
+        false,
+        false,
+        false,
+        None,
+        Some(&baseline_v2),
+        true,
+        None,
+        None,
+        cancel.clone(),
+    )
+    .await
+    .expect("未暂存改动不应阻塞匹配基准的提交");
+
+    let head_b = head_oid(&runner, &cancel).await;
+    assert_ne!(head_b, head_a);
+
+    let committed_blob = runner
+        .run(
+            &["show".to_owned(), "HEAD:a.txt".to_owned()],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("读取已提交内容失败");
+    assert_eq!(committed_blob, b"v2\n");
+
+    // 修补目标仍是旧 HEAD A 时，写事务内必须拒绝且保留 HEAD B。
+    let stale_amend_err = commit(
+        &runner,
+        "stale amend A",
+        "",
+        true,
+        false,
+        false,
+        false,
+        Some(&head_a),
+        None,
+        false,
+        None,
+        None,
+        cancel.clone(),
+    )
+    .await
+    .expect_err("修补目标 HEAD 变化应拒绝提交");
+
+    assert!(matches!(
+        stale_amend_err,
+        WorkingCopyServiceError::WorkingCopy(WorkingCopyError::StaleSnapshot)
+    ));
+    assert_eq!(head_oid(&runner, &cancel).await, head_b);
+
+    // 期望处于 `Merge` 进行中操作但磁盘已中止合并（无进行中操作）时，写事务内门禁 3 必须拒绝创建孤立空提交。
+    let porcelain_clean = runner
+        .run(
+            &[
+                "status".to_owned(),
+                "--porcelain=v2".to_owned(),
+                "-z".to_owned(),
+                "--branch".to_owned(),
+                "--untracked-files=no".to_owned(),
+            ],
+            None,
+            cancel.clone(),
+        )
+        .await
+        .expect("读取干净工作区状态失败");
+
+    let (_, clean_baseline) =
+        compute_staged_index_baseline(&porcelain_clean).expect("计算干净索引基准失败");
+
+    let stale_operation_err = commit(
+        &runner,
+        "stale merge empty commit",
+        "",
+        false,
+        false,
+        false,
+        true,
+        None,
+        Some(&clean_baseline),
+        true,
+        Some(super::progress::RepositoryOperationState::Merge),
+        Some(&head_a),
+        cancel.clone(),
+    )
+    .await
+    .expect_err("进行中操作已中止时必须拒绝空提交");
+
+    assert!(matches!(
+        stale_operation_err,
+        WorkingCopyServiceError::WorkingCopy(WorkingCopyError::StaleSnapshot)
+    ));
+    assert_eq!(head_oid(&runner, &cancel).await, head_b);
 }
 
 /// 验证提交消息拼接、配置解析（含 `core.commentchar`/`commentstring` 末项覆盖与 `auto`）以及签名密钥解析与匹配。

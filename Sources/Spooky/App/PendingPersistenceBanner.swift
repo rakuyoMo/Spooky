@@ -58,7 +58,8 @@ extension SpookyEngine {
         }
     }
 
-    /// 若当前存在挂起未落盘写操作且未处于重置 / 清空确认弹窗期间，主动尝试冲刷一次。
+    /// 若当前存在挂起未落盘写操作且未处于重置 / 清空确认弹窗期间，主动尝试后台冲刷一次；
+    /// 后台自动冲刷绝不替用户放弃任何未处理的冲突队列，仅同步已落盘的非冲突变更与待写状态。
     func flushPendingPersistenceIfNeeded() {
         guard !pendingPersistence.isPreferencesResetPromptActive else {
             return
@@ -70,11 +71,60 @@ extension SpookyEngine {
             return
         }
 
-        _ = retryPendingPersistenceWrites()
+        guard let fileStore = persistence as? FilePersistenceStore else {
+            pendingPersistence.hasPendingWrites = false
+            pendingPersistence.lastConflictNotice = false
+            return
+        }
+
+        let outcome = fileStore.flushPendingWritesOutcome()
+        syncNonConflictedStoresAfterFlush(using: fileStore)
+
+        if outcome == .succeeded {
+            pendingPersistence.lastConflictNotice = false
+        }
+
+        refreshPendingPersistenceState()
+    }
+
+    /// 退出前自动检查并冲刷挂起持久化写操作：
+    /// 消费无逐项冲突界面的桶级冲突存储，但完整保留拥有按远端逐项确认界面的 `hostingAssociations` 冲突，
+    /// 避免用户在退出警告框中选择取消退出后丢失尚未处理的远端冲突状态。
+    func flushPendingPersistenceForTermination() -> (
+        outcome: PersistenceFlushOutcome,
+        hasRemainingPendingWrites: Bool
+    ) {
+        guard let fileStore = persistence as? FilePersistenceStore else {
+            pendingPersistence.hasPendingWrites = false
+            pendingPersistence.lastConflictNotice = false
+            return (.succeeded, false)
+        }
+
+        let outcome = fileStore.flushPendingWritesOutcome()
+
+        switch outcome {
+        case .succeeded:
+            syncNonConflictedStoresAfterFlush(using: fileStore)
+            pendingPersistence.lastConflictNotice = false
+            refreshPendingPersistenceState()
+            return (.succeeded, pendingPersistence.hasPendingWrites)
+
+        case .transientFailure:
+            syncNonConflictedStoresAfterFlush(using: fileStore)
+            refreshPendingPersistenceState()
+            return (.transientFailure, pendingPersistence.hasPendingWrites)
+
+        case .conflicted:
+            reloadBucketLevelConflictedStores(using: fileStore)
+            syncNonConflictedStoresAfterFlush(using: fileStore)
+            pendingPersistence.hasPendingWrites = fileStore.hasPendingWrites
+            pendingPersistence.lastConflictNotice = !fileStore.hasPendingWrites
+            return (.conflicted, fileStore.hasRetryablePendingWrites)
+        }
     }
 
     /// 取消失败的重置或清空后，核对恢复出的挂起队列是否已与并发磁盘变更冲突；
-    /// 若检出冲突则主动重载受影响存储并点亮冲突提示，避免界面停留在无提示的陈旧数据上。
+    /// 桶级冲突主动重载并点亮冲突提示，按远端逐项管理的关联冲突完整保留供用户在对应界面处理。
     func reconcilePendingPersistenceConflictsAfterCancel() {
         refreshPendingPersistenceState()
 
@@ -82,18 +132,22 @@ extension SpookyEngine {
             return
         }
 
-        let hasConflict = fileStore.hasPendingConflict(forKey: RepositoryBookmarks.key)
+        let hasBucketConflict = fileStore.hasPendingConflict(forKey: RepositoryBookmarks.key)
             || fileStore.hasPendingConflict(forKey: UserProfiles.key)
             || fileStore.hasPendingConflict(forKey: CustomToolbarButtonStore.key)
-            || fileStore.hasPendingConflict(forKey: PullRequestAssociations.key)
+        let hasAssociationConflict = fileStore.hasPendingConflict(forKey: PullRequestAssociations.key)
 
-        guard hasConflict else {
+        guard hasBucketConflict || hasAssociationConflict else {
             return
         }
 
-        reloadConflictedStores(using: fileStore)
+        if hasBucketConflict {
+            reloadBucketLevelConflictedStores(using: fileStore)
+        }
+
+        credentials.reloadScopes()
         pendingPersistence.hasPendingWrites = fileStore.hasPendingWrites
-        pendingPersistence.lastConflictNotice = true
+        pendingPersistence.lastConflictNotice = !fileStore.hasPendingWrites
     }
 
     /// 主动重试将挂起未落盘的持久化变更冲刷到磁盘；若遇并发冲突，同步刷新最新磁盘数据并提示用户。
@@ -143,10 +197,7 @@ extension SpookyEngine {
             toolbarButtons.reload()
         }
 
-        if !fileStore.hasPendingConflict(forKey: PullRequestAssociations.key) {
-            credentials.reload()
-        }
-
+        credentials.reloadScopes()
         appSettings.reload()
         themes.reload()
         accounts.reload()
@@ -154,8 +205,8 @@ extension SpookyEngine {
         onDidSyncAfterPersistenceFlush?()
     }
 
-    /// 将处于结构化重放冲突状态的业务存储同步刷新为最新磁盘数据，消费已上报冲突以便用户核对后继续操作。
-    private func reloadConflictedStores(using fileStore: FilePersistenceStore) {
+    /// 将无逐项冲突界面的桶级冲突存储同步刷新为最新磁盘数据，消费已上报的桶级冲突。
+    private func reloadBucketLevelConflictedStores(using fileStore: FilePersistenceStore) {
         if fileStore.hasPendingConflict(forKey: RepositoryBookmarks.key) {
             bookmarks.reload()
         }
@@ -167,6 +218,11 @@ extension SpookyEngine {
         if fileStore.hasPendingConflict(forKey: CustomToolbarButtonStore.key) {
             toolbarButtons.reload()
         }
+    }
+
+    /// 将处于结构化重放冲突状态的业务存储同步刷新为最新磁盘数据，消费已上报冲突以便用户核对后继续操作。
+    private func reloadConflictedStores(using fileStore: FilePersistenceStore) {
+        reloadBucketLevelConflictedStores(using: fileStore)
 
         if fileStore.hasPendingConflict(forKey: PullRequestAssociations.key) {
             fileStore.clearConflictedAssociations()

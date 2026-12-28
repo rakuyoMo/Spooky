@@ -46,10 +46,18 @@ final class AccountGitCredentials {
         transport.credentialScopes = core.scopes()
     }
 
-    /// 按当前账号列表与手动关联重新计算并同步凭据地址前缀。
+    /// 按当前账号列表与手动关联重新计算并同步凭据地址前缀，同时在磁盘载荷完好时消费已上报的挂起远端关联冲突。
     func reload() {
         let updated = core.reload()
         transport?.credentialScopes = updated
+    }
+
+    /// 仅按当前账号列表与手动关联重新计算并同步凭据地址前缀，绝不清理其他远端的挂起关联冲突。
+    @discardableResult
+    func reloadScopes() -> [String] {
+        let updated = core.reloadScopesOnly()
+        transport?.credentialScopes = updated
+        return updated
     }
 
     /// 交给 Spooky 回答凭据的地址前缀：各账号实例的网页地址，加上关联到已登录账号的远端地址去掉用户名；只取 HTTPS，去重。

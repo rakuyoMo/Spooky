@@ -105,20 +105,28 @@ extension RepositoryEngineHandle {
 
     // swiftformat:disable acronyms
 
-    /// 排队的提交轮到执行时核对本次尝试标识及当前工作区前置条件是否依然满足。
+    /// 排队的提交轮到执行时核对本次尝试标识、暂存索引基准、可选进行中操作上下文及当前工作区前置条件是否依然满足。
     public func canExecuteQueuedCommit(
         attemptID: UInt64,
         subject: String,
         amend: Bool,
         allowEmpty: Bool,
-        expectedAmendHead: String?
+        expectedAmendHead: String?,
+        expectedIndexBaseline: String? = nil,
+        verifyOperation: Bool = false,
+        expectedOperation: RepositoryOperationState? = nil,
+        expectedTheirs: String? = nil
     ) -> Bool {
         ffi.canExecuteQueuedCommit(
             attemptId: attemptID,
             subject: subject,
             amend: amend,
             allowEmpty: allowEmpty,
-            expectedAmendHead: expectedAmendHead
+            expectedAmendHead: expectedAmendHead,
+            expectedIndexBaseline: expectedIndexBaseline,
+            verifyOperation: verifyOperation,
+            expectedOperation: expectedOperation?.ffiValue,
+            expectedTheirs: expectedTheirs
         )
     }
 

@@ -17,6 +17,9 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
     /// App 共用的钥匙串：条目在默认钥匙串里。
     public static let shared = SecurityKeychain()
 
+    /// 进程级钥匙串操作互斥锁，串行化读、写、非覆盖写入与条件删除，消除同进程并发 TOCTOU。
+    private static let operationLock = Mutex<Void>(())
+
     /// 条目所在钥匙串文件的路径；nil 表示默认钥匙串。
     private let keychain: String?
 
@@ -50,6 +53,90 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
 
     /// 读出条目的内容；仅当系统确认条目不存在时写入负缓存并返回 nil，其它退出码或解码失败抛出 ``KeychainError`` 且绝不写入负缓存。
     public func readPassword(service: String, account: String) throws -> String? {
+        try Self.withOperationLock {
+            try readPasswordLocked(service: service, account: account)
+        }
+    }
+
+    /// 存下条目；同一服务名与账户名已有条目时换掉它。
+    public func setPassword(_ password: String, service: String, account: String) throws {
+        try Self.withOperationLock {
+            try setPasswordLocked(password, service: service, account: account)
+        }
+    }
+
+    /// 仅当目标服务名与账户名尚不存在条目时原位新增；已存在任意条目时绝不覆盖并返回 `false`。
+    public func setPasswordIfAbsent(
+        _ password: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        try Self.withOperationLock {
+            try setPasswordIfAbsentLocked(password, service: service, account: account)
+        }
+    }
+
+    /// 删除条目；没有这个条目时什么都不做。
+    public func removePassword(service: String, account: String) {
+        try? tryRemovePassword(service: service, account: account)
+    }
+
+    /// 删除条目；删除成功或确认条目不存在时更新负缓存，其它非零退出码清除该键缓存并抛出 ``KeychainError``。
+    public func tryRemovePassword(service: String, account: String) throws {
+        try Self.withOperationLock {
+            try tryRemovePasswordLocked(service: service, account: account)
+        }
+    }
+
+    /// 仅当系统钥匙串中当前条目的明文值与 `expectedPassword` 完全一致时才删除并返回 `true`。
+    public func removePasswordIfMatching(
+        _ expectedPassword: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        try Self.withOperationLock {
+            try removePasswordIfMatchingLocked(
+                expectedPassword,
+                service: service,
+                account: account
+            )
+        }
+    }
+
+    /// 列举指定服务名下的全部账户名（去重排序）；`dump-keychain` 非零退出时抛出 ``KeychainError/exit(_:)``。
+    public func listAccounts(service: String) throws -> [String] {
+        try Self.withOperationLock {
+            try listAccountsLocked(service: service)
+        }
+    }
+
+    /// 把一个服务名下的全部条目换到另一个服务名下，账户名不变；目标服务名下该账户已有条目时绝不覆盖且保留源条目。
+    public func moveItems(fromService source: String, toService destination: String) {
+        Self.withOperationLock {
+            moveItemsLocked(fromService: source, toService: destination)
+        }
+    }
+
+    /// 使指定条目的进程内读取缓存失效，下次读取重新穿透查询系统钥匙串。
+    public func invalidateCachedPassword(service: String, account: String) {
+        Self.withOperationLock {
+            invalidateCachedPasswordLocked(service: service, account: account)
+        }
+    }
+}
+
+// MARK: - Locked Operations
+
+extension SecurityKeychain {
+    /// 在进程级操作互斥锁内执行钥匙串操作。
+    private static func withOperationLock<T>(_ body: () throws -> T) rethrows -> T {
+        try operationLock.withLock { _ in
+            try body()
+        }
+    }
+
+    /// 在持有操作锁的前提下读取条目内容，必要时迁移旧版条目。
+    private func readPasswordLocked(service: String, account: String) throws -> String? {
         let entry = Entry(service: service, account: account)
 
         if let cached = cache.withLock({ $0[entry] }) {
@@ -69,7 +156,7 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         }
 
         guard Self.items(in: found.output).first?.isManaged ?? false else {
-            return try migratedPassword(of: entry)
+            return try migratedPasswordLocked(of: entry)
         }
 
         let read = run(["find-generic-password", "-s", service, "-a", account, "-w"] + location)
@@ -96,8 +183,8 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         return password
     }
 
-    /// 存下条目；同一服务名与账户名已有条目时换掉它。
-    public func setPassword(_ password: String, service: String, account: String) throws {
+    /// 在持有操作锁的前提下写入或替换条目。
+    private func setPasswordLocked(_ password: String, service: String, account: String) throws {
         // 命令逐行读取：名称里的换行会被当成下一条命令
         guard !(service + account).unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
             throw KeychainError.unsupportedItem
@@ -129,13 +216,46 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         cache.withLock { $0[entry] = password }
     }
 
-    /// 删除条目；没有这个条目时什么都不做。
-    public func removePassword(service: String, account: String) {
-        try? tryRemovePassword(service: service, account: account)
+    /// 在持有操作锁的前提下非覆盖新增条目。
+    private func setPasswordIfAbsentLocked(
+        _ password: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        guard !(service + account).unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw KeychainError.unsupportedItem
+        }
+
+        let target = "-s " + Self.quoted(service) + " -a " + Self.quoted(account)
+        let destination = keychain.map { " " + Self.quoted($0) } ?? ""
+        let encoded = Data(password.utf8).base64EncodedString()
+
+        // 不带 `-U` 且不预先删除：依赖钥匙串自身对重复条目的原子拒绝（`errSecDuplicateItem`）防止并发覆盖。
+        let add = "add-generic-password " + target + " -c " + Self.creator + " -w " + Self.quoted(encoded) + destination
+
+        guard add.utf8.count <= Self.maximumLineLength else {
+            throw KeychainError.unsupportedItem
+        }
+
+        let entry = Entry(service: service, account: account)
+        let written = run(["-i"], input: add + "\n")
+
+        if written.status == 0 {
+            cache.withLock { $0[entry] = password }
+            return true
+        }
+
+        if written.status == Self.duplicateItemStatus {
+            cache.withLock { $0[entry] = nil }
+            return false
+        }
+
+        cache.withLock { $0[entry] = nil }
+        throw KeychainError.exit(written.status)
     }
 
-    /// 删除条目；删除成功或确认条目不存在时更新负缓存，其它非零退出码清除该键缓存并抛出 ``KeychainError``。
-    public func tryRemovePassword(service: String, account: String) throws {
+    /// 在持有操作锁的前提下删除条目。
+    private func tryRemovePasswordLocked(service: String, account: String) throws {
         let entry = Entry(service: service, account: account)
         let deleted = run(["delete-generic-password", "-s", service, "-a", account] + location)
 
@@ -148,8 +268,38 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         throw KeychainError.exit(deleted.status)
     }
 
-    /// 列举指定服务名下的全部账户名（去重排序）；`dump-keychain` 非零退出时抛出 ``KeychainError/exit(_:)``。
-    public func listAccounts(service: String) throws -> [String] {
+    /// 在持有操作锁的前提下穿透缓存核对明文并条件删除，杜绝同进程并发 TOCTOU。
+    private func removePasswordIfMatchingLocked(
+        _ expectedPassword: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        // 每次条件删除前强制穿透本地缓存，防止旧缓存掩盖并发轮换的新凭据。
+        invalidateCachedPasswordLocked(service: service, account: account)
+
+        guard try readPasswordLocked(service: service, account: account) == expectedPassword else {
+            return false
+        }
+
+        let entry = Entry(service: service, account: account)
+        let deleted = run(["delete-generic-password", "-s", service, "-a", account] + location)
+
+        if deleted.status == 0 {
+            cache.withLock { $0[entry] = .some(nil) }
+            return true
+        }
+
+        if deleted.status == Self.notFoundStatus {
+            cache.withLock { $0[entry] = .some(nil) }
+            return false
+        }
+
+        cache.withLock { $0[entry] = nil }
+        throw KeychainError.exit(deleted.status)
+    }
+
+    /// 在持有操作锁的前提下枚举指定服务名下的全部账户。
+    private func listAccountsLocked(service: String) throws -> [String] {
         let listed = run(["dump-keychain"] + location)
 
         guard listed.status == 0 else {
@@ -163,8 +313,8 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         return Array(Set(accounts)).sorted()
     }
 
-    /// 把一个服务名下的全部条目换到另一个服务名下，账户名不变；目标服务名下该账户已有条目时绝不覆盖且保留源条目。
-    public func moveItems(fromService source: String, toService destination: String) {
+    /// 在持有操作锁的前提下按服务名防覆盖迁移条目。
+    private func moveItemsLocked(fromService source: String, toService destination: String) {
         guard source != destination else {
             return
         }
@@ -181,10 +331,10 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
             }
 
             // 目标服务名下已存在该账户凭据（或无法确认目标状态）时跳过，绝不覆盖目标已有数据。
-            invalidateCachedPassword(service: destination, account: account)
+            invalidateCachedPasswordLocked(service: destination, account: account)
 
             do {
-                if try readPassword(service: destination, account: account) != nil {
+                if try readPasswordLocked(service: destination, account: account) != nil {
                     continue
                 }
             } catch {
@@ -192,23 +342,23 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
             }
 
             // 迁移前使源服务条目的进程内缓存失效，避免先前负缓存掩盖其他实例后续写入的新条目。
-            invalidateCachedPassword(service: source, account: account)
+            invalidateCachedPasswordLocked(service: source, account: account)
 
-            guard let password = password(service: source, account: account) else {
+            guard let password = try? readPasswordLocked(service: source, account: account) else {
                 continue
             }
 
             // 新服务名下存好了才删原来的条目
-            guard (try? setPassword(password, service: destination, account: account)) != nil else {
+            guard (try? setPasswordLocked(password, service: destination, account: account)) != nil else {
                 continue
             }
 
-            removePassword(service: source, account: account)
+            try? tryRemovePasswordLocked(service: source, account: account)
         }
     }
 
-    /// 使指定条目的进程内读取缓存失效，下次读取重新穿透查询系统钥匙串。
-    public func invalidateCachedPassword(service: String, account: String) {
+    /// 在持有操作锁的前提下使指定条目的缓存失效。
+    private func invalidateCachedPasswordLocked(service: String, account: String) {
         let entry = Entry(service: service, account: account)
         cache.withLock { _ = $0.removeValue(forKey: entry) }
     }
@@ -244,6 +394,9 @@ extension SecurityKeychain {
     /// `security` 找不到条目时的退出码：`errSecItemNotFound` 的低 8 位。
     private static let notFoundStatus: Int32 = 44
 
+    /// `security` 新增重复条目时的退出码：`errSecDuplicateItem` 的低 8 位。
+    private static let duplicateItemStatus: Int32 = 45
+
     /// `security` 从标准输入读命令时，一行最多的字节数。
     private static let maximumLineLength = 4096
 
@@ -253,7 +406,7 @@ extension SecurityKeychain {
     }
 
     /// 旧版本在本进程里存的条目：读出内容，再由 `security` 重新存一遍；严格区分条目缺失与其它 `OSStatus` 错误。
-    private func migratedPassword(of entry: Entry) throws -> String? {
+    private func migratedPasswordLocked(of entry: Entry) throws -> String? {
         guard keychain == nil else {
             return nil
         }
@@ -286,7 +439,7 @@ extension SecurityKeychain {
         }
 
         // 重新存不成时条目保持原样，下次读取再试；这一次照常交回内容
-        try? setPassword(password, service: entry.service, account: entry.account)
+        try? setPasswordLocked(password, service: entry.service, account: entry.account)
 
         cache.withLock { $0[entry] = password }
         return password

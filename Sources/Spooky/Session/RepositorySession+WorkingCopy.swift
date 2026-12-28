@@ -195,19 +195,27 @@ extension RepositorySession {
     /// 提交失败保留草稿；注释行先按引擎运行配置询问或删除。
     func commit() {
         guard canCommit else { return }
+
         let amend = amend
         let signOff = EngineSettings.load(from: engine.persistence).addsCommitSignOff
         let skipHooks = skipHooks
-        let request = generation
+        let baseline = captureCommitBaseline(amend: amend)
 
-        // 询问注释行时使用此刻的选项，⌥ 快速修补松开后也不会改变这次提交。
+        guard isCommitBaselineCurrent(baseline, amend: amend) else {
+            reportStaleCommitBaseline(operation: amend ? .workingCopy(.amend) : .workingCopy(.commit))
+            return
+        }
+
+        // 询问注释行前冻结选项与工作区基准，⌥ 快速修补松开或弹窗期间外部刷新都不会改写提交目标。
         prepareCommitMessage { [weak self] message in
-            guard let self, generation == request else { return }
+            guard let self, generation == baseline.requestGeneration else { return }
+
             confirmCommit(
                 CommitMessage.parts(of: message),
                 amend: amend,
                 signOff: signOff,
-                skipHooks: skipHooks
+                skipHooks: skipHooks,
+                frozenBaseline: baseline
             )
         }
     }
@@ -219,40 +227,43 @@ extension RepositorySession {
     ///   - amend: 改写最近一次提交。
     ///   - signOff: 追加 Signed-off-by 尾注。
     ///   - skipHooks: 跳过 pre-commit 与 commit-msg 钩子。
+    ///   - frozenBaseline: 询问前冻结的提交与暂存基准；外部直接调用时于入口即时捕获。
     func confirmCommit(
         _ message: (subject: String, body: String),
         amend: Bool,
         signOff: Bool,
-        skipHooks: Bool
+        skipHooks: Bool,
+        frozenBaseline: FrozenCommitBaseline? = nil
     ) {
-        let request = generation
+        let baseline = frozenBaseline ?? captureCommitBaseline(amend: amend)
+        let operation: OperationDescriptor = amend ? .workingCopy(.amend) : .workingCopy(.commit)
 
-        // 修补成功后回到的普通草稿：还在修补里时是进入修补前存下的，⌥ 快速修补已经退出时就是信息框里恢复的内容
-        let draft = amend
-            ? (
-                engineHandle.amendRestorationDraft().map { ($0.subject, $0.body) }
-                    ?? originalDraft
-                    ?? (commitSubject, commitBody)
-            )
-            : nil
-
-        // 冻结修补模式入队时的目标 HEAD，防止前序排队操作移动 HEAD 后误修补其他提交。
-        let expectedAmendHead = amend ? status?.branch.oid : nil
+        guard isCommitBaselineCurrent(baseline, amend: amend) else {
+            reportStaleCommitBaseline(operation: operation)
+            return
+        }
 
         let requestOptions = (amend: amend, signOff: signOff, skipHooks: skipHooks)
+
         let action: (_ allowEmpty: Bool) -> Void = { [weak self] allowEmpty in
-            guard let self, generation == request, canWrite, !isCommitting else { return }
+            guard let self, generation == baseline.requestGeneration, canWrite, !isCommitting else {
+                return
+            }
+
+            guard isCommitBaselineCurrent(baseline, amend: amend) else {
+                reportStaleCommitBaseline(operation: operation)
+                return
+            }
 
             enqueueCommit(
                 message: message,
                 options: requestOptions,
                 allowEmpty: allowEmpty,
-                expectedAmendHead: expectedAmendHead,
-                restoring: draft
+                baseline: baseline
             )
         }
 
-        // 修补改写的是已有的提交，不是空提交
+        // 修补改写的是已有的提交，不是空提交。
         guard commitsEmpty, !amend else {
             action(false)
             return
@@ -261,19 +272,25 @@ extension RepositorySession {
         confirmEmptyCommit(isSequence: false) {
             action(true)
         } alternate: { [weak self] in
-            guard let self, generation == request else { return }
+            guard
+                let self,
+                generation == baseline.requestGeneration,
+                context?.operation == baseline.expectedOperation,
+                context?.progress?.theirs == baseline.expectedTheirs
+            else {
+                return
+            }
 
             finishOperation("abort")
         }
     }
 
-    /// 分配本次提交尝试标识并将提交操作交由仓库写队列执行或排队，按 `attemptID` 隔离状态回调。
+    /// 分配本次提交尝试标识并将提交操作交由仓库写队列执行或排队，按 `attemptID` 与冻结基准隔离状态回调。
     private func enqueueCommit(
         message: (subject: String, body: String),
         options: (amend: Bool, signOff: Bool, skipHooks: Bool),
         allowEmpty: Bool,
-        expectedAmendHead: String?,
-        restoring draft: (subject: String, body: String)?
+        baseline: FrozenCommitBaseline
     ) {
         // 提交被接受就进入提交中状态，排队期间同样锁住提交区；取消或跳过时仅按本次尝试标识恢复，草稿不变。
         let attemptID = beginCommitProgress()
@@ -287,20 +304,29 @@ extension RepositorySession {
                         amend: options.amend,
                         signOff: options.signOff,
                         skipHooks: options.skipHooks,
-                        allowEmpty: allowEmpty
+                        allowEmpty: allowEmpty,
+                        expectedAmendHead: baseline.expectedAmendHead,
+                        expectedIndexBaseline: baseline.expectedIndexBaseline,
+                        verifyOperation: true,
+                        expectedOperation: baseline.expectedOperation,
+                        expectedTheirs: baseline.expectedTheirs
                     )
             },
             operation: options.amend ? .workingCopy(.amend) : .workingCopy(.commit),
             recordsActivity: false,
             undo: .reversible,
-            success: { [weak self] in self?.finishSuccessfulCommit(restoring: draft) },
+            success: { [weak self] in self?.finishSuccessfulCommit(restoring: baseline.restoringDraft) },
             available: {
                 $0.canExecuteQueuedCommit(
                     attemptID: attemptID,
                     subject: message.subject,
                     amend: options.amend,
                     allowEmpty: allowEmpty,
-                    expectedAmendHead: expectedAmendHead
+                    expectedAmendHead: baseline.expectedAmendHead,
+                    expectedIndexBaseline: baseline.expectedIndexBaseline,
+                    verifyOperation: true,
+                    expectedOperation: baseline.expectedOperation,
+                    expectedTheirs: baseline.expectedTheirs
                 )
             },
             withdrawn: { [weak self] in self?.endCommitProgress(attemptID: attemptID) },
@@ -360,40 +386,23 @@ extension RepositorySession {
     func continueSequence() {
         guard canWrite, let operation = context?.operation else { return }
 
-        let request = generation
+        let baseline = captureSequenceBaseline(operation: operation)
+
+        guard isSequenceBaselineCurrent(baseline) else {
+            reportStaleCommitBaseline(operation: .workingCopy(.continueOperation))
+            return
+        }
 
         prepareCommitMessage { [weak self] message in
-            guard let self, generation == request else { return }
+            guard let self, generation == baseline.requestGeneration else { return }
 
-            let (subject, body) = CommitMessage.parts(of: message)
-
-            let perform: (_ allowEmpty: Bool) -> Void = { [weak self] allowEmpty in
-                guard let self, generation == request else { return }
-
-                performGit(
-                    { runner, _ in
-                        try await WorkingCopyOperations(runner: runner)
-                            .continueSequence(operation, subject: subject, body: body, allowEmpty: allowEmpty)
-                    },
-                    operation: .workingCopy(.continueOperation),
-                    recordsActivity: false,
-                    available: { $0.context?.operation != nil }
-                )
-            }
-
-            // 信息为空时直接交给 Git，由它报告缺少提交信息
-            guard commitsEmpty, !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                perform(false)
+            guard isSequenceBaselineCurrent(baseline) else {
+                reportStaleCommitBaseline(operation: .workingCopy(.continueOperation))
                 return
             }
 
-            confirmEmptyCommit(isSequence: true) {
-                perform(true)
-            } alternate: { [weak self] in
-                guard let self, generation == request else { return }
-
-                finishOperation("skip")
-            }
+            let parts = CommitMessage.parts(of: message)
+            confirmContinueSequence(parts, baseline: baseline)
         }
     }
 
@@ -404,9 +413,191 @@ extension RepositorySession {
     }
 }
 
-// MARK: - Helpers
+// MARK: - FrozenCommitBaseline
+
+/// 发起提交或修补前冻结的工作区、目标提交与操作上下文基准。
+struct FrozenCommitBaseline {
+    /// 发起提交时的仓库会话代次。
+    let requestGeneration: Int
+
+    /// 修补模式锁定的目标 `HEAD` 哈希；非修补模式为 `nil`。
+    let expectedAmendHead: String?
+
+    /// 发起提交时冻结的规范暂存索引基准指纹。
+    let expectedIndexBaseline: String?
+
+    /// 修补成功后恢复的普通提交草稿；非修补模式为 `nil`。
+    let restoringDraft: (subject: String, body: String)?
+
+    /// 发起提交时正在进行的仓库操作类型。
+    let expectedOperation: RepositoryOperationState?
+
+    /// 发起提交时进行中操作的对方提交哈希（如 `MERGE_HEAD`）；无进行中操作或无对方提交时为 `nil`。
+    let expectedTheirs: String?
+}
+
+// MARK: - FrozenSequenceBaseline
+
+/// 继续序列前冻结的操作步骤、`HEAD` 与暂存索引基准。
+struct FrozenSequenceBaseline {
+    /// 发起继续时的仓库会话代次。
+    let requestGeneration: Int
+
+    /// 发起继续时正在进行的序列操作类型。
+    let operation: RepositoryOperationState
+
+    /// 发起继续时的当前步骤序号。
+    let expectedStep: Int?
+
+    /// 发起继续时正在应用的对方提交哈希。
+    let expectedTheirs: String?
+
+    /// 发起继续时的 `HEAD` 哈希。
+    let expectedHead: String?
+
+    /// 发起继续时冻结的规范暂存索引基准指纹。
+    let expectedIndexBaseline: String?
+}
 
 extension RepositorySession {
+    /// 捕获当前用户所见工作区的提交目标、暂存索引基准、修补恢复草稿与进行中操作状态。
+    private func captureCommitBaseline(amend: Bool) -> FrozenCommitBaseline {
+        // 修补成功后回到的普通草稿：还在修补里时是进入修补前存下的，⌥ 快速修补已经退出时就是信息框里恢复的内容。
+        let draft = amend
+            ? (
+                engineHandle.amendRestorationDraft().map { ($0.subject, $0.body) }
+                    ?? originalDraft
+                    ?? (commitSubject, commitBody)
+            )
+            : nil
+
+        return FrozenCommitBaseline(
+            requestGeneration: generation,
+            expectedAmendHead: amend ? status?.branch.oid : nil,
+            expectedIndexBaseline: engineHandle.stagedIndexBaseline(),
+            restoringDraft: draft,
+            expectedOperation: context?.operation,
+            expectedTheirs: context?.progress?.theirs
+        )
+    }
+
+    /// 核对冻结的提交基准在当前会话快照下是否仍然有效。
+    private func isCommitBaselineCurrent(_ baseline: FrozenCommitBaseline, amend: Bool) -> Bool {
+        if amend {
+            guard
+                let expectedHead = baseline.expectedAmendHead,
+                status?.branch.oid == expectedHead,
+                isHeadAmendable
+            else {
+                return false
+            }
+        }
+
+        guard
+            let expectedIndex = baseline.expectedIndexBaseline,
+            engineHandle.stagedIndexBaseline() == expectedIndex
+        else {
+            return false
+        }
+
+        return context?.operation == baseline.expectedOperation
+            && context?.progress?.theirs == baseline.expectedTheirs
+    }
+
+    /// 捕获当前序列步骤、`HEAD` 与暂存索引基准。
+    private func captureSequenceBaseline(operation: RepositoryOperationState) -> FrozenSequenceBaseline {
+        FrozenSequenceBaseline(
+            requestGeneration: generation,
+            operation: operation,
+            expectedStep: context?.progress?.step,
+            expectedTheirs: context?.progress?.theirs,
+            expectedHead: status?.branch.oid,
+            expectedIndexBaseline: engineHandle.stagedIndexBaseline()
+        )
+    }
+
+    /// 核对冻结的序列基准在当前会话快照下是否仍然有效。
+    private func isSequenceBaselineCurrent(_ baseline: FrozenSequenceBaseline) -> Bool {
+        guard let expectedIndex = baseline.expectedIndexBaseline else {
+            return false
+        }
+
+        return context?.operation == baseline.operation
+            && context?.progress?.step == baseline.expectedStep
+            && context?.progress?.theirs == baseline.expectedTheirs
+            && status?.branch.oid == baseline.expectedHead
+            && engineHandle.stagedIndexBaseline() == expectedIndex
+    }
+
+    /// 确认是否需要空提交提示，并将序列继续请求连同冻结基准提交至写队列。
+    private func confirmContinueSequence(
+        _ message: (subject: String, body: String),
+        baseline: FrozenSequenceBaseline
+    ) {
+        let perform: (_ allowEmpty: Bool) -> Void = { [weak self] allowEmpty in
+            guard let self, generation == baseline.requestGeneration, canWrite else { return }
+
+            guard isSequenceBaselineCurrent(baseline) else {
+                reportStaleCommitBaseline(operation: .workingCopy(.continueOperation))
+                return
+            }
+
+            performGit(
+                { runner, _ in
+                    try await WorkingCopyOperations(runner: runner).continueSequence(
+                        baseline.operation,
+                        subject: message.subject,
+                        body: message.body,
+                        allowEmpty: allowEmpty,
+                        expectedHead: baseline.expectedHead,
+                        expectedIndexBaseline: baseline.expectedIndexBaseline,
+                        expectedTheirs: baseline.expectedTheirs
+                    )
+                },
+                operation: .workingCopy(.continueOperation),
+                recordsActivity: false,
+                available: { $0.canWrite && $0.isSequenceBaselineCurrent(baseline) }
+            )
+        }
+
+        // 信息为空时直接交给 Git，由它报告缺少提交信息。
+        guard
+            commitsEmpty,
+            !message.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            perform(false)
+            return
+        }
+
+        confirmEmptyCommit(isSequence: true) {
+            perform(true)
+        } alternate: { [weak self] in
+            guard
+                let self,
+                generation == baseline.requestGeneration,
+                isSequenceBaselineCurrent(baseline)
+            else {
+                return
+            }
+
+            finishOperation("skip")
+        }
+    }
+
+    /// 报告提交或序列基准已过期，要求用户核对最新状态后重新确认。
+    private func reportStaleCommitBaseline(operation: OperationDescriptor) {
+        guard let repository else { return }
+
+        reportWriteFailure(
+            WorkingCopyError.staleSnapshot,
+            cancelled: false,
+            operation: operation,
+            note: nil,
+            branch: status?.branch,
+            in: repository
+        )
+    }
+
     /// 空提交按警告设置先确认；关掉警告时直接保留空提交，不记住中止或跳过的选择。
     ///
     /// - Parameters:

@@ -8,7 +8,7 @@ use crate::files::{FileSnapshotEntry, RepositoryFiles};
 use crate::git::{GitExecutionError, GitRunner};
 use crate::runtime::CancelToken;
 
-use super::commit::commit_message_text;
+use super::commit::{commit_message_text, verify_commit_baseline_locked};
 use super::file_ops::join_repository_path;
 use super::operations::{load_status, stage};
 use super::progress::{RepositoryOperationState, parse_resolve_undo, state_files};
@@ -224,12 +224,21 @@ pub async fn finish(
 }
 
 /// 用编辑后的信息提交序列的当前一步，再交给 Git 继续处理后续步骤；后续步骤停在冲突上时正常返回。
+///
+/// 当传入期望的 `HEAD`、暂存索引基准或对方提交 `theirs` 时，在同一写事务内先实时核对再执行序列提交。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "显式透传序列操作、提交文本、空提交开关、写前基准与取消令牌"
+)]
 pub async fn continue_sequence(
     runner: &GitRunner,
     operation: RepositoryOperationState,
     subject: &str,
     body: &str,
     allow_empty: bool,
+    expected_head: Option<&str>,
+    expected_index_baseline: Option<&str>,
+    expected_theirs: Option<&str>,
     cancel: CancelToken,
 ) -> Result<(), WorkingCopyServiceError> {
     if !matches!(
@@ -242,6 +251,9 @@ pub async fn continue_sequence(
     }
 
     let message = commit_message_text(subject, body).into_bytes();
+    let expected_head = expected_head.map(str::to_owned);
+    let expected_baseline = expected_index_baseline.map(str::to_owned);
+    let expected_theirs = expected_theirs.map(str::to_owned);
 
     let mut commit_args = vec![
         "-c".to_owned(),
@@ -259,7 +271,17 @@ pub async fn continue_sequence(
 
     runner
         .write_transaction(cancel.clone(), |scoped| async move {
-            Ok(continue_sequence_locked(&scoped, operation, &commit_args, &message, cancel).await)
+            Ok(continue_sequence_verified_locked(
+                &scoped,
+                operation,
+                &commit_args,
+                &message,
+                expected_head.as_deref(),
+                expected_baseline.as_deref(),
+                expected_theirs.as_deref(),
+                cancel,
+            )
+            .await)
         })
         .await?
 }
@@ -516,6 +538,38 @@ async fn resolve_locked(
     }
 
     Ok(())
+}
+
+/// 在写事务锁内先核对 `HEAD`、暂存索引基准与对方提交 `theirs`，再提交序列当前一步并推进后续步骤。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "写事务内集中核对序列操作、提交文本与全部写前基准"
+)]
+async fn continue_sequence_verified_locked(
+    scoped: &GitRunner,
+    operation: RepositoryOperationState,
+    commit_args: &[String],
+    message: &[u8],
+    expected_head: Option<&str>,
+    expected_index_baseline: Option<&str>,
+    expected_theirs: Option<&str>,
+    cancel: CancelToken,
+) -> Result<(), WorkingCopyServiceError> {
+    let verify_operation =
+        expected_head.is_some() || expected_index_baseline.is_some() || expected_theirs.is_some();
+
+    verify_commit_baseline_locked(
+        scoped,
+        expected_head,
+        expected_index_baseline,
+        verify_operation,
+        Some(operation),
+        expected_theirs,
+        cancel.clone(),
+    )
+    .await?;
+
+    continue_sequence_locked(scoped, operation, commit_args, message, cancel).await
 }
 
 /// 在写事务内提交序列当前一步并推进后续步骤。

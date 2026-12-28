@@ -3096,6 +3096,8 @@
 "sshHosts.migration.queued" = "从 “%@” 迁移到 “%@” 尚未保存。可在存储可用后重试，或取消以保留原有记录。";
 "sshHosts.migration.partial" = "从 “%@” 迁移到 “%@” 仅部分完成。请重试以继续迁移剩余记录与凭据，或取消以保留现状。";
 "sshHosts.migration.conflict" = "从 “%@” 迁移到 “%@” 已停止，因为 SSH 配置或相关书签已发生变化。请检查当前条目，或取消本次迁移。";
+"sshHosts.migration.conflictAfterPartial" = "从 “%@” 迁移到 “%@” 已有部分本机记录切到新别名，但后续检测到配置、记录或凭据不一致，剩余步骤已停止以免误删旧凭据。请核对当前条目后再处理或取消。";
+"sshHosts.migration.cancelIncomplete" = "取消从 “%@” 到 “%@” 的迁移时未能清理完新别名下的凭据副本。请确认钥匙串可用后再次点击取消以完成清理。";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "名称";

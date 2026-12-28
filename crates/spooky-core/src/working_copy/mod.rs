@@ -75,7 +75,8 @@ pub use snapshot::compute_diff_snapshot_fingerprint;
 pub use status::{
     BranchStatus, ConflictChange, ConflictKind, ConflictStages, FileChange, ParsedStatusRecord,
     ParsedStatusRecords, StatusEntry, StatusEntryKind, StatusParseError, WorkingCopyStatus,
-    is_valid_object_id, parse_conflict_stages, parse_status, parse_status_records,
+    compute_staged_index_baseline, is_valid_object_id, parse_conflict_stages, parse_status,
+    parse_status_records,
 };
 pub use types::{
     ApplyPatchRequest, DIFF_ARGUMENTS, DiffContents, DiffOptions, DiffSide, DiffSnapshotResult,

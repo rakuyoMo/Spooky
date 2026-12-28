@@ -950,9 +950,14 @@ impl FfiAccountGitCredentialsEngine {
         );
     }
 
-    /// 重新计算并同步凭据作用域。
+    /// 重新计算并同步凭据作用域，同时在磁盘载荷完好时清理挂起的远端关联冲突。
     pub fn reload(&self) -> Vec<String> {
         self.inner.reload()
+    }
+
+    /// 仅重新计算并同步凭据作用域，不清理任何挂起的远端关联冲突。
+    pub fn reload_scopes_only(&self) -> Vec<String> {
+        self.inner.reload_scopes_only()
     }
 
     /// 返回当前生效的 HTTPS 凭据作用域列表。

@@ -17,11 +17,11 @@ use super::migration::{
     is_legacy_fallback_allowed_for, record_pending_suppress_key, record_pending_unsuppress_key,
 };
 use super::migrator::{filter_finite_double_map, filter_finite_nested_double_map};
-use super::snapshot::{emit_protected_write_skipped, emit_write_failure};
+use super::snapshot::{LegacyAccountPreload, emit_protected_write_skipped, emit_write_failure};
 use super::structured_replay::{PendingStructuredQueue, StructuredBucketReplayPlan};
 use super::wire::{MemoryValue, StorageBucket, sanitize_io_reason};
 use super::{
-    FilePersistenceState, NestedDoublePendingEntries, NestedStringPendingEntries,
+    FilePersistence, FilePersistenceState, NestedDoublePendingEntries, NestedStringPendingEntries,
     PendingCollectionOps, PendingDoubleEntry, PendingWrite, PendingWriteOp,
 };
 
@@ -790,19 +790,20 @@ pub(super) fn try_update_structured_data_pending_locked(
 }
 
 /// 在不修改磁盘的情况下按 `remote_url` 粒度求值并排队 `hostingAssociations` 更新；
-/// 同分桶的 `hostingAccounts` 视图直接取自有效内存表，避免回调内递归加锁导致死锁。
+/// 同分桶的 `hostingAccounts` 视图经统一有效账号解析器计算，严禁在挂起清空或损坏态下绕过门禁。
 #[expect(
     clippy::too_many_arguments,
-    reason = "挂起期远端关联更新需同时传递目标远端、取代标志、分桶路径与同分桶双键旧源兜底"
+    reason = "挂起期远端关联更新需同时传递持久化实例、目标远端、取代标志、分桶路径与同分桶双键旧源兜底"
 )]
 pub(super) fn try_update_pull_request_association_pending_locked(
+    persistence: &FilePersistence,
     guard: &mut FilePersistenceState,
     remote_url: &str,
     supersede_remote_conflict: bool,
     bucket: StorageBucket,
     path: &Path,
     legacy_assoc: Option<&[u8]>,
-    legacy_accounts: Option<&[u8]>,
+    legacy_accounts: Option<&LegacyAccountPreload>,
     mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
 ) -> DataUpdateStatus {
     let key = PullRequestAssociations::KEY;
@@ -834,25 +835,24 @@ pub(super) fn try_update_pull_request_association_pending_locked(
     }
 
     let assoc_fallback_allowed = is_legacy_fallback_allowed_for(guard, bucket, key);
-    let accounts_fallback_allowed =
-        is_legacy_fallback_allowed_for(guard, bucket, HostingAccountsEngine::KEY);
-    let effective_view = if guard.pending_bucket_clears.contains_key(&bucket) {
-        Some(effective_entries_during_pending_clear(guard, bucket))
+    let entries = if guard.pending_bucket_clears.contains_key(&bucket) {
+        effective_entries_during_pending_clear(guard, bucket)
     } else {
-        None
+        guard.buckets.get(&bucket).cloned().unwrap_or_default()
     };
-    let empty_entries = BTreeMap::new();
-    let entries = effective_view
-        .as_ref()
-        .or_else(|| guard.buckets.get(&bucket))
-        .unwrap_or(&empty_entries);
+
+    let accounts_entry = persistence.resolve_effective_hosting_accounts_entry_locked(
+        guard,
+        &entries,
+        false,
+        legacy_accounts,
+    );
 
     let decision = evaluate_association_mutator_for_map(
-        entries,
+        &entries,
         assoc_fallback_allowed,
         legacy_assoc,
-        accounts_fallback_allowed,
-        legacy_accounts,
+        accounts_entry,
         mutator,
     );
 
@@ -1323,13 +1323,12 @@ pub(super) fn evaluate_structured_mutator_for_map(
     }
 }
 
-/// 根据同分桶中 `hostingAssociations` 与 `hostingAccounts` 的当前值或旧源兜底字节调用关联更新回调。
+/// 根据同分桶中 `hostingAssociations` 与经统一解析器计算出的 `hostingAccounts` 视图调用关联更新回调。
 pub(super) fn evaluate_association_mutator_for_map(
     entries: &BTreeMap<String, MemoryValue>,
     assoc_fallback_allowed: bool,
     legacy_assoc: Option<&[u8]>,
-    accounts_fallback_allowed: bool,
-    legacy_accounts: Option<&[u8]>,
+    accounts_entry: RawDataEntry<'_>,
     mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
 ) -> StructuredMutationDecision {
     let assoc_entry = raw_entry_from_map(
@@ -1337,12 +1336,6 @@ pub(super) fn evaluate_association_mutator_for_map(
         PullRequestAssociations::KEY,
         assoc_fallback_allowed,
         legacy_assoc,
-    );
-    let accounts_entry = raw_entry_from_map(
-        entries,
-        HostingAccountsEngine::KEY,
-        accounts_fallback_allowed,
-        legacy_accounts,
     );
 
     mutator(assoc_entry, accounts_entry)

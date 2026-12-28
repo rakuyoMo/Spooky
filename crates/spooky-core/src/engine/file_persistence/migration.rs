@@ -6,6 +6,9 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+use crate::engine::hosting_accounts::{HostingAccountsEngine, decode_active_account_ids};
+use crate::engine::ports::{DecodedLoad, RawDataEntry};
+
 use super::clear::{
     bucket_has_local_pending, clear_resolved_pending_bucket_clear, has_active_pending_clear,
     remove_file_with_status,
@@ -20,13 +23,16 @@ use super::pending_replay::{
     replay_pending_collection_ops_for_bucket, replay_pending_writes_for_bucket,
 };
 use super::snapshot::{
-    apply_disk_bucket_with_local_overlay, emit_migration_failure, emit_read_failure,
-    emit_write_failure, key_has_unconflicted_local_pending, load_all_buckets_by_paths,
-    load_bucket_from_disk_with_stamp, load_migration_marker_from_disk,
-    load_migration_marker_with_stamp, load_migration_pending_from_disk, read_file_stamp,
+    MigrationPendingDiskLoad, apply_disk_bucket_with_local_overlay, emit_migration_failure,
+    emit_read_failure, emit_write_failure, key_has_unconflicted_local_pending,
+    load_all_buckets_by_paths, load_bucket_from_disk_with_stamp, load_migration_marker_from_disk,
+    load_migration_marker_with_stamp, load_migration_pending_state_from_disk, read_file_stamp,
     write_bucket_entries,
 };
-use super::structured_replay::{StructuredBucketReplayPlan, plan_structured_ops_replay_for_bucket};
+use super::structured_replay::{
+    StructuredBucketReplayPlan, active_account_ids_in_entries,
+    plan_structured_ops_replay_for_bucket,
+};
 use super::wire::{
     MIGRATION_VERSION, MemoryValue, MigrationPendingState, PersistedValue, STORAGE_SCHEMA_VERSION,
     StorageBucket, atomic_write_storage_file, decode_bucket_persisted, decode_migration_marker,
@@ -184,6 +190,7 @@ impl FilePersistence {
         guard.migration_marker_stamp =
             CachedBucketStamp::from_disk_stamp(read_file_stamp(self.migration_marker_path_ref()));
         guard.migration_marker_unreadable = false;
+        guard.migration_pending_unreadable = false;
         guard.pending_migration_marker_write = false;
         guard.legacy_fallback = None;
         guard.legacy_all_suppressed = false;
@@ -261,6 +268,7 @@ impl FilePersistence {
             let structured_plan = plan_structured_ops_replay_for_bucket(
                 &mut entries,
                 guard.pending_structured_ops.get(&bucket),
+                None,
             );
             let applied = write_replay.applied || applied_collections || structured_plan.applied;
 
@@ -320,7 +328,7 @@ impl FilePersistence {
         // 升级前先冲刷全部包含本地挂起变更的分桶，确保 `v1` 内存里的待写入值先合并落盘。
         for bucket in StorageBucket::ALL {
             if bucket_has_local_pending(guard, bucket) {
-                let _ = self.flush_single_bucket_pending_locked(guard, bucket, false);
+                let _ = self.flush_single_bucket_pending_locked(guard, bucket, false, None);
             }
         }
 
@@ -412,6 +420,7 @@ impl FilePersistence {
         guard.migration_marker_stamp =
             CachedBucketStamp::from_disk_stamp(read_file_stamp(marker_path));
         guard.migration_marker_unreadable = false;
+        guard.migration_pending_unreadable = false;
         guard.pending_migration_marker_write = false;
         guard.legacy_fallback = None;
         guard.legacy_all_suppressed = false;
@@ -439,7 +448,25 @@ impl FilePersistence {
         }
 
         let pending_path = self.migration_pending_path_ref();
-        let disk_pending = load_migration_pending_from_disk(pending_path);
+
+        let disk_pending = match load_migration_pending_state_from_disk(pending_path) {
+            MigrationPendingDiskLoad::Missing => {
+                guard.migration_pending_unreadable = false;
+                MigrationPendingState::default()
+            }
+
+            MigrationPendingDiskLoad::Loaded(state) => {
+                guard.migration_pending_unreadable = false;
+                state
+            }
+
+            MigrationPendingDiskLoad::Unreadable(reason) => {
+                // `.migration-pending.json` 损坏或不可读时严禁按空屏蔽继续迁移，避免复活已删旧源数据。
+                guard.migration_pending_unreadable = true;
+                emit_migration_failure(&reason, pending_path);
+                return false;
+            }
+        };
         let mut effective_suppressed = disk_pending.suppressed_legacy_keys;
         let mut effective_disk_bases = disk_pending.suppressed_disk_bases;
         let mut effective_settings_suppressed = disk_pending.legacy_settings_suppressed;
@@ -457,6 +484,7 @@ impl FilePersistence {
         let structured_plans = apply_pending_onto_migration_buckets(
             guard,
             &mut merged_buckets,
+            &extracted,
             &mut effective_suppressed,
             &mut effective_disk_bases,
             &mut effective_settings_suppressed,
@@ -618,6 +646,7 @@ impl FilePersistence {
         guard.migration_marker_stamp =
             CachedBucketStamp::from_disk_stamp(read_file_stamp(marker_path));
         guard.migration_marker_unreadable = false;
+        guard.migration_pending_unreadable = false;
         guard.pending_migration_marker_write = false;
         guard.legacy_fallback = None;
         guard.legacy_all_suppressed = false;
@@ -802,7 +831,24 @@ impl FilePersistence {
         disk_entries: Option<&BTreeMap<String, MemoryValue>>,
     ) {
         let pending_path = self.migration_pending_path_ref();
-        let mut disk_state = load_migration_pending_from_disk(pending_path);
+
+        let mut disk_state = match load_migration_pending_state_from_disk(pending_path) {
+            MigrationPendingDiskLoad::Missing => {
+                guard.migration_pending_unreadable = false;
+                MigrationPendingState::default()
+            }
+
+            MigrationPendingDiskLoad::Loaded(state) => {
+                guard.migration_pending_unreadable = false;
+                state
+            }
+
+            MigrationPendingDiskLoad::Unreadable(_) => {
+                guard.migration_pending_unreadable = true;
+                return;
+            }
+        };
+
         let mut restore_ops = Vec::new();
         let snapshot = disk_entries.or_else(|| guard.buckets.get(&bucket));
 
@@ -869,7 +915,24 @@ impl FilePersistence {
         guard: &mut FilePersistenceState,
     ) {
         let pending_path = self.migration_pending_path_ref();
-        let mut disk_state = load_migration_pending_from_disk(pending_path);
+
+        let mut disk_state = match load_migration_pending_state_from_disk(pending_path) {
+            MigrationPendingDiskLoad::Missing => {
+                guard.migration_pending_unreadable = false;
+                MigrationPendingState::default()
+            }
+
+            MigrationPendingDiskLoad::Loaded(state) => {
+                guard.migration_pending_unreadable = false;
+                state
+            }
+
+            MigrationPendingDiskLoad::Unreadable(_) => {
+                guard.migration_pending_unreadable = true;
+                return;
+            }
+        };
+
         let mut restore_ops = Vec::new();
 
         for (key, base) in &guard.suppressed_disk_bases {
@@ -919,7 +982,41 @@ impl FilePersistence {
         guard.bump_migration_epoch();
 
         let pending_path = self.migration_pending_path_ref();
-        let mut disk_state = load_migration_pending_from_disk(pending_path);
+
+        let mut disk_state = match load_migration_pending_state_from_disk(pending_path) {
+            MigrationPendingDiskLoad::Missing => {
+                guard.migration_pending_unreadable = false;
+                MigrationPendingState::default()
+            }
+
+            MigrationPendingDiskLoad::Loaded(state) => {
+                guard.migration_pending_unreadable = false;
+                state
+            }
+
+            MigrationPendingDiskLoad::Unreadable(reason) => {
+                guard.migration_pending_unreadable = true;
+
+                for &bucket in removed_buckets {
+                    let already_queued = guard.pending_migration_ops.iter().any(|op| {
+                        matches!(
+                            op,
+                            PendingMigrationOp::SuppressLegacyBucket(existing) if *existing == bucket
+                        )
+                    });
+
+                    if !already_queued {
+                        guard
+                            .pending_migration_ops
+                            .push(PendingMigrationOp::SuppressLegacyBucket(bucket));
+                    }
+                }
+
+                emit_write_failure(&reason, pending_path);
+                return;
+            }
+        };
+
         disk_state
             .suppressed_legacy_buckets
             .extend(removed_buckets.iter().copied());
@@ -987,7 +1084,32 @@ impl FilePersistence {
         deferred_unchanged_buckets: Option<&BTreeSet<StorageBucket>>,
     ) -> bool {
         let pending_path = self.migration_pending_path_ref();
-        let mut disk_state = load_migration_pending_from_disk(pending_path);
+
+        let mut disk_state = match load_migration_pending_state_from_disk(pending_path) {
+            MigrationPendingDiskLoad::Missing => {
+                guard.migration_pending_unreadable = false;
+                MigrationPendingState::default()
+            }
+
+            MigrationPendingDiskLoad::Loaded(state) => {
+                guard.migration_pending_unreadable = false;
+                state
+            }
+
+            MigrationPendingDiskLoad::Unreadable(reason) => {
+                // `.migration-pending.json` 损坏或不可读时绝不覆盖或删除原文件，保留待补偿增量。
+                guard.migration_pending_unreadable = true;
+
+                if let Some(op) = new_op {
+                    apply_deferred_migration_ops_to_memory_locked(guard, std::slice::from_ref(&op));
+                    guard.pending_migration_ops.push(op);
+                    guard.bump_migration_epoch();
+                }
+
+                emit_write_failure(&reason, pending_path);
+                return false;
+            }
+        };
 
         let has_pending_non_user_clear = guard.pending_bucket_clears.keys().any(|bucket| {
             !bucket.is_user_data()
@@ -1313,6 +1435,7 @@ impl FilePersistence {
                                     &mut guard,
                                     bucket,
                                     disk_entries,
+                                    None,
                                 );
                             }
 
@@ -1323,6 +1446,7 @@ impl FilePersistence {
                         guard.completed_migration_version = version;
                         guard.migration_marker_stamp = verified_marker_stamp;
                         guard.migration_marker_unreadable = false;
+                        guard.migration_pending_unreadable = false;
                         guard.legacy_fallback = None;
                         guard.legacy_all_suppressed = false;
                         guard.suppressed_legacy_keys.clear();
@@ -1450,6 +1574,7 @@ pub(super) fn is_legacy_fallback_allowed_for(
 ) -> bool {
     guard.completed_migration_version == 0
         && !guard.migration_marker_unreadable
+        && !guard.migration_pending_unreadable
         && !guard.unreadable_buckets.contains(&bucket)
         && !guard.suppressed_legacy_keys.contains(key)
         && !guard.suppressed_legacy_buckets.contains(&bucket)
@@ -1463,6 +1588,7 @@ pub(super) fn is_legacy_fallback_allowed_for(
 pub(super) fn apply_pending_onto_migration_buckets(
     guard: &mut FilePersistenceState,
     merged_buckets: &mut HashMap<StorageBucket, BTreeMap<String, MemoryValue>>,
+    extracted: &BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>>,
     effective_suppressed: &mut BTreeSet<String>,
     effective_disk_bases: &mut BTreeMap<String, Option<PersistedValue>>,
     effective_settings_suppressed: &mut bool,
@@ -1498,9 +1624,21 @@ pub(super) fn apply_pending_onto_migration_buckets(
                 target_bucket,
                 guard.pending_collection_ops.get_mut(&bucket),
             );
+
+            let migration_active_accounts = (bucket == StorageBucket::HostingAccounts).then(|| {
+                resolve_migration_active_accounts(
+                    guard,
+                    target_bucket,
+                    extracted,
+                    effective_suppressed,
+                    effective_suppressed_buckets,
+                )
+            });
+
             let plan = plan_structured_ops_replay_for_bucket(
                 target_bucket,
                 guard.pending_structured_ops.get(&bucket),
+                migration_active_accounts.as_ref(),
             );
             structured_plans.insert(bucket, plan);
             all_removed_keys.extend(write_replay.removed_keys);
@@ -1560,6 +1698,68 @@ pub(super) fn apply_pending_onto_migration_buckets(
     }
 
     structured_plans
+}
+
+/// 计算全量初始迁移合并期间 `StorageBucket::HostingAccounts` 的有效活跃托管账号 ID 列表：
+/// 新分桶已存在 `hostingAccounts` 时以新分桶为准；缺键且未被删除屏蔽时回退采用待并入的旧源快照。
+fn resolve_migration_active_accounts(
+    guard: &FilePersistenceState,
+    target_bucket: &BTreeMap<String, MemoryValue>,
+    extracted: &BTreeMap<StorageBucket, BTreeMap<String, MemoryValue>>,
+    effective_suppressed: &BTreeSet<String>,
+    effective_suppressed_buckets: &BTreeSet<StorageBucket>,
+) -> DecodedLoad<Vec<String>> {
+    let bucket = StorageBucket::HostingAccounts;
+    let key = HostingAccountsEngine::KEY;
+
+    // 1. 新分桶优先：磁盘或已重放的整键写入含 `hostingAccounts` 时直接按新分桶判定。
+    if target_bucket.contains_key(key) {
+        return active_account_ids_in_entries(target_bucket);
+    }
+
+    // 2. 检查磁盘 `.migration-pending.json` 与内存挂起屏蔽操作，防止复活已删除或已清空的旧源账号。
+    if guard.legacy_all_suppressed
+        || guard.suppressed_legacy_buckets.contains(&bucket)
+        || effective_suppressed_buckets.contains(&bucket)
+    {
+        return DecodedLoad::Missing;
+    }
+
+    let mut suppressed =
+        effective_suppressed.contains(key) || guard.suppressed_legacy_keys.contains(key);
+
+    for op in &guard.pending_migration_ops {
+        match op {
+            PendingMigrationOp::SuppressKey { key: op_key, .. } if op_key == key => {
+                suppressed = true;
+            }
+
+            PendingMigrationOp::UnsuppressKey(op_key) if op_key == key => {
+                suppressed = false;
+            }
+
+            PendingMigrationOp::SuppressLegacyBucket(op_bucket) if *op_bucket == bucket => {
+                suppressed = true;
+            }
+
+            _ => {}
+        }
+    }
+
+    if suppressed {
+        return DecodedLoad::Missing;
+    }
+
+    // 3. 未被屏蔽时，读取待合并的旧源快照中的 `hostingAccounts`。
+    match extracted.get(&bucket).and_then(|entries| entries.get(key)) {
+        Some(MemoryValue::Data { raw_bytes, .. }) => {
+            decode_active_account_ids(RawDataEntry::Bytes(raw_bytes.as_slice()))
+        }
+
+        Some(_) => DecodedLoad::Corrupted,
+
+        None => DecodedLoad::Missing,
+    }
 }
 
 /// 将旧存储快照并入初始迁移结果，保留磁盘与待补偿写入中的新值并跳过已屏蔽或已重置的设置键与已删分桶。

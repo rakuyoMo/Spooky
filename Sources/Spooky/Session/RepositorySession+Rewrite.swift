@@ -285,8 +285,46 @@ extension RepositorySession {
     func reword(_ plan: RewritePlan, subject: String, body: String) {
         let request = generation
 
+        guard
+            let expectedHead = status?.branch.oid,
+            expectedHead == plan.head
+        else {
+            if let repository {
+                reportWriteFailure(
+                    WorkingCopyError.staleSnapshot,
+                    cancelled: false,
+                    operation: .rewrite(.reword),
+                    note: nil,
+                    branch: status?.branch,
+                    in: repository
+                )
+            }
+
+            return
+        }
+
         prepareCommitMessage(CommitMessage.text(subject: subject, body: body)) { [weak self] message in
             guard let self, generation == request else { return }
+
+            // 注释弹窗挂起期间 HEAD 缺失、漂移或偏离计划基线时拒绝发起改写并要求重新核对。
+            guard
+                let currentHead = status?.branch.oid,
+                currentHead == expectedHead,
+                currentHead == plan.head
+            else {
+                if let repository {
+                    reportWriteFailure(
+                        WorkingCopyError.staleSnapshot,
+                        cancelled: false,
+                        operation: .rewrite(.reword),
+                        note: nil,
+                        branch: status?.branch,
+                        in: repository
+                    )
+                }
+
+                return
+            }
 
             perform(plan.rewording(message))
         }

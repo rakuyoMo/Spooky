@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use super::credentials::PullRequestAssociations;
-use super::hosting_accounts::HostingAccountsEngine;
 use super::ports::{
     DataLoadState, DataMutationDecision, DataPairMutationDecision, DataUpdateStatus,
     NestedDoubleMapMutator, NestedStringMapMutator, PersistenceDisposition, PersistencePort,
@@ -55,10 +54,10 @@ use pending_replay::{
     remove_pending_collection_ops_for_key, remove_pending_structured_ops_for_key,
 };
 use snapshot::{
-    apply_disk_bucket_with_local_overlay, emit_read_failure, emit_write_failure,
-    key_has_unconflicted_local_pending, load_all_buckets_by_paths,
+    MigrationPendingDiskLoad, apply_disk_bucket_with_local_overlay, emit_read_failure,
+    emit_write_failure, key_has_unconflicted_local_pending, load_all_buckets_by_paths,
     load_bucket_from_disk_with_stamp, load_migration_marker_with_stamp,
-    load_migration_pending_from_disk, read_file_stamp,
+    load_migration_pending_state_from_disk, read_file_stamp,
 };
 use structured_replay::{
     PendingStructuredQueue, StructuredBucketReplayPlan, keep_unconflicted_pending_association_ops,
@@ -592,6 +591,9 @@ struct FilePersistenceState {
     /// `migration.json` 读取失败或结构版本不兼容时置为 `true`，禁止自动覆盖。
     migration_marker_unreadable: bool,
 
+    /// `.migration-pending.json` 读取失败、无权限或内容损坏时置为 `true`，禁止回退旧源或覆盖原文件。
+    migration_pending_unreadable: bool,
+
     /// 迁移与旧源屏蔽状态写 / 删 / 清 / 迁移单调代次（只读分桶刷新绝不递增），
     /// 用于两段锁重读 `.migration-pending.json` 时的并发冲突检测。
     migration_epoch: u64,
@@ -644,6 +646,9 @@ impl FilePersistenceState {
 #[cfg(test)]
 type RefreshReadHook = Arc<dyn Fn(StorageBucket) + Send + Sync>;
 
+#[cfg(test)]
+type LegacyAccountPreloadHook = Arc<dyn Fn() + Send + Sync>;
+
 /// 基于分域带 `schemaVersion` JSON 文件与同目录原子替换的跨平台持久化端口实现。
 pub struct FilePersistence {
     /// 应用数据与分桶文件根目录。
@@ -680,6 +685,10 @@ pub struct FilePersistence {
     /// 仅单测可用：在 `refresh_bucket_cache_if_stale` 读完磁盘后、发布到缓存前触发的同步拦截钩子。
     #[cfg(test)]
     after_refresh_read_hook: Mutex<Option<RefreshReadHook>>,
+
+    /// 仅单测可用：在锁外预读旧源 `hostingAccounts` 后、获取目录锁前触发的同步拦截钩子。
+    #[cfg(test)]
+    after_legacy_account_preload_hook: Mutex<Option<LegacyAccountPreloadHook>>,
 }
 
 impl FilePersistence {
@@ -722,11 +731,15 @@ impl FilePersistence {
             stamps: bucket_stamps,
         } = load_all_buckets_by_paths(&bucket_paths);
 
-        // 只要尚未确认完成初始迁移（即便 `migration.json` 当前不可读），仍必须加载已落盘的待处理删除状态。
-        let pending_state = if completed_migration_version == 0 {
-            load_migration_pending_from_disk(&migration_pending_path)
+        // 只要尚未确认完成初始迁移（即便 `migration.json` 当前不可读），仍必须按三态加载已落盘的待处理删除状态。
+        let (pending_state, migration_pending_unreadable) = if completed_migration_version == 0 {
+            match load_migration_pending_state_from_disk(&migration_pending_path) {
+                MigrationPendingDiskLoad::Missing => (MigrationPendingState::default(), false),
+                MigrationPendingDiskLoad::Loaded(state) => (state, false),
+                MigrationPendingDiskLoad::Unreadable(_) => (MigrationPendingState::default(), true),
+            }
         } else {
-            MigrationPendingState::default()
+            (MigrationPendingState::default(), false)
         };
 
         let effective_legacy = if completed_migration_version >= MIGRATION_VERSION {
@@ -738,6 +751,7 @@ impl FilePersistence {
         let should_migrate = migrate_immediately
             && completed_migration_version < MIGRATION_VERSION
             && !migration_marker_unreadable
+            && !migration_pending_unreadable
             && effective_legacy.is_some();
 
         let migration_completed_fast =
@@ -777,12 +791,15 @@ impl FilePersistence {
                 completed_migration_version,
                 migration_marker_stamp,
                 migration_marker_unreadable,
+                migration_pending_unreadable,
                 migration_epoch: 0,
                 legacy_fallback: effective_legacy,
             }),
             settlement_observers: Mutex::new(Vec::new()),
             #[cfg(test)]
             after_refresh_read_hook: Mutex::new(None),
+            #[cfg(test)]
+            after_legacy_account_preload_hook: Mutex::new(None),
         });
 
         if should_migrate {
@@ -799,6 +816,18 @@ impl FilePersistence {
             .after_refresh_read_hook
             .lock()
             .expect("refresh read hook lock poisoned") = hook;
+    }
+
+    /// 仅单测可用：注册或清除锁外预读旧源 `hostingAccounts` 后的同步拦截钩子。
+    #[cfg(test)]
+    pub(crate) fn set_after_legacy_account_preload_hook(
+        &self,
+        hook: Option<LegacyAccountPreloadHook>,
+    ) {
+        *self
+            .after_legacy_account_preload_hook
+            .lock()
+            .expect("legacy account preload hook lock poisoned") = hook;
     }
 
     /// 当迁移达到最新版本时开启无锁快路径标志。
@@ -841,6 +870,74 @@ impl FilePersistence {
             || guard.pending_host_alias_migrations_clear.is_some()
             || guard.pending_migration_marker_write
             || !guard.pending_migration_ops.is_empty()
+    }
+
+    /// 返回当前是否仍有可通过重试冲刷落盘的非冲突待写项（不含仅剩已标记冲突的逐远端关联、结构化冲突队列及依附于它们的延迟迁移屏蔽项）。
+    pub fn has_retryable_pending_writes(&self) -> bool {
+        let guard = self.state.lock().expect("file persistence lock poisoned");
+
+        let queue_has_non_conflicted_op = |key: &str, queue: &PendingStructuredQueue| -> bool {
+            if queue.is_empty() {
+                return false;
+            }
+
+            if key == PullRequestAssociations::KEY {
+                queue.ops.iter().any(|op| match op {
+                    super::ports::StructuredCollectionOp::PullRequestAssociation(assoc_op) => {
+                        !queue.conflicted_remotes.contains(&assoc_op.remote_url)
+                    }
+                    _ => !queue.has_conflict,
+                })
+            } else {
+                !queue.has_conflict
+            }
+        };
+
+        let has_non_conflicted_structured = guard.pending_structured_ops.values().any(|map| {
+            map.iter()
+                .any(|(key, queue)| queue_has_non_conflicted_op(key, queue))
+        });
+
+        let has_retryable_migration_ops = guard.pending_migration_ops.iter().any(|op| match op {
+            PendingMigrationOp::SuppressKey { key, .. }
+            | PendingMigrationOp::UnsuppressKey(key) => {
+                let target_bucket = StorageBucket::for_key(key);
+                let only_blocked_by_conflict =
+                    !guard.pending_bucket_clears.contains_key(&target_bucket)
+                        && !guard
+                            .pending_writes
+                            .get(&target_bucket)
+                            .is_some_and(|map| map.contains_key(key))
+                        && !guard
+                            .pending_collection_ops
+                            .get(&target_bucket)
+                            .is_some_and(|map| map.contains_key(key))
+                        && guard
+                            .pending_structured_ops
+                            .get(&target_bucket)
+                            .and_then(|map| map.get(key))
+                            .is_some_and(|queue| {
+                                !queue.is_empty() && !queue_has_non_conflicted_op(key, queue)
+                            });
+
+                !only_blocked_by_conflict
+            }
+
+            PendingMigrationOp::SuppressLegacySettings
+            | PendingMigrationOp::SuppressLegacyBucket(_) => true,
+        });
+
+        guard.pending_writes.values().any(|map| !map.is_empty())
+            || guard
+                .pending_collection_ops
+                .values()
+                .any(|map| !map.is_empty())
+            || has_non_conflicted_structured
+            || !guard.pending_bucket_clears.is_empty()
+            || guard.pending_archive_clear.is_some()
+            || guard.pending_host_alias_migrations_clear.is_some()
+            || guard.pending_migration_marker_write
+            || has_retryable_migration_ops
     }
 
     /// 返回当前是否存在尚未经用户决定重试或取消的挂起重置 / 清空操作。
@@ -963,6 +1060,7 @@ impl FilePersistence {
         let bucket = StorageBucket::HostingAccounts;
         let key = PullRequestAssociations::KEY;
         let path = self.bucket_path_ref(bucket);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
@@ -1003,9 +1101,18 @@ impl FilePersistence {
                 .map(|queue| queue.ops.clone())
                 .unwrap_or_default();
 
-            let Some(kept_ops) =
-                keep_unconflicted_pending_association_ops(&disk_entries, &current_ops)
-            else {
+            let active_accounts = self.resolve_effective_active_accounts_locked(
+                &mut guard,
+                &disk_entries,
+                false,
+                legacy_accounts.as_ref(),
+            );
+
+            let Some(kept_ops) = keep_unconflicted_pending_association_ops(
+                &disk_entries,
+                &current_ops,
+                Some(&active_accounts),
+            ) else {
                 return;
             };
 
@@ -1038,13 +1145,35 @@ impl FilePersistence {
                 && guard.completed_migration_version == 0
                 && !pending_migration_ops_has_key(&guard.pending_migration_ops, key)
             {
-                let disk_state =
-                    load_migration_pending_from_disk(self.migration_pending_path_ref());
-                apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
+                match load_migration_pending_state_from_disk(self.migration_pending_path_ref()) {
+                    MigrationPendingDiskLoad::Missing => {
+                        guard.migration_pending_unreadable = false;
+                        let empty = MigrationPendingState::default();
+                        apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &empty);
+                    }
+
+                    MigrationPendingDiskLoad::Loaded(disk_state) => {
+                        guard.migration_pending_unreadable = false;
+                        apply_key_suppression_calibration_from_disk_locked(
+                            &mut guard,
+                            key,
+                            &disk_state,
+                        );
+                    }
+
+                    MigrationPendingDiskLoad::Unreadable(_) => {
+                        guard.migration_pending_unreadable = true;
+                    }
+                }
             }
 
             if !has_active_pending_clear(&guard, bucket) {
-                apply_disk_bucket_with_local_overlay(&mut guard, bucket, disk_entries);
+                apply_disk_bucket_with_local_overlay(
+                    &mut guard,
+                    bucket,
+                    disk_entries,
+                    Some(&active_accounts),
+                );
                 guard.set_bucket_stamp(bucket, verified_stamp);
             }
 
@@ -1179,7 +1308,7 @@ impl FilePersistence {
         let mut calibrated = false;
 
         for _ in 0..MAX_CONSISTENT_READ_ATTEMPTS {
-            let disk_state = load_migration_pending_from_disk(pending_path);
+            let disk_load = load_migration_pending_state_from_disk(pending_path);
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
             if guard.completed_migration_version != 0
@@ -1199,7 +1328,26 @@ impl FilePersistence {
                 continue;
             }
 
-            apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
+            match disk_load {
+                MigrationPendingDiskLoad::Missing => {
+                    guard.migration_pending_unreadable = false;
+                    let empty = MigrationPendingState::default();
+                    apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &empty);
+                }
+
+                MigrationPendingDiskLoad::Loaded(disk_state) => {
+                    guard.migration_pending_unreadable = false;
+                    apply_key_suppression_calibration_from_disk_locked(
+                        &mut guard,
+                        key,
+                        &disk_state,
+                    );
+                }
+
+                MigrationPendingDiskLoad::Unreadable(_) => {
+                    guard.migration_pending_unreadable = true;
+                }
+            }
 
             if !has_active_pending_clear(&guard, bucket) {
                 guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
@@ -1216,8 +1364,26 @@ impl FilePersistence {
             if guard.completed_migration_version == 0
                 && !pending_migration_ops_has_key(&guard.pending_migration_ops, key)
             {
-                let disk_state = load_migration_pending_from_disk(pending_path);
-                apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
+                match load_migration_pending_state_from_disk(pending_path) {
+                    MigrationPendingDiskLoad::Missing => {
+                        guard.migration_pending_unreadable = false;
+                        let empty = MigrationPendingState::default();
+                        apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &empty);
+                    }
+
+                    MigrationPendingDiskLoad::Loaded(disk_state) => {
+                        guard.migration_pending_unreadable = false;
+                        apply_key_suppression_calibration_from_disk_locked(
+                            &mut guard,
+                            key,
+                            &disk_state,
+                        );
+                    }
+
+                    MigrationPendingDiskLoad::Unreadable(_) => {
+                        guard.migration_pending_unreadable = true;
+                    }
+                }
             }
 
             if !has_active_pending_clear(&guard, bucket) {
@@ -1445,10 +1611,10 @@ impl PersistencePort for FilePersistence {
                 return DataLoadState::Missing;
             }
 
-            // 4. 分桶不含该键且仍依赖未迁移旧源时，若迁移标记不可读，无法安全确认旧源，返回不可用。
+            // 4. 分桶不含该键且仍依赖未迁移旧源时，若迁移标记或待处理删除屏蔽文件不可读，无法安全确认旧源，返回不可用。
             if guard.completed_migration_version == 0
                 && guard.legacy_fallback.is_some()
-                && guard.migration_marker_unreadable
+                && (guard.migration_marker_unreadable || guard.migration_pending_unreadable)
             {
                 return DataLoadState::Unusable;
             }
@@ -1674,6 +1840,7 @@ impl PersistencePort for FilePersistence {
     fn remove_object(&self, key: &str) {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path_ref(bucket);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
@@ -1696,8 +1863,14 @@ impl PersistencePort for FilePersistence {
                 }
 
                 BucketDiskLoad::Missing => {
-                    let settled =
-                        self.remove_object_missing_locked(&mut guard, bucket, key, path, false);
+                    let settled = self.remove_object_missing_locked(
+                        &mut guard,
+                        bucket,
+                        key,
+                        path,
+                        false,
+                        legacy_accounts.as_ref(),
+                    );
                     had_pending && settled
                 }
 
@@ -1709,6 +1882,7 @@ impl PersistencePort for FilePersistence {
                         path,
                         disk_entries,
                         verified_stamp,
+                        legacy_accounts.as_ref(),
                     );
                     had_pending && settled
                 }
@@ -1748,6 +1922,7 @@ impl PersistencePort for FilePersistence {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path_ref(bucket);
         let legacy_bytes = self.preload_legacy_data_bytes_unlocked(bucket, key);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let (status, settled_pending) = self.try_update_data_locked(
@@ -1756,6 +1931,7 @@ impl PersistencePort for FilePersistence {
                 path,
                 transactional,
                 legacy_bytes.as_deref(),
+                legacy_accounts.as_ref(),
                 mutator,
             );
             on_settled(status);
@@ -1805,6 +1981,7 @@ impl PersistencePort for FilePersistence {
         let path = self.bucket_path_ref(bucket);
         let primary_legacy = self.preload_legacy_data_bytes_unlocked(bucket, primary_key);
         let secondary_legacy = self.preload_legacy_data_bytes_unlocked(bucket, secondary_key);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let (status, settled_pending) = self.try_update_data_pair_locked(
@@ -1815,6 +1992,7 @@ impl PersistencePort for FilePersistence {
                 transactional,
                 primary_legacy.as_deref(),
                 secondary_legacy.as_deref(),
+                legacy_accounts.as_ref(),
                 mutator,
             );
             on_settled(status);
@@ -1857,6 +2035,7 @@ impl PersistencePort for FilePersistence {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path_ref(bucket);
         let legacy_bytes = self.preload_legacy_data_bytes_unlocked(bucket, key);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             self.try_update_structured_data_locked(
@@ -1865,6 +2044,7 @@ impl PersistencePort for FilePersistence {
                 path,
                 allow_pending_queue,
                 legacy_bytes.as_deref(),
+                legacy_accounts.as_ref(),
                 mutator,
             )
         });
@@ -1902,8 +2082,7 @@ impl PersistencePort for FilePersistence {
         let path = self.bucket_path_ref(bucket);
         let legacy_assoc =
             self.preload_legacy_data_bytes_unlocked(bucket, PullRequestAssociations::KEY);
-        let legacy_accounts =
-            self.preload_legacy_data_bytes_unlocked(bucket, HostingAccountsEngine::KEY);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             self.try_update_pull_request_association_locked(
@@ -1912,7 +2091,7 @@ impl PersistencePort for FilePersistence {
                 bucket,
                 path,
                 legacy_assoc.as_deref(),
-                legacy_accounts.as_deref(),
+                legacy_accounts.as_ref(),
                 mutator,
             )
         });
@@ -1934,7 +2113,7 @@ impl PersistencePort for FilePersistence {
                     bucket,
                     path,
                     legacy_assoc.as_deref(),
-                    legacy_accounts.as_deref(),
+                    legacy_accounts.as_ref(),
                     mutator,
                 )
             }

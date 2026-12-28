@@ -14,7 +14,8 @@ use crate::ssh::SshConnectionState;
 use crate::sync::SyncStep;
 use crate::working_copy::{
     BranchStatus, DiffSide, StatusEntry, StatusEntryKind, WorkingCopyServiceError,
-    WorkingCopyStatus, has_staged_changes, has_unstaged_changes, parse_status, worktree_hash,
+    WorkingCopyStatus, compute_staged_index_baseline, has_staged_changes, has_unstaged_changes,
+    parse_status, worktree_hash,
 };
 
 use super::operation::WorkspaceProgressDescriptor;
@@ -712,6 +713,9 @@ pub(crate) struct SessionRefreshState {
     /// 最近一次成功读到的原始 porcelain v2 字节。
     pub working_copy_porcelain: Option<Arc<Vec<u8>>>,
 
+    /// 最近一次刷新快照对应的规范暂存索引基准指纹（由原始 porcelain v2 计算）。
+    pub staged_index_baseline: Option<String>,
+
     /// O(1) 预计算工作区摘要。
     pub working_copy_summary: WorkingCopySummary,
 
@@ -755,6 +759,7 @@ impl Default for SessionRefreshState {
             working_copy_revision: 0,
             working_copy_status: None,
             working_copy_porcelain: None,
+            staged_index_baseline: None,
             working_copy_summary: WorkingCopySummary::default(),
             is_refreshing: false,
             pending_full_refresh: false,
@@ -777,6 +782,7 @@ impl SessionRefreshState {
         self.working_copy_revision = 0;
         self.working_copy_status = None;
         self.working_copy_porcelain = None;
+        self.staged_index_baseline = None;
         self.working_copy_summary = WorkingCopySummary::default();
         self.is_refreshing = false;
         self.pending_full_refresh = false;
@@ -830,6 +836,11 @@ impl RepositoryEngineHandle {
     /// 返回最近一次刷新保留的原始 porcelain v2 输出字节（若有）。
     pub fn working_copy_porcelain(&self) -> Option<Arc<Vec<u8>>> {
         self.with_state(|guard| guard.refresh.working_copy_porcelain.clone())
+    }
+
+    /// 返回当前工作区快照对应的规范暂存索引基准指纹（若有）。
+    pub fn staged_index_baseline(&self) -> Option<String> {
+        self.with_state(|guard| guard.refresh.staged_index_baseline.clone())
     }
 
     /// 按索引按需读取单条工作区状态条目，避免全量跨 FFI 拷贝。
@@ -1247,8 +1258,14 @@ impl RepositoryEngineHandle {
             let diff_side = guard.refresh.diff.diff_side;
             let entry_count = status.entries.len();
 
+            let staged_index_baseline = raw_porcelain
+                .as_deref()
+                .and_then(|bytes| compute_staged_index_baseline(bytes).ok())
+                .map(|(_, baseline)| baseline);
+
             guard.refresh.working_copy_status = Some(status);
             guard.refresh.working_copy_porcelain = raw_porcelain;
+            guard.refresh.staged_index_baseline = staged_index_baseline;
             guard.refresh.working_copy_summary = new_summary;
             guard.refresh.working_copy_revision =
                 guard.refresh.working_copy_revision.wrapping_add(1);

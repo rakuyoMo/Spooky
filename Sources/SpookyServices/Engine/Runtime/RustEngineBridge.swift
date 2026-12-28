@@ -40,6 +40,19 @@ package final class SecretStorePortBridge: FfiSecretStorePort, Sendable {
         }
     }
 
+    /// 仅当目标条目不存在时写入凭据，并将 ``KeychainError`` 映射为 ``FfiSecretStoreError``。
+    package func setPasswordIfAbsent(
+        password: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        do {
+            return try secrets.setPasswordIfAbsent(password, service: service, account: account)
+        } catch let error as KeychainError {
+            throw EngineFFI.toFfiSecretStoreError(error)
+        }
+    }
+
     /// 删除指定服务与账户的凭据条目。
     package func removePassword(service: String, account: String) {
         secrets.removePassword(service: service, account: account)
@@ -49,6 +62,23 @@ package final class SecretStorePortBridge: FfiSecretStorePort, Sendable {
     package func tryRemovePassword(service: String, account: String) throws {
         do {
             try secrets.tryRemovePassword(service: service, account: account)
+        } catch let error as KeychainError {
+            throw EngineFFI.toFfiSecretStoreError(error)
+        }
+    }
+
+    /// 仅当目标条目当前值等于 `expectedPassword` 时删除，并将 ``KeychainError`` 映射为 ``FfiSecretStoreError``。
+    package func removePasswordIfMatching(
+        expectedPassword: String,
+        service: String,
+        account: String
+    ) throws -> Bool {
+        do {
+            return try secrets.removePasswordIfMatching(
+                expectedPassword,
+                service: service,
+                account: account
+            )
         } catch let error as KeychainError {
             throw EngineFFI.toFfiSecretStoreError(error)
         }

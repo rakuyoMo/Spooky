@@ -516,15 +516,15 @@ struct AssociateRemoteDialog: View {
             persistence: session.engine.persistence,
             onSaved: {
                 session.engine.refreshPendingPersistenceState()
-                session.engine.credentials.reload()
+                session.engine.credentials.reloadScopes()
                 session.reloadPullRequests()
             },
             onInvalidAccount: {
                 session.pullRequests.accounts.reload()
-                session.engine.credentials.reload()
+                session.engine.credentials.reloadScopes()
             },
             onReplayConflictCleared: {
-                session.engine.credentials.reload()
+                session.engine.credentials.reloadScopes()
                 session.engine.refreshPendingPersistenceState()
             },
             close: close

@@ -139,7 +139,7 @@ final class SpookyEngine {
             let previousAccountsChanged = resolvedAccounts.onChanged
             resolvedAccounts.onChanged = { [weak resolvedCredentials] in
                 previousAccountsChanged?()
-                resolvedCredentials?.reload()
+                resolvedCredentials?.reloadScopes()
             }
         } else {
             resolvedCredentials = AccountGitCredentials(core: coreEngine.credentials)
@@ -218,7 +218,9 @@ final class SpookyEngine {
 
         accounts.reload()
 
-        if shouldReloadUserKey(PullRequestAssociations.key) {
+        if keepingData {
+            credentials.reloadScopes()
+        } else if shouldReloadUserKey(PullRequestAssociations.key) {
             credentials.reload()
         }
 

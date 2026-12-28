@@ -8,23 +8,40 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::bookmarks::json_nesting_depth_within;
 use crate::engine::credentials::PullRequestAssociations;
-use crate::engine::ports::PersistencePort;
+use crate::engine::hosting_accounts::{HostingAccountsEngine, decode_active_account_ids};
+use crate::engine::ports::{DataLoadState, DecodedLoad, PersistencePort, RawDataEntry};
 use crate::foundation::{DiagnosticEntry, DiagnosticField, DiagnosticLevel, emit_diagnostic};
 
 use super::clear::has_active_pending_clear;
 use super::migration::is_legacy_fallback_allowed_for;
-use super::structured_replay::overlay_unconflicted_associations_on_disk;
+use super::structured_replay::{
+    StructuredBucketReplayPlan, overlay_unconflicted_associations_on_disk,
+    plan_structured_ops_replay_for_bucket,
+};
 use super::wire::{
-    MemoryValue, MigrationPendingState, StorageBucket, atomic_write_storage_file,
-    decode_bucket_memory, decode_migration_marker, decode_migration_pending, encode_bucket_map,
-    sanitize_io_reason, validate_memory_bucket_values,
+    MIGRATION_VERSION, MemoryValue, MigrationPendingState, StorageBucket,
+    atomic_write_storage_file, decode_bucket_memory, decode_migration_marker,
+    decode_migration_pending, encode_bucket_map, sanitize_io_reason, validate_memory_bucket_values,
 };
 use super::{
     BucketDiskLoad, BucketFileStamp, CachedBucketStamp, ConsistentFileSnapshot, FilePersistence,
     FilePersistenceState, LoadedBuckets, MAX_CONSISTENT_READ_ATTEMPTS,
     MAX_WRITTEN_BUCKET_JSON_DEPTH, MIGRATOR_DIAGNOSTIC_CATEGORY, MigrationMarkerLoad,
-    PERSISTENCE_DIAGNOSTIC_CATEGORY,
+    PERSISTENCE_DIAGNOSTIC_CATEGORY, PendingMigrationOp,
 };
+
+/// 锁外预读 `legacy_fallback` 中 `hostingAccounts` 的三态结果，避免持目录锁或内部状态锁期间跨端口回调。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum LegacyAccountPreload {
+    /// 旧存储中不存在 `hostingAccounts` 键。
+    Missing,
+
+    /// 旧存储中存在二进制 / JSON 载荷。
+    Bytes(Vec<u8>),
+
+    /// 旧存储不可用或对应键的值类型不是二进制载荷。
+    Invalid,
+}
 
 impl FilePersistence {
     /// 为非待清理分桶的写操作加载目标分桶的当前磁盘态及其一致性指纹；
@@ -62,6 +79,7 @@ impl FilePersistence {
         }
 
         let (disk_load, verified_stamp) = load_bucket_from_disk_with_stamp(path);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         #[cfg(test)]
         {
@@ -89,12 +107,39 @@ impl FilePersistence {
         match disk_load {
             BucketDiskLoad::Missing => {
                 guard.unreadable_buckets.remove(&bucket);
-                apply_disk_bucket_with_local_overlay(&mut guard, bucket, BTreeMap::new());
+                let disk_entries = BTreeMap::new();
+                let active_accounts = (bucket == StorageBucket::HostingAccounts).then(|| {
+                    self.resolve_effective_active_accounts_locked(
+                        &mut guard,
+                        &disk_entries,
+                        false,
+                        legacy_accounts.as_ref(),
+                    )
+                });
+                apply_disk_bucket_with_local_overlay(
+                    &mut guard,
+                    bucket,
+                    disk_entries,
+                    active_accounts.as_ref(),
+                );
             }
 
             BucketDiskLoad::Loaded(entries) => {
                 guard.unreadable_buckets.remove(&bucket);
-                apply_disk_bucket_with_local_overlay(&mut guard, bucket, entries);
+                let active_accounts = (bucket == StorageBucket::HostingAccounts).then(|| {
+                    self.resolve_effective_active_accounts_locked(
+                        &mut guard,
+                        &entries,
+                        false,
+                        legacy_accounts.as_ref(),
+                    )
+                });
+                apply_disk_bucket_with_local_overlay(
+                    &mut guard,
+                    bucket,
+                    entries,
+                    active_accounts.as_ref(),
+                );
             }
 
             BucketDiskLoad::Unreadable(reason) => {
@@ -220,6 +265,244 @@ impl FilePersistence {
 
         legacy_port.and_then(|port| port.data(key))
     }
+
+    /// 锁外轻量预读旧存储中的 `hostingAccounts` 三态载荷；
+    /// 仅在目标分桶为 `StorageBucket::HostingAccounts` 且尚未完成迁移并配置了旧存储时访问旧源，
+    /// 常规迁移已完成态仅执行一次原子读即返回 `None`。
+    pub(super) fn preload_legacy_hosting_accounts_unlocked(
+        &self,
+        bucket: StorageBucket,
+    ) -> Option<LegacyAccountPreload> {
+        if bucket != StorageBucket::HostingAccounts
+            || self.migration_completed_fast.load(Ordering::Acquire)
+        {
+            return None;
+        }
+
+        let legacy_port = {
+            let guard = self.state.lock().expect("file persistence lock poisoned");
+
+            if guard.completed_migration_version != 0 {
+                None
+            } else {
+                guard.legacy_fallback.clone()
+            }
+        };
+
+        let result =
+            legacy_port.map(
+                |port| match port.data_load_state(HostingAccountsEngine::KEY) {
+                    DataLoadState::Missing => LegacyAccountPreload::Missing,
+                    DataLoadState::Bytes(bytes) => LegacyAccountPreload::Bytes(bytes),
+                    DataLoadState::Unusable => LegacyAccountPreload::Invalid,
+                },
+            );
+
+        #[cfg(test)]
+        {
+            let hook = self
+                .after_legacy_account_preload_hook
+                .lock()
+                .expect("legacy account preload hook lock poisoned")
+                .clone();
+
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+
+        result
+    }
+
+    /// 在持有内部状态锁的前提下统一解析 `hostingAccounts` 的原始载荷视图：
+    /// 1. 分桶损坏门禁：磁盘或缓存标记不可读时立即返回 `Unusable`，严禁回退旧源；
+    /// 2. 挂起清空待决策门禁：处于 `pending_bucket_clears` 期间仅读取 `working_entries`，严禁回退清空前旧源；
+    /// 3. 新分桶优先：`working_entries` 含 `hostingAccounts` 时直接按新分桶返回；
+    /// 4. 锁内二次核验 `migration.json`、`.migration-pending.json` 与内存屏蔽操作，确认仍未迁移且未被屏蔽后才使用旧源预读结果。
+    pub(super) fn resolve_effective_hosting_accounts_entry_locked<'a>(
+        &self,
+        guard: &mut FilePersistenceState,
+        working_entries: &'a BTreeMap<String, MemoryValue>,
+        hosting_disk_unreadable: bool,
+        preloaded_legacy: Option<&'a LegacyAccountPreload>,
+    ) -> RawDataEntry<'a> {
+        let bucket = StorageBucket::HostingAccounts;
+        let key = HostingAccountsEngine::KEY;
+
+        // 1. 分桶损坏门禁：严禁在分桶损坏时借旧源回退绕过校验。
+        if hosting_disk_unreadable || guard.unreadable_buckets.contains(&bucket) {
+            return RawDataEntry::Unusable;
+        }
+
+        // 2. 新分桶优先：只要工作副本中存在该键（无论有效、为空数组还是损坏），一律不读旧源。
+        if let Some(value) = working_entries.get(key) {
+            return match value {
+                MemoryValue::Data { raw_bytes, .. } => RawDataEntry::Bytes(raw_bytes.as_slice()),
+                _ => RawDataEntry::Unusable,
+            };
+        }
+
+        // 3. 挂起清空待决策门禁：清空待确认期间新存储视图视为空，严禁回退清空前的旧源。
+        if guard.pending_bucket_clears.contains_key(&bucket) {
+            return RawDataEntry::Missing;
+        }
+
+        // 4. 锁内二次核验迁移完成态与删除屏蔽状态，防止锁外预读复活已删或已迁移的旧源账号；
+        //    `.migration-pending.json` 不可读时按损坏门禁返回 `Unusable`。
+        if guard.completed_migration_version != 0 {
+            return RawDataEntry::Missing;
+        }
+
+        if guard.legacy_fallback.is_some() && guard.migration_pending_unreadable {
+            return RawDataEntry::Unusable;
+        }
+
+        if !is_legacy_fallback_allowed_for(guard, bucket, key) {
+            return RawDataEntry::Missing;
+        }
+
+        let mut suppressed_in_ops: Option<bool> = None;
+
+        for op in &guard.pending_migration_ops {
+            match op {
+                PendingMigrationOp::SuppressKey { key: op_key, .. } if op_key == key => {
+                    suppressed_in_ops = Some(true);
+                }
+
+                PendingMigrationOp::UnsuppressKey(op_key) if op_key == key => {
+                    suppressed_in_ops = Some(false);
+                }
+
+                PendingMigrationOp::SuppressLegacyBucket(op_bucket) if *op_bucket == bucket => {
+                    suppressed_in_ops = Some(true);
+                }
+
+                _ => {}
+            }
+        }
+
+        if suppressed_in_ops == Some(true) {
+            return RawDataEntry::Missing;
+        }
+
+        let (marker_load, marker_stamp) =
+            load_migration_marker_with_stamp(self.migration_marker_path_ref());
+
+        match marker_load {
+            MigrationMarkerLoad::Completed(version) if version > 0 => {
+                if !guard.has_any_pending_clear() && version >= MIGRATION_VERSION {
+                    guard.completed_migration_version = version;
+                    guard.migration_marker_stamp = marker_stamp;
+                    guard.migration_marker_unreadable = false;
+                    guard.migration_pending_unreadable = false;
+                    guard.pending_migration_marker_write = false;
+                    guard.legacy_fallback = None;
+                    guard.legacy_all_suppressed = false;
+                    guard.suppressed_legacy_keys.clear();
+                    guard.suppressed_disk_bases.clear();
+                    guard.suppressed_legacy_buckets.clear();
+                    guard.pending_migration_ops.clear();
+                    guard.saved_migration_pending_for_clear = None;
+                    guard.legacy_settings_suppressed = false;
+                    guard.bump_migration_epoch();
+                    self.mark_migration_completed_fast(version);
+                }
+
+                return RawDataEntry::Missing;
+            }
+
+            MigrationMarkerLoad::Unreadable(_) => {
+                guard.migration_marker_unreadable = true;
+                return RawDataEntry::Missing;
+            }
+
+            _ => {}
+        }
+
+        match load_migration_pending_state_from_disk(self.migration_pending_path_ref()) {
+            MigrationPendingDiskLoad::Missing => {
+                guard.migration_pending_unreadable = false;
+            }
+
+            MigrationPendingDiskLoad::Loaded(disk_pending) => {
+                guard.migration_pending_unreadable = false;
+
+                if disk_pending.suppressed_legacy_keys.contains(key)
+                    && suppressed_in_ops != Some(false)
+                {
+                    guard.suppressed_legacy_keys.insert(key.to_owned());
+                    return RawDataEntry::Missing;
+                }
+
+                if disk_pending.suppressed_legacy_buckets.contains(&bucket) {
+                    guard.suppressed_legacy_buckets.insert(bucket);
+                    return RawDataEntry::Missing;
+                }
+            }
+
+            MigrationPendingDiskLoad::Unreadable(_) => {
+                // `.migration-pending.json` 损坏或不可读时无法确认旧源账号是否已被删除屏蔽，
+                // 置位 `migration_pending_unreadable` 并按损坏门禁返回 `Unusable`，严禁回退旧源复活已删账号。
+                guard.migration_pending_unreadable = true;
+                return RawDataEntry::Unusable;
+            }
+        }
+
+        match preloaded_legacy {
+            Some(LegacyAccountPreload::Bytes(bytes)) => RawDataEntry::Bytes(bytes.as_slice()),
+            Some(LegacyAccountPreload::Invalid) => RawDataEntry::Unusable,
+            None | Some(LegacyAccountPreload::Missing) => RawDataEntry::Missing,
+        }
+    }
+
+    /// 统一解码 `StorageBucket::HostingAccounts` 的有效活跃托管账号 ID 列表。
+    pub(super) fn resolve_effective_active_accounts_locked(
+        &self,
+        guard: &mut FilePersistenceState,
+        working_entries: &BTreeMap<String, MemoryValue>,
+        hosting_disk_unreadable: bool,
+        preloaded_legacy: Option<&LegacyAccountPreload>,
+    ) -> DecodedLoad<Vec<String>> {
+        let entry = self.resolve_effective_hosting_accounts_entry_locked(
+            guard,
+            working_entries,
+            hosting_disk_unreadable,
+            preloaded_legacy,
+        );
+        decode_active_account_ids(entry)
+    }
+
+    /// 在持有内部状态锁的前提下为指定分桶规划结构化待补偿队列重放；
+    /// 若涉及 `StorageBucket::HostingAccounts` 的关联队列，先经统一解析器计算有效活跃账号集合。
+    pub(super) fn plan_structured_ops_replay_for_bucket_locked(
+        &self,
+        guard: &mut FilePersistenceState,
+        bucket: StorageBucket,
+        working_entries: &mut BTreeMap<String, MemoryValue>,
+        preloaded_legacy: Option<&LegacyAccountPreload>,
+    ) -> StructuredBucketReplayPlan {
+        let has_assoc_queue = bucket == StorageBucket::HostingAccounts
+            && guard
+                .pending_structured_ops
+                .get(&bucket)
+                .and_then(|queues| queues.get(PullRequestAssociations::KEY))
+                .is_some_and(|queue| !queue.is_empty());
+
+        let active_accounts = has_assoc_queue.then(|| {
+            self.resolve_effective_active_accounts_locked(
+                guard,
+                working_entries,
+                false,
+                preloaded_legacy,
+            )
+        });
+
+        plan_structured_ops_replay_for_bucket(
+            working_entries,
+            guard.pending_structured_ops.get(&bucket),
+            active_accounts.as_ref(),
+        )
+    }
 }
 
 /// 判断指定分桶中的单个键当前是否带有尚未判定冲突、需要保留本地内存乐观视图的待落盘写操作。
@@ -274,6 +557,7 @@ pub(super) fn apply_disk_bucket_with_local_overlay(
     guard: &mut FilePersistenceState,
     bucket: StorageBucket,
     mut disk_entries: BTreeMap<String, MemoryValue>,
+    effective_active_accounts: Option<&DecodedLoad<Vec<String>>>,
 ) {
     let preserved_keys = unconflicted_pending_keys_in_bucket(guard, bucket);
 
@@ -326,7 +610,11 @@ pub(super) fn apply_disk_bucket_with_local_overlay(
             .get(&bucket)
             .and_then(|map| map.get(PullRequestAssociations::KEY))
     {
-        overlay_unconflicted_associations_on_disk(&mut disk_entries, queue);
+        overlay_unconflicted_associations_on_disk(
+            &mut disk_entries,
+            queue,
+            effective_active_accounts,
+        );
     }
 
     if disk_entries.is_empty() {
@@ -581,8 +869,21 @@ pub(super) fn load_migration_marker_from_disk(path: &Path) -> MigrationMarkerLoa
     load_migration_marker_with_stamp(path).0
 }
 
-/// 读取迁移前持久化的待处理删除屏蔽状态文件；缺失时返回空状态，损坏时上报诊断并回退空状态。
-pub(super) fn load_migration_pending_from_disk(path: &Path) -> MigrationPendingState {
+/// 读取 `.migration-pending.json` 时的三态磁盘结果，严禁将文件损坏或不可读静默等同于无删除屏蔽。
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum MigrationPendingDiskLoad {
+    /// 文件不存在，当前无已落盘的旧源删除屏蔽。
+    Missing,
+
+    /// 成功读取并解码出合法的屏蔽状态。
+    Loaded(MigrationPendingState),
+
+    /// 文件读取失败、无权限或内容损坏，无法确认哪些旧源键已被删除。
+    Unreadable(String),
+}
+
+/// 以显式三态读取迁移前持久化的待处理删除屏蔽状态文件；损坏或不可读时上报诊断并返回 `Unreadable`。
+pub(super) fn load_migration_pending_state_from_disk(path: &Path) -> MigrationPendingDiskLoad {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
 
@@ -592,21 +893,23 @@ pub(super) fn load_migration_pending_from_disk(path: &Path) -> MigrationPendingS
                 io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
             ) =>
         {
-            return MigrationPendingState::default();
+            return MigrationPendingDiskLoad::Missing;
         }
 
         Err(err) => {
-            emit_read_failure(&sanitize_io_reason(&err), path);
-            return MigrationPendingState::default();
+            let reason = sanitize_io_reason(&err);
+            emit_read_failure(&reason, path);
+            return MigrationPendingDiskLoad::Unreadable(reason);
         }
     };
 
     match decode_migration_pending(&bytes) {
-        Ok(state) => state,
+        Ok(state) => MigrationPendingDiskLoad::Loaded(state),
 
         Err(err) => {
-            emit_read_failure(&err.safe_reason(), path);
-            MigrationPendingState::default()
+            let reason = err.safe_reason();
+            emit_read_failure(&reason, path);
+            MigrationPendingDiskLoad::Unreadable(reason)
         }
     }
 }

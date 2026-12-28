@@ -323,14 +323,19 @@ public struct WorkingCopyOperations: Sendable {
         }
     }
 
-    /// NFC 与 UTF-8 只作用于提交信息，签名行为完全由仓库配置决定。
+    /// NFC 与 UTF-8 只作用于提交信息，签名行为完全由仓库配置决定；传入期望基准时在写事务内先实时核对再提交。
     public func commit(
         subject: String,
         body: String,
         amend: Bool = false,
         signOff: Bool = false,
         skipHooks: Bool = false,
-        allowEmpty: Bool = false
+        allowEmpty: Bool = false,
+        expectedAmendHead: String? = nil,
+        expectedIndexBaseline: String? = nil,
+        verifyOperation: Bool = false,
+        expectedOperation: RepositoryOperationState? = nil,
+        expectedTheirs: String? = nil
     ) async throws {
         try await withWorkingCopyFFI { token in
             try await workingCopyCommit(
@@ -341,6 +346,11 @@ public struct WorkingCopyOperations: Sendable {
                 signOff: signOff,
                 skipHooks: skipHooks,
                 allowEmpty: allowEmpty,
+                expectedAmendHead: expectedAmendHead,
+                expectedIndexBaseline: expectedIndexBaseline,
+                verifyOperation: verifyOperation,
+                expectedOperation: expectedOperation?.ffiValue,
+                expectedTheirs: expectedTheirs,
                 cancelToken: token
             )
         }

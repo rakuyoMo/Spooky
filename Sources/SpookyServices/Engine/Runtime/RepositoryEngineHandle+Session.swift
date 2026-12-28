@@ -70,6 +70,11 @@ extension RepositoryEngineHandle {
         ffi.workingCopyPorcelain()
     }
 
+    /// 返回当前工作区快照对应的规范暂存索引基准指纹（若有）。
+    public func stagedIndexBaseline() -> String? {
+        ffi.stagedIndexBaseline()
+    }
+
     /// 按索引按需读取单条工作区状态条目。
     public func workingCopyEntry(at index: Int) -> StatusEntry? {
         guard index >= 0 else { return nil }

@@ -550,6 +550,14 @@ pub trait FfiSecretStorePort: Send + Sync {
         account: String,
     ) -> Result<(), FfiSecretStoreError>;
 
+    /// 仅当目标条目尚不存在时写入凭据，返回是否实际写入；目标已存在时绝不覆盖并返回 `Ok(false)`。
+    fn set_password_if_absent(
+        &self,
+        password: String,
+        service: String,
+        account: String,
+    ) -> Result<bool, FfiSecretStoreError>;
+
     /// 删除凭据条目。
     fn remove_password(&self, service: String, account: String);
 
@@ -559,6 +567,14 @@ pub trait FfiSecretStorePort: Send + Sync {
         service: String,
         account: String,
     ) -> Result<(), FfiSecretStoreError>;
+
+    /// 仅当目标条目当前值等于 `expected_password` 时删除，返回是否实际删除。
+    fn remove_password_if_matching(
+        &self,
+        expected_password: String,
+        service: String,
+        account: String,
+    ) -> Result<bool, FfiSecretStoreError>;
 
     /// 列举指定服务名下的全部账户名列表；底层查询失败时返回错误。
     fn list_accounts(&self, service: String) -> Result<Vec<String>, FfiSecretStoreError>;
@@ -609,6 +625,17 @@ impl SecretStorePort for FfiSecretStoreAdapter {
             .map_err(Into::into)
     }
 
+    fn set_password_if_absent(
+        &self,
+        password: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<bool, SecretStoreError> {
+        self.inner
+            .set_password_if_absent(password.to_owned(), service.to_owned(), account.to_owned())
+            .map_err(Into::into)
+    }
+
     fn remove_password(&self, service: &str, account: &str) {
         self.inner
             .remove_password(service.to_owned(), account.to_owned());
@@ -617,6 +644,21 @@ impl SecretStorePort for FfiSecretStoreAdapter {
     fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
         self.inner
             .try_remove_password(service.to_owned(), account.to_owned())
+            .map_err(Into::into)
+    }
+
+    fn remove_password_if_matching(
+        &self,
+        expected_password: &str,
+        service: &str,
+        account: &str,
+    ) -> Result<bool, SecretStoreError> {
+        self.inner
+            .remove_password_if_matching(
+                expected_password.to_owned(),
+                service.to_owned(),
+                account.to_owned(),
+            )
             .map_err(Into::into)
     }
 

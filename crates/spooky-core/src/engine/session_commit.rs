@@ -627,17 +627,22 @@ impl SessionCommitState {
         )
     }
 
-    /// 排队的提交轮到执行时核对本次尝试仍有效且提交前置条件（含修补目标 `HEAD`）未失效。
+    /// 排队的提交轮到执行时核对本次尝试仍有效、暂存索引基准未漂移、进行中操作上下文匹配且提交前置条件（含修补目标 `HEAD`）未失效。
     #[allow(clippy::too_many_arguments)]
     pub fn can_execute_queued_commit(
         &self,
         can_write: bool,
         summary: &WorkingCopySummary,
+        current_index_baseline: Option<&str>,
         attempt_id: u64,
         subject: &str,
         amend: bool,
         allow_empty: bool,
         expected_amend_head: Option<&str>,
+        expected_index_baseline: Option<&str>,
+        verify_operation: bool,
+        expected_operation: Option<RepositoryOperationState>,
+        expected_theirs: Option<&str>,
     ) -> bool {
         if !can_write
             || !self.is_committing
@@ -645,6 +650,25 @@ impl SessionCommitState {
             || self.is_awaiting_commit_reset
         {
             return false;
+        }
+
+        if let Some(expected) = expected_index_baseline
+            && current_index_baseline != Some(expected)
+        {
+            return false;
+        }
+
+        if verify_operation {
+            let current_operation = self.context.as_ref().and_then(|ctx| ctx.operation);
+            let current_theirs = self
+                .context
+                .as_ref()
+                .and_then(|ctx| ctx.progress.as_ref())
+                .and_then(|progress| progress.theirs.as_deref());
+
+            if current_operation != expected_operation || current_theirs != expected_theirs {
+                return false;
+            }
         }
 
         self.satisfies_commit_preconditions(
@@ -797,7 +821,8 @@ impl RepositoryEngineHandle {
         })
     }
 
-    /// 排队的提交轮到执行时核对本次尝试标识及当前工作区前置条件是否依然满足。
+    /// 排队的提交轮到执行时核对本次尝试标识、暂存索引基准、可选进行中操作上下文及当前工作区前置条件是否依然满足。
+    #[allow(clippy::too_many_arguments)]
     pub fn can_execute_queued_commit(
         &self,
         attempt_id: u64,
@@ -805,6 +830,10 @@ impl RepositoryEngineHandle {
         amend: bool,
         allow_empty: bool,
         expected_amend_head: Option<&str>,
+        expected_index_baseline: Option<&str>,
+        verify_operation: bool,
+        expected_operation: Option<RepositoryOperationState>,
+        expected_theirs: Option<&str>,
     ) -> bool {
         let can_write = self.can_write();
 
@@ -812,11 +841,16 @@ impl RepositoryEngineHandle {
             guard.commit.can_execute_queued_commit(
                 can_write,
                 &guard.refresh.working_copy_summary,
+                guard.refresh.staged_index_baseline.as_deref(),
                 attempt_id,
                 subject,
                 amend,
                 allow_empty,
                 expected_amend_head,
+                expected_index_baseline,
+                verify_operation,
+                expected_operation,
+                expected_theirs,
             )
         })
     }

@@ -100,6 +100,11 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.hasPendingWrites()
     }
 
+    /// 当前是否仍有可通过重试冲刷落盘的非冲突待写项。
+    public var hasRetryablePendingWrites: Bool {
+        ffi.hasRetryablePendingWrites()
+    }
+
     /// 当前是否存在尚未经用户决定重试或取消的挂起重置或清空操作。
     public var hasPendingClearDecision: Bool {
         ffi.hasPendingClearDecision()

@@ -31,12 +31,10 @@ use super::pending_replay::{
     try_update_pull_request_association_pending_locked, try_update_structured_data_pending_locked,
 };
 use super::snapshot::{
-    emit_protected_write_skipped, emit_write_failure, load_bucket_from_disk_with_stamp,
-    read_file_stamp, write_bucket_entries,
+    LegacyAccountPreload, emit_protected_write_skipped, emit_write_failure,
+    load_bucket_from_disk_with_stamp, read_file_stamp, write_bucket_entries,
 };
-use super::structured_replay::{
-    PendingStructuredQueue, StructuredBucketReplayPlan, plan_structured_ops_replay_for_bucket,
-};
+use super::structured_replay::{PendingStructuredQueue, StructuredBucketReplayPlan};
 use super::wire::{MemoryValue, StorageBucket, sanitize_io_reason, with_storage_dir_lock};
 use super::{
     BucketDiskLoad, BucketFlushResult, BucketReplayStaging, CachedBucketStamp, ClearBucketOutcome,
@@ -50,6 +48,9 @@ impl FilePersistence {
     /// 严禁越权执行未经用户确认的挂起分桶清理、归档清理、迁移标记写出或全量清空收尾，
     /// 并在释放全部锁之后通知存活的分桶结算观察者同步内存快照。
     pub fn flush_pending_writes_outcome(&self) -> PersistenceFlushOutcome {
+        let legacy_accounts =
+            self.preload_legacy_hosting_accounts_unlocked(StorageBucket::HostingAccounts);
+
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
             let mut settled_buckets = BTreeSet::new();
@@ -79,8 +80,12 @@ impl FilePersistence {
                         .is_some_and(|map| map.values().any(|queue| !queue.is_empty()));
 
                 if needs_flush {
-                    let flush_res =
-                        self.flush_single_bucket_pending_locked(&mut guard, bucket, false);
+                    let flush_res = self.flush_single_bucket_pending_locked(
+                        &mut guard,
+                        bucket,
+                        false,
+                        legacy_accounts.as_ref(),
+                    );
 
                     if flush_res.settled {
                         settled_buckets.insert(bucket);
@@ -175,6 +180,7 @@ impl FilePersistence {
         guard: &mut FilePersistenceState,
         bucket: StorageBucket,
         allow_clear: bool,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> BucketFlushResult {
         if !allow_clear && guard.pending_bucket_clears.contains_key(&bucket) {
             return BucketFlushResult {
@@ -316,9 +322,11 @@ impl FilePersistence {
                 &mut entries,
                 guard.pending_collection_ops.get_mut(&bucket),
             );
-        let structured_plan = plan_structured_ops_replay_for_bucket(
+        let structured_plan = self.plan_structured_ops_replay_for_bucket_locked(
+            guard,
+            bucket,
             &mut entries,
-            guard.pending_structured_ops.get(&bucket),
+            legacy_accounts,
         );
         let needs_sync = write_replay.applied || applied_collections || structured_plan.applied;
 
@@ -413,6 +421,7 @@ impl FilePersistence {
     pub(super) fn write_value(&self, key: &str, value: MemoryValue) -> PersistenceDisposition {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path_ref(bucket);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
         let mut pending_value = Some(value);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
@@ -443,8 +452,15 @@ impl FilePersistence {
                 }
 
                 BucketDiskLoad::Missing => {
-                    let disposition =
-                        self.write_value_loaded_locked(&mut guard, bucket, path, key, value, None);
+                    let disposition = self.write_value_loaded_locked(
+                        &mut guard,
+                        bucket,
+                        path,
+                        key,
+                        value,
+                        None,
+                        legacy_accounts.as_ref(),
+                    );
                     let settled = had_pending && disposition == PersistenceDisposition::Persisted;
                     (disposition, settled)
                 }
@@ -457,6 +473,7 @@ impl FilePersistence {
                         key,
                         value,
                         Some(disk_entries),
+                        legacy_accounts.as_ref(),
                     );
                     let settled = had_pending && disposition == PersistenceDisposition::Persisted;
                     (disposition, settled)
@@ -486,6 +503,10 @@ impl FilePersistence {
     }
 
     /// 在持锁且读取到目标分桶快照后合并挂起写入并原子落盘 `write_value`。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "持锁写入需传递分桶上下文、键值、磁盘快照与可选旧源托管账号预读"
+    )]
     pub(super) fn write_value_loaded_locked(
         &self,
         guard: &mut FilePersistenceState,
@@ -494,6 +515,7 @@ impl FilePersistence {
         key: &str,
         value: MemoryValue,
         disk_entries: Option<BTreeMap<String, MemoryValue>>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> PersistenceDisposition {
         guard.unreadable_buckets.remove(&bucket);
 
@@ -515,9 +537,11 @@ impl FilePersistence {
             &mut merged,
             guard.pending_collection_ops.get_mut(&bucket),
         );
-        let structured_plan = plan_structured_ops_replay_for_bucket(
+        let structured_plan = self.plan_structured_ops_replay_for_bucket_locked(
+            guard,
+            bucket,
             &mut merged,
-            guard.pending_structured_ops.get(&bucket),
+            legacy_accounts,
         );
         merged.insert(key.to_owned(), value.clone());
 
@@ -574,12 +598,20 @@ impl FilePersistence {
         let legacy_value = self.load_legacy_collection_value_unlocked(bucket, key, |port| {
             read_legacy_collection_value(port, key, &op)
         });
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
         let mut pending_op = Some(op);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let op = pending_op.take().expect("collection op must be present");
 
-            self.execute_collection_op_locked(bucket, &path, key, op, legacy_value.as_ref())
+            self.execute_collection_op_locked(
+                bucket,
+                &path,
+                key,
+                op,
+                legacy_value.as_ref(),
+                legacy_accounts.as_ref(),
+            )
         });
 
         match locked {
@@ -616,6 +648,7 @@ impl FilePersistence {
         key: &str,
         op: CollectionOp,
         legacy_value: Option<&MemoryValue>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> (CollectionOpResult, bool) {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
@@ -646,7 +679,13 @@ impl FilePersistence {
             replayed,
             removed_keys,
             structured_plan,
-        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
+        }) = self.load_bucket_and_replay_for_data_locked(
+            &mut guard,
+            bucket,
+            key,
+            path,
+            legacy_accounts,
+        )
         else {
             return (CollectionOpResult::default(), false);
         };
@@ -875,6 +914,7 @@ impl FilePersistence {
         let legacy_value = self.load_legacy_collection_value_unlocked(bucket, key, |port| {
             updater.read_legacy(port, key)
         });
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             self.execute_dictionary_update_locked(
@@ -884,6 +924,7 @@ impl FilePersistence {
                 allow_pending_queue,
                 &mut updater,
                 legacy_value.as_ref(),
+                legacy_accounts.as_ref(),
             )
         });
 
@@ -917,6 +958,10 @@ impl FilePersistence {
     /// 在目录锁内重放分桶后执行整张字典重映射并写回磁盘；目标分桶处于待决策挂起清理态时绝不改盘。
     /// 当 `allow_pending_queue` 为 `false` 时，遇挂起清理态或写盘失败直接返回 `QueuedPending`，不改内存也不写入普通待写队列。
     /// 返回 `(字典更新处置状态, 是否顺带结算了既有挂起队列)`。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "字典重映射需同时传递分桶上下文、队列许可、旧源值与可选旧源托管账号预读"
+    )]
     pub(super) fn execute_dictionary_update_locked(
         &self,
         bucket: StorageBucket,
@@ -925,6 +970,7 @@ impl FilePersistence {
         allow_pending_queue: bool,
         updater: &mut DictUpdateKind<'_>,
         legacy_value: Option<&MemoryValue>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> (DictionaryUpdateStatus, bool) {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
@@ -957,7 +1003,13 @@ impl FilePersistence {
             replayed,
             removed_keys,
             structured_plan,
-        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
+        }) = self.load_bucket_and_replay_for_data_locked(
+            &mut guard,
+            bucket,
+            key,
+            path,
+            legacy_accounts,
+        )
         else {
             return (DictionaryUpdateStatus::Protected, false);
         };
@@ -1232,6 +1284,7 @@ impl FilePersistence {
         key: &str,
         path: &Path,
         clear_matched: bool,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> bool {
         guard.unreadable_buckets.remove(&bucket);
 
@@ -1248,9 +1301,11 @@ impl FilePersistence {
             &mut merged,
             guard.pending_collection_ops.get_mut(&bucket),
         );
-        let structured_plan = plan_structured_ops_replay_for_bucket(
+        let structured_plan = self.plan_structured_ops_replay_for_bucket_locked(
+            guard,
+            bucket,
             &mut merged,
-            guard.pending_structured_ops.get(&bucket),
+            legacy_accounts,
         );
         let removed = merged.remove(key).is_some();
         let needs_sync =
@@ -1329,6 +1384,10 @@ impl FilePersistence {
     }
 
     /// 持锁加载既有磁盘分桶后，重放挂起变更并删除目标键，随后按需写盘、删空文件或登记补偿；成功返回 `true`。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "持锁删除键需传递分桶上下文、磁盘条目、文件指纹与可选旧源托管账号预读"
+    )]
     pub(super) fn remove_object_loaded_locked(
         &self,
         guard: &mut FilePersistenceState,
@@ -1337,6 +1396,7 @@ impl FilePersistence {
         path: &Path,
         mut disk_entries: BTreeMap<String, MemoryValue>,
         verified_stamp: CachedBucketStamp,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> bool {
         guard.unreadable_buckets.remove(&bucket);
 
@@ -1355,9 +1415,11 @@ impl FilePersistence {
             &mut disk_entries,
             guard.pending_collection_ops.get_mut(&bucket),
         );
-        let structured_plan = plan_structured_ops_replay_for_bucket(
+        let structured_plan = self.plan_structured_ops_replay_for_bucket_locked(
+            guard,
+            bucket,
             &mut disk_entries,
-            guard.pending_structured_ops.get(&bucket),
+            legacy_accounts,
         );
         let removed_value = disk_entries.remove(key);
         let needs_disk_sync =
@@ -1476,6 +1538,7 @@ impl FilePersistence {
         transactional: bool,
         primary_legacy: Option<&[u8]>,
         secondary_legacy: Option<&[u8]>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> DataPairMutationDecision,
     ) -> (DataUpdateStatus, bool) {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
@@ -1509,7 +1572,13 @@ impl FilePersistence {
             replayed,
             removed_keys,
             structured_plan,
-        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, primary_key, path)
+        }) = self.load_bucket_and_replay_for_data_locked(
+            &mut guard,
+            bucket,
+            primary_key,
+            path,
+            legacy_accounts,
+        )
         else {
             let _ = mutator(RawDataEntry::Unusable, RawDataEntry::Unusable);
             return (DataUpdateStatus::Protected, false);
@@ -1715,6 +1784,7 @@ impl FilePersistence {
     pub(super) fn write_monotonic_max_date(&self, key: &str, value: f64) -> PersistenceDisposition {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path_ref(bucket);
+        let legacy_accounts = self.preload_legacy_hosting_accounts_unlocked(bucket);
 
         let locked = with_storage_dir_lock(&self.application_support_dir, || {
             let mut guard = self.state.lock().expect("file persistence lock poisoned");
@@ -1766,9 +1836,11 @@ impl FilePersistence {
                 &mut entries,
                 guard.pending_collection_ops.get_mut(&bucket),
             );
-            let structured_plan = plan_structured_ops_replay_for_bucket(
+            let structured_plan = self.plan_structured_ops_replay_for_bucket_locked(
+                &mut guard,
+                bucket,
                 &mut entries,
-                guard.pending_structured_ops.get(&bucket),
+                legacy_accounts.as_ref(),
             );
             removed_keys.extend(removed_by_collections);
             let replayed = write_replay.applied || rc || structured_plan.applied;
@@ -1866,6 +1938,10 @@ impl FilePersistence {
 
     /// 持有目录锁后读取并重放分桶，调用 `mutator` 并把决策结果写回磁盘或非事务挂起队列；
     /// 目标分桶处于待决策挂起清理态时绝不改盘，按有效基线视图入队。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "持锁数据更新需传递分桶上下文、事务标志、旧源字节与可选旧源托管账号预读"
+    )]
     pub(super) fn try_update_data_locked(
         &self,
         key: &str,
@@ -1873,6 +1949,7 @@ impl FilePersistence {
         path: &Path,
         transactional: bool,
         legacy_bytes: Option<&[u8]>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> DataMutationDecision,
     ) -> (DataUpdateStatus, bool) {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
@@ -1901,7 +1978,13 @@ impl FilePersistence {
             replayed,
             removed_keys,
             structured_plan,
-        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
+        }) = self.load_bucket_and_replay_for_data_locked(
+            &mut guard,
+            bucket,
+            key,
+            path,
+            legacy_accounts,
+        )
         else {
             let _ = mutator(RawDataEntry::Unusable);
             return (DataUpdateStatus::Protected, false);
@@ -1994,6 +2077,10 @@ impl FilePersistence {
 
     /// 持有目录锁后读取并重放分桶，执行结构化业务集合更新并在写盘失败时按 `allow_pending_queue` 决定是否入队；
     /// 目标分桶处于待决策挂起清理态时绝不改盘，基于清理前有效视图排队等待清理决策。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "持锁结构化更新需传递分桶上下文、队列许可、旧源字节与可选旧源托管账号预读"
+    )]
     pub(super) fn try_update_structured_data_locked(
         &self,
         key: &str,
@@ -2001,6 +2088,7 @@ impl FilePersistence {
         path: &Path,
         allow_pending_queue: bool,
         legacy_bytes: Option<&[u8]>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> (DataUpdateStatus, bool) {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
@@ -2029,7 +2117,13 @@ impl FilePersistence {
             replayed,
             removed_keys,
             structured_plan,
-        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
+        }) = self.load_bucket_and_replay_for_data_locked(
+            &mut guard,
+            bucket,
+            key,
+            path,
+            legacy_accounts,
+        )
         else {
             let _ = mutator(RawDataEntry::Unusable);
             return (DataUpdateStatus::Protected, false);
@@ -2211,6 +2305,7 @@ impl FilePersistence {
         bucket: StorageBucket,
         key: &str,
         path: &Path,
+        legacy_accounts: Option<&LegacyAccountPreload>,
     ) -> Option<BucketReplayStaging> {
         let (disk_load, verified_stamp) = self.load_bucket_for_write_locked(bucket);
 
@@ -2241,9 +2336,11 @@ impl FilePersistence {
                     &mut merged,
                     guard.pending_collection_ops.get_mut(&bucket),
                 );
-                let plan = plan_structured_ops_replay_for_bucket(
+                let plan = self.plan_structured_ops_replay_for_bucket_locked(
+                    guard,
+                    bucket,
                     &mut merged,
-                    guard.pending_structured_ops.get(&bucket),
+                    legacy_accounts,
                 );
                 removed_keys.extend(removed_by_collections);
                 let did_replay = write_replay.applied || rc || plan.applied;
@@ -2277,9 +2374,11 @@ impl FilePersistence {
                     &mut loaded,
                     guard.pending_collection_ops.get_mut(&bucket),
                 );
-                let plan = plan_structured_ops_replay_for_bucket(
+                let plan = self.plan_structured_ops_replay_for_bucket_locked(
+                    guard,
+                    bucket,
                     &mut loaded,
-                    guard.pending_structured_ops.get(&bucket),
+                    legacy_accounts,
                 );
                 removed_keys.extend(removed_by_collections);
                 let did_replay = write_replay.applied || rc || plan.applied;
@@ -2429,7 +2528,7 @@ impl FilePersistence {
         bucket: StorageBucket,
         path: &Path,
         legacy_assoc: Option<&[u8]>,
-        legacy_accounts: Option<&[u8]>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> (DataUpdateStatus, bool) {
         let key = PullRequestAssociations::KEY;
@@ -2439,6 +2538,7 @@ impl FilePersistence {
 
         if guard.pending_bucket_clears.contains_key(&bucket) {
             let status = try_update_pull_request_association_pending_locked(
+                self,
                 &mut guard,
                 remote_url,
                 supersede_remote_conflict,
@@ -2453,8 +2553,6 @@ impl FilePersistence {
 
         let had_pending = bucket_has_pending_queues(&guard, bucket);
         let assoc_fallback_allowed = is_legacy_fallback_allowed_for(&guard, bucket, key);
-        let accounts_fallback_allowed =
-            is_legacy_fallback_allowed_for(&guard, bucket, HostingAccountsEngine::KEY);
 
         let Some(BucketReplayStaging {
             mut entries,
@@ -2463,7 +2561,13 @@ impl FilePersistence {
             replayed,
             removed_keys,
             mut structured_plan,
-        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
+        }) = self.load_bucket_and_replay_for_data_locked(
+            &mut guard,
+            bucket,
+            key,
+            path,
+            legacy_accounts,
+        )
         else {
             let _ = mutator(RawDataEntry::Unusable, RawDataEntry::Unusable);
             return (DataUpdateStatus::Protected, false);
@@ -2507,12 +2611,18 @@ impl FilePersistence {
             return (DataUpdateStatus::Conflict, had_pending && settled);
         }
 
+        let accounts_entry = self.resolve_effective_hosting_accounts_entry_locked(
+            &mut guard,
+            &entries,
+            false,
+            legacy_accounts,
+        );
+
         let decision = evaluate_association_mutator_for_map(
             &entries,
             assoc_fallback_allowed,
             legacy_assoc,
-            accounts_fallback_allowed,
-            legacy_accounts,
+            accounts_entry,
             mutator,
         );
 
@@ -2683,12 +2793,13 @@ impl FilePersistence {
         bucket: StorageBucket,
         path: &Path,
         legacy_assoc: Option<&[u8]>,
-        legacy_accounts: Option<&[u8]>,
+        legacy_accounts: Option<&LegacyAccountPreload>,
         mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
     ) -> DataUpdateStatus {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
         try_update_pull_request_association_pending_locked(
+            self,
             &mut guard,
             remote_url,
             supersede_remote_conflict,
