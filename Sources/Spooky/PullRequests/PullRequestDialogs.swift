@@ -295,14 +295,20 @@ struct AssociateRemoteDialog: View {
             self.expectedBase = expectedBase
         }
 
-        /// 按当前账号列表、远端地址与已有关联预填默认值并冻结观察基准。
+        /// 按当前账号列表、远端地址与已有关联预填默认值并冻结观察基准；
+        /// 原关联指向的账号若已被移除，保留 `expectedBase` 但仅预选仍有效的账号（无可用账号时为 nil）。
         func prepare(
             accounts: [HostingAccount],
             remoteURL: String,
             currentAssociation: PullRequestAssociation? = nil
         ) {
             expectedBase = currentAssociation
-            account = currentAssociation?.account ?? accounts.first?.id
+
+            let existingAccount = currentAssociation.flatMap { current in
+                accounts.contains { $0.id == current.account } ? current.account : nil
+            }
+
+            account = existingAccount ?? accounts.first?.id
 
             if let existingProject = currentAssociation?.project, !existingProject.isEmpty {
                 project = existingProject
@@ -311,6 +317,45 @@ struct AssociateRemoteDialog: View {
                 let path = RemoteConfiguration.webURL(for: remoteURL)?.path(percentEncoded: false) ?? ""
                 project = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             }
+        }
+
+        /// 同步最新有效账号列表：若当前所选账号已被移除则清空选择，同时完整保留用户已填的项目路径。
+        func syncAccounts(_ accounts: [HostingAccount]) {
+            guard let selected = account else {
+                return
+            }
+
+            if !accounts.contains(where: { $0.id == selected }) {
+                account = nil
+            }
+        }
+
+        /// 当前选中的账号是否仍存在于给定的有效账号列表中。
+        func hasValidSelection(in accounts: [HostingAccount]) -> Bool {
+            guard let account else {
+                return false
+            }
+
+            return accounts.contains { $0.id == account }
+        }
+
+        /// 组合当前错误区文案：无账号或所选账号失效提示、仓库只读提示与最近一次保存失败说明。
+        func errorMessage(accounts: [HostingAccount], canWrite: Bool) -> String? {
+            let accountIssue: String? =
+                if accounts.isEmpty || (account != nil && !hasValidSelection(in: accounts)) {
+                    AppLocalization.text("pullRequests.associate.noAccounts")
+                } else {
+                    nil
+                }
+
+            let messages = [
+                accountIssue,
+                canWrite ? nil : AppLocalization.text("dialog.blocked"),
+                saveError,
+            ]
+
+            let text = messages.compactMap(\.self).joined(separator: "\n")
+            return text.isEmpty ? nil : text
         }
 
         /// 组合当前错误区文案：无账号提示、仓库只读提示与最近一次保存失败说明。
@@ -325,20 +370,34 @@ struct AssociateRemoteDialog: View {
             return text.isEmpty ? nil : text
         }
 
+        /// 已选账号仍在有效账号列表中、项目路径含分组与仓库两段且当前可写时可提交。
+        func canSubmit(accounts: [HostingAccount], canWrite: Bool) -> Bool {
+            hasValidSelection(in: accounts) && project.split(separator: "/").count >= 2 && canWrite
+        }
+
         /// 已选账号、项目路径含分组与仓库两段且当前可写时可提交（上次保存失败后仍可直接重试）。
         func canSubmit(canWrite: Bool) -> Bool {
             account != nil && project.split(separator: "/").count >= 2 && canWrite
         }
 
-        /// 保存关联并刷新凭据作用域与请求列表；失败时保留输入、记录错误且不关闭对话框。
+        /// 保存关联并刷新凭据作用域与请求列表；失败时保留输入、记录错误、按错因同步状态且不关闭对话框。
         @discardableResult
         func submit(
             remoteURL: String,
+            accounts: [HostingAccount]? = nil,
             persistence: any PersistencePort,
             onSaved: () -> Void,
+            onInvalidAccount: () -> Void = { },
+            onReplayConflictCleared: () -> Void = { },
             close: () -> Void
         ) -> Bool {
+            if let accounts {
+                syncAccounts(accounts)
+            }
+
             guard let account else {
+                saveError = AppLocalization.text("pullRequests.associate.noAccounts")
+                onInvalidAccount()
                 return false
             }
 
@@ -356,10 +415,23 @@ struct AssociateRemoteDialog: View {
                 onSaved()
                 return true
             } catch {
-                if case StorageCollectionError.conflict = error {
-                    // 冲突说明将交由本次错误区展示，消费旧离线冲突队列并刷新基准以便用户确认后再次提交成功。
-                    (persistence as? FilePersistenceStore)?.clearPending(forKey: PullRequestAssociations.key)
+                switch error {
+                case PullRequestAssociationError.staleBaseline:
+                    // 仅表单基准过期：绝不清空 `hostingAssociations` 待写队列，仅刷新当前远端基准供重新确认。
                     expectedBase = PullRequestAssociations.load(from: persistence)[remoteURL]
+
+                case PullRequestAssociationError.replayConflict:
+                    // 仅清理当前远端的离线重放冲突项，完整保留其他远端尚未落盘的待写项并同步待写状态。
+                    (persistence as? FilePersistenceStore)?.clearPendingAssociation(forRemote: remoteURL)
+                    expectedBase = PullRequestAssociations.load(from: persistence)[remoteURL]
+                    onReplayConflictCleared()
+
+                case PullRequestAssociationError.invalidAccount:
+                    self.account = nil
+                    onInvalidAccount()
+
+                default:
+                    break
                 }
 
                 saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
@@ -388,22 +460,24 @@ struct AssociateRemoteDialog: View {
     ///
     /// 还没有账号、仓库暂不可写或保存失败时，错误区写出原因。
     var body: some View {
+        let activeAccounts = session.pullRequests.accounts.items
+
         DialogLayout(
             title: AppLocalization.text("pullRequests.associate.title"),
             message: AppLocalization.text("pullRequests.associate.message", remote),
             submitTitle: AppLocalization.text("pullRequests.associate.submit"),
             error: form.errorMessage(
-                hasAccounts: !session.pullRequests.accounts.items.isEmpty,
+                accounts: activeAccounts,
                 canWrite: session.canWrite
             ),
-            canSubmit: form.canSubmit(canWrite: session.canWrite),
+            canSubmit: form.canSubmit(accounts: activeAccounts, canWrite: session.canWrite),
             cancel: close,
             submit: submit
         ) {
             DialogForm {
                 DialogFormRow(label: AppLocalization.text("pullRequests.account")) {
                     Picker("", selection: $form.account) {
-                        ForEach(session.pullRequests.accounts.items) { account in
+                        ForEach(activeAccounts) { account in
                             Text(account.username + " – " + account.instance.displayName).tag(Optional(account.id))
                         }
                     }
@@ -418,10 +492,13 @@ struct AssociateRemoteDialog: View {
         .onAppear {
             let current = PullRequestAssociations.load(from: session.engine.persistence)[url]
             form.prepare(
-                accounts: session.pullRequests.accounts.items,
+                accounts: activeAccounts,
                 remoteURL: url,
                 currentAssociation: current
             )
+        }
+        .onChange(of: activeAccounts) { _, latest in
+            form.syncAccounts(latest)
         }
         .onChange(of: form.account) {
             form.saveError = nil
@@ -435,11 +512,20 @@ struct AssociateRemoteDialog: View {
     private func submit() {
         form.submit(
             remoteURL: url,
+            accounts: session.pullRequests.accounts.items,
             persistence: session.engine.persistence,
             onSaved: {
                 session.engine.refreshPendingPersistenceState()
                 session.engine.credentials.reload()
                 session.reloadPullRequests()
+            },
+            onInvalidAccount: {
+                session.pullRequests.accounts.reload()
+                session.engine.credentials.reload()
+            },
+            onReplayConflictCleared: {
+                session.engine.credentials.reload()
+                session.engine.refreshPendingPersistenceState()
             },
             close: close
         )

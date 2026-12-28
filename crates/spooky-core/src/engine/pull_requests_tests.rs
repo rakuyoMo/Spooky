@@ -569,6 +569,7 @@ fn sample_account(id: &str, service: HostingService, needs_reauth: bool) -> Host
         name: Some("Alice".to_owned()),
         authentication: HostingAuthentication::PersonalAccessToken,
         needs_reauthentication: needs_reauth,
+        credential_revision: 0,
     }
 }
 

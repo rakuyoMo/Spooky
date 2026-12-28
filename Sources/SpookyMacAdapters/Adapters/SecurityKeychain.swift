@@ -148,8 +148,27 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
         throw KeychainError.exit(deleted.status)
     }
 
-    /// 把一个服务名下的全部条目换到另一个服务名下，账户名不变。
+    /// 列举指定服务名下的全部账户名（去重排序）；`dump-keychain` 非零退出时抛出 ``KeychainError/exit(_:)``。
+    public func listAccounts(service: String) throws -> [String] {
+        let listed = run(["dump-keychain"] + location)
+
+        guard listed.status == 0 else {
+            throw KeychainError.exit(listed.status)
+        }
+
+        let accounts = Self.items(in: listed.output)
+            .filter { $0.service == service }
+            .compactMap(\.account)
+
+        return Array(Set(accounts)).sorted()
+    }
+
+    /// 把一个服务名下的全部条目换到另一个服务名下，账户名不变；目标服务名下该账户已有条目时绝不覆盖且保留源条目。
     public func moveItems(fromService source: String, toService destination: String) {
+        guard source != destination else {
+            return
+        }
+
         let listed = run(["dump-keychain"] + location)
 
         guard listed.status == 0 else {
@@ -158,6 +177,17 @@ public final class SecurityKeychain: SecretStorePort, Sendable {
 
         for item in Self.items(in: listed.output) where item.service == source {
             guard let account = item.account else {
+                continue
+            }
+
+            // 目标服务名下已存在该账户凭据（或无法确认目标状态）时跳过，绝不覆盖目标已有数据。
+            invalidateCachedPassword(service: destination, account: account)
+
+            do {
+                if try readPassword(service: destination, account: account) != nil {
+                    continue
+                }
+            } catch {
                 continue
             }
 

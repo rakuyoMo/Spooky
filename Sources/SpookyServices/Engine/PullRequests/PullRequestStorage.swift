@@ -86,7 +86,7 @@ public enum PullRequestAssociations {
 
     // swiftformat:disable acronyms
 
-    /// 保存或删除一个远端地址的关联；持久化异常时抛出 ``StorageCollectionError``。
+    /// 保存或删除一个远端地址的关联；持久化异常或目标账号无效时抛出 ``PullRequestAssociationError``。
     @discardableResult
     public static func set(
         _ association: PullRequestAssociation?,
@@ -112,12 +112,12 @@ public enum PullRequestAssociations {
             }
 
             return EngineFFI.fromFFI(disposition)
-        } catch let error as FfiStorageCollectionError {
+        } catch let error as FfiPullRequestAssociationError {
             throw EngineFFI.fromFFI(error)
         }
     }
 
-    /// 携带打开对话框时冻结的原关联基准保存或删除远端关联；磁盘已被并发修改时抛出 ``StorageCollectionError/conflict``。
+    /// 携带打开对话框时冻结的原关联基准保存或删除远端关联；并发改写、离线冲突或账号失效时抛出 ``PullRequestAssociationError``。
     @discardableResult
     public static func set(
         _ association: PullRequestAssociation?,
@@ -146,7 +146,7 @@ public enum PullRequestAssociations {
             }
 
             return EngineFFI.fromFFI(disposition)
-        } catch let error as FfiStorageCollectionError {
+        } catch let error as FfiPullRequestAssociationError {
             throw EngineFFI.fromFFI(error)
         }
     }

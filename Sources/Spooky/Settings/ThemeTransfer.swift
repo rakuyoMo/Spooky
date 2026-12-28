@@ -6,20 +6,21 @@ import SpookyDomain
 /// Themes 页的拖放导入、导出、删除确认与出错提示：同名时询问是否覆盖，提示显示在设置窗口上。
 @MainActor
 enum ThemeTransfer {
-    /// 逐个导入主题文件：同名时询问是否覆盖，无法导入的文件各自报错，不影响其余文件。
+    /// 逐个导入主题文件：无冲突直接落盘，重名时绑定原目标基准与固定待导入内容再询问确认；
+    /// 确认期间若原目标被并发修改、改名或删除，则拒绝覆盖并提示冲突。
     static func importThemes(_ urls: [URL], into store: ThemeStore, window: NSWindow?) async {
         for url in urls {
             do {
-                try store.importTheme(at: url, replacing: false)
-            } catch ThemeStoreError.fileExists(let destination) {
-                guard await confirmReplace(destination, window: window) else {
+                switch try store.prepareImport(at: url) {
+                case .imported:
                     continue
-                }
 
-                do {
-                    try store.importTheme(at: url, replacing: true)
-                } catch {
-                    await report(error, titleKey: "themes.error.import", file: url, window: window)
+                case .needsConfirmation(let pending):
+                    guard await confirmReplace(pending.destination, window: window) else {
+                        continue
+                    }
+
+                    try store.confirmImport(pending)
                 }
             } catch {
                 await report(error, titleKey: "themes.error.import", file: url, window: window)

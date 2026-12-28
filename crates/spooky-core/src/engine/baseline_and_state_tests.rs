@@ -10,7 +10,12 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 use crate::engine::CoreEngine;
+use crate::engine::activity::{ActivityEngine, ActivityInventory};
 use crate::engine::bookmarks::{BookmarkEngine, BookmarkMutationError};
+use crate::engine::credentials::{
+    AccountGitCredentialsEngine, PullRequestAssociation, PullRequestAssociationError,
+    PullRequestAssociations, PullRequestTarget,
+};
 use crate::engine::extension_states::{
     PreparedStashChanges, PreparedStashRefresh, StashSelectionId, StashStateEngine,
 };
@@ -22,11 +27,12 @@ use crate::engine::file_views_state::{
     FileHistoryStateEngine, FileHistoryTarget, PreparedFileHistoryDetail,
 };
 use crate::engine::history_state::HistoryStateEngine;
+use crate::engine::host_aliases::{HostAliasMigrationOutcome, HostAliasRecordsEngine};
 use crate::engine::hosting_accounts::{HostingAccountStoreError, HostingAccountsEngine};
 use crate::engine::operation::{OperationDescriptor, WorkingCopyOperationKind};
 use crate::engine::ports::{
-    InMemoryPersistence, InMemorySecretStore, PersistencePort, SecretStoreError, SecretStorePort,
-    StorageCollectionError,
+    InMemoryPersistence, InMemorySecretStore, PersistenceDisposition, PersistencePort,
+    SecretStoreError, SecretStorePort, StorageCollectionError,
 };
 use crate::engine::profiles::{UserProfile, UserProfileError, UserProfilesEngine};
 use crate::engine::pull_requests::{PrClock, RepositoryPullRequestStateEngine, TokioPrPollSleeper};
@@ -36,7 +42,7 @@ use crate::engine::revision_comparison::{
 use crate::engine::session_connection::{InterruptedWriteRecord, RemoteRecoveryRecord};
 use crate::engine::staging::{StatusRowId, WorkingCopyStagingEngine};
 use crate::engine::storage::{BranchArchivingEngine, RemoteFetchTimesEngine};
-use crate::engine::themes::{ThemeEngine, ThemeStoreError};
+use crate::engine::themes::{TextTheme, ThemeEngine, ThemeImportPreparation, ThemeStoreError};
 use crate::engine::toolbar::{CustomToolbarButton, CustomToolbarButtonEngine};
 use crate::engine::wire::{EngineRepositoryLocation, generate_uuid_v4_upper};
 use crate::history::{
@@ -1596,4 +1602,1013 @@ fn retry_pending_credential_removals_after_clear_all_removes_empty_bucket_file()
             "hosting-accounts.json must be removed after remove() clears last tombstone when hostingAccounts is missing"
         );
     }
+}
+
+#[test]
+fn theme_import_replace_confirmation_rejects_concurrently_recreated_same_name_theme() {
+    let dir = TempDir::new("spooky-theme-import-replace-conflict");
+    let themes_dir = dir.path().join("Themes");
+    let support_a = dir.path().join("support-a");
+    let support_b = dir.path().join("support-b");
+    let cache = dir.path().join("cache");
+
+    let engine_a = make_theme_engine(&themes_dir, &support_a, &cache);
+    let engine_b = make_theme_engine(&themes_dir, &support_b, &cache);
+
+    // 先由实例 A 创建同名主题并设字号为 12，记录原 ID。
+    let old_theme = engine_a.create("Solar", false).expect("A create Solar");
+    engine_a
+        .update(&old_theme.id, |theme| {
+            theme.font_size = 12.0;
+        })
+        .expect("A set font_size 12");
+
+    // 准备外部导入主题文件（同名 “Solar”，字号 24）。
+    let mut incoming = TextTheme::builtin()[0].clone();
+    incoming.id = generate_uuid_v4_upper();
+    incoming.name = "Solar".to_owned();
+    incoming.font_size = 24.0;
+    let import_path = dir.path().join("IncomingSolar.spookytheme");
+    fs::write(
+        &import_path,
+        incoming.encoded().expect("encode incoming theme"),
+    )
+    .expect("write incoming theme");
+
+    // A 首次导入不覆盖，命中已存在提示。
+    let first_err = engine_a
+        .import_theme(&import_path, false)
+        .expect_err("first import without replacing must return FileExists");
+    assert!(
+        matches!(first_err, ThemeStoreError::FileExists(_)),
+        "expected FileExists, got: {first_err:?}"
+    );
+
+    // 在 A 确认替换之前，实例 B 删除旧主题并新建同名新主题（字号 16）。
+    engine_b.reload();
+    engine_b.delete(&old_theme.id).expect("B delete old Solar");
+
+    let new_theme = engine_b.create("Solar", true).expect("B recreate Solar");
+    assert_ne!(old_theme.id, new_theme.id);
+    engine_b
+        .update(&new_theme.id, |theme| {
+            theme.font_size = 16.0;
+        })
+        .expect("B set new Solar font_size 16");
+
+    // A 按旧提示确认替换：必须拒绝覆盖 B 新建的同名主题。
+    let replace_res = engine_a.import_theme(&import_path, true);
+    assert_eq!(
+        replace_res,
+        Err(ThemeStoreError::Conflict),
+        "stale replace confirmation must reject concurrently recreated same-name theme"
+    );
+
+    let reopened = make_theme_engine(&themes_dir, &support_b, &cache);
+    let on_disk = reopened
+        .themes()
+        .into_iter()
+        .find(|item| item.name == "Solar")
+        .expect("recreated Solar must remain on disk");
+    assert_eq!(on_disk.id, new_theme.id);
+    assert_eq!(
+        on_disk.font_size, 16.0,
+        "recreated Solar font_size must remain 16.0"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn clear_all_refuses_to_delete_unreadable_hosting_accounts_bucket_with_tombstone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new("spooky-clear-unreadable-tombstone");
+    let cache = TempDir::new("spooky-clear-unreadable-tombstone-cache");
+    let persistence = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let secrets = Arc::new(FailFirstRemoveSecretStore::new());
+    let runtime_http = Arc::new(HostingRuntime::new().expect("create hosting runtime"));
+    let accounts = HostingAccountsEngine::new(
+        Arc::clone(&persistence) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+        Arc::clone(&runtime_http),
+        None,
+        None,
+    );
+
+    let saved = accounts
+        .save_token(
+            &HostingUser {
+                username: "alice".to_owned(),
+                name: Some("Alice".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "ghp_unreadable_case_secret",
+        )
+        .expect("save hosting account");
+
+    let remove_err = accounts
+        .remove(&saved.id)
+        .expect_err("first remove must fail keychain cleanup and persist tombstone");
+    assert!(matches!(
+        remove_err,
+        HostingAccountStoreError::CredentialCleanupFailed(_)
+    ));
+
+    let bucket_path = persistence.bucket_path(StorageBucket::HostingAccounts);
+    assert!(bucket_path.exists());
+
+    // 将账号文件设为不可读；若当前进程具备绕过权限能力（如 root），仅跳过该权限子项。
+    fs::set_permissions(&bucket_path, fs::Permissions::from_mode(0o000))
+        .expect("chmod 0o000 hosting-accounts.json");
+
+    let is_unreadable = fs::read(&bucket_path).is_err();
+
+    if is_unreadable {
+        let outcome = persistence.clear_all_outcome();
+
+        // 无论断言结果如何，先恢复权限以便校验磁盘内容及清理临时目录。
+        if bucket_path.exists() {
+            fs::set_permissions(&bucket_path, fs::Permissions::from_mode(0o600))
+                .expect("restore permissions on hosting-accounts.json");
+        }
+
+        assert_ne!(
+            outcome,
+            ClearExecutionOutcome::Succeeded,
+            "clear_all must not report Succeeded when hosting-accounts.json is unreadable"
+        );
+        assert!(
+            bucket_path.exists(),
+            "unreadable hosting-accounts.json must remain on disk to protect pending credential tombstone"
+        );
+
+        // 恢复可读性并重开引擎重试清理，旧凭据仍可被幂等清理 1 次。
+        let reopened = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+        let reopened_accounts = HostingAccountsEngine::new(
+            Arc::clone(&reopened) as Arc<dyn PersistencePort>,
+            Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+            runtime_http,
+            None,
+            None,
+        );
+        let cleaned = reopened_accounts
+            .retry_pending_credential_removals()
+            .expect("retry after restoring readability");
+        assert_eq!(cleaned, 1);
+        assert_eq!(secrets.password(&saved.keychain_service(), &saved.id), None);
+    } else {
+        let _ = fs::set_permissions(&bucket_path, fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[test]
+fn clear_all_refuses_to_delete_corrupted_sibling_hosting_accounts_bucket_with_tombstone() {
+    let dir = TempDir::new("spooky-clear-corrupted-sibling-tombstone");
+    let cache = TempDir::new("spooky-clear-corrupted-sibling-tombstone-cache");
+    let persistence = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let secrets = Arc::new(FailFirstRemoveSecretStore::new());
+    let runtime_http = Arc::new(HostingRuntime::new().expect("create hosting runtime"));
+    let accounts = HostingAccountsEngine::new(
+        Arc::clone(&persistence) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+        Arc::clone(&runtime_http),
+        None,
+        None,
+    );
+
+    let saved = accounts
+        .save_token(
+            &HostingUser {
+                username: "bob".to_owned(),
+                name: Some("Bob".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "ghp_corrupted_sibling_secret",
+        )
+        .expect("save hosting account");
+
+    let remove_err = accounts
+        .remove(&saved.id)
+        .expect_err("first remove must persist tombstone");
+    assert!(matches!(
+        remove_err,
+        HostingAccountStoreError::CredentialCleanupFailed(_)
+    ));
+
+    let bucket_path = persistence.bucket_path(StorageBucket::HostingAccounts);
+    let original_text =
+        fs::read_to_string(&bucket_path).expect("read original hosting-accounts.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&original_text).expect("parse hosting-accounts.json");
+
+    // 保持 `hostingPendingCredentialRemovals` 完好，仅向同文件的 `hostingAssociations` 注入无法解码的值。
+    doc["values"]["hostingAssociations"] = serde_json::json!({
+        "type": "corruptedType",
+        "value": 42
+    });
+    let corrupted_bytes =
+        serde_json::to_vec_pretty(&doc).expect("serialize corrupted sibling document");
+    fs::write(&bucket_path, &corrupted_bytes).expect("write corrupted sibling document");
+
+    let outcome = persistence.clear_all_outcome();
+    assert_ne!(
+        outcome,
+        ClearExecutionOutcome::Succeeded,
+        "clear_all must not report Succeeded when hosting-accounts.json fails decode"
+    );
+    assert!(
+        bucket_path.exists(),
+        "hosting-accounts.json with intact tombstone and corrupted sibling must remain on disk"
+    );
+
+    // 修复损坏的 `hostingAssociations` 后重开重试，旧凭据仍可被清理 1 次。
+    let mut repaired_doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(&bucket_path).expect("read preserved bucket"))
+            .expect("parse preserved bucket");
+    repaired_doc["values"]
+        .as_object_mut()
+        .expect("values object")
+        .remove("hostingAssociations");
+    fs::write(
+        &bucket_path,
+        serde_json::to_vec_pretty(&repaired_doc).expect("serialize repaired bucket"),
+    )
+    .expect("write repaired bucket");
+
+    let reopened = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let reopened_accounts = HostingAccountsEngine::new(
+        Arc::clone(&reopened) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+        runtime_http,
+        None,
+        None,
+    );
+    let cleaned = reopened_accounts
+        .retry_pending_credential_removals()
+        .expect("retry after repairing sibling key");
+    assert_eq!(cleaned, 1);
+    assert_eq!(secrets.password(&saved.keychain_service(), &saved.id), None);
+}
+
+#[test]
+fn host_alias_rename_does_not_move_credentials_when_bookmark_write_only_queued() {
+    let dir = TempDir::new("spooky-host-alias-queued-secrets");
+    let cache = TempDir::new("spooky-host-alias-queued-secrets-cache");
+
+    let persistence = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let bookmarks = BookmarkEngine::new(Arc::clone(&persistence) as Arc<dyn PersistencePort>, None);
+    let secrets = InMemorySecretStore::new();
+
+    bookmarks
+        .add(
+            EngineRepositoryLocation::Remote {
+                host: "old-host".to_owned(),
+                path: "/srv/repo".to_owned(),
+            },
+            None,
+            None,
+        )
+        .expect("add remote bookmark");
+
+    let old_service = format!("{}old-host", HostAliasRecordsEngine::REMOTE_KEYCHAIN_PREFIX);
+    let new_service = format!("{}new-host", HostAliasRecordsEngine::REMOTE_KEYCHAIN_PREFIX);
+    secrets
+        .set_password("remote-secret-token", &old_service, "git")
+        .expect("seed remote secret");
+
+    // 创建同名 `.storage.lock` 子目录阻塞目录锁，使书签改名与字典重映射均无法直落盘。
+    let lock_path = dir.path().join(STORAGE_LOCK_FILE_NAME);
+    let _ = fs::remove_file(&lock_path);
+    fs::create_dir_all(&lock_path).expect("block storage lock with directory");
+
+    // 迁移发起前已在普通队列排队的无关书签与同键字典更新。
+    bookmarks
+        .add_folder("KeepFolder", None, None)
+        .expect("queue pre-existing folder");
+    persistence.set_integer_dictionary_entry(
+        HostAliasRecordsEngine::WORKING_COPY_VIEW_MODES_KEY,
+        "old-host:/srv/repo",
+        Some(2),
+    );
+
+    let outcome = HostAliasRecordsEngine::rename(
+        "old-host",
+        "new-host",
+        &bookmarks,
+        persistence.as_ref(),
+        &secrets,
+    );
+    assert_eq!(outcome, HostAliasMigrationOutcome::QueuedPending);
+
+    let pending = HostAliasRecordsEngine::pending_migrations(persistence.as_ref());
+    assert_eq!(pending.len(), 1);
+    assert!(!pending[0].partially_completed);
+
+    // 磁盘上书签仍指向 `old-host`，未持久化前绝不得提前搬走钥匙串凭据。
+    let reopened = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let reopened_bookmarks =
+        BookmarkEngine::new(Arc::clone(&reopened) as Arc<dyn PersistencePort>, None);
+    assert_eq!(
+        reopened_bookmarks
+            .items()
+            .first()
+            .and_then(|item| item.location.as_ref())
+            .and_then(EngineRepositoryLocation::host),
+        Some("old-host")
+    );
+
+    assert_eq!(
+        secrets.password(&old_service, "git").as_deref(),
+        Some("remote-secret-token"),
+        "credentials must stay under old-host while alias migration is pending"
+    );
+    assert_eq!(
+        secrets.password(&new_service, "git"),
+        None,
+        "credentials must not be moved to new-host before bookmark rename persists"
+    );
+
+    // 解除目录锁后执行普通待写冲刷：仅把迁移前已排队的普通项落盘，绝不越权将挂起的别名迁移刷盘或移动凭据。
+    let _ = fs::remove_dir_all(&lock_path);
+    assert_eq!(
+        persistence.flush_pending_writes_outcome(),
+        PersistenceFlushOutcome::Succeeded
+    );
+
+    let after_flush = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
+    let after_flush_bm =
+        BookmarkEngine::new(Arc::clone(&after_flush) as Arc<dyn PersistencePort>, None);
+    assert!(
+        after_flush_bm
+            .items()
+            .iter()
+            .any(|b| b.name == "KeepFolder"),
+        "normal flush must persist pre-existing queued bookmark folder"
+    );
+    assert_eq!(
+        after_flush_bm
+            .repositories()
+            .first()
+            .and_then(|item| item.location.as_ref())
+            .and_then(EngineRepositoryLocation::host),
+        Some("old-host"),
+        "normal flush must not apply pending host alias bookmark relocation without explicit retry"
+    );
+    assert_eq!(
+        after_flush
+            .integer_dictionary(HostAliasRecordsEngine::WORKING_COPY_VIEW_MODES_KEY)
+            .and_then(|m| m.get("old-host:/srv/repo").copied()),
+        Some(2),
+        "normal flush must persist pre-existing queued dictionary entry under old-host"
+    );
+    assert_eq!(
+        after_flush
+            .integer_dictionary(HostAliasRecordsEngine::WORKING_COPY_VIEW_MODES_KEY)
+            .and_then(|m| m.get("new-host:/srv/repo").copied()),
+        None,
+        "normal flush must not remap dictionary entries for unconfirmed host alias migration"
+    );
+    assert_eq!(
+        secrets.password(&old_service, "git").as_deref(),
+        Some("remote-secret-token")
+    );
+    assert_eq!(secrets.password(&new_service, "git"), None);
+
+    // 显式取消挂起迁移后，原记录与凭据均保持原样，且持久化锚点清零。
+    assert!(HostAliasRecordsEngine::cancel(
+        &pending[0].id,
+        &bookmarks,
+        persistence.as_ref(),
+        &secrets,
+    ));
+    assert!(HostAliasRecordsEngine::pending_migrations(persistence.as_ref()).is_empty());
+}
+
+#[test]
+fn theme_engine_init_and_reload_do_not_rewrite_duplicate_files_when_directory_lock_fails() {
+    let dir = TempDir::new("spooky-theme-lock-fail-no-rewrite");
+    let themes_dir = dir.path().join("Themes");
+    let support_dir = dir.path().join("support");
+    let cache = dir.path().join("cache");
+    fs::create_dir_all(&themes_dir).expect("create Themes dir");
+
+    // 用 `.storage.lock` 子目录阻塞主题目录锁。
+    let lock_path = themes_dir.join(STORAGE_LOCK_FILE_NAME);
+    fs::create_dir_all(&lock_path).expect("block theme directory lock");
+
+    // 写入两份名称与 ID 完全相同的合法 `.spookytheme` 文件并记录原始字节。
+    let mut duplicated = TextTheme::builtin()[0].clone();
+    duplicated.id = generate_uuid_v4_upper();
+    duplicated.name = "DupTheme".to_owned();
+    let raw_bytes = duplicated.encoded().expect("encode duplicated theme");
+
+    let first_file = themes_dir.join("DupTheme-A.spookytheme");
+    let second_file = themes_dir.join("DupTheme-B.spookytheme");
+    fs::write(&first_file, &raw_bytes).expect("write first duplicate theme");
+    fs::write(&second_file, &raw_bytes).expect("write second duplicate theme");
+
+    // 构造 `ThemeEngine` 触发初始化扫描，再显式调用 `reload()`。
+    let engine = make_theme_engine(&themes_dir, &support_dir, &cache);
+    let _ = engine.reload();
+
+    // 目录锁获取失败时不得对重复主题文件执行无锁改写。
+    assert_eq!(
+        fs::read(&first_file).expect("read first duplicate theme"),
+        raw_bytes,
+        "first duplicate theme file must remain byte-for-byte unchanged when lock fails"
+    );
+    assert_eq!(
+        fs::read(&second_file).expect("read second duplicate theme"),
+        raw_bytes,
+        "second duplicate theme file must remain byte-for-byte unchanged when lock fails"
+    );
+
+    let _ = fs::remove_dir_all(&lock_path);
+}
+
+#[test]
+fn activity_saving_remotes_inventory_does_not_regress_concurrent_branches_baseline() {
+    let dir = TempDir::new("spooky-activity-baseline-merge");
+    let baselines_dir = dir.path().join("Baselines");
+    let repo = EngineRepositoryLocation::Local {
+        path: "/tmp/spooky-activity-baseline-repo".to_owned(),
+    };
+
+    let engine_a = ActivityEngine::new(None, Some(baselines_dir.clone()), None);
+    let engine_b = ActivityEngine::new(None, Some(baselines_dir.clone()), None);
+
+    let branches_v1 =
+        std::collections::HashMap::from([("refs/heads/main".to_owned(), fake_sha('1'))]);
+    let branches_v2 = std::collections::HashMap::from([
+        ("refs/heads/main".to_owned(), fake_sha('2')),
+        ("refs/heads/feature".to_owned(), fake_sha('3')),
+    ]);
+    let remotes_r1 = std::collections::HashMap::from([(
+        "origin".to_owned(),
+        "https://example.com/org/repo.git".to_owned(),
+    )]);
+    let remotes_r2 = std::collections::HashMap::from([
+        (
+            "origin".to_owned(),
+            "https://example.com/org/repo.git".to_owned(),
+        ),
+        (
+            "upstream".to_owned(),
+            "https://example.com/up/repo.git".to_owned(),
+        ),
+    ]);
+
+    // 交替更新两类独立清单：A(Branches v1) → B(Remotes r1) → A(Branches v2) → B(Remotes r2)。
+    let _ = engine_a.changes(&repo, ActivityInventory::Branches, branches_v1);
+    let _ = engine_b.changes(&repo, ActivityInventory::Remotes, remotes_r1);
+    let _ = engine_a.changes(&repo, ActivityInventory::Branches, branches_v2.clone());
+    let _ = engine_b.changes(&repo, ActivityInventory::Remotes, remotes_r2.clone());
+
+    // 新建第三个引擎 C 从同一归档目录恢复基准，再次传入相同最新清单，两组差异必须全为 0。
+    let engine_c = ActivityEngine::new(None, Some(baselines_dir.clone()), None);
+    let branch_counts = engine_c.changes(&repo, ActivityInventory::Branches, branches_v2.clone());
+    let remote_counts = engine_c.changes(&repo, ActivityInventory::Remotes, remotes_r2.clone());
+
+    assert_eq!(
+        (
+            branch_counts.updated,
+            branch_counts.added,
+            branch_counts.deleted
+        ),
+        (0, 0, 0),
+        "saving Remotes on engine B must not regress engine A's persisted Branches v2 baseline"
+    );
+    assert_eq!(
+        (
+            remote_counts.updated,
+            remote_counts.added,
+            remote_counts.deleted
+        ),
+        (0, 0, 0),
+        "persisted Remotes r2 baseline must remain intact"
+    );
+
+    // 交换实例与分组顺序：B 先更新远端 r3，A 更新分支 v3，随后 B 将远端显式更新为空清单。
+    let branches_v3 = std::collections::HashMap::from([
+        ("refs/heads/main".to_owned(), fake_sha('4')),
+        ("refs/heads/release".to_owned(), fake_sha('5')),
+    ]);
+    let remotes_r3 = std::collections::HashMap::from([(
+        "origin".to_owned(),
+        "https://example.com/org/repo-v3.git".to_owned(),
+    )]);
+
+    let engine_d = ActivityEngine::new(None, Some(baselines_dir.clone()), None);
+    let engine_e = ActivityEngine::new(None, Some(baselines_dir.clone()), None);
+
+    let _ = engine_d.changes(&repo, ActivityInventory::Remotes, remotes_r3);
+    let _ = engine_e.changes(&repo, ActivityInventory::Branches, branches_v3.clone());
+    let empty_remotes = std::collections::HashMap::new();
+    let cleared_counts = engine_d.changes(&repo, ActivityInventory::Remotes, empty_remotes.clone());
+    assert_eq!(
+        (
+            cleared_counts.updated,
+            cleared_counts.added,
+            cleared_counts.deleted
+        ),
+        (0, 0, 1),
+        "clearing Remotes on engine D must report 1 deleted entry"
+    );
+
+    // 重开后验证：远端分组已被显式清空，而分支分组完整保留 v3 不回退。
+    let engine_f = ActivityEngine::new(None, Some(baselines_dir), None);
+    let check_empty_remotes = engine_f.changes(&repo, ActivityInventory::Remotes, empty_remotes);
+    let check_branches_v3 = engine_f.changes(&repo, ActivityInventory::Branches, branches_v3);
+
+    assert_eq!(
+        (
+            check_empty_remotes.updated,
+            check_empty_remotes.added,
+            check_empty_remotes.deleted
+        ),
+        (0, 0, 0),
+        "explicitly cleared Remotes inventory must remain empty on disk"
+    );
+    assert_eq!(
+        (
+            check_branches_v3.updated,
+            check_branches_v3.added,
+            check_branches_v3.deleted
+        ),
+        (0, 0, 0),
+        "clearing Remotes must not regress concurrent Branches v3 baseline"
+    );
+}
+
+#[test]
+fn pull_request_associations_per_remote_conflict_isolation_and_active_account_enforcement() {
+    let dir = TempDir::new("spooky-assoc-per-remote-and-account");
+    let support_dir = dir.path().join("support");
+    let cache_dir = dir.path().join("cache");
+    let lock_path = support_dir.join(STORAGE_LOCK_FILE_NAME);
+
+    let secrets = Arc::new(InMemorySecretStore::new());
+    let p_a = FilePersistence::new(support_dir.clone(), cache_dir.clone());
+    let p_b = FilePersistence::new(support_dir.clone(), cache_dir.clone());
+
+    let accounts_a = Arc::new(HostingAccountsEngine::new(
+        Arc::clone(&p_a) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+        Arc::new(HostingRuntime::new().expect("rt")),
+        None,
+        None,
+    ));
+    let accounts_b = Arc::new(HostingAccountsEngine::new(
+        Arc::clone(&p_b) as Arc<dyn PersistencePort>,
+        Arc::clone(&secrets) as Arc<dyn SecretStorePort>,
+        Arc::new(HostingRuntime::new().expect("rt")),
+        None,
+        None,
+    ));
+
+    let acc_one = accounts_a
+        .save_token(
+            &HostingUser {
+                username: "alice".to_owned(),
+                name: Some("Alice".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "ghp_alice_token",
+        )
+        .expect("save alice");
+    let acc_two = accounts_a
+        .save_token(
+            &HostingUser {
+                username: "bob".to_owned(),
+                name: Some("Bob".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "ghp_bob_token",
+        )
+        .expect("save bob");
+    accounts_b.reload();
+
+    let remote_x = "git@alias-x:team/x.git";
+    let remote_y = "git@alias-y:team/y.git";
+    let remote_z = "git@alias-z:team/z.git";
+    let remote_w = "git@alias-w:team/w.git";
+
+    let base_x = PullRequestAssociation::new(&acc_one.id, Some("team/base-x".to_owned()));
+    let offline_x = PullRequestAssociation::new(&acc_two.id, Some("team/offline-x".to_owned()));
+    let peer_x = PullRequestAssociation::new(&acc_two.id, Some("team/peer-x".to_owned()));
+    let local_y = PullRequestAssociation::new(&acc_one.id, Some("team/local-y".to_owned()));
+    let local_z = PullRequestAssociation::new(&acc_one.id, Some("team/local-z".to_owned()));
+    let local_w = PullRequestAssociation::new(&acc_one.id, Some("team/local-w".to_owned()));
+
+    let block_lock = || {
+        let _ = fs::remove_file(&lock_path);
+        fs::create_dir_all(&lock_path).expect("block storage lock");
+    };
+    let unblock_lock = || {
+        fs::remove_dir_all(&lock_path).expect("unblock storage lock");
+    };
+
+    // 1. 远端 X 与 Y 离线入队，实例 B 并发修改 X；冲刷时 Y 独立落盘，仅 X 留在冲突态。
+    assert_eq!(
+        PullRequestAssociations::set_based_on(None, Some(base_x.clone()), remote_x, p_a.as_ref()),
+        Ok(PersistenceDisposition::Persisted)
+    );
+
+    block_lock();
+    assert_eq!(
+        PullRequestAssociations::set_based_on(
+            Some(base_x.clone()),
+            Some(offline_x.clone()),
+            remote_x,
+            p_a.as_ref(),
+        ),
+        Ok(PersistenceDisposition::QueuedPending)
+    );
+    assert_eq!(
+        PullRequestAssociations::set_based_on(None, Some(local_y.clone()), remote_y, p_a.as_ref()),
+        Ok(PersistenceDisposition::QueuedPending)
+    );
+    unblock_lock();
+
+    assert_eq!(
+        PullRequestAssociations::set_based_on(
+            Some(base_x),
+            Some(peer_x.clone()),
+            remote_x,
+            p_b.as_ref(),
+        ),
+        Ok(PersistenceDisposition::Persisted)
+    );
+
+    assert_eq!(
+        p_a.flush_pending_writes_outcome(),
+        PersistenceFlushOutcome::Conflicted
+    );
+    assert!(p_a.has_pending_association_conflict_for_remote(remote_x));
+    assert!(!p_a.has_pending_association_conflict_for_remote(remote_y));
+
+    let reopened = FilePersistence::new(support_dir.clone(), cache_dir.clone());
+    let persisted_after_flush = PullRequestAssociations::load(reopened.as_ref());
+    assert_eq!(persisted_after_flush.get(remote_x), Some(&peer_x));
+    assert_eq!(
+        persisted_after_flush.get(remote_y),
+        Some(&local_y),
+        "remote Y must persist independently despite remote X replay conflict"
+    );
+
+    // 2. X 处于离线重放冲突期间，无关远端 Z 仍可直接写入，且阻塞锁期间入队的 W 在 `clear_conflicted_associations` 后完整保留。
+    assert_eq!(
+        PullRequestAssociations::set_based_on(None, Some(local_z.clone()), remote_z, p_a.as_ref()),
+        Ok(PersistenceDisposition::Persisted)
+    );
+    assert!(p_a.has_pending_association_conflict_for_remote(remote_x));
+
+    block_lock();
+    assert_eq!(
+        PullRequestAssociations::set_based_on(None, Some(local_w.clone()), remote_w, p_a.as_ref()),
+        Ok(PersistenceDisposition::QueuedPending)
+    );
+    unblock_lock();
+
+    p_a.clear_conflicted_associations();
+    assert!(!p_a.has_pending_association_conflict_for_remote(remote_x));
+    assert!(
+        p_a.has_pending_writes(),
+        "clearing conflicted associations must preserve unconflicted pending remote W"
+    );
+    assert_eq!(
+        p_a.flush_pending_writes_outcome(),
+        PersistenceFlushOutcome::Succeeded
+    );
+    assert_eq!(
+        PullRequestAssociations::load(reopened.as_ref()).get(remote_w),
+        Some(&local_w)
+    );
+
+    // 3. 已删账号校验：在线写入返回 `InvalidAccount`，移除关联始终允许；入队后账号被删则离线重放报冲突。
+    let removed_id = acc_two.id.clone();
+    assert!(accounts_b.remove(&removed_id).expect("remove bob"));
+
+    assert_eq!(
+        PullRequestAssociations::set_based_on(
+            None,
+            Some(PullRequestAssociation::new(
+                &removed_id,
+                Some("team/nope".to_owned())
+            )),
+            "git@alias-invalid:team/nope.git",
+            p_a.as_ref(),
+        ),
+        Err(PullRequestAssociationError::InvalidAccount)
+    );
+
+    // 解除指向已删账号的存量关联必须允许执行。
+    assert_eq!(
+        PullRequestAssociations::set_based_on(Some(peer_x), None, remote_x, p_a.as_ref()),
+        Ok(PersistenceDisposition::Persisted)
+    );
+    assert!(!PullRequestAssociations::load(reopened.as_ref()).contains_key(remote_x));
+
+    // 锁阻塞期间使用当时仍活跃的 `acc_one` 入队关联，解锁后他例删除 `acc_one`，冲刷必须拒绝落盘并报告冲突。
+    let queued_deleted_remote = "git@alias-deleted-acc:team/app.git";
+    block_lock();
+    assert_eq!(
+        PullRequestAssociations::set_based_on(
+            None,
+            Some(PullRequestAssociation::new(
+                &acc_one.id,
+                Some("team/app".to_owned())
+            )),
+            queued_deleted_remote,
+            p_a.as_ref(),
+        ),
+        Ok(PersistenceDisposition::QueuedPending)
+    );
+    unblock_lock();
+
+    assert!(accounts_b.remove(&acc_one.id).expect("remove alice"));
+    assert_eq!(
+        p_a.flush_pending_writes_outcome(),
+        PersistenceFlushOutcome::Conflicted
+    );
+    assert!(p_a.has_pending_association_conflict_for_remote(queued_deleted_remote));
+    assert!(
+        !PullRequestAssociations::load(reopened.as_ref()).contains_key(queued_deleted_remote),
+        "offline association targeting a concurrently deleted account must never persist"
+    );
+
+    // 新建有效账号保存关联后，验证 `PullRequestTarget::resolve` 与 `AccountGitCredentialsEngine::scopes`。
+    let fresh_acc = accounts_a
+        .save_token(
+            &HostingUser {
+                username: "carol".to_owned(),
+                name: Some("Carol".to_owned()),
+                avatar_url: None,
+            },
+            &HostingInstance::github(),
+            HostingAuthentication::PersonalAccessToken,
+            "ghp_carol_token",
+        )
+        .expect("save carol");
+    let https_remote = "https://git.corp.example/org/service.git";
+    assert_eq!(
+        PullRequestAssociations::set_based_on(
+            None,
+            Some(PullRequestAssociation::new(
+                &fresh_acc.id,
+                Some("org/service".to_owned()),
+            )),
+            https_remote,
+            p_a.as_ref(),
+        ),
+        Ok(PersistenceDisposition::Persisted)
+    );
+
+    let creds = AccountGitCredentialsEngine::new(
+        Arc::clone(&accounts_a),
+        Arc::clone(&p_a) as Arc<dyn PersistencePort>,
+        None,
+    );
+    let scopes = creds.scopes();
+    assert!(scopes.contains(&"https://git.corp.example/org/service.git".to_owned()));
+
+    let resolved = PullRequestTarget::resolve(
+        https_remote,
+        &accounts_a.items(),
+        &PullRequestAssociations::load(reopened.as_ref()),
+    );
+    assert_eq!(
+        resolved,
+        PullRequestTarget::Resolved {
+            account: fresh_acc,
+            project: "org/service".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_tampering_and_recovery()
+ {
+    let dir = TempDir::new("spooky-theme-import-and-lock-repair");
+    let themes_dir = dir.path().join("Themes");
+    let support_a = dir.path().join("support-a");
+    let support_b = dir.path().join("support-b");
+    let cache = dir.path().join("cache");
+    fs::create_dir_all(&themes_dir).expect("create Themes dir");
+
+    // 1. 锁阻塞期间存在同名同 ID 双文件时，初始化与 `reload()` 不改盘；
+    //    移除锁后 `reload()` 绕过指纹短路完成去重，再次 `reload()` 与重开实例均保持稳定。
+    let lock_path = themes_dir.join(STORAGE_LOCK_FILE_NAME);
+    fs::create_dir_all(&lock_path).expect("block theme dir lock");
+
+    let mut dup = TextTheme::builtin()[0].clone();
+    dup.id = generate_uuid_v4_upper();
+    dup.name = "DupLock".to_owned();
+    let dup_bytes = dup.encoded().expect("encode dup theme");
+    let dup_a = themes_dir.join("DupLock-1.spookytheme");
+    let dup_b = themes_dir.join("DupLock-2.spookytheme");
+    fs::write(&dup_a, &dup_bytes).expect("write dup_a");
+    fs::write(&dup_b, &dup_bytes).expect("write dup_b");
+
+    let engine_a = make_theme_engine(&themes_dir, &support_a, &cache);
+    assert!(!engine_a.reload());
+    assert_eq!(fs::read(&dup_a).expect("read dup_a"), dup_bytes);
+    assert_eq!(fs::read(&dup_b).expect("read dup_b"), dup_bytes);
+
+    fs::remove_dir_all(&lock_path).expect("unblock theme dir lock");
+    assert!(
+        engine_a.reload(),
+        "reload after lock recovery must bypass fingerprint short-circuit and repair duplicates"
+    );
+
+    let repaired_first = engine_a.themes();
+    assert_eq!(repaired_first.len(), 2);
+    assert_ne!(repaired_first[0].id, repaired_first[1].id);
+    assert_ne!(repaired_first[0].name, repaired_first[1].name);
+
+    assert!(
+        !engine_a.reload(),
+        "second reload after repair must be stable no-op"
+    );
+    let reopened_after_repair = make_theme_engine(&themes_dir, &support_b, &cache);
+    assert_eq!(reopened_after_repair.themes(), repaired_first);
+
+    // 2. 主题两阶段导入覆盖确认：覆盖同 ID 编辑、改名、删除、源文件被篡改 / 删除、取消、正常替换与损坏同名文件。
+    let engine_b = make_theme_engine(&themes_dir, &support_b, &cache);
+
+    let write_incoming = |file_name: &str, name: &str, font_size: f64| -> PathBuf {
+        let mut incoming = TextTheme::builtin()[0].clone();
+        incoming.id = generate_uuid_v4_upper();
+        incoming.name = name.to_owned();
+        incoming.font_size = font_size;
+        let path = dir.path().join(file_name);
+        fs::write(&path, incoming.encoded().expect("encode incoming")).expect("write incoming");
+        path
+    };
+
+    // 2a. 等待确认期间实例 B 编辑同 ID 主题 → `confirm_import` 返回 `Conflict`。
+    let edited_target = engine_a.create("EditRace", false).expect("create EditRace");
+    let edit_import_src = write_incoming("edit-race.spookytheme", "EditRace", 22.0);
+    let pending_edit = match engine_a
+        .prepare_import(&edit_import_src)
+        .expect("prepare EditRace")
+    {
+        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        other => panic!("expected NeedsConfirmation, got {other:?}"),
+    };
+
+    engine_b.reload();
+    engine_b
+        .update(&edited_target.id, |t| t.font_size = 19.0)
+        .expect("B edits EditRace");
+
+    assert_eq!(
+        engine_a.confirm_import(&pending_edit),
+        Err(ThemeStoreError::Conflict)
+    );
+    assert_eq!(
+        engine_a
+            .themes()
+            .into_iter()
+            .find(|t| t.id == edited_target.id)
+            .map(|t| t.font_size),
+        Some(19.0)
+    );
+
+    // 2b. 等待确认期间实例 B 改名目标主题 → `confirm_import` 返回 `Conflict` 且不复活旧名文件。
+    let renamed_target = engine_a
+        .create("RenameRace", false)
+        .expect("create RenameRace");
+    let rename_import_src = write_incoming("rename-race.spookytheme", "RenameRace", 22.0);
+    let pending_rename = match engine_a
+        .prepare_import(&rename_import_src)
+        .expect("prepare RenameRace")
+    {
+        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        other => panic!("expected NeedsConfirmation, got {other:?}"),
+    };
+
+    engine_b.reload();
+    engine_b
+        .rename(&renamed_target.id, "RenamedAway")
+        .expect("B renames RenameRace");
+
+    assert_eq!(
+        engine_a.confirm_import(&pending_rename),
+        Err(ThemeStoreError::Conflict)
+    );
+    assert!(!themes_dir.join("RenameRace.spookytheme").exists());
+
+    // 2c. 等待确认期间实例 B 删除目标主题 → `confirm_import` 返回 `Conflict` 且不复活已删主题。
+    let deleted_target = engine_a
+        .create("DeleteRace", false)
+        .expect("create DeleteRace");
+    let delete_import_src = write_incoming("delete-race.spookytheme", "DeleteRace", 22.0);
+    let pending_delete = match engine_a
+        .prepare_import(&delete_import_src)
+        .expect("prepare DeleteRace")
+    {
+        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        other => panic!("expected NeedsConfirmation, got {other:?}"),
+    };
+
+    engine_b.reload();
+    engine_b
+        .delete(&deleted_target.id)
+        .expect("B deletes DeleteRace");
+
+    assert_eq!(
+        engine_a.confirm_import(&pending_delete),
+        Err(ThemeStoreError::Conflict)
+    );
+    assert!(!themes_dir.join("DeleteRace.spookytheme").exists());
+
+    // 2d. 正常替换且等待期间外部导入源文件被篡改并删除：必须写入阶段 1 固定内容并保留原目标 ID 与外观选择。
+    let normal_target = engine_a
+        .create("StableTarget", false)
+        .expect("create StableTarget");
+    engine_a.select(&normal_target.id, false);
+
+    let stable_import_src = write_incoming("stable-import.spookytheme", "StableTarget", 25.0);
+    let pending_stable = match engine_a
+        .prepare_import(&stable_import_src)
+        .expect("prepare StableTarget")
+    {
+        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        other => panic!("expected NeedsConfirmation, got {other:?}"),
+    };
+
+    // 篡改并删除外部源文件。
+    let _ = write_incoming("stable-import.spookytheme", "StableTarget", 99.0);
+    fs::remove_file(&stable_import_src).expect("delete source file before confirm");
+
+    let replaced = engine_a
+        .confirm_import(&pending_stable)
+        .expect("confirm StableTarget with frozen content");
+    assert_eq!(replaced.id, normal_target.id);
+    assert_eq!(replaced.font_size, 25.0);
+    assert_eq!(
+        engine_a.light_theme_id().as_deref(),
+        Some(normal_target.id.as_str())
+    );
+
+    let reopened_stable = make_theme_engine(&themes_dir, &support_a, &cache);
+    let on_disk_stable = reopened_stable
+        .themes()
+        .into_iter()
+        .find(|t| t.id == normal_target.id)
+        .expect("StableTarget persisted");
+    assert_eq!(on_disk_stable.font_size, 25.0);
+    assert_eq!(
+        reopened_stable.light_theme_id().as_deref(),
+        Some(normal_target.id.as_str())
+    );
+
+    // 2e. 裸调用 `import_theme(path, true)` 无预先登记凭证时直接拒绝返回 `Conflict`。
+    let naked_src = write_incoming("naked.spookytheme", "StableTarget", 18.0);
+    assert_eq!(
+        engine_a.import_theme(&naked_src, true),
+        Err(ThemeStoreError::Conflict)
+    );
+
+    // 2f. 损坏同名文件替换：等待期间损坏文件字节变化报 `Conflict`，未变化时正常替换。
+    let corrupt_path = themes_dir.join("BrokenTheme.spookytheme");
+    fs::write(&corrupt_path, b"{broken-v1").expect("write broken theme v1");
+    engine_a.reload();
+
+    let broken_src = write_incoming("broken-import.spookytheme", "BrokenTheme", 21.0);
+    let pending_broken = match engine_a
+        .prepare_import(&broken_src)
+        .expect("prepare BrokenTheme")
+    {
+        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        other => panic!("expected NeedsConfirmation for broken file, got {other:?}"),
+    };
+
+    fs::write(&corrupt_path, b"{broken-v2").expect("mutate broken file concurrently");
+    assert_eq!(
+        engine_a.confirm_import(&pending_broken),
+        Err(ThemeStoreError::Conflict)
+    );
+
+    let pending_broken_v2 = match engine_a
+        .prepare_import(&broken_src)
+        .expect("re-prepare BrokenTheme")
+    {
+        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        other => panic!("expected NeedsConfirmation for broken v2, got {other:?}"),
+    };
+    let repaired_broken = engine_a
+        .confirm_import(&pending_broken_v2)
+        .expect("confirm replacing unchanged broken file");
+    assert_eq!(repaired_broken.name, "BrokenTheme");
+    assert_eq!(repaired_broken.font_size, 21.0);
 }

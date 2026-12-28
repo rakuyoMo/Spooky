@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
+use crate::engine::credentials::PullRequestAssociations;
+use crate::engine::hosting_accounts::HostingAccountsEngine;
 use crate::engine::ports::{
-    DataMutationDecision, DataPairMutationDecision, DataUpdateStatus, PersistenceDisposition,
-    RawDataEntry, StructuredMutationDecision,
+    DataMutationDecision, DataPairMutationDecision, DataUpdateStatus, DictionaryUpdateStatus,
+    PersistenceDisposition, RawDataEntry, StructuredMutationDecision,
 };
 
 use super::clear::{
@@ -15,17 +17,18 @@ use super::clear::{
 use super::migration::{is_legacy_fallback_allowed_for, record_pending_suppress_key};
 use super::pending_replay::{
     CollectionOp, CollectionOpResult, DictUpdateKind, append_pending_structured_ops,
-    apply_collection_op_to_map, commit_bucket_replay_success, evaluate_data_mutator_for_map,
-    evaluate_data_pair_mutator_for_map, evaluate_structured_mutator_for_map,
-    execute_collection_op_pending_locked, execute_dictionary_update_pending_locked,
-    mark_structured_conflicts_on_write_failure, prune_pending_disk_bases,
-    queue_monotonic_max_date_pending_locked, queue_write_value_pending_locked,
-    read_legacy_collection_value, record_dictionary_diff_pending_ops, record_locked_remove_failure,
-    record_pending_collection_op, record_pending_write_with_disk_base,
-    remove_object_pending_locked, remove_pending_collection_ops_for_key,
-    remove_pending_structured_ops_for_key, replay_pending_collection_ops_for_bucket,
-    replay_pending_writes_for_bucket, set_pending_disk_base, try_update_data_pair_pending_locked,
-    try_update_data_pending_locked, try_update_structured_data_pending_locked,
+    apply_collection_op_to_map, commit_bucket_replay_success, evaluate_association_mutator_for_map,
+    evaluate_data_mutator_for_map, evaluate_data_pair_mutator_for_map,
+    evaluate_structured_mutator_for_map, execute_collection_op_pending_locked,
+    execute_dictionary_update_pending_locked, mark_structured_conflicts_on_write_failure,
+    prune_pending_disk_bases, queue_monotonic_max_date_pending_locked,
+    queue_write_value_pending_locked, read_legacy_collection_value,
+    record_dictionary_diff_pending_ops, record_locked_remove_failure, record_pending_collection_op,
+    record_pending_write_with_disk_base, remove_object_pending_locked,
+    remove_pending_collection_ops_for_key, remove_pending_structured_ops_for_key,
+    replay_pending_collection_ops_for_bucket, replay_pending_writes_for_bucket,
+    set_pending_disk_base, try_update_data_pair_pending_locked, try_update_data_pending_locked,
+    try_update_pull_request_association_pending_locked, try_update_structured_data_pending_locked,
 };
 use super::snapshot::{
     emit_protected_write_skipped, emit_write_failure, load_bucket_from_disk_with_stamp,
@@ -109,6 +112,9 @@ impl FilePersistence {
             }) || matches!(
                 guard.pending_archive_clear,
                 Some(PendingArchiveClear::Conflicted | PendingArchiveClear::Unverifiable)
+            ) || matches!(
+                guard.pending_host_alias_migrations_clear,
+                Some(PendingClearBaseline::Conflicted | PendingClearBaseline::Unverifiable)
             ) || guard
                 .pending_structured_ops
                 .values()
@@ -856,8 +862,14 @@ impl FilePersistence {
         )
     }
 
-    /// 在目录锁内原子重映射整张强类型字典（供主机别名改名等跨键事务使用）。
-    pub(super) fn execute_dictionary_update(&self, key: &str, mut updater: DictUpdateKind<'_>) {
+    /// 在目录锁内原子重映射整张强类型字典并返回精确处置状态（供主机别名改名等跨键事务使用）。
+    /// 当 `allow_pending_queue` 为 `false` 时，锁阻塞、分桶处于待决策清理态或写盘失败绝不改写内存也不入普通待写队列。
+    pub(super) fn execute_dictionary_update_with_status(
+        &self,
+        key: &str,
+        allow_pending_queue: bool,
+        mut updater: DictUpdateKind<'_>,
+    ) -> DictionaryUpdateStatus {
         let bucket = StorageBucket::for_key(key);
         let path = self.bucket_path(bucket);
         let legacy_value = self.load_legacy_collection_value_unlocked(bucket, key, |port| {
@@ -869,19 +881,27 @@ impl FilePersistence {
                 bucket,
                 &path,
                 key,
+                allow_pending_queue,
                 &mut updater,
                 legacy_value.as_ref(),
             )
         });
 
         match locked {
-            Ok(settled_pending) => {
+            Ok((status, settled_pending)) => {
                 if settled_pending {
                     self.notify_settlement_observers(&BTreeSet::from([bucket]));
                 }
+
+                status
             }
 
             Err(err) => {
+                if !allow_pending_queue {
+                    emit_write_failure(&sanitize_io_reason(&err), &path);
+                    return DictionaryUpdateStatus::QueuedPending;
+                }
+
                 self.execute_dictionary_update_unlocked_fallback(
                     bucket,
                     &path,
@@ -889,27 +909,33 @@ impl FilePersistence {
                     &mut updater,
                     legacy_value.as_ref(),
                     &err,
-                );
+                )
             }
         }
     }
 
-    /// 在目录锁内重放分桶后执行整张字典重映射并写回磁盘；目标分桶处于待决策挂起清理态时直接入队不改盘。
-    /// 若顺带结算了既有挂起队列则返回 `true`。
+    /// 在目录锁内重放分桶后执行整张字典重映射并写回磁盘；目标分桶处于待决策挂起清理态时绝不改盘。
+    /// 当 `allow_pending_queue` 为 `false` 时，遇挂起清理态或写盘失败直接返回 `QueuedPending`，不改内存也不写入普通待写队列。
+    /// 返回 `(字典更新处置状态, 是否顺带结算了既有挂起队列)`。
     pub(super) fn execute_dictionary_update_locked(
         &self,
         bucket: StorageBucket,
         path: &Path,
         key: &str,
+        allow_pending_queue: bool,
         updater: &mut DictUpdateKind<'_>,
         legacy_value: Option<&MemoryValue>,
-    ) -> bool {
+    ) -> (DictionaryUpdateStatus, bool) {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
         self.flush_pending_clears_and_migration_ops_locked(&mut guard, Some(bucket));
 
         if guard.pending_bucket_clears.contains_key(&bucket) {
-            execute_dictionary_update_pending_locked(
+            if !allow_pending_queue {
+                return (DictionaryUpdateStatus::QueuedPending, false);
+            }
+
+            let status = execute_dictionary_update_pending_locked(
                 &mut guard,
                 bucket,
                 path,
@@ -918,7 +944,7 @@ impl FilePersistence {
                 legacy_value,
                 None,
             );
-            return false;
+            return (status, false);
         }
 
         let had_pending = bucket_has_pending_queues(&guard, bucket);
@@ -933,7 +959,7 @@ impl FilePersistence {
             structured_plan,
         }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
         else {
-            return false;
+            return (DictionaryUpdateStatus::Protected, false);
         };
 
         let current_val = entries
@@ -971,25 +997,31 @@ impl FilePersistence {
                 false
             };
 
-            return had_pending && settled;
+            return (DictionaryUpdateStatus::Unchanged, had_pending && settled);
         };
 
         if !updater.is_compatible(val_ref) {
             guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
             emit_protected_write_skipped("incompatible_value_type", path);
-            return false;
+            return (DictionaryUpdateStatus::Protected, false);
         }
 
         let Some(next_val) = updater.apply(val_ref) else {
-            let settled = if replayed {
-                self.persist_replayed_only_locked(
+            let (status, settled) = if replayed {
+                let wrote = self.persist_replayed_only_locked(
                     &mut guard,
                     bucket,
                     path,
                     entries,
                     removed_keys,
                     structured_plan,
-                )
+                );
+                let status = if wrote {
+                    DictionaryUpdateStatus::Persisted
+                } else {
+                    DictionaryUpdateStatus::QueuedPending
+                };
+                (status, wrote)
             } else if had_pending {
                 commit_bucket_replay_success(&mut guard, bucket, false, structured_plan);
 
@@ -1006,12 +1038,12 @@ impl FilePersistence {
                     bucket,
                     removed_keys,
                 );
-                true
+                (DictionaryUpdateStatus::Unchanged, true)
             } else {
-                false
+                (DictionaryUpdateStatus::Unchanged, false)
             };
 
-            return had_pending && settled;
+            return (status, had_pending && settled);
         };
 
         let before_val = val_ref.clone();
@@ -1020,47 +1052,51 @@ impl FilePersistence {
         let write_ok = if let Err(reason) = write_bucket_entries(path, &entries) {
             emit_write_failure(&reason, path);
             mark_structured_conflicts_on_write_failure(&mut guard, bucket, &structured_plan);
-            set_pending_disk_base(
-                &mut guard.pending_disk_bases,
-                bucket,
-                key,
-                raw_disk_entry.clone(),
-            );
+            guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
 
-            let has_whole_key_pending = guard
-                .pending_writes
-                .get(&bucket)
-                .is_some_and(|map| map.contains_key(key));
+            if allow_pending_queue {
+                set_pending_disk_base(
+                    &mut guard.pending_disk_bases,
+                    bucket,
+                    key,
+                    raw_disk_entry.clone(),
+                );
 
-            if has_whole_key_pending {
-                remove_pending_collection_ops_for_key(
-                    &mut guard.pending_collection_ops,
-                    bucket,
-                    key,
-                );
-                record_pending_write_with_disk_base(
-                    &mut guard.pending_writes,
-                    bucket,
-                    key,
-                    raw_disk_entry,
-                    PendingWriteOp::Set(next_val),
-                );
-            } else {
-                // 按条目差分记录挂起集合增量，避免后续重放用整张旧字典覆盖并发新增的无关仓库记录。
-                let base_for_diff = raw_disk_entry.as_ref().unwrap_or(&before_val);
-                record_dictionary_diff_pending_ops(
-                    &mut guard.pending_collection_ops,
-                    bucket,
-                    key,
-                    base_for_diff,
-                    &next_val,
-                    true,
-                );
+                let has_whole_key_pending = guard
+                    .pending_writes
+                    .get(&bucket)
+                    .is_some_and(|map| map.contains_key(key));
+
+                if has_whole_key_pending {
+                    remove_pending_collection_ops_for_key(
+                        &mut guard.pending_collection_ops,
+                        bucket,
+                        key,
+                    );
+                    record_pending_write_with_disk_base(
+                        &mut guard.pending_writes,
+                        bucket,
+                        key,
+                        raw_disk_entry,
+                        PendingWriteOp::Set(next_val),
+                    );
+                } else {
+                    // 按条目差分记录挂起集合增量，避免后续重放用整张旧字典覆盖并发新增的无关仓库记录。
+                    let base_for_diff = raw_disk_entry.as_ref().unwrap_or(&before_val);
+                    record_dictionary_diff_pending_ops(
+                        &mut guard.pending_collection_ops,
+                        bucket,
+                        key,
+                        base_for_diff,
+                        &next_val,
+                        true,
+                    );
+                }
+
+                prune_pending_disk_bases(&mut guard, bucket);
+                guard.buckets.insert(bucket, entries);
             }
 
-            prune_pending_disk_bases(&mut guard, bucket);
-            guard.buckets.insert(bucket, entries);
-            guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
             false
         } else {
             commit_bucket_replay_success(&mut guard, bucket, true, structured_plan);
@@ -1073,9 +1109,18 @@ impl FilePersistence {
             true
         };
 
-        guard.bump_bucket_epoch(bucket);
-        self.maybe_unsuppress_key_locked(&mut guard, key);
-        had_pending && write_ok
+        if write_ok || allow_pending_queue {
+            guard.bump_bucket_epoch(bucket);
+            self.maybe_unsuppress_key_locked(&mut guard, key);
+        }
+
+        let status = if write_ok {
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::QueuedPending
+        };
+
+        (status, had_pending && write_ok)
     }
 
     /// 目录锁获取失败时在内存执行整张字典重映射，并复用未污染的原始磁盘基线登记待补偿增量。
@@ -1087,7 +1132,7 @@ impl FilePersistence {
         updater: &mut DictUpdateKind<'_>,
         legacy_value: Option<&MemoryValue>,
         lock_err: &io::Error,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
         execute_dictionary_update_pending_locked(
@@ -1098,7 +1143,7 @@ impl FilePersistence {
             updater,
             legacy_value,
             Some(lock_err),
-        );
+        )
     }
 
     /// 仅在重放了旧挂起操作后顺便落盘当前分桶状态（忽略写失败留待下次重试，绝不丢弃冲突项）；落盘成功返回 `true`。
@@ -2091,7 +2136,11 @@ impl FilePersistence {
                     had_pending
                 };
 
-                (DataUpdateStatus::Unchanged, had_pending && settled)
+                if replayed && !settled {
+                    (DataUpdateStatus::WriteFailed, false)
+                } else {
+                    (DataUpdateStatus::Unchanged, had_pending && settled)
+                }
             }
 
             StructuredMutationDecision::Write { bytes, ops } => {
@@ -2363,6 +2412,290 @@ impl FilePersistence {
             path,
             allow_pending_queue,
             legacy_bytes,
+            mutator,
+        )
+    }
+
+    /// 持有目录锁后按 `remote_url` 粒度更新 `hostingAssociations`，同时传入同分桶已重放的 `hostingAccounts` 视图，
+    /// 隔离其他远端的离线重放冲突，并在携带最新基准确认提交时取代当前 `remote_url` 的旧冲突待写项。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "持锁更新远端关联需传递目标远端、取代标志、分桶路径与同分桶双键旧源兜底"
+    )]
+    pub(super) fn try_update_pull_request_association_locked(
+        &self,
+        remote_url: &str,
+        supersede_remote_conflict: bool,
+        bucket: StorageBucket,
+        path: &Path,
+        legacy_assoc: Option<&[u8]>,
+        legacy_accounts: Option<&[u8]>,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
+    ) -> (DataUpdateStatus, bool) {
+        let key = PullRequestAssociations::KEY;
+        let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+        self.flush_pending_clears_and_migration_ops_locked(&mut guard, Some(bucket));
+
+        if guard.pending_bucket_clears.contains_key(&bucket) {
+            let status = try_update_pull_request_association_pending_locked(
+                &mut guard,
+                remote_url,
+                supersede_remote_conflict,
+                bucket,
+                path,
+                legacy_assoc,
+                legacy_accounts,
+                mutator,
+            );
+            return (status, false);
+        }
+
+        let had_pending = bucket_has_pending_queues(&guard, bucket);
+        let assoc_fallback_allowed = is_legacy_fallback_allowed_for(&guard, bucket, key);
+        let accounts_fallback_allowed =
+            is_legacy_fallback_allowed_for(&guard, bucket, HostingAccountsEngine::KEY);
+
+        let Some(BucketReplayStaging {
+            mut entries,
+            verified_stamp,
+            raw_disk_entry: _,
+            replayed,
+            removed_keys,
+            mut structured_plan,
+        }) = self.load_bucket_and_replay_for_data_locked(&mut guard, bucket, key, path)
+        else {
+            let _ = mutator(RawDataEntry::Unusable, RawDataEntry::Unusable);
+            return (DataUpdateStatus::Protected, false);
+        };
+
+        let remote_is_conflicted = structured_plan
+            .remaining_queues
+            .get(key)
+            .is_some_and(|queue| queue.has_conflict_for_remote(remote_url));
+
+        // 当前远端存在未确认的离线重放冲突且调用方未携带基准取代：同步非冲突重放项与最新磁盘快照并返回 `Conflict`。
+        if remote_is_conflicted && !supersede_remote_conflict {
+            let settled = if replayed {
+                self.persist_replayed_only_locked(
+                    &mut guard,
+                    bucket,
+                    path,
+                    entries,
+                    removed_keys,
+                    structured_plan,
+                )
+            } else {
+                commit_bucket_replay_success(&mut guard, bucket, false, structured_plan);
+
+                if entries.is_empty() {
+                    guard.buckets.remove(&bucket);
+                } else {
+                    guard.buckets.insert(bucket, entries);
+                }
+
+                guard.set_bucket_stamp(bucket, verified_stamp);
+                guard.bump_bucket_epoch(bucket);
+                self.settle_bucket_migration_ops_after_replay_locked(
+                    &mut guard,
+                    bucket,
+                    removed_keys,
+                );
+                had_pending
+            };
+
+            return (DataUpdateStatus::Conflict, had_pending && settled);
+        }
+
+        let decision = evaluate_association_mutator_for_map(
+            &entries,
+            assoc_fallback_allowed,
+            legacy_assoc,
+            accounts_fallback_allowed,
+            legacy_accounts,
+            mutator,
+        );
+
+        match decision {
+            StructuredMutationDecision::ProtectCorrupted => {
+                if matches!(
+                    entries.get(key),
+                    Some(value) if !matches!(value, MemoryValue::Data { .. })
+                ) || matches!(
+                    entries.get(HostingAccountsEngine::KEY),
+                    Some(value) if !matches!(value, MemoryValue::Data { .. })
+                ) {
+                    emit_protected_write_skipped("incompatible_value_type", path);
+                }
+
+                let settled = if replayed {
+                    self.persist_replayed_only_locked(
+                        &mut guard,
+                        bucket,
+                        path,
+                        entries,
+                        removed_keys,
+                        structured_plan,
+                    )
+                } else {
+                    mark_structured_conflicts_on_write_failure(
+                        &mut guard,
+                        bucket,
+                        &structured_plan,
+                    );
+                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+                    false
+                };
+
+                (DataUpdateStatus::Protected, had_pending && settled)
+            }
+
+            StructuredMutationDecision::Unchanged => {
+                let settled = if replayed {
+                    self.persist_replayed_only_locked(
+                        &mut guard,
+                        bucket,
+                        path,
+                        entries,
+                        removed_keys,
+                        structured_plan,
+                    )
+                } else {
+                    commit_bucket_replay_success(&mut guard, bucket, false, structured_plan);
+
+                    if entries.is_empty() {
+                        guard.buckets.remove(&bucket);
+                    } else {
+                        guard.buckets.insert(bucket, entries);
+                    }
+
+                    guard.set_bucket_stamp(bucket, verified_stamp);
+                    guard.bump_bucket_epoch(bucket);
+                    self.settle_bucket_migration_ops_after_replay_locked(
+                        &mut guard,
+                        bucket,
+                        removed_keys,
+                    );
+                    had_pending
+                };
+
+                let status = if remote_is_conflicted {
+                    DataUpdateStatus::Conflict
+                } else {
+                    DataUpdateStatus::Unchanged
+                };
+
+                (status, had_pending && settled)
+            }
+
+            StructuredMutationDecision::Write { bytes, ops } => {
+                let next_val = MemoryValue::from_raw_data(bytes);
+                entries.insert(key.to_owned(), next_val);
+
+                if let Err(reason) = write_bucket_entries(path, &entries) {
+                    emit_write_failure(&reason, path);
+                    mark_structured_conflicts_on_write_failure(
+                        &mut guard,
+                        bucket,
+                        &structured_plan,
+                    );
+                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+
+                    remove_pending_collection_ops_for_key(
+                        &mut guard.pending_collection_ops,
+                        bucket,
+                        key,
+                    );
+
+                    if let Some(pending_writes) = guard.pending_writes.get_mut(&bucket) {
+                        pending_writes.remove(key);
+
+                        if pending_writes.is_empty() {
+                            guard.pending_writes.remove(&bucket);
+                        }
+                    }
+
+                    if remote_is_conflicted
+                        && let Some(bucket_queues) = guard.pending_structured_ops.get_mut(&bucket)
+                        && let Some(queue) = bucket_queues.get_mut(key)
+                    {
+                        let _ = queue.remove_association_remote(remote_url);
+
+                        if queue.is_empty() {
+                            bucket_queues.remove(key);
+                        }
+                    }
+
+                    append_pending_structured_ops(
+                        &mut guard.pending_structured_ops,
+                        bucket,
+                        key,
+                        ops,
+                    );
+                    prune_pending_disk_bases(&mut guard, bucket);
+                    guard.buckets.insert(bucket, entries);
+                    guard.bump_bucket_epoch(bucket);
+                    self.maybe_unsuppress_key_locked(&mut guard, key);
+                    (DataUpdateStatus::WriteFailed, false)
+                } else {
+                    // 新提交已按最新基准落盘，移除该 `remote_url` 的旧冲突待写项并保留其他远端队列。
+                    if remote_is_conflicted
+                        && let Some(queue) = structured_plan.remaining_queues.get_mut(key)
+                    {
+                        let _ = queue.remove_association_remote(remote_url);
+
+                        if queue.is_empty() {
+                            structured_plan.remaining_queues.remove(key);
+                            structured_plan.conflicted_keys.remove(key);
+                        } else if !queue.has_conflict {
+                            structured_plan.conflicted_keys.remove(key);
+                        }
+                    }
+
+                    commit_bucket_replay_success(&mut guard, bucket, true, structured_plan);
+                    guard.set_bucket_stamp(
+                        bucket,
+                        CachedBucketStamp::from_disk_stamp(read_file_stamp(path)),
+                    );
+                    guard.buckets.insert(bucket, entries);
+                    guard.bump_bucket_epoch(bucket);
+                    self.settle_bucket_migration_ops_after_replay_locked(
+                        &mut guard,
+                        bucket,
+                        removed_keys,
+                    );
+                    self.maybe_unsuppress_key_locked(&mut guard, key);
+                    (DataUpdateStatus::Persisted, had_pending)
+                }
+            }
+        }
+    }
+
+    /// 目录锁失败时按 `remote_url` 粒度排队更新 `hostingAssociations`。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "目录锁失败兜底需传递目标远端、取代标志、分桶路径与同分桶双键旧源兜底"
+    )]
+    pub(super) fn try_update_pull_request_association_unlocked_fallback(
+        &self,
+        remote_url: &str,
+        supersede_remote_conflict: bool,
+        bucket: StorageBucket,
+        path: &Path,
+        legacy_assoc: Option<&[u8]>,
+        legacy_accounts: Option<&[u8]>,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
+    ) -> DataUpdateStatus {
+        let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+        try_update_pull_request_association_pending_locked(
+            &mut guard,
+            remote_url,
+            supersede_remote_conflict,
+            bucket,
+            path,
+            legacy_assoc,
+            legacy_accounts,
             mutator,
         )
     }

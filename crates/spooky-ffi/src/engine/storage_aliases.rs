@@ -3,7 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use spooky_core::engine::host_aliases::HostAliasRecordsEngine;
+use spooky_core::engine::host_aliases::{
+    HostAliasMigrationOutcome, HostAliasRecordsEngine, HostAliasSshConfigBaseline,
+    PendingHostAliasMigrationSummary,
+};
 use spooky_core::engine::storage::{BranchArchivingEngine, RemoteFetchTimesEngine};
 use spooky_core::references::snapshot::{BranchCondition, ReferenceSnapshot};
 
@@ -266,7 +269,110 @@ pub fn ffi_host_alias_remap_nested_double_keys(
     HostAliasRecordsEngine::remap_keys(records, &old_alias, &new_alias)
 }
 
-/// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名。
+/// 主机别名跨存储迁移结果分类的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FfiHostAliasMigrationOutcome {
+    /// 全部关联书签、字典、凭据与进度锚点均已落盘完成。
+    Persisted,
+
+    /// 尚未改动磁盘或凭据介质，变更已入队等待重试或取消。
+    QueuedPending,
+
+    /// 无可迁移的关联记录。
+    Unchanged,
+
+    /// 重读核对发现原配置、书签身份基准或目标占用状态已偏离。
+    Conflict,
+
+    /// 已有部分介质落盘，剩余步骤失败并保留持久化进度锚点待重试或取消。
+    PartiallyCompleted,
+}
+
+impl From<HostAliasMigrationOutcome> for FfiHostAliasMigrationOutcome {
+    fn from(value: HostAliasMigrationOutcome) -> Self {
+        match value {
+            HostAliasMigrationOutcome::Persisted => Self::Persisted,
+            HostAliasMigrationOutcome::QueuedPending => Self::QueuedPending,
+            HostAliasMigrationOutcome::Unchanged => Self::Unchanged,
+            HostAliasMigrationOutcome::Conflict => Self::Conflict,
+            HostAliasMigrationOutcome::PartiallyCompleted => Self::PartiallyCompleted,
+        }
+    }
+}
+
+/// 待恢复主机别名迁移摘要的 FFI 表示（绝不含凭据原文）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiPendingHostAliasMigrationSummary {
+    /// 迁移锚点稳定标识。
+    pub id: String,
+
+    /// 原主机别名。
+    pub old_alias: String,
+
+    /// 目标主机别名。
+    pub new_alias: String,
+
+    /// 是否已有部分介质发生物理落盘。
+    pub partially_completed: bool,
+
+    /// 上次核对或重试是否检测到基准冲突。
+    pub has_conflict: bool,
+}
+
+impl From<PendingHostAliasMigrationSummary> for FfiPendingHostAliasMigrationSummary {
+    fn from(value: PendingHostAliasMigrationSummary) -> Self {
+        Self {
+            id: value.id,
+            old_alias: value.old_alias,
+            new_alias: value.new_alias,
+            partially_completed: value.partially_completed,
+            has_conflict: value.has_conflict,
+        }
+    }
+}
+
+/// `~/.ssh/config` 主机别名观察基准的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiHostAliasSshConfigBaseline {
+    /// `~/.ssh/config` 文件绝对路径。
+    pub config_path: String,
+
+    /// 改名后的 `HostName`。
+    pub host_name: String,
+
+    /// 改名后的 `User`。
+    pub user: String,
+
+    /// 改名后的 `Port`。
+    pub port: String,
+
+    /// 改名后的 `IdentityFile`。
+    pub identity_file: String,
+}
+
+impl From<FfiHostAliasSshConfigBaseline> for HostAliasSshConfigBaseline {
+    fn from(value: FfiHostAliasSshConfigBaseline) -> Self {
+        Self {
+            config_path: value.config_path,
+            host_name: value.host_name,
+            user: value.user,
+            port: value.port,
+            identity_file: value.identity_file,
+        }
+    }
+}
+
+/// 两阶段 SSH 配置改名预置锚点的返回结果。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiHostAliasBeginResult {
+    /// 预置成功时的迁移锚点 ID；失败时为 `None`。
+    pub migration_id: Option<String>,
+
+    /// 失败或无需迁移时的结构化结果；预置成功时为 `None`。
+    pub early_outcome: Option<FfiHostAliasMigrationOutcome>,
+}
+
+/// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名，返回结构化迁移结果。
 #[uniffi::export]
 pub fn ffi_host_alias_records_rename(
     old_alias: String,
@@ -274,7 +380,7 @@ pub fn ffi_host_alias_records_rename(
     bookmarks: Arc<FfiBookmarkEngine>,
     persistence: Box<dyn FfiPersistencePort>,
     secrets: Box<dyn FfiSecretStorePort>,
-) {
+) -> FfiHostAliasMigrationOutcome {
     let persistence_adapter = FfiPersistenceAdapter::new(persistence);
     let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
 
@@ -284,10 +390,11 @@ pub fn ffi_host_alias_records_rename(
         bookmarks.inner(),
         &persistence_adapter,
         &secrets_adapter,
-    );
+    )
+    .into()
 }
 
-/// 使用 Rust 原生 `FfiFilePersistence` 执行主机别名跨存储迁移。
+/// 使用 Rust 原生 `FfiFilePersistence` 执行主机别名跨存储迁移，返回结构化迁移结果。
 #[uniffi::export]
 pub fn ffi_host_alias_records_rename_in_file(
     old_alias: String,
@@ -295,7 +402,7 @@ pub fn ffi_host_alias_records_rename_in_file(
     bookmarks: Arc<FfiBookmarkEngine>,
     persistence: Arc<FfiFilePersistence>,
     secrets: Box<dyn FfiSecretStorePort>,
-) {
+) -> FfiHostAliasMigrationOutcome {
     let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
 
     HostAliasRecordsEngine::rename(
@@ -304,5 +411,229 @@ pub fn ffi_host_alias_records_rename_in_file(
         bookmarks.inner(),
         persistence.inner().as_ref(),
         &secrets_adapter,
-    );
+    )
+    .into()
+}
+
+/// 在改写 `~/.ssh/config` 之前先持久化主机别名迁移进度锚点（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_begin_with_ssh_config(
+    old_alias: String,
+    new_alias: String,
+    ssh_config: FfiHostAliasSshConfigBaseline,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Box<dyn FfiPersistencePort>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasBeginResult {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    match HostAliasRecordsEngine::begin_with_ssh_config(
+        &old_alias,
+        &new_alias,
+        ssh_config.into(),
+        bookmarks.inner(),
+        &persistence_adapter,
+        &secrets_adapter,
+    ) {
+        Ok(id) => FfiHostAliasBeginResult {
+            migration_id: Some(id),
+            early_outcome: None,
+        },
+
+        Err(outcome) => FfiHostAliasBeginResult {
+            migration_id: None,
+            early_outcome: Some(outcome.into()),
+        },
+    }
+}
+
+/// 在改写 `~/.ssh/config` 之前先持久化主机别名迁移进度锚点（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_begin_with_ssh_config_in_file(
+    old_alias: String,
+    new_alias: String,
+    ssh_config: FfiHostAliasSshConfigBaseline,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasBeginResult {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    match HostAliasRecordsEngine::begin_with_ssh_config(
+        &old_alias,
+        &new_alias,
+        ssh_config.into(),
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
+        &secrets_adapter,
+    ) {
+        Ok(id) => FfiHostAliasBeginResult {
+            migration_id: Some(id),
+            early_outcome: None,
+        },
+
+        Err(outcome) => FfiHostAliasBeginResult {
+            migration_id: None,
+            early_outcome: Some(outcome.into()),
+        },
+    }
+}
+
+/// 清理 `~/.ssh/config` 写入失败后尚未开始执行的预置迁移锚点（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_abort_unstarted(
+    migration_id: String,
+    persistence: Box<dyn FfiPersistencePort>,
+) {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    HostAliasRecordsEngine::abort_unstarted(&migration_id, &persistence_adapter);
+}
+
+/// 清理 `~/.ssh/config` 写入失败后尚未开始执行的预置迁移锚点（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_abort_unstarted_in_file(
+    migration_id: String,
+    persistence: Arc<FfiFilePersistence>,
+) {
+    HostAliasRecordsEngine::abort_unstarted(&migration_id, persistence.inner().as_ref());
+}
+
+/// `~/.ssh/config` 落盘后推进剩余书签、六类字典与安全凭据迁移（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_continue_after_ssh_config(
+    migration_id: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Box<dyn FfiPersistencePort>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasMigrationOutcome {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::continue_after_ssh_config_persisted(
+        &migration_id,
+        bookmarks.inner(),
+        &persistence_adapter,
+        &secrets_adapter,
+    )
+    .into()
+}
+
+/// `~/.ssh/config` 落盘后推进剩余书签、六类字典与安全凭据迁移（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_continue_after_ssh_config_in_file(
+    migration_id: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasMigrationOutcome {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::continue_after_ssh_config_persisted(
+        &migration_id,
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
+        &secrets_adapter,
+    )
+    .into()
+}
+
+/// 显式重试持久化进度锚点对应的主机别名迁移（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_retry(
+    migration_id: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Box<dyn FfiPersistencePort>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasMigrationOutcome {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::retry(
+        &migration_id,
+        bookmarks.inner(),
+        &persistence_adapter,
+        &secrets_adapter,
+    )
+    .into()
+}
+
+/// 显式重试持久化进度锚点对应的主机别名迁移（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_retry_in_file(
+    migration_id: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> FfiHostAliasMigrationOutcome {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::retry(
+        &migration_id,
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
+        &secrets_adapter,
+    )
+    .into()
+}
+
+/// 显式取消持久化进度锚点对应的主机别名迁移（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_cancel(
+    migration_id: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Box<dyn FfiPersistencePort>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> bool {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::cancel(
+        &migration_id,
+        bookmarks.inner(),
+        &persistence_adapter,
+        &secrets_adapter,
+    )
+}
+
+/// 显式取消持久化进度锚点对应的主机别名迁移（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_cancel_in_file(
+    migration_id: String,
+    bookmarks: Arc<FfiBookmarkEngine>,
+    persistence: Arc<FfiFilePersistence>,
+    secrets: Box<dyn FfiSecretStorePort>,
+) -> bool {
+    let secrets_adapter = FfiSecretStoreAdapter::new(secrets);
+
+    HostAliasRecordsEngine::cancel(
+        &migration_id,
+        bookmarks.inner(),
+        persistence.inner().as_ref(),
+        &secrets_adapter,
+    )
+}
+
+/// 查询当前全部待恢复的主机别名迁移摘要（普通端口版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_pending_migrations(
+    persistence: Box<dyn FfiPersistencePort>,
+) -> Vec<FfiPendingHostAliasMigrationSummary> {
+    let persistence_adapter = FfiPersistenceAdapter::new(persistence);
+
+    HostAliasRecordsEngine::pending_migrations(&persistence_adapter)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// 查询当前全部待恢复的主机别名迁移摘要（原生文件持久化版本）。
+#[uniffi::export]
+pub fn ffi_host_alias_pending_migrations_in_file(
+    persistence: Arc<FfiFilePersistence>,
+) -> Vec<FfiPendingHostAliasMigrationSummary> {
+    HostAliasRecordsEngine::pending_migrations(persistence.inner().as_ref())
+        .into_iter()
+        .map(Into::into)
+        .collect()
 }

@@ -13,6 +13,7 @@ use crate::references::worktrees::Worktree;
 use crate::runtime::{self, CancelToken};
 
 use super::file_persistence::StorageBucket;
+use super::host_aliases::HostAliasBookmarkTarget;
 use super::ports::{
     ActiveEngineWriteGuard, CoreEngineEvent, DataLoadState, DataMutationDecision, DataUpdateStatus,
     EngineEventBus, PendingBookmarkOp, PersistenceDisposition, PersistencePort, RawDataEntry,
@@ -20,6 +21,7 @@ use super::ports::{
 };
 use super::wire::{
     EngineRepositoryLocation, generate_uuid_v4_upper, natural_cmp, serde_opt_apple_date,
+    uuid_eq_ignore_ascii_case,
 };
 
 /// 仓库管理里的一项书签：本机或服务器仓库，或者装着其它书签的文件夹。
@@ -858,46 +860,112 @@ impl BookmarkEngine {
         Ok(disposition)
     }
 
-    /// 主机别名改名时，在单次事务内批量将属于 `old_alias` 的全部仓库书签迁移至 `new_alias`，按书签 ID 与原位置记录结构化操作以保留其他实例并发新增的无关书签。
-    pub(crate) fn relocate_host_alias(
+    /// 捕获发起主机别名迁移时刻，属于 `old_alias` 的全部仓库书签身份与路径基准；
+    /// 若目标位置 `new_alias:<path>` 已被另一条书签占用，则在基准中显式标记跳过以避免覆盖目标书签。
+    pub(crate) fn snapshot_host_alias_targets(
         &self,
         old_alias: &str,
         new_alias: &str,
-    ) -> Result<PersistenceDisposition, BookmarkMutationError> {
-        if old_alias.is_empty() || new_alias.is_empty() || old_alias == new_alias {
-            return Ok(PersistenceDisposition::Unchanged);
+    ) -> Vec<HostAliasBookmarkTarget> {
+        let items = match self.persistence.data_load_state(Self::KEY) {
+            DataLoadState::Bytes(bytes) => {
+                decode_bookmarks_json(&bytes).unwrap_or_else(|| self.items())
+            }
+
+            DataLoadState::Missing => Vec::new(),
+
+            DataLoadState::Unusable => self.items(),
+        };
+
+        let mut repos = Vec::new();
+        collect_repositories(&items, &mut repos);
+
+        let mut targets = Vec::new();
+
+        for repo in repos {
+            let Some(location) = repo.location else {
+                continue;
+            };
+
+            if location.host() != Some(old_alias) {
+                continue;
+            }
+
+            let destination = EngineRepositoryLocation::remote(new_alias, location.path());
+            let skipped_destination_occupied = find_bookmark_by_location(&items, &destination)
+                .is_some_and(|existing| !uuid_eq_ignore_ascii_case(&existing.id, &repo.id));
+
+            targets.push(HostAliasBookmarkTarget {
+                id: repo.id,
+                path: location.path().to_owned(),
+                base_name: repo.name,
+                skipped_destination_occupied,
+            });
         }
 
-        let ((), disposition) = self.execute_structured_mutation(
+        targets
+    }
+
+    /// 按冻结的书签目标基准原子直落盘执行主机别名书签重定位（绝不入普通待写队列，由持久化迁移锚点独立承载重试与取消）：
+    /// - 目标 `id` 被删除（即使已按同路径重建为新 `id`）或被改写至其它位置时返回 `Conflict`；
+    /// - 非跳过目标的新位置被其他书签新占用时返回 `Conflict`，绝不覆盖目标已有书签；
+    /// - 无法获取目录锁、分桶处于待决策清理态或写盘失败时，不改写内存也不入普通队列，直接返回 `WriteFailed`；
+    /// - 全部非跳过目标已位于 `new_alias` 时幂等返回 `Ok((true, Unchanged))` 表示磁盘已有变更。
+    pub(crate) fn relocate_host_alias_targets(
+        &self,
+        old_alias: &str,
+        new_alias: &str,
+        targets: &[HostAliasBookmarkTarget],
+    ) -> Result<(bool, PersistenceDisposition), BookmarkMutationError> {
+        if old_alias.is_empty()
+            || new_alias.is_empty()
+            || old_alias == new_alias
+            || targets.is_empty()
+        {
+            return Ok((false, PersistenceDisposition::Unchanged));
+        }
+
+        let (already_relocated_any, disposition) = self.execute_structured_mutation_with_options(
             false,
+            true,
             |_| {},
             |items| {
-                let mut repos = Vec::new();
-                collect_repositories(items, &mut repos);
-
                 let mut ops = Vec::new();
+                let mut already_relocated = false;
 
-                for repo in repos {
-                    let Some(location) = repo.location else {
+                for target in targets {
+                    if target.skipped_destination_occupied {
                         continue;
+                    }
+
+                    let old_location = EngineRepositoryLocation::remote(old_alias, &target.path);
+                    let new_location = EngineRepositoryLocation::remote(new_alias, &target.path);
+
+                    let Some(existing) = find_bookmark(items, &target.id) else {
+                        return Err(BookmarkMutationError::Conflict);
                     };
 
-                    if location.host() != Some(old_alias) {
+                    if existing.location.as_ref() == Some(&new_location) {
+                        already_relocated = true;
                         continue;
                     }
 
-                    let target = EngineRepositoryLocation::remote(new_alias, location.path());
-
-                    if find_bookmark_by_location(items, &target).is_some() {
-                        continue;
+                    if existing.location.as_ref() != Some(&old_location) {
+                        return Err(BookmarkMutationError::Conflict);
                     }
 
-                    let default_name = location.leaf_name().to_owned();
-                    let canonical_name = target.leaf_name().to_owned();
-                    let base_name = repo.name.clone();
+                    if find_bookmark_by_location(items, &new_location)
+                        .is_some_and(|other| !uuid_eq_ignore_ascii_case(&other.id, &target.id))
+                    {
+                        return Err(BookmarkMutationError::Conflict);
+                    }
 
-                    update_bookmark(items, &repo.id, |bookmark| {
-                        bookmark.location = Some(target.clone());
+                    let default_name = old_location.leaf_name().to_owned();
+                    let canonical_name = new_location.leaf_name().to_owned();
+                    let base_name = target.base_name.clone();
+
+                    update_bookmark(items, &target.id, |bookmark| {
+                        bookmark.location = Some(new_location.clone());
 
                         if bookmark.name == default_name {
                             bookmark.name = canonical_name.clone();
@@ -906,19 +974,91 @@ impl BookmarkEngine {
 
                     ops.push(StructuredCollectionOp::Bookmark(
                         PendingBookmarkOp::Relocate {
-                            id: repo.id,
-                            base_location: location,
-                            to_canonical: target,
+                            id: target.id.clone(),
+                            base_location: old_location,
+                            to_canonical: new_location,
                             base_name,
                         },
                     ));
                 }
 
-                Ok(((), ops))
+                Ok((already_relocated, ops))
             },
         )?;
 
-        Ok(disposition)
+        let moved_or_already_at_dest =
+            disposition == PersistenceDisposition::Persisted || already_relocated_any;
+        Ok((moved_or_already_at_dest, disposition))
+    }
+
+    /// 在凭据迁移前于存储锁内重读已持久化书签，逐项核对全部非跳过目标仍以原 `id` 持久化在 `new_alias:<path>`。
+    pub(crate) fn verify_host_alias_targets_persisted(
+        &self,
+        new_alias: &str,
+        targets: &[HostAliasBookmarkTarget],
+    ) -> Result<(), BookmarkMutationError> {
+        let active_targets: Vec<&HostAliasBookmarkTarget> = targets
+            .iter()
+            .filter(|target| !target.skipped_destination_occupied)
+            .collect();
+
+        if active_targets.is_empty() {
+            return Ok(());
+        }
+
+        let mut verification_error: Option<BookmarkMutationError> = None;
+
+        let status = self.persistence.try_update_structured_data_with_options(
+            Self::KEY,
+            false,
+            &mut |entry| {
+                let items = match entry {
+                    RawDataEntry::Missing => {
+                        verification_error = Some(BookmarkMutationError::Conflict);
+                        return StructuredMutationDecision::Unchanged;
+                    }
+
+                    RawDataEntry::Unusable => {
+                        verification_error = Some(BookmarkMutationError::CorruptedData);
+                        return StructuredMutationDecision::ProtectCorrupted;
+                    }
+
+                    RawDataEntry::Bytes(bytes) => match decode_bookmarks_json(bytes) {
+                        Some(decoded) => decoded,
+
+                        None => {
+                            verification_error = Some(BookmarkMutationError::CorruptedData);
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
+                    },
+                };
+
+                for target in &active_targets {
+                    let expected = EngineRepositoryLocation::remote(new_alias, &target.path);
+
+                    let matched = find_bookmark(&items, &target.id)
+                        .is_some_and(|bookmark| bookmark.location.as_ref() == Some(&expected));
+
+                    if !matched {
+                        verification_error = Some(BookmarkMutationError::Conflict);
+                        return StructuredMutationDecision::Unchanged;
+                    }
+                }
+
+                StructuredMutationDecision::Unchanged
+            },
+        );
+
+        if let Some(err) = verification_error {
+            return Err(err);
+        }
+
+        match status {
+            DataUpdateStatus::Persisted | DataUpdateStatus::Unchanged => Ok(()),
+            DataUpdateStatus::Conflict => Err(BookmarkMutationError::Conflict),
+            DataUpdateStatus::Protected => Err(BookmarkMutationError::CorruptedData),
+            DataUpdateStatus::WriteFailed => Err(BookmarkMutationError::WriteFailed),
+        }
     }
 
     /// 基于显式冻结的原名称基准重命名书签或文件夹；磁盘名称已被并发修改或书签已删时同步最新树并返回 `Conflict`。

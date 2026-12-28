@@ -3090,6 +3090,9 @@
 "sshHosts.error.write" = "No se puede guardar la configuración de SSH";
 "sshHosts.error.changed" = "Otra app ha modificado la configuración de SSH";
 "sshHosts.error.changed.help" = "Tu cambio no se ha guardado. La lista muestra ahora el contenido actual de ~/.ssh/config. Vuelve a hacer el cambio.";
+"sshHosts.migration.queued" = "La migración de “%@” a “%@” está pendiente de guardarse. Reinténtalo cuando el almacenamiento esté disponible o cancélala para conservar los registros originales.";
+"sshHosts.migration.partial" = "La migración de “%@” a “%@” solo se ha completado parcialmente. Reinténtalo para migrar los registros y credenciales restantes, o cancélala para conservar el estado actual.";
+"sshHosts.migration.conflict" = "La migración de “%@” a “%@” se detuvo porque la configuración SSH o los marcadores relacionados han cambiado. Revisa los elementos actuales o cancela esta migración.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "Nombre";

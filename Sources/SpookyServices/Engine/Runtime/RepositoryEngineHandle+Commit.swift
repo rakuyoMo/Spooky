@@ -103,6 +103,27 @@ extension RepositoryEngineHandle {
         return (identity.name, identity.email)
     }
 
+    // swiftformat:disable acronyms
+
+    /// 排队的提交轮到执行时核对本次尝试标识及当前工作区前置条件是否依然满足。
+    public func canExecuteQueuedCommit(
+        attemptID: UInt64,
+        subject: String,
+        amend: Bool,
+        allowEmpty: Bool,
+        expectedAmendHead: String?
+    ) -> Bool {
+        ffi.canExecuteQueuedCommit(
+            attemptId: attemptID,
+            subject: subject,
+            amend: amend,
+            allowEmpty: allowEmpty,
+            expectedAmendHead: expectedAmendHead
+        )
+    }
+
+    // swiftformat:enable acronyms
+
     /// 更新提交标题与正文草稿。
     public func setCommitMessage(subject: String, body: String) {
         ffi.setCommitMessage(subject: subject, body: body)

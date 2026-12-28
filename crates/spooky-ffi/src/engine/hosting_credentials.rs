@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use spooky_core::engine::credentials::{
-    AccountGitCredentialsEngine, PullRequestAssociation, PullRequestAssociations,
-    PullRequestServices, PullRequestTarget,
+    AccountGitCredentialsEngine, PullRequestAssociation, PullRequestAssociationError,
+    PullRequestAssociations, PullRequestServices, PullRequestTarget,
 };
 use spooky_core::engine::hosting_accounts::{
     ClockFn, DefaultOAuthRenewer, HostingAccount, HostingAccountAuthService,
@@ -35,8 +35,59 @@ use crate::ssh::FfiSshRuntime;
 use super::{
     FfiEngineRepositoryLocation, FfiFilePersistence, FfiPersistenceAdapter,
     FfiPersistenceDisposition, FfiPersistencePort, FfiSecretStoreAdapter, FfiSecretStoreError,
-    FfiSecretStorePort, FfiStorageCollectionError, take_sender,
+    FfiSecretStorePort, take_sender,
 };
+
+/// 远端 PR / MR 手动关联写入错误的 FFI 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
+pub enum FfiPullRequestAssociationError {
+    /// 磁盘分桶或业务 JSON 载荷损坏 / 类型不兼容，已保护原文件。
+    CorruptedData,
+
+    /// 提交携带的表单观察基准已过期。
+    StaleBaseline,
+
+    /// 该远端的离线待重放操作与磁盘最新状态冲突或目标账号已失效。
+    ReplayConflict,
+
+    /// 目标关联指向的托管账号不存在或已被移除。
+    InvalidAccount,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for FfiPullRequestAssociationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        PullRequestAssociationError::from(*self).fmt(formatter)
+    }
+}
+
+impl std::error::Error for FfiPullRequestAssociationError {}
+
+impl From<PullRequestAssociationError> for FfiPullRequestAssociationError {
+    fn from(error: PullRequestAssociationError) -> Self {
+        match error {
+            PullRequestAssociationError::CorruptedData => Self::CorruptedData,
+            PullRequestAssociationError::StaleBaseline => Self::StaleBaseline,
+            PullRequestAssociationError::ReplayConflict => Self::ReplayConflict,
+            PullRequestAssociationError::InvalidAccount => Self::InvalidAccount,
+            PullRequestAssociationError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
+
+impl From<FfiPullRequestAssociationError> for PullRequestAssociationError {
+    fn from(error: FfiPullRequestAssociationError) -> Self {
+        match error {
+            FfiPullRequestAssociationError::CorruptedData => Self::CorruptedData,
+            FfiPullRequestAssociationError::StaleBaseline => Self::StaleBaseline,
+            FfiPullRequestAssociationError::ReplayConflict => Self::ReplayConflict,
+            FfiPullRequestAssociationError::InvalidAccount => Self::InvalidAccount,
+            FfiPullRequestAssociationError::WriteFailed => Self::WriteFailed,
+        }
+    }
+}
 
 /// 宿主时钟回调接口（便于在 Swift 侧注入可控时钟）。
 #[uniffi::export(callback_interface)]
@@ -65,6 +116,9 @@ pub struct FfiHostingAccount {
 
     /// 令牌是否已被拒绝并需要重新认证。
     pub needs_reauthentication: bool,
+
+    /// 跨实例凭据轮换单调修订号。
+    pub credential_revision: u64,
 }
 
 impl From<HostingAccount> for FfiHostingAccount {
@@ -76,6 +130,7 @@ impl From<HostingAccount> for FfiHostingAccount {
             name: account.name,
             authentication: account.authentication.into(),
             needs_reauthentication: account.needs_reauthentication,
+            credential_revision: account.credential_revision,
         }
     }
 }
@@ -89,6 +144,7 @@ impl From<FfiHostingAccount> for HostingAccount {
             name: account.name,
             authentication: account.authentication.into(),
             needs_reauthentication: account.needs_reauthentication,
+            credential_revision: account.credential_revision,
         }
     }
 }
@@ -137,6 +193,9 @@ pub enum FfiHostingAccountStoreError {
         error: FfiSecretStoreError,
     },
 
+    /// 目标账号已被并发删除或重新登录轮换凭据，基于过期快照的删除已被拒绝。
+    Conflict,
+
     /// `hosting-accounts.json` 载荷损坏或分桶不可用，已保护原文件且未触碰钥匙串。
     CorruptedStorage,
 
@@ -160,6 +219,8 @@ impl fmt::Display for FfiHostingAccountStoreError {
                 )
             }
 
+            Self::Conflict => HostingAccountStoreError::Conflict.fmt(formatter),
+
             Self::CorruptedStorage => HostingAccountStoreError::CorruptedStorage.fmt(formatter),
 
             Self::StorageWriteFailed => HostingAccountStoreError::StorageWriteFailed.fmt(formatter),
@@ -181,6 +242,8 @@ impl From<HostingAccountStoreError> for FfiHostingAccountStoreError {
             HostingAccountStoreError::CredentialCleanupFailed(err) => {
                 Self::CredentialCleanupFailed { error: err.into() }
             }
+
+            HostingAccountStoreError::Conflict => Self::Conflict,
 
             HostingAccountStoreError::CorruptedStorage => Self::CorruptedStorage,
 
@@ -550,6 +613,27 @@ impl FfiHostingAccountsEngine {
         self.inner.remove(&account_id).map_err(Into::into)
     }
 
+    /// 按确认时刻观察到的凭据修订号原子移除活跃账号；若账号已删除或已重新登录轮换凭据则返回 `Conflict`。
+    pub fn remove_account(
+        &self,
+        account_id: String,
+        expected_credential_revision: u64,
+    ) -> Result<bool, FfiHostingAccountStoreError> {
+        self.inner
+            .remove_account(&account_id, expected_credential_revision)
+            .map_err(Into::into)
+    }
+
+    /// 重试清理单条已授权的待清理钥匙串旧凭据墓碑；绝不触碰活跃账号凭据。
+    pub fn retry_pending_credential_removal(
+        &self,
+        account_id: String,
+    ) -> Result<bool, FfiHostingAccountStoreError> {
+        self.inner
+            .retry_pending_credential_removal(&account_id)
+            .map_err(Into::into)
+    }
+
     /// 标记指定账号需要重新认证。
     pub fn mark_needs_reauthentication(&self, account_id: String) {
         self.inner.mark_needs_reauthentication(&account_id);
@@ -881,7 +965,7 @@ impl FfiAccountGitCredentialsEngine {
         &self,
         association: Option<FfiPullRequestAssociation>,
         remote_url: String,
-    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+    ) -> Result<FfiPersistenceDisposition, FfiPullRequestAssociationError> {
         self.inner
             .set_association(association.map(Into::into), &remote_url)
             .map(Into::into)
@@ -894,7 +978,7 @@ impl FfiAccountGitCredentialsEngine {
         expected_base: Option<FfiPullRequestAssociation>,
         association: Option<FfiPullRequestAssociation>,
         remote_url: String,
-    ) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+    ) -> Result<FfiPersistenceDisposition, FfiPullRequestAssociationError> {
         self.inner
             .set_association_based_on(
                 expected_base.map(Into::into),
@@ -1044,7 +1128,7 @@ pub fn ffi_pull_request_associations_set(
     association: Option<FfiPullRequestAssociation>,
     remote_url: String,
     persistence: Box<dyn FfiPersistencePort>,
-) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+) -> Result<FfiPersistenceDisposition, FfiPullRequestAssociationError> {
     let adapter = FfiPersistenceAdapter::new(persistence);
     PullRequestAssociations::set(association.map(Into::into), &remote_url, &adapter)
         .map(Into::into)
@@ -1057,7 +1141,7 @@ pub fn ffi_pull_request_associations_set_in_file(
     association: Option<FfiPullRequestAssociation>,
     remote_url: String,
     persistence: Arc<FfiFilePersistence>,
-) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+) -> Result<FfiPersistenceDisposition, FfiPullRequestAssociationError> {
     PullRequestAssociations::set(
         association.map(Into::into),
         &remote_url,
@@ -1074,7 +1158,7 @@ pub fn ffi_pull_request_associations_set_based_on(
     association: Option<FfiPullRequestAssociation>,
     remote_url: String,
     persistence: Box<dyn FfiPersistencePort>,
-) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+) -> Result<FfiPersistenceDisposition, FfiPullRequestAssociationError> {
     let adapter = FfiPersistenceAdapter::new(persistence);
     PullRequestAssociations::set_based_on(
         expected_base.map(Into::into),
@@ -1093,7 +1177,7 @@ pub fn ffi_pull_request_associations_set_based_on_in_file(
     association: Option<FfiPullRequestAssociation>,
     remote_url: String,
     persistence: Arc<FfiFilePersistence>,
-) -> Result<FfiPersistenceDisposition, FfiStorageCollectionError> {
+) -> Result<FfiPersistenceDisposition, FfiPullRequestAssociationError> {
     PullRequestAssociations::set_based_on(
         expected_base.map(Into::into),
         association.map(Into::into),

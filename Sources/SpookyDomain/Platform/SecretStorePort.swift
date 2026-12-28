@@ -31,7 +31,10 @@ public protocol SecretStorePort: Sendable {
     /// 删除指定服务名与账户名对应的凭据；条目不存在时直接返回，底层删除失败时抛出异常。
     func tryRemovePassword(service: String, account: String) throws
 
-    /// 将一个服务名下的全部条目迁到另一个服务名下，账户名不变。
+    /// 列举指定服务名下的全部账户名列表（去重排序）；底层查询失败时抛出异常。
+    func listAccounts(service: String) throws -> [String]
+
+    /// 将一个服务名下的全部条目迁到另一个服务名下，账户名不变；目标服务下已有同名账户时绝不覆盖。
     func moveItems(fromService source: String, toService destination: String)
 
     /// 使指定服务名与账户名在进程内的读取缓存失效，强制下次读取穿透到底层凭据存储。
@@ -47,6 +50,11 @@ extension SecretStorePort {
     /// 未上报删除错误的旧实现默认回退到 ``removePassword(service:account:)``。
     public func tryRemovePassword(service: String, account: String) throws {
         removePassword(service: service, account: account)
+    }
+
+    /// 未实现账户列举的旧实现默认返回空数组。
+    public func listAccounts(service _: String) throws -> [String] {
+        []
     }
 
     /// 不维护进程内读取缓存的实现默认无需执行缓存失效。
@@ -97,7 +105,14 @@ public final class InMemorySecretStore: SecretStorePort, Sendable {
         removePassword(service: service, account: account)
     }
 
-    /// 将源服务名下的全部条目迁移到目标服务名下。
+    /// 列举指定服务名下的全部账户名（去重排序）。
+    public func listAccounts(service: String) throws -> [String] {
+        storage.withLock { table in
+            Array(Set(table.keys.filter { $0.service == service }.map(\.account))).sorted()
+        }
+    }
+
+    /// 将源服务名下的全部条目迁移到目标服务名下；目标服务下该账户已存在凭据时绝不覆盖且保留源条目。
     public func moveItems(fromService source: String, toService destination: String) {
         guard source != destination else { return }
 
@@ -105,8 +120,14 @@ public final class InMemorySecretStore: SecretStorePort, Sendable {
             let moved = table.filter { $0.key.service == source }
 
             for (key, value) in moved {
+                let destinationKey = Key(service: destination, account: key.account)
+
+                if table[destinationKey] != nil {
+                    continue
+                }
+
                 table.removeValue(forKey: key)
-                table[Key(service: destination, account: key.account)] = value
+                table[destinationKey] = value
             }
         }
     }

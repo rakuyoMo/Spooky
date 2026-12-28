@@ -398,6 +398,51 @@ enum ThemeFileFingerprint {
     },
 }
 
+/// 覆盖导入确认时锁定的原目标基准，严格区分有效主题文件与无法解码的同名无效文件。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingThemeReplaceBaseline {
+    /// 目标位置当前是一个有效主题，锁定其标识、名称与补齐预设色后的展示内容基准。
+    ValidTheme {
+        /// 原目标主题标识。
+        id: String,
+
+        /// 原目标主题名称。
+        name: String,
+
+        /// 经 `displayed_with_presets` 补齐预设色后的原目标内容基准。
+        displayed: TextTheme,
+    },
+
+    /// 目标位置当前是一个无法解码的同名无效文件，锁定捕获时刻的原始字节内容。
+    InvalidFile {
+        /// 捕获时刻读取到的目标文件原始字节。
+        raw_bytes: Vec<u8>,
+    },
+}
+
+/// 两阶段导入的不可变覆盖确认凭证：绑定阶段 1 固定的待导入主题、目标路径与原目标基准。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingThemeReplace {
+    /// 阶段 1 读取并固定的待导入主题内容（不受等待确认期间外部源文件被篡改或删除影响）。
+    pub incoming: TextTheme,
+
+    /// 目标磁盘文件路径。
+    pub destination: PathBuf,
+
+    /// 捕获时刻目标路径的不可变基准。
+    pub baseline: PendingThemeReplaceBaseline,
+}
+
+/// 两阶段主题导入的阶段 1 返回结果。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThemeImportPreparation {
+    /// 无同名占用，已在目录锁内以 `create_new = true` 直接落盘。
+    Imported(TextTheme),
+
+    /// 检测到同名占用，已释放目录锁并返回绑定目标基准与固定待导入内容的确认凭证。
+    NeedsConfirmation(PendingThemeReplace),
+}
+
 /// 主题引擎内部受互斥锁保护的状态。
 struct ThemeState {
     /// 按名称自然排序的全部有效主题。
@@ -420,6 +465,12 @@ struct ThemeState {
 
     /// 是否已完成至少一次目录扫描。
     has_scanned: bool,
+
+    /// 上次目录扫描因未能取得目录锁或写回修复失败而跳过了重复项修复，下次持锁重扫须绕过指纹短路。
+    needs_locked_repair: bool,
+
+    /// `import_theme(path, false)` 登记的待确认覆盖凭证，供同路径 `import_theme(path, true)` 消费核对。
+    pending_imports: HashMap<PathBuf, PendingThemeReplace>,
 
     /// 单调递增的状态修订号，供跨 FFI 宿主判断是否需要拉取新快照。
     revision: u64,
@@ -480,6 +531,8 @@ impl ThemeEngine {
             files: HashMap::new(),
             file_fingerprints: BTreeMap::new(),
             has_scanned: false,
+            needs_locked_repair: false,
+            pending_imports: HashMap::new(),
             revision: 0,
         }));
 
@@ -531,8 +584,9 @@ impl ThemeEngine {
             });
 
             if scanned.is_err() {
+                // 未取得主题目录锁时仅执行纯只读扫描，绝不改写任何主题名称、标识或磁盘文件。
                 let mut guard = engine.state.lock().expect("theme lock poisoned");
-                engine.reload_locked(&mut guard, true);
+                engine.reload_readonly_unlocked(&mut guard);
             }
         } else {
             let mut guard = engine.state.lock().expect("theme lock poisoned");
@@ -610,7 +664,14 @@ impl ThemeEngine {
 
                 Err(_) => {
                     let mut guard = self.state.lock().expect("theme lock poisoned");
-                    self.reload_locked(&mut guard, false)
+                    guard.needs_locked_repair = true;
+
+                    // 已有内存快照时在取锁失败期间直接保留原快照，避免无锁改写磁盘或制造短暂漂移。
+                    if guard.has_scanned {
+                        false
+                    } else {
+                        self.reload_readonly_unlocked(&mut guard)
+                    }
                 }
             },
 
@@ -622,6 +683,7 @@ impl ThemeEngine {
                 guard.files.clear();
                 guard.file_fingerprints.clear();
                 guard.has_scanned = true;
+                guard.needs_locked_repair = false;
 
                 if changed {
                     guard.revision = guard.revision.wrapping_add(1);
@@ -1184,11 +1246,12 @@ impl ThemeEngine {
         }
     }
 
-    /// 导入外部主题文件到主题目录；在目录锁内先刷新最新磁盘状态再判重，未确认覆盖时强制 `create_new = true`。
-    pub fn import_theme(&self, path: &Path, replacing: bool) -> Result<TextTheme, ThemeStoreError> {
+    /// 两阶段主题导入阶段 1：读取并固定外部主题内容，在目录锁内刷新状态并判重；
+    /// 无冲突时直接以 `create_new = true` 落盘，存在重名占用时返回绑定目标路径与原基准的确认凭证。
+    pub fn prepare_import(&self, path: &Path) -> Result<ThemeImportPreparation, ThemeStoreError> {
         let bytes = fs::read(path).map_err(|_| ThemeStoreError::InvalidFile)?;
-        let mut theme = TextTheme::decode_standard(&bytes)?;
-        theme.name = theme.name.trim().to_owned();
+        let mut incoming = TextTheme::decode_standard(&bytes)?;
+        incoming.name = incoming.name.trim().to_owned();
 
         let (result, should_emit) = self.with_directory_lock(|| {
             let mut guard = self.state.lock().expect("theme lock poisoned");
@@ -1197,44 +1260,70 @@ impl ThemeEngine {
             let existing = guard
                 .themes
                 .iter()
-                .find(|item| Self::name_key(&item.name) == Self::name_key(&theme.name))
+                .find(|item| Self::name_key(&item.name) == Self::name_key(&incoming.name))
                 .cloned();
-            let standard = self.directory.join(TextTheme::file_name(&theme.name));
+            let standard = self.directory.join(TextTheme::file_name(&incoming.name));
 
-            let destination = if let Some(ref found) = existing
-                && let Some(existing_path) = guard.files.get(&found.id)
+            if let Some(found) = existing {
+                let destination = guard.files.get(&found.id).cloned().unwrap_or(standard);
+                let baseline = PendingThemeReplaceBaseline::ValidTheme {
+                    id: found.id.clone(),
+                    name: found.name.clone(),
+                    displayed: self.displayed_with_presets(&found),
+                };
+
+                return Ok((
+                    Ok(ThemeImportPreparation::NeedsConfirmation(
+                        PendingThemeReplace {
+                            incoming,
+                            destination,
+                            baseline,
+                        },
+                    )),
+                    reloaded,
+                ));
+            }
+
+            if let Some(invalid_dest) = guard
+                .invalid_files
+                .iter()
+                .find(|invalid_path| Self::same_file(invalid_path, &standard))
+                .cloned()
             {
-                existing_path.clone()
-            } else if guard
+                let raw_bytes = fs::read(&invalid_dest)?;
+                let baseline = PendingThemeReplaceBaseline::InvalidFile { raw_bytes };
+
+                return Ok((
+                    Ok(ThemeImportPreparation::NeedsConfirmation(
+                        PendingThemeReplace {
+                            incoming,
+                            destination: invalid_dest,
+                            baseline,
+                        },
+                    )),
+                    reloaded,
+                ));
+            }
+
+            let destination = if guard
                 .files
                 .values()
                 .any(|existing_path| Self::same_file(existing_path, &standard))
             {
-                let unique =
-                    Self::unique_name(&theme.name, |name| Self::is_name_in_use(&guard, name, None));
+                let unique = Self::unique_name(&incoming.name, |name| {
+                    Self::is_name_in_use(&guard, name, None)
+                });
                 self.directory.join(TextTheme::file_name(&unique))
             } else {
                 standard
             };
 
-            let occupied = existing.is_some()
-                || guard
-                    .invalid_files
-                    .iter()
-                    .any(|invalid_path| Self::same_file(invalid_path, &destination));
-
-            if occupied && !replacing {
-                return Ok((Err(ThemeStoreError::FileExists(destination)), reloaded));
+            if guard.themes.iter().any(|item| item.id == incoming.id) {
+                incoming.id = generate_uuid_v4_upper();
             }
 
-            if let Some(found) = existing {
-                theme.id = found.id;
-            } else if guard.themes.iter().any(|item| item.id == theme.id) {
-                theme.id = generate_uuid_v4_upper();
-            }
-
-            self.write_locked(&mut guard, theme.clone(), &destination, !replacing)?;
-            Ok((Ok(theme), true))
+            self.write_locked(&mut guard, incoming.clone(), &destination, true)?;
+            Ok((Ok(ThemeImportPreparation::Imported(incoming)), true))
         })?;
 
         if should_emit {
@@ -1242,6 +1331,130 @@ impl ThemeEngine {
         }
 
         result
+    }
+
+    /// 两阶段主题导入阶段 2：在目录排他锁内重读并核对原目标路径与基准未发生并发变更后，
+    /// 写入阶段 1 固定的待导入主题内容；目标已删、改名或内容偏离基准时刷新状态并返回 `Conflict`。
+    pub fn confirm_import(
+        &self,
+        pending: &PendingThemeReplace,
+    ) -> Result<TextTheme, ThemeStoreError> {
+        let (result, should_emit, sync_selection) = self.with_directory_lock(|| {
+            let mut guard = self.state.lock().expect("theme lock poisoned");
+
+            let current_bytes = match fs::read(&pending.destination) {
+                Ok(bytes) => bytes,
+
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    let _ = self.reload_locked(&mut guard, true);
+                    return Ok((Err(ThemeStoreError::Conflict), true, true));
+                }
+
+                Err(err) => return Err(ThemeStoreError::from(err)),
+            };
+
+            let _ = self.reload_locked(&mut guard, false);
+            let incoming_name_key = Self::name_key(&pending.incoming.name);
+
+            match &pending.baseline {
+                PendingThemeReplaceBaseline::ValidTheme {
+                    id,
+                    name,
+                    displayed,
+                } => {
+                    let matches_disk =
+                        TextTheme::decode_standard(&current_bytes)
+                            .ok()
+                            .is_some_and(|disk_theme| {
+                                disk_theme.id == *id
+                                    && disk_theme.name == *name
+                                    && self.displayed_with_presets(&disk_theme) == *displayed
+                            });
+                    let still_mapped = guard
+                        .files
+                        .get(id)
+                        .is_some_and(|mapped| mapped == &pending.destination);
+                    let other_occupies_name = guard.themes.iter().any(|item| {
+                        item.id != *id && Self::name_key(&item.name) == incoming_name_key
+                    });
+
+                    if !matches_disk || !still_mapped || other_occupies_name {
+                        let _ = self.reload_locked(&mut guard, true);
+                        return Ok((Err(ThemeStoreError::Conflict), true, true));
+                    }
+
+                    let mut theme = pending.incoming.clone();
+                    theme.id = id.clone();
+                    self.write_locked(&mut guard, theme.clone(), &pending.destination, false)?;
+                    Ok((Ok(theme), true, false))
+                }
+
+                PendingThemeReplaceBaseline::InvalidFile { raw_bytes } => {
+                    let bytes_match = current_bytes == *raw_bytes;
+                    let occupied_by_valid_theme = guard
+                        .themes
+                        .iter()
+                        .any(|item| Self::name_key(&item.name) == incoming_name_key)
+                        || guard
+                            .files
+                            .values()
+                            .any(|mapped| Self::same_file(mapped, &pending.destination));
+
+                    if !bytes_match || occupied_by_valid_theme {
+                        let _ = self.reload_locked(&mut guard, true);
+                        return Ok((Err(ThemeStoreError::Conflict), true, true));
+                    }
+
+                    let mut theme = pending.incoming.clone();
+
+                    if guard.themes.iter().any(|item| item.id == theme.id) {
+                        theme.id = generate_uuid_v4_upper();
+                    }
+
+                    self.write_locked(&mut guard, theme.clone(), &pending.destination, false)?;
+                    Ok((Ok(theme), true, false))
+                }
+            }
+        })?;
+
+        if sync_selection {
+            self.sync_selection_from_persistence();
+        }
+
+        if should_emit {
+            self.emit_changed();
+        }
+
+        result
+    }
+
+    /// 导入外部主题文件到主题目录；`replacing = false` 遇重名时登记覆盖基准并返回 `FileExists`，
+    /// `replacing = true` 必须消费并校验此前登记的基准，无基准或目标已变更时刷新状态并返回 `Conflict`。
+    pub fn import_theme(&self, path: &Path, replacing: bool) -> Result<TextTheme, ThemeStoreError> {
+        if !replacing {
+            return match self.prepare_import(path)? {
+                ThemeImportPreparation::Imported(theme) => Ok(theme),
+
+                ThemeImportPreparation::NeedsConfirmation(pending) => {
+                    let destination = pending.destination.clone();
+                    let mut guard = self.state.lock().expect("theme lock poisoned");
+                    guard.pending_imports.insert(path.to_path_buf(), pending);
+                    Err(ThemeStoreError::FileExists(destination))
+                }
+            };
+        }
+
+        let pending = {
+            let mut guard = self.state.lock().expect("theme lock poisoned");
+            guard.pending_imports.remove(path)
+        };
+
+        let Some(pending) = pending else {
+            let _ = self.reload();
+            return Err(ThemeStoreError::Conflict);
+        };
+
+        self.confirm_import(&pending)
     }
 
     /// 仅在内存中为缺少 `modified` 色的预设主题补齐当前预设值，不写回磁盘文件。
@@ -1295,6 +1508,7 @@ impl ThemeEngine {
                 guard.files.clear();
                 guard.file_fingerprints.clear();
                 guard.has_scanned = true;
+                guard.needs_locked_repair = false;
 
                 if changed {
                     guard.revision = guard.revision.wrapping_add(1);
@@ -1327,7 +1541,11 @@ impl ThemeEngine {
             }
         }
 
-        if !force && guard.has_scanned && guard.file_fingerprints == current_fingerprints {
+        if !force
+            && !guard.needs_locked_repair
+            && guard.has_scanned
+            && guard.file_fingerprints == current_fingerprints
+        {
             return false;
         }
 
@@ -1359,6 +1577,7 @@ impl ThemeEngine {
         let mut loaded_names: HashSet<String> = HashSet::new();
         let mut loaded_files: HashMap<String, PathBuf> = HashMap::new();
         let mut loaded: Vec<TextTheme> = Vec::new();
+        let mut all_repairs_succeeded = true;
 
         for (path, original) in candidates {
             let mut theme = original.clone();
@@ -1384,6 +1603,7 @@ impl ThemeEngine {
                     .is_ok();
 
                 if !write_ok {
+                    all_repairs_succeeded = false;
                     invalid.push(path);
                     continue;
                 }
@@ -1407,6 +1627,94 @@ impl ThemeEngine {
         guard.invalid_files = invalid;
         guard.file_fingerprints = current_fingerprints;
         guard.has_scanned = true;
+        guard.needs_locked_repair = !all_repairs_succeeded;
+
+        if changed {
+            guard.revision = guard.revision.wrapping_add(1);
+        }
+
+        changed
+    }
+
+    /// 主题目录取锁失败时的纯只读扫描：解码现有文件填充初始内存快照，绝不改写名称、标识或任何磁盘文件。
+    fn reload_readonly_unlocked(&self, guard: &mut ThemeState) -> bool {
+        let mut urls = Vec::new();
+        let mut current_fingerprints = BTreeMap::new();
+
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(_) => {
+                guard.needs_locked_repair = true;
+                return false;
+            }
+        };
+
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+
+            if name_str.starts_with('.') {
+                continue;
+            }
+
+            let path = entry.path();
+
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(TextTheme::FILE_EXTENSION))
+            {
+                current_fingerprints.insert(path.clone(), Self::file_fingerprint(&path));
+                urls.push(path);
+            }
+        }
+
+        urls.sort_by(|left, right| {
+            natural_cmp(&Self::file_name_str(left), &Self::file_name_str(right))
+        });
+
+        let mut invalid = Vec::new();
+        let mut candidates = Vec::new();
+
+        for path in urls {
+            let decoded = fs::read(&path)
+                .ok()
+                .and_then(|bytes| TextTheme::decode_standard(&bytes).ok());
+
+            if let Some(theme) = decoded {
+                candidates.push((path, theme));
+            } else {
+                invalid.push(path);
+            }
+        }
+
+        candidates.sort_by_key(|(path, theme)| Self::reload_priority(guard, theme, path));
+
+        let mut loaded_files: HashMap<String, PathBuf> = HashMap::new();
+        let mut loaded: Vec<TextTheme> = Vec::new();
+
+        // 同 ID 候选仅按优先级保留首项避免 `files` 索引碰撞，既不伪造新 ID 也不改写任何磁盘文件。
+        for (path, theme) in candidates {
+            if loaded_files.contains_key(&theme.id) {
+                continue;
+            }
+
+            loaded_files.insert(theme.id.clone(), path);
+            loaded.push(theme);
+        }
+
+        Self::sort_themes(&mut loaded);
+        invalid.sort_by(|left, right| {
+            natural_cmp(&Self::file_name_str(left), &Self::file_name_str(right))
+        });
+
+        let changed = guard.themes != loaded || guard.invalid_files != invalid;
+        guard.files = loaded_files;
+        guard.themes = loaded;
+        guard.invalid_files = invalid;
+        guard.file_fingerprints = current_fingerprints;
+        guard.has_scanned = true;
+        guard.needs_locked_repair = true;
 
         if changed {
             guard.revision = guard.revision.wrapping_add(1);

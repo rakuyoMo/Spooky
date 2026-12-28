@@ -313,9 +313,25 @@ impl FfiFilePersistence {
         self.inner.has_pending_conflict(&key)
     }
 
+    /// 返回 `hostingAssociations` 队列中指定 `remote_url` 当前是否挂起着不可自动合并的重放冲突。
+    pub fn has_pending_association_conflict_for_remote(&self, remote_url: String) -> bool {
+        self.inner
+            .has_pending_association_conflict_for_remote(&remote_url)
+    }
+
     /// 显式放弃指定持久化键挂起的待补偿操作与冲突记录，以便重新同步最新磁盘状态。
     pub fn clear_pending_for_key(&self, key: String) {
         self.inner.clear_pending_for_key(&key);
+    }
+
+    /// 仅移除 `hostingAssociations` 待写队列中属于 `remote_url` 的挂起操作与冲突记录，保留其他远端待写项。
+    pub fn clear_pending_association_for_remote(&self, remote_url: String) {
+        self.inner.clear_pending_association_for_remote(&remote_url);
+    }
+
+    /// 当磁盘分桶可读时，仅清理 `hostingAssociations` 队列中冲突或已幂等落盘的操作，保留其他无冲突远端待写项。
+    pub fn clear_conflicted_associations(&self) {
+        self.inner.clear_conflicted_associations();
     }
 
     /// 放弃挂起的重置 / 清空操作，并从当前实际磁盘重新加载受影响分桶，避免取消后被后续常规写入意外延迟触发。

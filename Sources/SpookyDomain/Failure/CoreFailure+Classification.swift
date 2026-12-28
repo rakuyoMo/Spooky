@@ -49,6 +49,9 @@ extension CoreFailure {
         case let collection as StorageCollectionError:
             return classify(collection)
 
+        case let association as PullRequestAssociationError:
+            return classify(association)
+
         case let bookmark as BookmarkMutationError:
             return classify(bookmark)
 
@@ -357,6 +360,9 @@ extension CoreFailure {
                 diagnostic: keychainDiagnostic(keychain)
             )
 
+        case .conflict:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.conflict))
+
         case .corruptedStorage:
             CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
 
@@ -373,6 +379,23 @@ extension CoreFailure {
 
         case .conflict:
             CoreFailureClassification(kind: .environment, reason: .persistence(.conflict))
+
+        case .writeFailed:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))
+        }
+    }
+
+    /// 归类远端手动关联持久化与账号有效性错误。
+    private static func classify(_ error: PullRequestAssociationError) -> CoreFailureClassification {
+        switch error {
+        case .corruptedData:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.corruptedData))
+
+        case .staleBaseline, .replayConflict:
+            CoreFailureClassification(kind: .environment, reason: .persistence(.conflict))
+
+        case .invalidAccount:
+            CoreFailureClassification(kind: .repository, reason: .persistence(.invalidAssociationAccount))
 
         case .writeFailed:
             CoreFailureClassification(kind: .environment, reason: .persistence(.writeFailed))

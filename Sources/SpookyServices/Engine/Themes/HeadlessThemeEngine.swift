@@ -2,6 +2,40 @@ import Foundation
 import SpookyCoreBindings
 import SpookyDomain
 
+// MARK: - PendingThemeReplace
+
+/// 两阶段主题导入的不可变覆盖确认凭证：绑定阶段 1 固定的待导入主题、目标路径与原目标基准。
+public struct PendingThemeReplace: Equatable, Sendable {
+    /// 阶段 1 捕获的目标文件不可变基准。
+    public enum Baseline: Equatable, Sendable {
+        /// 目标位置当前是有效主题，锁定标识、名称与补齐预设色后的展示内容。
+        case validTheme(id: String, name: String, displayed: TextTheme)
+
+        /// 目标位置当前是无法解码的同名无效文件，锁定原始字节。
+        case invalidFile(rawBytes: Data)
+    }
+
+    /// 阶段 1 读取并固定的待导入主题内容。
+    public let incoming: TextTheme
+
+    /// 目标磁盘文件 URL。
+    public let destination: URL
+
+    /// 捕获时刻的目标文件不可变基准。
+    public let baseline: Baseline
+}
+
+// MARK: - ThemeImportPreparation
+
+/// 两阶段主题导入的阶段 1 返回结果。
+public enum ThemeImportPreparation: Equatable, Sendable {
+    /// 无同名占用，已在目录锁内直接落盘。
+    case imported(TextTheme)
+
+    /// 存在同名占用，需向用户展示确认弹窗并在确认后提交该凭证。
+    case needsConfirmation(PendingThemeReplace)
+}
+
 // MARK: - HeadlessThemeEngine
 
 /// 文本区主题与外观选择无头引擎：薄转发至 Rust ``FfiThemeEngine``。
@@ -210,6 +244,25 @@ public final class HeadlessThemeEngine {
         return EngineFFI.fromFFI(imported)
     }
 
+    /// 两阶段主题导入阶段 1：读取并固定待导入主题，无冲突直接落盘，存在重名占用时返回确认凭证。
+    public func prepareImport(at url: URL) throws -> ThemeImportPreparation {
+        let prepared = try performThrowingMutation {
+            try ffi.prepareImport(path: url.path)
+        }
+
+        return Self.fromFFI(prepared)
+    }
+
+    /// 两阶段主题导入阶段 2：在目录锁内核对原目标路径与基准未变更后，写入阶段 1 固定的待导入主题。
+    @discardableResult
+    public func confirmImport(_ pending: PendingThemeReplace) throws -> TextTheme {
+        let imported = try performThrowingMutation {
+            try ffi.confirmImport(pending: Self.toFFI(pending))
+        }
+
+        return EngineFFI.fromFFI(imported)
+    }
+
     /// 在内存中补齐预设主题缺失的 `modified` 色并返回展示用主题。
     public func displayed(_ theme: TextTheme) -> TextTheme {
         EngineFFI.fromFFI(ffi.displayed(theme: EngineFFI.toFFI(theme)))
@@ -270,5 +323,53 @@ public final class HeadlessThemeEngine {
         lightThemeID = ffi.lightThemeId()
         darkThemeID = ffi.darkThemeId()
         // swiftformat:enable acronyms
+    }
+}
+
+// MARK: - FFI Conversion
+
+extension HeadlessThemeEngine {
+    /// 将 FFI 两阶段导入结果转为领域层 `ThemeImportPreparation`。
+    private static func fromFFI(_ prepared: FfiThemeImportPreparation) -> ThemeImportPreparation {
+        switch prepared {
+        case .imported(let theme):
+            return .imported(EngineFFI.fromFFI(theme))
+
+        case .needsConfirmation(let pending):
+            let baseline: PendingThemeReplace.Baseline =
+                switch pending.baseline {
+                case .validTheme(let id, let name, let displayed):
+                    .validTheme(id: id, name: name, displayed: EngineFFI.fromFFI(displayed))
+
+                case .invalidFile(let rawBytes):
+                    .invalidFile(rawBytes: rawBytes)
+                }
+
+            return .needsConfirmation(
+                PendingThemeReplace(
+                    incoming: EngineFFI.fromFFI(pending.incoming),
+                    destination: URL(fileURLWithPath: pending.destination),
+                    baseline: baseline
+                )
+            )
+        }
+    }
+
+    /// 将 Swift 确认凭证转为 FFI `FfiPendingThemeReplace`。
+    private static func toFFI(_ pending: PendingThemeReplace) -> FfiPendingThemeReplace {
+        let baseline: FfiPendingThemeReplaceBaseline =
+            switch pending.baseline {
+            case .validTheme(let id, let name, let displayed):
+                .validTheme(id: id, name: name, displayed: EngineFFI.toFFI(displayed))
+
+            case .invalidFile(let rawBytes):
+                .invalidFile(rawBytes: rawBytes)
+            }
+
+        return FfiPendingThemeReplace(
+            incoming: EngineFFI.toFFI(pending.incoming),
+            destination: pending.destination.path,
+            baseline: baseline
+        )
     }
 }

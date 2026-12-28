@@ -236,31 +236,19 @@ extension RepositorySession {
             )
             : nil
 
+        // 冻结修补模式入队时的目标 HEAD，防止前序排队操作移动 HEAD 后误修补其他提交。
+        let expectedAmendHead = amend ? status?.branch.oid : nil
+
+        let requestOptions = (amend: amend, signOff: signOff, skipHooks: skipHooks)
         let action: (_ allowEmpty: Bool) -> Void = { [weak self] allowEmpty in
-            guard let self, generation == request, canWrite else { return }
+            guard let self, generation == request, canWrite, !isCommitting else { return }
 
-            // 提交被接受就进入提交中状态，排队期间同样锁住提交区；在队列里取消或轮到时没有执行时恢复，草稿不变
-            beginCommitProgress()
-
-            performGit(
-                { runner, _ in
-                    try await WorkingCopyOperations(runner: runner)
-                        .commit(
-                            subject: message.subject,
-                            body: message.body,
-                            amend: amend,
-                            signOff: signOff,
-                            skipHooks: skipHooks,
-                            allowEmpty: allowEmpty
-                        )
-                },
-                operation: amend ? .workingCopy(.amend) : .workingCopy(.commit),
-                recordsActivity: false,
-                undo: .reversible,
-                success: { [weak self] in self?.finishSuccessfulCommit(restoring: draft) },
-                available: { $0.canCommit },
-                withdrawn: { [weak self] in self?.endCommitProgress() },
-                started: { [weak self] in self?.endCommitProgressAfterWriting() }
+            enqueueCommit(
+                message: message,
+                options: requestOptions,
+                allowEmpty: allowEmpty,
+                expectedAmendHead: expectedAmendHead,
+                restoring: draft
             )
         }
 
@@ -276,6 +264,51 @@ extension RepositorySession {
             guard let self, generation == request else { return }
 
             finishOperation("abort")
+        }
+    }
+
+    /// 分配本次提交尝试标识并将提交操作交由仓库写队列执行或排队，按 `attemptID` 隔离状态回调。
+    private func enqueueCommit(
+        message: (subject: String, body: String),
+        options: (amend: Bool, signOff: Bool, skipHooks: Bool),
+        allowEmpty: Bool,
+        expectedAmendHead: String?,
+        restoring draft: (subject: String, body: String)?
+    ) {
+        // 提交被接受就进入提交中状态，排队期间同样锁住提交区；取消或跳过时仅按本次尝试标识恢复，草稿不变。
+        let attemptID = beginCommitProgress()
+
+        let accepted = performGit(
+            { runner, _ in
+                try await WorkingCopyOperations(runner: runner)
+                    .commit(
+                        subject: message.subject,
+                        body: message.body,
+                        amend: options.amend,
+                        signOff: options.signOff,
+                        skipHooks: options.skipHooks,
+                        allowEmpty: allowEmpty
+                    )
+            },
+            operation: options.amend ? .workingCopy(.amend) : .workingCopy(.commit),
+            recordsActivity: false,
+            undo: .reversible,
+            success: { [weak self] in self?.finishSuccessfulCommit(restoring: draft) },
+            available: {
+                $0.canExecuteQueuedCommit(
+                    attemptID: attemptID,
+                    subject: message.subject,
+                    amend: options.amend,
+                    allowEmpty: allowEmpty,
+                    expectedAmendHead: expectedAmendHead
+                )
+            },
+            withdrawn: { [weak self] in self?.endCommitProgress(attemptID: attemptID) },
+            started: { [weak self] in self?.endCommitProgressAfterWriting(attemptID: attemptID) }
+        )
+
+        if !accepted {
+            endCommitProgress(attemptID: attemptID)
         }
     }
 

@@ -5,7 +5,13 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::engine::hosting_accounts::{HostingAccountsEngine, PendingCredentialRemoval};
+use crate::engine::credentials::{PullRequestAssociations, is_valid_associations_bytes};
+use crate::engine::host_aliases::{
+    HostAliasMigrationsClearOutcome, HostAliasRecordsEngine, clear_host_alias_migrations_on_disk,
+};
+use crate::engine::hosting_accounts::{
+    HostingAccountsEngine, PendingCredentialRemoval, is_valid_persisted_accounts_bytes,
+};
 
 use super::bucket_writes::{
     bucket_has_pending_queues, clear_bucket_pending_after_authorized_clear,
@@ -75,6 +81,12 @@ impl FilePersistence {
             }
 
             if !keeping_data && self.is_pending_archive_clear_conflicted_locked(&mut guard) {
+                any_conflicted = true;
+            }
+
+            if !keeping_data
+                && self.is_pending_host_alias_migrations_clear_conflicted_locked(&mut guard)
+            {
                 any_conflicted = true;
             }
 
@@ -240,6 +252,34 @@ impl FilePersistence {
                     && only_deferred_pending_clears
                     && guard.pending_archive_clear.is_none()
                 {
+                    self.flush_pending_host_alias_migrations_clear_locked(&mut guard);
+
+                    match guard.pending_host_alias_migrations_clear {
+                        None => {}
+
+                        Some(
+                            PendingClearBaseline::Conflicted | PendingClearBaseline::Unverifiable,
+                        ) => {
+                            guard.pending_host_alias_migrations_clear =
+                                Some(PendingClearBaseline::Conflicted);
+                            any_conflicted = true;
+                        }
+
+                        Some(
+                            PendingClearBaseline::ConfirmedAbsent
+                            | PendingClearBaseline::MatchingBaseline { .. },
+                        ) => {
+                            any_transient_failure = true;
+                        }
+                    }
+                }
+
+                if !any_conflicted
+                    && !any_transient_failure
+                    && only_deferred_pending_clears
+                    && guard.pending_archive_clear.is_none()
+                    && guard.pending_host_alias_migrations_clear.is_none()
+                {
                     self.flush_pending_migration_marker_locked(&mut guard, &deferred_unchanged_set);
 
                     if guard.pending_migration_marker_write {
@@ -368,6 +408,52 @@ impl FilePersistence {
         false
     }
 
+    /// 只读预检挂起的主机别名迁移锚点清理基准是否已偏离磁盘现况（出现并发改写或不可核实时转 `Conflicted` 并返回 `true`）。
+    pub(super) fn is_pending_host_alias_migrations_clear_conflicted_locked(
+        &self,
+        guard: &mut FilePersistenceState,
+    ) -> bool {
+        let Some(pending) = guard.pending_host_alias_migrations_clear.clone() else {
+            return false;
+        };
+
+        let path = self
+            .application_support_dir
+            .join(HostAliasRecordsEngine::MIGRATIONS_FILE_NAME);
+
+        let conflicted = match pending {
+            PendingClearBaseline::Conflicted => true,
+
+            PendingClearBaseline::Unverifiable => true,
+
+            PendingClearBaseline::ConfirmedAbsent => !matches!(
+                read_consistent_file_snapshot(&path),
+                ConsistentFileSnapshot::Missing
+            ),
+
+            PendingClearBaseline::MatchingBaseline { stamp, raw_bytes } => {
+                match read_consistent_file_snapshot(&path) {
+                    ConsistentFileSnapshot::Missing => false,
+
+                    ConsistentFileSnapshot::Verified {
+                        stamp: cur_stamp,
+                        bytes: cur_bytes,
+                    } if cur_stamp == stamp && cur_bytes == raw_bytes => false,
+
+                    ConsistentFileSnapshot::Verified { .. }
+                    | ConsistentFileSnapshot::Unstable { .. }
+                    | ConsistentFileSnapshot::IoError(_) => true,
+                }
+            }
+        };
+
+        if conflicted {
+            guard.pending_host_alias_migrations_clear = Some(PendingClearBaseline::Conflicted);
+        }
+
+        conflicted
+    }
+
     /// 放弃因锁占用、文件阻塞或并发冲突而挂起的重置 / 清空操作，并从当前实际磁盘重新加载受影响分桶到内存，
     /// 按三阶段时间线隔离合并恢复清理前已排队的操作（严格保留原基准）与清理挂起期间的新写入（基于清理发起时刻磁盘快照修正基准），
     /// 对照当前真实磁盘状态精确检验冲突，尝试非强制落盘等待期产生的新写入，并同步通知存活的分桶结算观察者。
@@ -441,6 +527,7 @@ impl FilePersistence {
             }
 
             guard.pending_archive_clear = None;
+            guard.pending_host_alias_migrations_clear = None;
             guard.pending_migration_marker_write = false;
             guard.pending_reset_partially_completed = false;
             guard.pending_clear_all_partially_completed = false;
@@ -947,6 +1034,35 @@ impl FilePersistence {
                 all_ok = false;
             }
 
+            let mut deferred_host_alias_clear: Option<PendingClearBaseline> = None;
+
+            match clear_host_alias_migrations_on_disk(&self.application_support_dir) {
+                HostAliasMigrationsClearOutcome::Removed
+                | HostAliasMigrationsClearOutcome::PreservedModified => {
+                    did_modify_disk = true;
+                    guard.pending_host_alias_migrations_clear = None;
+                }
+
+                HostAliasMigrationsClearOutcome::NotFound => {
+                    guard.pending_host_alias_migrations_clear = None;
+                    deferred_host_alias_clear = Some(PendingClearBaseline::ConfirmedAbsent);
+                }
+
+                HostAliasMigrationsClearOutcome::PreservedUnchanged => {
+                    guard.pending_host_alias_migrations_clear = None;
+                    deferred_host_alias_clear = Some(capture_host_alias_migrations_clear_baseline(
+                        &self.application_support_dir,
+                    ));
+                }
+
+                HostAliasMigrationsClearOutcome::Failed => {
+                    guard.pending_host_alias_migrations_clear = Some(
+                        capture_host_alias_migrations_clear_baseline(&self.application_support_dir),
+                    );
+                    all_ok = false;
+                }
+            }
+
             // 全部清理完毕后若尚未落盘迁移标记，同步写出 `migration.json`；否则记录待补偿写出标志，阻断重启后旧源复活。
             let needs_marker_write = guard.completed_migration_version < MIGRATION_VERSION
                 && !guard.migration_marker_unreadable;
@@ -1000,6 +1116,12 @@ impl FilePersistence {
                     guard.pending_bucket_clears.insert(bucket, pending_clear);
                 }
 
+                if guard.pending_host_alias_migrations_clear.is_none()
+                    && let Some(deferred_baseline) = deferred_host_alias_clear
+                {
+                    guard.pending_host_alias_migrations_clear = Some(deferred_baseline);
+                }
+
                 // 清理尚未彻底落盘：保留 `.migration-pending.json` 原有屏蔽记录与 `legacy_fallback`，
                 // 并把本次已在磁盘实际删除及队列中待落盘的分桶写入分桶级屏蔽，防止取消或重启后已删分桶从旧源复活。
                 if guard.completed_migration_version == 0 {
@@ -1048,6 +1170,8 @@ impl FilePersistence {
                     .collect();
                 let archive_baseline =
                     capture_archive_clear_baseline(&self.application_support_dir);
+                let host_alias_baseline =
+                    capture_host_alias_migrations_clear_baseline(&self.application_support_dir);
 
                 let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
@@ -1076,6 +1200,7 @@ impl FilePersistence {
                 }
 
                 guard.pending_archive_clear = Some(archive_baseline);
+                guard.pending_host_alias_migrations_clear = Some(host_alias_baseline);
 
                 if guard.completed_migration_version < MIGRATION_VERSION
                     && !guard.migration_marker_unreadable
@@ -1175,7 +1300,36 @@ impl FilePersistence {
         }
     }
 
-    /// 在全部挂起分桶清空（允许仅剩尚未最终结算的未改动磁盘分桶）与归档清空完成后，补偿写出尚未落盘的 `migration.json`。
+    /// 核对并尝试协同清理挂起的 `host-alias-migrations.json` 进度锚点；若发现并发偏离或不可核实则转 `Conflicted` 绝不误删。
+    pub(super) fn flush_pending_host_alias_migrations_clear_locked(
+        &self,
+        guard: &mut FilePersistenceState,
+    ) {
+        if guard.pending_host_alias_migrations_clear.is_none() {
+            return;
+        }
+
+        if self.is_pending_host_alias_migrations_clear_conflicted_locked(guard) {
+            return;
+        }
+
+        match clear_host_alias_migrations_on_disk(&self.application_support_dir) {
+            HostAliasMigrationsClearOutcome::Removed
+            | HostAliasMigrationsClearOutcome::PreservedModified => {
+                guard.pending_clear_all_partially_completed = true;
+                guard.pending_host_alias_migrations_clear = None;
+            }
+
+            HostAliasMigrationsClearOutcome::NotFound
+            | HostAliasMigrationsClearOutcome::PreservedUnchanged => {
+                guard.pending_host_alias_migrations_clear = None;
+            }
+
+            HostAliasMigrationsClearOutcome::Failed => {}
+        }
+    }
+
+    /// 在全部挂起分桶清空（允许仅剩尚未最终结算的未改动磁盘分桶）、归档与迁移锚点清空完成后，补偿写出尚未落盘的 `migration.json`。
     pub(super) fn flush_pending_migration_marker_locked(
         &self,
         guard: &mut FilePersistenceState,
@@ -1189,6 +1343,7 @@ impl FilePersistence {
         if !guard.pending_migration_marker_write
             || has_blocking_bucket_clear
             || guard.pending_archive_clear.is_some()
+            || guard.pending_host_alias_migrations_clear.is_some()
         {
             return;
         }
@@ -1229,8 +1384,8 @@ impl FilePersistence {
     }
 
     /// 在全量清空或经授权重试清空时清理单个分桶磁盘文件：
-    /// 对 `StorageBucket::HostingAccounts` 一致性读取并保留合法、非空的 `hostingPendingCredentialRemovals` 墓碑（不含任何令牌秘密），
-    /// 仅移除账号与关联等其他键；无非空墓碑或其他分桶则照常物理删除磁盘文件。
+    /// 对 `StorageBucket::HostingAccounts` 执行无盲删回退的四态显式核查（文件缺失 / 无法核实 / 确认无待清理墓碑 / 存在有效墓碑）；
+    /// 其他分桶照常物理删除磁盘文件。
     pub(super) fn clear_bucket_on_disk_for_clear_all_locked(
         &self,
         guard: &mut FilePersistenceState,
@@ -1238,11 +1393,8 @@ impl FilePersistence {
     ) -> ClearBucketOutcome {
         let path = self.bucket_path_ref(bucket);
 
-        if bucket == StorageBucket::HostingAccounts
-            && let Some(outcome) =
-                self.try_clear_hosting_accounts_preserving_tombstones_locked(guard, path)
-        {
-            return outcome;
+        if bucket == StorageBucket::HostingAccounts {
+            return self.clear_hosting_accounts_on_disk_locked(guard, path);
         }
 
         match remove_file_with_outcome(path) {
@@ -1261,65 +1413,143 @@ impl FilePersistence {
         }
     }
 
-    /// 若 `hosting-accounts.json` 可读且包含合法、非空的 `hostingPendingCredentialRemovals` 墓碑数组，
-    /// 仅保留该墓碑单键并按需原子写回；否则返回 `None` 交由常规文件删除路径处理。
-    pub(super) fn try_clear_hosting_accounts_preserving_tombstones_locked(
+    /// 对 `hosting-accounts.json` 执行无盲删回退的四态核查与清理：
+    /// - 文件缺失 → `NotFound`；
+    /// - 不可读、快照不稳定、外层解码失败或任一业务键内层载荷损坏 → 保护原文件绝不删除并上报诊断，返回 `Failed`；
+    /// - 已确认全部键合法且无待清理墓碑 → 安全物理删除整文件；
+    /// - 存在有效非空墓碑 → 仅保留规范化 `{ id, instance, username }` 单键（不含任何秘密）。
+    pub(super) fn clear_hosting_accounts_on_disk_locked(
         &self,
         guard: &mut FilePersistenceState,
         path: &Path,
-    ) -> Option<ClearBucketOutcome> {
+    ) -> ClearBucketOutcome {
         let (bytes, snapshot_stamp) = match read_consistent_file_snapshot(path) {
+            ConsistentFileSnapshot::Missing => return ClearBucketOutcome::NotFound,
+
             ConsistentFileSnapshot::Verified { bytes, stamp } => {
                 (bytes, CachedBucketStamp::Present(stamp))
             }
 
-            ConsistentFileSnapshot::Unstable { bytes } => (bytes, CachedBucketStamp::Invalidated),
+            ConsistentFileSnapshot::Unstable { .. } => {
+                emit_read_failure("unstable_snapshot", path);
+                guard
+                    .unreadable_buckets
+                    .insert(StorageBucket::HostingAccounts);
+                guard.set_bucket_stamp(
+                    StorageBucket::HostingAccounts,
+                    CachedBucketStamp::Invalidated,
+                );
+                return ClearBucketOutcome::Failed;
+            }
 
-            ConsistentFileSnapshot::Missing | ConsistentFileSnapshot::IoError(_) => return None,
+            ConsistentFileSnapshot::IoError(reason) => {
+                emit_read_failure(&reason, path);
+                guard
+                    .unreadable_buckets
+                    .insert(StorageBucket::HostingAccounts);
+                guard.set_bucket_stamp(
+                    StorageBucket::HostingAccounts,
+                    CachedBucketStamp::Invalidated,
+                );
+                return ClearBucketOutcome::Failed;
+            }
         };
 
-        let entries = decode_bucket_memory(&bytes).ok()?;
-        let (tombstone_val, already_exact) =
-            extract_non_empty_pending_credential_removals(&entries)?;
+        let entries = match decode_bucket_memory(&bytes) {
+            Ok(entries) => entries,
 
-        let mut preserved = BTreeMap::new();
-        preserved.insert(
-            HostingAccountsEngine::PENDING_REMOVALS_KEY.to_owned(),
-            tombstone_val,
-        );
+            Err(err) => {
+                emit_read_failure(&err.safe_reason(), path);
+                guard
+                    .unreadable_buckets
+                    .insert(StorageBucket::HostingAccounts);
+                guard.set_bucket_stamp(
+                    StorageBucket::HostingAccounts,
+                    CachedBucketStamp::Invalidated,
+                );
+                return ClearBucketOutcome::Failed;
+            }
+        };
 
-        if already_exact {
-            // 磁盘墓碑已完全一致时绝不提前覆写内存视图、指纹与代次，直接复用本次快照指纹留待整次操作收敛成功后再统一提交。
-            return Some(ClearBucketOutcome::PreservedUnchanged {
-                entries: preserved,
-                stamp: snapshot_stamp,
-            });
+        match inspect_hosting_accounts_bucket_for_clear(&entries) {
+            HostingAccountsClearInspection::Unverifiable(reason) => {
+                emit_read_failure(reason, path);
+                guard
+                    .unreadable_buckets
+                    .insert(StorageBucket::HostingAccounts);
+                guard.set_bucket_stamp(
+                    StorageBucket::HostingAccounts,
+                    CachedBucketStamp::Invalidated,
+                );
+                ClearBucketOutcome::Failed
+            }
+
+            HostingAccountsClearInspection::ConfirmedNoTombstones => {
+                match remove_file_with_outcome(path) {
+                    RemoveFileOutcome::Removed => {
+                        guard.buckets.remove(&StorageBucket::HostingAccounts);
+                        guard
+                            .unreadable_buckets
+                            .remove(&StorageBucket::HostingAccounts);
+                        guard.set_bucket_stamp(
+                            StorageBucket::HostingAccounts,
+                            CachedBucketStamp::Missing,
+                        );
+                        guard.bump_bucket_epoch(StorageBucket::HostingAccounts);
+                        ClearBucketOutcome::Removed
+                    }
+
+                    RemoveFileOutcome::NotFound => ClearBucketOutcome::NotFound,
+
+                    RemoveFileOutcome::Failed => ClearBucketOutcome::Failed,
+                }
+            }
+
+            HostingAccountsClearInspection::PreserveTombstones {
+                canonical_value,
+                already_exact,
+            } => {
+                let mut preserved = BTreeMap::new();
+                preserved.insert(
+                    HostingAccountsEngine::PENDING_REMOVALS_KEY.to_owned(),
+                    canonical_value,
+                );
+
+                if already_exact {
+                    // 磁盘墓碑已完全一致时绝不提前覆写内存视图、指纹与代次，直接复用本次快照指纹留待整次操作收敛成功后再统一提交。
+                    return ClearBucketOutcome::PreservedUnchanged {
+                        entries: preserved,
+                        stamp: snapshot_stamp,
+                    };
+                }
+
+                if let Err(reason) = write_bucket_entries(path, &preserved) {
+                    emit_write_failure(&reason, path);
+                    return ClearBucketOutcome::Failed;
+                }
+
+                guard
+                    .buckets
+                    .insert(StorageBucket::HostingAccounts, preserved);
+                guard
+                    .unreadable_buckets
+                    .remove(&StorageBucket::HostingAccounts);
+                guard.set_bucket_stamp(
+                    StorageBucket::HostingAccounts,
+                    CachedBucketStamp::from_disk_stamp(read_file_stamp(path)),
+                );
+                guard.bump_bucket_epoch(StorageBucket::HostingAccounts);
+                ClearBucketOutcome::PreservedModified
+            }
         }
-
-        if let Err(reason) = write_bucket_entries(path, &preserved) {
-            emit_write_failure(&reason, path);
-            return Some(ClearBucketOutcome::Failed);
-        }
-
-        guard
-            .buckets
-            .insert(StorageBucket::HostingAccounts, preserved);
-        guard
-            .unreadable_buckets
-            .remove(&StorageBucket::HostingAccounts);
-        guard.set_bucket_stamp(
-            StorageBucket::HostingAccounts,
-            CachedBucketStamp::from_disk_stamp(read_file_stamp(path)),
-        );
-        guard.bump_bucket_epoch(StorageBucket::HostingAccounts);
-        Some(ClearBucketOutcome::PreservedModified)
     }
 
-    /// 当挂起的 `clear_all()` 全部目标分桶、归档与迁移标记彻底清理完毕时，永久解绑 `legacy_fallback` 并移除 `.migration-pending.json`。
+    /// 当挂起的 `clear_all()` 全部目标分桶、归档、主机别名迁移锚点与迁移标记彻底清理完毕时，永久解绑 `legacy_fallback` 并移除 `.migration-pending.json`。
     pub(super) fn finalize_completed_clear_all_locked(&self, guard: &mut FilePersistenceState) {
         if guard.legacy_all_suppressed
             && guard.pending_bucket_clears.is_empty()
             && guard.pending_archive_clear.is_none()
+            && guard.pending_host_alias_migrations_clear.is_none()
             && !guard.pending_migration_marker_write
         {
             guard.legacy_fallback = None;
@@ -1427,28 +1657,90 @@ impl FilePersistence {
     }
 }
 
-/// 从 `HostingAccounts` 分桶映射中提取合法、非空的 `hostingPendingCredentialRemovals` 墓碑（仅含 `{ id, instance, username }`，绝无令牌秘密）；
-/// 返回 `(规范化后的内存值, 磁盘原本是否已仅含完全相同的该单键)`。
-pub(super) fn extract_non_empty_pending_credential_removals(
+/// 对 `StorageBucket::HostingAccounts` 分桶内容进行清理前逐键校验的结果分类。
+enum HostingAccountsClearInspection {
+    /// 任一已知业务键缺失有效字节载荷、内层模型解码失败或墓碑字段非法，拒绝删除或改写原文件。
+    Unverifiable(&'static str),
+
+    /// 分桶全部业务键合法，且已确切核实不存在待清理凭据墓碑，允许物理删除整文件。
+    ConfirmedNoTombstones,
+
+    /// 分桶全部业务键合法，且存在非空有效待清理凭据墓碑，仅保留规范化单键。
+    PreserveTombstones {
+        /// 规范化后的墓碑单键内存值。
+        canonical_value: MemoryValue,
+
+        /// 磁盘原文件是否已仅包含完全相同的规范化单键。
+        already_exact: bool,
+    },
+}
+
+/// 逐键核验 `StorageBucket::HostingAccounts` 的内层业务载荷，严禁因外层 `"jsonData"` 合法而漏判内层结构损坏。
+fn inspect_hosting_accounts_bucket_for_clear(
     entries: &BTreeMap<String, MemoryValue>,
-) -> Option<(MemoryValue, bool)> {
-    let key = HostingAccountsEngine::PENDING_REMOVALS_KEY;
+) -> HostingAccountsClearInspection {
+    if let Some(accounts_val) = entries.get(HostingAccountsEngine::KEY) {
+        let MemoryValue::Data { raw_bytes, .. } = accounts_val else {
+            return HostingAccountsClearInspection::Unverifiable("invalid_hosting_accounts_type");
+        };
 
-    let MemoryValue::Data { raw_bytes, .. } = entries.get(key)? else {
-        return None;
-    };
-
-    let records: Vec<PendingCredentialRemoval> = serde_json::from_slice(raw_bytes).ok()?;
-
-    if records.is_empty() {
-        return None;
+        if !is_valid_persisted_accounts_bytes(raw_bytes) {
+            return HostingAccountsClearInspection::Unverifiable(
+                "corrupted_hosting_accounts_payload",
+            );
+        }
     }
 
-    let canonical_bytes = serde_json::to_vec(&records).ok()?;
-    let canonical_val = MemoryValue::from_raw_data(canonical_bytes);
-    let already_exact = entries.len() == 1 && entries.get(key) == Some(&canonical_val);
+    if let Some(assoc_val) = entries.get(PullRequestAssociations::KEY) {
+        let MemoryValue::Data { raw_bytes, .. } = assoc_val else {
+            return HostingAccountsClearInspection::Unverifiable(
+                "invalid_hosting_associations_type",
+            );
+        };
 
-    Some((canonical_val, already_exact))
+        if !is_valid_associations_bytes(raw_bytes) {
+            return HostingAccountsClearInspection::Unverifiable(
+                "corrupted_hosting_associations_payload",
+            );
+        }
+    }
+
+    let key = HostingAccountsEngine::PENDING_REMOVALS_KEY;
+
+    let Some(tombstones_val) = entries.get(key) else {
+        return HostingAccountsClearInspection::ConfirmedNoTombstones;
+    };
+
+    let MemoryValue::Data { raw_bytes, .. } = tombstones_val else {
+        return HostingAccountsClearInspection::Unverifiable("invalid_pending_removals_type");
+    };
+
+    let Ok(records) = serde_json::from_slice::<Vec<PendingCredentialRemoval>>(raw_bytes) else {
+        return HostingAccountsClearInspection::Unverifiable("corrupted_pending_removals_payload");
+    };
+
+    if records
+        .iter()
+        .any(|item| item.id.trim().is_empty() || item.instance.web_url.trim().is_empty())
+    {
+        return HostingAccountsClearInspection::Unverifiable("invalid_pending_removal_entry");
+    }
+
+    if records.is_empty() {
+        return HostingAccountsClearInspection::ConfirmedNoTombstones;
+    }
+
+    let Ok(canonical_bytes) = serde_json::to_vec(&records) else {
+        return HostingAccountsClearInspection::Unverifiable("encode_pending_removals_failed");
+    };
+
+    let canonical_value = MemoryValue::from_raw_data(canonical_bytes);
+    let already_exact = entries.len() == 1 && entries.get(key) == Some(&canonical_value);
+
+    HostingAccountsClearInspection::PreserveTombstones {
+        canonical_value,
+        already_exact,
+    }
 }
 
 /// 当分桶正处于待决策挂起清理态时，构造供结构化 / 二进制变更回调使用的有效基线视图：
@@ -1732,6 +2024,9 @@ impl SavedBucketPendingState {
             let entry = self.pending_structured_ops.entry(key).or_default();
             entry.ops.append(&mut later_queue.ops);
             entry.has_conflict |= later_queue.has_conflict;
+            entry
+                .conflicted_remotes
+                .extend(later_queue.conflicted_remotes);
         }
     }
 }
@@ -2325,6 +2620,14 @@ pub(super) fn capture_archive_clear_baseline(support_dir: &Path) -> PendingArchi
     }
 
     PendingArchiveClear::MatchingFiles { files }
+}
+
+/// 为 `clear_all()` 延迟清理捕获 `host-alias-migrations.json` 的磁盘时间线基准。
+pub(super) fn capture_host_alias_migrations_clear_baseline(
+    support_dir: &Path,
+) -> PendingClearBaseline {
+    let path = support_dir.join(HostAliasRecordsEngine::MIGRATIONS_FILE_NAME);
+    capture_bucket_clear_baseline(&path).0
 }
 
 /// 删除目标文件并精确区分实际删除、原本不存在与删除失败。

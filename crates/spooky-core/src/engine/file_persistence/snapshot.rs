@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use crate::engine::bookmarks::json_nesting_depth_within;
+use crate::engine::credentials::PullRequestAssociations;
 use crate::engine::ports::PersistencePort;
 use crate::foundation::{DiagnosticEntry, DiagnosticField, DiagnosticLevel, emit_diagnostic};
 
 use super::clear::has_active_pending_clear;
 use super::migration::is_legacy_fallback_allowed_for;
+use super::structured_replay::overlay_unconflicted_associations_on_disk;
 use super::wire::{
     MemoryValue, MigrationPendingState, StorageBucket, atomic_write_storage_file,
     decode_bucket_memory, decode_migration_marker, decode_migration_pending, encode_bucket_map,
@@ -277,8 +279,26 @@ pub(super) fn apply_disk_bucket_with_local_overlay(
 
     if !preserved_keys.is_empty() {
         let local_map = guard.buckets.get(&bucket);
+        let has_assoc_structured_queue = bucket == StorageBucket::HostingAccounts
+            && !guard
+                .pending_writes
+                .get(&bucket)
+                .is_some_and(|map| map.contains_key(PullRequestAssociations::KEY))
+            && !guard
+                .pending_collection_ops
+                .get(&bucket)
+                .is_some_and(|map| map.contains_key(PullRequestAssociations::KEY))
+            && guard
+                .pending_structured_ops
+                .get(&bucket)
+                .and_then(|map| map.get(PullRequestAssociations::KEY))
+                .is_some();
 
         for key in &preserved_keys {
+            if has_assoc_structured_queue && key == PullRequestAssociations::KEY {
+                continue;
+            }
+
             match local_map.and_then(|map| map.get(key)).cloned() {
                 Some(local_val) => {
                     disk_entries.insert(key.clone(), local_val);
@@ -289,6 +309,24 @@ pub(super) fn apply_disk_bucket_with_local_overlay(
                 }
             }
         }
+    }
+
+    // 对 `hostingAssociations` 仅按远端粒度叠加未冲突待写项，确保他例写入的其他远端立即可见。
+    if bucket == StorageBucket::HostingAccounts
+        && !guard
+            .pending_writes
+            .get(&bucket)
+            .is_some_and(|map| map.contains_key(PullRequestAssociations::KEY))
+        && !guard
+            .pending_collection_ops
+            .get(&bucket)
+            .is_some_and(|map| map.contains_key(PullRequestAssociations::KEY))
+        && let Some(queue) = guard
+            .pending_structured_ops
+            .get(&bucket)
+            .and_then(|map| map.get(PullRequestAssociations::KEY))
+    {
+        overlay_unconflicted_associations_on_disk(&mut disk_entries, queue);
     }
 
     if disk_entries.is_empty() {

@@ -169,7 +169,7 @@ extension SpookyEngine {
         }
 
         if fileStore.hasPendingConflict(forKey: PullRequestAssociations.key) {
-            fileStore.clearPending(forKey: PullRequestAssociations.key)
+            fileStore.clearConflictedAssociations()
             credentials.reload()
         }
     }

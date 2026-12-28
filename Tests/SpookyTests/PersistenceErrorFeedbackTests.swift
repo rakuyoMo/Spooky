@@ -246,6 +246,18 @@ struct PersistenceErrorFeedbackTests {
 
         try writeBucket(at: accountsPath, key: PullRequestAssociations.key, jsonData: [:])
 
+        let accounts = HostingAccounts(
+            persistence: store,
+            credentials: KeychainHostingCredentials(secrets: InMemorySecretStore())
+        )
+        let activeAccount = try accounts.save(
+            HostingUser(username: "repair-user", name: "Repair User"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_repair_retry_token"
+        )
+        form.account = activeAccount.id
+
         let retryResult = form.submit(
             remoteURL: remoteURL,
             persistence: store,
@@ -259,7 +271,7 @@ struct PersistenceErrorFeedbackTests {
         #expect(form.saveError == nil)
         #expect(
             PullRequestAssociations.load(from: store)[remoteURL]
-                == PullRequestAssociation(account: accountID, project: "team/service")
+                == PullRequestAssociation(account: activeAccount.id, project: "team/service")
         )
     }
 }
@@ -541,38 +553,41 @@ extension PersistenceErrorFeedbackTests {
         lockPath: URL,
         conflictHelp: String
     ) throws {
-        let remoteURL = "git@mirror:team/conflict.git"
-        let accInit = UUID()
-        let accA = UUID()
-        let accB = UUID()
-        let accNext = UUID()
-
-        try PullRequestAssociations.set(
-            PullRequestAssociation(account: accInit, project: "team/conflict"),
-            for: remoteURL,
-            in: storeA
+        let accountsA = HostingAccounts(
+            persistence: storeA,
+            credentials: KeychainHostingCredentials(secrets: InMemorySecretStore())
         )
+        let savedAccount = try accountsA.save(
+            HostingUser(username: "conflict-user", name: "Conflict User"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_conflict_recovery_token"
+        )
+
+        let remoteURL = "git@mirror:team/conflict.git"
+        let baseAssoc = PullRequestAssociation(account: savedAccount.id, project: "team/base")
+        let offlineAssoc = PullRequestAssociation(account: savedAccount.id, project: "team/offline")
+        let peerAssoc = PullRequestAssociation(account: savedAccount.id, project: "team/peer")
+
+        try PullRequestAssociations.set(baseAssoc, for: remoteURL, in: storeA)
 
         try blockLockPath(lockPath)
-        try PullRequestAssociations.set(
-            PullRequestAssociation(account: accA, project: "team/conflict"),
-            for: remoteURL,
-            in: storeA
-        )
+        try PullRequestAssociations.set(offlineAssoc, for: remoteURL, in: storeA)
         try FileManager.default.removeItem(at: lockPath)
 
-        try PullRequestAssociations.set(
-            PullRequestAssociation(account: accB, project: "team/conflict"),
-            for: remoteURL,
-            in: storeB
-        )
+        try PullRequestAssociations.set(peerAssoc, for: remoteURL, in: storeB)
 
-        let form = AssociateRemoteDialog.FormState(account: accNext, project: "team/fresh")
+        // 对同一冲突远端使用过期观察基准提交：首次提示冲突、仅清理该远端冲突项并刷新基准，第二次提交直接成功。
+        let form = AssociateRemoteDialog.FormState(
+            account: savedAccount.id,
+            project: "team/resolved",
+            expectedBase: baseAssoc
+        )
         var closed = 0
         var saved = 0
 
         let first = form.submit(
-            remoteURL: "git@mirror:team/fresh.git",
+            remoteURL: remoteURL,
             persistence: storeA,
             onSaved: { saved += 1 },
             close: { closed += 1 }
@@ -582,9 +597,10 @@ extension PersistenceErrorFeedbackTests {
         #expect(saved == 0)
         #expect(form.errorMessage(hasAccounts: true, canWrite: true) == conflictHelp)
         #expect(!storeA.hasPendingConflict(forKey: PullRequestAssociations.key))
+        #expect(form.expectedBase == peerAssoc)
 
         let second = form.submit(
-            remoteURL: "git@mirror:team/fresh.git",
+            remoteURL: remoteURL,
             persistence: storeA,
             onSaved: { saved += 1 },
             close: { closed += 1 }
@@ -594,8 +610,8 @@ extension PersistenceErrorFeedbackTests {
         #expect(saved == 1)
         #expect(form.saveError == nil)
         #expect(
-            PullRequestAssociations.load(from: storeA)["git@mirror:team/fresh.git"]
-                == PullRequestAssociation(account: accNext, project: "team/fresh")
+            PullRequestAssociations.load(from: storeA)[remoteURL]
+                == PullRequestAssociation(account: savedAccount.id, project: "team/resolved")
         )
     }
 
@@ -626,7 +642,7 @@ extension PersistenceErrorFeedbackTests {
     }
 
     /// 用同名目录替换或占用目录锁路径，以确定性制造离线写入阻塞。
-    private func blockLockPath(_ lockPath: URL) throws {
+    func blockLockPath(_ lockPath: URL) throws {
         try? FileManager.default.removeItem(at: lockPath)
         try FileManager.default.createDirectory(at: lockPath, withIntermediateDirectories: true)
     }
@@ -636,7 +652,7 @@ extension PersistenceErrorFeedbackTests {
 
 extension PersistenceErrorFeedbackTests {
     /// 隔离文件存储测试目录夹具。
-    private struct Environment {
+    struct Environment {
         /// 临时根目录。
         let root: URL
 
@@ -653,7 +669,7 @@ extension PersistenceErrorFeedbackTests {
     }
 
     /// 创建隔离临时目录。
-    private func makeEnvironment() throws -> Environment {
+    func makeEnvironment() throws -> Environment {
         let root = FileManager.default.temporaryDirectory
             .appending(path: "com.rakuyo.spooky.tests.feedback.\(UUID().uuidString)", directoryHint: .isDirectory)
         let supportDir = root.appending(path: "Support", directoryHint: .isDirectory)

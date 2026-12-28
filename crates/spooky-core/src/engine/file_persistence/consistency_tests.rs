@@ -1825,10 +1825,28 @@ fn pending_collection_op_followed_by_overwrite_remove_and_rename_preserves_disk_
             &old_repo,
             p_a.as_ref(),
         );
-        HostAliasRecordsEngine::rename("old-srv", "new-srv", &bm_a, p_a.as_ref(), secrets.as_ref());
+        let outcome = HostAliasRecordsEngine::rename(
+            "old-srv",
+            "new-srv",
+            &bm_a,
+            p_a.as_ref(),
+            secrets.as_ref(),
+        );
+        assert_eq!(
+            outcome,
+            crate::engine::host_aliases::HostAliasMigrationOutcome::QueuedPending
+        );
         unblock_dir(&lock_path);
 
+        // 普通冲刷只落盘已排队写入（书签与原位置本地配置），不越权推进主机别名迁移剩余步骤。
         assert!(p_a.flush_pending_writes());
+        let pending = HostAliasRecordsEngine::pending_migrations(p_a.as_ref());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            HostAliasRecordsEngine::retry(&pending[0].id, &bm_a, p_a.as_ref(), secrets.as_ref()),
+            crate::engine::host_aliases::HostAliasMigrationOutcome::Persisted
+        );
+
         let reloaded = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());
         assert_eq!(
             ServerLocalLocation::stored(&new_repo, reloaded.as_ref()),

@@ -252,11 +252,11 @@ final class HostingAccounts {
         return try core.saveOAuthToken(user, on: instance, authentication: authentication, token: token)
     }
 
-    /// 移除账号、删除它的令牌，并废弃该账号正在进行的续期；持久化或凭据删除失败时抛出 ``HostingAccountStoreError``。
+    /// 移除账号、删除它的令牌，并废弃该账号正在进行的续期；持久化、并发冲突或凭据删除失败时抛出 ``HostingAccountStoreError``。
     func remove(_ account: HostingAccount) throws {
         defer { syncFromCore() }
 
-        try core.remove(account.id)
+        try core.remove(account)
     }
 
     /// 批量重试清理全部待清理钥匙串旧凭据，返回成功清理的条数；仍有残留失败时抛出 ``HostingAccountStoreError``。
@@ -272,7 +272,7 @@ final class HostingAccounts {
     func retryPendingCredentialRemoval(_ accountID: UUID) throws -> Bool {
         defer { syncFromCore() }
 
-        return try core.remove(accountID)
+        return try core.retryPendingCredentialRemoval(accountID)
     }
 
     /// 托管服务拒绝了令牌时标记账号需要重新认证。

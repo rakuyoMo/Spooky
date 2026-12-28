@@ -12,7 +12,8 @@ use crate::working_copy::{StatusEntryKind, load_status};
 
 use super::{
     ComparedFile, ExternalToolFiles, ExternalToolServiceError, FileVersion, RepositoryFileCache,
-    apply_merge_result, join_repo_path, marked_filename, prepare_merge, safe_filename,
+    apply_merge_result, join_repo_path, join_repo_path_for_platform, marked_filename,
+    prepare_merge, safe_filename,
 };
 
 /// 生成唯一缓存测试根目录的全局自增计数器。
@@ -797,4 +798,430 @@ async fn external_tools_rejects_parent_traversal_escaping_repository_root() {
         file_res.is_err(),
         "ExternalToolFiles::file must reject '../' path escaping repository root, got: {file_res:?}"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn apply_merge_result_preserves_literal_backslash_path_without_touching_slash_sibling() {
+    let repo = TempGitRepo::new();
+    let cache_base = TempCacheBase::new("ext-merge-backslash");
+
+    let backslash_path = r"src\note.txt";
+    let slash_path = "src/note.txt";
+    let slash_original = "untouched-slash\n";
+
+    // 在初始提交同时跟踪含字面反斜线的文件与同名子目录文件。
+    commit_changes(
+        &repo,
+        &[
+            (backslash_path, Some("base-backslash\n")),
+            (slash_path, Some(slash_original)),
+        ],
+        "base",
+    )
+    .await;
+
+    // 在 `side` 分支仅修改含反斜线文件，保持 `src/note.txt` 原样。
+    repo.runner()
+        .run(
+            &[
+                "checkout".to_owned(),
+                "-q".to_owned(),
+                "-b".to_owned(),
+                "side".to_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("checkout side");
+    commit_changes(
+        &repo,
+        &[(backslash_path, Some("theirs-backslash\n"))],
+        "theirs",
+    )
+    .await;
+
+    // 切回 `main` 分支对同一反斜线文件写入冲突改动。
+    repo.runner()
+        .run(
+            &["checkout".to_owned(), "-q".to_owned(), "main".to_owned()],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("checkout main");
+    commit_changes(&repo, &[(backslash_path, Some("ours-backslash\n"))], "ours").await;
+
+    // 触发三方合并冲突，仅 `src\note.txt` 停在冲突态。
+    let merge_options = GitExecutionOptions {
+        accepted_exit_codes: vec![1],
+        ..GitExecutionOptions::default()
+    };
+    repo.runner()
+        .execute(
+            &[
+                "merge".to_owned(),
+                "--no-edit".to_owned(),
+                "side".to_owned(),
+            ],
+            None,
+            &merge_options,
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("run conflicting merge");
+
+    let cache = RepositoryFileCache::new(repo.runner(), cache_base.path_buf());
+    let conflict_entry = status_entry(&repo.runner(), backslash_path).await;
+    assert_eq!(conflict_entry.kind, StatusEntryKind::Conflicted);
+
+    let prepared = prepare_merge(
+        &cache,
+        &conflict_entry.path,
+        conflict_entry.conflict.as_ref(),
+        CancelToken::new(),
+    )
+    .await
+    .expect("prepare merge for literal backslash path");
+
+    let resolved_bytes = b"resolved backslash\n";
+    apply_merge_result(
+        &repo.runner(),
+        resolved_bytes,
+        &prepared,
+        false,
+        false,
+        CancelToken::new(),
+    )
+    .await
+    .expect("apply merge result for literal backslash path");
+
+    // `src/note.txt` 的工作区内容与 Git 索引 stage 0 必须保持原样。
+    assert_eq!(
+        std::fs::read(repo.path().join(slash_path)).expect("read slash worktree file"),
+        slash_original.as_bytes(),
+        "sibling src/note.txt in working tree must remain untouched"
+    );
+
+    let slash_index_blob = repo
+        .runner()
+        .run(
+            &[
+                "cat-file".to_owned(),
+                "blob".to_owned(),
+                format!(":0:{slash_path}"),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("read slash index blob");
+    assert_eq!(
+        slash_index_blob,
+        slash_original.as_bytes(),
+        "sibling src/note.txt in git index must remain untouched"
+    );
+
+    let slash_ls_files = repo
+        .runner()
+        .run(
+            &[
+                "ls-files".to_owned(),
+                "-s".to_owned(),
+                "--".to_owned(),
+                slash_path.to_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("ls-files slash path");
+    let slash_ls_text = String::from_utf8_lossy(&slash_ls_files);
+    assert!(
+        slash_ls_text.contains(" 0\t"),
+        "sibling src/note.txt must stay at stage 0, got: {slash_ls_text}"
+    );
+
+    // `src\note.txt` 的工作区内容与索引 stage 0 必须逐字节等于合并结果且不含冲突标记。
+    let backslash_worktree =
+        std::fs::read(repo.path().join(backslash_path)).expect("read backslash worktree file");
+    assert!(
+        !String::from_utf8_lossy(&backslash_worktree).contains("<<<<<<<"),
+        "resolved backslash file must not retain conflict markers"
+    );
+    assert_eq!(
+        backslash_worktree, resolved_bytes,
+        "literal backslash file in working tree must equal resolved merge bytes"
+    );
+
+    let backslash_index_blob = repo
+        .runner()
+        .run(
+            &[
+                "cat-file".to_owned(),
+                "blob".to_owned(),
+                format!(":0:{backslash_path}"),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("read backslash index stage 0 blob");
+    assert_eq!(
+        backslash_index_blob, resolved_bytes,
+        "literal backslash file in git index stage 0 must equal resolved merge bytes"
+    );
+
+    cache.remove_all();
+}
+
+#[test]
+fn join_repo_path_for_platform_enforces_posix_and_windows_boundaries() {
+    // POSIX 本机与远端（含 Windows 客户端连接 POSIX 远端）保留字面反斜线与冒号，仅按 `/` 分段。
+    for (root, is_remote, local_is_windows) in [
+        ("/srv/repo", false, false),
+        ("/srv/repo/", false, false),
+        ("/srv/repo", true, false),
+        ("/srv/repo", true, true),
+    ] {
+        assert_eq!(
+            join_repo_path_for_platform(root, r"src\note.txt", is_remote, local_is_windows)
+                .expect("posix literal backslash"),
+            r"/srv/repo/src\note.txt"
+        );
+        assert_eq!(
+            join_repo_path_for_platform(root, r"\note.txt", is_remote, local_is_windows)
+                .expect("posix leading backslash"),
+            r"/srv/repo/\note.txt"
+        );
+        assert_eq!(
+            join_repo_path_for_platform(root, "dir/a:b.txt", is_remote, local_is_windows)
+                .expect("posix colon filename"),
+            "/srv/repo/dir/a:b.txt"
+        );
+        assert_eq!(
+            join_repo_path_for_platform(root, "C:note.txt", is_remote, local_is_windows)
+                .expect("posix drive-like filename"),
+            "/srv/repo/C:note.txt"
+        );
+        assert_eq!(
+            join_repo_path_for_platform(root, r"..\literal", is_remote, local_is_windows)
+                .expect("posix backslash dotdot literal"),
+            r"/srv/repo/..\literal"
+        );
+
+        // 拒绝空路径、NUL、绝对路径、独立 `..` 以及归一化后无有效分量的路径。
+        for invalid in ["", ".", "./.", "/etc/passwd", "../secret", "a/../b", "a\0b"] {
+            assert_eq!(
+                join_repo_path_for_platform(root, invalid, is_remote, local_is_windows),
+                Err(ExternalToolServiceError::InvalidQuery),
+                "posix must reject invalid path: {invalid:?}"
+            );
+        }
+    }
+
+    // Windows 本机按 `/` 与 `\` 双分隔符切分，并拒绝根前缀、盘符前缀与任一分隔符切出的 `..`。
+    assert_eq!(
+        join_repo_path_for_platform(r"C:\repo", "src/sub/note.txt", false, true)
+            .expect("windows forward slash"),
+        r"C:\repo\src\sub\note.txt"
+    );
+    assert_eq!(
+        join_repo_path_for_platform(r"C:\repo\", r"src\sub\note.txt", false, true)
+            .expect("windows backslash"),
+        r"C:\repo\src\sub\note.txt"
+    );
+
+    for invalid in [
+        "",
+        ".",
+        "./.",
+        "/abs",
+        r"\abs",
+        "C:note.txt",
+        r"C:\abs",
+        "../secret",
+        r"..\secret",
+        r"a\..\b",
+        "a\0b",
+    ] {
+        assert_eq!(
+            join_repo_path_for_platform(r"C:\repo", invalid, false, true),
+            Err(ExternalToolServiceError::InvalidQuery),
+            "windows local must reject invalid path: {invalid:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn external_tools_backup_file_changed_and_swapped_conflict_keep_backslash_and_slash_isolated()
+{
+    let repo = TempGitRepo::new();
+    let cache_base = TempCacheBase::new("ext-merge-swap-backup");
+
+    let backslash_path = r"src\note.txt";
+    let slash_path = "src/note.txt";
+    let backslash_original = "untouched-backslash\n";
+
+    // 同时跟踪 `src\note.txt` 与 `src/note.txt`，先核对外部工具各入口指向各自的真实路径。
+    commit_changes(
+        &repo,
+        &[
+            (backslash_path, Some(backslash_original)),
+            (slash_path, Some("base-slash\n")),
+        ],
+        "base",
+    )
+    .await;
+
+    let cache = RepositoryFileCache::new(repo.runner(), cache_base.path_buf());
+    let tools = ExternalToolFiles::new(&cache);
+
+    let wt_backslash = cache
+        .working_tree_file(backslash_path, CancelToken::new())
+        .await
+        .expect("working tree file for literal backslash");
+    assert_eq!(wt_backslash, repo.path().join(backslash_path));
+
+    let tool_backslash = tools
+        .file(
+            backslash_path,
+            &FileVersion::WorkingTree,
+            CancelToken::new(),
+        )
+        .await
+        .expect("external tool working tree file for literal backslash");
+    assert_eq!(tool_backslash, repo.path().join(backslash_path));
+
+    let editing_copy = cache
+        .editing_copy(backslash_path, CancelToken::new())
+        .await
+        .expect("editing copy for literal backslash");
+    assert_eq!(
+        PathBuf::from(&editing_copy.path),
+        repo.path().join(backslash_path)
+    );
+    assert_eq!(editing_copy.base_content(), backslash_original.as_bytes());
+
+    // 交换冲突目标：仅让 `src/note.txt` 发生冲突，`src\note.txt` 保持原样。
+    repo.runner()
+        .run(
+            &[
+                "checkout".to_owned(),
+                "-q".to_owned(),
+                "-b".to_owned(),
+                "side".to_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("checkout side");
+    commit_changes(&repo, &[(slash_path, Some("theirs-slash\n"))], "theirs").await;
+
+    repo.runner()
+        .run(
+            &["checkout".to_owned(), "-q".to_owned(), "main".to_owned()],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("checkout main");
+    commit_changes(&repo, &[(slash_path, Some("ours-slash\n"))], "ours").await;
+
+    let merge_options = GitExecutionOptions {
+        accepted_exit_codes: vec![1],
+        ..GitExecutionOptions::default()
+    };
+    repo.runner()
+        .execute(
+            &[
+                "merge".to_owned(),
+                "--no-edit".to_owned(),
+                "side".to_owned(),
+            ],
+            None,
+            &merge_options,
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("run conflicting merge on slash path");
+
+    let conflict_entry = status_entry(&repo.runner(), slash_path).await;
+    assert_eq!(conflict_entry.kind, StatusEntryKind::Conflicted);
+
+    let prepared = prepare_merge(
+        &cache,
+        &conflict_entry.path,
+        conflict_entry.conflict.as_ref(),
+        CancelToken::new(),
+    )
+    .await
+    .expect("prepare merge for slash path");
+    let conflict_worktree_before =
+        std::fs::read(repo.path().join(slash_path)).expect("read conflict worktree");
+
+    // 准备后在外部修改原工作区文件且 `overwrite = false`：必须报 `FileChanged` 且不覆盖、不暂存。
+    let external_edit = b"edited-externally\n";
+    std::fs::write(repo.path().join(slash_path), external_edit).expect("external edit");
+
+    let changed_err = apply_merge_result(
+        &repo.runner(),
+        b"should-not-write\n",
+        &prepared,
+        true,
+        false,
+        CancelToken::new(),
+    )
+    .await
+    .expect_err("external edit must be rejected when overwrite is false");
+    assert_eq!(changed_err, ExternalToolServiceError::FileChanged);
+    assert_eq!(
+        std::fs::read(repo.path().join(slash_path)).expect("read after FileChanged"),
+        external_edit
+    );
+    assert_eq!(
+        status_entry(&repo.runner(), slash_path).await.kind,
+        StatusEntryKind::Conflicted
+    );
+    assert!(!repo.path().join(format!("{slash_path}.orig")).exists());
+
+    // 恢复冲突原内容后开启 `keep_backup = true` 应用合并结果，核对 `.orig` 精确派生自冲突路径。
+    std::fs::write(repo.path().join(slash_path), &conflict_worktree_before)
+        .expect("restore conflict worktree");
+
+    let resolved_bytes = b"resolved slash\n";
+    apply_merge_result(
+        &repo.runner(),
+        resolved_bytes,
+        &prepared,
+        true,
+        false,
+        CancelToken::new(),
+    )
+    .await
+    .expect("apply merge result with backup");
+
+    assert_eq!(
+        std::fs::read(repo.path().join(slash_path)).expect("read resolved slash"),
+        resolved_bytes
+    );
+    assert_eq!(
+        std::fs::read(repo.path().join(format!("{slash_path}.orig"))).expect("read slash backup"),
+        conflict_worktree_before
+    );
+    assert!(
+        !repo.path().join(format!("{backslash_path}.orig")).exists(),
+        "backslash sibling must not receive backup file"
+    );
+    assert_eq!(
+        std::fs::read(repo.path().join(backslash_path)).expect("read untouched backslash"),
+        backslash_original.as_bytes()
+    );
+
+    cache.remove_all();
 }

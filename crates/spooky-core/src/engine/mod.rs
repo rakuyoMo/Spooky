@@ -66,6 +66,9 @@ mod history_state_tests;
 mod history_states_tests;
 
 #[cfg(test)]
+mod host_alias_and_account_clear_tests;
+
+#[cfg(test)]
 mod hosting_accounts_consistency_tests;
 
 #[cfg(test)]
@@ -375,15 +378,19 @@ impl CoreEngine {
         self.credentials.bind_runtimes(git_runtime, ssh_runtime);
     }
 
-    /// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名。
-    pub fn rename_host_alias(&self, old_alias: &str, new_alias: &str) {
+    /// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名，返回结构化迁移结果。
+    pub fn rename_host_alias(
+        &self,
+        old_alias: &str,
+        new_alias: &str,
+    ) -> host_aliases::HostAliasMigrationOutcome {
         HostAliasRecordsEngine::rename(
             old_alias,
             new_alias,
             self.bookmarks.as_ref(),
             self.persistence.as_ref(),
             self.secrets.as_ref(),
-        );
+        )
     }
 
     /// 显式关闭核心引擎：依次关闭活跃仓库句柄、写队列、撤销注册表、工作树读取与全局事件总线。

@@ -3090,6 +3090,9 @@
 "sshHosts.error.write" = "无法保存 SSH 配置";
 "sshHosts.error.changed" = "SSH 配置已被其它程序修改";
 "sshHosts.error.changed.help" = "这次修改没有保存。列表已换成 ~/.ssh/config 现在的内容，请重新修改。";
+"sshHosts.migration.queued" = "从 “%@” 迁移到 “%@” 尚未保存。可在存储可用后重试，或取消以保留原有记录。";
+"sshHosts.migration.partial" = "从 “%@” 迁移到 “%@” 仅部分完成。请重试以继续迁移剩余记录与凭据，或取消以保留现状。";
+"sshHosts.migration.conflict" = "从 “%@” 迁移到 “%@” 已停止，因为 SSH 配置或相关书签已发生变化。请检查当前条目，或取消本次迁移。";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "名称";

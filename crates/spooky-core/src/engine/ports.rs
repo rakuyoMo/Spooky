@@ -127,6 +127,22 @@ pub enum PersistenceDisposition {
     Unchanged,
 }
 
+/// 整张字典原子重映射写操作的最终处置结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DictionaryUpdateStatus {
+    /// 字典已实际修改并成功持久化落盘（或写入内存端口）。
+    Persisted,
+
+    /// 字典不存在或回调未请求改动。
+    Unchanged,
+
+    /// 因目录锁阻塞、写盘失败或分桶处于待决策挂起清理态，变更仅入队等待重放，尚未落盘。
+    QueuedPending,
+
+    /// 所在分桶不可读或既有值类型不兼容，已受保护未覆盖原磁盘数据。
+    Protected,
+}
+
 /// 通用集合类持久化写入失败原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StorageCollectionError {
@@ -292,6 +308,9 @@ pub struct PendingAssociationOp {
 
     /// 变更后的目标关联记录；`None` 表示移除关联。
     pub target: Option<PullRequestAssociation>,
+
+    /// 离线重放设置非空关联时，即使 `hostingAccounts` 键尚不存在也强制要求目标账号处于活跃列表中。
+    pub require_active_account: bool,
 }
 
 /// 结构化业务 JSON 集合的统一待补偿操作变体。
@@ -609,13 +628,57 @@ pub trait PersistencePort: Send + Sync + 'static {
         self.try_update_structured_data_with_options(key, true, mutator)
     }
 
+    /// 在单次存储写锁内原子更新 `hostingAssociations` 的单个远端条目，同时传入同分桶已重放的
+    /// `hostingAssociations` 与 `hostingAccounts` 原始字节视图，防止在回调内递归加锁导致死锁，
+    /// 并按 `remote_url` 粒度隔离及取代重放冲突。
+    fn try_update_pull_request_association(
+        &self,
+        _remote_url: &str,
+        _supersede_remote_conflict: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
+    ) -> DataUpdateStatus {
+        let assoc_bytes = self.data(super::credentials::PullRequestAssociations::KEY);
+        let accounts_bytes = self.data(super::hosting_accounts::HostingAccountsEngine::KEY);
+
+        let assoc_entry = match assoc_bytes.as_deref() {
+            Some(bytes) => RawDataEntry::Bytes(bytes),
+            None => RawDataEntry::Missing,
+        };
+        let accounts_entry = match accounts_bytes.as_deref() {
+            Some(bytes) => RawDataEntry::Bytes(bytes),
+            None => RawDataEntry::Missing,
+        };
+
+        match mutator(assoc_entry, accounts_entry) {
+            StructuredMutationDecision::Write { bytes, .. } => {
+                self.set_data(super::credentials::PullRequestAssociations::KEY, bytes);
+                DataUpdateStatus::Persisted
+            }
+
+            StructuredMutationDecision::Unchanged => DataUpdateStatus::Unchanged,
+            StructuredMutationDecision::ProtectCorrupted => DataUpdateStatus::Protected,
+        }
+    }
+
     /// 返回指定持久化键当前是否挂起着不可自动合并的冲突操作。
     fn has_pending_conflict(&self, _key: &str) -> bool {
         false
     }
 
+    /// 返回 `hostingAssociations` 队列中指定 `remote_url` 当前是否挂起着不可自动合并的重放冲突。
+    fn has_pending_association_conflict_for_remote(&self, _remote_url: &str) -> bool {
+        false
+    }
+
     /// 显式放弃指定持久化键挂起的待补偿操作与冲突记录，以便重新同步最新磁盘状态。
     fn clear_pending_for_key(&self, _key: &str) {}
+
+    /// 仅移除 `hostingAssociations` 待写队列中属于指定 `remote_url` 的挂起操作与冲突标记，完整保留其他远端待写项。
+    fn clear_pending_association_for_remote(&self, _remote_url: &str) {}
+
+    /// 当分桶可读时，仅清理 `hostingAssociations` 队列中与磁盘冲突（或目标账号已失效）及已幂等落盘的操作，
+    /// 保留同一队列中尚未落盘的其他无冲突远端操作。
+    fn clear_conflicted_associations(&self) {}
 
     /// 在存储写锁内原子读取指定二进制键的最新已持久化值，经 `mutator` 计算新值并落盘；
     /// 返回 `None` 表示无需落盘。非文件存储默认委托 `try_update_data`。
@@ -890,56 +953,82 @@ pub trait PersistencePort: Send + Sync + 'static {
         true
     }
 
-    /// 在存储锁内原子重映射整张字符串字典；回调返回 `None` 时不做修改。
-    fn update_string_dictionary(
+    /// 指示该持久化端口是否基于磁盘文件持久化（用于区分跨重启文件进度锚点与纯内存测试端口）。
+    fn uses_file_storage(&self) -> bool {
+        false
+    }
+
+    /// 在存储锁内原子重映射整张字符串字典并返回精确处置状态；回调返回 `None` 时不做修改。
+    /// 当 `allow_pending_queue` 为 `false` 时，锁阻塞、分桶待清理或写盘失败绝不改写内存也不入普通待写队列。
+    fn update_string_dictionary_with_status(
         &self,
         key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let Some(current) = self.string_dictionary(key) else {
-            return;
+            return DictionaryUpdateStatus::Unchanged;
         };
 
         if let Some(next) = mutator(current) {
             self.set_string_dictionary(key, next);
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    /// 在存储锁内原子重映射整张整数字典；回调返回 `None` 时不做修改。
-    fn update_integer_dictionary(
+    /// 在存储锁内原子重映射整张整数字典并返回精确处置状态；回调返回 `None` 时不做修改。
+    /// 当 `allow_pending_queue` 为 `false` 时，锁阻塞、分桶待清理或写盘失败绝不改写内存也不入普通待写队列。
+    fn update_integer_dictionary_with_status(
         &self,
         key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, i64>) -> Option<HashMap<String, i64>>,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let Some(current) = self.integer_dictionary(key) else {
-            return;
+            return DictionaryUpdateStatus::Unchanged;
         };
 
         if let Some(next) = mutator(current) {
             self.set_integer_dictionary(key, next);
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    /// 在存储锁内原子重映射整张浮点数字典；回调返回 `None` 时不做修改。
-    fn update_double_dictionary(
+    /// 在存储锁内原子重映射整张浮点数字典并返回精确处置状态；回调返回 `None` 时不做修改。
+    /// 当 `allow_pending_queue` 为 `false` 时，锁阻塞、分桶待清理或写盘失败绝不改写内存也不入普通待写队列。
+    fn update_double_dictionary_with_status(
         &self,
         key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let Some(current) = self.double_dictionary(key) else {
-            return;
+            return DictionaryUpdateStatus::Unchanged;
         };
 
         if let Some(next) = mutator(current) {
             let filtered = next.into_iter().filter(|(_, v)| v.is_finite()).collect();
             self.set_double_dictionary(key, filtered);
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    /// 在存储锁内原子重映射整张嵌套浮点数字典；回调返回 `None` 时不做修改。
-    fn update_nested_double_dictionary(&self, key: &str, mutator: NestedDoubleMapMutator<'_>) {
+    /// 在存储锁内原子重映射整张嵌套浮点数字典并返回精确处置状态；回调返回 `None` 时不做修改。
+    /// 当 `allow_pending_queue` 为 `false` 时，锁阻塞、分桶待清理或写盘失败绝不改写内存也不入普通待写队列。
+    fn update_nested_double_dictionary_with_status(
+        &self,
+        key: &str,
+        _allow_pending_queue: bool,
+        mutator: NestedDoubleMapMutator<'_>,
+    ) -> DictionaryUpdateStatus {
         let Some(current) = self.nested_double_dictionary(key) else {
-            return;
+            return DictionaryUpdateStatus::Unchanged;
         };
 
         if let Some(next) = mutator(current) {
@@ -953,18 +1042,67 @@ pub trait PersistencePort: Send + Sync + 'static {
                 })
                 .collect();
             self.set_nested_double_dictionary(key, filtered);
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    /// 在存储锁内原子重映射整张嵌套字符串字典；回调返回 `None` 时不做修改。
-    fn update_nested_string_dictionary(&self, key: &str, mutator: NestedStringMapMutator<'_>) {
+    /// 在存储锁内原子重映射整张嵌套字符串字典并返回精确处置状态；回调返回 `None` 时不做修改。
+    /// 当 `allow_pending_queue` 为 `false` 时，锁阻塞、分桶待清理或写盘失败绝不改写内存也不入普通待写队列。
+    fn update_nested_string_dictionary_with_status(
+        &self,
+        key: &str,
+        _allow_pending_queue: bool,
+        mutator: NestedStringMapMutator<'_>,
+    ) -> DictionaryUpdateStatus {
         let Some(current) = self.nested_string_dictionary(key) else {
-            return;
+            return DictionaryUpdateStatus::Unchanged;
         };
 
         if let Some(next) = mutator(current) {
             self.set_nested_string_dictionary(key, next);
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
+    }
+
+    /// 在存储锁内原子重映射整张字符串字典；回调返回 `None` 时不做修改。
+    fn update_string_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
+    ) {
+        let _ = self.update_string_dictionary_with_status(key, true, mutator);
+    }
+
+    /// 在存储锁内原子重映射整张整数字典；回调返回 `None` 时不做修改。
+    fn update_integer_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, i64>) -> Option<HashMap<String, i64>>,
+    ) {
+        let _ = self.update_integer_dictionary_with_status(key, true, mutator);
+    }
+
+    /// 在存储锁内原子重映射整张浮点数字典；回调返回 `None` 时不做修改。
+    fn update_double_dictionary(
+        &self,
+        key: &str,
+        mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
+    ) {
+        let _ = self.update_double_dictionary_with_status(key, true, mutator);
+    }
+
+    /// 在存储锁内原子重映射整张嵌套浮点数字典；回调返回 `None` 时不做修改。
+    fn update_nested_double_dictionary(&self, key: &str, mutator: NestedDoubleMapMutator<'_>) {
+        let _ = self.update_nested_double_dictionary_with_status(key, true, mutator);
+    }
+
+    /// 在存储锁内原子重映射整张嵌套字符串字典；回调返回 `None` 时不做修改。
+    fn update_nested_string_dictionary(&self, key: &str, mutator: NestedStringMapMutator<'_>) {
+        let _ = self.update_nested_string_dictionary_with_status(key, true, mutator);
     }
 
     /// 注册分桶待写结算后的弱引用观察回调（释放持久化锁后触发），供内存缓存型业务引擎同步最新快照。
@@ -1023,7 +1161,12 @@ pub trait SecretStorePort: Send + Sync + 'static {
         Ok(())
     }
 
-    /// 将一个服务名下的全部条目迁移到另一个服务名下，账户名不变。
+    /// 列举指定服务名下的全部账户名列表（去重排序）；底层查询失败时返回 `Err(SecretStoreError)`。
+    fn list_accounts(&self, _service: &str) -> Result<Vec<String>, SecretStoreError> {
+        Ok(Vec::new())
+    }
+
+    /// 将一个服务名下的全部条目迁移到另一个服务名下，账户名不变；目标服务下已存在同名账户时绝不覆盖。
     fn move_items(&self, source_service: &str, destination_service: &str);
 
     /// 使指定 `(service, account)` 在进程内的本地缓存失效，确保下次读取穿透到底层真实凭据存储。
@@ -1756,63 +1899,88 @@ impl PersistencePort for InMemoryPersistence {
         }
     }
 
-    fn update_string_dictionary(
+    fn update_string_dictionary_with_status(
         &self,
         key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let mut guard = self.storage.lock().expect("persistence lock poisoned");
 
-        let Some(StoredValue::StringDictionary(current)) = guard.get(key) else {
-            return;
+        let current = match guard.get(key) {
+            Some(StoredValue::StringDictionary(current)) => current.clone(),
+            Some(_) => return DictionaryUpdateStatus::Protected,
+            None => return DictionaryUpdateStatus::Unchanged,
         };
 
-        if let Some(next) = mutator(current.clone()) {
+        if let Some(next) = mutator(current) {
             guard.insert(key.to_owned(), StoredValue::StringDictionary(next));
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    fn update_integer_dictionary(
+    fn update_integer_dictionary_with_status(
         &self,
         key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, i64>) -> Option<HashMap<String, i64>>,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let mut guard = self.storage.lock().expect("persistence lock poisoned");
 
-        let Some(StoredValue::IntegerDictionary(current)) = guard.get(key) else {
-            return;
+        let current = match guard.get(key) {
+            Some(StoredValue::IntegerDictionary(current)) => current.clone(),
+            Some(_) => return DictionaryUpdateStatus::Protected,
+            None => return DictionaryUpdateStatus::Unchanged,
         };
 
-        if let Some(next) = mutator(current.clone()) {
+        if let Some(next) = mutator(current) {
             guard.insert(key.to_owned(), StoredValue::IntegerDictionary(next));
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    fn update_double_dictionary(
+    fn update_double_dictionary_with_status(
         &self,
         key: &str,
+        _allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
-    ) {
+    ) -> DictionaryUpdateStatus {
         let mut guard = self.storage.lock().expect("persistence lock poisoned");
 
-        let Some(StoredValue::DoubleDictionary(current)) = guard.get(key) else {
-            return;
+        let current = match guard.get(key) {
+            Some(StoredValue::DoubleDictionary(current)) => current.clone(),
+            Some(_) => return DictionaryUpdateStatus::Protected,
+            None => return DictionaryUpdateStatus::Unchanged,
         };
 
-        if let Some(next) = mutator(current.clone()) {
+        if let Some(next) = mutator(current) {
             let filtered = next.into_iter().filter(|(_, v)| v.is_finite()).collect();
             guard.insert(key.to_owned(), StoredValue::DoubleDictionary(filtered));
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    fn update_nested_double_dictionary(&self, key: &str, mutator: NestedDoubleMapMutator<'_>) {
+    fn update_nested_double_dictionary_with_status(
+        &self,
+        key: &str,
+        _allow_pending_queue: bool,
+        mutator: NestedDoubleMapMutator<'_>,
+    ) -> DictionaryUpdateStatus {
         let mut guard = self.storage.lock().expect("persistence lock poisoned");
 
-        let Some(StoredValue::NestedDoubleDictionary(current)) = guard.get(key) else {
-            return;
+        let current = match guard.get(key) {
+            Some(StoredValue::NestedDoubleDictionary(current)) => current.clone(),
+            Some(_) => return DictionaryUpdateStatus::Protected,
+            None => return DictionaryUpdateStatus::Unchanged,
         };
 
-        if let Some(next) = mutator(current.clone()) {
+        if let Some(next) = mutator(current) {
             let filtered = next
                 .into_iter()
                 .map(|(outer, inner)| {
@@ -1826,18 +1994,31 @@ impl PersistencePort for InMemoryPersistence {
                 key.to_owned(),
                 StoredValue::NestedDoubleDictionary(filtered),
             );
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 
-    fn update_nested_string_dictionary(&self, key: &str, mutator: NestedStringMapMutator<'_>) {
+    fn update_nested_string_dictionary_with_status(
+        &self,
+        key: &str,
+        _allow_pending_queue: bool,
+        mutator: NestedStringMapMutator<'_>,
+    ) -> DictionaryUpdateStatus {
         let mut guard = self.storage.lock().expect("persistence lock poisoned");
 
-        let Some(StoredValue::NestedStringDictionary(current)) = guard.get(key) else {
-            return;
+        let current = match guard.get(key) {
+            Some(StoredValue::NestedStringDictionary(current)) => current.clone(),
+            Some(_) => return DictionaryUpdateStatus::Protected,
+            None => return DictionaryUpdateStatus::Unchanged,
         };
 
-        if let Some(next) = mutator(current.clone()) {
+        if let Some(next) = mutator(current) {
             guard.insert(key.to_owned(), StoredValue::NestedStringDictionary(next));
+            DictionaryUpdateStatus::Persisted
+        } else {
+            DictionaryUpdateStatus::Unchanged
         }
     }
 }
@@ -1901,6 +2082,18 @@ impl SecretStorePort for InMemorySecretStore {
         Ok(())
     }
 
+    fn list_accounts(&self, service: &str) -> Result<Vec<String>, SecretStoreError> {
+        let guard = self.storage.lock().expect("secret store lock poisoned");
+        let mut accounts: Vec<String> = guard
+            .keys()
+            .filter(|(entry_service, _)| entry_service == service)
+            .map(|(_, account)| account.clone())
+            .collect();
+        accounts.sort();
+        accounts.dedup();
+        Ok(accounts)
+    }
+
     fn move_items(&self, source_service: &str, destination_service: &str) {
         if source_service == destination_service {
             return;
@@ -1914,8 +2107,15 @@ impl SecretStorePort for InMemorySecretStore {
             .collect();
 
         for key in keys {
+            let destination_key = (destination_service.to_owned(), key.1.clone());
+
+            // 目标服务下该账户已存在凭据时严禁覆盖，同时保留源条目。
+            if guard.contains_key(&destination_key) {
+                continue;
+            }
+
             if let Some(value) = guard.remove(&key) {
-                guard.insert((destination_service.to_owned(), key.1), value);
+                guard.insert(destination_key, value);
             }
         }
     }

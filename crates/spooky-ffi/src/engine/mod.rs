@@ -560,6 +560,9 @@ pub trait FfiSecretStorePort: Send + Sync {
         account: String,
     ) -> Result<(), FfiSecretStoreError>;
 
+    /// 列举指定服务名下的全部账户名列表；底层查询失败时返回错误。
+    fn list_accounts(&self, service: String) -> Result<Vec<String>, FfiSecretStoreError>;
+
     /// 将一个服务名下的全部条目迁移到新服务名下。
     fn move_items(&self, source_service: String, destination_service: String);
 
@@ -614,6 +617,12 @@ impl SecretStorePort for FfiSecretStoreAdapter {
     fn try_remove_password(&self, service: &str, account: &str) -> Result<(), SecretStoreError> {
         self.inner
             .try_remove_password(service.to_owned(), account.to_owned())
+            .map_err(Into::into)
+    }
+
+    fn list_accounts(&self, service: &str) -> Result<Vec<String>, SecretStoreError> {
+        self.inner
+            .list_accounts(service.to_owned())
             .map_err(Into::into)
     }
 
@@ -1081,9 +1090,13 @@ impl FfiCoreEngine {
         );
     }
 
-    /// 主机别名改名后联动迁移书签树、六项字典记录与安全凭据。
-    pub fn rename_host_alias(&self, old_alias: String, new_alias: String) {
-        self.inner.rename_host_alias(&old_alias, &new_alias);
+    /// 主机别名改名后联动迁移书签树、六项字典记录与安全凭据，返回结构化迁移结果。
+    pub fn rename_host_alias(
+        &self,
+        old_alias: String,
+        new_alias: String,
+    ) -> FfiHostAliasMigrationOutcome {
+        self.inner.rename_host_alias(&old_alias, &new_alias).into()
     }
 
     /// 显式关闭核心引擎：取消进行中的工作树读取并关闭事件总线。
