@@ -2895,8 +2895,10 @@
 "pullRequests.contributors.one" = "1 Beitragende Person";
 "pullRequests.contributors.none" = "Noch keine Beitragenden.";
 "pullRequests.contributors.commits" = "%ld Commits";
+"pullRequests.copied" = "Kopiert";
 "pullRequests.copyCommitHash" = "Commit-Hash in die Zwischenablage kopieren";
 "pullRequests.copyCommitHashes" = "%ld Commit-Hashes in die Zwischenablage kopieren";
+"pullRequests.copyURL" = "URL kopieren";
 "pullRequests.conversation" = "Unterhaltung";
 "pullRequests.deleteBranch" = "Branch nach dem Merge löschen";
 "pullRequests.description" = "Beschreibung:";
@@ -2956,6 +2958,7 @@
 "pullRequests.noRemotes.title" = "Keine Remotes";
 "pullRequests.noRemotes.message" = "Fügen Sie ein Remote auf github.com, GitLab.com oder GitLab CE/EE hinzu, um Pull Requests und Merge Requests zu sehen.";
 "pullRequests.openAccounts" = "Accounts öffnen";
+"pullRequests.openInBrowser" = "Im Browser öffnen";
 "pullRequests.optional" = "Optional";
 "pullRequests.project" = "Projekt:";
 "pullRequests.required" = "Erforderlich";

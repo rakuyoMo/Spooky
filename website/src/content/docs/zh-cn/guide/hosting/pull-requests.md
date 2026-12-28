@@ -44,6 +44,8 @@ Spooky 会列出仓库远端上的 GitHub Pull Request 和 GitLab Merge Request�
 - :ui[pullRequests.changeset]：请求改了什么，比较的是源分支分出来的位置。
 - :ui[pullRequests.checks]：请求的各项检查或流水线里的作业，见 [CI/CD 状态](#checks)。
 
+点详情顶部编号旁的按钮，可以在默认浏览器里打开这个请求，或复制它的网页链接。在请求列表或讨论头部右键点按请求，也可以选 :ui[pullRequests.openInBrowser] 或 :ui[pullRequests.copyURL]。
+
 :ui[pullRequests.changeset] 里的文件用法和 [比较两个版本](/guide/history/commit-details/#compare) 时一样。有代码评审评论的文件和改动块，会显示评论数并在行内展开对应的评论。
 
 请求的提交已经在仓库里时，可以用工具栏搜索框按 :ui[compare.commits] 搜索请求里的提交，或按 :ui[history.changeset] 筛选变更的文件；输入搜索时会自动切到对应的页签。连按提交打开整页提交详情后，提交信息展示完整正文，工具栏搜索仅保留 :ui[history.changeset]。

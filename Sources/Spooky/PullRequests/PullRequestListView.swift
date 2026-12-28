@@ -252,9 +252,11 @@ extension PullRequestListView {
         session.requestPullRequest(.associate(remote: remote, url: url))
     }
 
-    /// 一个请求的右键菜单：修改请求与检出，各按自己的规则启用，两项之间没有分隔线。
+    /// 一个请求的右键菜单：修改请求、检出、在浏览器中打开与复制链接，各项按对应规则启用。
     @ViewBuilder
     private func menu(for request: PullRequest) -> some View {
+        let hasWebURL = PullRequestWebActions.validURL(for: request) != nil
+
         Button(session.pullRequestText("edit.menu", request.id.reference)) {
             session.requestPullRequest(.edit(request))
         }
@@ -264,6 +266,18 @@ extension PullRequestListView {
             session.requestPullRequest(.checkout(request))
         }
         .disabled(!session.canCheckOutPullRequest(request))
+
+        Divider()
+
+        Button(AppLocalization.text("pullRequests.openInBrowser")) {
+            PullRequestWebActions.openInBrowser(request)
+        }
+        .disabled(!hasWebURL)
+
+        Button(AppLocalization.text("pullRequests.copyURL")) {
+            PullRequestWebActions.copyURL(request)
+        }
+        .disabled(!hasWebURL)
     }
 
     /// 双击请求：能修改时打开修改对话框，否则提示音。

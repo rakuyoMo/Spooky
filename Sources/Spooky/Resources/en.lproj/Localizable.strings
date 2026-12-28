@@ -2895,8 +2895,10 @@
 "pullRequests.contributors.one" = "1 contributor";
 "pullRequests.contributors.none" = "No contributors yet.";
 "pullRequests.contributors.commits" = "%ld commits";
+"pullRequests.copied" = "Copied";
 "pullRequests.copyCommitHash" = "Copy Commit Hash to Clipboard";
 "pullRequests.copyCommitHashes" = "Copy %ld Commit Hashes to Clipboard";
+"pullRequests.copyURL" = "Copy URL";
 "pullRequests.conversation" = "Conversation";
 "pullRequests.deleteBranch" = "Delete Branch after Merge";
 "pullRequests.description" = "Description:";
@@ -2956,6 +2958,7 @@
 "pullRequests.noRemotes.title" = "No Remotes";
 "pullRequests.noRemotes.message" = "Add a remote on github.com, GitLab.com or GitLab CE/EE to see its pull requests and merge requests.";
 "pullRequests.openAccounts" = "Open Accounts";
+"pullRequests.openInBrowser" = "Open in Browser";
 "pullRequests.optional" = "Optional";
 "pullRequests.project" = "Project:";
 "pullRequests.required" = "Required";

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::CancelToken;
 
-use super::client::{HostingClient, serialize_json};
+use super::client::{HostingClient, check_web_url, serialize_json};
 use super::encoding::{encoded_segment, gitlab_project_path};
 use super::error::HostingError;
 use super::github::is_not_found_or_gone;
@@ -230,7 +230,7 @@ impl GitLabMergeRequest {
             },
             assignees,
             labels,
-            web_url: self.web_url,
+            web_url: check_web_url(self.web_url.as_deref()),
             merge_base,
             conflict_status,
         }

@@ -44,6 +44,8 @@ Spooky 會列出儲存庫遠端上的 GitHub Pull Request 和 GitLab Merge Reque
 - :ui[pullRequests.changeset]：請求改了什麼，比較的是來源分支分出來的位置。
 - :ui[pullRequests.checks]：請求的各項檢查或流水線裡的作業，見 [CI/CD 狀態](#checks)。
 
+按一下詳細資訊頂部編號旁的按鈕，可以在預設瀏覽器裡開啟這個請求，或拷貝它的網頁連結。在列表裡對請求按右鍵，或在討論標頭上按右鍵，也可以選 :ui[pullRequests.openInBrowser] 或 :ui[pullRequests.copyURL]。
+
 :ui[pullRequests.changeset] 裡的檔案用法和 [比較兩個版本](/guide/history/commit-details/#compare) 時一樣。有程式碼審查留言的檔案和變更區塊，會顯示留言數並在行內展開對應的留言。
 
 請求的提交已經在儲存庫裡時，可以用工具列搜尋框按 :ui[compare.commits] 搜尋請求裡的提交，或按 :ui[history.changeset] 篩選變更的檔案；輸入搜尋時會自動切到對應的分頁。按兩下提交開啟整頁提交詳細資訊後，提交訊息顯示完整內文，工具列搜尋僅保留 :ui[history.changeset]。
