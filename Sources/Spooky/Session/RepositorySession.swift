@@ -84,12 +84,12 @@ final class RepositorySession {
 
     /// 标题草稿，失败时保留。
     var commitSubject = "" {
-        didSet { handleCommitDraftDidSet(subjectChanged: commitSubject != oldValue) }
+        didSet { handleCommitSubjectDidSet(from: oldValue) }
     }
 
     /// 正文草稿，失败时保留。
     var commitBody = "" {
-        didSet { handleCommitDraftDidSet(bodyChanged: commitBody != oldValue) }
+        didSet { handleCommitBodyDidSet(from: oldValue) }
     }
 
     /// 显式修补选项。

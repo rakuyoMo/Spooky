@@ -45,16 +45,38 @@ struct PullRequestCommentEditor: NSViewRepresentable {
         return scrollView
     }
 
-    /// 同步外面写入的文字；内容相同时不重设，避免打断输入法与撤销。
+    /// 同步外面写入的文字；组字期间保留未上屏预编辑，仅在外部改写时收敛覆盖。
     func updateNSView(_: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
 
-        guard let textView = coordinator.textView, textView.string != text else {
+        guard !coordinator.isSyncingToBinding, let textView = coordinator.textView else {
             return
         }
 
-        textView.string = text
+        let externalChange = text != coordinator.committedText
+
+        guard externalChange || (!textView.hasMarkedText() && textView.string != text) else {
+            return
+        }
+
+        coordinator.isUpdatingProgrammatically = true
+        defer { coordinator.isUpdatingProgrammatically = false }
+
+        coordinator.committedText = text
+
+        if externalChange {
+            coordinator.cancelCompletion()
+        }
+
+        if textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
+
+        if textView.string != text {
+            textView.string = text
+        }
     }
 }
 
@@ -70,6 +92,15 @@ extension PullRequestCommentEditor {
         /// 管理的文本视图。
         weak var textView: NSTextView?
 
+        /// 最近一次已上屏并同步到绑定的文字，用于区分外部改写与输入法预编辑差异。
+        var committedText: String
+
+        /// 程序主动同步文本视图内容时置位，屏蔽重入代理回调写回绑定。
+        var isUpdatingProgrammatically = false
+
+        /// 正在把用户输入写回 SwiftUI 绑定时置位，屏蔽变更前通知触发的同步重入刷新覆盖当前输入。
+        var isSyncingToBinding = false
+
         /// 补全弹窗。
         let panel = CommitCompletionPanel()
 
@@ -82,21 +113,26 @@ extension PullRequestCommentEditor {
         /// 记录初始配置。
         init(_ parent: PullRequestCommentEditor) {
             self.parent = parent
+            committedText = parent.text
         }
 
-        /// 内容变化回写绑定，并按光标位置更新补全。
+        /// 内容变化回写绑定，并按光标位置更新补全；输入法组字期间与程序主动同步期间不写回。
         func textDidChange(_: Notification) {
-            guard let textView else {
+            guard !isUpdatingProgrammatically, let textView, !textView.hasMarkedText() else {
                 return
             }
 
-            parent.text = textView.string
+            let updated = textView.string
+            committedText = updated
+            isSyncingToBinding = true
+            parent.text = updated
+            isSyncingToBinding = false
             updateCompletion()
         }
 
         /// 光标移动后补全可能不再成立。
         func textViewDidChangeSelection(_: Notification) {
-            guard panel.isVisible else {
+            guard !isUpdatingProgrammatically, panel.isVisible else {
                 return
             }
 
@@ -105,8 +141,7 @@ extension PullRequestCommentEditor {
 
         /// 失去焦点时关闭弹窗，还没读完的候选作废。
         func textDidEndEditing(_: Notification) {
-            generation += 1
-            panel.close()
+            cancelCompletion()
         }
 
         /// 补全弹窗显示时优先处理按键。
@@ -119,6 +154,13 @@ extension PullRequestCommentEditor {
 // MARK: - Completion
 
 extension PullRequestCommentEditor.Coordinator {
+    /// 关闭补全弹窗、清空当前触发并作废在途的异步候选查询。
+    func cancelCompletion() {
+        generation += 1
+        trigger = nil
+        panel.close()
+    }
+
     /// 识别光标处的提及，读取候选后显示；不再成立时关闭弹窗。
     private func updateCompletion() {
         generation += 1

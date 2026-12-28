@@ -183,12 +183,26 @@ extension RepositorySession {
         bumpEngineRevision()
     }
 
-    /// 处理提交草稿字段编辑并同步引擎句柄。
-    func handleCommitDraftDidSet(subjectChanged: Bool = false, bodyChanged: Bool = false) {
-        guard !isSyncingFromEngine, subjectChanged || bodyChanged else { return }
+    /// 处理提交标题编辑并同步引擎句柄；仅在标题跨越全空白与非空白边界时推进引擎修订号。
+    func handleCommitSubjectDidSet(from oldValue: String) {
+        guard !isSyncingFromEngine, commitSubject != oldValue else { return }
 
         engineHandle.setCommitMessage(subject: commitSubject, body: commitBody)
-        bumpEngineRevision()
+
+        // `canCommit` 仅依赖标题是否全为空白，同侧变化不推进全窗引擎修订号
+        let wasBlank = oldValue.unicodeScalars.allSatisfy(\.properties.isWhitespace)
+        let isBlank = commitSubject.unicodeScalars.allSatisfy(\.properties.isWhitespace)
+
+        if wasBlank != isBlank {
+            bumpEngineRevision()
+        }
+    }
+
+    /// 处理提交正文编辑并同步引擎句柄；引擎动作可用性不依赖正文内容，不推进引擎修订号。
+    func handleCommitBodyDidSet(from oldValue: String) {
+        guard !isSyncingFromEngine, commitBody != oldValue else { return }
+
+        engineHandle.setCommitMessage(subject: commitSubject, body: commitBody)
     }
 
     /// 处理 `contentHash` 变更并同步引擎句柄。

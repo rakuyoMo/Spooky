@@ -211,28 +211,7 @@ extension WorkingCopyCommitView {
     /// 框的底与描边由提交区的材质在同一位置画出，剩余字数只在显示时占用标题右侧的空间。
     private var subjectField: some View {
         HStack(spacing: 0) {
-            CommitMessageEditor(
-                role: .subject,
-                text: $session.commitSubject,
-                placeholder: AppLocalization.text("working.subject"),
-                isEditable: isEditable,
-                releasesFocus: session.isCommitting,
-                monospaced: hardWrap,
-                characterLimit: max(1, subjectLimit),
-                reformatLimit: nil,
-                hardWrap: false,
-                showsGuide: false,
-                focusRequest: session.commitFocusRequest,
-                onFocusChange: { focusChanged(.subject, focused: $0) },
-                onSubmit: { bodyFocusRequest += 1 },
-                onMultilineInput: {
-                    let parts = CommitMessage.parts(ofMultiline: $0, appendingTo: session.commitBody)
-                    session.commitBody = parts.body
-                    return parts.subject
-                },
-                onTab: { _ in },
-                completions: { await session.completions(for: $0) }
-            )
+            subjectEditor
 
             if let remaining {
                 Text(String(remaining))
@@ -250,6 +229,33 @@ extension WorkingCopyCommitView {
             subjectFrame = $0
         }
         .overlay { focusRing(focusedField == .subject) }
+    }
+
+    /// 单行标题输入框。
+    private var subjectEditor: some View {
+        CommitMessageEditor(
+            role: .subject,
+            scopeID: session.generation,
+            text: $session.commitSubject,
+            placeholder: AppLocalization.text("working.subject"),
+            isEditable: isEditable,
+            releasesFocus: session.isCommitting,
+            monospaced: hardWrap,
+            characterLimit: max(1, subjectLimit),
+            reformatLimit: nil,
+            hardWrap: false,
+            showsGuide: false,
+            focusRequest: session.commitFocusRequest,
+            onFocusChange: { focusChanged(.subject, focused: $0) },
+            onSubmit: { bodyFocusRequest += 1 },
+            onMultilineInput: {
+                let parts = CommitMessage.parts(ofMultiline: $0, appendingTo: session.commitBody)
+                session.commitBody = parts.body
+                return parts.subject
+            },
+            onTab: { _ in },
+            completions: { await session.completions(for: $0) }
+        )
     }
 
     /// 正文每行的字数上限，取 Editor 设置页的值。
@@ -283,6 +289,7 @@ extension WorkingCopyCommitView {
         VStack(spacing: 0) {
             CommitMessageEditor(
                 role: .body,
+                scopeID: session.generation,
                 text: $session.commitBody,
                 placeholder: AppLocalization.text("working.body")
                     + "\n\n"

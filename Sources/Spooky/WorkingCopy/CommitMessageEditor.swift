@@ -8,12 +8,20 @@ import SwiftUI
 final class CommitMessageTextView: NSTextView {
     /// 内容为空时显示的占位文字，可以有多行。
     var placeholder = "" {
-        didSet { needsDisplay = true }
+        didSet {
+            guard placeholder != oldValue else { return }
+
+            needsDisplay = true
+        }
     }
 
     /// 每行的字数上限：超出部分铺警告底色，硬折行时超长的行整行铺底色、参考线画在这一列；nil 表示不检查。
     var characterLimit: Int? {
-        didSet { updateHighlights() }
+        didSet {
+            guard characterLimit != oldValue else { return }
+
+            updateHighlights()
+        }
     }
 
     /// 硬折行只改显示：文字不折行、可以横向滚动，超长的行整行铺警告底色；关闭时按视图宽度折行。
@@ -28,7 +36,11 @@ final class CommitMessageTextView: NSTextView {
 
     /// 硬折行时是否画参考线与页外底色。
     var showsGuide = false {
-        didSet { needsDisplay = true }
+        didSet {
+            guard showsGuide != oldValue else { return }
+
+            needsDisplay = true
+        }
     }
 
     /// Reformat Paragraph 使用的字数上限；nil 表示这个视图不提供重排。
@@ -36,11 +48,18 @@ final class CommitMessageTextView: NSTextView {
 
     /// 最近提交的完整哈希；文字里与它们前缀相同的十六进制词画成蓝色胶囊。
     var knownCommits: [String] = [] {
-        didSet { updateHighlights() }
+        didSet {
+            guard knownCommits != oldValue else { return }
+
+            updateHighlights()
+        }
     }
 
     /// 当前画成胶囊的文字范围。
     private var badgeRanges: [NSRange] = []
+
+    /// 按字体缓存的等宽单列宽度，避免硬折行背景绘制时反复测量。
+    private var cachedColumnWidth: (font: NSFont, width: CGFloat)?
 
     /// 成为或失去第一响应者时通知外层。
     var onFocusChange: (Bool) -> Void = { _ in }
@@ -150,8 +169,15 @@ final class CommitMessageTextView: NSTextView {
 extension CommitMessageTextView {
     /// 等宽字体下一列的宽度。
     private var columnWidth: CGFloat {
-        let font = font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
-        return NSAttributedString(string: "0", attributes: [.font: font]).size().width
+        let currentFont = font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+
+        if let cached = cachedColumnWidth, cached.font == currentFont {
+            return cached.width
+        }
+
+        let width = NSAttributedString(string: "0", attributes: [.font: currentFont]).size().width
+        cachedColumnWidth = (currentFont, width)
+        return width
     }
 
     /// 硬折行时参考线的横坐标。
@@ -196,7 +222,7 @@ extension CommitMessageTextView {
     }
 
     /// 重新标注每行超出字数上限的部分与提交哈希；用临时属性，不进入撤销记录与内容。
-    private func updateHighlights() {
+    fileprivate func updateHighlights() {
         guard let layoutManager else { return }
 
         let text = string
@@ -272,6 +298,9 @@ struct CommitMessageEditor: NSViewRepresentable {
 
     /// 标题或正文。
     let role: Role
+
+    /// 当前编辑会话的归属代次；切换仓库时用于重置编辑器内容、输入法组字与撤销记录。
+    var scopeID = 0
 
     /// 编辑的文字。
     @Binding
@@ -363,8 +392,14 @@ struct CommitMessageEditor: NSViewRepresentable {
         }
 
         textView.setAccessibilityLabel(placeholder.components(separatedBy: "\n").first)
+
+        if !text.isEmpty {
+            textView.string = text
+            textView.updateHighlights()
+        }
+
         textView.onFocusChange = { focused in
-            if !focused { context.coordinator.panel.close() }
+            if !focused { context.coordinator.cancelCompletion() }
             context.coordinator.parent.onFocusChange(focused)
         }
 
@@ -374,22 +409,64 @@ struct CommitMessageEditor: NSViewRepresentable {
         return scrollView
     }
 
-    /// 同步内容、可编辑状态、字体、上限与焦点请求；内容相同时不重设，避免打断输入法与撤销。
+    /// 同步内容、可编辑状态、字体、上限与焦点请求；组字期间保留未上屏预编辑，仅在外部改写或切换作用域时收敛覆盖。
     func updateNSView(_: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
 
-        // 程序写入的内容不经过代理回写，警告底色随后由上限的设置刷新。
-        if textView.string != text {
-            textView.string = text
+        if !coordinator.isSyncingToBinding {
+            let scopeChanged = coordinator.scopeID != scopeID
+            let externalChange = scopeChanged || text != coordinator.committedText
+            let locksWithMarkedText = !isEditable && textView.hasMarkedText()
+
+            if externalChange || locksWithMarkedText || (!textView.hasMarkedText() && textView.string != text) {
+                coordinator.isUpdatingProgrammatically = true
+                defer { coordinator.isUpdatingProgrammatically = false }
+
+                coordinator.scopeID = scopeID
+                coordinator.committedText = text
+
+                if externalChange || locksWithMarkedText {
+                    coordinator.cancelCompletion()
+                }
+
+                if textView.hasMarkedText() {
+                    textView.inputContext?.discardMarkedText()
+                    textView.unmarkText()
+                }
+
+                if textView.string != text {
+                    textView.string = text
+                    textView.updateHighlights()
+                }
+
+                if scopeChanged {
+                    textView.undoManager?.removeAllActions()
+                }
+            }
         }
 
         let font: NSFont = monospaced ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 13)
         if textView.font != font { textView.font = font }
 
-        textView.isEditable = isEditable
-        textView.textColor = isEditable ? .textColor : .disabledControlTextColor
+        if textView.isEditable != isEditable {
+            coordinator.isUpdatingProgrammatically = true
+            defer { coordinator.isUpdatingProgrammatically = false }
+
+            if !isEditable {
+                coordinator.cancelCompletion()
+            }
+
+            textView.isEditable = isEditable
+        }
+
+        let textColor: NSColor = isEditable ? .textColor : .disabledControlTextColor
+
+        if textView.textColor != textColor {
+            textView.textColor = textColor
+        }
+
         textView.placeholder = placeholder
         textView.characterLimit = characterLimit
         textView.hardWrap = hardWrap
@@ -403,8 +480,13 @@ struct CommitMessageEditor: NSViewRepresentable {
 
         // 失焦等这一轮更新结束再做，焦点回调不在视图更新中途改状态
         if releasesFocus {
-            DispatchQueue.main.async {
-                guard let window = textView.window, window.firstResponder === textView else { return }
+            DispatchQueue.main.async { [weak coordinator] in
+                guard
+                    let coordinator,
+                    coordinator.parent.releasesFocus,
+                    let window = textView.window,
+                    window.firstResponder === textView
+                else { return }
 
                 window.makeFirstResponder(nil)
             }
@@ -427,6 +509,18 @@ extension CommitMessageEditor {
         /// 已处理的焦点请求。
         var focusRequest: Int
 
+        /// 最近一次已上屏并同步到绑定的文字，用于区分外部改写与输入法预编辑差异。
+        var committedText: String
+
+        /// 最近一次同步的编辑作用域代次。
+        var scopeID: Int
+
+        /// 程序主动同步文本视图内容时置位，屏蔽重入代理回调写回绑定。
+        var isUpdatingProgrammatically = false
+
+        /// 正在把用户输入写回 SwiftUI 绑定时置位，屏蔽变更前通知触发的同步重入刷新覆盖当前输入。
+        var isSyncingToBinding = false
+
         /// 补全弹窗。
         let panel = CommitCompletionPanel()
 
@@ -440,18 +534,26 @@ extension CommitMessageEditor {
         init(_ parent: CommitMessageEditor) {
             self.parent = parent
             focusRequest = parent.focusRequest
+            committedText = parent.text
+            scopeID = parent.scopeID
         }
 
-        /// 内容变化回写绑定，并按光标位置更新补全。
+        /// 内容变化回写绑定，并按光标位置更新补全；输入法组字期间与程序主动同步期间不写回。
         func textDidChange(_: Notification) {
-            guard let textView else { return }
-            parent.text = textView.string
+            guard !isUpdatingProgrammatically, let textView, !textView.hasMarkedText() else { return }
+
+            let updated = textView.string
+            committedText = updated
+            isSyncingToBinding = true
+            parent.text = updated
+            isSyncingToBinding = false
             updateCompletion()
         }
 
         /// 光标移动后补全可能不再成立。
         func textViewDidChangeSelection(_: Notification) {
-            guard panel.isVisible else { return }
+            guard !isUpdatingProgrammatically, panel.isVisible else { return }
+
             updateCompletion()
         }
 
@@ -514,6 +616,13 @@ extension CommitMessageEditor {
 // MARK: - Completion
 
 extension CommitMessageEditor.Coordinator {
+    /// 关闭补全弹窗、清空当前触发并作废在途的异步候选查询。
+    func cancelCompletion() {
+        generation += 1
+        trigger = nil
+        panel.close()
+    }
+
     /// 读取最近提交的哈希，文字里引用它们的地方画成胶囊。
     func loadKnownCommits() {
         let load = parent.completions
