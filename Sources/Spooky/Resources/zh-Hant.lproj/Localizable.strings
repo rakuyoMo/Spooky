@@ -2895,8 +2895,10 @@
 "pullRequests.contributors.one" = "1 位貢獻者";
 "pullRequests.contributors.none" = "還沒有貢獻者。";
 "pullRequests.contributors.commits" = "%ld 個提交";
+"pullRequests.copied" = "已拷貝";
 "pullRequests.copyCommitHash" = "拷貝提交雜湊到剪貼簿";
 "pullRequests.copyCommitHashes" = "拷貝 %ld 個提交雜湊到剪貼簿";
+"pullRequests.copyURL" = "拷貝連結";
 "pullRequests.conversation" = "討論";
 "pullRequests.deleteBranch" = "合併後刪除分支";
 "pullRequests.description" = "描述：";
@@ -2956,6 +2958,7 @@
 "pullRequests.noRemotes.title" = "沒有遠端";
 "pullRequests.noRemotes.message" = "加入 github.com、GitLab.com 或 GitLab CE/EE 上的遠端，才能查看它的 Pull Request 與 Merge Request。";
 "pullRequests.openAccounts" = "開啟帳號設定";
+"pullRequests.openInBrowser" = "在瀏覽器中開啟";
 "pullRequests.optional" = "選填";
 "pullRequests.project" = "專案：";
 "pullRequests.required" = "必填";

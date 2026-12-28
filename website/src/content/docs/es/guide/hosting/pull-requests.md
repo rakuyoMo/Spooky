@@ -44,6 +44,8 @@ Selecciona una solicitud para verla a la derecha. Si está abierta, la barra sup
 - :ui[pullRequests.changeset]: lo que cambia la solicitud, comparado con el punto en el que se separó su rama de origen.
 - :ui[pullRequests.checks]: las comprobaciones de la solicitud o los jobs de su pipeline. Consulta [Estado de CI/CD](#checks).
 
+Haz clic en los botones junto al número en la parte superior de los detalles para abrir la solicitud en tu navegador predeterminado o copiar su enlace web. También puedes hacer clic derecho en la solicitud en la lista o en la cabecera de la conversación y seleccionar :ui[pullRequests.openInBrowser] o :ui[pullRequests.copyURL].
+
 Los archivos de :ui[pullRequests.changeset] funcionan igual que al [comparar dos revisiones](/guide/history/commit-details/#compare). Los archivos y bloques de cambios con comentarios de revisión de código muestran el número de comentarios y despliegan sus hilos en línea.
 
 Cuando los commits de la solicitud ya están en tu repositorio, puedes usar el campo de búsqueda de la barra de herramientas para buscar en sus commits bajo :ui[compare.commits] o filtrar los archivos cambiados bajo :ui[history.changeset]. Al escribir, cambia automáticamente a la pestaña correspondiente. Al hacer doble clic en un commit se abren sus detalles a página completa, donde se muestra el mensaje completo con su cuerpo y la búsqueda de la barra de herramientas conserva solo :ui[history.changeset].

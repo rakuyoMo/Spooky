@@ -2895,8 +2895,10 @@
 "pullRequests.contributors.one" = "기여자 1명";
 "pullRequests.contributors.none" = "아직 기여자가 없습니다.";
 "pullRequests.contributors.commits" = "커밋 %ld개";
+"pullRequests.copied" = "복사됨";
 "pullRequests.copyCommitHash" = "커밋 해시를 클립보드에 복사";
 "pullRequests.copyCommitHashes" = "커밋 해시 %ld개를 클립보드에 복사";
+"pullRequests.copyURL" = "URL 복사";
 "pullRequests.conversation" = "대화";
 "pullRequests.deleteBranch" = "병합 후 브랜치 삭제";
 "pullRequests.description" = "설명:";
@@ -2956,6 +2958,7 @@
 "pullRequests.noRemotes.title" = "원격 없음";
 "pullRequests.noRemotes.message" = "github.com, GitLab.com 또는 GitLab CE/EE의 원격을 추가하면 풀 리퀘스트와 머지 리퀘스트를 볼 수 있습니다.";
 "pullRequests.openAccounts" = "계정 설정 열기";
+"pullRequests.openInBrowser" = "브라우저에서 열기";
 "pullRequests.optional" = "선택 사항";
 "pullRequests.project" = "프로젝트:";
 "pullRequests.required" = "필수";

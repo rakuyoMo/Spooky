@@ -94,10 +94,11 @@ extension PullRequestConversationView.Coordinator {
         }
     }
 
-    /// 头部：只有修改标题，自己的请求才启用。
+    /// 头部：修改标题（自己的请求才启用）、分隔线，以及在浏览器中打开与复制链接（有合法网页地址时启用）。
     private func headerMenuItems() -> [NSMenuItem] {
         let session = parent.session
         let request = parent.request
+        let hasWebURL = PullRequestWebActions.validURL(for: request) != nil
 
         let edit = FileViewAction(
             title: AppLocalization.text("pullRequests.editTitle.menu"),
@@ -106,7 +107,26 @@ extension PullRequestConversationView.Coordinator {
             session.requestPullRequest(.editTitle(request))
         }
 
-        return [FileViewMenuItem(edit)]
+        let openInBrowser = FileViewAction(
+            title: AppLocalization.text("pullRequests.openInBrowser"),
+            enabled: hasWebURL
+        ) {
+            PullRequestWebActions.openInBrowser(request)
+        }
+
+        let copyURL = FileViewAction(
+            title: AppLocalization.text("pullRequests.copyURL"),
+            enabled: hasWebURL
+        ) {
+            PullRequestWebActions.copyURL(request)
+        }
+
+        return [
+            FileViewMenuItem(edit),
+            .separator(),
+            FileViewMenuItem(openInBrowser),
+            FileViewMenuItem(copyURL),
+        ]
     }
 
     /// 描述：只有修改描述，自己的请求才启用。

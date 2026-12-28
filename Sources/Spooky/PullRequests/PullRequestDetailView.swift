@@ -50,13 +50,16 @@ extension PullRequestDetailView {
     /// 详情的状态。
     private var state: RepositoryPullRequestState { session.pullRequests }
 
-    /// 40 pt 头部：编号与分段；状态在讨论的头部。
+    /// 40 pt 头部：编号、网页打开与复制链接按钮、冲突状态徽标与分段；状态在讨论的头部。
     private func header(_ request: PullRequest) -> some View {
         HStack(spacing: 8) {
             Text(request.id.reference)
                 .font(.system(size: 13))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
+                .fixedSize()
+
+            PullRequestHeaderLinkButtons(request: request)
 
             PullRequestConflictBadge(
                 request: request,

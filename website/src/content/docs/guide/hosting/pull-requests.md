@@ -44,6 +44,8 @@ Select a request to see it on the right. For an open request, the top bar shows 
 - :ui[pullRequests.changeset]: what the request changes, compared with where its source branch split off.
 - :ui[pullRequests.checks]: the request’s checks or pipeline jobs. See [CI/CD status](#checks).
 
+Click the buttons next to the number at the top of the details to open the request in your default browser or copy its web link. You can also right-click the request in the list or the conversation header and choose :ui[pullRequests.openInBrowser] or :ui[pullRequests.copyURL].
+
 Files in :ui[pullRequests.changeset] work as they do when you [compare two revisions](/guide/history/commit-details/#compare). Files and diff chunks with code review comments show the comment count and display the comment threads inline.
 
 Once the request’s commits are in your repository, use the toolbar search field to search its commits under :ui[compare.commits] or filter its changed files under :ui[history.changeset]. Typing a search switches to the matching tab automatically. Double-click a commit to open its full-page details, where the full commit message including the body is shown and toolbar search filters only by :ui[history.changeset].

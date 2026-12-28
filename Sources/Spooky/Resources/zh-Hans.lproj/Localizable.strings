@@ -2895,8 +2895,10 @@
 "pullRequests.contributors.one" = "1 位贡献者";
 "pullRequests.contributors.none" = "还没有贡献者。";
 "pullRequests.contributors.commits" = "%ld 个提交";
+"pullRequests.copied" = "已复制";
 "pullRequests.copyCommitHash" = "复制提交哈希到剪贴板";
 "pullRequests.copyCommitHashes" = "复制 %ld 个提交哈希到剪贴板";
+"pullRequests.copyURL" = "复制链接";
 "pullRequests.conversation" = "讨论";
 "pullRequests.deleteBranch" = "合并后删除分支";
 "pullRequests.description" = "描述：";
@@ -2956,6 +2958,7 @@
 "pullRequests.noRemotes.title" = "没有远端";
 "pullRequests.noRemotes.message" = "添加 github.com、GitLab.com 或 GitLab CE/EE 上的远端，才能查看它的 Pull Request 与 Merge Request。";
 "pullRequests.openAccounts" = "打开账号设置";
+"pullRequests.openInBrowser" = "在浏览器中打开";
 "pullRequests.optional" = "可选";
 "pullRequests.project" = "项目：";
 "pullRequests.required" = "必填";

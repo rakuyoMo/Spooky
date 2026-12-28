@@ -2981,3 +2981,116 @@ fn repo_pull_requests_preview_merge_clean_unchanged_and_conflict() {
         ));
     });
 }
+
+#[test]
+fn pull_request_web_url_validation_for_github_and_gitlab() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    rt.block_on(async {
+        // 合法地址完整保留，非法协议、无主机名、含空白或控制字符以及缺失字段均过滤为 `None`。
+        let cases: [(&str, Option<serde_json::Value>, Option<&str>); 10] = [
+            (
+                "https",
+                Some(json!("https://example.com/o/r/pull/1")),
+                Some("https://example.com/o/r/pull/1"),
+            ),
+            (
+                "http",
+                Some(json!("http://example.com:8080/o/r/pull/2")),
+                Some("http://example.com:8080/o/r/pull/2"),
+            ),
+            ("javascript", Some(json!("javascript:alert(1)")), None),
+            ("file", Some(json!("file:///etc/passwd")), None),
+            ("ssh", Some(json!("ssh://git.example.com/a/b")), None),
+            ("empty-host", Some(json!("https://")), None),
+            (
+                "space",
+                Some(json!("https://example.com/o/r/pull/7?q=a b")),
+                None,
+            ),
+            (
+                "control-char",
+                Some(json!("https://example.com/o/r/pull/8\n")),
+                None,
+            ),
+            ("null", Some(serde_json::Value::Null), None),
+            ("missing", None, None),
+        ];
+
+        // 1. GitHub Pull Request 列表入口校验 `html_url`。
+        let gh_items: Vec<serde_json::Value> = cases
+            .iter()
+            .enumerate()
+            .map(|(idx, (_, raw_url, _))| {
+                let mut item = json!({
+                    "number": (idx + 1) as i64,
+                    "title": "t",
+                    "state": "open",
+                    "created_at": "2026-10-01T00:00:00Z",
+                    "updated_at": "2026-10-02T00:00:00Z",
+                    "head": { "ref": "feature", "sha": "aaa", "repo": { "full_name": "o/r" } },
+                    "base": { "ref": "main", "sha": "bbb", "repo": { "full_name": "o/r" } }
+                });
+
+                if let Some(url) = raw_url {
+                    item.as_object_mut()
+                        .expect("object")
+                        .insert("html_url".to_owned(), url.clone());
+                }
+
+                item
+            })
+            .collect();
+
+        let gh_body = serde_json::Value::Array(gh_items).to_string();
+        let gh_transport =
+            MockHttpTransport::with_handler(move |_| Ok(json_response(200, Vec::new(), &gh_body)));
+        let gh_client = make_client(HostingInstance::github(), Arc::clone(&gh_transport));
+
+        let gh_page = gh_client
+            .pull_requests("o/r", 1, false, CancelToken::new())
+            .await
+            .expect("gh list");
+
+        assert_eq!(gh_page.items.len(), cases.len());
+
+        for (item, (label, _, expected)) in gh_page.items.iter().zip(cases.iter()) {
+            assert_eq!(item.web_url.as_deref(), *expected, "github case: {label}");
+        }
+
+        // 2. GitLab Merge Request 列表入口校验 `web_url`。
+        let gl_items: Vec<serde_json::Value> = cases
+            .iter()
+            .enumerate()
+            .map(|(idx, (_, raw_url, _))| {
+                let mut overrides = serde_json::Map::new();
+                overrides.insert("iid".to_owned(), json!((idx + 1) as i64));
+
+                if let Some(url) = raw_url {
+                    overrides.insert("web_url".to_owned(), url.clone());
+                }
+
+                legacy_gitlab_mr(overrides, &[])
+            })
+            .collect();
+
+        let gl_body = serde_json::Value::Array(gl_items).to_string();
+        let gl_transport =
+            MockHttpTransport::with_handler(move |_| Ok(json_response(200, Vec::new(), &gl_body)));
+        let gl_client = make_client(HostingInstance::gitlab_com(), Arc::clone(&gl_transport));
+
+        let gl_page = gl_client
+            .pull_requests("group/project", 1, false, CancelToken::new())
+            .await
+            .expect("gl list");
+
+        assert_eq!(gl_page.items.len(), cases.len());
+
+        for (item, (label, _, expected)) in gl_page.items.iter().zip(cases.iter()) {
+            assert_eq!(item.web_url.as_deref(), *expected, "gitlab case: {label}");
+        }
+    });
+}

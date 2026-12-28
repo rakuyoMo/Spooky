@@ -44,6 +44,8 @@ Wählen Sie einen Request aus, um ihn rechts zu sehen. Bei einem offenen Request
 - :ui[pullRequests.changeset]: was der Request ändert, verglichen mit der Stelle, an der sein Quell-Branch abgezweigt ist.
 - :ui[pullRequests.checks]: die Checks oder Pipeline-Jobs des Requests. Siehe [CI/CD-Status](#checks).
 
+Klicken Sie oben in den Details auf die Tasten neben der Nummer, um den Request im Standardbrowser zu öffnen oder seinen Web-Link zu kopieren. Sie können auch mit der rechten Maustaste auf den Request in der Liste oder auf den Kopf der Konversation klicken und :ui[pullRequests.openInBrowser] oder :ui[pullRequests.copyURL] wählen.
+
 Die Dateien in :ui[pullRequests.changeset] funktionieren wie beim [Vergleich zweier Revisionen](/guide/history/commit-details/#compare). Dateien und Änderungsblöcke mit Code-Review-Kommentaren zeigen die Anzahl der Kommentare und blenden den zugehörigen Thread direkt inline ein.
 
 Sobald die Commits des Requests in Ihrem Repository liegen, können Sie über das Suchfeld in der Symbolleiste seine Commits unter :ui[compare.commits] durchsuchen oder geänderte Dateien unter :ui[history.changeset] filtern. Beim Tippen wechselt Spooky automatisch zum passenden Tab. Ein Doppelklick auf einen Commit öffnet die Ganzseiten-Details; dort wird die vollständige Commit-Nachricht samt Textkörper angezeigt und die Symbolleistensuche behält nur :ui[history.changeset].

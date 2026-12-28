@@ -864,7 +864,7 @@ pub(super) fn serialize_json<T: Serialize>(value: &T) -> Result<Vec<u8>, Hosting
     serde_json::to_vec(value).map_err(|err| HostingError::Incompatible(err.to_string()))
 }
 
-/// 校验检查项外链：须是不含未编码空白、控制字符或非法 URI 字符的带主机名 HTTP(S) 绝对地址。
+/// 校验托管服务外链（PR / MR 与检查项）：须是不含未编码空白、控制字符或非法 URI 字符的带主机名 HTTP(S) 绝对地址。
 pub(super) fn check_web_url(raw: Option<&str>) -> Option<String> {
     let text = raw?;
 

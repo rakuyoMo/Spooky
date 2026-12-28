@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::CancelToken;
 
-use super::client::{HostingClient, serialize_json};
+use super::client::{HostingClient, check_web_url, serialize_json};
 use super::encoding::{encoded_segment, github_repository_path};
 use super::error::HostingError;
 use super::gitlab_diff::trim_diff_hunk;
@@ -192,7 +192,7 @@ impl GitHubPullRequest {
             },
             assignees,
             labels,
-            web_url: self.html_url,
+            web_url: check_web_url(self.html_url.as_deref()),
             merge_base: None,
             conflict_status,
         }

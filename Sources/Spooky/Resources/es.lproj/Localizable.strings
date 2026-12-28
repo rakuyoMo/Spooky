@@ -2895,8 +2895,10 @@
 "pullRequests.contributors.one" = "1 colaborador";
 "pullRequests.contributors.none" = "Aún no hay colaboradores.";
 "pullRequests.contributors.commits" = "%ld commits";
+"pullRequests.copied" = "Copiado";
 "pullRequests.copyCommitHash" = "Copiar el hash del commit al portapapeles";
 "pullRequests.copyCommitHashes" = "Copiar %ld hashes de commits al portapapeles";
+"pullRequests.copyURL" = "Copiar URL";
 "pullRequests.conversation" = "Conversación";
 "pullRequests.deleteBranch" = "Eliminar la rama tras fusionar";
 "pullRequests.description" = "Descripción:";
@@ -2956,6 +2958,7 @@
 "pullRequests.noRemotes.title" = "No hay remotos";
 "pullRequests.noRemotes.message" = "Añade un remoto en github.com, GitLab.com o GitLab CE/EE para ver sus pull requests y merge requests.";
 "pullRequests.openAccounts" = "Abrir cuentas";
+"pullRequests.openInBrowser" = "Abrir en el navegador";
 "pullRequests.optional" = "Opcional";
 "pullRequests.project" = "Proyecto:";
 "pullRequests.required" = "Obligatorio";

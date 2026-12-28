@@ -207,23 +207,44 @@ final class RequestServer: URLProtocol {
         /// 请求上的标签名。
         var labels: [String] = []
 
+        /// 网页地址原文；nil 时不输出 `web_url` 字段。
+        var webURL: String? = nil
+
         /// 创建一个请求；源分支提交由一个字符重复 40 次而成。
-        init(iid: Int, state: String, branch: String, character: Character, pipeline: String?) {
+        init(
+            iid: Int,
+            state: String,
+            branch: String,
+            character: Character,
+            pipeline: String?,
+            webURL: String? = nil
+        ) {
             self.iid = iid
             self.state = state
             self.branch = branch
             self.pipeline = pipeline
+            self.webURL = webURL
             sha = String(repeating: character, count: 40)
         }
 
         /// 请求的 JSON；流水线在项目 1 里，编号是 100 加请求的编号。
         var json: String {
             let pipeline = pipeline.map { #"{"id":\#(100 + iid),"project_id":1,"status":"\#($0)"}"# } ?? "null"
+            let webURLField =
+                if
+                    let webURL,
+                    let encoded = try? JSONEncoder().encode(webURL),
+                    let literal = String(data: encoded, encoding: .utf8)
+                {
+                    #","web_url":\#(literal)"#
+                } else {
+                    ""
+                }
 
             return """
                 {"iid":\(iid),"title":"\(title)","state":"\(state)","source_branch":"\(branch)","target_branch":"main",
                 "source_project_id":1,"target_project_id":1,"created_at":"2023-11-14T00:00:00Z",
-                "updated_at":"2023-11-14T00:00:00Z","sha":"\(sha)","labels":\(labels),"head_pipeline":\(pipeline)}
+                "updated_at":"2023-11-14T00:00:00Z","sha":"\(sha)","labels":\(labels),"head_pipeline":\(pipeline)\(webURLField)}
                 """
         }
     }

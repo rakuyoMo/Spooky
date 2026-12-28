@@ -44,6 +44,8 @@ Sélectionnez une requête pour l’afficher à droite. Pour une requête ouvert
 - :ui[pullRequests.changeset] : ce que la requête modifie, par rapport à l’endroit où sa branche source s’est séparée.
 - :ui[pullRequests.checks] : les vérifications de la requête ou les jobs de son pipeline. Consultez [Statut CI/CD](#checks).
 
+Cliquez sur les boutons à côté du numéro en haut des détails pour ouvrir la requête dans votre navigateur par défaut ou copier son lien web. Vous pouvez aussi cliquer avec le bouton droit sur la requête dans la liste ou sur l’en-tête de la conversation, puis choisir :ui[pullRequests.openInBrowser] ou :ui[pullRequests.copyURL].
+
 Les fichiers de :ui[pullRequests.changeset] fonctionnent comme lorsque vous [comparez deux révisions](/guide/history/commit-details/#compare). Les fichiers et blocs de modifications contenant des commentaires de revue affichent le nombre de commentaires et les présentent en ligne.
 
 Une fois les commits de la requête dans votre dépôt, le champ de recherche de la barre d’outils permet de chercher dans ses commits sous :ui[compare.commits] ou de filtrer les fichiers modifiés sous :ui[history.changeset]. La saisie bascule automatiquement vers l’onglet correspondant. Un double-clic sur un commit ouvre ses détails en pleine page, avec le message complet (corps compris) et une recherche limitée à :ui[history.changeset].
