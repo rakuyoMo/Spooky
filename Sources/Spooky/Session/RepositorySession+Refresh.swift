@@ -21,7 +21,6 @@ extension RepositorySession {
             return
 
         case .coalesced:
-            bumpEngineRevision()
             return
 
         case .started(let ticket):

@@ -45,15 +45,34 @@ struct ScriptTextEditor: NSViewRepresentable {
         return scrollView
     }
 
-    /// 内容与绑定不同时才重设，避免打断输入法与撤销。
+    /// 组字期间保留未上屏预编辑，仅在外部改写或非组字态内容不一致时重设。
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.text = $text
+        let coordinator = context.coordinator
+        coordinator.text = $text
 
-        guard let textView = scrollView.documentView as? NSTextView, textView.string != text else {
+        guard !coordinator.isSyncingToBinding, let textView = scrollView.documentView as? NSTextView else {
             return
         }
 
-        textView.string = text
+        let externalChange = text != coordinator.committedText
+
+        guard externalChange || (!textView.hasMarkedText() && textView.string != text) else {
+            return
+        }
+
+        coordinator.isUpdatingProgrammatically = true
+        defer { coordinator.isUpdatingProgrammatically = false }
+
+        coordinator.committedText = text
+
+        if textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
+
+        if textView.string != text {
+            textView.string = text
+        }
     }
 }
 
@@ -65,20 +84,38 @@ extension ScriptTextEditor {
         /// 脚本内容的绑定，随视图更新。
         var text: Binding<String>
 
+        /// 最近一次已上屏并同步到绑定的文字，用于区分外部改写与输入法预编辑差异。
+        var committedText: String
+
+        /// 程序主动同步文本视图内容时置位，屏蔽重入代理回调写回绑定。
+        var isUpdatingProgrammatically = false
+
+        /// 正在把用户输入写回 SwiftUI 绑定时置位，屏蔽变更前通知触发的同步重入刷新覆盖当前输入。
+        var isSyncingToBinding = false
+
         /// 以脚本内容的绑定创建协调器。
         ///
         /// - Parameter text: 脚本内容的绑定。
         init(text: Binding<String>) {
             self.text = text
+            committedText = text.wrappedValue
         }
 
-        /// 输入后写回绑定。
+        /// 输入后写回绑定；输入法组字期间与程序主动同步期间不写回。
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else {
+            guard
+                !isUpdatingProgrammatically,
+                let textView = notification.object as? NSTextView,
+                !textView.hasMarkedText()
+            else {
                 return
             }
 
-            text.wrappedValue = textView.string
+            let updated = textView.string
+            committedText = updated
+            isSyncingToBinding = true
+            text.wrappedValue = updated
+            isSyncingToBinding = false
         }
     }
 }
