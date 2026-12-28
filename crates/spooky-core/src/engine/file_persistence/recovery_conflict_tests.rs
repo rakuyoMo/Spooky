@@ -8,7 +8,8 @@ use std::thread;
 
 use crate::engine::bookmarks::{BookmarkEngine, BookmarkMutationError};
 use crate::engine::credentials::{
-    AccountGitCredentialsEngine, PullRequestAssociation, PullRequestAssociations,
+    AccountGitCredentialsEngine, PullRequestAssociation, PullRequestAssociationError,
+    PullRequestAssociations,
 };
 use crate::engine::hosting_accounts::HostingAccountsEngine;
 use crate::engine::mount_state::ServerLocalLocation;
@@ -1525,7 +1526,7 @@ fn corrupted_collection_engines_reject_writes_and_recover_immediately_after_disk
             Some(PullRequestAssociation::new("ACC-1", None)),
             "https://github.com/org/ok.git",
         ),
-        Err(StorageCollectionError::CorruptedData)
+        Err(PullRequestAssociationError::CorruptedData)
     );
 
     assert!(bookmarks.items().is_empty());
@@ -1952,16 +1953,27 @@ fn structured_replay_conflict_returns_explicit_conflict_error_and_syncs_engines(
     assert_eq!(
         PullRequestAssociations::set(
             Some(PullRequestAssociation::new("ACC-3", None)),
-            "https://github.com/org/other.git",
+            url,
             p1.as_ref(),
         ),
-        Err(StorageCollectionError::Conflict)
+        Err(PullRequestAssociationError::ReplayConflict)
     );
     assert_eq!(
         PullRequestAssociations::load(p1.as_ref())
             .get(url)
             .map(|a| a.account.as_str()),
         Some("ACC-2")
+    );
+    assert!(p1.has_pending_conflict(PullRequestAssociations::KEY));
+
+    // 无关远端的写入不受该冲突远端阻断，且写入后原远端冲突仍保留。
+    assert_eq!(
+        PullRequestAssociations::set(
+            Some(PullRequestAssociation::new("ACC-3", None)),
+            "https://github.com/org/other.git",
+            p1.as_ref(),
+        ),
+        Ok(PersistenceDisposition::Persisted)
     );
     assert!(p1.has_pending_conflict(PullRequestAssociations::KEY));
 
@@ -2333,11 +2345,8 @@ fn structured_engine_reload_clears_reported_conflict_and_restores_writes() {
     .expect("instance 2 edits assoc");
 
     assert_eq!(
-        creds1.set_association(
-            Some(PullRequestAssociation::new("ACC-3", None)),
-            "https://github.com/org/new.git",
-        ),
-        Err(StorageCollectionError::Conflict)
+        creds1.set_association(Some(PullRequestAssociation::new("ACC-3", None)), url,),
+        Err(PullRequestAssociationError::ReplayConflict)
     );
     assert!(p1.has_pending_conflict(PullRequestAssociations::KEY));
 

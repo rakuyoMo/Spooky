@@ -257,7 +257,11 @@ struct PersistenceClearAndSessionTests {
             "snapshot redo with unknown trash location must degrade undo history to irreversible"
         )
     }
+}
 
+// MARK: - Reset Guard & Stale Account Removal
+
+extension PersistenceClearAndSessionTests {
     /// 验证 Reset User Defaults 在弹出首个确认框之前即置位 `isPreferencesResetInProgress` 阻断重入，
     /// 取消时释放守卫，确认时顺利进入执行闭环且不被自身守卫误拦。
     @Test("重置偏好首个确认框等待期间即置位重入守卫且取消与确认均正确收敛")
@@ -328,6 +332,79 @@ struct PersistenceClearAndSessionTests {
         #expect(confirmedResult)
         #expect(!env.controller.isPreferencesResetInProgress)
         #expect(env.controller.engine.settings.current.historyPageSize == 100)
+    }
+
+    /// 两个实例共享同一持久化目录与同一内存密钥库时，实例 A 持有旧账号快照期间实例 B 用同一实例和用户名重新登录更新了显示名与新令牌；
+    /// 实例 A 按旧快照调用 `remove(oldSnapshot)` 必须报错拒绝，且账号与新令牌均保持完整。
+    @Test("旧的账号删除确认不得误删并发重新登录后的账号与新凭据")
+    func staleHostingAccountRemovalRejectsConcurrentlyReloggedAccountAndPreservesNewToken() throws {
+        let env = try makeTestEnvironment("stale-hosting-account-remove")
+        defer { env.cleanup() }
+
+        let sharedSecrets = InMemorySecretStore()
+
+        let storeA = FilePersistenceStore(
+            applicationSupportDirectory: env.supportDir,
+            cachesDirectory: env.cachesDir
+        )
+        let storeB = FilePersistenceStore(
+            applicationSupportDirectory: env.supportDir,
+            cachesDirectory: env.cachesDir
+        )
+        let engineA = SpookyEngine(persistence: storeA, secrets: sharedSecrets)
+        let engineB = SpookyEngine(persistence: storeB, secrets: sharedSecrets)
+        defer {
+            engineA.core.close()
+            engineB.core.close()
+        }
+
+        // 实例 A 登录并保留此时的账号快照。
+        let oldSnapshot = try engineA.accounts.save(
+            HostingUser(username: "octocat", name: "Old Display Name"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_old_token_value"
+        )
+
+        // 实例 B 以同一托管实例和同一用户名重新登录，更新显示名与新令牌（账号 ID 保持一致）。
+        engineB.accounts.reload()
+        let relogged = try engineB.accounts.save(
+            HostingUser(username: "octocat", name: "New Display Name"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_new_token_value"
+        )
+        #expect(relogged.id == oldSnapshot.id)
+
+        let service = "com.rakuyo.spooky.hosting." + relogged.instance.webURL.absoluteString
+        #expect(
+            sharedSecrets.password(service: service, account: relogged.id.uuidString)
+                == "ghp_new_token_value"
+        )
+
+        // 实例 A 使用过期快照调用删除：必须失败并抛出 `HostingAccountStoreError.conflict`，不得误删已更新账号及新令牌。
+        #expect(throws: HostingAccountStoreError.conflict) {
+            try engineA.accounts.remove(oldSnapshot)
+        }
+
+        // 重载后账号必须仍在列表中且携带新显示名，密钥库中仍保留实例 B 的新令牌。
+        let reopenedStore = FilePersistenceStore(
+            applicationSupportDirectory: env.supportDir,
+            cachesDirectory: env.cachesDir
+        )
+        let reopenedEngine = SpookyEngine(persistence: reopenedStore, secrets: sharedSecrets)
+        defer { reopenedEngine.core.close() }
+
+        let persisted = reopenedEngine.accounts.items.first { $0.id == relogged.id }
+        #expect(
+            persisted?.name == "New Display Name",
+            "re-logged hosting account must remain persisted after stale removal attempt"
+        )
+        #expect(
+            sharedSecrets.password(service: service, account: relogged.id.uuidString)
+                == "ghp_new_token_value",
+            "new token written by concurrent re-login must remain intact in secret store"
+        )
     }
 }
 

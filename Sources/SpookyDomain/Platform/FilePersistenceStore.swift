@@ -182,9 +182,28 @@ public final class FilePersistenceStore: PersistencePort, Sendable {
         ffi.hasPendingConflict(key: key)
     }
 
+    // swiftformat:disable acronyms
+
+    /// 返回 `hostingAssociations` 队列中指定远端地址当前是否挂起着不可自动合并的重放冲突。
+    public func hasPendingAssociationConflict(forRemote remoteURL: String) -> Bool {
+        ffi.hasPendingAssociationConflictForRemote(remoteUrl: remoteURL)
+    }
+
     /// 显式放弃指定持久化键挂起的待补偿操作与冲突记录，以便重新同步最新磁盘状态。
     public func clearPending(forKey key: String) {
         ffi.clearPendingForKey(key: key)
+    }
+
+    /// 仅移除 `hostingAssociations` 待写队列中属于指定远端地址的挂起操作与冲突记录，完整保留其他远端待写项。
+    public func clearPendingAssociation(forRemote remoteURL: String) {
+        ffi.clearPendingAssociationForRemote(remoteUrl: remoteURL)
+    }
+
+    // swiftformat:enable acronyms
+
+    /// 当磁盘分桶可读时，仅清理 `hostingAssociations` 队列中实际冲突或已幂等落盘的操作，保留其他无冲突远端待写项。
+    public func clearConflictedAssociations() {
+        ffi.clearConflictedAssociations()
     }
 
     /// 放弃挂起的重置或清空操作，并从当前实际磁盘重新加载受影响分桶，避免取消后被后续常规写入延迟触发。

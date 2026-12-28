@@ -110,7 +110,8 @@ extension EngineFFI {
             username: account.username,
             name: account.name,
             authentication: fromFFI(account.authentication),
-            needsReauthentication: account.needsReauthentication
+            needsReauthentication: account.needsReauthentication,
+            credentialRevision: account.credentialRevision
         )
     }
 
@@ -122,7 +123,8 @@ extension EngineFFI {
             username: account.username,
             name: account.name,
             authentication: toFFI(account.authentication),
-            needsReauthentication: account.needsReauthentication
+            needsReauthentication: account.needsReauthentication,
+            credentialRevision: account.credentialRevision
         )
     }
 
@@ -169,6 +171,9 @@ extension EngineFFI {
 
         case .CredentialCleanupFailed(let inner):
             return HostingAccountStoreError.credentialCleanupFailed(mapSecretStoreError(inner))
+
+        case .Conflict:
+            return HostingAccountStoreError.conflict
 
         case .CorruptedStorage:
             return HostingAccountStoreError.corruptedStorage

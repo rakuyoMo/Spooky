@@ -405,6 +405,9 @@ public enum PersistenceFailureReason: Equatable, Sendable {
     /// 书签目标文件夹无效、形成环或超过最大嵌套深度。
     case invalidBookmarkTarget
 
+    /// 远端手动关联所选的托管账号不存在或已被移除。
+    case invalidAssociationAccount
+
     /// 账号存储写入失败后，回滚已写入的钥匙串凭据同样失败。
     case secretRollbackFailed
 

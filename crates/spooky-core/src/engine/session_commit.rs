@@ -441,9 +441,9 @@ impl SessionCommitState {
         true
     }
 
-    /// 仅当 `attempt_id` 匹配当前提交尝试时结束提交中状态。
+    /// 仅当 `attempt_id` 匹配当前进行中的提交尝试时结束提交中状态。
     pub fn end_committing_if_matches(&mut self, attempt_id: u64) -> bool {
-        if self.commit_attempt_id != attempt_id {
+        if !self.is_committing || self.commit_attempt_id != attempt_id {
             return false;
         }
 
@@ -585,22 +585,75 @@ impl SessionCommitState {
             && !progress.is_pending_interactive
     }
 
+    /// 共用的提交内容与工作区前置条件核对：冲突数、标题非空、修补目标与暂存 / 合并 / 空提交规则。
+    fn satisfies_commit_preconditions(
+        &self,
+        summary: &WorkingCopySummary,
+        subject: &str,
+        amend: bool,
+        allow_empty: bool,
+        expected_amend_head: Option<&str>,
+    ) -> bool {
+        if summary.conflict_count != 0 || subject.trim().is_empty() {
+            return false;
+        }
+
+        if amend {
+            let current_head = summary.branch.oid.as_deref();
+
+            return self.is_head_amendable(current_head)
+                && expected_amend_head.is_some()
+                && current_head == expected_amend_head;
+        }
+
+        let is_merge = self.context.as_ref().and_then(|ctx| ctx.operation)
+            == Some(RepositoryOperationState::Merge);
+
+        summary.has_staged_changes || is_merge || (allow_empty && self.commits_empty(summary))
+    }
+
     /// 当前是否满足发起提交的前置条件。
     pub fn can_commit(&self, can_write: bool, summary: &WorkingCopySummary) -> bool {
+        if !can_write || self.is_committing || self.is_awaiting_commit_reset {
+            return false;
+        }
+
+        self.satisfies_commit_preconditions(
+            summary,
+            &self.commit_subject,
+            self.amend,
+            true,
+            summary.branch.oid.as_deref(),
+        )
+    }
+
+    /// 排队的提交轮到执行时核对本次尝试仍有效且提交前置条件（含修补目标 `HEAD`）未失效。
+    #[allow(clippy::too_many_arguments)]
+    pub fn can_execute_queued_commit(
+        &self,
+        can_write: bool,
+        summary: &WorkingCopySummary,
+        attempt_id: u64,
+        subject: &str,
+        amend: bool,
+        allow_empty: bool,
+        expected_amend_head: Option<&str>,
+    ) -> bool {
         if !can_write
-            || self.is_committing
+            || !self.is_committing
+            || self.commit_attempt_id != attempt_id
             || self.is_awaiting_commit_reset
-            || summary.conflict_count != 0
-            || self.commit_subject.trim().is_empty()
         {
             return false;
         }
 
-        self.amend
-            || self.context.as_ref().and_then(|ctx| ctx.operation)
-                == Some(RepositoryOperationState::Merge)
-            || self.commits_empty(summary)
-            || summary.has_staged_changes
+        self.satisfies_commit_preconditions(
+            summary,
+            subject,
+            amend,
+            allow_empty,
+            expected_amend_head,
+        )
     }
 
     /// 我方的结构化冲突来源标识。
@@ -741,6 +794,30 @@ impl RepositoryEngineHandle {
             guard
                 .commit
                 .can_commit(can_write, &guard.refresh.working_copy_summary)
+        })
+    }
+
+    /// 排队的提交轮到执行时核对本次尝试标识及当前工作区前置条件是否依然满足。
+    pub fn can_execute_queued_commit(
+        &self,
+        attempt_id: u64,
+        subject: &str,
+        amend: bool,
+        allow_empty: bool,
+        expected_amend_head: Option<&str>,
+    ) -> bool {
+        let can_write = self.can_write();
+
+        self.with_state(|guard| {
+            guard.commit.can_execute_queued_commit(
+                can_write,
+                &guard.refresh.working_copy_summary,
+                attempt_id,
+                subject,
+                amend,
+                allow_empty,
+                expected_amend_head,
+            )
         })
     }
 

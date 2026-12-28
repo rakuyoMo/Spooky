@@ -1135,6 +1135,24 @@ impl FfiRepositoryEngineHandle {
         self.inner.can_commit()
     }
 
+    /// 排队的提交轮到执行时核对本次尝试标识及当前工作区前置条件是否依然满足。
+    pub fn can_execute_queued_commit(
+        &self,
+        attempt_id: u64,
+        subject: String,
+        amend: bool,
+        allow_empty: bool,
+        expected_amend_head: Option<String>,
+    ) -> bool {
+        self.inner.can_execute_queued_commit(
+            attempt_id,
+            &subject,
+            amend,
+            allow_empty,
+            expected_amend_head.as_deref(),
+        )
+    }
+
     /// 切换修补模式。
     pub fn set_amend(&self, enabled: bool) -> bool {
         self.inner.set_amend(enabled)

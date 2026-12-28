@@ -41,7 +41,11 @@ struct SSHHostsSettingsView: View {
     @State
     private var deleting: Deletion?
 
-    /// 表格、操作条、说明与读写失败的原因。
+    /// 持久化进度锚点中待恢复的主机别名迁移列表。
+    @State
+    private var pendingMigrations: [PendingHostAliasMigrationSummary] = []
+
+    /// 表格、操作条、说明、待恢复迁移提示与读写失败的原因。
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 0) {
@@ -52,6 +56,10 @@ struct SSHHostsSettingsView: View {
                 actions
             }
             .overlay(Rectangle().stroke(AppPalette.color("general_border_color")))
+
+            if !pendingMigrations.isEmpty {
+                pendingMigrationsBanner
+            }
 
             Text(AppLocalization.text("sshHosts.help"))
                 .foregroundStyle(.secondary)
@@ -73,9 +81,13 @@ struct SSHHostsSettingsView: View {
         } message: { deletion in
             Text(AppLocalization.text("sshHosts.delete.message", deletion.row.alias.alias))
         }
-        .onAppear { model.reload() }
+        .onAppear {
+            model.reload()
+            refreshPendingMigrations()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reload()
+            refreshPendingMigrations()
         }
     }
 
@@ -188,6 +200,53 @@ extension SSHHostsSettingsView {
         .frame(height: 22)
     }
 
+    /// 待恢复的主机别名迁移提示区：展示排队、部分完成或冲突状态，并提供显式重试与取消入口。
+    private var pendingMigrationsBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(pendingMigrations) { migration in
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+
+                    Text(Self.migrationStatusText(for: migration))
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 0)
+
+                    Button(AppLocalization.text("action.retry")) {
+                        retryMigration(migration)
+                    }
+                    .controlSize(.small)
+
+                    Button(AppLocalization.text("action.cancel")) {
+                        cancelMigration(migration)
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.08))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.orange.opacity(0.35)))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+            }
+        }
+    }
+
+    /// 按待恢复迁移记录的状态生成本地化说明文本。
+    static func migrationStatusText(for summary: PendingHostAliasMigrationSummary) -> String {
+        let key =
+            if summary.hasConflict {
+                "sshHosts.migration.conflict"
+            } else if summary.partiallyCompleted {
+                "sshHosts.migration.partial"
+            } else {
+                "sshHosts.migration.queued"
+            }
+
+        return AppLocalization.text(key, summary.oldAlias, summary.newAlias)
+    }
+
     /// 失败说明的标题。
     private static func title(of failure: SSHHostsModel.Failure) -> String {
         switch failure {
@@ -218,7 +277,7 @@ extension SSHHostsSettingsView {
 
     /// 写入对话框里填的别名：编辑的原位更新，添加的写进文件后选中它。
     ///
-    /// 编辑时改了别名的，按原来的别名记下的书签、偏好与凭据一起换到新别名。
+    /// 编辑时改了别名的，先持久化迁移进度锚点，再改写 `~/.ssh/config`，落盘后推进关联书签、偏好与凭据迁移。
     private func save(_ alias: SSHHostAlias, replacing row: Row?, from listed: SSHConfigFile) {
         guard let row else {
             var added: Int? = nil
@@ -231,19 +290,81 @@ extension SSHHostsSettingsView {
         }
 
         let controller = NSApp.delegate as? SpookyApplicationController
+        let resolvedPersistence = persistence ?? controller?.engine.persistence
+        let resolvedBookmarks = bookmarks ?? controller?.bookmarks
 
-        guard
-            model.save(from: listed, { $0.replace(at: row.id, with: alias) }),
-            alias.alias != row.alias.alias,
-            let resolvedBookmarks = bookmarks ?? controller?.bookmarks
-        else { return }
+        guard alias.alias != row.alias.alias, let resolvedBookmarks else {
+            _ = model.save(from: listed, { $0.replace(at: row.id, with: alias) })
+            return
+        }
 
-        HostAliasRecords.rename(
-            row.alias.alias,
-            to: alias.alias,
+        Self.saveRenamedAlias(
+            RenameRequest(
+                alias: alias,
+                rowIndex: row.id,
+                previousAlias: row.alias.alias,
+                listed: listed
+            ),
+            model: model,
             bookmarks: resolvedBookmarks,
-            persistence: persistence ?? controller?.engine.persistence
+            persistence: resolvedPersistence
         )
+
+        controller?.engine.refreshPendingPersistenceState()
+        refreshPendingMigrations()
+    }
+
+    /// 重试指定的持久化主机别名迁移记录并同步待写状态与视图列表。
+    private func retryMigration(_ summary: PendingHostAliasMigrationSummary) {
+        let controller = NSApp.delegate as? SpookyApplicationController
+        let resolvedPersistence = persistence ?? controller?.engine.persistence
+
+        guard let resolvedBookmarks = bookmarks ?? controller?.bookmarks else {
+            return
+        }
+
+        _ = HostAliasRecords.retry(
+            summary,
+            bookmarks: resolvedBookmarks,
+            persistence: resolvedPersistence
+        )
+
+        controller?.engine.refreshPendingPersistenceState()
+        model.reload()
+        refreshPendingMigrations()
+    }
+
+    /// 取消指定的持久化主机别名迁移记录并同步待写状态与视图列表。
+    private func cancelMigration(_ summary: PendingHostAliasMigrationSummary) {
+        let controller = NSApp.delegate as? SpookyApplicationController
+        let resolvedPersistence = persistence ?? controller?.engine.persistence
+
+        guard let resolvedBookmarks = bookmarks ?? controller?.bookmarks else {
+            return
+        }
+
+        _ = HostAliasRecords.cancel(
+            summary.id,
+            bookmarks: resolvedBookmarks,
+            persistence: resolvedPersistence
+        )
+
+        controller?.engine.refreshPendingPersistenceState()
+        model.reload()
+        refreshPendingMigrations()
+    }
+
+    /// 从持久化进度锚点刷新待恢复的主机别名迁移列表。
+    private func refreshPendingMigrations() {
+        let controller = NSApp.delegate as? SpookyApplicationController
+        let resolvedPersistence = persistence ?? controller?.engine.persistence
+
+        guard let resolvedPersistence else {
+            pendingMigrations = []
+            return
+        }
+
+        pendingMigrations = HostAliasRecords.pendingMigrations(persistence: resolvedPersistence)
     }
 
     /// 确认后删除别名，其它主机与注释留在文件里。
@@ -252,6 +373,95 @@ extension SSHHostsSettingsView {
 
         if model.save(from: deletion.listed, { $0.remove(at: deletion.row.id) }) {
             model.selection = nil
+        }
+    }
+}
+
+// MARK: - Alias Rename Coordination
+
+extension SSHHostsSettingsView {
+    /// 主机别名改名请求：封装编辑后的别名、原行位、原别名与打开编辑器时的配置快照。
+    struct RenameRequest {
+        /// 编辑后的目标别名记录。
+        let alias: SSHHostAlias
+
+        /// 原别名在配置列表中的位置。
+        let rowIndex: Int
+
+        /// 修改前的原主机别名。
+        let previousAlias: String
+
+        /// 打开编辑器时冻结的配置文件快照。
+        let listed: SSHConfigFile
+    }
+
+    /// 主机别名改名保存编排：先落盘迁移进度锚点，再改写 `~/.ssh/config` 并推进关联记录迁移；
+    /// 锚点预置失败时不改写配置文件，并在 `model.failure` 记录明确写入失败提示。
+    static func saveRenamedAlias(
+        _ request: RenameRequest,
+        model: SSHHostsModel,
+        bookmarks: RepositoryBookmarks,
+        persistence: (any PersistencePort)?,
+        defaults: UserDefaults = .standard,
+        keychain: any SecretStorePort = SecurityKeychain.shared
+    ) {
+        let baseline = HostAliasSSHConfigBaseline(
+            configPath: model.fileURL.path,
+            hostName: request.alias.hostName,
+            user: request.alias.user,
+            port: request.alias.port,
+            identityFile: request.alias.identityFile
+        )
+
+        // 先落盘不含凭据的迁移进度锚点，确保 “SSH 配置已写、书签尚未落盘” 窗口可跨重启恢复。
+        let beginResult = HostAliasRecords.beginWithSSHConfig(
+            request.previousAlias,
+            to: request.alias.alias,
+            sshBaseline: baseline,
+            bookmarks: bookmarks,
+            persistence: persistence,
+            defaults: defaults,
+            keychain: keychain
+        )
+
+        switch beginResult {
+        case .started(let migrationID):
+            guard model.save(from: request.listed, { $0.replace(at: request.rowIndex, with: request.alias) }) else {
+                HostAliasRecords.abortUnstarted(
+                    migrationID,
+                    persistence: persistence,
+                    defaults: defaults
+                )
+                return
+            }
+
+            _ = HostAliasRecords.continueAfterSSHConfigPersisted(
+                migrationID,
+                from: request.previousAlias,
+                to: request.alias.alias,
+                bookmarks: bookmarks,
+                persistence: persistence,
+                defaults: defaults,
+                keychain: keychain
+            )
+
+        case .earlyOutcome(.unchanged):
+            _ = model.save(from: request.listed, { $0.replace(at: request.rowIndex, with: request.alias) })
+
+        case .earlyOutcome(let outcome):
+            // 锚点写入失败或冲突时绝不静默丢弃编辑，向用户明确反馈写入失败原因。
+            model.recordWriteFailure(beginFailureDetails(for: outcome))
+        }
+    }
+
+    /// 按锚点预置失败的结果生成面向用户的写入失败说明文案。
+    static func beginFailureDetails(for outcome: HostAliasMigrationOutcome) -> String {
+        switch outcome {
+        case .conflict:
+            AppLocalization.text("storage.error.conflict.help")
+
+        case .queuedPending, .partiallyCompleted, .persisted, .unchanged:
+            AppLocalization.text("storage.error.writeFailed.help")
         }
     }
 }

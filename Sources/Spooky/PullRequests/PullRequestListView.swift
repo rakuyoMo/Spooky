@@ -352,7 +352,7 @@ private struct PullRequestRow: View {
 // MARK: - PullRequestAccountChoice
 
 /// 同一实例上有多个账号时选一个，选定后记在这个远端地址上；保存失败时呈现错误说明且保留当前选择。
-private struct PullRequestAccountChoice: View {
+struct PullRequestAccountChoice: View {
     /// 所在窗口的会话。
     let session: RepositorySession
 
@@ -388,7 +388,7 @@ private struct PullRequestAccountChoice: View {
                 EmptyStateButton(AppLocalization.text("pullRequests.chooseAccount.submit")) {
                     saveSelection()
                 }
-                .disabled(selection == nil)
+                .disabled(!isSelectionValid)
 
                 if let saveError {
                     Text(saveError)
@@ -406,35 +406,144 @@ private struct PullRequestAccountChoice: View {
                 expectedBase = PullRequestAssociations.load(from: session.engine.persistence)[url]
             }
         }
+        .onChange(of: accounts) { _, latest in
+            if let current = selection, !latest.contains(where: { $0.id == current }) {
+                selection = nil
+            }
+        }
         .onChange(of: selection) { saveError = nil }
     }
 
-    /// 保存选中的账号关联并刷新请求列表；持久化异常时展示错误并保留选择供重试。
+    /// 当前选中的账号是否仍存在于有效账号列表中。
+    private var isSelectionValid: Bool {
+        guard let selection else {
+            return false
+        }
+
+        return accounts.contains { $0.id == selection }
+    }
+
+    /// 保存选中的账号关联并刷新请求列表；持久化异常或账号已移除时展示错误并刷新状态供重新选择。
     private func saveSelection() {
-        guard let selection, let url = session.pullRequests.remoteURL else {
-            return
+        var state = SelectionSaveState(
+            selection: selection,
+            expectedBase: expectedBase,
+            saveError: saveError
+        )
+        let handlers = SelectionSaveHandlers(
+            reloadAccounts: {
+                session.pullRequests.accounts.reload()
+                session.engine.credentials.reload()
+            },
+            refreshPendingState: {
+                session.engine.refreshPendingPersistenceState()
+            },
+            reloadCredentials: {
+                session.engine.credentials.reload()
+            },
+            reloadPullRequests: {
+                session.reloadPullRequests()
+            }
+        )
+
+        Self.performSaveSelection(
+            state: &state,
+            remoteURL: session.pullRequests.remoteURL,
+            accounts: accounts,
+            persistence: session.engine.persistence,
+            handlers: handlers
+        )
+
+        selection = state.selection
+        expectedBase = state.expectedBase
+        saveError = state.saveError
+    }
+}
+
+extension PullRequestAccountChoice {
+    /// 账号选择器保存操作读写的可变界面状态。
+    struct SelectionSaveState {
+        /// 当前选中的账号标识。
+        var selection: UUID? = nil
+
+        /// 当前远端冻结的原关联观察基准。
+        var expectedBase: PullRequestAssociation? = nil
+
+        /// 最近一次保存失败的错误说明。
+        var saveError: String? = nil
+    }
+
+    /// 账号选择器保存及错误恢复所需的外部刷新回调集合。
+    struct SelectionSaveHandlers {
+        /// 账号失效时重新加载账号列表与凭据作用域。
+        var reloadAccounts: () -> Void
+
+        /// 刷新待持久化状态横幅。
+        var refreshPendingState: () -> Void
+
+        /// 重新加载 Git 凭据作用域。
+        var reloadCredentials: () -> Void
+
+        /// 保存成功后刷新 Pull Request 列表。
+        var reloadPullRequests: () -> Void
+    }
+
+    /// 执行账号选择的保存与错误恢复编排（供视图与单元测试共用，避免无谓建窗）。
+    @discardableResult
+    static func performSaveSelection(
+        state: inout SelectionSaveState,
+        remoteURL: String?,
+        accounts: [HostingAccount],
+        persistence: any PersistencePort,
+        handlers: SelectionSaveHandlers
+    ) -> Bool {
+        guard
+            let selected = state.selection,
+            accounts.contains(where: { $0.id == selected }),
+            let url = remoteURL
+        else {
+            state.selection = nil
+            state.saveError = AppLocalization.text("pullRequests.associate.noAccounts")
+            handlers.reloadAccounts()
+            return false
         }
 
         do {
             _ = try PullRequestAssociations.set(
-                PullRequestAssociation(account: selection),
-                basedOn: expectedBase,
+                PullRequestAssociation(account: selected),
+                basedOn: state.expectedBase,
                 for: url,
-                in: session.engine.persistence
+                in: persistence
             )
-            saveError = nil
-            session.engine.refreshPendingPersistenceState()
-            session.engine.credentials.reload()
-            session.reloadPullRequests()
+            state.saveError = nil
+            handlers.refreshPendingState()
+            handlers.reloadCredentials()
+            handlers.reloadPullRequests()
+            return true
         } catch {
-            if case StorageCollectionError.conflict = error {
-                // 冲突说明将交由本次界面展示，消费旧离线冲突队列并刷新观察基准与凭据作用域以便用户确认后再次提交成功。
-                (session.engine.persistence as? FilePersistenceStore)?.clearPending(forKey: PullRequestAssociations.key)
-                expectedBase = PullRequestAssociations.load(from: session.engine.persistence)[url]
-                session.engine.credentials.reload()
+            switch error {
+            case PullRequestAssociationError.staleBaseline:
+                // 仅表单基准过期：不清空其他远端的待写关联，仅刷新当前远端基准。
+                state.expectedBase = PullRequestAssociations.load(from: persistence)[url]
+                handlers.reloadCredentials()
+
+            case PullRequestAssociationError.replayConflict:
+                // 仅清理当前远端的离线重放冲突项，完整保留其他远端尚未落盘的待写项并同步凭据与待写状态。
+                (persistence as? FilePersistenceStore)?.clearPendingAssociation(forRemote: url)
+                state.expectedBase = PullRequestAssociations.load(from: persistence)[url]
+                handlers.reloadCredentials()
+                handlers.refreshPendingState()
+
+            case PullRequestAssociationError.invalidAccount:
+                state.selection = nil
+                handlers.reloadAccounts()
+
+            default:
+                break
             }
 
-            saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
+            state.saveError = AppFailure(error: error, opening: false, location: nil, writing: true).message
+            return false
         }
     }
 }

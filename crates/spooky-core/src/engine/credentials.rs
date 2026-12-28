@@ -1,6 +1,7 @@
 //! 远端与托管账号关联、PR/MR 服务记录及 Git 凭据助手匹配引擎。
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -13,12 +14,13 @@ use crate::ssh::SshRuntime;
 
 use super::file_persistence::StorageBucket;
 use super::hosting_accounts::{
-    HostingAccount, HostingAccountsEngine, project_path_for_remote, remote_web_url,
+    HostingAccount, HostingAccountsEngine, decode_active_account_ids, project_path_for_remote,
+    remote_web_url,
 };
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataUpdateStatus, EngineEventBus, PendingAssociationOp,
-    PersistenceDisposition, PersistencePort, RawDataEntry, SettlementObserver,
-    StorageCollectionError, StructuredCollectionOp, StructuredMutationDecision,
+    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
+    PendingAssociationOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    SettlementObserver, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::wire::{EngineRepositoryLocation, uuid_eq_ignore_ascii_case};
 
@@ -43,6 +45,46 @@ impl PullRequestAssociation {
     }
 }
 
+/// 远端 PR / MR 手动关联写入失败原因，区分数据损坏、表单基准过期、离线重放冲突与账号失效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PullRequestAssociationError {
+    /// 磁盘分桶或业务 JSON 载荷损坏 / 类型不兼容，已保护原文件。
+    CorruptedData,
+
+    /// 提交携带的表单观察基准已过期（磁盘上该远端已被其他实例改写）。
+    StaleBaseline,
+
+    /// 该远端的离线待重放操作与磁盘最新状态冲突或目标账号已失效。
+    ReplayConflict,
+
+    /// 目标关联指向的托管账号不存在或已被移除。
+    InvalidAccount,
+
+    /// 持久化写入或序列化失败。
+    WriteFailed,
+}
+
+impl fmt::Display for PullRequestAssociationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CorruptedData => formatter.write_str("corrupted pull request association data"),
+            Self::StaleBaseline => formatter.write_str("stale pull request association baseline"),
+            Self::ReplayConflict => formatter.write_str("pull request association replay conflict"),
+            Self::InvalidAccount => {
+                formatter.write_str("pull request association account is invalid")
+            }
+            Self::WriteFailed => formatter.write_str("pull request association write failed"),
+        }
+    }
+}
+
+impl std::error::Error for PullRequestAssociationError {}
+
+/// 校验 `hostingAssociations` 原始字节是否能解码为合法远端关联映射。
+pub(crate) fn is_valid_associations_bytes(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(bytes).is_ok()
+}
+
 /// 远端地址到账号与项目的手动关联持久化工具（全局共享）。
 pub struct PullRequestAssociations;
 
@@ -60,7 +102,8 @@ impl PullRequestAssociations {
             .unwrap_or_default()
     }
 
-    /// 若 `hostingAssociations` 磁盘载荷完好且挂起着已上报的重放冲突，则解除该键挂起冲突以便后续基于最新磁盘状态写入。
+    /// 若 `hostingAssociations` 磁盘载荷完好且挂起着重放冲突，仅清理实际冲突或已幂等落盘的远端条目，
+    /// 保留同一队列中尚未落盘的其他无冲突远端操作。
     pub fn clear_conflict_if_readable(persistence: &dyn PersistencePort) {
         let readable = match persistence.data_load_state(Self::KEY) {
             DataLoadState::Missing => true,
@@ -73,115 +116,172 @@ impl PullRequestAssociations {
         };
 
         if readable && persistence.has_pending_conflict(Self::KEY) {
-            persistence.clear_pending_for_key(Self::KEY);
+            persistence.clear_conflicted_associations();
         }
     }
 
-    /// 保存或移除指定远端地址的关联记录（无旧观察基准，适用于种子初始化或直接覆盖场景）；
-    /// 在存储写锁内按 `remote_url` 合并，损坏载荷返回 `Err(StorageCollectionError::CorruptedData)`。
+    /// 保存或移除指定远端地址的关联记录（无旧观察基准，适用于种子初始化或直接设置场景）；
+    /// 在存储写锁内按 `remote_url` 合并并按同分桶活跃账号校验有效性。
     pub fn set(
         association: Option<PullRequestAssociation>,
         remote_url: &str,
         persistence: &dyn PersistencePort,
-    ) -> Result<PersistenceDisposition, StorageCollectionError> {
-        Self::set_internal(None, association, remote_url, persistence)
+    ) -> Result<PersistenceDisposition, PullRequestAssociationError> {
+        Self::set_internal(None, association, remote_url, persistence, false)
     }
 
-    /// 携带打开对话框时冻结的原关联基准提交更新或移除；若磁盘上该 `remote_url` 已被他例并发改写为非目标值，
-    /// 拒绝盲写覆盖并返回 `Err(StorageCollectionError::Conflict)`。
+    /// 携带打开对话框时冻结的原关联基准提交更新或移除；在同一次存储写锁内核对活跃账号与观察基准，
+    /// 区分表单基准过期（`StaleBaseline`）、账号失效（`InvalidAccount`）与该远端离线重放冲突（`ReplayConflict`）。
     pub fn set_based_on(
         expected_base: Option<PullRequestAssociation>,
         association: Option<PullRequestAssociation>,
         remote_url: &str,
         persistence: &dyn PersistencePort,
-    ) -> Result<PersistenceDisposition, StorageCollectionError> {
-        Self::set_internal(Some(expected_base), association, remote_url, persistence)
+    ) -> Result<PersistenceDisposition, PullRequestAssociationError> {
+        Self::set_internal(
+            Some(expected_base),
+            association,
+            remote_url,
+            persistence,
+            true,
+        )
     }
 
-    /// 在写锁内执行关联写入与可选观察基准校验。
+    /// 在单次存储写锁内执行关联写入、同分桶活跃账号校验与可选观察基准校验。
     fn set_internal(
         expected_base: Option<Option<PullRequestAssociation>>,
         association: Option<PullRequestAssociation>,
         remote_url: &str,
         persistence: &dyn PersistencePort,
-    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+        require_active_account: bool,
+    ) -> Result<PersistenceDisposition, PullRequestAssociationError> {
         let mut serialization_failed = false;
         let mut base_conflict = false;
+        let mut invalid_account = false;
+        let mut idempotent_match = false;
+        let supersede_remote_conflict = expected_base.is_some();
 
-        let status = persistence.try_update_structured_data(Self::KEY, &mut |entry| {
-            let mut all = match entry {
-                RawDataEntry::Missing => HashMap::new(),
+        let status = persistence.try_update_pull_request_association(
+            remote_url,
+            supersede_remote_conflict,
+            &mut |assoc_entry, accounts_entry| {
+                let mut all = match assoc_entry {
+                    RawDataEntry::Missing => HashMap::new(),
 
-                RawDataEntry::Bytes(bytes) => {
-                    match serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(bytes) {
-                        Ok(decoded) => decoded,
-                        Err(_) => return StructuredMutationDecision::ProtectCorrupted,
+                    RawDataEntry::Bytes(bytes) => {
+                        match serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(
+                            bytes,
+                        ) {
+                            Ok(decoded) => decoded,
+                            Err(_) => return StructuredMutationDecision::ProtectCorrupted,
+                        }
+                    }
+
+                    RawDataEntry::Unusable => return StructuredMutationDecision::ProtectCorrupted,
+                };
+
+                // 写入非空关联时校验目标账号仍在活跃列表中；移除关联（`None`）始终允许以支持解除失效关联。
+                if let Some(ref target) = association {
+                    match decode_active_account_ids(accounts_entry) {
+                        DecodedLoad::Corrupted => {
+                            return StructuredMutationDecision::ProtectCorrupted;
+                        }
+
+                        DecodedLoad::Valid(active_ids) => {
+                            if !active_ids
+                                .iter()
+                                .any(|id| uuid_eq_ignore_ascii_case(id, &target.account))
+                            {
+                                invalid_account = true;
+                                return StructuredMutationDecision::Unchanged;
+                            }
+                        }
+
+                        DecodedLoad::Missing => {
+                            if require_active_account {
+                                invalid_account = true;
+                                return StructuredMutationDecision::Unchanged;
+                            }
+                        }
                     }
                 }
 
-                RawDataEntry::Unusable => return StructuredMutationDecision::ProtectCorrupted,
-            };
+                let current = all.get(remote_url).cloned();
 
-            let current = all.get(remote_url).cloned();
-
-            if current == association {
-                return StructuredMutationDecision::Unchanged;
-            }
-
-            if let Some(ref expected) = expected_base
-                && current != *expected
-            {
-                base_conflict = true;
-                return StructuredMutationDecision::Unchanged;
-            }
-
-            match &association {
-                Some(value) => {
-                    all.insert(remote_url.to_owned(), value.clone());
+                if current == association {
+                    idempotent_match = true;
+                    return StructuredMutationDecision::Unchanged;
                 }
 
-                None => {
-                    all.remove(remote_url);
+                if let Some(ref expected) = expected_base
+                    && current != *expected
+                {
+                    base_conflict = true;
+                    return StructuredMutationDecision::Unchanged;
                 }
-            }
 
-            match serde_json::to_vec(&all) {
-                Ok(encoded) => StructuredMutationDecision::Write {
-                    bytes: encoded,
-                    ops: vec![StructuredCollectionOp::PullRequestAssociation(
-                        PendingAssociationOp {
-                            remote_url: remote_url.to_owned(),
-                            base: current,
-                            target: association.clone(),
-                        },
-                    )],
-                },
+                match &association {
+                    Some(value) => {
+                        all.insert(remote_url.to_owned(), value.clone());
+                    }
 
-                Err(_) => {
-                    serialization_failed = true;
-                    StructuredMutationDecision::Unchanged
+                    None => {
+                        all.remove(remote_url);
+                    }
                 }
-            }
-        });
+
+                match serde_json::to_vec(&all) {
+                    Ok(encoded) => StructuredMutationDecision::Write {
+                        bytes: encoded,
+                        ops: vec![StructuredCollectionOp::PullRequestAssociation(
+                            PendingAssociationOp {
+                                remote_url: remote_url.to_owned(),
+                                base: current,
+                                target: association.clone(),
+                                require_active_account,
+                            },
+                        )],
+                    },
+
+                    Err(_) => {
+                        serialization_failed = true;
+                        StructuredMutationDecision::Unchanged
+                    }
+                }
+            },
+        );
 
         if status == DataUpdateStatus::Protected {
-            return Err(StorageCollectionError::CorruptedData);
+            return Err(PullRequestAssociationError::CorruptedData);
         }
 
-        if status == DataUpdateStatus::Conflict || base_conflict {
-            return Err(StorageCollectionError::Conflict);
+        if invalid_account {
+            return Err(PullRequestAssociationError::InvalidAccount);
+        }
+
+        if status == DataUpdateStatus::Conflict {
+            if !base_conflict && idempotent_match {
+                persistence.clear_pending_association_for_remote(remote_url);
+                return Ok(PersistenceDisposition::Unchanged);
+            }
+
+            return Err(PullRequestAssociationError::ReplayConflict);
+        }
+
+        if base_conflict {
+            return Err(PullRequestAssociationError::StaleBaseline);
         }
 
         if serialization_failed {
-            return Err(StorageCollectionError::WriteFailed);
+            return Err(PullRequestAssociationError::WriteFailed);
         }
 
         Ok(match status {
             DataUpdateStatus::Persisted => PersistenceDisposition::Persisted,
             DataUpdateStatus::WriteFailed => PersistenceDisposition::QueuedPending,
             DataUpdateStatus::Unchanged => PersistenceDisposition::Unchanged,
-            DataUpdateStatus::Protected => return Err(StorageCollectionError::CorruptedData),
-            DataUpdateStatus::Conflict => return Err(StorageCollectionError::Conflict),
+            DataUpdateStatus::Protected => return Err(PullRequestAssociationError::CorruptedData),
+            DataUpdateStatus::Conflict => return Err(PullRequestAssociationError::ReplayConflict),
         })
     }
 }
@@ -562,29 +662,34 @@ impl AccountGitCredentialsEngine {
         out
     }
 
-    /// 更新指定远端地址的手动关联并在有效写入或冲突同步后刷新凭据作用域；损坏或冲突返回明确 `StorageCollectionError`。
+    /// 更新指定远端地址的手动关联并在有效写入或冲突同步后刷新凭据作用域；异常返回 `PullRequestAssociationError`。
     pub fn set_association(
         &self,
         association: Option<PullRequestAssociation>,
         remote_url: &str,
-    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+    ) -> Result<PersistenceDisposition, PullRequestAssociationError> {
         let result =
             PullRequestAssociations::set(association, remote_url, self.persistence.as_ref());
 
-        if matches!(result, Ok(_) | Err(StorageCollectionError::Conflict)) {
+        if matches!(
+            result,
+            Ok(_)
+                | Err(PullRequestAssociationError::StaleBaseline
+                    | PullRequestAssociationError::ReplayConflict)
+        ) {
             self.reload_scopes_only();
         }
 
         result
     }
 
-    /// 携带观察基准更新指定远端地址的手动关联并刷新凭据作用域；磁盘已被他例修改时返回 `Conflict`。
+    /// 携带观察基准更新指定远端地址的手动关联并刷新凭据作用域；异常返回 `PullRequestAssociationError`。
     pub fn set_association_based_on(
         &self,
         expected_base: Option<PullRequestAssociation>,
         association: Option<PullRequestAssociation>,
         remote_url: &str,
-    ) -> Result<PersistenceDisposition, StorageCollectionError> {
+    ) -> Result<PersistenceDisposition, PullRequestAssociationError> {
         let result = PullRequestAssociations::set_based_on(
             expected_base,
             association,
@@ -592,7 +697,12 @@ impl AccountGitCredentialsEngine {
             self.persistence.as_ref(),
         );
 
-        if matches!(result, Ok(_) | Err(StorageCollectionError::Conflict)) {
+        if matches!(
+            result,
+            Ok(_)
+                | Err(PullRequestAssociationError::StaleBaseline
+                    | PullRequestAssociationError::ReplayConflict)
+        ) {
             self.reload_scopes_only();
         }
 

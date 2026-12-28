@@ -1744,3 +1744,141 @@ fn apply_refresh_porcelain_and_commit_draft_snapshot_fast_paths() {
 
     core.close();
 }
+
+#[test]
+fn queued_commit_validation_enforces_attempt_isolation_preconditions_and_amend_head() {
+    let core = CoreEngine::in_memory();
+    let handle = core.open_repository_handle();
+    let (gen1, _, _) = handle.open(EngineRepositoryLocation::local(
+        "/tmp/spooky-queued-commit-contract",
+    ));
+
+    let head_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let head_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    let apply_porcelain = |raw: Vec<u8>| {
+        let ticket = match handle.begin_refresh(true, true) {
+            RefreshBeginOutcome::Started(ticket) => ticket,
+            other => panic!("expected Started, got {other:?}"),
+        };
+        let _ = handle
+            .apply_refresh_porcelain(gen1, ticket.refresh_id, raw, &[], None, None)
+            .expect("apply_refresh_porcelain should succeed");
+        let _ = handle.finish_refresh(gen1, ticket.refresh_id);
+    };
+
+    // 1. 有暂存改动且标题非空时：入队前 `can_commit` 为真；进入提交中后 `can_commit` 拒绝重复点击，
+    //    而 `can_execute_queued_commit` 仅放行当前匹配 `attempt_id`。
+    apply_porcelain(
+        format!(
+            "# branch.oid {head_a}\0# branch.head main\01 M. N... 100644 100644 100644 \
+             1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 src/main.rs\0"
+        )
+        .into_bytes(),
+    );
+
+    handle.set_commit_message("feat: queued commit", "");
+    assert!(handle.can_commit());
+
+    let attempt1 = handle.begin_committing();
+    assert!(
+        !handle.can_commit(),
+        "duplicate commit must be blocked while committing"
+    );
+    assert!(handle.can_execute_queued_commit(attempt1, "feat: queued commit", false, false, None,));
+    assert!(!handle.can_execute_queued_commit(
+        attempt1 + 1,
+        "feat: queued commit",
+        false,
+        false,
+        None,
+    ));
+    assert!(!handle.can_execute_queued_commit(attempt1, "   ", false, false, None));
+
+    // 2. 排队期间暂存被撤回后，普通提交出队校验必须拒绝执行。
+    apply_porcelain(format!("# branch.oid {head_a}\0# branch.head main\0").into_bytes());
+
+    assert!(
+        !handle.can_execute_queued_commit(attempt1, "feat: queued commit", false, false, None,)
+    );
+
+    // 3. 排队期间出现新冲突后，出队校验必须拒绝执行。
+    apply_porcelain(
+        format!(
+            "# branch.oid {head_a}\0# branch.head main\0u UU N... 100644 100644 100644 100644 \
+             1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 \
+             3333333333333333333333333333333333333333 conflict.txt\0"
+        )
+        .into_bytes(),
+    );
+
+    assert!(!handle.can_execute_queued_commit(
+        attempt1,
+        "feat: queued commit",
+        true,
+        false,
+        Some(head_a),
+    ));
+
+    // 4. 修补模式：HEAD 保持冻结的 `head_a` 时放行，移动为 `head_b` 或缺少期望 HEAD 时拒绝。
+    apply_porcelain(format!("# branch.oid {head_a}\0# branch.head main\0").into_bytes());
+
+    assert!(handle.can_execute_queued_commit(
+        attempt1,
+        "fix: amend head a",
+        true,
+        false,
+        Some(head_a),
+    ));
+    assert!(!handle.can_execute_queued_commit(
+        attempt1,
+        "fix: amend without frozen head",
+        true,
+        false,
+        None,
+    ));
+
+    apply_porcelain(format!("# branch.oid {head_b}\0# branch.head main\0").into_bytes());
+
+    assert!(!handle.can_execute_queued_commit(
+        attempt1,
+        "fix: amend head a",
+        true,
+        false,
+        Some(head_a),
+    ));
+
+    // 5. 取消旧尝试并立即开始新尝试：旧 `attempt1` 回调既无法通过出队校验，也无法清掉 `attempt2` 的状态。
+    assert!(handle.end_committing_if_matches(attempt1));
+    assert!(!handle.end_committing_if_matches(attempt1));
+
+    let attempt2 = handle.begin_committing();
+    assert!(!handle.end_committing_if_matches(attempt1));
+    assert!(handle.commit_draft_state().is_committing);
+    assert!(!handle.can_execute_queued_commit(
+        attempt1,
+        "fix: amend head b",
+        true,
+        false,
+        Some(head_b),
+    ));
+    assert!(handle.can_execute_queued_commit(
+        attempt2,
+        "fix: amend head b",
+        true,
+        false,
+        Some(head_b),
+    ));
+
+    // 6. 进入提交成功重置窗口后，任何排队尝试均不得再执行。
+    handle.begin_successful_commit_reset(None);
+    assert!(!handle.can_execute_queued_commit(
+        attempt2,
+        "fix: amend head b",
+        true,
+        false,
+        Some(head_b),
+    ));
+
+    core.close();
+}

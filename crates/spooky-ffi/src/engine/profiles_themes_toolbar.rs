@@ -12,7 +12,8 @@ use spooky_core::engine::profiles::{
     ProfileWriteOutcome, UserProfile, UserProfileDuplicate, UserProfileError, UserProfilesEngine,
 };
 use spooky_core::engine::themes::{
-    FontStyle, PaletteColor, TextTheme, ThemeEngine, ThemeStoreError,
+    FontStyle, PaletteColor, PendingThemeReplace, PendingThemeReplaceBaseline, TextTheme,
+    ThemeEngine, ThemeImportPreparation, ThemeStoreError,
 };
 use spooky_core::engine::toolbar::{CustomToolbarButton, CustomToolbarButtonEngine};
 
@@ -434,6 +435,132 @@ impl From<FfiTextTheme> for TextTheme {
     }
 }
 
+/// 覆盖导入确认时锁定的原目标基准的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FfiPendingThemeReplaceBaseline {
+    /// 目标位置当前是有效主题，锁定其标识、名称与展示内容基准。
+    ValidTheme {
+        /// 原目标主题标识。
+        id: String,
+
+        /// 原目标主题名称。
+        name: String,
+
+        /// 补齐预设色后的原目标展示内容基准。
+        displayed: FfiTextTheme,
+    },
+
+    /// 目标位置当前是无法解码的同名无效文件，锁定原始字节。
+    InvalidFile {
+        /// 捕获时刻读取到的目标文件原始字节。
+        raw_bytes: Vec<u8>,
+    },
+}
+
+impl From<PendingThemeReplaceBaseline> for FfiPendingThemeReplaceBaseline {
+    fn from(value: PendingThemeReplaceBaseline) -> Self {
+        match value {
+            PendingThemeReplaceBaseline::ValidTheme {
+                id,
+                name,
+                displayed,
+            } => Self::ValidTheme {
+                id,
+                name,
+                displayed: displayed.into(),
+            },
+
+            PendingThemeReplaceBaseline::InvalidFile { raw_bytes } => {
+                Self::InvalidFile { raw_bytes }
+            }
+        }
+    }
+}
+
+impl From<FfiPendingThemeReplaceBaseline> for PendingThemeReplaceBaseline {
+    fn from(value: FfiPendingThemeReplaceBaseline) -> Self {
+        match value {
+            FfiPendingThemeReplaceBaseline::ValidTheme {
+                id,
+                name,
+                displayed,
+            } => Self::ValidTheme {
+                id,
+                name,
+                displayed: displayed.into(),
+            },
+
+            FfiPendingThemeReplaceBaseline::InvalidFile { raw_bytes } => {
+                Self::InvalidFile { raw_bytes }
+            }
+        }
+    }
+}
+
+/// 两阶段主题导入不可变覆盖确认凭证的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPendingThemeReplace {
+    /// 阶段 1 固定的待导入主题内容。
+    pub incoming: FfiTextTheme,
+
+    /// 目标磁盘文件路径。
+    pub destination: String,
+
+    /// 捕获时刻目标路径的不可变基准。
+    pub baseline: FfiPendingThemeReplaceBaseline,
+}
+
+impl From<PendingThemeReplace> for FfiPendingThemeReplace {
+    fn from(value: PendingThemeReplace) -> Self {
+        Self {
+            incoming: value.incoming.into(),
+            destination: value.destination.to_string_lossy().into_owned(),
+            baseline: value.baseline.into(),
+        }
+    }
+}
+
+impl From<FfiPendingThemeReplace> for PendingThemeReplace {
+    fn from(value: FfiPendingThemeReplace) -> Self {
+        Self {
+            incoming: value.incoming.into(),
+            destination: PathBuf::from(value.destination),
+            baseline: value.baseline.into(),
+        }
+    }
+}
+
+/// 两阶段主题导入阶段 1 返回结果的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[allow(clippy::large_enum_variant)]
+pub enum FfiThemeImportPreparation {
+    /// 无同名占用，已直接落盘。
+    Imported {
+        /// 导入成功的主题。
+        theme: FfiTextTheme,
+    },
+
+    /// 存在同名占用，需用户确认覆盖。
+    NeedsConfirmation {
+        /// 绑定目标路径、原基准与固定待导入内容的确认凭证。
+        pending: FfiPendingThemeReplace,
+    },
+}
+
+impl From<ThemeImportPreparation> for FfiThemeImportPreparation {
+    fn from(value: ThemeImportPreparation) -> Self {
+        match value {
+            ThemeImportPreparation::Imported(theme) => Self::Imported {
+                theme: theme.into(),
+            },
+
+            ThemeImportPreparation::NeedsConfirmation(pending) => Self::NeedsConfirmation {
+                pending: (*pending).into(),
+            },
+        }
+    }
+}
+
 /// 文本区主题引擎的 UniFFI 对象。
 #[derive(uniffi::Object)]
 pub struct FfiThemeEngine {
@@ -628,6 +755,28 @@ impl FfiThemeEngine {
     ) -> Result<FfiTextTheme, FfiThemeStoreError> {
         self.inner
             .import_theme(Path::new(&path), replacing)
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// 两阶段主题导入阶段 1：读取并固定待导入主题，无冲突直接落盘，存在重名占用时返回确认凭证。
+    pub fn prepare_import(
+        &self,
+        path: String,
+    ) -> Result<FfiThemeImportPreparation, FfiThemeStoreError> {
+        self.inner
+            .prepare_import(Path::new(&path))
+            .map(Into::into)
+            .map_err(Into::into)
+    }
+
+    /// 两阶段主题导入阶段 2：核对原目标路径与基准未发生并发变更后写入阶段 1 固定的待导入主题。
+    pub fn confirm_import(
+        &self,
+        pending: FfiPendingThemeReplace,
+    ) -> Result<FfiTextTheme, FfiThemeStoreError> {
+        self.inner
+            .confirm_import(&pending.into())
             .map(Into::into)
             .map_err(Into::into)
     }

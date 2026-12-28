@@ -54,6 +54,26 @@ extension RepositorySession {
         return engineHandle.committer
     }
 
+    /// 排队的提交轮到执行时核对本次尝试仍有效且工作区前置条件（含修补目标 HEAD）未失效。
+    func canExecuteQueuedCommit(
+        attemptID: UInt64,
+        subject: String,
+        amend: Bool,
+        allowEmpty: Bool,
+        expectedAmendHead: String?
+    ) -> Bool {
+        _ = engineStateRevision
+        _ = repository
+        _ = connectionState
+        return engineHandle.canExecuteQueuedCommit(
+            attemptID: attemptID,
+            subject: subject,
+            amend: amend,
+            allowEmpty: allowEmpty,
+            expectedAmendHead: expectedAmendHead
+        )
+    }
+
     /// 读取提交配置；读取失败时保留上一次的结果，断线由同一次刷新的其它读取报告。
     func loadCommitConfiguration() {
         guard configurationTask == nil, let runner else { return }
@@ -80,7 +100,11 @@ extension RepositorySession {
     }
 
     /// 提交已被接受（立即执行或排进队列）：提交区随即锁住，过了 `commitProgressDelay` 仍未结束才显示转圈。
-    func beginCommitProgress() {
+    @discardableResult
+    func beginCommitProgress() -> UInt64 {
+        commitProgressTask?.cancel()
+        commitProgressTask = nil
+
         let delay = commitProgressDelay
         let attemptID = engineHandle.beginCommitting()
         syncCommitDraftFromEngine()
@@ -94,26 +118,31 @@ extension RepositorySession {
                 syncCommitDraftFromEngine()
             }
         }
+
+        return attemptID
     }
 
-    /// 提交开始执行后调用：写操作结束时不论成败都结束提交状态。
-    func endCommitProgressAfterWriting() {
+    /// 提交开始执行后调用：写操作结束时不论成败，仅在仍匹配本次尝试时结束提交状态。
+    func endCommitProgressAfterWriting(attemptID: UInt64) {
         let write = writeTask
-        let progress = commitProgressTask
-        let attemptID = engineHandle.commitAttemptID
 
-        // 失败与取消没有成功回调，等写操作结束后收起；这期间已经开始的下一次提交不受影响
+        // 失败与取消没有成功回调，等写操作结束后收起；这期间已经开始的下一次提交不受影响。
         Task { [weak self] in
             await write?.value
 
-            guard let self, commitProgressTask == progress else { return }
+            guard let self else { return }
 
-            if engineHandle.endCommittingIfMatches(attemptID: attemptID) {
-                commitProgressTask?.cancel()
-                commitProgressTask = nil
-                syncCommitDraftFromEngine()
-            }
+            endCommitProgress(attemptID: attemptID)
         }
+    }
+
+    /// 仅当 `attemptID` 仍匹配当前提交尝试时结束提交中状态并停止转圈，防止过期回调清掉新尝试。
+    func endCommitProgress(attemptID: UInt64) {
+        guard engineHandle.endCommittingIfMatches(attemptID: attemptID) else { return }
+
+        commitProgressTask?.cancel()
+        commitProgressTask = nil
+        syncCommitDraftFromEngine()
     }
 
     /// 结束提交中状态并停止转圈；还没到显示转圈的时间就结束的提交不会再显示。

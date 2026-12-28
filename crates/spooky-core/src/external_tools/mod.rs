@@ -3,7 +3,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::file_views::FileViewsError;
 use crate::files::RepositoryFileError;
@@ -243,17 +243,64 @@ pub fn safe_filename(name: &str) -> String {
     }
 }
 
-/// 拼接仓库根路径与仓库内相对路径：严格校验相对路径不含 `..`、根/盘符前缀或 NUL 字节，防止路径穿越。
+/// 拼接仓库根路径与仓库内相对路径，按仓库所在平台解释分隔符并拦截路径穿越、绝对前缀与 NUL 字节。
 pub fn join_repo_path(
     repo_root: &str,
     relative: &str,
     is_remote: bool,
 ) -> Result<String, ExternalToolServiceError> {
-    if relative.is_empty()
-        || relative.as_bytes().contains(&0)
-        || relative.starts_with('/')
-        || relative.starts_with('\\')
-    {
+    join_repo_path_for_platform(repo_root, relative, is_remote, cfg!(windows))
+}
+
+/// 按指定仓库所在平台规则拼接仓库根路径与仓库内相对路径。
+///
+/// 远端仓库及本机 POSIX 仓库仅按 `'/'` 分隔目录分量，保留文件名中的字面 `'\\'` 与冒号；
+/// 本机 Windows 仓库同时拒绝 `'/'` 与 `'\\'` 绝对前缀、盘符前缀以及按任一分隔符切出的 `".."` 分量。
+pub(crate) fn join_repo_path_for_platform(
+    repo_root: &str,
+    relative: &str,
+    is_remote: bool,
+    local_is_windows: bool,
+) -> Result<String, ExternalToolServiceError> {
+    if relative.is_empty() || relative.as_bytes().contains(&0) {
+        return Err(ExternalToolServiceError::InvalidQuery);
+    }
+
+    let use_posix_rules = is_remote || !local_is_windows;
+
+    if use_posix_rules {
+        if relative.starts_with('/') {
+            return Err(ExternalToolServiceError::InvalidQuery);
+        }
+
+        let mut clean_segments: Vec<&str> = Vec::new();
+
+        for segment in relative.split('/') {
+            if segment.is_empty() || segment == "." {
+                continue;
+            }
+
+            if segment == ".." {
+                return Err(ExternalToolServiceError::InvalidQuery);
+            }
+
+            clean_segments.push(segment);
+        }
+
+        if clean_segments.is_empty() {
+            return Err(ExternalToolServiceError::InvalidQuery);
+        }
+
+        let joined = clean_segments.join("/");
+
+        if repo_root.is_empty() || repo_root.ends_with('/') {
+            return Ok(format!("{repo_root}{joined}"));
+        }
+
+        return Ok(format!("{repo_root}/{joined}"));
+    }
+
+    if relative.starts_with('/') || relative.starts_with('\\') {
         return Err(ExternalToolServiceError::InvalidQuery);
     }
 
@@ -281,23 +328,13 @@ pub fn join_repo_path(
         return Err(ExternalToolServiceError::InvalidQuery);
     }
 
-    if is_remote {
-        let joined = clean_segments.join("/");
+    let joined = clean_segments.join("\\");
 
-        if repo_root.is_empty() || repo_root.ends_with('/') {
-            return Ok(format!("{repo_root}{joined}"));
-        }
-
-        return Ok(format!("{repo_root}/{joined}"));
+    if repo_root.is_empty() || repo_root.ends_with('\\') || repo_root.ends_with('/') {
+        return Ok(format!("{repo_root}{joined}"));
     }
 
-    let mut path = PathBuf::from(repo_root);
-
-    for segment in clean_segments {
-        path.push(segment);
-    }
-
-    Ok(path.to_string_lossy().into_owned())
+    Ok(format!("{repo_root}\\{joined}"))
 }
 
 /// 将本机文件系统的 `std::io::Error` 封装为携带路径上下文的 `ExternalToolServiceError::Io`。

@@ -153,6 +153,268 @@ extension WorkingCopyFileListTests {
 
         await fixture.session.shutdown()
     }
+
+    /// 已有暂存改动且提交标题非空时，在受 `ProcessGate` 控停的 Fetch 占住写队列期间发起提交：
+    /// 提交先进入等待队列且 `isCommitting` 为 true，放行 Fetch 并待写队列空闲刷新后，提交必须真实落盘推进 `HEAD`。
+    @Test("排队的提交在 Fetch 结束后必须实际执行并推进 HEAD")
+    func queuedCommitExecutesAfterFetchFinishes() async throws {
+        let fixture = try await UndoSessionTests.Fixture()
+        defer { fixture.remove() }
+
+        await fixture.session.shutdown()
+
+        let bare = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-queued-commit-remote-\(UUID().uuidString).git")
+        defer { try? FileManager.default.removeItem(at: bare) }
+
+        _ = try await fixture.runner.run(["init", "-q", "--bare", bare.path])
+        _ = try await fixture.runner.run(["remote", "add", "origin", bare.path])
+        _ = try await fixture.runner.run(["push", "-q", "origin", "main"])
+
+        // 准备已暂存的新改动，记录提交前的初始 HEAD。
+        try fixture.write("staged-for-queued-commit\n")
+        _ = try await fixture.runner.run(["add", "--", "a b.txt"])
+        let initialHead = try await fixture.head()
+
+        let root = fixture.directory.appending(path: ".git")
+        let gate = try ProcessGate(in: root)
+        defer { gate.release() }
+
+        let runner = try fixture.gatedRunner(intercepting: "fetch", gate: gate)
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
+        defer { session.close() }
+
+        session.display(fixture.location)
+        session.refresh(full: true)
+        await session.waitForRefresh()
+
+        // 武装 Fetch 闸门并启动获取，使 Fetch 确定性停在中途占住写队列。
+        try gate.arm()
+        session.quickFetch(remote: "origin")
+        await gate.arrival()
+
+        // 仓库内容不变期间发起提交：提交进入等待队列且保持提交中状态。
+        let subject = "Queued commit after fetch"
+        session.commitSubject = subject
+        session.commit()
+
+        #expect(session.isCommitting)
+        #expect(session.activities.items.contains { $0.status == .waiting })
+
+        // 放行 Fetch 闸门，等待写队列全部执行完毕并刷新完成。
+        gate.release()
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
+        await session.writeTask?.value
+        await session.waitForRefresh()
+
+        let finalHead = try await fixture.head()
+        #expect(
+            finalHead != initialHead,
+            "queued commit must execute after Fetch finishes instead of being skipped"
+        )
+
+        let headSubjectData = try await fixture.runner.run(["log", "-1", "--pretty=%s"])
+        let headSubject = String(decoding: headSubjectData, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(headSubject == subject)
+
+        await session.shutdown()
+    }
+
+    /// 排队提交期间重复点击被拒、取消旧尝试后立即新提交不受旧回调干扰，且暂存撤回后出队自动跳过。
+    @Test("排队提交隔离重复点击与取消后新尝试，暂存撤回时自动跳过")
+    func queuedCommitEnforcesDuplicateCancelIsolationAndUnstageSkip() async throws {
+        let fixture = try await UndoSessionTests.Fixture()
+        defer { fixture.remove() }
+        await fixture.session.shutdown()
+
+        let bare = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-queued-commit-iso-\(UUID().uuidString).git")
+        defer { try? FileManager.default.removeItem(at: bare) }
+
+        _ = try await fixture.runner.run(["init", "-q", "--bare", bare.path])
+        _ = try await fixture.runner.run(["remote", "add", "origin", bare.path])
+        _ = try await fixture.runner.run(["push", "-q", "origin", "main"])
+
+        let gate = try ProcessGate(in: fixture.directory.appending(path: ".git"))
+        defer { gate.release() }
+
+        let runner = try fixture.gatedRunner(intercepting: "fetch", gate: gate)
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
+        defer { session.close() }
+
+        session.display(fixture.location)
+        try fixture.write("queued-v1\n")
+        _ = try await fixture.runner.run(["add", "--", "a b.txt"])
+        session.refresh(full: true)
+        await session.waitForRefresh()
+
+        let headBefore = try await fixture.head()
+        try gate.arm()
+        session.quickFetch(remote: "origin")
+        await gate.arrival()
+
+        session.commitSubject = "First attempt to cancel"
+        session.commit()
+        #expect(session.isCommitting)
+        #expect(!session.canCommit)
+
+        // 重复点击被忽略：队列中只有一条等待中的提交记录。
+        session.commit()
+        let waitingRecords = session.activities.items.filter { $0.status == .waiting }
+        #expect(waitingRecords.count == 1)
+
+        // 主动取消第一条排队提交，状态恢复可写，再立即入队第二次提交。
+        waitingRecords[0].cancel?()
+        #expect(!session.isCommitting)
+        #expect(session.canCommit)
+
+        session.commitSubject = "Second attempt survives"
+        session.commit()
+        #expect(session.isCommitting)
+
+        gate.release()
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
+        await session.writeTask?.value
+        await session.waitForRefresh()
+
+        let headAfterFirst = try await fixture.head()
+        #expect(headAfterFirst != headBefore)
+
+        let parentCountData = try await fixture.runner.run(["rev-list", "--count", "\(headBefore)..\(headAfterFirst)"])
+        #expect(String(decoding: parentCountData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+        let treeBlob = try await fixture.runner.run(["show", "HEAD:a b.txt"])
+        #expect(String(decoding: treeBlob, as: UTF8.self) == "queued-v1\n")
+        #expect(!session.isCommitting)
+
+        // 结束延迟重置后，验证排队期间暂存被撤回清空时出队跳过。
+        session.resetCommittedMessage()
+        try fixture.write("queued-unstaged\n")
+        _ = try await fixture.runner.run(["add", "--", "a b.txt"])
+        session.refresh(full: true)
+        await session.waitForRefresh()
+
+        try gate.arm()
+        session.quickFetch(remote: "origin")
+        await gate.arrival()
+
+        session.commitSubject = "Should skip when unstaged"
+        session.commit()
+        #expect(session.isCommitting)
+
+        _ = try await fixture.runner.run(["reset", "-q", "HEAD", "--", "a b.txt"])
+        gate.release()
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
+        await session.writeTask?.value
+        await session.waitForRefresh()
+
+        #expect(try await fixture.head() == headAfterFirst)
+        #expect(!session.isCommitting)
+
+        await session.shutdown()
+    }
+
+    /// 修补模式在排队期间 HEAD 发生变化时出队跳过，且远端断线或切换仓库均立即取消排队提交并解除 `isCommitting`。
+    @Test("排队修补在 HEAD 变化后跳过，断线与切换仓库均取消排队提交")
+    func queuedCommitSkipsChangedAmendHeadAndCancelsOnDisconnectOrSwitch() async throws {
+        let fixture = try await UndoSessionTests.Fixture()
+        defer { fixture.remove() }
+        await fixture.session.shutdown()
+
+        let bare = FileManager.default.temporaryDirectory
+            .appending(path: "spooky-queued-commit-amend-\(UUID().uuidString).git")
+        defer { try? FileManager.default.removeItem(at: bare) }
+
+        _ = try await fixture.runner.run(["init", "-q", "--bare", bare.path])
+        _ = try await fixture.runner.run(["remote", "add", "origin", bare.path])
+        _ = try await fixture.runner.run(["push", "-q", "origin", "main"])
+
+        let gate = try ProcessGate(in: fixture.directory.appending(path: ".git"))
+        defer { gate.release() }
+
+        let runner = try fixture.gatedRunner(intercepting: "fetch", gate: gate)
+        let session = RepositorySession(
+            makeRunner: { _ in runner },
+            engine: SpookyEngine(fileWatcher: NoopFileWatcher())
+        )
+        defer { session.close() }
+
+        session.display(fixture.location)
+        session.refresh(full: true)
+        await session.waitForRefresh()
+
+        // 1. 修补模式排队期间 HEAD 被外部新提交推进：放行后修补必须跳过，避免误改新 HEAD。
+        let initialHead = try await fixture.head()
+        session.setAmend(true)
+        #expect(session.amend)
+
+        try gate.arm()
+        session.quickFetch(remote: "origin")
+        await gate.arrival()
+
+        session.commitSubject = "Stale amend must skip"
+        session.commit()
+        #expect(session.isCommitting)
+
+        try fixture.write("concurrent-head-move\n")
+        _ = try await fixture.runner.run(["add", "--", "a b.txt"])
+        _ = try await fixture.runner.run(["commit", "-q", "-m", "Concurrent head commit"])
+        let movedHead = try await fixture.head()
+        #expect(movedHead != initialHead)
+
+        gate.release()
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
+        await session.writeTask?.value
+        await session.waitForRefresh()
+
+        #expect(try await fixture.head() == movedHead)
+        let movedSubjectData = try await fixture.runner.run(["log", "-1", "--pretty=%s"])
+        #expect(
+            String(decoding: movedSubjectData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                == "Concurrent head commit"
+        )
+        #expect(!session.isCommitting)
+
+        // 2. 远端断线取消与切换仓库取消均须撤回排队提交并解除 `isCommitting`。
+        try fixture.write("queued-disconnect\n")
+        _ = try await fixture.runner.run(["add", "--", "a b.txt"])
+        session.refresh(full: true)
+        await session.waitForRefresh()
+
+        try gate.arm()
+        session.quickFetch(remote: "origin")
+        await gate.arrival()
+
+        session.commitSubject = "Cancelled by disconnect"
+        session.commit()
+        #expect(session.isCommitting)
+
+        session.engine.writeQueue.disconnected(fixture.location)
+        #expect(!session.isCommitting)
+
+        session.commitSubject = "Cancelled by switching repo"
+        session.commit()
+        #expect(session.isCommitting)
+
+        let other = try await UndoSessionTests.Fixture()
+        defer { other.remove() }
+        await other.session.shutdown()
+
+        session.display(other.location)
+        #expect(!session.isCommitting)
+
+        gate.release()
+        await until { session.engine.writeQueue.isIdle(fixture.location) }
+        #expect(try await fixture.head() == movedHead)
+
+        await session.shutdown()
+    }
 }
 
 // MARK: - Queued

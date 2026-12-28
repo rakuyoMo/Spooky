@@ -927,6 +927,7 @@ fn migrates_all_legacy_user_defaults_losslessly_and_preserves_source() {
         name: Some("Octo Cat".to_owned()),
         authentication: HostingAuthentication::OAuth,
         needs_reauthentication: false,
+        credential_revision: 0,
     };
     legacy.set_data(
         HostingAccountsEngine::KEY,
@@ -1709,9 +1710,25 @@ fn unreadable_or_incompatible_bucket_is_protected_from_overwrite_and_delete() {
         assert!(!support.join(MIGRATION_FILE_NAME).exists());
         assert_eq!(fs::read(&hosting_path).unwrap(), future_payload);
 
-        // 3. 显式 clear_all() 属于用户主动清空恢复手段，可安全清理并重新开放写入。
-        store.clear_all();
-        assert!(!hosting_path.exists());
+        // 3. `hosting-accounts.json` 含不可解码版本时无法核实是否存在待清理凭据墓碑，
+        //    `clear_all()` 必须保护原文件不被盲删，同时其他完好分桶或无墓碑分桶仍可被清空恢复。
+        let bookmarks_path = support.join(StorageBucket::Bookmarks.file_name());
+        fs::write(&bookmarks_path, &future_payload).expect("write future bookmarks bucket");
+
+        assert!(!store.clear_all());
+        assert_eq!(
+            fs::read(&hosting_path).unwrap(),
+            future_payload,
+            "unverifiable hosting-accounts.json must be preserved by clear_all()"
+        );
+        assert!(
+            !bookmarks_path.exists(),
+            "non-hosting unreadable bucket can still be cleared during clear_all()"
+        );
+
+        store.cancel_pending_clears();
+        fs::remove_file(&hosting_path).expect("manually remove unverifiable hosting bucket");
+        assert!(store.clear_all());
         store.set_data(
             PullRequestAssociations::KEY,
             serde_json::to_vec(&associations).unwrap(),

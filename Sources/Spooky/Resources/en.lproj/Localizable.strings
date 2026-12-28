@@ -3090,6 +3090,9 @@
 "sshHosts.error.write" = "Couldn’t Save the SSH Configuration";
 "sshHosts.error.changed" = "The SSH Configuration Was Changed by Another App";
 "sshHosts.error.changed.help" = "Your change wasn’t saved. The list now shows the current content of ~/.ssh/config. Make the change again.";
+"sshHosts.migration.queued" = "Migration from “%@” to “%@” is waiting to be saved. Retry when storage is available, or cancel to keep the original records.";
+"sshHosts.migration.partial" = "Migration from “%@” to “%@” only partially completed. Retry to finish migrating remaining records and credentials, or cancel to keep the current state.";
+"sshHosts.migration.conflict" = "Migration from “%@” to “%@” stopped because the SSH configuration or related bookmarks changed. Review the current items, or cancel this migration.";
 
 /* Settings → Integration 的工具栏按钮：按钮表、添加与编辑的对话框、符号面板与脚本失败的错误框。 */
 "toolbarButtons.name" = "Name";

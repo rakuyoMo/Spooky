@@ -8,13 +8,14 @@ use crate::engine::bookmarks::{
     remove_bookmarks, subtree_folder_depth, update_bookmark, update_children_of,
 };
 use crate::engine::credentials::{PullRequestAssociation, PullRequestAssociations};
+use crate::engine::hosting_accounts::{HostingAccountsEngine, decode_active_account_ids};
 use crate::engine::ports::{
-    PendingAssociationOp, PendingBookmarkOp, PendingProfileOp, PendingToolbarButtonOp,
-    StructuredCollectionOp,
+    DecodedLoad, PendingAssociationOp, PendingBookmarkOp, PendingProfileOp, PendingToolbarButtonOp,
+    RawDataEntry, StructuredCollectionOp,
 };
 use crate::engine::profiles::{UserProfile, UserProfilesEngine};
 use crate::engine::toolbar::{CustomToolbarButton, CustomToolbarButtonEngine};
-use crate::engine::wire::natural_cmp;
+use crate::engine::wire::{natural_cmp, uuid_eq_ignore_ascii_case};
 
 use super::wire::MemoryValue;
 
@@ -26,12 +27,42 @@ pub(crate) struct PendingStructuredQueue {
 
     /// 最近一次重放中是否检测到不可自动合并的冲突操作。
     pub(crate) has_conflict: bool,
+
+    /// 仅用于 `hostingAssociations`：最近一次重放中发生冲突的 `remote_url` 集合。
+    pub(crate) conflicted_remotes: HashSet<String>,
 }
 
 impl PendingStructuredQueue {
     /// 判断队列是否为空。
     pub(crate) fn is_empty(&self) -> bool {
         self.ops.is_empty()
+    }
+
+    /// 判断 `hostingAssociations` 队列中指定 `remote_url` 当前是否处于冲突状态。
+    pub(crate) fn has_conflict_for_remote(&self, remote_url: &str) -> bool {
+        self.conflicted_remotes.contains(remote_url)
+    }
+
+    /// 从 `hostingAssociations` 队列中仅移除属于 `remote_url` 的挂起操作与冲突记录，并重算冲突标志。
+    pub(crate) fn remove_association_remote(&mut self, remote_url: &str) -> bool {
+        let before_ops = self.ops.len();
+        self.ops.retain(|op| {
+            !matches!(
+                op,
+                StructuredCollectionOp::PullRequestAssociation(assoc_op)
+                    if assoc_op.remote_url == remote_url
+            )
+        });
+        let removed_conflict = self.conflicted_remotes.remove(remote_url);
+
+        if self.ops.is_empty() {
+            self.conflicted_remotes.clear();
+            self.has_conflict = false;
+        } else if removed_conflict {
+            self.has_conflict = !self.conflicted_remotes.is_empty();
+        }
+
+        self.ops.len() != before_ops || removed_conflict
     }
 }
 
@@ -100,6 +131,20 @@ pub(crate) fn plan_structured_ops_replay_for_bucket(
         }
 
         if !remaining_ops.is_empty() {
+            let conflicted_remotes: HashSet<String> = if key == PullRequestAssociations::KEY {
+                remaining_ops
+                    .iter()
+                    .filter_map(|op| match op {
+                        StructuredCollectionOp::PullRequestAssociation(assoc_op) => {
+                            Some(assoc_op.remote_url.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+
             plan.any_conflict = true;
             plan.conflicted_keys.insert(key.clone());
             plan.remaining_queues.insert(
@@ -107,6 +152,7 @@ pub(crate) fn plan_structured_ops_replay_for_bucket(
                 PendingStructuredQueue {
                     ops: remaining_ops,
                     has_conflict: true,
+                    conflicted_remotes,
                 },
             );
         }
@@ -658,7 +704,40 @@ fn apply_pending_toolbar_button_op(
     }
 }
 
-/// 重放 `hostingAssociations` 队列，按 `remote_url` 独立合并非冲突项并保留冲突项。
+/// 从同分桶 `working_entries` 解码活跃托管账号 ID 列表，供关联重放校验账号有效性。
+fn active_account_ids_in_entries(
+    working_entries: &BTreeMap<String, MemoryValue>,
+) -> DecodedLoad<Vec<String>> {
+    match working_entries.get(HostingAccountsEngine::KEY) {
+        None => DecodedLoad::Missing,
+        Some(MemoryValue::Data { raw_bytes, .. }) => {
+            decode_active_account_ids(RawDataEntry::Bytes(raw_bytes.as_slice()))
+        }
+        Some(_) => DecodedLoad::Corrupted,
+    }
+}
+
+/// 核对单条待重放关联的目标账号在同分桶 `hostingAccounts` 中是否仍然有效；解除关联（`target == None`）始终允许。
+fn association_target_account_is_valid(
+    op: &PendingAssociationOp,
+    active_accounts: &DecodedLoad<Vec<String>>,
+) -> bool {
+    let Some(target) = op.target.as_ref() else {
+        return true;
+    };
+
+    match active_accounts {
+        DecodedLoad::Valid(ids) => ids
+            .iter()
+            .any(|id| uuid_eq_ignore_ascii_case(id, &target.account)),
+
+        DecodedLoad::Missing => !op.require_active_account,
+
+        DecodedLoad::Corrupted => false,
+    }
+}
+
+/// 重放 `hostingAssociations` 队列，按 `remote_url` 独立合并非冲突项，并拒绝将指向已删账号的关联落盘。
 fn replay_association_queue(
     working_entries: &mut BTreeMap<String, MemoryValue>,
     key: &str,
@@ -677,6 +756,7 @@ fn replay_association_queue(
         Some(_) => return (false, ops.to_vec()),
     };
 
+    let active_accounts = active_account_ids_in_entries(working_entries);
     let mut applied = false;
     let mut remaining = Vec::new();
 
@@ -686,7 +766,7 @@ fn replay_association_queue(
             continue;
         };
 
-        match apply_pending_association_op(&mut map, assoc_op) {
+        match apply_pending_association_op(&mut map, assoc_op, &active_accounts) {
             OpReplayOutcome::Applied => applied = true,
             OpReplayOutcome::Idempotent => {}
             OpReplayOutcome::Conflict => remaining.push(op.clone()),
@@ -704,11 +784,80 @@ fn replay_association_queue(
     (applied, remaining)
 }
 
-/// 按单个 `remote_url` 校验基线并应用 `PendingAssociationOp`。
+/// 按磁盘最新分桶状态筛选 `hostingAssociations` 待写队列中仍有效且尚未落盘的无冲突操作，
+/// 剔除已冲突（含基线过期与目标账号已删）及已幂等落盘的操作。
+pub(crate) fn keep_unconflicted_pending_association_ops(
+    disk_entries: &BTreeMap<String, MemoryValue>,
+    ops: &[StructuredCollectionOp],
+) -> Option<Vec<StructuredCollectionOp>> {
+    let mut map = match disk_entries.get(PullRequestAssociations::KEY) {
+        None => HashMap::new(),
+
+        Some(MemoryValue::Data { raw_bytes, .. }) => {
+            serde_json::from_slice::<HashMap<String, PullRequestAssociation>>(raw_bytes).ok()?
+        }
+
+        Some(_) => return None,
+    };
+
+    let active_accounts = active_account_ids_in_entries(disk_entries);
+    let mut kept = Vec::new();
+
+    for op in ops {
+        let StructuredCollectionOp::PullRequestAssociation(assoc_op) = op else {
+            continue;
+        };
+
+        if matches!(
+            apply_pending_association_op(&mut map, assoc_op, &active_accounts),
+            OpReplayOutcome::Applied
+        ) {
+            kept.push(op.clone());
+        }
+    }
+
+    Some(kept)
+}
+
+/// 在从磁盘重读的 `HostingAccounts` 分桶条目上，仅叠加当前队列里未标记冲突的本地 `hostingAssociations` 待写操作，
+/// 使其他实例对无关远端的写入立即反映在内存视图中且不丢失本地待写项。
+pub(crate) fn overlay_unconflicted_associations_on_disk(
+    disk_entries: &mut BTreeMap<String, MemoryValue>,
+    queue: &PendingStructuredQueue,
+) {
+    let unconflicted_ops: Vec<StructuredCollectionOp> = queue
+        .ops
+        .iter()
+        .filter(|op| match op {
+            StructuredCollectionOp::PullRequestAssociation(assoc_op) => {
+                !queue.conflicted_remotes.contains(&assoc_op.remote_url)
+            }
+            _ => !queue.has_conflict,
+        })
+        .cloned()
+        .collect();
+
+    if unconflicted_ops.is_empty() {
+        return;
+    }
+
+    let _ = replay_association_queue(
+        disk_entries,
+        PullRequestAssociations::KEY,
+        &unconflicted_ops,
+    );
+}
+
+/// 按单个 `remote_url` 校验活跃账号与基线并应用 `PendingAssociationOp`。
 fn apply_pending_association_op(
     map: &mut HashMap<String, PullRequestAssociation>,
     op: &PendingAssociationOp,
+    active_accounts: &DecodedLoad<Vec<String>>,
 ) -> OpReplayOutcome {
+    if !association_target_account_is_valid(op, active_accounts) {
+        return OpReplayOutcome::Conflict;
+    }
+
     let current = map.get(&op.remote_url);
 
     if current == op.target.as_ref() {

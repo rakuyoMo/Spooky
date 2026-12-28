@@ -186,6 +186,19 @@ final class ThemeStore {
         return try core.importTheme(at: url, replacing: replacing)
     }
 
+    /// 两阶段主题导入阶段 1：读取并固定外部主题内容，无冲突直接落盘，存在重名占用时返回确认凭证。
+    func prepareImport(at url: URL) throws -> ThemeImportPreparation {
+        defer { syncFromCore() }
+        return try core.prepareImport(at: url)
+    }
+
+    /// 两阶段主题导入阶段 2：核对目标基准未发生并发变更后写入阶段 1 固定的待导入主题。
+    @discardableResult
+    func confirmImport(_ pending: PendingThemeReplace) throws -> TextTheme {
+        defer { syncFromCore() }
+        return try core.confirmImport(pending)
+    }
+
     /// 文本区与 Themes 页显示的主题：预设缺少修改色时取这个预设现在的值，主题文件保持原样。
     ///
     /// 在 Swift 内存缓存中直接完成补全，保证 `TextTheme.current(dark:in:)` 零 FFI 开销。

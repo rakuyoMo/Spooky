@@ -404,6 +404,10 @@ pub struct HostingAccount {
     /// 令牌已被拒绝、过期或撤销，需要重新认证。
     #[serde(default)]
     pub needs_reauthentication: bool,
+
+    /// 跨实例凭据轮换单调修订号；旧版 JSON 缺省解码为 `0`。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub credential_revision: u64,
 }
 
 impl HostingAccount {
@@ -421,6 +425,7 @@ impl HostingAccount {
             name,
             authentication,
             needs_reauthentication: false,
+            credential_revision: 0,
         }
     }
 
@@ -499,6 +504,7 @@ impl PersistedHostingAccount {
             name: self.name.clone(),
             authentication: self.authentication,
             needs_reauthentication: self.needs_reauthentication,
+            credential_revision: self.credential_revision,
         }
     }
 }
@@ -593,6 +599,22 @@ fn decode_persisted_records(entry: RawDataEntry<'_>) -> DecodedLoad<Vec<Persiste
             }
         }
     }
+}
+
+/// 三态解码当前活跃托管账号的稳定 ID 列表，供同分桶关联写入与离线重放做零死锁校验。
+pub(crate) fn decode_active_account_ids(entry: RawDataEntry<'_>) -> DecodedLoad<Vec<String>> {
+    match decode_persisted_records(entry) {
+        DecodedLoad::Missing => DecodedLoad::Missing,
+        DecodedLoad::Corrupted => DecodedLoad::Corrupted,
+        DecodedLoad::Valid(records) => {
+            DecodedLoad::Valid(records.into_iter().map(|record| record.id).collect())
+        }
+    }
+}
+
+/// 校验 `hostingAccounts` 原始字节是否能解码为合法持久化账号列表。
+pub(crate) fn is_valid_persisted_accounts_bytes(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Vec<PersistedHostingAccount>>(bytes).is_ok()
 }
 
 /// Keychain 中保存的 `OAuthToken` JSON 线格式，时间戳对齐 Swift `JSONEncoder` 默认 `Date` 格式。
@@ -875,6 +897,9 @@ pub enum HostingAccountStoreError {
     /// 账号元数据已从应用移除，但清理钥匙串旧令牌失败（已持久化待重试墓碑）。
     CredentialCleanupFailed(SecretStoreError),
 
+    /// 目标账号已被并发删除或重新登录轮换凭据，基于过期确认快照的删除请求已被拒绝。
+    Conflict,
+
     /// `hosting-accounts.json` 载荷损坏或分桶不可用，已保护原文件且未触碰钥匙串。
     CorruptedStorage,
 
@@ -897,6 +922,8 @@ impl fmt::Display for HostingAccountStoreError {
                     "failed to remove old credential from keychain: {err}"
                 )
             }
+
+            Self::Conflict => formatter.write_str("hosting account changed concurrently"),
 
             Self::CorruptedStorage => formatter.write_str("corrupted hosting accounts storage"),
 
@@ -1243,6 +1270,7 @@ impl HostingAccountsEngine {
                         }
                     };
 
+                    let next_revision = existing_rev.saturating_add(1);
                     let account = HostingAccount {
                         id: resolved_id,
                         instance: instance.clone(),
@@ -1250,9 +1278,9 @@ impl HostingAccountsEngine {
                         name: user.name.clone(),
                         authentication,
                         needs_reauthentication: false,
+                        credential_revision: next_revision,
                     };
 
-                    let next_revision = existing_rev.saturating_add(1);
                     let service = account.keychain_service();
 
                     // 写入新令牌前显式失效进程内缓存，并通过 `read_password` 区分凭据缺失与底层读取故障。
@@ -1530,6 +1558,408 @@ impl HostingAccountsEngine {
                 ))
             }
         }
+    }
+
+    /// 基于确认时刻观察到的 `expected_credential_revision` 原子移除指定活跃账号并清理安全凭据。
+    ///
+    /// - 若活跃列表中不存在该账号或 `credential_revision` 已变更（已被他例删除或重新登录轮换凭据），
+    ///   严禁移除账号、严禁写入墓碑、严禁调用凭据删除端口，同步最新磁盘状态后返回 `Err(Conflict)`；
+    /// - 仅在账号元数据移除与墓碑写盘 `Persisted` 确认后才同步内存、取消在途续期并清理安全凭据；
+    /// - 凭据清理失败时保留磁盘墓碑并返回 `Err(CredentialCleanupFailed)`。
+    pub fn remove_account(
+        &self,
+        account_id: &str,
+        expected_credential_revision: u64,
+    ) -> Result<bool, HostingAccountStoreError> {
+        let (result, changed, removed_slots_to_cancel, synced_slots_to_cancel, stale_cache_keys) = {
+            let _write_guard = self
+                .credential_write_lock
+                .lock()
+                .expect("credential write lock poisoned");
+
+            let latest_records: RefCell<Option<Vec<PersistedHostingAccount>>> = RefCell::new(None);
+            let latest_pending: RefCell<Option<Vec<PendingCredentialRemoval>>> = RefCell::new(None);
+            let removed_from_active: RefCell<Option<PendingCredentialRemoval>> = RefCell::new(None);
+            let secret_cleanup_error: RefCell<Option<SecretStoreError>> = RefCell::new(None);
+            let mut conflict_detected = false;
+            let mut encode_failed = false;
+            let mut cleaned_active_id: Option<String> = None;
+            let mut removed_slots: Vec<RenewalSlot> = Vec::new();
+            let mut synced_slots: Vec<RenewalSlot> = Vec::new();
+            let mut stale_keys = Vec::new();
+            let mut state_changed = false;
+
+            let status = self.persistence.try_update_data_pair_with_settle(
+                Self::KEY,
+                Self::PENDING_REMOVALS_KEY,
+                true,
+                &mut |accounts_entry, pending_entry| {
+                    let mut records = match decode_persisted_records(accounts_entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => {
+                            return DataPairMutationDecision::ProtectCorrupted;
+                        }
+                    };
+
+                    let mut pending_removals = match decode_pending_removals(pending_entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => {
+                            return DataPairMutationDecision::ProtectCorrupted;
+                        }
+                    };
+
+                    let Some(pos) = records
+                        .iter()
+                        .position(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+                    else {
+                        conflict_detected = true;
+                        *latest_records.borrow_mut() = Some(records);
+                        *latest_pending.borrow_mut() = Some(pending_removals);
+                        return DataPairMutationDecision::Unchanged;
+                    };
+
+                    if records[pos].credential_revision != expected_credential_revision {
+                        conflict_detected = true;
+                        *latest_records.borrow_mut() = Some(records);
+                        *latest_pending.borrow_mut() = Some(pending_removals);
+                        return DataPairMutationDecision::Unchanged;
+                    }
+
+                    let removed = records.remove(pos).to_account();
+                    let tombstone = PendingCredentialRemoval {
+                        id: removed.id.clone(),
+                        instance: removed.instance.clone(),
+                        username: removed.username.clone(),
+                    };
+
+                    if !pending_removals
+                        .iter()
+                        .any(|item| uuid_eq_ignore_ascii_case(&item.id, &tombstone.id))
+                    {
+                        pending_removals.push(tombstone.clone());
+                    }
+
+                    let Ok(encoded_records) = serde_json::to_vec(&records) else {
+                        encode_failed = true;
+                        return DataPairMutationDecision::Unchanged;
+                    };
+
+                    let Ok(encoded_pending) = encode_pending_removals_opt(&pending_removals) else {
+                        encode_failed = true;
+                        return DataPairMutationDecision::Unchanged;
+                    };
+
+                    *removed_from_active.borrow_mut() = Some(tombstone);
+                    *latest_records.borrow_mut() = Some(records);
+                    *latest_pending.borrow_mut() = Some(pending_removals);
+
+                    DataPairMutationDecision::Write {
+                        primary: Some(encoded_records),
+                        secondary: encoded_pending,
+                    }
+                },
+                &mut |settled_status| {
+                    if settled_status != DataUpdateStatus::Persisted {
+                        return;
+                    }
+
+                    let removed = removed_from_active.borrow();
+
+                    // 先同步内存状态、推进代次并摘除在途续期，确保已删账号立即丧失认证与续期写回资格。
+                    {
+                        let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+                        if let Some(records) = latest_records.borrow_mut().take() {
+                            let synced = guard.sync_records(records);
+                            stale_keys = synced.stale_cache_keys;
+                            removed_slots.extend(synced.cancelled_slots);
+                            state_changed |= synced.changed;
+                        }
+
+                        if let Some(pending) = latest_pending.borrow_mut().take() {
+                            state_changed |= guard.sync_pending_removals(pending);
+                        }
+
+                        if let Some(tombstone) = removed.as_ref() {
+                            let key = tombstone.id.to_ascii_uppercase();
+                            guard.bump_credential_version(&key);
+
+                            if let Some(slot) = guard.renewals.remove(&key) {
+                                removed_slots.push(slot);
+                            }
+
+                            guard.git_rejected_accounts.remove(&key);
+                            stale_keys.push((tombstone.keychain_service(), tombstone.id.clone()));
+                            state_changed = true;
+                        }
+                    }
+
+                    // 仅在磁盘确认落盘且仍在跨实例 `.storage.lock` 内时清理钥匙串凭据。
+                    if let Some(tombstone) = removed.as_ref() {
+                        let service = tombstone.keychain_service();
+
+                        match self.secrets.try_remove_password(&service, &tombstone.id) {
+                            Ok(()) => {
+                                cleaned_active_id = Some(tombstone.id.clone());
+                            }
+
+                            Err(err) => {
+                                self.secrets
+                                    .invalidate_cached_password(&service, &tombstone.id);
+                                emit_credential_store_failure(
+                                    "remove_credential",
+                                    err,
+                                    &tombstone.id,
+                                );
+                                *secret_cleanup_error.borrow_mut() = Some(err);
+                            }
+                        }
+                    }
+                },
+            );
+
+            if let Some(cleaned_id) = cleaned_active_id {
+                self.prune_pending_removals_locked(&[cleaned_id]);
+                state_changed = true;
+            }
+
+            let cleanup_error = secret_cleanup_error.into_inner();
+
+            let outcome = match status {
+                DataUpdateStatus::Persisted => match cleanup_error {
+                    Some(err) => Err(HostingAccountStoreError::CredentialCleanupFailed(err)),
+                    None => Ok(true),
+                },
+
+                DataUpdateStatus::Unchanged => {
+                    if let Some(records) = latest_records.into_inner() {
+                        let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+                        let synced = guard.sync_records(records);
+                        state_changed |= synced.changed;
+                        stale_keys.extend(synced.stale_cache_keys);
+                        synced_slots.extend(synced.cancelled_slots);
+
+                        if let Some(pending) = latest_pending.into_inner() {
+                            state_changed |= guard.sync_pending_removals(pending);
+                        }
+                    }
+
+                    if conflict_detected {
+                        Err(HostingAccountStoreError::Conflict)
+                    } else if encode_failed {
+                        Err(HostingAccountStoreError::StorageWriteFailed)
+                    } else {
+                        Ok(false)
+                    }
+                }
+
+                DataUpdateStatus::Protected => Err(HostingAccountStoreError::CorruptedStorage),
+
+                DataUpdateStatus::WriteFailed | DataUpdateStatus::Conflict => {
+                    Err(HostingAccountStoreError::StorageWriteFailed)
+                }
+            };
+
+            (
+                outcome,
+                state_changed,
+                removed_slots,
+                synced_slots,
+                stale_keys,
+            )
+        };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
+
+        for slot in removed_slots_to_cancel {
+            slot.renewal_cancel.cancel();
+        }
+
+        for slot in synced_slots_to_cancel {
+            slot.cancel_as_superseded();
+        }
+
+        if changed {
+            self.notify_changed();
+        }
+
+        result
+    }
+
+    /// 重试清理单条已授权的待清理钥匙串旧凭据墓碑；仅处理存在于 `hostingPendingCredentialRemovals`
+    /// 且不在活跃 `hostingAccounts` 中的记录，绝不触碰活跃账号凭据。
+    pub fn retry_pending_credential_removal(
+        &self,
+        account_id: &str,
+    ) -> Result<bool, HostingAccountStoreError> {
+        let (result, changed, synced_slots_to_cancel, stale_cache_keys) = {
+            let _write_guard = self
+                .credential_write_lock
+                .lock()
+                .expect("credential write lock poisoned");
+
+            let latest_records: RefCell<Option<Vec<PersistedHostingAccount>>> = RefCell::new(None);
+            let latest_pending: RefCell<Option<Vec<PendingCredentialRemoval>>> = RefCell::new(None);
+            let secret_cleanup_error: RefCell<Option<SecretStoreError>> = RefCell::new(None);
+            let mut retried_tombstone_cleaned = false;
+            let mut encode_failed = false;
+            let mut synced_slots: Vec<RenewalSlot> = Vec::new();
+            let mut stale_keys = Vec::new();
+            let mut state_changed = false;
+
+            let status = self.persistence.try_update_data_pair_with_settle(
+                Self::KEY,
+                Self::PENDING_REMOVALS_KEY,
+                true,
+                &mut |accounts_entry, pending_entry| {
+                    let accounts_missing = matches!(accounts_entry, RawDataEntry::Missing);
+                    let records = match decode_persisted_records(accounts_entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => {
+                            return DataPairMutationDecision::ProtectCorrupted;
+                        }
+                    };
+
+                    let mut pending_removals = match decode_pending_removals(pending_entry) {
+                        DecodedLoad::Missing => Vec::new(),
+                        DecodedLoad::Valid(records) => records,
+                        DecodedLoad::Corrupted => {
+                            return DataPairMutationDecision::ProtectCorrupted;
+                        }
+                    };
+
+                    // 活跃账号受绝对保护，单条墓碑重试入口绝不得删掉任何活跃账号的凭据。
+                    if records
+                        .iter()
+                        .any(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+                    {
+                        *latest_records.borrow_mut() = Some(records);
+                        *latest_pending.borrow_mut() = Some(pending_removals);
+                        return DataPairMutationDecision::Unchanged;
+                    }
+
+                    let Some(pos) = pending_removals
+                        .iter()
+                        .position(|item| uuid_eq_ignore_ascii_case(&item.id, account_id))
+                    else {
+                        *latest_records.borrow_mut() = Some(records);
+                        *latest_pending.borrow_mut() = Some(pending_removals);
+                        return DataPairMutationDecision::Unchanged;
+                    };
+
+                    let tombstone = pending_removals[pos].clone();
+                    let service = tombstone.keychain_service();
+
+                    match self.secrets.try_remove_password(&service, &tombstone.id) {
+                        Ok(()) => {
+                            pending_removals.remove(pos);
+                            retried_tombstone_cleaned = true;
+
+                            let primary = if accounts_missing {
+                                None
+                            } else {
+                                let Ok(encoded_records) = serde_json::to_vec(&records) else {
+                                    encode_failed = true;
+                                    return DataPairMutationDecision::Unchanged;
+                                };
+                                Some(encoded_records)
+                            };
+
+                            let Ok(encoded_pending) =
+                                encode_pending_removals_opt(&pending_removals)
+                            else {
+                                encode_failed = true;
+                                return DataPairMutationDecision::Unchanged;
+                            };
+
+                            *latest_records.borrow_mut() = Some(records);
+                            *latest_pending.borrow_mut() = Some(pending_removals);
+
+                            DataPairMutationDecision::Write {
+                                primary,
+                                secondary: encoded_pending,
+                            }
+                        }
+
+                        Err(err) => {
+                            self.secrets
+                                .invalidate_cached_password(&service, &tombstone.id);
+                            emit_credential_store_failure(
+                                "retry_remove_credential",
+                                err,
+                                &tombstone.id,
+                            );
+                            *secret_cleanup_error.borrow_mut() = Some(err);
+                            *latest_records.borrow_mut() = Some(records);
+                            *latest_pending.borrow_mut() = Some(pending_removals);
+                            DataPairMutationDecision::Unchanged
+                        }
+                    }
+                },
+                &mut |settled_status| {
+                    if !matches!(
+                        settled_status,
+                        DataUpdateStatus::Persisted | DataUpdateStatus::Unchanged
+                    ) {
+                        return;
+                    }
+
+                    let mut guard = self.state.lock().expect("hosting accounts lock poisoned");
+
+                    if let Some(records) = latest_records.borrow_mut().take() {
+                        let synced = guard.sync_records(records);
+                        stale_keys.extend(synced.stale_cache_keys);
+                        synced_slots.extend(synced.cancelled_slots);
+                        state_changed |= synced.changed;
+                    }
+
+                    if let Some(pending) = latest_pending.borrow_mut().take() {
+                        state_changed |= guard.sync_pending_removals(pending);
+                    }
+                },
+            );
+
+            let cleanup_error = secret_cleanup_error.into_inner();
+
+            let outcome = match status {
+                DataUpdateStatus::Persisted => Ok(true),
+
+                DataUpdateStatus::Unchanged => {
+                    if let Some(err) = cleanup_error {
+                        Err(HostingAccountStoreError::CredentialCleanupFailed(err))
+                    } else if encode_failed {
+                        Err(HostingAccountStoreError::StorageWriteFailed)
+                    } else if retried_tombstone_cleaned {
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                }
+
+                DataUpdateStatus::Protected => Err(HostingAccountStoreError::CorruptedStorage),
+
+                DataUpdateStatus::WriteFailed | DataUpdateStatus::Conflict => {
+                    Err(HostingAccountStoreError::StorageWriteFailed)
+                }
+            };
+
+            (outcome, state_changed, synced_slots, stale_keys)
+        };
+
+        self.invalidate_secret_caches(&stale_cache_keys);
+
+        for slot in synced_slots_to_cancel {
+            slot.cancel_as_superseded();
+        }
+
+        if changed {
+            self.notify_changed();
+        }
+
+        result
     }
 
     /// 移除指定账号并在同一 `.storage.lock` 边界内原子落盘墓碑、失效在途续期并清理安全凭据；
@@ -3003,6 +3433,7 @@ impl From<HostingAccountStoreError> for HostingAccountSaveError {
             HostingAccountStoreError::SecretStore(err) => Self::SecretStore(err),
             HostingAccountStoreError::SecretRollbackFailed(err) => Self::SecretRollbackFailed(err),
             HostingAccountStoreError::CredentialCleanupFailed(err) => Self::SecretStore(err),
+            HostingAccountStoreError::Conflict => Self::StorageWriteFailed,
             HostingAccountStoreError::CorruptedStorage => Self::CorruptedStorage,
             HostingAccountStoreError::StorageWriteFailed => Self::StorageWriteFailed,
         }

@@ -1426,15 +1426,7 @@ impl ActivityEngine {
 
             repo_baselines.insert(inventory, items);
 
-            let save_target = if generation_matches {
-                let snapshot = repo_baselines.clone();
-                guard
-                    .baseline_archive
-                    .clone()
-                    .map(|archive| (archive, snapshot))
-            } else {
-                None
-            };
+            let should_attempt_save = generation_matches && guard.baseline_archive.is_some();
 
             (
                 ActivityChangeCounts {
@@ -1442,23 +1434,36 @@ impl ActivityEngine {
                     added,
                     deleted,
                 },
-                save_target,
+                should_attempt_save,
             )
         };
 
-        if let Some((archive, snapshot)) = to_save {
+        if to_save {
             let _write_guard = self
                 .baseline_write_lock
                 .lock()
                 .expect("baseline write lock poisoned");
 
-            let should_save = {
+            // 仅提交本次更新的单个清单分组，并读取当前内存中的最新值，防止同实例并发乱序或他组旧缓存覆盖磁盘。
+            let payload = {
                 let guard = self.state.lock().expect("activity lock poisoned");
-                guard.generation == observed_generation && guard.baseline_archive.is_some()
+
+                if guard.generation == observed_generation {
+                    guard.baseline_archive.clone().zip(
+                        guard
+                            .baselines
+                            .get(repository)
+                            .and_then(|map| map.get(&inventory))
+                            .cloned(),
+                    )
+                } else {
+                    None
+                }
             };
 
-            if should_save {
-                archive.save(&snapshot, repository);
+            if let Some((archive, latest_items)) = payload {
+                let single_inventory = HashMap::from([(inventory, latest_items)]);
+                archive.save(&single_inventory, repository);
             }
         }
 

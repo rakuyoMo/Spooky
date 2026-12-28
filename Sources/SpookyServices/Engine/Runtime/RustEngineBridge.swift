@@ -54,6 +54,15 @@ package final class SecretStorePortBridge: FfiSecretStorePort, Sendable {
         }
     }
 
+    /// 列举指定服务名下的全部账户名；底层失败时抛出 ``FfiSecretStoreError``。
+    package func listAccounts(service: String) throws -> [String] {
+        do {
+            return try secrets.listAccounts(service: service)
+        } catch let error as KeychainError {
+            throw EngineFFI.toFfiSecretStoreError(error)
+        }
+    }
+
     /// 将源服务名下的全部条目迁移到目标服务名下。
     package func moveItems(sourceService: String, destinationService: String) {
         secrets.moveItems(fromService: sourceService, toService: destinationService)

@@ -213,6 +213,14 @@ extension PersistenceMutationSemanticsBatchOneTests {
 
         #expect(!engine.hasPendingPersistenceWrites)
 
+        // 预先保存一个有效托管账号，供锁阻塞期间排队提交手动关联使用。
+        let savedAccount = try engine.accounts.save(
+            HostingUser(username: "queued-user", name: "Queued User"),
+            on: .github,
+            authentication: .personalAccessToken,
+            token: "ghp_queued_assoc_token"
+        )
+
         // 锁阻塞期间写入四类允许排队的持久化数据。
         try blockPathWithDirectory(env.lockPath)
 
@@ -224,7 +232,7 @@ extension PersistenceMutationSemanticsBatchOneTests {
         try engine.toolbarButtons.save(button)
 
         let remoteURL = "git@mirror:org/queued.git"
-        let assocForm = AssociateRemoteDialog.FormState(account: UUID(), project: "org/queued")
+        let assocForm = AssociateRemoteDialog.FormState(account: savedAccount.id, project: "org/queued")
         let assocSaved = assocForm.submit(
             remoteURL: remoteURL,
             persistence: engine.persistence,
@@ -489,17 +497,32 @@ extension PersistenceMutationSemanticsBatchOneTests {
         #expect(engine.retryPendingPersistenceWrites() == .succeeded)
         #expect(!engine.hasPendingPersistenceWrites)
 
-        // 6. 主机别名改名（`HostAliasRecords.rename`）。
+        // 6. 主机别名改名（`HostAliasRecords.rename`）：以 `host-alias-migrations.json` 为唯一重放锚点，
+        //    锁阻塞时绝不混入普通待写队列，解锁后由 `HostAliasRecords.retry` 显式收敛。
+        let memorySecrets = InMemorySecretStore()
         try blockPathWithDirectory(env.lockPath)
-        HostAliasRecords.rename(
+        let aliasOutcome = HostAliasRecords.rename(
             "old-host",
             to: "new-host",
             bookmarks: engine.bookmarks,
-            persistence: engine.persistence
+            persistence: engine.persistence,
+            keychain: memorySecrets
         )
-        #expect(engine.hasPendingPersistenceWrites)
+        #expect(aliasOutcome == .queuedPending)
+        #expect(!engine.hasPendingPersistenceWrites)
+
+        let pendingMigrations = HostAliasRecords.pendingMigrations(persistence: engine.persistence)
+        #expect(pendingMigrations.count == 1)
         try FileManager.default.removeItem(at: env.lockPath)
-        #expect(engine.retryPendingPersistenceWrites() == .succeeded)
+        #expect(
+            HostAliasRecords.retry(
+                pendingMigrations[0],
+                bookmarks: engine.bookmarks,
+                persistence: engine.persistence,
+                keychain: memorySecrets
+            ) == .persisted
+        )
+        #expect(HostAliasRecords.pendingMigrations(persistence: engine.persistence).isEmpty)
         #expect(!engine.hasPendingPersistenceWrites)
 
         // 7. 重置自动归档检查时刻（`resetAutoArchiveDates`）。

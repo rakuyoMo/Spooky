@@ -659,9 +659,13 @@ fn host_alias_rename_offline_merges_per_entry_without_clobbering_concurrent_reco
         Some(1_700_000_100.0),
     );
 
-    // 锁阻塞期间实例 A 执行主机别名改名 `old` -> `new`。
+    // 锁阻塞期间实例 A 执行主机别名改名 `old` -> `new`：书签仅排队时立即停止，不提前修改字典与凭据。
     block_with_dir(&lock_path);
-    HostAliasRecordsEngine::rename("old", "new", &bm_a, p_a.as_ref(), &secrets);
+    let outcome = HostAliasRecordsEngine::rename("old", "new", &bm_a, p_a.as_ref(), &secrets);
+    assert_eq!(
+        outcome,
+        crate::engine::host_aliases::HostAliasMigrationOutcome::QueuedPending
+    );
     unblock_dir(&lock_path);
 
     // 解锁后实例 B 并发写入无关主机 `other:/srv/lib` 的条目。
@@ -678,10 +682,16 @@ fn host_alias_rename_offline_merges_per_entry_without_clobbering_concurrent_reco
         Some(1_700_000_200.0),
     );
 
-    // 实例 A 冲刷后，重命名条目与并发新增条目必须同时保留。
+    // 实例 A 先冲刷已排队书签，再显式重试主机别名迁移，重命名条目与并发新增条目必须同时保留。
     assert_eq!(
         p_a.flush_pending_writes_outcome(),
         PersistenceFlushOutcome::Succeeded
+    );
+    let pending = HostAliasRecordsEngine::pending_migrations(p_a.as_ref());
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        HostAliasRecordsEngine::retry(&pending[0].id, &bm_a, p_a.as_ref(), &secrets),
+        crate::engine::host_aliases::HostAliasMigrationOutcome::Persisted
     );
 
     let reopened = FilePersistence::new(dir.path().to_path_buf(), cache.path().to_path_buf());

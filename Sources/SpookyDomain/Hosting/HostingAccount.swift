@@ -53,6 +53,17 @@ public struct OAuthToken: Codable, Sendable, Equatable {
 
 /// 已登录的托管账号：实例、用户名与认证方式；同一实例可以有多个账号。
 public struct HostingAccount: Codable, Sendable, Hashable, Identifiable {
+    /// 编码与解码键，与 Rust 持久化线格式保持逐字段一致。
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case instance
+        case username
+        case name
+        case authentication
+        case needsReauthentication
+        case credentialRevision
+    }
+
     /// 账号的稳定标识，也是钥匙串条目的账户名。
     public let id: UUID
 
@@ -71,6 +82,9 @@ public struct HostingAccount: Codable, Sendable, Hashable, Identifiable {
     /// 令牌已被拒绝（无效、过期或撤销），需要重新认证。
     public var needsReauthentication: Bool
 
+    /// 跨实例凭据轮换单调修订号，用于删除确认时校验是否已被并发重新登录替换。
+    public var credentialRevision: UInt64
+
     /// 创建账号。
     ///
     /// - Parameters:
@@ -80,13 +94,15 @@ public struct HostingAccount: Codable, Sendable, Hashable, Identifiable {
     ///   - name: 显示名。
     ///   - authentication: 认证方式。
     ///   - needsReauthentication: 令牌是否已被拒绝。
+    ///   - credentialRevision: 凭据轮换单调修订号。
     public init(
         id: UUID = UUID(),
         instance: HostingInstance,
         username: String,
         name: String? = nil,
         authentication: HostingAuthentication,
-        needsReauthentication: Bool = false
+        needsReauthentication: Bool = false,
+        credentialRevision: UInt64 = 0
     ) {
         self.id = id
         self.instance = instance
@@ -94,6 +110,34 @@ public struct HostingAccount: Codable, Sendable, Hashable, Identifiable {
         self.name = name
         self.authentication = authentication
         self.needsReauthentication = needsReauthentication
+        self.credentialRevision = credentialRevision
+    }
+
+    /// 兼容缺省 `credentialRevision` 的旧版 JSON 解码。
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        instance = try container.decode(HostingInstance.self, forKey: .instance)
+        username = try container.decode(String.self, forKey: .username)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        authentication = try container.decode(HostingAuthentication.self, forKey: .authentication)
+        needsReauthentication = try container.decodeIfPresent(Bool.self, forKey: .needsReauthentication) ?? false
+        credentialRevision = try container.decodeIfPresent(UInt64.self, forKey: .credentialRevision) ?? 0
+    }
+
+    /// 编码为与 Rust 线格式兼容的 JSON；`credentialRevision == 0` 时省略该字段。
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(instance, forKey: .instance)
+        try container.encode(username, forKey: .username)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encode(authentication, forKey: .authentication)
+        try container.encode(needsReauthentication, forKey: .needsReauthentication)
+
+        if credentialRevision != 0 {
+            try container.encode(credentialRevision, forKey: .credentialRevision)
+        }
     }
 }
 

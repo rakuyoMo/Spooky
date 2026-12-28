@@ -188,9 +188,10 @@ public final class CoreEngine {
         ffi.bindCredentialRuntimes(gitRuntime: gitRuntime, sshRuntime: sshRuntime)
     }
 
-    /// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名。
-    public func renameHostAlias(_ oldAlias: String, to newAlias: String) {
-        ffi.renameHostAlias(oldAlias: oldAlias, newAlias: newAlias)
+    /// 主机别名改名时跨书签树、持久化字典与安全凭据一并迁移到新别名，返回结构化迁移结果。
+    @discardableResult
+    public func renameHostAlias(_ oldAlias: String, to newAlias: String) -> HostAliasMigrationOutcome {
+        EngineFFI.fromFFI(ffi.renameHostAlias(oldAlias: oldAlias, newAlias: newAlias))
     }
 
     /// 获取或创建指定仓库的跨关窗撤销栈引擎句柄。

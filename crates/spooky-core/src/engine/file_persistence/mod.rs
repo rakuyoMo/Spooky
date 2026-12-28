@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
+use super::credentials::PullRequestAssociations;
+use super::hosting_accounts::HostingAccountsEngine;
 use super::ports::{
     DataLoadState, DataMutationDecision, DataPairMutationDecision, DataUpdateStatus,
     NestedDoubleMapMutator, NestedStringMapMutator, PersistenceDisposition, PersistencePort,
@@ -53,11 +55,14 @@ use pending_replay::{
     remove_pending_collection_ops_for_key, remove_pending_structured_ops_for_key,
 };
 use snapshot::{
-    emit_read_failure, emit_write_failure, key_has_unconflicted_local_pending,
-    load_all_buckets_by_paths, load_migration_marker_with_stamp, load_migration_pending_from_disk,
-    read_file_stamp,
+    apply_disk_bucket_with_local_overlay, emit_read_failure, emit_write_failure,
+    key_has_unconflicted_local_pending, load_all_buckets_by_paths,
+    load_bucket_from_disk_with_stamp, load_migration_marker_with_stamp,
+    load_migration_pending_from_disk, read_file_stamp,
 };
-use structured_replay::{PendingStructuredQueue, StructuredBucketReplayPlan};
+use structured_replay::{
+    PendingStructuredQueue, StructuredBucketReplayPlan, keep_unconflicted_pending_association_ops,
+};
 use wire::{
     MIGRATION_PENDING_FILE_NAME, MemoryValue, MigrationPendingState, STORAGE_LOCK_FILE_NAME,
     sanitize_io_reason, with_storage_dir_lock,
@@ -545,6 +550,9 @@ struct FilePersistenceState {
     /// 全量清空失败后待补偿清理的 `Activity` / `Baselines` 归档时间线基准。
     pending_archive_clear: Option<PendingArchiveClear>,
 
+    /// 全量清空失败后待补偿清理的 `host-alias-migrations.json` 进度锚点时间线基准。
+    pending_host_alias_migrations_clear: Option<PendingClearBaseline>,
+
     /// 全量清空时若未成功写出 `migration.json`，置为 `true` 以便恢复后补偿写出标记。
     pending_migration_marker_write: bool,
 
@@ -623,6 +631,7 @@ impl FilePersistenceState {
     fn has_any_pending_clear(&self) -> bool {
         !self.pending_bucket_clears.is_empty()
             || self.pending_archive_clear.is_some()
+            || self.pending_host_alias_migrations_clear.is_some()
             || self.pending_migration_marker_write
             || self
                 .pending_migration_ops
@@ -754,6 +763,7 @@ impl FilePersistence {
                 pending_disk_bases: HashMap::new(),
                 pending_bucket_clears: HashMap::new(),
                 pending_archive_clear: None,
+                pending_host_alias_migrations_clear: None,
                 pending_migration_marker_write: false,
                 pending_reset_partially_completed: false,
                 pending_clear_all_partially_completed: false,
@@ -828,6 +838,7 @@ impl FilePersistence {
                 .any(|map| map.values().any(|queue| !queue.is_empty()))
             || !guard.pending_bucket_clears.is_empty()
             || guard.pending_archive_clear.is_some()
+            || guard.pending_host_alias_migrations_clear.is_some()
             || guard.pending_migration_marker_write
             || !guard.pending_migration_ops.is_empty()
     }
@@ -883,6 +894,227 @@ impl FilePersistence {
                 .is_some_and(|queue| queue.has_conflict)
     }
 
+    /// 返回 `hostingAssociations` 队列中指定 `remote_url` 当前是否挂起着不可自动合并的重放冲突。
+    pub fn has_pending_association_conflict_for_remote(&self, remote_url: &str) -> bool {
+        let bucket = StorageBucket::HostingAccounts;
+        let guard = self.state.lock().expect("file persistence lock poisoned");
+
+        has_conflicted_pending_clear(&guard, bucket)
+            || guard
+                .pending_structured_ops
+                .get(&bucket)
+                .and_then(|map| map.get(PullRequestAssociations::KEY))
+                .is_some_and(|queue| queue.has_conflict_for_remote(remote_url))
+    }
+
+    /// 仅移除 `hostingAssociations` 待写队列中属于 `remote_url` 的挂起操作与冲突记录，保留其他远端待写项并重算冲突态。
+    pub fn clear_pending_association_for_remote(&self, remote_url: &str) {
+        let bucket = StorageBucket::HostingAccounts;
+        let key = PullRequestAssociations::KEY;
+
+        let (needs_calibration, initial_migration_epoch) = {
+            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            let mut changed = false;
+            let mut queue_became_empty = false;
+
+            if let Some(bucket_queues) = guard.pending_structured_ops.get_mut(&bucket) {
+                if let Some(queue) = bucket_queues.get_mut(key) {
+                    changed = queue.remove_association_remote(remote_url);
+
+                    if queue.is_empty() {
+                        bucket_queues.remove(key);
+                        queue_became_empty = true;
+                    }
+                }
+
+                if bucket_queues.is_empty() {
+                    guard.pending_structured_ops.remove(&bucket);
+                }
+            }
+
+            let removed_unsuppress = queue_became_empty
+                && prune_orphan_unsuppress_for_key_locked(&mut guard, bucket, key);
+
+            if removed_unsuppress && guard.completed_migration_version == 0 {
+                // 延迟到完成 `.migration-pending.json` 屏蔽校准后再失效分桶缓存指纹，避免旧源数据幽灵复活。
+                (true, guard.migration_epoch)
+            } else {
+                if changed || removed_unsuppress {
+                    if !has_active_pending_clear(&guard, bucket) {
+                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+                    }
+
+                    guard.bump_bucket_epoch(bucket);
+                }
+
+                (false, 0)
+            }
+        };
+
+        if needs_calibration {
+            self.calibrate_key_suppression_from_disk(bucket, key, initial_migration_epoch);
+        }
+    }
+
+    /// 仅清理 `hostingAssociations` 队列中实际与磁盘冲突（含目标账号已删）及已幂等落盘的操作，
+    /// 保留同一队列中尚未落盘的其他无冲突远端待写项。
+    pub fn clear_conflicted_associations(&self) {
+        let bucket = StorageBucket::HostingAccounts;
+        let key = PullRequestAssociations::KEY;
+        let path = self.bucket_path_ref(bucket);
+
+        let locked = with_storage_dir_lock(&self.application_support_dir, || {
+            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            let has_queue = guard
+                .pending_structured_ops
+                .get(&bucket)
+                .and_then(|map| map.get(key))
+                .is_some_and(|queue| !queue.is_empty());
+
+            if !has_queue {
+                return;
+            }
+
+            let (disk_load, verified_stamp) = load_bucket_from_disk_with_stamp(path);
+            let disk_entries = match disk_load {
+                BucketDiskLoad::Missing => {
+                    guard.unreadable_buckets.remove(&bucket);
+                    BTreeMap::new()
+                }
+
+                BucketDiskLoad::Loaded(loaded) => {
+                    guard.unreadable_buckets.remove(&bucket);
+                    loaded
+                }
+
+                BucketDiskLoad::Unreadable(_) => {
+                    guard.unreadable_buckets.insert(bucket);
+                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+                    return;
+                }
+            };
+
+            let current_ops = guard
+                .pending_structured_ops
+                .get(&bucket)
+                .and_then(|map| map.get(key))
+                .map(|queue| queue.ops.clone())
+                .unwrap_or_default();
+
+            let Some(kept_ops) =
+                keep_unconflicted_pending_association_ops(&disk_entries, &current_ops)
+            else {
+                return;
+            };
+
+            let mut queue_became_empty = false;
+
+            if let Some(bucket_queues) = guard.pending_structured_ops.get_mut(&bucket) {
+                if kept_ops.is_empty() {
+                    bucket_queues.remove(key);
+                    queue_became_empty = true;
+                } else {
+                    bucket_queues.insert(
+                        key.to_owned(),
+                        PendingStructuredQueue {
+                            ops: kept_ops,
+                            has_conflict: false,
+                            conflicted_remotes: HashSet::new(),
+                        },
+                    );
+                }
+
+                if bucket_queues.is_empty() {
+                    guard.pending_structured_ops.remove(&bucket);
+                }
+            }
+
+            let removed_unsuppress = queue_became_empty
+                && prune_orphan_unsuppress_for_key_locked(&mut guard, bucket, key);
+
+            if removed_unsuppress
+                && guard.completed_migration_version == 0
+                && !pending_migration_ops_has_key(&guard.pending_migration_ops, key)
+            {
+                let disk_state =
+                    load_migration_pending_from_disk(self.migration_pending_path_ref());
+                apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
+            }
+
+            if !has_active_pending_clear(&guard, bucket) {
+                apply_disk_bucket_with_local_overlay(&mut guard, bucket, disk_entries);
+                guard.set_bucket_stamp(bucket, verified_stamp);
+            }
+
+            guard.bump_bucket_epoch(bucket);
+        });
+
+        if locked.is_err() {
+            let (needs_calibration, initial_migration_epoch) = {
+                let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+                if guard.unreadable_buckets.contains(&bucket) {
+                    return;
+                }
+
+                let mut changed = false;
+                let mut queue_became_empty = false;
+
+                if let Some(bucket_queues) = guard.pending_structured_ops.get_mut(&bucket) {
+                    if let Some(queue) = bucket_queues.get_mut(key) {
+                        let conflicted = queue.conflicted_remotes.clone();
+
+                        if !conflicted.is_empty() {
+                            queue.ops.retain(|op| {
+                                !matches!(
+                                    op,
+                                    super::ports::StructuredCollectionOp::PullRequestAssociation(
+                                        assoc_op
+                                    ) if conflicted.contains(&assoc_op.remote_url)
+                                )
+                            });
+                            queue.conflicted_remotes.clear();
+                            queue.has_conflict = false;
+                            changed = true;
+                        }
+
+                        if queue.is_empty() {
+                            bucket_queues.remove(key);
+                            queue_became_empty = true;
+                        }
+                    }
+
+                    if bucket_queues.is_empty() {
+                        guard.pending_structured_ops.remove(&bucket);
+                    }
+                }
+
+                let removed_unsuppress = queue_became_empty
+                    && prune_orphan_unsuppress_for_key_locked(&mut guard, bucket, key);
+
+                if removed_unsuppress && guard.completed_migration_version == 0 {
+                    (true, guard.migration_epoch)
+                } else {
+                    if changed || removed_unsuppress {
+                        if !has_active_pending_clear(&guard, bucket) {
+                            guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+                        }
+
+                        guard.bump_bucket_epoch(bucket);
+                    }
+
+                    (false, 0)
+                }
+            };
+
+            if needs_calibration {
+                self.calibrate_key_suppression_from_disk(bucket, key, initial_migration_epoch);
+            }
+        }
+    }
+
     /// 显式丢弃指定键挂起的待补偿操作与冲突记录，并使对应分桶缓存指纹失效以便立即同步磁盘最新状态。
     pub fn clear_pending_state_for_key(&self, key: &str) {
         let bucket = StorageBucket::for_key(key);
@@ -929,36 +1161,30 @@ impl FilePersistence {
             }
         };
 
-        // 若丢弃了未迁移态针对该键的迁移屏蔽增量，按 `migration_epoch` 乐观重试从磁盘 `.migration-pending.json`
-        // 重新校准该键的内存屏蔽状态（重试耗尽时持锁兜底读取），最后再失效分桶缓存指纹。
         if removed_migration_ops {
-            let pending_path = self.migration_pending_path_ref();
-            let mut observed_migration_epoch = initial_migration_epoch;
-            let mut calibrated = false;
+            self.calibrate_key_suppression_from_disk(bucket, key, initial_migration_epoch);
+        }
+    }
 
-            for _ in 0..MAX_CONSISTENT_READ_ATTEMPTS {
-                let disk_state = load_migration_pending_from_disk(pending_path);
-                let mut guard = self.state.lock().expect("file persistence lock poisoned");
+    /// 在未迁移态丢弃单键迁移屏蔽增量后，按 `migration_epoch` 乐观重试从磁盘 `.migration-pending.json`
+    /// 重新校准该键的内存屏蔽状态（重试耗尽时持锁兜底读取），最后再失效分桶缓存指纹并推进分桶代次。
+    fn calibrate_key_suppression_from_disk(
+        &self,
+        bucket: StorageBucket,
+        key: &str,
+        initial_migration_epoch: u64,
+    ) {
+        let pending_path = self.migration_pending_path_ref();
+        let mut observed_migration_epoch = initial_migration_epoch;
+        let mut calibrated = false;
 
-                if guard.completed_migration_version != 0
-                    || pending_migration_ops_has_key(&guard.pending_migration_ops, key)
-                {
-                    if !has_active_pending_clear(&guard, bucket) {
-                        guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
-                    }
+        for _ in 0..MAX_CONSISTENT_READ_ATTEMPTS {
+            let disk_state = load_migration_pending_from_disk(pending_path);
+            let mut guard = self.state.lock().expect("file persistence lock poisoned");
 
-                    guard.bump_bucket_epoch(bucket);
-                    calibrated = true;
-                    break;
-                }
-
-                if guard.migration_epoch != observed_migration_epoch {
-                    observed_migration_epoch = guard.migration_epoch;
-                    continue;
-                }
-
-                apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
-
+            if guard.completed_migration_version != 0
+                || pending_migration_ops_has_key(&guard.pending_migration_ops, key)
+            {
                 if !has_active_pending_clear(&guard, bucket) {
                     guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
                 }
@@ -968,26 +1194,37 @@ impl FilePersistence {
                 break;
             }
 
-            if !calibrated {
-                let mut guard = self.state.lock().expect("file persistence lock poisoned");
-
-                if guard.completed_migration_version == 0
-                    && !pending_migration_ops_has_key(&guard.pending_migration_ops, key)
-                {
-                    let disk_state = load_migration_pending_from_disk(pending_path);
-                    apply_key_suppression_calibration_from_disk_locked(
-                        &mut guard,
-                        key,
-                        &disk_state,
-                    );
-                }
-
-                if !has_active_pending_clear(&guard, bucket) {
-                    guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
-                }
-
-                guard.bump_bucket_epoch(bucket);
+            if guard.migration_epoch != observed_migration_epoch {
+                observed_migration_epoch = guard.migration_epoch;
+                continue;
             }
+
+            apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
+
+            if !has_active_pending_clear(&guard, bucket) {
+                guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+            }
+
+            guard.bump_bucket_epoch(bucket);
+            calibrated = true;
+            break;
+        }
+
+        if !calibrated {
+            let mut guard = self.state.lock().expect("file persistence lock poisoned");
+
+            if guard.completed_migration_version == 0
+                && !pending_migration_ops_has_key(&guard.pending_migration_ops, key)
+            {
+                let disk_state = load_migration_pending_from_disk(pending_path);
+                apply_key_suppression_calibration_from_disk_locked(&mut guard, key, &disk_state);
+            }
+
+            if !has_active_pending_clear(&guard, bucket) {
+                guard.set_bucket_stamp(bucket, CachedBucketStamp::Invalidated);
+            }
+
+            guard.bump_bucket_epoch(bucket);
         }
     }
 
@@ -1005,10 +1242,13 @@ impl FilePersistence {
 
         bucket_conflicted
             || (!keeping_data
-                && matches!(
+                && (matches!(
                     guard.pending_archive_clear,
                     Some(PendingArchiveClear::Conflicted)
-                ))
+                ) || matches!(
+                    guard.pending_host_alias_migrations_clear,
+                    Some(PendingClearBaseline::Conflicted)
+                )))
     }
 
     /// 返回目标清理范围在挂起期间是否已实际删除或改动过磁盘文件（跨连续重试保持单调粘性）。
@@ -1652,12 +1892,73 @@ impl PersistencePort for FilePersistence {
         }
     }
 
+    fn try_update_pull_request_association(
+        &self,
+        remote_url: &str,
+        supersede_remote_conflict: bool,
+        mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
+    ) -> DataUpdateStatus {
+        let bucket = StorageBucket::HostingAccounts;
+        let path = self.bucket_path_ref(bucket);
+        let legacy_assoc =
+            self.preload_legacy_data_bytes_unlocked(bucket, PullRequestAssociations::KEY);
+        let legacy_accounts =
+            self.preload_legacy_data_bytes_unlocked(bucket, HostingAccountsEngine::KEY);
+
+        let locked = with_storage_dir_lock(&self.application_support_dir, || {
+            self.try_update_pull_request_association_locked(
+                remote_url,
+                supersede_remote_conflict,
+                bucket,
+                path,
+                legacy_assoc.as_deref(),
+                legacy_accounts.as_deref(),
+                mutator,
+            )
+        });
+
+        match locked {
+            Ok((status, settled_pending)) => {
+                if settled_pending {
+                    self.notify_settlement_observers(&BTreeSet::from([bucket]));
+                }
+
+                status
+            }
+
+            Err(err) => {
+                emit_write_failure(&sanitize_io_reason(&err), path);
+                self.try_update_pull_request_association_unlocked_fallback(
+                    remote_url,
+                    supersede_remote_conflict,
+                    bucket,
+                    path,
+                    legacy_assoc.as_deref(),
+                    legacy_accounts.as_deref(),
+                    mutator,
+                )
+            }
+        }
+    }
+
     fn has_pending_conflict(&self, key: &str) -> bool {
         self.has_pending_conflict_for_key(key)
     }
 
+    fn has_pending_association_conflict_for_remote(&self, remote_url: &str) -> bool {
+        self.has_pending_association_conflict_for_remote(remote_url)
+    }
+
     fn clear_pending_for_key(&self, key: &str) {
         self.clear_pending_state_for_key(key);
+    }
+
+    fn clear_pending_association_for_remote(&self, remote_url: &str) {
+        self.clear_pending_association_for_remote(remote_url);
+    }
+
+    fn clear_conflicted_associations(&self) {
+        self.clear_conflicted_associations();
     }
 
     fn set_string_set_member(&self, key: &str, member: &str, present: bool) {
@@ -1807,36 +2108,73 @@ impl PersistencePort for FilePersistence {
         .inserted
     }
 
-    fn update_string_dictionary(
+    fn uses_file_storage(&self) -> bool {
+        true
+    }
+
+    fn update_string_dictionary_with_status(
         &self,
         key: &str,
+        allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
-    ) {
-        self.execute_dictionary_update(key, DictUpdateKind::String(mutator));
+    ) -> crate::engine::ports::DictionaryUpdateStatus {
+        self.execute_dictionary_update_with_status(
+            key,
+            allow_pending_queue,
+            DictUpdateKind::String(mutator),
+        )
     }
 
-    fn update_integer_dictionary(
+    fn update_integer_dictionary_with_status(
         &self,
         key: &str,
+        allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, i64>) -> Option<HashMap<String, i64>>,
-    ) {
-        self.execute_dictionary_update(key, DictUpdateKind::Integer(mutator));
+    ) -> crate::engine::ports::DictionaryUpdateStatus {
+        self.execute_dictionary_update_with_status(
+            key,
+            allow_pending_queue,
+            DictUpdateKind::Integer(mutator),
+        )
     }
 
-    fn update_double_dictionary(
+    fn update_double_dictionary_with_status(
         &self,
         key: &str,
+        allow_pending_queue: bool,
         mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
-    ) {
-        self.execute_dictionary_update(key, DictUpdateKind::Double(mutator));
+    ) -> crate::engine::ports::DictionaryUpdateStatus {
+        self.execute_dictionary_update_with_status(
+            key,
+            allow_pending_queue,
+            DictUpdateKind::Double(mutator),
+        )
     }
 
-    fn update_nested_double_dictionary(&self, key: &str, mutator: NestedDoubleMapMutator<'_>) {
-        self.execute_dictionary_update(key, DictUpdateKind::NestedDouble(mutator));
+    fn update_nested_double_dictionary_with_status(
+        &self,
+        key: &str,
+        allow_pending_queue: bool,
+        mutator: NestedDoubleMapMutator<'_>,
+    ) -> crate::engine::ports::DictionaryUpdateStatus {
+        self.execute_dictionary_update_with_status(
+            key,
+            allow_pending_queue,
+            DictUpdateKind::NestedDouble(mutator),
+        )
     }
 
-    fn update_nested_string_dictionary(&self, key: &str, mutator: NestedStringMapMutator<'_>) {
-        self.execute_dictionary_update(key, DictUpdateKind::NestedString(mutator));
+    fn update_nested_string_dictionary_with_status(
+        &self,
+        key: &str,
+        allow_pending_queue: bool,
+        mutator: NestedStringMapMutator<'_>,
+    ) -> crate::engine::ports::DictionaryUpdateStatus {
+        self.execute_dictionary_update_with_status(
+            key,
+            allow_pending_queue,
+            DictUpdateKind::NestedString(mutator),
+        )
     }
 
     fn register_settlement_observer(&self, observer: Weak<SettlementObserver>) {
@@ -1846,6 +2184,54 @@ impl PersistencePort for FilePersistence {
             .expect("settlement observers lock poisoned");
         observers.retain(|existing| existing.strong_count() > 0);
         observers.push(observer);
+    }
+}
+
+/// 对指定路径执行三点指纹一致性快照读取，供同引擎内其他持久化锚点复用。
+pub(crate) fn read_consistent_file_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match snapshot::read_consistent_file_snapshot(path) {
+        ConsistentFileSnapshot::Missing => Ok(None),
+        ConsistentFileSnapshot::Verified { bytes, .. } => Ok(Some(bytes)),
+        ConsistentFileSnapshot::Unstable { .. } => Err("unstable_snapshot".to_owned()),
+        ConsistentFileSnapshot::IoError(reason) => Err(reason),
+    }
+}
+
+/// 当指定键的全部待写队列已清空时，移除未迁移态下该键遗留的孤儿 `UnsuppressKey` 迁移操作，
+/// 并返回是否实际移除了迁移增量，供调用方从 `.migration-pending.json` 重新校准内存屏蔽表。
+fn prune_orphan_unsuppress_for_key_locked(
+    guard: &mut FilePersistenceState,
+    bucket: StorageBucket,
+    key: &str,
+) -> bool {
+    let still_pending = guard
+        .pending_writes
+        .get(&bucket)
+        .is_some_and(|map| map.contains_key(key))
+        || guard
+            .pending_collection_ops
+            .get(&bucket)
+            .is_some_and(|map| map.contains_key(key))
+        || guard
+            .pending_structured_ops
+            .get(&bucket)
+            .and_then(|map| map.get(key))
+            .is_some_and(|queue| !queue.is_empty());
+
+    if still_pending {
+        return false;
+    }
+
+    let before = guard.pending_migration_ops.len();
+    guard
+        .pending_migration_ops
+        .retain(|op| !matches!(op, PendingMigrationOp::UnsuppressKey(op_key) if op_key == key));
+
+    if guard.pending_migration_ops.len() != before {
+        guard.bump_migration_epoch();
+        true
+    } else {
+        false
     }
 }
 

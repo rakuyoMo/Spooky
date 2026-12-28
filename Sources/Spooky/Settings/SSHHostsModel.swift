@@ -39,6 +39,9 @@ final class SSHHostsModel {
     /// 最近一次读写失败；成功读写后清空。
     private(set) var failure: Failure? = nil
 
+    /// 配置文件的文件路径（用于构建主机别名迁移的观察基准）。
+    let fileURL: URL
+
     /// 跨平台 Rust SSH Hosts 状态存储。
     private let store: SSHHostsStore
 
@@ -49,6 +52,7 @@ final class SSHHostsModel {
     ///
     /// - Parameter url: 配置文件的位置；测试传入临时文件。
     init(url: URL = SSHConfigFile.userFile) {
+        fileURL = url
         store = SSHHostsStore(url: url)
     }
 
@@ -83,6 +87,11 @@ final class SSHHostsModel {
         apply(committed.snapshot)
 
         return committed.written
+    }
+
+    /// 记录未能完成保存的写入失败原因，供界面在未进入 `~/.ssh/config` 落盘前明确反馈错误。
+    func recordWriteFailure(_ reason: String) {
+        failure = .write(reason)
     }
 
     /// 将服务层快照同步至可观察属性。

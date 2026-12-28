@@ -121,11 +121,57 @@ enum EngineFFI {
         }
     }
 
+    /// 将 ``FfiHostAliasMigrationOutcome`` 转为领域层 ``HostAliasMigrationOutcome``。
+    static func fromFFI(_ outcome: FfiHostAliasMigrationOutcome) -> HostAliasMigrationOutcome {
+        switch outcome {
+        case .persisted: .persisted
+        case .queuedPending: .queuedPending
+        case .unchanged: .unchanged
+        case .conflict: .conflict
+        case .partiallyCompleted: .partiallyCompleted
+        }
+    }
+
+    /// 将 ``FfiPendingHostAliasMigrationSummary`` 转为领域层 ``PendingHostAliasMigrationSummary``。
+    static func fromFFI(
+        _ summary: FfiPendingHostAliasMigrationSummary
+    ) -> PendingHostAliasMigrationSummary {
+        PendingHostAliasMigrationSummary(
+            id: summary.id,
+            oldAlias: summary.oldAlias,
+            newAlias: summary.newAlias,
+            partiallyCompleted: summary.partiallyCompleted,
+            hasConflict: summary.hasConflict
+        )
+    }
+
+    /// 将领域层 ``HostAliasSSHConfigBaseline`` 转为 ``FfiHostAliasSshConfigBaseline``。
+    static func toFFI(_ baseline: HostAliasSSHConfigBaseline) -> FfiHostAliasSshConfigBaseline {
+        FfiHostAliasSshConfigBaseline(
+            configPath: baseline.configPath,
+            hostName: baseline.hostName,
+            user: baseline.user,
+            port: baseline.port,
+            identityFile: baseline.identityFile
+        )
+    }
+
     /// 将 ``FfiStorageCollectionError`` 转为领域层 ``StorageCollectionError``。
     static func fromFFI(_ error: FfiStorageCollectionError) -> StorageCollectionError {
         switch error {
         case .CorruptedData: .corruptedData
         case .Conflict: .conflict
+        case .WriteFailed: .writeFailed
+        }
+    }
+
+    /// 将 ``FfiPullRequestAssociationError`` 转为领域层 ``PullRequestAssociationError``。
+    static func fromFFI(_ error: FfiPullRequestAssociationError) -> PullRequestAssociationError {
+        switch error {
+        case .CorruptedData: .corruptedData
+        case .StaleBaseline: .staleBaseline
+        case .ReplayConflict: .replayConflict
+        case .InvalidAccount: .invalidAccount
         case .WriteFailed: .writeFailed
         }
     }

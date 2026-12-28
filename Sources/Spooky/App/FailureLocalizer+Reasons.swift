@@ -446,6 +446,9 @@ extension FailureLocalizer {
         case .invalidBookmarkTarget:
             Keys(title: "storage.error.invalidTarget", recovery: "storage.error.invalidTarget.help")
 
+        case .invalidAssociationAccount:
+            Keys(title: "pullRequests.associate.noAccounts", recovery: nil)
+
         case .secretRollbackFailed:
             Keys(title: "storage.error.secretRollbackFailed", recovery: "storage.error.secretRollbackFailed.help")
 

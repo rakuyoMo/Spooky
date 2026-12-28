@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 
+use crate::engine::credentials::PullRequestAssociations;
+use crate::engine::hosting_accounts::HostingAccountsEngine;
 use crate::engine::ports::{
     DataMutationDecision, DataPairMutationDecision, DataUpdateStatus, NestedDoubleMapMutator,
     NestedStringMapMutator, PersistenceDisposition, PersistencePort, RawDataEntry,
@@ -472,7 +474,7 @@ pub(super) fn execute_collection_op_pending_locked(
     outcome.result
 }
 
-/// 在不修改磁盘的情况下执行整张字典重映射并登记条目差分或整键待补偿增量。
+/// 在不修改磁盘的情况下执行整张字典重映射并登记条目差分或整键待补偿增量，返回精确处置状态。
 pub(super) fn execute_dictionary_update_pending_locked(
     guard: &mut FilePersistenceState,
     bucket: StorageBucket,
@@ -481,28 +483,47 @@ pub(super) fn execute_dictionary_update_pending_locked(
     updater: &mut DictUpdateKind<'_>,
     legacy_value: Option<&MemoryValue>,
     lock_err: Option<&io::Error>,
-) {
+) -> crate::engine::ports::DictionaryUpdateStatus {
+    use crate::engine::ports::DictionaryUpdateStatus;
+
     if guard.unreadable_buckets.contains(&bucket) {
         emit_protected_write_skipped("unreadable_bucket", path);
-        return;
+        return DictionaryUpdateStatus::Protected;
     }
 
     let fallback_allowed = is_legacy_fallback_allowed_for(guard, bucket, key);
     let existing_in_memory = guard.buckets.get(&bucket).and_then(|map| map.get(key));
     let target_val = existing_in_memory.or(if fallback_allowed { legacy_value } else { None });
 
+    let key_already_pending = guard
+        .pending_writes
+        .get(&bucket)
+        .is_some_and(|map| map.contains_key(key))
+        || guard
+            .pending_collection_ops
+            .get(&bucket)
+            .is_some_and(|map| map.contains_key(key));
+
     let Some(val_ref) = target_val else {
-        return;
+        if key_already_pending {
+            return DictionaryUpdateStatus::QueuedPending;
+        }
+
+        return DictionaryUpdateStatus::Unchanged;
     };
 
     if !updater.is_compatible(val_ref) {
         emit_protected_write_skipped("incompatible_value_type", path);
-        return;
+        return DictionaryUpdateStatus::Protected;
     }
 
     let before_val = val_ref.clone();
     let Some(next_val) = updater.apply(&before_val) else {
-        return;
+        if key_already_pending {
+            return DictionaryUpdateStatus::QueuedPending;
+        }
+
+        return DictionaryUpdateStatus::Unchanged;
     };
 
     let has_whole_key_pending = guard
@@ -543,6 +564,8 @@ pub(super) fn execute_dictionary_update_pending_locked(
     if let Some(err) = lock_err {
         emit_write_failure(&sanitize_io_reason(err), path);
     }
+
+    DictionaryUpdateStatus::QueuedPending
 }
 
 /// 在不修改磁盘的情况下求值并排队 `try_update_data`；分桶处于待决策挂起清理态时使用清理前有效基线视图。
@@ -750,6 +773,133 @@ pub(super) fn try_update_structured_data_pending_locked(
 
                 if pending_writes.is_empty() {
                     guard.pending_writes.remove(&bucket);
+                }
+            }
+
+            append_pending_structured_ops(&mut guard.pending_structured_ops, bucket, key, ops);
+            guard
+                .buckets
+                .entry(bucket)
+                .or_default()
+                .insert(key.to_owned(), next_val);
+            guard.bump_bucket_epoch(bucket);
+            record_pending_unsuppress_key(guard, key);
+            DataUpdateStatus::WriteFailed
+        }
+    }
+}
+
+/// 在不修改磁盘的情况下按 `remote_url` 粒度求值并排队 `hostingAssociations` 更新；
+/// 同分桶的 `hostingAccounts` 视图直接取自有效内存表，避免回调内递归加锁导致死锁。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "挂起期远端关联更新需同时传递目标远端、取代标志、分桶路径与同分桶双键旧源兜底"
+)]
+pub(super) fn try_update_pull_request_association_pending_locked(
+    guard: &mut FilePersistenceState,
+    remote_url: &str,
+    supersede_remote_conflict: bool,
+    bucket: StorageBucket,
+    path: &Path,
+    legacy_assoc: Option<&[u8]>,
+    legacy_accounts: Option<&[u8]>,
+    mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
+) -> DataUpdateStatus {
+    let key = PullRequestAssociations::KEY;
+
+    if guard.unreadable_buckets.contains(&bucket) {
+        let _ = mutator(RawDataEntry::Unusable, RawDataEntry::Unusable);
+        emit_protected_write_skipped("unreadable_bucket", path);
+        return DataUpdateStatus::Protected;
+    }
+
+    let has_pre_clear_conflict = guard
+        .pending_bucket_clears
+        .get(&bucket)
+        .and_then(|clear| clear.pre_clear_pending.pending_structured_ops.get(key))
+        .is_some_and(|queue| queue.has_conflict_for_remote(remote_url));
+
+    if has_pre_clear_conflict {
+        return DataUpdateStatus::Conflict;
+    }
+
+    let remote_is_conflicted = guard
+        .pending_structured_ops
+        .get(&bucket)
+        .and_then(|map| map.get(key))
+        .is_some_and(|queue| queue.has_conflict_for_remote(remote_url));
+
+    if remote_is_conflicted && !supersede_remote_conflict {
+        return DataUpdateStatus::Conflict;
+    }
+
+    let assoc_fallback_allowed = is_legacy_fallback_allowed_for(guard, bucket, key);
+    let accounts_fallback_allowed =
+        is_legacy_fallback_allowed_for(guard, bucket, HostingAccountsEngine::KEY);
+    let effective_view = if guard.pending_bucket_clears.contains_key(&bucket) {
+        Some(effective_entries_during_pending_clear(guard, bucket))
+    } else {
+        None
+    };
+    let empty_entries = BTreeMap::new();
+    let entries = effective_view
+        .as_ref()
+        .or_else(|| guard.buckets.get(&bucket))
+        .unwrap_or(&empty_entries);
+
+    let decision = evaluate_association_mutator_for_map(
+        entries,
+        assoc_fallback_allowed,
+        legacy_assoc,
+        accounts_fallback_allowed,
+        legacy_accounts,
+        mutator,
+    );
+
+    match decision {
+        StructuredMutationDecision::ProtectCorrupted => {
+            if matches!(
+                entries.get(key),
+                Some(value) if !matches!(value, MemoryValue::Data { .. })
+            ) || matches!(
+                entries.get(HostingAccountsEngine::KEY),
+                Some(value) if !matches!(value, MemoryValue::Data { .. })
+            ) {
+                emit_protected_write_skipped("incompatible_value_type", path);
+            }
+
+            DataUpdateStatus::Protected
+        }
+
+        StructuredMutationDecision::Unchanged => {
+            if remote_is_conflicted {
+                DataUpdateStatus::Conflict
+            } else {
+                DataUpdateStatus::Unchanged
+            }
+        }
+
+        StructuredMutationDecision::Write { bytes, ops } => {
+            let next_val = MemoryValue::from_raw_data(bytes);
+
+            remove_pending_collection_ops_for_key(&mut guard.pending_collection_ops, bucket, key);
+
+            if let Some(pending_writes) = guard.pending_writes.get_mut(&bucket) {
+                pending_writes.remove(key);
+
+                if pending_writes.is_empty() {
+                    guard.pending_writes.remove(&bucket);
+                }
+            }
+
+            if remote_is_conflicted
+                && let Some(bucket_queues) = guard.pending_structured_ops.get_mut(&bucket)
+                && let Some(queue) = bucket_queues.get_mut(key)
+            {
+                let _ = queue.remove_association_remote(remote_url);
+
+                if queue.is_empty() {
+                    bucket_queues.remove(key);
                 }
             }
 
@@ -991,7 +1141,7 @@ pub(super) fn commit_bucket_replay_success(
     }
 }
 
-/// 写盘失败时保持全部结构化待补偿操作原样不丢弃，仅将本次推演发现冲突的键标记为 `has_conflict = true`。
+/// 写盘失败时保持全部结构化待补偿操作原样不丢弃，仅将本次推演发现冲突的键及其冲突远端标记为冲突态。
 pub(super) fn mark_structured_conflicts_on_write_failure(
     guard: &mut FilePersistenceState,
     bucket: StorageBucket,
@@ -1005,6 +1155,12 @@ pub(super) fn mark_structured_conflicts_on_write_failure(
         for key in &plan.conflicted_keys {
             if let Some(queue) = bucket_queues.get_mut(key) {
                 queue.has_conflict = true;
+
+                if let Some(planned) = plan.remaining_queues.get(key) {
+                    queue
+                        .conflicted_remotes
+                        .extend(planned.conflicted_remotes.iter().cloned());
+                }
             }
         }
     }
@@ -1162,6 +1318,51 @@ pub(super) fn evaluate_structured_mutator_for_map(
                 mutator(RawDataEntry::Bytes(bytes))
             } else {
                 mutator(RawDataEntry::Missing)
+            }
+        }
+    }
+}
+
+/// 根据同分桶中 `hostingAssociations` 与 `hostingAccounts` 的当前值或旧源兜底字节调用关联更新回调。
+pub(super) fn evaluate_association_mutator_for_map(
+    entries: &BTreeMap<String, MemoryValue>,
+    assoc_fallback_allowed: bool,
+    legacy_assoc: Option<&[u8]>,
+    accounts_fallback_allowed: bool,
+    legacy_accounts: Option<&[u8]>,
+    mutator: &mut dyn FnMut(RawDataEntry<'_>, RawDataEntry<'_>) -> StructuredMutationDecision,
+) -> StructuredMutationDecision {
+    let assoc_entry = raw_entry_from_map(
+        entries,
+        PullRequestAssociations::KEY,
+        assoc_fallback_allowed,
+        legacy_assoc,
+    );
+    let accounts_entry = raw_entry_from_map(
+        entries,
+        HostingAccountsEngine::KEY,
+        accounts_fallback_allowed,
+        legacy_accounts,
+    );
+
+    mutator(assoc_entry, accounts_entry)
+}
+
+/// 从分桶条目或允许的旧源字节提取指定键的 `RawDataEntry` 视图。
+fn raw_entry_from_map<'a>(
+    entries: &'a BTreeMap<String, MemoryValue>,
+    key: &str,
+    fallback_allowed: bool,
+    legacy_bytes: Option<&'a [u8]>,
+) -> RawDataEntry<'a> {
+    match entries.get(key) {
+        Some(MemoryValue::Data { raw_bytes, .. }) => RawDataEntry::Bytes(raw_bytes.as_slice()),
+        Some(_) => RawDataEntry::Unusable,
+        None => {
+            if fallback_allowed && let Some(bytes) = legacy_bytes {
+                RawDataEntry::Bytes(bytes)
+            } else {
+                RawDataEntry::Missing
             }
         }
     }

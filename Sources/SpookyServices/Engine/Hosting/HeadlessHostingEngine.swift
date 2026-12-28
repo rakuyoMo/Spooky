@@ -235,6 +235,68 @@ public final class HeadlessHostingAccountsEngine {
         return EngineFFI.fromFFI(saved)
     }
 
+    /// 按确认时刻捕获的账号快照及其凭据修订号原子移除活跃账号并删除安全凭据；
+    /// 若账号已被并发删除或重新登录轮换凭据则抛出 ``HostingAccountStoreError/conflict``。
+    @discardableResult
+    public func remove(_ account: HostingAccount) throws -> Bool {
+        receivedBusEvent = false
+
+        var succeeded = false
+
+        defer {
+            if !succeeded, !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+        }
+
+        let removed: Bool
+
+        do {
+            removed = try ffi.removeAccount(
+                accountId: account.id.uuidString,
+                expectedCredentialRevision: account.credentialRevision
+            )
+            succeeded = true
+        } catch {
+            throw EngineFFI.mapHostingAccountStoreError(error)
+        }
+
+        if !hasEventBus || !receivedBusEvent {
+            syncAndNotify()
+        }
+
+        return removed
+    }
+
+    /// 重试清理单条已授权的待清理钥匙串旧凭据墓碑；绝不触碰活跃账号凭据。
+    @discardableResult
+    public func retryPendingCredentialRemoval(_ accountID: UUID) throws -> Bool {
+        receivedBusEvent = false
+
+        var succeeded = false
+
+        defer {
+            if !succeeded, !hasEventBus || !receivedBusEvent {
+                syncIfChanged()
+            }
+        }
+
+        let removed: Bool
+
+        do {
+            removed = try ffi.retryPendingCredentialRemoval(accountId: accountID.uuidString)
+            succeeded = true
+        } catch {
+            throw EngineFFI.mapHostingAccountStoreError(error)
+        }
+
+        if !hasEventBus || !receivedBusEvent {
+            syncAndNotify()
+        }
+
+        return removed
+    }
+
     /// 移除指定账号并删除安全凭据；成功移除返回 `true`，账号不存在返回 `false`，存储或凭据失败抛出 ``HostingAccountStoreError``。
     @discardableResult
     public func remove(_ accountID: UUID) throws -> Bool {
@@ -613,7 +675,7 @@ public final class HeadlessAccountGitCredentialsEngine {
         ffi.scopes()
     }
 
-    /// 设置或删除指定远端地址的手动关联并同步作用域；持久化异常时抛出 ``StorageCollectionError``。
+    /// 设置或删除指定远端地址的手动关联并同步作用域；持久化异常或账号无效时抛出 ``PullRequestAssociationError``。
     @discardableResult
     public func setAssociation(
         _ association: PullRequestAssociation?,
@@ -623,12 +685,12 @@ public final class HeadlessAccountGitCredentialsEngine {
             return EngineFFI.fromFFI(
                 try ffi.setAssociation(association: association.map(EngineFFI.toFFI), remoteUrl: remoteURL)
             )
-        } catch let error as FfiStorageCollectionError {
+        } catch let error as FfiPullRequestAssociationError {
             throw EngineFFI.fromFFI(error)
         }
     }
 
-    /// 携带观察基准设置或删除指定远端地址的手动关联并同步作用域；磁盘已被他例修改时抛出 ``StorageCollectionError/conflict``。
+    /// 携带观察基准设置或删除指定远端地址的手动关联并同步作用域；并发修改、冲突或账号无效时抛出 ``PullRequestAssociationError``。
     @discardableResult
     public func setAssociation(
         _ association: PullRequestAssociation?,
@@ -643,7 +705,7 @@ public final class HeadlessAccountGitCredentialsEngine {
                     remoteUrl: remoteURL
                 )
             )
-        } catch let error as FfiStorageCollectionError {
+        } catch let error as FfiPullRequestAssociationError {
             throw EngineFFI.fromFFI(error)
         }
     }
