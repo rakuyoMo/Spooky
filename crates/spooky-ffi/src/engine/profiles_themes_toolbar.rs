@@ -555,7 +555,7 @@ impl From<ThemeImportPreparation> for FfiThemeImportPreparation {
             },
 
             ThemeImportPreparation::NeedsConfirmation(pending) => Self::NeedsConfirmation {
-                pending: pending.into(),
+                pending: (*pending).into(),
             },
         }
     }

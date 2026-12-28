@@ -2461,7 +2461,7 @@ fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_ta
         .prepare_import(&edit_import_src)
         .expect("prepare EditRace")
     {
-        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        ThemeImportPreparation::NeedsConfirmation(pending) => *pending,
         other => panic!("expected NeedsConfirmation, got {other:?}"),
     };
 
@@ -2492,7 +2492,7 @@ fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_ta
         .prepare_import(&rename_import_src)
         .expect("prepare RenameRace")
     {
-        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        ThemeImportPreparation::NeedsConfirmation(pending) => *pending,
         other => panic!("expected NeedsConfirmation, got {other:?}"),
     };
 
@@ -2516,7 +2516,7 @@ fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_ta
         .prepare_import(&delete_import_src)
         .expect("prepare DeleteRace")
     {
-        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        ThemeImportPreparation::NeedsConfirmation(pending) => *pending,
         other => panic!("expected NeedsConfirmation, got {other:?}"),
     };
 
@@ -2542,7 +2542,7 @@ fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_ta
         .prepare_import(&stable_import_src)
         .expect("prepare StableTarget")
     {
-        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        ThemeImportPreparation::NeedsConfirmation(pending) => *pending,
         other => panic!("expected NeedsConfirmation, got {other:?}"),
     };
 
@@ -2589,7 +2589,7 @@ fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_ta
         .prepare_import(&broken_src)
         .expect("prepare BrokenTheme")
     {
-        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        ThemeImportPreparation::NeedsConfirmation(pending) => *pending,
         other => panic!("expected NeedsConfirmation for broken file, got {other:?}"),
     };
 
@@ -2603,7 +2603,7 @@ fn theme_two_phase_import_and_locked_repair_cover_concurrent_mutations_source_ta
         .prepare_import(&broken_src)
         .expect("re-prepare BrokenTheme")
     {
-        ThemeImportPreparation::NeedsConfirmation(pending) => pending,
+        ThemeImportPreparation::NeedsConfirmation(pending) => *pending,
         other => panic!("expected NeedsConfirmation for broken v2, got {other:?}"),
     };
     let repaired_broken = engine_a

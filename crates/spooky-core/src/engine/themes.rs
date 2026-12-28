@@ -440,7 +440,7 @@ pub enum ThemeImportPreparation {
     Imported(TextTheme),
 
     /// 检测到同名占用，已释放目录锁并返回绑定目标基准与固定待导入内容的确认凭证。
-    NeedsConfirmation(PendingThemeReplace),
+    NeedsConfirmation(Box<PendingThemeReplace>),
 }
 
 /// 主题引擎内部受互斥锁保护的状态。
@@ -1273,13 +1273,13 @@ impl ThemeEngine {
                 };
 
                 return Ok((
-                    Ok(ThemeImportPreparation::NeedsConfirmation(
+                    Ok(ThemeImportPreparation::NeedsConfirmation(Box::new(
                         PendingThemeReplace {
                             incoming,
                             destination,
                             baseline,
                         },
-                    )),
+                    ))),
                     reloaded,
                 ));
             }
@@ -1294,13 +1294,13 @@ impl ThemeEngine {
                 let baseline = PendingThemeReplaceBaseline::InvalidFile { raw_bytes };
 
                 return Ok((
-                    Ok(ThemeImportPreparation::NeedsConfirmation(
+                    Ok(ThemeImportPreparation::NeedsConfirmation(Box::new(
                         PendingThemeReplace {
                             incoming,
                             destination: invalid_dest,
                             baseline,
                         },
-                    )),
+                    ))),
                     reloaded,
                 ));
             }
@@ -1438,7 +1438,7 @@ impl ThemeEngine {
                 ThemeImportPreparation::NeedsConfirmation(pending) => {
                     let destination = pending.destination.clone();
                     let mut guard = self.state.lock().expect("theme lock poisoned");
-                    guard.pending_imports.insert(path.to_path_buf(), pending);
+                    guard.pending_imports.insert(path.to_path_buf(), *pending);
                     Err(ThemeStoreError::FileExists(destination))
                 }
             };
