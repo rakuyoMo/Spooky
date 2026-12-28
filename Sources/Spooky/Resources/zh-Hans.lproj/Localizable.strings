@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "合并会在 1 个文件中产生冲突。";
 "pullRequests.form.conflicts.more" = "%1$@ 等另外 %2$d 个文件";
 "pullRequests.event.someone" = "某人";
-"pullRequests.event.labeled" = "%1$@ 添加了标签";
-"pullRequests.event.unlabeled" = "%1$@ 移除了标签";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@ 更新了标签";
+"pullRequests.event.label.added.one" = "添加了 %@ 标签";
+"pullRequests.event.label.added" = "添加了 %@ 标签";
+"pullRequests.event.label.removed.one" = "移除了 %@ 标签";
+"pullRequests.event.label.removed" = "移除了 %@ 标签";
+"pullRequests.event.label.single" = "%1$@ %2$@";
+"pullRequests.event.label.both" = "%1$@ %2$@，并%3$@";
 "pullRequests.event.milestoned" = "%1$@ 将其加入里程碑 “%2$@”";
 "pullRequests.event.demilestoned" = "%1$@ 将其从里程碑 “%2$@” 移除";
 "pullRequests.event.assigned" = "%1$@ 指派了 %2$@";

@@ -1,7 +1,15 @@
 import { changesOf } from '../model.ts';
 import type { CommitData } from '../model.ts';
 import type { PullRequest, RequestLabel } from '../pull-requests.ts';
-import { availableSources, requestChanges, requestCommits, requestLabels, requestPages, visibleRequests } from '../pull-requests.ts';
+import {
+    availableSources,
+    conversationTimestamp,
+    requestChanges,
+    requestCommits,
+    requestLabels,
+    requestPages,
+    visibleRequests,
+} from '../pull-requests.ts';
 import type { DemoForm, RenderContext } from './context.ts';
 import { emptyState, renderChanges } from './diff.ts';
 import { avatar, button, esc, formatDate, icon, subjectOf } from './format.ts';
@@ -239,17 +247,17 @@ function renderConversation(context: RenderContext, request: PullRequest, commit
         className: 'sd-button',
         content: esc(text.t('pullRequests.addComment')),
     });
-    const author = text.t('pr.description.title', request.author, requestDate(request.date, text.lang));
+    const author = text.t('pr.description.title', request.author, conversationTimestamp(request.date, text.lang));
     const timeline = [
         ...request.comments.map((item) => ({
             date: item.date,
             html: conversationRow(
                 item.author,
-                text.t('pullRequests.comment.commented', item.author, requestDate(item.date, text.lang)),
+                text.t('pullRequests.comment.commented', item.author, conversationTimestamp(item.date, text.lang)),
                 item.body,
             ),
         })),
-        ...commits.map((commit) => ({ date: commit.author[2], html: commitRow(context, commit) })),
+        ...commits.map((commit) => ({ date: commit.author[2], html: commitRow(context, commit, undefined, true) })),
     ].sort((a, b) => a.date - b.date);
 
     return (
@@ -308,14 +316,23 @@ function conversationRow(author: string, heading: string, body: string, action =
     );
 }
 
-/** 点提交可查看该提交的文件；讨论里也能从同一行跳到提交段。 */
-function commitRow({ text }: RenderContext, commit: CommitData, selected?: boolean): string {
+/** 点提交可查看该提交的文件；讨论里也能从同一行跳到提交段并展示含时分秒的绝对时间。 */
+function commitRow(
+    { text }: RenderContext,
+    commit: CommitData,
+    selected?: boolean,
+    withTimestamp = false,
+): string {
+    const timestamp = withTimestamp
+        ? conversationTimestamp(commit.author[2], text.lang)
+        : formatDate(commit.author, 'short', text.lang);
+
     return button({
         action: 'pr-commit',
         arg: commit.hash,
         className: `sd-pr-commit${selected ? ' is-selected' : ''}`,
         content: `${avatar(commit.author[0], 24)}<span><b>${esc(subjectOf(commit.message))}</b>` +
-            `<small>${esc(commit.author[0])} · ${esc(formatDate(commit.author, 'short', text.lang))}</small></span>` +
+            `<small>${esc(commit.author[0])} · ${esc(timestamp)}</small></span>` +
             `<code>${commit.hash.slice(0, 8)}</code>`,
         pressed: selected,
     });

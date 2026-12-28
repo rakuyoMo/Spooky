@@ -166,6 +166,9 @@ struct PullRequestLabelFlow: Layout {
     /// 最多排几行；为 nil 时不限。
     var lineLimit: Int? = nil
 
+    /// 同一行内不同高度子视图的垂直对齐方式；默认顶对齐。
+    var verticalAlignment = VerticalAlignment.top
+
     /// 创建一份空的标签排版缓存。
     func makeCache(subviews _: Subviews) -> Cache {
         Cache()
@@ -198,7 +201,7 @@ struct PullRequestLabelFlow: Layout {
         }
     }
 
-    /// 各个标签在给定宽度里的位置与所在的行；比一行还宽的标签占满一行，名称在里面截断。
+    /// 各个标签在给定宽度里的位置与所在的行；超宽子视图在有限宽度下按受限宽度重新测算以支持多行折行。
     private func placements(
         of subviews: Subviews,
         in width: CGFloat,
@@ -211,16 +214,18 @@ struct PullRequestLabelFlow: Layout {
         var placements: [(frame: CGRect, row: Int)] = []
         var origin = CGPoint.zero
         var rowHeight: CGFloat = 0
+        var rowStart = 0
         var row = 0
 
         for subview in subviews {
-            let ideal = subview.sizeThatFits(.unspecified)
-            let size = CGSize(width: min(ideal.width, width), height: ideal.height)
+            let size = measuredSize(of: subview, maxWidth: width)
 
-            // 这一行已有标签、再放就超出宽度时换行
+            // 这一行已有元素、再放就超出宽度时结束当前行并对齐行内元素
             if origin.x > 0, origin.x + size.width > width {
+                alignRow(&placements, from: rowStart, rowHeight: rowHeight)
                 origin = CGPoint(x: 0, y: origin.y + rowHeight + Self.spacing)
                 rowHeight = 0
+                rowStart = placements.count
                 row += 1
             }
 
@@ -229,9 +234,44 @@ struct PullRequestLabelFlow: Layout {
             rowHeight = max(rowHeight, size.height)
         }
 
+        alignRow(&placements, from: rowStart, rowHeight: rowHeight)
+
         cache.width = width
         cache.placements = placements
 
         return placements
+    }
+
+    /// 测算单个子视图在最大宽度约束下的实际尺寸；超宽时改用受限宽度测算折行后的真实高度。
+    private func measuredSize(of subview: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+
+        guard maxWidth.isFinite, maxWidth > 0, ideal.width > maxWidth else {
+            return CGSize(width: min(ideal.width, maxWidth), height: ideal.height)
+        }
+
+        let constrained = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(constrained.width, maxWidth), height: constrained.height)
+    }
+
+    /// 按 `verticalAlignment` 调整当前行各元素的纵坐标。
+    private func alignRow(
+        _ placements: inout [(frame: CGRect, row: Int)],
+        from start: Int,
+        rowHeight: CGFloat
+    ) {
+        guard start < placements.count, verticalAlignment != .top else {
+            return
+        }
+
+        for index in start ..< placements.count {
+            let height = placements[index].frame.height
+
+            if verticalAlignment == .center {
+                placements[index].frame.origin.y += (rowHeight - height) / 2
+            } else if verticalAlignment == .bottom {
+                placements[index].frame.origin.y += rowHeight - height
+            }
+        }
     }
 }

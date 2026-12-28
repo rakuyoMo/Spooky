@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "병합 시 1개의 파일에서 충돌이 발생합니다.";
 "pullRequests.form.conflicts.more" = "%1$@ 외 %2$d개";
 "pullRequests.event.someone" = "누군가";
-"pullRequests.event.labeled" = "%1$@님이 레이블을 추가했습니다";
-"pullRequests.event.unlabeled" = "%1$@님이 레이블을 제거했습니다";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@님이 레이블을 업데이트했습니다";
+"pullRequests.event.label.added.one" = "%@ 레이블을 추가";
+"pullRequests.event.label.added" = "%@ 레이블을 추가";
+"pullRequests.event.label.removed.one" = "%@ 레이블을 제거";
+"pullRequests.event.label.removed" = "%@ 레이블을 제거";
+"pullRequests.event.label.single" = "%1$@님이 %2$@했습니다";
+"pullRequests.event.label.both" = "%1$@님이 %2$@하고 %3$@했습니다";
 "pullRequests.event.milestoned" = "%1$@님이 마일스톤 “%2$@”에 추가했습니다";
 "pullRequests.event.demilestoned" = "%1$@님이 마일스톤 “%2$@”에서 제거했습니다";
 "pullRequests.event.assigned" = "%1$@님이 %2$@님을 담당자로 지정했습니다";

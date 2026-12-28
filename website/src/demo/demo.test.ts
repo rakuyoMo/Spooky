@@ -28,6 +28,7 @@ import {
 } from './model.ts';
 import {
     availableSources,
+    conversationTimestamp,
     createRequest,
     requestChanges,
     requestCommits,
@@ -330,6 +331,25 @@ test('侧边栏初始状态、文案键登记与 PR 标题更新规则', () => {
 
     assert.equal(updateRequestTitle(closed, 'New title'), null);
     assert.equal(updateRequestTitle(merged, 'New title'), null);
+});
+
+test('PR 讨论区时间格式包含时分秒且按语言输出绝对时间', () => {
+    const requests = sampleRequests(data);
+    const open = requests.find((request) => request.status === 'open');
+
+    assert.ok(open);
+    assert.ok(open.comments.length > 0);
+
+    for (const lang of ['en', 'zh-CN', 'ja']) {
+        const expected: string = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'medium' }).format(
+            new Date(open.date * 1000),
+        );
+
+        assert.equal(conversationTimestamp(open.date, lang), expected);
+    }
+
+    // 同一分钟内不同秒数输出不同结果，确保精确到秒
+    assert.notEqual(conversationTimestamp(open.date, 'en'), conversationTimestamp(open.date + 1, 'en'));
 });
 
 // MARK: - Helpers

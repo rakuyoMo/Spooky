@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "マージすると 1 個のファイルで競合が発生します。";
 "pullRequests.form.conflicts.more" = "%1$@ ほか %2$d 件";
 "pullRequests.event.someone" = "誰か";
-"pullRequests.event.labeled" = "%1$@ がラベルを追加しました";
-"pullRequests.event.unlabeled" = "%1$@ がラベルを削除しました";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@ がラベルを更新しました";
+"pullRequests.event.label.added.one" = "ラベル %@ を追加";
+"pullRequests.event.label.added" = "ラベル %@ を追加";
+"pullRequests.event.label.removed.one" = "ラベル %@ を削除";
+"pullRequests.event.label.removed" = "ラベル %@ を削除";
+"pullRequests.event.label.single" = "%1$@ が%2$@しました";
+"pullRequests.event.label.both" = "%1$@ が%2$@し、%3$@しました";
 "pullRequests.event.milestoned" = "%1$@ がマイルストーン「%2$@」に追加しました";
 "pullRequests.event.demilestoned" = "%1$@ がマイルストーン「%2$@」から削除しました";
 "pullRequests.event.assigned" = "%1$@ が %2$@ を割り当てました";

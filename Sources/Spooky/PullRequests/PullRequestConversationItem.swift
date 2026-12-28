@@ -237,14 +237,14 @@ struct PullRequestCommitGroup {
         .map(Self.init(headless:))
     }
 
-    /// 组的标题：几个提交在哪天加入，日期按 Settings → General 的日期格式。
-    func title(format: CommitDateFormat) -> String {
-        let date = format.string(from: date)
+    /// 组的标题：几个提交在哪天加入，始终使用组所属日历日的绝对短日期，避免 `-2s` 排序偏移在午夜跨日。
+    func title(calendar: Calendar = .current) -> String {
+        let formattedDay = CommitDateFormat.absolute.string(from: day, calendar: calendar)
 
         guard commits.count != 1 else {
-            return AppLocalization.text("pullRequests.commitGroup.one", date)
+            return AppLocalization.text("pullRequests.commitGroup.one", formattedDay)
         }
 
-        return AppLocalization.text("pullRequests.commitGroup", commits.count, date)
+        return AppLocalization.text("pullRequests.commitGroup", commits.count, formattedDay)
     }
 }

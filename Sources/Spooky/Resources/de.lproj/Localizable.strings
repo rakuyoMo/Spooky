@@ -3143,9 +3143,12 @@
 "pullRequests.form.conflicts.found.one" = "Das Zusammenführen verursacht Konflikte in 1 Datei.";
 "pullRequests.form.conflicts.more" = "%1$@ und %2$d weitere";
 "pullRequests.event.someone" = "Jemand";
-"pullRequests.event.labeled" = "%1$@ hat Labels hinzugefügt";
-"pullRequests.event.unlabeled" = "%1$@ hat Labels entfernt";
-"pullRequests.event.labeledAndUnlabeled" = "%1$@ hat Labels aktualisiert";
+"pullRequests.event.label.added.one" = "das Label %@ hinzugefügt";
+"pullRequests.event.label.added" = "die Labels %@ hinzugefügt";
+"pullRequests.event.label.removed.one" = "das Label %@ entfernt";
+"pullRequests.event.label.removed" = "die Labels %@ entfernt";
+"pullRequests.event.label.single" = "%1$@ hat %2$@";
+"pullRequests.event.label.both" = "%1$@ hat %2$@ und %3$@";
 "pullRequests.event.milestoned" = "%1$@ hat dies zum Meilenstein „%2$@“ hinzugefügt";
 "pullRequests.event.demilestoned" = "%1$@ hat dies aus dem Meilenstein „%2$@“ entfernt";
 "pullRequests.event.assigned" = "%1$@ hat %2$@ zugewiesen";

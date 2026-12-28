@@ -33,10 +33,6 @@ struct PullRequestReviewThreadRow: View {
     @State
     private var localExpanded: Bool
 
-    /// 日期格式跟随 Settings → General 设置。
-    @AppStorage(CommitDateFormat.key)
-    private var dateFormat = CommitDateFormat.absolute
-
     /// 卡片本体：顶栏始终显示，未解决或已手动展开时渲染代码片段与评论串。
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -176,7 +172,9 @@ extension PullRequestReviewThreadRow {
                 Text(commentTimestamp(comment))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
                     .lineLimit(1)
+                    .fixedSize()
 
                 Spacer(minLength: 0)
 
@@ -253,13 +251,13 @@ extension PullRequestReviewThreadRow {
         return AppLocalization.text("pullRequests.review.commentsCount", count)
     }
 
-    /// 单条评论的发布或编辑时间文案。
-    private func commentTimestamp(_ comment: PullRequestComment) -> String {
+    /// 单条评论的发布或编辑绝对时间文案（含时分秒）。
+    func commentTimestamp(_ comment: PullRequestComment) -> String {
         let date = (comment.updatedAt ?? comment.createdAt) > comment.createdAt
             ? (comment.updatedAt ?? comment.createdAt)
             : comment.createdAt
 
-        return dateFormat.string(from: date)
+        return CommitDateFormat.absoluteTimestamp(from: date)
     }
 
     /// 单条评论的 Edit / Delete / Reply 动作列表。
