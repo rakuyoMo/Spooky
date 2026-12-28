@@ -25,6 +25,12 @@ struct PullRequestMarkdownBlockList: View {
     /// 相邻块级节点之间的垂直间距。
     var spacing: CGFloat = 10
 
+    /// 当前块列表在文档 AST 中的确定性路径前缀。
+    var pathPrefix = "b"
+
+    /// 可选外部折叠块展开状态接管回调。
+    var detailsExpansion: PullRequestMarkdownView.DetailsExpansion? = nil
+
     /// 折叠切换或图片加载后的高度重算回调。
     var onHeightChange: (() -> Void)? = nil
 
@@ -38,6 +44,8 @@ struct PullRequestMarkdownBlockList: View {
                     imageClient: imageClient,
                     isQuoted: isQuoted,
                     listDepth: listDepth,
+                    blockPath: "\(pathPrefix).\(index)",
+                    detailsExpansion: detailsExpansion,
                     onHeightChange: onHeightChange
                 )
             }
@@ -64,6 +72,12 @@ struct PullRequestMarkdownBlockView: View {
 
     /// 当前列表嵌套深度。
     var listDepth = 0
+
+    /// 当前块节点在文档 AST 中的确定性路径。
+    var blockPath = "b.0"
+
+    /// 可选外部折叠块展开状态接管回调。
+    var detailsExpansion: PullRequestMarkdownView.DetailsExpansion? = nil
 
     /// 高度变化回调。
     var onHeightChange: (() -> Void)? = nil
@@ -97,6 +111,8 @@ struct PullRequestMarkdownBlockView: View {
                 themes: themes,
                 imageClient: imageClient,
                 listDepth: listDepth,
+                pathPrefix: "\(blockPath).a",
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
 
@@ -109,6 +125,8 @@ struct PullRequestMarkdownBlockView: View {
                 imageClient: imageClient,
                 isQuoted: isQuoted,
                 listDepth: listDepth,
+                blockPath: blockPath,
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
 
@@ -135,6 +153,8 @@ struct PullRequestMarkdownBlockView: View {
                 imageClient: imageClient,
                 isQuoted: isQuoted,
                 listDepth: listDepth,
+                detailsPath: blockPath,
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
 
@@ -206,6 +226,8 @@ extension PullRequestMarkdownBlockView {
             isQuoted: true,
             listDepth: listDepth,
             spacing: 8,
+            pathPrefix: "\(blockPath).q",
+            detailsExpansion: detailsExpansion,
             onHeightChange: onHeightChange
         )
         .padding(.leading, 12)
@@ -240,6 +262,8 @@ extension PullRequestMarkdownBlockView {
                             isQuoted: isQuoted,
                             listDepth: listDepth,
                             spacing: 6,
+                            pathPrefix: "\(blockPath).dl.\(index).\(defIndex)",
+                            detailsExpansion: detailsExpansion,
                             onHeightChange: onHeightChange
                         )
                         .padding(.leading, 16)
@@ -303,6 +327,12 @@ private struct PullRequestMarkdownAlertView: View {
     /// 列表嵌套深度。
     let listDepth: Int
 
+    /// 提示框子块列表的确定性路径前缀。
+    let pathPrefix: String
+
+    /// 可选外部折叠块展开状态接管回调。
+    let detailsExpansion: PullRequestMarkdownView.DetailsExpansion?
+
     /// 高度变化回调。
     let onHeightChange: (() -> Void)?
 
@@ -322,6 +352,8 @@ private struct PullRequestMarkdownAlertView: View {
                 isQuoted: false,
                 listDepth: listDepth,
                 spacing: 6,
+                pathPrefix: pathPrefix,
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
         }
@@ -386,6 +418,12 @@ private struct PullRequestMarkdownListView: View {
     /// 当前列表嵌套深度。
     let listDepth: Int
 
+    /// 当前列表块在文档 AST 中的确定性路径。
+    let blockPath: String
+
+    /// 可选外部折叠块展开状态接管回调。
+    let detailsExpansion: PullRequestMarkdownView.DetailsExpansion?
+
     /// 高度变化回调。
     let onHeightChange: (() -> Void)?
 
@@ -406,6 +444,8 @@ private struct PullRequestMarkdownListView: View {
                         isQuoted: isQuoted,
                         listDepth: listDepth + 1,
                         spacing: 6,
+                        pathPrefix: "\(blockPath).l.\(index)",
+                        detailsExpansion: detailsExpansion,
                         onHeightChange: onHeightChange
                     )
                 }
@@ -439,168 +479,6 @@ private struct PullRequestMarkdownListView: View {
             Text(Self.bullet(at: listDepth))
                 .font(.system(size: 13))
                 .foregroundStyle(isQuoted ? .secondary : .primary)
-        }
-    }
-}
-
-// MARK: - PullRequestMarkdownDetailsView
-
-/// 原生 `<details><summary>` 折叠块视图：点击标题切换展开与收起，并立即通知外层重算行高。
-private struct PullRequestMarkdownDetailsView: View {
-    /// 摘要行内节点；为空时使用默认本地化文案。
-    let summary: [MarkdownInline]
-
-    /// 展开后显示的子块列表。
-    let blocks: [MarkdownBlock]
-
-    /// 初始展开状态。
-    let isOpen: Bool
-
-    /// 主题存储。
-    let themes: ThemeStore?
-
-    /// 托管服务客户端。
-    let imageClient: HostingClient?
-
-    /// 是否位于引用块内部。
-    let isQuoted: Bool
-
-    /// 列表嵌套深度。
-    let listDepth: Int
-
-    /// 展开状态切换后的高度重算回调。
-    let onHeightChange: (() -> Void)?
-
-    /// 当前交互展开状态。
-    @State
-    private var expanded: Bool
-
-    /// 摘要触发按钮与可选展开区。
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            summaryButton
-
-            if expanded {
-                PullRequestMarkdownBlockList(
-                    blocks: blocks,
-                    themes: themes,
-                    imageClient: imageClient,
-                    isQuoted: isQuoted,
-                    listDepth: listDepth,
-                    spacing: 8,
-                    onHeightChange: onHeightChange
-                )
-                .padding(.leading, 16)
-            }
-        }
-        .onChange(of: isOpen) { _, newValue in
-            expanded = newValue
-        }
-    }
-
-    /// 点击后切换展开或收起状态的折叠标题按钮。
-    private var summaryButton: some View {
-        Button {
-            expanded.toggle()
-            onHeightChange?()
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-
-                if summary.isEmpty {
-                    Text(AppLocalization.text("pullRequests.markdown.details"))
-                        .font(.system(size: 13, weight: .medium))
-                } else {
-                    Text(summaryAttributedString)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// 摘要行内富文本，既保留粗体、代码等格式又保证整行按钮可点击。
-    private var summaryAttributedString: AttributedString {
-        let rich = PullRequestMarkdownInline.attributedString(
-            from: summary,
-            baseFont: .systemFont(ofSize: 13, weight: .medium),
-            baseColor: isQuoted ? .secondaryLabelColor : .labelColor
-        )
-
-        return (try? AttributedString(rich, including: \.appKit)) ?? AttributedString(rich.string)
-    }
-
-    /// 用文档初始 `open` 属性初始化折叠状态。
-    init(
-        summary: [MarkdownInline],
-        blocks: [MarkdownBlock],
-        isOpen: Bool,
-        themes: ThemeStore?,
-        imageClient: HostingClient?,
-        isQuoted: Bool,
-        listDepth: Int,
-        onHeightChange: (() -> Void)?
-    ) {
-        self.summary = summary
-        self.blocks = blocks
-        self.isOpen = isOpen
-        self.themes = themes
-        self.imageClient = imageClient
-        self.isQuoted = isQuoted
-        self.listDepth = listDepth
-        self.onHeightChange = onHeightChange
-        _expanded = State(initialValue: isOpen)
-    }
-}
-
-// MARK: - PullRequestMarkdownFootnotesView
-
-/// 文档末尾脚注区视图：分隔线引出编号列表，每条脚注递归渲染内部子块。
-struct PullRequestMarkdownFootnotesView: View {
-    /// 按首次引用编号升序排列的脚注列表。
-    let footnotes: [MarkdownFootnote]
-
-    /// 主题存储。
-    var themes: ThemeStore? = nil
-
-    /// 托管服务客户端。
-    var imageClient: HostingClient? = nil
-
-    /// 高度变化回调。
-    var onHeightChange: (() -> Void)? = nil
-
-    /// 脚注标题与编号条目列表。
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider()
-                .padding(.top, 4)
-
-            Text(AppLocalization.text("pullRequests.markdown.footnotes"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            ForEach(footnotes, id: \.number) { footnote in
-                HStack(alignment: .top, spacing: 6) {
-                    Text("\(footnote.number).")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .fixedSize()
-
-                    PullRequestMarkdownBlockList(
-                        blocks: footnote.blocks,
-                        themes: themes,
-                        imageClient: imageClient,
-                        spacing: 6,
-                        onHeightChange: onHeightChange
-                    )
-                }
-            }
         }
     }
 }

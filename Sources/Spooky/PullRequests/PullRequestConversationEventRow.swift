@@ -23,6 +23,9 @@ struct PullRequestConversationEventRow: View {
     /// 这一行对应的单个事件或聚合标签事件组。
     let group: PullRequestTimelineEventGroup
 
+    /// 可选外部折叠块展开状态接管回调。
+    var detailsExpansion: PullRequestMarkdownView.DetailsExpansion? = nil
+
     /// 内嵌 Markdown 正文高度变化时的回调。
     var onHeightChange: (() -> Void)? = nil
 
@@ -37,6 +40,7 @@ struct PullRequestConversationEventRow: View {
                     context: PullRequestMarkdown.context(for: request),
                     themes: session.engine.themes,
                     imageClient: session.pullRequests.client,
+                    detailsExpansion: detailsExpansion,
                     onHeightChange: onHeightChange
                 )
                 .font(.system(size: 13))
@@ -336,6 +340,7 @@ extension PullRequestConversationEventRow {
                 context: PullRequestMarkdown.context(for: request),
                 themes: session.engine.themes,
                 imageClient: session.pullRequests.client,
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
             .textSelection(.enabled)

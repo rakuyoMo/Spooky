@@ -18,6 +18,9 @@ struct PullRequestConversationTextRow: View {
     /// 这一行：描述或评论。
     let item: PullRequestConversationItem
 
+    /// 可选外部折叠块展开状态接管回调。
+    var detailsExpansion: PullRequestMarkdownView.DetailsExpansion? = nil
+
     /// 异步图片等导致正文高度变化时的回调。
     var onHeightChange: (() -> Void)? = nil
 
@@ -118,6 +121,7 @@ extension PullRequestConversationTextRow {
                 context: PullRequestMarkdown.context(for: request),
                 themes: session.engine.themes,
                 imageClient: session.pullRequests.client,
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
 
@@ -131,6 +135,7 @@ extension PullRequestConversationTextRow {
                 context: PullRequestMarkdown.context(for: request),
                 themes: session.engine.themes,
                 imageClient: session.pullRequests.client,
+                detailsExpansion: detailsExpansion,
                 onHeightChange: onHeightChange
             )
 

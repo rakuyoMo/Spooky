@@ -26,6 +26,9 @@ struct PullRequestReviewThreadRow: View {
     /// 由外部宿主接管展开切换时的动作。
     var onToggleExpanded: (() -> Void)? = nil
 
+    /// 可选外部折叠块展开状态接管回调。
+    var detailsExpansion: PullRequestMarkdownView.DetailsExpansion? = nil
+
     /// 内容展开、收起或异步图片加载引起高度变化时的通知。
     var onHeightChange: (() -> Void)? = nil
 
@@ -71,6 +74,7 @@ struct PullRequestReviewThreadRow: View {
         contentPadding: EdgeInsets = EdgeInsets(top: 8, leading: 60, bottom: 8, trailing: 20),
         externalExpanded: Bool? = nil,
         onToggleExpanded: (() -> Void)? = nil,
+        detailsExpansion: PullRequestMarkdownView.DetailsExpansion? = nil,
         onHeightChange: (() -> Void)? = nil
     ) {
         self.session = session
@@ -80,6 +84,7 @@ struct PullRequestReviewThreadRow: View {
         self.contentPadding = contentPadding
         self.externalExpanded = externalExpanded
         self.onToggleExpanded = onToggleExpanded
+        self.detailsExpansion = detailsExpansion
         self.onHeightChange = onHeightChange
         _localExpanded = State(initialValue: !thread.isResolved)
     }
@@ -207,6 +212,7 @@ extension PullRequestReviewThreadRow {
                 context: PullRequestMarkdown.context(for: request),
                 themes: session.engine.themes,
                 imageClient: session.pullRequests.client,
+                detailsExpansion: detailsExpansion?.scoped("c\(comment.id)"),
                 onHeightChange: onHeightChange
             )
         }

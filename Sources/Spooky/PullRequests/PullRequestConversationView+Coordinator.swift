@@ -87,6 +87,9 @@ extension PullRequestConversationView {
         /// 用户手动展开的已解决代码评审线程编号集合。
         private var expandedResolvedThreads: Set<String> = []
 
+        /// 按行身份与文档路径记录的 `<details>` 折叠块手动展开覆盖状态。
+        var expandedDetails: [DetailsKey: Bool] = [:]
+
         /// 程序重建与恢复期间不改写选择与折叠的记忆。
         private var updating = false
 
@@ -114,8 +117,13 @@ extension PullRequestConversationView {
 
             guard snapshot != self.snapshot else { return }
 
-            if self.snapshot?.request.id != parent.request.id {
+            let oldSnapshot = self.snapshot
+
+            if oldSnapshot?.request.id != parent.request.id {
                 expandedResolvedThreads = []
+                expandedDetails = [:]
+            } else if let oldSnapshot {
+                pruneExpandedDetails(from: oldSnapshot, to: snapshot)
             }
 
             self.snapshot = snapshot
@@ -213,48 +221,23 @@ extension PullRequestConversationView {
                 return Self.fill(outlineView.hostingView(row, identifier: "conversation-labels"))
 
             case .description, .comment:
-                let key = node.item.key
-
-                let row = PullRequestConversationTextRow(
-                    session: parent.session,
-                    request: parent.request,
-                    item: node.item
-                ) { [weak self] in
-                    self?.invalidateHeight(for: key)
-                }
-
-                return Self.fill(outlineView.hostingView(row, identifier: "conversation-text"))
+                return Self.fill(outlineView.hostingView(makeTextRow(for: node.item), identifier: "conversation-text"))
 
             case .event(let group):
-                let key = node.item.key
-
-                let row = PullRequestConversationEventRow(
-                    session: parent.session,
-                    request: parent.request,
-                    group: group
-                ) { [weak self] in
-                    self?.invalidateHeight(for: key)
-                }
-
-                return Self.fill(outlineView.hostingView(row, identifier: "conversation-event"))
-
-            case .reviewThread(let thread):
-                let key = node.item.key
-
-                let row = PullRequestReviewThreadRow(
-                    session: parent.session,
-                    request: parent.request,
-                    thread: thread,
-                    externalExpanded: isReviewThreadExpanded(thread),
-                    onToggleExpanded: { [weak self] in
-                        self?.toggleReviewThread(thread.id, key: key)
-                    },
-                    onHeightChange: { [weak self] in
-                        self?.invalidateHeight(for: key)
-                    }
+                return Self.fill(
+                    outlineView.hostingView(
+                        makeEventRow(for: group, key: node.item.key),
+                        identifier: "conversation-event"
+                    )
                 )
 
-                return Self.fill(outlineView.hostingView(row, identifier: "conversation-review"))
+            case .reviewThread(let thread):
+                return Self.fill(
+                    outlineView.hostingView(
+                        makeReviewThreadRow(for: thread, key: node.item.key),
+                        identifier: "conversation-review"
+                    )
+                )
 
             case .group(let group):
                 let row = PullRequestCommitGroupRow(group: group)
@@ -415,7 +398,12 @@ extension PullRequestConversationView.Coordinator {
 
         case .event(let group):
             Self.fittingHeight(
-                of: PullRequestConversationEventRow(session: parent.session, request: parent.request, group: group),
+                of: PullRequestConversationEventRow(
+                    session: parent.session,
+                    request: parent.request,
+                    group: group,
+                    detailsExpansion: detailsExpansion(for: item.key)
+                ),
                 in: &eventSizing,
                 width: width
             )
@@ -426,7 +414,8 @@ extension PullRequestConversationView.Coordinator {
                     session: parent.session,
                     request: parent.request,
                     thread: thread,
-                    externalExpanded: isReviewThreadExpanded(thread)
+                    externalExpanded: isReviewThreadExpanded(thread),
+                    detailsExpansion: detailsExpansion(for: item.key)
                 ),
                 in: &reviewSizing,
                 width: width
@@ -434,7 +423,12 @@ extension PullRequestConversationView.Coordinator {
 
         default:
             Self.fittingHeight(
-                of: PullRequestConversationTextRow(session: parent.session, request: parent.request, item: item),
+                of: PullRequestConversationTextRow(
+                    session: parent.session,
+                    request: parent.request,
+                    item: item,
+                    detailsExpansion: detailsExpansion(for: item.key)
+                ),
                 in: &sizing,
                 width: width
             )
@@ -446,14 +440,97 @@ extension PullRequestConversationView.Coordinator {
         !thread.isResolved || expandedResolvedThreads.contains(thread.id)
     }
 
-    /// 切换已解决代码评审线程的展开状态，并刷新该行的单元格视图与高度。
-    private func toggleReviewThread(_ threadID: String, key: PullRequestConversationItem.Key) {
-        if expandedResolvedThreads.contains(threadID) {
-            expandedResolvedThreads.remove(threadID)
-        } else {
-            expandedResolvedThreads.insert(threadID)
+    /// 构造描述或评论行的 SwiftUI 内容视图，供单元格创建与原地更新共用。
+    private func makeTextRow(for item: PullRequestConversationItem) -> PullRequestConversationTextRow {
+        let key = item.key
+
+        return PullRequestConversationTextRow(
+            session: parent.session,
+            request: parent.request,
+            item: item,
+            detailsExpansion: detailsExpansion(for: key)
+        ) { [weak self] in
+            self?.invalidateHeight(for: key)
+        }
+    }
+
+    /// 构造时间线事件行的 SwiftUI 内容视图，供单元格创建与原地更新共用。
+    private func makeEventRow(
+        for group: PullRequestTimelineEventGroup,
+        key: PullRequestConversationItem.Key
+    ) -> PullRequestConversationEventRow {
+        PullRequestConversationEventRow(
+            session: parent.session,
+            request: parent.request,
+            group: group,
+            detailsExpansion: detailsExpansion(for: key)
+        ) { [weak self] in
+            self?.invalidateHeight(for: key)
+        }
+    }
+
+    /// 构造代码评审线程行的 SwiftUI 内容视图，供单元格创建与原地更新共用。
+    private func makeReviewThreadRow(
+        for thread: PullRequestReviewThread,
+        key: PullRequestConversationItem.Key
+    ) -> PullRequestReviewThreadRow {
+        PullRequestReviewThreadRow(
+            session: parent.session,
+            request: parent.request,
+            thread: thread,
+            externalExpanded: isReviewThreadExpanded(thread),
+            onToggleExpanded: { [weak self] in
+                self?.toggleReviewThread(thread.id, key: key)
+            },
+            detailsExpansion: detailsExpansion(for: key),
+            onHeightChange: { [weak self] in
+                self?.invalidateHeight(for: key)
+            }
+        )
+    }
+
+    /// 优先原地更新当前在屏 `NSHostingView.rootView`，以保留选区、异步高亮与横向滚动位置。
+    private func updateCellInPlace(
+        at row: Int,
+        for item: PullRequestConversationItem,
+        in outline: NSOutlineView
+    ) -> Bool {
+        guard let view = outline.view(atColumn: 0, row: row, makeIfNecessary: false) else {
+            return false
         }
 
+        switch item {
+        case .description, .comment:
+            guard let host = view as? NSHostingView<PullRequestConversationTextRow> else {
+                return false
+            }
+
+            host.rootView = makeTextRow(for: item)
+            return true
+
+        case .event(let group):
+            guard let host = view as? NSHostingView<PullRequestConversationEventRow> else {
+                return false
+            }
+
+            host.rootView = makeEventRow(for: group, key: item.key)
+            return true
+
+        case .reviewThread(let thread):
+            guard let host = view as? NSHostingView<PullRequestReviewThreadRow> else {
+                return false
+            }
+
+            host.rootView = makeReviewThreadRow(for: thread, key: item.key)
+            return true
+
+        default:
+            return false
+        }
+    }
+
+    /// 清除指定行的高度缓存，优先原地更新在屏单元格以保留交互态，再无动画通知列表重算行高。
+    func reloadRowAndHeight(for key: PullRequestConversationItem.Key) {
         heights[key] = nil
 
         guard let outline, let node = roots.first(where: { $0.item.key == key }) else {
@@ -466,12 +543,26 @@ extension PullRequestConversationView.Coordinator {
             return
         }
 
-        outline.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        // 优先原地更新在屏 NSHostingView.rootView；视图尚未创建或类型不匹配时回退单元格重载
+        if !updateCellInPlace(at: row, for: node.item, in: outline) {
+            outline.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        }
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             outline.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
         }
+    }
+
+    /// 切换已解决代码评审线程的展开状态，并刷新该行的单元格视图与高度。
+    private func toggleReviewThread(_ threadID: String, key: PullRequestConversationItem.Key) {
+        if expandedResolvedThreads.contains(threadID) {
+            expandedResolvedThreads.remove(threadID)
+        } else {
+            expandedResolvedThreads.insert(threadID)
+        }
+
+        reloadRowAndHeight(for: key)
     }
 
     /// 清除指定行的高度缓存并触发列表无动画重算行高。
