@@ -1499,15 +1499,24 @@ mod tests {
                 real_git_str.clone(),
             ];
 
+            let real_git_key = normalize_windows_dedup_key(&real_git_str);
             let discovered = env
                 .discover_git_programs(&candidates, CancelToken::new())
                 .await;
 
+            // Windows `PATHEXT` 可能解析出大写 `.EXE`，经 `collect_git_candidates` 按不区分大小写键去重后应保留规范路径。
             assert!(
+                discovered.iter().any(|item| {
+                    normalize_windows_dedup_key(&item.path) == real_git_key && item.is_supported()
+                }),
+                "expected real git to be discovered: {discovered:?}"
+            );
+            assert_eq!(
                 discovered
                     .iter()
-                    .any(|item| item.path == real_git_str && item.is_supported()),
-                "expected real git to be discovered: {discovered:?}"
+                    .filter(|item| normalize_windows_dedup_key(&item.path) == real_git_key)
+                    .count(),
+                1
             );
             assert!(
                 !discovered
