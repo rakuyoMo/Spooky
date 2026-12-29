@@ -41,6 +41,15 @@ pub(crate) const CMD_INTERNAL_QUOTE_ENV: &str = "__SPOOKY_CMD_QUOTE__";
 /// `cmd.exe` 启动计划用于传递脚本文本路径的内部临时环境变量名（命令执行前立即清空）。
 pub(crate) const CMD_INTERNAL_SCRIPT_ENV: &str = "__SPOOKY_CMD_SCRIPT__";
 
+/// PowerShell 启动计划用于传递 `.ps1` 脚本路径的内部临时环境变量名（引导代码执行脚本前立即清空）。
+pub(crate) const POWERSHELL_INTERNAL_SCRIPT_ENV: &str = "__SPOOKY_PS_SCRIPT__";
+
+/// PowerShell UTF-8 引导启动命令常量（纯静态字符串、零路径拼接、零引号，兼容 PowerShell 5.1 与 PowerShell 7）。
+///
+/// 在 `CREATE_NO_WINDOW` + 重定向管道下将控制台与管道编码强制切为无 BOM UTF-8，
+/// 清理内部环境变量并通过 `$private:` 作用域避免污染用户脚本，同时透传脚本退出码与未捕获终止异常。
+pub(crate) const POWERSHELL_UTF8_BOOTSTRAP: &str = "$private:__spookyUtf8 = [System.Text.UTF8Encoding]::new($false); try { [Console]::InputEncoding = $private:__spookyUtf8 } catch {}; try { [Console]::OutputEncoding = $private:__spookyUtf8 } catch {}; $OutputEncoding = $private:__spookyUtf8; $private:__spookyScript = $env:__SPOOKY_PS_SCRIPT__; Remove-Item -LiteralPath Env:\\__SPOOKY_PS_SCRIPT__ -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 0; & $private:__spookyScript; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; exit 0";
+
 /// 经解释器路由后产出的完整脚本执行计划。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScriptInvocationPlan {
@@ -538,7 +547,7 @@ fn resolve_or_launch_failed(
     })
 }
 
-/// 构造 PowerShell（`.ps1` + UTF-8 BOM）执行计划。
+/// 构造 PowerShell（`.ps1` 原样 UTF-8 BOM + `-Command` UTF-8 引导启动）执行计划。
 fn build_powershell_plan(
     script: &str,
     executable: String,
@@ -554,8 +563,8 @@ fn build_powershell_plan(
             contents: encode_powershell_script(script),
         },
         executable,
-        arguments: build_powershell_arguments(extra_args, &script_path),
-        extra_environment: Vec::new(),
+        arguments: build_powershell_arguments(extra_args),
+        extra_environment: vec![(POWERSHELL_INTERNAL_SCRIPT_ENV.to_owned(), script_path)],
         shebang_line,
     }
 }
@@ -757,8 +766,8 @@ fn encode_posix_shell_script(script: &str) -> Vec<u8> {
     normalize_crlf(without_bom).into_owned().into_bytes()
 }
 
-/// 构造 PowerShell 启动参数列表。
-fn build_powershell_arguments(extra_args: &[String], script_path: &str) -> Vec<String> {
+/// 构造 PowerShell 启动参数列表：将静态 UTF-8 引导命令作为末尾 `-Command` 参数传递，路径经内部环境变量注入。
+fn build_powershell_arguments(extra_args: &[String]) -> Vec<String> {
     let mut args = vec![
         "-NoLogo".to_owned(),
         "-NoProfile".to_owned(),
@@ -768,8 +777,8 @@ fn build_powershell_arguments(extra_args: &[String], script_path: &str) -> Vec<S
     ];
 
     args.extend(extra_args.iter().cloned());
-    args.push("-File".to_owned());
-    args.push(script_path.to_owned());
+    args.push("-Command".to_owned());
+    args.push(POWERSHELL_UTF8_BOOTSTRAP.to_owned());
     args
 }
 
@@ -800,11 +809,18 @@ fn build_cmd_arguments_and_env(
     let mut arguments = vec!["/d".to_owned(), "/s".to_owned()];
     arguments.extend(extra_args.iter().cloned());
 
-    // 全部命令行参数不含任何空格或引号，经 `cmd.exe` Phase 1 单次非递归展开为
-    // `set __SPOOKY_CMD_QUOTE__=&set __SPOOKY_CMD_SCRIPT__=&if 1==1 "<literal_script_path>"`，
-    // 执行脚本前立即清空两条内部变量不污染用户环境，并完整保留脚本退出码。
+    // 全部命令行参数不含任何空格或引号：先切入 UTF-8 代码页（`chcp 65001 >nul 2>&1`）并用内置 `ver >nul`
+    // 将 `ERRORLEVEL` 归零，随后经 Phase 1 单次非递归展开清空内部变量并安全执行 `"<literal_script_path>"`。
     arguments.extend([
         "/c".to_owned(),
+        "chcp".to_owned(),
+        "65001".to_owned(),
+        ">nul".to_owned(),
+        "2>&1".to_owned(),
+        "&".to_owned(),
+        "ver".to_owned(),
+        ">nul".to_owned(),
+        "&".to_owned(),
         "set".to_owned(),
         format!("{CMD_INTERNAL_QUOTE_ENV}=&set"),
         format!("{CMD_INTERNAL_SCRIPT_ENV}=&if"),

@@ -19,8 +19,9 @@ use spooky_core::process::platform::TargetPlatform;
 use spooky_core::runtime::CancelToken;
 
 use super::interpreter::{
-    CMD_INTERNAL_QUOTE_ENV, CMD_INTERNAL_SCRIPT_ENV, InterpreterSearchContext, UTF8_BOM_BYTES,
-    parse_shebang, plan_script_invocation_with,
+    CMD_INTERNAL_QUOTE_ENV, CMD_INTERNAL_SCRIPT_ENV, InterpreterSearchContext,
+    POWERSHELL_INTERNAL_SCRIPT_ENV, POWERSHELL_UTF8_BOOTSTRAP, UTF8_BOM_BYTES, parse_shebang,
+    plan_script_invocation_with,
 };
 use super::output::{SCRIPT_OUTPUT_LIMIT, TailOutputBuffer};
 use super::relay::{MAX_REQUEST_ID_BYTES, MAX_TOOLBAR_MESSAGE_BYTES, ToolbarCallbackServer};
@@ -265,10 +266,19 @@ fn windows_interpreter_routing_default_ps1_bom_fallback_and_explicit_powershell(
             "-NonInteractive",
             "-ExecutionPolicy",
             "Bypass",
-            "-File",
-            r"C:\Temp\Spooky-Script-1\script.ps1",
+            "-Command",
+            POWERSHELL_UTF8_BOOTSTRAP,
         ]
     );
+    assert_eq!(
+        plan.extra_environment,
+        vec![(
+            POWERSHELL_INTERNAL_SCRIPT_ENV.to_owned(),
+            r"C:\Temp\Spooky-Script-1\script.ps1".to_owned(),
+        )]
+    );
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
     assert_eq!(plan.shebang_line, None);
 
     // 2. 若原脚本已携带 UTF-8 BOM，不得重复写入第二份 BOM；无 `pwsh.exe` 时回退 Windows PowerShell 5.1。
@@ -286,8 +296,15 @@ fn windows_interpreter_routing_default_ps1_bom_fallback_and_explicit_powershell(
         fallback_plan.executable,
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     );
+    assert_eq!(
+        fallback_plan.extra_environment,
+        vec![(
+            POWERSHELL_INTERNAL_SCRIPT_ENV.to_owned(),
+            r"C:\Temp\Spooky-Script-1\script.ps1".to_owned(),
+        )]
+    );
 
-    // 3. 带引号的含空格路径与省略 `.exe` 的显式 PowerShell 路径均须保留 `.ps1` 与 `-File` 参数。
+    // 3. 带引号的含空格路径与省略 `.exe` 的显式 PowerShell 路径均须保留 `.ps1` 与末尾 `-Command` UTF-8 引导。
     let quoted_ps = "#!\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoExit\nWrite-Output 'ok'";
     let quoted_plan = plan_script_invocation_with(
         quoted_ps,
@@ -302,8 +319,26 @@ fn windows_interpreter_routing_default_ps1_bom_fallback_and_explicit_powershell(
         quoted_plan.executable,
         r"C:\Program Files\PowerShell\7\pwsh.exe"
     );
-    assert!(quoted_plan.arguments.contains(&"-NoExit".to_owned()));
-    assert!(quoted_plan.arguments.contains(&"-File".to_owned()));
+    assert_eq!(
+        quoted_plan.arguments,
+        vec![
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-NoExit",
+            "-Command",
+            POWERSHELL_UTF8_BOOTSTRAP,
+        ]
+    );
+    assert_eq!(
+        quoted_plan.extra_environment,
+        vec![(
+            POWERSHELL_INTERNAL_SCRIPT_ENV.to_owned(),
+            r"C:\Temp\Spooky-Script-1\script.ps1".to_owned(),
+        )]
+    );
 
     let extless_ps = "#!C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell\nWrite-Output 1";
     let extless_plan = plan_script_invocation_with(
@@ -565,6 +600,14 @@ fn windows_interpreter_routing_cmd_injection_guards_generic_and_errors() {
         "/d",
         "/s",
         "/c",
+        "chcp",
+        "65001",
+        ">nul",
+        "2>&1",
+        "&",
+        "ver",
+        ">nul",
+        "&",
         "set",
         "__SPOOKY_CMD_QUOTE__=&set",
         "__SPOOKY_CMD_SCRIPT__=&if",
@@ -696,6 +739,10 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
         "__spooky_cmd_script__".to_owned(),
         r"C:\Stale.cmd".to_owned(),
     );
+    win_env.insert(
+        "__spooky_ps_script__".to_owned(),
+        r"C:\Stale.ps1".to_owned(),
+    );
     win_env.insert("SPOOKY_BRANCH".to_owned(), "main".to_owned());
 
     let extra_env = vec![
@@ -725,6 +772,12 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
         cmd_script_keys[0].value.as_deref(),
         Some(r"C:\Temp\Spooky-Script-1\script.cmd")
     );
+
+    // 继承环境中的陈旧 `__spooky_ps_script__` 在未注入时必须被无条件剔除。
+    assert!(!overrides.iter().any(|item| {
+        item.key
+            .eq_ignore_ascii_case(POWERSHELL_INTERNAL_SCRIPT_ENV)
+    }));
 
     let path_keys: Vec<_> = overrides
         .iter()
@@ -782,10 +835,14 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
     assert!(value.contains(r"C:\Windows\System32"));
     assert!(value.contains(r"C:\Git\cmd"));
 
-    // 3. Unix 下按 `:` 前置 `PATH` 并移除 `SPOOKY_CALLBACK_MODE`。
+    // 3. Unix 下按 `:` 前置 `PATH` 并移除 `SPOOKY_CALLBACK_MODE` 与陈旧内部启动变量。
     let mut unix_env = HashMap::new();
     unix_env.insert("PATH".to_owned(), "/usr/bin:/bin".to_owned());
     unix_env.insert("SPOOKY_CALLBACK_MODE".to_owned(), "editor".to_owned());
+    unix_env.insert(
+        POWERSHELL_INTERNAL_SCRIPT_ENV.to_owned(),
+        "/stale/script.ps1".to_owned(),
+    );
 
     let unix_overrides = prepare_script_environment(
         &unix_env,
@@ -808,6 +865,11 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
         !unix_overrides
             .iter()
             .any(|item| item.key == "SPOOKY_CALLBACK_MODE")
+    );
+    assert!(
+        !unix_overrides
+            .iter()
+            .any(|item| item.key == POWERSHELL_INTERNAL_SCRIPT_ENV)
     );
 }
 
@@ -1129,11 +1191,14 @@ async fn end_to_end_script_runner_delivers_commands_in_order_and_cleans_temp_dir
 
     #[cfg(windows)]
     let script = concat!(
+        "if ($null -ne $env:__SPOOKY_PS_SCRIPT__) { exit 99 }\r\n",
         "spooky notify '构建完成 \"v1\"' \"第一行`n第二行\"\r\n",
         "spooky dialog '发布确认' '含空格 说明' \"详情`n内容\"\r\n",
         "spooky diff-view side-by-side\r\n",
         "spooky sidebar toggle-visibility\r\n",
         "Write-Output '标准输出-中文'\r\n",
+        "[Console]::Error.WriteLine('标准错误-提示')\r\n",
+        "Remove-Item -LiteralPath 'Z:\\spooky-definitely-missing-file' -ErrorAction SilentlyContinue\r\n",
     );
 
     #[cfg(not(windows))]
@@ -1166,8 +1231,6 @@ printf '标准错误-提示\\n' >&2\r\n";
     assert_eq!(result.exit_code, Some(0));
     assert_eq!(result.termination_signal, None);
     assert!(result.output.contains("标准输出-中文"));
-
-    #[cfg(not(windows))]
     assert!(result.output.contains("标准错误-提示"));
 
     assert_eq!(
@@ -1520,5 +1583,84 @@ wait\n";
     assert!(
         remaining.is_empty(),
         "expected temp root to be empty after cancellation, found {remaining:?}"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn end_to_end_windows_cmd_utf8_and_powershell_terminating_error() {
+    let repo_dir = TempDirGuard::new("e2e-win-utf8-repo");
+    let temp_root = TempDirGuard::new("e2e-win-utf8-temp");
+
+    let runner = WindowsScriptRunner::new(spooky_callback_binary()).with_temp_root(&temp_root.path);
+
+    let received = Arc::new(Mutex::new(Vec::<ScriptCallbackCommand>::new()));
+    let received_sink = Arc::clone(&received);
+
+    // 1. `#!cmd` 经 `chcp 65001` 与内部变量清空后应无损输出中文 UTF-8 并送达回调。
+    let cmd_script = concat!(
+        "#!cmd\r\n",
+        "@echo off\r\n",
+        "if defined __SPOOKY_CMD_QUOTE__ exit /b 98\r\n",
+        "if defined __SPOOKY_CMD_SCRIPT__ exit /b 99\r\n",
+        "echo 批处理中文输出\r\n",
+        "spooky notify \"批处理通知\" \"UTF-8 正常\"\r\n",
+    );
+
+    let cmd_result = runner
+        .run(
+            ScriptExecutionRequest {
+                script: cmd_script.to_owned(),
+                repository: EngineRepositoryLocation::local(repo_dir.path.to_string_lossy()),
+                environment: inherited_test_env(),
+            },
+            Arc::new(move |cmd| {
+                received_sink.lock().expect("received lock").push(cmd);
+            }),
+            CancelToken::new(),
+        )
+        .await
+        .expect("cmd script should succeed");
+
+    assert_eq!(cmd_result.exit_code, Some(0));
+    assert!(
+        cmd_result.output.contains("批处理中文输出"),
+        "expected UTF-8 output from cmd.exe, got: {:?}",
+        cmd_result.output
+    );
+    assert_eq!(
+        *received.lock().expect("received lock"),
+        vec![ScriptCallbackCommand::Notify {
+            title: "批处理通知".to_owned(),
+            body: "UTF-8 正常".to_owned(),
+        }]
+    );
+
+    // 2. PowerShell 未捕获终止异常必须以 UTF-8 输出异常文案并返回非零退出码 `1`。
+    let ps_throw = runner
+        .run(
+            ScriptExecutionRequest {
+                script: "throw '中文终止异常'".to_owned(),
+                repository: EngineRepositoryLocation::local(repo_dir.path.to_string_lossy()),
+                environment: inherited_test_env(),
+            },
+            Arc::new(|_| {}),
+            CancelToken::new(),
+        )
+        .await
+        .expect("throwing PowerShell script should return exit status");
+
+    assert_eq!(ps_throw.exit_code, Some(1));
+    assert!(
+        ps_throw.output.contains("中文终止异常"),
+        "expected UTF-8 error message from PowerShell throw, got: {:?}",
+        ps_throw.output
+    );
+
+    assert_eq!(
+        fs::read_dir(&temp_root.path)
+            .expect("read temp root")
+            .count(),
+        0
     );
 }

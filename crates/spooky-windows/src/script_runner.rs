@@ -34,8 +34,8 @@ use spooky_core::runtime::CancelToken;
 
 use self::interpreter::{
     CMD_INTERNAL_QUOTE_ENV, CMD_INTERNAL_SCRIPT_ENV, InterpreterSearchContext,
-    format_launch_diagnostic, lookup_non_empty_env_ci, merge_windows_path_entries,
-    plan_script_invocation,
+    POWERSHELL_INTERNAL_SCRIPT_ENV, format_launch_diagnostic, lookup_non_empty_env_ci,
+    merge_windows_path_entries, plan_script_invocation,
 };
 use self::output::TailOutputBuffer;
 use self::relay::ToolbarCallbackServer;
@@ -627,6 +627,7 @@ fn prepare_windows_environment(
             || key.eq_ignore_ascii_case("SPOOKY_CALLBACK_MODE")
             || key.eq_ignore_ascii_case(CMD_INTERNAL_QUOTE_ENV)
             || key.eq_ignore_ascii_case(CMD_INTERNAL_SCRIPT_ENV)
+            || key.eq_ignore_ascii_case(POWERSHELL_INTERNAL_SCRIPT_ENV)
             || extra_environment
                 .iter()
                 .any(|(extra_key, _)| key.eq_ignore_ascii_case(extra_key))
@@ -689,6 +690,7 @@ fn prepare_unix_environment(
             || key == "SPOOKY_CALLBACK_MODE"
             || key == CMD_INTERNAL_QUOTE_ENV
             || key == CMD_INTERNAL_SCRIPT_ENV
+            || key == POWERSHELL_INTERNAL_SCRIPT_ENV
             || extra_environment
                 .iter()
                 .any(|(extra_key, _)| key == extra_key)
