@@ -1938,9 +1938,23 @@ mod tests {
 
     #[test]
     fn launch_custom_terminal_reports_missing_directory_and_missing_binary() {
+        #[cfg(windows)]
+        let (missing_app, missing_cli, missing_repo) = (
+            r"C:\nonexistent-spooky-terminal-app.exe",
+            r"C:\nonexistent-spooky-terminal-cli.exe",
+            r"C:\nonexistent-spooky-repo-dir-9a8b7c",
+        );
+
+        #[cfg(not(windows))]
+        let (missing_app, missing_cli, missing_repo) = (
+            "/nonexistent-spooky-terminal-app",
+            "/nonexistent-spooky-terminal-cli",
+            "/nonexistent-spooky-repo-dir-9a8b7c",
+        );
+
         let cfg = CustomTerminalConfig {
-            application: "/nonexistent-spooky-terminal-app".to_owned(),
-            program: "/nonexistent-spooky-terminal-cli".to_owned(),
+            application: missing_app.to_owned(),
+            program: missing_cli.to_owned(),
             local: CustomTerminalLaunch {
                 method: CustomTerminalMethod::RunProgram,
                 arguments: "{directory}".to_owned(),
@@ -1951,10 +1965,17 @@ mod tests {
             },
         };
 
-        let missing_dir = EngineRepositoryLocation::local("/nonexistent-spooky-repo-dir-9a8b7c");
+        let missing_dir = EngineRepositoryLocation::local(missing_repo);
         assert!(matches!(
             launch_custom_terminal(&cfg, &missing_dir, None),
             Err(PlatformError::NotFound { .. })
+        ));
+
+        let existing_dir =
+            EngineRepositoryLocation::local(std::env::temp_dir().to_string_lossy().into_owned());
+        assert!(matches!(
+            launch_custom_terminal(&cfg, &existing_dir, None),
+            Err(PlatformError::ToolNotInstalled { .. })
         ));
 
         let remote = EngineRepositoryLocation::remote("devbox", "/srv/app");
@@ -1962,6 +1983,40 @@ mod tests {
             launch_custom_terminal(&cfg, &remote, None),
             Err(PlatformError::ToolNotInstalled { .. })
         ));
+
+        // 相对路径与 Windows 盘符相对路径必须被绝对路径校验拦截为 `Unsupported`，不得进入文件存在性探测。
+        for invalid_app in [
+            r".\relative-spooky-terminal-app.exe",
+            r"\drive-relative-spooky-terminal-app.exe",
+            r"C:drive-relative-spooky-terminal-app.exe",
+        ] {
+            let invalid_cfg = CustomTerminalConfig {
+                application: invalid_app.to_owned(),
+                ..cfg.clone()
+            };
+
+            assert!(
+                matches!(
+                    launch_custom_terminal(&invalid_cfg, &remote, None),
+                    Err(PlatformError::Unsupported { .. })
+                ),
+                "expected unsupported error for invalid application path: {invalid_app}"
+            );
+        }
+
+        // Windows 宿主机上单前导 `/` 无盘符路径同样属于盘符相对路径，必须被拦截为 `Unsupported`。
+        #[cfg(windows)]
+        {
+            let posix_drive_relative_cfg = CustomTerminalConfig {
+                application: "/nonexistent-spooky-terminal-app".to_owned(),
+                ..cfg
+            };
+
+            assert!(matches!(
+                launch_custom_terminal(&posix_drive_relative_cfg, &remote, None),
+                Err(PlatformError::Unsupported { .. })
+            ));
+        }
     }
 
     #[cfg(windows)]

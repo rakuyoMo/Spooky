@@ -887,11 +887,13 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
 
 #[test]
 fn powershell_bootstrap_cmd_flags_shebang_split_and_unc_guard_behave_safely() {
-    // 1. PowerShell 引导命令经 `Parser::ParseFile` 获取 `ScriptBlock` 执行，透传显式 `exit` 且不泄漏陈旧 `$LASTEXITCODE`。
+    // 1. PowerShell 引导命令经 `Parser::ParseFile` 获取 `ScriptBlock` 执行，与原生 `pwsh -File` 退出码契约对齐，
+    // 透传显式 `exit` 并在正常执行至文件末尾时返回 `0`，且不泄漏陈旧 `$LASTEXITCODE`。
     assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("$global:LASTEXITCODE = $null"));
     assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("Parser]::ParseFile"));
     assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("GetScriptBlock()"));
-    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?) { exit 1 }"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.ends_with("& $private:__spookyAst.GetScriptBlock(); exit 0"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?)"));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
@@ -2407,11 +2409,14 @@ fn windows_interpreter_validates_env_paths_blocks_cmd_volume_guid_and_fixes_ps_b
     }
 
     // 4. `POWERSHELL_UTF8_BOOTSTRAP` 必须将 `$global:LASTEXITCODE` 清空为 `$null`，
-    // 并经 `Parser::ParseFile` + `GetScriptBlock()` 调用，使 `exit 0` / `exit N` 直接透传而不被 `Write-Error` 改写，
-    // 同时在无 `exit` 的 PowerShell 错误下绝不盲目泄漏陈旧 `$LASTEXITCODE`。
+    // 并经 `Parser::ParseFile` + `GetScriptBlock()` 执行后以 `exit 0` 收尾，
+    // 与原生 `pwsh -File` 退出码契约对齐：显式 `exit N` 直接透传，未捕获终止错误返回 `1`，
+    // 常规命令与非终止错误执行至文件末尾返回 `0` 且绝不泄漏陈旧 `$LASTEXITCODE`。
     assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("$global:LASTEXITCODE = $null"));
     assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("Parser]::ParseFile"));
     assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("GetScriptBlock()"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.ends_with("& $private:__spookyAst.GetScriptBlock(); exit 0"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?)"));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
@@ -2446,7 +2451,7 @@ async fn end_to_end_windows_powershell_write_error_and_exit_code_semantics() {
         }
     };
 
-    // 1. 非终止 `Write-Error` 后显式 `exit 0`，进程退出码必须保持 `0` 而非被改写为 `1`。
+    // 1. 非终止 `Write-Error` 后显式 `exit 0`，进程退出码必须保持 `0`。
     let write_error_then_exit_0 = run_script("Write-Error 'non-fatal warning'\r\nexit 0\r\n").await;
     assert_eq!(write_error_then_exit_0.exit_code, Some(0));
 
@@ -2454,17 +2459,26 @@ async fn end_to_end_windows_powershell_write_error_and_exit_code_semantics() {
     let write_error_then_exit_7 = run_script("Write-Error 'non-fatal warning'\r\nexit 7\r\n").await;
     assert_eq!(write_error_then_exit_7.exit_code, Some(7));
 
-    // 3. 前序原生命令退出 `128` 并继续执行，末尾触发 PowerShell `Write-Error`（无 `exit`），退出码必须为 `1` 而非陈旧 `128`。
-    let stale_native_then_write_error =
-        run_script("cmd /c \"exit 128\"\r\nWrite-Error 'powershell failure'\r\n").await;
-    assert_eq!(stale_native_then_write_error.exit_code, Some(1));
+    // 3. 前序原生命令退出 `128` 后触发非终止 `Write-Error`（无 `exit`），与原生 `pwsh -File` 对齐返回 `0` 且不泄漏陈旧 `128`。
+    let stale_native_then_non_terminating_write_error =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Error 'non-terminating'\r\n").await;
+    assert_eq!(
+        stale_native_then_non_terminating_write_error.exit_code,
+        Some(0)
+    );
 
-    // 4. 前序原生命令退出 `128` 后被脚本正常处理且无后续错误，退出码必须为 `0`。
+    // 4. 前序原生命令退出 `128` 后触发终止错误 `Write-Error ... -ErrorAction Stop`，未捕获异常返回 `1` 且不泄漏陈旧 `128`。
+    let stale_native_then_terminating_write_error =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Error 'powershell failure' -ErrorAction Stop\r\n")
+            .await;
+    assert_eq!(stale_native_then_terminating_write_error.exit_code, Some(1));
+
+    // 5. 前序原生命令退出 `128` 后被脚本正常处理且无后续错误，退出码必须为 `0`。
     let stale_native_handled =
         run_script("cmd /c \"exit 128\"\r\nWrite-Output 'handled'\r\n").await;
     assert_eq!(stale_native_handled.exit_code, Some(0));
 
-    // 5. 语法错误脚本必须输出诊断并返回 `1`。
+    // 6. 语法错误脚本必须输出诊断并返回 `1`。
     let syntax_error = run_script("if (\r\n").await;
     assert_eq!(syntax_error.exit_code, Some(1));
 }

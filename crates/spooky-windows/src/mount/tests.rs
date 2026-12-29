@@ -1743,6 +1743,38 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
         dbcv_flags: u16,
     }
 
+    /// 与 Win32 `DEV_BROADCAST_OEM` 二进制布局一致的广播结构（20 字节），供 `wParam >= 0x8000` 跨线程内核封送使用。
+    #[repr(C)]
+    struct RawDevBroadcastOem {
+        /// 标准广播头（`dbch_devicetype = 0` 即 `DBT_DEVTYP_OEM`）。
+        hdr: DevBroadcastHdr,
+
+        /// OEM 设备标识。
+        dbco_identifier: u32,
+
+        /// OEM 补充功能码。
+        dbco_suppfunc: u32,
+    }
+
+    /// 与 Win32 `DEV_BROADCAST_DEVICEINTERFACE_W` 二进制布局一致的广播结构（32 字节），供 `wParam >= 0x8000` 跨线程内核封送使用。
+    #[repr(C)]
+    struct RawDevBroadcastDeviceInterfaceW {
+        /// 结构体总字节大小。
+        dbcc_size: u32,
+
+        /// 设备类型（`DBT_DEVTYP_DEVICEINTERFACE = 5`）。
+        dbcc_devicetype: u32,
+
+        /// 保留字段（恒为 0）。
+        dbcc_reserved: u32,
+
+        /// 设备接口类 GUID（16 字节）。
+        dbcc_classguid: [u8; 16],
+
+        /// 以 NUL 结尾的宽字符设备名缓冲（含对齐补齐，总大小 32 字节无未初始化填充）。
+        dbcc_name: [u16; 2],
+    }
+
     let volume_payload = RawDevBroadcastVolume {
         dbcv_size: u32::try_from(std::mem::size_of::<RawDevBroadcastVolume>()).unwrap_or(0),
         dbcv_devicetype: 2,
@@ -1774,22 +1806,41 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
         assert!(count.load(Ordering::SeqCst) > before);
     }
 
-    // `DBT_DEVNODES_CHANGED`、非卷设备类型（如 `DBT_DEVTYP_DEVICEINTERFACE = 5`）与 `DBT_CONFIGCHANGED` 必须全部过滤。
-    let non_volume_payload = DevBroadcastHdr {
-        dbch_size: u32::try_from(std::mem::size_of::<DevBroadcastHdr>()).unwrap_or(0),
-        dbch_devicetype: 5,
-        dbch_reserved: 0,
+    // `DBT_DEVNODES_CHANGED`、非卷设备类型（`DBT_DEVTYP_OEM = 0` 与 `DBT_DEVTYP_DEVICEINTERFACE = 5`）与 `DBT_CONFIGCHANGED` 必须全部过滤。
+    assert_eq!(std::mem::size_of::<RawDevBroadcastOem>(), 20);
+    assert_eq!(std::mem::size_of::<RawDevBroadcastDeviceInterfaceW>(), 32);
+
+    let oem_payload = RawDevBroadcastOem {
+        hdr: DevBroadcastHdr {
+            dbch_size: u32::try_from(std::mem::size_of::<RawDevBroadcastOem>()).unwrap_or(0),
+            dbch_devicetype: 0,
+            dbch_reserved: 0,
+        },
+        dbco_identifier: 0,
+        dbco_suppfunc: 0,
     };
-    let non_volume_lparam = (&raw const non_volume_payload) as isize;
+    let oem_lparam = (&raw const oem_payload) as isize;
+
+    let interface_payload = RawDevBroadcastDeviceInterfaceW {
+        dbcc_size: u32::try_from(std::mem::size_of::<RawDevBroadcastDeviceInterfaceW>())
+            .unwrap_or(0),
+        dbcc_devicetype: 5,
+        dbcc_reserved: 0,
+        dbcc_classguid: [0u8; 16],
+        dbcc_name: [0u16; 2],
+    };
+    let interface_lparam = (&raw const interface_payload) as isize;
     let before_ignored = count.load(Ordering::SeqCst);
 
     for (event, lparam) in [
         (DBT_DEVNODES_CHANGED, 0),
-        (DBT_DEVICEARRIVAL, non_volume_lparam),
-        (DBT_DEVICEREMOVECOMPLETE, non_volume_lparam),
+        (DBT_DEVICEARRIVAL, oem_lparam),
+        (DBT_DEVICEREMOVECOMPLETE, oem_lparam),
+        (DBT_DEVICEARRIVAL, interface_lparam),
+        (DBT_DEVICEREMOVECOMPLETE, interface_lparam),
         (0x0018, 0),
     ] {
-        // SAFETY: `hwnd` 仍有效且归当前观察令牌所有。
+        // SAFETY: `hwnd` 仍有效且归当前观察令牌所有，各广播结构体均位于当前栈帧且满足 Win32 跨线程封送大小要求。
         let ignored_result = unsafe { SendMessageW(hwnd, WM_DEVICECHANGE, event, lparam) };
         assert_eq!(ignored_result, 1);
         assert_eq!(count.load(Ordering::SeqCst), before_ignored);

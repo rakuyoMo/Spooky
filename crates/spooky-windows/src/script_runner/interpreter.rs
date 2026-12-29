@@ -50,10 +50,10 @@ pub(crate) const POWERSHELL_INTERNAL_SCRIPT_ENV: &str = "__SPOOKY_PS_SCRIPT__";
 /// PowerShell UTF-8 引导启动命令常量（纯静态字符串、零路径拼接、零引号，兼容 PowerShell 5.1 与 PowerShell 7）。
 ///
 /// 在 `CREATE_NO_WINDOW` + 重定向管道下将控制台与管道编码强制切为无 BOM UTF-8，
-/// 清理内部环境变量并通过 `Parser::ParseFile` 获取 `ScriptBlock` 在独立子作用域中执行；
-/// `exit 0` / `exit N` 直接透传为进程退出码，避免 `Write-Error` 触发的 `ExecutionFailed` 误改写显式 `exit 0`，
-/// 仅在脚本未显式退出且 `$?` 为 `$false` 时返回 `1`，避免盲目泄漏历史 `$LASTEXITCODE`。
-pub(crate) const POWERSHELL_UTF8_BOOTSTRAP: &str = "$private:__spookyUtf8 = [System.Text.UTF8Encoding]::new($false); try { [Console]::InputEncoding = $private:__spookyUtf8 } catch {}; try { [Console]::OutputEncoding = $private:__spookyUtf8 } catch {}; $OutputEncoding = $private:__spookyUtf8; $private:__spookyScript = $env:__SPOOKY_PS_SCRIPT__; Remove-Item -LiteralPath Env:\\__SPOOKY_PS_SCRIPT__ -ErrorAction SilentlyContinue; $private:__spookyTokens = [ref]$null; $private:__spookyErrors = [ref]$null; $private:__spookyAst = [System.Management.Automation.Language.Parser]::ParseFile($private:__spookyScript, $private:__spookyTokens, $private:__spookyErrors); if ($private:__spookyErrors.Value.Count -gt 0) { throw [System.Management.Automation.ParseException]::new($private:__spookyErrors.Value) }; $global:LASTEXITCODE = $null; & $private:__spookyAst.GetScriptBlock(); if (-not $?) { exit 1 }; exit 0";
+/// 清理内部环境变量并通过 `Parser::ParseFile` 获取 `ScriptBlock` 在独立子作用域中执行，
+/// 与原生 `pwsh -File` 退出码契约对齐：显式 `exit N` 直接透传退出码 `N`，
+/// 语法错误与未捕获终止错误返回 `1`，非终止错误与常规命令正常执行至文件末尾返回 `0` 且不泄漏历史 `$LASTEXITCODE`。
+pub(crate) const POWERSHELL_UTF8_BOOTSTRAP: &str = "$private:__spookyUtf8 = [System.Text.UTF8Encoding]::new($false); try { [Console]::InputEncoding = $private:__spookyUtf8 } catch {}; try { [Console]::OutputEncoding = $private:__spookyUtf8 } catch {}; $OutputEncoding = $private:__spookyUtf8; $private:__spookyScript = $env:__SPOOKY_PS_SCRIPT__; Remove-Item -LiteralPath Env:\\__SPOOKY_PS_SCRIPT__ -ErrorAction SilentlyContinue; $private:__spookyTokens = [ref]$null; $private:__spookyErrors = [ref]$null; $private:__spookyAst = [System.Management.Automation.Language.Parser]::ParseFile($private:__spookyScript, $private:__spookyTokens, $private:__spookyErrors); if ($private:__spookyErrors.Value.Count -gt 0) { throw [System.Management.Automation.ParseException]::new($private:__spookyErrors.Value) }; $global:LASTEXITCODE = $null; & $private:__spookyAst.GetScriptBlock(); exit 0";
 
 /// 经解释器路由后产出的完整脚本执行计划。
 #[derive(Debug, Clone, PartialEq, Eq)]
