@@ -16,7 +16,7 @@ flowchart LR
     S2 --> S3["Stage 3: 跨平台进程 / 回调 / SSH 复用 (已完成)"]
     S3 --> S4["Stage 4: 仓库服务与托管客户端迁入 Rust (已完成)"]
     S4 --> S5["Stage 5: 无头引擎与运行时迁入 Rust (已完成)"]
-    S5 --> S6["Stage 6: Windows 平台适配层"]
+    S5 --> S6["Stage 6: Windows 平台适配层 (已完成)"]
     S6 --> S7["Stage 7: Windows 桌面 UI (Tauri)"]
     S7 --> S8["Stage 8: CI / 打包签名 / 更新 / 官网"]
 ```
@@ -32,7 +32,7 @@ flowchart LR
 | **Stage 3** | 跨平台进程执行、凭据回调与 SSH 复用传输层 | **已完成** | 采用 “单条系统 `ssh` 协议复用” 路线拆分为 3 个顺序 PR：PR 1（[#234](https://github.com/rakuyoMo/Spooky/pull/234)，基础能力替换与跨平台本机进程执行器）、PR 2（[#236](https://github.com/rakuyoMo/Spooky/pull/236)，跨平台回调中继与本机原生回调入口）与 PR 3（跨平台 SSH 单通道复用传输层）均已完成 |
 | **Stage 4** | Git 仓库服务与托管客户端迁入 Rust | **已完成** | 10 个顺序 PR 全部合入 `main`：PR 1（[#246](https://github.com/rakuyoMo/Spooky/pull/246)）、PR 2（[#248](https://github.com/rakuyoMo/Spooky/pull/248)）、PR 3（[#250](https://github.com/rakuyoMo/Spooky/pull/250)）、PR 4（[#251](https://github.com/rakuyoMo/Spooky/pull/251)）、PR 5（[#252](https://github.com/rakuyoMo/Spooky/pull/252)）、PR 6（[#253](https://github.com/rakuyoMo/Spooky/pull/253)）、PR 7（[#254](https://github.com/rakuyoMo/Spooky/pull/254)）、PR 8（[#255](https://github.com/rakuyoMo/Spooky/pull/255)）、PR 9（[#256](https://github.com/rakuyoMo/Spooky/pull/256)）与 PR 10（[#257](https://github.com/rakuyoMo/Spooky/pull/257)，收尾验收） |
 | **Stage 5** | 无头引擎与跨平台运行时迁入 Rust | **已完成** | 9 个顺序 PR 全部完成：PR 1（[#272](https://github.com/rakuyoMo/Spooky/pull/272)，SSH 主机配置、视图引用与诊断脱敏）、PR 2（[#273](https://github.com/rakuyoMo/Spooky/pull/273)，跨平台文件监听运行时）、PR 3（[#274](https://github.com/rakuyoMo/Spooky/pull/274)，跨平台语法高亮引擎与协调器）、PR 4（[#277](https://github.com/rakuyoMo/Spooky/pull/277)，应用级无头引擎容器）、PR 5（[#278](https://github.com/rakuyoMo/Spooky/pull/278)，仓库写队列、撤销栈、乐观暂存与 Diff 分块行选状态机）、PR 6（[#279](https://github.com/rakuyoMo/Spooky/pull/279)，仓库会话主干编排）、PR 7（[#280](https://github.com/rakuyoMo/Spooky/pull/280)，历史、版本比较、文件视图与引用附属子状态机）、PR 8（[#281](https://github.com/rakuyoMo/Spooky/pull/281)，分支整理、Pull Request / CI 状态机迁入 Rust、`SpookyEngine` 退役与 macOS 表现层收薄）与 PR 9（[#282](https://github.com/rakuyoMo/Spooky/pull/282)，统一跨平台文件存储、macOS 存量 `UserDefaults` 一次性平滑迁移器与 Stage 5 收尾验收） |
-| **Stage 6** | Windows 平台适配层实现 | 未开始 | 凭据、文件系统语义、桌面集成与工具栏脚本执行器 |
+| **Stage 6** | Windows 平台适配层实现 | **已完成** | 6 个子轨道 PR 经集成分支并随 [#308](https://github.com/rakuyoMo/Spooky/pull/308) 合入 `main`：PR 0（[#300](https://github.com/rakuyoMo/Spooky/pull/300)，跨平台宿主机端口契约、`spooky-windows` crate 与 Windows CI）、Track A（[#301](https://github.com/rakuyoMo/Spooky/pull/301)，Windows Credential Manager 凭据存储）、Track C（[#302](https://github.com/rakuyoMo/Spooky/pull/302)，宿主机环境探测、桌面交互、外部工具与终端适配器）、Track B（[#303](https://github.com/rakuyoMo/Spooky/pull/303)，路径 / 文件系统语义收敛与 Windows 回收站原位还原）、Track E（[#304](https://github.com/rakuyoMo/Spooky/pull/304)，服务器本机位置探测、SMB / SSHFS-Win 挂载与 `WM_DEVICECHANGE` 卷监听）与 Track D（[#305](https://github.com/rakuyoMo/Spooky/pull/305)，自定义工具栏脚本运行器、`spooky-callback` `toolbar` 模式与跨模块 COM 线程隔离加固） |
 | **Stage 7** | Windows 桌面前端（Tauri）建设 | 未开始 | 复用 8 语言文案与主题配色，按模块对齐核心功能 |
 | **Stage 8** | Windows 测试、CI、打包签名、自动更新与官网 | 未开始 | 补齐持续交付与用户文档 |
 | **扩展（可选）** | SSH 直连原生 Windows 服务器（远端主机 B） | 未开始 | 以跨平台 Rust 远端代理替代 `spooky-remote.pl`（WSL 可优先兼容） |
@@ -682,23 +682,22 @@ PR 1 核心热路径（中位数与范围，单位 `ms`）：
 
 ---
 
-### Stage 6：Windows 平台适配层实现
+### Stage 6：Windows 平台适配层实现（已完成）
 
-**目标**：补齐 Rust 核心依赖的全部 Windows 宿主机能力端口，完成无界面层面的 Windows 全能力打通。
+**已达成状态（`main` 基线，6 个子轨道 PR 随 [#308](https://github.com/rakuyoMo/Spooky/pull/308) 全部合入）：**
 
-**主要改动：**
+- **跨平台宿主机端口契约与独立包边界（[#300](https://github.com/rakuyoMo/Spooky/pull/300)）**：在 `crates/spooky-core/src/platform/` 定义与平台解耦的 `SecretStorePort`、`HostEnvironmentPort`、`NetworkMonitorPort`、`HostInteractionPort`、`ScriptRunnerPort`、`MountPort` 与 `VolumeObserverPort` 契约；新建仅面向 Windows 桌面端（不打入 macOS XCFramework）的 `crates/spooky-windows`，补齐 `windows` / `windows-core` / `windows-sys` 许可证声明并接入 `.github/workflows/ci.yml` 的 `windows-latest` 门禁。
+- **凭据存储（[#301](https://github.com/rakuyoMo/Spooky/pull/301)，`SecretStorePort`）**：基于 Win32 Credential Manager（`CredReadW` / `CredWriteW` / `CredDeleteW` / `CredEnumerateW`）实现 `WindowsCredentialStore`，提供无通配符碰撞的可逆十六进制目标名编码、不区分大小写命名空间前缀对齐、进程内互斥序列化乐观条件写删（`expected` 快照基准校验）以及敏感缓冲区 `Zeroizing` 擦零。
+- **路径与文件系统语义及回收站（[#303](https://github.com/rakuyoMo/Spooky/pull/303)，`LocalTrashPort`）**：
+  - 在 `spooky-core` 全量收敛 Windows 盘符路径（`C:\...`）、UNC 路径（`\\server\share`）与 `\\?\` 逐字前缀的不区分大小写及 `/` ↔ `\` 路径等价键（覆盖 `EngineRepositoryLocation`、持久化关联键、导航解析与 `LocalOperationQueue` 仓库串行锁），补齐超长路径（目录 `>= 248` / 文件 `>= 260`）转换、符号链接 `ERROR_PRIVILEGE_NOT_HELD (1314)` 诊断与文件占用锁退避重试。
+  - 在 `spooky-windows` 基于专用 STA 线程 `IFileOperation`（`FOFX_RECYCLEONDELETE` + `PreDeleteItem` `TSF_DELETE_RECYCLE_IF_POSSIBLE` 防静默物理删除守卫）与 `$I` 元数据解析实现 `WindowsRecycleBin`，支持全有或全无原子预检与跨卷回退的原位 `put_back`。
+- **宿主机环境、桌面交互、外部工具与终端（[#302](https://github.com/rakuyoMo/Spooky/pull/302)、[#305](https://github.com/rakuyoMo/Spooky/pull/305)，`HostEnvironmentPort` / `NetworkMonitorPort` / `HostInteractionPort`）**：实现 Git for Windows 多源发现与 `>= 2.41.0` 并发探测、OpenSSH Agent 命名管道探测、Gpg4win 搜索路径、`INetworkListManager` 联网状态查询、`SHOpenFolderAndSelectItems` 同父目录批量高亮、有界 `GlobalSize` 剪贴板读写、`AssocQueryStringW` 默认关联查询、严格协议白名单 `ShellExecuteExW`、Remote SSH 编辑器直连 URL、WinRT Toast 通知（未注册 AUMID 静默降级）、6 款主流外部 Diff / Merge 工具（VS Code、Beyond Compare、WinMerge、KDiff3、P4Merge、Meld）与 6 款内置终端 + 自定义终端无注入启动器，并通过 `CoIncrementMTAUsage` 固定进程级 MTA 引用计数与专用短生命周期 STA / MTA 线程隔离消除共享工作线程 COM 卸载竞争。
+- **自定义工具栏脚本与回调扩展（[#305](https://github.com/rakuyoMo/Spooky/pull/305)，`ScriptRunnerPort`）**：为 `spooky-callback` 零额外依赖扩展 `toolbar` / `spooky` 模式（完整覆盖 `notify`、`dialog`、`diff-view`、`sidebar` 四类指令与退出码契约）；实现 `WindowsScriptRunner`，支持 PowerShell（无 BOM UTF-8 控制台编码引导 + `.ps1` UTF-8 BOM）、`cmd.exe`（`chcp 65001` + Phase 1 单次环境变量字面路径展开防注入）与 Git Bash（`Git\bin\*` 优先及 WSL 桩排除）路由、64 KiB UTF-8 字符边界尾部截断及 Job Object 进程树取消清理。
+- **服务器本机位置与卷监听（[#304](https://github.com/rakuyoMo/Spooky/pull/304)，`MountPort` / `VolumeObserverPort`）**：扩展 `RemoteMount::local_path_for` 原生保持 Windows 盘符与 UNC 反斜杠分隔符；实现 SMB 445 端口可取消探测、已挂载映射盘（`DRIVE_REMOTE`）与无盘符 UNC 共享（`WNetOpenEnumW`）枚举、工作树 `gitdir:` 解析与 `.spooky-mount-<UUID>` 远端空标记同物理目录核验（取消后以全新令牌强制清理）、`WNetUseConnectionW` 挂载（口令零落盘脱敏）、可选 WinFsp / SSHFS-Win 挂载以及基于隐藏顶层窗口 `WM_DEVICECHANGE` 的幂等卷变更观察器。
 
-- **凭据存储（`SecretStorePort`）**：接入 Windows Credential Manager，复用既有服务名规则与内存脱敏策略。
-- **路径与文件系统语义**：
-  - 落地 Windows 盘符路径（`C:\...`）、UNC 路径（`\\server\share`）与大小写不敏感路径等价策略，统一转换 Git 内部 `/` 与 Windows 本地 `\` 路径。
-  - 验证长路径支持、符号链接权限退化与文件锁（Windows 占用文件无法直接覆盖 / 删除）的错误处理。
-- **桌面交互（`HostInteractionPort`）**：实现 Explorer 定位、默认程序与外部 Diff / Merge 工具发现启动（如 VS Code、Beyond Compare、WinMerge、KDiff3 等）、终端启动（Windows Terminal、PowerShell、Git Bash）、剪贴板、系统文件 / 文件夹选择框、回收站与系统 Toast 通知。
-- **自定义工具栏脚本（`ScriptRunnerPort`）**：支持在 Windows 上执行 PowerShell / cmd / Git Bash 脚本，并通过命名管道或本地端口向主程序回传 `spooky notify` 与 `spooky dialog` 指令。
-- **服务器本机位置（`MountPort`）**：支持直接识别 Windows SMB UNC 共享与用户指定本地映射目录；SFTP 挂载（WinFsp / SSHFS-Win）作为可选增强按需接入。
+**阶段验收结论：**
 
-**验收标准：**
-
-- Windows 平台上全部 Rust 核心与平台适配集成测试（含本机仓库、SSH 连接远端服务器仓库与凭据存储）通过。
+- `windows-latest` CI 上 `spooky-core`（746 项）、`spooky-callback`（39 项）与 `spooky-windows`（84 项，含真实 Windows Credential Manager、Windows 回收站、剪贴板、文件关联、网络探测、PowerShell / `cmd.exe` UTF-8 脚本回调及 `WM_DEVICECHANGE` 隐藏顶层窗口集成测试）全数通过；macOS 全套 Rust 与 Swift 回归测试及 Release 打包检查零回退，准予进入 Stage 7。
 
 ---
 

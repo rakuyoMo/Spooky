@@ -6,6 +6,7 @@ use std::fmt;
 
 use unicode_normalization::UnicodeNormalization;
 
+use crate::engine::wire::LocalPathEquivalence;
 use crate::ssh::is_connectable_host_alias;
 
 /// 扁平解析后的查询参数键值借用对，避免无百分号转义时的堆分配。
@@ -142,11 +143,11 @@ impl NavRepositoryLocation {
         })
     }
 
-    /// 按平台语义比较两个位置是否指向同一仓库：本机按 NFC 规范等价，远端按精确 UTF-8 字节比较。
-    pub fn matches_canonical(&self, other: &Self) -> bool {
+    /// 按调用方指定的本机路径规则比较两个位置是否指向同一仓库；远端始终按精确 UTF-8 字节比较。
+    pub fn matches_with(&self, other: &Self, local_paths: LocalPathEquivalence) -> bool {
         match (self, other) {
             (Self::Local { path: left }, Self::Local { path: right }) => {
-                canonical_unicode_eq(left, right)
+                local_paths.paths_equal(left, right)
             }
 
             (
@@ -162,6 +163,12 @@ impl NavRepositoryLocation {
 
             _ => false,
         }
+    }
+
+    /// 按平台语义比较两个位置是否指向同一仓库：
+    /// Windows 下本机采用大小写不敏感与斜杠归一，非 Windows 下按 NFC 规范等价，远端始终按精确 UTF-8 字节比较。
+    pub fn matches_canonical(&self, other: &Self) -> bool {
+        self.matches_with(other, LocalPathEquivalence::location_default())
     }
 }
 

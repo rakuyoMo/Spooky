@@ -29,7 +29,10 @@ pub use command::{
     requires_local_authentication,
 };
 pub use error::{GitCommandResult, GitError, GitErrorKind, GitExecutionError, classify_git_error};
-pub use queue::{DEFAULT_MAX_LOCAL_COMMANDS, LocalOperationQueue, LocalQuotaPermit};
+pub use queue::{
+    DEFAULT_MAX_LOCAL_COMMANDS, LocalOperationQueue, LocalQuotaPermit, local_repo_lock_key,
+    local_repo_lock_key_with,
+};
 pub use runner::{GitRunner, GitRuntime, GitWriteTransaction, WriteTransactionHandle};
 
 /// Git 仓库所在位置，严格区分本机工作区与远端 SSH 主机上的工作区。

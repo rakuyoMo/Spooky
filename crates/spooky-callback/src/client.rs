@@ -139,7 +139,21 @@ pub(crate) fn relay_request(
         return Err("relay message too large".to_owned());
     }
 
-    let address = SocketAddr::from(([127, 0, 0, 1], info.port));
+    let line = send_loopback_line(info.port, &encoded)?;
+
+    let response: WireResponse =
+        serde_json::from_slice(&line).map_err(|_| "invalid relay response".to_owned())?;
+
+    if !response.accepted {
+        return Err("relay request refused".to_owned());
+    }
+
+    Ok(response.value.unwrap_or_default())
+}
+
+/// 向本地回环 `127.0.0.1:<port>` 发送单行 JSON 请求并读取单行 JSON 应答（不含尾部 `\n`）。
+pub(crate) fn send_loopback_line(port: u16, encoded: &[u8]) -> Result<Vec<u8>, String> {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
 
     let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
         .map_err(|_| "relay unavailable".to_owned())?;
@@ -153,20 +167,11 @@ pub(crate) fn relay_request(
         .map_err(|_| "relay unavailable".to_owned())?;
 
     stream
-        .write_all(&encoded)
+        .write_all(encoded)
         .and_then(|()| stream.flush())
         .map_err(|_| "relay write failed".to_owned())?;
 
-    let line = read_response_line(&mut stream)?;
-
-    let response: WireResponse =
-        serde_json::from_slice(&line).map_err(|_| "invalid relay response".to_owned())?;
-
-    if !response.accepted {
-        return Err("relay request refused".to_owned());
-    }
-
-    Ok(response.value.unwrap_or_default())
+    read_response_line(&mut stream)
 }
 
 /// 在 Unix 平台上校验会话目录为当前用户独占的 `0700` 普通目录，且凭证文件非符号链接与非同组/他组可读。

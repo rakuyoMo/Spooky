@@ -61,8 +61,10 @@ use super::themes::{FontStyle, PaletteColor, TextTheme, ThemeEngine, ThemeStoreE
 use super::toolbar::{CustomToolbarButton, CustomToolbarButtonEngine};
 use super::wire::{
     APPLE_REFERENCE_EPOCH_UNIX_SECS, EngineRepositoryLocation, LocalPathEquivalence,
-    atomic_write_file, base64_decode, base64_encode, generate_uuid_v4_upper, is_valid_uuid,
-    natural_cmp, normalize_uuid_upper, serde_apple_date, serde_opt_apple_date,
+    WINDOWS_ERROR_LOCK_VIOLATION, WINDOWS_ERROR_SHARING_VIOLATION, atomic_write_file,
+    base64_decode, base64_encode, generate_uuid_v4_upper, is_valid_uuid, natural_cmp,
+    normalize_uuid_upper, normalize_windows_path, retry_transient_rename_with, serde_apple_date,
+    serde_opt_apple_date, windows_path_equivalence_key,
 };
 use super::{CoreEngine, CoreEngineOptions};
 
@@ -188,6 +190,14 @@ fn wire_repository_location_formats_and_equality() {
     );
 
     assert_eq!(win_local.leaf_name(), "Repo");
+    assert_eq!(
+        EngineRepositoryLocation::local(r"\\server\share\App\").leaf_name(),
+        "App"
+    );
+    assert_eq!(
+        EngineRepositoryLocation::local(r"\\?\UNC\server\share\Demo").leaf_name(),
+        "Demo"
+    );
     assert_eq!(remote.name(), r"company:Repo\name");
 
     // NFC 规范等价与散列一致性、远端 UTF-8 字节隔离。
@@ -208,6 +218,153 @@ fn wire_repository_location_formats_and_equality() {
         &EngineRepositoryLocation::remote("b", "/repo"),
         LocalPathEquivalence::CaseInsensitive
     ));
+}
+
+#[test]
+fn wire_windows_path_equivalence_and_hash_consistency() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::Hasher;
+
+    let hash_case_insensitive = |loc: &EngineRepositoryLocation| -> u64 {
+        let mut hasher = DefaultHasher::new();
+        loc.hash_with(LocalPathEquivalence::CaseInsensitive, &mut hasher);
+        hasher.finish()
+    };
+
+    // 盘符路径大小写、正反斜杠、重复分隔符、尾随斜杠与 `\\?\` 前缀全部收敛。
+    assert_eq!(normalize_windows_path("c:/foo/bar/"), r"C:\foo\bar");
+    assert_eq!(normalize_windows_path("c:/"), r"C:\");
+    assert_eq!(normalize_windows_path(r"\\?\C:\Foo\Bar\"), r"C:\Foo\Bar");
+    assert_eq!(
+        normalize_windows_path(r"\\Server\Share\Dir\"),
+        r"\\Server\Share\Dir"
+    );
+    assert_eq!(
+        normalize_windows_path("//server/share/dir"),
+        r"\\server\share\dir"
+    );
+    assert_eq!(
+        normalize_windows_path(r"\\?\UNC\Server\Share\"),
+        r"\\Server\Share"
+    );
+
+    let slash_repo = EngineRepositoryLocation::local("c:/Users/Dev//Repo/");
+    let backslash_repo = EngineRepositoryLocation::local(r"C:\users\dev\repo");
+    let verbatim_repo = EngineRepositoryLocation::local(r"\\?\C:\USERS\DEV\REPO\");
+
+    assert!(slash_repo.matches(&backslash_repo, LocalPathEquivalence::CaseInsensitive));
+    assert!(slash_repo.matches(&verbatim_repo, LocalPathEquivalence::CaseInsensitive));
+    assert_eq!(
+        hash_case_insensitive(&slash_repo),
+        hash_case_insensitive(&backslash_repo)
+    );
+    assert_eq!(
+        hash_case_insensitive(&slash_repo),
+        hash_case_insensitive(&verbatim_repo)
+    );
+
+    // UNC 路径与 `\\?\UNC\` 等价且哈希一致，同时保留共享根。
+    let unc_a = EngineRepositoryLocation::local(r"\\Server\Share\Dir\");
+    let unc_b = EngineRepositoryLocation::local("//server/share/dir");
+    let unc_c = EngineRepositoryLocation::local(r"\\?\UNC\SERVER\Share\DIR/");
+    assert!(unc_a.matches(&unc_b, LocalPathEquivalence::CaseInsensitive));
+    assert!(unc_a.matches(&unc_c, LocalPathEquivalence::CaseInsensitive));
+    assert_eq!(hash_case_insensitive(&unc_a), hash_case_insensitive(&unc_b));
+    assert_eq!(hash_case_insensitive(&unc_a), hash_case_insensitive(&unc_c));
+    assert_eq!(
+        windows_path_equivalence_key(r"\\Server\Share\"),
+        r"\\server\share"
+    );
+
+    // NFC + Unicode 小写折叠等价且散列值一致。
+    let nfc_repo = EngineRepositoryLocation::local(r"C:\Users\Café\Repo");
+    let nfd_repo = EngineRepositoryLocation::local("c:/users/CAFE\u{0301}/repo/");
+    assert!(nfc_repo.matches(&nfd_repo, LocalPathEquivalence::CaseInsensitive));
+    assert_eq!(
+        hash_case_insensitive(&nfc_repo),
+        hash_case_insensitive(&nfd_repo)
+    );
+
+    // 校验宿主默认规则常量。
+    #[cfg(windows)]
+    assert_eq!(
+        LocalPathEquivalence::host_default(),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        LocalPathEquivalence::host_default(),
+        LocalPathEquivalence::CanonicalUnicode
+    );
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    assert_eq!(
+        LocalPathEquivalence::host_default(),
+        LocalPathEquivalence::Utf8
+    );
+}
+
+#[test]
+fn wire_transient_windows_rename_retry_is_bounded_and_preserves_errors() {
+    // 前两次返回共享冲突与锁冲突，第三次成功：仅退避两次。
+    let mut attempts = 0usize;
+    let mut delays = Vec::new();
+    let recovered = retry_transient_rename_with(
+        || {
+            attempts += 1;
+
+            match attempts {
+                1 => Err(std::io::Error::from_raw_os_error(
+                    WINDOWS_ERROR_SHARING_VIOLATION,
+                )),
+                2 => Err(std::io::Error::from_raw_os_error(
+                    WINDOWS_ERROR_LOCK_VIOLATION,
+                )),
+                _ => Ok(()),
+            }
+        },
+        |ms| delays.push(ms),
+    );
+    assert!(recovered.is_ok());
+    assert_eq!(attempts, 3);
+    assert_eq!(delays, vec![5, 8]);
+
+    // 持续冲突达到上限后停止重试，原样返回底层错误。
+    let mut exhausted_attempts = 0usize;
+    let mut exhausted_delays = Vec::new();
+    let exhausted = retry_transient_rename_with(
+        || {
+            exhausted_attempts += 1;
+            Err(std::io::Error::from_raw_os_error(
+                WINDOWS_ERROR_SHARING_VIOLATION,
+            ))
+        },
+        |ms| exhausted_delays.push(ms),
+    )
+    .expect_err("exhausted retries should return error");
+    assert_eq!(exhausted_attempts, 5);
+    assert_eq!(exhausted_delays, vec![5, 8, 12, 15]);
+    assert_eq!(
+        exhausted.raw_os_error(),
+        Some(WINDOWS_ERROR_SHARING_VIOLATION)
+    );
+
+    // 非共享冲突错误立即失败，不执行任何退避重试。
+    let mut non_retryable_attempts = 0usize;
+    let mut non_retryable_delays = Vec::new();
+    let immediate = retry_transient_rename_with(
+        || {
+            non_retryable_attempts += 1;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "access denied",
+            ))
+        },
+        |ms| non_retryable_delays.push(ms),
+    )
+    .expect_err("non-retryable error should fail immediately");
+    assert_eq!(non_retryable_attempts, 1);
+    assert!(non_retryable_delays.is_empty());
+    assert_eq!(immediate.kind(), std::io::ErrorKind::PermissionDenied);
 }
 
 #[test]
