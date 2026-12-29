@@ -1621,39 +1621,49 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
     use std::sync::{Mutex as StdMutex, mpsc};
 
     use spooky_core::platform::VolumeObserverToken;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_DEVICECHANGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_DEVICECHANGE};
 
     use super::volume_observer::windows_impl::{WindowsVolumeObserverToken, start_observer_token};
 
-    let (tx, rx) = mpsc::sync_channel::<()>(8);
+    let count = Arc::new(AtomicUsize::new(0));
+    let count_for_cb = Arc::clone(&count);
 
     let token = start_observer_token(Arc::new(move || {
-        let _ = tx.send(());
+        count_for_cb.fetch_add(1, Ordering::SeqCst);
     }));
 
     let hwnd = token.raw_hwnd().expect("hidden top-level window created");
 
-    // 投递 3 类应触发回调的广播事件与 1 类应忽略的事件，不依赖任何 `sleep`。
-    // SAFETY: `hwnd` 归当前活跃观察令牌所有。
-    unsafe {
-        PostMessageW(hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
-        PostMessageW(hwnd, WM_DEVICECHANGE, 0x0018, 0);
-        PostMessageW(hwnd, WM_DEVICECHANGE, DBT_DEVICEREMOVECOMPLETE, 0);
-        PostMessageW(hwnd, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0);
+    // Win32 内核禁止经 `PostMessageW` 异步投递携带指针语义的 `WM_DEVICECHANGE`（返回 `ERROR_MESSAGE_SYNC_ONLY`），
+    // 系统广播实际使用同步发送机制（由目标线程 `GetMessageW` 直接派发至 `WndProc`），因此用 `SendMessageW` 精确复现。
+    for event in [
+        DBT_DEVICEARRIVAL,
+        DBT_DEVICEREMOVECOMPLETE,
+        DBT_DEVNODES_CHANGED,
+    ] {
+        let before = count.load(Ordering::SeqCst);
+
+        // SAFETY: `hwnd` 归当前活跃观察令牌所有，`lParam == 0` 且我们的 `WndProc` 不解引用 `lParam`。
+        let result = unsafe { SendMessageW(hwnd, WM_DEVICECHANGE, event, 0) };
+        assert_eq!(result, 1);
+        assert!(count.load(Ordering::SeqCst) > before);
     }
 
-    for _ in 0..3 {
-        rx.recv().expect("expected WM_DEVICECHANGE callback");
-    }
+    // 非卷变更事件（如 `DBT_CONFIGCHANGED = 0x0018`）必须被过滤，不触发回调。
+    let before_ignored = count.load(Ordering::SeqCst);
 
-    // 停止并同步回收后台线程后再校验通道内没有多余回调（证明 `0x0018` 被忽略）。
+    // SAFETY: `hwnd` 仍有效且归当前观察令牌所有。
+    let ignored_result = unsafe { SendMessageW(hwnd, WM_DEVICECHANGE, 0x0018, 0) };
+    assert_eq!(ignored_result, 1);
+    assert_eq!(count.load(Ordering::SeqCst), before_ignored);
+
+    // 停止并同步回收后台线程后，窗口句柄已清空且不再产生任何新回调。
     token.stop();
     token.stop();
-    assert!(rx.try_recv().is_err());
     assert!(token.raw_hwnd().is_none());
 
     // 在回调线程自身内部调用 `stop()` 不应触发自 `join` 死锁。
-    let (self_done_tx, self_done_rx) = mpsc::sync_channel::<()>(1);
+    let (self_done_tx, self_done_rx) = mpsc::channel::<()>();
     let slot: Arc<StdMutex<Option<Arc<WindowsVolumeObserverToken>>>> =
         Arc::new(StdMutex::new(None));
     let slot_for_cb = Arc::clone(&slot);
@@ -1662,7 +1672,7 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
         if let Some(tok) = slot_for_cb
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+            .take()
         {
             tok.stop();
             let _ = self_done_tx.send(());
@@ -1676,19 +1686,19 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
         .expect("self-stop hidden window created");
 
     // SAFETY: `self_hwnd` 归 `self_token` 所有。
-    unsafe {
-        PostMessageW(self_hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
-    }
+    let self_res = unsafe { SendMessageW(self_hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0) };
+    assert_eq!(self_res, 1);
 
     self_done_rx.recv().expect("self-stop callback completed");
     self_token.stop();
 
     // 同一进程两个 `WindowsVolumeObserver` 并发存活时，停止第一个后第二个仍正常接收 `WM_DEVICECHANGE`。
-    let (tx_a, rx_a) = mpsc::sync_channel::<()>(4);
-    let (tx_b, rx_b) = mpsc::sync_channel::<()>(4);
+    let count_a = Arc::new(AtomicUsize::new(0));
+    let count_a_cb = Arc::clone(&count_a);
+    let (tx_b, rx_b) = mpsc::channel::<()>();
 
     let token_a = start_observer_token(Arc::new(move || {
-        let _ = tx_a.send(());
+        count_a_cb.fetch_add(1, Ordering::SeqCst);
     }));
     let token_b = start_observer_token(Arc::new(move || {
         let _ = tx_b.send(());
@@ -1699,14 +1709,14 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
 
     token_a.stop();
     assert!(token_a.raw_hwnd().is_none());
+    let frozen_a = count_a.load(Ordering::SeqCst);
 
     // SAFETY: `hwnd_b` 仍归活跃的 `token_b` 所有。
-    unsafe {
-        PostMessageW(hwnd_b, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
-    }
+    let res_b = unsafe { SendMessageW(hwnd_b, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0) };
+    assert_eq!(res_b, 1);
 
     rx_b.recv()
         .expect("second observer receives event after first stopped");
-    assert!(rx_a.try_recv().is_err());
+    assert_eq!(count_a.load(Ordering::SeqCst), frozen_a);
     token_b.stop();
 }
