@@ -864,6 +864,8 @@ mod win32 {
     impl ComApartmentGuard {
         /// 在当前线程初始化单线程 COM 单元（STA）。
         fn init_sta() -> Result<Self, RepositoryFileError> {
+            crate::environment::ensure_process_mta_pinned();
+
             // SAFETY: 当前函数仅在专属短生命周期工作线程入口处调用，确保 `CoUninitialize` 严格配对。
             unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
                 .ok()

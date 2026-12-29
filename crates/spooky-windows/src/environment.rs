@@ -862,6 +862,24 @@ pub(crate) fn to_wide_null(text: &str) -> Option<Vec<u16>> {
     Some(wide)
 }
 
+/// 进程级固定一次 MTA 引用计数（`CoIncrementMTAUsage`），防止短生命周期线程执行 `CoUninitialize`
+/// 将进程级 MTA 计数归零并提前卸载 `npmproxy.dll` / `wpnapps.dll`，避免后台线程池回调触发访问违例。
+#[cfg(windows)]
+pub(crate) fn ensure_process_mta_pinned() {
+    use std::sync::OnceLock;
+
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
+
+    static PINNED_MTA_COOKIE: OnceLock<isize> = OnceLock::new();
+
+    let _ = PINNED_MTA_COOKIE.get_or_init(|| {
+        // SAFETY: `CoIncrementMTAUsage` 线程安全，返回的 cookie 保留至进程结束而不调用 `CoDecrementMTAUsage`。
+        unsafe { CoIncrementMTAUsage() }
+            .map(|cookie| cookie.0 as isize)
+            .unwrap_or(0)
+    });
+}
+
 /// 线程局部 COM 初始化 RAII 守卫，妥善处理 `RPC_E_CHANGED_MODE` 并防止跨线程移动。
 #[cfg(windows)]
 pub(crate) struct ComGuard {
@@ -880,6 +898,8 @@ impl ComGuard {
     ) -> Result<Self, windows_core::HRESULT> {
         use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
         use windows::Win32::System::Com::CoInitializeEx;
+
+        ensure_process_mta_pinned();
 
         let hr = unsafe { CoInitializeEx(None, coinit) };
 
