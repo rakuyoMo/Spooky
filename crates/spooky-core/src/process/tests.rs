@@ -857,6 +857,28 @@ fn missing_executable_returns_launch_failed_without_leaking_arguments() {
     assert!(!diagnostic.contains("spooky-definitely-missing-executable-42"));
 }
 
+#[test]
+fn windows_path_resolution_ignores_extensionless_posix_scripts() {
+    use crate::process::platform::{TargetPlatform, resolve_executable_for};
+
+    let fixtures = [r"C:\Git\usr\bin\git", r"C:\Git\cmd\git.exe"];
+
+    let resolved = resolve_executable_for(
+        "git",
+        Some(r"C:\Git\usr\bin;C:\Git\cmd"),
+        None,
+        TargetPlatform::Windows,
+        |path| {
+            let candidate = path.to_string_lossy();
+            fixtures
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&candidate))
+        },
+    );
+
+    assert_eq!(resolved, Some(PathBuf::from(r"C:\Git\cmd\git.EXE")));
+}
+
 /// 等待实时输出中出现指定前缀的进程 PID 行。
 async fn wait_for_pid_line(sink: &RecordingSink, prefix: &str) -> PlatformPid {
     loop {

@@ -107,6 +107,14 @@ impl ExternalToolKind {
     pub const fn supports_merge(&self) -> bool {
         true
     }
+
+    /// 返回该工具是否支持直接对比两个目录。
+    pub const fn supports_directory_diff(self) -> bool {
+        matches!(
+            self,
+            Self::BeyondCompare | Self::WinMerge | Self::KDiff3 | Self::AraxisMerge
+        )
+    }
 }
 
 /// 交给本机外部工具执行的一次比较或三方合并请求（所有路径均已落盘至本机）。

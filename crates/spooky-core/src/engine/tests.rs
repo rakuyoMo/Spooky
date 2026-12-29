@@ -276,14 +276,16 @@ fn wire_windows_path_equivalence_and_hash_consistency() {
         r"\\server\share"
     );
 
-    // NFC + Unicode 小写折叠等价且散列值一致。
+    // NTFS 区分 NFC 与 NFD，同规范化形式下的大小写变体等价且散列值一致。
     let nfc_repo = EngineRepositoryLocation::local(r"C:\Users\Café\Repo");
+    let nfc_upper_repo = EngineRepositoryLocation::local("c:/users/CAFÉ/repo/");
     let nfd_repo = EngineRepositoryLocation::local("c:/users/CAFE\u{0301}/repo/");
-    assert!(nfc_repo.matches(&nfd_repo, LocalPathEquivalence::CaseInsensitive));
+    assert!(nfc_repo.matches(&nfc_upper_repo, LocalPathEquivalence::CaseInsensitive));
     assert_eq!(
         hash_case_insensitive(&nfc_repo),
-        hash_case_insensitive(&nfd_repo)
+        hash_case_insensitive(&nfc_upper_repo)
     );
+    assert!(!nfc_repo.matches(&nfd_repo, LocalPathEquivalence::CaseInsensitive));
 
     // 校验宿主默认规则常量。
     #[cfg(windows)]
@@ -301,6 +303,68 @@ fn wire_windows_path_equivalence_and_hash_consistency() {
         LocalPathEquivalence::host_default(),
         LocalPathEquivalence::Utf8
     );
+}
+
+#[test]
+fn wire_windows_path_equivalence_is_idempotent_resolves_dots_and_matches_ntfs_case_semantics() {
+    // 1. 严格幂等性与规范形态验证。
+    let idempotence_cases = [
+        (r"\\?\//?/C:/repo", r"c:\repo"),
+        (r"//server/share/repo/", r"\\server\share\repo"),
+        (
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Repo\",
+            r"\\?\volume{12345678-1234-1234-1234-123456789abc}\repo",
+        ),
+        (r"//server", r"\\server"),
+        (r"\\server", r"\\server"),
+    ];
+
+    for (raw, expected) in idempotence_cases {
+        let once = windows_path_equivalence_key(raw);
+        assert_eq!(once, expected, "unexpected key for: {raw}");
+
+        let twice = windows_path_equivalence_key(&once);
+        assert_eq!(twice, once, "key must be idempotent for: {raw}");
+    }
+
+    // 2. 盘符根、UNC 共享根、卷 GUID 根与相对路径的词法 `.` / `..` 消解。
+    assert_eq!(
+        windows_path_equivalence_key(r"C:\Users\Alice\Projects\.."),
+        windows_path_equivalence_key(r"C:\Users\Alice")
+    );
+    assert_eq!(windows_path_equivalence_key(r"C:\a\..\..\b"), r"c:\b");
+    assert_eq!(
+        windows_path_equivalence_key(r"\\server\share\a\..\.."),
+        r"\\server\share"
+    );
+    assert_eq!(
+        windows_path_equivalence_key(
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Repo\..\.."
+        ),
+        r"\\?\volume{12345678-1234-1234-1234-123456789abc}\"
+    );
+    assert_eq!(windows_path_equivalence_key(r"../a/./b/.."), r"..\a");
+
+    // 3. 对齐 NTFS 语义：不折叠 NFC 与 NFD，且单字符大小写折叠消除希腊字母词尾 `ς` 偏差。
+    let nfc = windows_path_equivalence_key(r"C:\Users\Café\Repo");
+    let nfd = windows_path_equivalence_key("C:\\Users\\Cafe\u{0301}\\Repo");
+    assert_ne!(nfc, nfd);
+
+    assert_eq!(
+        windows_path_equivalence_key(r"C:\Users\Café\Repo"),
+        windows_path_equivalence_key("c:/users/CAFÉ/repo/")
+    );
+    assert_eq!(
+        windows_path_equivalence_key("C:\\Users\\Cafe\u{0301}\\Repo"),
+        windows_path_equivalence_key("c:/users/CAFE\u{0301}/repo/")
+    );
+
+    let greek_upper = windows_path_equivalence_key(r"C:\ΟΣ");
+    let greek_final = windows_path_equivalence_key(r"C:\ος");
+    let greek_medial = windows_path_equivalence_key(r"C:\οσ");
+    assert_eq!(greek_upper, greek_medial);
+    assert_eq!(greek_final, greek_medial);
+    assert_eq!(windows_path_equivalence_key(&greek_upper), greek_upper);
 }
 
 #[test]

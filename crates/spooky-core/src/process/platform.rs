@@ -257,16 +257,17 @@ where
     let extensions = parse_pathext(pathext);
 
     if is_windows_explicit_path(program) {
-        let direct = PathBuf::from(program);
-
-        if is_executable(&direct) {
-            return Some(direct);
-        }
-
         if windows_has_extension(program) {
+            let direct = PathBuf::from(program);
+
+            if is_executable(&direct) {
+                return Some(direct);
+            }
+
             return None;
         }
 
+        // 无扩展名路径仅按 `PATHEXT` 查找可执行文件，避免将无扩展名 POSIX 脚本误判为 Windows 可执行程序。
         for extension in &extensions {
             let candidate = PathBuf::from(format!("{program}{extension}"));
 
@@ -300,18 +301,13 @@ where
             continue;
         }
 
+        // 无扩展名程序名严格按 `PATHEXT` 顺序匹配，未命中时继续搜索后续 `PATH` 目录。
         for extension in &extensions {
             let candidate = PathBuf::from(format!("{base}{extension}"));
 
             if is_executable(&candidate) {
                 return Some(candidate);
             }
-        }
-
-        let exact = PathBuf::from(&base);
-
-        if is_executable(&exact) {
-            return Some(exact);
         }
     }
 
@@ -656,6 +652,60 @@ mod tests {
                 is_win_file
             ),
             None
+        );
+    }
+
+    #[test]
+    fn resolve_windows_executable_skips_extensionless_files_and_continues_path_search() {
+        let win_files = [
+            r"C:\Git\usr\bin\code",
+            r"C:\Git\cmd\code.cmd",
+            r"C:\Git\usr\bin\posix-only",
+            r"D:\Tools\custom",
+            r"D:\Tools\custom.bat",
+        ];
+
+        let is_win_file = |path: &Path| {
+            let candidate = path.to_string_lossy();
+            win_files
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&candidate))
+        };
+
+        // 首个 `PATH` 目录中仅有无扩展名文件时必须跳过，继续在后续目录命中带 `PATHEXT` 扩展名的可执行文件。
+        assert_eq!(
+            resolve_executable_for(
+                "code",
+                Some(r"C:\Git\usr\bin;C:\Git\cmd"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"C:\Git\cmd\code.CMD"))
+        );
+
+        // 全部 `PATH` 目录均不存在带 `PATHEXT` 扩展名的候选时，不得回退匹配无扩展名普通文件。
+        assert_eq!(
+            resolve_executable_for(
+                "posix-only",
+                Some(r"C:\Git\usr\bin"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            None
+        );
+
+        // 无扩展名显式路径存在同名无扩展名文件与 `.bat` 文件时，必须按 `PATHEXT` 命中 `.bat`。
+        assert_eq!(
+            resolve_executable_for(
+                r"D:\Tools\custom",
+                None,
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"D:\Tools\custom.BAT"))
         );
     }
 

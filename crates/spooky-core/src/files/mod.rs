@@ -2,6 +2,7 @@
 
 #![allow(clippy::result_large_err)]
 
+use std::borrow::Cow;
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
@@ -17,8 +18,23 @@ use crate::ssh::{RemoteFileRecord, SshError, SshErrorKind, SshOperationError, Ss
 mod tests;
 
 pub mod trash;
+pub mod windows_path;
 
 pub use trash::{LocalTrashPort, RepositoryTrashResult};
+pub use windows_path::{
+    ERROR_ACCESS_DENIED, ERROR_FILENAME_EXCED_RANGE, ERROR_LOCK_VIOLATION,
+    ERROR_PRIVILEGE_NOT_HELD, ERROR_SHARING_VIOLATION, LocalRemoveKind, SymlinkPrivilegeDiagnostic,
+    WINDOWS_FILE_ATTRIBUTE_DIRECTORY, WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT,
+    WINDOWS_IO_RETRY_BACKOFF_MS, WINDOWS_MAX_DIR_PATH, WINDOWS_MAX_PATH, WindowsFileNameIssue,
+    WindowsFsError, WindowsIoErrorKind, classify_windows_io_error, classify_windows_io_error_code,
+    classify_windows_remove_kind, clean_absolute_windows_path_for_verbatim,
+    git_path_to_windows_relative, is_file_in_use_error, is_reserved_windows_device_name,
+    is_sharing_or_lock_violation, is_symlink_privilege_error, join_worktree_windows_path,
+    retry_transient_windows_io, retry_transient_windows_io_with, strip_extended_length_prefix,
+    strip_windows_verbatim_prefix, symlink_privilege_diagnostic, to_extended_length_path,
+    to_extended_length_path_with_threshold, validate_windows_file_name,
+    validate_windows_relative_path, windows_relative_to_git_path,
+};
 
 /// 远端批量读取时随记录内联取回的内容总字节上限（16 MiB）。
 pub const INLINE_READ_BUDGET: u64 = 16 * 1024 * 1024;
@@ -129,21 +145,6 @@ impl From<GitExecutionError> for RepositoryFileError {
     }
 }
 
-/// 剥离 Windows `canonicalize()` 产生的 `\\?\` 与 `\\?\UNC\` 逐字路径前缀。
-pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
-    let raw = path.to_string_lossy();
-
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{unc}"));
-    }
-
-    if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        return PathBuf::from(rest);
-    }
-
-    path.to_path_buf()
-}
-
 /// 工作区所在机器的文件访问服务：本机直接调用文件系统 API，远端经 SSH 通道包装器收发。
 #[derive(Debug, Clone)]
 pub struct RepositoryFiles {
@@ -216,7 +217,11 @@ impl RepositoryFiles {
                     return Ok(Err(remote_unavailable_error()));
                 }
 
-                if let Err(err) = std::fs::write(&path_owned, &data_owned) {
+                let io_path = local_io_path(Path::new(&path_owned));
+
+                if let Err(err) =
+                    retry_transient_windows_io(|| std::fs::write(io_path.as_ref(), &data_owned))
+                {
                     emit_file_io_error(&scoped, "write", &path_owned, &err);
                     return Ok(Err(io_error_with_path(err, &path_owned)));
                 }
@@ -278,18 +283,7 @@ impl RepositoryFiles {
         }
 
         for path in paths {
-            let meta = std::fs::symlink_metadata(path).map_err(|err| {
-                emit_file_io_error(&self.runner, "remove", path, &err);
-                io_error_with_path(err, path)
-            })?;
-
-            let remove_result = if meta.is_dir() {
-                std::fs::remove_dir_all(path)
-            } else {
-                std::fs::remove_file(path)
-            };
-
-            if let Err(err) = remove_result {
+            if let Err(err) = remove_local_entry(Path::new(path)) {
                 emit_file_io_error(&self.runner, "remove", path, &err);
                 return Err(io_error_with_path(err, path));
             }
@@ -335,11 +329,22 @@ impl RepositoryFiles {
                     return Ok(Err(remote_unavailable_error()));
                 }
 
-                if std::fs::symlink_metadata(&dst_owned).is_ok() {
-                    return Ok(Err(RepositoryFileError::DestinationExists));
+                let src_io = local_io_path(Path::new(&src_owned));
+                let dst_io = local_io_path(Path::new(&dst_owned));
+
+                match retry_transient_windows_io(|| std::fs::symlink_metadata(dst_io.as_ref())) {
+                    Ok(_) => return Ok(Err(RepositoryFileError::DestinationExists)),
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+
+                    Err(err) => {
+                        emit_file_io_error(&scoped, "move", &dst_owned, &err);
+                        return Ok(Err(io_error_with_path(err, &dst_owned)));
+                    }
                 }
 
-                if let Err(err) = std::fs::rename(&src_owned, &dst_owned) {
+                if let Err(err) =
+                    retry_transient_windows_io(|| std::fs::rename(src_io.as_ref(), dst_io.as_ref()))
+                {
                     emit_file_io_error(&scoped, "move", &src_owned, &err);
                     return Ok(Err(io_error_with_path(err, &src_owned)));
                 }
@@ -372,7 +377,9 @@ impl RepositoryFiles {
             return Err(remote_unavailable_error());
         }
 
-        if let Err(err) = std::fs::create_dir_all(path) {
+        let io_path = local_io_path(Path::new(path));
+
+        if let Err(err) = retry_transient_windows_io(|| std::fs::create_dir_all(io_path.as_ref())) {
             emit_file_io_error(&self.runner, "create-directory", path, &err);
             return Err(io_error_with_path(err, path));
         }
@@ -403,23 +410,7 @@ impl RepositoryFiles {
             return Err(remote_unavailable_error());
         }
 
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(meta) => meta,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-
-            Err(err) => {
-                emit_file_io_error(&self.runner, "remove-tree", path, &err);
-                return Err(io_error_with_path(err, path));
-            }
-        };
-
-        let remove_result = if meta.is_dir() {
-            std::fs::remove_dir_all(path)
-        } else {
-            std::fs::remove_file(path)
-        };
-
-        if let Err(err) = remove_result {
+        if let Err(err) = remove_local_entry_if_exists(Path::new(path)) {
             emit_file_io_error(&self.runner, "remove-tree", path, &err);
             return Err(io_error_with_path(err, path));
         }
@@ -455,10 +446,18 @@ impl RepositoryFiles {
 
         let flags = paths
             .iter()
-            .map(|path| match checking {
-                PathInspection::Exists => std::fs::metadata(path).is_ok(),
-                PathInspection::DirectoryEntry => std::fs::symlink_metadata(path).is_ok(),
-                PathInspection::Hook => is_executable_file(path),
+            .map(|path| {
+                let io_path = local_io_path(Path::new(path));
+
+                match checking {
+                    PathInspection::Exists => std::fs::metadata(io_path.as_ref()).is_ok(),
+
+                    PathInspection::DirectoryEntry => {
+                        std::fs::symlink_metadata(io_path.as_ref()).is_ok()
+                    }
+
+                    PathInspection::Hook => is_executable_file(path),
+                }
             })
             .collect();
 
@@ -511,7 +510,9 @@ impl RepositoryFiles {
         let mut entries = Vec::new();
 
         for path in paths {
-            let file = match File::open(path) {
+            let io_path = local_io_path(Path::new(path));
+
+            let file = match retry_transient_windows_io(|| File::open(io_path.as_ref())) {
                 Ok(file) => file,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
 
@@ -626,15 +627,26 @@ impl RepositoryFiles {
     /// 从本机源路径流式拷贝文件到新目标路径，失败时先释放句柄再删除半截文件。
     fn download_local(&self, path: &str, destination: &Path) -> Result<(), RepositoryFileError> {
         let dest_str = destination.to_string_lossy().into_owned();
+        let src_io = local_io_path(Path::new(path));
+        let dst_io = local_io_path(destination);
 
-        if std::fs::symlink_metadata(destination).is_ok() {
-            return Err(RepositoryFileError::Io {
-                message: "destination already exists".to_owned(),
-                path: Some(dest_str),
-            });
+        match retry_transient_windows_io(|| std::fs::symlink_metadata(dst_io.as_ref())) {
+            Ok(_) => {
+                return Err(RepositoryFileError::Io {
+                    message: "destination already exists".to_owned(),
+                    path: Some(dest_str),
+                });
+            }
+
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+
+            Err(err) => {
+                emit_file_io_error(&self.runner, "download", &dest_str, &err);
+                return Err(io_error_with_path(err, &dest_str));
+            }
         }
 
-        let mut source_file = match File::open(path) {
+        let mut source_file = match retry_transient_windows_io(|| File::open(src_io.as_ref())) {
             Ok(file) => file,
 
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -649,11 +661,12 @@ impl RepositoryFiles {
             }
         };
 
-        let mut dest_file = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(destination)
-        {
+        let mut dest_file = match retry_transient_windows_io(|| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dst_io.as_ref())
+        }) {
             Ok(file) => file,
 
             Err(err) => {
@@ -669,7 +682,7 @@ impl RepositoryFiles {
         drop(source_file);
 
         if let Err(err) = copy_result {
-            let _ = std::fs::remove_file(destination);
+            let _ = remove_local_entry_if_exists(destination);
             emit_file_io_error(&self.runner, "download", &dest_str, &err);
             return Err(io_error_with_path(err, &dest_str));
         }
@@ -686,12 +699,22 @@ impl RepositoryFiles {
         cancel: CancelToken,
     ) -> Result<(), RepositoryFileError> {
         let dest_str = destination.to_string_lossy().into_owned();
+        let dst_io = local_io_path(destination);
 
-        if std::fs::symlink_metadata(destination).is_ok() {
-            return Err(RepositoryFileError::Io {
-                message: "destination already exists".to_owned(),
-                path: Some(dest_str),
-            });
+        match retry_transient_windows_io(|| std::fs::symlink_metadata(dst_io.as_ref())) {
+            Ok(_) => {
+                return Err(RepositoryFileError::Io {
+                    message: "destination already exists".to_owned(),
+                    path: Some(dest_str),
+                });
+            }
+
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+
+            Err(err) => {
+                emit_file_io_error(&self.runner, "download", &dest_str, &err);
+                return Err(io_error_with_path(err, &dest_str));
+            }
         }
 
         let records = remote
@@ -712,20 +735,22 @@ impl RepositoryFiles {
             RemoteFileRecord::Content { data, .. } => {
                 use std::io::Write;
 
-                let mut dest_file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(destination)
-                    .map_err(|err| {
-                        emit_file_io_error(&self.runner, "download", &dest_str, &err);
-                        io_error_with_path(err, &dest_str)
-                    })?;
+                let mut dest_file = retry_transient_windows_io(|| {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(dst_io.as_ref())
+                })
+                .map_err(|err| {
+                    emit_file_io_error(&self.runner, "download", &dest_str, &err);
+                    io_error_with_path(err, &dest_str)
+                })?;
 
                 let write_res = dest_file.write_all(&data);
                 drop(dest_file);
 
                 if let Err(err) = write_res {
-                    let _ = std::fs::remove_file(destination);
+                    let _ = remove_local_entry_if_exists(destination);
                     emit_file_io_error(&self.runner, "download", &dest_str, &err);
                     return Err(io_error_with_path(err, &dest_str));
                 }
@@ -774,6 +799,36 @@ pub(crate) fn normalize_remote_posix_path(path: &str) -> String {
     format!("{prefix}{}", components.join("/"))
 }
 
+/// 按平台原语删除单个本机文件、目录符号链接 / NTFS Junction 或目录树；
+/// Windows 上对超长路径自动应用逐字前缀，并对瞬时共享 / 区域锁冲突执行有界重试。
+pub(crate) fn remove_local_entry(path: &Path) -> io::Result<()> {
+    let io_path = local_io_path(path);
+    let meta = retry_transient_windows_io(|| std::fs::symlink_metadata(io_path.as_ref()))?;
+
+    match remove_kind_from_metadata(&meta) {
+        LocalRemoveKind::File => {
+            retry_transient_windows_io(|| std::fs::remove_file(io_path.as_ref()))
+        }
+
+        LocalRemoveKind::DirectoryLink => {
+            retry_transient_windows_io(|| std::fs::remove_dir(io_path.as_ref()))
+        }
+
+        LocalRemoveKind::DirectoryTree => {
+            retry_transient_windows_io(|| std::fs::remove_dir_all(io_path.as_ref()))
+        }
+    }
+}
+
+/// 删除本机路径（若目标已不存在则视为空操作直接返回成功）。
+pub(crate) fn remove_local_entry_if_exists(path: &Path) -> io::Result<()> {
+    match remove_local_entry(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 /// 解析最长已存在本机祖先的符号链接并剥离 Windows 逐字前缀，再拼接并清理剩余路径分量。
 fn normalize_local_path(path: &str) -> String {
     if path.is_empty() {
@@ -785,8 +840,9 @@ fn normalize_local_path(path: &str) -> String {
 
     for split_idx in (1..=components.len()).rev() {
         let prefix: PathBuf = components[..split_idx].iter().collect();
+        let io_prefix = local_io_path(&prefix);
 
-        if let Ok(canonical) = std::fs::canonicalize(&prefix) {
+        if let Ok(canonical) = std::fs::canonicalize(io_prefix.as_ref()) {
             let base = strip_windows_verbatim_prefix(&canonical);
             let joined = append_and_clean_components(base, &components[split_idx..]);
             return joined.to_string_lossy().into_owned();
@@ -875,10 +931,48 @@ fn is_executable_file(path: &str) -> bool {
     unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
 }
 
-/// Windows 平台检查路径是否为普通文件。
+/// Windows 平台检查路径是否为普通文件（超长路径自动转换逐字前缀）。
 #[cfg(windows)]
 fn is_executable_file(path: &str) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+    let io_path = local_io_path(Path::new(path));
+    std::fs::metadata(io_path.as_ref()).is_ok_and(|meta| meta.is_file())
+}
+
+/// 将本机路径转换为适合当前平台文件系统 API 使用的路径；
+/// Windows 上自动对超长路径与已有逐字前缀执行规范长路径转换，非 Windows 零分配直通。
+fn local_io_path(path: &Path) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    {
+        Cow::Owned(to_extended_length_path(path))
+    }
+
+    #[cfg(not(windows))]
+    {
+        Cow::Borrowed(path)
+    }
+}
+
+/// 根据 `symlink_metadata` 判断本机删除条目应调用的原语分类。
+fn remove_kind_from_metadata(meta: &std::fs::Metadata) -> LocalRemoveKind {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{FileTypeExt, MetadataExt};
+
+        classify_windows_remove_kind(
+            meta.file_type().is_symlink_dir(),
+            meta.file_attributes(),
+            meta.is_dir(),
+        )
+    }
+
+    #[cfg(not(windows))]
+    {
+        if meta.is_dir() {
+            LocalRemoveKind::DirectoryTree
+        } else {
+            LocalRemoveKind::File
+        }
+    }
 }
 
 /// 将 `SshOperationError` 映射为统一的 `RepositoryFileError::Execution`。
