@@ -832,7 +832,10 @@ impl GitRunner {
             )));
         }
 
-        let repo_key = self.location.path().to_owned();
+        let repo_key = self
+            .runtime
+            .local_queue()
+            .repo_lock_key(self.location.path());
 
         if self
             .transaction

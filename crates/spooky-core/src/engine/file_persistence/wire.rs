@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::bookmarks::{BookmarkEngine, json_nesting_depth_within};
-use crate::engine::wire::{base64_decode, base64_encode};
+use crate::engine::wire::{base64_decode, base64_encode, rename_replacing_with_windows_retry};
 use crate::foundation::random_bytes;
 
 /// 持久化存储分桶文件的当前结构版本号。
@@ -1057,10 +1057,26 @@ pub(crate) fn decode_migration_pending(bytes: &[u8]) -> Result<MigrationPendingS
     serde_json::from_value::<MigrationPendingState>(root).map_err(|_| DecodeError::CorruptedValue)
 }
 
-/// 进程内按规范目录路径索引的弱引用互斥锁表，配合 OS 文件锁串行化同进程与跨进程写入。
-fn process_dir_locks() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<()>>>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+/// 进程内按规范目录锁键索引的弱引用互斥锁表，配合 OS 文件锁串行化同进程与跨进程写入。
+fn process_dir_locks() -> &'static Mutex<HashMap<String, Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = OnceLock::new();
     LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 生成进程内目录锁表的规范键；Windows 下统一大小写、斜杠与逐字长路径前缀，避免等价路径落入不同互斥锁。
+fn storage_dir_lock_key(support_dir: &Path) -> String {
+    let canonical = fs::canonicalize(support_dir).unwrap_or_else(|_| support_dir.to_path_buf());
+    let raw = canonical.to_string_lossy();
+
+    #[cfg(windows)]
+    {
+        crate::engine::wire::windows_path_equivalence_key(&raw)
+    }
+
+    #[cfg(not(windows))]
+    {
+        raw.into_owned()
+    }
 }
 
 /// 在单目录进程内互斥锁与 OS 排他文件锁保护下执行存储写入或迁移临界区。
@@ -1070,19 +1086,19 @@ pub(crate) fn with_storage_dir_lock<T>(
 ) -> io::Result<T> {
     create_missing_parent_dirs(support_dir)?;
 
-    let canonical = fs::canonicalize(support_dir).unwrap_or_else(|_| support_dir.to_path_buf());
+    let dir_key = storage_dir_lock_key(support_dir);
 
     let dir_mutex = {
         let mut table = process_dir_locks()
             .lock()
             .expect("storage dir lock table poisoned");
 
-        if let Some(existing) = table.get(&canonical).and_then(Weak::upgrade) {
+        if let Some(existing) = table.get(&dir_key).and_then(Weak::upgrade) {
             existing
         } else {
             table.retain(|_, weak| weak.strong_count() > 0);
             let created = Arc::new(Mutex::new(()));
-            table.insert(canonical, Arc::downgrade(&created));
+            table.insert(dir_key, Arc::downgrade(&created));
             created
         }
     };
@@ -1163,10 +1179,10 @@ pub fn atomic_write_storage_file(target: &Path, bytes: &[u8]) -> io::Result<()> 
     temp_file.write_all(bytes)?;
     temp_file.sync_all()?;
 
-    // 在调用 `fs::rename` 前显式关闭句柄，确保 Windows 上不会因句柄占用导致替换失败。
+    // 在调用重命名替换前显式关闭句柄，并在 Windows 上对瞬时共享或锁占用执行有界短退避重试。
     drop(temp_file);
 
-    fs::rename(guard.path(), target)?;
+    rename_replacing_with_windows_retry(guard.path(), target)?;
     guard.disarm();
     Ok(())
 }
