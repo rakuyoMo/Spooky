@@ -1,13 +1,14 @@
 //! 分支自动归档检查周期、归档候选筛选与远端自动获取时间戳存储引擎。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::navigation::NavRepositoryLocation;
 use crate::references::metadata::BranchMetadata;
 use crate::references::snapshot::{BranchCondition, ReferenceSnapshot, RepositoryReference};
 
 use super::ports::PersistencePort;
 use super::settings::EngineSettingsKey;
-use super::wire::EngineRepositoryLocation;
+use super::wire::{EngineRepositoryLocation, windows_path_equivalence_key};
 
 /// 分支自动归档检查与归档建议规则引擎。
 pub struct BranchArchivingEngine;
@@ -29,22 +30,89 @@ impl BranchArchivingEngine {
             return true;
         };
 
-        let Some(last) = checks.get(&repository.display_path()) else {
+        let canonical_key = canonical_repository_storage_key(repository);
+
+        let last = checks.get(&canonical_key).copied().or_else(|| {
+            if !is_windows_local_location(repository) {
+                return None;
+            }
+
+            checks
+                .iter()
+                .filter(|(entry_key, value)| {
+                    value.is_finite()
+                        && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                })
+                .map(|(_, value)| *value)
+                .reduce(f64::max)
+        });
+
+        let Some(last) = last else {
             return true;
         };
 
-        now_unix_secs - *last >= Self::INTERVAL_SECS
+        now_unix_secs - last >= Self::INTERVAL_SECS
     }
 
-    /// 记录指定仓库本次检查自动归档的时刻；在写锁内按单调不倒退语义仅在时间戳更新时写入。
+    /// 记录指定仓库本次检查自动归档的时刻；在写锁内按单调不倒退语义仅在时间戳更新时写入，
+    /// 并在存在历史异形 Windows 路径键时单调合入规范键后清理旧键。
     pub fn record_check(
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
         now_unix_secs: f64,
     ) {
+        if !now_unix_secs.is_finite() {
+            return;
+        }
+
+        let canonical_key = canonical_repository_storage_key(repository);
+
+        if is_windows_local_location(repository)
+            && let Some(checks) = persistence.double_dictionary(Self::LAST_CHECK_KEY)
+        {
+            let mut legacy_keys = Vec::new();
+            let mut legacy_max: Option<f64> = None;
+
+            for (entry_key, value) in checks {
+                if entry_key != canonical_key
+                    && matches_canonical_windows_storage_key(&entry_key, &canonical_key)
+                {
+                    if value.is_finite() {
+                        legacy_max = Some(legacy_max.map_or(value, |current| current.max(value)));
+                    }
+
+                    legacy_keys.push(entry_key);
+                }
+            }
+
+            if !legacy_keys.is_empty() {
+                legacy_keys.sort();
+
+                let effective_ts =
+                    legacy_max.map_or(now_unix_secs, |existing| existing.max(now_unix_secs));
+
+                // 先落盘规范键再清理历史异形键，防止中途故障丢失时间戳。
+                persistence.set_monotonic_max_double_dictionary_entry(
+                    Self::LAST_CHECK_KEY,
+                    &canonical_key,
+                    effective_ts,
+                );
+
+                for legacy_key in legacy_keys {
+                    persistence.set_double_dictionary_entry(
+                        Self::LAST_CHECK_KEY,
+                        &legacy_key,
+                        None,
+                    );
+                }
+
+                return;
+            }
+        }
+
         persistence.set_monotonic_max_double_dictionary_entry(
             Self::LAST_CHECK_KEY,
-            &repository.display_path(),
+            &canonical_key,
             now_unix_secs,
         );
     }
@@ -135,20 +203,123 @@ impl RemoteFetchTimesEngine {
         persistence: &dyn PersistencePort,
     ) -> Option<f64> {
         let all = persistence.nested_double_dictionary(Self::KEY)?;
-        let times = all.get(&repository.display_path())?;
-        times.get(remote).copied()
+        let canonical_key = canonical_repository_storage_key(repository);
+
+        if let Some(timestamp) = all
+            .get(&canonical_key)
+            .and_then(|times| times.get(remote))
+            .copied()
+        {
+            return Some(timestamp);
+        }
+
+        if !is_windows_local_location(repository) {
+            return None;
+        }
+
+        all.iter()
+            .filter(|(outer_key, _)| {
+                matches_canonical_windows_storage_key(outer_key, &canonical_key)
+            })
+            .filter_map(|(_, times)| times.get(remote).copied())
+            .filter(|value| value.is_finite())
+            .reduce(f64::max)
     }
 
-    /// 记下指定远端开始获取的时间戳（Unix 秒）；在写锁内按单调不倒退语义仅在时间戳更新时写入。
+    /// 记下指定远端开始获取的时间戳（Unix 秒）；在写锁内按单调不倒退语义仅在时间戳更新时写入，
+    /// 并在存在历史异形 Windows 路径键时合并保留同仓库全部远端后清理旧键。
     pub fn record(
         remote: &str,
         repository: &EngineRepositoryLocation,
         at_unix_secs: f64,
         persistence: &dyn PersistencePort,
     ) {
+        if !at_unix_secs.is_finite() {
+            return;
+        }
+
+        let canonical_key = canonical_repository_storage_key(repository);
+
+        if is_windows_local_location(repository)
+            && let Some(all) = persistence.nested_double_dictionary(Self::KEY)
+        {
+            let mut legacy_entries: Vec<(String, Vec<String>)> = Vec::new();
+            let mut merged_remotes: BTreeMap<String, f64> = BTreeMap::new();
+            merged_remotes.insert(remote.to_owned(), at_unix_secs);
+
+            for (outer_key, inner_map) in all {
+                if outer_key != canonical_key
+                    && matches_canonical_windows_storage_key(&outer_key, &canonical_key)
+                {
+                    let mut inner_keys: Vec<String> = inner_map.keys().cloned().collect();
+                    inner_keys.sort();
+
+                    for (legacy_remote, ts) in inner_map {
+                        if ts.is_finite() {
+                            merged_remotes
+                                .entry(legacy_remote)
+                                .and_modify(|current| *current = current.max(ts))
+                                .or_insert(ts);
+                        }
+                    }
+
+                    legacy_entries.push((outer_key, inner_keys));
+                }
+            }
+
+            if !legacy_entries.is_empty() {
+                legacy_entries.sort_by(|left, right| left.0.cmp(&right.0));
+
+                // 先将本次记录与旧键上的其他远端单调合入规范键，再逐一清理旧键。
+                for (remote_name, ts) in merged_remotes {
+                    persistence.set_monotonic_max_nested_double_dictionary_entry(
+                        Self::KEY,
+                        &canonical_key,
+                        &remote_name,
+                        ts,
+                    );
+                }
+
+                let mut empty_legacy_outers: Vec<String> = Vec::new();
+
+                for (legacy_outer, inner_keys) in legacy_entries {
+                    if inner_keys.is_empty() {
+                        empty_legacy_outers.push(legacy_outer);
+                        continue;
+                    }
+
+                    for inner_key in inner_keys {
+                        persistence.set_nested_double_dictionary_entry(
+                            Self::KEY,
+                            &legacy_outer,
+                            &inner_key,
+                            None,
+                        );
+                    }
+                }
+
+                if !empty_legacy_outers.is_empty() {
+                    persistence.update_nested_double_dictionary(Self::KEY, &mut |mut current| {
+                        let mut changed = false;
+
+                        for empty_outer in &empty_legacy_outers {
+                            if current.get(empty_outer).is_some_and(HashMap::is_empty) {
+                                current.remove(empty_outer);
+                                changed = true;
+                            }
+                        }
+
+                        changed.then_some(current)
+                    });
+                }
+
+                return;
+            }
+        }
+
         persistence.set_monotonic_max_nested_double_dictionary_entry(
             Self::KEY,
-            &repository.display_path(),
+            &canonical_key,
             remote,
             at_unix_secs,
         );
@@ -167,9 +338,35 @@ impl RemoteFetchTimesEngine {
             return remotes.to_vec();
         }
 
+        let canonical_key = canonical_repository_storage_key(repository);
+        let is_windows_local = is_windows_local_location(repository);
+
         let times = persistence
             .nested_double_dictionary(Self::KEY)
-            .and_then(|mut all| all.remove(&repository.display_path()));
+            .and_then(|mut all| {
+                if !is_windows_local {
+                    return all.remove(&canonical_key);
+                }
+
+                let mut merged: HashMap<String, f64> = HashMap::new();
+
+                for (outer_key, inner_map) in all {
+                    if outer_key == canonical_key
+                        || matches_canonical_windows_storage_key(&outer_key, &canonical_key)
+                    {
+                        for (remote_name, ts) in inner_map {
+                            if ts.is_finite() {
+                                merged
+                                    .entry(remote_name)
+                                    .and_modify(|current| *current = current.max(ts))
+                                    .or_insert(ts);
+                            }
+                        }
+                    }
+                }
+
+                (!merged.is_empty()).then_some(merged)
+            });
 
         remotes
             .iter()
@@ -182,6 +379,66 @@ impl RemoteFetchTimesEngine {
             })
             .cloned()
             .collect()
+    }
+}
+
+/// 判断本机路径字符串是否属于 Windows 路径形态（盘符、UNC、逐字前缀或非 POSIX 含反斜杠路径）。
+pub(crate) fn is_windows_repository_path(path: &str) -> bool {
+    if NavRepositoryLocation::has_drive_root(path) || NavRepositoryLocation::is_unc_path(path) {
+        return true;
+    }
+
+    if path.starts_with("//")
+        && path
+            .as_bytes()
+            .get(2)
+            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
+    {
+        return true;
+    }
+
+    !path.starts_with('/') && path.contains('\\')
+}
+
+/// 判断仓库位置是否为 Windows 路径形态的本机仓库。
+pub(crate) fn is_windows_local_location(repository: &EngineRepositoryLocation) -> bool {
+    matches!(
+        repository,
+        EngineRepositoryLocation::Local { path } if is_windows_repository_path(path)
+    )
+}
+
+/// 返回持久化字典与基准归档使用的规范仓库关联键：
+/// POSIX 本机路径与远端仓库保持与 `display_path()` 完全一致的字符串；
+/// Windows 本机路径形态统一使用 `windows_path_equivalence_key` 消除盘符大小写、斜杠与逐字前缀分裂。
+pub(crate) fn canonical_repository_storage_key(repository: &EngineRepositoryLocation) -> String {
+    match repository {
+        EngineRepositoryLocation::Local { path } if is_windows_repository_path(path) => {
+            windows_path_equivalence_key(path)
+        }
+
+        _ => repository.display_path(),
+    }
+}
+
+/// 判断字典中的原始存储键是否为映射到同一 Windows 规范键的条目。
+pub(crate) fn matches_canonical_windows_storage_key(entry_key: &str, canonical_key: &str) -> bool {
+    is_windows_repository_path(entry_key)
+        && windows_path_equivalence_key(entry_key) == canonical_key
+}
+
+/// 按持久化规范键语义比较两个仓库位置是否指向同一仓库：
+/// Windows 本机路径跨平台统一按等价键判等；POSIX 本机与远端仓库沿用原有规则。
+pub(crate) fn repositories_match_for_storage(
+    left: &EngineRepositoryLocation,
+    right: &EngineRepositoryLocation,
+) -> bool {
+    if is_windows_local_location(left) || is_windows_local_location(right) {
+        is_windows_local_location(left)
+            && is_windows_local_location(right)
+            && canonical_repository_storage_key(left) == canonical_repository_storage_key(right)
+    } else {
+        left == right
     }
 }
 

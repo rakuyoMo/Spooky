@@ -3,10 +3,11 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::engine::wire::LocalPathEquivalence;
+use crate::engine::wire::{LocalPathEquivalence, windows_path_equivalence_key};
 use crate::ssh::is_connectable_host_alias;
 
 /// 扁平解析后的查询参数键值借用对，避免无百分号转义时的堆分配。
@@ -46,7 +47,7 @@ pub enum LocationKind {
 }
 
 /// 导航与外部链接使用的仓库位置：本机路径或 `<主机别名>:<远端路径>`。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub enum NavRepositoryLocation {
     /// 本机仓库位置。
     Local {
@@ -165,10 +166,63 @@ impl NavRepositoryLocation {
         }
     }
 
-    /// 按平台语义比较两个位置是否指向同一仓库：
-    /// Windows 下本机采用大小写不敏感与斜杠归一，非 Windows 下按 NFC 规范等价，远端始终按精确 UTF-8 字节比较。
+    /// 按平台与路径形态语义比较两个位置是否指向同一仓库：
+    /// Windows 盘符 / UNC / 逐字本机路径跨平台统一按大小写不敏感与斜杠归一比较；
+    /// 非 Windows 本机路径在非 Windows 宿主下按 NFC 规范等价；远端始终按精确 UTF-8 字节比较。
     pub fn matches_canonical(&self, other: &Self) -> bool {
-        self.matches_with(other, LocalPathEquivalence::location_default())
+        match (self, other) {
+            (Self::Local { path: left }, Self::Local { path: right })
+                if is_windows_local_path_form(left) || is_windows_local_path_form(right) =>
+            {
+                is_windows_local_path_form(left)
+                    && is_windows_local_path_form(right)
+                    && windows_path_equivalence_key(left) == windows_path_equivalence_key(right)
+            }
+
+            _ => self.matches_with(other, LocalPathEquivalence::location_default()),
+        }
+    }
+}
+
+impl PartialEq for NavRepositoryLocation {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Local { path: left }, Self::Local { path: right }) => {
+                nav_local_paths_equal(left, right)
+            }
+
+            (
+                Self::Remote {
+                    host: left_host,
+                    path: left_path,
+                },
+                Self::Remote {
+                    host: right_host,
+                    path: right_path,
+                },
+            ) => left_host == right_host && left_path == right_path,
+
+            _ => false,
+        }
+    }
+}
+
+impl Eq for NavRepositoryLocation {}
+
+impl Hash for NavRepositoryLocation {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Local { path } => {
+                0u8.hash(state);
+                hash_nav_local_path(path, state);
+            }
+
+            Self::Remote { host, path } => {
+                1u8.hash(state);
+                host.hash(state);
+                path.hash(state);
+            }
+        }
     }
 }
 
@@ -183,7 +237,7 @@ pub enum NavFileContentMode {
 }
 
 /// 仓库窗口中的主视图及其重新打开所需的选择参数，与 Swift `RepositoryDestination` 完全对应。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub enum NavRepositoryDestination {
     /// 工作区。
     WorkingCopy,
@@ -539,9 +593,18 @@ impl NavRepositoryDestination {
             | (Self::Remote(left), Self::Remote(right)) => canonical_unicode_eq(left, right),
 
             (Self::Submodule { path: left }, Self::Submodule { path: right })
-            | (Self::Worktree { path: left }, Self::Worktree { path: right })
             | (Self::FileHistory { path: left }, Self::FileHistory { path: right }) => {
                 canonical_unicode_eq(left, right)
+            }
+
+            (Self::Worktree { path: left }, Self::Worktree { path: right }) => {
+                if is_windows_local_path_form(left) || is_windows_local_path_form(right) {
+                    is_windows_local_path_form(left)
+                        && is_windows_local_path_form(right)
+                        && windows_path_equivalence_key(left) == windows_path_equivalence_key(right)
+                } else {
+                    canonical_unicode_eq(left, right)
+                }
             }
 
             (
@@ -566,6 +629,111 @@ impl NavRepositoryDestination {
             }
 
             _ => false,
+        }
+    }
+}
+
+impl PartialEq for NavRepositoryDestination {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::WorkingCopy, Self::WorkingCopy)
+            | (Self::Stashes, Self::Stashes)
+            | (Self::Reflog, Self::Reflog)
+            | (Self::PullRequests, Self::PullRequests)
+            | (Self::BranchesReview, Self::BranchesReview)
+            | (Self::Settings, Self::Settings) => true,
+
+            (Self::History { references: left }, Self::History { references: right }) => {
+                left == right
+            }
+
+            (Self::Commit(left), Self::Commit(right))
+            | (Self::Remote(left), Self::Remote(right)) => left == right,
+
+            (Self::Submodule { path: left }, Self::Submodule { path: right })
+            | (Self::FileHistory { path: left }, Self::FileHistory { path: right }) => {
+                left == right
+            }
+
+            (Self::Worktree { path: left }, Self::Worktree { path: right }) => {
+                nav_local_paths_equal(left, right)
+            }
+
+            (
+                Self::File {
+                    path: left_path,
+                    revision: left_rev,
+                    mode: left_mode,
+                },
+                Self::File {
+                    path: right_path,
+                    revision: right_rev,
+                    mode: right_mode,
+                },
+            ) => left_path == right_path && left_rev == right_rev && left_mode == right_mode,
+
+            _ => false,
+        }
+    }
+}
+
+impl Eq for NavRepositoryDestination {}
+
+impl Hash for NavRepositoryDestination {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::WorkingCopy => 0u8.hash(state),
+
+            Self::History { references } => {
+                1u8.hash(state);
+                references.hash(state);
+            }
+
+            Self::Commit(commit) => {
+                2u8.hash(state);
+                commit.hash(state);
+            }
+
+            Self::Stashes => 3u8.hash(state),
+
+            Self::Reflog => 4u8.hash(state),
+
+            Self::PullRequests => 5u8.hash(state),
+
+            Self::BranchesReview => 6u8.hash(state),
+
+            Self::Settings => 7u8.hash(state),
+
+            Self::Remote(name) => {
+                8u8.hash(state);
+                name.hash(state);
+            }
+
+            Self::Submodule { path } => {
+                9u8.hash(state);
+                path.hash(state);
+            }
+
+            Self::Worktree { path } => {
+                10u8.hash(state);
+                hash_nav_local_path(path, state);
+            }
+
+            Self::FileHistory { path } => {
+                11u8.hash(state);
+                path.hash(state);
+            }
+
+            Self::File {
+                path,
+                revision,
+                mode,
+            } => {
+                12u8.hash(state);
+                path.hash(state);
+                revision.hash(state);
+                mode.hash(state);
+            }
         }
     }
 }
@@ -1027,6 +1195,11 @@ impl SpookyUrl {
                         percent_encode_query_value_into(&mut out, host);
                         out.push(':');
                         percent_encode_query_value_into(&mut out, path);
+
+                        // 单字母主机别名与 Windows 盘符路径（`X:/...`）在语法上同形，显式标注远端类型以保证无损往返。
+                        if is_single_ascii_letter(host) {
+                            out.push_str("&repositoryKind=remote");
+                        }
                     }
                 }
 
@@ -1132,7 +1305,7 @@ fn parse_spooky_open(pairs: &[QueryPair<'_>]) -> Result<SpookyUrl, SpookyUrlErro
         Some(_) => return Err(SpookyUrlError::InvalidRepositoryLocation),
     };
 
-    let location = NavRepositoryLocation::parse_display_path(raw_repo, kind, true)
+    let location = NavRepositoryLocation::parse_display_path(raw_repo, kind, false)
         .ok_or(SpookyUrlError::InvalidRepositoryLocation)?;
 
     let view_param = pair_first_raw(pairs, "view");
@@ -1483,6 +1656,48 @@ const fn hex_value(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         _ => None,
     }
+}
+
+/// 判断本机或工作树路径是否属于 Windows 盘符、UNC 或逐字路径形态。
+fn is_windows_local_path_form(path: &str) -> bool {
+    if NavRepositoryLocation::has_drive_root(path) || NavRepositoryLocation::is_unc_path(path) {
+        return true;
+    }
+
+    path.starts_with("//")
+        && path
+            .as_bytes()
+            .get(2)
+            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
+}
+
+/// 按路径形态比较两个导航本机或工作树路径：Windows 形态走规范等价键，POSIX 形态保持精确字节区分。
+fn nav_local_paths_equal(left: &str, right: &str) -> bool {
+    match (
+        is_windows_local_path_form(left),
+        is_windows_local_path_form(right),
+    ) {
+        (true, true) => windows_path_equivalence_key(left) == windows_path_equivalence_key(right),
+        (false, false) => left == right,
+        _ => false,
+    }
+}
+
+/// 向哈希器写入与 `nav_local_paths_equal` 严格一致的散列输入。
+fn hash_nav_local_path<H: Hasher>(path: &str, state: &mut H) {
+    if is_windows_local_path_form(path) {
+        1u8.hash(state);
+        windows_path_equivalence_key(path).hash(state);
+    } else {
+        0u8.hash(state);
+        path.hash(state);
+    }
+}
+
+/// 判断主机别名是否为单个 ASCII 字母（用于消除 `X:/...` 与 Windows 盘符之间的语法歧义）。
+const fn is_single_ascii_letter(host: &str) -> bool {
+    let bytes = host.as_bytes();
+    bytes.len() == 1 && bytes[0].is_ascii_alphabetic()
 }
 
 #[cfg(test)]

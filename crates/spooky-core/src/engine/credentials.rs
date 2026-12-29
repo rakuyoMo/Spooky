@@ -22,6 +22,10 @@ use super::ports::{
     PendingAssociationOp, PersistenceDisposition, PersistencePort, RawDataEntry,
     SettlementObserver, StructuredCollectionOp, StructuredMutationDecision,
 };
+use super::storage::{
+    canonical_repository_storage_key, is_windows_local_location,
+    matches_canonical_windows_storage_key,
+};
 use super::wire::{EngineRepositoryLocation, uuid_eq_ignore_ascii_case};
 
 /// 一个远端地址手动关联或选定的账号，以及可选的手动项目路径。
@@ -299,22 +303,73 @@ impl PullRequestServices {
         persistence: &dyn PersistencePort,
     ) -> Option<HostingService> {
         let dict = persistence.string_dictionary(Self::KEY)?;
-        let raw = dict.get(&repository.display_path())?;
+        let canonical_key = canonical_repository_storage_key(repository);
 
-        match raw.as_str() {
-            "github" => Some(HostingService::GitHub),
-            "gitlab" => Some(HostingService::GitLab),
-            _ => None,
+        if let Some(raw) = dict.get(&canonical_key) {
+            return parse_hosting_service(raw);
         }
+
+        if !is_windows_local_location(repository) {
+            return None;
+        }
+
+        let display_key = repository.display_path();
+
+        if let Some(raw) = dict.get(&display_key) {
+            return parse_hosting_service(raw);
+        }
+
+        let mut legacy_matches: Vec<(&str, &str)> = dict
+            .iter()
+            .filter(|(entry_key, _)| {
+                matches_canonical_windows_storage_key(entry_key, &canonical_key)
+            })
+            .map(|(entry_key, raw)| (entry_key.as_str(), raw.as_str()))
+            .collect();
+
+        legacy_matches.sort_by_key(|(entry_key, _)| *entry_key);
+        legacy_matches
+            .into_iter()
+            .find_map(|(_, raw)| parse_hosting_service(raw))
     }
 
-    /// 记下指定仓库的托管服务类型；值未变化时不写存储，仅在存储锁内更新当前仓库条目。
+    /// 记下指定仓库的托管服务类型；值未变化且无历史异形 Windows 键待清理时不写存储。
     pub fn store(
         service: Option<HostingService>,
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
     ) {
-        if service == Self::stored(repository, persistence) {
+        let canonical_key = canonical_repository_storage_key(repository);
+        let existing_dict = persistence.string_dictionary(Self::KEY);
+
+        let mut legacy_keys = Vec::new();
+
+        if is_windows_local_location(repository)
+            && let Some(dict) = &existing_dict
+        {
+            for entry_key in dict.keys() {
+                if entry_key != &canonical_key
+                    && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                {
+                    legacy_keys.push(entry_key.clone());
+                }
+            }
+
+            legacy_keys.sort();
+        }
+
+        let current_canonical_raw = existing_dict
+            .as_ref()
+            .and_then(|dict| dict.get(&canonical_key));
+        let current_canonical_service =
+            current_canonical_raw.and_then(|raw| parse_hosting_service(raw));
+
+        let canonical_matches = match service {
+            Some(target) => current_canonical_service == Some(target),
+            None => current_canonical_raw.is_none(),
+        };
+
+        if canonical_matches && legacy_keys.is_empty() {
             return;
         }
 
@@ -323,7 +378,12 @@ impl PullRequestServices {
             HostingService::GitLab => "gitlab".to_owned(),
         });
 
-        persistence.set_string_dictionary_entry(Self::KEY, &repository.display_path(), raw);
+        // 先落盘规范键（设置或删除），再逐一清理历史异形重复键，避免中途失败丢值且杜绝新旧键并存。
+        persistence.set_string_dictionary_entry(Self::KEY, &canonical_key, raw);
+
+        for legacy_key in legacy_keys {
+            persistence.set_string_dictionary_entry(Self::KEY, &legacy_key, None);
+        }
     }
 }
 
@@ -954,4 +1014,13 @@ fn contains_newline(text: &str) -> bool {
             '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
         )
     })
+}
+
+/// 解析持久化字典中的托管服务原始值。
+fn parse_hosting_service(raw: &str) -> Option<HostingService> {
+    match raw {
+        "github" => Some(HostingService::GitHub),
+        "gitlab" => Some(HostingService::GitLab),
+        _ => None,
+    }
 }

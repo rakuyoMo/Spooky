@@ -438,14 +438,14 @@ fn spooky_url_parses_and_encodes_open_clone_and_github_links() {
         }
     );
 
-    let open_commit = SpookyUrl::parse("spooky://open?repository=b:/srv/app&commit=deadbeef")
+    let open_commit = SpookyUrl::parse("spooky://open?repository=dev:/srv/app&commit=deadbeef")
         .expect("parse commit shortcut");
 
     assert_eq!(
         open_commit,
         SpookyUrl::Open {
             location: NavRepositoryLocation::Remote {
-                host: "b".to_owned(),
+                host: "dev".to_owned(),
                 path: "/srv/app".to_owned(),
             },
             destination: Some(NavRepositoryDestination::Commit("deadbeef".to_owned())),
@@ -605,4 +605,186 @@ fn spooky_url_rejects_relative_remote_path_and_nul_byte_in_repository() {
         SpookyUrl::parse("spooky://open?repository=/tmp/repo%00evil").is_err(),
         "repository path containing percent-encoded NUL byte must be rejected"
     );
+}
+
+#[test]
+fn spooky_url_parses_windows_drive_with_forward_slash_and_single_letter_remote() {
+    // 无 `repositoryKind` 时，单字母盘符加正斜杠、反斜杠与 UNC 均应识别为本机仓库。
+    assert_eq!(
+        SpookyUrl::parse("spooky://open?repository=C:/Work/Repo"),
+        Ok(SpookyUrl::Open {
+            location: NavRepositoryLocation::Local {
+                path: "C:/Work/Repo".to_owned(),
+            },
+            destination: None,
+        })
+    );
+
+    assert_eq!(
+        SpookyUrl::parse("spooky://open?repository=C%3A%5CWork%5CRepo"),
+        Ok(SpookyUrl::Open {
+            location: NavRepositoryLocation::Local {
+                path: r"C:\Work\Repo".to_owned(),
+            },
+            destination: None,
+        })
+    );
+
+    assert_eq!(
+        SpookyUrl::parse("spooky://open?repository=%5C%5Cserver%5Cshare%5Crepo"),
+        Ok(SpookyUrl::Open {
+            location: NavRepositoryLocation::Local {
+                path: r"\\server\share\repo".to_owned(),
+            },
+            destination: None,
+        })
+    );
+
+    // 显式指定 `repositoryKind=remote` 或使用多字母主机别名时，仍应解析为远端仓库。
+    let explicit_single_char_remote = SpookyUrl::parse(
+        "spooky://open?repository=b:/srv/repo&repositoryKind=remote&commit=abc123",
+    )
+    .expect("explicit remote single-char host");
+    assert_eq!(
+        explicit_single_char_remote,
+        SpookyUrl::Open {
+            location: NavRepositoryLocation::Remote {
+                host: "b".to_owned(),
+                path: "/srv/repo".to_owned(),
+            },
+            destination: Some(NavRepositoryDestination::Commit("abc123".to_owned())),
+        }
+    );
+
+    // 单字母远端主机经 `encode` 再 `parse` 必须无损往返，不退化为盘符本机路径。
+    let encoded_single_char_remote = explicit_single_char_remote.encode();
+    assert!(encoded_single_char_remote.contains("repositoryKind=remote"));
+    assert_eq!(
+        SpookyUrl::parse(&encoded_single_char_remote),
+        Ok(explicit_single_char_remote)
+    );
+
+    assert_eq!(
+        SpookyUrl::parse("spooky://open?repository=dev:/srv/repo"),
+        Ok(SpookyUrl::Open {
+            location: NavRepositoryLocation::Remote {
+                host: "dev".to_owned(),
+                path: "/srv/repo".to_owned(),
+            },
+            destination: None,
+        })
+    );
+}
+
+#[test]
+fn nav_location_and_worktree_destination_apply_windows_path_equivalence() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_of = |value: &dyn HashableForTest| value.compute_hash();
+
+    trait HashableForTest {
+        fn compute_hash(&self) -> u64;
+    }
+
+    impl<T: Hash> HashableForTest for T {
+        fn compute_hash(&self) -> u64 {
+            let mut hasher = DefaultHasher::new();
+            self.hash(&mut hasher);
+            hasher.finish()
+        }
+    }
+
+    // Windows 盘符、斜杠、末尾分隔符与逐字前缀在 `PartialEq`、`Hash` 与 `matches_canonical` 上等价。
+    let win_backslash = NavRepositoryLocation::Local {
+        path: r"C:\Work\Repo".to_owned(),
+    };
+    let win_forward = NavRepositoryLocation::Local {
+        path: "c:/work/repo/".to_owned(),
+    };
+    let win_verbatim = NavRepositoryLocation::Local {
+        path: r"\\?\C:\Work\Repo".to_owned(),
+    };
+
+    assert_eq!(win_backslash, win_forward);
+    assert_eq!(win_backslash, win_verbatim);
+    assert_eq!(hash_of(&win_backslash), hash_of(&win_forward));
+    assert_eq!(hash_of(&win_backslash), hash_of(&win_verbatim));
+    assert!(win_backslash.matches_canonical(&win_forward));
+    assert!(win_backslash.matches_canonical(&win_verbatim));
+
+    // Windows UNC 共享路径与逐字 UNC 路径同样等价。
+    let unc_a = NavRepositoryLocation::Local {
+        path: r"\\Server\Share\Repo\".to_owned(),
+    };
+    let unc_b = NavRepositoryLocation::Local {
+        path: "//server/share/repo".to_owned(),
+    };
+    let unc_verbatim = NavRepositoryLocation::Local {
+        path: r"\\?\UNC\SERVER\Share\Repo".to_owned(),
+    };
+
+    assert_eq!(unc_a, unc_b);
+    assert_eq!(unc_a, unc_verbatim);
+    assert_eq!(hash_of(&unc_a), hash_of(&unc_b));
+    assert_eq!(hash_of(&unc_a), hash_of(&unc_verbatim));
+    assert!(unc_a.matches_canonical(&unc_b));
+    assert!(unc_a.matches_canonical(&unc_verbatim));
+
+    // POSIX 本机路径与远端路径在 `PartialEq` 中保持精确大小写区分。
+    let posix_upper = NavRepositoryLocation::Local {
+        path: "/tmp/Work/Repo".to_owned(),
+    };
+    let posix_lower = NavRepositoryLocation::Local {
+        path: "/tmp/work/repo".to_owned(),
+    };
+    assert_ne!(posix_upper, posix_lower);
+
+    let remote_upper = NavRepositoryLocation::Remote {
+        host: "dev".to_owned(),
+        path: "/srv/Repo".to_owned(),
+    };
+    let remote_lower = NavRepositoryLocation::Remote {
+        host: "dev".to_owned(),
+        path: "/srv/repo".to_owned(),
+    };
+    assert_ne!(remote_upper, remote_lower);
+
+    // `NavRepositoryDestination::Worktree` 对 Windows 工作树路径同样按等价键判等与哈希。
+    let wt_backslash = NavRepositoryDestination::Worktree {
+        path: r"C:\Work\wt-1".to_owned(),
+    };
+    let wt_forward = NavRepositoryDestination::Worktree {
+        path: "c:/work/wt-1/".to_owned(),
+    };
+    let wt_verbatim = NavRepositoryDestination::Worktree {
+        path: r"\\?\C:\Work\wt-1".to_owned(),
+    };
+
+    assert_eq!(wt_backslash, wt_forward);
+    assert_eq!(wt_backslash, wt_verbatim);
+    assert_eq!(hash_of(&wt_backslash), hash_of(&wt_forward));
+    assert_eq!(hash_of(&wt_backslash), hash_of(&wt_verbatim));
+    assert!(wt_backslash.matches_canonical(&wt_forward));
+    assert!(wt_backslash.matches_canonical(&wt_verbatim));
+
+    let wt_posix_upper = NavRepositoryDestination::Worktree {
+        path: "/tmp/Wt-1".to_owned(),
+    };
+    let wt_posix_lower = NavRepositoryDestination::Worktree {
+        path: "/tmp/wt-1".to_owned(),
+    };
+    assert_ne!(wt_posix_upper, wt_posix_lower);
+
+    // `NavigationHistory` 对等价 Windows 仓库与工作树视图必须自动相邻去重。
+    let mut history = NavigationHistory::new();
+    history.record(ViewReference::Repository {
+        location: win_backslash,
+        destination: wt_backslash,
+    });
+    history.record(ViewReference::Repository {
+        location: win_forward,
+        destination: wt_forward,
+    });
+    assert_eq!(history.entries().len(), 1);
 }
