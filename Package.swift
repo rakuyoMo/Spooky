@@ -184,6 +184,7 @@ let package = Package(
         // 发布脚本的检查与更新清单的合成，在临时仓库与临时目录里运行 scripts/ 下的脚本
         .testTarget(
             name: "ReleaseTests",
+            dependencies: ["TestSupport"],
             exclude: ["Fixtures"]
         ),
     ]

@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 // MARK: - AppcastScriptTests + Path & Failure Validation
@@ -114,6 +116,83 @@ extension AppcastScriptTests {
         #expect(rejectOverlap.error.contains("与目标压缩包路径重叠"))
         #expect(try env.consumeLog().isEmpty)
         #expect(try Data(contentsOf: overlappingArchiveFeed) == originalBytes)
+
+        try await verifyCaseInsensitivePathOverlaps(in: env, appURL: appURL)
+    }
+
+    /// 核对在大小写不敏感卷上，按文件系统身份（`st_dev`, `st_ino`）拦截大小写别名输出目录与 `previous_feed` 重叠。
+    func verifyCaseInsensitivePathOverlaps(in env: AppcastStubEnv, appURL: URL) async throws {
+        let lowerAppAlias = appURL.deletingLastPathComponent().appending(path: "spooky.app")
+
+        // 仅在临时目录所在卷大小写不敏感（如默认 macOS APFS）时验证大小写别名路径。
+        guard FileManager.default.fileExists(atPath: lowerAppAlias.path) else {
+            return
+        }
+
+        let upperAppAlias = appURL.deletingLastPathComponent().appending(path: "SPOOKY.APP")
+        let appInfoPlist = appURL.appending(path: "Contents/Info.plist")
+        let originalPlistData = try Data(contentsOf: appInfoPlist)
+
+        let overlappingOutputAliases: [(label: String, path: String)] = [
+            ("lowercase-app-dir", lowerAppAlias.path),
+            ("uppercase-app-dir", upperAppAlias.path),
+            ("lowercase-app-missing-sub", lowerAppAlias.appending(path: "updates").path),
+            ("lowercase-app-nested-sub", lowerAppAlias.appending(path: "Contents/nested/updates").path),
+        ]
+
+        _ = try env.consumeLog()
+
+        for (label, aliasPath) in overlappingOutputAliases {
+            let result = try await env.runAppcast([
+                "--arch", "arm64",
+                "--app", appURL.path,
+                "--output-dir", aliasPath,
+            ])
+            #expect(result.status != 0, "大小写别名输出目录 \(label) 应被入口门禁拒绝：\(aliasPath)")
+            #expect(
+                result.error.contains("不得与 App 目录"),
+                "大小写别名输出目录 \(label) 应报与 App 目录重叠，实际 stderr：\(result.error)"
+            )
+            #expect(
+                try env.consumeLog().isEmpty,
+                "大小写别名输出目录 \(label) 应在入口门禁拦截，不应调用 generate_appcast"
+            )
+            #expect(try Data(contentsOf: appInfoPlist) == originalPlistData)
+        }
+
+        // 输出目录已有大小写别名文件作为 previous_feed 时，应按 inode 识别其与目标压缩包重叠。
+        let betaApp = try env.makeApp(
+            name: "case-alias-previous-beta",
+            arch: "arm64",
+            version: "1.8.0-beta.1",
+            build: "25",
+            feedURL: "https://github.com/rakuyoMo/Spooky/releases/latest/download/appcast.xml"
+        )
+        let aliasOut = env.workRoot.appending(path: "out/prev-case-alias-overlap", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: aliasOut, withIntermediateDirectories: true)
+
+        let validPrevious = try env.writePreviousFeed(
+            named: "case-alias-overlap-source.xml",
+            downloadFile: "Spooky-1.7.0-arm64.zip",
+            hardwareRequirement: "arm64"
+        )
+        let lowerCaseArchiveAlias = aliasOut.appending(path: "spooky-1.8.0-beta.1-arm64.zip")
+        try FileManager.default.copyItem(at: validPrevious, to: lowerCaseArchiveAlias)
+        let originalAliasBytes = try Data(contentsOf: lowerCaseArchiveAlias)
+
+        let rejectAliasOverlap = try await env.runAppcast([
+            "--arch", "arm64",
+            "--app", betaApp.path,
+            "--output-dir", aliasOut.path,
+            lowerCaseArchiveAlias.path,
+        ])
+        #expect(rejectAliasOverlap.status != 0, "大小写别名 previous_feed 应被入口门禁拒绝")
+        #expect(
+            rejectAliasOverlap.error.contains("与目标压缩包路径重叠"),
+            "大小写别名 previous_feed 应报与目标压缩包路径重叠，实际 stderr：\(rejectAliasOverlap.error)"
+        )
+        #expect(try env.consumeLog().isEmpty)
+        #expect(try Data(contentsOf: lowerCaseArchiveAlias) == originalAliasBytes)
     }
 
     /// 核对 `compose-appcast`、`sign_update` 中途失败及 `SIGTERM` 中断时均不污染输出目录原有文件与就地 `previous_feed`，
@@ -164,6 +243,9 @@ extension AppcastScriptTests {
 
         try await verifyComposeMidflightFailure(in: env, fixture: missingNotesFixture)
         try await verifySignFailureAndSigterm(in: env, fixture: betaFixture)
+        try await verifyGatedEarlyExitDoesNotDeadlock(in: env)
+        try await verifyGatedCancellationWaitsForProcessExit(in: env)
+        try await verifyCommitRollbackWhenFeedReplaceFails(in: env)
     }
 
     /// 核对 `x86_64` 入口门禁拒绝任意硬件要求、百分号编码 URL 与多 `<channel>` 跨架构污染。
@@ -326,10 +408,10 @@ extension AppcastScriptTests {
         return permissions & 0o777
     }
 
-    /// 检查目录内是否不存在任何 `.tmp.` 临时落盘残留文件。
+    /// 检查目录内是否不存在任何 `.tmp.` 或 `.bak.` 临时落盘残留文件。
     func hasNoTempArtifacts(in directory: URL) throws -> Bool {
         let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        return !entries.contains { $0.contains(".tmp.") }
+        return !entries.contains { $0.contains(".tmp.") || $0.contains(".bak.") }
     }
 }
 
@@ -418,12 +500,15 @@ extension AppcastScriptTests {
         #expect(try hasNoTempArtifacts(in: fixture.outDir))
 
         // 故障点 2：sign_update 执行期间收到 SIGTERM，应经 TERM trap 清理暂存目录并以 143 退出且不落盘。
-        let sigtermOutcome = try await env.runAppcastWithSigtermDuringSignUpdate([
+        let sigtermOutcome = try await env.runAppcastPausingAtSignUpdate([
             "--arch", "arm64",
             "--app", validBetaApp.path,
             "--output-dir", fixture.outDir.path,
             fixture.inPlaceFeed.path,
-        ])
+        ]) { processID in
+            kill(processID, SIGTERM)
+        }
+        #expect(sigtermOutcome.arrivedAtSignUpdate)
         #expect(
             sigtermOutcome.status == 143,
             "收到 SIGTERM 后应经信号 trap 清理并以 143 退出，实际为 \(sigtermOutcome.status)"
@@ -434,6 +519,108 @@ extension AppcastScriptTests {
         #expect(try Data(contentsOf: fixture.existingZip) == fixture.originalZipBytes)
         #expect(try Data(contentsOf: fixture.sentinel) == fixture.originalSentinelBytes)
         #expect(try hasNoTempArtifacts(in: fixture.outDir))
+    }
+
+    /// 核对配置了 `ProcessGate` 时，若 `appcast.sh` 因前置参数错误提前退出，等待流程立即返回非零退出码而不死锁。
+    private func verifyGatedEarlyExitDoesNotDeadlock(in env: AppcastStubEnv) async throws {
+        let arrivalInvoked = Mutex(false)
+
+        let earlyExit = try await env.runAppcastPausingAtSignUpdate(["--arch", "universal"]) { _ in
+            arrivalInvoked.withLock { $0 = true }
+        }
+
+        #expect(earlyExit.status != 0)
+        #expect(earlyExit.error.contains("不支持的 --arch 值"))
+        #expect(!earlyExit.arrivedAtSignUpdate)
+        #expect(!arrivalInvoked.withLock { $0 })
+    }
+
+    /// 核对最终双文件替换阶段中第 1 次替换压缩包成功而第 2 次替换清单失败（目标变为非空目录 `EISDIR`）时，
+    /// 能分别原子回滚旧压缩包内容或清理孤立新建压缩包，且不残留临时与备份文件。
+    private func verifyCommitRollbackWhenFeedReplaceFails(in env: AppcastStubEnv) async throws {
+        let stableApp = try env.makeApp(
+            name: "commit-rollback-stable",
+            arch: "arm64",
+            version: "1.8.0",
+            build: "24",
+            feedURL: "https://github.com/rakuyoMo/Spooky/releases/latest/download/appcast.xml"
+        )
+
+        // 场景 1：输出目录原本已有旧版压缩包，第 2 次替换清单失败后必须完整恢复旧压缩包内容。
+        let existingOut = env.workRoot.appending(path: "out/commit-rollback-existing", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: existingOut, withIntermediateDirectories: true)
+
+        let legacyArchive = existingOut.appending(path: "Spooky-1.8.0-arm64.zip")
+        let existingFeed = existingOut.appending(path: "appcast.xml")
+        let legacyArchiveBytes = Data("legacy-archive-bytes".utf8)
+        try legacyArchiveBytes.write(to: legacyArchive)
+        try Data("placeholder-feed\n".utf8).write(to: existingFeed)
+
+        let existingOutcome = try await env.runAppcastPausingAtSignUpdate([
+            "--arch", "arm64",
+            "--app", stableApp.path,
+            "--output-dir", existingOut.path,
+        ]) { _ in
+            try replaceFeedFileWithNonEmptyDirectory(at: existingFeed)
+        }
+
+        #expect(existingOutcome.arrivedAtSignUpdate)
+        #expect(existingOutcome.status != 0)
+        #expect(!existingOutcome.stagingStillExists)
+        #expect(FileManager.default.fileExists(atPath: legacyArchive.path))
+        #expect(
+            try Data(contentsOf: legacyArchive) == legacyArchiveBytes,
+            "第 2 次替换清单失败后应回滚恢复原有旧压缩包内容"
+        )
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: existingFeed.path) == ["blocker"],
+            "第 2 次替换遇目录时不得将临时清单文件静默移入目录内部"
+        )
+        #expect(
+            try String(contentsOf: existingFeed.appending(path: "blocker/keep.txt"), encoding: .utf8) == "block\n"
+        )
+        #expect(try hasNoTempArtifacts(in: existingOut))
+
+        // 场景 2：输出目录原本不存在目标压缩包，第 2 次替换清单失败后必须清理新建的孤立压缩包。
+        let freshOut = env.workRoot.appending(path: "out/commit-rollback-fresh", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: freshOut, withIntermediateDirectories: true)
+
+        let freshArchive = freshOut.appending(path: "Spooky-1.8.0-arm64.zip")
+        let freshFeed = freshOut.appending(path: "appcast.xml")
+        try Data("placeholder-feed\n".utf8).write(to: freshFeed)
+
+        let freshOutcome = try await env.runAppcastPausingAtSignUpdate([
+            "--arch", "arm64",
+            "--app", stableApp.path,
+            "--output-dir", freshOut.path,
+        ]) { _ in
+            try replaceFeedFileWithNonEmptyDirectory(at: freshFeed)
+        }
+
+        #expect(freshOutcome.arrivedAtSignUpdate)
+        #expect(freshOutcome.status != 0)
+        #expect(!freshOutcome.stagingStillExists)
+        #expect(
+            !FileManager.default.fileExists(atPath: freshArchive.path),
+            "原本不存在压缩包时，第 2 次替换清单失败后不得留下孤立新压缩包"
+        )
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: freshFeed.path) == ["blocker"],
+            "第 2 次替换遇目录时不得将临时清单文件静默移入目录内部"
+        )
+        #expect(
+            try String(contentsOf: freshFeed.appending(path: "blocker/keep.txt"), encoding: .utf8) == "block\n"
+        )
+        #expect(try hasNoTempArtifacts(in: freshOut))
+    }
+
+    /// 在 `sign_update` 暂停窗口将已通过入口门禁的普通清单文件替换为非空目录，确定性触发第 2 次 `os.replace` 的 `EISDIR` 失败。
+    private func replaceFeedFileWithNonEmptyDirectory(at feedURL: URL) throws {
+        try FileManager.default.removeItem(at: feedURL)
+
+        let blockerDir = feedURL.appending(path: "blocker", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: blockerDir, withIntermediateDirectories: true)
+        try Data("block\n".utf8).write(to: blockerDir.appending(path: "keep.txt"))
     }
 
     /// 构造单条目原始 XML 文本，允许直接嵌入空标签或带子节点的 `hardwareRequirements` 片段。
