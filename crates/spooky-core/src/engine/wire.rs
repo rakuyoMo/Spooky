@@ -183,16 +183,13 @@ impl LocalPathEquivalence {
         }
     }
 
-    /// 返回仓库位置默认 `PartialEq` / `Hash` 采用的本机路径等价规则：
-    /// Windows 下采用大小写不敏感与斜杠归一，非 Windows 下保持 NFC 规范等价。
-    pub(crate) const fn location_default() -> Self {
-        #[cfg(windows)]
-        {
+    /// 按本机仓库路径形态返回默认的路径等价规则：
+    /// Windows 路径形态（盘符、UNC、逐字前缀或非 POSIX 反斜杠路径）采用大小写不敏感与斜杠归一，
+    /// 其余 POSIX 路径形态采用 NFC 规范等价，确保跨宿主平台行为一致。
+    pub fn for_repository_path(path: &str) -> Self {
+        if is_windows_repository_path(path) {
             Self::CaseInsensitive
-        }
-
-        #[cfg(not(windows))]
-        {
+        } else {
             Self::CanonicalUnicode
         }
     }
@@ -229,6 +226,24 @@ impl LocalPathEquivalence {
             }
         }
     }
+}
+
+/// 判断本机路径字符串是否属于 Windows 路径形态（盘符、UNC、逐字前缀或非 POSIX 含反斜杠路径）。
+pub(crate) fn is_windows_repository_path(path: &str) -> bool {
+    if NavRepositoryLocation::has_drive_root(path) || NavRepositoryLocation::is_unc_path(path) {
+        return true;
+    }
+
+    if path.starts_with("//")
+        && path
+            .as_bytes()
+            .get(2)
+            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
+    {
+        return true;
+    }
+
+    !path.starts_with('/') && path.contains('\\')
 }
 
 /// 纯函数规范化 Windows 路径：循环剥离 `\\?\` / `//?/` 前缀、保留无盘符卷 GUID 路径 `\\?\Volume{...}\`、
@@ -492,7 +507,30 @@ impl EngineRepositoryLocation {
 
 impl PartialEq for EngineRepositoryLocation {
     fn eq(&self, other: &Self) -> bool {
-        self.matches(other, LocalPathEquivalence::location_default())
+        match (self, other) {
+            (Self::Local { path: left }, Self::Local { path: right }) => {
+                let left_rule = LocalPathEquivalence::for_repository_path(left);
+                let right_rule = LocalPathEquivalence::for_repository_path(right);
+
+                left_rule == right_rule && left_rule.paths_equal(left, right)
+            }
+
+            (
+                Self::Remote {
+                    host: left_host,
+                    path: left_path,
+                },
+                Self::Remote {
+                    host: right_host,
+                    path: right_path,
+                },
+            ) => {
+                left_host.as_bytes() == right_host.as_bytes()
+                    && left_path.as_bytes() == right_path.as_bytes()
+            }
+
+            _ => false,
+        }
     }
 }
 
@@ -500,7 +538,20 @@ impl Eq for EngineRepositoryLocation {}
 
 impl Hash for EngineRepositoryLocation {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.hash_with(LocalPathEquivalence::location_default(), state);
+        match self {
+            Self::Local { path } => {
+                let rule = LocalPathEquivalence::for_repository_path(path);
+
+                (0u8, rule).hash(state);
+                rule.hash_path(path, state);
+            }
+
+            Self::Remote { host, path } => {
+                1u8.hash(state);
+                host.as_bytes().hash(state);
+                path.as_bytes().hash(state);
+            }
+        }
     }
 }
 

@@ -89,6 +89,47 @@ fn parses_and_compares_local_and_remote_locations_across_platforms() {
     assert!(win_a.matches_with(&win_b, LocalPathEquivalence::CaseInsensitive));
     assert!(unc_a.matches_with(&unc_b, LocalPathEquivalence::CaseInsensitive));
 
+    // `matches_canonical` 按路径形态分派：Windows 形态忽略大小写与斜杠但区分 NFC / NFD，POSIX 形态走 NFC 等价。
+    let win_canonical_a = NavRepositoryLocation::Local {
+        path: r"C:\Work\Repo".to_owned(),
+    };
+    let win_canonical_b = NavRepositoryLocation::Local {
+        path: "c:/work/repo/".to_owned(),
+    };
+    assert!(win_canonical_a.matches_canonical(&win_canonical_b));
+
+    let win_nfc = NavRepositoryLocation::Local {
+        path: "C:\\Users\\Caf\u{00e9}\\Repo".to_owned(),
+    };
+    let win_nfc_upper = NavRepositoryLocation::Local {
+        path: "c:/users/CAF\u{00c9}/repo/".to_owned(),
+    };
+    let win_nfd_mixed = NavRepositoryLocation::Local {
+        path: "c:/users/CAFE\u{0301}/repo/".to_owned(),
+    };
+    let win_nfd_same_case = NavRepositoryLocation::Local {
+        path: "C:\\Users\\Cafe\u{0301}\\Repo".to_owned(),
+    };
+    assert!(win_nfc.matches_canonical(&win_nfc_upper));
+    assert!(!win_nfc.matches_canonical(&win_nfd_mixed));
+    assert!(!win_nfc.matches_canonical(&win_nfd_same_case));
+
+    let win_rel_backslash_a = NavRepositoryLocation::Local {
+        path: r"\Work\Repo".to_owned(),
+    };
+    let win_rel_backslash_b = NavRepositoryLocation::Local {
+        path: r"\work\repo\".to_owned(),
+    };
+    assert!(win_rel_backslash_a.matches_canonical(&win_rel_backslash_b));
+
+    let posix_backslash_upper = NavRepositoryLocation::Local {
+        path: r"/tmp/Work\Repo".to_owned(),
+    };
+    let posix_backslash_lower = NavRepositoryLocation::Local {
+        path: r"/tmp/work\repo".to_owned(),
+    };
+    assert!(!posix_backslash_upper.matches_canonical(&posix_backslash_lower));
+
     let remote_upper = NavRepositoryLocation::Remote {
         host: "srv".to_owned(),
         path: "/srv/Repo".to_owned(),
@@ -731,6 +772,35 @@ fn nav_location_and_worktree_destination_apply_windows_path_equivalence() {
     assert!(unc_a.matches_canonical(&unc_b));
     assert!(unc_a.matches_canonical(&unc_verbatim));
 
+    // Windows NTFS 区分 NFC 与 NFD，同规范形态下的大小写变体在 `PartialEq`、`Hash` 与 `matches_canonical` 上一致。
+    let win_nfc = NavRepositoryLocation::Local {
+        path: "C:\\Users\\Caf\u{00e9}\\Repo".to_owned(),
+    };
+    let win_nfc_upper = NavRepositoryLocation::Local {
+        path: "c:/users/CAF\u{00c9}/repo/".to_owned(),
+    };
+    let win_nfd = NavRepositoryLocation::Local {
+        path: "c:/users/CAFE\u{0301}/repo/".to_owned(),
+    };
+
+    assert_eq!(win_nfc, win_nfc_upper);
+    assert_eq!(hash_of(&win_nfc), hash_of(&win_nfc_upper));
+    assert!(win_nfc.matches_canonical(&win_nfc_upper));
+    assert_ne!(win_nfc, win_nfd);
+    assert!(!win_nfc.matches_canonical(&win_nfd));
+
+    // 非 POSIX 反斜杠路径统一按 Windows 形态判等与哈希。
+    let win_rel_a = NavRepositoryLocation::Local {
+        path: r"\Work\Repo".to_owned(),
+    };
+    let win_rel_b = NavRepositoryLocation::Local {
+        path: r"\work\repo\".to_owned(),
+    };
+
+    assert_eq!(win_rel_a, win_rel_b);
+    assert_eq!(hash_of(&win_rel_a), hash_of(&win_rel_b));
+    assert!(win_rel_a.matches_canonical(&win_rel_b));
+
     // POSIX 本机路径与远端路径在 `PartialEq` 中保持精确大小写区分。
     let posix_upper = NavRepositoryLocation::Local {
         path: "/tmp/Work/Repo".to_owned(),
@@ -775,6 +845,23 @@ fn nav_location_and_worktree_destination_apply_windows_path_equivalence() {
         path: "/tmp/wt-1".to_owned(),
     };
     assert_ne!(wt_posix_upper, wt_posix_lower);
+
+    let wt_posix_nfc = NavRepositoryDestination::Worktree {
+        path: "/tmp/wt-\u{00e9}".to_owned(),
+    };
+    let wt_posix_nfd = NavRepositoryDestination::Worktree {
+        path: "/tmp/wt-e\u{0301}".to_owned(),
+    };
+    assert!(wt_posix_nfc.matches_canonical(&wt_posix_nfd));
+
+    let wt_win_nfc = NavRepositoryDestination::Worktree {
+        path: "C:\\Users\\Caf\u{00e9}\\wt".to_owned(),
+    };
+    let wt_win_nfd = NavRepositoryDestination::Worktree {
+        path: "c:/users/CAFE\u{0301}/wt/".to_owned(),
+    };
+    assert_ne!(wt_win_nfc, wt_win_nfd);
+    assert!(!wt_win_nfc.matches_canonical(&wt_win_nfd));
 
     // `NavigationHistory` 对等价 Windows 仓库与工作树视图必须自动相邻去重。
     let mut history = NavigationHistory::new();

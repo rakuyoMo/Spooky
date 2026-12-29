@@ -200,15 +200,106 @@ fn wire_repository_location_formats_and_equality() {
     );
     assert_eq!(remote.name(), r"company:Repo\name");
 
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_default = |loc: &EngineRepositoryLocation| -> u64 {
+        let mut hasher = DefaultHasher::new();
+        loc.hash(&mut hasher);
+        hasher.finish()
+    };
+
     // NFC 规范等价与散列一致性、远端 UTF-8 字节隔离。
     let composed = EngineRepositoryLocation::local("/srv/caf\u{e9}");
     let decomposed = EngineRepositoryLocation::local("/srv/cafe\u{301}");
     assert_eq!(composed, decomposed);
+    assert_eq!(hash_default(&composed), hash_default(&decomposed));
 
     let mut set = std::collections::HashSet::new();
     set.insert(composed.clone());
     assert!(set.contains(&decomposed));
     assert!(!composed.matches(&decomposed, LocalPathEquivalence::Utf8));
+
+    // 含反斜杠的 POSIX 路径保持区分大小写，不按 Windows 路径折叠。
+    let posix_backslash_upper = EngineRepositoryLocation::local(r"/tmp/Work\Repo");
+    let posix_backslash_lower = EngineRepositoryLocation::local(r"/tmp/work\repo");
+    assert_ne!(posix_backslash_upper, posix_backslash_lower);
+
+    // Windows 路径形态在默认判等与散列上跨平台按大小写不敏感与斜杠归一收敛。
+    let win_backslash = EngineRepositoryLocation::local(r"C:\Work\Repo");
+    let win_forward = EngineRepositoryLocation::local("c:/work/repo/");
+    let win_verbatim = EngineRepositoryLocation::local(r"\\?\C:\WORK\REPO\");
+    assert_eq!(win_backslash, win_forward);
+    assert_eq!(win_backslash, win_verbatim);
+    assert_eq!(hash_default(&win_backslash), hash_default(&win_forward));
+    assert_eq!(hash_default(&win_backslash), hash_default(&win_verbatim));
+
+    let win_unc_a = EngineRepositoryLocation::local(r"\\Server\Share\Repo\");
+    let win_unc_b = EngineRepositoryLocation::local("//server/share/repo");
+    assert_eq!(win_unc_a, win_unc_b);
+    assert_eq!(hash_default(&win_unc_a), hash_default(&win_unc_b));
+
+    let win_relative_backslash_a = EngineRepositoryLocation::local(r"\Work\Repo");
+    let win_relative_backslash_b = EngineRepositoryLocation::local(r"\work\repo\");
+    assert_eq!(win_relative_backslash_a, win_relative_backslash_b);
+    assert_eq!(
+        hash_default(&win_relative_backslash_a),
+        hash_default(&win_relative_backslash_b)
+    );
+
+    // Windows 路径形态按 NTFS 语义区分 NFC 与 NFD，同规范形态下的大小写变体等价且散列一致。
+    let win_nfc = EngineRepositoryLocation::local("C:\\Users\\Caf\u{00e9}\\Repo");
+    let win_nfc_upper = EngineRepositoryLocation::local("c:/users/CAF\u{00c9}/repo/");
+    let win_nfd_mixed = EngineRepositoryLocation::local("c:/users/CAFE\u{0301}/repo/");
+    let win_nfd_same_case = EngineRepositoryLocation::local("C:\\Users\\Cafe\u{0301}\\Repo");
+    assert_eq!(win_nfc, win_nfc_upper);
+    assert_eq!(hash_default(&win_nfc), hash_default(&win_nfc_upper));
+    assert_ne!(win_nfc, win_nfd_mixed);
+    assert_ne!(win_nfc, win_nfd_same_case);
+
+    // 跨路径形态不相等。
+    assert_ne!(
+        win_backslash,
+        EngineRepositoryLocation::local("/c:/work/repo")
+    );
+
+    // 校验 `for_repository_path` 按路径形态分派等价规则。
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("/srv/caf\u{e9}"),
+        LocalPathEquivalence::CanonicalUnicode
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"/tmp/Work\Repo"),
+        LocalPathEquivalence::CanonicalUnicode
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"C:\Work\Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("c:/work/repo/"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"\\server\share\repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("//server/share/repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"\\?\C:\Work\Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("//?/C:/Work/Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"\Work\Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
 
     assert!(EngineRepositoryLocation::local("C:/Repo").matches(
         &EngineRepositoryLocation::local("c:/repo"),

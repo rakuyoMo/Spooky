@@ -2,13 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::navigation::NavRepositoryLocation;
 use crate::references::metadata::BranchMetadata;
 use crate::references::snapshot::{BranchCondition, ReferenceSnapshot, RepositoryReference};
 
 use super::ports::{DictionaryUpdateStatus, PersistencePort};
 use super::settings::EngineSettingsKey;
-use super::wire::{EngineRepositoryLocation, windows_path_equivalence_key};
+use super::wire::{
+    EngineRepositoryLocation, is_windows_repository_path, windows_path_equivalence_key,
+};
 
 /// 分支自动归档检查与归档建议规则引擎。
 pub struct BranchArchivingEngine;
@@ -399,24 +400,6 @@ impl RemoteFetchTimesEngine {
             .cloned()
             .collect()
     }
-}
-
-/// 判断本机路径字符串是否属于 Windows 路径形态（盘符、UNC、逐字前缀或非 POSIX 含反斜杠路径）。
-pub(crate) fn is_windows_repository_path(path: &str) -> bool {
-    if NavRepositoryLocation::has_drive_root(path) || NavRepositoryLocation::is_unc_path(path) {
-        return true;
-    }
-
-    if path.starts_with("//")
-        && path
-            .as_bytes()
-            .get(2)
-            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
-    {
-        return true;
-    }
-
-    !path.starts_with('/') && path.contains('\\')
 }
 
 /// 判断仓库位置是否为 Windows 路径形态的本机仓库。

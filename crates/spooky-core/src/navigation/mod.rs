@@ -7,7 +7,9 @@ use std::hash::{Hash, Hasher};
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::engine::wire::{LocalPathEquivalence, windows_path_equivalence_key};
+use crate::engine::wire::{
+    LocalPathEquivalence, is_windows_repository_path, windows_path_equivalence_key,
+};
 use crate::ssh::is_connectable_host_alias;
 
 /// 扁平解析后的查询参数键值借用对，避免无百分号转义时的堆分配。
@@ -166,20 +168,20 @@ impl NavRepositoryLocation {
         }
     }
 
-    /// 按平台与路径形态语义比较两个位置是否指向同一仓库：
-    /// Windows 盘符 / UNC / 逐字本机路径跨平台统一按大小写不敏感与斜杠归一比较；
-    /// 非 Windows 本机路径在非 Windows 宿主下按 NFC 规范等价；远端始终按精确 UTF-8 字节比较。
+    /// 按路径形态语义比较两个位置是否指向同一仓库：
+    /// Windows 盘符、UNC、逐字前缀或非 POSIX 反斜杠本机路径跨平台统一按大小写不敏感与斜杠归一比较；
+    /// 其余 POSIX 本机路径跨平台统一按 NFC 规范等价比较；远端始终按精确 UTF-8 字节比较。
     pub fn matches_canonical(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Local { path: left }, Self::Local { path: right })
-                if is_windows_local_path_form(left) || is_windows_local_path_form(right) =>
+                if is_windows_repository_path(left) || is_windows_repository_path(right) =>
             {
-                is_windows_local_path_form(left)
-                    && is_windows_local_path_form(right)
+                is_windows_repository_path(left)
+                    && is_windows_repository_path(right)
                     && windows_path_equivalence_key(left) == windows_path_equivalence_key(right)
             }
 
-            _ => self.matches_with(other, LocalPathEquivalence::location_default()),
+            _ => self.matches_with(other, LocalPathEquivalence::CanonicalUnicode),
         }
     }
 }
@@ -598,9 +600,9 @@ impl NavRepositoryDestination {
             }
 
             (Self::Worktree { path: left }, Self::Worktree { path: right }) => {
-                if is_windows_local_path_form(left) || is_windows_local_path_form(right) {
-                    is_windows_local_path_form(left)
-                        && is_windows_local_path_form(right)
+                if is_windows_repository_path(left) || is_windows_repository_path(right) {
+                    is_windows_repository_path(left)
+                        && is_windows_repository_path(right)
                         && windows_path_equivalence_key(left) == windows_path_equivalence_key(right)
                 } else {
                     canonical_unicode_eq(left, right)
@@ -1658,24 +1660,11 @@ const fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// 判断本机或工作树路径是否属于 Windows 盘符、UNC 或逐字路径形态。
-fn is_windows_local_path_form(path: &str) -> bool {
-    if NavRepositoryLocation::has_drive_root(path) || NavRepositoryLocation::is_unc_path(path) {
-        return true;
-    }
-
-    path.starts_with("//")
-        && path
-            .as_bytes()
-            .get(2)
-            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
-}
-
 /// 按路径形态比较两个导航本机或工作树路径：Windows 形态走规范等价键，POSIX 形态保持精确字节区分。
 fn nav_local_paths_equal(left: &str, right: &str) -> bool {
     match (
-        is_windows_local_path_form(left),
-        is_windows_local_path_form(right),
+        is_windows_repository_path(left),
+        is_windows_repository_path(right),
     ) {
         (true, true) => windows_path_equivalence_key(left) == windows_path_equivalence_key(right),
         (false, false) => left == right,
@@ -1685,7 +1674,7 @@ fn nav_local_paths_equal(left: &str, right: &str) -> bool {
 
 /// 向哈希器写入与 `nav_local_paths_equal` 严格一致的散列输入。
 fn hash_nav_local_path<H: Hasher>(path: &str, state: &mut H) {
-    if is_windows_local_path_form(path) {
+    if is_windows_repository_path(path) {
         1u8.hash(state);
         windows_path_equivalence_key(path).hash(state);
     } else {
