@@ -846,6 +846,38 @@ impl ChannelInner {
         }
     }
 
+    /// 在 `writer_task` 确认退出（含超时中止）后，收尾因写管道卡死仍滞留在状态表中的 `Writing` 请求。
+    fn finish_aborted_writing_requests(&self) {
+        let remaining = {
+            let mut guard = lock_mutex(&self.state);
+
+            if guard.requests.is_empty() {
+                return;
+            }
+
+            let was_ready = guard.is_ready;
+            let diagnostic = guard.diagnostic.clone();
+
+            guard
+                .requests
+                .drain()
+                .map(|(_, entry)| {
+                    entry.stdin_credit.close();
+                    let event = if was_ready {
+                        ChannelEvent::Disconnected(diagnostic.clone())
+                    } else {
+                        ChannelEvent::NotExecuted
+                    };
+                    (entry.events, event)
+                })
+                .collect::<Vec<_>>()
+        };
+
+        for (tx, event) in remaining {
+            let _ = tx.send(event);
+        }
+    }
+
     /// 分配下一个非零请求 / 探测 / 取消标识。
     fn allocate_identifier(guard: &mut ChannelState) -> u32 {
         loop {
@@ -1716,6 +1748,12 @@ impl SshChannel {
     #[cfg(all(test, unix))]
     pub(crate) fn active_request_count(&self) -> usize {
         lock_mutex(&self.inner.state).requests.len()
+    }
+
+    /// 返回进程回收任务是否已完整执行到终点（未因 panic 提前退出）。
+    #[cfg(all(test, unix))]
+    pub(crate) fn is_reaped(&self) -> bool {
+        *self.inner.reaped_rx.borrow()
     }
 
     /// 获取写任务暂停锁，确定性地将后续 `ExecStart` 请求停留在 `Queued` 阶段。
@@ -2830,8 +2868,8 @@ async fn process_reaper_task(
     mut child: Child,
     mut platform_handle: PlatformProcessHandle,
     writer_handle: JoinHandle<()>,
-    mut stdout_handle: JoinHandle<()>,
-    mut stderr_handle: JoinHandle<()>,
+    stdout_handle: JoinHandle<()>,
+    stderr_handle: JoinHandle<()>,
     reaped_tx: watch::Sender<bool>,
 ) {
     let mut child_status: Option<std::io::Result<std::process::ExitStatus>> = None;
@@ -2849,28 +2887,33 @@ async fn process_reaper_task(
         }
     }
 
+    // 主动关闭或强杀先唤醒了 `writer_task` 关管，子进程可能抢在 `terminate_notify` 前退出；
+    // 此时仍须按主动终止语义回收同组后代、采用短排空超时并标记前导已取消。
+    let (explicit_terminate, grace) = {
+        let guard = lock_mutex(&inner.state);
+        let grace = if guard.force_kill {
+            Duration::ZERO
+        } else {
+            inner.cancellation_grace
+        };
+        (guard.by_owner || guard.force_kill, grace)
+    };
+
+    if explicit_terminate {
+        terminated = true;
+    }
+
     if terminated {
-        let (force_kill, grace) = {
-            let guard = lock_mutex(&inner.state);
-            let grace = if guard.force_kill {
-                Duration::ZERO
-            } else {
-                inner.cancellation_grace
-            };
-            (guard.force_kill, grace)
+        let pending_child = if child_status.is_none() {
+            Some(&mut child)
+        } else {
+            None
         };
 
-        let _ = force_kill;
-        platform_handle
-            .terminate_tree(Some(&mut child), grace)
-            .await;
+        platform_handle.terminate_tree(pending_child, grace).await;
     } else {
         platform_handle.disarm();
     }
-
-    let drain_readers = async {
-        let _ = tokio::join!(&mut stdout_handle, &mut stderr_handle);
-    };
 
     let drain_timeout = if terminated {
         REAP_DRAIN_TIMEOUT
@@ -2878,11 +2921,7 @@ async fn process_reaper_task(
         NORMAL_DRAIN_TIMEOUT
     };
 
-    if timeout(drain_timeout, drain_readers).await.is_err() {
-        stdout_handle.abort();
-        stderr_handle.abort();
-        let _ = tokio::join!(stdout_handle, stderr_handle);
-    }
+    drain_task_handles(Some(stdout_handle), Some(stderr_handle), drain_timeout).await;
 
     if let Some(preamble) = &inner.preamble {
         let by_owner = lock_mutex(&inner.state).by_owner;
@@ -2897,8 +2936,61 @@ async fn process_reaper_task(
     }
 
     inner.shutdown();
-    let _ = timeout(REAP_DRAIN_TIMEOUT, writer_handle).await;
+    drain_task_handles(Some(writer_handle), None, REAP_DRAIN_TIMEOUT).await;
+    inner.finish_aborted_writing_requests();
     let _ = reaped_tx.send(true);
+}
+
+/// 并发排空最多两个后台 I/O 任务，超时后仅中止并回收尚未完成的任务。
+///
+/// 任一 `JoinHandle` 完成后立即置为 `None`，防止超时分支重复 poll 已完成句柄触发 Tokio panic。
+pub(super) async fn drain_task_handles(
+    mut first_handle: Option<JoinHandle<()>>,
+    mut second_handle: Option<JoinHandle<()>>,
+    drain_timeout: Duration,
+) {
+    let drain_tasks = async {
+        let wait_first = async {
+            if let Some(handle) = first_handle.as_mut() {
+                let _ = handle.await;
+                first_handle = None;
+            }
+        };
+
+        let wait_second = async {
+            if let Some(handle) = second_handle.as_mut() {
+                let _ = handle.await;
+                second_handle = None;
+            }
+        };
+
+        tokio::join!(wait_first, wait_second);
+    };
+
+    if timeout(drain_timeout, drain_tasks).await.is_err() {
+        // 先并发发出中止信号，再等待仍未结束的任务退出，避免串行等待放大回收耗时。
+        if let Some(handle) = first_handle.as_ref() {
+            handle.abort();
+        }
+
+        if let Some(handle) = second_handle.as_ref() {
+            handle.abort();
+        }
+
+        let wait_first = async {
+            if let Some(handle) = first_handle {
+                let _ = handle.await;
+            }
+        };
+
+        let wait_second = async {
+            if let Some(handle) = second_handle {
+                let _ = handle.await;
+            }
+        };
+
+        tokio::join!(wait_first, wait_second);
+    }
 }
 
 /// 平台进程生命周期守卫封装，复用 `crate::process::{unix, windows}` 隔离并清理整棵进程树。

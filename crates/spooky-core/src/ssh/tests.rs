@@ -1,10 +1,13 @@
 //! `ssh::channel` 与 `ssh::connection` 的纯规则单元测试与基于真实 `spooky-remote.pl` 的端到端集成测试。
 
 use super::SshOutputCompression;
-use super::channel::compresses_output;
+use super::channel::{compresses_output, drain_task_handles};
 use super::connection::{
     format_grace_secs, generate_uuid_v4, is_git_read_only, parse_session_output,
 };
+use crate::runtime::runtime;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[test]
@@ -128,6 +131,126 @@ fn compression_policy_respects_capability_and_rtt_threshold() {
         true,
         SshOutputCompression::Automatic
     ));
+}
+
+#[test]
+fn drain_task_handles_never_repolls_completed_handle_on_timeout() {
+    /// 记录被中止任务是否已被析构释放的守卫。
+    struct DropFlag {
+        /// 析构时置为 `true` 的标志位。
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::Release);
+        }
+    }
+
+    /// 派生一个立即完成的任务，并确保 Tokio 任务头已置位 `COMPLETE` 后再返回。
+    async fn spawn_finished() -> tokio::task::JoinHandle<()> {
+        let handle = tokio::spawn(async {});
+
+        while !handle.is_finished() {
+            tokio::task::yield_now().await;
+        }
+
+        handle
+    }
+
+    /// 派生一个预先中止的任务，并确保 `is_finished()` 为 `true`（覆盖 `Err(JoinError)` 分支）。
+    async fn spawn_aborted() -> tokio::task::JoinHandle<()> {
+        let handle = tokio::spawn(async {
+            std::future::pending::<()>().await;
+        });
+
+        handle.abort();
+
+        while !handle.is_finished() {
+            tokio::task::yield_now().await;
+        }
+
+        handle
+    }
+
+    /// 派生一个永久挂起的任务，返回句柄与用于验证其被中止并回收的析构标志。
+    async fn spawn_pending() -> (tokio::task::JoinHandle<()>, Arc<AtomicBool>) {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let started_signal = Arc::clone(&started);
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = DropFlag {
+            dropped: Arc::clone(&dropped),
+        };
+
+        let handle = tokio::spawn(async move {
+            let _guard = guard;
+            started_signal.notify_one();
+            std::future::pending::<()>().await;
+        });
+
+        // 等待挂起任务至少执行到 `pending().await`，确保析构守卫已进入任务状态机。
+        started.notified().await;
+
+        (handle, dropped)
+    }
+
+    runtime().block_on(async {
+        // 1. stdout 已完成、stderr 阻塞至超时：仅中止并回收 stderr，绝不重复 poll stdout。
+        let stdout_done = spawn_finished().await;
+        let (stderr_pending, stderr_dropped) = spawn_pending().await;
+
+        drain_task_handles(Some(stdout_done), Some(stderr_pending), Duration::ZERO).await;
+
+        assert!(
+            stderr_dropped.load(Ordering::Acquire),
+            "pending stderr task must be aborted and awaited on timeout"
+        );
+
+        // 2. stderr 已完成、stdout 阻塞至超时：对称场景，仅中止并回收 stdout。
+        let (stdout_pending, stdout_dropped) = spawn_pending().await;
+        let stderr_done = spawn_finished().await;
+
+        drain_task_handles(Some(stdout_pending), Some(stderr_done), Duration::ZERO).await;
+
+        assert!(
+            stdout_dropped.load(Ordering::Acquire),
+            "pending stdout task must be aborted and awaited on timeout"
+        );
+
+        // 3. 两路均阻塞至超时：两路均应被并发中止并回收。
+        let (stdout_pending, stdout_dropped) = spawn_pending().await;
+        let (stderr_pending, stderr_dropped) = spawn_pending().await;
+
+        drain_task_handles(Some(stdout_pending), Some(stderr_pending), Duration::ZERO).await;
+
+        assert!(stdout_dropped.load(Ordering::Acquire));
+        assert!(stderr_dropped.load(Ordering::Acquire));
+
+        // 4. 两路均已完成：直接排空返回。
+        let stdout_done = spawn_finished().await;
+        let stderr_done = spawn_finished().await;
+
+        drain_task_handles(Some(stdout_done), Some(stderr_done), Duration::ZERO).await;
+
+        // 5. 其中一路已完成但返回 JoinError（预中止），另一路挂起：同样不可重复 poll。
+        let stdout_aborted = spawn_aborted().await;
+        let (stderr_pending, stderr_dropped) = spawn_pending().await;
+
+        drain_task_handles(Some(stdout_aborted), Some(stderr_pending), Duration::ZERO).await;
+
+        assert!(stderr_dropped.load(Ordering::Acquire));
+
+        // 6. 单句柄与空句柄边界（None + Some / Some + None / None + None）。
+        let (stderr_pending, stderr_dropped) = spawn_pending().await;
+        drain_task_handles(None, Some(stderr_pending), Duration::ZERO).await;
+        assert!(stderr_dropped.load(Ordering::Acquire));
+
+        let (stdout_pending, stdout_dropped) = spawn_pending().await;
+        drain_task_handles(Some(stdout_pending), None, Duration::ZERO).await;
+        assert!(stdout_dropped.load(Ordering::Acquire));
+
+        drain_task_handles(None, None, Duration::ZERO).await;
+    });
 }
 
 #[cfg(all(test, unix))]
@@ -3020,6 +3143,296 @@ close $fifo;
             );
 
             rt.close_all().await;
+        });
+    }
+
+    #[test]
+    fn e2e_reaper_drain_timeout_with_one_pipe_held_open_completes_shutdown() {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::sync::atomic::AtomicBool;
+
+        /// 测试退出或断言失败时强杀脱离进程组的管道占用孙进程，避免遗留孤儿进程。
+        struct HolderProcessGuard {
+            /// 记录脱离会话孙进程 PID 的文件路径。
+            pid_file: PathBuf,
+        }
+
+        impl Drop for HolderProcessGuard {
+            fn drop(&mut self) {
+                if let Ok(text) = std::fs::read_to_string(&self.pid_file)
+                    && let Ok(pid) = text.trim().parse::<libc::pid_t>()
+                    && pid > 0
+                {
+                    // 仅向测试自身派生的独立会话孙进程发送 SIGKILL，确保测试结束无残留进程。
+                    unsafe {
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
+
+        runtime().block_on(async {
+            for held_stream in ["stderr", "stdout"] {
+                let root = TempDirGuard::new("spooky-reaper-drain-timeout");
+                let script_path = root.path.join("fake-ssh-hold-one-pipe");
+                let release_fifo = root.path.join("release.fifo");
+                let pid_file = root.path.join("holder.pid");
+
+                let fifo_cstr = std::ffi::CString::new(release_fifo.to_string_lossy().as_bytes())
+                    .expect("fifo cstring");
+                assert_eq!(unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) }, 0);
+
+                // 声明在 `root` 之后，确保先读取 pid_file 清理孙进程再删除临时目录。
+                let _holder_guard = HolderProcessGuard {
+                    pid_file: pid_file.clone(),
+                };
+
+                // 模拟 ControlMaster 等脱离会话的后台子进程仅占用其中一路管道（stderr 或 stdout），
+                // 使主 SSH 进程被终止后另一路管道先到达 EOF，而占用路阻塞至 REAP_DRAIN_TIMEOUT 超时。
+                write_executable_script(
+                    &script_path,
+                    r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use POSIX qw(setsid);
+binmode STDIN;
+binmode STDOUT;
+binmode STDERR;
+
+my ($release_fifo, $held_stream, $pid_file) = @ARGV;
+
+pipe(my $sync_r, my $sync_w) or die "pipe: $!";
+my $pid = fork();
+die "fork: $!" unless defined $pid;
+
+if ($pid == 0) {
+    close($sync_r);
+    setsid() or die "setsid: $!";
+    open(STDIN, '<', '/dev/null');
+
+    if ($held_stream eq 'stderr') {
+        open(STDOUT, '>', '/dev/null');
+    } else {
+        open(STDERR, '>', '/dev/null');
+    }
+
+    open(my $pf, '>', $pid_file) or die "pid_file: $!";
+    print $pf "$$\n";
+    close($pf);
+
+    print $sync_w "OK\n";
+    close($sync_w);
+
+    open(my $rf, '<', $release_fifo) or exit 0;
+    my $buf;
+    sysread($rf, $buf, 1);
+    close($rf);
+    exit 0;
+}
+
+close($sync_w);
+my $ack = <$sync_r>;
+close($sync_r);
+
+# 发送 v3 READY (type=0, id=3, capabilities=0)
+syswrite(STDOUT, pack("NCNC", 6, 0, 3, 0));
+
+# 阻塞等待信号，确保主进程严格由通道回收终止而非提前随 STDIN EOF 退出。
+select(undef, undef, undef, undef);
+"#,
+                );
+
+                let disconnected = Arc::new(AtomicBool::new(false));
+                let disconnected_flag = Arc::clone(&disconnected);
+
+                let channel = SshChannel::spawn(SshChannelSpawn {
+                    executable: script_path.to_string_lossy().into_owned(),
+                    arguments: vec![
+                        release_fifo.to_string_lossy().into_owned(),
+                        held_stream.to_owned(),
+                        pid_file.to_string_lossy().into_owned(),
+                    ],
+                    environment: ProcessEnvironment::default(),
+                    initial_raw_stdin: None,
+                    has_preamble: false,
+                    preamble_arguments: Vec::new(),
+                    callback_core: None,
+                    readiness_timeout: Duration::from_secs(5),
+                    cancellation_grace: Duration::from_millis(50),
+                    on_disconnect: Some(Arc::new(move || {
+                        disconnected_flag.store(true, Ordering::Release);
+                    })),
+                });
+
+                assert!(
+                    channel.wait_until_ready().await,
+                    "channel should become ready before interrupt (held_stream={held_stream})"
+                );
+
+                // 强杀主进程：未占用的一路管道立即 EOF 完成，占用路阻塞至排空超时，
+                // 回收任务绝不能因重复 poll 已完成的 JoinHandle 而 panic。
+                channel.interrupt().await;
+
+                assert!(
+                    channel.is_closed(),
+                    "channel must complete shutdown without reaper panic (held_stream={held_stream})"
+                );
+                assert!(
+                    channel.is_reaped(),
+                    "reaper task must finish without panicking (held_stream={held_stream})"
+                );
+                assert!(
+                    disconnected.load(Ordering::Acquire),
+                    "on_disconnect must fire after reaper drain timeout (held_stream={held_stream})"
+                );
+            }
+
+            // 持有者主动 close_and_wait() 且带前导阶段时（同时覆盖信号终止与 STDIN EOF 抢先退出两种时序），
+            // 均不能因一路管道超时导致回收 panic、前导永久挂起或误判为正常退出。
+            for exit_on_stdin_eof in [false, true] {
+                let root = TempDirGuard::new("spooky-reaper-drain-preamble");
+                let script_path = root.path.join("fake-ssh-preamble-hold-stderr");
+                let release_fifo = root.path.join("release.fifo");
+                let pid_file = root.path.join("holder.pid");
+                let ready_fifo = root.path.join("ready.fifo");
+
+                for path in [&release_fifo, &ready_fifo] {
+                    let cstr = std::ffi::CString::new(path.to_string_lossy().as_bytes())
+                        .expect("fifo cstring");
+                    assert_eq!(unsafe { libc::mkfifo(cstr.as_ptr(), 0o600) }, 0);
+                }
+
+                let _holder_guard = HolderProcessGuard {
+                    pid_file: pid_file.clone(),
+                };
+
+                let wait_stmt = if exit_on_stdin_eof {
+                    "while (sysread(STDIN, my $buf, 1024)) {}"
+                } else {
+                    "select(undef, undef, undef, undef);"
+                };
+
+                write_executable_script(
+                    &script_path,
+                    &format!(
+                        r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use POSIX qw(setsid);
+binmode STDIN;
+binmode STDOUT;
+binmode STDERR;
+
+my ($release_fifo, $ready_fifo, $pid_file) = @ARGV;
+
+pipe(my $sync_r, my $sync_w) or die "pipe: $!";
+my $pid = fork();
+die "fork: $!" unless defined $pid;
+
+if ($pid == 0) {{
+    close($sync_r);
+    setsid() or die "setsid: $!";
+    open(STDIN, '<', '/dev/null');
+    open(STDOUT, '>', '/dev/null');
+
+    open(my $pf, '>', $pid_file) or die "pid_file: $!";
+    print $pf "$$\n";
+    close($pf);
+
+    print $sync_w "OK\n";
+    close($sync_w);
+
+    open(my $rf, '<', $release_fifo) or exit 0;
+    my $buf;
+    sysread($rf, $buf, 1);
+    close($rf);
+    exit 0;
+}}
+
+close($sync_w);
+my $ack = <$sync_r>;
+close($sync_r);
+
+# 向测试端发出就绪信号，保证孙进程已占住 stderr 且父进程处于前导未完成阶段。
+open(my $wf, '>', $ready_fifo) or die "ready_fifo: $!";
+print $wf "READY\n";
+close($wf);
+
+{wait_stmt}
+"#
+                    ),
+                );
+
+                let disconnected = Arc::new(AtomicBool::new(false));
+                let disconnected_flag = Arc::clone(&disconnected);
+
+                let channel = SshChannel::spawn(SshChannelSpawn {
+                    executable: script_path.to_string_lossy().into_owned(),
+                    arguments: vec![
+                        release_fifo.to_string_lossy().into_owned(),
+                        ready_fifo.to_string_lossy().into_owned(),
+                        pid_file.to_string_lossy().into_owned(),
+                    ],
+                    environment: ProcessEnvironment::default(),
+                    initial_raw_stdin: None,
+                    has_preamble: true,
+                    preamble_arguments: vec!["health".to_owned()],
+                    callback_core: None,
+                    readiness_timeout: Duration::from_secs(5),
+                    cancellation_grace: Duration::from_millis(50),
+                    on_disconnect: Some(Arc::new(move || {
+                        disconnected_flag.store(true, Ordering::Release);
+                    })),
+                });
+
+                // 确定性等待脚本完成孙进程派生与 stderr 占用；若通道提前异常关闭则立即失败不挂起。
+                let ready_fifo_read = ready_fifo.clone();
+                let mut ready_task =
+                    tokio::task::spawn_blocking(move || std::fs::read_to_string(ready_fifo_read));
+
+                tokio::select! {
+                    res = &mut ready_task => {
+                        let marker = res.expect("ready fifo join").expect("ready fifo read");
+                        assert_eq!(marker.trim(), "READY");
+                    }
+
+                    ready = channel.wait_until_ready() => {
+                        // 循环以非阻塞写打开 FIFO，直到阻塞读线程解除并返回，避免 `ENXIO` 竞态卡死。
+                        while !ready_task.is_finished() {
+                            let _ = std::fs::OpenOptions::new()
+                                .write(true)
+                                .custom_flags(libc::O_NONBLOCK)
+                                .open(&ready_fifo);
+                            tokio::task::yield_now().await;
+                        }
+
+                        let _ = ready_task.await;
+                        panic!(
+                            "channel ended before ready_fifo marker \
+                             (ready={ready}, exit_on_stdin_eof={exit_on_stdin_eof})"
+                        );
+                    }
+                }
+
+                channel.close_and_wait().await;
+
+                assert!(channel.is_closed());
+                assert!(
+                    channel.is_reaped(),
+                    "owner close_and_wait must complete reaper task without panic \
+                     (exit_on_stdin_eof={exit_on_stdin_eof})"
+                );
+                assert!(
+                    !disconnected.load(Ordering::Acquire),
+                    "owner close must not trigger on_disconnect \
+                     (exit_on_stdin_eof={exit_on_stdin_eof})"
+                );
+                assert!(
+                    matches!(channel.preamble_result().await, Err(ChannelError::Cancelled(_))),
+                    "preamble waiter must resolve with Cancelled after owner close \
+                     (exit_on_stdin_eof={exit_on_stdin_eof})"
+                );
+            }
         });
     }
 }
