@@ -194,6 +194,11 @@ for file in "${changed_files[@]}"; do
             run_windows=true
             has_source_code=true
             ;;
+        crates/spooky-windows/*)
+            run_rust_lint=true
+            run_windows=true
+            has_source_code=true
+            ;;
         crates/* | Cargo.toml | Cargo.lock)
             run_rust_lint=true
             run_rust_test=true

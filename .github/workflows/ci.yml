@@ -504,8 +504,8 @@ jobs:
 
       - name: 检查 Rust Clippy
         shell: bash
-        run: cargo clippy -p spooky-core -p spooky-callback --all-targets -- -D warnings
+        run: cargo clippy -p spooky-core -p spooky-callback -p spooky-windows --all-targets -- -D warnings
 
       - name: 运行 Rust 测试
         shell: bash
-        run: cargo test -p spooky-core -p spooky-callback --lib --bins --tests
+        run: cargo test -p spooky-core -p spooky-callback -p spooky-windows --lib --bins --tests
