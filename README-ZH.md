@@ -29,7 +29,7 @@ Spooky 既能打开本机的 Git 仓库，也能经 SSH 直接操作另一台机
 
 ## 环境要求
 
-Spooky 需要搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac。
+Spooky 需要搭载 Apple 芯片或 Intel 处理器、运行 macOS 15 或更高版本的 Mac。
 
 ### 开发环境
 
@@ -89,11 +89,15 @@ swift build --product SpookyCLI
 open .build/Spooky.app
 ```
 
-发布版 App 使用只含 arm64 的 release 构建，可执行文件去掉了符号表，并做 ad-hoc 签名与校验；同一次构建的调试符号放在它旁边：
+发布版 App 采用分架构独立单架构 release 构建，可执行文件去掉了符号表，并做 ad-hoc 签名与架构校验；同一次构建的调试符号放在它旁边。默认构建本机架构，也可通过 `--arch arm64` / `--arch x86_64` 与 `--output-dir` 分别产出：
 
 ```sh
-# 生成 build/Spooky.app 与 build/Spooky.dSYM
+# 按本机架构生成 build/Spooky.app 与 build/Spooky.dSYM
 mise run bundle
+
+# 分别产出 Apple 芯片与 Intel 架构的独立发布包
+./scripts/bundle/bundle.sh --arch arm64 --output-dir build/arm64
+./scripts/bundle/bundle.sh --arch x86_64 --output-dir build/x86_64
 ```
 
 ## 架构

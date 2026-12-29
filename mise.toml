@@ -1,6 +1,10 @@
 # 应用的构建、测试与打包在 macOS 上统一使用该版本 Rust；官网 CI 运行在 Linux 上，按 os 自动跳过
 [tools]
-rust = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy", targets = "aarch64-apple-darwin", os = ["macos"] }
+rust = { version = "1.100.1",
+  profile = "minimal",
+  components = "rustfmt,clippy",
+  targets = "aarch64-apple-darwin,x86_64-apple-darwin",
+  os = ["macos"] }
 
 [tasks."rust:build"]
 description = "编译 Rust FFI 静态库（debug）并按需更新 Swift 绑定"
@@ -8,7 +12,7 @@ run = "./scripts/rust/build-rust.sh --profile debug"
 
 [tasks."rust:build-release"]
 description = "编译 Rust FFI 静态库（release）并按需更新 Swift 绑定"
-run = "./scripts/rust/build-rust.sh --profile release --arch arm64"
+run = "./scripts/rust/build-rust.sh --profile release"
 
 [tasks."rust:test"]
 description = "运行 Rust workspace 单元测试"
@@ -40,7 +44,7 @@ depends = ["rust:test"]
 run = "swift test"
 
 [tasks.bundle]
-description = "编译 release 版本，打包为 build/Spooky.app 并 ad-hoc 签名"
+description = "按目标架构编译 release 版本（默认当前架构），打包为 Spooky.app 并 ad-hoc 签名"
 run = "./scripts/bundle/bundle.sh"
 
 [tasks."swift:format"]
@@ -59,7 +63,7 @@ description = "为新版本开 release PR，用法：mise run release <版本号
 run = "./scripts/release/release.sh"
 
 [tasks.appcast]
-description = "把 build/Spooky.app 压缩成更新包并生成签名的更新清单，用法：mise run appcast [<上一份更新清单>]"
+description = "按目标架构压缩 Spooky.app 并生成签名更新清单，用法：mise run appcast [-- --arch <架构> --app <路径> --output-dir <目录>] [<旧清单>]"
 run = "./scripts/release/appcast.sh"
 
 # 官网的两个 task 只在运行时使用 Node，不在 [tools] 里声明，编译与测试 App 时不安装 Node

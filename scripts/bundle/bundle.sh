@@ -6,23 +6,159 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
-# 先生成 arm64 release 版 Rust 静态库与 Swift 绑定，再进行 Swift release 构建。
-# 未激活 Rust 工具链（包括仅存在未配置版本的 mise shim）时，改用 mise 的 rust:build-release 任务补齐环境。
-if ! cargo --version >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
-    mise run rust:build-release
+arch="native"
+output_dir="build"
+
+# 解析目标架构与输出目录参数。
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --arch)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "错误：--arch 需要指定 arm64、x86_64 或 native" >&2
+                exit 1
+            fi
+
+            arch="$2"
+            shift 2
+            ;;
+        --output-dir)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "错误：--output-dir 需要指定输出目录" >&2
+                exit 1
+            fi
+
+            output_dir="$2"
+            shift 2
+            ;;
+        *)
+            echo "错误：未知参数 $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$arch" in
+    arm64 | x86_64)
+        ;;
+    native)
+        arch="$(uname -m)"
+        ;;
+    *)
+        echo "错误：不支持的 --arch 值 “${arch}”，请使用 arm64、x86_64 或 native" >&2
+        exit 1
+        ;;
+esac
+
+case "$arch" in
+    arm64)
+        expected_feed_name="appcast.xml"
+        ;;
+    x86_64)
+        expected_feed_name="appcast-x86_64.xml"
+        ;;
+    *)
+        echo "错误：不支持的架构 “${arch}”" >&2
+        exit 1
+        ;;
+esac
+
+if command -v mise >/dev/null 2>&1; then
+    python_cmd=(mise exec -- python3)
 else
-    ./scripts/rust/build-rust.sh --profile release --arch arm64
+    python_cmd=(python3)
 fi
 
-# 发布构建与开发构建使用各自的产物目录，互不覆盖；App 只支持 Apple 芯片，单次并行编译全部 arm64 产物。
-swift build --configuration release --arch arm64 -Xswiftc -Osize -Xlinker -dead_strip
-binary_directory="$(swift build --configuration release --arch arm64 --show-bin-path)"
-app_directory="$project_root/build/Spooky.app"
+# 开始编译前按未折叠路径逐段校验输出目录，拦截非目录文件、悬空符号链接与跨越不存在目录的 “..”。
+output_dir="$("${python_cmd[@]}" - "$output_dir" <<'PY'
+import os
+import sys
+
+raw_path = sys.argv[1]
+
+
+def fail(message: str) -> None:
+    print(f"错误：{message}", file=sys.stderr)
+    sys.exit(1)
+
+
+if not raw_path:
+    fail("输出目录不能为空")
+
+current = "/" if os.path.isabs(raw_path) else os.path.realpath(os.getcwd())
+missing_started = False
+
+for part in raw_path.split("/"):
+    if not part or part == ".":
+        continue
+
+    if part == "..":
+        if missing_started or not os.path.isdir(current):
+            fail(
+                f"输出目录 “{raw_path}” 无效：不得跨越非目录或不存在的目录 “{current}” 使用 “..”"
+            )
+
+        current = os.path.dirname(os.path.realpath(current))
+        continue
+
+    if missing_started:
+        current = os.path.join(current, part)
+        continue
+
+    candidate = os.path.join(current, part)
+
+    if os.path.lexists(candidate):
+        if not os.path.isdir(candidate):
+            fail(f"输出目录 “{raw_path}” 无效：路径 “{candidate}” 已存在且不是目录")
+
+        current = candidate
+    else:
+        current = os.path.join(os.path.realpath(current), part)
+        missing_started = True
+
+print(current if missing_started else os.path.realpath(current))
+PY
+)"
+
+# 先生成对应架构 release 版 Rust 静态库与 Swift 绑定，再进行 Swift release 构建。
+# 未激活 Rust 工具链（包括仅存在未配置版本的 mise shim）时，改用 mise 的 rust:build-release 任务补齐环境。
+if ! cargo --version >/dev/null 2>&1 && command -v mise >/dev/null 2>&1; then
+    mise run rust:build-release -- --arch "$arch"
+else
+    ./scripts/rust/build-rust.sh --profile release --arch "$arch"
+fi
+
+# 发布构建与开发构建使用各自的产物目录，互不覆盖；单次并行编译目标架构的全部 release 产物。
+swift build --configuration release --arch "$arch" -Xswiftc -Osize -Xlinker -dead_strip
+binary_directory="$(swift build --configuration release --arch "$arch" --show-bin-path)"
+
+mkdir -p "$output_dir"
+app_directory="$output_dir/Spooky.app"
 
 # 每次从空目录组装，上一次打包残留的文件不会进入新的 Bundle。
 rm -rf "$app_directory"
 mkdir -p "$app_directory/Contents/MacOS" "$app_directory/Contents/Resources"
 cp Sources/Spooky/Info.plist "$app_directory/Contents/Info.plist"
+
+# 按目标架构写入并回读核验 SUFeedURL，确保在代码签名之前完成元数据对齐。
+feed_url="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app_directory/Contents/Info.plist")"
+
+if [[ "$arch" == "x86_64" ]]; then
+    if [[ "$feed_url" != */* ]]; then
+        echo "错误：Info.plist 的 SUFeedURL 格式无效：“${feed_url}”" >&2
+        exit 1
+    fi
+
+    target_feed_url="${feed_url%/*}/$expected_feed_name"
+    /usr/libexec/PlistBuddy -c "Set :SUFeedURL $target_feed_url" "$app_directory/Contents/Info.plist"
+fi
+
+actual_feed_url="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app_directory/Contents/Info.plist")"
+
+if [[ "$actual_feed_url" != *"/$expected_feed_name" ]]; then
+    echo "错误：Info.plist 的 SUFeedURL 须以 /${expected_feed_name} 结尾，实际为 “${actual_feed_url}”" >&2
+    exit 1
+fi
+
 cp "$binary_directory/Spooky" "$app_directory/Contents/MacOS/Spooky"
 
 mkdir -p "$app_directory/Contents/Helpers"
@@ -37,7 +173,7 @@ strip -u -r "$app_directory/Contents/Helpers/spooky-callback"
 
 # 同一次编译产出的调试符号放在 App 旁边，发布时随 Release 上传，崩溃报告里 Spooky 栈帧的地址靠它还原成函数名；
 # 先删掉上一次的，旧文件不会混进来。
-dsym_directory="$project_root/build/Spooky.dSYM"
+dsym_directory="$output_dir/Spooky.dSYM"
 rm -rf "$dsym_directory"
 ditto "$binary_directory/Spooky.dSYM" "$dsym_directory"
 
@@ -101,15 +237,15 @@ rm -rf \
     "$sparkle_framework/Modules" \
     "$sparkle_framework/Versions/B/Modules"
 
-# Sparkle 的框架同时含 x86_64 与 arm64，其中的程序都只留与 App 相同的 arm64，并剥离局部符号（保留导出符号与 XPC entitlements）。
+# Sparkle 的框架同时含 x86_64 与 arm64，其中的程序都只留与 App 相同的目标架构，并剥离局部符号（保留导出符号与 XPC entitlements）。
 find "$sparkle_framework" -type f -print0 | while IFS= read -r -d '' file; do
-    if lipo "$file" -verify_arch x86_64 2>/dev/null; then
-        lipo "$file" -thin arm64 -output "$file"
+    architectures="$(lipo -archs "$file" 2>/dev/null)" || continue
+
+    if [[ "$architectures" != "$arch" ]]; then
+        lipo "$file" -thin "$arch" -output "$file"
     fi
 
-    if [[ "$(lipo -archs "$file" 2>/dev/null || true)" == "arm64" ]]; then
-        strip -x "$file"
-    fi
+    strip -x "$file"
 done
 
 # 关于窗口的 License 显示 Spooky 的许可证，Acknowledgements 列出 Sparkle（MIT）与 Rust 依赖的许可证；
@@ -134,12 +270,12 @@ codesign --force --sign - --timestamp=none "$app_directory/Contents/Helpers/spoo
 codesign --force --sign - --timestamp=none "$app_directory"
 codesign --verify --strict --deep "$app_directory"
 
-# 发布包只支持 Apple 芯片：包里任何一个程序含有 arm64 以外的架构，打包就失败。
+# 发布包严格保持单架构：包里任何一个程序含有目标架构以外的架构，打包就失败。
 find "$app_directory" -type f -print0 | while IFS= read -r -d '' file; do
     architectures="$(lipo -archs "$file" 2>/dev/null)" || continue
 
-    if [[ "$architectures" != "arm64" ]]; then
-        echo "错误：${file#"$app_directory/"} 含有 ${architectures}，发布包只能含 arm64" >&2
+    if [[ "$architectures" != "$arch" ]]; then
+        echo "错误：${file#"$app_directory/"} 含有 ${architectures}，发布包只能含 ${arch}" >&2
         exit 1
     fi
 done

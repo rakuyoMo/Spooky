@@ -34,7 +34,7 @@ CI（`.github/workflows/ci.yml`）在 `detect` job（`ubuntu-latest`）先根据
 - `rust-lint`（`ubuntu-latest`）：在 `detect` 后执行，从 `mise.toml` 对齐 Rust 工具链并检查 `cargo fmt` 与 `cargo clippy`
 - `swift-lint`（`检查 Swift 代码规范`，Tart 临时 VM 或 `macos-26`）：与 `rust-lint` 并行，以最小 `Generated/` 占位快速运行 `swift package format --lint`（不安装或编译 Rust），失败时提前拦截后续重型任务
 - `test`（`测试`，Tart 临时 VM 或 `xcode-27`）：在 `swift-lint` 通过或跳过后执行（与 `rust-lint` 并行，job 上限 35 min），按需运行 `mise run rust:test` 或 `mise run rust:build`（开启 `CARGO_PROFILE_DEV_DEBUG=false` 省略冗余 Debug 行号表），随后执行 `swift test`（步骤单独限时 30 min）并上传测试事件
-- `bundle`（`打包`，Tart 临时 VM 或 `xcode-27`）：在 `swift-lint` 通过或跳过后与 `test` 并行执行（与 `rust-lint` 并行，job 上限 30 min），在修改 FFI 桥接与辅助包（`crates/spooky-ffi`、`crates/spooky-callback`、`crates/uniffi-bindgen`、`crates/licenses`、`Cargo.toml`、`Cargo.lock`）、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist`、未知路径，或推送到 `main` 且包含 `crates/spooky-core` / `Sources/*.swift` 源码改动时执行 release 打包；单次 CI 最多并发占用 2 台 macOS VM，贴合 Apple Virtualization.framework 单机 2 台 macOS 虚拟机上限
+- `bundle`（`打包`，Tart 临时 VM 或 `xcode-27`）：在 `swift-lint` 通过或跳过后与 `test` 并行执行（与 `rust-lint` 并行，job 上限 45 min），在修改 FFI 桥接与辅助包（`crates/spooky-ffi`、`crates/spooky-callback`、`crates/uniffi-bindgen`、`crates/licenses`、`Cargo.toml`、`Cargo.lock`）、构建脚本、包清单、资源、图标、打包脚本、非纯版本号的 `Info.plist`、未知路径，或推送到 `main` 且包含 `crates/spooky-core` / `Sources/*.swift` 源码改动时串联执行 `arm64` 与 `x86_64` 双架构 release 打包；单次 CI 最多并发占用 2 台 macOS VM，贴合 Apple Virtualization.framework 单机 2 台 macOS 虚拟机上限
 - `windows`（`windows-latest`）：仅依赖 `detect` 与 `rust-lint`（不等 `swift-lint`），通过 `.github/actions/setup-rust` 从 `mise.toml` 同步安装同版本 Rust 工具链并缓存 `target/`，对 `spooky-core`、`spooky-callback` 与 `spooky-windows` 运行 `cargo clippy -p spooky-core -p spooky-callback -p spooky-windows --all-targets -- -D warnings` 与 `cargo test -p spooky-core -p spooky-callback -p spooky-windows --lib --bins --tests`
 
 纯文档或普通非 App 文件的 PR 直接跳过全部重型 job；仅改 `Info.plist` 版本号 / 构建号与 `docs/release-notes/` 更新说明的 release PR，以及合入 `main` 且无源码 / 构建变动的 `push`，会在确认基准提交的 `main` CI 已通过后跳过，未通过时回退全量运行。
@@ -89,7 +89,7 @@ macOS 15 的运行期回归用发布构建，在真机或虚拟机上核对。�
 SPOOKY_SVN_TESTS=1 mise run test --filter RepositorySVN
 ```
 
-默认使用 `/opt/homebrew/bin`，也可分别用 `SPOOKY_SVN_GIT` 指定 Git 程序、用 `SPOOKY_SVN_BIN` 指定 SVN 工具目录。
+默认自动依次查找 `/opt/homebrew/bin` 与 `/usr/local/bin`，也可分别用 `SPOOKY_SVN_GIT` 指定 Git 程序、用 `SPOOKY_SVN_BIN` 指定 SVN 工具目录。
 
 ### 服务器
 

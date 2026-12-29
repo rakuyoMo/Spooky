@@ -7,7 +7,7 @@ Cette page vous accompagne du téléchargement de Spooky à sa première ouvertu
 
 ## Configuration requise {#requirements}
 
-- Un Mac avec puce Apple
+- Un Mac avec puce Apple ou processeur Intel
 - macOS 15 ou ultérieur à partir de Spooky 1.3.0-beta.1. Spooky 1.2.x nécessite macOS 26 ou ultérieur.
 - Git 2.41 ou ultérieur
 
@@ -21,7 +21,7 @@ Le serveur a lui aussi besoin de Git 2.41 ou ultérieur. Spooky s’y connecte v
 
 1. Ouvrez la [page des versions de Spooky](https://github.com/rakuyoMo/Spooky/releases) sur GitHub.
 2. Repérez la version la plus récente compatible avec votre version de macOS. Choisissez une version stable si elle est disponible. Les versions marquées **Pre-release** sont des versions bêta et alpha.
-3. Téléchargez le fichier zip nommé `Spooky-` suivi du numéro de version.
+3. Téléchargez le fichier zip correspondant à la puce de votre Mac : `Spooky-<version>-arm64.zip` pour une puce Apple, ou `Spooky-<version>-x86_64.zip` pour un processeur Intel.
 4. Double-cliquez sur le fichier zip téléchargé pour le décompresser.
 5. Faites glisser Spooky dans votre dossier **Applications**.
 

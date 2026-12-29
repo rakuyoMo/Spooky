@@ -171,10 +171,10 @@ private struct SVNFixture {
     private let fixture: TemporaryRepository
 
     /// 外部 Git 程序，覆盖时可验证最低支持版。
-    private let git = ProcessInfo.processInfo.environment["SPOOKY_SVN_GIT"] ?? "/opt/homebrew/bin/git"
+    private let git = SVNTestTools.gitExecutable
 
     /// SVN 工具所在目录。
-    private let tools = ProcessInfo.processInfo.environment["SPOOKY_SVN_BIN"] ?? "/opt/homebrew/bin"
+    private let tools = SVNTestTools.binDirectory
 
     /// 服务器的本机存储。
     private let server: URL
@@ -309,5 +309,37 @@ private struct SVNFixture {
         process.waitUntilExit()
         try #require(process.terminationStatus == 0)
         return String(decoding: result, as: UTF8.self)
+    }
+}
+
+// MARK: - SVNTestTools
+
+/// SVN 集成与认证测试共用的本机工具路径解析：优先读取环境变量覆盖，否则按 Homebrew 默认目录依次回退。
+enum SVNTestTools {
+    /// Homebrew 在 Apple Silicon 与 Intel macOS 上的默认可执行文件目录。
+    private static let defaultDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
+
+    /// 解析 SVN 工具目录：未设置 `SPOOKY_SVN_BIN` 时，优先 `/opt/homebrew/bin`（若含 `svnadmin`），否则回退 `/usr/local/bin`。
+    static var binDirectory: String {
+        if let override = ProcessInfo.processInfo.environment["SPOOKY_SVN_BIN"] {
+            return override
+        }
+
+        return defaultDirectories.first {
+            FileManager.default.isExecutableFile(atPath: $0 + "/svnadmin")
+        } ?? "/usr/local/bin"
+    }
+
+    /// 解析 Git 可执行文件路径：未设置 `SPOOKY_SVN_GIT` 时，优先 `/opt/homebrew/bin/git`（若存在），否则回退 `/usr/local/bin/git`。
+    static var gitExecutable: String {
+        if let override = ProcessInfo.processInfo.environment["SPOOKY_SVN_GIT"] {
+            return override
+        }
+
+        let directory = defaultDirectories.first {
+            FileManager.default.isExecutableFile(atPath: $0 + "/git")
+        } ?? "/usr/local/bin"
+
+        return directory + "/git"
     }
 }

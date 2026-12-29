@@ -168,4 +168,4 @@ gh release view v<版本号> --json url --jq .url
 
 - PR 已合并，但本次发布未完成
 - 若在构建或创建 Release 前失败：修好失败原因后，再说一次 “发布 `<版本号>`” 即可重发
-- 若 Release 已建好、仅最后替换最新稳定版 `appcast.xml` 失败：按 `docs/releasing.md` 中的说明从刚建好的 Release 取下 `appcast.xml` 并手动换上
+- 若 Release 已建好、仅最后替换最新稳定版更新清单失败：按 `docs/releasing.md` 中的说明从刚建好的 Release 取下 `appcast.xml` 与 `appcast-x86_64.xml` 并手动换上

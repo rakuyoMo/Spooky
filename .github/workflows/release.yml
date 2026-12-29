@@ -108,14 +108,19 @@ jobs:
           key: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-
 
-      # 发布构建覆盖启用跨 crate Fat LTO，以最小化分发二进制体积
-      - name: 构建并打包 App
+      # 发布构建覆盖启用跨 crate Fat LTO，以最小化分发二进制体积；分别产出 Apple Silicon 与 Intel 独立单架构包
+      - name: 构建并打包 Apple Silicon（arm64）App
         env:
           CARGO_PROFILE_RELEASE_LTO: fat
-        run: scripts/ci/measure-build.sh mise run bundle
+        run: scripts/ci/measure-build.sh ./scripts/bundle/bundle.sh --arch arm64 --output-dir build/arm64
 
-      # App 读标为 latest 的 Release 上的更新清单，pre-release 不能标为 latest，所以这一份总在最新的稳定版上；
-      # 公测版与内测版的清单要带上更稳定的通道里最新的条目，从这一份合成，发布后再换掉它
+      - name: 构建并打包 Intel（x86_64）App
+        env:
+          CARGO_PROFILE_RELEASE_LTO: fat
+        run: scripts/ci/measure-build.sh ./scripts/bundle/bundle.sh --arch x86_64 --output-dir build/x86_64
+
+      # App 读标为 latest 的 Release 上的更新清单，pre-release 不能标为 latest，所以双架构清单总放在最新的稳定版上；
+      # 公测版与内测版的清单要带上更稳定的通道里最新的条目，从上一份对应架构清单合成，发布后再换掉它
       - name: 取上一份更新清单
         if: env.CHANNEL != 'stable'
         env:
@@ -127,19 +132,49 @@ jobs:
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern appcast.xml --dir build/previous
 
           echo "FEED_TAG=$tag" >> "$GITHUB_ENV"
-          echo "PREVIOUS_FEED=build/previous/appcast.xml" >> "$GITHUB_ENV"
+          echo "PREVIOUS_FEED_ARM64=build/previous/appcast.xml" >> "$GITHUB_ENV"
+
+          # 首次引入 Intel 后的首个 pre-release 期间，最新稳定版可能尚未包含 appcast-x86_64.xml；
+          # 先显式查询资产列表，确认不存在时跳过，资产已存在时则强制下载成功，严禁静默丢弃历史稳定版条目
+          has_x86_64_feed="$(
+            gh release view "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --json assets \
+              --jq 'any(.assets[]; .name == "appcast-x86_64.xml")'
+          )"
+
+          if [[ "$has_x86_64_feed" == "true" ]]; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern appcast-x86_64.xml --dir build/previous
+            echo "PREVIOUS_FEED_X86_64=build/previous/appcast-x86_64.xml" >> "$GITHUB_ENV"
+          elif [[ "$has_x86_64_feed" != "false" ]]; then
+            echo "::error::无法确认稳定版 ${tag} 是否包含 appcast-x86_64.xml（实际返回：${has_x86_64_feed:-<空>}）"
+            exit 1
+          fi
 
       - name: 压缩并签名更新清单
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: mise run appcast ${PREVIOUS_FEED:+"$PREVIOUS_FEED"}
+        run: |
+          ./scripts/release/appcast.sh \
+            --arch arm64 \
+            --app build/arm64/Spooky.app \
+            --output-dir build/updates/arm64 \
+            ${PREVIOUS_FEED_ARM64:+"$PREVIOUS_FEED_ARM64"}
 
-      # 打包时调试符号放在 App 旁边；不带扩展属性，压缩包里不出现 ._* 文件
-      # 文件名不带版本号，与使用手册让用户下载的 `Spooky-<版本号>.zip` 区分开
+          ./scripts/release/appcast.sh \
+            --arch x86_64 \
+            --app build/x86_64/Spooky.app \
+            --output-dir build/updates/x86_64 \
+            ${PREVIOUS_FEED_X86_64:+"$PREVIOUS_FEED_X86_64"}
+
+      # 打包时各架构调试符号放在对应输出目录的 App 旁边；不带扩展属性，压缩包里不出现 ._* 文件
+      # 文件名不带版本号，与使用手册让用户下载的 `Spooky-<版本号>-<架构>.zip` 区分开
       - name: 压缩调试符号
-        run: ditto -c -k --norsrc --keepParent build/Spooky.dSYM build/Spooky.dSYM.zip
+        run: |
+          ditto -c -k --norsrc --keepParent build/arm64/Spooky.dSYM build/Spooky-arm64.dSYM.zip
+          ditto -c -k --norsrc --keepParent build/x86_64/Spooky.dSYM build/Spooky-x86_64.dSYM.zip
 
-      # 一步完成打标签、创建 Release、上传更新包、更新清单与调试符号；标签打在合并提交上，名称与标签相同，正文是这一版的英文更新说明
+      # 一步完成打标签、创建 Release、上传双架构更新包、双份更新清单与双份调试符号；标签打在合并提交上，名称与标签相同，正文是这一版的英文更新说明
       # 稳定版标为 latest，公测版与内测版标为 pre-release
       - name: 创建 Release
         env:
@@ -152,19 +187,27 @@ jobs:
           fi
 
           gh release create "v$VERSION" \
-            "build/updates/Spooky-$VERSION.zip" \
-            "build/updates/appcast.xml" \
-            "build/Spooky.dSYM.zip" \
+            "build/updates/arm64/Spooky-$VERSION-arm64.zip" \
+            "build/updates/x86_64/Spooky-$VERSION-x86_64.zip" \
+            "build/updates/arm64/appcast.xml" \
+            "build/updates/x86_64/appcast-x86_64.xml" \
+            "build/Spooky-arm64.dSYM.zip" \
+            "build/Spooky-x86_64.dSYM.zip" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$MERGE_COMMIT_SHA" \
             --title "v$VERSION" \
             --notes-file "docs/release-notes/$VERSION/en.md" \
             "$release_type"
 
-      # 公测版与内测版的清单换掉最新稳定版上的那一份，选了这些通道的用户从中收到这一版；
-      # 这一步失败时，从刚建好的 Release 取下 appcast.xml，照这条命令手动换上
+      # 公测版与内测版的双架构清单换掉最新稳定版上的对应文件，选了这些通道的用户从中收到这一版；
+      # 这一步失败时，从刚建好的 Release 取下 appcast.xml 与 appcast-x86_64.xml，照这条命令手动换上
       - name: 换掉稳定版上的更新清单
         if: env.CHANNEL != 'stable'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$FEED_TAG" build/updates/appcast.xml --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          gh release upload "$FEED_TAG" \
+            build/updates/arm64/appcast.xml \
+            build/updates/x86_64/appcast-x86_64.xml \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

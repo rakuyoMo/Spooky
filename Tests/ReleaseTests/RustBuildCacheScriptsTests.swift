@@ -235,15 +235,112 @@ extension RustBuildCacheScriptsTests {
         #expect(try await env.runBuild(in: env.workRoot, environment: ["SPOOKY_RUST_PREBUILT": "1"]).status == 0)
         #expect(try env.consumeLog().contains("cargo build -p spooky-ffi -p spooky-callback"))
         try await assertMatchesFreshBuild(in: env)
+
+        // 5. 变更 MACOSX_DEPLOYMENT_TARGET 触发预构建失效与重建，且产出与全新构建逐字节一致
+        let deploymentEnv = ["SPOOKY_RUST_PREBUILT": "1", "MACOSX_DEPLOYMENT_TARGET": "15.4"]
+        let deploymentRebuild = try await env.runBuild(in: env.workRoot, environment: deploymentEnv)
+        #expect(deploymentRebuild.status == 0, "\(deploymentRebuild.error)")
+
+        let deploymentLog = try env.consumeLog()
+        #expect(deploymentLog.contains("cargo build -p spooky-ffi -p spooky-callback"))
+        #expect(deploymentLog.contains("env:MACOSX_DEPLOYMENT_TARGET=15.4"))
+        #expect(deploymentLog.contains("run-slim-bundle finalize-bindings"))
+        try await assertMatchesFreshBuild(in: env, environment: ["MACOSX_DEPLOYMENT_TARGET": "15.4"])
+    }
+
+    /// `--arch x86_64` 与 `--arch arm64` 显式跨架构构建、旧 slice 清理、双架构双向切换与非法参数拒绝。
+    @Test("build-rust 跨架构构建、双向切换清理旧 slice 与非法架构拒绝")
+    func buildRustCrossArchitectureSwitchingAndValidation() async throws {
+        let env = try BuildStubEnv()
+        defer { env.cleanup() }
+
+        let xcframeworkDir = env.workRoot.appending(
+            path: "Generated/SpookyCoreFFI.xcframework",
+            directoryHint: .isDirectory
+        )
+        let arm64SliceDir = xcframeworkDir.appending(path: "macos-arm64", directoryHint: .isDirectory)
+        let x86_64SliceDir = xcframeworkDir.appending(path: "macos-x86_64", directoryHint: .isDirectory)
+        let infoPlistURL = xcframeworkDir.appending(path: "Info.plist")
+        let profileURL = env.workRoot.appending(path: "Generated/.profile")
+
+        // 1. 显式构建 x86_64 release：校验 cargo 参数、默认 MACOSX_DEPLOYMENT_TARGET=15.0、slice 目录与 Info.plist。
+        let x86Args = ["--profile", "release", "--arch", "x86_64"]
+        let x86Result = try await env.runBuild(in: env.workRoot, arguments: x86Args)
+        #expect(x86Result.status == 0, "\(x86Result.error)")
+
+        let x86Log = try env.consumeLog()
+        #expect(x86Log.contains("env:MACOSX_DEPLOYMENT_TARGET=15.0"))
+        #expect(x86Log.contains("run-slim-bundle allow-dead-strip"))
+
+        #if arch(arm64)
+        #expect(x86Log.contains("cargo build -p spooky-ffi -p spooky-callback --target x86_64-apple-darwin --release"))
+        #else
+        #expect(x86Log.contains("cargo build -p spooky-ffi -p spooky-callback --release"))
+        #endif
+
+        #expect(FileManager.default.fileExists(atPath: x86_64SliceDir.appending(path: "libspooky_ffi.a").path))
+        #expect(!FileManager.default.fileExists(atPath: arm64SliceDir.path))
+        #expect(try String(contentsOf: infoPlistURL, encoding: .utf8).contains("<string>x86_64</string>"))
+        #expect(try String(contentsOf: profileURL, encoding: .utf8).hasPrefix("release-macos-x86_64 "))
+        try await assertMatchesFreshBuild(in: env, arguments: x86Args)
+
+        // 2. 切换构建 arm64 release：自动清理残留的 macos-x86_64 slice，且产出与全新 arm64 构建逐字节一致。
+        let arm64Args = ["--profile", "release", "--arch", "arm64"]
+        let arm64Result = try await env.runBuild(in: env.workRoot, arguments: arm64Args)
+        #expect(arm64Result.status == 0, "\(arm64Result.error)")
+
+        let arm64Log = try env.consumeLog()
+        #expect(arm64Log.contains("env:MACOSX_DEPLOYMENT_TARGET=15.0"))
+
+        #if arch(arm64)
+        #expect(arm64Log.contains("cargo build -p spooky-ffi -p spooky-callback --release"))
+        #else
+        let expectedArm64Cargo =
+            "cargo build -p spooky-ffi -p spooky-callback --target aarch64-apple-darwin --release"
+        #expect(arm64Log.contains(expectedArm64Cargo))
+        #endif
+
+        #expect(FileManager.default.fileExists(atPath: arm64SliceDir.appending(path: "libspooky_ffi.a").path))
+        #expect(!FileManager.default.fileExists(atPath: x86_64SliceDir.path))
+        #expect(try String(contentsOf: infoPlistURL, encoding: .utf8).contains("<string>arm64</string>"))
+        #expect(try String(contentsOf: profileURL, encoding: .utf8).hasPrefix("release-macos-arm64 "))
+        try await assertMatchesFreshBuild(in: env, arguments: arm64Args)
+
+        // 3. 切回 x86_64 release（即便开启 SPOOKY_RUST_PREBUILT=1 也不得误命中 arm64 缓存），产出与全新构建一致。
+        let switchBack = try await env.runBuild(
+            in: env.workRoot,
+            arguments: x86Args,
+            environment: ["SPOOKY_RUST_PREBUILT": "1"]
+        )
+        #expect(switchBack.status == 0, "\(switchBack.error)")
+        #expect(FileManager.default.fileExists(atPath: x86_64SliceDir.appending(path: "libspooky_ffi.a").path))
+        #expect(!FileManager.default.fileExists(atPath: arm64SliceDir.path))
+        #expect(try String(contentsOf: profileURL, encoding: .utf8).hasPrefix("release-macos-x86_64 "))
+        try await assertMatchesFreshBuild(in: env, arguments: x86Args)
+
+        // 4. 非法 --arch 值与缺失参数均以非零退出并输出明确中文报错。
+        let invalidArch = try await env.runBuild(in: env.workRoot, arguments: ["--arch", "universal"])
+        #expect(invalidArch.status != 0)
+        #expect(invalidArch.error.contains("不支持的 --arch 值"))
+        #expect(invalidArch.error.contains("arm64、x86_64 或 native"))
+
+        let missingArch = try await env.runBuild(in: env.workRoot, arguments: ["--arch"])
+        #expect(missingArch.status != 0)
+        #expect(missingArch.error.contains("--arch 需要指定 arm64、x86_64 或 native"))
     }
 
     /// 核对当前工作区 `Generated/` 全部生成产物（含 `.profile`）与全新无缓存构建产出逐字节一致。
     private func assertMatchesFreshBuild(
         in env: BuildStubEnv,
+        arguments: [String] = ["--profile", "debug"],
         environment: [String: String] = [:]
     ) async throws {
         let actual = try env.snapshotGenerated(in: env.workRoot)
-        let fresh = try await env.runFreshBuild(copyingFrom: env.workRoot, environment: environment)
+        let fresh = try await env.runFreshBuild(
+            copyingFrom: env.workRoot,
+            arguments: arguments,
+            environment: environment
+        )
 
         let allKeys = Set(actual.keys).union(fresh.keys).sorted()
         let mismatched = allKeys.filter { actual[$0] != fresh[$0] }
@@ -427,7 +524,11 @@ private struct BuildStubEnv {
     }
 
     /// 在指定工作区运行 `scripts/rust/build-rust.sh`。
-    func runBuild(in repoDir: URL, environment: [String: String] = [:]) async throws -> CommandResult {
+    func runBuild(
+        in repoDir: URL,
+        arguments: [String] = ["--profile", "debug"],
+        environment: [String: String] = [:]
+    ) async throws -> CommandResult {
         let script = repoDir.appending(path: "scripts/rust/build-rust.sh").path
         let basePath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
 
@@ -440,15 +541,19 @@ private struct BuildStubEnv {
             envVars[key] = value
         }
 
-        return try await ReleaseFixture.run("/bin/bash", [script, "--profile", "debug"], in: repoDir, environment: envVars)
+        return try await ReleaseFixture.run("/bin/bash", [script] + arguments, in: repoDir, environment: envVars)
     }
 
     /// 使用当前输入在全新的空白目录执行无缓存构建，返回 `Generated/` 全部文件字节快照。
-    func runFreshBuild(copyingFrom sourceRoot: URL, environment: [String: String] = [:]) async throws -> [String: Data] {
+    func runFreshBuild(
+        copyingFrom sourceRoot: URL,
+        arguments: [String] = ["--profile", "debug"],
+        environment: [String: String] = [:]
+    ) async throws -> [String: Data] {
         let freshRoot = root.appending(path: "fresh-\(UUID().uuidString)", directoryHint: .isDirectory)
         try Self.copyInputs(from: sourceRoot, to: freshRoot)
 
-        let result = try await runBuild(in: freshRoot, environment: environment)
+        let result = try await runBuild(in: freshRoot, arguments: arguments, environment: environment)
         #expect(result.status == 0, "\(result.error)")
         _ = try? consumeLog()
 
@@ -542,6 +647,7 @@ extension BuildStubEnv {
             #!/bin/bash
             set -euo pipefail
             echo "cargo $*" >> "$STUB_LOG"
+            echo "env:MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-}" >> "$STUB_LOG"
             if [[ "$*" == *"uniffi-bindgen"* ]]; then
                 mkdir -p target/debug
                 cat > target/debug/uniffi-bindgen <<'BINDGEN'
@@ -560,10 +666,38 @@ extension BuildStubEnv {
                 chmod 755 target/debug/uniffi-bindgen
                 exit 0
             fi
-            mkdir -p target/debug
-            printf 'static-archive-bytes\\n' > target/debug/libspooky_ffi.a
-            printf '#!/bin/sh\\nexit 0\\n' > target/debug/spooky-callback
-            chmod 755 target/debug/spooky-callback
+            profile_dir="debug"
+            target_triple=""
+            args=("$@")
+            idx=0
+
+            while [[ $idx -lt ${#args[@]} ]]; do
+                case "${args[$idx]}" in
+                    --release)
+                        profile_dir="release"
+                        idx=$((idx + 1))
+                        ;;
+                    --target)
+                        target_triple="${args[$((idx + 1))]}"
+                        idx=$((idx + 2))
+                        ;;
+                    *)
+                        idx=$((idx + 1))
+                        ;;
+                esac
+            done
+
+            if [[ -n "$target_triple" ]]; then
+                out_dir="target/$target_triple/$profile_dir"
+            else
+                out_dir="target/$profile_dir"
+            fi
+
+            mkdir -p "$out_dir"
+            tag="${target_triple:-native}-$profile_dir"
+            printf 'static-archive-%s\\n' "$tag" > "$out_dir/libspooky_ffi.a"
+            printf '#!/bin/sh\\n# %s\\nexit 0\\n' "$tag" > "$out_dir/spooky-callback"
+            chmod 755 "$out_dir/spooky-callback"
             """
 
         for (name, body) in [("rustc", rustcStub), ("xcrun", xcrunStub), ("cargo", cargoStub)] {
