@@ -1625,6 +1625,34 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
 
     use super::volume_observer::windows_impl::{WindowsVolumeObserverToken, start_observer_token};
 
+    /// 与 Win32 `DEV_BROADCAST_VOLUME` 二进制布局一致的广播头结构，供 `wParam >= 0x8000` 跨线程内核封送使用。
+    #[repr(C)]
+    struct RawDevBroadcastVolume {
+        /// 结构体总字节大小。
+        dbcv_size: u32,
+
+        /// 设备类型（`DBT_DEVTYP_VOLUME = 2`）。
+        dbcv_devicetype: u32,
+
+        /// 保留字段（恒为 0）。
+        dbcv_reserved: u32,
+
+        /// 逻辑驱动器位掩码。
+        dbcv_unitmask: u32,
+
+        /// 卷标志位（`DBTF_NET = 2`）。
+        dbcv_flags: u16,
+    }
+
+    let volume_payload = RawDevBroadcastVolume {
+        dbcv_size: u32::try_from(std::mem::size_of::<RawDevBroadcastVolume>()).unwrap_or(0),
+        dbcv_devicetype: 2,
+        dbcv_reserved: 0,
+        dbcv_unitmask: 1u32 << 25,
+        dbcv_flags: 2,
+    };
+    let volume_lparam = (&raw const volume_payload) as isize;
+
     let count = Arc::new(AtomicUsize::new(0));
     let count_for_cb = Arc::clone(&count);
 
@@ -1634,17 +1662,17 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
 
     let hwnd = token.raw_hwnd().expect("hidden top-level window created");
 
-    // Win32 内核禁止经 `PostMessageW` 异步投递携带指针语义的 `WM_DEVICECHANGE`（返回 `ERROR_MESSAGE_SYNC_ONLY`），
-    // 系统广播实际使用同步发送机制（由目标线程 `GetMessageW` 直接派发至 `WndProc`），因此用 `SendMessageW` 精确复现。
-    for event in [
-        DBT_DEVICEARRIVAL,
-        DBT_DEVICEREMOVECOMPLETE,
-        DBT_DEVNODES_CHANGED,
+    // Win32 `SfnINDEVICECHANGE` 封送器对 `wParam & 0x8000 != 0` 的事件强制要求非空 `DEV_BROADCAST_HDR` 指针，
+    // 对 `DBT_DEVNODES_CHANGED (0x0007)` 要求 `lParam == 0`。
+    for (event, lparam) in [
+        (DBT_DEVICEARRIVAL, volume_lparam),
+        (DBT_DEVICEREMOVECOMPLETE, volume_lparam),
+        (DBT_DEVNODES_CHANGED, 0),
     ] {
         let before = count.load(Ordering::SeqCst);
 
-        // SAFETY: `hwnd` 归当前活跃观察令牌所有，`lParam == 0` 且我们的 `WndProc` 不解引用 `lParam`。
-        let result = unsafe { SendMessageW(hwnd, WM_DEVICECHANGE, event, 0) };
+        // SAFETY: `hwnd` 归当前活跃观察令牌所有，`volume_payload` 在整个调用期间位于当前栈帧且有效。
+        let result = unsafe { SendMessageW(hwnd, WM_DEVICECHANGE, event, lparam) };
         assert_eq!(result, 1);
         assert!(count.load(Ordering::SeqCst) > before);
     }
@@ -1685,8 +1713,9 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
         .raw_hwnd()
         .expect("self-stop hidden window created");
 
-    // SAFETY: `self_hwnd` 归 `self_token` 所有。
-    let self_res = unsafe { SendMessageW(self_hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0) };
+    // SAFETY: `self_hwnd` 归 `self_token` 所有，`volume_payload` 在调用期间有效。
+    let self_res =
+        unsafe { SendMessageW(self_hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, volume_lparam) };
     assert_eq!(self_res, 1);
 
     self_done_rx.recv().expect("self-stop callback completed");
@@ -1711,8 +1740,8 @@ fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
     assert!(token_a.raw_hwnd().is_none());
     let frozen_a = count_a.load(Ordering::SeqCst);
 
-    // SAFETY: `hwnd_b` 仍归活跃的 `token_b` 所有。
-    let res_b = unsafe { SendMessageW(hwnd_b, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0) };
+    // SAFETY: `hwnd_b` 仍归活跃的 `token_b` 所有，`volume_payload` 在调用期间有效。
+    let res_b = unsafe { SendMessageW(hwnd_b, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, volume_lparam) };
     assert_eq!(res_b, 1);
 
     rx_b.recv()
