@@ -1065,34 +1065,27 @@ impl Drop for StaComGuard {
     }
 }
 
-/// 确保依赖单线程套间（STA）的 Shell API 在真正的 STA 线程上执行。
+/// 确保依赖单线程套间（STA）的 Shell API 始终在独立的新建 STA 线程上执行。
 ///
-/// 若当前线程已以 MTA 模型初始化（`RPC_E_CHANGED_MODE`），则自动派发到独立的新建 STA 线程并等待结果返回，
-/// 避免直接于 MTA 线程调用 `ShellExecuteExW` / `SHOpenFolderAndSelectItems` 引发未定义或静默失败。
+/// 始终隔离在专用短生命周期线程内完成 `CoInitializeEx(STA)` 与 `CoUninitialize`，
+/// 避免在 Tokio / 测试池或宿主 UI 共享工作线程上反复切换与卸载 COM 套间状态。
 #[cfg(windows)]
 fn run_in_sta<T, F>(task: F) -> Result<T, PlatformError>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, PlatformError> + Send + 'static,
 {
-    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
     };
 
+    crate::environment::ensure_process_mta_pinned();
+
     let flags = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
-    let hr = unsafe { CoInitializeEx(None, flags) };
 
-    if hr.is_ok() {
-        let _guard = StaComGuard {
-            _not_send: std::marker::PhantomData,
-        };
-
-        return task();
-    }
-
-    if hr == RPC_E_CHANGED_MODE {
-        let handle = std::thread::spawn(move || {
+    let handle = std::thread::Builder::new()
+        .name("spooky-win-shell-sta".to_owned())
+        .spawn(move || {
             let worker_hr = unsafe { CoInitializeEx(None, flags) };
 
             if !worker_hr.is_ok() {
@@ -1107,18 +1100,16 @@ where
             };
 
             task()
-        });
-
-        return handle.join().map_err(|_| PlatformError::System {
+        })
+        .map_err(|error| PlatformError::System {
             code: None,
-            message: "STA worker thread panicked".to_owned(),
+            message: format!("failed to spawn STA worker thread: {error}"),
         })?;
-    }
 
-    Err(PlatformError::System {
-        code: Some(hr.0),
-        message: "failed to initialize STA COM".to_owned(),
-    })
+    handle.join().map_err(|_| PlatformError::System {
+        code: None,
+        message: "STA worker thread panicked".to_owned(),
+    })?
 }
 
 /// 调用 `ShellExecuteExW` 以 `"open"` 动词在 STA 线程上打开已校验的 URL 或本机文件。
@@ -1255,7 +1246,7 @@ fn reveal_groups_in_explorer(groups: &[RevealGroup]) -> Result<(), PlatformError
     })
 }
 
-/// 通过 `AssocQueryStringW` 查询扩展名关联的默认可执行文件绝对路径。
+/// 通过 `AssocQueryStringW` 在专用 STA 线程上查询扩展名关联的默认可执行文件绝对路径。
 #[cfg(windows)]
 fn query_default_application_for_extension(extension: &str) -> Option<PathBuf> {
     use std::ffi::OsString;
@@ -1267,108 +1258,142 @@ fn query_default_application_for_extension(extension: &str) -> Option<PathBuf> {
     use crate::environment::to_wide_null;
 
     let wide_ext = to_wide_null(extension)?;
-    let mut length: u32 = 0;
 
-    let size_hr = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            ASSOCSTR_EXECUTABLE,
-            wide_ext.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            &raw mut length,
-        )
-    };
+    run_in_sta(move || {
+        let mut length: u32 = 0;
 
-    if (size_hr != S_FALSE && size_hr != S_OK) || length <= 1 {
-        return None;
-    }
+        let size_hr = unsafe {
+            AssocQueryStringW(
+                ASSOCF_NONE,
+                ASSOCSTR_EXECUTABLE,
+                wide_ext.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                &raw mut length,
+            )
+        };
 
-    let mut buffer = vec![0u16; length as usize];
+        if (size_hr != S_FALSE && size_hr != S_OK) || length <= 1 {
+            return Ok(None);
+        }
 
-    let read_hr = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            ASSOCSTR_EXECUTABLE,
-            wide_ext.as_ptr(),
-            std::ptr::null(),
-            buffer.as_mut_ptr(),
-            &raw mut length,
-        )
-    };
+        let mut buffer = vec![0u16; length as usize];
 
-    if read_hr != S_OK {
-        return None;
-    }
+        let read_hr = unsafe {
+            AssocQueryStringW(
+                ASSOCF_NONE,
+                ASSOCSTR_EXECUTABLE,
+                wide_ext.as_ptr(),
+                std::ptr::null(),
+                buffer.as_mut_ptr(),
+                &raw mut length,
+            )
+        };
 
-    let nul_pos = buffer
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(buffer.len());
+        if read_hr != S_OK {
+            return Ok(None);
+        }
 
-    if nul_pos == 0 {
-        return None;
-    }
+        let nul_pos = buffer
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(buffer.len());
 
-    let os_string = OsString::from_wide(&buffer[..nul_pos]);
-    Some(PathBuf::from(os_string))
+        if nul_pos == 0 {
+            return Ok(None);
+        }
+
+        let os_string = OsString::from_wide(&buffer[..nul_pos]);
+        Ok(Some(PathBuf::from(os_string)))
+    })
+    .ok()
+    .flatten()
 }
 
-/// 经 WinRT `ToastNotificationManager` 发送系统通知；无包测试环境未注册 AUMID 时静默降级返回 `Ok(())`。
+/// 经 WinRT `ToastNotificationManager` 在专用 MTA 线程发送系统通知；无包测试环境未注册 AUMID 时静默降级返回 `Ok(())`。
 #[cfg(windows)]
 fn post_windows_toast(app_user_model_id: &str, xml: &str) -> Result<(), PlatformError> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::Win32::System::Com::COINIT_MULTITHREADED;
     use windows_core::HSTRING;
 
-    let document =
-        XmlDocument::new().map_err(|error| map_toast_error("XmlDocument::new", error))?;
+    crate::environment::ensure_process_mta_pinned();
 
-    document
-        .LoadXml(&HSTRING::from(xml))
-        .map_err(|error| map_toast_error("XmlDocument::LoadXml", error))?;
+    let owned_aumid = app_user_model_id.to_owned();
+    let owned_xml = xml.to_owned();
 
-    let notification = ToastNotification::CreateToastNotification(&document)
-        .map_err(|error| map_toast_error("ToastNotification::CreateToastNotification", error))?;
+    let handle = std::thread::Builder::new()
+        .name("spooky-win-toast-mta".to_owned())
+        .spawn(move || {
+            let _com =
+                crate::environment::ComGuard::initialize(COINIT_MULTITHREADED).map_err(|hr| {
+                    PlatformError::System {
+                        code: Some(hr.0),
+                        message: "failed to initialize MTA COM for Toast notification".to_owned(),
+                    }
+                })?;
 
-    let notifier = match ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
-        app_user_model_id,
-    )) {
-        Ok(instance) => instance,
+            let document =
+                XmlDocument::new().map_err(|error| map_toast_error("XmlDocument::new", error))?;
 
-        Err(error) if is_unpackaged_toast_error(error.code().0) => {
-            tracing::debug!(
-                target: "spooky.windows.interaction",
-                hresult = error.code().0,
-                "当前进程未注册 Toast AUMID，静默跳过系统通知"
-            );
+            document
+                .LoadXml(&HSTRING::from(owned_xml.as_str()))
+                .map_err(|error| map_toast_error("XmlDocument::LoadXml", error))?;
 
-            return Ok(());
-        }
+            let notification =
+                ToastNotification::CreateToastNotification(&document).map_err(|error| {
+                    map_toast_error("ToastNotification::CreateToastNotification", error)
+                })?;
 
-        Err(error) => {
-            return Err(map_toast_error(
-                "ToastNotificationManager::CreateToastNotifierWithId",
-                error,
-            ));
-        }
-    };
+            let notifier = match ToastNotificationManager::CreateToastNotifierWithId(
+                &HSTRING::from(owned_aumid.as_str()),
+            ) {
+                Ok(instance) => instance,
 
-    match notifier.Show(&notification) {
-        Ok(()) => Ok(()),
+                Err(error) if is_unpackaged_toast_error(error.code().0) => {
+                    tracing::debug!(
+                        target: "spooky.windows.interaction",
+                        hresult = error.code().0,
+                        "当前进程未注册 Toast AUMID，静默跳过系统通知"
+                    );
 
-        Err(error) if is_unpackaged_toast_error(error.code().0) => {
-            tracing::debug!(
-                target: "spooky.windows.interaction",
-                hresult = error.code().0,
-                "当前环境无法展示 Toast 通知，静默降级跳过"
-            );
+                    return Ok(());
+                }
 
-            Ok(())
-        }
+                Err(error) => {
+                    return Err(map_toast_error(
+                        "ToastNotificationManager::CreateToastNotifierWithId",
+                        error,
+                    ));
+                }
+            };
 
-        Err(error) => Err(map_toast_error("ToastNotifier::Show", error)),
-    }
+            match notifier.Show(&notification) {
+                Ok(()) => Ok(()),
+
+                Err(error) if is_unpackaged_toast_error(error.code().0) => {
+                    tracing::debug!(
+                        target: "spooky.windows.interaction",
+                        hresult = error.code().0,
+                        "当前环境无法展示 Toast 通知，静默降级跳过"
+                    );
+
+                    Ok(())
+                }
+
+                Err(error) => Err(map_toast_error("ToastNotifier::Show", error)),
+            }
+        })
+        .map_err(|error| PlatformError::System {
+            code: None,
+            message: format!("failed to spawn Toast worker thread: {error}"),
+        })?;
+
+    handle.join().map_err(|_| PlatformError::System {
+        code: None,
+        message: "Toast worker thread panicked".to_owned(),
+    })?
 }
 
 /// 将 WinRT 错误转换为不含敏感数据的 `PlatformError::System`。
