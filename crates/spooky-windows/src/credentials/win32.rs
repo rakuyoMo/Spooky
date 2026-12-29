@@ -1,19 +1,25 @@
-//! Win32 Credential Manager（`advapi32.dll`）底层后端实现。
+//! Win32 Credential Manager（`advapi32.dll`）底层后端与跨进程命名互斥锁实现。
 
 use std::ffi::c_void;
 use std::ptr;
 
 use spooky_core::platform::SecretStoreError;
-use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME, GetLastError};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_NOT_FOUND, FILETIME, GetLastError, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Security::Credentials::{
     CRED_PERSIST, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW,
     CredEnumerateW, CredFree, CredReadW, CredWriteW,
 };
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, INFINITE, ReleaseMutex, WaitForSingleObject,
+};
 
-use super::CredentialBackend;
 use super::encoding::{
     MAX_GENERIC_TARGET_NAME_UTF16_LEN, MAX_USERNAME_UTF16_LEN, ZeroizingBytes, ZeroizingWideString,
+    cross_process_mutex_name, zeroize_raw_bytes,
 };
+use super::{CredentialBackend, CrossProcessLockGuard};
 
 /// 基于 Win32 Credential Manager 的真实凭据后端。
 pub(super) struct Win32CredentialBackend {
@@ -44,6 +50,16 @@ impl Win32CredentialBackend {
 }
 
 impl CredentialBackend for Win32CredentialBackend {
+    fn acquire_cross_process_lock(
+        &self,
+        namespace_prefix: &str,
+    ) -> Result<CrossProcessLockGuard, SecretStoreError> {
+        let mutex_name = cross_process_mutex_name(namespace_prefix);
+        let guard = NamedMutexGuard::acquire(&mutex_name)?;
+
+        Ok(CrossProcessLockGuard::from_guard(guard))
+    }
+
     fn read_blob(&self, target_name: &str) -> Result<Option<ZeroizingBytes>, SecretStoreError> {
         let target_wide = ZeroizingWideString::from_str_nul(target_name);
         let mut raw_credential: *mut CREDENTIALW = ptr::null_mut();
@@ -69,8 +85,8 @@ impl CredentialBackend for Win32CredentialBackend {
             return Err(SecretStoreError::Exit(code as i32));
         }
 
-        // 立即装入 RAII 守卫，确保后续任何分支或提前返回都会调用 `CredFree` 释放系统内存。
-        let guard = CredGuard(raw_credential);
+        // 立即装入 RAII 守卫，确保后续任何分支或提前返回都会先擦零明文再调用 `CredFree` 释放系统内存。
+        let guard = CredReadGuard(raw_credential);
 
         if guard.0.is_null() {
             return Err(SecretStoreError::UnsupportedItem);
@@ -194,17 +210,20 @@ impl CredentialBackend for Win32CredentialBackend {
             return Err(SecretStoreError::Exit(code as i32));
         }
 
-        // 立即装入 RAII 守卫，确保后续任何分支都会释放 `CredEnumerateW` 分配的整块内存。
-        let guard = CredArrayGuard(raw_credentials);
+        let total = usize::try_from(count).unwrap_or(0);
 
-        if count == 0 || guard.0.is_null() {
+        // 立即装入 RAII 守卫并记录条目数，确保析构时逐条擦零所有 `CredentialBlob` 后再释放整块系统内存。
+        let guard = CredEnumerateGuard {
+            ptr: raw_credentials,
+            count: total,
+        };
+
+        if total == 0 || guard.ptr.is_null() {
             return Ok(Vec::new());
         }
 
-        let total = usize::try_from(count).map_err(|_| SecretStoreError::UnsupportedItem)?;
-
-        // SAFETY: `CredEnumerateW` 保证返回 `count` 个指针槽位，在 `guard` 释放前只读有效。
-        let entries = unsafe { std::slice::from_raw_parts(guard.0, total) };
+        // SAFETY: `CredEnumerateW` 保证返回 `count` 个指针槽位，在 `guard` 释放前有效。
+        let entries = unsafe { std::slice::from_raw_parts(guard.ptr, total) };
         let mut targets = Vec::with_capacity(entries.len());
 
         for &entry_ptr in entries {
@@ -215,7 +234,7 @@ impl CredentialBackend for Win32CredentialBackend {
             // SAFETY: 非空条目指针位于 `CredEnumerateW` 分配块内，在 `guard` 生命周期内有效。
             let credential = unsafe { &*entry_ptr };
 
-            // 仅收集通用凭据条目，跳过同前缀的域凭据或证书凭据。
+            // 仅收集通用凭据条目的 `TargetName`，绝不读取或复制不需要的 `CredentialBlob` 明文。
             if credential.Type != CRED_TYPE_GENERIC || credential.TargetName.is_null() {
                 continue;
             }
@@ -230,31 +249,138 @@ impl CredentialBackend for Win32CredentialBackend {
     }
 }
 
-/// 单个 `CREDENTIALW` 指针的 RAII 释放守卫。
-struct CredGuard(*mut CREDENTIALW);
+/// 单个 `CREDENTIALW` 指针的 RAII 守卫：析构时先强制擦零 `CredentialBlob`，再调用 `CredFree`。
+struct CredReadGuard(*mut CREDENTIALW);
 
-impl Drop for CredGuard {
+impl Drop for CredReadGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: 指针由 `CredReadW` 分配，且仅在此处释放一次。
+            // SAFETY: 指针由 `CredReadW` 分配，在释放前对其明文缓冲区逐字节易失擦零。
             unsafe {
+                zeroize_credential_blob(self.0);
                 CredFree(self.0.cast::<c_void>());
             }
         }
     }
 }
 
-/// `CredEnumerateW` 指针数组的 RAII 释放守卫。
-struct CredArrayGuard(*mut *mut CREDENTIALW);
+/// `CredEnumerateW` 指针数组的 RAII 守卫：析构时遍历全部条目擦零 `CredentialBlob`，再调用 `CredFree`。
+struct CredEnumerateGuard {
+    /// `CredEnumerateW` 分配的 `CREDENTIALW` 指针数组首地址。
+    ptr: *mut *mut CREDENTIALW,
 
-impl Drop for CredArrayGuard {
+    /// 指针数组的有效条目总数。
+    count: usize,
+}
+
+impl Drop for CredEnumerateGuard {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: 指针由 `CredEnumerateW` 分配，且仅在此处释放一次。
+        if !self.ptr.is_null() {
+            // SAFETY: 指针数组由 `CredEnumerateW` 分配并包含 `self.count` 项，在 `CredFree` 前逐条擦零明文。
             unsafe {
-                CredFree(self.0.cast::<c_void>());
+                for index in 0..self.count {
+                    let entry_ptr = *self.ptr.add(index);
+                    zeroize_credential_blob(entry_ptr);
+                }
+
+                CredFree(self.ptr.cast::<c_void>());
             }
         }
+    }
+}
+
+/// 尚未获取所有权的 Win32 句柄临时守卫，防止等待互斥锁失败时泄漏内核句柄。
+struct PendingHandleGuard {
+    /// 已创建的 Win32 内核句柄。
+    handle: HANDLE,
+}
+
+impl PendingHandleGuard {
+    /// 转移句柄所有权并解除自动关闭。
+    fn take(mut self) -> HANDLE {
+        let handle = self.handle;
+        self.handle = ptr::null_mut();
+        handle
+    }
+}
+
+impl Drop for PendingHandleGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: 句柄尚未被转移，仅在此处关闭一次。
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+/// Windows 跨进程命名内核互斥锁 RAII 守卫；持有 `!Send` 句柄确保在加锁同一线程调用 `ReleaseMutex`。
+struct NamedMutexGuard {
+    /// 当前线程已占有所有权的命名互斥锁句柄。
+    handle: HANDLE,
+}
+
+impl NamedMutexGuard {
+    /// 打开或创建命名互斥锁并阻塞等待获取所有权（同时接受正常获取与崩溃恢复的 `WAIT_ABANDONED`）。
+    fn acquire(name: &str) -> Result<Self, SecretStoreError> {
+        let wide_name = ZeroizingWideString::from_str_nul(name);
+
+        // SAFETY: `wide_name` 为以 NUL 结尾的有效 UTF-16 指针，默认安全属性创建当前登录会话互斥锁。
+        let raw_handle = unsafe { CreateMutexW(ptr::null(), 0, wide_name.as_ptr()) };
+
+        if raw_handle.is_null() {
+            // SAFETY: Win32 调用失败后立即在同线程读取最后错误码。
+            let code = unsafe { GetLastError() };
+            return Err(SecretStoreError::Exit(code as i32));
+        }
+
+        let pending = PendingHandleGuard { handle: raw_handle };
+
+        // SAFETY: `pending.handle` 为有效的互斥锁内核句柄。
+        let wait_result = unsafe { WaitForSingleObject(pending.handle, INFINITE) };
+
+        if wait_result == WAIT_OBJECT_0 || wait_result == WAIT_ABANDONED {
+            return Ok(Self {
+                handle: pending.take(),
+            });
+        }
+
+        // SAFETY: `WaitForSingleObject` 失败后立即读取最后错误码；`pending` 离开作用域时自动关闭句柄。
+        let code = unsafe { GetLastError() };
+        Err(SecretStoreError::Exit(code as i32))
+    }
+}
+
+impl Drop for NamedMutexGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: 当前线程确切持有该互斥锁所有权，先释放锁再关闭内核句柄。
+            unsafe {
+                ReleaseMutex(self.handle);
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+/// 对单个非空 `CREDENTIALW` 结构体中的 `CredentialBlob` 缓冲区执行强制易失擦零。
+///
+/// # Safety
+/// 当 `credential` 非空时，调用方必须保证其指向有效且尚未释放的 `CREDENTIALW`，
+/// 且其 `(CredentialBlob, CredentialBlobSize)` 描述一段可写缓冲区。
+unsafe fn zeroize_credential_blob(credential: *mut CREDENTIALW) {
+    if credential.is_null() {
+        return;
+    }
+
+    // SAFETY: 调用方保证 `credential` 指向有效的未释放结构体。
+    let blob = unsafe { (*credential).CredentialBlob };
+    let blob_len = usize::try_from(unsafe { (*credential).CredentialBlobSize }).unwrap_or(0);
+
+    // SAFETY: `CredentialBlob` 在 `CredFree` 前属于当前调用独占的可写系统堆内存。
+    unsafe {
+        zeroize_raw_bytes(blob, blob_len);
     }
 }
 

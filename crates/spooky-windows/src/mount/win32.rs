@@ -6,19 +6,20 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use spooky_core::files::strip_windows_verbatim_prefix;
+use spooky_core::runtime::CancelToken;
 use windows_sys::Win32::Foundation::{
     ERROR_EXTENDED_ERROR, ERROR_FILENAME_EXCED_RANGE, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA,
     ERROR_NO_MORE_ITEMS, GetLastError, HANDLE, NO_ERROR,
 };
 use windows_sys::Win32::NetworkManagement::WNet::{
-    CONNECT_INTERACTIVE, CONNECT_PROMPT, NETRESOURCEW, RESOURCE_CONNECTED, RESOURCETYPE_DISK,
-    UNIVERSAL_NAME_INFO_LEVEL, UNIVERSAL_NAME_INFOW, WNetCloseEnum, WNetEnumResourceW,
-    WNetGetConnectionW, WNetGetLastErrorW, WNetGetUniversalNameW, WNetOpenEnumW,
-    WNetUseConnectionW,
+    CONNECT_INTERACTIVE, NETRESOURCEW, RESOURCE_CONNECTED, RESOURCE_GLOBALNET, RESOURCETYPE_ANY,
+    RESOURCETYPE_DISK, RESOURCEUSAGE_CONTAINER, UNIVERSAL_NAME_INFO_LEVEL, UNIVERSAL_NAME_INFOW,
+    WNetCancelConnection2W, WNetCloseEnum, WNetEnumResourceW, WNetGetConnectionW,
+    WNetGetLastErrorW, WNetGetUniversalNameW, WNetOpenEnumW, WNetUseConnectionW,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, GetDriveTypeW, GetFileAttributesW, GetLogicalDrives,
-    GetVolumePathNameW, INVALID_FILE_ATTRIBUTES,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW, GetFileAttributesW,
+    GetLogicalDrives, GetVolumePathNameW, INVALID_FILE_ATTRIBUTES,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::{
     FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS, FormatMessageW,
@@ -27,8 +28,11 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
 };
 
-use super::smb::{is_ipc_share, parse_unc_server_and_share};
-use super::{MountedNetworkVolume, is_windows_volume_root_syntax, paths_match_windows_volume_root};
+use super::smb::{WIN32_ERROR_CANCELLED, is_ipc_share, parse_unc_server_and_share};
+use super::{
+    MountedNetworkVolume, is_windows_volume_root_syntax, open_server_share_enum_with_cancel,
+    paths_match_windows_volume_root,
+};
 
 /// Win32 `GetDriveTypeW` 表示远端网络映射驱动器的常量值（`DRIVE_REMOTE`）。
 const DRIVE_REMOTE: u32 = 4;
@@ -105,7 +109,7 @@ pub(super) fn wnet_use_connection(
     };
 
     let flags = if allows_interaction {
-        CONNECT_INTERACTIVE | CONNECT_PROMPT
+        CONNECT_INTERACTIVE
     } else {
         0
     };
@@ -127,6 +131,138 @@ pub(super) fn wnet_use_connection(
             std::ptr::null_mut(),
         )
     }
+}
+
+/// 尽力断开指定 UNC 共享连接（不移除持久配置、不强杀打开的句柄）。
+pub(super) fn wnet_cancel_connection(wnet_unc: &str) {
+    let remote_wide = to_wide_null(wnet_unc);
+
+    // SAFETY: `remote_wide` 为以 NUL 结尾的 UTF-16 路径缓冲区，`dwFlags = 0`、`fForce = 0`。
+    unsafe {
+        let _ = WNetCancelConnection2W(remote_wide.as_ptr(), 0, 0);
+    }
+}
+
+/// 枚举指定服务器根 `\\<unc_host>` 上可见的磁盘共享 UNC 列表；必要时先建立服务器会话再枚举，并在中途取消时回滚新建会话。
+pub(super) fn enumerate_server_disk_shares(
+    unc_host: &str,
+    allows_interaction: bool,
+    cancel: &CancelToken,
+) -> Result<Vec<String>, u32> {
+    let server_unc = format!(r"\\{unc_host}");
+    let mut server_wide = to_wide_null(&server_unc);
+
+    let server_resource = NETRESOURCEW {
+        dwScope: RESOURCE_GLOBALNET,
+        dwType: RESOURCETYPE_DISK,
+        dwDisplayType: 0,
+        dwUsage: RESOURCEUSAGE_CONTAINER,
+        lpLocalName: std::ptr::null_mut(),
+        lpRemoteName: server_wide.as_mut_ptr(),
+        lpComment: std::ptr::null_mut(),
+        lpProvider: std::ptr::null_mut(),
+    };
+
+    let (guard, created_session) = open_server_share_enum_with_cancel(
+        cancel,
+        || open_server_disk_enum(&server_resource),
+        || wnet_connect_server_session(&server_unc, allows_interaction),
+        || wnet_cancel_connection(&server_unc),
+    )?;
+
+    let mut normal_shares = Vec::new();
+    let mut hidden_shares = Vec::new();
+    let mut seen = HashSet::new();
+    let mut buffer = vec![0u64; 2048];
+
+    loop {
+        if cancel.is_cancelled() {
+            drop(guard);
+
+            if created_session {
+                wnet_cancel_connection(&server_unc);
+            }
+
+            return Err(WIN32_ERROR_CANCELLED);
+        }
+
+        let mut count = u32::MAX;
+        let mut buffer_bytes =
+            u32::try_from(buffer.len() * std::mem::size_of::<u64>()).unwrap_or(u32::MAX);
+
+        // SAFETY: `guard.handle` 有效，`buffer` 按 8 字节对齐且字节容量与 `buffer_bytes` 一致。
+        let status = unsafe {
+            WNetEnumResourceW(
+                guard.handle,
+                &mut count,
+                buffer.as_mut_ptr().cast(),
+                &mut buffer_bytes,
+            )
+        };
+
+        if status == ERROR_MORE_DATA {
+            let needed_bytes = (buffer_bytes as usize).min(MAX_WNET_BUFFER_BYTES);
+            let current_bytes = buffer.len() * std::mem::size_of::<u64>();
+
+            if needed_bytes <= current_bytes {
+                break;
+            }
+
+            let words = needed_bytes.div_ceil(std::mem::size_of::<u64>());
+            buffer.resize(words, 0);
+            continue;
+        }
+
+        if status == ERROR_NO_MORE_ITEMS || status != NO_ERROR {
+            break;
+        }
+
+        let entry_count = count as usize;
+        let max_entries =
+            (buffer.len() * std::mem::size_of::<u64>()) / std::mem::size_of::<NETRESOURCEW>();
+        let safe_count = entry_count.min(max_entries);
+
+        if safe_count == 0 {
+            break;
+        }
+
+        // SAFETY: `WNetEnumResourceW` 在 8 字节对齐的 `buffer` 开头填充了 `safe_count` 个 `NETRESOURCEW`。
+        let entries = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().cast::<NETRESOURCEW>(), safe_count)
+        };
+
+        for entry in entries {
+            let Some(remote_name) = read_wide_ptr(entry.lpRemoteName) else {
+                continue;
+            };
+
+            let Some((_server, share)) = parse_unc_server_and_share(&remote_name) else {
+                continue;
+            };
+
+            if is_ipc_share(&share) {
+                continue;
+            }
+
+            let normalized = normalize_unc_root(&remote_name);
+
+            if !seen.insert(normalized.to_ascii_lowercase()) {
+                continue;
+            }
+
+            if share.ends_with('$') {
+                hidden_shares.push(normalized);
+            } else {
+                normal_shares.push(normalized);
+            }
+        }
+    }
+
+    normal_shares.sort();
+    hidden_shares.sort();
+    normal_shares.extend(hidden_shares);
+
+    Ok(normal_shares)
 }
 
 /// 将 Win32 错误码格式化为可读说明；遇到 `ERROR_EXTENDED_ERROR` 时补充查询 `WNetGetLastErrorW`。
@@ -165,7 +301,7 @@ pub(super) fn format_win32_error(code: u32) -> String {
     format!("Win32 error {code}")
 }
 
-/// 检查路径在 Windows 上是否为已存在的卷根目录（盘符根、UNC 共享根或 `GetVolumePathNameW` 匹配的挂载点）。
+/// 检查路径在 Windows 上是否为已存在的卷根目录或目录挂载点（盘符根、UNC 共享根、目录重解析点或 `GetVolumePathNameW` 匹配的挂载点）。
 pub(super) fn is_windows_volume_root(folder: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(folder) else {
         return false;
@@ -183,12 +319,16 @@ pub(super) fn is_windows_volume_root(folder: &Path) -> bool {
 
     let wide = to_wide_null_os(folder.as_os_str());
 
-    // 先检查文件属性：常规目录与挂载点均应具备目录属性。
+    // 先检查文件属性：常规目录与挂载点均应具备目录属性；目录重解析点（如 WinFsp 目录挂载点或 NTFS 卷挂载点）直接识别为有效挂载目录。
     // SAFETY: `wide` 以 NUL 结尾。
     let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
 
     if attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 {
         return false;
+    }
+
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return true;
     }
 
     if let Some(volume_path) = query_volume_path_name(&wide) {
@@ -641,21 +781,66 @@ fn decode_wide_null_terminated(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..len])
 }
 
-/// 从以 NUL 结尾的只读宽字符指针安全读取 `String`；空指针返回 `None`。
-fn read_wide_ptr(ptr: *const u16) -> Option<String> {
-    if ptr.is_null() {
-        return None;
+/// 打开指向指定服务器根的全局磁盘共享枚举句柄，成功时由 `WNetEnumGuard` 托管关闭。
+fn open_server_disk_enum(server_resource: &NETRESOURCEW) -> Result<WNetEnumGuard, u32> {
+    let mut raw_handle: HANDLE = std::ptr::null_mut();
+
+    // SAFETY: 枚举指定服务器根下的全局磁盘共享资源，句柄交由 `WNetEnumGuard` 自动关闭。
+    let open_status = unsafe {
+        WNetOpenEnumW(
+            RESOURCE_GLOBALNET,
+            RESOURCETYPE_DISK,
+            0,
+            server_resource,
+            &mut raw_handle,
+        )
+    };
+
+    if open_status == NO_ERROR && !raw_handle.is_null() {
+        Ok(WNetEnumGuard { handle: raw_handle })
+    } else {
+        Err(open_status)
     }
+}
 
-    let mut len = 0usize;
+/// 对服务器根 `\\<unc_host>` 建立用于共享枚举的通用会话连接（允许交互时使用 `CONNECT_INTERACTIVE`）。
+fn wnet_connect_server_session(server_unc: &str, allows_interaction: bool) -> u32 {
+    let mut remote_wide = to_wide_null(server_unc);
 
-    // SAFETY: 仅扫描由 Win32 API 返回的 NUL 结尾宽字符串，并设上限防止越界。
+    let resource = NETRESOURCEW {
+        dwScope: 0,
+        dwType: RESOURCETYPE_ANY,
+        dwDisplayType: 0,
+        dwUsage: 0,
+        lpLocalName: std::ptr::null_mut(),
+        lpRemoteName: remote_wide.as_mut_ptr(),
+        lpComment: std::ptr::null_mut(),
+        lpProvider: std::ptr::null_mut(),
+    };
+
+    let flags = if allows_interaction {
+        CONNECT_INTERACTIVE
+    } else {
+        0
+    };
+
+    // SAFETY: `resource` 指向本调用期间存活的 NUL 结尾宽字符串，不传递明文口令。
     unsafe {
-        while len < MAX_WNET_PATH_CHARS && *ptr.add(len) != 0 {
-            len += 1;
-        }
-
-        let slice = std::slice::from_raw_parts(ptr, len);
-        Some(String::from_utf16_lossy(slice))
+        WNetUseConnectionW(
+            std::ptr::null_mut(),
+            &resource,
+            std::ptr::null(),
+            std::ptr::null(),
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
     }
+}
+
+/// 从以 NUL 结尾的只读宽字符指针安全读取 `String`（允许任意字节对齐，空指针返回 `None`）。
+fn read_wide_ptr(ptr: *const u16) -> Option<String> {
+    // SAFETY: Win32 WNet 返回的宽字符串以 NUL 结尾且可能处于非 2 字节对齐偏移，委托未对齐安全读取。
+    unsafe { super::read_wide_ptr_unaligned(ptr, MAX_WNET_PATH_CHARS) }
 }

@@ -255,31 +255,24 @@ where
     F: FnMut(&Path) -> bool,
 {
     let extensions = parse_pathext(pathext);
+    let explicit_extension = windows_extension(program);
+    let has_pathext_extension = explicit_extension.is_some_and(|ext| {
+        extensions
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(ext))
+    });
 
     if is_windows_explicit_path(program) {
-        let direct = PathBuf::from(program);
-
-        if is_executable(&direct) {
-            return Some(direct);
-        }
-
-        if windows_has_extension(program) {
-            return None;
-        }
-
-        for extension in &extensions {
-            let candidate = PathBuf::from(format!("{program}{extension}"));
-
-            if is_executable(&candidate) {
-                return Some(candidate);
-            }
-        }
-
-        return None;
+        return probe_windows_candidate(
+            program,
+            explicit_extension.is_some(),
+            has_pathext_extension,
+            &extensions,
+            is_executable,
+        );
     }
 
     let path_var = search_path?;
-    let has_extension = windows_has_extension(program);
 
     for raw_directory in path_var.split(';') {
         let directory = strip_wrapping_quotes(raw_directory.trim());
@@ -290,28 +283,52 @@ where
 
         let base = join_windows_path(directory, program);
 
-        if has_extension {
-            let candidate = PathBuf::from(&base);
+        if let Some(found) = probe_windows_candidate(
+            &base,
+            explicit_extension.is_some(),
+            has_pathext_extension,
+            &extensions,
+            is_executable,
+        ) {
+            return Some(found);
+        }
+    }
 
-            if is_executable(&candidate) {
-                return Some(candidate);
-            }
+    None
+}
 
-            continue;
+/// 按 Windows `PATHEXT` 规则探测单个基础路径候选。
+///
+/// 仅当文件名已带后缀且该后缀属于当前 `PATHEXT` 时跳过二次追加；
+/// 带点版本号程序名（后缀不在 `PATHEXT` 中，如 `python3.12`）先探原路径再按 `PATHEXT` 补全；
+/// 无扩展名程序名严格按 `PATHEXT` 顺序查找，绝不回退匹配无后缀普通文件。
+fn probe_windows_candidate<F>(
+    base: &str,
+    has_extension: bool,
+    has_pathext_extension: bool,
+    extensions: &[String],
+    is_executable: &mut F,
+) -> Option<PathBuf>
+where
+    F: FnMut(&Path) -> bool,
+{
+    if has_extension {
+        let direct = PathBuf::from(base);
+
+        if is_executable(&direct) {
+            return Some(direct);
         }
 
-        for extension in &extensions {
-            let candidate = PathBuf::from(format!("{base}{extension}"));
-
-            if is_executable(&candidate) {
-                return Some(candidate);
-            }
+        if has_pathext_extension {
+            return None;
         }
+    }
 
-        let exact = PathBuf::from(&base);
+    for extension in extensions {
+        let candidate = PathBuf::from(format!("{base}{extension}"));
 
-        if is_executable(&exact) {
-            return Some(exact);
+        if is_executable(&candidate) {
+            return Some(candidate);
         }
     }
 
@@ -370,8 +387,8 @@ fn has_windows_drive_prefix(value: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-/// 判断 Windows 路径的最后一段文件名是否已带有扩展名。
-fn windows_has_extension(program: &str) -> bool {
+/// 提取 Windows 路径最后一段文件名的带点扩展名（如 `".exe"`、`".12"`）；无扩展名时返回 `None`。
+fn windows_extension(program: &str) -> Option<&str> {
     let tail = program.rsplit(['/', '\\']).next().unwrap_or(program);
 
     let file_name =
@@ -382,12 +399,15 @@ fn windows_has_extension(program: &str) -> bool {
         };
 
     if file_name.is_empty() {
-        return false;
+        return None;
     }
 
-    match file_name.rfind('.') {
-        Some(dot_index) => dot_index > 0 && dot_index + 1 < file_name.len(),
-        None => false,
+    let dot_index = file_name.rfind('.')?;
+
+    if dot_index > 0 && dot_index + 1 < file_name.len() {
+        Some(&file_name[dot_index..])
+    } else {
+        None
     }
 }
 
@@ -651,6 +671,162 @@ mod tests {
             resolve_executable_for(
                 r"D:\Tools\custom.exe",
                 None,
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_windows_executable_skips_extensionless_files_and_continues_path_search() {
+        let win_files = [
+            r"C:\Git\usr\bin\code",
+            r"C:\Git\cmd\code.cmd",
+            r"C:\Git\usr\bin\posix-only",
+            r"D:\Tools\custom",
+            r"D:\Tools\custom.bat",
+        ];
+
+        let is_win_file = |path: &Path| {
+            let candidate = path.to_string_lossy();
+            win_files
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&candidate))
+        };
+
+        // 首个 `PATH` 目录中仅有无扩展名文件时必须跳过，继续在后续目录命中带 `PATHEXT` 扩展名的可执行文件。
+        assert_eq!(
+            resolve_executable_for(
+                "code",
+                Some(r"C:\Git\usr\bin;C:\Git\cmd"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"C:\Git\cmd\code.CMD"))
+        );
+
+        // 全部 `PATH` 目录均不存在带 `PATHEXT` 扩展名的候选时，不得回退匹配无扩展名普通文件。
+        assert_eq!(
+            resolve_executable_for(
+                "posix-only",
+                Some(r"C:\Git\usr\bin"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            None
+        );
+
+        // 无扩展名显式路径存在同名无扩展名文件与 `.bat` 文件时，必须按 `PATHEXT` 命中 `.bat`。
+        assert_eq!(
+            resolve_executable_for(
+                r"D:\Tools\custom",
+                None,
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"D:\Tools\custom.BAT"))
+        );
+    }
+
+    #[test]
+    fn resolve_windows_executable_supports_dotted_version_names_without_double_pathext() {
+        let win_files = [
+            r"C:\Python312\python3.12.exe",
+            r"C:\Tools\node.v20.cmd",
+            r"C:\Exact\tool.v1",
+            r"C:\Apps\wt.exe.exe",
+            r"C:\Apps\build.cmd.exe",
+            r"C:\Git\usr\bin\posix-only",
+        ];
+
+        let is_win_file = |path: &Path| {
+            let candidate = path.to_string_lossy();
+
+            win_files
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(&candidate))
+        };
+
+        // 带点版本号程序名（后缀不在 `PATHEXT` 中）原路径未命中时，应继续追加 `PATHEXT` 找到 `python3.12.exe`。
+        assert_eq!(
+            resolve_executable_for(
+                "python3.12",
+                Some(r"C:\Python312"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"C:\Python312\python3.12.EXE"))
+        );
+
+        assert_eq!(
+            resolve_executable_for(
+                "node.v20",
+                Some(r"C:\Tools"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"C:\Tools\node.v20.CMD"))
+        );
+
+        // 显式路径带点版本号同样应在原路径未命中时追加 `PATHEXT`。
+        assert_eq!(
+            resolve_executable_for(
+                r"C:\Python312\python3.12",
+                None,
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"C:\Python312\python3.12.EXE"))
+        );
+
+        // 非 `PATHEXT` 后缀若原路径直接存在则优先命中原路径。
+        assert_eq!(
+            resolve_executable_for(
+                "tool.v1",
+                Some(r"C:\Exact"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            Some(PathBuf::from(r"C:\Exact\tool.v1"))
+        );
+
+        // 已带 `PATHEXT` 扩展名（不区分大小写）时绝不追加二次后缀（避免 `wt.exe.exe` / `build.cmd.exe`）。
+        assert_eq!(
+            resolve_executable_for(
+                "wt.exe",
+                Some(r"C:\Apps"),
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            None
+        );
+
+        assert_eq!(
+            resolve_executable_for(
+                r"C:\Apps\build.cmd",
+                None,
+                None,
+                TargetPlatform::Windows,
+                is_win_file
+            ),
+            None
+        );
+
+        // 无扩展名裸名仍绝不回退匹配无后缀普通文件。
+        assert_eq!(
+            resolve_executable_for(
+                "posix-only",
+                Some(r"C:\Git\usr\bin"),
                 None,
                 TargetPlatform::Windows,
                 is_win_file

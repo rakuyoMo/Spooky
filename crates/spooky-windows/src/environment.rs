@@ -1,9 +1,13 @@
 //! Windows 宿主机 Git 程序、OpenSSH Agent 命名管道、Gpg4win 与网络可达性探测适配器。
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
+use spooky_core::engine::wire::windows_path_equivalence_key;
 use spooky_core::platform::{
     DiscoveredGitProgram, HostEnvironmentPort, NetworkMonitorPort, PlatformFuture,
 };
@@ -22,6 +26,9 @@ pub const OPENSSH_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 ///
 /// 包含 IPv4 / IPv6 公网、局域网与子网连通位，避免仅在企业内网或 VPN 环境下误判为离线。
 const NLM_CONNECTED_MASK: i32 = 0x0010 | 0x0020 | 0x0040 | 0x0100 | 0x0200 | 0x0400;
+
+/// 后台网络连通性轮询的默认刷新间隔。
+const NETWORK_MONITOR_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// 用于无文件系统与无环境变量依赖测试的 Windows 宿主机环境目录快照。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -219,18 +226,49 @@ impl HostEnvironmentPort for WindowsHostEnvironment {
     }
 }
 
-/// Windows 网络连通性监视器，基于 COM `INetworkListManager` 查询系统联网状态。
-#[derive(Debug, Default)]
+/// 后台网络连通性监视线程的控制句柄与停止同步信号。
+struct NetworkMonitorWorker {
+    /// 停止状态与条件变量；置为 `true` 后唤醒后台线程立即退出。
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
+
+    /// 后台轮询线程句柄，用于 `stop()` 与 `Drop` 时干净回收。
+    join_handle: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Windows 网络连通性监视器，由受控后台线程定期刷新缓存状态，确保 `is_satisfied` 始终无阻塞返回。
 pub struct WindowsNetworkMonitor {
-    /// 记录监视器是否已启动（幂等状态位）。
+    /// 记录监视器是否处于已启动状态（幂等控制位）。
     started: AtomicBool,
+
+    /// 缓存的网络可达性结果（初始为 `true`，由后台轮询线程异步更新）。
+    satisfied: Arc<AtomicBool>,
+
+    /// 受互斥锁保护的后台刷新线程状态。
+    worker: Mutex<Option<NetworkMonitorWorker>>,
+
+    /// 后台轮询探针；Windows 宿主机使用 COM `INetworkListManager` 查询。
+    probe: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+
+    /// 后台轮询周期。
+    poll_interval: Duration,
 }
 
 impl WindowsNetworkMonitor {
     /// 创建 Windows 网络连通性监视器实例。
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        let probe: Option<Arc<dyn Fn() -> bool + Send + Sync>> =
+            Some(Arc::new(query_windows_network_connectivity));
+
+        #[cfg(not(windows))]
+        let probe: Option<Arc<dyn Fn() -> bool + Send + Sync>> = None;
+
         Self {
             started: AtomicBool::new(false),
+            satisfied: Arc::new(AtomicBool::new(true)),
+            worker: Mutex::new(None),
+            probe,
+            poll_interval: NETWORK_MONITOR_POLL_INTERVAL,
         }
     }
 
@@ -238,27 +276,114 @@ impl WindowsNetworkMonitor {
     pub fn is_started(&self) -> bool {
         self.started.load(Ordering::Acquire)
     }
+
+    /// 使用注入探针与轮询周期创建监视器实例，供跨平台确定性单元测试使用。
+    #[cfg(test)]
+    fn with_probe(probe: Arc<dyn Fn() -> bool + Send + Sync>, poll_interval: Duration) -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            satisfied: Arc::new(AtomicBool::new(true)),
+            worker: Mutex::new(None),
+            probe: Some(probe),
+            poll_interval,
+        }
+    }
+}
+
+impl Default for WindowsNetworkMonitor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for WindowsNetworkMonitor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WindowsNetworkMonitor")
+            .field("started", &self.started.load(Ordering::Acquire))
+            .field("satisfied", &self.satisfied.load(Ordering::Acquire))
+            .field("poll_interval", &self.poll_interval)
+            .finish()
+    }
+}
+
+impl Drop for WindowsNetworkMonitor {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl NetworkMonitorPort for WindowsNetworkMonitor {
     fn start(&self) {
+        let mut guard = self
+            .worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+
+        if let Some(probe) = self.probe.as_ref().map(Arc::clone) {
+            let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
+            let worker_signal = Arc::clone(&stop_signal);
+            let satisfied = Arc::clone(&self.satisfied);
+            let poll_interval = self.poll_interval;
+
+            let spawn_result = std::thread::Builder::new()
+                .name("spooky-win-netmon".to_owned())
+                .spawn(move || {
+                    run_network_monitor_loop(probe, satisfied, worker_signal, poll_interval);
+                });
+
+            match spawn_result {
+                Ok(join_handle) => {
+                    *guard = Some(NetworkMonitorWorker {
+                        stop_signal,
+                        join_handle: Some(join_handle),
+                    });
+                }
+
+                Err(error) => {
+                    tracing::warn!(
+                        target: "spooky.windows.environment",
+                        %error,
+                        "启动后台网络监视线程失败，保持默认放行缓存值"
+                    );
+                }
+            }
+        }
+
         self.started.store(true, Ordering::Release);
     }
 
     fn stop(&self) {
+        let mut guard = self
+            .worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
         self.started.store(false, Ordering::Release);
+
+        if let Some(mut worker) = guard.take() {
+            let (lock, condvar) = &*worker.stop_signal;
+
+            {
+                let mut stopped = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                *stopped = true;
+                condvar.notify_all();
+            }
+
+            if let Some(handle) = worker.join_handle.take()
+                && handle.thread().id() != std::thread::current().id()
+            {
+                let _ = handle.join();
+            }
+        }
     }
 
     fn is_satisfied(&self) -> bool {
-        #[cfg(windows)]
-        {
-            query_windows_network_connectivity()
-        }
-
-        #[cfg(not(windows))]
-        {
-            true
-        }
+        self.satisfied.load(Ordering::Acquire)
     }
 }
 
@@ -280,7 +405,7 @@ where
     for install_path in &snapshot.git_registry_install_paths {
         let trimmed = strip_wrapping_quotes(install_path.trim());
 
-        if trimmed.is_empty() {
+        if !is_absolute_host_path(trimmed) {
             continue;
         }
 
@@ -298,7 +423,7 @@ where
     }
 
     // 2. `%ProgramFiles%\Git\cmd\git.exe`。
-    if let Some(dir) = non_empty_trimmed(snapshot.program_files.as_deref()) {
+    if let Some(dir) = absolute_dir_entry(snapshot.program_files.as_deref()) {
         let candidate = join_windows_path(dir, r"Git\cmd\git.exe");
         push_unique_candidate(
             &mut paths,
@@ -311,7 +436,7 @@ where
     }
 
     // 3. `%ProgramFiles(x86)%\Git\cmd\git.exe`。
-    if let Some(dir) = non_empty_trimmed(snapshot.program_files_x86.as_deref()) {
+    if let Some(dir) = absolute_dir_entry(snapshot.program_files_x86.as_deref()) {
         let candidate = join_windows_path(dir, r"Git\cmd\git.exe");
         push_unique_candidate(
             &mut paths,
@@ -324,7 +449,7 @@ where
     }
 
     // 4. `%LOCALAPPDATA%\Programs\Git\cmd\git.exe`。
-    if let Some(dir) = non_empty_trimmed(snapshot.local_app_data.as_deref()) {
+    if let Some(dir) = absolute_dir_entry(snapshot.local_app_data.as_deref()) {
         let candidate = join_windows_path(dir, r"Programs\Git\cmd\git.exe");
         push_unique_candidate(
             &mut paths,
@@ -337,7 +462,7 @@ where
     }
 
     // 5. `%USERPROFILE%\scoop\apps\git\current\cmd\git.exe`。
-    if let Some(dir) = non_empty_trimmed(snapshot.user_profile.as_deref()) {
+    if let Some(dir) = absolute_dir_entry(snapshot.user_profile.as_deref()) {
         let candidate = join_windows_path(dir, r"scoop\apps\git\current\cmd\git.exe");
         push_unique_candidate(
             &mut paths,
@@ -366,11 +491,11 @@ where
         }
     }
 
-    // 7. 用户或上层额外传入的候选路径（不归入系统默认候选集）。
+    // 7. 用户或上层额外传入的候选路径（仅接受绝对路径，不归入系统默认候选集）。
     for raw in additional_paths {
         let trimmed = strip_wrapping_quotes(raw.trim());
 
-        if trimmed.is_empty() {
+        if !is_absolute_host_path(trimmed) {
             continue;
         }
 
@@ -475,7 +600,7 @@ pub fn collect_gpg_search_paths(
         for raw_entry in path_value.split(';') {
             let entry = strip_wrapping_quotes(raw_entry.trim());
 
-            if entry.is_empty() {
+            if !is_absolute_host_path(entry) {
                 continue;
             }
 
@@ -484,7 +609,7 @@ pub fn collect_gpg_search_paths(
     }
 
     // Gpg4win 默认优先安装在 32 位 Program Files 目录，同时兼容 64 位目录。
-    if let Some(dir) = non_empty_trimmed(program_files_x86) {
+    if let Some(dir) = absolute_dir_entry(program_files_x86) {
         push_unique_path(
             &mut directories,
             &mut seen,
@@ -492,7 +617,7 @@ pub fn collect_gpg_search_paths(
         );
     }
 
-    if let Some(dir) = non_empty_trimmed(program_files) {
+    if let Some(dir) = absolute_dir_entry(program_files) {
         push_unique_path(
             &mut directories,
             &mut seen,
@@ -501,7 +626,7 @@ pub fn collect_gpg_search_paths(
     }
 
     // Git for Windows 内置的 MSYS2 GnuPG 目录。
-    if let Some(dir) = non_empty_trimmed(program_files) {
+    if let Some(dir) = absolute_dir_entry(program_files) {
         push_unique_path(
             &mut directories,
             &mut seen,
@@ -509,7 +634,7 @@ pub fn collect_gpg_search_paths(
         );
     }
 
-    if let Some(dir) = non_empty_trimmed(program_files_x86) {
+    if let Some(dir) = absolute_dir_entry(program_files_x86) {
         push_unique_path(
             &mut directories,
             &mut seen,
@@ -517,7 +642,7 @@ pub fn collect_gpg_search_paths(
         );
     }
 
-    if let Some(dir) = non_empty_trimmed(local_app_data) {
+    if let Some(dir) = absolute_dir_entry(local_app_data) {
         push_unique_path(
             &mut directories,
             &mut seen,
@@ -526,7 +651,7 @@ pub fn collect_gpg_search_paths(
     }
 
     // Scoop 管理的 GnuPG / Gpg4win / Git 目录及 shims。
-    if let Some(dir) = non_empty_trimmed(user_profile) {
+    if let Some(dir) = absolute_dir_entry(user_profile) {
         for relative in [
             r"scoop\apps\gpg\current\bin",
             r"scoop\apps\gpg4win\current\GnuPG\bin",
@@ -549,7 +674,7 @@ pub fn resolve_ssh_add_executable<F>(system_root: Option<&str>, mut exists: F) -
 where
     F: FnMut(&str) -> bool,
 {
-    if let Some(root) = non_empty_trimmed(system_root) {
+    if let Some(root) = absolute_dir_entry(system_root) {
         let candidate = join_windows_path(root, r"System32\OpenSSH\ssh-add.exe");
 
         if exists(&candidate) {
@@ -576,104 +701,6 @@ pub fn is_network_connectivity_satisfied(
 
     // 无法取得位标志时回退 `IsConnected`；两者均不可用时安全放行（返回 `true`），避免误阻塞自动获取。
     is_connected.unwrap_or(true)
-}
-
-/// 将 Windows 路径标准化为大小写不敏感、统一反斜杠且去重末尾分隔符的比较键。
-pub(crate) fn normalize_windows_dedup_key(path: &str) -> String {
-    let trimmed = strip_wrapping_quotes(path.trim());
-    let mut normalized = String::with_capacity(trimmed.len());
-    let chars: Vec<char> = trimmed.chars().collect();
-    let is_unc =
-        chars.len() >= 2 && matches!(chars[0], '\\' | '/') && matches!(chars[1], '\\' | '/');
-
-    let start_index = if is_unc {
-        normalized.push_str(r"\\");
-        2
-    } else {
-        0
-    };
-
-    let mut previous_was_sep = is_unc;
-
-    for ch in chars.into_iter().skip(start_index) {
-        if ch == '/' || ch == '\\' {
-            if !previous_was_sep {
-                normalized.push('\\');
-                previous_was_sep = true;
-            }
-        } else {
-            for lower in ch.to_lowercase() {
-                normalized.push(lower);
-            }
-
-            previous_was_sep = false;
-        }
-    }
-
-    // 保留盘符根（如 `c:\`）与 UNC 前缀，其余路径去掉末尾冗余分隔符。
-    while normalized.len() > 3 && normalized.ends_with('\\') {
-        normalized.pop();
-    }
-
-    normalized
-}
-
-/// 使用 Windows 反斜杠拼接基础目录与相对子路径，避免产生重复分隔符。
-pub(crate) fn join_windows_path(base: &str, relative: &str) -> String {
-    let clean_base = base.trim_end_matches(['\\', '/']);
-    let clean_relative = relative.trim_start_matches(['\\', '/']);
-
-    if clean_base.is_empty() {
-        return clean_relative.to_owned();
-    }
-
-    if clean_relative.is_empty() {
-        return clean_base.to_owned();
-    }
-
-    format!(r"{clean_base}\{clean_relative}")
-}
-
-/// 剥离 Windows `PATH` 条目或注册表命令行首尾多余的双引号。
-pub(crate) fn strip_wrapping_quotes(value: &str) -> &str {
-    value.trim_matches('"')
-}
-
-/// 在以 `;` 分隔的 Windows `PATH` 列表中查找所有实际存在的指定可执行文件。
-pub(crate) fn resolve_in_path_list<F>(
-    executable: &str,
-    path_env: Option<&str>,
-    mut exists: F,
-) -> Vec<String>
-where
-    F: FnMut(&str) -> bool,
-{
-    let Some(path_value) = path_env else {
-        return Vec::new();
-    };
-
-    let mut matches = Vec::new();
-    let mut seen = HashSet::new();
-
-    for raw_dir in path_value.split(';') {
-        let directory = strip_wrapping_quotes(raw_dir.trim());
-
-        if directory.is_empty() {
-            continue;
-        }
-
-        let candidate = join_windows_path(directory, executable);
-
-        if exists(&candidate) {
-            let key = normalize_windows_dedup_key(&candidate);
-
-            if seen.insert(key) {
-                matches.push(candidate);
-            }
-        }
-    }
-
-    matches
 }
 
 /// 展开字符串中形如 `%VAR%` 的 Windows 环境变量引用（未定义的变量保持原样）。
@@ -715,169 +742,6 @@ where
 
     output.push_str(rest);
     output
-}
-
-/// 从当前进程环境变量中大小写不敏感地读取指定变量值。
-pub(crate) fn read_process_env_case_insensitive(name: &str) -> Option<String> {
-    if let Ok(exact) = std::env::var(name) {
-        return Some(exact);
-    }
-
-    std::env::vars()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value)
-}
-
-/// 从哈希表中大小写不敏感地读取非空环境变量值（优先精确匹配键名，其次按字典序稳定选取）。
-fn lookup_non_empty_env_case_insensitive(
-    map: &HashMap<String, String>,
-    target: &str,
-) -> Option<String> {
-    if let Some(exact) = map.get(target)
-        && !exact.is_empty()
-    {
-        return Some(exact.clone());
-    }
-
-    let mut matched: Vec<(&str, &str)> = map
-        .iter()
-        .filter(|(key, value)| key.eq_ignore_ascii_case(target) && !value.is_empty())
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect();
-
-    matched.sort_by_key(|(key, _)| *key);
-    matched.first().map(|(_, value)| (*value).to_owned())
-}
-
-/// 裁剪首尾空白与双引号并在非空时返回切片。
-fn non_empty_trimmed(raw: Option<&str>) -> Option<&str> {
-    raw.map(|value| strip_wrapping_quotes(value.trim()))
-        .filter(|value| !value.is_empty())
-}
-
-/// 向候选列表追加唯一路径，且仅对实际存在的标准路径锁定 `first_standard_key`。
-fn push_unique_candidate<F>(
-    paths: &mut Vec<String>,
-    seen: &mut HashSet<String>,
-    system_keys: &mut HashSet<String>,
-    first_standard_key: &mut Option<String>,
-    candidate: String,
-    path_exists: &mut F,
-) where
-    F: FnMut(&str) -> bool,
-{
-    let key = normalize_windows_dedup_key(&candidate);
-    system_keys.insert(key.clone());
-
-    if first_standard_key.is_none() && path_exists(&candidate) {
-        *first_standard_key = Some(key.clone());
-    }
-
-    if seen.insert(key) {
-        paths.push(candidate);
-    }
-}
-
-/// 向列表追加大小写不敏感去重后的唯一路径。
-fn push_unique_path(paths: &mut Vec<String>, seen: &mut HashSet<String>, candidate: String) {
-    let key = normalize_windows_dedup_key(&candidate);
-
-    if seen.insert(key) {
-        paths.push(candidate);
-    }
-}
-
-/// 检查 Windows OpenSSH Agent 默认命名管道是否存在。
-fn default_openssh_agent_pipe_exists(pipe_path: &str) -> bool {
-    ssh_agent_endpoint_exists(pipe_path)
-}
-
-/// 校验 SSH Agent 端点（命名管道或 Unix 域套接字文件）当前是否存在。
-fn ssh_agent_endpoint_exists(endpoint: &str) -> bool {
-    #[cfg(windows)]
-    {
-        let lowered = endpoint.to_ascii_lowercase();
-
-        if lowered.starts_with(r"\\.\pipe\") || lowered.starts_with("//./pipe/") {
-            return named_pipe_exists(endpoint);
-        }
-
-        Path::new(endpoint).exists()
-    }
-
-    #[cfg(not(windows))]
-    {
-        Path::new(endpoint).exists()
-    }
-}
-
-/// 判断 Windows 命名管道是否存在且已有服务端监听，不阻塞等待。
-#[cfg(windows)]
-fn named_pipe_exists(pipe_path: &str) -> bool {
-    use windows_sys::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SEM_TIMEOUT, GetLastError,
-    };
-    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
-
-    // Win32 `NMPWAIT_NOWAIT = 1` 表示立即返回不等待；注意传入 `0` 是 `NMPWAIT_USE_DEFAULT_WAIT`，会阻塞！
-    const NMPWAIT_NOWAIT: u32 = 1;
-
-    let Some(wide) = to_wide_null(pipe_path) else {
-        return false;
-    };
-
-    // 非阻塞探测命名管道实例；返回非零表示已有空闲实例就绪。
-    let available = unsafe { WaitNamedPipeW(wide.as_ptr(), NMPWAIT_NOWAIT) };
-
-    if available != 0 {
-        return true;
-    }
-
-    let last_error = unsafe { GetLastError() };
-
-    // 管道全部实例正忙、等待超时或权限受限时，均说明服务端管道对象确实存在。
-    if matches!(
-        last_error,
-        ERROR_SEM_TIMEOUT | ERROR_PIPE_BUSY | ERROR_ACCESS_DENIED
-    ) {
-        return true;
-    }
-
-    if last_error == ERROR_FILE_NOT_FOUND {
-        return false;
-    }
-
-    Path::new(pipe_path).exists()
-}
-
-/// 将 UTF-8 字符串编码为以 NUL 结尾的 UTF-16LE 缓冲区；若原串含内嵌 NUL 则拒绝返回 `None`。
-#[cfg(windows)]
-pub(crate) fn to_wide_null(text: &str) -> Option<Vec<u16>> {
-    if text.contains('\0') {
-        return None;
-    }
-
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    Some(wide)
-}
-
-/// 进程级固定一次 MTA 引用计数（`CoIncrementMTAUsage`），防止短生命周期线程执行 `CoUninitialize`
-/// 将进程级 MTA 计数归零并提前卸载 `npmproxy.dll` / `wpnapps.dll`，避免后台线程池回调触发访问违例。
-#[cfg(windows)]
-pub(crate) fn ensure_process_mta_pinned() {
-    use std::sync::OnceLock;
-
-    use windows::Win32::System::Com::CoIncrementMTAUsage;
-
-    static PINNED_MTA_COOKIE: OnceLock<isize> = OnceLock::new();
-
-    let _ = PINNED_MTA_COOKIE.get_or_init(|| {
-        // SAFETY: `CoIncrementMTAUsage` 线程安全，返回的 cookie 保留至进程结束而不调用 `CoDecrementMTAUsage`。
-        unsafe { CoIncrementMTAUsage() }
-            .map(|cookie| cookie.0 as isize)
-            .unwrap_or(0)
-    });
 }
 
 /// 线程局部 COM 初始化 RAII 守卫，妥善处理 `RPC_E_CHANGED_MODE` 并防止跨线程移动。
@@ -932,20 +796,143 @@ impl Drop for ComGuard {
     }
 }
 
-/// RAII 封装 Windows 注册表键句柄，离开作用域时自动调用 `RegCloseKey`。
-#[cfg(windows)]
-struct RegistryKeyGuard {
-    /// 已打开的注册表键句柄。
-    handle: windows_sys::Win32::System::Registry::HKEY,
-}
+/// 判断给定路径或目录条目是否为合法的宿主机绝对路径，拦截相对路径以防止工作区目录二进制劫持。
+///
+/// 接受 Windows 盘符根路径（`C:\...` / `C:/...`）、UNC 路径（`\\server\share...` / `//server/share...`）
+/// 与逐字长路径（`\\?\...`）；在非 Windows 宿主机测试环境下兼容单斜杠开头的 POSIX 绝对路径。
+/// 拒绝 `.`、`.\...`、`..\...` 以及无根斜杠的盘符相对路径（如 `C:foo`）。
+pub(crate) fn is_absolute_host_path(raw: &str) -> bool {
+    let path = strip_wrapping_quotes(raw.trim());
 
-#[cfg(windows)]
-impl Drop for RegistryKeyGuard {
-    fn drop(&mut self) {
-        unsafe {
-            windows_sys::Win32::System::Registry::RegCloseKey(self.handle);
+    if path.is_empty() || path.contains('\0') {
+        return false;
+    }
+
+    if is_windows_verbatim_absolute_path(path)
+        || is_windows_drive_root_path(path)
+        || is_windows_unc_path(path)
+    {
+        return true;
+    }
+
+    #[cfg(not(windows))]
+    {
+        if path.starts_with('/') && !path.starts_with("//") {
+            return true;
         }
     }
+
+    false
+}
+
+/// 将 Windows 路径标准化为大小写不敏感、统一反斜杠且去重末尾分隔符的比较键。
+pub(crate) fn normalize_windows_dedup_key(path: &str) -> String {
+    let trimmed = strip_wrapping_quotes(path.trim()).trim();
+
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    windows_path_equivalence_key(trimmed)
+}
+
+/// 使用 Windows 反斜杠拼接基础目录与相对子路径，避免产生重复分隔符。
+pub(crate) fn join_windows_path(base: &str, relative: &str) -> String {
+    let clean_base = base.trim_end_matches(['\\', '/']);
+    let clean_relative = relative.trim_start_matches(['\\', '/']);
+
+    if clean_base.is_empty() {
+        return clean_relative.to_owned();
+    }
+
+    if clean_relative.is_empty() {
+        return clean_base.to_owned();
+    }
+
+    format!(r"{clean_base}\{clean_relative}")
+}
+
+/// 剥离 Windows `PATH` 条目或注册表命令行首尾多余的双引号。
+pub(crate) fn strip_wrapping_quotes(value: &str) -> &str {
+    value.trim_matches('"')
+}
+
+/// 在以 `;` 分隔的 Windows `PATH` 列表中查找所有实际存在的指定可执行文件。
+pub(crate) fn resolve_in_path_list<F>(
+    executable: &str,
+    path_env: Option<&str>,
+    mut exists: F,
+) -> Vec<String>
+where
+    F: FnMut(&str) -> bool,
+{
+    let Some(path_value) = path_env else {
+        return Vec::new();
+    };
+
+    let mut matches = Vec::new();
+    let mut seen = HashSet::new();
+
+    for raw_dir in path_value.split(';') {
+        let directory = strip_wrapping_quotes(raw_dir.trim());
+
+        if !is_absolute_host_path(directory) {
+            continue;
+        }
+
+        let candidate = join_windows_path(directory, executable);
+
+        if exists(&candidate) {
+            let key = normalize_windows_dedup_key(&candidate);
+
+            if seen.insert(key) {
+                matches.push(candidate);
+            }
+        }
+    }
+
+    matches
+}
+
+/// 从当前进程环境变量中大小写不敏感地读取指定变量值。
+pub(crate) fn read_process_env_case_insensitive(name: &str) -> Option<String> {
+    if let Ok(exact) = std::env::var(name) {
+        return Some(exact);
+    }
+
+    std::env::vars()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value)
+}
+
+/// 将 UTF-8 字符串编码为以 NUL 结尾的 UTF-16LE 缓冲区；若原串含内嵌 NUL 则拒绝返回 `None`。
+#[cfg(windows)]
+pub(crate) fn to_wide_null(text: &str) -> Option<Vec<u16>> {
+    if text.contains('\0') {
+        return None;
+    }
+
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    Some(wide)
+}
+
+/// 进程级固定一次 MTA 引用计数（`CoIncrementMTAUsage`），防止短生命周期线程执行 `CoUninitialize`
+/// 将进程级 MTA 计数归零并提前卸载 `npmproxy.dll` / `wpnapps.dll`，避免后台线程池回调触发访问违例。
+#[cfg(windows)]
+pub(crate) fn ensure_process_mta_pinned() {
+    use std::sync::OnceLock;
+
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
+
+    static PINNED_MTA_COOKIE: OnceLock<isize> = OnceLock::new();
+
+    let _ = PINNED_MTA_COOKIE.get_or_init(|| {
+        // SAFETY: `CoIncrementMTAUsage` 线程安全，返回的 cookie 保留至进程结束而不调用 `CoDecrementMTAUsage`。
+        unsafe { CoIncrementMTAUsage() }
+            .map(|cookie| cookie.0 as isize)
+            .unwrap_or(0)
+    });
 }
 
 /// 读取指定 Windows 注册表项中的字符串值（支持 `REG_SZ` 与自动环境变量展开的 `REG_EXPAND_SZ`）。
@@ -1073,7 +1060,8 @@ pub(crate) fn read_git_for_windows_install_paths() -> Vec<String> {
             r"Software\GitForWindows",
             Some("InstallPath"),
             view_flag,
-        ) {
+        ) && is_absolute_host_path(&path)
+        {
             push_unique_path(&mut results, &mut seen, path);
         }
     }
@@ -1100,13 +1088,273 @@ pub(crate) fn read_app_path_registry(executable_name: &str) -> Option<String> {
         if let Some(raw) = read_registry_string(root, &subkey, None, view_flag) {
             let trimmed = strip_wrapping_quotes(raw.trim());
 
-            if !trimmed.is_empty() {
+            if is_absolute_host_path(trimmed) {
                 return Some(trimmed.to_owned());
             }
         }
     }
 
     None
+}
+
+/// 从哈希表中大小写不敏感地读取非空环境变量值（优先精确匹配键名，其次按字典序稳定选取）。
+fn lookup_non_empty_env_case_insensitive(
+    map: &HashMap<String, String>,
+    target: &str,
+) -> Option<String> {
+    if let Some(exact) = map.get(target)
+        && !exact.is_empty()
+    {
+        return Some(exact.clone());
+    }
+
+    let mut matched: Vec<(&str, &str)> = map
+        .iter()
+        .filter(|(key, value)| key.eq_ignore_ascii_case(target) && !value.is_empty())
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+
+    matched.sort_by_key(|(key, _)| *key);
+    matched.first().map(|(_, value)| (*value).to_owned())
+}
+
+/// 裁剪首尾空白与双引号，仅在路径为合法绝对路径时返回切片。
+fn absolute_dir_entry(raw: Option<&str>) -> Option<&str> {
+    raw.map(|value| strip_wrapping_quotes(value.trim()))
+        .filter(|value| is_absolute_host_path(value))
+}
+
+/// 在后台守护线程中运行网络连通性轮询，首次立即刷新并随后按周期等待或响应停止信号。
+fn run_network_monitor_loop(
+    probe: Arc<dyn Fn() -> bool + Send + Sync>,
+    satisfied: Arc<AtomicBool>,
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
+    poll_interval: Duration,
+) {
+    // Windows 后台线程一次性保持 MTA 初始化，避免轮询周期内反复建拆 COM 套间。
+    #[cfg(windows)]
+    let _com_guard = ComGuard::initialize(windows::Win32::System::Com::COINIT_MULTITHREADED).ok();
+
+    let (lock, condvar) = &*stop_signal;
+
+    loop {
+        {
+            let stopped = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+            if *stopped {
+                break;
+            }
+        }
+
+        let online = probe();
+        satisfied.store(online, Ordering::Release);
+
+        let stopped = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if *stopped {
+            break;
+        }
+
+        let (after_wait, _) = condvar
+            .wait_timeout_while(stopped, poll_interval, |is_stopped| !*is_stopped)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if *after_wait {
+            break;
+        }
+    }
+}
+
+/// 判断字符串是否以 Windows 盘符根（如 `C:\` 或 `C:/`）开头。
+fn is_windows_drive_root_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+/// 判断 UNC 主体（不含前导双斜杠）是否包含合法的非空服务器名与共享名。
+fn is_windows_unc_body(body: &str) -> bool {
+    let mut parts = body
+        .split(['\\', '/'])
+        .filter(|segment| !segment.is_empty());
+
+    let (Some(server), Some(share)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+
+    !matches!(server, "." | ".." | "?") && !matches!(share, "." | ".." | "?")
+}
+
+/// 判断字符串是否为合法的 Windows UNC 路径（`\\server\share...` 或 `//server/share...`）。
+fn is_windows_unc_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+
+    if bytes.len() < 5
+        || !matches!(bytes[0], b'\\' | b'/')
+        || !matches!(bytes[1], b'\\' | b'/')
+        || matches!(bytes[2], b'\\' | b'/')
+    {
+        return false;
+    }
+
+    is_windows_unc_body(&path[2..])
+}
+
+/// 判断字符串是否为合法的 Windows 逐字长路径（`\\?\C:\...`、`\\?\UNC\server\share...` 或 `\\?\Volume{...}`）。
+fn is_windows_verbatim_absolute_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+
+    if bytes.len() < 5
+        || !matches!(bytes[0], b'\\' | b'/')
+        || !matches!(bytes[1], b'\\' | b'/')
+        || bytes[2] != b'?'
+        || !matches!(bytes[3], b'\\' | b'/')
+    {
+        return false;
+    }
+
+    let rest = &path[4..];
+
+    if is_windows_drive_root_path(rest) {
+        return true;
+    }
+
+    if rest.len() >= 4
+        && rest[..3].eq_ignore_ascii_case("unc")
+        && matches!(rest.as_bytes()[3], b'\\' | b'/')
+    {
+        return is_windows_unc_body(&rest[4..]);
+    }
+
+    if rest.len() >= 9
+        && rest[..7].eq_ignore_ascii_case("volume{")
+        && let Some(close) = rest[7..].find('}')
+    {
+        let guid = &rest[7..7 + close];
+        let tail = &rest[7 + close + 1..];
+
+        return !guid.is_empty()
+            && !guid
+                .bytes()
+                .any(|byte| matches!(byte, b'/' | b'\\' | b'{' | b'}' | 0))
+            && (tail.is_empty() || matches!(tail.as_bytes()[0], b'\\' | b'/'));
+    }
+
+    false
+}
+
+/// 向候选列表追加唯一路径，且仅对实际存在的标准路径锁定 `first_standard_key`。
+fn push_unique_candidate<F>(
+    paths: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+    system_keys: &mut HashSet<String>,
+    first_standard_key: &mut Option<String>,
+    candidate: String,
+    path_exists: &mut F,
+) where
+    F: FnMut(&str) -> bool,
+{
+    let key = normalize_windows_dedup_key(&candidate);
+    system_keys.insert(key.clone());
+
+    if first_standard_key.is_none() && path_exists(&candidate) {
+        *first_standard_key = Some(key.clone());
+    }
+
+    if seen.insert(key) {
+        paths.push(candidate);
+    }
+}
+
+/// 向列表追加大小写不敏感去重后的唯一路径。
+fn push_unique_path(paths: &mut Vec<String>, seen: &mut HashSet<String>, candidate: String) {
+    let key = normalize_windows_dedup_key(&candidate);
+
+    if seen.insert(key) {
+        paths.push(candidate);
+    }
+}
+
+/// 检查 Windows OpenSSH Agent 默认命名管道是否存在。
+fn default_openssh_agent_pipe_exists(pipe_path: &str) -> bool {
+    ssh_agent_endpoint_exists(pipe_path)
+}
+
+/// 校验 SSH Agent 端点（命名管道或 Unix 域套接字文件）当前是否存在。
+fn ssh_agent_endpoint_exists(endpoint: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let lowered = endpoint.to_ascii_lowercase();
+
+        if lowered.starts_with(r"\\.\pipe\") || lowered.starts_with("//./pipe/") {
+            return named_pipe_exists(endpoint);
+        }
+
+        Path::new(endpoint).exists()
+    }
+
+    #[cfg(not(windows))]
+    {
+        Path::new(endpoint).exists()
+    }
+}
+
+/// 判断 Windows 命名管道是否存在且已有服务端监听，不阻塞等待。
+#[cfg(windows)]
+fn named_pipe_exists(pipe_path: &str) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SEM_TIMEOUT, GetLastError,
+    };
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+
+    // Win32 `NMPWAIT_NOWAIT = 1` 表示立即返回不等待；注意传入 `0` 是 `NMPWAIT_USE_DEFAULT_WAIT`，会阻塞！
+    const NMPWAIT_NOWAIT: u32 = 1;
+
+    let Some(wide) = to_wide_null(pipe_path) else {
+        return false;
+    };
+
+    // 非阻塞探测命名管道实例；返回非零表示已有空闲实例就绪。
+    let available = unsafe { WaitNamedPipeW(wide.as_ptr(), NMPWAIT_NOWAIT) };
+
+    if available != 0 {
+        return true;
+    }
+
+    let last_error = unsafe { GetLastError() };
+
+    // 管道全部实例正忙、等待超时或权限受限时，均说明服务端管道对象确实存在。
+    if matches!(
+        last_error,
+        ERROR_SEM_TIMEOUT | ERROR_PIPE_BUSY | ERROR_ACCESS_DENIED
+    ) {
+        return true;
+    }
+
+    if last_error == ERROR_FILE_NOT_FOUND {
+        return false;
+    }
+
+    Path::new(pipe_path).exists()
+}
+
+/// RAII 封装 Windows 注册表键句柄，离开作用域时自动调用 `RegCloseKey`。
+#[cfg(windows)]
+struct RegistryKeyGuard {
+    /// 已打开的注册表键句柄。
+    handle: windows_sys::Win32::System::Registry::HKEY,
+}
+
+#[cfg(windows)]
+impl Drop for RegistryKeyGuard {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::Registry::RegCloseKey(self.handle);
+        }
+    }
 }
 
 /// 通过 COM `INetworkListManager` 查询当前 Windows 宿主机是否具备可用网络连接；COM 不可用时安全返回 `true`。
@@ -1176,6 +1424,89 @@ mod tests {
         assert_eq!(
             normalize_windows_dedup_key(r"\\Server\Share\Tools\"),
             r"\\server\share\tools"
+        );
+    }
+
+    #[test]
+    fn normalize_windows_dedup_key_delegates_to_core_equivalence_key() {
+        assert_eq!(normalize_windows_dedup_key(""), "");
+        assert_eq!(normalize_windows_dedup_key(r#""   ""#), "");
+
+        assert_eq!(
+            normalize_windows_dedup_key(r"\\?\C:\Program Files\Git\bin\..\cmd\git.exe"),
+            r"c:\program files\git\cmd\git.exe"
+        );
+        assert_eq!(
+            normalize_windows_dedup_key(r"//?/unc/Server/Share/Tools/"),
+            r"\\server\share\tools"
+        );
+        assert_eq!(
+            normalize_windows_dedup_key(
+                r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Git\cmd\"
+            ),
+            r"\\?\volume{12345678-1234-1234-1234-123456789abc}\git\cmd"
+        );
+    }
+
+    #[test]
+    fn relative_paths_are_rejected_across_git_and_gpg_discovery() {
+        let snapshot = WindowsEnvironmentSnapshot {
+            git_registry_install_paths: vec![
+                r".".to_owned(),
+                r".\evil-git".to_owned(),
+                r"..\evil-git".to_owned(),
+                r"C:drive-relative-git".to_owned(),
+                r"C:\Program Files\Git".to_owned(),
+            ],
+            program_files: Some(r"C:\Program Files".to_owned()),
+            program_files_x86: Some(r"..\relative-x86".to_owned()),
+            local_app_data: Some(r"C:relative-local".to_owned()),
+            user_profile: Some(r".\relative-profile".to_owned()),
+            system_root: Some(r"C:\Windows".to_owned()),
+            path_env: Some(
+                r".;.\bin;..\parent;C:rel;relative\dir;C:\ValidPath\cmd;\\Server\Share\Git"
+                    .to_owned(),
+            ),
+        };
+
+        let additional = vec![
+            r".".to_owned(),
+            r".\git.exe".to_owned(),
+            r"..\git.exe".to_owned(),
+            r"C:git.exe".to_owned(),
+            r"git.exe".to_owned(),
+            r"D:\Trusted\git.exe".to_owned(),
+        ];
+
+        let collected = collect_git_candidates(&snapshot, &additional, |_| true);
+
+        assert_eq!(
+            collected.paths,
+            vec![
+                r"C:\Program Files\Git\cmd\git.exe".to_owned(),
+                r"C:\Program Files\Git\bin\git.exe".to_owned(),
+                r"C:\ValidPath\cmd\git.exe".to_owned(),
+                r"\\Server\Share\Git\git.exe".to_owned(),
+                r"D:\Trusted\git.exe".to_owned(),
+            ]
+        );
+
+        let gpg_paths = collect_gpg_search_paths(
+            Some(r".;.\tools;..\evil;C:rel;C:\GnuPG\bin;\\Server\Share\Gpg"),
+            Some(r"C:\Program Files"),
+            Some(r".\x86"),
+            Some(r"C:local"),
+            Some(r"..\user"),
+        );
+
+        assert_eq!(
+            gpg_paths,
+            vec![
+                r"C:\GnuPG\bin".to_owned(),
+                r"\\Server\Share\Gpg".to_owned(),
+                r"C:\Program Files\GnuPG\bin".to_owned(),
+                r"C:\Program Files\Git\usr\bin".to_owned(),
+            ]
         );
     }
 
@@ -1464,6 +1795,7 @@ mod tests {
     fn network_monitor_start_stop_are_idempotent() {
         let monitor = WindowsNetworkMonitor::new();
         assert!(!monitor.is_started());
+        assert!(monitor.is_satisfied());
 
         monitor.start();
         assert!(monitor.is_started());
@@ -1474,6 +1806,134 @@ mod tests {
         assert!(!monitor.is_started());
         monitor.stop();
         assert!(!monitor.is_started());
+    }
+
+    #[test]
+    fn network_monitor_caches_connectivity_asynchronously_without_blocking_callers() {
+        use std::sync::atomic::AtomicUsize;
+
+        let probe_calls = Arc::new(AtomicUsize::new(0));
+        let first_probe_done = Arc::new((Mutex::new(false), Condvar::new()));
+        let probe_calls_clone = Arc::clone(&probe_calls);
+        let first_done_clone = Arc::clone(&first_probe_done);
+
+        // 使用超长轮询周期确保测试只在 `Condvar` 唤醒路径完成退出，零墙钟休眠依赖。
+        let monitor = WindowsNetworkMonitor::with_probe(
+            Arc::new(move || {
+                let current = probe_calls_clone.fetch_add(1, Ordering::SeqCst) + 1;
+
+                if current == 1 {
+                    let (lock, condvar) = &*first_done_clone;
+                    let mut done = lock.lock().expect("first probe lock");
+                    *done = true;
+                    condvar.notify_all();
+                }
+
+                false
+            }),
+            Duration::from_secs(60),
+        );
+
+        // 未启动时直接返回默认缓存值 `true`，严禁在调用线程同步触发探针。
+        assert!(monitor.is_satisfied());
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 0);
+
+        monitor.start();
+        monitor.start();
+
+        // 等待后台线程完成首次探针，并确认已写入原子缓存位。
+        {
+            let (lock, condvar) = &*first_probe_done;
+            let guard = lock.lock().expect("wait first probe lock");
+            let _guard = condvar
+                .wait_while(guard, |done| !*done)
+                .expect("wait first probe");
+        }
+
+        // `stop()` 唤醒沉睡中的后台线程并等待其退出，此时首次写回对调用方确定可见。
+        monitor.stop();
+        assert!(!monitor.is_started());
+        assert!(!monitor.is_satisfied());
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 1);
+
+        // 再次调用 `is_satisfied()` 仅读取缓存原子位，不再次触发探针。
+        assert!(!monitor.is_satisfied());
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 1);
+
+        // `Drop` 同样能立即唤醒并回收正在长周期等待中的后台线程。
+        let drop_probe_ready = Arc::new((Mutex::new(false), Condvar::new()));
+        let drop_probe_ready_clone = Arc::clone(&drop_probe_ready);
+
+        let drop_monitor = WindowsNetworkMonitor::with_probe(
+            Arc::new(move || {
+                let (lock, condvar) = &*drop_probe_ready_clone;
+                let mut done = lock.lock().expect("drop probe lock");
+                *done = true;
+                condvar.notify_all();
+                true
+            }),
+            Duration::from_secs(60),
+        );
+
+        drop_monitor.start();
+
+        {
+            let (lock, condvar) = &*drop_probe_ready;
+            let guard = lock.lock().expect("wait drop probe lock");
+            let _guard = condvar
+                .wait_while(guard, |done| !*done)
+                .expect("wait drop probe");
+        }
+
+        drop(drop_monitor);
+    }
+
+    #[test]
+    fn is_absolute_host_path_validates_windows_and_rejects_relative_variants() {
+        for accepted in [
+            r"C:\",
+            r"C:\Program Files\Git\cmd",
+            r"c:/Program Files/Git/cmd",
+            r"\\Server\Share\Tools",
+            r"//Server/Share/Tools",
+            r"\\?\C:\VeryLongPath\Git",
+            r"\\?\UNC\Server\Share\Git",
+            r"//?/unc/Server/Share/Git",
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Git",
+            r#""C:\Program Files\Git\cmd""#,
+        ] {
+            assert!(
+                is_absolute_host_path(accepted),
+                "expected absolute path: {accepted:?}"
+            );
+        }
+
+        for rejected in [
+            "",
+            "   ",
+            ".",
+            "..",
+            r".\bin",
+            r"..\bin",
+            r"bin\git.exe",
+            r"C:",
+            r"C:foo",
+            r"C:foo\bar",
+            r"\Windows\System32",
+            r"\\",
+            r"\\server",
+            r"\\.\pipe\openssh-ssh-agent",
+            r"\\?\",
+            r"\\?\relative",
+            r"\\?\C:rel",
+            r"\\?\UNC\onlyserver",
+            "C:\\Git\0bad",
+        ] {
+            assert!(
+                !is_absolute_host_path(rejected),
+                "expected rejection for non-absolute path: {rejected:?}"
+            );
+        }
     }
 
     #[tokio::test]

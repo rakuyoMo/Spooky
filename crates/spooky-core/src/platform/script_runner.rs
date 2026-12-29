@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::wire::EngineRepositoryLocation;
+use crate::process::platform::{TargetPlatform, current_platform};
 use crate::runtime::CancelToken;
 
 use super::PlatformFuture;
@@ -371,25 +372,71 @@ pub fn build_script_environment(
     local_git_variables: &HashMap<String, String>,
     script_variables: &HashMap<CustomToolbarScriptVariable, String>,
 ) -> HashMap<String, String> {
-    let mut env = inherited.clone();
+    build_script_environment_for(
+        inherited,
+        local_git_variables,
+        script_variables,
+        current_platform(),
+    )
+}
 
-    for (key, value) in local_git_variables {
-        env.insert(key.clone(), value.clone());
-    }
+/// 按指定目标平台键名语义合并宿主继承环境、本机 Git 变量与当前仓库的 `SPOOKY_*` 变量。
+///
+/// 在 `TargetPlatform::Windows` 下按 Unicode 大小写不敏感规则消除 `Path` / `PATH`、`Temp` / `TEMP`、
+/// `Tmp` / `TMP` 及任意大小写残留 `spooky_*` 键的重复冲突；在 `TargetPlatform::Unix` 下保持大小写敏感。
+pub fn build_script_environment_for(
+    inherited: &HashMap<String, String>,
+    local_git_variables: &HashMap<String, String>,
+    script_variables: &HashMap<CustomToolbarScriptVariable, String>,
+    platform: TargetPlatform,
+) -> HashMap<String, String> {
+    match platform {
+        TargetPlatform::Unix => {
+            let mut env = inherited.clone();
 
-    for variable in CustomToolbarScriptVariable::ALL {
-        match script_variables.get(&variable) {
-            Some(value) => {
-                env.insert(variable.env_key().to_owned(), value.clone());
+            for (key, value) in local_git_variables {
+                env.insert(key.clone(), value.clone());
             }
 
-            None => {
-                env.remove(variable.env_key());
+            for variable in CustomToolbarScriptVariable::ALL {
+                match script_variables.get(&variable) {
+                    Some(value) => {
+                        env.insert(variable.env_key().to_owned(), value.clone());
+                    }
+
+                    None => {
+                        env.remove(variable.env_key());
+                    }
+                }
             }
+
+            env
+        }
+
+        TargetPlatform::Windows => {
+            let mut env = HashMap::with_capacity(
+                inherited.len() + local_git_variables.len() + script_variables.len(),
+            );
+
+            for (key, value) in sorted_windows_env_entries(inherited) {
+                insert_windows_env_ci(&mut env, key, value);
+            }
+
+            for (key, value) in sorted_windows_env_entries(local_git_variables) {
+                insert_windows_env_ci(&mut env, key, value);
+            }
+
+            for variable in CustomToolbarScriptVariable::ALL {
+                remove_windows_env_ci(&mut env, variable.env_key());
+
+                if let Some(value) = script_variables.get(&variable) {
+                    env.insert(variable.env_key().to_owned(), value.clone());
+                }
+            }
+
+            env
         }
     }
-
-    env
 }
 
 /// 一次自定义工具栏脚本执行的纯值请求。
@@ -467,4 +514,120 @@ pub trait ScriptRunnerPort: Send + Sync + 'static {
         on_command: ScriptCommandSink,
         cancel: CancelToken,
     ) -> PlatformFuture<'a, Result<ScriptExecutionResult, ScriptRunnerError>>;
+}
+
+/// 按确定性次序排列表内环境变量条目（先小写后大写），避免 `HashMap` 随机迭代顺序影响 Windows 去重结果。
+fn sorted_windows_env_entries(env: &HashMap<String, String>) -> Vec<(&str, &str)> {
+    let mut entries: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+
+    entries.sort_by(|left, right| {
+        left.0
+            .to_lowercase()
+            .cmp(&right.0.to_lowercase())
+            .then_with(|| right.0.cmp(left.0))
+    });
+
+    entries
+}
+
+/// 在 Windows 语义下按 Unicode 大小写不敏感移除全部同名旧键。
+fn remove_windows_env_ci(env: &mut HashMap<String, String>, target_key: &str) {
+    let lowered = target_key.to_lowercase();
+    env.retain(|existing_key, _| existing_key.to_lowercase() != lowered);
+}
+
+/// 在 Windows 语义下先移除全部大小写同名旧键，再写入最新键值对。
+fn insert_windows_env_ci(env: &mut HashMap<String, String>, key: &str, value: &str) {
+    remove_windows_env_ci(env, key);
+    env.insert(key.to_owned(), value.to_owned());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_script_environment_for_windows_deduplicates_case_variants_and_scrubs_spooky_keys() {
+        let mut inherited = HashMap::new();
+        inherited.insert("Path".to_owned(), r"C:\Windows\System32".to_owned());
+        inherited.insert("Temp".to_owned(), r"C:\OldTemp".to_owned());
+        inherited.insert("Tmp".to_owned(), r"C:\OldTmp".to_owned());
+        inherited.insert("spooky_ssh_host".to_owned(), "stale-lower".to_owned());
+        inherited.insert("Spooky_Branch".to_owned(), "stale-branch".to_owned());
+        inherited.insert("ä_custom".to_owned(), "old-unicode".to_owned());
+
+        let mut overrides = HashMap::new();
+        overrides.insert("PATH".to_owned(), r"C:\CustomTools".to_owned());
+        overrides.insert("TEMP".to_owned(), r"C:\NewTemp".to_owned());
+        overrides.insert("TMP".to_owned(), r"C:\NewTmp".to_owned());
+        overrides.insert("Ä_CUSTOM".to_owned(), "new-unicode".to_owned());
+
+        let mut script_vars = HashMap::new();
+        script_vars.insert(
+            CustomToolbarScriptVariable::RepositoryPath,
+            r"C:\Work\Spooky".to_owned(),
+        );
+        script_vars.insert(CustomToolbarScriptVariable::Branch, "main".to_owned());
+
+        let merged = build_script_environment_for(
+            &inherited,
+            &overrides,
+            &script_vars,
+            TargetPlatform::Windows,
+        );
+
+        // 所有大小写形式的旧 `spooky_ssh_host` 必须被彻底清除。
+        assert!(
+            !merged
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("SPOOKY_SSH_HOST"))
+        );
+
+        // `SPOOKY_BRANCH` 仅保留单一规范大写键。
+        let branch_keys: Vec<_> = merged
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case("SPOOKY_BRANCH"))
+            .collect();
+        assert_eq!(branch_keys.len(), 1);
+        assert_eq!(branch_keys[0].0, "SPOOKY_BRANCH");
+        assert_eq!(branch_keys[0].1, "main");
+
+        // 显式覆盖的 `PATH`、`TEMP`、`TMP` 与 Unicode 键均清除旧大小写变体且不残留双键。
+        for (expected_key, expected_val) in [
+            ("PATH", r"C:\CustomTools"),
+            ("TEMP", r"C:\NewTemp"),
+            ("TMP", r"C:\NewTmp"),
+            ("Ä_CUSTOM", "new-unicode"),
+        ] {
+            let matches: Vec<_> = merged
+                .iter()
+                .filter(|(key, _)| key.to_lowercase() == expected_key.to_lowercase())
+                .collect();
+
+            assert_eq!(
+                matches.len(),
+                1,
+                "expected single entry for {expected_key}, got: {matches:?}"
+            );
+            assert_eq!(matches[0].0, expected_key);
+            assert_eq!(matches[0].1, expected_val);
+        }
+
+        // Unix 语义保持大小写敏感，不误删不同大小写的非受控变量。
+        let unix_merged = build_script_environment_for(
+            &inherited,
+            &overrides,
+            &script_vars,
+            TargetPlatform::Unix,
+        );
+        assert_eq!(
+            unix_merged.get("spooky_ssh_host"),
+            Some(&"stale-lower".to_owned())
+        );
+        assert_eq!(unix_merged.get("Temp"), Some(&r"C:\OldTemp".to_owned()));
+        assert_eq!(unix_merged.get("TEMP"), Some(&r"C:\NewTemp".to_owned()));
+    }
 }

@@ -440,3 +440,228 @@ fn normalized_handles_remote_posix_and_local_symlinks() {
         );
     }
 }
+
+#[test]
+fn strip_windows_verbatim_prefix_preserves_volume_guid_and_handles_nested_and_mixed_unc() {
+    // 大小写不敏感地处理正反斜杠 UNC 逐字前缀，还原为标准双反斜杠 UNC 路径。
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"//?/unc/Server/Share/Repo")),
+        PathBuf::from(r"\\Server\Share\Repo")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\unc\Server\Share\Repo")),
+        PathBuf::from(r"\\Server\Share\Repo")
+    );
+
+    // 保留无盘符挂载卷 GUID 路径前缀，严禁剥成相对路径。
+    let volume_guid = r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\repo\sub";
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(volume_guid)),
+        PathBuf::from(volume_guid)
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(
+            r"//?/volume{12345678-1234-1234-1234-123456789abc}/repo/sub"
+        )),
+        PathBuf::from(volume_guid)
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\"
+        )),
+        PathBuf::from(r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\")
+    );
+
+    // 循环剥离嵌套与混合逐字前缀，并对全部样本保持严格幂等。
+    let nested_cases = [
+        (r"\\?\//?/C:\repo", r"C:\repo"),
+        (r"\\?\//?/UNC/server/share/repo", r"\\server\share\repo"),
+        (
+            r"\\?\//?/volume{12345678-1234-1234-1234-123456789abc}/repo",
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\repo",
+        ),
+    ];
+
+    for (raw, expected) in nested_cases {
+        let once = strip_windows_verbatim_prefix(Path::new(raw));
+        assert_eq!(once, PathBuf::from(expected), "input: {raw}");
+
+        let twice = strip_windows_verbatim_prefix(&once);
+        assert_eq!(twice, once, "must be idempotent for: {raw}");
+    }
+}
+
+#[test]
+fn windows_verbatim_unc_malformed_prefixes_are_strictly_idempotent() {
+    use crate::engine::wire::{normalize_windows_path, windows_path_equivalence_key};
+
+    // 多余前导斜杠不得拼出非法三斜杠 `\\\server\share`。
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\\server\share")),
+        PathBuf::from(r"\\server\share")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\UNC///server/share/sub")),
+        PathBuf::from(r"\\server\share\sub")
+    );
+
+    // 非法服务器名 `?` 不得拼成二次会被当逐字前缀剥离的 `\\?\C:\foo`。
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\?\C:\foo")),
+        PathBuf::from(r"C:\foo")
+    );
+    assert_eq!(normalize_windows_path(r"\\?\UNC\?\C:\foo"), r"C:\foo");
+
+    // 全部畸形 UNC / 逐字 / 设备前缀样本在三个规范化函数下均须 100% 满足 `f(f(x)) == f(x)`。
+    let malformed_samples = [
+        r"\\?\UNC\\server\share",
+        r"\\?\UNC///server/share/",
+        r"\\?\UNC\?\C:\foo",
+        r"\\?\UNC\?\\C:\foo",
+        r"\\?\UNC\?\UNC\server\share",
+        r"\\?\UNC\?\Volume{12345678-1234-1234-1234-123456789abc}\repo",
+        r"\\?\UNC\?\//?/C:\foo",
+        r"\\?\UNC\?\",
+        r"\\?\UNC\?",
+        r"\\?\UNC\.\c:/foo",
+        r"\\?\UNC\.\\c:/foo",
+        r"\\?\UNC\.\..\b",
+        r"\\?\UNC\.\pipe/test",
+        r"\\?\UNC\.\",
+        r"\\?\UNC\.",
+        r"\\?\UNC\",
+        r"\\?\UNC\\\",
+        r"//?/unc///server/share",
+        r"//?/unc/?/c:/foo",
+        r"//?/unc/./c:/foo",
+        r"\\.\//c:/foo",
+        r"\\.\.\c:\foo",
+    ];
+
+    for sample in malformed_samples {
+        let stripped_once = strip_windows_verbatim_prefix(Path::new(sample));
+        let stripped_twice = strip_windows_verbatim_prefix(&stripped_once);
+        assert_eq!(
+            stripped_twice, stripped_once,
+            "strip_windows_verbatim_prefix must be idempotent for: {sample}"
+        );
+
+        let normalized_once = normalize_windows_path(sample);
+        let normalized_twice = normalize_windows_path(&normalized_once);
+        assert_eq!(
+            normalized_twice, normalized_once,
+            "normalize_windows_path must be idempotent for: {sample}"
+        );
+
+        let key_once = windows_path_equivalence_key(sample);
+        let key_twice = windows_path_equivalence_key(&key_once);
+        assert_eq!(
+            key_twice, key_once,
+            "windows_path_equivalence_key must be idempotent for: {sample}"
+        );
+    }
+}
+
+#[test]
+fn windows_remove_kind_and_transient_io_retry_handle_links_junctions_and_locks() {
+    // 1. Windows 目录型符号链接与 NTFS Junction 必须分类为 `DirectoryLink`（调用 `remove_dir`）。
+    let dir_reparse = WINDOWS_FILE_ATTRIBUTE_DIRECTORY | WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT;
+    assert_eq!(
+        classify_windows_remove_kind(true, dir_reparse, false),
+        LocalRemoveKind::DirectoryLink
+    );
+    assert_eq!(
+        classify_windows_remove_kind(true, 0, false),
+        LocalRemoveKind::DirectoryLink
+    );
+    assert_eq!(
+        classify_windows_remove_kind(false, dir_reparse, true),
+        LocalRemoveKind::DirectoryLink
+    );
+
+    // 普通目录走 `DirectoryTree`，普通文件与文件符号链接走 `File`。
+    assert_eq!(
+        classify_windows_remove_kind(false, WINDOWS_FILE_ATTRIBUTE_DIRECTORY, true),
+        LocalRemoveKind::DirectoryTree
+    );
+    assert_eq!(
+        classify_windows_remove_kind(false, WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT, false),
+        LocalRemoveKind::File
+    );
+    assert_eq!(
+        classify_windows_remove_kind(false, 0, false),
+        LocalRemoveKind::File
+    );
+
+    // 2. 瞬时共享 / 区域锁冲突（32 / 33）按有界退避重试恢复，非瞬时错误立即返错。
+    let mut attempts = 0usize;
+    let mut delays = Vec::new();
+    let value = retry_transient_windows_io_with(
+        || {
+            attempts += 1;
+
+            match attempts {
+                1 => Err(io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION)),
+                2 => Err(io::Error::from_raw_os_error(ERROR_LOCK_VIOLATION)),
+                _ => Ok(42usize),
+            }
+        },
+        |ms| delays.push(ms),
+    )
+    .expect("transient lock should recover");
+    assert_eq!(value, 42);
+    assert_eq!(attempts, 3);
+    assert_eq!(delays, vec![5, 8]);
+
+    let mut non_retryable_attempts = 0usize;
+    let mut non_retryable_delays = Vec::new();
+    let denied = retry_transient_windows_io_with(
+        || -> io::Result<()> {
+            non_retryable_attempts += 1;
+            Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED))
+        },
+        |ms| non_retryable_delays.push(ms),
+    )
+    .expect_err("access denied must not retry");
+    assert_eq!(non_retryable_attempts, 1);
+    assert!(non_retryable_delays.is_empty());
+    assert_eq!(denied.raw_os_error(), Some(ERROR_ACCESS_DENIED));
+}
+
+#[tokio::test]
+async fn remove_directory_symlink_deletes_only_link_and_preserves_target_contents() {
+    let dir = TempDir::new();
+    let files = dir.files_service();
+    let cancel = CancelToken::new();
+
+    let real_dir = dir.root.join("target-dir");
+    let secret = real_dir.join("keep.txt");
+    std::fs::create_dir(&real_dir).expect("create target dir");
+    std::fs::write(&secret, b"precious").expect("write target file");
+
+    let link_dir = dir.root.join("dir-link");
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real_dir, &link_dir).expect("create dir symlink");
+
+    #[cfg(windows)]
+    if let Err(err) = std::os::windows::fs::symlink_dir(&real_dir, &link_dir) {
+        if is_symlink_privilege_error(&err) {
+            return;
+        }
+
+        panic!("create dir symlink failed: {err}");
+    }
+
+    let link_str = link_dir.to_string_lossy().into_owned();
+    files
+        .remove(std::slice::from_ref(&link_str), cancel)
+        .await
+        .expect("removing directory symlink should succeed");
+
+    assert!(std::fs::symlink_metadata(&link_dir).is_err());
+    assert_eq!(
+        std::fs::read(&secret).expect("target file intact"),
+        b"precious"
+    );
+}

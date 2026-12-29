@@ -194,7 +194,12 @@ pub async fn execute_local_process(
     let stdout_buffer = Arc::new(Mutex::new(Vec::new()));
     let stderr_buffer = Arc::new(Mutex::new(Vec::new()));
 
-    let stdout_streamed = matches!(request.output_mode, OutputMode::Streamed);
+    let stdout_streamed = matches!(
+        request.output_mode,
+        OutputMode::Streamed | OutputMode::StreamedAll
+    );
+
+    let stderr_streamed = matches!(request.output_mode, OutputMode::StreamedAll);
 
     let mut stdout_task = spawn_pipe_reader(
         stdout_pipe,
@@ -209,7 +214,7 @@ pub async fn execute_local_process(
         stderr_pipe,
         Arc::clone(&stderr_buffer),
         request.stderr_limit,
-        false,
+        stderr_streamed,
         true,
         output_sink,
     );
@@ -617,5 +622,186 @@ fn failed_result(
         is_cancelled: false,
         failure_kind,
         diagnostic,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::process::{
+        DEFAULT_CANCELLATION_GRACE_MS, ProcessEnvironment, ProcessStdin, ProcessTerminationStatus,
+    };
+    use crate::runtime::runtime;
+
+    /// 统计实时收到的标准输出与标准错误字节数的测试接收端。
+    #[derive(Default)]
+    struct CountingSink {
+        /// 累计收到的标准输出字节数。
+        stdout_bytes: AtomicUsize,
+
+        /// 累计收到的标准错误字节数。
+        stderr_bytes: AtomicUsize,
+    }
+
+    impl ProcessOutputSink for CountingSink {
+        fn on_output(&self, data: &[u8], is_error: bool) {
+            if is_error {
+                self.stderr_bytes.fetch_add(data.len(), Ordering::SeqCst);
+            } else {
+                self.stdout_bytes.fetch_add(data.len(), Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn streamed_all_drains_unbounded_stdout_and_stderr_while_streamed_keeps_stderr_limit() {
+        let sink = Arc::new(CountingSink::default());
+
+        let streamed_all_req = LocalProcessRequest {
+            executable: "/bin/sh".to_owned(),
+            arguments: vec![
+                "-c".to_owned(),
+                "dd if=/dev/zero bs=1024 count=64 2>/dev/null; dd if=/dev/zero bs=1024 count=96 >&2 2>/dev/null; exit 3"
+                    .to_owned(),
+            ],
+            working_directory: None,
+            environment: ProcessEnvironment::default(),
+            stdin: ProcessStdin::None,
+            output_mode: OutputMode::StreamedAll,
+            stdout_limit: 512,
+            stderr_limit: 512,
+            cancellation_grace_ms: DEFAULT_CANCELLATION_GRACE_MS,
+        };
+
+        let result = runtime().block_on(execute_local_process(
+            streamed_all_req,
+            CancelToken::new(),
+            Some(Arc::clone(&sink) as Arc<dyn ProcessOutputSink>),
+        ));
+
+        assert_eq!(result.failure_kind, ProcessFailureKind::None);
+        assert_eq!(
+            result.termination,
+            Some(ProcessTerminationStatus::Exited(3))
+        );
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.is_empty());
+        assert_eq!(sink.stdout_bytes.load(Ordering::SeqCst), 64 * 1024);
+        assert_eq!(sink.stderr_bytes.load(Ordering::SeqCst), 96 * 1024);
+
+        // 核对 `OutputMode::Streamed` 原有契约不变：标准错误超过 `stderr_limit` 仍触发限流中止。
+        let streamed_req = LocalProcessRequest {
+            executable: "/bin/sh".to_owned(),
+            arguments: vec![
+                "-c".to_owned(),
+                "dd if=/dev/zero bs=1024 count=32 >&2 2>/dev/null".to_owned(),
+            ],
+            working_directory: None,
+            environment: ProcessEnvironment::default(),
+            stdin: ProcessStdin::None,
+            output_mode: OutputMode::Streamed,
+            stdout_limit: 512,
+            stderr_limit: 1024,
+            cancellation_grace_ms: DEFAULT_CANCELLATION_GRACE_MS,
+        };
+
+        let streamed_res = runtime().block_on(execute_local_process(
+            streamed_req,
+            CancelToken::new(),
+            None,
+        ));
+
+        assert_eq!(
+            streamed_res.failure_kind,
+            ProcessFailureKind::OutputLimitExceeded
+        );
+        assert_eq!(streamed_res.stderr.len(), 1024);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_streamed_all_drains_unbounded_stdout_and_stderr_while_streamed_keeps_stderr_limit() {
+        let sink = Arc::new(CountingSink::default());
+
+        let streamed_all_req = LocalProcessRequest {
+            executable: "powershell.exe".to_owned(),
+            arguments: vec![
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-Command".to_owned(),
+                concat!(
+                    "$out = [Console]::OpenStandardOutput(); ",
+                    "$err = [Console]::OpenStandardError(); ",
+                    "$b1 = New-Object byte[] 65536; ",
+                    "$b2 = New-Object byte[] 98304; ",
+                    "$out.Write($b1, 0, $b1.Length); $out.Flush(); ",
+                    "$err.Write($b2, 0, $b2.Length); $err.Flush(); ",
+                    "exit 3"
+                )
+                .to_owned(),
+            ],
+            working_directory: None,
+            environment: ProcessEnvironment::default(),
+            stdin: ProcessStdin::None,
+            output_mode: OutputMode::StreamedAll,
+            stdout_limit: 512,
+            stderr_limit: 512,
+            cancellation_grace_ms: DEFAULT_CANCELLATION_GRACE_MS,
+        };
+
+        let result = runtime().block_on(execute_local_process(
+            streamed_all_req,
+            CancelToken::new(),
+            Some(Arc::clone(&sink) as Arc<dyn ProcessOutputSink>),
+        ));
+
+        assert_eq!(result.failure_kind, ProcessFailureKind::None);
+        assert_eq!(
+            result.termination,
+            Some(ProcessTerminationStatus::Exited(3))
+        );
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.is_empty());
+        assert_eq!(sink.stdout_bytes.load(Ordering::SeqCst), 64 * 1024);
+        assert_eq!(sink.stderr_bytes.load(Ordering::SeqCst), 96 * 1024);
+
+        // 核对 `OutputMode::Streamed` 原有契约不变：标准错误超过 `stderr_limit` 仍触发限流中止。
+        let streamed_req = LocalProcessRequest {
+            executable: "powershell.exe".to_owned(),
+            arguments: vec![
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-Command".to_owned(),
+                concat!(
+                    "$err = [Console]::OpenStandardError(); ",
+                    "$b = New-Object byte[] 32768; ",
+                    "$err.Write($b, 0, $b.Length); $err.Flush()"
+                )
+                .to_owned(),
+            ],
+            working_directory: None,
+            environment: ProcessEnvironment::default(),
+            stdin: ProcessStdin::None,
+            output_mode: OutputMode::Streamed,
+            stdout_limit: 512,
+            stderr_limit: 1024,
+            cancellation_grace_ms: DEFAULT_CANCELLATION_GRACE_MS,
+        };
+
+        let streamed_res = runtime().block_on(execute_local_process(
+            streamed_req,
+            CancelToken::new(),
+            None,
+        ));
+
+        assert_eq!(
+            streamed_res.failure_kind,
+            ProcessFailureKind::OutputLimitExceeded
+        );
+        assert_eq!(streamed_res.stderr.len(), 1024);
     }
 }

@@ -2020,10 +2020,20 @@ impl SavedBucketPendingState {
                 }
 
                 (
-                    Some(PendingCollectionOps::NestedDoubleDict(existing)),
-                    PendingCollectionOps::NestedDoubleDict(later_map),
+                    Some(PendingCollectionOps::NestedDoubleDict {
+                        entries: existing,
+                        remove_empty_outers: existing_remove_empty,
+                    }),
+                    PendingCollectionOps::NestedDoubleDict {
+                        entries: later_map,
+                        remove_empty_outers: later_remove_empty,
+                    },
                 ) => {
                     for (sub_k, later_entry) in later_map {
+                        if later_entry.target.is_some() {
+                            existing_remove_empty.remove(&sub_k.0);
+                        }
+
                         record_pending_double_entry(
                             existing,
                             sub_k,
@@ -2033,6 +2043,8 @@ impl SavedBucketPendingState {
                             false,
                         );
                     }
+
+                    existing_remove_empty.extend(later_remove_empty);
                 }
 
                 (
@@ -2182,7 +2194,10 @@ pub(super) fn apply_collection_ops_force_for_merge(
             true
         }
 
-        PendingCollectionOps::NestedDoubleDict(entry_ops) => {
+        PendingCollectionOps::NestedDoubleDict {
+            entries: entry_ops,
+            remove_empty_outers,
+        } => {
             let mut map = match entries.get(key) {
                 Some(MemoryValue::NestedDoubleDictionary(existing)) => existing.clone(),
                 None => BTreeMap::new(),
@@ -2210,6 +2225,12 @@ pub(super) fn apply_collection_ops_force_for_merge(
                             }
                         }
                     }
+                }
+            }
+
+            for outer_k in remove_empty_outers.iter() {
+                if map.get(outer_k).is_some_and(BTreeMap::is_empty) {
+                    map.remove(outer_k);
                 }
             }
 
@@ -2409,7 +2430,7 @@ pub(super) fn rebase_collection_ops_against_snapshot(
         }
 
         (
-            PendingCollectionOps::NestedDoubleDict(entries),
+            PendingCollectionOps::NestedDoubleDict { entries, .. },
             MemoryValue::NestedDoubleDictionary(disk_map),
         ) => {
             for ((outer_k, inner_k), pending) in entries.iter_mut() {

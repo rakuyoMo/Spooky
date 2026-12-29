@@ -181,6 +181,11 @@ for file in "${changed_files[@]}"; do
         .github/workflows/ci.yml | .github/actions/* | scripts/ci/* | mise.toml)
             enable_all_jobs
             ;;
+        crates/spooky-windows/*)
+            run_rust_lint=true
+            run_rust_test=true
+            run_windows=true
+            ;;
         crates/*/tests/* | crates/*/tests.rs | crates/*/*_tests.rs | crates/*/tests_*.rs | crates/spooky-core/src/git/test_support.rs)
             run_rust_lint=true
             run_rust_test=true
@@ -191,11 +196,6 @@ for file in "${changed_files[@]}"; do
             run_rust_lint=true
             run_rust_test=true
             run_test=true
-            run_windows=true
-            has_source_code=true
-            ;;
-        crates/spooky-windows/*)
-            run_rust_lint=true
             run_windows=true
             has_source_code=true
             ;;

@@ -18,9 +18,13 @@ use super::hosting_accounts::{
     remote_web_url,
 };
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
-    PendingAssociationOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, DictionaryUpdateStatus,
+    EngineEventBus, PendingAssociationOp, PersistenceDisposition, PersistencePort, RawDataEntry,
     SettlementObserver, StructuredCollectionOp, StructuredMutationDecision,
+};
+use super::storage::{
+    canonical_repository_storage_key, is_windows_local_location,
+    matches_canonical_windows_storage_key,
 };
 use super::wire::{EngineRepositoryLocation, uuid_eq_ignore_ascii_case};
 
@@ -299,31 +303,119 @@ impl PullRequestServices {
         persistence: &dyn PersistencePort,
     ) -> Option<HostingService> {
         let dict = persistence.string_dictionary(Self::KEY)?;
-        let raw = dict.get(&repository.display_path())?;
+        let canonical_key = canonical_repository_storage_key(repository);
 
-        match raw.as_str() {
-            "github" => Some(HostingService::GitHub),
-            "gitlab" => Some(HostingService::GitLab),
-            _ => None,
+        if let Some(raw) = dict.get(&canonical_key) {
+            return parse_hosting_service(raw);
         }
+
+        if !is_windows_local_location(repository) {
+            return None;
+        }
+
+        let display_key = repository.display_path();
+
+        if let Some(raw) = dict.get(&display_key) {
+            return parse_hosting_service(raw);
+        }
+
+        let mut legacy_matches: Vec<(&str, &str)> = dict
+            .iter()
+            .filter(|(entry_key, _)| {
+                matches_canonical_windows_storage_key(entry_key, &canonical_key)
+            })
+            .map(|(entry_key, raw)| (entry_key.as_str(), raw.as_str()))
+            .collect();
+
+        legacy_matches.sort_by_key(|(entry_key, _)| *entry_key);
+        legacy_matches
+            .into_iter()
+            .find_map(|(_, raw)| parse_hosting_service(raw))
     }
 
-    /// 记下指定仓库的托管服务类型；值未变化时不写存储，仅在存储锁内更新当前仓库条目。
+    /// 记下指定仓库的托管服务类型；值未变化且无历史异形 Windows 键待清理时不写存储。
+    ///
+    /// 在 Windows 本机路径下，更新或删除在单次锁内 `update_string_dictionary` 闭包中原子更新规范键并一并移除所有匹配异形旧键，
+    /// 避免分步写盘中途崩溃后旧值复活。
     pub fn store(
         service: Option<HostingService>,
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
     ) {
-        if service == Self::stored(repository, persistence) {
-            return;
-        }
-
+        let canonical_key = canonical_repository_storage_key(repository);
         let raw = service.map(|svc| match svc {
             HostingService::GitHub => "github".to_owned(),
             HostingService::GitLab => "gitlab".to_owned(),
         });
 
-        persistence.set_string_dictionary_entry(Self::KEY, &repository.display_path(), raw);
+        if !is_windows_local_location(repository) {
+            let existing_dict = persistence.string_dictionary(Self::KEY);
+            let current_raw = existing_dict
+                .as_ref()
+                .and_then(|dict| dict.get(&canonical_key));
+            let current_service = current_raw.and_then(|value| parse_hosting_service(value));
+
+            let unchanged = match service {
+                Some(target) => current_service == Some(target),
+                None => current_raw.is_none(),
+            };
+
+            if unchanged {
+                return;
+            }
+
+            persistence.set_string_dictionary_entry(Self::KEY, &canonical_key, raw);
+            return;
+        }
+
+        let mut callback_invoked = false;
+
+        let status =
+            persistence.update_string_dictionary_with_status(Self::KEY, true, &mut |mut dict| {
+                callback_invoked = true;
+
+                let legacy_keys: Vec<String> = dict
+                    .keys()
+                    .filter(|entry_key| {
+                        entry_key.as_str() != canonical_key.as_str()
+                            && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                    })
+                    .cloned()
+                    .collect();
+
+                let current_raw = dict.get(&canonical_key);
+                let current_service = current_raw.and_then(|value| parse_hosting_service(value));
+
+                let canonical_matches = match service {
+                    Some(target) => current_service == Some(target),
+                    None => current_raw.is_none(),
+                };
+
+                if canonical_matches && legacy_keys.is_empty() {
+                    return None;
+                }
+
+                for legacy_key in legacy_keys {
+                    dict.remove(&legacy_key);
+                }
+
+                match &raw {
+                    Some(value) => {
+                        dict.insert(canonical_key.clone(), value.clone());
+                    }
+
+                    None => {
+                        dict.remove(&canonical_key);
+                    }
+                }
+
+                Some(dict)
+            });
+
+        // 字典键尚不存在时（首次写入非空服务类型），创建字典并写入规范键。
+        if !callback_invoked && status != DictionaryUpdateStatus::Protected && raw.is_some() {
+            persistence.set_string_dictionary_entry(Self::KEY, &canonical_key, raw);
+        }
     }
 }
 
@@ -954,4 +1046,13 @@ fn contains_newline(text: &str) -> bool {
             '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
         )
     })
+}
+
+/// 解析持久化字典中的托管服务原始值。
+fn parse_hosting_service(raw: &str) -> Option<HostingService> {
+    match raw {
+        "github" => Some(HostingService::GitHub),
+        "gitlab" => Some(HostingService::GitLab),
+        _ => None,
+    }
 }

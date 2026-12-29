@@ -113,6 +113,10 @@ jobs:
       - name: 检查 Rust Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: 运行跨平台 Windows 适配层单元测试
+        if: needs.detect.outputs.run-rust-test == 'true' && needs.detect.outputs.run-test != 'true'
+        run: cargo test -p spooky-windows --lib --tests
+
   swift-lint:
     name: 检查 Swift 代码规范
     needs: detect

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,6 +21,9 @@ use crate::sync::SyncStep;
 
 use super::file_persistence::wire::with_storage_dir_lock;
 use super::ports::{CoreEngineEvent, EngineEventBus};
+use super::storage::{
+    canonical_repository_storage_key, is_windows_local_location, repositories_match_for_storage,
+};
 use super::wire::{
     EngineRepositoryLocation, atomic_write_file, generate_uuid_v4_upper, serde_apple_date,
     serde_base64,
@@ -620,7 +623,7 @@ struct SavedBaseline {
     inventories: HashMap<ActivityInventory, HashMap<String, String>>,
 }
 
-/// 读取增减计数基准的本机存储：每个仓库一个 JSON 文件，以 `display_path` 的 SHA-256 命名。
+/// 读取增减计数基准的本机存储：每个仓库一个 JSON 文件，以规范仓库存储键的 SHA-256 命名。
 #[derive(Debug, Clone)]
 pub struct ActivityBaselineArchive {
     /// 保存基准的目录，首次写入时自动创建。
@@ -633,38 +636,35 @@ impl ActivityBaselineArchive {
         Self { directory }
     }
 
-    /// 计算仓库基准文件路径：`<dir>/<sha256_hex(display_path)>.json`。
+    /// 计算仓库基准文件路径：`<dir>/<sha256_hex(canonical_storage_key)>.json`。
     pub fn file_path(&self, repository: &EngineRepositoryLocation) -> PathBuf {
-        let display = repository.display_path();
-        let name = sha256_hex(&[display.as_bytes()]);
+        let key = canonical_repository_storage_key(repository);
+        let name = sha256_hex(&[key.as_bytes()]);
         self.directory.join(format!("{name}.json"))
     }
 
-    /// 在归档目录排他锁内重读并合并磁盘已有其他清单分组后原子写入仓库基准（失败静默忽略）。
+    /// 在归档目录排他锁内重读并合并磁盘已有其他清单分组后原子写入仓库基准（失败静默忽略）；
+    /// 新规范文件成功落盘后自动清理同一仓库的历史异形旧文件，杜绝双份残留。
     pub fn save(
         &self,
         inventories: &HashMap<ActivityInventory, HashMap<String, String>>,
         repository: &EngineRepositoryLocation,
     ) {
-        let path = self.file_path(repository);
+        let canonical_path = self.file_path(repository);
 
-        // 当目录为应用支持目录下的 `Baselines` 子目录时复用上级目录锁，既与同目录并发写互斥，
-        // 又与 `FilePersistence::clear_all` 的归档清理串行化，且不在 `Baselines/` 内遗留锁文件。
-        let lock_dir = self
-            .directory
-            .file_name()
-            .filter(|name| *name == "Baselines")
-            .and_then(|_| self.directory.parent())
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(&self.directory);
-
-        let _ = with_storage_dir_lock(lock_dir, || {
-            let mut merged = fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<SavedBaseline>(&bytes).ok())
-                .filter(|existing| &existing.repository == repository)
+        let _ = with_storage_dir_lock(self.lock_dir(), || {
+            let mut merged = read_matching_baseline(&canonical_path, repository)
                 .map(|existing| existing.inventories)
                 .unwrap_or_default();
+
+            let legacy_files = self.find_legacy_baseline_files(repository, &canonical_path);
+
+            // 规范文件缺失的清单分组从历史旧文件回填，保证升级切换文件名时不丢旧分组。
+            for (_, legacy_baseline) in &legacy_files {
+                for (kind, entries) in &legacy_baseline.inventories {
+                    merged.entry(*kind).or_insert_with(|| entries.clone());
+                }
+            }
 
             for (kind, entries) in inventories {
                 merged.insert(*kind, entries.clone());
@@ -679,28 +679,144 @@ impl ActivityBaselineArchive {
                 return;
             };
 
-            let _ = atomic_write_file(&path, &bytes, false);
+            // 仅确认新规范文件已成功原子落盘后，再删除历史旧文件，防止写盘失败丢失历史基准。
+            if atomic_write_file(&canonical_path, &bytes, false).is_ok() {
+                for (legacy_path, _) in legacy_files {
+                    let _ = fs::remove_file(legacy_path);
+                }
+            }
         });
     }
 
-    /// 读回仓库的全部基准；文件缺失、损坏或仓库身份不匹配时返回空映射。
+    /// 读回仓库的全部基准；与 `save` 对称，优先保留规范文件已有分组，并从全部匹配的历史异形旧文件补齐缺失分组。
     pub fn load(
         &self,
         repository: &EngineRepositoryLocation,
     ) -> HashMap<ActivityInventory, HashMap<String, String>> {
-        let Ok(bytes) = fs::read(self.file_path(repository)) else {
-            return HashMap::new();
-        };
+        let canonical_path = self.file_path(repository);
+        let mut merged = read_matching_baseline(&canonical_path, repository)
+            .map(|existing| existing.inventories)
+            .unwrap_or_default();
 
-        let Ok(baseline) = serde_json::from_slice::<SavedBaseline>(&bytes) else {
-            return HashMap::new();
-        };
+        let legacy_files = self.find_legacy_baseline_files(repository, &canonical_path);
 
-        if &baseline.repository != repository {
-            return HashMap::new();
+        for (_, legacy_baseline) in legacy_files {
+            for (kind, entries) in legacy_baseline.inventories {
+                merged.entry(kind).or_insert(entries);
+            }
         }
 
-        baseline.inventories
+        merged
+    }
+
+    /// 删除指定仓库对应的规范基准文件及同一仓库的全部历史异形旧文件。
+    pub fn delete(&self, repository: &EngineRepositoryLocation) {
+        let canonical_path = self.file_path(repository);
+
+        let _ = with_storage_dir_lock(self.lock_dir(), || {
+            let legacy_files = self.find_legacy_baseline_files(repository, &canonical_path);
+
+            let _ = fs::remove_file(&canonical_path);
+
+            if let Some(legacy_path) = self.legacy_file_path(repository) {
+                let _ = fs::remove_file(legacy_path);
+            }
+
+            for (legacy_path, _) in legacy_files {
+                let _ = fs::remove_file(legacy_path);
+            }
+        });
+    }
+
+    /// 当规范存储键与原始 `display_path()` 不同时，返回按原始 `display_path()` 计算的历史旧文件路径。
+    fn legacy_file_path(&self, repository: &EngineRepositoryLocation) -> Option<PathBuf> {
+        let canonical_key = canonical_repository_storage_key(repository);
+        let display = repository.display_path();
+
+        if display == canonical_key {
+            return None;
+        }
+
+        let name = sha256_hex(&[display.as_bytes()]);
+        Some(self.directory.join(format!("{name}.json")))
+    }
+
+    /// 返回用于串行化基准文件读写的锁目录：
+    /// 当目录为应用支持目录下的 `Baselines` 子目录时复用上级目录锁，既与同目录并发写互斥，
+    /// 又与 `FilePersistence::clear_all` 的归档清理串行化，且不在 `Baselines/` 内遗留锁文件。
+    fn lock_dir(&self) -> &Path {
+        self.directory
+            .file_name()
+            .filter(|name| *name == "Baselines")
+            .and_then(|_| self.directory.parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(&self.directory)
+    }
+
+    /// 收集当前归档目录中映射到同一 Windows 仓库但文件名异于规范路径的历史旧基准文件（按路径排序）。
+    fn find_legacy_baseline_files(
+        &self,
+        repository: &EngineRepositoryLocation,
+        canonical_path: &Path,
+    ) -> Vec<(PathBuf, SavedBaseline)> {
+        let mut results = Vec::new();
+        let mut checked = HashSet::new();
+        checked.insert(canonical_path.to_path_buf());
+
+        if let Some(legacy_path) = self.legacy_file_path(repository)
+            && checked.insert(legacy_path.clone())
+            && let Some(baseline) = read_matching_baseline(&legacy_path, repository)
+        {
+            results.push((legacy_path, baseline));
+        }
+
+        if !is_windows_local_location(repository) {
+            return results;
+        }
+
+        let Ok(entries) = fs::read_dir(&self.directory) else {
+            return results;
+        };
+
+        let mut scanned: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                    && !checked.contains(path)
+            })
+            .collect();
+
+        scanned.sort();
+
+        for path in scanned {
+            if let Some(baseline) = read_matching_baseline(&path, repository) {
+                results.push((path, baseline));
+            }
+        }
+
+        results
+    }
+
+    /// 判断磁盘上是否存在该仓库对应的规范基准文件或历史兼容旧基准文件。
+    fn has_baseline_file(&self, repository: &EngineRepositoryLocation) -> bool {
+        let canonical_path = self.file_path(repository);
+
+        if canonical_path.exists() {
+            return true;
+        }
+
+        if self
+            .legacy_file_path(repository)
+            .is_some_and(|legacy_path| legacy_path.exists())
+        {
+            return true;
+        }
+
+        is_windows_local_location(repository)
+            && !self
+                .find_legacy_baseline_files(repository, &canonical_path)
+                .is_empty()
     }
 }
 
@@ -1010,11 +1126,13 @@ impl ActivityEngine {
         &self,
         repository: &EngineRepositoryLocation,
     ) -> HashMap<ActivityInventory, HashMap<String, String>> {
+        let memory_key = baseline_memory_key(repository);
+
         self.state
             .lock()
             .expect("activity lock poisoned")
             .baselines
-            .get(repository)
+            .get(&memory_key)
             .cloned()
             .unwrap_or_default()
     }
@@ -1146,7 +1264,12 @@ impl ActivityEngine {
         let mut waiting = Vec::new();
 
         for item in &guard.items {
-            if item.is_restored || item.repository.as_ref() != Some(repository) {
+            if item.is_restored
+                || !item
+                    .repository
+                    .as_ref()
+                    .is_some_and(|repo| repositories_match_for_storage(repo, repository))
+            {
                 continue;
             }
 
@@ -1220,7 +1343,7 @@ impl ActivityEngine {
             if let Some(baseline_archive) = guard.baseline_archive.clone() {
                 guard
                     .baselines
-                    .retain(|repo, _| baseline_archive.file_path(repo).exists());
+                    .retain(|repo, _| baseline_archive.has_baseline_file(repo));
             } else {
                 guard.baselines.clear();
             }
@@ -1373,10 +1496,12 @@ impl ActivityEngine {
         inventory: ActivityInventory,
         items: HashMap<String, String>,
     ) -> ActivityChangeCounts {
+        let memory_key = baseline_memory_key(repository);
+
         let (maybe_archive, observed_generation) = {
             let guard = self.state.lock().expect("activity lock poisoned");
 
-            let archive = if guard.baselines.contains_key(repository) {
+            let archive = if guard.baselines.contains_key(&memory_key) {
                 None
             } else {
                 guard.baseline_archive.clone()
@@ -1392,14 +1517,14 @@ impl ActivityEngine {
             let generation_matches = guard.generation == observed_generation;
 
             if generation_matches && let Some(loaded) = loaded_from_disk {
-                let entry = guard.baselines.entry(repository.clone()).or_default();
+                let entry = guard.baselines.entry(memory_key.clone()).or_default();
 
                 for (kind, map) in loaded {
                     entry.entry(kind).or_insert(map);
                 }
             }
 
-            let repo_baselines = guard.baselines.entry(repository.clone()).or_default();
+            let repo_baselines = guard.baselines.entry(memory_key.clone()).or_default();
             let previous = repo_baselines.get(&inventory);
 
             let updated = items
@@ -1452,7 +1577,7 @@ impl ActivityEngine {
                     guard.baseline_archive.clone().zip(
                         guard
                             .baselines
-                            .get(repository)
+                            .get(&memory_key)
                             .and_then(|map| map.get(&inventory))
                             .cloned(),
                     )
@@ -1512,6 +1637,29 @@ fn current_unix_secs() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+/// 读回指定路径的基准 JSON 并在核对仓库身份与 `repository` 等价后返回。
+fn read_matching_baseline(
+    path: &Path,
+    repository: &EngineRepositoryLocation,
+) -> Option<SavedBaseline> {
+    let bytes = fs::read(path).ok()?;
+    let baseline = serde_json::from_slice::<SavedBaseline>(&bytes).ok()?;
+
+    repositories_match_for_storage(&baseline.repository, repository).then_some(baseline)
+}
+
+/// 将仓库位置规整为跨平台一致的内存基准缓存键：
+/// Windows 本机路径折叠至规范等价键，POSIX 本机与远端仓库保持原值以沿用 NFC / 精确字节语义。
+fn baseline_memory_key(repository: &EngineRepositoryLocation) -> EngineRepositoryLocation {
+    if is_windows_local_location(repository) {
+        EngineRepositoryLocation::Local {
+            path: canonical_repository_storage_key(repository),
+        }
+    } else {
+        repository.clone()
+    }
 }
 
 #[cfg(test)]

@@ -222,30 +222,40 @@ pub struct RemoteMount {
 impl RemoteMount {
     /// 规范化远端路径并建立映射记录。
     pub fn new(remote_path: impl Into<String>, local_path: impl Into<String>) -> Self {
+        let raw_remote = remote_path.into();
+
+        // 含 NUL 字节的非法远端路径原样保留，交由后续映射校验直接拒绝，避免退化为根路径 “/”。
+        let normalized_remote = try_normalize_posix_path(&raw_remote).unwrap_or(raw_remote);
+
         Self {
-            remote_path: normalize_posix_path(&remote_path.into()),
+            remote_path: normalized_remote,
             local_path: local_path.into(),
         }
     }
 
-    /// 将位于该远端目录内的路径换算为本机绝对路径；不在目录内时返回 `None`。
+    /// 将位于该远端目录内的路径换算为本机绝对路径；不在目录内或含非法路径段时返回 `None`。
     pub fn local_path_for(&self, path: &str) -> Option<String> {
-        let normalized = normalize_posix_path(path);
+        if self.local_path.as_bytes().contains(&0) {
+            return None;
+        }
 
-        if normalized == self.remote_path {
+        let normalized_remote = try_normalize_posix_path(&self.remote_path)?;
+        let normalized = try_normalize_posix_path(path)?;
+
+        if normalized == normalized_remote {
             return Some(self.local_path.clone());
         }
 
-        let base = if self.remote_path == "/" {
+        let base = if normalized_remote == "/" {
             "/".to_owned()
         } else {
-            format!("{}/", self.remote_path)
+            format!("{normalized_remote}/")
         };
 
         let relative = normalized.strip_prefix(&base)?;
 
-        if let Some(windows_joined) = join_windows_local_path(&self.local_path, relative) {
-            return Some(windows_joined);
+        if is_windows_local_path(&self.local_path) {
+            return join_windows_local_path(&self.local_path, relative);
         }
 
         let local_base = self.local_path.trim_end_matches('/');
@@ -1495,34 +1505,71 @@ impl ShowInFinderFlowEngine {
     }
 }
 
-/// 规范化 POSIX 路径，合并多余斜杠并去除末尾 `/`（根目录保留 `"/"`）。
-fn normalize_posix_path(path: &str) -> String {
-    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+/// 在 `/` 根边界内词法规范化 POSIX 路径：消解 `.`、`..` 与多余斜杠，并拒绝含 NUL 字节的输入。
+fn try_normalize_posix_path(path: &str) -> Option<String> {
+    if path.as_bytes().contains(&0) {
+        return None;
+    }
 
-    if parts.is_empty() {
-        "/".to_owned()
+    let mut stack: Vec<&str> = Vec::new();
+
+    for part in path.split('/') {
+        match part {
+            "" | "." => continue,
+
+            ".." => {
+                stack.pop();
+            }
+
+            segment => stack.push(segment),
+        }
+    }
+
+    if stack.is_empty() {
+        Some("/".to_owned())
     } else {
-        format!("/{}", parts.join("/"))
+        Some(format!("/{}", stack.join("/")))
     }
 }
 
-/// 判断 `path` 是否等于 `directory` 或位于其子目录下。
+/// 判断 `path` 在词法规范化后是否等于 `directory` 或位于其子目录下。
 fn is_path_inside(path: &str, directory: &str) -> bool {
-    if path == directory {
+    let (Some(norm_path), Some(norm_dir)) = (
+        try_normalize_posix_path(path),
+        try_normalize_posix_path(directory),
+    ) else {
+        return false;
+    };
+
+    if norm_path == norm_dir {
         return true;
     }
 
-    let prefix = if directory.ends_with('/') {
-        directory.to_owned()
+    let prefix = if norm_dir == "/" {
+        "/".to_owned()
     } else {
-        format!("{directory}/")
+        format!("{norm_dir}/")
     };
 
-    path.starts_with(&prefix)
+    norm_path.starts_with(&prefix)
 }
 
-/// 若 `local_path` 为 Windows 盘符路径或 UNC 共享路径，则按其分隔符风格安全拼接远端相对路径。
+/// 判断本机路径是否为 Windows 盘符路径、裸盘符或 UNC 共享路径。
+fn is_windows_local_path(local_path: &str) -> bool {
+    NavRepositoryLocation::is_unc_path(local_path)
+        || NavRepositoryLocation::has_drive_root(local_path)
+        || is_bare_windows_drive(local_path)
+}
+
+/// 按 Windows 分隔符风格安全拼接远端相对路径，拒绝含非法 Windows 分段字符或尾随空格与点号的输入。
 fn join_windows_local_path(local_path: &str, relative: &str) -> Option<String> {
+    if !relative
+        .split('/')
+        .all(is_valid_windows_mount_relative_segment)
+    {
+        return None;
+    }
+
     if NavRepositoryLocation::is_unc_path(local_path) {
         let tail = local_path[2..].trim_end_matches(['\\', '/']);
         let relative_win = relative.replace('/', "\\");
@@ -1550,6 +1597,19 @@ fn join_windows_local_path(local_path: &str, relative: &str) -> Option<String> {
         let local_base = local_path.trim_end_matches('/');
         Some(format!("{local_base}/{relative}"))
     }
+}
+
+/// 校验映射到 Windows 本机挂载路径的单个远端相对段是否安全。
+///
+/// 拒绝空段、点导航段、反斜杠、冒号（驱动器与 NTFS ADS 流）、控制字符以及尾随空格或点号。
+fn is_valid_windows_mount_relative_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment.ends_with([' ', '.'])
+        && !segment
+            .bytes()
+            .any(|byte| byte < 0x20 || byte == 0x7F || byte == b'\\' || byte == b':')
 }
 
 /// 判断路径是否为仅含盘符与冒号的 Windows 裸盘符（如 `Z:`）。
@@ -1729,5 +1789,35 @@ mod tests {
             root_unc_trailing.local_path_for("/team/repo"),
             Some(r"\\server\share\team\repo".to_owned())
         );
+    }
+
+    #[test]
+    fn local_path_for_rejects_dotdot_escape_nul_and_invalid_windows_segments() {
+        let mount = RemoteMount::new("/srv/repo", r"Z:\");
+
+        // `..` 越出挂载前缀后经词法消解落到 `/etc`，绝不能再视为 `/srv/repo` 子路径。
+        assert_eq!(mount.local_path_for("/srv/repo/../../etc"), None);
+        assert_eq!(mount.local_path_for("/srv/repo/sub/../../.."), None);
+
+        // 合法的内部 `.` 与 `..` 经词法消解后仍留在挂载根内，应正确映射到规范路径。
+        assert_eq!(
+            mount.local_path_for("/srv/repo/a/./b/../c"),
+            Some(r"Z:\a\c".to_owned())
+        );
+
+        // 含 NUL 字节的远端路径必须拒绝。
+        assert_eq!(mount.local_path_for("/srv/repo/bad\0name"), None);
+
+        // Windows 挂载路径必须拒绝含 `\`、`:`（ADS / 盘符）以及尾随空格或点号的远端路径段。
+        assert_eq!(mount.local_path_for(r"/srv/repo/foo\bar"), None);
+        assert_eq!(mount.local_path_for("/srv/repo/file:ads"), None);
+        assert_eq!(mount.local_path_for("/srv/repo/trail "), None);
+        assert_eq!(mount.local_path_for("/srv/repo/trail."), None);
+
+        // UNC 共享挂载同样拒绝上述非法 Windows 段，不得回退到 POSIX 拼接分支。
+        let unc_mount = RemoteMount::new("/srv/repo", r"\\server\share");
+        assert_eq!(unc_mount.local_path_for("/srv/repo/file:stream"), None);
+        assert_eq!(unc_mount.local_path_for(r"/srv/repo/a\b"), None);
+        assert_eq!(unc_mount.local_path_for("/srv/repo/dot."), None);
     }
 }

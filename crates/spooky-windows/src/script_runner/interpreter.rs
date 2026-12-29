@@ -3,8 +3,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use spooky_core::files::strip_windows_verbatim_prefix;
 use spooky_core::platform::ScriptRunnerError;
 use spooky_core::process::platform::{TargetPlatform, normalize_crlf, resolve_executable_for};
+
+use crate::environment::{is_absolute_host_path, strip_wrapping_quotes};
 
 /// UTF-8 字节顺序标记（BOM），用于确保 Windows PowerShell 5.1 与 PowerShell 7 正确按 UTF-8 读取 `.ps1`。
 pub(crate) const UTF8_BOM_BYTES: &[u8] = &[0xEF, 0xBB, 0xBF];
@@ -47,8 +50,10 @@ pub(crate) const POWERSHELL_INTERNAL_SCRIPT_ENV: &str = "__SPOOKY_PS_SCRIPT__";
 /// PowerShell UTF-8 引导启动命令常量（纯静态字符串、零路径拼接、零引号，兼容 PowerShell 5.1 与 PowerShell 7）。
 ///
 /// 在 `CREATE_NO_WINDOW` + 重定向管道下将控制台与管道编码强制切为无 BOM UTF-8，
-/// 清理内部环境变量并通过 `$private:` 作用域避免污染用户脚本，同时透传脚本退出码与未捕获终止异常。
-pub(crate) const POWERSHELL_UTF8_BOOTSTRAP: &str = "$private:__spookyUtf8 = [System.Text.UTF8Encoding]::new($false); try { [Console]::InputEncoding = $private:__spookyUtf8 } catch {}; try { [Console]::OutputEncoding = $private:__spookyUtf8 } catch {}; $OutputEncoding = $private:__spookyUtf8; $private:__spookyScript = $env:__SPOOKY_PS_SCRIPT__; Remove-Item -LiteralPath Env:\\__SPOOKY_PS_SCRIPT__ -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 0; & $private:__spookyScript; if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; exit 0";
+/// 清理内部环境变量并通过 `Parser::ParseFile` 获取 `ScriptBlock` 在独立子作用域中执行，
+/// 与原生 `pwsh -File` 退出码契约对齐：显式 `exit N` 直接透传退出码 `N`，
+/// 语法错误与未捕获终止错误返回 `1`，非终止错误与常规命令正常执行至文件末尾返回 `0` 且不泄漏历史 `$LASTEXITCODE`。
+pub(crate) const POWERSHELL_UTF8_BOOTSTRAP: &str = "$private:__spookyUtf8 = [System.Text.UTF8Encoding]::new($false); try { [Console]::InputEncoding = $private:__spookyUtf8 } catch {}; try { [Console]::OutputEncoding = $private:__spookyUtf8 } catch {}; $OutputEncoding = $private:__spookyUtf8; $private:__spookyScript = $env:__SPOOKY_PS_SCRIPT__; Remove-Item -LiteralPath Env:\\__SPOOKY_PS_SCRIPT__ -ErrorAction SilentlyContinue; $private:__spookyTokens = [ref]$null; $private:__spookyErrors = [ref]$null; $private:__spookyAst = [System.Management.Automation.Language.Parser]::ParseFile($private:__spookyScript, $private:__spookyTokens, $private:__spookyErrors); if ($private:__spookyErrors.Value.Count -gt 0) { throw [System.Management.Automation.ParseException]::new($private:__spookyErrors.Value) }; $global:LASTEXITCODE = $null; & $private:__spookyAst.GetScriptBlock(); exit 0";
 
 /// 经解释器路由后产出的完整脚本执行计划。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +72,9 @@ pub(crate) struct ScriptInvocationPlan {
 
     /// 若原脚本含 `#!` 首行，则保留该首行文本供启动失败诊断前置显示。
     pub(crate) shebang_line: Option<String>,
+
+    /// 最终执行器是否为 `cmd.exe`（用于启动前拦截不支持的 UNC 工作目录）。
+    pub(crate) uses_cmd_exe: bool,
 }
 
 /// 解释器查找所需的纯值上下文，支持在任意平台上注入平台与候选路径进行单元测试。
@@ -82,6 +90,9 @@ pub(crate) struct InterpreterSearchContext<'a> {
 
     /// 可选配置或测试注入的 PowerShell 可执行文件 / 安装目录候选。
     pub(crate) powershell_search_paths: &'a [PathBuf],
+
+    /// 注册表 `Software\GitForWindows` 读出的 Git 安装根目录列表。
+    pub(crate) git_registry_install_paths: &'a [String],
 }
 
 /// 剥离脚本开头可选的 UTF-8 BOM，返回正文切片与是否原本携带 BOM 的标志。
@@ -192,6 +203,86 @@ pub(crate) fn merge_windows_path_entries(
     (canonical_key, merged_value)
 }
 
+/// 判断路径经剥离 Windows 逐字前缀后是否属于 `cmd.exe` 不支持的无盘符工作目录（UNC、`\\?\Volume{...}` 或设备命名空间）。
+pub(crate) fn is_cmd_unsupported_working_directory(path: &Path) -> bool {
+    let cleaned = strip_windows_verbatim_prefix(path);
+    let text = cleaned.to_string_lossy();
+
+    text.starts_with(r"\\")
+        || (text.starts_with("//")
+            && text
+                .as_bytes()
+                .get(2)
+                .is_some_and(|byte| !matches!(byte, b'/' | b'\\')))
+}
+
+/// 在启动子进程前校验工作目录与目标执行器的兼容性：拒绝在 UNC 或无盘符卷工作目录下静默回退到 `C:\Windows` 的 `cmd.exe`。
+pub(crate) fn validate_invocation_working_directory(
+    invocation: &ScriptInvocationPlan,
+    working_directory: &Path,
+    platform: TargetPlatform,
+) -> Result<(), ScriptRunnerError> {
+    if platform == TargetPlatform::Windows
+        && invocation.uses_cmd_exe
+        && is_cmd_unsupported_working_directory(working_directory)
+    {
+        return Err(ScriptRunnerError::LaunchFailed {
+            diagnostic: format_launch_diagnostic(
+                invocation.shebang_line.as_deref(),
+                "cmd.exe does not support UNC or volume GUID working directories; use PowerShell or Git Bash instead",
+            ),
+        });
+    }
+
+    Ok(())
+}
+
+/// 为 `.ps1` 脚本编码字节内容：若原脚本未带 UTF-8 BOM 则自动前置 `\xEF\xBB\xBF` 以兼容 PowerShell 5.1。
+pub(crate) fn encode_powershell_script(script: &str) -> Vec<u8> {
+    let (_, has_bom) = strip_utf8_bom(script);
+
+    if has_bom {
+        return script.as_bytes().to_vec();
+    }
+
+    let mut bytes = Vec::with_capacity(UTF8_BOM_BYTES.len() + script.len());
+    bytes.extend_from_slice(UTF8_BOM_BYTES);
+    bytes.extend_from_slice(script.as_bytes());
+    bytes
+}
+
+/// 为 `.cmd` 批处理脚本编码字节内容：剥离 BOM 与 `#!` 首行并统一为 `\r\n`，避免 `cmd.exe` 将首行当作命令报错。
+pub(crate) fn encode_cmd_script(script: &str) -> Vec<u8> {
+    let (without_bom, _) = strip_utf8_bom(script);
+
+    let body = if without_bom.starts_with("#!") {
+        match without_bom.find('\n') {
+            Some(newline_index) => &without_bom[(newline_index + 1)..],
+            None => "",
+        }
+    } else {
+        without_bom
+    };
+
+    let lf_normalized = normalize_crlf(body);
+    let crlf = lf_normalized.replace('\n', "\r\n");
+    crlf.into_bytes()
+}
+
+/// 大小写不敏感地从环境变量表中查找非空字符串值（避免空目录环境变量拼出相对路径）。
+pub(crate) fn lookup_non_empty_env_ci<'a>(
+    env: &'a HashMap<String, String>,
+    target: &str,
+) -> Option<&'a str> {
+    if let Some(exact) = env.get(target).filter(|value| !value.is_empty()) {
+        return Some(exact.as_str());
+    }
+
+    env.iter()
+        .find(|(key, value)| key.eq_ignore_ascii_case(target) && !value.is_empty())
+        .map(|(_, value)| value.as_str())
+}
+
 /// 使用默认本机可执行性检查规划自定义脚本的落盘文件与启动命令。
 pub(crate) fn plan_script_invocation(
     script: &str,
@@ -297,6 +388,7 @@ fn plan_unix_invocation(
             arguments: vec![script_path],
             extra_environment: Vec::new(),
             shebang_line: None,
+            uses_cmd_exe: false,
         });
     };
 
@@ -317,15 +409,16 @@ fn plan_unix_invocation(
             arguments: Vec::new(),
             extra_environment: Vec::new(),
             shebang_line: Some(shebang.raw_line.clone()),
+            uses_cmd_exe: false,
         });
     }
 
-    // 裸解释器名（如 `#!sh`、`#!python3`）经 `PATH` 启动解释器并传入脚本路径。
-    let mut arguments = Vec::new();
-
-    if let Some(arg) = &shebang.argument {
-        arguments.push(arg.clone());
-    }
+    // 裸解释器名（如 `#!sh`、`#!python3 -u -B`）按空白切分附加标志并经 `PATH` 启动解释器。
+    let mut arguments: Vec<String> = shebang
+        .argument
+        .as_deref()
+        .map(|raw| raw.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_default();
 
     arguments.push(script_path);
 
@@ -335,10 +428,11 @@ fn plan_unix_invocation(
         arguments,
         extra_environment: Vec::new(),
         shebang_line: Some(shebang.raw_line.clone()),
+        uses_cmd_exe: false,
     })
 }
 
-/// 将 `#!` 拆解为最终目标程序与可选附加参数，支持 `/usr/bin/env <prog>`、`/bin/env <prog>` 及 `-S`。
+/// 将 `#!` 拆解为最终目标程序与可选附加参数，支持 `/usr/bin/env <prog>`、`/bin/env <prog>`、`-S` 与多标志切分。
 fn resolve_shebang_program_and_args(
     shebang: &ParsedShebang,
 ) -> Result<(String, Vec<String>), ScriptRunnerError> {
@@ -374,7 +468,12 @@ fn resolve_shebang_program_and_args(
         return Ok((first.to_owned(), extra));
     }
 
-    let extra = shebang.argument.clone().into_iter().collect();
+    let extra = shebang
+        .argument
+        .as_deref()
+        .map(|raw| raw.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_default();
+
     Ok((shebang.interpreter.clone(), extra))
 }
 
@@ -531,6 +630,7 @@ where
                 arguments,
                 extra_environment: Vec::new(),
                 shebang_line: Some(raw_line.to_owned()),
+                uses_cmd_exe: false,
             })
         }
     }
@@ -566,10 +666,11 @@ fn build_powershell_plan(
         arguments: build_powershell_arguments(extra_args),
         extra_environment: vec![(POWERSHELL_INTERNAL_SCRIPT_ENV.to_owned(), script_path)],
         shebang_line,
+        uses_cmd_exe: false,
     }
 }
 
-/// 构造 `cmd.exe`（`.cmd` + 去 BOM / `#!` + `/d /s /c` + 环境变量安全传径）执行计划。
+/// 构造 `cmd.exe`（`.cmd` + 去 BOM / `#!` + `/d /v:off /s /c` + 环境变量安全传径）执行计划。
 fn build_cmd_plan(
     script: &str,
     executable: String,
@@ -589,6 +690,7 @@ fn build_cmd_plan(
         arguments: spec.arguments,
         extra_environment: spec.extra_environment,
         shebang_line: Some(shebang_line.to_owned()),
+        uses_cmd_exe: true,
     })
 }
 
@@ -617,6 +719,7 @@ fn build_posix_shell_plan(
         arguments,
         extra_environment: Vec::new(),
         shebang_line: Some(shebang_line.to_owned()),
+        uses_cmd_exe: false,
     }
 }
 
@@ -728,45 +831,14 @@ fn classify_windows_shebang_program(program: &str) -> WindowsProgramKind {
     WindowsProgramKind::Generic
 }
 
-/// 为 `.ps1` 脚本编码字节内容：若原脚本未带 UTF-8 BOM 则自动前置 `\xEF\xBB\xBF` 以兼容 PowerShell 5.1。
-pub(crate) fn encode_powershell_script(script: &str) -> Vec<u8> {
-    let (_, has_bom) = strip_utf8_bom(script);
-
-    if has_bom {
-        return script.as_bytes().to_vec();
-    }
-
-    let mut bytes = Vec::with_capacity(UTF8_BOM_BYTES.len() + script.len());
-    bytes.extend_from_slice(UTF8_BOM_BYTES);
-    bytes.extend_from_slice(script.as_bytes());
-    bytes
-}
-
-/// 为 `.cmd` 批处理脚本编码字节内容：剥离 BOM 与 `#!` 首行并统一为 `\r\n`，避免 `cmd.exe` 将首行当作命令报错。
-pub(crate) fn encode_cmd_script(script: &str) -> Vec<u8> {
-    let (without_bom, _) = strip_utf8_bom(script);
-
-    let body = if without_bom.starts_with("#!") {
-        match without_bom.find('\n') {
-            Some(newline_index) => &without_bom[(newline_index + 1)..],
-            None => "",
-        }
-    } else {
-        without_bom
-    };
-
-    let lf_normalized = normalize_crlf(body);
-    let crlf = lf_normalized.replace('\n', "\r\n");
-    crlf.into_bytes()
-}
-
 /// 为 POSIX Shell（Git Bash）脚本编码字节内容：剥离 BOM 并将 `\r\n` 规范化为 `\n`。
 fn encode_posix_shell_script(script: &str) -> Vec<u8> {
     let (without_bom, _) = strip_utf8_bom(script);
     normalize_crlf(without_bom).into_owned().into_bytes()
 }
 
-/// 构造 PowerShell 启动参数列表：将静态 UTF-8 引导命令作为末尾 `-Command` 参数传递，路径经内部环境变量注入。
+/// 构造 PowerShell 启动参数列表：将静态 UTF-8 引导命令作为末尾 `-Command` 参数传递，路径经内部环境变量注入，
+/// 同时过滤与内置引导冲突或重复的 `-Command` / `-File` / `-NoLogo` / `-NoProfile` / `-NonInteractive` / `-ExecutionPolicy` 标志。
 fn build_powershell_arguments(extra_args: &[String]) -> Vec<String> {
     let mut args = vec![
         "-NoLogo".to_owned(),
@@ -776,7 +848,40 @@ fn build_powershell_arguments(extra_args: &[String]) -> Vec<String> {
         "Bypass".to_owned(),
     ];
 
-    args.extend(extra_args.iter().cloned());
+    let mut skip_policy_value = false;
+
+    for raw_arg in extra_args {
+        if skip_policy_value {
+            skip_policy_value = false;
+
+            if !raw_arg.starts_with('-') && !raw_arg.starts_with('/') {
+                continue;
+            }
+        }
+
+        let normalized = raw_arg.trim_start_matches(['-', '/']);
+
+        if normalized.eq_ignore_ascii_case("executionpolicy")
+            || normalized.eq_ignore_ascii_case("ep")
+        {
+            skip_policy_value = true;
+            continue;
+        }
+
+        if normalized.eq_ignore_ascii_case("nologo")
+            || normalized.eq_ignore_ascii_case("noprofile")
+            || normalized.eq_ignore_ascii_case("noninteractive")
+            || normalized.eq_ignore_ascii_case("command")
+            || normalized.eq_ignore_ascii_case("c")
+            || normalized.eq_ignore_ascii_case("file")
+            || normalized.eq_ignore_ascii_case("f")
+        {
+            continue;
+        }
+
+        args.push(raw_arg.clone());
+    }
+
     args.push("-Command".to_owned());
     args.push(POWERSHELL_UTF8_BOOTSTRAP.to_owned());
     args
@@ -791,8 +896,8 @@ struct CmdLaunchSpec {
     extra_environment: Vec<(String, String)>,
 }
 
-/// 构造 `cmd.exe /d /s /c` 参数与临时环境变量：通过 Phase 1 单次非递归环境变量展开传递字面路径，
-/// 彻底规避非 ASCII 空白引号失配以及路径中含 `%VAR%`、批处理元字符引发的展开破坏与命令注入。
+/// 构造 `cmd.exe /d /v:off /s /c` 参数与临时环境变量：通过 Phase 1 单次非递归环境变量展开传递字面路径，
+/// 禁用注册表延迟环境变量展开（`/v:off`）以保护含 `!` 的临时路径，并过滤与内置开关冲突或重复的标志。
 fn build_cmd_arguments_and_env(
     extra_args: &[String],
     script_path: &str,
@@ -806,8 +911,21 @@ fn build_cmd_arguments_and_env(
         });
     }
 
-    let mut arguments = vec!["/d".to_owned(), "/s".to_owned()];
-    arguments.extend(extra_args.iter().cloned());
+    let mut arguments = vec!["/d".to_owned(), "/v:off".to_owned(), "/s".to_owned()];
+
+    for raw_arg in extra_args {
+        if raw_arg.eq_ignore_ascii_case("/d")
+            || raw_arg.eq_ignore_ascii_case("/s")
+            || raw_arg.eq_ignore_ascii_case("/c")
+            || raw_arg.eq_ignore_ascii_case("/k")
+            || raw_arg.eq_ignore_ascii_case("/v:on")
+            || raw_arg.eq_ignore_ascii_case("/v:off")
+        {
+            continue;
+        }
+
+        arguments.push(raw_arg.clone());
+    }
 
     // 全部命令行参数不含任何空格或引号：先切入 UTF-8 代码页（`chcp 65001 >nul 2>&1`）并用内置 `ver >nul`
     // 将 `ERRORLEVEL` 归零，随后经 Phase 1 单次非递归展开清空内部变量并安全执行 `"<literal_script_path>"`。
@@ -877,7 +995,7 @@ where
 
     let mut standard_candidates = Vec::new();
 
-    if let Some(program_files) = lookup_non_empty_env_ci(context.environment, "ProgramFiles") {
+    if let Some(program_files) = lookup_absolute_env_ci(context.environment, "ProgramFiles") {
         standard_candidates.push(join_windows_segments(&[
             program_files,
             "PowerShell",
@@ -887,7 +1005,7 @@ where
     }
 
     if let Some(program_files_x86) =
-        lookup_non_empty_env_ci(context.environment, "ProgramFiles(x86)")
+        lookup_absolute_env_ci(context.environment, "ProgramFiles(x86)")
     {
         standard_candidates.push(join_windows_segments(&[
             program_files_x86,
@@ -919,7 +1037,7 @@ where
     }
 
     let system_root =
-        lookup_non_empty_env_ci(context.environment, "SystemRoot").unwrap_or(r"C:\Windows");
+        lookup_absolute_env_ci(context.environment, "SystemRoot").unwrap_or(r"C:\Windows");
 
     let builtin = join_windows_segments(&[
         system_root,
@@ -954,14 +1072,14 @@ fn resolve_cmd_exe<F>(
 where
     F: FnMut(&Path) -> bool,
 {
-    if let Some(comspec) = lookup_non_empty_env_ci(context.environment, "COMSPEC")
+    if let Some(comspec) = lookup_absolute_env_ci(context.environment, "COMSPEC")
         && is_executable(Path::new(comspec))
     {
         return Some(comspec.to_owned());
     }
 
     let system_root =
-        lookup_non_empty_env_ci(context.environment, "SystemRoot").unwrap_or(r"C:\Windows");
+        lookup_absolute_env_ci(context.environment, "SystemRoot").unwrap_or(r"C:\Windows");
 
     let builtin = join_windows_segments(&[system_root, "System32", "cmd.exe"]);
 
@@ -1032,21 +1150,45 @@ where
         return Some(found);
     }
 
-    // 3. 检查 Git for Windows 常见安装目录（忽略空值环境变量以防相对路径劫持）。
+    // 3. 检查注册表 `Software\GitForWindows` 登记的安装目录（与 `environment.rs` 口径一致）。
+    for install_path in context.git_registry_install_paths {
+        let trimmed = strip_wrapping_quotes(install_path.trim());
+
+        if !is_absolute_host_path(trimmed) {
+            continue;
+        }
+
+        if let Some(found) = probe_relative_candidates(trimmed, relative_candidates, is_executable)
+        {
+            return Some(found);
+        }
+    }
+
+    // 4. 检查 Git for Windows 常见安装目录与 Scoop Git（忽略空值与相对路径环境变量以防目录劫持）。
     let mut standard_roots = Vec::new();
 
-    if let Some(program_files) = lookup_non_empty_env_ci(context.environment, "ProgramFiles") {
+    if let Some(program_files) = lookup_absolute_env_ci(context.environment, "ProgramFiles") {
         standard_roots.push(join_windows_segments(&[program_files, "Git"]));
     }
 
     if let Some(program_files_x86) =
-        lookup_non_empty_env_ci(context.environment, "ProgramFiles(x86)")
+        lookup_absolute_env_ci(context.environment, "ProgramFiles(x86)")
     {
         standard_roots.push(join_windows_segments(&[program_files_x86, "Git"]));
     }
 
-    if let Some(local_app_data) = lookup_non_empty_env_ci(context.environment, "LocalAppData") {
+    if let Some(local_app_data) = lookup_absolute_env_ci(context.environment, "LocalAppData") {
         standard_roots.push(join_windows_segments(&[local_app_data, "Programs", "Git"]));
+    }
+
+    if let Some(user_profile) = lookup_absolute_env_ci(context.environment, "USERPROFILE") {
+        standard_roots.push(join_windows_segments(&[
+            user_profile,
+            "scoop",
+            "apps",
+            "git",
+            "current",
+        ]));
     }
 
     for root in standard_roots {
@@ -1055,7 +1197,7 @@ where
         }
     }
 
-    // 4. 回退在 `PATH` 中查找 `sh.exe` / `bash.exe`，同时排除 Windows 自带的 WSL 桩程序。
+    // 5. 回退在 `PATH` 中查找 `sh.exe` / `bash.exe`，同时排除 Windows 自带的 WSL 桩程序。
     let path_programs: &[&str] = if prefer_bash {
         &["bash.exe"]
     } else {
@@ -1077,7 +1219,7 @@ where
     None
 }
 
-/// 查找通用 Windows 解释器（`python`、`python3`、`node` 或显式路径）。
+/// 查找通用 Windows 解释器（`python`、`python3`、`node` 或显式路径），自动跳过微软商店 `WindowsApps` 空壳 Python 桩。
 fn resolve_generic_windows_program<F>(
     program: &str,
     context: &InterpreterSearchContext<'_>,
@@ -1089,7 +1231,48 @@ where
     let (_, search_path) = merge_windows_path_entries(context.environment);
     let pathext = lookup_non_empty_env_ci(context.environment, "PATHEXT");
 
-    // 对常见的 POSIX 标准路径（如 `/usr/bin/python3`、`/usr/local/bin/node`），若原路径不存在则按裸名在 `PATH` 中查找。
+    // 裸名或 POSIX 标准路径指向 `python` / `python3` 时跳过 `\Microsoft\WindowsApps\` 空壳桩，
+    // 且当 `python3` 仅命中空壳桩或缺失时自动回退查找真实 `python.exe`。
+    let posix_mapped = program
+        .strip_prefix("/usr/bin/")
+        .or_else(|| program.strip_prefix("/usr/local/bin/"))
+        .filter(|name| !name.is_empty() && !name.contains('/'));
+
+    let bare_lookup_name = if !program.contains(['/', '\\', ':']) {
+        Some(program)
+    } else {
+        posix_mapped
+    };
+
+    if let Some(bare_name) = bare_lookup_name
+        && is_python_program_name(bare_name)
+    {
+        if let Some(found) = resolve_executable_for(
+            bare_name,
+            search_path.as_deref(),
+            pathext,
+            TargetPlatform::Windows,
+            |candidate| !is_windows_store_python_stub(candidate) && is_executable(candidate),
+        ) {
+            return Some(found.to_string_lossy().into_owned());
+        }
+
+        if is_python3_program_name(bare_name)
+            && let Some(found) = resolve_executable_for(
+                "python",
+                search_path.as_deref(),
+                pathext,
+                TargetPlatform::Windows,
+                |candidate| !is_windows_store_python_stub(candidate) && is_executable(candidate),
+            )
+        {
+            return Some(found.to_string_lossy().into_owned());
+        }
+
+        return None;
+    }
+
+    // 对常见的 POSIX 标准路径（如 `/usr/local/bin/node`），若原路径不存在则按裸名在 `PATH` 中查找。
     if let Some(found) = resolve_executable_for(
         program,
         search_path.as_deref(),
@@ -1099,11 +1282,6 @@ where
     ) {
         return Some(found.to_string_lossy().into_owned());
     }
-
-    let posix_mapped = program
-        .strip_prefix("/usr/bin/")
-        .or_else(|| program.strip_prefix("/usr/local/bin/"))
-        .filter(|name| !name.is_empty() && !name.contains('/'));
 
     if let Some(bare_name) = posix_mapped
         && let Some(found) = resolve_executable_for(
@@ -1216,18 +1394,11 @@ fn is_wsl_stub_bash(path: &Path) -> bool {
         || parent_dir.eq_ignore_ascii_case("windowsapps")
 }
 
-/// 大小写不敏感地从环境变量表中查找非空字符串值（避免空目录环境变量拼出相对路径）。
-pub(crate) fn lookup_non_empty_env_ci<'a>(
-    env: &'a HashMap<String, String>,
-    target: &str,
-) -> Option<&'a str> {
-    if let Some(exact) = env.get(target).filter(|value| !value.is_empty()) {
-        return Some(exact.as_str());
-    }
-
-    env.iter()
-        .find(|(key, value)| key.eq_ignore_ascii_case(target) && !value.is_empty())
-        .map(|(_, value)| value.as_str())
+/// 大小写不敏感地读取环境变量并剥离首尾空白与包裹双引号，仅在值为合法宿主机绝对路径时返回。
+fn lookup_absolute_env_ci<'a>(env: &'a HashMap<String, String>, target: &str) -> Option<&'a str> {
+    lookup_non_empty_env_ci(env, target)
+        .map(|raw| strip_wrapping_quotes(raw.trim()))
+        .filter(|trimmed| is_absolute_host_path(trimmed))
 }
 
 /// 使用 Windows 反斜杠拼接路径段，避免在非 Windows 宿主上运行测试时出现斜杠混排。
@@ -1257,6 +1428,75 @@ fn join_script_path(session_dir: &Path, file_name: &str, platform: TargetPlatfor
         }
 
         TargetPlatform::Unix => session_dir.join(file_name).to_string_lossy().into_owned(),
+    }
+}
+
+/// 判断裸程序名是否属于 `python` / `python3` 解释器族。
+fn is_python_program_name(program: &str) -> bool {
+    program.eq_ignore_ascii_case("python")
+        || program.eq_ignore_ascii_case("python.exe")
+        || is_python3_program_name(program)
+}
+
+/// 判断裸程序名是否为 `python3` / `python3.exe`。
+fn is_python3_program_name(program: &str) -> bool {
+    program.eq_ignore_ascii_case("python3") || program.eq_ignore_ascii_case("python3.exe")
+}
+
+/// 判断路径是否位于 `\Microsoft\WindowsApps\` 下的微软商店 Python 执行别名路径。
+fn is_windows_store_python_alias_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let mut segments = raw
+        .split(['\\', '/'])
+        .filter(|segment| !segment.is_empty() && *segment != ".");
+
+    let Some(file_name) = segments.next_back() else {
+        return false;
+    };
+
+    if !file_name.eq_ignore_ascii_case("python.exe")
+        && !file_name.eq_ignore_ascii_case("python3.exe")
+    {
+        return false;
+    }
+
+    let Some(parent_dir) = segments.next_back() else {
+        return false;
+    };
+
+    let Some(grandparent_dir) = segments.next_back() else {
+        return false;
+    };
+
+    parent_dir.eq_ignore_ascii_case("windowsapps")
+        && grandparent_dir.eq_ignore_ascii_case("microsoft")
+}
+
+/// 判断候选路径是否为微软商店 `WindowsApps\python*.exe` 空壳执行别名桩（0 字节文件或重解析点别名）。
+fn is_windows_store_python_stub(path: &Path) -> bool {
+    if !is_windows_store_python_alias_path(path) {
+        return false;
+    }
+
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+                meta.len() == 0 || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            }
+
+            #[cfg(not(windows))]
+            {
+                meta.len() == 0
+            }
+        }
+
+        // 纯内存路由测试中无真实磁盘文件，命中 `\Microsoft\WindowsApps\python*.exe` 按空壳桩跳过。
+        Err(_) => true,
     }
 }
 

@@ -27,14 +27,17 @@ pub const DEFAULT_STDERR_LIMIT: usize = 1024 * 1024;
 /// 取消进程树时发送终止信号后的默认宽限期（毫秒）。
 pub const DEFAULT_CANCELLATION_GRACE_MS: u64 = 2_000;
 
-/// 本机进程标准输出收集模式。
+/// 本机进程标准输出与标准错误收集模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
-    /// 将标准输出缓冲至内存上限内，同时按需转发给实时接收端。
+    /// 将标准输出与标准错误均缓冲至内存上限内，同时按需转发给实时接收端。
     Buffered,
 
-    /// 标准输出不入内存缓冲且不受上限限制，仅原样流式转发给接收端。
+    /// 标准输出不入内存缓冲且不受上限限制，仅原样流式转发给接收端；标准错误仍受 `stderr_limit` 缓冲保护。
     Streamed,
+
+    /// 标准输出与标准错误均不入内存缓冲且均不受上限限制，全部原样流式转发给接收端。
+    StreamedAll,
 }
 
 /// 本机进程标准输入来源。
@@ -103,7 +106,7 @@ pub struct LocalProcessRequest {
     /// 缓冲模式下标准输出允许保留的最大字节数。
     pub stdout_limit: usize,
 
-    /// 标准错误允许保留的最大字节数（流式与缓冲模式均受此限制）。
+    /// 标准错误允许保留的最大字节数（`Buffered` 与 `Streamed` 模式受此限制，`StreamedAll` 模式不限流）。
     pub stderr_limit: usize,
 
     /// 取消时在发送强杀信号前等待进程树优雅退出的毫秒数。
@@ -139,10 +142,10 @@ pub enum ProcessFailureKind {
 /// 本机进程执行的最终结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalProcessResult {
-    /// 收集到的标准输出字节；`Streamed` 模式下为空。
+    /// 收集到的标准输出字节；`Streamed` 与 `StreamedAll` 模式下为空。
     pub stdout: Vec<u8>,
 
-    /// 收集到的标准错误字节。
+    /// 收集到的标准错误字节；`StreamedAll` 模式下为空。
     pub stderr: Vec<u8>,
 
     /// 进程终止状态；取消或执行器故障提前中止时为 `None`。

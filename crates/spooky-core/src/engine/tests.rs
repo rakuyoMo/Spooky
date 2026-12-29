@@ -200,15 +200,106 @@ fn wire_repository_location_formats_and_equality() {
     );
     assert_eq!(remote.name(), r"company:Repo\name");
 
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_default = |loc: &EngineRepositoryLocation| -> u64 {
+        let mut hasher = DefaultHasher::new();
+        loc.hash(&mut hasher);
+        hasher.finish()
+    };
+
     // NFC 规范等价与散列一致性、远端 UTF-8 字节隔离。
     let composed = EngineRepositoryLocation::local("/srv/caf\u{e9}");
     let decomposed = EngineRepositoryLocation::local("/srv/cafe\u{301}");
     assert_eq!(composed, decomposed);
+    assert_eq!(hash_default(&composed), hash_default(&decomposed));
 
     let mut set = std::collections::HashSet::new();
     set.insert(composed.clone());
     assert!(set.contains(&decomposed));
     assert!(!composed.matches(&decomposed, LocalPathEquivalence::Utf8));
+
+    // 含反斜杠的 POSIX 路径保持区分大小写，不按 Windows 路径折叠。
+    let posix_backslash_upper = EngineRepositoryLocation::local(r"/tmp/Work\Repo");
+    let posix_backslash_lower = EngineRepositoryLocation::local(r"/tmp/work\repo");
+    assert_ne!(posix_backslash_upper, posix_backslash_lower);
+
+    // Windows 路径形态在默认判等与散列上跨平台按大小写不敏感与斜杠归一收敛。
+    let win_backslash = EngineRepositoryLocation::local(r"C:\Work\Repo");
+    let win_forward = EngineRepositoryLocation::local("c:/work/repo/");
+    let win_verbatim = EngineRepositoryLocation::local(r"\\?\C:\WORK\REPO\");
+    assert_eq!(win_backslash, win_forward);
+    assert_eq!(win_backslash, win_verbatim);
+    assert_eq!(hash_default(&win_backslash), hash_default(&win_forward));
+    assert_eq!(hash_default(&win_backslash), hash_default(&win_verbatim));
+
+    let win_unc_a = EngineRepositoryLocation::local(r"\\Server\Share\Repo\");
+    let win_unc_b = EngineRepositoryLocation::local("//server/share/repo");
+    assert_eq!(win_unc_a, win_unc_b);
+    assert_eq!(hash_default(&win_unc_a), hash_default(&win_unc_b));
+
+    let win_relative_backslash_a = EngineRepositoryLocation::local(r"\Work\Repo");
+    let win_relative_backslash_b = EngineRepositoryLocation::local(r"\work\repo\");
+    assert_eq!(win_relative_backslash_a, win_relative_backslash_b);
+    assert_eq!(
+        hash_default(&win_relative_backslash_a),
+        hash_default(&win_relative_backslash_b)
+    );
+
+    // Windows 路径形态按 NTFS 语义区分 NFC 与 NFD，同规范形态下的大小写变体等价且散列一致。
+    let win_nfc = EngineRepositoryLocation::local("C:\\Users\\Caf\u{00e9}\\Repo");
+    let win_nfc_upper = EngineRepositoryLocation::local("c:/users/CAF\u{00c9}/repo/");
+    let win_nfd_mixed = EngineRepositoryLocation::local("c:/users/CAFE\u{0301}/repo/");
+    let win_nfd_same_case = EngineRepositoryLocation::local("C:\\Users\\Cafe\u{0301}\\Repo");
+    assert_eq!(win_nfc, win_nfc_upper);
+    assert_eq!(hash_default(&win_nfc), hash_default(&win_nfc_upper));
+    assert_ne!(win_nfc, win_nfd_mixed);
+    assert_ne!(win_nfc, win_nfd_same_case);
+
+    // 跨路径形态不相等。
+    assert_ne!(
+        win_backslash,
+        EngineRepositoryLocation::local("/c:/work/repo")
+    );
+
+    // 校验 `for_repository_path` 按路径形态分派等价规则。
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("/srv/caf\u{e9}"),
+        LocalPathEquivalence::CanonicalUnicode
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"/tmp/Work\Repo"),
+        LocalPathEquivalence::CanonicalUnicode
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"C:\Work\Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("c:/work/repo/"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"\\server\share\repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("//server/share/repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"\\?\C:\Work\Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path("//?/C:/Work/Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
+    assert_eq!(
+        LocalPathEquivalence::for_repository_path(r"\Work\Repo"),
+        LocalPathEquivalence::CaseInsensitive
+    );
 
     assert!(EngineRepositoryLocation::local("C:/Repo").matches(
         &EngineRepositoryLocation::local("c:/repo"),
@@ -276,14 +367,16 @@ fn wire_windows_path_equivalence_and_hash_consistency() {
         r"\\server\share"
     );
 
-    // NFC + Unicode 小写折叠等价且散列值一致。
+    // NTFS 区分 NFC 与 NFD，同规范化形式下的大小写变体等价且散列值一致。
     let nfc_repo = EngineRepositoryLocation::local(r"C:\Users\Café\Repo");
+    let nfc_upper_repo = EngineRepositoryLocation::local("c:/users/CAFÉ/repo/");
     let nfd_repo = EngineRepositoryLocation::local("c:/users/CAFE\u{0301}/repo/");
-    assert!(nfc_repo.matches(&nfd_repo, LocalPathEquivalence::CaseInsensitive));
+    assert!(nfc_repo.matches(&nfc_upper_repo, LocalPathEquivalence::CaseInsensitive));
     assert_eq!(
         hash_case_insensitive(&nfc_repo),
-        hash_case_insensitive(&nfd_repo)
+        hash_case_insensitive(&nfc_upper_repo)
     );
+    assert!(!nfc_repo.matches(&nfd_repo, LocalPathEquivalence::CaseInsensitive));
 
     // 校验宿主默认规则常量。
     #[cfg(windows)]
@@ -301,6 +394,68 @@ fn wire_windows_path_equivalence_and_hash_consistency() {
         LocalPathEquivalence::host_default(),
         LocalPathEquivalence::Utf8
     );
+}
+
+#[test]
+fn wire_windows_path_equivalence_is_idempotent_resolves_dots_and_matches_ntfs_case_semantics() {
+    // 1. 严格幂等性与规范形态验证。
+    let idempotence_cases = [
+        (r"\\?\//?/C:/repo", r"c:\repo"),
+        (r"//server/share/repo/", r"\\server\share\repo"),
+        (
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Repo\",
+            r"\\?\volume{12345678-1234-1234-1234-123456789abc}\repo",
+        ),
+        (r"//server", r"\\server"),
+        (r"\\server", r"\\server"),
+    ];
+
+    for (raw, expected) in idempotence_cases {
+        let once = windows_path_equivalence_key(raw);
+        assert_eq!(once, expected, "unexpected key for: {raw}");
+
+        let twice = windows_path_equivalence_key(&once);
+        assert_eq!(twice, once, "key must be idempotent for: {raw}");
+    }
+
+    // 2. 盘符根、UNC 共享根、卷 GUID 根与相对路径的词法 `.` / `..` 消解。
+    assert_eq!(
+        windows_path_equivalence_key(r"C:\Users\Alice\Projects\.."),
+        windows_path_equivalence_key(r"C:\Users\Alice")
+    );
+    assert_eq!(windows_path_equivalence_key(r"C:\a\..\..\b"), r"c:\b");
+    assert_eq!(
+        windows_path_equivalence_key(r"\\server\share\a\..\.."),
+        r"\\server\share"
+    );
+    assert_eq!(
+        windows_path_equivalence_key(
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Repo\..\.."
+        ),
+        r"\\?\volume{12345678-1234-1234-1234-123456789abc}\"
+    );
+    assert_eq!(windows_path_equivalence_key(r"../a/./b/.."), r"..\a");
+
+    // 3. 对齐 NTFS 语义：不折叠 NFC 与 NFD，且单字符大小写折叠消除希腊字母词尾 `ς` 偏差。
+    let nfc = windows_path_equivalence_key(r"C:\Users\Café\Repo");
+    let nfd = windows_path_equivalence_key("C:\\Users\\Cafe\u{0301}\\Repo");
+    assert_ne!(nfc, nfd);
+
+    assert_eq!(
+        windows_path_equivalence_key(r"C:\Users\Café\Repo"),
+        windows_path_equivalence_key("c:/users/CAFÉ/repo/")
+    );
+    assert_eq!(
+        windows_path_equivalence_key("C:\\Users\\Cafe\u{0301}\\Repo"),
+        windows_path_equivalence_key("c:/users/CAFE\u{0301}/repo/")
+    );
+
+    let greek_upper = windows_path_equivalence_key(r"C:\ΟΣ");
+    let greek_final = windows_path_equivalence_key(r"C:\ος");
+    let greek_medial = windows_path_equivalence_key(r"C:\οσ");
+    assert_eq!(greek_upper, greek_medial);
+    assert_eq!(greek_final, greek_medial);
+    assert_eq!(windows_path_equivalence_key(&greek_upper), greek_upper);
 }
 
 #[test]
@@ -3704,4 +3859,892 @@ fn staging_tail_window_keeps_checkboxes_unlocked_for_own_session_only() {
 
     assert!(core.write_queue.finish(&repo, "stage-chunk-own").is_none());
     core.close();
+}
+
+#[test]
+fn windows_repository_storage_keys_converge_across_variants_and_preserve_legacy_data() {
+    use crate::foundation::sha256_hex;
+
+    let temp_dir = TempDir::new("spooky-win-storage-keys");
+    let baseline_dir = temp_dir.path.join("Baselines");
+    let persistence = InMemoryPersistence::new(temp_dir.path.clone(), temp_dir.path.join("Caches"));
+
+    let win_backslash = EngineRepositoryLocation::local(r"C:\Work\Repo");
+    let win_forward = EngineRepositoryLocation::local("c:/work/repo/");
+    let win_verbatim = EngineRepositoryLocation::local(r"\\?\C:\Work\Repo");
+    let posix_repo = EngineRepositoryLocation::local("/Users/alice/Repo");
+    let remote_repo = EngineRepositoryLocation::remote("dev", "/srv/Repo");
+
+    // 1. `ActivityBaselineArchive`：POSIX / Remote 保持原有 `display_path` 哈希文件名；
+    //    Windows 异形路径收敛至同一规范文件并兼容回退读取与清理历史旧文件。
+    let baseline_archive = ActivityBaselineArchive::new(baseline_dir.clone());
+
+    assert_eq!(
+        baseline_archive.file_path(&posix_repo),
+        baseline_dir.join(format!(
+            "{}.json",
+            sha256_hex(&[posix_repo.display_path().as_bytes()])
+        ))
+    );
+    assert_eq!(
+        baseline_archive.file_path(&remote_repo),
+        baseline_dir.join(format!(
+            "{}.json",
+            sha256_hex(&[remote_repo.display_path().as_bytes()])
+        ))
+    );
+    assert_eq!(
+        baseline_archive.file_path(&win_backslash),
+        baseline_archive.file_path(&win_forward)
+    );
+    assert_eq!(
+        baseline_archive.file_path(&win_backslash),
+        baseline_archive.file_path(&win_verbatim)
+    );
+
+    // 模拟历史版本以未归一 `display_path` 写入的旧基准文件。
+    let legacy_baseline_path = baseline_dir.join(format!(
+        "{}.json",
+        sha256_hex(&[win_backslash.display_path().as_bytes()])
+    ));
+    assert_ne!(
+        legacy_baseline_path,
+        baseline_archive.file_path(&win_backslash)
+    );
+
+    std::fs::create_dir_all(&baseline_dir).expect("create baseline dir");
+    let legacy_json = serde_json::json!({
+        "repository": { "kind": "local", "path": r"C:\Work\Repo" },
+        "inventories": {
+            "branches": { "refs/heads/main": "digest-1" }
+        }
+    });
+    std::fs::write(
+        &legacy_baseline_path,
+        serde_json::to_vec(&legacy_json).expect("encode legacy baseline"),
+    )
+    .expect("write legacy baseline");
+
+    // 以另一异形路径读回时必须回退命中历史旧文件。
+    let loaded_from_legacy = baseline_archive.load(&win_forward);
+    assert_eq!(
+        loaded_from_legacy.get(&ActivityInventory::Branches),
+        Some(&HashMap::from([(
+            "refs/heads/main".to_owned(),
+            "digest-1".to_owned(),
+        )]))
+    );
+
+    // 写入新分组后，应合并保留旧分组到规范文件，并顺带清理旧文件杜绝双份残留。
+    baseline_archive.save(
+        &HashMap::from([(
+            ActivityInventory::Stashes,
+            HashMap::from([("stash-1".to_owned(), "digest-s".to_owned())]),
+        )]),
+        &win_forward,
+    );
+    assert!(baseline_archive.file_path(&win_backslash).exists());
+    assert!(!legacy_baseline_path.exists());
+
+    let loaded_merged = baseline_archive.load(&win_verbatim);
+    assert_eq!(
+        loaded_merged.get(&ActivityInventory::Branches),
+        Some(&HashMap::from([(
+            "refs/heads/main".to_owned(),
+            "digest-1".to_owned(),
+        )]))
+    );
+    assert_eq!(
+        loaded_merged.get(&ActivityInventory::Stashes),
+        Some(&HashMap::from([(
+            "stash-1".to_owned(),
+            "digest-s".to_owned(),
+        )]))
+    );
+
+    // `ActivityEngine` 跨异形 Windows 路径计算增减时必须共享同一基准，不产生虚假新增。
+    let activity_engine = ActivityEngine::new(None, Some(baseline_dir.clone()), None);
+    let branches_map = HashMap::from([("refs/heads/main".to_owned(), "digest-1".to_owned())]);
+    assert_eq!(
+        activity_engine.changes(
+            &win_backslash,
+            ActivityInventory::Branches,
+            branches_map.clone()
+        ),
+        ActivityChangeCounts {
+            updated: 0,
+            added: 0,
+            deleted: 0,
+        }
+    );
+    assert_eq!(
+        activity_engine.changes(&win_forward, ActivityInventory::Branches, branches_map),
+        ActivityChangeCounts {
+            updated: 0,
+            added: 0,
+            deleted: 0,
+        }
+    );
+
+    // 模拟历史旧文件与规范文件同时存在，调用 `delete` 必须一并清除两份文件。
+    std::fs::write(
+        &legacy_baseline_path,
+        serde_json::to_vec(&legacy_json).expect("encode legacy baseline for delete"),
+    )
+    .expect("write legacy baseline for delete");
+    assert!(baseline_archive.file_path(&win_backslash).exists());
+    assert!(legacy_baseline_path.exists());
+
+    baseline_archive.delete(&win_forward);
+    assert!(!baseline_archive.file_path(&win_backslash).exists());
+    assert!(!legacy_baseline_path.exists());
+    assert!(baseline_archive.load(&win_backslash).is_empty());
+
+    // 2. `PullRequestServices`：回退读旧键、更新收敛清理全部异形重复键、删除彻底清零。
+    persistence.set_string_dictionary(
+        PullRequestServices::KEY,
+        HashMap::from([
+            (r"C:\Work\Repo".to_owned(), "github".to_owned()),
+            ("C:/Work/Repo/".to_owned(), "github".to_owned()),
+            ("/Users/alice/Repo".to_owned(), "gitlab".to_owned()),
+            ("dev:/srv/Repo".to_owned(), "github".to_owned()),
+        ]),
+    );
+
+    assert_eq!(
+        PullRequestServices::stored(&win_forward, &persistence),
+        Some(HostingService::GitHub)
+    );
+    assert_eq!(
+        PullRequestServices::stored(&posix_repo, &persistence),
+        Some(HostingService::GitLab)
+    );
+    assert_eq!(
+        PullRequestServices::stored(&remote_repo, &persistence),
+        Some(HostingService::GitHub)
+    );
+
+    PullRequestServices::store(Some(HostingService::GitLab), &win_verbatim, &persistence);
+    let services_dict = persistence
+        .string_dictionary(PullRequestServices::KEY)
+        .expect("services dict");
+    assert_eq!(
+        services_dict.get(r"c:\work\repo").map(String::as_str),
+        Some("gitlab")
+    );
+    assert!(!services_dict.contains_key(r"C:\Work\Repo"));
+    assert!(!services_dict.contains_key("C:/Work/Repo/"));
+    assert_eq!(
+        services_dict.get("/Users/alice/Repo").map(String::as_str),
+        Some("gitlab")
+    );
+    assert_eq!(
+        services_dict.get("dev:/srv/Repo").map(String::as_str),
+        Some("github")
+    );
+
+    PullRequestServices::store(None, &win_backslash, &persistence);
+    assert_eq!(
+        PullRequestServices::stored(&win_forward, &persistence),
+        None
+    );
+    let services_after_delete = persistence
+        .string_dictionary(PullRequestServices::KEY)
+        .expect("services dict after delete");
+    assert!(!services_after_delete.contains_key(r"c:\work\repo"));
+
+    // 3. `BranchArchivingEngine`：回退取异形旧键最大时间戳，写入时单调迁移并清理旧键。
+    persistence.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([
+            (r"C:\Work\Repo".to_owned(), 2_000.0),
+            ("C:/Work/Repo/".to_owned(), 1_500.0),
+            ("/Users/alice/Repo".to_owned(), 5_000.0),
+        ]),
+    );
+
+    assert!(!BranchArchivingEngine::is_due(
+        &win_forward,
+        &persistence,
+        2_000.0 + 3_600.0,
+    ));
+
+    // 传入较旧时间戳时必须单调保留历史最大值 2,000.0 并清理异形重复键。
+    BranchArchivingEngine::record_check(&win_verbatim, &persistence, 1_800.0);
+    let checks_dict = persistence
+        .double_dictionary(BranchArchivingEngine::LAST_CHECK_KEY)
+        .expect("checks dict");
+    assert_eq!(checks_dict.get(r"c:\work\repo"), Some(&2_000.0));
+    assert!(!checks_dict.contains_key(r"C:\Work\Repo"));
+    assert!(!checks_dict.contains_key("C:/Work/Repo/"));
+    assert_eq!(checks_dict.get("/Users/alice/Repo"), Some(&5_000.0));
+
+    // 4. `RemoteFetchTimesEngine`：回退合并历史异形键中所有远端，写入时迁入规范键并清除旧键。
+    persistence.set_nested_double_dictionary(
+        RemoteFetchTimesEngine::KEY,
+        HashMap::from([
+            (
+                r"C:\Work\Repo".to_owned(),
+                HashMap::from([
+                    ("origin".to_owned(), 1_000.0),
+                    ("upstream".to_owned(), 900.0),
+                ]),
+            ),
+            (
+                "C:/Work/Repo/".to_owned(),
+                HashMap::from([("origin".to_owned(), 1_200.0)]),
+            ),
+            (
+                "dev:/srv/Repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 700.0)]),
+            ),
+        ]),
+    );
+
+    assert_eq!(
+        RemoteFetchTimesEngine::last_fetch("origin", &win_forward, &persistence),
+        Some(1_200.0)
+    );
+    assert_eq!(
+        RemoteFetchTimesEngine::last_fetch("upstream", &win_forward, &persistence),
+        Some(900.0)
+    );
+    assert_eq!(
+        RemoteFetchTimesEngine::due_remotes(
+            &["origin".to_owned(), "upstream".to_owned()],
+            &win_verbatim,
+            1_250.0,
+            300,
+            false,
+            &persistence,
+        ),
+        vec!["upstream".to_owned()]
+    );
+
+    RemoteFetchTimesEngine::record("origin", &win_forward, 1_500.0, &persistence);
+    let fetches_dict = persistence
+        .nested_double_dictionary(RemoteFetchTimesEngine::KEY)
+        .expect("fetches dict");
+    assert!(!fetches_dict.contains_key(r"C:\Work\Repo"));
+    assert!(!fetches_dict.contains_key("C:/Work/Repo/"));
+    assert_eq!(
+        fetches_dict
+            .get(r"c:\work\repo")
+            .and_then(|map| map.get("origin")),
+        Some(&1_500.0)
+    );
+    assert_eq!(
+        fetches_dict
+            .get(r"c:\work\repo")
+            .and_then(|map| map.get("upstream")),
+        Some(&900.0)
+    );
+    assert_eq!(
+        fetches_dict
+            .get("dev:/srv/Repo")
+            .and_then(|map| map.get("origin")),
+        Some(&700.0)
+    );
+}
+
+#[test]
+fn nested_double_dict_empty_legacy_outer_key_removal_replays_after_lock_contention() {
+    use super::file_persistence::FilePersistence;
+    use super::file_persistence::wire::STORAGE_LOCK_FILE_NAME;
+
+    let temp_dir = TempDir::new("spooky-win-nested-empty-replay");
+    let support_dir = temp_dir.path.join("Support");
+    let caches_dir = temp_dir.path.join("Caches");
+    std::fs::create_dir_all(&support_dir).expect("create support dir");
+
+    let persistence = FilePersistence::new(support_dir.clone(), caches_dir.clone());
+    let win_repo = EngineRepositoryLocation::local("c:/work/repo/");
+
+    // 先在磁盘写入含空旧外层键 `C:\Work\Repo: {}` 与规范外层键的嵌套浮点字典。
+    persistence.set_nested_double_dictionary(
+        RemoteFetchTimesEngine::KEY,
+        HashMap::from([
+            (r"C:\Work\Repo".to_owned(), HashMap::new()),
+            (
+                r"c:\work\repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 100.0)]),
+            ),
+        ]),
+    );
+
+    // 用同名目录占位阻塞 `.storage.lock`，迫使下一次移除空旧外层键的更新进入离线挂起队列。
+    let lock_path = support_dir.join(STORAGE_LOCK_FILE_NAME);
+    let _ = std::fs::remove_file(&lock_path);
+    std::fs::create_dir(&lock_path).expect("block storage lock with dir");
+
+    RemoteFetchTimesEngine::record("origin", &win_repo, 200.0, persistence.as_ref());
+
+    // 解除目录锁占位并冲刷挂起队列，随后以全新持久化实例重读磁盘验证空旧外层键已彻底消失。
+    std::fs::remove_dir(&lock_path).expect("unblock storage lock dir");
+
+    assert!(persistence.flush_pending_writes());
+
+    let reopened = FilePersistence::new(support_dir, caches_dir);
+    let disk_map = reopened
+        .nested_double_dictionary(RemoteFetchTimesEngine::KEY)
+        .expect("reopened remoteLastFetch");
+
+    assert!(
+        !disk_map.contains_key(r"C:\Work\Repo"),
+        "empty legacy outer key must be removed from disk after offline replay: {disk_map:?}"
+    );
+    assert_eq!(
+        disk_map
+            .get(r"c:\work\repo")
+            .and_then(|inner| inner.get("origin")),
+        Some(&200.0)
+    );
+
+    // 并发保护：离线挂起删除空外层键期间若另一实例向该外层键写入了新远端，重放时不得误删并发新数据。
+    let peer_support = temp_dir.path.join("SupportConcurrent");
+    let peer_caches = temp_dir.path.join("CachesConcurrent");
+    std::fs::create_dir_all(&peer_support).expect("create peer support dir");
+
+    let inst_a = FilePersistence::new(peer_support.clone(), peer_caches.clone());
+    let inst_b = FilePersistence::new(peer_support.clone(), peer_caches.clone());
+
+    inst_a.set_nested_double_dictionary(
+        RemoteFetchTimesEngine::KEY,
+        HashMap::from([
+            (r"C:\Work\Repo".to_owned(), HashMap::new()),
+            (
+                r"c:\work\repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 100.0)]),
+            ),
+        ]),
+    );
+
+    let peer_lock = peer_support.join(STORAGE_LOCK_FILE_NAME);
+    let _ = std::fs::remove_file(&peer_lock);
+    std::fs::create_dir(&peer_lock).expect("block peer lock");
+
+    RemoteFetchTimesEngine::record("origin", &win_repo, 250.0, inst_a.as_ref());
+
+    std::fs::remove_dir(&peer_lock).expect("unblock peer lock");
+
+    // 解锁后另一实例抢先在旧外层键写入了新远端时间戳，随后 inst_a 重放不得将其抹除。
+    inst_b.set_nested_double_dictionary_entry(
+        RemoteFetchTimesEngine::KEY,
+        r"C:\Work\Repo",
+        "upstream",
+        Some(500.0),
+    );
+
+    assert!(inst_a.flush_pending_writes());
+
+    let verified = FilePersistence::new(peer_support, peer_caches);
+    let verified_map = verified
+        .nested_double_dictionary(RemoteFetchTimesEngine::KEY)
+        .expect("verified map");
+    assert_eq!(
+        verified_map
+            .get(r"C:\Work\Repo")
+            .and_then(|inner| inner.get("upstream")),
+        Some(&500.0),
+        "replaying empty outer key removal must not clobber concurrently added inner entries"
+    );
+    assert_eq!(
+        verified_map
+            .get(r"c:\work\repo")
+            .and_then(|inner| inner.get("origin")),
+        Some(&250.0)
+    );
+}
+
+#[test]
+fn windows_storage_reads_and_atomic_merges_prevent_resurrection_and_lost_updates() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// 可注入并发写入与分步写失败的测试持久化包装器，用于验证单次锁内原子合并与防旧值复活。
+    struct FaultInjectingPersistence {
+        /// 底层内存持久化端口。
+        inner: InMemoryPersistence,
+
+        /// 写入计数器（达到故障阈值时跳过后续写盘模拟崩溃中断）。
+        write_calls: AtomicUsize,
+
+        /// 允许执行的写操作上限（`0` 表示不限制）。
+        fail_after_writes: AtomicUsize,
+
+        /// 读完浮点字典后一次性注入外部并发写入到旧键。
+        inject_double_on_read: AtomicBool,
+
+        /// 读完嵌套浮点字典后一次性注入外部并发写入到旧键。
+        inject_nested_on_read: AtomicBool,
+    }
+
+    impl FaultInjectingPersistence {
+        /// 构造包装器。
+        fn new() -> Self {
+            Self {
+                inner: InMemoryPersistence::default(),
+                write_calls: AtomicUsize::new(0),
+                fail_after_writes: AtomicUsize::new(0),
+                inject_double_on_read: AtomicBool::new(false),
+                inject_nested_on_read: AtomicBool::new(false),
+            }
+        }
+
+        /// 判断本次写操作是否允许落盘。
+        fn allow_write(&self) -> bool {
+            let limit = self.fail_after_writes.load(Ordering::SeqCst);
+            let current = self.write_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            limit == 0 || current <= limit
+        }
+    }
+
+    impl PersistencePort for FaultInjectingPersistence {
+        fn application_support_directory(&self) -> PathBuf {
+            self.inner.application_support_directory()
+        }
+
+        fn caches_directory(&self) -> PathBuf {
+            self.inner.caches_directory()
+        }
+
+        fn bool(&self, key: &str) -> Option<bool> {
+            self.inner.bool(key)
+        }
+
+        fn integer(&self, key: &str) -> Option<i64> {
+            self.inner.integer(key)
+        }
+
+        fn double(&self, key: &str) -> Option<f64> {
+            self.inner.double(key)
+        }
+
+        fn string(&self, key: &str) -> Option<String> {
+            self.inner.string(key)
+        }
+
+        fn string_array(&self, key: &str) -> Option<Vec<String>> {
+            self.inner.string_array(key)
+        }
+
+        fn data(&self, key: &str) -> Option<Vec<u8>> {
+            self.inner.data(key)
+        }
+
+        fn date(&self, key: &str) -> Option<f64> {
+            self.inner.date(key)
+        }
+
+        fn string_pairs(&self, key: &str) -> Option<Vec<Vec<String>>> {
+            self.inner.string_pairs(key)
+        }
+
+        fn string_dictionary(&self, key: &str) -> Option<HashMap<String, String>> {
+            self.inner.string_dictionary(key)
+        }
+
+        fn integer_dictionary(&self, key: &str) -> Option<HashMap<String, i64>> {
+            self.inner.integer_dictionary(key)
+        }
+
+        fn double_dictionary(&self, key: &str) -> Option<HashMap<String, f64>> {
+            let snapshot = self.inner.double_dictionary(key);
+
+            if key == BranchArchivingEngine::LAST_CHECK_KEY
+                && self.inject_double_on_read.swap(false, Ordering::SeqCst)
+            {
+                // 模拟锁外读之后、持锁更新之前，另一实例往旧键写入了更大时间戳 `3_000.0`。
+                self.inner
+                    .set_double_dictionary_entry(key, r"C:\Work\Repo", Some(3_000.0));
+            }
+
+            snapshot
+        }
+
+        fn nested_double_dictionary(
+            &self,
+            key: &str,
+        ) -> Option<HashMap<String, HashMap<String, f64>>> {
+            let snapshot = self.inner.nested_double_dictionary(key);
+
+            if key == RemoteFetchTimesEngine::KEY
+                && self.inject_nested_on_read.swap(false, Ordering::SeqCst)
+            {
+                // 模拟锁外读之后、持锁更新之前，另一实例往旧键写入了新远端与更大时间戳。
+                self.inner.set_nested_double_dictionary_entry(
+                    key,
+                    r"C:\Work\Repo",
+                    "origin",
+                    Some(3_000.0),
+                );
+                self.inner.set_nested_double_dictionary_entry(
+                    key,
+                    r"C:\Work\Repo",
+                    "mirror",
+                    Some(2_500.0),
+                );
+            }
+
+            snapshot
+        }
+
+        fn nested_string_dictionary(
+            &self,
+            key: &str,
+        ) -> Option<HashMap<String, HashMap<String, String>>> {
+            self.inner.nested_string_dictionary(key)
+        }
+
+        fn set_bool(&self, key: &str, value: bool) {
+            self.inner.set_bool(key, value);
+        }
+
+        fn set_integer(&self, key: &str, value: i64) {
+            self.inner.set_integer(key, value);
+        }
+
+        fn set_double(&self, key: &str, value: f64) {
+            self.inner.set_double(key, value);
+        }
+
+        fn set_string(&self, key: &str, value: String) {
+            self.inner.set_string(key, value);
+        }
+
+        fn set_string_array(&self, key: &str, value: Vec<String>) {
+            self.inner.set_string_array(key, value);
+        }
+
+        fn set_data(&self, key: &str, value: Vec<u8>) {
+            self.inner.set_data(key, value);
+        }
+
+        fn set_date(&self, key: &str, value: f64) {
+            self.inner.set_date(key, value);
+        }
+
+        fn set_string_pairs(&self, key: &str, value: Vec<Vec<String>>) {
+            self.inner.set_string_pairs(key, value);
+        }
+
+        fn set_string_dictionary(&self, key: &str, value: HashMap<String, String>) {
+            if self.allow_write() {
+                self.inner.set_string_dictionary(key, value);
+            }
+        }
+
+        fn set_integer_dictionary(&self, key: &str, value: HashMap<String, i64>) {
+            self.inner.set_integer_dictionary(key, value);
+        }
+
+        fn set_double_dictionary(&self, key: &str, value: HashMap<String, f64>) {
+            if self.allow_write() {
+                self.inner.set_double_dictionary(key, value);
+            }
+        }
+
+        fn set_nested_double_dictionary(
+            &self,
+            key: &str,
+            value: HashMap<String, HashMap<String, f64>>,
+        ) {
+            if self.allow_write() {
+                self.inner.set_nested_double_dictionary(key, value);
+            }
+        }
+
+        fn set_nested_string_dictionary(
+            &self,
+            key: &str,
+            value: HashMap<String, HashMap<String, String>>,
+        ) {
+            self.inner.set_nested_string_dictionary(key, value);
+        }
+
+        fn remove_object(&self, key: &str) {
+            self.inner.remove_object(key);
+        }
+
+        fn update_string_dictionary_with_status(
+            &self,
+            key: &str,
+            _allow_pending_queue: bool,
+            mutator: &mut dyn FnMut(HashMap<String, String>) -> Option<HashMap<String, String>>,
+        ) -> super::ports::DictionaryUpdateStatus {
+            let Some(current) = self.inner.string_dictionary(key) else {
+                return super::ports::DictionaryUpdateStatus::Unchanged;
+            };
+
+            if let Some(next) = mutator(current) {
+                if self.allow_write() {
+                    self.inner.set_string_dictionary(key, next);
+                    super::ports::DictionaryUpdateStatus::Persisted
+                } else {
+                    super::ports::DictionaryUpdateStatus::QueuedPending
+                }
+            } else {
+                super::ports::DictionaryUpdateStatus::Unchanged
+            }
+        }
+
+        fn update_double_dictionary_with_status(
+            &self,
+            key: &str,
+            _allow_pending_queue: bool,
+            mutator: &mut dyn FnMut(HashMap<String, f64>) -> Option<HashMap<String, f64>>,
+        ) -> super::ports::DictionaryUpdateStatus {
+            let Some(current) = self.inner.double_dictionary(key) else {
+                return super::ports::DictionaryUpdateStatus::Unchanged;
+            };
+
+            if let Some(next) = mutator(current) {
+                if self.allow_write() {
+                    self.inner.set_double_dictionary(key, next);
+                    super::ports::DictionaryUpdateStatus::Persisted
+                } else {
+                    super::ports::DictionaryUpdateStatus::QueuedPending
+                }
+            } else {
+                super::ports::DictionaryUpdateStatus::Unchanged
+            }
+        }
+
+        fn update_nested_double_dictionary_with_status(
+            &self,
+            key: &str,
+            _allow_pending_queue: bool,
+            mutator: super::ports::NestedDoubleMapMutator<'_>,
+        ) -> super::ports::DictionaryUpdateStatus {
+            let Some(current) = self.inner.nested_double_dictionary(key) else {
+                return super::ports::DictionaryUpdateStatus::Unchanged;
+            };
+
+            if let Some(next) = mutator(current) {
+                if self.allow_write() {
+                    self.inner.set_nested_double_dictionary(key, next);
+                    super::ports::DictionaryUpdateStatus::Persisted
+                } else {
+                    super::ports::DictionaryUpdateStatus::QueuedPending
+                }
+            } else {
+                super::ports::DictionaryUpdateStatus::Unchanged
+            }
+        }
+    }
+
+    let win_repo = EngineRepositoryLocation::local("c:/work/repo/");
+
+    // 1. `PullRequestServices::store(None, ...)` 必须在单次写盘内原子移除规范键与所有旧键，
+    // 即使只允许 1 次写盘也不得先删规范键留下旧键导致复活。
+    let pr_port = FaultInjectingPersistence::new();
+    pr_port.inner.set_string_dictionary(
+        PullRequestServices::KEY,
+        HashMap::from([
+            (r"c:\work\repo".to_owned(), "gitlab".to_owned()),
+            (r"C:\Work\Repo".to_owned(), "github".to_owned()),
+        ]),
+    );
+    pr_port.fail_after_writes.store(1, Ordering::SeqCst);
+
+    PullRequestServices::store(None, &win_repo, &pr_port);
+    assert_eq!(
+        PullRequestServices::stored(&win_repo, &pr_port),
+        None,
+        "deleting PullRequestServices must atomically remove canonical and legacy keys"
+    );
+    assert_eq!(pr_port.write_calls.load(Ordering::SeqCst), 1);
+
+    // 2. `BranchArchivingEngine::is_due` 与 `RemoteFetchTimesEngine::last_fetch` 不得因命中规范键就忽略并存旧键的更大时间戳。
+    let read_port = InMemoryPersistence::default();
+    read_port.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([
+            (r"c:\work\repo".to_owned(), 1_000.0),
+            (r"C:\Work\Repo".to_owned(), 50_000.0),
+        ]),
+    );
+    assert!(
+        !BranchArchivingEngine::is_due(&win_repo, &read_port, 50_000.0 + 1_000.0,),
+        "is_due must take max across canonical and legacy Windows keys"
+    );
+
+    read_port.set_nested_double_dictionary(
+        RemoteFetchTimesEngine::KEY,
+        HashMap::from([
+            (
+                r"c:\work\repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 1_000.0)]),
+            ),
+            (
+                r"C:\Work\Repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 2_000.0)]),
+            ),
+        ]),
+    );
+    assert_eq!(
+        RemoteFetchTimesEngine::last_fetch("origin", &win_repo, &read_port),
+        Some(2_000.0),
+        "last_fetch must take max across canonical and legacy Windows keys"
+    );
+
+    // 3. `BranchArchivingEngine::record_check` 与 `RemoteFetchTimesEngine::record` 必须在单次锁内闭包重读最新字典并合并，
+    // 不得丢失锁外读之后并发写入旧键的更大时间戳或新远端。
+    let merge_port = FaultInjectingPersistence::new();
+    merge_port.inner.set_double_dictionary(
+        BranchArchivingEngine::LAST_CHECK_KEY,
+        HashMap::from([
+            (r"c:\work\repo".to_owned(), 1_000.0),
+            (r"C:\Work\Repo".to_owned(), 1_200.0),
+        ]),
+    );
+    merge_port
+        .inject_double_on_read
+        .store(true, Ordering::SeqCst);
+
+    BranchArchivingEngine::record_check(&win_repo, &merge_port, 1_500.0);
+    let merged_checks = merge_port
+        .inner
+        .double_dictionary(BranchArchivingEngine::LAST_CHECK_KEY)
+        .expect("merged checks");
+    assert_eq!(merged_checks.get(r"c:\work\repo"), Some(&3_000.0));
+    assert!(!merged_checks.contains_key(r"C:\Work\Repo"));
+
+    merge_port.inner.set_nested_double_dictionary(
+        RemoteFetchTimesEngine::KEY,
+        HashMap::from([
+            (
+                r"c:\work\repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 1_000.0)]),
+            ),
+            (
+                r"C:\Work\Repo".to_owned(),
+                HashMap::from([("origin".to_owned(), 1_200.0)]),
+            ),
+        ]),
+    );
+    merge_port
+        .inject_nested_on_read
+        .store(true, Ordering::SeqCst);
+
+    RemoteFetchTimesEngine::record("origin", &win_repo, 1_500.0, &merge_port);
+    let merged_fetches = merge_port
+        .inner
+        .nested_double_dictionary(RemoteFetchTimesEngine::KEY)
+        .expect("merged fetches");
+    assert!(!merged_fetches.contains_key(r"C:\Work\Repo"));
+    assert_eq!(
+        merged_fetches
+            .get(r"c:\work\repo")
+            .and_then(|inner| inner.get("origin")),
+        Some(&3_000.0)
+    );
+    assert_eq!(
+        merged_fetches
+            .get(r"c:\work\repo")
+            .and_then(|inner| inner.get("mirror")),
+        Some(&2_500.0)
+    );
+}
+
+#[test]
+fn activity_baseline_load_symmetrically_merges_canonical_and_multiple_legacy_files() {
+    use crate::foundation::sha256_hex;
+
+    let temp_dir = TempDir::new("spooky-win-baseline-merge-load");
+    let baseline_dir = temp_dir.path.join("Baselines");
+    std::fs::create_dir_all(&baseline_dir).expect("create baseline dir");
+
+    let archive = ActivityBaselineArchive::new(baseline_dir.clone());
+    let win_a = EngineRepositoryLocation::local(r"C:\Work\Repo");
+    let win_b = EngineRepositoryLocation::local("C:/Work/Repo/");
+    let win_query = EngineRepositoryLocation::local(r"\\?\C:\Work\Repo");
+
+    // 写入两份历史异形旧文件（分别保存 `Branches` 与 `Stashes`）及一份规范文件（保存 `Remotes` 与覆盖版 `Branches`）。
+    let legacy_a = baseline_dir.join(format!(
+        "{}.json",
+        sha256_hex(&[win_a.display_path().as_bytes()])
+    ));
+    let legacy_b = baseline_dir.join(format!(
+        "{}.json",
+        sha256_hex(&[win_b.display_path().as_bytes()])
+    ));
+
+    std::fs::write(
+        &legacy_a,
+        serde_json::to_vec(&serde_json::json!({
+            "repository": { "kind": "local", "path": r"C:\Work\Repo" },
+            "inventories": {
+                "branches": { "refs/heads/main": "legacy-branch-digest" }
+            }
+        }))
+        .expect("encode legacy a"),
+    )
+    .expect("write legacy a");
+
+    std::fs::write(
+        &legacy_b,
+        serde_json::to_vec(&serde_json::json!({
+            "repository": { "kind": "local", "path": "C:/Work/Repo/" },
+            "inventories": {
+                "stashes": { "stash-0": "legacy-stash-digest" }
+            }
+        }))
+        .expect("encode legacy b"),
+    )
+    .expect("write legacy b");
+
+    // 1. 尚无规范文件时，`load` 必须合并两份历史旧文件的全部清单分组。
+    let loaded_two_legacy = archive.load(&win_query);
+    assert_eq!(
+        loaded_two_legacy.get(&ActivityInventory::Branches),
+        Some(&HashMap::from([(
+            "refs/heads/main".to_owned(),
+            "legacy-branch-digest".to_owned(),
+        )]))
+    );
+    assert_eq!(
+        loaded_two_legacy.get(&ActivityInventory::Stashes),
+        Some(&HashMap::from([(
+            "stash-0".to_owned(),
+            "legacy-stash-digest".to_owned(),
+        )]))
+    );
+
+    // 2. 规范文件已存在且只含部分分组时，`load` 必须优先保留规范文件已有分组并从旧文件补齐缺失分组。
+    let canonical_path = archive.file_path(&win_query);
+    std::fs::write(
+        &canonical_path,
+        serde_json::to_vec(&serde_json::json!({
+            "repository": { "kind": "local", "path": r"c:\work\repo" },
+            "inventories": {
+                "branches": { "refs/heads/main": "canonical-branch-digest" },
+                "remotes": { "origin": "canonical-remote-digest" }
+            }
+        }))
+        .expect("encode canonical"),
+    )
+    .expect("write canonical");
+
+    let loaded_with_canonical = archive.load(&win_query);
+    assert_eq!(
+        loaded_with_canonical.get(&ActivityInventory::Branches),
+        Some(&HashMap::from([(
+            "refs/heads/main".to_owned(),
+            "canonical-branch-digest".to_owned(),
+        )]))
+    );
+    assert_eq!(
+        loaded_with_canonical.get(&ActivityInventory::Remotes),
+        Some(&HashMap::from([(
+            "origin".to_owned(),
+            "canonical-remote-digest".to_owned(),
+        )]))
+    );
+    assert_eq!(
+        loaded_with_canonical.get(&ActivityInventory::Stashes),
+        Some(&HashMap::from([(
+            "stash-0".to_owned(),
+            "legacy-stash-digest".to_owned(),
+        )]))
+    );
 }

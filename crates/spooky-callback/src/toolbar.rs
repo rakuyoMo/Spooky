@@ -2,11 +2,13 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::client::{
-    MAX_MESSAGE_BYTES, random_request_id, send_loopback_line, validate_and_load_session,
+    MAX_MESSAGE_BYTES, RELAY_IO_TIMEOUT, random_request_id, send_loopback_line_with_read_timeout,
+    validate_and_load_session,
 };
 
 /// 工具栏回调命令首选会话目录环境变量名。
@@ -187,6 +189,7 @@ fn send_toolbar_command(
 ) -> Result<(), String> {
     let info = validate_and_load_session(session_dir)?;
     let id = random_request_id()?;
+    let read_timeout = toolbar_read_timeout(&payload);
 
     let request = ToolbarWireRequest {
         token: &info.token,
@@ -201,7 +204,7 @@ fn send_toolbar_command(
         return Err("relay message too large".to_owned());
     }
 
-    let line = send_loopback_line(info.port, &encoded)?;
+    let line = send_loopback_line_with_read_timeout(info.port, &encoded, read_timeout)?;
 
     let response: ToolbarWireResponse =
         serde_json::from_slice(&line).map_err(|_| "invalid relay response".to_owned())?;
@@ -211,6 +214,17 @@ fn send_toolbar_command(
     }
 
     Ok(())
+}
+
+/// 返回单条工具栏指令等待宿主应答的读取超时：模态 `dialog` 取消固定超时以允许用户长时间阅读，其余指令保留默认超时防挂死。
+fn toolbar_read_timeout(payload: &ToolbarCommandPayload<'_>) -> Option<Duration> {
+    match payload {
+        ToolbarCommandPayload::Dialog { .. } => None,
+
+        ToolbarCommandPayload::Notify { .. }
+        | ToolbarCommandPayload::DiffView { .. }
+        | ToolbarCommandPayload::Sidebar { .. } => Some(RELAY_IO_TIMEOUT),
+    }
 }
 
 #[cfg(test)]
@@ -347,5 +361,27 @@ mod tests {
 
         assert!(select_session_dir(None, None).is_err());
         assert!(select_session_dir(Some(OsStr::new("")), Some(OsStr::new(""))).is_err());
+    }
+
+    #[test]
+    fn toolbar_read_timeout_disables_fixed_timeout_only_for_modal_dialog() {
+        let dialog = ToolbarCommandPayload::Dialog {
+            title: "部署确认",
+            message: "请仔细核对变更",
+            content: "",
+        };
+
+        assert_eq!(toolbar_read_timeout(&dialog), None);
+
+        let notify = ToolbarCommandPayload::Notify {
+            title: "完成",
+            body: "",
+        };
+        let diff_view = ToolbarCommandPayload::DiffView { action: "toggle" };
+        let sidebar = ToolbarCommandPayload::Sidebar { action: "show" };
+
+        assert_eq!(toolbar_read_timeout(&notify), Some(RELAY_IO_TIMEOUT));
+        assert_eq!(toolbar_read_timeout(&diff_view), Some(RELAY_IO_TIMEOUT));
+        assert_eq!(toolbar_read_timeout(&sidebar), Some(RELAY_IO_TIMEOUT));
     }
 }

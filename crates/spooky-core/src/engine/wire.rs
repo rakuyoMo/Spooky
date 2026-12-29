@@ -12,6 +12,10 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::files::windows_path::{
+    StrippedVerbatim, format_clean_volume_guid_path, has_windows_device_prefix,
+    normalize_device_namespace_path, strip_verbatim_prefixes_str,
+};
 use crate::navigation::{LocationKind, NavRepositoryLocation};
 
 /// Windows 文件共享冲突错误码（`ERROR_SHARING_VIOLATION`）。
@@ -179,16 +183,13 @@ impl LocalPathEquivalence {
         }
     }
 
-    /// 返回仓库位置默认 `PartialEq` / `Hash` 采用的本机路径等价规则：
-    /// Windows 下采用大小写不敏感与斜杠归一，非 Windows 下保持 NFC 规范等价。
-    pub(crate) const fn location_default() -> Self {
-        #[cfg(windows)]
-        {
+    /// 按本机仓库路径形态返回默认的路径等价规则：
+    /// Windows 路径形态（盘符、UNC、逐字前缀或非 POSIX 反斜杠路径）采用大小写不敏感与斜杠归一，
+    /// 其余 POSIX 路径形态采用 NFC 规范等价，确保跨宿主平台行为一致。
+    pub fn for_repository_path(path: &str) -> Self {
+        if is_windows_repository_path(path) {
             Self::CaseInsensitive
-        }
-
-        #[cfg(not(windows))]
-        {
+        } else {
             Self::CanonicalUnicode
         }
     }
@@ -227,95 +228,61 @@ impl LocalPathEquivalence {
     }
 }
 
-/// 剥离 Windows 逐字长路径前缀（`\\?\UNC\` 或 `\\?\`），返回剩余路径切片及是否明确为 UNC 路径。
-fn strip_windows_verbatim_prefix_str(path: &str) -> (&str, bool) {
-    let bytes = path.as_bytes();
-
-    // 先匹配 `\\?\UNC\`（允许大小写与正反斜杠变体）。
-    if bytes.len() >= 8
-        && matches!(bytes[0], b'\\' | b'/')
-        && matches!(bytes[1], b'\\' | b'/')
-        && bytes[2] == b'?'
-        && matches!(bytes[3], b'\\' | b'/')
-        && bytes[4].eq_ignore_ascii_case(&b'u')
-        && bytes[5].eq_ignore_ascii_case(&b'n')
-        && bytes[6].eq_ignore_ascii_case(&b'c')
-        && matches!(bytes[7], b'\\' | b'/')
-    {
-        return (&path[8..], true);
+/// 判断本机路径字符串是否属于 Windows 路径形态（盘符、UNC、逐字前缀或非 POSIX 含反斜杠路径）。
+pub(crate) fn is_windows_repository_path(path: &str) -> bool {
+    if NavRepositoryLocation::has_drive_root(path) || NavRepositoryLocation::is_unc_path(path) {
+        return true;
     }
 
-    // 再匹配普通逐字长路径前缀 `\\?\`。
-    if bytes.len() >= 4
-        && matches!(bytes[0], b'\\' | b'/')
-        && matches!(bytes[1], b'\\' | b'/')
-        && bytes[2] == b'?'
-        && matches!(bytes[3], b'\\' | b'/')
+    if path.starts_with("//")
+        && path
+            .as_bytes()
+            .get(2)
+            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
     {
-        return (&path[4..], false);
+        return true;
     }
 
-    (path, false)
+    !path.starts_with('/') && path.contains('\\')
 }
 
-/// 纯函数规范化 Windows 路径：剥离 `\\?\UNC\` 与 `\\?\` 前缀、统一分隔符为 `\`、
-/// 折叠连续分隔符并移除非根末尾分隔符；盘符根保留 `C:\`，UNC 共享根保留 `\\server\share`。
+/// 纯函数规范化 Windows 路径：循环剥离 `\\?\` / `//?/` 前缀、保留无盘符卷 GUID 路径 `\\?\Volume{...}\`、
+/// 统一分隔符为 `\`、在根边界内消解 `.` 与 `..`、折叠连续分隔符并移除非根末尾分隔符。
 pub fn normalize_windows_path(path: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
 
-    let (stripped, explicit_unc) = strip_windows_verbatim_prefix_str(path);
-
-    if stripped.is_empty() {
-        return if explicit_unc {
-            r"\\".to_owned()
-        } else {
-            String::new()
-        };
-    }
-
-    let is_slash_unc = stripped.starts_with("//")
-        && stripped
-            .as_bytes()
-            .get(2)
-            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
-        && stripped
-            .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty())
-            .nth(1)
-            .is_some();
-
-    let is_unc = explicit_unc || stripped.starts_with(r"\\") || is_slash_unc;
-
-    if is_unc {
-        let rest = if explicit_unc {
-            stripped
-        } else {
-            &stripped[2..]
-        };
-
-        let mut normalized = String::with_capacity(rest.len() + 2);
-        normalized.push_str(r"\\");
-
-        let mut first = true;
-
-        for segment in rest
-            .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty())
-        {
-            if !first {
-                normalized.push('\\');
-            }
-
-            normalized.push_str(segment);
-            first = false;
+    let stripped = match strip_verbatim_prefixes_str(path) {
+        StrippedVerbatim::VolumeGuid { guid, tail } => {
+            return format_clean_volume_guid_path(guid, tail);
         }
 
-        return normalized;
+        StrippedVerbatim::Unc(rest) => return normalize_unc_body(rest),
+        StrippedVerbatim::Plain(rest) | StrippedVerbatim::Unchanged(rest) => rest,
+    };
+
+    if stripped.is_empty() {
+        return String::new();
+    }
+
+    if has_windows_device_prefix(stripped) {
+        return normalize_device_namespace_path(&stripped[4..]);
     }
 
     let bytes = stripped.as_bytes();
+
+    // 识别双分隔符网络前缀（含 `\\server\share`、`//server/share`、`//server` 与裸 `\\`），避免被误改为单根路径。
+    let is_double_sep = bytes.len() >= 2
+        && matches!(bytes[0], b'\\' | b'/')
+        && matches!(bytes[1], b'\\' | b'/')
+        && bytes
+            .get(2)
+            .is_none_or(|byte| !matches!(byte, b'\\' | b'/'));
+
+    if is_double_sep {
+        return normalize_unc_body(&stripped[2..]);
+    }
 
     // 匹配 Windows 盘符前缀（如 `C:\...`、`c:/...` 或驱动器相对路径 `c:foo`）。
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
@@ -329,6 +296,12 @@ pub fn normalize_windows_path(path: &str) -> String {
             &stripped[2..]
         };
 
+        let segments = if is_rooted {
+            fold_rooted_path_segments(rest)
+        } else {
+            fold_relative_path_segments(rest)
+        };
+
         let mut normalized = String::with_capacity(stripped.len() + 1);
         normalized.push(drive);
         normalized.push(':');
@@ -337,50 +310,30 @@ pub fn normalize_windows_path(path: &str) -> String {
             normalized.push('\\');
         }
 
-        let mut first = true;
-
-        for segment in rest
-            .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty())
-        {
-            if !first {
-                normalized.push('\\');
-            }
-
-            normalized.push_str(segment);
-            first = false;
-        }
-
+        append_joined_backslashes(&mut normalized, &segments);
         return normalized;
     }
 
     let has_leading_sep = matches!(bytes[0], b'/' | b'\\');
+    let segments = if has_leading_sep {
+        fold_rooted_path_segments(stripped)
+    } else {
+        fold_relative_path_segments(stripped)
+    };
+
     let mut normalized = String::with_capacity(stripped.len());
 
     if has_leading_sep {
         normalized.push('\\');
     }
 
-    let mut first = true;
-
-    for segment in stripped
-        .split(['/', '\\'])
-        .filter(|segment| !segment.is_empty())
-    {
-        if !first {
-            normalized.push('\\');
-        }
-
-        normalized.push_str(segment);
-        first = false;
-    }
-
+    append_joined_backslashes(&mut normalized, &segments);
     normalized
 }
 
 /// 生成跨平台一致的 Windows 大小写不敏感路径等价键：
-/// 在 `normalize_windows_path` 基础上执行 Unicode NFC 与 `to_lowercase()` 折叠，
-/// 确保等价路径比较与散列值完全一致。
+/// 在 `normalize_windows_path` 基础上按 NTFS 语义保留原始规范化形态（不折叠 NFC / NFD），
+/// 并对单字符执行上下文无关大小写折叠，消除词尾希腊字母 `ς` 等上下文偏差。
 pub fn windows_path_equivalence_key(path: &str) -> String {
     let mut normalized = normalize_windows_path(path);
 
@@ -389,13 +342,19 @@ pub fn windows_path_equivalence_key(path: &str) -> String {
         return normalized;
     }
 
-    // 非 ASCII 路径先经 NFC 规范化再小写折叠并再次 NFC，消除组合标与大小写变体差异。
-    normalized
-        .nfc()
-        .collect::<String>()
-        .to_lowercase()
-        .nfc()
-        .collect()
+    let mut folded = String::with_capacity(normalized.len());
+
+    for ch in normalized.chars() {
+        if ch.is_ascii() {
+            folded.push(ch.to_ascii_lowercase());
+        } else {
+            for lower in fold_windows_case_char(ch) {
+                folded.push(lower);
+            }
+        }
+    }
+
+    folded
 }
 
 /// 引擎层仓库位置模型：本机路径或 SSH 主机别名 + 远端路径。
@@ -548,7 +507,30 @@ impl EngineRepositoryLocation {
 
 impl PartialEq for EngineRepositoryLocation {
     fn eq(&self, other: &Self) -> bool {
-        self.matches(other, LocalPathEquivalence::location_default())
+        match (self, other) {
+            (Self::Local { path: left }, Self::Local { path: right }) => {
+                let left_rule = LocalPathEquivalence::for_repository_path(left);
+                let right_rule = LocalPathEquivalence::for_repository_path(right);
+
+                left_rule == right_rule && left_rule.paths_equal(left, right)
+            }
+
+            (
+                Self::Remote {
+                    host: left_host,
+                    path: left_path,
+                },
+                Self::Remote {
+                    host: right_host,
+                    path: right_path,
+                },
+            ) => {
+                left_host.as_bytes() == right_host.as_bytes()
+                    && left_path.as_bytes() == right_path.as_bytes()
+            }
+
+            _ => false,
+        }
     }
 }
 
@@ -556,7 +538,20 @@ impl Eq for EngineRepositoryLocation {}
 
 impl Hash for EngineRepositoryLocation {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.hash_with(LocalPathEquivalence::location_default(), state);
+        match self {
+            Self::Local { path } => {
+                let rule = LocalPathEquivalence::for_repository_path(path);
+
+                (0u8, rule).hash(state);
+                rule.hash_path(path, state);
+            }
+
+            Self::Remote { host, path } => {
+                1u8.hash(state);
+                host.as_bytes().hash(state);
+                path.as_bytes().hash(state);
+            }
+        }
     }
 }
 
@@ -990,20 +985,31 @@ pub(crate) fn rename_replacing_with_windows_retry(from: &Path, to: &Path) -> std
 /// 跨平台同目录临时文件原子写入：先写入并显式关闭句柄再替换目标路径；
 /// `create_new` 为 `true` 时若目标已存在则返回 `AlreadyExists` 而不覆盖。
 pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io::Result<()> {
-    let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    #[cfg(windows)]
+    let resolved_path = crate::files::windows_path::to_extended_length_path(path);
+
+    #[cfg(windows)]
+    let target_path = resolved_path.as_path();
+
+    #[cfg(not(windows))]
+    let target_path = path;
+
+    let parent = target_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty());
 
     if let Some(dir) = parent {
-        fs::create_dir_all(dir)?;
+        crate::files::windows_path::retry_transient_windows_io(|| fs::create_dir_all(dir))?;
     }
 
-    if create_new && path.try_exists()? {
+    if create_new && target_path.try_exists()? {
         return Err(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             "destination file already exists",
         ));
     }
 
-    let file_name = path
+    let file_name = target_path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("file");
@@ -1012,6 +1018,9 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io
         Some(dir) => dir.join(temp_name),
         None => Path::new(&temp_name).to_path_buf(),
     };
+
+    #[cfg(windows)]
+    let temp_path = crate::files::windows_path::to_extended_length_path(&temp_path);
 
     let write_result = (|| -> std::io::Result<()> {
         let mut file = OpenOptions::new()
@@ -1027,25 +1036,27 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io
     })();
 
     if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp_path);
+        let _ = crate::files::remove_local_entry_if_exists(&temp_path);
         return Err(error);
     }
 
     if create_new {
-        match fs::hard_link(&temp_path, path) {
+        match crate::files::windows_path::retry_transient_windows_io(|| {
+            fs::hard_link(&temp_path, target_path)
+        }) {
             Ok(()) => {
-                let _ = fs::remove_file(&temp_path);
+                let _ = crate::files::remove_local_entry_if_exists(&temp_path);
                 return Ok(());
             }
 
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let _ = fs::remove_file(&temp_path);
+                let _ = crate::files::remove_local_entry_if_exists(&temp_path);
                 return Err(error);
             }
 
             Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
-                if path.try_exists()? {
-                    let _ = fs::remove_file(&temp_path);
+                if target_path.try_exists()? {
+                    let _ = crate::files::remove_local_entry_if_exists(&temp_path);
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::AlreadyExists,
                         "destination file already exists",
@@ -1054,16 +1065,132 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io
             }
 
             Err(error) => {
-                let _ = fs::remove_file(&temp_path);
+                let _ = crate::files::remove_local_entry_if_exists(&temp_path);
                 return Err(error);
             }
         }
     }
 
-    if let Err(error) = rename_replacing_with_windows_retry(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
+    if let Err(error) = rename_replacing_with_windows_retry(&temp_path, target_path) {
+        let _ = crate::files::remove_local_entry_if_exists(&temp_path);
         return Err(error);
     }
 
     Ok(())
+}
+
+/// 规范化 UNC 主体（不含前导 `\\`）：保留 `\\server\share` 共享根并在其下消解 `.` 与 `..`。
+///
+/// 若畸形主体首段为 `.` 或 `?` 且后接分隔符，分别转向设备命名空间或收敛逐字层，确保二次规范化严格幂等。
+fn normalize_unc_body(body: &str) -> String {
+    let trimmed = body.trim_start_matches(['/', '\\']);
+
+    if trimmed.len() >= 2 && matches!(trimmed.as_bytes()[1], b'/' | b'\\') {
+        if trimmed.as_bytes()[0] == b'.' {
+            return normalize_device_namespace_path(&trimmed[2..]);
+        }
+
+        if trimmed.as_bytes()[0] == b'?' {
+            return normalize_windows_path(&trimmed[2..]);
+        }
+    }
+
+    let mut iter = trimmed
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty());
+
+    let Some(server) = iter.next() else {
+        return r"\\".to_owned();
+    };
+
+    let mut out = String::with_capacity(body.len() + 2);
+    out.push_str(r"\\");
+    out.push_str(server);
+
+    let Some(share) = iter.find(|&segment| segment != ".") else {
+        return out;
+    };
+
+    out.push('\\');
+    out.push_str(share);
+
+    let mut stack: Vec<&str> = Vec::new();
+
+    for segment in iter {
+        match segment {
+            "." => continue,
+
+            ".." => {
+                stack.pop();
+            }
+
+            other => stack.push(other),
+        }
+    }
+
+    for segment in stack {
+        out.push('\\');
+        out.push_str(segment);
+    }
+
+    out
+}
+
+/// 在绝对根边界内消解 `.` 与 `..` 路径分量，越过根边界的 `..` 直接丢弃。
+fn fold_rooted_path_segments(raw: &str) -> Vec<&str> {
+    let mut stack = Vec::new();
+
+    for segment in raw.split(['/', '\\']).filter(|segment| !segment.is_empty()) {
+        match segment {
+            "." => continue,
+
+            ".." => {
+                stack.pop();
+            }
+
+            other => stack.push(other),
+        }
+    }
+
+    stack
+}
+
+/// 消解相对路径中的 `.` 与 `..` 分量，保留无法抵消的前导 `..`。
+fn fold_relative_path_segments(raw: &str) -> Vec<&str> {
+    let mut stack: Vec<&str> = Vec::new();
+
+    for segment in raw.split(['/', '\\']).filter(|segment| !segment.is_empty()) {
+        match segment {
+            "." => continue,
+
+            ".." => {
+                if stack.last().is_some_and(|top| *top != "..") {
+                    stack.pop();
+                } else {
+                    stack.push("..");
+                }
+            }
+
+            other => stack.push(other),
+        }
+    }
+
+    stack
+}
+
+/// 以单个反斜杠连接路径分量并追加到目标缓冲区。
+fn append_joined_backslashes(out: &mut String, segments: &[&str]) {
+    for (index, segment) in segments.iter().enumerate() {
+        if index > 0 {
+            out.push('\\');
+        }
+
+        out.push_str(segment);
+    }
+}
+
+/// 对单个 Unicode 标量执行上下文无关的大小写折叠，
+/// 使 `'Σ'`、`'σ'`、`'ς'` 等在 NTFS `$UpCase` 下等价的标量收敛到同一小写形式。
+fn fold_windows_case_char(ch: char) -> impl Iterator<Item = char> {
+    ch.to_uppercase().flat_map(char::to_lowercase)
 }

@@ -20,14 +20,18 @@ use spooky_core::runtime::CancelToken;
 
 use super::interpreter::{
     CMD_INTERNAL_QUOTE_ENV, CMD_INTERNAL_SCRIPT_ENV, InterpreterSearchContext,
-    POWERSHELL_INTERNAL_SCRIPT_ENV, POWERSHELL_UTF8_BOOTSTRAP, UTF8_BOM_BYTES, parse_shebang,
-    plan_script_invocation_with,
+    POWERSHELL_INTERNAL_SCRIPT_ENV, POWERSHELL_UTF8_BOOTSTRAP, ScriptFileSpec, UTF8_BOM_BYTES,
+    is_cmd_unsupported_working_directory, parse_shebang, plan_script_invocation_with,
+    validate_invocation_working_directory,
 };
 use super::output::{SCRIPT_OUTPUT_LIMIT, TailOutputBuffer};
-use super::relay::{MAX_REQUEST_ID_BYTES, MAX_TOOLBAR_MESSAGE_BYTES, ToolbarCallbackServer};
+use super::relay::{
+    MAX_CONCURRENT_CLIENTS, MAX_REQUEST_ID_BYTES, MAX_TOOLBAR_MESSAGE_BYTES, ToolbarCallbackCore,
+    ToolbarCallbackServer, spawn_client_stream,
+};
 use super::{
     TOOLBAR_SESSION_DIR_ENV, WindowsScriptRunner, prepare_script_environment,
-    resolve_working_directory,
+    prepare_session_files, remove_dir_retrying_windows_in_use_with, resolve_working_directory,
 };
 
 /// 隔离临时测试目录递增序号。
@@ -239,6 +243,7 @@ fn windows_interpreter_routing_default_ps1_bom_fallback_and_explicit_powershell(
         environment: &base_env,
         git_bash_search_paths: &[],
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     // 1. 无 `#!`：默认生成带 UTF-8 BOM 的 `.ps1`，优先选用 `pwsh.exe`。
@@ -367,6 +372,7 @@ fn windows_interpreter_routing_default_ps1_bom_fallback_and_explicit_powershell(
         environment: &empty_dir_env,
         git_bash_search_paths: &[],
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     let hijack_err = plan_script_invocation_with(
@@ -393,6 +399,7 @@ fn windows_interpreter_routing_git_bash_wsl_exclusion_and_dual_path_merge() {
         environment: &base_env,
         git_bash_search_paths: &[],
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     let git_files = [
@@ -497,6 +504,7 @@ fn windows_interpreter_routing_git_bash_wsl_exclusion_and_dual_path_merge() {
         environment: &wsl_env,
         git_bash_search_paths: &[],
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     let wsl_only_err = plan_script_invocation_with(
@@ -529,6 +537,7 @@ fn windows_interpreter_routing_git_bash_wsl_exclusion_and_dual_path_merge() {
         environment: &base_env,
         git_bash_search_paths: &custom_git_paths,
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     let custom_bash_plan = plan_script_invocation_with(
@@ -569,6 +578,7 @@ fn windows_interpreter_routing_git_bash_wsl_exclusion_and_dual_path_merge() {
         environment: &dual_path_env,
         git_bash_search_paths: &[],
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     let node_from_path = plan_script_invocation_with(
@@ -592,12 +602,14 @@ fn windows_interpreter_routing_cmd_injection_guards_generic_and_errors() {
         environment: &base_env,
         git_bash_search_paths: &[],
         powershell_search_paths: &[],
+        git_registry_install_paths: &[],
     };
 
     let cmd_fs = mock_windows_fs(&[r"C:\Windows\System32\cmd.exe"]);
 
     let expected_cmd_args = vec![
         "/d",
+        "/v:off",
         "/s",
         "/c",
         "chcp",
@@ -871,6 +883,630 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
             .iter()
             .any(|item| item.key == POWERSHELL_INTERNAL_SCRIPT_ENV)
     );
+}
+
+#[test]
+fn powershell_bootstrap_cmd_flags_shebang_split_and_unc_guard_behave_safely() {
+    // 1. PowerShell 引导命令经 `Parser::ParseFile` 获取 `ScriptBlock` 执行，与原生 `pwsh -File` 退出码契约对齐，
+    // 透传显式 `exit` 并在正常执行至文件末尾时返回 `0`，且不泄漏陈旧 `$LASTEXITCODE`。
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("$global:LASTEXITCODE = $null"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("Parser]::ParseFile"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("GetScriptBlock()"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.ends_with("& $private:__spookyAst.GetScriptBlock(); exit 0"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?)"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
+
+    let session_dir = Path::new(r"C:\Temp\Spooky-Script-1");
+    let base_env = sample_windows_env();
+
+    let ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &base_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    // 2. `cmd.exe` 默认包含 `/v:off`，过滤重复或冲突开关（`/c`、`/k`、`/v:on`）并保留合法附加开关。
+    let cmd_plan = plan_script_invocation_with(
+        "#!cmd /v:on /c /k /d /s /e:on\necho ok\n",
+        session_dir,
+        &ctx,
+        mock_windows_fs(&[r"C:\Windows\System32\cmd.exe"]),
+    )
+    .expect("cmd route should succeed");
+
+    assert!(cmd_plan.uses_cmd_exe);
+    assert_eq!(&cmd_plan.arguments[..4], &["/d", "/v:off", "/s", "/e:on"]);
+    assert_eq!(
+        cmd_plan
+            .arguments
+            .iter()
+            .filter(|arg| arg.eq_ignore_ascii_case("/c"))
+            .count(),
+        1
+    );
+    assert!(
+        !cmd_plan
+            .arguments
+            .iter()
+            .any(|arg| arg.eq_ignore_ascii_case("/v:on") || arg.eq_ignore_ascii_case("/k"))
+    );
+
+    // 3. `cmd.exe` 启动前拒绝全部无盘符 UNC 工作目录（含 `\\?\UNC\` 逐字前缀），同时放行盘符与其它解释器。
+    for unc_dir in [
+        r"\\server\share\repo",
+        "//server/share/repo",
+        r"\\?\UNC\server\share\repo",
+        r"\\?\unc\server\share\repo",
+        "//?/UNC/server/share/repo",
+    ] {
+        assert!(
+            is_cmd_unsupported_working_directory(Path::new(unc_dir)),
+            "expected UNC detection for {unc_dir}"
+        );
+
+        let err = validate_invocation_working_directory(
+            &cmd_plan,
+            Path::new(unc_dir),
+            TargetPlatform::Windows,
+        )
+        .expect_err("cmd.exe must refuse UNC working directory");
+
+        match err {
+            ScriptRunnerError::LaunchFailed { diagnostic } => {
+                assert!(diagnostic.contains("UNC"), "got: {diagnostic}");
+                assert!(
+                    diagnostic.starts_with("#!cmd /v:on /c /k /d /s /e:on\n"),
+                    "got: {diagnostic}"
+                );
+            }
+
+            other => panic!("expected LaunchFailed, got: {other:?}"),
+        }
+    }
+
+    for drive_dir in [r"C:\Work\Repo", r"\\?\C:\Work\Repo"] {
+        assert!(!is_cmd_unsupported_working_directory(Path::new(drive_dir)));
+        validate_invocation_working_directory(
+            &cmd_plan,
+            Path::new(drive_dir),
+            TargetPlatform::Windows,
+        )
+        .expect("drive path must be allowed for cmd.exe");
+    }
+
+    // 4. 非 `env` 多标志 shebang 按空白切分并过滤与运行器内置冲突的参数；PowerShell 与 Git Bash 允许 UNC 工作目录。
+    let ps_multi_plan = plan_script_invocation_with(
+        "#!pwsh -NoProfile -Sta -ExecutionPolicy RemoteSigned -File -Command\nWrite-Output 'ok'\n",
+        session_dir,
+        &ctx,
+        mock_windows_fs(&[r"C:\Program Files\PowerShell\7\pwsh.exe"]),
+    )
+    .expect("pwsh multi-flag shebang should resolve");
+
+    assert!(!ps_multi_plan.uses_cmd_exe);
+    assert_eq!(
+        ps_multi_plan.arguments,
+        vec![
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Sta",
+            "-Command",
+            POWERSHELL_UTF8_BOOTSTRAP,
+        ]
+    );
+    validate_invocation_working_directory(
+        &ps_multi_plan,
+        Path::new(r"\\server\share\repo"),
+        TargetPlatform::Windows,
+    )
+    .expect("PowerShell must allow UNC working directory");
+
+    let bash_multi_plan = plan_script_invocation_with(
+        "#!/bin/bash -e -u\necho ok\n",
+        session_dir,
+        &ctx,
+        mock_windows_fs(&[
+            r"C:\Program Files\Git\cmd\git.exe",
+            r"C:\Program Files\Git\bin\bash.exe",
+        ]),
+    )
+    .expect("bash multi-flag shebang should resolve");
+
+    assert!(!bash_multi_plan.uses_cmd_exe);
+    assert_eq!(
+        bash_multi_plan.arguments,
+        vec!["-e", "-u", "C:/Temp/Spooky-Script-1/script.sh"]
+    );
+    validate_invocation_working_directory(
+        &bash_multi_plan,
+        Path::new(r"\\server\share\repo"),
+        TargetPlatform::Windows,
+    )
+    .expect("Git Bash must allow UNC working directory");
+}
+
+#[test]
+fn windows_store_python_stub_skipping_and_git_registry_and_scoop_discovery() {
+    let session_dir = Path::new(r"C:\Temp\Spooky-Script-1");
+
+    // 1. 跳过 `\Microsoft\WindowsApps\python3.exe` 空壳桩并命中后续真实 `python3.exe`。
+    let mut store_py_env = HashMap::new();
+    store_py_env.insert(
+        "Path".to_owned(),
+        r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps;C:\Python312".to_owned(),
+    );
+
+    let store_py_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &store_py_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let real_py3 = plan_script_invocation_with(
+        "#!/usr/bin/env python3\nprint('ok')\n",
+        session_dir,
+        &store_py_ctx,
+        mock_windows_fs(&[
+            r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps\python3.exe",
+            r"C:\Python312\python3.exe",
+        ]),
+    )
+    .expect("must skip WindowsApps stub and find real python3.exe");
+
+    assert_eq!(real_py3.executable, r"C:\Python312\python3.EXE");
+
+    // 2. 仅存在真实 `python.exe` 时，`env python3` 与 `/usr/bin/python3` 跳过商店桩并回退真实 `python.exe`。
+    for shebang in [
+        "#!/usr/bin/env python3\nprint(1)",
+        "#!/usr/bin/python3\nprint(1)",
+    ] {
+        let fallback_py = plan_script_invocation_with(
+            shebang,
+            session_dir,
+            &store_py_ctx,
+            mock_windows_fs(&[
+                r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps\python3.exe",
+                r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps\python.exe",
+                r"C:\Python312\python.exe",
+            ]),
+        )
+        .expect("must skip WindowsApps stubs and fall back to real python.exe");
+
+        assert_eq!(fallback_py.executable, r"C:\Python312\python.EXE");
+    }
+
+    // 3. 机器上仅有 `WindowsApps` 空壳桩且无真实 Python 安装时，返回清晰 `LaunchFailed` 而不误报 9009。
+    let stub_only_err = plan_script_invocation_with(
+        "#!/usr/bin/env python3\nprint(1)",
+        session_dir,
+        &store_py_ctx,
+        mock_windows_fs(&[
+            r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps\python3.exe",
+            r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps\python.exe",
+        ]),
+    )
+    .expect_err("stub-only WindowsApps python must not be launched");
+
+    assert!(matches!(
+        stub_only_err,
+        ScriptRunnerError::LaunchFailed { .. }
+    ));
+
+    // 4. 真实磁盘上 0 字节 `Microsoft/WindowsApps/python3.exe` 也会被识别跳过并回退真实非空 `python.exe`。
+    let disk_temp = TempDirGuard::new("winapps-disk-stub");
+    let winapps_dir = disk_temp.path.join("Microsoft").join("WindowsApps");
+    let real_py_dir = disk_temp.path.join("Python312");
+    fs::create_dir_all(&winapps_dir).expect("create winapps dir");
+    fs::create_dir_all(&real_py_dir).expect("create real py dir");
+
+    let zero_stub = winapps_dir.join("python3.exe");
+    let real_py_exe = real_py_dir.join("python.exe");
+    fs::write(&zero_stub, b"").expect("write 0-byte stub");
+    fs::write(&real_py_exe, b"MZ-real-python").expect("write real python");
+
+    let mut disk_env = HashMap::new();
+    disk_env.insert(
+        "Path".to_owned(),
+        format!("{};{}", winapps_dir.display(), real_py_dir.display()),
+    );
+
+    let disk_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &disk_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let disk_plan = plan_script_invocation_with(
+        "#!/usr/bin/env python3\nprint(1)",
+        session_dir,
+        &disk_ctx,
+        |candidate| {
+            let text = candidate.to_string_lossy();
+            let normalized = text.replace('\\', "/");
+
+            if normalized.ends_with("/WindowsApps/python3.EXE")
+                || normalized.ends_with("/WindowsApps/python3.exe")
+            {
+                return zero_stub.is_file();
+            }
+
+            if normalized.ends_with("/Python312/python.EXE")
+                || normalized.ends_with("/Python312/python.exe")
+            {
+                return real_py_exe.is_file();
+            }
+
+            false
+        },
+    )
+    .expect("real disk 0-byte WindowsApps stub must be skipped");
+
+    assert!(
+        disk_plan
+            .executable
+            .to_ascii_lowercase()
+            .ends_with("python312\\python.exe"),
+        "got: {}",
+        disk_plan.executable
+    );
+
+    // 5. `resolve_git_shell` 支持注册表 `Software\GitForWindows` 路径（并忽略相对路径防劫持）与 Scoop Git。
+    let empty_env = HashMap::new();
+    let registry_paths = vec![
+        r"relative\Git".to_owned(),
+        r#""D:\CustomRegistry\Git""#.to_owned(),
+    ];
+
+    let reg_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &empty_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &registry_paths,
+    };
+
+    let reg_plan = plan_script_invocation_with(
+        "#!/bin/sh\necho ok\n",
+        session_dir,
+        &reg_ctx,
+        mock_windows_fs(&[
+            r"relative\Git\bin\sh.exe",
+            r"D:\CustomRegistry\Git\usr\bin\sh.exe",
+        ]),
+    )
+    .expect("registry Git install path should be discovered");
+
+    assert_eq!(reg_plan.executable, r"D:\CustomRegistry\Git\usr\bin\sh.exe");
+
+    let mut scoop_env = HashMap::new();
+    scoop_env.insert("USERPROFILE".to_owned(), r"C:\Users\dev".to_owned());
+    scoop_env.insert("Path".to_owned(), r"C:\Users\dev\scoop\shims".to_owned());
+
+    let scoop_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &scoop_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let scoop_plan = plan_script_invocation_with(
+        "#!/bin/bash\necho ok\n",
+        session_dir,
+        &scoop_ctx,
+        mock_windows_fs(&[
+            r"C:\Users\dev\scoop\shims\git.exe",
+            r"C:\Users\dev\scoop\apps\git\current\bin\bash.exe",
+        ]),
+    )
+    .expect("Scoop Git bash.exe should be discovered");
+
+    assert_eq!(
+        scoop_plan.executable,
+        r"C:\Users\dev\scoop\apps\git\current\bin\bash.exe"
+    );
+}
+
+#[test]
+fn windows_environment_dedup_msys2_wrapper_and_temp_dir_retry_cleanup() {
+    let session_dir = Path::new(r"C:\Temp\Spooky-Script-1");
+
+    // 1. Windows 环境变量覆盖按 Unicode 大小写不敏感消除 `Temp`/`TEMP`、`Tmp`/`TMP` 等重复键。
+    let mut dup_case_env = HashMap::new();
+    dup_case_env.insert("Temp".to_owned(), r"C:\OldTemp".to_owned());
+    dup_case_env.insert("TEMP".to_owned(), r"C:\NewTemp".to_owned());
+    dup_case_env.insert("Tmp".to_owned(), r"C:\OldTmp".to_owned());
+    dup_case_env.insert("TMP".to_owned(), r"C:\NewTmp".to_owned());
+    dup_case_env.insert("ä_var".to_owned(), "old".to_owned());
+    dup_case_env.insert("Ä_VAR".to_owned(), "new".to_owned());
+
+    let deduped = prepare_script_environment(
+        &dup_case_env,
+        Path::new(r"C:\Temp\Spooky-Script-1\bin"),
+        session_dir,
+        &[],
+        TargetPlatform::Windows,
+    );
+
+    for (expected_key, expected_value) in [
+        ("TEMP", r"C:\NewTemp"),
+        ("TMP", r"C:\NewTmp"),
+        ("Ä_VAR", "new"),
+    ] {
+        let matches: Vec<_> = deduped
+            .iter()
+            .filter(|item| item.key.to_lowercase() == expected_key.to_lowercase())
+            .collect();
+
+        assert_eq!(
+            matches.len(),
+            1,
+            "expected single deduped entry for {expected_key}, got: {matches:?}"
+        );
+        assert_eq!(matches[0].value.as_deref(), Some(expected_value));
+    }
+
+    // 2. `.exe` 回调入口自动同时准备 `bin/spooky.exe` 与 UTF-8 LF POSIX 包装脚本 `bin/spooky`。
+    let temp = TempDirGuard::new("msys-wrapper");
+    let fake_exe = temp.path.join("spooky-callback.exe");
+    fs::write(&fake_exe, b"MZ-fake-callback").expect("write fake exe");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(&fake_exe, fs::Permissions::from_mode(0o755))
+            .expect("mark fake exe executable");
+    }
+
+    let session = temp.path.join("session");
+    fs::create_dir_all(&session).expect("create session dir");
+
+    let script_spec = ScriptFileSpec {
+        file_name: "script.sh",
+        contents: b"echo hi\n".to_vec(),
+    };
+
+    let commands_dir =
+        prepare_session_files(&session, &fake_exe, &script_spec, 45678, &"a".repeat(64))
+            .expect("prepare session files");
+
+    assert!(commands_dir.join("spooky.exe").is_file());
+
+    let wrapper_path = commands_dir.join("spooky");
+    let wrapper_bytes = fs::read(&wrapper_path).expect("read bin/spooky wrapper");
+    let wrapper_text = String::from_utf8(wrapper_bytes).expect("wrapper must be UTF-8");
+    assert!(!wrapper_text.contains('\r'));
+    assert_eq!(
+        wrapper_text,
+        "#!/bin/sh\nMSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec \"$(dirname \"$0\")/spooky.exe\" \"$@\"\n"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = fs::metadata(&wrapper_path)
+            .expect("wrapper metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755);
+    }
+
+    // 3. 临时目录清理退避：覆盖 Windows 瞬时共享锁（`32` / `33` / `5`）、`NotFound` 与非瞬时错误快速失败。
+    let mut attempts = 0usize;
+    let mut backoffs = Vec::new();
+    let transient_codes = [
+        spooky_core::files::ERROR_SHARING_VIOLATION,
+        spooky_core::files::ERROR_LOCK_VIOLATION,
+        spooky_core::files::ERROR_ACCESS_DENIED,
+    ];
+
+    remove_dir_retrying_windows_in_use_with(
+        || {
+            let idx = attempts;
+            attempts += 1;
+
+            if let Some(&code) = transient_codes.get(idx) {
+                Err(std::io::Error::from_raw_os_error(code))
+            } else {
+                Ok(())
+            }
+        },
+        |delay_ms| backoffs.push(delay_ms),
+    )
+    .expect("transient Windows 32/33/5 lock errors should succeed after bounded retries");
+
+    assert_eq!(attempts, 4);
+    assert_eq!(
+        backoffs,
+        spooky_core::files::WINDOWS_IO_RETRY_BACKOFF_MS[..3]
+    );
+
+    // 目录已不存在直接视为成功且零重试。
+    let mut not_found_backoffs = Vec::new();
+    remove_dir_retrying_windows_in_use_with(
+        || Err(std::io::Error::new(std::io::ErrorKind::NotFound, "gone")),
+        |delay| not_found_backoffs.push(delay),
+    )
+    .expect("NotFound should be treated as already cleaned");
+    assert!(not_found_backoffs.is_empty());
+
+    // 非瞬时错误立即返回，不无谓重试。
+    let mut hard_attempts = 0usize;
+    let hard_err = remove_dir_retrying_windows_in_use_with(
+        || {
+            hard_attempts += 1;
+            Err(std::io::Error::other("non-transient"))
+        },
+        |_| panic!("non-transient error must not back off"),
+    )
+    .expect_err("non-transient error should propagate");
+    assert_eq!(hard_attempts, 1);
+    assert_eq!(hard_err.kind(), std::io::ErrorKind::Other);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn relay_queues_over_32_clients_and_offloads_blocking_callbacks_without_stalling_worker() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncBufReader};
+    use tokio::sync::Semaphore;
+    use tokio::task::JoinSet;
+
+    // 1. 超过 32 并发连接（40 路并发双工流）必须异步排队并全部返回 `{"accepted":true}\n`，绝不丢包断连。
+    let delivered = Arc::new(Mutex::new(Vec::<String>::new()));
+    let delivered_sink = Arc::clone(&delivered);
+
+    let core = Arc::new(
+        ToolbarCallbackCore::new(Arc::new(move |cmd| {
+            if let ScriptCallbackCommand::Notify { title, .. } = cmd {
+                delivered_sink.lock().expect("delivered lock").push(title);
+            }
+        }))
+        .expect("create callback core"),
+    );
+
+    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CLIENTS));
+    let force_shutdown = CancelToken::new();
+    let mut in_flight = JoinSet::new();
+    let total_clients = MAX_CONCURRENT_CLIENTS + 8;
+    let mut client_tasks = Vec::with_capacity(total_clients);
+
+    for idx in 0..total_clients {
+        let (server_side, mut client_side) = tokio::io::duplex(4096);
+        spawn_client_stream(
+            server_side,
+            &semaphore,
+            &core,
+            &force_shutdown,
+            &mut in_flight,
+        );
+
+        let token = core.token().to_owned();
+        client_tasks.push(tokio::spawn(async move {
+            let line = format!(
+                r#"{{"token":"{token}","id":"burst-{idx}","payload":{{"command":"notify","title":"msg-{idx}","body":""}}}}"#
+            );
+            client_side.write_all(line.as_bytes()).await.unwrap();
+            client_side.write_all(b"\n").await.unwrap();
+            client_side.flush().await.unwrap();
+
+            let mut reply = String::new();
+            let mut reader = AsyncBufReader::new(client_side);
+            reader.read_line(&mut reply).await.unwrap();
+            reply
+        }));
+    }
+
+    for handle in client_tasks {
+        let reply = handle.await.expect("client task should join");
+        assert_eq!(reply, "{\"accepted\":true}\n");
+    }
+
+    while in_flight.join_next().await.is_some() {}
+    assert_eq!(
+        delivered.lock().expect("delivered lock").len(),
+        total_clients
+    );
+
+    // 2. 在单线程 Tokio 运行时（`current_thread`）下，阻塞型模态回调必须运行于 `spawn_blocking`，
+    // 不得卡死异步 I/O 线程：连接 1 阻塞期间，连接 2 必须能立即完成鉴权拒绝应答。
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_slot = Arc::new(Mutex::new(Some(entered_tx)));
+    let release_slot = Arc::new(Mutex::new(Some(release_rx)));
+
+    let blocking_core = Arc::new(
+        ToolbarCallbackCore::new(Arc::new(move |_| {
+            if let Some(tx) = entered_slot.lock().expect("entered lock").take() {
+                let _ = tx.send(());
+            }
+
+            if let Some(rx) = release_slot.lock().expect("release lock").take() {
+                let _ = rx.recv();
+            }
+        }))
+        .expect("create blocking core"),
+    );
+
+    let blocking_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CLIENTS));
+    let blocking_shutdown = CancelToken::new();
+    let mut blocking_in_flight = JoinSet::new();
+
+    let (srv1, mut cli1) = tokio::io::duplex(4096);
+    spawn_client_stream(
+        srv1,
+        &blocking_sem,
+        &blocking_core,
+        &blocking_shutdown,
+        &mut blocking_in_flight,
+    );
+
+    let modal_req = format!(
+        r#"{{"token":"{}","id":"modal-1","payload":{{"command":"dialog","title":"Confirm","message":"Wait","content":""}}}}"#,
+        blocking_core.token()
+    );
+    cli1.write_all(modal_req.as_bytes()).await.unwrap();
+    cli1.write_all(b"\n").await.unwrap();
+    cli1.flush().await.unwrap();
+
+    // 确定性等到模态回调确切进入阻塞等待态。
+    entered_rx.await.expect("modal callback should start");
+
+    // 此时模态回调仍在阻塞，连接 2 在同一单线程运行时上立即完成交互并收到应答。
+    let (srv2, mut cli2) = tokio::io::duplex(4096);
+    spawn_client_stream(
+        srv2,
+        &blocking_sem,
+        &blocking_core,
+        &blocking_shutdown,
+        &mut blocking_in_flight,
+    );
+
+    let probe_req = r#"{"token":"wrong-token","id":"probe-2","payload":{"command":"notify","title":"x","body":""}}"#;
+    cli2.write_all(probe_req.as_bytes()).await.unwrap();
+    cli2.write_all(b"\n").await.unwrap();
+    cli2.flush().await.unwrap();
+
+    let mut probe_reply = String::new();
+    let mut probe_reader = AsyncBufReader::new(cli2);
+    probe_reader.read_line(&mut probe_reply).await.unwrap();
+    assert_eq!(probe_reply, "{\"accepted\":false}\n");
+    drop(probe_reader);
+
+    // 放行模态回调并验证连接 1 正常收到 `{"accepted":true}\n`。
+    release_tx.send(()).expect("release modal callback");
+
+    let mut modal_reply = String::new();
+    let mut modal_reader = AsyncBufReader::new(cli1);
+    modal_reader.read_line(&mut modal_reply).await.unwrap();
+    assert_eq!(modal_reply, "{\"accepted\":true}\n");
+    drop(modal_reader);
+
+    while blocking_in_flight.join_next().await.is_some() {}
+
+    // 3. 并发许可耗尽时，排队等待信号量的连接在 `force_shutdown.cancel()` 后必须立即唤醒退出。
+    let full_sem = Arc::new(Semaphore::new(1));
+    let _held_permit = full_sem.clone().acquire_owned().await.unwrap();
+    let queued_shutdown = CancelToken::new();
+    let mut queued_set = JoinSet::new();
+
+    let (srv_q, _cli_q) = tokio::io::duplex(1024);
+    spawn_client_stream(srv_q, &full_sem, &core, &queued_shutdown, &mut queued_set);
+
+    queued_shutdown.cancel();
+    assert!(queued_set.join_next().await.is_some());
 }
 
 #[tokio::test]
@@ -1663,4 +2299,186 @@ async fn end_to_end_windows_cmd_utf8_and_powershell_terminating_error() {
             .count(),
         0
     );
+}
+
+#[test]
+fn windows_interpreter_validates_env_paths_blocks_cmd_volume_guid_and_fixes_ps_bootstrap() {
+    let session_dir = Path::new(r"C:\Temp\Spooky-Script-1");
+
+    // 1. `ProgramFiles` / `ProgramFiles(x86)` / `SystemRoot` / `COMSPEC` 传入相对路径时绝不拼出相对可执行路径。
+    let mut relative_env = HashMap::new();
+    relative_env.insert("ProgramFiles".to_owned(), r".\evil-pf".to_owned());
+    relative_env.insert("ProgramFiles(x86)".to_owned(), r"..\evil-pf86".to_owned());
+    relative_env.insert("SystemRoot".to_owned(), r"C:evil-win".to_owned());
+    relative_env.insert("COMSPEC".to_owned(), r".\evil-cmd.exe".to_owned());
+    relative_env.insert("Path".to_owned(), String::new());
+
+    let relative_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &relative_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let poison_fs = mock_windows_fs(&[
+        r".\evil-pf\PowerShell\7\pwsh.exe",
+        r"..\evil-pf86\PowerShell\7\pwsh.exe",
+        r"C:evil-win\System32\WindowsPowerShell\v1.0\powershell.exe",
+        r".\evil-cmd.exe",
+        r"C:evil-win\System32\cmd.exe",
+    ]);
+
+    assert!(matches!(
+        plan_script_invocation_with("Write-Output 1", session_dir, &relative_ctx, &poison_fs),
+        Err(ScriptRunnerError::LaunchFailed { .. })
+    ));
+
+    assert!(matches!(
+        plan_script_invocation_with("#!cmd\necho hi", session_dir, &relative_ctx, &poison_fs),
+        Err(ScriptRunnerError::LaunchFailed { .. })
+    ));
+
+    // 2. 双引号包裹的合法绝对目录型环境变量与 `COMSPEC` 应去引号后正常解析。
+    let mut quoted_env = HashMap::new();
+    quoted_env.insert(
+        "ProgramFiles".to_owned(),
+        r#""D:\Program Files""#.to_owned(),
+    );
+    quoted_env.insert("SystemRoot".to_owned(), r#""D:\Windows""#.to_owned());
+    quoted_env.insert("COMSPEC".to_owned(), r#""E:\CustomCmd\cmd.exe""#.to_owned());
+
+    let quoted_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &quoted_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let pwsh_plan = plan_script_invocation_with(
+        "Write-Output 1",
+        session_dir,
+        &quoted_ctx,
+        mock_windows_fs(&[r"D:\Program Files\PowerShell\7\pwsh.exe"]),
+    )
+    .expect("quoted ProgramFiles should resolve pwsh.exe");
+    assert_eq!(
+        pwsh_plan.executable,
+        r"D:\Program Files\PowerShell\7\pwsh.exe"
+    );
+
+    let win_ps_plan = plan_script_invocation_with(
+        "#!powershell\nWrite-Output 1",
+        session_dir,
+        &quoted_ctx,
+        mock_windows_fs(&[r"D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"]),
+    )
+    .expect("quoted SystemRoot should resolve powershell.exe");
+    assert_eq!(
+        win_ps_plan.executable,
+        r"D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    );
+
+    let comspec_plan = plan_script_invocation_with(
+        "#!cmd\necho hi",
+        session_dir,
+        &quoted_ctx,
+        mock_windows_fs(&[r"E:\CustomCmd\cmd.exe"]),
+    )
+    .expect("quoted COMSPEC should resolve cmd.exe");
+    assert_eq!(comspec_plan.executable, r"E:\CustomCmd\cmd.exe");
+
+    // 3. `cmd.exe` 启动前必须拦截 `\\?\Volume{GUID}\...` 无盘符卷工作目录（不区分大小写与斜杠方向）。
+    for vol_dir in [
+        r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\repo",
+        r"\\?\volume{12345678-1234-1234-1234-123456789abc}\repo",
+        "//?/Volume{12345678-1234-1234-1234-123456789abc}/repo",
+    ] {
+        assert!(
+            matches!(
+                validate_invocation_working_directory(
+                    &comspec_plan,
+                    Path::new(vol_dir),
+                    TargetPlatform::Windows,
+                ),
+                Err(ScriptRunnerError::LaunchFailed { .. })
+            ),
+            "expected cmd.exe to reject volume GUID working directory: {vol_dir}"
+        );
+    }
+
+    // 4. `POWERSHELL_UTF8_BOOTSTRAP` 必须将 `$global:LASTEXITCODE` 清空为 `$null`，
+    // 并经 `Parser::ParseFile` + `GetScriptBlock()` 执行后以 `exit 0` 收尾，
+    // 与原生 `pwsh -File` 退出码契约对齐：显式 `exit N` 直接透传，未捕获终止错误返回 `1`，
+    // 常规命令与非终止错误执行至文件末尾返回 `0` 且绝不泄漏陈旧 `$LASTEXITCODE`。
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("$global:LASTEXITCODE = $null"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("Parser]::ParseFile"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("GetScriptBlock()"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.ends_with("& $private:__spookyAst.GetScriptBlock(); exit 0"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?)"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn end_to_end_windows_powershell_write_error_and_exit_code_semantics() {
+    let repo_dir = TempDirGuard::new("e2e-win-ps-exit-repo");
+    let temp_root = TempDirGuard::new("e2e-win-ps-exit-temp");
+
+    let runner = WindowsScriptRunner::new(spooky_callback_binary()).with_temp_root(&temp_root.path);
+
+    let run_script = |script: &str| {
+        let runner = runner.clone();
+        let repo = EngineRepositoryLocation::local(repo_dir.path.to_string_lossy());
+        let text = script.to_owned();
+
+        async move {
+            runner
+                .run(
+                    ScriptExecutionRequest {
+                        script: text,
+                        repository: repo,
+                        environment: inherited_test_env(),
+                    },
+                    Arc::new(|_| {}),
+                    CancelToken::new(),
+                )
+                .await
+                .expect("script execution should finish")
+        }
+    };
+
+    // 1. 非终止 `Write-Error` 后显式 `exit 0`，进程退出码必须保持 `0`。
+    let write_error_then_exit_0 = run_script("Write-Error 'non-fatal warning'\r\nexit 0\r\n").await;
+    assert_eq!(write_error_then_exit_0.exit_code, Some(0));
+
+    // 2. 非终止 `Write-Error` 后显式 `exit 7`，进程退出码必须精确透传 `7`。
+    let write_error_then_exit_7 = run_script("Write-Error 'non-fatal warning'\r\nexit 7\r\n").await;
+    assert_eq!(write_error_then_exit_7.exit_code, Some(7));
+
+    // 3. 前序原生命令退出 `128` 后触发非终止 `Write-Error`（无 `exit`），与原生 `pwsh -File` 对齐返回 `0` 且不泄漏陈旧 `128`。
+    let stale_native_then_non_terminating_write_error =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Error 'non-terminating'\r\n").await;
+    assert_eq!(
+        stale_native_then_non_terminating_write_error.exit_code,
+        Some(0)
+    );
+
+    // 4. 前序原生命令退出 `128` 后触发终止错误 `Write-Error ... -ErrorAction Stop`，未捕获异常返回 `1` 且不泄漏陈旧 `128`。
+    let stale_native_then_terminating_write_error =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Error 'powershell failure' -ErrorAction Stop\r\n")
+            .await;
+    assert_eq!(stale_native_then_terminating_write_error.exit_code, Some(1));
+
+    // 5. 前序原生命令退出 `128` 后被脚本正常处理且无后续错误，退出码必须为 `0`。
+    let stale_native_handled =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Output 'handled'\r\n").await;
+    assert_eq!(stale_native_handled.exit_code, Some(0));
+
+    // 6. 语法错误脚本必须输出诊断并返回 `1`。
+    let syntax_error = run_script("if (\r\n").await;
+    assert_eq!(syntax_error.exit_code, Some(1));
 }
