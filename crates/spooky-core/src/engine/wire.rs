@@ -14,6 +14,15 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::navigation::{LocationKind, NavRepositoryLocation};
 
+/// Windows 文件共享冲突错误码（`ERROR_SHARING_VIOLATION`）。
+pub const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// Windows 文件区域锁冲突错误码（`ERROR_LOCK_VIOLATION`）。
+pub const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
+
+/// Windows 上 `fs::rename` 遭遇瞬时共享或锁占用时的有界退避重试间隔（毫秒，共 4 次重试）。
+pub const WINDOWS_RENAME_RETRY_BACKOFF_MS: [u64; 4] = [5, 8, 12, 15];
+
 /// Apple `Date` 参考纪元（2001-01-01 00:00:00 UTC）相对 Unix 纪元的秒数偏移。
 pub const APPLE_REFERENCE_EPOCH_UNIX_SECS: f64 = 978_307_200.0;
 
@@ -144,11 +153,249 @@ pub enum LocalPathEquivalence {
     /// macOS 对 Unicode 规范等价的路径使用同一身份。
     CanonicalUnicode,
 
-    /// Windows 文件名默认忽略大小写。
+    /// Windows 文件名默认忽略大小写，并统一正反斜杠、冗余分隔符与逐字长路径前缀。
     CaseInsensitive,
 
     /// Linux 按路径原始 UTF-8 字节区分。
     Utf8,
+}
+
+impl LocalPathEquivalence {
+    /// 返回当前宿主操作系统默认采用的本机路径等价规则。
+    pub const fn host_default() -> Self {
+        #[cfg(windows)]
+        {
+            Self::CaseInsensitive
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            Self::CanonicalUnicode
+        }
+
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        {
+            Self::Utf8
+        }
+    }
+
+    /// 返回仓库位置默认 `PartialEq` / `Hash` 采用的本机路径等价规则：
+    /// Windows 下采用大小写不敏感与斜杠归一，非 Windows 下保持 NFC 规范等价。
+    pub(crate) const fn location_default() -> Self {
+        #[cfg(windows)]
+        {
+            Self::CaseInsensitive
+        }
+
+        #[cfg(not(windows))]
+        {
+            Self::CanonicalUnicode
+        }
+    }
+
+    /// 按当前等价规则判断两个本机路径是否指向同一位置。
+    pub fn paths_equal(self, left: &str, right: &str) -> bool {
+        match self {
+            Self::CanonicalUnicode => left.nfc().eq(right.nfc()),
+
+            Self::CaseInsensitive => {
+                windows_path_equivalence_key(left) == windows_path_equivalence_key(right)
+            }
+
+            Self::Utf8 => left.as_bytes() == right.as_bytes(),
+        }
+    }
+
+    /// 按当前等价规则向哈希器写入与 `paths_equal` 严格一致的规范输入。
+    pub fn hash_path<H: Hasher>(self, path: &str, state: &mut H) {
+        match self {
+            Self::CanonicalUnicode => {
+                // 与 NFC 相等判断一致，按规范化后的标量序列取哈希，确保等价路径散列值相同。
+                for scalar in path.nfc() {
+                    scalar.hash(state);
+                }
+            }
+
+            Self::CaseInsensitive => {
+                windows_path_equivalence_key(path).hash(state);
+            }
+
+            Self::Utf8 => {
+                path.as_bytes().hash(state);
+            }
+        }
+    }
+}
+
+/// 剥离 Windows 逐字长路径前缀（`\\?\UNC\` 或 `\\?\`），返回剩余路径切片及是否明确为 UNC 路径。
+fn strip_windows_verbatim_prefix_str(path: &str) -> (&str, bool) {
+    let bytes = path.as_bytes();
+
+    // 先匹配 `\\?\UNC\`（允许大小写与正反斜杠变体）。
+    if bytes.len() >= 8
+        && matches!(bytes[0], b'\\' | b'/')
+        && matches!(bytes[1], b'\\' | b'/')
+        && bytes[2] == b'?'
+        && matches!(bytes[3], b'\\' | b'/')
+        && bytes[4].eq_ignore_ascii_case(&b'u')
+        && bytes[5].eq_ignore_ascii_case(&b'n')
+        && bytes[6].eq_ignore_ascii_case(&b'c')
+        && matches!(bytes[7], b'\\' | b'/')
+    {
+        return (&path[8..], true);
+    }
+
+    // 再匹配普通逐字长路径前缀 `\\?\`。
+    if bytes.len() >= 4
+        && matches!(bytes[0], b'\\' | b'/')
+        && matches!(bytes[1], b'\\' | b'/')
+        && bytes[2] == b'?'
+        && matches!(bytes[3], b'\\' | b'/')
+    {
+        return (&path[4..], false);
+    }
+
+    (path, false)
+}
+
+/// 纯函数规范化 Windows 路径：剥离 `\\?\UNC\` 与 `\\?\` 前缀、统一分隔符为 `\`、
+/// 折叠连续分隔符并移除非根末尾分隔符；盘符根保留 `C:\`，UNC 共享根保留 `\\server\share`。
+pub fn normalize_windows_path(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+
+    let (stripped, explicit_unc) = strip_windows_verbatim_prefix_str(path);
+
+    if stripped.is_empty() {
+        return if explicit_unc {
+            r"\\".to_owned()
+        } else {
+            String::new()
+        };
+    }
+
+    let is_slash_unc = stripped.starts_with("//")
+        && stripped
+            .as_bytes()
+            .get(2)
+            .is_some_and(|byte| !matches!(byte, b'/' | b'\\'))
+        && stripped
+            .split(['/', '\\'])
+            .filter(|segment| !segment.is_empty())
+            .nth(1)
+            .is_some();
+
+    let is_unc = explicit_unc || stripped.starts_with(r"\\") || is_slash_unc;
+
+    if is_unc {
+        let rest = if explicit_unc {
+            stripped
+        } else {
+            &stripped[2..]
+        };
+
+        let mut normalized = String::with_capacity(rest.len() + 2);
+        normalized.push_str(r"\\");
+
+        let mut first = true;
+
+        for segment in rest
+            .split(['/', '\\'])
+            .filter(|segment| !segment.is_empty())
+        {
+            if !first {
+                normalized.push('\\');
+            }
+
+            normalized.push_str(segment);
+            first = false;
+        }
+
+        return normalized;
+    }
+
+    let bytes = stripped.as_bytes();
+
+    // 匹配 Windows 盘符前缀（如 `C:\...`、`c:/...` 或驱动器相对路径 `c:foo`）。
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let drive = bytes[0].to_ascii_uppercase() as char;
+        let is_rooted = bytes
+            .get(2)
+            .is_some_and(|byte| matches!(byte, b'/' | b'\\'));
+        let rest = if is_rooted {
+            &stripped[3..]
+        } else {
+            &stripped[2..]
+        };
+
+        let mut normalized = String::with_capacity(stripped.len() + 1);
+        normalized.push(drive);
+        normalized.push(':');
+
+        if is_rooted {
+            normalized.push('\\');
+        }
+
+        let mut first = true;
+
+        for segment in rest
+            .split(['/', '\\'])
+            .filter(|segment| !segment.is_empty())
+        {
+            if !first {
+                normalized.push('\\');
+            }
+
+            normalized.push_str(segment);
+            first = false;
+        }
+
+        return normalized;
+    }
+
+    let has_leading_sep = matches!(bytes[0], b'/' | b'\\');
+    let mut normalized = String::with_capacity(stripped.len());
+
+    if has_leading_sep {
+        normalized.push('\\');
+    }
+
+    let mut first = true;
+
+    for segment in stripped
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+    {
+        if !first {
+            normalized.push('\\');
+        }
+
+        normalized.push_str(segment);
+        first = false;
+    }
+
+    normalized
+}
+
+/// 生成跨平台一致的 Windows 大小写不敏感路径等价键：
+/// 在 `normalize_windows_path` 基础上执行 Unicode NFC 与 `to_lowercase()` 折叠，
+/// 确保等价路径比较与散列值完全一致。
+pub fn windows_path_equivalence_key(path: &str) -> String {
+    let mut normalized = normalize_windows_path(path);
+
+    if normalized.is_ascii() {
+        normalized.make_ascii_lowercase();
+        return normalized;
+    }
+
+    // 非 ASCII 路径先经 NFC 规范化再小写折叠并再次 NFC，消除组合标与大小写变体差异。
+    normalized
+        .nfc()
+        .collect::<String>()
+        .to_lowercase()
+        .nfc()
+        .collect()
 }
 
 /// 引擎层仓库位置模型：本机路径或 SSH 主机别名 + 远端路径。
@@ -211,7 +458,9 @@ impl EngineRepositoryLocation {
     pub fn leaf_name(&self) -> &str {
         match self {
             Self::Local { path } => {
-                if NavRepositoryLocation::has_drive_root(path) {
+                if NavRepositoryLocation::has_drive_root(path)
+                    || NavRepositoryLocation::is_unc_path(path)
+                {
                     path.split(['/', '\\'])
                         .rfind(|segment| !segment.is_empty())
                         .unwrap_or(path.as_str())
@@ -258,13 +507,9 @@ impl EngineRepositoryLocation {
     /// 按调用方指定的本机路径规则比较两个仓库位置；远端位置始终按 UTF-8 字节区分。
     pub fn matches(&self, other: &Self, local_paths: LocalPathEquivalence) -> bool {
         match (self, other) {
-            (Self::Local { path: left }, Self::Local { path: right }) => match local_paths {
-                LocalPathEquivalence::CanonicalUnicode => left.nfc().eq(right.nfc()),
-                LocalPathEquivalence::CaseInsensitive => {
-                    left.to_lowercase() == right.to_lowercase()
-                }
-                LocalPathEquivalence::Utf8 => left.as_bytes() == right.as_bytes(),
-            },
+            (Self::Local { path: left }, Self::Local { path: right }) => {
+                local_paths.paths_equal(left, right)
+            }
 
             (
                 Self::Remote {
@@ -283,26 +528,13 @@ impl EngineRepositoryLocation {
             _ => false,
         }
     }
-}
 
-impl PartialEq for EngineRepositoryLocation {
-    fn eq(&self, other: &Self) -> bool {
-        self.matches(other, LocalPathEquivalence::CanonicalUnicode)
-    }
-}
-
-impl Eq for EngineRepositoryLocation {}
-
-impl Hash for EngineRepositoryLocation {
-    fn hash<H: Hasher>(&self, state: &mut H) {
+    /// 按调用方指定的本机路径规则向哈希器写入与 `matches` 严格一致的散列输入。
+    pub fn hash_with<H: Hasher>(&self, local_paths: LocalPathEquivalence, state: &mut H) {
         match self {
             Self::Local { path } => {
                 0u8.hash(state);
-
-                // 与 NFC 相等判断一致，按规范化后的标量序列取哈希，确保等价路径散列值相同。
-                for scalar in path.nfc() {
-                    scalar.hash(state);
-                }
+                local_paths.hash_path(path, state);
             }
 
             Self::Remote { host, path } => {
@@ -311,6 +543,20 @@ impl Hash for EngineRepositoryLocation {
                 path.as_bytes().hash(state);
             }
         }
+    }
+}
+
+impl PartialEq for EngineRepositoryLocation {
+    fn eq(&self, other: &Self) -> bool {
+        self.matches(other, LocalPathEquivalence::location_default())
+    }
+}
+
+impl Eq for EngineRepositoryLocation {}
+
+impl Hash for EngineRepositoryLocation {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.hash_with(LocalPathEquivalence::location_default(), state);
     }
 }
 
@@ -690,6 +936,57 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     }
 }
 
+/// 判断 Windows 原始错误码是否属于可短暂退避重试的文件共享或区域锁冲突。
+pub const fn is_retryable_windows_sharing_code(raw_os_error: i32) -> bool {
+    raw_os_error == WINDOWS_ERROR_SHARING_VIOLATION || raw_os_error == WINDOWS_ERROR_LOCK_VIOLATION
+}
+
+/// 按固定短退避序列重试遇到 Windows 瞬时共享 / 锁冲突的重命名操作；
+/// 退避回调可由调用方或测试注入以消除墙钟依赖，超过上限或遇到非共享错误时原样返回底层错误。
+pub fn retry_transient_rename_with<F, S>(mut rename_op: F, mut on_backoff: S) -> std::io::Result<()>
+where
+    F: FnMut() -> std::io::Result<()>,
+    S: FnMut(u64),
+{
+    let mut attempt = 0usize;
+
+    loop {
+        match rename_op() {
+            Ok(()) => return Ok(()),
+
+            Err(error) => {
+                let retryable = error
+                    .raw_os_error()
+                    .is_some_and(is_retryable_windows_sharing_code);
+
+                if retryable && attempt < WINDOWS_RENAME_RETRY_BACKOFF_MS.len() {
+                    on_backoff(WINDOWS_RENAME_RETRY_BACKOFF_MS[attempt]);
+                    attempt += 1;
+                    continue;
+                }
+
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// 同目录原子替换目标文件；Windows 下遇到瞬时共享或锁占用时执行有界短退避重试。
+pub(crate) fn rename_replacing_with_windows_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        retry_transient_rename_with(
+            || fs::rename(from, to),
+            |delay_ms| std::thread::sleep(std::time::Duration::from_millis(delay_ms)),
+        )
+    }
+
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to)
+    }
+}
+
 /// 跨平台同目录临时文件原子写入：先写入并显式关闭句柄再替换目标路径；
 /// `create_new` 为 `true` 时若目标已存在则返回 `AlreadyExists` 而不覆盖。
 pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io::Result<()> {
@@ -763,7 +1060,7 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io
         }
     }
 
-    if let Err(error) = fs::rename(&temp_path, path) {
+    if let Err(error) = rename_replacing_with_windows_retry(&temp_path, path) {
         let _ = fs::remove_file(&temp_path);
         return Err(error);
     }
