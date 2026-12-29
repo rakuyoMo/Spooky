@@ -1,1 +1,1712 @@
 //! Windows 桌面交互端口实现（Explorer 定位、默认程序、剪贴板与系统 Toast 通知）。
+
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use spooky_core::platform::{HostInteractionPort, PlatformError};
+use spooky_core::ssh::config::is_connectable_host_alias;
+use url::Url;
+
+use crate::environment::normalize_windows_dedup_key;
+
+/// Spooky 默认使用的 Windows AppUserModelID。
+pub const DEFAULT_APP_USER_MODEL_ID: &str = "com.rakuyo.spooky";
+
+/// `open_url` 严格允许交给系统外壳打开的安全协议白名单。
+const ALLOWED_URL_SCHEMES: [&str; 6] = [
+    "http",
+    "https",
+    "mailto",
+    "vscode",
+    "vscode-insiders",
+    "cursor",
+];
+
+/// 支持通过 SSH Remote 扩展直连远端文件的编辑器规范表。
+struct RemoteEditorSpec {
+    /// 跨平台编辑器规范标识符。
+    identifier: &'static str,
+
+    /// 编辑器注册的自定义协议 scheme。
+    scheme: &'static str,
+
+    /// 相对用户主目录的扩展安装子目录。
+    extensions_relative_dir: &'static str,
+
+    /// 具备解析 `ssh-remote` 地址能力的扩展标识前缀（命中其一即可）。
+    extensions: &'static [&'static str],
+}
+
+/// 内置支持的 Remote SSH 编辑器清单，与 `RemoteEditor.swift` 保持完全一致。
+const REMOTE_EDITOR_SPECS: [RemoteEditorSpec; 3] = [
+    RemoteEditorSpec {
+        identifier: "com.microsoft.VSCode",
+        scheme: "vscode",
+        extensions_relative_dir: ".vscode/extensions",
+        extensions: &["ms-vscode-remote.remote-ssh"],
+    },
+    RemoteEditorSpec {
+        identifier: "com.microsoft.VSCodeInsiders",
+        scheme: "vscode-insiders",
+        extensions_relative_dir: ".vscode-insiders/extensions",
+        extensions: &["ms-vscode-remote.remote-ssh"],
+    },
+    RemoteEditorSpec {
+        identifier: "com.todesktop.230313mzl4w4u92",
+        scheme: "cursor",
+        extensions_relative_dir: ".cursor/extensions",
+        extensions: &[
+            "anysphere.remote-ssh",
+            "ms-vscode-remote.remote-ssh",
+            "jeanp413.open-remote-ssh",
+        ],
+    },
+];
+
+/// 按父目录分组后的 Explorer 定位请求，便于同目录多文件一次性高亮选中。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevealGroup {
+    /// 规范化后的父目录路径。
+    pub parent: PathBuf,
+
+    /// 属于该父目录且去重后的待高亮子项路径列表（根目录本身定位时为空）。
+    pub items: Vec<PathBuf>,
+}
+
+/// Windows 宿主机桌面交互端口实现。
+#[derive(Debug, Clone)]
+pub struct WindowsHostInteraction {
+    /// 发送系统 Toast 通知使用的 AppUserModelID。
+    app_user_model_id: String,
+}
+
+impl WindowsHostInteraction {
+    /// 使用默认 AppUserModelID（`"com.rakuyo.spooky"`）创建桌面交互适配器。
+    pub fn new() -> Self {
+        Self {
+            app_user_model_id: DEFAULT_APP_USER_MODEL_ID.to_owned(),
+        }
+    }
+
+    /// 使用指定的 AppUserModelID 创建桌面交互适配器。
+    pub fn with_app_user_model_id(app_user_model_id: impl Into<String>) -> Self {
+        let candidate = app_user_model_id.into();
+
+        Self {
+            app_user_model_id: if candidate.is_empty() {
+                DEFAULT_APP_USER_MODEL_ID.to_owned()
+            } else {
+                candidate
+            },
+        }
+    }
+
+    /// 返回当前配置的 AppUserModelID。
+    pub fn app_user_model_id(&self) -> &str {
+        &self.app_user_model_id
+    }
+}
+
+impl Default for WindowsHostInteraction {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HostInteractionPort for WindowsHostInteraction {
+    fn beep(&self) {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+            use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
+
+            // SAFETY: Win32 `MessageBeep` 无指针参数且线程安全。
+            unsafe {
+                MessageBeep(MB_OK);
+            }
+        }
+    }
+
+    fn copy_text(&self, text: &str) -> Result<(), PlatformError> {
+        #[cfg(windows)]
+        {
+            write_clipboard_text(text)
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = text;
+            Err(PlatformError::Unsupported {
+                detail: "Windows clipboard is unavailable on this host".to_owned(),
+            })
+        }
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), PlatformError> {
+        let validated = validate_open_url(url)?;
+
+        #[cfg(windows)]
+        {
+            shell_execute_open(validated.as_str())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = validated;
+            Err(PlatformError::Unsupported {
+                detail: "Windows ShellExecuteExW is unavailable on this host".to_owned(),
+            })
+        }
+    }
+
+    fn open_files(
+        &self,
+        paths: &[PathBuf],
+        application: Option<&Path>,
+    ) -> Result<(), PlatformError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+
+        if let Some(app_path) = application {
+            if !app_path.is_file() {
+                return Err(PlatformError::NotFound {
+                    path: app_path.to_string_lossy().into_owned(),
+                });
+            }
+
+            let mut resolved_paths = Vec::with_capacity(paths.len());
+
+            for path in paths {
+                if !path.exists() {
+                    return Err(PlatformError::NotFound {
+                        path: path.to_string_lossy().into_owned(),
+                    });
+                }
+
+                resolved_paths.push(resolve_shell_path(path));
+            }
+
+            let resolved_app = resolve_shell_path(app_path);
+            return launch_files_with_application(&resolved_app, &resolved_paths);
+        }
+
+        let mut resolved_paths = Vec::with_capacity(paths.len());
+
+        for path in paths {
+            if !path.exists() {
+                return Err(PlatformError::NotFound {
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
+
+            resolved_paths.push(resolve_shell_path(path));
+        }
+
+        #[cfg(windows)]
+        {
+            for path in &resolved_paths {
+                shell_execute_open(&path.to_string_lossy())?;
+            }
+
+            Ok(())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = resolved_paths;
+            Err(PlatformError::Unsupported {
+                detail: "Windows default file association open is unavailable on this host"
+                    .to_owned(),
+            })
+        }
+    }
+
+    fn reveal_in_file_manager(&self, paths: &[PathBuf]) -> Result<(), PlatformError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+
+        let mut resolved_paths = Vec::with_capacity(paths.len());
+
+        for path in paths {
+            if !path.exists() {
+                return Err(PlatformError::NotFound {
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
+
+            resolved_paths.push(resolve_shell_path(path));
+        }
+
+        let groups = group_paths_by_parent(&resolved_paths);
+
+        #[cfg(windows)]
+        {
+            reveal_groups_in_explorer(&groups)
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = groups;
+            Err(PlatformError::Unsupported {
+                detail: "Windows Explorer reveal is unavailable on this host".to_owned(),
+            })
+        }
+    }
+
+    fn default_application_for_file_name(&self, file_name: &str) -> Option<PathBuf> {
+        let extension = extract_file_extension(file_name)?;
+
+        #[cfg(windows)]
+        {
+            query_default_application_for_extension(&extension)
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = extension;
+            None
+        }
+    }
+
+    fn application_identifier(&self, application: &Path) -> Option<String> {
+        resolve_application_identifier(application)
+    }
+
+    fn post_notification(
+        &self,
+        title: &str,
+        subtitle: &str,
+        body: Option<&str>,
+    ) -> Result<(), PlatformError> {
+        let xml = build_toast_xml(title, subtitle, body);
+
+        #[cfg(windows)]
+        {
+            post_windows_toast(&self.app_user_model_id, &xml)
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = xml;
+            Ok(())
+        }
+    }
+}
+
+/// 严格校验待打开 URL 的协议白名单与结构合法性，防止文件路径、UNC、危险协议或空白 / 引号参数注入。
+pub fn validate_open_url(raw: &str) -> Result<Url, PlatformError> {
+    if raw.is_empty() || raw.chars().any(is_disallowed_url_char) {
+        return Err(PlatformError::Unsupported {
+            detail: "URL is empty or contains disallowed control, whitespace, or shell characters"
+                .to_owned(),
+        });
+    }
+
+    // 显式拦截 Windows 盘符路径（如 `C:\foo` 会被 URL 解析器误识别为 scheme `"c"`）与 UNC 路径。
+    let bytes = raw.as_bytes();
+
+    if raw.starts_with(r"\\")
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    {
+        return Err(PlatformError::Unsupported {
+            detail: "local or UNC paths are not allowed in open_url".to_owned(),
+        });
+    }
+
+    let parsed = Url::parse(raw).map_err(|_| PlatformError::Unsupported {
+        detail: "malformed URL".to_owned(),
+    })?;
+
+    // 出口二次复核序列化后的 URL 字符串，确保无任何控制字符、空白字符或引号 / 尖括号 / 反引号透传给外壳。
+    if parsed.as_str().chars().any(is_disallowed_url_char) {
+        return Err(PlatformError::Unsupported {
+            detail: "normalized URL contains disallowed characters".to_owned(),
+        });
+    }
+
+    let scheme = parsed.scheme();
+
+    if !ALLOWED_URL_SCHEMES.contains(&scheme) {
+        return Err(PlatformError::Unsupported {
+            detail: format!("disallowed URL scheme: {scheme}"),
+        });
+    }
+
+    match scheme {
+        "http" | "https" => {
+            if !parsed.has_host() {
+                return Err(PlatformError::Unsupported {
+                    detail: format!("URL scheme {scheme} requires a host"),
+                });
+            }
+        }
+
+        "mailto" => {
+            if parsed.path().trim().is_empty() {
+                return Err(PlatformError::Unsupported {
+                    detail: "mailto URL requires a recipient".to_owned(),
+                });
+            }
+        }
+
+        // 编辑器协议强制要求 `//<host>` 结构，严格拒绝 `vscode:opaque` 等无主机形态。
+        "vscode" | "vscode-insiders" | "cursor" => {
+            if !parsed.host_str().is_some_and(|host| !host.is_empty()) {
+                return Err(PlatformError::Unsupported {
+                    detail: format!("editor URL scheme {scheme} requires a non-empty host"),
+                });
+            }
+        }
+
+        _ => unreachable!("checked against ALLOWED_URL_SCHEMES"),
+    }
+
+    Ok(parsed)
+}
+
+/// 判断字符是否禁止出现在交给系统外壳打开的 URL 中。
+fn is_disallowed_url_char(ch: char) -> bool {
+    ch.is_control() || ch.is_whitespace() || matches!(ch, '"' | '<' | '>' | '`')
+}
+
+/// 按规范化后的父目录对路径分组并去重，使 Explorer 能在同一窗口中同时高亮选中同目录多个文件。
+pub fn group_paths_by_parent(paths: &[PathBuf]) -> Vec<RevealGroup> {
+    let mut groups: Vec<RevealGroup> = Vec::new();
+    let mut parent_indices: HashMap<String, usize> = HashMap::new();
+    let mut seen_items: Vec<HashSet<String>> = Vec::new();
+
+    for path in paths {
+        let raw = path.to_string_lossy();
+        let trimmed = raw.trim();
+
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let normalized = normalize_windows_display_path(trimmed);
+
+        match split_windows_parent_and_item(&normalized) {
+            Some((parent, item)) => {
+                let parent_key = normalize_windows_dedup_key(&parent);
+                let item_key = normalize_windows_dedup_key(&item);
+
+                let group_index = if let Some(&existing) = parent_indices.get(&parent_key) {
+                    existing
+                } else {
+                    let index = groups.len();
+                    parent_indices.insert(parent_key, index);
+                    groups.push(RevealGroup {
+                        parent: PathBuf::from(&parent),
+                        items: Vec::new(),
+                    });
+                    seen_items.push(HashSet::new());
+                    index
+                };
+
+                if seen_items[group_index].insert(item_key) {
+                    groups[group_index].items.push(PathBuf::from(item));
+                }
+            }
+
+            None => {
+                let root_key = normalize_windows_dedup_key(&normalized);
+
+                if let Entry::Vacant(entry) = parent_indices.entry(root_key) {
+                    let index = groups.len();
+                    entry.insert(index);
+                    groups.push(RevealGroup {
+                        parent: PathBuf::from(normalized),
+                        items: Vec::new(),
+                    });
+                    seen_items.push(HashSet::new());
+                }
+            }
+        }
+    }
+
+    groups
+}
+
+/// 从文件名或路径中提取带前导点号的扩展名（如 `"main.rs"` → `Some(".rs")`）；无扩展名或纯点文件返回 `None`。
+pub fn extract_file_extension(file_name: &str) -> Option<String> {
+    let leaf = file_name
+        .split(['/', '\\'])
+        .rfind(|segment| !segment.is_empty())?;
+
+    let dot_index = leaf.rfind('.')?;
+
+    if dot_index == 0 || dot_index + 1 >= leaf.len() {
+        return None;
+    }
+
+    let extension = &leaf[dot_index..];
+
+    if extension.contains('\0') {
+        return None;
+    }
+
+    Some(extension.to_owned())
+}
+
+/// 将 Windows 可执行文件路径映射为跨平台规范应用标识符。
+///
+/// 已知支持 Remote SSH 的编辑器按统一标识符映射，其余程序返回规范小写的无扩展名文件 stem。
+pub fn resolve_application_identifier(application: &Path) -> Option<String> {
+    let raw = application.to_string_lossy();
+    let trimmed = raw.trim().trim_matches('"');
+
+    if trimmed.is_empty() || trimmed.ends_with(['/', '\\']) {
+        return None;
+    }
+
+    let leaf = trimmed
+        .split(['/', '\\'])
+        .rfind(|segment| !segment.is_empty())?;
+
+    let lowered = leaf.to_ascii_lowercase();
+
+    match lowered.as_str() {
+        "code.exe" | "code.cmd" | "code" => Some("com.microsoft.VSCode".to_owned()),
+        "code - insiders.exe" | "code-insiders.cmd" | "code-insiders" => {
+            Some("com.microsoft.VSCodeInsiders".to_owned())
+        }
+        "cursor.exe" | "cursor.cmd" | "cursor" => Some("com.todesktop.230313mzl4w4u92".to_owned()),
+        _ => {
+            let stem = match lowered.rfind('.') {
+                Some(dot_index) if dot_index > 0 => &lowered[..dot_index],
+                _ => lowered.as_str(),
+            };
+
+            (!stem.is_empty()).then(|| stem.to_owned())
+        }
+    }
+}
+
+/// 检查本机用户主目录中的编辑器扩展，并在满足条件时构造 Remote SSH 文件直连 URL。
+pub fn remote_editor_url(
+    host: &str,
+    remote_path: &str,
+    app_id: Option<&str>,
+    user_home: &Path,
+) -> Option<String> {
+    remote_editor_url_with_lister(host, remote_path, app_id, user_home, |directory| {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return Vec::new();
+        };
+
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect()
+    })
+}
+
+/// 纯函数版本 Remote SSH 文件直连 URL 构造器，由调用方或测试注入扩展目录枚举回调。
+pub fn remote_editor_url_with_lister<F>(
+    host: &str,
+    remote_path: &str,
+    app_id: Option<&str>,
+    user_home: &Path,
+    list_directory: F,
+) -> Option<String>
+where
+    F: FnOnce(&Path) -> Vec<String>,
+{
+    let identifier = app_id?;
+    let spec = REMOTE_EDITOR_SPECS
+        .iter()
+        .find(|candidate| candidate.identifier == identifier)?;
+
+    if !is_connectable_host_alias(host)
+        || !remote_path.starts_with('/')
+        || remote_path.as_bytes().contains(&0)
+    {
+        return None;
+    }
+
+    let mut extensions_dir = user_home.to_path_buf();
+
+    for segment in spec.extensions_relative_dir.split('/') {
+        extensions_dir.push(segment);
+    }
+
+    let installed = list_directory(&extensions_dir);
+
+    let has_extension = installed.iter().any(|entry| {
+        let lowered = entry.to_ascii_lowercase();
+
+        spec.extensions
+            .iter()
+            .any(|prefix| lowered.starts_with(&format!("{prefix}-")))
+    });
+
+    if !has_extension {
+        return None;
+    }
+
+    let mut url = Url::parse(&format!("{}://vscode-remote", spec.scheme)).ok()?;
+
+    // `url::Url::set_path` 不会二次转义已有 `%`，先将远端路径中的字面 `%` 编码为 `%25`，再附带 `:1` 行号以按文件打开。
+    let escaped_host = host.replace('%', "%25");
+    let escaped_path = remote_path.replace('%', "%25");
+    let raw_path = format!("/ssh-remote+{escaped_host}{escaped_path}:1");
+    url.set_path(&raw_path);
+
+    Some(url.into())
+}
+
+/// 对文本执行严格 XML 实体转义并剔除 XML 1.0 非法控制字符，防止 Toast XML 注入或解析失败。
+pub fn xml_escape(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+
+    for ch in input.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            '\t' | '\n' | '\r' => escaped.push(ch),
+            other if (other as u32) < 0x20 => {}
+            other => escaped.push(other),
+        }
+    }
+
+    escaped
+}
+
+/// 构造 Windows ToastGeneric XML 载荷，所有用户输入字段均经严格 XML 实体转义且默认静音。
+pub fn build_toast_xml(title: &str, subtitle: &str, body: Option<&str>) -> String {
+    let mut text_nodes = String::new();
+
+    text_nodes.push_str("<text>");
+    text_nodes.push_str(&xml_escape(title));
+    text_nodes.push_str("</text>");
+
+    if !subtitle.is_empty() {
+        text_nodes.push_str("<text>");
+        text_nodes.push_str(&xml_escape(subtitle));
+        text_nodes.push_str("</text>");
+    }
+
+    if let Some(body_text) = body
+        && !body_text.is_empty()
+    {
+        text_nodes.push_str("<text>");
+        text_nodes.push_str(&xml_escape(body_text));
+        text_nodes.push_str("</text>");
+    }
+
+    format!(
+        r#"<toast><visual><binding template="ToastGeneric">{text_nodes}</binding></visual><audio silent="true" /></toast>"#
+    )
+}
+
+/// 剥离 URL 形态远端地址中的 `<user>[:<password>]@` 凭据段，SCP 形态与本机路径原样返回。
+pub fn displayed_remote_url(url: &str) -> String {
+    let Some(scheme_pos) = url.find("://") else {
+        return url.to_owned();
+    };
+
+    let authority_start = scheme_pos + "://".len();
+    let rest = &url[authority_start..];
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+
+    // 口令本身可能包含 `@`，因此以主机名前最后一个 `@` 为界剥离凭据段。
+    let Some(at_pos) = authority.rfind('@') else {
+        return url.to_owned();
+    };
+
+    format!(
+        "{}{}",
+        &url[..authority_start],
+        &url[authority_start + at_pos + 1..]
+    )
+}
+
+/// 判断 WinRT Toast 通知返回的 `HRESULT` 是否属于无包测试环境未注册 AUMID 的可静默降级错误。
+pub fn is_unpackaged_toast_error(hresult: i32) -> bool {
+    const E_ELEMENT_NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
+    const APPMODEL_ERROR_NO_PACKAGE: i32 = 0x8007_3D54_u32 as i32;
+    const E_CLASS_NOT_REGISTERED: i32 = 0x8004_0154_u32 as i32;
+    const E_CLASS_NOT_AVAILABLE: i32 = 0x8004_0111_u32 as i32;
+    const E_ACCESS_DENIED: i32 = 0x8007_0005_u32 as i32;
+
+    matches!(
+        hresult,
+        E_ELEMENT_NOT_FOUND
+            | APPMODEL_ERROR_NO_PACKAGE
+            | E_CLASS_NOT_REGISTERED
+            | E_CLASS_NOT_AVAILABLE
+            | E_ACCESS_DENIED
+    )
+}
+
+/// 将 UTF-8 文本编码为以 NUL 结尾的 UTF-16LE 缓冲区，供 Win32 `CF_UNICODETEXT` 剪贴板写入使用。
+pub fn encode_clipboard_utf16(text: &str) -> Vec<u16> {
+    let mut encoded: Vec<u16> = text.encode_utf16().collect();
+    encoded.push(0);
+    encoded
+}
+
+/// 在有界 UTF-16 切片中截断至首个 NUL 码元并解码为字符串；若整个切片无 NUL 也不越界。
+pub fn decode_bounded_clipboard_utf16(units: &[u16]) -> String {
+    let len = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
+
+    String::from_utf16_lossy(&units[..len])
+}
+
+/// 剥离 Windows 扩展长路径前缀（`\\?\UNC\` → `\\`、`\\?\X:\` → `X:\`）并消解 `.` / `..` 分量。
+pub fn normalize_windows_shell_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+
+    if trimmed.is_empty() {
+        return PathBuf::new();
+    }
+
+    PathBuf::from(normalize_windows_display_path(trimmed))
+}
+
+/// 将输入路径转为适合交给 Windows Shell API（`ILCreateFromPathW` / `ShellExecuteExW`）的标准绝对路径。
+fn resolve_shell_path(path: &Path) -> PathBuf {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+
+    #[cfg(windows)]
+    {
+        normalize_windows_shell_path(&abs)
+    }
+
+    #[cfg(not(windows))]
+    {
+        abs
+    }
+}
+
+/// 剥离 Windows 扩展长路径前缀（`\\?\UNC\` 转为 `\\`，`\\?\X:\` 转为 `X:\`）。
+fn strip_windows_verbatim_prefix(path: &str) -> String {
+    let unified = path.replace('/', r"\");
+
+    if let Some(rest) = unified.strip_prefix(r"\\?\") {
+        let lowered = rest.to_ascii_lowercase();
+
+        if lowered.starts_with(r"unc\") {
+            return format!(r"\\{}", &rest[4..]);
+        }
+
+        let bytes = rest.as_bytes();
+
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return rest.to_owned();
+        }
+    }
+
+    unified
+}
+
+/// 将路径统一转换为 Windows 反斜杠格式，剥离 `\\?\` 扩展前缀并消解 `.` 与 `..` 分量（保留 UNC `\\` 与盘符根）。
+fn normalize_windows_display_path(path: &str) -> String {
+    let stripped = strip_windows_verbatim_prefix(path);
+    let is_unc = stripped.starts_with(r"\\");
+    let body = if is_unc { &stripped[2..] } else { &stripped };
+    let has_leading_sep = !is_unc && stripped.starts_with('\\');
+
+    let mut segments: Vec<&str> = Vec::new();
+    let mut has_drive_prefix = false;
+
+    for segment in body.split('\\') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+
+        if segments.is_empty() && !is_unc && !has_leading_sep {
+            let bytes = segment.as_bytes();
+
+            if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                has_drive_prefix = true;
+                segments.push(segment);
+                continue;
+            }
+        }
+
+        if segment == ".." {
+            // 绝不弹出 UNC 的 `\\server\share` 前两段、盘符段 `C:`，或在无父段时丢弃相对 `..`。
+            let min_len = if is_unc {
+                2
+            } else if has_drive_prefix {
+                1
+            } else {
+                0
+            };
+
+            if segments.len() > min_len {
+                if !is_unc
+                    && !has_drive_prefix
+                    && !has_leading_sep
+                    && segments.last() == Some(&"..")
+                {
+                    segments.push("..");
+                } else {
+                    segments.pop();
+                }
+            } else if !is_unc && !has_drive_prefix && !has_leading_sep {
+                segments.push("..");
+            }
+
+            continue;
+        }
+
+        segments.push(segment);
+    }
+
+    if is_unc {
+        return format!(r"\\{}", segments.join(r"\"));
+    }
+
+    // 仅剩盘符（如 `C:`）时补齐盘符根 `C:\`。
+    if has_drive_prefix && segments.len() == 1 {
+        return format!(r"{}\", segments[0]);
+    }
+
+    let joined = segments.join(r"\");
+
+    if has_leading_sep {
+        format!(r"\{joined}")
+    } else {
+        joined
+    }
+}
+
+/// 将已规范化的 Windows 路径拆分为 `(父目录, 完整子项路径)`；盘符根或 UNC 共享根无父目录时返回 `None`。
+fn split_windows_parent_and_item(normalized: &str) -> Option<(String, String)> {
+    if normalized.is_empty() {
+        return None;
+    }
+
+    // 盘符根目录（如 `C:\`）没有父目录。
+    let bytes = normalized.as_bytes();
+
+    if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return None;
+    }
+
+    // UNC 路径（如 `\\server\share`）至少需要第三段才存在可拆分的父目录。
+    if let Some(unc_rest) = normalized.strip_prefix(r"\\") {
+        let parts: Vec<&str> = unc_rest.split('\\').filter(|s| !s.is_empty()).collect();
+
+        if parts.len() <= 2 {
+            return None;
+        }
+
+        let parent = format!(r"\\{}", parts[..parts.len() - 1].join(r"\"));
+        return Some((parent, normalized.to_owned()));
+    }
+
+    let sep_pos = normalized.rfind('\\')?;
+
+    // 位于盘符根下的直接子项（如 `C:\file.txt`）的父目录必须保留末尾反斜杠 `C:\`。
+    if sep_pos == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Some((normalized[..=sep_pos].to_owned(), normalized.to_owned()));
+    }
+
+    if sep_pos == 0 {
+        return Some((r"\".to_owned(), normalized.to_owned()));
+    }
+
+    Some((normalized[..sep_pos].to_owned(), normalized.to_owned()))
+}
+
+/// 使用指定本机应用程序以原生进程参数启动并传入文件路径列表（不经过 `cmd.exe`，亦不强制隐藏控制台窗口以兼容 `nvim` / `vim` 等终端编辑器）。
+fn launch_files_with_application(
+    application: &Path,
+    paths: &[PathBuf],
+) -> Result<(), PlatformError> {
+    let mut command = std::process::Command::new(application);
+    command.args(paths);
+
+    command
+        .spawn()
+        .map_err(|error| PlatformError::LaunchFailed {
+            diagnostic: error.to_string(),
+        })?;
+
+    Ok(())
+}
+
+/// 从 Windows 系统剪贴板读取当前 `CF_UNICODETEXT` 文本（严格以 `GlobalSize` 为读取上界，防止非 NUL 结尾内存越界读）。
+#[cfg(windows)]
+pub fn read_clipboard_text() -> Result<Option<String>, PlatformError> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::DataExchange::GetClipboardData;
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize};
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+
+    let _clipboard = ClipboardGuard::open_with_retry()?;
+
+    let handle = unsafe { GetClipboardData(u32::from(CF_UNICODETEXT)) };
+
+    if handle.is_null() {
+        return Ok(None);
+    }
+
+    let locked = unsafe { GlobalLock(handle) };
+
+    if locked.is_null() {
+        let code = unsafe { GetLastError() } as i32;
+        return Err(PlatformError::System {
+            code: Some(code),
+            message: "failed to lock clipboard global memory".to_owned(),
+        });
+    }
+
+    let _lock_guard = GlobalLockGuard { handle };
+    let byte_size = unsafe { GlobalSize(handle) };
+    let max_units = byte_size / std::mem::size_of::<u16>();
+
+    if max_units == 0 {
+        return Ok(Some(String::new()));
+    }
+
+    // SAFETY: `locked` 已被 `GlobalLock` 锁定且 `GlobalSize` 给出其有效字节上限，`GlobalAlloc` 满足 2 字节对齐。
+    let raw_slice = unsafe { std::slice::from_raw_parts(locked.cast::<u16>(), max_units) };
+    Ok(Some(decode_bounded_clipboard_utf16(raw_slice)))
+}
+
+/// RAII 守卫：持有已打开的 Win32 剪贴板，离开作用域时无条件调用 `CloseClipboard`。
+#[cfg(windows)]
+struct ClipboardGuard;
+
+#[cfg(windows)]
+impl ClipboardGuard {
+    /// 打开系统剪贴板，对被其他进程短暂占用的情况执行最多 5 次短退避重试。
+    fn open_with_retry() -> Result<Self, PlatformError> {
+        use std::time::Duration;
+
+        use windows_sys::Win32::Foundation::GetLastError;
+        use windows_sys::Win32::System::DataExchange::OpenClipboard;
+
+        const MAX_ATTEMPTS: usize = 5;
+
+        let mut last_error = 0u32;
+
+        for attempt in 1..=MAX_ATTEMPTS {
+            let opened = unsafe { OpenClipboard(std::ptr::null_mut()) };
+
+            if opened != 0 {
+                return Ok(Self);
+            }
+
+            last_error = unsafe { GetLastError() };
+
+            if attempt < MAX_ATTEMPTS {
+                std::thread::sleep(Duration::from_millis((attempt as u64) * 10));
+            }
+        }
+
+        Err(PlatformError::System {
+            code: Some(last_error as i32),
+            message: "failed to open Windows clipboard after retries".to_owned(),
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::DataExchange::CloseClipboard();
+        }
+    }
+}
+
+/// RAII 守卫：持有尚未移交给系统的 `HGLOBAL`，仅在未调用 `disarm()` 时释放内存。
+#[cfg(windows)]
+struct GlobalMemGuard {
+    /// 已分配的可移动全局内存句柄。
+    handle: windows_sys::Win32::Foundation::HGLOBAL,
+
+    /// 移交所有权给剪贴板后置为 `false`，禁止二次释放。
+    owned: bool,
+}
+
+#[cfg(windows)]
+impl GlobalMemGuard {
+    /// 移交内存所有权给系统（`SetClipboardData` 成功后调用）。
+    fn disarm(&mut self) {
+        self.owned = false;
+    }
+}
+
+#[cfg(windows)]
+impl Drop for GlobalMemGuard {
+    fn drop(&mut self) {
+        if self.owned && !self.handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::GlobalFree(self.handle);
+            }
+        }
+    }
+}
+
+/// RAII 守卫：确保已锁定的 `HGLOBAL` 在离开作用域时必定解锁。
+#[cfg(windows)]
+struct GlobalLockGuard {
+    /// 已锁定的全局内存句柄。
+    handle: windows_sys::Win32::Foundation::HGLOBAL,
+}
+
+#[cfg(windows)]
+impl Drop for GlobalLockGuard {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::Memory::GlobalUnlock(self.handle);
+        }
+    }
+}
+
+/// 将纯文本写入 Win32 剪贴板（`CF_UNICODETEXT`），严格保证内存所有权与剪贴板关闭不泄漏。
+#[cfg(windows)]
+fn write_clipboard_text(text: &str) -> Result<(), PlatformError> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::DataExchange::{EmptyClipboard, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock};
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+
+    let utf16 = encode_clipboard_utf16(text);
+    let byte_len = utf16
+        .len()
+        .checked_mul(std::mem::size_of::<u16>())
+        .ok_or_else(|| PlatformError::System {
+            code: None,
+            message: "clipboard payload size overflow".to_owned(),
+        })?;
+
+    let _clipboard = ClipboardGuard::open_with_retry()?;
+
+    if unsafe { EmptyClipboard() } == 0 {
+        let code = unsafe { GetLastError() } as i32;
+        return Err(PlatformError::System {
+            code: Some(code),
+            message: "failed to empty Windows clipboard".to_owned(),
+        });
+    }
+
+    let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, byte_len) };
+
+    if handle.is_null() {
+        let code = unsafe { GetLastError() } as i32;
+        return Err(PlatformError::System {
+            code: Some(code),
+            message: "failed to allocate clipboard global memory".to_owned(),
+        });
+    }
+
+    let mut mem_guard = GlobalMemGuard {
+        handle,
+        owned: true,
+    };
+
+    {
+        let locked = unsafe { GlobalLock(mem_guard.handle) };
+
+        if locked.is_null() {
+            let code = unsafe { GetLastError() } as i32;
+            return Err(PlatformError::System {
+                code: Some(code),
+                message: "failed to lock allocated clipboard memory".to_owned(),
+            });
+        }
+
+        let _lock_guard = GlobalLockGuard {
+            handle: mem_guard.handle,
+        };
+
+        // SAFETY: `mem_guard.handle` 已按精确字节数分配并锁定，`utf16` 有效且包含结尾 NUL。
+        unsafe {
+            std::ptr::copy_nonoverlapping(utf16.as_ptr(), locked.cast::<u16>(), utf16.len());
+        }
+    }
+
+    let assigned = unsafe { SetClipboardData(u32::from(CF_UNICODETEXT), mem_guard.handle) };
+
+    if assigned.is_null() {
+        let code = unsafe { GetLastError() } as i32;
+        return Err(PlatformError::System {
+            code: Some(code),
+            message: "failed to set Windows clipboard data".to_owned(),
+        });
+    }
+
+    // `SetClipboardData` 成功后内存所有权已移交操作系统，严禁再调用 `GlobalFree`。
+    mem_guard.disarm();
+    Ok(())
+}
+
+/// RAII 守卫：持有由当前线程递增的 STA COM 初始化状态，离开作用域时无条件调用 `CoUninitialize`。
+#[cfg(windows)]
+struct StaComGuard {
+    /// 阻止跨线程移动，确保 `CoUninitialize` 与 `CoInitializeEx` 位于同一线程。
+    _not_send: std::marker::PhantomData<*mut ()>,
+}
+
+#[cfg(windows)]
+impl Drop for StaComGuard {
+    fn drop(&mut self) {
+        unsafe {
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+}
+
+/// 确保依赖单线程套间（STA）的 Shell API 在真正的 STA 线程上执行。
+///
+/// 若当前线程已以 MTA 模型初始化（`RPC_E_CHANGED_MODE`），则自动派发到独立的新建 STA 线程并等待结果返回，
+/// 避免直接于 MTA 线程调用 `ShellExecuteExW` / `SHOpenFolderAndSelectItems` 引发未定义或静默失败。
+#[cfg(windows)]
+fn run_in_sta<T, F>(task: F) -> Result<T, PlatformError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, PlatformError> + Send + 'static,
+{
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+    };
+
+    let flags = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
+    let hr = unsafe { CoInitializeEx(None, flags) };
+
+    if hr.is_ok() {
+        let _guard = StaComGuard {
+            _not_send: std::marker::PhantomData,
+        };
+
+        return task();
+    }
+
+    if hr == RPC_E_CHANGED_MODE {
+        let handle = std::thread::spawn(move || {
+            let worker_hr = unsafe { CoInitializeEx(None, flags) };
+
+            if !worker_hr.is_ok() {
+                return Err(PlatformError::System {
+                    code: Some(worker_hr.0),
+                    message: "failed to initialize STA COM on dedicated worker thread".to_owned(),
+                });
+            }
+
+            let _guard = StaComGuard {
+                _not_send: std::marker::PhantomData,
+            };
+
+            task()
+        });
+
+        return handle.join().map_err(|_| PlatformError::System {
+            code: None,
+            message: "STA worker thread panicked".to_owned(),
+        })?;
+    }
+
+    Err(PlatformError::System {
+        code: Some(hr.0),
+        message: "failed to initialize STA COM".to_owned(),
+    })
+}
+
+/// 调用 `ShellExecuteExW` 以 `"open"` 动词在 STA 线程上打开已校验的 URL 或本机文件。
+#[cfg(windows)]
+fn shell_execute_open(target: &str) -> Result<(), PlatformError> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    use crate::environment::to_wide_null;
+
+    let wide_verb = to_wide_null("open").expect("static verb has no NUL");
+    let wide_target = to_wide_null(target).ok_or_else(|| PlatformError::Unsupported {
+        detail: "target contains interior NUL byte".to_owned(),
+    })?;
+
+    run_in_sta(move || {
+        let mut info = unsafe { std::mem::zeroed::<SHELLEXECUTEINFOW>() };
+        info.cbSize = u32::try_from(std::mem::size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0);
+        info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        info.lpVerb = wide_verb.as_ptr();
+        info.lpFile = wide_target.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+
+        let launched = unsafe { ShellExecuteExW(&raw mut info) };
+
+        if launched == 0 {
+            let code = unsafe { GetLastError() } as i32;
+            return Err(PlatformError::LaunchFailed {
+                diagnostic: format!("ShellExecuteExW failed with error code {code}"),
+            });
+        }
+
+        Ok(())
+    })
+}
+
+/// RAII 封装 Shell `ITEMIDLIST` 指针，离开作用域时无条件调用 `ILFree`。
+#[cfg(windows)]
+struct PidlGuard {
+    /// 由 `ILCreateFromPathW` 分配的绝对 PIDL 指针。
+    raw: *mut windows_sys::Win32::UI::Shell::Common::ITEMIDLIST,
+}
+
+#[cfg(windows)]
+impl PidlGuard {
+    /// 将本机路径转换为 Shell PIDL 对象。
+    fn from_path(path: &Path) -> Result<Self, PlatformError> {
+        use windows_sys::Win32::UI::Shell::ILCreateFromPathW;
+
+        use crate::environment::to_wide_null;
+
+        let path_text = path.to_string_lossy();
+        let wide = to_wide_null(&path_text).ok_or_else(|| PlatformError::Unsupported {
+            detail: "path contains interior NUL byte".to_owned(),
+        })?;
+
+        let raw = unsafe { ILCreateFromPathW(wide.as_ptr()) };
+
+        if raw.is_null() {
+            return Err(PlatformError::NotFound {
+                path: path_text.into_owned(),
+            });
+        }
+
+        Ok(Self { raw })
+    }
+
+    /// 返回指向完整绝对 PIDL 的只读指针。
+    fn as_const_ptr(&self) -> *const windows_sys::Win32::UI::Shell::Common::ITEMIDLIST {
+        self.raw.cast_const()
+    }
+
+    /// 返回指向末级相对子项 PIDL 的只读指针（生命周期依附于当前守卫）。
+    fn child_id_ptr(&self) -> *const windows_sys::Win32::UI::Shell::Common::ITEMIDLIST {
+        // SAFETY: `self.raw` 为 `ILCreateFromPathW` 返回的合法 PIDL，返回指针位于同一块内存内无需单独释放。
+        unsafe { windows_sys::Win32::UI::Shell::ILFindLastID(self.raw.cast_const()) }.cast_const()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PidlGuard {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            unsafe {
+                windows_sys::Win32::UI::Shell::ILFree(self.raw.cast_const());
+            }
+        }
+    }
+}
+
+/// 按父目录分组在 STA 线程上调用 `SHOpenFolderAndSelectItems`，在 Explorer 中同时高亮同目录多个文件。
+#[cfg(windows)]
+fn reveal_groups_in_explorer(groups: &[RevealGroup]) -> Result<(), PlatformError> {
+    use windows_sys::Win32::UI::Shell::SHOpenFolderAndSelectItems;
+
+    let owned_groups = groups.to_vec();
+
+    run_in_sta(move || {
+        for group in &owned_groups {
+            let parent_pidl = PidlGuard::from_path(&group.parent)?;
+            let mut item_pidls = Vec::with_capacity(group.items.len());
+
+            for item in &group.items {
+                item_pidls.push(PidlGuard::from_path(item)?);
+            }
+
+            // `SHOpenFolderAndSelectItems` 要求 `apidl` 为相对 `pidlFolder` 的子项 PIDL 数组。
+            let child_ptrs: Vec<*const windows_sys::Win32::UI::Shell::Common::ITEMIDLIST> =
+                item_pidls.iter().map(PidlGuard::child_id_ptr).collect();
+
+            let count = u32::try_from(child_ptrs.len()).unwrap_or(u32::MAX);
+            let array_ptr = if child_ptrs.is_empty() {
+                std::ptr::null()
+            } else {
+                child_ptrs.as_ptr()
+            };
+
+            let hr = unsafe {
+                SHOpenFolderAndSelectItems(parent_pidl.as_const_ptr(), count, array_ptr, 0)
+            };
+
+            if hr < 0 {
+                return Err(PlatformError::System {
+                    code: Some(hr),
+                    message: "SHOpenFolderAndSelectItems failed".to_owned(),
+                });
+            }
+        }
+
+        Ok(())
+    })
+}
+
+/// 通过 `AssocQueryStringW` 查询扩展名关联的默认可执行文件绝对路径。
+#[cfg(windows)]
+fn query_default_application_for_extension(extension: &str) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    use windows_sys::Win32::Foundation::{S_FALSE, S_OK};
+    use windows_sys::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
+
+    use crate::environment::to_wide_null;
+
+    let wide_ext = to_wide_null(extension)?;
+    let mut length: u32 = 0;
+
+    let size_hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            wide_ext.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &raw mut length,
+        )
+    };
+
+    if (size_hr != S_FALSE && size_hr != S_OK) || length <= 1 {
+        return None;
+    }
+
+    let mut buffer = vec![0u16; length as usize];
+
+    let read_hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            wide_ext.as_ptr(),
+            std::ptr::null(),
+            buffer.as_mut_ptr(),
+            &raw mut length,
+        )
+    };
+
+    if read_hr != S_OK {
+        return None;
+    }
+
+    let nul_pos = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+
+    if nul_pos == 0 {
+        return None;
+    }
+
+    let os_string = OsString::from_wide(&buffer[..nul_pos]);
+    Some(PathBuf::from(os_string))
+}
+
+/// 经 WinRT `ToastNotificationManager` 发送系统通知；无包测试环境未注册 AUMID 时静默降级返回 `Ok(())`。
+#[cfg(windows)]
+fn post_windows_toast(app_user_model_id: &str, xml: &str) -> Result<(), PlatformError> {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows_core::HSTRING;
+
+    let document =
+        XmlDocument::new().map_err(|error| map_toast_error("XmlDocument::new", error))?;
+
+    document
+        .LoadXml(&HSTRING::from(xml))
+        .map_err(|error| map_toast_error("XmlDocument::LoadXml", error))?;
+
+    let notification = ToastNotification::CreateToastNotification(&document)
+        .map_err(|error| map_toast_error("ToastNotification::CreateToastNotification", error))?;
+
+    let notifier = match ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+        app_user_model_id,
+    )) {
+        Ok(instance) => instance,
+
+        Err(error) if is_unpackaged_toast_error(error.code().0) => {
+            tracing::debug!(
+                target: "spooky.windows.interaction",
+                hresult = error.code().0,
+                "当前进程未注册 Toast AUMID，静默跳过系统通知"
+            );
+
+            return Ok(());
+        }
+
+        Err(error) => {
+            return Err(map_toast_error(
+                "ToastNotificationManager::CreateToastNotifierWithId",
+                error,
+            ));
+        }
+    };
+
+    match notifier.Show(&notification) {
+        Ok(()) => Ok(()),
+
+        Err(error) if is_unpackaged_toast_error(error.code().0) => {
+            tracing::debug!(
+                target: "spooky.windows.interaction",
+                hresult = error.code().0,
+                "当前环境无法展示 Toast 通知，静默降级跳过"
+            );
+
+            Ok(())
+        }
+
+        Err(error) => Err(map_toast_error("ToastNotifier::Show", error)),
+    }
+}
+
+/// 将 WinRT 错误转换为不含敏感数据的 `PlatformError::System`。
+#[cfg(windows)]
+fn map_toast_error(stage: &str, error: windows_core::Error) -> PlatformError {
+    PlatformError::System {
+        code: Some(error.code().0),
+        message: format!("Windows Toast notification failed at {stage}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_open_url_allows_safe_schemes_and_rejects_local_or_dangerous_targets() {
+        assert!(validate_open_url("https://github.com/rakuyoMo/Spooky").is_ok());
+        assert!(validate_open_url("http://127.0.0.1:8080/status").is_ok());
+        assert!(validate_open_url("mailto:dev@example.com").is_ok());
+        assert!(
+            validate_open_url("vscode://vscode-remote/ssh-remote+prod/srv/repo/a.rs:1").is_ok()
+        );
+        assert!(
+            validate_open_url("vscode-insiders://vscode-remote/ssh-remote+prod/srv/a.rs:1").is_ok()
+        );
+        assert!(validate_open_url("cursor://vscode-remote/ssh-remote+prod/srv/a.rs:1").is_ok());
+
+        // 严禁将本机路径、UNC 路径、`file:`、无主机编辑器协议、空白 / 控制字符或引号放行给 `ShellExecuteExW`。
+        for rejected in [
+            "",
+            " https://example.com ",
+            "https://example.com/a b",
+            "https://example.com/a`b",
+            "https://example.com/<tag>",
+            "https://example.com/a\"b",
+            "https://example.com/\x7f",
+            "file:///C:/Windows/System32/calc.exe",
+            r"C:\Windows\System32\calc.exe",
+            r"  C:\Windows\System32\calc.exe",
+            r"\\server\share\payload.exe",
+            "cmd:/c calc",
+            "ms-msdt:/id PCWDiagnostic",
+            "javascript:alert(1)",
+            "https://example.com/a\nb",
+            "https://example.com/a\0b",
+            "https:",
+            "mailto:",
+            "mailto:   ",
+            "mailto:a\" --flag",
+            "mailto:user@example.com<evil>",
+            "vscode://",
+            "vscode:evil",
+            "vscode-insiders:opaque/path",
+            "cursor:calc.exe",
+        ] {
+            assert!(
+                validate_open_url(rejected).is_err(),
+                "expected rejection for: {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn group_paths_by_parent_groups_deduplicates_and_preserves_order() {
+        let inputs = vec![
+            PathBuf::from(r"\\?\C:\Repo\src\main.rs"),
+            PathBuf::from(r"c:/repo/./src/lib.rs"),
+            PathBuf::from(r"C:\Repo\src\MAIN.RS"),
+            PathBuf::from(r"C:\Repo\src\..\README.md"),
+            PathBuf::from(r"\\?\C:\root_file.txt"),
+            PathBuf::from(r"\\?\C:\"),
+            PathBuf::from(r"\\?\UNC\server\share\dir\sub\..\file.txt"),
+            PathBuf::from(r"\\?\UNC\server\share"),
+        ];
+
+        let groups = group_paths_by_parent(&inputs);
+
+        assert_eq!(
+            groups,
+            vec![
+                RevealGroup {
+                    parent: PathBuf::from(r"C:\Repo\src"),
+                    items: vec![
+                        PathBuf::from(r"C:\Repo\src\main.rs"),
+                        PathBuf::from(r"c:\repo\src\lib.rs"),
+                    ],
+                },
+                RevealGroup {
+                    parent: PathBuf::from(r"C:\Repo"),
+                    items: vec![PathBuf::from(r"C:\Repo\README.md")],
+                },
+                RevealGroup {
+                    parent: PathBuf::from(r"C:\"),
+                    items: vec![PathBuf::from(r"C:\root_file.txt")],
+                },
+                RevealGroup {
+                    parent: PathBuf::from(r"\\server\share\dir"),
+                    items: vec![PathBuf::from(r"\\server\share\dir\file.txt")],
+                },
+                RevealGroup {
+                    parent: PathBuf::from(r"\\server\share"),
+                    items: Vec::new(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn extract_file_extension_matches_expected_edge_cases() {
+        assert_eq!(extract_file_extension("main.rs"), Some(".rs".to_owned()));
+        assert_eq!(
+            extract_file_extension(r"C:\Dir\archive.tar.gz"),
+            Some(".gz".to_owned())
+        );
+        assert_eq!(extract_file_extension(".gitignore"), None);
+        assert_eq!(extract_file_extension("Makefile"), None);
+        assert_eq!(extract_file_extension("trailing."), None);
+        assert_eq!(extract_file_extension(""), None);
+    }
+
+    #[test]
+    fn resolve_application_identifier_maps_known_editors_and_generic_stems() {
+        assert_eq!(
+            resolve_application_identifier(Path::new(
+                r"C:\Users\Alice\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+            )),
+            Some("com.microsoft.VSCode".to_owned())
+        );
+        assert_eq!(
+            resolve_application_identifier(Path::new(
+                r"C:\Program Files\Microsoft VS Code Insiders\CODE - INSIDERS.EXE"
+            )),
+            Some("com.microsoft.VSCodeInsiders".to_owned())
+        );
+        assert_eq!(
+            resolve_application_identifier(Path::new(r"C:\Programs\Cursor\cursor.exe")),
+            Some("com.todesktop.230313mzl4w4u92".to_owned())
+        );
+        assert_eq!(
+            resolve_application_identifier(Path::new(r"C:\Program Files\Notepad++\Notepad++.EXE")),
+            Some("notepad++".to_owned())
+        );
+        assert_eq!(resolve_application_identifier(Path::new("")), None);
+        assert_eq!(resolve_application_identifier(Path::new(r"C:\Dir\")), None);
+    }
+
+    #[test]
+    fn remote_editor_url_verifies_extension_and_encodes_special_path_characters() {
+        let home = Path::new(r"C:\Users\Alice");
+
+        // VS Code 已安装 Remote SSH 扩展时生成标准 URL 并对空格、`#` 与字面 `%` 做百分号编码。
+        let vscode_url = remote_editor_url_with_lister(
+            "devbox",
+            "/srv/my repo/100% file #1.rs",
+            Some("com.microsoft.VSCode"),
+            home,
+            |dir| {
+                assert!(dir.ends_with("extensions"));
+                vec!["ms-vscode-remote.remote-ssh-0.115.1".to_owned()]
+            },
+        );
+        assert_eq!(
+            vscode_url.as_deref(),
+            Some(
+                "vscode://vscode-remote/ssh-remote+devbox/srv/my%20repo/100%25%20file%20%231.rs:1"
+            )
+        );
+
+        // Cursor 接受 `anysphere.remote-ssh` 扩展。
+        let cursor_url = remote_editor_url_with_lister(
+            "prod",
+            "/opt/app/main.ts",
+            Some("com.todesktop.230313mzl4w4u92"),
+            home,
+            |_| vec!["Anysphere.Remote-SSH-1.0.0".to_owned()],
+        );
+        assert_eq!(
+            cursor_url.as_deref(),
+            Some("cursor://vscode-remote/ssh-remote+prod/opt/app/main.ts:1")
+        );
+
+        // 未安装扩展、相对路径、未知编辑器或非法主机别名时均返回 `None`。
+        assert_eq!(
+            remote_editor_url_with_lister(
+                "devbox",
+                "/srv/repo/a.rs",
+                Some("com.microsoft.VSCode"),
+                home,
+                |_| vec!["rust-lang.rust-analyzer-0.4.0".to_owned()],
+            ),
+            None
+        );
+        assert_eq!(
+            remote_editor_url_with_lister(
+                "devbox",
+                "relative/a.rs",
+                Some("com.microsoft.VSCode"),
+                home,
+                |_| vec!["ms-vscode-remote.remote-ssh-0.115.1".to_owned()],
+            ),
+            None
+        );
+        assert_eq!(
+            remote_editor_url_with_lister(
+                "user@devbox",
+                "/srv/repo/a.rs",
+                Some("com.microsoft.VSCode"),
+                home,
+                |_| vec!["ms-vscode-remote.remote-ssh-0.115.1".to_owned()],
+            ),
+            None
+        );
+        assert_eq!(
+            remote_editor_url_with_lister(
+                "devbox",
+                "/srv/repo/a.rs",
+                Some("notepad++"),
+                home,
+                |_| vec!["ms-vscode-remote.remote-ssh-0.115.1".to_owned()],
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn toast_xml_escapes_all_entities_and_strips_illegal_control_chars() {
+        let xml = build_toast_xml(
+            "Fetch <origin> & \"main\"",
+            "user's repo\0\x07",
+            Some("1 < 2 && 3 > 1"),
+        );
+
+        assert_eq!(
+            xml,
+            r#"<toast><visual><binding template="ToastGeneric"><text>Fetch &lt;origin&gt; &amp; &quot;main&quot;</text><text>user&apos;s repo</text><text>1 &lt; 2 &amp;&amp; 3 &gt; 1</text></binding></visual><audio silent="true" /></toast>"#
+        );
+
+        // 空副标题与空正文不应生成多余 `<text>` 节点。
+        let minimal = build_toast_xml("Done", "", None);
+        assert_eq!(
+            minimal,
+            r#"<toast><visual><binding template="ToastGeneric"><text>Done</text></binding></visual><audio silent="true" /></toast>"#
+        );
+    }
+
+    #[test]
+    fn displayed_remote_url_strips_userinfo_including_at_in_password() {
+        assert_eq!(
+            displayed_remote_url("https://alice:p@ss@github.com/org/repo.git"),
+            "https://github.com/org/repo.git"
+        );
+        assert_eq!(
+            displayed_remote_url("https://token@gitlab.example.com/team/app.git"),
+            "https://gitlab.example.com/team/app.git"
+        );
+        assert_eq!(
+            displayed_remote_url("https://github.com/org/repo.git"),
+            "https://github.com/org/repo.git"
+        );
+        assert_eq!(
+            displayed_remote_url("git@github.com:org/repo.git"),
+            "git@github.com:org/repo.git"
+        );
+        assert_eq!(displayed_remote_url(r"C:\Work\Spooky"), r"C:\Work\Spooky");
+    }
+
+    #[test]
+    fn unpackaged_toast_error_classifier_and_utf16_encoder_work() {
+        assert!(is_unpackaged_toast_error(0x8007_0490_u32 as i32));
+        assert!(is_unpackaged_toast_error(0x8007_3D54_u32 as i32));
+        assert!(!is_unpackaged_toast_error(0));
+        assert!(!is_unpackaged_toast_error(0x8000_FFFF_u32 as i32));
+
+        let encoded = encode_clipboard_utf16("Spooky 👻");
+        assert_eq!(encoded.last().copied(), Some(0));
+        assert_eq!(decode_bounded_clipboard_utf16(&encoded), "Spooky 👻");
+
+        // 非 NUL 结尾与含尾部垃圾数据的切片均严格在边界内安全解码。
+        assert_eq!(decode_bounded_clipboard_utf16(&[]), "");
+        assert_eq!(
+            decode_bounded_clipboard_utf16(&[b'o' as u16, b'k' as u16]),
+            "ok"
+        );
+        assert_eq!(
+            decode_bounded_clipboard_utf16(&[b'a' as u16, 0, b'z' as u16]),
+            "a"
+        );
+
+        // `\\?\` 扩展路径与 `..` 消解规范化。
+        assert_eq!(
+            normalize_windows_shell_path(Path::new(r"\\?\C:\Repo\src\..\Cargo.toml")),
+            PathBuf::from(r"C:\Repo\Cargo.toml")
+        );
+        assert_eq!(
+            normalize_windows_shell_path(Path::new(r"\\?\UNC\fileserver\share\a\..\b.txt")),
+            PathBuf::from(r"\\fileserver\share\b.txt")
+        );
+    }
+
+    #[test]
+    fn open_files_and_reveal_with_empty_slices_are_noops() {
+        let interaction = WindowsHostInteraction::new();
+        assert_eq!(interaction.app_user_model_id(), DEFAULT_APP_USER_MODEL_ID);
+        assert!(interaction.open_files(&[], None).is_ok());
+        assert!(interaction.reveal_in_file_manager(&[]).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_clipboard_roundtrip_and_default_association_integration() {
+        let interaction = WindowsHostInteraction::new();
+
+        // 剪贴板写入与回读往返（含中文、换行与代理对字符）。
+        let payload = "Spooky Windows Clipboard — 测试\nLine 2 👻";
+        interaction.copy_text(payload).expect("write clipboard");
+        let read_back = read_clipboard_text().expect("read clipboard");
+        assert_eq!(read_back.as_deref(), Some(payload));
+
+        // `.txt` 在标准 Windows 环境上应能查出默认关联程序（通常为 Notepad）。
+        let txt_app = interaction.default_application_for_file_name("notes.txt");
+        assert!(txt_app.is_some());
+
+        // 无包测试环境发送 Toast 应安全降级返回 `Ok(())`。
+        assert!(
+            interaction
+                .post_notification("Spooky", "Integration Test", Some("ok"))
+                .is_ok()
+        );
+
+        // 在 MTA 线程上调用 `run_in_sta` 时应自动派发到独立 STA 线程成功执行。
+        let mta_handle = std::thread::spawn(|| {
+            use windows::Win32::System::Com::COINIT_MULTITHREADED;
+
+            let _mta_guard =
+                crate::environment::ComGuard::initialize(COINIT_MULTITHREADED).expect("init MTA");
+            run_in_sta(|| Ok(42usize))
+        });
+        assert_eq!(mta_handle.join().expect("join").expect("sta result"), 42);
+    }
+}
