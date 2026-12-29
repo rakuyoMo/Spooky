@@ -688,33 +688,25 @@ impl ActivityBaselineArchive {
         });
     }
 
-    /// 读回仓库的全部基准；优先读取规范路径，未命中时回退读取历史兼容旧文件。
+    /// 读回仓库的全部基准；与 `save` 对称，优先保留规范文件已有分组，并从全部匹配的历史异形旧文件补齐缺失分组。
     pub fn load(
         &self,
         repository: &EngineRepositoryLocation,
     ) -> HashMap<ActivityInventory, HashMap<String, String>> {
         let canonical_path = self.file_path(repository);
+        let mut merged = read_matching_baseline(&canonical_path, repository)
+            .map(|existing| existing.inventories)
+            .unwrap_or_default();
 
-        if let Some(baseline) = read_matching_baseline(&canonical_path, repository) {
-            return baseline.inventories;
+        let legacy_files = self.find_legacy_baseline_files(repository, &canonical_path);
+
+        for (_, legacy_baseline) in legacy_files {
+            for (kind, entries) in legacy_baseline.inventories {
+                merged.entry(kind).or_insert(entries);
+            }
         }
 
-        if let Some(legacy_path) = self.legacy_file_path(repository)
-            && let Some(baseline) = read_matching_baseline(&legacy_path, repository)
-        {
-            return baseline.inventories;
-        }
-
-        if is_windows_local_location(repository)
-            && let Some((_, baseline)) = self
-                .find_legacy_baseline_files(repository, &canonical_path)
-                .into_iter()
-                .next()
-        {
-            return baseline.inventories;
-        }
-
-        HashMap::new()
+        merged
     }
 
     /// 删除指定仓库对应的规范基准文件及同一仓库的全部历史异形旧文件。

@@ -30,6 +30,42 @@ const WINDOWS_ERROR_FILE_EXISTS: i32 = 80;
 #[cfg(windows)]
 const WINDOWS_ERROR_ALREADY_EXISTS: i32 = 183;
 
+/// NTFS 重解析点标签：`IO_REPARSE_TAG_MOUNT_POINT`（NTFS Junction 与卷挂载点）。
+#[cfg(any(windows, test))]
+const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+/// NTFS 重解析点标签：`IO_REPARSE_TAG_SYMLINK`（文件或目录符号链接）。
+#[cfg(any(windows, test))]
+const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+
+/// Windows 云同步占位重解析点基础标签（`IO_REPARSE_TAG_CLOUD`..`IO_REPARSE_TAG_CLOUD_F`）。
+#[cfg(any(windows, test))]
+const IO_REPARSE_TAG_CLOUD_BASE: u32 = 0x9000_001A;
+
+/// Windows 云同步占位重解析点子版本掩码（`IO_REPARSE_TAG_CLOUD_MASK`）。
+#[cfg(any(windows, test))]
+const IO_REPARSE_TAG_CLOUD_MASK: u32 = 0x0000_F000;
+
+/// Windows 重解析点缓冲区头部的解析分类。
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReparsePointKind {
+    /// NTFS Junction 或挂载点（`IO_REPARSE_TAG_MOUNT_POINT`），携带精确的 `REPARSE_DATA_BUFFER` 字节数。
+    MountPoint {
+        /// 传给 `FSCTL_SET_REPARSE_POINT` 的完整缓冲区字节长度（`8 + ReparseDataLength`）。
+        payload_len: usize,
+    },
+
+    /// 文件或目录符号链接（`IO_REPARSE_TAG_SYMLINK`）。
+    Symlink,
+
+    /// 云同步占位目录或文件（`IO_REPARSE_TAG_CLOUD*`）。
+    Cloud,
+
+    /// 其他非符号链接、非挂载点重解析点标签。
+    Other(u32),
+}
+
 /// 目录项在文件系统上的存在状态（不跟随悬空符号链接）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryPresence {
@@ -186,13 +222,23 @@ impl WindowsRecycleBin {
         false
     }
 
-    /// 逆序将本批次已还原至工作区的条目移回原回收站 `$R` 路径，尽力保持全有或全无契约。
-    fn rollback_restored_entries(&self, restored: &[(&Path, &Path)]) {
+    /// 逆序将本批次已还原至工作区的条目移回原回收站 `$R` 路径，返回全部未能回滚的滞留工作区条目及底层错误。
+    fn rollback_restored_entries(
+        &self,
+        restored: &[(&Path, &Path)],
+    ) -> Vec<(PathBuf, RepositoryFileError)> {
+        let mut failures = Vec::new();
+
         for &(original_recycled, restored_destination) in restored.iter().rev() {
-            let _ = self
+            if let Err(error) = self
                 .backend
-                .restore_entry(restored_destination, original_recycled);
+                .restore_entry(restored_destination, original_recycled)
+            {
+                failures.push((restored_destination.to_path_buf(), error));
+            }
         }
+
+        failures
     }
 }
 
@@ -322,16 +368,31 @@ impl LocalTrashPort for WindowsRecycleBin {
             if let Some(parent) = to_path.parent().filter(|dir| !dir.as_os_str().is_empty())
                 && let Err(error) = self.backend.create_parent_dirs(parent)
             {
-                self.rollback_restored_entries(&restored);
-
-                return Err(RepositoryFileError::Io {
+                let rollback_failures = self.rollback_restored_entries(&restored);
+                let trigger = RepositoryFileError::Io {
                     message: error.to_string(),
                     path: Some(to_path.to_string_lossy().into_owned()),
-                });
+                };
+
+                if !rollback_failures.is_empty() {
+                    return Err(format_put_back_rollback_failure_error(
+                        &trigger,
+                        &rollback_failures,
+                    ));
+                }
+
+                return Err(trigger);
             }
 
             if let Err(error) = self.backend.restore_entry(from_path, to_path) {
-                self.rollback_restored_entries(&restored);
+                let rollback_failures = self.rollback_restored_entries(&restored);
+
+                if !rollback_failures.is_empty() {
+                    return Err(format_put_back_rollback_failure_error(
+                        &error,
+                        &rollback_failures,
+                    ));
+                }
 
                 return Err(match error {
                     RepositoryFileError::DestinationExists => {
@@ -434,6 +495,83 @@ pub(crate) fn canonicalize_shell_parsing_path_str(raw: &str) -> String {
     normalize_windows_path(&stripped_str)
 }
 
+/// 跨卷还原时执行纯文件系统安全复制、校验并在完全成功后删除源项（绕开 Windows Shell 对 `$Recycle.Bin` 的 `COPYENGINE_E_CANNOT_MOVE_FROM_RECYCLE_BIN` 限制）。
+///
+/// 目标已存在时返回 `DestinationExists` 且绝不覆盖；复制或删源任一步失败均自动回滚刚复制到工作区的目标副本并保留回收站源项。
+pub(crate) fn copy_entry_and_remove_source(
+    from: &Path,
+    to: &Path,
+) -> Result<(), RepositoryFileError> {
+    let from_io = trash_io_path(from);
+    let to_io = trash_io_path(to);
+
+    copy_entry_and_remove_source_with(
+        &from_io,
+        &to_io,
+        from,
+        to,
+        remove_source_entry_after_copy,
+        remove_copied_target,
+    )
+}
+
+/// 隔离回调体内的 Rust panic，防止跨越外部 ABI 边界展开导致进程中止。
+#[cfg(any(windows, test))]
+pub(crate) fn run_callback_panic_isolated<T, E, F>(
+    body: F,
+    on_panic: impl FnOnce() -> E,
+) -> Result<T, E>
+where
+    F: FnOnce() -> Result<T, E>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(_) => Err(on_panic()),
+    }
+}
+
+/// 汇总一次批量移入回收站后各条目捕获到的 `$Recycle.Bin` 路径。
+///
+/// 当底层删除已执行完毕但未能取回某项的 `$R` 文件系统路径时，返回明确的 `Io` 错误而非误报 `TrashUnavailable`。
+#[cfg(any(windows, test))]
+pub(crate) fn collect_recycled_items(
+    paths: &[String],
+    source_keys: &[String],
+    recycled_by_source_key: &HashMap<String, Option<String>>,
+    ordered_recycled: &[Option<String>],
+) -> Result<Vec<TrashedItem>, RepositoryFileError> {
+    let mut items = Vec::with_capacity(paths.len());
+    let allow_ordered_fallback = ordered_recycled.len() == paths.len();
+
+    for (index, original_path) in paths.iter().enumerate() {
+        let recycled = source_keys
+            .get(index)
+            .and_then(|key| recycled_by_source_key.get(key))
+            .cloned()
+            .flatten()
+            .or_else(|| {
+                allow_ordered_fallback
+                    .then(|| ordered_recycled.get(index).cloned().flatten())
+                    .flatten()
+            })
+            .filter(|loc| !loc.is_empty());
+
+        let Some(location) = recycled else {
+            return Err(RepositoryFileError::Io {
+                message: "Windows Recycle Bin moved the item but did not report its recycled filesystem path".to_owned(),
+                path: Some(original_path.clone()),
+            });
+        };
+
+        items.push(TrashedItem {
+            path: original_path.clone(),
+            location: Some(location),
+        });
+    }
+
+    Ok(items)
+}
+
 /// 校验传入回收站接口的路径非空且不含 NUL 或回车换行控制字符。
 fn validate_trash_path(path: &str) -> Result<(), RepositoryFileError> {
     if path.is_empty() || path.bytes().any(|byte| matches!(byte, 0 | b'\r' | b'\n')) {
@@ -531,53 +669,105 @@ fn has_ancestor_destination_conflict(destination_keys: &HashSet<String>) -> bool
     false
 }
 
-/// 跨卷还原时执行纯文件系统安全复制、校验并在完全成功后删除源项（绕开 Windows Shell 对 `$Recycle.Bin` 的 `COPYENGINE_E_CANNOT_MOVE_FROM_RECYCLE_BIN` 限制）。
-///
-/// 目标已存在时返回 `DestinationExists` 且绝不覆盖；复制中途任何一步失败均会清理半截目标并完整保留回收站中的源项。
-pub(crate) fn copy_entry_and_remove_source(
-    from: &Path,
-    to: &Path,
-) -> Result<(), RepositoryFileError> {
-    let from_io = trash_io_path(from);
-    let to_io = trash_io_path(to);
+/// 构造包含原触发错误与逆序回滚失败详情的 `RepositoryFileError::Io`，如实透传工作区部分残留状态。
+fn format_put_back_rollback_failure_error(
+    trigger_error: &RepositoryFileError,
+    rollback_failures: &[(PathBuf, RepositoryFileError)],
+) -> RepositoryFileError {
+    let details: Vec<String> = rollback_failures
+        .iter()
+        .map(|(path, err)| format!("{} ({err})", path.to_string_lossy()))
+        .collect();
 
+    let first_path = rollback_failures
+        .first()
+        .map(|(path, _)| path.to_string_lossy().into_owned());
+
+    RepositoryFileError::Io {
+        message: format!(
+            "partial restore left items in working copy because rollback failed after error ({trigger_error}): {}",
+            details.join("; ")
+        ),
+        path: first_path,
+    }
+}
+
+/// 跨卷复制并删源核心流程（支持注入删源与目标回滚清理钩子以便跨平台确定性测试）。
+///
+/// 仅当复制校验与删源均成功后才解除外层回滚守卫；删源失败时自动清理刚复制到工作区的 `to_io`，
+/// 若清理 `to_io` 也失败则在返回的 `RepositoryFileError::Io` 中明确标明双份残留状态。
+fn copy_entry_and_remove_source_with<FRemove, FRollback>(
+    from_io: &Path,
+    to_io: &Path,
+    from_display: &Path,
+    to_display: &Path,
+    remove_source: FRemove,
+    rollback_dest: FRollback,
+) -> Result<(), RepositoryFileError>
+where
+    FRemove: FnOnce(&Path) -> io::Result<()>,
+    FRollback: FnOnce(&Path) -> io::Result<()>,
+{
     // 预检目标路径：非 `NotFound` 的权限或共享冲突错误一律如实透传，绝不误判为目标空闲。
-    match fs::symlink_metadata(&to_io) {
+    match fs::symlink_metadata(to_io) {
         Ok(_) => return Err(RepositoryFileError::DestinationExists),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
 
         Err(error) => {
             return Err(RepositoryFileError::Io {
                 message: error.to_string(),
-                path: Some(to.to_string_lossy().into_owned()),
+                path: Some(to_display.to_string_lossy().into_owned()),
             });
         }
     }
 
-    copy_entry_recursively(&from_io, &to_io).map_err(|error| {
+    copy_entry_recursively(from_io, to_io).map_err(|error| {
         if is_already_exists_io_error(&error) {
             RepositoryFileError::DestinationExists
         } else {
             RepositoryFileError::Io {
                 message: error.to_string(),
-                path: Some(to.to_string_lossy().into_owned()),
+                path: Some(to_display.to_string_lossy().into_owned()),
             }
         }
     })?;
 
-    remove_source_entry_after_copy(&from_io).map_err(|error| RepositoryFileError::Io {
-        message: error.to_string(),
-        path: Some(from.to_string_lossy().into_owned()),
-    })
+    // 外层持有针对新建目标 `to_io` 的回滚清理守卫，确保删源失败或异常展开时不遗留工作区副本。
+    let mut dest_guard = CopyRollbackGuard::new(to_io.to_path_buf());
+
+    match remove_source(from_io) {
+        Ok(()) => {
+            dest_guard.disarm();
+            Ok(())
+        }
+
+        Err(remove_error) => {
+            dest_guard.disarm();
+
+            match rollback_dest(to_io) {
+                Ok(()) => Err(RepositoryFileError::Io {
+                    message: format!(
+                        "failed to remove recycled source after cross-volume copy (copied destination rolled back): {remove_error}"
+                    ),
+                    path: Some(from_display.to_string_lossy().into_owned()),
+                }),
+
+                Err(cleanup_error) => Err(RepositoryFileError::Io {
+                    message: format!(
+                        "duplicate copy left in working copy and recycle bin: failed to remove recycled source '{}' ({remove_error}) and failed to roll back destination copy ({cleanup_error})",
+                        from_display.to_string_lossy()
+                    ),
+                    path: Some(to_display.to_string_lossy().into_owned()),
+                }),
+            }
+        }
+    }
 }
 
-/// 析构回滚守卫：跨卷递归复制目录中途失败时自动删除半截目标目录，绝不遗留残片。
+/// 析构回滚守卫：跨卷复制或删源中途失败及异常展开时自动删除刚创建的目标，绝不遗留残片。
 struct CopyRollbackGuard {
     /// 目标路径。
     path: PathBuf,
-
-    /// 目标是否为目录。
-    is_dir: bool,
 
     /// 是否在析构时执行清理。
     active: bool,
@@ -585,15 +775,11 @@ struct CopyRollbackGuard {
 
 impl CopyRollbackGuard {
     /// 创建处于激活状态的复制回滚守卫。
-    fn new(path: PathBuf, is_dir: bool) -> Self {
-        Self {
-            path,
-            is_dir,
-            active: true,
-        }
+    fn new(path: PathBuf) -> Self {
+        Self { path, active: true }
     }
 
-    /// 整棵条目复制与校验全部完成后解除回滚清理。
+    /// 目标复制校验与后续提交全部完成后解除回滚清理。
     fn disarm(&mut self) {
         self.active = false;
     }
@@ -605,13 +791,7 @@ impl Drop for CopyRollbackGuard {
             return;
         }
 
-        if self.is_dir {
-            let _ = clear_readonly_recursive(&self.path);
-            let _ = fs::remove_dir_all(&self.path);
-        } else {
-            let _ = clear_readonly_single(&self.path);
-            let _ = fs::remove_file(&self.path);
-        }
+        let _ = remove_copied_target(&self.path);
     }
 }
 
@@ -620,7 +800,51 @@ fn copy_entry_recursively(from: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
     let file_type = meta.file_type();
 
+    #[cfg(windows)]
     if file_type.is_symlink() || is_directory_reparse_point(&meta) {
+        use std::os::windows::fs::MetadataExt;
+
+        use crate::filesystem::WINDOWS_FILE_ATTRIBUTE_DIRECTORY;
+
+        let raw_reparse = win32::read_reparse_point_buffer(from)?;
+
+        match classify_reparse_point_buffer(&raw_reparse) {
+            Some(ReparsePointKind::MountPoint { payload_len }) => {
+                return win32::create_mount_point_reparse(to, &raw_reparse[..payload_len]);
+            }
+
+            Some(ReparsePointKind::Symlink) => {
+                return copy_symlink_entry(from, to, &meta);
+            }
+
+            Some(ReparsePointKind::Cloud) => {
+                if (meta.file_attributes() & WINDOWS_FILE_ATTRIBUTE_DIRECTORY) != 0 {
+                    return copy_directory_tree_recursively(from, to);
+                }
+
+                return copy_regular_file_checked(from, to, &meta);
+            }
+
+            Some(ReparsePointKind::Other(tag)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!(
+                        "unsupported Windows reparse point (tag 0x{tag:08X}) during cross-volume restore"
+                    ),
+                ));
+            }
+
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "malformed Windows reparse point buffer during cross-volume restore",
+                ));
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    if file_type.is_symlink() {
         return copy_symlink_entry(from, to, &meta);
     }
 
@@ -629,18 +853,7 @@ fn copy_entry_recursively(from: &Path, to: &Path) -> io::Result<()> {
     }
 
     if file_type.is_dir() {
-        fs::create_dir(to)?;
-        let mut guard = CopyRollbackGuard::new(to.to_path_buf(), true);
-
-        for entry_res in fs::read_dir(from)? {
-            let entry = entry_res?;
-            let child_src = entry.path();
-            let child_dst = to.join(entry.file_name());
-            copy_entry_recursively(&child_src, &child_dst)?;
-        }
-
-        guard.disarm();
-        return Ok(());
+        return copy_directory_tree_recursively(from, to);
     }
 
     Err(io::Error::new(
@@ -649,12 +862,28 @@ fn copy_entry_recursively(from: &Path, to: &Path) -> io::Result<()> {
     ))
 }
 
+/// 创建目标目录并递归复制全部子目录项，中途失败通过回滚守卫清理半截目录。
+fn copy_directory_tree_recursively(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    let mut guard = CopyRollbackGuard::new(to.to_path_buf());
+
+    for entry_res in fs::read_dir(from)? {
+        let entry = entry_res?;
+        let child_src = entry.path();
+        let child_dst = to.join(entry.file_name());
+        copy_entry_recursively(&child_src, &child_dst)?;
+    }
+
+    guard.disarm();
+    Ok(())
+}
+
 /// 独占创建新目标文件、完整拷贝并校验写入字节数与落盘状态，失败自动删除半截目标。
 fn copy_regular_file_checked(from: &Path, to: &Path, source_meta: &fs::Metadata) -> io::Result<()> {
     let expected_len = source_meta.len();
     let mut reader = fs::File::open(from)?;
     let mut writer = OpenOptions::new().write(true).create_new(true).open(to)?;
-    let mut guard = CopyRollbackGuard::new(to.to_path_buf(), false);
+    let mut guard = CopyRollbackGuard::new(to.to_path_buf());
 
     let copy_result = (|| -> io::Result<()> {
         let copied = io::copy(&mut reader, &mut writer)?;
@@ -691,7 +920,7 @@ fn copy_regular_file_checked(from: &Path, to: &Path, source_meta: &fs::Metadata)
     Ok(())
 }
 
-/// 复制符号链接或目录重解析点本身（不跟随目标内容），准确区分文件与目录型符号链接。
+/// 复制符号链接本身（不跟随目标内容），准确区分文件与目录型符号链接。
 fn copy_symlink_entry(from: &Path, to: &Path, source_meta: &fs::Metadata) -> io::Result<()> {
     let target = fs::read_link(from)?;
 
@@ -724,11 +953,53 @@ fn copy_symlink_entry(from: &Path, to: &Path, source_meta: &fs::Metadata) -> io:
     }
 }
 
+/// 安全移除跨卷复制刚创建的目标条目（不跟随符号链接或目录重解析点）。
+fn remove_copied_target(path: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    if is_directory_reparse_point(&meta) {
+        return fs::remove_dir(path);
+    }
+
+    if meta.file_type().is_dir() {
+        return match fs::remove_dir_all(path) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                let _ = clear_readonly_recursive(path);
+                fs::remove_dir_all(path)
+            }
+        };
+    }
+
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let _ = clear_readonly_single(path);
+            fs::remove_file(path)
+        }
+    }
+}
+
 /// 目标复制校验全部通过后删除回收站中的源条目；若源条目带只读属性（如 Git 对象文件）则先解除只读再删。
 fn remove_source_entry_after_copy(from: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
 
     if is_directory_reparse_point(&meta) {
+        #[cfg(windows)]
+        if win32::is_cloud_directory_reparse_point(from) {
+            return match fs::remove_dir_all(from) {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    let _ = clear_readonly_recursive(from);
+                    fs::remove_dir_all(from)
+                }
+            };
+        }
+
         return fs::remove_dir(from);
     }
 
@@ -753,11 +1024,46 @@ fn remove_source_entry_after_copy(from: &Path) -> io::Result<()> {
     }
 }
 
-/// 解除单个文件或目录的只读属性，确保删除带只读位的临时回滚文件或回收站源项时不因权限被拒。
+/// 解析 Windows `REPARSE_DATA_BUFFER` 原始缓冲区并校验长度边界，区分 NTFS Junction、符号链接、云占位与其它标签。
+#[cfg(any(windows, test))]
+fn classify_reparse_point_buffer(buffer: &[u8]) -> Option<ReparsePointKind> {
+    if buffer.len() < 8 {
+        return None;
+    }
+
+    let tag = u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]);
+    let data_len = u16::from_le_bytes([buffer[4], buffer[5]]);
+    let payload_len = 8usize.checked_add(usize::from(data_len))?;
+
+    if payload_len > buffer.len() {
+        return None;
+    }
+
+    if tag == IO_REPARSE_TAG_MOUNT_POINT {
+        // `MountPointReparseBuffer` 头部包含 4 个 `u16` 偏移与长度字段，至少需 8 字节数据。
+        if data_len < 8 {
+            return None;
+        }
+
+        return Some(ReparsePointKind::MountPoint { payload_len });
+    }
+
+    if tag == IO_REPARSE_TAG_SYMLINK {
+        return Some(ReparsePointKind::Symlink);
+    }
+
+    if (tag & !IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD_BASE {
+        return Some(ReparsePointKind::Cloud);
+    }
+
+    Some(ReparsePointKind::Other(tag))
+}
+
+/// 解除单个文件或目录的只读属性（不跟随符号链接与目录重解析点），确保删除带只读位的临时回滚文件或回收站源项时不因权限被拒。
 fn clear_readonly_single(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
 
-    if meta.file_type().is_symlink() {
+    if meta.file_type().is_symlink() || is_directory_reparse_point(&meta) {
         return Ok(());
     }
 
@@ -772,11 +1078,11 @@ fn clear_readonly_single(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 递归解除目录树内的只读属性（不跟随符号链接）。
+/// 递归解除目录树内的只读属性（绝不穿透符号链接与目录重解析点修改外部目标目录属性）。
 fn clear_readonly_recursive(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
 
-    if meta.file_type().is_symlink() {
+    if meta.file_type().is_symlink() || is_directory_reparse_point(&meta) {
         return Ok(());
     }
 
@@ -1000,63 +1306,6 @@ fn move_entry_no_replace_unix(from: &Path, to: &Path) -> io::Result<()> {
     ))
 }
 
-/// 隔离回调体内的 Rust panic，防止跨越外部 ABI 边界展开导致进程中止。
-#[cfg(any(windows, test))]
-pub(crate) fn run_callback_panic_isolated<T, E, F>(
-    body: F,
-    on_panic: impl FnOnce() -> E,
-) -> Result<T, E>
-where
-    F: FnOnce() -> Result<T, E>,
-{
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
-        Ok(result) => result,
-        Err(_) => Err(on_panic()),
-    }
-}
-
-/// 汇总一次批量移入回收站后各条目捕获到的 `$Recycle.Bin` 路径。
-///
-/// 当底层删除已执行完毕但未能取回某项的 `$R` 文件系统路径时，返回明确的 `Io` 错误而非误报 `TrashUnavailable`。
-#[cfg(any(windows, test))]
-pub(crate) fn collect_recycled_items(
-    paths: &[String],
-    source_keys: &[String],
-    recycled_by_source_key: &HashMap<String, Option<String>>,
-    ordered_recycled: &[Option<String>],
-) -> Result<Vec<TrashedItem>, RepositoryFileError> {
-    let mut items = Vec::with_capacity(paths.len());
-    let allow_ordered_fallback = ordered_recycled.len() == paths.len();
-
-    for (index, original_path) in paths.iter().enumerate() {
-        let recycled = source_keys
-            .get(index)
-            .and_then(|key| recycled_by_source_key.get(key))
-            .cloned()
-            .flatten()
-            .or_else(|| {
-                allow_ordered_fallback
-                    .then(|| ordered_recycled.get(index).cloned().flatten())
-                    .flatten()
-            })
-            .filter(|loc| !loc.is_empty());
-
-        let Some(location) = recycled else {
-            return Err(RepositoryFileError::Io {
-                message: "Windows Recycle Bin moved the item but did not report its recycled filesystem path".to_owned(),
-                path: Some(original_path.clone()),
-            });
-        };
-
-        items.push(TrashedItem {
-            path: original_path.clone(),
-            location: Some(location),
-        });
-    }
-
-    Ok(items)
-}
-
 /// 宿主机系统回收站后端实现：Windows 上调用 COM `IFileOperation`，非 Windows 仅用于纯文件系统逻辑回退。
 struct SystemRecycleBinBackend;
 
@@ -1069,6 +1318,13 @@ impl RecycleBinBackend for SystemRecycleBinBackend {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(EntryPresence::Missing),
             Err(error) => Err(error),
         }
+    }
+
+    fn is_existing_directory(&self, path: &Path) -> bool {
+        let io_path = trash_io_path(path);
+
+        crate::filesystem::retry_transient_windows_io(|| fs::metadata(&io_path))
+            .is_ok_and(|meta| meta.is_dir())
     }
 
     fn canonicalize_path(&self, path: &Path) -> PathBuf {
@@ -1217,7 +1473,8 @@ mod win32 {
     use crate::filesystem::{retry_transient_windows_io, to_extended_length_path};
 
     use super::{
-        canonicalize_shell_parsing_path_str, collect_recycled_items, is_lexical_volume_root_key,
+        CopyRollbackGuard, ReparsePointKind, canonicalize_shell_parsing_path_str,
+        classify_reparse_point_buffer, collect_recycled_items, is_lexical_volume_root_key,
         run_callback_panic_isolated,
     };
 
@@ -1226,6 +1483,165 @@ mod win32 {
 
     /// Win32 `GetDriveTypeW` 返回值：只读光盘驱动器（不支持本机回收站）。
     const DRIVE_CDROM: u32 = 5;
+
+    /// Win32 I/O 控制码：`FSCTL_GET_REPARSE_POINT`。
+    const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
+
+    /// Win32 I/O 控制码：`FSCTL_SET_REPARSE_POINT`。
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+
+    /// Win32 重解析点数据缓冲区最大字节容量（`MAXIMUM_REPARSE_DATA_BUFFER_SIZE = 16 KiB`）。
+    const MAXIMUM_REPARSE_DATA_BUFFER_SIZE: usize = 16 * 1024;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn DeviceIoControl(
+            hdevice: windows_sys::Win32::Foundation::HANDLE,
+            dwiocontrolcode: u32,
+            lpinbuffer: *const core::ffi::c_void,
+            ninbuffersize: u32,
+            lpoutbuffer: *mut core::ffi::c_void,
+            noutbuffersize: u32,
+            lpbytesreturned: *mut u32,
+            lpoverlapped: *mut core::ffi::c_void,
+        ) -> i32;
+    }
+
+    /// Win32 内核对象句柄 RAII 守卫，确保离开作用域时自动关闭。
+    struct WinHandleGuard(windows_sys::Win32::Foundation::HANDLE);
+
+    impl Drop for WinHandleGuard {
+        fn drop(&mut self) {
+            // SAFETY: 句柄由成功的 `CreateFileW` 返回且仅在此处关闭一次。
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// 读取指定重解析点的原始 `REPARSE_DATA_BUFFER` 字节（不跟随链接目标）。
+    pub(super) fn read_reparse_point_buffer(path: &Path) -> io::Result<Vec<u8>> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+
+        let wide = encode_wide_nul(path.as_os_str());
+
+        // SAFETY: `wide` 为以 NUL 结尾的有效 UTF-16 路径，`dwDesiredAccess = 0` 支持读取受限重解析点属性。
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+
+        let _handle_guard = WinHandleGuard(handle);
+        let mut buffer = vec![0u8; MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+        let mut bytes_returned = 0u32;
+
+        // SAFETY: `handle` 有效，`buffer` 为可写输出缓冲区且长度精确传入 `DeviceIoControl`。
+        let ok = unsafe {
+            DeviceIoControl(
+                handle,
+                FSCTL_GET_REPARSE_POINT,
+                std::ptr::null(),
+                0,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+                &mut bytes_returned,
+                std::ptr::null_mut(),
+            )
+        };
+
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        buffer.truncate(bytes_returned as usize);
+        Ok(buffer)
+    }
+
+    /// 在不存在的新目标路径上原样重建 NTFS Junction / 挂载点（无需 `SeCreateSymbolicLinkPrivilege`）。
+    pub(super) fn create_mount_point_reparse(to: &Path, reparse_payload: &[u8]) -> io::Result<()> {
+        use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateDirectoryW, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            OPEN_EXISTING,
+        };
+
+        let to_wide = encode_wide_nul(to.as_os_str());
+
+        // SAFETY: `to_wide` 为以 NUL 结尾的有效 UTF-16 路径，目标已存在时由系统原子拒绝。
+        let created = unsafe { CreateDirectoryW(to_wide.as_ptr(), std::ptr::null()) };
+
+        if created == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut dir_guard = CopyRollbackGuard::new(to.to_path_buf());
+
+        // SAFETY: 刚创建的目标目录存在，`GENERIC_WRITE` 配合 `FILE_FLAG_OPEN_REPARSE_POINT` 满足 `FSCTL_SET_REPARSE_POINT` 权限要求。
+        let handle = unsafe {
+            CreateFileW(
+                to_wide.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut bytes_returned = 0u32;
+
+        // SAFETY: `handle` 为有效目录句柄，`reparse_payload` 已校验为完整的 `REPARSE_DATA_BUFFER`。
+        let ok = unsafe {
+            let _handle_guard = WinHandleGuard(handle);
+
+            DeviceIoControl(
+                handle,
+                FSCTL_SET_REPARSE_POINT,
+                reparse_payload.as_ptr().cast(),
+                reparse_payload.len() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut bytes_returned,
+                std::ptr::null_mut(),
+            )
+        };
+
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        dir_guard.disarm();
+        Ok(())
+    }
+
+    /// 判断路径是否为 Windows 云同步占位目录重解析点（`IO_REPARSE_TAG_CLOUD*`）。
+    pub(super) fn is_cloud_directory_reparse_point(path: &Path) -> bool {
+        read_reparse_point_buffer(path)
+            .ok()
+            .and_then(|buffer| classify_reparse_point_buffer(&buffer))
+            == Some(ReparsePointKind::Cloud)
+    }
 
     /// 同卷非覆盖移动辅助：使用 `MoveFileExW(..., 0)` 原子拒绝已存在目标，
     /// 遭遇杀毒软件或索引器瞬时共享 / 区域锁冲突时执行有界短退避重试。
@@ -2891,6 +3307,308 @@ mod tests {
         );
         assert!(!repo_dir.exists());
         assert_eq!(backend.moved_batches.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn put_back_propagates_rollback_failure_instead_of_reporting_unavailable() {
+        /// 模拟第 2 项触发 `DestinationExists` 且随后逆序回滚第 1 项也失败的后端。
+        struct RollbackFailureBackend {
+            /// 内层模拟后端。
+            inner: MockRecycleBinBackend,
+
+            /// 触发 `DestinationExists` 的第 2 项工作区目标路径。
+            fail_restore_dest: PathBuf,
+
+            /// 触发回滚失败的第 1 项原工作区目标路径（回滚方向为 `from == fail_rollback_from`）。
+            fail_rollback_from: PathBuf,
+        }
+
+        impl RecycleBinBackend for RollbackFailureBackend {
+            fn check_entry_presence(&self, path: &Path) -> io::Result<EntryPresence> {
+                self.inner.check_entry_presence(path)
+            }
+
+            fn canonicalize_path(&self, path: &Path) -> PathBuf {
+                self.inner.canonicalize_path(path)
+            }
+
+            fn is_volume_root(&self, path: &Path) -> bool {
+                self.inner.is_volume_root(path)
+            }
+
+            fn home_directory(&self) -> Option<String> {
+                self.inner.home_directory()
+            }
+
+            fn move_entries_to_recycle_bin(
+                &self,
+                paths: &[String],
+            ) -> Result<Vec<TrashedItem>, RepositoryFileError> {
+                self.inner.move_entries_to_recycle_bin(paths)
+            }
+
+            fn create_parent_dirs(&self, parent: &Path) -> io::Result<()> {
+                self.inner.create_parent_dirs(parent)
+            }
+
+            fn restore_entry(&self, from: &Path, to: &Path) -> Result<(), RepositoryFileError> {
+                if to == self.fail_restore_dest {
+                    return Err(RepositoryFileError::DestinationExists);
+                }
+
+                if from == self.fail_rollback_from {
+                    return Err(RepositoryFileError::Io {
+                        message: "simulated rollback sharing violation".to_owned(),
+                        path: Some(from.to_string_lossy().into_owned()),
+                    });
+                }
+
+                self.inner.restore_entry(from, to)
+            }
+
+            fn remove_metadata_file_best_effort(&self, path: &Path) {
+                self.inner.remove_metadata_file_best_effort(path);
+            }
+        }
+
+        let dir = TempDirGuard::new("spooky-win-trash-rollback-fail");
+        let recycle_dir = dir.root.join("$Recycle.Bin").join("S-1-5-rb");
+        let work_dir = dir.root.join("work");
+        fs::create_dir_all(&work_dir).expect("create work dir");
+
+        let file_a = work_dir.join("a.txt");
+        let file_b = work_dir.join("b.txt");
+        fs::write(&file_a, b"alpha").expect("write a");
+        fs::write(&file_b, b"beta").expect("write b");
+
+        let backend = Arc::new(RollbackFailureBackend {
+            inner: MockRecycleBinBackend::new(recycle_dir, None),
+            fail_restore_dest: file_b.clone(),
+            fail_rollback_from: file_a.clone(),
+        });
+        let bin =
+            WindowsRecycleBin::with_backend(Arc::clone(&backend) as Arc<dyn RecycleBinBackend>);
+
+        let trashed = bin
+            .move_to_trash(&[
+                file_a.to_string_lossy().into_owned(),
+                file_b.to_string_lossy().into_owned(),
+            ])
+            .expect("move both items");
+
+        let err = bin
+            .put_back(&trashed)
+            .expect_err("put_back must fail when rollback fails");
+
+        // 第 1 项已留在工作区且未能回滚回回收站，绝不得谎报未作改动的 `TrashedItemsUnavailable`。
+        assert!(file_a.exists());
+        assert!(
+            matches!(
+                err,
+                RepositoryFileError::Io { ref message, .. }
+                    if message.contains("rollback")
+                        && message.contains("simulated rollback sharing violation")
+            ),
+            "expected Io error detailing partial restore and rollback failure, got: {err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cross_volume_copy_rolls_back_destination_when_source_removal_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDirGuard::new("spooky-win-trash-src-rm-fail");
+        let locked_src_dir = dir.root.join("locked-recycle");
+        let work_dir = dir.root.join("work");
+        fs::create_dir_all(&locked_src_dir).expect("create locked src dir");
+        fs::create_dir_all(&work_dir).expect("create work dir");
+
+        let src_file = locked_src_dir.join("$R000001.txt");
+        let dst_file = work_dir.join("restored.txt");
+        fs::write(&src_file, b"keep-in-recycle").expect("write src");
+
+        // 将源目录设为不可写（`0o555`），使复制成功而随后的删源必定失败。
+        fs::set_permissions(&locked_src_dir, fs::Permissions::from_mode(0o555))
+            .expect("lock src dir");
+
+        let result = copy_entry_and_remove_source(&src_file, &dst_file);
+
+        // 恢复目录写权限以便 `TempDirGuard` 清理。
+        let _ = fs::set_permissions(&locked_src_dir, fs::Permissions::from_mode(0o755));
+
+        let err = result.expect_err("source removal failure must return error");
+        assert!(
+            matches!(err, RepositoryFileError::Io { .. }),
+            "expected Io error on source removal failure, got: {err:?}"
+        );
+
+        // 删源失败时必须自动回滚已复制到工作区的目标文件，避免永久锁死后续重试。
+        assert!(
+            !dst_file.exists(),
+            "destination copy must be rolled back when removing source fails"
+        );
+        assert!(
+            src_file.exists(),
+            "source must remain intact in recycle bin"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_readonly_recursive_never_traverses_directory_symlink() {
+        let dir = TempDirGuard::new("spooky-win-trash-ro-symlink");
+        let external_dir = dir.root.join("external-target");
+        let external_file = external_dir.join("keep-readonly.txt");
+        fs::create_dir_all(&external_dir).expect("create external dir");
+        fs::write(&external_file, b"do-not-touch-perms").expect("write external file");
+
+        let mut perms = fs::metadata(&external_file).expect("meta").permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&external_file, perms).expect("set external readonly");
+
+        let container = dir.root.join("container");
+        fs::create_dir_all(&container).expect("create container");
+        let link_in_container = container.join("link-dir");
+        std::os::unix::fs::symlink(&external_dir, &link_in_container).expect("create symlink");
+
+        clear_readonly_recursive(&container).expect("clear readonly on container");
+        assert!(
+            fs::metadata(&external_file)
+                .expect("external meta")
+                .permissions()
+                .readonly(),
+            "clear_readonly_recursive must not traverse into symlinked target directory"
+        );
+
+        // 清理只读属性以便 `TempDirGuard` 回收。
+        let _ = clear_readonly_single(&external_file);
+    }
+
+    #[test]
+    fn cross_volume_copy_reports_duplicate_copy_when_both_source_removal_and_rollback_fail() {
+        let dir = TempDirGuard::new("spooky-win-trash-dup-leftover");
+        let src_file = dir.root.join("$R000001.txt");
+        let dst_file = dir.root.join("restored.txt");
+        fs::write(&src_file, b"payload").expect("write src");
+
+        let err = copy_entry_and_remove_source_with(
+            &src_file,
+            &dst_file,
+            &src_file,
+            &dst_file,
+            |_| {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "src locked",
+                ))
+            },
+            |_| {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "dst locked",
+                ))
+            },
+        )
+        .expect_err("double failure must report duplicate leftover state");
+
+        assert!(
+            matches!(
+                err,
+                RepositoryFileError::Io {
+                    ref message,
+                    path: Some(ref p),
+                } if p == &dst_file.to_string_lossy()
+                    && message.contains("duplicate copy")
+                    && message.contains("src locked")
+                    && message.contains("dst locked")
+            ),
+            "expected Io error detailing duplicate leftover, got: {err:?}"
+        );
+        assert!(src_file.exists());
+        assert!(dst_file.exists());
+    }
+
+    #[test]
+    fn reparse_point_buffer_classification_and_system_directory_check() {
+        // 1. 合法 NTFS Junction（`IO_REPARSE_TAG_MOUNT_POINT`）返回精确负载长度。
+        let mut mount_buf = Vec::new();
+        mount_buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        mount_buf.extend_from_slice(&12u16.to_le_bytes());
+        mount_buf.extend_from_slice(&0u16.to_le_bytes());
+        mount_buf.extend_from_slice(&[0u8; 16]);
+        assert_eq!(
+            classify_reparse_point_buffer(&mount_buf),
+            Some(ReparsePointKind::MountPoint { payload_len: 20 })
+        );
+
+        // 截断或过短的 Junction 头部必须拒绝，防止传给 `FSCTL_SET_REPARSE_POINT` 越界。
+        let mut short_mount = Vec::new();
+        short_mount.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        short_mount.extend_from_slice(&4u16.to_le_bytes());
+        short_mount.extend_from_slice(&0u16.to_le_bytes());
+        short_mount.extend_from_slice(&[0u8; 4]);
+        assert_eq!(classify_reparse_point_buffer(&short_mount), None);
+        assert_eq!(classify_reparse_point_buffer(&mount_buf[..10]), None);
+        assert_eq!(classify_reparse_point_buffer(&[0u8; 7]), None);
+
+        // 2. 符号链接、云同步占位与其它未知重解析点标签分别准确分类。
+        let build_buf = |tag: u32, data_len: u16| {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&tag.to_le_bytes());
+            buf.extend_from_slice(&data_len.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend(std::iter::repeat_n(0u8, usize::from(data_len)));
+            buf
+        };
+
+        assert_eq!(
+            classify_reparse_point_buffer(&build_buf(IO_REPARSE_TAG_SYMLINK, 12)),
+            Some(ReparsePointKind::Symlink)
+        );
+        assert_eq!(
+            classify_reparse_point_buffer(&build_buf(IO_REPARSE_TAG_CLOUD_BASE, 0)),
+            Some(ReparsePointKind::Cloud)
+        );
+        assert_eq!(
+            classify_reparse_point_buffer(&build_buf(IO_REPARSE_TAG_CLOUD_BASE | 0x0000_3000, 8)),
+            Some(ReparsePointKind::Cloud)
+        );
+        assert_eq!(
+            classify_reparse_point_buffer(&build_buf(0x8000_0017, 4)),
+            Some(ReparsePointKind::Other(0x8000_0017))
+        );
+
+        // 3. `SystemRecycleBinBackend::is_existing_directory` 准确区分目录、普通文件与缺失路径。
+        let dir = TempDirGuard::new("spooky-win-trash-is-dir");
+        let sub_dir = dir.root.join("existing-dir");
+        let regular_file = dir.root.join("plain.txt");
+        let missing = dir.root.join("missing");
+        fs::create_dir_all(&sub_dir).expect("create sub dir");
+        fs::write(&regular_file, b"ok").expect("write file");
+
+        let system = SystemRecycleBinBackend;
+        assert!(system.is_existing_directory(&sub_dir));
+        assert!(!system.is_existing_directory(&regular_file));
+        assert!(!system.is_existing_directory(&missing));
+
+        #[cfg(windows)]
+        {
+            // 在 Windows 上验证超过 260 字符的超长祖先目录同样能经由 `trash_io_path` 正确识别为目录。
+            let mut deep_dir = dir.root.clone();
+
+            while deep_dir.to_string_lossy().encode_utf16().count() < 280 {
+                deep_dir = deep_dir.join("segment_0123456789_abcdefghij");
+            }
+
+            let io_deep = trash_io_path(&deep_dir);
+            fs::create_dir_all(&io_deep).expect("create long nested dir");
+            assert!(system.is_existing_directory(&deep_dir));
+
+            let _ = fs::remove_dir_all(trash_io_path(
+                &dir.root.join("segment_0123456789_abcdefghij"),
+            ));
+        }
     }
 
     #[cfg(windows)]

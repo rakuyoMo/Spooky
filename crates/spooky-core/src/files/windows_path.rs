@@ -202,7 +202,11 @@ pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     match strip_verbatim_prefixes_str(&raw) {
         StrippedVerbatim::Unchanged(_) => path.to_path_buf(),
         StrippedVerbatim::Plain(rest) => PathBuf::from(rest),
-        StrippedVerbatim::Unc(rest) => PathBuf::from(format!(r"\\{}", rest.replace('/', r"\"))),
+
+        StrippedVerbatim::Unc(rest) => {
+            let trimmed = rest.trim_start_matches(['/', '\\']);
+            PathBuf::from(format!(r"\\{}", trimmed.replace('/', r"\")))
+        }
 
         StrippedVerbatim::VolumeGuid { guid, tail } => {
             PathBuf::from(format!(r"\\?\Volume{{{guid}}}{}", tail.replace('/', r"\")))
@@ -591,23 +595,39 @@ pub(crate) fn strip_verbatim_prefixes_str(raw: &str) -> StrippedVerbatim<'_> {
             break;
         }
 
-        let after_prefix = &current[4..];
+        let mut after_prefix = &current[4..];
+        stripped_any = true;
 
-        // 识别无盘符卷 GUID 前缀 `Volume{...}`：立即停下并保留逐字卷命名空间。
-        if let Some((guid, tail)) = split_volume_guid_prefix(after_prefix) {
-            return StrippedVerbatim::VolumeGuid { guid, tail };
-        }
+        loop {
+            // 识别无盘符卷 GUID 前缀 `Volume{...}`：立即停下并保留逐字卷命名空间。
+            if let Some((guid, tail)) = split_volume_guid_prefix(after_prefix) {
+                return StrippedVerbatim::VolumeGuid { guid, tail };
+            }
 
-        // 识别大小写不敏感的 `UNC\` / `UNC/` 逐字网络共享前缀。
-        if after_prefix.len() >= 4
-            && after_prefix[..3].eq_ignore_ascii_case("unc")
-            && matches!(after_prefix.as_bytes()[3], b'\\' | b'/')
-        {
-            return StrippedVerbatim::Unc(&after_prefix[4..]);
+            // 识别大小写不敏感的 `UNC\` / `UNC/` 逐字网络共享前缀。
+            if after_prefix.len() >= 4
+                && after_prefix[..3].eq_ignore_ascii_case("unc")
+                && matches!(after_prefix.as_bytes()[3], b'\\' | b'/')
+            {
+                let unc_rest = after_prefix[4..].trim_start_matches(['/', '\\']);
+
+                // 若 `UNC` 后的首段服务器名为 `?` 且后接分隔符，直接拼出 `\\?\...` 会在二次调用时被当作逐字前缀剥离；
+                // 此处直接跳过该伪造逐字层并在同层继续收敛，保证任意畸形前缀均严格幂等。
+                if unc_rest.len() >= 2
+                    && unc_rest.as_bytes()[0] == b'?'
+                    && matches!(unc_rest.as_bytes()[1], b'\\' | b'/')
+                {
+                    after_prefix = &unc_rest[2..];
+                    continue;
+                }
+
+                return StrippedVerbatim::Unc(unc_rest);
+            }
+
+            break;
         }
 
         current = after_prefix;
-        stripped_any = true;
     }
 
     if stripped_any {
@@ -671,12 +691,14 @@ pub(crate) fn format_clean_volume_guid_path(guid: &str, tail: &str) -> String {
 
 /// 规范化 Win32 设备命名空间路径（`\\.\...`），统一分隔符并在根边界内消解 `.` / `..`。
 pub(crate) fn normalize_device_namespace_path(body: &str) -> String {
-    if let Some(clean_drive) = clean_drive_absolute_path(body) {
+    let trimmed = body.trim_start_matches(['/', '\\']);
+
+    if let Some(clean_drive) = clean_drive_absolute_path(trimmed) {
         return format!(r"\\.\{clean_drive}");
     }
 
-    let stack = fold_rooted_segments(body);
-    let mut out = String::with_capacity(4 + body.len());
+    let stack = fold_rooted_segments(trimmed);
+    let mut out = String::with_capacity(4 + trimmed.len());
     out.push_str(r"\\.\");
 
     for (index, segment) in stack.iter().enumerate() {
@@ -684,7 +706,18 @@ pub(crate) fn normalize_device_namespace_path(body: &str) -> String {
             out.push('\\');
         }
 
-        out.push_str(segment);
+        // 当消解前导 `.` 分量后露出带子路径的盘符段（如 `c:`）时统一大写盘符，确保再次调用严格幂等。
+        if index == 0
+            && stack.len() > 1
+            && segment.len() == 2
+            && segment.as_bytes()[0].is_ascii_alphabetic()
+            && segment.as_bytes()[1] == b':'
+        {
+            out.push(segment.as_bytes()[0].to_ascii_uppercase() as char);
+            out.push(':');
+        } else {
+            out.push_str(segment);
+        }
     }
 
     out

@@ -220,6 +220,58 @@ impl ScriptRunnerPort for WindowsScriptRunner {
     }
 }
 
+/// 根据仓库位置解析脚本工作目录：本机仓库校验路径存在，远端仓库使用当前用户主目录。
+pub(crate) fn resolve_working_directory(
+    location: &EngineRepositoryLocation,
+    environment: &HashMap<String, String>,
+    platform: TargetPlatform,
+) -> Result<PathBuf, ScriptRunnerError> {
+    match location {
+        EngineRepositoryLocation::Local { path } => {
+            let dir = PathBuf::from(path);
+
+            if !dir.is_dir() {
+                return Err(ScriptRunnerError::LaunchFailed {
+                    diagnostic: format!("repository working directory does not exist: {path}"),
+                });
+            }
+
+            Ok(dir)
+        }
+
+        EngineRepositoryLocation::Remote { .. } => {
+            let home = resolve_user_home_directory(environment, platform)
+                .filter(|dir| dir.is_dir())
+                .unwrap_or_else(std::env::temp_dir);
+
+            Ok(home)
+        }
+    }
+}
+
+/// 构造传给子进程的环境变量覆盖列表：将 `<session>/bin` 前置进 `PATH` / `Path`（Windows 下无双键冲突）、
+/// 注入 `SPOOKY_TOOLBAR_SESSION_DIR` 与本次启动附加内部变量，并清理残留的 `SPOOKY_CALLBACK_MODE` 及陈旧内部键。
+pub(crate) fn prepare_script_environment(
+    base_env: &HashMap<String, String>,
+    commands_dir: &Path,
+    session_dir: &Path,
+    extra_environment: &[(String, String)],
+    platform: TargetPlatform,
+) -> Vec<EnvOverride> {
+    let commands_str = commands_dir.to_string_lossy();
+    let session_str = session_dir.to_string_lossy();
+
+    match platform {
+        TargetPlatform::Windows => {
+            prepare_windows_environment(base_env, &commands_str, &session_str, extra_environment)
+        }
+
+        TargetPlatform::Unix => {
+            prepare_unix_environment(base_env, &commands_str, &session_str, extra_environment)
+        }
+    }
+}
+
 /// 根据子进程最终状态排空或中止回调服务、清理临时目录，并映射为 `ScriptExecutionResult` 或精确错误。
 async fn finalize_process_result(
     process_result: LocalProcessResult,
@@ -528,35 +580,6 @@ fn verify_windows_non_reparse_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 根据仓库位置解析脚本工作目录：本机仓库校验路径存在，远端仓库使用当前用户主目录。
-pub(crate) fn resolve_working_directory(
-    location: &EngineRepositoryLocation,
-    environment: &HashMap<String, String>,
-    platform: TargetPlatform,
-) -> Result<PathBuf, ScriptRunnerError> {
-    match location {
-        EngineRepositoryLocation::Local { path } => {
-            let dir = PathBuf::from(path);
-
-            if !dir.is_dir() {
-                return Err(ScriptRunnerError::LaunchFailed {
-                    diagnostic: format!("repository working directory does not exist: {path}"),
-                });
-            }
-
-            Ok(dir)
-        }
-
-        EngineRepositoryLocation::Remote { .. } => {
-            let home = resolve_user_home_directory(environment, platform)
-                .filter(|dir| dir.is_dir())
-                .unwrap_or_else(std::env::temp_dir);
-
-            Ok(home)
-        }
-    }
-}
-
 /// 解析当前用户主目录（Windows 优先 `USERPROFILE` / `HOMEDRIVE` + `HOMEPATH`，Unix 优先 `HOME`）。
 fn resolve_user_home_directory(
     environment: &HashMap<String, String>,
@@ -594,29 +617,6 @@ fn resolve_user_home_directory(
                     .filter(|value| !value.is_empty())
                     .map(PathBuf::from)
             }),
-    }
-}
-
-/// 构造传给子进程的环境变量覆盖列表：将 `<session>/bin` 前置进 `PATH` / `Path`（Windows 下无双键冲突）、
-/// 注入 `SPOOKY_TOOLBAR_SESSION_DIR` 与本次启动附加内部变量，并清理残留的 `SPOOKY_CALLBACK_MODE` 及陈旧内部键。
-pub(crate) fn prepare_script_environment(
-    base_env: &HashMap<String, String>,
-    commands_dir: &Path,
-    session_dir: &Path,
-    extra_environment: &[(String, String)],
-    platform: TargetPlatform,
-) -> Vec<EnvOverride> {
-    let commands_str = commands_dir.to_string_lossy();
-    let session_str = session_dir.to_string_lossy();
-
-    match platform {
-        TargetPlatform::Windows => {
-            prepare_windows_environment(base_env, &commands_str, &session_str, extra_environment)
-        }
-
-        TargetPlatform::Unix => {
-            prepare_unix_environment(base_env, &commands_str, &session_str, extra_environment)
-        }
     }
 }
 

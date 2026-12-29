@@ -1,12 +1,12 @@
 //! 分支自动归档检查周期、归档候选筛选与远端自动获取时间戳存储引擎。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::navigation::NavRepositoryLocation;
 use crate::references::metadata::BranchMetadata;
 use crate::references::snapshot::{BranchCondition, ReferenceSnapshot, RepositoryReference};
 
-use super::ports::PersistencePort;
+use super::ports::{DictionaryUpdateStatus, PersistencePort};
 use super::settings::EngineSettingsKey;
 use super::wire::{EngineRepositoryLocation, windows_path_equivalence_key};
 
@@ -32,20 +32,22 @@ impl BranchArchivingEngine {
 
         let canonical_key = canonical_repository_storage_key(repository);
 
-        let last = checks.get(&canonical_key).copied().or_else(|| {
-            if !is_windows_local_location(repository) {
-                return None;
-            }
-
+        let last = if is_windows_local_location(repository) {
             checks
                 .iter()
                 .filter(|(entry_key, value)| {
                     value.is_finite()
-                        && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                        && (entry_key.as_str() == canonical_key.as_str()
+                            || matches_canonical_windows_storage_key(entry_key, &canonical_key))
                 })
                 .map(|(_, value)| *value)
                 .reduce(f64::max)
-        });
+        } else {
+            checks
+                .get(&canonical_key)
+                .copied()
+                .filter(|value| value.is_finite())
+        };
 
         let Some(last) = last else {
             return true;
@@ -55,7 +57,7 @@ impl BranchArchivingEngine {
     }
 
     /// 记录指定仓库本次检查自动归档的时刻；在写锁内按单调不倒退语义仅在时间戳更新时写入，
-    /// 并在存在历史异形 Windows 路径键时单调合入规范键后清理旧键。
+    /// 并在检测到存在历史异形 Windows 路径键时在单次锁内闭包原子合并取最大值写入规范键并移除所有旧键。
     pub fn record_check(
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
@@ -67,45 +69,62 @@ impl BranchArchivingEngine {
 
         let canonical_key = canonical_repository_storage_key(repository);
 
-        if is_windows_local_location(repository)
-            && let Some(checks) = persistence.double_dictionary(Self::LAST_CHECK_KEY)
-        {
-            let mut legacy_keys = Vec::new();
-            let mut legacy_max: Option<f64> = None;
+        let has_legacy_keys = is_windows_local_location(repository)
+            && persistence
+                .double_dictionary(Self::LAST_CHECK_KEY)
+                .is_some_and(|checks| {
+                    checks.keys().any(|entry_key| {
+                        entry_key != &canonical_key
+                            && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                    })
+                });
 
-            for (entry_key, value) in checks {
-                if entry_key != canonical_key
-                    && matches_canonical_windows_storage_key(&entry_key, &canonical_key)
-                {
-                    if value.is_finite() {
-                        legacy_max = Some(legacy_max.map_or(value, |current| current.max(value)));
+        if has_legacy_keys {
+            let mut callback_invoked = false;
+
+            let status = persistence.update_double_dictionary_with_status(
+                Self::LAST_CHECK_KEY,
+                true,
+                &mut |mut current| {
+                    callback_invoked = true;
+
+                    let legacy_keys: Vec<String> = current
+                        .keys()
+                        .filter(|entry_key| {
+                            entry_key.as_str() != canonical_key.as_str()
+                                && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                        })
+                        .cloned()
+                        .collect();
+
+                    let existing_canonical = current.get(&canonical_key).copied();
+                    let mut effective_ts = now_unix_secs;
+
+                    if let Some(canonical_ts) = existing_canonical.filter(|val| val.is_finite()) {
+                        effective_ts = effective_ts.max(canonical_ts);
                     }
 
-                    legacy_keys.push(entry_key);
-                }
-            }
+                    for legacy_key in &legacy_keys {
+                        if let Some(legacy_ts) =
+                            current.remove(legacy_key).filter(|val| val.is_finite())
+                        {
+                            effective_ts = effective_ts.max(legacy_ts);
+                        }
+                    }
 
-            if !legacy_keys.is_empty() {
-                legacy_keys.sort();
+                    let canonical_unchanged = existing_canonical
+                        .is_some_and(|val| val.is_finite() && val >= effective_ts);
 
-                let effective_ts =
-                    legacy_max.map_or(now_unix_secs, |existing| existing.max(now_unix_secs));
+                    if legacy_keys.is_empty() && canonical_unchanged {
+                        return None;
+                    }
 
-                // 先落盘规范键再清理历史异形键，防止中途故障丢失时间戳。
-                persistence.set_monotonic_max_double_dictionary_entry(
-                    Self::LAST_CHECK_KEY,
-                    &canonical_key,
-                    effective_ts,
-                );
+                    current.insert(canonical_key.clone(), effective_ts);
+                    Some(current)
+                },
+            );
 
-                for legacy_key in legacy_keys {
-                    persistence.set_double_dictionary_entry(
-                        Self::LAST_CHECK_KEY,
-                        &legacy_key,
-                        None,
-                    );
-                }
-
+            if callback_invoked || status == DictionaryUpdateStatus::Protected {
                 return;
             }
         }
@@ -205,21 +224,18 @@ impl RemoteFetchTimesEngine {
         let all = persistence.nested_double_dictionary(Self::KEY)?;
         let canonical_key = canonical_repository_storage_key(repository);
 
-        if let Some(timestamp) = all
-            .get(&canonical_key)
-            .and_then(|times| times.get(remote))
-            .copied()
-        {
-            return Some(timestamp);
-        }
-
         if !is_windows_local_location(repository) {
-            return None;
+            return all
+                .get(&canonical_key)
+                .and_then(|times| times.get(remote))
+                .copied()
+                .filter(|value| value.is_finite());
         }
 
         all.iter()
             .filter(|(outer_key, _)| {
-                matches_canonical_windows_storage_key(outer_key, &canonical_key)
+                outer_key.as_str() == canonical_key.as_str()
+                    || matches_canonical_windows_storage_key(outer_key, &canonical_key)
             })
             .filter_map(|(_, times)| times.get(remote).copied())
             .filter(|value| value.is_finite())
@@ -227,7 +243,7 @@ impl RemoteFetchTimesEngine {
     }
 
     /// 记下指定远端开始获取的时间戳（Unix 秒）；在写锁内按单调不倒退语义仅在时间戳更新时写入，
-    /// 并在存在历史异形 Windows 路径键时合并保留同仓库全部远端后清理旧键。
+    /// 并在检测到存在历史异形 Windows 路径键时在单次锁内闭包原子合并全部远端并移除所有旧键。
     pub fn record(
         remote: &str,
         repository: &EngineRepositoryLocation,
@@ -240,79 +256,76 @@ impl RemoteFetchTimesEngine {
 
         let canonical_key = canonical_repository_storage_key(repository);
 
-        if is_windows_local_location(repository)
-            && let Some(all) = persistence.nested_double_dictionary(Self::KEY)
-        {
-            let mut legacy_entries: Vec<(String, Vec<String>)> = Vec::new();
-            let mut merged_remotes: BTreeMap<String, f64> = BTreeMap::new();
-            merged_remotes.insert(remote.to_owned(), at_unix_secs);
+        let has_legacy_outers = is_windows_local_location(repository)
+            && persistence
+                .nested_double_dictionary(Self::KEY)
+                .is_some_and(|all| {
+                    all.keys().any(|outer_key| {
+                        outer_key != &canonical_key
+                            && matches_canonical_windows_storage_key(outer_key, &canonical_key)
+                    })
+                });
 
-            for (outer_key, inner_map) in all {
-                if outer_key != canonical_key
-                    && matches_canonical_windows_storage_key(&outer_key, &canonical_key)
-                {
-                    let mut inner_keys: Vec<String> = inner_map.keys().cloned().collect();
-                    inner_keys.sort();
+        if has_legacy_outers {
+            let mut callback_invoked = false;
 
-                    for (legacy_remote, ts) in inner_map {
-                        if ts.is_finite() {
-                            merged_remotes
-                                .entry(legacy_remote)
-                                .and_modify(|current| *current = current.max(ts))
-                                .or_insert(ts);
-                        }
-                    }
+            let status = persistence.update_nested_double_dictionary_with_status(
+                Self::KEY,
+                true,
+                &mut |mut current| {
+                    callback_invoked = true;
 
-                    legacy_entries.push((outer_key, inner_keys));
-                }
-            }
+                    let legacy_outers: Vec<String> = current
+                        .keys()
+                        .filter(|outer_key| {
+                            outer_key.as_str() != canonical_key.as_str()
+                                && matches_canonical_windows_storage_key(outer_key, &canonical_key)
+                        })
+                        .cloned()
+                        .collect();
 
-            if !legacy_entries.is_empty() {
-                legacy_entries.sort_by(|left, right| left.0.cmp(&right.0));
+                    let previous_canonical = current.get(&canonical_key).cloned();
+                    let mut merged_inner: HashMap<String, f64> = previous_canonical
+                        .as_ref()
+                        .map(|inner| {
+                            inner
+                                .iter()
+                                .filter(|(_, value)| value.is_finite())
+                                .map(|(name, value)| (name.clone(), *value))
+                                .collect()
+                        })
+                        .unwrap_or_default();
 
-                // 先将本次记录与旧键上的其他远端单调合入规范键，再逐一清理旧键。
-                for (remote_name, ts) in merged_remotes {
-                    persistence.set_monotonic_max_nested_double_dictionary_entry(
-                        Self::KEY,
-                        &canonical_key,
-                        &remote_name,
-                        ts,
-                    );
-                }
-
-                let mut empty_legacy_outers: Vec<String> = Vec::new();
-
-                for (legacy_outer, inner_keys) in legacy_entries {
-                    if inner_keys.is_empty() {
-                        empty_legacy_outers.push(legacy_outer);
-                        continue;
-                    }
-
-                    for inner_key in inner_keys {
-                        persistence.set_nested_double_dictionary_entry(
-                            Self::KEY,
-                            &legacy_outer,
-                            &inner_key,
-                            None,
-                        );
-                    }
-                }
-
-                if !empty_legacy_outers.is_empty() {
-                    persistence.update_nested_double_dictionary(Self::KEY, &mut |mut current| {
-                        let mut changed = false;
-
-                        for empty_outer in &empty_legacy_outers {
-                            if current.get(empty_outer).is_some_and(HashMap::is_empty) {
-                                current.remove(empty_outer);
-                                changed = true;
+                    for legacy_outer in &legacy_outers {
+                        if let Some(legacy_inner) = current.remove(legacy_outer) {
+                            for (legacy_remote, ts) in legacy_inner {
+                                if ts.is_finite() {
+                                    merged_inner
+                                        .entry(legacy_remote)
+                                        .and_modify(|existing| *existing = existing.max(ts))
+                                        .or_insert(ts);
+                                }
                             }
                         }
+                    }
 
-                        changed.then_some(current)
-                    });
-                }
+                    merged_inner
+                        .entry(remote.to_owned())
+                        .and_modify(|existing| *existing = existing.max(at_unix_secs))
+                        .or_insert(at_unix_secs);
 
+                    let canonical_unchanged = previous_canonical.as_ref() == Some(&merged_inner);
+
+                    if legacy_outers.is_empty() && canonical_unchanged {
+                        return None;
+                    }
+
+                    current.insert(canonical_key.clone(), merged_inner);
+                    Some(current)
+                },
+            );
+
+            if callback_invoked || status == DictionaryUpdateStatus::Protected {
                 return;
             }
         }
@@ -345,7 +358,13 @@ impl RemoteFetchTimesEngine {
             .nested_double_dictionary(Self::KEY)
             .and_then(|mut all| {
                 if !is_windows_local {
-                    return all.remove(&canonical_key);
+                    let filtered: HashMap<String, f64> = all
+                        .remove(&canonical_key)?
+                        .into_iter()
+                        .filter(|(_, ts)| ts.is_finite())
+                        .collect();
+
+                    return (!filtered.is_empty()).then_some(filtered);
                 }
 
                 let mut merged: HashMap<String, f64> = HashMap::new();

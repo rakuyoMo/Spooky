@@ -196,7 +196,7 @@ pub(crate) trait RemoteMarkerBackend: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// 在单个串行通道内顺序执行“远端写标记 → 本机无软链探查 → 远端未取消清理”，杜绝删先于写的竞态残留。
+    /// 在单个串行通道内顺序执行 “远端写标记 → 本机无软链探查 → 远端未取消清理”，杜绝删先于写的竞态残留。
     fn probe_marker_serialized<'a>(
         self: Arc<Self>,
         remote_marker_path: String,
@@ -239,7 +239,7 @@ pub(crate) trait RemoteMarkerBackend: Send + Sync + 'static {
                     }
 
                     Err(err) => {
-                        // 写入在只读/权限不足前失败时通常未创建文件，其余中途取消或不确定错误仍顺序尝试清理。
+                        // 写入在只读 / 权限不足前失败时通常未创建文件，其余中途取消或不确定错误仍顺序尝试清理。
                         if is_readonly_or_permission_error_text(&err) {
                             return MarkerProbeOutcome::ReadOnlyOrPermissionDenied;
                         }
@@ -543,6 +543,104 @@ impl WindowsMountAdapter {
     pub(crate) fn with_sshfs_readiness_probe(mut self, probe: sshfs::SshfsReadinessProbe) -> Self {
         self.sshfs_readiness_probe = Some(probe);
         self
+    }
+
+    /// 使用给定远端标记读写后端在已挂载网络卷中查找并核验远端仓库或工作树目录。
+    pub(crate) async fn locate_mounted_with_backend(
+        &self,
+        host: &str,
+        remote_path: &str,
+        backend: Arc<dyn RemoteMarkerBackend>,
+        cancel: CancelToken,
+    ) -> Option<RemoteMount> {
+        if cancel.is_cancelled() {
+            return None;
+        }
+
+        let normalized_remote = normalize_posix_absolute_path(remote_path)?;
+        let components: Vec<&str> = normalized_remote
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+
+        if !components
+            .iter()
+            .all(|segment| is_safe_windows_relative_segment(segment))
+        {
+            return None;
+        }
+
+        let roots = self.matching_volume_roots(host, cancel.clone()).await;
+
+        if roots.is_empty() || cancel.is_cancelled() {
+            return None;
+        }
+
+        // 惰性缓存远端 `absolute_git_dir`：仅在命中至少一个存在 `.git` 或裸仓结构的候选本机目录后才发起一次查询。
+        let mut cached_remote_git_dir: Option<Option<String>> = None;
+
+        // 从远端路径最长前缀（含共享直接指向目标仓库根目录）向短前缀依次匹配候选卷根。
+        for prefix_len in (0..=components.len()).rev() {
+            if cancel.is_cancelled() {
+                return None;
+            }
+
+            let prefix = if prefix_len == 0 {
+                "/".to_owned()
+            } else {
+                format!("/{}", components[..prefix_len].join("/"))
+            };
+
+            for root in &roots {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+
+                let candidate_mount = RemoteMount::new(prefix.clone(), root.clone());
+
+                let Some(local_dir) = candidate_mount.local_path_for(&normalized_remote) else {
+                    continue;
+                };
+
+                let Some(local_git_dir) =
+                    resolve_local_git_directory_async(&local_dir, &candidate_mount, cancel.clone())
+                        .await
+                else {
+                    continue;
+                };
+
+                let remote_git_dir = match &cached_remote_git_dir {
+                    Some(Some(path)) => path.clone(),
+                    Some(None) => return None,
+
+                    None => {
+                        let resolved = backend
+                            .resolve_remote_git_dir(&normalized_remote, cancel.clone())
+                            .await;
+
+                        cached_remote_git_dir = Some(resolved.clone());
+
+                        match resolved {
+                            Some(path) => path,
+                            None => return None,
+                        }
+                    }
+                };
+
+                if verify_mount_marker(
+                    &remote_git_dir,
+                    &local_git_dir,
+                    Arc::clone(&backend),
+                    cancel.clone(),
+                )
+                .await
+                {
+                    return Some(RemoteMount::new(normalized_remote, local_dir));
+                }
+            }
+        }
+
+        None
     }
 
     /// 解析当前生效的 `sshfs` 可执行文件路径。
@@ -924,22 +1022,49 @@ impl WindowsMountAdapter {
         cancel: CancelToken,
     ) -> Result<Vec<String>, LocalLocationFailureReason> {
         if let Some(mounter) = &self.smb_mounter {
-            return mounter
-                .enumerate_server_shares(hostname, allows_interaction, cancel)
-                .await;
+            let mounter = Arc::clone(mounter);
+            let host_owned = hostname.to_owned();
+            let task_cancel = cancel.clone();
+
+            let enum_task = tokio::spawn(async move {
+                mounter
+                    .enumerate_server_shares(&host_owned, allows_interaction, task_cancel)
+                    .await
+            });
+
+            return tokio::select! {
+                biased;
+
+                () = cancel.cancelled() => Err(smb_cancelled_error()),
+
+                joined = enum_task => match joined {
+                    Ok(result) => {
+                        if cancel.is_cancelled() {
+                            Err(smb_cancelled_error())
+                        } else {
+                            result
+                        }
+                    }
+
+                    Err(err) => Err(LocalLocationFailureReason::Smb {
+                        status: -1,
+                        description: format!("SMB share enumeration worker failed: {err}"),
+                    }),
+                },
+            };
         }
 
         #[cfg(windows)]
         {
             let unc_host = encode_unc_host(hostname);
+            let task_cancel = cancel.clone();
 
             let enum_task = tokio::task::spawn_blocking(move || {
-                win32::enumerate_server_disk_shares(&unc_host, allows_interaction).map_err(|code| {
-                    LocalLocationFailureReason::Smb {
+                win32::enumerate_server_disk_shares(&unc_host, allows_interaction, &task_cancel)
+                    .map_err(|code| LocalLocationFailureReason::Smb {
                         status: i32::try_from(code).unwrap_or(i32::MAX),
                         description: win32::format_win32_error(code),
-                    }
-                })
+                    })
             });
 
             tokio::select! {
@@ -963,104 +1088,6 @@ impl WindowsMountAdapter {
             let _ = (hostname, allows_interaction, cancel);
             Ok(Vec::new())
         }
-    }
-
-    /// 使用给定远端标记读写后端在已挂载网络卷中查找并核验远端仓库或工作树目录。
-    pub(crate) async fn locate_mounted_with_backend(
-        &self,
-        host: &str,
-        remote_path: &str,
-        backend: Arc<dyn RemoteMarkerBackend>,
-        cancel: CancelToken,
-    ) -> Option<RemoteMount> {
-        if cancel.is_cancelled() {
-            return None;
-        }
-
-        let normalized_remote = normalize_posix_absolute_path(remote_path)?;
-        let components: Vec<&str> = normalized_remote
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect();
-
-        if !components
-            .iter()
-            .all(|segment| is_safe_windows_relative_segment(segment))
-        {
-            return None;
-        }
-
-        let roots = self.matching_volume_roots(host, cancel.clone()).await;
-
-        if roots.is_empty() || cancel.is_cancelled() {
-            return None;
-        }
-
-        // 惰性缓存远端 `absolute_git_dir`：仅在命中至少一个存在 `.git` 或裸仓结构的候选本机目录后才发起一次查询。
-        let mut cached_remote_git_dir: Option<Option<String>> = None;
-
-        // 从远端路径最长前缀（含共享直接指向目标仓库根目录）向短前缀依次匹配候选卷根。
-        for prefix_len in (0..=components.len()).rev() {
-            if cancel.is_cancelled() {
-                return None;
-            }
-
-            let prefix = if prefix_len == 0 {
-                "/".to_owned()
-            } else {
-                format!("/{}", components[..prefix_len].join("/"))
-            };
-
-            for root in &roots {
-                if cancel.is_cancelled() {
-                    return None;
-                }
-
-                let candidate_mount = RemoteMount::new(prefix.clone(), root.clone());
-
-                let Some(local_dir) = candidate_mount.local_path_for(&normalized_remote) else {
-                    continue;
-                };
-
-                let Some(local_git_dir) =
-                    resolve_local_git_directory_async(&local_dir, &candidate_mount, cancel.clone())
-                        .await
-                else {
-                    continue;
-                };
-
-                let remote_git_dir = match &cached_remote_git_dir {
-                    Some(Some(path)) => path.clone(),
-                    Some(None) => return None,
-
-                    None => {
-                        let resolved = backend
-                            .resolve_remote_git_dir(&normalized_remote, cancel.clone())
-                            .await;
-
-                        cached_remote_git_dir = Some(resolved.clone());
-
-                        match resolved {
-                            Some(path) => path,
-                            None => return None,
-                        }
-                    }
-                };
-
-                if verify_mount_marker(
-                    &remote_git_dir,
-                    &local_git_dir,
-                    Arc::clone(&backend),
-                    cancel.clone(),
-                )
-                .await
-                {
-                    return Some(RemoteMount::new(normalized_remote, local_dir));
-                }
-            }
-        }
-
-        None
     }
 
     /// 检查目标 UNC 共享在本次挂载调用前是否已处于连接状态。
@@ -1295,6 +1322,10 @@ impl MountPort for WindowsMountAdapter {
             let discovered_shares = self
                 .enumerate_smb_server_shares(&hostname, allows_interaction, cancel.clone())
                 .await?;
+
+            if cancel.is_cancelled() {
+                return Err(smb_cancelled_error());
+            }
 
             if discovered_shares.is_empty() {
                 return Err(LocalLocationFailureReason::NotInShare);
@@ -1553,6 +1584,84 @@ pub(crate) fn probe_volume_root(folder: &Path) -> bool {
     {
         std::fs::metadata(folder).is_ok_and(|meta| meta.is_dir())
             && is_windows_volume_root_syntax(&folder.to_string_lossy())
+    }
+}
+
+/// 尝试打开服务器共享枚举句柄：首次未就绪时建立服务器会话并复检取消令牌，
+/// 若中途取消且本次新建了会话（`NO_ERROR`）则立即回滚断开并提前退出，避免残留冲突凭据会话与多余二次枚举。
+#[cfg(any(windows, test))]
+pub(crate) fn open_server_share_enum_with_cancel<H, FOpen, FConnect, FCancel>(
+    cancel: &CancelToken,
+    mut open_enum: FOpen,
+    mut connect_session: FConnect,
+    mut cancel_session: FCancel,
+) -> Result<(H, bool), u32>
+where
+    FOpen: FnMut() -> Result<H, u32>,
+    FConnect: FnMut() -> u32,
+    FCancel: FnMut(),
+{
+    if cancel.is_cancelled() {
+        return Err(WIN32_ERROR_CANCELLED);
+    }
+
+    if let Ok(handle) = open_enum() {
+        if cancel.is_cancelled() {
+            drop(handle);
+            return Err(WIN32_ERROR_CANCELLED);
+        }
+
+        return Ok((handle, false));
+    }
+
+    if cancel.is_cancelled() {
+        return Err(WIN32_ERROR_CANCELLED);
+    }
+
+    let connect_status = connect_session();
+    let created_session = connect_status == WIN32_NO_ERROR;
+
+    if cancel.is_cancelled() {
+        if created_session {
+            cancel_session();
+        }
+
+        return Err(WIN32_ERROR_CANCELLED);
+    }
+
+    if !created_session
+        && connect_status != WIN32_ERROR_ALREADY_ASSIGNED
+        && connect_status != WIN32_ERROR_DEVICE_ALREADY_REMEMBERED
+    {
+        return Err(connect_status);
+    }
+
+    match open_enum() {
+        Ok(handle) => {
+            if cancel.is_cancelled() {
+                drop(handle);
+
+                if created_session {
+                    cancel_session();
+                }
+
+                return Err(WIN32_ERROR_CANCELLED);
+            }
+
+            Ok((handle, created_session))
+        }
+
+        Err(open_status) => {
+            if cancel.is_cancelled() {
+                if created_session {
+                    cancel_session();
+                }
+
+                return Err(WIN32_ERROR_CANCELLED);
+            }
+
+            Err(open_status)
+        }
     }
 }
 
@@ -2259,7 +2368,7 @@ fn normalize_posix_absolute_path(path: &str) -> Option<String> {
     }
 }
 
-/// 校验单个远端相对路径段是否可安全用于 Windows 本机挂载路径（拒绝 `\`、`:`、`\0`、控制字符与尾随空格/点号）。
+/// 校验单个远端相对路径段是否可安全用于 Windows 本机挂载路径（拒绝 `\`、`:`、`\0`、控制字符与尾随空格 / 点号）。
 fn is_safe_windows_relative_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."

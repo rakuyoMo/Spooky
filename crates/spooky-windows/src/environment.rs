@@ -703,6 +703,99 @@ pub fn is_network_connectivity_satisfied(
     is_connected.unwrap_or(true)
 }
 
+/// 展开字符串中形如 `%VAR%` 的 Windows 环境变量引用（未定义的变量保持原样）。
+pub fn expand_windows_env_vars_with<F>(input: &str, mut lookup: F) -> String
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    if !input.contains('%') {
+        return input.to_owned();
+    }
+
+    let mut output = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(open_index) = rest.find('%') {
+        output.push_str(&rest[..open_index]);
+        let after_open = &rest[open_index + 1..];
+
+        let Some(close_index) = after_open.find('%') else {
+            output.push('%');
+            output.push_str(after_open);
+            return output;
+        };
+
+        let var_name = &after_open[..close_index];
+
+        if !var_name.is_empty()
+            && let Some(value) = lookup(var_name)
+        {
+            output.push_str(&value);
+        } else {
+            output.push('%');
+            output.push_str(var_name);
+            output.push('%');
+        }
+
+        rest = &after_open[close_index + 1..];
+    }
+
+    output.push_str(rest);
+    output
+}
+
+/// 线程局部 COM 初始化 RAII 守卫，妥善处理 `RPC_E_CHANGED_MODE` 并防止跨线程移动。
+#[cfg(windows)]
+pub(crate) struct ComGuard {
+    /// 仅当本次调用实际递增了线程 COM 引用计数时才在析构时调用 `CoUninitialize`。
+    should_uninitialize: bool,
+
+    /// 阻止守卫跨线程移动，保证 `CoUninitialize` 与 `CoInitializeEx` 位于同一线程。
+    _not_send: std::marker::PhantomData<*mut ()>,
+}
+
+#[cfg(windows)]
+impl ComGuard {
+    /// 以指定线程模型初始化 COM；若当前线程已用其他模型初始化（`RPC_E_CHANGED_MODE`），继续复用且不反初始化。
+    pub(crate) fn initialize(
+        coinit: windows::Win32::System::Com::COINIT,
+    ) -> Result<Self, windows_core::HRESULT> {
+        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+        use windows::Win32::System::Com::CoInitializeEx;
+
+        ensure_process_mta_pinned();
+
+        let hr = unsafe { CoInitializeEx(None, coinit) };
+
+        if hr.is_ok() {
+            return Ok(Self {
+                should_uninitialize: true,
+                _not_send: std::marker::PhantomData,
+            });
+        }
+
+        if hr == RPC_E_CHANGED_MODE {
+            return Ok(Self {
+                should_uninitialize: false,
+                _not_send: std::marker::PhantomData,
+            });
+        }
+
+        Err(hr)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.should_uninitialize {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
 /// 判断给定路径或目录条目是否为合法的宿主机绝对路径，拦截相对路径以防止工作区目录二进制劫持。
 ///
 /// 接受 Windows 盘符根路径（`C:\...` / `C:/...`）、UNC 路径（`\\server\share...` / `//server/share...`）
@@ -801,47 +894,6 @@ where
     matches
 }
 
-/// 展开字符串中形如 `%VAR%` 的 Windows 环境变量引用（未定义的变量保持原样）。
-pub fn expand_windows_env_vars_with<F>(input: &str, mut lookup: F) -> String
-where
-    F: FnMut(&str) -> Option<String>,
-{
-    if !input.contains('%') {
-        return input.to_owned();
-    }
-
-    let mut output = String::with_capacity(input.len());
-    let mut rest = input;
-
-    while let Some(open_index) = rest.find('%') {
-        output.push_str(&rest[..open_index]);
-        let after_open = &rest[open_index + 1..];
-
-        let Some(close_index) = after_open.find('%') else {
-            output.push('%');
-            output.push_str(after_open);
-            return output;
-        };
-
-        let var_name = &after_open[..close_index];
-
-        if !var_name.is_empty()
-            && let Some(value) = lookup(var_name)
-        {
-            output.push_str(&value);
-        } else {
-            output.push('%');
-            output.push_str(var_name);
-            output.push('%');
-        }
-
-        rest = &after_open[close_index + 1..];
-    }
-
-    output.push_str(rest);
-    output
-}
-
 /// 从当前进程环境变量中大小写不敏感地读取指定变量值。
 pub(crate) fn read_process_env_case_insensitive(name: &str) -> Option<String> {
     if let Ok(exact) = std::env::var(name) {
@@ -851,6 +903,198 @@ pub(crate) fn read_process_env_case_insensitive(name: &str) -> Option<String> {
     std::env::vars()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))
         .map(|(_, value)| value)
+}
+
+/// 将 UTF-8 字符串编码为以 NUL 结尾的 UTF-16LE 缓冲区；若原串含内嵌 NUL 则拒绝返回 `None`。
+#[cfg(windows)]
+pub(crate) fn to_wide_null(text: &str) -> Option<Vec<u16>> {
+    if text.contains('\0') {
+        return None;
+    }
+
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    Some(wide)
+}
+
+/// 进程级固定一次 MTA 引用计数（`CoIncrementMTAUsage`），防止短生命周期线程执行 `CoUninitialize`
+/// 将进程级 MTA 计数归零并提前卸载 `npmproxy.dll` / `wpnapps.dll`，避免后台线程池回调触发访问违例。
+#[cfg(windows)]
+pub(crate) fn ensure_process_mta_pinned() {
+    use std::sync::OnceLock;
+
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
+
+    static PINNED_MTA_COOKIE: OnceLock<isize> = OnceLock::new();
+
+    let _ = PINNED_MTA_COOKIE.get_or_init(|| {
+        // SAFETY: `CoIncrementMTAUsage` 线程安全，返回的 cookie 保留至进程结束而不调用 `CoDecrementMTAUsage`。
+        unsafe { CoIncrementMTAUsage() }
+            .map(|cookie| cookie.0 as isize)
+            .unwrap_or(0)
+    });
+}
+
+/// 读取指定 Windows 注册表项中的字符串值（支持 `REG_SZ` 与自动环境变量展开的 `REG_EXPAND_SZ`）。
+#[cfg(windows)]
+pub(crate) fn read_registry_string(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value_name: Option<&str>,
+    extra_flags: u32,
+) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    let wide_subkey = to_wide_null(subkey)?;
+    let wide_value = match value_name {
+        Some(name) => Some(to_wide_null(name)?),
+        None => None,
+    };
+
+    let mut raw_key: HKEY = std::ptr::null_mut();
+
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            root,
+            wide_subkey.as_ptr(),
+            0,
+            KEY_READ | extra_flags,
+            &raw mut raw_key,
+        )
+    };
+
+    if open_status != ERROR_SUCCESS || raw_key.is_null() {
+        return None;
+    }
+
+    let key_guard = RegistryKeyGuard { handle: raw_key };
+    let value_ptr = wide_value
+        .as_ref()
+        .map_or(std::ptr::null(), |buf| buf.as_ptr());
+
+    let mut value_type: u32 = 0;
+    let mut byte_len: u32 = 0;
+
+    // 首次查询获取类型与所需字节长度。
+    let size_status = unsafe {
+        RegQueryValueExW(
+            key_guard.handle,
+            value_ptr,
+            std::ptr::null(),
+            &raw mut value_type,
+            std::ptr::null_mut(),
+            &raw mut byte_len,
+        )
+    };
+
+    if size_status != ERROR_SUCCESS
+        || byte_len == 0
+        || (value_type != REG_SZ && value_type != REG_EXPAND_SZ)
+    {
+        return None;
+    }
+
+    let word_len = (byte_len as usize).div_ceil(std::mem::size_of::<u16>());
+    let mut buffer = vec![0u16; word_len];
+    let mut actual_bytes = u32::try_from(buffer.len() * std::mem::size_of::<u16>()).ok()?;
+
+    let read_status = unsafe {
+        RegQueryValueExW(
+            key_guard.handle,
+            value_ptr,
+            std::ptr::null(),
+            &raw mut value_type,
+            buffer.as_mut_ptr().cast::<u8>(),
+            &raw mut actual_bytes,
+        )
+    };
+
+    if read_status != ERROR_SUCCESS || (value_type != REG_SZ && value_type != REG_EXPAND_SZ) {
+        return None;
+    }
+
+    let valid_words = (actual_bytes as usize) / std::mem::size_of::<u16>();
+    let slice = &buffer[..valid_words.min(buffer.len())];
+    let nul_pos = slice
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(slice.len());
+    let decoded = String::from_utf16_lossy(&slice[..nul_pos]);
+
+    if decoded.is_empty() {
+        return None;
+    }
+
+    if value_type == REG_EXPAND_SZ {
+        return Some(expand_windows_env_vars_with(
+            &decoded,
+            read_process_env_case_insensitive,
+        ));
+    }
+
+    Some(decoded)
+}
+
+/// 从 `HKLM`（64 位与 32 位视图）和 `HKCU` 的 `Software\GitForWindows` 读取全部 `InstallPath`。
+#[cfg(windows)]
+pub(crate) fn read_git_for_windows_install_paths() -> Vec<String> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    };
+
+    let probes = [
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        (HKEY_CURRENT_USER, 0),
+    ];
+
+    let mut results = Vec::new();
+    let mut seen = HashSet::new();
+
+    for (root, view_flag) in probes {
+        if let Some(path) = read_registry_string(
+            root,
+            r"Software\GitForWindows",
+            Some("InstallPath"),
+            view_flag,
+        ) && is_absolute_host_path(&path)
+        {
+            push_unique_path(&mut results, &mut seen, path);
+        }
+    }
+
+    results
+}
+
+/// 从 Windows 注册表 `App Paths` 查询指定可执行文件名的已登记绝对路径（优先当前用户，再查本机 64 / 32 位视图）。
+#[cfg(windows)]
+pub(crate) fn read_app_path_registry(executable_name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    };
+
+    let subkey = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{executable_name}");
+
+    let probes = [
+        (HKEY_CURRENT_USER, 0),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+    ];
+
+    for (root, view_flag) in probes {
+        if let Some(raw) = read_registry_string(root, &subkey, None, view_flag) {
+            let trimmed = strip_wrapping_quotes(raw.trim());
+
+            if is_absolute_host_path(trimmed) {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+
+    None
 }
 
 /// 从哈希表中大小写不敏感地读取非空环境变量值（优先精确匹配键名，其次按字典序稳定选取）。
@@ -1097,88 +1341,6 @@ fn named_pipe_exists(pipe_path: &str) -> bool {
     Path::new(pipe_path).exists()
 }
 
-/// 将 UTF-8 字符串编码为以 NUL 结尾的 UTF-16LE 缓冲区；若原串含内嵌 NUL 则拒绝返回 `None`。
-#[cfg(windows)]
-pub(crate) fn to_wide_null(text: &str) -> Option<Vec<u16>> {
-    if text.contains('\0') {
-        return None;
-    }
-
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
-    wide.push(0);
-    Some(wide)
-}
-
-/// 进程级固定一次 MTA 引用计数（`CoIncrementMTAUsage`），防止短生命周期线程执行 `CoUninitialize`
-/// 将进程级 MTA 计数归零并提前卸载 `npmproxy.dll` / `wpnapps.dll`，避免后台线程池回调触发访问违例。
-#[cfg(windows)]
-pub(crate) fn ensure_process_mta_pinned() {
-    use std::sync::OnceLock;
-
-    use windows::Win32::System::Com::CoIncrementMTAUsage;
-
-    static PINNED_MTA_COOKIE: OnceLock<isize> = OnceLock::new();
-
-    let _ = PINNED_MTA_COOKIE.get_or_init(|| {
-        // SAFETY: `CoIncrementMTAUsage` 线程安全，返回的 cookie 保留至进程结束而不调用 `CoDecrementMTAUsage`。
-        unsafe { CoIncrementMTAUsage() }
-            .map(|cookie| cookie.0 as isize)
-            .unwrap_or(0)
-    });
-}
-
-/// 线程局部 COM 初始化 RAII 守卫，妥善处理 `RPC_E_CHANGED_MODE` 并防止跨线程移动。
-#[cfg(windows)]
-pub(crate) struct ComGuard {
-    /// 仅当本次调用实际递增了线程 COM 引用计数时才在析构时调用 `CoUninitialize`。
-    should_uninitialize: bool,
-
-    /// 阻止守卫跨线程移动，保证 `CoUninitialize` 与 `CoInitializeEx` 位于同一线程。
-    _not_send: std::marker::PhantomData<*mut ()>,
-}
-
-#[cfg(windows)]
-impl ComGuard {
-    /// 以指定线程模型初始化 COM；若当前线程已用其他模型初始化（`RPC_E_CHANGED_MODE`），继续复用且不反初始化。
-    pub(crate) fn initialize(
-        coinit: windows::Win32::System::Com::COINIT,
-    ) -> Result<Self, windows_core::HRESULT> {
-        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
-        use windows::Win32::System::Com::CoInitializeEx;
-
-        ensure_process_mta_pinned();
-
-        let hr = unsafe { CoInitializeEx(None, coinit) };
-
-        if hr.is_ok() {
-            return Ok(Self {
-                should_uninitialize: true,
-                _not_send: std::marker::PhantomData,
-            });
-        }
-
-        if hr == RPC_E_CHANGED_MODE {
-            return Ok(Self {
-                should_uninitialize: false,
-                _not_send: std::marker::PhantomData,
-            });
-        }
-
-        Err(hr)
-    }
-}
-
-#[cfg(windows)]
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.should_uninitialize {
-            unsafe {
-                windows::Win32::System::Com::CoUninitialize();
-            }
-        }
-    }
-}
-
 /// RAII 封装 Windows 注册表键句柄，离开作用域时自动调用 `RegCloseKey`。
 #[cfg(windows)]
 struct RegistryKeyGuard {
@@ -1193,168 +1355,6 @@ impl Drop for RegistryKeyGuard {
             windows_sys::Win32::System::Registry::RegCloseKey(self.handle);
         }
     }
-}
-
-/// 读取指定 Windows 注册表项中的字符串值（支持 `REG_SZ` 与自动环境变量展开的 `REG_EXPAND_SZ`）。
-#[cfg(windows)]
-pub(crate) fn read_registry_string(
-    root: windows_sys::Win32::System::Registry::HKEY,
-    subkey: &str,
-    value_name: Option<&str>,
-    extra_flags: u32,
-) -> Option<String> {
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{
-        HKEY, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegOpenKeyExW, RegQueryValueExW,
-    };
-
-    let wide_subkey = to_wide_null(subkey)?;
-    let wide_value = match value_name {
-        Some(name) => Some(to_wide_null(name)?),
-        None => None,
-    };
-
-    let mut raw_key: HKEY = std::ptr::null_mut();
-
-    let open_status = unsafe {
-        RegOpenKeyExW(
-            root,
-            wide_subkey.as_ptr(),
-            0,
-            KEY_READ | extra_flags,
-            &raw mut raw_key,
-        )
-    };
-
-    if open_status != ERROR_SUCCESS || raw_key.is_null() {
-        return None;
-    }
-
-    let key_guard = RegistryKeyGuard { handle: raw_key };
-    let value_ptr = wide_value
-        .as_ref()
-        .map_or(std::ptr::null(), |buf| buf.as_ptr());
-
-    let mut value_type: u32 = 0;
-    let mut byte_len: u32 = 0;
-
-    // 首次查询获取类型与所需字节长度。
-    let size_status = unsafe {
-        RegQueryValueExW(
-            key_guard.handle,
-            value_ptr,
-            std::ptr::null(),
-            &raw mut value_type,
-            std::ptr::null_mut(),
-            &raw mut byte_len,
-        )
-    };
-
-    if size_status != ERROR_SUCCESS
-        || byte_len == 0
-        || (value_type != REG_SZ && value_type != REG_EXPAND_SZ)
-    {
-        return None;
-    }
-
-    let word_len = (byte_len as usize).div_ceil(std::mem::size_of::<u16>());
-    let mut buffer = vec![0u16; word_len];
-    let mut actual_bytes = u32::try_from(buffer.len() * std::mem::size_of::<u16>()).ok()?;
-
-    let read_status = unsafe {
-        RegQueryValueExW(
-            key_guard.handle,
-            value_ptr,
-            std::ptr::null(),
-            &raw mut value_type,
-            buffer.as_mut_ptr().cast::<u8>(),
-            &raw mut actual_bytes,
-        )
-    };
-
-    if read_status != ERROR_SUCCESS || (value_type != REG_SZ && value_type != REG_EXPAND_SZ) {
-        return None;
-    }
-
-    let valid_words = (actual_bytes as usize) / std::mem::size_of::<u16>();
-    let slice = &buffer[..valid_words.min(buffer.len())];
-    let nul_pos = slice
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(slice.len());
-    let decoded = String::from_utf16_lossy(&slice[..nul_pos]);
-
-    if decoded.is_empty() {
-        return None;
-    }
-
-    if value_type == REG_EXPAND_SZ {
-        return Some(expand_windows_env_vars_with(
-            &decoded,
-            read_process_env_case_insensitive,
-        ));
-    }
-
-    Some(decoded)
-}
-
-/// 从 `HKLM`（64 位与 32 位视图）和 `HKCU` 的 `Software\GitForWindows` 读取全部 `InstallPath`。
-#[cfg(windows)]
-pub(crate) fn read_git_for_windows_install_paths() -> Vec<String> {
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-    };
-
-    let probes = [
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
-        (HKEY_CURRENT_USER, 0),
-    ];
-
-    let mut results = Vec::new();
-    let mut seen = HashSet::new();
-
-    for (root, view_flag) in probes {
-        if let Some(path) = read_registry_string(
-            root,
-            r"Software\GitForWindows",
-            Some("InstallPath"),
-            view_flag,
-        ) && is_absolute_host_path(&path)
-        {
-            push_unique_path(&mut results, &mut seen, path);
-        }
-    }
-
-    results
-}
-
-/// 从 Windows 注册表 `App Paths` 查询指定可执行文件名的已登记绝对路径（优先当前用户，再查本机 64 / 32 位视图）。
-#[cfg(windows)]
-pub(crate) fn read_app_path_registry(executable_name: &str) -> Option<String> {
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-    };
-
-    let subkey = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{executable_name}");
-
-    let probes = [
-        (HKEY_CURRENT_USER, 0),
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
-    ];
-
-    for (root, view_flag) in probes {
-        if let Some(raw) = read_registry_string(root, &subkey, None, view_flag) {
-            let trimmed = strip_wrapping_quotes(raw.trim());
-
-            if is_absolute_host_path(trimmed) {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-
-    None
 }
 
 /// 通过 COM `INetworkListManager` 查询当前 Windows 宿主机是否具备可用网络连接；COM 不可用时安全返回 `true`。

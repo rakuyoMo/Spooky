@@ -1029,8 +1029,22 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], create_new: bool) -> std::io
 }
 
 /// 规范化 UNC 主体（不含前导 `\\`）：保留 `\\server\share` 共享根并在其下消解 `.` 与 `..`。
+///
+/// 若畸形主体首段为 `.` 或 `?` 且后接分隔符，分别转向设备命名空间或收敛逐字层，确保二次规范化严格幂等。
 fn normalize_unc_body(body: &str) -> String {
-    let mut iter = body
+    let trimmed = body.trim_start_matches(['/', '\\']);
+
+    if trimmed.len() >= 2 && matches!(trimmed.as_bytes()[1], b'/' | b'\\') {
+        if trimmed.as_bytes()[0] == b'.' {
+            return normalize_device_namespace_path(&trimmed[2..]);
+        }
+
+        if trimmed.as_bytes()[0] == b'?' {
+            return normalize_windows_path(&trimmed[2..]);
+        }
+    }
+
+    let mut iter = trimmed
         .split(['/', '\\'])
         .filter(|segment| !segment.is_empty());
 

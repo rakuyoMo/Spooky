@@ -3204,3 +3204,278 @@ fn volume_observer_filters_non_volume_events_and_preserves_worker_on_post_error(
     assert!(gone_slot.lock().unwrap().is_none());
     assert!(gone_shared.stopped.load(Ordering::Acquire));
 }
+
+#[tokio::test]
+async fn mount_smb_enumerate_shares_reports_cancelled_when_cancelled_mid_discovery() {
+    struct CancelledEnumMounter {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    impl SmbMounter for CancelledEnumMounter {
+        fn mount_smb_target<'a>(
+            &'a self,
+            _target: &'a ParsedSmbTarget,
+            _allows_interaction: bool,
+            _cancel: CancelToken,
+        ) -> PlatformFuture<'a, Result<(), LocalLocationFailureReason>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn enumerate_server_shares<'a>(
+            &'a self,
+            _server_host: &'a str,
+            _allows_interaction: bool,
+            _cancel: CancelToken,
+        ) -> PlatformFuture<'a, Result<Vec<String>, LocalLocationFailureReason>> {
+            let started = Arc::clone(&self.started);
+            let release = Arc::clone(&self.release);
+
+            Box::pin(async move {
+                started.notify_one();
+                release.notified().await;
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    let mut ssh_hostnames = HashMap::new();
+    ssh_hostnames.insert("prod".to_owned(), "prod.internal".to_owned());
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+
+    let adapter = Arc::new(
+        WindowsMountAdapter::new()
+            .with_host_resolver(Arc::new(MockHostResolver::new(
+                ssh_hostnames,
+                HashMap::new(),
+                Some(true),
+            )))
+            .with_smb_mounter(Arc::new(CancelledEnumMounter {
+                started: Arc::clone(&started),
+                release: Arc::clone(&release),
+            })),
+    );
+
+    let cancel = CancelToken::new();
+    let task_cancel = cancel.clone();
+    let task_adapter = Arc::clone(&adapter);
+
+    let task = tokio::spawn(async move {
+        task_adapter
+            .mount_smb("prod", None, true, task_cancel)
+            .await
+    });
+
+    started.notified().await;
+    cancel.cancel();
+    release.notify_one();
+
+    let result = task.await.expect("join mount_smb");
+
+    assert!(
+        matches!(
+            result,
+            Err(LocalLocationFailureReason::Smb { status: 1223, .. })
+        ),
+        "expected ERROR_CANCELLED (1223) when cancelled mid-enumeration, got: {result:?}"
+    );
+}
+
+#[test]
+fn open_server_share_enum_with_cancel_rolls_back_late_session_and_skips_second_open() {
+    // 1. 首次枚举失败后新建服务器会话期间被取消且迟到返回 `NO_ERROR`：必须立即回滚断开并跳过第二次枚举。
+    let cancel_after_new = CancelToken::new();
+    let mut open_calls = 0usize;
+    let mut cancel_calls = 0usize;
+
+    let res = open_server_share_enum_with_cancel(
+        &cancel_after_new,
+        || {
+            open_calls += 1;
+            Err::<usize, u32>(WIN32_ERROR_BAD_NET_NAME)
+        },
+        || {
+            cancel_after_new.cancel();
+            WIN32_NO_ERROR
+        },
+        || {
+            cancel_calls += 1;
+        },
+    );
+
+    assert_eq!(res, Err(WIN32_ERROR_CANCELLED));
+    assert_eq!(open_calls, 1);
+    assert_eq!(cancel_calls, 1);
+
+    // 2. 迟到返回 `ERROR_ALREADY_ASSIGNED`（沿用既有会话）时取消：绝不误断既有会话，同时跳过第二次枚举。
+    let cancel_after_existing = CancelToken::new();
+    let mut existing_open_calls = 0usize;
+    let mut existing_cancel_calls = 0usize;
+
+    let existing_res = open_server_share_enum_with_cancel(
+        &cancel_after_existing,
+        || {
+            existing_open_calls += 1;
+            Err::<usize, u32>(WIN32_ERROR_BAD_NET_NAME)
+        },
+        || {
+            cancel_after_existing.cancel();
+            WIN32_ERROR_ALREADY_ASSIGNED
+        },
+        || {
+            existing_cancel_calls += 1;
+        },
+    );
+
+    assert_eq!(existing_res, Err(WIN32_ERROR_CANCELLED));
+    assert_eq!(existing_open_calls, 1);
+    assert_eq!(existing_cancel_calls, 0);
+
+    // 3. 新建服务器会话成功后、第二次枚举期间被取消：必须丢弃枚举句柄并回滚本次新建的服务器会话。
+    let cancel_on_second_open = CancelToken::new();
+    let mut second_open_calls = 0usize;
+    let mut second_cancel_calls = 0usize;
+
+    let second_res = open_server_share_enum_with_cancel(
+        &cancel_on_second_open,
+        || {
+            second_open_calls += 1;
+
+            if second_open_calls == 1 {
+                Err(WIN32_ERROR_BAD_NET_NAME)
+            } else {
+                cancel_on_second_open.cancel();
+                Ok(42usize)
+            }
+        },
+        || WIN32_NO_ERROR,
+        || {
+            second_cancel_calls += 1;
+        },
+    );
+
+    assert_eq!(second_res, Err(WIN32_ERROR_CANCELLED));
+    assert_eq!(second_open_calls, 2);
+    assert_eq!(second_cancel_calls, 1);
+
+    // 4. 正常路径：首次失败 → 建立会话返回 `NO_ERROR` → 第二次成功，返回 `(handle, true)` 且不回滚。
+    let ok_cancel = CancelToken::new();
+    let mut ok_open_calls = 0usize;
+    let mut ok_cancel_calls = 0usize;
+
+    let ok_res = open_server_share_enum_with_cancel(
+        &ok_cancel,
+        || {
+            ok_open_calls += 1;
+
+            if ok_open_calls == 1 {
+                Err(WIN32_ERROR_BAD_NET_NAME)
+            } else {
+                Ok(99usize)
+            }
+        },
+        || WIN32_NO_ERROR,
+        || {
+            ok_cancel_calls += 1;
+        },
+    );
+
+    assert_eq!(ok_res, Ok((99usize, true)));
+    assert_eq!(ok_open_calls, 2);
+    assert_eq!(ok_cancel_calls, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mount_sshfs_kills_foreground_process_on_future_drop_and_restores_empty_dir() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDirGuard::new("sshfs-kill-on-drop");
+    let mount_dir = temp.path().join("empty-mnt");
+    std::fs::create_dir_all(&mount_dir).expect("create empty mount dir");
+
+    let alive_fifo = temp.path().join("alive.fifo");
+    let hold_fifo = temp.path().join("hold.fifo");
+
+    for fifo in [&alive_fifo, &hold_fifo] {
+        let status = std::process::Command::new("mkfifo")
+            .arg(fifo)
+            .status()
+            .expect("create fifo");
+        assert!(status.success());
+    }
+
+    // 保持 `hold.fifo` 的读 / 写端打开，使脚本中的 `exec cat < hold.fifo` 永久阻塞直至被杀。
+    let hold_guard = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&hold_fifo)
+        .expect("open hold fifo rw");
+
+    let fake_sshfs = temp.path().join("sshfs-hang.sh");
+
+    std::fs::write(
+        &fake_sshfs,
+        format!(
+            "#!/bin/sh\nexec 3>'{}'\nprintf 'READY\\n' >&3\nexec cat < '{}'\n",
+            alive_fifo.display(),
+            hold_fifo.display(),
+        ),
+    )
+    .expect("write hanging sshfs script");
+
+    std::fs::set_permissions(&fake_sshfs, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod hanging sshfs script");
+
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+    let alive_fifo_reader = alive_fifo.clone();
+
+    // 阻塞读取 `alive.fifo`：收到 `READY` 表示前台进程已运行，后续 EOF 仅在进程被终止时触发。
+    let alive_eof = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&alive_fifo_reader).expect("open alive fifo for read");
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read READY line");
+        assert_eq!(line, "READY\n");
+        let _ = ready_tx.send(());
+
+        let mut drained = Vec::new();
+        reader
+            .read_to_end(&mut drained)
+            .expect("wait for process exit EOF");
+    });
+
+    let adapter = Arc::new(WindowsMountAdapter::new().with_sshfs_executable(Some(fake_sshfs)));
+    let task_adapter = Arc::clone(&adapter);
+    let task_mount_dir = mount_dir.clone();
+
+    let handle = tokio::spawn(async move {
+        task_adapter
+            .mount_sshfs(
+                "prod",
+                "/srv/repo",
+                &task_mount_dir,
+                false,
+                CancelToken::new(),
+            )
+            .await
+    });
+
+    // 等到前台 `sshfs` 进程确切启动并阻塞于 `cat` 后，直接中止 Future 验证 `kill_on_drop(true)` 生效。
+    ready_rx.await.expect("child process should report ready");
+    assert!(!mount_dir.exists());
+
+    handle.abort();
+    let _ = handle.await;
+
+    // `hold_guard` 仍保持打开，仅当 `Child::drop` 杀掉前台进程后 `alive.fifo` 才会立即收到 EOF。
+    alive_eof
+        .await
+        .expect("foreground sshfs child must exit when Future is dropped");
+
+    assert!(mount_dir.is_dir());
+    drop(hold_guard);
+}

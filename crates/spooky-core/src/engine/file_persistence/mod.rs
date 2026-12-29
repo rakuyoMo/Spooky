@@ -479,8 +479,14 @@ enum PendingCollectionOps {
     /// `DoubleDictionary` 单项更新，记录各子键的基准、目标值与单调最大值标记。
     DoubleDict(BTreeMap<String, PendingDoubleEntry>),
 
-    /// `NestedDoubleDictionary` 双层单项更新，按 `(outer_key, inner_key)` 记录基准、目标值与单调最大值标记。
-    NestedDoubleDict(NestedDoublePendingEntries),
+    /// `NestedDoubleDictionary` 双层单项更新与空外层键清理，按 `(outer_key, inner_key)` 记录基准、目标值与单调最大值标记。
+    NestedDoubleDict {
+        /// 内层子键增量表。
+        entries: NestedDoublePendingEntries,
+
+        /// 需要从磁盘字典中移除的空外层键集合（仅在磁盘对应外层键确为空映射时移除）。
+        remove_empty_outers: BTreeSet<String>,
+    },
 
     /// `NestedStringDictionary` 单项更新，记录各子键 `(旧值基准, 新值)`。
     NestedStringDict(NestedStringPendingEntries),

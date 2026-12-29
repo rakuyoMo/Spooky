@@ -470,11 +470,6 @@ pub fn validate_open_url(raw: &str) -> Result<Url, PlatformError> {
     Ok(parsed)
 }
 
-/// 判断字符是否禁止出现在交给系统外壳打开的 URL 中。
-fn is_disallowed_url_char(ch: char) -> bool {
-    ch.is_control() || ch.is_whitespace() || matches!(ch, '"' | '<' | '>' | '`' | '\\')
-}
-
 /// 按规范化后的父目录对路径分组并去重，使 Explorer 能在同一窗口中同时高亮选中同目录多个文件。
 ///
 /// 无父目录的根目录本身（`items` 为空）与该根目录下的直接子项分开建组，保证结果不依赖输入顺序且互不吞没。
@@ -791,6 +786,51 @@ pub fn normalize_windows_shell_path(path: &Path) -> PathBuf {
     PathBuf::from(normalize_windows_display_path(trimmed))
 }
 
+/// 从 Windows 系统剪贴板读取当前 `CF_UNICODETEXT` 文本（严格以 `GlobalSize` 为读取上界，防止非 NUL 结尾内存越界读）。
+#[cfg(windows)]
+pub fn read_clipboard_text() -> Result<Option<String>, PlatformError> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::DataExchange::GetClipboardData;
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize};
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+
+    let _clipboard = ClipboardGuard::open_with_retry()?;
+
+    let handle = unsafe { GetClipboardData(u32::from(CF_UNICODETEXT)) };
+
+    if handle.is_null() {
+        return Ok(None);
+    }
+
+    let locked = unsafe { GlobalLock(handle) };
+
+    if locked.is_null() {
+        let code = unsafe { GetLastError() } as i32;
+        return Err(PlatformError::System {
+            code: Some(code),
+            message: "failed to lock clipboard global memory".to_owned(),
+        });
+    }
+
+    let _lock_guard = GlobalLockGuard { handle };
+    let byte_size = unsafe { GlobalSize(handle) };
+    let max_units = byte_size / std::mem::size_of::<u16>();
+
+    if max_units == 0 {
+        return Ok(Some(String::new()));
+    }
+
+    // SAFETY: `locked` 已被 `GlobalLock` 锁定且由 `GlobalSize` 给出有效字节上限；
+    // 通过逐码元非对齐读取并在首个 NUL 立即停止，不访问分配块尾部可能未初始化的对齐填充字节。
+    let decoded = unsafe { decode_clipboard_utf16_ptr(locked.cast::<u8>(), max_units) };
+    Ok(Some(decoded))
+}
+
+/// 判断字符是否禁止出现在交给系统外壳打开的 URL 中。
+fn is_disallowed_url_char(ch: char) -> bool {
+    ch.is_control() || ch.is_whitespace() || matches!(ch, '"' | '<' | '>' | '`' | '\\')
+}
+
 /// 将输入路径转为适合交给 Windows Shell API（`SHParseDisplayName` / `ShellExecuteExW`）的标准绝对路径。
 fn resolve_shell_path(path: &Path) -> PathBuf {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -978,46 +1018,6 @@ fn launch_files_with_application(
         })?;
 
     Ok(())
-}
-
-/// 从 Windows 系统剪贴板读取当前 `CF_UNICODETEXT` 文本（严格以 `GlobalSize` 为读取上界，防止非 NUL 结尾内存越界读）。
-#[cfg(windows)]
-pub fn read_clipboard_text() -> Result<Option<String>, PlatformError> {
-    use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::System::DataExchange::GetClipboardData;
-    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize};
-    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
-
-    let _clipboard = ClipboardGuard::open_with_retry()?;
-
-    let handle = unsafe { GetClipboardData(u32::from(CF_UNICODETEXT)) };
-
-    if handle.is_null() {
-        return Ok(None);
-    }
-
-    let locked = unsafe { GlobalLock(handle) };
-
-    if locked.is_null() {
-        let code = unsafe { GetLastError() } as i32;
-        return Err(PlatformError::System {
-            code: Some(code),
-            message: "failed to lock clipboard global memory".to_owned(),
-        });
-    }
-
-    let _lock_guard = GlobalLockGuard { handle };
-    let byte_size = unsafe { GlobalSize(handle) };
-    let max_units = byte_size / std::mem::size_of::<u16>();
-
-    if max_units == 0 {
-        return Ok(Some(String::new()));
-    }
-
-    // SAFETY: `locked` 已被 `GlobalLock` 锁定且由 `GlobalSize` 给出有效字节上限；
-    // 通过逐码元非对齐读取并在首个 NUL 立即停止，不访问分配块尾部可能未初始化的对齐填充字节。
-    let decoded = unsafe { decode_clipboard_utf16_ptr(locked.cast::<u8>(), max_units) };
-    Ok(Some(decoded))
 }
 
 /// RAII 守卫：持有已打开的 Win32 剪贴板，离开作用域时无条件调用 `CloseClipboard`。
@@ -1336,14 +1336,15 @@ struct PidlGuard {
 
 #[cfg(windows)]
 impl PidlGuard {
-    /// 通过 `SHParseDisplayName` 将本机或超长路径转换为 Shell PIDL 对象。
+    /// 通过 `SHParseDisplayName` 将本机、超长或已挂载卷 GUID 路径转换为 Shell PIDL 对象。
     fn from_path(path: &Path) -> Result<Self, PlatformError> {
         use windows_sys::Win32::System::Com::CoTaskMemFree;
         use windows_sys::Win32::UI::Shell::SHParseDisplayName;
 
         use crate::environment::to_wide_null;
 
-        let path_text = path.to_string_lossy();
+        let resolved = resolve_explorer_path(path)?;
+        let path_text = resolved.to_string_lossy();
         let wide = to_wide_null(&path_text).ok_or_else(|| PlatformError::Unsupported {
             detail: "path contains interior NUL byte".to_owned(),
         })?;
@@ -1367,9 +1368,7 @@ impl PidlGuard {
                 }
             }
 
-            return Err(PlatformError::NotFound {
-                path: path_text.into_owned(),
-            });
+            return Err(map_pidl_parse_error(hr, &path_text));
         }
 
         Ok(Self { raw })
@@ -1706,6 +1705,185 @@ fn split_volume_guid_root(path: &str) -> Option<(&str, &str)> {
     }
 
     Some((&path[..prefix_len], tail))
+}
+
+/// 将 `\\?\Volume{GUID}\...` 卷路径替换为本机已挂载的盘符或目录挂载点路径，供 `SHParseDisplayName` 解析。
+#[cfg(windows)]
+fn resolve_explorer_path(path: &Path) -> Result<PathBuf, PlatformError> {
+    resolve_explorer_path_with(path, query_volume_path_names)
+}
+
+/// 调用 `GetVolumePathNamesForVolumeNameW` 查询卷 GUID 对应的全部已挂载盘符与目录挂载点路径。
+#[cfg(windows)]
+fn query_volume_path_names(volume_name: &str) -> Vec<String> {
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, GetLastError};
+    use windows_sys::Win32::Storage::FileSystem::GetVolumePathNamesForVolumeNameW;
+
+    use crate::environment::to_wide_null;
+
+    const MAX_VOLUME_PATH_NAMES_CHARS: usize = 32_768;
+
+    let Some(wide_volume) = to_wide_null(volume_name) else {
+        return Vec::new();
+    };
+
+    let mut buffer = vec![0u16; 260];
+
+    for _ in 0..3 {
+        let mut return_len: u32 = 0;
+
+        // SAFETY: `wide_volume` 以 NUL 结尾，`buffer` 与传入容量（按 UTF-16 码元计）严格匹配。
+        let ok = unsafe {
+            GetVolumePathNamesForVolumeNameW(
+                wide_volume.as_ptr(),
+                buffer.as_mut_ptr(),
+                u32::try_from(buffer.len()).unwrap_or(u32::MAX),
+                &raw mut return_len,
+            )
+        };
+
+        if ok != 0 {
+            let valid_len = (return_len as usize).min(buffer.len());
+            return parse_volume_path_names_multi_sz(&buffer[..valid_len]);
+        }
+
+        let err = unsafe { GetLastError() };
+
+        if err != ERROR_MORE_DATA {
+            return Vec::new();
+        }
+
+        let needed = (return_len as usize).min(MAX_VOLUME_PATH_NAMES_CHARS);
+
+        if needed <= buffer.len() {
+            return Vec::new();
+        }
+
+        buffer.resize(needed, 0);
+    }
+
+    Vec::new()
+}
+
+/// 将 `\\?\Volume{GUID}\...` 卷路径替换为该卷已挂载的盘符或目录挂载点路径，供 `SHParseDisplayName` 解析。
+///
+/// 非卷 GUID 路径原样返回；若该无盘符卷未挂载到任何访问路径，返回明确的 `PlatformError::Unsupported`。
+#[cfg(any(windows, test))]
+fn resolve_explorer_path_with<F>(
+    path: &Path,
+    query_mount_points: F,
+) -> Result<PathBuf, PlatformError>
+where
+    F: FnOnce(&str) -> Vec<String>,
+{
+    let text = path.to_string_lossy();
+    let unified = text.replace('/', r"\");
+
+    let Some((volume_root, tail)) = split_volume_guid_root(&unified) else {
+        return Ok(path.to_path_buf());
+    };
+
+    let volume_name = format!(r"{volume_root}\");
+    let mount_points = query_mount_points(&volume_name);
+
+    let Some(mount_point) = select_preferred_volume_mount_point(&mount_points) else {
+        return Err(PlatformError::Unsupported {
+            detail: "volume GUID path has no mounted drive letter or mount point for Explorer"
+                .to_owned(),
+        });
+    };
+
+    let clean_tail = tail.trim_start_matches(['\\', '/']);
+
+    if clean_tail.is_empty() {
+        return Ok(PathBuf::from(normalize_windows_display_path(mount_point)));
+    }
+
+    let base = mount_point.trim_end_matches(['\\', '/']);
+    let combined = format!(r"{base}\{clean_tail}");
+    Ok(PathBuf::from(normalize_windows_display_path(&combined)))
+}
+
+/// 从 `GetVolumePathNamesForVolumeNameW` 返回的候选挂载点中选择最佳前缀（优先盘符根，其次首个目录挂载点）。
+#[cfg(any(windows, test))]
+fn select_preferred_volume_mount_point(mount_points: &[String]) -> Option<&str> {
+    let mut first_valid: Option<&str> = None;
+
+    for raw in mount_points {
+        let trimmed = raw.trim();
+
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let bytes = trimmed.as_bytes();
+
+        if bytes.len() == 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/')
+        {
+            return Some(trimmed);
+        }
+
+        if first_valid.is_none() {
+            first_valid = Some(trimmed);
+        }
+    }
+
+    first_valid
+}
+
+/// 解析 `GetVolumePathNamesForVolumeNameW` 返回的 NUL 分隔多字符串（`REG_MULTI_SZ`）挂载点列表。
+#[cfg(any(windows, test))]
+fn parse_volume_path_names_multi_sz(units: &[u16]) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut start = 0usize;
+
+    while start < units.len() {
+        let end = units[start..]
+            .iter()
+            .position(|&unit| unit == 0)
+            .map_or(units.len(), |offset| start + offset);
+
+        if end == start {
+            break;
+        }
+
+        results.push(String::from_utf16_lossy(&units[start..end]));
+        start = end + 1;
+    }
+
+    results
+}
+
+/// 将 `SHParseDisplayName` 返回的失败 `HRESULT` 映射为精确的 `PlatformError`。
+///
+/// 文件、路径、驱动器或网络路径不存在归类为 `PlatformError::NotFound`，其余解析失败（如 `E_INVALIDARG`）映射为 `PlatformError::System`。
+#[cfg(any(windows, test))]
+fn map_pidl_parse_error(hresult: i32, path: &str) -> PlatformError {
+    const HRESULT_FILE_NOT_FOUND: u32 = 0x8007_0002;
+    const HRESULT_PATH_NOT_FOUND: u32 = 0x8007_0003;
+    const HRESULT_INVALID_DRIVE: u32 = 0x8007_000F;
+    const HRESULT_BAD_NETPATH: u32 = 0x8007_0035;
+    const HRESULT_BAD_NET_NAME: u32 = 0x8007_0043;
+    const HRESULT_ELEMENT_NOT_FOUND: u32 = 0x8007_0490;
+
+    match hresult as u32 {
+        HRESULT_FILE_NOT_FOUND
+        | HRESULT_PATH_NOT_FOUND
+        | HRESULT_INVALID_DRIVE
+        | HRESULT_BAD_NETPATH
+        | HRESULT_BAD_NET_NAME
+        | HRESULT_ELEMENT_NOT_FOUND => PlatformError::NotFound {
+            path: path.to_owned(),
+        },
+
+        _ => PlatformError::System {
+            code: Some(hresult),
+            message: "SHParseDisplayName failed".to_owned(),
+        },
+    }
 }
 
 /// 按 RFC 3986 对字节序列执行精确大写百分号编码（保留 `unreserved` 与可选的 `/` 分隔符）。
@@ -2323,6 +2501,111 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn explorer_volume_guid_resolution_and_pidl_hresult_mapping_behave_accurately() {
+        let vol_file =
+            Path::new(r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\Repo\src\main.rs");
+        let vol_lower_root = Path::new(r"\\?\volume{12345678-1234-1234-1234-123456789abc}\");
+
+        // 1. 解析多字符串（`REG_MULTI_SZ`）挂载点缓冲区。
+        let mut multi_sz: Vec<u16> = r"C:\mnt\data\".encode_utf16().collect();
+        multi_sz.push(0);
+        multi_sz.extend(r"E:\".encode_utf16());
+        multi_sz.push(0);
+        multi_sz.push(0);
+
+        assert_eq!(
+            parse_volume_path_names_multi_sz(&multi_sz),
+            vec![r"C:\mnt\data\".to_owned(), r"E:\".to_owned()]
+        );
+        assert!(parse_volume_path_names_multi_sz(&[0]).is_empty());
+        assert!(parse_volume_path_names_multi_sz(&[]).is_empty());
+
+        // 2. 同时存在目录挂载点与盘符根时优先替换为盘符根前缀；仅存在目录挂载点时替换为目录挂载点。
+        let mut queried_volume = String::new();
+        let resolved_drive = resolve_explorer_path_with(vol_file, |volume_name| {
+            queried_volume = volume_name.to_owned();
+            vec![r"C:\mnt\data\".to_owned(), r"E:\".to_owned()]
+        })
+        .expect("volume GUID with drive mount point should resolve");
+
+        assert_eq!(
+            queried_volume,
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\"
+        );
+        assert_eq!(resolved_drive, PathBuf::from(r"E:\Repo\src\main.rs"));
+
+        let resolved_dir_mount =
+            resolve_explorer_path_with(vol_file, |_| vec![r"C:\mnt\data\".to_owned()])
+                .expect("volume GUID with directory mount point should resolve");
+        assert_eq!(
+            resolved_dir_mount,
+            PathBuf::from(r"C:\mnt\data\Repo\src\main.rs")
+        );
+
+        let resolved_root_dir =
+            resolve_explorer_path_with(vol_lower_root, |_| vec![r"C:\mnt\data\".to_owned()])
+                .expect("lowercase volume GUID root should resolve to mount dir");
+        assert_eq!(resolved_root_dir, PathBuf::from(r"C:\mnt\data"));
+
+        let resolved_root_drive =
+            resolve_explorer_path_with(vol_lower_root, |_| vec![r"E:\".to_owned()])
+                .expect("lowercase volume GUID root should resolve to drive root");
+        assert_eq!(resolved_root_drive, PathBuf::from(r"E:\"));
+
+        let resolved_forward_slash = resolve_explorer_path_with(
+            Path::new("//?/Volume{12345678-1234-1234-1234-123456789abc}/Repo/a.rs"),
+            |_| vec![r"E:\".to_owned()],
+        )
+        .expect("forward-slash volume GUID should resolve");
+        assert_eq!(resolved_forward_slash, PathBuf::from(r"E:\Repo\a.rs"));
+
+        // 3. 未挂载到任何访问路径的无盘符卷必须返回明确的 `PlatformError::Unsupported`。
+        let unmounted = resolve_explorer_path_with(vol_file, |_| Vec::new())
+            .expect_err("unmounted volume GUID must return Unsupported");
+        assert!(matches!(unmounted, PlatformError::Unsupported { .. }));
+
+        // 4. 非卷 GUID 路径原样透传且不触发卷挂载点查询。
+        let normal = Path::new(r"C:\Work\Repo\main.rs");
+        let resolved_normal = resolve_explorer_path_with(normal, |_| {
+            panic!("non-volume path must not query volume mount points");
+        })
+        .expect("normal path passes through");
+        assert_eq!(resolved_normal, normal);
+
+        // 5. `PidlGuard` 错误映射：不存在类 `HRESULT` 归 `NotFound`，其它 Shell 解析错误归 `System`。
+        assert_eq!(
+            map_pidl_parse_error(0x8007_0002_u32 as i32, r"C:\missing.txt"),
+            PlatformError::NotFound {
+                path: r"C:\missing.txt".to_owned(),
+            }
+        );
+        assert_eq!(
+            map_pidl_parse_error(0x8007_0003_u32 as i32, r"C:\no-dir\a.txt"),
+            PlatformError::NotFound {
+                path: r"C:\no-dir\a.txt".to_owned(),
+            }
+        );
+
+        let invalid_arg_hr = 0x8007_0057_u32 as i32;
+        assert!(matches!(
+            map_pidl_parse_error(invalid_arg_hr, r"\\?\Volume{bad}\"),
+            PlatformError::System {
+                code: Some(code),
+                ..
+            } if code == invalid_arg_hr
+        ));
+
+        let access_denied_hr = 0x8007_0005_u32 as i32;
+        assert!(matches!(
+            map_pidl_parse_error(access_denied_hr, r"C:\Protected"),
+            PlatformError::System {
+                code: Some(code),
+                ..
+            } if code == access_denied_hr
+        ));
     }
 
     #[cfg(windows)]

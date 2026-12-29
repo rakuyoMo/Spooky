@@ -1808,7 +1808,7 @@ mod tests {
         // 含 NUL 字节的远端路径必须拒绝。
         assert_eq!(mount.local_path_for("/srv/repo/bad\0name"), None);
 
-        // Windows 挂载路径必须拒绝含 `\`、`:`（ADS/盘符）以及尾随空格或点号的远端路径段。
+        // Windows 挂载路径必须拒绝含 `\`、`:`（ADS / 盘符）以及尾随空格或点号的远端路径段。
         assert_eq!(mount.local_path_for(r"/srv/repo/foo\bar"), None);
         assert_eq!(mount.local_path_for("/srv/repo/file:ads"), None);
         assert_eq!(mount.local_path_for("/srv/repo/trail "), None);

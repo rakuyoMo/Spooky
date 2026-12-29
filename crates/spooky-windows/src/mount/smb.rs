@@ -522,6 +522,52 @@ pub fn is_ipc_share(share: &str) -> bool {
     share.eq_ignore_ascii_case("IPC$")
 }
 
+/// 校验单个 UNC 主机名分段是否合法（允许合法 IPv6、`.ipv6-literal.net`、IPv4 与常规主机名，拒绝设备命名空间与非法字符）。
+pub(crate) fn is_valid_unc_host_segment(host: &str) -> bool {
+    if host.is_empty()
+        || host == "."
+        || host == ".."
+        || host.bytes().any(|byte| byte < 0x20 || byte == 0x7F)
+    {
+        return false;
+    }
+
+    if let Some(unwrapped) = unwrap_optional_brackets(host)
+        && decode_ipv6_literal_host(unwrapped).is_some()
+    {
+        return true;
+    }
+
+    if parse_ipv6_with_optional_zone(host).is_some() {
+        return true;
+    }
+
+    // 非 IPv6 主机名禁止首尾孤立点、连续点、空白、通配符、路径分隔符、凭据分隔符及非法符号。
+    if host.starts_with('.') || host.contains("..") {
+        return false;
+    }
+
+    !host.chars().any(|ch| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                '?' | '*' | '@' | ';' | '"' | '<' | '>' | '|' | '/' | '\\' | ':' | '[' | ']' | '%'
+            )
+    })
+}
+
+/// 校验单个 UNC 共享名分段是否合法（拒绝 `.`、`..`、控制字符、空白全空、通配符、冒号与路径分隔符）。
+pub(crate) fn is_valid_unc_share_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.trim().is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment.bytes().any(|byte| byte < 0x20 || byte == 0x7F)
+        && !segment
+            .chars()
+            .any(|ch| matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+}
+
 /// 解析 `smb://` URL，提取主机、首个路径段共享名与可选用户名，彻底丢弃口令与查询串字段。
 fn parse_smb_url_target(raw_url: &str) -> Option<ParsedSmbTarget> {
     // 在交给 `url::Url` 解析前安全提取 RFC 6874 的 `[ipv6%25<zone>]` 区域标识，与 `\\fe80::1%12\share` 保持对称。
@@ -637,52 +683,6 @@ fn strip_unc_prefix(path: &str) -> Option<&str> {
     }
 
     path.strip_prefix(r"\\")
-}
-
-/// 校验单个 UNC 主机名分段是否合法（允许合法 IPv6、`.ipv6-literal.net`、IPv4 与常规主机名，拒绝设备命名空间与非法字符）。
-pub(crate) fn is_valid_unc_host_segment(host: &str) -> bool {
-    if host.is_empty()
-        || host == "."
-        || host == ".."
-        || host.bytes().any(|byte| byte < 0x20 || byte == 0x7F)
-    {
-        return false;
-    }
-
-    if let Some(unwrapped) = unwrap_optional_brackets(host)
-        && decode_ipv6_literal_host(unwrapped).is_some()
-    {
-        return true;
-    }
-
-    if parse_ipv6_with_optional_zone(host).is_some() {
-        return true;
-    }
-
-    // 非 IPv6 主机名禁止首尾孤立点、连续点、空白、通配符、路径分隔符、凭据分隔符及非法符号。
-    if host.starts_with('.') || host.contains("..") {
-        return false;
-    }
-
-    !host.chars().any(|ch| {
-        ch.is_whitespace()
-            || matches!(
-                ch,
-                '?' | '*' | '@' | ';' | '"' | '<' | '>' | '|' | '/' | '\\' | ':' | '[' | ']' | '%'
-            )
-    })
-}
-
-/// 校验单个 UNC 共享名分段是否合法（拒绝 `.`、`..`、控制字符、空白全空、通配符、冒号与路径分隔符）。
-pub(crate) fn is_valid_unc_share_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && !segment.trim().is_empty()
-        && segment != "."
-        && segment != ".."
-        && !segment.bytes().any(|byte| byte < 0x20 || byte == 0x7F)
-        && !segment
-            .chars()
-            .any(|ch| matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
 }
 
 /// 校验 IPv6 Zone ID 仅包含非空 ASCII 字母、数字、`-` 或 `_`。

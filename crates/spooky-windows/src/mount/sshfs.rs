@@ -361,7 +361,8 @@ pub(crate) async fn run_sshfs_mount_with_readiness(
         .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
 
     #[cfg(windows)]
     {
@@ -508,6 +509,62 @@ pub(crate) async fn run_sshfs_mount_with_readiness(
         status: status_code,
         standard_error,
     })
+}
+
+/// 清洗标准错误中的控制字符与 ANSI 转义序列并按字符上限截断，保留可读换行与核心报错。
+pub(crate) fn sanitize_stderr_summary(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len().min(MAX_SSHFS_STDERR_SUMMARY_CHARS));
+    let mut chars = raw.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        // 剥离常见 ANSI CSI 转义序列（`ESC [ ... <final>`）。
+        if ch == '\x1B' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+
+                for esc_ch in chars.by_ref() {
+                    if ('@'..='~').contains(&esc_ch) {
+                        break;
+                    }
+                }
+            }
+
+            continue;
+        }
+
+        if ch == '\r' {
+            if chars.peek() != Some(&'\n') {
+                cleaned.push('\n');
+            }
+
+            continue;
+        }
+
+        if ch == '\n' || ch == '\t' || (!ch.is_control()) {
+            cleaned.push(ch);
+        }
+    }
+
+    let trimmed = cleaned.trim();
+
+    if trimmed.chars().count() <= MAX_SSHFS_STDERR_SUMMARY_CHARS {
+        return trimmed.to_owned();
+    }
+
+    let mut truncated: String = trimmed
+        .chars()
+        .take(MAX_SSHFS_STDERR_SUMMARY_CHARS)
+        .collect();
+    truncated.push('…');
+    truncated
+}
+
+/// 判断当前挂载请求是否应启用交互式 `SSH_ASKPASS`（仅在允许交互且存在回调认证处理器时启用）。
+pub(crate) const fn should_enable_sshfs_askpass(
+    allows_interaction: bool,
+    has_callback_auth: bool,
+) -> bool {
+    allows_interaction && has_callback_auth
 }
 
 /// 就绪等待的三种确定性结果。
@@ -667,62 +724,6 @@ fn extract_sanitized_stderr_summary(
 
     let redacted = redact_sensitive_bytes(&raw_stderr, auth_session);
     sanitize_stderr_summary(&String::from_utf8_lossy(&redacted))
-}
-
-/// 清洗标准错误中的控制字符与 ANSI 转义序列并按字符上限截断，保留可读换行与核心报错。
-pub(crate) fn sanitize_stderr_summary(raw: &str) -> String {
-    let mut cleaned = String::with_capacity(raw.len().min(MAX_SSHFS_STDERR_SUMMARY_CHARS));
-    let mut chars = raw.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        // 剥离常见 ANSI CSI 转义序列（`ESC [ ... <final>`）。
-        if ch == '\x1B' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-
-                for esc_ch in chars.by_ref() {
-                    if ('@'..='~').contains(&esc_ch) {
-                        break;
-                    }
-                }
-            }
-
-            continue;
-        }
-
-        if ch == '\r' {
-            if chars.peek() != Some(&'\n') {
-                cleaned.push('\n');
-            }
-
-            continue;
-        }
-
-        if ch == '\n' || ch == '\t' || (!ch.is_control()) {
-            cleaned.push(ch);
-        }
-    }
-
-    let trimmed = cleaned.trim();
-
-    if trimmed.chars().count() <= MAX_SSHFS_STDERR_SUMMARY_CHARS {
-        return trimmed.to_owned();
-    }
-
-    let mut truncated: String = trimmed
-        .chars()
-        .take(MAX_SSHFS_STDERR_SUMMARY_CHARS)
-        .collect();
-    truncated.push('…');
-    truncated
-}
-
-/// 判断当前挂载请求是否应启用交互式 `SSH_ASKPASS`（仅在允许交互且存在回调认证处理器时启用）。
-pub(crate) const fn should_enable_sshfs_askpass(
-    allows_interaction: bool,
-    has_callback_auth: bool,
-) -> bool {
-    allows_interaction && has_callback_auth
 }
 
 /// 若挂载过程启用了回调认证会话，使用其已收集的敏感口令对标准错误进行脱敏。

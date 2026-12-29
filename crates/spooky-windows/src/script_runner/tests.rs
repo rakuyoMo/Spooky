@@ -21,7 +21,7 @@ use spooky_core::runtime::CancelToken;
 use super::interpreter::{
     CMD_INTERNAL_QUOTE_ENV, CMD_INTERNAL_SCRIPT_ENV, InterpreterSearchContext,
     POWERSHELL_INTERNAL_SCRIPT_ENV, POWERSHELL_UTF8_BOOTSTRAP, ScriptFileSpec, UTF8_BOM_BYTES,
-    is_windows_unc_working_directory, parse_shebang, plan_script_invocation_with,
+    is_cmd_unsupported_working_directory, parse_shebang, plan_script_invocation_with,
     validate_invocation_working_directory,
 };
 use super::output::{SCRIPT_OUTPUT_LIMIT, TailOutputBuffer};
@@ -887,9 +887,12 @@ fn prepare_script_environment_updates_windows_path_case_insensitively_without_du
 
 #[test]
 fn powershell_bootstrap_cmd_flags_shebang_split_and_unc_guard_behave_safely() {
-    // 1. PowerShell 引导命令按 `$?` 判定失败并保留无引号单行结构，兼容历史已处理 `$LASTEXITCODE`。
-    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?)"));
-    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
+    // 1. PowerShell 引导命令经 `Parser::ParseFile` 获取 `ScriptBlock` 执行，透传显式 `exit` 且不泄漏陈旧 `$LASTEXITCODE`。
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("$global:LASTEXITCODE = $null"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("Parser]::ParseFile"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("GetScriptBlock()"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("if (-not $?) { exit 1 }"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
     assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
 
@@ -939,7 +942,7 @@ fn powershell_bootstrap_cmd_flags_shebang_split_and_unc_guard_behave_safely() {
         "//?/UNC/server/share/repo",
     ] {
         assert!(
-            is_windows_unc_working_directory(Path::new(unc_dir)),
+            is_cmd_unsupported_working_directory(Path::new(unc_dir)),
             "expected UNC detection for {unc_dir}"
         );
 
@@ -964,7 +967,7 @@ fn powershell_bootstrap_cmd_flags_shebang_split_and_unc_guard_behave_safely() {
     }
 
     for drive_dir in [r"C:\Work\Repo", r"\\?\C:\Work\Repo"] {
-        assert!(!is_windows_unc_working_directory(Path::new(drive_dir)));
+        assert!(!is_cmd_unsupported_working_directory(Path::new(drive_dir)));
         validate_invocation_working_directory(
             &cmd_plan,
             Path::new(drive_dir),
@@ -2294,4 +2297,174 @@ async fn end_to_end_windows_cmd_utf8_and_powershell_terminating_error() {
             .count(),
         0
     );
+}
+
+#[test]
+fn windows_interpreter_validates_env_paths_blocks_cmd_volume_guid_and_fixes_ps_bootstrap() {
+    let session_dir = Path::new(r"C:\Temp\Spooky-Script-1");
+
+    // 1. `ProgramFiles` / `ProgramFiles(x86)` / `SystemRoot` / `COMSPEC` 传入相对路径时绝不拼出相对可执行路径。
+    let mut relative_env = HashMap::new();
+    relative_env.insert("ProgramFiles".to_owned(), r".\evil-pf".to_owned());
+    relative_env.insert("ProgramFiles(x86)".to_owned(), r"..\evil-pf86".to_owned());
+    relative_env.insert("SystemRoot".to_owned(), r"C:evil-win".to_owned());
+    relative_env.insert("COMSPEC".to_owned(), r".\evil-cmd.exe".to_owned());
+    relative_env.insert("Path".to_owned(), String::new());
+
+    let relative_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &relative_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let poison_fs = mock_windows_fs(&[
+        r".\evil-pf\PowerShell\7\pwsh.exe",
+        r"..\evil-pf86\PowerShell\7\pwsh.exe",
+        r"C:evil-win\System32\WindowsPowerShell\v1.0\powershell.exe",
+        r".\evil-cmd.exe",
+        r"C:evil-win\System32\cmd.exe",
+    ]);
+
+    assert!(matches!(
+        plan_script_invocation_with("Write-Output 1", session_dir, &relative_ctx, &poison_fs),
+        Err(ScriptRunnerError::LaunchFailed { .. })
+    ));
+
+    assert!(matches!(
+        plan_script_invocation_with("#!cmd\necho hi", session_dir, &relative_ctx, &poison_fs),
+        Err(ScriptRunnerError::LaunchFailed { .. })
+    ));
+
+    // 2. 双引号包裹的合法绝对目录型环境变量与 `COMSPEC` 应去引号后正常解析。
+    let mut quoted_env = HashMap::new();
+    quoted_env.insert(
+        "ProgramFiles".to_owned(),
+        r#""D:\Program Files""#.to_owned(),
+    );
+    quoted_env.insert("SystemRoot".to_owned(), r#""D:\Windows""#.to_owned());
+    quoted_env.insert("COMSPEC".to_owned(), r#""E:\CustomCmd\cmd.exe""#.to_owned());
+
+    let quoted_ctx = InterpreterSearchContext {
+        platform: TargetPlatform::Windows,
+        environment: &quoted_env,
+        git_bash_search_paths: &[],
+        powershell_search_paths: &[],
+        git_registry_install_paths: &[],
+    };
+
+    let pwsh_plan = plan_script_invocation_with(
+        "Write-Output 1",
+        session_dir,
+        &quoted_ctx,
+        mock_windows_fs(&[r"D:\Program Files\PowerShell\7\pwsh.exe"]),
+    )
+    .expect("quoted ProgramFiles should resolve pwsh.exe");
+    assert_eq!(
+        pwsh_plan.executable,
+        r"D:\Program Files\PowerShell\7\pwsh.exe"
+    );
+
+    let win_ps_plan = plan_script_invocation_with(
+        "#!powershell\nWrite-Output 1",
+        session_dir,
+        &quoted_ctx,
+        mock_windows_fs(&[r"D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"]),
+    )
+    .expect("quoted SystemRoot should resolve powershell.exe");
+    assert_eq!(
+        win_ps_plan.executable,
+        r"D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    );
+
+    let comspec_plan = plan_script_invocation_with(
+        "#!cmd\necho hi",
+        session_dir,
+        &quoted_ctx,
+        mock_windows_fs(&[r"E:\CustomCmd\cmd.exe"]),
+    )
+    .expect("quoted COMSPEC should resolve cmd.exe");
+    assert_eq!(comspec_plan.executable, r"E:\CustomCmd\cmd.exe");
+
+    // 3. `cmd.exe` 启动前必须拦截 `\\?\Volume{GUID}\...` 无盘符卷工作目录（不区分大小写与斜杠方向）。
+    for vol_dir in [
+        r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\repo",
+        r"\\?\volume{12345678-1234-1234-1234-123456789abc}\repo",
+        "//?/Volume{12345678-1234-1234-1234-123456789abc}/repo",
+    ] {
+        assert!(
+            matches!(
+                validate_invocation_working_directory(
+                    &comspec_plan,
+                    Path::new(vol_dir),
+                    TargetPlatform::Windows,
+                ),
+                Err(ScriptRunnerError::LaunchFailed { .. })
+            ),
+            "expected cmd.exe to reject volume GUID working directory: {vol_dir}"
+        );
+    }
+
+    // 4. `POWERSHELL_UTF8_BOOTSTRAP` 必须将 `$global:LASTEXITCODE` 清空为 `$null`，
+    // 并经 `Parser::ParseFile` + `GetScriptBlock()` 调用，使 `exit 0` / `exit N` 直接透传而不被 `Write-Error` 改写，
+    // 同时在无 `exit` 的 PowerShell 错误下绝不盲目泄漏陈旧 `$LASTEXITCODE`。
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("$global:LASTEXITCODE = $null"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("Parser]::ParseFile"));
+    assert!(POWERSHELL_UTF8_BOOTSTRAP.contains("GetScriptBlock()"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains("exit $LASTEXITCODE"));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('"'));
+    assert!(!POWERSHELL_UTF8_BOOTSTRAP.contains('\n'));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn end_to_end_windows_powershell_write_error_and_exit_code_semantics() {
+    let repo_dir = TempDirGuard::new("e2e-win-ps-exit-repo");
+    let temp_root = TempDirGuard::new("e2e-win-ps-exit-temp");
+
+    let runner = WindowsScriptRunner::new(spooky_callback_binary()).with_temp_root(&temp_root.path);
+
+    let run_script = |script: &str| {
+        let runner = runner.clone();
+        let repo = EngineRepositoryLocation::local(repo_dir.path.to_string_lossy());
+        let text = script.to_owned();
+
+        async move {
+            runner
+                .run(
+                    ScriptExecutionRequest {
+                        script: text,
+                        repository: repo,
+                        environment: inherited_test_env(),
+                    },
+                    Arc::new(|_| {}),
+                    CancelToken::new(),
+                )
+                .await
+                .expect("script execution should finish")
+        }
+    };
+
+    // 1. 非终止 `Write-Error` 后显式 `exit 0`，进程退出码必须保持 `0` 而非被改写为 `1`。
+    let write_error_then_exit_0 = run_script("Write-Error 'non-fatal warning'\r\nexit 0\r\n").await;
+    assert_eq!(write_error_then_exit_0.exit_code, Some(0));
+
+    // 2. 非终止 `Write-Error` 后显式 `exit 7`，进程退出码必须精确透传 `7`。
+    let write_error_then_exit_7 = run_script("Write-Error 'non-fatal warning'\r\nexit 7\r\n").await;
+    assert_eq!(write_error_then_exit_7.exit_code, Some(7));
+
+    // 3. 前序原生命令退出 `128` 并继续执行，末尾触发 PowerShell `Write-Error`（无 `exit`），退出码必须为 `1` 而非陈旧 `128`。
+    let stale_native_then_write_error =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Error 'powershell failure'\r\n").await;
+    assert_eq!(stale_native_then_write_error.exit_code, Some(1));
+
+    // 4. 前序原生命令退出 `128` 后被脚本正常处理且无后续错误，退出码必须为 `0`。
+    let stale_native_handled =
+        run_script("cmd /c \"exit 128\"\r\nWrite-Output 'handled'\r\n").await;
+    assert_eq!(stale_native_handled.exit_code, Some(0));
+
+    // 5. 语法错误脚本必须输出诊断并返回 `1`。
+    let syntax_error = run_script("if (\r\n").await;
+    assert_eq!(syntax_error.exit_code, Some(1));
 }

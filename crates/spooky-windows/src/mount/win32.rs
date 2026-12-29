@@ -6,10 +6,10 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use spooky_core::files::strip_windows_verbatim_prefix;
+use spooky_core::runtime::CancelToken;
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_ASSIGNED, ERROR_DEVICE_ALREADY_REMEMBERED, ERROR_EXTENDED_ERROR,
-    ERROR_FILENAME_EXCED_RANGE, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,
-    GetLastError, HANDLE, NO_ERROR,
+    ERROR_EXTENDED_ERROR, ERROR_FILENAME_EXCED_RANGE, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA,
+    ERROR_NO_MORE_ITEMS, GetLastError, HANDLE, NO_ERROR,
 };
 use windows_sys::Win32::NetworkManagement::WNet::{
     CONNECT_INTERACTIVE, NETRESOURCEW, RESOURCE_CONNECTED, RESOURCE_GLOBALNET, RESOURCETYPE_ANY,
@@ -28,8 +28,11 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
 };
 
-use super::smb::{is_ipc_share, parse_unc_server_and_share};
-use super::{MountedNetworkVolume, is_windows_volume_root_syntax, paths_match_windows_volume_root};
+use super::smb::{WIN32_ERROR_CANCELLED, is_ipc_share, parse_unc_server_and_share};
+use super::{
+    MountedNetworkVolume, is_windows_volume_root_syntax, open_server_share_enum_with_cancel,
+    paths_match_windows_volume_root,
+};
 
 /// Win32 `GetDriveTypeW` 表示远端网络映射驱动器的常量值（`DRIVE_REMOTE`）。
 const DRIVE_REMOTE: u32 = 4;
@@ -140,10 +143,11 @@ pub(super) fn wnet_cancel_connection(wnet_unc: &str) {
     }
 }
 
-/// 枚举指定服务器根 `\\<unc_host>` 上可见的磁盘共享 UNC 列表；必要时先建立服务器会话再枚举。
+/// 枚举指定服务器根 `\\<unc_host>` 上可见的磁盘共享 UNC 列表；必要时先建立服务器会话再枚举，并在中途取消时回滚新建会话。
 pub(super) fn enumerate_server_disk_shares(
     unc_host: &str,
     allows_interaction: bool,
+    cancel: &CancelToken,
 ) -> Result<Vec<String>, u32> {
     let server_unc = format!(r"\\{unc_host}");
     let mut server_wide = to_wide_null(&server_unc);
@@ -159,55 +163,29 @@ pub(super) fn enumerate_server_disk_shares(
         lpProvider: std::ptr::null_mut(),
     };
 
-    let mut raw_handle: HANDLE = std::ptr::null_mut();
+    let (guard, created_session) = open_server_share_enum_with_cancel(
+        cancel,
+        || open_server_disk_enum(&server_resource),
+        || wnet_connect_server_session(&server_unc, allows_interaction),
+        || wnet_cancel_connection(&server_unc),
+    )?;
 
-    // SAFETY: 枚举指定服务器根下的全局磁盘共享资源。
-    let mut open_status = unsafe {
-        WNetOpenEnumW(
-            RESOURCE_GLOBALNET,
-            RESOURCETYPE_DISK,
-            0,
-            &server_resource,
-            &mut raw_handle,
-        )
-    };
-
-    // 首次枚举失败时先对服务器根建立 IPC / 服务器会话连接（允许交互时触发系统凭据框），随后重试枚举。
-    if open_status != NO_ERROR || raw_handle.is_null() {
-        let connect_status = wnet_connect_server_session(&server_unc, allows_interaction);
-
-        if connect_status != NO_ERROR
-            && connect_status != ERROR_ALREADY_ASSIGNED
-            && connect_status != ERROR_DEVICE_ALREADY_REMEMBERED
-        {
-            return Err(connect_status);
-        }
-
-        raw_handle = std::ptr::null_mut();
-
-        // SAFETY: 服务器会话建立后重新枚举服务器根下的磁盘共享。
-        open_status = unsafe {
-            WNetOpenEnumW(
-                RESOURCE_GLOBALNET,
-                RESOURCETYPE_DISK,
-                0,
-                &server_resource,
-                &mut raw_handle,
-            )
-        };
-
-        if open_status != NO_ERROR || raw_handle.is_null() {
-            return Err(open_status);
-        }
-    }
-
-    let guard = WNetEnumGuard { handle: raw_handle };
     let mut normal_shares = Vec::new();
     let mut hidden_shares = Vec::new();
     let mut seen = HashSet::new();
     let mut buffer = vec![0u64; 2048];
 
     loop {
+        if cancel.is_cancelled() {
+            drop(guard);
+
+            if created_session {
+                wnet_cancel_connection(&server_unc);
+            }
+
+            return Err(WIN32_ERROR_CANCELLED);
+        }
+
         let mut count = u32::MAX;
         let mut buffer_bytes =
             u32::try_from(buffer.len() * std::mem::size_of::<u64>()).unwrap_or(u32::MAX);
@@ -801,6 +779,28 @@ fn decode_wide_null_terminated(buffer: &[u16]) -> String {
         .unwrap_or(buffer.len());
 
     String::from_utf16_lossy(&buffer[..len])
+}
+
+/// 打开指向指定服务器根的全局磁盘共享枚举句柄，成功时由 `WNetEnumGuard` 托管关闭。
+fn open_server_disk_enum(server_resource: &NETRESOURCEW) -> Result<WNetEnumGuard, u32> {
+    let mut raw_handle: HANDLE = std::ptr::null_mut();
+
+    // SAFETY: 枚举指定服务器根下的全局磁盘共享资源，句柄交由 `WNetEnumGuard` 自动关闭。
+    let open_status = unsafe {
+        WNetOpenEnumW(
+            RESOURCE_GLOBALNET,
+            RESOURCETYPE_DISK,
+            0,
+            server_resource,
+            &mut raw_handle,
+        )
+    };
+
+    if open_status == NO_ERROR && !raw_handle.is_null() {
+        Ok(WNetEnumGuard { handle: raw_handle })
+    } else {
+        Err(open_status)
+    }
 }
 
 /// 对服务器根 `\\<unc_host>` 建立用于共享枚举的通用会话连接（允许交互时使用 `CONNECT_INTERACTIVE`）。

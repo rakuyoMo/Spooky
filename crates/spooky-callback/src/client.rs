@@ -185,7 +185,7 @@ pub(crate) fn send_loopback_line_with_read_timeout(
     read_response_line(&mut stream)
 }
 
-/// 在 Unix 平台上校验会话目录为当前用户独占的 `0700` 普通目录，且凭证文件非符号链接与非同组/他组可读。
+/// 在 Unix 平台上校验会话目录为当前用户独占的 `0700` 普通目录，且凭证文件非符号链接与非同组 / 他组可读。
 #[cfg(unix)]
 fn validate_session_paths(session_dir: &Path, session_file: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;

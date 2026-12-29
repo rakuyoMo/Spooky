@@ -1024,15 +1024,24 @@ pub(super) fn record_dictionary_diff_pending_ops(
             MemoryValue::NestedDoubleDictionary(old_map),
             MemoryValue::NestedDoubleDictionary(new_map),
         ) => {
-            let target = match bucket_map.get_mut(key) {
-                Some(PendingCollectionOps::NestedDoubleDict(map)) => map,
+            let (entries, remove_empty_outers) = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::NestedDoubleDict {
+                    entries,
+                    remove_empty_outers,
+                }) => (entries, remove_empty_outers),
                 _ => {
                     bucket_map.insert(
                         key.to_owned(),
-                        PendingCollectionOps::NestedDoubleDict(BTreeMap::new()),
+                        PendingCollectionOps::NestedDoubleDict {
+                            entries: BTreeMap::new(),
+                            remove_empty_outers: BTreeSet::new(),
+                        },
                     );
                     match bucket_map.get_mut(key) {
-                        Some(PendingCollectionOps::NestedDoubleDict(map)) => map,
+                        Some(PendingCollectionOps::NestedDoubleDict {
+                            entries,
+                            remove_empty_outers,
+                        }) => (entries, remove_empty_outers),
                         _ => unreachable!(),
                     }
                 }
@@ -1063,14 +1072,31 @@ pub(super) fn record_dictionary_diff_pending_ops(
                     .copied();
 
                 if old_val != new_val {
+                    if new_val.is_some() {
+                        remove_empty_outers.remove(&outer_k);
+                    }
+
                     record_pending_double_entry(
-                        target,
+                        entries,
                         (outer_k, inner_k),
                         old_val,
                         new_val,
                         false,
                         from_disk,
                     );
+                }
+            }
+
+            // 记录从字典中整体移除的外层键（尤其是内层本为空 `{}` 的旧异形键），确保离线重放能确切清理。
+            for outer_k in old_map.keys() {
+                if !new_map.contains_key(outer_k) {
+                    remove_empty_outers.insert(outer_k.clone());
+                }
+            }
+
+            for (outer_k, inner) in new_map {
+                if !inner.is_empty() {
+                    remove_empty_outers.remove(outer_k);
                 }
             }
         }
@@ -1989,22 +2015,35 @@ pub(super) fn record_pending_collection_op(
                 _ => None,
             };
 
-            let target = match bucket_map.get_mut(key) {
-                Some(PendingCollectionOps::NestedDoubleDict(map)) => map,
+            let (entries, remove_empty_outers) = match bucket_map.get_mut(key) {
+                Some(PendingCollectionOps::NestedDoubleDict {
+                    entries,
+                    remove_empty_outers,
+                }) => (entries, remove_empty_outers),
                 _ => {
                     bucket_map.insert(
                         key.to_owned(),
-                        PendingCollectionOps::NestedDoubleDict(BTreeMap::new()),
+                        PendingCollectionOps::NestedDoubleDict {
+                            entries: BTreeMap::new(),
+                            remove_empty_outers: BTreeSet::new(),
+                        },
                     );
                     match bucket_map.get_mut(key) {
-                        Some(PendingCollectionOps::NestedDoubleDict(map)) => map,
+                        Some(PendingCollectionOps::NestedDoubleDict {
+                            entries,
+                            remove_empty_outers,
+                        }) => (entries, remove_empty_outers),
                         _ => unreachable!(),
                     }
                 }
             };
 
+            if value.is_some() {
+                remove_empty_outers.remove(outer_key);
+            }
+
             record_pending_double_entry(
-                target,
+                entries,
                 (outer_key.clone(), inner_key.clone()),
                 base_entry,
                 *value,
@@ -2322,9 +2361,16 @@ pub(super) fn replay_pending_collection_ops_for_bucket(
             replay_pending_double_dict(disk_entries, key, entry_ops, &mut applied)
         }
 
-        PendingCollectionOps::NestedDoubleDict(entry_ops) => {
-            replay_pending_nested_double_dict(disk_entries, key, entry_ops, &mut applied)
-        }
+        PendingCollectionOps::NestedDoubleDict {
+            entries: entry_ops,
+            remove_empty_outers,
+        } => replay_pending_nested_double_dict(
+            disk_entries,
+            key,
+            entry_ops,
+            remove_empty_outers,
+            &mut applied,
+        ),
 
         PendingCollectionOps::NestedStringDict(entry_ops) => {
             replay_pending_nested_string_dict(disk_entries, key, entry_ops, &mut applied)
@@ -2546,11 +2592,12 @@ pub(super) fn replay_pending_double_dict(
     !entry_ops.is_empty()
 }
 
-/// 重放单个 `NestedDoubleDictionary` 键的内层子项增量（支持单调最大值语义合并）。
+/// 重放单个 `NestedDoubleDictionary` 键的内层子项增量与空外层键清理（支持单调最大值语义合并）。
 pub(super) fn replay_pending_nested_double_dict(
     disk_entries: &mut BTreeMap<String, MemoryValue>,
     key: &str,
     entry_ops: &mut NestedDoublePendingEntries,
+    remove_empty_outers: &mut BTreeSet<String>,
     applied: &mut bool,
 ) -> bool {
     let mut map = match disk_entries.get(key) {
@@ -2622,12 +2669,23 @@ pub(super) fn replay_pending_nested_double_dict(
         true
     });
 
+    // 仅当目标外层键在磁盘中确为空映射时执行移除，防止误删并发实例新写入的内层项。
+    remove_empty_outers.retain(|outer_key| {
+        if map.get(outer_key).is_some_and(BTreeMap::is_empty) {
+            map.remove(outer_key);
+            key_changed = true;
+            true
+        } else {
+            false
+        }
+    });
+
     if key_changed && (had_key || !map.is_empty()) {
         disk_entries.insert(key.to_owned(), MemoryValue::NestedDoubleDictionary(map));
         *applied = true;
     }
 
-    !entry_ops.is_empty()
+    !entry_ops.is_empty() || !remove_empty_outers.is_empty()
 }
 
 /// 重放单个 `NestedStringDictionary` 键的子项增量。

@@ -18,8 +18,8 @@ use super::hosting_accounts::{
     remote_web_url,
 };
 use super::ports::{
-    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, EngineEventBus,
-    PendingAssociationOp, PersistenceDisposition, PersistencePort, RawDataEntry,
+    CoreEngineEvent, DataLoadState, DataUpdateStatus, DecodedLoad, DictionaryUpdateStatus,
+    EngineEventBus, PendingAssociationOp, PersistenceDisposition, PersistencePort, RawDataEntry,
     SettlementObserver, StructuredCollectionOp, StructuredMutationDecision,
 };
 use super::storage::{
@@ -334,55 +334,87 @@ impl PullRequestServices {
     }
 
     /// 记下指定仓库的托管服务类型；值未变化且无历史异形 Windows 键待清理时不写存储。
+    ///
+    /// 在 Windows 本机路径下，更新或删除在单次锁内 `update_string_dictionary` 闭包中原子更新规范键并一并移除所有匹配异形旧键，
+    /// 避免分步写盘中途崩溃后旧值复活。
     pub fn store(
         service: Option<HostingService>,
         repository: &EngineRepositoryLocation,
         persistence: &dyn PersistencePort,
     ) {
         let canonical_key = canonical_repository_storage_key(repository);
-        let existing_dict = persistence.string_dictionary(Self::KEY);
-
-        let mut legacy_keys = Vec::new();
-
-        if is_windows_local_location(repository)
-            && let Some(dict) = &existing_dict
-        {
-            for entry_key in dict.keys() {
-                if entry_key != &canonical_key
-                    && matches_canonical_windows_storage_key(entry_key, &canonical_key)
-                {
-                    legacy_keys.push(entry_key.clone());
-                }
-            }
-
-            legacy_keys.sort();
-        }
-
-        let current_canonical_raw = existing_dict
-            .as_ref()
-            .and_then(|dict| dict.get(&canonical_key));
-        let current_canonical_service =
-            current_canonical_raw.and_then(|raw| parse_hosting_service(raw));
-
-        let canonical_matches = match service {
-            Some(target) => current_canonical_service == Some(target),
-            None => current_canonical_raw.is_none(),
-        };
-
-        if canonical_matches && legacy_keys.is_empty() {
-            return;
-        }
-
         let raw = service.map(|svc| match svc {
             HostingService::GitHub => "github".to_owned(),
             HostingService::GitLab => "gitlab".to_owned(),
         });
 
-        // 先落盘规范键（设置或删除），再逐一清理历史异形重复键，避免中途失败丢值且杜绝新旧键并存。
-        persistence.set_string_dictionary_entry(Self::KEY, &canonical_key, raw);
+        if !is_windows_local_location(repository) {
+            let existing_dict = persistence.string_dictionary(Self::KEY);
+            let current_raw = existing_dict
+                .as_ref()
+                .and_then(|dict| dict.get(&canonical_key));
+            let current_service = current_raw.and_then(|value| parse_hosting_service(value));
 
-        for legacy_key in legacy_keys {
-            persistence.set_string_dictionary_entry(Self::KEY, &legacy_key, None);
+            let unchanged = match service {
+                Some(target) => current_service == Some(target),
+                None => current_raw.is_none(),
+            };
+
+            if unchanged {
+                return;
+            }
+
+            persistence.set_string_dictionary_entry(Self::KEY, &canonical_key, raw);
+            return;
+        }
+
+        let mut callback_invoked = false;
+
+        let status =
+            persistence.update_string_dictionary_with_status(Self::KEY, true, &mut |mut dict| {
+                callback_invoked = true;
+
+                let legacy_keys: Vec<String> = dict
+                    .keys()
+                    .filter(|entry_key| {
+                        entry_key.as_str() != canonical_key.as_str()
+                            && matches_canonical_windows_storage_key(entry_key, &canonical_key)
+                    })
+                    .cloned()
+                    .collect();
+
+                let current_raw = dict.get(&canonical_key);
+                let current_service = current_raw.and_then(|value| parse_hosting_service(value));
+
+                let canonical_matches = match service {
+                    Some(target) => current_service == Some(target),
+                    None => current_raw.is_none(),
+                };
+
+                if canonical_matches && legacy_keys.is_empty() {
+                    return None;
+                }
+
+                for legacy_key in legacy_keys {
+                    dict.remove(&legacy_key);
+                }
+
+                match &raw {
+                    Some(value) => {
+                        dict.insert(canonical_key.clone(), value.clone());
+                    }
+
+                    None => {
+                        dict.remove(&canonical_key);
+                    }
+                }
+
+                Some(dict)
+            });
+
+        // 字典键尚不存在时（首次写入非空服务类型），创建字典并写入规范键。
+        if !callback_invoked && status != DictionaryUpdateStatus::Protected && raw.is_some() {
+            persistence.set_string_dictionary_entry(Self::KEY, &canonical_key, raw);
         }
     }
 }

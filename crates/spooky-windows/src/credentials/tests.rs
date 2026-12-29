@@ -1477,20 +1477,236 @@ fn rejects_embedded_nul_utf16le_entries_and_recovers_corrupted_items_with_orphan
             .is_empty()
     );
 
-    // 5. 损坏源条目在 `move_items` 时不得将脏 UTF-16LE 数据迁移到目标服务，并清理损坏源避免锁死。
+    // 5. 遇 `UnsupportedItem` 源条目（如 UTF-16LE 控制面板条目或残缺分片）时，`move_items` 必须跳过迁移，
+    // 完整保留源条目与分片原状，且严禁写入负缓存导致后续 `read_password` 静默返回 `Ok(None)`。
     let src_corrupt = encode_target_name("SpookyTest/dirty/", "svc-old", "broken").unwrap();
-    backend.insert_raw(&src_corrupt, b"g\0h\0p\0_\0d\0i\0r\0t\0y\0".to_vec());
-    backend.insert_raw(&format!("{src_corrupt}#part.old.0"), b"stale".to_vec());
+    let corrupt_bytes = b"g\0h\0p\0_\0d\0i\0r\0t\0y\0".to_vec();
+    let corrupt_chunk = format!("{src_corrupt}#part.old.0");
+    backend.insert_raw(&src_corrupt, corrupt_bytes.clone());
+    backend.insert_raw(&corrupt_chunk, b"stale".to_vec());
 
     store.move_items("svc-old", "svc-new");
 
     assert_eq!(store.read_password("svc-new", "broken").unwrap(), None);
+    assert_eq!(backend.read_raw(&src_corrupt), Some(corrupt_bytes));
+    assert_eq!(backend.read_raw(&corrupt_chunk), Some(b"stale".to_vec()));
+    assert_eq!(
+        store.read_password("svc-old", "broken"),
+        Err(SecretStoreError::UnsupportedItem)
+    );
+
+    // 显式调用 `try_remove_password` 后，才清除该不可读源条目及其残留分片。
+    store.try_remove_password("svc-old", "broken").unwrap();
     assert_eq!(backend.read_raw(&src_corrupt), None);
     assert!(
         backend
             .enumerate_targets(&format!("{src_corrupt}#part.*"))
             .unwrap()
             .is_empty()
+    );
+
+    // 6. 残缺分片源条目在 `move_items` 时同样必须保留原状且不写入负缓存。
+    let src_partial = encode_target_name("SpookyTest/dirty/", "svc-old", "partial-move").unwrap();
+    let partial_manifest = ChunkManifest {
+        generation: "0123456789abcdef".to_owned(),
+        count: 2,
+        total_len: MAX_CREDENTIAL_BLOB_BYTES + 8,
+    };
+    let partial_chunk0 = format!("{src_partial}#part.0123456789abcdef.0");
+    backend.insert_raw(&src_partial, partial_manifest.encode());
+    backend.insert_raw(&partial_chunk0, vec![b'z'; MAX_CREDENTIAL_BLOB_BYTES]);
+
+    store.move_items("svc-old", "svc-new");
+
+    assert_eq!(
+        store.read_password("svc-new", "partial-move").unwrap(),
+        None
+    );
+    assert_eq!(
+        backend.read_raw(&src_partial),
+        Some(partial_manifest.encode())
+    );
+    assert_eq!(
+        backend.read_raw(&partial_chunk0),
+        Some(vec![b'z'; MAX_CREDENTIAL_BLOB_BYTES])
+    );
+    assert_eq!(
+        store.read_password("svc-old", "partial-move"),
+        Err(SecretStoreError::UnsupportedItem)
+    );
+}
+
+#[test]
+fn orphan_chunks_from_transient_delete_failure_converge_on_overwrite_delete_and_move() {
+    let backend = MemoryFaultBackend::new();
+    let store = test_store("SpookyTest/orphan/", Arc::clone(&backend));
+
+    let large_v1 = format!("v1-{}", "a".repeat(MAX_CREDENTIAL_BLOB_BYTES + 128));
+    let large_v2 = format!("v2-{}", "b".repeat(MAX_CREDENTIAL_BLOB_BYTES + 256));
+
+    // 1. 分片覆写为 `Inline` 时遭遇删片瞬时失败，遗留历史明文孤儿分片；后续再次覆写为 `Inline` 必须收敛清扫。
+    let target_inline = encode_target_name("SpookyTest/orphan/", "svc", "re-inline").unwrap();
+    store.set_password(&large_v1, "svc", "re-inline").unwrap();
+    let v1_chunks = backend
+        .enumerate_targets(&format!("{target_inline}#part.*"))
+        .unwrap();
+    assert_eq!(v1_chunks.len(), 2);
+
+    backend.set_delete_error(Some(SecretStoreError::Exit(5)));
+    store.set_password("inline-1", "svc", "re-inline").unwrap();
+    backend.set_delete_error(None);
+    assert_eq!(
+        backend
+            .enumerate_targets(&format!("{target_inline}#part.*"))
+            .unwrap()
+            .len(),
+        2
+    );
+
+    store.set_password("inline-2", "svc", "re-inline").unwrap();
+    assert!(
+        backend
+            .enumerate_targets(&format!("{target_inline}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "overwriting inline entry must sweep orphan chunks from earlier transient delete failure"
+    );
+
+    // 2. `Inline` 伴随孤儿分片后，再覆写为新世代 `Chunked`：必须清扫旧孤儿分片并完整保留新世代分片。
+    let target_rechunk = encode_target_name("SpookyTest/orphan/", "svc", "re-chunk").unwrap();
+    store.set_password(&large_v1, "svc", "re-chunk").unwrap();
+    backend.set_delete_error(Some(SecretStoreError::Exit(5)));
+    store.set_password("inline-mid", "svc", "re-chunk").unwrap();
+    backend.set_delete_error(None);
+    assert_eq!(
+        backend
+            .enumerate_targets(&format!("{target_rechunk}#part.*"))
+            .unwrap()
+            .len(),
+        2
+    );
+
+    store.set_password(&large_v2, "svc", "re-chunk").unwrap();
+    let remaining_rechunk = backend
+        .enumerate_targets(&format!("{target_rechunk}#part.*"))
+        .unwrap();
+    assert_eq!(
+        remaining_rechunk.len(),
+        large_v2.len().div_ceil(MAX_CREDENTIAL_BLOB_BYTES),
+        "overwriting into new chunked generation must sweep older orphan chunks"
+    );
+    store.invalidate_cached_password("svc", "re-chunk");
+    assert_eq!(
+        store.read_password("svc", "re-chunk").unwrap(),
+        Some(large_v2.clone())
+    );
+
+    // 3. `try_remove_password` 删除 `Inline` 主条目时，必须一并清扫历史遗留孤儿分片。
+    let target_del = encode_target_name("SpookyTest/orphan/", "svc", "del-inline").unwrap();
+    store.set_password(&large_v1, "svc", "del-inline").unwrap();
+    backend.set_delete_error(Some(SecretStoreError::Exit(5)));
+    store
+        .set_password("inline-del", "svc", "del-inline")
+        .unwrap();
+    backend.set_delete_error(None);
+    assert!(
+        !backend
+            .enumerate_targets(&format!("{target_del}#part.*"))
+            .unwrap()
+            .is_empty()
+    );
+
+    store.try_remove_password("svc", "del-inline").unwrap();
+    assert!(
+        backend
+            .enumerate_targets(&format!("{target_del}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "try_remove_password on inline entry must sweep orphan chunks"
+    );
+
+    // 4. `remove_password_if_matching` 删除成功（`Ok(true)`）时必须清扫历史孤儿分片；
+    // 若在删前已被抢先移除返回 `Ok(false)`，则不误触其它分片。
+    let target_cond = encode_target_name("SpookyTest/orphan/", "svc", "cond-inline").unwrap();
+    store.set_password(&large_v1, "svc", "cond-inline").unwrap();
+    backend.set_delete_error(Some(SecretStoreError::Exit(5)));
+    store
+        .set_password("inline-cond", "svc", "cond-inline")
+        .unwrap();
+    backend.set_delete_error(None);
+    assert!(
+        !backend
+            .enumerate_targets(&format!("{target_cond}#part.*"))
+            .unwrap()
+            .is_empty()
+    );
+
+    assert!(
+        store
+            .remove_password_if_matching("inline-cond", "svc", "cond-inline")
+            .unwrap()
+    );
+    assert!(
+        backend
+            .enumerate_targets(&format!("{target_cond}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "remove_password_if_matching must sweep orphan chunks when deletion succeeds"
+    );
+
+    let target_race = encode_target_name("SpookyTest/orphan/", "svc", "cond-race").unwrap();
+    store
+        .set_password("inline-race", "svc", "cond-race")
+        .unwrap();
+    let external_chunk = format!("{target_race}#part.external999.0");
+    let target_race_clone = target_race.clone();
+    let external_chunk_clone = external_chunk.clone();
+    backend.set_before_delete_once(move |entries| {
+        entries.remove(&target_race_clone.to_lowercase());
+        entries.insert(
+            external_chunk_clone.to_lowercase(),
+            (external_chunk_clone, b"concurrent-chunk".to_vec()),
+        );
+    });
+
+    assert!(
+        !store
+            .remove_password_if_matching("inline-race", "svc", "cond-race")
+            .unwrap()
+    );
+    assert_eq!(
+        backend.read_raw(&external_chunk),
+        Some(b"concurrent-chunk".to_vec())
+    );
+
+    // 5. `move_items` 迁移 `Inline` 条目并删除源主条目后，必须清扫源条目下的历史孤儿分片。
+    let target_move = encode_target_name("SpookyTest/orphan/", "svc-src", "move-inline").unwrap();
+    store
+        .set_password(&large_v1, "svc-src", "move-inline")
+        .unwrap();
+    backend.set_delete_error(Some(SecretStoreError::Exit(5)));
+    store
+        .set_password("inline-move", "svc-src", "move-inline")
+        .unwrap();
+    backend.set_delete_error(None);
+    assert!(
+        !backend
+            .enumerate_targets(&format!("{target_move}#part.*"))
+            .unwrap()
+            .is_empty()
+    );
+
+    store.move_items("svc-src", "svc-dst");
+    assert_eq!(
+        store.read_password("svc-dst", "move-inline").unwrap(),
+        Some("inline-move".to_owned())
+    );
+    assert!(
+        backend
+            .enumerate_targets(&format!("{target_move}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "move_items must sweep orphan chunks under source target after source deletion"
     );
 }
 

@@ -478,8 +478,12 @@ impl WindowsCredentialStore {
                     cache.insert(key, None);
                 });
 
-                if let Some(manifest) = stored.manifest {
-                    self.delete_manifest_chunks_best_effort(&target_name, &manifest);
+                if removed {
+                    if let Some(manifest) = stored.manifest {
+                        self.delete_manifest_chunks_best_effort(&target_name, &manifest);
+                    }
+
+                    self.sweep_orphan_chunks_best_effort(&target_name, None);
                 }
 
                 Ok(removed)
@@ -564,7 +568,7 @@ impl WindowsCredentialStore {
         }
     }
 
-    /// 在持有操作锁与跨进程锁的前提下迁移单个账户：全程保持 `SecretString` 擦零保护、支持分片迁移并安全清理损坏源条目。
+    /// 在持有操作锁与跨进程锁的前提下迁移单个账户：全程保持 `SecretString` 擦零保护、支持分片迁移并在遇不可读源条目时完整保留原状。
     fn move_single_account_locked(
         &self,
         source_service: &str,
@@ -628,21 +632,9 @@ impl WindowsCredentialStore {
                 return;
             }
 
-            // 源条目本身已损坏（非 UTF-8、控制面板 UTF-16LE 或分片残缺）时，绝不向目标写入脏数据，
-            // 并主动清除损坏源条目及其残留分片，避免旧脏数据导致后续重新登录永久受阻。
-            Err(SecretStoreError::UnsupportedItem) => {
-                let _ = self.backend.delete(&source_target);
-                self.sweep_orphan_chunks_best_effort(&source_target, None);
-
-                self.with_cache(|cache| {
-                    cache.insert(source_key, None);
-                });
-
-                return;
-            }
-
-            // 底层系统瞬时报错时保留源条目不动，等待后续重试。
-            Err(SecretStoreError::Exit(_)) => {
+            // 遇不可读或不受支持的源条目（如控制面板 UTF-16LE、未来新版分片格式或暂时缺片）时，
+            // 严禁删源、清分片或写入负缓存，完整保留原状并由后续读取如实报告 `UnsupportedItem`。
+            Err(SecretStoreError::UnsupportedItem | SecretStoreError::Exit(_)) => {
                 return;
             }
         };
@@ -685,6 +677,8 @@ impl WindowsCredentialStore {
                 if let Some(manifest) = stored_source.manifest {
                     self.delete_manifest_chunks_best_effort(&source_target, &manifest);
                 }
+
+                self.sweep_orphan_chunks_best_effort(&source_target, None);
             }
 
             Err(_) => {
@@ -835,41 +829,29 @@ impl WindowsCredentialStore {
         }
     }
 
-    /// 主条目覆写成功后尽力清理旧世代分片或损坏条目残留的辅助分片。
+    /// 主条目覆写成功后尽力清理旧世代分片，并清扫该目标下不属于 `keep_generation` 的全部历史残留分片。
     fn cleanup_chunks_after_overwrite(
         &self,
         base_target: &str,
         old_shape: &ExistingEntryShape,
         keep_generation: Option<&str>,
     ) {
-        match old_shape {
-            ExistingEntryShape::Chunked(manifest) => {
-                if keep_generation != Some(manifest.generation.as_str()) {
-                    self.delete_manifest_chunks_best_effort(base_target, manifest);
-                }
-            }
-
-            ExistingEntryShape::CorruptedOrUnknown => {
-                self.sweep_orphan_chunks_best_effort(base_target, keep_generation);
-            }
-
-            ExistingEntryShape::Absent | ExistingEntryShape::Inline => {}
+        if let ExistingEntryShape::Chunked(manifest) = old_shape
+            && keep_generation != Some(manifest.generation.as_str())
+        {
+            self.delete_manifest_chunks_best_effort(base_target, manifest);
         }
+
+        self.sweep_orphan_chunks_best_effort(base_target, keep_generation);
     }
 
-    /// 主条目删除成功后尽力清理其关联分片，以及可能由手工删除主条目遗留的孤立分片。
+    /// 主条目删除成功后尽力清理其关联分片，并统一清扫该目标下可能由历史删片失败或手工操作遗留的孤儿分片。
     fn cleanup_chunks_after_delete(&self, base_target: &str, old_shape: &ExistingEntryShape) {
-        match old_shape {
-            ExistingEntryShape::Chunked(manifest) => {
-                self.delete_manifest_chunks_best_effort(base_target, manifest);
-            }
-
-            ExistingEntryShape::Absent | ExistingEntryShape::CorruptedOrUnknown => {
-                self.sweep_orphan_chunks_best_effort(base_target, None);
-            }
-
-            ExistingEntryShape::Inline => {}
+        if let ExistingEntryShape::Chunked(manifest) = old_shape {
+            self.delete_manifest_chunks_best_effort(base_target, manifest);
         }
+
+        self.sweep_orphan_chunks_best_effort(base_target, None);
     }
 
     /// 按清单头逐片幂等删除指定世代的全部分片。

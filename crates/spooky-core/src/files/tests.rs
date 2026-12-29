@@ -492,6 +492,77 @@ fn strip_windows_verbatim_prefix_preserves_volume_guid_and_handles_nested_and_mi
 }
 
 #[test]
+fn windows_verbatim_unc_malformed_prefixes_are_strictly_idempotent() {
+    use crate::engine::wire::{normalize_windows_path, windows_path_equivalence_key};
+
+    // 多余前导斜杠不得拼出非法三斜杠 `\\\server\share`。
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\\server\share")),
+        PathBuf::from(r"\\server\share")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\UNC///server/share/sub")),
+        PathBuf::from(r"\\server\share\sub")
+    );
+
+    // 非法服务器名 `?` 不得拼成二次会被当逐字前缀剥离的 `\\?\C:\foo`。
+    assert_eq!(
+        strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\?\C:\foo")),
+        PathBuf::from(r"C:\foo")
+    );
+    assert_eq!(normalize_windows_path(r"\\?\UNC\?\C:\foo"), r"C:\foo");
+
+    // 全部畸形 UNC / 逐字 / 设备前缀样本在三个规范化函数下均须 100% 满足 `f(f(x)) == f(x)`。
+    let malformed_samples = [
+        r"\\?\UNC\\server\share",
+        r"\\?\UNC///server/share/",
+        r"\\?\UNC\?\C:\foo",
+        r"\\?\UNC\?\\C:\foo",
+        r"\\?\UNC\?\UNC\server\share",
+        r"\\?\UNC\?\Volume{12345678-1234-1234-1234-123456789abc}\repo",
+        r"\\?\UNC\?\//?/C:\foo",
+        r"\\?\UNC\?\",
+        r"\\?\UNC\?",
+        r"\\?\UNC\.\c:/foo",
+        r"\\?\UNC\.\\c:/foo",
+        r"\\?\UNC\.\..\b",
+        r"\\?\UNC\.\pipe/test",
+        r"\\?\UNC\.\",
+        r"\\?\UNC\.",
+        r"\\?\UNC\",
+        r"\\?\UNC\\\",
+        r"//?/unc///server/share",
+        r"//?/unc/?/c:/foo",
+        r"//?/unc/./c:/foo",
+        r"\\.\//c:/foo",
+        r"\\.\.\c:\foo",
+    ];
+
+    for sample in malformed_samples {
+        let stripped_once = strip_windows_verbatim_prefix(Path::new(sample));
+        let stripped_twice = strip_windows_verbatim_prefix(&stripped_once);
+        assert_eq!(
+            stripped_twice, stripped_once,
+            "strip_windows_verbatim_prefix must be idempotent for: {sample}"
+        );
+
+        let normalized_once = normalize_windows_path(sample);
+        let normalized_twice = normalize_windows_path(&normalized_once);
+        assert_eq!(
+            normalized_twice, normalized_once,
+            "normalize_windows_path must be idempotent for: {sample}"
+        );
+
+        let key_once = windows_path_equivalence_key(sample);
+        let key_twice = windows_path_equivalence_key(&key_once);
+        assert_eq!(
+            key_twice, key_once,
+            "windows_path_equivalence_key must be idempotent for: {sample}"
+        );
+    }
+}
+
+#[test]
 fn windows_remove_kind_and_transient_io_retry_handle_links_junctions_and_locks() {
     // 1. Windows 目录型符号链接与 NTFS Junction 必须分类为 `DirectoryLink`（调用 `remove_dir`）。
     let dir_reparse = WINDOWS_FILE_ATTRIBUTE_DIRECTORY | WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT;

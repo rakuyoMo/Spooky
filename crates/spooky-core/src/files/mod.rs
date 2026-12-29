@@ -829,6 +829,20 @@ pub(crate) fn remove_local_entry_if_exists(path: &Path) -> io::Result<()> {
     }
 }
 
+/// 构造远端连接尚未就绪时的统一传输不可用错误。
+pub(super) fn remote_unavailable_error() -> RepositoryFileError {
+    RepositoryFileError::Execution(GitExecutionError::Ssh(SshError::new(
+        SshErrorKind::Unavailable,
+    )))
+}
+
+/// 构造协作取消错误。
+pub(super) fn cancelled_error(operation: &str) -> RepositoryFileError {
+    RepositoryFileError::Execution(GitExecutionError::Git(GitError::cancelled(&[
+        operation.to_owned()
+    ])))
+}
+
 /// 解析最长已存在本机祖先的符号链接并剥离 Windows 逐字前缀，再拼接并清理剩余路径分量。
 fn normalize_local_path(path: &str) -> String {
     if path.is_empty() {
@@ -978,20 +992,6 @@ fn remove_kind_from_metadata(meta: &std::fs::Metadata) -> LocalRemoveKind {
 /// 将 `SshOperationError` 映射为统一的 `RepositoryFileError::Execution`。
 fn map_ssh_error(error: SshOperationError) -> RepositoryFileError {
     RepositoryFileError::Execution(GitExecutionError::from_ssh_operation_error(error))
-}
-
-/// 构造远端连接尚未就绪时的统一传输不可用错误。
-pub(super) fn remote_unavailable_error() -> RepositoryFileError {
-    RepositoryFileError::Execution(GitExecutionError::Ssh(SshError::new(
-        SshErrorKind::Unavailable,
-    )))
-}
-
-/// 构造协作取消错误。
-pub(super) fn cancelled_error(operation: &str) -> RepositoryFileError {
-    RepositoryFileError::Execution(GitExecutionError::Git(GitError::cancelled(&[
-        operation.to_owned()
-    ])))
 }
 
 /// 将 `std::io::Error` 封装为携带上下文路径的 `RepositoryFileError::Io`。

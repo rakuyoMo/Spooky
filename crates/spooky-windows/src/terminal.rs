@@ -469,6 +469,16 @@ where
                         &mut file_exists,
                     )?;
 
+                    if is_cmd_executable(&program)
+                        && is_cmd_unsupported_working_directory(&clean_path)
+                    {
+                        return Err(PlatformError::Unsupported {
+                            detail:
+                                "cmd.exe does not support UNC or volume GUID working directories"
+                                    .to_owned(),
+                        });
+                    }
+
                     let replacement = if is_windows_terminal_executable(&program) {
                         escape_windows_terminal_semicolons(&clean_path)
                     } else {
@@ -874,7 +884,7 @@ where
 
     match app {
         WindowsTerminalApp::WindowsTerminal => {
-            if let Some(dir) = non_empty_opt(snapshot.local_app_data.as_deref()) {
+            if let Some(dir) = absolute_host_path_opt(snapshot.local_app_data.as_deref()) {
                 push_unique(
                     &mut candidates,
                     &mut seen,
@@ -890,7 +900,7 @@ where
         }
 
         WindowsTerminalApp::WindowsPowerShell => {
-            if let Some(root) = non_empty_opt(snapshot.system_root.as_deref()) {
+            if let Some(root) = absolute_host_path_opt(snapshot.system_root.as_deref()) {
                 push_unique(
                     &mut candidates,
                     &mut seen,
@@ -912,7 +922,7 @@ where
         }
 
         WindowsTerminalApp::CommandPrompt => {
-            if let Some(root) = non_empty_opt(snapshot.system_root.as_deref()) {
+            if let Some(root) = absolute_host_path_opt(snapshot.system_root.as_deref()) {
                 push_unique(
                     &mut candidates,
                     &mut seen,
@@ -946,7 +956,7 @@ fn collect_pwsh_candidates<E>(
 ) where
     E: FnMut(&str) -> bool,
 {
-    if let Some(dir) = non_empty_opt(snapshot.program_files.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.program_files.as_deref()) {
         push_unique(
             candidates,
             seen,
@@ -959,7 +969,7 @@ fn collect_pwsh_candidates<E>(
         );
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.local_app_data.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.local_app_data.as_deref()) {
         push_unique(
             candidates,
             seen,
@@ -967,7 +977,7 @@ fn collect_pwsh_candidates<E>(
         );
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.user_profile.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.user_profile.as_deref()) {
         push_unique(
             candidates,
             seen,
@@ -990,26 +1000,24 @@ fn collect_git_bash_candidates<E>(
     let mut git_roots = Vec::new();
 
     for reg_root in &snapshot.git_registry_install_paths {
-        let trimmed = strip_wrapping_quotes(reg_root.trim());
-
-        if !trimmed.is_empty() {
-            git_roots.push(trimmed.to_owned());
+        if let Some(dir) = absolute_host_path_opt(Some(reg_root.as_str())) {
+            git_roots.push(dir.to_owned());
         }
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.program_files.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.program_files.as_deref()) {
         git_roots.push(join_windows_path(dir, "Git"));
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.program_files_x86.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.program_files_x86.as_deref()) {
         git_roots.push(join_windows_path(dir, "Git"));
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.local_app_data.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.local_app_data.as_deref()) {
         git_roots.push(join_windows_path(dir, r"Programs\Git"));
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.user_profile.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.user_profile.as_deref()) {
         git_roots.push(join_windows_path(dir, r"scoop\apps\git\current"));
     }
 
@@ -1041,17 +1049,15 @@ fn collect_wezterm_candidates<R, E>(
     E: FnMut(&str) -> bool,
 {
     for reg_name in ["wezterm-gui.exe", "wezterm.exe"] {
-        if let Some(raw) = read_app_path(reg_name) {
-            let trimmed = strip_wrapping_quotes(raw.trim());
-
-            if !trimmed.is_empty() {
-                push_unique(candidates, seen, trimmed.to_owned());
-            }
+        if let Some(raw) = read_app_path(reg_name)
+            && let Some(path) = absolute_host_path_opt(Some(raw.as_str()))
+        {
+            push_unique(candidates, seen, path.to_owned());
         }
     }
 
-    let program_files = non_empty_opt(snapshot.program_files.as_deref());
-    let local_app_data = non_empty_opt(snapshot.local_app_data.as_deref());
+    let program_files = absolute_host_path_opt(snapshot.program_files.as_deref());
+    let local_app_data = absolute_host_path_opt(snapshot.local_app_data.as_deref());
 
     if let Some(dir) = program_files {
         push_unique(
@@ -1079,7 +1085,7 @@ fn collect_wezterm_candidates<R, E>(
         );
     }
 
-    if let Some(dir) = non_empty_opt(snapshot.user_profile.as_deref()) {
+    if let Some(dir) = absolute_host_path_opt(snapshot.user_profile.as_deref()) {
         push_unique(
             candidates,
             seen,
@@ -1096,9 +1102,11 @@ fn collect_wezterm_candidates<R, E>(
     extend_from_path(candidates, seen, "wezterm.exe", snapshot, file_exists);
 }
 
-/// 过滤空字符串目录项。
-fn non_empty_opt(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !text.is_empty())
+/// 剥离首尾空白与包裹双引号，并仅保留合法的宿主机绝对路径。
+fn absolute_host_path_opt(value: Option<&str>) -> Option<&str> {
+    value
+        .map(|raw| strip_wrapping_quotes(raw.trim()))
+        .filter(|trimmed| is_absolute_host_path(trimmed))
 }
 
 /// 将任意 UTF-8 字符串编码为纯 ASCII Base64 还原的 PowerShell 表达式，杜绝任何字符级词法逃逸。
@@ -1111,12 +1119,7 @@ fn powershell_base64_utf8_expr(value: &str) -> String {
 
 /// 解析 Windows 内置 `powershell.exe` 的绝对路径，防止远端启动经 `cmd.exe` 触发 CWD 二进制劫持。
 fn resolve_windows_powershell_executable(snapshot: &WindowsEnvironmentSnapshot) -> String {
-    if let Some(root) = snapshot
-        .system_root
-        .as_deref()
-        .map(|value| strip_wrapping_quotes(value.trim()))
-        .filter(|value| is_absolute_host_path(value))
-    {
+    if let Some(root) = absolute_host_path_opt(snapshot.system_root.as_deref()) {
         return join_windows_path(root, WINDOWS_POWERSHELL_SYSTEM_RELATIVE);
     }
 
@@ -1266,6 +1269,12 @@ where
 
     if uses_windows_path {
         let extensions = collect_pathext_suffixes(pathext);
+        let explicit_extension = bare_program_extension(program_name);
+        let has_pathext_extension = explicit_extension.is_some_and(|ext| {
+            extensions
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(ext))
+        });
 
         for raw_dir in path_value.split(';') {
             let directory = strip_wrapping_quotes(raw_dir.trim());
@@ -1274,12 +1283,21 @@ where
                 continue;
             }
 
-            let direct = join_windows_path(directory, program_name);
+            if explicit_extension.is_some() {
+                let direct = join_windows_path(directory, program_name);
 
-            if file_exists(&direct) {
-                return Some(PathBuf::from(direct));
+                if file_exists(&direct) {
+                    return Some(PathBuf::from(direct));
+                }
+
+                // 已带 `PATHEXT` 扩展名（如 `wt.exe`）时仅探测原路径，绝不追加二次后缀。
+                if has_pathext_extension {
+                    continue;
+                }
             }
 
+            // 无扩展名裸名或非 `PATHEXT` 点后缀程序名（如 `python3.12`）按 `PATHEXT` 顺序匹配；
+            // 无扩展名裸名绝不回退匹配无后缀普通脚本文件。
             for ext in &extensions {
                 let candidate = join_windows_path(directory, &format!("{program_name}{ext}"));
 
@@ -1315,6 +1333,17 @@ where
     None
 }
 
+/// 提取裸程序名的带点扩展名（如 `".exe"`、`".12"`）；无扩展名或以点号开头 / 结尾时返回 `None`。
+fn bare_program_extension(program_name: &str) -> Option<&str> {
+    let dot_index = program_name.rfind('.')?;
+
+    if dot_index > 0 && dot_index + 1 < program_name.len() {
+        Some(&program_name[dot_index..])
+    } else {
+        None
+    }
+}
+
 /// 解析 `PATHEXT` 中的合法扩展名后缀列表（优先尝试小写形式以匹配常见文件名，并保留原大小写变体）。
 fn collect_pathext_suffixes(pathext: Option<&str>) -> Vec<String> {
     let raw = pathext
@@ -1328,19 +1357,28 @@ fn collect_pathext_suffixes(pathext: Option<&str>) -> Vec<String> {
     for entry in raw.split(';') {
         let trimmed = entry.trim();
 
-        if trimmed.len() >= 2
-            && trimmed.starts_with('.')
-            && !trimmed.contains(['/', '\\', ':', '\0'])
-        {
-            let lower = trimmed.to_ascii_lowercase();
+        if trimmed.is_empty() || trimmed.contains(['/', '\\', ':', '\0']) {
+            continue;
+        }
 
-            if seen.insert(lower.clone()) {
-                suffixes.push(lower);
-            }
+        let normalized = if trimmed.starts_with('.') {
+            trimmed.to_owned()
+        } else {
+            format!(".{trimmed}")
+        };
 
-            if seen.insert(trimmed.to_owned()) {
-                suffixes.push(trimmed.to_owned());
-            }
+        if normalized.len() < 2 {
+            continue;
+        }
+
+        let lower = normalized.to_ascii_lowercase();
+
+        if seen.insert(lower.clone()) {
+            suffixes.push(lower);
+        }
+
+        if seen.insert(normalized.clone()) {
+            suffixes.push(normalized);
         }
     }
 
@@ -2323,5 +2361,267 @@ mod tests {
 
         #[cfg(not(windows))]
         assert_eq!(fallback_ps, "powershell.exe");
+    }
+
+    #[test]
+    fn discover_terminal_rejects_relative_env_and_registry_paths_and_strips_quotes() {
+        // 全部目录型环境变量与注册表返回相对路径时必须全部过滤，绝不拼出相对可执行路径。
+        let relative_snapshot = WindowsEnvironmentSnapshot {
+            git_registry_install_paths: vec![
+                r".\Git".to_owned(),
+                r"..\Git".to_owned(),
+                r"C:rel-git".to_owned(),
+            ],
+            program_files: Some(r".\ProgramFiles".to_owned()),
+            program_files_x86: Some(r"..\ProgramFilesX86".to_owned()),
+            local_app_data: Some(r"C:LocalAppData".to_owned()),
+            user_profile: Some(r"relative\user".to_owned()),
+            system_root: Some(r".\Windows".to_owned()),
+            path_env: Some(r".;.\bin;..\tools".to_owned()),
+        };
+
+        for &app in WindowsTerminalApp::all() {
+            let discovered = discover_terminal_with_probes(
+                app,
+                &relative_snapshot,
+                |_| Some(r".\evil-wezterm.exe".to_owned()),
+                |_| true,
+            );
+
+            assert_eq!(
+                discovered, None,
+                "expected relative env / registry paths to be rejected for {app:?}"
+            );
+        }
+
+        // 双引号包裹的合法绝对目录与注册表项应去引号后正常拼接发现。
+        let quoted_snapshot = WindowsEnvironmentSnapshot {
+            git_registry_install_paths: vec![r#""D:\GitForWin""#.to_owned()],
+            program_files: Some(r#""C:\Program Files""#.to_owned()),
+            program_files_x86: Some(r#""C:\Program Files (x86)""#.to_owned()),
+            local_app_data: Some(r#""C:\Users\Alice\AppData\Local""#.to_owned()),
+            user_profile: Some(r#""C:\Users\Alice""#.to_owned()),
+            system_root: Some(r#""D:\Windows""#.to_owned()),
+            path_env: None,
+        };
+
+        let existing = [
+            r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\wt.exe",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            r"D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            r"D:\GitForWin\git-bash.exe",
+            r"D:\Windows\System32\cmd.exe",
+            r"E:\WezTerm\wezterm-gui.exe",
+        ];
+
+        let probe = |path: &str| existing.iter().any(|item| item.eq_ignore_ascii_case(path));
+
+        assert_eq!(
+            discover_terminal_with_probes(
+                WindowsTerminalApp::WindowsTerminal,
+                &quoted_snapshot,
+                |_| None,
+                probe,
+            )
+            .expect("quoted wt")
+            .executable,
+            PathBuf::from(r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\wt.exe")
+        );
+
+        assert_eq!(
+            discover_terminal_with_probes(
+                WindowsTerminalApp::PowerShell7,
+                &quoted_snapshot,
+                |_| None,
+                probe,
+            )
+            .expect("quoted pwsh")
+            .executable,
+            PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe")
+        );
+
+        assert_eq!(
+            discover_terminal_with_probes(
+                WindowsTerminalApp::GitBash,
+                &quoted_snapshot,
+                |_| None,
+                probe,
+            )
+            .expect("quoted git-bash")
+            .executable,
+            PathBuf::from(r"D:\GitForWin\git-bash.exe")
+        );
+
+        assert_eq!(
+            discover_terminal_with_probes(
+                WindowsTerminalApp::WezTerm,
+                &quoted_snapshot,
+                |name| (name == "wezterm-gui.exe")
+                    .then(|| r#""E:\WezTerm\wezterm-gui.exe""#.to_owned()),
+                probe,
+            )
+            .expect("quoted wezterm app path")
+            .executable,
+            PathBuf::from(r"E:\WezTerm\wezterm-gui.exe")
+        );
+
+        assert_eq!(
+            resolve_windows_powershell_executable(&quoted_snapshot),
+            r"D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        );
+    }
+
+    #[test]
+    fn custom_terminal_run_program_blocks_cmd_non_drive_dirs_and_aligns_pathext() {
+        let snapshot = WindowsEnvironmentSnapshot {
+            path_env: Some(
+                r".;relative\bin;C:\Git\usr\bin;C:\VSCode\bin;C:\Python312;C:\Apps;C:\Windows\System32"
+                    .to_owned(),
+            ),
+            ..WindowsEnvironmentSnapshot::default()
+        };
+
+        let existing = [
+            r"C:\Git\usr\bin\code",
+            r"C:\VSCode\bin\code.cmd",
+            r"C:\Git\usr\bin\posix-only",
+            r"C:\Python312\python3.12.exe",
+            r"C:\Apps\wt.exe.exe",
+            r"C:\Windows\System32\cmd.exe",
+        ];
+
+        let probe = |path: &str| existing.iter().any(|item| item.eq_ignore_ascii_case(path));
+
+        // 1. `RunProgram` 中解析出 `cmd.exe`（无论是绝对路径还是经 `PATH` 解析的裸名 `cmd`）遇 UNC 或卷 GUID 目录一律拒绝。
+        for program in [r"C:\Windows\System32\cmd.exe", "cmd"] {
+            let cmd_run_cfg = CustomTerminalConfig {
+                application: String::new(),
+                program: program.to_owned(),
+                local: CustomTerminalLaunch {
+                    method: CustomTerminalMethod::RunProgram,
+                    arguments: r#"/K cd "{directory}""#.to_owned(),
+                },
+                remote: CustomTerminalLaunch {
+                    method: CustomTerminalMethod::LaunchOnly,
+                    arguments: String::new(),
+                },
+            };
+
+            for bad_dir in [
+                r"\\server\share\repo",
+                r"\\?\UNC\server\share\repo",
+                r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\repo",
+            ] {
+                assert!(
+                    matches!(
+                        build_custom_terminal_launch_with_probes(
+                            &cmd_run_cfg,
+                            &EngineRepositoryLocation::local(bad_dir),
+                            "ssh.exe",
+                            &snapshot,
+                            Some(".COM;.EXE;.BAT;.CMD"),
+                            probe,
+                        ),
+                        Err(PlatformError::Unsupported { .. })
+                    ),
+                    "expected RunProgram cmd ({program}) to reject {bad_dir:?}"
+                );
+            }
+        }
+
+        // 2. Windows 语义下无扩展名裸名（如 `code`）不得优先命中无后缀 POSIX 脚本 `C:\Git\usr\bin\code`，必须命中 `code.cmd`。
+        let code_cfg = CustomTerminalConfig {
+            application: String::new(),
+            program: "code".to_owned(),
+            local: CustomTerminalLaunch {
+                method: CustomTerminalMethod::RunProgram,
+                arguments: r#""{directory}""#.to_owned(),
+            },
+            remote: CustomTerminalLaunch {
+                method: CustomTerminalMethod::LaunchOnly,
+                arguments: String::new(),
+            },
+        };
+
+        let code_action = build_custom_terminal_launch_with_probes(
+            &code_cfg,
+            &EngineRepositoryLocation::local(r"C:\Work\Repo"),
+            "ssh.exe",
+            &snapshot,
+            Some(".COM;.EXE;.BAT;.CMD"),
+            probe,
+        )
+        .expect("bare code should skip extensionless script and find code.cmd");
+
+        match code_action {
+            CustomTerminalAction::Spawn(spec) => {
+                assert_eq!(spec.executable, PathBuf::from(r"C:\VSCode\bin\code.cmd"));
+            }
+
+            other => panic!("expected Spawn, got {other:?}"),
+        }
+
+        // 3. 仅有无扩展名普通文件时不得误命中。
+        let posix_only_cfg = CustomTerminalConfig {
+            program: "posix-only".to_owned(),
+            ..code_cfg.clone()
+        };
+
+        assert!(matches!(
+            build_custom_terminal_launch_with_probes(
+                &posix_only_cfg,
+                &EngineRepositoryLocation::local(r"C:\Work\Repo"),
+                "ssh.exe",
+                &snapshot,
+                Some(".COM;.EXE;.BAT;.CMD"),
+                probe,
+            ),
+            Err(PlatformError::ToolNotInstalled { .. })
+        ));
+
+        // 4. 已带 `PATHEXT` 后缀的程序名（`wt.exe`）不得二次拼接 `wt.exe.exe`。
+        let wt_exe_cfg = CustomTerminalConfig {
+            program: "wt.exe".to_owned(),
+            ..code_cfg.clone()
+        };
+
+        assert!(matches!(
+            build_custom_terminal_launch_with_probes(
+                &wt_exe_cfg,
+                &EngineRepositoryLocation::local(r"C:\Work\Repo"),
+                "ssh.exe",
+                &snapshot,
+                Some(".COM;.EXE;.BAT;.CMD"),
+                probe,
+            ),
+            Err(PlatformError::ToolNotInstalled { .. })
+        ));
+
+        // 5. 带点版本号程序名（`python3.12`，后缀不属于 `PATHEXT`）应追加 `PATHEXT` 找到 `python3.12.exe`。
+        let py_cfg = CustomTerminalConfig {
+            program: "python3.12".to_owned(),
+            ..code_cfg
+        };
+
+        let py_action = build_custom_terminal_launch_with_probes(
+            &py_cfg,
+            &EngineRepositoryLocation::local(r"C:\Work\Repo"),
+            "ssh.exe",
+            &snapshot,
+            Some(".COM;.EXE;.BAT;.CMD"),
+            probe,
+        )
+        .expect("python3.12 should resolve to python3.12.exe");
+
+        match py_action {
+            CustomTerminalAction::Spawn(spec) => {
+                assert_eq!(
+                    spec.executable,
+                    PathBuf::from(r"C:\Python312\python3.12.exe")
+                );
+            }
+
+            other => panic!("expected Spawn, got {other:?}"),
+        }
     }
 }
