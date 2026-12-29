@@ -22,8 +22,8 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --arch)
-            if [[ $# -lt 2 ]]; then
-                echo "错误：--arch 需要指定 arm64 或 native" >&2
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "错误：--arch 需要指定 arm64、x86_64 或 native" >&2
                 exit 1
             fi
 
@@ -41,7 +41,7 @@ case "$profile" in
     debug | release)
         ;;
     *)
-        echo "错误：不支持的 --profile 值 “$profile”，请使用 debug 或 release" >&2
+        echo "错误：不支持的 --profile 值 “${profile}”，请使用 debug 或 release" >&2
         exit 1
         ;;
 esac
@@ -50,14 +50,20 @@ case "$arch" in
     arm64)
         host_arch="arm64"
         ;;
+    x86_64)
+        host_arch="x86_64"
+        ;;
     native)
         host_arch="$(uname -m)"
         ;;
     *)
-        echo "错误：不支持的 --arch 值 “$arch”，请使用 arm64 或 native" >&2
+        echo "错误：不支持的 --arch 值 “${arch}”，请使用 arm64、x86_64 或 native" >&2
         exit 1
         ;;
 esac
+
+# 统一导出最低部署版本，确保双架构静态库与原生回调二进制均匹配 App 的 macOS 15.0 部署要求。
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 
 native_arch="$(uname -m)"
 
@@ -73,7 +79,7 @@ case "$host_arch" in
         plist_arch="x86_64"
         ;;
     *)
-        echo "错误：不支持的架构 “$host_arch”" >&2
+        echo "错误：不支持的架构 “${host_arch}”" >&2
         exit 1
         ;;
 esac
@@ -229,12 +235,15 @@ expected_bindgen_hash="$(
 
 pipeline_hash="$(
     {
-        printf 'profile=%s\nslice=%s\ndev_debug=%s\nrelease_lto=%s\nrustflags=%s\nbindgen=%s\nrustc=%s\nswiftc=%s\n' \
+        printf 'profile=%s\nslice=%s\ndeployment_target=%s\n' \
             "$profile" \
             "$slice" \
+            "$MACOSX_DEPLOYMENT_TARGET"
+        printf 'dev_debug=%s\nrelease_lto=%s\nrustflags=%s\n' \
             "${CARGO_PROFILE_DEV_DEBUG:-}" \
             "${CARGO_PROFILE_RELEASE_LTO:-}" \
-            "${RUSTFLAGS:-}" \
+            "${RUSTFLAGS:-}"
+        printf 'bindgen=%s\nrustc=%s\nswiftc=%s\n' \
             "$expected_bindgen_hash" \
             "$rustc_version_info" \
             "$swiftc_version_info"

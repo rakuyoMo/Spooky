@@ -14,8 +14,8 @@ struct RepositorySVNAuthenticationTests {
         let fixture = try TemporaryRepository()
         defer { fixture.remove() }
 
-        let tools = ProcessInfo.processInfo.environment["SPOOKY_SVN_BIN"] ?? "/opt/homebrew/bin"
-        let git = ProcessInfo.processInfo.environment["SPOOKY_SVN_GIT"] ?? "/opt/homebrew/bin/git"
+        let tools = SVNTestTools.binDirectory
+        let git = SVNTestTools.gitExecutable
         let home = fixture.directory.appending(path: "home")
         let config = home.appending(path: ".subversion")
         let server = fixture.directory.appending(path: "auth-server", directoryHint: .notDirectory)

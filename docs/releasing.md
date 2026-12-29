@@ -34,13 +34,17 @@
 4. 标题以 `release:` 开头的 PR 由 “发布检查” workflow（运行在 `ubuntu-latest`）调用 `scripts/release/check-release.sh`（使用 Python 标准库 `plistlib` 解析 `Info.plist`）：核对标题格式、Info.plist 的版本号与标题一致、构建号比 `main` 增加 `1`、更新说明齐全、远端没有同名标签；改标题时也会重新检查
    - 仅改版本号 / 构建号与更新说明的 release PR，以及其合入 `main` 后的推送，在基准提交的 `main` CI 已通过时跳过重型 CI job
 5. 检查通过后合并 PR；“发布” workflow（开启 `SPOOKY_MACOS_SELF_HOSTED=true` 时运行在本机 Tart 临时 VM 并以只读方式从宿主机本地共享目录恢复 SwiftPM 与 Cargo 依赖缓存，否则回退 GitHub 托管机 `xcode-27` 与云端依赖缓存）对合并提交再做一次同样的检查，不恢复任何编译产物并从空构建目录干净编译打包，然后：
-   - 打包并压缩为 `Spooky-<版本号>.zip`，生成签名的更新清单，每种语言的更新说明都嵌在清单里
-   - 同一次编译的调试符号压缩为 `Spooky.dSYM.zip`：发布的 App 去掉了可执行文件的符号表，崩溃报告里 Spooky 的栈帧只有地址，用它还原成函数名
-   - 在合并提交上打标签 `v<版本号>`，创建同名的 GitHub Release：正文是这一版的 `en.md`，附上更新包、更新清单与调试符号；稳定版标为 latest，公测版与内测版标为 pre-release
-   - 公测版与内测版的清单从最新稳定版附带的那一份合成，带上更稳定的各通道里最新的条目；Release 建好后，再用它换掉最新稳定版附带的 `appcast.xml`
+   - 分别构建 `arm64`（Apple 芯片）与 `x86_64`（Intel）两份独立单架构发布包，压缩为 `Spooky-<版本号>-arm64.zip` 与 `Spooky-<版本号>-x86_64.zip`，并分别生成签名的更新清单 `appcast.xml` 与 `appcast-x86_64.xml`，每种语言的更新说明都嵌在对应清单里
+   - 同一次编译的两份调试符号分别压缩为 `Spooky-arm64.dSYM.zip` 与 `Spooky-x86_64.dSYM.zip`：发布的 App 去掉了可执行文件的符号表，崩溃报告里 Spooky 的栈帧只有地址，用对应架构的 dSYM 还原成函数名
+   - 在合并提交上打标签 `v<版本号>`，创建同名的 GitHub Release：正文是这一版的 `en.md`，附上全部 6 个资产（双架构更新包、双份更新清单与双份调试符号）；稳定版标为 latest，公测版与内测版标为 pre-release
+   - 公测版与内测版的两份清单分别从最新稳定版附带的 `appcast.xml` 与 `appcast-x86_64.xml` 合成，带上更稳定的各通道里最新的条目（若最新稳定版尚未附带 `appcast-x86_64.xml`，则跳过 `x86_64` 的上一份清单）；Release 建好后，再一同换掉最新稳定版附带的 `appcast.xml` 与 `appcast-x86_64.xml`
    - 还没有稳定版时，公测版与内测版的清单无处可放，workflow 报错退出，不发布
 
-job 没分配到 macOS 机器而失败的运行会自动重跑，等它结束即可，见 [测试](testing.md)。其余的失败到仓库的 Actions 页面查看原因，修好后再运行一次 `mise run release <版本号>`。只有最后换清单的一步失败时，Release 已经建好：从它取下 `appcast.xml`，按 workflow 里同一步的命令换到最新的稳定版上。
+job 没分配到 macOS 机器而失败的运行会自动重跑，等它结束即可，见 [测试](testing.md)。其余的失败到仓库的 Actions 页面查看原因，修好后再运行一次 `mise run release <版本号>`。只有最后换清单的一步失败时，Release 已经建好：从它取下 `appcast.xml` 与 `appcast-x86_64.xml`，用如下命令换到最新的稳定版上：
+
+```sh
+gh release upload <最新稳定版标签> appcast.xml appcast-x86_64.xml --clobber
+```
 
 也可以对协作 Agent（Claude Code、Codex、Antigravity 等）说 “发布 1.2.0” “发布 1.2.0-beta.1”，由 [`release` skill](../.agents/skills/release/SKILL.md) 走完起草更新说明、开 PR、等检查、合并、等发布的全过程。
 
@@ -48,8 +52,8 @@ job 没分配到 macOS 机器而失败的运行会自动重跑，等它结束即
 
 - 更新包与更新清单都用 Sparkle 的 EdDSA 私钥签名；App 只接受签名的更新清单，下载的更新包先验证签名再解压安装，签名不符时不安装、保留当前版本
 - 私钥须与 Info.plist 的 `SUPublicEDKey` 配对，由 Sparkle 的 `generate_keys` 管理；只存于仓库 secret `SPARKLE_PRIVATE_KEY` 与维护者本机钥匙串的 `com.rakuyo.spooky` 账户，不进仓库
-- App 从标为 latest 的 Release，也就是最新的稳定版附带的 `appcast.xml` 读取更新清单；pre-release 不能标为 latest，所以公测版与内测版发布时换掉这一份
-- 本机先运行 `mise run bundle`，再运行 `mise run appcast [<上一份更新清单>]`，在 `build/updates/` 生成更新包与签名的更新清单；通道按 Info.plist 的版本号取
+- App 按架构从标为 latest 的 Release（即最新稳定版）读取对应更新清单：Apple 芯片（`arm64`）读取 `appcast.xml`，Intel（`x86_64`）读取 `appcast-x86_64.xml`；pre-release 不能标为 latest，所以公测版与内测版发布时一并换掉这两份清单
+- 本机先按架构运行 `mise run bundle`（或 `./scripts/bundle/bundle.sh --arch <arm64|x86_64> --output-dir <目录>`），再运行 `scripts/release/appcast.sh [--arch <arm64|x86_64|native>] [--app <App 路径>] [--output-dir <输出目录>] [<上一份更新清单>]`（默认本机架构可通过 `mise run appcast [<上一份更新清单>]` 运行），生成对应架构的 `Spooky-<版本号>-<架构>.zip` 与签名更新清单；通道按 Info.plist 的版本号取
 
 ## 更新说明
 

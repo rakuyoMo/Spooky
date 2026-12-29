@@ -104,6 +104,41 @@ extension UpdateController: NSMenuItemValidation {
 // MARK: SPUUpdaterDelegate
 
 extension UpdateController: SPUUpdaterDelegate {
+    /// 当前编译架构对应的更新清单文件名：`arm64` 沿用 `appcast.xml`，`x86_64` 使用 `appcast-x86_64.xml`。
+    nonisolated static var currentFeedFileName: String {
+        #if arch(x86_64)
+        "appcast-x86_64.xml"
+        #else
+        "appcast.xml"
+        #endif
+    }
+
+    /// 从基准 `SUFeedURL` 的父目录派生指定架构的更新清单地址；无法解析或为 `nil` 时原样返回。
+    nonisolated static func resolvedFeedURLString(
+        baseFeedURL: String?,
+        feedFileName: String = currentFeedFileName
+    ) -> String? {
+        guard
+            let baseFeedURL,
+            let url = URL(string: baseFeedURL),
+            url.scheme != nil
+        else {
+            return baseFeedURL
+        }
+
+        return url
+            .deletingLastPathComponent()
+            .appendingPathComponent(feedFileName)
+            .absoluteString
+    }
+
+    /// 按编译架构返回对应轨道的更新清单地址，保证开发包与发布包订阅一致的架构更新源。
+    nonisolated func feedURLString(for _: SPUUpdater) -> String? {
+        let baseFeedURL = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
+
+        return Self.resolvedFeedURLString(baseFeedURL: baseFeedURL)
+    }
+
     /// 按 Updates 页所选的通道决定还接收哪些带通道的条目。
     nonisolated func allowedChannels(for _: SPUUpdater) -> Set<String> {
         UpdateChannel.current().allowedChannels

@@ -7,7 +7,7 @@ description: "시스템 요구 사항을 확인하고, Spooky를 다운로드하
 
 ## 시스템 요구 사항 {#requirements}
 
-- Apple 실리콘 탑재 Mac
+- Apple 실리콘 또는 Intel 프로세서 탑재 Mac
 - Spooky 1.3.0-beta.1부터 macOS 15 이상을 지원합니다. Spooky 1.2.x에는 macOS 26 이상이 필요합니다.
 - Git 2.41 이상
 
@@ -21,7 +21,7 @@ description: "시스템 요구 사항을 확인하고, Spooky를 다운로드하
 
 1. GitHub에서 [Spooky 릴리스 페이지](https://github.com/rakuyoMo/Spooky/releases)를 엽니다.
 2. 사용 중인 macOS와 호환되는 최신 릴리스를 찾습니다. 호환되는 안정 버전이 있으면 선택하세요. **Pre-release** 표시가 있는 것은 베타 버전과 알파 버전입니다.
-3. 이름이 `Spooky-` 뒤에 버전 번호가 붙은 zip 파일을 다운로드합니다.
+3. 사용 중인 Mac의 칩에 맞는 zip 파일을 다운로드합니다. Apple 실리콘은 `Spooky-<버전>-arm64.zip`, Intel은 `Spooky-<버전>-x86_64.zip`을 선택합니다.
 4. 다운로드한 zip 파일을 이중 클릭해 압축을 풉니다.
 5. Spooky를 **응용 프로그램** 폴더로 드래그합니다.
 

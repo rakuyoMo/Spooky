@@ -1,8 +1,8 @@
 #!/bin/bash
 
-# 把打包好的 build/Spooky.app 压缩成更新包，生成签名的更新清单，都输出到 build/updates/
+# 把打包好的 Spooky.app 压缩成对应架构的更新包，生成签名的更新清单，输出到目标目录
 # 通道取自 App 的版本号；清单里嵌入这一版每种语言的更新说明，并从上一份清单带上比这一版更稳定的各通道里最新的条目
-# 用法：scripts/release/appcast.sh [<上一份更新清单>]
+# 用法：scripts/release/appcast.sh [--arch <arm64|x86_64|native>] [--app <App 路径>] [--output-dir <输出目录>] [<上一份更新清单>]
 #
 # 私钥在 CI 里经环境变量 SPARKLE_PRIVATE_KEY 传入，再经标准输入交给 Sparkle 的工具，不写进参数或文件；
 # 本机没有这个变量时，从钥匙串里 com.rakuyo.spooky 账户的项目读取
@@ -13,19 +13,155 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$project_root"
 
-readonly app_directory="build/Spooky.app"
-readonly updates_directory="build/updates"
-readonly sparkle_tools=".build/artifacts/sparkle/Sparkle/bin"
+arch="native"
+app_directory="build/Spooky.app"
+updates_directory="build/updates"
+previous_feed=""
+readonly sparkle_tools="${SPOOKY_SPARKLE_TOOLS:-.build/artifacts/sparkle/Sparkle/bin}"
 readonly releases_url="https://github.com/rakuyoMo/Spooky/releases"
 
-if [[ $# -gt 1 ]]; then
-    echo "错误：用法：scripts/release/appcast.sh [<上一份更新清单>]" >&2
+usage_message="错误：用法：scripts/release/appcast.sh [--arch <arm64|x86_64|native>]"
+usage_message+=" [--app <App 路径>] [--output-dir <输出目录>] [<上一份更新清单>]"
+readonly usage_message
+
+# 解析目标架构、App 路径、输出目录与可选的上一份更新清单。
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --arch)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "错误：--arch 需要指定 arm64、x86_64 或 native" >&2
+                exit 1
+            fi
+
+            arch="$2"
+            shift 2
+            ;;
+        --app)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "错误：--app 需要指定 App 路径" >&2
+                exit 1
+            fi
+
+            app_directory="$2"
+            shift 2
+            ;;
+        --output-dir)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "错误：--output-dir 需要指定输出目录" >&2
+                exit 1
+            fi
+
+            updates_directory="$2"
+            shift 2
+            ;;
+        --)
+            shift
+
+            if [[ $# -gt 1 ]]; then
+                echo "$usage_message" >&2
+                exit 1
+            fi
+
+            if [[ $# -eq 1 ]]; then
+                if [[ -n "$previous_feed" ]]; then
+                    echo "$usage_message" >&2
+                    exit 1
+                fi
+
+                previous_feed="$1"
+            fi
+
+            break
+            ;;
+        -*)
+            echo "错误：未知参数 $1" >&2
+            exit 1
+            ;;
+        *)
+            if [[ -n "$previous_feed" ]]; then
+                echo "$usage_message" >&2
+                exit 1
+            fi
+
+            previous_feed="$1"
+            shift
+            ;;
+    esac
+done
+
+case "$arch" in
+    arm64 | x86_64)
+        ;;
+    native)
+        arch="$(uname -m)"
+        ;;
+    *)
+        echo "错误：不支持的 --arch 值 “${arch}”，请使用 arm64、x86_64 或 native" >&2
+        exit 1
+        ;;
+esac
+
+case "$arch" in
+    arm64)
+        feed_filename="appcast.xml"
+        ;;
+    x86_64)
+        feed_filename="appcast-x86_64.xml"
+        ;;
+    *)
+        echo "错误：不支持的架构 “${arch}”" >&2
+        exit 1
+        ;;
+esac
+
+readonly arch
+readonly app_directory
+readonly updates_directory
+readonly previous_feed
+readonly feed_filename
+
+if command -v mise >/dev/null 2>&1; then
+    python_cmd=(mise exec -- python3)
+else
+    python_cmd=(python3)
+fi
+
+# 入口硬门禁：开始归档前先校验待归档 App 的实际架构、SUFeedURL、版本号、
+# 输出目录物理边界，以及可选历史清单的目标架构。
+app_binary="$app_directory/Contents/MacOS/Spooky"
+
+if [[ ! -f "$app_binary" ]]; then
+    echo "错误：未找到 App 可执行文件 “${app_binary}”" >&2
     exit 1
 fi
 
-readonly previous_feed="${1:-}"
+actual_archs="$(lipo -archs "$app_binary" 2>/dev/null || true)"
 
-version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_directory/Contents/Info.plist")"
+if [[ "$actual_archs" != "$arch" ]]; then
+    echo "错误：App 可执行文件架构为 “${actual_archs:-<未知>}”，与目标架构 “${arch}” 不一致" >&2
+    exit 1
+fi
+
+app_info_plist="$app_directory/Contents/Info.plist"
+
+if [[ ! -f "$app_info_plist" ]]; then
+    echo "错误：未找到 App 清单 “${app_info_plist}”" >&2
+    exit 1
+fi
+
+feed_url="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app_info_plist" 2>/dev/null || true)"
+
+if [[ "$feed_url" != *"/$feed_filename" ]]; then
+    echo "错误：App 的 SUFeedURL 须以 /${feed_filename} 结尾，实际为 “${feed_url:-<空>}”" >&2
+    exit 1
+fi
+
+if [[ -n "$previous_feed" && ! -f "$previous_feed" ]]; then
+    echo "错误：未找到上一份更新清单 “${previous_feed}”" >&2
+    exit 1
+fi
+
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_info_plist")"
 readonly version
 
 # 稳定版的条目不带通道，所有用户都能收到；公测版（X.Y.Z-beta.N）与内测版（X.Y.Z-alpha.N）的条目标上各自的通道
@@ -41,24 +177,138 @@ case "$version" in
     *) channel_option="" ;;
 esac
 
-# 每份清单只包含这一次的安装包，先移除上次生成的产物
-rm -rf "$updates_directory"
-mkdir -p "$updates_directory"
+archive_name="Spooky-$version-$arch.zip"
+readonly archive_name
+
+# 逐段校验未折叠输出路径，核对与 App 目录及输出产物的物理边界，返回规范化物理输出目录。
+resolved_updates_directory="$("${python_cmd[@]}" - \
+    "$app_directory" \
+    "$updates_directory" \
+    "$archive_name" \
+    "$feed_filename" \
+    "$previous_feed" <<'PY'
+import os
+import sys
+
+app_dir, out_dir, archive_name, feed_name, previous_feed = sys.argv[1:6]
+
+
+def fail(message: str) -> None:
+    print(f"错误：{message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def resolve_output_dir(raw_path: str) -> str:
+    if not raw_path:
+        fail("输出目录不能为空")
+
+    current = "/" if os.path.isabs(raw_path) else os.path.realpath(os.getcwd())
+    missing_started = False
+
+    for part in raw_path.split("/"):
+        if not part or part == ".":
+            continue
+
+        if part == "..":
+            if missing_started or not os.path.isdir(current):
+                fail(
+                    f"输出目录 “{raw_path}” 无效：不得跨越非目录或不存在的目录 “{current}” 使用 “..”"
+                )
+
+            current = os.path.dirname(os.path.realpath(current))
+            continue
+
+        if missing_started:
+            current = os.path.join(current, part)
+            continue
+
+        candidate = os.path.join(current, part)
+
+        if os.path.lexists(candidate):
+            if not os.path.isdir(candidate):
+                fail(f"输出目录 “{raw_path}” 无效：路径 “{candidate}” 已存在且不是目录")
+
+            current = candidate
+        else:
+            current = os.path.join(os.path.realpath(current), part)
+            missing_started = True
+
+    return current if missing_started else os.path.realpath(current)
+
+
+real_out = resolve_output_dir(out_dir)
+real_app = os.path.realpath(app_dir)
+
+if os.path.commonpath([real_app, real_out]) == real_app:
+    fail(f"输出目录 “{out_dir}” 不得与 App 目录 “{app_dir}” 相同或位于其内部")
+
+for target_name in (archive_name, feed_name):
+    target_path = os.path.join(real_out, target_name)
+
+    if os.path.isdir(target_path):
+        fail(f"输出目标 “{target_path}” 已存在且为目录")
+
+if previous_feed:
+    real_previous = os.path.realpath(previous_feed)
+    real_archive_target = os.path.realpath(os.path.join(real_out, archive_name))
+
+    if real_previous == real_archive_target:
+        fail(f"上一份更新清单 “{previous_feed}” 与目标压缩包路径重叠")
+
+print(real_out)
+PY
+)"
+readonly resolved_updates_directory
+
+# 在归档前复用单一权威校验器预检上一份更新清单的 XML 结构与目标架构。
+if [[ -n "$previous_feed" ]]; then
+    swift scripts/release/compose-appcast.swift \
+        --validate-previous-feed \
+        "$arch" \
+        "$previous_feed"
+fi
+
+# 全程在独立暂存目录中执行归档、重压缩、生成清单、合成与签名，确保每次清单仅包含当前安装包，
+# 且任一步失败或收到中断信号都不会改动目标输出目录中的已有文件或残留临时文件。
+staging_dir="$(mktemp -d)"
+tmp_archive_out=""
+tmp_feed_out=""
+
+cleanup() {
+    if [[ -n "${staging_dir:-}" ]]; then
+        rm -rf "$staging_dir"
+    fi
+
+    if [[ -n "${tmp_archive_out:-}" ]]; then
+        rm -f "$tmp_archive_out"
+    fi
+
+    if [[ -n "${tmp_feed_out:-}" ]]; then
+        rm -f "$tmp_feed_out"
+    fi
+}
+
+on_signal() {
+    local signal_code="$1"
+    trap - EXIT INT TERM
+    cleanup
+    exit "$((128 + signal_code))"
+}
+
+trap cleanup EXIT
+trap 'on_signal 2' INT
+trap 'on_signal 15' TERM
+
+staging_updates_dir="$staging_dir/updates"
+recompressed_dir="$staging_dir/recompressed"
+mkdir -p "$staging_updates_dir" "$recompressed_dir"
 
 # 不带扩展属性，避免解压后出现破坏 App 签名的 ._* 文件
-archive_path="$updates_directory/Spooky-$version.zip"
+archive_path="$staging_updates_dir/$archive_name"
 ditto -c -k --norsrc --keepParent "$app_directory" "$archive_path"
 
 # 在保留符号链接、UNIX 权限与时间戳的前提下，使用多线程并行执行无损 Deflate 9 级重压缩。
-recompressed_dir="$(mktemp -d)"
-trap 'rm -rf "$recompressed_dir"' EXIT
-recompressed_path="$recompressed_dir/Spooky-$version.zip"
-
-if command -v mise >/dev/null 2>&1; then
-    python_cmd=(mise exec -- python3)
-else
-    python_cmd=(python3)
-fi
+recompressed_path="$recompressed_dir/$archive_name"
 
 "${python_cmd[@]}" - "$archive_path" "$recompressed_path" <<'PY'
 from concurrent.futures import ThreadPoolExecutor
@@ -290,7 +540,6 @@ if os.path.getsize(dst_path) < os.path.getsize(src_path):
 PY
 
 rm -rf "$recompressed_dir"
-trap - EXIT
 
 # CI 经标准输入传入私钥，本机读钥匙串
 signing_option="--account=com.rakuyo.spooky"
@@ -307,15 +556,42 @@ printf '%s' "${SPARKLE_PRIVATE_KEY:-}" | "$sparkle_tools/generate_appcast" \
     --full-release-notes-url "$releases_url" \
     --link "$releases_url" \
     --maximum-deltas 0 \
-    "$updates_directory"
+    "$staging_updates_dir"
+
+# generate_appcast 按归档内 Info.plist 的 SUFeedURL 末尾文件名直接写出对应轨道清单。
+staging_feed_path="$staging_updates_dir/$feed_filename"
+
+if [[ ! -s "$staging_feed_path" ]]; then
+    echo "错误：generate_appcast 未生成预期的更新清单 “${feed_filename}”" >&2
+    exit 1
+fi
 
 # 嵌入每种语言的更新说明，带上更稳定的通道里最新的条目
 swift scripts/release/compose-appcast.swift \
-    "$updates_directory/appcast.xml" \
+    "$staging_feed_path" \
     "docs/release-notes/$version" \
     ${previous_feed:+"$previous_feed"}
 
 # 改写让 generate_appcast 签下的清单签名失效：sign_update 先去掉旧的签名块再重签，取私钥的方式与上面相同
 printf '%s' "${SPARKLE_PRIVATE_KEY:-}" | "$sparkle_tools/sign_update" \
     "$signing_option" \
-    "$updates_directory/appcast.xml"
+    "$staging_feed_path"
+
+# 全部步骤成功后在目标目录同卷创建临时文件并原子替换，避免跨卷非原子拷贝或中途失败污染原有文件。
+mkdir -p "$resolved_updates_directory"
+target_dir_prefix="${resolved_updates_directory%/}"
+
+tmp_archive_out="$(mktemp "${target_dir_prefix}/.${archive_name}.tmp.XXXXXX")"
+tmp_feed_out="$(mktemp "${target_dir_prefix}/.${feed_filename}.tmp.XXXXXX")"
+
+cp "$archive_path" "$tmp_archive_out"
+chmod 0644 "$tmp_archive_out"
+
+cp "$staging_feed_path" "$tmp_feed_out"
+chmod 0644 "$tmp_feed_out"
+
+mv -f "$tmp_archive_out" "${target_dir_prefix}/${archive_name}"
+tmp_archive_out=""
+
+mv -f "$tmp_feed_out" "${target_dir_prefix}/${feed_filename}"
+tmp_feed_out=""

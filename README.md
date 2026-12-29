@@ -29,7 +29,7 @@ This README is for developers. It covers the tools you need, how to build, run, 
 
 ## Requirements
 
-Spooky requires a Mac with Apple silicon running macOS 15 or later.
+Spooky requires a Mac with Apple silicon or an Intel processor running macOS 15 or later.
 
 ### Development
 
@@ -89,11 +89,15 @@ Build a development app when you need any of these, or when you want to open Spo
 open .build/Spooky.app
 ```
 
-The release app is an arm64-only release build with a stripped executable. It is ad-hoc signed and verified, and the debug symbols from the same build are saved next to it:
+The release app is built as a single-architecture release bundle with stripped executables. It is ad-hoc signed and verified, and the debug symbols from the same build are saved next to it. By default it builds for the current Mac's architecture; pass `--arch arm64` or `--arch x86_64` with `--output-dir` to build a specific architecture separately:
 
 ```sh
-# Build build/Spooky.app and build/Spooky.dSYM
+# Build build/Spooky.app and build/Spooky.dSYM for the current Mac's architecture
 mise run bundle
+
+# Build architecture-specific release bundles separately
+./scripts/bundle/bundle.sh --arch arm64 --output-dir build/arm64
+./scripts/bundle/bundle.sh --arch x86_64 --output-dir build/x86_64
 ```
 
 ## Architecture
