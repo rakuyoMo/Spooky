@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::navigation::NavRepositoryLocation;
 use crate::references::worktrees::Worktree;
 
 use super::ports::PersistencePort;
@@ -242,6 +243,11 @@ impl RemoteMount {
         };
 
         let relative = normalized.strip_prefix(&base)?;
+
+        if let Some(windows_joined) = join_windows_local_path(&self.local_path, relative) {
+            return Some(windows_joined);
+        }
+
         let local_base = self.local_path.trim_end_matches('/');
 
         if local_base.is_empty() {
@@ -1513,4 +1519,215 @@ fn is_path_inside(path: &str, directory: &str) -> bool {
     };
 
     path.starts_with(&prefix)
+}
+
+/// 若 `local_path` 为 Windows 盘符路径或 UNC 共享路径，则按其分隔符风格安全拼接远端相对路径。
+fn join_windows_local_path(local_path: &str, relative: &str) -> Option<String> {
+    if NavRepositoryLocation::is_unc_path(local_path) {
+        let tail = local_path[2..].trim_end_matches(['\\', '/']);
+        let relative_win = relative.replace('/', "\\");
+
+        return if tail.is_empty() {
+            Some(format!(r"\\{relative_win}"))
+        } else {
+            Some(format!(r"\\{tail}\{relative_win}"))
+        };
+    }
+
+    let is_bare_drive = is_bare_windows_drive(local_path);
+
+    if !NavRepositoryLocation::has_drive_root(local_path) && !is_bare_drive {
+        return None;
+    }
+
+    // 带反斜杠的盘符路径（如 `Z:\`、`Z:\projects\`）与裸盘符 `Z:` 统一使用反斜杠拼接；
+    // 纯正斜杠写法的盘符路径（如 `C:/`、`C:/mount`）保留正斜杠风格并避免双斜杠。
+    if local_path.contains('\\') || is_bare_drive {
+        let local_base = local_path.trim_end_matches(['\\', '/']);
+        let relative_win = relative.replace('/', "\\");
+        Some(format!("{local_base}\\{relative_win}"))
+    } else {
+        let local_base = local_path.trim_end_matches('/');
+        Some(format!("{local_base}/{relative}"))
+    }
+}
+
+/// 判断路径是否为仅含盘符与冒号的 Windows 裸盘符（如 `Z:`）。
+fn is_bare_windows_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoteMount;
+
+    #[test]
+    fn local_path_for_preserves_posix_behavior() {
+        let mount = RemoteMount::new("/srv/work", "/Volumes/srv");
+        assert_eq!(
+            mount.local_path_for("/srv/work"),
+            Some("/Volumes/srv".to_owned())
+        );
+        assert_eq!(
+            mount.local_path_for("/srv/work/team/repo/src/main.rs"),
+            Some("/Volumes/srv/team/repo/src/main.rs".to_owned())
+        );
+        assert_eq!(mount.local_path_for("/srv/working/repo"), None);
+
+        // 末尾带多余 `/` 的 POSIX 挂载路径拼接子路径时不应出现双斜杠。
+        let trailing = RemoteMount::new("/srv/work/", "/Volumes/srv/");
+        assert_eq!(
+            trailing.local_path_for("/srv/work"),
+            Some("/Volumes/srv/".to_owned())
+        );
+        assert_eq!(
+            trailing.local_path_for("/srv/work//team//repo/"),
+            Some("/Volumes/srv/team/repo".to_owned())
+        );
+
+        // 远端根目录 `/` 映射到 POSIX 根 `/` 与普通目录均应保持既有行为。
+        let root_to_root = RemoteMount::new("/", "/");
+        assert_eq!(root_to_root.local_path_for("/"), Some("/".to_owned()));
+        assert_eq!(
+            root_to_root.local_path_for("/srv/repo"),
+            Some("/srv/repo".to_owned())
+        );
+
+        // 目录名包含反斜杠的 POSIX 路径不应被误判为 Windows 路径。
+        let posix_with_backslash = RemoteMount::new("/srv", r"/tmp/dir\name");
+        assert_eq!(
+            posix_with_backslash.local_path_for("/srv/team/repo"),
+            Some(r"/tmp/dir\name/team/repo".to_owned())
+        );
+    }
+
+    #[test]
+    fn local_path_for_supports_windows_drive_roots_and_subdirectories() {
+        let drive_root = RemoteMount::new("/srv/work", r"Z:\");
+        assert_eq!(
+            drive_root.local_path_for("/srv/work"),
+            Some(r"Z:\".to_owned())
+        );
+        assert_eq!(
+            drive_root.local_path_for("/srv/work/team/repo/src/main.rs"),
+            Some(r"Z:\team\repo\src\main.rs".to_owned())
+        );
+        assert_eq!(drive_root.local_path_for("/srv/working/repo"), None);
+
+        // 盘符裸写（`Z:`）拼接子路径时应统一使用反斜杠。
+        let bare_drive = RemoteMount::new("/srv/work", "Z:");
+        assert_eq!(
+            bare_drive.local_path_for("/srv/work"),
+            Some("Z:".to_owned())
+        );
+        assert_eq!(
+            bare_drive.local_path_for("/srv/work/team/repo"),
+            Some(r"Z:\team\repo".to_owned())
+        );
+
+        // 盘符子目录（含或不含末尾 `\`）拼接后均不得出现混合斜杠。
+        let drive_sub = RemoteMount::new("/srv/work", r"Z:\projects");
+        assert_eq!(
+            drive_sub.local_path_for("/srv/work"),
+            Some(r"Z:\projects".to_owned())
+        );
+        assert_eq!(
+            drive_sub.local_path_for("/srv/work/team/repo"),
+            Some(r"Z:\projects\team\repo".to_owned())
+        );
+
+        let drive_sub_trailing = RemoteMount::new("/srv/work", r"Z:\projects\");
+        assert_eq!(
+            drive_sub_trailing.local_path_for("/srv/work"),
+            Some(r"Z:\projects\".to_owned())
+        );
+        assert_eq!(
+            drive_sub_trailing.local_path_for("/srv/work/team/repo/src/main.rs"),
+            Some(r"Z:\projects\team\repo\src\main.rs".to_owned())
+        );
+
+        // 正斜杠写法的 Windows 盘符路径保持正斜杠风格，不产生双斜杠。
+        let forward_root = RemoteMount::new("/srv/work", "C:/");
+        assert_eq!(
+            forward_root.local_path_for("/srv/work/team/repo"),
+            Some("C:/team/repo".to_owned())
+        );
+
+        let forward_sub = RemoteMount::new("/srv/work", "C:/mount/");
+        assert_eq!(
+            forward_sub.local_path_for("/srv/work/team/repo"),
+            Some("C:/mount/team/repo".to_owned())
+        );
+    }
+
+    #[test]
+    fn local_path_for_supports_windows_unc_roots_and_subdirectories() {
+        let unc_root = RemoteMount::new("/srv/work", r"\\server\share");
+        assert_eq!(
+            unc_root.local_path_for("/srv/work"),
+            Some(r"\\server\share".to_owned())
+        );
+        assert_eq!(
+            unc_root.local_path_for("/srv/work/team/repo"),
+            Some(r"\\server\share\team\repo".to_owned())
+        );
+        assert_eq!(unc_root.local_path_for("/srv/other"), None);
+
+        // UNC 共享根带末尾 `\` 时拼接子路径不得出现双反斜杠或混合正斜杠。
+        let unc_root_trailing = RemoteMount::new("/srv/work", r"\\server\share\");
+        assert_eq!(
+            unc_root_trailing.local_path_for("/srv/work"),
+            Some(r"\\server\share\".to_owned())
+        );
+        assert_eq!(
+            unc_root_trailing.local_path_for("/srv/work/team/repo/src/main.rs"),
+            Some(r"\\server\share\team\repo\src\main.rs".to_owned())
+        );
+
+        // UNC 子目录（含或不含末尾 `\`）均按反斜杠正确拼接。
+        let unc_sub = RemoteMount::new("/srv/work", r"\\server\share\sub");
+        assert_eq!(
+            unc_sub.local_path_for("/srv/work/team/repo"),
+            Some(r"\\server\share\sub\team\repo".to_owned())
+        );
+
+        let unc_sub_trailing = RemoteMount::new("/srv/work", r"\\server\share\sub\");
+        assert_eq!(
+            unc_sub_trailing.local_path_for("/srv/work/team/repo"),
+            Some(r"\\server\share\sub\team\repo".to_owned())
+        );
+    }
+
+    #[test]
+    fn local_path_for_maps_remote_root_to_windows_drive_and_unc() {
+        let root_drive = RemoteMount::new("/", r"Z:\");
+        assert_eq!(root_drive.local_path_for("/"), Some(r"Z:\".to_owned()));
+        assert_eq!(
+            root_drive.local_path_for("/team/repo/src/main.rs"),
+            Some(r"Z:\team\repo\src\main.rs".to_owned())
+        );
+
+        let root_drive_sub = RemoteMount::new("/", r"Z:\projects\");
+        assert_eq!(
+            root_drive_sub.local_path_for("/team/repo"),
+            Some(r"Z:\projects\team\repo".to_owned())
+        );
+
+        let root_unc = RemoteMount::new("/", r"\\server\share");
+        assert_eq!(
+            root_unc.local_path_for("/"),
+            Some(r"\\server\share".to_owned())
+        );
+        assert_eq!(
+            root_unc.local_path_for("/team/repo"),
+            Some(r"\\server\share\team\repo".to_owned())
+        );
+
+        let root_unc_trailing = RemoteMount::new("/", r"\\server\share\");
+        assert_eq!(
+            root_unc_trailing.local_path_for("/team/repo"),
+            Some(r"\\server\share\team\repo".to_owned())
+        );
+    }
 }
