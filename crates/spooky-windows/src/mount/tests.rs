@@ -1,0 +1,1712 @@
+//! Windows 挂载适配器与卷变更观察器的全平台及 Windows 专项单元测试（零 `sleep` 墙钟断言）。
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use spooky_core::engine::mount_state::{
+    FolderProbeKind, LocalLocationFailureReason, RemoteMount, RemoteMountMethod,
+};
+use spooky_core::platform::{MountPort, PlatformFuture, VolumeObserverPort};
+use spooky_core::runtime::CancelToken;
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
+
+use super::*;
+
+/// 测试临时目录唯一自增计数器。
+static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// 自动清理的测试临时目录守卫。
+struct TempDirGuard {
+    /// 临时目录路径。
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    /// 在系统临时目录下创建隔离的唯一临时目录。
+    fn new(prefix: &str) -> Self {
+        let id = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("spooky-win-mount-{prefix}-{pid}-{id}"));
+        std::fs::create_dir_all(&path).expect("create temp test dir");
+
+        // 统一解析顶层符号链接（如 macOS `/var` -> `/private/var`），与 Git 输出保持一致。
+        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        Self { path: canonical }
+    }
+
+    /// 返回临时目录路径引用。
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// 静态注入的网络卷发现测试桩。
+struct StaticVolumeDiscovery {
+    /// 预置返回的已挂载网络卷列表。
+    volumes: Vec<MountedNetworkVolume>,
+}
+
+impl NetworkVolumeDiscovery for StaticVolumeDiscovery {
+    fn enumerate_network_volumes(&self) -> Vec<MountedNetworkVolume> {
+        self.volumes.clone()
+    }
+}
+
+/// 可配置主机映射与挂起探测行为的测试网络解析器。
+struct MockHostResolver {
+    /// SSH 主机别名 → `hostname` 映射表。
+    ssh_hostnames: HashMap<String, String>,
+
+    /// 主机名（小写） → IP 集合映射表。
+    host_ips: HashMap<String, HashSet<IpAddr>>,
+
+    /// 若为 `Some(true/false)` 则直接返回；若为 `None` 则永久挂起并通知 `probe_started`。
+    tcp_result: Option<bool>,
+
+    /// 当 `probe_tcp_port` 开始执行时触发的通知信号。
+    probe_started: Arc<Notify>,
+
+    /// 当 `probe_tcp_port` 收到取消令牌时置为 `true`。
+    probe_cancelled: Arc<AtomicBool>,
+}
+
+impl MockHostResolver {
+    /// 创建基本静态解析器。
+    fn new(
+        ssh_hostnames: HashMap<String, String>,
+        host_ips: HashMap<String, HashSet<IpAddr>>,
+        tcp_result: Option<bool>,
+    ) -> Self {
+        Self {
+            ssh_hostnames,
+            host_ips,
+            tcp_result,
+            probe_started: Arc::new(Notify::new()),
+            probe_cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+impl HostNetworkResolver for MockHostResolver {
+    fn resolve_ssh_hostname<'a>(
+        &'a self,
+        host: &'a str,
+        _cancel: CancelToken,
+    ) -> PlatformFuture<'a, Option<String>> {
+        let mapped = self.ssh_hostnames.get(host).cloned();
+        Box::pin(async move { mapped })
+    }
+
+    fn resolve_host_ips<'a>(
+        &'a self,
+        hostname: &'a str,
+        _cancel: CancelToken,
+    ) -> PlatformFuture<'a, HashSet<IpAddr>> {
+        let normalized = normalize_host_for_lookup(hostname);
+
+        let ips = if let Ok(ip) = normalized.parse::<IpAddr>() {
+            HashSet::from([ip.to_canonical()])
+        } else {
+            self.host_ips
+                .get(&normalized.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_default()
+        };
+
+        Box::pin(async move { ips })
+    }
+
+    fn probe_tcp_port<'a>(
+        &'a self,
+        _hostname: &'a str,
+        _port: u16,
+        _timeout: Duration,
+        cancel: CancelToken,
+    ) -> PlatformFuture<'a, bool> {
+        let tcp_result = self.tcp_result;
+        let started = Arc::clone(&self.probe_started);
+        let cancelled = Arc::clone(&self.probe_cancelled);
+
+        Box::pin(async move {
+            started.notify_one();
+
+            if let Some(result) = tcp_result {
+                return result;
+            }
+
+            cancel.cancelled().await;
+            cancelled.store(true, Ordering::SeqCst);
+            false
+        })
+    }
+}
+
+/// 可记录调用入参并返回预设结果的测试 SMB 挂载桩。
+struct MockSmbMounter {
+    /// 每次调用收到的 `(ParsedSmbTarget, allows_interaction)` 记录。
+    calls: Mutex<Vec<(ParsedSmbTarget, bool)>>,
+
+    /// 预置返回的挂载结果。
+    result: Result<(), LocalLocationFailureReason>,
+}
+
+impl MockSmbMounter {
+    /// 创建返回指定结果的测试挂载桩。
+    fn new(result: Result<(), LocalLocationFailureReason>) -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            result,
+        }
+    }
+
+    /// 取出全部已记录的调用快照。
+    fn recorded_calls(&self) -> Vec<(ParsedSmbTarget, bool)> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+impl SmbMounter for MockSmbMounter {
+    fn mount_smb_target<'a>(
+        &'a self,
+        target: &'a ParsedSmbTarget,
+        allows_interaction: bool,
+        _cancel: CancelToken,
+    ) -> PlatformFuture<'a, Result<(), LocalLocationFailureReason>> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((target.clone(), allows_interaction));
+
+        let result = self.result.clone();
+        Box::pin(async move { result })
+    }
+}
+
+/// 本地目录映射型远端标记测试后端，支持在写入中途插入确定性同步门控以验证取消后的清理保证。
+struct LocalMappedMarkerBackend {
+    /// 远端 POSIX 根目录前缀（如 `"/srv"`）。
+    remote_prefix: String,
+
+    /// 对应磁盘上的真实根目录。
+    disk_root: PathBuf,
+
+    /// 查询 `resolve_remote_git_dir` 时返回的远端 Git 目录。
+    remote_git_dir: String,
+
+    /// 写入标记文件创建落盘后发出的就绪通知。
+    write_created: Option<Arc<Notify>>,
+
+    /// 写入函数等待测试释放后再返回失败结果的放行信号。
+    write_release: Option<Arc<Notify>>,
+
+    /// 若为 `true`，即使已将标记写入磁盘也在放行后模拟取消错误返回。
+    fail_write_after_create: bool,
+
+    /// 记录 `remove_marker` 调用次数。
+    remove_calls: Arc<AtomicUsize>,
+
+    /// 记录 `remove_marker` 收到的取消令牌是否处于未取消状态。
+    remove_received_uncancelled_token: Arc<AtomicBool>,
+
+    /// 可选通知：当 `remove_marker` 完成物理删除后触发，便于测试 `Drop` 守卫的异步清理。
+    remove_done: Option<Arc<Notify>>,
+}
+
+impl LocalMappedMarkerBackend {
+    /// 将远端 POSIX 路径映射为测试磁盘真实路径。
+    fn map_to_disk(&self, remote_path: &str) -> PathBuf {
+        let mount = RemoteMount::new(
+            self.remote_prefix.clone(),
+            self.disk_root.to_string_lossy().into_owned(),
+        );
+
+        let mapped = mount
+            .local_path_for(remote_path)
+            .expect("remote path inside mapped disk root");
+
+        PathBuf::from(mapped)
+    }
+}
+
+impl RemoteMarkerBackend for LocalMappedMarkerBackend {
+    fn resolve_remote_git_dir<'a>(
+        &'a self,
+        _remote_path: &'a str,
+        cancel: CancelToken,
+    ) -> PlatformFuture<'a, Option<String>> {
+        let git_dir = self.remote_git_dir.clone();
+
+        Box::pin(async move { (!cancel.is_cancelled()).then_some(git_dir) })
+    }
+
+    fn write_marker<'a>(
+        &'a self,
+        remote_marker_path: &'a str,
+        _cancel: CancelToken,
+    ) -> PlatformFuture<'a, Result<(), String>> {
+        let disk_path = self.map_to_disk(remote_marker_path);
+        let write_created = self.write_created.clone();
+        let write_release = self.write_release.clone();
+        let fail_after_create = self.fail_write_after_create;
+
+        Box::pin(async move {
+            std::fs::write(&disk_path, b"").map_err(|err| err.to_string())?;
+
+            if let Some(notify) = write_created {
+                notify.notify_one();
+            }
+
+            if let Some(release) = write_release {
+                release.notified().await;
+            }
+
+            if fail_after_create {
+                Err("simulated mid-write cancellation after remote file creation".to_owned())
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    fn remove_marker<'a>(
+        &'a self,
+        remote_marker_path: &'a str,
+        cancel: CancelToken,
+    ) -> PlatformFuture<'a, Result<(), String>> {
+        let disk_path = self.map_to_disk(remote_marker_path);
+        let remove_calls = Arc::clone(&self.remove_calls);
+        let uncancelled_flag = Arc::clone(&self.remove_received_uncancelled_token);
+        let remove_done = self.remove_done.clone();
+
+        Box::pin(async move {
+            remove_calls.fetch_add(1, Ordering::SeqCst);
+
+            if !cancel.is_cancelled() {
+                uncancelled_flag.store(true, Ordering::SeqCst);
+            }
+
+            if disk_path.exists() {
+                std::fs::remove_file(&disk_path).map_err(|err| err.to_string())?;
+            }
+
+            if let Some(notify) = remove_done {
+                notify.notify_one();
+            }
+
+            Ok(())
+        })
+    }
+}
+
+/// 列出指定 Git 目录内残留的 `.spooky-mount-*` 临时标记文件。
+fn remaining_markers(git_dir: &Path) -> Vec<String> {
+    std::fs::read_dir(git_dir)
+        .expect("read git dir")
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(MOUNT_MARKER_PREFIX))
+        .collect()
+}
+
+#[test]
+fn parse_ssh_config_hostname_extracts_valid_value_and_rejects_malformed() {
+    let output = "user wgy\r\ncanonicalizehostname no\r\nhostname 10.20.30.40\r\nport 22\r\n";
+    assert_eq!(
+        parse_ssh_config_hostname(output),
+        Some("10.20.30.40".to_owned())
+    );
+
+    assert_eq!(
+        parse_ssh_config_hostname("hostname   dev.example.internal  \n"),
+        Some("dev.example.internal".to_owned())
+    );
+
+    assert_eq!(
+        parse_ssh_config_hostname("hostname ::1\n"),
+        Some("::1".to_owned())
+    );
+
+    // 空值、缺失与包含内部空白均应返回 `None`。
+    assert_eq!(parse_ssh_config_hostname("hostname   \r\n"), None);
+    assert_eq!(parse_ssh_config_hostname("user wgy\nport 22\n"), None);
+    assert_eq!(parse_ssh_config_hostname("hostname bad host\n"), None);
+}
+
+#[test]
+fn smb_target_parsing_normalizes_unc_and_url_and_redacts_passwords() {
+    // 1. 标准 UNC 与逐字 UNC。
+    let unc = parse_smb_share_target(r"\\fileserver\projects\sub\repo").expect("valid unc");
+    assert_eq!(unc.server, "fileserver");
+    assert_eq!(unc.share, "projects");
+    assert_eq!(unc.username, None);
+    assert_eq!(unc.sanitized_share, r"\\fileserver\projects");
+    assert_eq!(unc.wnet_unc, r"\\fileserver\projects");
+
+    let verbatim_unc =
+        parse_smb_share_target(r"\\?\UNC\fileserver\projects\").expect("valid verbatim unc");
+    assert_eq!(verbatim_unc.sanitized_share, r"\\fileserver\projects");
+
+    // 2. 带用户名与密码的 `smb://` URL：必须保留用户名用于提示、彻底剥离密码。
+    let url_target = parse_smb_share_target("smb://alice:Sup3rS3cr3t!@fileserver/my%20share/team")
+        .expect("valid smb url");
+    assert_eq!(url_target.server, "fileserver");
+    assert_eq!(url_target.share, "my share");
+    assert_eq!(url_target.username.as_deref(), Some("alice"));
+    assert_eq!(url_target.sanitized_share, r"\\fileserver\my share");
+    assert_eq!(url_target.wnet_unc, r"\\fileserver\my share");
+    assert!(!url_target.sanitized_share.contains("Sup3rS3cr3t"));
+    assert!(!url_target.wnet_unc.contains("Sup3rS3cr3t"));
+
+    // 3. IPv6 字面量、IPv4-mapped / IPv4-compatible IPv6 与 Zone ID 对称解析。
+    let ipv6_url = parse_smb_share_target("smb://[::1]/code").expect("valid ipv6 smb url");
+    assert_eq!(ipv6_url.server, "::1");
+    assert_eq!(ipv6_url.share, "code");
+    assert_eq!(ipv6_url.wnet_unc, r"\\--1.ipv6-literal.net\code");
+    assert_eq!(ipv6_url.sanitized_share, r"\\--1.ipv6-literal.net\code");
+
+    let round_trip = parse_smb_share_target(&ipv6_url.sanitized_share).expect("round-trip unc");
+    assert_eq!(round_trip.server, "::1");
+    assert_eq!(round_trip.wnet_unc, r"\\--1.ipv6-literal.net\code");
+
+    // `smb://[fe80::1%2512]/share` 与 `\\fe80::1%12\share` 必须产出完全一致的规范目标。
+    let zone_url =
+        parse_smb_share_target("smb://[fe80::1%2512]/share").expect("valid ipv6 zone smb url");
+    let zone_unc = parse_smb_share_target(r"\\fe80::1%12\share").expect("valid ipv6 zone unc");
+    assert_eq!(zone_url, zone_unc);
+    assert_eq!(zone_url.server, "fe80::1");
+    assert_eq!(zone_url.wnet_unc, r"\\fe80--1s12.ipv6-literal.net\share");
+    assert_eq!(
+        zone_url.sanitized_share,
+        r"\\fe80--1s12.ipv6-literal.net\share"
+    );
+
+    // IPv4-mapped IPv6 无 zone 时规范化为纯 IPv4；带合法 zone 或 IPv4-compatible IPv6 转为纯十六进制单标签（不含 `.`）。
+    assert_eq!(encode_unc_host("[::ffff:192.0.2.1]"), "192.0.2.1");
+
+    let mapped_no_zone =
+        parse_smb_share_target("smb://[::ffff:192.0.2.1]/share").expect("valid ipv4-mapped url");
+    assert_eq!(mapped_no_zone.server, "192.0.2.1");
+    assert_eq!(mapped_no_zone.wnet_unc, r"\\192.0.2.1\share");
+
+    let mapped_with_zone = parse_smb_share_target("smb://[::ffff:192.0.2.1%2512]/share")
+        .expect("valid ipv4-mapped with zone");
+    assert_eq!(
+        mapped_with_zone.wnet_unc,
+        r"\\0-0-0-0-0-ffff-c000-201s12.ipv6-literal.net\share"
+    );
+    assert!(
+        !mapped_with_zone
+            .wnet_unc
+            .trim_start_matches(r"\\")
+            .split('\\')
+            .next()
+            .expect("host label")
+            .trim_end_matches(".ipv6-literal.net")
+            .contains('.')
+    );
+
+    let compat_ipv6 =
+        parse_smb_share_target("smb://[::192.0.2.1]/share").expect("valid ipv4-compatible url");
+    assert_eq!(compat_ipv6.wnet_unc, r"\\--c000-201.ipv6-literal.net\share");
+    assert!(
+        !compat_ipv6
+            .wnet_unc
+            .trim_start_matches(r"\\")
+            .split('\\')
+            .next()
+            .expect("host label")
+            .trim_end_matches(".ipv6-literal.net")
+            .contains('.')
+    );
+    assert_eq!(
+        decode_ipv6_literal_host("--c000-201.ipv6-literal.net")
+            .and_then(|ip| ip.parse::<Ipv6Addr>().ok()),
+        "::192.0.2.1".parse::<Ipv6Addr>().ok()
+    );
+    assert_eq!(
+        decode_ipv6_literal_host("0-0-0-0-0-ffff-c000-201s12.ipv6-literal.net")
+            .and_then(|ip| ip.parse::<Ipv6Addr>().ok()),
+        "::ffff:192.0.2.1".parse::<Ipv6Addr>().ok()
+    );
+
+    assert_eq!(
+        decode_ipv6_literal_host("fe80--1s12.ipv6-literal.net"),
+        Some("fe80::1".to_owned())
+    );
+    assert_eq!(
+        encode_unc_host("[fe80::1%12]"),
+        "fe80--1s12.ipv6-literal.net"
+    );
+    assert_eq!(normalize_host_for_lookup("[fe80::1%eth0]"), "fe80::1");
+
+    // 4. 含多重 `@` 口令与查询串的 URL 必须彻底剥离口令与查询串。
+    let multi_at = parse_smb_share_target("smb://user:secret@host@10.0.0.1/share?password=xyz")
+        .expect("multi-at smb url");
+    assert_eq!(multi_at.server, "10.0.0.1");
+    assert_eq!(multi_at.share, "share");
+    assert_eq!(multi_at.username.as_deref(), Some("user"));
+    assert_eq!(multi_at.sanitized_share, r"\\10.0.0.1\share");
+    assert_eq!(multi_at.wnet_unc, r"\\10.0.0.1\share");
+    assert!(!multi_at.sanitized_share.contains("secret"));
+    assert!(!multi_at.sanitized_share.contains("host"));
+    assert!(!multi_at.sanitized_share.contains("xyz"));
+
+    // 5. 设备命名空间、逐字本机路径、非法主机 / 共享字符、非法 Zone ID 与多字节 UTF-8 边界均须安全拒绝。
+    assert!(parse_smb_share_target("").is_none());
+    assert!(parse_smb_share_target("a中文共享").is_none());
+    assert!(parse_smb_share_target("测试服务器名称.local").is_none());
+    assert_eq!(decode_ipv6_literal_host("测试服务器名称.local"), None);
+    assert_eq!(decode_ipv6_literal_host("测试中文.ipv6-literal.net"), None);
+    assert_eq!(
+        decode_ipv6_literal_host("fe80--1sbad.zone.ipv6-literal.net"),
+        None
+    );
+    assert_eq!(decode_ipv6_literal_host("fe80--1s.ipv6-literal.net"), None);
+    assert_eq!(
+        normalize_host_for_lookup("测试服务器名称.local"),
+        "测试服务器名称.local"
+    );
+    assert_eq!(
+        encode_unc_host("测试服务器名称.local"),
+        "测试服务器名称.local"
+    );
+    assert!(parse_smb_share_target("http://fileserver/share").is_none());
+    assert!(parse_smb_share_target("smb://fileserver").is_none());
+    assert!(parse_smb_share_target("smb://fileserver/").is_none());
+    assert!(parse_smb_share_target("smb://./share").is_none());
+    assert!(parse_smb_share_target("smb://./PhysicalDrive0").is_none());
+    assert!(parse_smb_share_target("smb://../share").is_none());
+    assert!(parse_smb_share_target("smb://.%2e/share").is_none());
+    assert!(parse_smb_share_target("smb://user%40host/share").is_none());
+    assert!(parse_smb_share_target("smb://[fe80::1%25bad.zone]/share").is_none());
+    assert!(parse_smb_share_target("smb://[fe80::1%25]/share").is_none());
+    assert!(parse_smb_share_target("smb://[fe80::1%25bad%20zone]/share").is_none());
+    assert!(parse_smb_share_target(r"\\fe80::1%bad.zone\share").is_none());
+    assert!(parse_smb_share_target(r"\\?\C:\Windows").is_none());
+    assert!(parse_unc_server_and_share(r"\\?\C:\Windows").is_none());
+    assert!(parse_unc_server_and_share(r"\\.\PhysicalDrive0").is_none());
+    assert!(parse_unc_server_and_share("//?/C:/Windows").is_none());
+    assert!(parse_unc_server_and_share("//./PhysicalDrive0").is_none());
+    assert!(parse_unc_server_and_share(r"\\fileserver\C:").is_none());
+    assert!(parse_unc_server_and_share(r"\\fileserver\bad*share").is_none());
+    assert!(parse_unc_server_and_share(r"\\fileserver\bad?share").is_none());
+    assert!(parse_smb_share_target(r"\\fileserver").is_none());
+    assert!(parse_smb_share_target(r"\\fileserver\..").is_none());
+    assert!(parse_smb_share_target("smb://fileserver/bad%00share").is_none());
+
+    assert!(is_ipc_share("IPC$"));
+    assert!(is_ipc_share("ipc$"));
+    assert!(!is_ipc_share("projects"));
+}
+
+#[test]
+fn map_wnet_mount_status_handles_success_existing_and_cancellation() {
+    assert_eq!(
+        map_wnet_mount_status(WIN32_NO_ERROR, false, |_| "ok".to_owned()),
+        Ok(())
+    );
+
+    // 已连接冲突状态仅在 UNC 实际可访问时视作成功，否则返回结构化错误。
+    for status in [
+        WIN32_ERROR_ALREADY_ASSIGNED,
+        WIN32_ERROR_DEVICE_ALREADY_REMEMBERED,
+        WIN32_ERROR_SESSION_CREDENTIAL_CONFLICT,
+    ] {
+        assert_eq!(
+            map_wnet_mount_status(status, true, |_| "conflict".to_owned()),
+            Ok(())
+        );
+        assert_eq!(
+            map_wnet_mount_status(status, false, |_| "inaccessible".to_owned()),
+            Err(LocalLocationFailureReason::Smb {
+                status: status as i32,
+                description: "inaccessible".to_owned(),
+            })
+        );
+    }
+
+    assert_eq!(
+        map_wnet_mount_status(WIN32_ERROR_CANCELLED, true, |_| "cancelled".to_owned()),
+        Err(LocalLocationFailureReason::Smb {
+            status: 1223,
+            description: "cancelled".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn sshfs_discovery_and_arguments_follow_priority_and_batch_rules() {
+    let candidates = default_sshfs_candidates(
+        Some(Path::new(r"C:\Custom\SSHFS-Win")),
+        Some(r"C:\Program Files"),
+        Some(r"C:\Program Files (x86)"),
+    );
+
+    assert_eq!(
+        candidates,
+        vec![
+            PathBuf::from(r"C:\Custom\SSHFS-Win")
+                .join("bin")
+                .join("sshfs.exe"),
+            PathBuf::from(r"C:\Custom\SSHFS-Win").join("sshfs.exe"),
+            PathBuf::from(r"C:\Program Files")
+                .join("SSHFS-Win")
+                .join("bin")
+                .join("sshfs.exe"),
+            PathBuf::from(r"C:\Program Files (x86)")
+                .join("SSHFS-Win")
+                .join("bin")
+                .join("sshfs.exe"),
+        ]
+    );
+
+    // 优先命中常见安装路径，未命中时再回退 `PATH`。
+    let x86_candidate = candidates[3].clone();
+    let from_candidate =
+        find_sshfs_executable_in(&candidates, Some(r"C:\Tools\bin"), Some(".EXE"), |path| {
+            path == x86_candidate.as_path()
+        });
+    assert_eq!(from_candidate, Some(x86_candidate));
+
+    let from_path = find_sshfs_executable_in(
+        &candidates,
+        Some(r"C:\Empty;C:\Tools\bin"),
+        Some(".EXE"),
+        |path| {
+            path.to_string_lossy()
+                .eq_ignore_ascii_case(r"C:\Tools\bin\sshfs.exe")
+        },
+    );
+    assert_eq!(from_path, Some(PathBuf::from(r"C:\Tools\bin\sshfs.exe")));
+
+    assert_eq!(
+        find_sshfs_executable_in(&candidates, Some(r"C:\Tools\bin"), Some(".EXE"), |_| false),
+        None
+    );
+
+    // 参数组装：禁用交互时附加 `-o BatchMode=yes`，允许交互时不加。
+    let non_interactive = build_sshfs_arguments("prod", "/srv/repo", Path::new(r"Z:\mnt"), false);
+    assert_eq!(
+        non_interactive,
+        vec![
+            "prod:/srv/repo",
+            r"Z:\mnt",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "BatchMode=yes",
+        ]
+    );
+
+    let interactive = build_sshfs_arguments("prod", "/srv/repo", Path::new(r"Z:\mnt"), true);
+    assert_eq!(
+        interactive,
+        vec![
+            "prod:/srv/repo",
+            r"Z:\mnt",
+            "-o",
+            "StrictHostKeyChecking=yes"
+        ]
+    );
+}
+
+#[test]
+fn windows_volume_root_syntax_and_path_matching_cover_drive_unc_and_mountpoints() {
+    assert!(is_windows_volume_root_syntax(r"Z:\"));
+    assert!(is_windows_volume_root_syntax("Z:/"));
+    assert!(is_windows_volume_root_syntax("Z:"));
+    assert!(is_windows_volume_root_syntax(r"\\?\Z:\"));
+    assert!(is_windows_volume_root_syntax(r"\\server\share"));
+    assert!(is_windows_volume_root_syntax(r"\\server\share\"));
+    assert!(is_windows_volume_root_syntax(r"\\?\UNC\server\share"));
+    assert!(is_windows_volume_root_syntax(r"\\?\UNC\server\share\"));
+
+    assert!(!is_windows_volume_root_syntax(r"Z:\projects"));
+    assert!(!is_windows_volume_root_syntax(r"\\server\share\sub"));
+    assert!(!is_windows_volume_root_syntax(r"\\server"));
+    assert!(!is_windows_volume_root_syntax("/Volumes/srv"));
+    assert!(!is_windows_volume_root_syntax(""));
+
+    assert!(paths_match_windows_volume_root(
+        r"C:\Users\wgy\mnt\srv",
+        r"C:\Users\wgy\mnt\srv\"
+    ));
+    assert!(paths_match_windows_volume_root(
+        r"c:/users/wgy/mnt/srv/",
+        r"\\?\C:\Users\wgy\mnt\srv\"
+    ));
+    assert!(!paths_match_windows_volume_root(
+        r"C:\Users\wgy\repo",
+        r"C:\"
+    ));
+}
+
+#[test]
+fn device_change_event_filter_matches_expected_dbt_codes() {
+    assert!(should_notify_device_change(DBT_DEVICEARRIVAL));
+    assert!(should_notify_device_change(DBT_DEVICEREMOVECOMPLETE));
+    assert!(should_notify_device_change(DBT_DEVNODES_CHANGED));
+
+    // `DBT_CONFIGCHANGED`（0x0018）等非卷变更事件不应误触发重查。
+    assert!(!should_notify_device_change(0x0018));
+    assert!(!should_notify_device_change(0));
+}
+
+#[tokio::test]
+async fn tcp_probe_and_available_methods_handle_open_closed_cancel_and_sshfs() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bind loopback listener");
+    let open_port = listener.local_addr().expect("local addr").port();
+
+    let closed_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bind closed port");
+    let closed_port = closed_listener.local_addr().expect("closed addr").port();
+    drop(closed_listener);
+
+    assert!(
+        probe_tcp_port(
+            "127.0.0.1",
+            open_port,
+            Duration::from_secs(2),
+            CancelToken::new(),
+        )
+        .await
+    );
+    assert!(
+        !probe_tcp_port(
+            "127.0.0.1",
+            closed_port,
+            Duration::from_secs(2),
+            CancelToken::new(),
+        )
+        .await
+    );
+
+    // 已取消令牌立即短路返回 `false`。
+    let pre_cancelled = CancelToken::new();
+    pre_cancelled.cancel();
+    assert!(
+        !probe_tcp_port(
+            "127.0.0.1",
+            open_port,
+            Duration::from_secs(2),
+            pre_cancelled
+        )
+        .await
+    );
+
+    // 组合 `sshfs` 与回环 SMB 端口探测结果。
+    let temp = TempDirGuard::new("avail");
+    let fake_sshfs = temp.path().join("sshfs.exe");
+    std::fs::write(&fake_sshfs, b"stub").expect("create fake sshfs");
+
+    let mut ssh_hostnames = HashMap::new();
+    ssh_hostnames.insert("box".to_owned(), "127.0.0.1".to_owned());
+
+    let resolver = Arc::new(MockHostResolver::new(
+        ssh_hostnames.clone(),
+        HashMap::new(),
+        Some(true),
+    ));
+
+    let both = WindowsMountAdapter::new()
+        .with_host_resolver(resolver)
+        .with_sshfs_executable(Some(fake_sshfs.clone()));
+
+    let methods = both.available_methods("box", CancelToken::new()).await;
+    assert_eq!(
+        methods,
+        HashSet::from([RemoteMountMethod::Smb, RemoteMountMethod::Sshfs])
+    );
+
+    // 中途取消挂起中的 SMB 探测：使用 `Notify` 确定性同步，绝不依赖 `sleep`。
+    let hanging_resolver = Arc::new(MockHostResolver::new(ssh_hostnames, HashMap::new(), None));
+    let probe_started = Arc::clone(&hanging_resolver.probe_started);
+    let probe_cancelled = Arc::clone(&hanging_resolver.probe_cancelled);
+
+    let cancel_adapter = Arc::new(
+        WindowsMountAdapter::new()
+            .with_host_resolver(hanging_resolver)
+            .with_smb_probe_config(SMB_PORT, Duration::from_secs(60))
+            .with_sshfs_executable(Some(fake_sshfs)),
+    );
+
+    let cancel = CancelToken::new();
+    let task_cancel = cancel.clone();
+    let adapter_clone = Arc::clone(&cancel_adapter);
+
+    let handle =
+        tokio::spawn(async move { adapter_clone.available_methods("box", task_cancel).await });
+
+    probe_started.notified().await;
+    cancel.cancel();
+
+    let cancelled_methods = handle.await.expect("join available_methods");
+    assert_eq!(cancelled_methods, HashSet::from([RemoteMountMethod::Sshfs]));
+    assert!(probe_cancelled.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn locate_mounted_verifies_worktree_gitdir_filters_hosts_and_cleans_on_cancel() {
+    let temp = TempDirGuard::new("locate-mapped");
+    let server_root = temp.path().join("server");
+    let main_repo = server_root.join("work").join("repo");
+    let main_git = main_repo.join(".git");
+    let wt_git_dir = main_git.join("worktrees").join("wt-ext");
+    let wt_abs_dir = server_root.join("wt-abs");
+    let wt_rel_dir = server_root.join("work").join("wt-rel");
+    let other_server_root = temp.path().join("other-server");
+
+    std::fs::create_dir_all(&wt_git_dir).expect("create worktree gitdir");
+    std::fs::create_dir_all(&wt_abs_dir).expect("create abs worktree");
+    std::fs::create_dir_all(&wt_rel_dir).expect("create rel worktree");
+    std::fs::create_dir_all(other_server_root.join("work").join("repo").join(".git"))
+        .expect("create other server repo");
+
+    // 1. 绝对 POSIX `gitdir:` 工作树文件与相对路径 `gitdir:` 工作树文件。
+    std::fs::write(
+        wt_abs_dir.join(".git"),
+        "gitdir: /srv/work/repo/.git/worktrees/wt-ext\n",
+    )
+    .expect("write abs gitdir");
+
+    std::fs::write(
+        wt_rel_dir.join(".git"),
+        "gitdir: ../repo/.git/worktrees/wt-ext\r\n",
+    )
+    .expect("write rel gitdir");
+
+    // 配置主机 IP 映射：目标 `prod` 解析为 IPv4 `10.0.0.5`，卷 UNC 用 IPv4-mapped IPv6 `::ffff:10.0.0.5` 验证规范交集。
+    let mut ssh_hostnames = HashMap::new();
+    ssh_hostnames.insert("prod".to_owned(), "prod.internal".to_owned());
+
+    let mut host_ips = HashMap::new();
+    host_ips.insert(
+        "prod.internal".to_owned(),
+        HashSet::from([IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))]),
+    );
+    host_ips.insert(
+        "files.prod.internal".to_owned(),
+        HashSet::from([
+            IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x0a00, 0x0005)).to_canonical(),
+        ]),
+    );
+    host_ips.insert(
+        "unrelated.internal".to_owned(),
+        HashSet::from([IpAddr::V4(Ipv4Addr::new(10, 0, 0, 99))]),
+    );
+
+    let discovery = Arc::new(StaticVolumeDiscovery {
+        volumes: vec![
+            MountedNetworkVolume {
+                local_root: other_server_root.to_string_lossy().into_owned(),
+                remote_unc: r"\\unrelated.internal\srv".to_owned(),
+            },
+            MountedNetworkVolume {
+                local_root: server_root.to_string_lossy().into_owned(),
+                remote_unc: r"\\files.prod.internal\IPC$".to_owned(),
+            },
+            MountedNetworkVolume {
+                local_root: server_root.to_string_lossy().into_owned(),
+                remote_unc: r"\\files.prod.internal\srv".to_owned(),
+            },
+        ],
+    });
+
+    let adapter = WindowsMountAdapter::new()
+        .with_host_resolver(Arc::new(MockHostResolver::new(
+            ssh_hostnames.clone(),
+            host_ips.clone(),
+            Some(true),
+        )))
+        .with_volume_discovery(discovery);
+
+    // 验证绝对 POSIX `gitdir:` 工作树定位并清理标记。
+    let abs_backend = Arc::new(LocalMappedMarkerBackend {
+        remote_prefix: "/srv".to_owned(),
+        disk_root: server_root.clone(),
+        remote_git_dir: "/srv/work/repo/.git/worktrees/wt-ext".to_owned(),
+        write_created: None,
+        write_release: None,
+        fail_write_after_create: false,
+        remove_calls: Arc::new(AtomicUsize::new(0)),
+        remove_received_uncancelled_token: Arc::new(AtomicBool::new(false)),
+        remove_done: None,
+    });
+
+    let found_abs = adapter
+        .locate_mounted_with_backend(
+            "prod",
+            "/srv/wt-abs",
+            abs_backend.clone(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("locate abs worktree");
+
+    assert_eq!(found_abs.remote_path, "/srv/wt-abs");
+    assert_eq!(PathBuf::from(&found_abs.local_path), wt_abs_dir);
+    assert!(remaining_markers(&wt_git_dir).is_empty());
+    assert_eq!(abs_backend.remove_calls.load(Ordering::SeqCst), 1);
+
+    // 验证相对 `gitdir:` 工作树定位并清理标记。
+    let rel_backend = Arc::new(LocalMappedMarkerBackend {
+        remote_prefix: "/srv".to_owned(),
+        disk_root: server_root.clone(),
+        remote_git_dir: "/srv/work/repo/.git/worktrees/wt-ext".to_owned(),
+        write_created: None,
+        write_release: None,
+        fail_write_after_create: false,
+        remove_calls: Arc::new(AtomicUsize::new(0)),
+        remove_received_uncancelled_token: Arc::new(AtomicBool::new(false)),
+        remove_done: None,
+    });
+
+    let found_rel = adapter
+        .locate_mounted_with_backend(
+            "prod",
+            "/srv/work/wt-rel",
+            rel_backend.clone(),
+            CancelToken::new(),
+        )
+        .await
+        .expect("locate rel worktree");
+
+    assert_eq!(found_rel.remote_path, "/srv/work/wt-rel");
+    assert_eq!(PathBuf::from(&found_rel.local_path), wt_rel_dir);
+    assert!(remaining_markers(&wt_git_dir).is_empty());
+
+    // 2. 窄挂载卷（只挂了 `/srv/wt-abs`，不包含主仓 `.git`）无法换算绝对 `gitdir:`，应拒绝。
+    let narrow_adapter = WindowsMountAdapter::new()
+        .with_host_resolver(Arc::new(MockHostResolver::new(
+            ssh_hostnames.clone(),
+            host_ips.clone(),
+            Some(true),
+        )))
+        .with_volume_discovery(Arc::new(StaticVolumeDiscovery {
+            volumes: vec![MountedNetworkVolume {
+                local_root: wt_abs_dir.to_string_lossy().into_owned(),
+                remote_unc: r"\\files.prod.internal\wt-abs".to_owned(),
+            }],
+        }));
+
+    assert_eq!(
+        narrow_adapter
+            .locate_mounted_with_backend("prod", "/srv/wt-abs", abs_backend, CancelToken::new())
+            .await,
+        None
+    );
+
+    // 3. 确定性中途取消测试：写入刚落盘后触发调用方取消，清理仍须以全新未取消令牌执行并删除远端标记！
+    let write_created = Arc::new(Notify::new());
+    let write_release = Arc::new(Notify::new());
+    let remove_calls = Arc::new(AtomicUsize::new(0));
+    let remove_uncancelled = Arc::new(AtomicBool::new(false));
+
+    let cancel_backend = Arc::new(LocalMappedMarkerBackend {
+        remote_prefix: "/srv".to_owned(),
+        disk_root: server_root.clone(),
+        remote_git_dir: "/srv/work/repo/.git".to_owned(),
+        write_created: Some(Arc::clone(&write_created)),
+        write_release: Some(Arc::clone(&write_release)),
+        fail_write_after_create: true,
+        remove_calls: Arc::clone(&remove_calls),
+        remove_received_uncancelled_token: Arc::clone(&remove_uncancelled),
+        remove_done: None,
+    });
+
+    let caller_cancel = CancelToken::new();
+    let task_cancel = caller_cancel.clone();
+    let adapter_arc = Arc::new(adapter);
+    let task_adapter = Arc::clone(&adapter_arc);
+
+    let locate_handle = tokio::spawn(async move {
+        task_adapter
+            .locate_mounted_with_backend("prod", "/srv/work/repo", cancel_backend, task_cancel)
+            .await
+    });
+
+    // 等到远端标记文件确实创建落盘后，再触发调用方取消并放行写入返回取消错误。
+    write_created.notified().await;
+    assert_eq!(remaining_markers(&main_git).len(), 1);
+
+    caller_cancel.cancel();
+    write_release.notify_one();
+
+    let cancelled_result = locate_handle.await.expect("join cancelled locate");
+    assert_eq!(cancelled_result, None);
+    assert_eq!(remove_calls.load(Ordering::SeqCst), 1);
+    assert!(remove_uncancelled.load(Ordering::SeqCst));
+    assert!(remaining_markers(&main_git).is_empty());
+
+    // 4. 确定性 Future 直接 `abort()` / `Drop` 测试：未取消令牌时强行中止任务，RAII 守卫仍须删除远端标记。
+    let abort_created = Arc::new(Notify::new());
+    let abort_release = Arc::new(Notify::new());
+    let abort_remove_done = Arc::new(Notify::new());
+    let abort_remove_calls = Arc::new(AtomicUsize::new(0));
+    let abort_remove_uncancelled = Arc::new(AtomicBool::new(false));
+
+    let abort_backend = Arc::new(LocalMappedMarkerBackend {
+        remote_prefix: "/srv".to_owned(),
+        disk_root: server_root.clone(),
+        remote_git_dir: "/srv/work/repo/.git".to_owned(),
+        write_created: Some(Arc::clone(&abort_created)),
+        write_release: Some(Arc::clone(&abort_release)),
+        fail_write_after_create: false,
+        remove_calls: Arc::clone(&abort_remove_calls),
+        remove_received_uncancelled_token: Arc::clone(&abort_remove_uncancelled),
+        remove_done: Some(Arc::clone(&abort_remove_done)),
+    });
+
+    let abort_adapter = Arc::clone(&adapter_arc);
+    let abort_handle = tokio::spawn(async move {
+        abort_adapter
+            .locate_mounted_with_backend(
+                "prod",
+                "/srv/work/repo",
+                abort_backend,
+                CancelToken::new(),
+            )
+            .await
+    });
+
+    abort_created.notified().await;
+    assert_eq!(remaining_markers(&main_git).len(), 1);
+
+    abort_handle.abort();
+    abort_remove_done.notified().await;
+
+    assert_eq!(abort_remove_calls.load(Ordering::SeqCst), 1);
+    assert!(abort_remove_uncancelled.load(Ordering::SeqCst));
+    assert!(remaining_markers(&main_git).is_empty());
+
+    // 5. `.git` 文件安全边界：拒绝超 4 KiB、含 NUL 字节或携带 Windows 盘符逃逸的畸形 `gitdir:`。
+    let mount_for_check = RemoteMount::new("/srv", server_root.to_string_lossy().into_owned());
+
+    let oversized_dir = server_root.join("bad-oversized");
+    std::fs::create_dir_all(&oversized_dir).expect("create oversized dir");
+    let oversized_payload = format!("gitdir: {}\n", "a".repeat(5000));
+    std::fs::write(oversized_dir.join(".git"), oversized_payload).expect("write oversized .git");
+    assert_eq!(local_git_directory(&oversized_dir, &mount_for_check), None);
+
+    let nul_dir = server_root.join("bad-nul");
+    std::fs::create_dir_all(&nul_dir).expect("create nul dir");
+    std::fs::write(nul_dir.join(".git"), b"gitdir: ../work/repo/.git\0tail\n")
+        .expect("write nul .git");
+    assert_eq!(local_git_directory(&nul_dir, &mount_for_check), None);
+
+    let drive_escape_dir = server_root.join("bad-drive");
+    std::fs::create_dir_all(&drive_escape_dir).expect("create drive escape dir");
+    std::fs::write(
+        drive_escape_dir.join(".git"),
+        r"gitdir: C:\Windows\System32",
+    )
+    .expect("write drive escape .git");
+    assert_eq!(
+        local_git_directory(&drive_escape_dir, &mount_for_check),
+        None
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn locate_mounted_live_git_runner_handles_repo_worktree_and_decoy() {
+    use spooky_core::git::{GitRunner, GitRuntime, LocalGitSettings};
+    use spooky_core::process::{EnvOverride, ProcessEnvironment};
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDirGuard::new("live-git");
+    let server_root = temp.path().join("server");
+    let repo_dir = server_root.join("work").join("仓 库");
+    let decoy_root = temp.path().join("decoy");
+    let decoy_repo = decoy_root.join("work").join("仓 库");
+    let worktree_dir = server_root.join("树 外");
+    let mount_link = temp.path().join("mount-link");
+    let direct_link = temp.path().join("direct-link");
+
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+    std::fs::create_dir_all(&decoy_repo).expect("create decoy repo dir");
+    symlink(&server_root, &mount_link).expect("create mount symlink");
+    symlink(&repo_dir, &direct_link).expect("create direct repo symlink");
+
+    let git_env = build_isolated_test_git_env(temp.path());
+    let runtime = Arc::new(GitRuntime::new());
+    let settings = LocalGitSettings::default();
+
+    let init_repo = |dir: &Path| {
+        GitRunner::new_local(dir.to_string_lossy().into_owned(), Arc::clone(&runtime))
+            .with_base_environment(git_env.clone())
+            .with_fixed_settings(settings.clone())
+    };
+
+    let runner = init_repo(&repo_dir);
+    runner
+        .run(
+            &[
+                "-c".to_owned(),
+                "init.templateDir=".to_owned(),
+                "init".to_owned(),
+                "-q".to_owned(),
+                "-b".to_owned(),
+                "main".to_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("git init main repo");
+
+    std::fs::write(repo_dir.join("a.txt"), "hello\n").expect("write a.txt");
+    runner
+        .run(
+            &["add".to_owned(), "a.txt".to_owned()],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("git add");
+    runner
+        .run(
+            &[
+                "commit".to_owned(),
+                "-q".to_owned(),
+                "-m".to_owned(),
+                "init".to_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("git commit");
+
+    runner
+        .run(
+            &[
+                "worktree".to_owned(),
+                "add".to_owned(),
+                "-q".to_owned(),
+                "--detach".to_owned(),
+                worktree_dir.to_string_lossy().into_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("git worktree add");
+
+    let decoy_runner = init_repo(&decoy_repo);
+    decoy_runner
+        .run(
+            &[
+                "-c".to_owned(),
+                "init.templateDir=".to_owned(),
+                "init".to_owned(),
+                "-q".to_owned(),
+                "-b".to_owned(),
+                "main".to_owned(),
+            ],
+            None,
+            CancelToken::new(),
+        )
+        .await
+        .expect("git init decoy");
+
+    let mut ssh_hostnames = HashMap::new();
+    ssh_hostnames.insert("box".to_owned(), "127.0.0.1".to_owned());
+
+    let resolver = Arc::new(MockHostResolver::new(
+        ssh_hostnames,
+        HashMap::new(),
+        Some(true),
+    ));
+
+    // 1. 仅存在同名假仓库卷时核对不通过且两处 `.git` 均不留标记。
+    let decoy_only = WindowsMountAdapter::new()
+        .with_host_resolver(Arc::clone(&resolver) as Arc<dyn HostNetworkResolver>)
+        .with_volume_discovery(Arc::new(StaticVolumeDiscovery {
+            volumes: vec![MountedNetworkVolume {
+                local_root: decoy_root.to_string_lossy().into_owned(),
+                remote_unc: r"\\127.0.0.1\decoy".to_owned(),
+            }],
+        }));
+
+    let repo_remote = repo_dir.to_string_lossy().into_owned();
+    assert_eq!(
+        decoy_only
+            .locate_mounted("box", &repo_remote, &runner, CancelToken::new())
+            .await,
+        None
+    );
+    assert!(remaining_markers(&repo_dir.join(".git")).is_empty());
+    assert!(remaining_markers(&decoy_repo.join(".git")).is_empty());
+
+    // 2. 同时存在假卷与真卷时跳过假卷命中真卷，并支持真实工作树与直挂仓库根目录。
+    let adapter = WindowsMountAdapter::new()
+        .with_host_resolver(Arc::clone(&resolver) as Arc<dyn HostNetworkResolver>)
+        .with_volume_discovery(Arc::new(StaticVolumeDiscovery {
+            volumes: vec![
+                MountedNetworkVolume {
+                    local_root: decoy_root.to_string_lossy().into_owned(),
+                    remote_unc: r"\\127.0.0.1\decoy".to_owned(),
+                },
+                MountedNetworkVolume {
+                    local_root: mount_link.to_string_lossy().into_owned(),
+                    remote_unc: r"\\127.0.0.1\server".to_owned(),
+                },
+            ],
+        }));
+
+    let located_repo = adapter
+        .locate_mounted("box", &repo_remote, &runner, CancelToken::new())
+        .await
+        .expect("locate live repo");
+
+    assert_eq!(located_repo.remote_path, repo_remote);
+    assert_eq!(
+        PathBuf::from(&located_repo.local_path),
+        mount_link.join("work").join("仓 库")
+    );
+    assert!(
+        Path::new(
+            &located_repo
+                .local_path_for(&format!("{repo_remote}/a.txt"))
+                .expect("map file")
+        )
+        .is_file()
+    );
+    assert!(remaining_markers(&repo_dir.join(".git")).is_empty());
+
+    let wt_remote = worktree_dir.to_string_lossy().into_owned();
+    let located_wt = adapter
+        .locate_mounted("box", &wt_remote, &runner, CancelToken::new())
+        .await
+        .expect("locate live worktree");
+
+    assert_eq!(located_wt.remote_path, wt_remote);
+    assert_eq!(
+        PathBuf::from(&located_wt.local_path),
+        mount_link.join("树 外")
+    );
+
+    let wt_git_dir = absolute_git_dir(&runner, &wt_remote, CancelToken::new())
+        .await
+        .expect("query wt git dir")
+        .expect("non-empty wt git dir");
+    assert!(remaining_markers(Path::new(&wt_git_dir)).is_empty());
+
+    // 3. 共享根直接指向仓库根目录（最长前缀命中 `prefix == remote_path`）同样通过核验。
+    let direct_adapter = WindowsMountAdapter::new()
+        .with_host_resolver(resolver)
+        .with_volume_discovery(Arc::new(StaticVolumeDiscovery {
+            volumes: vec![MountedNetworkVolume {
+                local_root: direct_link.to_string_lossy().into_owned(),
+                remote_unc: r"\\127.0.0.1\repo".to_owned(),
+            }],
+        }));
+
+    let located_direct = direct_adapter
+        .locate_mounted("box", &repo_remote, &runner, CancelToken::new())
+        .await
+        .expect("locate direct root repo");
+    assert_eq!(PathBuf::from(&located_direct.local_path), direct_link);
+    assert!(remaining_markers(&repo_dir.join(".git")).is_empty());
+
+    /// 构造隔离全局配置与固定身份的测试 Git 环境变量。
+    fn build_isolated_test_git_env(home: &Path) -> ProcessEnvironment {
+        let mut overrides = Vec::new();
+
+        if let Ok(path) = std::env::var("PATH") {
+            overrides.push(EnvOverride {
+                key: "PATH".to_owned(),
+                value: Some(path),
+            });
+        }
+
+        overrides.extend([
+            EnvOverride {
+                key: "HOME".to_owned(),
+                value: Some(home.to_string_lossy().into_owned()),
+            },
+            EnvOverride {
+                key: "GIT_CONFIG_NOSYSTEM".to_owned(),
+                value: Some("1".to_owned()),
+            },
+            EnvOverride {
+                key: "GIT_CONFIG_GLOBAL".to_owned(),
+                value: Some("/dev/null".to_owned()),
+            },
+            EnvOverride {
+                key: "GIT_AUTHOR_NAME".to_owned(),
+                value: Some("Spooky Tester".to_owned()),
+            },
+            EnvOverride {
+                key: "GIT_AUTHOR_EMAIL".to_owned(),
+                value: Some("tester@spooky.local".to_owned()),
+            },
+            EnvOverride {
+                key: "GIT_COMMITTER_NAME".to_owned(),
+                value: Some("Spooky Tester".to_owned()),
+            },
+            EnvOverride {
+                key: "GIT_COMMITTER_EMAIL".to_owned(),
+                value: Some("tester@spooky.local".to_owned()),
+            },
+        ]);
+
+        ProcessEnvironment {
+            inherit_current: false,
+            overrides,
+        }
+    }
+}
+
+#[tokio::test]
+async fn mount_smb_redacts_credentials_and_propagates_interaction_and_errors() {
+    let ok_mounter = Arc::new(MockSmbMounter::new(Ok(())));
+    let adapter =
+        WindowsMountAdapter::new().with_smb_mounter(Arc::clone(&ok_mounter) as Arc<dyn SmbMounter>);
+
+    let persisted = adapter
+        .mount_smb(
+            "prod",
+            Some("smb://alice:TopSecretPass!@fileserver/projects"),
+            true,
+            CancelToken::new(),
+        )
+        .await
+        .expect("mount smb should succeed");
+
+    assert_eq!(persisted.as_deref(), Some(r"\\fileserver\projects"));
+
+    let calls = ok_mounter.recorded_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.username.as_deref(), Some("alice"));
+    assert_eq!(calls[0].0.wnet_unc, r"\\fileserver\projects");
+    assert!(calls[0].1);
+
+    // 畸形输入附带口令时，错误信息绝不能泄露原始口令。
+    let malformed = adapter
+        .mount_smb(
+            "prod",
+            Some("smb://alice:TopSecretPass!@fileserver"),
+            false,
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("missing share should fail");
+
+    match malformed {
+        LocalLocationFailureReason::Smb {
+            status,
+            description,
+        } => {
+            assert_eq!(status, WIN32_ERROR_BAD_NET_NAME as i32);
+            assert!(!description.contains("TopSecretPass!"));
+        }
+
+        other => panic!("unexpected failure reason: {other:?}"),
+    }
+
+    // 已取消令牌短路返回 `ERROR_CANCELLED`，不触发底层挂载调用。
+    let pre_cancelled = CancelToken::new();
+    pre_cancelled.cancel();
+
+    let cancelled_err = adapter
+        .mount_smb("prod", Some(r"\\fileserver\projects"), false, pre_cancelled)
+        .await
+        .expect_err("cancelled mount should fail");
+
+    assert!(matches!(
+        cancelled_err,
+        LocalLocationFailureReason::Smb { status: 1223, .. }
+    ));
+    assert_eq!(ok_mounter.recorded_calls().len(), 1);
+
+    // 用户在系统凭据框点击取消时透传 `ERROR_CANCELLED`。
+    let cancel_mounter = Arc::new(MockSmbMounter::new(Err(LocalLocationFailureReason::Smb {
+        status: WIN32_ERROR_CANCELLED as i32,
+        description: "The operation was canceled by the user.".to_owned(),
+    })));
+    let cancel_adapter = WindowsMountAdapter::new().with_smb_mounter(cancel_mounter);
+
+    let err = cancel_adapter
+        .mount_smb(
+            "prod",
+            Some(r"\\fileserver\projects"),
+            true,
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("user cancel should fail");
+
+    assert_eq!(
+        err,
+        LocalLocationFailureReason::Smb {
+            status: 1223,
+            description: "The operation was canceled by the user.".to_owned(),
+        }
+    );
+
+    // `share: None` 在解析远端主机期间被取消时，必须返回 `ERROR_CANCELLED (1223)` 而非网络不可达。
+    struct HangingSshResolver {
+        started: Arc<Notify>,
+    }
+
+    impl HostNetworkResolver for HangingSshResolver {
+        fn resolve_ssh_hostname<'a>(
+            &'a self,
+            _host: &'a str,
+            cancel: CancelToken,
+        ) -> PlatformFuture<'a, Option<String>> {
+            let started = Arc::clone(&self.started);
+
+            Box::pin(async move {
+                started.notify_one();
+                cancel.cancelled().await;
+                None
+            })
+        }
+
+        fn resolve_host_ips<'a>(
+            &'a self,
+            _hostname: &'a str,
+            _cancel: CancelToken,
+        ) -> PlatformFuture<'a, HashSet<IpAddr>> {
+            Box::pin(async { HashSet::new() })
+        }
+
+        fn probe_tcp_port<'a>(
+            &'a self,
+            _hostname: &'a str,
+            _port: u16,
+            _timeout: Duration,
+            _cancel: CancelToken,
+        ) -> PlatformFuture<'a, bool> {
+            Box::pin(async { false })
+        }
+    }
+
+    let ssh_started = Arc::new(Notify::new());
+    let hanging_adapter = Arc::new(WindowsMountAdapter::new().with_host_resolver(Arc::new(
+        HangingSshResolver {
+            started: Arc::clone(&ssh_started),
+        },
+    )));
+
+    let mid_cancel = CancelToken::new();
+    let mid_task_cancel = mid_cancel.clone();
+    let mount_handle = tokio::spawn(async move {
+        hanging_adapter
+            .mount_smb("prod", None, true, mid_task_cancel)
+            .await
+    });
+
+    ssh_started.notified().await;
+    mid_cancel.cancel();
+
+    let mid_err = mount_handle
+        .await
+        .expect("join cancelled mount_smb")
+        .expect_err("mid-cancel share:None should fail");
+
+    assert!(matches!(
+        mid_err,
+        LocalLocationFailureReason::Smb { status: 1223, .. }
+    ));
+}
+
+#[tokio::test]
+async fn mount_sshfs_validates_inputs_and_handles_missing_and_script_exits() {
+    let temp = TempDirGuard::new("sshfs");
+    let mount_dir = temp.path().join("mnt");
+    std::fs::create_dir_all(&mount_dir).expect("create mount dir");
+
+    let no_sshfs = WindowsMountAdapter::new().with_sshfs_executable(None);
+
+    let missing_err = no_sshfs
+        .mount_sshfs("prod", "/srv/repo", &mount_dir, CancelToken::new())
+        .await
+        .expect_err("missing sshfs should fail");
+    assert!(matches!(
+        missing_err,
+        LocalLocationFailureReason::Launch { .. }
+    ));
+
+    let invalid_host = no_sshfs
+        .mount_sshfs(
+            "-oProxyCommand=evil",
+            "/srv/repo",
+            &mount_dir,
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("invalid host should fail");
+    assert!(matches!(
+        invalid_host,
+        LocalLocationFailureReason::Launch { .. }
+    ));
+
+    // 本机目录为空或以 `-` 开头时必须在启动前拒绝，防止 FUSE 选项注入。
+    let empty_folder = no_sshfs
+        .mount_sshfs("prod", "/srv/repo", Path::new(""), CancelToken::new())
+        .await
+        .expect_err("empty local folder should fail");
+    assert!(matches!(
+        empty_folder,
+        LocalLocationFailureReason::Launch { .. }
+    ));
+
+    let dash_folder = no_sshfs
+        .mount_sshfs(
+            "prod",
+            "/srv/repo",
+            Path::new("-oProxyCommand=evil"),
+            CancelToken::new(),
+        )
+        .await
+        .expect_err("dash local folder should fail");
+    assert!(matches!(
+        dash_folder,
+        LocalLocationFailureReason::Launch { .. }
+    ));
+
+    let relative_path = no_sshfs
+        .mount_sshfs("prod", "relative/repo", &mount_dir, CancelToken::new())
+        .await
+        .expect_err("relative path should fail");
+    assert!(matches!(
+        relative_path,
+        LocalLocationFailureReason::Launch { .. }
+    ));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let ok_script = temp.path().join("sshfs-ok.sh");
+        std::fs::write(&ok_script, "#!/bin/sh\nexit 0\n").expect("write ok script");
+        std::fs::set_permissions(&ok_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod ok script");
+
+        let ok_adapter = WindowsMountAdapter::new().with_sshfs_executable(Some(ok_script));
+        ok_adapter
+            .mount_sshfs("prod", "/srv/repo", &mount_dir, CancelToken::new())
+            .await
+            .expect("exit 0 should succeed");
+
+        // 模拟 sshfs 挂载后转入后台且子进程仍持有 stderr 管道：前台以 0 退出后必须立刻返回成功，绝不挂起等待 EOF。
+        let fifo_path = temp.path().join("daemon.fifo");
+        let mkfifo_status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .expect("run mkfifo");
+        assert!(mkfifo_status.success());
+
+        let daemon_script = temp.path().join("sshfs-daemon.sh");
+        std::fs::write(
+            &daemon_script,
+            format!(
+                "#!/bin/sh\n(cat < '{}' >/dev/null) &\nexit 0\n",
+                fifo_path.display()
+            ),
+        )
+        .expect("write daemon script");
+        std::fs::set_permissions(&daemon_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod daemon script");
+
+        let daemon_adapter = WindowsMountAdapter::new().with_sshfs_executable(Some(daemon_script));
+        daemon_adapter
+            .mount_sshfs("prod", "/srv/repo", &mount_dir, CancelToken::new())
+            .await
+            .expect("daemonizing exit 0 should not hang on stderr");
+
+        // 打开 FIFO 写端并立即关闭，让后台 `cat` 收到 EOF 干净退出。
+        let _ = std::fs::OpenOptions::new().write(true).open(&fifo_path);
+
+        let fail_script = temp.path().join("sshfs-fail.sh");
+        std::fs::write(
+            &fail_script,
+            "#!/bin/sh\necho 'permission denied on remote' >&2\nexit 17\n",
+        )
+        .expect("write fail script");
+        std::fs::set_permissions(&fail_script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fail script");
+
+        let fail_adapter = WindowsMountAdapter::new().with_sshfs_executable(Some(fail_script));
+        let err = fail_adapter
+            .mount_sshfs("prod", "/srv/repo", &mount_dir, CancelToken::new())
+            .await
+            .expect_err("non-zero exit should fail");
+
+        assert_eq!(
+            err,
+            LocalLocationFailureReason::Sshfs {
+                status: 17,
+                standard_error: "permission denied on remote".to_owned(),
+            }
+        );
+    }
+}
+
+#[test]
+fn probe_folder_distinguishes_existing_dirs_files_missing_and_volume_roots() {
+    let temp = TempDirGuard::new("probe");
+    let sub_dir = temp.path().join("sub");
+    let regular_file = temp.path().join("file.txt");
+    let missing_dir = temp.path().join("does-not-exist");
+
+    std::fs::create_dir_all(&sub_dir).expect("create sub dir");
+    std::fs::write(&regular_file, b"data").expect("create regular file");
+
+    let adapter = WindowsMountAdapter::new();
+
+    assert!(adapter.probe_folder(&sub_dir, FolderProbeKind::DirectoryExists));
+    assert!(!adapter.probe_folder(&regular_file, FolderProbeKind::DirectoryExists));
+    assert!(!adapter.probe_folder(&missing_dir, FolderProbeKind::DirectoryExists));
+
+    assert!(!adapter.probe_folder(&sub_dir, FolderProbeKind::IsVolumeRoot));
+    assert!(!adapter.probe_folder(&regular_file, FolderProbeKind::IsVolumeRoot));
+    assert!(!adapter.probe_folder(&missing_dir, FolderProbeKind::IsVolumeRoot));
+
+    #[cfg(unix)]
+    assert!(adapter.probe_folder(Path::new("/"), FolderProbeKind::IsVolumeRoot));
+
+    #[cfg(windows)]
+    {
+        let system_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let root = PathBuf::from(format!("{system_drive}\\"));
+        assert!(adapter.probe_folder(&root, FolderProbeKind::IsVolumeRoot));
+    }
+}
+
+#[test]
+fn volume_observer_starts_stops_idempotently_and_handles_drop() {
+    let observer = WindowsVolumeObserver::new();
+    let count = Arc::new(AtomicUsize::new(0));
+    let count_clone = Arc::clone(&count);
+
+    let token = observer.observe_volume_changes(Arc::new(move || {
+        count_clone.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    // 多次调用 `stop()` 必须幂等且不死锁。
+    token.stop();
+    token.stop();
+    drop(token);
+
+    // 未显式调用 `stop()` 直接 `Drop` 也必须安全退出并释放资源。
+    let dropped_token = observer.observe_volume_changes(Arc::new(|| {}));
+    drop(dropped_token);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_volume_observer_receives_wm_devicechange_and_stops_cleanly() {
+    use std::sync::{Mutex as StdMutex, mpsc};
+
+    use spooky_core::platform::VolumeObserverToken;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_DEVICECHANGE};
+
+    use super::volume_observer::windows_impl::{WindowsVolumeObserverToken, start_observer_token};
+
+    let (tx, rx) = mpsc::sync_channel::<()>(8);
+
+    let token = start_observer_token(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+
+    let hwnd = token.raw_hwnd().expect("hidden top-level window created");
+
+    // 投递 3 类应触发回调的广播事件与 1 类应忽略的事件，不依赖任何 `sleep`。
+    // SAFETY: `hwnd` 归当前活跃观察令牌所有。
+    unsafe {
+        PostMessageW(hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
+        PostMessageW(hwnd, WM_DEVICECHANGE, 0x0018, 0);
+        PostMessageW(hwnd, WM_DEVICECHANGE, DBT_DEVICEREMOVECOMPLETE, 0);
+        PostMessageW(hwnd, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0);
+    }
+
+    for _ in 0..3 {
+        rx.recv().expect("expected WM_DEVICECHANGE callback");
+    }
+
+    // 停止并同步回收后台线程后再校验通道内没有多余回调（证明 `0x0018` 被忽略）。
+    token.stop();
+    token.stop();
+    assert!(rx.try_recv().is_err());
+    assert!(token.raw_hwnd().is_none());
+
+    // 在回调线程自身内部调用 `stop()` 不应触发自 `join` 死锁。
+    let (self_done_tx, self_done_rx) = mpsc::sync_channel::<()>(1);
+    let slot: Arc<StdMutex<Option<Arc<WindowsVolumeObserverToken>>>> =
+        Arc::new(StdMutex::new(None));
+    let slot_for_cb = Arc::clone(&slot);
+
+    let self_token = Arc::new(start_observer_token(Arc::new(move || {
+        if let Some(tok) = slot_for_cb
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            tok.stop();
+            let _ = self_done_tx.send(());
+        }
+    })));
+
+    *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::clone(&self_token));
+
+    let self_hwnd = self_token
+        .raw_hwnd()
+        .expect("self-stop hidden window created");
+
+    // SAFETY: `self_hwnd` 归 `self_token` 所有。
+    unsafe {
+        PostMessageW(self_hwnd, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
+    }
+
+    self_done_rx.recv().expect("self-stop callback completed");
+    self_token.stop();
+
+    // 同一进程两个 `WindowsVolumeObserver` 并发存活时，停止第一个后第二个仍正常接收 `WM_DEVICECHANGE`。
+    let (tx_a, rx_a) = mpsc::sync_channel::<()>(4);
+    let (tx_b, rx_b) = mpsc::sync_channel::<()>(4);
+
+    let token_a = start_observer_token(Arc::new(move || {
+        let _ = tx_a.send(());
+    }));
+    let token_b = start_observer_token(Arc::new(move || {
+        let _ = tx_b.send(());
+    }));
+
+    assert!(token_a.raw_hwnd().is_some());
+    let hwnd_b = token_b.raw_hwnd().expect("second hidden window created");
+
+    token_a.stop();
+    assert!(token_a.raw_hwnd().is_none());
+
+    // SAFETY: `hwnd_b` 仍归活跃的 `token_b` 所有。
+    unsafe {
+        PostMessageW(hwnd_b, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
+    }
+
+    rx_b.recv()
+        .expect("second observer receives event after first stopped");
+    assert!(rx_a.try_recv().is_err());
+    token_b.stop();
+}
