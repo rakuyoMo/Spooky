@@ -4,6 +4,7 @@ mod client;
 mod gpg;
 mod modes;
 mod rewrite;
+mod toolbar;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -37,6 +38,9 @@ enum Mode {
 
     /// 交互式变基提交信息改写入口。
     RewriteMessage,
+
+    /// 自定义工具栏脚本 `spooky` 回调命令入口。
+    Toolbar,
 }
 
 fn main() -> ExitCode {
@@ -67,6 +71,7 @@ fn main() -> ExitCode {
         Mode::SshKeygen => modes::run_ssh_keygen(&argv0_os, mode_args),
         Mode::RewriteSequence => rewrite::run_rewrite_sequence(mode_args),
         Mode::RewriteMessage => rewrite::run_rewrite_message(mode_args),
+        Mode::Toolbar => toolbar::run_toolbar(mode_args),
     };
 
     ExitCode::from(u8::try_from(code).unwrap_or(1))
@@ -98,6 +103,8 @@ fn resolve_mode_with_env<'a>(
         Some(Mode::SshKeygen)
     } else if stem.ends_with("-editor") {
         Some(Mode::Editor)
+    } else if stem.eq_ignore_ascii_case("spooky") {
+        Some(Mode::Toolbar)
     } else {
         None
     };
@@ -129,6 +136,7 @@ fn parse_mode_name(name: &str) -> Option<Mode> {
         "ssh-keygen" => Some(Mode::SshKeygen),
         "rewrite-sequence" => Some(Mode::RewriteSequence),
         "rewrite-message" => Some(Mode::RewriteMessage),
+        "toolbar" => Some(Mode::Toolbar),
         _ => None,
     }
 }
@@ -305,6 +313,58 @@ mod tests {
         let unknown_args = os_args(&["serve"]);
         assert_eq!(
             resolve_mode_with_env("spooky-callback", &unknown_args, Some("unknown")),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_mode_routes_toolbar_by_program_name_env_and_subcommand() {
+        let notify_args = os_args(&["notify", "Build Done"]);
+
+        // 程序名去除 `.exe` 后精确为 `spooky`（不区分大小写）时直接路由到 Toolbar 并保留全部参数。
+        for argv0 in [
+            "spooky",
+            "bin/spooky",
+            "/tmp/Spooky-Script-1/bin/spooky",
+            r"bin\spooky.exe",
+            r"C:\Temp\Spooky-Script-1\bin\SPOOKY.EXE",
+            r"C:\Temp\bin\Spooky.Exe",
+        ] {
+            assert_eq!(
+                resolve_mode(argv0, &notify_args),
+                Some((Mode::Toolbar, notify_args.as_slice())),
+                "expected toolbar mode for argv0={argv0}"
+            );
+
+            // `argv0` 精确匹配 `spooky` 时优先级必须高于 `SPOOKY_CALLBACK_MODE`。
+            assert_eq!(
+                resolve_mode_with_env(argv0, &notify_args, Some("askpass")),
+                Some((Mode::Toolbar, notify_args.as_slice())),
+                "expected argv0 toolbar priority over env for argv0={argv0}"
+            );
+        }
+
+        // 环境变量 `SPOOKY_CALLBACK_MODE=toolbar` 命中时原样透传全部参数。
+        assert_eq!(
+            resolve_mode_with_env("spooky-callback", &notify_args, Some("toolbar")),
+            Some((Mode::Toolbar, notify_args.as_slice()))
+        );
+
+        // 子命令 `toolbar` 命中时剥离首个子命令参数。
+        let subcommand_args = os_args(&["toolbar", "sidebar", "toggle-visibility"]);
+        assert_eq!(
+            resolve_mode("spooky-callback", &subcommand_args),
+            Some((Mode::Toolbar, &subcommand_args[1..]))
+        );
+
+        assert_eq!(
+            resolve_mode(r"C:\Spooky\spooky-callback.exe", &subcommand_args),
+            Some((Mode::Toolbar, &subcommand_args[1..]))
+        );
+
+        // 父目录名为 `spooky` 但程序名为 `spooky-callback` 时绝不能误判为 Toolbar。
+        assert_eq!(
+            resolve_mode("/tmp/spooky/spooky-callback", &notify_args),
             None
         );
     }
