@@ -8,12 +8,13 @@ use std::thread;
 use spooky_core::platform::{SecretStoreError, SecretStorePort};
 
 use super::encoding::{
-    ZeroizingBytes, ZeroizingWideString, decode_component, decode_target_name, encode_component,
-    encode_service_filter, encode_target_name, zeroize_bytes, zeroize_u16,
+    ChunkManifest, ZeroizingBytes, ZeroizingWideString, cross_process_mutex_name, decode_component,
+    decode_target_name, encode_component, encode_service_filter, encode_target_name, zeroize_bytes,
+    zeroize_raw_bytes, zeroize_u16,
 };
 use super::{
-    CredentialBackend, DEFAULT_NAMESPACE_PREFIX, MAX_CREDENTIAL_BLOB_BYTES,
-    MAX_GENERIC_TARGET_NAME_UTF16_LEN, WindowsCredentialStore,
+    CredentialBackend, CrossProcessLockGuard, DEFAULT_NAMESPACE_PREFIX, MAX_CREDENTIAL_BLOB_BYTES,
+    MAX_GENERIC_TARGET_NAME_UTF16_LEN, MAX_TOTAL_CREDENTIAL_BYTES, WindowsCredentialStore,
 };
 
 /// 内存凭据存储表类型别名：小写 `TargetName` → `(原始 TargetName, 原始凭据字节)`。
@@ -42,11 +43,32 @@ struct MemoryFaultBackend {
 
     /// 底层枚举次数统计。
     enumerate_calls: AtomicUsize,
+
+    /// 跨进程互斥锁获取次数统计。
+    lock_calls: AtomicUsize,
+
+    /// 当前仍处于持有状态的跨进程互斥锁计数（验证 RAII 释放无泄漏）。
+    active_locks: Arc<AtomicUsize>,
+}
+
+/// 测试用跨进程锁 RAII 守卫，析构时递减活跃锁计数。
+struct TrackingLockGuard {
+    /// 指向后端活跃锁计数器的共享原子计数。
+    active_locks: Arc<AtomicUsize>,
+}
+
+impl Drop for TrackingLockGuard {
+    fn drop(&mut self) {
+        self.active_locks.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// 单步与定向故障注入配置。
 #[derive(Default)]
 struct FaultConfig {
+    /// 获取跨进程互斥锁时注入的错误。
+    lock_error: Option<SecretStoreError>,
+
     /// 下一次读取返回的错误（覆盖全局读取错误）。
     read_error: Option<SecretStoreError>,
 
@@ -58,6 +80,9 @@ struct FaultConfig {
 
     /// 针对特定小写 `TargetName` 的写入错误。
     write_error_for_target: HashMap<String, SecretStoreError>,
+
+    /// 在第 N 次写入（1-based 倒计数归零）时触发一次写入错误，用于分片中途故障移位测试。
+    fail_on_nth_write: Option<(usize, SecretStoreError)>,
 
     /// 全局删除错误。
     delete_error: Option<SecretStoreError>,
@@ -212,9 +237,53 @@ impl MemoryFaultBackend {
     fn enumerate_count(&self) -> usize {
         self.enumerate_calls.load(Ordering::SeqCst)
     }
+
+    /// 注入或清除跨进程互斥锁获取错误。
+    fn set_lock_error(&self, error: Option<SecretStoreError>) {
+        self.faults.lock().expect("faults lock poisoned").lock_error = error;
+    }
+
+    /// 注入第 N 次写入时触发的一次性错误（`nth = 1` 表示下一次写入立刻失败）。
+    fn fail_on_nth_write(&self, nth: usize, error: SecretStoreError) {
+        self.faults
+            .lock()
+            .expect("faults lock poisoned")
+            .fail_on_nth_write = Some((nth, error));
+    }
+
+    /// 返回累计获取跨进程互斥锁的次数。
+    fn lock_count(&self) -> usize {
+        self.lock_calls.load(Ordering::SeqCst)
+    }
+
+    /// 返回当前尚未释放的跨进程互斥锁数量。
+    fn active_lock_count(&self) -> usize {
+        self.active_locks.load(Ordering::SeqCst)
+    }
 }
 
 impl CredentialBackend for MemoryFaultBackend {
+    fn acquire_cross_process_lock(
+        &self,
+        _namespace_prefix: &str,
+    ) -> Result<CrossProcessLockGuard, SecretStoreError> {
+        self.lock_calls.fetch_add(1, Ordering::SeqCst);
+
+        {
+            let faults = self.faults.lock().expect("faults lock poisoned");
+
+            if let Some(error) = faults.lock_error {
+                return Err(error);
+            }
+        }
+
+        self.active_locks.fetch_add(1, Ordering::SeqCst);
+
+        Ok(CrossProcessLockGuard::from_guard(TrackingLockGuard {
+            active_locks: Arc::clone(&self.active_locks),
+        }))
+    }
+
     fn read_blob(&self, target_name: &str) -> Result<Option<ZeroizingBytes>, SecretStoreError> {
         self.read_calls.fetch_add(1, Ordering::SeqCst);
 
@@ -250,7 +319,16 @@ impl CredentialBackend for MemoryFaultBackend {
         let key = target_name.to_lowercase();
 
         {
-            let faults = self.faults.lock().expect("faults lock poisoned");
+            let mut faults = self.faults.lock().expect("faults lock poisoned");
+
+            if let Some((remaining, error)) = faults.fail_on_nth_write {
+                if remaining <= 1 {
+                    faults.fail_on_nth_write = None;
+                    return Err(error);
+                }
+
+                faults.fail_on_nth_write = Some((remaining - 1, error));
+            }
 
             if let Some(error) = faults.write_error_for_target.get(&key).copied() {
                 return Err(error);
@@ -449,14 +527,15 @@ fn rejects_control_chars_empty_service_invalid_prefix_and_size_limits() {
     assert_eq!(backend.delete_count(), 0);
     assert_eq!(backend.enumerate_count(), 0);
 
-    // 密码 UTF-8 字节上限：精确 2560 字节允许写入，2561 字节与超限多字节中文拒绝且保留原值。
+    // 密码 UTF-8 字节上限：精确 2560 字节直接单条落盘，精确 64 KiB 自动分片落盘，超 64 KiB 拒绝且保留原值。
     let exact_2560 = "a".repeat(MAX_CREDENTIAL_BLOB_BYTES);
-    let over_2561 = "a".repeat(MAX_CREDENTIAL_BLOB_BYTES + 1);
+    let exact_64k = "a".repeat(MAX_TOTAL_CREDENTIAL_BYTES);
+    let over_64k = "a".repeat(MAX_TOTAL_CREDENTIAL_BYTES + 1);
     let exact_multibyte_2560 = format!("{}a", "中".repeat(853));
-    let over_multibyte_2562 = "中".repeat(854);
+    let over_multibyte_64k = "中".repeat((MAX_TOTAL_CREDENTIAL_BYTES / 3) + 1);
 
     assert_eq!(exact_multibyte_2560.len(), MAX_CREDENTIAL_BLOB_BYTES);
-    assert_eq!(over_multibyte_2562.len(), MAX_CREDENTIAL_BLOB_BYTES + 2);
+    assert!(over_multibyte_64k.len() > MAX_TOTAL_CREDENTIAL_BYTES);
 
     store
         .set_password(&exact_2560, "svc", "acct")
@@ -467,15 +546,15 @@ fn rejects_control_chars_empty_service_invalid_prefix_and_size_limits() {
     );
 
     assert_eq!(
-        store.set_password(&over_2561, "svc", "acct"),
+        store.set_password(&over_64k, "svc", "acct"),
         Err(SecretStoreError::UnsupportedItem)
     );
     assert_eq!(
-        store.set_password(&over_multibyte_2562, "svc", "acct"),
+        store.set_password(&over_multibyte_64k, "svc", "acct"),
         Err(SecretStoreError::UnsupportedItem)
     );
     assert_eq!(
-        store.set_password_if_absent(&over_2561, "svc", "absent"),
+        store.set_password_if_absent(&over_64k, "svc", "absent"),
         Err(SecretStoreError::UnsupportedItem)
     );
 
@@ -483,6 +562,15 @@ fn rejects_control_chars_empty_service_invalid_prefix_and_size_limits() {
     assert_eq!(
         store.read_password("svc", "acct").unwrap(),
         Some(exact_2560)
+    );
+
+    store
+        .set_password(&exact_64k, "svc", "acct-max-chunked")
+        .expect("64 KiB chunked password must succeed");
+    store.invalidate_cached_password("svc", "acct-max-chunked");
+    assert_eq!(
+        store.read_password("svc", "acct-max-chunked").unwrap(),
+        Some(exact_64k)
     );
 
     store
@@ -1154,13 +1242,355 @@ fn case_insensitive_namespace_prefix_aligns_read_list_and_move() {
     assert_eq!(decode_target_name("Spooky/", "spoo"), None);
 }
 
+#[test]
+fn chunked_credentials_roundtrip_and_cleanup_across_full_lifecycle() {
+    let backend = MemoryFaultBackend::new();
+    let store = test_store("SpookyTest/chunked/", Arc::clone(&backend));
+
+    // 1. 多字节 UTF-8 跨越 2560 字节分片边界，确保重组后完整无损。
+    let large_utf8_v1 = format!("v1-{}-tail", "中".repeat(2_500));
+    assert!(large_utf8_v1.len() > MAX_CREDENTIAL_BLOB_BYTES * 2);
+
+    store
+        .set_password(&large_utf8_v1, "svc-oauth", "alice")
+        .expect("password above 2560 bytes must be stored via chunking");
+
+    // 穿透缓存读取与 `list_accounts` 均应表现透明，且不将辅助分片暴露为假账号。
+    store.invalidate_cached_password("svc-oauth", "alice");
+    assert_eq!(
+        store.read_password("svc-oauth", "alice").unwrap(),
+        Some(large_utf8_v1.clone())
+    );
+    assert_eq!(
+        store.list_accounts("svc-oauth").unwrap(),
+        vec!["alice".to_owned()]
+    );
+
+    let base_target = encode_target_name("SpookyTest/chunked/", "svc-oauth", "alice").unwrap();
+    let v1_chunks = backend
+        .enumerate_targets(&format!("{base_target}#part.*"))
+        .unwrap();
+    assert_eq!(
+        v1_chunks.len(),
+        large_utf8_v1.len().div_ceil(MAX_CREDENTIAL_BLOB_BYTES)
+    );
+
+    // 2. 分片覆写中途故障移位：第 2 片写入失败时回滚第 1 片，旧分片 v1 与主条目完整无损。
+    let large_utf8_v2 = format!("v2-{}-end", "👻".repeat(1_000));
+    assert!(large_utf8_v2.len() > MAX_CREDENTIAL_BLOB_BYTES);
+
+    backend.fail_on_nth_write(2, SecretStoreError::Exit(14));
+    assert_eq!(
+        store.set_password(&large_utf8_v2, "svc-oauth", "alice"),
+        Err(SecretStoreError::Exit(14))
+    );
+
+    assert_eq!(
+        store.read_password("svc-oauth", "alice").unwrap(),
+        Some(large_utf8_v1.clone())
+    );
+    assert_eq!(
+        backend
+            .enumerate_targets(&format!("{base_target}#part.*"))
+            .unwrap()
+            .len(),
+        v1_chunks.len(),
+        "failed mid-chunk overwrite must roll back new chunks without touching old chunks"
+    );
+
+    // 3. 主条目清单写入失败时回滚全部新分片，旧分片 v1 仍完整可读。
+    let v2_chunk_count = large_utf8_v2.len().div_ceil(MAX_CREDENTIAL_BLOB_BYTES);
+    backend.fail_on_nth_write(v2_chunk_count + 1, SecretStoreError::Exit(19));
+    assert_eq!(
+        store.set_password(&large_utf8_v2, "svc-oauth", "alice"),
+        Err(SecretStoreError::Exit(19))
+    );
+
+    assert_eq!(
+        store.read_password("svc-oauth", "alice").unwrap(),
+        Some(large_utf8_v1.clone())
+    );
+    assert_eq!(
+        backend
+            .enumerate_targets(&format!("{base_target}#part.*"))
+            .unwrap()
+            .len(),
+        v1_chunks.len(),
+        "failed manifest write must roll back all new chunks"
+    );
+
+    // 4. 分片覆写成功（旧分片数 > 新分片数）：新值可读且旧世代全部分片被清理。
+    store
+        .set_password(&large_utf8_v2, "svc-oauth", "alice")
+        .unwrap();
+    store.invalidate_cached_password("svc-oauth", "alice");
+    assert_eq!(
+        store.read_password("svc-oauth", "alice").unwrap(),
+        Some(large_utf8_v2.clone())
+    );
+    assert_eq!(
+        backend
+            .enumerate_targets(&format!("{base_target}#part.*"))
+            .unwrap()
+            .len(),
+        v2_chunk_count
+    );
+
+    // 5. `remove_password_if_matching` 与 `set_password_if_absent` 对分片条目对称生效。
+    assert!(
+        !store
+            .set_password_if_absent("nope", "svc-oauth", "alice")
+            .unwrap()
+    );
+    assert!(
+        !store
+            .remove_password_if_matching("wrong-token", "svc-oauth", "alice")
+            .unwrap()
+    );
+    assert!(
+        store
+            .remove_password_if_matching(&large_utf8_v2, "svc-oauth", "alice")
+            .unwrap()
+    );
+    assert_eq!(store.read_password("svc-oauth", "alice").unwrap(), None);
+    assert!(
+        backend
+            .enumerate_targets(&format!("{base_target}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "conditional delete must remove all chunks"
+    );
+
+    // 6. `set_password_if_absent` 支持写入分片密码，随后写入小密码覆写时同步清理旧分片。
+    assert!(
+        store
+            .set_password_if_absent(&large_utf8_v2, "svc-oauth", "alice")
+            .unwrap()
+    );
+    store
+        .set_password("small-token", "svc-oauth", "alice")
+        .unwrap();
+    store.invalidate_cached_password("svc-oauth", "alice");
+    assert_eq!(
+        store.read_password("svc-oauth", "alice").unwrap(),
+        Some("small-token".to_owned())
+    );
+    assert!(
+        backend
+            .enumerate_targets(&format!("{base_target}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "expected no leftover chunks after shrinking overwrite"
+    );
+
+    // 7. 跨服务迁移分片密码：目标完整落盘且源主条目与源分片全部删除。
+    let migrated_secret = format!("move-{}", "x".repeat(MAX_CREDENTIAL_BLOB_BYTES * 2 + 17));
+    store
+        .set_password(&migrated_secret, "svc-src", "bob")
+        .unwrap();
+    store.move_items("svc-src", "svc-dst");
+
+    store.invalidate_cached_password("svc-dst", "bob");
+    assert_eq!(
+        store.read_password("svc-dst", "bob").unwrap(),
+        Some(migrated_secret)
+    );
+    assert_eq!(store.read_password("svc-src", "bob").unwrap(), None);
+
+    let src_target = encode_target_name("SpookyTest/chunked/", "svc-src", "bob").unwrap();
+    assert!(
+        backend
+            .enumerate_targets(&format!("{src_target}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "move_items must delete source chunks after migration"
+    );
+    assert_eq!(backend.active_lock_count(), 0);
+}
+
+#[test]
+fn rejects_embedded_nul_utf16le_entries_and_recovers_corrupted_items_with_orphan_chunks() {
+    let backend = MemoryFaultBackend::new();
+    let store = test_store("SpookyTest/dirty/", Arc::clone(&backend));
+
+    // 1. 正常明文禁止包含内嵌 NUL 字节。
+    assert_eq!(
+        store.set_password("bad\0token", "svc", "nul-pw"),
+        Err(SecretStoreError::UnsupportedItem)
+    );
+
+    // 2. 模拟控制面板写入 ASCII UTF-16LE（`"g\0h\0p\0..."`），不得作为合法密码透出。
+    let target = encode_target_name("SpookyTest/dirty/", "svc", "cp-edited").unwrap();
+    backend.insert_raw(&target, b"g\0h\0p\0_\0t\0o\0k\0e\0n\0".to_vec());
+    backend.insert_raw(&format!("{target}#part.stale.0"), b"orphan-chunk".to_vec());
+
+    assert_eq!(
+        store.read_password("svc", "cp-edited"),
+        Err(SecretStoreError::UnsupportedItem)
+    );
+    assert_eq!(
+        store.remove_password_if_matching("ghp_token", "svc", "cp-edited"),
+        Err(SecretStoreError::UnsupportedItem)
+    );
+
+    // 3. 损坏条目必须可被 `set_password` 覆写并清理残留分片。
+    store
+        .set_password("fresh-valid-token", "svc", "cp-edited")
+        .expect("set_password must recover corrupted entry");
+    assert_eq!(
+        store.read_password("svc", "cp-edited").unwrap(),
+        Some("fresh-valid-token".to_owned())
+    );
+    assert!(
+        backend
+            .enumerate_targets(&format!("{target}#part.*"))
+            .unwrap()
+            .is_empty(),
+        "set_password must clean orphan chunks from corrupted entry"
+    );
+
+    // 4. 分片残缺（丢失中间分片）时读取报错，且 `try_remove_password` 彻底清除主条目与残余分片。
+    let partial_target = encode_target_name("SpookyTest/dirty/", "svc", "partial").unwrap();
+    let manifest = ChunkManifest {
+        generation: "deadbeef01234567".to_owned(),
+        count: 2,
+        total_len: MAX_CREDENTIAL_BLOB_BYTES + 10,
+    };
+    backend.insert_raw(&partial_target, manifest.encode());
+    backend.insert_raw(
+        &format!("{partial_target}#part.deadbeef01234567.0"),
+        vec![b'a'; MAX_CREDENTIAL_BLOB_BYTES],
+    );
+
+    assert_eq!(
+        store.read_password("svc", "partial"),
+        Err(SecretStoreError::UnsupportedItem)
+    );
+    store
+        .try_remove_password("svc", "partial")
+        .expect("try_remove_password must clear broken chunked entry");
+    assert_eq!(backend.read_raw(&partial_target), None);
+    assert!(
+        backend
+            .enumerate_targets(&format!("{partial_target}#part.*"))
+            .unwrap()
+            .is_empty()
+    );
+
+    // 5. 损坏源条目在 `move_items` 时不得将脏 UTF-16LE 数据迁移到目标服务，并清理损坏源避免锁死。
+    let src_corrupt = encode_target_name("SpookyTest/dirty/", "svc-old", "broken").unwrap();
+    backend.insert_raw(&src_corrupt, b"g\0h\0p\0_\0d\0i\0r\0t\0y\0".to_vec());
+    backend.insert_raw(&format!("{src_corrupt}#part.old.0"), b"stale".to_vec());
+
+    store.move_items("svc-old", "svc-new");
+
+    assert_eq!(store.read_password("svc-new", "broken").unwrap(), None);
+    assert_eq!(backend.read_raw(&src_corrupt), None);
+    assert!(
+        backend
+            .enumerate_targets(&format!("{src_corrupt}#part.*"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn same_namespace_default_stores_share_process_cache_and_cross_process_lock_guards_ops() {
+    // 1. 真实默认构造路径下，同命名空间（不区分大小写）共享进程级缓存，不同命名空间相互独立。
+    let store_a = WindowsCredentialStore::with_namespace_prefix("SpookyTest/SharedCache/");
+    let store_b = WindowsCredentialStore::with_namespace_prefix("spookytest/sharedcache/");
+    let store_other = WindowsCredentialStore::with_namespace_prefix("SpookyTest/OtherNamespace/");
+
+    assert!(Arc::ptr_eq(&store_a.cache, &store_b.cache));
+    assert!(!Arc::ptr_eq(&store_a.cache, &store_other.cache));
+
+    // 2. 共享缓存下实例 A 的负缓存会在实例 B 写入后立即更新，彻底消除同进程缓存脑裂。
+    let backend = MemoryFaultBackend::new();
+    let shared_a = WindowsCredentialStore::with_shared_cache_and_backend(
+        "SpookyTest/SharedBehavior/",
+        Arc::clone(&backend) as Arc<dyn CredentialBackend>,
+    );
+    let shared_b = WindowsCredentialStore::with_shared_cache_and_backend(
+        "spookytest/sharedbehavior/",
+        Arc::clone(&backend) as Arc<dyn CredentialBackend>,
+    );
+
+    assert_eq!(shared_a.read_password("svc", "acct").unwrap(), None);
+    let locks_after_miss = backend.lock_count();
+    assert_eq!(locks_after_miss, 1);
+
+    // 缓存命中不触发跨进程锁系统调用。
+    assert_eq!(shared_a.read_password("svc", "acct").unwrap(), None);
+    assert_eq!(backend.lock_count(), locks_after_miss);
+
+    // 实例 B 写入后，实例 A 立即看到最新值且无需手动失效缓存。
+    shared_b
+        .set_password("fresh-secret", "svc", "acct")
+        .unwrap();
+    assert_eq!(
+        shared_a.read_password("svc", "acct").unwrap(),
+        Some("fresh-secret".to_owned())
+    );
+
+    // 实例 B 删除后，实例 A 立即看到 `None`。
+    shared_b.try_remove_password("svc", "acct").unwrap();
+    assert_eq!(shared_a.read_password("svc", "acct").unwrap(), None);
+
+    // 3. 跨进程锁获取失败时立即中止写删并不修改后端或污染缓存。
+    backend.set_lock_error(Some(SecretStoreError::Exit(5)));
+    assert_eq!(
+        shared_b.set_password("blocked", "svc", "acct"),
+        Err(SecretStoreError::Exit(5))
+    );
+    assert_eq!(
+        shared_b.set_password_if_absent("blocked", "svc", "acct"),
+        Err(SecretStoreError::Exit(5))
+    );
+    assert_eq!(
+        shared_b.try_remove_password("svc", "acct"),
+        Err(SecretStoreError::Exit(5))
+    );
+    assert_eq!(
+        shared_b.remove_password_if_matching("blocked", "svc", "acct"),
+        Err(SecretStoreError::Exit(5))
+    );
+    assert_eq!(
+        shared_b.list_accounts("svc"),
+        Err(SecretStoreError::Exit(5))
+    );
+    backend.set_lock_error(None);
+    assert_eq!(backend.active_lock_count(), 0);
+
+    // 4. 跨进程互斥锁命名大小写不敏感归一且格式安全。
+    let name_a = cross_process_mutex_name("Spooky/");
+    let name_b = cross_process_mutex_name("spooky/");
+    let name_c = cross_process_mutex_name("SpookyOther/");
+
+    assert_eq!(name_a, name_b);
+    assert_ne!(name_a, name_c);
+    assert!(name_a.starts_with(r"Local\Spooky.CredentialStore."));
+    assert_eq!(name_a.len(), r"Local\Spooky.CredentialStore.".len() + 16);
+
+    // 5. 原始指针擦零辅助函数对任意非空字节区间逐字节清零。
+    let mut heap_secret = b"win32-cred-blob-secret".to_vec();
+
+    // SAFETY: `heap_secret` 有效且长度匹配。
+    unsafe {
+        zeroize_raw_bytes(heap_secret.as_mut_ptr(), heap_secret.len());
+    }
+
+    assert!(heap_secret.iter().all(|&byte| byte == 0));
+}
+
 #[cfg(windows)]
 mod windows_integration {
     use spooky_core::foundation::random_bytes;
     use spooky_core::platform::{SecretStoreError, SecretStorePort};
 
     use crate::credentials::win32::Win32CredentialBackend;
-    use crate::credentials::{MAX_CREDENTIAL_BLOB_BYTES, WindowsCredentialStore};
+    use crate::credentials::{
+        MAX_CREDENTIAL_BLOB_BYTES, MAX_TOTAL_CREDENTIAL_BYTES, WindowsCredentialStore,
+    };
 
     /// 真机 Windows Credential Manager 测试清理守卫：无论通过或 panic 均清扫独立命名空间下的全部凭据。
     struct CredManNamespaceGuard {
@@ -1231,7 +1661,16 @@ mod windows_integration {
         store.set_password(&max_pw, service, "max-pw").unwrap();
         assert_eq!(peer.read_password(service, "max-pw").unwrap(), Some(max_pw));
 
-        let over_pw = "x".repeat(MAX_CREDENTIAL_BLOB_BYTES + 1);
+        let chunked_pw = format!("oauth-{}", "中".repeat(1_000));
+        store
+            .set_password(&chunked_pw, service, "chunked-pw")
+            .unwrap();
+        assert_eq!(
+            peer.read_password(service, "chunked-pw").unwrap(),
+            Some(chunked_pw.clone())
+        );
+
+        let over_pw = "x".repeat(MAX_TOTAL_CREDENTIAL_BYTES + 1);
         assert_eq!(
             store.set_password(&over_pw, service, "max-pw"),
             Err(SecretStoreError::UnsupportedItem)
@@ -1320,10 +1759,15 @@ mod windows_integration {
             verifier.read_password(renamed, "max-pw").unwrap(),
             Some("keep-dest".to_owned())
         );
+        assert_eq!(
+            verifier.read_password(renamed, "chunked-pw").unwrap(),
+            Some(chunked_pw)
+        );
 
         // 迁移成功的源条目应已删除，目标已占用的 `max-pw` 源条目必须保留。
         assert_eq!(verifier.read_password(service, account).unwrap(), None);
         assert_eq!(verifier.read_password(service, "empty-pw").unwrap(), None);
+        assert_eq!(verifier.read_password(service, "chunked-pw").unwrap(), None);
         assert_eq!(
             verifier.read_password(service, "late-written").unwrap(),
             None

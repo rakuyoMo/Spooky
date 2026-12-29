@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::time::Duration;
 
 use spooky_core::engine::mount_state::LocalLocationFailureReason;
@@ -13,6 +13,9 @@ use url::{Host, Url};
 
 /// SMB 服务默认监听的 TCP 端口。
 pub const SMB_PORT: u16 = 445;
+
+/// SSH 服务默认监听的 TCP 端口。
+pub const DEFAULT_SSH_PORT: u16 = 22;
 
 /// 默认的 SMB 端口可达性探测总超时（含 `ssh -G` 与 DNS 解析）。
 pub const DEFAULT_SMB_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -50,7 +53,7 @@ pub struct ParsedSmbTarget {
     /// 可选用户名（来自 `smb://user@...`；绝不保存口令）。
     pub username: Option<String>,
 
-    /// 供持久化与展示的不含口令 UNC 共享标识（如 `\\server\share`）。
+    /// 供持久化与展示的不含口令共享标识（带显式用户名时为 `smb://user@server/share`，否则为 `\\server\share`）。
     pub sanitized_share: String,
 
     /// 供 Win32 WNet API 调用的 UNC 共享路径（IPv6 已编码为 `.ipv6-literal.net`）。
@@ -76,6 +79,182 @@ pub fn parse_ssh_config_hostname(output: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// 从 `ssh -G -- <host>` 标准输出中提取第一行 `port <value>` 的非零端口号；缺失或无效时返回 `None`。
+pub fn parse_ssh_config_port(output: &str) -> Option<u16> {
+    let line = output
+        .lines()
+        .find_map(|raw| raw.trim_end_matches('\r').strip_prefix("port "))?;
+
+    let parsed = line.trim().parse::<u16>().ok()?;
+    (parsed != 0).then_some(parsed)
+}
+
+/// 判断目标主机名或 IP 字面量是否为本机回环地址（`127.0.0.0/8`、`::1`、`::ffff:127.x.x.x`、`localhost` 与 `*.localhost`）。
+pub fn is_loopback_host(host: &str) -> bool {
+    let normalized = normalize_host_for_lookup(host);
+
+    if normalized.is_empty() {
+        return false;
+    }
+
+    if let Some((ipv6, _zone)) = parse_ipv6_with_optional_zone(&normalized) {
+        return IpAddr::V6(ipv6).to_canonical().is_loopback();
+    }
+
+    if let Ok(ip) = normalized.parse::<IpAddr>() {
+        return ip.to_canonical().is_loopback();
+    }
+
+    let trimmed_domain = normalized.trim_end_matches('.');
+
+    trimmed_domain.eq_ignore_ascii_case("localhost")
+        || trimmed_domain.len().checked_sub(10).is_some_and(|start| {
+            trimmed_domain.as_bytes()[start..].eq_ignore_ascii_case(b".localhost")
+        })
+}
+
+/// 判断 UNC 服务器名是否为 SSHFS-Win 虚拟提供程序前缀（`sshfs`、`sshfs.r`、`sshfs.k`、`sshfs.kr`）。
+pub fn is_sshfs_win_virtual_server(server: &str) -> bool {
+    server.eq_ignore_ascii_case("sshfs")
+        || server.eq_ignore_ascii_case("sshfs.r")
+        || server.eq_ignore_ascii_case("sshfs.k")
+        || server.eq_ignore_ascii_case("sshfs.kr")
+}
+
+/// 从 SSHFS-Win 虚拟 UNC 的 `(server, share)`（如 `\\sshfs.kr\[locuser=][user@]host[!port]`）解析出真实 SSH 主机名或别名。
+pub fn parse_sshfs_win_unc_host(server: &str, share: &str) -> Option<String> {
+    if !is_sshfs_win_virtual_server(server) {
+        return None;
+    }
+
+    let trimmed = share.trim();
+
+    if trimmed.is_empty() || trimmed.bytes().any(|byte| byte < 0x20 || byte == 0x7F) {
+        return None;
+    }
+
+    // 剥离可选本地用户前缀 `locuser=`。
+    let after_locuser = match trimmed.split_once('=') {
+        Some((locuser, rest)) => {
+            if locuser.is_empty() {
+                return None;
+            }
+
+            rest
+        }
+
+        None => trimmed,
+    };
+
+    // 剥离可选远端用户前缀 `user@`（取最后一个 `@` 之后的部分，兼容含 `@` 的 UPN 用户名）。
+    let after_user = match after_locuser.rsplit_once('@') {
+        Some((user, rest)) => {
+            if user.is_empty() {
+                return None;
+            }
+
+            rest
+        }
+
+        None => after_locuser,
+    };
+
+    // 剥离可选 SSHFS-Win 端口后缀 `!port` 并校验其为有效非零端口。
+    let host_part = match after_user.split_once('!') {
+        Some((host, port_text)) => {
+            let port = port_text.parse::<u16>().ok()?;
+
+            if port == 0 {
+                return None;
+            }
+
+            host
+        }
+
+        None => after_user,
+    };
+
+    if host_part.is_empty()
+        || host_part
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '/' | '\\' | '!' | '@'))
+    {
+        return None;
+    }
+
+    Some(host_part.to_owned())
+}
+
+/// 将主机名与端口格式化为 TCP 探测目标文本，保留 IPv6 链路本地地址的 `%zone` 作用域（如 `[fe80::1%12]:445`）。
+pub fn format_tcp_probe_target(host: &str, port: u16) -> Option<String> {
+    let lookup_name = normalize_host_for_lookup(host);
+
+    if lookup_name.is_empty() {
+        return None;
+    }
+
+    if let Some((ipv6, zone)) = parse_ipv6_with_optional_zone(&lookup_name) {
+        return Some(match zone {
+            Some(zone_id) => format!("[{ipv6}%{zone_id}]:{port}"),
+            None => format!("[{ipv6}]:{port}"),
+        });
+    }
+
+    Some(format!("{lookup_name}:{port}"))
+}
+
+/// 判断两个主机标识是否同为带作用域的 IPv6 地址且作用域（`%zone`）彼此冲突。
+pub(crate) fn hosts_have_conflicting_ipv6_zones(left: &str, right: &str) -> bool {
+    let norm_left = normalize_host_for_lookup(left);
+    let norm_right = normalize_host_for_lookup(right);
+
+    match (
+        parse_ipv6_with_optional_zone(&norm_left),
+        parse_ipv6_with_optional_zone(&norm_right),
+    ) {
+        (Some((_, Some(zone_l))), Some((_, Some(zone_r)))) => !zone_l.eq_ignore_ascii_case(zone_r),
+        _ => false,
+    }
+}
+
+/// 判断两个主机标识在词法规范化后是否指向同一主机（兼容大小写、方括号、IPv6 字面量编码与可选 `%zone`）。
+pub(crate) fn hosts_match_lexically(left: &str, right: &str) -> bool {
+    let norm_left = normalize_host_for_lookup(left);
+    let norm_right = normalize_host_for_lookup(right);
+
+    if norm_left.is_empty() || norm_right.is_empty() {
+        return false;
+    }
+
+    match (
+        parse_ipv6_with_optional_zone(&norm_left),
+        parse_ipv6_with_optional_zone(&norm_right),
+    ) {
+        (Some((ip_l, zone_l)), Some((ip_r, zone_r))) => {
+            let zone_eq = match (zone_l, zone_r) {
+                (Some(zl), Some(zr)) => zl.eq_ignore_ascii_case(zr),
+                (None, None) => true,
+                _ => false,
+            };
+
+            zone_eq && IpAddr::V6(ip_l).to_canonical() == IpAddr::V6(ip_r).to_canonical()
+        }
+
+        _ => {
+            if let (Ok(ip_l), Ok(ip_r)) =
+                (norm_left.parse::<IpAddr>(), norm_right.parse::<IpAddr>())
+            {
+                return ip_l.to_canonical() == ip_r.to_canonical();
+            }
+
+            let dom_l = norm_left.trim_end_matches('.');
+            let dom_r = norm_right.trim_end_matches('.');
+
+            !dom_l.is_empty() && dom_l.eq_ignore_ascii_case(dom_r)
+        }
+    }
+}
+
 /// 从 UNC 路径（如 `\\server\share`、`\\server\share\sub`、`\\?\UNC\server\share`）提取 `(server, share)`。
 pub fn parse_unc_server_and_share(unc: &str) -> Option<(String, String)> {
     let trimmed = unc.trim();
@@ -96,14 +275,15 @@ pub fn parse_unc_server_and_share(unc: &str) -> Option<(String, String)> {
     Some((server.to_owned(), share.to_owned()))
 }
 
-/// 将 Windows `.ipv6-literal.net` 或方括号包裹的 IPv6 主机还原为标准 IP 字符串（普通主机名原样返回）。
+/// 将 Windows `.ipv6-literal.net` 或方括号包裹的 IPv6 主机还原为标准主机文本，保留链路本地地址的 `%zone` 作用域。
 pub fn normalize_host_for_lookup(host: &str) -> String {
     let trimmed = host.trim();
 
     let unwrapped = unwrap_optional_brackets(trimmed).unwrap_or(trimmed);
 
     if let Some(decoded) = decode_ipv6_literal_host(unwrapped) {
-        if let Ok(ipv6) = decoded.parse::<Ipv6Addr>()
+        if !decoded.contains('%')
+            && let Ok(ipv6) = decoded.parse::<Ipv6Addr>()
             && let Some(ipv4) = ipv6.to_ipv4_mapped()
         {
             return ipv4.to_string();
@@ -113,9 +293,11 @@ pub fn normalize_host_for_lookup(host: &str) -> String {
     }
 
     if let Some((ipv6, zone)) = parse_ipv6_with_optional_zone(trimmed) {
-        if zone.is_none()
-            && let Some(ipv4) = ipv6.to_ipv4_mapped()
-        {
+        if let Some(zone_id) = zone {
+            return format!("{ipv6}%{zone_id}");
+        }
+
+        if let Some(ipv4) = ipv6.to_ipv4_mapped() {
             return ipv4.to_string();
         }
 
@@ -125,7 +307,7 @@ pub fn normalize_host_for_lookup(host: &str) -> String {
     unwrapped.to_owned()
 }
 
-/// 解码 Windows 专用 IPv6 UNC 字面量（如 `fe80--1s4.ipv6-literal.net` → `fe80::1`）。
+/// 解码 Windows 专用 IPv6 UNC 字面量（如 `fe80--1s12.ipv6-literal.net` → `fe80::1%12`）。
 pub fn decode_ipv6_literal_host(host: &str) -> Option<String> {
     let suffix = ".ipv6-literal.net";
 
@@ -148,16 +330,16 @@ pub fn decode_ipv6_literal_host(host: &str) -> Option<String> {
     }
 
     // Windows 用小写 `s` 分隔区域索引（如 `fe80--1s12`），十六进制 IPv6 中不含字母 `s`。
-    let base = match raw_literal.split_once(['s', 'S']) {
-        Some((left, zone)) => {
-            if !is_valid_zone_id(zone) {
+    let (base, zone) = match raw_literal.split_once(['s', 'S']) {
+        Some((left, zone_id)) => {
+            if !is_valid_zone_id(zone_id) {
                 return None;
             }
 
-            left
+            (left, Some(zone_id))
         }
 
-        None => raw_literal,
+        None => (raw_literal, None),
     };
 
     if base.is_empty()
@@ -171,7 +353,10 @@ pub fn decode_ipv6_literal_host(host: &str) -> Option<String> {
     let candidate = base.replace('-', ":");
     let parsed = candidate.parse::<Ipv6Addr>().ok()?;
 
-    Some(parsed.to_string())
+    Some(match zone {
+        Some(zone_id) => format!("{parsed}%{zone_id}"),
+        None => parsed.to_string(),
+    })
 }
 
 /// 将主机名编码为 Win32 WNet API 可接受的 UNC 主机段（IPv6 字面量转为 `.ipv6-literal.net`）。
@@ -231,6 +416,10 @@ pub async fn resolve_host_ips(host: &str, cancel: CancelToken) -> HashSet<IpAddr
 
     if lookup_name.is_empty() {
         return HashSet::new();
+    }
+
+    if let Some((ipv6, _zone)) = parse_ipv6_with_optional_zone(&lookup_name) {
+        return HashSet::from([IpAddr::V6(ipv6).to_canonical()]);
     }
 
     if let Ok(ip) = lookup_name.parse::<IpAddr>() {
@@ -301,7 +490,9 @@ pub async fn probe_tcp_port(host: &str, port: u16, timeout: Duration, cancel: Ca
     }
 }
 
-/// 将 Win32 WNet 挂载状态码映射为统一的挂载结果；已连接冲突类状态需同时确认 UNC 实际可访问。
+/// 将 Win32 WNet 挂载状态码映射为统一的挂载结果；仅已映射复用类状态在 UNC 实际可访问时视作成功。
+///
+/// `ERROR_SESSION_CREDENTIAL_CONFLICT (1219)` 表明同一服务器已有冲突的凭据会话，必须作为错误上报给上层处理。
 pub fn map_wnet_mount_status(
     status: u32,
     unc_accessible: bool,
@@ -313,9 +504,7 @@ pub fn map_wnet_mount_status(
 
     let already_connected = matches!(
         status,
-        WIN32_ERROR_ALREADY_ASSIGNED
-            | WIN32_ERROR_DEVICE_ALREADY_REMEMBERED
-            | WIN32_ERROR_SESSION_CREDENTIAL_CONFLICT
+        WIN32_ERROR_ALREADY_ASSIGNED | WIN32_ERROR_DEVICE_ALREADY_REMEMBERED
     );
 
     if already_connected && unc_accessible {
@@ -372,9 +561,9 @@ fn parse_smb_url_target(raw_url: &str) -> Option<ParsedSmbTarget> {
 
         Host::Ipv6(ipv6) => {
             let zone_ref = extracted_zone.as_deref();
-            let normalized = if zone_ref.is_none()
-                && let Some(ipv4) = ipv6.to_ipv4_mapped()
-            {
+            let normalized = if let Some(zone_id) = zone_ref {
+                format!("{ipv6}%{zone_id}")
+            } else if let Some(ipv4) = ipv6.to_ipv4_mapped() {
                 ipv4.to_string()
             } else {
                 ipv6.to_string()
@@ -410,11 +599,17 @@ fn parse_smb_url_target(raw_url: &str) -> Option<ParsedSmbTarget> {
 
     let wnet_unc = format!(r"\\{wnet_host}\{share}");
 
+    // 携带显式用户名时保留为规范化 `smb://user@host/share` URL（不含密码与多余路径），确保静默重挂延续用户名。
+    let sanitized_share = match &username {
+        Some(user) => format_sanitized_smb_url(user, &normalized_server, &share),
+        None => wnet_unc.clone(),
+    };
+
     Some(ParsedSmbTarget {
         server: normalized_server,
         share,
         username,
-        sanitized_share: wnet_unc.clone(),
+        sanitized_share,
         wnet_unc,
     })
 }
@@ -632,13 +827,36 @@ fn extract_smb_url_ipv6_zone(raw_url: &str) -> Option<(Cow<'_, str>, Option<Stri
     Some((Cow::Owned(sanitized), Some(zone)))
 }
 
-/// 解析目标主机名对应的去重 `SocketAddr` 列表，供并发 TCP 探测使用。
+/// 解析目标主机名对应的去重 `SocketAddr` 列表，支持带 `%zone` 的 IPv6 链路本地地址。
 async fn resolve_probe_socket_addrs(host: &str, port: u16) -> Vec<SocketAddr> {
+    if let Some((ipv6, zone)) = parse_ipv6_with_optional_zone(host) {
+        return match zone {
+            None => vec![SocketAddr::new(IpAddr::V6(ipv6), port)],
+
+            Some(zone_id) => {
+                if let Ok(scope_id) = zone_id.parse::<u32>() {
+                    return vec![SocketAddr::V6(SocketAddrV6::new(ipv6, port, 0, scope_id))];
+                }
+
+                // 接口名称型 Zone ID（如 `en0` / `eth0`）交由操作系统解析 `sin6_scope_id`。
+                let target = format!("[{ipv6}%{zone_id}]:{port}");
+                collect_unique_socket_addrs(lookup_host(target).await)
+            }
+        };
+    }
+
     if let Ok(ip) = host.parse::<IpAddr>() {
         return vec![SocketAddr::new(ip, port)];
     }
 
-    let Ok(resolved) = lookup_host((host, port)).await else {
+    collect_unique_socket_addrs(lookup_host((host, port)).await)
+}
+
+/// 收集并去重 `lookup_host` 解析返回的套接字地址列表。
+fn collect_unique_socket_addrs(
+    result: std::io::Result<impl Iterator<Item = SocketAddr>>,
+) -> Vec<SocketAddr> {
+    let Ok(resolved) = result else {
         return Vec::new();
     };
 
@@ -652,6 +870,44 @@ async fn resolve_probe_socket_addrs(host: &str, port: u16) -> Vec<SocketAddr> {
     }
 
     addresses
+}
+
+/// 生成保留显式用户名且不含口令与多余尾部路径的规范化 `smb://` URL。
+fn format_sanitized_smb_url(username: &str, normalized_server: &str, share: &str) -> String {
+    let encoded_user = percent_encode_component(username);
+    let encoded_share = percent_encode_component(share);
+
+    let url_host = if let Some((ipv6, zone)) = parse_ipv6_with_optional_zone(normalized_server) {
+        match zone {
+            Some(zone_id) => format!("[{ipv6}%25{}]", percent_encode_component(zone_id)),
+            None => format!("[{ipv6}]"),
+        }
+    } else {
+        normalized_server.to_owned()
+    };
+
+    format!("smb://{encoded_user}@{url_host}/{encoded_share}")
+}
+
+/// 按 RFC 3986 非保留字符集对用户名或共享名段执行百分号编码，确保重新解析时无损还原。
+fn percent_encode_component(input: &str) -> String {
+    let mut encoded = String::with_capacity(input.len());
+
+    for &byte in input.as_bytes() {
+        let is_unreserved =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
+
+        if is_unreserved {
+            encoded.push(byte as char);
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0F) as usize] as char);
+        }
+    }
+
+    encoded
 }
 
 /// 执行严格的 RFC 3986 百分号解码并校验结果为合法 UTF-8。

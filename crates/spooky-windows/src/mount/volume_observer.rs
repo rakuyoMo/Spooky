@@ -1,10 +1,12 @@
 //! Windows 系统卷挂载 / 卸载变更监听适配器（`VolumeObserverPort`）。
 //!
 //! Windows 仅向顶层窗口广播 `WM_DEVICECHANGE`（`HWND_MESSAGE` 无法收到广播），
-//! 因此后台专用线程创建不可见的普通顶层窗口（`WS_OVERLAPPED`，不调用 `ShowWindow`）
-//! 并在 `stop()` 与 `Drop` 时经 `PostMessageW(hwnd, WM_CLOSE, 0, 0)` 幂等销毁窗口并回收线程。
+//! 因此后台专用线程创建不可见的普通顶层窗口（`WS_OVERLAPPED`，不调用 `ShowWindow`），
+//! 并在 `stop()` 与 `Drop` 时经 `PostMessageW(hwnd, WM_SPOOKY_STOP, 0, 0)` 幂等销毁窗口并回收线程。
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 use spooky_core::platform::{VolumeObserverPort, VolumeObserverToken};
 
@@ -14,15 +16,142 @@ pub const DBT_DEVICEARRIVAL: usize = 0x8000;
 /// Windows `WM_DEVICECHANGE` 设备移除完成广播码。
 pub const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
 
-/// Windows `WM_DEVICECHANGE` 设备节点变更广播码。
+/// Windows `WM_DEVICECHANGE` 设备节点变更广播码（不携带卷广播头，用于显式过滤）。
 pub const DBT_DEVNODES_CHANGED: usize = 0x0007;
 
-/// 判断 `WM_DEVICECHANGE` 携带的 `wParam` 事件码是否应通知会话重查网络卷。
-pub const fn should_notify_device_change(wparam: usize) -> bool {
-    matches!(
-        wparam,
-        DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE | DBT_DEVNODES_CHANGED
-    )
+/// Windows `DEV_BROADCAST_HDR::dbch_devicetype` 卷设备类型码（`DBT_DEVTYP_VOLUME`）。
+pub const DBT_DEVTYP_VOLUME: u32 = 0x0000_0002;
+
+/// Win32 `ERROR_INVALID_WINDOW_HANDLE` 错误码，表示目标窗口句柄已销毁。
+pub(crate) const WIN32_ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+
+/// 与 Win32 `DEV_BROADCAST_HDR` 二进制布局一致的广播头结构。
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DevBroadcastHdr {
+    /// 广播结构体总字节大小（至少等于 `size_of::<DevBroadcastHdr>()`）。
+    pub dbch_size: u32,
+
+    /// 广播设备类型（卷事件为 `DBT_DEVTYP_VOLUME = 2`）。
+    pub dbch_devicetype: u32,
+
+    /// 系统保留字段。
+    pub dbch_reserved: u32,
+}
+
+/// 判断 `WM_DEVICECHANGE` 的 `wParam` 与解析出的 `DEV_BROADCAST_HDR::dbch_devicetype` 是否属于卷到达或移除事件。
+pub const fn should_notify_device_change(wparam: usize, device_type: Option<u32>) -> bool {
+    matches!(wparam, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE)
+        && matches!(device_type, Some(DBT_DEVTYP_VOLUME))
+}
+
+/// 综合判定一条 `WM_DEVICECHANGE` 消息是否应通知会话重查网络卷。
+///
+/// # Safety
+/// 当 `wparam` 为 `DBT_DEVICEARRIVAL` 或 `DBT_DEVICEREMOVECOMPLETE` 且 `lparam != 0` 时，
+/// 调用方须保证 `lparam` 指向至少 `size_of::<DevBroadcastHdr>()` 字节的可读内存。
+#[cfg(any(windows, test))]
+pub(crate) unsafe fn should_notify_device_change_message(wparam: usize, lparam: isize) -> bool {
+    if !matches!(wparam, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) || lparam == 0 {
+        return false;
+    }
+
+    // SAFETY: 调用方保证有效非空 `lparam` 指向可读的 `DEV_BROADCAST_HDR` 头部。
+    let device_type = unsafe { read_device_broadcast_type(lparam) };
+    should_notify_device_change(wparam, device_type)
+}
+
+/// 从非空 `lParam` 指针使用未对齐安全读取提取 `DEV_BROADCAST_HDR::dbch_devicetype`。
+///
+/// # Safety
+/// 调用方须保证 `lparam == 0` 或其指向至少 `size_of::<DevBroadcastHdr>()` 字节的可读内存。
+#[cfg(any(windows, test))]
+pub(crate) unsafe fn read_device_broadcast_type(lparam: isize) -> Option<u32> {
+    if lparam == 0 {
+        return None;
+    }
+
+    // SAFETY: 遵循调用方指针有效性契约，使用 `read_unaligned` 避免对齐要求触发未定义行为。
+    let header = unsafe { std::ptr::read_unaligned(lparam as *const DevBroadcastHdr) };
+
+    if (header.dbch_size as usize) < std::mem::size_of::<DevBroadcastHdr>() {
+        return None;
+    }
+
+    Some(header.dbch_devicetype)
+}
+
+/// 观察令牌与窗口消息回调之间共享的停止门控与 HWND 有效槽位。
+///
+/// `WM_NCDESTROY` 在窗口句柄归还 Windows 句柄池之前同步持锁将 `hwnd` 置为 `None`，
+/// 保证 `stop()` 中的 `PostMessageW` 绝不会误投递给进程内复用了同一句柄值的新窗口。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) struct ObserverSharedState {
+    /// 停止标志：成功投递停止消息或窗口销毁后置 `true`，阻止队列里残留消息继续回调。
+    pub(crate) stopped: AtomicBool,
+
+    /// 当前归本观察器独占的有效窗口句柄（已销毁后置为 `None`）。
+    pub(crate) hwnd: Mutex<Option<isize>>,
+}
+
+/// 受互斥锁保护的共享门控与后台消息线程句柄。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) struct ActiveObserver {
+    /// 共享的停止门控与 HWND 有效槽位。
+    pub(crate) shared: Arc<ObserverSharedState>,
+
+    /// 后台消息循环线程句柄。
+    pub(crate) thread: JoinHandle<()>,
+}
+
+/// 使用可注入的消息投递函数执行安全停止流程：投递遇到非 `ERROR_INVALID_WINDOW_HANDLE` 错误时保留 `active` 句柄不提前丢弃。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn try_stop_active_observer<F>(
+    active_slot: &Mutex<Option<ActiveObserver>>,
+    post_stop: F,
+) -> Result<(), u32>
+where
+    F: FnOnce(isize) -> Result<(), u32>,
+{
+    let taken = {
+        let mut active_guard = active_slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        let Some(observer) = active_guard.as_ref() else {
+            return Ok(());
+        };
+
+        // 先在持有 `hwnd` 锁期间完成异步停止消息投递，防止句柄在投递前被系统回收复用。
+        let hwnd_guard = observer
+            .shared
+            .hwnd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if let Some(raw_hwnd) = *hwnd_guard
+            && let Err(code) = post_stop(raw_hwnd)
+            && code != WIN32_ERROR_INVALID_WINDOW_HANDLE
+        {
+            // 投递失败且窗口仍有效时必须保留后台线程句柄与活跃状态，允许调用方或 `Drop` 后续重试。
+            return Err(code);
+        }
+
+        drop(hwnd_guard);
+
+        // 仅在停止消息已入队或窗口句柄确认已销毁后，置位停止门控并取出线程句柄。
+        observer.shared.stopped.store(true, Ordering::Release);
+        active_guard.take()
+    };
+
+    // 释放全部锁后再等待后台线程退出；在观察线程自身回调内调用时跳过 `join()` 避免自死锁。
+    if let Some(ActiveObserver { thread, .. }) = taken
+        && thread.thread().id() != std::thread::current().id()
+    {
+        let _ = thread.join();
+    }
+
+    Ok(())
 }
 
 /// 基于隐藏顶层消息窗口与 `WM_DEVICECHANGE` 的 Windows 卷变更观察器。
@@ -94,7 +223,6 @@ pub(super) mod windows_impl {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex, OnceLock};
-    use std::thread::JoinHandle;
 
     use spooky_core::platform::VolumeObserverToken;
     use windows_sys::Win32::Foundation::{
@@ -104,11 +232,17 @@ pub(super) mod windows_impl {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
         GetMessageW, GetWindowLongPtrW, HCURSOR, HICON, IsWindow, MSG, PostMessageW,
-        PostQuitMessage, SetWindowLongPtrW, TranslateMessage, WM_CLOSE, WM_DESTROY,
+        PostQuitMessage, SetWindowLongPtrW, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
         WM_DEVICECHANGE, WM_NCDESTROY, WNDPROC, WS_OVERLAPPED,
     };
 
-    use super::should_notify_device_change;
+    use super::{
+        ActiveObserver, ObserverSharedState, should_notify_device_change_message,
+        try_stop_active_observer,
+    };
+
+    /// 专用于停止隐藏消息窗口的自定义应用消息，避免与外部 `WM_CLOSE` 语义混淆。
+    const WM_SPOOKY_STOP: u32 = WM_APP + 1;
 
     /// 与 Win32 `WNDCLASSEXW` 二进制布局一致的窗口类描述结构（避免额外依赖 `Win32_Graphics_Gdi` 特性）。
     #[repr(C)]
@@ -184,18 +318,6 @@ pub(super) mod windows_impl {
         0,
     ];
 
-    /// 观察令牌与隐藏窗口 `WndProc` 之间共享的停止门控与 HWND 有效槽位。
-    ///
-    /// `WM_NCDESTROY` 在窗口句柄归还 Windows 句柄池之前同步持锁将 `hwnd` 置为 `None`，
-    /// 保证 `stop()` 中的 `PostMessageW` 绝不会误投递给进程内复用了同一句柄值的新窗口。
-    struct ObserverSharedState {
-        /// 停止标志：`stop()` 入口立刻置 `true`，阻止队列里已排队的 `WM_DEVICECHANGE` 再触发回调。
-        stopped: AtomicBool,
-
-        /// 当前归本观察器独占的有效窗口句柄（已销毁后置为 `None`）。
-        hwnd: Mutex<Option<isize>>,
-    }
-
     /// 存放在窗口 `GWLP_USERDATA` 中的回调上下文。
     struct WindowCallbackState {
         /// 卷变化通知回调。
@@ -205,18 +327,9 @@ pub(super) mod windows_impl {
         shared: Arc<ObserverSharedState>,
     }
 
-    /// 受互斥锁保护的共享门控与后台消息线程句柄。
-    struct ActiveObserver {
-        /// 共享的停止门控与 HWND 有效槽位。
-        shared: Arc<ObserverSharedState>,
-
-        /// 后台消息循环线程句柄。
-        thread: JoinHandle<()>,
-    }
-
     /// Windows 卷变更观察令牌，确保 `stop()` 与 `Drop` 均幂等、无死锁、零句柄泄漏且无 HWND 复用误关。
     pub(crate) struct WindowsVolumeObserverToken {
-        /// 当前活跃的观察器状态；停止后置为 `None`。
+        /// 当前活跃的观察器状态；仅在确认停止消息送达或窗口已销毁后置为 `None`。
         active: Mutex<Option<ActiveObserver>>,
     }
 
@@ -238,53 +351,36 @@ pub(super) mod windows_impl {
 
             hwnd.map(|value| value as HWND)
         }
+
+        /// 尝试停止观察器并回收后台线程；若投递 `WM_SPOOKY_STOP` 遇到临时错误则保留句柄并返回错误码。
+        pub(crate) fn try_stop(&self) -> Result<(), u32> {
+            let outcome = try_stop_active_observer(&self.active, |raw_hwnd| {
+                // SAFETY: `raw_hwnd` 仍归本观察器独占且尚未销毁；`PostMessageW` 非阻塞入队，不重入 `WndProc`。
+                let posted = unsafe { PostMessageW(raw_hwnd as HWND, WM_SPOOKY_STOP, 0, 0) };
+
+                if posted == 0 {
+                    // SAFETY: 紧随失败的 Win32 调用读取当前线程错误码。
+                    Err(unsafe { GetLastError() })
+                } else {
+                    Ok(())
+                }
+            });
+
+            if let Err(code) = outcome {
+                tracing::warn!(
+                    target: "spooky.mount",
+                    error_code = code,
+                    "向 Windows 卷监听隐藏窗口投递停止消息失败"
+                );
+            }
+
+            outcome
+        }
     }
 
     impl VolumeObserverToken for WindowsVolumeObserverToken {
         fn stop(&self) {
-            // 先取出活跃状态并立刻释放 `active` 锁，避免与回调线程上的重入调用形成锁顺序死锁。
-            let active = self
-                .active
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
-
-            let Some(ActiveObserver { shared, thread }) = active else {
-                return;
-            };
-
-            // 立刻置位停止门控，阻止队列中尚未派发的 `WM_DEVICECHANGE` 再触发用户回调。
-            shared.stopped.store(true, Ordering::Release);
-
-            // 持有 `shared.hwnd` 锁期间窗口不可能完成 `WM_NCDESTROY` 归还句柄池，因此非阻塞 `PostMessageW` 绝无 HWND 复用风险。
-            let should_join = {
-                let hwnd_guard = shared
-                    .hwnd
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-                if let Some(raw_hwnd) = *hwnd_guard {
-                    // SAFETY: `raw_hwnd` 仍归本观察器独占且尚未销毁；`PostMessageW` 非阻塞入队，不重入 `WndProc`。
-                    let posted = unsafe { PostMessageW(raw_hwnd as HWND, WM_CLOSE, 0, 0) };
-
-                    if posted == 0 {
-                        tracing::warn!(
-                            target: "spooky.mount",
-                            "向 Windows 卷监听隐藏窗口投递 WM_CLOSE 失败"
-                        );
-                        false
-                    } else {
-                        true
-                    }
-                } else {
-                    true
-                }
-            };
-
-            // 释放 `shared.hwnd` 锁后再等待后台线程退出；若在观察线程自身回调内调用或投递失败则跳过 `join()` 避免死锁。
-            if should_join && thread.thread().id() != std::thread::current().id() {
-                let _ = thread.join();
-            }
+            let _ = self.try_stop();
         }
     }
 
@@ -485,7 +581,10 @@ pub(super) mod windows_impl {
     ) -> LRESULT {
         match msg {
             WM_DEVICECHANGE => {
-                if should_notify_device_change(wparam) {
+                // SAFETY: Windows 仅在 `DBT_DEVICEARRIVAL` / `DBT_DEVICEREMOVECOMPLETE` 且 `lParam != 0` 时传递有效 `DEV_BROADCAST_HDR` 指针。
+                let should_notify = unsafe { should_notify_device_change_message(wparam, lparam) };
+
+                if should_notify {
                     // SAFETY: `GWLP_USERDATA` 由本线程写入并在 `WM_NCDESTROY` 前保持有效。
                     let state_ptr = unsafe {
                         GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowCallbackState
@@ -512,8 +611,8 @@ pub(super) mod windows_impl {
                 1
             }
 
-            WM_CLOSE => {
-                // SAFETY: 在窗口所属线程中响应关闭请求并销毁窗口。
+            WM_SPOOKY_STOP | WM_CLOSE => {
+                // SAFETY: 在窗口所属线程中响应停止或关闭请求并销毁窗口。
                 unsafe {
                     DestroyWindow(hwnd);
                 }

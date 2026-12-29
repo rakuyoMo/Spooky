@@ -40,11 +40,14 @@ pub trait MountPort: Send + Sync + 'static {
     ) -> PlatformFuture<'a, Result<Option<String>, LocalLocationFailureReason>>;
 
     /// 使用本机 sshfs（Windows 下如 WinFsp / SSHFS-Win）将远端目录挂载到指定本机目录。
+    ///
+    /// `allows_interaction` 为 `false` 时强制以非交互批处理模式执行，禁止任何密码或口令弹窗。
     fn mount_sshfs<'a>(
         &'a self,
         host: &'a str,
         remote_path: &'a str,
         local_folder: &'a Path,
+        allows_interaction: bool,
         cancel: CancelToken,
     ) -> PlatformFuture<'a, Result<(), LocalLocationFailureReason>>;
 

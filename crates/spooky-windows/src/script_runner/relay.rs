@@ -12,7 +12,7 @@ use spooky_core::foundation::random_bytes;
 use spooky_core::platform::ScriptCallbackCommand;
 use spooky_core::platform::script_runner::ScriptCommandSink;
 use spooky_core::runtime::CancelToken;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
@@ -27,8 +27,11 @@ pub(crate) const MAX_REQUEST_ID_BYTES: usize = 128;
 /// 会话令牌随机字节数（256 位）。
 const SESSION_TOKEN_BYTES: usize = 32;
 
-/// 同一工具栏回调服务端允许的最大并发客户端连接数。
-const MAX_CONCURRENT_CLIENTS: usize = 32;
+/// 同一工具栏回调服务端允许的最大并发活跃客户端处理数；超出时异步排队等待而非丢弃连接。
+pub(crate) const MAX_CONCURRENT_CLIENTS: usize = 32;
+
+/// 优雅关闭时单次从内核已握手队列吸收的在途连接上限。
+const MAX_SHUTDOWN_DRAIN_ACCEPTS: usize = 256;
 
 /// 单次脚本运行期间防重放追踪的一次性请求标识上限。
 const MAX_TRACKED_REQUEST_IDS: usize = 100_000;
@@ -90,7 +93,7 @@ struct ToolbarRelayState {
 }
 
 /// 无传输层依赖的工具栏回调校验与有序交付核心。
-struct ToolbarCallbackCore {
+pub(crate) struct ToolbarCallbackCore {
     /// 256 位随机生成的 64 字符小写十六进制令牌。
     token: String,
 
@@ -106,7 +109,7 @@ struct ToolbarCallbackCore {
 
 impl ToolbarCallbackCore {
     /// 生成 256 位随机会话令牌并构造工具栏回调核心。
-    fn new(on_command: ScriptCommandSink) -> Result<Self, String> {
+    pub(crate) fn new(on_command: ScriptCommandSink) -> Result<Self, String> {
         let token_bytes = random_bytes(SESSION_TOKEN_BYTES)
             .map_err(|_| "system random source unavailable".to_owned())?;
 
@@ -128,12 +131,12 @@ impl ToolbarCallbackCore {
     }
 
     /// 返回当前会话使用的 64 字符十六进制认证令牌。
-    fn token(&self) -> &str {
+    pub(crate) fn token(&self) -> &str {
         &self.token
     }
 
     /// 标记核心关闭并清空已追踪的请求标识（仅锁定短临界区 `state`，绝不竞争 `delivery_lock`）。
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         let mut guard = self
             .state
             .lock()
@@ -143,7 +146,7 @@ impl ToolbarCallbackCore {
         guard.used_request_ids.clear();
     }
 
-    /// 校验单行 JSON 报文并按串行交付锁有序调用宿主回调；若等待期间收到强制关闭则返回 `None`。
+    /// 校验单行 JSON 报文并按串行交付锁有序调用宿主回调；若等待或阻塞回调期间收到强制关闭则返回 `None`。
     async fn handle_raw_request(
         &self,
         payload: &[u8],
@@ -200,20 +203,28 @@ impl ToolbarCallbackCore {
             return Some(ToolbarWireResponse::rejected());
         }
 
-        // 释放 `state` 锁后再同步执行 `on_command`，因此回调内直接触发 `cancel` / `close` 绝不死锁。
-        (self.on_command)(wire.payload);
+        // 在专用阻塞线程池中执行宿主回调（如模态 `dialog`），避免占用 Tokio 异步 I/O 工作线程，
+        // 同时配合 `force_shutdown` 允许脚本取消时立即释放连接等待。
+        let on_command = Arc::clone(&self.on_command);
+        let command = wire.payload;
+
+        let delivery_task = tokio::task::spawn_blocking(move || {
+            (on_command)(command);
+        });
+
+        tokio::select! {
+            biased;
+
+            () = force_shutdown.cancelled() => return None,
+
+            join_result = delivery_task => {
+                if join_result.is_err() {
+                    return Some(ToolbarWireResponse::rejected());
+                }
+            }
+        }
 
         Some(ToolbarWireResponse::accepted())
-    }
-}
-
-/// 校验反序列化后的 `ScriptCallbackCommand` 满足领域不变式（通知与对话框标题非空）。
-fn is_valid_command(command: &ScriptCallbackCommand) -> bool {
-    match command {
-        ScriptCallbackCommand::Notify { title, .. }
-        | ScriptCallbackCommand::Dialog { title, .. } => !title.is_empty(),
-
-        ScriptCallbackCommand::DiffView { .. } | ScriptCallbackCommand::Sidebar { .. } => true,
     }
 }
 
@@ -393,6 +404,25 @@ impl Drop for ToolbarCallbackServer {
     }
 }
 
+/// 将任意异步双工流派发至在途任务集合，先异步等待并发信号量许可（响应 `force_shutdown`）再处理请求。
+pub(crate) fn spawn_client_stream<S>(
+    stream: S,
+    semaphore: &Arc<Semaphore>,
+    core: &Arc<ToolbarCallbackCore>,
+    force_shutdown: &CancelToken,
+    in_flight: &mut JoinSet<()>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let client_semaphore = Arc::clone(semaphore);
+    let client_core = Arc::clone(core);
+    let client_force = force_shutdown.clone();
+
+    in_flight.spawn(async move {
+        handle_client_with_permit(stream, client_semaphore, client_core, client_force).await;
+    });
+}
+
 /// 持续接受本地回环客户端连接，停止接受前先非阻塞接收内核已完成握手的连接，再等待所有在途连接排空。
 async fn run_accept_loop(
     listener: TcpListener,
@@ -442,7 +472,7 @@ async fn run_accept_loop(
     } else if let Ok(std_listener) = listener.into_std() {
         let _ = std_listener.set_nonblocking(true);
 
-        for _ in 0..MAX_CONCURRENT_CLIENTS {
+        for _ in 0..MAX_SHUTDOWN_DRAIN_ACCEPTS {
             match std_listener.accept() {
                 Ok((std_stream, peer_addr)) => {
                     if std_stream.set_nonblocking(true).is_err() {
@@ -479,7 +509,7 @@ async fn run_accept_loop(
     while in_flight.join_next().await.is_some() {}
 }
 
-/// 校验回环地址与并发许可后将单条客户端连接派发至在途任务集合；返回是否已成功派发。
+/// 校验回环地址后将单条客户端连接派发至在途任务集合，并发满载时异步排队等待信号量许可。
 fn spawn_loopback_client(
     stream: TcpStream,
     peer_addr: std::net::SocketAddr,
@@ -493,28 +523,42 @@ fn spawn_loopback_client(
         return false;
     }
 
-    let Ok(permit) = Arc::clone(semaphore).try_acquire_owned() else {
-        drop(stream);
-        return false;
-    };
-
-    let client_core = Arc::clone(core);
-    let client_force = force_shutdown.clone();
-
-    in_flight.spawn(async move {
-        let _permit = permit;
-        handle_client_connection(stream, client_core, client_force).await;
-    });
-
+    spawn_client_stream(stream, semaphore, core, force_shutdown, in_flight);
     true
 }
 
-/// 处理单条客户端连接：有界读取单行 JSON 请求、串行交付宿主并带写宽限回写应答。
-async fn handle_client_connection(
-    mut stream: TcpStream,
+/// 在信号量队列中异步等待并发许可（可被 `force_shutdown` 立即唤醒中止），获取许可后处理单条客户端连接。
+async fn handle_client_with_permit<S>(
+    stream: S,
+    semaphore: Arc<Semaphore>,
     core: Arc<ToolbarCallbackCore>,
     force_shutdown: CancelToken,
-) {
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let permit = tokio::select! {
+        biased;
+
+        () = force_shutdown.cancelled() => return,
+
+        acquired = semaphore.acquire_owned() => match acquired {
+            Ok(permit) => permit,
+            Err(_) => return,
+        },
+    };
+
+    let _permit = permit;
+    handle_client_connection(stream, core, force_shutdown).await;
+}
+
+/// 处理单条客户端连接：有界读取单行 JSON 请求、串行交付宿主并带写宽限回写应答。
+async fn handle_client_connection<S>(
+    mut stream: S,
+    core: Arc<ToolbarCallbackCore>,
+    force_shutdown: CancelToken,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let deadline = Instant::now() + REQUEST_IO_TIMEOUT;
 
     let response = match read_request_line(&mut stream, &force_shutdown, deadline).await {
@@ -535,11 +579,14 @@ async fn handle_client_connection(
 }
 
 /// 在截止时间与 8 MiB 上限约束下读取以 `\n` 结尾的单行请求报文。
-async fn read_request_line(
-    stream: &mut TcpStream,
+async fn read_request_line<S>(
+    stream: &mut S,
     force_shutdown: &CancelToken,
     deadline: Instant,
-) -> ReadLineOutcome {
+) -> ReadLineOutcome
+where
+    S: AsyncRead + Unpin,
+{
     let mut line = Vec::new();
     let mut chunk = [0u8; READ_CHUNK_BYTES];
 
@@ -583,11 +630,13 @@ async fn read_request_line(
 }
 
 /// 写出单行 JSON 应答与换行符，发出写半边 FIN 后做有界排空再关闭连接。
-async fn write_response_with_grace(
-    stream: &mut TcpStream,
+async fn write_response_with_grace<S>(
+    stream: &mut S,
     force_shutdown: &CancelToken,
     response: &ToolbarWireResponse,
-) {
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let Ok(mut encoded) = serde_json::to_vec(response) else {
         return;
     };
@@ -641,5 +690,15 @@ async fn write_response_with_grace(
                 }
             },
         }
+    }
+}
+
+/// 校验反序列化后的 `ScriptCallbackCommand` 满足领域不变式（通知与对话框标题非空）。
+fn is_valid_command(command: &ScriptCallbackCommand) -> bool {
+    match command {
+        ScriptCallbackCommand::Notify { title, .. }
+        | ScriptCallbackCommand::Dialog { title, .. } => !title.is_empty(),
+
+        ScriptCallbackCommand::DiffView { .. } | ScriptCallbackCommand::Sidebar { .. } => true,
     }
 }

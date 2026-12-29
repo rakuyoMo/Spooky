@@ -153,13 +153,24 @@ pub(crate) fn relay_request(
 
 /// 向本地回环 `127.0.0.1:<port>` 发送单行 JSON 请求并读取单行 JSON 应答（不含尾部 `\n`）。
 pub(crate) fn send_loopback_line(port: u16, encoded: &[u8]) -> Result<Vec<u8>, String> {
+    send_loopback_line_with_read_timeout(port, encoded, Some(RELAY_IO_TIMEOUT))
+}
+
+/// 向本地回环 `127.0.0.1:<port>` 发送单行 JSON 请求并按指定读取超时等待单行 JSON 应答。
+///
+/// 传入 `read_timeout = None` 可用于等待用户交互的模态回调，避免超出默认 120 秒后提前超时断开。
+pub(crate) fn send_loopback_line_with_read_timeout(
+    port: u16,
+    encoded: &[u8],
+    read_timeout: Option<Duration>,
+) -> Result<Vec<u8>, String> {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
 
     let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
         .map_err(|_| "relay unavailable".to_owned())?;
 
     stream
-        .set_read_timeout(Some(RELAY_IO_TIMEOUT))
+        .set_read_timeout(read_timeout)
         .map_err(|_| "relay unavailable".to_owned())?;
 
     stream

@@ -16,6 +16,8 @@ use std::sync::Arc;
 use spooky_core::callback::SessionInfo;
 use spooky_core::engine::wire::{EngineRepositoryLocation, generate_uuid_v4_upper};
 use spooky_core::files::strip_windows_verbatim_prefix;
+#[cfg(any(windows, test))]
+use spooky_core::files::{WINDOWS_IO_RETRY_BACKOFF_MS, is_file_in_use_error};
 use spooky_core::foundation::diagnostics::{
     DiagnosticEntry, DiagnosticField, DiagnosticLevel, emit_diagnostic,
 };
@@ -35,7 +37,7 @@ use spooky_core::runtime::CancelToken;
 use self::interpreter::{
     CMD_INTERNAL_QUOTE_ENV, CMD_INTERNAL_SCRIPT_ENV, InterpreterSearchContext,
     POWERSHELL_INTERNAL_SCRIPT_ENV, format_launch_diagnostic, lookup_non_empty_env_ci,
-    merge_windows_path_entries, plan_script_invocation,
+    merge_windows_path_entries, plan_script_invocation, validate_invocation_working_directory,
 };
 use self::output::TailOutputBuffer;
 use self::relay::ToolbarCallbackServer;
@@ -46,8 +48,8 @@ const DIAGNOSTIC_CATEGORY: &str = "WindowsScriptRunner";
 /// 注入给脚本及 `spooky(.exe)` 的私有会话目录环境变量名。
 pub const TOOLBAR_SESSION_DIR_ENV: &str = "SPOOKY_TOOLBAR_SESSION_DIR";
 
-/// 传给 `execute_local_process` 的标准错误安全缓冲上限（16 MiB）；实际返回输出由 `TailOutputBuffer` 严格截断至 64 KiB。
-const SCRIPT_STDERR_BUFFER_LIMIT: usize = 16 * 1024 * 1024;
+/// Windows 临时 `bin/spooky` 的 MSYS2 POSIX 包装脚本，禁用路径参数自动转换并直接移交 `spooky.exe`。
+const MSYS_SPOOKY_WRAPPER_SCRIPT: &str = "#!/bin/sh\nMSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec \"$(dirname \"$0\")/spooky.exe\" \"$@\"\n";
 
 /// 跨平台可测的 Windows 自定义工具栏脚本运行器，实现 `ScriptRunnerPort`。
 #[derive(Debug, Clone)]
@@ -123,14 +125,22 @@ impl WindowsScriptRunner {
             ScriptRunnerError::PreparationFailed { diagnostic }
         })?;
 
+        #[cfg(windows)]
+        let git_registry_install_paths = crate::environment::read_git_for_windows_install_paths();
+
+        #[cfg(not(windows))]
+        let git_registry_install_paths: Vec<String> = Vec::new();
+
         let context = InterpreterSearchContext {
             platform: current_platform(),
             environment: &request.environment,
             git_bash_search_paths: &self.git_bash_search_paths,
             powershell_search_paths: &self.powershell_search_paths,
+            git_registry_install_paths: &git_registry_install_paths,
         };
 
         let invocation = plan_script_invocation(&request.script, session_guard.path(), &context)?;
+        validate_invocation_working_directory(&invocation, &working_directory, current_platform())?;
 
         // 启动回环 TCP 工具栏回调服务端并写入受保护的 `session.json`。
         let server = ToolbarCallbackServer::start(on_command).map_err(|diagnostic| {
@@ -175,9 +185,9 @@ impl WindowsScriptRunner {
                 overrides: env_overrides,
             },
             stdin: ProcessStdin::None,
-            output_mode: OutputMode::Streamed,
+            output_mode: OutputMode::StreamedAll,
             stdout_limit: 0,
-            stderr_limit: SCRIPT_STDERR_BUFFER_LIMIT,
+            stderr_limit: 0,
             cancellation_grace_ms: DEFAULT_CANCELLATION_GRACE_MS,
         };
 
@@ -263,15 +273,9 @@ async fn finalize_process_result(
             server.abort_and_join().await;
             drop(session_guard);
 
-            emit_runner_error(
-                "自定义工具栏脚本标准错误输出超过安全上限",
-                "OutputLimitExceeded",
-            );
+            emit_runner_error("自定义工具栏脚本输出超过安全上限", "OutputLimitExceeded");
             Err(ScriptRunnerError::LaunchFailed {
-                diagnostic: format!(
-                    "script stderr output exceeded the {} MiB safety buffer limit",
-                    SCRIPT_STDERR_BUFFER_LIMIT / (1024 * 1024)
-                ),
+                diagnostic: "script output exceeded safety buffer limit".to_owned(),
             })
         }
 
@@ -322,7 +326,7 @@ impl TempSessionDirGuard {
 
 impl Drop for TempSessionDirGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        remove_session_dir_with_retry(&self.path);
     }
 }
 
@@ -345,19 +349,23 @@ fn prepare_session_files(
 
     write_private_file(&session_dir.join("session.json"), &session_json, false)?;
 
-    // 2. 创建 `<session>/bin` 并将 `spooky-callback` 注入为 `spooky` / `spooky.exe`。
+    // 2. 创建 `<session>/bin` 并注入回调可执行入口；Windows 或 `.exe` 源二进制布局同步写入 `bin/spooky` MSYS2 包装脚本。
     let commands_dir = session_dir.join("bin");
     create_raw_private_directory(&commands_dir, "script bin directory")?;
     verify_private_directory_security(&commands_dir, "script bin directory")?;
 
-    let command_name = if cfg!(windows) {
-        "spooky.exe"
-    } else {
-        "spooky"
-    };
+    let use_windows_bin_layout = cfg!(windows) || has_exe_extension(spooky_callback_executable);
 
-    let spooky_target = commands_dir.join(command_name);
-    install_spooky_command_binary(spooky_callback_executable, &spooky_target)?;
+    if use_windows_bin_layout {
+        let exe_target = commands_dir.join("spooky.exe");
+        install_spooky_command_binary(spooky_callback_executable, &exe_target)?;
+
+        let wrapper_target = commands_dir.join("spooky");
+        write_wrapper_script(&wrapper_target, MSYS_SPOOKY_WRAPPER_SCRIPT.as_bytes())?;
+    } else {
+        let spooky_target = commands_dir.join("spooky");
+        install_spooky_command_binary(spooky_callback_executable, &spooky_target)?;
+    }
 
     // 3. 写入脚本文本文件（Unix 下直接赋予 `0700` 可执行权限）。
     let script_path = session_dir.join(script_file.file_name);
@@ -612,32 +620,58 @@ pub(crate) fn prepare_script_environment(
     }
 }
 
-/// 按 Windows 大小写不敏感键语义合并 `Path` / `PATH`、更新原键名并消除重复键冲突。
+/// 按 Windows Unicode 大小写不敏感键语义合并 `Path` / `PATH`、消除 `Temp` / `TEMP` 等重复变体并注入受控变量。
 fn prepare_windows_environment(
     base_env: &HashMap<String, String>,
     commands_dir: &str,
     session_dir: &str,
     extra_environment: &[(String, String)],
 ) -> Vec<EnvOverride> {
-    let mut overrides = Vec::with_capacity(base_env.len() + extra_environment.len() + 2);
+    let extra_lowered: Vec<String> = extra_environment
+        .iter()
+        .map(|(key, _)| key.to_lowercase())
+        .collect();
 
-    for (key, value) in base_env {
-        if key.eq_ignore_ascii_case("PATH")
-            || key.eq_ignore_ascii_case(TOOLBAR_SESSION_DIR_ENV)
-            || key.eq_ignore_ascii_case("SPOOKY_CALLBACK_MODE")
-            || key.eq_ignore_ascii_case(CMD_INTERNAL_QUOTE_ENV)
-            || key.eq_ignore_ascii_case(CMD_INTERNAL_SCRIPT_ENV)
-            || key.eq_ignore_ascii_case(POWERSHELL_INTERNAL_SCRIPT_ENV)
-            || extra_environment
-                .iter()
-                .any(|(extra_key, _)| key.eq_ignore_ascii_case(extra_key))
+    // 确定性排序（先小写后大写），避免 `HashMap` 遍历次序导致旧大小写变体覆盖新值。
+    let mut sorted_entries: Vec<(&str, &str)> = base_env
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+
+    sorted_entries.sort_by(|left, right| {
+        left.0
+            .to_lowercase()
+            .cmp(&right.0.to_lowercase())
+            .then_with(|| right.0.cmp(left.0))
+    });
+
+    let mut deduped: HashMap<String, (String, String)> = HashMap::with_capacity(base_env.len());
+
+    for (key, value) in sorted_entries {
+        let lowered = key.to_lowercase();
+
+        if lowered == "path"
+            || lowered == TOOLBAR_SESSION_DIR_ENV.to_lowercase()
+            || lowered == "spooky_callback_mode"
+            || lowered == CMD_INTERNAL_QUOTE_ENV.to_lowercase()
+            || lowered == CMD_INTERNAL_SCRIPT_ENV.to_lowercase()
+            || lowered == POWERSHELL_INTERNAL_SCRIPT_ENV.to_lowercase()
+            || extra_lowered.iter().any(|extra| extra == &lowered)
         {
             continue;
         }
 
+        deduped.insert(lowered, (key.to_owned(), value.to_owned()));
+    }
+
+    let mut overrides = Vec::with_capacity(deduped.len() + extra_environment.len() + 2);
+    let mut remaining: Vec<(String, String)> = deduped.into_values().collect();
+    remaining.sort_by(|left, right| left.0.cmp(&right.0));
+
+    for (key, value) in remaining {
         overrides.push(EnvOverride {
-            key: key.clone(),
-            value: Some(value.clone()),
+            key,
+            value: Some(value),
         });
     }
 
@@ -724,6 +758,93 @@ fn prepare_unix_environment(
     }
 
     overrides
+}
+
+/// 写入无扩展名的 MSYS2 POSIX 包装脚本 `bin/spooky`（Unix 下赋予 `0o755` 执行位，Windows 下核验非重解析点）。
+fn write_wrapper_script(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        options.mode(0o755);
+    }
+
+    let mut file = options
+        .open(path)
+        .map_err(|err| format!("failed to create spooky wrapper script: {err}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        file.set_permissions(fs::Permissions::from_mode(0o755))
+            .map_err(|err| format!("failed to set spooky wrapper script permissions: {err}"))?;
+    }
+
+    file.write_all(contents)
+        .and_then(|()| file.flush())
+        .map_err(|err| format!("failed to write spooky wrapper script: {err}"))?;
+
+    #[cfg(windows)]
+    verify_windows_non_reparse_file(path)?;
+
+    Ok(())
+}
+
+/// 判断路径文件名是否以 `.exe` 结尾（ASCII 大小写不敏感）。
+fn has_exe_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// 清理私有临时会话目录：在 Windows 上对杀毒软件或刚退出子进程引发的瞬时占用（`32` / `33` / `5`）做短暂退避重试。
+fn remove_session_dir_with_retry(path: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = remove_dir_retrying_windows_in_use_with(
+            || spooky_core::files::retry_transient_windows_io(|| fs::remove_dir_all(path)),
+            |delay_ms| std::thread::sleep(std::time::Duration::from_millis(delay_ms)),
+        );
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = fs::remove_dir_all(path);
+    }
+}
+
+/// 使用可注入退避回调重试 Windows 瞬时文件占用（`32` / `33` / `5`）导致的目录删除失败。
+#[cfg(any(windows, test))]
+fn remove_dir_retrying_windows_in_use_with<F, S>(
+    mut op: F,
+    mut on_backoff: S,
+) -> std::io::Result<()>
+where
+    F: FnMut() -> std::io::Result<()>,
+    S: FnMut(u64),
+{
+    let mut attempt = 0usize;
+
+    loop {
+        match op() {
+            Ok(()) => return Ok(()),
+
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+
+            Err(error)
+                if is_file_in_use_error(&error) && attempt < WINDOWS_IO_RETRY_BACKOFF_MS.len() =>
+            {
+                on_backoff(WINDOWS_IO_RETRY_BACKOFF_MS[attempt]);
+                attempt += 1;
+            }
+
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// 发射隐私安全的脚本执行器错误日志，不含任何脚本内容、输出或路径。
