@@ -30,7 +30,9 @@ use super::command::{
 use super::error::{
     GitCommandResult, GitError, GitErrorKind, GitExecutionError, classify_git_error,
 };
-use super::queue::LocalOperationQueue;
+use crate::engine::wire::LocalPathEquivalence;
+
+use super::queue::{LocalOperationQueue, local_repo_lock_key_with};
 use super::test_support::{TempGitRepo, strip_windows_verbatim_prefix};
 use super::{
     GitExecutionOptions, GitLocation, GitOperationEvent, GitOperationSink, GitOutputEvent,
@@ -787,6 +789,68 @@ fn local_operation_queue_serializes_writes_supports_reentry_and_cancels_cleanly(
             );
             held.extend(granted.into_iter().map(|(_, p)| p));
         }
+    });
+}
+
+#[test]
+fn local_operation_queue_normalizes_windows_repo_lock_keys_and_reentry() {
+    // 验证纯函数在 Windows 大小写不敏感规则下将斜杠、大小写、尾随分隔符与逐字前缀归并至同一锁键。
+    let win_key_a =
+        local_repo_lock_key_with(r"C:\Work\Repo", LocalPathEquivalence::CaseInsensitive);
+    let win_key_b =
+        local_repo_lock_key_with("c:/work/repo/", LocalPathEquivalence::CaseInsensitive);
+    let win_key_c =
+        local_repo_lock_key_with(r"\\?\C:\WORK\REPO\", LocalPathEquivalence::CaseInsensitive);
+    assert_eq!(win_key_a, win_key_b);
+    assert_eq!(win_key_a, win_key_c);
+
+    let unc_key_a = local_repo_lock_key_with(
+        r"\\Server\Share\Repo\",
+        LocalPathEquivalence::CaseInsensitive,
+    );
+    let unc_key_b =
+        local_repo_lock_key_with("//server/share/repo", LocalPathEquivalence::CaseInsensitive);
+    assert_eq!(unc_key_a, unc_key_b);
+
+    // 验证队列写锁与可重入写事务按规范锁键一致调度。
+    let queue =
+        LocalOperationQueue::with_path_equivalence(2, LocalPathEquivalence::CaseInsensitive);
+
+    runtime().block_on(async {
+        let write_guard = queue
+            .acquire(r"C:\Work\Repo", true, None, None)
+            .await
+            .unwrap();
+
+        // 等价的不同写法路径必须命中同一把仓库写锁并排队等待。
+        let mut aliased_waiter = Box::pin(queue.acquire("c:/work/repo/", true, None, None));
+        assert!(poll_once(&mut aliased_waiter).await.is_pending());
+
+        drop(write_guard);
+        aliased_waiter.await.unwrap();
+
+        // 在一种路径写法上开启写事务，在等价写法上携带事务 ID 可重入放行，无事务 ID 的外部写操作阻塞。
+        let tx_id = queue
+            .begin_write_transaction(r"C:\Work\Repo", None)
+            .await
+            .unwrap();
+
+        let reentrant = queue
+            .acquire("c:/work/repo/", true, Some(tx_id), None)
+            .await
+            .unwrap();
+        let verbatim_reentrant = queue
+            .acquire(r"\\?\C:\WORK\REPO\", true, Some(tx_id), None)
+            .await
+            .unwrap();
+
+        let mut external_writer = Box::pin(queue.acquire("c:/work/repo/", true, None, None));
+        assert!(poll_once(&mut external_writer).await.is_pending());
+
+        drop(verbatim_reentrant);
+        drop(reentrant);
+        queue.end_write_transaction(tx_id);
+        external_writer.await.unwrap();
     });
 }
 

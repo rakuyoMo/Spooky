@@ -4,11 +4,29 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use unicode_normalization::UnicodeNormalization;
+
+use crate::engine::wire::{LocalPathEquivalence, windows_path_equivalence_key};
 use crate::runtime::CancelToken;
 use crate::ssh::quota::{PermitPool, PoolPermit, QuotaCancelled};
 
 /// 本机默认允许同时执行的 Git 命令槽位数上限。
 pub const DEFAULT_MAX_LOCAL_COMMANDS: usize = 8;
+
+/// 按指定等价规则生成本机仓库串行写锁的规范键；
+/// Windows 下采用大小写不敏感与斜杠归一，保证 `C:\Work\Repo` 与 `c:/work/repo/` 命中同一把锁。
+pub fn local_repo_lock_key_with(repo_path: &str, equivalence: LocalPathEquivalence) -> String {
+    match equivalence {
+        LocalPathEquivalence::CaseInsensitive => windows_path_equivalence_key(repo_path),
+        LocalPathEquivalence::CanonicalUnicode => repo_path.nfc().collect(),
+        LocalPathEquivalence::Utf8 => repo_path.to_owned(),
+    }
+}
+
+/// 按当前宿主平台默认等价规则生成本机仓库串行写锁的规范键。
+pub fn local_repo_lock_key(repo_path: &str) -> String {
+    local_repo_lock_key_with(repo_path, LocalPathEquivalence::host_default())
+}
 
 /// 活跃本机写事务持有的仓库串行写锁记录。
 #[derive(Debug)]
@@ -26,7 +44,10 @@ struct LocalOperationQueueInner {
     /// 本机全局并发命令信号量（容量为 `max_local_commands`）。
     local_pool: Arc<PermitPool>,
 
-    /// 按仓库路径索引的串行写锁信号量表（容量恒为 1）。
+    /// 仓库锁键规范化使用的本机路径等价规则。
+    path_equivalence: LocalPathEquivalence,
+
+    /// 按规范仓库锁键索引的串行写锁信号量表（容量恒为 1）。
     repos: Mutex<HashMap<String, Arc<PermitPool>>>,
 
     /// 单调递增的非零写事务编号生成器。
@@ -67,14 +88,28 @@ impl LocalOperationQueue {
 
     /// 使用自定义最大并发命令数构造本机调度队列（低于 1 时自动钳位为 1）。
     pub fn with_max_local_commands(max_local_commands: usize) -> Self {
+        Self::with_path_equivalence(max_local_commands, LocalPathEquivalence::host_default())
+    }
+
+    /// 使用自定义最大并发命令数与路径等价规则构造本机调度队列（供跨平台确定性单测复用）。
+    pub fn with_path_equivalence(
+        max_local_commands: usize,
+        path_equivalence: LocalPathEquivalence,
+    ) -> Self {
         Self {
             inner: Arc::new(LocalOperationQueueInner {
                 local_pool: PermitPool::new(max_local_commands.max(1)),
+                path_equivalence,
                 repos: Mutex::new(HashMap::new()),
                 next_tx_id: AtomicU64::new(1),
                 transactions: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// 按本队列采用的路径等价规则将仓库路径规范化为唯一锁键。
+    pub fn repo_lock_key(&self, repo_path: &str) -> String {
+        local_repo_lock_key_with(repo_path, self.inner.path_equivalence)
     }
 
     /// 开启跨多条本机写命令的仓库写事务并持有串行写锁，返回唯一非零事务 ID。
@@ -83,7 +118,8 @@ impl LocalOperationQueue {
         repo_path: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<u64, QuotaCancelled> {
-        let repo_pool = self.repo_pool(repo_path);
+        let repo_key = self.repo_lock_key(repo_path);
+        let repo_pool = self.repo_pool_by_key(&repo_key);
         let repo_permit = repo_pool.acquire(cancel).await?;
 
         let mut txs = lock_mutex(&self.inner.transactions);
@@ -92,7 +128,7 @@ impl LocalOperationQueue {
         txs.insert(
             tx_id,
             ActiveLocalTransaction {
-                repo_path: repo_path.to_owned(),
+                repo_path: repo_key,
                 _repo_permit: repo_permit,
             },
         );
@@ -120,13 +156,14 @@ impl LocalOperationQueue {
         cancel: Option<&CancelToken>,
     ) -> Result<LocalQuotaPermit, QuotaCancelled> {
         let repo_permit = if writing {
+            let repo_key = self.repo_lock_key(repo_path);
             let reentrant = transaction_id
-                .is_some_and(|tx_id| self.is_transaction_active_for(tx_id, repo_path));
+                .is_some_and(|tx_id| self.is_transaction_active_for_key(tx_id, &repo_key));
 
             if reentrant {
                 None
             } else {
-                let pool = self.repo_pool(repo_path);
+                let pool = self.repo_pool_by_key(&repo_key);
                 Some(pool.acquire(cancel).await?)
             }
         } else {
@@ -153,24 +190,24 @@ impl LocalOperationQueue {
         }
     }
 
-    /// 检查给定事务 ID 当前是否活跃且锁定在指定的仓库路径上。
-    fn is_transaction_active_for(&self, tx_id: u64, repo_path: &str) -> bool {
+    /// 检查给定事务 ID 当前是否活跃且锁定在指定的规范仓库锁键上。
+    fn is_transaction_active_for_key(&self, tx_id: u64, repo_key: &str) -> bool {
         let txs = lock_mutex(&self.inner.transactions);
 
         txs.get(&tx_id)
-            .is_some_and(|entry| entry.repo_path == repo_path)
+            .is_some_and(|entry| entry.repo_path == repo_key)
     }
 
-    /// 按仓库路径惰性获取或创建容量为 `1` 的串行写锁信号量。
-    fn repo_pool(&self, repo_path: &str) -> Arc<PermitPool> {
+    /// 按规范仓库锁键惰性获取或创建容量为 `1` 的串行写锁信号量。
+    fn repo_pool_by_key(&self, repo_key: &str) -> Arc<PermitPool> {
         let mut repos = lock_mutex(&self.inner.repos);
 
-        if let Some(pool) = repos.get(repo_path) {
+        if let Some(pool) = repos.get(repo_key) {
             return Arc::clone(pool);
         }
 
         let pool = PermitPool::new(1);
-        repos.insert(repo_path.to_owned(), Arc::clone(&pool));
+        repos.insert(repo_key.to_owned(), Arc::clone(&pool));
         pool
     }
 }

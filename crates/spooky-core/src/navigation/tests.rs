@@ -71,6 +71,33 @@ fn parses_and_compares_local_and_remote_locations_across_platforms() {
 
     // 远端路径按原始 UTF-8 字节区分，不做 NFC 等价折叠
     assert!(!remote_nfd.matches_canonical(&remote_nfc));
+
+    // Windows 大小写不敏感与斜杠归一规则下，本机等价路径匹配，远端仍严格区分大小写。
+    let win_a = NavRepositoryLocation::Local {
+        path: r"C:\Users\Dev\Repo\".to_owned(),
+    };
+    let win_b = NavRepositoryLocation::Local {
+        path: "c:/users/dev/repo".to_owned(),
+    };
+    let unc_a = NavRepositoryLocation::Local {
+        path: r"\\Server\Share\Repo\".to_owned(),
+    };
+    let unc_b = NavRepositoryLocation::Local {
+        path: "//server/share/repo".to_owned(),
+    };
+
+    assert!(win_a.matches_with(&win_b, LocalPathEquivalence::CaseInsensitive));
+    assert!(unc_a.matches_with(&unc_b, LocalPathEquivalence::CaseInsensitive));
+
+    let remote_upper = NavRepositoryLocation::Remote {
+        host: "srv".to_owned(),
+        path: "/srv/Repo".to_owned(),
+    };
+    let remote_lower = NavRepositoryLocation::Remote {
+        host: "srv".to_owned(),
+        path: "/srv/repo".to_owned(),
+    };
+    assert!(!remote_upper.matches_with(&remote_lower, LocalPathEquivalence::CaseInsensitive));
 }
 
 #[test]
