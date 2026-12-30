@@ -174,7 +174,7 @@ extension RepositoryWindowController {
 // MARK: - Private
 
 extension RepositoryWindowController {
-    /// 仓库里当前的主视图与选择；文件、远端、子模块与工作树视图缺少所看的对象时按工作区记。
+    /// 仓库里当前的主视图与选择；文件、远端、子模块、工作树与嵌套仓库视图缺少所看的对象时按工作区记。
     private var currentDestination: RepositoryDestination {
         let history = session.history
 
@@ -214,6 +214,9 @@ extension RepositoryWindowController {
         case .worktree:
             return session.worktrees.selectedPath.map { .worktree(path: $0) } ?? .workingCopy
 
+        case .nestedRepository:
+            return session.nestedRepositories.selectedPath.map { .nestedRepository(path: $0) } ?? .workingCopy
+
         case .fileHistory:
             return session.fileHistory.path.map { .fileHistory(path: $0) } ?? .workingCopy
 
@@ -232,7 +235,7 @@ extension RepositoryWindowController {
 
     /// 在已显示的仓库里切到指定视图；筛选的引用都已被删除时留在当前视图，返回 false。
     ///
-    /// 文件、远端、子模块或工作树已不存在时，由各视图按自己的规则显示空状态或回到工作区。
+    /// 文件、远端、子模块、工作树或嵌套仓库已不存在时，由各视图按自己的规则显示空状态或回到工作区。
     private func apply(_ destination: RepositoryDestination) -> Bool {
         switch destination {
         case .workingCopy:
@@ -276,6 +279,9 @@ extension RepositoryWindowController {
 
         case .worktree(let path):
             session.showWorktree(path)
+
+        case .nestedRepository(let path):
+            session.showNestedRepository(path)
 
         case .fileHistory(let path):
             session.showFileHistory(path)

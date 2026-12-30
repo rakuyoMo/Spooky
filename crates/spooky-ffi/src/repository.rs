@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use spooky_core::git::{GitErrorKind, GitRunner};
 use spooky_core::repository::{
-    self, GitVersion, LocalRepository, ProbedGitProgram, RepositoryOpenError, RepositorySummary,
-    RepositorySummaryCommit, RepositorySummaryError, RepositorySummaryIdentity,
+    self, GitVersion, LocalRepository, NestedRepository, ProbedGitProgram, RepositoryOpenError,
+    RepositorySummary, RepositorySummaryCommit, RepositorySummaryError, RepositorySummaryIdentity,
 };
 
 use crate::files::FfiRepositoryFileError;
@@ -70,6 +70,44 @@ impl From<LocalRepository> for FfiLocalRepository {
     fn from(repository: LocalRepository) -> Self {
         Self {
             path: repository.path,
+        }
+    }
+}
+
+/// 工作区内发现的嵌套 Git 仓库的 FFI 表示。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct FfiNestedRepository {
+    /// 相对于当前仓库工作区根目录的 POSIX 风格路径（以 `/` 分隔，无前导与尾部 `/`）。
+    pub relative_path: String,
+
+    /// 嵌套仓库在仓库所在机器上的绝对路径。
+    pub path: String,
+
+    /// 当前检出的完整对象 ID；未出生分支或不可读时为 `None`。
+    pub head: Option<String>,
+
+    /// 当前检出的完整分支引用名；分离 HEAD 或不可读时为 `None`。
+    pub branch: Option<String>,
+}
+
+impl From<NestedRepository> for FfiNestedRepository {
+    fn from(repository: NestedRepository) -> Self {
+        Self {
+            relative_path: repository.relative_path,
+            path: repository.path,
+            head: repository.head,
+            branch: repository.branch,
+        }
+    }
+}
+
+impl From<FfiNestedRepository> for NestedRepository {
+    fn from(repository: FfiNestedRepository) -> Self {
+        Self {
+            relative_path: repository.relative_path,
+            path: repository.path,
+            head: repository.head,
+            branch: repository.branch,
         }
     }
 }

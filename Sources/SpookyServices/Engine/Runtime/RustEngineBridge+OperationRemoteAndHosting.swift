@@ -247,6 +247,7 @@ extension EngineFFI {
         case .stashes: .stashes
         case .submodules: .submodules
         case .worktrees: .worktrees
+        case .nestedRepositories: .nestedRepositories
         case .stagedDiff: .stagedDiff
         case .unstagedDiff: .unstagedDiff
         case .blob: .blob
@@ -267,6 +268,7 @@ extension EngineFFI {
         case .stashes: .stashes
         case .submodules: .submodules
         case .worktrees: .worktrees
+        case .nestedRepositories: .nestedRepositories
         case .stagedDiff: .stagedDiff
         case .unstagedDiff: .unstagedDiff
         case .blob: .blob

@@ -11,7 +11,8 @@ use super::diff_selection::{
     DiffHunkAddress, DiffSelectionEngine, DiffSelectionEvent, DiffSelectionScope,
 };
 use super::extension_states::{
-    ReflogStateEngine, StashStateEngine, SubmoduleStateEngine, WorktreeStateEngine,
+    NestedRepositoryStateEngine, ReflogStateEngine, StashStateEngine, SubmoduleStateEngine,
+    WorktreeStateEngine,
 };
 use super::file_views_state::{FileContentStateEngine, FileHistoryStateEngine};
 use super::history_aux::CommitSignatureEngine;
@@ -187,6 +188,15 @@ pub enum RepositoryEngineEvent {
         revision: u64,
 
         /// 当前工作树条数。
+        count: usize,
+    },
+
+    /// 嵌套仓库清单状态已更新（携带修订号与嵌套仓库条数）。
+    NestedRepositoriesUpdated {
+        /// 嵌套仓库状态修订号。
+        revision: u64,
+
+        /// 当前嵌套仓库条数。
         count: usize,
     },
 
@@ -422,6 +432,9 @@ pub struct RepositoryEngineHandle {
     /// 工作树清单无头状态机。
     pub worktrees: Arc<WorktreeStateEngine>,
 
+    /// 嵌套仓库清单无头状态机。
+    pub nested_repositories: Arc<NestedRepositoryStateEngine>,
+
     /// 分支整理无头状态机。
     pub branches_review: Arc<BranchesReviewStateEngine>,
 
@@ -582,6 +595,20 @@ impl RepositoryEngineHandle {
                 },
             )));
 
+            let weak_for_nested_repositories = weak.clone();
+
+            let nested_repositories = Arc::new(NestedRepositoryStateEngine::with_event_sink(
+                Arc::new(move |revision, count| {
+                    if let Some(this) = weak_for_nested_repositories.upgrade() {
+                        this.event_bus
+                            .emit(RepositoryEngineEvent::NestedRepositoriesUpdated {
+                                revision,
+                                count,
+                            });
+                    }
+                }),
+            ));
+
             let weak_for_branches_review = weak.clone();
             let branches_review_persistence = Arc::clone(&persistence);
 
@@ -643,6 +670,7 @@ impl RepositoryEngineHandle {
                 reflog,
                 submodules,
                 worktrees,
+                nested_repositories,
                 branches_review,
                 pull_requests,
                 write_queue,
@@ -1071,6 +1099,7 @@ impl RepositoryEngineHandle {
         self.reflog.close();
         self.submodules.close();
         self.worktrees.close();
+        self.nested_repositories.close();
         self.branches_review.close();
         self.pull_requests.close();
 
@@ -1206,6 +1235,7 @@ impl RepositoryEngineHandle {
         self.reflog.close();
         self.submodules.close();
         self.worktrees.close();
+        self.nested_repositories.close();
         self.branches_review.close();
         self.pull_requests.close();
 

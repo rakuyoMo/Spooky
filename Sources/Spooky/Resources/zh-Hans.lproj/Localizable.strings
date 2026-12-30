@@ -555,6 +555,7 @@
 "activity.read.stashes" = "刷新储藏";
 "activity.read.submodules" = "刷新子模块";
 "activity.read.worktrees" = "刷新工作树";
+"activity.read.nestedRepositories" = "刷新嵌套仓库";
 "activity.read.commits" = "加载提交";
 "activity.read.commitCount" = "加载提交数";
 "activity.read.unstagedDiff" = "加载工作区与暂存区的 Diff";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "工作树警告";
 
 "worktree.branchInUse" = "“%@” 已在某个工作树中检出。勾选 “分离 HEAD” 或 “强制” 才能创建。";
+
+"nestedRepository.field.branch" = "分支";
+"nestedRepository.field.name" = "名称";
+"nestedRepository.field.path" = "路径";
+"nestedRepository.field.revision" = "当前版本";
+"nestedRepository.group" = "嵌套仓库";
+"nestedRepository.missing" = "找不到嵌套仓库";
+"nestedRepository.missing.message" = "嵌套仓库 “%@” 已不存在。";
+"nestedRepository.open.current" = "打开嵌套仓库";
+"nestedRepository.open.newTab" = "在新标签页中打开嵌套仓库";
+"nestedRepository.open.newWindow" = "在新窗口中打开嵌套仓库";
+"nestedRepository.page.general" = "通用";
+"nestedRepository.reveal" = "在访达中显示嵌套仓库";
+"nestedRepository.subtitle" = "嵌套仓库（%@）";
+"nestedRepository.tooltip" = "嵌套仓库 “%@”";
+"nestedRepository.tooltip.path" = "路径：“%@”";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "更新";

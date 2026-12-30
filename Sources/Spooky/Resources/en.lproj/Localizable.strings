@@ -555,6 +555,7 @@
 "activity.read.stashes" = "Update Stashes";
 "activity.read.submodules" = "Update Submodules";
 "activity.read.worktrees" = "Update Worktrees";
+"activity.read.nestedRepositories" = "Update Nested Repositories";
 "activity.read.commits" = "Load Commits";
 "activity.read.commitCount" = "Load Commit Count";
 "activity.read.unstagedDiff" = "Load Working Tree to Index Diff";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "Worktree Warning";
 
 "worktree.branchInUse" = "“%@” is already checked out in a worktree. Choose Detach or Force to create the worktree anyway.";
+
+"nestedRepository.field.branch" = "Branch";
+"nestedRepository.field.name" = "Name";
+"nestedRepository.field.path" = "Path";
+"nestedRepository.field.revision" = "Current Revision";
+"nestedRepository.group" = "Nested Repositories";
+"nestedRepository.missing" = "Nested Repository Not Found";
+"nestedRepository.missing.message" = "The nested repository “%@” no longer exists.";
+"nestedRepository.open.current" = "Open Nested Repository";
+"nestedRepository.open.newTab" = "Open Nested Repository in New Tab";
+"nestedRepository.open.newWindow" = "Open Nested Repository in New Window";
+"nestedRepository.page.general" = "General";
+"nestedRepository.reveal" = "Show Nested Repository in Finder";
+"nestedRepository.subtitle" = "Nested Repository (%@)";
+"nestedRepository.tooltip" = "Nested Repository “%@”";
+"nestedRepository.tooltip.path" = "Path: “%@”";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "Update";

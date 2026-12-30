@@ -151,6 +151,12 @@ pub enum FfiNavRepositoryDestination {
         path: String,
     },
 
+    /// 单个嵌套仓库只读详情。
+    NestedRepository {
+        /// 嵌套仓库相对路径。
+        path: String,
+    },
+
     /// 单个文件的提交历史。
     FileHistory {
         /// 文件相对路径。
@@ -195,6 +201,8 @@ impl From<NavRepositoryDestination> for FfiNavRepositoryDestination {
 
             NavRepositoryDestination::Worktree { path } => Self::Worktree { path },
 
+            NavRepositoryDestination::NestedRepository { path } => Self::NestedRepository { path },
+
             NavRepositoryDestination::FileHistory { path } => Self::FileHistory { path },
 
             NavRepositoryDestination::File {
@@ -234,6 +242,10 @@ impl From<FfiNavRepositoryDestination> for NavRepositoryDestination {
             FfiNavRepositoryDestination::Submodule { path } => Self::Submodule { path },
 
             FfiNavRepositoryDestination::Worktree { path } => Self::Worktree { path },
+
+            FfiNavRepositoryDestination::NestedRepository { path } => {
+                Self::NestedRepository { path }
+            }
 
             FfiNavRepositoryDestination::FileHistory { path } => Self::FileHistory { path },
 

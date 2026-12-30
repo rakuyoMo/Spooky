@@ -9,6 +9,11 @@ extension RepositorySession {
         finderURL(of: worktree) != nil
     }
 
+    /// 嵌套仓库能否在 Finder 中显示。
+    func canShowInFinder(_ nestedRepository: NestedRepository) -> Bool {
+        finderURL(of: nestedRepository) != nil
+    }
+
     /// 工作树不能在 Finder 中显示时的结构化原因；仓库目录里的工作树沿用仓库目录的原因，其余只说明没有挂载。
     func finderUnavailableIssue(of worktree: Worktree) -> RevealFinderIssue? {
         guard
@@ -55,6 +60,11 @@ extension RepositorySession {
             : foundMount(of: worktree.path)
 
         return mount?.localURL(for: worktree.path)
+    }
+
+    /// 嵌套仓库在这台 Mac 上的位置：嵌套仓库位于当前仓库工作区内，沿用仓库路径换算。
+    func finderURL(of nestedRepository: NestedRepository) -> URL? {
+        finderURL(nestedRepository.relativePath)
     }
 
     /// 服务器仓库的目录或其中的文件不能直接在 Finder 中显示时的流程：用本会话的本机位置状态，连接经本会话；本机仓库为 nil。

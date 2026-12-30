@@ -242,7 +242,7 @@ extension EngineFFI {
         return mapCoreSessionEvent(event)
     }
 
-    /// 映射历史、比较、文件视图、储藏、Reflog、子模块、工作树、分支整理与 PR 视图状态更新事件。
+    /// 映射历史、比较、文件视图、储藏、Reflog、子模块、工作树、嵌套仓库、分支整理与 PR 视图状态更新事件。
     private static func mapViewStateEvent(_ event: FfiRepositoryEngineEvent) -> RepositoryEngineEvent? {
         switch event {
         case .revisionComparisonUpdated(let revision, let commitCount):
@@ -268,6 +268,9 @@ extension EngineFFI {
 
         case .worktreesUpdated(let revision, let count):
             .worktreesUpdated(revision: revision, count: Int(count))
+
+        case .nestedRepositoriesUpdated(let revision, let count):
+            .nestedRepositoriesUpdated(revision: revision, count: Int(count))
 
         case .branchesReviewUpdated(let revision, let itemCount):
             .branchesReviewUpdated(revision: revision, itemCount: Int(itemCount))
@@ -343,6 +346,7 @@ extension EngineFFI {
              .reflogUpdated,
              .submodulesUpdated,
              .worktreesUpdated,
+             .nestedRepositoriesUpdated,
              .branchesReviewUpdated,
              .pullRequestsUpdated,
              .pullRequestChecksUpdated,

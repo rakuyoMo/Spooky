@@ -11,8 +11,15 @@ extension RepositorySession {
         }
 
         return RepositoryViewState(
-            // 文件视图、远端视图、子模块视图与工作树视图的目标不随仓库保存，切回时显示历史
-            activeView: [.fileHistory, .fileContent, .remote, .submodule, .worktree].contains(activeView)
+            // 文件视图、远端视图、子模块视图、工作树视图与嵌套仓库视图的目标不随仓库保存，切回时显示历史
+            activeView: [
+                .fileHistory,
+                .fileContent,
+                .remote,
+                .submodule,
+                .worktree,
+                .nestedRepository,
+            ].contains(activeView)
                 ? .history
                 : activeView,
             selectedID: selectedID,
@@ -76,6 +83,7 @@ extension RepositorySession {
         stashes.close()
         submodules.close()
         worktrees.close()
+        nestedRepositories.close()
         mounts.reset()
         pullRequests.close()
         reflog.close()

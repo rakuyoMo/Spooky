@@ -65,6 +65,13 @@ extension RepositorySidebarView {
         rows += section(.submodules) { filteredSubmodules.map { Self.submoduleRowPrefix + $0.path } }
         rows += section(.worktrees) { filteredWorktrees.map { Self.worktreeRowPrefix + $0.path } }
 
+        // Nested Repositories 分组只在存在嵌套仓库时出现
+        if !session.nestedRepositories.items.isEmpty {
+            rows += section(.nestedRepositories) {
+                filteredNestedRepositories.map { Self.nestedRepositoryRowPrefix + $0.relativePath }
+            }
+        }
+
         return rows
     }
 

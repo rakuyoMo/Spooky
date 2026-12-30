@@ -555,6 +555,7 @@
 "activity.read.stashes" = "Recharger les remisages";
 "activity.read.submodules" = "Recharger les sous-modules";
 "activity.read.worktrees" = "Recharger les worktrees";
+"activity.read.nestedRepositories" = "Recharger les dépôts imbriqués";
 "activity.read.commits" = "Charger les commits";
 "activity.read.commitCount" = "Charger le nombre de commits";
 "activity.read.unstagedDiff" = "Charger le diff de l’arbre de travail et de l’index";
@@ -2614,6 +2615,22 @@
 "worktree.warning" = "Avertissement du worktree";
 
 "worktree.branchInUse" = "« %@ » est déjà extraite dans un worktree. Choisissez « Détacher HEAD » ou « Forcer » pour créer le worktree quand même.";
+
+"nestedRepository.field.branch" = "Branche";
+"nestedRepository.field.name" = "Nom";
+"nestedRepository.field.path" = "Chemin";
+"nestedRepository.field.revision" = "Révision actuelle";
+"nestedRepository.group" = "Dépôts imbriqués";
+"nestedRepository.missing" = "Dépôt imbriqué introuvable";
+"nestedRepository.missing.message" = "Le dépôt imbriqué « %@ » n’existe plus.";
+"nestedRepository.open.current" = "Ouvrir le dépôt imbriqué";
+"nestedRepository.open.newTab" = "Ouvrir le dépôt imbriqué dans un nouvel onglet";
+"nestedRepository.open.newWindow" = "Ouvrir le dépôt imbriqué dans une nouvelle fenêtre";
+"nestedRepository.page.general" = "Général";
+"nestedRepository.reveal" = "Afficher le dépôt imbriqué dans le Finder";
+"nestedRepository.subtitle" = "Dépôt imbriqué (%@)";
+"nestedRepository.tooltip" = "Dépôt imbriqué « %@ »";
+"nestedRepository.tooltip.path" = "Chemin : « %@ »";
 
 "lfs.menu" = "LFS";
 "lfs.menu.update" = "Mettre à jour";

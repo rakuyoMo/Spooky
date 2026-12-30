@@ -50,6 +50,26 @@ enum EngineFFI {
         )
     }
 
+    /// 将领域层 ``NestedRepository`` 转为 ``FfiNestedRepository``。
+    static func toFFI(_ nestedRepository: NestedRepository) -> FfiNestedRepository {
+        FfiNestedRepository(
+            relativePath: nestedRepository.relativePath,
+            path: nestedRepository.path,
+            head: nestedRepository.head,
+            branch: nestedRepository.branch
+        )
+    }
+
+    /// 将 ``FfiNestedRepository`` 转为领域层 ``NestedRepository``。
+    static func fromFFI(_ nestedRepository: FfiNestedRepository) -> NestedRepository {
+        NestedRepository(
+            relativePath: nestedRepository.relativePath,
+            path: nestedRepository.path,
+            head: nestedRepository.head,
+            branch: nestedRepository.branch
+        )
+    }
+
     /// 将领域层 ``Bookmark`` 转为 ``FfiBookmark``。
     static func toFFI(_ bookmark: Bookmark) -> FfiBookmark {
         FfiBookmark(
