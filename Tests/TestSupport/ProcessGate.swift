@@ -139,13 +139,24 @@ public final class ProcessGate: Sendable {
     }
 
     /// 等到下一次报到；之前已经报到、还没被认领的，直接认领。
+    /// 若所在任务被取消，则立即解除等待并不消耗未认领的报到。
     public func arrival() async {
-        await withCheckedContinuation { continuation in
-            let arrived = state.withLock { $0.claim(continuation) }
+        let waiterID = UUID()
+        state.withLock { $0.register(id: waiterID) }
 
-            if arrived {
-                continuation.resume()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let shouldResume = state.withLock {
+                    $0.claim(id: waiterID, continuation: continuation)
+                }
+
+                if shouldResume {
+                    continuation.resume()
+                }
             }
+        } onCancel: {
+            let cancelled = state.withLock { $0.cancel(id: waiterID) }
+            cancelled?.resume()
         }
     }
 
@@ -161,11 +172,31 @@ public final class ProcessGate: Sendable {
 extension ProcessGate {
     /// 报到与等待的配对。
     private struct State {
+        /// 单个等待报到的任务标识与续体。
+        private struct Waiter {
+            /// 等待任务的唯一标识。
+            let id: UUID
+
+            /// 等待唤醒的续体。
+            let continuation: CheckedContinuation<Void, Never>
+        }
+
         /// 还没被认领的报到次数。
         var unclaimed = 0
 
+        /// 已注册但尚未进入等待队列的任务标识，用于消除提前取消时的竞态。
+        private var registered: Set<UUID> = []
+
+        /// 在进入等待队列前即收到取消的任务标识。
+        private var cancelledBeforeClaim: Set<UUID> = []
+
         /// 按先后等待报到的测试。
-        var waiters: [CheckedContinuation<Void, Never>] = []
+        private var waiters: [Waiter] = []
+
+        /// 登记一个即将进入等待的任务标识。
+        mutating func register(id: UUID) {
+            registered.insert(id)
+        }
 
         /// 记下若干次报到，返回因此可以继续的测试。
         ///
@@ -174,20 +205,38 @@ extension ProcessGate {
             let resumed = Array(waiters.prefix(count))
             waiters.removeFirst(resumed.count)
             unclaimed += count - resumed.count
-            return resumed
+            return resumed.map(\.continuation)
         }
 
-        /// 认领一次报到；没有可认领的报到时排进等待，返回 false。
-        ///
-        /// - Parameter continuation: 等待报到的测试。
-        mutating func claim(_ continuation: CheckedContinuation<Void, Never>) -> Bool {
+        /// 认领一次报到；若任务已取消或已有可认领报到则返回 `true`，否则排进等待并返回 `false`。
+        mutating func claim(id: UUID, continuation: CheckedContinuation<Void, Never>) -> Bool {
+            registered.remove(id)
+
+            if cancelledBeforeClaim.remove(id) != nil || Task.isCancelled {
+                return true
+            }
+
             guard unclaimed > 0 else {
-                waiters.append(continuation)
+                waiters.append(Waiter(id: id, continuation: continuation))
                 return false
             }
 
             unclaimed -= 1
             return true
+        }
+
+        /// 取消指定标识的等待；若已在队列中则移出并返回其续体以便立即唤醒。
+        mutating func cancel(id: UUID) -> CheckedContinuation<Void, Never>? {
+            if registered.remove(id) != nil {
+                cancelledBeforeClaim.insert(id)
+                return nil
+            }
+
+            guard let index = waiters.firstIndex(where: { $0.id == id }) else {
+                return nil
+            }
+
+            return waiters.remove(at: index).continuation
         }
     }
 }

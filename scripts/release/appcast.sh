@@ -239,7 +239,28 @@ def resolve_output_dir(raw_path: str) -> str:
 real_out = resolve_output_dir(out_dir)
 real_app = os.path.realpath(app_dir)
 
-if os.path.commonpath([real_app, real_out]) == real_app:
+
+def is_same_or_inside_app(resolved_out: str, resolved_app: str) -> bool:
+    if os.path.commonpath([resolved_app, resolved_out]) == resolved_app:
+        return True
+
+    # 在大小写不敏感卷上 os.path.realpath 可能保留路径的大小写别名；
+    # 从输出路径向上遍历全部已存在祖先，按底层 (st_dev, st_ino) 核对文件系统身份。
+    probe = resolved_out
+
+    while True:
+        if os.path.exists(probe) and os.path.samefile(probe, resolved_app):
+            return True
+
+        parent = os.path.dirname(probe)
+
+        if parent == probe:
+            return False
+
+        probe = parent
+
+
+if is_same_or_inside_app(real_out, real_app):
     fail(f"输出目录 “{out_dir}” 不得与 App 目录 “{app_dir}” 相同或位于其内部")
 
 for target_name in (archive_name, feed_name):
@@ -250,9 +271,17 @@ for target_name in (archive_name, feed_name):
 
 if previous_feed:
     real_previous = os.path.realpath(previous_feed)
-    real_archive_target = os.path.realpath(os.path.join(real_out, archive_name))
+    archive_target = os.path.join(real_out, archive_name)
+    real_archive_target = os.path.realpath(archive_target)
 
-    if real_previous == real_archive_target:
+    # 大小写不敏感卷上内核查找 archive_target 会直接命中大小写别名对应的同一 inode。
+    same_archive_file = (
+        os.path.lexists(archive_target)
+        and os.path.exists(archive_target)
+        and os.path.samefile(previous_feed, archive_target)
+    )
+
+    if real_previous == real_archive_target or same_archive_file:
         fail(f"上一份更新清单 “{previous_feed}” 与目标压缩包路径重叠")
 
 print(real_out)
@@ -273,24 +302,61 @@ fi
 staging_dir="$(mktemp -d)"
 tmp_archive_out=""
 tmp_feed_out=""
+final_archive_path=""
+backup_archive_out=""
+had_prior_archive=0
+commit_started=0
+commit_completed=0
 
 cleanup() {
+    # 依据同卷临时文件是否已被 rename(2) 移走，精确判定双文件事务在失败或信号中断时的真实落盘进度。
+    if [[ "${commit_completed:-0}" -ne 1 && "${commit_started:-0}" -eq 1 ]]; then
+        local feed_moved=0
+        local archive_moved=0
+
+        if [[ -n "${tmp_feed_out:-}" && ! -e "$tmp_feed_out" && ! -L "$tmp_feed_out" ]]; then
+            feed_moved=1
+        fi
+
+        if [[ -n "${tmp_archive_out:-}" && ! -e "$tmp_archive_out" && ! -L "$tmp_archive_out" ]]; then
+            archive_moved=1
+        fi
+
+        if [[ "$feed_moved" -eq 1 ]]; then
+            commit_completed=1
+        elif [[ "$archive_moved" -eq 1 && -n "${final_archive_path:-}" ]]; then
+            if [[ "${had_prior_archive:-0}" -eq 1 \
+                && -n "${backup_archive_out:-}" \
+                && ( -e "$backup_archive_out" || -L "$backup_archive_out" ) ]]; then
+                mv -f "$backup_archive_out" "$final_archive_path" || true
+                backup_archive_out=""
+            else
+                rm -f "$final_archive_path" || true
+            fi
+        fi
+    fi
+
     if [[ -n "${staging_dir:-}" ]]; then
-        rm -rf "$staging_dir"
+        rm -rf "$staging_dir" || true
     fi
 
     if [[ -n "${tmp_archive_out:-}" ]]; then
-        rm -f "$tmp_archive_out"
+        rm -f "$tmp_archive_out" || true
     fi
 
     if [[ -n "${tmp_feed_out:-}" ]]; then
-        rm -f "$tmp_feed_out"
+        rm -f "$tmp_feed_out" || true
+    fi
+
+    if [[ -n "${backup_archive_out:-}" ]]; then
+        rm -f "$backup_archive_out" || true
     fi
 }
 
 on_signal() {
     local signal_code="$1"
-    trap - EXIT INT TERM
+    trap - EXIT
+    trap '' INT TERM
     cleanup
     exit "$((128 + signal_code))"
 }
@@ -580,6 +646,8 @@ printf '%s' "${SPARKLE_PRIVATE_KEY:-}" | "$sparkle_tools/sign_update" \
 # 全部步骤成功后在目标目录同卷创建临时文件并原子替换，避免跨卷非原子拷贝或中途失败污染原有文件。
 mkdir -p "$resolved_updates_directory"
 target_dir_prefix="${resolved_updates_directory%/}"
+final_archive_path="${target_dir_prefix}/${archive_name}"
+final_feed_path="${target_dir_prefix}/${feed_filename}"
 
 tmp_archive_out="$(mktemp "${target_dir_prefix}/.${archive_name}.tmp.XXXXXX")"
 tmp_feed_out="$(mktemp "${target_dir_prefix}/.${feed_filename}.tmp.XXXXXX")"
@@ -590,8 +658,61 @@ chmod 0644 "$tmp_archive_out"
 cp "$staging_feed_path" "$tmp_feed_out"
 chmod 0644 "$tmp_feed_out"
 
-mv -f "$tmp_archive_out" "${target_dir_prefix}/${archive_name}"
-tmp_archive_out=""
+# 若目标压缩包已存在，先在同目录建立零拷贝备份（符号链接按原样拷贝），用于第 2 次替换失败或中断时回滚。
+if [[ -e "$final_archive_path" || -L "$final_archive_path" ]]; then
+    if [[ -d "$final_archive_path" && ! -L "$final_archive_path" ]]; then
+        echo "错误：输出目标 “${final_archive_path}” 已存在且为目录" >&2
+        exit 1
+    fi
 
-mv -f "$tmp_feed_out" "${target_dir_prefix}/${feed_filename}"
+    had_prior_archive=1
+    backup_archive_out="$(mktemp "${target_dir_prefix}/.${archive_name}.bak.XXXXXX")"
+    rm -f "$backup_archive_out"
+
+    if [[ -L "$final_archive_path" ]]; then
+        cp -pP "$final_archive_path" "$backup_archive_out"
+    elif ! ln "$final_archive_path" "$backup_archive_out" 2>/dev/null; then
+        cp -pP "$final_archive_path" "$backup_archive_out"
+    fi
+fi
+
+# 通过底层 rename(2) 顺序替换压缩包与清单：目标在运行中途变为目录时严格报 EISDIR，不将临时文件移入目录内部。
+commit_started=1
+
+"${python_cmd[@]}" - \
+    "$tmp_archive_out" \
+    "$final_archive_path" \
+    "$tmp_feed_out" \
+    "$final_feed_path" <<'PY'
+import os
+import sys
+
+tmp_archive, final_archive, tmp_feed, final_feed = sys.argv[1:5]
+
+try:
+    os.replace(tmp_archive, final_archive)
+except OSError as exc:
+    print(
+        f"错误：无法替换目标压缩包 “{final_archive}”：{exc.strerror or exc}",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+try:
+    os.replace(tmp_feed, final_feed)
+except OSError as exc:
+    print(
+        f"错误：无法替换目标更新清单 “{final_feed}”：{exc.strerror or exc}",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+PY
+
+commit_completed=1
+tmp_archive_out=""
 tmp_feed_out=""
+
+if [[ -n "$backup_archive_out" ]]; then
+    rm -f "$backup_archive_out"
+    backup_archive_out=""
+fi

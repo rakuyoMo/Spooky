@@ -1,18 +1,22 @@
 import Darwin
 import Foundation
 import Synchronization
+import TestSupport
 
-// MARK: - SigtermRunOutcome
+// MARK: - GatedAppcastOutcome
 
-/// 向运行中的 `appcast.sh` 发送 `SIGTERM` 后的确定性观测结果。
-struct SigtermRunOutcome: Sendable {
+/// 通过 `ProcessGate` 在 `sign_update` 阶段暂停 `appcast.sh` 后的确定性观测结果。
+struct GatedAppcastOutcome: Sendable {
     /// 脚本退出码；若被未捕获信号直接终止则为 `-1`。
     let status: Int32
 
     /// 标准错误输出。
     let error: String
 
-    /// 脚本运行期间创建的暂存目录路径（若未能观测则为 `nil`）。
+    /// 脚本是否实际到达 `sign_update` 闸门；在入口门禁或前序阶段提前退出时为 `false`。
+    let arrivedAtSignUpdate: Bool
+
+    /// 脚本运行期间创建的暂存目录路径（若未到达 `sign_update` 或未能观测则为 `nil`）。
     let stagingDirectoryPath: String?
 
     /// 脚本退出后该暂存目录是否仍然残留在磁盘上。
@@ -22,7 +26,7 @@ struct SigtermRunOutcome: Sendable {
 // MARK: - AppcastStubEnv
 
 /// 隔离 `scripts/release/appcast.sh` 与 `scripts/bundle/bundle.sh` 测试现场：含真实单架构 Mach-O 假 App 与桩 Sparkle 工具。
-struct AppcastStubEnv {
+struct AppcastStubEnv: Sendable {
     /// 测试独占临时根目录。
     let root: URL
 
@@ -198,52 +202,53 @@ struct AppcastStubEnv {
         )
     }
 
-    /// 运行真实 `scripts/release/appcast.sh`，在进入 `sign_update` 桩后确定性发送 `SIGTERM` 并回收管道。
-    func runAppcastWithSigtermDuringSignUpdate(_ arguments: [String]) async throws -> SigtermRunOutcome {
-        let syncDir = root.appending(
-            path: "sigterm-sync-\(UUID().uuidString)",
+    /// 运行真实 `scripts/release/appcast.sh`，经 `ProcessGate` 在 `sign_update` 桩报到时执行回调，随后放行并等待退出；
+    /// 若脚本在到达 `sign_update` 前已提前退出，则立即取消闸门等待并返回退出结果，避免无写端死锁。
+    func runAppcastPausingAtSignUpdate(
+        _ arguments: [String],
+        extraEnvironment: [String: String] = [:],
+        onArrival: @Sendable (Int32) throws -> Void = { _ in }
+    ) async throws -> GatedAppcastOutcome {
+        let gateDir = root.appending(
+            path: "sign-update-gate-\(UUID().uuidString)",
             directoryHint: .isDirectory
         )
-        try FileManager.default.createDirectory(at: syncDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: gateDir, withIntermediateDirectories: true)
 
-        let readyFifo = syncDir.appending(path: "ready.fifo")
-        let releaseFifo = syncDir.appending(path: "release.fifo")
-        let stagingRecord = syncDir.appending(path: "staging-dir.txt")
-
-        guard mkfifo(readyFifo.path, 0o600) == 0, mkfifo(releaseFifo.path, 0o600) == 0 else {
-            throw FixtureError(message: "创建同步 FIFO 失败")
-        }
-
+        let gate = try ProcessGate(in: gateDir, name: "sign-update")
+        let stagingRecord = gateDir.appending(path: "staging-dir.txt")
         let script = workRoot.appending(path: "scripts/release/appcast.sh").path
 
         var environment = ProcessInfo.processInfo.environment
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
         environment["GIT_CONFIG_SYSTEM"] = "/dev/null"
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        environment["GIT_CONFIG_PARAMETERS"] = nil
+        environment["GIT_CONFIG_COUNT"] = nil
         environment["SPARKLE_PRIVATE_KEY"] = "stub-ed25519-key"
         environment["SPOOKY_SPARKLE_TOOLS"] = sparkleToolsDir.path
         environment["STUB_LOG"] = logFile.path
-        environment["STUB_SIGN_UPDATE_HOLD_READY_FIFO"] = readyFifo.path
-        environment["STUB_SIGN_UPDATE_HOLD_RELEASE_FIFO"] = releaseFifo.path
+        environment["STUB_SIGN_UPDATE_GATE"] = gate.command
         environment["STUB_SIGN_UPDATE_STAGING_RECORD"] = stagingRecord.path
 
-        let syncFiles = SigtermSyncFiles(
-            readyFifo: readyFifo,
-            releaseFifo: releaseFifo,
-            stagingRecord: stagingRecord
-        )
-        let resolvedEnvironment = environment
-        let workDir = workRoot
+        for (key, value) in extraEnvironment {
+            environment[key] = value
+        }
 
-        return try await Task.detached {
-            try Self.executeAppcastAndSendSigterm(
-                script: script,
-                arguments: arguments,
-                workDirectory: workDir,
-                environment: resolvedEnvironment,
-                syncFiles: syncFiles
-            )
-        }.value
+        let (process, exitSignal) = try Self.launchAppcastProcess(
+            script: script,
+            arguments: arguments,
+            workDirectory: workRoot,
+            environment: environment
+        )
+
+        return try await Self.awaitGatedAppcast(
+            process: process,
+            exitSignal: exitSignal,
+            gate: gate,
+            stagingRecord: stagingRecord,
+            onArrival: onArrival
+        )
     }
 
     /// 在隔离工作区运行真实 `scripts/bundle/bundle.sh`（用于参数校验负向用例）。
@@ -257,16 +262,175 @@ struct AppcastStubEnv {
 // MARK: - AppcastStubEnv Fixtures
 
 extension AppcastStubEnv {
-    /// `SIGTERM` 确定性同步使用的 FIFO 与暂存目录记录路径。
-    private struct SigtermSyncFiles: Sendable {
-        /// 桩脚本报到就绪 FIFO。
-        let readyFifo: URL
+    /// 支持任务取消的一次性异步结果信号，用于让 `ProcessGate.arrival()` 与子进程提前退出安全竞速，
+    /// 并提供不受任务取消中断的收尾等待入口。
+    private final class AsyncSignal<Value: Sendable>: Sendable {
+        /// 单个等待结果的任务标识与续体。
+        private struct Waiter {
+            /// 等待任务的唯一标识。
+            let id: UUID
 
-        /// 放行桩脚本继续退出的 FIFO。
-        let releaseFifo: URL
+            /// 等待唤醒的续体；被取消时以 `nil` 唤醒。
+            let continuation: CheckedContinuation<Value?, Never>
+        }
 
-        /// 桩脚本写出当前 `staging_dir` 路径的记录文件。
-        let stagingRecord: URL
+        /// 进入等待队列时的判定动作。
+        private enum WaitAction {
+            /// 信号已完成，直接唤醒。
+            case resolved(Value)
+
+            /// 当前等待已取消，直接以 `nil` 唤醒。
+            case cancelled
+
+            /// 已挂起进入队列等待结果。
+            case suspended
+        }
+
+        /// 信号状态：已产出值、预注册、可取消等待队列与不可取消等待队列。
+        private struct State {
+            /// 信号完成后的最终值。
+            var value: Value?
+
+            /// 已登记但尚未进入等待队列的任务标识。
+            var registered: Set<UUID> = []
+
+            /// 进入等待队列前即被取消的任务标识。
+            var cancelledBeforeWait: Set<UUID> = []
+
+            /// 挂起等待中的可取消任务队列。
+            var waiters: [Waiter] = []
+
+            /// 挂起等待中的不可取消任务队列。
+            var uninterruptedWaiters: [CheckedContinuation<Value, Never>] = []
+        }
+
+        /// 并发保护锁。
+        private let state = Mutex(State())
+
+        /// 写入一次性结果并唤醒所有当前等待者（含可取消与不可取消等待队列）。
+        func resolve(_ value: Value) {
+            let pending: (cancellable: [Waiter], uninterrupted: [CheckedContinuation<Value, Never>]) =
+                state.withLock { state in
+                    guard state.value == nil else {
+                        return ([], [])
+                    }
+
+                    state.value = value
+                    let waiters = state.waiters
+                    let uninterruptedWaiters = state.uninterruptedWaiters
+                    state.waiters.removeAll()
+                    state.uninterruptedWaiters.removeAll()
+                    state.registered.removeAll()
+                    state.cancelledBeforeWait.removeAll()
+                    return (waiters, uninterruptedWaiters)
+                }
+
+            for waiter in pending.cancellable {
+                waiter.continuation.resume(returning: value)
+            }
+
+            for continuation in pending.uninterrupted {
+                continuation.resume(returning: value)
+            }
+        }
+
+        /// 等待结果；若所在任务被取消则立即返回 `nil`。
+        func wait() async -> Value? {
+            let waiterID = UUID()
+
+            let immediateValue = state.withLock { state -> Value? in
+                if let value = state.value {
+                    return value
+                }
+
+                state.registered.insert(waiterID)
+                return nil
+            }
+
+            if let immediateValue {
+                return immediateValue
+            }
+
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let action = state.withLock { state -> WaitAction in
+                        state.registered.remove(waiterID)
+
+                        if let value = state.value {
+                            state.cancelledBeforeWait.remove(waiterID)
+                            return .resolved(value)
+                        }
+
+                        if state.cancelledBeforeWait.remove(waiterID) != nil || Task.isCancelled {
+                            return .cancelled
+                        }
+
+                        state.waiters.append(Waiter(id: waiterID, continuation: continuation))
+                        return .suspended
+                    }
+
+                    switch action {
+                    case .resolved(let value):
+                        continuation.resume(returning: value)
+                    case .cancelled:
+                        continuation.resume(returning: nil)
+                    case .suspended:
+                        break
+                    }
+                }
+            } onCancel: {
+                let cancelled = state.withLock { state -> CheckedContinuation<Value?, Never>? in
+                    if state.registered.remove(waiterID) != nil {
+                        state.cancelledBeforeWait.insert(waiterID)
+                        return nil
+                    }
+
+                    guard let index = state.waiters.firstIndex(where: { $0.id == waiterID }) else {
+                        return nil
+                    }
+
+                    return state.waiters.remove(at: index).continuation
+                }
+
+                cancelled?.resume(returning: nil)
+            }
+        }
+
+        /// 持续等待直至信号产出结果，不受所在任务取消状态中断，用于子进程收尾与管道排空。
+        func waitUninterrupted() async -> Value {
+            let immediateValue = state.withLock { $0.value }
+
+            if let immediateValue {
+                return immediateValue
+            }
+
+            return await withCheckedContinuation { continuation in
+                let resolvedValue = state.withLock { state -> Value? in
+                    if let value = state.value {
+                        return value
+                    }
+
+                    state.uninterruptedWaiters.append(continuation)
+                    return nil
+                }
+
+                if let resolvedValue {
+                    continuation.resume(returning: resolvedValue)
+                }
+            }
+        }
+    }
+
+    /// `ProcessGate.arrival()` 与子进程提前终止的竞速结果。
+    private enum GateRaceEvent: Sendable {
+        /// 桩脚本已在 `sign_update` 闸门报到并暂停。
+        case arrived
+
+        /// 脚本在到达 `sign_update` 之前已退出。
+        case exited(CommandResult)
+
+        /// 当前等待分支因另一分支胜出或外层任务取消而被取消。
+        case cancelled
     }
 
     /// `generate_appcast` 桩脚本：按 Sparkle 2.10.0 行为从 `SUFeedURL` 推导输出文件名，
@@ -302,6 +466,18 @@ extension AppcastStubEnv {
                     ;;
             esac
         done
+
+        if [[ -n "${STUB_GENERATE_APPCAST_STAGING_RECORD:-}" ]]; then
+            dirname "$updates_dir" > "$STUB_GENERATE_APPCAST_STAGING_RECORD"
+        fi
+
+        if [[ -n "${STUB_GENERATE_APPCAST_PID_RECORD:-}" ]]; then
+            echo "$PPID" > "$STUB_GENERATE_APPCAST_PID_RECORD"
+        fi
+
+        if [[ -n "${STUB_GENERATE_APPCAST_GATE:-}" ]]; then
+            eval "$STUB_GENERATE_APPCAST_GATE"
+        fi
 
         zip_file="$(find "$updates_dir" -maxdepth 1 -name '*.zip' -print | head -n 1)"
         zip_name="$(basename "$zip_file")"
@@ -355,7 +531,7 @@ extension AppcastStubEnv {
         EOF
         """
 
-    /// `sign_update` 桩脚本：校验清单存在后附加签名标记，并支持通过环境变量注入失败或 FIFO 中断同步。
+    /// `sign_update` 桩脚本：校验清单存在后附加签名标记，并支持通过环境变量注入失败或 `ProcessGate` 同步。
     private static let signUpdateStubScript = """
         #!/bin/bash
         set -euo pipefail
@@ -372,9 +548,8 @@ extension AppcastStubEnv {
             dirname "$(dirname "$feed_path")" > "$STUB_SIGN_UPDATE_STAGING_RECORD"
         fi
 
-        if [[ -n "${STUB_SIGN_UPDATE_HOLD_READY_FIFO:-}" && -n "${STUB_SIGN_UPDATE_HOLD_RELEASE_FIFO:-}" ]]; then
-            printf 'ready\\n' > "$STUB_SIGN_UPDATE_HOLD_READY_FIFO"
-            read _ < "$STUB_SIGN_UPDATE_HOLD_RELEASE_FIFO" || true
+        if [[ -n "${STUB_SIGN_UPDATE_GATE:-}" ]]; then
+            eval "$STUB_SIGN_UPDATE_GATE"
         fi
 
         if [[ "${STUB_SIGN_UPDATE_FAIL:-0}" == "1" ]]; then
@@ -385,14 +560,13 @@ extension AppcastStubEnv {
         printf '\\n<!-- signed-by-stub -->\\n' >> "$feed_path"
         """
 
-    /// 启动 `appcast.sh`、经 FIFO 确定性等待 `sign_update` 阶段报到后向脚本发 `SIGTERM`，再放行桩并等待脚本退出。
-    private static func executeAppcastAndSendSigterm(
+    /// 启动 `appcast.sh` 子进程并并发排空标准输出与标准错误管道，返回进程句柄与退出结果信号。
+    private static func launchAppcastProcess(
         script: String,
         arguments: [String],
         workDirectory: URL,
-        environment: [String: String],
-        syncFiles: SigtermSyncFiles
-    ) throws -> SigtermRunOutcome {
+        environment: [String: String]
+    ) throws -> (process: Process, exitSignal: AsyncSignal<CommandResult>) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [script] + arguments
@@ -405,66 +579,148 @@ extension AppcastStubEnv {
         process.standardOutput = outPipe
         process.standardError = errPipe
 
+        let stdoutBox = Mutex(Data())
         let stderrBox = Mutex(Data())
-        let drainGroup = DispatchGroup()
+        let completionGroup = DispatchGroup()
+        let exitSignal = AsyncSignal<CommandResult>()
 
-        drainGroup.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = outPipe.fileHandleForReading.readDataToEndOfFile()
-            drainGroup.leave()
+        // 先配平进程退出与双管道排空三个参与者，避免快速退出时提前触发完成通知。
+        completionGroup.enter()
+        completionGroup.enter()
+        completionGroup.enter()
+
+        process.terminationHandler = { _ in
+            completionGroup.leave()
         }
 
-        drainGroup.enter()
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            completionGroup.leave()
+            completionGroup.leave()
+            completionGroup.leave()
+            throw error
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            stdoutBox.withLock { $0 = data }
+            completionGroup.leave()
+        }
+
         DispatchQueue.global(qos: .userInitiated).async {
             let data = errPipe.fileHandleForReading.readDataToEndOfFile()
             stderrBox.withLock { $0 = data }
-            drainGroup.leave()
+            completionGroup.leave()
         }
 
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-
-        try process.run()
-
-        // 确定性等待 `sign_update` 桩报到，确保暂存目录已完整创建且脚本位于落盘之前。
-        let readyFD = open(syncFiles.readyFifo.path, O_RDONLY)
-
-        if readyFD >= 0 {
-            var buffer = [UInt8](repeating: 0, count: 16)
-            _ = read(readyFD, &buffer, buffer.count)
-            close(readyFD)
+        completionGroup.notify(queue: .global(qos: .userInitiated)) {
+            let status: Int32 = process.terminationReason == .exit ? process.terminationStatus : -1
+            let result = CommandResult(
+                status: status,
+                output: String(decoding: stdoutBox.withLock { $0 }, as: UTF8.self),
+                error: String(decoding: stderrBox.withLock { $0 }, as: UTF8.self)
+            )
+            exitSignal.resolve(result)
         }
 
-        let stagingPath = (try? String(contentsOf: syncFiles.stagingRecord, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (process, exitSignal)
+    }
 
-        // 向 `appcast.sh` 自身发送 SIGTERM，再放行阻塞中的桩进程让 bash 立即响应信号处置。
-        kill(process.processIdentifier, SIGTERM)
+    /// 让 `ProcessGate.arrival()` 与子进程提前退出竞速：若成功报到则执行回调、放行闸门并等待进程收尾。
+    private static func awaitGatedAppcast(
+        process: Process,
+        exitSignal: AsyncSignal<CommandResult>,
+        gate: ProcessGate,
+        stagingRecord: URL,
+        onArrival: @Sendable (Int32) throws -> Void
+    ) async throws -> GatedAppcastOutcome {
+        let firstEvent = await raceGateArrivalAndExit(gate: gate, exitSignal: exitSignal)
 
-        let releaseFD = open(syncFiles.releaseFifo.path, O_WRONLY)
+        switch firstEvent {
+        case .exited(let result):
+            return GatedAppcastOutcome(
+                status: result.status,
+                error: result.error,
+                arrivedAtSignUpdate: false,
+                stagingDirectoryPath: nil,
+                stagingStillExists: false
+            )
 
-        if releaseFD >= 0 {
-            let newline: [UInt8] = [0x0A]
-            _ = write(releaseFD, newline, 1)
-            close(releaseFD)
+        case .cancelled:
+            kill(process.processIdentifier, SIGTERM)
+            gate.release()
+            _ = await exitSignal.waitUninterrupted()
+            throw CancellationError()
+
+        case .arrived:
+            let stagingPath = (try? String(contentsOf: stagingRecord, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var callbackError: (any Error)?
+
+            do {
+                try onArrival(process.processIdentifier)
+            } catch {
+                callbackError = error
+                kill(process.processIdentifier, SIGTERM)
+            }
+
+            // 无论回调是否抛出错误或外层任务是否已取消，都放行闸门并等待进程彻底退出，防止残留孤儿脚本。
+            gate.release()
+            let result = await exitSignal.waitUninterrupted()
+
+            if let callbackError {
+                throw callbackError
+            }
+
+            let stagingStillExists = stagingPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+
+            if let stagingPath, stagingStillExists {
+                try? FileManager.default.removeItem(atPath: stagingPath)
+            }
+
+            return GatedAppcastOutcome(
+                status: result.status,
+                error: result.error,
+                arrivedAtSignUpdate: true,
+                stagingDirectoryPath: stagingPath,
+                stagingStillExists: stagingStillExists
+            )
         }
+    }
 
-        exited.wait()
-        drainGroup.wait()
+    /// 用结构化并发竞速 `ProcessGate.arrival()` 与子进程退出信号，任一方完成即取消另一方。
+    private static func raceGateArrivalAndExit(
+        gate: ProcessGate,
+        exitSignal: AsyncSignal<CommandResult>
+    ) async -> GateRaceEvent {
+        await withTaskGroup(of: GateRaceEvent.self) { group in
+            group.addTask {
+                await gate.arrival()
+                return Task.isCancelled ? .cancelled : .arrived
+            }
 
-        let status: Int32 = process.terminationReason == .exit ? process.terminationStatus : -1
-        let stagingStillExists = stagingPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+            group.addTask {
+                guard let result = await exitSignal.wait() else {
+                    return .cancelled
+                }
 
-        if let stagingPath, stagingStillExists {
-            try? FileManager.default.removeItem(atPath: stagingPath)
+                return .exited(result)
+            }
+
+            while let event = await group.next() {
+                if case .cancelled = event {
+                    continue
+                }
+
+                group.cancelAll()
+                return event
+            }
+
+            return .cancelled
         }
-
-        return SigtermRunOutcome(
-            status: status,
-            error: String(decoding: stderrBox.withLock { $0 }, as: UTF8.self),
-            stagingDirectoryPath: stagingPath,
-            stagingStillExists: stagingStillExists
-        )
     }
 
     /// 拷贝真实发布脚本、合成脚本、打包脚本与多版本更新说明夹具到隔离工作区。
